@@ -189,6 +189,17 @@ bit, and `-fno-matmul` turns it off. The kernel depends on the machine:
 - **x86-64:** the widest vector unit the processor has (SSE2, AVX2 or
   AVX-512), chosen when the program starts; the Ryzen 9 9955HX picks AVX-512.
 
+A large multiply is cut into tiles of `C` that run on the par runtime's
+threads, each tile a call of the kernel, wherever the program has the par
+runtime: the default [`--par-style`](/compiler/language/par/) brings it in
+for the multiply's own loops. Each tile reads a column panel of `B` copied
+into one block, so the panel stays in the cache across the tiles under it.
+On Apple silicon with SME there is one thread for each cluster of
+performance cores, since a cluster shares one matrix unit. The results are
+the same bit for bit at any thread count, and `XC_PAR_THREADS=1` keeps the
+tiles on one thread. The x86-64 kernel takes the inner dimension 256 at a
+time, so the rows of `B` it reads stay in the cache.
+
 `matrix_mul_f32` measures it: a 128×128 `float` multiply, 10,000 times.
 (`matrix_mul` multiplies `u32` values, which the matrix unit does not take, so
 it stays a vectorised loop.)
