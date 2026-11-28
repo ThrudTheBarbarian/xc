@@ -18,6 +18,10 @@ NS_ASSUME_NONNULL_BEGIN
 // Only the subscript checks (Checked.xc's _xt_check_*), after bounds-elide;
 // every other run leaves them alone.
 @property(nonatomic) BOOL checksOnly;
+// A tensor block's kernel module (XTIRParCheck): the float bit casts the GPU
+// printers know by name (`_xt_fpk_bits` and the rest) stay calls, so a
+// FloatPack routine the kernel calls keeps them.
+@property(nonatomic) BOOL keepBitCasts;
 @end
 
 NS_ASSUME_NONNULL_END

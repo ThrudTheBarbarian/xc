@@ -293,6 +293,28 @@ static NSMutableIndexSet* gParArrFields = nil;
 @property(nonatomic, readonly) NSMutableSet<NSString*>* changed;
 @end
 
+/****************************************************************************\
+|* A block's tensors in its kernel (the kernel module only, after inlining).
+|* The CPU's run() indexes a captured tensor through its header: the
+|* accessor, inlined, loads the storage from the tensor's field, the elements
+|* from the storage, and the offset and strides from the header. No GPU can
+|* follow the first two pointers, so the parser gives each captured tensor
+|* hidden fields set at the site (XTParser+Blocks: `__par_<t>_d` the storage's
+|* elements, `_n` its bytes, `_o` the offset, `_s<k>` the strides), and here
+|* each load through the tensor's field becomes a load of its hidden field:
+|* the elements are a buffer, the offset and strides scalars, and the kernel
+|* indexes base[offset + sum of i_k * stride_k] as the CPU does. A use of the
+|* header this does not know (the shape, under -fbounds-check; the tensor
+|* passed to a call) leaves the kernel unprintable, and the block keeps the
+|* CPU. The map, per run function: a tensor field's index -> its `_d`
+|* field's. Mirrored in the port (Opt.parTensorFields).
+\****************************************************************************/
+@interface XTIROptParTensorFields : NSObject <XTIROptPass>
+@end
+static NSDictionary<NSString*, NSDictionary<NSNumber*, NSNumber*>*>* gParTensorFieldMap = nil;
+// Per run function with tensor fields: YES when every use was rewritten.
+static NSMutableDictionary<NSString*, NSNumber*>* gParTensorFieldOK = nil;
+
 
 
 // Does the function, or one it calls, convert a 16-bit float (a call of
@@ -488,6 +510,45 @@ static BOOL XTParTouchesTensor(XTIRModule* module, XTIRFunction* f, NSMutableSet
     return NO;
     }
 
+// The first maths function f calls whose GPU versions differ from the CPU's
+// library (sin, cos, tan, atan, exp, ln, pow, any overload), shown as the
+// source names it, or nil. Mirrored in the port (parTranscendentalIn).
+static NSString* _Nullable XTParTranscendentalIn(XTIRModule* module, XTIRFunction* f)
+    {
+    for (XTIRBlock* b in f.blocks)
+        for (XTIRInsn* i in b.instructions)
+            {
+            if (i.opcode != XTIROpCall || !i.operands.count || i.operands[0].kind != XTIROperandKindSym)
+                continue;
+            NSString* n = [module symbolForId:i.operands[0].symbolId].name;
+            if (![n hasPrefix:@"Math$"])
+                continue;
+            NSString* m = [n substringFromIndex:5];
+            NSRange r = [m rangeOfString:@"__"];
+            if (r.location != NSNotFound)
+                m = [m substringToIndex:r.location];
+            if ([@[ @"sin", @"cos", @"tan", @"atan", @"exp", @"ln", @"pow" ] containsObject:m])
+                return [@"Math." stringByAppendingString:m];
+            }
+    return nil;
+    }
+
+// Does the function write f4 tensor elements (a call of an f4 tensor class's
+// `_set`)? Mirrored in the port (parWritesF4Tensor).
+static BOOL XTParWritesF4Tensor(XTIRModule* module, XTIRFunction* f)
+    {
+    for (XTIRBlock* b in f.blocks)
+        for (XTIRInsn* i in b.instructions)
+            {
+            if (i.opcode != XTIROpCall || !i.operands.count || i.operands[0].kind != XTIROperandKindSym)
+                continue;
+            NSString* n = [module symbolForId:i.operands[0].symbolId].name;
+            if ([n hasPrefix:@"__tensor_f4_"] && [n hasSuffix:@"$_set"])
+                return YES;
+            }
+    return NO;
+    }
+
 // The parity each chunk of a block writing f4 arrays starts on, so that no
 // two threads share a byte (`pairs=<p>` on its header line, Par.cut): 0 for
 // the work items k * i + c, k odd and c even, 1 for c odd; 2 to run on one
@@ -496,6 +557,294 @@ static BOOL XTParTouchesTensor(XTIRModule* module, XTIRFunction* f, NSMutableSet
 static NSInteger gParF4Pair = -1;
 static NSString* const XTParSmallFloatWhy = @"it writes f4 array elements, two to a byte, at places its work items cannot keep to whole bytes";
 static NSMutableDictionary<NSString*, NSNumber*>* gParPairs = nil;
+
+@implementation XTIROptParTensorFields
+
+- (NSString*)passName
+    {
+    return @"par-tensor-fields";
+    }
+
+- (NSInteger)minOptLevel
+    {
+    return 0;
+    }
+
+// The instructions (phis, body, terminator) that use value v.
+static NSArray<XTIRInsn*>* ptfUsers(XTIRFunction* fn, XTIRValueId v)
+    {
+    NSMutableArray<XTIRInsn*>* out = [NSMutableArray array];
+    for (XTIRBlock* b in fn.blocks)
+        {
+        NSMutableArray<XTIRInsn*>* all = [NSMutableArray arrayWithArray:b.phiNodes];
+        [all addObjectsFromArray:b.instructions];
+        if (b.terminator)
+            [all addObject:b.terminator];
+        for (XTIRInsn* i in all)
+            for (XTIROperand* o in i.operands)
+                if (o.kind == XTIROperandKindUse && o.valueId == v)
+                    {
+                    [out addObject:i];
+                    break;
+                    }
+        }
+    return out;
+    }
+
+// Every use of value from, in every instruction, becomes a use of to.
+static void ptfReplaceUses(XTIRFunction* fn, XTIRValueId from, XTIRValueId to)
+    {
+    for (XTIRBlock* b in fn.blocks)
+        {
+        NSMutableArray<XTIRInsn*>* all = [NSMutableArray arrayWithArray:b.phiNodes];
+        [all addObjectsFromArray:b.instructions];
+        if (b.terminator)
+            [all addObject:b.terminator];
+        for (XTIRInsn* i in all)
+            {
+            BOOL hit = NO;
+            NSMutableArray<XTIROperand*>* ops = [NSMutableArray array];
+            for (XTIROperand* o in i.operands)
+                {
+                if (o.kind == XTIROperandKindUse && o.valueId == from)
+                    {
+                    [ops addObject:[XTIROperand useWithValueId:to]];
+                    hit = YES;
+                    }
+                else
+                    [ops addObject:o];
+                }
+            if (hit)
+                [i replaceOperands:ops];
+            }
+        }
+    }
+
+// The block holding instruction i.
+static XTIRBlock* _Nullable ptfBlockOf(XTIRFunction* fn, XTIRInsn* i)
+    {
+    for (XTIRBlock* b in fn.blocks)
+        if ([b.instructions indexOfObjectIdenticalTo:i] != NSNotFound)
+            return b;
+    return nil;
+    }
+
+// v's constant value, through Const and integer widenings and narrowings.
+static BOOL ptfConst(NSDictionary<NSNumber*, XTIRInsn*>* defs, XTIROperand* o, int64_t* out)
+    {
+    if (o.kind == XTIROperandKindImmI)
+        {
+        *out = o.intValue;
+        return YES;
+        }
+    if (o.kind != XTIROperandKindUse)
+        return NO;
+    XTIRInsn* d = defs[@(o.valueId)];
+    if (!d || !d.operands.count)
+        return NO;
+    if (d.opcode == XTIROpConst)
+        return ptfConst(defs, d.operands[0], out);
+    if (d.opcode == XTIROpZExt || d.opcode == XTIROpSExt || d.opcode == XTIROpTrunc)
+        return ptfConst(defs, d.operands[0], out);
+    return NO;
+    }
+
+// `H = FieldAddr self, #field`, of type ptrType, inserted before `before`.
+static XTIRValueId ptfFieldBefore(XTIRFunction* fn, XTIRInsn* before, NSInteger field, XTIRType* ptrType)
+    {
+    XTIRBlock* b = ptfBlockOf(fn, before);
+    NSUInteger at = [b.instructions indexOfObjectIdenticalTo:before];
+    XTIRValue* v = [[XTIRValue alloc] initWithValueId:[fn allocateValueId]
+                                                 type:ptrType
+                                              defSite:[[XTIRDefSite alloc] initWithBlock:b insnIndex:at]];
+    [fn registerValue:v];
+    XTIRInsn* fa = [[XTIRInsn alloc] initWithOpcode:XTIROpFieldAddr
+                                             result:v
+                                           operands:@[ [XTIROperand useWithValueId:0],
+                                                       [XTIROperand immIWithType:[XTIRType u8Type] value:field] ]
+                                             dbgLoc:before.dbgLoc];
+    [b.instructions insertObject:fa atIndex:at];
+    return v.valueId;
+    }
+
+static BOOL ptfIsField(XTIRInsn* i, XTIRValueId base, int64_t* field)
+    {
+    if (i.opcode != XTIROpFieldAddr || i.operands.count != 2 || i.operands[0].kind != XTIROperandKindUse ||
+        i.operands[0].valueId != base || i.operands[1].kind != XTIROperandKindImmI)
+        return NO;
+    *field = i.operands[1].intValue;
+    return YES;
+    }
+
+// A Load whose address is value a: its memory input.
+static XTIROperand* _Nullable ptfLoadOf(XTIRInsn* i, XTIRValueId a)
+    {
+    if (i.opcode != XTIROpLoad || i.operands.count != 2 || i.operands[0].kind != XTIROperandKindUse ||
+        i.operands[0].valueId != a)
+        return nil;
+    return i.operands[1];
+    }
+
+// One tensor field x (`FieldAddr self, #k`) whose hidden fields start at kd:
+// every use rewritten, the dead instructions in `gone`. NO for a use it does
+// not know.
+static BOOL ptfRewrite(XTIRFunction* fn, XTIRInsn* x, NSInteger kd, NSDictionary<NSNumber*, XTIRInsn*>* defs,
+                       NSMutableSet<NSValue*>* gone)
+    {
+    for (XTIRInsn* u in ptfUsers(fn, x.result.valueId))
+        {
+        int64_t j = 0;
+        if (!ptfIsField(u, x.result.valueId, &j))
+            return NO;
+        if (j == 1)
+            {
+            // The storage, then its elements, then a cast to the elements'
+            // type: the cast's value is now a load of the `_d` field.
+            for (XTIRInsn* l in ptfUsers(fn, u.result.valueId))
+                {
+                XTIROperand* m0 = ptfLoadOf(l, u.result.valueId);
+                if (!m0 || !l.result)
+                    return NO;
+                for (XTIRInsn* z in ptfUsers(fn, l.result.valueId))
+                    {
+                    int64_t zf = 0;
+                    if (!ptfIsField(z, l.result.valueId, &zf) || zf != 1)
+                        return NO;
+                    for (XTIRInsn* d in ptfUsers(fn, z.result.valueId))
+                        {
+                        XTIROperand* m1 = ptfLoadOf(d, z.result.valueId);
+                        if (!m1 || !d.result)
+                            return NO;
+                        NSArray<XTIRInsn*>* casts = ptfUsers(fn, d.result.valueId);
+                        for (XTIRInsn* c in casts)
+                            if (c.opcode != XTIROpBitcast || !c.result)
+                                return NO;
+                        if (!casts.count)
+                            {
+                            [gone addObject:[NSValue valueWithNonretainedObject:d]];
+                            if (d.memoryResult && m1.kind == XTIROperandKindUse)
+                                ptfReplaceUses(fn, d.memoryResult.valueId, m1.valueId);
+                            continue;
+                            }
+                        XTIRType* et = casts[0].result.type;
+                        XTIRValueId h = ptfFieldBefore(fn, d, kd, [XTIRType ptrToType:et window:x.result.type.windowId]);
+                        XTIRBlock* db = ptfBlockOf(fn, d);
+                        NSUInteger at = [db.instructions indexOfObjectIdenticalTo:d];
+                        XTIRValue* nv = [[XTIRValue alloc] initWithValueId:[fn allocateValueId]
+                                                                      type:et
+                                                                   defSite:[[XTIRDefSite alloc] initWithBlock:db insnIndex:at]];
+                        [fn registerValue:nv];
+                        XTIRInsn* ld = [[XTIRInsn alloc] initWithOpcode:XTIROpLoad
+                                                                 result:nv
+                                                               operands:@[ [XTIROperand useWithValueId:h], m1 ]
+                                                                 dbgLoc:d.dbgLoc];
+                        ld.memoryResult = d.memoryResult;
+                        db.instructions[at] = ld;
+                        for (XTIRInsn* c in casts)
+                            {
+                            ptfReplaceUses(fn, c.result.valueId, nv.valueId);
+                            [gone addObject:[NSValue valueWithNonretainedObject:c]];
+                            }
+                        }
+                    [gone addObject:[NSValue valueWithNonretainedObject:z]];
+                    }
+                // The storage's load goes; its memory output is its input.
+                if (l.memoryResult && m0.kind == XTIROperandKindUse)
+                    ptfReplaceUses(fn, l.memoryResult.valueId, m0.valueId);
+                [gone addObject:[NSValue valueWithNonretainedObject:l]];
+                }
+            }
+        else if (j == 2)
+            {
+            // The offset: a load of the `_o` field.
+            for (XTIRInsn* l in ptfUsers(fn, u.result.valueId))
+                {
+                XTIROperand* m = ptfLoadOf(l, u.result.valueId);
+                if (!m)
+                    return NO;
+                XTIRValueId h = ptfFieldBefore(fn, l, kd + 2, u.result.type);
+                [l replaceOperands:@[ [XTIROperand useWithValueId:h], m ]];
+                }
+            }
+        else if (j == 4)
+            {
+            // The strides: element c a load of the `_s<c>` field.
+            for (XTIRInsn* e in ptfUsers(fn, u.result.valueId))
+                {
+                XTIROperand* m = ptfLoadOf(e, u.result.valueId);
+                if (m)
+                    {
+                    XTIRValueId h = ptfFieldBefore(fn, e, kd + 3, u.result.type);
+                    [e replaceOperands:@[ [XTIROperand useWithValueId:h], m ]];
+                    continue;
+                    }
+                int64_t c = 0;
+                if (e.opcode != XTIROpElementAddr || e.operands.count != 2 || e.operands[0].kind != XTIROperandKindUse ||
+                    e.operands[0].valueId != u.result.valueId || !ptfConst(defs, e.operands[1], &c) || c < 0 || c > 7)
+                    return NO;
+                for (XTIRInsn* l in ptfUsers(fn, e.result.valueId))
+                    {
+                    XTIROperand* lm = ptfLoadOf(l, e.result.valueId);
+                    if (!lm)
+                        return NO;
+                    XTIRValueId h = ptfFieldBefore(fn, l, kd + 3 + c, e.result.type);
+                    [l replaceOperands:@[ [XTIROperand useWithValueId:h], lm ]];
+                    }
+                [gone addObject:[NSValue valueWithNonretainedObject:e]];
+                }
+            }
+        else
+            return NO;
+        [gone addObject:[NSValue valueWithNonretainedObject:u]];
+        }
+    [gone addObject:[NSValue valueWithNonretainedObject:x]];
+    return YES;
+    }
+
+- (BOOL)runOnModule:(XTIRModule*)mod errors:(NSMutableArray<NSString*>* _Nullable* _Nullable)outErrors
+    {
+    (void)outErrors;
+    for (XTIRFunction* fn in mod.functions)
+        {
+        NSDictionary<NSNumber*, NSNumber*>* map = fn.parKernel != XTIRParKernelNone ? gParTensorFieldMap[fn.name] : nil;
+        if (!map.count)
+            continue;
+        NSMutableDictionary<NSNumber*, XTIRInsn*>* defs = [NSMutableDictionary dictionary];
+        NSMutableArray<XTIRInsn*>* xs = [NSMutableArray array];
+        for (XTIRBlock* b in fn.blocks)
+            for (XTIRInsn* i in b.instructions)
+                {
+                if (i.result)
+                    defs[@(i.result.valueId)] = i;
+                int64_t k = 0;
+                if (ptfIsField(i, 0, &k) && map[@(k)])
+                    [xs addObject:i];
+                }
+        BOOL ok = YES;
+        NSMutableSet<NSValue*>* gone = [NSMutableSet set];
+        for (XTIRInsn* x in xs)
+            if (!ptfRewrite(fn, x, map[@(x.operands[1].intValue)].integerValue, defs, gone))
+                {
+                ok = NO;
+                break;
+                }
+        if (ok)
+            for (XTIRBlock* b in fn.blocks)
+                {
+                NSMutableArray<XTIRInsn*>* keep = [NSMutableArray array];
+                for (XTIRInsn* i in b.instructions)
+                    if (![gone containsObject:[NSValue valueWithNonretainedObject:i]])
+                        [keep addObject:i];
+                [b.instructions setArray:keep];
+                }
+        if (!gParTensorFieldOK)
+            gParTensorFieldOK = [NSMutableDictionary dictionary];
+        gParTensorFieldOK[fn.name] = @(ok);
+        }
+    return YES;
+    }
+
+@end
 
 @implementation XTIROptGpuEscapeTrips
 
@@ -1425,6 +1774,7 @@ static BOOL gEmitsWGSL = NO;
                                   printed:(NSString* _Nullable* _Nullable)printedIO
                                     trips:(NSInteger)trips
                                   changed:(NSSet<NSString*>* _Nullable* _Nullable)changed
+                                   tensor:(BOOL)tensor
     {
     // Nothing to render without a block: the round trip prints and reparses
     // the whole module, and a program with a 64M-element global took two
@@ -1460,6 +1810,18 @@ static BOOL gEmitsWGSL = NO;
             }
     if (!work.count)
         return nil;
+    // The tensor copy keeps ParSoftFloat's routines, which the printers put
+    // in place of a float operation (an accuracy block's division and square
+    // root on Vulkan and WebGPU, every operation of a block keeping
+    // subnormals): the plain kernel finds them in the module, and a block
+    // with tensors has only this copy.
+    if (tensor)
+        for (XTIRFunction* f in copy.functions)
+            if (([f.name hasPrefix:@"xcF"] || [f.name hasPrefix:@"xcSf"]) && ![seen containsObject:f.name])
+                {
+                [work addObject:f];
+                [seen addObject:f.name];
+                }
     while (work.count)
         {
         XTIRFunction* f = work.lastObject;
@@ -1492,7 +1854,15 @@ static BOOL gEmitsWGSL = NO;
     [p addPass:sqrtIn];
     XTIROptInline* inl = [XTIROptInline new];
     inl.profile = prof;
+    // The copy the blocks with tensors are printed from: the float bit casts
+    // stay calls (a kernel module inlines them into FloatPack's routines,
+    // where the GPU printers no longer see them, and a block with tensors has
+    // no plain kernel to fall back on), and the tensors' accessors, inlined,
+    // read hidden fields in place of the header (XTIROptParTensorFields).
+    inl.keepBitCasts = tensor;
     [p addPass:inl];
+    if (tensor)
+        [p addPass:[XTIROptParTensorFields new]];
     // An inlined Math.sqrt brings its class's init guard into the loop, a call
     // that kept every load there and the body two blocks. A kernel never runs
     // an initialiser (the printers skip those calls), so every guard folds.
@@ -1503,9 +1873,13 @@ static BOOL gEmitsWGSL = NO;
     XTIROptRedundantLoadCSE* cse1 = [XTIROptRedundantLoadCSE new];
     cse1.crossBlock = YES;
     [p addPass:cse1];
+    // Not in the tensor copy: the selects it makes of FloatPack's branches
+    // (a bool select in an f8 routine) are what the PTX printer cannot
+    // print, and that copy has no plain kernel to fall back on.
     XTIROptIfConvert* ifc = [XTIROptIfConvert new];
     ifc.profile = prof;
-    [p addPass:ifc];
+    if (!tensor)
+        [p addPass:ifc];
     [p addPass:[XTIROptJumpThread new]];
     [p addPass:[XTIROptDeadCode new]];
     [p addPass:[XTIROptStrengthReduce new]];
@@ -1555,7 +1929,35 @@ static BOOL gEmitsWGSL = NO;
                   serial:(NSSet<NSString*>*)serial
     {
     NSString* printedModule = nil;
-    XTIRModule* kmod = [self kernelModuleFrom:module printed:&printedModule trips:0 changed:NULL];
+    // Each block's tensor fields, by their hidden fields' names (the parser's
+    // `__par_<t>_d` and the rest follow it): field i + 1 is ivar i, field 0
+    // the object header.
+    NSMutableDictionary<NSString*, NSDictionary<NSNumber*, NSNumber*>*>* tensorFields = [NSMutableDictionary dictionary];
+    for (XTIRFunction* f in module.functions)
+        {
+        if (f.parKernel != XTIRParKernelBlock || ![f.name hasSuffix:@"$run"])
+            continue;
+        XTClassDeclNode* decl = classDecls[[f.name substringToIndex:f.name.length - 4]];
+        NSMutableArray<XTClassDeclNode*>* chain = [NSMutableArray array];
+        for (XTClassDeclNode* d = decl; d; d = d.parentName ? classDecls[d.parentName] : nil)
+            [chain insertObject:d atIndex:0];
+        NSMutableArray<NSString*>* names = [NSMutableArray array];
+        for (XTClassDeclNode* d in chain)
+            for (XTVariableDeclNode* v in d.ivars)
+                [names addObject:v.varName];
+        NSMutableDictionary<NSNumber*, NSNumber*>* m = [NSMutableDictionary dictionary];
+        for (NSUInteger i = 0; i < names.count; i++)
+            {
+            NSUInteger d = [names indexOfObject:[NSString stringWithFormat:@"__par_%@_d", names[i]]];
+            if (d != NSNotFound)
+                m[@(i + 1)] = @(d + 1);
+            }
+        if (m.count)
+            tensorFields[f.name] = m;
+        }
+    gParTensorFieldMap = tensorFields;
+    gParTensorFieldOK = [NSMutableDictionary dictionary];
+    XTIRModule* kmod = [self kernelModuleFrom:module printed:&printedModule trips:0 changed:NULL tensor:NO];
     NSMutableDictionary<NSString*, XTIRFunction*>* kfns = [NSMutableDictionary dictionary];
     for (XTIRFunction* g in kmod.functions)
         kfns[g.name] = g;
@@ -1572,7 +1974,7 @@ static BOOL gEmitsWGSL = NO;
     NSSet<NSString*>* vchanged = nil;
     XTIRModule* kvmod = nil;
     if (kmod && vtrips >= 2 && printedModule.length <= (NSUInteger)64 << 20)
-        kvmod = [self kernelModuleFrom:module printed:&printedModule trips:vtrips changed:&vchanged];
+        kvmod = [self kernelModuleFrom:module printed:&printedModule trips:vtrips changed:&vchanged tensor:NO];
     else if (kmod && vtrips >= 2)
         {
         // Skipping it looks the same from outside as a module with no escape
@@ -1586,13 +1988,22 @@ static BOOL gEmitsWGSL = NO;
     for (XTIRFunction* g in kvmod.functions)
         if ([vchanged containsObject:g.name])
             kvfns[g.name] = g;
+    // The blocks with tensors, from a copy of their own.
+    XTIRModule* ktmod = kmod && tensorFields.count
+                            ? [self kernelModuleFrom:module printed:&printedModule trips:0 changed:NULL tensor:YES] : nil;
+    NSMutableDictionary<NSString*, XTIRFunction*>* ktfns = [NSMutableDictionary dictionary];
+    for (XTIRFunction* g in ktmod.functions)
+        ktfns[g.name] = g;
     for (XTIRFunction* f in module.functions)
         {
         if (f.parKernel != XTIRParKernelBlock)
             continue;
         // Each printer tries the optimised kernel first and the plain one if
-        // that declines, so the optimiser never costs a block its GPU path.
-        XTIRFunction* kf = kfns[f.name];
+        // that declines, so the optimiser never costs a block its GPU path. A
+        // block with tensors is printed from the tensor copy.
+        BOOL tblock = ktmod && tensorFields[f.name];
+        XTIRModule* km = tblock ? ktmod : kmod;
+        XTIRFunction* kf = tblock ? ktfns[f.name] : kfns[f.name];
         // Its arrays of structs as arrays of words, in the copies the kernels
         // are printed from (XTParWordStructs).
         NSString* wordWhy = kf ? XTParWordStructs(kf) : nil;
@@ -1618,6 +2029,7 @@ static BOOL gEmitsWGSL = NO;
                 lit = b;
             }
         BOOL fast = tag == fastTag;
+        BOOL speedGoal = fast;
         // A block that computes in a pack rounds each operation to it, its
         // goal speed or not (as on the CPU): its kernels take the precise
         // forms of the float operations (correctly rounded division, no
@@ -1682,7 +2094,7 @@ static BOOL gEmitsWGSL = NO;
         // The optimised kernel can name a global the block cannot locate (a
         // helper's, inlined): the plain one then speaks for the block, and
         // its helper says why it stays on the CPU.
-        if (kf && unlocatedGlobal(kf, kmod, module, fcls))
+        if (kf && unlocatedGlobal(kf, km, module, fcls))
             kf = nil;
         NSString* meta = [[[fc footprintWordsIn:f ivarNames:[fc ivarNamesOf:classDecls[fcls] in:classDecls]]
                             stringByAppendingString:[fc costWordsIn:f]]
@@ -1692,21 +2104,43 @@ static BOOL gEmitsWGSL = NO;
         // A block writing f4 arrays: the parity its threads' first items take.
         if (gParPairs[fcls] && gParPairs[fcls].integerValue < 2)
             meta = [meta stringByAppendingFormat:@" pairs=%ld", (long)gParPairs[fcls].integerValue];
+        // A block with tensors has a form only from the kernel module, where
+        // its tensors are buffers and scalars (XTIROptParTensorFields): the
+        // plain kernel's accessors cannot be printed, so that copy alone
+        // speaks for it. Each tensor's elements are marked `tz=<ivar>`: two
+        // tensors over one storage are the run-time guard's to order
+        // (parTensorGuardFor), not the overlap test's.
+        BOOL touches = XTParTouchesTensor(module, f, [NSMutableSet set]);
+        BOOL tensorK = touches && kf && [gParTensorFieldOK[f.name] boolValue];
+        if (tensorK)
+            {
+            NSDictionary<NSNumber*, NSNumber*>* tm = gParTensorFieldMap[f.name];
+            for (NSNumber* k in [tm.allKeys sortedArrayUsingSelector:@selector(compare:)])
+                meta = [meta stringByAppendingFormat:@" tz=%ld", (long)(tm[k].integerValue - 3)];
+            }
         [XTIRParMSL setExtraMeta:meta];
         NSString* (^ptxOf)(NSString* _Nullable* _Nullable) = ^NSString*(NSString* _Nullable* _Nullable w) {
-            NSString* t = kf ? [XTIRParMSL ptxForKernel:kf module:kmod fast:fast redOps:redOps why:NULL] : nil;
+            if (tensorK)
+                return [XTIRParMSL ptxForKernel:kf module:km fast:fast redOps:redOps why:w];
+            NSString* t = kf ? [XTIRParMSL ptxForKernel:kf module:km fast:fast redOps:redOps why:NULL] : nil;
             return t ?: [XTIRParMSL ptxForKernel:f module:module fast:fast redOps:redOps why:w];
         };
         NSData* (^spirvOf)(NSString* _Nullable* _Nullable) = ^NSData*(NSString* _Nullable* _Nullable w) {
-            NSData* d = kf ? [XTIRParMSL spirvForKernel:kf module:kmod fast:fast redOps:redOps why:NULL] : nil;
+            if (tensorK)
+                return [XTIRParMSL spirvForKernel:kf module:km fast:fast redOps:redOps why:w];
+            NSData* d = kf ? [XTIRParMSL spirvForKernel:kf module:km fast:fast redOps:redOps why:NULL] : nil;
             return d ?: [XTIRParMSL spirvForKernel:f module:module fast:fast redOps:redOps why:w];
         };
         NSString* (^metalOf)(NSString* _Nullable* _Nullable) = ^NSString*(NSString* _Nullable* _Nullable w) {
-            NSString* t = kf ? [XTIRParMSL sourceForKernel:kf module:kmod fast:fast redOps:redOps why:NULL] : nil;
+            if (tensorK)
+                return [XTIRParMSL sourceForKernel:kf module:km fast:fast redOps:redOps why:w];
+            NSString* t = kf ? [XTIRParMSL sourceForKernel:kf module:km fast:fast redOps:redOps why:NULL] : nil;
             return t ?: [XTIRParMSL sourceForKernel:f module:module fast:fast redOps:redOps why:w];
         };
         NSString* (^wgslOf)(NSString* _Nullable* _Nullable) = ^NSString*(NSString* _Nullable* _Nullable w) {
-            NSString* t = kf ? [XTIRParMSL wgslForKernel:kf module:kmod fast:fast redOps:redOps why:NULL] : nil;
+            if (tensorK)
+                return [XTIRParMSL wgslForKernel:kf module:km fast:fast redOps:redOps why:w];
+            NSString* t = kf ? [XTIRParMSL wgslForKernel:kf module:km fast:fast redOps:redOps why:NULL] : nil;
             return t ?: [XTIRParMSL wgslForKernel:f module:module fast:fast redOps:redOps why:w];
         };
         NSString* why = nil;
@@ -1746,12 +2180,27 @@ static BOOL gEmitsWGSL = NO;
         BOOL f4Pass = !serialBlock && !lost && !arrRed && !scanPass && gParPairs[fcls].integerValue == 2;
         if (f4Pass)
             mslWhy = ptxWhy = wgslWhy = spvWhy = XTParSmallFloatWhy;
-        // A block that uses a tensor has no form: GPU kernels take none yet.
-        BOOL tensorPass = !serialBlock && !lost && !arrRed && !scanPass && !f4Pass &&
-                          XTParTouchesTensor(module, f, [NSMutableSet set]);
+        // A block that uses a tensor its kernel could not take as buffers and
+        // scalars (a tensor passed to a call, its shape read) has no form,
+        // nor one that writes f4 tensor elements: a view's elements need not
+        // pair up into the bytes one thread owns.
+        BOOL tensorF4 = touches && XTParWritesF4Tensor(module, f);
+        BOOL tensorPass = !serialBlock && !lost && !arrRed && !scanPass && !f4Pass && touches && (!tensorK || tensorF4);
         if (tensorPass)
-            mslWhy = ptxWhy = wgslWhy = spvWhy = @"it reads or writes tensor elements, which GPU kernels do not take yet";
-        BOOL noForms = serialBlock || lost || scanPass || f4Pass || tensorPass;
+            mslWhy = ptxWhy = wgslWhy = spvWhy = tensorF4
+                ? @"it writes f4 tensor elements, two to a byte, which its GPU threads cannot keep to whole bytes"
+                : @"it uses a tensor other than by its elements (passed to a call, or its shape read), which GPU kernels do not take";
+        // A tensor expression's kernel that calls sin, cos, tan, atan, exp,
+        // ln or pow keeps the CPU unless its goal is speed: each GPU's
+        // versions of those differ from the CPU's library, and accuracy means
+        // the CPU's answer, bit for bit.
+        BOOL tensorKernel = [classDecls[fcls].parFreshTensors containsObject:@"*"];
+        NSString* transc = tensorKernel && !speedGoal && !serialBlock && !lost && !arrRed && !scanPass && !f4Pass && !tensorPass
+                               ? XTParTranscendentalIn(module, f) : nil;
+        if (transc)
+            mslWhy = ptxWhy = wgslWhy = spvWhy = [NSString stringWithFormat:@"it calls %@, whose GPU versions differ from the "
+                                                                            @"CPU's, and its goal is accuracy", transc];
+        BOOL noForms = serialBlock || lost || scanPass || f4Pass || tensorPass || transc;
         NSString* msl = gEmitsMetal && !noForms ? metalOf(&mslWhy) : nil;
         NSString* ptx = gEmitsPTX && !noForms && !arrRed ? ptxOf(&ptxWhy) : nil;
         NSString* wgsl = gEmitsWGSL && !noForms && !arrRed ? wgslOf(&wgslWhy) : nil;
@@ -1760,7 +2209,7 @@ static BOOL gEmitsWGSL = NO;
         // from the copy whose escape loop runs several trips per exit test, for
         // the runtime to choose (gpu-kernel-variants.md). Only where the plain
         // form exists and the variant's printer takes the kernel too.
-        XTIRFunction* kvf = noForms ? nil : kvfns[f.name];
+        XTIRFunction* kvf = noForms || tensorK ? nil : kvfns[f.name];
         NSString *vmsl = nil, *vptx = nil, *vwgsl = nil;
         NSData* vspv = nil;
         if (kvf)
@@ -1855,8 +2304,8 @@ static BOOL gEmitsWGSL = NO;
             // wrote. Mirrored in the port.
             BOOL lifted = [self isAutoBlock:module number:[cls substringFromIndex:8]];
             // A :scan's passes are the compiler's, not written blocks: they
-            // say nothing (#144).
-            if (![self isScanBlock:module number:[cls substringFromIndex:8]])
+            // say nothing (#144), nor do a tensor expression's kernels.
+            if (![self isScanBlock:module number:[cls substringFromIndex:8]] && !tensorKernel)
             [diag emitWarning:[NSString stringWithFormat:lifted ? @"this loop runs on the CPU only (--par-style), because %@"
                                                                 : @"this 'par' block runs on the CPU only, because %@",
                                                          why ?: @"its GPU version cannot express something it uses yet"]
@@ -1953,6 +2402,10 @@ static BOOL gEmitsWGSL = NO;
         // A :scan pass: its chunks own disjoint slices (#144).
         if (!why && [self isScanBlock:module number:[cls substringFromIndex:8]])
             continue;
+        // A tensor expression's kernel that no GPU can run (it calls Math.tan,
+        // which is outside the program) runs on the CPU, unannounced.
+        if (why && [decl.parFreshTensors containsObject:@"*"])
+            continue;
         if (!why)
             {
             // §4: the work items must not touch each other's data.
@@ -1971,6 +2424,9 @@ static BOOL gEmitsWGSL = NO;
                 dep = [NSString stringWithFormat:@"writes %@, and two of them could write the same element", scatter];
             if (!dep && guards.count)
                 gParGuards[cls] = guards;
+            // A tensor expression's kernel: independent by construction.
+            if ([decl.parFreshTensors containsObject:@"*"])
+                continue;
             if (!dep)
                 {
                 // A written block's call that may write a buffer from every

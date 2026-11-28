@@ -93,6 +93,28 @@ static XTType* _Nullable parPrimPointee(XTType* t)
     return (e.isInteger || e.isFloating || e.kind == XTTypeKindBool) ? e : nil;
     }
 
+// A captured tensor's rank, or 0 when t is no tensor: the class
+// `__tensor_<E>_<R>` (XTParser+Tensors.m), R its last character. Mirrored in
+// the port (parTensorRank).
+static NSInteger parTensorRank(XTType* t)
+    {
+    if (t.kind != XTTypeKindClass || ![t.displayName hasPrefix:@"__tensor_"] || t.displayName.length < 12)
+        return 0;
+    unichar c = [t.displayName characterAtIndex:t.displayName.length - 1];
+    return c >= '1' && c <= '8' ? c - '0' : 0;
+    }
+
+// A captured tensor's element type: the class name's middle, each `_` a
+// pack's `$` (`__tensor_f8_e5m2_2` holds `f8$e5m2`). Mirrored in the port
+// (parTensorElement).
+static XTType* _Nullable parTensorElement(XTType* t, XTTypeTable* tt)
+    {
+    NSString* n = t.displayName;
+    NSString* e = [[n substringWithRange:NSMakeRange(9, n.length - 11)] stringByReplacingOccurrencesOfString:@"_"
+                                                                                                 withString:@"$"];
+    return [XTType packTypeNamed:e] ?: [tt typeForName:e];
+    }
+
 // Whether t is an f4 array or f4[]: its elements are nibbles, so a write of
 // a[i] for each i in a range covers its bytes only when the range is whole
 // pairs, and gpuWritesAll / gpuWritesAllOwn, which the runtime checks by
@@ -2006,6 +2028,45 @@ static void parGridSizeAlias(XTBlockNode* body, XTASTNode* size, NSString* sizeV
     };
     for (NSArray<NSString*>* r in reductions)
         [ivars addObject:[[XTVariableDeclNode alloc] initWithName:fieldOf(r[1]) type:redIvarType(r) initialiser:nil location:loc]];
+    // Each captured tensor's GPU form, after everything else: its storage's
+    // elements (`__par_<t>_d`, a buffer of the whole storage, so every view
+    // of one storage is one buffer), the storage's bytes (`_n`), and the
+    // view's offset (`_o`) and strides (`_s<k>`), all set at the site. The
+    // CPU's run() reads the tensor itself; the kernel module reads these in
+    // place of the tensor's header (XTIRParCheck's tensor fields). Mirrored
+    // in the port.
+    XTType* u64T = [self.typeTable typeForName:@"u64"];
+    NSMutableArray<NSString*>* tensorCaps = [NSMutableArray array];
+    for (NSString* cn in caps)
+        {
+        NSInteger R = parTensorRank(frameTypes[cn]);
+        XTType* et = R ? parTensorElement(frameTypes[cn], self.typeTable) : nil;
+        if (!et)
+            continue;
+        [tensorCaps addObject:cn];
+        NSString* h = [@"__par_" stringByAppendingString:fieldOf(cn)];
+        [ivars addObject:[[XTVariableDeclNode alloc] initWithName:[h stringByAppendingString:@"_d"]
+                                                            type:[XTPointerType pointerToType:et]
+                                                     initialiser:nil
+                                                        location:loc]];
+        [ivars addObject:[[XTVariableDeclNode alloc] initWithName:[h stringByAppendingString:@"_n"] type:i64T initialiser:nil location:loc]];
+        [ivars addObject:[[XTVariableDeclNode alloc] initWithName:[h stringByAppendingString:@"_o"] type:u64T initialiser:nil location:loc]];
+        for (NSInteger k = 0; k < R; k++)
+            [ivars addObject:[[XTVariableDeclNode alloc] initWithName:[NSString stringWithFormat:@"%@_s%ld", h, (long)k]
+                                                                type:u64T
+                                                         initialiser:nil
+                                                            location:loc]];
+        }
+    // The hidden fields of tensor cn, by suffix.
+    NSArray<NSString*>* (^tensorHidden)(NSString*) = ^NSArray<NSString*>*(NSString* cn) {
+        NSString* h = [@"__par_" stringByAppendingString:fieldOf(cn)];
+        NSMutableArray<NSString*>* out = [NSMutableArray arrayWithObjects:[h stringByAppendingString:@"_d"],
+                                                                          [h stringByAppendingString:@"_n"],
+                                                                          [h stringByAppendingString:@"_o"], nil];
+        for (NSInteger k = 0; k < parTensorRank(frameTypes[cn]); k++)
+            [out addObject:[NSString stringWithFormat:@"%@_s%ld", h, (long)k]];
+        return out;
+    };
 
     NSMutableArray<XTMethodDeclNode*>* methods = [NSMutableArray array];
     // run(): the loop over [lo, hi), the body verbatim.
@@ -2093,6 +2154,9 @@ static void parGridSizeAlias(XTBlockNode* body, XTASTNode* size, NSString* sizeV
                                                       location:loc]];
         for (NSString* cn in caps)
             [st addObject:assign(member(@"__par_t", fieldOf(cn)), fieldRef(cn))];
+        for (NSString* cn in tensorCaps)
+            for (NSString* h in tensorHidden(cn))
+                [st addObject:assign(member(@"__par_t", h), member(@"self", h))];
         for (NSArray<NSString*>* r in reductions)
             {
             // An array reduction: a private copy of the array, every element
@@ -2206,6 +2270,22 @@ static void parGridSizeAlias(XTBlockNode* body, XTASTNode* size, NSString* sizeV
                 }
             j++;
             }
+        // A tensor's elements: its storage's bytes, taken at the site.
+        NSUInteger hj = caps.count + reductions.count;
+        for (NSString* cn in tensorCaps)
+            {
+            XTASTNode* test = [[XTBinaryExprNode alloc]
+                initWithOp:XTBinaryOpEq
+                      left:ident(@"__par_k")
+                     right:cast(i32T, [[XTLiteralIntNode alloc] initWithValue:(int64_t)hj location:loc])
+                  location:loc];
+            XTBlockNode* then = [[XTBlockNode alloc]
+                initWithStatements:@[ [[XTReturnNode alloc] initWithValues:@[ member(@"self", tensorHidden(cn)[1]) ]
+                                                                  location:loc] ]
+                          location:loc];
+            [st addObject:[[XTIfNode alloc] initWithCondition:test thenBlock:then elseBlock:nil location:loc]];
+            hj += tensorHidden(cn).count;
+            }
         XTASTNode* none = [[XTBinaryExprNode alloc]
             initWithOp:XTBinaryOpSub
                   left:cast(i64T, [[XTLiteralIntNode alloc] initWithValue:0 location:loc])
@@ -2240,6 +2320,25 @@ static void parGridSizeAlias(XTBlockNode* body, XTASTNode* size, NSString* sizeV
                 [ro addObject:[[XTIfNode alloc] initWithCondition:test thenBlock:then elseBlock:nil location:loc]];
                 }
             j++;
+            }
+        hj = caps.count + reductions.count;
+        for (NSString* cn in tensorCaps)
+            {
+            if (readsOnly(cn))
+                {
+                XTASTNode* test = [[XTBinaryExprNode alloc]
+                    initWithOp:XTBinaryOpEq
+                          left:ident(@"__par_k")
+                         right:cast(i32T, [[XTLiteralIntNode alloc] initWithValue:(int64_t)hj location:loc])
+                      location:loc];
+                XTBlockNode* then = [[XTBlockNode alloc]
+                    initWithStatements:@[ [[XTReturnNode alloc]
+                                             initWithValues:@[ [[XTLiteralBoolNode alloc] initWithBool:YES location:loc] ]
+                                                   location:loc] ]
+                              location:loc];
+                [ro addObject:[[XTIfNode alloc] initWithCondition:test thenBlock:then elseBlock:nil location:loc]];
+                }
+            hj += tensorHidden(cn).count;
             }
         if (ro.count > 0)
             {
@@ -2631,6 +2730,13 @@ static void parGridSizeAlias(XTBlockNode* body, XTASTNode* size, NSString* sizeV
                 if (ra && rb && ![ra isEqualToString:rb] && !([ra isEqualToString:a] && [rb isEqualToString:b]))
                     [fresh addObject:[NSString stringWithFormat:@"%@|%@", fieldOf(a), fieldOf(b)]];
                 }
+        // A tensor expression's kernel (written by the compiler in the file
+        // `<tensor>`, XTParser+TensorKernels): `*`, so the par check takes its
+        // items as independent (each writes its own element of the result,
+        // which the kernel's caller made sure no operand overlaps) and says
+        // nothing about it.
+        if ([loc.filename isEqualToString:@"<tensor>"])
+            [fresh addObject:@"*"];
         impl.parFreshTensors = fresh.count ? fresh : nil;
         tensorGuard = [self parTensorGuardFor:caps types:frameTypes written:frame[@"memWritten"] fresh:fresh
                                       fieldOf:fieldOf at:loc];
@@ -2667,6 +2773,36 @@ static void parGridSizeAlias(XTBlockNode* body, XTASTNode* size, NSString* sizeV
         [site addObject:assign(member(pv, fieldOf(cn)), v)];
         [self blkNoteIdentifierUse:cn at:loc];
         [self.pfwNoted addObject:cn];
+        }
+    // Each tensor's storage, offset and strides, for its GPU form. A tensor
+    // with no storage yet (never made) leaves the elements null.
+    for (NSString* cn in tensorCaps)
+        {
+        NSArray<NSString*>* h = tensorHidden(cn);
+        XTASTNode* (^of)(NSString*) = ^XTASTNode*(NSString* m) {
+            return [[XTMemberAccessNode alloc] initWithBase:ident(cn) memberName:m isArrow:NO location:loc];
+        };
+        XTASTNode* (^ofStorage)(NSString*) = ^XTASTNode*(NSString* m) {
+            return [[XTMemberAccessNode alloc] initWithBase:of(@"_storage") memberName:m isArrow:NO location:loc];
+        };
+        XTType* ptrT = [self.typeTable typeForName:@"pointer"];
+        XTASTNode* has = [[XTBinaryExprNode alloc] initWithOp:XTBinaryOpNeq
+                                                         left:cast(ptrT, of(@"_storage"))
+                                                        right:cast(ptrT, [[XTLiteralIntNode alloc] initWithValue:0 location:loc])
+                                                     location:loc];
+        XTType* dT = [XTPointerType pointerToType:parTensorElement(frameTypes[cn], self.typeTable)];
+        XTBlockNode* set = [[XTBlockNode alloc]
+            initWithStatements:@[ assign(member(pv, h[0]), cast(dT, ofStorage(@"data"))),
+                                  assign(member(pv, h[1]), cast(i64T, ofStorage(@"bytes"))) ]
+                      location:loc];
+        [site addObject:[[XTIfNode alloc] initWithCondition:has thenBlock:set elseBlock:nil location:loc]];
+        [site addObject:assign(member(pv, h[2]), of(@"_offset"))];
+        for (NSUInteger k = 3; k < h.count; k++)
+            [site addObject:assign(member(pv, h[k]),
+                                   [[XTSubscriptExprNode alloc] initWithBase:of(@"_stride")
+                                                                       index:[[XTLiteralIntNode alloc] initWithValue:(int64_t)(k - 3)
+                                                                                                           location:loc]
+                                                                    location:loc])];
         }
     for (NSArray<NSString*>* r in reductions)
         {

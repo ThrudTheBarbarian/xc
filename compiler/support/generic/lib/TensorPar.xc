@@ -2,11 +2,12 @@
 //
 // The compiler turns each tensor expression (`a * b + c`, `t[.., ..] = x`,
 // `t += u`) into one kernel: a function that works out the broadcast shape,
-// and a block of the kind a CPU `par` block becomes, which computes every
-// element of the result from the operands in one pass. This file holds what
-// those kernels share: the shape checks and the run over the CPU's threads.
-// The compiler imports it, with Par.xc, into a unit that has a tensor
-// expression.
+// and `par` blocks that compute every element of the result from the
+// operands in one pass, wherever par runs them (the CPU's threads or a GPU).
+// A write into an f4 destination is a CPU block instead, whose threads cut
+// on bytes. This file holds what those kernels share: the shape checks and
+// the CPU block's run. The compiler imports it, with Par.xc, into a unit
+// that has a tensor expression.
 
 #if ARCH_m68k
 // The par runtime is not built for the Atari, which has no threads: a kernel's
@@ -30,6 +31,26 @@ class ParChunk : Object
     u8* parName(void)
     {
         return "par";
+    }
+    void merge(ParChunk* other)
+    {
+    }
+}
+// A kernel's par blocks run on the calling thread, and this is all of Par
+// they use.
+class Par : Object
+{
+    static void run(ParChunk* c, i64 lo, i64 hi)
+    {
+        if (hi <= lo)
+            return;
+        c.lo = lo;
+        c.hi = hi;
+        c.run();
+    }
+    static i64 spanOf(pointer p, i64 width, bool simd)
+    {
+        return -1;
     }
 }
 #else

@@ -1210,7 +1210,12 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
             }
         NSMutableArray* a = [NSMutableArray arrayWithObjects:@([self.spv glslImport]), @(g), nil];
         [a addObjectsFromArray:args];
-        [self setResult:i to:[self emit:SpvOpExtInst type:[self spvType:rt] args:a]];
+        uint32_t v = [self emit:SpvOpExtInst type:[self spvType:rt] args:a];
+        // abs of a narrow signed value wraps as the CPU's does (abs of -128
+        // as an i8 is -128).
+        if (g == GlslSAbs)
+            v = [self spvCanon:v type:rt];
+        [self setResult:i to:v];
         return YES;
         }
     // A function of the program: printed once, as a SPIR-V function.

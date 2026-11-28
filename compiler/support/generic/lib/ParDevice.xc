@@ -2532,6 +2532,12 @@ class ParDevice
         String* packs = packsOf(proto.gpuSource());
         if (packs != (String*)0)
             Log.info("par: %s: computes in %s on the GPU, converting in the kernel", gParBlock[bi], packs.cString());
+        // A block with tensors (`tz=` words): each indexed by its offset and
+        // strides in its storage, one buffer for every view of a storage.
+        u32 tensors = countWord(proto.gpuSource(), "tz=");
+        if (tensors > (u32)0)
+            Log.info("par: %s: tensors on the GPU: %u, strided (offset + sum of index * stride), one buffer for each storage",
+                     gParBlock[bi], tensors);
         // A block writing f4 elements: its threads' layout.
         if (l.pairs != (i64)0)
             Log.info("par: %s: f4 pairs per thread: %ld items a thread, each thread's first on the block's parity, so no two threads write one byte",
@@ -3072,6 +3078,25 @@ class ParDevice
     // Whether a block's source holds a GPU form: not empty, and not the
     // header alone a block with none carries (`// xcpar cpu buf=…`), which
     // is there only so bufferOverlap can check its arrays.
+    // How many times ` <word>` appears on a block source's header line.
+    static u32 countWord(u8* src, u8* word)
+        {
+        u32 n = (u32)0;
+        if (src == (u8*)0)
+            return n;
+        for (u32 at = (u32)0; src[at] != (u8)0 && src[at] != (u8)10; at = at + (u32)1)
+            {
+            if (at == (u32)0 || src[at - (u32)1] != (u8)' ')
+                continue;
+            u32 k = (u32)0;
+            while (word[k] != (u8)0 && src[at + k] == word[k])
+                k = k + (u32)1;
+            if (word[k] == (u8)0)
+                n = n + (u32)1;
+            }
+        return n;
+        }
+
     static bool hasKernel(u8* src)
         {
         if (src == (u8*)0 || src[0] == (u8)0)
@@ -3123,9 +3148,22 @@ class ParDevice
         i64 frW[16];
         i64 frK[16];
         u32 nfr = (u32)0;
+        // tz=<k>: captured array k is a tensor's storage, and two of those
+        // are ordered by the block's call site (two views of one storage
+        // that differ in layout run serially there), not here.
+        i64 tzId[16];
+        u32 ntz = (u32)0;
         u32 at = (u32)0;
         while (src[at] != (u8)0 && src[at] != (u8)10)
             {
+            if (src[at] == (u8)'t' && src[at + (u32)1] == (u8)'z' && src[at + (u32)2] == (u8)'='
+                && at > (u32)0 && src[at - (u32)1] == (u8)' ' && ntz < (u32)16)
+                {
+                at = at + (u32)3;
+                tzId[ntz] = num(src, &at);
+                ntz = ntz + (u32)1;
+                continue;
+                }
             if (src[at] == (u8)'b' && src[at + (u32)1] == (u8)'u' && src[at + (u32)3] == (u8)'=' && nbuf < (u32)16)
                 {
                 at = at + (u32)4;
@@ -3232,6 +3270,18 @@ class ParDevice
                 // An array the block's call site has already compared by
                 // range with every stored one: apart (PAR_LEN_CHECKED_AT_CALL).
                 if (len[i] == (i64)PAR_LEN_CHECKED_AT_CALL || len[j] == (i64)PAR_LEN_CHECKED_AT_CALL)
+                    continue;
+                // Two tensors' storages: the call site's guard ordered them.
+                bool tzi = false;
+                bool tzj = false;
+                for (u32 q = (u32)0; q < ntz; q = q + (u32)1)
+                    {
+                    if (tzId[q] == ivr[i])
+                        tzi = true;
+                    if (tzId[q] == ivr[j])
+                        tzj = true;
+                    }
+                if (tzi && tzj)
                     continue;
                 // One array, each item touching its own element in both.
                 if (ptr[i] == ptr[j] && wid[i] == wid[j] && fpOf[i] >= (i64)0 && fpOf[j] >= (i64)0)

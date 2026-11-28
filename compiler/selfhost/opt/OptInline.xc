@@ -427,6 +427,10 @@
         IRFunc* callee = self.funcNamed(m, c.name());
         if (callee == 0 || callee == caller)
             return (IRFunc*)0;
+        if (_inlKeepBitCasts && (c.name().equals(String.withCString("_xt_fpk_bits")) || c.name().equals(String.withCString("_xt_fpk_float"))
+                                 || c.name().equals(String.withCString("_xt_fpk_bits64")) || c.name().equals(String.withCString("xcF32Bits"))
+                                 || c.name().equals(String.withCString("xcF32FromBits"))))
+            return (IRFunc*)0;
         // C's noinline: kept a call (the reader marks it).
         if (callee.noInline())
             return (IRFunc*)0;

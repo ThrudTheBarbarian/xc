@@ -32,6 +32,7 @@
 #import <OptMem2Reg>
 #import <OptBlockLayout>
 #import <OptBlockMerge>
+#import <OptParTensorFields>
 #import <OptDeadCode>
 #import <OptDevirt>
 #import <OptReassociate>
@@ -184,6 +185,9 @@
         self.sqrtIntrinsic(m);
         self.inlineLeaves(m);
         if (_failed) return;
+        // A block's tensors, their accessors inlined: hidden fields in place
+        // of the header (the reference's XTIROptParTensorFields).
+        self.parTensorFields(m);
         // An inlined Math.sqrt brings its class's init guard into the loop,
         // a Call that kept every load there and the body two blocks. A kernel
         // never runs an initialiser (the printers skip those calls), so every
@@ -194,7 +198,9 @@
         _cseCrossBlock = true;
         self.redundantLoadCSE(m);
         _cseCrossBlock = false;
-        self.ifConvert(m);
+        // Not in the tensor copy (the reference explains).
+        if (_ptfMap == (Map*)0)
+            self.ifConvert(m);
         self.jumpThread(m);
         self.deadCode(m);
         self.strengthReduce(m);
@@ -277,6 +283,21 @@
         {
         _escTrips = n;
         }
+    // The kernel module of the blocks with tensors: each block's tensor
+    // fields for parTensorFields, the float bit casts kept as calls
+    // (OptParTensorFields.xc).
+    final void setTensorFields(Map* m)
+        {
+        _ptfMap = m;
+        _ptfOK = new Map();
+        _inlKeepBitCasts = m != (Map*)0;
+        }
+
+    final Map* tensorFieldsDone(void)
+        {
+        return _ptfOK;
+        }
+
     final Array* escChanged(void)
         {
         return _escChanged == (Array*)0 ? new Array() : _escChanged;

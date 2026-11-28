@@ -863,6 +863,11 @@ class ClassInfo
     // kernelModuleFrom:printed:trips:changed:.
     String* _kPrinted;
     Array* _kChanged;
+    // Each block's tensor fields (field index -> its hidden `_d` field) for
+    // the kernel module's par-tensor-fields pass, and what it did.
+    Map* _ptfMap;
+    Map* _ptfOK;
+    bool _parKOnly;      // the block being printed has tensors: its kernel copy alone speaks for it
 
     // A block's variant kernel, carried beside the plain one (the reference's
     // fillSourcesIn explains): the copy, the trips and its run functions.

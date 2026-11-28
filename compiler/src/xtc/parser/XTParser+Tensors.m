@@ -407,7 +407,7 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
                 [src appendString:c];
             }
         for (NSString* sig in self.tensorKernels ?: @[])
-            [src appendString:[XTParser tensorKernelSource:sig]];
+            [src appendString:[XTParser tensorKernelSource:sig goal:self.goalDefault]];
         XTLexer* lexer = [[XTLexer alloc] initWithSource:src filename:@"<tensor>" diagnostics:self.diagnostics];
         NSMutableArray<XTToken*>* toks = [[lexer tokenise] mutableCopy];
         if (toks.count && toks.lastObject.type == XTTokenEOF)

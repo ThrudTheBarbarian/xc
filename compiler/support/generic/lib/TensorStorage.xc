@@ -196,7 +196,21 @@ class TensorStorage
         s.count = n;
         s.bits = elemBits;
         s.bytes = (n * elemBits + 7) >> 3;
+#if ARCH_wasm32
+        // wasm32 measures a heap block for a GPU (Par.spanOf) as its count
+        // of elements times the size of the elements a kernel reads, so the
+        // elements are allocated as integers of their own width.
+        if (elemBits == 64)
+            s.data = (simd: u8*)new u64[n];
+        else if (elemBits == 32)
+            s.data = (simd: u8*)new u32[n];
+        else if (elemBits == 16)
+            s.data = (simd: u8*)new u16[n];
+        else
+            s.data = new u8[s.bytes];
+#else
         s.data = new u8[s.bytes];
+#endif
 #if ARCH_arm64 || ARCH_x86_64
         // f4 elements are indexed through an f4[], whose checks (under
         // -fbounds-check) count elements: the header holds n, as new f4[n]'s

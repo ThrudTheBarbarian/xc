@@ -2236,6 +2236,14 @@ class BeFact : Object
     // foldAll explains).
     bool _sgFoldAll;
 
+    // Par kernels only: each block's tensor fields and whether each run
+    // function's were all rewritten (parTensorFields).
+    Map* _ptfMap;
+    Map* _ptfOK;
+    // The kernel module of the blocks with tensors: the float bit casts the
+    // GPU printers know by name stay calls (the reference's keepBitCasts).
+    bool _inlKeepBitCasts;
+
     IRInsn* _ucIv;         // unrollChainLoops: the counter phi, its add and its compare
     IRInsn* _ucNext;
     IRInsn* _ucCmp;

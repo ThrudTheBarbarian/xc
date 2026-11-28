@@ -753,7 +753,12 @@
             a.add((Object*)Number.withU32(g));
             for (u32 i = (u32)0; i < args.count(); i = i + (u32)1)
                 a.add(args.get(i));
-            spvSetResult(ip, spvEmitR((u32)SPV_EXTINST, spvType(rt), a));
+            u32 v = spvEmitR((u32)SPV_EXTINST, spvType(rt), a);
+            // abs of a narrow signed value wraps as the CPU's does (the
+            // reference explains).
+            if (g == (u32)GLSL_SABS)
+                v = spvCanon(v, rt);
+            spvSetResult(ip, v);
             return true;
             }
         // A function of the program: printed once, as a SPIR-V function.

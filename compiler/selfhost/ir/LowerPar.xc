@@ -75,6 +75,11 @@
             // A :scan pass: its chunks own disjoint slices (#144).
             if (why == (String*)0 && parIsScanBlock(cls.substringBytes((u32)8, cls.byteLength() - (u32)8)))
                 continue;
+            // A tensor expression's kernel that no GPU can run runs on the
+            // CPU, unannounced. As the reference.
+            Set* tfr = Node.parFresh(cls);
+            if (why != (String*)0 && tfr != (Set*)0 && tfr.contains((Hashable*)String.withCString("*")))
+                continue;
             if (why == (String*)0)
                 {
                 // §4: the work items must not touch each other's data.
@@ -96,6 +101,10 @@
                 if (dep == (String*)0 && _parGuardList.count() > (u32)0)
                     _parGuards.set((Hashable*)cls, (Object*)_parGuardList);
                 _parGuardList = (Array*)0;
+                // A tensor expression's kernel: independent by construction.
+                // As the reference.
+                if (_parFreshNow != (Set*)0 && _parFreshNow.contains((Hashable*)String.withCString("*")))
+                    continue;
                 if (dep == (String*)0)
                     {
                     // A written block's call that may write a buffer from
@@ -348,6 +357,66 @@
             if ((IRValue*)_nibAddrs.get(i - (u32)1) == ea)
                 return (IRValue*)_nibIdx.get(i - (u32)1);
         return (IRValue*)0;
+        }
+
+    // The first maths function f calls whose GPU versions differ from the
+    // CPU's library (sin, cos, tan, atan, exp, ln, pow), as the source names
+    // it, or 0. As the reference's XTParTranscendentalIn.
+    final String* parTranscendentalIn(IRFunc* f)
+        {
+        for (u32 b = 0; b < f.blocks().count(); b++)
+            {
+            Array* ins = ((IRBlock*)f.blocks().get(b)).insns();
+            for (u32 i = 0; i < ins.count(); i++)
+                {
+                IRInsn* ci = (IRInsn*)ins.get(i);
+                if (!isName(ci.op(), "Call") || ci.ops().count() == 0)
+                    continue;
+                IROperand* o = (IROperand*)ci.ops().get(0);
+                if (o.kind() != (u8)OPK_SYM || o.name() == 0 || !o.name().hasPrefix(String.withCString("Math$")))
+                    continue;
+                String* m = o.name().substringFromByte((u32)5);
+                u32 cut = m.byteLength();
+                for (u32 q = (u32)0; q + (u32)1 < m.byteLength(); q = q + (u32)1)
+                    if (m.byteAt(q) == (u8)'_' && m.byteAt(q + (u32)1) == (u8)'_')
+                        {
+                        cut = q;
+                        break;
+                        }
+                m = m.substringBytes((u32)0, cut);
+                if (m.equals(String.withCString("sin")) || m.equals(String.withCString("cos")) || m.equals(String.withCString("tan"))
+                    || m.equals(String.withCString("atan")) || m.equals(String.withCString("exp")) || m.equals(String.withCString("ln"))
+                    || m.equals(String.withCString("pow")))
+                    {
+                    String* shown = String.withCString("Math.");
+                    shown.append(m);
+                    return shown;
+                    }
+                }
+            }
+        return (String*)0;
+        }
+
+    // Does the function write f4 tensor elements (a call of an f4 tensor
+    // class's `_set`)? As the reference's XTParWritesF4Tensor.
+    final bool parWritesF4Tensor(IRFunc* f)
+        {
+        for (u32 b = 0; b < f.blocks().count(); b++)
+            {
+            Array* ins = ((IRBlock*)f.blocks().get(b)).insns();
+            for (u32 i = 0; i < ins.count(); i++)
+                {
+                IRInsn* ci = (IRInsn*)ins.get(i);
+                if (!isName(ci.op(), "Call") || ci.ops().count() == 0)
+                    continue;
+                IROperand* o = (IROperand*)ci.ops().get(0);
+                if (o.kind() != (u8)OPK_SYM || o.name() == 0)
+                    continue;
+                if (o.name().hasPrefix(String.withCString("__tensor_f4_")) && o.name().hasSuffix(String.withCString("$_set")))
+                    return true;
+                }
+            }
+        return false;
         }
 
     // Does the function, or one it calls, use a tensor (a call of one of the
@@ -3008,6 +3077,13 @@
 
     final IRModule* parKernelModuleV(u32 trips)
         {
+        return parKernelModuleVT(trips, false);
+        }
+
+    // tensor: the copy the blocks with tensors are printed from (the
+    // reference's tensor: explains).
+    final IRModule* parKernelModuleVT(u32 trips, bool tensor)
+        {
         // Nothing to render without a block: the round trip prints and
         // reparses the whole module, and a program with a 64M-element global
         // took two minutes and 23 GB in it for no kernel at all.
@@ -3040,6 +3116,19 @@
                 }
             }
         if (work.count() == (u32)0) return (IRModule*)0;
+        // The tensor copy keeps ParSoftFloat's routines (the reference
+        // explains).
+        if (tensor)
+            for (u32 i = (u32)0; i < copy.funcs().count(); i = i + (u32)1)
+                {
+                IRFunc* f = (IRFunc*)copy.funcs().get(i);
+                if ((f.name().hasPrefix(String.withCString("xcF")) || f.name().hasPrefix(String.withCString("xcSf")))
+                    && seen.get((Hashable*)f.name()) == (Object*)0)
+                    {
+                    work.add((Object*)f);
+                    seen.set((Hashable*)f.name(), (Object*)f.name());
+                    }
+                }
         while (work.count() > (u32)0)
             {
             IRFunc* f = (IRFunc*)work.get(work.count() - (u32)1);
@@ -3070,8 +3159,15 @@
             copy.funcs().add(keep.get(i));
         Opt* opt = Opt.atLevel((u32)3, OptProfile.forTarget(String.withCString("arm64")));
         opt.setEscTrips(trips);
+        if (tensor)
+            opt.setTensorFields(_ptfMap);
         opt.parKernels(copy);
         if (opt.failed()) return (IRModule*)0;
+        if (tensor)
+            {
+            _ptfOK = opt.tensorFieldsDone();
+            return copy;
+            }
         _kChanged = opt.escChanged();
         return copy;
         }
@@ -3080,6 +3176,14 @@
     // declines (the reference explains). The printers read _m for context.
     final String* parPtxK(IRFunc* f, IRFunc* kf, IRModule* km)
         {
+        if (_parKOnly)
+            {
+            IRModule* sk = _m;
+            _m = km;
+            String* rk = self.parPtx(kf);
+            _m = sk;
+            return rk;
+            }
         if (kf != (IRFunc*)0)
             {
             IRModule* sm = _m;
@@ -3093,6 +3197,14 @@
         }
     final Array* parSpirvK(IRFunc* f, IRFunc* kf, IRModule* km)
         {
+        if (_parKOnly)
+            {
+            IRModule* sk = _m;
+            _m = km;
+            bool okk = self.parSpirv(kf);
+            _m = sk;
+            return okk ? _sOut : (Array*)0;
+            }
         if (kf != (IRFunc*)0)
             {
             IRModule* sm = _m;
@@ -3106,6 +3218,14 @@
         }
     final String* parMslK(IRFunc* f, IRFunc* kf, IRModule* km)
         {
+        if (_parKOnly)
+            {
+            IRModule* sk = _m;
+            _m = km;
+            String* rk = self.parMsl(kf);
+            _m = sk;
+            return rk;
+            }
         if (kf != (IRFunc*)0)
             {
             IRModule* sm = _m;
@@ -3119,6 +3239,14 @@
         }
     final String* parWgslK(IRFunc* f, IRFunc* kf, IRModule* km)
         {
+        if (_parKOnly)
+            {
+            IRModule* sk = _m;
+            _m = km;
+            bool okk = self.parWgsl(kf);
+            _m = sk;
+            return okk ? _wgOut : (String*)0;
+            }
         if (kf != (IRFunc*)0)
             {
             IRModule* sm = _m;
@@ -3133,6 +3261,32 @@
 
     final void parFillSources()
         {
+        // Each block's tensor fields, by their hidden fields' names (the
+        // parser's `__par_<t>_d` and the rest follow it). As the reference.
+        _ptfMap = new Map();
+        for (u32 i = (u32)0; i < _m.funcs().count(); i = i + (u32)1)
+            {
+            IRFunc* f = (IRFunc*)_m.funcs().get(i);
+            if (f.parKernel() != (u8)PARK_BLOCK || !f.name().hasSuffix(String.withCString("$run")))
+                continue;
+            Array* names = parIvarNames(f.name().substringBytes((u32)0, f.name().byteLength() - (u32)4));
+            Map* fm = new Map();
+            for (u32 k = (u32)0; k < names.count(); k = k + (u32)1)
+                {
+                String* dn = String.withCString("__par_");
+                dn.append((String*)names.get(k));
+                dn.appendCString("_d");
+                for (u32 q = (u32)0; q < names.count(); q = q + (u32)1)
+                    if (((String*)names.get(q)).equals(dn))
+                        {
+                        fm.set((Hashable*)String.withI64((i64)(k + (u32)1)), (Object*)Number.withI64((i64)(q + (u32)1)));
+                        break;
+                        }
+                }
+            if (fm.count() > (u32)0)
+                _ptfMap.set((Hashable*)f.name(), (Object*)fm);
+            }
+        _ptfOK = new Map();
         IRModule* kmod = parKernelModule();
         Map* kfns = new Map();
         if (kmod != (IRModule*)0)
@@ -3175,19 +3329,28 @@
                             _kvFns.set((Hashable*)g.name(), (Object*)g);
                     }
             }
+        // The blocks with tensors, from a copy of their own.
+        IRModule* ktmod = kmod != (IRModule*)0 && _ptfMap.count() > (u32)0 ? parKernelModuleVT((u32)0, true) : (IRModule*)0;
+        Map* ktfns = new Map();
+        if (ktmod != (IRModule*)0)
+            for (u32 i = (u32)0; i < ktmod.funcs().count(); i = i + (u32)1)
+                ktfns.set((Hashable*)((IRFunc*)ktmod.funcs().get(i)).name(), ktmod.funcs().get(i));
         for (u32 i = (u32)0; i < _m.funcs().count(); i = i + (u32)1)
             {
             IRFunc* f = (IRFunc*)_m.funcs().get(i);
             if (f.parKernel() != (u8)PARK_BLOCK)
                 continue;
             // Its arrays of structs as arrays of words, in the copies the
-            // kernels are printed from (parWordStructs).
-            IRFunc* kf = (IRFunc*)kfns.get((Hashable*)f.name());
+            // kernels are printed from (parWordStructs). A block with tensors
+            // is printed from the tensor copy.
+            bool tblock = ktmod != (IRModule*)0 && _ptfMap.get((Hashable*)f.name()) != (Object*)0;
+            IRModule* km = tblock ? ktmod : kmod;
+            IRFunc* kf = (IRFunc*)(tblock ? ktfns : kfns).get((Hashable*)f.name());
             IRModule* sm = _m;
             _mWordWhy = (String*)0;
             if (kf != (IRFunc*)0)
                 {
-                _m = kmod;
+                _m = km;
                 _mWordWhy = parWordStructs(kf);
                 }
             IRFunc* kvf = _kvFns.count() > (u32)0 ? (IRFunc*)_kvFns.get((Hashable*)f.name()) : (IRFunc*)0;
@@ -3197,11 +3360,12 @@
                 parWordStructs(kvf);
                 }
             _m = sm;
-            parFillBlock(f, kf, kmod);
+            parFillBlock(f, kf, km);
             _mWordWhy = (String*)0;
             }
         _kvMod = (IRModule*)0;
         _kvFns = (Map*)0;
+        _ptfMap = (Map*)0;
         }
 
     // The IR outliner's blocks (stage 4): each made after lowering, in the
@@ -4112,6 +4276,7 @@
             if (parSymHasPrefix((IRSymbol*)_m.syms().get(j), fastTag))
                 _mFast = true;
         if (_mFast) tag = fastTag;
+        bool speedGoal = _mFast;
         // A block that computes in a pack rounds each operation to it, its
         // goal speed or not (as on the CPU): its kernels take the precise
         // forms of the float operations (correctly rounded division, no
@@ -4207,6 +4372,24 @@
         IRFunc* kfUse = kf;
         if (kf != (IRFunc*)0 && kmod != (IRModule*)0 && parUnlocatedGlobal(kmod, _m, kf, fcls) != (String*)0)
             kfUse = (IRFunc*)0;
+        // A block with tensors has a form only from the kernel module, each
+        // tensor's elements marked `tz=<ivar>` (the reference explains).
+        bool touches = parTouchesTensor(f, new Map());
+        Object* tok = _ptfOK != (Map*)0 ? _ptfOK.get((Hashable*)f.name()) : (Object*)0;
+        bool tensorK = touches && kfUse != (IRFunc*)0 && kmod != (IRModule*)0 && tok != (Object*)0
+            && ((String*)tok).equals(String.withCString("1"));
+        _parKOnly = tensorK;
+        if (tensorK)
+            {
+            // In field order: the map was filled in it (insertion order).
+            Map* tm = (Map*)_ptfMap.get((Hashable*)f.name());
+            Array* keys = tm.allKeys();
+            for (u32 q = (u32)0; q < keys.count(); q = q + (u32)1)
+                {
+                _parExtraMeta.appendCString(" tz=");
+                _parExtraMeta.append(String.withI64(((Number*)tm.get((Hashable*)keys.get(q))).asI64() - (i64)3));
+                }
+            }
         bool serialBlock = _parSerial != (Set*)0 && _parSerial.contains((Hashable*)fcls);
         // A global its run could not locate: no form at all, and that reason.
         String* lost = serialBlock ? (String*)0 : parUnlocatedGlobal(_m, _m, f, fcls);
@@ -4231,10 +4414,29 @@
         Object* fp4 = _parPairs != (Map*)0 ? _parPairs.get((Hashable*)fcls) : (Object*)0;
         if (!serialBlock && lost == (String*)0 && !arrRed && !scanPass && fp4 != (Object*)0 && ((Number*)fp4).asU32() == (u32)2)
             lostWhy = String.withCString("it writes f4 array elements, two to a byte, at places its work items cannot keep to whole bytes");
-        // A block that uses a tensor has no form: GPU kernels take none yet.
+        // A block that uses a tensor its kernel could not take as buffers
+        // and scalars has no form, nor one that writes f4 tensor elements.
         // As the reference.
-        if (lostWhy == (String*)0 && !serialBlock && lost == (String*)0 && !arrRed && !scanPass && parTouchesTensor(f, new Map()))
-            lostWhy = String.withCString("it reads or writes tensor elements, which GPU kernels do not take yet");
+        bool tensorF4 = touches && parWritesF4Tensor(f);
+        if (lostWhy == (String*)0 && !serialBlock && lost == (String*)0 && !arrRed && !scanPass && touches && (!tensorK || tensorF4))
+            lostWhy = String.withCString(tensorF4
+                ? "it writes f4 tensor elements, two to a byte, which its GPU threads cannot keep to whole bytes"
+                : "it uses a tensor other than by its elements (passed to a call, or its shape read), which GPU kernels do not take");
+        // A tensor expression's kernel that calls sin, cos, tan, atan, exp,
+        // ln or pow keeps the CPU unless its goal is speed (the reference
+        // explains).
+        Set* tfr = Node.parFresh(fcls);
+        bool tensorKernel = tfr != (Set*)0 && tfr.contains((Hashable*)String.withCString("*"));
+        if (lostWhy == (String*)0 && !serialBlock && lost == (String*)0 && !arrRed && !scanPass && tensorKernel && !speedGoal)
+            {
+            String* tn = parTranscendentalIn(f);
+            if (tn != (String*)0)
+                {
+                lostWhy = String.withCString("it calls ");
+                lostWhy.append(tn);
+                lostWhy.appendCString(", whose GPU versions differ from the CPU's, and its goal is accuracy");
+                }
+            }
         bool noForms = serialBlock || lostWhy != (String*)0;
         _mWhy = lostWhy;
         String* mslText = _parMetal && !noForms ? parMslK(f, kfUse, kmod) : (String*)0;
@@ -4249,9 +4451,10 @@
         _mWhy = arrRed ? arrWhy : lostWhy;
         Array* spv = _parSPIRV && !noForms && !arrRed ? parSpirvK(f, kfUse, kmod) : (Array*)0;
         spvWhy = _mWhy;
+        _parKOnly = false;
         // The variant of each form there is (`trips=<n>` on its header line),
         // printed from the variant copy with no fallback. As the reference.
-        IRFunc* kvf = noForms || _kvFns == (Map*)0 ? (IRFunc*)0 : (IRFunc*)_kvFns.get((Hashable*)f.name());
+        IRFunc* kvf = noForms || tensorK || _kvFns == (Map*)0 ? (IRFunc*)0 : (IRFunc*)_kvFns.get((Hashable*)f.name());
         String* vmsl = (String*)0;
         String* vptx = (String*)0;
         String* vwgsl = (String*)0;
@@ -4350,8 +4553,8 @@
             String* why = _mWhy;
             w.append(why != (String*)0 ? why : String.withCString("its GPU version cannot express something it uses yet"));
             // A :scan's passes are the compiler's, not written blocks: they
-            // say nothing (#144).
-            if (!parIsScanBlock(cls.substringBytes((u32)8, cls.byteLength() - (u32)8)))
+            // say nothing (#144), nor do a tensor expression's kernels.
+            if (!parIsScanBlock(cls.substringBytes((u32)8, cls.byteLength() - (u32)8)) && !tensorKernel)
                 self.warnAtNode(String.withCString(lifted ? "par-auto" : "par-gpu"), w, (Node*)_classDecls.get((Hashable*)cls));
             }
         // -Wpar-fields (#146): on a target with a GPU, the fields of each

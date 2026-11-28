@@ -262,6 +262,10 @@ static NSSet<NSValue*>* XTIRCyclicBlocks(XTIRFunction* fn)
     XTIRFunction* callee = fnByName[sym.name];
     if (!callee || callee == caller)
         return nil; // unknown body / self
+    if (self.keepBitCasts && ([sym.name isEqualToString:@"_xt_fpk_bits"] || [sym.name isEqualToString:@"_xt_fpk_float"] ||
+                              [sym.name isEqualToString:@"_xt_fpk_bits64"] || [sym.name isEqualToString:@"xcF32Bits"] ||
+                              [sym.name isEqualToString:@"xcF32FromBits"]))
+        return nil;
     // A subscript check inlines only after bounds-elide, and then nothing else.
     BOOL isCheck = XTIRRuntimeInlinesWithChecks(sym.name);
     if (isCheck != self.checksOnly)

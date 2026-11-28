@@ -54,6 +54,14 @@ static NSString* XTKPtr(NSString* e)
     return [e isEqualToString:@"f4"] ? @"f4[]" : [XTKSource(e) stringByAppendingString:@"*"];
     }
 
+// The same, `simd:`: the par blocks' buffers are a storage's elements,
+// page-aligned, so a GPU runtime knows their size on every target (wasm32
+// counts a heap block's bytes only for a `simd:` pointer).
+static NSString* XTKSimdPtr(NSString* e)
+    {
+    return [@"simd: " stringByAppendingString:XTKPtr(e)];
+    }
+
 static NSString* XTKClass(NSString* e, NSInteger r)
     {
     return [NSString stringWithFormat:@"__tensor_%@_%ld", [e stringByReplacingOccurrencesOfString:@"$" withString:@"_"],
@@ -153,7 +161,21 @@ typedef struct
     NSInteger R;
     __unsafe_unretained NSString* er;
     int mode;
+    // Modes 2 and 3 (a par block's item `i`, flat or decomposed into `j<k>`):
+    // the destination's own element read from rb (in place) or eb (into a
+    // temporary).
+    BOOL fromEb;
     } XTKGen;
+
+// `base + j0 * <st>0 + ... + j<R-1> * <st><R-1>`: an element's index at a
+// decomposed item.
+static NSString* XTKSum(NSString* base, NSString* st, NSInteger R)
+    {
+    NSMutableString* s = [NSMutableString stringWithString:base];
+    for (NSInteger k = 0; k < R; k++)
+        [s appendFormat:@" + j%ld * %@%ld", (long)k, st, (long)k];
+    return s;
+    }
 
 // `text`, of type `from`, as a value of type `to`.
 static NSString* XTKAs(NSString* text, NSString* from, NSString* to)
@@ -188,6 +210,12 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
         if ([t hasPrefix:@"s:"])
             return [NSString stringWithFormat:@"v%lu", (unsigned long)i];
         BOOL f4 = [e isEqualToString:@"f4"];
+        if (g->mode == 2)
+            return [NSString stringWithFormat:@"b%lu[o%lu + i]", (unsigned long)i, (unsigned long)i];
+        if (g->mode == 3)
+            return [NSString stringWithFormat:@"b%lu[%@]", (unsigned long)i,
+                                              XTKSum([NSString stringWithFormat:@"o%lu", (unsigned long)i],
+                                                     [NSString stringWithFormat:@"s%lu_", (unsigned long)i], R)];
         if (g->mode == 0)
             return f4 ? [NSString stringWithFormat:@"b%lu[o%lu + (u64)i]", (unsigned long)i, (unsigned long)i]
                       : [NSString stringWithFormat:@"q%lu[i]", (unsigned long)i];
@@ -200,6 +228,11 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
         {
         *type = g->er;
         BOOL f4 = [g->er isEqualToString:@"f4"];
+        NSString* d = g->fromEb ? @"e" : @"r";
+        if (g->mode == 2)
+            return [NSString stringWithFormat:@"%@b[%@o + i]", d, d];
+        if (g->mode == 3)
+            return [NSString stringWithFormat:@"%@b[%@]", d, XTKSum([d stringByAppendingString:@"o"], [d stringByAppendingString:@"s"], R)];
         if (g->mode == 0)
             return f4 ? @"eb[eo + (u64)i]" : @"pe[i]";
         NSString* outer = R == 1 ? @"eo" : [NSString stringWithFormat:@"e%ld", (long)(R - 2)];
@@ -250,7 +283,7 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
     return [NSString stringWithFormat:@"(%@ %@ %@)", XTKAs(l, lt, E), op, XTKAs(r, rt, E)];
     }
 
-+ (NSString*)tensorKernelSource:(NSString*)sig
++ (NSString*)tensorChunkKernelSource:(NSString*)sig
     {
     NSArray<NSString*>* tk = [sig componentsSeparatedByString:@" "];
     NSMutableArray<NSString*>* kind = [NSMutableArray array];
@@ -265,7 +298,7 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
     NSInteger R = [dc substringFromIndex:dc.length - 1].integerValue;
     NSString* er = set ? XTKAfter(tk[0], 1) : nil;
     // The value's type, from a first walk of the tree.
-    XTKGen g = { tk, kind, elem, rank, 1, 0, R, er ?: @"", 0 };
+    XTKGen g = { tk, kind, elem, rank, 1, 0, R, er ?: @"", 0, NO };
     NSString* vt = nil;
     (void)XTKExpr(&g, &vt);
     if (!er)
@@ -537,6 +570,242 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
         }
     [s appendFormat:@"c.flat_ = flat;\n_xt_tensor_run((ParChunk*)c, flat ? (i64)total : (i64)n0, total, serial);\nreturn%@;\n}\n",
                     set ? @"" : @" d"];
+    return s;
+    }
+
+/****************************************************************************\
+|* A kernel as par blocks (T3b), so a tensor expression runs where par
+|* decides: the CPU's threads, a GPU (Metal, CUDA, Vulkan, WebGPU), or the
+|* calling thread. Each helper below holds the loop over the result's
+|* elements twice: as a par block, one for the contiguous case (every
+|* operand and the destination contiguous with the result's shape: element
+|* i at offset + i) and one strided (i decomposed into the result's indices
+|* j<k>, each operand at offset + sum of j<k> * stride<k>, a broadcast
+|* dimension's stride 0), and as a plain loop marked `: serial` that small
+|* results (under 32768 elements) and destinations that repeat an element run
+|* on the calling thread. Each operand is its storage's elements (a whole
+|* buffer, shared by every view of the storage), an offset and strides. The
+|* helpers: `__tkr_` writes the result (in place, `d` reading the element it
+|* writes); for a write whose operand may overlap its destination,
+|* `__tkt_` computes into a contiguous temporary (`d` read from the real
+|* destination) and `__tkq_` copies the temporary in. The par blocks are
+|* written in `<tensor>`, so the par check takes them as independent (each
+|* item writes its own element) and says nothing about them. A write into an
+|* f4 destination keeps the CPU block above (tensorChunkKernelSource:): its
+|* threads cut on bytes by the destination's parity, which a par block's
+|* header cannot carry. Mirrored in the port's parser, text for text.
+\****************************************************************************/
++ (NSString*)tensorKernelSource:(NSString*)sig goal:(NSUInteger)goal
+    {
+    NSArray<NSString*>* tk = [sig componentsSeparatedByString:@" "];
+    NSMutableArray<NSString*>* kind = [NSMutableArray array];
+    NSMutableArray<NSString*>* elem = [NSMutableArray array];
+    NSMutableArray<NSNumber*>* rank = [NSMutableArray array];
+    XTKLeaves(tk, kind, elem, rank);
+    NSString* h = [self tensorKernelName:sig];
+    BOOL set = [tk[0] hasPrefix:@"set:"];
+    BOOL reads = [tk containsObject:@"d"];
+    NSString* dc = [self tensorKernelClasses:sig][0];
+    NSInteger R = [dc substringFromIndex:dc.length - 1].integerValue;
+    NSString* er = set ? XTKAfter(tk[0], 1) : nil;
+    XTKGen g = { tk, kind, elem, rank, 1, 0, R, er ?: @"", 0, NO };
+    NSString* vt = nil;
+    (void)XTKExpr(&g, &vt);
+    if (!er)
+        er = vt;
+    BOOL f4 = [er isEqualToString:@"f4"];
+    if (set && f4)
+        return [self tensorChunkKernelSource:sig];
+    NSUInteger n = kind.count;
+    NSString* P = XTKSimdPtr(er);
+    NSString* goalAttr = goal == 1 ? @" :goal(speed)" : @" :goal(accuracy)";
+    NSMutableString* s = [NSMutableString string];
+
+    // The operands as a helper's parameters, and as its caller's arguments;
+    // the result's dimensions, the same.
+    NSMutableString* opParams = [NSMutableString string];
+    NSMutableString* opArgs = [NSMutableString string];
+    for (NSUInteger i = 0; i < n; i++)
+        {
+        if ([kind[i] isEqualToString:@"s"])
+            {
+            [opParams appendFormat:@", %@ v%lu", XTKSource(elem[i]), (unsigned long)i];
+            [opArgs appendFormat:@", x%lu", (unsigned long)i];
+            continue;
+            }
+        [opParams appendFormat:@", %@ b%lu, u64 o%lu", XTKSimdPtr(elem[i]), (unsigned long)i, (unsigned long)i];
+        [opArgs appendFormat:@", b%lu, o%lu", (unsigned long)i, (unsigned long)i];
+        for (NSInteger k = 0; k < R; k++)
+            {
+            [opParams appendFormat:@", u64 s%lu_%ld", (unsigned long)i, (long)k];
+            [opArgs appendFormat:@", s%lu_%ld", (unsigned long)i, (long)k];
+            }
+        }
+    NSMutableString* dimParams = [NSMutableString string];
+    NSMutableString* dims = [NSMutableString string];
+    NSMutableString* total = [NSMutableString string];
+    for (NSInteger k = 0; k < R; k++)
+        {
+        [dimParams appendFormat:@", u64 n%ld", (long)k];
+        [dims appendFormat:@"%@n%ld", k ? @", " : @"", (long)k];
+        [total appendFormat:@"%@n%ld", k ? @" * " : @"", (long)k];
+        }
+    NSString* (^strides)(NSString*) = ^NSString*(NSString* p) {
+        NSMutableString* t = [NSMutableString string];
+        for (NSInteger k = 0; k < R; k++)
+            [t appendFormat:@", u64 %@%ld", p, (long)k];
+        return t;
+    };
+    NSString* (^value)(int, BOOL) = ^NSString*(int mode, BOOL fromEb) {
+        XTKGen gv = { tk, kind, elem, rank, 1, 0, R, er, mode, fromEb };
+        NSString* t = nil;
+        NSString* v = XTKExpr(&gv, &t);
+        return XTKAs(v, t, er);
+    };
+    // Item i as the result's indices, the last varying fastest: in 32-bit
+    // division while the result has fewer than 2^32 elements (a GPU divides
+    // 64-bit integers in software, and every CPU divides 32-bit ones faster).
+    NSMutableString* decomp = [NSMutableString string];
+    if (R == 1)
+        [decomp appendString:@"u64 j0 = i;\n"];
+    else
+        {
+        for (NSInteger k = 0; k < R; k++)
+            [decomp appendFormat:@"u64 j%ld = 0;\n", (long)k];
+        [decomp appendString:@"if (total <= 4294967295)\n{\nu32 r = (u32)i;\n"];
+        for (NSInteger k = R - 1; k > 0; k--)
+            [decomp appendFormat:@"j%ld = r %% (u32)n%ld;\nr = r / (u32)n%ld;\n", (long)k, (long)k, (long)k];
+        [decomp appendString:@"j0 = r;\n}\nelse\n{\nu64 r = i;\n"];
+        for (NSInteger k = R - 1; k > 0; k--)
+            [decomp appendFormat:@"j%ld = r %% n%ld;\nr = r / n%ld;\n", (long)k, (long)k, (long)k];
+        [decomp appendString:@"j0 = r;\n}\n"];
+        }
+    void (^helper)(NSString*, NSString*, NSString*, NSString*, NSString*, NSString*) =
+        ^(NSString* name, NSString* params, NSString* fw, NSString* fv, NSString* nw, NSString* nv) {
+          [s appendFormat:@"void %@_%@(%@%@, bool flat, u64 total, bool serial)\n{\n", name, h, params, dimParams];
+          [s appendString:@"if (serial || total < 32768)\n{\nif (flat)\n{\n"];
+          [s appendFormat:@"for (u64 i in 0..total) : serial\n%@ = %@;\n}\nelse\n{\n", fw, fv];
+          [s appendFormat:@"for (u64 i in 0..total) : serial\n{\n%@%@ = %@;\n}\n}\nreturn;\n}\n", decomp, nw, nv];
+          [s appendFormat:@"if (flat)\n{\npar tensor_contiguous%@\n{\nfor (u64 i in 0..total)\n%@ = %@;\n}\n}\n", goalAttr, fw, fv];
+          [s appendFormat:@"else\n{\npar tensor_strided%@\n{\nfor (u64 i in 0..total)\n{\n%@%@ = %@;\n}\n}\n}\n}\n", goalAttr,
+                          decomp, nw, nv];
+        };
+    NSString* inFlat = set ? @"rb[ro + i]" : @"rb[i]";
+    NSString* inNest = set ? [NSString stringWithFormat:@"rb[%@]", XTKSum(@"ro", @"rs", R)] : @"rb[i]";
+    helper(@"__tkr", set ? [NSString stringWithFormat:@"%@ rb, u64 ro%@%@", P, strides(@"rs"), opParams]
+                         : [NSString stringWithFormat:@"%@ rb%@", P, opParams],
+           inFlat, value(2, NO), inNest, value(3, NO));
+    // An operand over the destination's storage goes through a temporary,
+    // then into the destination: at another offset or with other strides it
+    // would read elements this write has changed, and with the same layout
+    // the destination and the operand are one buffer twice over, which par
+    // runs on one thread (two of its arrays overlap, one written).
+    BOOL any = NO;
+    for (NSUInteger i = 0; i < n; i++)
+        if (set && [kind[i] isEqualToString:@"t"] && [elem[i] isEqualToString:er])
+            any = YES;
+    if (any)
+        {
+        NSString* eParams = reads ? [NSString stringWithFormat:@", %@ eb, u64 eo%@", P, strides(@"es")] : @"";
+        helper(@"__tkt", [NSString stringWithFormat:@"%@ tb%@%@", P, eParams, opParams], @"tb[i]", value(2, YES), @"tb[i]",
+               value(3, YES));
+        helper(@"__tkq", [NSString stringWithFormat:@"%@ rb, u64 ro%@, %@ tb", P, strides(@"rs"), P], @"rb[ro + i]", @"tb[i]",
+               inNest, @"tb[i]");
+        }
+
+    // The function: the shape, the destination, the operands, the run.
+    NSMutableString* params = [NSMutableString string];
+    if (set)
+        [params appendFormat:@"%@ d", dc];
+    for (NSUInteger i = 0; i < n; i++)
+        {
+        if (params.length)
+            [params appendString:@", "];
+        if ([kind[i] isEqualToString:@"s"])
+            [params appendFormat:@"%@ x%lu", XTKSource(elem[i]), (unsigned long)i];
+        else
+            [params appendFormat:@"%@ x%lu", XTKClass(elem[i], rank[i].integerValue), (unsigned long)i];
+        }
+    [s appendFormat:@"%@ __tk_%@(%@)\n{\n", set ? @"void" : dc, h, params];
+    for (NSInteger k = 0; k < R; k++)
+        [s appendFormat:@"u64 n%ld = %@;\n", (long)k, set ? [NSString stringWithFormat:@"d._shape[%ld]", (long)k] : @"1"];
+    for (NSUInteger i = 0; i < n; i++)
+        {
+        if (![kind[i] isEqualToString:@"t"])
+            continue;
+        NSInteger r = rank[i].integerValue;
+        for (NSInteger j = 0; j < r; j++)
+            {
+            NSInteger k = R - r + j;
+            if (set)
+                [s appendFormat:@"_xt_tensor_bset(n%ld, x%lu._shape[%ld], %ld);\n", (long)k, (unsigned long)i, (long)j, (long)k];
+            else
+                [s appendFormat:@"n%ld = _xt_tensor_bdim(n%ld, x%lu._shape[%ld], %ld);\n", (long)k, (long)k, (unsigned long)i,
+                                (long)j, (long)k];
+            }
+        }
+    if (!set)
+        [s appendFormat:@"%@ d = %@_make(%@);\n", dc, dc, dims];
+    [s appendFormat:@"u64 total = %@;\nif (total == 0)\nreturn%@;\n", total, set ? @"" : @" d"];
+    NSString* cast = [NSString stringWithFormat:@"(%@)", P];
+    [s appendFormat:@"%@ rb = %@d._storage.data;\n", P, cast];
+    // Each operand's elements, offset and strides against the result's
+    // dimensions: a dimension it lacks, or one of size 1, repeats (stride 0).
+    // The contiguous block needs every operand contiguous, with the result's
+    // shape.
+    NSMutableString* flat = [NSMutableString stringWithString:set || reads ? @"d.isContiguous()" : @"true"];
+    for (NSUInteger i = 0; i < n; i++)
+        {
+        if ([kind[i] isEqualToString:@"s"])
+            continue;
+        NSInteger r = rank[i].integerValue;
+        [s appendFormat:@"%@ b%lu = (%@)x%lu._storage.data;\nu64 o%lu = x%lu._offset;\n", XTKSimdPtr(elem[i]), (unsigned long)i,
+                        XTKSimdPtr(elem[i]), (unsigned long)i, (unsigned long)i, (unsigned long)i];
+        for (NSInteger k = 0; k < R; k++)
+            {
+            NSInteger j = k - (R - r);
+            if (j < 0)
+                [s appendFormat:@"u64 s%lu_%ld = 0;\n", (unsigned long)i, (long)k];
+            else
+                [s appendFormat:@"u64 s%lu_%ld = x%lu._shape[%ld] == 1 ? 0 : x%lu._stride[%ld];\n", (unsigned long)i, (long)k,
+                                (unsigned long)i, (long)j, (unsigned long)i, (long)j];
+            }
+        if (r < R)
+            [flat setString:@"false"];
+        else if (![flat isEqualToString:@"false"])
+            {
+            [flat appendFormat:@" && x%lu.isContiguous()", (unsigned long)i];
+            for (NSInteger k = 0; k < R; k++)
+                [flat appendFormat:@" && x%lu._shape[%ld] == n%ld", (unsigned long)i, (long)k, (long)k];
+            }
+        }
+    [s appendFormat:@"bool flat = %@;\n", flat];
+    NSMutableString* dStrides = [NSMutableString string];
+    for (NSInteger k = 0; k < R; k++)
+        [dStrides appendFormat:@", d._stride[%ld]", (long)k];
+    if (set)
+        {
+        // A destination that repeats an element (a broadcast view) is
+        // written in order.
+        [s appendString:@"bool serial = d.__repeats();\n"];
+        if (any)
+            {
+            [s appendString:@"bool alias = false;\n"];
+            for (NSUInteger i = 0; i < n; i++)
+                {
+                if (![kind[i] isEqualToString:@"t"] || ![elem[i] isEqualToString:er])
+                    continue;
+                [s appendFormat:@"if (x%lu._storage == d._storage)\nalias = true;\n", (unsigned long)i];
+                }
+            [s appendFormat:@"if (alias)\n{\n%@ t = %@_make(%@);\n%@ tb = %@t._storage.data;\n", dc, dc, dims, P, cast];
+            [s appendFormat:@"__tkt_%@(tb%@%@, %@, flat, total, false);\n", h,
+                            reads ? [NSString stringWithFormat:@", rb, d._offset%@", dStrides] : @"", opArgs, dims];
+            [s appendFormat:@"__tkq_%@(rb, d._offset%@, tb, %@, d.isContiguous(), total, serial);\nreturn;\n}\n", h, dStrides, dims];
+            }
+        [s appendFormat:@"__tkr_%@(rb, d._offset%@%@, %@, flat, total, serial);\n}\n", h, dStrides, opArgs, dims];
+        }
+    else
+        [s appendFormat:@"__tkr_%@(rb%@, %@, flat, total, false);\nreturn d;\n}\n", h, opArgs, dims];
     return s;
     }
 

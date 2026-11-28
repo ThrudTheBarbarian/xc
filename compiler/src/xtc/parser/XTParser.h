@@ -126,7 +126,8 @@ NS_ASSUME_NONNULL_BEGIN
 // name, the tensor classes it uses, and its source, from its signature.
 + (NSString*)tensorKernelName:(NSString*)sig;
 + (NSArray<NSString*>*)tensorKernelClasses:(NSString*)sig;
-+ (NSString*)tensorKernelSource:(NSString*)sig;
++ (NSString*)tensorKernelSource:(NSString*)sig goal:(NSUInteger)goal;
++ (NSString*)tensorChunkKernelSource:(NSString*)sig;
 @end
 
 NS_ASSUME_NONNULL_END
