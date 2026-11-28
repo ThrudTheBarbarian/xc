@@ -759,6 +759,9 @@ void parAutoGoals(XTASTNode* n, NSInteger g)
         XTSubscriptExprNode* s = (XTSubscriptExprNode*)n;
         [self pfwNode:s.base];
         [self pfwNode:s.index];
+        // `m[i, j]`: the indices after the first are uses too, as the port.
+        for (XTASTNode* x in s.extraIndices)
+            [self pfwNode:x];
         if ([s.base isKindOfClass:[XTIdentifierNode class]])
             [self pfwCount:@"subBase" name:((XTIdentifierNode*)s.base).identName by:1];
         return;
