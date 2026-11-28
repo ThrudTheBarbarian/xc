@@ -1,0 +1,4 @@
+GPU writes the view, CPU reads the base: 0 wrong
+CPU writes the base, GPU reads a slice: 0 wrong
+GPU writes a slice, CPU a row, GPU reads the transpose: 0 wrong
+tensor expressions around a CPU write: 0 wrong

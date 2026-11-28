@@ -1,4 +1,4 @@
-// tensor_par_views.xc — par blocks over views of one storage, on the CPU.
+// tensor_par_views.xc — par blocks over views of one storage.
 // Two slices that split a tensor's first dimension at the same place are
 // proved apart, so one block writes both. A block that writes a view and
 // reads another view of the same storage at the written row checks, as it
@@ -6,7 +6,6 @@
 // one thread, as the source reads, and the result is the serial one. A
 // block writing a column slice reads a fresh tensor anywhere.
 //xtc-na: xt6502, m68k, arm9 — par has no threads there
-//xtc-warn: it reads or writes tensor elements
 #import "Stdio.xc"
 #import "Par.xc"
 
