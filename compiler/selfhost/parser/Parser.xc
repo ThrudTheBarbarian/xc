@@ -77,6 +77,8 @@ class Parser
     Array*  _parAutoFuseSaid; // what -Wpar-auto says of them: [message, token]…, said once the block is built
     Map*    _parAutoLabels;  // a lifted loop's file:line -> how many had it
     bool    _parAutoWantsRuntime; // --par-style=auto found a loop to wrap, but Par.xc was not imported
+    u32 _tensorFileId;     // the file id of the `<tensor>` source (inTensorSource)
+    bool _tensorFileSet;
     // Tensor types (fuseTensorTypes): the class names the unit uses, in order;
     // whether TensorStorage.xc is imported (the classes then join the unit);
     // the names the imported interfaces use.
@@ -1908,6 +1910,10 @@ class Parser
                 }
             Lexer* lx = Lexer.with(src, String.withCString("<tensor>"));
             Array* toks = lx.tokenise();
+            if (toks.count() > (u32)0) {
+                _tensorFileId = ((Token*)toks.get((u32)0)).fileId();
+                _tensorFileSet = true;
+            }
             if (toks.count() > (u32)0 && ((Token*)toks.get(toks.count() - (u32)1)).type() == (u16)tokEOF)
                 toks.removeAt(toks.count() - (u32)1);
             u32 at = _tokens.count();
@@ -5696,6 +5702,15 @@ class Parser
         bool ok = false;
         i64 v = Parser.parFoldConstant(e, &ok);
         return ok && v >= (i64)0 ? v : (i64)-1;
+    }
+
+    // The tensor classes and kernels the parse writes (`<tensor>`) keep their
+    // loops: a kernel is a par block already, and lifting each class's loops
+    // gave a unit of many tensor types hundreds of blocks. As the reference.
+    bool inTensorSource(void)
+    {
+        Token* t = cur();
+        return t != (Token*)0 && _tensorFileSet && t.fileId() == _tensorFileId;
     }
 
     // --par-style=auto on the loop at the cursor (the reference explains).
@@ -12827,7 +12842,7 @@ class Parser
         // which parAutoFor then takes or leaves (parAutoWhileShape).
         // Without the par runtime parAutoFor leaves the loop and asks for
         // Par.xc to be imported (the front end parses again).
-        if (check((u16)tokWhile) && _parAuto && _loopDepth == (u32)0
+        if (check((u16)tokWhile) && _parAuto && _loopDepth == (u32)0 && !inTensorSource()
             && (_blkFrames.count() == (u32)0
                 || ((Map*)_blkFrames.get(_blkFrames.count() - 1)).get((Hashable*)String.withCString("par")) == (Object*)0)) {
             Token* wt = cur();
@@ -12866,7 +12881,7 @@ class Parser
         if (check((u16)tokFor)) {
             // --par-style=auto: an outermost loop in plain code may become a par block —
             // inside a block literal too, but not inside a par body (the reference explains).
-            if (_parAuto && _loopDepth == (u32)0
+            if (_parAuto && _loopDepth == (u32)0 && !inTensorSource()
                 && (_blkFrames.count() == (u32)0
                     || ((Map*)_blkFrames.get(_blkFrames.count() - (u32)1)).get((Hashable*)String.withCString("par")) == (Object*)0))
                 return parAutoFor();

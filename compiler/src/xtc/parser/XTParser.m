@@ -3227,7 +3227,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         // Without the par runtime parAutoFor leaves the loop and asks for
         // Par.xc to be imported (the driver parses again).
         if (self.parAuto && ![[self blkFrames].lastObject[@"par"] boolValue] &&
-            [self.blkState[@"loopDepth"] unsignedIntegerValue] == 0)
+            [self.blkState[@"loopDepth"] unsignedIntegerValue] == 0 && ![self inTensorSource])
             {
             XTSourceLocation* wloc = [self currentLocation];
             self.parAutoWhy = nil;
@@ -3280,7 +3280,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         // inside a block literal too (its captures are captured again), but
         // not inside a par body, which is a block already.
         if (self.parAuto && ![[self blkFrames].lastObject[@"par"] boolValue] &&
-            [self.blkState[@"loopDepth"] unsignedIntegerValue] == 0)
+            [self.blkState[@"loopDepth"] unsignedIntegerValue] == 0 && ![self inTensorSource])
             return [self parAutoFor];
         [self parGridLoop:1];
         [self parAutoLoop:1];
@@ -5679,6 +5679,16 @@ static int64_t parAutoConst(XTASTNode* e)
 
 // --par-style=auto on the loop at the cursor. The site table the recogniser
 // reads holds the sites of the outermost loop being parsed. As the port.
+/****************************************************************************\
+|* The tensor classes and kernels the parse writes (`<tensor>`) keep their
+|* loops: a kernel is a par block already, and lifting each class's loops
+|* gave a unit of many tensor types hundreds of blocks. As the port.
+\****************************************************************************/
+- (BOOL)inTensorSource
+    {
+    return [[self currentLocation].filename isEqualToString:@"<tensor>"];
+    }
+
 - (nullable XTASTNode*)parAutoFor
     {
     if (self.parAutoNest == 0)

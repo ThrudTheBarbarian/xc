@@ -230,6 +230,7 @@ void parAutoGoals(XTASTNode* n, NSInteger g);
                         reds:(NSMutableArray<NSArray<NSString*>*>*)reds
                         goal:(NSUInteger*)goalOut;
 - (BOOL)parAutoWhileShape;
+- (BOOL)inTensorSource;
 - (BOOL)parAutoSmall:(XTASTNode*)loop from:(NSUInteger)from to:(NSUInteger)to;
 @end
 BOOL pacStepInBound(XTASTNode* _Nullable e);

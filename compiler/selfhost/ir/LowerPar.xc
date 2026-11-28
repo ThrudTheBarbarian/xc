@@ -4441,16 +4441,8 @@
                 lookup = (IRFunc*)mod.funcs().get(i);
         if (lookup == (IRFunc*)0)
             return (String*)0;
-        Map* symOf = new Map();
-        for (u32 q = (u32)0; q < mod.syms().count(); q = q + (u32)1)
-            symOf.set((Hashable*)((IRSymbol*)mod.syms().get(q)).name(), mod.syms().get(q));
-        Map* runSymOf = symOf;
-        if (runMod != mod)
-            {
-            runSymOf = new Map();
-            for (u32 q = (u32)0; q < runMod.syms().count(); q = q + (u32)1)
-                runSymOf.set((Hashable*)((IRSymbol*)runMod.syms().get(q)).name(), runMod.syms().get(q));
-            }
+        // Symbols by the modules' own index (symNamed): a map of every
+        // symbol built for each block made a unit of many blocks quadratic.
         Set* known = new Set();
         for (u32 b = (u32)0; b < lookup.blocks().count(); b = b + (u32)1)
             {
@@ -4463,7 +4455,7 @@
                     IROperand* o = (IROperand*)ip.ops().get(k);
                     if (o.kind() != (u8)OPK_SYM)
                         continue;
-                    IRSymbol* ls = (IRSymbol*)symOf.get((Hashable*)o.name());
+                    IRSymbol* ls = mod.symNamed(o.name());
                     if (ls == (IRSymbol*)0 || ls.kind() != (u8)SYM_STRINGLIT || ls.bytes() == (Array*)0)
                         continue;
                     String* t = new String();
@@ -4487,7 +4479,7 @@
                     || ((IROperand*)ip.ops().get((u32)0)).kind() != (u8)OPK_SYM)
                     continue;
                 String* gn = ((IROperand*)ip.ops().get((u32)0)).name();
-                IRSymbol* gs = (IRSymbol*)runSymOf.get((Hashable*)gn);
+                IRSymbol* gs = runMod.symNamed(gn);
                 if (gs == (IRSymbol*)0 || gs.kind() != (u8)SYM_DATAGLOBAL || gn.hasPrefix(String.withCString("__sinit_"))
                     || gn.hasPrefix(String.withCString("__sdata_")) || gn.hasSuffix(String.withCString("$init")))
                     continue;
