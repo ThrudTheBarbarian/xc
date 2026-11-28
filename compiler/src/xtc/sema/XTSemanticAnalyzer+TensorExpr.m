@@ -485,7 +485,21 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
     {
     NSInteger rank = XTTensorTypeRank(node.castType);
     if (!rank)
-        return NO;
+        {
+        // A cast to a number type does not convert a tensor: the tensor form,
+        // `(tensor<E, R>)t`, converts its elements. As the port.
+        XTType* to = node.castType;
+        NSInteger tr = XTTensorTypeRank(node.operand.resolvedType);
+        if (!tr || !to || !(to.isInteger || to.isFloating || to.isFloatPack))
+            return NO;
+        [self.diagnostics emitError:[NSString stringWithFormat:@"a cast to '%@' does not convert the tensor '%@': cast to "
+                                                               @"'tensor<%@, %ld>' to convert its elements",
+                                                               to.displayName, node.operand.resolvedType.displayName,
+                                                               to.displayName, (long)tr]
+                                 at:node.location];
+        node.resolvedType = to;
+        return YES;
+        }
     XTASTNode* x = node.operand;
     NSInteger xr = XTTensorTypeRank(x.resolvedType);
     if (!xr)

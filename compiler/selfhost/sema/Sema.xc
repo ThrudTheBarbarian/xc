@@ -6040,8 +6040,22 @@ class Sema
     bool tensorExprCast(Node* n)
         {
         u32 rank = Sema.tensorTypeRank(n.name());
-        if (rank == 0 || n.kidCount() == 0)
+        if (n.kidCount() == 0)
             return false;
+        if (rank == 0)
+            {
+            // A cast to a number type does not convert a tensor: the tensor
+            // form, `(tensor<E, R>)t`, converts its elements. As the reference.
+            Node* t = n.kid((u32)0);
+            u32 tr = t.ty() != 0 ? Sema.tensorTypeRank(t.ty()) : (u32)0;
+            String* to = n.name();
+            if (tr == 0 || to == 0 || !(Types.isInteger(to) || Types.isFloating(to) || Types.isPack(to)))
+                return false;
+            _errorAt(String.withFormat("a cast to '%s' does not convert the tensor '%s': cast to 'tensor<%s, %lu>' to convert its elements",
+                                       to.cString(), t.ty().cString(), to.cString(), tr), n);
+            n.setTy(to);
+            return true;
+            }
         n.setTy(n.name());
         Node* x = n.kid((u32)0);
         u32 xr = Sema.tensorTypeRank(x.ty());
