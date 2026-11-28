@@ -1748,7 +1748,12 @@ static int xaEncodeSME(NSString *mn, NSArray<NSString *> *ops, uint32_t *out, NS
                 return fbase | ((uint32_t)(foff>>fscale)<<10) | ((uint32_t)fbn<<5) | (uint32_t)ft;
             if (foff < -256 || foff > 255) { if(error)*error=asmErr(@"load/store offset out of range (the unscaled and indexed forms reach -256..255)"); return 0; }
             uint32_t imm9=(uint32_t)(foff&0x1FF);
-            uint32_t unscBase=(fbase&0x3FFFFFFFu)|((fz==3)?0xC0000000u:(fz<2)?((uint32_t)fz<<30):0x80000000u);
+            // The unscaled, pre- and post-index forms are the unsigned-offset
+            // opcode with bit 24 clear, and the size field from the register:
+            // b 00, h 01, s 10, d 11, and q 00 (its opc says 128 bits). Bit 24
+            // was kept and q took size 10, so `str s0, [x1], #4` encoded an
+            // unsigned-offset store. As the port.
+            uint32_t unscBase=(fbase&0x3EFFFFFFu)|((fz==4)?0u:((uint32_t)fz<<30));
             uint32_t idx=(fmode==1)?0xC00u:(fmode==2)?0x400u:0x000u;
             return (unscBase & ~0x00000C00u) | (imm9<<12) | idx | ((uint32_t)fbn<<5) | (uint32_t)ft;
         }

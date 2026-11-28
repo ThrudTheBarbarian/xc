@@ -707,9 +707,12 @@ class Arm64Asm
         if (s0 == (String*)0) return U64.zero();
         String* s = s0.trimmed();
         if (s.hasPrefix(String.withCString("#"))) s = s.substringFromByte((u32)1);
+        // Digit separators and spaces dropped: inline asm text arrives
+        // re-spelled from tokens, so `#-8` reads `#- 8`, which the reference
+        // takes as -8.
         String* clean = new String();
         for (u32 i = (u32)0; i < s.byteLength(); i = i + (u32)1)
-            if (s.byteAt(i) != (u8)'_') clean.appendByte(s.byteAt(i));
+            if (s.byteAt(i) != (u8)'_' && s.byteAt(i) != (u8)' ' && s.byteAt(i) != (u8)'\t') clean.appendByte(s.byteAt(i));
         s = clean;
         if (s.byteLength() == (u32)0) return U64.zero();
         bool neg = false;
@@ -3218,8 +3221,13 @@ class Arm64Asm
             return (u32)0;
         }
         u32 imm9 = (u32)_memImm & (u32)$1FF;
-        u32 unscBase = (fbase & (u32)$3FFFFFFF)
-                     | (t.sz() == (u32)3 ? (u32)$C0000000 : t.sz() < (u32)2 ? (t.sz() << (u32)30) : (u32)$80000000);
+        // The unscaled, pre- and post-index forms are the unsigned-offset
+        // opcode with bit 24 clear, and the size field from the register:
+        // b 00, h 01, s 10, d 11, and q 00 (its opc says 128 bits). Bit 24
+        // was kept and q took size 10, so `str s0, [x1], #4` encoded an
+        // unsigned-offset store. As the reference.
+        u32 unscBase = (fbase & (u32)$3EFFFFFF)
+                     | (t.sz() == (u32)4 ? (u32)0 : t.sz() << (u32)30);
         u32 idx = _memMode == (u32)1 ? (u32)$C00 : _memMode == (u32)2 ? (u32)$400 : (u32)0;
         return (unscBase & ~(u32)$00000C00) | (imm9 << (u32)12) | idx
              | (_memRn << (u32)5) | t.num();
