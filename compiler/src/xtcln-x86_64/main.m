@@ -485,6 +485,55 @@ static BOOL placeCtors(NSMutableData* mdata, NSMutableDictionary<NSString*, NSNu
     return YES;
     }
 
+// The program's zero-filled storage, its .bss and its commons, is the tail of
+// its data. The objects' and the C library's data merged after it would make
+// those zeros file bytes (a 40 MB global, a 40 MB file), so a static image
+// moves the tail into its zero-fill region first (#782). Each offset keeps its
+// residue modulo 64 KB (the region is led by as many zero bytes and aligned on
+// 64 KB), so every alignment inside it holds. Left where it is if any byte of
+// it is not zero or any data fixup lands in it. As the port.
+static void moveSeedZeros(NSMutableData* mdata, NSMutableDictionary<NSString*, NSNumber*>* msyms,
+                          NSMutableSet<NSString*>* mdataSyms, NSArray<XAX86_64Fixup*>* mfix,
+                          NSMutableData* mbss, NSMutableArray<NSString*>* mbssSyms, uint64_t* mbssAlign,
+                          uint64_t zs, NSSet<NSString*>* zeroSyms)
+{
+    uint64_t end = mdata.length;
+    if (zs >= end)
+        return;
+    const uint8_t* b = mdata.bytes;
+    for (uint64_t i = zs; i < end; i++)
+        if (b[i])
+            return;
+    for (XAX86_64Fixup* f in mfix)
+        if ((f.kind == XAX86FixupAbs64 || f.kind == XAX86FixupPC32Data) && f.offset >= zs)
+            return;
+    // Only the tail's own names move (the .bss labels and the commons). A
+    // label of the data before it may sit at its first byte, as the end of a
+    // table does (__xt_ctors_end), and stays the end of the data; any other
+    // name inside the tail leaves it where it is.
+    for (NSString* nm in mdataSyms)
+        if (![zeroSyms containsObject:nm] && msyms[nm].unsignedLongLongValue > zs)
+            return;
+    uint64_t lead = zs & 0xFFFF;
+    [mbss increaseLengthBy:(NSUInteger)(lead + (end - zs))];
+    for (NSString* nm in [zeroSyms.allObjects sortedArrayUsingSelector:@selector(compare:)])
+        {
+        if (!msyms[nm] || ![mdataSyms containsObject:nm])
+            continue;
+        uint64_t off = msyms[nm].unsignedLongLongValue;
+        if (off >= zs)
+            {
+            // stays a data name too: the writer resolves it as a data address,
+            // rebased onto the region (as the merge does)
+            msyms[nm] = @(lead + off - zs);
+            [mbssSyms addObject:nm];
+            }
+        }
+    [mdata setLength:(NSUInteger)zs];
+    if (*mbssAlign < 65536)
+        *mbssAlign = 65536;
+}
+
 int main(int argc, const char* argv[])
     {
     @autoreleasepool
@@ -691,6 +740,8 @@ int main(int argc, const char* argv[])
         // Dead code/data elimination (bug 196): the assembled seed is kept whole;
         // what the objects and archives bring is GC'd after the merge.
         XTElfGC* gc = [XTElfGC new];
+        if (!(shared || pie) && (objInputs.count || archives.count))
+            moveSeedZeros(mdata, msyms, mdataSyms, mfix, mbss, mbssSyms, &mbssAlign, as.zeroStart, as.zeroSymbols);
         uint64_t seedTextEnd = mtext.length, seedDataEnd = mdata.length;
         // The objects' constructors (.init_array), for placeCtors.
         NSMutableData* minit = [NSMutableData data];

@@ -386,6 +386,10 @@ static BOOL namesHighZmm(NSString *s) {
     return [re firstMatchInString:s options:0 range:NSMakeRange(0, s.length)] != nil;
 }
 
+@interface XAX86_64Assembler ()
+@property(nonatomic, readwrite) NSMutableSet<NSString*>* zeroSymbolsM;
+@end
+
 @implementation XAX86_64Assembler {
     NSMutableArray<XAX86_64Fixup *> *_fixups;
     NSMutableDictionary<NSString *, NSNumber *> *_symbols;
@@ -411,8 +415,13 @@ static BOOL namesHighZmm(NSString *s) {
 // linker would allocate for a `-c` object's commons. Sorted so the reference
 // and the self-hosted assembler lay them out identically. Called by the image
 // paths; `--object` keeps them as true commons for the ELF writer.
+- (NSSet<NSString*>*)zeroSymbols {
+    return self.zeroSymbolsM ?: [NSSet set];
+}
+
 - (void)demoteCommonsToLocalData {
     if (!_commonSymbols.count) return;
+    if (_zeroStart == UINT64_MAX) _zeroStart = _data.length;
     NSArray<NSString *> *names = [_commonSymbols.allKeys
         sortedArrayUsingSelector:@selector(compare:)];
     for (NSString *nm in names) {
@@ -421,6 +430,7 @@ static BOOL namesHighZmm(NSString *s) {
         if (al < 1) al = 1;
         while (_data.length % al) emit8(_data, 0);
         _symbols[nm] = @(_data.length); [_dataSymbolNames addObject:nm];
+        [self.zeroSymbolsM addObject:nm];
         emitZeros(_data, (int64_t)sz);
     }
     [_commonSymbols removeAllObjects];
@@ -1785,6 +1795,8 @@ static BOOL isPlainIntLiteral(NSString *s) {
     _dataSymbolNames = [NSMutableSet set];
     _globalNames = [NSMutableSet set];
     _commonSymbols = [NSMutableDictionary dictionary];
+    _zeroStart = UINT64_MAX;
+    self.zeroSymbolsM = [NSMutableSet set];
     NSMutableData *text = [NSMutableData data];
 
     // x86-64 is variable-length, but every symbolic reference the backend emits
@@ -2037,6 +2049,7 @@ static BOOL isPlainIntLiteral(NSString *s) {
     // their final offsets. Before the branch resolution below, which must see
     // them as data.
     if (bss.length) {
+        _zeroStart = _data.length;
         // At the largest alignment inside it, so a 16 KB-aligned array
         // (gpu-globals) keeps its alignment once appended.
         while (_data.length % bssAlign) emit8(_data, 0);
@@ -2045,6 +2058,7 @@ static BOOL isPlainIntLiteral(NSString *s) {
         for (NSString *lbl in bssLabels) {
             _symbols[lbl] = @(base + _symbols[lbl].unsignedLongLongValue);
             [_dataSymbolNames addObject:lbl];
+            [self.zeroSymbolsM addObject:lbl];
         }
     }
 

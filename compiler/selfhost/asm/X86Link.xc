@@ -15,6 +15,7 @@
 #import "Files.xc"
 #import <X86Asm>
 #import <SectionBytes>
+#import <SortStable>
 #import "X86AsmDefs.xc"
 #import <Elf64>
 #import "Elf64Defs.xc"
@@ -500,6 +501,7 @@ class X86Link
         else
             {
             MergedImage* im = seedFrom(a);
+            moveSeedZeros(im, a.zeroStart(), a.zeroSyms());
             u32 seedTextEnd = im.text().length(); // seed/runtime kept wholesale by the GC
             u32 seedDataEnd = im.data().length();
             for (u32 k = (u32)0; k < objs.count(); k = k + (u32)1)
@@ -764,6 +766,64 @@ class X86Link
         for (u32 i = (u32)0; i < a.fixups().count(); i = i + (u32)1)
             im.fixups().add(a.fixups().get(i));
         return im;
+        }
+
+    // The program's zero-filled storage, its .bss and its commons, is the
+    // tail of its data. The objects' and the C library's data merged after it
+    // would make those zeros file bytes (a 40 MB global, a 40 MB file), so the
+    // tail moves into the image's zero-fill region first (#782). Each offset
+    // keeps its residue modulo 64 KB (the region is led by as many zero
+    // bytes and aligned on 64 KB), so every alignment inside it holds. Left
+    // where it is if any byte of it is not zero or any data fixup lands in
+    // it. As the reference.
+    void moveSeedZeros(MergedImage* im, u32 zs, NameSet* zeroSyms)
+        {
+        SectionBytes* d = im.data();
+        u32 end = d.length();
+        if (zs >= end)
+            return;
+        for (u32 i = zs; i < end; i = i + (u32)1)
+            if (d.byteAt(i) != (u8)0)
+                return;
+        for (u32 i = (u32)0; i < im.fixups().count(); i = i + (u32)1)
+            {
+            X86Fixup* f = (X86Fixup*)im.fixups().get(i);
+            if ((f.kind() == (u32)X86FIX_ABS64 || f.kind() == (u32)X86FIX_PC32DATA || f.kind() == (u32)X86FIX_RVA32)
+                && f.offset() >= zs)
+                return;
+            }
+        // Only the tail's own names move (the .bss labels and the commons). A
+        // label of the data before it may sit at its first byte, as the end of
+        // a table does (__xt_ctors_end), and stays the end of the data; any
+        // other name inside the tail leaves it where it is.
+        for (u32 i = (u32)0; i < im.dataSyms().count(); i = i + (u32)1)
+            {
+            String* nm = (String*)im.dataSyms().get(i);
+            if (!zeroSyms.has(nm) && ((Number*)im.syms().get((Hashable*)nm)).asU32() > zs)
+                return;
+            }
+        u32 lead = zs & (u32)$FFFF;
+        im.bss().appendZeros(lead + (end - zs));
+        // A zero-fill name stays a data name too: the writer resolves it as a
+        // data address, rebased onto the region (as the merge does).
+        Array* moved = new Array();
+        for (u32 i = (u32)0; i < im.dataSyms().count(); i = i + (u32)1)
+            {
+            String* nm = (String*)im.dataSyms().get(i);
+            u32 off = ((Number*)im.syms().get((Hashable*)nm)).asU32();
+            if (off >= zs && zeroSyms.has(nm))
+                {
+                im.syms().set((Hashable*)nm, (Object*)Number.withU32(lead + off - zs));
+                moved.add((Object*)nm);
+                }
+            }
+        // In name order, as the reference walks its set.
+        SortStable.byString(moved);
+        for (u32 i = (u32)0; i < moved.count(); i = i + (u32)1)
+            im.bssSyms().add(moved.get(i));
+        d.setContents(d.subrange((u32)0, zs));
+        if (im.bssAlign() < (u32)65536)
+            im.setBssAlign((u32)65536);
         }
 
     // Everything the image still refers to and does not define.

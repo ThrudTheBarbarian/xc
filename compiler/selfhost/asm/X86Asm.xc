@@ -403,6 +403,8 @@ class X86Mn
     Map* _commonSyms;   // `.comm` COMMON: name -> [size, byteAlign] (bug 36 x-obj)
     SectionBytes* _bss; // `.bss`, appended after all the data once the pass is done (bug 642)
     u32 _bssAlign;      // the largest alignment a `.bss` .p2align asked for (at least 16)
+    u32 _zeroStart;     // where the zero-filled tail of the data (.bss, then commons) starts, or $FFFFFFFF (#782)
+    NameSet* _zeroSyms; // the names defined in that tail: the .bss labels and the commons
     Array* _bssLabels;  // the labels defined in it, rebased then
     bool _failed;
     String* _why;
@@ -433,6 +435,8 @@ class X86Mn
         _lsdaRaw = new Array();
         _bss = new SectionBytes();
         _bssAlign = (u32)16;
+        _zeroStart = (u32)$FFFFFFFF;
+        _zeroSyms = new NameSet();
         _bssLabels = new Array();
         _failed = false;
         _skipSect = false;
@@ -508,6 +512,20 @@ class X86Mn
         return _commonSyms;
         }
 
+    // Where the data's zero-filled tail starts: the .bss appended after the
+    // data, then the commons an image gives storage. $FFFFFFFF when it has
+    // none. The static link keeps that tail out of the file (#782).
+    u32 zeroStart(void)
+        {
+        return _zeroStart;
+        }
+
+    // The names defined in that tail: the .bss labels and the commons.
+    NameSet* zeroSyms(void)
+        {
+        return _zeroSyms;
+        }
+
     // A single-unit IMAGE materialises its COMMON (`.comm`) tentative globals
     // into zeroed local storage here — no link stage allocates them. A `-c`
     // object keeps them as commons for the ELF writer (SHN_COMMON), so separate
@@ -516,6 +534,8 @@ class X86Mn
         {
         if (_commonSyms.count() == (u32)0)
             return;
+        if (_zeroStart == (u32)$FFFFFFFF)
+            _zeroStart = _data.length();
         Array* names = _commonSyms.allKeys();
         SortStable.byString(names);   // n log n (#335); the names are distinct
         for (u32 k = (u32)0; k < names.count(); k = k + (u32)1)
@@ -529,6 +549,7 @@ class X86Mn
             _data.padTo(al);
             _symbols.set((Hashable*)nm, (Object*)Number.withU32(_data.length()));
             _dataSyms.add((Object*)nm);
+            _zeroSyms.add(nm);
             _data.appendZeros(sz);
             }
         _commonSyms = new Map();
@@ -3635,6 +3656,7 @@ class X86Mn
         // them as data. Mirrors the reference assembler.
         if (_bss.length() > (u32)0)
             {
+            _zeroStart = _data.length();
             // At the largest alignment inside it, so a 16 KB-aligned array
             // (gpu-globals) keeps its alignment once appended.
             _data.padTo(_bssAlign);
@@ -3646,6 +3668,7 @@ class X86Mn
                 u32 off = ((Number*)_symbols.get((Hashable*)lbl)).asU32();
                 _symbols.set((Hashable*)lbl, (Object*)Number.withU32(base + off));
                 _dataSyms.add((Object*)lbl);
+                _zeroSyms.add(lbl);
                 }
             }
         resolveLocalBranches();
