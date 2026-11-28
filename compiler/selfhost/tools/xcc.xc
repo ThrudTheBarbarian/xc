@@ -7573,6 +7573,7 @@ void envUsage(void)
     settings.add((Object*)String.withCString("XC_PAR_REMOTE|A remote GPU worker: programs carry every GPU kernel form"));
     settings.add((Object*)String.withCString("XC_PAR_MDNS_WAIT|=<ms>: the longest a program's mDNS search for daemons listens (2000)"));
     settings.add((Object*)String.withCString("XC_LANGUAGES|A language table file, replacing the built-in rows"));
+    settings.add((Object*)String.withCString("XC_MATMUL_KERNEL|=sme|amx|neon: the matrix kernel an arm64 macOS program runs (a missing one falls back, with a note)"));
     settings.add((Object*)String.withCString("XCC_SIGN_PASSPHRASE|The passphrase of the --sign key"));
     settings.add((Object*)String.withCString("XCC_SIGN_CA_FILE|The CA bundle --sign's HTTPS requests trust"));
     settings.add((Object*)String.withCString("TMPDIR|Where each run's private scratch directory is made"));

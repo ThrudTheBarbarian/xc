@@ -313,20 +313,12 @@ static NSString *xtArm64SmeGemmKernel(BOOL f64, BOOL check) {
     [o appendString:@"    mov x19, x0\n    mov x20, x1\n    mov x21, x2\n"
                      "    mov w22, w3\n    lsr x23, x3, #32\n    mov w24, w4\n"
                      "    mov w25, w5\n    mov w26, w6\n    mov w27, w7\n"];
-    // SME present? probe once
-    [o appendString:@"    adrp x8, ___xt_sme_state@PAGE\n"
-                     "    ldrb w9, [x8, ___xt_sme_state@PAGEOFF]\n"];
-    [o appendFormat:@"    cbnz w9, %@known\n", L];
-    [o appendString:@"    sub sp, sp, #16\n    str wzr, [sp]\n    mov x9, #4\n    str x9, [sp, #8]\n"
-                     "    adrp x0, ___xt_sme_feat@PAGE\n    add x0, x0, ___xt_sme_feat@PAGEOFF\n"
-                     "    mov x1, sp\n    add x2, sp, #8\n    mov x3, #0\n    mov x4, #0\n"
-                     "    bl _sysctlbyname\n    ldr w9, [sp]\n    add sp, sp, #16\n"
-                     "    cmp w0, #0\n    ccmp w9, #0, #4, eq\n"
-                     "    mov w9, #2\n    mov w10, #1\n    csel w9, w10, w9, ne\n"
-                     "    adrp x8, ___xt_sme_state@PAGE\n"
-                     "    strb w9, [x8, ___xt_sme_state@PAGEOFF]\n"];
-    // no SME (M1-M3): the NEON kernel, with the same arguments
-    [o appendFormat:@"%@known:\n    mov w0, #0\n    cmp w9, #1\n    b.ne %@neon\n", L, L];
+    // Where the selection says (#799): SME, else the AMX kernel (f32) or the
+    // NEON one, with these arguments. As the port.
+    [o appendFormat:@"    bl ___xt_mm_select\n    cmp w0, #1\n    b.eq %@sme\n", L];
+    if (!f64)
+        [o appendFormat:@"    cmp w0, #2\n    b.eq %@amx\n", L];
+    [o appendFormat:@"    b %@neon\n%@sme:\n    mov w0, #0\n", L, L];
     // nothing to compute
     [o appendFormat:@"    cbz x22, %@done\n    cbz x23, %@done\n", L, L];
     // rows of C must not overlap: ldc >= N
@@ -447,6 +439,17 @@ static NSString *xtArm64SmeGemmKernel(BOOL f64, BOOL check) {
                      "    ldp x23, x24, [sp, #48]\n    ldp x21, x22, [sp, #32]\n"
                      "    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #160\n"];
     [o appendFormat:@"    b ___xt_neon_gemm_%@%@\n", f64 ? @"f64" : @"f32", fast];
+    // AMX (M1-M3, f32): likewise.
+    if (!f64) {
+        [o appendFormat:@"%@amx:\n    mov x0, x19\n    mov x1, x20\n    mov x2, x21\n    orr x3, x22, x23, lsl #32\n"
+                         "    mov w4, w24\n    mov w5, w25\n    mov w6, w26\n    mov w7, w27\n", L];
+        [o appendString:@"    ldp d14, d15, [sp, #144]\n    ldp d12, d13, [sp, #128]\n"
+                         "    ldp d10, d11, [sp, #112]\n    ldp d8, d9, [sp, #96]\n"
+                         "    ldp x27, x28, [sp, #80]\n    ldp x25, x26, [sp, #64]\n"
+                         "    ldp x23, x24, [sp, #48]\n    ldp x21, x22, [sp, #32]\n"
+                         "    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #160\n"];
+        [o appendFormat:@"    b ___xt_amx_gemm_%@\n", check ? @"f32" : @"f32_fast"];
+    }
     return o;
 }
 
@@ -1014,6 +1017,253 @@ static unsigned xtArm64GlobalP2Align(uint32_t size) {
     if (size >= 2) return 1;
     return 0;
 }
+
+// The matrix-kernel selection's notes on stderr (#799): s (SME asked for,
+// none), a (AMX asked for on a CPU with SME), t (AMX's self-test failed).
+// As the port's mmNoteText / mmNote.
+static NSString *xtArm64MatMulNoteText(NSString *which) {
+    if ([which isEqualToString:@"s"])
+        return @"xc: XC_MATMUL_KERNEL=sme, but this machine has no SME; using the best kernel it has\n";
+    if ([which isEqualToString:@"a"])
+        return @"xc: XC_MATMUL_KERNEL=amx, but this machine has SME, and AMX is used only without it; using SME\n";
+    return @"xc: XC_MATMUL_KERNEL=amx, but the AMX self-test failed; using NEON\n";
+}
+
+static NSString *xtArm64MatMulNote(NSString *which) {
+    NSUInteger len = [xtArm64MatMulNoteText(which) lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    return [NSString stringWithFormat:@"    mov x0, #2\n    adrp x1, ___xt_mm_note_%@@PAGE\n    add x1, x1, ___xt_mm_note_%@@PAGEOFF\n    mov x2, #%d\n    bl _write\n",
+                                      which, which, (int)len];
+}
+
+// The AMX self-test's inputs, A 32x8 and B 8x32. As the port's amxTestA/B.
+static uint32_t xtArm64AmxTestA(uint32_t i, uint32_t k) {
+    if (k == 0) return 0xBF801000u;
+    if (k == 1) return 0x3F800800u;
+    if (k == 2) return 0x00000123u + i;
+    if (k == 3) return 0x80000000u;
+    return 0x3F800000u + (i * 7 + k * 13) * 0x1000u;
+}
+
+static uint32_t xtArm64AmxTestB(uint32_t k, uint32_t j) {
+    if (k == 0) return 0x3F800000u;
+    if (k == 1) return 0x3F800800u;
+    if (k == 2) return 0x3F000000u + j * 0x800u;
+    if (k == 3) return 0x00000400u + j;
+    return 0x3E800000u + (j * 5 + k * 11) * 0x2000u;
+}
+
+// The selection's data: the choice, the variable's name, the notes and the
+// self-test's inputs. As the port's mmData.
+static NSString *xtArm64MatMulData(void) {
+    NSMutableString *o = [NSMutableString stringWithString:@"___xt_mm_choice:\n    .byte 0x00\n___xt_mm_env:\n"];
+    const char *env = "XC_MATMUL_KERNEL";
+    for (size_t i = 0; i <= strlen(env); i++)
+        [o appendFormat:@"    .byte 0x%02X\n", (unsigned)(i < strlen(env) ? (unsigned char)env[i] : 0)];
+    for (NSString *n in @[ @"s", @"a", @"t" ]) {
+        const char *t = xtArm64MatMulNoteText(n).UTF8String;
+        [o appendFormat:@"___xt_mm_note_%@:\n", n];
+        for (size_t i = 0; i < strlen(t); i++)
+            [o appendFormat:@"    .byte 0x%02X\n", (unsigned)(unsigned char)t[i]];
+    }
+    [o appendString:@"    .p2align 2\n___xt_amx_ta:\n"];
+    for (uint32_t i = 0; i < 32; i++)
+        for (uint32_t k = 0; k < 8; k++)
+            [o appendFormat:@"    .long 0x%08X\n", xtArm64AmxTestA(i, k)];
+    [o appendString:@"___xt_amx_tb:\n"];
+    for (uint32_t k = 0; k < 8; k++)
+        for (uint32_t j = 0; j < 32; j++)
+            [o appendFormat:@"    .long 0x%08X\n", xtArm64AmxTestB(k, j)];
+    return o;
+}
+
+static NSString *xtArm64AmxGemmKernel(BOOL check) {
+    NSString *L = check ? @"Lamx32_" : @"Lamx32f_";
+    NSString *name = check ? @"f32" : @"f32_fast";
+    int sh = (int)2;                      // log2 element bytes
+    NSMutableString *o = [NSMutableString string];
+    [o appendFormat:@"\n// AMX matrix kernel (%@)\n    .p2align 2\n", name];
+    [o appendFormat:@"___xt_amx_gemm_%@:\n", name];
+    // frame: fp/lr, x19-x28, d8-d15, a 64-byte zero row at 176, and M32/N32 at 240/248
+    [o appendString:@"    stp x29, x30, [sp, #-256]!\n    mov x29, sp\n"
+                     @"    stp x19, x20, [sp, #16]\n    stp x21, x22, [sp, #32]\n"
+                     @"    stp x23, x24, [sp, #48]\n    stp x25, x26, [sp, #64]\n"
+                     @"    stp x27, x28, [sp, #80]\n    stp d8, d9, [sp, #96]\n"
+                     @"    stp d10, d11, [sp, #112]\n    stp d12, d13, [sp, #128]\n"
+                     @"    stp d14, d15, [sp, #144]\n"];
+    [o appendString:@"    mov x19, x0\n    mov x20, x1\n    mov x21, x2\n"
+                     @"    mov w22, w3\n    lsr x23, x3, #32\n    mov w24, w4\n"
+                     @"    mov w25, w5\n    mov w26, w6\n    mov w27, w7\n    mov w0, #0\n"];
+    // the SME kernel's checks
+    [o appendFormat:@"    cbz x22, %@done\n    cbz x23, %@done\n", L, L];
+    [o appendFormat:@"    cmp x27, x23\n    b.lo %@ret\n", L];
+    [o appendString:@"    sub x9, x22, #1\n    madd x10, x9, x27, x23\n"];
+    [o appendFormat:@"    sub x11, x10, #1\n    lsr x11, x11, #32\n    cbnz x11, %@ret\n", L];
+    [o appendFormat:@"    add x10, x21, x10, lsl #%d\n", sh];
+    [o appendFormat:@"    cbz x24, %@go\n", L];
+    [o appendString:@"    madd x11, x9, x25, x24\n    sub x12, x11, #1\n    lsr x12, x12, #32\n"];
+    [o appendFormat:@"    cbnz x12, %@ret\n", L];
+    [o appendFormat:@"    add x11, x19, x11, lsl #%d\n", sh];
+    [o appendFormat:@"    cmp x21, x11\n    ccmp x19, x10, #2, lo\n    b.lo %@ret\n", L];
+    [o appendString:@"    sub x12, x24, #1\n    madd x11, x12, x26, x23\n    sub x12, x11, #1\n    lsr x12, x12, #32\n"];
+    [o appendFormat:@"    cbnz x12, %@ret\n", L];
+    [o appendFormat:@"    add x11, x20, x11, lsl #%d\n", sh];
+    [o appendFormat:@"    cmp x21, x11\n    ccmp x20, x10, #2, lo\n    b.lo %@ret\n", L];
+    // No 32x32 block, or nothing to read: the NEON kernel does it all.
+    [o appendFormat:@"%@go:\n    and x9, x22, #0xffffffffffffffe0\n    and x10, x23, #0xffffffffffffffe0\n", L];
+    [o appendFormat:@"    cbz x24, %@all\n    cbz x9, %@all\n    cbz x10, %@all\n", L, L, L];
+    [o appendString:@"    stp x9, x10, [sp, #240]\n"];
+    [o appendFormat:@"    lsl x0, x24, #7\n    bl _malloc\n    cbz x0, %@all\n    mov x28, x0\n", L];
+    [o appendString:@"    stp xzr, xzr, [sp, #176]\n    stp xzr, xzr, [sp, #192]\n"
+                     @"    stp xzr, xzr, [sp, #208]\n    stp xzr, xzr, [sp, #224]\n"];
+    // x13 lda, x14 ldb, x7 ldc in bytes; x9 M32, x10 i0; x3-x6 the tiles' fma32 operands
+    [o appendString:@"    ldp x9, x6, [sp, #240]\n    lsl x13, x25, #2\n    lsl x14, x26, #2\n    lsl x7, x27, #2\n"];
+    [o appendString:@"    movz x4, #0x11, lsl #16\n    movz x5, #0x40\n    movk x5, #0x20, lsl #16\n"
+                     @"    movz x3, #0x40\n    movk x3, #0x31, lsl #16\n"];
+    [o appendString:@"    nop\n    nop\n    nop\n    .word 0x00201220\n    mov x10, #0\n"];
+    [o appendFormat:@"%@i:\n    cmp x10, x9\n    b.hs %@in\n", L, L];
+    // pack A's 32 rows from i0, per k the 32 values one after another
+    [o appendFormat:@"    madd x0, x10, x13, x19\n    mov x16, x28\n    mov x12, #0\n%@pk:\n    add x15, x0, x12, lsl #2\n    mov x11, #0\n", L];
+    [o appendFormat:@"%@pr:\n    ldr s0, [x15]\n    add x15, x15, x13\n    str s0, [x16], #4\n    add x11, x11, #1\n    cmp x11, #32\n    b.lo %@pr\n", L, L];
+    [o appendFormat:@"    add x12, x12, #1\n    cmp x12, x24\n    b.lo %@pk\n    mov x11, #0\n", L];
+    [o appendFormat:@"%@j:\n    ldr x6, [sp, #248]\n    cmp x11, x6\n    b.hs %@jn\n", L, L];
+    // Z from zero rows (an fma32 skipping Z would make a -0 product -0)
+    [o appendFormat:@"    add x16, sp, #176\n    mov x8, #0\n%@z:\n    orr x17, x16, x8, lsl #56\n    .word 0x00201091\n    add x8, x8, #1\n    cmp x8, #64\n    b.lo %@z\n", L, L];
+    [o appendFormat:@"    add x15, x20, x11, lsl #2\n    mov x16, x28\n    mov x12, #0\n%@k:\n", L];
+    [o appendString:@"    orr x17, x15, #0x4000000000000000\n    .word 0x00201011\n"
+                     @"    orr x17, x16, #0x4000000000000000\n    .word 0x00201031\n"
+                     @"    mov x17, xzr\n    .word 0x00201191\n    mov x17, x4\n    .word 0x00201191\n"
+                     @"    mov x17, x5\n    .word 0x00201191\n    mov x17, x3\n    .word 0x00201191\n"
+                     @"    add x15, x15, x14\n    add x16, x16, #128\n    add x12, x12, #1\n    cmp x12, x24\n"];
+    [o appendFormat:@"    b.lo %@k\n", L];
+    // C's 32 rows from the block: row r of tile (r / 16, xa) is Z row
+    // 2 * (r / 16) + xa + 4 * (r % 16)
+    [o appendString:@"    madd x16, x10, x7, x21\n    add x16, x16, x11, lsl #2\n"];
+    for (int r = 0; r < 32; r++) {
+        int z0 = (r / 16) * 2 + 4 * (r % 16);
+        [o appendFormat:@"    mov x8, #%d\n    orr x17, x16, x8, lsl #56\n    .word 0x002010B1\n", (int)z0];
+        [o appendFormat:@"    add x2, x16, #64\n    mov x8, #%d\n    orr x17, x2, x8, lsl #56\n    .word 0x002010B1\n", z0 + 1];
+        if (r < 31)
+            [o appendString:@"    add x16, x16, x7\n"];
+    }
+    [o appendFormat:@"    add x11, x11, #32\n    b %@j\n%@jn:\n    add x10, x10, #32\n    b %@i\n", L, L, L];
+    [o appendFormat:@"%@in:\n    nop\n    nop\n    nop\n    .word 0x00201221\n    mov x0, x28\n    bl _free\n    mov w28, #1\n", L];
+    // the strips past the blocks, by the NEON kernel: right (rows to M32,
+    // columns from N32), then below (rows from M32, every column)
+    NSString *nk = check ? @"f32" : @"f32_fast";
+    [o appendFormat:@"    ldp x9, x10, [sp, #240]\n    cmp x10, x23\n    b.hs %@r2\n", L];
+    [o appendString:@"    mov x0, x19\n    add x1, x20, x10, lsl #2\n    add x2, x21, x10, lsl #2\n"
+                     @"    sub x3, x23, x10\n    orr x3, x9, x3, lsl #32\n"
+                     @"    mov w4, w24\n    mov w5, w25\n    mov w6, w26\n    mov w7, w27\n"];
+    [o appendFormat:@"    bl ___xt_neon_gemm_%@\n    cmp w0, #0\n    csel w28, wzr, w28, eq\n", nk];
+    [o appendFormat:@"%@r2:\n    ldp x9, x10, [sp, #240]\n    cmp x9, x22\n    b.hs %@scan\n", L, L];
+    [o appendString:@"    madd x0, x9, x25, xzr\n    add x0, x19, x0, lsl #2\n    mov x1, x20\n"
+                     @"    madd x2, x9, x27, xzr\n    add x2, x21, x2, lsl #2\n"
+                     @"    sub x3, x22, x9\n    orr x3, x3, x23, lsl #32\n"
+                     @"    mov w4, w24\n    mov w5, w25\n    mov w6, w26\n    mov w7, w27\n"];
+    [o appendFormat:@"    bl ___xt_neon_gemm_%@\n    cmp w0, #0\n    csel w28, wzr, w28, eq\n", nk];
+    // A NaN in AMX's part of C: back to the loop.
+    [o appendFormat:@"%@scan:\n", L];
+    if (check) {
+        [o appendFormat:@"    cbz w28, %@out\n    ldp x9, x10, [sp, #240]\n    lsl x7, x27, #2\n    movz w8, #0x7f80, lsl #16\n    mov x2, #0\n", L];
+        [o appendFormat:@"%@ncr:\n    madd x15, x2, x7, x21\n    mov x3, #0\n%@ncc:\n    ldr w5, [x15, x3, lsl #2]\n    and w5, w5, #0x7fffffff\n    cmp w5, w8\n    b.hi %@nan\n", L, L, L];
+        [o appendFormat:@"    add x3, x3, #1\n    cmp x3, x10\n    b.lo %@ncc\n    add x2, x2, #1\n    cmp x2, x9\n    b.lo %@ncr\n    b %@out\n", L, L, L];
+        [o appendFormat:@"%@nan:\n    mov w28, #0\n", L];
+    }
+    [o appendFormat:@"%@out:\n    mov w0, w28\n    b %@ret\n%@done:\n    mov w0, #1\n%@ret:\n", L, L, L, L];
+    [o appendString:@"    ldp d14, d15, [sp, #144]\n    ldp d12, d13, [sp, #128]\n"
+                     @"    ldp d10, d11, [sp, #112]\n    ldp d8, d9, [sp, #96]\n"
+                     @"    ldp x27, x28, [sp, #80]\n    ldp x25, x26, [sp, #64]\n"
+                     @"    ldp x23, x24, [sp, #48]\n    ldp x21, x22, [sp, #32]\n"
+                     @"    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #256\n    ret\n"];
+    // No block: the NEON kernel takes the call, with this frame gone.
+    [o appendFormat:@"%@all:\n    mov x0, x19\n    mov x1, x20\n    mov x2, x21\n    orr x3, x22, x23, lsl #32\n"
+                               @"    mov w4, w24\n    mov w5, w25\n    mov w6, w26\n    mov w7, w27\n", L];
+    [o appendString:@"    ldp d14, d15, [sp, #144]\n    ldp d12, d13, [sp, #128]\n"
+                     @"    ldp d10, d11, [sp, #112]\n    ldp d8, d9, [sp, #96]\n"
+                     @"    ldp x27, x28, [sp, #80]\n    ldp x25, x26, [sp, #64]\n"
+                     @"    ldp x23, x24, [sp, #48]\n    ldp x21, x22, [sp, #32]\n"
+                     @"    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #256\n"];
+    [o appendFormat:@"    b ___xt_neon_gemm_%@\n", nk];
+    return o;
+}
+
+
+static NSString *xtArm64MatMulSelect(void) {
+    NSString *L = @"Lmms_";
+    NSMutableString *o = [NSMutableString string];
+    [o appendString:@"\n// matrix kernel selection\n    .p2align 2\n___xt_mm_select:\n"];
+    [o appendString:@"    adrp x8, ___xt_mm_choice@PAGE\n    ldrb w0, [x8, ___xt_mm_choice@PAGEOFF]\n"];
+    [o appendFormat:@"    cbz w0, %@go\n    ret\n%@go:\n", L, L];
+    [o appendString:@"    stp x29, x30, [sp, #-32]!\n    mov x29, sp\n    stp x19, x20, [sp, #16]\n"];
+    [o appendString:@"    adrp x8, ___xt_sme_state@PAGE\n    ldrb w9, [x8, ___xt_sme_state@PAGEOFF]\n"];
+    [o appendFormat:@"    cbnz w9, %@sk\n", L];
+    [o appendString:xtArm64SmeProbe(@"sme")];
+    [o appendFormat:@"%@sk:\n    cmp w9, #1\n    cset w19, eq\n", L];
+    [o appendString:@"    adrp x0, ___xt_mm_env@PAGE\n    add x0, x0, ___xt_mm_env@PAGEOFF\n    bl _getenv\n    mov w20, #0\n"];
+    [o appendFormat:@"    cbz x0, %@ch\n    ldrb w20, [x0]\n%@ch:\n", L, L];
+    [o appendFormat:@"    cmp w20, #0x6e\n    b.eq %@neon\n    cmp w20, #0x73\n    b.ne %@a\n    cbnz w19, %@sme\n", L, L, L];
+    [o appendString:xtArm64MatMulNote(@"s")];
+    [o appendFormat:@"    b %@try\n%@a:\n    cmp w20, #0x61\n    b.ne %@def\n    cbz w19, %@try\n", L, L, L, L];
+    [o appendString:xtArm64MatMulNote(@"a")];
+    [o appendFormat:@"    b %@sme\n%@def:\n    cbnz w19, %@sme\n%@try:\n    bl ___xt_amx_selftest\n    cbnz w0, %@amx\n", L, L, L, L, L];
+    [o appendFormat:@"    cmp w20, #0x61\n    b.ne %@neon\n", L];
+    [o appendString:xtArm64MatMulNote(@"t")];
+    [o appendFormat:@"    b %@neon\n%@sme:\n    mov w0, #1\n    b %@st\n%@amx:\n    mov w0, #2\n    b %@st\n%@neon:\n    mov w0, #3\n%@st:\n", L, L, L, L, L, L, L];
+    [o appendString:@"    adrp x8, ___xt_mm_choice@PAGE\n    strb w0, [x8, ___xt_mm_choice@PAGEOFF]\n"
+                     @"    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #32\n    ret\n"];
+    return o;
+}
+
+
+static NSString *xtArm64AmxSelftest(void) {
+    NSString *L = @"Lamxt_";
+    NSMutableString *o = [NSMutableString string];
+    [o appendString:@"\n// AMX self-test\n    .p2align 2\n___xt_amx_selftest:\n"];
+    [o appendString:@"    stp x29, x30, [sp, #-32]!\n    mov x29, sp\n    stp x19, x20, [sp, #16]\n    sub sp, sp, #8192\n"];
+    [o appendString:@"    adrp x0, ___xt_amx_ta@PAGE\n    add x0, x0, ___xt_amx_ta@PAGEOFF\n"
+                     @"    adrp x1, ___xt_amx_tb@PAGE\n    add x1, x1, ___xt_amx_tb@PAGEOFF\n"
+                     @"    mov x2, sp\n    mov x3, #32\n    orr x3, x3, x3, lsl #32\n"
+                     @"    mov w4, #8\n    mov w5, #8\n    mov w6, #32\n    mov w7, #32\n"
+                     @"    bl ___xt_amx_gemm_f32_fast\n    mov w19, w0\n"];
+    [o appendString:@"    adrp x0, ___xt_amx_ta@PAGE\n    add x0, x0, ___xt_amx_ta@PAGEOFF\n"
+                     @"    adrp x1, ___xt_amx_tb@PAGE\n    add x1, x1, ___xt_amx_tb@PAGEOFF\n"
+                     @"    add x2, sp, #4096\n    mov x3, #32\n    orr x3, x3, x3, lsl #32\n"
+                     @"    mov w4, #8\n    mov w5, #8\n    mov w6, #32\n    mov w7, #32\n"
+                     @"    bl ___xt_neon_gemm_f32_fast\n    and w19, w19, w0\n"];
+    [o appendFormat:@"    mov x8, #0\n    add x9, sp, #4096\n%@cmp:\n    ldr w10, [sp, x8, lsl #2]\n    ldr w11, [x9, x8, lsl #2]\n", L];
+    [o appendFormat:@"    cmp w10, w11\n    csel w19, wzr, w19, ne\n    add x8, x8, #1\n    cmp x8, #1024\n    b.lo %@cmp\n", L];
+    [o appendString:@"    mov w0, w19\n    add sp, sp, #8192\n    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #32\n    ret\n"];
+    return o;
+}
+
+
+// The tile sizes of the matrix kernel a program uses, for a blocking driver
+// (T4a): w0 0 for f32, 1 for f64; x0 back is MR | NR << 16 | rows << 32 |
+// columns << 48. As the port's mmTiles.
+static NSString *xtArm64MatMulTiles(BOOL select) {
+    NSString *L = @"Lmmt_";
+    NSMutableString *o = [NSMutableString string];
+    [o appendString:@"\n// matrix kernel tiles\n    .p2align 2\n___xt_mm_tiles:\n"];
+    if (select) {
+        [o appendString:@"    stp x29, x30, [sp, #-32]!\n    mov x29, sp\n    str x19, [sp, #16]\n    mov w19, w0\n    bl ___xt_mm_select\n"];
+        // SME: 32 x 32 (f32), 16 x 16 (f64)
+        [o appendFormat:@"    cmp w0, #1\n    b.ne %@ns\n    cbnz w19, %@s64\n", L, L];
+        [o appendFormat:@"    movz x0, #32\n    movk x0, #32, lsl #16\n    movk x0, #32, lsl #32\n    movk x0, #64, lsl #48\n    b %@out\n", L];
+        [o appendFormat:@"%@s64:\n    movz x0, #16\n    movk x0, #16, lsl #16\n    movk x0, #32, lsl #32\n    movk x0, #64, lsl #48\n    b %@out\n", L, L];
+        // AMX (f32): 32 x 32
+        [o appendFormat:@"%@ns:\n    cmp w0, #2\n    b.ne %@neon\n    cbnz w19, %@neon\n", L, L, L];
+        [o appendFormat:@"    movz x0, #32\n    movk x0, #32, lsl #16\n    movk x0, #32, lsl #32\n    movk x0, #64, lsl #48\n    b %@out\n", L];
+        [o appendFormat:@"%@neon:\n    mov w0, w19\n", L];
+    }
+    // NEON: 8 x 8 (f32), 8 x 4 (f64)
+    [o appendFormat:@"    cbnz w0, %@n64\n    movz x0, #8\n    movk x0, #8, lsl #16\n    movk x0, #32, lsl #32\n    movk x0, #64, lsl #48\n    b %@out\n", L, L];
+    [o appendFormat:@"%@n64:\n    movz x0, #8\n    movk x0, #4, lsl #16\n    movk x0, #32, lsl #32\n    movk x0, #64, lsl #48\n%@out:\n", L, L];
+    if (select)
+        [o appendString:@"    ldr x19, [sp, #16]\n    ldp x29, x30, [sp], #32\n"];
+    [o appendString:@"    ret\n"];
+    return o;
+}
+
 
 @implementation XTArm64Backend
 
@@ -10714,10 +10964,22 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
     if (smeF64f) [out appendString:xtArm64SmeGemmKernel(YES, NO)];
     // The NEON kernels: the SME float kernels fall back to them without SME,
     // and an arm64 row without SME calls them itself.
-    if (smeF32 || [mod referencesSymbolNamed:@"__xt_neon_gemm_f32"]) [out appendString:xtArm64NeonGemmKernel(NO, YES)];
+    // An SME float kernel brings the selection, the AMX kernels (f32) and the
+    // NEON f32 kernels they fall back to and test against (#799). As the port.
+    BOOL mmF = smeF32 || smeF64 || smeF32f || smeF64f;
+    if (smeF32 || mmF || [mod referencesSymbolNamed:@"__xt_neon_gemm_f32"]) [out appendString:xtArm64NeonGemmKernel(NO, YES)];
     if (smeF64 || [mod referencesSymbolNamed:@"__xt_neon_gemm_f64"]) [out appendString:xtArm64NeonGemmKernel(YES, YES)];
-    if (smeF32f || [mod referencesSymbolNamed:@"__xt_neon_gemm_f32_fast"]) [out appendString:xtArm64NeonGemmKernel(NO, NO)];
+    if (smeF32f || mmF || [mod referencesSymbolNamed:@"__xt_neon_gemm_f32_fast"]) [out appendString:xtArm64NeonGemmKernel(NO, NO)];
     if (smeF64f || [mod referencesSymbolNamed:@"__xt_neon_gemm_f64_fast"]) [out appendString:xtArm64NeonGemmKernel(YES, NO)];
+    if (mmF) {
+        [out appendString:xtArm64AmxGemmKernel(YES)];
+        [out appendString:xtArm64AmxGemmKernel(NO)];
+        [out appendString:xtArm64MatMulSelect()];
+        [out appendString:xtArm64AmxSelftest()];
+    }
+    // A blocking driver's question (T4a): on a Mac, through the selection.
+    if ([mod referencesSymbolNamed:@"__xt_mm_tiles"])
+        [out appendString:xtArm64MatMulTiles(mmF)];
     // The integer kernels probe SME2 as well, for their 16-bit form.
     BOOL smeU32 = [mod referencesSymbolNamed:@"__xt_sme_gemm_u32"];
     BOOL smeI32 = [mod referencesSymbolNamed:@"__xt_sme_gemm_i32"];
@@ -10735,6 +10997,8 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
             [out appendFormat:@"    .byte 0x%02X\n", (unsigned)(unsigned char)*c];
             if (!*c) break;
         }
+        if (smeF32 || smeF64 || smeF32f || smeF64f)
+            [out appendString:xtArm64MatMulData()];
         if (smeU32 || smeI32) {
             [out appendString:@"___xt_sme2_state:\n    .byte 0x00\n___xt_sme2_feat:\n"];
             const char *feat2 = "hw.optional.arm.FEAT_SME2";

@@ -827,6 +827,14 @@ static int xaEncodeSME(NSString *mn, NSArray<NSString *> *ops, uint32_t *out, NS
     #define NEED(n) do { if (ops.count < (n)) { if(error)*error=asmErr(@"%@ needs %d ops",mn,(n)); return 0; } } while(0)
     #define REG(i,rr,w,ss) do { if(!parseReg(ops[i],&rr,&w,&ss)){if(error)*error=asmErr(@"bad reg %@",ops[i]);return 0;} } while(0)
 
+    if ([mn isEqualToString:@".word"] || [mn isEqualToString:@".inst"]) {
+        int64_t v = 0;
+        if (ops.count != 1 || !parseImm(ops[0], &v) || v < 0 || v > 0xFFFFFFFFll) {
+            if (error) *error = asmErr(@"%@ needs one 32-bit constant", mn);
+            return 0;
+        }
+        return (uint32_t)v;
+    }
     { uint32_t w = 0; int h = xaEncodeSME(mn, ops, &w, error); if (h < 0) return 0; if (h > 0) return w; }
 
     // ── NEON (Advanced SIMD) — dispatch before the scalar handlers, which share
@@ -2086,6 +2094,12 @@ static NSString *elfCommToMacho(NSString *l) {
         // A line starting with '.' is a directive UNLESS it ends with ':' — then
         // it is a local label like `.Lmain_retain_done_0:` (clang / our ARC
         // guards), which must be recorded, not skipped as an unknown directive.
+        // `.word` / `.inst` <constant> in the text is an instruction given by
+        // its encoding (the AMX kernel's, #799): a word of the code, counted
+        // and placed like any other. It was taken for a directive and dropped.
+        if(section==0 && ([l hasPrefix:@".word "] || [l hasPrefix:@".word\t"] || [l hasPrefix:@".inst "] || [l hasPrefix:@".inst\t"])) {
+            [insns addObject:l]; textAddr+=4; continue;
+        }
         if([l hasPrefix:@"."] && ![l hasSuffix:@":"]) {
             if([l hasPrefix:@".text"]) { section=0; inModInit=NO; continue; }
             if([l hasPrefix:@".section"]) {   // __text stays code; __cstring/__const/__DATA -> data

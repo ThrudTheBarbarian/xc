@@ -946,6 +946,22 @@ class Arm64Asm
         String* rest = sp == (u32)$FFFF_FFFF ? String.withCString("")
                                              : line.substringFromByte(sp).trimmed();
         Array* ops = splitOperands(rest);
+        // `.word` / `.inst` <constant>: an instruction given by its encoding
+        // (the AMX kernel's, #799). As the reference.
+        if (mn.equals(String.withCString(".word")) || mn.equals(String.withCString(".inst")))
+            {
+            U64* v = parseImm(ops.count() == (u32)1 ? (String*)ops.get((u32)0) : (String*)0);
+            if (ops.count() != (u32)1 || !_immOk || v.hi() != (u32)0
+                || ((String*)ops.get((u32)0)).trimmed().hasPrefix(String.withCString("-")))
+                {
+                String* em = String.withString(mn);
+                em.appendCString(" needs one 32-bit constant");
+                fail(em);
+                return (u32)0;
+                }
+            _hit = true;
+            return v.lo();
+            }
         // The encoders test this number, not the String (#330).
         u16 mc = Arm64Mn.find(mn);
 
@@ -3570,6 +3586,15 @@ class Arm64Asm
         for (u32 li = (u32)0; li < lines.count(); li = li + (u32)1) {
             String* l = stripComment((String*)lines.get(li)).trimmed();
             if (l.byteLength() == (u32)0) continue;
+            // `.word` / `.inst` <constant> in the text is an instruction given
+            // by its encoding (the AMX kernel's, #799): counted and placed
+            // like any other. As the reference.
+            if (section == (u32)0 && (l.hasPrefix(String.withCString(".word ")) || l.hasPrefix(String.withCString(".word\t"))
+                                      || l.hasPrefix(String.withCString(".inst ")) || l.hasPrefix(String.withCString(".inst\t")))) {
+                insns.add((Object*)l);
+                textAddr = textAddr + (u32)4;
+                continue;
+            }
             // A line starting with '.' is a DIRECTIVE unless it ends with ':',
             // in which case it is a local label like `.Lmain_retain_done_0:`
             // and must be recorded, not skipped as something unrecognised.
