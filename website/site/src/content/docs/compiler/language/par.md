@@ -293,6 +293,16 @@ element from every item (`a[0]`), and one that writes at offsets of both
 parities (`a[i]` and `b[i + 1]`). A loop `--par-style=auto` would lift stays a
 loop instead.
 
+### Tensors
+
+A block may read and write [tensor](/compiler/language/tensors/) elements on
+the GPU too. The kernel takes each tensor as its storage's elements, one
+buffer for every view of the storage, with the view's offset and strides, and
+the run-time checks for tensors that share a storage run first: a block they
+send to one thread never reaches a GPU. A block that writes f4 tensor
+elements, passes a tensor to a function or reads its shape stays on the CPU
+([On a GPU](/compiler/language/tensors/#on-a-gpu) has the details).
+
 ## Blocks next to each other run as one
 
 Two blocks with nothing between them run as one block when the second needs only what the first wrote at the same index:

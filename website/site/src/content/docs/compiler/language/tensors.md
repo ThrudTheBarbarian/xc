@@ -317,16 +317,19 @@ many operators it has: `Math.sqrt(a * b + c) - e` reads each element of `a`,
 `b`, `c` and `e` once and makes no tensor for `a * b` or for the square root.
 Each statement is one loop; two statements are two.
 
-The loop runs on the CPU's threads, as a [CPU par block](/compiler/language/par/)
-does, when the result has 32768 elements or more; a smaller one, one
-started inside a running par block, and every one on a target without
-threads (wasm32, m68k) runs on the calling thread.
-`XC_PAR_THREADS` sets the number of threads. When the result and every operand
-are contiguous with the same shape, the loop is one flat loop the vectoriser
-can take; otherwise it walks the result's rows, reading each operand through
-its offset and strides (a broadcast dimension has stride 0). An `f4` result is
-split where a byte starts, so no two threads write one byte. A write through a
-view that repeats elements (a broadcast) runs on one thread.
+The loop is a [par block](/compiler/language/par/), so it runs where par
+runs a block: on the CPU's threads or on a GPU, as `--par-style`, `XC_PAR`
+and the learned choices decide (see [On a GPU](#on-a-gpu)). A result under
+32768 elements, a write through a view that repeats elements (a broadcast),
+and every expression on a target without threads (m68k) run on the calling
+thread instead. `XC_PAR_THREADS` sets the number of threads. When the result
+and every operand are contiguous with the same shape, the block is one flat
+loop the vectoriser can take, element i of each at its offset plus i;
+otherwise a second block computes each element's indices and reads every
+operand through its offset and strides (a broadcast dimension has stride 0).
+Which of the two runs is decided as the expression starts. A write into an
+`f4` destination stays on the CPU's threads, split where a byte starts, so no
+two threads write one byte.
 
 A fused expression written in place runs as fast as the same computation
 written as a par loop over the elements; see [Performance](#performance) below.
@@ -416,10 +419,9 @@ The checks of `view`, `reshape` and `broadcast` run in every build.
 
 ## In a par block
 
-A [`par` block](/compiler/language/par/) may read and write tensor elements.
-Such a block runs on the CPU's threads; it has no GPU form yet, and the
-compiler warns that it runs on the CPU only, with the reason. `XC_PAR_REPORT=1`
-reports the run as for any CPU block.
+A [`par` block](/compiler/language/par/) may read and write tensor elements,
+and runs on the CPU's threads or a GPU as any block does (see
+[On a GPU](#on-a-gpu)).
 
 Two tensor values may share one storage, so the block's work items must be
 independent in a form the compiler can check:
@@ -464,6 +466,50 @@ par scale
             out[i, j] = in[i, j] * 2.0 + in[rows - 1 - i, j];
 }
 ```
+
+## On a GPU
+
+Tensor work runs on Metal, CUDA, Vulkan and WebGPU: a par block that reads
+and writes tensor elements, and the kernel of every tensor expression, have
+GPU versions, and par chooses the device as for any block. Results are the
+CPU's, bit for bit, under the rules below.
+
+- **Layout.** The kernel takes each tensor as its storage's elements (one
+  buffer), its offset and its strides, and reads element (i, j, …) at
+  offset + i × stride₀ + j × stride₁ + …, as the CPU does. Every view of
+  one storage is the same buffer, so a transposed, sliced or broadcast view
+  costs nothing to pass. An expression has a contiguous version and a strided
+  one, chosen as it starts (above). A par block uses the strided form;
+  `XC_PAR_REPORT=1` says how many tensors it passes that way.
+- **Element types.** Every element type: integers, `bool`, `f32`, `f64`
+  where the GPU has doubles (CUDA), and `f16`, `bf16`, `f8` and the packs,
+  which the kernel converts in integer operations as on the CPU. An `f4`
+  tensor is read on the GPU. A block that writes `f4` elements stays on the
+  CPU, since a view's elements need not pair up into the bytes one GPU thread
+  owns, and so does an expression that writes into an `f4` destination; a new
+  `f4` result is computed on the GPU, two elements to a thread.
+- **Copies.** A storage is copied to a device only when the device's copy is
+  older than the host's, and back only when the device wrote it; a write on
+  the CPU through any view makes every device copy stale. Apple GPUs share
+  the memory and copy nothing. `XC_PAR_REPORT=1` names each copy, each buffer
+  shared in place, and each output written whole on the device.
+- **Overlap.** The run-time checks of [In a par block](#in-a-par-block) come
+  first: a block whose tensors overlap in another layout runs on the calling
+  thread, never on a GPU. An expression whose operand shares the
+  destination's storage computes into a temporary and then copies it in,
+  both steps on the device par picks.
+- **Maths.** `+`, `-`, `*`, integer `/` and `%`, comparisons, `Math.abs` and
+  `Math.sqrt` give the CPU's results on every GPU under either goal (division
+  and square root through correctly rounded routines where the GPU's are
+  not). `Math.sin`, `cos`, `tan`, `atan`, `exp`, `ln` and `pow` differ
+  between each GPU's library and the CPU's: an expression that calls one
+  stays on the CPU unless its goal is speed (`#goal speed`, `-fgoal=speed`),
+  where the GPU's own versions are used. A par block follows par's rule
+  for these functions ([Speed or accuracy](/compiler/language/par/#speed-or-accuracy)): under accuracy the Metal version is precise to about one ULP, and the other GPUs leave such a block on the CPU.
+- **What keeps the CPU.** A block that passes a tensor to a function or reads
+  its shape, members or bounds (`-fbounds-check`) has no GPU version, and the
+  compiler says so. Offsets and strides are 64-bit integers, so a Vulkan
+  device without them (the Raspberry Pi 5's) runs tensor work on the CPU.
 
 ## C
 
