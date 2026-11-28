@@ -905,10 +905,31 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
         Cb = [XTIROperand useWithValueId:[self value:c.ptrType in:P fn:fn op:XTIROpElementAddr
                                                operands:@[ Cb, [XTIROperand useWithValueId:offC] ]]];
         }
-    NSArray<XTIROperand*>* args = @[
-        [XTIROperand symWithSymbolId:sid], A, B, Cb, [XTIROperand useWithValueId:mn], K, lda, ldb, ldc,
-        [XTIROperand useWithValueId:c.memIn]
-    ];
+    // A float nest from row 0 in a module that has the par runtime goes
+    // through its matrix driver (ParGemm.xc), given the kernel's address: it
+    // calls the kernel on tiles of C, on the par runtime's threads. A nest
+    // that starts at a par tile's row is already one thread's share.
+    // Its symbol is there when the program has the runtime: compiled in (and
+    // kept by dead-function-elim for this pass) or in libRuntime.
+    XTIRSymbol* driver = (isFloat && !S) ? [mod symbolForName:@"ParGemm$drive"] : nil;
+    NSArray<XTIROperand*>* args;
+    if (driver)
+        {
+        XTIRType* vp = [XTIRType ptrToType:[XTIRType voidType] window:XTIRWindowUnbanked];
+        XTIROperand* kaddr = [XTIROperand useWithValueId:[self value:vp in:P fn:fn op:XTIROpAddrOf
+                                                              operands:@[ [XTIROperand symWithSymbolId:sid] ]]];
+        XTIROperand* esz = [self u32Value:[XTIROperand immIWithType:[XTIRType u32Type] value:0]
+                                    konst:@([c.elem isEqualToString:@"f64"] ? 8 : 4) in:P fn:fn];
+        args = @[
+            [XTIROperand symWithSymbolId:[mod.symbols indexOfObjectIdenticalTo:driver]], kaddr, A, B, Cb,
+            [XTIROperand useWithValueId:mn], K, lda, ldb, ldc, esz, [XTIROperand useWithValueId:c.memIn]
+        ];
+        }
+    else
+        args = @[
+            [XTIROperand symWithSymbolId:sid], A, B, Cb, [XTIROperand useWithValueId:mn], K, lda, ldb, ldc,
+            [XTIROperand useWithValueId:c.memIn]
+        ];
     XTIRValueId doneId = [fn allocateValueId];
     XTIRValue* done = [[XTIRValue alloc] initWithValueId:doneId
                                                     type:[XTIRType boolType]

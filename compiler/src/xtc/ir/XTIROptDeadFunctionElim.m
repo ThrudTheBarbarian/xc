@@ -13,6 +13,7 @@
 // actually exported.
 static BOOL sKeepAllFunctions = NO;
 static BOOL sKeepClassRoot = NO;
+static BOOL sKeepMatMulDriver = NO;
 
 @implementation XTIROptDeadFunctionElim
 
@@ -24,6 +25,11 @@ static BOOL sKeepClassRoot = NO;
 + (void)setKeepClassRoot:(BOOL)keep
     {
     sKeepClassRoot = keep;
+    }
+
++ (void)setKeepMatMulDriver:(BOOL)keep
+    {
+    sKeepMatMulDriver = keep;
     }
 
 - (NSString*)passName
@@ -72,6 +78,11 @@ static BOOL sKeepClassRoot = NO;
     // they reference (the XG-NIB factory, and through it the reflection helpers).
     for (NSString* initName in mod.moduleInitFunctionNames)
         seed(initName);
+    // 1c. The matrix driver (ParGemm.xc), where the module has the par
+    // runtime and the row a matrix kernel: idiom-matmul calls it after this
+    // pass has run. As the port.
+    if (sKeepMatMulDriver)
+        seed(@"ParGemm$drive");
 
     // Library mode: seed EVERY function — the whole module is the API surface.
     if (sKeepAllFunctions)

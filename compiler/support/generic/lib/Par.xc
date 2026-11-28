@@ -36,6 +36,11 @@
 #if ARCH_wasm32
 #import "ParWebGpu.xc"
 #endif
+// The tiled, threaded driver of a recognised matrix multiply (idiom-matmul):
+// on the rows with a matrix kernel.
+#if (ARCH_arm64 && !OS_ios && !OS_android) || (ARCH_x86_64 && !OS_windows)
+#import "ParGemm.xc"
+#endif
 
 #if !(ARCH_6502 || ARCH_m68k)
 i32 _xt_atomic_cas_i32(pointer slot, i32 expected, i32 desired);

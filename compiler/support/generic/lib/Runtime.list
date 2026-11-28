@@ -15,5 +15,6 @@ ParVulkan.xc
 ParCuda.xc
 ParRemote.xc
 ParTiles.xc
+ParGemm.xc
 ParWebGpu.xc
 Mdns.xc

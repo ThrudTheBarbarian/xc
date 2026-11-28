@@ -993,6 +993,11 @@
             self.seed(m, reachable, work, String.withCString("_xtc_class_new"));
         for (u32 i = (u32)0; i < m.modinits().count(); i = i + (u32)1)
             self.seed(m, reachable, work, (String*)m.modinits().get(i));
+        // The matrix driver (ParGemm.xc), where the module has the par
+        // runtime and the row a matrix kernel: idiom-matmul calls it after
+        // this pass has run. As the reference.
+        if (_level >= (u32)2 && _profile != (OptProfile*)0 && _profile.matMulPrefix() != (String*)0)
+            self.seed(m, reachable, work, String.withCString("ParGemm$drive"));
         // IR outlining dispatches blocks it has not made yet, after mem2reg:
         // the runtime's entry points stay until then (the pass after removes
         // them if no block was made).

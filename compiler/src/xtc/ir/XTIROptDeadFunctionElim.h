@@ -27,6 +27,9 @@ NS_ASSUME_NONNULL_BEGIN
 // the class-name root `_xtc_class_new`, which those objects call though
 // nothing in this module does (bug 605).
 + (void)setKeepClassRoot:(BOOL)keep;
+// -O2 on a row with a matrix kernel: keep the matrix driver ParGemm$drive
+// (when the module has it), which idiom-matmul calls after this pass.
++ (void)setKeepMatMulDriver:(BOOL)keep;
 @end
 
 NS_ASSUME_NONNULL_END

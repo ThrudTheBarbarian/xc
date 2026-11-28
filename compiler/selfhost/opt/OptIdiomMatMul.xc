@@ -844,12 +844,37 @@
             IRValue* offC = mmEmit(String.withCString("Mul"), u32b, S, ldc);
             Cb = IROperand.useVal(mmEmit(String.withCString("ElementAddr"), _mxPtrTy, Cb, IROperand.useVal(offC)));
             }
+        // A float nest from row 0 in a module that has the par runtime goes
+        // through its matrix driver (ParGemm.xc), given the kernel's address:
+        // it calls the kernel on tiles of C, on the par runtime's threads. A
+        // nest that starts at a par tile's row is already one thread's share.
+        // As the reference.
+        bool drive = _mmElem.byteAt((u32)0) == (u8)'f' && S == 0;
+        if (drive)
+            {
+            drive = false;
+            // Its symbol is there when the program has the runtime: compiled
+            // in (and kept by dead-function-elim for this pass) or in
+            // libRuntime.
+            for (u32 i = (u32)0; i < m.syms().count(); i = i + (u32)1)
+                if (((IRSymbol*)m.syms().get(i)).name().equals(String.withCString("ParGemm$drive")))
+                    drive = true;
+            }
+        IROperand* kaddr = (IROperand*)0;
+        IROperand* esz = (IROperand*)0;
+        if (drive)
+            {
+            kaddr = IROperand.useVal(mmEmit(String.withCString("AddrOf"), String.withCString("Ptr(Void, unbanked)"), IROperand.sym(name), (IROperand*)0));
+            esz = mmU32Value(IROperand.immI((i64)0, String.withCString("U32")), _mmElem.equals(String.withCString("f64")) ? (i64)8 : (i64)4);
+            }
         IRValue* done = new IRValue(String.withCString("Bool"));
         IRValue* mem = new IRValue(String.withCString("Mem"));
         IRInsn* call = IRInsn.with(String.withCString("Call"));
         call.setRes(done);
         call.setMemRes(mem);
-        call.add(IROperand.sym(name));
+        call.add(IROperand.sym(drive ? String.withCString("ParGemm$drive") : name));
+        if (drive)
+            call.add(kaddr);
         call.add(A);
         call.add(B);
         call.add(Cb);
@@ -858,6 +883,8 @@
         call.add(lda);
         call.add(ldb);
         call.add(ldc);
+        if (drive)
+            call.add(esz);
         call.add(IROperand.useVal(_mxMem));
         call.setCc(String.withCString("CallConv::Standard"));
         _mxPre.add(call);

@@ -3904,7 +3904,8 @@ class X86_64
 
     // The x86-64 matrix kernel, one body per vector tier. Text identical to the
     // reference's xtX86GemmKernel, which carries the full contract: k in order,
-    // multiplied then added (never fused), scalar tail with mulss/addss, and a
+    // multiplied then added (never fused), scalar tail with mulss/addss, K in
+    // blocks of 256 with C holding the partial sums between them, and a
     // return of 0 (the loop runs) on a 32-bit index wrap, overlapping rows of C,
     // C overlapping A or B, or a NaN in A or B.
     String* x86GemmKernel(bool f64, String* tier, String* sym)
@@ -3960,8 +3961,15 @@ class X86_64
         o.appendFormat("\tpshufd\txmm0, xmm7, 78\n\tpor\txmm7, xmm0\n\tmovq\trax, xmm7\n\ttest\trax, rax\n\tjnz\t%s_zero\n", l);
         // two rows of C at a time; strides in bytes, row pointers that step
         i32 shf = f64 ? (i32)3 : (i32)2;
-        o.appendFormat("%s_go:\n\tshl\tr10, %d\n\tshl\tr11, %d\n\tshl\trdi, %d\n\tmov\tr9, r12\n\tmov\trsi, r14\n\txor\tr8d, r8d\n",
+        // K in blocks of 256 (the reference explains); the frame holds A, C,
+        // the block's first k, K and B, rbp the block's end, r13 B's row k0.
+        o.appendFormat("%s_go:\n\tshl\tr10, %d\n\tshl\tr11, %d\n\tshl\trdi, %d\n",
                        l, shf, shf, shf);
+        o.appendCString("\tsub\trsp, 48\n\tmov\t[rsp], r12\n\tmov\t[rsp+8], r14\n\tmov\tqword ptr [rsp+16], 0\n"
+                        "\tmov\t[rsp+24], rbp\n\tmov\t[rsp+32], r13\n");
+        o.appendFormat("%s_kb:\n\tmov\trax, [rsp+16]\n\tlea\trbp, [rax+%d]\n\tcmp\trbp, [rsp+24]\n\tjbe\t%s_kc\n\tmov\trbp, [rsp+24]\n"
+                       "%s_kc:\n\tmov\tr13, rax\n\timul\tr13, r11\n\tadd\tr13, [rsp+32]\n"
+                       "\tmov\tr9, [rsp]\n\tmov\trsi, [rsp+8]\n\txor\tr8d, r8d\n", l, (i32)256, l, l);
         o.appendFormat("%s_i:\n\tlea\trax, [r8+1]\n\tcmp\trax, r15\n\tjae\t%s_r1\n\tlea\tr12, [r9 + r10]\n\tlea\tr14, [rsi + rdi]\n", l, l);
         for (i32 nr = (i32)2; nr >= (i32)1; nr = nr - (i32)1)
             {
@@ -3977,6 +3985,8 @@ class X86_64
                 String* next = w == (u32)0 ? String.withFormat("%s_j1", g) : String.withFormat("%s_js", g);
                 u8* t = T.cString();
                 o.appendFormat("%s:\n\tlea\trax, [rcx+%d]\n\tcmp\trax, rbx\n\tja\t%s\n", t, nv * vl, next.cString());
+                // the first k block from +0.0, a later one from C
+                o.appendFormat("\tcmp\tqword ptr [rsp+16], 0\n\tjne\t%s_ld\n", t);
                 for (i32 r = (i32)0; r < nr; r = r + (i32)1)
                     for (i32 u = (i32)0; u < nv; u = u + (i32)1)
                         {
@@ -3986,7 +3996,20 @@ class X86_64
                         else
                             o.appendFormat("\txor%s\t%s%d, %s%d\n", P, R, a, R, a);
                         }
-                o.appendFormat("\tlea\trdx, [r13 + rcx*%d]\n\txor\teax, eax\n\ttest\trbp, rbp\n\tjz\t%s_st\n%s_k:\n", es, t, t);
+                o.appendFormat("\tjmp\t%s_k0\n%s_ld:\n", t, t);
+                for (i32 r = (i32)0; r < nr; r = r + (i32)1)
+                    {
+                    u8* rowCl = r == (i32)0 ? "rsi" : "r14";
+                    for (i32 u = (i32)0; u < nv; u = u + (i32)1)
+                        {
+                        i32 a = u + (i32)8 * r;
+                        if (vex)
+                            o.appendFormat("\tvmovups\t%s%d, %s ptr [%s + rcx*%d + %d]\n", R, a, W, rowCl, es, u * vb);
+                        else
+                            o.appendFormat("\tmovups\txmm%d, [%s + rcx*%d + %d]\n", a, rowCl, es, u * vb);
+                        }
+                    }
+                o.appendFormat("%s_k0:\n\tlea\trdx, [r13 + rcx*%d]\n\tmov\trax, [rsp+16]\n\tcmp\trax, rbp\n\tjae\t%s_st\n%s_k:\n", t, es, t, t);
                 for (i32 r = (i32)0; r < nr; r = r + (i32)1)
                     {
                     u8* rowA = r == (i32)0 ? "r9" : "r12";
@@ -4035,7 +4058,9 @@ class X86_64
                 {
                 u8* rowA = r == (i32)0 ? "r9" : "r12";
                 u8* rowC = r == (i32)0 ? "rsi" : "r14";
-                o.appendFormat("\txorps\txmm0, xmm0\n\tlea\trdx, [r13 + rcx*%d]\n\txor\teax, eax\n\ttest\trbp, rbp\n\tjz\t%s_ss%d\n", es, g, r);
+                o.appendFormat("\txorps\txmm0, xmm0\n\tmov\trax, [rsp+16]\n\ttest\trax, rax\n\tjz\t%s_sz%d\n\tmov%s\txmm0, [%s + rcx*%d]\n",
+                               g, r, S, rowC, es);
+                o.appendFormat("%s_sz%d:\n\tlea\trdx, [r13 + rcx*%d]\n\tcmp\trax, rbp\n\tjae\t%s_ss%d\n", g, r, es, g, r);
                 o.appendFormat("%s_sk%d:\n\tmov%s\txmm1, [%s + rax*%d]\n\tmul%s\txmm1, [rdx]\n\tadd%s\txmm0, xmm1\n\tadd\trdx, r11\n\tinc\trax\n\tcmp\trax, rbp\n\tjb\t%s_sk%d\n",
                                g, r, S, rowA, es, S, S, g, r);
                 o.appendFormat("%s_ss%d:\n\tmov%s\t[%s + rcx*%d], xmm0\n", g, r, S, rowC, es);
@@ -4044,7 +4069,8 @@ class X86_64
             if (nr == (i32)2)
                 o.appendFormat("\tlea\tr9, [r9 + r10*2]\n\tlea\trsi, [rsi + rdi*2]\n\tadd\tr8, 2\n\tjmp\t%s_i\n", l);
             }
-        o.appendFormat("%s_end:\n", l);
+        // the next k block
+        o.appendFormat("%s_end:\n\tmov\t[rsp+16], rbp\n\tcmp\trbp, [rsp+24]\n\tjb\t%s_kb\n\tadd\trsp, 48\n", l, l);
         if (vex)
             o.appendCString("\tvzeroupper\n");
         o.appendFormat("%s_one:\n\tmov\teax, 1\n\tjmp\t%s_ret\n%s_zero:\n\txor\teax, eax\n%s_ret:\n", l, l, l, l);

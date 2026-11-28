@@ -67,6 +67,9 @@
     if (!profile)
         profile = [XTIROptTargetProfile conservativeProfile];
     XTIROptPipeline* p = [[XTIROptPipeline alloc] initAtLevel:level];
+    // The matrix driver stays for idiom-matmul, which runs after the
+    // dead-function passes (-O2, a row with a matrix kernel).
+    [XTIROptDeadFunctionElim setKeepMatMulDriver:(level >= 2 && profile.matMulPrefix != nil)];
     // Default lowering for the abstract VaStart/VaArg ops → the __xtc_va_buf
     // pack buffer. Runs UNCONDITIONALLY (even at -O0): the backend has no case
     // for the abstract ops, so they must be gone. (A native-varargs backend

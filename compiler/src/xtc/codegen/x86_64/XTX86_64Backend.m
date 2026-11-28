@@ -2205,11 +2205,16 @@ static BOOL x86IsShift(NSString* m)
 // broadcast A[i][k] times a row of B, MULTIPLIED THEN ADDED: never fused, as
 // the loop and every tier do on x86-64, so the result is the loop's bit for bit
 // whichever tier runs. Columns that do not fill a vector go one at a time with
-// mulss/addss, the loop's own instructions. Returns 0 without touching memory
+// mulss/addss, the loop's own instructions. K is taken 256 at a time, C
+// holding each element's partial sum between blocks (exact, so still the
+// loop's order). Returns 0 without touching memory
 // (the caller runs the loop) when an index would wrap 32 bits, the rows of C
 // overlap (ldc < N), C overlaps A or B, or A or B holds a NaN (which NaN an
 // operation returns depends on operand order, and the kernel's order is not
 // the loop's).
+// The k block (above): 256 rows of B, 256 x 64 columns x 4 bytes = 64 KB of
+// f32 for a two-row pass over a tile 64 columns wide.
+enum { XG_KC = 256 };
 static NSString* xtX86GemmKernel(BOOL f64, NSString* tier, NSString* sym) {
     BOOL v512 = [tier isEqualToString:@"avx512"], v256 = [tier isEqualToString:@"avx2"];
     NSString* R = v512 ? @"zmm" : v256 ? @"ymm" : @"xmm";    // vector register class
@@ -2262,8 +2267,20 @@ static NSString* xtX86GemmKernel(BOOL f64, NSString* tier, NSString* sym) {
     // pointers step, which frees r12 / r14 for the second row:
     //   r9 / rsi row i of A / C, r12 / r14 row i+1, r10 / r11 / rdi the A / B / C
     //   strides in bytes, r8 i, rcx j, rdx &B[k][j], rax k.
-    [o appendFormat:@"%@_go:\n\tshl\tr10, %d\n\tshl\tr11, %d\n\tshl\trdi, %d\n\tmov\tr9, r12\n\tmov\trsi, r14\n\txor\tr8d, r8d\n",
+    // K is taken XG_KC at a time, so the rows of B a block reads stay in the
+    // cache while every row of C uses them: each element starts from +0.0 in
+    // the first block and from its value in C in the later ones (a stored
+    // partial sum is exact, so the order of each element's terms is the
+    // loop's). The frame holds A, C, the block's first k, K and B:
+    //   [rsp] A, [rsp+8] C, [rsp+16] k0, [rsp+24] K, [rsp+32] B
+    // and for the block rbp is its end and r13 B's row k0.
+    [o appendFormat:@"%@_go:\n\tshl\tr10, %d\n\tshl\tr11, %d\n\tshl\trdi, %d\n",
                     L, f64 ? 3 : 2, f64 ? 3 : 2, f64 ? 3 : 2];
+    [o appendString:@"\tsub\trsp, 48\n\tmov\t[rsp], r12\n\tmov\t[rsp+8], r14\n\tmov\tqword ptr [rsp+16], 0\n"
+                     "\tmov\t[rsp+24], rbp\n\tmov\t[rsp+32], r13\n"];
+    [o appendFormat:@"%@_kb:\n\tmov\trax, [rsp+16]\n\tlea\trbp, [rax+%d]\n\tcmp\trbp, [rsp+24]\n\tjbe\t%@_kc\n\tmov\trbp, [rsp+24]\n"
+                     "%@_kc:\n\tmov\tr13, rax\n\timul\tr13, r11\n\tadd\tr13, [rsp+32]\n"
+                     "\tmov\tr9, [rsp]\n\tmov\trsi, [rsp+8]\n\txor\tr8d, r8d\n", L, XG_KC, L, L];
     [o appendFormat:@"%@_i:\n\tlea\trax, [r8+1]\n\tcmp\trax, r15\n\tjae\t%@_r1\n\tlea\tr12, [r9 + r10]\n\tlea\tr14, [rsi + rdi]\n", L, L];
     for (int nr = 2; nr >= 1; nr--) {
         NSString* G = [NSString stringWithFormat:@"%@_%c", L, nr == 2 ? 'p' : 's']; // label group
@@ -2276,13 +2293,26 @@ static NSString* xtX86GemmKernel(BOOL f64, NSString* tier, NSString* sym) {
             NSString* T = [NSString stringWithFormat:@"%@_j%d", G, nv];
             NSString* next = w == 0 ? [NSString stringWithFormat:@"%@_j1", G] : [NSString stringWithFormat:@"%@_js", G];
             [o appendFormat:@"%@:\n\tlea\trax, [rcx+%d]\n\tcmp\trax, rbx\n\tja\t%@\n", T, nv * vl, next];
+            // the first k block from +0.0, a later one from C
+            [o appendFormat:@"\tcmp\tqword ptr [rsp+16], 0\n\tjne\t%@_ld\n", T];
             for (int r = 0; r < nr; r++)
                 for (int u = 0; u < nv; u++) {
                     int a = u + 8 * r;
                     [o appendFormat:(v512 || v256) ? @"\tvxor%@\t%@%d, %@%d, %@%d\n" : @"\txor%@\t%@%d, %@%d\n",
                                     P, R, a, R, a, R, a];
                 }
-            [o appendFormat:@"\tlea\trdx, [r13 + rcx*%d]\n\txor\teax, eax\n\ttest\trbp, rbp\n\tjz\t%@_st\n%@_k:\n", es, T, T];
+            [o appendFormat:@"\tjmp\t%@_k0\n%@_ld:\n", T, T];
+            for (int r = 0; r < nr; r++) {
+                NSString* rowC = r == 0 ? @"rsi" : @"r14";
+                for (int u = 0; u < nv; u++) {
+                    int a = u + 8 * r;
+                    if (v512 || v256)
+                        [o appendFormat:@"\tvmovups\t%@%d, %@ ptr [%@ + rcx*%d + %d]\n", R, a, W, rowC, es, u * vb];
+                    else
+                        [o appendFormat:@"\tmovups\txmm%d, [%@ + rcx*%d + %d]\n", a, rowC, es, u * vb];
+                }
+            }
+            [o appendFormat:@"%@_k0:\n\tlea\trdx, [r13 + rcx*%d]\n\tmov\trax, [rsp+16]\n\tcmp\trax, rbp\n\tjae\t%@_st\n%@_k:\n", T, es, T, T];
             for (int r = 0; r < nr; r++) {
                 NSString* rowA = r == 0 ? @"r9" : @"r12";
                 int bc = r == 0 ? 4 : 12; // the broadcast A[i+r][k]
@@ -2324,7 +2354,9 @@ static NSString* xtX86GemmKernel(BOOL f64, NSString* tier, NSString* sym) {
         for (int r = 0; r < nr; r++) {
             NSString* rowA = r == 0 ? @"r9" : @"r12";
             NSString* rowC = r == 0 ? @"rsi" : @"r14";
-            [o appendFormat:@"\txorps\txmm0, xmm0\n\tlea\trdx, [r13 + rcx*%d]\n\txor\teax, eax\n\ttest\trbp, rbp\n\tjz\t%@_ss%d\n", es, G, r];
+            [o appendFormat:@"\txorps\txmm0, xmm0\n\tmov\trax, [rsp+16]\n\ttest\trax, rax\n\tjz\t%@_sz%d\n\tmov%@\txmm0, [%@ + rcx*%d]\n",
+                            G, r, S, rowC, es];
+            [o appendFormat:@"%@_sz%d:\n\tlea\trdx, [r13 + rcx*%d]\n\tcmp\trax, rbp\n\tjae\t%@_ss%d\n", G, r, es, G, r];
             [o appendFormat:@"%@_sk%d:\n\tmov%@\txmm1, [%@ + rax*%d]\n\tmul%@\txmm1, [rdx]\n\tadd%@\txmm0, xmm1\n\tadd\trdx, r11\n\tinc\trax\n\tcmp\trax, rbp\n\tjb\t%@_sk%d\n",
                             G, r, S, rowA, es, S, S, G, r];
             [o appendFormat:@"%@_ss%d:\n\tmov%@\t[%@ + rcx*%d], xmm0\n", G, r, S, rowC, es];
@@ -2333,7 +2365,8 @@ static NSString* xtX86GemmKernel(BOOL f64, NSString* tier, NSString* sym) {
         if (nr == 2)
             [o appendFormat:@"\tlea\tr9, [r9 + r10*2]\n\tlea\trsi, [rsi + rdi*2]\n\tadd\tr8, 2\n\tjmp\t%@_i\n", L];
     }
-    [o appendFormat:@"%@_end:\n", L];
+    // the next k block
+    [o appendFormat:@"%@_end:\n\tmov\t[rsp+16], rbp\n\tcmp\trbp, [rsp+24]\n\tjb\t%@_kb\n\tadd\trsp, 48\n", L, L];
     if (v512 || v256)
         [o appendString:@"\tvzeroupper\n"];
     [o appendFormat:@"%@_one:\n\tmov\teax, 1\n\tjmp\t%@_ret\n%@_zero:\n\txor\teax, eax\n%@_ret:\n", L, L, L, L];
