@@ -3,8 +3,8 @@
 # perlin 101.2 -> 97.0 ms on one thread of a Zen 5):
 #   a float conversion reads and writes the value's own xmm home, not a copy
 #     through xmm0;
-#   in an AVX function `movss d, [m]` then `addss`/`mulss d, b` is
-#     `vaddss d, b, [m]` (perlin's frame-slot constants, eight an octave);
+#   (an AVX `movss d, [m]` then `addss`/`mulss d, b` stays two instructions:
+#     merged as `vaddss d, b, [m]` it reversed the NaN operand order, #767);
 #   `mov a, b; add a, c|k` is `lea a, [b+c|k]` when no instruction reads the
 #     add's flags first, and a `mov r, r` straight after a 32-bit write of r
 #     is dropped;
@@ -35,14 +35,11 @@ if [ -f "$SRC" ]; then
     S="$W/$(basename "$XC").s"
     awk '$0 == "ParImpl$0$run$avx2:" {p=1; next} p && /^[A-Za-z_][A-Za-z0-9_$]*:$/ {p=0} p' "$S" > "$W/body.s"
     [ -s "$W/body.s" ] || { echo "FAIL: perlin's block has no avx2 clone"; fail=1; }
-    bad=$(awk '
-        { gsub(/^[ \t]+/, ""); line = $0 }
-        prev ~ /^vmovss\txmm[0-9]+, .*\[/ {
-            split(prev, a, /[\t ,]+/); d = a[2]
-            if (line ~ "^v(add|mul)ss\t" d ", " d ", xmm") n++ }
-        { prev = line }
-        END { print n + 0 }' "$W/body.s")
-    [ "$bad" = 0 ] || { echo "FAIL: $bad constant loads still feed an add or multiply"; fail=1; }
+    # (A scalar load then `addss`/`mulss d, b` is no longer merged into
+    # `vaddss d, b, [m]`: the three-operand form takes memory only as its
+    # second source, so the merge computed b + m, and with two NaNs that
+    # gives b's where the loop's m + b gives m's (#767). perlin measured
+    # the same or faster without it, so nothing is asserted about it here.)
     bad=$(awk '
         { gsub(/^[ \t]+/, ""); l[NR] = $0 }
         END {
