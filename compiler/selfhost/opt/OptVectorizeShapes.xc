@@ -2012,7 +2012,17 @@
             return (VecCand*)0;
         u32 vb = self.vectorBytes();
         u32 vw = vb / lw;
-        if (vw < (u32)2 || (_mmN % (i32)vw) != (i32)0)
+        // The iteration space is [start, N), so it is the trip LENGTH that must
+        // be a whole number of vectors, not the bound: this shape has no
+        // epilogue. `N % vw` was right only for a zero start; with
+        // `for (i = 1; i < 8; i++)` and vw = 4 it accepted 8 % 4 == 0 while the
+        // trip is 7, so the second vector load read past the array and its
+        // garbage could be the result. As the reference's recogniseMaxMin and
+        // the dot product here.
+        i32 mmStart = (i32)self.vecIvStart(_mmIvPhi, L, defOf);
+        if (mmStart < (i32)0 || mmStart >= _mmN)
+            return (VecCand*)0;
+        if (vw < (u32)2 || ((_mmN - mmStart) % (i32)vw) != (i32)0)
             return (VecCand*)0;
 
         VecCand* c = new VecCand();
