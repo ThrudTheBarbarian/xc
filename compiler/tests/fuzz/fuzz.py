@@ -50,7 +50,8 @@ _load_build_env()
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BIN  = os.path.join(ROOT, "bin", "osx")
-XCC  = os.path.join(BIN, "xcc")
+# XCC=<compiler> runs another compiler (bin/<plat>/xcc-xc, the self-hosted one).
+XCC  = os.environ.get("XCC") or os.path.join(BIN, "xcc")
 FIND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "findings")
 
 # ── backend definitions ────────────────────────────────────────────────────
@@ -179,7 +180,7 @@ class Gen:
         self.classes = []          # (name, [(ivar, ty), ...], mixRetTy) — class defs
         self.objects = []          # (name, className, ivars, mixRetTy) — live heap objects
         self.hierarchies = []      # (base, baseIvars, vgetRetTy, [derivedNames]) — inheritance
-        self.base_refs = []        # (name, base, baseIvars, vgetRetTy) — base@ = new Derived()
+        self.base_refs = []        # (name, base, baseIvars, vgetRetTy) — base* = new Derived()
         self.tracked = []          # (className, strongChildOrNone) — dealloc-counting classes
         self.dcounters = []        # global counter names (dc0, dc1, ...) — one per tracked class
         self.garrays = []          # (name, elemTy, size) — module-level scalar arrays
@@ -293,7 +294,7 @@ class Gen:
                 return f"({r.choice(brvget)}.vget())"
             if kind == "aptr":
                 nm, arr, base, ety, size = r.choice(aptrs)
-                return f"(@({nm} {self.ptr_off(base, size)}))"
+                return f"(*({nm} {self.ptr_off(base, size)}))"
             if kind == "arr":
                 a = r.choice(arrs); i = r.randint(0, a[2]-1); return f"{a[0]}[{i}]"
             if kind == "fld":
@@ -302,7 +303,7 @@ class Gen:
                 cn, tn, _ = r.choice(cons)
                 sv = r.choice([s for s in self.struct_vars if s[1] == tn])
                 return f"{cn}({sv[0]})"
-            if kind == "ptr": return f"(@{r.choice(ptrs)[0]})"
+            if kind == "ptr": return f"(*{r.choice(ptrs)[0]})"
             if scope and r.random() < 0.3:  return f"({ty[0]}){r.choice(scope)[0]}"
             return f"({ty[0]}){self.lit(ty)}"
         callable_ = [f for f in self.funcs if f[1] == ty]
@@ -398,7 +399,7 @@ class Gen:
     def gen_hierarchies(self, n):
         # A base class with ivars + a virtual vget(), and 1-2 derived classes
         # that OVERRIDE vget() (different expr) — so calling vget() through a
-        # base@ reference must dynamically dispatch to the concrete override.
+        # base* reference must dynamically dispatch to the concrete override.
         # setb() (base-only, not overridden) sets the inherited ivars to runtime
         # values, so vget()'s result depends on them (not just init literals).
         r = self.rng; out = []
@@ -443,7 +444,7 @@ class Gen:
             child = r.choice(self.tracked)[0] if self.tracked and r.random() < 0.6 else None
             out.append(f"u16 {ctr};")
             lines = [f"class {nm} {{", "    u16 v;"]
-            if child: lines.append(f"    {child}@ kid;")
+            if child: lines.append(f"    {child}* kid;")
             lines.append("    void init(void) { v = (u16)0; }")
             lines.append(f"    void dealloc(void) {{ {ctr} = {ctr} + (u16)1; }}")
             lines.append("}")
@@ -526,11 +527,11 @@ class Gen:
             tgt = r.choice(self.tracked)[0]
             on = f"W{len(self.weakers)}"
             out += [f"class {on} {{",
-                    f"    weak:{tgt}@ tw;",
+                    f"    weak:{tgt}* tw;",
                     "    u16 k;",
                     "    void init(void) { k = (u16)0; }",
                     "}"]
-            out.append(f"weak:{tgt}@ gw{len(self.weakers)};")
+            out.append(f"weak:{tgt}* gw{len(self.weakers)};")
             self.weakers.append((on, tgt))
         return out
 
@@ -540,8 +541,8 @@ class Gen:
         # now" — two facts every backend must agree on.
         lines = ["u16 weakprobe(void) {", "    u16 seen = (u16)0;"]
         for i, (on, tgt) in enumerate(self.weakers):
-            lines += [f"    {tgt}@ wt{i} = new {tgt}();",
-                      f"    {on}@ wo{i} = new {on}();",
+            lines += [f"    {tgt}* wt{i} = new {tgt}();",
+                      f"    {on}* wo{i} = new {on}();",
                       f"    wo{i}.tw = wt{i};",
                       f"    gw{i} = wt{i};",
                       f"    if (wo{i}.tw != 0) {{ seen = seen + (u16)1; }}",
@@ -560,12 +561,12 @@ class Gen:
             fn = f"of{len(self.objfns)}"
             rty = r.choice([t for _, t in ivars] + [mixTy])
             body = self.expr([(f"o.{iv}", ty) for iv, ty in ivars], rty, 2)
-            out.append(f"{rty[0]} {fn}({cn}@ o) {{ return ({rty[0]})({body}); }}")
+            out.append(f"{rty[0]} {fn}({cn}* o) {{ return ({rty[0]})({body}); }}")
             self.objfns.append((fn, cn, rty))
             mk = f"om{len(self.objmakers)}"
             args = ", ".join(f"{ty[0]} a{i}" for i, (iv, ty) in enumerate(ivars))
             sets = ", ".join(f"a{i}" for i in range(len(ivars)))
-            out.append(f"{cn}@ {mk}({args}) {{ {cn}@ o = new {cn}(); "
+            out.append(f"{cn}* {mk}({args}) {{ {cn}* o = new {cn}(); "
                        f"o.setvals({sets}); return o; }}")
             self.objmakers.append((mk, cn, ivars, mixTy))
         return out
@@ -587,7 +588,7 @@ class Gen:
         # reassigning one must release the old occupant exactly once (#1150).
         if not self.tracked: return []
         tc = self.rng.choice(self.tracked)[0]
-        return [f"{tc}@ gca[3];",
+        return [f"{tc}* gca[3];",
                 "u16 gcafill(void) {",
                 "    for (i16 i = (i16)0; i < (i16)3; i = i + (i16)1) {",
                 f"        gca[i] = new {tc}();",
@@ -606,7 +607,7 @@ class Gen:
         r = self.rng; lines = ["u16 churn(void) {"]; k = 0
         for _ in range(r.randint(1, 3)):
             tc, child = r.choice(self.tracked); nm = f"tk{k}"; k += 1
-            lines.append(f"    {tc}@ {nm} = new {tc}();")
+            lines.append(f"    {tc}* {nm} = new {tc}();")
             if child:
                 lines.append(f"    {nm}.kid = new {child}();")        # strong ivar → cascade
                 if r.random() < 0.5:
@@ -763,10 +764,10 @@ class Gen:
         cn, pn, methods, ivars = r.choice(self.proto_impls)
         obj = f"pi{self.n}"; self.n += 1
         pv  = f"pp{self.n}"; self.n += 1
-        out = [f"{ind}{cn}@ {obj} = new {cn}();"]
+        out = [f"{ind}{cn}* {obj} = new {cn}();"]
         args = ", ".join(f"({ty[0]})({self.expr(scope, ty, 2)})" for iv, ty in ivars)
         out.append(f"{ind}{obj}.setp({args});")
-        out.append(f"{ind}{pn}@ {pv} = {obj};")
+        out.append(f"{ind}{pn}* {pv} = {obj};")
         self.proto_refs.append((pv, pn, methods))
         opt = [m for m in methods if m[2]]
         if opt:
@@ -783,7 +784,7 @@ class Gen:
         names, ivars, whoTy = r.choice(self.chains)
         root = names[0]; conc = r.choice(names)
         nm = f"ch{self.n}"; self.n += 1
-        out = [f"{ind}{root}@ {nm} = new {conc}();"]
+        out = [f"{ind}{root}* {nm} = new {conc}();"]
         args = ", ".join(f"({ty[0]})({self.expr(scope, ty, 2)})" for iv, ty in ivars)
         out.append(f"{ind}{nm}.seth({args});")
         self.chain_refs.append((nm, root, ivars, whoTy))
@@ -811,7 +812,7 @@ class Gen:
         nm = f"oi{self.n}"; self.n += 1     # not om{n}: the makers are named om0..
         args = ", ".join(f"({ty[0]})({self.expr(scope, ty, 2)})" for iv, ty in ivars)
         self.objects.append((nm, cn, ivars, mixTy))
-        return [f"{ind}{cn}@ {nm} = {mk}({args});"]
+        return [f"{ind}{cn}* {nm} = {mk}({args});"]
 
     def block(self, scope, indent, depth, nstmts):
         r = self.rng; ind = "    " * indent; lines = []
@@ -855,27 +856,27 @@ class Gen:
             elif k < 0.76 and self.arrays and r.random() < 0.6:        # pointer INTO an array
                 arr, ety, size = r.choice(self.arrays); base = r.randint(0, size - 1)
                 nm = f"ap{self.n}"; self.n += 1
-                lines.append(f"{ind}{ety[0]}@ {nm} = &{arr}[{base}];")
+                lines.append(f"{ind}{ety[0]}* {nm} = &{arr}[{base}];")
                 # write through an in-bounds pointer offset: modifies arr[base+k]
-                lines.append(f"{ind}@({nm} {self.ptr_off(base, size)}) = "
+                lines.append(f"{ind}*({nm} {self.ptr_off(base, size)}) = "
                              f"({ety[0]})({self.expr(scope, ety, 2)});")
                 self.array_ptrs.append((nm, arr, base, ety, size))
             elif k < 0.76 and scope:                                   # pointer to a scalar local
                 v, vty = r.choice(scope); nm = f"pt{self.n}"; self.n += 1
-                lines.append(f"{ind}{vty[0]}@ {nm} = &{v};")
-                lines.append(f"{ind}@{nm} = ({vty[0]})({self.expr(scope, vty, 2)});")
+                lines.append(f"{ind}{vty[0]}* {nm} = &{v};")
+                lines.append(f"{ind}*{nm} = ({vty[0]})({self.expr(scope, vty, 2)});")
                 self.ptrs.append((nm, vty))
             elif k < 0.78 and self.classes:                            # new class object + populate
                 C, ivars, mixTy = r.choice(self.classes)
                 nm = f"o{self.n}"; self.n += 1
-                lines.append(f"{ind}{C}@ {nm} = new {C}();")
+                lines.append(f"{ind}{C}* {nm} = new {C}();")
                 args = ", ".join(f"({ty[0]})({self.expr(scope, ty, 2)})" for iv, ty in ivars)
                 lines.append(f"{ind}{nm}.setvals({args});")   # ivar_i := arg_i (deterministic)
                 self.objects.append((nm, C, ivars, mixTy))
-            elif k < 0.81 and self.hierarchies:                        # base@ = new Derived() (vtable)
+            elif k < 0.81 and self.hierarchies:                        # base* = new Derived() (vtable)
                 base, bivars, vgetTy, derived = r.choice(self.hierarchies)
                 D = r.choice(derived); nm = f"br{self.n}"; self.n += 1
-                lines.append(f"{ind}{base}@ {nm} = new {D}();")   # base ref, derived instance
+                lines.append(f"{ind}{base}* {nm} = new {D}();")   # base ref, derived instance
                 args = ", ".join(f"({ty[0]})({self.expr(scope, ty, 2)})" for iv, ty in bivars)
                 lines.append(f"{ind}{nm}.setb({args});")         # set inherited ivars (runtime)
                 self.base_refs.append((nm, base, bivars, vgetTy))
@@ -1097,11 +1098,14 @@ def run_backend(spec, src, workdir, timeout=20):
 # expected per-target capacity difference, not a miscompile. Skip such programs.
 CAPACITY_LIMITS = (
     "frame budget",                  # arm64 16K / m68k 32K / xt6502 119 (#408)
+    "unsupported: frame:budget",     # the same, as the back end's unsupported reason spells it
     "exceeds the declared .code",    # xt6502 banked code-region overflow
     "SP-relative offset",            # xt6502 +N,SP past +127 (#409)
     "past the xt's signed-8-bit",    # xt6502 (#409)
+    "past the +127 a d,SP operand",  # xt6502: the same, as the back end words it now
     "119-byte budget",               # xt6502 frame ("exceeds 119-byte budget", ±"the")
     "struct return wider than",      # xt6502: sret >16 bytes is unimplemented, not wrong
+    "unsupported: Return:aggwidth",  # the same, as the back end's unsupported reason spells it
 )
 def is_capacity_limit(out):
     return any(p in out for p in CAPACITY_LIMITS)
