@@ -342,17 +342,21 @@ class Arm64
         if (smeF64f) _out.append(smeGemmKernel(true, false));
         // The NEON kernels: the SME float kernels fall back to them without
         // SME, and an arm64 row without SME calls them itself.
-        // An SME float kernel brings the selection, the AMX kernels (f32) and
-        // the NEON f32 kernels they fall back to and test against (#799).
+        // An SME float kernel brings the selection, the AMX kernels and the
+        // NEON kernels they fall back to and test against (#799).
         bool mmF = smeF32 || smeF64 || smeF32f || smeF64f;
         if (smeF32 || mmF || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f32"))) _out.append(neonGemmKernel(false, true));
         if (smeF64 || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f64"))) _out.append(neonGemmKernel(true, true));
         if (smeF32f || mmF || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f32_fast"))) _out.append(neonGemmKernel(false, false));
-        if (smeF64f || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f64_fast"))) _out.append(neonGemmKernel(true, false));
+        if (smeF64f || mmF || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f64_fast"))) _out.append(neonGemmKernel(true, false));
         if (mmF)
             {
-            _out.append(amxGemmKernel(true));
-            _out.append(amxGemmKernel(false));
+            _out.append(amxGemmKernel(false, true));
+            _out.append(amxGemmKernel(false, false));
+            // f64: the checked kernel where it is called, the fast one always
+            // (the self-test runs it)
+            if (smeF64) _out.append(amxGemmKernel(true, true));
+            _out.append(amxGemmKernel(true, false));
             _out.append(mmSelect());
             _out.append(amxSelftest());
             }
@@ -422,13 +426,11 @@ class Arm64
                          "    mov w22, w3\n    lsr x23, x3, #32\n    mov w24, w4\n"
                          "    mov w25, w5\n    mov w26, w6\n    mov w27, w7\n");
         // A float kernel runs where the selection says (#799): SME, else the
-        // AMX kernel (f32) or the NEON one, with these arguments.
+        // AMX kernel or the NEON one, with these arguments.
         if (neon)
             {
-            bool f32 = name[1] == (u8)'3';
             o.append(String.withFormat("    bl ___xt_mm_select\n    cmp w0, #1\n    b.eq %ssme\n", L));
-            if (f32)
-                o.append(String.withFormat("    cmp w0, #2\n    b.eq %samx\n", L));
+            o.append(String.withFormat("    cmp w0, #2\n    b.eq %samx\n", L));
             o.append(String.withFormat("    b %sneon\n%ssme:\n    mov w0, #0\n", L, L));
             return o;
             }
@@ -583,8 +585,7 @@ class Arm64
                          "    ldp x23, x24, [sp, #48]\n    ldp x21, x22, [sp, #32]\n"
                          "    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #160\n");
         o.append(String.withFormat("    b ___xt_neon_gemm_%s\n", f64 ? (check ? "f64" : "f64_fast") : (check ? "f32" : "f32_fast")));
-        // AMX (M1-M3, f32): likewise.
-        if (!f64)
+        // AMX (M1-M3): likewise.
             {
             o.append(String.withFormat("%samx:\n    mov x0, x19\n    mov x1, x20\n    mov x2, x21\n    orr x3, x22, x23, lsl #32\n"
                                        "    mov w4, w24\n    mov w5, w25\n    mov w6, w26\n    mov w7, w27\n", L));
@@ -593,32 +594,39 @@ class Arm64
                              "    ldp x27, x28, [sp, #80]\n    ldp x25, x26, [sp, #64]\n"
                              "    ldp x23, x24, [sp, #48]\n    ldp x21, x22, [sp, #32]\n"
                              "    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #160\n");
-            o.append(String.withFormat("    b ___xt_amx_gemm_%s\n", check ? "f32" : "f32_fast"));
+            o.append(String.withFormat("    b ___xt_amx_gemm_%s\n", f64 ? (check ? "f64" : "f64_fast") : (check ? "f32" : "f32_fast")));
             }
         return o;
     }
 
-    // The AMX matrix kernel (#799): Apple's matrix coprocessor on M1-M3, f32.
-    // The SME and NEON kernels' contract: the same arguments, checks and
-    // return, and C's elements the loops' bit for bit (AMX's fma32 is fused,
-    // keeps denormals and signs zeros by IEEE; private:docs/Design/
-    // amx-feasibility.md). The part of C in 32x32 blocks is AMX's: per 32-row
-    // block A is packed transposed (K x 128 bytes), then per 32-column block
-    // Z is cleared from a zero row in the frame, and per k one pair load of
-    // B's row piece and one of A's packed column feed four fma32s (a 16x16
-    // tile each). The strips past the blocks go to the NEON kernel with their
-    // sub-matrices, the same chain per element. A NaN in C hands back to the
-    // loop (`check`). The instructions are emitted as words, the operand in
-    // x17. Text identical to the reference's xtArm64AmxGemmKernel.
-    String* amxGemmKernel(bool check)
+    // The AMX matrix kernels (#799): Apple's matrix coprocessor on M1-M3. The
+    // SME and NEON kernels' contract: the same arguments, checks and return,
+    // and C's elements the loops' bit for bit (AMX's fma32 and fma64 are
+    // fused, keep denormals and sign zeros by IEEE; private:docs/Design/
+    // amx-feasibility.md). The part of C in blocks (32x32 f32, 16x16 f64) is
+    // AMX's: per row block A is packed transposed (K x 128 bytes), then per
+    // column block Z is cleared from a zero row in the frame, and per k one
+    // pair load of B's row piece and one of A's packed column feed four fmas
+    // (a 16x16 f32 or 8x8 f64 tile each). The strips past the blocks go to the
+    // NEON kernel with their sub-matrices, the same chain per element. A NaN
+    // in C hands back to the loop (`check`). The instructions are emitted as
+    // words, the operand in x17. Text identical to the reference's
+    // xtArm64AmxGemmKernel.
+    String* amxGemmKernel(bool f64, bool check)
     {
-        u8* L = check ? "Lamx32_" : "Lamx32f_";
-        u8* name = check ? "f32" : "f32_fast";
-        i32 sh = (i32)2;                      // log2 element bytes
+        u8* L = f64 ? (check ? "Lamx64_" : "Lamx64f_") : (check ? "Lamx32_" : "Lamx32f_");
+        u8* name = f64 ? (check ? "f64" : "f64_fast") : (check ? "f32" : "f32_fast");
+        i32 sh = f64 ? (i32)3 : (i32)2;       // log2 element bytes
+        u32 bs = f64 ? (u32)16 : (u32)32;     // the block's rows and columns
+        u32 th = f64 ? (u32)8 : (u32)16;      // a tile's
+        u8* mask = f64 ? "#0xfffffffffffffff0" : "#0xffffffffffffffe0";
+        u8* fma = f64 ? ".word 0x00201151" : ".word 0x00201191";
+        u8* er = f64 ? "d0" : "s0";
         String* o = new String();
         o.append(String.withFormat("\n// AMX matrix kernel (%s)\n    .p2align 2\n", name));
         o.append(String.withFormat("___xt_amx_gemm_%s:\n", name));
-        // frame: fp/lr, x19-x28, d8-d15, a 64-byte zero row at 176, and M32/N32 at 240/248
+        // frame: fp/lr, x19-x28, d8-d15, a 64-byte zero row at 176, and the
+        // blocked rows and columns at 240/248
         o.appendCString("    stp x29, x30, [sp, #-256]!\n    mov x29, sp\n"
                          "    stp x19, x20, [sp, #16]\n    stp x21, x22, [sp, #32]\n"
                          "    stp x23, x24, [sp, #48]\n    stp x25, x26, [sp, #64]\n"
@@ -629,66 +637,72 @@ class Arm64
                          "    mov w22, w3\n    lsr x23, x3, #32\n    mov w24, w4\n"
                          "    mov w25, w5\n    mov w26, w6\n    mov w27, w7\n    mov w0, #0\n");
         o.append(smeGemmBounds(L, sh));
-        // No 32x32 block, or nothing to read: the NEON kernel does it all.
-        o.append(String.withFormat("%sgo:\n    and x9, x22, #0xffffffffffffffe0\n    and x10, x23, #0xffffffffffffffe0\n", L));
+        // No block, or nothing to read: the NEON kernel does it all.
+        o.append(String.withFormat("%sgo:\n    and x9, x22, %s\n    and x10, x23, %s\n", L, mask, mask));
         o.append(String.withFormat("    cbz x24, %sall\n    cbz x9, %sall\n    cbz x10, %sall\n", L, L, L));
         o.appendCString("    stp x9, x10, [sp, #240]\n");
         o.append(String.withFormat("    lsl x0, x24, #7\n    bl _malloc\n    cbz x0, %sall\n    mov x28, x0\n", L));
         o.appendCString("    stp xzr, xzr, [sp, #176]\n    stp xzr, xzr, [sp, #192]\n"
                          "    stp xzr, xzr, [sp, #208]\n    stp xzr, xzr, [sp, #224]\n");
-        // x13 lda, x14 ldb, x7 ldc in bytes; x9 M32, x10 i0; x3-x6 the tiles' fma32 operands
-        o.appendCString("    ldp x9, x6, [sp, #240]\n    lsl x13, x25, #2\n    lsl x14, x26, #2\n    lsl x7, x27, #2\n");
+        // x13 lda, x14 ldb, x7 ldc in bytes; x9 the blocked rows, x10 i0; x3-x6 the tiles' fma operands
+        o.append(String.withFormat("    ldp x9, x6, [sp, #240]\n    lsl x13, x25, #%d\n    lsl x14, x26, #%d\n    lsl x7, x27, #%d\n", sh, sh, sh));
         o.appendCString("    movz x4, #0x11, lsl #16\n    movz x5, #0x40\n    movk x5, #0x20, lsl #16\n"
                          "    movz x3, #0x40\n    movk x3, #0x31, lsl #16\n");
         o.appendCString("    nop\n    nop\n    nop\n    .word 0x00201220\n    mov x10, #0\n");
         o.append(String.withFormat("%si:\n    cmp x10, x9\n    b.hs %sin\n", L, L));
-        // pack A's 32 rows from i0, per k the 32 values one after another
-        o.append(String.withFormat("    madd x0, x10, x13, x19\n    mov x16, x28\n    mov x12, #0\n%spk:\n    add x15, x0, x12, lsl #2\n    mov x11, #0\n", L));
-        o.append(String.withFormat("%spr:\n    ldr s0, [x15]\n    add x15, x15, x13\n    str s0, [x16], #4\n    add x11, x11, #1\n    cmp x11, #32\n    b.lo %spr\n", L, L));
+        // pack A's block rows from i0, per k their values one after another
+        o.append(String.withFormat("    madd x0, x10, x13, x19\n    mov x16, x28\n    mov x12, #0\n%spk:\n    add x15, x0, x12, lsl #%d\n    mov x11, #0\n", L, sh));
+        o.append(String.withFormat("%spr:\n    ldr %s, [x15]\n    add x15, x15, x13\n    str %s, [x16], #%d\n    add x11, x11, #1\n    cmp x11, #%d\n    b.lo %spr\n",
+                                   L, er, er, (i32)1 << sh, (i32)bs, L));
         o.append(String.withFormat("    add x12, x12, #1\n    cmp x12, x24\n    b.lo %spk\n    mov x11, #0\n", L));
         o.append(String.withFormat("%sj:\n    ldr x6, [sp, #248]\n    cmp x11, x6\n    b.hs %sjn\n", L, L));
-        // Z from zero rows (an fma32 skipping Z would make a -0 product -0)
+        // Z from zero rows (an fma skipping Z would make a -0 product -0)
         o.append(String.withFormat("    add x16, sp, #176\n    mov x8, #0\n%sz:\n    orr x17, x16, x8, lsl #56\n    .word 0x00201091\n    add x8, x8, #1\n    cmp x8, #64\n    b.lo %sz\n", L, L));
-        o.append(String.withFormat("    add x15, x20, x11, lsl #2\n    mov x16, x28\n    mov x12, #0\n%sk:\n", L));
+        o.append(String.withFormat("    add x15, x20, x11, lsl #%d\n    mov x16, x28\n    mov x12, #0\n%sk:\n", sh, L));
         o.appendCString("    orr x17, x15, #0x4000000000000000\n    .word 0x00201011\n"
-                         "    orr x17, x16, #0x4000000000000000\n    .word 0x00201031\n"
-                         "    mov x17, xzr\n    .word 0x00201191\n    mov x17, x4\n    .word 0x00201191\n"
-                         "    mov x17, x5\n    .word 0x00201191\n    mov x17, x3\n    .word 0x00201191\n"
-                         "    add x15, x15, x14\n    add x16, x16, #128\n    add x12, x12, #1\n    cmp x12, x24\n");
+                         "    orr x17, x16, #0x4000000000000000\n    .word 0x00201031\n");
+        o.append(String.withFormat("    mov x17, xzr\n    %s\n    mov x17, x4\n    %s\n"
+                                   "    mov x17, x5\n    %s\n    mov x17, x3\n    %s\n", fma, fma, fma, fma));
+        o.appendCString("    add x15, x15, x14\n    add x16, x16, #128\n    add x12, x12, #1\n    cmp x12, x24\n");
         o.append(String.withFormat("    b.lo %sk\n", L));
-        // C's 32 rows from the block: row r of tile (r / 16, xa) is Z row
-        // 2 * (r / 16) + xa + 4 * (r % 16)
-        o.appendCString("    madd x16, x10, x7, x21\n    add x16, x16, x11, lsl #2\n");
-        for (u32 r = (u32)0; r < (u32)32; r = r + (u32)1)
+        // C's block rows: row r of tile (r / th, xa) is Z row
+        // 2 * (r / th) + xa + (64 / th) * (r % th)
+        o.append(String.withFormat("    madd x16, x10, x7, x21\n    add x16, x16, x11, lsl #%d\n", sh));
+        for (u32 r = (u32)0; r < bs; r = r + (u32)1)
             {
-            u32 z0 = (r / (u32)16) * (u32)2 + (u32)4 * (r % (u32)16);
+            u32 z0 = (r / th) * (u32)2 + ((u32)64 / th) * (r % th);
             o.append(String.withFormat("    mov x8, #%d\n    orr x17, x16, x8, lsl #56\n    .word 0x002010B1\n", (i32)z0));
             o.append(String.withFormat("    add x2, x16, #64\n    mov x8, #%d\n    orr x17, x2, x8, lsl #56\n    .word 0x002010B1\n", (i32)(z0 + (u32)1)));
-            if (r < (u32)31)
+            if (r + (u32)1 < bs)
                 o.appendCString("    add x16, x16, x7\n");
             }
-        o.append(String.withFormat("    add x11, x11, #32\n    b %sj\n%sjn:\n    add x10, x10, #32\n    b %si\n", L, L, L));
+        o.append(String.withFormat("    add x11, x11, #%d\n    b %sj\n%sjn:\n    add x10, x10, #%d\n    b %si\n", (i32)bs, L, L, (i32)bs, L));
         o.append(String.withFormat("%sin:\n    nop\n    nop\n    nop\n    .word 0x00201221\n    mov x0, x28\n    bl _free\n    mov w28, #1\n", L));
-        // the strips past the blocks, by the NEON kernel: right (rows to M32,
-        // columns from N32), then below (rows from M32, every column)
-        u8* nk = check ? "f32" : "f32_fast";
+        // the strips past the blocks, by the NEON kernel: right (the blocked
+        // rows, columns from the blocked ones), then below (the rows from the
+        // blocked ones, every column)
+        u8* nk = name;
         o.append(String.withFormat("    ldp x9, x10, [sp, #240]\n    cmp x10, x23\n    b.hs %sr2\n", L));
-        o.appendCString("    mov x0, x19\n    add x1, x20, x10, lsl #2\n    add x2, x21, x10, lsl #2\n"
-                         "    sub x3, x23, x10\n    orr x3, x9, x3, lsl #32\n"
+        o.append(String.withFormat("    mov x0, x19\n    add x1, x20, x10, lsl #%d\n    add x2, x21, x10, lsl #%d\n", sh, sh));
+        o.appendCString("    sub x3, x23, x10\n    orr x3, x9, x3, lsl #32\n"
                          "    mov w4, w24\n    mov w5, w25\n    mov w6, w26\n    mov w7, w27\n");
         o.append(String.withFormat("    bl ___xt_neon_gemm_%s\n    cmp w0, #0\n    csel w28, wzr, w28, eq\n", nk));
         o.append(String.withFormat("%sr2:\n    ldp x9, x10, [sp, #240]\n    cmp x9, x22\n    b.hs %sscan\n", L, L));
-        o.appendCString("    madd x0, x9, x25, xzr\n    add x0, x19, x0, lsl #2\n    mov x1, x20\n"
-                         "    madd x2, x9, x27, xzr\n    add x2, x21, x2, lsl #2\n"
-                         "    sub x3, x22, x9\n    orr x3, x3, x23, lsl #32\n"
+        o.append(String.withFormat("    madd x0, x9, x25, xzr\n    add x0, x19, x0, lsl #%d\n    mov x1, x20\n"
+                                   "    madd x2, x9, x27, xzr\n    add x2, x21, x2, lsl #%d\n", sh, sh));
+        o.appendCString("    sub x3, x22, x9\n    orr x3, x3, x23, lsl #32\n"
                          "    mov w4, w24\n    mov w5, w25\n    mov w6, w26\n    mov w7, w27\n");
         o.append(String.withFormat("    bl ___xt_neon_gemm_%s\n    cmp w0, #0\n    csel w28, wzr, w28, eq\n", nk));
         // A NaN in AMX's part of C: back to the loop.
         o.append(String.withFormat("%sscan:\n", L));
         if (check)
             {
-            o.append(String.withFormat("    cbz w28, %sout\n    ldp x9, x10, [sp, #240]\n    lsl x7, x27, #2\n    movz w8, #0x7f80, lsl #16\n    mov x2, #0\n", L));
-            o.append(String.withFormat("%sncr:\n    madd x15, x2, x7, x21\n    mov x3, #0\n%sncc:\n    ldr w5, [x15, x3, lsl #2]\n    and w5, w5, #0x7fffffff\n    cmp w5, w8\n    b.hi %snan\n", L, L, L));
+            o.append(String.withFormat("    cbz w28, %sout\n    ldp x9, x10, [sp, #240]\n    lsl x7, x27, #%d\n    %s\n    mov x2, #0\n",
+                                       L, sh, f64 ? "movz x8, #0x7ff0, lsl #48" : "movz w8, #0x7f80, lsl #16"));
+            if (f64)
+                o.append(String.withFormat("%sncr:\n    madd x15, x2, x7, x21\n    mov x3, #0\n%sncc:\n    ldr x5, [x15, x3, lsl #3]\n    and x5, x5, #0x7fffffffffffffff\n    cmp x5, x8\n    b.hi %snan\n", L, L, L));
+            else
+                o.append(String.withFormat("%sncr:\n    madd x15, x2, x7, x21\n    mov x3, #0\n%sncc:\n    ldr w5, [x15, x3, lsl #2]\n    and w5, w5, #0x7fffffff\n    cmp w5, w8\n    b.hi %snan\n", L, L, L));
             o.append(String.withFormat("    add x3, x3, #1\n    cmp x3, x10\n    b.lo %sncc\n    add x2, x2, #1\n    cmp x2, x9\n    b.lo %sncr\n    b %sout\n", L, L, L));
             o.append(String.withFormat("%snan:\n    mov w28, #0\n", L));
             }
@@ -762,9 +776,10 @@ class Arm64
         return "xc: XC_MATMUL_KERNEL=amx, but the AMX self-test failed; using NEON\n";
     }
 
-    // AMX's self-test: one 32x32x8 product of the table ___xt_amx_ta/tb (a
+    // AMX's self-test: one 32x32x8 f32 product of the table ___xt_amx_ta/tb
+    // and one 16x16x8 f64 product of ___xt_amx_ta64/tb64 (each with a
     // fused-versus-unfused pair and denormals) by the AMX and by the NEON
-    // kernel, word for word the same, or AMX is not used. Text identical to
+    // kernels, word for word the same, or AMX is not used. Text identical to
     // the reference's xtArm64AmxSelftest.
     String* amxSelftest(void)
     {
@@ -784,6 +799,19 @@ class Arm64
                          "    bl ___xt_neon_gemm_f32_fast\n    and w19, w19, w0\n");
         o.append(String.withFormat("    mov x8, #0\n    add x9, sp, #4096\n%scmp:\n    ldr w10, [sp, x8, lsl #2]\n    ldr w11, [x9, x8, lsl #2]\n", L));
         o.append(String.withFormat("    cmp w10, w11\n    csel w19, wzr, w19, ne\n    add x8, x8, #1\n    cmp x8, #1024\n    b.lo %scmp\n", L));
+        // f64: one 16x16x8 product of ___xt_amx_ta64/tb64 likewise
+        o.appendCString("    adrp x0, ___xt_amx_ta64@PAGE\n    add x0, x0, ___xt_amx_ta64@PAGEOFF\n"
+                         "    adrp x1, ___xt_amx_tb64@PAGE\n    add x1, x1, ___xt_amx_tb64@PAGEOFF\n"
+                         "    mov x2, sp\n    mov x3, #16\n    orr x3, x3, x3, lsl #32\n"
+                         "    mov w4, #8\n    mov w5, #8\n    mov w6, #16\n    mov w7, #16\n"
+                         "    bl ___xt_amx_gemm_f64_fast\n    and w19, w19, w0\n");
+        o.appendCString("    adrp x0, ___xt_amx_ta64@PAGE\n    add x0, x0, ___xt_amx_ta64@PAGEOFF\n"
+                         "    adrp x1, ___xt_amx_tb64@PAGE\n    add x1, x1, ___xt_amx_tb64@PAGEOFF\n"
+                         "    add x2, sp, #4096\n    mov x3, #16\n    orr x3, x3, x3, lsl #32\n"
+                         "    mov w4, #8\n    mov w5, #8\n    mov w6, #16\n    mov w7, #16\n"
+                         "    bl ___xt_neon_gemm_f64_fast\n    and w19, w19, w0\n");
+        o.append(String.withFormat("    mov x8, #0\n    add x9, sp, #4096\n%sc64:\n    ldr x10, [sp, x8, lsl #3]\n    ldr x11, [x9, x8, lsl #3]\n", L));
+        o.append(String.withFormat("    cmp x10, x11\n    csel w19, wzr, w19, ne\n    add x8, x8, #1\n    cmp x8, #256\n    b.lo %sc64\n", L));
         o.appendCString("    mov w0, w19\n    add sp, sp, #8192\n    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #32\n    ret\n");
         return o;
     }
@@ -798,6 +826,28 @@ class Arm64
         if (k == (u32)2) return (u32)$00000123 + i;
         if (k == (u32)3) return (u32)$80000000;
         return (u32)$3F800000 + (i * (u32)7 + k * (u32)13) * (u32)$1000;
+    }
+
+    // The f64 test's inputs, A 16x8 and B 8x16, each double's high (`hi`) or
+    // low word: per row of A, -(1 + 2^-26), 1 + 2^-27, a denormal, -0, then
+    // values near 1; per row of B, 1, 1 + 2^-27, values near 0.5, a denormal,
+    // then values near 0.25.
+    u32 amxTestA64(u32 i, u32 k, bool hi)
+    {
+        if (k == (u32)0) return hi ? (u32)$BFF00000 : (u32)$04000000;
+        if (k == (u32)1) return hi ? (u32)$3FF00000 : (u32)$02000000;
+        if (k == (u32)2) return hi ? (u32)0 : (u32)$00000123 + i;
+        if (k == (u32)3) return hi ? (u32)$80000000 : (u32)0;
+        return hi ? (u32)$3FF00000 + (i * (u32)7 + k * (u32)13) * (u32)$100 : (u32)0;
+    }
+
+    u32 amxTestB64(u32 k, u32 j, bool hi)
+    {
+        if (k == (u32)0) return hi ? (u32)$3FF00000 : (u32)0;
+        if (k == (u32)1) return hi ? (u32)$3FF00000 : (u32)$02000000;
+        if (k == (u32)2) return hi ? (u32)$3FE00000 + j * (u32)$100 : (u32)0;
+        if (k == (u32)3) return hi ? (u32)0 : (u32)$00000400 + j;
+        return hi ? (u32)$3FD00000 + (j * (u32)5 + k * (u32)11) * (u32)$200 : (u32)0;
     }
 
     u32 amxTestB(u32 k, u32 j)
@@ -833,6 +883,14 @@ class Arm64
         for (u32 k = (u32)0; k < (u32)8; k = k + (u32)1)
             for (u32 j = (u32)0; j < (u32)32; j = j + (u32)1)
                 o.append(String.withFormat("    .long 0x%08X\n", amxTestB(k, j)));
+        o.appendCString("    .p2align 3\n___xt_amx_ta64:\n");
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
+            for (u32 k = (u32)0; k < (u32)8; k = k + (u32)1)
+                o.append(String.withFormat("    .long 0x%08X\n    .long 0x%08X\n", amxTestA64(i, k, false), amxTestA64(i, k, true)));
+        o.appendCString("___xt_amx_tb64:\n");
+        for (u32 k = (u32)0; k < (u32)8; k = k + (u32)1)
+            for (u32 j = (u32)0; j < (u32)16; j = j + (u32)1)
+                o.append(String.withFormat("    .long 0x%08X\n    .long 0x%08X\n", amxTestB64(k, j, false), amxTestB64(k, j, true)));
         return o;
     }
 
@@ -854,8 +912,8 @@ class Arm64
             o.append(String.withFormat("    cmp w0, #1\n    b.ne %sns\n    cbnz w19, %ss64\n", L, L));
             o.append(String.withFormat("    movz x0, #32\n    movk x0, #32, lsl #16\n    movk x0, #32, lsl #32\n    movk x0, #64, lsl #48\n    b %sout\n", L));
             o.append(String.withFormat("%ss64:\n    movz x0, #16\n    movk x0, #16, lsl #16\n    movk x0, #32, lsl #32\n    movk x0, #64, lsl #48\n    b %sout\n", L, L));
-            // AMX (f32): 32 x 32
-            o.append(String.withFormat("%sns:\n    cmp w0, #2\n    b.ne %sneon\n    cbnz w19, %sneon\n", L, L, L));
+            // AMX: 32 x 32 (f32), 16 x 16 (f64)
+            o.append(String.withFormat("%sns:\n    cmp w0, #2\n    b.ne %sneon\n    cbnz w19, %ss64\n", L, L, L));
             o.append(String.withFormat("    movz x0, #32\n    movk x0, #32, lsl #16\n    movk x0, #32, lsl #32\n    movk x0, #64, lsl #48\n    b %sout\n", L));
             o.append(String.withFormat("%sneon:\n    mov w0, w19\n", L));
             }

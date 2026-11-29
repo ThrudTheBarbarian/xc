@@ -14,7 +14,7 @@ cd "$(dirname "$0")/../.." || exit 1
 XC=${XC:-bin/osx/xcc-xc}
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fail=0; runs=0
-for f in sme_matmul_exact matmul_k_blocks matmul_fused_or_iso; do
+for f in sme_matmul_exact matmul_k_blocks matmul_fused_or_iso matmul_nan_blocks; do
     "$XC" -q -H . -o "$W/$f" "tests/fixtures/$f.xc" > "$W/$f.build" 2>&1 || { echo "FAIL build $f"; fail=$((fail+1)); continue; }
     for k in sme amx neon; do
         XC_MATMUL_KERNEL=$k "$W/$f" > "$W/out" 2> "$W/err"
