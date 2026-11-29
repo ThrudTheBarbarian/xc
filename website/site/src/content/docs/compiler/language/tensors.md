@@ -1,6 +1,6 @@
 ---
 title: Tensors
-description: The tensor<T, R> value type — creating, indexing, views (slices, transpose, broadcast, view and reshape), element-wise expressions with broadcasting, matrix multiply, value semantics, bounds checks, par and C.
+description: The tensor<T, R> value type — creating, indexing, views (slices, transpose, broadcast, view and reshape), element-wise expressions with broadcasting, matrix multiply, block-scaled (MX) storage, value semantics, bounds checks, par and C.
 ---
 
 A `tensor<T, R>` is an R-dimensional array of elements of type T, held as a
@@ -25,8 +25,9 @@ bytes by value: a tensor value is wider, so using one there is an error.
 
 - T is a scalar: `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`,
   `bool`, `f64`, `f32`, `f16`, `bf16`, `f8`, `f4`, or a pack of one of the
-  small floats, as in `tensor<f8:pack(e5m2), 2>`. A class, a struct, a
-  pointer or a typedef is refused.
+  small floats, as in `tensor<f8:pack(e5m2), 2>`, or a
+  [block-scaled format](#block-scaled-storage) such as `mxfp4`. A class, a
+  struct, a pointer or a typedef is refused.
 - R is an integer literal from 1 to 8.
 
 Each pair of T and R is a type of its own. A `tensor<f32, 2>` does not convert
@@ -479,6 +480,105 @@ issues one fused instruction). A new result each time costs its allocation
 on the CPU; on a discrete GPU, assigning it to a variable that already holds
 a result on the device copies that one back first, and the product falls to
 1.7 TFLOP/s at 4096.
+
+## Block-scaled storage
+
+A block-scaled tensor keeps small elements in blocks that share one scale, as
+the OCP microscaling (MX) formats do. Its element type is `mx<E, B>`:
+
+- E is the element type: `f8` (E4M3), `f8:pack(e5m2)`, `f4` (E2M1) or `i8`.
+- B is the block length, a constant from 1 to 256. An `f4` block holds an even
+  number of elements, so each block starts on a byte.
+- Each block has one scale, a power of two from 2^-127 to 2^127, stored in
+  one byte as `f8:pack(ue8m0)` does: byte s is 2^(s − 127), and 255 is NaN.
+
+Blocks run along the last dimension: a block is B neighbouring elements of
+one row, and the last block of a row is shorter when the row's length is not
+a multiple of B. `mx<E, B, axis: n>` runs the blocks along dimension n
+instead.
+
+The OCP formats have names of their own:
+
+| Name | Means |
+|---|---|
+| `mxfp8` | `mx<f8:pack(e4m3), 32>` |
+| `mxfp8e5` | `mx<f8:pack(e5m2), 32>` |
+| `mxfp4` | `mx<f4, 32>` |
+| `mxint8` | `mx<i8, 32>` |
+
+`mx<…>` and these names are only a tensor's element type: `mxfp4 x;` is an
+error.
+
+```c
+tensor<mxfp4, 2> q = (tensor<mxfp4, 2>)w;   // a scale for each 32 elements
+tensor<f32, 2> back = (tensor<f32, 2>)q;    // every element exactly
+f32 x = q[3, 70];                           // the element times its scale
+q[3, 70] = 1.25;                            // the whole block is rounded again
+```
+
+### Storage
+
+The elements are in the storage's buffer, as for a `tensor<E, R>`: an `f4`
+element takes half a byte. The scales are in a second page-aligned buffer, one
+byte for each block, which the same storage holds, so the two go together.
+`new tensor<mxfp4, R>(…)` gives zero elements, each block with the scale
+2^-127 (byte 0).
+
+`q.elements()` is a `tensor<E, R>` view of the elements, and `q.scales()` a
+`tensor<u8, R>` view of the scales, whose blocked dimension is the tensor's
+divided by B, rounded up. Loaders and C read and write the two areas through
+them: safetensors stores MXFP8 and MXFP4 as these two arrays. A block-scaled
+tensor has no `data()` or `bytes()`.
+
+### Converting
+
+The tensor cast converts both ways, from and to any element type.
+
+Into block-scaled storage, each block's scale is 2^X with X = ⌊log2(amax)⌋ −
+emax, where amax is the largest finite magnitude in the block and emax is 8
+for `f8`, 15 for `f8:pack(e5m2)`, 2 for `f4` and 0 for `i8`. X is kept to
+−127…127. Each element is v / 2^X rounded to the nearest element, a tie to
+the even one, and saturates at the largest. An `i8` element is an integer
+times 2^-6 and saturates at ±127.
+
+Out of block-scaled storage, each element is E × 2^X. `f64` holds every such
+value exactly, and `f32` holds every value of a tensor converted from `f32`.
+
+| Value in a block | `f8` (E4M3) | `f8:pack(e5m2)` | `f4`, `i8` |
+|---|---|---|---|
+| NaN | that element is NaN | that element is NaN | the block's scale is NaN, so every element of the block is NaN |
+| ±infinity | that element is NaN | that element is ±infinity | the block's scale is NaN |
+| beyond the largest element | ±448 × 2^X | ±57344 × 2^X | ±6 × 2^X, ±127/64 × 2^X |
+| small elements | rounded to the subnormals or to zero | likewise | rounded to the nearest, or to zero |
+
+A block of zeros takes the scale 2^-127 and keeps each zero's sign (`i8` has
+no −0). So does a block whose amax is below 2^(emax − 127): its elements
+round to the subnormals or to zero. A block whose amax is 2^(emax + 128) or
+more (only from `f64`) takes the scale 2^127, and its elements saturate.
+
+### Elements
+
+`q[i, j]` reads an element exactly, as an `f32`. A write re-rounds the whole
+block: the block is decoded, the element replaced, the scale chosen again,
+and every element of the block encoded again. A single-element write costs a
+block. When the scale changes the block's other elements are rounded again:
+a value beyond the block's largest raises the scale, and the small elements
+lose bits.
+
+### Views of block-scaled storage
+
+A slice along the blocked dimension that starts and ends on block boundaries
+is a view, as for any tensor; ending at the dimension's end counts as a
+boundary. Any other slice along that dimension, and an index there, is a copy
+into new blocks that start at the slice's start, so its elements are rounded
+again. The compiler warns when it sees this: an index on the blocked
+dimension, or a constant bound that is not a multiple of B. A bound known only
+as the program runs copies without a warning. The other dimensions slice
+freely. `copy()` copies every block exactly.
+
+Block-scaled tensors take no `transpose`, `permute`, `view`, `reshape` or
+`broadcast`, no element-wise expressions and no `par` block: each is an
+error. Convert to a plain tensor first, as in `(tensor<f32, 2>)q`.
 
 ## Value semantics
 
