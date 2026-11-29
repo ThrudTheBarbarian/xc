@@ -13,6 +13,7 @@
 #import <OptVectorizeShapes>
 #import <OptDevirt>
 #import <OptBoundsElide>
+#import <OptBlockMerge>
 
     class Opt (Outline)
     {
@@ -83,16 +84,45 @@
         return (IRValue*)0;
         }
 
-    // The same value: one value, or two constants alike.
+    // The same value: one value, two constants alike, or the same pure
+    // operation (a width change, arithmetic) on values that are the same,
+    // a few levels deep.
     final bool cpFuseSame(IRValue* a, IRValue* b, Map* defOf)
+        {
+        return cpFuseSameAt(a, b, defOf, (u32)0);
+        }
+
+    final bool cpFuseSameAt(IRValue* a, IRValue* b, Map* defOf, u32 depth)
         {
         if (a == b)
             return a != 0;
+        if (a == 0 || b == 0 || depth > (u32)4)
+            return false;
         IRInsn* da = (IRInsn*)defOf.get((Hashable*)a);
         IRInsn* db = (IRInsn*)defOf.get((Hashable*)b);
-        if (da == 0 || db == 0 || !da.isOp(opConst) || !db.isOp(opConst) || !da.res().ty().equals(db.res().ty()))
+        if (da == 0 || db == 0 || da.opc() != db.opc() || !da.opHas(OPF_PURE) || da.memRes() != 0
+            || a.ty() == (String*)0 || b.ty() == (String*)0 || !a.ty().equals(b.ty()) || da.ops().count() != db.ops().count())
             return false;
-        return ((IROperand*)da.ops().get((u32)0)).text().equals(((IROperand*)db.ops().get((u32)0)).text());
+        if (da.isOp(opConst))
+            return ((IROperand*)da.ops().get((u32)0)).text().equals(((IROperand*)db.ops().get((u32)0)).text());
+        if (da.pred() != (String*)0 || db.pred() != (String*)0)
+            if (da.pred() == (String*)0 || db.pred() == (String*)0 || !da.pred().equals(db.pred()))
+                return false;
+        for (u32 k = (u32)0; k < da.ops().count(); k = k + (u32)1)
+            {
+            IROperand* oa = (IROperand*)da.ops().get(k);
+            IROperand* ob = (IROperand*)db.ops().get(k);
+            if (oa.kind() != ob.kind())
+                return false;
+            if (oa.kind() == (u8)OPK_USE)
+                {
+                if (!cpFuseSameAt(oa.val(), ob.val(), defOf, depth + (u32)1))
+                    return false;
+                }
+            else if (!oa.text().equals(ob.text()))
+                return false;
+            }
+        return true;
         }
 
     // The header's compare: iv < bound (signed or unsigned), and the bound.
@@ -327,6 +357,14 @@
     // The source place a loop is named by: file:line of its first line.
     final String* cpFuseLabel(LRCLoop* L)
         {
+        // A loop a block's run became: the block's place.
+        if (_cpDeoutPrefixes != (Array*)0 && L.header().name() != (String*)0)
+            for (u32 k = (u32)0; k < _cpDeoutPrefixes.count(); k = k + (u32)1)
+                {
+                String* pfx = (String*)_cpDeoutPrefixes.get(k);
+                if (L.header().name().hasPrefix(pfx))
+                    return (String*)_cpDeoutLabels.get((Hashable*)pfx);
+                }
         IRInsn* at = ppFirstDbg(L);
         if (at == (IRInsn*)0)
             return (String*)0;
@@ -597,6 +635,11 @@
             LRCLoop* L1 = (LRCLoop*)loops.get(i);
             if (!cpFuseShape(L1) || _cpFuseCopies.get((Hashable*)L1.header()) != (Object*)0)
                 continue;
+            if (_cpDeoutPrefixes != (Array*)0 && !cpFusable(L1.header()))
+                continue;
+            // A loop marked `: serial` stays as written (#727): never fused.
+            if (ppSerialLoop(fn, L1))
+                continue;
             // The first loop's exit: one block, after nothing but the header,
             // leading straight into another loop's header.
             IRBlock* H1 = L1.header();
@@ -610,6 +653,10 @@
                 if (((LRCLoop*)loops.get(j)).header() == H2)
                     L2 = (LRCLoop*)loops.get(j);
             if (L2 == (LRCLoop*)0 || !cpFuseShape(L2) || L2.pre() != E1 || _cpFuseCopies.get((Hashable*)H2) != (Object*)0)
+                continue;
+            if (_cpDeoutPrefixes != (Array*)0 && !cpFusable(H2))
+                continue;
+            if (ppSerialLoop(fn, L2))
                 continue;
             String* l1 = cpFuseLabel(L1);
             String* l2 = cpFuseLabel(L2);
@@ -902,6 +949,1318 @@
             }
         for (u32 k = (u32)0; k < fn.blocks().count(); k = k + (u32)1)
             ((IRBlock*)fn.blocks().get(k)).setBix(k);
+        }
+
+    // ── blocks back into loops (#147) ──
+    // A call `Par$run(obj, lo, hi)` on a block whose class is known (its
+    // vtable stored into obj just before) made the loop again: lo and hi
+    // stored where the block's run reads them, and its run function called
+    // directly and inlined. Only pairs inlining made neighbours (cpRecordHomes).
+    final bool cpDeOutline(IRModule* m)
+        {
+        bool made = false;
+        for (u32 f = (u32)0; f < m.funcs().count(); f = f + (u32)1)
+            {
+            IRFunc* fn = (IRFunc*)m.funcs().get(f);
+            if (fn.blocks().count() == (u32)0 || fn.name().hasPrefix(String.withCString("ParImpl$"))
+                || fn.name().hasPrefix(String.withCString("Par$")) || fn.name().hasPrefix(String.withCString("ParDevice$")))
+                continue;
+            // Adjacent first, then each run made its loop.
+            _cpSlowRuns = new Map();
+            _cpNoFuse = new Map();
+            for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+                {
+                u32 g2 = (u32)0;
+                while (g2 < (u32)16 && cpReorderPair(m, fn, (IRBlock*)fn.blocks().get(b)))
+                    g2 = g2 + (u32)1;
+                }
+            // The runs to make loops: two next to each other, each a plain
+            // element-store loop (no reduction, no call). A run alone keeps
+            // its block as the parser made it.
+            _cpPicked = new Map();
+            for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+                {
+                IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+                for (u32 i = (u32)0; i + (u32)1 < bb.insns().count(); i = i + (u32)1)
+                    {
+                    IRInsn* x = (IRInsn*)bb.insns().get(i);
+                    IRInsn* y = (IRInsn*)bb.insns().get(i + (u32)1);
+                    if (!cpIsRun(x) || !cpIsRun(y) || _cpSlowRuns.get((Hashable*)x) != (Object*)0
+                        || _cpSlowRuns.get((Hashable*)y) != (Object*)0)
+                        continue;
+                    String* cx = cpClassAny(fn, bb, i, ((IROperand*)x.ops().get((u32)1)).val());
+                    String* cy = cpClassAny(fn, bb, i + (u32)1, ((IROperand*)y.ops().get((u32)1)).val());
+                    if (cx == (String*)0 || cy == (String*)0 || cpRunWrites(m, cx) == (Map*)0 || cpRunWrites(m, cy) == (Map*)0
+                        || cpSameHome(cx, cy) || cpRunSpeed(m, cx) != cpRunSpeed(m, cy))
+                        continue;
+                    _cpPicked.set((Hashable*)x, (Object*)x);
+                    _cpPicked.set((Hashable*)y, (Object*)y);
+                    }
+                }
+            _cpDeoutPrefixes = new Array();
+            if (_cpDeoutLabels == (Map*)0) _cpDeoutLabels = new Map();
+            u32 guard = (u32)0;
+            while (guard < (u32)64 && cpDeOutlineOnce(m, fn))
+                guard = guard + (u32)1;
+            if (_cpDeoutPrefixes.count() < (u32)2)
+                {
+                _cpDeoutPrefixes = (Array*)0;
+                continue;
+                }
+            // The loops runs became, next to each other: merged, as C loops.
+            self.pruneStaleIncomings(fn);
+            while (self.blockMergeOnce(fn)) { }
+            if (_cpFuseNames == (Map*)0) _cpFuseNames = new Map();
+            if (_cpFuseChecked == (Map*)0) _cpFuseChecked = new Map();
+            if (_cpFuseCopies == (Map*)0) _cpFuseCopies = new Map();
+            u32 g3 = (u32)0;
+            while (g3 < (u32)64 && cpFuseOnce(fn))
+                g3 = g3 + (u32)1;
+            // Each loop a run became is a block again: the fused one, and
+            // the copy a check runs when arrays overlap.
+            // Blocks already as written: no "became a block" for them.
+            bool warn = optWarnParAuto();
+            optSetWarnParAuto(false);
+            cpOutlineFromRuns(m, fn);
+            optSetWarnParAuto(warn);
+            cpDropDeadBlocks(fn);
+            _cpDeoutPrefixes = (Array*)0;
+            made = true;
+            }
+        // Their kernels, from the IR, as the C path's blocks get theirs.
+        if (made && _ppMade != (Array*)0 && _ppMade.count() > (u32)0 && optParKernelHook() != (ParKernelHook*)0)
+            optParKernelHook().print(m, _ppMade);
+        return made;
+        }
+
+    // The loops fn's runs became, outlined into blocks again, outermost
+    // first, each named as its block or blocks were.
+    final void cpOutlineFromRuns(IRModule* m, IRFunc* fn)
+        {
+        _ppModule = m;
+        if (_ppMade == (Array*)0) _ppMade = new Array();
+        Array* done = new Array();
+        for (u32 guard = (u32)0; guard < (u32)32; guard = guard + (u32)1)
+            {
+            Array* loops = self.lrcLoops(fn);
+            LRCLoop* pick = (LRCLoop*)0;
+            for (u32 i = (u32)0; i < loops.count() && pick == (LRCLoop*)0; i = i + (u32)1)
+                {
+                LRCLoop* L = (LRCLoop*)loops.get(i);
+                if (!cpFromRun(L.header()) || done.indexOf((Object*)L.header()) != (u32)$FFFFFFFF)
+                    continue;
+                bool inner = false;
+                for (u32 j = (u32)0; j < loops.count() && !inner; j = j + (u32)1)
+                    {
+                    LRCLoop* M = (LRCLoop*)loops.get(j);
+                    // Outermost among the runs' loops: a loop of the
+                    // program's around them (a repeat) is no block of theirs.
+                    if (M != L && M.header() != L.header() && cpFromRun(M.header())
+                        && done.indexOf((Object*)M.header()) == (u32)$FFFFFFFF && self.hasBlock(M.body(), L.header()))
+                        inner = true;
+                    }
+                if (!inner)
+                    pick = L;
+                }
+            if (pick == (LRCLoop*)0)
+                return;
+            done.add((Object*)pick.header());
+            // A loop a block's run became has no line of its own in its
+            // header: a line from its body, else its branch.
+            IRInsn* at = ppFirstDbg(pick);
+            for (u32 b = (u32)0; b < pick.body().count() && at == (IRInsn*)0; b = b + (u32)1)
+                {
+                IRBlock* bb = (IRBlock*)pick.body().get(b);
+                for (u32 i = (u32)0; i < bb.insns().count() && at == (IRInsn*)0; i = i + (u32)1)
+                    if (((IRInsn*)bb.insns().get(i)).hasDbg())
+                        at = (IRInsn*)bb.insns().get(i);
+                }
+            if (_cpFuseNames.get((Hashable*)pick.header()) == (Object*)0)
+                {
+                String* lab = cpFuseLabel(pick);
+                if (lab != (String*)0)
+                    _cpFuseNames.set((Hashable*)pick.header(), (Object*)lab);
+                }
+            String* path = at != (IRInsn*)0 ? (String*)IRDbg.files().get(at.dbgFile()) : (String*)0;
+            _ppWarnAt = path != (String*)0 ? String.withFormat("%s:%ld:%ld", path.cString(), (i32)at.dbgLine(), (i32)at.dbgCol())
+                                           : optSourceName(fn.name());
+            _ppWhere = optSourceName(fn.name());
+            String* verdict = ppVerdict(fn, pick);
+            if (verdict != (String*)0)
+                {
+                self.ppWarnAuto(verdict);
+                continue;
+                }
+            ppOutlineLoop(m, fn, pick, at);
+            }
+        }
+
+    // Two block runs in one block, `Par$run(A)` … `Par$run(B)`, made adjacent
+    // (#147 PR 5): what lies between them goes above A when it can only
+    // touch memory made between them (allocations, stores into and loads
+    // from those new objects, retains, arithmetic), and releases go below B
+    // (a longer life is all that changes). Anything else keeps them apart.
+    // The memory chain is rethreaded in the new order. True when moved.
+    final bool cpReorderPair(IRModule* m, IRFunc* fn, IRBlock* bb)
+        {
+        Array* runs = new Array();
+        for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+            {
+            IRInsn* n = (IRInsn*)bb.insns().get(i);
+            if (n.isOp(opCall) && n.ops().count() == (u32)5 && ((IROperand*)n.ops().get((u32)0)).kind() == (u8)OPK_SYM
+                && ((IROperand*)n.ops().get((u32)0)).name().equals(String.withCString("Par$run"))
+                && _cpSlowRuns.get((Hashable*)n) == (Object*)0)
+                runs.add((Object*)Number.with(i));
+            }
+        for (u32 r = (u32)0; r + (u32)1 < runs.count(); r = r + (u32)1)
+            {
+            u32 ia = ((Number*)runs.get(r)).asU32();
+            u32 ib = ((Number*)runs.get(r + (u32)1)).asU32();
+            if (ib == ia + (u32)1)
+                continue;
+            IRInsn* ca = (IRInsn*)bb.insns().get(ia);
+            IRInsn* cb = (IRInsn*)bb.insns().get(ib);
+            String* clsA = cpDeOutlineClass(bb, ia, ((IROperand*)ca.ops().get((u32)1)).val());
+            String* clsB = cpDeOutlineClass(bb, ib, ((IROperand*)cb.ops().get((u32)1)).val());
+            if (clsA == (String*)0 || clsB == (String*)0 || cpRunWrites(m, clsB) == (Map*)0 || cpSameHome(clsA, clsB))
+                continue;
+            // What A writes (field -> element bytes and offsets), for the
+            // check a load of an older object moved above A needs; 0: not known.
+            Map* aw = cpRunWrites(m, clsA);
+            Map* inRegion = new Map();
+            for (u32 k = ia; k <= ib; k = k + (u32)1)
+                {
+                IRInsn* x = (IRInsn*)bb.insns().get(k);
+                if (x.res() != 0)
+                    inRegion.set((Hashable*)x.res(), (Object*)x);
+                }
+            Array* checked = new Array();
+            // What lies between: up (H) or down (S), or the pair stays.
+            Map* fresh = new Map();     // objects made between the runs, and addresses into them
+            Array* up = new Array();
+            Array* down = new Array();
+            bool ok = true;
+            for (u32 k = ia + (u32)1; k < ib && ok; k = k + (u32)1)
+                {
+                IRInsn* n = (IRInsn*)bb.insns().get(k);
+                if (n.isOp(opRelease)) { down.add((Object*)n); continue; }
+                if (n.isOp(opRetain)) { up.add((Object*)n); continue; }
+                if (n.isOp(opCall))
+                    {
+                    IROperand* c = (IROperand*)n.ops().get((u32)0);
+                    if (c.kind() == (u8)OPK_SYM && (c.name().equals(String.withCString("_xtc_alloc_object"))
+                        || c.name().hasPrefix(String.withCString("_xtc_new_"))) && n.res() != 0)
+                        {
+                        fresh.set((Hashable*)n.res(), (Object*)n);
+                        up.add((Object*)n);
+                        continue;
+                        }
+                    ok = false;
+                    continue;
+                    }
+                if (n.isOp(opFieldAddr) || n.isOp(opElementAddr))
+                    {
+                    IROperand* b = (IROperand*)n.ops().get((u32)0);
+                    if (b.kind() == (u8)OPK_USE && fresh.get((Hashable*)b.val()) != (Object*)0 && n.res() != 0)
+                        fresh.set((Hashable*)n.res(), (Object*)n);
+                    up.add((Object*)n);
+                    continue;
+                    }
+                if (n.isOp(opStore) || n.isOp(opLoad))
+                    {
+                    IROperand* a = (IROperand*)n.ops().get((u32)0);
+                    if (a.kind() == (u8)OPK_USE && fresh.get((Hashable*)a.val()) != (Object*)0)
+                        {
+                        up.add((Object*)n);
+                        continue;
+                        }
+                    // A load of an object made before: above A when a check
+                    // before them shows A's stores cannot reach it (else the
+                    // pair runs as written).
+                    if (n.isOp(opLoad) && aw != (Map*)0 && n.res() != 0 && a.kind() == (u8)OPK_USE
+                        && cpAddrBefore(a.val(), inRegion, fresh))
+                        {
+                        up.add((Object*)n);
+                        checked.add((Object*)n);
+                        continue;
+                        }
+                    ok = false;
+                    continue;
+                    }
+                if (n.opHas(OPF_PURE) && n.memRes() == 0)
+                    {
+                    up.add((Object*)n);
+                    continue;
+                    }
+                ok = false;
+                }
+            if (!ok)
+                continue;
+            if (checked.count() > (u32)0)
+                {
+                if (cpReorderChecked(fn, bb, ia, ib, up, down, checked, aw, inRegion))
+                    return true;
+                continue;
+                }
+            // The new order: before A, the moved; A; B; the releases; the rest.
+            Array* ins = new Array();
+            for (u32 k = (u32)0; k < ia; k = k + (u32)1)
+                ins.add(bb.insns().get(k));
+            IROperand* m0 = (IROperand*)ca.ops().get(ca.ops().count() - (u32)1);
+            IRValue* lastB = cb.memRes();
+            Array* order = new Array();
+            order.addAll(up);
+            order.add((Object*)ca);
+            order.add((Object*)cb);
+            order.addAll(down);
+            IROperand* cur = m0;
+            for (u32 k = (u32)0; k < order.count(); k = k + (u32)1)
+                {
+                IRInsn* n = (IRInsn*)order.get(k);
+                if (n.memRes() != 0 && n.ops().count() > (u32)0)
+                    {
+                    IROperand* lm = (IROperand*)n.ops().get(n.ops().count() - (u32)1);
+                    if (lm.kind() == (u8)OPK_USE && lm.val() != 0 && lm.val().ty() != (String*)0
+                        && IRType.is(lm.val().ty(), tyMem))
+                        n.ops().set(n.ops().count() - (u32)1, (Object*)cur);
+                    cur = IROperand.useVal(n.memRes());
+                    }
+                ins.add((Object*)n);
+                }
+            for (u32 k = ib + (u32)1; k < bb.insns().count(); k = k + (u32)1)
+                ins.add(bb.insns().get(k));
+            bb.setInsns(ins);
+            // What read B's memory reads the last token now.
+            if (lastB != 0 && cur.val() != lastB)
+                {
+                IRInsn* t = bb.term();
+                for (u32 k = ia + order.count(); k < ins.count(); k = k + (u32)1)
+                    self.replaceUse((IRInsn*)ins.get(k), lastB, cur);
+                if (t != 0)
+                    self.replaceUse(t, lastB, cur);
+                for (u32 b2 = (u32)0; b2 < fn.blocks().count(); b2 = b2 + (u32)1)
+                    {
+                    IRBlock* ob = (IRBlock*)fn.blocks().get(b2);
+                    if (ob == bb)
+                        continue;
+                    for (u32 k = (u32)0; k < ob.phis().count(); k = k + (u32)1)
+                        self.replaceUse((IRInsn*)ob.phis().get(k), lastB, cur);
+                    for (u32 k = (u32)0; k < ob.insns().count(); k = k + (u32)1)
+                        self.replaceUse((IRInsn*)ob.insns().get(k), lastB, cur);
+                    if (ob.term() != 0)
+                        self.replaceUse(ob.term(), lastB, cur);
+                    }
+                }
+            return true;
+            }
+        return false;
+        }
+
+    final bool cpDeOutlineOnce(IRModule* m, IRFunc* fn)
+        {
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* n = (IRInsn*)bb.insns().get(i);
+                if (!n.isOp(opCall) || n.ops().count() != (u32)5)
+                    continue;
+                IROperand* c = (IROperand*)n.ops().get((u32)0);
+                if (c.kind() != (u8)OPK_SYM || !c.name().equals(String.withCString("Par$run")))
+                    continue;
+                IROperand* obj = (IROperand*)n.ops().get((u32)1);
+                if (obj.kind() != (u8)OPK_USE)
+                    continue;
+                String* cls = cpDeOutlineClass(bb, i, obj.val());
+                // A run in a block of its own (after another run made its
+                // loop): its vtable was stored before, in another block.
+                for (u32 b2 = (u32)0; b2 < fn.blocks().count() && cls == (String*)0; b2 = b2 + (u32)1)
+                    {
+                    IRBlock* ob = (IRBlock*)fn.blocks().get(b2);
+                    if (ob != bb)
+                        cls = cpDeOutlineClass(ob, ob.insns().count(), obj.val());
+                    }
+                if (cls == (String*)0 || _cpPicked == (Map*)0 || _cpPicked.get((Hashable*)n) == (Object*)0)
+                    continue;
+                IRFunc* run = self.funcNamed(m, String.withFormat("%s$run", cls.cString()));
+                if (run == (IRFunc*)0 || run.blocks().count() == (u32)0 || run.params().count() != (u32)2)
+                    continue;
+                // What run reads of the object, known here: lo and hi (fields
+                // 1 and 2) from the call, each capture from the one store
+                // into its field. Read straight from those values once run
+                // is inlined, so nothing between two runs loads it back.
+                Map* fields = cpDeOutlineFields(fn, obj.val());
+                if (fields == (Map*)0)
+                    continue;
+                fields.set((Hashable*)Number.with((u32)1), n.ops().get((u32)2));
+                fields.set((Hashable*)Number.with((u32)2), n.ops().get((u32)3));
+                IROperand* mem = (IROperand*)n.ops().get((u32)4);
+                Array* pre = new Array();
+                IRInsn* call = IRInsn.withOpOf(n);
+                call.setCc(n.cc());
+                call.copyDbg(n);
+                call.add(IROperand.sym(run.name()));
+                call.add(obj);
+                call.add(mem);
+                call.setMemRes(n.memRes());
+                Array* ins = new Array();
+                for (u32 k = (u32)0; k < i; k = k + (u32)1)
+                    ins.add(bb.insns().get(k));
+                for (u32 k = (u32)0; k < pre.count(); k = k + (u32)1)
+                    ins.add(pre.get(k));
+                u32 at = ins.count();
+                ins.add((Object*)call);
+                for (u32 k = i + (u32)1; k < bb.insns().count(); k = k + (u32)1)
+                    ins.add(bb.insns().get(k));
+                bb.setInsns(ins);
+                u32 tag = fn.blocks().count();
+                self.multiBlockInline(m, call, run, fn, bb, at);
+                String* pfx = String.withFormat("il%ld_", (i32)tag);
+                cpDeOutlineSubst(fn, pfx, obj.val(), fields);
+                _cpDeoutPrefixes.add((Object*)pfx);
+                if (_cpSlowRuns != (Map*)0 && _cpSlowRuns.get((Hashable*)n) != (Object*)0)
+                    _cpNoFuse.set((Hashable*)pfx, (Object*)pfx);
+                // Its name in reports and in what auto learns: the block's
+                // own (its parName), else its class.
+                String* lab = cpBlockName(m, cls);
+                _cpDeoutLabels.set((Hashable*)pfx, (Object*)(lab != (String*)0 ? lab : cls));
+                return true;
+                }
+            }
+        return false;
+        }
+
+    // Each field of obj stored once in fn (index -> the value stored), or 0
+    // when a field is stored twice (it is not one value then).
+    final Map* cpDeOutlineFields(IRFunc* fn, IRValue* obj)
+        {
+        Map* defOf = new Map();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* x = (IRInsn*)bb.insns().get(i);
+                if (x.res() != 0)
+                    defOf.set((Hashable*)x.res(), (Object*)x);
+                }
+            }
+        Map* out = new Map();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* st = (IRInsn*)bb.insns().get(i);
+                if (!st.isOp(opStore) || st.ops().count() < (u32)2)
+                    continue;
+                IROperand* a = (IROperand*)st.ops().get((u32)0);
+                if (a.kind() != (u8)OPK_USE)
+                    continue;
+                IRInsn* fa = (IRInsn*)defOf.get((Hashable*)a.val());
+                if (fa == 0 || !fa.isOp(opFieldAddr) || fa.ops().count() != (u32)2)
+                    continue;
+                IROperand* fo = (IROperand*)fa.ops().get((u32)0);
+                IROperand* fi = (IROperand*)fa.ops().get((u32)1);
+                if (fo.kind() != (u8)OPK_USE || fo.val() != obj || fi.kind() != (u8)OPK_IMMI)
+                    continue;
+                Number* k = Number.with((u32)fi.imm());
+                if (out.get((Hashable*)k) != (Object*)0)
+                    return (Map*)0;
+                out.set((Hashable*)k, st.ops().get((u32)1));
+                }
+            }
+        return out;
+        }
+
+    // In the blocks an inline made (named with prefix), each load of a field
+    // of obj that fields knows is that value; its memory, what it read.
+    final void cpDeOutlineSubst(IRFunc* fn, String* prefix, IRValue* obj, Map* fields)
+        {
+        Map* defOf = new Map();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* x = (IRInsn*)bb.insns().get(i);
+                if (x.res() != 0)
+                    defOf.set((Hashable*)x.res(), (Object*)x);
+                }
+            }
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            if (bb.name() == (String*)0 || !bb.name().hasPrefix(prefix))
+                continue;
+            Array* keep = new Array();
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* ld = (IRInsn*)bb.insns().get(i);
+                IROperand* v = (IROperand*)0;
+                if (ld.isOp(opLoad) && ld.ops().count() == (u32)2 && ((IROperand*)ld.ops().get((u32)0)).kind() == (u8)OPK_USE)
+                    {
+                    IRInsn* fa = (IRInsn*)defOf.get((Hashable*)((IROperand*)ld.ops().get((u32)0)).val());
+                    if (fa != 0 && fa.isOp(opFieldAddr) && fa.ops().count() == (u32)2)
+                        {
+                        IROperand* fo = (IROperand*)fa.ops().get((u32)0);
+                        IROperand* fi = (IROperand*)fa.ops().get((u32)1);
+                        if (fo.kind() == (u8)OPK_USE && fo.val() == obj && fi.kind() == (u8)OPK_IMMI)
+                            v = (IROperand*)fields.get((Hashable*)Number.with((u32)fi.imm()));
+                        }
+                    }
+                if (v == (IROperand*)0 || ld.res() == 0 || v.kind() != (u8)OPK_USE || v.val().ty() == (String*)0
+                    || !v.val().ty().equals(ld.res().ty()))
+                    {
+                    keep.add((Object*)ld);
+                    continue;
+                    }
+                self.rewriteUsesTo(fn, ld.res(), v);
+                if (ld.memRes() != 0)
+                    self.rewriteUsesTo(fn, ld.memRes(), (IROperand*)ld.ops().get((u32)1));
+                }
+            bb.setInsns(keep);
+            }
+        }
+
+    // The name block class cls answers parName with (a string constant),
+    // or 0.
+    final String* cpBlockName(IRModule* m, String* cls)
+        {
+        String* want = String.withFormat("%s$parName", cls.cString());
+        IRFunc* pn = (IRFunc*)0;
+        for (u32 f = (u32)0; f < m.funcs().count() && pn == (IRFunc*)0; f = f + (u32)1)
+            if (((IRFunc*)m.funcs().get(f)).name().equals(want))
+                pn = (IRFunc*)m.funcs().get(f);
+        if (pn == (IRFunc*)0 || pn.blocks().count() != (u32)1)
+            return (String*)0;
+        IRBlock* b = (IRBlock*)pn.blocks().get((u32)0);
+        if (b.insns().count() != (u32)1 || !((IRInsn*)b.insns().get((u32)0)).isOp(opAddrOf))
+            return (String*)0;
+        IROperand* o = (IROperand*)((IRInsn*)b.insns().get((u32)0)).ops().get((u32)0);
+        if (o.kind() != (u8)OPK_SYM)
+            return (String*)0;
+        for (u32 k = (u32)0; k < m.syms().count(); k = k + (u32)1)
+            {
+            IRSymbol* s = (IRSymbol*)m.syms().get(k);
+            if (s.name() == (String*)0 || !s.name().equals(o.name()) || s.bytes() == (Array*)0)
+                continue;
+            u32 n = (u32)0;
+            while (n < s.bytes().count() && n < (u32)255 && ((Number*)s.bytes().get(n)).asU32() != (u32)0)
+                n = n + (u32)1;
+            u8[256] buf;
+            for (u32 i = (u32)0; i < n; i = i + (u32)1)
+                buf[i] = (u8)((Number*)s.bytes().get(i)).asU32();
+            return String.withBytes(&buf[0], n);
+            }
+        return (String*)0;
+        }
+
+    // The block class of a run's object: its vtable stored before insn i of
+    // bb, or anywhere in fn (the store is in an earlier block).
+    final String* cpClassAny(IRFunc* fn, IRBlock* bb, u32 i, IRValue* obj)
+        {
+        String* cls = cpDeOutlineClass(bb, i, obj);
+        for (u32 b = (u32)0; b < fn.blocks().count() && cls == (String*)0; b = b + (u32)1)
+            {
+            IRBlock* ob = (IRBlock*)fn.blocks().get(b);
+            if (ob != bb)
+                cls = cpDeOutlineClass(ob, ob.insns().count(), obj);
+            }
+        return cls;
+        }
+
+    // The object an address is into (through field and element addresses)
+    // and, for a field, its index (-1 otherwise).
+    final IRValue* cpAddrBase(IRValue* a, Map* defOf, i64* field)
+        {
+        *field = (i64)-1;
+        IRValue* at = a;
+        for (u32 guard = (u32)0; guard < (u32)4; guard = guard + (u32)1)
+            {
+            IRInsn* d = (IRInsn*)defOf.get((Hashable*)at);
+            if (d == 0 || !(d.isOp(opFieldAddr) || d.isOp(opElementAddr)) || d.ops().count() != (u32)2)
+                return at;
+            IROperand* b = (IROperand*)d.ops().get((u32)0);
+            IROperand* k = (IROperand*)d.ops().get((u32)1);
+            if (b.kind() != (u8)OPK_USE)
+                return (IRValue*)0;
+            if (guard == (u32)0 && d.isOp(opFieldAddr) && k.kind() == (u8)OPK_IMMI)
+                *field = k.imm();
+            else
+                *field = (i64)-2;
+            at = b.val();
+            }
+        return (IRValue*)0;
+        }
+
+    // Whether v is a new object or array this function allocated.
+    final bool cpIsFresh(IRValue* v, Map* defOf)
+        {
+        IRInsn* d = (IRInsn*)defOf.get((Hashable*)v);
+        if (d == 0 || !d.isOp(opCall))
+            return false;
+        IROperand* c = (IROperand*)d.ops().get((u32)0);
+        return c.kind() == (u8)OPK_SYM && (c.name().equals(String.withCString("_xtc_alloc_object"))
+               || c.name().hasPrefix(String.withCString("_xtc_new_")));
+        }
+
+    // Loads made again on the moved path (#147 PR 5): in bb, then fastB
+    // after it, a load of a field read or stored before, with nothing
+    // between that could write it (allocations, stores into other new
+    // objects, retains and other loads cannot), is that value. A load of
+    // an older object is the value too, for writes to a new object cannot
+    // reach it. The check before fastB stands for what A could change.
+    final void cpForwardLoads(IRFunc* fn, IRBlock* bb, IRBlock* fastB, Array* loads)
+        {
+        Map* defOf = new Map();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* ob = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < ob.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* x = (IRInsn*)ob.insns().get(i);
+                if (x.res() != 0)
+                    defOf.set((Hashable*)x.res(), (Object*)x);
+                }
+            }
+        for (u32 pass = (u32)0; pass < (u32)2; pass = pass + (u32)1)
+            {
+            IRBlock* blk = pass == (u32)0 ? bb : fastB;
+            u32 i = (u32)0;
+            while (i < blk.insns().count())
+                {
+                IRInsn* ld = (IRInsn*)blk.insns().get(i);
+                IROperand* val = ld.isOp(opLoad) && ld.res() != 0 ? cpForwardOne(ld, blk, i, bb, fastB, defOf) : (IROperand*)0;
+                if (val == (IROperand*)0 || val.kind() != (u8)OPK_USE || val.val().ty() == (String*)0
+                    || !val.val().ty().equals(ld.res().ty()))
+                    {
+                    i = i + (u32)1;
+                    continue;
+                    }
+                self.rewriteUsesTo(fn, ld.res(), val);
+                if (ld.memRes() != 0)
+                    self.rewriteUsesTo(fn, ld.memRes(), (IROperand*)ld.ops().get(ld.ops().count() - (u32)1));
+                blk.insns().removeAt(i);
+                }
+            }
+        }
+
+    // The value load ld (insn i of blk) reads, from a store or load before
+    // it in blk (and in bb, when blk is fastB), or 0.
+    final IROperand* cpForwardOne(IRInsn* ld, IRBlock* blk, u32 i, IRBlock* bb, IRBlock* fastB, Map* defOf)
+        {
+        IRValue* la = ((IROperand*)ld.ops().get((u32)0)).val();
+        i64 lf = (i64)0;
+        IRValue* lb = cpAddrBase(la, defOf, &lf);
+        if (lb == (IRValue*)0 || lf < (i64)0)
+            return (IROperand*)0;
+        for (u32 pass = (u32)0; pass < (u32)2; pass = pass + (u32)1)
+            {
+            IRBlock* in2 = pass == (u32)0 ? blk : bb;
+            if (pass == (u32)1 && blk != fastB)
+                break;
+            u32 k = pass == (u32)0 ? i : in2.insns().count();
+            while (k > (u32)0)
+                {
+                k = k - (u32)1;
+                IRInsn* x = (IRInsn*)in2.insns().get(k);
+                if (x.isOp(opLoad))
+                    {
+                    if (x.res() == 0)
+                        continue;
+                    i64 xf = (i64)0;
+                    IRValue* xb = cpAddrBase(((IROperand*)x.ops().get((u32)0)).val(), defOf, &xf);
+                    if (xb == lb && xf == lf && x.res().ty() != (String*)0 && x.res().ty().equals(ld.res().ty()))
+                        return IROperand.useVal(x.res());
+                    continue;
+                    }
+                if (x.isOp(opStore))
+                    {
+                    i64 sf = (i64)0;
+                    IRValue* sb = cpAddrBase(((IROperand*)x.ops().get((u32)0)).val(), defOf, &sf);
+                    if (sb == lb && sf == lf)
+                        return (IROperand*)x.ops().get((u32)1);
+                    if (sb == lb && sf >= (i64)0)
+                        continue;           // another field of the same object
+                    if (sb != (IRValue*)0 && sb != lb && cpIsFresh(sb, defOf))
+                        continue;           // a new object, which nothing older reaches
+                    return (IROperand*)0;
+                    }
+                if (x.isOp(opCall))
+                    {
+                    if (x.res() != 0 && cpIsFresh(x.res(), defOf))
+                        continue;           // an allocation writes only what it makes
+                    return (IROperand*)0;
+                    }
+                if (x.isOp(opRetain))
+                    continue;
+                if (x.opHas(OPF_WRITES) || x.isOp(opRelease))
+                    return (IROperand*)0;
+                }
+            }
+        return (IROperand*)0;
+        }
+
+    // The block objects nothing runs any more (their runs became loops):
+    // made, filled and released, never read. Each goes, with its stores,
+    // retains and releases, when what it holds is no object (no reference
+    // to give back) and its class is a block's (no deinit of the user's).
+    final void cpDropDeadBlocks(IRFunc* fn)
+        {
+        Map* defOf = new Map();
+        Array* allocs = new Array();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* x = (IRInsn*)bb.insns().get(i);
+                if (x.res() != 0)
+                    defOf.set((Hashable*)x.res(), (Object*)x);
+                if (x.isOp(opCall) && x.res() != 0 && ((IROperand*)x.ops().get((u32)0)).kind() == (u8)OPK_SYM
+                    && ((IROperand*)x.ops().get((u32)0)).name().equals(String.withCString("_xtc_alloc_object")))
+                    allocs.add((Object*)x);
+                }
+            }
+        for (u32 q = (u32)0; q < allocs.count(); q = q + (u32)1)
+            {
+            IRInsn* al = (IRInsn*)allocs.get(q);
+            IRValue* obj = al.res();
+            Map* drop = new Map();
+            drop.set((Hashable*)al, (Object*)al);
+            Map* addrs = new Map();
+            bool ok = true;
+            String* cls = (String*)0;
+            for (u32 b = (u32)0; b < fn.blocks().count() && ok; b = b + (u32)1)
+                {
+                IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+                for (u32 i = (u32)0; i < bb.phis().count() && ok; i = i + (u32)1)
+                    if (cpUses((IRInsn*)bb.phis().get(i), obj))
+                        ok = false;
+                if (bb.term() != 0 && cpUses(bb.term(), obj))
+                    ok = false;
+                for (u32 i = (u32)0; i < bb.insns().count() && ok; i = i + (u32)1)
+                    {
+                    IRInsn* x = (IRInsn*)bb.insns().get(i);
+                    if (x == al || !cpUses(x, obj))
+                        continue;
+                    if ((x.isOp(opRetain) || x.isOp(opRelease)) && ((IROperand*)x.ops().get((u32)0)).val() == obj)
+                        {
+                        drop.set((Hashable*)x, (Object*)x);
+                        continue;
+                        }
+                    if (x.isOp(opFieldAddr) && ((IROperand*)x.ops().get((u32)0)).val() == obj && x.res() != 0)
+                        {
+                        addrs.set((Hashable*)x.res(), (Object*)x);
+                        drop.set((Hashable*)x, (Object*)x);
+                        continue;
+                        }
+                    ok = false;
+                    }
+                }
+            if (!ok)
+                continue;
+            // Each field address only stored to, never with an object.
+            for (u32 b = (u32)0; b < fn.blocks().count() && ok; b = b + (u32)1)
+                {
+                IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+                for (u32 i = (u32)0; i < bb.phis().count() && ok; i = i + (u32)1)
+                    {
+                    IRInsn* x = (IRInsn*)bb.phis().get(i);
+                    for (u32 k = (u32)0; k < x.ops().count() && ok; k = k + (u32)1)
+                        {
+                        IROperand* o = (IROperand*)x.ops().get(k);
+                        if (o.kind() == (u8)OPK_USE && addrs.get((Hashable*)o.val()) != (Object*)0)
+                            ok = false;
+                        }
+                    }
+                for (u32 i = (u32)0; i < bb.insns().count() && ok; i = i + (u32)1)
+                    {
+                    IRInsn* x = (IRInsn*)bb.insns().get(i);
+                    if (drop.get((Hashable*)x) != (Object*)0)
+                        continue;
+                    for (u32 k = (u32)0; k < x.ops().count() && ok; k = k + (u32)1)
+                        {
+                        IROperand* o = (IROperand*)x.ops().get(k);
+                        if (o.kind() != (u8)OPK_USE || addrs.get((Hashable*)o.val()) == (Object*)0)
+                            continue;
+                        if (!x.isOp(opStore) || k != (u32)0)
+                            {
+                            ok = false;
+                            continue;
+                            }
+                        IROperand* v = (IROperand*)x.ops().get((u32)1);
+                        IRInsn* fa = (IRInsn*)addrs.get((Hashable*)o.val());
+                        IROperand* fi = (IROperand*)fa.ops().get((u32)1);
+                        if (fi.kind() == (u8)OPK_IMMI && fi.imm() == (i64)0 && v.kind() == (u8)OPK_USE)
+                            {
+                            // The vtable: a block's class.
+                            IRInsn* vd = (IRInsn*)defOf.get((Hashable*)v.val());
+                            if (vd != 0 && vd.isOp(opAddrOf) && ((IROperand*)vd.ops().get((u32)0)).kind() == (u8)OPK_SYM)
+                                cls = ((IROperand*)vd.ops().get((u32)0)).name();
+                            }
+                        else if (v.kind() == (u8)OPK_USE && v.val().ty() != (String*)0
+                                 && IRType.isPtr(v.val().ty()) && v.val().ty().hasPrefix(String.withCString("Ptr(Agg(")))
+                            ok = false;     // an object: its reference would not be given back
+                        drop.set((Hashable*)x, (Object*)x);
+                        }
+                    }
+                }
+            if (!ok || cls == (String*)0 || !cls.hasPrefix(String.withCString("ParImpl$")))
+                continue;
+            for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+                {
+                IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+                u32 i = (u32)0;
+                while (i < bb.insns().count())
+                    {
+                    IRInsn* x = (IRInsn*)bb.insns().get(i);
+                    if (drop.get((Hashable*)x) == (Object*)0)
+                        {
+                        i = i + (u32)1;
+                        continue;
+                        }
+                    if (x.memRes() != 0)
+                        self.rewriteUsesTo(fn, x.memRes(), (IROperand*)x.ops().get(x.ops().count() - (u32)1));
+                    bb.insns().removeAt(i);
+                    }
+                }
+            }
+        }
+
+    // Whether block class cls runs under :goal(speed) (its run's loop is
+    // marked so); two blocks of different goals stay apart.
+    final bool cpRunSpeed(IRModule* m, String* cls)
+        {
+        IRFunc* run = self.funcNamed(m, String.withFormat("%s$run", cls.cString()));
+        return run != (IRFunc*)0 && run.speedHeaders() != (Array*)0 && run.speedHeaders().count() > (u32)0;
+        }
+
+    // Each block class's function as written: the one storing its vtable.
+    final void cpRecordHomes(IRModule* m)
+        {
+        _cpHome = new Map();
+        for (u32 f = (u32)0; f < m.funcs().count(); f = f + (u32)1)
+            {
+            IRFunc* fn = (IRFunc*)m.funcs().get(f);
+            for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+                {
+                IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+                for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                    {
+                    IRInsn* x = (IRInsn*)bb.insns().get(i);
+                    if (!x.isOp(opAddrOf) || ((IROperand*)x.ops().get((u32)0)).kind() != (u8)OPK_SYM)
+                        continue;
+                    String* nm = ((IROperand*)x.ops().get((u32)0)).name();
+                    if (!nm.hasPrefix(String.withCString("ParImpl$")) || !nm.hasSuffix(String.withCString("$vtbl")))
+                        continue;
+                    String* cls = nm.substringBytes((u32)0, nm.byteLength() - (u32)5);
+                    if (_cpHome.get((Hashable*)cls) == (Object*)0)
+                        _cpHome.set((Hashable*)cls, (Object*)fn.name());
+                    }
+                }
+            }
+        // Any candidates at all: else nothing here changes the program (the
+        // runtime's entry points are not kept, no pass sees a difference).
+        _cpMay = false;
+        Array* cs = _cpHome.allKeys();
+        for (u32 i = (u32)0; i < cs.count() && !_cpMay; i = i + (u32)1)
+            {
+            String* a = (String*)cs.get(i);
+            if (cpRunWrites(m, a) == (Map*)0)
+                continue;
+            for (u32 j = (u32)0; j < cs.count() && !_cpMay; j = j + (u32)1)
+                {
+                String* b = (String*)cs.get(j);
+                if (i != j && !cpSameHome(a, b) && cpRunSpeed(m, a) == cpRunSpeed(m, b) && cpRunWrites(m, b) != (Map*)0)
+                    _cpMay = true;
+                }
+            }
+        }
+
+    // Two blocks written in one function: the parser fused them, or chose
+    // not to (different goals, a neighbour read …); that stands.
+    final bool cpSameHome(String* a, String* b)
+        {
+        if (_cpHome == (Map*)0)
+            return true;
+        String* ha = (String*)_cpHome.get((Hashable*)a);
+        String* hb = (String*)_cpHome.get((Hashable*)b);
+        return ha == (String*)0 || hb == (String*)0 || ha.equals(hb);
+        }
+
+    // A call that runs a block: Par$run(obj, lo, hi).
+    final bool cpIsRun(IRInsn* n)
+        {
+        if (!n.isOp(opCall) || n.ops().count() != (u32)5)
+            return false;
+        IROperand* c = (IROperand*)n.ops().get((u32)0);
+        return c.kind() == (u8)OPK_SYM && c.name().equals(String.withCString("Par$run"))
+               && ((IROperand*)n.ops().get((u32)1)).kind() == (u8)OPK_USE;
+        }
+
+    // A block a run became that may fuse: not one of a copy as written.
+    final bool cpFusable(IRBlock* b)
+        {
+        if (!cpFromRun(b))
+            return false;
+        for (u32 k = (u32)0; k < _cpDeoutPrefixes.count(); k = k + (u32)1)
+            {
+            String* pfx = (String*)_cpDeoutPrefixes.get(k);
+            if (b.name().hasPrefix(pfx) && _cpNoFuse != (Map*)0 && _cpNoFuse.get((Hashable*)pfx) != (Object*)0)
+                return false;
+            }
+        return true;
+        }
+
+    // An address known before the pair: defined before it, or a field or
+    // constant-index element address of such a value (not of a new object).
+    final bool cpAddrBefore(IRValue* a, Map* inRegion, Map* fresh)
+        {
+        if (fresh.get((Hashable*)a) != (Object*)0)
+            return false;
+        IRInsn* d = (IRInsn*)inRegion.get((Hashable*)a);
+        if (d == 0)
+            return true;
+        if (!(d.isOp(opFieldAddr) || d.isOp(opElementAddr)) || d.ops().count() != (u32)2)
+            return false;
+        IROperand* b = (IROperand*)d.ops().get((u32)0);
+        IROperand* k = (IROperand*)d.ops().get((u32)1);
+        return b.kind() == (u8)OPK_USE && inRegion.get((Hashable*)b.val()) == (Object*)0
+               && fresh.get((Hashable*)b.val()) == (Object*)0 && k.kind() == (u8)OPK_IMMI;
+        }
+
+    // What block class cls's run writes, read from its loop while it is
+    // still scalar: field f of the block (a captured pointer) -> [element
+    // bytes, lowest offset + 65536, highest offset + 65536], each store at
+    // f[i + c] with i the item. 0 when a store is of another shape, the
+    // block writes itself, or it calls anything.
+    final Map* cpRunWrites(IRModule* m, String* cls)
+        {
+        String* want = String.withFormat("%s$run", cls.cString());
+        IRFunc* run = (IRFunc*)0;
+        for (u32 f = (u32)0; f < m.funcs().count() && run == (IRFunc*)0; f = f + (u32)1)
+            if (((IRFunc*)m.funcs().get(f)).name().equals(want))
+                run = (IRFunc*)m.funcs().get(f);
+        if (run == (IRFunc*)0 || run.params().count() < (u32)1)
+            return (Map*)0;
+        IRValue* self0 = (IRValue*)run.params().get((u32)0);
+        Map* defOf = new Map();
+        for (u32 b = (u32)0; b < run.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)run.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.phis().count(); i = i + (u32)1)
+                {
+                IRInsn* x = (IRInsn*)bb.phis().get(i);
+                if (x.res() != 0)
+                    defOf.set((Hashable*)x.res(), (Object*)x);
+                }
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* x = (IRInsn*)bb.insns().get(i);
+                if (x.res() != 0)
+                    defOf.set((Hashable*)x.res(), (Object*)x);
+                }
+            }
+        Map* out = new Map();
+        for (u32 b = (u32)0; b < run.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)run.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* x = (IRInsn*)bb.insns().get(i);
+                if (x.isOp(opCall) || x.opHas(OPF_CALL))
+                    return (Map*)0;
+                if (!x.opHas(OPF_WRITES))
+                    continue;
+                if (!x.isOp(opStore))
+                    return (Map*)0;
+                IROperand* ao = (IROperand*)x.ops().get((u32)0);
+                IRInsn* ea = ao.kind() == (u8)OPK_USE ? (IRInsn*)defOf.get((Hashable*)ao.val()) : (IRInsn*)0;
+                if (ea == 0 || !ea.isOp(opElementAddr) || ea.ops().count() != (u32)2)
+                    return (Map*)0;
+                // The base: a captured pointer, field f of the block.
+                IROperand* bo = (IROperand*)ea.ops().get((u32)0);
+                IRInsn* ld = bo.kind() == (u8)OPK_USE ? (IRInsn*)defOf.get((Hashable*)bo.val()) : (IRInsn*)0;
+                i64 f = cpSelfField(ld, self0, defOf, true);
+                if (f < (i64)0)
+                    return (Map*)0;
+                u32 es = cpFuseElemBytes(ea.res().ty());
+                if (es == (u32)0)
+                    return (Map*)0;
+                // The index: the item, plus or minus a constant.
+                i64 c = (i64)0;
+                IROperand* io = (IROperand*)ea.ops().get((u32)1);
+                if (!cpItemOffset(io, self0, defOf, &c) || c > (i64)60000 || c < (i64)-60000)
+                    return (Map*)0;
+                Number* key = Number.with((u32)f);
+                Array* e = (Array*)out.get((Hashable*)key);
+                u32 cc = (u32)(c + (i64)65536);
+                if (e == (Array*)0)
+                    {
+                    e = Array.with((Object*)Number.with(es), (Object*)Number.with(cc));
+                    e.add((Object*)Number.with(cc));
+                    out.set((Hashable*)key, (Object*)e);
+                    continue;
+                    }
+                if (((Number*)e.get((u32)0)).asU32() != es)
+                    return (Map*)0;
+                if (cc < ((Number*)e.get((u32)1)).asU32())
+                    e.set((u32)1, (Object*)Number.with(cc));
+                if (cc > ((Number*)e.get((u32)2)).asU32())
+                    e.set((u32)2, (Object*)Number.with(cc));
+                }
+            }
+        return out;
+        }
+
+    // Field f when ld is a load of field f of the block (self0), else -1.
+    final i64 cpSelfField(IRInsn* ld, IRValue* self0, Map* defOf, bool needLoad)
+        {
+        if (ld == 0 || !ld.isOp(opLoad))
+            return (i64)-1;
+        IROperand* fo = (IROperand*)ld.ops().get((u32)0);
+        IRInsn* fa = fo.kind() == (u8)OPK_USE ? (IRInsn*)defOf.get((Hashable*)fo.val()) : (IRInsn*)0;
+        if (fa == 0 || !fa.isOp(opFieldAddr) || fa.ops().count() != (u32)2)
+            return (i64)-1;
+        IROperand* so = (IROperand*)fa.ops().get((u32)0);
+        IROperand* ko = (IROperand*)fa.ops().get((u32)1);
+        if (so.kind() != (u8)OPK_USE || so.val() != self0 || ko.kind() != (u8)OPK_IMMI)
+            return (i64)-1;
+        return ko.imm();
+        }
+
+    // An index that is the item (the loop's counter, from the chunk's lo,
+    // field 1, stepping by one) plus a constant, through width changes.
+    final bool cpItemOffset(IROperand* io, IRValue* self0, Map* defOf, i64* c)
+        {
+        IROperand* at = io;
+        for (u32 guard = (u32)0; guard < (u32)8; guard = guard + (u32)1)
+            {
+            if (at.kind() != (u8)OPK_USE)
+                return false;
+            IRInsn* d = (IRInsn*)defOf.get((Hashable*)at.val());
+            if (d == 0)
+                return false;
+            if (d.isOp(opZExt) || d.isOp(opSExt) || d.isOp(opTrunc))
+                {
+                at = (IROperand*)d.ops().get((u32)0);
+                continue;
+                }
+            if ((d.isOp(opAdd) || d.isOp(opSub)) && d.ops().count() == (u32)2)
+                {
+                i64 k = (i64)0;
+                if (!constValue(defOf, (IROperand*)d.ops().get((u32)1), &k))
+                    return false;
+                *c = d.isOp(opAdd) ? *c + k : *c - k;
+                at = (IROperand*)d.ops().get((u32)0);
+                continue;
+                }
+            if (!d.isOp(opPhi) || d.ops().count() != (u32)4)
+                return false;
+            // The counter: from lo on entry, plus one round the loop.
+            bool fromLo = false;
+            bool step = false;
+            for (u32 q = (u32)0; q + (u32)1 < d.ops().count(); q = q + (u32)2)
+                {
+                IROperand* v = (IROperand*)d.ops().get(q + (u32)1);
+                IRInsn* vd = v.kind() == (u8)OPK_USE ? (IRInsn*)defOf.get((Hashable*)v.val()) : (IRInsn*)0;
+                while (vd != 0 && (vd.isOp(opZExt) || vd.isOp(opSExt) || vd.isOp(opTrunc))
+                       && ((IROperand*)vd.ops().get((u32)0)).kind() == (u8)OPK_USE)
+                    vd = (IRInsn*)defOf.get((Hashable*)((IROperand*)vd.ops().get((u32)0)).val());
+                i64 one = (i64)0;
+                if (vd != 0 && cpSelfField(vd, self0, defOf, true) == (i64)1)
+                    fromLo = true;
+                else if (vd != 0 && vd.isOp(opAdd) && ((IROperand*)vd.ops().get((u32)0)).kind() == (u8)OPK_USE
+                         && ((IROperand*)vd.ops().get((u32)0)).val() == d.res()
+                         && constValue(defOf, (IROperand*)vd.ops().get((u32)1), &one) && one == (i64)1)
+                    step = true;
+                }
+            return fromLo && step;
+            }
+        return false;
+        }
+
+    // A pair made adjacent with loads of older objects moved above A (#147
+    // PR 5): before them, a check that no such load's address lies in what A
+    // writes ([cap + (lo + min) * es, cap + (hi + max) * es) for each array
+    // A stores to); apart, the moved order runs, and overlapping, a copy of
+    // the pair as written (whose runs are never fused). Values the pair
+    // makes for the code after it join in a block after both.
+    final bool cpReorderChecked(IRFunc* fn, IRBlock* bb, u32 ia, u32 ib, Array* up, Array* down,
+                                Array* checked, Map* aw, Map* inRegion)
+        {
+        IRInsn* ca = (IRInsn*)bb.insns().get(ia);
+        IRInsn* cb = (IRInsn*)bb.insns().get(ib);
+        Map* fieldsA = cpDeOutlineFields(fn, ((IROperand*)ca.ops().get((u32)1)).val());
+        if (fieldsA == (Map*)0)
+            return false;
+        Array* keys = aw.allKeys();
+        for (u32 k = (u32)0; k < keys.count(); k = k + (u32)1)
+            {
+            IROperand* cap = (IROperand*)fieldsA.get((Hashable*)keys.get(k));
+            if (cap == (IROperand*)0 || cap.kind() != (u8)OPK_USE)
+                return false;
+            }
+        String* i64t = String.withCString("I64");
+        String* bt = String.withCString("Bool");
+        Array* pre = new Array();
+        for (u32 k = (u32)0; k < ia; k = k + (u32)1)
+            pre.add(bb.insns().get(k));
+        Array* region = new Array();
+        for (u32 k = ia; k <= ib; k = k + (u32)1)
+            region.add(bb.insns().get(k));
+        Array* post = new Array();
+        for (u32 k = ib + (u32)1; k < bb.insns().count(); k = k + (u32)1)
+            post.add(bb.insns().get(k));
+        IRInsn* oldTerm = bb.term();
+        // The copy as written.
+        Map* vmap = new Map();
+        Map* bmap = new Map();
+        for (u32 k = (u32)0; k < region.count(); k = k + (u32)1)
+            self.dvName(vmap, (IRInsn*)region.get(k));
+        Array* slow = new Array();
+        for (u32 k = (u32)0; k < region.count(); k = k + (u32)1)
+            {
+            IRInsn* o = (IRInsn*)region.get(k);
+            IRInsn* c = self.dvCloneInsn(o, vmap, bmap);
+            if (o == ca || o == cb)
+                _cpSlowRuns.set((Hashable*)c, (Object*)c);
+            slow.add((Object*)c);
+            }
+        // The moved order, its memory rethreaded.
+        IROperand* m0 = (IROperand*)ca.ops().get(ca.ops().count() - (u32)1);
+        IRValue* lastB = cb.memRes();
+        Array* order = new Array();
+        order.addAll(up);
+        order.add((Object*)ca);
+        order.add((Object*)cb);
+        order.addAll(down);
+        IROperand* cur = m0;
+        for (u32 k = (u32)0; k < order.count(); k = k + (u32)1)
+            {
+            IRInsn* n = (IRInsn*)order.get(k);
+            if (n.memRes() != 0 && n.ops().count() > (u32)0)
+                {
+                IROperand* lm = (IROperand*)n.ops().get(n.ops().count() - (u32)1);
+                if (lm.kind() == (u8)OPK_USE && lm.val() != 0 && lm.val().ty() != (String*)0
+                    && IRType.is(lm.val().ty(), tyMem))
+                    n.ops().set(n.ops().count() - (u32)1, (Object*)cur);
+                cur = IROperand.useVal(n.memRes());
+                }
+            }
+        // The check, at the end of what came before.
+        bb.setInsns(pre);
+        IROperand* lo = (IROperand*)ca.ops().get((u32)2);
+        IROperand* hi = (IROperand*)ca.ops().get((u32)3);
+        IRValue* ov = self.ppEmit(bb, String.withCString("Const"), bt, IROperand.immI((i64)0, bt), (IROperand*)0, (IROperand*)0);
+        for (u32 q = (u32)0; q < checked.count(); q = q + (u32)1)
+            {
+            IRInsn* ld = (IRInsn*)checked.get(q);
+            IRValue* x = ((IROperand*)ld.ops().get((u32)0)).val();
+            IRInsn* xd = (IRInsn*)inRegion.get((Hashable*)x);
+            if (xd != 0)
+                {
+                IRValue* nx = new IRValue(x.ty());
+                IRInsn* fx = IRInsn.withOpOf(xd);
+                fx.add((IROperand*)xd.ops().get((u32)0));
+                fx.add((IROperand*)xd.ops().get((u32)1));
+                fx.setRes(nx);
+                bb.add(fx);
+                x = nx;
+                }
+            u32 sz = IRType.isPtr(ld.res().ty()) ? (u32)8 : IRType.bytes(ld.res().ty());
+            if (sz == (u32)0)
+                sz = (u32)8;
+            IRValue* xi = self.ppEmit(bb, String.withCString("PtrToInt"), i64t, IROperand.useVal(x), (IROperand*)0, (IROperand*)0);
+            IRValue* xe = self.ppEmit(bb, String.withCString("Add"), i64t, IROperand.useVal(xi), IROperand.immI((i64)sz, i64t), (IROperand*)0);
+            for (u32 k = (u32)0; k < keys.count(); k = k + (u32)1)
+                {
+                Array* e = (Array*)aw.get((Hashable*)keys.get(k));
+                i64 es = (i64)((Number*)e.get((u32)0)).asU32();
+                i64 cmin = (i64)((Number*)e.get((u32)1)).asU32() - (i64)65536;
+                i64 cmax = (i64)((Number*)e.get((u32)2)).asU32() - (i64)65536;
+                IROperand* cap = (IROperand*)fieldsA.get((Hashable*)keys.get(k));
+                IRValue* ci = self.ppEmit(bb, String.withCString("PtrToInt"), i64t, cap, (IROperand*)0, (IROperand*)0);
+                IRValue* l0 = self.ppEmit(bb, String.withCString("Add"), i64t, lo, IROperand.immI(cmin, i64t), (IROperand*)0);
+                IRValue* l1 = self.ppEmit(bb, String.withCString("Mul"), i64t, IROperand.useVal(l0), IROperand.immI(es, i64t), (IROperand*)0);
+                IRValue* ws = self.ppEmit(bb, String.withCString("Add"), i64t, IROperand.useVal(ci), IROperand.useVal(l1), (IROperand*)0);
+                IRValue* h0 = self.ppEmit(bb, String.withCString("Add"), i64t, hi, IROperand.immI(cmax, i64t), (IROperand*)0);
+                IRValue* h1 = self.ppEmit(bb, String.withCString("Mul"), i64t, IROperand.useVal(h0), IROperand.immI(es, i64t), (IROperand*)0);
+                IRValue* we = self.ppEmit(bb, String.withCString("Add"), i64t, IROperand.useVal(ci), IROperand.useVal(h1), (IROperand*)0);
+                IRValue* a1 = self.ppCmp(bb, String.withCString("ULT"), xi, we);
+                IRValue* a2 = self.ppCmp(bb, String.withCString("ULT"), ws, xe);
+                IRValue* both = self.ppEmit(bb, String.withCString("And"), bt, IROperand.useVal(a1), IROperand.useVal(a2), (IROperand*)0);
+                ov = self.ppEmit(bb, String.withCString("Or"), bt, IROperand.useVal(ov), IROperand.useVal(both), (IROperand*)0);
+                }
+            }
+        u32 tag = fn.blocks().count();
+        IRBlock* fastB = new IRBlock(String.withFormat("%s_cpr%lu", bb.name().cString(), tag));
+        IRBlock* slowB = new IRBlock(String.withFormat("%s_cpw%lu", bb.name().cString(), tag));
+        IRBlock* join = new IRBlock(String.withFormat("%s_cpj%lu", bb.name().cString(), tag));
+        for (u32 k = (u32)0; k < order.count(); k = k + (u32)1)
+            fastB.add((IRInsn*)order.get(k));
+        for (u32 k = (u32)0; k < slow.count(); k = k + (u32)1)
+            slowB.add((IRInsn*)slow.get(k));
+        IRInsn* tf = IRInsn.with(String.withCString("Branch"));
+        tf.add(IROperand.block(join));
+        fastB.setTerm(tf);
+        IRInsn* ts = IRInsn.with(String.withCString("Branch"));
+        ts.add(IROperand.block(join));
+        slowB.setTerm(ts);
+        IRInsn* cbr = IRInsn.with(String.withCString("CondBranch"));
+        cbr.add(IROperand.useVal(ov));
+        cbr.add(IROperand.block(slowB));
+        cbr.add(IROperand.block(fastB));
+        cbr.copyDbg(ca);
+        bb.setTerm(cbr);
+        for (u32 k = (u32)0; k < post.count(); k = k + (u32)1)
+            join.add((IRInsn*)post.get(k));
+        join.setTerm(oldTerm);
+        // The blocks after bb now come from join.
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* ob = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < ob.phis().count(); i = i + (u32)1)
+                {
+                IRInsn* ph = (IRInsn*)ob.phis().get(i);
+                for (u32 q = (u32)0; q + (u32)1 < ph.ops().count(); q = q + (u32)2)
+                    if (((IROperand*)ph.ops().get(q)).blk() == bb)
+                        ph.ops().set(q, (Object*)IROperand.block(join));
+                }
+            }
+        // Each value the pair makes, read after it: a phi in join.
+        Array* after = new Array();
+        after.addAll(post);
+        if (oldTerm != 0)
+            after.add((Object*)oldTerm);
+        for (u32 k = (u32)0; k < region.count(); k = k + (u32)1)
+            {
+            IRValue* v = ((IRInsn*)region.get(k)).res();
+            if (v == 0)
+                continue;
+            IRValue* pv = new IRValue(v.ty());
+            IROperand* to = IROperand.useVal(pv);
+            bool used = false;
+            for (u32 i = (u32)0; i < after.count(); i = i + (u32)1)
+                if (cpUses((IRInsn*)after.get(i), v))
+                    {
+                    used = true;
+                    self.replaceUse((IRInsn*)after.get(i), v, to);
+                    }
+            for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+                {
+                IRBlock* ob = (IRBlock*)fn.blocks().get(b);
+                if (ob == bb)
+                    continue;
+                for (u32 i = (u32)0; i < ob.phis().count(); i = i + (u32)1)
+                    if (cpUses((IRInsn*)ob.phis().get(i), v)) { used = true; self.replaceUse((IRInsn*)ob.phis().get(i), v, to); }
+                for (u32 i = (u32)0; i < ob.insns().count(); i = i + (u32)1)
+                    if (cpUses((IRInsn*)ob.insns().get(i), v)) { used = true; self.replaceUse((IRInsn*)ob.insns().get(i), v, to); }
+                if (ob.term() != 0 && cpUses(ob.term(), v)) { used = true; self.replaceUse(ob.term(), v, to); }
+                }
+            if (!used)
+                continue;
+            IRInsn* ph = IRInsn.with(String.withCString("Phi"));
+            ph.add(IROperand.block(fastB));
+            ph.add(IROperand.useVal(v));
+            ph.add(IROperand.block(slowB));
+            ph.add(IROperand.useVal((IRValue*)vmap.get((Hashable*)v)));
+            ph.setRes(pv);
+            join.phis().add(ph);
+            }
+        // What read B's memory reads the moved order's last token.
+        if (lastB != 0 && cur.val() != lastB)
+            {
+            for (u32 i = (u32)0; i < after.count(); i = i + (u32)1)
+                self.replaceUse((IRInsn*)after.get(i), lastB, cur);
+            for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+                {
+                IRBlock* ob = (IRBlock*)fn.blocks().get(b);
+                if (ob == bb)
+                    continue;
+                for (u32 i = (u32)0; i < ob.phis().count(); i = i + (u32)1)
+                    self.replaceUse((IRInsn*)ob.phis().get(i), lastB, cur);
+                for (u32 i = (u32)0; i < ob.insns().count(); i = i + (u32)1)
+                    self.replaceUse((IRInsn*)ob.insns().get(i), lastB, cur);
+                if (ob.term() != 0)
+                    self.replaceUse(ob.term(), lastB, cur);
+                }
+            }
+        u32 at = (u32)0;
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            if (fn.blocks().get(b) == (Object*)bb)
+                at = b + (u32)1;
+        fn.blocks().insert(at, (Object*)join);
+        fn.blocks().insert(at, (Object*)slowB);
+        fn.blocks().insert(at, (Object*)fastB);
+        for (u32 k = (u32)0; k < fn.blocks().count(); k = k + (u32)1)
+            ((IRBlock*)fn.blocks().get(k)).setBix(k);
+        // On the moved path, a moved load of a field stored before reads
+        // the value stored (the check stands for what A could change).
+        cpForwardLoads(fn, bb, fastB, checked);
+        return true;
+        }
+
+    // Whether n reads v.
+    final bool cpUses(IRInsn* n, IRValue* v)
+        {
+        for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+            {
+            IROperand* o = (IROperand*)n.ops().get(k);
+            if (o.kind() == (u8)OPK_USE && o.val() == v)
+                return true;
+            }
+        return false;
+        }
+
+    // A block one of this function's runs became (its name has the prefix).
+    final bool cpFromRun(IRBlock* b)
+        {
+        if (b.name() == (String*)0)
+            return false;
+        for (u32 k = (u32)0; k < _cpDeoutPrefixes.count(); k = k + (u32)1)
+            if (b.name().hasPrefix((String*)_cpDeoutPrefixes.get(k)))
+                return true;
+        return false;
+        }
+
+    // The block class whose vtable is stored into obj before insn i of bb.
+    final String* cpDeOutlineClass(IRBlock* bb, u32 i, IRValue* obj)
+        {
+        Map* defOf = new Map();
+        for (u32 k = (u32)0; k < i; k = k + (u32)1)
+            {
+            IRInsn* x = (IRInsn*)bb.insns().get(k);
+            if (x.res() != 0)
+                defOf.set((Hashable*)x.res(), (Object*)x);
+            }
+        for (u32 k = i; k > (u32)0; k = k - (u32)1)
+            {
+            IRInsn* st = (IRInsn*)bb.insns().get(k - (u32)1);
+            if (!st.isOp(opStore) || st.ops().count() < (u32)2)
+                continue;
+            IROperand* a = (IROperand*)st.ops().get((u32)0);
+            IROperand* v = (IROperand*)st.ops().get((u32)1);
+            if (a.kind() != (u8)OPK_USE || v.kind() != (u8)OPK_USE)
+                continue;
+            IRInsn* fa = (IRInsn*)defOf.get((Hashable*)a.val());
+            IRInsn* vt = (IRInsn*)defOf.get((Hashable*)v.val());
+            if (fa == 0 || vt == 0 || !fa.isOp(opFieldAddr) || !vt.isOp(opAddrOf) || fa.ops().count() != (u32)2)
+                continue;
+            IROperand* fo = (IROperand*)fa.ops().get((u32)0);
+            IROperand* fi = (IROperand*)fa.ops().get((u32)1);
+            IROperand* vs = (IROperand*)vt.ops().get((u32)0);
+            if (fo.kind() != (u8)OPK_USE || fo.val() != obj || fi.kind() != (u8)OPK_IMMI || fi.imm() != (i64)0 || vs.kind() != (u8)OPK_SYM)
+                continue;
+            String* sym = vs.name();
+            if (!sym.hasPrefix(String.withCString("ParImpl$")) || !sym.hasSuffix(String.withCString("$vtbl")))
+                return (String*)0;
+            return sym.substringBytes((u32)0, sym.byteLength() - (u32)5);
+            }
+        return (String*)0;
         }
 
     final void parProposeOutline(IRModule* m)

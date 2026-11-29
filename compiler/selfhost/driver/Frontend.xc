@@ -1476,7 +1476,10 @@ class FeOptions
         Lower* lower = Lower.make();
         // IR outlining (XC_PAR_PROPOSE=outline): the optimiser's blocks get
         // their kernels from this lowering's printers.
-        if (optOutline() || Platform.env(String.withCString("XC_PAR_PROPOSE")).equals(String.withCString("outline")))
+        // And for blocks fused once inlining makes them neighbours (#147),
+        // which become blocks again in the optimiser.
+        if (optOutline() || Platform.env(String.withCString("XC_PAR_PROPOSE")).equals(String.withCString("outline"))
+            || !o.noParFuse())
             optSetParKernelHook((ParKernelHook*)LowerKernelHook.with(lower));
         lower.setPointerWidth(pointerWidthOf(o));
         lower.setCountWidth(countWidthOf(o));

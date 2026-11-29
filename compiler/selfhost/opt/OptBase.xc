@@ -2104,6 +2104,13 @@ class BeFact : Object
     Map* _cpFuseCopies;  // the headers of a checked pair's copy, run when arrays overlap: never fused
     IRValue* _cpBase;    // cpFuseBase's pointer, and its element's bytes (0: not a plain scalar)
     IROperand* _cpAddrOf; // and, for a global or a frame slot, what its address is taken of
+    Array* _cpDeoutPrefixes; // the block-name prefixes of runs made loops again (#147 PR 5); 0: fuse any loops
+    Map* _cpDeoutLabels;     // such a prefix -> the block's source place (file:line), its name in reports
+    Map* _cpSlowRuns;        // the runs of a reordered pair's copy as written (insn -> itself): never fused
+    Map* _cpNoFuse;          // the prefixes those runs became
+    bool _cpMay;             // two blocks from different functions that could fuse once inlined
+    Map* _cpHome;            // a block class -> the function it was written in, before inlining
+    Map* _cpPicked;          // the runs made loops: pairs next to each other, each a plain element-store loop
     u32 _cpElem;
     String* _ppWhere;      // the loop being tried, for the trace
     IRValue* _ppLastMem;   // the memory token the last ppCtxLoad / ppCall produced

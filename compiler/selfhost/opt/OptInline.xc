@@ -236,6 +236,15 @@
         for (u32 b = (u32)0; b < callee.blocks().count(); b = b + (u32)1)
             {
             IRBlock* cbb = (IRBlock*)callee.blocks().get(b);
+            // A callee already in SSA form (a par block's run, made a loop
+            // again, #147) has phis: they get fresh values too.
+            for (u32 i = (u32)0; i < cbb.phis().count(); i = i + (u32)1)
+                {
+                IRInsn* ph = (IRInsn*)cbb.phis().get(i);
+                if (ph.res() != 0)
+                    remap.set((Hashable*)ph.res(),
+                              (Object*)IROperand.useVal(new IRValue(ph.res().ty())));
+                }
             for (u32 i = (u32)0; i < cbb.insns().count(); i = i + (u32)1)
                 {
                 IRInsn* bi = (IRInsn*)cbb.insns().get(i);
@@ -313,6 +322,8 @@
             {
             IRBlock* cbb = (IRBlock*)callee.blocks().get(b);
             IRBlock* nb = (IRBlock*)blockMap.get((Hashable*)cbb);
+            for (u32 i = (u32)0; i < cbb.phis().count(); i = i + (u32)1)
+                nb.phis().add(cloneInsn(remap, blockMap, (IRInsn*)cbb.phis().get(i)));
             for (u32 i = (u32)0; i < cbb.insns().count(); i = i + (u32)1)
                 nb.add(cloneInsn(remap, blockMap, (IRInsn*)cbb.insns().get(i)));
             IRInsn* t = cbb.term();

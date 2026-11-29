@@ -58,7 +58,9 @@ if [ $fail = 0 ]; then
     [ "$n" -ge 3 ] || { echo "FAIL outline: $n loops outlined, wanted 3"; fail=1; }
 fi
 # Blocks: maps (one calling Math.sqrt), sums by + ^ and *, and a loop each
-# of whose iterations reads the one before stays a loop.
+# of whose iterations reads the one before stays a loop. Built with
+# -fno-par-fuse: the two sums over 0..N would run as one block (#147), and
+# each loop's block is what this counts.
 cat > "$W/b.xc" <<'XC'
 #import "Stdio.xc"
 #import "Math.xc"
@@ -94,7 +96,7 @@ i32 main(void)
     }
 XC
 "$XC" -q --par-style=cpu -O3 -H . "$W/b.xc" -o "$W/bplain" >"$W/b3" 2>&1 || { echo "FAIL outline: the plain block program"; head -3 "$W/b3"; fail=1; }
-XC_PAR_OUTLINE_TRACE=1 XC_PAR_PROPOSE=outline "$XC" -q --par-style=cpu -O3 -H . "$W/b.xc" -o "$W/bout" >"$W/b4" 2>&1 || { echo "FAIL outline: the outlined block program"; head -3 "$W/b4"; fail=1; }
+XC_PAR_OUTLINE_TRACE=1 XC_PAR_PROPOSE=outline "$XC" -q --par-style=cpu -O3 -H . -fno-par-fuse "$W/b.xc" -o "$W/bout" >"$W/b4" 2>&1 || { echo "FAIL outline: the outlined block program"; head -3 "$W/b4"; fail=1; }
 if [ -x "$W/bplain" ] && [ -x "$W/bout" ]; then
     want=$("$W/bplain")
     for t in 1 3 8; do

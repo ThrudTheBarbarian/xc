@@ -444,6 +444,13 @@
     // XC_PAR_PROPOSE=outline: IR outlining, stage 1 (cpp-front-end.md, "B,
     // outlining in the IR"): each loop Propose would wrap becomes a function
     // of its own, called once in its place. Experimental, selfhost only.
+    // Blocks that inlining made neighbours, back into loops, fused and made
+    // blocks again (#147). Off with -fno-par-fuse.
+    static bool cpDeOutlineOn(void)
+        {
+        return !optNoParFuse();
+        }
+
     static bool ppOutline(void)
         {
         if (optOutline())
@@ -458,6 +465,10 @@
     // It is held out of the module while they run and put back as read.
     final void run(IRModule* m)
         {
+        // Where each block was written, before inlining moves it: two
+        // written in one function were judged by the parser (#147).
+        if (_level >= (u32)2 && cpDeOutlineOn())
+            self.cpRecordHomes(m);
         Array* held = new Array();
         Array* kept = new Array();
         for (u32 f = (u32)0; f < m.funcs().count(); f = f + (u32)1)
@@ -601,6 +612,16 @@
             // block, which the inlining below takes).
             self.ifConvert(m);
             self.blockMerge(m);
+            }
+        // Blocks back into loops (#147 PR 5, experimental).
+        if (_level >= (u32)2 && cpDeOutlineOn() && _cpMay)
+            {
+            bool madeAny = self.cpDeOutline(m);
+            _ppOutlined = true;
+            // Nothing made: the runtime's entry points kept for it go now,
+            // before any later pass sees them (the program is as without).
+            if (!madeAny)
+                deadFunctionElim(m);
             }
         if (ppReport())
             self.parProposeReport(m);
@@ -1023,7 +1044,7 @@
         // IR outlining dispatches blocks it has not made yet, after mem2reg:
         // the runtime's entry points stay until then (the pass after removes
         // them if no block was made).
-        if (ppOutline() && !_ppOutlined)
+        if ((ppOutline() || (cpDeOutlineOn() && _cpMay)) && !_ppOutlined)
             {
             self.seed(m, reachable, work, String.withCString("ParFnChunk$make"));
             self.seed(m, reachable, work, String.withCString("ParFnChunk$ctx"));

@@ -6019,6 +6019,11 @@ void xccMain(void)
         driverExit((i32)1); return;
     }
 
+    // -Wpar-auto and -fno-par-fuse reach the optimiser for every language:
+    // xc's blocks are fused there too once inlining makes them neighbours
+    // (#147).
+    optSetWarnParAuto(!d.fe().warningSuppressed(String.withCString("par-auto")));
+    optSetNoParFuse(d.fe().noParFuse());
     // A C or C++ file (a row of the language table): clang compiles it to
     // LLVM IR and the C path reads that (cpp-front-end.md, "The C path").
     IRModule* mod = (IRModule*)0;
