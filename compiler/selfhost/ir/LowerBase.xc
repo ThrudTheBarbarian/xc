@@ -17451,7 +17451,10 @@ class ClassInfo
                 collectDbgDeclTypes(n.kid(i), names, out);
             return;
             }
-        if (k == (u16)nkBlock || k == (u16)nkIf || k == (u16)nkWhile || k == (u16)nkForCStyle || k == (u16)nkMarkerInit)
+        // The nested bodies too, as the reference's walk takes them: a for-in's
+        // body holds the declaration a boxed element is unboxed into.
+        if (k == (u16)nkBlock || k == (u16)nkIf || k == (u16)nkWhile || k == (u16)nkForCStyle || k == (u16)nkMarkerInit
+            || preScanNested(k))
             {
             for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
                 collectDbgDeclTypes(n.kid(i), names, out);
