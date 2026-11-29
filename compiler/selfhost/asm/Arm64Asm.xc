@@ -554,12 +554,14 @@ class Arm64Asm
             }
             u32 ls = lineStart;
             lineStart = lineEnd + (u32)1;
-            // A line with no `:` that starts with a space and then a `.` (a
-            // directive the back end wrote) has nothing to rewrite: kept as it
+            // A line with no `:` that does not start with a tab (a tab-spaced
+            // `.comm`) and is not an `adrp` has nothing to rewrite: kept as it
             // is, without a String of its own.
             u32 fs = ls;
-            while (fs < lineEnd && src[fs] == (u8)' ') fs = fs + (u32)1;
-            if (!colon && fs > ls && fs < lineEnd && src[fs] == (u8)'.') {
+            while (fs < lineEnd && (src[fs] == (u8)' ' || src[fs] == (u8)9 || src[fs] == (u8)13)) fs = fs + (u32)1;
+            bool adrp = fs + (u32)4 <= lineEnd && src[fs] == (u8)'a' && src[fs + (u32)1] == (u8)'d'
+                     && src[fs + (u32)2] == (u8)'r' && src[fs + (u32)3] == (u8)'p';
+            if (!colon && (lineEnd == ls || src[ls] != (u8)9) && !adrp) {
                 if (li > (u32)0) out.appendByte((u8)'\n');
                 out.appendBytes(src + ls, lineEnd - ls);
                 li = li + (u32)1;

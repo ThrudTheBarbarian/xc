@@ -579,10 +579,17 @@ u32 findFrom(String* hay, String* needle, u32 from)
     if (needle.byteLength() == (u32)0) return String.notFound();
     u32 last = hay.byteLength();
     if (needle.byteLength() > last) return String.notFound();
-    for (u32 i = from; i + needle.byteLength() <= last; i = i + (u32)1) {
+    // On the bytes: the haystack is a whole unit's assembly, tens of MB in a
+    // par unit.
+    u8* h = hay.cString();
+    u8* nd = needle.cString();
+    u32 nl = needle.byteLength();
+    u8 first = nd[0];
+    for (u32 i = from; i + nl <= last; i = i + (u32)1) {
+        if (h[i] != first) continue;
         bool hit = true;
-        for (u32 j = (u32)0; j < needle.byteLength(); j = j + (u32)1)
-            if (hay.byteAt(i + j) != needle.byteAt(j)) { hit = false; break; }
+        for (u32 j = (u32)1; j < nl; j = j + (u32)1)
+            if (h[i + j] != nd[j]) { hit = false; break; }
         if (hit) return i;
     }
     return String.notFound();
