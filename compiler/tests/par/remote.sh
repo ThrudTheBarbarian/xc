@@ -303,7 +303,16 @@ if grep -v '^par:' "$L/vram.out" | diff -q - "tests/fixtures/$f.expected.out" > 
    && grep -q 'needs .* MB of device memory there' "$L/vram.out" && kill -0 $XCD8 2> /dev/null; then
     echo "PASS remote vram check"
 else
-    echo "FAIL remote vram check"; grep 'device memory' "$L/vram.out" "$L/xcd8.log" | head -3; kill -0 $XCD8 2> /dev/null || echo "    the daemon died"; rc=1
+    # Which of the three it was: the answer, the decline, or the daemon.
+    echo "FAIL remote vram check"
+    grep -v '^par:' "$L/vram.out" | diff - "tests/fixtures/$f.expected.out" > "$L/vram.diff" \
+        && echo "    the answer was right" || { echo "    the answer differs:"; head -6 "$L/vram.diff" | sed 's/^/      /'; }
+    grep -q 'needs .* MB of device memory there' "$L/vram.out" && echo "    the decline was reported" \
+        || { echo "    no decline in the program's report; its remote and tile lines:"
+             grep -E 'remote|tiles across|declin|single shot|one launch' "$L/vram.out" | head -8 | sed 's/^/      /'; }
+    kill -0 $XCD8 2> /dev/null && echo "    the daemon is alive; the end of its log:" || echo "    the daemon died; the end of its log:"
+    tail -6 "$L/xcd8.log" | sed 's/^/      /'
+    rc=1
 fi
 kill $XCD8 2> /dev/null
 wait $XCD8 2> /dev/null
