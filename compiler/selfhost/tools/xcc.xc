@@ -671,9 +671,28 @@ bool isPrimitiveName(String* s)
 String* stripLeadingUnderscore(String* asmText)
 {
     String* out = new String();
-    Array* lines = asmText.splitOnByte((u8)'\n');
-    for (u32 li = (u32)0; li < lines.count(); li = li + (u32)1) {
-        String* l = (String*)lines.get(li);
+    u8* src = asmText.cString();
+    u32 srcLen = asmText.byteLength();
+    out.reserve(srcLen);
+    u32 lineStart = (u32)0;
+    u32 li = (u32)0;
+    while (lineStart <= srcLen) {
+        u32 lineEnd = lineStart;
+        bool under = false;
+        while (lineEnd < srcLen && src[lineEnd] != (u8)'\n') {
+            if (src[lineEnd] == (u8)'_') under = true;
+            lineEnd = lineEnd + (u32)1;
+        }
+        u32 ls = lineStart;
+        lineStart = lineEnd + (u32)1;
+        // A line with no `_` (each byte of a data symbol, say) is kept whole.
+        if (!under) {
+            if (li > (u32)0) out.appendByte((u8)'\n');
+            out.appendBytes(src + ls, lineEnd - ls);
+            li = li + (u32)1;
+            continue;
+        }
+        String* l = asmText.substringBytes(ls, lineEnd - ls);
         String* o = new String();
         u32 i = (u32)0;
         while (i < l.byteLength()) {
@@ -693,6 +712,7 @@ String* stripLeadingUnderscore(String* asmText)
         }
         if (li > (u32)0) out.appendByte((u8)'\n');
         out.append(o);
+        li = li + (u32)1;
     }
     return out;
 }

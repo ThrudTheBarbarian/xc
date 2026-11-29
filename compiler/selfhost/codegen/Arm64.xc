@@ -4213,9 +4213,8 @@ class Arm64
                 _out.appendFormat("    .p2align %lu\n", p2);
                 _out.appendFormat("    .globl _%s\n_%s:\n", sym.name().cString(),
                                   sym.name().cString());
-                for (u32 b = (u32)0; b < bytes.count(); b = b + (u32)1)
-                    _out.appendFormat("    .byte 0x%s\n",
-                                      IRSymbol.hex2(((Number*)bytes.get(b)).asU32()).cString());
+                IRSymbol.appendHexList(_out, bytes, "    .byte 0x", "\n");
+                _out.appendByte((u8)10);
                 // Pad with zeroes when the image falls short of the slot.
                 for (u32 b = bytes.count(); b < size; b = b + (u32)1)
                     _out.appendCString("    .byte 0x00\n");
@@ -4341,9 +4340,8 @@ class Arm64
                 _out.appendCString("    .byte 0x00\n");
                 continue;
             }
-            for (u32 k = (u32)0; k < b.count(); k = k + (u32)1)
-                _out.appendFormat("    .byte 0x%s\n",
-                                  IRSymbol.hex2(((Number*)b.get(k)).asU32()).cString());
+            IRSymbol.appendHexList(_out, b, "    .byte 0x", "\n");
+            _out.appendByte((u8)10);
         }
     }
 

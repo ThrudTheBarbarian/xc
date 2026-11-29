@@ -539,10 +539,33 @@ class Arm64Asm
     static String* machoDialectFromElf(String* elfAsm)
     {
         if (elfAsm == (String*)0) return new String();
-        Array* lines = elfAsm.splitOnByte((u8)'\n');
+        u8* src = elfAsm.cString();
+        u32 srcLen = elfAsm.byteLength();
         String* out = new String();
-        for (u32 li = (u32)0; li < lines.count(); li = li + (u32)1) {
-            String* l = (String*)lines.get(li);
+        out.reserve(srcLen);
+        u32 lineStart = (u32)0;
+        u32 li = (u32)0;
+        while (lineStart <= srcLen) {
+            u32 lineEnd = lineStart;
+            bool colon = false;
+            while (lineEnd < srcLen && src[lineEnd] != (u8)'\n') {
+                if (src[lineEnd] == (u8)':') colon = true;
+                lineEnd = lineEnd + (u32)1;
+            }
+            u32 ls = lineStart;
+            lineStart = lineEnd + (u32)1;
+            // A line with no `:` that starts with a space and then a `.` (a
+            // directive the back end wrote) has nothing to rewrite: kept as it
+            // is, without a String of its own.
+            u32 fs = ls;
+            while (fs < lineEnd && src[fs] == (u8)' ') fs = fs + (u32)1;
+            if (!colon && fs > ls && fs < lineEnd && src[fs] == (u8)'.') {
+                if (li > (u32)0) out.appendByte((u8)'\n');
+                out.appendBytes(src + ls, lineEnd - ls);
+                li = li + (u32)1;
+                continue;
+            }
+            String* l = elfAsm.substringBytes(ls, lineEnd - ls);
             // `:got_lo12:` first: it is the longest, and stating the order says
             // the intent even though no shorter pattern can match inside it.
             l = elfOperatorToMacho(l, String.withCString(":got_lo12:"),
@@ -582,6 +605,7 @@ class Arm64Asm
             }
             if (li > (u32)0) out.appendByte((u8)'\n');
             out.append(l);
+            li = li + (u32)1;
         }
         return out;
     }
@@ -3570,9 +3594,37 @@ class Arm64Asm
     // address space, and the linker assigns the final bases. Pass 1 places the
     // labels and lays down the data; pass 2 encodes the text, by which point
     // every local label's address is known.
+    // The value of a line that is exactly `.byte 0xHH` (indented), as the
+    // back end writes each byte of a data symbol, or -1. Such a line lays down
+    // its byte in data and does nothing in text, and a par unit's kernel
+    // sources make millions of them: assemble takes them without a String
+    // each.
+    static i32 byteLineValue(u8* p, u32 s, u32 e)
+    {
+        while (s < e && (p[s] == (u8)' ' || p[s] == (u8)9)) s = s + (u32)1;
+        if (e - s != (u32)10) return (i32)-1;
+        if (p[s] != (u8)'.' || p[s + (u32)1] != (u8)'b' || p[s + (u32)2] != (u8)'y' || p[s + (u32)3] != (u8)'t'
+         || p[s + (u32)4] != (u8)'e' || p[s + (u32)5] != (u8)' ' || p[s + (u32)6] != (u8)'0' || p[s + (u32)7] != (u8)'x')
+            return (i32)-1;
+        i32 h = hexNibble(p[s + (u32)8]);
+        i32 l = hexNibble(p[s + (u32)9]);
+        if (h < (i32)0 || l < (i32)0) return (i32)-1;
+        return h * (i32)16 + l;
+    }
+
+    static i32 hexNibble(u8 c)
+    {
+        if (c >= (u8)'0' && c <= (u8)'9') return (i32)(c - (u8)'0');
+        if (c >= (u8)'a' && c <= (u8)'f') return (i32)(c - (u8)'a') + (i32)10;
+        if (c >= (u8)'A' && c <= (u8)'F') return (i32)(c - (u8)'A') + (i32)10;
+        return (i32)-1;
+    }
+
     void assemble(String* asmText)
     {
-        Array* lines = asmText.splitOnByte((u8)'\n');
+        u8* src = asmText.cString();
+        u32 srcLen = asmText.byteLength();
+        u32 lineStart = (u32)0;
         Array* insns = new Array();
         u32 textAddr = (u32)0;
         u32 dataAddr = (u32)0;
@@ -3583,8 +3635,22 @@ class Arm64Asm
         Array* lsdaRaw = new Array();    // each function's .xc_lsda lines
         Array* lsdaCur = (Array*)0;
 
-        for (u32 li = (u32)0; li < lines.count(); li = li + (u32)1) {
-            String* l = stripComment((String*)lines.get(li)).trimmed();
+        // The lines as splitOnByte gives them: every '\n' ends one, and the
+        // text after the last is one more.
+        while (lineStart <= srcLen) {
+            u32 lineEnd = lineStart;
+            while (lineEnd < srcLen && src[lineEnd] != (u8)'\n') lineEnd = lineEnd + (u32)1;
+            u32 ls = lineStart;
+            lineStart = lineEnd + (u32)1;
+            i32 bv = byteLineValue(src, ls, lineEnd);
+            if (bv >= (i32)0) {
+                if (section == (u32)1) {
+                    _dataBytes.appendByte((u8)bv);
+                    dataAddr = dataAddr + (u32)1;
+                }
+                continue;
+            }
+            String* l = stripComment(asmText.substringBytes(ls, lineEnd - ls)).trimmed();
             if (l.byteLength() == (u32)0) continue;
             // `.word` / `.inst` <constant> in the text is an instruction given
             // by its encoding (the AMX kernel's, #799): counted and placed
@@ -3810,7 +3876,6 @@ class Arm64Asm
         if (dwarf != (DwarfWriter*)0 && (dwarf.hasRows() || dwarf.hasSaves())) DwarfWriter.setPending(dwarf);
 
         // The source lines are all consumed: pass 2 reads `insns`.
-        lines = (Array*)0;
         // The functions' exception tables, now every text label has its place.
         Arm64Asm.setLsdas(Arm64Asm.buildLsdas(lsdaRaw, _symbols));
 
