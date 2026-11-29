@@ -18,6 +18,7 @@
 // block's pipeline are made at the first launch that needs them.
 #import "Foundation.xc"
 #import "ParDevice.xc"
+#import "ParGemmGpu.xc"
 #define PAR_MTL_DEPTH 3
 #import "ParWorker.xc"
 #import "ParSoftFloat.xc"   // float arithmetic that keeps subnormals, for bf16 blocks
@@ -247,6 +248,21 @@ class ParMetal
         if (l.devred != (i64)0 && ((parMsgU_t*)_send)(pso, sel("maxTotalThreadsPerThreadgroup")) < (u64)256)
             return ParDevice.cpu("its GPU version needs more registers than a 256-thread group has");
         u8* obj = proto.objBytes();
+        // A matrix product (ParGemmGpu): the runtime's tiled kernel, over the
+        // same bindings, in workgroups of 256.
+        ParMMDesc* mm = ParGemmGpu.descOf(src);
+        bool tiled = false;
+        if (mm != (ParMMDesc*)0 && ParGemmGpu.fits(mm, l, obj, lo, hi, (u32)4, (u32)4))
+            {
+            u8* msrc = ParGemmGpu.kernel(mm, "msl", l);
+            pointer mpso = msrc != (u8*)0 ? pipeline(msrc) : (pointer)0;
+            if (mpso != (pointer)0 && ((parMsgU_t*)_send)(mpso, sel("maxTotalThreadsPerThreadgroup")) >= (u64)256)
+                {
+                pso = mpso;
+                tiled = true;
+                ParGemmGpu.report(proto, mm);
+                }
+            }
         i64 per = l.per;
         i64 threads = l.threads;
         u32 nbuf = l.nbuf;
@@ -379,7 +395,14 @@ class ParMetal
         group.w = width < (u64)threads ? width : (u64)threads;
         group.h = (u64)1;
         group.d = (u64)1;
-        if (l.devred != (i64)0)
+        if (tiled)
+            {
+            grid.w = (u64)mm._gx;
+            grid.h = (u64)mm._gy;
+            group.w = (u64)256;
+            ((parMsgDispatch_t*)_send)(enc, sel("dispatchThreadgroups:threadsPerThreadgroup:"), &grid, &group);
+            }
+        else if (l.devred != (i64)0)
             {
             // A kernel that reduces on the device (bug 645) needs whole
             // threadgroups of 256: one partial each, every slot written. The

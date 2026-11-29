@@ -43,6 +43,7 @@
 // XC_PAR_VULKAN_DEVICE=<n> picks the n-th Vulkan device; by default the first
 // discrete GPU, else the first integrated one, else the first of any kind.
 #import "ParDevice.xc"
+#import "ParGemmGpu.xc"
 #import "ParWorker.xc"
 #define PAR_VK_DEPTH 3
 #import "ParSoftFloat.xc"   // correctly rounded division and sqrt for accuracy blocks
@@ -1147,8 +1148,24 @@ class ParVulkan
     // form where the kernel has one, each pushed the workgroups the earlier
     // ones took as the span's fourth word, so every workgroup writes its own
     // partial slot. The fold then gets the total (issue #12).
+    static ParMMDesc* _mmRun;   // the matrix product run() is recording, or nil
+
     static void record(pointer cb, i32 slot, u64* set, ParLayout* l, i64 lo, i64 hi, bool plainFull)
         {
+        if (_mmRun != (ParMMDesc*)0 && plainFull)
+            {
+            i64 mspan[4];
+            mspan[0] = lo;
+            mspan[1] = hi;
+            mspan[2] = (i64)1;
+            mspan[3] = (i64)0;
+            _bindPipeline(cb, (u32)1, gParVkPipe[slot]);
+            _bindSets(cb, (u32)1, gParVkLayout[slot], (u32)0, (u32)1, set, (u32)0, (pointer)0);
+            _push(cb, gParVkLayout[slot], (u32)0x20, (u32)0, (u32)32, (pointer)&mspan[0]);
+            _dispatch(cb, _mmRun._gx, _mmRun._gy, (u32)1);
+            _mmRun = (ParMMDesc*)0;
+            return;
+            }
         i64 wgs = ParVulkan.wg(slot);
         i64 span[4];
         span[0] = lo;
@@ -1360,6 +1377,28 @@ class ParVulkan
         u32 nb = gParVkBindings[slot];
         if (nb != (u32)1 + l.nbuf + l.nglob + l.nred)
             return ParDevice.cpu("its GPU version's header does not match");
+        // A matrix product (ParGemmGpu): the runtime's tiled kernel, over the
+        // same bindings, as one dispatch of 256-thread workgroups. 8 x 8
+        // elements a thread on a GPU with many registers (NVIDIA, AMD), 4 x 4
+        // on others.
+        _mmRun = (ParMMDesc*)0;
+        ParMMDesc* mm = ParGemmGpu.descOf(src);
+        if (mm != (ParMMDesc*)0)
+            {
+            String* gpu = ParVulkan.identity();
+            u32 t = gpu.contains(String.withCString("NVIDIA")) || gpu.contains(String.withCString("AMD")) ? (u32)8 : (u32)4;
+            if (ParGemmGpu.fits(mm, l, obj, lo, hi, t, t))
+                {
+                u8* msrc = ParGemmGpu.kernel(mm, "spirv", l);
+                i32 ms = msrc != (u8*)0 ? pipeline(msrc) : (i32)-1;
+                if (ms >= (i32)0 && gParVkBindings[ms] == nb)
+                    {
+                    slot = ms;
+                    _mmRun = mm;
+                    ParGemmGpu.report(proto, mm);
+                    }
+                }
+            }
 
         // The buffers, in binding order, filled from the host.
         u64 bufs[49];

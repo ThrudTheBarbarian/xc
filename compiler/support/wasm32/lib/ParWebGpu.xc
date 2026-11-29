@@ -13,6 +13,7 @@
 // thread, folded here afterwards in thread order). Each is described to the
 // loader as (address, bytes, copy back?).
 #import "ParDevice.xc"
+#import "ParGemmGpu.xc"
 #import "ParSoftFloat.xc"   // correctly rounded division and sqrt for accuracy blocks
 
 #package xcgpu
@@ -60,6 +61,21 @@ class ParWebGpu
         l.maxThreads = (i64)1 << (i64)30;
         l.plan(lo, hi);
         u8* obj = proto.objBytes();
+        // A matrix product (ParGemmGpu): the runtime's tiled kernel, over the
+        // same bindings, in workgroups of 256.
+        u8* ksrc = src;
+        ParMMDesc* mm = ParGemmGpu.descOf(src);
+        bool tiled = false;
+        if (mm != (ParMMDesc*)0 && ParGemmGpu.fits(mm, l, obj, lo, hi, (u32)4, (u32)4))
+            {
+            u8* w = ParGemmGpu.kernel(mm, "wgsl", l);
+            if (w != (u8*)0)
+                {
+                ksrc = w;
+                tiled = true;
+                ParGemmGpu.report(proto, mm);
+                }
+            }
         u32 nb = (u32)2 + l.nbuf + l.nglob + l.nred;
         if (nb > (u32)50)
             return ParDevice.cpu("it uses more buffers than its WebGPU version can bind");
@@ -103,7 +119,9 @@ class ParWebGpu
         // Workgroups: of 256 for a kernel that reduces on the device (bug 645),
         // one partial each; else of 64.
         u32 groups = l.devred != (i64)0 ? (u32)l.nparts : (u32)((l.threads + (i64)63) / (i64)64);
-        i32 rc = _xc_gpu_run(src, parWebGpuLen(src), &desc[0], nb, groups);
+        if (tiled)
+            groups = mm._gx * mm._gy;
+        i32 rc = _xc_gpu_run(ksrc, parWebGpuLen(ksrc), &desc[0], nb, groups);
         i64 gpuUs = ParDevice.nowUs() - gpuStart;
         if (rc == (i32)1)
             l.fold(proto, &parts[0]);

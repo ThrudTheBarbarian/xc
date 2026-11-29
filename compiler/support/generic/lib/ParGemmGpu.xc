@@ -1,0 +1,1349 @@
+// ParGemmGpu.xc — the par runtime's own matrix multiply on a GPU.
+//
+// A par block that computes one element of a matrix product per work item,
+//
+//   par gemm :grid(n, m) { s = 0.0; for (k ...) s = s + a[y*K + k] * b[k*n + x]; c[y*n + x] = s; }
+//
+// carries ` mm=…` on each kernel's header line (the compiler's parMatMulWords):
+// its arrays, the grid's width and the strides, each read from the block
+// object or a constant. Its own kernel runs one dot product a thread, reading
+// A and B from memory for every multiply-add. The kernels here compute the
+// same elements in tiles instead. A workgroup of 256 threads (16 x 16)
+// computes a tile of 16T x 16T elements of C, each thread a T x T block of
+// them in registers; it keeps BK columns of A's rows and BK rows of B's
+// columns in workgroup memory at a time, double-buffered (one barrier a
+// step), and loads the next step's while it computes. T and BK suit the GPU:
+// 8 and 8 where registers are many (NVIDIA through CUDA and Vulkan), 4 and 4
+// on Apple's GPUs (Metal and WebGPU) and other Vulkan devices. One kernel
+// text is made for each block and kind (MSL, PTX, WGSL, SPIR-V), with the
+// block's own header line and bindings, so each GPU runtime builds, binds and
+// caches it as it does the block's kernel and only the dispatch changes: a
+// grid of ceil(width / 16T) x ceil(rows / 16T) workgroups.
+//
+// Each element is the block's chain in k order from +0.0: a multiply and an
+// add each rounded (or, for a block whose goal is speed, one fused
+// multiply-add a step). A thread takes its rows' columns back and forth
+// (0 to T-1, then T-1 to 0), which in PTX lets ptxas reuse an operand
+// register: 4096^3 at 20.7 TFLOP/s on an RTX 5070 against 11.1. Past the
+// last row, column or k the tiles hold zeros; a padded k adds +0.0 * +0.0
+// after the real terms, which leaves the sum as it is (it starts at +0.0
+// and so is never -0.0). So the result is bit for bit what the loops give on
+// the CPU: under accuracy, the loops' separate multiply and add; under
+// speed, the fused chain an arm64 build of the loops (and every CPU matrix
+// kernel) computes. Metal, CUDA and Vulkan build the kernels with precise
+// maths (no flushing of subnormals) whatever the block's goal; Chrome on a
+// Mac builds WGSL as with fast maths (it fused and regrouped the adds), so
+// the WGSL kernel keeps the k order by other means (wgsl), and subnormals may
+// flush there.
+//
+// The block's kernel runs instead when a run does not fit: a range that is
+// not whole rows of the grid, an index past an array's end or past 2^31, a
+// trip count or stride that does not fit 31 bits, or XC_PAR_MATMUL=0.
+#import "ParDevice.xc"
+
+// The scalars of the header word, in its order.
+// 0 W, 1 H, 2 K, 3 oA, 4 yA, 5 kA, 6 oB, 7 kB, 8 xB, 9 oC, 10 yC, 11 xC
+class ParMMDesc : Object
+    {
+    u8* _src;           // the section the description was read from
+    u32 _esz;           // 4 or 8
+    u32 _fa;            // byte offsets of A's, B's and C's pointers in the object
+    u32 _fb;
+    u32 _fc;
+    bool _fast;
+    u32* _kind;         // per scalar: 0 constant, 1 the object's field, 2 absent
+    u32* _off;          // a field's byte offset
+    u32* _w;            // its width
+    u32* _val;          // a constant's value
+    u32 _t;             // the thread's block of C is _t x _t (4 or 8); 0 until chosen
+    u32 _bk;            // k columns a step (4 or 8)
+    // For the run in hand (fits): the buffers' places and the dispatch.
+    i32 _ia;
+    i32 _ib;
+    i32 _ic;
+    u32 _gx;
+    u32 _gy;
+    // The kernel made for this section, once.
+    u8* _kernel;
+    bool _tried;
+
+    void init(void)
+        {
+        _kind = new u32[12];
+        _off = new u32[12];
+        _w = new u32[12];
+        _val = new u32[12];
+        }
+
+    // A scalar's value in this object, or -1 when it does not fit 31 bits.
+    i64 value(u8* obj, u32 i)
+        {
+        if (_kind[i] == (u32)0)
+            return (i64)_val[i];
+        if (_kind[i] != (u32)1)
+            return (i64)-1;
+        i64 v = _w[i] == (u32)8 ? *(i64*)(obj + _off[i]) : (i64)*(u32*)(obj + _off[i]);
+        return v >= (i64)0 && v < (i64)2147483647 ? v : (i64)-1;
+        }
+
+    u32 bm(void)  { return (u32)16 * _t; }          // the tile's rows and columns
+    u32 ap(void)  { return (u32)16 * _t + (u32)4; } // a row of the A tile, padded
+    u32 la(void)  { return _t * _bk / (u32)16; }    // elements of A (and of B) a thread loads a step
+    u32 rs(void)  { return (u32)256 / _bk; }        // rows between a thread's A loads
+    u32 ks(void)  { return (u32)16 / _t; }          // k rows between its B loads
+    }
+
+// A growing list of 32-bit words.
+class ParWords : Object
+    {
+    u32* _w;
+    u32 _n;
+    u32 _cap;
+
+    void init(void)
+        {
+        _cap = (u32)256;
+        _w = new u32[_cap];
+        _n = (u32)0;
+        }
+
+    void add(u32 v)
+        {
+        if (_n == _cap)
+            {
+            u32* nw = new u32[_cap * (u32)2];
+            for (u32 i = (u32)0; i < _n; i = i + (u32)1)
+                nw[i] = _w[i];
+            delete _w;
+            _w = nw;
+            _cap = _cap * (u32)2;
+            }
+        _w[_n] = v;
+        _n = _n + (u32)1;
+        }
+
+    void addAll(ParWords* o)
+        {
+        for (u32 i = (u32)0; i < o._n; i = i + (u32)1)
+            add(o._w[i]);
+        }
+    }
+
+// The tiled kernel as a SPIR-V module: the same steps as the MSL, in
+// structured control flow. Bindings as the block's own module has them: 0 the
+// block object (read as words), 1… the buffers in header order; the span
+// pushed as 32 bytes, of which only the low words of lo and hi are read (they
+// fit 31 bits), so the module needs no 64-bit integers. Under accuracy each
+// multiply and add carries NoContraction; under speed each step is one
+// GLSL.std.450 Fma.
+class ParMMSpirv : Object
+    {
+    ParWords* _deco;
+    ParWords* _glob;
+    ParWords* _vars;
+    ParWords* _fn;
+    u32 _id;
+    u32 _bool;
+    u32 _u32;
+    u32 _flt;
+    u32 _pSbU32;
+    u32 _pSbF;
+    u32 _pPcU32;
+    u32 _pWgF;
+    u32 _glsl;
+    u32 _fltZero;
+    u32 _consts[96];
+    u32 _constIds[96];
+    u32 _nconsts;
+    ParMMDesc* _d;
+    u32 _args;
+    u32 _pc;
+    u32 _bufVar[16];
+    u32 _As;
+    u32 _Bs;
+    u32 _c[64];
+    u32 _ra[4];
+    u32 _rv[4];
+    u32 _K;
+    u32 _W;
+    u32 _sc[12];
+    u32 _ak;
+    u32 _ar;
+    u32 _bc;
+    u32 _bk;
+    u32 _aok[4];
+    u32 _abase[4];
+    u32 _bok;
+    u32 _bbase;
+
+    void init(void)
+        {
+        _deco = new ParWords();
+        _glob = new ParWords();
+        _vars = new ParWords();
+        _fn = new ParWords();
+        _id = (u32)1;
+        _glsl = fresh();
+        }
+
+    u32 fresh(void)
+        {
+        u32 r = _id;
+        _id = _id + (u32)1;
+        return r;
+        }
+
+    // An instruction's first word: n operand words follow.
+    void op(ParWords* w, u32 opc, u32 n)
+        {
+        w.add(((n + (u32)1) << (u32)16) | opc);
+        }
+
+    void op1(ParWords* w, u32 opc, u32 a)
+        {
+        op(w, opc, (u32)1);
+        w.add(a);
+        }
+
+    void op2(ParWords* w, u32 opc, u32 a, u32 b)
+        {
+        op(w, opc, (u32)2);
+        w.add(a);
+        w.add(b);
+        }
+
+    void op3(ParWords* w, u32 opc, u32 a, u32 b, u32 c)
+        {
+        op(w, opc, (u32)3);
+        w.add(a);
+        w.add(b);
+        w.add(c);
+        }
+
+    void op4(ParWords* w, u32 opc, u32 a, u32 b, u32 c, u32 d)
+        {
+        op(w, opc, (u32)4);
+        w.add(a);
+        w.add(b);
+        w.add(c);
+        w.add(d);
+        }
+
+    // A u32 constant, made once.
+    u32 k(u32 v)
+        {
+        for (u32 i = (u32)0; i < _nconsts; i = i + (u32)1)
+            if (_consts[i] == v)
+                return _constIds[i];
+        u32 r = fresh();
+        op3(_glob, (u32)43, _u32, r, v);
+        if (_nconsts < (u32)96)
+            {
+            _consts[_nconsts] = v;
+            _constIds[_nconsts] = r;
+            _nconsts = _nconsts + (u32)1;
+            }
+        return r;
+        }
+
+    u32 bin(u32 opc, u32 ty, u32 a, u32 b)
+        {
+        u32 r = fresh();
+        op4(_fn, opc, ty, r, a, b);
+        return r;
+        }
+
+    u32 iadd(u32 a, u32 b) { return bin((u32)128, _u32, a, b); }
+    u32 imul(u32 a, u32 b) { return bin((u32)132, _u32, a, b); }
+    u32 udiv(u32 a, u32 b) { return bin((u32)134, _u32, a, b); }
+    u32 umod(u32 a, u32 b) { return bin((u32)137, _u32, a, b); }
+    u32 ult(u32 a, u32 b) { return bin((u32)176, _bool, a, b); }
+    u32 land(u32 a, u32 b) { return bin((u32)167, _bool, a, b); }
+
+    u32 load(u32 ty, u32 ptr)
+        {
+        u32 r = fresh();
+        op3(_fn, (u32)61, ty, r, ptr);
+        return r;
+        }
+
+    void store(u32 ptr, u32 v)
+        {
+        op2(_fn, (u32)62, ptr, v);
+        }
+
+    // An element of a block's runtime array (member 0, index i).
+    u32 elem(u32 ptrTy, u32 var, u32 i)
+        {
+        u32 r = fresh();
+        op(_fn, (u32)65, (u32)5);
+        _fn.add(ptrTy);
+        _fn.add(r);
+        _fn.add(var);
+        _fn.add(k((u32)0));
+        _fn.add(i);
+        return r;
+        }
+
+    // An element of a Workgroup array.
+    u32 wgElem(u32 var, u32 i)
+        {
+        u32 r = fresh();
+        op4(_fn, (u32)65, _pWgF, r, var, i);
+        return r;
+        }
+
+    void placeLabel(u32 l)
+        {
+        op1(_fn, (u32)248, l);
+        }
+
+    void branch(u32 l)
+        {
+        op1(_fn, (u32)249, l);
+        }
+
+    // `if (cond) {`: the caller emits the body, then endIf(the merge).
+    u32 ifThen(u32 cond)
+        {
+        u32 t = fresh();
+        u32 m = fresh();
+        op2(_fn, (u32)247, m, (u32)0);
+        op3(_fn, (u32)250, cond, t, m);
+        placeLabel(t);
+        return m;
+        }
+
+    void endIf(u32 m)
+        {
+        branch(m);
+        placeLabel(m);
+        }
+
+    // A workgroup barrier over workgroup memory.
+    void barrier(void)
+        {
+        op3(_fn, (u32)224, k((u32)2), k((u32)2), k((u32)0x108));
+        }
+
+    // A function-scope variable (with an initialiser, or none when init is 0).
+    u32 fnVar(u32 ptr, u32 init)
+        {
+        u32 r = fresh();
+        if (init != (u32)0)
+            op4(_vars, (u32)59, ptr, r, (u32)7, init);
+        else
+            op3(_vars, (u32)59, ptr, r, (u32)7);
+        return r;
+        }
+
+    // A scalar of the header word, read from the block object or a constant.
+    u32 scalar(u32 i)
+        {
+        if (_d._kind[i] == (u32)0)
+            return k(_d._val[i]);
+        return load(_u32, elem(_pSbU32, _args, k(_d._off[i] / (u32)4)));
+        }
+
+    // One step's loads, from k0 on, into the ra and rv variables.
+    void loadTile(u32 k0)
+        {
+        u32 la = _d.la();
+        for (u32 q = (u32)0; q < la; q = q + (u32)1)
+            {
+            store(_ra[q], _fltZero);
+            u32 gk = iadd(k0, _ak);
+            u32 m = ifThen(land(_aok[q], ult(gk, _K)));
+            store(_ra[q], load(_flt, elem(_pSbF, _bufVar[(u32)_d._ia], iadd(_abase[q], imul(gk, _sc[5])))));
+            endIf(m);
+            }
+        for (u32 q = (u32)0; q < la; q = q + (u32)1)
+            {
+            store(_rv[q], _fltZero);
+            u32 gk = iadd(iadd(k0, _bk), k(_d.ks() * q));
+            u32 m = ifThen(land(_bok, ult(gk, _K)));
+            store(_rv[q], load(_flt, elem(_pSbF, _bufVar[(u32)_d._ib], iadd(_bbase, imul(gk, _sc[7])))));
+            endIf(m);
+            }
+        }
+
+    // Their stores into workgroup buffer buf (a value).
+    void storeTile(u32 buf)
+        {
+        u32 bm = _d.bm();
+        u32 ap = _d.ap();
+        u32 abase = iadd(imul(buf, k(_d._bk * ap)), iadd(imul(_ak, k(ap)), _ar));
+        u32 bbase = iadd(iadd(imul(buf, k(_d._bk * bm)), imul(_bk, k(bm))), _bc);
+        for (u32 q = (u32)0; q < _d.la(); q = q + (u32)1)
+            {
+            store(wgElem(_As, iadd(abase, k(_d.rs() * q))), load(_flt, _ra[q]));
+            store(wgElem(_Bs, iadd(bbase, k(_d.ks() * q * bm))), load(_flt, _rv[q]));
+            }
+        }
+
+    // The kernel as a SPIR-V section: the block's header line (with this
+    // module's spirv=<words>), a NUL, padding to a word, the words.
+    static u8* module(ParMMDesc* d, ParLayout* l)
+        {
+        ParMMSpirv* m = new ParMMSpirv();
+        ParWords* w = m.build(d, l);
+        String* h = ParGemmGpu.header(d._src);
+        h.appendFormat(" spirv=%u", w._n);
+        u32 hl = h.byteLength();
+        u32 at = (hl + (u32)4) & ~(u32)3;
+        u8* out = new u8[at + w._n * (u32)4];
+        for (u32 i = (u32)0; i < at; i = i + (u32)1)
+            out[i] = i < hl ? h.byteAt(i) : (u8)0;
+        u32* words = (u32*)(out + at);
+        for (u32 i = (u32)0; i < w._n; i = i + (u32)1)
+            words[i] = w._w[i];
+        return out;
+        }
+
+    ParWords* build(ParMMDesc* d, ParLayout* l)
+        {
+        _d = d;
+        u32 esz = d._esz;
+        u32 t = d._t;
+        u32 bm = d.bm();
+        u32 ap = d.ap();
+        u32 bk = d._bk;
+        // Types.
+        u32 voidT = fresh();
+        op1(_glob, (u32)19, voidT);
+        u32 fnT = fresh();
+        op2(_glob, (u32)33, fnT, voidT);
+        _bool = fresh();
+        op1(_glob, (u32)20, _bool);
+        _u32 = fresh();
+        op3(_glob, (u32)21, _u32, (u32)32, (u32)0);
+        _flt = fresh();
+        op2(_glob, (u32)22, _flt, esz * (u32)8);
+        u32 v3 = fresh();
+        op3(_glob, (u32)23, v3, _u32, (u32)3);
+        _fltZero = fresh();
+        if (esz == (u32)8)
+            op4(_glob, (u32)43, _flt, _fltZero, (u32)0, (u32)0);
+        else
+            op3(_glob, (u32)43, _flt, _fltZero, (u32)0);
+        // The block object: struct { uint w[]; }, read only.
+        u32 rtU = fresh();
+        op2(_glob, (u32)29, rtU, _u32);
+        op3(_deco, (u32)71, rtU, (u32)6, (u32)4);
+        u32 sArgs = fresh();
+        op2(_glob, (u32)30, sArgs, rtU);
+        op2(_deco, (u32)71, sArgs, (u32)2);
+        op4(_deco, (u32)72, sArgs, (u32)0, (u32)35, (u32)0);
+        u32 pArgs = fresh();
+        op3(_glob, (u32)32, pArgs, (u32)12, sArgs);
+        _pSbU32 = fresh();
+        op3(_glob, (u32)32, _pSbU32, (u32)12, _u32);
+        _args = fresh();
+        op3(_glob, (u32)59, pArgs, _args, (u32)12);
+        op3(_deco, (u32)71, _args, (u32)34, (u32)0);
+        op3(_deco, (u32)71, _args, (u32)33, (u32)0);
+        op2(_deco, (u32)71, _args, (u32)24);
+        // The span: struct { uint w[8]; }, pushed.
+        u32 pcArr = fresh();
+        op3(_glob, (u32)28, pcArr, _u32, k((u32)8));
+        op3(_deco, (u32)71, pcArr, (u32)6, (u32)4);
+        u32 sPc = fresh();
+        op2(_glob, (u32)30, sPc, pcArr);
+        op2(_deco, (u32)71, sPc, (u32)2);
+        op4(_deco, (u32)72, sPc, (u32)0, (u32)35, (u32)0);
+        u32 pPc = fresh();
+        op3(_glob, (u32)32, pPc, (u32)9, sPc);
+        _pPcU32 = fresh();
+        op3(_glob, (u32)32, _pPcU32, (u32)9, _u32);
+        _pc = fresh();
+        op3(_glob, (u32)59, pPc, _pc, (u32)9);
+        // The arrays: struct { T e[]; } each, bound at 1 + its place.
+        u32 rtF = fresh();
+        op2(_glob, (u32)29, rtF, _flt);
+        op3(_deco, (u32)71, rtF, (u32)6, esz);
+        u32 sF = fresh();
+        op2(_glob, (u32)30, sF, rtF);
+        op2(_deco, (u32)71, sF, (u32)2);
+        op4(_deco, (u32)72, sF, (u32)0, (u32)35, (u32)0);
+        u32 pSF = fresh();
+        op3(_glob, (u32)32, pSF, (u32)12, sF);
+        _pSbF = fresh();
+        op3(_glob, (u32)32, _pSbF, (u32)12, _flt);
+        ParWords* iface = new ParWords();
+        for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
+            {
+            _bufVar[i] = (u32)0;
+            if (i != (u32)d._ia && i != (u32)d._ib && i != (u32)d._ic)
+                continue;
+            _bufVar[i] = fresh();
+            op3(_glob, (u32)59, pSF, _bufVar[i], (u32)12);
+            op3(_deco, (u32)71, _bufVar[i], (u32)34, (u32)0);
+            op3(_deco, (u32)71, _bufVar[i], (u32)33, i + (u32)1);
+            iface.add(_bufVar[i]);
+            }
+        // Workgroup tiles, two of each.
+        u32 arrA = fresh();
+        op3(_glob, (u32)28, arrA, _flt, k((u32)2 * bk * ap));
+        u32 arrB = fresh();
+        op3(_glob, (u32)28, arrB, _flt, k((u32)2 * bk * bm));
+        u32 pA = fresh();
+        op3(_glob, (u32)32, pA, (u32)4, arrA);
+        u32 pB = fresh();
+        op3(_glob, (u32)32, pB, (u32)4, arrB);
+        _pWgF = fresh();
+        op3(_glob, (u32)32, _pWgF, (u32)4, _flt);
+        _As = fresh();
+        op3(_glob, (u32)59, pA, _As, (u32)4);
+        _Bs = fresh();
+        op3(_glob, (u32)59, pB, _Bs, (u32)4);
+        // Built-ins: the thread's index in its workgroup, and the workgroup's.
+        u32 pInU = fresh();
+        op3(_glob, (u32)32, pInU, (u32)1, _u32);
+        u32 pInV3 = fresh();
+        op3(_glob, (u32)32, pInV3, (u32)1, v3);
+        u32 lid = fresh();
+        op3(_glob, (u32)59, pInU, lid, (u32)1);
+        op3(_deco, (u32)71, lid, (u32)11, (u32)29);
+        u32 wid = fresh();
+        op3(_glob, (u32)59, pInV3, wid, (u32)1);
+        op3(_deco, (u32)71, wid, (u32)11, (u32)26);
+        u32 pFnF = fresh();
+        op3(_glob, (u32)32, pFnF, (u32)7, _flt);
+        u32 pFnU32 = fresh();
+        op3(_glob, (u32)32, pFnU32, (u32)7, _u32);
+        u32 pFnBool = fresh();
+        op3(_glob, (u32)32, pFnBool, (u32)7, _bool);
+
+        // The function.
+        u32 mainId = fresh();
+        u32 entry = fresh();
+        u32 tt = t * t;
+        for (u32 n = (u32)0; n < tt; n = n + (u32)1)
+            _c[n] = fnVar(pFnF, _fltZero);
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            {
+            _ra[q] = fnVar(pFnF, _fltZero);
+            _rv[q] = fnVar(pFnF, _fltZero);
+            }
+        u32 vk0 = fnVar(pFnU32, (u32)0);
+        u32 vbuf = fnVar(pFnU32, (u32)0);
+        u32 vmore = fnVar(pFnBool, (u32)0);
+        for (u32 i = (u32)0; i < (u32)12; i = i + (u32)1)
+            _sc[i] = i == (u32)1 ? (u32)0 : scalar(i);
+        _W = _sc[0];
+        _K = _sc[2];
+        u32 tid = load(_u32, lid);
+        u32 wv = load(v3, wid);
+        u32 gxId = fresh();
+        op4(_fn, (u32)81, _u32, gxId, wv, (u32)0);
+        u32 gyId = fresh();
+        op4(_fn, (u32)81, _u32, gyId, wv, (u32)1);
+        u32 lo = load(_u32, elem(_pPcU32, _pc, k((u32)0)));
+        u32 hi = load(_u32, elem(_pPcU32, _pc, k((u32)2)));
+        u32 r0 = udiv(lo, _W);
+        u32 r1 = udiv(hi, _W);
+        u32 tx = umod(tid, k((u32)16));
+        u32 ty = udiv(tid, k((u32)16));
+        u32 rb = iadd(r0, imul(gyId, k(bm)));
+        u32 cb = imul(gxId, k(bm));
+        _ak = umod(tid, k(bk));
+        _ar = udiv(tid, k(bk));
+        _bc = umod(tid, k(bm));
+        _bk = udiv(tid, k(bm));
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            {
+            u32 row = iadd(iadd(rb, _ar), k(d.rs() * q));
+            _aok[q] = ult(row, r1);
+            _abase[q] = iadd(_sc[3], imul(row, _sc[4]));
+            }
+        u32 col = iadd(cb, _bc);
+        _bok = ult(col, _W);
+        _bbase = iadd(_sc[6], imul(col, _sc[8]));
+        store(vk0, k((u32)0));
+        store(vbuf, k((u32)0));
+        loadTile(k((u32)0));
+        storeTile(k((u32)0));
+        barrier();
+        // The k steps: a do-while, its test in the continue block.
+        u32 header = fresh();
+        u32 body = fresh();
+        u32 cont = fresh();
+        u32 merge = fresh();
+        branch(header);
+        placeLabel(header);
+        op3(_fn, (u32)246, merge, cont, (u32)0);
+        branch(body);
+        placeLabel(body);
+        u32 k0 = load(_u32, vk0);
+        u32 buf = load(_u32, vbuf);
+        u32 nk = iadd(k0, k(bk));
+        u32 more = ult(nk, _K);
+        store(vmore, more);
+        u32 m1 = ifThen(more);
+        loadTile(nk);
+        endIf(m1);
+        u32 aBase = iadd(imul(buf, k(bk * ap)), imul(ty, k((u32)4)));
+        u32 bBase = iadd(imul(buf, k(bk * bm)), imul(tx, k((u32)4)));
+        u32 cv[64];
+        for (u32 n = (u32)0; n < tt; n = n + (u32)1)
+            cv[n] = load(_flt, _c[n]);
+        for (u32 kk = (u32)0; kk < bk; kk = kk + (u32)1)
+            {
+            u32 av[8];
+            u32 bv[8];
+            for (u32 i = (u32)0; i < t; i = i + (u32)1)
+                {
+                u32 off = (i / (u32)4) * (u32)64 + (i % (u32)4);
+                av[i] = load(_flt, wgElem(_As, iadd(aBase, k(kk * ap + off))));
+                bv[i] = load(_flt, wgElem(_Bs, iadd(bBase, k(kk * bm + off))));
+                }
+            for (u32 i = (u32)0; i < t; i = i + (u32)1)
+                for (u32 qj = (u32)0; qj < t; qj = qj + (u32)1)
+                    {
+                    u32 j = i % (u32)2 == (u32)0 ? qj : t - (u32)1 - qj;
+                    u32 n = i * t + j;
+                    if (d._fast)
+                        {
+                        u32 r = fresh();
+                        op(_fn, (u32)12, (u32)7);
+                        _fn.add(_flt);
+                        _fn.add(r);
+                        _fn.add(_glsl);
+                        _fn.add((u32)50);       // Fma
+                        _fn.add(av[i]);
+                        _fn.add(bv[j]);
+                        _fn.add(cv[n]);
+                        cv[n] = r;
+                        }
+                    else
+                        {
+                        u32 p = bin((u32)133, _flt, av[i], bv[j]);
+                        op2(_deco, (u32)71, p, (u32)42);
+                        u32 sm = bin((u32)129, _flt, cv[n], p);
+                        op2(_deco, (u32)71, sm, (u32)42);
+                        cv[n] = sm;
+                        }
+                    }
+            }
+        for (u32 n = (u32)0; n < tt; n = n + (u32)1)
+            store(_c[n], cv[n]);
+        u32 m2 = ifThen(more);
+        u32 nbuf = bin((u32)198, _u32, buf, k((u32)1));
+        storeTile(nbuf);
+        barrier();
+        store(vk0, nk);
+        store(vbuf, nbuf);
+        endIf(m2);
+        branch(cont);
+        placeLabel(cont);
+        op3(_fn, (u32)250, load(_bool, vmore), header, merge);
+        placeLabel(merge);
+        // C.
+        for (u32 i = (u32)0; i < t; i = i + (u32)1)
+            {
+            u32 rowoff = (i / (u32)4) * (u32)64 + (i % (u32)4);
+            u32 y = iadd(iadd(rb, imul(ty, k((u32)4))), k(rowoff));
+            u32 yok = ult(y, r1);
+            u32 rowIdx = iadd(_sc[9], imul(y, _sc[10]));
+            for (u32 j = (u32)0; j < t; j = j + (u32)1)
+                {
+                u32 coloff = (j / (u32)4) * (u32)64 + (j % (u32)4);
+                u32 x = iadd(iadd(cb, imul(tx, k((u32)4))), k(coloff));
+                u32 mc = ifThen(land(yok, ult(x, _W)));
+                store(elem(_pSbF, _bufVar[(u32)d._ic], iadd(rowIdx, imul(x, _sc[11]))), load(_flt, _c[i * t + j]));
+                endIf(mc);
+                }
+            }
+        op(_fn, (u32)253, (u32)0);
+        op(_fn, (u32)56, (u32)0);
+
+        // The module, in its required order.
+        ParWords* out = new ParWords();
+        out.add((u32)0x07230203);
+        out.add((u32)0x00010600);
+        out.add((u32)0);
+        out.add(_id);
+        out.add((u32)0);
+        op1(out, (u32)17, (u32)1);                  // Shader
+        if (esz == (u32)8)
+            op1(out, (u32)17, (u32)10);             // Float64
+        op(out, (u32)11, (u32)5);                   // GLSL.std.450
+        out.add(_glsl);
+        out.add((u32)0x4C534C47);
+        out.add((u32)0x6474732E);
+        out.add((u32)0x3035342E);
+        out.add((u32)0);
+        op2(out, (u32)14, (u32)0, (u32)1);          // Logical GLSL450
+        op(out, (u32)15, (u32)10 + iface._n);       // GLCompute main, its interface
+        out.add((u32)5);
+        out.add(mainId);
+        out.add((u32)0x6E69616D);
+        out.add((u32)0);
+        out.add(lid);
+        out.add(wid);
+        out.add(_args);
+        out.add(_pc);
+        out.add(_As);
+        out.add(_Bs);
+        out.addAll(iface);
+        op(out, (u32)16, (u32)5);                   // LocalSize 256 1 1
+        out.add(mainId);
+        out.add((u32)17);
+        out.add((u32)256);
+        out.add((u32)1);
+        out.add((u32)1);
+        out.addAll(_deco);
+        out.addAll(_glob);
+        op4(out, (u32)54, voidT, mainId, (u32)0, fnT);
+        op1(out, (u32)248, entry);
+        out.addAll(_vars);
+        out.addAll(_fn);
+        return out;
+        }
+    }
+
+class ParGemmGpu
+    {
+    static Array* _descs;   // of ParMMDesc
+    static i32 _off;    // XC_PAR_MATMUL: 0 unread, 1 on, 2 off
+
+    // The description in a section's header, or nil.
+    static ParMMDesc* descOf(u8* src)
+        {
+        if (src == (u8*)0)
+            return (ParMMDesc*)0;
+        if (_off == (i32)0)
+            {
+            String* e = Platform.env(String.withCString("XC_PAR_MATMUL"));
+            _off = e.equals(String.withCString("0")) ? (i32)2 : (i32)1;
+            }
+        if (_off == (i32)2)
+            return (ParMMDesc*)0;
+        if (_descs == (Array*)0)
+            _descs = new Array();
+        for (u32 i = (u32)0; i < _descs.count(); i = i + (u32)1)
+            if (((ParMMDesc*)_descs.get(i))._src == src)
+                return (ParMMDesc*)_descs.get(i);
+        u32 at = (u32)0;
+        bool found = false;
+        bool guard = false;
+        u32 mm = (u32)0;
+        while (src[at] != (u8)0 && src[at] != (u8)10)
+            {
+            if (src[at] == (u8)' ' && src[at + (u32)1] == (u8)'m' && src[at + (u32)2] == (u8)'m' && src[at + (u32)3] == (u8)'=')
+                {
+                found = true;
+                mm = at + (u32)4;
+                }
+            // A block whose run must check its arrays first (guard=) keeps its kernel.
+            if (src[at] == (u8)' ' && src[at + (u32)1] == (u8)'g' && src[at + (u32)2] == (u8)'u' && src[at + (u32)3] == (u8)'a'
+                && src[at + (u32)4] == (u8)'r' && src[at + (u32)5] == (u8)'d' && src[at + (u32)6] == (u8)'=')
+                guard = true;
+            at = at + (u32)1;
+            }
+        ParMMDesc* d = (ParMMDesc*)0;
+        if (found && !guard)
+            d = parse(src, mm);
+        if (d != (ParMMDesc*)0)
+            _descs.add((Object*)d);
+        return d;
+        }
+
+    // `<esz>,<A>,<B>,<C>,` then the twelve scalars.
+    static ParMMDesc* parse(u8* src, u32 at)
+        {
+        ParMMDesc* d = new ParMMDesc();
+        d._src = src;
+        d._fast = ParDevice.isFast(src);
+        u32 nums[4];
+        for (u32 i = (u32)0; i < (u32)4; i = i + (u32)1)
+            {
+            nums[i] = (u32)ParDevice.num(src, &at);
+            if (src[at] != (u8)',')
+                return (ParMMDesc*)0;
+            at = at + (u32)1;
+            }
+        d._esz = nums[0];
+        d._fa = nums[1];
+        d._fb = nums[2];
+        d._fc = nums[3];
+        if (d._esz != (u32)4 && d._esz != (u32)8)
+            return (ParMMDesc*)0;
+        for (u32 i = (u32)0; i < (u32)12; i = i + (u32)1)
+            {
+            if (src[at] == (u8)'-')
+                {
+                d._kind[i] = (u32)2;
+                at = at + (u32)1;
+                }
+            else if (src[at] == (u8)'@')
+                {
+                at = at + (u32)1;
+                d._kind[i] = (u32)1;
+                d._off[i] = (u32)ParDevice.num(src, &at);
+                if (src[at] != (u8)'.')
+                    return (ParMMDesc*)0;
+                at = at + (u32)1;
+                d._w[i] = (u32)ParDevice.num(src, &at);
+                if (d._w[i] != (u32)4 && d._w[i] != (u32)8)
+                    return (ParMMDesc*)0;
+                }
+            else if (src[at] >= (u8)'0' && src[at] <= (u8)'9')
+                {
+                i64 v = ParDevice.num(src, &at);
+                if (v >= (i64)2147483647)
+                    return (ParMMDesc*)0;
+                d._kind[i] = (u32)0;
+                d._val[i] = (u32)v;
+                }
+            else
+                return (ParMMDesc*)0;
+            // Only the height may be absent.
+            if (d._kind[i] == (u32)2 && i != (u32)1)
+                return (ParMMDesc*)0;
+            if (i < (u32)11)
+                {
+                if (src[at] != (u8)',')
+                    return (ParMMDesc*)0;
+                at = at + (u32)1;
+                }
+            }
+        return d;
+        }
+
+    // The buffer in l whose pointer is the object's field at off, or -1.
+    static i32 bufAt(ParLayout* l, u32 off)
+        {
+        for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
+            if (l.bufOff[i] == (i64)off)
+                return (i32)i;
+        return (i32)-1;
+        }
+
+    // Whether the run [lo, hi) of the block, as l laid it out, fits the tiled
+    // kernel with t x t elements a thread and bk columns a step (the
+    // section's first call chooses them); d then holds the buffers' places
+    // and the dispatch.
+    static bool fits(ParMMDesc* d, ParLayout* l, u8* obj, i64 lo, i64 hi, u32 t, u32 bk)
+        {
+        if (d == (ParMMDesc*)0 || l.nglob != (u32)0 || l.nred != (u32)0 || l.narr != (u32)0 || l.devred != (i64)0
+            || l.pairs != (i64)0 || l.nbuf > (u32)15)
+            return false;
+        if (d._t == (u32)0)
+            {
+            d._t = t;
+            d._bk = bk;
+            }
+        d._ia = ParGemmGpu.bufAt(l, d._fa);
+        d._ib = ParGemmGpu.bufAt(l, d._fb);
+        d._ic = ParGemmGpu.bufAt(l, d._fc);
+        if (d._ia < (i32)0 || d._ib < (i32)0 || d._ic < (i32)0)
+            return false;
+        i64 v[12];
+        for (u32 i = (u32)0; i < (u32)12; i = i + (u32)1)
+            {
+            v[i] = i == (u32)1 && d._kind[i] == (u32)2 ? (i64)0 : d.value(obj, i);
+            if (v[i] < (i64)0)
+                return false;
+            }
+        i64 w = v[0];
+        i64 kk = v[2];
+        if (w <= (i64)0 || lo < (i64)0 || hi <= lo || lo % w != (i64)0 || hi % w != (i64)0)
+            return false;
+        i64 r0 = lo / w;
+        i64 r1 = hi / w;
+        if (hi >= (i64)2147483647 || (d._kind[1] != (u32)2 && r1 > v[1]))
+            return false;
+        i64 esz = (i64)d._esz;
+        // The last element each array is read or written at, against its length.
+        i64 lastA = v[3] + (r1 - (i64)1) * v[4] + (kk > (i64)0 ? (kk - (i64)1) * v[5] : (i64)0);
+        i64 lastB = v[6] + (kk > (i64)0 ? (kk - (i64)1) * v[7] : (i64)0) + (w - (i64)1) * v[8];
+        i64 lastC = v[9] + (r1 - (i64)1) * v[10] + (w - (i64)1) * v[11];
+        // A kernel's own indices stay in 32 bits, also for the rows, columns
+        // and k its tiles run past the end (they read and write nothing there).
+        i64 bm = (i64)d.bm();
+        i64 padR = r1 + bm;
+        i64 padW = w + bm;
+        i64 padK = kk + (i64)d._bk;
+        i64 lim = (i64)2147483647;
+        if (v[3] + padR * v[4] + padK * v[5] >= lim || v[6] + padK * v[7] + padW * v[8] >= lim
+            || v[9] + padR * v[10] + padW * v[11] >= lim || padK >= lim)
+            return false;
+        if (kk > (i64)0 && ((lastA + (i64)1) * esz > l.bufLen[d._ia] || (lastB + (i64)1) * esz > l.bufLen[d._ib]))
+            return false;
+        if ((lastC + (i64)1) * esz > l.bufLen[d._ic])
+            return false;
+        d._gx = (u32)((w + bm - (i64)1) / bm);
+        d._gy = (u32)((r1 - r0 + bm - (i64)1) / bm);
+        return d._gx <= (u32)65535 && d._gy <= (u32)65535;
+        }
+
+    // The header line of src, up to its newline, without ` fast` and
+    // ` spirv=<n>`: an mm kernel names its maths itself (fma where the
+    // block's goal is speed), so every runtime builds it with precise maths.
+    static String* header(u8* src)
+        {
+        String* h = new String();
+        u32 at = (u32)0;
+        while (src[at] != (u8)0 && src[at] != (u8)10)
+            {
+            if (src[at] == (u8)' ' && src[at + (u32)1] == (u8)'s' && src[at + (u32)2] == (u8)'p' && src[at + (u32)3] == (u8)'i'
+                && src[at + (u32)4] == (u8)'r' && src[at + (u32)5] == (u8)'v' && src[at + (u32)6] == (u8)'=')
+                {
+                at = at + (u32)7;
+                while (src[at] >= (u8)'0' && src[at] <= (u8)'9')
+                    at = at + (u32)1;
+                continue;
+                }
+            if (src[at] == (u8)' ' && src[at + (u32)1] == (u8)'f' && src[at + (u32)2] == (u8)'a' && src[at + (u32)3] == (u8)'s'
+                && src[at + (u32)4] == (u8)'t' && (src[at + (u32)5] == (u8)0 || src[at + (u32)5] == (u8)10 || src[at + (u32)5] == (u8)' '))
+                {
+                at = at + (u32)5;
+                continue;
+                }
+            h.appendByte(src[at]);
+            at = at + (u32)1;
+            }
+        return h;
+        }
+
+    // The tiled kernel of `kind` ("msl", "ptx", "wgsl", "spirv") for the
+    // section d was read from, made once (after fits), or 0 when there is
+    // none: f64 has no Metal or WebGPU form. l gives the bindings.
+    static u8* kernel(ParMMDesc* d, u8* kind, ParLayout* l)
+        {
+        if (d._tried)
+            return d._kernel;
+        d._tried = true;
+        if (kind[0] == (u8)'m' && d._esz == (u32)4)
+            d._kernel = ParGemmGpu.msl(d, l).copyCString();
+        else if (kind[0] == (u8)'p')
+            d._kernel = ParGemmGpu.ptx(d, l).copyCString();
+        else if (kind[0] == (u8)'w' && d._esz == (u32)4)
+            d._kernel = ParGemmGpu.wgsl(d, l).copyCString();
+        else if (kind[0] == (u8)'s')
+            d._kernel = ParMMSpirv.module(d, l);
+        if (ParDevice.tracing() && d._kernel != (u8*)0 && kind[0] != (u8)'s')
+            Log.info("par: the matrix kernel (%s):\n%s", kind, d._kernel);
+        return d._kernel;
+        }
+
+    // XC_PAR_REPORT: the block ran as tiles.
+    static void report(ParChunk* proto, ParMMDesc* d)
+        {
+        if (ParDevice.reporting())
+            Log.info("par: %s: a matrix product, run as tiles of %u x %u (%u x %u workgroups)%s", proto.parName(),
+                     d.bm(), d.bm(), d._gx, d._gy, d._fast ? ", fused multiply-adds" : "");
+        }
+
+    // Whether the header line holds word (with its leading space) whole.
+    static bool hasWord(u8* src, u8* word)
+        {
+        u32 n = (u32)0;
+        while (word[n] != (u8)0)
+            n = n + (u32)1;
+        for (u32 at = (u32)0; src[at] != (u8)0 && src[at] != (u8)10; at = at + (u32)1)
+            {
+            u32 k = (u32)0;
+            while (k < n && src[at + k] == word[k])
+                k = k + (u32)1;
+            if (k == n && (src[at + n] == (u8)' ' || src[at + n] == (u8)10 || src[at + n] == (u8)0))
+                return true;
+            }
+        return false;
+        }
+
+    // The offset of a thread's i'th row (or column) from its first: runs of
+    // four, 64 apart.
+    static u32 lane(u32 i)
+        {
+        return (i / (u32)4) * (u32)64 + (i % (u32)4);
+        }
+
+    // ---- MSL -------------------------------------------------------------
+
+    // A scalar as an MSL expression.
+    static String* mslScalar(ParMMDesc* d, u32 i)
+        {
+        if (d._kind[i] == (u32)0)
+            return String.withFormat("%uu", d._val[i]);
+        if (d._w[i] == (u32)8)
+            return String.withFormat("uint(*(constant ulong*)(args + %u))", d._off[i]);
+        return String.withFormat("(*(constant uint*)(args + %u))", d._off[i]);
+        }
+
+    static void mslLoad(String* s, ParMMDesc* d, u8* k0, u8* ind)
+        {
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            s.appendFormat("%s{ uint gk = %s + ak; ra%u = 0.0f; if (aok%u && gk < K) ra%u = A[abase%u + gk * kA]; }\n",
+                           ind, k0, q, q, q, q);
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            s.appendFormat("%s{ uint gk = %s + bk + %uu; rv%u = 0.0f; if (bok && gk < K) rv%u = B[bbase + gk * kB]; }\n",
+                           ind, k0, d.ks() * q, q, q);
+        }
+
+    static void mslStore(String* s, ParMMDesc* d, u8* buf, u8* ind)
+        {
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            s.appendFormat("%sAs[%s * %uu + ak * %uu + ar + %uu] = ra%u;\n", ind, buf, d._bk * d.ap(), d.ap(), d.rs() * q, q);
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            s.appendFormat("%sBs[%s * %uu + (bk + %uu) * %uu + bc] = rv%u;\n", ind, buf, d._bk * d.bm(), d.ks() * q, d.bm(), q);
+        }
+
+    static String* msl(ParMMDesc* d, ParLayout* l)
+        {
+        u32 t = d._t;
+        u32 bm = d.bm();
+        u32 ap = d.ap();
+        String* s = header(d._src);
+        s.appendCString("\n#include <metal_stdlib>\nusing namespace metal;\n");
+        s.appendCString("kernel void par_kernel(constant uchar* args [[buffer(0)]], constant long* span [[buffer(1)]]");
+        for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
+            s.appendFormat(", device float* b%u [[buffer(%u)]]", i, i + (u32)2);
+        s.appendCString(", uint tid [[thread_index_in_threadgroup]], uint2 grp [[threadgroup_position_in_grid]])\n{\n");
+        s.appendFormat("    threadgroup float As[%u];\n    threadgroup float Bs[%u];\n", (u32)2 * d._bk * ap, (u32)2 * d._bk * bm);
+        u8* names[12];
+        names[0] = "W"; names[1] = "H"; names[2] = "K"; names[3] = "oA"; names[4] = "yA"; names[5] = "kA";
+        names[6] = "oB"; names[7] = "kB"; names[8] = "xB"; names[9] = "oC"; names[10] = "yC"; names[11] = "xC";
+        for (u32 i = (u32)0; i < (u32)12; i = i + (u32)1)
+            if (i != (u32)1)
+                s.appendFormat("    const uint %s = %@;\n", names[i], mslScalar(d, i));
+        s.appendFormat("    device const float* A = b%d;\n    device const float* B = b%d;\n    device float* C = b%d;\n",
+                       d._ia, d._ib, d._ic);
+        s.appendCString("    const uint r0 = uint(span[0] / long(W));\n    const uint r1 = uint(span[1] / long(W));\n"
+                        "    const uint tx = tid % 16u, ty = tid / 16u;\n");
+        s.appendFormat("    const uint rb = r0 + grp.y * %uu, cb = grp.x * %uu;\n", bm, bm);
+        s.appendFormat("    const uint ak = tid %% %uu, ar = tid / %uu;\n    const uint bc = tid %% %uu, bk = tid / %uu;\n",
+                       d._bk, d._bk, bm, bm);
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            s.appendFormat("    const bool aok%u = rb + ar + %uu < r1;\n    const uint abase%u = oA + (rb + ar + %uu) * yA;\n"
+                           "    float ra%u, rv%u;\n", q, d.rs() * q, q, d.rs() * q, q, q);
+        s.appendCString("    const bool bok = cb + bc < W;\n    const uint bbase = oB + (cb + bc) * xB;\n");
+        ParGemmGpu.mslLoad(s, d, "0u", "    ");
+        ParGemmGpu.mslStore(s, d, "0u", "    ");
+        s.appendCString("    threadgroup_barrier(mem_flags::mem_threadgroup);\n");
+        for (u32 n = (u32)0; n < t * t; n = n + (u32)1)
+            s.appendFormat("    float c%u = 0.0f;\n", n);
+        s.appendFormat("    uint k0 = 0, buf = 0;\n    while (true) {\n        uint nk = k0 + %uu;\n        bool more = nk < K;\n"
+                       "        if (more) {\n", d._bk);
+        ParGemmGpu.mslLoad(s, d, "nk", "            ");
+        s.appendFormat("        }\n        threadgroup const float4* A4 = (threadgroup const float4*)(As + buf * %uu);\n"
+                       "        threadgroup const float4* B4 = (threadgroup const float4*)(Bs + buf * %uu);\n",
+                       d._bk * ap, d._bk * bm);
+        u8* lanes = "xyzw";
+        for (u32 kk = (u32)0; kk < d._bk; kk = kk + (u32)1)
+            {
+            s.appendCString("        {\n");
+            for (u32 h = (u32)0; h < t / (u32)4; h = h + (u32)1)
+                s.appendFormat("        float4 a%u = A4[%uu + ty];\n        float4 b%u = B4[%uu + tx];\n",
+                               h, kk * ap / (u32)4 + (u32)16 * h, h, kk * bm / (u32)4 + (u32)16 * h);
+            for (u32 i = (u32)0; i < t; i = i + (u32)1)
+                for (u32 qj = (u32)0; qj < t; qj = qj + (u32)1)
+                    {
+                    u32 j = i % (u32)2 == (u32)0 ? qj : t - (u32)1 - qj;
+                    u32 c = i * t + j;
+                    if (d._fast)
+                        s.appendFormat("        c%u = fma(a%u.%c, b%u.%c, c%u);\n", c, i / (u32)4, lanes[i % (u32)4],
+                                       j / (u32)4, lanes[j % (u32)4], c);
+                    else
+                        s.appendFormat("        { float p = a%u.%c * b%u.%c; c%u = c%u + p; }\n", i / (u32)4,
+                                       lanes[i % (u32)4], j / (u32)4, lanes[j % (u32)4], c, c);
+                    }
+            s.appendCString("        }\n");
+            }
+        s.appendCString("        if (!more) break;\n        buf ^= 1u;\n");
+        ParGemmGpu.mslStore(s, d, "buf", "        ");
+        s.appendCString("        threadgroup_barrier(mem_flags::mem_threadgroup);\n        k0 = nk;\n    }\n");
+        for (u32 i = (u32)0; i < t; i = i + (u32)1)
+            {
+            s.appendFormat("    {\n    uint y = rb + ty * 4u + %uu;\n    if (y < r1) {\n", ParGemmGpu.lane(i));
+            for (u32 j = (u32)0; j < t; j = j + (u32)1)
+                s.appendFormat("        { uint x = cb + tx * 4u + %uu; if (x < W) C[oC + y * yC + x * xC] = c%u; }\n",
+                               ParGemmGpu.lane(j), i * t + j);
+            s.appendCString("    }\n    }\n");
+            }
+        s.appendCString("}\n");
+        return s;
+        }
+
+    // ---- PTX -------------------------------------------------------------
+
+    static u32 log2(u32 v)
+        {
+        u32 n = (u32)0;
+        while (((u32)1 << n) < v)
+            n = n + (u32)1;
+        return n;
+        }
+
+    static String* ptx(ParMMDesc* d, ParLayout* l)
+        {
+        bool byval = ParGemmGpu.hasWord(d._src, " byval");
+        bool f64 = d._esz == (u32)8;
+        u8* ft = f64 ? "f64" : "f32";
+        u8* zero = f64 ? "0d0000000000000000" : "0f00000000";
+        u32 esz = d._esz;
+        u32 t = d._t;
+        u32 bm = d.bm();
+        u32 aRow = d.ap() * esz;            // bytes per k row of the A tile
+        u32 bRow = bm * esz;
+        u32 aBuf = d._bk * aRow;
+        u32 bBuf = d._bk * bRow;
+        String* s = header(d._src);
+        s.appendCString("\n.version 7.0\n.target sm_52\n.address_size 64\n.visible .entry par_kernel(");
+        if (byval)
+            s.appendFormat(".param .align 8 .b8 args[%ld], .param .align 8 .b8 span[24]", l.size);
+        else
+            s.appendCString(".param .u64 args, .param .u64 span");
+        for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
+            s.appendFormat(", .param .u64 buf_%u", i);
+        s.appendCString(")\n{\n");
+        s.appendFormat(".shared .align 16 .b8 smA[%u];\n.shared .align 16 .b8 smB[%u];\n", (u32)2 * aBuf, (u32)2 * bBuf);
+        s.appendFormat(".reg .%s %%c<%u>;\n.reg .%s %%a<8>;\n.reg .%s %%b<8>;\n.reg .%s %%ra<4>;\n.reg .%s %%rv<4>;\n.reg .%s %%t;\n",
+                       ft, t * t, ft, ft, ft, ft, ft);
+        s.appendCString(".reg .b32 %K, %W, %oA, %yA, %kA, %oB, %kB, %xB, %oC, %yC, %xC;\n"
+                        ".reg .b32 %th, %tx, %ty, %bx, %by, %r0, %r1, %rbase, %cb0, %ak, %bc, %bk, %gk, %gx, %gy, %i, %j, %k0, %nk, %sa, %sb, %ca, %cbb, %buf, %ix;\n"
+                        ".reg .b32 %arow<4>, %abase<4>;\n.reg .b32 %bbase;\n.reg .pred %pr<4>, %pc, %p, %q, %more;\n"
+                        ".reg .b64 %lo, %hi, %W64, %pA, %pB, %pC, %ad, %off, %ap, %sp;\n");
+        if (!byval)
+            s.appendCString("ld.param.u64 %ap, [args];\ncvta.to.global.u64 %ap, %ap;\nld.param.u64 %sp, [span];\ncvta.to.global.u64 %sp, %sp;\n");
+        u8* regs[12];
+        regs[0] = "%W"; regs[1] = "%t"; regs[2] = "%K"; regs[3] = "%oA"; regs[4] = "%yA"; regs[5] = "%kA";
+        regs[6] = "%oB"; regs[7] = "%kB"; regs[8] = "%xB"; regs[9] = "%oC"; regs[10] = "%yC"; regs[11] = "%xC";
+        for (u32 i = (u32)0; i < (u32)12; i = i + (u32)1)
+            {
+            if (i == (u32)1)
+                continue;
+            if (d._kind[i] == (u32)0)
+                s.appendFormat("mov.u32 %s, %u;\n", regs[i], d._val[i]);
+            else if (byval && d._w[i] == (u32)4)
+                s.appendFormat("ld.param.u32 %s, [args+%u];\n", regs[i], d._off[i]);
+            else if (byval)
+                s.appendFormat("ld.param.u64 %%off, [args+%u];\ncvt.u32.u64 %s, %%off;\n", d._off[i], regs[i]);
+            else if (d._w[i] == (u32)4)
+                s.appendFormat("ld.global.u32 %s, [%%ap+%u];\n", regs[i], d._off[i]);
+            else
+                s.appendFormat("ld.global.u64 %%off, [%%ap+%u];\ncvt.u32.u64 %s, %%off;\n", d._off[i], regs[i]);
+            }
+        s.appendFormat("ld.param.u64 %%pA, [buf_%d];\nld.param.u64 %%pB, [buf_%d];\nld.param.u64 %%pC, [buf_%d];\n",
+                       d._ia, d._ib, d._ic);
+        s.appendCString("cvta.to.global.u64 %pA, %pA;\ncvta.to.global.u64 %pB, %pB;\ncvta.to.global.u64 %pC, %pC;\n");
+        if (byval)
+            s.appendCString("ld.param.u64 %lo, [span];\nld.param.u64 %hi, [span+8];\n");
+        else
+            s.appendCString("ld.global.u64 %lo, [%sp];\nld.global.u64 %hi, [%sp+8];\n");
+        s.appendCString("cvt.u64.u32 %W64, %W;\ndiv.u64 %lo, %lo, %W64;\ndiv.u64 %hi, %hi, %W64;\n"
+                        "cvt.u32.u64 %r0, %lo;\ncvt.u32.u64 %r1, %hi;\n"
+                        "mov.u32 %th, %tid.x;\nmov.u32 %bx, %ctaid.x;\nmov.u32 %by, %ctaid.y;\n"
+                        "and.b32 %tx, %th, 15;\nshr.u32 %ty, %th, 4;\n");
+        s.appendFormat("mad.lo.u32 %%rbase, %%by, %u, %%r0;\nmul.lo.u32 %%cb0, %%bx, %u;\n", bm, bm);
+        s.appendFormat("and.b32 %%ak, %%th, %u;\nshr.u32 %%i, %%th, %u;\n", d._bk - (u32)1, ParGemmGpu.log2(d._bk));
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            s.appendFormat("add.u32 %%arow%u, %%i, %u;\nadd.u32 %%gy, %%rbase, %%arow%u;\nsetp.lt.u32 %%pr%u, %%gy, %%r1;\n"
+                           "mad.lo.u32 %%abase%u, %%gy, %%yA, %%oA;\n", q, d.rs() * q, q, q, q);
+        s.appendFormat("and.b32 %%bc, %%th, %u;\nshr.u32 %%bk, %%th, %u;\n", bm - (u32)1, ParGemmGpu.log2(bm));
+        s.appendCString("add.u32 %gx, %cb0, %bc;\nsetp.lt.u32 %pc, %gx, %W;\nmad.lo.u32 %bbase, %gx, %xB, %oB;\n"
+                        "mov.u32 %sa, smA;\nmov.u32 %sb, smB;\n");
+        // A thread reads its rows of A as runs of 4 (ty*4, 64 + ty*4).
+        s.appendFormat("mul.lo.u32 %%ca, %%ty, %u;\nadd.u32 %%ca, %%ca, %%sa;\nmul.lo.u32 %%cbb, %%tx, %u;\nadd.u32 %%cbb, %%cbb, %%sb;\n",
+                       (u32)4 * esz, (u32)4 * esz);
+        for (u32 n = (u32)0; n < t * t; n = n + (u32)1)
+            s.appendFormat("mov.%s %%c%u, %s;\n", ft, n, zero);
+        s.appendCString("mov.u32 %k0, 0;\nmov.u32 %buf, 0;\n");
+        ParGemmGpu.ptxLoad(s, d, "%k0");
+        ParGemmGpu.ptxStore(s, d, aBuf, bBuf, aRow, bRow);
+        s.appendFormat("bar.sync 0;\nLOOP:\nadd.u32 %%nk, %%k0, %u;\nsetp.lt.u32 %%more, %%nk, %%K;\n@!%%more bra NOLOAD;\n", d._bk);
+        ParGemmGpu.ptxLoad(s, d, "%nk");
+        s.appendFormat("NOLOAD:\nmad.lo.u32 %%i, %%buf, %u, %%ca;\nmad.lo.u32 %%j, %%buf, %u, %%cbb;\n", aBuf, bBuf);
+        u32 half = (u32)64 * esz;
+        for (u32 kk = (u32)0; kk < d._bk; kk = kk + (u32)1)
+            {
+            u32 ao = kk * aRow;
+            u32 bo = kk * bRow;
+            for (u32 h = (u32)0; h < t / (u32)4; h = h + (u32)1)
+                {
+                u32 a4 = (u32)4 * h;
+                if (f64)
+                    s.appendFormat("ld.shared.v2.f64 {%%a%u, %%a%u}, [%%i+%u];\nld.shared.v2.f64 {%%a%u, %%a%u}, [%%i+%u];\n"
+                                   "ld.shared.v2.f64 {%%b%u, %%b%u}, [%%j+%u];\nld.shared.v2.f64 {%%b%u, %%b%u}, [%%j+%u];\n",
+                                   a4, a4 + (u32)1, ao + half * h, a4 + (u32)2, a4 + (u32)3, ao + half * h + (u32)16,
+                                   a4, a4 + (u32)1, bo + half * h, a4 + (u32)2, a4 + (u32)3, bo + half * h + (u32)16);
+                else
+                    s.appendFormat("ld.shared.v4.f32 {%%a%u, %%a%u, %%a%u, %%a%u}, [%%i+%u];\n"
+                                   "ld.shared.v4.f32 {%%b%u, %%b%u, %%b%u, %%b%u}, [%%j+%u];\n",
+                                   a4, a4 + (u32)1, a4 + (u32)2, a4 + (u32)3, ao + half * h,
+                                   a4, a4 + (u32)1, a4 + (u32)2, a4 + (u32)3, bo + half * h);
+                }
+            for (u32 ii = (u32)0; ii < t; ii = ii + (u32)1)
+                for (u32 qjj = (u32)0; qjj < t; qjj = qjj + (u32)1)
+                    {
+                    u32 jj = ii % (u32)2 == (u32)0 ? qjj : t - (u32)1 - qjj;
+                    u32 c = ii * t + jj;
+                    if (d._fast)
+                        s.appendFormat("fma.rn.%s %%c%u, %%a%u, %%b%u, %%c%u;\n", ft, c, ii, jj, c);
+                    else
+                        s.appendFormat("mul.rn.%s %%t, %%a%u, %%b%u;\nadd.rn.%s %%c%u, %%c%u, %%t;\n", ft, ii, jj, ft, c, c);
+                    }
+            }
+        s.appendCString("@!%more bra DONE;\nxor.b32 %buf, %buf, 1;\n");
+        ParGemmGpu.ptxStore(s, d, aBuf, bBuf, aRow, bRow);
+        s.appendCString("bar.sync 0;\nmov.u32 %k0, %nk;\nbra LOOP;\nDONE:\n");
+        for (u32 ii = (u32)0; ii < t; ii = ii + (u32)1)
+            {
+            s.appendFormat("shl.b32 %%gy, %%ty, 2;\nadd.u32 %%gy, %%gy, %%rbase;\nadd.u32 %%gy, %%gy, %u;\n"
+                           "setp.lt.u32 %%q, %%gy, %%r1;\nmad.lo.u32 %%i, %%gy, %%yC, %%oC;\n", ParGemmGpu.lane(ii));
+            for (u32 jj = (u32)0; jj < t; jj = jj + (u32)1)
+                s.appendFormat("shl.b32 %%gx, %%tx, 2;\nadd.u32 %%gx, %%gx, %%cb0;\nadd.u32 %%gx, %%gx, %u;\n"
+                               "setp.lt.u32 %%p, %%gx, %%W;\nand.pred %%p, %%p, %%q;\n"
+                               "mad.lo.u32 %%ix, %%gx, %%xC, %%i;\nmul.wide.u32 %%ad, %%ix, %u;\nadd.u64 %%ad, %%ad, %%pC;\n"
+                               "@%%p st.global.%s [%%ad], %%c%u;\n", ParGemmGpu.lane(jj), esz, ft, ii * t + jj);
+            }
+        s.appendCString("ret;\n}\n");
+        return s;
+        }
+
+    // One step's loads into %ra and %rv, from k0 on (a register).
+    static void ptxLoad(String* s, ParMMDesc* d, u8* k0)
+        {
+        u8* ft = d._esz == (u32)8 ? "f64" : "f32";
+        u8* zero = d._esz == (u32)8 ? "0d0000000000000000" : "0f00000000";
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            s.appendFormat("mov.%s %%ra%u, %s;\nadd.u32 %%gk, %s, %%ak;\nsetp.lt.u32 %%p, %%gk, %%K;\nand.pred %%p, %%p, %%pr%u;\n"
+                           "mad.lo.u32 %%ix, %%gk, %%kA, %%abase%u;\nmul.wide.u32 %%ad, %%ix, %u;\nadd.u64 %%ad, %%ad, %%pA;\n"
+                           "@%%p ld.global.%s %%ra%u, [%%ad];\n", ft, q, zero, k0, q, q, d._esz, ft, q);
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            s.appendFormat("mov.%s %%rv%u, %s;\nadd.u32 %%gk, %s, %%bk;\nadd.u32 %%gk, %%gk, %u;\nsetp.lt.u32 %%p, %%gk, %%K;\n"
+                           "and.pred %%p, %%p, %%pc;\nmad.lo.u32 %%ix, %%gk, %%kB, %%bbase;\nmul.wide.u32 %%ad, %%ix, %u;\n"
+                           "add.u64 %%ad, %%ad, %%pB;\n@%%p ld.global.%s %%rv%u, [%%ad];\n", ft, q, zero, k0, d.ks() * q, d._esz, ft, q);
+        }
+
+    // Their stores into the workgroup buffer %buf.
+    static void ptxStore(String* s, ParMMDesc* d, u32 aBuf, u32 bBuf, u32 aRow, u32 bRow)
+        {
+        u8* ft = d._esz == (u32)8 ? "f64" : "f32";
+        s.appendFormat("mul.lo.u32 %%j, %%buf, %u;\nadd.u32 %%j, %%j, %%sa;\nmad.lo.u32 %%i, %%ak, %u, %%j;\n", aBuf, aRow);
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            s.appendFormat("mul.lo.u32 %%gy, %%arow%u, %u;\nadd.u32 %%gy, %%gy, %%i;\nst.shared.%s [%%gy], %%ra%u;\n", q, d._esz, ft, q);
+        s.appendFormat("mul.lo.u32 %%j, %%buf, %u;\nadd.u32 %%j, %%j, %%sb;\nmul.lo.u32 %%i, %%bc, %u;\nadd.u32 %%j, %%j, %%i;\n",
+                       bBuf, d._esz);
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            s.appendFormat("mad.lo.u32 %%i, %%bk, %u, %%j;\nst.shared.%s [%%i+%u], %%rv%u;\n", bRow, ft, q * d.ks() * bRow, q);
+        }
+
+    // ---- WGSL ------------------------------------------------------------
+
+    // A scalar as a WGSL expression: the block object is an array<u32>; a
+    // 64-bit field's low word holds the value (it fits 31 bits).
+    static String* wgslScalar(ParMMDesc* d, u32 i)
+        {
+        if (d._kind[i] == (u32)0)
+            return String.withFormat("%uu", d._val[i]);
+        return String.withFormat("args[%u]", d._off[i] / (u32)4);
+        }
+
+    static String* wgsl(ParMMDesc* d, ParLayout* l)
+        {
+        u32 t = d._t;
+        u32 bm = d.bm();
+        u32 ap = d.ap();
+        String* s = header(d._src);
+        s.appendCString("\n@group(0) @binding(0) var<storage, read> args: array<u32>;\n"
+                        "@group(0) @binding(1) var<storage, read> span: array<vec2<u32>, 3>;\n");
+        for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
+            s.appendFormat("@group(0) @binding(%u) var<storage, read_write> b%u: array<f32>;\n", i + (u32)2, i);
+        // Scalar arrays: a store to one lane of a vec4 by a computed index
+        // becomes a read and a write of all four, and the threads that share
+        // the vec4 race (Dawn on Metal).
+        s.appendFormat("var<workgroup> As: array<f32, %u>;\nvar<workgroup> Bs: array<f32, %u>;\n",
+                       (u32)2 * d._bk * ap, (u32)2 * d._bk * bm);
+        s.appendCString("@compute @workgroup_size(256)\n"
+                        "fn main(@builtin(local_invocation_index) tid: u32, @builtin(workgroup_id) wid: vec3<u32>) {\n");
+        u8* names[12];
+        names[0] = "W"; names[1] = "H"; names[2] = "K"; names[3] = "oA"; names[4] = "yA"; names[5] = "kA";
+        names[6] = "oB"; names[7] = "kB"; names[8] = "xB"; names[9] = "oC"; names[10] = "yC"; names[11] = "xC";
+        for (u32 i = (u32)0; i < (u32)12; i = i + (u32)1)
+            if (i != (u32)1)
+                s.appendFormat("  let %s = %@;\n", names[i], wgslScalar(d, i));
+        // The loader dispatches the workgroups in rows of 65535: the tile is
+        // the linear workgroup number, split by the tiles across.
+        s.appendFormat("  let g = wid.x + wid.y * 65535u;\n  let gxn = (W + %uu) / %uu;\n", bm - (u32)1, bm);
+        s.appendFormat("  let r0 = span[0].x / W;\n  let r1 = span[1].x / W;\n  let tx = tid %% 16u;\n  let ty = tid / 16u;\n"
+                       "  let rb = r0 + (g / gxn) * %uu;\n  let cb = (g %% gxn) * %uu;\n"
+                       "  let ak = tid %% %uu;\n  let ar = tid / %uu;\n  let bc = tid %% %uu;\n  let bk = tid / %uu;\n",
+                       bm, bm, d._bk, d._bk, bm, bm);
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            s.appendFormat("  let aok%u = rb + ar + %uu < r1;\n  let abase%u = oA + (rb + ar + %uu) * yA;\n"
+                           "  var ra%u = 0.0f;\n  var rv%u = 0.0f;\n", q, d.rs() * q, q, d.rs() * q, q, q);
+        s.appendCString("  let bok = cb + bc < W;\n  let bbase = oB + (cb + bc) * xB;\n");
+        // WGSL lets an implementation fuse a multiply and an add, and Chrome
+        // on a Mac also regrouped a chain of adds. So under accuracy each
+        // product and each running sum passes through an integer XOR with z,
+        // a 0 the compiler cannot see is 0 (K is never 2^32 - 1): the product
+        // is rounded on its own, and each add takes the sum before it, in k
+        // order.
+        if (!d._fast)
+            s.appendCString("  let z = select(0u, 1u, K == 4294967295u);\n");
+        for (u32 n = (u32)0; n < t * t; n = n + (u32)1)
+            s.appendFormat("  var c%u = 0.0f;\n", n);
+        ParGemmGpu.wgslLoad(s, d, "0u", "  ");
+        ParGemmGpu.wgslStore(s, d, "0u", "  ");
+        s.appendFormat("  workgroupBarrier();\n  var k0 = 0u;\n  var buf = 0u;\n  loop {\n"
+                       "    let nk = k0 + %uu;\n    let more = nk < K;\n    if (more) {\n", d._bk);
+        ParGemmGpu.wgslLoad(s, d, "nk", "      ");
+        s.appendFormat("    }\n    let ab = buf * %uu + ty * 4u;\n    let bb = buf * %uu + tx * 4u;\n", d._bk * ap, d._bk * bm);
+        for (u32 kk = (u32)0; kk < d._bk; kk = kk + (u32)1)
+            {
+            s.appendCString("    {\n");
+            for (u32 i = (u32)0; i < t; i = i + (u32)1)
+                s.appendFormat("      let a%u = As[ab + %uu];\n      let b%u = Bs[bb + %uu];\n",
+                               i, kk * ap + ParGemmGpu.lane(i), i, kk * bm + ParGemmGpu.lane(i));
+            for (u32 i = (u32)0; i < t; i = i + (u32)1)
+                for (u32 qj = (u32)0; qj < t; qj = qj + (u32)1)
+                    {
+                    u32 j = i % (u32)2 == (u32)0 ? qj : t - (u32)1 - qj;
+                    u32 c = i * t + j;
+                    String* av = String.withFormat("a%u", i);
+                    String* bv = String.withFormat("b%u", j);
+                    if (d._fast)
+                        s.appendFormat("      c%u = fma(%@, %@, c%u);\n", c, av, bv, c);
+                    else
+                        s.appendFormat("      { let p = bitcast<f32>(bitcast<u32>(%@ * %@) ^ z); c%u = bitcast<f32>(bitcast<u32>(c%u + p) ^ z); }\n",
+                                       av, bv, c, c);
+                    }
+            s.appendCString("    }\n");
+            }
+        s.appendCString("    if (!more) { break; }\n    buf = buf ^ 1u;\n");
+        ParGemmGpu.wgslStore(s, d, "buf", "    ");
+        s.appendCString("    workgroupBarrier();\n    k0 = nk;\n  }\n");
+        for (u32 i = (u32)0; i < t; i = i + (u32)1)
+            {
+            s.appendFormat("  {\n    let y = rb + ty * 4u + %uu;\n    if (y < r1) {\n", ParGemmGpu.lane(i));
+            for (u32 j = (u32)0; j < t; j = j + (u32)1)
+                s.appendFormat("      { let x = cb + tx * 4u + %uu; if (x < W) { b%d[oC + y * yC + x * xC] = c%u; } }\n",
+                               ParGemmGpu.lane(j), d._ic, i * t + j);
+            s.appendCString("    }\n  }\n");
+            }
+        s.appendCString("}\n");
+        return s;
+        }
+
+    static void wgslLoad(String* s, ParMMDesc* d, u8* k0, u8* ind)
+        {
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            s.appendFormat("%sra%u = 0.0f;\n%sif (aok%u && %s + ak < K) { ra%u = b%d[abase%u + (%s + ak) * kA]; }\n",
+                           ind, q, ind, q, k0, q, d._ia, q, k0);
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            s.appendFormat("%srv%u = 0.0f;\n%sif (bok && %s + bk + %uu < K) { rv%u = b%d[bbase + (%s + bk + %uu) * kB]; }\n",
+                           ind, q, ind, k0, d.ks() * q, q, d._ib, k0, d.ks() * q);
+        }
+
+    static void wgslStore(String* s, ParMMDesc* d, u8* buf, u8* ind)
+        {
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            s.appendFormat("%sAs[%s * %uu + ak * %uu + ar + %uu] = ra%u;\n",
+                           ind, buf, d._bk * d.ap(), d.ap(), d.rs() * q, q);
+        for (u32 q = (u32)0; q < d.la(); q = q + (u32)1)
+            s.appendFormat("%sBs[%s * %uu + (bk + %uu) * %uu + bc] = rv%u;\n",
+                           ind, buf, d._bk * d.bm(), d.ks() * q, d.bm(), q);
+        }
+    }

@@ -14,6 +14,7 @@
 // arrays and globals are copied in and back; each thread's reductions come
 // back as partials, folded in thread order (ParLayout.fold).
 #import "ParDevice.xc"
+#import "ParGemmGpu.xc"
 #import "ParWorker.xc"     // ParTile and ParWorker: the file stands alone (sema-diff, ast-diff read it so)
 
 #if OS_windows
@@ -1371,11 +1372,26 @@ class ParCuda
         // issue #14); 2^30 keeps the thread index well inside 32 bits.
         l.maxThreads = (i64)1 << (i64)30;
         l.plan(lo, hi);
+        u8* obj = proto.objBytes();
+        // A matrix product (ParGemmGpu): the runtime's tiled kernel, over the
+        // same parameters, in one launch of 256-thread blocks.
+        ParMMDesc* mm = ParGemmGpu.descOf(src);
+        bool tiled = false;
+        if (mm != (ParMMDesc*)0 && ParGemmGpu.fits(mm, l, obj, lo, hi, (u32)8, (u32)8))
+            {
+            u8* msrc = ParGemmGpu.kernel(mm, "ptx", l);
+            pointer mfn = msrc != (u8*)0 ? function(msrc) : (pointer)0;
+            if (mfn != (pointer)0)
+                {
+                fn = mfn;
+                tiled = true;
+                ParGemmGpu.report(proto, mm);
+                }
+            }
         // Kept on the GPU between runs (#15), an array has no copies for tiles
         // to overlap: the single-shot path, which keeps it.
-        if (tileable(l) && ParDevice.tilesWanted() && runTiled(proto, fn, l, lo, hi, started))
+        if (!tiled && tileable(l) && ParDevice.tilesWanted() && runTiled(proto, fn, l, lo, hi, started))
             return true;
-        u8* obj = proto.objBytes();
 
         // The kernel's parameters, in its order: args, span, buffers,
         // globals, reductions. Each is a device address, passed by pointer.
@@ -1441,8 +1457,12 @@ class ParCuda
             {
             u32 group = (u32)256;
             u32 grid = (u32)((l.threads + (i64)group - (i64)1) / (i64)group);
-            ok = _launch(fn, grid, (u32)1, (u32)1, group, (u32)1, (u32)1, (u32)0, (pointer)0, &params[0],
-                         (pointer*)0) == (i32)0;
+            if (tiled)
+                ok = _launch(fn, mm._gx, mm._gy, (u32)1, group, (u32)1, (u32)1, (u32)0, (pointer)0, &params[0],
+                             (pointer*)0) == (i32)0;
+            else
+                ok = _launch(fn, grid, (u32)1, (u32)1, group, (u32)1, (u32)1, (u32)0, (pointer)0, &params[0],
+                             (pointer*)0) == (i32)0;
             }
 
         // The arrays come back; the partials (one per thread, or per
