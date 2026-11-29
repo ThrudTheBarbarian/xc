@@ -469,8 +469,8 @@ static BOOL simpFConst(XTIROperand* o, NSDictionary<NSNumber*, XTIRInsn*>* defOf
     }
 
 // Floats of constants (2026-10-30): an int-to-float conversion of a constant
-// of up to 32 bits, and FAdd/FSub/FMul/FDiv of two float constants, become a
-// Const. Each is computed in the result's own precision, one IEEE rounding,
+// of up to 32 bits, a float constant widened to double, and FAdd/FSub/FMul/FDiv
+// of two float constants, become a Const. Each is computed in the result's own precision, one IEEE rounding,
 // which is what the hardware does at run time; a NaN or infinite result is
 // left alone. mandel_deep's `(float)W` (W a u16 literal) stayed a UIToFp of a
 // constant, and `1.5f / (float)W` a division on every item, which kept the
@@ -500,6 +500,15 @@ static XTIRInsn* simpFoldFloat(XTIRInsn* n, XTIRFunction* fn, NSDictionary<NSNum
             v = (double)(op == XTIROpUIToFp ? (float)(uint32_t)u : (float)(int32_t)u);
         else
             v = op == XTIROpUIToFp ? (double)(uint32_t)u : (double)(int32_t)u;
+        }
+    else if (op == XTIROpFpExt && !f32 && n.operands.count == 1)
+        {
+        // A float constant widened: exact, the same value (a Const keeps a
+        // float's value as a double's bits). As the port.
+        XTIROperand* a = n.operands[0];
+        XTIRType* st = a.kind == XTIROperandKindUse ? [fn valueForId:a.valueId].type : a.type;
+        if (!st || st.kind != XTIRTypeKindF32 || !simpFConst(a, defOf, repl, &v))
+            return nil;
         }
     else if ((op == XTIROpFAdd || op == XTIROpFSub || op == XTIROpFMul || op == XTIROpFDiv) && n.operands.count == 2)
         {

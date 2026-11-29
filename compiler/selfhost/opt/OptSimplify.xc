@@ -456,9 +456,10 @@
         }
 
     // Floats of constants, as the reference's simpFoldFloat: an int-to-float
-    // conversion of a constant of up to 32 bits, and FAdd/FSub/FMul/FDiv of
-    // two float constants, become a Const computed in the result's own
-    // precision; a NaN or infinite result is left alone. 0 when n is none.
+    // conversion of a constant of up to 32 bits, a float constant widened to
+    // double, and FAdd/FSub/FMul/FDiv of two float constants, become a Const
+    // computed in the result's own precision; a NaN or infinite result is
+    // left alone. 0 when n is none.
     final IRInsn* simpFoldFloat(IRInsn* n, Map* defOf, Map* repl)
         {
         IRValue* r = n.res();
@@ -490,6 +491,15 @@
                 }
             else
                 v = ui ? (double)(u32)u : (double)(i32)u;
+            }
+        else if (oc == opFpExt && !f32 && n.ops().count() == (u32)1)
+            {
+            // A float constant widened: exact, the same value (a Const keeps
+            // a float's value as a double's bits).
+            IROperand* a = (IROperand*)n.ops().get((u32)0);
+            String* st = a.kind() == (u8)OPK_USE && a.val() != (IRValue*)0 ? a.val().ty() : a.ty();
+            if (st == (String*)0 || !IRType.is(st, tyF32) || !simpFConst(a, defOf, repl, &v))
+                return (IRInsn*)0;
             }
         else
             {
