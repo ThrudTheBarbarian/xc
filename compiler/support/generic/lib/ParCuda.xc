@@ -159,6 +159,37 @@ cuStreamWaitEvent_t* gCu_streamWait;
 cuMemcpyHtoD_t* gCu_toDevice;
 cuMemcpyHtoDAsync_t* gCu_toDeviceAsync;
 cuMemcpyDtoHAsync_t* gCu_toHostAsync;
+
+#if OS_windows
+// On Windows the driver sees a page-aligned block only through its second
+// view (#798, rt-freestanding.c): it is registered, copied to and copied
+// from there, while the runtime parks and unparks the program's view. A
+// block whose pages are locked by the driver and then made no-access by a
+// park left CUDA failing with out of memory now and then (#784). Pointers
+// outside every such block pass through unchanged.
+pointer parCuView(pointer p)
+    {
+    pointer b = _xtc_simd_base(p);
+    if (b == (pointer)0)
+        return p;
+    pointer a = _xtc_simd_alias(b);
+    if (a == (pointer)0)
+        return p;
+    return (pointer)((u8*)a + ((u8*)p - (u8*)b));
+    }
+cuMemcpyDtoH_t* gParCuRawToHost;
+cuMemcpyHtoD_t* gParCuRawToDevice;
+cuMemcpyDtoHAsync_t* gParCuRawToHostAsync;
+cuMemcpyHtoDAsync_t* gParCuRawToDeviceAsync;
+cuMemHostRegister_t* gParCuRawRegister;
+cuMemHostUnregister_t* gParCuRawUnregister;
+i32 parCuToHostV(pointer dst, u64 src, u64 n) { return gParCuRawToHost(parCuView(dst), src, n); }
+i32 parCuToDeviceV(u64 dst, pointer src, u64 n) { return gParCuRawToDevice(dst, parCuView(src), n); }
+i32 parCuToHostAsyncV(pointer dst, u64 src, u64 n, pointer stream) { return gParCuRawToHostAsync(parCuView(dst), src, n, stream); }
+i32 parCuToDeviceAsyncV(u64 dst, pointer src, u64 n, pointer stream) { return gParCuRawToDeviceAsync(dst, parCuView(src), n, stream); }
+i32 parCuRegisterV(pointer host, u64 bytes, u32 flags) { return gParCuRawRegister(parCuView(host), bytes, flags); }
+i32 parCuUnregisterV(pointer host) { return gParCuRawUnregister(parCuView(host)); }
+#endif
 pointer gParCuCompute;
 pointer gParCuCopy[PAR_CU_DEPTH];
 pointer gParCuUpDone[PAR_CU_DEPTH];
@@ -301,6 +332,23 @@ class ParCuda
         nm[0] = (u8)0;
         if (getName != (cuDeviceGetName_t*)0 && getName(&nm[0], (i32)255, dev) == (i32)0)
             _identity.appendCString(&nm[0]);
+#if OS_windows
+        if (gParCuRawToHost == (cuMemcpyDtoH_t*)0)
+            {
+            gParCuRawToHost = _toHost;
+            gParCuRawToDevice = _toDevice;
+            gParCuRawToHostAsync = _toHostAsync;
+            gParCuRawToDeviceAsync = _toDeviceAsync;
+            gParCuRawRegister = _hostRegister;
+            gParCuRawUnregister = _hostUnregister;
+            _toHost = &parCuToHostV;
+            _toDevice = &parCuToDeviceV;
+            if (_toHostAsync != (cuMemcpyDtoHAsync_t*)0) _toHostAsync = &parCuToHostAsyncV;
+            if (_toDeviceAsync != (cuMemcpyHtoDAsync_t*)0) _toDeviceAsync = &parCuToDeviceAsyncV;
+            if (_hostRegister != (cuMemHostRegister_t*)0) _hostRegister = &parCuRegisterV;
+            if (_hostUnregister != (cuMemHostUnregister_t*)0) _hostUnregister = &parCuUnregisterV;
+            }
+#endif
         gCu_alloc = _alloc;
         gCu_attr = _attr;
         gCu_ctxCreate = _ctxCreate;

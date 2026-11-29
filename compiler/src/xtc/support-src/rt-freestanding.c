@@ -613,6 +613,64 @@ void* _xtc_alloc_object(uint64_t size)
    16 KB pages of Apple Silicon as well as 4 KB ones. */
 #define XT_MAGIC_ALIGNED 0x58544F43U
 #define XT_PAGE 16384ULL
+#ifdef XT_WIN64
+/* On Windows a page-aligned block is a pagefile-backed section mapped twice
+   (#798): the program's view, and a second view of the same pages that a
+   GPU runtime copies a parked block back through while the program's view
+   stays no-access, so no other thread sees the block half-copied and no
+   driver writes into protected pages (#784). The first page holds the
+   header at its end and, at its start, the twin magic, the section and the
+   second view; the allocator base 8 bytes before the header is the first
+   view with its low bit set. */
+extern void* CreateFileMappingA(void* file, void* sa, uint32_t prot, uint32_t hi, uint32_t lo, const char* name);
+extern void* MapViewOfFile(void* h, uint32_t access, uint32_t offhi, uint32_t offlo, uint64_t bytes);
+extern int UnmapViewOfFile(void* p);
+extern int CloseHandle(void* h);
+#define XT_TWIN_MAGIC 0x4E495754U
+static uint8_t* xt_twin_alloc(uint64_t total)
+    {
+    /* INVALID_HANDLE_VALUE: the pagefile; PAGE_READWRITE; FILE_MAP_READ|FILE_MAP_WRITE. */
+    void* h = CreateFileMappingA((void*)(int64_t)-1, 0, 4, (uint32_t)(total >> 32), (uint32_t)total, 0);
+    if (!h)
+        return 0;
+    uint8_t* v = (uint8_t*)MapViewOfFile(h, 6, 0, 0, total);
+    uint8_t* a = v ? (uint8_t*)MapViewOfFile(h, 6, 0, 0, total) : 0;
+    if (!a)
+        {
+        if (v)
+            UnmapViewOfFile(v);
+        CloseHandle(h);
+        return 0;
+        }
+    *(uint32_t*)v = XT_TWIN_MAGIC;
+    *(void**)(v + 8) = h;
+    *(uint8_t**)(v + 16) = a;
+    return v;
+    }
+static void xt_twin_free(uint8_t* v)
+    {
+    void* h = *(void**)(v + 8);
+    uint8_t* a = *(uint8_t**)(v + 16);
+    UnmapViewOfFile(a);
+    UnmapViewOfFile(v);
+    CloseHandle(h);
+    }
+/* The second view of the block whose payload is p, or 0 when p is no such
+   block (a global, a cache-line block, a block on the heap). */
+void* _xtc_simd_alias(void* p)
+    {
+    uint8_t* q = (uint8_t*)p;
+    if (!q || ((uint64_t)q & (XT_PAGE - 1)) != 0 || *(uint32_t*)(q - XT_HDR + XT_MAGIC_OFF) != XT_MAGIC_ALIGNED)
+        return 0;
+    uint64_t raw = *(uint64_t*)(q - XT_HDR - 8);
+    if (!(raw & 1))
+        return 0;
+    uint8_t* v = (uint8_t*)(raw & ~1ULL);
+    if (*(uint32_t*)v != XT_TWIN_MAGIC)
+        return 0;
+    return *(uint8_t**)(v + 16) + (q - v);
+    }
+#endif
 /* Every page-aligned block, so that a pointer INTO one can be traced to it:
    par's runtime sizes a captured pointer from the block it points into and
    shares the block with a unified-memory GPU in place (par-blocks.md §3), and
@@ -955,10 +1013,23 @@ void* _xtc_alloc_aligned(uint64_t count, uint64_t stride, void (*dealloc)(void*)
     /* The payload is rounded up to whole pages too: a GPU wrapping it in
        place needs a page-multiple length. */
     b = (b + XT_PAGE - 1) & ~(XT_PAGE - 1);
-    uint8_t* raw = (uint8_t*)_xt_calloc(b + XT_HDR + XT_PAGE + 8);
-    if (!raw)
-        return 0;
-    uint8_t* payload = (uint8_t*)(((uint64_t)(raw + XT_HDR + 8) + XT_PAGE - 1) & ~(XT_PAGE - 1));
+    uint8_t* raw = 0;
+    uint8_t* payload = 0;
+#ifdef XT_WIN64
+    uint8_t* twin = xt_twin_alloc(XT_PAGE + b);
+    if (twin)
+        {
+        raw = (uint8_t*)((uint64_t)twin | 1);
+        payload = twin + XT_PAGE;
+        }
+#endif
+    if (!payload)
+        {
+        raw = (uint8_t*)_xt_calloc(b + XT_HDR + XT_PAGE + 8);
+        if (!raw)
+            return 0;
+        payload = (uint8_t*)(((uint64_t)(raw + XT_HDR + 8) + XT_PAGE - 1) & ~(XT_PAGE - 1));
+        }
     uint8_t* p = payload - XT_HDR;
     *(uint32_t*)(p + XT_MAGIC_OFF) = XT_MAGIC_ALIGNED;
     *(uint64_t*)(p + XT_STRIDE_OFF) = stride;
@@ -1161,6 +1232,13 @@ void _xtc_dealloc(void* o)
             _xtc_simd_unwatch(o);
             xt_simd_unreg((uint8_t*)o);
             }
+#ifdef XT_WIN64
+        if (*(uint64_t*)(base - 8) & 1)
+            {
+            xt_twin_free((uint8_t*)(*(uint64_t*)(base - 8) & ~1ULL));
+            return;
+            }
+#endif
         _xt_free(*(void**)(base - 8));
         return;
         }

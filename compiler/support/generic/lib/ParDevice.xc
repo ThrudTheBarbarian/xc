@@ -442,6 +442,12 @@ i32 _xtc_simd_dirty(pointer p);
 i32 _xtc_simd_park(pointer p);
 void _xtc_simd_unpark(pointer p);
 void _xtc_simd_on_fetch(pointer code, pointer recv);
+#if OS_windows
+// The second view of a page-aligned block on Windows (#798), or 0: the CUDA
+// driver registers and copies the block there (ParCuda's parCuView) while the
+// program's view is parked.
+pointer _xtc_simd_alias(pointer p);
+#endif
 i32 _xt_atomic_cas_i32(pointer slot, i32 expected, i32 desired);
 void _xt_atomic_store_i32(pointer slot, i32 v);
 u32 _xt_thread_self_id(void);
@@ -2035,19 +2041,13 @@ class ParDevice
     // ── resident blocks (#15) ──
     // The mode, read once: XC_PAR_RESIDENT=1 keeps every eligible output (1),
     // =0 none (2), =auto learns per block (3); unset, a program the driver
-    // marked all xc learns per block and any other program keeps none. On
-    // Windows a kept block's copy back can fail (#784: the driver's DMA into
-    // the block's protected pages runs out of memory now and then), so there
-    // residency is only ever asked for.
+    // marked all xc learns per block and any other program keeps none.
     static i32 residentMode(void)
         {
         if (gParResOn == (i32)0)
             {
             String* v = Platform.env(String.withCString("XC_PAR_RESIDENT"));
             bool byDefault = gParPure;
-#if OS_windows
-            byDefault = false;
-#endif
             if (v.equals(String.withCString("1")))
                 gParResOn = (i32)1;
             else if (v.equals(String.withCString("auto")))
@@ -2232,7 +2232,13 @@ class ParDevice
         for (u32 i = (u32)0; i < (u32)PAR_RES && at == (u32)PAR_RES; i = i + (u32)1)
             if (gParResHost[i] == (pointer)0)
                 at = i;
-        bool kept = at != (u32)PAR_RES && _xtc_simd_park(host) != (i32)0;
+        // On Windows only a block with a second view (#798): the driver works
+        // through it, never through the pages a park protects.
+        bool viewed = true;
+#if OS_windows
+        viewed = _xtc_simd_alias(host) != (pointer)0;
+#endif
+        bool kept = at != (u32)PAR_RES && viewed && _xtc_simd_park(host) != (i32)0;
         if (kept)
             {
             gParResHost[at] = host;
