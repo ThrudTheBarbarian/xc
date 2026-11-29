@@ -51,6 +51,21 @@
     return YES;
     }
 
+// Integer arithmetic's operands and result: the same type, or a Bool where
+// the other is a U8. A Bool is one unsigned byte holding 0 or 1, and a cast of
+// a value the AST calls bool to u8 is no instruction (#775), so `(u8)flag + x`
+// adds a Bool to a U8 -- as the self-hosted compiler lowers it too, and as
+// every back end reads it. Any other mismatch is still an error.
++ (BOOL)arithTypesMatch:(XTIRType*)a withType:(XTIRType*)b
+    {
+    if ([self typesMatch:a withType:b])
+        return YES;
+    if (!a || !b)
+        return NO;
+    return (a.kind == XTIRTypeKindBool && b.kind == XTIRTypeKindU8)
+        || (a.kind == XTIRTypeKindU8 && b.kind == XTIRTypeKindBool);
+    }
+
 #pragma mark - Invariant checks
 
 // §12.1 — Single-def SSA.
@@ -113,13 +128,13 @@
                 XTIROperand* b = insn.operands[1];
                 XTIRValue* va = (a.kind == XTIROperandKindUse) ? [fn valueForId:a.valueId] : nil;
                 XTIRValue* vb = (b.kind == XTIROperandKindUse) ? [fn valueForId:b.valueId] : nil;
-                if (va && vb && ![self typesMatch:va.type withType:vb.type])
+                if (va && vb && ![self arithTypesMatch:va.type withType:vb.type])
                     {
                     [errors addObject:[NSString stringWithFormat:
                                                     @"§12.2: %@ in '%@' has operands of different types",
                                                     [self mnemonic:insn.opcode], fn.name]];
                     }
-                if (insn.result && va && ![self typesMatch:insn.result.type withType:va.type])
+                if (insn.result && va && ![self arithTypesMatch:insn.result.type withType:va.type])
                     {
                     [errors addObject:[NSString stringWithFormat:
                                                     @"§12.2: %@ in '%@' result type differs from operand type",

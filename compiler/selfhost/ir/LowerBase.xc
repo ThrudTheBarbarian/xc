@@ -1217,6 +1217,15 @@ class ClassInfo
         // is a Bool where an I64 is expected — a difference of kind.
         if (irKindOf(res.ty()).equals(irKindOf(v.ty())))
             return;
+        // A Bool where a U8 is expected, or the other way: one unsigned byte
+        // holding 0 or 1 is a U8 already, and a cast of a value the AST calls
+        // bool to u8 is no instruction (#775), so `c ? (u8)x : (u8)(a > b)`
+        // meets the two here. Every back end holds both alike. As the reference.
+        String* rk = irKindOf(res.ty());
+        String* vk = irKindOf(v.ty());
+        if ((rk.equals(String.withCString("U8")) && vk.equals(String.withCString("Bool")))
+            || (rk.equals(String.withCString("Bool")) && vk.equals(String.withCString("U8"))))
+            return;
         String* w = String.withCString("internal: this expression's branches produce different types (");
         w.append(res.ty());
         w.appendCString(" and ");

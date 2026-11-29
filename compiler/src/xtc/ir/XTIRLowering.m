@@ -17856,6 +17856,13 @@ static NSString* XTIRTypeKindName(XTIRTypeKind k)
     // is expected, or an F32 where a Ptr is — a difference of kind.
     if (res.type.kind == v.type.kind)
         return;
+    // A Bool where a U8 is expected, or the other way: one unsigned byte
+    // holding 0 or 1 is a U8 already, and a cast of a value the AST calls bool
+    // to u8 is no instruction (#775), so `c ? (u8)x : (u8)(a > b)` meets the
+    // two here. Every back end holds both alike. As the port.
+    if ((res.type.kind == XTIRTypeKindU8 && v.type.kind == XTIRTypeKindBool)
+        || (res.type.kind == XTIRTypeKindBool && v.type.kind == XTIRTypeKindU8))
+        return;
     [self softFailLoweringAt:(at ? at.location : nil)
                  withMessage:[NSString stringWithFormat:
                                            @"internal: this expression's branches produce different types (%@ and "
