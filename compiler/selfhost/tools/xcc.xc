@@ -6204,12 +6204,23 @@ void xccMain(void)
     // used x23 — because the register allocator walked an in-memory module
     // whose order the text had never pinned down. Doing what the reference
     // does is also what keeps the round-trip on the tested path.
-    String* irText = mod.text();
+    //
+    // The symbols' byte payloads need not make the trip: the parse reads
+    // them back as they were printed, a byte each, so they are handed over
+    // instead (irPayloadsMove). A par unit's kernel sources are megabytes of
+    // string literal, and printing and parsing them a byte at a time was a
+    // large part of its compile. -c keeps the whole text beside the object.
+    bool lean = !d.compileOnly() && irPayloadsMovable(mod);
+    String* irText = mod.textP(!lean);
     IrParser* irrt = new IrParser();
     IRModule* parsed = irrt.run(irText);
     if (parsed == 0 || irrt.failed()) {
         Stdio.printf("xcc: internal: the IR did not round-trip: %s\n",
                      irrt.why() == 0 ? "?" : irrt.why().cString());
+        driverExit((i32)3); return;
+    }
+    if (lean && !irPayloadsMove(mod, parsed)) {
+        Stdio.printf("xcc: internal: the IR did not round-trip: the symbols do not match\n");
         driverExit((i32)3); return;
     }
     // What a C file's stub module brought (CPath) is not in the text.
@@ -6230,6 +6241,42 @@ void xccMain(void)
     if (d.bundleDir() != (String*)0)
         makeBundle(d);
     cPathCleanup();
+}
+
+// Whether every symbol payload is what the IR text would carry back: bytes
+// held as integers 0-255, the values a `#$XX` reads back as.
+bool irPayloadsMovable(IRModule* m)
+{
+    for (u32 i = (u32)0; i < m.syms().count(); i = i + (u32)1) {
+        Array* b = ((IRSymbol*)m.syms().get(i)).bytes();
+        if (b == (Array*)0) continue;
+        for (u32 k = (u32)0; k < b.count(); k = k + (u32)1) {
+            Object* o = b.get(k);
+            if (o == (Object*)0) return false;
+            Number* v = (Number*)o;
+            if (!v.isInt() || v.isBool() || v.asI64() < (i64)0 || v.asI64() > (i64)255) return false;
+        }
+    }
+    return true;
+}
+
+// The payloads of a module printed without them (IRModule.textP), from the
+// module it was printed from: the symbols are in the same order. False when
+// they are not.
+bool irPayloadsMove(IRModule* from, IRModule* to)
+{
+    if (from.syms().count() != to.syms().count()) return false;
+    for (u32 i = (u32)0; i < from.syms().count(); i = i + (u32)1) {
+        IRSymbol* a = (IRSymbol*)from.syms().get(i);
+        IRSymbol* b = (IRSymbol*)to.syms().get(i);
+        if (a.kind() != b.kind()) return false;
+        if (a.name() == (String*)0 ? b.name() != (String*)0 : (b.name() == (String*)0 || !a.name().equals(b.name())))
+            return false;
+        if (a.bytes() != (Array*)0 && a.bytes().count() > (u32)0
+            && (a.kind() == (u8)SYM_DATAGLOBAL || a.kind() == (u8)SYM_STRINGLIT))
+            b.setBytes(a.bytes());
+    }
+    return true;
 }
 
 // The bundle's platform directory for the target: <os>-<arch>.

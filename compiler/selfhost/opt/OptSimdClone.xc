@@ -152,7 +152,9 @@
             }
         if (names.count() == (u32)0)
             return;
-        String* printed = m.text();
+        // Only the named functions are taken from the copies: the text holds
+        // them alone, without the symbols' byte payloads (simdCopyText).
+        String* printed = simdCopyText(m, names);
         // One copy per level, each from its own parse, as the reference takes
         // them: the avx2 clones join the module before the avx512 ones.
         IRModule* copy2 = IrParser.parseText(printed, new IrParser());
@@ -180,11 +182,33 @@
             }
         if (names.count() == (u32)0)
             return;
-        String* printed = m.text();
+        // The named functions alone, as simdClone's.
+        String* printed = simdCopyText(m, names);
         IRModule* copy = IrParser.parseText(printed, new IrParser());
         if (copy == (IRModule*)0 || !copy.text().equals(printed))
             return;
         simdAddClones(m, copy, names, String.withCString("fp16"), (u32)0);
+        }
+
+    // The text the clones are parsed from: the module's head without the
+    // symbols' byte payloads (IRModule.textP), and only the functions named.
+    // A function parses alone, so its copy is the one a parse of the whole
+    // module gives; printing and parsing every function of a unit with many
+    // par blocks for a few clones was a large part of its compile.
+    final String* simdCopyText(IRModule* m, Array* names)
+        {
+        Map* want = new Map();
+        for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+            want.set((Hashable*)names.get(i), names.get(i));
+        String* out = m.textHead(false);
+        for (u32 f = (u32)0; f < m.funcs().count(); f = f + (u32)1)
+            {
+            IRFunc* fn = (IRFunc*)m.funcs().get(f);
+            if (want.get((Hashable*)fn.name()) != (Object*)0)
+                out.append(fn.text());
+            }
+        out.appendCString("}\n");
+        return out;
         }
 
     final void simdAddClones(IRModule* m, IRModule* copy, Array* names, String* level, u32 bytes)

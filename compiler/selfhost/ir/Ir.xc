@@ -2653,15 +2653,50 @@ class IRType
         if (_bytes == 0 || _bytes.count() == (u32)0)
             return out;
         out.appendCString(" [");
-        for (u32 i = (u32)0; i < _bytes.count(); i = i + (u32)1)
-            {
-            if (i > (u32)0)
-                out.appendCString(", ");
-            out.appendCString("#$");
-            out.append(IRSymbol.hex2(((Number*)_bytes.get(i)).asU32()));
-            }
+        IRSymbol.appendHexList(out, _bytes, "#$", ", ");
         out.appendCString("]");
         return out;
+        }
+
+    // Each byte as <pre>XX, separated by sep (two bytes each at most),
+    // written through one buffer: the kernel sources in a par unit are
+    // megabytes of string literal, and a String per byte was most of the
+    // printing.
+    static void appendHexList(String* out, Array* b, string pre, string sep)
+        {
+        u32 n = b.count();
+        if (n == (u32)0)
+            return;
+        string digits = "0123456789ABCDEF";
+        u32 pl = (u32)0;
+        while (pre[pl] != (u8)0)
+            pl = pl + (u32)1;
+        u32 sl = (u32)0;
+        while (sep[sl] != (u8)0)
+            sl = sl + (u32)1;
+        u32 per = pl + (u32)2 + sl;
+        Data* buf = Data.withLength(n * per);
+        u8* p = buf.bytes();
+        u32 at = (u32)0;
+        for (u32 i = (u32)0; i < n; i = i + (u32)1)
+            {
+            if (i > (u32)0)
+                for (u32 k = (u32)0; k < sl; k = k + (u32)1)
+                    {
+                    p[at] = sep[k];
+                    at = at + (u32)1;
+                    }
+            for (u32 k = (u32)0; k < pl; k = k + (u32)1)
+                {
+                p[at] = pre[k];
+                at = at + (u32)1;
+                }
+            u32 v = ((Number*)b.get(i)).asU32();
+            p[at] = digits[(v >> 4) & (u32)$F];
+            p[at + (u32)1] = digits[v & (u32)$F];
+            at = at + (u32)2;
+            }
+        out.appendBytes(p, at);
         }
 
     String* flagsLine(void)
@@ -2696,6 +2731,13 @@ class IRType
         }
 
     String* text(void)
+        {
+        return textP(true);
+        }
+
+    // payload false: a data global's initial bytes and a string literal's
+    // bytes are left out (IRModule.textP explains).
+    String* textP(bool payload)
         {
         String* out = String.withCString("  symbol ");
         out.append(_name);
@@ -2799,7 +2841,7 @@ class IRType
         if (_kind == (u8)SYM_DATAGLOBAL)
             {
             out.appendFormat(": dataglobal %s", _ty.cString());
-            if (_bytes != 0 && _bytes.count() > (u32)0)
+            if (payload && _bytes != 0 && _bytes.count() > (u32)0)
                 {
                 out.appendCString(" init");
                 out.append(byteList());
@@ -2832,7 +2874,8 @@ class IRType
         if (_kind == (u8)SYM_STRINGLIT)
             {
             out.appendCString(": stringlit");
-            out.append(byteList());
+            if (payload)
+                out.append(byteList());
             // Generic keys at their sorted places: pack-native's decode tables
             // carry `align4`.
             Array* sex = extrasSorted();
@@ -3141,6 +3184,26 @@ class IRType
 
     String* text(void)
         {
+        return textP(true);
+        }
+
+    // payload false: the symbols' byte payloads are left out (IRSymbol.textP).
+    // For a copy that only its functions are taken from (Opt.simdClone, the
+    // driver's round trip, which hands the payloads over itself): the
+    // functions parse without them.
+    String* textP(bool payload)
+        {
+        String* out = textHead(payload);
+        for (u32 i = (u32)0; i < _funcs.count(); i = i + (u32)1)
+            out.append(((IRFunc*)_funcs.get(i)).text());
+        out.appendCString("}\n");
+        return out;
+        }
+
+    // The text up to the first function: textP is this, each function's
+    // text, and "}\n".
+    String* textHead(bool payload)
+        {
         String* out = String.withCString("module \"");
         out.append(_name);
         out.appendCString("\" {\n");
@@ -3154,23 +3217,13 @@ class IRType
         for (u32 i = (u32)0; i < _consts.count(); i = i + (u32)1)
             {
             out.appendFormat("  constant %ld: string bytes=[", (i32)i);
-            Array* b = (Array*)_consts.get(i);
-            for (u32 j = (u32)0; j < b.count(); j = j + (u32)1)
-                {
-                if (j > (u32)0)
-                    out.appendCString(", ");
-                out.appendCString("#$");
-                out.append(IRSymbol.hex2(((Number*)b.get(j)).asU32()));
-                }
+            IRSymbol.appendHexList(out, (Array*)_consts.get(i), "#$", ", ");
             out.appendCString("]\n");
             }
         for (u32 i = (u32)0; i < _modinits.count(); i = i + (u32)1)
             out.appendFormat("  modinit \"%s\"\n", ((String*)_modinits.get(i)).cString());
         for (u32 i = (u32)0; i < _syms.count(); i = i + (u32)1)
-            out.append(((IRSymbol*)_syms.get(i)).text());
-        for (u32 i = (u32)0; i < _funcs.count(); i = i + (u32)1)
-            out.append(((IRFunc*)_funcs.get(i)).text());
-        out.appendCString("}\n");
+            out.append(((IRSymbol*)_syms.get(i)).textP(payload));
         return out;
         }
     }
