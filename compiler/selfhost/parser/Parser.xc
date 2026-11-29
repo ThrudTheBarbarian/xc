@@ -4068,7 +4068,9 @@ class Parser
             if (bi != 0) ((Map*)bi).set((Hashable*)String.withCString("ivar"), (Object*)Number.with((u32)1));
         }
         blkAddIvar(name);
-        if (match((u16)tokAssign)) v.add(parseExpression());
+        // A brace list or a string initialises an array member, as a global's
+        // does (parseVarDeclStatement in the reference).
+        if (match((u16)tokAssign)) v.add(stringInitForArray(v.op(), parseInitialiser()));
         while (match((u16)tokComma)) {
             Token* more = expect((u16)tokIdentifier);
             if (more == 0) break;
@@ -4084,7 +4086,7 @@ class Parser
                 if (bi != 0) ((Map*)bi).set((Hashable*)String.withCString("ivar"), (Object*)Number.with((u32)1));
             }
             blkAddIvar(more.value());
-            if (match((u16)tokAssign)) extra.add(parseExpression());
+            if (match((u16)tokAssign)) extra.add(stringInitForArray(extra.op(), parseInitialiser()));
             _pendingMembers.add((Object*)extra);
         }
         expect((u16)tokSemicolon);
