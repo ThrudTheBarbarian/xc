@@ -678,6 +678,12 @@ class IfFrame
         return _libImporters != (Map*)0 ? (Array*)_libImporters.get((Hashable*)p) : (Array*)0;
         }
 
+    // The library search path (-L), in order.
+    Array* libraryPaths(void)
+        {
+        return _libraryPaths;
+        }
+
     Array* metadataImports(void)
         {
         return _metadataImports;

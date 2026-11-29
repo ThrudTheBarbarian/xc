@@ -831,6 +831,16 @@ class FeOptions
                     own.add((Object*)mp);
                 }
             o.setOwnLibs(own);
+            // The C libraries an imported xtc library's types come from, read
+            // here for their types only (the link's libraries are the ones
+            // recorded above).
+            metas = withLibraryCImports(metas, pp, early);
+            if (metas == (Array*)0)
+                {
+                Frontend.flushEarly(early);
+                driverExit((i32)1);
+                return (IRModule*)0;
+                }
             for (u32 i = (u32)0; i < metas.count(); i = i + (u32)1)
                 {
                 String* mp = (String*)metas.get(i);
@@ -1873,6 +1883,80 @@ void injectCInterface(Node* program, FeOptions* o, Array* tokens, Set* ambient, 
 
 // `…/libGEM.so` -> `GEM`: the file name without its last extension and
 // without a `lib` prefix — the reference's cLibraryNameFromPath.
+// An imported xtc library names the C libraries its types come from (its
+// interface's `cImports`), and the client re-reads them from the same library
+// through the same DWARF reader: a REFERENCE, not a copy. A binding library
+// exposes a C library's types (bmlib's `OBJECT*` is libGEM's OBJECT), and
+// they are not the binding library's to describe; re-serialising them would
+// let two libraries disagree about a layout. `metas` with each such library
+// appended once, as the reference's cLibPaths; null (said) when one is not on
+// the library search path.
+Array* withLibraryCImports(Array* metas, Preprocessor* pp, Array* early)
+    {
+    Array* out = new Array();
+    for (u32 i = (u32)0; i < metas.count(); i = i + (u32)1)
+        out.add(metas.get(i));
+    bool ok = true;
+    for (u32 i = (u32)0; i < metas.count(); i = i + (u32)1)
+        {
+        String* text = IfaceImport.ifaceText((String*)metas.get(i));
+        if (text == (String*)0)
+            continue;
+        JsonVal* root = JsonParser.parse(text);
+        if (root == (JsonVal*)0 || root.kind() != (u8)5)
+            continue;
+        JsonVal* ci = root.member((u8*)"cImports");
+        if (ci == (JsonVal*)0 || ci.kind() != (u8)4)
+            continue;
+        for (u32 k = (u32)0; k < ci.count(); k = k + (u32)1)
+            {
+            String* nm = ci.at(k).asStr();
+            if (nm == (String*)0 || nm.byteLength() == (u32)0)
+                continue;
+            String* path = resolveCLibraryNamed(nm, pp.libraryPaths());
+            if (path == (String*)0)
+                {
+                String* e = String.withCString("<import>:0:0: error: imported library needs C library '");
+                e.append(nm);
+                e.appendCString("' for its types, but lib");
+                e.append(nm);
+                e.appendCString(".so is not on the library search path — add -L");
+                Frontend.holdEarly(early, e, true);
+                ok = false;
+                continue;
+                }
+            bool have = false;
+            for (u32 j = (u32)0; j < out.count() && !have; j = j + (u32)1)
+                if (((String*)out.get(j)).equals(path))
+                    have = true;
+            if (!have)
+                out.add((Object*)path);
+            }
+        }
+    return ok ? out : (Array*)0;
+    }
+
+// lib<name>.dylib or lib<name>.so in the first library directory that has
+// one (the macOS host's extension first), or null. As the reference's
+// resolveCLibraryNamed.
+String* resolveCLibraryNamed(String* name, Array* dirs)
+    {
+    for (u32 i = (u32)0; dirs != (Array*)0 && i < dirs.count(); i = i + (u32)1)
+        {
+        String* dir = (String*)dirs.get(i);
+        for (u32 e = (u32)0; e < (u32)2; e = e + (u32)1)
+            {
+            String* cand = String.withCString("lib");
+            cand.append(name);
+            cand.appendCString(e == (u32)0 ? ".dylib" : ".so");
+            String* p = dir.appendingPathComponent(cand);
+            if (Files.existsExact(p))
+                return p;
+            }
+        }
+    return (String*)0;
+    }
+
 String* cLibraryName(String* path)
     {
     String* base = path.lastPathComponent();
