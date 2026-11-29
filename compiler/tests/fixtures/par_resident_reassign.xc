@@ -4,6 +4,7 @@
 // the park) instead of coming back to the host, and comes back only if it
 // is read: here the first value is still held as `keep` and read at the end,
 // and the last `e` is read; the two values in between are never fetched.
+//xtc-na: xt6502, m68k — tensors are not available on xt6502; on the ST its tensors (4 MB each, three alive at once) are more than the machine has
 #import "Stdio.xc"
 i32 main(void)
 {
