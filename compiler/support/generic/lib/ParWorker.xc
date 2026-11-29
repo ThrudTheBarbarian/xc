@@ -601,12 +601,15 @@ class ParCpuWorker : ParWorker
         _tile = t;
         _parts = k;
         t.worker = (ParWorker*)self;
+        // Cut as the direct path cuts (Par.cut): a block writing f4 pairs
+        // has every part start on its parity, so no two lanes write one byte.
+        i32 pair = Par.pairsOf(src);
         for (u32 j = (u32)0; j < k; j = j + (u32)1)
             {
             ParCpuLane* lane = (ParCpuLane*)_lanes.get(j);
             lane._chunk = proto.copyChunk();
-            lane._lo = t.lo + (n * (i64)j) / (i64)k;
-            lane._hi = t.lo + (n * (i64)(j + (u32)1)) / (i64)k;
+            lane._lo = Par.cut(t.lo, n, (i64)j, (i64)k, pair);
+            lane._hi = Par.cut(t.lo, n, (i64)(j + (u32)1), (i64)k, pair);
             lane._tile = t;
             lane._busy = true;
             lane._done.store((i32)0);
