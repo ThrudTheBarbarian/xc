@@ -270,3 +270,4 @@ xcc reads these when it builds a program:
 | `XCC_SIGN_PASSPHRASE` | the passphrase of the key `--sign` uses |
 | `XC_PAR_REMOTE` | set (and not `none`) when building: the program carries every GPU form of its blocks, so a remote daemon can run any of them (as `-fpar-kernels=all`) |
 | `XC_C_TRACE` | [C programs](/compiler/usage/c-programs/): lists the functions left to clang, and why |
+| `XC_PAR_FUSE_INLINE` | `0`: blocks in different functions stay apart even when inlining makes them neighbours ([par](/compiler/language/par/)); every other fusion still happens, as without it |

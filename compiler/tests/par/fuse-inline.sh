@@ -8,6 +8,7 @@
 # check before such a pair, whose second block's range is read from an object
 # the first may write. Over another array, one block runs; over the array the
 # first block writes, the two run as written; the output is the same.
+# XC_PAR_FUSE_INLINE=0 at compile time leaves such pairs apart.
 #
 #   bash tests/par/fuse-inline.sh
 set -u
@@ -26,6 +27,11 @@ grep -E "run as one block|run apart" "$W/w" | sed 's/.*warning:[^ ]* //' > "$W/r
 diff "$W/r" tests/par/fuse-inline.expected > "$W/d" || { echo "FAIL fuse-inline: -Wpar-auto says otherwise:"; cat "$W/d"; fail=1; }
 "$XC" -q -O2 -H . -fno-par-fuse -Wpar-auto -o "$W/n" "$F" > "$W/nw" 2>&1 || { echo "FAIL fuse-inline: no -fno-par-fuse build"; exit 1; }
 grep -q "run as one block" "$W/nw" && { echo "FAIL fuse-inline: -fno-par-fuse fused blocks"; fail=1; }
+# XC_PAR_FUSE_INLINE=0 leaves these pairs apart and keeps the rest: the same
+# code as -fno-par-fuse here, where no blocks are side by side.
+XC_PAR_FUSE_INLINE=0 "$XC" -q -O2 -H . -S -o "$W/e.s" "$F" > /dev/null 2>&1 \
+    && "$XC" -q -O2 -H . -fno-par-fuse -S -o "$W/n.s" "$F" > /dev/null 2>&1 \
+    && cmp -s "$W/e.s" "$W/n.s" || { echo "FAIL fuse-inline: XC_PAR_FUSE_INLINE=0 did not leave the pairs apart"; fail=1; }
 for m in cpu gpu; do
     for b in f n; do
         got=$( (cd "$W" && XC_PAR=$m "./$b") 2>/dev/null)

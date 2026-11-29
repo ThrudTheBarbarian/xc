@@ -445,10 +445,15 @@
     // outlining in the IR"): each loop Propose would wrap becomes a function
     // of its own, called once in its place. Experimental, selfhost only.
     // Blocks that inlining made neighbours, back into loops, fused and made
-    // blocks again (#147). Off with -fno-par-fuse.
+    // blocks again (#147). Off with -fno-par-fuse, or with
+    // XC_PAR_FUSE_INLINE=0, which leaves those blocks apart and keeps every
+    // other fusion.
     static bool cpDeOutlineOn(void)
         {
-        return !optNoParFuse();
+        if (optNoParFuse())
+            return false;
+        u8* e = optGetenv("XC_PAR_FUSE_INLINE");
+        return !(e != (u8*)0 && e[0] == (u8)'0' && e[1] == (u8)0);
         }
 
     static bool ppOutline(void)
