@@ -35,6 +35,34 @@
 \****************************************************************************/
 static NSString *xtcTempDirPath = nil;
 
+// The symbols an assembly text marks `.globl`, in order: each line that is
+// optional white space, `.globl`, white space and a name, as the pattern
+// (?m)^\s*\.globl\s+(\S+) reads it. A line scan, not NSRegularExpression:
+// GNUstep's stopped partway through a library's tens of megabytes, so a Linux
+// build of the driver left most of a big library's API unexported.
+static NSArray<NSString *> *globlNames(NSString *text) {
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    NSData *d = [text dataUsingEncoding:NSUTF8StringEncoding];
+    const char *b = (const char *)d.bytes;
+    NSUInteger n = d.length, i = 0;
+    while (i < n) {
+        NSUInteger e = i;
+        while (e < n && b[e] != '\n') e++;
+        NSUInteger k = i;
+        while (k < e && (b[k] == ' ' || b[k] == '\t' || b[k] == '\r' || b[k] == '\f' || b[k] == '\v')) k++;
+        if (e - k > 6 && memcmp(b + k, ".globl", 6) == 0 && (b[k + 6] == ' ' || b[k + 6] == '\t')) {
+            k += 6;
+            while (k < e && (b[k] == ' ' || b[k] == '\t' || b[k] == '\f' || b[k] == '\v')) k++;
+            NSUInteger s0 = k;
+            while (k < e && b[k] != ' ' && b[k] != '\t' && b[k] != '\r' && b[k] != '\f' && b[k] != '\v') k++;
+            if (k > s0)
+                [names addObject:[[NSString alloc] initWithBytes:b + s0 length:k - s0 encoding:NSUTF8StringEncoding]];
+        }
+        i = e + 1;
+    }
+    return names;
+}
+
 // The scratch directory is this process's alone (its name is unique), so it
 // goes when the process does. Left behind, every run's stayed: 21 GB of them
 // on a Linux gate host, whose /tmp is a RAM disk.
@@ -1770,19 +1798,16 @@ static int linkAndroidShared(const char *argv0, XTCommandLineOptions *opts,
     // Public API = this module's own `.globl`s, gathered BEFORE the runtime is
     // prepended so the runtime's own globals stay private.
     NSMutableSet<NSString *> *exports = [NSMutableSet set];
-    NSRegularExpression *ge = [NSRegularExpression
-        regularExpressionWithPattern:@"(?m)^\\s*\\.globl\\s+(\\S+)" options:0 error:NULL];
-    for (NSTextCheckingResult *m in [ge matchesInString:asmText options:0
-                                                  range:NSMakeRange(0, asmText.length)])
-        [exports addObject:stripSymbolUnderscoreArm64([asmText substringWithRange:[m rangeAtIndex:1]])];
+    for (NSString *gname in globlNames(asmText))
+        [exports addObject:stripSymbolUnderscoreArm64(gname)];
 
     NSString *rtsrc = [NSString stringWithContentsOfFile:rt encoding:NSUTF8StringEncoding error:NULL] ?: @"";
     // libRuntime: built, it exports the runtime it carries (ELF names as they
     // are); a library that takes it links none of its own. As the port.
     if (opts.emitRuntime) {
         rtsrc = runtimeForLibRuntime(rtsrc);
-        for (NSTextCheckingResult *m in [ge matchesInString:rtsrc options:0 range:NSMakeRange(0, rtsrc.length)])
-            [exports addObject:[rtsrc substringWithRange:[m rangeAtIndex:1]]];
+        for (NSString *gname in globlNames(rtsrc))
+            [exports addObject:gname];
     } else if (![lrow.os isEqualToString:@"android"]) {
         NSString *rtLibF = runtimeLibFile(argv0, opts);
         if (rtLibF) {
@@ -2456,18 +2481,16 @@ static int linkArm64Shared(const char *argv0, XTCommandLineOptions *opts,
             // .globls live in rt-macos.s, which we scan separately, so they stay
             // private). Gather them from the library asm before prepending rt.
             NSMutableSet<NSString *> *exports = [NSMutableSet set];
-            NSRegularExpression *ge = [NSRegularExpression
-                regularExpressionWithPattern:@"(?m)^\\s*\\.globl\\s+(\\S+)" options:0 error:NULL];
-            for (NSTextCheckingResult *m in [ge matchesInString:asmText options:0 range:NSMakeRange(0,asmText.length)])
-                [exports addObject:[asmText substringWithRange:[m rangeAtIndex:1]]];
+            for (NSString *gname in globlNames(asmText))
+                [exports addObject:gname];
 
             NSString *rtsrc = [NSString stringWithContentsOfFile:rt encoding:NSUTF8StringEncoding error:NULL];
             // libRuntime: built, it exports the runtime it carries; a library
             // that takes it links none of its own. As the port.
             if (opts.emitRuntime) {
                 rtsrc = runtimeForLibRuntime(rtsrc);
-                for (NSTextCheckingResult *m in [ge matchesInString:rtsrc options:0 range:NSMakeRange(0, rtsrc.length)])
-                    [exports addObject:[rtsrc substringWithRange:[m rangeAtIndex:1]]];
+                for (NSString *gname in globlNames(rtsrc))
+                    [exports addObject:gname];
             } else {
                 NSString *rtLibF = runtimeLibFile(argv0, opts);
                 if (rtLibF) {
@@ -2585,11 +2608,8 @@ static int linkArm64Shared(const char *argv0, XTCommandLineOptions *opts,
     NSArray<NSString *> *rtFiles = arm64ClangRuntime(opts, support, asmText, YES);
     if (!rtFiles) return 1;
     NSMutableString *exportList = [NSMutableString string];
-    NSRegularExpression *globl = [NSRegularExpression
-        regularExpressionWithPattern:@"(?m)^\\s*\\.globl\\s+(\\S+)" options:0 error:NULL];
-    for (NSTextCheckingResult *m in [globl matchesInString:asmText ?: @"" options:0
-                                                     range:NSMakeRange(0, asmText.length)])
-        [exportList appendFormat:@"%@\n", [asmText substringWithRange:[m rangeAtIndex:1]]];
+    for (NSString *gname in globlNames(asmText ?: @""))
+        [exportList appendFormat:@"%@\n", gname];
     NSString *exportsListPath = [xtcTempDir() stringByAppendingPathComponent:@"xtc-lib-exports.txt"];
     [exportList writeToFile:exportsListPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 
@@ -2982,8 +3002,6 @@ static int linkX86_64GlibcShared(const char *argv0, XTCommandLineOptions *opts, 
     // runtime; a library that takes it carries none. As the port.
     NSString *rtLibF = runtimeLibFile(argv0, opts);
     NSMutableSet<NSString *> *rtExports = [NSMutableSet set];
-    NSRegularExpression *rge = [NSRegularExpression
-        regularExpressionWithPattern:@"(?m)^\\s*\\.globl\\s+(\\S+)" options:0 error:NULL];
     for (NSString *n in @[@"rtgen-glibc.s", @"rtfiles-linux.s", @"libmgen-linux.s"]) {
         if (rtLibF) continue;
         NSString *pth = [support stringByAppendingPathComponent:
@@ -2994,8 +3012,8 @@ static int linkX86_64GlibcShared(const char *argv0, XTCommandLineOptions *opts, 
         }
         if (opts.emitRuntime) {
             NSString *t = runtimeForLibRuntime([NSString stringWithContentsOfFile:pth encoding:NSUTF8StringEncoding error:NULL] ?: @"");
-            for (NSTextCheckingResult *m in [rge matchesInString:t options:0 range:NSMakeRange(0, t.length)])
-                [rtExports addObject:[t substringWithRange:[m rangeAtIndex:1]]];
+            for (NSString *gname in globlNames(t))
+                [rtExports addObject:gname];
             pth = [xtcTempDir() stringByAppendingPathComponent:[@"xtc-libruntime-" stringByAppendingString:n]];
             [t writeToFile:pth atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         }
@@ -3033,10 +3051,8 @@ static int linkX86_64GlibcShared(const char *argv0, XTCommandLineOptions *opts, 
     for (NSString *lib in neededLibs) [args addObject:lib];
     // Its own API: the globals the library's module declares.
     NSMutableSet<NSString *> *exports = [NSMutableSet set];
-    NSRegularExpression *ge = [NSRegularExpression
-        regularExpressionWithPattern:@"(?m)^\\s*\\.globl\\s+(\\S+)" options:0 error:NULL];
-    for (NSTextCheckingResult *m in [ge matchesInString:prog options:0 range:NSMakeRange(0, prog.length)])
-        [exports addObject:[prog substringWithRange:[m rangeAtIndex:1]]];
+    for (NSString *gname in globlNames(prog))
+        [exports addObject:gname];
     [exports unionSet:rtExports];
     NSString *exportsPath = [xtcTempDir() stringByAppendingPathComponent:@"xtc-x86_64-glibc-so-exports.txt"];
     [[[exports.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@"\n"]
