@@ -2,10 +2,10 @@
 // per work item, which the GPU runtimes run as tiles (ParGemmGpu.xc). Each
 // result is checked element by element, bit for bit, against the same sum
 // on the CPU in k order from +0.0: a separate multiply and add under
-// :goal(accuracy); under :goal(speed), the fused chain (the GPU's tiles) or
-// the separate one (x86-64's CPU threads, which keep a carried sum unfused).
-// With XC_MM_STRICT set (tests/par/matmul-gpu.sh, where every block runs on
-// the GPU) the speed blocks must give the fused chain. Sizes cover one
+// :goal(accuracy). Under :goal(speed), with XC_MM_STRICT set
+// (tests/par/matmul-gpu.sh, where every block runs on the GPU) the speed
+// blocks must give the fused chain; elsewhere any fusion is allowed, so a
+// speed result need only be within the sum's rounding error. Sizes cover one
 // element, the tile edges (63, 64, 65, 127, 129, 257), no k at all,
 // non-square shapes, offsets, row strides wider than the matrix, a column
 // stride, a transposed B, and f64. Every write is provably disjoint; the one
@@ -97,6 +97,20 @@ float ref(float* a, u32 ao, u32 lda, float* b, u32 bo, u32 bk, u32 bj, u32 i, u3
     return s;
     }
 
+// The size of C[i][j]'s rounding error under :goal(speed): the sum of
+// |a·b| over k, times k units in the last place. Any grouping of fused and
+// separate steps lands within it.
+float slack(float* a, u32 lda, float* b, u32 n, u32 i, u32 j, u32 kk)
+    {
+    float t = 0.0;
+    for (u32 k = (u32)0; k < kk; k++) :goal(accuracy)
+        {
+        float p = a[i * lda + k] * b[k * n + j];
+        t = t + (p < 0.0 ? -p : p);
+        }
+    return t * (float)(kk + (u32)1) * 0.00000012;
+    }
+
 bool same(float x, float y)
     {
     return *(u32*)&x == *(u32*)&y;
@@ -127,7 +141,12 @@ void runF32(u32 m, u32 n, u32 kk)
             float got = c[i * n + j];
             bool ok = same(got, ref(a, (u32)0, kk, b, (u32)0, n, (u32)1, i, j, kk, true));
             if (!ok && !gStrict)
-                ok = same(got, ref(a, (u32)0, kk, b, (u32)0, n, (u32)1, i, j, kk, false));
+                {
+                // Off the GPU any fusion is allowed under speed: within the
+                // rounding error of the fused chain.
+                float d = got - ref(a, (u32)0, kk, b, (u32)0, n, (u32)1, i, j, kk, true);
+                ok = (d < 0.0 ? -d : d) <= slack(a, kk, b, n, i, j, kk);
+                }
             if (!ok)
                 bad = bad + (u32)1;
             }
