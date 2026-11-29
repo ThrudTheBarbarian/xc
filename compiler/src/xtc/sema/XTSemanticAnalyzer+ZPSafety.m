@@ -440,13 +440,22 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
 /****************************************************************************\
 |* A method call has resolved to `m`, declared by the class `owner`. A call to
 |* Object.className() or Object.newInstanceOfClass() switches the class-name
-|* table on (the driver's injectClassNames). As the port's noteClassNameUse.
+|* table on (the driver's injectClassNames). A call to tensor<f32, 2>'s or
+|* tensor<f64, 2>'s matmul asks for the product's kernel (`mm:<E>`). As the
+|* port's noteClassNameUse.
 \****************************************************************************/
 - (void)noteClassNameUseOwner:(nullable NSString*)owner method:(XTMethodDeclNode*)m
     {
     if ([owner isEqualToString:@"Object"] &&
         ([m.methodName isEqualToString:@"className"] || [m.methodName isEqualToString:@"newInstanceOfClass"]))
         self.usesClassNames = YES;
+    if ([m.methodName isEqualToString:@"matmul"] &&
+        ([owner isEqualToString:@"__tensor_f32_2"] || [owner isEqualToString:@"__tensor_f64_2"]))
+        {
+        if (!self.tensorMatmuls)
+            self.tensorMatmuls = [NSMutableSet set];
+        [self.tensorMatmuls addObject:[@"mm:" stringByAppendingString:[owner substringWithRange:NSMakeRange(9, 3)]]];
+        }
     }
 
 /****************************************************************************\

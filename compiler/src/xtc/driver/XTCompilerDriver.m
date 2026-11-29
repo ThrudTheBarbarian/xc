@@ -2452,6 +2452,11 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
         _packRoutines = _packRoutines | wantPack;
         if (wantKernels)
             _tensorKernels = wantKernels;
+        // A tensor's matrix product is a grid block the GPU runtimes run as
+        // their tiles: PAR_MATMUL now, not after another parse.
+        for (NSString* k in wantKernels)
+            if ([k hasPrefix:@"mm:"])
+                _parMatmul = YES;
         [_diagnostics truncateToCount:diagMark];
         return [self frontendPassForFile:inputFile];
         }

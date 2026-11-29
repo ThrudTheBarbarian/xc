@@ -349,9 +349,24 @@ class ParGemm : ParChunk
     // in tiles; false when the nest must run instead. esz: bytes per element.
     static bool drive(pointer k, pointer a, pointer b, pointer c, u64 mn, u32 kk, u32 lda, u32 ldb, u32 ldc, u32 esz)
         {
+        return ParGemm.driveOn(k, a, b, c, mn, kk, lda, ldb, ldc, esz, (u32)0);
+        }
+
+    // drive, with `how`: bit 0 (held), its tiles run by Par.runCpu, for a
+    // caller that already holds the par runtime (a block the runtime is
+    // running on the CPU), where Par.run would run them on the calling
+    // thread alone; bit 1 (vec), `k` runs on the cores' own vector units, not
+    // a matrix unit (the exact loops of TensorPar.xc), so the threads, the
+    // size below which one call does, and the copying of B's panels are
+    // NEON's. (One word, not two bools: an arm64 bool passed on the stack
+    // is read as a word.)
+    static bool driveOn(pointer k, pointer a, pointer b, pointer c, u64 mn, u32 kk, u32 lda, u32 ldb, u32 ldc, u32 esz, u32 how)
+        {
+        bool held = (how & (u32)1) != (u32)0;
+        bool vec = (how & (u32)2) != (u32)0;
         u32 m = (u32)(mn & (u64)4294967295);
         u32 n = (u32)(mn >> (u64)32);
-        if ((u64)m * (u64)n * (u64)kk < ParGemm.threshold())
+        if ((u64)m * (u64)n * (u64)kk < (vec ? (u64)524288 : ParGemm.threshold()))
             return ParGemm.call(k, a, b, c, mn, kk, lda, ldb, ldc);
         ParGemm* g = new ParGemm();
         g._k = k;
@@ -372,7 +387,7 @@ class ParGemm : ParChunk
         // then its columns to the preferred (32 rows, 64 columns where the
         // kernel does not say). The columns first: the threads that share a
         // column of tiles each copy its panel of B.
-        i64 cap = (i64)ParGemm.workers((u64)m * (u64)n * (u64)kk, esz);
+        i64 cap = vec ? (i64)0 : (i64)ParGemm.workers((u64)m * (u64)n * (u64)kk, esz);
         i64 want = (i64)4 * (cap > (i64)0 ? cap : (i64)Par.threads());
         u32 pr = ParGemm.prefRows(esz);
         u32 pc = ParGemm.prefCols(esz);
@@ -383,7 +398,7 @@ class ParGemm : ParChunk
         while (g._tn / (u32)2 >= pc && ParGemm.count(m, g._tm) * ParGemm.count(n, g._tn) < want)
             g._tn = ((g._tn / (u32)2) / pc) * pc;
         g._mt = (m + g._tm - (u32)1) / g._tm;
-        g._pack = ParGemm.packs(ldb, esz);
+        g._pack = vec ? (u64)ldb * (u64)esz >= (u64)16384 : ParGemm.packs(ldb, esz);
         g._pk = (pointer)0;
         g._ptj = (u32)4294967295;
         u32 nt = (n + g._tn - (u32)1) / g._tn;
@@ -399,8 +414,234 @@ class ParGemm : ParChunk
         if (!ParGemm.call(k, a, b, c, (u64)1 | ((u64)cols0 << (u64)32), kk, lda, ldb, ldc))
             return false;
         g._fail = (i32)0;
-        Par.run((ParChunk*)g, (i64)0, g._items);
+        if (held)
+            Par.runCpu((ParChunk*)g, (i64)0, g._items);
+        else
+            Par.run((ParChunk*)g, (i64)0, g._items);
         g.unpack();
         return g._fail == (i32)0;
         }
+
+#if PAR_MATMUL
+    // A tensor's matrix product (tensor<T, 2>.matmul) on the CPU. The
+    // compiler writes it as a par block over the storages' elements, which a
+    // GPU runs as ParGemmGpu's tiles; where the runtime runs it on the CPU
+    // instead (its choice, XC_PAR, or a GPU that cannot), Par.runCpu hands it
+    // here, and it runs as C's tiles on the threads, each tile a call of the
+    // unit's tile function (TensorPar.xc): a kernel call, or exact loops where
+    // the kernel would fuse what the block's goal keeps apart. The functions,
+    // registered by the unit as the block is reached: f32, f64, then the same
+    // for a block whose goal is speed.
+    static pointer _tt0;
+    static pointer _tt1;
+    static pointer _tt2;
+    static pointer _tt3;
+
+    static void tensorTile(u32 which, pointer f)
+        {
+        if (which == (u32)0)
+            _tt0 = f;
+        else if (which == (u32)1)
+            _tt1 = f;
+        else if (which == (u32)2)
+            _tt2 = f;
+        else
+            _tt3 = f;
+        }
+
+    // The tile function for a block named tensor_matmul_<f32|f64>[_speed],
+    // or null for any other block.
+    static pointer tensorTileOf(u8* nm)
+        {
+        u8* want = "tensor_matmul_f";
+        for (u32 i = (u32)0; i < (u32)15; i = i + (u32)1)
+            if (nm[i] != want[i])
+                return (pointer)0;
+        u32 which = (u32)0;
+        if (nm[15] == (u8)'6' && nm[16] == (u8)'4')
+            which = (u32)1;
+        else if (nm[15] != (u8)'3' || nm[16] != (u8)'2')
+            return (pointer)0;
+        if (nm[17] == (u8)'_')
+            which = which + (u32)2;
+        else if (nm[17] != (u8)0)
+            return (pointer)0;
+        return which == (u32)0 ? _tt0 : which == (u32)1 ? _tt1 : which == (u32)2 ? _tt2 : _tt3;
+        }
+
+    // Par.runCpu's look at a block: true when it was a tensor's matrix
+    // product and has run here, over the work items [lo, hi) (row-major
+    // elements of C). The block's arrays and strides come from its ` mm=`
+    // word (ParGemmGpu.descOf); a stride or index past 31 bits, or
+    // XC_PAR_MATMUL=0, leaves the block to run as it is.
+    static bool tensorRun(ParChunk* proto, i64 lo, i64 hi)
+        {
+        if (_tt0 == (pointer)0 && _tt1 == (pointer)0 && _tt2 == (pointer)0 && _tt3 == (pointer)0)
+            return false;
+        pointer f = ParGemm.tensorTileOf(proto.parName());
+        if (f == (pointer)0)
+            return false;
+        ParMMDesc* d = ParGemmGpu.descOf(proto.gpuSource());
+        if (d == (ParMMDesc*)0)
+            return false;
+        u8* obj = proto.objBytes();
+        i64 v[12];
+        for (u32 i = (u32)0; i < (u32)12; i = i + (u32)1)
+            {
+            v[i] = i == (u32)1 && d._kind[i] == (u32)2 ? (i64)0 : d.value(obj, i);
+            if (v[i] < (i64)0)
+                return false;
+            }
+        if (v[0] <= (i64)0 || lo < (i64)0 || hi <= lo)
+            return false;
+        pointer a = *(pointer*)(obj + d._fa);
+        pointer b = *(pointer*)(obj + d._fb);
+        pointer c = *(pointer*)(obj + d._fc);
+#if ARCH_arm64
+        // arm64's tile functions for accuracy are the exact loops.
+        bool vec = f == _tt0 || f == _tt1;
+#else
+        bool vec = false;
+#endif
+        return ParGemm.tensorProduct(f, d._esz, a, b, c, &v[0], lo, hi,
+                                     (ParDevice.oneThread(proto) ? (u32)1 : (u32)0) | (vec ? (u32)2 : (u32)0));
+        }
+
+    // Elements of `esz` bytes: dst[i * w + j] = src[o + i * y + j * x] for
+    // rows i < rows and columns j < cols.
+    static void gather(pointer dst, pointer src, u64 esz, i64 o, i64 y, i64 x, i64 rows, i64 cols)
+        {
+        for (i64 i = (i64)0; i < rows; i = i + (i64)1)
+            for (i64 j = (i64)0; j < cols; j = j + (i64)1)
+                {
+                u64 at = (u64)(o + i * y + j * x) * esz;
+                u64 to = (u64)(i * cols + j) * esz;
+                if (esz == (u64)8)
+                    *(u64*)((u8*)dst + to) = *(u64*)((u8*)src + at);
+                else
+                    *(u32*)((u8*)dst + to) = *(u32*)((u8*)src + at);
+                }
+        }
+
+    // C = A * B over the work items [lo, hi) of a grid v[0] wide: the
+    // twelve scalars of the block's word in v (W, H, K, then each array's
+    // offset and strides: A's oA, yA, kA; B's oB, kB, xB; C's oC, yC, xC).
+    // The tile function takes A and B with their k and column strides 1, and
+    // C with its column stride 1: an array laid out otherwise is copied
+    // first (C after). A range that starts or ends inside a row runs that
+    // row's columns as tiles of one row. `how`: bit 0, on this thread;
+    // bit 1, f runs on the vector units (driveOn).
+    static bool tensorProduct(pointer f, u32 esz, pointer a, pointer b, pointer c, i64* v, i64 lo, i64 hi, u32 how)
+        {
+        bool alone = (how & (u32)1) != (u32)0;
+        bool vec = (how & (u32)2) != (u32)0;
+        u64 e = (u64)esz;
+        i64 w = v[0];
+        i64 kk = v[2];
+        i64 r0 = lo / w;
+        i64 c0 = lo % w;
+        i64 r1 = hi / w;
+        i64 c1 = hi % w;
+        // The rows the range touches, the last one partly when c1 > 0.
+        i64 rows = (c1 > (i64)0 ? r1 + (i64)1 : r1) - r0;
+        pointer pa = (pointer)((u8*)a + (u64)(v[3] + r0 * v[4]) * e);
+        i64 lda = v[4];
+        pointer ta = (pointer)0;
+        if (v[5] != (i64)1 && kk > (i64)0)
+            {
+            ta = malloc((u64)(rows * kk) * e);
+            if (ta == (pointer)0)
+                return false;
+            ParGemm.gather(ta, a, e, v[3] + r0 * v[4], v[4], v[5], rows, kk);
+            pa = ta;
+            lda = kk;
+            }
+        pointer pb = (pointer)((u8*)b + (u64)v[6] * e);
+        i64 ldb = v[7];
+        pointer tb = (pointer)0;
+        if (v[8] != (i64)1 && kk > (i64)0)
+            {
+            tb = malloc((u64)(kk * w) * e);
+            if (tb == (pointer)0)
+                {
+                if (ta != (pointer)0)
+                    free(ta);
+                return false;
+                }
+            ParGemm.gather(tb, b, e, v[6], v[7], v[8], kk, w);
+            pb = tb;
+            ldb = w;
+            }
+        pointer pc = (pointer)((u8*)c + (u64)(v[9] + r0 * v[10]) * e);
+        i64 ldc = v[10];
+        pointer tc = (pointer)0;
+        if (v[11] != (i64)1)
+            {
+            tc = malloc((u64)(rows * w) * e);
+            if (tc == (pointer)0)
+                {
+                if (ta != (pointer)0)
+                    free(ta);
+                if (tb != (pointer)0)
+                    free(tb);
+                return false;
+                }
+            pc = tc;
+            ldc = w;
+            }
+        u32 k32 = (u32)kk;
+        u32 la = (u32)lda;
+        u32 lb = (u32)ldb;
+        u32 lc = (u32)ldc;
+        // The first row from c0, to the range's end when it ends there too.
+        i64 full0 = r0;
+        if (c0 > (i64)0)
+            {
+            i64 end = r1 == r0 ? c1 : w;
+            ParGemm.call(f, pa, (pointer)((u8*)pb + (u64)c0 * e), (pointer)((u8*)pc + (u64)c0 * e),
+                         (u64)1 | ((u64)(end - c0) << (u64)32), k32, la, lb, lc);
+            full0 = r0 + (i64)1;
+            }
+        // The whole rows between.
+        if (r1 > full0)
+            {
+            u64 off = (u64)(full0 - r0);
+            pointer ra = (pointer)((u8*)pa + off * (u64)lda * e);
+            pointer rc = (pointer)((u8*)pc + off * (u64)ldc * e);
+            u64 mn = (u64)(r1 - full0) | ((u64)w << (u64)32);
+            if (alone)
+                ParGemm.call(f, ra, pb, rc, mn, k32, la, lb, lc);
+            else
+                ParGemm.driveOn(f, ra, pb, rc, mn, k32, la, lb, lc, esz, vec ? (u32)3 : (u32)1);
+            }
+        // The last row's first c1 columns, when the range ends inside it.
+        if (c1 > (i64)0 && r1 > r0)
+            {
+            u64 off = (u64)(r1 - r0);
+            ParGemm.call(f, (pointer)((u8*)pa + off * (u64)lda * e), pb, (pointer)((u8*)pc + off * (u64)ldc * e),
+                         (u64)1 | ((u64)c1 << (u64)32), k32, la, lb, lc);
+            }
+        // C's elements in the range, from the copy.
+        if (tc != (pointer)0)
+            {
+            for (i64 t = lo; t < hi; t = t + (i64)1)
+                {
+                i64 i = t / w;
+                i64 j = t % w;
+                u64 to = (u64)(v[9] + i * v[10] + j * v[11]) * e;
+                u64 at = (u64)((i - r0) * w + j) * e;
+                if (esz == (u32)8)
+                    *(u64*)((u8*)c + to) = *(u64*)((u8*)tc + at);
+                else
+                    *(u32*)((u8*)c + to) = *(u32*)((u8*)tc + at);
+                }
+            free(tc);
+            }
+        if (ta != (pointer)0)
+            free(ta);
+        if (tb != (pointer)0)
+            free(tb);
+        return true;
+        }
+#endif
     }

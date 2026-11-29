@@ -111,6 +111,8 @@ static void XTKLeaves(NSArray<NSString*>* tk, NSMutableArray<NSString*>* kind, N
 
 + (NSArray<NSString*>*)tensorKernelClasses:(NSString*)sig
     {
+    if ([sig hasPrefix:@"mm:"])
+        return @[ XTKClass(XTKAfter(sig, 1), 2) ];
     NSArray<NSString*>* tk = [sig componentsSeparatedByString:@" "];
     NSMutableArray<NSString*>* kind = [NSMutableArray array];
     NSMutableArray<NSString*>* elem = [NSMutableArray array];
@@ -574,6 +576,52 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
     }
 
 /****************************************************************************\
+|* The kernel of tensor<E, 2>.matmul (`mm:<E>`, E f32 or f64): C = A * B,
+|* each tensor its storage, offset and two strides, m x n x kk. Each element
+|* is the sum in k order from +0.0, a multiply and an add each rounded
+|* unless the unit's goal is speed. A small product (under 32768
+|* multiply-adds), and one whose indices pass 31 bits, runs on the calling
+|* thread; any other is a par block over the storages' elements, one
+|* element a work item, which the GPU runtimes run as their tiles of C
+|* (ParGemmGpu.xc: the block's shape is the one their recogniser takes) and
+|* the CPU as its tiles on the threads (ParGemm.tensorRun, with the tile
+|* function _xt_tmm_use_… registers). The block's name says its element type
+|* and goal. Mirrored in the port's parser, text for text.
+\****************************************************************************/
+static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
+    {
+    BOOL speed = goal == 1;
+    NSString* g = speed ? @" :goal(speed)" : @" :goal(accuracy)";
+    NSString* z = [e isEqualToString:@"f64"] ? @"0.0d" : @"0.0";
+    NSString* sfx = speed ? @"_speed" : @"";
+    NSMutableString* s = [NSMutableString string];
+    [s appendFormat:@"void __tmm_%@(TensorStorage* sc, u64 oc, u64 yc, u64 xc, TensorStorage* sa, u64 oa, u64 ya, u64 ka, "
+                    @"TensorStorage* sb, u64 ob, u64 kb, u64 xb, u64 m, u64 n, u64 kk)\n{\n",
+                    e];
+    [s appendFormat:@"if (m == 0 || n == 0)\nreturn;\nsimd: %@* c = (simd: %@*)sc.data;\n", e, e];
+    [s appendFormat:@"if (kk == 0)\n{\nfor (u64 i = 0; i < m; i++) : serial\nfor (u64 j = 0; j < n; j++)\n"
+                    @"c[oc + i * yc + j * xc] = %@;\nreturn;\n}\n",
+                    z];
+    [s appendFormat:@"simd: %@* a = (simd: %@*)sa.data;\nsimd: %@* b = (simd: %@*)sb.data;\n", e, e, e, e];
+    [s appendString:@"u64 la = oa + (m - 1) * ya + (kk - 1) * ka;\nu64 lb = ob + (kk - 1) * kb + (n - 1) * xb;\n"
+                    @"u64 lc = oc + (m - 1) * yc + (n - 1) * xc;\n"
+                    @"if (m * n * kk < 32768 || la >= 2147483647 || lb >= 2147483647 || lc >= 2147483647 || m >= 2147483647 || "
+                    @"n >= 2147483647 || kk >= 2147483647)\n{\n"];
+    [s appendFormat:@"for (u64 i = 0; i < m; i++) : serial\nfor (u64 j = 0; j < n; j++)\n{\n%@ s = %@;\n"
+                    @"for (u64 k = 0; k < kk; k++)%@\ns = s + a[oa + i * ya + k * ka] * b[ob + k * kb + j * xb];\n"
+                    @"c[oc + i * yc + j * xc] = s;\n}\nreturn;\n}\n",
+                    e, z, g];
+    [s appendString:@"u32 m32 = (u32)m;\nu32 n32 = (u32)n;\nu32 k32 = (u32)kk;\nu32 oa32 = (u32)oa;\nu32 ya32 = (u32)ya;\n"
+                    @"u32 ka32 = (u32)ka;\nu32 ob32 = (u32)ob;\nu32 kb32 = (u32)kb;\nu32 xb32 = (u32)xb;\nu32 oc32 = (u32)oc;\n"
+                    @"u32 yc32 = (u32)yc;\nu32 xc32 = (u32)xc;\n"];
+    [s appendFormat:@"_xt_tmm_use_%@%@();\npar tensor_matmul_%@%@ :grid(n32, m32)%@\n{\n%@ s = %@;\n"
+                    @"for (u32 k = 0; k < k32; k++)\ns = s + a[oa32 + par.y * ya32 + k * ka32] * b[ob32 + k * kb32 + par.x * xb32];\n"
+                    @"c[oc32 + par.y * yc32 + par.x * xc32] = s;\n}\n}\n",
+                    e, sfx, e, sfx, g, e, z];
+    return s;
+    }
+
+/****************************************************************************\
 |* A kernel as par blocks (T3b), so a tensor expression runs where par
 |* decides: the CPU's threads, a GPU (Metal, CUDA, Vulkan, WebGPU), or the
 |* calling thread. Each helper below holds the loop over the result's
@@ -597,6 +645,8 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
 \****************************************************************************/
 + (NSString*)tensorKernelSource:(NSString*)sig goal:(NSUInteger)goal
     {
+    if ([sig hasPrefix:@"mm:"])
+        return XTKMatmulSource(XTKAfter(sig, 1), goal);
     NSArray<NSString*>* tk = [sig componentsSeparatedByString:@" "];
     NSMutableArray<NSString*>* kind = [NSMutableArray array];
     NSMutableArray<NSString*>* elem = [NSMutableArray array];

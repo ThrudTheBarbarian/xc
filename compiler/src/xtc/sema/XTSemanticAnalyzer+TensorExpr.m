@@ -748,6 +748,8 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
             if (t.full)
                 [out addObject:t.full];
             }
+    if (self.tensorMatmuls)
+        [out unionSet:self.tensorMatmuls];
     return [out.allObjects sortedArrayUsingSelector:@selector(compare:)];
     }
 

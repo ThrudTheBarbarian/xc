@@ -2747,6 +2747,10 @@ static BOOL gEmitsWGSL = NO;
                     continue;
                 [hdr appendFormat:@" buf=%u:%lu:%u", fl[k].byteOffset, (unsigned long)(k - 3), e.byteWidth];
                 }
+            // A tensor's matrix product: its arrays and strides, which the
+            // CPU's tiles read (ParGemm.tensorRun) when no GPU form takes it.
+            if (tensorKernel)
+                [hdr appendString:XTParMatMulWords(f)];
             // A block writing f4 arrays: the parity its chunks start on.
             if (gParPairs[cls])
                 [hdr appendFormat:@" pairs=%ld", (long)gParPairs[cls].integerValue];

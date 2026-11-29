@@ -230,7 +230,12 @@ void main(void)
         hasAt = hasAt || wantAt;
         packR = packR | wantPack;
         if (wantKernels != (Array*)0)
+            {
             kernels = wantKernels;
+            for (u32 q = (u32)0; q < wantKernels.count(); q = q + (u32)1)
+                if (((String*)wantKernels.get(q)).hasPrefix(String.withCString("mm:")))
+                    matmul = true;
+            }
         }
 
     // --dump-vslots mirrors XTC_DUMP_VSLOTS on xtc-fe, so the two slot

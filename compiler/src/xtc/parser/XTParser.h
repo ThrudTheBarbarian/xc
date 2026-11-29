@@ -121,11 +121,14 @@ NS_ASSUME_NONNULL_BEGIN
 // The class source of a tensor class name, or nil for a name that is not one.
 + (nullable NSString*)tensorClassSource:(NSString*)name;
 // …with the views the unit takes: its slice patterns, and the ranks it
-// views or reshapes to and broadcasts to.
+// views or reshapes to and broadcasts to; and, for tensor<f32, 2> and
+// tensor<f64, 2> in a unit that calls matmul, its methods: 1 placeholders,
+// 2 calling the product's kernel.
 + (nullable NSString*)tensorClassSource:(NSString*)name
                                patterns:(NSArray<NSString*>*)patterns
                              shapeRanks:(NSIndexSet*)shapeRanks
-                             bcastRanks:(NSIndexSet*)bcastRanks;
+                             bcastRanks:(NSIndexSet*)bcastRanks
+                                 matmul:(NSUInteger)matmul;
 // A tensor expression's kernel (XTParser+TensorKernels.m): its function's
 // name, the tensor classes it uses, and its source, from its signature.
 + (NSString*)tensorKernelName:(NSString*)sig;

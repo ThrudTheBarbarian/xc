@@ -291,6 +291,8 @@
 // the nodes a larger tree took in.
 @property(nonatomic, nullable) NSMapTable* tensorTrees;
 @property(nonatomic, nullable) NSHashTable* tensorAbsorbed;
+// The matrix products a call of tensor<E, 2>.matmul needs (`mm:<E>`).
+@property(nonatomic, nullable) NSMutableSet<NSString*>* tensorMatmuls;
 // Function names whose only free declaration is an AUTO-IMPORTED C proto
 // (XTFunctionDeclNode.isCImport — the DWARF libc import). Bare-call
 // resolution demotes these below a matching `use`-promoted static: libc's

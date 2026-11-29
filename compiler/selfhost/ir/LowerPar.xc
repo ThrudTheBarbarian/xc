@@ -5185,6 +5185,10 @@ class ParMMScan
                 msl.appendCString(":");
                 msl.append(String.withU32(self.irWidth(e)));
                 }
+            // A tensor's matrix product: its arrays and strides, which the
+            // CPU's tiles read (ParGemm.tensorRun) when no GPU form takes it.
+            if (tensorKernel)
+                msl.append(ParMMScan.words(self, f));
             // A block writing f4 arrays: the parity its chunks start on.
             Object* pp = _parPairs != (Map*)0 ? _parPairs.get((Hashable*)fcls) : (Object*)0;
             if (pp != (Object*)0)

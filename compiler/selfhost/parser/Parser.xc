@@ -1897,10 +1897,27 @@ class Parser
         for (u32 k = (u32)0; k < names.count(); k = k + (u32)1)
             addTypeName((String*)names.get(k));
         if (names.count() > (u32)0 && _tensorReady) {
+            // A call `x.matmul(…)`: the rank-2 f32 and f64 classes get the
+            // methods, computing once sema has asked for their kernels.
+            bool mmCalled = false;
+            for (u32 i = (u32)0; i + (u32)2 < _tokens.count() && !mmCalled; i = i + (u32)1) {
+                Token* t0 = (Token*)_tokens.get(i);
+                Token* t1 = (Token*)_tokens.get(i + (u32)1);
+                if (t0.type() == (u16)tokDot && t1.type() == (u16)tokIdentifier && Parser._same(t1.value(), "matmul")
+                    && ((Token*)_tokens.get(i + (u32)2)).type() == (u16)tokLParen)
+                    mmCalled = true;
+            }
             String* src = new String();
             for (u32 k = (u32)0; k < names.count(); k = k + (u32)1) {
-                String* c = Parser.tensorClassSourceWith((String*)names.get(k), _tensorPatterns, _tensorShapeRanks,
-                                                         _tensorBcastRanks);
+                String* nm = (String*)names.get(k);
+                u32 mm = (u32)0;
+                if (mmCalled && (Parser._same(nm, "__tensor_f32_2") || Parser._same(nm, "__tensor_f64_2"))) {
+                    mm = (u32)1;
+                    String* want = String.withFormat("mm:%s", nm.substringBytes((u32)9, (u32)3).cString());
+                    if (_tensorKernels != (Array*)0 && Parser.tkHas(_tensorKernels, want.cString()))
+                        mm = (u32)2;
+                }
+                String* c = Parser.tensorClassSourceWith(nm, _tensorPatterns, _tensorShapeRanks, _tensorBcastRanks, mm);
                 if (c != (String*)0) src.append(c);
             }
             // Each kernel's block class is a type name before its tokens are
@@ -2007,6 +2024,11 @@ class Parser
     // first, then its operands'.
     Array* tensorKernelClasses(String* sig)
     {
+        if (sig.hasPrefix(String.withCString("mm:"))) {
+            Array* mo = new Array();
+            mo.add((Object*)Parser.tkClass(Parser.tkAfter(sig, (u32)1), (u32)2));
+            return mo;
+        }
         Array* tk = sig.splitOnByte((u8)' ');
         tkLeaves(tk);
         Array* out = new Array();
@@ -2188,11 +2210,45 @@ class Parser
         return t;
     }
 
+    // The kernel of tensor<E, 2>.matmul (`mm:<E>`), as the reference's
+    // XTKMatmulSource (which explains).
+    static String* tkMatmulSource(String* es, u32 goal)
+    {
+        bool speed = goal == (u32)1;
+        string e = es.cString();
+        string g = speed ? " :goal(speed)" : " :goal(accuracy)";
+        string z = Parser._same(es, "f64") ? "0.0d" : "0.0";
+        string sfx = speed ? "_speed" : "";
+        String* s = new String();
+        s.appendFormat("void __tmm_%s(TensorStorage* sc, u64 oc, u64 yc, u64 xc, TensorStorage* sa, u64 oa, u64 ya, u64 ka, ", e);
+        s.appendCString("TensorStorage* sb, u64 ob, u64 kb, u64 xb, u64 m, u64 n, u64 kk)\n{\n");
+        s.appendFormat("if (m == 0 || n == 0)\nreturn;\nsimd: %s* c = (simd: %s*)sc.data;\n", e, e);
+        s.appendFormat("if (kk == 0)\n{\nfor (u64 i = 0; i < m; i++) : serial\nfor (u64 j = 0; j < n; j++)\n"
+                       "c[oc + i * yc + j * xc] = %s;\nreturn;\n}\n", z);
+        s.appendFormat("simd: %s* a = (simd: %s*)sa.data;\nsimd: %s* b = (simd: %s*)sb.data;\n", e, e, e, e);
+        s.appendCString("u64 la = oa + (m - 1) * ya + (kk - 1) * ka;\nu64 lb = ob + (kk - 1) * kb + (n - 1) * xb;\n"
+                        "u64 lc = oc + (m - 1) * yc + (n - 1) * xc;\n"
+                        "if (m * n * kk < 32768 || la >= 2147483647 || lb >= 2147483647 || lc >= 2147483647 || m >= 2147483647 || "
+                        "n >= 2147483647 || kk >= 2147483647)\n{\n");
+        s.appendFormat("for (u64 i = 0; i < m; i++) : serial\nfor (u64 j = 0; j < n; j++)\n{\n%s s = %s;\n"
+                       "for (u64 k = 0; k < kk; k++)%s\ns = s + a[oa + i * ya + k * ka] * b[ob + k * kb + j * xb];\n"
+                       "c[oc + i * yc + j * xc] = s;\n}\nreturn;\n}\n", e, z, g);
+        s.appendCString("u32 m32 = (u32)m;\nu32 n32 = (u32)n;\nu32 k32 = (u32)kk;\nu32 oa32 = (u32)oa;\nu32 ya32 = (u32)ya;\n"
+                        "u32 ka32 = (u32)ka;\nu32 ob32 = (u32)ob;\nu32 kb32 = (u32)kb;\nu32 xb32 = (u32)xb;\nu32 oc32 = (u32)oc;\n"
+                        "u32 yc32 = (u32)yc;\nu32 xc32 = (u32)xc;\n");
+        s.appendFormat("_xt_tmm_use_%s%s();\npar tensor_matmul_%s%s :grid(n32, m32)%s\n{\n%s s = %s;\n"
+                       "for (u32 k = 0; k < k32; k++)\ns = s + a[oa32 + par.y * ya32 + k * ka32] * b[ob32 + k * kb32 + par.x * xb32];\n"
+                       "c[oc32 + par.y * yc32 + par.x * xc32] = s;\n}\n}\n", e, sfx, e, sfx, g, e, z);
+        return s;
+    }
+
     // A kernel as par blocks (T3b), as the reference's tensorKernelSource:goal:
     // (which explains); a write into an f4 destination keeps the CPU block
     // (tensorChunkKernelSource).
     String* tensorKernelSource(String* sig)
     {
+        if (sig.hasPrefix(String.withCString("mm:")))
+            return Parser.tkMatmulSource(Parser.tkAfter(sig, (u32)1), _goalDefault);
         Array* tk = sig.splitOnByte((u8)' ');
         String* h = Types.tensorKernelName(sig);
         String* head = (String*)tk.get((u32)0);
@@ -2928,12 +2984,45 @@ class Parser
     // a tensor class. The reference writes the same text.
     static String* tensorClassSource(String* name)
     {
-        return Parser.tensorClassSourceWith(name, new Array(), (u32)0, (u32)0);
+        return Parser.tensorClassSourceWith(name, new Array(), (u32)0, (u32)0, (u32)0);
+    }
+
+    // matmul on a tensor<f32, 2> or tensor<f64, 2>, as the reference's
+    // XTTensorMatmulSource (which explains): `real` once sema has asked for
+    // the product's kernel, else methods of the same shape that compute
+    // nothing.
+    static String* tensorMatmulSource(String* name, String* elem, bool real)
+    {
+        string N = name.cString();
+        string E = elem.cString();
+        String* s = new String();
+        if (!real) {
+            s.appendFormat("%s matmul(%s b)\n{\n%s c;\nreturn c;\n}\nvoid matmul(%s a, %s b)\n{\n}\n", N, N, N, N, N);
+            return s;
+        }
+        s.appendFormat("%s matmul(%s b)\n{\nif (_shape[1] != b._shape[0])\n", N, N);
+        s.appendCString("_xt_tensor_fail_matmul(_shape[0], _shape[1], b._shape[0], b._shape[1]);\n");
+        s.appendFormat("%s c = %s_make(_shape[0], b._shape[1]);\n", N, N);
+        s.appendFormat("__tmm_%s(c._storage, 0, c._stride[0], 1, _storage, _offset, _stride[0], _stride[1], b._storage, b._offset, ", E);
+        s.appendCString("b._stride[0], b._stride[1], _shape[0], b._shape[1], _shape[1]);\nreturn c;\n}\n");
+        s.appendFormat("void matmul(%s a, %s b)\n{\nif (a._shape[1] != b._shape[0])\n", N, N);
+        s.appendCString("_xt_tensor_fail_matmul(a._shape[0], a._shape[1], b._shape[0], b._shape[1]);\n");
+        s.appendCString("if (_shape[0] != a._shape[0] || _shape[1] != b._shape[1])\n");
+        s.appendCString("_xt_tensor_fail_matmul_into(_shape[0], _shape[1], a._shape[0], b._shape[1]);\n");
+        s.appendFormat("if (_storage == a._storage || _storage == b._storage || self.__repeats())\n{\n%s t = a.matmul(b);\n", N);
+        s.appendFormat("%s* p = (%s*)_storage.data;\n%s* q = (%s*)t._storage.data;\n", E, E, E, E);
+        s.appendCString("for (u64 i = 0; i < _shape[0]; i++)\nfor (u64 j = 0; j < _shape[1]; j++)\n");
+        s.appendCString("p[_offset + i * _stride[0] + j * _stride[1]] = q[i * _shape[1] + j];\nreturn;\n}\n");
+        s.appendFormat("__tmm_%s(_storage, _offset, _stride[0], _stride[1], a._storage, a._offset, a._stride[0], a._stride[1], ", E);
+        s.appendCString("b._storage, b._offset, b._stride[0], b._stride[1], _shape[0], _shape[1], a._shape[1]);\n}\n");
+        return s;
     }
 
     // …with the views the unit takes: its slice patterns, and the ranks it
-    // views or reshapes to and broadcasts to (bit r for rank r).
-    static String* tensorClassSourceWith(String* name, Array* patterns, u32 shapeRanks, u32 bcastRanks)
+    // views or reshapes to and broadcasts to (bit r for rank r); and, for
+    // tensor<f32, 2> and tensor<f64, 2> in a unit that calls matmul, its
+    // methods: 1 placeholders, 2 calling the product's kernel.
+    static String* tensorClassSourceWith(String* name, Array* patterns, u32 shapeRanks, u32 bcastRanks, u32 matmul)
     {
         if (!name.hasPrefix(String.withCString("__tensor_"))) return (String*)0;
         String* body = name.substringFromByte((u32)9);
@@ -3013,6 +3102,8 @@ class Parser
         String* ae = Es;
         if (f4) ae = String.withCString("f4[]");
         s.append(Parser.tensorViewSource(name, rank, bits, ae, count, patterns, shapeRanks, bcastRanks));
+        if (matmul != (u32)0 && rank == (u32)2 && (Parser._same(elem, "f32") || Parser._same(elem, "f64")))
+            s.append(Parser.tensorMatmulSource(name, elem, matmul == (u32)2));
         s.appendCString("}\n");
         s.append(mk);
         return s;
@@ -10857,6 +10948,25 @@ class Parser
             return tensorConstantShape(n.kid((u32)0));
         if (k == (u16)nkMethodCall) {
             u32 args = (u32)n.num();
+            // x.transpose() and a.matmul(b) of known rank-2 shapes.
+            if (Parser._same(n.name(), "transpose") && args == (u32)0 && n.kidCount() > (u32)0) {
+                Array* t = tensorConstantShape(n.kid((u32)0));
+                if (t == (Array*)0 || t.count() != (u32)2) return (Array*)0;
+                Array* tr = new Array();
+                tr.add(t.get((u32)1));
+                tr.add(t.get((u32)0));
+                return tr;
+            }
+            if (Parser._same(n.name(), "matmul") && args == (u32)1 && n.kidCount() > (u32)1) {
+                Array* ma = tensorConstantShape(n.kid((u32)0));
+                Array* mb = ma != (Array*)0 && ma.count() == (u32)2 ? tensorConstantShape(n.kid((u32)1)) : (Array*)0;
+                if (mb == (Array*)0 || mb.count() != (u32)2 || Parser.tensorAt(ma, (u32)1) != Parser.tensorAt(mb, (u32)0))
+                    return (Array*)0;
+                Array* mo = new Array();
+                mo.add(ma.get((u32)0));
+                mo.add(mb.get((u32)1));
+                return mo;
+            }
             if (n.kidCount() == 0 || n.kid((u32)0).kind() != (u16)nkIdent || !Parser._same(n.kid((u32)0).name(), "Math")
                 || args == 0 || args > 2 || n.kidCount() < args + (u32)1)
                 return (Array*)0;
@@ -10904,6 +11014,37 @@ class Parser
         return a != (Node*)0 && a.kind() == (u16)nkInt && !a.nilLit();
     }
 
+    // `a.matmul(b)` and `c.matmul(a, b)` whose shapes are known as it parses:
+    // a's columns must equal b's rows, and c must have the product's shape.
+    // As the reference's tensorCheckConstantMatmul.
+    void tensorCheckConstantMatmul(Node* call)
+    {
+        u32 argc = (u32)call.num();
+        if (_tensorNames == (Array*)0 || _tensorNames.count() == (u32)0 || argc == (u32)0 || argc > (u32)2
+            || call.kidCount() < argc + (u32)1)
+            return;
+        bool into = argc == (u32)2;
+        Array* a = tensorConstantShape(into ? call.kid((u32)1) : call.kid((u32)0));
+        Array* b = a != (Array*)0 && a.count() == (u32)2 ? tensorConstantShape(into ? call.kid((u32)2) : call.kid((u32)1)) : (Array*)0;
+        if (b == (Array*)0 || b.count() != (u32)2) return;
+        Token* at = Token.with((u16)tokIdentifier, call.name(), call.line(), call.col());
+        at.setFileId(call.fileId());
+        if (Parser.tensorAt(a, (u32)1) != Parser.tensorAt(b, (u32)0)) {
+            tensorDeferError(String.withFormat("matmul of a %s tensor by a %s one: the first's columns must equal the second's rows",
+                                               Parser.tensorShapeText(a).cString(), Parser.tensorShapeText(b).cString()), at);
+            return;
+        }
+        Array* c = into ? tensorConstantShape(call.kid((u32)0)) : (Array*)0;
+        if (c != (Array*)0 && c.count() == (u32)2
+            && (Parser.tensorAt(c, (u32)0) != Parser.tensorAt(a, (u32)0) || Parser.tensorAt(c, (u32)1) != Parser.tensorAt(b, (u32)1))) {
+            Array* p = new Array();
+            p.add(a.get((u32)0));
+            p.add(b.get((u32)1));
+            tensorDeferError(String.withFormat("c.matmul(a, b) of a %s product into a %s tensor: the destination must have the product's shape",
+                                               Parser.tensorShapeText(p).cString(), Parser.tensorShapeText(c).cString()), at);
+        }
+    }
+
     // A view or reshape whose shapes are known as it parses: `n.view(…)` with
     // literal shapes, n a local made once with literal dimensions and never set
     // again, perhaps through transpose() and permute(…) with literals first.
@@ -10912,6 +11053,10 @@ class Parser
     // reference's tensorCheckConstantView.
     void tensorCheckConstantView(Node* call)
     {
+        if (Parser._same(call.name(), "matmul")) {
+            tensorCheckConstantMatmul(call);
+            return;
+        }
         bool view = Parser._same(call.name(), "view");
         if ((!view && !Parser._same(call.name(), "reshape")) || _tensorNames == (Array*)0 || _tensorNames.count() == (u32)0) return;
         Array* want = new Array();

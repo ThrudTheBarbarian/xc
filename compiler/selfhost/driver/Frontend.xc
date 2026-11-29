@@ -1285,7 +1285,15 @@ class FeOptions
                 o.setAtFormat(true);
             o.setPackRoutines(o.packRoutines() | wantPack);
             if (wantKernels != (Array*)0)
+                {
                 o.setTensorKernels(wantKernels);
+                // A tensor's matrix product is a grid block the GPU runtimes
+                // run as their tiles: PAR_MATMUL now, not after another
+                // parse. As the reference.
+                for (u32 q = (u32)0; q < wantKernels.count(); q = q + (u32)1)
+                    if (((String*)wantKernels.get(q)).hasPrefix(String.withCString("mm:")))
+                        o.setParMatmul(true);
+                }
             return Frontend.lowerUnit(o);
             }
         Frontend.flushEarly(early);

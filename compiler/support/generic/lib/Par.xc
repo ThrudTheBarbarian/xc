@@ -974,6 +974,12 @@ class Par
 
     static void runCpu(ParChunk* proto, i64 lo, i64 hi)
         {
+#if PAR_MATMUL && ((ARCH_arm64 && !OS_ios && !OS_android) || (ARCH_x86_64 && !OS_windows))
+        // A tensor's matrix product runs as tiles of C, on the matrix
+        // kernels where they keep the block's answer (ParGemm.tensorRun).
+        if (ParGemm.tensorRun(proto, lo, hi))
+            return;
+#endif
 #if ARCH_6502 || ARCH_m68k || ARCH_wasm32
         proto.lo = lo;
         proto.hi = hi;

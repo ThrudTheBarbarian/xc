@@ -154,6 +154,7 @@ NS_ASSUME_NONNULL_BEGIN
 // as it parses, a write through a broadcast view, and two slices of one
 // tensor split at the same place.
 - (void)tensorCheckConstantView:(XTMethodCallExprNode*)call;
+- (void)tensorCheckConstantMatmul:(XTMethodCallExprNode*)call;
 - (void)tensorReportDeferred;
 - (void)tensorCheckBroadcastWrite:(XTASTNode*)lhs at:(XTSourceLocation*)loc;
 // An operator of a tensor expression whose operands' shapes are known as

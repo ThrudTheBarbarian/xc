@@ -399,10 +399,21 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
     self.blkState[@"tensorNames"] = names;
     if (names.count && self.tensorReady)
         {
+        // A call `x.matmul(…)`: the rank-2 f32 and f64 classes get the
+        // methods, computing once sema has asked for their kernels.
+        BOOL mmCalled = NO;
+        for (NSUInteger i = 0; i + 2 < t.count && !mmCalled; i++)
+            if (t[i].type == XTTokenDot && t[i + 1].type == XTTokenIdentifier && [t[i + 1].value isEqualToString:@"matmul"] &&
+                t[i + 2].type == XTTokenLParen)
+                mmCalled = YES;
         NSMutableString* src = [NSMutableString string];
         for (NSString* nm in names)
             {
-            NSString* c = [XTParser tensorClassSource:nm patterns:patterns shapeRanks:shapeRanks bcastRanks:bcastRanks];
+            NSUInteger mm = 0;
+            if (mmCalled && ([nm isEqualToString:@"__tensor_f32_2"] || [nm isEqualToString:@"__tensor_f64_2"]))
+                mm = [self.tensorKernels containsObject:[@"mm:" stringByAppendingString:[nm substringWithRange:NSMakeRange(9, 3)]]]
+                         ? 2 : 1;
+            NSString* c = [XTParser tensorClassSource:nm patterns:patterns shapeRanks:shapeRanks bcastRanks:bcastRanks matmul:mm];
             if (c)
                 [src appendString:c];
             }
@@ -593,6 +604,45 @@ static NSString* XTTensorViewSource(NSString* name, NSInteger rank, NSUInteger b
     }
 
 /****************************************************************************\
+|* matmul on a tensor<f32, 2> or tensor<f64, 2> (`elem`), in a unit whose
+|* tokens call it: `a.matmul(b)` makes the product, a new m x n tensor, and
+|* `c.matmul(a, b)` writes it into c. `real` once sema has asked for the
+|* product's kernel (`mm:<elem>`, tensorKernelSource:goal:), which the
+|* methods call with each tensor's storage, offset and strides; before
+|* that, methods of the same shape that compute nothing, so the call is
+|* typed and the kernel asked for. A destination over an operand's storage,
+|* or one that repeats an element, takes the product through a new tensor.
+|* The port writes the same text.
+\****************************************************************************/
+static NSString* XTTensorMatmulSource(NSString* name, NSString* elem, BOOL real)
+    {
+    NSMutableString* s = [NSMutableString string];
+    if (!real)
+        {
+        [s appendFormat:@"%@ matmul(%@ b)\n{\n%@ c;\nreturn c;\n}\nvoid matmul(%@ a, %@ b)\n{\n}\n", name, name, name, name, name];
+        return s;
+        }
+    [s appendFormat:@"%@ matmul(%@ b)\n{\nif (_shape[1] != b._shape[0])\n"
+                    @"_xt_tensor_fail_matmul(_shape[0], _shape[1], b._shape[0], b._shape[1]);\n"
+                    @"%@ c = %@_make(_shape[0], b._shape[1]);\n"
+                    @"__tmm_%@(c._storage, 0, c._stride[0], 1, _storage, _offset, _stride[0], _stride[1], b._storage, b._offset, "
+                    @"b._stride[0], b._stride[1], _shape[0], b._shape[1], _shape[1]);\nreturn c;\n}\n",
+                    name, name, name, name, elem];
+    [s appendFormat:@"void matmul(%@ a, %@ b)\n{\nif (a._shape[1] != b._shape[0])\n"
+                    @"_xt_tensor_fail_matmul(a._shape[0], a._shape[1], b._shape[0], b._shape[1]);\n"
+                    @"if (_shape[0] != a._shape[0] || _shape[1] != b._shape[1])\n"
+                    @"_xt_tensor_fail_matmul_into(_shape[0], _shape[1], a._shape[0], b._shape[1]);\n"
+                    @"if (_storage == a._storage || _storage == b._storage || self.__repeats())\n{\n%@ t = a.matmul(b);\n"
+                    @"%@* p = (%@*)_storage.data;\n%@* q = (%@*)t._storage.data;\n"
+                    @"for (u64 i = 0; i < _shape[0]; i++)\nfor (u64 j = 0; j < _shape[1]; j++)\n"
+                    @"p[_offset + i * _stride[0] + j * _stride[1]] = q[i * _shape[1] + j];\nreturn;\n}\n"
+                    @"__tmm_%@(_storage, _offset, _stride[0], _stride[1], a._storage, a._offset, a._stride[0], a._stride[1], "
+                    @"b._storage, b._offset, b._stride[0], b._stride[1], _shape[0], _shape[1], a._shape[1]);\n}\n",
+                    name, name, name, elem, elem, elem, elem, elem];
+    return s;
+    }
+
+/****************************************************************************\
 |* The class a tensor type is: the storage, the element offset, the shapes
 |* and the strides, the index operator's get and set, and the members; then
 |* `<name>_make` (zero-filled, contiguous, row major). nil for a name that is not
@@ -600,13 +650,14 @@ static NSString* XTTensorViewSource(NSString* name, NSInteger rank, NSUInteger b
 \****************************************************************************/
 + (nullable NSString*)tensorClassSource:(NSString*)name
     {
-    return [self tensorClassSource:name patterns:@[] shapeRanks:[NSIndexSet indexSet] bcastRanks:[NSIndexSet indexSet]];
+    return [self tensorClassSource:name patterns:@[] shapeRanks:[NSIndexSet indexSet] bcastRanks:[NSIndexSet indexSet] matmul:0];
     }
 
 + (nullable NSString*)tensorClassSource:(NSString*)name
                                patterns:(NSArray<NSString*>*)patterns
                              shapeRanks:(NSIndexSet*)shapeRanks
                              bcastRanks:(NSIndexSet*)bcastRanks
+                                 matmul:(NSUInteger)matmul
     {
     if (![name hasPrefix:@"__tensor_"])
         return nil;
@@ -670,6 +721,8 @@ static NSString* XTTensorViewSource(NSString* name, NSInteger rank, NSUInteger b
     else
         [s appendFormat:@"%@* data(void)\n{\nreturn (%@*)_storage.data + _offset;\n}\n", E, E];
     [s appendString:XTTensorViewSource(name, rank, bits, f4 ? @"f4[]" : E, count, patterns, shapeRanks, bcastRanks)];
+    if (matmul && rank == 2 && ([elem isEqualToString:@"f32"] || [elem isEqualToString:@"f64"]))
+        [s appendString:XTTensorMatmulSource(name, elem, matmul == 2)];
     [s appendString:@"}\n"];
     [s appendString:mk];
     return s;
@@ -942,6 +995,18 @@ static NSInteger XTTensorBroadcastFault(NSArray<NSNumber*>* a, NSArray<NSNumber*
     if ([n isKindOfClass:[XTMethodCallExprNode class]])
         {
         XTMethodCallExprNode* m = (XTMethodCallExprNode*)n;
+        // x.transpose() and a.matmul(b) of known rank-2 shapes.
+        if ([m.methodName isEqualToString:@"transpose"] && m.arguments.count == 0)
+            {
+            NSArray<NSNumber*>* a = [self tensorConstantShape:m.receiver];
+            return a.count == 2 ? @[ a[1], a[0] ] : nil;
+            }
+        if ([m.methodName isEqualToString:@"matmul"] && m.arguments.count == 1)
+            {
+            NSArray<NSNumber*>* a = [self tensorConstantShape:m.receiver];
+            NSArray<NSNumber*>* b = a.count == 2 ? [self tensorConstantShape:m.arguments[0]] : nil;
+            return b.count == 2 && [a[1] isEqualToNumber:b[0]] ? @[ a[0], b[1] ] : nil;
+            }
         if (![m.receiver isKindOfClass:[XTIdentifierNode class]] ||
             ![((XTIdentifierNode*)m.receiver).identName isEqualToString:@"Math"] || m.arguments.count == 0 || m.arguments.count > 2)
             return nil;
@@ -1005,6 +1070,11 @@ static NSInteger XTTensorBroadcastFault(NSArray<NSNumber*>* a, NSArray<NSNumber*
 \****************************************************************************/
 - (void)tensorCheckConstantView:(XTMethodCallExprNode*)call
     {
+    if ([call.methodName isEqualToString:@"matmul"])
+        {
+        [self tensorCheckConstantMatmul:call];
+        return;
+        }
     BOOL view = [call.methodName isEqualToString:@"view"];
     if ((!view && ![call.methodName isEqualToString:@"reshape"]) || self.tensorNames.count == 0)
         return;
@@ -1096,6 +1166,37 @@ static NSInteger XTTensorBroadcastFault(NSArray<NSNumber*>* a, NSArray<NSNumber*
                                                           @"not contiguous where the new shape merges dimensions; reshape() "
                                                           @"copies them, or copy() it first",
                                                           n]
+                            at:call.location];
+    }
+
+/****************************************************************************\
+|* `a.matmul(b)` and `c.matmul(a, b)` whose shapes are known as it parses
+|* (tensorConstantShape): a's columns must equal b's rows, and c must have
+|* the product's shape; the same tests stop the program at run time. As the
+|* port's tensorCheckConstantMatmul.
+\****************************************************************************/
+- (void)tensorCheckConstantMatmul:(XTMethodCallExprNode*)call
+    {
+    if (self.tensorNames.count == 0 || call.arguments.count == 0 || call.arguments.count > 2)
+        return;
+    BOOL into = call.arguments.count == 2;
+    NSArray<NSNumber*>* a = [self tensorConstantShape:into ? call.arguments[0] : call.receiver];
+    NSArray<NSNumber*>* b = a.count == 2 ? [self tensorConstantShape:into ? call.arguments[1] : call.arguments[0]] : nil;
+    if (b.count != 2)
+        return;
+    if (![a[1] isEqualToNumber:b[0]])
+        {
+        [self tensorDeferError:[NSString stringWithFormat:@"matmul of a %@ tensor by a %@ one: the first's columns must equal the "
+                                                          @"second's rows",
+                                                          XTTensorShapeText(a), XTTensorShapeText(b)]
+                            at:call.location];
+        return;
+        }
+    NSArray<NSNumber*>* c = into ? [self tensorConstantShape:call.receiver] : nil;
+    if (c.count == 2 && (![c[0] isEqualToNumber:a[0]] || ![c[1] isEqualToNumber:b[1]]))
+        [self tensorDeferError:[NSString stringWithFormat:@"c.matmul(a, b) of a %@ product into a %@ tensor: the destination must "
+                                                          @"have the product's shape",
+                                                          XTTensorShapeText(@[ a[0], b[1] ]), XTTensorShapeText(c)]
                             at:call.location];
     }
 

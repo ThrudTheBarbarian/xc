@@ -104,6 +104,7 @@ class Sema
     Array* _tTrees;
     Array* _tAbsorbed;
     Array* _tensorKernelsGiven;
+    Array* _tensorMatmuls;       // the matrix products a call of tensor<E, 2>.matmul needs (`mm:<E>`)
     String* _tLe;
     String* _tRe;
     Array* _warnings;         // of String@ — "<cat>\t<file:line:col: warning: text>"
@@ -279,11 +280,25 @@ class Sema
         {
         return _packRoutines;
         }
-    // A method call has resolved to `m`, declared by the class `owner`.
+    // A method call has resolved to `m`, declared by the class `owner`. A
+    // call to tensor<f32, 2>'s or tensor<f64, 2>'s matmul asks for the
+    // product's kernel (`mm:<E>`), as the reference's noteClassNameUseOwner.
     void noteClassNameUse(String* owner, Node* m)
         {
         if (_isOp(owner, "Object") && (_isOp(m.name(), "className") || _isOp(m.name(), "newInstanceOfClass")))
             _usesClassNames = true;
+        if (_isOp(m.name(), "matmul") && (_isOp(owner, "__tensor_f32_2") || _isOp(owner, "__tensor_f64_2")))
+            {
+            String* want = String.withFormat("mm:%s", owner.substringBytes((u32)9, (u32)3).cString());
+            if (_tensorMatmuls == 0)
+                _tensorMatmuls = new Array();
+            bool have = false;
+            for (u32 i = 0; i < _tensorMatmuls.count(); i = i + (u32)1)
+                if (((String*)_tensorMatmuls.get(i)).equals(want))
+                    have = true;
+            if (!have)
+                _tensorMatmuls.add((Object*)want);
+            }
         }
     void setChainCapable(bool c)
         {
@@ -6258,9 +6273,8 @@ class Sema
     Array* tensorKernelRequests(void)
         {
         Array* out = new Array();
-        if (_tNodes == 0)
-            return out;
-        for (u32 i = 0; i < _tNodes.count(); i = i + (u32)1)
+        u32 nodes = _tNodes != 0 ? _tNodes.count() : (u32)0;
+        for (u32 i = 0; i < nodes; i = i + (u32)1)
             {
             if (((Number*)_tAbsorbed.get(i)).asI64() != 0)
                 continue;
@@ -6274,6 +6288,9 @@ class Sema
             if (!have)
                 out.add((Object*)full);
             }
+        if (_tensorMatmuls != 0)
+            for (u32 i = 0; i < _tensorMatmuls.count(); i = i + (u32)1)
+                out.add(_tensorMatmuls.get(i));
         return Sema.sortStrings(out);
         }
 
