@@ -8,6 +8,8 @@
 // operation only, since which payload an operation on two NaNs returns differs
 // between targets. The checksum takes a NaN without its sign: an invalid
 // operation's NaN is positive on arm64 and negative on x86-64.
+// Every loop is `: serial`: a GPU gives a NaN of its own, not the operand's,
+// so a loop lifted to one would differ in the payloads this fixture checks.
 //xtc-na: xt6502, m68k — fourteen 1031-element arrays and some 300000 software conversions
 #import "Stdio.xc"
 #import "Math.xc"
@@ -67,7 +69,7 @@ u32 special32(u32 k)
 
 void fill(void)
 {
-    for (u32 i = 0; i < N; i++)
+    for (u32 i = 0; i < N; i++) : serial
         {
         u32 r = next();
         f32 v = (f32)(i32)(r % 40000) * 0.01 - 200.0;
@@ -84,43 +86,43 @@ void fill(void)
 
 // The kernels, forward. Each takes its start and end, so the trip is a
 // run-time one, and pointers, so the bases are not known objects.
-void k_from(f16* h, f32* f, u32 s, u32 n) { for (u32 i = s; i < n; i++) h[i] = (f16)f[i]; }
-void k_to(f32* f, f16* h, u32 s, u32 n) { for (u32 i = s; i < n; i++) f[i] = (f32)h[i]; }
-void k_fma(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = s; i < n; i++) d[i] = a[i] * b[i] + c[i]; }
-void k_ch3(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = s; i < n; i++) d[i] = (a[i] + b[i]) * c[i] - b[i]; }
-void k_ch4(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = s; i < n; i++) d[i] = ((a[i] * b[i] + c[i]) / b[i]) * c[i]; }
-void k_sqrt(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = s; i < n; i++) d[i] = (f16)Math.sqrt((f32)(a[i] * b[i] + c[i])); }
-void k_mixed(f32* r, f16* a, f16* b, f32* g, u32 s, u32 n) { for (u32 i = s; i < n; i++) r[i] = (f32)(a[i] * b[i]) * g[i] + (f32)a[i]; }
-void k_scale(f16* d, f16* a, f16 k, u32 s, u32 n) { for (u32 i = s; i < n; i++) d[i] = a[i] * k + (f16)1.5; }
-void g_from(bf16* h, f32* f, u32 s, u32 n) { for (u32 i = s; i < n; i++) h[i] = (bf16)f[i]; }
-void g_to(f32* f, bf16* h, u32 s, u32 n) { for (u32 i = s; i < n; i++) f[i] = (f32)h[i]; }
-void g_fma(bf16* d, bf16* a, bf16* b, bf16* c, u32 s, u32 n) { for (u32 i = s; i < n; i++) d[i] = a[i] * b[i] + c[i]; }
-void g_ch3(bf16* d, bf16* a, bf16* b, bf16* c, u32 s, u32 n) { for (u32 i = s; i < n; i++) d[i] = (a[i] + b[i]) * c[i] - b[i]; }
-void g_ch4(bf16* d, bf16* a, bf16* b, bf16* c, u32 s, u32 n) { for (u32 i = s; i < n; i++) d[i] = ((a[i] * b[i] + c[i]) / b[i]) * c[i]; }
-f32 k_sum(f16* h, u32 s, u32 n) { f32 t = 0.0; for (u32 i = s; i < n; i++) t = t + (f32)h[i]; return t; }
-f32 g_sum(bf16* h, u32 s, u32 n) { f32 t = 0.0; for (u32 i = s; i < n; i++) t = t + (f32)h[i]; return t; }
+void k_from(f16* h, f32* f, u32 s, u32 n) { for (u32 i = s; i < n; i++) : serial h[i] = (f16)f[i]; }
+void k_to(f32* f, f16* h, u32 s, u32 n) { for (u32 i = s; i < n; i++) : serial f[i] = (f32)h[i]; }
+void k_fma(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = s; i < n; i++) : serial d[i] = a[i] * b[i] + c[i]; }
+void k_ch3(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = s; i < n; i++) : serial d[i] = (a[i] + b[i]) * c[i] - b[i]; }
+void k_ch4(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = s; i < n; i++) : serial d[i] = ((a[i] * b[i] + c[i]) / b[i]) * c[i]; }
+void k_sqrt(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = s; i < n; i++) : serial d[i] = (f16)Math.sqrt((f32)(a[i] * b[i] + c[i])); }
+void k_mixed(f32* r, f16* a, f16* b, f32* g, u32 s, u32 n) { for (u32 i = s; i < n; i++) : serial r[i] = (f32)(a[i] * b[i]) * g[i] + (f32)a[i]; }
+void k_scale(f16* d, f16* a, f16 k, u32 s, u32 n) { for (u32 i = s; i < n; i++) : serial d[i] = a[i] * k + (f16)1.5; }
+void g_from(bf16* h, f32* f, u32 s, u32 n) { for (u32 i = s; i < n; i++) : serial h[i] = (bf16)f[i]; }
+void g_to(f32* f, bf16* h, u32 s, u32 n) { for (u32 i = s; i < n; i++) : serial f[i] = (f32)h[i]; }
+void g_fma(bf16* d, bf16* a, bf16* b, bf16* c, u32 s, u32 n) { for (u32 i = s; i < n; i++) : serial d[i] = a[i] * b[i] + c[i]; }
+void g_ch3(bf16* d, bf16* a, bf16* b, bf16* c, u32 s, u32 n) { for (u32 i = s; i < n; i++) : serial d[i] = (a[i] + b[i]) * c[i] - b[i]; }
+void g_ch4(bf16* d, bf16* a, bf16* b, bf16* c, u32 s, u32 n) { for (u32 i = s; i < n; i++) : serial d[i] = ((a[i] * b[i] + c[i]) / b[i]) * c[i]; }
+f32 k_sum(f16* h, u32 s, u32 n) { f32 t = 0.0; for (u32 i = s; i < n; i++) : serial t = t + (f32)h[i]; return t; }
+f32 g_sum(bf16* h, u32 s, u32 n) { f32 t = 0.0; for (u32 i = s; i < n; i++) : serial t = t + (f32)h[i]; return t; }
 
 // The same, backward: the vectoriser takes no loop that counts down.
-void r_from(f16* h, f32* f, u32 s, u32 n) { for (u32 i = n; i > s; i--) h[i - 1] = (f16)f[i - 1]; }
-void r_to(f32* f, f16* h, u32 s, u32 n) { for (u32 i = n; i > s; i--) f[i - 1] = (f32)h[i - 1]; }
-void r_fma(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = n; i > s; i--) d[i - 1] = a[i - 1] * b[i - 1] + c[i - 1]; }
-void r_ch3(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = n; i > s; i--) d[i - 1] = (a[i - 1] + b[i - 1]) * c[i - 1] - b[i - 1]; }
-void r_ch4(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = n; i > s; i--) d[i - 1] = ((a[i - 1] * b[i - 1] + c[i - 1]) / b[i - 1]) * c[i - 1]; }
-void r_sqrt(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = n; i > s; i--) d[i - 1] = (f16)Math.sqrt((f32)(a[i - 1] * b[i - 1] + c[i - 1])); }
-void r_mixed(f32* r, f16* a, f16* b, f32* g, u32 s, u32 n) { for (u32 i = n; i > s; i--) r[i - 1] = (f32)(a[i - 1] * b[i - 1]) * g[i - 1] + (f32)a[i - 1]; }
-void r_scale(f16* d, f16* a, f16 k, u32 s, u32 n) { for (u32 i = n; i > s; i--) d[i - 1] = a[i - 1] * k + (f16)1.5; }
-void q_from(bf16* h, f32* f, u32 s, u32 n) { for (u32 i = n; i > s; i--) h[i - 1] = (bf16)f[i - 1]; }
-void q_to(f32* f, bf16* h, u32 s, u32 n) { for (u32 i = n; i > s; i--) f[i - 1] = (f32)h[i - 1]; }
-void q_fma(bf16* d, bf16* a, bf16* b, bf16* c, u32 s, u32 n) { for (u32 i = n; i > s; i--) d[i - 1] = a[i - 1] * b[i - 1] + c[i - 1]; }
-void q_ch3(bf16* d, bf16* a, bf16* b, bf16* c, u32 s, u32 n) { for (u32 i = n; i > s; i--) d[i - 1] = (a[i - 1] + b[i - 1]) * c[i - 1] - b[i - 1]; }
-void q_ch4(bf16* d, bf16* a, bf16* b, bf16* c, u32 s, u32 n) { for (u32 i = n; i > s; i--) d[i - 1] = ((a[i - 1] * b[i - 1] + c[i - 1]) / b[i - 1]) * c[i - 1]; }
+void r_from(f16* h, f32* f, u32 s, u32 n) { for (u32 i = n; i > s; i--) : serial h[i - 1] = (f16)f[i - 1]; }
+void r_to(f32* f, f16* h, u32 s, u32 n) { for (u32 i = n; i > s; i--) : serial f[i - 1] = (f32)h[i - 1]; }
+void r_fma(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = n; i > s; i--) : serial d[i - 1] = a[i - 1] * b[i - 1] + c[i - 1]; }
+void r_ch3(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = n; i > s; i--) : serial d[i - 1] = (a[i - 1] + b[i - 1]) * c[i - 1] - b[i - 1]; }
+void r_ch4(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = n; i > s; i--) : serial d[i - 1] = ((a[i - 1] * b[i - 1] + c[i - 1]) / b[i - 1]) * c[i - 1]; }
+void r_sqrt(f16* d, f16* a, f16* b, f16* c, u32 s, u32 n) { for (u32 i = n; i > s; i--) : serial d[i - 1] = (f16)Math.sqrt((f32)(a[i - 1] * b[i - 1] + c[i - 1])); }
+void r_mixed(f32* r, f16* a, f16* b, f32* g, u32 s, u32 n) { for (u32 i = n; i > s; i--) : serial r[i - 1] = (f32)(a[i - 1] * b[i - 1]) * g[i - 1] + (f32)a[i - 1]; }
+void r_scale(f16* d, f16* a, f16 k, u32 s, u32 n) { for (u32 i = n; i > s; i--) : serial d[i - 1] = a[i - 1] * k + (f16)1.5; }
+void q_from(bf16* h, f32* f, u32 s, u32 n) { for (u32 i = n; i > s; i--) : serial h[i - 1] = (bf16)f[i - 1]; }
+void q_to(f32* f, bf16* h, u32 s, u32 n) { for (u32 i = n; i > s; i--) : serial f[i - 1] = (f32)h[i - 1]; }
+void q_fma(bf16* d, bf16* a, bf16* b, bf16* c, u32 s, u32 n) { for (u32 i = n; i > s; i--) : serial d[i - 1] = a[i - 1] * b[i - 1] + c[i - 1]; }
+void q_ch3(bf16* d, bf16* a, bf16* b, bf16* c, u32 s, u32 n) { for (u32 i = n; i > s; i--) : serial d[i - 1] = (a[i - 1] + b[i - 1]) * c[i - 1] - b[i - 1]; }
+void q_ch4(bf16* d, bf16* a, bf16* b, bf16* c, u32 s, u32 n) { for (u32 i = n; i > s; i--) : serial d[i - 1] = ((a[i - 1] * b[i - 1] + c[i - 1]) / b[i - 1]) * c[i - 1]; }
 
 u32 bad = 0;
 
 u32 cmpH(f16* x, f16* y, u32 n)
 {
     u32 h = 2166136261;
-    for (u32 i = 0; i < n; i++)
+    for (u32 i = 0; i < n; i++) : serial
         {
         if (hb(x[i]) != hb(y[i]))
             bad++;
@@ -132,7 +134,7 @@ u32 cmpH(f16* x, f16* y, u32 n)
 u32 cmpG(bf16* x, bf16* y, u32 n)
 {
     u32 h = 2166136261;
-    for (u32 i = 0; i < n; i++)
+    for (u32 i = 0; i < n; i++) : serial
         {
         if (gb(x[i]) != gb(y[i]))
             bad++;
@@ -144,7 +146,7 @@ u32 cmpG(bf16* x, bf16* y, u32 n)
 u32 cmpF(f32* x, f32* y, u32 n)
 {
     u32 h = 2166136261;
-    for (u32 i = 0; i < n; i++)
+    for (u32 i = 0; i < n; i++) : serial
         {
         if (fb(x[i]) != fb(y[i]))
             bad++;
@@ -156,7 +158,7 @@ u32 cmpF(f32* x, f32* y, u32 n)
 
 void clear(void)
 {
-    for (u32 i = 0; i < N; i++)
+    for (u32 i = 0; i < N; i++) : serial
         {
         D[i] = hof(0x5555);
         E[i] = hof(0x5555);
@@ -174,8 +176,8 @@ i32 main(void)
     u32 starts[3] = { 0, 1, 3 };
     u32 h = 2166136261;
     f32 sums = 0.0;
-    for (u32 li = 0; li < 7; li++)
-        for (u32 si = 0; si < 3; si++)
+    for (u32 li = 0; li < 7; li++) : serial
+        for (u32 si = 0; si < 3; si++) : serial
             {
             u32 n = lens[li], s = starts[si];
             if (s > n)
@@ -200,17 +202,17 @@ i32 main(void)
     clear(); g_fma(&GD[3], &GA[1], &GB[2], &GC[7], 0, 1001); q_fma(&GE[3], &GA[1], &GB[2], &GC[7], 0, 1001); h = mix(h, cmpG(&GD[0], &GE[0], N));
     clear(); k_from(&D[1], &F[2], 0, 1001); r_from(&E[1], &F[2], 0, 1001); h = mix(h, cmpH(&D[0], &E[0], N));
     // In place, and overlapping by an element: the scalar order must hold.
-    for (u32 i = 0; i < N; i++) { D[i] = A[i]; E[i] = A[i]; }
+    for (u32 i = 0; i < N; i++) : serial { D[i] = A[i]; E[i] = A[i]; }
     k_fma(&D[0], &D[0], &B[0], &C[0], 0, 1001); r_fma(&E[0], &E[0], &B[0], &C[0], 0, 1001); h = mix(h, cmpH(&D[0], &E[0], N));
-    for (u32 i = 0; i < N; i++) { D[i] = A[i]; E[i] = A[i]; }
+    for (u32 i = 0; i < N; i++) : serial { D[i] = A[i]; E[i] = A[i]; }
     k_fma(&D[1], &D[0], &B[0], &C[0], 0, 1001);
-    for (u32 i = 0; i < 1001; i++) E[i + 1] = E[i] * B[i] + C[i];
+    for (u32 i = 0; i < 1001; i++) : serial E[i + 1] = E[i] * B[i] + C[i];
     h = mix(h, cmpH(&D[0], &E[0], N));
-    for (u32 i = 0; i < N; i++) { R[i] = F[i]; S[i] = F[i]; }
+    for (u32 i = 0; i < N; i++) : serial { R[i] = F[i]; S[i] = F[i]; }
     k_from((f16*)&R[0], &R[0], 0, 1001);
     // Forward, as the scalar loop runs: a loop with a call in it is not vectorised.
     f16* sh = (f16*)&S[0];
-    for (u32 i = 0; i < 1001; i++)
+    for (u32 i = 0; i < 1001; i++) : serial
         {
         sh[i] = (f16)S[i];
         if (bad > 1000000)
