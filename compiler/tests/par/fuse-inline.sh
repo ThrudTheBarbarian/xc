@@ -8,7 +8,9 @@
 # check before such a pair, whose second block's range is read from an object
 # the first may write. Over another array, one block runs; over the array the
 # first block writes, the two run as written; the output is the same.
-# XC_PAR_FUSE_INLINE=0 at compile time leaves such pairs apart.
+# XC_PAR_FUSE_INLINE=0 at compile time leaves such pairs apart. Where xcc can
+# prove the arrays apart (par_fuse_prove.xc) there is no check at all; where it
+# cannot (par_fuse_unproven.xc) the check stays (#731).
 #
 #   bash tests/par/fuse-inline.sh
 set -u
@@ -62,6 +64,29 @@ for arg in "" over; do
     else
         case "$ran" in *"+"*) echo "FAIL fuse-inline (overlap): the fused block ran over an overlap ($ran)"; fail=1 ;; esac
     fi
+done
+# Proven apart (#731): par_fuse_prove's pairs write only arrays the function
+# allocated and read new objects or parameters, so the fused blocks have no
+# check before them and no copy as written (none of the check's blocks in
+# -S); par_fuse_unproven's arrays are reached through objects that may be one
+# array, so its checks stay, and par_fuse_inline_overlap's too. Every answer
+# is the unfused one, on the CPU and on the GPU.
+for t in prove:0 unproven:1 inline_overlap:1; do
+    n=par_fuse_${t%%:*}; want_check=${t##*:}
+    F=tests/fixtures/$n.xc
+    "$XC" -q -O2 -H . -S -o "$W/$n.s" "$F" > /dev/null 2>&1 || { echo "FAIL fuse-inline ($n): no -S"; fail=1; continue; }
+    k=$(grep -c '_cpr[0-9]' "$W/$n.s")
+    if [ "$want_check" = 0 ] && [ "$k" != 0 ]; then echo "FAIL fuse-inline ($n): a check is left before a pair proven apart ($k)"; fail=1; fi
+    if [ "$want_check" = 1 ] && [ "$k" = 0 ]; then echo "FAIL fuse-inline ($n): no check before a pair that could not be proven apart"; fail=1; fi
+    [ -f "${F%.xc}.expected.out" ] || continue
+    "$XC" -q -O2 -H . -o "$W/$n" "$F" > /dev/null 2>&1 && "$XC" -q -O2 -H . -fno-par-fuse -o "$W/$n.apart" "$F" > /dev/null 2>&1 \
+        || { echo "FAIL fuse-inline ($n): no build"; fail=1; continue; }
+    for m in cpu gpu; do
+        for b in "$n" "$n.apart"; do
+            got=$( (cd "$W" && XC_PAR=$m "./$b") 2>/dev/null)
+            [ "$got" = "$(cat "${F%.xc}.expected.out")" ] || { echo "FAIL fuse-inline ($b, $m): '$(echo "$got" | head -2 | tr '\n' ' ')'"; fail=1; }
+        done
+    done
 done
 [ $fail = 0 ] && echo "--- fuse-inline: pass ---"
 exit $fail

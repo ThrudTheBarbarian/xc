@@ -1,4 +1,4 @@
 the loops at 'par_fuse_inline.xc:12' and 'par_fuse_inline.xc:13' run as one block (--par-style)
-the loops at 'par_fuse_inline.xc:15' and 'par_fuse_inline.xc:16' run as one block (--par-style), when their arrays do not overlap
-the loops at 'par_fuse_inline.xc:15' and 'par_fuse_inline.xc:16' run as one block (--par-style), when their arrays do not overlap
+the loops at 'par_fuse_inline.xc:15' and 'par_fuse_inline.xc:16' run as one block (--par-style)
+the loops at 'par_fuse_inline.xc:15' and 'par_fuse_inline.xc:16' run as one block (--par-style)
 the loops at 'par_fuse_inline.xc:17' and 'par_fuse_inline.xc:18' run apart: an array is written by one and used at another index by the other

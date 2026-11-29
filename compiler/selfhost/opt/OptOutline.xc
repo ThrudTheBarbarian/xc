@@ -354,6 +354,42 @@
         return (String*)0;
         }
 
+    // Drops from pairs ("x|y", cpFuseArrays) each pair of arrays that cannot
+    // be the same memory (#731): one this function allocated, and the other
+    // another allocation of this function's, a parameter (made before the
+    // call, so not inside an array allocated during it) or a global. Two
+    // parameters, or anything loaded, may still be one array and keep the
+    // check.
+    final void cpFuseProvenPairs(IRFunc* fn, Array* pairs, Map* bases, Map* defOf)
+        {
+        Map* params = new Map();
+        for (u32 i = (u32)0; i < fn.params().count(); i = i + (u32)1)
+            params.set((Hashable*)fn.params().get(i), fn.params().get(i));
+        u32 k = (u32)0;
+        while (k < pairs.count())
+            {
+            String* pr = (String*)pairs.get(k);
+            u32 bar = pr.indexOfByte((u8)'|');
+            bool apart = false;
+            if (bar > (u32)0 && bar < pr.byteLength())
+                {
+                String* x = pr.substringToByte(bar);
+                String* y = pr.substringFromByte(bar + (u32)1);
+                bool fx = x.hasPrefix(String.withCString("v:")) && cpIsFresh((IRValue*)bases.get((Hashable*)x), defOf);
+                bool fy = y.hasPrefix(String.withCString("v:")) && cpIsFresh((IRValue*)bases.get((Hashable*)y), defOf);
+                bool ox = x.hasPrefix(String.withCString("g:"))
+                          || (x.hasPrefix(String.withCString("v:")) && params.get((Hashable*)bases.get((Hashable*)x)) != (Object*)0);
+                bool oy = y.hasPrefix(String.withCString("g:"))
+                          || (y.hasPrefix(String.withCString("v:")) && params.get((Hashable*)bases.get((Hashable*)y)) != (Object*)0);
+                apart = bases.get((Hashable*)x) != bases.get((Hashable*)y) && ((fx && (fy || oy)) || (fy && ox));
+                }
+            if (apart)
+                pairs.removeAt(k);
+            else
+                k = k + (u32)1;
+            }
+        }
+
     // The source place a loop is named by: file:line of its first line.
     final String* cpFuseLabel(LRCLoop* L)
         {
@@ -671,6 +707,9 @@
             Array* pairs = new Array();
             Map* bases = new Map();
             String* why = cpFuseWhy(fn, L1, L2, E1, defOf, blockOf, pairs, bases);
+            // Pairs that provably are not the same memory need no check (#731).
+            if (why == (String*)0 && pairs.count() > (u32)0)
+                cpFuseProvenPairs(fn, pairs, bases, defOf);
             // Arrays that may overlap: the pair is copied, and a check before
             // it runs the fused loop when they do not and the copy, as
             // written, when they do. Then (the next round) the fusing.
@@ -1196,6 +1235,13 @@
                 }
             if (!ok)
                 continue;
+            // Proven apart (#731): no check and no copy as written.
+            bool proven = false;
+            if (checked.count() > (u32)0 && cpProvenApart(fn, ca, checked, aw))
+                {
+                checked = new Array();
+                proven = true;
+                }
             if (checked.count() > (u32)0)
                 {
                 if (cpReorderChecked(fn, bb, ia, ib, up, down, checked, aw, inRegion))
@@ -1251,6 +1297,11 @@
                         self.replaceUse(ob.term(), lastB, cur);
                     }
                 }
+            // A moved load of a field stored or read before reads that value,
+            // as on the checked path's moved side (the proof stands for what
+            // A could change); bb alone, so no block after it.
+            if (proven)
+                cpForwardLoads(fn, bb, new IRBlock(String.withCString("cp_none")), new Array());
             return true;
             }
         return false;
@@ -1493,6 +1544,58 @@
             at = b.val();
             }
         return (IRValue*)0;
+        }
+
+    // Whether A's element stores provably cannot reach the objects the loads
+    // in checked read (#731), so the check before the pair is not needed:
+    // every array A writes is one this function allocated, and each load
+    // reads a field of a parameter or of another object this function
+    // allocated. Two objects alive at once never share memory, and a
+    // parameter was made before the call, so it cannot be inside an array
+    // allocated during it. Anything else keeps the check.
+    final bool cpProvenApart(IRFunc* fn, IRInsn* ca, Array* checked, Map* aw)
+        {
+        Map* fieldsA = cpDeOutlineFields(fn, ((IROperand*)ca.ops().get((u32)1)).val());
+        if (fieldsA == (Map*)0)
+            return false;
+        Map* defOf = new Map();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* ob = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < ob.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* x = (IRInsn*)ob.insns().get(i);
+                if (x.res() != 0)
+                    defOf.set((Hashable*)x.res(), (Object*)x);
+                }
+            }
+        Map* params = new Map();
+        for (u32 i = (u32)0; i < fn.params().count(); i = i + (u32)1)
+            params.set((Hashable*)fn.params().get(i), fn.params().get(i));
+        Array* keys = aw.allKeys();
+        Array* written = new Array();
+        for (u32 k = (u32)0; k < keys.count(); k = k + (u32)1)
+            {
+            IROperand* cap = (IROperand*)fieldsA.get((Hashable*)keys.get(k));
+            if (cap == (IROperand*)0 || cap.kind() != (u8)OPK_USE || cap.val() == (IRValue*)0
+                || !cpIsFresh(cap.val(), defOf))
+                return false;
+            written.add((Object*)cap.val());
+            }
+        for (u32 q = (u32)0; q < checked.count(); q = q + (u32)1)
+            {
+            IROperand* a = (IROperand*)((IRInsn*)checked.get(q)).ops().get((u32)0);
+            if (a.kind() != (u8)OPK_USE || a.val() == (IRValue*)0)
+                return false;
+            i64 field = (i64)0;
+            IRValue* o = cpAddrBase(a.val(), defOf, &field);
+            if (o == (IRValue*)0 || !(params.get((Hashable*)o) != (Object*)0 || cpIsFresh(o, defOf)))
+                return false;
+            for (u32 w = (u32)0; w < written.count(); w = w + (u32)1)
+                if ((IRValue*)written.get(w) == o)
+                    return false;
+            }
+        return true;
         }
 
     // Whether v is a new object or array this function allocated.
