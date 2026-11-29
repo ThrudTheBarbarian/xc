@@ -77,6 +77,7 @@ class Parser
     Array*  _parAutoFuseSaid; // what -Wpar-auto says of them: [message, token]…, said once the block is built
     Map*    _parAutoLabels;  // a lifted loop's file:line -> how many had it
     bool    _parAutoWantsRuntime; // --par-style=auto found a loop to wrap, but Par.xc was not imported
+    bool    _parMatMulSeen;       // a grid block may be a matrix product (parMayBeMatMul)
     u32 _tensorFileId;     // the file id of the `<tensor>` source (inTensorSource)
     bool _tensorFileSet;
     // Tensor types (fuseTensorTypes): the class names the unit uses, in order;
@@ -1260,6 +1261,7 @@ class Parser
     void setParAuto(bool b) { _parAuto = b; }
     // The front end then parses again with the runtime imported.
     bool parAutoWantsRuntime(void) { return _parAutoWantsRuntime; }
+    bool parMatMulSeen(void) { return _parMatMulSeen; }
     // XC_PAR_AUTO_TRACE: one line for each loop --par-style=auto looks at,
     // which the front end prints once the parse is final (parAutoTraceLine).
     bool    _parAutoTraceOn;
@@ -12140,8 +12142,50 @@ class Parser
         return parAssign(dst, b);
     }
 
+    // Whether a grid block's body may be a matrix product, one element a
+    // work item: it holds a loop whose body is the one statement
+    // `s = s + x * y` (either operand of the `+` a product) or `s += x * y`.
+    // Only a cheap look: the par check decides from the lowered block
+    // (ParMMScan); this says whether the unit needs the runtime's tiled
+    // kernel compiled in at all. As the reference's XTParMayBeMatMul.
+    static bool parMayBeMatMul(Node* body)
+    {
+        for (u32 i = (u32)0; i < body.kidCount(); i = i + (u32)1) {
+            Node* st = body.kid(i);
+            if (st == (Node*)0) continue;
+            Node* lb = (Node*)0;
+            if (st.kind() == (u16)nkForCStyle && st.kidCount() == (u32)4) lb = st.kid((u32)3);
+            else if (st.kind() == (u16)nkForIn && st.kidCount() == (u32)3) lb = st.kid((u32)2);
+            if (lb == (Node*)0) continue;
+            if (lb.kind() == (u16)nkBlock) {
+                if (lb.kidCount() != (u32)1) continue;
+                lb = lb.kid((u32)0);
+            }
+            if (lb == (Node*)0 || lb.kind() != (u16)nkExprStatement || lb.kidCount() != (u32)1) continue;
+            Node* a = lb.kid((u32)0);
+            if (a == (Node*)0 || a.kind() != (u16)nkAssign || a.kidCount() != (u32)2 || a.op() == (String*)0) continue;
+            Node* t = a.kid((u32)0);
+            Node* r = a.kid((u32)1);
+            if (t == (Node*)0 || t.kind() != (u16)nkIdent || r == (Node*)0 || r.kind() != (u16)nkBinary || r.op() == (String*)0
+                || r.kidCount() != (u32)2) continue;
+            if (Parser._same(a.op(), "=") && Parser._same(r.op(), "+")
+                && (Parser.parIsMul(r.kid((u32)0)) || Parser.parIsMul(r.kid((u32)1))))
+                return true;
+            if (Parser._same(a.op(), "+=") && Parser._same(r.op(), "*"))
+                return true;
+        }
+        return false;
+    }
+
+    static bool parIsMul(Node* x)
+    {
+        return x != (Node*)0 && x.kind() == (u16)nkBinary && x.op() != (String*)0 && Parser._same(x.op(), "*");
+    }
+
     Node* parDesugar(Node* body, Map* frame, String* parName, Array* reds)
     {
+        if (frame.get((Hashable*)String.withCString("grid")) != 0 && body != (Node*)0 && Parser.parMayBeMatMul(body))
+            _parMatMulSeen = true;
         String* label = String.withCString("par");
         if (parName != 0) { label.appendCString(" "); label.append(parName); }
         Array* gridDecls = parGridLoop(body, frame);

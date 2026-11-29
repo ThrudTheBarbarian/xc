@@ -131,7 +131,10 @@ void main(void)
     // The kernels of its tensor expressions, written by the parse, as the
     // driver does.
     Array* kernels = (Array*)0;
-    for (u32 pass = 0; pass < 6; pass = pass + (u32)1)
+    // A grid block that may be a matrix product: read again with PAR_MATMUL
+    // 1, as the driver does.
+    bool matmul = false;
+    for (u32 pass = 0; pass < 7; pass = pass + (u32)1)
         {
         if (pass > (u32)0)
             {
@@ -145,6 +148,8 @@ void main(void)
         if (!raw)
             pp.define(String.withCString("HAS_ATFMT"),
                       String.withCString(hasAt ? "1" : "0"));
+        if (!raw)
+            pp.define(String.withCString("PAR_MATMUL"), String.withCString(matmul ? "1" : "0"));
         if (!raw && packR != (u32)0)
             pp.setTailImport(Preprocessor.packTailImport(packR));
         if (!raw && withTensor)
@@ -184,6 +189,11 @@ void main(void)
         parser.setTensorReady(withTensor);
         parser.setTensorKernels(kernels);
         program = parser.parse();
+        if (!raw && !matmul && parser.parMatMulSeen())
+            {
+            matmul = true;
+            continue;
+            }
         if (!raw && !withTensor && parser.tensorNames().count() > (u32)0)
             {
             withTensor = true;

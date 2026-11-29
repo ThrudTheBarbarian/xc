@@ -48,6 +48,7 @@
     NSSet<NSString*>* _seenLibs;       // every library the preprocessor saw imported (#786), or nil
     BOOL _parAutoImport;               // --par-style=auto wraps a loop in a program without Par.xc: import it
     BOOL _tensorImport;                // the unit uses a tensor type: TensorStorage.xc is imported
+    BOOL _parMatmul;                   // a grid block may be a matrix product: PAR_MATMUL is 1
     NSArray<NSString*>* _tensorKernels;  // the kernels of its tensor expressions (signatures), sema's ask
     NSArray<NSString*>* _stdlibDirs;   // the preprocessor's standard-library directories
     NSMutableSet<NSString*>* _noDebugInfoWarned;   // libraries already warned about, once across a --par-style=auto restart
@@ -1379,6 +1380,7 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     _packRoutines = 0;
     _tensorImport = NO;
     _tensorKernels = nil;
+    _parMatmul = NO;
     return [self frontendPassForFile:inputFile];
     }
 
@@ -1541,6 +1543,11 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     // the restart after sema turns it on. It fences off a heavy dependency on
     // the small targets, not just a code branch.
     [pp defineMacro:@"HAS_ATFMT" value:_atFmtUsed ? @"1" : @"0"];
+    // The GPU runtimes' tiled matrix kernel (ParGemmGpu.xc) is compiled in
+    // only for a unit with a grid block that may be a matrix product (the
+    // restart after the parse), and always into libRuntime. Mirrored in the
+    // port.
+    [pp defineMacro:@"PAR_MATMUL" value:(_parMatmul || _options.runtimeMembersFile.length) ? @"1" : @"0"];
 
     NSString* expanded = nil;
     expanded = [pp preprocessSource:rawSource filename:inputFile];
@@ -1952,6 +1959,15 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
         [self parRuntimeAvailable])
         {
         _parAutoImport = YES;
+        [_diagnostics truncateToCount:diagMark];
+        return [self frontendPassForFile:inputFile];
+        }
+    // A grid block that may be a matrix product: start again with PAR_MATMUL
+    // 1, so the GPU runtimes compile their tiled kernel in. A unit without one
+    // does not pay for it. Mirrored in the port.
+    if (parser.parMatMulSeen && !_parMatmul && ast && !_diagnostics.hasFatalError)
+        {
+        _parMatmul = YES;
         [_diagnostics truncateToCount:diagMark];
         return [self frontendPassForFile:inputFile];
         }

@@ -18,7 +18,11 @@
 // block's pipeline are made at the first launch that needs them.
 #import "Foundation.xc"
 #import "ParDevice.xc"
+// The tiled matrix kernel, only in a unit that may have a matrix product
+// (the driver's PAR_MATMUL) and in libRuntime.
+#if PAR_MATMUL
 #import "ParGemmGpu.xc"
+#endif
 #define PAR_MTL_DEPTH 3
 #import "ParWorker.xc"
 #import "ParSoftFloat.xc"   // float arithmetic that keeps subnormals, for bf16 blocks
@@ -250,8 +254,11 @@ class ParMetal
         u8* obj = proto.objBytes();
         // A matrix product (ParGemmGpu): the runtime's tiled kernel, over the
         // same bindings, in workgroups of 256.
-        ParMMDesc* mm = ParGemmGpu.descOf(src);
         bool tiled = false;
+        u32 mmGx = (u32)0;
+        u32 mmGy = (u32)0;
+#if PAR_MATMUL
+        ParMMDesc* mm = ParGemmGpu.descOf(src);
         if (mm != (ParMMDesc*)0 && ParGemmGpu.fits(mm, l, obj, lo, hi, (u32)4, (u32)4))
             {
             u8* msrc = ParGemmGpu.kernel(mm, "msl", l);
@@ -260,9 +267,12 @@ class ParMetal
                 {
                 pso = mpso;
                 tiled = true;
+                mmGx = mm._gx;
+                mmGy = mm._gy;
                 ParGemmGpu.report(proto, mm);
                 }
             }
+#endif
         i64 per = l.per;
         i64 threads = l.threads;
         u32 nbuf = l.nbuf;
@@ -397,8 +407,8 @@ class ParMetal
         group.d = (u64)1;
         if (tiled)
             {
-            grid.w = (u64)mm._gx;
-            grid.h = (u64)mm._gy;
+            grid.w = (u64)mmGx;
+            grid.h = (u64)mmGy;
             group.w = (u64)256;
             ((parMsgDispatch_t*)_send)(enc, sel("dispatchThreadgroups:threadsPerThreadgroup:"), &grid, &group);
             }

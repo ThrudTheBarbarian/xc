@@ -77,6 +77,7 @@ class FeOptions
     u32 _parDeviceDefault; // --par-style's device for a block with no :device: 1 the CPU, 2 the GPU, 0 the run's choice
     bool _parAutoImport; // --par-style=auto wraps a loop in a program without Par.xc: import it
     bool _tensorImport;  // the unit uses a tensor type: TensorStorage.xc is imported
+    bool _parMatmul;     // a grid block may be a matrix product: PAR_MATMUL is 1
     Array* _tensorKernels; // the kernels of its tensor expressions (signatures), sema's ask
     // Sema found a call to Object.className() or Object.newInstanceOfClass():
     // the class-name table is on (injectClassNames, and the restart in lower).
@@ -164,6 +165,7 @@ class FeOptions
         _parDeviceDefault = (u32)0;
         _parAutoImport = false;
         _tensorImport = false;
+        _parMatmul = false;
         _tensorKernels = (Array*)0;
         _classNames = false;
         _atFormat = false;
@@ -537,6 +539,14 @@ class FeOptions
         {
         return _tensorImport;
         }
+    bool parMatmul(void)
+        {
+        return _parMatmul;
+        }
+    void setParMatmul(bool b)
+        {
+        _parMatmul = b;
+        }
     void setTensorImport(bool b)
         {
         _tensorImport = b;
@@ -699,6 +709,12 @@ class FeOptions
         Preprocessor* pp = buildPP(o);
         pp.define(String.withCString("HAS_ATFMT"),
                   String.withCString(o.atFormat() ? "1" : "0"));
+        // The GPU runtimes' tiled matrix kernel (ParGemmGpu.xc) is compiled
+        // in only for a unit with a grid block that may be a matrix product
+        // (the restart after the parse), and always into libRuntime. As the
+        // reference.
+        pp.define(String.withCString("PAR_MATMUL"),
+                  String.withCString(o.parMatmul() || o.runtimeMembers() != (Array*)0 ? "1" : "0"));
 
         String* source = pp.preprocessFile(o.input());
         // What this pass says before the parse is held here and printed after
@@ -1016,6 +1032,14 @@ class FeOptions
         if (parser.parAutoWantsRuntime() && !o.parAutoImport() && parRuntimeAvailable(o))
             {
             o.setParAutoImport(true);
+            return Frontend.lowerUnit(o);
+            }
+        // A grid block that may be a matrix product: start again with
+        // PAR_MATMUL 1, so the GPU runtimes compile their tiled kernel in. A
+        // unit without one does not pay for it. As the reference.
+        if (parser.parMatMulSeen() && !o.parMatmul() && program != (Node*)0 && parser.errors().count() == (u32)0)
+            {
+            o.setParMatmul(true);
             return Frontend.lowerUnit(o);
             }
         // A tensor type: its classes stand on TensorStorage.xc. Import it, and

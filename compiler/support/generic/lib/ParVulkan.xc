@@ -43,7 +43,11 @@
 // XC_PAR_VULKAN_DEVICE=<n> picks the n-th Vulkan device; by default the first
 // discrete GPU, else the first integrated one, else the first of any kind.
 #import "ParDevice.xc"
+// The tiled matrix kernel, only in a unit that may have a matrix product
+// (the driver's PAR_MATMUL) and in libRuntime.
+#if PAR_MATMUL
 #import "ParGemmGpu.xc"
+#endif
 #import "ParWorker.xc"
 #define PAR_VK_DEPTH 3
 #import "ParSoftFloat.xc"   // correctly rounded division and sqrt for accuracy blocks
@@ -1148,11 +1152,14 @@ class ParVulkan
     // form where the kernel has one, each pushed the workgroups the earlier
     // ones took as the span's fourth word, so every workgroup writes its own
     // partial slot. The fold then gets the total (issue #12).
-    static ParMMDesc* _mmRun;   // the matrix product run() is recording, or nil
+    // The matrix product run() is recording (ParGemmGpu): its workgroups
+    // across and down, or 0.
+    static u32 _mmGx;
+    static u32 _mmGy;
 
     static void record(pointer cb, i32 slot, u64* set, ParLayout* l, i64 lo, i64 hi, bool plainFull)
         {
-        if (_mmRun != (ParMMDesc*)0 && plainFull)
+        if (_mmGx != (u32)0 && plainFull)
             {
             i64 mspan[4];
             mspan[0] = lo;
@@ -1162,8 +1169,8 @@ class ParVulkan
             _bindPipeline(cb, (u32)1, gParVkPipe[slot]);
             _bindSets(cb, (u32)1, gParVkLayout[slot], (u32)0, (u32)1, set, (u32)0, (pointer)0);
             _push(cb, gParVkLayout[slot], (u32)0x20, (u32)0, (u32)32, (pointer)&mspan[0]);
-            _dispatch(cb, _mmRun._gx, _mmRun._gy, (u32)1);
-            _mmRun = (ParMMDesc*)0;
+            _dispatch(cb, _mmGx, _mmGy, (u32)1);
+            _mmGx = (u32)0;
             return;
             }
         i64 wgs = ParVulkan.wg(slot);
@@ -1381,7 +1388,8 @@ class ParVulkan
         // same bindings, as one dispatch of 256-thread workgroups. 8 x 8
         // elements a thread on a GPU with many registers (NVIDIA, AMD), 4 x 4
         // on others.
-        _mmRun = (ParMMDesc*)0;
+        _mmGx = (u32)0;
+#if PAR_MATMUL
         ParMMDesc* mm = ParGemmGpu.descOf(src);
         if (mm != (ParMMDesc*)0)
             {
@@ -1394,11 +1402,13 @@ class ParVulkan
                 if (ms >= (i32)0 && gParVkBindings[ms] == nb)
                     {
                     slot = ms;
-                    _mmRun = mm;
+                    _mmGx = mm._gx;
+                    _mmGy = mm._gy;
                     ParGemmGpu.report(proto, mm);
                     }
                 }
             }
+#endif
 
         // The buffers, in binding order, filled from the host.
         u64 bufs[49];

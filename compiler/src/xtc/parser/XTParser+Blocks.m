@@ -1751,12 +1751,58 @@ static void parGridSizeAlias(XTBlockNode* body, XTASTNode* size, NSString* sizeV
 |* [lo, hi); copyChunk() and merge() serve Par.run (support/generic/lib/Par.xc).
 |* The site becomes: make the chunk, Par.run it, fold the reductions back.
 \****************************************************************************/
+// Whether a grid block's body may be a matrix product, one element a work
+// item: it holds a loop whose body is the one statement `s = s + x * y`
+// (either operand of the `+` a product) or `s += x * y`. Only a cheap look:
+// the par check decides from the lowered block (XTParMatMulWords); this says
+// whether the unit needs the runtime's tiled kernel compiled in at all, so a
+// par program without one does not pay for it. As the port's parMayBeMatMul.
+static BOOL XTParMayBeMatMul(XTBlockNode* body)
+    {
+    for (XTASTNode* s in body.statements)
+        {
+        XTASTNode* lb = nil;
+        if ([s isKindOfClass:[XTForCStyleNode class]])
+            lb = ((XTForCStyleNode*)s).body;
+        else if ([s isKindOfClass:[XTForInNode class]])
+            lb = ((XTForInNode*)s).body;
+        if (!lb)
+            continue;
+        if ([lb isKindOfClass:[XTBlockNode class]])
+            {
+            NSArray<XTASTNode*>* st = ((XTBlockNode*)lb).statements;
+            if (st.count != 1)
+                continue;
+            lb = st[0];
+            }
+        if (![lb isKindOfClass:[XTExpressionStatementNode class]])
+            continue;
+        XTASTNode* e = ((XTExpressionStatementNode*)lb).expression;
+        if (![e isKindOfClass:[XTAssignExprNode class]])
+            continue;
+        XTAssignExprNode* a = (XTAssignExprNode*)e;
+        if (![a.lhs isKindOfClass:[XTIdentifierNode class]] || ![a.rhs isKindOfClass:[XTBinaryExprNode class]])
+            continue;
+        XTBinaryExprNode* r = (XTBinaryExprNode*)a.rhs;
+        BOOL (^isMul)(XTASTNode*) = ^BOOL(XTASTNode* x) {
+            return [x isKindOfClass:[XTBinaryExprNode class]] && ((XTBinaryExprNode*)x).op == XTBinaryOpMul;
+        };
+        if (a.assignOp == XTAssignOpAssign && r.op == XTBinaryOpAdd && (isMul(r.left) || isMul(r.right)))
+            return YES;
+        if (a.assignOp == XTAssignOpAdd && r.op == XTBinaryOpMul)
+            return YES;
+        }
+    return NO;
+    }
+
 - (nullable XTASTNode*)parDesugarBody:(XTBlockNode*)body
                                  frame:(NSDictionary*)frame
                                   name:(nullable NSString*)parName
                             reductions:(NSArray<NSArray<NSString*>*>*)reductions
                                     at:(XTSourceLocation*)loc
     {
+    if (frame[@"grid"] && body && XTParMayBeMatMul(body))
+        self.parMatMulSeen = YES;
     NSString* label = parName ? [NSString stringWithFormat:@"par %@", parName] : @"par";
     NSArray<XTASTNode*>* gridDecls = [self parGridLoopFor:&body frame:frame at:loc];
     if (gridDecls.count == 0)

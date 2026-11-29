@@ -39,6 +39,11 @@
 // The block's kernel runs instead when a run does not fit: a range that is
 // not whole rows of the grid, an index past an array's end or past 2^31, a
 // trip count or stride that does not fit 31 bits, or XC_PAR_MATMUL=0.
+//
+// The GPU runtimes import this file only under PAR_MATMUL: the driver sets
+// it to 1 for a unit with a grid block that may be a matrix product (the
+// parser's look, then a second parse), and for libRuntime, which holds it
+// for every program. A par program without one does not compile it.
 #import "ParDevice.xc"
 
 // The scalars of the header word, in its order.

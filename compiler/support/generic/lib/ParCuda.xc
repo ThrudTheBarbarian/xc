@@ -14,7 +14,11 @@
 // arrays and globals are copied in and back; each thread's reductions come
 // back as partials, folded in thread order (ParLayout.fold).
 #import "ParDevice.xc"
+// The tiled matrix kernel, only in a unit that may have a matrix product
+// (the driver's PAR_MATMUL) and in libRuntime.
+#if PAR_MATMUL
 #import "ParGemmGpu.xc"
+#endif
 #import "ParWorker.xc"     // ParTile and ParWorker: the file stands alone (sema-diff, ast-diff read it so)
 
 #if OS_windows
@@ -1375,8 +1379,11 @@ class ParCuda
         u8* obj = proto.objBytes();
         // A matrix product (ParGemmGpu): the runtime's tiled kernel, over the
         // same parameters, in one launch of 256-thread blocks.
-        ParMMDesc* mm = ParGemmGpu.descOf(src);
         bool tiled = false;
+        u32 mmGx = (u32)0;
+        u32 mmGy = (u32)0;
+#if PAR_MATMUL
+        ParMMDesc* mm = ParGemmGpu.descOf(src);
         if (mm != (ParMMDesc*)0 && ParGemmGpu.fits(mm, l, obj, lo, hi, (u32)8, (u32)8))
             {
             u8* msrc = ParGemmGpu.kernel(mm, "ptx", l);
@@ -1385,9 +1392,12 @@ class ParCuda
                 {
                 fn = mfn;
                 tiled = true;
+                mmGx = mm._gx;
+                mmGy = mm._gy;
                 ParGemmGpu.report(proto, mm);
                 }
             }
+#endif
         // Kept on the GPU between runs (#15), an array has no copies for tiles
         // to overlap: the single-shot path, which keeps it.
         if (!tiled && tileable(l) && ParDevice.tilesWanted() && runTiled(proto, fn, l, lo, hi, started))
@@ -1458,7 +1468,7 @@ class ParCuda
             u32 group = (u32)256;
             u32 grid = (u32)((l.threads + (i64)group - (i64)1) / (i64)group);
             if (tiled)
-                ok = _launch(fn, mm._gx, mm._gy, (u32)1, group, (u32)1, (u32)1, (u32)0, (pointer)0, &params[0],
+                ok = _launch(fn, mmGx, mmGy, (u32)1, group, (u32)1, (u32)1, (u32)0, (pointer)0, &params[0],
                              (pointer*)0) == (i32)0;
             else
                 ok = _launch(fn, grid, (u32)1, (u32)1, group, (u32)1, (u32)1, (u32)0, (pointer)0, &params[0],

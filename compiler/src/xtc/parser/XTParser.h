@@ -30,6 +30,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// --par-style=auto found a loop to wrap, but Par.xc was not imported: the driver
 /// parses the unit again with the runtime imported.
 @property(nonatomic, readonly) BOOL parAutoWantsRuntime;
+/// A `par` block over a grid might be a matrix product (parMayBeMatMul): the
+/// driver parses the unit again with PAR_MATMUL 1, so the GPU runtimes bring
+/// in their tiled matrix kernel (ParGemmGpu.xc). Mirrored in the port.
+@property(nonatomic) BOOL parMatMulSeen;
 /// XC_PAR_AUTO_TRACE: a line for each loop --par-style=auto looks at, which the
 /// driver prints once the parse is final (parAutoTraceLine). Mirrored in the port.
 @property(nonatomic) BOOL parAutoTraceOn;
