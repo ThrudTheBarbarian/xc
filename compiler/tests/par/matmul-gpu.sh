@@ -1,0 +1,98 @@
+#!/bin/bash
+# matmul-gpu.sh — par blocks that compute one element of a matrix product per
+# work item run as the GPU runtime's tiles (ParGemmGpu.xc), and give the CPU's
+# result bit for bit (tests/fixtures/par_matmul_gpu.xc checks every element).
+#
+# The fixture is built with every GPU form (-fpar-kernels=all), each of its
+# float blocks must carry the mm= word in every form, and then it runs with
+# XC_PAR=gpu and XC_MM_STRICT=1 (a speed block must give the fused chain):
+# its output must be the expected one, and XC_PAR_REPORT must say each f32
+# block (and on CUDA and Vulkan each f64 block) ran as tiles. With
+# XC_PAR_MATMUL=0 the blocks' own kernels run instead, to the same output.
+#
+#   bash tests/par/matmul-gpu.sh                   # this Mac (Metal), bin/osx/xcc-xc
+#   REMOTE=<ssh host> ARCH=x86_64 GPU=cuda bash tests/par/matmul-gpu.sh
+#   REMOTE=<ssh host> ARCH=x86_64 GPU=vulkan bash tests/par/matmul-gpu.sh
+#   REMOTE=<ssh host> ARCH=arm64-linux GPU=vulkan STRICT=0 bash tests/par/matmul-gpu.sh
+#
+# STRICT=0 accepts the separate multiply and add for a speed block too: a
+# Raspberry Pi 5's V3D computes GLSL's Fma that way, as Vulkan allows.
+#
+# REMOTE runs the build on a Linux machine with that GPU interface (the
+# program is copied to its /tmp). Run from compiler/. Exits non-zero on a
+# difference.
+set -u
+cd "$(dirname "$0")/../.." || exit 2
+case "$(uname -s)" in Darwin) PLAT=osx ;; *) PLAT=linux ;; esac
+XCC=${XCC:-bin/$PLAT/xcc-xc}
+ARCH=${ARCH:-}
+REMOTE=${REMOTE:-}
+GPU=${GPU:-}
+STRICT=${STRICT:-1}
+[ -x "$XCC" ] || { echo "matmul-gpu: no compiler at $XCC"; exit 2; }
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/matmul-gpu.XXXXXX")
+trap 'rm -rf "${WORK:?}"' EXIT
+SRC=tests/fixtures/par_matmul_gpu.xc
+EXP=tests/fixtures/par_matmul_gpu.expected.out
+fail=0
+
+if ! "$XCC" -q -H . -fpar-kernels=all ${ARCH:+-A "$ARCH"} -o "$WORK/mm" "$SRC" > "$WORK/build.err" 2>&1; then
+    echo "FAIL: the fixture does not build"; sed 's/^/    /' "$WORK/build.err" | head -5
+    exit 1
+fi
+
+# Three f32 blocks with four forms each (MSL, PTX, WGSL, SPIR-V), and an f64
+# block with a PTX form.
+words=$(strings -n 8 "$WORK/mm" | grep -c '^// xcpar .* mm=')
+wantw=13
+if [ "$words" -ne "$wantw" ]; then
+    echo "FAIL: $words kernel headers carry mm=, not $wantw"
+    fail=1
+fi
+
+run() {   # run <env...>: the fixture's output in $WORK/out, the runtime's report lines in $WORK/err
+    local rc
+    if [ -n "$REMOTE" ]; then
+        # In a directory of its own, with the libRuntime it was linked
+        # against (make runtime-libs) beside it, where it looks first.
+        local d=/tmp/matmul-gpu.$$ libs=
+        local row=$ARCH
+        case $row in *-linux) ;; *) row=$row-linux ;; esac
+        strings -n 8 "$WORK/mm" | grep -q 'libRuntime' && libs=$(ls support/runtime-lib/$row/lib*.so 2>/dev/null)
+        ssh "$REMOTE" "mkdir -p $d" && scp -q "$WORK/mm" $libs "$REMOTE:$d/" &&
+        ssh "$REMOTE" "$* XC_PAR_GPU=${GPU:-cuda} timeout 120 $d/mm" > "$WORK/all" 2>&1
+        rc=$?
+        ssh "$REMOTE" "rm -rf $d"
+    else
+        env "$@" timeout 120 "$WORK/mm" > "$WORK/all" 2>&1
+        rc=$?
+    fi
+    grep -v '^par: ' "$WORK/all" > "$WORK/out"
+    grep '^par: ' "$WORK/all" > "$WORK/err"
+    return $rc
+}
+
+# f32 blocks: 8 accuracy + 8 speed + 1 view; f64: 2 more through CUDA.
+want=17
+[ -n "$REMOTE" ] && [ "${GPU:-cuda}" = cuda ] && want=19
+strict=
+[ "$STRICT" = 1 ] && strict=XC_MM_STRICT=1
+if ! run XC_PAR=gpu $strict XC_PAR_REPORT=1 || ! cmp -s "$WORK/out" "$EXP"; then
+    echo "FAIL with XC_PAR=gpu:"; diff "$WORK/out" "$EXP" | head -10 | sed 's/^/    /'
+    fail=1
+fi
+tiles=$(grep -c 'a matrix product, run as tiles' "$WORK/err")
+if [ "$tiles" -ne "$want" ]; then
+    echo "FAIL: $tiles runs as tiles, not $want"; grep 'par: mm_' "$WORK/err" | grep -v 'run as tiles' | head -5 | sed 's/^/    /'
+    fail=1
+fi
+if ! run XC_PAR=gpu XC_PAR_MATMUL=0 XC_PAR_REPORT=1 || ! cmp -s "$WORK/out" "$EXP"; then
+    echo "FAIL with XC_PAR_MATMUL=0:"; diff "$WORK/out" "$EXP" | head -10 | sed 's/^/    /'
+    fail=1
+fi
+if grep -q 'a matrix product, run as tiles' "$WORK/err"; then
+    echo "FAIL: XC_PAR_MATMUL=0 still ran tiles"
+    fail=1
+fi
+echo "--- par matmul-gpu${ARCH:+ ($ARCH)}${GPU:+ $GPU}: $([ $fail = 0 ] && echo ok || echo FAIL) ---"
+[ $fail = 0 ]
