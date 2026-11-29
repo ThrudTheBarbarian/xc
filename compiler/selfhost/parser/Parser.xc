@@ -2801,7 +2801,11 @@ class Parser
             }
             String* nm = String.withCString("_XtP_");
             nm.append(t.value());
-            _tokens.replaceAt(i, (Object*)Token.with((u16)tokIdentifier, nm, t.line(), t.col()));
+            // The file too: a statement that starts with the name (`P.note(r);`)
+            // takes its -g location from this token.
+            Token* rt = Token.with((u16)tokIdentifier, nm, t.line(), t.col());
+            rt.setFileId(t.fileId());
+            _tokens.replaceAt(i, (Object*)rt);
         }
     }
 
@@ -3157,8 +3161,9 @@ class Parser
                     // In a copy: a stream that is parsed again (the copy of a
                     // loop --par-style=auto lifts) still reads `>>` there.
                     _tokens = _tokens.subarray(0, _tokens.count());
-                    _tokens.replaceAt(_pos, (Object*)Token.with((u16)tokGreater,
-                                      String.withCString(">"), sh.line(), sh.col()));
+                    Token* gt = Token.with((u16)tokGreater, String.withCString(">"), sh.line(), sh.col());
+                    gt.setFileId(sh.fileId());
+                    _tokens.replaceAt(_pos, (Object*)gt);
                 } else if (!match((u16)tokGreater)) {
                     _error(String.withCString("Expected '>' to close a type argument list"));
                 }
