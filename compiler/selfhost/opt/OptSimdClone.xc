@@ -190,8 +190,9 @@
         simdAddClones(m, copy, names, String.withCString("fp16"), (u32)0);
         }
 
-    // The text the clones are parsed from: the module's head without the
-    // symbols' byte payloads (IRModule.textP), and only the functions named.
+    // The text the clones are parsed from: the module line, the -g file
+    // table (IRModule.textHeadBare) and only the functions named; a function
+    // parses without the module's symbols.
     // A function parses alone, so its copy is the one a parse of the whole
     // module gives; printing and parsing every function of a unit with many
     // par blocks for a few clones was a large part of its compile.
@@ -200,7 +201,7 @@
         Map* want = new Map();
         for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
             want.set((Hashable*)names.get(i), names.get(i));
-        String* out = m.textHead(false);
+        String* out = m.textHeadBare();
         for (u32 f = (u32)0; f < m.funcs().count(); f = f + (u32)1)
             {
             IRFunc* fn = (IRFunc*)m.funcs().get(f);

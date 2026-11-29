@@ -3200,6 +3200,20 @@ class IRType
         return out;
         }
 
+    // The module line and the -g file table alone, as a module with no
+    // layouts, constants, initialisers or symbols prints them: a text that
+    // only functions are parsed from (Opt.simdCopyText).
+    String* textHeadBare(void)
+        {
+        String* out = String.withCString("module \"");
+        out.append(_name);
+        out.appendCString("\" {\n");
+        Array* dbgFiles = IRDbg.files();
+        for (u32 i = (u32)0; i < dbgFiles.count(); i = i + (u32)1)
+            out.appendFormat("  dbgfile %ld \"%s\"\n", (i32)i, ((String*)dbgFiles.get(i)).cString());
+        return out;
+        }
+
     // The text up to the first function: textP is this, each function's
     // text, and "}\n".
     String* textHead(bool payload)
