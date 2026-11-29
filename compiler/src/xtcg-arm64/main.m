@@ -38,6 +38,7 @@ static void usage(void)
             "  -q, --quiet           Suppress informational stderr.\n"
             "  --dump-opt-ir         Print the IR after the opt pipeline and stop.\n"
             "  --loop-align <n>      Align loop heads to 2^n bytes (the target row's)\n"
+            "  --matmul-select       The row's matrix kernels choose at run time (arm64 macOS)\n"
             "  --rotate-chains       Rotate loops whose test is a short-circuit chain (the target row's)\n"
             "  --no-lse-atomics      The target has no ARMv8.1 LSE: emit atomic ARC\n"
             "                        as an ldaxrh/stlxrh loop (Android).\n"
@@ -78,6 +79,7 @@ int main(int argc, const char* argv[])
         BOOL inlineChecks = NO;         // --inline-checks: -fbounds-check=light
         BOOL lseAtomics = YES;
         NSUInteger loopAlign = 0;       // --loop-align <n>: loop heads on 2^n bytes
+        BOOL matMulSelect = NO;         // --matmul-select: the row's matrix kernels choose at run time
         BOOL rotateChains = NO;         // --rotate-chains: the row's rotateChain
         NSString* simd = nil;           // --simd=base|fp16|auto; nil: the row's level
 
@@ -146,6 +148,10 @@ int main(int argc, const char* argv[])
             else if ([arg isEqualToString:@"--loop-align"] && i + 1 < argc)
                 {
                 loopAlign = (NSUInteger)atoi(argv[++i]);
+                }
+            else if ([arg isEqualToString:@"--matmul-select"])
+                {
+                matMulSelect = YES;
                 }
             else if ([arg isEqualToString:@"--no-lse-atomics"])
                 {
@@ -313,6 +319,7 @@ int main(int argc, const char* argv[])
         [XTArm64Backend setAapcs64Abi:aapcs64Abi];
         [XTArm64Backend setLseAtomics:lseAtomics];
         [XTArm64Backend setLoopAlign:loopAlign];
+        [XTArm64Backend setMatMulSelect:matMulSelect];
 
         NSString* asmText = nil;
         @try

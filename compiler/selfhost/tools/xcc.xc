@@ -6582,6 +6582,7 @@ void emitModule(DriverOptions* d, IRModule* mod)
     be.setAapcs64Abi(d.targetRow().abi().equals(String.withCString("aapcs64")));
     be.setLseAtomics(d.targetRow().lseAtomics());
     be.setLoopAlign(d.targetRow().loopAlign());
+    be.setMatMulSelect(d.targetRow().matmul() != (String*)0 && d.targetRow().matmul().equals(String.withCString("sme")));
     be.setThreadSafeArcOverride(d.fe().threadSafeArc());
     String* prog = be.assembly(mod);
     if (be.failed()) {

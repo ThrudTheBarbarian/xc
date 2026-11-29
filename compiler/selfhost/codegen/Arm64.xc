@@ -147,6 +147,7 @@ class Arm64
     // the NDK assembler refuses them and a device without them takes SIGILL.
     bool       _lseAtomics;
     u32        _loopAlign;      // loop heads on 2^n bytes, 0 none (the row's loop-align)
+    bool       _matMulSelect;   // the row's matrix kernels choose at run time (arm64 macOS)
     IRFunc*   _fn;
     Array*    _innerBody;       // per block index: its innermost loop's body (indices), empty outside loops
     String*   _out;
@@ -191,6 +192,9 @@ class Arm64
     void setAapcs64Abi(bool on) { _aapcs64Abi = on; }
     void setLseAtomics(bool on) { _lseAtomics = on; }
     void setLoopAlign(u32 p2) { _loopAlign = p2; }
+    // The row's matrix kernels choose at run time (arm64 macOS: SME, AMX or
+    // NEON): ___xt_mm_tiles answers through the selection in every object.
+    void setMatMulSelect(bool b) { _matMulSelect = b; }
     void setThreadSafeArcOverride(i32 mode) { _arcOverride = mode; }
 
     bool   failed(void)  { return _failed; }
@@ -345,24 +349,32 @@ class Arm64
         // An SME float kernel brings the selection, the AMX kernels and the
         // NEON kernels they fall back to and test against (#799).
         bool mmF = smeF32 || smeF64 || smeF32f || smeF64f;
+        // An object that asks for the tiles but calls no kernel (libRuntime's
+        // blocking driver, which is handed the kernel by address) still asks
+        // the selection on a Mac: a quiet copy of it, with no notes (the
+        // program's own copy says them), and the self-test and the kernels
+        // that runs.
+        bool mmTilesRef = CgCommon.referencesSymbol(m, String.withCString("__xt_mm_tiles"));
+        bool mmQuiet = !mmF && _matMulSelect && mmTilesRef;
+        bool mmSel = mmF || mmQuiet;
         if (smeF32 || mmF || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f32"))) _out.append(neonGemmKernel(false, true));
         if (smeF64 || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f64"))) _out.append(neonGemmKernel(true, true));
-        if (smeF32f || mmF || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f32_fast"))) _out.append(neonGemmKernel(false, false));
-        if (smeF64f || mmF || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f64_fast"))) _out.append(neonGemmKernel(true, false));
-        if (mmF)
+        if (smeF32f || mmSel || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f32_fast"))) _out.append(neonGemmKernel(false, false));
+        if (smeF64f || mmSel || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f64_fast"))) _out.append(neonGemmKernel(true, false));
+        if (mmSel)
             {
-            _out.append(amxGemmKernel(false, true));
+            if (mmF) _out.append(amxGemmKernel(false, true));
             _out.append(amxGemmKernel(false, false));
             // f64: the checked kernel where it is called, the fast one always
             // (the self-test runs it)
             if (smeF64) _out.append(amxGemmKernel(true, true));
             _out.append(amxGemmKernel(true, false));
-            _out.append(mmSelect());
+            _out.append(mmSelect(mmF));
             _out.append(amxSelftest());
             }
         // A blocking driver's question (T4a): on a Mac, through the selection.
-        if (CgCommon.referencesSymbol(m, String.withCString("__xt_mm_tiles")))
-            _out.append(mmTiles(mmF));
+        if (mmTilesRef)
+            _out.append(mmTiles(mmSel));
         // The integer kernels probe SME2 as well, for their 16-bit form.
         bool smeU32 = CgCommon.referencesSymbol(m, String.withCString("__xt_sme_gemm_u32"));
         bool smeI32 = CgCommon.referencesSymbol(m, String.withCString("__xt_sme_gemm_i32"));
@@ -373,14 +385,14 @@ class Arm64
         bool smeI64 = CgCommon.referencesSymbol(m, String.withCString("__xt_sme_gemm_i64"));
         if (smeU64) _out.append(smeGemmI64Kernel(false));
         if (smeI64) _out.append(smeGemmI64Kernel(true));
-        if (smeF32 || smeF64 || smeF32f || smeF64f || smeU32 || smeI32 || smeU64 || smeI64) {
+        if (smeF32 || smeF64 || smeF32f || smeF64f || smeU32 || smeI32 || smeU64 || smeI64 || mmQuiet) {
             _out.appendCString("\n    .section __DATA,__data\n___xt_sme_state:\n    .byte 0x00\n___xt_sme_feat:\n");
             String* feat = String.withCString("hw.optional.arm.FEAT_SME");
             for (u32 i = (u32)0; i <= feat.byteLength(); i = i + (u32)1) {
                 u32 c = i < feat.byteLength() ? (u32)feat.byteAt(i) : (u32)0;
                 _out.append(String.withFormat("    .byte 0x%02X\n", c));
             }
-            if (smeF32 || smeF64 || smeF32f || smeF64f)
+            if (mmSel)
                 _out.append(mmData());
             if (smeU32 || smeI32) {
                 _out.appendCString("___xt_sme2_state:\n    .byte 0x00\n___xt_sme2_feat:\n");
@@ -730,8 +742,9 @@ class Arm64
     // (sme, amx or neon, by its first letter) forces one; a kernel the
     // machine lacks falls back to the best it has, with a note on stderr.
     // AMX is never tried on a CPU with SME, so forcing it there cannot fault.
-    // Text identical to the reference's xtArm64MatMulSelect.
-    String* mmSelect(void)
+    // `notes` false: the same choice, said by another object. Text identical
+    // to the reference's xtArm64MatMulSelect.
+    String* mmSelect(bool notes)
     {
         u8* L = "Lmms_";
         String* o = new String();
@@ -746,12 +759,12 @@ class Arm64
         o.appendCString("    adrp x0, ___xt_mm_env@PAGE\n    add x0, x0, ___xt_mm_env@PAGEOFF\n    bl _getenv\n    mov w20, #0\n");
         o.append(String.withFormat("    cbz x0, %sch\n    ldrb w20, [x0]\n%sch:\n", L, L));
         o.append(String.withFormat("    cmp w20, #0x6e\n    b.eq %sneon\n    cmp w20, #0x73\n    b.ne %sa\n    cbnz w19, %ssme\n", L, L, L));
-        o.append(mmNote("s"));
+        if (notes) o.append(mmNote("s"));
         o.append(String.withFormat("    b %stry\n%sa:\n    cmp w20, #0x61\n    b.ne %sdef\n    cbz w19, %stry\n", L, L, L, L));
-        o.append(mmNote("a"));
+        if (notes) o.append(mmNote("a"));
         o.append(String.withFormat("    b %ssme\n%sdef:\n    cbnz w19, %ssme\n%stry:\n    bl ___xt_amx_selftest\n    cbnz w0, %samx\n", L, L, L, L, L));
         o.append(String.withFormat("    cmp w20, #0x61\n    b.ne %sneon\n", L));
-        o.append(mmNote("t"));
+        if (notes) o.append(mmNote("t"));
         o.append(String.withFormat("    b %sneon\n%ssme:\n    mov w0, #1\n    b %sst\n%samx:\n    mov w0, #2\n    b %sst\n%sneon:\n    mov w0, #3\n%sst:\n", L, L, L, L, L, L, L));
         o.appendCString("    adrp x8, ___xt_mm_choice@PAGE\n    strb w0, [x8, ___xt_mm_choice@PAGEOFF]\n"
                          "    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #32\n    ret\n");

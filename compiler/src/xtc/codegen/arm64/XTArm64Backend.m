@@ -35,6 +35,7 @@ static NSUInteger sArm64CanaryN = 0;
 // Loop heads aligned to 2^n bytes, 0 none: the target row's loop-align (5 on
 // Apple's cores), from --loop-align.
 static NSUInteger sArm64LoopAlign = 0;
+static BOOL sArm64MatMulSelect = NO;  // the row's matrix kernels choose at run time (arm64 macOS)
 
 @interface XTArm64FnCtx : NSObject
 @property (nonatomic) XTIRFunction *fn;
@@ -1225,7 +1226,7 @@ static NSString *xtArm64AmxGemmKernel(BOOL f64, BOOL check) {
 }
 
 
-static NSString *xtArm64MatMulSelect(void) {
+static NSString *xtArm64MatMulSelect(BOOL notes) {
     NSString *L = @"Lmms_";
     NSMutableString *o = [NSMutableString string];
     [o appendString:@"\n// matrix kernel selection\n    .p2align 2\n___xt_mm_select:\n"];
@@ -1239,12 +1240,12 @@ static NSString *xtArm64MatMulSelect(void) {
     [o appendString:@"    adrp x0, ___xt_mm_env@PAGE\n    add x0, x0, ___xt_mm_env@PAGEOFF\n    bl _getenv\n    mov w20, #0\n"];
     [o appendFormat:@"    cbz x0, %@ch\n    ldrb w20, [x0]\n%@ch:\n", L, L];
     [o appendFormat:@"    cmp w20, #0x6e\n    b.eq %@neon\n    cmp w20, #0x73\n    b.ne %@a\n    cbnz w19, %@sme\n", L, L, L];
-    [o appendString:xtArm64MatMulNote(@"s")];
+    if (notes) [o appendString:xtArm64MatMulNote(@"s")];
     [o appendFormat:@"    b %@try\n%@a:\n    cmp w20, #0x61\n    b.ne %@def\n    cbz w19, %@try\n", L, L, L, L];
-    [o appendString:xtArm64MatMulNote(@"a")];
+    if (notes) [o appendString:xtArm64MatMulNote(@"a")];
     [o appendFormat:@"    b %@sme\n%@def:\n    cbnz w19, %@sme\n%@try:\n    bl ___xt_amx_selftest\n    cbnz w0, %@amx\n", L, L, L, L, L];
     [o appendFormat:@"    cmp w20, #0x61\n    b.ne %@neon\n", L];
-    [o appendString:xtArm64MatMulNote(@"t")];
+    if (notes) [o appendString:xtArm64MatMulNote(@"t")];
     [o appendFormat:@"    b %@neon\n%@sme:\n    mov w0, #1\n    b %@st\n%@amx:\n    mov w0, #2\n    b %@st\n%@neon:\n    mov w0, #3\n%@st:\n", L, L, L, L, L, L, L];
     [o appendString:@"    adrp x8, ___xt_mm_choice@PAGE\n    strb w0, [x8, ___xt_mm_choice@PAGEOFF]\n"
                      @"    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #32\n    ret\n"];
@@ -10924,6 +10925,7 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
 + (void)setAapcs64Abi:(BOOL)on { sArm64Aapcs64Abi = on; }
 + (void)setLseAtomics:(BOOL)on { sArm64LseAtomics = on; }
 + (void)setLoopAlign:(NSUInteger)p2 { sArm64LoopAlign = p2; }
++ (void)setMatMulSelect:(BOOL)on { sArm64MatMulSelect = on; }
 + (BOOL)threadSafeARC { return sArm64ThreadSafeARC; }
 
 + (NSString *)assemblyFromModule:(XTIRModule *)mod {
@@ -11017,23 +11019,30 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
     // An SME float kernel brings the selection, the AMX kernels and the NEON
     // kernels they fall back to and test against (#799). As the port.
     BOOL mmF = smeF32 || smeF64 || smeF32f || smeF64f;
+    // An object that asks for the tiles but calls no kernel (libRuntime's
+    // blocking driver, handed the kernel by address) still asks the selection
+    // on a Mac: a quiet copy of it, with no notes, and the self-test and the
+    // kernels that runs. As the port.
+    BOOL mmTilesRef = [mod referencesSymbolNamed:@"__xt_mm_tiles"];
+    BOOL mmQuiet = !mmF && sArm64MatMulSelect && mmTilesRef;
+    BOOL mmSel = mmF || mmQuiet;
     if (smeF32 || mmF || [mod referencesSymbolNamed:@"__xt_neon_gemm_f32"]) [out appendString:xtArm64NeonGemmKernel(NO, YES)];
     if (smeF64 || [mod referencesSymbolNamed:@"__xt_neon_gemm_f64"]) [out appendString:xtArm64NeonGemmKernel(YES, YES)];
-    if (smeF32f || mmF || [mod referencesSymbolNamed:@"__xt_neon_gemm_f32_fast"]) [out appendString:xtArm64NeonGemmKernel(NO, NO)];
-    if (smeF64f || mmF || [mod referencesSymbolNamed:@"__xt_neon_gemm_f64_fast"]) [out appendString:xtArm64NeonGemmKernel(YES, NO)];
-    if (mmF) {
-        [out appendString:xtArm64AmxGemmKernel(NO, YES)];
+    if (smeF32f || mmSel || [mod referencesSymbolNamed:@"__xt_neon_gemm_f32_fast"]) [out appendString:xtArm64NeonGemmKernel(NO, NO)];
+    if (smeF64f || mmSel || [mod referencesSymbolNamed:@"__xt_neon_gemm_f64_fast"]) [out appendString:xtArm64NeonGemmKernel(YES, NO)];
+    if (mmSel) {
+        if (mmF) [out appendString:xtArm64AmxGemmKernel(NO, YES)];
         [out appendString:xtArm64AmxGemmKernel(NO, NO)];
         // f64: the checked kernel where it is called, the fast one always (the
         // self-test runs it)
         if (smeF64) [out appendString:xtArm64AmxGemmKernel(YES, YES)];
         [out appendString:xtArm64AmxGemmKernel(YES, NO)];
-        [out appendString:xtArm64MatMulSelect()];
+        [out appendString:xtArm64MatMulSelect(mmF)];
         [out appendString:xtArm64AmxSelftest()];
     }
     // A blocking driver's question (T4a): on a Mac, through the selection.
-    if ([mod referencesSymbolNamed:@"__xt_mm_tiles"])
-        [out appendString:xtArm64MatMulTiles(mmF)];
+    if (mmTilesRef)
+        [out appendString:xtArm64MatMulTiles(mmSel)];
     // The integer kernels probe SME2 as well, for their 16-bit form.
     BOOL smeU32 = [mod referencesSymbolNamed:@"__xt_sme_gemm_u32"];
     BOOL smeI32 = [mod referencesSymbolNamed:@"__xt_sme_gemm_i32"];
@@ -11044,14 +11053,14 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
     BOOL smeI64 = [mod referencesSymbolNamed:@"__xt_sme_gemm_i64"];
     if (smeU64) [out appendString:xtArm64SmeGemmI64Kernel(NO)];
     if (smeI64) [out appendString:xtArm64SmeGemmI64Kernel(YES)];
-    if (smeF32 || smeF64 || smeF32f || smeF64f || smeU32 || smeI32 || smeU64 || smeI64) {
+    if (smeF32 || smeF64 || smeF32f || smeF64f || smeU32 || smeI32 || smeU64 || smeI64 || mmQuiet) {
         [out appendString:@"\n    .section __DATA,__data\n___xt_sme_state:\n    .byte 0x00\n___xt_sme_feat:\n"];
         const char *feat = "hw.optional.arm.FEAT_SME";
         for (const char *c = feat; ; c++) {
             [out appendFormat:@"    .byte 0x%02X\n", (unsigned)(unsigned char)*c];
             if (!*c) break;
         }
-        if (smeF32 || smeF64 || smeF32f || smeF64f)
+        if (mmSel)
             [out appendString:xtArm64MatMulData()];
         if (smeU32 || smeI32) {
             [out appendString:@"___xt_sme2_state:\n    .byte 0x00\n___xt_sme2_feat:\n"];

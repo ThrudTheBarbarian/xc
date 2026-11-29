@@ -5271,6 +5271,8 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
         [cgArgs addObject:@"--no-lse-atomics"];
     if ([cgRow.cpu isEqualToString:@"arm64"] && cgRow.rotateChain)
         [cgArgs addObject:@"--rotate-chains"];
+    if ([cgRow.cpu isEqualToString:@"arm64"] && [cgRow.matmul isEqualToString:@"sme"])
+        [cgArgs addObject:@"--matmul-select"];
     if ([cgRow.cpu isEqualToString:@"arm64"] && cgRow.loopAlign)
         {
         [cgArgs addObject:@"--loop-align"];

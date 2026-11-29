@@ -97,6 +97,7 @@ void main(void)
     bool aapcs64 = false;
     bool lse = true;
     u32 loopAlign = (u32)0;
+    bool matMulSelect = false;
     u32 argc = Process.argumentCount();
     u32 i = (u32)1;
     while (i < argc)
@@ -135,6 +136,12 @@ void main(void)
             for (u32 k = (u32)0; k < v.byteLength(); k = k + (u32)1)
                 loopAlign = loopAlign * (u32)10 + (u32)(v.byteAt(k) - (u8)'0');
             i = i + (u32)2;
+            continue;
+            }
+        if (a.equals(String.withCString("--matmul-select")))
+            {
+            matMulSelect = true;
+            i = i + (u32)1;
             continue;
             }
         if (a.equals(String.withCString("--no-lse-atomics")))
@@ -202,6 +209,7 @@ void main(void)
     be.setAapcs64Abi(aapcs64);
     be.setLseAtomics(lse);
     be.setLoopAlign(loopAlign);
+    be.setMatMulSelect(matMulSelect);
     if (dumpHomes)
         {
         be.dumpHomes(m);

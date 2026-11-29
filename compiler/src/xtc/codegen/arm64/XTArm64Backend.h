@@ -62,6 +62,9 @@ NS_ASSUME_NONNULL_BEGIN
 // the same atomic becomes an ldaxrh/stlxrh loop.
 + (void)setLseAtomics:(BOOL)on;
 + (void)setLoopAlign:(NSUInteger)p2;
+/// The row's matrix kernels choose at run time (arm64 macOS): every object's
+/// ___xt_mm_tiles answers through the selection.
++ (void)setMatMulSelect:(BOOL)on;
 
 /// What the last `assemblyFromModule:` actually decided. For tests.
 + (BOOL)threadSafeARC;
