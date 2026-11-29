@@ -533,6 +533,44 @@ value — is an error, since the holder may hand it to a GPU with no copy, and a
 cast says that is meant; `nil` is fine. The 8-,
 16- and 32-bit targets accept `simd:` and allocate as plain `new` does.
 
+### Matrix products on the GPU
+
+A block that computes one element of a matrix product per work item runs on
+the GPU as tiles:
+
+```
+par gemm :grid(n, m)
+    {
+    float s = 0.0;
+    for (u32 k = 0; k < kk; k++)
+        s = s + a[par.y * kk + k] * b[k * n + par.x];
+    c[par.y * n + par.x] = s;
+    }
+```
+
+The GPU's own version of such a block reads A and B from memory for every
+multiply-add. The runtime runs its own kernel instead: each group of 256 GPU
+threads computes a square tile of C, 64 x 64 on Apple GPUs and 128 x 128 on
+NVIDIA's, with each thread holding a block of C in registers and the group
+sharing slices of A and B through workgroup memory. It does so through Metal,
+CUDA, Vulkan and WebGPU, for `float` and, through CUDA and Vulkan, `double`.
+
+The block qualifies when its body is that loop and that store and nothing
+else: the sum starts at `0.0`, `k` counts from 0 to a captured integer or a
+constant, and each index is an offset plus `par.x`, `par.y` and `k`, each
+times a captured integer or a constant. So a view into a larger matrix, a row
+stride wider than the matrix and a transposed operand qualify too. A run whose
+indices would pass an array's end or 2^31 runs the block's own kernel, as
+does every block when `XC_PAR_MATMUL=0` is set. `XC_PAR_REPORT=1` says when a
+block ran as tiles.
+
+The result is the CPU's, bit for bit. Each element is the same sum in the same
+order of `k`, from `+0.0`: under `:goal(accuracy)` each multiply and add is
+rounded on its own; under `:goal(speed)` each step is one fused multiply-add,
+which is what an arm64 build of the loop computes. Through WebGPU, which
+builds kernels with fast maths on Apple GPUs, subnormal values may be flushed
+to zero.
+
 ### Speed or accuracy
 
 A block's goal says whether the compiler may trade exactness for speed in it:

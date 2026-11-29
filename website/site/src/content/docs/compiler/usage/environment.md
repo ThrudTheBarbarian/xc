@@ -186,13 +186,14 @@ empty value is the same as an unset one.
 |---|---|---|---|
 | `XC_PAR` | `cpu`, `gpu`, `gpus`, `all`, `auto` | unset: your settings, then the program's choices, then `auto` | every `par` block runs there. `cpu` also stops looking for remote daemons |
 | `XC_PAR_THREADS` | a number above 0 | the machine's CPU count | how many threads a block on the CPU uses |
-| `XC_PAR_REPORT` | `1`, or `2` | off | prints where each block ran, how long it took, why it stayed on the CPU, and what `auto` measured and learned. `2` adds each tile's worker and time |
+| `XC_PAR_REPORT` | `1`, or `2` | off | prints where each block ran, how long it took, why it stayed on the CPU, and what `auto` measured and learned. `2` adds each tile's worker and time, and the text of a matrix product's tiled kernel |
 | `XC_PAR_FORGET` | `1` | off | removes the program's `par.learned`, `par.measuring` and `par.resident` records when it starts, so `auto` measures again |
 | `XC_PAR_RESIDENT` | `1`, `auto`, `0` | `auto` in a program of xc alone, else off | a CUDA card keeps a block's outputs between runs instead of copying them back: `1` every output it can, `auto` per block until the host touches one between runs (see [Arrays kept on the GPU](/compiler/language/par/#arrays-kept-on-the-gpu-between-runs)) |
 | `XC_PAR_GPU` | `cuda`, `vulkan` | CUDA where there is a CUDA card, else Vulkan | which GPU interface is used where both exist (Windows, Linux on x86-64) |
 | `XC_PAR_VULKAN_DEVICE` | a number, `0` up | a discrete GPU, else an integrated one, else the first | which Vulkan device, by its index in the driver's list |
 | `XC_PAR_CUDA_DEVICES` | numbers, e.g. `0,1` | every CUDA card | which CUDA cards take tiles, by ordinal |
 | `XC_PAR_WORKERS` | a list of `cpu`, `cuda`, `metal`, `vulkan`, `remote` | every GPU and the CPU | the devices that share a block's tiles; every block then runs on that set |
+| `XC_PAR_MATMUL` | `0` | on | `0` runs a matrix-product block with its own GPU kernel instead of the runtime's tiles (see [Matrix products on the GPU](/compiler/language/par/#matrix-products-on-the-gpu)) |
 | `XC_PAR_TILES` | `0` | on | `0` runs each block in one piece instead of tiles, for comparison |
 | `XC_PAR_TILE_MB` | a number, `1`–`1024` | `8` | how many megabytes a tile moves each way |
 | `XC_PAR_PROBE` | `1` | off | a block's first run measures every worker at each tile size, then has `auto` measure the block to the end and keep its choice, so the next run places it without measuring (see [`par`](/compiler/language/par/)) |
