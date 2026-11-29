@@ -15,8 +15,6 @@ NSString* XTWarningCategoryName(XTWarningCategory cat)
         return @"escape";
     case XTWarnClassInit:
         return @"class-init";
-    case XTWarnAsmClobbers:
-        return @"asm-clobbers";
     case XTWarnUnknownAnnotation:
         return @"unknown-annotation";
     case XTWarnUnknownPragma:
@@ -69,8 +67,6 @@ XTWarningCategory XTWarningCategoryFromName(NSString* name)
         return XTWarnEscape;
     if ([name isEqualToString:@"class-init"])
         return XTWarnClassInit;
-    if ([name isEqualToString:@"asm-clobbers"])
-        return XTWarnAsmClobbers;
     if ([name isEqualToString:@"unknown-annotation"])
         return XTWarnUnknownAnnotation;
     if ([name isEqualToString:@"unknown-pragma"])
@@ -117,7 +113,6 @@ NSArray<NSString*>* XTWarningCategoryAllNames(void)
     return @[
         @"escape",
         @"class-init",
-        @"asm-clobbers",
         @"unknown-annotation",
         @"unknown-pragma",
         @"printf-format",

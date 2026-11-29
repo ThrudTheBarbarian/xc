@@ -1,6 +1,6 @@
 ---
 title: Inline assembly
-description: asm blocks, byte-extract operators, accessing xcc variables, the clobbers annotation.
+description: asm blocks, byte-extract operators, accessing xcc variables, the registers a block may use.
 ---
 
 xcc supports embedded assembly in `asm { ... }` blocks. Inside a block the grammar is the same as `xcc-as` (see the [xcc-as reference](/compiler/api/)), with two additions: you can refer to xcc identifiers by name, and you can select individual bytes of wider values.
@@ -16,17 +16,12 @@ asm {
 
 The body is delimited by `{ ... }`, like an xcc statement body.
 
-By default the compiler scans the block, works out which registers it writes, and emits save / restore code around it. If the block has *intended* side effects on a register the scan misses (or the scan reports a register the block does not touch), override it with a `clobbers` annotation:
+## Registers
 
-```c
-asm {
-    lda #$00;
-    tax;
-    tay;
-} : clobbers A, X, Y
-```
+The compiler saves no registers around an `asm` block, and does not look inside it to see which ones it writes. What a block may change depends on the target:
 
-When the annotation and the scan disagree (for example, the scan finds a write to A that the annotation omits), the compiler warns under the `asm-clobbers` category. After checking the block, you can suppress these warnings with `-Wno-asm-clobbers`.
+- **6502:** A, X, Y and the flags are free; the compiler keeps nothing in them across a block. Zero-page bytes the block does not name belong to the compiler and must not be written.
+- **arm64 and x86-64:** a function that contains an `asm` block keeps its values in its frame, so the block may use the scratch (caller-saved) registers freely. It must preserve the platform's callee-saved registers itself: x19–x28, d8–d15 (the low halves of v8–v15) and the frame and stack pointers on arm64, where Apple platforms also reserve x18; rbx, rbp, rsp and r12–r15 on x86-64, plus rdi, rsi and xmm6–xmm15 on Windows. Save any you use and restore them before the block ends.
 
 ## Accessing xcc variables
 
@@ -136,7 +131,7 @@ A function that contains an `asm` block keeps every one of its values in its fra
 
 ## A complete example
 
-This helper disables NMI generation around a critical section and then restores it. It shows variable access, control flow and the `clobbers` annotation:
+This helper disables NMI generation around a critical section and then restores it. It shows variable access and control flow:
 
 ```c
 volatile u8* NMIEN = (u8*)$D40E;
@@ -152,14 +147,14 @@ void atomic(callback body void(void)) {
         sta saved;
         lda #$00;
         sta NMIEN;
-    } : clobbers A
+    }
 
     body();
 
     asm {
         lda saved;
         sta NMIEN;
-    } : clobbers A
+    }
 }
 ```
 

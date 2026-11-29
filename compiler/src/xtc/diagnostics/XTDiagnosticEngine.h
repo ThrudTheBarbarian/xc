@@ -20,7 +20,6 @@ typedef NS_ENUM(NSInteger, XTWarningCategory) {
     XTWarnNone,              // non-suppressible
     XTWarnEscape,            // -Wno-escape
     XTWarnClassInit,         // -Wno-class-init
-    XTWarnAsmClobbers,       // -Wno-asm-clobbers
     XTWarnUnknownAnnotation, // -Wno-unknown-annotation
     XTWarnUnknownPragma,     // -Wno-unknown-pragma
     XTWarnPrintfFormat,      // -Wno-printf-format

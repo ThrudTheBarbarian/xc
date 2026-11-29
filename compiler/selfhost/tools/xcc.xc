@@ -7771,10 +7771,10 @@ void capabilityUsage(void)
 String* warningCategoryNames(void)
 {
     return String.withCString(
-        "escape, class-init, asm-clobbers, unknown-annotation, "
-        "unknown-pragma, printf-format, unowned-bound, cloaked-transitive, "
-        "unreachable-catch, comment, packed-align, range-init-count, "
-        "covariant-return, unguarded-action, toolchain-fallback, return-type, "
+        "escape, class-init, unknown-annotation, "
+        "unknown-pragma, printf-format, packed-align, unowned-bound, "
+        "cloaked-transitive, unreachable-catch, comment, range-init-count, "
+        "covariant-return, toolchain-fallback, unguarded-action, return-type, "
         "par-scatter, par-auto, par-gpu, retain-cycle");
 }
 

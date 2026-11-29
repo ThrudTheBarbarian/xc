@@ -8130,10 +8130,9 @@ static XTForCStyleNode* _Nullable parFuseLoop(XTBlockNode* body)
     }
 
 /****************************************************************************\
-|* Parse an inline assembly block: `asm { ... }` with optional trailing
-|* `: clobbers(A, X, Y)` annotation. Reconstructs assembly lines from the
+|* Parse an inline assembly block: `asm { ... }`. Reconstructs assembly lines from the
 |* token stream, preserving `#` and `.` adjacency for 6502 syntax.
-|* @return  An XTAsmBlockNode with the reconstructed lines and clobber mask.
+|* @return  An XTAsmBlockNode with the reconstructed lines.
 \****************************************************************************/
 - (nullable XTASTNode*)parseAsmBlock
     {
@@ -8192,55 +8191,6 @@ static XTForCStyleNode* _Nullable parFuseLoop(XTBlockNode* body)
     [self expectBlockClose];
 
     XTAsmBlockNode* block = [[XTAsmBlockNode alloc] initWithLines:lines location:loc];
-
-    // Optional `: clobbers(A, X, Y)` annotation. Parsed as a bitmask
-    // (bit 0 = A, 1 = X, 2 = Y). The codegen scans the block to
-    // compute what it actually touches and warns if the declared
-    // set is a strict subset of the computed set — that way a
-    // typo like `clobbers(X)` over a `LDY`-containing block is
-    // caught at compile time instead of silently corrupting an
-    // outer loop.
-    if ([self check:XTTokenColon])
-        {
-        XTToken* next = [self peekToken:1];
-        if (next && next.type == XTTokenIdentifier &&
-            [next.value isEqualToString:@"clobbers"])
-            {
-            [self advance]; // consume ':'
-            [self advance]; // consume 'clobbers'
-            [self expect:XTTokenLParen];
-            NSInteger mask = 0;
-            BOOL first = YES;
-            while (![self check:XTTokenRParen] && ![self check:XTTokenEOF])
-                {
-                if (!first)
-                    [self expect:XTTokenComma];
-                first = NO;
-                XTToken* regTok = [self advance];
-                if (regTok.type != XTTokenIdentifier || regTok.value.length != 1)
-                    {
-                    [_diagnostics emitError:@"clobbers() expects A, X or Y"
-                                         at:regTok.location];
-                    break;
-                    }
-                unichar r = [[regTok.value uppercaseString] characterAtIndex:0];
-                if (r == 'A')
-                    mask |= 0x1;
-                else if (r == 'X')
-                    mask |= 0x2;
-                else if (r == 'Y')
-                    mask |= 0x4;
-                else
-                    {
-                    [_diagnostics emitError:[NSString stringWithFormat:
-                                                          @"clobbers() expects A, X or Y, got '%@'", regTok.value]
-                                         at:regTok.location];
-                    }
-                }
-            [self expect:XTTokenRParen];
-            block.userClobbers = mask;
-            }
-        }
 
     return block;
     }

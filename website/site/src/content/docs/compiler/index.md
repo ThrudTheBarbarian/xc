@@ -97,7 +97,7 @@ has its own simulator, **`xcc-sim-68k`**.
   [Modules & shared libraries](/compiler/language/modules/).
 - **Fixed-width types**: `i8`…`u64`, `float`, `double`, `bool`, `pointer`. There is no
   C-style promotion to `int`, so same-width arithmetic stays at that width.
-- **Inline assembly** on every target, with byte-extract operators and `clobbers`.
+- **Inline assembly** on every target, with byte-extract operators.
 
 ## These pages
 

@@ -2064,7 +2064,6 @@ static NSString* sExecutablePath = nil;
             "                             compatibility with existing build scripts.\n"
             "\n"
             "Warning options (-Wno-<category> to suppress):\n"
-            "    asm-clobbers             asm{} clobbers annotation mismatch\n"
             "    class-init               bad initialiser on stack class\n"
             "    escape                   stack-addr stored in longer-lived slot\n"
             "                             (global, heap field, outer scope)\n"

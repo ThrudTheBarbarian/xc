@@ -30,7 +30,7 @@ To read the reference in order:
 15. [**Threading**](/compiler/language/threading/): `Thread`, `Mutex`, `Atomic`, `Pool`, and the automatic atomic-refcount decision. Native targets only.
 16. [**Parallel blocks**](/compiler/language/par/): `par` loops whose iterations run on every CPU thread or on the GPU, with reductions.
 17. [**Modules & shared libraries**](/compiler/language/modules/): `--emit-lib`, `#import <Lib>`, what crosses a library boundary, and `extern` globals.
-18. [**Inline assembly**](/compiler/language/inline-asm/): `asm { … }` blocks, byte-extract operators, reaching xcc variables, the `clobbers` annotation.
+18. [**Inline assembly**](/compiler/language/inline-asm/): `asm { … }` blocks, byte-extract operators, reaching xcc variables, and which registers a block may use.
 
 For day-to-day reference, open the page you need from the sidebar.
 

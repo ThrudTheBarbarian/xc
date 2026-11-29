@@ -43,7 +43,7 @@ u32      u64      void     volatile while
 Several words that behave like keywords are **contextual** and stay usable as
 ordinary identifiers: `use` (a directive only as `use Name;` at the top level
 of a file), `block`, `callback`, `weak`, `main`, `shadow`, `banked`,
-`cloaked`, `packed`, `since`, `step`, `clobbers`, `unroll`, and the annotation
+`cloaked`, `packed`, `since`, `step`, `unroll`, and the annotation
 names below. `i32 callback = 7;` compiles.
 
 ## Lexical structure
@@ -427,11 +427,7 @@ initialiser. `delete` frees.
 ## Inline assembly
 
 ```bnf
-asm-block       ::= 'asm' '{' asm-line* '}' asm-clobbers?
-
-asm-clobbers    ::= ':' 'clobbers' '(' reg-list ')'
-
-reg-list        ::= IDENT (',' IDENT)*
+asm-block       ::= 'asm' '{' asm-line* '}'
 
 asm-line        ::= <tokens to the end of the physical line>
 ```

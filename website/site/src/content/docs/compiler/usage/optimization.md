@@ -101,4 +101,4 @@ On `x86_64` and `win64` the head of every loop is aligned to a 64-byte boundary,
 
 The optimiser respects `volatile`: every access to a `volatile` variable emits its read or write. Put hardware register pokes in `volatile` slots so that `-O2` dead-store elimination does not remove them.
 
-`asm { ... }` blocks are opaque to the optimiser. The compiler saves and restores the registers it thinks the block touches (override this with `clobbers`; see [Inline assembly](/compiler/language/inline-asm/)) and treats the block as a memory barrier: values held in compiler-tracked registers are flushed to memory before the block runs and reloaded after.
+`asm { ... }` blocks are opaque to the optimiser. A function that contains one keeps its values in memory rather than in registers, and the block is a barrier: no load or store is moved across it or dropped around it. The compiler saves no registers for the block; [Inline assembly](/compiler/language/inline-asm/) says which ones a block may change.
