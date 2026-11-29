@@ -6090,7 +6090,6 @@ class X86_64
         _selSink = new Map();
         _nonNeg = new Map();
         _fmaUc = new Map();
-        _fmaPhi = new Map();
         // The avx2 and avx512 copies have FMA (the dispatcher requires it),
         // and fuse what the IR marks `contract`: :goal(speed) code and C built
         // with -ffp-contract=fast (owner, 2026-10-26). It was held off while
@@ -6120,20 +6119,14 @@ class X86_64
             return;
         Map* uc = new Map();
         _fmaUc = uc;
-        // A loop-carried value (a phi's) as the addend stays unfused: fused,
-        // the carried chain pays the whole multiply-add's latency instead of
-        // an add's (perlin's `sum = sum + n * amp`: 94 -> 111 ms on Zen 5).
-        _fmaPhi = new Map();
-        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
-            {
-            Array* ph = ((IRBlock*)fn.blocks().get(b)).phis();
-            for (u32 k = (u32)0; k < ph.count(); k = k + (u32)1)
-                {
-                IRInsn* pn = (IRInsn*)ph.get(k);
-                if (pn.res() != (IRValue*)0)
-                    _fmaPhi.set((Hashable*)pn.res(), (Object*)pn);
-                }
-            }
+        // A loop-carried addend fuses like any other under speed. It used to
+        // stay separate (perlin's `sum = sum + n * amp` measured 94 -> 111 ms
+        // fused, before the cvtsi2ss false dependency was fixed in 0.87.3),
+        // but then an unrolled sum was one separate step and three fused
+        // ones, neither chain (#838). Re-measured on Zen 5 with the whole
+        // chain fused: perlin, the par set and matrix_mul_f32 all within
+        // noise at -mavx2 and -mavx512 (2026-11-29). Do not bring the
+        // exception back without measuring again. As the reference.
         Map* useOf = new Map();
         for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
             {
@@ -9460,7 +9453,6 @@ class X86_64
     Map* _selSink;
     Map* _fmaUc;     // value -> its use count, for fmaPair
     Map* _aligned;   // pinned large arrays placed on a 64-byte boundary
-    Map* _fmaPhi;    // value -> its phi: a loop-carried addend stays unfused
     bool _fmaOk;     // this function's code has FMA (an avx2/avx512 copy, or a build that has it)
     bool _buildFma;  // the build needs an FMA CPU (-mavx2, -msimd=avx512)
     Map* _fZero;     // the float Consts that are +0.0 (made by xorps, not loaded)
@@ -9769,8 +9761,6 @@ class X86_64
             return false;
         if (!isXmmHome(homeOf(c.val())) && !hasSlot(c.val()))
             return false;
-        if (_fmaPhi != (Map*)0 && _fmaPhi.get((Hashable*)c.val()) != (Object*)0)
-            return false;
         for (u32 k = (u32)0; k < (u32)2; k = k + (u32)1)
             {
             IROperand* o = (IROperand*)a.ops().get(k);
@@ -9814,8 +9804,6 @@ class X86_64
             return false;
         IROperand* c = p0 ? b1 : b0;
         if (c.kind() != (u8)OPK_USE || vecOf(c.val()) == (String*)0)
-            return false;
-        if (_fmaPhi != (Map*)0 && _fmaPhi.get((Hashable*)c.val()) != (Object*)0)
             return false;
         if (vecOf(b.res()) == (String*)0)
             return false;

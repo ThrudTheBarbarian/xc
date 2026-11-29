@@ -58,7 +58,6 @@ static BOOL sBuildFma = NO;                               // the build needs an 
 static BOOL sVexOk = NO;                                  // this function is an avx2/avx512 copy: three-operand forms
 static NSSet<NSNumber*>* sSplatVec = nil;                // this function's VSplat results (every lane the same)
 static NSSet<NSNumber*>* sAligned = nil;                  // pinned large arrays placed on a 64-byte boundary
-static NSSet<NSNumber*>* sFmaPhi = nil;                   // phi results: a loop-carried addend stays unfused
 // A signed 32-bit value known to be non-negative: an And with a mask from 0 to
 // 2^31 - 1, or such a value plus a constant that keeps it under 2^31 (`X + 1`
 // with X = h & 255: at most 256). As an index it is read as its 64-bit home directly, as an unsigned
@@ -3814,15 +3813,14 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
     sSelCmp = selCmp;
     sSelSink = selSink;
     sFmaUc = fmaUc;
-    // A loop-carried value (a phi's) as the addend stays unfused: fused, the
-    // carried chain pays the whole multiply-add's latency instead of an add's
-    // (perlin's `sum = sum + n * amp`: 94 -> 111 ms on Zen 5). As the port.
-    NSMutableSet<NSNumber*>* fmaPhi = [NSMutableSet set];
-    for (XTIRBlock* pb in fn.blocks)
-        for (XTIRInsn* pn in pb.phiNodes)
-            if (pn.result)
-                [fmaPhi addObject:@(pn.result.valueId)];
-    sFmaPhi = fmaPhi;
+    // A loop-carried addend fuses like any other under speed. It used to
+    // stay separate (perlin's `sum = sum + n * amp` measured 94 -> 111 ms
+    // fused, before the cvtsi2ss false dependency was fixed in 0.87.3), but
+    // then an unrolled sum was one separate step and three fused ones,
+    // neither chain (#838). Re-measured on Zen 5 with the whole chain fused:
+    // perlin, the par set and matrix_mul_f32 all within noise at -mavx2 and
+    // -mavx512 (2026-11-29). Do not bring the exception back without
+    // measuring again. As the port.
     // The avx2 and avx512 copies have FMA (the dispatcher requires it), and
     // fuse what the IR marks `contract`: :goal(speed) code and C built with
     // -ffp-contract=fast (owner, 2026-10-26). It was held off while fused C
@@ -8089,8 +8087,6 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
     NSString* ch = sHome[@(c.valueId)];
     if (!(ch && [self isXmmHome:ch]) && !slot[@(c.valueId)])
         return NO;
-    if ([sFmaPhi containsObject:@(c.valueId)])
-        return NO;
     for (NSUInteger k = 0; k < 2; k++)
         {
         XTIROperand* o = a.operands[k];
@@ -8135,7 +8131,7 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
     if (p0 == p1)
         return NO;
     XTIROperand* c = p0 ? b1 : b0;
-    if (c.kind != XTIROperandKindUse || !sVec[@(c.valueId)] || [sFmaPhi containsObject:@(c.valueId)])
+    if (c.kind != XTIROperandKindUse || !sVec[@(c.valueId)])
         return NO;
     if (!sVec[@(b.result.valueId)])
         return NO;
