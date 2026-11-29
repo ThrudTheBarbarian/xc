@@ -1,6 +1,6 @@
 ---
 title: Tensors
-description: The tensor<T, R> value type — creating, indexing, views (slices, transpose, broadcast, view and reshape), element-wise expressions with broadcasting, value semantics, bounds checks, par and C.
+description: The tensor<T, R> value type — creating, indexing, views (slices, transpose, broadcast, view and reshape), element-wise expressions with broadcasting, matrix multiply, value semantics, bounds checks, par and C.
 ---
 
 A `tensor<T, R>` is an R-dimensional array of elements of type T, held as a
@@ -362,6 +362,124 @@ Both cases are limited by memory bandwidth. A write in place runs at the
 speed of the par block and of OpenMP; a new tensor takes longer by the time
 it takes to allocate the 40 MB result and touch it for the first time.
 
+## Matrix multiply
+
+`a.matmul(b)` is the matrix product of two `tensor<f32, 2>` or two
+`tensor<f64, 2>` values: a new m × n tensor for an m × k `a` and a k × n `b`.
+`c.matmul(a, b)` writes the product into `c`, which must be m × n.
+
+```c
+tensor<f32, 2> a = new tensor<f32, 2>(64, 32);
+tensor<f32, 2> b = new tensor<f32, 2>(32, 16);
+tensor<f32, 2> c = a.matmul(b);              // 64 x 16
+c.matmul(a, b);                              // the same product, written into c
+tensor<f32, 2> g = a.transpose().matmul(a);  // 32 x 32
+```
+
+Each operand and the destination may be any view: a slice with an offset, a
+row stride wider than the matrix, a transpose, a broadcast. A destination
+that shares a storage with an operand, or that repeats elements, gets the
+product through a new tensor, which is then copied in.
+
+`a`'s columns must equal `b`'s rows, and a destination must have the
+product's shape. Shapes known as the program compiles (locals made by
+`new tensor<…>(…)` with literal dimensions, and their transposes) are
+checked then; the others as the product starts, which stops the program with
+status 134:
+
+```
+=== xcc: tensor shapes that do not multiply ===
+  matmul of a 3 x 4 tensor by a 5 x 2 one: the first's columns must equal the second's rows
+```
+
+### Exactness
+
+Each element is the sum of `a[i, k] * b[k, j]` in k order, starting from
++0.0. Under the default goal, accuracy, every multiply and every add is
+rounded on its own, so the result is the one three plain loops give under
+`:goal(accuracy)`, bit for bit, on the CPU and on every GPU.
+
+Under `#goal speed` or `-fgoal=speed` a step may fuse its multiply into its
+add. Where the product runs decides which:
+
+| Where | Each step |
+|---|---|
+| Metal, CUDA, Vulkan, WebGPU | fused |
+| a Raspberry Pi 5's GPU (V3D) | separate (its fused multiply-add is not fused) |
+| arm64 CPU | fused (the matrix kernels, SME or NEON) |
+| x86-64 CPU | separate (the matrix kernel multiplies, then adds) |
+| a product under 32768 multiply-adds | the target's rule for a plain loop under speed |
+
+WebGPU under Chrome on a Mac may flush subnormal values to zero.
+
+### Where it runs
+
+A product under 32768 multiply-adds runs on the calling thread. A larger one
+is a [par block](/compiler/language/par/) of one work item for each element
+of the result, so it runs where par runs a block, as `--par-style`, `XC_PAR`
+and the learned choices decide:
+
+- On a GPU, the runtime computes the result in tiles held in workgroup
+  memory (Metal, CUDA, Vulkan, WebGPU). Each view is its storage's buffer,
+  with its offset and strides; a storage stays on the device between
+  products until the CPU writes it.
+- On the CPU, the result is cut into tiles of rows and columns, one thread
+  each. On x86-64, and on arm64 under speed, each tile is a call of the
+  target's matrix kernel. On arm64 under accuracy the kernels would fuse, so
+  each tile runs loops that keep every multiply and add apart, vectorised
+  along the row. An operand whose elements along k (for `a`) or along the
+  row (for `b`) are not adjacent is copied into a contiguous block first;
+  so is a destination whose row elements are not adjacent, which is copied
+  back after.
+
+A product started inside another par block runs on that block's thread, one
+element after another. A product whose element indices pass 2<sup>31</sup>
+runs on the calling thread. `XC_PAR_MATMUL=0` runs the block's own loops
+instead of the tiles, on the CPU and on a GPU.
+
+### Cost
+
+`c.matmul(a, b)` and `c = a.matmul(b)` on n × n `f32` tensors, against the
+same product written as three plain loops (CPU) and as a par block over
+`simd:` arrays (GPU), the two forms the compiler already runs as tiles. The
+CPU machines are the arm64 macOS and x86-64 Linux machines of the
+[performance page](/compiler/performance/), with all their threads; the GPUs
+are the Mac's, through Metal (wall time of each product), and a discrete
+NVIDIA GPU through CUDA, with the operands kept on the device
+(`XC_PAR_RESIDENT=1`). GFLOP/s, each the median of seven runs (five at 4096)
+after a warm-up.
+
+| arm64 CPU | 256 | 512 | 1024 | 2048 | 4096 |
+|---|---|---|---|---|---|
+| three loops | 1525 | 2165 | 2424 | 2730 | 2391 |
+| `c.matmul(a, b)`, speed | 1243 | 2097 | 2322 | 2650 | 2384 |
+| `c = a.matmul(b)`, speed | 1291 | 1778 | 1760 | 2639 | 2423 |
+| `c.matmul(a, b)`, accuracy | 150 | 234 | 212 | 250 | 260 |
+
+| x86-64 CPU | 256 | 512 | 1024 | 2048 | 4096 |
+|---|---|---|---|---|---|
+| three loops | 541 | 1152 | 1746 | 1176 | 1302 |
+| `c.matmul(a, b)`, accuracy | 493 | 1152 | 1782 | 1212 | 1309 |
+| `c = a.matmul(b)`, accuracy | 466 | 949 | 1175 | 1036 | 1409 |
+
+| GPU | 256 | 512 | 1024 | 2048 | 4096 |
+|---|---|---|---|---|---|
+| Metal, par block | 96 | 361 | 869 | 3179 | 5280 |
+| Metal, `c.matmul(a, b)`, speed | 57 | 369 | 865 | 3042 | 5184 |
+| Metal, `c.matmul(a, b)`, accuracy | 93 | 332 | 756 | 2660 | 4495 |
+| CUDA, par block | 101 | 3835 | 12783 | 18553 | 19919 |
+| CUDA, `c.matmul(a, b)`, speed | 103 | 3728 | 12558 | 18694 | 19881 |
+| CUDA, `c.matmul(a, b)`, accuracy | 230 | 2826 | 8260 | 11808 | 12956 |
+
+Written in place, a product runs as fast as the loops or the par block it
+stands for. On the arm64 CPU under accuracy it runs at about a tenth of the
+speed: the matrix kernels fuse, so the exact loops take their place. On a GPU
+accuracy costs a third (a multiply and an add for each step, where speed
+issues one fused instruction). A new result each time costs its allocation
+on the CPU; on a discrete GPU, assigning it to a variable that already holds
+a result on the device copies that one back first, and the product falls to
+1.7 TFLOP/s at 4096.
+
 ## Value semantics
 
 A tensor value behaves like a [stack instance](/compiler/language/classes/#stack-instance)
@@ -509,7 +627,8 @@ CPU's, bit for bit, under the rules below.
 - **What keeps the CPU.** A block that passes a tensor to a function or reads
   its shape, members or bounds (`-fbounds-check`) has no GPU version, and the
   compiler says so. Offsets and strides are 64-bit integers, so a Vulkan
-  device without them (the Raspberry Pi 5's) runs tensor work on the CPU.
+  device without them (the Raspberry Pi 5's) runs tensor work on the CPU,
+  except [matrix products](#matrix-multiply), whose indices fit 32 bits.
 
 ## C
 
