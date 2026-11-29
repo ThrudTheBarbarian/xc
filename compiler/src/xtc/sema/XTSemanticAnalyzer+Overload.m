@@ -3990,6 +3990,31 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
             node.resolvedType = [XTType u8Type];
             return;
             }
+        // A block-scaled tensor has no data() or bytes(): its elements and
+        // scales are two areas, elements() and scales() views of them. It
+        // takes no transpose, permute, view, reshape or broadcast yet. As
+        // the port.
+        NSString* mn = node.methodName;
+        if ([className hasPrefix:@"__tensor_mx_"] && ([mn isEqualToString:@"data"] || [mn isEqualToString:@"bytes"]))
+            {
+            [self.diagnostics emitError:[NSString stringWithFormat:@"the block-scaled tensor '%@' keeps its elements and its "
+                                                                   @"scales apart, so it has no %@(); elements() and scales() "
+                                                                   @"give each as a tensor",
+                                                                   className, mn]
+                                     at:node.location];
+            node.resolvedType = [XTType u8Type];
+            return;
+            }
+        if ([className hasPrefix:@"__tensor_mx_"] &&
+            [@[ @"transpose", @"permute", @"view", @"reshape", @"broadcast" ] containsObject:mn])
+            {
+            [self.diagnostics emitError:[NSString stringWithFormat:@"the block-scaled tensor '%@' takes no %@() yet: slice it, "
+                                                                   @"copy() it, or convert it first, as in (tensor<f32, %@>)x",
+                                                                   className, mn, [className substringFromIndex:className.length - 1]]
+                                     at:node.location];
+            node.resolvedType = [XTType u8Type];
+            return;
+            }
         // permute(…) takes a permutation of the dimensions, as constants.
         if ([node.methodName isEqualToString:@"permute"] && ![self tensorPermuteOK:node cls:className])
             {

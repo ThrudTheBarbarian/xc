@@ -412,6 +412,21 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
     return t;
     }
 
+// A block-scaled tensor (`tensor<mx<E, B>, R>`) takes no element-wise
+// expression yet: the error, and YES, when x is one. As the port.
+- (BOOL)tensorRefuseMx:(XTASTNode*)x
+    {
+    XTType* t = x.resolvedType;
+    NSInteger r = XTTensorTypeRank(t);
+    if (!r || ![t.displayName hasPrefix:@"__tensor_mx_"])
+        return NO;
+    [self.diagnostics emitError:[NSString stringWithFormat:@"an element-wise expression does not take the block-scaled tensor "
+                                                           @"'%@' yet: convert it first, as in (tensor<f32, %ld>)x",
+                                                           t.displayName, (long)r]
+                             at:x.location];
+    return YES;
+    }
+
 - (BOOL)tensorExprBinary:(XTBinaryExprNode*)node
     {
     XTASTNode* l = node.left;
@@ -421,6 +436,11 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
     if (!lr && !rr)
         return NO;
     XTType* tt = lr ? l.resolvedType : r.resolvedType;
+    if ([self tensorRefuseMx:l] || [self tensorRefuseMx:r])
+        {
+        node.resolvedType = tt;
+        return YES;
+        }
     NSString* op = XTTensorBinarySpelling(node.op);
     BOOL ok = node.op == XTBinaryOpAdd || node.op == XTBinaryOpSub || node.op == XTBinaryOpMul || node.op == XTBinaryOpDiv ||
               node.op == XTBinaryOpMod || node.op == XTBinaryOpEq || node.op == XTBinaryOpNeq || node.op == XTBinaryOpLt ||
@@ -454,6 +474,11 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
     // `&t` and `*p` keep their meaning; `~`, `!` and `+` are refused.
     if (node.op != XTUnaryOpNeg && node.op != XTUnaryOpBitNot && node.op != XTUnaryOpLogNot && node.op != XTUnaryOpPlus)
         return NO;
+    if ([self tensorRefuseMx:x])
+        {
+        node.resolvedType = x.resolvedType;
+        return YES;
+        }
     if (node.op != XTUnaryOpNeg)
         {
         [self.diagnostics emitError:[NSString stringWithFormat:@"'%@' takes no prefix operator but '-' in a tensor expression",
@@ -517,6 +542,28 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
                                  at:node.location];
         return YES;
         }
+    // Block-scaled storage, either way: a call of the cast function the
+    // parse wrote for the two classes (`__mxc_<to>__<from>`,
+    // XTParser+Tensors.m), not a kernel. The operand stays a tree of its
+    // own; its class, and so the function, joins the unit with the kernels,
+    // in the pass that has them. As the port.
+    NSString* toN = node.castType.displayName;
+    NSString* fromN = x.resolvedType.displayName;
+    if ([toN hasPrefix:@"__tensor_mx_"] || [fromN hasPrefix:@"__tensor_mx_"])
+        {
+        if (!self.classesByName[toN] || !self.classesByName[fromN])
+            return YES;
+        XTCallExprNode* call = [[XTCallExprNode alloc]
+            initWithCallee:[NSString stringWithFormat:@"__mxc_%@__%@", [toN substringFromIndex:9], [fromN substringFromIndex:9]]
+                 arguments:@[ x ]
+                  location:node.location];
+        NSUInteger mark = self.diagnostics.mark;
+        BOOL fatal = self.diagnostics.hasFatalError;
+        [self analyzeNode:call];
+        [self.diagnostics truncateToCount:mark fatal:fatal];
+        node.operatorCall = call;
+        return YES;
+        }
     XTType* to = [self tensorElemOf:node.castType];
     if (!to)
         return YES;
@@ -559,6 +606,12 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
     [self analyzeNode:node.receiver];
     XTASTNode* x = node.arguments[0];
     XTType* tt = x.resolvedType;
+    for (XTASTNode* a in node.arguments)
+        if ([self tensorRefuseMx:a])
+            {
+            node.resolvedType = a.resolvedType;
+            return YES;
+            }
     if (![floats containsObject:name] || node.arguments.count != ([name isEqualToString:@"pow"] ? 2u : 1u))
         {
         [self.diagnostics emitError:[NSString stringWithFormat:@"Math.%@ has no tensor form; the tensor forms are sqrt, exp, ln, sin, "
@@ -656,6 +709,8 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
     if (!dest)
         return NO;
     node.resolvedType = [XTType voidType];
+    if ([self tensorRefuseMx:dest] || [self tensorRefuseMx:node.rhs])
+        return YES;
     XTType* dt = dest.resolvedType;
     NSInteger drank = XTTensorTypeRank(dt);
     if (!drank)

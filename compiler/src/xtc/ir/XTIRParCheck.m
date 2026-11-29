@@ -921,6 +921,38 @@ static BOOL XTParTouchesTensor(XTIRModule* module, XTIRFunction* f, NSMutableSet
     return NO;
     }
 
+// The block-scaled tensor class (`__tensor_mx_…`, XTParser+Tensors.m) whose
+// methods the function, or one it calls, uses; "" when only their routines
+// (`_xt_mx_…`, TensorStorage.xc) show; nil for none. A par block takes no
+// mx tensor yet: its writes re-round whole blocks, which two work items
+// could share. Mirrored in the port (parMxTensorIn).
+static NSString* _Nullable XTParMxTensorIn(XTIRModule* module, XTIRFunction* f, NSMutableSet<NSString*>* seen)
+    {
+    if (!f || [seen containsObject:f.name])
+        return nil;
+    [seen addObject:f.name];
+    NSString* found = nil;
+    for (XTIRBlock* b in f.blocks)
+        for (XTIRInsn* i in b.instructions)
+            {
+            if (i.opcode != XTIROpCall || !i.operands.count || i.operands[0].kind != XTIROperandKindSym)
+                continue;
+            XTIRSymbol* sym = [module symbolForId:i.operands[0].symbolId];
+            if ([sym.name hasPrefix:@"__tensor_mx_"])
+                {
+                NSRange d = [sym.name rangeOfString:@"$"];
+                return d.location == NSNotFound ? sym.name : [sym.name substringToIndex:d.location];
+                }
+            if ([sym.name hasPrefix:@"_xt_mx_"])
+                found = @"";
+            else if (!found && sym.function)
+                found = XTParMxTensorIn(module, sym.function, seen);
+            if (found.length)
+                return found;
+            }
+    return found;
+    }
+
 // The first maths function f calls whose GPU versions differ from the CPU's
 // library (sin, cos, tan, atan, exp, ln, pow, any overload), shown as the
 // source names it, or nil. Mirrored in the port (parTranscendentalIn).
@@ -2815,6 +2847,28 @@ static BOOL gEmitsWGSL = NO;
                 why = r;
             }
         XTClassDeclNode* decl = classDecls[cls];
+        // A block-scaled tensor: no par form yet.
+        NSString* mx = why ? nil : XTParMxTensorIn(module, f, [NSMutableSet set]);
+        if (mx)
+            {
+            NSString* what = mx.length ? [NSString stringWithFormat:@"the block-scaled tensor '%@'", mx] : @"a block-scaled tensor";
+            if (isAuto)
+                {
+                [serial addObject:cls];
+                [diag emitWarning:[NSString stringWithFormat:@"this loop runs serially, not as a 'par' block (--par-style): it "
+                                                             @"uses %@, which par blocks do not take yet",
+                                                             what]
+                         category:XTWarnParAuto
+                               at:decl.location];
+                continue;
+                }
+            ok = NO;
+            [diag emitError:[NSString stringWithFormat:@"a 'par' block does not take %@ yet: convert it to a plain tensor first, "
+                                                       @"or write the loop without 'par'",
+                                                       what]
+                         at:decl.location];
+            continue;
+            }
         // A :scan pass: its chunks own disjoint slices (#144).
         if (!why && [self isScanBlock:module number:[cls substringFromIndex:8]])
             continue;

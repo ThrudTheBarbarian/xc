@@ -543,6 +543,28 @@ class ParMMScan
                 if (r.byteLength() > (u32)0)
                     why = r;
                 }
+            // A block-scaled tensor: no par form yet. As the reference.
+            String* mx = (String*)0;
+            if (why == (String*)0)
+                mx = parMxTensorIn(f, new Map());
+            if (mx != (String*)0)
+                {
+                String* what = String.withCString("a block-scaled tensor");
+                if (mx.byteLength() > (u32)0)
+                    what = String.withFormat("the block-scaled tensor '%s'", mx.cString());
+                if (isAuto)
+                    {
+                    if (_parSerial == (Set*)0) _parSerial = new Set();
+                    _parSerial.add((Hashable*)cls);
+                    String* w4 = String.withFormat("this loop runs serially, not as a 'par' block (--par-style): it uses %s, which par blocks do not take yet",
+                                                   what.cString());
+                    self.warnAtNode(String.withCString("par-auto"), w4, (Node*)_classDecls.get((Hashable*)cls));
+                    continue;
+                    }
+                self.errorAtNode(String.withFormat("a 'par' block does not take %s yet: convert it to a plain tensor first, or write the loop without 'par'",
+                                                   what.cString()), (Node*)_classDecls.get((Hashable*)cls));
+                return;
+                }
             // A :scan pass: its chunks own disjoint slices (#144).
             if (why == (String*)0 && parIsScanBlock(cls.substringBytes((u32)8, cls.byteLength() - (u32)8)))
                 continue;
@@ -921,6 +943,52 @@ class ParMMScan
             _pfnIdxCount = fs.count();
             }
         return _pfnIdx;
+        }
+
+    // The block-scaled tensor class (`__tensor_mx_…`) whose methods the
+    // function, or one it calls, uses; "" when only their routines
+    // (`_xt_mx_…`, TensorStorage.xc) show; 0 for none. A par block takes no
+    // mx tensor yet: its writes re-round whole blocks, which two work items
+    // could share. As the reference's XTParMxTensorIn.
+    final String* parMxTensorIn(IRFunc* f, Map* seen)
+        {
+        if (f == 0 || seen.get((Hashable*)f.name()) != 0)
+            return (String*)0;
+        seen.set((Hashable*)f.name(), (Object*)f.name());
+        String* found = (String*)0;
+        for (u32 b = 0; b < f.blocks().count(); b++)
+            {
+            Array* ins = ((IRBlock*)f.blocks().get(b)).insns();
+            for (u32 i = 0; i < ins.count(); i++)
+                {
+                IRInsn* ci = (IRInsn*)ins.get(i);
+                if (!isName(ci.op(), "Call") || ci.ops().count() == 0)
+                    continue;
+                IROperand* o = (IROperand*)ci.ops().get(0);
+                if (o.kind() != (u8)OPK_SYM || o.name() == 0)
+                    continue;
+                String* nm = o.name();
+                if (nm.hasPrefix(String.withCString("__tensor_mx_")))
+                    {
+                    u32 d = nm.byteIndexOf(String.withCString("$"));
+                    if (d == String.notFound())
+                        return nm;
+                    return nm.substringBytes((u32)0, d);
+                    }
+                if (nm.hasPrefix(String.withCString("_xt_mx_")))
+                    found = String.withCString("");
+                else if (found == (String*)0)
+                    {
+                    // The functions of that name, in the module's order.
+                    Array* gs = (Array*)parFuncsNamed().get((Hashable*)nm);
+                    for (u32 k = 0; gs != (Array*)0 && k < gs.count() && found == (String*)0; k++)
+                        found = parMxTensorIn((IRFunc*)gs.get(k), seen);
+                    }
+                if (found != (String*)0 && found.byteLength() > (u32)0)
+                    return found;
+                }
+            }
+        return found;
         }
 
     final bool parTouchesTensor(IRFunc* f, Map* seen)

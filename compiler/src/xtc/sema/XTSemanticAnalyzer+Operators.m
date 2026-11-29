@@ -1278,7 +1278,72 @@ static BOOL XTSubscriptHasRange(XTASTNode* node)
                                                        left:cls right:nil ambiguous:&ambiguous];
     if (!call && !ambiguous)
         [self.diagnostics emitError:[NSString stringWithFormat:@"'%@' has no slice '%@'", n, pattern] at:node.location];
+    if (call && [n hasPrefix:@"__tensor_mx_"])
+        [self tensorMxSliceWarn:node cls:n pattern:pattern args:args];
     return call;
+    }
+
+/****************************************************************************\
+|* A slice of a block-scaled tensor (`__tensor_mx_<E>_<B>[_a<n>]_<R>`,
+|* XTParser+Tensors.m) is a view when it starts and ends on block boundaries
+|* along the blocked dimension, and otherwise a copy into new blocks, which
+|* rounds the elements again. A warning where that shows as it compiles: an
+|* index there (B > 1), or a constant bound that is not a multiple of B (an
+|* end at the dimension's own end is a boundary too, which a constant cannot
+|* show). `pattern` and `args` as XTTensorSliceParts gives them. As the
+|* port's tensorMxSliceWarn.
+\****************************************************************************/
+- (void)tensorMxSliceWarn:(XTASTNode*)node cls:(NSString*)n pattern:(NSString*)pattern args:(NSArray<XTASTNode*>*)args
+    {
+    NSArray<NSString*>* parts = [[n substringFromIndex:9] componentsSeparatedByString:@"_"];
+    NSUInteger c = parts.count;
+    if (c < 4)
+        return;
+    NSInteger rank = (NSInteger)pattern.length;
+    NSInteger A = rank - 1;
+    NSUInteger bi = c - 2;
+    if ([parts[c - 2] hasPrefix:@"a"])
+        {
+        A = [parts[c - 2] substringFromIndex:1].integerValue;
+        bi = c - 3;
+        }
+    int64_t B = parts[bi].longLongValue;
+    if (B <= 1)
+        return;
+    BOOL copies = NO;
+    NSUInteger ai = 0;
+    for (NSInteger k = 0; k < rank; k++)
+        {
+        unichar p = [pattern characterAtIndex:(NSUInteger)k];
+        if (p == 'i')
+            {
+            if (k == A)
+                copies = YES;
+            ai++;
+            continue;
+            }
+        XTASTNode* lo = nil;
+        XTASTNode* hi = nil;
+        if ((p == 'r' || p == 'R' || p == 'f') && ai < args.count)
+            lo = args[ai++];
+        if ((p == 'r' || p == 'R' || p == 't' || p == 'T') && ai < args.count)
+            hi = args[ai++];
+        if (k != A)
+            continue;
+        if ([lo isKindOfClass:[XTLiteralIntNode class]] && !((XTLiteralIntNode*)lo).isNil && ((XTLiteralIntNode*)lo).intValue % B != 0)
+            copies = YES;
+        int64_t incl = (p == 'R' || p == 'T') ? 1 : 0;
+        if ([hi isKindOfClass:[XTLiteralIntNode class]] && !((XTLiteralIntNode*)hi).isNil &&
+            (((XTLiteralIntNode*)hi).intValue + incl) % B != 0)
+            copies = YES;
+        }
+    if (copies)
+        [self.diagnostics emitWarning:[NSString stringWithFormat:@"this slice of '%@' does not start and end on its blocks of %lld "
+                                                                 @"along dimension %ld, so it copies the elements into new "
+                                                                 @"blocks, which can round them again",
+                                                                 n, (long long)B, (long)A]
+                             category:XTWarnNone
+                                   at:node.location];
     }
 
 /****************************************************************************\

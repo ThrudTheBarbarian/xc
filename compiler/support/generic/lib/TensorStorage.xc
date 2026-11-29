@@ -13,6 +13,9 @@
 //
 // `residency` is for the par runtime: which devices hold a current copy of the
 // buffer. Nothing sets it yet; it stays null.
+//
+// A block-scaled tensor's storage holds a second one, `scales`: its scale
+// bytes, one per block. Releasing the first releases both.
 
 #if ARCH_6502
 // A tensor value (the storage, the offset, a shape and a stride for each
@@ -181,6 +184,256 @@ bool _xt_tensor_strides(u64* os, u64* ot, u64 orank, u64* ns, u64* nt, u64 nrank
     return vd == -1;
 }
 
+// Block-scaled (MX) storage, `tensor<mx<E, B>, R>`: the elements in the
+// storage's own buffer, as for a tensor<E, R>, and one ue8m0 scale byte per
+// block of B elements in a second storage it holds (`scales`). A scale byte s
+// is 2^(s - 127); 255 is NaN, and every element of its block reads NaN. The
+// element formats, by code: 0 f8 (E4M3), 1 f8:pack(e5m2), 2 f4 (E2M1), 3 i8
+// (MXINT8: a two's complement integer times 2^-6). The compiler writes each
+// mx tensor class on these routines.
+
+// A float's bits and back.
+u64 _xt_mx_bits(f64 d)
+{
+    return *(u64*)&d;
+}
+
+f64 _xt_mx_float(u64 u)
+{
+    return *(f64*)&u;
+}
+
+// 2^n, for n well inside f64's normal range.
+f64 _xt_mx_pow2(i64 n)
+{
+    return _xt_mx_float((u64)(n + 1023) << 52);
+}
+
+// The largest power of two an element format holds: emax.
+i64 _xt_mx_emax(u64 code)
+{
+    if (code == 0)
+        return 8;
+    if (code == 1)
+        return 15;
+    if (code == 2)
+        return 2;
+    return 0;
+}
+
+// x >= 0 rounded to the nearest integer, a tie to the even one.
+u64 _xt_mx_rne(f64 x)
+{
+    u64 k = (u64)x;
+    f64 r = x - (f64)k;
+    if (r > 0.5 || (r == 0.5 && (k & 1) != 0))
+        k = k + 1;
+    return k;
+}
+
+// One element's pattern (an f4 in the low nibble of the byte).
+u8 _xt_mx_load(u8* d, u64 bits, u64 i)
+{
+    if (bits == 4)
+        {
+        u8 b = d[i >> 1];
+        if ((i & 1) != 0)
+            return b >> 4;
+        return b & 15;
+        }
+    return d[i];
+}
+
+void _xt_mx_store(u8* d, u64 bits, u64 i, u8 v)
+{
+    if (bits == 4)
+        {
+        u64 at = i >> 1;
+        if ((i & 1) != 0)
+            d[at] = (d[at] & 15) | (v << 4);
+        else
+            d[at] = (d[at] & 240) | (v & 15);
+        return;
+        }
+    d[i] = v;
+}
+
+// The scale byte of a block of n values, by the OCP MX rule: the power of
+// two 2^X with X = floor(log2(amax)) - emax, amax the largest finite
+// magnitude, X kept to -127..127 (so an all-zero block, or one below the
+// range, takes 2^-127). A NaN or an infinity in a block whose elements have
+// neither (f4, i8) makes the scale NaN.
+u8 _xt_mx_scale(f64* v, u64 n, u64 code)
+{
+    f64 amax = 0.0;
+    bool special = false;
+    for (u64 q = 0; q < n; q++)
+        {
+        f64 x = v[q];
+        if (((_xt_mx_bits(x) >> 52) & 2047) == 2047)
+            {
+            special = true;
+            continue;
+            }
+        if (x < 0.0)
+            x = -x;
+        if (x > amax)
+            amax = x;
+        }
+    if (special && code >= 2)
+        return 255;
+    u64 e = (_xt_mx_bits(amax) >> 52) & 2047;
+    if (e == 0)
+        return 0;
+    i64 x = (i64)e - 1023 - _xt_mx_emax(code);
+    if (x < -127)
+        x = -127;
+    if (x > 127)
+        x = 127;
+    return (u8)(x + 127);
+}
+
+// v as an element of a block with scale byte s: v / 2^(s - 127), rounded to
+// nearest even and saturating to the largest finite element. An infinity is
+// an infinity in f8:pack(e5m2) and NaN in f8; a NaN is NaN in both. (A block
+// of f4 or i8 holding either has the NaN scale, and its elements are 0.)
+u8 _xt_mx_enc(f64 v, u8 s, u64 code)
+{
+    if (s == 255)
+        return 0;
+    u64 vb = _xt_mx_bits(v);
+    bool neg = (vb >> 63) != 0;
+    u8 sign = 0;
+    if (neg)
+        sign = code == 2 ? 8 : 128;
+    if (((vb >> 52) & 2047) == 2047)
+        {
+        if (code == 1 && (vb & $FFFFFFFFFFFFF) == 0)
+            return sign | 124;
+        if (code <= 1)
+            return sign | 127;
+        return 0;
+        }
+    f64 a = v;
+    if (neg)
+        a = -a;
+    a = a * _xt_mx_pow2(127 - (i64)s);
+    if (code == 3)
+        {
+        f64 y = a * 64.0;
+        u64 k = 127;
+        if (y < 127.0)
+            k = _xt_mx_rne(y);
+        if (neg)
+            return (u8)(0 - k);
+        return (u8)k;
+        }
+    // A small float: mb mantissa bits, emin the smallest normal exponent,
+    // top the largest finite pattern and max its value.
+    i64 mb = 3;
+    i64 emin = -6;
+    u64 top = 126;
+    f64 max = 448.0;
+    if (code == 1)
+        {
+        mb = 2;
+        emin = -14;
+        top = 123;
+        max = 57344.0;
+        }
+    else if (code == 2)
+        {
+        mb = 1;
+        emin = 0;
+        top = 7;
+        max = 6.0;
+        }
+    u64 p = top;
+    if (a < max)
+        {
+        u64 ab = (_xt_mx_bits(a) >> 52) & 2047;
+        p = 0;
+        if (ab != 0)
+            {
+            i64 e = (i64)ab - 1023;
+            if (e < emin)
+                e = emin;
+            u64 k = _xt_mx_rne(a * _xt_mx_pow2(mb - e));
+            p = ((u64)(e - emin) << mb) + k;
+            if (p > top)
+                p = top;
+            }
+        }
+    return sign | (u8)p;
+}
+
+// An element's value: the element times 2^(s - 127), exact in f64.
+f64 _xt_mx_dec(u8 b, u8 s, u64 code)
+{
+    if (s == 255)
+        return _xt_mx_float($7FF8000000000000);
+    i64 x = (i64)s - 127;
+    if (code == 3)
+        {
+        i64 n = (i64)b;
+        if (n >= 128)
+            n = n - 256;
+        return (f64)n * _xt_mx_pow2(x - 6);
+        }
+    i64 mb = 3;
+    i64 eb = 4;
+    i64 bias = 7;
+    if (code == 1)
+        {
+        mb = 2;
+        eb = 5;
+        bias = 15;
+        }
+    else if (code == 2)
+        {
+        mb = 1;
+        eb = 2;
+        bias = 1;
+        }
+    u64 ones = ((u64)1 << eb) - 1;
+    u64 ef = ((u64)b >> mb) & ones;
+    u64 m = (u64)b & (((u64)1 << mb) - 1);
+    bool neg = ((u64)b >> (eb + mb)) != 0;
+    f64 r = 0.0;
+    if (code == 0 && ef == ones && m == 7)
+        r = _xt_mx_float($7FF8000000000000);
+    else if (code == 1 && ef == ones)
+        r = _xt_mx_float(m == 0 ? $7FF0000000000000 : $7FF8000000000000);
+    else if (ef == 0)
+        r = (f64)m * _xt_mx_pow2(1 - bias - mb + x);
+    else
+        r = (f64)(m + ((u64)1 << mb)) * _xt_mx_pow2((i64)ef - bias - mb + x);
+    if (neg)
+        r = -r;
+    return r;
+}
+
+// The n values of buf encoded as one block: its scale at *scale, its
+// elements at base, base + step, … of the element buffer d.
+void _xt_mx_put(u8* d, u64 bits, u64 code, u64 base, u64 step, u64 n, u8* scale, f64* buf)
+{
+    u8 s = _xt_mx_scale(buf, n, code);
+    *scale = s;
+    for (u64 q = 0; q < n; q++)
+        _xt_mx_store(d, bits, base + q * step, _xt_mx_enc(buf[q], s, code));
+}
+
+// One element written: the block decoded into buf, element j replaced by v,
+// and the block encoded again with its scale chosen afresh.
+void _xt_mx_write(u8* d, u64 bits, u64 code, u64 base, u64 step, u64 n, u8* scale, f64* buf, u64 j, f64 v)
+{
+    u8 s = *scale;
+    for (u64 q = 0; q < n; q++)
+        buf[q] = _xt_mx_dec(_xt_mx_load(d, bits, base + q * step), s, code);
+    buf[j] = v;
+    _xt_mx_put(d, bits, code, base, step, n, scale, buf);
+}
+
 class TensorStorage
     {
     simd: u8* data;      // the elements, page-aligned, zero-filled
@@ -188,6 +441,7 @@ class TensorStorage
     u64 bytes;           // the buffer's size in bytes
     u64 bits;            // the size of one element in bits (4 for f4)
     pointer residency;   // the par runtime's device copies (null for now)
+    TensorStorage* scales; // a block-scaled tensor's scale bytes, else null
 
     // A zero-filled storage for n elements of `elemBits` bits each.
     static TensorStorage* alloc(u64 n, u64 elemBits)

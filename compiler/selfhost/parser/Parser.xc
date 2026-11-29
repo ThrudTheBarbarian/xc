@@ -1680,6 +1680,12 @@ class Parser
     static u32 tensorElemBits(String* e)
     {
         if (e == (String*)0) return 0;
+        if (e.hasPrefix(String.withCString("mx$"))) {
+            Array* q = Parser.mxSplit(e);
+            if (q == (Array*)0) return 0;
+            if (Parser._same(Parser.mxPartElem(q), "f4")) return 4;
+            return 8;
+        }
         if (e.hasPrefix(String.withCString("f8$"))) return 8;
         if (e.hasPrefix(String.withCString("f16$"))) return 16;
         if (Parser._same(e, "i8") || Parser._same(e, "u8") || Parser._same(e, "bool") || Parser._same(e, "f8")) return 8;
@@ -1694,6 +1700,7 @@ class Parser
     // `f8$e4m3$ieee` is `f8:pack(e4m3, ieee)`.
     static String* tensorElemSource(String* e)
     {
+        if (e.hasPrefix(String.withCString("mx$"))) return Parser.mxSpelling(e);
         Array* parts = e.splitOnByte((u8)'$');
         if (parts.count() < (u32)2) return e;
         if (parts.count() == (u32)2)
@@ -1724,6 +1731,223 @@ class Parser
                                  body.substringFromByte(us + (u32)1).cString());
     }
 
+    // ── BLOCK-SCALED (MX) STORAGE ────────────────────────────────────
+    // `mx<E, B>` and `mx<E, B, axis: n>` become one identifier, `mx$<E>$<B>`
+    // or `mx$<E>$<B>$a<n>`, legal only as a tensor's element type; `mxfp8`,
+    // `mxfp8e5`, `mxfp4` and `mxint8` name the OCP formats. A tensor of one
+    // keeps its elements in its storage and one ue8m0 scale byte per block of
+    // B elements along the blocked axis (the last unless the type says) in
+    // the storage's `scales`. As the reference's XTParser+Tensors.m, text for
+    // text.
+
+    // The element format of an mx element type: 0 f8 (E4M3), 1 f8:pack(e5m2),
+    // 2 f4, 3 i8; -1 for any other.
+    static i32 mxCode(String* e)
+    {
+        if (e == (String*)0) return -1;
+        if (Parser._same(e, "f8")) return 0;
+        if (Parser._same(e, "f8$e5m2")) return 1;
+        if (Parser._same(e, "f4")) return 2;
+        if (Parser._same(e, "i8")) return 3;
+        return -1;
+    }
+
+    // The canonical element name of an mx format: `mx$f4$32`, `mx$f8$e5m2$16$a0`.
+    static String* mxElemName(String* e, u32 b, i32 axis)
+    {
+        if (axis >= 0) return String.withFormat("mx$%s$%lu$a%lu", e.cString(), b, (u32)axis);
+        return String.withFormat("mx$%s$%lu", e.cString(), b);
+    }
+
+    // A predefined name's element name, else the name itself.
+    static String* mxPredefined(String* n)
+    {
+        if (Parser._same(n, "mxfp8")) return String.withCString("mx$f8$32");
+        if (Parser._same(n, "mxfp8e5")) return String.withCString("mx$f8$e5m2$32");
+        if (Parser._same(n, "mxfp4")) return String.withCString("mx$f4$32");
+        if (Parser._same(n, "mxint8")) return String.withCString("mx$i8$32");
+        return n;
+    }
+
+    // The parts of an mx element name: its element type, block length and
+    // blocked axis ("" when the type gives none), as Strings; 0 for any other
+    // name.
+    static Array* mxSplit(String* elem)
+    {
+        if (elem == (String*)0 || !elem.hasPrefix(String.withCString("mx$"))) return (Array*)0;
+        Array* parts = elem.substringFromByte((u32)3).splitOnByte((u8)'$');
+        u32 n = parts.count();
+        String* ax = String.withCString("");
+        if (n >= (u32)2 && ((String*)parts.get(n - (u32)1)).hasPrefix(String.withCString("a"))) {
+            String* d = ((String*)parts.get(n - (u32)1)).substringFromByte((u32)1);
+            if (d.byteLength() != (u32)1 || d.byteAt(0) < (u8)'0' || d.byteAt(0) > (u8)'7') return (Array*)0;
+            ax = d;
+            n = n - (u32)1;
+        }
+        if (n < (u32)2) return (Array*)0;
+        String* bs = (String*)parts.get(n - (u32)1);
+        if (bs.byteLength() == (u32)0 || bs.byteLength() > (u32)3) return (Array*)0;
+        for (u32 k = (u32)0; k < bs.byteLength(); k = k + (u32)1)
+            if (bs.byteAt(k) < (u8)'0' || bs.byteAt(k) > (u8)'9') return (Array*)0;
+        String* en = String.withString((String*)parts.get(0));
+        for (u32 k = (u32)1; k + (u32)1 < n; k = k + (u32)1) {
+            en.appendByte((u8)'$');
+            en.append((String*)parts.get(k));
+        }
+        i64 b = Parser.tensorDecimal(bs);
+        if (Parser.mxCode(en) < 0 || b < 1 || b > 256) return (Array*)0;
+        Array* out = new Array();
+        out.add((Object*)en);
+        out.add((Object*)bs);
+        out.add((Object*)ax);
+        return out;
+    }
+
+    static String* mxPartElem(Array* p) { return (String*)p.get(0); }
+    static u32 mxPartBlock(Array* p) { return (u32)Parser.tensorDecimal((String*)p.get(1)); }
+    static i32 mxPartAxis(Array* p)
+    {
+        String* a = (String*)p.get(2);
+        if (a.byteLength() == (u32)0) return -1;
+        return (i32)(a.byteAt(0) - (u8)'0');
+    }
+
+    // An mx element name as the source writes it: the OCP name when it is
+    // one, else `mx<E, B>` or `mx<E, B, axis: n>`, the element in its
+    // canonical name.
+    static String* mxSpelling(String* elem)
+    {
+        Array* p = Parser.mxSplit(elem);
+        if (p == (Array*)0) return elem;
+        if (Parser._same(elem, "mx$f8$32")) return String.withCString("mxfp8");
+        if (Parser._same(elem, "mx$f8$e5m2$32")) return String.withCString("mxfp8e5");
+        if (Parser._same(elem, "mx$f4$32")) return String.withCString("mxfp4");
+        if (Parser._same(elem, "mx$i8$32")) return String.withCString("mxint8");
+        i32 axis = Parser.mxPartAxis(p);
+        if (axis >= 0)
+            return String.withFormat("mx<%s, %lu, axis: %lu>", Parser.mxPartElem(p).cString(), Parser.mxPartBlock(p), (u32)axis);
+        return String.withFormat("mx<%s, %lu>", Parser.mxPartElem(p).cString(), Parser.mxPartBlock(p));
+    }
+
+    // Does a token spell a decimal integer of at most `digits` digits?
+    static bool mxDecimal(Token* t, u32 digits)
+    {
+        String* v = t.value();
+        if (t.type() != (u16)tokIntLiteral || v.byteLength() == (u32)0 || v.byteLength() > digits) return false;
+        for (u32 k = (u32)0; k < v.byteLength(); k = k + (u32)1)
+            if (v.byteAt(k) < (u8)'0' || v.byteAt(k) > (u8)'9') return false;
+        return true;
+    }
+
+    // The element name of an element token: a tensor element type, or 0.
+    // Packs are fused already; a predefined mx name is its element name.
+    String* tensorElemNameOrMx(Token* e)
+    {
+        String* n = tensorElemName(e);
+        if (n != (String*)0 && e.type() == (u16)tokIdentifier) return Parser.mxPredefined(n);
+        return n;
+    }
+
+    // `mx < E , B >` and `mx < E , B , axis : n >` become one identifier, the
+    // element name mxElemName gives. E is f8 (E4M3), f8:pack(e5m2), f4 or i8;
+    // B a decimal constant from 1 to 256, even for f4 (so a block starts on a
+    // byte); n a dimension. Runs after the packs are fused. As the
+    // reference's fuseMxTypes:.
+    void fuseMxTypes(void)
+    {
+        u32 n = _tokens.count();
+        u32 i = (u32)0;
+        while (i + (u32)2 < n) {
+            Token* tk = (Token*)_tokens.get(i);
+            if (tk.type() != (u16)tokIdentifier || !Parser._same(tk.value(), "mx")
+                || ((Token*)_tokens.get(i + (u32)1)).type() != (u16)tokLess) {
+                i = i + (u32)1;
+                continue;
+            }
+            Token* e = (Token*)_tokens.get(i + (u32)2);
+            String* en = tensorElemName(e);
+            bool meant = isTypeKeywordToken(e.type())
+                      || (e.type() == (u16)tokIdentifier
+                          && (Parser.tensorElemBits(en) > (u32)0 || en.byteIndexOf(String.withCString("$")) != String.notFound()));
+            if (!meant) {
+                i = i + (u32)1;
+                continue;
+            }
+            u32 len = 0;
+            if (i + (u32)5 < n && ((Token*)_tokens.get(i + (u32)3)).type() == (u16)tokComma
+                && ((Token*)_tokens.get(i + (u32)4)).type() == (u16)tokIntLiteral) {
+                if (((Token*)_tokens.get(i + (u32)5)).type() == (u16)tokGreater) len = 6;
+                else if (i + (u32)9 < n && ((Token*)_tokens.get(i + (u32)5)).type() == (u16)tokComma
+                         && ((Token*)_tokens.get(i + (u32)6)).type() == (u16)tokIdentifier
+                         && Parser._same(((Token*)_tokens.get(i + (u32)6)).value(), "axis")
+                         && ((Token*)_tokens.get(i + (u32)7)).type() == (u16)tokColon
+                         && ((Token*)_tokens.get(i + (u32)8)).type() == (u16)tokIntLiteral
+                         && ((Token*)_tokens.get(i + (u32)9)).type() == (u16)tokGreater)
+                    len = 10;
+            }
+            if (len == (u32)0) {
+                _errorAtTok(String.withCString("a block-scaled format is written mx<E, B> or mx<E, B, axis: n>, as in mx<f4, 32>"), tk);
+                i = i + (u32)1;
+                continue;
+            }
+            if (Parser.mxCode(en) < 0) {
+                _errorAtTok(String.withFormat("an mx element type is f8:pack(e4m3), f8:pack(e5m2), f4 or i8, not '%s'", en.cString()), e);
+                en = String.withCString("f4");
+            }
+            Token* bt = (Token*)_tokens.get(i + (u32)4);
+            i64 b = 0;
+            if (Parser.mxDecimal(bt, (u32)3)) b = Parser.tensorDecimal(bt.value());
+            if (b < 1 || b > 256) {
+                _errorAtTok(String.withFormat("an mx block length is a constant from 1 to 256, not '%s'", bt.value().cString()), bt);
+                b = 32;
+            } else if (Parser._same(en, "f4") && b % 2 != 0) {
+                _errorAtTok(String.withFormat("an f4 block holds an even number of elements, so each block starts on a byte, not %lu",
+                                              (u32)b), bt);
+                b = b + 1;
+            }
+            i32 axis = -1;
+            if (len == (u32)10) {
+                Token* at = (Token*)_tokens.get(i + (u32)8);
+                if (Parser.mxDecimal(at, (u32)1) && at.value().byteAt(0) <= (u8)'7')
+                    axis = (i32)(at.value().byteAt(0) - (u8)'0');
+                if (axis < 0)
+                    _errorAtTok(String.withFormat("the blocked axis is a dimension from 0 to 7, not '%s'", at.value().cString()), at);
+            }
+            Token* fused = Token.with((u16)tokIdentifier, Parser.mxElemName(en, (u32)b, axis), tk.line(), tk.col());
+            fused.setFileId(tk.fileId());
+            for (u32 k = (u32)1; k < len; k = k + (u32)1) _tokens.removeAt(i + (u32)1);
+            _tokens.replaceAt(i, (Object*)fused);
+            n = _tokens.count();
+            i = i + (u32)1;
+        }
+    }
+
+    // An mx format anywhere but a tensor's element type: an error, and the
+    // token read as f32 from there on. A predefined name counts where it is
+    // used as a type: before a name, or alone in parentheses. As the
+    // reference's refuseLooseMx:.
+    void refuseLooseMx(void)
+    {
+        u32 n = _tokens.count();
+        for (u32 i = (u32)0; i < n; i = i + (u32)1) {
+            Token* tk = (Token*)_tokens.get(i);
+            if (tk.type() != (u16)tokIdentifier) continue;
+            String* v = tk.value();
+            bool loose = v.hasPrefix(String.withCString("mx$"));
+            if (!loose && !Parser.mxPredefined(v).equals(v))
+                loose = (i + (u32)1 < n && ((Token*)_tokens.get(i + (u32)1)).type() == (u16)tokIdentifier)
+                     || (i > (u32)0 && i + (u32)1 < n && ((Token*)_tokens.get(i - (u32)1)).type() == (u16)tokLParen
+                         && ((Token*)_tokens.get(i + (u32)1)).type() == (u16)tokRParen);
+            if (!loose) continue;
+            String* sp = v;
+            if (v.hasPrefix(String.withCString("mx$"))) sp = Parser.mxSpelling(v);
+            _errorAtTok(String.withFormat("block-scaled formats are tensor storage; use tensor<%s, R>", sp.cString()), tk);
+            Token* f = Token.with((u16)tokFloat, String.withCString("float"), tk.line(), tk.col());
+            f.setFileId(tk.fileId());
+            _tokens.replaceAt(i, (Object*)f);
+        }
+    }
+
     // `tensor < T , R >` becomes the one identifier `__tensor_<T>_<R>` (a
     // pack's `$` written `_`), so every place that reads a type reads a class
     // name; tensorClassSource writes the class. `new tensor<T, R>(d0, …)`
@@ -1733,6 +1957,7 @@ class Parser
     void fuseTensorTypes(void)
     {
         Array* names = new Array();
+        fuseMxTypes();
         u32 n = _tokens.count();
         u32 i = (u32)0;
         while (i + (u32)2 < n) {
@@ -1743,7 +1968,7 @@ class Parser
                 continue;
             }
             Token* e = (Token*)_tokens.get(i + (u32)2);
-            String* en = tensorElemName(e);
+            String* en = tensorElemNameOrMx(e);
             bool meant = (i + (u32)3 < n && ((Token*)_tokens.get(i + (u32)3)).type() == (u16)tokComma)
                       || isTypeKeywordToken(e.type()) || (en != (String*)0 && Parser.tensorElemBits(en) > (u32)0);
             if (!meant) {
@@ -1777,6 +2002,16 @@ class Parser
                 _errorAtTok(String.withFormat("a tensor's rank is an integer from 1 to 8, not '%s'", rv.cString()), rt);
                 rank = 1;
             }
+            // An mx element's axis: the last dimension's is the default,
+            // written or not; another must be a dimension of the tensor.
+            Array* mq = Parser.mxSplit(en);
+            if (mq != (Array*)0 && Parser.mxPartAxis(mq) >= 0) {
+                u32 max = (u32)Parser.mxPartAxis(mq);
+                if (max >= rank)
+                    _errorAtTok(String.withFormat("the blocked axis of a tensor of rank %lu is a dimension from 0 to %lu, not %lu",
+                                                  rank, rank - (u32)1, max), e);
+                if (max >= rank - (u32)1) en = Parser.mxElemName(Parser.mxPartElem(mq), Parser.mxPartBlock(mq), -1);
+            }
             String* name = String.withCString("__tensor_");
             name.append(Parser.tensorSwap(en, (u8)'$', (u8)'_'));
             name.appendByte((u8)'_');
@@ -1792,6 +2027,8 @@ class Parser
             n = _tokens.count();
             i = i + (u32)1;
         }
+        // An mx format outside a tensor type.
+        refuseLooseMx();
         // `new tensor<T, R>(d0, …)`: the class's _make function, with R dimensions.
         i = (u32)0;
         while (i + (u32)2 < n) {
@@ -1920,6 +2157,7 @@ class Parser
                 String* c = Parser.tensorClassSourceWith(nm, _tensorPatterns, _tensorShapeRanks, _tensorBcastRanks, mm);
                 if (c != (String*)0) src.append(c);
             }
+            src.append(Parser.tensorMxCasts(names));
             // Each kernel's block class is a type name before its tokens are
             // read, as the tensor classes are.
             if (_tensorKernels != (Array*)0)
@@ -2781,16 +3019,68 @@ class Parser
         names.add((Object*)nm);
     }
 
+    // The element name of a tensor class name: `__tensor_f8_e5m2_2` holds
+    // `f8$e5m2`.
+    static String* tensorNameElem(String* name)
+    {
+        String* body = name.substringFromByte((u32)9);
+        u32 us = body.lastIndexOfByte((u8)'_');
+        if (us == String.notFound()) return body;
+        return Parser.tensorSwap(body.substringBytes((u32)0, us), (u8)'_', (u8)'$');
+    }
+
+    // The rank a class name ends in.
+    static u32 tensorNameRank(String* name)
+    {
+        return (u32)(name.byteAt(name.byteLength() - (u32)1) - (u8)'0');
+    }
+
+    // The class of a slice `p` of an mx tensor class: its blocked dimension
+    // counted among the kept ones, or, when an index takes it, a copy whose
+    // blocks run along its last dimension.
+    static String* mxSliceResult(String* name, String* p)
+    {
+        Array* q = Parser.mxSplit(Parser.tensorNameElem(name));
+        u32 rank = Parser.tensorNameRank(name);
+        i32 axis = Parser.mxPartAxis(q);
+        u32 A = rank - (u32)1;
+        if (axis >= 0) A = (u32)axis;
+        u32 r = Parser.tensorPatternRank(p);
+        i32 a2 = -1;
+        if (p.byteAt(A) != (u8)'i') a2 = (i32)Parser.tensorPatternRank(p.substringBytes((u32)0, A));
+        i32 ax2 = a2;
+        if (a2 < 0 || (u32)a2 == r - (u32)1) ax2 = -1;
+        String* e2 = Parser.mxElemName(Parser.mxPartElem(q), Parser.mxPartBlock(q), ax2);
+        return String.withFormat("__tensor_%s_%lu", Parser.tensorSwap(e2, (u8)'$', (u8)'_').cString(), r);
+    }
+
+    // The classes an mx tensor class's elements() and scales() give, added
+    // to the names.
+    static void mxAddParts(Array* names, String* nm)
+    {
+        if (!nm.hasPrefix(String.withCString("__tensor_mx_"))) return;
+        Array* q = Parser.mxSplit(Parser.tensorNameElem(nm));
+        if (q == (Array*)0) return;
+        u32 r = Parser.tensorNameRank(nm);
+        Parser.tensorAddName(names, String.withFormat("__tensor_%s_%lu",
+                                                      Parser.tensorSwap(Parser.mxPartElem(q), (u8)'$', (u8)'_').cString(), r));
+        Parser.tensorAddName(names, String.withFormat("__tensor_u8_%lu", r));
+    }
+
     // The classes the views give: each element type's class of every rank the
     // unit views, reshapes or broadcasts to, then each slice's result, until
     // none is new. In order, so both compilers write the same classes.
     void tensorCloseNames(Array* names)
     {
         u32 ranks = _tensorShapeRanks | _tensorBcastRanks;
+        for (u32 q = (u32)0; q < names.count(); q = q + (u32)1)
+            Parser.mxAddParts(names, (String*)names.get(q));
         Array* prefixes = new Array();
         for (u32 q = (u32)0; q < names.count(); q = q + (u32)1) {
+            // An mx tensor takes no view(), reshape() or broadcast().
             String* nm = (String*)names.get(q);
-            Parser.tensorAddName(prefixes, nm.substringBytes((u32)0, nm.byteLength() - (u32)1));
+            String* pre = nm.substringBytes((u32)0, nm.byteLength() - (u32)1);
+            if (!pre.hasPrefix(String.withCString("__tensor_mx_"))) Parser.tensorAddName(prefixes, pre);
         }
         for (u32 q = (u32)0; q < prefixes.count(); q = q + (u32)1)
             for (u32 r = (u32)1; r <= (u32)8; r = r + (u32)1)
@@ -2804,8 +3094,10 @@ class Parser
                 u32 r = Parser.tensorPatternRank(p);
                 if (p.byteLength() != rank || r == (u32)0) continue;
                 String* pre = nm.substringBytes((u32)0, nm.byteLength() - (u32)1);
-                Parser.tensorAddName(names, String.withFormat("%s%lu", pre.cString(), r));
+                if (nm.hasPrefix(String.withCString("__tensor_mx_"))) Parser.tensorAddName(names, Parser.mxSliceResult(nm, p));
+                else Parser.tensorAddName(names, String.withFormat("%s%lu", pre.cString(), r));
             }
+            Parser.mxAddParts(names, nm);
         }
     }
 
@@ -2887,15 +3179,7 @@ class Parser
         }
         s.appendFormat("%s permute(%s)\n{\n%s v;\nv._storage = _storage;\nv._offset = _offset;\n%sreturn v;\n}\n", N, pp.cString(),
                        N, pb.cString());
-        // For a par block's guard (parTensorGuard): does the view repeat an
-        // element, and has another the same layout?
-        s.appendCString("bool __repeats(void)\n{\n");
-        String* like = String.withCString("u._offset == _offset");
-        for (u32 k = (u32)0; k < rank; k = k + (u32)1) {
-            s.appendFormat("if (_stride[%lu] == 0 && _shape[%lu] > 1)\nreturn true;\n", k, k);
-            like.appendFormat(" && u._stride[%lu] == _stride[%lu]", k, k);
-        }
-        s.appendFormat("return false;\n}\nbool __like(%s u)\n{\nreturn %s;\n}\n", N, like.cString());
+        s.append(Parser.tensorGuardSource(name, rank));
         // copy(): a contiguous storage of its own, element by element.
         s.appendFormat("%s copy(void)\n{\n%s c;\nc._offset = 0;\n", N, N);
         for (u32 k = (u32)0; k < rank; k = k + (u32)1)
@@ -2978,6 +3262,361 @@ class Parser
         return s;
     }
 
+    // For a par block's guard (parTensorGuardFor): does the view repeat an
+    // element, and has another the same layout? As the reference.
+    static String* tensorGuardSource(String* name, u32 rank)
+    {
+        String* s = String.withCString("bool __repeats(void)\n{\n");
+        String* like = String.withCString("u._offset == _offset");
+        for (u32 k = (u32)0; k < rank; k = k + (u32)1) {
+            s.appendFormat("if (_stride[%lu] == 0 && _shape[%lu] > 1)\nreturn true;\n", k, k);
+            like.appendFormat(" && u._stride[%lu] == _stride[%lu]", k, k);
+        }
+        s.appendFormat("return false;\n}\nbool __like(%s u)\n{\nreturn %s;\n}\n", name.cString(), like.cString());
+        return s;
+    }
+
+    // The members every tensor class has: shape(k), stride(k), offset, rank,
+    // count and isContiguous. As the reference.
+    static String* tensorMembersSource(u32 rank, String* count)
+    {
+        String* s = new String();
+        s.appendCString("u64 shape(u64 k)\n{\nreturn _shape[k];\n}\n");
+        s.appendCString("u64 stride(u64 k)\n{\nreturn _stride[k];\n}\n");
+        s.appendCString("u64 offset(void)\n{\nreturn _offset;\n}\n");
+        s.appendFormat("u64 rank(void)\n{\nreturn %lu;\n}\n", rank);
+        s.appendFormat("u64 count(void)\n{\nreturn %s;\n}\n", count.cString());
+        s.appendCString("bool isContiguous(void)\n{\nu64 want = 1;\n");
+        u32 kk = rank;
+        while (kk > (u32)0) {
+            u32 k = kk - (u32)1;
+            s.appendFormat("if (_shape[%lu] != 1 && _stride[%lu] != want)\nreturn false;\nwant = want * _shape[%lu];\n", k, k, k);
+            kk = k;
+        }
+        s.appendCString("return true;\n}\n");
+        return s;
+    }
+
+    // The class of a block-scaled tensor, `tensor<mx<E, B>, R>`: the header
+    // of any tensor, then the scales' offset and strides (`_soffset`,
+    // `_sstride`, counted in blocks along the blocked axis A). An element
+    // reads as E times its block's scale, exactly; a write decodes its block,
+    // replaces the element, and encodes the block again with a new scale
+    // (TensorStorage.xc's _xt_mx_ routines). elements() and scales() are views
+    // of the two areas as tensor<E, R> and tensor<u8, R>. A slice along A
+    // that starts and ends on block boundaries is a view; any other is a copy
+    // into new blocks. The reference writes the same text.
+
+    // `<v>0, …, <v>R-1`, position `at` written `with` (at -1: none).
+    static String* mxList(string v, u32 rank, i32 at, string with)
+    {
+        String* s = new String();
+        for (u32 k = (u32)0; k < rank; k = k + (u32)1) {
+            if (k > (u32)0) s.appendCString(", ");
+            if (at >= 0 && k == (u32)at) s.appendCString(with);
+            else s.appendFormat("%s%lu", v, k);
+        }
+        return s;
+    }
+
+    // The shapes of `recv` (the class's own when ""): `recv._shape[0], …`.
+    static String* mxShapes(string recv, u32 rank)
+    {
+        String* r = String.withCString(recv);
+        String* s = new String();
+        for (u32 k = (u32)0; k < rank; k = k + (u32)1) {
+            if (k > (u32)0) s.appendCString(", ");
+            if (r.byteLength() > (u32)0) s.appendFormat("%s.", recv);
+            s.appendFormat("_shape[%lu]", k);
+        }
+        return s;
+    }
+
+    // An element's flat index, `_offset + i0 * _stride[0] + …`, position
+    // `at` written `with` (at -1: none).
+    static String* mxFlat(u32 rank, i32 at, string with)
+    {
+        String* s = String.withCString("_offset");
+        for (u32 k = (u32)0; k < rank; k = k + (u32)1) {
+            if (at >= 0 && k == (u32)at) s.appendFormat(" + %s * _stride[%lu]", with, k);
+            else s.appendFormat(" + i%lu * _stride[%lu]", k, k);
+        }
+        return s;
+    }
+
+    // The flat index of an element's scale: its block along A (the index `a`
+    // there, divided by B).
+    static String* mxScaleFlat(u32 rank, u32 A, u32 B, string a)
+    {
+        String* s = String.withCString("_soffset");
+        for (u32 k = (u32)0; k < rank; k = k + (u32)1) {
+            if (k == A) s.appendFormat(" + (%s / %lu) * _sstride[%lu]", a, B, k);
+            else s.appendFormat(" + i%lu * _sstride[%lu]", k, k);
+        }
+        return s;
+    }
+
+    // The loops that fill the mx tensor `D` (rank, blocked axis A, block B)
+    // block by block: each block's values gathered into buf, `src` giving the
+    // value at j0, … (jq at A), then encoded.
+    static String* mxFill(string D, u32 rank, u32 A, u32 B, String* src)
+    {
+        String* s = String.withFormat("f64 buf[%lu];\n", B);
+        for (u32 k = (u32)0; k < rank; k = k + (u32)1) {
+            if (k == A) s.appendFormat("for (u64 j%lu = 0; j%lu < %s._shape[%lu]; j%lu = j%lu + %lu)\n", k, k, D, k, k, k, B);
+            else s.appendFormat("for (u64 j%lu = 0; j%lu < %s._shape[%lu]; j%lu++)\n", k, k, D, k, k);
+        }
+        s.appendFormat("{\nu64 n = %s._shape[%lu] - j%lu;\nif (n > %lu)\nn = %lu;\nfor (u64 q = 0; q < n; q++)\n{\nu64 jq = j%lu + q;\n",
+                       D, A, A, B, B, A);
+        s.appendFormat("buf[q] = %s;\n}\n%s.__putBlock(&buf[0], n, %s);\n}\n", src.cString(), D, Parser.mxList("j", rank, -1, "").cString());
+        return s;
+    }
+
+    // The blocked axis of an mx tensor class (or -1 for any other class).
+    static i32 mxClassAxis(String* name)
+    {
+        if (!name.hasPrefix(String.withCString("__tensor_mx_"))) return -1;
+        Array* q = Parser.mxSplit(Parser.tensorNameElem(name));
+        if (q == (Array*)0) return -1;
+        i32 axis = Parser.mxPartAxis(q);
+        if (axis < 0) return (i32)Parser.tensorNameRank(name) - 1;
+        return axis;
+    }
+
+    // The slices of an mx tensor class, one for each pattern of its rank.
+    static String* tensorMxSlices(String* name, u32 rank, u32 A, u32 B, Array* patterns)
+    {
+        String* s = new String();
+        for (u32 pi = (u32)0; pi < patterns.count(); pi = pi + (u32)1) {
+            String* p = (String*)patterns.get(pi);
+            u32 r = Parser.tensorPatternRank(p);
+            if (p.byteLength() != rank || r == (u32)0) continue;
+            String* res = Parser.mxSliceResult(name, p);
+            Array* q2 = Parser.mxSplit(Parser.tensorNameElem(res));
+            u32 b2 = Parser.mxPartBlock(q2);
+            u32 A2 = (u32)Parser.mxClassAxis(res);
+            u32 r2 = Parser.tensorNameRank(res);
+            string R = res.cString();
+            String* params = new String();
+            String* annot = new String();
+            String* off = String.withCString("_offset");
+            String* soff = String.withCString("_soffset");
+            String* view = new String();
+            String* shapes = new String();
+            String* src = new String();
+            String* lo = String.withCString("0");
+            String* hi = String.withFormat("_shape[%lu]", A);
+            u32 j = 0;
+            for (u32 k = (u32)0; k < rank; k = k + (u32)1) {
+                u8 c = p.byteAt(k);
+                bool hasLo = c == (u8)'r' || c == (u8)'R' || c == (u8)'f';
+                bool hasHi = c == (u8)'r' || c == (u8)'R' || c == (u8)'t' || c == (u8)'T';
+                if (k > (u32)0) {
+                    annot.appendCString(", ");
+                    src.appendCString(", ");
+                }
+                if (c == (u8)'i') {
+                    if (params.byteLength() > (u32)0) params.appendCString(", ");
+                    params.appendFormat("u64 i%lu", k);
+                    annot.appendFormat("i%lu", k);
+                    off.appendFormat(" + i%lu * _stride[%lu]", k, k);
+                    if (k != A) soff.appendFormat(" + i%lu * _sstride[%lu]", k, k);
+                    src.appendFormat("i%lu", k);
+                    continue;
+                }
+                if (hasLo) {
+                    if (params.byteLength() > (u32)0) params.appendCString(", ");
+                    params.appendFormat("u64 s%lu", k);
+                    off.appendFormat(" + s%lu * _stride[%lu]", k, k);
+                    if (k != A) soff.appendFormat(" + s%lu * _sstride[%lu]", k, k);
+                }
+                if (hasHi) {
+                    if (params.byteLength() > (u32)0) params.appendCString(", ");
+                    params.appendFormat("u64 e%lu", k);
+                }
+                bool incl = c == (u8)'R' || c == (u8)'T';
+                if (hasLo) annot.appendFormat("s%lu", k);
+                if (incl) annot.appendCString("...");
+                else annot.appendCString("..");
+                if (hasHi) annot.appendFormat("e%lu", k);
+                String* end = String.withFormat("_shape[%lu]", k);
+                if (hasHi) {
+                    end = String.withFormat("e%lu", k);
+                    if (incl) end.appendCString(" + 1");
+                }
+                String* shape = end;
+                if (hasLo) shape = String.withFormat("%s - s%lu", end.cString(), k);
+                if (k == A) {
+                    if (hasLo) lo = String.withFormat("s%lu", k);
+                    hi = end;
+                }
+                view.appendFormat("v._shape[%lu] = %s;\nv._stride[%lu] = _stride[%lu];\nv._sstride[%lu] = _sstride[%lu];\n", j,
+                                  shape.cString(), j, k, j, k);
+                if (j > (u32)0) shapes.appendCString(", ");
+                shapes.append(shape);
+                String* jv = String.withFormat("j%lu", j);
+                if (j == A2) jv = String.withCString("jq");
+                if (hasLo) src.appendFormat("s%lu + %s", k, jv.cString());
+                else src.append(jv);
+                j = j + (u32)1;
+            }
+            String* ps = params;
+            if (ps.byteLength() == (u32)0) ps = String.withCString("void");
+            s.appendFormat("%s __slice_%s(%s) :operator(self[%s])\n{\n", R, p.cString(), ps.cString(), annot.cString());
+            if (p.byteAt(A) != (u8)'i') {
+                soff.appendFormat(" + (lo / %lu) * _sstride[%lu]", B, A);
+                s.appendFormat("u64 lo = %s;\nu64 hi = %s;\nif (lo %% %lu == 0 && (hi %% %lu == 0 || hi == _shape[%lu]))\n{\n%s v;\n",
+                               lo.cString(), hi.cString(), B, B, A, R);
+                s.appendFormat("v._storage = _storage;\nv._offset = %s;\nv._soffset = %s;\n%sreturn v;\n}\n", off.cString(),
+                               soff.cString(), view.cString());
+            }
+            s.appendFormat("%s c = %s_make(%s);\n", R, R, shapes.cString());
+            s.append(Parser.mxFill("c", r2, A2, b2, String.withFormat("self.__getF64(%s)", src.cString())));
+            s.appendCString("return c;\n}\n");
+        }
+        return s;
+    }
+
+    static String* tensorMxSource(String* name, String* elem, u32 rank, Array* patterns)
+    {
+        Array* q = Parser.mxSplit(elem);
+        String* e = Parser.mxPartElem(q);
+        u32 B = Parser.mxPartBlock(q);
+        u32 A = (u32)Parser.mxClassAxis(name);
+        i32 code = Parser.mxCode(e);
+        u32 bits = 8;
+        if (Parser._same(e, "f4")) bits = 4;
+        string N = name.cString();
+        String* idx = Parser.mxList("i", rank, -1, "");
+        String* idxParams = new String();
+        String* dims = new String();
+        String* count = new String();
+        String* dprod = new String();
+        String* sprod = new String();
+        for (u32 k = (u32)0; k < rank; k = k + (u32)1) {
+            if (k > (u32)0) {
+                idxParams.appendCString(", ");
+                dims.appendCString(", ");
+                count.appendCString(" * ");
+                dprod.appendCString(" * ");
+                sprod.appendCString(" * ");
+            }
+            idxParams.appendFormat("u64 i%lu", k);
+            dims.appendFormat("u64 d%lu", k);
+            count.appendFormat("_shape[%lu]", k);
+            dprod.appendFormat("d%lu", k);
+            if (k == A) sprod.appendFormat("((d%lu + %lu) / %lu)", k, B - (u32)1, B);
+            else sprod.appendFormat("d%lu", k);
+        }
+        String* ia = String.withFormat("i%lu", A);
+        String* en = String.withFormat("__tensor_%s_%lu", Parser.tensorSwap(e, (u8)'$', (u8)'_').cString(), rank);
+        String* un = String.withFormat("__tensor_u8_%lu", rank);
+        String* s = new String();
+        s.appendFormat("class %s\n{\nTensorStorage* _storage;\nu64 _offset;\nu64 _shape[%lu];\nu64 _stride[%lu];\nu64 _soffset;\n", N,
+                       rank, rank);
+        s.appendFormat("u64 _sstride[%lu];\n", rank);
+        s.appendFormat("f64 __getF64(%s)\n{\nreturn _xt_mx_dec(_xt_mx_load(_storage.data, %lu, %s), _storage.scales.data[%s], %ld);\n}\n",
+                       idxParams.cString(), bits, Parser.mxFlat(rank, -1, "").cString(),
+                       Parser.mxScaleFlat(rank, A, B, ia.cString()).cString(), (i64)code);
+        s.appendFormat("f32 _get(%s) :operator(self[%s])\n{\nreturn (f32)self.__getF64(%s);\n}\n", idxParams.cString(), idx.cString(),
+                       idx.cString());
+        s.appendFormat("void _set(%s, f32 v) :operator(self[%s] = v)\n{\nf64 buf[%lu];\nu64 k = %s %% %lu;\nu64 s = %s - k;\n",
+                       idxParams.cString(), idx.cString(), B, ia.cString(), B, ia.cString());
+        s.appendFormat("u64 n = _shape[%lu] - s;\nif (n > %lu)\nn = %lu;\n_xt_mx_write(_storage.data, %lu, %ld, %s, _stride[%lu], n, ", A, B,
+                       B, bits, (i64)code, Parser.mxFlat(rank, (i32)A, "s").cString(), A);
+        s.appendFormat("_storage.scales.data + %s, &buf[0], k, (f64)v);\n}\n", Parser.mxScaleFlat(rank, A, B, "s").cString());
+        s.appendFormat("void __putBlock(f64* buf, u64 n, %s)\n{\n_xt_mx_put(_storage.data, %lu, %ld, %s, _stride[%lu], n, ",
+                       idxParams.cString(), bits, (i64)code, Parser.mxFlat(rank, -1, "").cString(), A);
+        s.appendFormat("_storage.scales.data + %s, buf);\n}\n", Parser.mxScaleFlat(rank, A, B, ia.cString()).cString());
+        s.append(Parser.tensorMembersSource(rank, count));
+        s.appendFormat("%s elements(void)\n{\n%s v;\nv._storage = _storage;\nv._offset = _offset;\n", en.cString(), en.cString());
+        for (u32 k = (u32)0; k < rank; k = k + (u32)1)
+            s.appendFormat("v._shape[%lu] = _shape[%lu];\nv._stride[%lu] = _stride[%lu];\n", k, k, k, k);
+        s.appendFormat("return v;\n}\n%s scales(void)\n{\n%s v;\nv._storage = _storage.scales;\nv._offset = _soffset;\n", un.cString(),
+                       un.cString());
+        for (u32 k = (u32)0; k < rank; k = k + (u32)1) {
+            if (k == A) s.appendFormat("v._shape[%lu] = (_shape[%lu] + %lu) / %lu;\n", k, k, B - (u32)1, B);
+            else s.appendFormat("v._shape[%lu] = _shape[%lu];\n", k, k);
+            s.appendFormat("v._stride[%lu] = _sstride[%lu];\n", k, k);
+        }
+        s.appendFormat("return v;\n}\n%s copy(void)\n{\n%s c = %s_make(%s);\n", N, N, N, Parser.mxShapes("", rank).cString());
+        s.append(Parser.mxFill("c", rank, A, B, String.withFormat("self.__getF64(%s)", Parser.mxList("j", rank, (i32)A, "jq").cString())));
+        s.appendCString("return c;\n}\n");
+        s.append(Parser.tensorGuardSource(name, rank));
+        s.append(Parser.tensorMxSlices(name, rank, A, B, patterns));
+        s.appendCString("}\n");
+        s.appendFormat("%s %s_make(%s)\n{\n%s t;\n", N, N, dims.cString(), N);
+        for (u32 k = (u32)0; k < rank; k = k + (u32)1)
+            s.appendFormat("t._shape[%lu] = d%lu;\n", k, k);
+        s.appendFormat("t._stride[%lu] = 1;\n", rank - (u32)1);
+        u32 kk = rank - (u32)1;
+        while (kk > (u32)0) {
+            u32 k = kk - (u32)1;
+            s.appendFormat("t._stride[%lu] = t._stride[%lu] * d%lu;\n", k, k + (u32)1, k + (u32)1);
+            kk = k;
+        }
+        s.appendFormat("t._offset = 0;\nt._storage = TensorStorage.alloc(%s, %lu);\nt._sstride[%lu] = 1;\n", dprod.cString(), bits,
+                       rank - (u32)1);
+        kk = rank - (u32)1;
+        while (kk > (u32)0) {
+            u32 k = kk - (u32)1;
+            if (k + (u32)1 == A)
+                s.appendFormat("t._sstride[%lu] = t._sstride[%lu] * ((d%lu + %lu) / %lu);\n", k, k + (u32)1, k + (u32)1, B - (u32)1, B);
+            else
+                s.appendFormat("t._sstride[%lu] = t._sstride[%lu] * d%lu;\n", k, k + (u32)1, k + (u32)1);
+            kk = k;
+        }
+        s.appendFormat("t._soffset = 0;\nt._storage.scales = TensorStorage.alloc(%s, 8);\nreturn t;\n}\n", sprod.cString());
+        return s;
+    }
+
+    // The tensor cast to and from block-scaled storage, for each mx class and
+    // each class of its rank in the unit: `__mxc_<to>__<from>` (the names less
+    // `__tensor_`), the conversion `(tensor<…>)x` is a call of (sema). Into
+    // mx: the source's values, as f64, block by block. Out of mx: each
+    // element's exact value, converted to the element type. As the reference.
+    static String* tensorMxCasts(Array* names)
+    {
+        String* s = new String();
+        for (u32 mi = (u32)0; mi < names.count(); mi = mi + (u32)1) {
+            String* m = (String*)names.get(mi);
+            i32 ax = Parser.mxClassAxis(m);
+            if (ax < 0) continue;
+            Array* q = Parser.mxSplit(Parser.tensorNameElem(m));
+            u32 B = Parser.mxPartBlock(q);
+            u32 A = (u32)ax;
+            u32 R = Parser.tensorNameRank(m);
+            String* dims = Parser.mxShapes("src", R);
+            String* mt = m.substringFromByte((u32)9);
+            for (u32 ci = (u32)0; ci < names.count(); ci = ci + (u32)1) {
+                String* c = (String*)names.get(ci);
+                if (Parser.tensorNameRank(c) != R) continue;
+                String* ct = c.substringFromByte((u32)9);
+                bool cmx = c.hasPrefix(String.withCString("__tensor_mx_"));
+                String* jl = Parser.mxList("j", R, (i32)A, "jq");
+                String* src = String.withFormat("(f64)src[%s]", jl.cString());
+                if (cmx) src = String.withFormat("src.__getF64(%s)", jl.cString());
+                s.appendFormat("%s __mxc_%s__%s(%s src)\n{\n%s d = %s_make(%s);\n", m.cString(), mt.cString(), ct.cString(), c.cString(),
+                               m.cString(), m.cString(), dims.cString());
+                s.append(Parser.mxFill("d", R, A, B, src));
+                s.appendCString("return d;\n}\n");
+                if (cmx) continue;
+                String* ce = Parser.tensorNameElem(c);
+                String* all = Parser.mxList("j", R, -1, "");
+                s.appendFormat("%s __mxc_%s__%s(%s src)\n{\n%s d = %s_make(%s);\n", c.cString(), ct.cString(), mt.cString(), m.cString(),
+                               c.cString(), c.cString(), dims.cString());
+                for (u32 k = (u32)0; k < R; k = k + (u32)1)
+                    s.appendFormat("for (u64 j%lu = 0; j%lu < src._shape[%lu]; j%lu++)\n", k, k, k, k);
+                if (Parser._same(ce, "bool"))
+                    s.appendFormat("d[%s] = src.__getF64(%s) != 0.0;\n", all.cString(), all.cString());
+                else
+                    s.appendFormat("d[%s] = (%s)src.__getF64(%s);\n", all.cString(), Parser.tensorElemSource(ce).cString(), all.cString());
+                s.appendCString("return d;\n}\n");
+            }
+        }
+        return s;
+    }
+
     // The class a tensor type is: the storage, the element offset, the shapes
     // and the strides, the index operator's get and set, and the members; then
     // `<name>_make` (zero-filled, contiguous, row major). 0 for a name that is not
@@ -3034,6 +3673,7 @@ class Parser
         u32 rank = (u32)(rs.byteAt(0) - (u8)'0');
         u32 bits = Parser.tensorElemBits(elem);
         if (bits == (u32)0 || rank < (u32)1 || rank > (u32)8) return (String*)0;
+        if (elem.hasPrefix(String.withCString("mx$"))) return Parser.tensorMxSource(name, elem, rank, patterns);
         String* Es = Parser.tensorElemSource(elem);
         string E = Es.cString();
         string N = name.cString();
@@ -3082,19 +3722,7 @@ class Parser
                        data.cString(), flat.cString());
         s.appendFormat("void _set(%s, %s v) :operator(self[%s] = v)\n{\n%s\np[%s] = v;\n}\n", idxParams.cString(), E,
                        idx.cString(), data.cString(), flat.cString());
-        s.appendCString("u64 shape(u64 k)\n{\nreturn _shape[k];\n}\n");
-        s.appendCString("u64 stride(u64 k)\n{\nreturn _stride[k];\n}\n");
-        s.appendCString("u64 offset(void)\n{\nreturn _offset;\n}\n");
-        s.appendFormat("u64 rank(void)\n{\nreturn %lu;\n}\n", rank);
-        s.appendFormat("u64 count(void)\n{\nreturn %s;\n}\n", count.cString());
-        s.appendCString("bool isContiguous(void)\n{\nu64 want = 1;\n");
-        kk = rank;
-        while (kk > (u32)0) {
-            u32 k = kk - (u32)1;
-            s.appendFormat("if (_shape[%lu] != 1 && _stride[%lu] != want)\nreturn false;\nwant = want * _shape[%lu];\n", k, k, k);
-            kk = k;
-        }
-        s.appendCString("return true;\n}\n");
+        s.append(Parser.tensorMembersSource(rank, count));
         if (f4)
             s.appendCString("u8* bytes(void)\n{\nreturn _storage.data + (_offset >> 1);\n}\n");
         else
@@ -12586,7 +13214,9 @@ class Parser
             String* cn = (String*)caps.get(i);
             String* ft = (String*)frameTypes.get((Hashable*)cn);
             u32 rank = Parser.parTensorRank(ft);
-            if (rank == (u32)0)
+            // A block-scaled tensor has no element type a kernel takes (the
+            // reference finds none for it).
+            if (rank == (u32)0 || ft.hasPrefix(String.withCString("__tensor_mx_")))
                 continue;
             tensorCaps.add((Object*)cn);
             Array* hn = Parser.parTensorHidden(cn, rank);

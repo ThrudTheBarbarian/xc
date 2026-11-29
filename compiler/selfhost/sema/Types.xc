@@ -265,6 +265,44 @@ class Types
     // a pack's `$` written `_`), as the source writes it: `tensor<T, R>`, the
     // element's pack then spelled by packSpelling. As the reference's
     // XTTensorSpelling.
+    // A block-scaled element name, `mx$<E>$<B>` or `mx$<E>$<B>$a<n>` (the
+    // parser's fuseMxTypes), as the source writes it: the OCP name when it is
+    // one, else `mx<E, B>` or `mx<E, B, axis: n>`. Any other name as it is.
+    // As the reference's XTMxElemSpelling.
+    static String* mxSpelling(String* elem)
+        {
+        if (!elem.hasPrefix(String.withCString("mx$")))
+            return elem;
+        if (elem.equals(String.withCString("mx$f8$32")))
+            return String.withCString("mxfp8");
+        if (elem.equals(String.withCString("mx$f8$e5m2$32")))
+            return String.withCString("mxfp8e5");
+        if (elem.equals(String.withCString("mx$f4$32")))
+            return String.withCString("mxfp4");
+        if (elem.equals(String.withCString("mx$i8$32")))
+            return String.withCString("mxint8");
+        Array* parts = elem.substringFromByte((u32)3).splitOnByte((u8)'$');
+        u32 n = parts.count();
+        String* axis = (String*)0;
+        if (n >= (u32)3 && ((String*)parts.get(n - (u32)1)).hasPrefix(String.withCString("a")))
+            {
+            axis = ((String*)parts.get(n - (u32)1)).substringFromByte((u32)1);
+            n = n - (u32)1;
+            }
+        if (n < (u32)2)
+            return elem;
+        String* b = (String*)parts.get(n - (u32)1);
+        String* e = String.withString((String*)parts.get(0));
+        for (u32 k = (u32)1; k + (u32)1 < n; k = k + (u32)1)
+            {
+            e.appendByte((u8)'$');
+            e.append((String*)parts.get(k));
+            }
+        if (axis != (String*)0)
+            return String.withFormat("mx<%s, %s, axis: %s>", e.cString(), b.cString(), axis.cString());
+        return String.withFormat("mx<%s, %s>", e.cString(), b.cString());
+        }
+
     static String* tensorSpelling(String* text)
         {
         if (text == 0 || text.byteIndexOf(String.withCString("__tensor_")) == String.notFound())
@@ -286,11 +324,13 @@ class Types
                     && text.byteAt(e - 1) <= (u8)'8')
                     {
                     out.appendCString("tensor<");
+                    String* elem = String.withCString("");
                     for (u32 k = i + 9; k < e - 2; k = k + 1)
                         {
                         u8 c = text.byteAt(k);
-                        out.appendByte(c == (u8)'_' ? (u8)'$' : c);
+                        elem.appendByte(c == (u8)'_' ? (u8)'$' : c);
                         }
+                    out.append(Types.mxSpelling(elem));
                     out.appendCString(", ");
                     out.appendByte(text.byteAt(e - 1));
                     out.appendCString(">");

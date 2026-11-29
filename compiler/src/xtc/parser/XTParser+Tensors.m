@@ -41,9 +41,20 @@ static NSString* XTTensorElemName(XTToken* e)
     return nil;
     }
 
+static BOOL XTMxParts(NSString* elem, NSString* _Nullable* _Nullable e, NSInteger* b, NSInteger* axis);
+static NSString* XTMxSpelling(NSString* elem);
+
 // The size of one element in bits, or 0 for a type a tensor does not hold.
 static NSUInteger XTTensorElemBits(NSString* e)
     {
+    if ([e hasPrefix:@"mx$"])
+        {
+        NSString* en = nil;
+        NSInteger b = 0, axis = -1;
+        if (!XTMxParts(e, &en, &b, &axis))
+            return 0;
+        return [en isEqualToString:@"f4"] ? 4 : 8;
+        }
     if ([e hasPrefix:@"f8$"])
         return 8;
     if ([e hasPrefix:@"f16$"])
@@ -62,6 +73,8 @@ static NSUInteger XTTensorElemBits(NSString* e)
 // `f8$e5m2` is `f8:pack(e5m2)`, `f8$e4m3$ieee` is `f8:pack(e4m3, ieee)`.
 static NSString* XTTensorElemSource(NSString* e)
     {
+    if ([e hasPrefix:@"mx$"])
+        return XTMxSpelling(e);
     NSArray<NSString*>* parts = [e componentsSeparatedByString:@"$"];
     if (parts.count < 2)
         return e;
@@ -79,6 +92,111 @@ static NSString* XTTensorSpelling(NSString* name)
         return name;
     NSString* elem = [[body substringToIndex:us.location] stringByReplacingOccurrencesOfString:@"_" withString:@"$"];
     return [NSString stringWithFormat:@"tensor<%@, %@>", XTTensorElemSource(elem), [body substringFromIndex:us.location + 1]];
+    }
+
+/****************************************************************************\
+|* Block-scaled (MX) storage. `mx<E, B>` and `mx<E, B, axis: n>` become one
+|* identifier, `mx$<E>$<B>` or `mx$<E>$<B>$a<n>`, legal only as a tensor's
+|* element type; `mxfp8`, `mxfp8e5`, `mxfp4` and `mxint8` name the OCP
+|* formats. A tensor of one keeps its elements in its storage and one ue8m0
+|* scale byte per block of B elements along the blocked axis (the last unless
+|* the type says) in the storage's `scales`. The port writes the same text.
+\****************************************************************************/
+
+// The element format of an mx element type: 0 f8 (E4M3), 1 f8:pack(e5m2),
+// 2 f4, 3 i8; -1 for any other.
+static NSInteger XTMxCode(NSString* e)
+    {
+    NSArray<NSString*>* codes = @[ @"f8", @"f8$e5m2", @"f4", @"i8" ];
+    NSUInteger k = [codes indexOfObject:e];
+    return k == NSNotFound ? -1 : (NSInteger)k;
+    }
+
+// The canonical element name of an mx format: `mx$f4$32`, `mx$f8$e5m2$16$a0`.
+static NSString* XTMxElemName(NSString* e, NSInteger b, NSInteger axis)
+    {
+    if (axis >= 0)
+        return [NSString stringWithFormat:@"mx$%@$%ld$a%ld", e, (long)b, (long)axis];
+    return [NSString stringWithFormat:@"mx$%@$%ld", e, (long)b];
+    }
+
+// A predefined name's element name, else the name itself.
+static NSString* XTMxPredefined(NSString* n)
+    {
+    NSDictionary<NSString*, NSString*>* m = @{
+        @"mxfp8" : @"mx$f8$32", @"mxfp8e5" : @"mx$f8$e5m2$32", @"mxfp4" : @"mx$f4$32", @"mxint8" : @"mx$i8$32"
+    };
+    return m[n] ?: n;
+    }
+
+// The parts of an mx element name: its element type, block length and
+// blocked axis (-1 when the type gives none). NO for any other name.
+static BOOL XTMxParts(NSString* elem, NSString* _Nullable* _Nullable e, NSInteger* b, NSInteger* axis)
+    {
+    if (![elem hasPrefix:@"mx$"])
+        return NO;
+    NSArray<NSString*>* parts = [[elem substringFromIndex:3] componentsSeparatedByString:@"$"];
+    NSUInteger n = parts.count;
+    NSInteger ax = -1;
+    if (n >= 2 && [parts[n - 1] hasPrefix:@"a"])
+        {
+        NSString* d = [parts[n - 1] substringFromIndex:1];
+        if (d.length != 1 || [d characterAtIndex:0] < '0' || [d characterAtIndex:0] > '7')
+            return NO;
+        ax = [d integerValue];
+        n--;
+        }
+    if (n < 2)
+        return NO;
+    NSString* bs = parts[n - 1];
+    if (bs.length == 0 || bs.length > 3)
+        return NO;
+    for (NSUInteger k = 0; k < bs.length; k++)
+        if ([bs characterAtIndex:k] < '0' || [bs characterAtIndex:k] > '9')
+            return NO;
+    NSString* en = [[parts subarrayWithRange:NSMakeRange(0, n - 1)] componentsJoinedByString:@"$"];
+    if (XTMxCode(en) < 0 || bs.integerValue < 1 || bs.integerValue > 256)
+        return NO;
+    if (e)
+        *e = en;
+    *b = bs.integerValue;
+    *axis = ax;
+    return YES;
+    }
+
+// An mx element name as the source writes it: the OCP name when it is one,
+// else `mx<E, B>` or `mx<E, B, axis: n>`, the element in its canonical name.
+static NSString* XTMxSpelling(NSString* elem)
+    {
+    NSString* e = nil;
+    NSInteger b = 0, axis = -1;
+    if (!XTMxParts(elem, &e, &b, &axis))
+        return elem;
+    for (NSString* nm in @[ @"mxfp8", @"mxfp8e5", @"mxfp4", @"mxint8" ])
+        if ([XTMxPredefined(nm) isEqualToString:elem])
+            return nm;
+    if (axis >= 0)
+        return [NSString stringWithFormat:@"mx<%@, %ld, axis: %ld>", e, (long)b, (long)axis];
+    return [NSString stringWithFormat:@"mx<%@, %ld>", e, (long)b];
+    }
+
+// Does a token spell a decimal integer of at most `digits` digits?
+static BOOL XTMxDecimal(XTToken* t, NSUInteger digits)
+    {
+    if (t.type != XTTokenIntLiteral || t.value.length == 0 || t.value.length > digits)
+        return NO;
+    for (NSUInteger k = 0; k < t.value.length; k++)
+        if ([t.value characterAtIndex:k] < '0' || [t.value characterAtIndex:k] > '9')
+            return NO;
+    return YES;
+    }
+
+// The element name of an element token: a tensor element type, or nil. Packs
+// are fused already; a predefined mx name is its element name.
+static NSString* _Nullable XTTensorElemNameOrMx(XTToken* e)
+    {
+    NSString* n = XTTensorElemName(e);
+    return n && e.type == XTTokenIdentifier ? XTMxPredefined(n) : n;
     }
 
 /****************************************************************************\
@@ -199,6 +317,52 @@ static NSUInteger XTTensorPatternRank(NSString* p)
     return r;
     }
 
+// The element name of a tensor class name: `__tensor_f8_e5m2_2` holds
+// `f8$e5m2`.
+static NSString* XTTensorNameElem(NSString* name)
+    {
+    NSString* body = [name substringFromIndex:9];
+    NSRange us = [body rangeOfString:@"_" options:NSBackwardsSearch];
+    if (us.location == NSNotFound)
+        return body;
+    return [[body substringToIndex:us.location] stringByReplacingOccurrencesOfString:@"_" withString:@"$"];
+    }
+
+// The class of a slice `p` of an mx tensor class: its blocked dimension
+// counted among the kept ones, or, when an index takes it, a copy whose
+// blocks run along its last dimension.
+static NSString* XTMxSliceResult(NSString* name, NSString* p)
+    {
+    NSString* e = nil;
+    NSInteger b = 0, axis = -1;
+    NSInteger rank = (NSInteger)XTTensorNameRank(name);
+    XTMxParts(XTTensorNameElem(name), &e, &b, &axis);
+    NSInteger A = axis < 0 ? rank - 1 : axis;
+    NSInteger r = (NSInteger)XTTensorPatternRank(p);
+    NSInteger a2 = -1;
+    if ([p characterAtIndex:(NSUInteger)A] != 'i')
+        a2 = (NSInteger)XTTensorPatternRank([p substringToIndex:(NSUInteger)A]);
+    NSString* e2 = XTMxElemName(e, b, a2 < 0 || a2 == r - 1 ? -1 : a2);
+    return [NSString stringWithFormat:@"__tensor_%@_%ld", [e2 stringByReplacingOccurrencesOfString:@"$" withString:@"_"], (long)r];
+    }
+
+// The classes an mx tensor class's elements() and scales() give, added to
+// the names.
+static void XTMxAddParts(NSMutableArray<NSString*>* names, NSString* nm)
+    {
+    NSString* e = nil;
+    NSInteger b = 0, axis = -1;
+    if (![nm hasPrefix:@"__tensor_mx_"] || !XTMxParts(XTTensorNameElem(nm), &e, &b, &axis))
+        return;
+    unsigned long r = (unsigned long)XTTensorNameRank(nm);
+    NSString* en = [NSString stringWithFormat:@"__tensor_%@_%lu", [e stringByReplacingOccurrencesOfString:@"$" withString:@"_"], r];
+    NSString* un = [NSString stringWithFormat:@"__tensor_u8_%lu", r];
+    if (![names containsObject:en])
+        [names addObject:en];
+    if (![names containsObject:un])
+        [names addObject:un];
+    }
+
 // The classes the views give: each element type's class of every rank the
 // unit views, reshapes or broadcasts to, then each slice's result, until
 // none is new. In order, so both compilers write the same classes.
@@ -207,11 +371,14 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
     {
     NSMutableIndexSet* ranks = [shapeRanks mutableCopy];
     [ranks addIndexes:bcastRanks];
+    for (NSUInteger q = 0; q < names.count; q++)
+        XTMxAddParts(names, names[q]);
     NSMutableArray<NSString*>* prefixes = [NSMutableArray array];
     for (NSString* nm in names)
         {
+        // An mx tensor takes no view(), reshape() or broadcast().
         NSString* pre = [nm substringToIndex:nm.length - 1];
-        if (![prefixes containsObject:pre])
+        if (![prefixes containsObject:pre] && ![pre hasPrefix:@"__tensor_mx_"])
             [prefixes addObject:pre];
         }
     for (NSString* pre in prefixes)
@@ -230,11 +397,121 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
             NSUInteger r = XTTensorPatternRank(p);
             if (p.length != XTTensorNameRank(nm) || r == 0)
                 continue;
-            NSString* res = [NSString stringWithFormat:@"%@%lu", [nm substringToIndex:nm.length - 1], (unsigned long)r];
+            NSString* res = [nm hasPrefix:@"__tensor_mx_"] ? XTMxSliceResult(nm, p)
+                                                           : [NSString stringWithFormat:@"%@%lu", [nm substringToIndex:nm.length - 1],
+                                                                                        (unsigned long)r];
             if (![names containsObject:res])
                 [names addObject:res];
             }
+        XTMxAddParts(names, nm);
         }
+    }
+
+/****************************************************************************\
+|* `mx < E , B >` and `mx < E , B , axis : n >` become one identifier, the
+|* element name XTMxElemName gives. E is f8 (E4M3), f8:pack(e5m2), f4 or i8;
+|* B a decimal constant from 1 to 256, even for f4 (so a block starts on a
+|* byte); n a dimension. Runs after the packs are fused. As the port's
+|* fuseMxTypes.
+\****************************************************************************/
+- (void)fuseMxTypes:(NSMutableArray<XTToken*>*)t
+    {
+    NSUInteger n = t.count;
+    for (NSUInteger i = 0; i + 2 < n; i++)
+        {
+        XTToken* tk = t[i];
+        if (tk.type != XTTokenIdentifier || ![tk.value isEqualToString:@"mx"] || t[i + 1].type != XTTokenLess)
+            continue;
+        XTToken* e = t[i + 2];
+        NSString* en = XTTensorElemName(e);
+        if (!e.isTypeKeyword && !(e.type == XTTokenIdentifier && (XTTensorElemBits(en) > 0 || [en rangeOfString:@"$"].location != NSNotFound)))
+            continue;
+        NSUInteger len = 0;
+        if (i + 5 < n && t[i + 3].type == XTTokenComma && t[i + 4].type == XTTokenIntLiteral)
+            {
+            if (t[i + 5].type == XTTokenGreater)
+                len = 6;
+            else if (i + 9 < n && t[i + 5].type == XTTokenComma && t[i + 6].type == XTTokenIdentifier &&
+                     [t[i + 6].value isEqualToString:@"axis"] && t[i + 7].type == XTTokenColon &&
+                     t[i + 8].type == XTTokenIntLiteral && t[i + 9].type == XTTokenGreater)
+                len = 10;
+            }
+        if (len == 0)
+            {
+            [self.diagnostics emitError:@"a block-scaled format is written mx<E, B> or mx<E, B, axis: n>, as in mx<f4, 32>"
+                                     at:tk.location];
+            continue;
+            }
+        if (XTMxCode(en) < 0)
+            {
+            [self.diagnostics emitError:[NSString stringWithFormat:@"an mx element type is f8:pack(e4m3), f8:pack(e5m2), f4 or "
+                                                                   @"i8, not '%@'",
+                                                                   en]
+                                     at:e.location];
+            en = @"f4";
+            }
+        XTToken* bt = t[i + 4];
+        NSInteger b = XTMxDecimal(bt, 3) ? bt.value.integerValue : 0;
+        if (b < 1 || b > 256)
+            {
+            [self.diagnostics emitError:[NSString stringWithFormat:@"an mx block length is a constant from 1 to 256, not '%@'",
+                                                                   bt.value]
+                                     at:bt.location];
+            b = 32;
+            }
+        else if ([en isEqualToString:@"f4"] && b % 2 != 0)
+            {
+            [self.diagnostics emitError:[NSString stringWithFormat:@"an f4 block holds an even number of elements, so each "
+                                                                   @"block starts on a byte, not %ld",
+                                                                   (long)b]
+                                     at:bt.location];
+            b = b + 1;
+            }
+        NSInteger axis = -1;
+        if (len == 10)
+            {
+            XTToken* at = t[i + 8];
+            axis = XTMxDecimal(at, 1) && [at.value characterAtIndex:0] <= '7' ? at.value.integerValue : -1;
+            if (axis < 0)
+                [self.diagnostics emitError:[NSString stringWithFormat:@"the blocked axis is a dimension from 0 to 7, not '%@'",
+                                                                       at.value]
+                                         at:at.location];
+            }
+        XTToken* fused = [[XTToken alloc] initWithType:XTTokenIdentifier value:XTMxElemName(en, b, axis) location:tk.location];
+        [t replaceObjectsInRange:NSMakeRange(i, len) withObjectsFromArray:@[ fused ]];
+        n = t.count;
+        }
+    }
+
+/****************************************************************************\
+|* An mx format anywhere but a tensor's element type: an error, and the
+|* token read as f32 from there on. A predefined name counts where it is
+|* used as a type: before a name, or alone in parentheses. As the port's
+|* refuseLooseMx.
+\****************************************************************************/
+- (BOOL)refuseLooseMx:(NSMutableArray<XTToken*>*)t
+    {
+    BOOL any = NO;
+    NSUInteger n = t.count;
+    for (NSUInteger i = 0; i < n; i++)
+        {
+        XTToken* tk = t[i];
+        if (tk.type != XTTokenIdentifier)
+            continue;
+        NSString* v = tk.value;
+        BOOL loose = [v hasPrefix:@"mx$"];
+        if (!loose && ![XTMxPredefined(v) isEqualToString:v])
+            loose = (i + 1 < n && t[i + 1].type == XTTokenIdentifier) ||
+                    (i > 0 && i + 1 < n && t[i - 1].type == XTTokenLParen && t[i + 1].type == XTTokenRParen);
+        if (!loose)
+            continue;
+        NSString* sp = [v hasPrefix:@"mx$"] ? XTMxSpelling(v) : v;
+        [self.diagnostics emitError:[NSString stringWithFormat:@"block-scaled formats are tensor storage; use tensor<%@, R>", sp]
+                                 at:tk.location];
+        t[i] = [[XTToken alloc] initWithType:XTTokenFloat value:@"float" location:tk.location];
+        any = YES;
+        }
+    return any;
     }
 
 /****************************************************************************\
@@ -252,7 +529,9 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
     {
     NSMutableArray<XTToken*>* t = [self.tokens mutableCopy];
     NSMutableArray<NSString*>* names = [NSMutableArray array];
-    BOOL changed = NO;
+    NSUInteger n0 = t.count;
+    [self fuseMxTypes:t];
+    BOOL changed = t.count != n0;
     NSUInteger n = t.count;
     for (NSUInteger i = 0; i + 2 < n; i++)
         {
@@ -260,7 +539,7 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
         if (tk.type != XTTokenIdentifier || ![tk.value isEqualToString:@"tensor"] || t[i + 1].type != XTTokenLess)
             continue;
         XTToken* e = t[i + 2];
-        NSString* en = XTTensorElemName(e);
+        NSString* en = XTTensorElemNameOrMx(e);
         BOOL meant = (i + 3 < n && t[i + 3].type == XTTokenComma) || e.isTypeKeyword ||
                      (en && XTTensorElemBits(en) > 0);
         if (!meant)
@@ -295,6 +574,20 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
                                      at:t[i + 4].location];
             rank = 1;
             }
+        // An mx element's axis: the last dimension's is the default, written
+        // or not; another must be a dimension of the tensor.
+        NSString* me = nil;
+        NSInteger mb = 0, max = -1;
+        if (XTMxParts(en, &me, &mb, &max) && max >= 0)
+            {
+            if (max >= rank)
+                [self.diagnostics emitError:[NSString stringWithFormat:@"the blocked axis of a tensor of rank %ld is a dimension "
+                                                                       @"from 0 to %ld, not %ld",
+                                                                       (long)rank, (long)(rank - 1), (long)max]
+                                         at:e.location];
+            if (max >= rank - 1)
+                en = XTMxElemName(me, mb, -1);
+            }
         NSString* name = [NSString stringWithFormat:@"__tensor_%@_%ld",
                                                     [en stringByReplacingOccurrencesOfString:@"$" withString:@"_"], (long)rank];
         if (![names containsObject:name])
@@ -304,6 +597,9 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
         n = t.count;
         changed = YES;
         }
+    // An mx format outside a tensor type.
+    if ([self refuseLooseMx:t])
+        changed = YES;
     // `new tensor<T, R>(d0, …)`: the class's _make function, with R dimensions.
     for (NSUInteger i = 0; i + 2 < n; i++)
         {
@@ -417,6 +713,7 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
             if (c)
                 [src appendString:c];
             }
+        [src appendString:XTTensorMxCasts(names)];
         for (NSString* sig in self.tensorKernels ?: @[])
             [src appendString:[XTParser tensorKernelSource:sig goal:self.goalDefault]];
         XTLexer* lexer = [[XTLexer alloc] initWithSource:src filename:@"<tensor>" diagnostics:self.diagnostics];
@@ -435,6 +732,39 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
     for (NSString* nm in names)
         if (![self.typeTable typeForName:nm])
             [self.typeTable registerType:[[XTType alloc] initWithKind:XTTypeKindClass displayName:nm] forName:nm];
+    }
+
+// For a par block's guard (parTensorGuardFor): does the view repeat an
+// element, and has another the same layout? As the port.
+static NSString* XTTensorGuardSource(NSString* name, NSInteger rank)
+    {
+    NSMutableString* s = [NSMutableString stringWithString:@"bool __repeats(void)\n{\n"];
+    NSMutableString* like = [NSMutableString stringWithString:@"u._offset == _offset"];
+    for (NSInteger k = 0; k < rank; k++)
+        {
+        [s appendFormat:@"if (_stride[%ld] == 0 && _shape[%ld] > 1)\nreturn true;\n", (long)k, (long)k];
+        [like appendFormat:@" && u._stride[%ld] == _stride[%ld]", (long)k, (long)k];
+        }
+    [s appendFormat:@"return false;\n}\nbool __like(%@ u)\n{\nreturn %@;\n}\n", name, like];
+    return s;
+    }
+
+// The members every tensor class has: shape(k), stride(k), offset, rank,
+// count and isContiguous. As the port.
+static NSString* XTTensorMembersSource(NSInteger rank, NSString* count)
+    {
+    NSMutableString* s = [NSMutableString string];
+    [s appendString:@"u64 shape(u64 k)\n{\nreturn _shape[k];\n}\n"];
+    [s appendString:@"u64 stride(u64 k)\n{\nreturn _stride[k];\n}\n"];
+    [s appendString:@"u64 offset(void)\n{\nreturn _offset;\n}\n"];
+    [s appendFormat:@"u64 rank(void)\n{\nreturn %ld;\n}\n", (long)rank];
+    [s appendFormat:@"u64 count(void)\n{\nreturn %@;\n}\n", count];
+    [s appendString:@"bool isContiguous(void)\n{\nu64 want = 1;\n"];
+    for (NSInteger k = rank - 1; k >= 0; k--)
+        [s appendFormat:@"if (_shape[%ld] != 1 && _stride[%ld] != want)\nreturn false;\nwant = want * _shape[%ld];\n",
+                        (long)k, (long)k, (long)k];
+    [s appendString:@"return true;\n}\n"];
+    return s;
     }
 
 /****************************************************************************\
@@ -511,16 +841,7 @@ static NSString* XTTensorViewSource(NSString* name, NSInteger rank, NSUInteger b
         [pb appendFormat:@"v._shape[%ld] = _shape[p%ld];\nv._stride[%ld] = _stride[p%ld];\n", (long)k, (long)k, (long)k, (long)k];
         }
     [s appendFormat:@"%@ permute(%@)\n{\n%@ v;\nv._storage = _storage;\nv._offset = _offset;\n%@return v;\n}\n", name, pp, name, pb];
-    // For a par block's guard (parTensorGuardFor): does the view repeat an
-    // element, and has another the same layout?
-    [s appendString:@"bool __repeats(void)\n{\n"];
-    NSMutableString* like = [NSMutableString stringWithString:@"u._offset == _offset"];
-    for (NSInteger k = 0; k < rank; k++)
-        {
-        [s appendFormat:@"if (_stride[%ld] == 0 && _shape[%ld] > 1)\nreturn true;\n", (long)k, (long)k];
-        [like appendFormat:@" && u._stride[%ld] == _stride[%ld]", (long)k, (long)k];
-        }
-    [s appendFormat:@"return false;\n}\nbool __like(%@ u)\n{\nreturn %@;\n}\n", name, like];
+    [s appendString:XTTensorGuardSource(name, rank)];
     // copy(): a contiguous storage of its own, element by element.
     [s appendFormat:@"%@ copy(void)\n{\n%@ c;\nc._offset = 0;\n", name, name];
     for (NSInteger k = 0; k < rank; k++)
@@ -643,6 +964,326 @@ static NSString* XTTensorMatmulSource(NSString* name, NSString* elem, BOOL real)
     }
 
 /****************************************************************************\
+|* The class of a block-scaled tensor, `tensor<mx<E, B>, R>`: the header of
+|* any tensor, then the scales' offset and strides (`_soffset`, `_sstride`,
+|* counted in blocks along the blocked axis A). An element reads as E times
+|* its block's scale, exactly; a write decodes its block, replaces the
+|* element, and encodes the block again with a new scale (TensorStorage.xc's
+|* _xt_mx_ routines). elements() and scales() are views of the two areas as
+|* tensor<E, R> and tensor<u8, R>. A slice along A that starts and ends on
+|* block boundaries is a view; any other is a copy into new blocks. The port
+|* writes the same text.
+\****************************************************************************/
+
+// `<v>0, …, <v>R-1`, position `at` written `with`.
+static NSString* XTMxList(NSString* v, NSInteger rank, NSInteger at, NSString* _Nullable with)
+    {
+    NSMutableString* s = [NSMutableString string];
+    for (NSInteger k = 0; k < rank; k++)
+        {
+        if (k)
+            [s appendString:@", "];
+        if (k == at)
+            [s appendString:with];
+        else
+            [s appendFormat:@"%@%ld", v, (long)k];
+        }
+    return s;
+    }
+
+// The shapes of `recv` (the class's own when nil): `recv._shape[0], …`.
+static NSString* XTMxShapes(NSString* _Nullable recv, NSInteger rank)
+    {
+    NSMutableString* s = [NSMutableString string];
+    for (NSInteger k = 0; k < rank; k++)
+        [s appendFormat:@"%@%@%@_shape[%ld]", k ? @", " : @"", recv ?: @"", recv ? @"." : @"", (long)k];
+    return s;
+    }
+
+// An element's flat index, `_offset + i0 * _stride[0] + …`, position `at`
+// written `with`.
+static NSString* XTMxFlat(NSInteger rank, NSInteger at, NSString* _Nullable with)
+    {
+    NSMutableString* s = [NSMutableString stringWithString:@"_offset"];
+    for (NSInteger k = 0; k < rank; k++)
+        {
+        if (k == at)
+            [s appendFormat:@" + %@ * _stride[%ld]", with, (long)k];
+        else
+            [s appendFormat:@" + i%ld * _stride[%ld]", (long)k, (long)k];
+        }
+    return s;
+    }
+
+// The flat index of an element's scale: its block along A (the index `a`
+// there, divided by B).
+static NSString* XTMxScaleFlat(NSInteger rank, NSInteger A, NSInteger B, NSString* a)
+    {
+    NSMutableString* s = [NSMutableString stringWithString:@"_soffset"];
+    for (NSInteger k = 0; k < rank; k++)
+        {
+        if (k == A)
+            [s appendFormat:@" + (%@ / %ld) * _sstride[%ld]", a, (long)B, (long)k];
+        else
+            [s appendFormat:@" + i%ld * _sstride[%ld]", (long)k, (long)k];
+        }
+    return s;
+    }
+
+// The loops that fill the mx tensor `D` (rank, blocked axis A, block B)
+// block by block: each block's values gathered into buf, `src` giving the
+// value at j0, … (jq at A), then encoded.
+static NSString* XTMxFill(NSString* D, NSInteger rank, NSInteger A, NSInteger B, NSString* src)
+    {
+    NSMutableString* s = [NSMutableString stringWithFormat:@"f64 buf[%ld];\n", (long)B];
+    for (NSInteger k = 0; k < rank; k++)
+        {
+        if (k == A)
+            [s appendFormat:@"for (u64 j%ld = 0; j%ld < %@._shape[%ld]; j%ld = j%ld + %ld)\n", (long)k, (long)k, D, (long)k,
+                            (long)k, (long)k, (long)B];
+        else
+            [s appendFormat:@"for (u64 j%ld = 0; j%ld < %@._shape[%ld]; j%ld++)\n", (long)k, (long)k, D, (long)k, (long)k];
+        }
+    [s appendFormat:@"{\nu64 n = %@._shape[%ld] - j%ld;\nif (n > %ld)\nn = %ld;\nfor (u64 q = 0; q < n; q++)\n{\nu64 jq = j%ld + q;\n"
+                    @"buf[q] = %@;\n}\n%@.__putBlock(&buf[0], n, %@);\n}\n",
+                    D, (long)A, (long)A, (long)B, (long)B, (long)A, src, D, XTMxList(@"j", rank, -1, nil)];
+    return s;
+    }
+
+// The blocked axis of an mx tensor class, its element type, block length
+// and rank. NO for any other class.
+static BOOL XTMxClass(NSString* name, NSString* _Nullable* _Nullable e, NSInteger* b, NSInteger* A, NSInteger* rank)
+    {
+    if (![name hasPrefix:@"__tensor_mx_"])
+        return NO;
+    NSInteger axis = -1;
+    if (!XTMxParts(XTTensorNameElem(name), e, b, &axis))
+        return NO;
+    *rank = (NSInteger)XTTensorNameRank(name);
+    *A = axis < 0 ? *rank - 1 : axis;
+    return YES;
+    }
+
+// The slices of an mx tensor class, one for each pattern of its rank.
+static NSString* XTTensorMxSlices(NSString* name, NSInteger rank, NSInteger A, NSInteger B, NSArray<NSString*>* patterns)
+    {
+    NSMutableString* s = [NSMutableString string];
+    for (NSString* p in patterns)
+        {
+        NSInteger r = (NSInteger)XTTensorPatternRank(p);
+        if ((NSInteger)p.length != rank || r == 0)
+            continue;
+        NSString* res = XTMxSliceResult(name, p);
+        NSString* e2 = nil;
+        NSInteger b2 = 0, A2 = 0, r2 = 0;
+        XTMxClass(res, &e2, &b2, &A2, &r2);
+        NSMutableString* params = [NSMutableString string];
+        NSMutableString* annot = [NSMutableString string];
+        NSMutableString* off = [NSMutableString stringWithString:@"_offset"];
+        NSMutableString* soff = [NSMutableString stringWithString:@"_soffset"];
+        NSMutableString* view = [NSMutableString string];
+        NSMutableString* shapes = [NSMutableString string];
+        NSMutableString* src = [NSMutableString string];
+        NSString* lo = @"0";
+        NSString* hi = [NSString stringWithFormat:@"_shape[%ld]", (long)A];
+        NSInteger j = 0;
+        for (NSInteger k = 0; k < rank; k++)
+            {
+            unichar c = [p characterAtIndex:(NSUInteger)k];
+            BOOL hasLo = c == 'r' || c == 'R' || c == 'f';
+            BOOL hasHi = c == 'r' || c == 'R' || c == 't' || c == 'T';
+            if (k)
+                {
+                [annot appendString:@", "];
+                [src appendString:@", "];
+                }
+            if (c == 'i')
+                {
+                [params appendFormat:@"%@u64 i%ld", params.length ? @", " : @"", (long)k];
+                [annot appendFormat:@"i%ld", (long)k];
+                [off appendFormat:@" + i%ld * _stride[%ld]", (long)k, (long)k];
+                if (k != A)
+                    [soff appendFormat:@" + i%ld * _sstride[%ld]", (long)k, (long)k];
+                [src appendFormat:@"i%ld", (long)k];
+                continue;
+                }
+            if (hasLo)
+                {
+                [params appendFormat:@"%@u64 s%ld", params.length ? @", " : @"", (long)k];
+                [off appendFormat:@" + s%ld * _stride[%ld]", (long)k, (long)k];
+                if (k != A)
+                    [soff appendFormat:@" + s%ld * _sstride[%ld]", (long)k, (long)k];
+                }
+            if (hasHi)
+                [params appendFormat:@"%@u64 e%ld", params.length ? @", " : @"", (long)k];
+            NSString* dots = (c == 'R' || c == 'T') ? @"..." : @"..";
+            [annot appendFormat:@"%@%@%@", hasLo ? [NSString stringWithFormat:@"s%ld", (long)k] : @"", dots,
+                                hasHi ? [NSString stringWithFormat:@"e%ld", (long)k] : @""];
+            NSString* end = hasHi ? [NSString stringWithFormat:@"e%ld%@", (long)k, (c == 'R' || c == 'T') ? @" + 1" : @""]
+                                  : [NSString stringWithFormat:@"_shape[%ld]", (long)k];
+            NSString* shape = hasLo ? [NSString stringWithFormat:@"%@ - s%ld", end, (long)k] : end;
+            if (k == A)
+                {
+                if (hasLo)
+                    lo = [NSString stringWithFormat:@"s%ld", (long)k];
+                hi = end;
+                }
+            [view appendFormat:@"v._shape[%ld] = %@;\nv._stride[%ld] = _stride[%ld];\nv._sstride[%ld] = _sstride[%ld];\n", (long)j,
+                               shape, (long)j, (long)k, (long)j, (long)k];
+            [shapes appendFormat:@"%@%@", j ? @", " : @"", shape];
+            NSString* jv = j == A2 ? @"jq" : [NSString stringWithFormat:@"j%ld", (long)j];
+            if (hasLo)
+                [src appendFormat:@"s%ld + %@", (long)k, jv];
+            else
+                [src appendString:jv];
+            j++;
+            }
+        [s appendFormat:@"%@ __slice_%@(%@) :operator(self[%@])\n{\n", res, p, params.length ? params : @"void", annot];
+        if ([p characterAtIndex:(NSUInteger)A] != 'i')
+            {
+            [soff appendFormat:@" + (lo / %ld) * _sstride[%ld]", (long)B, (long)A];
+            [s appendFormat:@"u64 lo = %@;\nu64 hi = %@;\nif (lo %% %ld == 0 && (hi %% %ld == 0 || hi == _shape[%ld]))\n{\n%@ v;\n"
+                            @"v._storage = _storage;\nv._offset = %@;\nv._soffset = %@;\n%@return v;\n}\n",
+                            lo, hi, (long)B, (long)B, (long)A, res, off, soff, view];
+            }
+        [s appendFormat:@"%@ c = %@_make(%@);\n", res, res, shapes];
+        [s appendString:XTMxFill(@"c", r2, A2, b2, [NSString stringWithFormat:@"self.__getF64(%@)", src])];
+        [s appendString:@"return c;\n}\n"];
+        }
+    return s;
+    }
+
+static NSString* XTTensorMxSource(NSString* name, NSString* elem, NSInteger rank, NSArray<NSString*>* patterns)
+    {
+    NSString* e = nil;
+    NSInteger B = 0, A = 0, R = 0;
+    XTMxClass(name, &e, &B, &A, &R);
+    NSInteger code = XTMxCode(e);
+    NSInteger bits = [e isEqualToString:@"f4"] ? 4 : 8;
+    NSString* idx = XTMxList(@"i", rank, -1, nil);
+    NSMutableString* idxParams = [NSMutableString string];
+    NSMutableString* dims = [NSMutableString string];
+    NSMutableString* count = [NSMutableString string];
+    NSMutableString* dprod = [NSMutableString string];
+    NSMutableString* sprod = [NSMutableString string];
+    for (NSInteger k = 0; k < rank; k++)
+        {
+        NSString* sep = k ? @", " : @"";
+        NSString* mul = k ? @" * " : @"";
+        [idxParams appendFormat:@"%@u64 i%ld", sep, (long)k];
+        [dims appendFormat:@"%@u64 d%ld", sep, (long)k];
+        [count appendFormat:@"%@_shape[%ld]", mul, (long)k];
+        [dprod appendFormat:@"%@d%ld", mul, (long)k];
+        if (k == A)
+            [sprod appendFormat:@"%@((d%ld + %ld) / %ld)", mul, (long)k, (long)(B - 1), (long)B];
+        else
+            [sprod appendFormat:@"%@d%ld", mul, (long)k];
+        }
+    NSString* ia = [NSString stringWithFormat:@"i%ld", (long)A];
+    NSString* en = [NSString stringWithFormat:@"__tensor_%@_%ld", [e stringByReplacingOccurrencesOfString:@"$" withString:@"_"],
+                                              (long)rank];
+    NSString* un = [NSString stringWithFormat:@"__tensor_u8_%ld", (long)rank];
+    NSMutableString* s = [NSMutableString string];
+    [s appendFormat:@"class %@\n{\nTensorStorage* _storage;\nu64 _offset;\nu64 _shape[%ld];\nu64 _stride[%ld];\nu64 _soffset;\n"
+                    @"u64 _sstride[%ld];\n",
+                    name, (long)rank, (long)rank, (long)rank];
+    [s appendFormat:@"f64 __getF64(%@)\n{\nreturn _xt_mx_dec(_xt_mx_load(_storage.data, %ld, %@), _storage.scales.data[%@], %ld);\n}\n",
+                    idxParams, (long)bits, XTMxFlat(rank, -1, nil), XTMxScaleFlat(rank, A, B, ia), (long)code];
+    [s appendFormat:@"f32 _get(%@) :operator(self[%@])\n{\nreturn (f32)self.__getF64(%@);\n}\n", idxParams, idx, idx];
+    [s appendFormat:@"void _set(%@, f32 v) :operator(self[%@] = v)\n{\nf64 buf[%ld];\nu64 k = %@ %% %ld;\nu64 s = %@ - k;\n"
+                    @"u64 n = _shape[%ld] - s;\nif (n > %ld)\nn = %ld;\n_xt_mx_write(_storage.data, %ld, %ld, %@, _stride[%ld], n, "
+                    @"_storage.scales.data + %@, &buf[0], k, (f64)v);\n}\n",
+                    idxParams, idx, (long)B, ia, (long)B, ia, (long)A, (long)B, (long)B, (long)bits, (long)code,
+                    XTMxFlat(rank, A, @"s"), (long)A, XTMxScaleFlat(rank, A, B, @"s")];
+    [s appendFormat:@"void __putBlock(f64* buf, u64 n, %@)\n{\n_xt_mx_put(_storage.data, %ld, %ld, %@, _stride[%ld], n, "
+                    @"_storage.scales.data + %@, buf);\n}\n",
+                    idxParams, (long)bits, (long)code, XTMxFlat(rank, -1, nil), (long)A, XTMxScaleFlat(rank, A, B, ia)];
+    [s appendString:XTTensorMembersSource(rank, count)];
+    [s appendFormat:@"%@ elements(void)\n{\n%@ v;\nv._storage = _storage;\nv._offset = _offset;\n", en, en];
+    for (NSInteger k = 0; k < rank; k++)
+        [s appendFormat:@"v._shape[%ld] = _shape[%ld];\nv._stride[%ld] = _stride[%ld];\n", (long)k, (long)k, (long)k, (long)k];
+    [s appendFormat:@"return v;\n}\n%@ scales(void)\n{\n%@ v;\nv._storage = _storage.scales;\nv._offset = _soffset;\n", un, un];
+    for (NSInteger k = 0; k < rank; k++)
+        {
+        if (k == A)
+            [s appendFormat:@"v._shape[%ld] = (_shape[%ld] + %ld) / %ld;\n", (long)k, (long)k, (long)(B - 1), (long)B];
+        else
+            [s appendFormat:@"v._shape[%ld] = _shape[%ld];\n", (long)k, (long)k];
+        [s appendFormat:@"v._stride[%ld] = _sstride[%ld];\n", (long)k, (long)k];
+        }
+    [s appendFormat:@"return v;\n}\n%@ copy(void)\n{\n%@ c = %@_make(%@);\n", name, name, name, XTMxShapes(nil, rank)];
+    [s appendString:XTMxFill(@"c", rank, A, B, [NSString stringWithFormat:@"self.__getF64(%@)", XTMxList(@"j", rank, A, @"jq")])];
+    [s appendString:@"return c;\n}\n"];
+    [s appendString:XTTensorGuardSource(name, rank)];
+    [s appendString:XTTensorMxSlices(name, rank, A, B, patterns)];
+    [s appendString:@"}\n"];
+    [s appendFormat:@"%@ %@_make(%@)\n{\n%@ t;\n", name, name, dims, name];
+    for (NSInteger k = 0; k < rank; k++)
+        [s appendFormat:@"t._shape[%ld] = d%ld;\n", (long)k, (long)k];
+    [s appendFormat:@"t._stride[%ld] = 1;\n", (long)(rank - 1)];
+    for (NSInteger k = rank - 2; k >= 0; k--)
+        [s appendFormat:@"t._stride[%ld] = t._stride[%ld] * d%ld;\n", (long)k, (long)(k + 1), (long)(k + 1)];
+    [s appendFormat:@"t._offset = 0;\nt._storage = TensorStorage.alloc(%@, %ld);\nt._sstride[%ld] = 1;\n", dprod, (long)bits,
+                    (long)(rank - 1)];
+    for (NSInteger k = rank - 2; k >= 0; k--)
+        {
+        if (k + 1 == A)
+            [s appendFormat:@"t._sstride[%ld] = t._sstride[%ld] * ((d%ld + %ld) / %ld);\n", (long)k, (long)(k + 1), (long)(k + 1),
+                            (long)(B - 1), (long)B];
+        else
+            [s appendFormat:@"t._sstride[%ld] = t._sstride[%ld] * d%ld;\n", (long)k, (long)(k + 1), (long)(k + 1)];
+        }
+    [s appendFormat:@"t._soffset = 0;\nt._storage.scales = TensorStorage.alloc(%@, 8);\nreturn t;\n}\n", sprod];
+    return s;
+    }
+
+/****************************************************************************\
+|* The tensor cast to and from block-scaled storage, for each mx class and
+|* each class of its rank in the unit: `__mxc_<to>__<from>` (the names less
+|* `__tensor_`), the conversion `(tensor<…>)x` is a call of (sema). Into mx:
+|* the source's values, as f64, block by block. Out of mx: each element's
+|* exact value, converted to the element type. As the port.
+\****************************************************************************/
+static NSString* XTTensorMxCasts(NSArray<NSString*>* names)
+    {
+    NSMutableString* s = [NSMutableString string];
+    for (NSString* m in names)
+        {
+        NSString* e = nil;
+        NSInteger B = 0, A = 0, R = 0;
+        if (!XTMxClass(m, &e, &B, &A, &R))
+            continue;
+        NSString* dims = XTMxShapes(@"src", R);
+        NSString* mt = [m substringFromIndex:9];
+        for (NSString* c in names)
+            {
+            if ((NSInteger)XTTensorNameRank(c) != R)
+                continue;
+            NSString* ct = [c substringFromIndex:9];
+            BOOL cmx = [c hasPrefix:@"__tensor_mx_"];
+            NSString* jl = XTMxList(@"j", R, A, @"jq");
+            NSString* src = cmx ? [NSString stringWithFormat:@"src.__getF64(%@)", jl] : [NSString stringWithFormat:@"(f64)src[%@]", jl];
+            [s appendFormat:@"%@ __mxc_%@__%@(%@ src)\n{\n%@ d = %@_make(%@);\n", m, mt, ct, c, m, m, dims];
+            [s appendString:XTMxFill(@"d", R, A, B, src)];
+            [s appendString:@"return d;\n}\n"];
+            if (cmx)
+                continue;
+            NSString* ce = XTTensorNameElem(c);
+            NSString* all = XTMxList(@"j", R, -1, nil);
+            [s appendFormat:@"%@ __mxc_%@__%@(%@ src)\n{\n%@ d = %@_make(%@);\n", c, ct, mt, m, c, c, dims];
+            for (NSInteger k = 0; k < R; k++)
+                [s appendFormat:@"for (u64 j%ld = 0; j%ld < src._shape[%ld]; j%ld++)\n", (long)k, (long)k, (long)k, (long)k];
+            if ([ce isEqualToString:@"bool"])
+                [s appendFormat:@"d[%@] = src.__getF64(%@) != 0.0;\n", all, all];
+            else
+                [s appendFormat:@"d[%@] = (%@)src.__getF64(%@);\n", all, XTTensorElemSource(ce), all];
+            [s appendString:@"return d;\n}\n"];
+            }
+        }
+    return s;
+    }
+
+/****************************************************************************\
 |* The class a tensor type is: the storage, the element offset, the shapes
 |* and the strides, the index operator's get and set, and the members; then
 |* `<name>_make` (zero-filled, contiguous, row major). nil for a name that is not
@@ -670,6 +1311,8 @@ static NSString* XTTensorMatmulSource(NSString* name, NSString* elem, BOOL real)
     NSUInteger bits = XTTensorElemBits(elem);
     if (bits == 0 || rank < 1 || rank > 8)
         return nil;
+    if ([elem hasPrefix:@"mx$"])
+        return XTTensorMxSource(name, elem, rank, patterns);
     NSString* E = XTTensorElemSource(elem);
     BOOL f4 = [elem isEqualToString:@"f4"];
     NSMutableString* dims = [NSMutableString string];
@@ -706,16 +1349,7 @@ static NSString* XTTensorMatmulSource(NSString* name, NSString* elem, BOOL real)
     [mk appendFormat:@"t._storage = TensorStorage.alloc(%@, %lu);\nreturn t;\n}\n", dprod, (unsigned long)bits];
     [s appendFormat:@"%@ _get(%@) :operator(self[%@])\n{\n%@\nreturn p[%@];\n}\n", E, idxParams, idx, data, flat];
     [s appendFormat:@"void _set(%@, %@ v) :operator(self[%@] = v)\n{\n%@\np[%@] = v;\n}\n", idxParams, E, idx, data, flat];
-    [s appendString:@"u64 shape(u64 k)\n{\nreturn _shape[k];\n}\n"];
-    [s appendString:@"u64 stride(u64 k)\n{\nreturn _stride[k];\n}\n"];
-    [s appendString:@"u64 offset(void)\n{\nreturn _offset;\n}\n"];
-    [s appendFormat:@"u64 rank(void)\n{\nreturn %ld;\n}\n", (long)rank];
-    [s appendFormat:@"u64 count(void)\n{\nreturn %@;\n}\n", count];
-    [s appendString:@"bool isContiguous(void)\n{\nu64 want = 1;\n"];
-    for (NSInteger k = rank - 1; k >= 0; k--)
-        [s appendFormat:@"if (_shape[%ld] != 1 && _stride[%ld] != want)\nreturn false;\nwant = want * _shape[%ld];\n",
-                        (long)k, (long)k, (long)k];
-    [s appendString:@"return true;\n}\n"];
+    [s appendString:XTTensorMembersSource(rank, count)];
     if (f4)
         [s appendString:@"u8* bytes(void)\n{\nreturn _storage.data + (_offset >> 1);\n}\n"];
     else

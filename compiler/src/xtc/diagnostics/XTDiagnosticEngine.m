@@ -149,6 +149,36 @@ static BOOL XTPackIdentChar(unichar c)
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
     }
 
+// A block-scaled element name, `mx$<E>$<B>` or `mx$<E>$<B>$a<n>` (XTParser
+// fuseMxTypes), as the source writes it: the OCP name when it is one, else
+// `mx<E, B>` or `mx<E, B, axis: n>`. Any other name as it is. Mirrored in the
+// port (Types.mxSpelling).
+static NSString* XTMxElemSpelling(NSString* elem)
+    {
+    if (![elem hasPrefix:@"mx$"])
+        return elem;
+    NSDictionary<NSString*, NSString*>* named = @{
+        @"mx$f8$32" : @"mxfp8", @"mx$f8$e5m2$32" : @"mxfp8e5", @"mx$f4$32" : @"mxfp4", @"mx$i8$32" : @"mxint8"
+    };
+    if (named[elem])
+        return named[elem];
+    NSMutableArray<NSString*>* parts = [[[elem substringFromIndex:3] componentsSeparatedByString:@"$"] mutableCopy];
+    NSString* axis = nil;
+    if (parts.count >= 3 && [parts.lastObject hasPrefix:@"a"])
+        {
+        axis = [parts.lastObject substringFromIndex:1];
+        [parts removeLastObject];
+        }
+    if (parts.count < 2)
+        return elem;
+    NSString* b = parts.lastObject;
+    [parts removeLastObject];
+    NSString* e = [parts componentsJoinedByString:@"$"];
+    if (axis)
+        return [NSString stringWithFormat:@"mx<%@, %@, axis: %@>", e, b, axis];
+    return [NSString stringWithFormat:@"mx<%@, %@>", e, b];
+    }
+
 // A tensor class name, `__tensor_<T>_<R>` (XTParser fuseTensorTypes, a
 // pack's `$` written `_`), as the source writes it: `tensor<T, R>`, the
 // element's pack then spelled below. Mirrored in the port (Types.tensorSpelling).
@@ -174,7 +204,7 @@ static NSString* XTTensorSpelling(NSString* text)
                 NSString* elem = [[text substringWithRange:NSMakeRange(i + 9, e - 2 - (i + 9))]
                     stringByReplacingOccurrencesOfString:@"_"
                                               withString:@"$"];
-                [out appendFormat:@"tensor<%@, %C>", elem, [text characterAtIndex:e - 1]];
+                [out appendFormat:@"tensor<%@, %C>", XTMxElemSpelling(elem), [text characterAtIndex:e - 1]];
                 i = e;
                 continue;
                 }

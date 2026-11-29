@@ -5986,6 +5986,21 @@ class Sema
         return String.withFormat("new %s", Sema.treeSig(t).cString());
         }
 
+    // A block-scaled tensor (`tensor<mx<E, B>, R>`) takes no element-wise
+    // expression yet: the error, and true, when x is one. As the reference.
+    bool tensorRefuseMx(Node* x)
+        {
+        String* t = x.ty();
+        if (t == 0)
+            return false;
+        u32 r = Sema.tensorTypeRank(t);
+        if (r == 0 || !t.hasPrefix(String.withCString("__tensor_mx_")))
+            return false;
+        _errorAt(String.withFormat("an element-wise expression does not take the block-scaled tensor '%s' yet: convert it first, as in (tensor<f32, %lu>)x",
+                                   t.cString(), r), x);
+        return true;
+        }
+
     bool tensorExprBinary(Node* n)
         {
         Node* l = n.kid((u32)0);
@@ -5995,6 +6010,11 @@ class Sema
         if (lr == 0 && rr == 0)
             return false;
         String* tt = lr > (u32)0 ? l.ty() : r.ty();
+        if (tensorRefuseMx(l) || tensorRefuseMx(r))
+            {
+            n.setTy(tt);
+            return true;
+            }
         String* op = n.op();
         bool ok = _isOp(op, "+") || _isOp(op, "-") || _isOp(op, "*") || _isOp(op, "/") || _isOp(op, "%") || Sema.tensorCompareOp(op);
         if (!ok)
@@ -6024,6 +6044,11 @@ class Sema
         // `&t` and `*p` keep their meaning; `~`, `!` and `+` are refused.
         if (!_isOp(n.op(), "-") && !_isOp(n.op(), "~") && !_isOp(n.op(), "!") && !_isOp(n.op(), "+"))
             return false;
+        if (tensorRefuseMx(x))
+            {
+            n.setTy(x.ty());
+            return true;
+            }
         if (!_isOp(n.op(), "-"))
             {
             _errorAt(String.withFormat("'%s' takes no prefix operator but '-' in a tensor expression", x.ty().cString()), n);
@@ -6086,6 +6111,36 @@ class Sema
                                        rank, x.ty().cString()), n);
             return true;
             }
+        // Block-scaled storage, either way: a call of the cast function the
+        // parse wrote for the two classes (`__mxc_<to>__<from>`), not a
+        // kernel. The operand stays a tree of its own; its class, and so the
+        // function, joins the unit with the kernels, in the pass that has
+        // them. As the reference.
+        String* toN = n.name();
+        String* fromN = x.ty();
+        if (toN.hasPrefix(String.withCString("__tensor_mx_")) || fromN.hasPrefix(String.withCString("__tensor_mx_")))
+            {
+            if (_classes.get((Hashable*)toN) == 0 || _classes.get((Hashable*)fromN) == 0)
+                return true;
+            Node* call = Node.withName((u16)nkCall, String.withFormat("__mxc_%s__%s", toN.substringFromByte((u32)9).cString(),
+                                                                      fromN.substringFromByte((u32)9).cString()));
+            call.setPos(n.fileId(), n.line(), n.col());
+            call.add(x);
+            call.setNum((i64)1);
+            u32 em = _errors.count();
+            u32 wm = _warnings.count();
+            typeExpr(call);
+            while (_errors.count() > em)
+                _errors.removeLast();
+            while (_warnings.count() > wm)
+                _warnings.removeLast();
+            if (n.hasFlag((u32)NF_OPCALL) && n.kidCount() > (u32)1)
+                n.setKid((u32)1, call);
+            else
+                n.add(call);
+            n.addFlag((u32)NF_OPCALL);
+            return true;
+            }
         String* to = tensorElemOf(n.name());
         if (to == 0)
             return true;
@@ -6115,6 +6170,12 @@ class Sema
             return false;
         Node* x = n.kid((u32)1);
         String* tt = x.ty();
+        for (u32 i = 1; i <= argc; i = i + (u32)1)
+            if (tensorRefuseMx(n.kid(i)))
+                {
+                n.setTy(n.kid(i).ty());
+                return true;
+                }
         bool known = _isOp(name, "sqrt") || _isOp(name, "exp") || _isOp(name, "ln") || _isOp(name, "sin") || _isOp(name, "cos")
                   || _isOp(name, "tan") || _isOp(name, "atan") || _isOp(name, "abs") || _isOp(name, "pow");
         if (!known || argc != (_isOp(name, "pow") ? (u32)2 : (u32)1))
@@ -6197,6 +6258,8 @@ class Sema
         if (dest == 0)
             return false;
         n.setTy(String.withCString("void"));
+        if (tensorRefuseMx(dest) || tensorRefuseMx(n.kid((u32)1)))
+            return true;
         String* dt = dest.ty();
         u32 drank = Sema.tensorTypeRank(dt);
         if (drank == 0)
@@ -6577,7 +6640,77 @@ class Sema
         Node* call = opPick(shape, String.withCString("[..]"), ops, n, cls, (Node*)0);
         if (call == 0 && !_opAmbig)
             _errorAt(String.withFormat("'%s' has no slice '%s'", cls.name().cString(), pattern.cString()), n);
+        if (call != 0 && cls.name().hasPrefix(String.withCString("__tensor_mx_")))
+            tensorMxSliceWarn(n, cls.name(), pattern, args);
         return call;
+        }
+
+    // A slice of a block-scaled tensor (`__tensor_mx_<E>_<B>[_a<n>]_<R>`) is
+    // a view when it starts and ends on block boundaries along the blocked
+    // dimension, and otherwise a copy into new blocks, which rounds the
+    // elements again. A warning where that shows as it compiles: an index
+    // there (B > 1), or a constant bound that is not a multiple of B (an end
+    // at the dimension's own end is a boundary too, which a constant cannot
+    // show). `pattern` and `args` as tensorSliceParts gives them. As the
+    // reference's tensorMxSliceWarn.
+    void tensorMxSliceWarn(Node* n, String* name, String* pattern, Array* args)
+        {
+        Array* parts = name.substringFromByte((u32)9).splitOnByte((u8)'_');
+        u32 c = parts.count();
+        if (c < (u32)4)
+            return;
+        u32 rank = pattern.byteLength();
+        u32 A = rank - (u32)1;
+        u32 bi = c - (u32)2;
+        String* ap = (String*)parts.get(c - (u32)2);
+        if (ap.hasPrefix(String.withCString("a")))
+            {
+            A = (u32)(ap.byteAt(1) - (u8)'0');
+            bi = c - (u32)3;
+            }
+        String* bs = (String*)parts.get(bi);
+        i64 B = (i64)0;
+        for (u32 k = (u32)0; k < bs.byteLength(); k = k + (u32)1)
+            B = B * (i64)10 + (i64)(bs.byteAt(k) - (u8)'0');
+        if (B <= (i64)1)
+            return;
+        bool copies = false;
+        u32 ai = (u32)0;
+        for (u32 k = (u32)0; k < rank; k = k + (u32)1)
+            {
+            u8 p = pattern.byteAt(k);
+            if (p == (u8)'i')
+                {
+                if (k == A)
+                    copies = true;
+                ai = ai + (u32)1;
+                continue;
+                }
+            Node* lo = (Node*)0;
+            Node* hi = (Node*)0;
+            if ((p == (u8)'r' || p == (u8)'R' || p == (u8)'f') && ai < args.count())
+                {
+                lo = (Node*)args.get(ai);
+                ai = ai + (u32)1;
+                }
+            if ((p == (u8)'r' || p == (u8)'R' || p == (u8)'t' || p == (u8)'T') && ai < args.count())
+                {
+                hi = (Node*)args.get(ai);
+                ai = ai + (u32)1;
+                }
+            if (k != A)
+                continue;
+            if (lo != 0 && lo.kind() == (u16)nkInt && !lo.nilLit() && lo.num() % B != (i64)0)
+                copies = true;
+            i64 incl = (i64)0;
+            if (p == (u8)'R' || p == (u8)'T')
+                incl = (i64)1;
+            if (hi != 0 && hi.kind() == (u16)nkInt && !hi.nilLit() && (hi.num() + incl) % B != (i64)0)
+                copies = true;
+            }
+        if (copies)
+            _warnAt(String.withCString(""), String.withFormat("this slice of '%s' does not start and end on its blocks of %s along dimension %lu, so it copies the elements into new blocks, which can round them again",
+                                                              name.cString(), String.withI64(B).cString(), A), n);
         }
 
     // `t.permute(p0, …)` on a tensor of rank R: R integer literals, each of 0
@@ -8682,6 +8815,26 @@ class Sema
             if (owner.hasPrefix(String.withCString("__tensor_f4_")) && owner.byteLength() == (u32)13 && _isOp(n.name(), "data"))
                 {
                 _errorAt(String.withCString("an f4 element has no byte address, so an f4 tensor has no data(); t.bytes() gives its bytes, two elements to each, the first in the low nibble"), n);
+                n.setTy(String.withCString("u8"));
+                return;
+                }
+            // A block-scaled tensor has no data() or bytes(): its elements
+            // and scales are two areas, elements() and scales() views of
+            // them. It takes no transpose, permute, view, reshape or broadcast
+            // yet. As the reference.
+            bool mx = owner.hasPrefix(String.withCString("__tensor_mx_"));
+            if (mx && (_isOp(n.name(), "data") || _isOp(n.name(), "bytes")))
+                {
+                _errorAt(String.withFormat("the block-scaled tensor '%s' keeps its elements and its scales apart, so it has no %s(); elements() and scales() give each as a tensor",
+                                           owner.cString(), n.name().cString()), n);
+                n.setTy(String.withCString("u8"));
+                return;
+                }
+            if (mx && (_isOp(n.name(), "transpose") || _isOp(n.name(), "permute") || _isOp(n.name(), "view") || _isOp(n.name(), "reshape")
+                       || _isOp(n.name(), "broadcast")))
+                {
+                _errorAt(String.withFormat("the block-scaled tensor '%s' takes no %s() yet: slice it, copy() it, or convert it first, as in (tensor<f32, %s>)x",
+                                           owner.cString(), n.name().cString(), owner.substringFromByte(owner.byteLength() - (u32)1).cString()), n);
                 n.setTy(String.withCString("u8"));
                 return;
                 }
