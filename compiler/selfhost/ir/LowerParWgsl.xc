@@ -204,7 +204,15 @@
                 op = "/";
                 }
             else return false;
-            wgSet(ip, String.withFormat("(%s %s %s)", a.cString(), op, b.cString()));
+            // An accuracy block's product through an integer OR with a 0 the
+            // shader compiler cannot see: WGSL lets it contract a*b + c into
+            // an FMA, and a browser's compiler reassociates float operations
+            // too, so only an integer operation keeps the product rounded on
+            // its own.
+            if (o == opFMul && !_mFast)
+                wgSet(ip, String.withFormat("bitcast<f32>(bitcast<u32>(%s * %s) | xc_zero)", a.cString(), b.cString()));
+            else
+                wgSet(ip, String.withFormat("(%s %s %s)", a.cString(), op, b.cString()));
             return true;
             }
         if (IRType.is(t, tyBool))
@@ -1404,6 +1412,10 @@
 
         if (!wgDeclareValues(f)) return false;
         String* body = new String();
+        // xc_zero: 0 whenever the thread has items, from a value only the
+        // dispatch knows.
+        if (!_mFast)
+            body.appendCString("  xc_zero = 1u - min(span[2].x | span[2].y, 1u);\n");
         body.append(fieldInit);
         if (devred)
             body.appendCString("  let tid = gid.x + gid.y * 16776960u;\n");
@@ -1435,6 +1447,7 @@
         String* out = String.withString(meta);
         out.appendCString("\n");
         out.append(decls);
+        if (!_mFast) out.appendCString("var<private> xc_zero: u32;\n");
         if (devred) out.append(wgDecls);
         out.append(wgSixtyFour());
         out.append(_wgHelperText);

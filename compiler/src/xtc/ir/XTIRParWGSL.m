@@ -460,7 +460,14 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
                 break;
             default: return NO;
             }
-        [self wgSet:i to:[NSString stringWithFormat:@"(%@ %@ %@)", a, op, b]];
+        // An accuracy block's product through an integer OR with a 0 the
+        // shader compiler cannot see: WGSL lets it contract a*b + c into an
+        // FMA, and a browser's compiler reassociates float operations too, so
+        // only an integer operation keeps the product rounded on its own.
+        if (i.opcode == XTIROpFMul && !self.fast)
+            [self wgSet:i to:[NSString stringWithFormat:@"bitcast<f32>(bitcast<u32>(%@ * %@) | xc_zero)", a, b]];
+        else
+            [self wgSet:i to:[NSString stringWithFormat:@"(%@ %@ %@)", a, op, b]];
         return YES;
         }
     if (t.kind == XTIRTypeKindBool)
@@ -1709,6 +1716,10 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
     if (![self wgDeclareValues])
         return nil;
     NSMutableString* body = [NSMutableString string];
+    // xc_zero: 0 whenever the thread has items, from a value only the
+    // dispatch knows.
+    if (!self.fast)
+        [body appendString:@"  xc_zero = 1u - min(span[2].x | span[2].y, 1u);\n"];
     [body appendString:fieldInit];
     // Past 65535 workgroups the dispatch is two-dimensional (WebGPU's limit
     // per dimension): rows of 65535 groups of 64 (of 256 for devred).
@@ -1740,6 +1751,8 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
         [meta appendString:@" wgsl"];
     NSMutableString* out = [NSMutableString stringWithFormat:@"%@\n", meta];
     [out appendString:decls];
+    if (!self.fast)
+        [out appendString:@"var<private> xc_zero: u32;\n"];
     if (devred)
         [out appendString:wgDecls];
     [out appendString:kWg64];
