@@ -13,21 +13,16 @@
     class Opt (IdiomMatMul)
     {
 
-    // A matrix-multiply nest goes to the target's kernel. On every arm64
-    // row a float nest fuses as the SME kernel does (matMulContract, #569),
-    // whether or not the row has the kernel, so an arm64 answer does not
-    // depend on the OS, -fno-matmul or which rows ran as a par block. A nest
-    // under an explicit `:goal(accuracy)` is strict ISO: no SME kernel and
-    // nothing fused. As the reference.
+    // A matrix-multiply nest goes to the target's kernel. Under `:goal(speed)`
+    // an arm64 float nest fuses, kernel or not (matMulContract, #569), so its
+    // answer does not depend on the OS, -fno-matmul or which kernel ran. Under
+    // accuracy, the default, it is ISO with nothing fused, kernel or not
+    // (#844): the checked kernels multiply and then add. As the reference.
     final void idiomMatMul(IRModule* m)
         {
         bool kernel = _profile.matMulPrefix() != (String*)0;
         if (!kernel && !_profile.matMulContract())
             return;
-        // An arm64 kernel (SME, or NEON without it) fuses as the nest does, so
-        // `:goal(accuracy)`, strict ISO, keeps the loops.
-        bool sme = kernel && (_profile.matMulPrefix().hasPrefix(String.withCString("__xt_sme_"))
-                              || _profile.matMulPrefix().hasPrefix(String.withCString("__xt_neon_")));
         for (u32 f = (u32)0; f < m.funcs().count(); f = f + (u32)1)
             {
             IRFunc* fn = (IRFunc*)m.funcs().get(f);
@@ -36,16 +31,15 @@
                 {
                 if (!recogniseMatMul(fn))
                     break;
-                bool accuracy = _mxHead != (IRBlock*)0 && _mxHead.name() != (String*)0
-                                && fn.isAccuracyHeader(_mxHead.name());
-                if (kernel && !(sme && accuracy))
+                bool speed = _mxHead != (IRBlock*)0 && _mxHead.name() != (String*)0
+                             && fn.isSpeedHeader(_mxHead.name());
+                if (kernel)
                     {
                     applyMatMul(m, fn);
                     continue;
                     }
-                // Left as a loop: fused unless the goal is accuracy, and not
-                // recognised again.
-                if (!accuracy && _profile.matMulContract() && _mxAcc != (IRInsn*)0)
+                // Left as a loop: fused under speed, and not recognised again.
+                if (speed && _profile.matMulContract() && _mxAcc != (IRInsn*)0)
                     _mxAcc.setPred(String.withCString("contract"));
                 _mmLeft.set((Hashable*)_mmLeftKey, (Object*)_mmLeftKey);
                 }
@@ -775,9 +769,11 @@
 
     final void applyMatMul(IRModule* m, IRFunc* fn)
         {
-        // The nest fuses as the kernel does (the reference explains).
-        if (_mxAcc != (IRInsn*)0 && (_profile.matMulPrefix().hasPrefix(String.withCString("__xt_sme_"))
-                                     || _profile.matMulPrefix().hasPrefix(String.withCString("__xt_neon_"))))
+        // Under speed the nest fuses as the `_fast` kernel does; under accuracy
+        // neither fuses (the reference explains).
+        bool speed = _mxHead.name() != (String*)0 && fn.isSpeedHeader(_mxHead.name());
+        if (speed && _mxAcc != (IRInsn*)0 && (_profile.matMulPrefix().hasPrefix(String.withCString("__xt_sme_"))
+                                              || _profile.matMulPrefix().hasPrefix(String.withCString("__xt_neon_"))))
             _mxAcc.setPred(String.withCString("contract"));
         String* name = new String();
         name.append(_profile.matMulPrefix());
@@ -786,8 +782,7 @@
         // Under `:goal(speed)` (the i loop's header was lowered as one), the
         // target's kernel that may skip its exactness check. As the reference.
         // An integer kernel has no check to skip.
-        if (_mmElem.byteAt((u32)0) == (u8)'f' && _profile.matMulFastSuffix() != (String*)0 && _mxHead.name() != (String*)0
-            && fn.isSpeedHeader(_mxHead.name()))
+        if (_mmElem.byteAt((u32)0) == (u8)'f' && _profile.matMulFastSuffix() != (String*)0 && speed)
             name.append(_profile.matMulFastSuffix());
         bool have = false;
         for (u32 i = (u32)0; i < m.syms().count(); i = i + (u32)1)

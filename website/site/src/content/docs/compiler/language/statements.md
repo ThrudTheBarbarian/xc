@@ -393,25 +393,25 @@ arm64, and on x86-64 wherever the processor has FMA (the compiler's AVX2 and
 AVX-512 code). An exact loop keeps the two operations, on every CPU and every
 GPU, so its answer does not depend on the machine.
 
-A matrix-multiply nest is the one case where a loop that sets no goal can
-fuse. On arm64, at `-O2` and above, such a nest fuses each multiply into its
-add, as the SME unit's outer-product instructions do, whether or not the
-machine has SME, the operating system or `-fno-matmul`. So every arm64 machine
-gives the same answer, which can differ from the separately rounded loop's in
-its last bits. At `-O0` and `-O1` the nest is not recognised and stays exact.
-An explicit `:goal(accuracy)` (on the nest, a loop around it, `#goal
-accuracy` or `-fgoal=accuracy`) keeps the nest exact: the SME unit is not used
-and nothing is fused, even where that is slower. On x86-64 the matrix kernels
-give the loop's own result.
+A matrix-multiply nest follows the same rule. At `-O2` and above xcc replaces
+one with a matrix kernel of its own. Under the default goal, or an explicit
+`:goal(accuracy)`, the kernel multiplies and then adds, rounding each step as
+the loop does, so its result is the loop's bit for bit on every machine (on
+arm64 that kernel uses NEON, whatever matrix unit the Mac has). Under `speed`
+the kernel fuses each multiply into its add, and so does the nest it stands
+in for, on every arm64 machine whatever its matrix unit, the operating system
+or `-fno-matmul`: the SME unit's outer products on a Mac that has one, AMX on
+M1 to M3, NEON elsewhere. The fused answer can differ from the exact one in its
+last bits. At `-O0` and `-O1` the nest is not recognised and stays exact. On
+x86-64 the matrix kernels give the loop's own result under either goal.
 
-On a Mac with SME, the compiler runs a
-matrix multiply like the one above on the SME unit, then checks the result for
-NaNs, because there a NaN comes out as the standard default NaN where the loop
-would keep an input NaN's bits. Under `speed` that check is left out: a NaN
-still comes out as a NaN, in the same places, and every other value
-(infinities, signed zeros and denormals included) is unchanged. Leaving the
-check out makes a 128×128 multiply about a fifth faster; for larger matrices
-the check costs less.
+The exact kernel checks its result for NaNs and hands the multiply back to the
+loop if it finds one, so a NaN keeps an input NaN's bits as the loop would.
+The `speed` kernels leave that check out: on the SME unit a NaN comes out as
+the standard default NaN, still a NaN and in the same places, and every other
+value (infinities, signed zeros and denormals included) is unchanged. Leaving
+the check out makes a 128×128 multiply about a fifth faster; for larger
+matrices the check costs less.
 
 A [`par` block](/compiler/language/par/#speed-or-accuracy) has the same goal,
 with `speed` as its default when it is written in the source, and the loops in

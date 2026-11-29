@@ -1,9 +1,9 @@
 //xtc-flags: target=arm64
 //xtc-na: x86_64,win64,arm9,m68k,xt6502,wasm32 — arm64 fuses the nest; x86-64 does not (matmul_exact_x86.xc)
 // matmul_fused_or_iso.xc — the same matrix multiply three ways on arm64: as
-// written (the nest fuses, #569, and the SME or NEON kernel runs), under
-// :goal(speed) (the `_fast` kernel), and under an explicit :goal(accuracy),
-// which is strict ISO: no kernel and nothing fused. Each element is
+// written and under an explicit :goal(accuracy), which are ISO (the kernel
+// multiplies and then adds, nothing fused, #844), and under :goal(speed),
+// where the `_fast` kernel and the nest fuse (#569). Each element is
 // -c*1 + a*a with c = a*a rounded, so a fused chain keeps the product's low
 // bits (2^-24 for f32, 2^-54 for f64) and the unfused sum is 0. 16x16 runs
 // the kernel's register blocks, 11x9 its edges.

@@ -78,18 +78,14 @@
              errors:(NSMutableArray<NSString*>* _Nullable* _Nullable)outErrors
     {
     (void)outErrors;
-    // On every arm64 row a float nest fuses as the SME kernel does
-    // (matMulContract, #569), whether or not the row has the kernel, so an
-    // arm64 answer does not depend on the OS, -fno-matmul or which rows ran
-    // as a par block. A nest under an explicit `:goal(accuracy)` is strict
-    // ISO: no SME kernel and nothing fused (owner, 2026-11-24).
+    // Under `:goal(speed)` an arm64 float nest fuses, kernel or not
+    // (matMulContract, #569), so its answer does not depend on the OS,
+    // -fno-matmul or which kernel ran. Under accuracy, the default, it is ISO
+    // with nothing fused, kernel or not (#844; owner: accuracy means ISO): the
+    // checked kernels multiply and then add. As the port.
     BOOL kernel = self.profile && self.profile.matMulPrefix;
     if (!self.profile || (!kernel && !self.profile.matMulContract))
         return YES;
-    // An arm64 kernel (SME, or NEON without it) fuses as the nest does, so
-    // `:goal(accuracy)`, strict ISO, keeps the loops.
-    BOOL sme = kernel && ([self.profile.matMulPrefix hasPrefix:@"__xt_sme_"]
-                          || [self.profile.matMulPrefix hasPrefix:@"__xt_neon_"]);
     for (XTIRFunction* fn in mod.functions)
         {
         // Each rewrite leaves the nest in place behind the call, so a nest
@@ -102,13 +98,14 @@
             XTMatMulCand* c = [self recognise:fn];
             if (!c)
                 break;
-            BOOL accuracy = c.header.name && [fn.accuracyLoopHeaders containsObject:c.header.name];
-            if (kernel && !(sme && accuracy))
+            BOOL speed = c.header.name && [fn.speedLoopHeaders containsObject:c.header.name];
+            if (kernel)
                 {
                 [self apply:c inFunction:fn module:mod];
                 continue;
                 }
-            if (!accuracy && self.profile.matMulContract && c.acc)
+            // Left as a loop: fused under speed, and not recognised again.
+            if (speed && self.profile.matMulContract && c.acc)
                 c.acc.predicate = XTIRFpContract;
             [self.leftHeaders addObject:c.kHeader];
             }
@@ -822,13 +819,15 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
 - (void)apply:(XTMatMulCand*)c inFunction:(XTIRFunction*)fn module:(XTIRModule*)mod
     {
     XTIRBlock* P = c.preheader;
-    // The kernel fuses each multiply into its add (FMOPA, fmla), and the nest
-    // it stands in for is its fallback (no SME, a NaN in C): the nest fuses
-    // too, so the two give one answer. Under an explicit :goal(accuracy) the
-    // kernel is not called at all (runOnModule, #569).
-    // arm64's kernels only: x86-64's multiplies then adds, as its loop does.
-    if (c.acc && ([self.profile.matMulPrefix hasPrefix:@"__xt_sme_"]
-                  || [self.profile.matMulPrefix hasPrefix:@"__xt_neon_"]))
+    // Under speed the `_fast` kernel fuses each multiply into its add (FMOPA,
+    // fma32, fmla), and the nest it stands in for is its fallback (a NaN in
+    // C): the nest fuses too, so the two give one answer. Under accuracy the
+    // checked kernel multiplies and then adds, and the nest does not fuse
+    // (#844). arm64's kernels only: x86-64's multiplies then adds, as its loop
+    // does.
+    BOOL speed = c.header.name && [fn.speedLoopHeaders containsObject:c.header.name];
+    if (speed && c.acc && ([self.profile.matMulPrefix hasPrefix:@"__xt_sme_"]
+                           || [self.profile.matMulPrefix hasPrefix:@"__xt_neon_"]))
         c.acc.predicate = XTIRFpContract;
     XTIRType* u64 = [XTIRType u64Type];
     NSString* name = [NSString stringWithFormat:@"%@%@%@", self.profile.matMulPrefix, c.elem,
@@ -838,7 +837,7 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
     // arm64's skips the NaN check of C (only NaN payloads can differ). An
     // integer kernel has no check to skip.
     BOOL isFloat = [c.elem hasPrefix:@"f"];
-    if (isFloat && self.profile.matMulFastSuffix && c.header.name && [fn.speedLoopHeaders containsObject:c.header.name])
+    if (isFloat && self.profile.matMulFastSuffix && speed)
         name = [name stringByAppendingString:self.profile.matMulFastSuffix];
     XTIRSymbol* sym = [mod symbolForName:name];
     if (!sym)

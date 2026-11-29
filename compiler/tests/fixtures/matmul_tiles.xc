@@ -1,5 +1,5 @@
 //xtc-flags: target=arm64
-//xtc-na: x86_64,win64,m68k — arm64's own hashes (fused multiply-add); matmul_tiles_x86.xc is the x86-64 one
+//xtc-na: x86_64,win64,m68k — arm64's own hashes; matmul_tiles_x86.xc is the x86-64 one
 // matmul_tiles.xc — dense matrix multiplies large enough for the matrix driver
 // (ParGemm.xc), which cuts C into tiles and runs them on the par runtime's
 // threads: M, N and K of 1, 63, 64, 65, 257 and others, square and not, so

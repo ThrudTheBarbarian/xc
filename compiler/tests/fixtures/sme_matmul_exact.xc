@@ -1,9 +1,10 @@
 //xtc-flags: target=arm64
-//xtc-na: x86_64,win64,m68k — arm64's own hashes (fused multiply-add); matmul_exact_x86.xc is the x86-64 one
+//xtc-na: x86_64,win64,m68k — arm64's own hashes; matmul_exact_x86.xc is the x86-64 one
 // sme_matmul_exact.xc — a dense matrix multiply, f32 and f64, over 16 shapes
 // with row strides wider than the rows, and inputs dense in infinities, signed
-// zeros and denormals. On arm64 macOS the SME matrix kernel does the work
-// (idiom-matmul); the results must be the loop's, bit for bit, which the
+// zeros and denormals. On arm64 the exact matrix kernel does the work
+// (idiom-matmul, multiply then add: #844); the results must be the loop's,
+// unfused, bit for bit, which the
 // hashes pin. A NaN input sends the kernel back to the loop, so the NaN keeps
 // its payload (nanCase). private:docs/Design/simd-sme-plan.md.
 #import "Stdio.xc"

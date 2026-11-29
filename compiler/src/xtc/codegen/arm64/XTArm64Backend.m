@@ -293,6 +293,14 @@ static NSArray<NSString *> *XTAsmStatements(NSString *text) {
 // C: a NaN still comes out a NaN, in the same places, but as the default NaN
 // where the loop would keep an input's payload. Nothing else differs.
 static NSString *xtArm64SmeGemmKernel(BOOL f64, BOOL check) {
+    // The checked entry is `:goal(accuracy)`'s, ISO with nothing fused (#844):
+    // SME's outer product and AMX's fma32 fuse, so it is the unfused NEON
+    // kernel, on every Mac. As the port.
+    if (check) {
+        NSString *nm = f64 ? @"f64" : @"f32";
+        return [NSString stringWithFormat:@"\n// matrix kernel (%@): ISO, the unfused NEON kernel\n    .p2align 2\n___xt_sme_gemm_%@:\n    b ___xt_neon_gemm_%@\n",
+                                          nm, nm, nm];
+    }
     NSString *T = f64 ? @"d" : @"s";          // element suffix
     NSString *LD = f64 ? @"ld1d" : @"ld1w";
     NSString *ST = f64 ? @"st1d" : @"st1w";
@@ -550,9 +558,21 @@ static NSString *xtArm64NeonGemmKernel(BOOL f64, BOOL check) {
     [o appendFormat:@"%@k:\n    ldp q0, q1, [x16], #32\n", L];
     for (int r = 0; r < 8; r++)
         [o appendFormat:@"    ldr %@%d, [x%d, x12, lsl #%d]\n", S, 8 + r, r, sh];
+    // Fused under speed; under accuracy (`check`) the product is rounded
+    // before the add, as the loop's fmul then fadd (#844), the temporaries
+    // v2-v7 taken in turn. As the port.
     for (int r = 0; r < 8; r++) {
-        [o appendFormat:@"    fmla v%d.%@, v0.%@, v%d.%@[0]\n", 16 + r * 2, V, V, 8 + r, S];
-        [o appendFormat:@"    fmla v%d.%@, v1.%@, v%d.%@[0]\n", 17 + r * 2, V, V, 8 + r, S];
+        int a0 = 16 + r * 2, av = 8 + r;
+        if (!check) {
+            [o appendFormat:@"    fmla v%d.%@, v0.%@, v%d.%@[0]\n", a0, V, V, av, S];
+            [o appendFormat:@"    fmla v%d.%@, v1.%@, v%d.%@[0]\n", a0 + 1, V, V, av, S];
+        } else {
+            int t0 = 2 + (r % 3) * 2;
+            [o appendFormat:@"    fmul v%d.%@, v0.%@, v%d.%@[0]\n    fmul v%d.%@, v1.%@, v%d.%@[0]\n",
+                            t0, V, V, av, S, t0 + 1, V, V, av, S];
+            [o appendFormat:@"    fadd v%d.%@, v%d.%@, v%d.%@\n    fadd v%d.%@, v%d.%@, v%d.%@\n",
+                            a0, V, a0, V, t0, V, a0 + 1, V, a0 + 1, V, t0 + 1, V];
+        }
     }
     [o appendFormat:@"    add x12, x12, #1\n    cmp x12, x26\n    b.lo %@k\n%@st:\n", L, L];
     for (int r = 0; r < 8; r++) {
@@ -578,10 +598,18 @@ static NSString *xtArm64NeonGemmKernel(BOOL f64, BOOL check) {
     [o appendFormat:@"    madd x0, x10, x13, x19\n    mov x16, x20\n    mov x12, #0\n    cbz x24, %@irn\n", L];
     [o appendFormat:@"%@ik:\n    ldr %@8, [x0, x12, lsl #%d]\n    mov x4, x16\n    mov x5, x15\n    mov x6, #0\n    cbz x9, %@it\n", L, S, sh, L];
     [o appendFormat:@"%@iv:\n    ldp q0, q1, [x4], #32\n    ldp q2, q3, [x5]\n", L];
-    [o appendFormat:@"    fmla v2.%@, v0.%@, v8.%@[0]\n    fmla v3.%@, v1.%@, v8.%@[0]\n", V, V, S, V, V, S];
+    if (!check)
+        [o appendFormat:@"    fmla v2.%@, v0.%@, v8.%@[0]\n    fmla v3.%@, v1.%@, v8.%@[0]\n", V, V, S, V, V, S];
+    else
+        [o appendFormat:@"    fmul v4.%@, v0.%@, v8.%@[0]\n    fmul v5.%@, v1.%@, v8.%@[0]\n"
+                        @"    fadd v2.%@, v2.%@, v4.%@\n    fadd v3.%@, v3.%@, v5.%@\n", V, V, S, V, V, S, V, V, V, V, V, V];
     [o appendFormat:@"    stp q2, q3, [x5], #32\n    add x6, x6, #%d\n    cmp x6, x9\n    b.lo %@iv\n", cols, L];
     [o appendFormat:@"%@it:\n    cmp x6, x23\n    b.hs %@in\n    ldr %@1, [x16, x6, lsl #%d]\n    ldr %@2, [x15, x6, lsl #%d]\n", L, L, S, sh, S, sh];
-    [o appendFormat:@"    fmadd %@2, %@8, %@1, %@2\n    str %@2, [x15, x6, lsl #%d]\n    add x6, x6, #1\n    b %@it\n", S, S, S, S, S, sh, L];
+    if (!check)
+        [o appendFormat:@"    fmadd %@2, %@8, %@1, %@2\n", S, S, S, S];
+    else
+        [o appendFormat:@"    fmul %@3, %@8, %@1\n    fadd %@2, %@2, %@3\n", S, S, S, S, S, S];
+    [o appendFormat:@"    str %@2, [x15, x6, lsl #%d]\n    add x6, x6, #1\n    b %@it\n", S, sh, L];
     [o appendFormat:@"%@in:\n    add x16, x16, x14\n    add x12, x12, #1\n    cmp x12, x24\n    b.lo %@ik\n", L, L];
     [o appendFormat:@"%@irn:\n    add x10, x10, #1\n    b %@irr\n", L, L];
     // A NaN in C: back to the loop. The elements' bits, sign cleared,
@@ -610,8 +638,11 @@ static NSString *xtArm64NeonGemmKernel(BOOL f64, BOOL check) {
     // One element, C[x2][x3]: the k loop's fused chain from +0.0.
     [o appendFormat:@"%@el:\n    madd x4, x2, x13, x19\n    add x5, x20, x3, lsl #%d\n    fmov %@0, %@\n    mov x6, #0\n    cbz x24, %@elst\n",
                                L, sh, S, f64 ? @"xzr" : @"wzr", L];
-    [o appendFormat:@"%@elk:\n    ldr %@1, [x4, x6, lsl #%d]\n    ldr %@2, [x5]\n    add x5, x5, x14\n    fmadd %@0, %@1, %@2, %@0\n",
-                               L, S, sh, S, S, S, S, S];
+    [o appendFormat:@"%@elk:\n    ldr %@1, [x4, x6, lsl #%d]\n    ldr %@2, [x5]\n    add x5, x5, x14\n", L, S, sh, S];
+    if (!check)
+        [o appendFormat:@"    fmadd %@0, %@1, %@2, %@0\n", S, S, S, S];
+    else
+        [o appendFormat:@"    fmul %@3, %@1, %@2\n    fadd %@0, %@0, %@3\n", S, S, S, S, S, S];
     [o appendFormat:@"    add x6, x6, #1\n    cmp x6, x24\n    b.lo %@elk\n", L];
     [o appendFormat:@"%@elst:\n    madd x7, x2, x27, x21\n    str %@0, [x7, x3, lsl #%d]\n    ret\n", L, S, sh];
     return o;
@@ -11018,7 +11049,9 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
     // and an arm64 row without SME calls them itself.
     // An SME float kernel brings the selection, the AMX kernels and the NEON
     // kernels they fall back to and test against (#799). As the port.
-    BOOL mmF = smeF32 || smeF64 || smeF32f || smeF64f;
+    // Only the `_fast` entries choose a kernel (SME, AMX or NEON); the checked
+    // ones are the unfused NEON kernel (#844). As the port.
+    BOOL mmF = smeF32f || smeF64f;
     // An object that asks for the tiles but calls no kernel (libRuntime's
     // blocking driver, handed the kernel by address) still asks the selection
     // on a Mac: a quiet copy of it, with no notes, and the self-test and the
@@ -11026,16 +11059,12 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
     BOOL mmTilesRef = [mod referencesSymbolNamed:@"__xt_mm_tiles"];
     BOOL mmQuiet = !mmF && sArm64MatMulSelect && mmTilesRef;
     BOOL mmSel = mmF || mmQuiet;
-    if (smeF32 || mmF || [mod referencesSymbolNamed:@"__xt_neon_gemm_f32"]) [out appendString:xtArm64NeonGemmKernel(NO, YES)];
+    if (smeF32 || [mod referencesSymbolNamed:@"__xt_neon_gemm_f32"]) [out appendString:xtArm64NeonGemmKernel(NO, YES)];
     if (smeF64 || [mod referencesSymbolNamed:@"__xt_neon_gemm_f64"]) [out appendString:xtArm64NeonGemmKernel(YES, YES)];
     if (smeF32f || mmSel || [mod referencesSymbolNamed:@"__xt_neon_gemm_f32_fast"]) [out appendString:xtArm64NeonGemmKernel(NO, NO)];
     if (smeF64f || mmSel || [mod referencesSymbolNamed:@"__xt_neon_gemm_f64_fast"]) [out appendString:xtArm64NeonGemmKernel(YES, NO)];
     if (mmSel) {
-        if (mmF) [out appendString:xtArm64AmxGemmKernel(NO, YES)];
         [out appendString:xtArm64AmxGemmKernel(NO, NO)];
-        // f64: the checked kernel where it is called, the fast one always (the
-        // self-test runs it)
-        if (smeF64) [out appendString:xtArm64AmxGemmKernel(YES, YES)];
         [out appendString:xtArm64AmxGemmKernel(YES, NO)];
         [out appendString:xtArm64MatMulSelect(mmF)];
         [out appendString:xtArm64AmxSelftest()];

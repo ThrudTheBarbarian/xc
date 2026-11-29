@@ -348,7 +348,9 @@ class Arm64
         // SME, and an arm64 row without SME calls them itself.
         // An SME float kernel brings the selection, the AMX kernels and the
         // NEON kernels they fall back to and test against (#799).
-        bool mmF = smeF32 || smeF64 || smeF32f || smeF64f;
+        // Only the `_fast` entries choose a kernel (SME, AMX or NEON); the
+        // checked ones are the unfused NEON kernel (#844).
+        bool mmF = smeF32f || smeF64f;
         // An object that asks for the tiles but calls no kernel (libRuntime's
         // blocking driver, which is handed the kernel by address) still asks
         // the selection on a Mac: a quiet copy of it, with no notes (the
@@ -357,17 +359,13 @@ class Arm64
         bool mmTilesRef = CgCommon.referencesSymbol(m, String.withCString("__xt_mm_tiles"));
         bool mmQuiet = !mmF && _matMulSelect && mmTilesRef;
         bool mmSel = mmF || mmQuiet;
-        if (smeF32 || mmF || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f32"))) _out.append(neonGemmKernel(false, true));
+        if (smeF32 || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f32"))) _out.append(neonGemmKernel(false, true));
         if (smeF64 || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f64"))) _out.append(neonGemmKernel(true, true));
         if (smeF32f || mmSel || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f32_fast"))) _out.append(neonGemmKernel(false, false));
         if (smeF64f || mmSel || CgCommon.referencesSymbol(m, String.withCString("__xt_neon_gemm_f64_fast"))) _out.append(neonGemmKernel(true, false));
         if (mmSel)
             {
-            if (mmF) _out.append(amxGemmKernel(false, true));
             _out.append(amxGemmKernel(false, false));
-            // f64: the checked kernel where it is called, the fast one always
-            // (the self-test runs it)
-            if (smeF64) _out.append(amxGemmKernel(true, true));
             _out.append(amxGemmKernel(true, false));
             _out.append(mmSelect(mmF));
             _out.append(amxSelftest());
@@ -503,6 +501,15 @@ class Arm64
     // The `_fast` kernel (`:goal(speed)`) leaves out the NaN check of C.
     String* smeGemmKernel(bool f64, bool check)
     {
+        // The checked entry is `:goal(accuracy)`'s, ISO with nothing fused
+        // (#844): SME's outer product and AMX's fma32 fuse, so it is the
+        // unfused NEON kernel, on every Mac. As the reference.
+        if (check)
+            {
+            u8* nm = f64 ? "f64" : "f32";
+            return String.withFormat("\n// matrix kernel (%s): ISO, the unfused NEON kernel\n    .p2align 2\n___xt_sme_gemm_%s:\n    b ___xt_neon_gemm_%s\n",
+                                     nm, nm, nm);
+            }
         u8* T = f64 ? "d" : "s";          // element suffix
         u8* LD = f64 ? "ld1d" : "ld1w";
         u8* ST = f64 ? "st1d" : "st1w";
@@ -1018,10 +1025,26 @@ class Arm64
         o.append(String.withFormat("%sk:\n    ldp q0, q1, [x16], #32\n", L));
         for (u32 r = (u32)0; r < (u32)8; r = r + (u32)1)
             o.append(String.withFormat("    ldr %s%d, [x%d, x12, lsl #%d]\n", S, (i32)((u32)8 + r), (i32)r, sh));
+        // Fused under speed; under accuracy (`check`) the product is rounded
+        // before the add, as the loop's fmul then fadd (#844), the temporaries
+        // v2-v7 taken in turn.
         for (u32 r = (u32)0; r < (u32)8; r = r + (u32)1)
             {
-            o.append(String.withFormat("    fmla v%d.%s, v0.%s, v%d.%s[0]\n", (i32)((u32)16 + r * (u32)2), V, V, (i32)((u32)8 + r), S));
-            o.append(String.withFormat("    fmla v%d.%s, v1.%s, v%d.%s[0]\n", (i32)((u32)17 + r * (u32)2), V, V, (i32)((u32)8 + r), S));
+            i32 a0 = (i32)((u32)16 + r * (u32)2);
+            i32 av = (i32)((u32)8 + r);
+            if (!check)
+                {
+                o.append(String.withFormat("    fmla v%d.%s, v0.%s, v%d.%s[0]\n", a0, V, V, av, S));
+                o.append(String.withFormat("    fmla v%d.%s, v1.%s, v%d.%s[0]\n", a0 + (i32)1, V, V, av, S));
+                }
+            else
+                {
+                i32 t0 = (i32)2 + (i32)((r % (u32)3) * (u32)2);
+                o.append(String.withFormat("    fmul v%d.%s, v0.%s, v%d.%s[0]\n    fmul v%d.%s, v1.%s, v%d.%s[0]\n",
+                                           t0, V, V, av, S, t0 + (i32)1, V, V, av, S));
+                o.append(String.withFormat("    fadd v%d.%s, v%d.%s, v%d.%s\n    fadd v%d.%s, v%d.%s, v%d.%s\n",
+                                           a0, V, a0, V, t0, V, a0 + (i32)1, V, a0 + (i32)1, V, t0 + (i32)1, V));
+                }
             }
         o.append(String.withFormat("    add x12, x12, #1\n    cmp x12, x26\n    b.lo %sk\n%sst:\n", L, L));
         for (u32 r = (u32)0; r < (u32)8; r = r + (u32)1)
@@ -1048,10 +1071,18 @@ class Arm64
         o.append(String.withFormat("    madd x0, x10, x13, x19\n    mov x16, x20\n    mov x12, #0\n    cbz x24, %sirn\n", L));
         o.append(String.withFormat("%sik:\n    ldr %s8, [x0, x12, lsl #%d]\n    mov x4, x16\n    mov x5, x15\n    mov x6, #0\n    cbz x9, %sit\n", L, S, sh, L));
         o.append(String.withFormat("%siv:\n    ldp q0, q1, [x4], #32\n    ldp q2, q3, [x5]\n", L));
-        o.append(String.withFormat("    fmla v2.%s, v0.%s, v8.%s[0]\n    fmla v3.%s, v1.%s, v8.%s[0]\n", V, V, S, V, V, S));
+        if (!check)
+            o.append(String.withFormat("    fmla v2.%s, v0.%s, v8.%s[0]\n    fmla v3.%s, v1.%s, v8.%s[0]\n", V, V, S, V, V, S));
+        else
+            o.append(String.withFormat("    fmul v4.%s, v0.%s, v8.%s[0]\n    fmul v5.%s, v1.%s, v8.%s[0]\n"
+                                       "    fadd v2.%s, v2.%s, v4.%s\n    fadd v3.%s, v3.%s, v5.%s\n", V, V, S, V, V, S, V, V, V, V, V, V));
         o.append(String.withFormat("    stp q2, q3, [x5], #32\n    add x6, x6, #%d\n    cmp x6, x9\n    b.lo %siv\n", cols, L));
         o.append(String.withFormat("%sit:\n    cmp x6, x23\n    b.hs %sin\n    ldr %s1, [x16, x6, lsl #%d]\n    ldr %s2, [x15, x6, lsl #%d]\n", L, L, S, sh, S, sh));
-        o.append(String.withFormat("    fmadd %s2, %s8, %s1, %s2\n    str %s2, [x15, x6, lsl #%d]\n    add x6, x6, #1\n    b %sit\n", S, S, S, S, S, sh, L));
+        if (!check)
+            o.append(String.withFormat("    fmadd %s2, %s8, %s1, %s2\n", S, S, S, S));
+        else
+            o.append(String.withFormat("    fmul %s3, %s8, %s1\n    fadd %s2, %s2, %s3\n", S, S, S, S, S, S));
+        o.append(String.withFormat("    str %s2, [x15, x6, lsl #%d]\n    add x6, x6, #1\n    b %sit\n", S, sh, L));
         o.append(String.withFormat("%sin:\n    add x16, x16, x14\n    add x12, x12, #1\n    cmp x12, x24\n    b.lo %sik\n", L, L));
         o.append(String.withFormat("%sirn:\n    add x10, x10, #1\n    b %sirr\n", L, L));
         // A NaN in C: back to the loop. The elements' bits, sign cleared,
@@ -1081,8 +1112,11 @@ class Arm64
         // One element, C[x2][x3]: the k loop's fused chain from +0.0.
         o.append(String.withFormat("%sel:\n    madd x4, x2, x13, x19\n    add x5, x20, x3, lsl #%d\n    fmov %s0, %s\n    mov x6, #0\n    cbz x24, %selst\n",
                                    L, sh, S, f64 ? "xzr" : "wzr", L));
-        o.append(String.withFormat("%selk:\n    ldr %s1, [x4, x6, lsl #%d]\n    ldr %s2, [x5]\n    add x5, x5, x14\n    fmadd %s0, %s1, %s2, %s0\n",
-                                   L, S, sh, S, S, S, S, S));
+        o.append(String.withFormat("%selk:\n    ldr %s1, [x4, x6, lsl #%d]\n    ldr %s2, [x5]\n    add x5, x5, x14\n", L, S, sh, S));
+        if (!check)
+            o.append(String.withFormat("    fmadd %s0, %s1, %s2, %s0\n", S, S, S, S));
+        else
+            o.append(String.withFormat("    fmul %s3, %s1, %s2\n    fadd %s0, %s0, %s3\n", S, S, S, S, S, S));
         o.append(String.withFormat("    add x6, x6, #1\n    cmp x6, x24\n    b.lo %selk\n", L));
         o.append(String.withFormat("%selst:\n    madd x7, x2, x27, x21\n    str %s0, [x7, x3, lsl #%d]\n    ret\n", L, S, sh));
         return o;
