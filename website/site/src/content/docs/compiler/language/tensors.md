@@ -556,6 +556,11 @@ no −0). So does a block whose amax is below 2^(emax − 127): its elements
 round to the subnormals or to zero. A block whose amax is 2^(emax + 128) or
 more (only from `f64`) takes the scale 2^127, and its elements saturate.
 
+`f4` and `i8` have no NaN or infinity, so in those formats one non-finite
+value poisons its whole block: every element of its 32 (or B) reads as NaN.
+Clean non-finite values out of a tensor before converting it to `mxfp4` or
+`mxint8` if the rest of the block matters.
+
 ### Elements
 
 `q[i, j]` reads an element exactly, as an `f32`. A write re-rounds the whole
