@@ -34,6 +34,12 @@ pointer memcpy(pointer dst, pointer src, u64 n);
 #if OS_macos && ARCH_arm64
 i32 sysctlbyname(u8* name, pointer oldp, u64* oldlenp, pointer newp, u64 newlen);
 #endif
+#if ARCH_arm64
+// The selected kernel's register block and preferred tile (the arm64 back
+// end's, private:docs/Design/neon-matmul.md): t 0 for f32, 1 for f64; MR in
+// bits 0-15, NR in 16-31, tile rows in 32-47, tile columns in 48-63.
+u64 __xt_mm_tiles(u32 t);
+#endif
 #if ARCH_x86_64 && OS_linux
 i32 open(u8* path, i32 flags);
 i32 read(i32 fd, u8* buf, i32 len);
@@ -70,8 +76,54 @@ class ParGemm : ParChunk
         return f(a, b, c, mn, kk, lda, ldb, ldc);
         }
 
+    // The selected arm64 kernel's answer to __xt_mm_tiles for elements of
+    // esz bytes, asked once per type (the call runs the kernel selection, on
+    // the driver's thread before any tile), or 0 on x86-64.
+    static u64 _tiles4;
+    static u64 _tiles8;
+    static u64 tiles(u32 esz)
+        {
+#if ARCH_arm64
+        if (esz == (u32)8)
+            {
+            if (_tiles8 == (u64)0)
+                _tiles8 = __xt_mm_tiles((u32)1);
+            return _tiles8;
+            }
+        if (_tiles4 == (u64)0)
+            _tiles4 = __xt_mm_tiles((u32)0);
+        return _tiles4;
+#else
+        return (u64)0;
+#endif
+        }
+
+    // The kernel's preferred tile rows and columns: 32 x 64 where it does
+    // not say.
+    static u32 prefRows(u32 esz)
+        {
+        u32 r = (u32)((ParGemm.tiles(esz) >> (u64)32) & (u64)65535);
+        return r != (u32)0 ? r : (u32)32;
+        }
+    static u32 prefCols(u32 esz)
+        {
+        u32 c = (u32)(ParGemm.tiles(esz) >> (u64)48);
+        return c != (u32)0 ? c : (u32)64;
+        }
+
+    // Whether the selected kernel for esz is Apple's AMX (M1-M3): a CPU
+    // without SME whose kernel's register block is 32 rows (NEON's is 8).
+    static bool amx(u32 esz)
+        {
+#if OS_macos && ARCH_arm64
+        return ParGemm.unit() == (u32)0 && (ParGemm.tiles(esz) & (u64)65535) == (u64)32;
+#else
+        return false;
+#endif
+        }
+
     // The kind of matrix unit the kernel runs on: 1 Apple's SME (one to a
-    // cluster of cores), 2 x86-64's vectors, 0 arm64's NEON.
+    // cluster of cores), 2 x86-64's vectors, 0 arm64's NEON (or AMX: amx()).
     static u32 unit(void)
         {
 #if OS_macos && ARCH_arm64
@@ -87,23 +139,25 @@ class ParGemm : ParChunk
 #endif
         }
 
-    // The tile's rows and columns: rows a multiple of 32 and columns of 64
-    // (the arm64 kernels' fast shapes, which suit the x86-64 ones too), wide
-    // enough that a call's fixed costs are small next to its work, and a
-    // column panel of B (K x columns) that stays in the cache while every
-    // tile down that column reads it: 8 MB of an Apple cluster's 16 MB L2
-    // (4096^3 on one thread: 512 columns 1.37 TFLOP/s, 1024 0.58), 4 MB on
-    // x86-64. The one place tiles are chosen.
+    // The tile's rows and columns: multiples of the selected kernel's
+    // preferred tile (__xt_mm_tiles; 32 x 64 on x86-64, whose kernels suit
+    // the same shapes), wide enough that a call's fixed costs are small next
+    // to its work, and a column panel of B (K x columns) that stays in the
+    // cache while every tile down that column reads it: 8 MB of an Apple
+    // cluster's 16 MB L2 (4096^3 on one thread: 512 columns 1.37 TFLOP/s,
+    // 1024 0.58), 4 MB on x86-64. The one place tiles are chosen.
     static u32 tileRows(u32 m, u32 n, u32 kk, u32 esz)
         {
-        return (u32)128;
+        u32 pr = ParGemm.prefRows(esz);
+        return pr >= (u32)128 ? pr : ((u32)128 / pr) * pr;
         }
     static u32 tileCols(u32 m, u32 n, u32 kk, u32 esz)
         {
         u64 panel = ParGemm.unit() == (u32)2 ? (u64)4194304 : (u64)8388608;
-        u32 cols = (u32)512;
-        while (cols > (u32)64 && (u64)cols * (u64)kk * (u64)esz > panel)
-            cols = cols >> (u32)1;
+        u32 pc = ParGemm.prefCols(esz);
+        u32 cols = pc >= (u32)512 ? pc : ((u32)512 / pc) * pc;
+        while (cols / (u32)2 >= pc && (u64)cols * (u64)kk * (u64)esz > panel)
+            cols = ((cols / (u32)2) / pc) * pc;
         return cols;
         }
 
@@ -116,13 +170,21 @@ class ParGemm : ParChunk
     // cluster: the system places two short-lived threads on one cluster as
     // often as not, and more of them reach both (1024^3: 2 threads 1.45, 8
     // 2.02; 768^3: 1.66 and 2.47).
+    // AMX (M1-M3, f32) is one unit to a cluster too, but its products gain
+    // from every thread until they leave the cache: on an M3 Max (two
+    // clusters of six), 2048^3 2 threads 16.5 ms, 16 threads 11.1; 4096^3 2
+    // threads 88.9 ms, 3 82.6, 16 122.7. So one a cluster from 2^35
+    // multiply-adds, the par runtime's count below.
     // On x86-64 Linux with two threads to a core, one thread a core unless
     // XC_PAR_THREADS says otherwise (4096^3: 1.20 TFLOP/s against 0.99).
-    static u32 workers(u64 mnk)
+    static u32 workers(u64 mnk, u32 esz)
         {
         u32 u = ParGemm.unit();
 #if OS_macos && ARCH_arm64
-        if (u != (u32)1)
+        bool amx = u != (u32)1 && ParGemm.amx(esz);
+        if (u != (u32)1 && !amx)
+            return (u32)0;
+        if (amx && mnk < (u64)34359738368)
             return (u32)0;
         i32 cores = (i32)0;
         i32 perL2 = (i32)0;
@@ -133,7 +195,7 @@ class ParGemm : ParChunk
         if (cores <= (i32)0 || perL2 <= (i32)0)
             return (u32)0;
         u32 clusters = (u32)((cores + perL2 - (i32)1) / perL2);
-        return mnk < (u64)2147483648 ? clusters * (u32)4 : clusters;
+        return !amx && mnk < (u64)2147483648 ? clusters * (u32)4 : clusters;
 #elif ARCH_x86_64 && OS_linux
         if (Platform.env(String.withCString("XC_PAR_THREADS")).byteLength() > (u32)0)
             return (u32)0;
@@ -306,17 +368,20 @@ class ParGemm : ParChunk
         g._tm = ParGemm.tileRows(m, n, kk, esz);
         g._tn = ParGemm.tileCols(m, n, kk, esz);
         // Enough tiles to share: four for each thread, halving the tile's
-        // columns to 128, then its rows to 32, then its columns to 64. The
-        // columns first: the threads that share a column of tiles each copy
-        // its panel of B.
-        i64 cap = (i64)ParGemm.workers((u64)m * (u64)n * (u64)kk);
+        // columns to twice the preferred, then its rows to the preferred,
+        // then its columns to the preferred (32 rows, 64 columns where the
+        // kernel does not say). The columns first: the threads that share a
+        // column of tiles each copy its panel of B.
+        i64 cap = (i64)ParGemm.workers((u64)m * (u64)n * (u64)kk, esz);
         i64 want = (i64)4 * (cap > (i64)0 ? cap : (i64)Par.threads());
-        while (g._tn > (u32)128 && ParGemm.count(m, g._tm) * ParGemm.count(n, g._tn) < want)
-            g._tn = g._tn >> (u32)1;
-        while (g._tm > (u32)32 && ParGemm.count(m, g._tm) * ParGemm.count(n, g._tn) < want)
-            g._tm = g._tm >> (u32)1;
-        while (g._tn > (u32)64 && ParGemm.count(m, g._tm) * ParGemm.count(n, g._tn) < want)
-            g._tn = g._tn >> (u32)1;
+        u32 pr = ParGemm.prefRows(esz);
+        u32 pc = ParGemm.prefCols(esz);
+        while (g._tn / (u32)2 >= (u32)2 * pc && ParGemm.count(m, g._tm) * ParGemm.count(n, g._tn) < want)
+            g._tn = ((g._tn / (u32)2) / pc) * pc;
+        while (g._tm / (u32)2 >= pr && ParGemm.count(m, g._tm) * ParGemm.count(n, g._tn) < want)
+            g._tm = ((g._tm / (u32)2) / pr) * pr;
+        while (g._tn / (u32)2 >= pc && ParGemm.count(m, g._tm) * ParGemm.count(n, g._tn) < want)
+            g._tn = ((g._tn / (u32)2) / pc) * pc;
         g._mt = (m + g._tm - (u32)1) / g._tm;
         g._pack = ParGemm.packs(ldb, esz);
         g._pk = (pointer)0;
