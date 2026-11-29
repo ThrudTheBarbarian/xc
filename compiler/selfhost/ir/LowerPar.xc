@@ -27,6 +27,477 @@
 #import <LowerParSpirv>
 #import <LowerParWgsl>
 
+// A matrix product, one element of C per work item (T4b): the ` mm=…` word
+// on every kernel's header line, or "". As the reference's XTParMatMulWords
+// (XTIRParCheck.m), which says what the word holds; read from the function as
+// lowered, before any pass.
+class ParMMScan
+    {
+    Map* _def;          // IRValue -> its defining instruction
+    IRValue* _self;
+    IRLayout* _lay;
+    Lower* _low;
+    IRValue* _kv;
+    IRValue* _iv;
+    String* _W;
+    String* _H;
+    bool _yWraps;
+    bool _haveY;
+
+    IRInsn* defOf(IROperand* o)
+        {
+        if (o == (IROperand*)0 || o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+            return (IRInsn*)0;
+        return (IRInsn*)_def.get((Hashable*)o.val());
+        }
+
+    IROperand* strip(IROperand* o)
+        {
+        while (o.kind() == (u8)OPK_USE)
+            {
+            IRInsn* d = defOf(o);
+            if (d == (IRInsn*)0 || d.ops().count() != (u32)1 || ((IROperand*)d.ops().get((u32)0)).kind() != (u8)OPK_USE
+                || !(d.isOp(opZExt) || d.isOp(opSExt) || d.isOp(opTrunc) || d.isOp(opBitcast)))
+                break;
+            o = (IROperand*)d.ops().get((u32)0);
+            }
+        return o;
+        }
+
+    // An integer constant in [0, 2^31 - 1), or -1.
+    i64 constOf(IROperand* o)
+        {
+        o = strip(o);
+        i64 v = (i64)-1;
+        if (o.kind() == (u8)OPK_IMMI)
+            v = o.imm();
+        IRInsn* d = defOf(o);
+        if (d != (IRInsn*)0 && d.isOp(opConst) && d.ops().count() == (u32)1
+            && ((IROperand*)d.ops().get((u32)0)).kind() == (u8)OPK_IMMI)
+            v = ((IROperand*)d.ops().get((u32)0)).imm();
+        return v >= (i64)0 && v < (i64)2147483647 ? v : (i64)-1;
+        }
+
+    // The field number k of `Load (FieldAddr self, #k)`, or -1.
+    i64 fieldLoaded(IROperand* o)
+        {
+        IRInsn* ld = defOf(o);
+        if (ld == (IRInsn*)0 || !ld.isOp(opLoad) || ld.ops().count() < (u32)1)
+            return (i64)-1;
+        IRInsn* fa = defOf((IROperand*)ld.ops().get((u32)0));
+        if (fa == (IRInsn*)0 || !fa.isOp(opFieldAddr) || fa.ops().count() < (u32)2)
+            return (i64)-1;
+        IROperand* b = (IROperand*)fa.ops().get((u32)0);
+        IROperand* n = (IROperand*)fa.ops().get((u32)1);
+        if (b.kind() != (u8)OPK_USE || b.val() != _self || n.kind() != (u8)OPK_IMMI)
+            return (i64)-1;
+        i64 k = n.imm();
+        return k >= (i64)0 && k < (i64)_lay.fieldCount() ? k : (i64)-1;
+        }
+
+    static u32 intWidth(String* t)
+        {
+        if (t.equals(String.withCString("I32")) || t.equals(String.withCString("U32")))
+            return (u32)4;
+        if (t.equals(String.withCString("I64")) || t.equals(String.withCString("U64")))
+            return (u32)8;
+        return (u32)0;
+        }
+
+    // `@<offset>.<width>` for a captured integer, a decimal for a constant, or 0.
+    String* scalarOf(IROperand* o)
+        {
+        o = strip(o);
+        i64 c = constOf(o);
+        if (c >= (i64)0)
+            return String.withI64(c);
+        i64 k = fieldLoaded(o);
+        if (k < (i64)0)
+            return (String*)0;
+        u32 w = ParMMScan.intWidth(defOf(o).res().ty());
+        if (w == (u32)0)
+            return (String*)0;
+        String* s = String.withCString("@");
+        s.append(String.withU32(_lay.offsetAt((u32)k)));
+        s.appendCString(".");
+        s.append(String.withU32(w));
+        return s;
+        }
+
+    bool gridFrom(IROperand* i, IROperand* w, IROperand* h, bool y)
+        {
+        i = strip(i);
+        String* ws = scalarOf(w);
+        String* hs = h != (IROperand*)0 ? scalarOf(h) : (String*)0;
+        if (i.kind() != (u8)OPK_USE || ws == (String*)0 || (h != (IROperand*)0 && hs == (String*)0))
+            return false;
+        IRInsn* p = defOf(i);
+        if (p == (IRInsn*)0 || !p.isOp(opPhi))
+            return false;
+        if (_iv != (IRValue*)0 && (_iv != i.val() || !_W.equals(ws)))
+            return false;
+        _iv = i.val();
+        _W = ws;
+        if (y)
+            {
+            if (_haveY && (_yWraps != (h != (IROperand*)0) || (h != (IROperand*)0 && !_H.equals(hs))))
+                return false;
+            _haveY = true;
+            _yWraps = h != (IROperand*)0;
+            _H = hs;
+            }
+        return true;
+        }
+
+    // 'k', 'x' or 'y', else 0.
+    u8 varOf(IROperand* o)
+        {
+        o = strip(o);
+        if (o.kind() != (u8)OPK_USE)
+            return (u8)0;
+        if (o.val() == _kv)
+            return (u8)'k';
+        IRInsn* d = defOf(o);
+        if (d != (IRInsn*)0 && d.isOp(opURem) && d.ops().count() == (u32)2)
+            {
+            IRInsn* q = defOf(strip((IROperand*)d.ops().get((u32)0)));
+            if (q != (IRInsn*)0 && q.isOp(opUDiv) && q.ops().count() == (u32)2)
+                return gridFrom((IROperand*)q.ops().get((u32)0), (IROperand*)q.ops().get((u32)1),
+                                (IROperand*)d.ops().get((u32)1), true) ? (u8)'y' : (u8)0;
+            return gridFrom((IROperand*)d.ops().get((u32)0), (IROperand*)d.ops().get((u32)1), (IROperand*)0, false)
+                       ? (u8)'x' : (u8)0;
+            }
+        if (d != (IRInsn*)0 && d.isOp(opUDiv) && d.ops().count() == (u32)2)
+            return gridFrom((IROperand*)d.ops().get((u32)0), (IROperand*)d.ops().get((u32)1), (IROperand*)0, true)
+                       ? (u8)'y' : (u8)0;
+        return (u8)0;
+        }
+
+    static String* key(u8 c)
+        {
+        String* s = new String();
+        s.appendByte(c);
+        return s;
+        }
+
+    // An index as an offset plus x, y and k each times a scalar, into terms.
+    bool linear(IROperand* o, Map* terms)
+        {
+        o = strip(o);
+        u8 v = varOf(o);
+        if (v != (u8)0)
+            {
+            if (terms.get((Hashable*)ParMMScan.key(v)) != (Object*)0)
+                return false;
+            terms.set((Hashable*)ParMMScan.key(v), (Object*)String.withCString("1"));
+            return true;
+            }
+        String* s = scalarOf(o);
+        if (s != (String*)0)
+            {
+            if (terms.get((Hashable*)ParMMScan.key((u8)'o')) != (Object*)0)
+                return false;
+            terms.set((Hashable*)ParMMScan.key((u8)'o'), (Object*)s);
+            return true;
+            }
+        IRInsn* d = defOf(o);
+        if (d == (IRInsn*)0 || d.ops().count() != (u32)2)
+            return false;
+        IROperand* a = (IROperand*)d.ops().get((u32)0);
+        IROperand* b = (IROperand*)d.ops().get((u32)1);
+        if (d.isOp(opAdd))
+            return linear(a, terms) && linear(b, terms);
+        u8 v0 = varOf(a);
+        u8 v1 = varOf(b);
+        String* scale = (String*)0;
+        u8 var = (u8)0;
+        if (d.isOp(opMul))
+            {
+            if (v0 != (u8)0 && v1 == (u8)0)
+                {
+                var = v0;
+                scale = scalarOf(b);
+                }
+            else if (v1 != (u8)0 && v0 == (u8)0)
+                {
+                var = v1;
+                scale = scalarOf(a);
+                }
+            }
+        else if (d.isOp(opShl) && v0 != (u8)0)
+            {
+            i64 n = constOf(b);
+            var = v0;
+            scale = n >= (i64)0 && n < (i64)31 ? String.withI64((i64)1 << n) : (String*)0;
+            }
+        if (var == (u8)0 || scale == (String*)0)
+            return false;
+        if (terms.get((Hashable*)ParMMScan.key(var)) != (Object*)0)
+            return false;
+        terms.set((Hashable*)ParMMScan.key(var), (Object*)scale);
+        return true;
+        }
+
+    // The pointer field an element address is into, its index as terms, or -1.
+    i64 array(IROperand* addr, String* fk, Map* terms)
+        {
+        IRInsn* ea = defOf(addr);
+        if (ea == (IRInsn*)0 || !ea.isOp(opElementAddr) || ea.ops().count() != (u32)2)
+            return (i64)-1;
+        i64 k = fieldLoaded((IROperand*)ea.ops().get((u32)0));
+        if (k < (i64)0)
+            return (i64)-1;
+        String* pt = _low.mslPointee(_lay.typeAt((u32)k));
+        if (pt == (String*)0 || !pt.equals(fk))
+            return (i64)-1;
+        return linear((IROperand*)ea.ops().get((u32)1), terms) ? k : (i64)-1;
+        }
+
+    static String* term(Map* t, u8 c)
+        {
+        Object* v = t.get((Hashable*)ParMMScan.key(c));
+        return v != (Object*)0 ? (String*)v : String.withCString("0");
+        }
+
+    static bool has(Map* t, u8 c)
+        {
+        return t.get((Hashable*)ParMMScan.key(c)) != (Object*)0;
+        }
+
+    static String* words(Lower* low, IRFunc* f)
+        {
+        String* none = String.withCString("");
+        if (f.params().count() == (u32)0)
+            return none;
+        IRValue* selfV = (IRValue*)f.params().get((u32)0);
+        String* pointee = low.mslPointee(selfV.ty());
+        IRLayout* lay = pointee != (String*)0 && IRType.isAgg(pointee) ? low.layoutOfAgg(pointee) : (IRLayout*)0;
+        if (lay == (IRLayout*)0 || lay.fieldCount() < (u32)3)
+            return none;
+        ParMMScan* m = new ParMMScan();
+        m._def = new Map();
+        m._self = selfV;
+        m._lay = lay;
+        m._low = low;
+        Map* blockOf = new Map();
+        IRInsn* store = (IRInsn*)0;
+        IRBlock* storeBlk = (IRBlock*)0;
+        u32 stores = (u32)0;
+        u32 conds = (u32)0;
+        for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)f.blocks().get(b);
+            Array* all = new Array();
+            for (u32 i = (u32)0; i < bb.phis().count(); i = i + (u32)1)
+                all.add(bb.phis().get(i));
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                all.add(bb.insns().get(i));
+            if (bb.term() != (IRInsn*)0)
+                all.add((Object*)bb.term());
+            for (u32 i = (u32)0; i < all.count(); i = i + (u32)1)
+                {
+                IRInsn* ip = (IRInsn*)all.get(i);
+                if (ip.isOp(opStore))
+                    {
+                    stores = stores + (u32)1;
+                    store = ip;
+                    storeBlk = bb;
+                    }
+                else if (ip.isOp(opCondBranch))
+                    conds = conds + (u32)1;
+                else if (!(ip.isOp(opPhi) || ip.isOp(opConst) || ip.isOp(opFieldAddr) || ip.isOp(opLoad) || ip.isOp(opElementAddr)
+                           || ip.isOp(opZExt) || ip.isOp(opSExt) || ip.isOp(opTrunc) || ip.isOp(opBitcast) || ip.isOp(opAdd)
+                           || ip.isOp(opMul) || ip.isOp(opShl) || ip.isOp(opURem) || ip.isOp(opUDiv) || ip.isOp(opFMul)
+                           || ip.isOp(opFAdd) || ip.isOp(opICmp) || ip.isOp(opBranch) || ip.isOp(opReturn) || ip.isOp(opFpExt)))
+                    return none;
+                if (ip.res() != (IRValue*)0)
+                    {
+                    m._def.set((Hashable*)ip.res(), (Object*)ip);
+                    blockOf.set((Hashable*)ip.res(), (Object*)bb);
+                    }
+                }
+            }
+        if (stores != (u32)1 || conds != (u32)2 || store.ops().count() != (u32)3
+            || ((IROperand*)store.ops().get((u32)1)).kind() != (u8)OPK_USE)
+            return none;
+        // The stored value: the k loop's sum, a phi of +0.0 and the add.
+        IRInsn* sPhi = m.defOf((IROperand*)store.ops().get((u32)1));
+        if (sPhi == (IRInsn*)0 || !sPhi.isOp(opPhi) || sPhi.ops().count() != (u32)4 || sPhi.res() == (IRValue*)0)
+            return none;
+        String* fk = sPhi.res().ty();
+        bool f64 = fk.equals(String.withCString("F64"));
+        if (!f64 && !fk.equals(String.withCString("F32")))
+            return none;
+        IRBlock* zBlk = (IRBlock*)0;
+        IRBlock* lBlk = (IRBlock*)0;
+        IRInsn* fadd = (IRInsn*)0;
+        String* zeroHex = String.withCString("0000000000000000");
+        for (u32 q = (u32)0; q < (u32)4; q = q + (u32)2)
+            {
+            IROperand* v = (IROperand*)sPhi.ops().get(q + (u32)1);
+            IRInsn* d = m.defOf(v);
+            bool zero = false;
+            // `double s = 0.0` is the f32 constant widened.
+            IRInsn* z = d;
+            if (z != (IRInsn*)0 && z.isOp(opFpExt) && z.res() != (IRValue*)0 && z.res().ty().equals(fk) && z.ops().count() == (u32)1
+                && ((IROperand*)z.ops().get((u32)0)).kind() == (u8)OPK_USE)
+                z = m.defOf((IROperand*)z.ops().get((u32)0));
+            if (v.kind() == (u8)OPK_IMMF)
+                zero = v.fpHex().equals(zeroHex);
+            else if (z != (IRInsn*)0 && z.isOp(opConst) && z.res() != (IRValue*)0 && (z != d || z.res().ty().equals(fk))
+                     && z.ops().count() == (u32)1)
+                {
+                IROperand* c = (IROperand*)z.ops().get((u32)0);
+                zero = c.kind() == (u8)OPK_IMMF && c.fpHex().equals(zeroHex);
+                }
+            if (zero && zBlk == (IRBlock*)0)
+                zBlk = ((IROperand*)sPhi.ops().get(q)).blk();
+            else if (d != (IRInsn*)0 && d.isOp(opFAdd) && fadd == (IRInsn*)0)
+                {
+                fadd = d;
+                lBlk = ((IROperand*)sPhi.ops().get(q)).blk();
+                }
+            }
+        if (zBlk == (IRBlock*)0 || fadd == (IRInsn*)0 || fadd.ops().count() != (u32)2)
+            return none;
+        IROperand* prod = (IROperand*)0;
+        for (u32 q = (u32)0; q < (u32)2; q = q + (u32)1)
+            {
+            IROperand* a = (IROperand*)fadd.ops().get(q);
+            IROperand* b = (IROperand*)fadd.ops().get((u32)1 - q);
+            if (a.kind() == (u8)OPK_USE && a.val() == sPhi.res() && b.kind() == (u8)OPK_USE)
+                prod = b;
+            }
+        IRInsn* mul = prod != (IROperand*)0 ? m.defOf(prod) : (IRInsn*)0;
+        if (mul == (IRInsn*)0 || !mul.isOp(opFMul) || mul.ops().count() != (u32)2 || mul.res() == (IRValue*)0
+            || !mul.res().ty().equals(fk))
+            return none;
+        IRInsn* ld0 = m.defOf((IROperand*)mul.ops().get((u32)0));
+        IRInsn* ld1 = m.defOf((IROperand*)mul.ops().get((u32)1));
+        if (ld0 == (IRInsn*)0 || !ld0.isOp(opLoad) || ld0.res() == (IRValue*)0 || !ld0.res().ty().equals(fk) || ld0.ops().count() < (u32)1
+            || ld1 == (IRInsn*)0 || !ld1.isOp(opLoad) || ld1.res() == (IRValue*)0 || !ld1.res().ty().equals(fk) || ld1.ops().count() < (u32)1)
+            return none;
+        // The k loop.
+        IRBlock* H = (IRBlock*)blockOf.get((Hashable*)sPhi.res());
+        if (H == (IRBlock*)0 || H.phis().count() != (u32)2)
+            return none;
+        IRInsn* kPhi = (IRInsn*)H.phis().get((u32)0) == sPhi ? (IRInsn*)H.phis().get((u32)1) : (IRInsn*)H.phis().get((u32)0);
+        if (kPhi.ops().count() != (u32)4)
+            return none;
+        IROperand* kInit = (IROperand*)0;
+        IROperand* kNext = (IROperand*)0;
+        for (u32 q = (u32)0; q < (u32)4; q = q + (u32)2)
+            {
+            IRBlock* from = ((IROperand*)kPhi.ops().get(q)).blk();
+            if (from == zBlk)
+                kInit = (IROperand*)kPhi.ops().get(q + (u32)1);
+            else if (from == lBlk)
+                kNext = (IROperand*)kPhi.ops().get(q + (u32)1);
+            }
+        if (kInit == (IROperand*)0 || kNext == (IROperand*)0 || m.constOf(kInit) != (i64)0)
+            return none;
+        m._kv = kPhi.res();
+        IRInsn* inc = m.defOf(m.strip(kNext));
+        if (inc == (IRInsn*)0 || !inc.isOp(opAdd) || inc.ops().count() != (u32)2)
+            return none;
+        bool incOk = false;
+        for (u32 q = (u32)0; q < (u32)2; q = q + (u32)1)
+            {
+            IROperand* a = m.strip((IROperand*)inc.ops().get(q));
+            if (a.kind() == (u8)OPK_USE && a.val() == m._kv && m.constOf((IROperand*)inc.ops().get((u32)1 - q)) == (i64)1)
+                incOk = true;
+            }
+        IRInsn* br = H.term();
+        if (!incOk || br == (IRInsn*)0 || !br.isOp(opCondBranch) || br.ops().count() != (u32)3
+            || ((IROperand*)br.ops().get((u32)0)).kind() != (u8)OPK_USE || ((IROperand*)br.ops().get((u32)1)).blk() != lBlk
+            || ((IROperand*)br.ops().get((u32)2)).blk() != storeBlk)
+            return none;
+        IRInsn* cmp = m.defOf((IROperand*)br.ops().get((u32)0));
+        if (cmp == (IRInsn*)0 || !cmp.isOp(opICmp) || cmp.ops().count() != (u32)2 || cmp.pred() == (String*)0
+            || !(cmp.pred().equals(String.withCString("ULT")) || cmp.pred().equals(String.withCString("SLT"))))
+            return none;
+        IROperand* c0 = m.strip((IROperand*)cmp.ops().get((u32)0));
+        String* K = m.scalarOf((IROperand*)cmp.ops().get((u32)1));
+        IRInsn* back = lBlk.term();
+        if (c0.kind() != (u8)OPK_USE || c0.val() != m._kv || K == (String*)0 || back == (IRInsn*)0 || !back.isOp(opBranch)
+            || back.ops().count() != (u32)1 || ((IROperand*)back.ops().get((u32)0)).blk() != H)
+            return none;
+        // The three arrays and their indices.
+        Map* P = new Map();
+        Map* Q = new Map();
+        Map* C = new Map();
+        i64 fp = m.array((IROperand*)ld0.ops().get((u32)0), fk, P);
+        i64 fq = m.array((IROperand*)ld1.ops().get((u32)0), fk, Q);
+        i64 fc = m.array((IROperand*)store.ops().get((u32)0), fk, C);
+        if (fp < (i64)0 || fq < (i64)0 || fc < (i64)0 || m._iv == (IRValue*)0)
+            return none;
+        if (ParMMScan.has(P, (u8)'x') && !ParMMScan.has(Q, (u8)'x'))
+            {
+            Map* tm = P;
+            P = Q;
+            Q = tm;
+            i64 tf = fp;
+            fp = fq;
+            fq = tf;
+            }
+        if (ParMMScan.has(P, (u8)'x') || ParMMScan.has(Q, (u8)'y') || !ParMMScan.has(P, (u8)'k') || !ParMMScan.has(Q, (u8)'k')
+            || ParMMScan.has(C, (u8)'k') || !ParMMScan.has(C, (u8)'x') || !ParMMScan.has(C, (u8)'y') || fc == fp || fc == fq)
+            return none;
+        // The work item's counter starts at the run's lo and steps by one.
+        IRInsn* ivPhi = (IRInsn*)m._def.get((Hashable*)m._iv);
+        if (ivPhi == (IRInsn*)0 || ivPhi.ops().count() != (u32)4)
+            return none;
+        bool fromLo = false;
+        bool steps = false;
+        for (u32 q = (u32)0; q < (u32)4; q = q + (u32)2)
+            {
+            IROperand* v = m.strip((IROperand*)ivPhi.ops().get(q + (u32)1));
+            if (m.fieldLoaded(v) == (i64)1)
+                fromLo = true;
+            IRInsn* a = m.defOf(v);
+            if (a != (IRInsn*)0 && a.isOp(opAdd) && a.ops().count() == (u32)2)
+                for (u32 r = (u32)0; r < (u32)2; r = r + (u32)1)
+                    {
+                    IROperand* x = m.strip((IROperand*)a.ops().get(r));
+                    if (x.kind() == (u8)OPK_USE && x.val() == m._iv && m.constOf((IROperand*)a.ops().get((u32)1 - r)) == (i64)1)
+                        steps = true;
+                    }
+            }
+        if (!fromLo || !steps)
+            return none;
+        String* w = String.withCString(" mm=");
+        w.append(String.withU32(f64 ? (u32)8 : (u32)4));
+        w.appendCString(",");
+        w.append(String.withU32(lay.offsetAt((u32)fp)));
+        w.appendCString(",");
+        w.append(String.withU32(lay.offsetAt((u32)fq)));
+        w.appendCString(",");
+        w.append(String.withU32(lay.offsetAt((u32)fc)));
+        w.appendCString(",");
+        w.append(m._W);
+        w.appendCString(",");
+        w.append(m._yWraps ? m._H : String.withCString("-"));
+        w.appendCString(",");
+        w.append(K);
+        String* parts[9];
+        parts[0] = ParMMScan.term(P, (u8)'o');
+        parts[1] = ParMMScan.term(P, (u8)'y');
+        parts[2] = ParMMScan.term(P, (u8)'k');
+        parts[3] = ParMMScan.term(Q, (u8)'o');
+        parts[4] = ParMMScan.term(Q, (u8)'k');
+        parts[5] = ParMMScan.term(Q, (u8)'x');
+        parts[6] = ParMMScan.term(C, (u8)'o');
+        parts[7] = ParMMScan.term(C, (u8)'y');
+        parts[8] = ParMMScan.term(C, (u8)'x');
+        for (u32 q = (u32)0; q < (u32)9; q = q + (u32)1)
+            {
+            w.appendCString(",");
+            w.append(parts[q]);
+            }
+        return w;
+        }
+    }
+
     class Lower (Par)
     {
 
@@ -4447,6 +4918,7 @@
         _parExtraMeta.append(parGuardWords(f, (Array*)_parGuards.get((Hashable*)f.name().substringBytes((u32)0, f.name().byteLength() - (u32)4))));
         _parExtraMeta.append(parMergeWords(f));
         _parExtraMeta.append(parPackWords(f));
+        _parExtraMeta.append(ParMMScan.words(self, f));
         // A block writing f4 arrays: the parity its threads' first items
         // take. As the reference.
         Object* mp = _parPairs != (Map*)0 ? _parPairs.get((Hashable*)f.name().substringBytes((u32)0, f.name().byteLength() - (u32)4)) : (Object*)0;

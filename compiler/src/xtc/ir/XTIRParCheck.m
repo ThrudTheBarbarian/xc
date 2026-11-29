@@ -456,6 +456,417 @@ static NSString* XTParPackWords(XTIRModule* module, XTIRFunction* f)
     return names.count ? [@" packs=" stringByAppendingString:[names componentsJoinedByString:@"+"]] : @"";
     }
 
+/****************************************************************************\
+|* A matrix product, one element of C per work item (T4b). A block whose run
+|* is exactly
+|*
+|*     s = 0.0;  for (k = 0; k < K; k++) s = s + A[..] * B[..];  C[..] = s;
+|*
+|* over a grid (x = i % W, y = i / W, or (i / W) % H), with each index an
+|* offset plus x, y and k times captured integers or constants, gets the word
+|*
+|*     mm=<esz>,<A>,<B>,<C>,<W>,<H>,<K>,<oA>,<yA>,<kA>,<oB>,<kB>,<xB>,<oC>,<yC>,<xC>
+|*
+|* on every kernel's header line: the element size (4 or 8), the byte offsets
+|* of the three pointer fields in the block object, then the grid width and
+|* height (`-` when the block does not wrap y), the trip count, and each
+|* array's offset and strides. A scalar is `@<offset>.<width>` for a captured
+|* integer the object holds, or a decimal constant. The runtime then runs its
+|* own tiled kernel over the block's buffers in place of the block's kernel
+|* (ParGemmGpu.xc), computing each element as the same chain in k order from
+|* +0.0. Anything else (another statement, a call, a second store, a
+|* negative constant) leaves the word off and the block's own kernel runs.
+|* Read from the function as lowered, before any pass. Mirrored in the port
+|* (LowerPar.xc, parMatMulWords).
+\****************************************************************************/
+@interface XTParMM : NSObject
+@property(nonatomic, strong) NSMutableDictionary<NSNumber*, XTIRInsn*>* def;
+@property(nonatomic, strong) NSArray<XTIRLayoutField*>* fields;
+@property(nonatomic) XTIRValueId kv;
+@property(nonatomic) XTIRValueId iv;
+@property(nonatomic) BOOL haveIv;
+@property(nonatomic, copy, nullable) NSString* W;
+@property(nonatomic, copy, nullable) NSString* H;
+@property(nonatomic) BOOL yWraps;
+@property(nonatomic) BOOL haveY;
+@end
+@implementation XTParMM
+
+- (XTIROperand*)strip:(XTIROperand*)o
+    {
+    while (o.kind == XTIROperandKindUse)
+        {
+        XTIRInsn* d = self.def[@(o.valueId)];
+        if (!d || d.operands.count != 1 || d.operands[0].kind != XTIROperandKindUse ||
+            !(d.opcode == XTIROpZExt || d.opcode == XTIROpSExt || d.opcode == XTIROpTrunc || d.opcode == XTIROpBitcast))
+            break;
+        o = d.operands[0];
+        }
+    return o;
+    }
+
+// An integer constant in [0, 2^31 - 1), or -1.
+- (int64_t)constOf:(XTIROperand*)o
+    {
+    o = [self strip:o];
+    int64_t v = -1;
+    if (o.kind == XTIROperandKindImmI)
+        v = o.intValue;
+    XTIRInsn* d = o.kind == XTIROperandKindUse ? self.def[@(o.valueId)] : nil;
+    if (d && d.opcode == XTIROpConst && d.operands.count == 1 && d.operands[0].kind == XTIROperandKindImmI)
+        v = d.operands[0].intValue;
+    return v >= 0 && v < 2147483647 ? v : -1;
+    }
+
+// The field number k of `Load (FieldAddr self, #k)`, or -1.
+- (NSInteger)fieldLoaded:(XTIROperand*)o
+    {
+    XTIRInsn* ld = o.kind == XTIROperandKindUse ? self.def[@(o.valueId)] : nil;
+    if (!ld || ld.opcode != XTIROpLoad || ld.operands.count < 1 || ld.operands[0].kind != XTIROperandKindUse)
+        return -1;
+    XTIRInsn* fa = self.def[@(ld.operands[0].valueId)];
+    if (!fa || fa.opcode != XTIROpFieldAddr || fa.operands.count < 2 || fa.operands[0].kind != XTIROperandKindUse ||
+        fa.operands[0].valueId != 0 || fa.operands[1].kind != XTIROperandKindImmI)
+        return -1;
+    NSInteger k = (NSInteger)fa.operands[1].intValue;
+    return k >= 0 && k < (NSInteger)self.fields.count ? k : -1;
+    }
+
+// A scalar the kernel can read: `@<offset>.<width>` for a captured integer,
+// a decimal for a constant, or nil.
+- (nullable NSString*)scalarOf:(XTIROperand*)o
+    {
+    o = [self strip:o];
+    int64_t c = [self constOf:o];
+    if (c >= 0)
+        return [NSString stringWithFormat:@"%lld", (long long)c];
+    NSInteger k = [self fieldLoaded:o];
+    if (k < 0)
+        return nil;
+    XTIRTypeKind t = self.def[@(o.valueId)].result.type.kind;
+    if (!(t == XTIRTypeKindI32 || t == XTIRTypeKindU32 || t == XTIRTypeKindI64 || t == XTIRTypeKindU64))
+        return nil;
+    return [NSString stringWithFormat:@"@%u.%u", self.fields[k].byteOffset, XTIRTypeKindByteWidth(t)];
+    }
+
+// The work item's index the grid's x and y come from: the same value and the
+// same width (and height) everywhere they are spelled.
+- (BOOL)gridFrom:(XTIROperand*)i width:(XTIROperand*)w height:(nullable XTIROperand*)h y:(BOOL)y
+    {
+    i = [self strip:i];
+    NSString* ws = [self scalarOf:w];
+    NSString* hs = h ? [self scalarOf:h] : nil;
+    if (i.kind != XTIROperandKindUse || !ws || (h && !hs))
+        return NO;
+    XTIRInsn* p = self.def[@(i.valueId)];
+    if (!p || p.opcode != XTIROpPhi)
+        return NO;
+    if (self.haveIv && (self.iv != i.valueId || ![self.W isEqualToString:ws]))
+        return NO;
+    self.haveIv = YES;
+    self.iv = i.valueId;
+    self.W = ws;
+    if (y)
+        {
+        if (self.haveY && (self.yWraps != (h != nil) || (h && ![self.H isEqualToString:hs])))
+            return NO;
+        self.haveY = YES;
+        self.yWraps = h != nil;
+        self.H = hs;
+        }
+    return YES;
+    }
+
+// 'k', 'x' or 'y' for the loop's counter and the grid's coordinates, else 0.
+- (unichar)varOf:(XTIROperand*)o
+    {
+    o = [self strip:o];
+    if (o.kind != XTIROperandKindUse)
+        return 0;
+    if (o.valueId == self.kv)
+        return 'k';
+    XTIRInsn* d = self.def[@(o.valueId)];
+    if (d && d.opcode == XTIROpURem && d.operands.count == 2)
+        {
+        XTIROperand* a = [self strip:d.operands[0]];
+        XTIRInsn* q = a.kind == XTIROperandKindUse ? self.def[@(a.valueId)] : nil;
+        if (q && q.opcode == XTIROpUDiv && q.operands.count == 2)
+            return [self gridFrom:q.operands[0] width:q.operands[1] height:d.operands[1] y:YES] ? 'y' : 0;
+        return [self gridFrom:d.operands[0] width:d.operands[1] height:nil y:NO] ? 'x' : 0;
+        }
+    if (d && d.opcode == XTIROpUDiv && d.operands.count == 2)
+        return [self gridFrom:d.operands[0] width:d.operands[1] height:nil y:YES] ? 'y' : 0;
+    return 0;
+    }
+
+// An index as an offset plus x, y and k each times a scalar, into terms
+// ("k" to its scalar, "o" to the offset). NO for anything else.
+- (BOOL)linear:(XTIROperand*)o into:(NSMutableDictionary<NSString*, NSString*>*)terms
+    {
+    o = [self strip:o];
+    unichar v = [self varOf:o];
+    if (v)
+        {
+        NSString* key = [NSString stringWithCharacters:&v length:1];
+        if (terms[key])
+            return NO;
+        terms[key] = @"1";
+        return YES;
+        }
+    NSString* s = [self scalarOf:o];
+    if (s)
+        {
+        if (terms[@"o"])
+            return NO;
+        terms[@"o"] = s;
+        return YES;
+        }
+    XTIRInsn* d = o.kind == XTIROperandKindUse ? self.def[@(o.valueId)] : nil;
+    if (!d || d.operands.count != 2)
+        return NO;
+    if (d.opcode == XTIROpAdd)
+        return [self linear:d.operands[0] into:terms] && [self linear:d.operands[1] into:terms];
+    unichar v0 = [self varOf:d.operands[0]];
+    unichar v1 = [self varOf:d.operands[1]];
+    NSString* scale = nil;
+    unichar var = 0;
+    if (d.opcode == XTIROpMul)
+        {
+        if (v0 && !v1)
+            {
+            var = v0;
+            scale = [self scalarOf:d.operands[1]];
+            }
+        else if (v1 && !v0)
+            {
+            var = v1;
+            scale = [self scalarOf:d.operands[0]];
+            }
+        }
+    else if (d.opcode == XTIROpShl && v0)
+        {
+        int64_t n = [self constOf:d.operands[1]];
+        var = v0;
+        scale = n >= 0 && n < 31 ? [NSString stringWithFormat:@"%lld", 1LL << n] : nil;
+        }
+    if (!var || !scale)
+        return NO;
+    NSString* key = [NSString stringWithCharacters:&var length:1];
+    if (terms[key])
+        return NO;
+    terms[key] = scale;
+    return YES;
+    }
+
+// The pointer field an element address is into, its index as terms, or -1.
+- (NSInteger)array:(XTIROperand*)addr elem:(XTIRTypeKind)fk terms:(NSMutableDictionary<NSString*, NSString*>*)terms
+    {
+    XTIRInsn* ea = addr.kind == XTIROperandKindUse ? self.def[@(addr.valueId)] : nil;
+    if (!ea || ea.opcode != XTIROpElementAddr || ea.operands.count != 2)
+        return -1;
+    NSInteger k = [self fieldLoaded:ea.operands[0]];
+    if (k < 0)
+        return -1;
+    XTIRType* t = self.fields[k].type;
+    if (t.kind != XTIRTypeKindPtr || t.pointeeType.kind != fk)
+        return -1;
+    return [self linear:ea.operands[1] into:terms] ? k : -1;
+    }
+
+@end
+
+static NSString* XTParMatMulWords(XTIRFunction* f)
+    {
+    XTIRType* selfT = f.paramTypes.count ? f.paramTypes[0] : nil;
+    XTIRLayout* lay = selfT.kind == XTIRTypeKindPtr ? selfT.pointeeType.layout : nil;
+    if (!lay || lay.fields.count < 3)
+        return @"";
+    XTParMM* m = [XTParMM new];
+    m.def = [NSMutableDictionary dictionary];
+    m.fields = lay.fields;
+    NSMutableDictionary<NSNumber*, XTIRBlock*>* blockOf = [NSMutableDictionary dictionary];
+    XTIRInsn* store = nil;
+    XTIRBlock* storeBlk = nil;
+    NSUInteger stores = 0, conds = 0;
+    for (XTIRBlock* b in f.blocks)
+        {
+        NSMutableArray<XTIRInsn*>* all = [NSMutableArray arrayWithArray:b.phiNodes];
+        [all addObjectsFromArray:b.instructions];
+        if (b.terminator)
+            [all addObject:b.terminator];
+        for (XTIRInsn* i in all)
+            {
+            switch (i.opcode)
+                {
+                case XTIROpPhi: case XTIROpConst: case XTIROpFieldAddr: case XTIROpLoad: case XTIROpElementAddr:
+                case XTIROpZExt: case XTIROpSExt: case XTIROpTrunc: case XTIROpBitcast: case XTIROpAdd:
+                case XTIROpMul: case XTIROpShl: case XTIROpURem: case XTIROpUDiv: case XTIROpFMul: case XTIROpFAdd:
+                case XTIROpICmp: case XTIROpBranch: case XTIROpReturn: case XTIROpFpExt:
+                    break;
+                case XTIROpStore:
+                    stores++;
+                    store = i;
+                    storeBlk = b;
+                    break;
+                case XTIROpCondBranch:
+                    conds++;
+                    break;
+                default:
+                    return @"";
+                }
+            if (i.result)
+                {
+                m.def[@(i.result.valueId)] = i;
+                blockOf[@(i.result.valueId)] = b;
+                }
+            }
+        }
+    if (stores != 1 || conds != 2 || store.operands.count != 3 || store.operands[1].kind != XTIROperandKindUse)
+        return @"";
+    // The stored value: the k loop's sum, a phi of +0.0 and the add.
+    XTIRInsn* sPhi = m.def[@(store.operands[1].valueId)];
+    XTIRTypeKind fk = sPhi.result.type.kind;
+    if (!sPhi || sPhi.opcode != XTIROpPhi || sPhi.operands.count != 4 || !(fk == XTIRTypeKindF32 || fk == XTIRTypeKindF64))
+        return @"";
+    XTIRBlock* zBlk = nil;
+    XTIRBlock* lBlk = nil;
+    XTIRInsn* fadd = nil;
+    for (NSUInteger q = 0; q < 4; q += 2)
+        {
+        XTIROperand* v = sPhi.operands[q + 1];
+        XTIRInsn* d = v.kind == XTIROperandKindUse ? m.def[@(v.valueId)] : nil;
+        // `double s = 0.0` is the f32 constant widened.
+        XTIRInsn* z = d;
+        if (z && z.opcode == XTIROpFpExt && z.result.type.kind == fk && z.operands.count == 1 &&
+            z.operands[0].kind == XTIROperandKindUse)
+            z = m.def[@(z.operands[0].valueId)];
+        BOOL zero = v.kind == XTIROperandKindImmF ? v.floatRawBytes == 0
+                  : (z && z.opcode == XTIROpConst && (z == d ? z.result.type.kind == fk : YES) && z.operands.count == 1 &&
+                     z.operands[0].kind == XTIROperandKindImmF && z.operands[0].floatRawBytes == 0);
+        if (zero && !zBlk)
+            zBlk = sPhi.operands[q].blockRef;
+        else if (d && d.opcode == XTIROpFAdd && !fadd)
+            {
+            fadd = d;
+            lBlk = sPhi.operands[q].blockRef;
+            }
+        }
+    if (!zBlk || !fadd || fadd.operands.count != 2)
+        return @"";
+    XTIROperand* prod = nil;
+    for (NSUInteger q = 0; q < 2; q++)
+        if (fadd.operands[q].kind == XTIROperandKindUse && fadd.operands[q].valueId == sPhi.result.valueId &&
+            fadd.operands[1 - q].kind == XTIROperandKindUse)
+            prod = fadd.operands[1 - q];
+    XTIRInsn* mul = prod ? m.def[@(prod.valueId)] : nil;
+    if (!mul || mul.opcode != XTIROpFMul || mul.operands.count != 2 || mul.result.type.kind != fk)
+        return @"";
+    XTIRInsn* ld[2];
+    for (NSUInteger q = 0; q < 2; q++)
+        {
+        XTIROperand* o = mul.operands[q];
+        ld[q] = o.kind == XTIROperandKindUse ? m.def[@(o.valueId)] : nil;
+        if (!ld[q] || ld[q].opcode != XTIROpLoad || ld[q].result.type.kind != fk || ld[q].operands.count < 1)
+            return @"";
+        }
+    // The k loop: its header holds the sum's phi and the counter's, and
+    // tests the counter against K; the body adds and branches back; the store
+    // follows the loop.
+    XTIRBlock* H = blockOf[@(sPhi.result.valueId)];
+    if (!H || H.phiNodes.count != 2)
+        return @"";
+    XTIRInsn* kPhi = H.phiNodes[0] == sPhi ? H.phiNodes[1] : H.phiNodes[0];
+    if (kPhi.operands.count != 4)
+        return @"";
+    XTIROperand* kInit = nil;
+    XTIROperand* kNext = nil;
+    for (NSUInteger q = 0; q < 4; q += 2)
+        {
+        if (kPhi.operands[q].blockRef == zBlk)
+            kInit = kPhi.operands[q + 1];
+        else if (kPhi.operands[q].blockRef == lBlk)
+            kNext = kPhi.operands[q + 1];
+        }
+    if (!kInit || !kNext || [m constOf:kInit] != 0)
+        return @"";
+    m.kv = kPhi.result.valueId;
+    XTIROperand* kn = [m strip:kNext];
+    XTIRInsn* inc = kn.kind == XTIROperandKindUse ? m.def[@(kn.valueId)] : nil;
+    if (!inc || inc.opcode != XTIROpAdd || inc.operands.count != 2)
+        return @"";
+    BOOL incOk = NO;
+    for (NSUInteger q = 0; q < 2; q++)
+        {
+        XTIROperand* a = [m strip:inc.operands[q]];
+        if (a.kind == XTIROperandKindUse && a.valueId == m.kv && [m constOf:inc.operands[1 - q]] == 1)
+            incOk = YES;
+        }
+    XTIRInsn* br = H.terminator;
+    if (!incOk || !br || br.opcode != XTIROpCondBranch || br.operands.count != 3 ||
+        br.operands[0].kind != XTIROperandKindUse || br.operands[1].blockRef != lBlk || br.operands[2].blockRef != storeBlk)
+        return @"";
+    XTIRInsn* cmp = m.def[@(br.operands[0].valueId)];
+    if (!cmp || cmp.opcode != XTIROpICmp || cmp.operands.count != 2 ||
+        !(cmp.predicate == XTIRICmpULT || cmp.predicate == XTIRICmpSLT))
+        return @"";
+    XTIROperand* c0 = [m strip:cmp.operands[0]];
+    NSString* K = [m scalarOf:cmp.operands[1]];
+    XTIRInsn* back = lBlk.terminator;
+    if (c0.kind != XTIROperandKindUse || c0.valueId != m.kv || !K || !back || back.opcode != XTIROpBranch ||
+        back.operands.count != 1 || back.operands[0].blockRef != H)
+        return @"";
+    // The three arrays and their indices.
+    NSMutableDictionary<NSString*, NSString*>* P = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString*, NSString*>* Q = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString*, NSString*>* C = [NSMutableDictionary dictionary];
+    NSInteger fp = [m array:ld[0].operands[0] elem:fk terms:P];
+    NSInteger fq = [m array:ld[1].operands[0] elem:fk terms:Q];
+    NSInteger fc = [m array:store.operands[0] elem:fk terms:C];
+    if (fp < 0 || fq < 0 || fc < 0 || !m.haveIv)
+        return @"";
+    // A is the one without x.
+    if (P[@"x"] && !Q[@"x"])
+        {
+        NSMutableDictionary<NSString*, NSString*>* tq = P;
+        P = Q;
+        Q = tq;
+        NSInteger tf = fp;
+        fp = fq;
+        fq = tf;
+        }
+    if (P[@"x"] || Q[@"y"] || !P[@"k"] || !Q[@"k"] || C[@"k"] || !C[@"x"] || !C[@"y"] || fc == fp || fc == fq)
+        return @"";
+    // The work item's counter starts at the run's lo and steps by one.
+    XTIRInsn* ivPhi = m.def[@(m.iv)];
+    if (ivPhi.operands.count != 4)
+        return @"";
+    BOOL fromLo = NO, steps = NO;
+    for (NSUInteger q = 0; q < 4; q += 2)
+        {
+        XTIROperand* v = [m strip:ivPhi.operands[q + 1]];
+        if ([m fieldLoaded:v] == 1)
+            fromLo = YES;
+        XTIRInsn* a = v.kind == XTIROperandKindUse ? m.def[@(v.valueId)] : nil;
+        if (a && a.opcode == XTIROpAdd && a.operands.count == 2)
+            for (NSUInteger r = 0; r < 2; r++)
+                {
+                XTIROperand* x = [m strip:a.operands[r]];
+                if (x.kind == XTIROperandKindUse && x.valueId == m.iv && [m constOf:a.operands[1 - r]] == 1)
+                    steps = YES;
+                }
+        }
+    if (!fromLo || !steps)
+        return @"";
+    NSString* (^t)(NSDictionary<NSString*, NSString*>*, NSString*) =
+        ^NSString*(NSDictionary<NSString*, NSString*>* d, NSString* key) {
+            return d[key] ?: @"0";
+        };
+    return [NSString stringWithFormat:@" mm=%u,%u,%u,%u,%@,%@,%@,%@,%@,%@,%@,%@,%@,%@,%@,%@",
+                                      XTIRTypeKindByteWidth(fk), lay.fields[fp].byteOffset, lay.fields[fq].byteOffset,
+                                      lay.fields[fc].byteOffset, m.W, m.yWraps ? m.H : @"-", K, t(P, @"o"), t(P, @"y"),
+                                      t(P, @"k"), t(Q, @"o"), t(Q, @"k"), t(Q, @"x"), t(C, @"o"), t(C, @"y"), t(C, @"x")];
+    }
+
 // The f4 element addresses the lowering formed: each ElementAddr instruction
 // to the element index it came from.
 static NSMapTable<XTIRInsn*, XTIRValue*>* XTIRF4Elements(void)
@@ -2101,6 +2512,7 @@ static BOOL gEmitsWGSL = NO;
                             stringByAppendingString:[[fc guardWordsIn:f guards:gParGuards[fcls]]
                                                         stringByAppendingString:[fc mergeWordsIn:f redOps:redOps fast:fast]]];
         meta = [meta stringByAppendingString:XTParPackWords(module, f)];
+        meta = [meta stringByAppendingString:XTParMatMulWords(f)];
         // A block writing f4 arrays: the parity its threads' first items take.
         if (gParPairs[fcls] && gParPairs[fcls].integerValue < 2)
             meta = [meta stringByAppendingFormat:@" pairs=%ld", (long)gParPairs[fcls].integerValue];
