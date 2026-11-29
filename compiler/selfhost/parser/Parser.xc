@@ -10284,12 +10284,19 @@ class Parser
             else warnAt(String.withCString("par-auto"), w, at);
         }
         if (made.count() == (u32)0) return false;
-        // The locals first in each iteration, then the body as it was.
+        // The locals first in each iteration, then the body as it was. The
+        // locals are placed at `at`, as the reference places them (they were
+        // at whichever token the parse had reached, which -g then gave their
+        // instructions); the block where the body is.
         Node* nb = mk((u16)nkBlock);
+        nb.setPos(inner.fileId(), inner.line(), inner.col());
+        Token* savedMkAt = _mkAt;
+        _mkAt = at;
         for (u32 i = (u32)0; i < made.count(); i = i + (u32)1) {
             Array* m = (Array*)made.get(i);
             nb.add(parTypedDecl((String*)m.get((u32)0), (String*)m.get((u32)1), parInt((i64)0)));
         }
+        _mkAt = savedMkAt;
         nb.add(inner);
         loop.setKid((u32)3, nb);
         return true;
