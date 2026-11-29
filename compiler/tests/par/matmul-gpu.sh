@@ -7,16 +7,18 @@
 # float blocks must carry the mm= word in every form, and then it runs with
 # XC_PAR=gpu and XC_MM_STRICT=1 (a speed block must give the fused chain):
 # its output must be the expected one, and XC_PAR_REPORT must say each f32
-# block (and on CUDA and Vulkan each f64 block) ran as tiles. With
+# block (and through CUDA or Vulkan each f64 block) ran as tiles. With
 # XC_PAR_MATMUL=0 the blocks' own kernels run instead, to the same output.
 #
 #   bash tests/par/matmul-gpu.sh                   # this Mac (Metal), bin/osx/xcc-xc
 #   REMOTE=<ssh host> ARCH=x86_64 GPU=cuda bash tests/par/matmul-gpu.sh
 #   REMOTE=<ssh host> ARCH=x86_64 GPU=vulkan bash tests/par/matmul-gpu.sh
-#   REMOTE=<ssh host> ARCH=arm64-linux GPU=vulkan STRICT=0 bash tests/par/matmul-gpu.sh
+#   REMOTE=<ssh host> ARCH=arm64-linux GPU=vulkan STRICT=0 F64=0 bash tests/par/matmul-gpu.sh
 #
 # STRICT=0 accepts the separate multiply and add for a speed block too: a
-# Raspberry Pi 5's V3D computes GLSL's Fma that way, as Vulkan allows.
+# Raspberry Pi 5's V3D computes GLSL's Fma that way, as Vulkan allows. F64=0
+# for a device without 64-bit floats (V3D), where the f64 block stays on the
+# CPU.
 #
 # REMOTE runs the build on a Linux machine with that GPU interface (the
 # program is copied to its /tmp). Run from compiler/. Exits non-zero on a
@@ -29,6 +31,7 @@ ARCH=${ARCH:-}
 REMOTE=${REMOTE:-}
 GPU=${GPU:-}
 STRICT=${STRICT:-1}
+F64=${F64:-1}
 [ -x "$XCC" ] || { echo "matmul-gpu: no compiler at $XCC"; exit 2; }
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/matmul-gpu.XXXXXX")
 trap 'rm -rf "${WORK:?}"' EXIT
@@ -42,9 +45,9 @@ if ! "$XCC" -q -H . -fpar-kernels=all ${ARCH:+-A "$ARCH"} -o "$WORK/mm" "$SRC" >
 fi
 
 # Three f32 blocks with four forms each (MSL, PTX, WGSL, SPIR-V), and an f64
-# block with a PTX form.
+# block with a PTX and a SPIR-V form.
 words=$(strings -n 8 "$WORK/mm" | grep -c '^// xcpar .* mm=')
-wantw=13
+wantw=14
 if [ "$words" -ne "$wantw" ]; then
     echo "FAIL: $words kernel headers carry mm=, not $wantw"
     fail=1
@@ -72,9 +75,10 @@ run() {   # run <env...>: the fixture's output in $WORK/out, the runtime's repor
     return $rc
 }
 
-# f32 blocks: 8 accuracy + 8 speed + 1 view; f64: 2 more through CUDA.
+# f32 blocks: 8 accuracy + 8 speed + 1 view; f64: 2 more through CUDA or
+# Vulkan.
 want=17
-[ -n "$REMOTE" ] && [ "${GPU:-cuda}" = cuda ] && want=19
+[ -n "$REMOTE" ] && [ "$F64" = 1 ] && want=19
 strict=
 [ "$STRICT" = 1 ] && strict=XC_MM_STRICT=1
 if ! run XC_PAR=gpu $strict XC_PAR_REPORT=1 || ! cmp -s "$WORK/out" "$EXP"; then

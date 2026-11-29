@@ -3,14 +3,15 @@
 // result is checked element by element, bit for bit, against the same sum
 // on the CPU in k order from +0.0: a separate multiply and add under
 // :goal(accuracy); under :goal(speed), the fused chain (the GPU's tiles) or
-// the separate one (a CPU without fused multiply-add). With XC_MM_STRICT set
-// (tests/par/matmul-gpu.sh, where every block runs on the GPU) the speed
-// blocks must give the fused chain. Sizes cover one element, the tile edges
-// (63, 64, 65, 127, 129, 257), no k at all, non-square shapes, offsets,
-// row strides wider than the matrix, a transposed B, and f64.
+// the separate one (x86-64's CPU threads, which keep a carried sum unfused).
+// With XC_MM_STRICT set (tests/par/matmul-gpu.sh, where every block runs on
+// the GPU) the speed blocks must give the fused chain. Sizes cover one
+// element, the tile edges (63, 64, 65, 127, 129, 257), no k at all,
+// non-square shapes, offsets, row strides wider than the matrix, a column
+// stride, a transposed B, and f64. Every write is provably disjoint; the one
+// warning is the f64 block's on Apple GPUs, which have no double.
 //
 //xtc-na: xt6502, m68k, arm9, wasm32 — no page-aligned helper there
-//xtc-warn: a 'par' block writes 'c' at an index computed from data
 //xtc-warn: this 'par' block runs on the CPU only, because it uses double, which Apple GPUs do not have
 #import "Stdio.xc"
 #import "Par.xc"
@@ -49,16 +50,19 @@ void mmFast(simd: float* a, simd: float* b, simd: float* c, u32 m, u32 n, u32 kk
     }
 
 // A view: A from row 3, column 2 of a wider matrix; B transposed (its rows are
-// C's columns); C at an offset, with a row stride wider than n.
-void mmView(simd: float* a, simd: float* b, simd: float* c, u32 m, u32 n, u32 kk, u32 lda, u32 ldb, u32 ldc)
+// C's columns); C at an offset, every other column of a matrix twice as wide.
+// The grid is a constant 129 x 65, so C's strides are constants the compiler can check:
+// 258 * y + 2 * x is twice the work item's index, and no two items write one
+// element.
+void mmView(simd: float* a, simd: float* b, simd: float* c, u32 m, u32 kk, u32 lda, u32 ldb)
     {
     u32 oa = (u32)3 * lda + (u32)2;
-    par mm_view :grid(n, m) :goal(accuracy)
+    par mm_view :grid(129, 65) :goal(accuracy)
         {
         float s = 0.0;
         for (u32 k = (u32)0; k < kk; k++)
             s = s + a[oa + par.y * lda + k] * b[par.x * ldb + k];
-        c[(u32)5 + par.y * ldc + par.x] = s;
+        c[(u32)5 + par.y * (u32)258 + par.x * (u32)2] = s;
         }
     }
 
@@ -66,7 +70,7 @@ void mmF64(simd: double* a, simd: double* b, simd: double* c, u32 m, u32 n, u32 
     {
     par mm_f64 :grid(n, m) :goal(accuracy)
         {
-        double s = 0.0;
+        double s = 0.0d;
         for (u32 k = (u32)0; k < kk; k++)
             s = s + a[par.y * kk + k] * b[k * n + par.x];
         c[par.y * n + par.x] = s;
@@ -133,11 +137,12 @@ void runF32(u32 m, u32 n, u32 kk)
     delete c;
     }
 
-void runView(u32 m, u32 n, u32 kk)
+void runView(u32 m, u32 kk)
     {
+    u32 n = (u32)129;
     u32 lda = kk + (u32)9;
     u32 ldb = kk + (u32)3;
-    u32 ldc = n + (u32)11;
+    u32 ldc = (u32)2 * n;
     simd: float* a = new float[(m + (u32)3) * lda];
     simd: float* b = new float[n * ldb];
     simd: float* c = new float[(u32)5 + m * ldc];
@@ -145,16 +150,20 @@ void runView(u32 m, u32 n, u32 kk)
     for (u32 i = (u32)0; i < (m + (u32)3) * lda; i++) a[i] = rnd(&st);
     for (u32 i = (u32)0; i < n * ldb; i++) b[i] = rnd(&st);
     for (u32 i = (u32)0; i < (u32)5 + m * ldc; i++) c[i] = 7.0;
-    mmView(a, b, c, m, n, kk, lda, ldb, ldc);
+    mmView(a, b, c, m, kk, lda, ldb);
     u32 bad = (u32)0;
     for (u32 i = (u32)0; i < m; i++) : serial
         for (u32 j = (u32)0; j < n; j++)
-            if (!same(c[(u32)5 + i * ldc + j], ref(a, (u32)3 * lda + (u32)2, lda, b, (u32)0, (u32)1, ldb, i, j, kk, false)))
+            if (!same(c[(u32)5 + i * ldc + (u32)2 * j], ref(a, (u32)3 * lda + (u32)2, lda, b, (u32)0, (u32)1, ldb, i, j, kk, false)))
                 bad = bad + (u32)1;
-    // The gaps between C's rows are not written.
+    // The elements between C's (the odd columns, and the offset) are not
+    // written.
+    for (u32 i = (u32)0; i < (u32)5; i++) : serial
+        if (c[i] != 7.0)
+            bad = bad + (u32)1;
     for (u32 i = (u32)0; i < m; i++) : serial
-        for (u32 j = n; j < ldc && (u32)5 + i * ldc + j < (u32)5 + m * ldc; j++)
-            if (c[(u32)5 + i * ldc + j] != 7.0)
+        for (u32 j = (u32)0; j < n; j++)
+            if (c[(u32)5 + i * ldc + (u32)2 * j + (u32)1] != 7.0)
                 bad = bad + (u32)1;
     Stdio.printf("view     %ux%ux%u: %u differ\n", m, n, kk, bad);
     delete a;
@@ -201,7 +210,7 @@ i32 main(void)
     runF32((u32)127, (u32)257, (u32)7);
     runF32((u32)40, (u32)50, (u32)0);
     runF32((u32)300, (u32)200, (u32)520);
-    runView((u32)65, (u32)129, (u32)77);
+    runView((u32)65, (u32)77);
     runF64((u32)65, (u32)129, (u32)63);
     runF64((u32)200, (u32)100, (u32)257);
     return 0;
