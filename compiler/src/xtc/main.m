@@ -3869,7 +3869,11 @@ static int linkArm9Shared(const char *argv0, XTCommandLineOptions *opts,
     if (selfHostByDefault(opts)) {
         NSString *ln = resolveSiblingTool(argv0, @"xcc-ln-arm9");
         NSString *rtDir = [support stringByAppendingPathComponent:@"arm9/runtime"];
-        NSArray<NSString *> *rt = @[@"rtgen-arm9.s", @"libxtgen-arm9.s", @"aeabi64.s"];
+        // The program entry (rtmain-arm9.s) is a program's only: a library has
+        // none, and carrying it made the library import xt_main, which the
+        // loader cannot resolve. As the port.
+        NSArray<NSString *> *rt = opts.emitLib ? @[@"rtgen-arm9.s", @"libxtgen-arm9.s", @"aeabi64.s"]
+                                               : @[@"rtmain-arm9.s", @"rtgen-arm9.s", @"libxtgen-arm9.s", @"aeabi64.s"];
         NSMutableArray<NSString *> *args = [NSMutableArray array];
         BOOL haveRt = (ln != nil);
         for (NSString *n in rt) {
@@ -4038,7 +4042,9 @@ static int linkArm9Objects(const char *argv0, XTCommandLineOptions *opts,
         NSString *rtDir = [support stringByAppendingPathComponent:@"arm9/runtime"];
         NSMutableArray<NSString *> *args = [NSMutableArray array];
         BOOL haveRt = (ln != nil);
-        for (NSString *n in @[@"rtgen-arm9.s", @"libxtgen-arm9.s", @"aeabi64.s"]) {
+        NSArray<NSString *> *rtObj = opts.emitLib ? @[@"rtgen-arm9.s", @"libxtgen-arm9.s", @"aeabi64.s"]
+                                                  : @[@"rtmain-arm9.s", @"rtgen-arm9.s", @"libxtgen-arm9.s", @"aeabi64.s"];
+        for (NSString *n in rtObj) {
             NSString *pth = [rtDir stringByAppendingPathComponent:n];
             if (![fm fileExistsAtPath:pth]) { haveRt = NO; break; }
             [args addObject:pth];

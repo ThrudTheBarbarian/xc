@@ -27,18 +27,11 @@
 // compiler: exactly the arrangement rtgen-linux.s has on x86-64. Regenerate with
 //   arm-none-eabi-gcc -mcpu=cortex-a9 -mfloat-abi=softfp -mfpu=vfpv3 -O2 -fPIC \
 //       -S -o support/arm9/runtime/rtgen-arm9.s <this file>
-// and check the result in.
+// and check the result in. The program entry `main` is in rtmain-arm9.c, linked
+// into a program only.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-
-extern int xt_main(void);
-void _xt_capture_args(int, char**);
-int main(int argc, char** argv)
-    {
-    _xt_capture_args(argc, argv);
-    return xt_main();
-    }
 
 uint16_t _xtc_count(void* o)
     {

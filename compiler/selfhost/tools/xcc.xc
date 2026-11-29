@@ -3603,7 +3603,7 @@ String* arm9ClassAllocStubs(String* prog)
 }
 
 // The XTOS loader looks up `_app_entry`, then `main`, and calls it as
-// `main(argc, argv)` — so the RUNTIME owns `main` (rtgen-arm9.s), records the
+// `main(argc, argv)` — so the RUNTIME owns `main` (rtmain-arm9.s), records the
 // two arguments an xtc `main(void)` cannot see, and calls the renamed xtc
 // entry. Line-wise and skipping string data, because unlike the Mach-O `_main`
 // the ELF symbol is spelled exactly like the word a `.asciz` might contain.
@@ -3749,6 +3749,9 @@ void emitArm9(DriverOptions* d, IRModule* mod)
     // namespaced apart, in the order the reference passes them.
     Array* srcs = new Array();
     Array* rtNames = new Array();
+    // The program entry, a program's only: a library has none, and carrying it
+    // made the library import xt_main, which the loader cannot resolve.
+    if (!d.emitLib()) rtNames.add((Object*)String.withCString("rtmain-arm9.s"));
     rtNames.add((Object*)String.withCString("rtgen-arm9.s"));
     rtNames.add((Object*)String.withCString("libxtgen-arm9.s"));
     rtNames.add((Object*)String.withCString("aeabi64.s"));
@@ -3899,6 +3902,7 @@ void linkObjectsArm9(DriverOptions* d)
 {
     Array* all = new Array();
     Array* rtNames = new Array();
+    if (!d.emitLib()) rtNames.add((Object*)String.withCString("rtmain-arm9.s"));
     rtNames.add((Object*)String.withCString("rtgen-arm9.s"));
     rtNames.add((Object*)String.withCString("libxtgen-arm9.s"));
     rtNames.add((Object*)String.withCString("aeabi64.s"));

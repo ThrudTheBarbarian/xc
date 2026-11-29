@@ -58,20 +58,6 @@
 	.eabi_attribute 18, 4
 	.file	"rt-arm9.c"
 	.text
-	.section	.text.startup,"ax",%progbits
-	.align	2
-	.global	main
-	.syntax unified
-	.arm
-	.type	main, %function
-main:
-	@ args = 0, pretend = 0, frame = 0
-	@ frame_needed = 0, uses_anonymous_args = 0
-	push	{r4, lr}
-	bl	_xt_capture_args
-	pop	{r4, lr}
-	b	xt_main
-	.size	main, .-main
 	.text
 	.align	2
 	.global	_xtc_count

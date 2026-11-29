@@ -71,7 +71,7 @@ declare -a FAILED
 # (private:docs/bugs/103). Nothing assembled these files until the arm9 link came
 # in-house, so nothing compared them.
 RT=support/arm9/runtime
-RT_FILES=("$RT/rtgen-arm9.s" "$RT/libxtgen-arm9.s" "$RT/aeabi64.s")
+RT_FILES=("$RT/rtmain-arm9.s" "$RT/rtgen-arm9.s" "$RT/libxtgen-arm9.s" "$RT/aeabi64.s")
 for one in "${RT_FILES[@]}" "ALL"; do
     if [ "$one" = ALL ]; then set -- "${RT_FILES[@]}"; label="the runtime, linked as one unit"
     else set -- "$one"; label=$one; fi
