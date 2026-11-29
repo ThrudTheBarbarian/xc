@@ -9,7 +9,7 @@
 // shifted by a row (through a temporary), and one in place with the same
 // layout. A float expression calling Math.sin keeps the CPU under the
 // default goal. f4 is read into f32 and written as a new result.
-//xtc-na: xt6502 — tensors are not available there
+//xtc-na: xt6502, m68k — tensors are not available on xt6502; on the ST the 64-bit tests hold eight 320 KB tensors at once, more than a 4 MB machine has free beside the program, and all of them together run past the simulator's two billion instructions
 #define ENABLE_64BIT 1
 #import "Stdio.xc"
 #import "Math.xc"
