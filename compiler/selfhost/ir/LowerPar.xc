@@ -423,6 +423,35 @@
     // tensor classes' methods, `__tensor_<T>_<R>$…`)? GPU kernels take no
     // tensor yet, so such a block runs on the CPU. As the reference's
     // XTParTouchesTensor.
+    // The module's functions by name (an Array of each name's, in order),
+    // built again when the module or its function list changes: the block
+    // checks looked a callee up by scanning every function, once per call.
+    final Map* parFuncsNamed()
+        {
+        Array* fs = _m.funcs();
+        if (_pfnIdx == (Map*)0 || _pfnIdxMod != _m || _pfnIdxArr != fs || _pfnIdxCount != fs.count())
+            {
+            _pfnIdx = new Map();
+            for (u32 i = (u32)0; i < fs.count(); i = i + (u32)1)
+                {
+                IRFunc* g = (IRFunc*)fs.get(i);
+                if (g.name() == (String*)0)
+                    continue;
+                Array* same = (Array*)_pfnIdx.get((Hashable*)g.name());
+                if (same == (Array*)0)
+                    {
+                    same = new Array();
+                    _pfnIdx.set((Hashable*)g.name(), (Object*)same);
+                    }
+                same.add((Object*)g);
+                }
+            _pfnIdxMod = _m;
+            _pfnIdxArr = fs;
+            _pfnIdxCount = fs.count();
+            }
+        return _pfnIdx;
+        }
+
     final bool parTouchesTensor(IRFunc* f, Map* seen)
         {
         if (f == 0 || seen.get((Hashable*)f.name()) != 0)
@@ -441,12 +470,11 @@
                     continue;
                 if (o.name().hasPrefix(String.withCString("__tensor_")))
                     return true;
-                for (u32 k = 0; k < _m.funcs().count(); k++)
-                    {
-                    IRFunc* g = (IRFunc*)_m.funcs().get(k);
-                    if (g.name().equals(o.name()) && parTouchesTensor(g, seen))
+                // The functions of that name, in the module's order.
+                Array* gs = (Array*)parFuncsNamed().get((Hashable*)o.name());
+                for (u32 k = 0; gs != (Array*)0 && k < gs.count(); k++)
+                    if (parTouchesTensor((IRFunc*)gs.get(k), seen))
                         return true;
-                    }
                 }
             }
         return false;

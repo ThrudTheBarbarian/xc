@@ -866,6 +866,11 @@ class ClassInfo
     // only the functions a copy can keep (parKernelSubset).
     String* _kSub;
     Array* _kChanged;
+    // parFuncsNamed's index and what it was built from.
+    Map* _pfnIdx;
+    IRModule* _pfnIdxMod;
+    Array* _pfnIdxArr;
+    u32 _pfnIdxCount;
     // Each block's tensor fields (field index -> its hidden `_d` field) for
     // the kernel module's par-tensor-fields pass, and what it did.
     Map* _ptfMap;
