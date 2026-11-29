@@ -25,16 +25,14 @@
 #   4. The weak lazy-link gate asked "does MY module use weak?". A library can
 #      register a weak ref to an APP object; the app, using no weak refs itself,
 #      freed it without zeroing the library's slot.  -> silent dangle.
-# Uses a PRIVATE loader build dir (build-xtc). The loader Makefile provides this
-# so two builds of the same tree can run at once without racing: sharing one
-# build dir means a `make` relinking libc.so while another packs it into a romfs embeds
-# a TORN FILE, and every artefact on disk looks fine afterwards because the loser of the
-# race rebuilt it. (That is what cost the dropbear/svr_opts night.)
-#
-# It still RELINKS the hosttest kernel in that private dir, so do not run it concurrently
-# with `make corpus` in THIS checkout — for the seconds the .elf is missing, every arm9
-# fixture in a running sweep fails with "kernel/libc absent", which reads exactly like a
-# 200-fixture compiler catastrophe and is nothing of the kind.
+# The arm9 leg builds its kernels in a PRIVATE copy of the loader's build dir
+# (XTC_ARM9_SYSROOT) with a private romfs overlay, both in a temporary dir
+# removed on exit, so it can run beside `make corpus` or another copy of
+# itself: the shared tree is only read. Sharing one build dir means a `make`
+# relinking libc.so while another packs it into a romfs embeds a TORN FILE
+# (that is what cost the dropbear/svr_opts night), and relinking the shared
+# kernel took its .elf away for the seconds of the link, failing every arm9
+# fixture of a running sweep with "kernel/libc absent".
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
 _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
@@ -81,98 +79,127 @@ else
   echo "SKIP  win64: no wine"
 fi
 
+# ── arm9: the pairs as .so files on the XTOS loader, under qemu ─────────────
+# Needs arm-none-eabi-gcc, qemu-system-arm and the loader tree (XTC_ARM9_SYSROOT
+# names its build dir). A host without them SKIPs, and says so; a host with
+# them FAILs when the kernel does not build or a case does not run. (An exit 0
+# with SKIP when the kernel was missing hid a kernel that no longer linked for
+# two days.)
 SR="${XTC_ARM9_SYSROOT:-}"
-LOADER="$(dirname "$SR")"
-XTC=bin/$XC_PLAT/xcc
-[ -f "$SR/freertos-hosttest.elf" ] || { echo "SKIP: no loader build at $SR (make -C $LOADER hosttest BUILD=$(basename "$SR"))"; exit 0; }
+LOADER=""; [ -n "$SR" ] && LOADER="$(dirname "$SR")"
+missing=""
+command -v arm-none-eabi-gcc >/dev/null 2>&1 || missing="$missing arm-none-eabi-gcc"
+command -v qemu-system-arm >/dev/null 2>&1 || missing="$missing qemu-system-arm"
+{ [ -n "$LOADER" ] && [ -f "$LOADER/Makefile" ]; } || missing="$missing the loader tree (XTC_ARM9_SYSROOT=${SR:-unset})"
+if [ -n "$missing" ]; then
+  echo "SKIP  arm9: this host is not provisioned (no$missing): the arm9 cross-module cases did NOT run"
+  exit 0
+fi
 
-# Run one .so on the loader and return exactly the program's stdout.
+# The loader finds DT_NEEDED libraries in the romfs (/Library/), so each case
+# bakes its libraries into a kernel. That kernel is built in a PRIVATE copy of
+# the loader's build dir, with a private romfs overlay, both removed on exit
+# however the script ends: the shared tree is only read. (Relinking in the
+# shared build dir took its .elf away for the seconds of the link, failing
+# every arm9 fixture of a sweep running beside it, and a failed case left its
+# library in the shared overlay.) The copy keeps the timestamps, so only the
+# romfs and the kernel are made again; on APFS it is a clone.
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+PB="$TMP/build"; OV="$TMP/overlay"
+if [ -d "$SR" ]; then
+  cp -Rpc "$SR" "$PB" 2>/dev/null || { rm -rf "$PB"; cp -Rp "$SR" "$PB"; }
+else
+  mkdir -p "$PB"
+fi
+mkdir -p "$OV/Library"
+[ -d "$LOADER/romfs-overlay" ] && cp -Rp "$LOADER/romfs-overlay/." "$OV/"
+rm -f "$OV/Library/libbmlib.so" "$OV/Library/libblib.so" "$OV/Library/libclib.so" \
+      "$OV/Library/libdclib.so" "$OV/Library/libProtoLib.so"
+
+# The kernel with these libraries (only) of this script's in /Library.
+kernel() {
+  rm -f "$OV/Library/libbmlib.so" "$OV/Library/libblib.so" "$OV/Library/libclib.so" \
+        "$OV/Library/libdclib.so" "$OV/Library/libProtoLib.so"
+  cp "$@" "$OV/Library/"
+  if ! make -C "$LOADER" hosttest BUILD="$PB" ROMFS_OVERLAY="$OV" > "$TMP/make.log" 2>&1 \
+     || [ ! -f "$PB/freertos-hosttest.elf" ]; then
+    echo "FAIL  arm9: the hosttest kernel does not build (make -C $LOADER hosttest)"
+    tail -20 "$TMP/make.log"
+    exit 1
+  fi
+}
+
+# Build one arm9 .so with each compiler, each into its own dir (where its own
+# libraries are found), and require the two images byte for byte the same, as
+# the win64 leg does. The runs below use the reference's ($TMP/xcc).
+build() {  # build <name.so> <source> [flags...]
+  local out=$1 src=$2 c; shift 2
+  for c in xcc xcc-xc; do
+    mkdir -p "$TMP/$c"
+    bin/$XC_PLAT/$c -A arm9 -L "$SR" -L "$TMP/$c" "$@" -o "$TMP/$c/$out" "$src" -q 2>"$TMP/build.err" \
+      || { echo "FAIL  arm9: $c could not build $out from $src"; grep -v 'BSP not found' "$TMP/build.err" | head -5; exit 1; }
+  done
+  cmp -s "$TMP/xcc/$out" "$TMP/xcc-xc/$out" || { echo "FAIL  arm9: the two compilers' $out differ"; exit 1; }
+}
+
+# Run one .so on the loader and return exactly the program's stdout (the
+# kernel's own boot lines, the shell's banner and prompt dropped).
 run_prog() {
   printf 'runhost %s\nexit\n' "$1" \
     | timeout 120 qemu-system-arm -M xilinx-zynq-a9 -display none -no-reboot -m 1024 \
         -chardev stdio,id=sh0 -semihosting-config enable=on,target=native,chardev=sh0 \
-        -kernel "$SR/freertos-hosttest.elf" 2>/dev/null \
+        -kernel "$PB/freertos-hosttest.elf" 2>/dev/null \
     | sed -e 's/^xtos\$ *//' \
-    | sed -e '/XTOS shell/d' -e '/^bye$/d' -e '/^$/d'
+    | sed -e '/XTOS shell/d' -e '/^bye$/d' -e '/^$/d' -e '/^\[random\] /d'
 }
 
-TMP=$(mktemp -d)
-$XTC -A arm9 --emit-lib -L "$SR" -o "$TMP/libbmlib.so" tests/crossmod/bmlib.xc -q
-$XTC -A arm9          -L "$SR" -L "$TMP" -o "$TMP/client.so" tests/crossmod/client.xc -q
+# check <name> <want> <got>: PASS, or FAIL with both.
+check() {
+  if [ "$3" = "$2" ]; then
+    echo "PASS  $1"
+  else
+    echo "FAIL  $1"; echo "--- want:"; echo "$2"; echo "--- got:"; echo "$3"; exit 1
+  fi
+}
 
-# The loader finds DT_NEEDED libs in the romfs (/Library/), so the lib must be
-# baked into the kernel.
-cp "$TMP/libbmlib.so" "$LOADER/romfs-overlay/Library/"
-make -C "$LOADER" hosttest BUILD="$(basename "$SR")" >/dev/null 2>&1
-
+build libbmlib.so tests/crossmod/bmlib.xc --emit-lib
+build client.so tests/crossmod/client.xc
+kernel "$TMP/xcc/libbmlib.so"
 # NB: no `echo __XB__` markers. A private romfs has no /bin/echo (the shared build/
 # only had one because other targets had populated it), and the markers then silently
 # produced NO output at all — which looked exactly like the program failing.
 # The program's output runs from the prompt after `runhost` to the `bye` on exit.
-GOT=$(run_prog "$TMP/client.so")
-
-rm -f "$LOADER/romfs-overlay/Library/libbmlib.so"
-if [ "$GOT" = "$(cat tests/crossmod/expected.out)" ]; then
-  echo "PASS  cross-module bound methods"
-else
-  echo "FAIL  cross-module bound methods"; echo "--- want:"; cat tests/crossmod/expected.out; echo "--- got:"; echo "$GOT"; rm -f "$LOADER/romfs-overlay/Library/libblib.so" "$LOADER/romfs-overlay/Library/libclib.so"; exit 1
-fi
+check "cross-module bound methods" "$(cat tests/crossmod/expected.out)" "$(run_prog "$TMP/xcc/client.so")"
 
 # ── Two INDEPENDENT libraries, and a class conforming to a protocol from each ──
 # The case a flat program-global vtable slot cannot express: both number their
 # protocols from the same base, because neither can know the other exists.
-$XTC -A arm9 --emit-lib -L "$SR" -o "$TMP/libblib.so" tests/crossmod/blib.xc -q
-$XTC -A arm9 --emit-lib -L "$SR" -o "$TMP/libclib.so" tests/crossmod/clib.xc -q
-$XTC -A arm9 -L "$SR" -L "$TMP" -o "$TMP/twolibs.so" tests/crossmod/twolibs.xc -q
-cp "$TMP/libblib.so" "$TMP/libclib.so" "$LOADER/romfs-overlay/Library/"
-make -C "$LOADER" hosttest BUILD="$(basename "$SR")" >/dev/null 2>&1
-
-GOT2=$(run_prog "$TMP/twolibs.so")
-
-rm -f "$LOADER/romfs-overlay/Library/libblib.so" "$LOADER/romfs-overlay/Library/libclib.so"
-if [ "$GOT2" = "$(cat tests/crossmod/twolibs.expected.out)" ]; then
-  echo "PASS  two independent libraries (protocol itable)"
-else
-  echo "FAIL  two independent libraries (protocol itable)"; echo "--- want:"; cat tests/crossmod/twolibs.expected.out; echo "--- got:"; echo "$GOT2"; exit 1
-fi
+build libblib.so tests/crossmod/blib.xc --emit-lib
+build libclib.so tests/crossmod/clib.xc --emit-lib
+build twolibs.so tests/crossmod/twolibs.xc
+kernel "$TMP/xcc/libblib.so" "$TMP/xcc/libclib.so"
+check "two independent libraries (protocol itable)" "$(cat tests/crossmod/twolibs.expected.out)" "$(run_prog "$TMP/xcc/twolibs.so")"
 
 # ── #9 conformance downcast across a .so: the library downcasts a CLIENT class it
 # never saw to an imported protocol (the nib-loader shape). The id comes from the
 # protocol name, so a client Widget<Pingable> is recognised; a non-vtable Plain is
 # safely rejected (not crashed).
-$XTC -A arm9 --emit-lib -L "$SR" -o "$TMP/libdclib.so" tests/crossmod/dclib.xc -q
-$XTC -A arm9 -L "$SR" -L "$TMP" -o "$TMP/dcclient.so" tests/crossmod/dcclient.xc -q
-cp "$TMP/libdclib.so" "$LOADER/romfs-overlay/Library/"
-make -C "$LOADER" hosttest BUILD="$(basename "$SR")" >/dev/null 2>&1
-
-GOT3=$(run_prog "$TMP/dcclient.so")
-
-rm -f "$LOADER/romfs-overlay/Library/libdclib.so"
-if [ "$GOT3" = "$(cat tests/crossmod/dc.expected.out)" ]; then
-  echo "PASS  conformance downcast (Object* -> protocol) across a .so"
-else
-  echo "FAIL  conformance downcast (Object* -> protocol) across a .so"; echo "--- want:"; cat tests/crossmod/dc.expected.out; echo "--- got:"; echo "$GOT3"; exit 1
-fi
+build libdclib.so tests/crossmod/dclib.xc --emit-lib
+build dcclient.so tests/crossmod/dcclient.xc
+kernel "$TMP/xcc/libdclib.so"
+check "conformance downcast (Object* -> protocol) across a .so" "$(cat tests/crossmod/dc.expected.out)" "$(run_prog "$TMP/xcc/dcclient.so")"
 
 # ── The prelude protocols, Object and String across a .so: the library calls
 # them on objects its client made (protocols.sh runs the same pair on arm64,
 # wasm32 and x86_64). arm9 has always dispatched a protocol through the itable;
 # what this checks there is the client adopting the library's slots for the
 # prelude classes, without which `a.equals(b)` on an `Object*` called 0.
-$XTC -A arm9 --emit-lib -L "$SR" -o "$TMP/libProtoLib.so" tests/crossmod/protolib.xc -q
-$XTC -A arm9 -L "$SR" -L "$TMP" -o "$TMP/protoclient.so" tests/crossmod/protoclient.xc -q
-$XTC -A arm9 -L "$SR" -L "$TMP" -o "$TMP/protosub.so" tests/crossmod/protosub.xc -q
-cp "$TMP/libProtoLib.so" "$LOADER/romfs-overlay/Library/"
-make -C "$LOADER" hosttest BUILD="$(basename "$SR")" >/dev/null 2>&1
-
-GOT4=$(run_prog "$TMP/protoclient.so")
-GOT5=$(run_prog "$TMP/protosub.so")
-
-rm -f "$LOADER/romfs-overlay/Library/libProtoLib.so"
-WANT4=$'own=2\nlib-hash=77\nlib-cmp=1\nlib-obj=1\nlib-bound=77\nlib-len=5\napp-hash=22\napp-cmp=0\napp-obj=0'
-WANT5=$'own=2\nlib-hash=99\nlib-cmp=1\nlib-obj=1\nlib-bound=99\napp-hash=99\napp-box=99'
-if [ "$GOT4" = "$WANT4" ] && [ "$GOT5" = "$WANT5" ]; then
-  echo "PASS  prelude protocols, Object and String across a .so"
-else
-  echo "FAIL  prelude protocols, Object and String across a .so"; echo "--- got:"; echo "$GOT4"; echo "$GOT5"; exit 1
-fi
+build libProtoLib.so tests/crossmod/protolib.xc --emit-lib
+build protoclient.so tests/crossmod/protoclient.xc
+build protosub.so tests/crossmod/protosub.xc
+kernel "$TMP/xcc/libProtoLib.so"
+check "prelude protocols, Object and String across a .so (client)" \
+  $'own=2\nlib-hash=77\nlib-cmp=1\nlib-obj=1\nlib-bound=77\nlib-len=5\napp-hash=22\napp-cmp=0\napp-obj=0' "$(run_prog "$TMP/xcc/protoclient.so")"
+check "prelude protocols, Object and String across a .so (subclass)" \
+  $'own=2\nlib-hash=99\nlib-cmp=1\nlib-obj=1\nlib-bound=99\napp-hash=99\napp-box=99' "$(run_prog "$TMP/xcc/protosub.so")"

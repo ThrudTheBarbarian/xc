@@ -162,7 +162,12 @@ class MyDel<VDel>
     VApp* a = new VApp();
     Stdio.printf("vt-direct=%d\n", a.boot()); // 200 — devirtualised; always worked
     Stdio.printf("vt-self=%d\n", a.run());    // 200 — the LIBRARY's own virtual self-call
-    a.setDel((VDel*)new MyDel());
+    // Held here: VApp's `del` is weak, so a temporary passed straight in is
+    // released after the statement and the field zeroes (callDel then gives 0,
+    // rightly). This case is about the library calling the client through a
+    // protocol, not about weak lifetime.
+    MyDel* md = new MyDel();
+    a.setDel((VDel*)md);
     Stdio.printf("vt-del=%d\n", a.callDel()); // 77  — library -> client, via a protocol
     }
 
