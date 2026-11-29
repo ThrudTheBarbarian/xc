@@ -10953,6 +10953,46 @@ class Sema
         for (u32 q = (u32)0; q < rl0.count(); q = q + (u32)1)
             rlabs.add(rl0.get(q));
         Vtable.sortStrings(rlabs);
+        // What each root label names (its slot, class and method) depends on
+        // the label alone, so it is found once here rather than for every
+        // class: a unit with many par blocks has hundreds of classes.
+        Array* rSlots = new Array();
+        Array* rClss = new Array();
+        Array* rMeths = new Array();
+        for (u32 li = (u32)0; li < rlabs.count(); li = li + (u32)1)
+            {
+            String* L = (String*)rlabs.get(li);
+            if (_vt.isChainLabel(L))
+                continue;
+            Object* slObj = _vt.slotForLabel(L);
+            if (slObj == 0)
+                continue;
+            String* rootKey = (String*)0;
+            String* rootClsName = labelSplit(L, &rootKey);
+            if (rootClsName == 0)
+                continue;
+            Node* rootCls = (Node*)_classes.get((Hashable*)rootClsName);
+            if (rootCls == 0)
+                continue;
+            Node* rootMethod = (Node*)0;
+            for (u32 k = (u32)0; k < rootCls.kidCount(); k = k + (u32)1)
+                {
+                Node* m = rootCls.kid(k);
+                if (m.kind() != (u16)nkMethodDecl)
+                    continue;
+                String* key = m.sym() == 0 ? m.name() : m.sym();
+                if (key.equals(rootKey))
+                    {
+                    rootMethod = m;
+                    k = rootCls.kidCount();
+                    }
+                }
+            if (rootMethod == 0)
+                continue;
+            rSlots.add(slObj);
+            rClss.add((Object*)rootCls);
+            rMeths.add((Object*)rootMethod);
+            }
         Array* names = _classes.allKeys();
         for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
             {
@@ -10969,36 +11009,11 @@ class Sema
             for (u32 q = (u32)0; q < _vt.total(); q = q + (u32)1)
                 ssyms.add((Object*)String.withCString(""));
             Map* filled = new Map(); // slot -> true, this class
-            for (u32 li = (u32)0; li < rlabs.count(); li = li + (u32)1)
+            for (u32 li = (u32)0; li < rSlots.count(); li = li + (u32)1)
                 {
-                String* L = (String*)rlabs.get(li);
-                if (_vt.isChainLabel(L))
-                    continue;
-                Object* slObj = _vt.slotForLabel(L);
-                if (slObj == 0)
-                    continue;
-                String* rootKey = (String*)0;
-                String* rootClsName = labelSplit(L, &rootKey);
-                if (rootClsName == 0)
-                    continue;
-                Node* rootCls = (Node*)_classes.get((Hashable*)rootClsName);
-                if (rootCls == 0)
-                    continue;
-                Node* rootMethod = (Node*)0;
-                for (u32 k = (u32)0; k < rootCls.kidCount(); k = k + (u32)1)
-                    {
-                    Node* m = rootCls.kid(k);
-                    if (m.kind() != (u16)nkMethodDecl)
-                        continue;
-                    String* key = m.sym() == 0 ? m.name() : m.sym();
-                    if (key.equals(rootKey))
-                        {
-                        rootMethod = m;
-                        k = rootCls.kidCount();
-                        }
-                    }
-                if (rootMethod == 0)
-                    continue;
+                Object* slObj = rSlots.get(li);
+                Node* rootCls = (Node*)rClss.get(li);
+                Node* rootMethod = (Node*)rMeths.get(li);
                 bool descends = false;
                 Node* dc = cls;
                 while (dc != 0)
