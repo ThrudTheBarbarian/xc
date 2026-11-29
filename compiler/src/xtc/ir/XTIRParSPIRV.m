@@ -776,6 +776,32 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
     return spvNarrowSigned(r.pointee) ? [self spvCanon:wv type:r.pointee] : wv;
     }
 
+// A bool value stored to an integer element (a `(u8)b` the lowering leaves
+// as the bool itself): its 0 or 1 selected first, in the 32-bit form a narrow
+// store takes or in the element's own type.
+- (uint32_t)boolAsInt:(XTIROperand*)vo recipe:(XTSpvRecipe*)r value:(uint32_t)v
+    {
+    if (!v || vo.kind != XTIROperandKindUse)
+        return v;
+    XTIRType* vt = [self spvValType:vo.valueId type:[self typeOf:vo.valueId]];
+    if (vt.kind != XTIRTypeKindBool || r.pointee.kind == XTIRTypeKindBool)
+        return v;
+    if (r.wordShift || r.bytes || r.words)
+        {
+        uint32_t u32t = [self.spv typeInt:32];
+        uint32_t one = [self.spv u32:1];
+        uint32_t zero = [self.spv u32:0];
+        return [self emit:SpvOpSelect type:u32t args:@[ @(v), @(one), @(zero) ]];
+        }
+    uint32_t t = [self spvType:r.pointee];
+    if (!t || spvIsFloat(r.pointee))
+        return 0;
+    BOOL wide = r.pointee.kind == XTIRTypeKindI64 || r.pointee.kind == XTIRTypeKindU64;
+    uint32_t one = [self.spv constant:t bits:1 wide:wide];
+    uint32_t zero = [self.spv constant:t bits:0 wide:wide];
+    return [self emit:SpvOpSelect type:t args:@[ @(v), @(one), @(zero) ]];
+    }
+
 - (BOOL)byteStore:(XTSpvRecipe*)r value:(uint32_t)v
     {
     uint32_t p = [self byteAddress:r];
@@ -1448,7 +1474,7 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
             XTSpvRecipe* r = self.sf.recipeOf[@(i.operands[0].valueId)];
             if (!r)
                 return NO;
-            uint32_t v = [self value:i.operands[1] type:r.pointee];
+            uint32_t v = [self boolAsInt:i.operands[1] recipe:r value:[self value:i.operands[1] type:r.pointee]];
             if (r.wordShift)
                 return v && [self fieldStore:r value:v];
             if (r.bytes)

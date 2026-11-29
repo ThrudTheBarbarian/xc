@@ -329,6 +329,25 @@
         return true;
         }
 
+    // A bool value stored to an integer element (a `(u8)b` the lowering
+    // leaves as the bool itself): its 0 or 1 selected first, in the 32-bit
+    // form a narrow store takes or in the element's own type. A bool is no
+    // operand of OpUConvert or of a store to an integer.
+    final u32 spvBoolAsInt(IROperand* vo, SpvRecipe* r, u32 v)
+        {
+        if (v == (u32)0 || vo.kind() != (u8)OPK_USE || vo.val() == (IRValue*)0)
+            return v;
+        if (!IRType.is(spvValType(vo.val()), tyBool) || IRType.is(r.pointee, tyBool))
+            return v;
+        if (r.wordShift != (u32)0 || r.bytes || r.words)
+            return spvEmitR((u32)SPV_SELECT, _sMod.typeInt((u32)32), spvA3(v, _sMod.u32c((u32)1), _sMod.u32c((u32)0)));
+        u32 one = spvImm((i64)1, r.pointee);
+        u32 zero = spvImm((i64)0, r.pointee);
+        if (one == (u32)0 || zero == (u32)0)
+            return (u32)0;
+        return spvEmitR((u32)SPV_SELECT, spvType(r.pointee), spvA3(v, one, zero));
+        }
+
     // An element of a buffer of 8-bit integers (#7): its address, a plain
     // load widened to the value's 32-bit form (sign-extended for I8, 0 or 1
     // compared for Bool), and a plain store of the low byte.
@@ -958,7 +977,8 @@
             if (o0.kind() != (u8)OPK_USE || o0.val() == (IRValue*)0) return false;
             SpvRecipe* r = (SpvRecipe*)_spvFn.recipeOf.get((Hashable*)self.mslKey(o0.val()));
             if (r == (SpvRecipe*)0) return false;
-            u32 v = spvValue((IROperand*)ip.ops().get((u32)1), r.pointee);
+            IROperand* vo = (IROperand*)ip.ops().get((u32)1);
+            u32 v = spvBoolAsInt(vo, r, spvValue(vo, r.pointee));
             if (r.wordShift != (u32)0)
                 return v != (u32)0 && spvFieldStore(r, v);
             if (r.bytes)

@@ -748,8 +748,17 @@
             if (parSinitFlag(o0)) return true;
             WgRecipe* r = (WgRecipe*)_wf.recipeOf.get((Hashable*)self.mslKey(o0.val()));
             if (r == (WgRecipe*)0) return false;
-            String* v = wgValue((IROperand*)ip.ops().get((u32)1), r.pointee);
+            IROperand* vo = (IROperand*)ip.ops().get((u32)1);
+            String* v = wgValue(vo, r.pointee);
             if (v == (String*)0) return false;
+            // A bool value stored to an integer element (a `(u8)b` the
+            // lowering leaves as the bool itself): its 0 or 1 as a u32 or i32.
+            if (vo.kind() == (u8)OPK_USE && IRType.is(vo.val().ty(), tyBool) && !IRType.is(r.pointee, tyBool))
+                {
+                String* it = r.words ? self.spvS("u32") : wgType(r.pointee);
+                if (it == (String*)0) return false;
+                v = String.withFormat("%s(%s)", it.cString(), v.cString());
+                }
             if (r.words)
                 {
                 String* w = wgWord(r);

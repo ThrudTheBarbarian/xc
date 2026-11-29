@@ -1043,6 +1043,16 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
             NSString* v = [self wgValue:i.operands[1] type:r.pointee];
             if (!v)
                 return NO;
+            // A bool value stored to an integer element (a `(u8)b` the
+            // lowering leaves as the bool itself): its 0 or 1 as a u32 or i32.
+            if (i.operands[1].kind == XTIROperandKindUse && [self typeOf:i.operands[1].valueId].kind == XTIRTypeKindBool
+                && r.pointee.kind != XTIRTypeKindBool)
+                {
+                NSString* it = r.words ? @"u32" : wgType(r.pointee);
+                if (!it)
+                    return NO;
+                v = [NSString stringWithFormat:@"%@(%@)", it, v];
+                }
             if (r.words)
                 {
                 // Clear the element's bits in its word, then set them: two
