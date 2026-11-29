@@ -1,0 +1,19 @@
+q: offset 0 shape 3 72 stride 72 1, scales offset 0 shape 3 3 stride 3 1
+q[.., 32..64]: offset 32 shape 3 32 stride 72 1, scales offset 1 shape 3 1 stride 3 1
+  differ 0
+q[1.., 64..]: offset 136 shape 2 8 stride 72 1, scales offset 5 shape 2 1 stride 3 1
+  differ 0
+q[1...2, ..]: offset 72 shape 2 72 stride 72 1, scales offset 3 shape 2 3 stride 3 1
+q[2, 32..]: offset 176 shape 40, scales offset 7 shape 2; 4.000000 4.000000
+through the view: q[2, 32] 3.000000
+q[.., 20..50]: offset 0 shape 3 30 stride 30 1, scales offset 0 shape 3 1 stride 1 1
+  as the cast of its values: 0 differ
+  q[0, 20] 4.000000 c1[0, 0] 6.000000
+q[.., 32..33]: offset 0 shape 3 1 stride 1 1, scales offset 0 shape 3 1 stride 1 1
+q.copy(): offset 0 shape 3 72 stride 72 1, scales offset 0 shape 3 3 stride 3 1
+  differ 0
+elements shape 3 72, scales shape 3 3; q[1, 70] -6.000000 = -3.000000 x 2^(128 - 127)
+axis 0: scales shape 3 3 stride 3 1
+t[.., 2]: shape 70 stride 3, scales shape 3 stride 3; 3.000000 3.000000
+t[32.., 1..]: offset 97 shape 38 2; -6.000000 -6.000000
+t[5..40, ..]: offset 0 shape 35 3, scales shape 2 3
