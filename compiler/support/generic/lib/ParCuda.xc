@@ -121,6 +121,8 @@ i64 gParCuUpGen[52];           // and the block's generation it copied
 // park), so nothing is shared. At most PAR_CU_PARK of them, the least
 // recently used given up first, within a quarter of the card's free memory.
 #define PAR_CU_PARK 8
+// A resident block whose copy is in park entry p is kept in slot PAR_CU_RES_PARK + p.
+#define PAR_CU_RES_PARK 64
 pointer gParCuParkHost[8];
 i64 gParCuParkLen[8];
 i64 gParCuParkGen[8];
@@ -443,6 +445,27 @@ class ParCuda
         return (i32)-1;
         }
 
+    // The block resident in slot k, about to take another block, kept on the
+    // device in the park instead of copied back (#846): an output replaced
+    // by the next result (`e = a * 2.0` again) is often freed before anything
+    // reads it. False when the park cannot take it; the caller fetches it.
+    static bool parkResident(u32 k, pointer res)
+        {
+        u64 d = gParCuDev[k];
+        if (gParCuUpHost[k] != res || d == (u64)0)
+            return false;
+        ParCuda.parkSlot(k);
+        // The entry that took this slot's memory: another entry may hold a
+        // block freed before that had the same address.
+        for (u32 p = (u32)0; p < (u32)PAR_CU_PARK; p = p + (u32)1)
+            if (gParCuParkDev[p] == d && gParCuParkHost[p] == res)
+                {
+                ParDevice.residentMoved(res, (u32)PAR_CU_RES_PARK + p);
+                return true;
+                }
+        return false;
+        }
+
     // Slot k's watched copy into the park (the least recently parked entry
     // given up for it, and others while the park is over its budget); the
     // slot is left with no device memory. A slot with no watched copy, or a
@@ -491,6 +514,11 @@ class ParCuda
                 }
             if (oldest < (i32)0)
                 return;   // nothing to give up: the slot keeps its memory
+            // A block resident in this entry has its only copy here: back
+            // to the host first (#846).
+            pointer kept = ParDevice.residentIn(owner(), (u32)PAR_CU_RES_PARK + (u32)oldest);
+            if (kept != (pointer)0)
+                ParDevice.fetchResident(kept, false);
             held = held - gParCuParkCap[oldest];
             _free(gParCuParkDev[oldest]);
             gParCuParkHost[oldest] = (pointer)0;
@@ -515,7 +543,7 @@ class ParCuda
         // another block resident in this slot, or this block resident in
         // another, comes back first.
         pointer res = ParDevice.residentIn(owner(), k);
-        if (res != (pointer)0 && res != host)
+        if (res != (pointer)0 && res != host && !ParCuda.parkResident(k, res))
             ParDevice.fetchResident(res, false);
         if (host != (pointer)0 && res != host)
             ParDevice.fetchResident(host, false);
@@ -731,6 +759,12 @@ class ParCuda
         {
         if (_ctxSetCurrent != (cuCtxSetCurrent_t*)0)
             _ctxSetCurrent(_ctx);
+        if (k >= (u32)PAR_CU_RES_PARK)
+            {
+            u32 p = k - (u32)PAR_CU_RES_PARK;
+            return p < (u32)PAR_CU_PARK && gParCuParkDev[p] != (u64)0
+                   && _toHost(host, gParCuParkDev[p], (u64)bytes) == (i32)0;
+            }
         return _toHost(host, gParCuDev[k], (u64)bytes) == (i32)0;
         }
 
@@ -801,6 +835,16 @@ class ParCuda
                 gParCuUpLen[k] = (i64)0;
                 }
         ParDevice.dropResident(payload);
+        // Its parked copies go with it (a later block at the same address
+        // must not take them for its own).
+        for (u32 p = (u32)0; p < (u32)PAR_CU_PARK; p = p + (u32)1)
+            if (gParCuParkHost[p] == payload && gParCuParkDev[p] != (u64)0)
+                {
+                _free(gParCuParkDev[p]);
+                gParCuParkHost[p] = (pointer)0;
+                gParCuParkDev[p] = (u64)0;
+                gParCuParkCap[p] = (i64)0;
+                }
         for (u32 i = (u32)0; i < (u32)PAR_CU_REG; i = i + (u32)1)
             if (gParCuRegHost[i] == payload)
                 {
@@ -2316,7 +2360,10 @@ class ParCudaResident : ParResidentOwner
         }
     void fetchedBack(u32 slot, pointer host)
         {
-        gParCuUpGen[slot] = ParDevice.generation(host);
+        if (slot >= (u32)PAR_CU_RES_PARK)
+            gParCuParkGen[slot - (u32)PAR_CU_RES_PARK] = ParDevice.generation(host);
+        else
+            gParCuUpGen[slot] = ParDevice.generation(host);
         }
     }
 

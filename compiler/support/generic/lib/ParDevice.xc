@@ -2210,6 +2210,17 @@ class ParDevice
         return (pointer)0;
         }
 
+    // The resident block host now kept in another of its owner's slots (a
+    // device's copy moved, #846): its fetch reads from there.
+    static void residentMoved(pointer host, u32 slot)
+        {
+        resLock();
+        for (u32 i = (u32)0; i < (u32)PAR_RES; i = i + (u32)1)
+            if (gParResHost[i] == host)
+                gParResSlot[i] = slot;
+        resUnlock();
+        }
+
     // Keep host (bytes long) resident in owner's slot: parked, so the next
     // host access fetches it. False when it cannot be parked (or no entry is
     // free): the caller then copies it back as usual.
