@@ -862,6 +862,9 @@ class ClassInfo
     // and the functions the variant's copy changed. As the reference's
     // kernelModuleFrom:printed:trips:changed:.
     String* _kPrinted;
+    // The part of it the later copies are parsed from: the module's head and
+    // only the functions a copy can keep (parKernelSubset).
+    String* _kSub;
     Array* _kChanged;
     // Each block's tensor fields (field index -> its hidden `_d` field) for
     // the kernel module's par-tensor-fields pass, and what it did.

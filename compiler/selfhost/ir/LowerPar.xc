@@ -3072,6 +3072,7 @@
     final IRModule* parKernelModule()
         {
         _kPrinted = (String*)0;
+        _kSub = (String*)0;
         return parKernelModuleV((u32)0);
         }
 
@@ -3096,10 +3097,33 @@
             }
         if (!any) return (IRModule*)0;
         bool again = _kPrinted != (String*)0;
-        String* printed = again ? _kPrinted : _m.text();
+        String* printed = _kSub;
+        String* whole = (String*)0;
+        if (!again)
+            {
+            // The module printed whole (its size decides the variant below),
+            // a piece at a time, and the copies parsed from the part of it
+            // that holds what a copy can keep (parKernelSubset).
+            String* head = _m.textHead(true);
+            Array* ftexts = new Array();
+            whole = String.withString(head);
+            for (u32 i = (u32)0; i < _m.funcs().count(); i = i + (u32)1)
+                {
+                String* ft = ((IRFunc*)_m.funcs().get(i)).text();
+                ftexts.add((Object*)ft);
+                whole.append(ft);
+                }
+            whole.appendCString("}\n");
+            printed = parKernelSubset(_m, head, ftexts);
+            }
         IRModule* copy = IrParser.parseText(printed, new IrParser());
+        // The round trip must be exact.
         if (copy == (IRModule*)0 || (!again && !copy.text().equals(printed))) return (IRModule*)0;
-        _kPrinted = printed;
+        if (!again)
+            {
+            _kPrinted = whole;
+            _kSub = printed;
+            }
         Map* byName = new Map();
         for (u32 i = (u32)0; i < copy.funcs().count(); i = i + (u32)1)
             byName.set((Hashable*)((IRFunc*)copy.funcs().get(i)).name(), copy.funcs().get(i));
@@ -3170,6 +3194,61 @@
             }
         _kChanged = opt.escChanged();
         return copy;
+        }
+
+    // The text the copies (the plain one, the variant's, the tensor blocks')
+    // are parsed from: the head and the functions any copy can keep, the
+    // kernels, ParSoftFloat's routines and what they call, as
+    // parKernelModuleVT walks them. A function parses alone, so a copy of
+    // this has the same functions as one of the whole module once the rest
+    // are dropped; parsing the whole module for each copy cost a unit with
+    // many par blocks seconds.
+    final String* parKernelSubset(IRModule* copy, String* head, Array* ftexts)
+        {
+        Map* byName = new Map();
+        for (u32 i = (u32)0; i < copy.funcs().count(); i = i + (u32)1)
+            byName.set((Hashable*)((IRFunc*)copy.funcs().get(i)).name(), copy.funcs().get(i));
+        Map* seen = new Map();
+        Array* work = new Array();
+        for (u32 i = (u32)0; i < copy.funcs().count(); i = i + (u32)1)
+            {
+            IRFunc* f = (IRFunc*)copy.funcs().get(i);
+            if (f.parKernel() != (u8)PARK_NONE || f.name().hasPrefix(String.withCString("xcF"))
+                || f.name().hasPrefix(String.withCString("xcSf")))
+                {
+                work.add((Object*)f);
+                seen.set((Hashable*)f.name(), (Object*)f.name());
+                }
+            }
+        while (work.count() > (u32)0)
+            {
+            IRFunc* f = (IRFunc*)work.get(work.count() - (u32)1);
+            work.removeLast();
+            for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+                {
+                IRBlock* blk = (IRBlock*)f.blocks().get(b);
+                for (u32 k = (u32)0; k < blk.insns().count(); k = k + (u32)1)
+                    {
+                    IRInsn* ip = (IRInsn*)blk.insns().get(k);
+                    if (!ip.isOp(opCall) || ip.ops().count() == 0) continue;
+                    IROperand* o0 = (IROperand*)ip.ops().get((u32)0);
+                    if (o0.kind() != (u8)OPK_SYM) continue;
+                    String* nm = o0.name();
+                    if (nm != (String*)0 && byName.get((Hashable*)nm) != (Object*)0 && seen.get((Hashable*)nm) == (Object*)0
+                        && !nm.hasPrefix(String.withCString("Stdio$")))
+                        {
+                        seen.set((Hashable*)nm, (Object*)nm);
+                        work.add(byName.get((Hashable*)nm));
+                        }
+                    }
+                }
+            }
+        String* out = String.withString(head);
+        for (u32 i = (u32)0; i < copy.funcs().count(); i = i + (u32)1)
+            if (seen.get((Hashable*)((IRFunc*)copy.funcs().get(i)).name()) != (Object*)0)
+                out.append((String*)ftexts.get(i));
+        out.appendCString("}\n");
+        return out;
         }
 
     // Each printer on the optimised kernel first, then the plain one if that
