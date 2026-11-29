@@ -2603,6 +2603,8 @@ class BeFact : Object
     // the module's symbols.
     Map* _dfeFns;
     Map* _dfeReach;
+    // The vtables whose slots this run has seeded: name -> the symbol.
+    Map* _dfeSlotsDone;
     Map* _dfeSyms;
 
     void seed(IRModule* m, Array* reachable, Array* work, String* name)

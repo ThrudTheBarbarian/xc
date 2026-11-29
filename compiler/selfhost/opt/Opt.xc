@@ -1005,6 +1005,7 @@
                 _dfeSyms.set((Hashable*)sn, (Object*)s);
             }
         _dfeReach = Map.withCapacity((u32)64);
+        _dfeSlotsDone = new Map();
 
         // `main` is the canonical entry, and a load-time constructor is a root
         // even though nothing calls it: the backend emits the constructor list
@@ -1100,6 +1101,7 @@
             }
         _dfeFns = (Map*)0;
         _dfeReach = (Map*)0;
+        _dfeSlotsDone = (Map*)0;
         _dfeSyms = (Map*)0;
         if (survivors.count() == m.funcs().count())
             return;
@@ -1133,6 +1135,16 @@
         {
         if (s.slots() == 0)
             return;
+        // Seeding is idempotent within a run, so a table already seeded adds
+        // nothing: every instruction naming a vtable seeded all its slots.
+        if (_dfeSlotsDone != (Map*)0 && s.name() != (String*)0)
+            {
+            Object* done = _dfeSlotsDone.get((Hashable*)s.name());
+            if (done == (Object*)s)
+                return;
+            if (done == (Object*)0)
+                _dfeSlotsDone.set((Hashable*)s.name(), (Object*)s);
+            }
         for (u32 k = (u32)0; k < s.slots().count(); k = k + (u32)1)
             self.seed(m, reachable, work, (String*)s.slots().get(k));
         }
