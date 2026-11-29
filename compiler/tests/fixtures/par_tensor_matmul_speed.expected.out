@@ -1,0 +1,6 @@
+f32 1x1x1: 0 differ
+f32 63x64x65: 0 differ
+f32 65x257x129: 0 differ
+f32 257x130x63: 0 differ
+f32 view 63x65x64: 0 differ
+f64 65x129x63: 0 differ

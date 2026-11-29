@@ -98,5 +98,37 @@ if grep -q 'a matrix product, run as tiles' "$WORK/err"; then
     echo "FAIL: XC_PAR_MATMUL=0 still ran tiles"
     fail=1
 fi
+# tensor<T, 2>.matmul (tests/fixtures/par_tensor_matmul.xc): its products
+# are par blocks named tensor_matmul_<T>, one f32 and one f64 block, each
+# with the mm= word in every form. On the GPU, each f32 product past the
+# calling thread's size runs as tiles (8; through CUDA or Vulkan the two f64
+# ones too); on the CPU, as C's tiles on the threads; with XC_PAR_MATMUL=0,
+# as the block's own loops. Every run must give the expected output, which
+# checks each element bit for bit.
+TSRC=tests/fixtures/par_tensor_matmul.xc
+TEXP=tests/fixtures/par_tensor_matmul.expected.out
+if ! "$XCC" -q -H . -fpar-kernels=all ${ARCH:+-A "$ARCH"} -o "$WORK/mm" "$TSRC" > "$WORK/build.err" 2>&1; then
+    echo "FAIL: the tensor fixture does not build"; sed 's/^/    /' "$WORK/build.err" | head -5
+    fail=1
+else
+    words=$(strings -n 8 "$WORK/mm" | grep -c '^// xcpar .* mm=')
+    if [ "$words" -ne 6 ]; then
+        echo "FAIL: $words of the tensor fixture's kernel headers carry mm=, not 6"
+        fail=1
+    fi
+    want=8
+    [ -n "$REMOTE" ] && [ "$F64" = 1 ] && want=10
+    for mode in "XC_PAR=gpu" "XC_PAR=cpu" "XC_PAR=gpu XC_PAR_MATMUL=0"; do
+        if ! run $mode XC_PAR_REPORT=1 || ! cmp -s "$WORK/out" "$TEXP"; then
+            echo "FAIL tensor fixture with $mode:"; diff "$WORK/out" "$TEXP" | head -10 | sed 's/^/    /'
+            fail=1
+        fi
+        tiles=$(grep -c 'tensor_matmul_f[0-9]*: a matrix product, run as tiles' "$WORK/err")
+        case $mode in
+        "XC_PAR=gpu") [ "$tiles" -eq "$want" ] || { echo "FAIL: $tiles tensor products ran as tiles, not $want"; fail=1; } ;;
+        *) [ "$tiles" -eq 0 ] || { echo "FAIL: $tiles tensor products ran as tiles with $mode"; fail=1; } ;;
+        esac
+    done
+fi
 echo "--- par matmul-gpu${ARCH:+ ($ARCH)}${GPU:+ $GPU}: $([ $fail = 0 ] && echo ok || echo FAIL) ---"
 [ $fail = 0 ]
