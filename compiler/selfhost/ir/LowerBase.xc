@@ -4677,6 +4677,18 @@ class ClassInfo
             ops.add((Object*)IROperand.sym(globalSymName(base.name())));
             return emit(String.withCString("AddrOf"), elemPtr, ops);
             }
+        // A STATIC array ivar is its class's module global (`__sivar_`), as
+        // the reference.
+        if (_curClass != 0)
+            {
+            String* sg = staticIvarFor(_curClass, base.name());
+            if (sg != 0)
+                {
+                Array* ops = new Array();
+                ops.add((Object*)IROperand.sym(sg));
+                return emit(String.withCString("AddrOf"), elemPtr, ops);
+                }
+            }
         i32 iv = ivarIndexOf(base.name());
         if (iv >= (i32)0)
             return fieldAddr(_self, (u32)iv, elemPtr);
