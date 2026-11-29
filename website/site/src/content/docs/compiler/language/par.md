@@ -572,6 +572,12 @@ results that pass through them can differ from the CPU's there. Choose
 accuracy for a block that depends on NaN or infinity, or on exact float
 results.
 
+Even under accuracy, a NaN's payload bits are not kept from one device to
+another. A NaN stays a NaN and every other value is exact, but an operation
+on a NaN returns the device's own NaN (a GPU's is not the CPU's). Code that
+looks at a NaN's bits, rather than asking whether a value is NaN, should mark
+its loops `: serial`, so they are never made blocks and stay on the CPU.
+
 A block's `:reduce` over `float` or `double` values combines partial results,
 whatever the goal (see [Reductions](#reductions)).
 

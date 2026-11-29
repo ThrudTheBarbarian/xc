@@ -49,6 +49,14 @@ interfaces and the debugger show these types as `float` and `double`.
 `f32` and `f64` are built-in type names, not keywords, so a variable, parameter
 or field may still be called `f32` or `f64`.
 
+A NaN is a NaN wherever it is computed, but its payload bits and its sign
+are not kept from one device to another. When a `par` block, or a loop that
+[`--par-style`](/compiler/language/par/#loops-that-become-blocks---par-style)
+makes a block of, runs on a GPU, an operation on a NaN returns that GPU's own
+NaN, even under `:goal(accuracy)`. Every other value is the same. Code that
+looks at a NaN's bits should mark its loops `: serial`, so they stay on the
+CPU.
+
 ### Small floats: `f16`, `bf16` and `f8`
 
 `f16` is the IEEE-754 binary16 type: one sign bit, 5 exponent bits and 10
