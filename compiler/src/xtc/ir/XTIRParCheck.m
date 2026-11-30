@@ -921,11 +921,13 @@ static BOOL XTParTouchesTensor(XTIRModule* module, XTIRFunction* f, NSMutableSet
     return NO;
     }
 
-// The block-scaled tensor class (`__tensor_mx_…`, XTParser+Tensors.m) whose
-// methods the function, or one it calls, uses; "" when only their routines
-// (`_xt_mx_…`, TensorStorage.xc) show; nil for none. A par block takes no
-// mx tensor yet: its writes re-round whole blocks, which two work items
-// could share. Mirrored in the port (parMxTensorIn).
+// The block-scaled tensor class (`__tensor_mx_…`, XTParser+Tensors.m) the
+// function, or one it calls, writes elements of (its `_set` or
+// `__putBlock`); "" when only the routines that write (`_xt_mx_write`,
+// `_xt_mx_put`, `_xt_mx_store`, TensorStorage.xc) show; nil for none. A
+// write re-rounds a whole block, which two work items could share, so a par
+// block that writes one runs serially; reading one is a block's own
+// business. Mirrored in the port (parMxTensorIn).
 static NSString* _Nullable XTParMxTensorIn(XTIRModule* module, XTIRFunction* f, NSMutableSet<NSString*>* seen)
     {
     if (!f || [seen containsObject:f.name])
@@ -938,12 +940,12 @@ static NSString* _Nullable XTParMxTensorIn(XTIRModule* module, XTIRFunction* f, 
             if (i.opcode != XTIROpCall || !i.operands.count || i.operands[0].kind != XTIROperandKindSym)
                 continue;
             XTIRSymbol* sym = [module symbolForId:i.operands[0].symbolId];
-            if ([sym.name hasPrefix:@"__tensor_mx_"])
-                {
-                NSRange d = [sym.name rangeOfString:@"$"];
-                return d.location == NSNotFound ? sym.name : [sym.name substringToIndex:d.location];
-                }
-            if ([sym.name hasPrefix:@"_xt_mx_"])
+            NSString* nm = sym.name;
+            NSRange d = [nm rangeOfString:@"$"];
+            if ([nm hasPrefix:@"__tensor_mx_"] && d.location != NSNotFound &&
+                ([nm hasSuffix:@"$_set"] || [nm hasSuffix:@"$__putBlock"]))
+                return [nm substringToIndex:d.location];
+            if ([nm isEqualToString:@"_xt_mx_write"] || [nm isEqualToString:@"_xt_mx_put"] || [nm isEqualToString:@"_xt_mx_store"])
                 found = @"";
             else if (!found && sym.function)
                 found = XTParMxTensorIn(module, sym.function, seen);
@@ -2847,26 +2849,27 @@ static BOOL gEmitsWGSL = NO;
                 why = r;
             }
         XTClassDeclNode* decl = classDecls[cls];
-        // A block-scaled tensor: no par form yet.
-        NSString* mx = why ? nil : XTParMxTensorIn(module, f, [NSMutableSet set]);
+        // A block that writes a block-scaled tensor's elements runs serially
+        // (a tensor expression's kernel writes whole blocks, one an item).
+        NSString* mx = why || [decl.parFreshTensors containsObject:@"*"] ? nil : XTParMxTensorIn(module, f, [NSMutableSet set]);
         if (mx)
             {
             NSString* what = mx.length ? [NSString stringWithFormat:@"the block-scaled tensor '%@'", mx] : @"a block-scaled tensor";
+            [serial addObject:cls];
             if (isAuto)
-                {
-                [serial addObject:cls];
                 [diag emitWarning:[NSString stringWithFormat:@"this loop runs serially, not as a 'par' block (--par-style): it "
-                                                             @"uses %@, which par blocks do not take yet",
+                                                             @"writes elements of %@, and a write re-rounds a whole block, "
+                                                             @"which two work items could share",
                                                              what]
                          category:XTWarnParAuto
                                at:decl.location];
-                continue;
-                }
-            ok = NO;
-            [diag emitError:[NSString stringWithFormat:@"a 'par' block does not take %@ yet: convert it to a plain tensor first, "
-                                                       @"or write the loop without 'par'",
-                                                       what]
-                         at:decl.location];
+            else
+                [diag emitWarning:[NSString stringWithFormat:@"this 'par' block runs serially: it writes elements of %@, and a "
+                                                             @"write re-rounds a whole block, which two work items could share; "
+                                                             @"a tensor expression writes whole blocks in parallel",
+                                                             what]
+                         category:XTWarnParScatter
+                               at:decl.location];
             continue;
             }
         // A :scan pass: its chunks own disjoint slices (#144).

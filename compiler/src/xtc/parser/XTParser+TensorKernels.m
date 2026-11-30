@@ -167,7 +167,50 @@ typedef struct
     // the destination's own element read from rb (in place) or eb (into a
     // temporary).
     BOOL fromEb;
+    // Mode 4 (a block-scaled kernel, XTKMxSource): each operand's element at
+    // `x<i><sfx>` (an mx operand's scale at `y<i><sfx>`), and the
+    // destination's own element as `dread`.
+    __unsafe_unretained NSString* sfx;
+    __unsafe_unretained NSString* dread;
+    __unsafe_unretained NSString* dtype;
     } XTKGen;
+
+// A block-scaled element name (`mx$f4$32`, `mx$f8$e5m2$16$a0`, XTParser+Tensors.m):
+// its element type (`f4`, `f8$e5m2`), block length, and axis (-1 for the
+// last); NO for any other name.
+static BOOL XTKMxInfo(NSString* e, NSString* _Nullable* _Nullable elem, NSInteger* b, NSInteger* axis)
+    {
+    if (![e hasPrefix:@"mx$"])
+        return NO;
+    NSArray<NSString*>* parts = [e componentsSeparatedByString:@"$"];
+    NSInteger last = (NSInteger)parts.count - 1;
+    *axis = -1;
+    if ([parts[(NSUInteger)last] hasPrefix:@"a"])
+        {
+        *axis = [parts[(NSUInteger)last] substringFromIndex:1].integerValue;
+        last--;
+        }
+    *b = parts[(NSUInteger)last].integerValue;
+    if (elem)
+        *elem = [[parts subarrayWithRange:NSMakeRange(1, (NSUInteger)last - 1)] componentsJoinedByString:@"$"];
+    return YES;
+    }
+
+// The element format's code (TensorStorage.xc): 0 E4M3, 1 E5M2, 2 E2M1, 3
+// MXINT8.
+static NSInteger XTKMxCode(NSString* e)
+    {
+    NSString* el = nil;
+    NSInteger b = 0, axis = 0;
+    XTKMxInfo(e, &el, &b, &axis);
+    if ([el isEqualToString:@"f8$e5m2"])
+        return 1;
+    if ([el isEqualToString:@"f4"])
+        return 2;
+    if ([el isEqualToString:@"i8"])
+        return 3;
+    return 0;
+    }
 
 // `base + j0 * <st>0 + ... + j<R-1> * <st><R-1>`: an element's index at a
 // decomposed item.
@@ -179,9 +222,20 @@ static NSString* XTKSum(NSString* base, NSString* st, NSInteger R)
     return s;
     }
 
-// `text`, of type `from`, as a value of type `to`.
+// `text`, of type `from`, as a value of type `to`. An element of a
+// block-scaled operand (`mx`, mode 4) is a call that gives its value in f32,
+// or with `64` after its name, in f64.
 static NSString* XTKAs(NSString* text, NSString* from, NSString* to)
     {
+    if ([from isEqualToString:@"mx"])
+        {
+        if ([to isEqualToString:@"f64"])
+            {
+            NSRange p = [text rangeOfString:@"("];
+            return [NSString stringWithFormat:@"%@64%@", [text substringToIndex:p.location], [text substringFromIndex:p.location]];
+            }
+        from = @"f32";
+        }
     if ([from isEqualToString:to])
         return text;
     return [NSString stringWithFormat:@"((%@)(%@))", XTKSource(to), text];
@@ -211,6 +265,14 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
         *type = e;
         if ([t hasPrefix:@"s:"])
             return [NSString stringWithFormat:@"v%lu", (unsigned long)i];
+        if (g->mode == 4)
+            {
+            if (![e hasPrefix:@"mx$"])
+                return [NSString stringWithFormat:@"b%lu[x%lu%@]", (unsigned long)i, (unsigned long)i, g->sfx];
+            *type = @"mx";
+            return [NSString stringWithFormat:@"_xt_mxk_v((f32)b%lu[x%lu%@], (u32)c%lu[y%lu%@], %d)", (unsigned long)i, (unsigned long)i,
+                                              g->sfx, (unsigned long)i, (unsigned long)i, g->sfx, XTKMxCode(e) == 3 ? -6 : 0];
+            }
         BOOL f4 = [e isEqualToString:@"f4"];
         if (g->mode == 2)
             return [NSString stringWithFormat:@"b%lu[o%lu + i]", (unsigned long)i, (unsigned long)i];
@@ -228,6 +290,11 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
         }
     if ([t isEqualToString:@"d"])
         {
+        if (g->mode == 4)
+            {
+            *type = g->dtype;
+            return g->dread;
+            }
         *type = g->er;
         BOOL f4 = [g->er isEqualToString:@"f4"];
         NSString* d = g->fromEb ? @"e" : @"r";
@@ -255,6 +322,8 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
         NSString* xt = nil;
         NSString* x = XTKExpr(g, &xt);
         *type = E;
+        if ([xt isEqualToString:@"mx"])
+            return [XTKAs(x, xt, E) isEqualToString:x] ? [NSString stringWithFormat:@"((%@)(%@))", XTKSource(E), x] : XTKAs(x, xt, E);
         return [NSString stringWithFormat:@"((%@)(%@))", XTKSource(E), x];
         }
     if ([op isEqualToString:@"fn"])
@@ -300,7 +369,7 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
     NSInteger R = [dc substringFromIndex:dc.length - 1].integerValue;
     NSString* er = set ? XTKAfter(tk[0], 1) : nil;
     // The value's type, from a first walk of the tree.
-    XTKGen g = { tk, kind, elem, rank, 1, 0, R, er ?: @"", 0, NO };
+    XTKGen g = { tk, kind, elem, rank, 1, 0, R, er ?: @"", 0, NO, nil, nil, nil };
     NSString* vt = nil;
     (void)XTKExpr(&g, &vt);
     if (!er)
@@ -622,6 +691,519 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
     }
 
 /****************************************************************************\
+|* The kernel of an expression with a block-scaled (mx) operand or
+|* destination. An mx operand's element is read through its own type and
+|* scaled by its block's scale byte (_xt_mxk_v, TensorPar.xc), exactly. A
+|* plain destination is written element by element, as the other kernels'
+|* are: a contiguous block when every operand lies in order with the result
+|* (an mx operand's scale then at offset + i / B), else a strided one. An mx
+|* destination is written a block at a time, one work item a block, so two
+|* threads or GPU work items never write one block: the item computes the
+|* block's values once for its largest magnitude and so its scale (the OCP
+|* rule), then again to encode each with that scale, and writes the scale
+|* byte last (a compound assignment's `d` reads the old block until then).
+|* f4 elements are written two to a byte; a destination whose blocks do not
+|* all start on a byte is written on the calling thread. Indices are 32-bit
+|* in the par blocks (a GPU needs no 64-bit integers for them); a small
+|* kernel (under 32768 elements), and one whose indices pass 31 bits, runs
+|* on the calling thread with 64-bit ones. An f64 value is encoded on the
+|* CPU (TensorStorage.xc's _xt_mx_enc). Mirrored in the port's parser, text
+|* for text.
+\****************************************************************************/
++ (NSString*)tensorMxKernelSource:(NSString*)sig goal:(NSUInteger)goal
+    {
+    NSArray<NSString*>* tk = [sig componentsSeparatedByString:@" "];
+    NSMutableArray<NSString*>* kind = [NSMutableArray array];
+    NSMutableArray<NSString*>* elem = [NSMutableArray array];
+    NSMutableArray<NSNumber*>* rank = [NSMutableArray array];
+    XTKLeaves(tk, kind, elem, rank);
+    NSString* h = [self tensorKernelName:sig];
+    NSString* head = tk[0];
+    BOOL set = [head hasPrefix:@"set:"];
+    BOOL reads = [tk containsObject:@"d"];
+    NSString* dc = [self tensorKernelClasses:sig][0];
+    NSInteger R = [dc substringFromIndex:dc.length - 1].integerValue;
+    NSUInteger start = 1;
+    NSString* de = nil;
+    if (set)
+        de = XTKAfter(head, 1);
+    else if ([XTKAfter(tk[1], 0) isEqualToString:@"cast"] && [XTKAfter(tk[1], 1) hasPrefix:@"mx$"])
+        {
+        de = XTKAfter(tk[1], 1);
+        start = 2;
+        }
+    BOOL dmx = de && [de hasPrefix:@"mx$"];
+    NSString* dE = nil;
+    NSInteger dB = 0, dA = -1;
+    if (dmx)
+        XTKMxInfo(de, &dE, &dB, &dA);
+    if (dA < 0)
+        dA = R - 1;
+    NSInteger dcode = dmx ? XTKMxCode(de) : 0;
+    BOOL df4 = dmx && dcode == 2;
+    // The destination's own element at z<sfx> (a compound assignment's `d`).
+    NSString* (^dread)(NSString*) = ^NSString*(NSString* sfx) {
+      if (!dmx)
+          return [NSString stringWithFormat:@"rb[z%@]", sfx];
+      if (df4)
+          return [NSString stringWithFormat:@"_xt_mxk_d(((u32)rb[z%@ >> 1] >> ((z%@ & 1) * 4)) & 15, sd, %ld)", sfx, sfx, (long)dcode];
+      return [NSString stringWithFormat:@"_xt_mxk_d((u32)rb[z%@], sd, %ld)", sfx, (long)dcode];
+    };
+    NSString* dtype = dmx ? @"mx" : de ?: @"";
+    // The value's type, from a walk of the tree.
+    XTKGen g = { tk, kind, elem, rank, start, 0, R, de ?: @"", 4, NO, @"", dread(@""), dtype };
+    NSString* vt = nil;
+    (void)XTKExpr(&g, &vt);
+    if (!de)
+        {
+        de = vt;
+        dtype = vt;
+        }
+    // An mx destination encodes f32 values, or f64 ones (also wide
+    // integers, which f32 does not hold).
+    NSString* VT = [@[ @"f64", @"i32", @"u32", @"i64", @"u64" ] containsObject:vt] ? @"f64" : @"f32";
+    NSString* (^value)(NSString*, NSString*) = ^NSString*(NSString* sfx, NSString* to) {
+      XTKGen gv = { tk, kind, elem, rank, start, 0, R, de, 4, NO, sfx, dread(sfx), dtype };
+      NSString* t = nil;
+      NSString* v = XTKExpr(&gv, &t);
+      return XTKAs(v, t, to);
+    };
+    NSUInteger n = kind.count;
+    NSString* goalAttr = goal == 1 ? @" :goal(speed)" : @" :goal(accuracy)";
+    NSString* P = dmx ? @"simd: u8*" : XTKSimdPtr(de);
+    NSMutableString* s = [NSMutableString string];
+
+    // Each mx operand's blocked axis among the result's dimensions, its
+    // block length; -1 for the others.
+    NSMutableArray<NSNumber*>* ax = [NSMutableArray array];
+    NSMutableArray<NSNumber*>* bl = [NSMutableArray array];
+    for (NSUInteger i = 0; i < n; i++)
+        {
+        NSString* e = nil;
+        NSInteger b = 0, a = -1;
+        if ([kind[i] isEqualToString:@"t"] && XTKMxInfo(elem[i], &e, &b, &a))
+            {
+            NSInteger r = rank[i].integerValue;
+            [ax addObject:@((a < 0 ? r - 1 : a) + R - r)];
+            [bl addObject:@(b)];
+            }
+        else
+            {
+            [ax addObject:@(-1)];
+            [bl addObject:@0];
+            }
+        }
+
+    // The helper's parameters, and the function's arguments to it.
+    NSMutableString* params = [NSMutableString stringWithFormat:@"%@ rb, u64 ro", P];
+    NSMutableString* args = [NSMutableString stringWithString:@"rb, ro"];
+    for (NSInteger k = 0; k < R; k++)
+        {
+        [params appendFormat:@", u64 rs%ld", (long)k];
+        [args appendFormat:@", rs%ld", (long)k];
+        }
+    if (dmx)
+        {
+        [params appendString:@", simd: u8* rc, u64 rp"];
+        [args appendString:@", rc, rp"];
+        for (NSInteger k = 0; k < R; k++)
+            {
+            [params appendFormat:@", u64 rt%ld", (long)k];
+            [args appendFormat:@", rt%ld", (long)k];
+            }
+        }
+    for (NSUInteger i = 0; i < n; i++)
+        {
+        if ([kind[i] isEqualToString:@"s"])
+            {
+            [params appendFormat:@", %@ v%lu", XTKSource(elem[i]), (unsigned long)i];
+            [args appendFormat:@", x%lu", (unsigned long)i];
+            continue;
+            }
+        NSString* e = elem[i];
+        if (ax[i].integerValue >= 0)
+            XTKMxInfo(elem[i], &e, &(NSInteger){ 0 }, &(NSInteger){ 0 });
+        [params appendFormat:@", %@ b%lu, u64 o%lu", XTKSimdPtr(e), (unsigned long)i, (unsigned long)i];
+        [args appendFormat:@", b%lu, o%lu", (unsigned long)i, (unsigned long)i];
+        for (NSInteger k = 0; k < R; k++)
+            {
+            [params appendFormat:@", u64 s%lu_%ld", (unsigned long)i, (long)k];
+            [args appendFormat:@", s%lu_%ld", (unsigned long)i, (long)k];
+            }
+        if (ax[i].integerValue < 0)
+            continue;
+        [params appendFormat:@", simd: u8* c%lu, u64 p%lu", (unsigned long)i, (unsigned long)i];
+        [args appendFormat:@", c%lu, p%lu", (unsigned long)i, (unsigned long)i];
+        for (NSInteger k = 0; k < R; k++)
+            {
+            [params appendFormat:@", u64 t%lu_%ld", (unsigned long)i, (long)k];
+            [args appendFormat:@", t%lu_%ld", (unsigned long)i, (long)k];
+            }
+        }
+    for (NSInteger k = 0; k < R; k++)
+        {
+        [params appendFormat:@", u64 n%ld", (long)k];
+        [args appendFormat:@", n%ld", (long)k];
+        }
+
+    // `base` plus j<k> times stride `<st><k><w>` for each dimension k but
+    // `skip`.
+    NSString* (^sum)(NSString*, NSString*, NSString*, NSInteger) = ^NSString*(NSString* base, NSString* st, NSString* w, NSInteger skip) {
+      NSMutableString* t = [NSMutableString stringWithString:base];
+      for (NSInteger k = 0; k < R; k++)
+          if (k != skip)
+              [t appendFormat:@" + j%ld * %@%ld%@", (long)k, st, (long)k, w];
+      return t;
+    };
+    // An element's and a block's indices at a work item: T the index type,
+    // w the names' suffix ("w" for the 32-bit copies in a par block).
+    NSString* (^decompose)(NSString*, NSString*, BOOL) = ^NSString*(NSString* T, NSString* w, BOOL blocks) {
+      NSMutableString* t = [NSMutableString stringWithFormat:@"%@ r = i;\n", T];
+      for (NSInteger k = R - 1; k > 0; k--)
+          {
+          NSString* sz = blocks && k == dA ? [@"nb" stringByAppendingString:w] : [NSString stringWithFormat:@"n%ld%@", (long)k, w];
+          [t appendFormat:@"%@ j%ld = r %% %@;\nr = r / %@;\n", T, (long)k, sz, sz];
+          }
+      [t appendFormat:@"%@ j0 = r;\n", T];
+      return t;
+    };
+    // The leaves' indices at an element: x<i> (and y<i> for an mx
+    // operand's scale), z the destination's, all with suffix `sfx`.
+    NSString* (^elementIdx)(NSString*, NSString*, NSString*) = ^NSString*(NSString* T, NSString* w, NSString* sfx) {
+      NSMutableString* t = [NSMutableString string];
+      for (NSUInteger i = 0; i < n; i++)
+          {
+          if ([kind[i] isEqualToString:@"s"])
+              continue;
+          [t appendFormat:@"%@ x%lu%@ = %@;\n", T, (unsigned long)i, sfx,
+                          sum([NSString stringWithFormat:@"o%lu%@", (unsigned long)i, w], [NSString stringWithFormat:@"s%lu_", (unsigned long)i], w, -1)];
+          NSInteger a = ax[i].integerValue;
+          if (a < 0)
+              continue;
+          NSMutableString* y = [NSMutableString stringWithFormat:@"p%lu%@", (unsigned long)i, w];
+          for (NSInteger k = 0; k < R; k++)
+              {
+              if (k == a)
+                  [y appendFormat:@" + (j%ld / %ld) * t%lu_%ld%@", (long)k, (long)bl[i].integerValue, (unsigned long)i, (long)k, w];
+              else
+                  [y appendFormat:@" + j%ld * t%lu_%ld%@", (long)k, (unsigned long)i, (long)k, w];
+              }
+          [t appendFormat:@"%@ y%lu%@ = %@;\n", T, (unsigned long)i, sfx, y];
+          }
+      [t appendFormat:@"%@ z%@ = %@;\n", T, sfx, sum([@"ro" stringByAppendingString:w], @"rs", w, -1)];
+      return t;
+    };
+    // At element t of a block (`tv` its name, sfx the indices' suffix).
+    NSString* (^blockIdx)(NSString*, NSString*, NSString*, NSString*) = ^NSString*(NSString* T, NSString* w, NSString* tv, NSString* sfx) {
+      NSMutableString* t = [NSMutableString string];
+      for (NSUInteger i = 0; i < n; i++)
+          {
+          if ([kind[i] isEqualToString:@"s"])
+              continue;
+          [t appendFormat:@"%@ x%lu%@ = xb%lu + %@ * s%lu_%ld%@;\n", T, (unsigned long)i, sfx, (unsigned long)i, tv, (unsigned long)i, (long)dA, w];
+          NSInteger a = ax[i].integerValue;
+          if (a < 0)
+              continue;
+          if (a == dA)
+              [t appendFormat:@"%@ y%lu%@ = yb%lu + ((bs + %@) / %ld) * t%lu_%ld%@;\n", T, (unsigned long)i, sfx, (unsigned long)i, tv,
+                              (long)bl[i].integerValue, (unsigned long)i, (long)dA, w];
+          else
+              [t appendFormat:@"%@ y%lu%@ = yb%lu + (bs + %@) * t%lu_%ld%@;\n", T, (unsigned long)i, sfx, (unsigned long)i, tv,
+                              (unsigned long)i, (long)dA, w];
+          }
+      [t appendFormat:@"%@ z%@ = zb + %@ * rs%ld%@;\n", T, sfx, tv, (long)dA, w];
+      return t;
+    };
+    // One work item's body: an element (plain destination), or a block.
+    NSString* (^body)(NSString*, NSString*, BOOL) = ^NSString*(NSString* T, NSString* w, BOOL par) {
+      NSMutableString* t = [NSMutableString string];
+      if (!dmx)
+          {
+          [t appendString:decompose(T, w, NO)];
+          [t appendString:elementIdx(T, w, @"")];
+          [t appendFormat:@"rb[z] = %@;\n", value(@"", de)];
+          return (NSString*)t;
+          }
+      [t appendString:decompose(T, w, YES)];
+      [t appendFormat:@"%@ bs = j%ld * %ld;\n%@ L = n%ld%@ - bs;\nif (L > %ld)\nL = %ld;\n", T, (long)dA, (long)dB, T, (long)dA, w, (long)dB,
+                      (long)dB];
+      [t appendFormat:@"%@ zb = %@ + bs * rs%ld%@;\n", T, sum([@"ro" stringByAppendingString:w], @"rs", w, dA), (long)dA, w];
+      [t appendFormat:@"%@ zs = %@;\n", T, sum([@"rp" stringByAppendingString:w], @"rt", w, -1)];
+      for (NSUInteger i = 0; i < n; i++)
+          {
+          if ([kind[i] isEqualToString:@"s"])
+              continue;
+          [t appendFormat:@"%@ xb%lu = %@ + bs * s%lu_%ld%@;\n", T, (unsigned long)i,
+                          sum([NSString stringWithFormat:@"o%lu%@", (unsigned long)i, w], [NSString stringWithFormat:@"s%lu_", (unsigned long)i], w, dA),
+                          (unsigned long)i, (long)dA, w];
+          NSInteger a = ax[i].integerValue;
+          if (a < 0)
+              continue;
+          NSMutableString* y = [NSMutableString stringWithFormat:@"p%lu%@", (unsigned long)i, w];
+          for (NSInteger k = 0; k < R; k++)
+              {
+              if (k == dA)
+                  continue;
+              if (k == a)
+                  [y appendFormat:@" + (j%ld / %ld) * t%lu_%ld%@", (long)k, (long)bl[i].integerValue, (unsigned long)i, (long)k, w];
+              else
+                  [y appendFormat:@" + j%ld * t%lu_%ld%@", (long)k, (unsigned long)i, (long)k, w];
+              }
+          [t appendFormat:@"%@ yb%lu = %@;\n", T, (unsigned long)i, y];
+          }
+      if (reads)
+          [t appendString:@"u32 sd = (u32)rc[zs];\n"];
+      BOOL wide = [VT isEqualToString:@"f64"];
+      [t appendFormat:@"%@ am = 0;\nbool sp = false;\nfor (%@ t = 0; t < L; t++)\n{\n%@", wide ? @"u64" : @"u32", T, blockIdx(T, w, @"t", @"")];
+      if (wide)
+          [t appendFormat:@"u64 a = _xt_fpk_bits64(%@) & 0x7FFFFFFFFFFFFFFF;\nif (a >= 0x7FF0000000000000)\n", value(@"", VT)];
+      else
+          [t appendFormat:@"u32 a = _xt_fpk_bits(%@) & 0x7FFFFFFF;\nif (a >= 0x7F800000)\n", value(@"", VT)];
+      [t appendFormat:@"sp = true;\nelse if (a > am)\nam = a;\n}\nu32 sc = _xt_mxk_scale%@(am, sp, %ld);\n", wide ? @"64" : @"", (long)dcode];
+      NSString* (^enc)(NSString*) = ^NSString*(NSString* sfx) {
+        return wide ? [NSString stringWithFormat:@"(u32)_xt_mx_enc(%@, (u8)sc, %ld)", value(sfx, VT), (long)dcode]
+                    : [NSString stringWithFormat:@"_xt_mxk_enc(_xt_fpk_bits(%@), sc, %ld)", value(sfx, VT), (long)dcode];
+      };
+      if (df4 && par)
+          {
+          // Two elements to a byte: the block starts on one (the caller
+          // made sure), and a short block's last byte keeps its high nibble.
+          [t appendFormat:@"for (%@ t = 0; t < L; t = t + 2)\n{\n%@u32 q = %@;\n%@ t1 = t + 1;\nu32 q1 = (u32)rb[z >> 1] >> 4;\n", T,
+                          blockIdx(T, w, @"t", @""), enc(@""), T];
+          [t appendFormat:@"if (t1 < L)\n{\n%@q1 = %@;\n}\nrb[z >> 1] = (u8)(q | (q1 << 4));\n}\n", blockIdx(T, w, @"t1", @"b"), enc(@"b")];
+          }
+      else
+          {
+          [t appendFormat:@"for (%@ t = 0; t < L; t++)\n{\n%@u32 q = %@;\n", T, blockIdx(T, w, @"t", @""), enc(@"")];
+          if (df4)
+              [t appendString:@"u8 ob = rb[z >> 1];\nif ((z & 1) != 0)\nrb[z >> 1] = (ob & 15) | (u8)(q << 4);\nelse\n"
+                              @"rb[z >> 1] = (ob & 240) | (u8)q;\n}\n"];
+          else
+              [t appendString:@"rb[z] = (u8)q;\n}\n"];
+          }
+      [t appendString:@"rc[zs] = (u8)sc;\n"];
+      return (NSString*)t;
+    };
+
+    // The helper: the calling thread's loop, else the par blocks.
+    [s appendFormat:@"void __tkm_%@(%@, u64 total, u32 flat, u32 serial)\n{\n", h, params];
+    NSString* items = @"total";
+    if (dmx)
+        {
+        NSMutableString* bk = [NSMutableString string];
+        for (NSInteger k = 0; k < R; k++)
+            [bk appendFormat:@"%@%@", k ? @" * " : @"", k == dA ? @"nb" : [NSString stringWithFormat:@"n%ld", (long)k]];
+        [s appendFormat:@"u64 nb = (n%ld + %ld) / %ld;\nu64 blocks = %@;\n", (long)dA, (long)(dB - 1), (long)dB, bk];
+        items = @"blocks";
+        }
+    [s appendFormat:@"if (serial != 0)\n{\nfor (u64 i in 0..%@) : serial\n{\n%@}\nreturn;\n}\n", items, body(@"u64", @"", NO)];
+    // The par blocks' 32-bit copies.
+    [s appendString:@"u32 row = (u32)ro;\n"];
+    for (NSInteger k = 0; k < R; k++)
+        [s appendFormat:@"u32 rs%ldw = (u32)rs%ld;\n", (long)k, (long)k];
+    if (dmx)
+        {
+        [s appendString:@"u32 rpw = (u32)rp;\n"];
+        for (NSInteger k = 0; k < R; k++)
+            [s appendFormat:@"u32 rt%ldw = (u32)rt%ld;\n", (long)k, (long)k];
+        }
+    for (NSUInteger i = 0; i < n; i++)
+        {
+        if ([kind[i] isEqualToString:@"s"])
+            continue;
+        [s appendFormat:@"u32 o%luw = (u32)o%lu;\n", (unsigned long)i, (unsigned long)i];
+        for (NSInteger k = 0; k < R; k++)
+            [s appendFormat:@"u32 s%lu_%ldw = (u32)s%lu_%ld;\n", (unsigned long)i, (long)k, (unsigned long)i, (long)k];
+        if (ax[i].integerValue < 0)
+            continue;
+        [s appendFormat:@"u32 p%luw = (u32)p%lu;\n", (unsigned long)i, (unsigned long)i];
+        for (NSInteger k = 0; k < R; k++)
+            [s appendFormat:@"u32 t%lu_%ldw = (u32)t%lu_%ld;\n", (unsigned long)i, (long)k, (unsigned long)i, (long)k];
+        }
+    for (NSInteger k = 0; k < R; k++)
+        [s appendFormat:@"u32 n%ldw = (u32)n%ld;\n", (long)k, (long)k];
+    if (dmx)
+        [s appendFormat:@"u32 nbw = (u32)nb;\nu32 blocksw = (u32)blocks;\npar tensor_mx_blocks%@\n{\nfor (u32 i in 0..blocksw)\n{\n%@}\n}\n}\n",
+                        goalAttr, body(@"u32", @"w", YES)];
+    else
+        {
+        // Contiguous: element i of every operand at its offset + i, an mx
+        // operand's scale at its scale offset + i / B.
+        NSMutableString* fb = [NSMutableString string];
+        for (NSUInteger i = 0; i < n; i++)
+            {
+            if ([kind[i] isEqualToString:@"s"])
+                continue;
+            [fb appendFormat:@"u32 x%lu = o%luw + i;\n", (unsigned long)i, (unsigned long)i];
+            if (ax[i].integerValue >= 0)
+                [fb appendFormat:@"u32 y%lu = p%luw + i / %ld;\n", (unsigned long)i, (unsigned long)i, (long)bl[i].integerValue];
+            }
+        [fb appendFormat:@"u32 z = row + i;\nrb[z] = %@;\n", value(@"", de)];
+        [s appendFormat:@"u32 totalw = (u32)total;\nif (flat != 0)\n{\npar tensor_mx_contiguous%@\n{\nfor (u32 i in 0..totalw)\n{\n%@}\n}\n}\n",
+                        goalAttr, fb];
+        [s appendFormat:@"else\n{\npar tensor_mx_strided%@\n{\nfor (u32 i in 0..totalw)\n{\n%@}\n}\n}\n}\n", goalAttr, body(@"u32", @"w", YES)];
+        }
+
+    // The function: the shape, the destination, the operands, the run.
+    NSMutableString* fparams = [NSMutableString string];
+    if (set)
+        [fparams appendFormat:@"%@ d", dc];
+    for (NSUInteger i = 0; i < n; i++)
+        {
+        if (fparams.length)
+            [fparams appendString:@", "];
+        if ([kind[i] isEqualToString:@"s"])
+            [fparams appendFormat:@"%@ x%lu", XTKSource(elem[i]), (unsigned long)i];
+        else
+            [fparams appendFormat:@"%@ x%lu", XTKClass(elem[i], rank[i].integerValue), (unsigned long)i];
+        }
+    [s appendFormat:@"%@ __tk_%@(%@)\n{\n", set ? @"void" : dc, h, fparams];
+    for (NSInteger k = 0; k < R; k++)
+        [s appendFormat:@"u64 n%ld = %@;\n", (long)k, set ? [NSString stringWithFormat:@"d._shape[%ld]", (long)k] : @"1"];
+    NSMutableString* dims = [NSMutableString string];
+    NSMutableString* total = [NSMutableString string];
+    for (NSInteger k = 0; k < R; k++)
+        {
+        [dims appendFormat:@"%@n%ld", k ? @", " : @"", (long)k];
+        [total appendFormat:@"%@n%ld", k ? @" * " : @"", (long)k];
+        }
+    for (NSUInteger i = 0; i < n; i++)
+        {
+        if (![kind[i] isEqualToString:@"t"])
+            continue;
+        NSInteger r = rank[i].integerValue;
+        for (NSInteger j = 0; j < r; j++)
+            {
+            NSInteger k = R - r + j;
+            if (set)
+                [s appendFormat:@"_xt_tensor_bset(n%ld, x%lu._shape[%ld], %ld);\n", (long)k, (unsigned long)i, (long)j, (long)k];
+            else
+                [s appendFormat:@"n%ld = _xt_tensor_bdim(n%ld, x%lu._shape[%ld], %ld);\n", (long)k, (long)k, (unsigned long)i, (long)j,
+                                (long)k];
+            }
+        }
+    if (!set)
+        [s appendFormat:@"%@ d = %@_make(%@);\n", dc, dc, dims];
+    [s appendFormat:@"u64 total = %@;\nif (total == 0)\nreturn%@;\n", total, set ? @"" : @" d"];
+    // Each operand as u<i>; one over the destination's storage (or its
+    // scales') is a copy: the write would change what it reads.
+    for (NSUInteger i = 0; i < n; i++)
+        {
+        if (![kind[i] isEqualToString:@"t"])
+            continue;
+        [s appendFormat:@"%@ u%lu = x%lu;\n", XTKClass(elem[i], rank[i].integerValue), (unsigned long)i, (unsigned long)i];
+        if (!set)
+            continue;
+        [s appendFormat:@"if (x%lu._storage == d._storage", (unsigned long)i];
+        if (dmx)
+            [s appendFormat:@" || x%lu._storage == d._storage.scales", (unsigned long)i];
+        if (ax[i].integerValue >= 0)
+            [s appendFormat:@" || x%lu._storage.scales == d._storage", (unsigned long)i];
+        [s appendFormat:@")\nu%lu = x%lu.copy();\n", (unsigned long)i, (unsigned long)i];
+        }
+    [s appendFormat:@"%@ rb = (%@)d._storage.data;\nu64 ro = d._offset;\n", P, P];
+    for (NSInteger k = 0; k < R; k++)
+        [s appendFormat:@"u64 rs%ld = d._stride[%ld];\n", (long)k, (long)k];
+    if (dmx)
+        {
+        [s appendString:@"simd: u8* rc = d._storage.scales.data;\nu64 rp = d._soffset;\n"];
+        for (NSInteger k = 0; k < R; k++)
+            [s appendFormat:@"u64 rt%ld = d._sstride[%ld];\n", (long)k, (long)k];
+        }
+    // The indices pass 31 bits: the calling thread, with 64-bit ones.
+    NSString* (^last)(NSString*, NSString*) = ^NSString*(NSString* base, NSString* st) {
+      NSMutableString* t = [NSMutableString stringWithFormat:@" || %@", base];
+      for (NSInteger k = 0; k < R; k++)
+          [t appendFormat:@" + (n%ld - 1) * %@%ld", (long)k, st, (long)k];
+      [t appendString:@" >= 2147483647"];
+      return t;
+    };
+    NSMutableString* wide = [NSMutableString stringWithString:@"total >= 2147483647"];
+    [wide appendString:last(@"ro", @"rs")];
+    NSMutableString* flat = [NSMutableString stringWithString:set || reads ? @"d.isContiguous()" : @"true"];
+    for (NSUInteger i = 0; i < n; i++)
+        {
+        if ([kind[i] isEqualToString:@"s"])
+            continue;
+        NSInteger r = rank[i].integerValue;
+        NSString* e = elem[i];
+        NSInteger a = ax[i].integerValue;
+        if (a >= 0)
+            XTKMxInfo(elem[i], &e, &(NSInteger){ 0 }, &(NSInteger){ 0 });
+        NSString* ip = XTKSimdPtr(e);
+        [s appendFormat:@"%@ b%lu = (%@)u%lu._storage.data;\nu64 o%lu = u%lu._offset;\n", ip, (unsigned long)i, ip, (unsigned long)i,
+                        (unsigned long)i, (unsigned long)i];
+        for (NSInteger k = 0; k < R; k++)
+            {
+            NSInteger j = k - (R - r);
+            if (j < 0)
+                [s appendFormat:@"u64 s%lu_%ld = 0;\n", (unsigned long)i, (long)k];
+            else
+                [s appendFormat:@"u64 s%lu_%ld = u%lu._shape[%ld] == 1 ? 0 : u%lu._stride[%ld];\n", (unsigned long)i, (long)k,
+                                (unsigned long)i, (long)j, (unsigned long)i, (long)j];
+            }
+        [wide appendString:last([NSString stringWithFormat:@"o%lu", (unsigned long)i], [NSString stringWithFormat:@"s%lu_", (unsigned long)i])];
+        if (a >= 0)
+            {
+            [s appendFormat:@"simd: u8* c%lu = u%lu._storage.scales.data;\nu64 p%lu = u%lu._soffset;\n", (unsigned long)i, (unsigned long)i,
+                            (unsigned long)i, (unsigned long)i];
+            for (NSInteger k = 0; k < R; k++)
+                {
+                NSInteger j = k - (R - r);
+                if (j < 0)
+                    [s appendFormat:@"u64 t%lu_%ld = 0;\n", (unsigned long)i, (long)k];
+                else
+                    [s appendFormat:@"u64 t%lu_%ld = u%lu._shape[%ld] == 1 ? 0 : u%lu._sstride[%ld];\n", (unsigned long)i, (long)k,
+                                    (unsigned long)i, (long)j, (unsigned long)i, (long)j];
+                }
+            [wide appendString:last([NSString stringWithFormat:@"p%lu", (unsigned long)i], [NSString stringWithFormat:@"t%lu_", (unsigned long)i])];
+            }
+        if (r < R || (a >= 0 && a != R - 1))
+            [flat setString:@"false"];
+        else if (![flat isEqualToString:@"false"])
+            {
+            [flat appendFormat:@" && u%lu.isContiguous()", (unsigned long)i];
+            for (NSInteger k = 0; k < R; k++)
+                [flat appendFormat:@" && u%lu._shape[%ld] == n%ld", (unsigned long)i, (long)k, (long)k];
+            if (a >= 0)
+                {
+                // Its scales in order too, a whole number of blocks a row.
+                NSInteger b = bl[i].integerValue;
+                [flat appendFormat:@" && n%ld %% %ld == 0", (long)(R - 1), (long)b];
+                NSMutableString* q = [NSMutableString stringWithString:@"1"];
+                for (NSInteger k = R - 1; k >= 0; k--)
+                    {
+                    [flat appendFormat:@" && (n%ld == 1 || u%lu._sstride[%ld] == %@)", (long)k, (unsigned long)i, (long)k, q];
+                    if (k == R - 1)
+                        q = [NSMutableString stringWithFormat:@"n%ld / %ld", (long)k, (long)b];
+                    else
+                        [q appendFormat:@" * n%ld", (long)k];
+                    }
+                }
+            }
+        }
+    if (dmx)
+        [wide appendString:last(@"rp", @"rt")];
+    [s appendFormat:@"u32 flat = 0;\nif (%@)\nflat = 1;\n", flat];
+    [s appendFormat:@"u32 serial = 0;\nif (total < 32768 || %@)\nserial = 1;\n", wide];
+    if (set && !dmx)
+        [s appendString:@"if (d.__repeats())\nserial = 1;\n"];
+    if ([de isEqualToString:@"f4"])
+        [s appendString:@"serial = 1;\n"];
+    if (df4)
+        {
+        // Each block's first element on a byte, or the calling thread.
+        [s appendFormat:@"if (rs%ld != 1 || (ro & 1) != 0", (long)dA];
+        for (NSInteger k = 0; k < R; k++)
+            if (k != dA)
+                [s appendFormat:@" || (n%ld != 1 && (rs%ld & 1) != 0)", (long)k, (long)k];
+        [s appendFormat:@")\nserial = 1;\n"];
+        }
+    [s appendFormat:@"__tkm_%@(%@, total, flat, serial);\n%@}\n", h, args, set ? @"" : @"return d;\n"];
+    return s;
+    }
+
+/****************************************************************************\
 |* A kernel as par blocks (T3b), so a tensor expression runs where par
 |* decides: the CPU's threads, a GPU (Metal, CUDA, Vulkan, WebGPU), or the
 |* calling thread. Each helper below holds the loop over the result's
@@ -647,6 +1229,8 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
     {
     if ([sig hasPrefix:@"mm:"])
         return XTKMatmulSource(XTKAfter(sig, 1), goal);
+    if ([sig rangeOfString:@"mx$"].location != NSNotFound)
+        return [self tensorMxKernelSource:sig goal:goal];
     NSArray<NSString*>* tk = [sig componentsSeparatedByString:@" "];
     NSMutableArray<NSString*>* kind = [NSMutableArray array];
     NSMutableArray<NSString*>* elem = [NSMutableArray array];
@@ -658,7 +1242,7 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
     NSString* dc = [self tensorKernelClasses:sig][0];
     NSInteger R = [dc substringFromIndex:dc.length - 1].integerValue;
     NSString* er = set ? XTKAfter(tk[0], 1) : nil;
-    XTKGen g = { tk, kind, elem, rank, 1, 0, R, er ?: @"", 0, NO };
+    XTKGen g = { tk, kind, elem, rank, 1, 0, R, er ?: @"", 0, NO, nil, nil, nil };
     NSString* vt = nil;
     (void)XTKExpr(&g, &vt);
     if (!er)
@@ -707,7 +1291,7 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
         return t;
     };
     NSString* (^value)(int, BOOL) = ^NSString*(int mode, BOOL fromEb) {
-        XTKGen gv = { tk, kind, elem, rank, 1, 0, R, er, mode, fromEb };
+        XTKGen gv = { tk, kind, elem, rank, 1, 0, R, er, mode, fromEb, nil, nil, nil };
         NSString* t = nil;
         NSString* v = XTKExpr(&gv, &t);
         return XTKAs(v, t, er);

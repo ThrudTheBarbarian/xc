@@ -543,27 +543,29 @@ class ParMMScan
                 if (r.byteLength() > (u32)0)
                     why = r;
                 }
-            // A block-scaled tensor: no par form yet. As the reference.
+            // A block that writes a block-scaled tensor's elements runs
+            // serially (a tensor expression's kernel writes whole blocks, one
+            // an item). As the reference.
             String* mx = (String*)0;
-            if (why == (String*)0)
+            Set* mfr = Node.parFresh(cls);
+            if (why == (String*)0 && !(mfr != (Set*)0 && mfr.contains((Hashable*)String.withCString("*"))))
                 mx = parMxTensorIn(f, new Map());
             if (mx != (String*)0)
                 {
                 String* what = String.withCString("a block-scaled tensor");
                 if (mx.byteLength() > (u32)0)
                     what = String.withFormat("the block-scaled tensor '%s'", mx.cString());
+                if (_parSerial == (Set*)0) _parSerial = new Set();
+                _parSerial.add((Hashable*)cls);
                 if (isAuto)
-                    {
-                    if (_parSerial == (Set*)0) _parSerial = new Set();
-                    _parSerial.add((Hashable*)cls);
-                    String* w4 = String.withFormat("this loop runs serially, not as a 'par' block (--par-style): it uses %s, which par blocks do not take yet",
-                                                   what.cString());
-                    self.warnAtNode(String.withCString("par-auto"), w4, (Node*)_classDecls.get((Hashable*)cls));
-                    continue;
-                    }
-                self.errorAtNode(String.withFormat("a 'par' block does not take %s yet: convert it to a plain tensor first, or write the loop without 'par'",
-                                                   what.cString()), (Node*)_classDecls.get((Hashable*)cls));
-                return;
+                    self.warnAtNode(String.withCString("par-auto"),
+                                    String.withFormat("this loop runs serially, not as a 'par' block (--par-style): it writes elements of %s, and a write re-rounds a whole block, which two work items could share",
+                                                      what.cString()), (Node*)_classDecls.get((Hashable*)cls));
+                else
+                    self.warnAtNode(String.withCString("par-scatter"),
+                                    String.withFormat("this 'par' block runs serially: it writes elements of %s, and a write re-rounds a whole block, which two work items could share; a tensor expression writes whole blocks in parallel",
+                                                      what.cString()), (Node*)_classDecls.get((Hashable*)cls));
+                continue;
                 }
             // A :scan pass: its chunks own disjoint slices (#144).
             if (why == (String*)0 && parIsScanBlock(cls.substringBytes((u32)8, cls.byteLength() - (u32)8)))
@@ -945,11 +947,10 @@ class ParMMScan
         return _pfnIdx;
         }
 
-    // The block-scaled tensor class (`__tensor_mx_…`) whose methods the
-    // function, or one it calls, uses; "" when only their routines
-    // (`_xt_mx_…`, TensorStorage.xc) show; 0 for none. A par block takes no
-    // mx tensor yet: its writes re-round whole blocks, which two work items
-    // could share. As the reference's XTParMxTensorIn.
+    // The block-scaled tensor class (`__tensor_mx_…`) the function, or one
+    // it calls, writes elements of (its `_set` or `__putBlock`); "" when only
+    // the routines that write (`_xt_mx_write`, `_xt_mx_put`, `_xt_mx_store`)
+    // show; 0 for none. As the reference's XTParMxTensorIn (which explains).
     final String* parMxTensorIn(IRFunc* f, Map* seen)
         {
         if (f == 0 || seen.get((Hashable*)f.name()) != 0)
@@ -968,14 +969,11 @@ class ParMMScan
                 if (o.kind() != (u8)OPK_SYM || o.name() == 0)
                     continue;
                 String* nm = o.name();
-                if (nm.hasPrefix(String.withCString("__tensor_mx_")))
-                    {
-                    u32 d = nm.byteIndexOf(String.withCString("$"));
-                    if (d == String.notFound())
-                        return nm;
+                u32 d = nm.byteIndexOf(String.withCString("$"));
+                if (nm.hasPrefix(String.withCString("__tensor_mx_")) && d != String.notFound()
+                    && (nm.hasSuffix(String.withCString("$_set")) || nm.hasSuffix(String.withCString("$__putBlock"))))
                     return nm.substringBytes((u32)0, d);
-                    }
-                if (nm.hasPrefix(String.withCString("_xt_mx_")))
+                if (isName(nm, "_xt_mx_write") || isName(nm, "_xt_mx_put") || isName(nm, "_xt_mx_store"))
                     found = String.withCString("");
                 else if (found == (String*)0)
                     {

@@ -36,6 +36,9 @@
 @property(nonatomic) XTType* elem;
 @property(nonatomic) NSInteger rank;
 @property(nonatomic, copy, nullable) NSString* full;
+// A conversion into block-scaled storage: a kernel of its own, never taken
+// into a larger tree (its value is the encoded tensor, read as an operand).
+@property(nonatomic) BOOL mxRoot;
 @end
 
 @implementation XTTensorTree
@@ -53,6 +56,17 @@ static NSInteger XTTensorTypeRank(XTType* _Nullable t)
         return 0;
     unichar c = [n characterAtIndex:n.length - 1];
     return c >= '1' && c <= '8' ? c - '0' : 0;
+    }
+
+// A block-scaled tensor class (`__tensor_mx_<E>_<B>[_a<n>]_<R>`): its
+// element name as a signature spells it (`mx$f4$32`); nil for any other type.
+static NSString* _Nullable XTTensorMxElem(XTType* _Nullable t)
+    {
+    NSString* n = t.displayName;
+    if (!XTTensorTypeRank(t) || ![n hasPrefix:@"__tensor_mx_"])
+        return nil;
+    NSString* body = [n substringWithRange:NSMakeRange(9, n.length - 11)];
+    return [body stringByReplacingOccurrencesOfString:@"_" withString:@"$"];
     }
 
 // An element type as a signature and a class name spell it.
@@ -135,10 +149,12 @@ static BOOL XTTensorIsLiteral(XTASTNode* n)
     return nil;
     }
 
-// The tree a node made, or nil.
+// The tree a node made, or nil. A conversion into block-scaled storage is
+// a tensor to the trees around it, not a tree.
 - (nullable XTTensorTree*)tensorTreeOf:(XTASTNode*)n
     {
-    return [self.tensorTrees objectForKey:n];
+    XTTensorTree* t = [self.tensorTrees objectForKey:n];
+    return t.mxRoot ? nil : t;
     }
 
 // The element type an operand gives: its tree's, a tensor's, or a scalar's.
@@ -216,7 +232,10 @@ static BOOL XTTensorIsLiteral(XTASTNode* n)
     NSInteger r = XTTensorTypeRank(x.resolvedType);
     l.rank = r;
     l.elem = as ?: (r ? [self tensorElemOf:x.resolvedType] : x.resolvedType);
-    l.sig = r ? [NSString stringWithFormat:@"t:%@:%ld", XTElemCanon(l.elem), (long)r]
+    // A block-scaled tensor's elements read as f32; its leaf names its
+    // format.
+    NSString* mx = XTTensorMxElem(x.resolvedType);
+    l.sig = r ? [NSString stringWithFormat:@"t:%@:%ld", mx ?: XTElemCanon(l.elem), (long)r]
               : [NSString stringWithFormat:@"s:%@", XTElemCanon(l.elem)];
     return l;
     }
@@ -242,6 +261,10 @@ static BOOL XTTensorIsLiteral(XTASTNode* n)
     [self tensorNotePack:t.elem];
     for (XTASTNode* x in t.leaves)
         [self tensorNotePack:[self tensorSideElem:x]];
+    // A block-scaled kernel reads and writes floats' bits and small floats
+    // (FloatPack and its kinds, and TensorMx.xc).
+    if ([full rangeOfString:@"mx$"].location != NSNotFound)
+        self.packRoutines |= 7;
     if (![self.tensorKernelsGiven containsObject:full])
         return;
     XTCallExprNode* call = [[XTCallExprNode alloc] initWithCallee:[@"__tk_" stringByAppendingString:[XTParser tensorKernelName:full]]
@@ -414,21 +437,6 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
     return t;
     }
 
-// A block-scaled tensor (`tensor<mx<E, B>, R>`) takes no element-wise
-// expression yet: the error, and YES, when x is one. As the port.
-- (BOOL)tensorRefuseMx:(XTASTNode*)x
-    {
-    XTType* t = x.resolvedType;
-    NSInteger r = XTTensorTypeRank(t);
-    if (!r || ![t.displayName hasPrefix:@"__tensor_mx_"])
-        return NO;
-    [self.diagnostics emitError:[NSString stringWithFormat:@"an element-wise expression does not take the block-scaled tensor "
-                                                           @"'%@' yet: convert it first, as in (tensor<f32, %ld>)x",
-                                                           t.displayName, (long)r]
-                             at:x.location];
-    return YES;
-    }
-
 - (BOOL)tensorExprBinary:(XTBinaryExprNode*)node
     {
     XTASTNode* l = node.left;
@@ -438,11 +446,6 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
     if (!lr && !rr)
         return NO;
     XTType* tt = lr ? l.resolvedType : r.resolvedType;
-    if ([self tensorRefuseMx:l] || [self tensorRefuseMx:r])
-        {
-        node.resolvedType = tt;
-        return YES;
-        }
     NSString* op = XTTensorBinarySpelling(node.op);
     BOOL ok = node.op == XTBinaryOpAdd || node.op == XTBinaryOpSub || node.op == XTBinaryOpMul || node.op == XTBinaryOpDiv ||
               node.op == XTBinaryOpMod || node.op == XTBinaryOpEq || node.op == XTBinaryOpNeq || node.op == XTBinaryOpLt ||
@@ -476,11 +479,6 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
     // `&t` and `*p` keep their meaning; `~`, `!` and `+` are refused.
     if (node.op != XTUnaryOpNeg && node.op != XTUnaryOpBitNot && node.op != XTUnaryOpLogNot && node.op != XTUnaryOpPlus)
         return NO;
-    if ([self tensorRefuseMx:x])
-        {
-        node.resolvedType = x.resolvedType;
-        return YES;
-        }
     if (node.op != XTUnaryOpNeg)
         {
         [self.diagnostics emitError:[NSString stringWithFormat:@"'%@' takes no prefix operator but '-' in a tensor expression",
@@ -544,37 +542,20 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
                                  at:node.location];
         return YES;
         }
-    // Block-scaled storage, either way: a call of the cast function the
-    // parse wrote for the two classes (`__mxc_<to>__<from>`,
-    // XTParser+Tensors.m), not a kernel. The operand stays a tree of its
-    // own; its class, and so the function, joins the unit with the kernels,
-    // in the pass that has them. As the port.
-    NSString* toN = node.castType.displayName;
-    NSString* fromN = x.resolvedType.displayName;
-    if ([toN hasPrefix:@"__tensor_mx_"] || [fromN hasPrefix:@"__tensor_mx_"])
-        {
-        if (!self.classesByName[toN] || !self.classesByName[fromN])
-            return YES;
-        XTCallExprNode* call = [[XTCallExprNode alloc]
-            initWithCallee:[NSString stringWithFormat:@"__mxc_%@__%@", [toN substringFromIndex:9], [fromN substringFromIndex:9]]
-                 arguments:@[ x ]
-                  location:node.location];
-        NSUInteger mark = self.diagnostics.mark;
-        BOOL fatal = self.diagnostics.hasFatalError;
-        [self analyzeNode:call];
-        [self.diagnostics truncateToCount:mark fatal:fatal];
-        node.operatorCall = call;
-        return YES;
-        }
     XTType* to = [self tensorElemOf:node.castType];
     if (!to)
         return YES;
+    // Into block-scaled storage: the kernel encodes the operand's values a
+    // block at a time (its tree computes them), and the result is a tensor
+    // to any tree around it.
+    NSString* mx = XTTensorMxElem(node.castType);
     XTTensorTree* a = [self tensorOperand:x as:nil];
     XTTensorTree* t = [XTTensorTree new];
-    t.sig = [NSString stringWithFormat:@"cast:%@ %@", XTElemCanon(to), a.sig];
+    t.sig = [NSString stringWithFormat:@"cast:%@ %@", mx ?: XTElemCanon(to), a.sig];
     t.leaves = [a.leaves mutableCopy];
     t.elem = to;
     t.rank = rank;
+    t.mxRoot = mx != nil;
     [self tensorFinish:node tree:t full:[@"new " stringByAppendingString:t.sig] args:t.leaves];
     return YES;
     }
@@ -608,12 +589,6 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
     [self analyzeNode:node.receiver];
     XTASTNode* x = node.arguments[0];
     XTType* tt = x.resolvedType;
-    for (XTASTNode* a in node.arguments)
-        if ([self tensorRefuseMx:a])
-            {
-            node.resolvedType = a.resolvedType;
-            return YES;
-            }
     if (![floats containsObject:name] || node.arguments.count != ([name isEqualToString:@"pow"] ? 2u : 1u))
         {
         [self.diagnostics emitError:[NSString stringWithFormat:@"Math.%@ has no tensor form; the tensor forms are sqrt, exp, ln, sin, "
@@ -676,6 +651,68 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
     return YES;
     }
 
+/****************************************************************************\
+|* `a.matmul(b)` and `c.matmul(a, b)` with a block-scaled operand: the
+|* product of its conversion to f32 (f64 when the other operand is f64),
+|* each conversion a kernel that decodes it block by block. The call becomes
+|* that of the converted operands (`operatorCall`). An mx destination is
+|* refused: `c[.., ..] = a.matmul(b)` encodes the product block by block.
+|* As the port.
+\****************************************************************************/
+- (BOOL)tensorMatmulMx:(XTMethodCallExprNode*)node
+    {
+    if (![node.methodName isEqualToString:@"matmul"] || node.arguments.count == 0 || node.arguments.count > 2)
+        return NO;
+    NSUInteger mark = self.diagnostics.mark;
+    BOOL fatal = self.diagnostics.hasFatalError;
+    [self analyzeNode:node.receiver];
+    for (XTASTNode* a in node.arguments)
+        [self analyzeNode:a];
+    NSMutableArray<XTASTNode*>* ops = [NSMutableArray arrayWithObject:node.receiver];
+    [ops addObjectsFromArray:node.arguments];
+    BOOL any = NO;
+    BOOL f64 = NO;
+    for (XTASTNode* x in ops)
+        {
+        if (XTTensorTypeRank(x.resolvedType) != 2)
+            continue;
+        if (XTTensorMxElem(x.resolvedType))
+            any = YES;
+        else if ([x.resolvedType.displayName isEqualToString:@"__tensor_f64_2"])
+            f64 = YES;
+        }
+    if (!any)
+        {
+        [self.diagnostics truncateToCount:mark fatal:fatal];
+        return NO;
+        }
+    if (node.arguments.count == 2 && XTTensorMxElem(node.receiver.resolvedType))
+        {
+        [self.diagnostics emitError:[NSString stringWithFormat:@"c.matmul(a, b) does not write into the block-scaled tensor '%@' "
+                                                               @"yet: c[.., ..] = a.matmul(b) encodes the product block by block",
+                                                               node.receiver.resolvedType.displayName]
+                                 at:node.location];
+        node.resolvedType = [XTType voidType];
+        return YES;
+        }
+    XTType* to = [self tensorTypeOf:f64 ? [XTType doubleType] : [XTType floatType] rank:2];
+    NSMutableArray<XTASTNode*>* conv = [NSMutableArray array];
+    for (XTASTNode* x in ops)
+        [conv addObject:XTTensorMxElem(x.resolvedType) ? [[XTCastExprNode alloc] initWithType:to operand:x location:x.location] : x];
+    XTMethodCallExprNode* call = [[XTMethodCallExprNode alloc] initWithReceiver:conv[0]
+                                                                     methodName:@"matmul"
+                                                                      arguments:[conv subarrayWithRange:NSMakeRange(1, conv.count - 1)]
+                                                                       location:node.location];
+    // The operands were analysed above, and what that reported stands.
+    mark = self.diagnostics.mark;
+    fatal = self.diagnostics.hasFatalError;
+    [self analyzeNode:call];
+    [self.diagnostics truncateToCount:mark fatal:fatal];
+    node.operatorCall = call;
+    node.resolvedType = call.resolvedType;
+    return YES;
+    }
+
 - (BOOL)tensorExprAssign:(XTAssignExprNode*)node
     {
     XTASTNode* lhs = node.lhs;
@@ -702,7 +739,10 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
         // The view the slice gives, as it would be read.
         XTASTNode* prev = self.operatorIndexTarget;
         self.operatorIndexTarget = nil;
+        BOOL wasWrite = self.tensorMxWrite;
+        self.tensorMxWrite = YES;
         [self analyzeNode:lhs];
+        self.tensorMxWrite = wasWrite;
         self.operatorIndexTarget = prev;
         dest = lhs;
         }
@@ -711,8 +751,6 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
     if (!dest)
         return NO;
     node.resolvedType = [XTType voidType];
-    if ([self tensorRefuseMx:dest] || [self tensorRefuseMx:node.rhs])
-        return YES;
     XTType* dt = dest.resolvedType;
     NSInteger drank = XTTensorTypeRank(dt);
     if (!drank)
@@ -772,7 +810,10 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
                                  at:node.location];
         return YES;
         }
-    if (!XTElemHolds(t.elem, de))
+    // A block-scaled destination encodes any float value (its elements read
+    // as f32).
+    NSString* dmx = XTTensorMxElem(dt);
+    if (dmx ? !XTElemFloat(t.elem) : !XTElemHolds(t.elem, de))
         {
         NSString* vn = t.rank ? [self tensorTypeOf:t.elem rank:t.rank].displayName : XTElemCanon(t.elem);
         NSString* cast = t.rank ? [self tensorTypeOf:de rank:t.rank].displayName : XTElemCanon(de);
@@ -783,7 +824,10 @@ static NSString* XTTensorBinarySpelling(XTBinaryOp op)
         }
     NSMutableArray<XTASTNode*>* args = [NSMutableArray arrayWithObject:dest];
     [args addObjectsFromArray:t.leaves];
-    [self tensorFinish:node tree:t full:[NSString stringWithFormat:@"set:%@:%ld %@", XTElemCanon(de), (long)drank, t.sig] args:args];
+    XTASTNode* wasNode = self.tensorMxWriteNode;
+    self.tensorMxWriteNode = dest;
+    [self tensorFinish:node tree:t full:[NSString stringWithFormat:@"set:%@:%ld %@", dmx ?: XTElemCanon(de), (long)drank, t.sig] args:args];
+    self.tensorMxWriteNode = wasNode;
     return YES;
     }
 

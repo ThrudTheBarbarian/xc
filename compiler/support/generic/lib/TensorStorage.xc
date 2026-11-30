@@ -15,7 +15,9 @@
 // buffer. Nothing sets it yet; it stays null.
 //
 // A block-scaled tensor's storage holds a second one, `scales`: its scale
-// bytes, one per block. Releasing the first releases both.
+// bytes, one per block. Releasing the first releases both. `sdata` is the
+// scales' bytes as a plain pointer, so an element read takes no reference
+// (which would keep a par block that reads elements off its threads).
 
 #if ARCH_6502
 // A tensor value (the storage, the offset, a shape and a stride for each
@@ -423,6 +425,18 @@ void _xt_mx_put(u8* d, u64 bits, u64 code, u64 base, u64 step, u64 n, u8* scale,
         _xt_mx_store(d, bits, base + q * step, _xt_mx_enc(buf[q], s, code));
 }
 
+// A slice of a block-scaled tensor written as an assignment's target must
+// be a view: one that does not start and end on block boundaries along the
+// blocked dimension is a copy, and a write into it would be lost. It stops
+// the program.
+void _xt_mx_fail_slice(void)
+{
+    _xt_tensor_put("\n=== xcc: a write into a slice of a block-scaled tensor that is not a view ===\n  the slice does not "
+                   "start and end on block boundaries along its blocked dimension; a write re-rounds whole blocks, so "
+                   "write a slice of whole blocks\n");
+    _xt_tensor_stop();
+}
+
 // One element written: the block decoded into buf, element j replaced by v,
 // and the block encoded again with its scale chosen afresh.
 void _xt_mx_write(u8* d, u64 bits, u64 code, u64 base, u64 step, u64 n, u8* scale, f64* buf, u64 j, f64 v)
@@ -442,6 +456,7 @@ class TensorStorage
     u64 bits;            // the size of one element in bits (4 for f4)
     pointer residency;   // the par runtime's device copies (null for now)
     TensorStorage* scales; // a block-scaled tensor's scale bytes, else null
+    simd: u8* sdata;     // scales.data, read without touching scales' count
 
     // A zero-filled storage for n elements of `elemBits` bits each.
     static TensorStorage* alloc(u64 n, u64 elemBits)

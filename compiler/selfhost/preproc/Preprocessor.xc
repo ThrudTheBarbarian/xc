@@ -709,7 +709,7 @@ class IfFrame
         _tailImport = p;
         }
     // The tail import for sema's packRoutines bits (1 FloatPack.xc, 2
-    // FloatPackKinds.xc).
+    // FloatPackKinds.xc, 4 TensorMx.xc).
     static String* packTailImport(u32 routines)
         {
         String* r = String.withCString("");
@@ -720,6 +720,12 @@ class IfFrame
             if (r.byteLength() > (u32)0)
                 r.appendCString(";");
             r.appendCString("FloatPackKinds.xc");
+            }
+        if ((routines & (u32)4) != 0)
+            {
+            if (r.byteLength() > (u32)0)
+                r.appendCString(";");
+            r.appendCString("TensorMx.xc");
             }
         return r;
         }

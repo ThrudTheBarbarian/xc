@@ -22,6 +22,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)tensorExprBinary:(XTBinaryExprNode*)node;
 - (BOOL)tensorExprUnary:(XTUnaryExprNode*)node;
 - (BOOL)tensorExprCast:(XTCastExprNode*)node;
+- (BOOL)tensorMatmulMx:(XTMethodCallExprNode*)node;
 // `Math.f(t, …)`: analyses the arguments first.
 - (BOOL)tensorExprMath:(XTMethodCallExprNode*)node;
 // `t[.., ..] = v` and `t op= v`: in place.

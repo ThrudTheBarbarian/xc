@@ -105,6 +105,8 @@ class Sema
     Array* _tAbsorbed;
     Array* _tensorKernelsGiven;
     Array* _tensorMatmuls;       // the matrix products a call of tensor<E, 2>.matmul needs (`mm:<E>`)
+    bool _tensorMxWrite;         // typing an assignment's target: a slice of a block-scaled tensor there must be a view
+    Node* _tensorMxWriteNode;    // the target of the assignment whose kernel is being called: typed again, still written
     String* _tLe;
     String* _tRe;
     Array* _warnings;         // of String@ — "<cat>\t<file:line:col: warning: text>"
@@ -5608,7 +5610,9 @@ class Sema
     //
     // A tree is an Array: [0] its signature (prefix), [1] its operands
     // (Node@), [2] its element type, [3] its rank (Number), [4] its root
-    // signature, "" until it is a root's. _tNodes / _tTrees / _tAbsorbed are
+    // signature, "" until it is a root's, [5] 1 for a conversion into
+    // block-scaled storage (a kernel of its own, never taken into a larger
+    // tree), else 0. _tNodes / _tTrees / _tAbsorbed are
     // the nodes that made trees, in order, their trees, and whether a larger
     // tree took each in.
     void setTensorKernelsGiven(Array* a) { _tensorKernelsGiven = a; }
@@ -5622,6 +5626,23 @@ class Sema
         if (c < (u8)'1' || c > (u8)'8')
             return 0;
         return (u32)(c - (u8)'0');
+        }
+
+    // A block-scaled tensor class (`__tensor_mx_<E>_<B>[_a<n>]_<R>`): its
+    // element name as a signature spells it (`mx$f4$32`); 0 for any other
+    // type.
+    static String* tensorMxElem(String* t)
+        {
+        if (t == 0 || Sema.tensorTypeRank(t) == 0 || !t.hasPrefix(String.withCString("__tensor_mx_")))
+            return (String*)0;
+        String* body = t.substringBytes((u32)9, t.byteLength() - (u32)11);
+        String* out = new String();
+        for (u32 i = 0; i < body.byteLength(); i = i + (u32)1)
+            {
+            u8 c = body.byteAt(i);
+            out.appendByte(c == (u8)'_' ? (u8)'$' : c);
+            }
+        return out;
         }
 
     // An element type as a signature and a class name spell it.
@@ -5709,14 +5730,20 @@ class Sema
         return (String*)0;
         }
 
-    // The tree a node made, or 0.
+    // The tree a node made, or 0. A conversion into block-scaled storage is
+    // a tensor to the trees around it, not a tree.
     Array* tensorTreeOf(Node* n)
         {
         if (_tNodes == 0)
             return (Array*)0;
         for (u32 i = _tNodes.count(); i > 0; i = i - (u32)1)
             if ((Node*)_tNodes.get(i - (u32)1) == n)
-                return (Array*)_tTrees.get(i - (u32)1);
+                {
+                Array* t = (Array*)_tTrees.get(i - (u32)1);
+                if (((Number*)t.get((u32)5)).asI64() != 0)
+                    return (Array*)0;
+                return t;
+                }
         return (Array*)0;
         }
 
@@ -5745,6 +5772,7 @@ class Sema
         t.add((Object*)elem);
         t.add((Object*)Number.withI64((i64)rank));
         t.add((Object*)new String());
+        t.add((Object*)Number.withI64((i64)0));
         return t;
         }
 
@@ -5826,7 +5854,10 @@ class Sema
         leaves.add((Object*)x);
         u32 r = Sema.tensorTypeRank(x.ty());
         String* elem = as != 0 ? as : (r > (u32)0 ? tensorElemOf(x.ty()) : x.ty());
-        String* sig = r > (u32)0 ? String.withFormat("t:%s:%lu", Sema.elemCanon(elem).cString(), r)
+        // A block-scaled tensor's elements read as f32; its leaf names its
+        // format.
+        String* mx = Sema.tensorMxElem(x.ty());
+        String* sig = r > (u32)0 ? String.withFormat("t:%s:%lu", (mx != 0 ? mx : Sema.elemCanon(elem)).cString(), r)
                                  : String.withFormat("s:%s", Sema.elemCanon(elem).cString());
         return Sema.treeMake(sig, leaves, elem, r);
         }
@@ -5867,6 +5898,10 @@ class Sema
         Array* lv = Sema.treeLeaves(t);
         for (u32 i = 0; i < lv.count(); i = i + (u32)1)
             tensorNotePack(tensorSideElem((Node*)lv.get(i)));
+        // A block-scaled kernel reads and writes floats' bits and small floats
+        // (FloatPack and its kinds, and TensorMx.xc).
+        if (full.contains(String.withCString("mx$")))
+            _packRoutines = _packRoutines | (u32)7;
         if (_tensorKernelsGiven == 0)
             return;
         bool have = false;
@@ -6026,21 +6061,6 @@ class Sema
         return String.withFormat("new %s", Sema.treeSig(t).cString());
         }
 
-    // A block-scaled tensor (`tensor<mx<E, B>, R>`) takes no element-wise
-    // expression yet: the error, and true, when x is one. As the reference.
-    bool tensorRefuseMx(Node* x)
-        {
-        String* t = x.ty();
-        if (t == 0)
-            return false;
-        u32 r = Sema.tensorTypeRank(t);
-        if (r == 0 || !t.hasPrefix(String.withCString("__tensor_mx_")))
-            return false;
-        _errorAt(String.withFormat("an element-wise expression does not take the block-scaled tensor '%s' yet: convert it first, as in (tensor<f32, %lu>)x",
-                                   t.cString(), r), x);
-        return true;
-        }
-
     bool tensorExprBinary(Node* n)
         {
         Node* l = n.kid((u32)0);
@@ -6050,11 +6070,6 @@ class Sema
         if (lr == 0 && rr == 0)
             return false;
         String* tt = lr > (u32)0 ? l.ty() : r.ty();
-        if (tensorRefuseMx(l) || tensorRefuseMx(r))
-            {
-            n.setTy(tt);
-            return true;
-            }
         String* op = n.op();
         bool ok = _isOp(op, "+") || _isOp(op, "-") || _isOp(op, "*") || _isOp(op, "/") || _isOp(op, "%") || Sema.tensorCompareOp(op);
         if (!ok)
@@ -6084,11 +6099,6 @@ class Sema
         // `&t` and `*p` keep their meaning; `~`, `!` and `+` are refused.
         if (!_isOp(n.op(), "-") && !_isOp(n.op(), "~") && !_isOp(n.op(), "!") && !_isOp(n.op(), "+"))
             return false;
-        if (tensorRefuseMx(x))
-            {
-            n.setTy(x.ty());
-            return true;
-            }
         if (!_isOp(n.op(), "-"))
             {
             _errorAt(String.withFormat("'%s' takes no prefix operator but '-' in a tensor expression", x.ty().cString()), n);
@@ -6151,45 +6161,22 @@ class Sema
                                        rank, x.ty().cString()), n);
             return true;
             }
-        // Block-scaled storage, either way: a call of the cast function the
-        // parse wrote for the two classes (`__mxc_<to>__<from>`), not a
-        // kernel. The operand stays a tree of its own; its class, and so the
-        // function, joins the unit with the kernels, in the pass that has
-        // them. As the reference.
-        String* toN = n.name();
-        String* fromN = x.ty();
-        if (toN.hasPrefix(String.withCString("__tensor_mx_")) || fromN.hasPrefix(String.withCString("__tensor_mx_")))
-            {
-            if (_classes.get((Hashable*)toN) == 0 || _classes.get((Hashable*)fromN) == 0)
-                return true;
-            Node* call = Node.withName((u16)nkCall, String.withFormat("__mxc_%s__%s", toN.substringFromByte((u32)9).cString(),
-                                                                      fromN.substringFromByte((u32)9).cString()));
-            call.setPos(n.fileId(), n.line(), n.col());
-            call.add(x);
-            call.setNum((i64)1);
-            u32 em = _errors.count();
-            u32 wm = _warnings.count();
-            typeExpr(call);
-            while (_errors.count() > em)
-                _errors.removeLast();
-            while (_warnings.count() > wm)
-                _warnings.removeLast();
-            if (n.hasFlag((u32)NF_OPCALL) && n.kidCount() > (u32)1)
-                n.setKid((u32)1, call);
-            else
-                n.add(call);
-            n.addFlag((u32)NF_OPCALL);
-            return true;
-            }
         String* to = tensorElemOf(n.name());
         if (to == 0)
             return true;
+        // Into block-scaled storage: the kernel encodes the operand's values
+        // a block at a time (its tree computes them), and the result is a
+        // tensor to any tree around it.
+        String* mx = Sema.tensorMxElem(n.name());
         Array* a = tensorOperand(x, (String*)0);
         Array* lv = new Array();
         Array* al = Sema.treeLeaves(a);
         for (u32 i = 0; i < al.count(); i = i + (u32)1)
             lv.add(al.get(i));
-        Array* t = Sema.treeMake(String.withFormat("cast:%s %s", Sema.elemCanon(to).cString(), Sema.treeSig(a).cString()), lv, to, rank);
+        Array* t = Sema.treeMake(String.withFormat("cast:%s %s", (mx != 0 ? mx : Sema.elemCanon(to)).cString(), Sema.treeSig(a).cString()),
+                                 lv, to, rank);
+        if (mx != 0)
+            t.set((u32)5, (Object*)Number.withI64((i64)1));
         tensorFinish(n, t, Sema.tensorNew(t), Sema.treeLeaves(t));
         return true;
         }
@@ -6210,12 +6197,6 @@ class Sema
             return false;
         Node* x = n.kid((u32)1);
         String* tt = x.ty();
-        for (u32 i = 1; i <= argc; i = i + (u32)1)
-            if (tensorRefuseMx(n.kid(i)))
-                {
-                n.setTy(n.kid(i).ty());
-                return true;
-                }
         bool known = _isOp(name, "sqrt") || _isOp(name, "exp") || _isOp(name, "ln") || _isOp(name, "sin") || _isOp(name, "cos")
                   || _isOp(name, "tan") || _isOp(name, "atan") || _isOp(name, "abs") || _isOp(name, "pow");
         if (!known || argc != (_isOp(name, "pow") ? (u32)2 : (u32)1))
@@ -6276,6 +6257,73 @@ class Sema
         return true;
         }
 
+    // `a.matmul(b)` and `c.matmul(a, b)` with a block-scaled operand: the
+    // product of its conversion to f32 (f64 when the other operand is f64),
+    // hung past the call's operands (NF_OPCALL). An mx destination is
+    // refused. As the reference's tensorMatmulMx (which explains).
+    bool tensorMatmulMx(Node* n)
+        {
+        if (!_isOp(n.name(), "matmul"))
+            return false;
+        u32 argc = (u32)n.num();
+        if (argc == 0 || argc > 2 || n.kidCount() < argc + (u32)1)
+            return false;
+        bool any = false;
+        bool f64 = false;
+        for (u32 i = 0; i <= argc; i = i + (u32)1)
+            {
+            String* t = n.kid(i).ty();
+            if (Sema.tensorTypeRank(t) != (u32)2)
+                continue;
+            if (Sema.tensorMxElem(t) != 0)
+                any = true;
+            else if (_isOp(t, "__tensor_f64_2"))
+                f64 = true;
+            }
+        if (!any)
+            return false;
+        if (argc == (u32)2 && Sema.tensorMxElem(n.kid((u32)0).ty()) != 0)
+            {
+            _errorAt(String.withFormat("c.matmul(a, b) does not write into the block-scaled tensor '%s' yet: c[.., ..] = a.matmul(b) encodes the product block by block",
+                                       n.kid((u32)0).ty().cString()), n);
+            n.setTy(String.withCString("void"));
+            return true;
+            }
+        String* to = String.withCString(f64 ? "__tensor_f64_2" : "__tensor_f32_2");
+        Node* call = Node.withName((u16)nkMethodCall, String.withCString("matmul"));
+        call.setPos(n.fileId(), n.line(), n.col());
+        for (u32 i = 0; i <= argc; i = i + (u32)1)
+            {
+            Node* x = n.kid(i);
+            if (Sema.tensorMxElem(x.ty()) == 0)
+                {
+                call.add(x);
+                continue;
+                }
+            Node* c = Node.withName((u16)nkCast, to);
+            c.setPos(x.fileId(), x.line(), x.col());
+            c.add(x);
+            call.add(c);
+            }
+        call.setNum((i64)argc);
+        // The operands were typed, and what that reported stands.
+        u32 em = _errors.count();
+        u32 wm = _warnings.count();
+        typeExpr(call);
+        while (_errors.count() > em)
+            _errors.removeLast();
+        while (_warnings.count() > wm)
+            _warnings.removeLast();
+        u32 slot = argc + (u32)1;
+        if (n.hasFlag((u32)NF_OPCALL) && n.kidCount() > slot)
+            n.setKid(slot, call);
+        else
+            n.add(call);
+        n.addFlag((u32)NF_OPCALL);
+        n.setTy(call.ty());
+        return true;
+        }
+
     bool tensorExprAssign(Node* n)
         {
         if (n.kidCount() < 2)
@@ -6289,7 +6337,10 @@ class Sema
             // The view the slice gives, as it would be read.
             Node* prev = _opIndexTarget;
             _opIndexTarget = (Node*)0;
+            bool wasWrite = _tensorMxWrite;
+            _tensorMxWrite = true;
             typeExpr(lhs);
+            _tensorMxWrite = wasWrite;
             _opIndexTarget = prev;
             dest = lhs;
             }
@@ -6298,8 +6349,6 @@ class Sema
         if (dest == 0)
             return false;
         n.setTy(String.withCString("void"));
-        if (tensorRefuseMx(dest) || tensorRefuseMx(n.kid((u32)1)))
-            return true;
         String* dt = dest.ty();
         u32 drank = Sema.tensorTypeRank(dt);
         if (drank == 0)
@@ -6348,7 +6397,10 @@ class Sema
             _errorAt(String.withFormat("a value of rank %lu does not fit '%s', of rank %lu", Sema.treeRank(t), dt.cString(), drank), n);
             return true;
             }
-        if (!Sema.elemHolds(Sema.treeElem(t), de))
+        // A block-scaled destination encodes any float value (its elements
+        // read as f32).
+        String* dmx = Sema.tensorMxElem(dt);
+        if (dmx != 0 ? !Sema.elemFloat(Sema.treeElem(t)) : !Sema.elemHolds(Sema.treeElem(t), de))
             {
             String* vn = Sema.treeRank(t) > (u32)0 ? Sema.tensorTypeOf(Sema.treeElem(t), Sema.treeRank(t)) : Sema.elemCanon(Sema.treeElem(t));
             String* cast = Sema.treeRank(t) > (u32)0 ? Sema.tensorTypeOf(de, Sema.treeRank(t)) : Sema.elemCanon(de);
@@ -6361,7 +6413,11 @@ class Sema
         Array* tl = Sema.treeLeaves(t);
         for (u32 i = 0; i < tl.count(); i = i + (u32)1)
             args.add(tl.get(i));
-        tensorFinish(n, t, String.withFormat("set:%s:%lu %s", Sema.elemCanon(de).cString(), drank, Sema.treeSig(t).cString()), args);
+        Node* wasNode = _tensorMxWriteNode;
+        _tensorMxWriteNode = dest;
+        tensorFinish(n, t, String.withFormat("set:%s:%lu %s", (dmx != 0 ? dmx : Sema.elemCanon(de)).cString(), drank,
+                                             Sema.treeSig(t).cString()), args);
+        _tensorMxWriteNode = wasNode;
         return true;
         }
 
@@ -6680,8 +6736,19 @@ class Sema
         Node* call = opPick(shape, String.withCString("[..]"), ops, n, cls, (Node*)0);
         if (call == 0 && !_opAmbig)
             _errorAt(String.withFormat("'%s' has no slice '%s'", cls.name().cString(), pattern.cString()), n);
-        if (call != 0 && cls.name().hasPrefix(String.withCString("__tensor_mx_")))
-            tensorMxSliceWarn(n, cls.name(), pattern, args);
+        if (call != 0 && cls.name().hasPrefix(String.withCString("__tensor_mx_")) && !tensorMxSliceWarn(n, cls.name(), pattern, args)
+            && (_tensorMxWrite || n == _tensorMxWriteNode))
+            {
+            // Written: the slice's view, which stops the program where the
+            // bounds at run time miss the blocks (`__wslice_<pattern>`).
+            Node* w = Node.withName((u16)nkMethodCall, String.withFormat("__wslice_%s", pattern.cString()));
+            w.setPos(n.fileId(), n.line(), n.col());
+            for (u32 i = (u32)0; i < ops.count(); i = i + (u32)1)
+                w.add((Node*)ops.get(i));
+            w.setNum((i64)args.count());
+            typeExpr(w);
+            return w;
+            }
         return call;
         }
 
@@ -6693,12 +6760,12 @@ class Sema
     // at the dimension's own end is a boundary too, which a constant cannot
     // show). `pattern` and `args` as tensorSliceParts gives them. As the
     // reference's tensorMxSliceWarn.
-    void tensorMxSliceWarn(Node* n, String* name, String* pattern, Array* args)
+    bool tensorMxSliceWarn(Node* n, String* name, String* pattern, Array* args)
         {
         Array* parts = name.substringFromByte((u32)9).splitOnByte((u8)'_');
         u32 c = parts.count();
         if (c < (u32)4)
-            return;
+            return false;
         u32 rank = pattern.byteLength();
         u32 A = rank - (u32)1;
         u32 bi = c - (u32)2;
@@ -6713,7 +6780,7 @@ class Sema
         for (u32 k = (u32)0; k < bs.byteLength(); k = k + (u32)1)
             B = B * (i64)10 + (i64)(bs.byteAt(k) - (u8)'0');
         if (B <= (i64)1)
-            return;
+            return false;
         bool copies = false;
         u32 ai = (u32)0;
         for (u32 k = (u32)0; k < rank; k = k + (u32)1)
@@ -6748,9 +6815,13 @@ class Sema
             if (hi != 0 && hi.kind() == (u16)nkInt && !hi.nilLit() && (hi.num() + incl) % B != (i64)0)
                 copies = true;
             }
-        if (copies)
+        if (copies && (_tensorMxWrite || n == _tensorMxWriteNode))
+            _errorAt(String.withFormat("this slice of '%s' is written, but it does not start and end on its blocks of %s along dimension %lu: a write re-rounds whole blocks, so write a slice of whole blocks",
+                                       name.cString(), String.withI64(B).cString(), A), n);
+        else if (copies)
             _warnAt(String.withCString(""), String.withFormat("this slice of '%s' does not start and end on its blocks of %s along dimension %lu, so it copies the elements into new blocks, which can round them again",
                                                               name.cString(), String.withI64(B).cString(), A), n);
+        return copies;
         }
 
     // `t.permute(p0, …)` on a tensor of rank R: R integer literals, each of 0
@@ -8689,6 +8760,9 @@ class Sema
         // `Math.sqrt(t)` on a tensor: an element-wise expression.
         if (opForced == 0 && tensorExprMath(n))
             return;
+        // `a.matmul(b)` with a block-scaled operand: its conversion's product.
+        if (opForced == 0 && tensorMatmulMx(n))
+            return;
         // Not a method call at all — the member is a field holding a callback,
         // a function pointer or a block. private:docs/bugs/074.
         if (opForced == 0 && rewriteFieldCall(n))
@@ -8862,8 +8936,9 @@ class Sema
                 }
             // A block-scaled tensor has no data() or bytes(): its elements
             // and scales are two areas, elements() and scales() views of
-            // them. It takes no transpose, permute, view, reshape or broadcast
-            // yet. As the reference.
+            // them. It takes no view, reshape or broadcast yet; transpose()
+            // and permute(…) move its blocked dimension with its blocks. As
+            // the reference.
             bool mx = owner.hasPrefix(String.withCString("__tensor_mx_"));
             if (mx && (_isOp(n.name(), "data") || _isOp(n.name(), "bytes")))
                 {
@@ -8872,10 +8947,9 @@ class Sema
                 n.setTy(String.withCString("u8"));
                 return;
                 }
-            if (mx && (_isOp(n.name(), "transpose") || _isOp(n.name(), "permute") || _isOp(n.name(), "view") || _isOp(n.name(), "reshape")
-                       || _isOp(n.name(), "broadcast")))
+            if (mx && (_isOp(n.name(), "view") || _isOp(n.name(), "reshape") || _isOp(n.name(), "broadcast")))
                 {
-                _errorAt(String.withFormat("the block-scaled tensor '%s' takes no %s() yet: slice it, copy() it, or convert it first, as in (tensor<f32, %s>)x",
+                _errorAt(String.withFormat("the block-scaled tensor '%s' takes no %s() yet: copy() it, or convert it first, as in (tensor<f32, %s>)x",
                                            owner.cString(), n.name().cString(), owner.substringFromByte(owner.byteLength() - (u32)1).cString()), n);
                 n.setTy(String.withCString("u8"));
                 return;
@@ -8885,6 +8959,22 @@ class Sema
                 {
                 n.setTy(String.withCString("u8"));
                 return;
+                }
+            // A block-scaled tensor's permute(…) is the view that puts its
+            // blocked dimension where the constants send it (`__permute<k>`).
+            if (mx && _isOp(n.name(), "permute"))
+                {
+                u32 argc = (u32)n.num();
+                Array* parts = owner.splitOnByte((u8)'_');
+                String* ap = (String*)parts.get(parts.count() - (u32)2);
+                i64 A = (i64)argc - 1;
+                if (ap.hasPrefix(String.withCString("a")))
+                    A = (i64)(ap.byteAt(1) - (u8)'0');
+                u32 to = 0;
+                for (u32 k = 0; k < argc; k = k + (u32)1)
+                    if (n.kid(k + (u32)1).num() == A)
+                        to = k;
+                n.setName(String.withFormat("__permute%lu", to));
                 }
             }
         // Found on the receiver's own class, or inherited — and if inherited,

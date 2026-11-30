@@ -1278,8 +1278,18 @@ static BOOL XTSubscriptHasRange(XTASTNode* node)
                                                        left:cls right:nil ambiguous:&ambiguous];
     if (!call && !ambiguous)
         [self.diagnostics emitError:[NSString stringWithFormat:@"'%@' has no slice '%@'", n, pattern] at:node.location];
-    if (call && [n hasPrefix:@"__tensor_mx_"])
-        [self tensorMxSliceWarn:node cls:n pattern:pattern args:args];
+    if (call && [n hasPrefix:@"__tensor_mx_"] && ![self tensorMxSliceWarn:node cls:n pattern:pattern args:args] &&
+        (self.tensorMxWrite || node == self.tensorMxWriteNode))
+        {
+        // Written: the slice's view, which stops the program where the
+        // bounds at run time miss the blocks (`__wslice_<pattern>`).
+        XTMethodCallExprNode* w = [[XTMethodCallExprNode alloc] initWithReceiver:base
+                                                                      methodName:[@"__wslice_" stringByAppendingString:pattern]
+                                                                       arguments:args
+                                                                        location:node.location];
+        [self analyzeNode:w];
+        return w;
+        }
     return call;
     }
 
@@ -1293,12 +1303,12 @@ static BOOL XTSubscriptHasRange(XTASTNode* node)
 |* show). `pattern` and `args` as XTTensorSliceParts gives them. As the
 |* port's tensorMxSliceWarn.
 \****************************************************************************/
-- (void)tensorMxSliceWarn:(XTASTNode*)node cls:(NSString*)n pattern:(NSString*)pattern args:(NSArray<XTASTNode*>*)args
+- (BOOL)tensorMxSliceWarn:(XTASTNode*)node cls:(NSString*)n pattern:(NSString*)pattern args:(NSArray<XTASTNode*>*)args
     {
     NSArray<NSString*>* parts = [[n substringFromIndex:9] componentsSeparatedByString:@"_"];
     NSUInteger c = parts.count;
     if (c < 4)
-        return;
+        return NO;
     NSInteger rank = (NSInteger)pattern.length;
     NSInteger A = rank - 1;
     NSUInteger bi = c - 2;
@@ -1309,7 +1319,7 @@ static BOOL XTSubscriptHasRange(XTASTNode* node)
         }
     int64_t B = parts[bi].longLongValue;
     if (B <= 1)
-        return;
+        return NO;
     BOOL copies = NO;
     NSUInteger ai = 0;
     for (NSInteger k = 0; k < rank; k++)
@@ -1337,13 +1347,20 @@ static BOOL XTSubscriptHasRange(XTASTNode* node)
             (((XTLiteralIntNode*)hi).intValue + incl) % B != 0)
             copies = YES;
         }
-    if (copies)
+    if (copies && (self.tensorMxWrite || node == self.tensorMxWriteNode))
+        [self.diagnostics emitError:[NSString stringWithFormat:@"this slice of '%@' is written, but it does not start and end on its "
+                                                               @"blocks of %lld along dimension %ld: a write re-rounds whole blocks, "
+                                                               @"so write a slice of whole blocks",
+                                                               n, (long long)B, (long)A]
+                                 at:node.location];
+    else if (copies)
         [self.diagnostics emitWarning:[NSString stringWithFormat:@"this slice of '%@' does not start and end on its blocks of %lld "
                                                                  @"along dimension %ld, so it copies the elements into new "
                                                                  @"blocks, which can round them again",
                                                                  n, (long long)B, (long)A]
                              category:XTWarnNone
                                    at:node.location];
+    return copies;
     }
 
 /****************************************************************************\

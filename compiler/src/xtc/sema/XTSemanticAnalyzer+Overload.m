@@ -3544,6 +3544,9 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
     // `Math.sqrt(t)` on a tensor: an element-wise expression.
     if ([self tensorExprMath:node])
         return;
+    // `a.matmul(b)` with a block-scaled operand: its conversion's product.
+    if ([self tensorMatmulMx:node])
+        return;
     // See visitCallExpr: — checked, then dropped.
     if (node.forwardsVarargs)
         [self checkVarargForwardAt:node.location];
@@ -3996,8 +3999,9 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
             }
         // A block-scaled tensor has no data() or bytes(): its elements and
         // scales are two areas, elements() and scales() views of them. It
-        // takes no transpose, permute, view, reshape or broadcast yet. As
-        // the port.
+        // takes no view, reshape or broadcast yet; transpose() and
+        // permute(…) move its blocked dimension with its blocks. As the
+        // port.
         NSString* mn = node.methodName;
         if ([className hasPrefix:@"__tensor_mx_"] && ([mn isEqualToString:@"data"] || [mn isEqualToString:@"bytes"]))
             {
@@ -4009,11 +4013,10 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
             node.resolvedType = [XTType u8Type];
             return;
             }
-        if ([className hasPrefix:@"__tensor_mx_"] &&
-            [@[ @"transpose", @"permute", @"view", @"reshape", @"broadcast" ] containsObject:mn])
+        if ([className hasPrefix:@"__tensor_mx_"] && [@[ @"view", @"reshape", @"broadcast" ] containsObject:mn])
             {
-            [self.diagnostics emitError:[NSString stringWithFormat:@"the block-scaled tensor '%@' takes no %@() yet: slice it, "
-                                                                   @"copy() it, or convert it first, as in (tensor<f32, %@>)x",
+            [self.diagnostics emitError:[NSString stringWithFormat:@"the block-scaled tensor '%@' takes no %@() yet: copy() it, or "
+                                                                   @"convert it first, as in (tensor<f32, %@>)x",
                                                                    className, mn, [className substringFromIndex:className.length - 1]]
                                      at:node.location];
             node.resolvedType = [XTType u8Type];
@@ -4023,6 +4026,32 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
         if ([node.methodName isEqualToString:@"permute"] && ![self tensorPermuteOK:node cls:className])
             {
             node.resolvedType = [XTType u8Type];
+            return;
+            }
+        // A block-scaled tensor's permute(…) is the view that puts its blocked
+        // dimension where the constants send it (`__permute<k>`, whose class
+        // is blocked along k).
+        if ([node.methodName isEqualToString:@"permute"] && [className hasPrefix:@"__tensor_mx_"])
+            {
+            NSArray<NSString*>* parts = [className componentsSeparatedByString:@"_"];
+            NSString* ap = parts[parts.count - 2];
+            int64_t A = [ap hasPrefix:@"a"] ? [ap substringFromIndex:1].longLongValue
+                                            : (int64_t)node.arguments.count - 1;
+            NSUInteger to = 0;
+            for (NSUInteger k = 0; k < node.arguments.count; k++)
+                if (((XTLiteralIntNode*)node.arguments[k]).intValue == A)
+                    to = k;
+            XTMethodCallExprNode* call = [[XTMethodCallExprNode alloc] initWithReceiver:node.receiver
+                                                                             methodName:[NSString stringWithFormat:@"__permute%lu",
+                                                                                                                   (unsigned long)to]
+                                                                              arguments:node.arguments
+                                                                               location:node.location];
+            NSUInteger mark = self.diagnostics.mark;
+            BOOL fatal = self.diagnostics.hasFatalError;
+            [self analyzeNode:call];
+            [self.diagnostics truncateToCount:mark fatal:fatal];
+            node.operatorCall = call;
+            node.resolvedType = call.resolvedType;
             return;
             }
         }

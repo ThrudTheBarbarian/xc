@@ -135,6 +135,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSArray<NSString*>*)tensorKernelClasses:(NSString*)sig;
 + (NSString*)tensorKernelSource:(NSString*)sig goal:(NSUInteger)goal;
 + (NSString*)tensorChunkKernelSource:(NSString*)sig;
++ (NSString*)tensorMxKernelSource:(NSString*)sig goal:(NSUInteger)goal;
 @end
 
 NS_ASSUME_NONNULL_END

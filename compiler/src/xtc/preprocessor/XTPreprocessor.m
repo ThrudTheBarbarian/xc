@@ -573,6 +573,8 @@ static inline BOOL xt_pp_isalpha(unichar c) { return c < 0x80 && isalpha(c); }
         [f addObject:@"FloatPack.xc"];
     if (routines & 2)
         [f addObject:@"FloatPackKinds.xc"];
+    if (routines & 4)
+        [f addObject:@"TensorMx.xc"];
     return [f componentsJoinedByString:@";"];
     }
 

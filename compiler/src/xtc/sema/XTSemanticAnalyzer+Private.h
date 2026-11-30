@@ -293,6 +293,12 @@
 @property(nonatomic, nullable) NSHashTable* tensorAbsorbed;
 // The matrix products a call of tensor<E, 2>.matmul needs (`mm:<E>`).
 @property(nonatomic, nullable) NSMutableSet<NSString*>* tensorMatmuls;
+// Set while the target of an assignment is analysed: a slice of a
+// block-scaled tensor there must be a view (XTSemanticAnalyzer+Operators.m).
+@property(nonatomic) BOOL tensorMxWrite;
+// The target of the assignment whose kernel is being called: analysed again
+// as the call's argument, it is still written.
+@property(nonatomic, weak, nullable) XTASTNode* tensorMxWriteNode;
 // Function names whose only free declaration is an AUTO-IMPORTED C proto
 // (XTFunctionDeclNode.isCImport — the DWARF libc import). Bare-call
 // resolution demotes these below a matching `use`-promoted static: libc's
