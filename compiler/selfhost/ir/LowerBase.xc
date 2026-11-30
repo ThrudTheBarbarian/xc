@@ -571,6 +571,7 @@ class ClassInfo
     Array* _deferScopes;      // per open scope, the `defer` bodies it registered
     NameList* _strongLocals;     // every name currently holding an owned reference
     NameList* _assignedNames;    // names the body assigns whose slot is a class ptr
+    NameList* _newAssigned;      // names of instances held by value the body assigns a `new` to
     Array* _strongParams;     // params those made strong, awaiting enrolment
     NameList* _synthDealloc;     // classes given a generated destructor
     Map* _weakArray;          // a local ARRAY of auto-zeroing slots -> its type
@@ -934,6 +935,7 @@ class ClassInfo
         _ampWhole = new NameList();
         _promoted = new NameList();
         _assignedNames = new NameList();
+        _newAssigned = new NameList();
         _vaCursors = new NameList();
         _asmNamed = new NameList();
         _weakLocals = new NameList();
@@ -14825,6 +14827,15 @@ class ClassInfo
         if (valueClassOf(rt) == 0)
             return false;
         Map* inst = new Map();
+        // …or one of its parameters that takes the class by value (#869: one
+        // the body assigns is an instance of the function's own).
+        for (u32 i = (u32)0; i < d.kidCount(); i = i + (u32)1)
+            {
+            Node* p = d.kid(i);
+            if (p.kind() == (u16)nkParam && p.name() != 0 && !isName(p.name(), "self") && p.op() != 0
+                && !Types.isPointer(p.op()) && stripQual(p.op()).equals(stripQual(rt)))
+                inst.set((Hashable*)p.name(), (Object*)p);
+            }
         rbvDecls(body, stripQual(rt), inst);
         return rbvReturns(body, inst);
         }
@@ -14944,6 +14955,13 @@ class ClassInfo
         if (fr != 0 && IRType.isAgg((String*)fr) && valueClassOf(retTy) != 0)
             return (String*)fr;
         return irType(retTy);
+        }
+
+    // A class named without `*`, already registered: the type of a stack
+    // instance, or of a class instance taken by value. Nothing is resolved.
+    bool namesRegisteredValueClass(String* ty)
+        {
+        return ty != 0 && !Types.isPointer(ty) && classFor(stripQual(ty)) != (ClassInfo*)0;
         }
 
     // The class a by-value class type names, or 0.
@@ -15381,6 +15399,19 @@ class ClassInfo
                 continue;
             if (!_assignedNames.has(p.name()))
                 continue;
+            // A class instance taken by value (a tensor, `void f(Box b)`)
+            // arrives as the address of the caller's instance, borrowed.
+            // Assigned, it gets an instance of its own (#869).
+            ClassInfo* pvc = valueClassOf(p.op());
+            if (pvc != (ClassInfo*)0)
+                {
+                if (pinOf(p.name()) == (IRPinned*)0 && !_newAssigned.has(p.name()) && _locals.get((Hashable*)p.name()) != 0)
+                    {
+                    ownValueParam(p.name(), p.op(), pvc);
+                    enrolStack(p.name(), p.op(), false);
+                    }
+                continue;
+                }
             // The PARAMETER must be the class pointer: the body's assignment
             // may be to an inner local of the same name that shadows it (a
             // `Node* exact` in a block, beside a `bool exact` parameter, had
@@ -15396,6 +15427,26 @@ class ClassInfo
             refOp(String.withCString("Retain"), (IRValue*)pv);
             noteStrongLocal(p.name());
             }
+        }
+
+    // A class instance taken by value arrives as the address of the caller's
+    // instance, which the parameter borrows. A parameter the body assigns gets
+    // an instance of its own in this frame instead, a copy that retains what
+    // it refers to, as a class-pointer parameter the body assigns is retained
+    // on entry. Assignments and the scope exit then treat it as any stack
+    // instance, and the caller's instance is left as it was (#869). As the
+    // reference.
+    void ownValueParam(String* name, String* ty, ClassInfo* ci)
+        {
+        IRValue* pv = (IRValue*)_locals.get((Hashable*)name);
+        u32 off = _fn.pinnedSize();
+        IRPinned* p = IRPinned.with(new IRValue(ci.agg()), ci.agg(), off, true);
+        _fn.addPinned(p);
+        _fn.setPinnedSize(off + irWidth(ci.agg()));
+        _pins.set((Hashable*)name, (Object*)p);
+        _pinAst.set((Hashable*)name, (Object*)ty);
+        _valueClass.set((Hashable*)name, (Object*)ci);
+        valueCopyInto(pv, (IRValue*)0, p, ci, false);
         }
 
     void noteStrongLocal(String* name)
@@ -17204,6 +17255,7 @@ class ClassInfo
         _ampWhole = new NameList();
         _promoted = new NameList();
         _assignedNames = new NameList();
+        _newAssigned = new NameList();
         _vaCursors = new NameList();
         _asmNamed = new NameList();
 
@@ -17688,8 +17740,15 @@ class ClassInfo
         // decided before the body is lowered — this walk is already the one
         // pre-pass over the body, so it is collected here rather than in a
         // second traversal to drift against.
-        if (k == (u16)nkAssign && n.kidCount() > (u32)0 && n.kid((u32)0).kind() == (u16)nkIdent && isClassPointer(n.kid((u32)0).ty()))
+        if (k == (u16)nkAssign && n.kidCount() > (u32)0 && n.kid((u32)0).kind() == (u16)nkIdent
+            && (isClassPointer(n.kid((u32)0).ty()) || namesRegisteredValueClass(n.kid((u32)0).ty())))
+            {
             _assignedNames.add(n.kid((u32)0).name());
+            // A `new` stored to an instance held by value is not a copy of an
+            // instance: such a by-value parameter stays as it was (#869).
+            if (n.kidCount() > (u32)1 && n.kid((u32)1).kind() == (u16)nkNew && !isClassPointer(n.kid((u32)0).ty()))
+                _newAssigned.add(n.kid((u32)0).name());
+            }
         if (k == (u16)nkCall && n.sym() != 0 && n.sym().hasPrefix(String.withCString("__intrinsic_va_")) && n.kidCount() > (u32)0 && n.kid((u32)0).kind() == (u16)nkIdent)
             {
             _vaCursors.add(n.kid((u32)0).name());

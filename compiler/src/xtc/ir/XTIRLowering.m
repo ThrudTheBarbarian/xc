@@ -193,10 +193,15 @@
 // which class-pointer PARAMETERS have to become strong slots — see
 // pendingStrongParams and private:docs/bugs/064.
 @property(nonatomic) NSMutableSet<NSString*>* preScanAssignedNames;
+// Those of them that name an instance held by value and are assigned a `new`.
+@property(nonatomic) NSMutableSet<NSString*>* preScanNewAssignedNames;
 // Class-pointer parameters this function ASSIGNS, and which therefore own what
 // they hold: retained on entry, enrolled in the body's ARC scope, released on
 // every exit. Consumed by lowerBlockStmt when it pushes that outermost scope.
 @property(nonatomic) NSMutableArray<NSString*>* pendingStrongParams;
+// The class instances taken by value among them, with their types: each is
+// enrolled as a stack instance of its own (#869).
+@property(nonatomic) NSMutableDictionary<NSString*, XTType*>* pendingValueParams;
 // `defer` bodies registered in each scope, parallel to arcScopeStack — index i
 // holds the bodies registered in arcScopeStack[i], in registration order. A
 // scope exit runs them LAST-REGISTERED-FIRST and, crucially, BEFORE that scope's
@@ -9032,8 +9037,12 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
 // A bare class return type is ambiguous: `Node init() { return self; }` hands
 // back a reference. The BODY says which: a function returns by value exactly
 // when one of its returns names a stack instance it declared itself (`V v;` or
-// `V v(args)`). Blocks, ifs and loops are walked; the port walks the same ones.
-- (BOOL)returnsByValue:(NSArray<XTType*>*)rets body:(nullable XTASTNode*)body
+// `V v(args)`), or one of its parameters that takes the class by value (#869:
+// one the body assigns is an instance of the function's own). Blocks, ifs and
+// loops are walked; the port walks the same ones.
+- (BOOL)returnsByValue:(NSArray<XTType*>*)rets
+                params:(nullable NSArray<XTParamNode*>*)params
+                  body:(nullable XTASTNode*)body
     {
     // A tensor (XTParser+Tensors.m) is a value, never a reference: returned by
     // value whatever the body returns, and with no body at all (a library's
@@ -9044,7 +9053,15 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     if (!body || rets.count != 1 || ![self valueClassForASTType:rets.firstObject])
         return NO;
     NSMutableSet<NSString*>* inst = [NSMutableSet set];
-    [self rbvDeclsIn:body class:rets.firstObject.displayName into:inst];
+    NSString* rcls = rets.firstObject.displayName;
+    for (XTParamNode* p in params)
+        {
+        XTType* t = p.paramType;
+        if (p.paramName && ![p.paramName isEqualToString:@"self"] && t && t.kind == XTTypeKindClass
+            && ![t isKindOfClass:[XTPointerType class]] && [t.displayName isEqualToString:rcls])
+            [inst addObject:p.paramName];
+        }
+    [self rbvDeclsIn:body class:rcls into:inst];
     return [self rbvReturnsIn:body instances:inst];
     }
 
@@ -9094,6 +9111,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     {
     XTASTNode* decl = nil;
     NSArray<XTType*>* rets = nil;
+    NSArray<XTParamNode*>* params = nil;
     XTASTNode* body = nil;
     if (e.nodeKind == XTASTNodeKindCallExpr)
         {
@@ -9107,6 +9125,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             }
         decl = fd;
         rets = fd.returnTypes;
+        params = fd.parameters;
         body = fd.body;
         }
     else if (e.nodeKind == XTASTNodeKindMethodCallExpr)
@@ -9134,6 +9153,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                 {
                 decl = md;
                 rets = md.returnTypes;
+                params = md.parameters;
                 body = md.body;
                 }
             }
@@ -9143,7 +9163,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     if ([self.rbvStack indexOfObjectIdenticalTo:decl] != NSNotFound)
         return NO;
     [self.rbvStack addObject:decl];
-    BOOL r = [self returnsByValue:rets body:body];
+    BOOL r = [self returnsByValue:rets params:params body:body];
     [self.rbvStack removeLastObject];
     return r;
     }
@@ -9637,6 +9657,42 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     XTIRValue* dst = [self instanceAddrOf:pl class:ci];
     [self valueCopyFrom:src into:dst pinned:nil class:ci assign:NO];
     return dst;
+    }
+
+// A class instance taken by value arrives as the address of the caller's
+// instance, which the parameter borrows. A parameter the body assigns gets an
+// instance of its own in this frame instead, a copy that retains what it
+// refers to, as a class-pointer parameter the body assigns is retained on
+// entry. Assignments and the scope exit then treat it as any stack instance,
+// and the caller's instance is left as it was (#869). As the port.
+- (void)ownValueParamNamed:(NSString*)pname class:(XTIRClassInfo*)ci
+    {
+    XTIRValue* pv = self.locals[pname];
+    XTIRType* aggTy = [XTIRType aggWithLayout:ci.instanceLayout];
+    XTIRFunction* fn = self.currentFunction;
+    XTIRValueId vid = [fn allocateValueId];
+    uint32_t off = fn.frameInfo.pinnedLocalSize;
+    XTIRPinnedLocal* pl = [[XTIRPinnedLocal alloc] initWithName:pname
+                                                           type:aggTy
+                                                     byteOffset:off
+                                                        valueId:vid];
+    pl.escapesViaPointer = YES;
+    XTIRValue* v = [[XTIRValue alloc] initWithValueId:vid type:aggTy defSite:[XTIRDefSite parameterDef]];
+    [fn registerValue:v];
+    fn.frameInfo.pinnedLocals = [(fn.frameInfo.pinnedLocals ?: @[]) arrayByAddingObject:pl];
+    fn.frameInfo.pinnedLocalSize = off + aggTy.byteWidth;
+    self.pinnedLocals[pname] = pl;
+    self.pinnedLocalASTType[pname] = self.currentParamASTTypes[pname];
+    self.valueClassLocals[pname] = ci;
+    [self valueCopyFrom:pv into:nil pinned:pl class:ci assign:NO];
+    }
+
+// A class named without `*`, already registered: the type of a stack
+// instance, or of a class instance taken by value. Nothing is resolved.
+- (BOOL)namesRegisteredValueClass:(nullable XTType*)t
+    {
+    return t && t.kind == XTTypeKindClass && ![t isKindOfClass:[XTPointerType class]]
+        && self.classesByName[t.displayName] != nil;
     }
 
 // The end of a conditional arm (`c ? a : b`): the by-value results it made
@@ -14939,10 +14995,17 @@ static const NSUInteger kVarargSlotBytes = 8;
                 self.strongLocals = [NSMutableSet set];
             for (NSString* pname in self.pendingStrongParams)
                 {
+                XTType* vt = self.pendingValueParams[pname];
+                if (vt)
+                    {
+                    [self enrolStackNamed:pname type:vt viaLocal:NO];
+                    continue;
+                    }
                 [self.strongLocals addObject:pname];
                 [self enrollInArcScope:pname];
                 }
             [self.pendingStrongParams removeAllObjects];
+            [self.pendingValueParams removeAllObjects];
             }
         }
     for (XTASTNode* s in node.statements)
@@ -19037,11 +19100,16 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         // to be made before the body is lowered — this walk is already
         // the one pre-pass over the body, so it collects it here rather
         // than growing a second traversal to drift against.
-        if (a.lhs && a.lhs.nodeKind == XTASTNodeKindIdentifier && a.lhs.resolvedType && [self astTypeIsClassPointer:a.lhs.resolvedType])
+        if (a.lhs && a.lhs.nodeKind == XTASTNodeKindIdentifier && a.lhs.resolvedType
+            && ([self astTypeIsClassPointer:a.lhs.resolvedType] || [self namesRegisteredValueClass:a.lhs.resolvedType]))
             {
             NSString* n = ((XTIdentifierNode*)a.lhs).identName;
             if (n)
                 [self.preScanAssignedNames addObject:n];
+            // A `new` stored to an instance held by value is not a copy of an
+            // instance: such a by-value parameter stays as it was (#869).
+            if (n && a.rhs && a.rhs.nodeKind == XTASTNodeKindNewExpr && ![self astTypeIsClassPointer:a.lhs.resolvedType])
+                [self.preScanNewAssignedNames addObject:n];
             }
         [self collectAddressTakenIn:a.lhs into:out];
         [self collectAddressTakenIn:a.rhs into:out];
@@ -19233,6 +19301,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     self.preScanAsmNamedNames = [NSMutableSet set];
     self.preScanVarargCursorNames = [NSMutableSet set];
     self.preScanAssignedNames = [NSMutableSet set];
+    self.preScanNewAssignedNames = [NSMutableSet set];
     [self collectAddressTakenIn:body into:addressed];
     // A function with a `goto` pins EVERY local, so a jump is a plain branch
     // with no SSA reconstruction across the (possibly irreducible) edge — every
@@ -20169,7 +20238,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         return YES;
         }
     XTType* astRetType = fnDecl.returnTypes.firstObject ?: [XTType voidType];
-    XTIRClassInfo* retVc = [self returnsByValue:fnDecl.returnTypes body:fnDecl.body] ? [self valueClassForASTType:astRetType] : nil;
+    XTIRClassInfo* retVc = [self returnsByValue:fnDecl.returnTypes params:fnDecl.parameters body:fnDecl.body] ? [self valueClassForASTType:astRetType] : nil;
     XTIRType* irRetType = retVc ? [XTIRType aggWithLayout:retVc.instanceLayout] : [self irTypeForASTTypeQuiet:astRetType];
     if (!irRetType)
         return YES;
@@ -21245,6 +21314,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // Strong pinned parameters (retained by the prologue copy) are enrolled
     // first, in the same frame — the port enrols them as it copies them in.
     self.pendingStrongParams = [strongPinParams mutableCopy];
+    self.pendingValueParams = [NSMutableDictionary dictionary];
     for (NSString* pname in paramNames)
         {
         if (selfName && [pname isEqualToString:selfName])
@@ -21256,6 +21326,20 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         // exact` in a block, beside a `bool exact` parameter, had the bool
         // retained at entry: a crash at once, 2026-10-17).
         XTType* pt = self.currentParamASTTypes[pname];
+        // A class instance taken by value (a tensor, `void f(Box b)`) arrives
+        // as the address of the caller's instance, borrowed. Assigned, it gets
+        // an instance of its own (#869).
+        XTIRClassInfo* pvc = [self valueClassForASTType:pt];
+        if (pvc)
+            {
+            if (!self.pinnedLocals[pname] && ![self.preScanNewAssignedNames containsObject:pname] && self.locals[pname])
+                {
+                [self ownValueParamNamed:pname class:pvc];
+                [self.pendingStrongParams addObject:pname];
+                self.pendingValueParams[pname] = pt;
+                }
+            continue;
+            }
         if (pt && ![self astTypeIsClassPointer:pt])
             continue;
         // A pinned one already owns its slot (the prologue copy above).
@@ -22126,7 +22210,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             continue;
             }
         XTType* astRet = m.returnTypes.firstObject ?: [XTType voidType];
-        XTIRClassInfo* retVc = [self returnsByValue:m.returnTypes body:m.body] ? [self valueClassForASTType:astRet] : nil;
+        XTIRClassInfo* retVc = [self returnsByValue:m.returnTypes params:m.parameters body:m.body] ? [self valueClassForASTType:astRet] : nil;
         XTIRType* irRet = retVc ? [XTIRType aggWithLayout:retVc.instanceLayout] : [self irTypeForASTTypeQuiet:astRet];
         if (!irRet)
             continue; // skip-on-unsupported
