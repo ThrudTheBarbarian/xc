@@ -2,7 +2,7 @@
 // parameter. Crossing between the integer and float domains is a
 // CONVERSION (SIToFp / UIToFp), and an in-domain float widen is FpExt —
 // never an integer ZExt, which would hand the callee an integer's bit
-// pattern where it reads a float. Covers a float literal, a `d`-suffixed
+// pattern where it reads a float. Covers an `f`-suffixed literal, a `d`-suffixed
 // double literal, a float local, a signed int local and an unsigned int
 // local.
 class C
@@ -16,7 +16,7 @@ class C
 
     double run(float fl, i32 si, u32 ui)
         {
-        double a = m(2.0);   // float literal -> FpExt
+        double a = m(2.0f);  // f32 literal   -> FpExt
         double b = m(2.0d);  // double literal -> as-is
         double c = m(fl);    // float local   -> FpExt
         double d = m(si);    // i32 local     -> SIToFp

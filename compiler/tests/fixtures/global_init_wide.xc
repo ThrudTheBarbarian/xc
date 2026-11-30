@@ -3,10 +3,10 @@
 // A global's initial value is folded at compile time into little-endian
 // bytes. The shipped compiler folded it through a 32-bit value, so
 // `u64 g = 0x199999999999999A;` came out as 0x9999999A on every target, and
-// `0x80000000 >> 4` shifted a negative 32-bit value. It also encoded a float
-// literal in a `double` global at double precision, where the same literal
-// in code has float precision, and it did not fold a static local or static
-// ivar that was not an integer. On m68k the eight bytes of an i64 or u64
+// `0x80000000 >> 4` shifted a negative 32-bit value. A float literal in a
+// `double` global must hold the double the same literal gives in code (its
+// digits rounded once to double), and a static local or static ivar that is
+// not an integer must fold too. On m68k the eight bytes of an i64 or u64
 // were left in little-endian order, which is backwards on a big-endian
 // machine (both compilers).
 //

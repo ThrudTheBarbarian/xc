@@ -1,10 +1,10 @@
-// fpext_const.xc — a double initialised from a float literal.
+// fpext_const.xc — a double initialised from an f32 literal.
 //
-// A float literal given to a double is widened, which is exact: the double
+// An `f` literal given to a double is widened, which is exact: the double
 // holds the float's value, sign and all. The optimiser folds the widening of
 // a constant into a double constant; the bits must be the ones the run-time
-// conversion makes. -0.0 keeps its sign, a float denormal becomes the normal
-// double of the same value, 0.1 stays the float 0.1 (not the double 0.1), and
+// conversion makes. -0.0f keeps its sign, a float denormal becomes the normal
+// double of the same value, 0.1f stays the float 0.1 (not the double 0.1), and
 // a NaN (made from explicit bits: a NaN's sign from 0.0 / 0.0 is the CPU's)
 // is widened by the hardware, quiet and with its payload. Printed as bits, the
 // exact answer on every target.
@@ -17,12 +17,12 @@ void show(u8* what, double d)
 
 i32 main(void)
     {
-    double z = 0.0;
-    double nz = -0.0;
-    double den = 1e-40;
-    double big = 3.4028235e38;
-    double tenth = 0.1;
-    double one = 1.0;
+    double z = 0.0f;
+    double nz = -0.0f;
+    double den = 1e-40f;
+    double big = 3.4028235e38f;
+    double tenth = 0.1f;
+    double one = 1.0f;
     show("0.0", z);
     show("-0.0", nz);
     show("1e-40", den);
