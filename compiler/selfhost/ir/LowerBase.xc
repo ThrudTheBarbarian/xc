@@ -562,6 +562,7 @@ class ClassInfo
     Array* _arcScopes;        // Array@ per scope of the strong names it owns
     Array* _tryHandlers;      // the enclosing `catch` blocks, innermost last
     Array* _tryArcDepths;     // the scope depth each enclosing `try` opened at (#873)
+    u32 _caughtSeq;           // names the errors catch arms hold (#876)
     Array* _usedHandlers;     // …those something branched to (a try whose handler
                               // nothing reaches lowers no catch arms)
     Array* _tryPrefixes;      // the prefixes this function's trys took, String@
@@ -9871,6 +9872,7 @@ class ClassInfo
             if (_failed)
                 return;
             IRBlock* nextBlk = (IRBlock*)0;
+            IRValue* caught = errVal;
             ClassInfo* ci = isName(c.op(), "-")
                                 ? (ClassInfo*)0
                                 : classFor(pointeeOf(c.op()));
@@ -9897,6 +9899,7 @@ class ClassInfo
                 cb.add(IROperand.block(nextBlk));
                 _blk.setTerm(cb);
                 _blk = armBlk;
+                caught = cast;
                 if (!isName(c.name(), "-"))
                     _locals.set((Hashable*)c.name(), (Object*)cast);
                 }
@@ -9908,12 +9911,21 @@ class ClassInfo
                     _locals.set((Hashable*)c.name(), (Object*)errVal);
                 }
             pushArcScope();
+            // The error is the arm's to release (#876): its count came off the
+            // channel. Held under a name of its own, which no source name can
+            // shadow, so every exit from the arm releases it, and a rethrow or
+            // a return of it passes it on instead.
+            String* held = String.withFormat("__xt_caught_%u", _caughtSeq);
+            _caughtSeq = _caughtSeq + (u32)1;
+            _locals.set((Hashable*)held, (Object*)caught);
+            noteStrongLocal(held);
             lowerStmt(c.kid((u32)0));
             if (_failed)
                 return;
             if (_blk.term() == (IRInsn*)0)
                 releaseTopScope();
             popArcScope();
+            _locals.remove((Hashable*)held);
             if (_blk.term() == (IRInsn*)0)
                 {
                 edgeSnaps.add((Object*)snapshot());

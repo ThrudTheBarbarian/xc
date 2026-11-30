@@ -1,0 +1,4 @@
+middle caught boom, rethrowing
+outer caught boom live 1
+end live 0
+untyped end live 0

@@ -220,6 +220,7 @@
 @property(nonatomic) NSMutableArray<XTIRBlock*>* tryHandlerStack;
 @property(nonatomic) NSMutableArray<NSNumber*>* tryArcDepthStack; // each enclosing try's scope depth (#873)
 @property(nonatomic, nullable) XTIRValue* scopeReleaseExempt;    // a scope teardown leaves this value's count alone
+@property(nonatomic) NSUInteger caughtSeq;                          // names the errors catch arms hold (#876)
 // The handlers something branched to (by identity): a try whose handler
 // nothing reaches lowers no catch arms, which would be blocks unreachable from
 // entry (the verifier's §12.10).
@@ -14484,6 +14485,7 @@ static const NSUInteger kVarargSlotBytes = 8;
 
         XTIRBlock* armBlk = nil;
         XTIRBlock* nextBlk = nil;
+        XTIRValue* caught = errVal;
         if (ci)
             {
             // Typed arm: run it only when the error really is that class. The
@@ -14505,6 +14507,7 @@ static const NSUInteger kVarargSlotBytes = 8;
                                     [XTIROperand blockWithRef:armBlk],
                                     [XTIROperand blockWithRef:nextBlk] ]];
             self.currentBlock = armBlk;
+            caught = cast;
             if (c.varName.length)
                 self.locals[c.varName] = cast;
             }
@@ -14517,6 +14520,16 @@ static const NSUInteger kVarargSlotBytes = 8;
             }
 
         [self pushArcScope];
+        // The error is the arm's to release (#876): its count came off the
+        // channel. Held under a name of its own, which no source name can
+        // shadow, so every exit from the arm releases it, and a rethrow or a
+        // return of it passes it on instead. As the port.
+        NSString* held = [NSString stringWithFormat:@"__xt_caught_%lu", (unsigned long)self.caughtSeq++];
+        self.locals[held] = caught;
+        if (!self.strongLocals)
+            self.strongLocals = [NSMutableSet set];
+        [self.strongLocals addObject:held];
+        [self enrollInArcScope:held];
         [self lowerStatement:c.block];
         if (self.aborted)
             return;
@@ -14524,6 +14537,7 @@ static const NSUInteger kVarargSlotBytes = 8;
             [self popArcScopeEmittingReleases:NO];
         else
             [self popArcScopeEmittingReleases:YES];
+        [self.locals removeObjectForKey:held];
         if (!self.currentBlock.terminator)
             {
             [edgeSnaps addObject:[self snapshotLocals]];
