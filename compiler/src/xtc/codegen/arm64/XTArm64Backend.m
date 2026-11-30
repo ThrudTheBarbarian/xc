@@ -10788,8 +10788,22 @@ static BOOL vecPhiInLive(XTIRFunction* fn, XTIRInsn* p, NSUInteger h, XTIRValueI
             if (soff >= 0) {   // arrived on the stack (above a possibly-big frame)
                 NSString *sc = needX ? @"x9" : @"w9";
                 NSUInteger po = ctx.frameSize + (NSUInteger)soff;
-                [out appendFormat:@"    ldr %@, %@\n", sc,
-                 [self spMemForOff:po reg:sc ctx:ctx]];
+                // Darwin packs a stacked argument at its own size, so a bool or
+                // a byte is read as one byte and a 16-bit one as two (#845). As
+                // the port.
+                // A narrow load's scaled offset reaches 4095 (a byte) or 8190 (a
+                // halfword); past that the address is formed first. As the port.
+                NSUInteger nb = pty.byteWidth;
+                if (nb == 1 || nb == 2) {
+                    NSString *ld = nb == 1 ? @"ldrb" : @"ldrh";
+                    if (po <= 4095 * nb)
+                        [out appendFormat:@"    %@ %@, [sp, #%lu]\n", ld, sc, (unsigned long)po];
+                    else {
+                        [self emitSpAddr:po into:@"x16" ctx:ctx];
+                        [out appendFormat:@"    %@ %@, [x16]\n", ld, sc];
+                    }
+                } else
+                    [out appendFormat:@"    ldr %@, %@\n", sc, [self spMemForOff:po reg:sc ctx:ctx]];
                 if (!needX) [self canonicaliseReg:sc toType:pty ctx:ctx];
                 [self storeReg:sc intoValue:(XTIRValueId)i ctx:ctx];
                 continue;

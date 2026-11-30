@@ -1839,8 +1839,24 @@ class Arm64
             bool x = needsXReg(t);
             if (so >= (i32)0) {
                 String* sc = String.withCString(x ? "x9" : "w9");
-                _out.appendFormat("    ldr %s, %s\n", sc.cString(),
-                                  spMemForOff(_frame + (u32)so, sc).cString());
+                // Darwin packs a stacked argument at its own size, so a bool
+                // or a byte is read as one byte and a 16-bit one as two (#845):
+                // a word load took in the bytes after it, and at an odd offset
+                // past 255 had no encoding. Canonicalised below as before.
+                // A narrow load's scaled offset reaches 4095 (a byte) or 8190
+                // (a halfword); past that the address is formed first.
+                u32 nb = IRType.bytes(t);
+                u32 po = _frame + (u32)so;
+                if (nb == (u32)1 || nb == (u32)2) {
+                    u8* ld = nb == (u32)1 ? "ldrb" : "ldrh";
+                    if (po <= (u32)4095 * nb)
+                        _out.appendFormat("    %s %s, [sp, #%lu]\n", ld, sc.cString(), po);
+                    else {
+                        emitSpAddr(po, String.withCString("x16"));
+                        _out.appendFormat("    %s %s, [x16]\n", ld, sc.cString());
+                    }
+                } else
+                    _out.appendFormat("    ldr %s, %s\n", sc.cString(), spMemForOff(po, sc).cString());
                 if (!x) canonicalise(sc, t);
                 storeReg(sc, p);
                 continue;
