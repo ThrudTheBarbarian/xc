@@ -96,7 +96,10 @@ def _arm9(src, out, o):
 X86_HOST = os.environ.get("XTC_LINUX_HOST", "")
 
 def _x86_remote_run(out):
-    remote = f"/tmp/xtc-fuzz-{os.getpid()}-{os.path.basename(out)}"
+    # The program's own work dir in the name too: programs tested in parallel
+    # (-j) share the pid and the file name, and one's cleanup removed the
+    # other's binary before it ran.
+    remote = f"/tmp/xtc-fuzz-{os.getpid()}-{os.path.basename(os.path.dirname(out))}-{os.path.basename(out)}"
     return ["/bin/sh", "-c",
             f"scp -q -o BatchMode=yes {out} {X86_HOST}:{remote} && "
             f"ssh -o BatchMode=yes {X86_HOST} 'chmod +x {remote}; {remote}; "
