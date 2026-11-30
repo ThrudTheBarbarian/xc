@@ -18,6 +18,10 @@
 // bytes, one per block. Releasing the first releases both. `sdata` is the
 // scales' bytes as a plain pointer, so an element read takes no reference
 // (which would keep a par block that reads elements off its threads).
+//
+// A storage may borrow its elements instead (borrow): `data` then points into
+// memory something else owns, a mapped file for a loaded Tensor, and the
+// storage holds a reference to that owner in place of the buffer.
 
 #if ARCH_6502
 // A tensor value (the storage, the offset, a shape and a stride for each
@@ -457,6 +461,7 @@ class TensorStorage
     pointer residency;   // the par runtime's device copies (null for now)
     TensorStorage* scales; // a block-scaled tensor's scale bytes, else null
     simd: u8* sdata;     // scales.data, read without touching scales' count
+    pointer owner;       // what `data` belongs to when the storage borrows it, else null
 
     // A zero-filled storage for n elements of `elemBits` bits each.
     static TensorStorage* alloc(u64 n, u64 elemBits)
@@ -496,9 +501,30 @@ class TensorStorage
         return s;
         }
 
+    // A storage of n elements of `elemBits` bits each at `p`, memory that
+    // `from` owns: the storage keeps a reference to `from` and never frees
+    // `p`. Only on the targets whose par runtime keeps a registry of its
+    // blocks (arm64, x86-64, Windows): the memory is in no block it knows, so
+    // a par block reading it runs on the CPU.
+    static TensorStorage* borrow(u8* p, u64 n, u64 elemBits, pointer from)
+        {
+        TensorStorage* s = new TensorStorage();
+        s.count = n;
+        s.bits = elemBits;
+        s.bytes = (n * elemBits + 7) >> 3;
+        s.data = (simd: u8*)p;
+        __arc_retain(from);
+        s.owner = from;
+        _xt_tensor_live = _xt_tensor_live + 1;
+        return s;
+        }
+
     void dealloc(void)
         {
-        delete data;
+        if (owner == (pointer)0)
+            delete data;
+        else
+            __arc_release(owner);
         _xt_tensor_live = _xt_tensor_live - 1;
         }
 

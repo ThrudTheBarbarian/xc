@@ -516,6 +516,74 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
     return any;
     }
 
+// The index of the `}` that closes `class Tensor` (Tensor.xc) in the unit's
+// tokens, or NSNotFound. As the port's tensorClassEnd.
+static NSUInteger XTTensorClassEnd(NSArray<XTToken*>* t)
+    {
+    for (NSUInteger i = 0; i + 1 < t.count; i++)
+        {
+        if (t[i].type != XTTokenClass || t[i + 1].type != XTTokenIdentifier || ![t[i + 1].value isEqualToString:@"Tensor"])
+            continue;
+        NSUInteger j = i + 2;
+        while (j < t.count && t[j].type != XTTokenLBrace && t[j].type != XTTokenSemicolon)
+            j++;
+        if (j >= t.count || t[j].type != XTTokenLBrace)
+            continue;
+        NSInteger depth = 0;
+        for (; j < t.count; j++)
+            {
+            if (t[j].type == XTTokenLBrace)
+                depth++;
+            else if (t[j].type == XTTokenRBrace && --depth == 0)
+                return j;
+            }
+        }
+    return NSNotFound;
+    }
+
+/****************************************************************************\
+|* Tensor's bridge to the tensor classes, as methods of class Tensor:
+|* `static Tensor* of(C t)` for each class in `ofNames`, a Tensor over t's
+|* storage with its shapes and strides, and `C __as<C>(void)` for each in
+|* `asNames`, which checks the element type and rank (Tensor.__as stops the
+|* program otherwise) and gives a C over the same storage. An mx class
+|* carries its scales' offset and strides too. The port writes the same text.
+\****************************************************************************/
+static NSString* XTTensorBridgeSource(NSArray<NSString*>* ofNames, NSArray<NSString*>* asNames)
+    {
+    NSMutableString* s = [NSMutableString string];
+    for (NSUInteger pass = 0; pass < 2; pass++)
+        for (NSString* nm in pass == 0 ? ofNames : asNames)
+            {
+            NSString* elem = XTTensorNameElem(nm);
+            NSString* cname = [elem stringByReplacingOccurrencesOfString:@"$" withString:@"_"];
+            NSString* spell = XTTensorElemSource(elem);
+            NSUInteger rank = XTTensorNameRank(nm);
+            BOOL mx = [nm hasPrefix:@"__tensor_mx_"];
+            NSString* from = pass == 0 ? @"t." : @"";
+            NSString* to = pass == 0 ? @"r." : @"v.";
+            if (pass == 0)
+                [s appendFormat:@"static Tensor* of(%@ t)\n{\nTensor* r = Tensor.__wrap(t._storage, t._offset, %lu, \"%@\", "
+                                @"\"%@\");\n",
+                                nm, (unsigned long)rank, cname, spell];
+            else
+                [s appendFormat:@"%@ __as%@(void)\n{\n__as(\"%@\", %lu, \"%@\");\n%@ v;\nv._storage = _storage;\n"
+                                @"v._offset = _offset;\n",
+                                nm, nm, cname, (unsigned long)rank, spell, nm];
+            for (NSUInteger k = 0; k < rank; k++)
+                [s appendFormat:@"%@_shape[%lu] = %@_shape[%lu];\n%@_stride[%lu] = %@_stride[%lu];\n", to, (unsigned long)k,
+                                from, (unsigned long)k, to, (unsigned long)k, from, (unsigned long)k];
+            if (mx)
+                {
+                [s appendFormat:@"%@_soffset = %@_soffset;\n", to, from];
+                for (NSUInteger k = 0; k < rank; k++)
+                    [s appendFormat:@"%@_sstride[%lu] = %@_sstride[%lu];\n", to, (unsigned long)k, from, (unsigned long)k];
+                }
+            [s appendString:pass == 0 ? @"return r;\n}\n" : @"return v;\n}\n"];
+            }
+    return s;
+    }
+
 /****************************************************************************\
 |* `tensor < T , R >` becomes the one identifier `__tensor_<T>_<R>` (a pack's
 |* `$` written `_`), so every place that reads a type reads a class name; the
@@ -531,6 +599,10 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
     {
     NSMutableArray<XTToken*>* t = [self.tokens mutableCopy];
     NSMutableArray<NSString*>* names = [NSMutableArray array];
+    // `x.as<T, R>()` (Tensor's view as a tensor<T, R>): the classes it names,
+    // and where the first one is.
+    NSMutableArray<NSString*>* asNames = [NSMutableArray array];
+    XTSourceLocation* asAt = nil;
     NSUInteger n0 = t.count;
     [self fuseMxTypes:t];
     BOOL changed = t.count != n0;
@@ -538,7 +610,9 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
     for (NSUInteger i = 0; i + 2 < n; i++)
         {
         XTToken* tk = t[i];
-        if (tk.type != XTTokenIdentifier || ![tk.value isEqualToString:@"tensor"] || t[i + 1].type != XTTokenLess)
+        BOOL isAs = tk.type == XTTokenIdentifier && [tk.value isEqualToString:@"as"] && i > 0 &&
+                    t[i - 1].type == XTTokenDot && t[i + 1].type == XTTokenLess;
+        if (!isAs && (tk.type != XTTokenIdentifier || ![tk.value isEqualToString:@"tensor"] || t[i + 1].type != XTTokenLess))
             continue;
         XTToken* e = t[i + 2];
         NSString* en = XTTensorElemNameOrMx(e);
@@ -549,8 +623,10 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
         if (!(i + 5 < n && t[i + 3].type == XTTokenComma && t[i + 4].type == XTTokenIntLiteral &&
               t[i + 5].type == XTTokenGreater))
             {
-            [self.diagnostics emitError:@"a tensor type is written tensor<T, R>: an element type T and a rank R from 1 to 8, "
-                                        @"as in tensor<f32, 2>"
+            [self.diagnostics emitError:isAs ? @"as<T, R>() names an element type T and a rank R from 1 to 8, as in "
+                                               @"t.as<f32, 2>()"
+                                             : @"a tensor type is written tensor<T, R>: an element type T and a rank R from "
+                                               @"1 to 8, as in tensor<f32, 2>"
                                      at:tk.location];
             continue;
             }
@@ -594,7 +670,15 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
                                                     [en stringByReplacingOccurrencesOfString:@"$" withString:@"_"], (long)rank];
         if (![names containsObject:name])
             [names addObject:name];
-        XTToken* fused = [[XTToken alloc] initWithType:XTTokenIdentifier value:name location:tk.location];
+        if (isAs)
+            {
+            if (![asNames containsObject:name])
+                [asNames addObject:name];
+            if (!asAt)
+                asAt = tk.location;
+            }
+        XTToken* fused = [[XTToken alloc] initWithType:XTTokenIdentifier value:isAs ? [@"__as" stringByAppendingString:name] : name
+                                              location:tk.location];
         [t replaceObjectsInRange:NSMakeRange(i, 6) withObjectsFromArray:@[ fused ]];
         n = t.count;
         changed = YES;
@@ -761,10 +845,43 @@ static void XTTensorCloseNames(NSMutableArray<NSString*>* names, NSArray<NSStrin
             }
         for (NSString* sig in self.tensorKernels ?: @[])
             [src appendString:[XTParser tensorKernelSource:sig goal:self.goalDefault]];
+        // Tensor's bridge (Tensor.xc): `Tensor.of(x)` for each class, when
+        // the unit calls it, and `x.as<T, R>()` for each class it names, as
+        // methods of class Tensor. They are written first, inside a class of
+        // their own, and their tokens moved into Tensor's body.
+        BOOL ofUsed = NO;
+        for (NSUInteger i = 0; i + 3 < t.count && !ofUsed; i++)
+            if (t[i].type == XTTokenIdentifier && [t[i].value isEqualToString:@"Tensor"] && t[i + 1].type == XTTokenDot &&
+                t[i + 2].type == XTTokenIdentifier && [t[i + 2].value isEqualToString:@"of"] && t[i + 3].type == XTTokenLParen)
+                ofUsed = YES;
+        NSUInteger tensorEnd = XTTensorClassEnd(t);
+        NSString* bridge = XTTensorBridgeSource(ofUsed ? names : @[], asNames);
+        if (asNames.count && tensorEnd == NSNotFound)
+            [self.diagnostics emitError:@"as<T, R>() is a method of Tensor, which this unit does not import: "
+                                        @"#import \"Tensor.xc\""
+                                     at:asAt];
+        BOOL bridged = bridge.length && tensorEnd != NSNotFound;
+        if (bridged)
+            [src insertString:[NSString stringWithFormat:@"class __tensor_bridge\n{\n%@}\n", bridge] atIndex:0];
         XTLexer* lexer = [[XTLexer alloc] initWithSource:src filename:@"<tensor>" diagnostics:self.diagnostics];
         NSMutableArray<XTToken*>* toks = [[lexer tokenise] mutableCopy];
         if (toks.count && toks.lastObject.type == XTTokenEOF)
             [toks removeLastObject];
+        if (bridged)
+            {
+            NSUInteger close = 2;
+            NSInteger depth = 0;
+            for (; close < toks.count; close++)
+                {
+                if (toks[close].type == XTTokenLBrace)
+                    depth++;
+                else if (toks[close].type == XTTokenRBrace && --depth == 0)
+                    break;
+                }
+            NSArray<XTToken*>* inner = [toks subarrayWithRange:NSMakeRange(3, close - 3)];
+            [toks removeObjectsInRange:NSMakeRange(0, close + 1)];
+            [t replaceObjectsInRange:NSMakeRange(tensorEnd, 0) withObjectsFromArray:inner];
+            }
         NSUInteger at = (t.count && t.lastObject.type == XTTokenEOF) ? t.count - 1 : t.count;
         [t replaceObjectsInRange:NSMakeRange(at, 0) withObjectsFromArray:toks];
         self.tokens = t;

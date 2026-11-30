@@ -1970,6 +1970,78 @@ class Parser
         }
     }
 
+    // The index of the `}` that closes `class Tensor` (Tensor.xc) in the
+    // unit's tokens, or -1. As the reference's XTTensorClassEnd.
+    i32 tensorClassEnd(void)
+    {
+        u32 n = _tokens.count();
+        for (u32 i = (u32)0; i + (u32)1 < n; i = i + (u32)1) {
+            Token* c = (Token*)_tokens.get(i);
+            Token* nm = (Token*)_tokens.get(i + (u32)1);
+            if (c.type() != (u16)tokClass || nm.type() != (u16)tokIdentifier || !Parser._same(nm.value(), "Tensor")) continue;
+            u32 j = i + (u32)2;
+            while (j < n && ((Token*)_tokens.get(j)).type() != (u16)tokLBrace
+                   && ((Token*)_tokens.get(j)).type() != (u16)tokSemicolon)
+                j = j + (u32)1;
+            if (j >= n || ((Token*)_tokens.get(j)).type() != (u16)tokLBrace) continue;
+            i32 depth = 0;
+            while (j < n) {
+                u16 ty = ((Token*)_tokens.get(j)).type();
+                if (ty == (u16)tokLBrace) depth = depth + 1;
+                else if (ty == (u16)tokRBrace) {
+                    depth = depth - 1;
+                    if (depth == 0) return (i32)j;
+                }
+                j = j + (u32)1;
+            }
+        }
+        return -1;
+    }
+
+    // Tensor's bridge to the tensor classes, as methods of class Tensor:
+    // `static Tensor* of(C t)` for each class in `ofNames`, a Tensor over t's
+    // storage with its shapes and strides, and `C __as<C>(void)` for each in
+    // `asNames`, which checks the element type and rank (Tensor.__as stops
+    // the program otherwise) and gives a C over the same storage. An mx class
+    // carries its scales' offset and strides too. As the reference's
+    // XTTensorBridgeSource, text for text.
+    static String* tensorBridgeSource(Array* ofNames, Array* asNames)
+    {
+        String* s = new String();
+        for (u32 pass = (u32)0; pass < (u32)2; pass = pass + (u32)1) {
+            Array* list = ofNames;
+            if (pass == (u32)1) list = asNames;
+            for (u32 q = (u32)0; q < list.count(); q = q + (u32)1) {
+                String* nm = (String*)list.get(q);
+                String* elem = Parser.tensorNameElem(nm);
+                String* cname = Parser.tensorSwap(elem, (u8)'$', (u8)'_');
+                String* spell = Parser.tensorElemSource(elem);
+                u32 rank = Parser.tensorNameRank(nm);
+                bool mx = nm.hasPrefix(String.withCString("__tensor_mx_"));
+                string from = "";
+                string to = "v.";
+                if (pass == (u32)0) {
+                    from = "t.";
+                    to = "r.";
+                    s.appendFormat("static Tensor* of(%s t)\n{\nTensor* r = Tensor.__wrap(t._storage, t._offset, %lu, \"%s\", \"%s\");\n",
+                                   nm.cString(), rank, cname.cString(), spell.cString());
+                } else
+                    s.appendFormat("%s __as%s(void)\n{\n__as(\"%s\", %lu, \"%s\");\n%s v;\nv._storage = _storage;\nv._offset = _offset;\n",
+                                   nm.cString(), nm.cString(), cname.cString(), rank, spell.cString(), nm.cString());
+                for (u32 k = (u32)0; k < rank; k = k + (u32)1)
+                    s.appendFormat("%s_shape[%lu] = %s_shape[%lu];\n%s_stride[%lu] = %s_stride[%lu];\n", to, k, from, k, to, k, from, k);
+                if (mx) {
+                    s.appendFormat("%s_soffset = %s_soffset;\n", to, from);
+                    for (u32 k = (u32)0; k < rank; k = k + (u32)1)
+                        s.appendFormat("%s_sstride[%lu] = %s_sstride[%lu];\n", to, k, from, k);
+                }
+                if (pass == (u32)0) s.appendCString("return r;\n}\n");
+                else s.appendCString("return v;\n}\n");
+            }
+        }
+        return s;
+    }
+
     // `tensor < T , R >` becomes the one identifier `__tensor_<T>_<R>` (a
     // pack's `$` written `_`), so every place that reads a type reads a class
     // name; tensorClassSource writes the class. `new tensor<T, R>(d0, …)`
@@ -1979,13 +2051,20 @@ class Parser
     void fuseTensorTypes(void)
     {
         Array* names = new Array();
+        // `x.as<T, R>()` (Tensor's view as a tensor<T, R>): the classes it
+        // names, and where the first one is.
+        Array* asNames = new Array();
+        Token* asTok = (Token*)0;
         fuseMxTypes();
         u32 n = _tokens.count();
         u32 i = (u32)0;
         while (i + (u32)2 < n) {
             Token* tk = (Token*)_tokens.get(i);
-            if (tk.type() != (u16)tokIdentifier || !Parser._same(tk.value(), "tensor")
-                || ((Token*)_tokens.get(i + (u32)1)).type() != (u16)tokLess) {
+            bool isAs = tk.type() == (u16)tokIdentifier && Parser._same(tk.value(), "as") && i > (u32)0
+                     && ((Token*)_tokens.get(i - (u32)1)).type() == (u16)tokDot
+                     && ((Token*)_tokens.get(i + (u32)1)).type() == (u16)tokLess;
+            if (!isAs && (tk.type() != (u16)tokIdentifier || !Parser._same(tk.value(), "tensor")
+                || ((Token*)_tokens.get(i + (u32)1)).type() != (u16)tokLess)) {
                 i = i + (u32)1;
                 continue;
             }
@@ -2000,7 +2079,10 @@ class Parser
             if (!(i + (u32)5 < n && ((Token*)_tokens.get(i + (u32)3)).type() == (u16)tokComma
                   && ((Token*)_tokens.get(i + (u32)4)).type() == (u16)tokIntLiteral
                   && ((Token*)_tokens.get(i + (u32)5)).type() == (u16)tokGreater)) {
-                _errorAtTok(String.withCString("a tensor type is written tensor<T, R>: an element type T and a rank R from 1 to 8, as in tensor<f32, 2>"), tk);
+                if (isAs)
+                    _errorAtTok(String.withCString("as<T, R>() names an element type T and a rank R from 1 to 8, as in t.as<f32, 2>()"), tk);
+                else
+                    _errorAtTok(String.withCString("a tensor type is written tensor<T, R>: an element type T and a rank R from 1 to 8, as in tensor<f32, 2>"), tk);
                 i = i + (u32)1;
                 continue;
             }
@@ -2042,7 +2124,14 @@ class Parser
             for (u32 k = (u32)0; k < names.count(); k = k + (u32)1)
                 if (((String*)names.get(k)).equals(name)) have = true;
             if (!have) names.add((Object*)name);
-            Token* fused = Token.with((u16)tokIdentifier, name, tk.line(), tk.col());
+            String* fv = name;
+            if (isAs) {
+                Parser.tensorAddName(asNames, name);
+                if (asTok == (Token*)0) asTok = tk;
+                fv = String.withCString("__as");
+                fv.append(name);
+            }
+            Token* fused = Token.with((u16)tokIdentifier, fv, tk.line(), tk.col());
             fused.setFileId(tk.fileId());
             for (u32 k = (u32)0; k < (u32)5; k = k + (u32)1) _tokens.removeAt(i + (u32)1);
             _tokens.replaceAt(i, (Object*)fused);
@@ -2228,6 +2317,35 @@ class Parser
                     addTypeName(String.withFormat("__tkc_%s", Types.tensorKernelName(ks).cString()));
                     src.append(tensorKernelSource(ks));
                 }
+            // Tensor's bridge (Tensor.xc): `Tensor.of(x)` for each class,
+            // when the unit calls it, and `x.as<T, R>()` for each class it
+            // names, as methods of class Tensor. They are written first,
+            // inside a class of their own, and their tokens moved into
+            // Tensor's body.
+            bool ofUsed = false;
+            for (u32 i = (u32)0; i + (u32)3 < _tokens.count() && !ofUsed; i = i + (u32)1) {
+                Token* t0 = (Token*)_tokens.get(i);
+                Token* t2 = (Token*)_tokens.get(i + (u32)2);
+                if (t0.type() == (u16)tokIdentifier && Parser._same(t0.value(), "Tensor")
+                    && ((Token*)_tokens.get(i + (u32)1)).type() == (u16)tokDot
+                    && t2.type() == (u16)tokIdentifier && Parser._same(t2.value(), "of")
+                    && ((Token*)_tokens.get(i + (u32)3)).type() == (u16)tokLParen)
+                    ofUsed = true;
+            }
+            i32 tensorEnd = tensorClassEnd();
+            Array* ofNames = new Array();
+            if (ofUsed) ofNames = names;
+            String* bridge = Parser.tensorBridgeSource(ofNames, asNames);
+            if (asNames.count() > (u32)0 && tensorEnd < 0)
+                _errorAtTok(String.withCString("as<T, R>() is a method of Tensor, which this unit does not import: #import \"Tensor.xc\""), asTok);
+            bool bridged = bridge.byteLength() > (u32)0 && tensorEnd >= 0;
+            if (bridged) {
+                String* wrapped = String.withCString("class __tensor_bridge\n{\n");
+                wrapped.append(bridge);
+                wrapped.appendCString("}\n");
+                wrapped.append(src);
+                src = wrapped;
+            }
             Lexer* lx = Lexer.with(src, String.withCString("<tensor>"));
             Array* toks = lx.tokenise();
             if (toks.count() > (u32)0) {
@@ -2236,6 +2354,24 @@ class Parser
             }
             if (toks.count() > (u32)0 && ((Token*)toks.get(toks.count() - (u32)1)).type() == (u16)tokEOF)
                 toks.removeAt(toks.count() - (u32)1);
+            if (bridged) {
+                u32 close = (u32)2;
+                i32 depth = 0;
+                while (close < toks.count()) {
+                    u16 ty = ((Token*)toks.get(close)).type();
+                    if (ty == (u16)tokLBrace) depth = depth + 1;
+                    else if (ty == (u16)tokRBrace) {
+                        depth = depth - 1;
+                        if (depth == 0) break;
+                    }
+                    close = close + (u32)1;
+                }
+                Array* nt = _tokens.subarray((u32)0, (u32)tensorEnd);
+                nt.addAll(toks.subarray((u32)3, close - (u32)3));
+                nt.addAll(_tokens.subarray((u32)tensorEnd, _tokens.count() - (u32)tensorEnd));
+                _tokens = nt;
+                toks.removeRange((u32)0, close + (u32)1);
+            }
             u32 at = _tokens.count();
             if (at > (u32)0 && ((Token*)_tokens.get(at - (u32)1)).type() == (u16)tokEOF) at = at - (u32)1;
             _tokens.insertAll(at, toks);
