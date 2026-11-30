@@ -49,6 +49,13 @@ interfaces and the debugger show these types as `float` and `double`.
 `f32` and `f64` are built-in type names, not keywords, so a variable, parameter
 or field may still be called `f32` or `f64`.
 
+A float literal without a suffix is an `f64` where the context is an `f64`,
+rounded once from its digits: `f64 d = 0.1;`, `d * 0.1` and `(f64)0.1` all use
+the `f64` nearest 0.1. In an `f32` context, or one with no type such as
+`auto x = 0.1;`, it is an `f32`. The `f` and `d` suffixes fix the type
+everywhere. [Float literals](/compiler/language/lexical/#float-literals) lists
+the contexts.
+
 A NaN is a NaN wherever it is computed, but its payload bits and its sign
 are not kept from one device to another. When a `par` block, or a loop that
 [`--par-style`](/compiler/language/par/#loops-that-become-blocks---par-style)

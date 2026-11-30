@@ -36,7 +36,8 @@ same thing and either can be used anywhere. Binary uses `%`.
 
 ### Float literals
 
-A decimal literal with a `.` and digits after it is a `float` (4-byte IEEE-754):
+A decimal literal with a `.` and digits after it is a floating point literal,
+an `f32` unless its context makes it an `f64` (below):
 
 ```c
 float f = 0.5;
@@ -62,10 +63,22 @@ point number even without a decimal point:
 `f` and `d` are C's (and Java's) spellings, so a table of constants ported from
 either compiles unchanged.
 
-A literal with **no suffix is an `f32`**, whatever it is assigned to, and is
-widened to `f64` afterwards if that is where it lands. `f64 d = 0.1;` is
-therefore the `f32` value `0.1` widened, printed as `0.10000000149011611`, not
-the `f64` `0.1`. Write `0.1d` when the extra precision matters.
+A literal with no suffix takes its type from its context. In an `f64`
+context it is rounded once from its digits to `f64`, so `f64 d = 0.1;` holds
+the `f64` nearest 0.1 (`%.17g` prints `0.10000000000000001`) and `f64 e = 1.0e39;`
+is finite. An `f64` context is a declaration, assignment, return or argument
+of type `f64` (a variadic argument is promoted to `f64`), an initialiser of an
+`f64` element or field, a cast to `f64`, an operand of an operator whose other
+operand is an `f64`, as in `d * 0.1` or `d < 0.1`, and an arm of `? :` whose
+other arm is an `f64`. The literal must stand alone, or be negated: in
+`f64 x = 0.1 + 0.2;` the sum is an `f32` sum, widened.
+
+Anywhere else, in an `f32` context or one with no type of its own such as
+`auto x = 0.1;`, a literal with no suffix is an `f32`. An `f` suffix makes an
+`f32` in every context, so `f64 d = 0.1f;` is the `f32` value 0.1 widened, and
+a `d` suffix makes an `f64` in every context. A small float type takes a
+literal from its digits too (see
+[Small floats](/compiler/language/types/#small-floats-f16-bf16-and-f8)).
 
 ## String and character literals
 
