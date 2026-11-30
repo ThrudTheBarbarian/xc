@@ -1472,7 +1472,7 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
     // __cstring, __bss/__common) into one blob; record each section's blob offset
     // so a symbol's blob position is blobOff[sect] + (value - section addr).
     NSMutableData* data = [NSMutableData data];
-    uint64_t pageMask = 0; // the largest page alignment (4 KB and more) in the blob, less one
+    uint64_t pageMask = 0; // the largest section alignment (16 bytes and more) in the blob, less one
     NSMutableDictionary<NSNumber*, NSNumber*>* blobOff = [NSMutableDictionary dictionary];
     NSMutableArray<NSNumber*>* dataSectIdx = [NSMutableArray array];
     // Bug 069: the ObjC runtime finds its metadata BY SECTION IDENTITY — it
@@ -1510,11 +1510,14 @@ static NSMutableDictionary<NSString*, NSDictionary*>* sTbdCache = nil;
             continue;
             }
         uint64_t alignTo = (stype == 0xE) ? 15 : 7; // 16-byte literals keep 16-alignment
-        // A page alignment (4 KB and more: a gpu-globals array clang's half
-        // laid out) is kept, and the merge starts the blob on it; smaller
-        // ones stay as they always were.
+        // A section's own alignment from 16 bytes up is kept, and one above 16
+        // starts the blob on it. clang lays out its half's data to that
+        // alignment and relies on it: at -O2 it stores a 16-byte array with one
+        // `str q0, [x, _g@PAGEOFF]`, which needs the array 16-aligned, and the
+        // blob packed every section on 8 (Csmith seed 3652). A page (4 KB and
+        // more: a gpu-globals array) is the largest case. As the port.
         uint32_t sal = [s[@"align"] unsignedIntValue];
-        if (sal >= 12 && sal <= 16)
+        if (sal >= 4 && sal <= 16)
             {
             alignTo = ((uint64_t)1 << sal) - 1;
             if (alignTo > pageMask)

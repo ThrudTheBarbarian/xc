@@ -371,7 +371,7 @@ bool machoEhMerge(void) { return gMachOEhMerge; }
     Array* _modInitRelocs; // MachOReloc@ against _modInit
     Array* _objcRanges; // MachOObjcRange@
     Map* _commons;      // common (tentative) NAME -> Number(size), for bug 177
-    u32 _dataPageMask;  // the largest page alignment (4 KB and more) in the blob, less one; 0 when none
+    u32 _dataPageMask;  // the largest section alignment (16 bytes and more) in the blob, less one; 0 when none
     Array* _unwind;     // MachOUnwindRec@, from __LD,__compact_unwind
     Array* _fdes;       // MachOFde@, from __TEXT,__eh_frame
     Array* _symvals;    // Number@ (i64), each symbol's n_value, nlist order
@@ -654,10 +654,14 @@ bool machoEhMerge(void) { return gMachOEhMerge; }
                 continue;
                 }
             u32 alignTo = stype == (u32)$E ? (u32)15 : (u32)7;
-            // A page alignment (4 KB and more: a gpu-globals array clang's
-            // half laid out) is kept, and the merge starts the blob on it;
-            // smaller ones stay as they always were.
-            if (s._align >= (u32)12 && s._align <= (u32)16)
+            // A section's own alignment from 16 bytes up is kept, and one above
+            // 16 starts the blob on it. clang lays out its half's data to that
+            // alignment and relies on it: at -O2 it stores a 16-byte array with
+            // one `str q0, [x, _g@PAGEOFF]`, which needs the array 16-aligned,
+            // and the blob packed every section on 8 (Csmith seed 3652). A page
+            // (4 KB and more: a gpu-globals array) is the largest case. As the
+            // reference.
+            if (s._align >= (u32)4 && s._align <= (u32)16)
                 {
                 alignTo = ((u32)1 << s._align) - (u32)1;
                 if (alignTo > o._dataPageMask)
