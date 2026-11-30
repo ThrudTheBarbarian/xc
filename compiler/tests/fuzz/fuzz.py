@@ -160,6 +160,19 @@ class Gen:
         # xt6502 frame budget (119 bytes) on nearly every seed and be skipped
         # entirely, and a smaller program delta-debugs to a smaller repro.
         self.p64      = rng.choice([0.0, 0.0, 0.0, 0.15, 0.3])  # 64-bit types
+        # FUZZ_P64=<p> gives every seed 64-bit types at that rate (the draw
+        # above is still taken, so a seed's program is otherwise the same).
+        if os.environ.get("FUZZ_P64"):
+            self.p64 = float(os.environ["FUZZ_P64"])
+        # Feature dice, one per feature family, as p64 is (private:docs/Design/
+        # fuzzer-upgrade.md). FUZZ_FEATURES=a,b turns those on for every seed,
+        # and no-a turns one off.
+        self.f_casts = rng.random() < 0.7         # tier 1: explicit width casts
+        forced = set(filter(None, os.environ.get("FUZZ_FEATURES", "").split(",")))
+        for f in ("casts",):
+            if f in forced: setattr(self, "f_" + f, True)
+            if "no-" + f in forced: setattr(self, "f_" + f, False)
+
         self.useVec   = rng.random() < 0.55   # vectoriser-shaped global loops
         self.useForIn = rng.random() < 0.55   # for-in (array / range / slice)
         self.useProto = rng.random() < 0.35   # protocols + optional methods
@@ -309,6 +322,10 @@ class Gen:
             if kind == "ptr": return f"(*{r.choice(ptrs)[0]})"
             if scope and r.random() < 0.3:  return f"({ty[0]}){r.choice(scope)[0]}"
             return f"({ty[0]}){self.lit(ty)}"
+        if self.f_casts and r.random() < 0.16:
+            e = self.cast_expr(scope, ty, depth)
+            if e is not None:
+                return e
         callable_ = [f for f in self.funcs if f[1] == ty]
         if callable_ and r.random() < 0.25:
             nm, fty, npar = r.choice(callable_)
@@ -338,6 +355,37 @@ class Gen:
         if op in ("<<",">>","<:",":>"): return f"({a} {op} ({b} & ({ty[0]}){ty[1]-1}))"
         return f"({a} {op} {b})"
 
+    # Tier 1: explicit casts between widths and signedness, the shape of #857
+    # (a 64-bit value truncated, then widened) and #868 (a constant reaching
+    # its use through extensions). Every cast is defined on every target, so
+    # any disagreement is a compiler bug.
+    def cast_expr(self, scope, ty, depth):
+        r = self.rng
+        k = r.random()
+        if k < 0.40:                              # a chain: (ty)(t1)(t2)(e of t3)
+            chain = [self.ty() for _ in range(r.randint(1, 3))]
+            inner = self.ty()
+            e = self.expr(scope, inner, depth - 1)
+            for t in reversed(chain):
+                e = f"({t[0]})({e})"
+            return f"({ty[0]})({e})"
+        if k < 0.60:                              # a literal through casts
+            inner = self.ty()
+            e = f"({inner[0]}){self.lit(inner)}"
+            for t in [self.ty() for _ in range(r.randint(1, 3))]:
+                e = f"({t[0]})({e})"
+            return f"({ty[0]})({e})"
+        if k < 0.80:                              # a ternary whose arms meet in another width
+            tc = self.ty()
+            a = self.expr(scope, self.ty(), depth - 1)
+            b = (f"({tc[0]})({self.cond(scope)})" if r.random() < 0.3
+                 else f"({tc[0]})({self.expr(scope, self.ty(), depth - 1)})")
+            return f"({ty[0]})(({self.cond(scope)}) ? ({tc[0]})({a}) : {b})"
+        # a comparison used as a number, beside another value
+        t2 = self.ty()
+        return (f"({ty[0]})((({t2[0]})({self.cond(scope)})) "
+                f"{r.choice(['+', '-', '&', '|', '^'])} ({self.expr(scope, t2, depth - 1)}))")
+
     def cond(self, scope):
         """A boolean expression. `&&` / `||` are short-circuit (spec §4.4), so a
         call in the right-hand operand may or may not run — deterministic, and
@@ -348,6 +396,10 @@ class Gen:
             return (f"({self.expr(scope, ty, 2)} {r.choice(['<','>','<=','>=','==','!='])} "
                     f"{self.expr(scope, ty, 2)})")
         k = r.random()
+        if self.f_casts and k > 0.90:             # operands of two different widths
+            t1 = self.ty(); t2 = self.ty()
+            return (f"(({t1[0]})({self.expr(scope, t1, 2)}) "
+                    f"{r.choice(['<','>','<=','>=','==','!='])} ({t2[0]})({self.expr(scope, t2, 2)}))")
         if k < 0.14:  return f"({one()} {r.choice(['&&','||'])} {one()})"
         if k < 0.18:  return f"(!{one()})"
         return one()
@@ -1113,6 +1165,7 @@ CAPACITY_LIMITS = (
     "119-byte budget",               # xt6502 frame ("exceeds 119-byte budget", ±"the")
     "struct return wider than",      # xt6502: sret >16 bytes is unimplemented, not wrong
     "unsupported: Return:aggwidth",  # the same, as the back end's unsupported reason spells it
+    "bank page size",                # xt6502: one banked segment larger than a bank page
 )
 def is_capacity_limit(out):
     return any(p in out for p in CAPACITY_LIMITS)
