@@ -353,7 +353,11 @@ class Gen:
         return one()
 
     def gen_func(self):
-        r = self.rng; ty = self.ty(); nm = f"fn{len(self.funcs)}"; npar = r.randint(1, 3)
+        # Mostly 1-3 parameters; now and then 9-12, past the eight argument
+        # registers, so some arrive on the stack, packed at their own size on
+        # arm64 macOS (#845: a stacked bool was read as a word).
+        r = self.rng; ty = self.ty(); nm = f"fn{len(self.funcs)}"
+        npar = r.randint(1, 3) if r.random() < 0.85 else r.randint(9, 12)
         params = [(f"p{i}", ty) for i in range(npar)]
         body = ""
         if self.globals and r.random() < 0.5:     # side effect: write a global
