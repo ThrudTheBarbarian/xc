@@ -20979,6 +20979,15 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             [self emitCall:[self.module.symbols indexOfObjectIdenticalTo:mp]
                   callConv:[XTIRCallConv standard] argValues:@[] resultType:nil];
         }
+    // Any program that uses par: main then has the runtime open the GPU in
+    // the background when this run will use one (#230). As the port.
+    if ([fn.name isEqualToString:@"main"])
+        {
+        XTIRSymbol* wu = [self.module symbolForName:@"Par$warmUp"];
+        if (wu)
+            [self emitCall:[self.module.symbols indexOfObjectIdenticalTo:wu]
+                  callConv:[XTIRCallConv standard] argValues:@[] resultType:nil];
+        }
     // Deferred global initialisers (see pendingGlobalInits): main's prologue
     // is the earliest point every target reaches exactly once, before any
     // user statement can read the global. A class-typed initialiser's +1 is

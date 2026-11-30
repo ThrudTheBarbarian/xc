@@ -18464,6 +18464,10 @@ class ClassInfo
         // keep outputs on a GPU between runs (#15).
         if (_pureProgram && isName(_fn.name(), "main") && symbolNamed(String.withCString("Par$markPure")) != (IRSymbol*)0)
             emitMethodCall(String.withCString("Par$markPure"), (IRValue*)0, new Array(), String.withCString("void"), false);
+        // Any program that uses par: main then has the runtime open the GPU in
+        // the background when this run will use one (#230).
+        if (isName(_fn.name(), "main") && symbolNamed(String.withCString("Par$warmUp")) != (IRSymbol*)0)
+            emitMethodCall(String.withCString("Par$warmUp"), (IRValue*)0, new Array(), String.withCString("void"), false);
         // Deferred global initialisers: main's prologue is the earliest point
         // every target reaches exactly once, before any user statement can
         // read the global. A class-typed initialiser's +1 is ADOPTED (plain

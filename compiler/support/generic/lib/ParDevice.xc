@@ -796,6 +796,45 @@ class ParDevice
         return _store;
         }
 
+    // Whether opening the GPU early, in the background, would pay (#230): the
+    // run asks for a GPU (XC_PAR=gpu, gpus or all), the user's settings send
+    // a block to one (par.<block> = gpu), or auto has learned a size from
+    // which the GPU wins for some block. Never with XC_PAR=cpu or
+    // XC_PAR_WARMUP=0.
+    static bool warmUpWanted(void)
+        {
+        if (Platform.env(String.withCString("XC_PAR_WARMUP")).equals(String.withCString("0")))
+            return false;
+        String* env = Platform.env(String.withCString("XC_PAR"));
+        if (env.equals(String.withCString("cpu")))
+            return false;
+        if (env.equals(String.withCString("gpu")) || env.equals(String.withCString("gpus")) || env.equals(String.withCString("all")))
+            return true;
+        Settings* st = ParDevice.store();
+        if (st == (Settings*)0)
+            return false;
+        String* learned = keyHead("learned");
+        String* user = String.withCString("par.");
+        Array* ks = st.keys();
+        for (u32 j = (u32)0; j < ks.count(); j = j + (u32)1)
+            {
+            String* k = (String*)ks.get(j);
+            String* v = st.get(k);
+            if (v == (String*)0)
+                continue;
+            if (k.hasPrefix(learned))
+                {
+                // <cpuUpTo>,<gpuFrom>: the GPU has won at some size.
+                u32 comma = v.indexOfByte((u8)',');
+                if (comma < v.byteLength() && !v.substringFromByte(comma + (u32)1).equals(String.withCString("-1")))
+                    return true;
+                }
+            else if (k.hasPrefix(user) && v.equals(String.withCString("gpu")))
+                return true;
+            }
+        return false;
+        }
+
     // Once per process, on first open: drop learned/measuring/runs records that are
     // not this compiler's (a different version prefix), so a release upgrade
     // re-learns rather than acting on another code generator's crossover, and

@@ -520,6 +520,23 @@ class ParFnChunkBase : ParFnChunk
         }
     }
 
+#if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
+// The background opening of the GPU (#230): 0 none, 1 opening, 2 open.
+i32 gParWarmState;
+class ParWarmUp
+    {
+    void run(void)
+        {
+        i64 t0 = ParDevice.nowUs();
+        String* id = Par.gpuIdentity();
+        if (ParDevice.reporting())
+            Log.info("par: opened %s in the background (%ld us)", id.byteLength() > (u32)0 ? id.cString() : (u8*)"no GPU",
+                     ParDevice.nowUs() - t0);
+        _xt_atomic_store_i32((pointer)&gParWarmState, (i32)2);
+        }
+    }
+#endif
+
 class Par
     {
     // Bring an array a GPU run kept on the device back to the host now
@@ -777,6 +794,29 @@ class Par
     // told apart from the host's (#15).
     static void dispatch(ParChunk* proto, i64 lo, i64 hi)
         {
+#if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
+        // The GPU still opening in the background (#230): by default the
+        // block waits for it, so its device and results are those of any
+        // other run. XC_PAR_WARMUP_LATE=1 runs it on the CPU meanwhile,
+        // neither measured nor learned from.
+        if (_xt_atomic_cas_i32((pointer)&gParWarmState, (i32)1, (i32)1) == (i32)1)
+            {
+            if (Platform.env(String.withCString("XC_PAR_WARMUP_LATE")).equals(String.withCString("1")))
+                {
+                if (ParDevice.reporting())
+                    Log.info("par: %s: the GPU is still opening, so this run is on the CPU", proto.parName());
+                Par.runCpu(proto, lo, hi);
+                ParDevice.ranClear(proto);
+                ParDevice.ranAdd(proto, String.withCString("cpu"));
+                return;
+                }
+            i64 w0 = ParDevice.nowUs();
+            while (_xt_atomic_cas_i32((pointer)&gParWarmState, (i32)1, (i32)1) == (i32)1)
+                _xt_thread_sleep_ms((u32)1);
+            if (ParDevice.reporting())
+                Log.info("par: %s: waited %ld us for the GPU to open", proto.parName(), ParDevice.nowUs() - w0);
+            }
+#endif
         ParDevice.dispatchBegins(proto);
         dispatchOne(proto, lo, hi);
         ParDevice.dispatchEnds();
@@ -786,6 +826,20 @@ class Par
     static void markPure(void)
         {
         ParDevice.markPure();
+        }
+
+    // main's first act in a program that uses par (#230): when this run will
+    // use a GPU, the device is opened on a thread of its own while the
+    // program goes on, so the first block finds it open.
+    static void warmUp(void)
+        {
+#if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
+        if (!ParDevice.warmUpWanted())
+            return;
+        _xt_atomic_store_i32((pointer)&gParWarmState, (i32)1);
+        ParWarmUp* w = new ParWarmUp();
+        Thread.spawn(&w.run);
+#endif
         }
 
     static void dispatchOne(ParChunk* proto, i64 lo, i64 hi)
