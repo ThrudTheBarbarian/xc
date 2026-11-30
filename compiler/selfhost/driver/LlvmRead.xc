@@ -281,7 +281,7 @@ class LlvmReader
             if (parts.count() != (u32)3)
                 continue;
             String* base = (String*)md.get((Hashable*)((String*)parts.get((u32)0)).trimmed());
-            if (base == (String*)0 || !LlvmReader.vectorShape(base))
+            if (base == (String*)0 || !LlvmReader.vectorShape(base, md))
                 continue;
             tags.set((Hashable*)k.substringFromByte((u32)1), (Object*)k);
             }
@@ -289,8 +289,12 @@ class LlvmReader
         }
 
     // A TBAA struct node that is a std::vector's: `!{!"<name>", !S, i64 0,
-    // !S, i64 8, !S, i64 16}`, one member type thrice, name as above.
-    static bool vectorShape(String* v)
+    // !S, i64 8, !S, i64 16}`, one member type thrice, name as above. Older
+    // libc++ (Xcode 16's) keeps the end of storage in a compressed pair with
+    // the allocator: its third member is then `__compressed_pair<T*, ...>`,
+    // whose element at 0 is `__compressed_pair_elem<T*, 0, ...>` holding !S
+    // at 0. Taken too: begin and end are where they are in the newer one.
+    static bool vectorShape(String* v, Map* md)
         {
         if (!v.hasPrefix(String.withCString("!{!\"")))
             return false;
@@ -308,10 +312,46 @@ class LlvmReader
         if (f.count() != (u32)7 || ((String*)f.get((u32)0)).trimmed().byteLength() != (u32)0)
             return false;
         String* m = ((String*)f.get((u32)1)).trimmed();
-        return ((String*)f.get((u32)3)).trimmed().equals(m) && ((String*)f.get((u32)5)).trimmed().equals(m)
+        String* third = ((String*)f.get((u32)5)).trimmed();
+        bool capOk = third.equals(m)
+                     || (libcxx && LlvmReader.holdsAtZero(md, third, String.withCString("_ZTSNSt3__117__compressed_pairIP"))
+                         && LlvmReader.holdsAtZero(md, LlvmReader.firstMember(md, third),
+                                                   String.withCString("_ZTSNSt3__122__compressed_pair_elemIP"))
+                         && LlvmReader.firstMember(md, LlvmReader.firstMember(md, third)).equals(m));
+        return ((String*)f.get((u32)3)).trimmed().equals(m) && capOk
                && ((String*)f.get((u32)2)).trimmed().equals(String.withCString("i64 0"))
                && ((String*)f.get((u32)4)).trimmed().equals(String.withCString("i64 8"))
                && ((String*)f.get((u32)6)).trimmed().equals(String.withCString("i64 16"));
+        }
+
+    // Whether metadata node `ref` (`!N`) is a struct node `!{!"<prefix>...",
+    // !M, i64 0}`: one member, at offset 0.
+    static bool holdsAtZero(Map* md, String* ref, String* prefix)
+        {
+        if (ref == (String*)0)
+            return false;
+        String* v = (String*)md.get((Hashable*)ref);
+        if (v == (String*)0 || !v.hasPrefix(String.withCString("!{!\"")) || !v.substringFromByte((u32)4).hasPrefix(prefix))
+            return false;
+        u32 q = LlvmReader.byteAfter(v, (u8)'"', (u32)4);
+        if (q == (u32)$FFFFFFFF)
+            return false;
+        Array* f = v.substringBytes(q + (u32)1, v.byteLength() - q - (u32)2).splitOnByte((u8)',');
+        return f.count() == (u32)3 && ((String*)f.get((u32)0)).trimmed().byteLength() == (u32)0
+               && ((String*)f.get((u32)2)).trimmed().equals(String.withCString("i64 0"));
+        }
+
+    // The member node of a one-member struct node (holdsAtZero's !M), or "".
+    static String* firstMember(Map* md, String* ref)
+        {
+        String* v = ref == (String*)0 ? (String*)0 : (String*)md.get((Hashable*)ref);
+        if (v == (String*)0)
+            return String.withCString("");
+        u32 q = LlvmReader.byteAfter(v, (u8)'"', (u32)4);
+        if (q == (u32)$FFFFFFFF)
+            return String.withCString("");
+        Array* f = v.substringBytes(q + (u32)1, v.byteLength() - q - (u32)2).splitOnByte((u8)',');
+        return f.count() >= (u32)2 ? ((String*)f.get((u32)1)).trimmed() : String.withCString("");
         }
 
     IRModule* readInto(String* text, IRModule* m)
