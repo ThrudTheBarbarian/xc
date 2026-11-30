@@ -73,6 +73,13 @@ class Mangle
             return out;
             }
 
+        // A typed collection's type arguments are not part of its identity:
+        // `Map<String, Tensor>` mangles as `Map`, as the reference's class
+        // type does.
+        u32 lt = Mangle._indexOfChar(t, (u8)'<');
+        if (lt != (u32)$FFFFFFFF)
+            t = t.substringBytes((u32)0, lt);
+
         if (Mangle._is(t, "void"))
             return String.withCString("v");
         if (Mangle._is(t, "bool"))
