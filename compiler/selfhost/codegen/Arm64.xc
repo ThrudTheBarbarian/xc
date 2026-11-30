@@ -2523,11 +2523,20 @@ class Arm64
         // X); sxtb/sxth/sxtw take either, and a 64-bit result wants X.
         if (ext != (String*)0 && wide && ext.hasPrefix(String.withCString("u"))
             && d.hasPrefix(String.withCString("x"))) d = wForm(d);
+        // A 64-bit value truncated to 32 bits is a 32-bit `mov`, written even
+        // onto its own register: a 32-bit value's register has a clear top
+        // half (a zero extension and the argument moves rely on it), and
+        // leaving the source's high word there made `i64 - (u32)x` subtract
+        // the whole 64-bit x at -O0.
+        bool tr32 = ext == (String*)0 && n.isOp(opTrunc) && !wide
+                 && st != (String*)0 && (needsXReg(st) || width(st) >= (u32)8);
         if (ext != (String*)0) {
             // sxtb/uxth and friends read a 32-bit Wn source; a source homed in
             // an x-register (a pointer being truncated) uses its w-view.
             if (src.hasPrefix(String.withCString("x"))) src = wForm(src);
             _out.appendFormat("    %s %s, %s\n", ext.cString(), d.cString(), src.cString());
+        } else if (tr32) {
+            _out.appendFormat("    mov %s, %s\n", wForm(d).cString(), wForm(src).cString());
         } else {
             emitMove(d, src);
         }

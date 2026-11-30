@@ -6612,6 +6612,15 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                 if ([src hasPrefix:@"x"])
                     src = [@"w" stringByAppendingString:[src substringFromIndex:1]];
                 [ctx.out appendFormat:@"    %@ %@, %@\n", ext, d, src];
+            } else if (!ext && insn.opcode == XTIROpTrunc && !wide && srcTy && srcWide) {
+                // A 64-bit value truncated to 32 bits is a 32-bit `mov`, written
+                // even onto its own register: a 32-bit value's register has a
+                // clear top half (a zero extension and the argument moves rely on
+                // it), and leaving the source's high word there made
+                // `i64 - (u32)x` subtract the whole 64-bit x at -O0. As the port.
+                NSString *wd = [d hasPrefix:@"x"] ? [@"w" stringByAppendingString:[d substringFromIndex:1]] : d;
+                NSString *ws = [src hasPrefix:@"x"] ? [@"w" stringByAppendingString:[src substringFromIndex:1]] : src;
+                [ctx.out appendFormat:@"    mov %@, %@\n", wd, ws];
             } else {
                 [self emitMove:d from:src ctx:ctx];
             }
