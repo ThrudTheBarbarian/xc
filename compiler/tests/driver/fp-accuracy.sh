@@ -67,10 +67,20 @@ if command -v clang > /dev/null && [ "${XC##*/}" = xcc-xc ]; then
     # FMA: an -mavx2 build throughout.
     "$XC" -q -O2 -A x86_64 -mavx2 -S -o "$W/cx.s" "$W/c.c" || { echo "FAIL build C for x86_64"; exit 1; }
     [ "$(xfused "$W/cx.s")" -gt 0 ] || { echo "FAIL C on x86-64 (-mavx2) did not fuse"; fail=1; }
-    # -fgoal=accuracy never fuses, on any target.
+    # -fgoal=accuracy never fuses, on any target, with the prebuilt runtime
+    # library or the runtime compiled in. The program's own code is what is
+    # counted: a program whose runtime asks for the matrix tiles carries the
+    # kernel selection, its self-test and the `:goal(speed)` kernels, which
+    # fuse by design and never compute an accuracy result (#854).
+    # dot's body: up to the next global label (`_x` or `___x`; local labels
+    # begin with L).
+    cdot() { awk '/^_dot:/{p=1;next} p&&/^_/{p=0} p' "$1" > "$1.dot"; echo "$1.dot"; }
     for t in arm64 arm64-linux; do
-        "$XC" -q -O2 -A $t -fgoal=accuracy -S -o "$W/ca.s" "$W/c.c" || { echo "FAIL build C accuracy $t"; exit 1; }
-        [ "$(fused "$W/ca.s")" = 0 ] || { echo "FAIL C on $t fused under -fgoal=accuracy"; fail=1; }
+        for rt in "" --no-runtime-lib; do
+            "$XC" -q -O2 -A $t -fgoal=accuracy $rt -S -o "$W/ca.s" "$W/c.c" || { echo "FAIL build C accuracy $t $rt"; exit 1; }
+            grep -q '^_dot:' "$W/ca.s" || { echo "FAIL fp-accuracy: no dot in the C accuracy program ($t $rt)"; fail=1; }
+            [ "$(fused "$(cdot "$W/ca.s")")" = 0 ] || { echo "FAIL C on $t fused under -fgoal=accuracy $rt"; fail=1; }
+        done
     done
     "$XC" -q -O2 -A x86_64 -mavx2 -fgoal=accuracy -S -o "$W/cxa.s" "$W/c.c" || { echo "FAIL build C accuracy x86_64"; exit 1; }
     [ "$(xfused "$W/cxa.s")" = 0 ] || { echo "FAIL C on x86-64 fused under -fgoal=accuracy"; fail=1; }
