@@ -1706,7 +1706,25 @@ class X86_64
         // on -O (#726). arm64 returns the first operand's; so does this now.
         // fdstFor computes in the scratch then, at the cost of a move.
         String* D = fdstFor(n.res(), o1, o0);
-        loadF(o0, D);
+        // An avx function writes the result's own home in one three-operand
+        // instruction, which reads both sources before it writes, the
+        // operands still in their order: no trip through the xmm0 scratch
+        // and back when b sits in that home (perlin's lerps, #24).
+        String* H = homeOf(n.res());
+        String* A = (String*)0;
+        if (_vexOk && D.equals(String.withCString("xmm0")) && isXmmHome(H) && !H.equals(D))
+            {
+            A = o0.kind() == (u8)OPK_USE && o0.val() != (IRValue*)0 && isXmmHome(homeOf(o0.val()))
+                ? homeOf(o0.val()) : (String*)0;
+            if (A == (String*)0)
+                {
+                A = D;
+                loadF(o0, A);
+                }
+            D = H;
+            }
+        else
+            loadF(o0, D);
         // A second operand left in its slot is read from there, as SSE
         // allows, rather than through the xmm1 scratch.
         String* S;
@@ -1719,8 +1737,12 @@ class X86_64
                                                            : (op == opFSub ? String.withCString("sub")
                                                                                                     : (op == opFMul ? String.withCString("mul")
                                                                                                                                              : String.withCString("div")));
-        _out.appendFormat("\t%s%s\t%s, %s\n", mn.cString(), d ? "sd" : "ss",
-                          D.cString(), S.cString());
+        if (A != (String*)0)
+            _out.appendFormat("\tv%s%s\t%s, %s, %s\n", mn.cString(), d ? "sd" : "ss",
+                              D.cString(), A.cString(), S.cString());
+        else
+            _out.appendFormat("\t%s%s\t%s, %s\n", mn.cString(), d ? "sd" : "ss",
+                              D.cString(), S.cString());
         storeF(D, n.res());
         }
 
@@ -6097,7 +6119,11 @@ class X86_64
         // dependency, fixed in 0.87.3, and fused it is now 12% faster (73.8
         // ms against 83.5). On by the owner, 2026-10-28.
         _fmaOk = fn.simdLevel() != (String*)0 || _buildFma;
-        _vexOk = fn.simdLevel() != (String*)0;
+        // A build that needs an FMA CPU is VEX throughout (FMA comes with
+        // AVX), so every function may use the three-operand forms, not only
+        // the copies of a dispatching build: perlin built -march=x86-64-v4
+        // ran 3.7% slower than its own avx512 copy for want of them (#24).
+        _vexOk = fn.simdLevel() != (String*)0 || _buildFma;
         // The vectors whose lanes are all one value: VMulHi's odd-lane shuffle
         // of one is the same register, so it is not made (2026-11-01). As the
         // reference.

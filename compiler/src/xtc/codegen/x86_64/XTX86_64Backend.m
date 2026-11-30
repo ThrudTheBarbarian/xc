@@ -3828,7 +3828,9 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
     // fixed in 0.87.3, and fused it is now 12% faster (73.8 ms against 83.5).
     // On by the owner, 2026-10-28. As the port.
     sFmaOk = fn.simdLevel != nil || sBuildFma;
-    sVexOk = fn.simdLevel != nil;
+    // A build that needs an FMA CPU is VEX throughout (FMA comes with AVX),
+    // so every function may use the three-operand forms (#24). As the port.
+    sVexOk = fn.simdLevel != nil || sBuildFma;
     // The vectors whose lanes are all one value: VMulHi's odd-lane shuffle of
     // one is the same register, so it is not made (2026-11-01). As the port.
     NSMutableSet<NSNumber*>* splats = [NSMutableSet set];
@@ -6141,7 +6143,25 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
         // on -O (#726). arm64 returns the first operand's; so does this now.
         // fdstFor computes in the scratch then, at the cost of a move.
         NSString* D = [self fdstFor:res clobbering:o1 as:o0];
-        [self loadF:o0 into:D fn:fn slot:slot out:out];
+        // An avx function writes the result's own home in one three-operand
+        // instruction, which reads both sources before it writes, the operands
+        // still in their order: no trip through the xmm0 scratch and back when
+        // b sits in that home (perlin's lerps, #24). As the port.
+        NSString* H = sHome[@(res.valueId)];
+        NSString* A = nil;
+        if (sVexOk && [D isEqualToString:@"xmm0"] && H && [self isXmmHome:H] && ![H isEqualToString:D])
+            {
+            NSString* h0 = o0.kind == XTIROperandKindUse ? sHome[@(o0.valueId)] : nil;
+            A = (h0 && [self isXmmHome:h0]) ? h0 : nil;
+            if (!A)
+                {
+                A = D;
+                [self loadF:o0 into:A fn:fn slot:slot out:out];
+                }
+            D = H;
+            }
+        else
+            [self loadF:o0 into:D fn:fn slot:slot out:out];
         // A second operand left in its slot is read from there, as SSE allows,
         // rather than through the xmm1 scratch.
         NSString* S;
@@ -6153,7 +6173,10 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
         NSString* mn = op == XTIROpFAdd ? @"add" : op == XTIROpFSub ? @"sub"
                                                : op == XTIROpFMul   ? @"mul"
                                                                     : @"div";
-        [out appendFormat:@"\t%@%@\t%@, %@\n", mn, d ? @"sd" : @"ss", D, S];
+        if (A)
+            [out appendFormat:@"\tv%@%@\t%@, %@, %@\n", mn, d ? @"sd" : @"ss", D, A, S];
+        else
+            [out appendFormat:@"\t%@%@\t%@, %@\n", mn, d ? @"sd" : @"ss", D, S];
         [self storeF:D into:res slot:slot out:out];
         return;
         }
