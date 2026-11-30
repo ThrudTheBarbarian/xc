@@ -8974,7 +8974,29 @@ class Sema
                 for (u32 k = 0; k < argc; k = k + (u32)1)
                     if (n.kid(k + (u32)1).num() == A)
                         to = k;
-                n.setName(String.withFormat("__permute%lu", to));
+                // The view is a call of its own, hung past the operands
+                // (NF_OPCALL); the call keeps its name. As the reference's
+                // operatorCall.
+                Node* call = Node.withName((u16)nkMethodCall, String.withFormat("__permute%lu", to));
+                call.setPos(n.fileId(), n.line(), n.col());
+                for (u32 i = 0; i <= argc; i = i + (u32)1)
+                    call.add(n.kid(i));
+                call.setNum((i64)argc);
+                u32 em = _errors.count();
+                u32 wm = _warnings.count();
+                typeExpr(call);
+                while (_errors.count() > em)
+                    _errors.removeLast();
+                while (_warnings.count() > wm)
+                    _warnings.removeLast();
+                u32 slot = argc + (u32)1;
+                if (n.hasFlag((u32)NF_OPCALL) && n.kidCount() > slot)
+                    n.setKid(slot, call);
+                else
+                    n.add(call);
+                n.addFlag((u32)NF_OPCALL);
+                n.setTy(call.ty());
+                return;
                 }
             }
         // Found on the receiver's own class, or inherited — and if inherited,
