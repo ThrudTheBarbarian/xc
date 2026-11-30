@@ -1,5 +1,5 @@
-// A par block does not take a block-scaled tensor yet: its writes re-round whole blocks.
-// xtc: error "a 'par' block does not take the block-scaled tensor 'tensor<mxfp4, 2>' yet"
+// A par block that writes block-scaled elements runs serially: a write re-rounds a whole block, which two work items could share.
+// xtc: warn "this 'par' block runs serially: it writes elements of the block-scaled tensor 'tensor<mxfp4, 2>', and a write re-rounds a whole block"
 #import "Stdio.xc"
 #import "Par.xc"
 i32 main(void)
@@ -10,5 +10,6 @@ i32 main(void)
         for (u64 i in 0..8)
             q[i, 0] = 1.0;
     }
+    Stdio.printf("%f\n", (f64)q[3, 0]);
     return 0;
 }

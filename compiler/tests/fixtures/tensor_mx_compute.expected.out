@@ -1,0 +1,22 @@
+small
+casts in: 0 mismatches
+operands: 0 mismatches
+f64 operands: 0 mismatches
+broadcast and views: 0 mismatches
+mx results: 0 mismatches
+mx to mx: 0 mismatches
+slice writes: 0 mismatches
+compound and self: 0 mismatches
+fill: 0 mismatches
+large
+casts in: 0 mismatches
+operands: 0 mismatches
+f64 operands: 0 mismatches
+broadcast and views: 0 mismatches
+mx results: 0 mismatches
+mx to mx: 0 mismatches
+slice writes: 0 mismatches
+compound and self: 0 mismatches
+fill: 0 mismatches
+f4 blocks off bytes: 0 mismatches
+f4 blocks off bytes: 0 mismatches
