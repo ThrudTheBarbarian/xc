@@ -1769,6 +1769,57 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
     }
 
 /****************************************************************************\
+|* `c = new Box();` or `c = p;` where c holds a Box by value (a stack
+|* instance, a by-value parameter or a global instance) and the right side is
+|* a reference: the store would put the reference in the
+|* instance's first word, its vtable slot. Refused, with the two spellings
+|* that say what was meant. `c = *p;` copies the object and is not a
+|* reference; a variable declared `Box c = new Box();` is one, and is told to
+|* say so with `Box*`.
+\****************************************************************************/
+- (void)checkReferenceIntoInstance:(XTAssignExprNode*)node
+    {
+    XTType* lt = node.lhs.resolvedType;
+    XTType* rt = node.rhs.resolvedType;
+    if (!lt || !rt || lt.kind != XTTypeKindClass || [lt isKindOfClass:[XTPointerType class]])
+        return;
+    if (!self.classesByName[lt.displayName] || ![rt isKindOfClass:[XTPointerType class]])
+        return;
+    XTType* rp = ((XTPointerType*)rt).pointeeType;
+    if (!rp || rp.kind != XTTypeKindClass || !self.classesByName[rp.displayName])
+        return;
+    if (node.lhs.nodeKind != XTASTNodeKindIdentifier)
+        return;
+    NSString* name = ((XTIdentifierNode*)node.lhs).identName;
+    if (name.length == 0)
+        return;
+    // A local, a parameter or a global: an ivar held by value takes a copy of
+    // the object (`part = p;` in a method, as `c.part = p;`).
+    XTSymbol* sym = [[self currentScope] lookupSymbol:name];
+    if (!sym || (sym.storageClass != XTStorageClassStack && sym != [self.globalScope lookupLocalSymbol:name]))
+        return;
+    NSString* cls = lt.displayName;
+    NSString* msg;
+    if (node.rhs.nodeKind == XTASTNodeKindNewExpr)
+        msg = [NSString stringWithFormat:@"'%@' holds a '%@' by value and cannot take the reference 'new' returns; "
+                                          "declare '%@* %@ = new %@();' for a heap object, or '%@ %@;' alone for a "
+                                          "stack instance, whose init() runs",
+                                         name, cls, cls, name, rp.displayName, cls, name];
+    else if (node.rhs.nodeKind == XTASTNodeKindIdentifier)
+        msg = [NSString stringWithFormat:@"'%@' holds a '%@' by value and cannot take a '%@*' reference; declare "
+                                          "it as '%@* %@' to hold the reference, or copy the object in with "
+                                          "'%@ = *%@;'",
+                                         name, cls, rp.displayName, cls, name, name,
+                                         ((XTIdentifierNode*)node.rhs).identName];
+    else
+        msg = [NSString stringWithFormat:@"'%@' holds a '%@' by value and cannot take a '%@*' reference; declare "
+                                          "it as '%@* %@' to hold the reference, or copy the object in through "
+                                          "the pointer with '*'",
+                                         name, cls, rp.displayName, cls, name];
+    [self.diagnostics emitError:msg at:node.location];
+    }
+
+/****************************************************************************\
 |* A call ARGUMENT into a class-pointer or protocol parameter (bug 320). The
 |* same rule for a method and a free function. An argument is refused only
 |* when no object could be both what it is typed as and what the parameter
@@ -3295,6 +3346,8 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
                               rhsNode:node.rhs
                                  site:@"assignment"
                              location:node.location];
+        if (!node.resolvedSetterMethod)
+            [self checkReferenceIntoInstance:node];
         }
 
     // Stage-2 CFA: `<fnptr> = &funcName;` — record funcName as a

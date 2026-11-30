@@ -45,6 +45,10 @@ When it goes out of scope (the end of the block, each loop iteration, or a
   `a` each own their references.
 - `b = a;` retains `a`'s references, runs `dealloc()` on the instance `b` held,
   then copies `a` into `b`.
+- A stack instance, a by-value parameter or a global instance cannot take a
+  reference: `b = new MyClass();` and `b = p;` with `p` a `MyClass*` are
+  compile errors. Declare `MyClass* b` to hold a reference, or copy the object
+  in with `b = *p;`.
 - A parameter that takes a class by value (`void f(MyClass b)`) is always the
   callee's own copy: storing to its fields, calling its methods or assigning
   it leaves the caller's instance unchanged. A parameter the function only

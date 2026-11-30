@@ -193,8 +193,6 @@
 // which class-pointer PARAMETERS have to become strong slots — see
 // pendingStrongParams and private:docs/bugs/064.
 @property(nonatomic) NSMutableSet<NSString*>* preScanAssignedNames;
-// Those of them that name an instance held by value and are assigned a `new`.
-@property(nonatomic) NSMutableSet<NSString*>* preScanNewAssignedNames;
 // Class-pointer parameters this function ASSIGNS, and which therefore own what
 // they hold: retained on entry, enrolled in the body's ARC scope, released on
 // every exit. Consumed by lowerBlockStmt when it pushes that outermost scope.
@@ -19721,10 +19719,6 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             NSString* n = ((XTIdentifierNode*)a.lhs).identName;
             if (n)
                 [self.preScanAssignedNames addObject:n];
-            // A `new` stored to an instance held by value is not a copy of an
-            // instance: such a by-value parameter stays as it was (#869).
-            if (n && a.rhs && a.rhs.nodeKind == XTASTNodeKindNewExpr && ![self astTypeIsClassPointer:a.lhs.resolvedType])
-                [self.preScanNewAssignedNames addObject:n];
             }
         [self collectAddressTakenIn:a.lhs into:out];
         [self collectAddressTakenIn:a.rhs into:out];
@@ -19916,7 +19910,6 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     self.preScanAsmNamedNames = [NSMutableSet set];
     self.preScanVarargCursorNames = [NSMutableSet set];
     self.preScanAssignedNames = [NSMutableSet set];
-    self.preScanNewAssignedNames = [NSMutableSet set];
     [self collectAddressTakenIn:body into:addressed];
     // A function with a `goto` pins EVERY local, so a jump is a plain branch
     // with no SSA reconstruction across the (possibly irreducible) edge — every
@@ -21958,7 +21951,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             {
             // One whose address is taken arrives in its frame slot.
             XTIRValue* src = self.pinnedLocals[pname] ? self.pinnedParamInit[pname] : self.locals[pname];
-            if (src && ![self.preScanNewAssignedNames containsObject:pname] && [writtenValueParams containsObject:pname])
+            if (src && [writtenValueParams containsObject:pname])
                 {
                 [self ownValueParamNamed:pname from:src class:pvc];
                 [self.pendingStrongParams addObject:pname];

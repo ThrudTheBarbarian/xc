@@ -1336,6 +1336,70 @@ class Sema
         _errorAt(e, at);
         }
 
+    // `c = new Box();` or `c = p;` where c holds a Box by value (a stack
+    // instance, a by-value parameter or a global instance) and the right side
+    // is a reference: the store would put the reference in the instance's
+    // first word, its vtable slot. Refused, with the two spellings that say
+    // what was meant. `c = *p;` copies the object and is not a reference; an
+    // ivar held by value takes a copy (`part = p;`, as `c.part = p;`). As the
+    // reference.
+    void checkReferenceIntoInstance(Node* n)
+        {
+        Node* lhs = n.kid((u32)0);
+        Node* rhs = n.kid((u32)1);
+        String* lt = lhs.ty();
+        String* rt = rhs.ty();
+        if (lt == 0 || rt == 0 || !isStackClassType(lt) || !Types.isPointer(rt))
+            return;
+        String* rc = classNameOf(rt);
+        if (rc == 0 || _classes.get((Hashable*)rc) == 0)
+            return;
+        if (lhs.kind() != (u16)nkIdent || lhs.name() == 0 || lhs.name().byteLength() == (u32)0)
+            return;
+        String* name = lhs.name();
+        u32 nk = nameKindOf(name);
+        if (nk != (u32)1 && nk != (u32)3)
+            return;
+        String* e = String.withCString("'");
+        e.append(name);
+        e.appendCString("' holds a '");
+        e.append(lt);
+        if (rhs.kind() == (u16)nkNew)
+            {
+            e.appendCString("' by value and cannot take the reference 'new' returns; declare '");
+            e.append(lt);
+            e.appendCString("* ");
+            e.append(name);
+            e.appendCString(" = new ");
+            e.append(rc);
+            e.appendCString("();' for a heap object, or '");
+            e.append(lt);
+            e.appendCString(" ");
+            e.append(name);
+            e.appendCString(";' alone for a stack instance, whose init() runs");
+            }
+        else
+            {
+            e.appendCString("' by value and cannot take a '");
+            e.append(rc);
+            e.appendCString("*' reference; declare it as '");
+            e.append(lt);
+            e.appendCString("* ");
+            e.append(name);
+            if (rhs.kind() == (u16)nkIdent && rhs.name() != 0)
+                {
+                e.appendCString("' to hold the reference, or copy the object in with '");
+                e.append(name);
+                e.appendCString(" = *");
+                e.append(rhs.name());
+                e.appendCString(";'");
+                }
+            else
+                e.appendCString("' to hold the reference, or copy the object in through the pointer with '*'");
+            }
+        _errorAt(e, n);
+        }
+
     // A call ARGUMENT into a class-pointer or protocol parameter (bug 320),
     // the same rule for a method and a free function. It is refused only when
     // no object could be both what the argument is typed as and what the
@@ -4031,6 +4095,7 @@ class Sema
                 checkStackAddrStrong(n.kid((u32)0).ty(), n.kid((u32)1), n);
                 checkClassPointerAssignAt(n.kid((u32)0).ty(), n.kid((u32)1).ty(),
                                           n.kid((u32)1), "assignment", n);
+                checkReferenceIntoInstance(n);
                 }
             return;
             }

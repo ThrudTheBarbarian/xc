@@ -578,7 +578,6 @@ class ClassInfo
     Array* _roVals;              // …and 1 or 0 for each
     NameList* _roLocals;         // …and its walk's locals
     bool _roFails;
-    NameList* _newAssigned;      // names of instances held by value the body assigns a `new` to
     Array* _strongParams;     // params those made strong, awaiting enrolment
     NameList* _synthDealloc;     // classes given a generated destructor
     Map* _weakArray;          // a local ARRAY of auto-zeroing slots -> its type
@@ -942,7 +941,6 @@ class ClassInfo
         _ampWhole = new NameList();
         _promoted = new NameList();
         _assignedNames = new NameList();
-        _newAssigned = new NameList();
         _vaCursors = new NameList();
         _asmNamed = new NameList();
         _weakLocals = new NameList();
@@ -15425,7 +15423,7 @@ class ClassInfo
                 // One whose address is taken arrives in its frame slot.
                 IRValue* src = pinOf(p.name()) != (IRPinned*)0 ? (IRValue*)_pinnedParamInit.get((Hashable*)p.name())
                                                               : (IRValue*)_locals.get((Hashable*)p.name());
-                if (src != (IRValue*)0 && !_newAssigned.has(p.name()) && written.has(p.name()))
+                if (src != (IRValue*)0 && written.has(p.name()))
                     {
                     ownValueParam(p.name(), src, p.op(), pvc);
                     enrolStack(p.name(), p.op(), false);
@@ -17788,7 +17786,6 @@ class ClassInfo
         _ampWhole = new NameList();
         _promoted = new NameList();
         _assignedNames = new NameList();
-        _newAssigned = new NameList();
         _vaCursors = new NameList();
         _asmNamed = new NameList();
 
@@ -18277,10 +18274,6 @@ class ClassInfo
             && (isClassPointer(n.kid((u32)0).ty()) || namesRegisteredValueClass(n.kid((u32)0).ty())))
             {
             _assignedNames.add(n.kid((u32)0).name());
-            // A `new` stored to an instance held by value is not a copy of an
-            // instance: such a by-value parameter stays as it was (#869).
-            if (n.kidCount() > (u32)1 && n.kid((u32)1).kind() == (u16)nkNew && !isClassPointer(n.kid((u32)0).ty()))
-                _newAssigned.add(n.kid((u32)0).name());
             }
         if (k == (u16)nkCall && n.sym() != 0 && n.sym().hasPrefix(String.withCString("__intrinsic_va_")) && n.kidCount() > (u32)0 && n.kid((u32)0).kind() == (u16)nkIdent)
             {
