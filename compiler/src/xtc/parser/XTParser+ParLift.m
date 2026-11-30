@@ -1213,6 +1213,19 @@ static BOOL plCondOk(XTASTNode* _Nullable n, NSString* var)
     }
 
 // The C-style step the scan takes (as pacStepOk, for any variable).
+// A step's 1: spelled so, or cast to an integer type, `(u32)1` (#523).
+static BOOL plStepOne(XTASTNode* _Nullable e)
+    {
+    if (pacIsOne(e))
+        return YES;
+    if (![e isKindOfClass:[XTCastExprNode class]] || (e.srcFacts & XTSrcParen))
+        return NO;
+    XTTypeKind k = ((XTCastExprNode*)e).castType.kind;
+    BOOL intType = k == XTTypeKindI8 || k == XTTypeKindU8 || k == XTTypeKindI16 || k == XTTypeKindU16 ||
+                   k == XTTypeKindI32 || k == XTTypeKindU32 || k == XTTypeKindI64 || k == XTTypeKindU64;
+    return intType && pacIsOne(((XTCastExprNode*)e).operand);
+    }
+
 static BOOL plStepOk(XTASTNode* _Nullable st, NSString* var)
     {
     if (!st || (st.srcFacts & XTSrcParen))
@@ -1227,11 +1240,11 @@ static BOOL plStepOk(XTASTNode* _Nullable st, NSString* var)
     if (!pacIsVar(a.lhs, var))
         return NO;
     if (a.assignOp == XTAssignOpAdd)
-        return pacIsOne(a.rhs);
+        return plStepOne(a.rhs);
     if (a.assignOp != XTAssignOpAssign || ![a.rhs isKindOfClass:[XTBinaryExprNode class]] || (a.rhs.srcFacts & XTSrcParen))
         return NO;
     XTBinaryExprNode* b = (XTBinaryExprNode*)a.rhs;
-    return b.op == XTBinaryOpAdd && pacIsVar(b.left, var) && pacIsOne(b.right);
+    return b.op == XTBinaryOpAdd && pacIsVar(b.left, var) && plStepOne(b.right);
     }
 
 // The walk's tokens for `n`, a loop: the parser's tokens are set aside and

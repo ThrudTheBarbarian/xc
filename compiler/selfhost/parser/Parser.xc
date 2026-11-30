@@ -8996,7 +8996,8 @@ class Parser
     }
 
     // The C-style step the recogniser takes: `var++`, `++var`, `var += 1` or
-    // `var = var + 1`, the 1 spelled so, nothing in parentheses.
+    // `var = var + 1`, the 1 spelled so or cast to an integer type, nothing in
+    // parentheses.
     static bool plStepOk(Node* st, String* var)
     {
         if (st == (Node*)0 || st.hasSrc(SRC_PAREN) || st.kidCount() == 0) return false;
@@ -9005,10 +9006,39 @@ class Parser
         if (k == nkPostfix || k == nkUnary) return Parser._same(st.op(), "++");
         if (k != nkAssign || st.kidCount() < 2) return false;
         Node* rhs = st.kid(1);
-        if (Parser._same(st.op(), "+=")) return Parser.pacIsOne(rhs);
+        if (Parser._same(st.op(), "+=")) return Parser.plStepOne(rhs);
         if (!Parser._same(st.op(), "=") || rhs == (Node*)0 || rhs.kind() != nkBinary || rhs.hasSrc(SRC_PAREN)
             || !Parser._same(rhs.op(), "+")) return false;
-        return Parser.pacIsVar(rhs.kid(0), var) && Parser.pacIsOne(rhs.kid(1));
+        return Parser.pacIsVar(rhs.kid(0), var) && Parser.plStepOne(rhs.kid(1));
+    }
+
+    // A par block's step 1: the literal, or cast to an integer type,
+    // `(u32)1` (#523).
+    static bool parStepIsOne(Node* e)
+    {
+        if (e == (Node*)0) return false;
+        if (e.kind() == (u16)nkCast) {
+            String* t = e.name();
+            bool intType = t != (String*)0 && (Parser._same(t, "i8") || Parser._same(t, "u8") || Parser._same(t, "i16")
+                || Parser._same(t, "u16") || Parser._same(t, "i32") || Parser._same(t, "u32") || Parser._same(t, "i64")
+                || Parser._same(t, "u64"));
+            if (!intType || e.kidCount() == (u32)0) return false;
+            e = e.kid(e.kidCount() - (u32)1);
+        }
+        return e.kind() == (u16)nkInt && e.num() == (i64)1;
+    }
+
+    // A step's 1: spelled so, or cast to an integer type, `(u32)1`, as
+    // library code often writes it (#523).
+    static bool plStepOne(Node* e)
+    {
+        if (Parser.pacIsOne(e)) return true;
+        if (e == (Node*)0 || e.kind() != nkCast || e.hasSrc(SRC_PAREN) || e.kidCount() == 0 || e.name() == (String*)0)
+            return false;
+        String* t = e.name();
+        bool intType = Parser._same(t, "i8") || Parser._same(t, "u8") || Parser._same(t, "i16") || Parser._same(t, "u16")
+            || Parser._same(t, "i32") || Parser._same(t, "u32") || Parser._same(t, "i64") || Parser._same(t, "u64");
+        return intType && Parser.pacIsOne(e.kid(e.kidCount() - 1));
     }
 
     // What the recogniser sets aside while the scan's rules read its tokens.
@@ -12984,13 +13014,13 @@ class Parser
         // is false; here it crashed --par-style=auto, arc_inert_elide, 2026-10-17).
         if (step != 0 && iv != 0 && iv.kind() == (u16)nkVariableDecl && iv.name() != 0) {
             if (step.kind() == (u16)nkAssign && Parser._same(step.op(), "+=")
-                && step.kid((u32)1).kind() == (u16)nkInt && step.kid((u32)1).num() == (i64)1)
+                && Parser.parStepIsOne(step.kid((u32)1)))
                 stepOk = true;
             else if (step.kind() == (u16)nkAssign && Parser._same(step.op(), "=")
                 && step.kid((u32)0).kind() == (u16)nkIdent && step.kid((u32)0).name().equals(iv.name())
                 && step.kid((u32)1).kind() == (u16)nkBinary && Parser._same(step.kid((u32)1).op(), "+")
                 && step.kid((u32)1).kid((u32)0).kind() == (u16)nkIdent && step.kid((u32)1).kid((u32)0).name().equals(iv.name())
-                && step.kid((u32)1).kid((u32)1).kind() == (u16)nkInt && step.kid((u32)1).kid((u32)1).num() == (i64)1)
+                && Parser.parStepIsOne(step.kid((u32)1).kid((u32)1)))
                 stepOk = true;
             else if ((step.kind() == (u16)nkPostfix || step.kind() == (u16)nkUnary) && Parser._same(step.op(), "++")
                 && step.kidCount() > (u32)0 && step.kid((u32)0).kind() == (u16)nkIdent && step.kid((u32)0).name().equals(iv.name()))

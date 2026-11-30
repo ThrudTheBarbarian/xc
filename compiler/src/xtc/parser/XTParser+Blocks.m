@@ -1822,17 +1822,27 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
     BOOL (^isIv)(XTASTNode*) = ^BOOL(XTASTNode* e) {
         return [e isKindOfClass:[XTIdentifierNode class]] && [((XTIdentifierNode*)e).identName isEqualToString:iv.varName];
     };
+    // The 1 may be cast to an integer type, `(u32)1` (#523).
+    BOOL (^isOne)(XTASTNode*) = ^BOOL(XTASTNode* e) {
+        if ([e isKindOfClass:[XTCastExprNode class]])
+            {
+            XTTypeKind k = ((XTCastExprNode*)e).castType.kind;
+            if (!(k == XTTypeKindI8 || k == XTTypeKindU8 || k == XTTypeKindI16 || k == XTTypeKindU16 ||
+                  k == XTTypeKindI32 || k == XTTypeKindU32 || k == XTTypeKindI64 || k == XTTypeKindU64))
+                return NO;
+            e = ((XTCastExprNode*)e).operand;
+            }
+        return [e isKindOfClass:[XTLiteralIntNode class]] && ((XTLiteralIntNode*)e).intValue == 1;
+    };
     if ([inc isKindOfClass:[XTAssignExprNode class]])
         {
         XTAssignExprNode* a = (XTAssignExprNode*)inc;
-        BOOL one = [a.rhs isKindOfClass:[XTLiteralIntNode class]] && ((XTLiteralIntNode*)a.rhs).intValue == 1;
-        if (a.assignOp == XTAssignOpAdd && one)
+        if (a.assignOp == XTAssignOpAdd && isOne(a.rhs))
             stepOk = YES;
         else if (a.assignOp == XTAssignOpAssign && isIv(a.lhs) && [a.rhs isKindOfClass:[XTBinaryExprNode class]])
             {
             XTBinaryExprNode* b = (XTBinaryExprNode*)a.rhs;
-            stepOk = b.op == XTBinaryOpAdd && isIv(b.left) && [b.right isKindOfClass:[XTLiteralIntNode class]] &&
-                     ((XTLiteralIntNode*)b.right).intValue == 1;
+            stepOk = b.op == XTBinaryOpAdd && isIv(b.left) && isOne(b.right);
             }
         }
     else if ([inc isKindOfClass:[XTPostfixExprNode class]])
