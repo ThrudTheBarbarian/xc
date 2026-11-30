@@ -1882,6 +1882,13 @@ class Sema
                     else if (m.kind() == (u16)nkVariableDecl)
                         {
                         checkWeakSpelling(m.op(), m);
+                        // An instance starts zero-filled and init() sets it up,
+                        // so an ivar initialiser would not run: refused, saying
+                        // what to do, rather than dropped (#859). A static's
+                        // runs, once. As the reference.
+                        if (!m.hasFlag((u32)NF_STATIC) && m.kidCount() > (u32)0)
+                            _errorAt(String.withFormat("ivar '%s' of '%s' has an initialiser, which would not run: a new instance starts zero-filled; set '%s' in init() instead",
+                                                       m.name().cString(), d.name().cString(), m.name().cString()), m);
                         // An ivar with an inherited name is refused, as the
                         // reference refuses it: two slots one name, and a
                         // method of either class reading the wrong one.

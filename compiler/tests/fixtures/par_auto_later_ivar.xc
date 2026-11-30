@@ -24,7 +24,7 @@ class Box
         return t;
     }
     u32* _a;
-    u32 _n, _k = 3;
+    u32 _n, _k;
 }
 class Crate
 {

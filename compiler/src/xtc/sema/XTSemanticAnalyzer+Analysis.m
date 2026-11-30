@@ -1343,6 +1343,16 @@
     // its ancestor and quietly corrupt parent-typed accesses. Reject
     // at the earliest point — after parent linkage, before any scope
     // or offset computation consumes the names.
+    // An instance starts zero-filled and init() sets it up, so an ivar
+    // initialiser would not run: refused, saying what to do, rather than
+    // dropped (#859). A static's runs, once. As the port.
+    for (XTClassDeclNode* cls in self.classesByName.allValues)
+        for (XTVariableDeclNode* ivar in cls.ivars)
+            if (!ivar.isStatic && ivar.initialiser)
+                [self.diagnostics emitError:[NSString stringWithFormat:
+                                                          @"ivar '%@' of '%@' has an initialiser, which would not run: a new instance starts zero-filled; set '%@' in init() instead",
+                                                          ivar.varName, cls.className, ivar.varName]
+                                         at:ivar.location ?: cls.location];
     for (XTClassDeclNode* cls in self.classesByName.allValues)
         {
         if (cls.parentClass == nil)
