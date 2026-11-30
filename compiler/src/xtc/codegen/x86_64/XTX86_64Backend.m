@@ -3464,6 +3464,57 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
     return out;
     }
 
+// Two float selects on one condition, apart: the later moved up beside the
+// earlier, so the select pair tests the condition once (perlin.cpp's grad,
+// whose u and v clang's passes leave apart, #705). Only where every operand
+// of the later one is defined before the earlier one's place and within a
+// few instructions; before slots and homes are assigned. As the port.
++ (BOOL)isFloatSelect:(XTIRInsn*)n
+    {
+    return n.opcode == XTIROpSelect && n.result && n.operands.count >= 3
+           && (n.result.type.kind == XTIRTypeKindF32 || n.result.type.kind == XTIRTypeKindF64)
+           && n.operands[0].kind == XTIROperandKindUse;
+    }
++ (void)pairSelects:(XTIRFunction*)fn
+    {
+    for (XTIRBlock* b in fn.blocks)
+        {
+        NSMutableArray<XTIRInsn*>* ins = b.instructions;
+        for (NSUInteger i = 0; i + 2 < ins.count; i++)
+            {
+            XTIRInsn* a = ins[i];
+            if (![self isFloatSelect:a])
+                continue;
+            NSUInteger c = a.operands[0].valueId;
+            XTIRInsn* nx = ins[i + 1];
+            if (nx.opcode == XTIROpSelect && nx.operands.count >= 3 && nx.operands[0].kind == XTIROperandKindUse
+                && nx.operands[0].valueId == c)
+                continue;
+            NSMutableSet<NSNumber*>* later = [NSMutableSet set];
+            for (NSUInteger j = i + 1; j < ins.count && j <= i + 12; j++)
+                {
+                XTIRInsn* bj = ins[j];
+                if ([self isFloatSelect:bj] && bj.operands[0].valueId == c)
+                    {
+                    BOOL ok = YES;
+                    for (XTIROperand* o in bj.operands)
+                        if (o.kind == XTIROperandKindUse
+                            && (o.valueId == a.result.valueId || [later containsObject:@(o.valueId)]))
+                            ok = NO;
+                    if (ok)
+                        {
+                        [ins removeObjectAtIndex:j];
+                        [ins insertObject:bj atIndex:i + 1];
+                        }
+                    break;
+                    }
+                if (bj.result)
+                    [later addObject:@(bj.result.valueId)];
+                }
+            }
+        }
+    }
+
 + (void)emitFunction:(XTIRFunction*)fn module:(XTIRModule*)mod into:(NSMutableString*)out
     {
     // A function named after a register (`si`, `ax`, `r8`) is renamed as a
@@ -3489,6 +3540,8 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
                 hasAsm = YES;
                 break;
                 }
+
+    [self pairSelects:fn];
 
     // Address folding — computed BEFORE homing so folded addresses are excluded
     // from it (a folded addr is never materialised → a home register would be

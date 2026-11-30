@@ -641,6 +641,7 @@ class X86_64
             sehOuter = _out;
             _out = new String();
             }
+        pairSelects(fn);
         assignSlots(fn);
         buildDefOf(fn);
         computeVecLoadFolds(fn);
@@ -9965,6 +9966,62 @@ class X86_64
     String* fmaMem(IROperand* o)
         {
         return String.withFormat("[rbp-%lu]", slotOf(o.val()));
+        }
+
+    // Two float selects on one condition, apart: the later moved up beside
+    // the earlier, so selPair tests the condition once (perlin.cpp's grad,
+    // whose u and v clang's passes leave apart, #705). Only where every
+    // operand of the later one is defined before the earlier one's place and
+    // within a few instructions; before slots and homes are assigned.
+    void pairSelects(IRFunc* fn)
+        {
+        for (u32 bi = (u32)0; bi < fn.blocks().count(); bi = bi + (u32)1)
+            {
+            Array* ins = ((IRBlock*)fn.blocks().get(bi)).insns();
+            for (u32 i = (u32)0; i + (u32)2 < ins.count(); i = i + (u32)1)
+                {
+                IRInsn* a = (IRInsn*)ins.get(i);
+                if (!a.isOp(opSelect) || a.res() == (IRValue*)0 || a.ops().count() < (u32)3
+                    || !CgCommon.isFloatTy(a.res().ty()))
+                    continue;
+                IROperand* ca = (IROperand*)a.ops().get((u32)0);
+                if (ca.kind() != (u8)OPK_USE || ca.val() == (IRValue*)0)
+                    continue;
+                IRInsn* nx = (IRInsn*)ins.get(i + (u32)1);
+                if (nx.isOp(opSelect) && nx.ops().count() >= (u32)3
+                    && ((IROperand*)nx.ops().get((u32)0)).kind() == (u8)OPK_USE
+                    && ((IROperand*)nx.ops().get((u32)0)).val() == ca.val())
+                    continue;
+                Map* later = new Map();
+                for (u32 j = i + (u32)1; j < ins.count() && j <= i + (u32)12; j = j + (u32)1)
+                    {
+                    IRInsn* b = (IRInsn*)ins.get(j);
+                    bool same = b.isOp(opSelect) && b.res() != (IRValue*)0 && b.ops().count() >= (u32)3
+                                && CgCommon.isFloatTy(b.res().ty())
+                                && ((IROperand*)b.ops().get((u32)0)).kind() == (u8)OPK_USE
+                                && ((IROperand*)b.ops().get((u32)0)).val() == ca.val();
+                    if (same)
+                        {
+                        bool ok = true;
+                        for (u32 k = (u32)0; k < b.ops().count() && ok; k = k + (u32)1)
+                            {
+                            IROperand* o = (IROperand*)b.ops().get(k);
+                            if (o.kind() == (u8)OPK_USE && o.val() != (IRValue*)0
+                                && (o.val() == a.res() || later.get((Hashable*)o.val()) != (Object*)0))
+                                ok = false;
+                            }
+                        if (ok)
+                            {
+                            ins.removeAt(j);
+                            ins.insert(i + (u32)1, (Object*)b);
+                            }
+                        break;
+                        }
+                    if (b.res() != (IRValue*)0)
+                        later.set((Hashable*)b.res(), (Object*)b);
+                    }
+                }
+            }
         }
 
     bool selPair(IRInsn* a, IRInsn* b)
