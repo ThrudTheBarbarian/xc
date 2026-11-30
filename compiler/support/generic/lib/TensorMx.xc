@@ -64,6 +64,15 @@ u32 _xt_mxk_bits(u32 sign, u32 m, i32 e)
 // quiet NaN of its sign.
 f32 _xt_mxk_v(f32 v, u32 s, i32 adj)
 {
+    // Scales from 2^-95 to 2^95 give a normal result for every element, so
+    // the multiply is exact on every device; a NaN element takes the slow
+    // path for its bits.
+    if (s >= 32 && s <= 222)
+        {
+        f32 r = v * _xt_fpk_float((u32)((i32)s + adj) << 23);
+        if (r == r)
+            return r;
+        }
     if (s == 255)
         return _xt_fpk_float(0x7FC00000);
     u32 b = _xt_fpk_bits(v);
