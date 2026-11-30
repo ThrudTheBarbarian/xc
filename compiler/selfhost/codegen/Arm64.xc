@@ -12071,23 +12071,28 @@ class Arm64
         // A parameter's OWN arrival register (the reference explains): homed
         // there, its prologue move is `mov x0, x0` and vanishes. Only when
         // every parameter is a GP scalar or pointer, so parameter k arrives in
-        // xk, and not in a checked build.
+        // xk, and not in a checked build. A C function's hidden result pointer
+        // (`abi: sret`) arrives in x8 and the others from x0 as if it were not
+        // there (spillParams), so it has no own register and parameter k has
+        // x(k-1). Counting it put each one register up: the prologue's copies
+        // became a chain that overwrote a parameter before it was read.
         Map* ownArg = new Map();
         if (_msFns == (Array*)0) {
             u32 nUser = fn.params().count();
             if (nUser > (u32)0 && isMemTy(((IRValue*)fn.params().get(nUser - (u32)1)).ty()))
                 nUser = nUser - (u32)1;
-            bool allGP = nUser <= (u32)8;
-            for (u32 p = (u32)0; p < nUser && allGP; p = p + (u32)1) {
+            u32 first = (fn.sretParam() && nUser > (u32)0) ? (u32)1 : (u32)0;
+            bool allGP = nUser - first <= (u32)8;
+            for (u32 p = first; p < nUser && allGP; p = p + (u32)1) {
                 String* pt = ((IRValue*)fn.params().get(p)).ty();
                 if (pt == (String*)0 || isAggTy(pt) || isVecTy(pt) || isMemTy(pt) || CgCommon.isFloatTy(pt)
                     || IRType.is(pt, tyVoid))
                     allGP = false;
             }
             if (allGP)
-                for (u32 p = (u32)0; p < nUser; p = p + (u32)1) {
+                for (u32 p = first; p < nUser; p = p + (u32)1) {
                     String* rn = String.withCString("x");
-                    rn.append(String.withU32(p));
+                    rn.append(String.withU32(p - first));
                     ownArg.set((Hashable*)fn.params().get(p), (Object*)rn);
                 }
         }
