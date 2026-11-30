@@ -1071,6 +1071,12 @@ static NSArray<NSString *> *XTAsmStatements(NSString *text) {
     XTIRValue* v = fn.values[@(a.valueId)];
     NSUInteger w = v ? [self widthOf:v] : 8;
     NSString* home = sHome[@(a.valueId)];
+    // A signed byte or halfword goes sign-extended to 32 bits: clang and gcc
+    // mark such a parameter `signext` and read the whole register, so a C
+    // function left to clang took a zero-extended -1 as 65535. An unsigned one
+    // goes zero-extended, as `zeroext` asks. xc's own callees read the
+    // parameter at its width either way. As the port.
+    NSString* ext = (v && [self isSignedKind:v.type.kind]) ? @"movsx" : @"movzx";
     if (home)
         {
         if (w >= 8)
@@ -1078,7 +1084,7 @@ static NSArray<NSString *> *XTAsmStatements(NSString *text) {
         else if (w == 4)
             [self movFromHome:home width:4 into:r32 out:out];
         else
-            [out appendFormat:@"\tmovzx\t%@, %@\n", r32, [self regView:home width:w]];
+            [out appendFormat:@"\t%@\t%@, %@\n", ext, r32, [self regView:home width:w]];
         return;
         }
     NSNumber* s = slot[@(a.valueId)];
@@ -1089,7 +1095,7 @@ static NSArray<NSString *> *XTAsmStatements(NSString *text) {
     else if (w == 4)
         [out appendFormat:@"\tmov\t%@, [rbp-%@]\n", r32, s];
     else
-        [out appendFormat:@"\tmovzx\t%@, %@ [rbp-%@]\n", r32, [self sizeKw:w], s];
+        [out appendFormat:@"\t%@\t%@, %@ [rbp-%@]\n", ext, r32, [self sizeKw:w], s];
     }
 
 

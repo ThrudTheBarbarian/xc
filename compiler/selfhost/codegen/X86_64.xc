@@ -6965,6 +6965,12 @@ class X86_64
         IRValue* v = a.val();
         u32 w = widthOfValue(v);
         String* home = homeOf(v);
+        // A signed byte or halfword goes sign-extended to 32 bits: clang and
+        // gcc mark such a parameter `signext` and read the whole register, so
+        // a C function left to clang took a zero-extended -1 as 65535. An
+        // unsigned one goes zero-extended, as `zeroext` asks. xc's own callees
+        // read the parameter at its width either way. As the reference.
+        u8* ext = isSignedTy(v.ty()) ? "movsx" : "movzx";
         if (home != (String*)0)
             {
             if (w >= (u32)8)
@@ -6972,7 +6978,7 @@ class X86_64
             else if (w == (u32)4)
                 movFromHome(home, (u32)4, r32);
             else
-                _out.appendFormat("\tmovzx\t%s, %s\n", r32.cString(), regView(home, w).cString());
+                _out.appendFormat("\t%s\t%s, %s\n", ext, r32.cString(), regView(home, w).cString());
             return;
             }
         if (!hasSlot(v))
@@ -6982,7 +6988,7 @@ class X86_64
         else if (w == (u32)4)
             _out.appendFormat("\tmov\t%s, [rbp-%lu]\n", r32.cString(), slotOf(v));
         else
-            _out.appendFormat("\tmovzx\t%s, %s [rbp-%lu]\n", r32.cString(),
+            _out.appendFormat("\t%s\t%s, %s [rbp-%lu]\n", ext, r32.cString(),
                               sizeKw(w).cString(), slotOf(v));
         }
 
