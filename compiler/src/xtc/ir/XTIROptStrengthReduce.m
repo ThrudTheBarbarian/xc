@@ -289,7 +289,12 @@ static BOOL recipBits(uint64_t bits, BOOL f32, uint64_t* out)
           }
       if (op.kind != XTIROperandKindUse)
           return NO;
+      // Through truncations and extensions, each applied innermost first (a
+      // truncation to the result's width and signedness, an extension reading
+      // its source in the source's): ignoring them could take `(u16)(u8)256`,
+      // which is 0, for 256 and a multiply by it for a shift. As the port.
       XTIRValueId cur = op.valueId;
+      NSMutableArray<NSNumber*>* specs = [NSMutableArray array];   // outermost first; <0 = signed
       for (int depth = 0; depth < 16; depth++)
           {
           XTIRInsn* d = defOf[@(cur)];
@@ -297,16 +302,43 @@ static BOOL recipBits(uint64_t bits, BOOL f32, uint64_t* out)
               return NO;
           if (d.opcode == XTIROpConst)
               {
-              if (d.operands.count >= 1 && d.operands[0].kind == XTIROperandKindImmI)
+              if (!(d.operands.count >= 1 && d.operands[0].kind == XTIROperandKindImmI))
+                  return NO;
+              int64_t v = d.operands[0].intValue;
+              for (NSInteger i = (NSInteger)specs.count - 1; i >= 0; i--)
                   {
-                  if (out)
-                      *out = d.operands[0].intValue;
-                  return YES;
+                  int64_t spec = specs[(NSUInteger)i].longLongValue;
+                  int bits = (int)llabs(spec);
+                  if (bits <= 0 || bits >= 64)
+                      continue;
+                  uint64_t mask = (1ULL << bits) - 1ULL;
+                  uint64_t uv = (uint64_t)v & mask;
+                  if (spec < 0 && (uv & (1ULL << (bits - 1))))
+                      v = (int64_t)(uv | ~mask);
+                  else
+                      v = (int64_t)uv;
                   }
-              return NO;
+              if (out)
+                  *out = v;
+              return YES;
               }
-          if ((d.opcode == XTIROpZExt || d.opcode == XTIROpSExt || d.opcode == XTIROpTrunc) && d.operands.count >= 1 && d.operands[0].kind == XTIROperandKindUse)
+          if ((d.opcode == XTIROpZExt || d.opcode == XTIROpSExt) && d.operands.count >= 1 && d.operands[0].kind == XTIROperandKindUse)
               {
+              XTIRType* st = [fn valueForId:d.operands[0].valueId].type;
+              if (!st)
+                  return NO;
+              int64_t bits = (int64_t)st.byteWidth * 8;
+              [specs addObject:@(d.opcode == XTIROpSExt ? -bits : bits)];
+              cur = d.operands[0].valueId;
+              continue;
+              }
+          if (d.opcode == XTIROpTrunc && d.operands.count >= 1 && d.operands[0].kind == XTIROperandKindUse)
+              {
+              XTIRType* rt = d.result.type;
+              if (!rt || rt.byteWidth == 0 || rt.byteWidth > 8)
+                  return NO;
+              int64_t bits = (int64_t)rt.byteWidth * 8;
+              [specs addObject:@(XTIRTypeKindIsSigned(rt.kind) ? -bits : bits)];
               cur = d.operands[0].valueId;
               continue;
               }

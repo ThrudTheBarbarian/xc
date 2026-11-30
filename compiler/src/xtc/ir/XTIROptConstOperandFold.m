@@ -149,6 +149,15 @@ static BOOL isCommutative(XTIROpcode op)
               }
           if ((d.opcode == XTIROpZExt || d.opcode == XTIROpSExt) && d.operands.count >= 1 && d.operands[0].kind == XTIROperandKindUse)
               {
+              // An extension reads its source in the source's width: a zero
+              // extension as unsigned, a sign extension as signed. Looking
+              // through it unapplied made `(i64)(u32)(i8)-103` the constant
+              // -103, not 4294967193. As the port.
+              XTIRType* st = [fn valueForId:d.operands[0].valueId].type;
+              if (!st)
+                  return nil;
+              int64_t bits = (int64_t)st.byteWidth * 8;
+              [truncBits addObject:@(d.opcode == XTIROpSExt ? -bits : bits)];
               cur = d.operands[0].valueId;
               continue;
               }

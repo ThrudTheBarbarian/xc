@@ -830,11 +830,24 @@
             if (def.ops().count() < (u32)1)
                 return false;
             IROperand* src = (IROperand*)def.ops().get((u32)0);
-            if (src.kind() != (u8)OPK_USE)
+            if (src.kind() != (u8)OPK_USE || src.val() == (IRValue*)0)
                 return false;
+            // An extension reads its source in the source's width: a zero
+            // extension as unsigned, a sign extension as signed. Looking
+            // through it unapplied made `(i64)(u32)(i8)-103` the constant -103,
+            // not 4294967193 (an Or of it then set the high word).
+            truncBits.add((Object*)Number.with(cofExtSpec(def, src)));
             cur = src.val();
             }
         return false;
+        }
+
+    // The width spec an extension applies to its source, as cofConst's
+    // truncation specs: the source's bits, negative for a sign extension.
+    final i32 cofExtSpec(IRInsn* def, IROperand* src)
+        {
+        i32 bits = (i32)IRType.bytes(src.val().ty()) * (i32)8;
+        return def.isOp(opSExt) ? -bits : bits;
         }
 
     // A compile-time integer, through the widened-literal form.
@@ -848,33 +861,9 @@
             }
         if (op.kind() != (u8)OPK_USE)
             return false;
-        IRValue* cur = op.val();
-        for (u32 d = (u32)0; d < (u32)16; d = d + (u32)1)
-            {
-            Object* o = defOf.get((Hashable*)cur);
-            if (o == (Object*)0)
-                return false;
-            IRInsn* def = (IRInsn*)o;
-            if (def.isOp(opConst))
-                {
-                if (def.ops().count() < (u32)1)
-                    return false;
-                IROperand* k = (IROperand*)def.ops().get((u32)0);
-                if (k.kind() != (u8)OPK_IMMI)
-                    return false;
-                out[0] = k.imm();
-                isU[0] = k.uimm();
-                return true;
-                }
-            if (!def.isOp(opZExt) && !def.isOp(opSExt) && !def.isOp(opTrunc))
-                return false;
-            if (def.ops().count() < (u32)1)
-                return false;
-            IROperand* src = (IROperand*)def.ops().get((u32)0);
-            if (src.kind() != (u8)OPK_USE)
-                return false;
-            cur = src.val();
-            }
-        return false;
+        // Through truncations and extensions, each applied: cofConst reads the
+        // same chain. Ignoring them could take `(u16)(u8)256`, which is 0,
+        // for 256 and a multiply by it for a shift.
+        return cofConst(defOf, op.val(), out, isU);
         }
     }
