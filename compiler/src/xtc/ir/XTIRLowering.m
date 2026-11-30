@@ -199,9 +199,19 @@
 // they hold: retained on entry, enrolled in the body's ARC scope, released on
 // every exit. Consumed by lowerBlockStmt when it pushes that outermost scope.
 @property(nonatomic) NSMutableArray<NSString*>* pendingStrongParams;
-// The class instances taken by value among them, with their types: each is
-// enrolled as a stack instance of its own (#869).
+// The class instances taken by value that the body may change, with their
+// types: each is enrolled as a stack instance of its own (#869, #883).
 @property(nonatomic) NSMutableDictionary<NSString*, XTType*>* pendingValueParams;
+// valueParamsWrittenIn:'s walk: the class parameters taken by value (each to
+// YES when it is a tensor), the ones found written, and whether the walk met
+// something it cannot see through.
+@property(nonatomic, nullable) NSDictionary<NSString*, NSNumber*>* vwParams;
+@property(nonatomic, nullable) NSMutableSet<NSString*>* vwWritten;
+@property(nonatomic) BOOL vwAll;
+// methodIsReadOnly:'s answers, by declaration, and its walk's state.
+@property(nonatomic) NSMapTable<XTMethodDeclNode*, NSNumber*>* roCache;
+@property(nonatomic, nullable) NSMutableSet<NSString*>* roLocals;
+@property(nonatomic) BOOL roFails;
 // `defer` bodies registered in each scope, parallel to arcScopeStack — index i
 // holds the bodies registered in arcScopeStack[i], in registration order. A
 // scope exit runs them LAST-REGISTERED-FIRST and, crucially, BEFORE that scope's
@@ -9037,9 +9047,9 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
 // A bare class return type is ambiguous: `Node init() { return self; }` hands
 // back a reference. The BODY says which: a function returns by value exactly
 // when one of its returns names a stack instance it declared itself (`V v;` or
-// `V v(args)`), or one of its parameters that takes the class by value (#869:
-// one the body assigns is an instance of the function's own). Blocks, ifs and
-// loops are walked; the port walks the same ones.
+// `V v(args)`), or one of its parameters that takes the class by value (an
+// instance of the function's own). Blocks, ifs and loops are walked; the port
+// walks the same ones.
 - (BOOL)returnsByValue:(NSArray<XTType*>*)rets
                 params:(nullable NSArray<XTParamNode*>*)params
                   body:(nullable XTASTNode*)body
@@ -9660,14 +9670,15 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     }
 
 // A class instance taken by value arrives as the address of the caller's
-// instance, which the parameter borrows. A parameter the body assigns gets an
-// instance of its own in this frame instead, a copy that retains what it
-// refers to, as a class-pointer parameter the body assigns is retained on
-// entry. Assignments and the scope exit then treat it as any stack instance,
-// and the caller's instance is left as it was (#869). As the port.
-- (void)ownValueParamNamed:(NSString*)pname class:(XTIRClassInfo*)ci
+// instance. A parameter the body may change (valueParamsWrittenIn:) gets an
+// instance of its own in this frame, a copy that retains what it refers to, so
+// it is the callee's own copy whatever the body does to it: a store to a
+// field, a method call that writes, the address of a field or an assignment of
+// the whole. Assignments and the scope exit then treat it as any stack
+// instance, and the caller's instance is left as it was (#869, #883). As the
+// port.
+- (void)ownValueParamNamed:(NSString*)pname from:(XTIRValue*)pv class:(XTIRClassInfo*)ci
     {
-    XTIRValue* pv = self.locals[pname];
     XTIRType* aggTy = [XTIRType aggWithLayout:ci.instanceLayout];
     XTIRFunction* fn = self.currentFunction;
     XTIRValueId vid = [fn allocateValueId];
@@ -9693,6 +9704,610 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     {
     return t && t.kind == XTTypeKindClass && ![t isKindOfClass:[XTPointerType class]]
         && self.classesByName[t.displayName] != nil;
+    }
+
+/****************************************************************************\
+|* Which class parameters taken by value the body may change, and so need an
+|* instance of their own (#883): the others read the caller's instance, which
+|* is what a copy would hold. A parameter is changed when the body assigns it
+|* or anything in it, applies ++ or -- to anything in it, takes the address of
+|* anything in it, calls a method on it that may write (one that is not
+|* methodIsReadOnly:), reads a property of it or applies an operator to it, or
+|* hands it on where it may be taken by address: an argument to anything but a
+|* by-value parameter of a known function, a return, or an initialiser or a
+|* store that is not a copy. A tensor's own words change only when it is
+|* assigned whole (its elements are its storage's) or through its address. A
+|* construct the walk does not know counts as a change to every parameter. As
+|* the port.
+\****************************************************************************/
+- (NSSet<NSString*>*)valueParamsWrittenIn:(nullable XTASTNode*)body
+                                    params:(NSDictionary<NSString*, NSNumber*>*)params
+    {
+    self.vwParams = params;
+    self.vwWritten = [NSMutableSet set];
+    self.vwAll = NO;
+    [self vwScan:body];
+    NSSet<NSString*>* r = self.vwAll ? [NSSet setWithArray:params.allKeys] : [self.vwWritten copy];
+    self.vwParams = nil;
+    self.vwWritten = nil;
+    return r;
+    }
+
+// The variable an lvalue or an operand is part of: through `.`, `[ ]`, a
+// slice and a cast, to a name; nil past a `->` or anything else.
+- (nullable NSString*)vwRootOf:(nullable XTASTNode*)e
+    {
+    while (e)
+        {
+        switch (e.nodeKind)
+            {
+        case XTASTNodeKindIdentifier:
+            return ((XTIdentifierNode*)e).identName;
+        case XTASTNodeKindMemberAccess:
+            if (((XTMemberAccessNode*)e).isArrow)
+                return nil;
+            e = ((XTMemberAccessNode*)e).base;
+            break;
+        case XTASTNodeKindSubscriptExpr:
+            e = ((XTSubscriptExprNode*)e).base;
+            break;
+        case XTASTNodeKindSliceExpr:
+            e = ((XTSliceExprNode*)e).base;
+            break;
+        case XTASTNodeKindCastExpr:
+            e = ((XTCastExprNode*)e).operand;
+            break;
+        default:
+            return nil;
+            }
+        }
+    return nil;
+    }
+
+// A class held by value (a stack instance, a by-value parameter, an ivar held
+// by value), not a pointer to one.
+- (BOOL)vwIsInstance:(nullable XTASTNode*)e
+    {
+    return e && [self namesRegisteredValueClass:e.resolvedType];
+    }
+
+// The by-value class parameter `e` is part of, if any.
+- (nullable NSString*)vwParamOf:(nullable XTASTNode*)e
+    {
+    NSString* r = [self vwRootOf:e];
+    return r && self.vwParams[r] ? r : nil;
+    }
+
+- (BOOL)vwIsTensor:(NSString*)p
+    {
+    return self.vwParams[p].boolValue;
+    }
+
+- (void)vwMark:(nullable NSString*)name
+    {
+    if (name)
+        [self.vwWritten addObject:name];
+    }
+
+// A store to `lhs`, or ++ / -- on it. A tensor's element (a subscript or a
+// slice of it) is its storage's, not one of its own words.
+- (void)vwStoreTo:(XTASTNode*)lhs
+    {
+    NSString* p = [self vwParamOf:lhs];
+    if (!p)
+        return;
+    if ([self vwIsTensor:p] && (lhs.nodeKind == XTASTNodeKindSubscriptExpr || lhs.nodeKind == XTASTNodeKindSliceExpr))
+        return;
+    [self vwMark:p];
+    }
+
+// An instance handed on where it may be taken by address: changed unless
+// `copies` says the place takes a copy. A tensor is not taken by address.
+- (void)vwHandOn:(nullable XTASTNode*)e copies:(BOOL)copies
+    {
+    NSString* p = [self vwParamOf:e];
+    if (p && ![self vwIsTensor:p] && [self vwIsInstance:e])
+        {
+        if (!copies)
+            [self vwMark:p];
+        return;
+        }
+    [self vwScan:e];
+    }
+
+- (void)vwScan:(nullable XTASTNode*)n
+    {
+    if (!n || self.vwAll)
+        return;
+    switch (n.nodeKind)
+        {
+    case XTASTNodeKindBlock:
+        for (XTASTNode* s in ((XTBlockNode*)n).statements)
+            [self vwScan:s];
+        break;
+    case XTASTNodeKindIf:
+        {
+        XTIfNode* i = (XTIfNode*)n;
+        [self vwScan:i.condition];
+        [self vwScan:i.thenBlock];
+        [self vwScan:i.elseBlock];
+        break;
+        }
+    case XTASTNodeKindWhile:
+        [self vwScan:((XTWhileNode*)n).condition];
+        [self vwScan:((XTWhileNode*)n).body];
+        break;
+    case XTASTNodeKindForCStyle:
+        {
+        XTForCStyleNode* f = (XTForCStyleNode*)n;
+        [self vwScan:f.loopInit];
+        [self vwScan:f.condition];
+        [self vwScan:f.increment];
+        [self vwScan:f.body];
+        break;
+        }
+    case XTASTNodeKindForIn:
+        {
+        XTForInNode* f = (XTForInNode*)n;
+        [self vwScan:f.collection];
+        [self vwScan:f.body];
+        break;
+        }
+    case XTASTNodeKindSwitch:
+        {
+        XTSwitchNode* sw = (XTSwitchNode*)n;
+        [self vwScan:sw.subject];
+        for (XTSwitchCase* c in sw.cases)
+            for (XTASTNode* s in c.body)
+                [self vwScan:s];
+        break;
+        }
+    case XTASTNodeKindTry:
+        {
+        XTTryNode* t = (XTTryNode*)n;
+        [self vwScan:t.tryBlock];
+        for (XTCatchClause* c in t.catchClauses)
+            [self vwScan:c.block];
+        break;
+        }
+    case XTASTNodeKindDefer:
+        [self vwScan:((XTDeferNode*)n).body];
+        break;
+    case XTASTNodeKindThrow:
+        [self vwScan:((XTThrowNode*)n).operand];
+        break;
+    case XTASTNodeKindExprStatement:
+        [self vwScan:((XTExpressionStatementNode*)n).expression];
+        break;
+    case XTASTNodeKindReturn:
+        for (XTASTNode* v in ((XTReturnNode*)n).values)
+            [self vwHandOn:v copies:NO];
+        break;
+    case XTASTNodeKindVariableDecl:
+        {
+        XTVariableDeclNode* vd = (XTVariableDeclNode*)n;
+        [self vwHandOn:vd.initialiser copies:[self namesRegisteredValueClass:vd.declaredType]];
+        break;
+        }
+    case XTASTNodeKindAssignExpr:
+        {
+        XTAssignExprNode* a = (XTAssignExprNode*)n;
+        [self vwStoreTo:a.lhs];
+        [self vwScan:a.lhs];
+        [self vwHandOn:a.rhs copies:[self namesRegisteredValueClass:a.lhs.resolvedType]];
+        break;
+        }
+    case XTASTNodeKindUnaryExpr:
+        {
+        XTUnaryExprNode* u = (XTUnaryExprNode*)n;
+        if (u.op == XTUnaryOpAddrOf)
+            [self vwMark:[self vwParamOf:u.operand]];
+        else if (u.op == XTUnaryOpPreInc || u.op == XTUnaryOpPreDec)
+            [self vwStoreTo:u.operand];
+        [self vwScan:u.operand];
+        break;
+        }
+    case XTASTNodeKindPostfixExpr:
+        [self vwStoreTo:((XTPostfixExprNode*)n).operand];
+        [self vwScan:((XTPostfixExprNode*)n).operand];
+        break;
+    case XTASTNodeKindBinaryExpr:
+        [self vwScan:((XTBinaryExprNode*)n).left];
+        [self vwScan:((XTBinaryExprNode*)n).right];
+        break;
+    case XTASTNodeKindTernaryExpr:
+        {
+        XTTernaryExprNode* t = (XTTernaryExprNode*)n;
+        [self vwScan:t.condition];
+        [self vwScan:t.thenExpr];
+        [self vwScan:t.elseExpr];
+        break;
+        }
+    case XTASTNodeKindCastExpr:
+        [self vwScan:((XTCastExprNode*)n).operand];
+        break;
+    case XTASTNodeKindRangeExpr:
+        [self vwScan:((XTRangeExprNode*)n).startExpr];
+        [self vwScan:((XTRangeExprNode*)n).endExpr];
+        break;
+    case XTASTNodeKindMemberAccess:
+        {
+        XTMemberAccessNode* m = (XTMemberAccessNode*)n;
+        // A property read calls its getter on the instance.
+        NSString* p = [self vwParamOf:m.base];
+        if (p && m.resolvedGetterMethod && ![self vwIsTensor:p])
+            [self vwMark:p];
+        // A field read of a named instance reads it and nothing else.
+        if (m.base.nodeKind != XTASTNodeKindIdentifier)
+            [self vwScan:m.base];
+        break;
+        }
+    case XTASTNodeKindSubscriptExpr:
+        {
+        XTSubscriptExprNode* x = (XTSubscriptExprNode*)n;
+        NSString* p = [self vwParamOf:x.base];
+        if (p && x.operatorCall && ![self vwIsTensor:p])
+            [self vwMark:p];
+        if (x.base.nodeKind != XTASTNodeKindIdentifier)
+            [self vwScan:x.base];
+        [self vwScan:x.index];
+        for (XTASTNode* e in x.extraIndices)
+            [self vwScan:e];
+        break;
+        }
+    case XTASTNodeKindSliceExpr:
+        {
+        XTSliceExprNode* x = (XTSliceExprNode*)n;
+        NSString* p = [self vwParamOf:x.base];
+        if (p && x.operatorCall && ![self vwIsTensor:p])
+            [self vwMark:p];
+        if (x.base.nodeKind != XTASTNodeKindIdentifier)
+            [self vwScan:x.base];
+        [self vwScan:x.startExpr];
+        [self vwScan:x.endExpr];
+        break;
+        }
+    case XTASTNodeKindMethodCallExpr:
+        {
+        XTMethodCallExprNode* c = (XTMethodCallExprNode*)n;
+        NSString* p = [self vwParamOf:c.receiver];
+        if (p && ![self vwIsTensor:p] && [self vwIsInstance:c.receiver])
+            {
+            XTMethodDeclNode* md = c.receiver.nodeKind == XTASTNodeKindIdentifier
+                                       ? [self vwMethodFor:c onClass:c.receiver.resolvedType.displayName]
+                                       : nil;
+            if (!md || ![self methodIsReadOnly:md])
+                [self vwMark:p];
+            }
+        if (c.receiver.nodeKind != XTASTNodeKindIdentifier)
+            [self vwScan:c.receiver];
+        for (XTASTNode* a in c.arguments)
+            [self vwHandOn:a copies:NO];
+        break;
+        }
+    case XTASTNodeKindCallExpr:
+        {
+        XTCallExprNode* c = (XTCallExprNode*)n;
+        XTFunctionDeclNode* fd = [self vwFunctionFor:c];
+        for (NSUInteger i = 0; i < c.arguments.count; i++)
+            {
+            XTType* pt = fd && i < fd.parameters.count ? fd.parameters[i].paramType : nil;
+            [self vwHandOn:c.arguments[i] copies:[self namesRegisteredValueClass:pt]];
+            }
+        break;
+        }
+    case XTASTNodeKindNewExpr:
+        {
+        XTNewExprNode* e = (XTNewExprNode*)n;
+        for (XTASTNode* a in e.arguments)
+            [self vwHandOn:a copies:NO];
+        [self vwScan:e.countExpr];
+        break;
+        }
+    case XTASTNodeKindIdentifier:
+        {
+        // A parameter used whole anywhere else (an operator's operand, a
+        // conditional's arm) may be taken by address.
+        NSString* nm = ((XTIdentifierNode*)n).identName;
+        if (nm && self.vwParams[nm] && ![self vwIsTensor:nm])
+            [self vwMark:nm];
+        break;
+        }
+    case XTASTNodeKindLiteralInt:
+    case XTASTNodeKindLiteralFloat:
+    case XTASTNodeKindLiteralString:
+    case XTASTNodeKindLiteralChar:
+    case XTASTNodeKindLiteralBool:
+    case XTASTNodeKindSizeofExpr:
+    case XTASTNodeKindBreak:
+    case XTASTNodeKindContinue:
+    case XTASTNodeKindGoto:
+    case XTASTNodeKindLabel:
+        break;
+    default:
+        self.vwAll = YES;
+        break;
+        }
+    }
+
+// The function a call reaches, as rbvCallByValue finds it.
+- (nullable XTFunctionDeclNode*)vwFunctionFor:(XTCallExprNode*)c
+    {
+    XTFunctionDeclNode* fd = c.resolvedMangledName ? self.rbvFuncsBySym[c.resolvedMangledName] : nil;
+    if (!fd)
+        {
+        fd = self.rbvFuncsByName[c.calleeName];
+        if (fd && c.resolvedMangledName && fd.mangledName.length && ![fd.mangledName isEqualToString:c.resolvedMangledName])
+            fd = nil;
+        }
+    return fd;
+    }
+
+// The method a call on an instance of `cls` reaches, as rbvCallByValue finds
+// a static one: by its mangled name, else by its name, up the ancestors.
+- (nullable XTMethodDeclNode*)vwMethodFor:(XTMethodCallExprNode*)c onClass:(nullable NSString*)cls
+    {
+    if (!cls)
+        return nil;
+    NSString* mangled = c.resolvedMangledName;
+    for (int pass = 0; pass < 2; pass++)
+        for (XTClassDeclNode* cd = self.classDeclsByName[cls]; cd; cd = cd.parentName ? self.classDeclsByName[cd.parentName] : nil)
+            for (XTMethodDeclNode* m in cd.methods)
+                {
+                if (![m.methodName isEqualToString:c.methodName])
+                    continue;
+                NSString* ms = m.mangledName.length ? m.mangledName : m.methodName;
+                if (pass == 1 || !mangled || [ms isEqualToString:mangled])
+                    return m;
+                }
+    return nil;
+    }
+
+/****************************************************************************\
+|* A method that cannot change the instance it is called on: its body writes
+|* only its own locals, takes no address but theirs, calls methods only on
+|* them, on class names and through pointers, calls only known functions, and
+|* never uses `self` or an instance it holds by value except to read a field.
+|* A construct the walk does not know makes it not read-only, and so does a
+|* method the walk is already deciding (recursion). As the port.
+\****************************************************************************/
+- (BOOL)methodIsReadOnly:(XTMethodDeclNode*)m
+    {
+    if (!self.roCache)
+        self.roCache = [NSMapTable strongToStrongObjectsMapTable];
+    NSNumber* have = [self.roCache objectForKey:m];
+    if (have)
+        return have.boolValue;
+    if (!m.body || m.isStatic)
+        return NO;
+    [self.roCache setObject:@NO forKey:m];
+    NSMutableSet<NSString*>* saveLocals = self.roLocals;
+    BOOL saveFails = self.roFails;
+    self.roLocals = [NSMutableSet set];
+    for (XTParamNode* p in m.parameters)
+        if (p.paramName && ![p.paramName isEqualToString:@"self"])
+            [self.roLocals addObject:p.paramName];
+    [self roCollectLocals:m.body];
+    self.roFails = NO;
+    [self roScan:m.body];
+    BOOL ok = !self.roFails;
+    self.roLocals = saveLocals;
+    self.roFails = saveFails;
+    [self.roCache setObject:@(ok) forKey:m];
+    return ok;
+    }
+
+// Every name the body declares.
+- (void)roCollectLocals:(nullable XTASTNode*)n
+    {
+    if (!n)
+        return;
+    switch (n.nodeKind)
+        {
+    case XTASTNodeKindVariableDecl:
+        if (((XTVariableDeclNode*)n).varName)
+            [self.roLocals addObject:((XTVariableDeclNode*)n).varName];
+        break;
+    case XTASTNodeKindBlock:
+        for (XTASTNode* s in ((XTBlockNode*)n).statements)
+            [self roCollectLocals:s];
+        break;
+    case XTASTNodeKindIf:
+        [self roCollectLocals:((XTIfNode*)n).thenBlock];
+        [self roCollectLocals:((XTIfNode*)n).elseBlock];
+        break;
+    case XTASTNodeKindWhile:
+        [self roCollectLocals:((XTWhileNode*)n).body];
+        break;
+    case XTASTNodeKindForCStyle:
+        [self roCollectLocals:((XTForCStyleNode*)n).loopInit];
+        [self roCollectLocals:((XTForCStyleNode*)n).body];
+        break;
+    default:
+        break;
+        }
+    }
+
+// Part of a variable the method itself declared.
+- (BOOL)roIsLocal:(nullable XTASTNode*)e
+    {
+    NSString* r = [self vwRootOf:e];
+    return r && ![r isEqualToString:@"self"] && [self.roLocals containsObject:r];
+    }
+
+// Part of self, or of an instance the method does not own.
+- (BOOL)roIsOwnInstance:(nullable XTASTNode*)e
+    {
+    NSString* r = [self vwRootOf:e];
+    return r && ![self roIsLocal:e] && ([r isEqualToString:@"self"] || [self vwIsInstance:e]);
+    }
+
+// An instance handed on where it may be taken by address, unless `copies`.
+- (void)roHandOn:(nullable XTASTNode*)e copies:(BOOL)copies
+    {
+    if (!copies && [self roIsOwnInstance:e])
+        {
+        self.roFails = YES;
+        return;
+        }
+    [self roScan:e];
+    }
+
+- (void)roStoreTo:(XTASTNode*)lhs
+    {
+    if (![self roIsLocal:lhs])
+        self.roFails = YES;
+    }
+
+- (void)roScan:(nullable XTASTNode*)n
+    {
+    if (!n || self.roFails)
+        return;
+    switch (n.nodeKind)
+        {
+    case XTASTNodeKindBlock:
+        for (XTASTNode* s in ((XTBlockNode*)n).statements)
+            [self roScan:s];
+        break;
+    case XTASTNodeKindIf:
+        {
+        XTIfNode* i = (XTIfNode*)n;
+        [self roScan:i.condition];
+        [self roScan:i.thenBlock];
+        [self roScan:i.elseBlock];
+        break;
+        }
+    case XTASTNodeKindWhile:
+        [self roScan:((XTWhileNode*)n).condition];
+        [self roScan:((XTWhileNode*)n).body];
+        break;
+    case XTASTNodeKindForCStyle:
+        {
+        XTForCStyleNode* f = (XTForCStyleNode*)n;
+        [self roScan:f.loopInit];
+        [self roScan:f.condition];
+        [self roScan:f.increment];
+        [self roScan:f.body];
+        break;
+        }
+    case XTASTNodeKindExprStatement:
+        [self roScan:((XTExpressionStatementNode*)n).expression];
+        break;
+    case XTASTNodeKindReturn:
+        for (XTASTNode* v in ((XTReturnNode*)n).values)
+            [self roHandOn:v copies:NO];
+        break;
+    case XTASTNodeKindVariableDecl:
+        {
+        XTVariableDeclNode* vd = (XTVariableDeclNode*)n;
+        [self roHandOn:vd.initialiser copies:[self namesRegisteredValueClass:vd.declaredType]];
+        break;
+        }
+    case XTASTNodeKindAssignExpr:
+        {
+        XTAssignExprNode* a = (XTAssignExprNode*)n;
+        [self roStoreTo:a.lhs];
+        [self roScan:a.lhs];
+        [self roHandOn:a.rhs copies:[self namesRegisteredValueClass:a.lhs.resolvedType]];
+        break;
+        }
+    case XTASTNodeKindUnaryExpr:
+        {
+        XTUnaryExprNode* u = (XTUnaryExprNode*)n;
+        if (u.op == XTUnaryOpAddrOf || u.op == XTUnaryOpPreInc || u.op == XTUnaryOpPreDec)
+            [self roStoreTo:u.operand];
+        [self roScan:u.operand];
+        break;
+        }
+    case XTASTNodeKindPostfixExpr:
+        [self roStoreTo:((XTPostfixExprNode*)n).operand];
+        [self roScan:((XTPostfixExprNode*)n).operand];
+        break;
+    case XTASTNodeKindBinaryExpr:
+        [self roScan:((XTBinaryExprNode*)n).left];
+        [self roScan:((XTBinaryExprNode*)n).right];
+        break;
+    case XTASTNodeKindTernaryExpr:
+        {
+        XTTernaryExprNode* t = (XTTernaryExprNode*)n;
+        [self roScan:t.condition];
+        [self roScan:t.thenExpr];
+        [self roScan:t.elseExpr];
+        break;
+        }
+    case XTASTNodeKindCastExpr:
+        [self roScan:((XTCastExprNode*)n).operand];
+        break;
+    case XTASTNodeKindMemberAccess:
+        {
+        XTMemberAccessNode* m = (XTMemberAccessNode*)n;
+        if (m.resolvedGetterMethod && ![self roIsLocal:m.base])
+            self.roFails = YES;
+        if (m.base.nodeKind != XTASTNodeKindIdentifier)
+            [self roScan:m.base];
+        break;
+        }
+    case XTASTNodeKindSubscriptExpr:
+        {
+        XTSubscriptExprNode* x = (XTSubscriptExprNode*)n;
+        if (x.operatorCall && ![self roIsLocal:x.base])
+            self.roFails = YES;
+        if (x.base.nodeKind != XTASTNodeKindIdentifier)
+            [self roScan:x.base];
+        [self roScan:x.index];
+        for (XTASTNode* e in x.extraIndices)
+            [self roScan:e];
+        break;
+        }
+    case XTASTNodeKindMethodCallExpr:
+        {
+        XTMethodCallExprNode* c = (XTMethodCallExprNode*)n;
+        XTASTNode* r = c.receiver;
+        BOOL onClassName = r.nodeKind == XTASTNodeKindIdentifier && self.classesByName[((XTIdentifierNode*)r).identName]
+                           && ![self.roLocals containsObject:((XTIdentifierNode*)r).identName];
+        if (!onClassName && [self roIsOwnInstance:r])
+            self.roFails = YES;
+        if (r.nodeKind != XTASTNodeKindIdentifier)
+            [self roScan:r];
+        for (XTASTNode* a in c.arguments)
+            [self roHandOn:a copies:NO];
+        break;
+        }
+    case XTASTNodeKindCallExpr:
+        {
+        XTCallExprNode* c = (XTCallExprNode*)n;
+        XTFunctionDeclNode* fd = [self vwFunctionFor:c];
+        // A bare name that is no known function is a method of the class,
+        // called on self.
+        if (!fd)
+            {
+            self.roFails = YES;
+            break;
+            }
+        for (NSUInteger i = 0; i < c.arguments.count; i++)
+            {
+            XTType* pt = i < fd.parameters.count ? fd.parameters[i].paramType : nil;
+            [self roHandOn:c.arguments[i] copies:[self namesRegisteredValueClass:pt]];
+            }
+        break;
+        }
+    case XTASTNodeKindIdentifier:
+        if ([self roIsOwnInstance:n])
+            self.roFails = YES;
+        break;
+    case XTASTNodeKindLiteralInt:
+    case XTASTNodeKindLiteralFloat:
+    case XTASTNodeKindLiteralString:
+    case XTASTNodeKindLiteralChar:
+    case XTASTNodeKindLiteralBool:
+    case XTASTNodeKindSizeofExpr:
+    case XTASTNodeKindBreak:
+    case XTASTNodeKindContinue:
+        break;
+    default:
+        self.roFails = YES;
+        break;
+        }
     }
 
 // The end of a conditional arm (`c ? a : b`): the by-value results it made
@@ -21315,11 +21930,17 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // first, in the same frame — the port enrols them as it copies them in.
     self.pendingStrongParams = [strongPinParams mutableCopy];
     self.pendingValueParams = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString*, NSNumber*>* valueParams = [NSMutableDictionary dictionary];
+    for (NSString* pname in paramNames)
+        {
+        XTType* pt = self.currentParamASTTypes[pname];
+        if ((!selfName || ![pname isEqualToString:selfName]) && [self valueClassForASTType:pt])
+            valueParams[pname] = @([pt.displayName hasPrefix:@"__tensor_"]);
+        }
+    NSSet<NSString*>* writtenValueParams = valueParams.count ? [self valueParamsWrittenIn:body params:valueParams] : [NSSet set];
     for (NSString* pname in paramNames)
         {
         if (selfName && [pname isEqualToString:selfName])
-            continue;
-        if (![self.preScanAssignedNames containsObject:pname])
             continue;
         // The PARAMETER must be the class pointer: the body's assignment may
         // be to an inner local of the same name that shadows it (a `Node*
@@ -21327,14 +21948,19 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         // retained at entry: a crash at once, 2026-10-17).
         XTType* pt = self.currentParamASTTypes[pname];
         // A class instance taken by value (a tensor, `void f(Box b)`) arrives
-        // as the address of the caller's instance, borrowed. Assigned, it gets
-        // an instance of its own (#869).
+        // as the address of the caller's instance. One the body may change
+        // gets an instance of its own (#869, #883); the others read the
+        // caller's. A class pointer the body assigns is retained.
         XTIRClassInfo* pvc = [self valueClassForASTType:pt];
+        if (!pvc && ![self.preScanAssignedNames containsObject:pname])
+            continue;
         if (pvc)
             {
-            if (!self.pinnedLocals[pname] && ![self.preScanNewAssignedNames containsObject:pname] && self.locals[pname])
+            // One whose address is taken arrives in its frame slot.
+            XTIRValue* src = self.pinnedLocals[pname] ? self.pinnedParamInit[pname] : self.locals[pname];
+            if (src && ![self.preScanNewAssignedNames containsObject:pname] && [writtenValueParams containsObject:pname])
                 {
-                [self ownValueParamNamed:pname class:pvc];
+                [self ownValueParamNamed:pname from:src class:pvc];
                 [self.pendingStrongParams addObject:pname];
                 self.pendingValueParams[pname] = pt;
                 }

@@ -45,6 +45,12 @@ When it goes out of scope (the end of the block, each loop iteration, or a
   `a` each own their references.
 - `b = a;` retains `a`'s references, runs `dealloc()` on the instance `b` held,
   then copies `a` into `b`.
+- A parameter that takes a class by value (`void f(MyClass b)`) is always the
+  callee's own copy: storing to its fields, calling its methods or assigning
+  it leaves the caller's instance unchanged. A parameter the function only
+  reads uses the caller's instance and makes no copy. One the function may
+  change is copied on entry as `MyClass c = b;` copies, and like that copy it
+  is torn down when the function returns, so its `dealloc()` runs then.
 - A function that returns a stack instance by value moves it to the caller: the
   references are not retained again, and the callee does not release them.
 - A returned instance that is not stored (`make().n`) is torn down at the end

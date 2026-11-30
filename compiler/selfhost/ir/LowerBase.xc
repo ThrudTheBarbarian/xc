@@ -571,6 +571,13 @@ class ClassInfo
     Array* _deferScopes;      // per open scope, the `defer` bodies it registered
     NameList* _strongLocals;     // every name currently holding an owned reference
     NameList* _assignedNames;    // names the body assigns whose slot is a class ptr
+    Map* _vwParams;              // valueParamsWritten: by-value class params -> 1 for a tensor
+    NameList* _vwWritten;        // …the ones the body may change
+    bool _vwAll;                 // …or all of them: the walk met a construct it does not know
+    Array* _roNodes;             // methodIsReadOnly's answers: the methods…
+    Array* _roVals;              // …and 1 or 0 for each
+    NameList* _roLocals;         // …and its walk's locals
+    bool _roFails;
     NameList* _newAssigned;      // names of instances held by value the body assigns a `new` to
     Array* _strongParams;     // params those made strong, awaiting enrolment
     NameList* _synthDealloc;     // classes given a generated destructor
@@ -14827,8 +14834,8 @@ class ClassInfo
         if (valueClassOf(rt) == 0)
             return false;
         Map* inst = new Map();
-        // …or one of its parameters that takes the class by value (#869: one
-        // the body assigns is an instance of the function's own).
+        // …or one of its parameters that takes the class by value (an
+        // instance of the function's own).
         for (u32 i = (u32)0; i < d.kidCount(); i = i + (u32)1)
             {
             Node* p = d.kid(i);
@@ -15392,22 +15399,35 @@ class ClassInfo
     // predecessor, and the scope exit releases the last.
     void retainAssignedParams(Node* d)
         {
+        Map* valueParams = new Map();
+        for (u32 i = (u32)0; i < d.kidCount(); i = i + (u32)1)
+            {
+            Node* p = d.kid(i);
+            if (p.kind() == (u16)nkParam && p.name() != 0 && !isName(p.name(), "self") && valueClassOf(p.op()) != (ClassInfo*)0)
+                valueParams.set((Hashable*)p.name(),
+                                (Object*)Number.withU32(stripQual(p.op()).hasPrefix(String.withCString("__tensor_")) ? (u32)1 : (u32)0));
+            }
+        NameList* written = valueParams.count() > (u32)0 ? valueParamsWritten(fnBodyOf(d), valueParams) : new NameList();
         for (u32 i = (u32)0; i < d.kidCount(); i = i + (u32)1)
             {
             Node* p = d.kid(i);
             if (p.kind() != (u16)nkParam)
                 continue;
-            if (!_assignedNames.has(p.name()))
-                continue;
             // A class instance taken by value (a tensor, `void f(Box b)`)
-            // arrives as the address of the caller's instance, borrowed.
-            // Assigned, it gets an instance of its own (#869).
-            ClassInfo* pvc = valueClassOf(p.op());
+            // arrives as the address of the caller's instance. One the body
+            // may change gets an instance of its own (#869, #883); the others
+            // read the caller's. A class pointer the body assigns is retained.
+            ClassInfo* pvc = isName(p.name(), "self") ? (ClassInfo*)0 : valueClassOf(p.op());
+            if (pvc == (ClassInfo*)0 && !_assignedNames.has(p.name()))
+                continue;
             if (pvc != (ClassInfo*)0)
                 {
-                if (pinOf(p.name()) == (IRPinned*)0 && !_newAssigned.has(p.name()) && _locals.get((Hashable*)p.name()) != 0)
+                // One whose address is taken arrives in its frame slot.
+                IRValue* src = pinOf(p.name()) != (IRPinned*)0 ? (IRValue*)_pinnedParamInit.get((Hashable*)p.name())
+                                                              : (IRValue*)_locals.get((Hashable*)p.name());
+                if (src != (IRValue*)0 && !_newAssigned.has(p.name()) && written.has(p.name()))
                     {
-                    ownValueParam(p.name(), p.op(), pvc);
+                    ownValueParam(p.name(), src, p.op(), pvc);
                     enrolStack(p.name(), p.op(), false);
                     }
                 continue;
@@ -15430,15 +15450,15 @@ class ClassInfo
         }
 
     // A class instance taken by value arrives as the address of the caller's
-    // instance, which the parameter borrows. A parameter the body assigns gets
-    // an instance of its own in this frame instead, a copy that retains what
-    // it refers to, as a class-pointer parameter the body assigns is retained
-    // on entry. Assignments and the scope exit then treat it as any stack
-    // instance, and the caller's instance is left as it was (#869). As the
-    // reference.
-    void ownValueParam(String* name, String* ty, ClassInfo* ci)
+    // instance. A parameter the body may change (valueParamsWritten) gets an
+    // instance of its own in this frame, a copy that retains what it refers
+    // to, so it is the callee's own copy whatever the body does to it: a store
+    // to a field, a method call that writes, the address of a field or an
+    // assignment of the whole. Assignments and the scope exit then treat it as
+    // any stack instance, and the caller's instance is left as it was (#869,
+    // #883). As the reference.
+    void ownValueParam(String* name, IRValue* pv, String* ty, ClassInfo* ci)
         {
-        IRValue* pv = (IRValue*)_locals.get((Hashable*)name);
         u32 off = _fn.pinnedSize();
         IRPinned* p = IRPinned.with(new IRValue(ci.agg()), ci.agg(), off, true);
         _fn.addPinned(p);
@@ -15447,6 +15467,519 @@ class ClassInfo
         _pinAst.set((Hashable*)name, (Object*)ty);
         _valueClass.set((Hashable*)name, (Object*)ci);
         valueCopyInto(pv, (IRValue*)0, p, ci, false);
+        }
+
+    // Which class parameters taken by value the body may change, and so need
+    // an instance of their own (#883): the others read the caller's instance,
+    // which is what a copy would hold. A parameter is changed when the body
+    // assigns it or anything in it, applies ++ or -- to anything in it, takes
+    // the address of anything in it, calls a method on it that may write (one
+    // that is not methodIsReadOnly), reads a property of it or applies an
+    // operator to it, or hands it on where it may be taken by address: an
+    // argument to anything but a by-value parameter of a known function, a
+    // return, or an initialiser or a store that is not a copy. A tensor's own
+    // words change only when it is assigned whole (its elements are its
+    // storage's) or through its address. A construct the walk does not know
+    // counts as a change to every parameter. As the reference.
+    NameList* valueParamsWritten(Node* body, Map* params)
+        {
+        _vwParams = params;
+        _vwWritten = new NameList();
+        _vwAll = false;
+        vwScan(body);
+        NameList* r = _vwWritten;
+        if (_vwAll)
+            {
+            r = new NameList();
+            Array* ks = params.allKeys();
+            for (u32 i = (u32)0; i < ks.count(); i = i + (u32)1)
+                r.add((String*)ks.get(i));
+            }
+        _vwParams = (Map*)0;
+        _vwWritten = (NameList*)0;
+        return r;
+        }
+
+    // The variable an lvalue or an operand is part of: through `.`, `[ ]`, a
+    // slice and a cast, to a name; 0 past a `->` or anything else.
+    String* vwRootOf(Node* e)
+        {
+        while (e != 0)
+            {
+            u16 k = e.kind();
+            if (k == (u16)nkIdent)
+                return e.name();
+            if (k == (u16)nkMember && e.hasFlag((u32)NF_ARROW))
+                return (String*)0;
+            if ((k != (u16)nkMember && k != (u16)nkSubscript && k != (u16)nkSlice && k != (u16)nkCast) || e.kidCount() == (u32)0)
+                return (String*)0;
+            e = e.kid((u32)0);
+            }
+        return (String*)0;
+        }
+
+    // A class held by value (a stack instance, a by-value parameter, an ivar
+    // held by value), not a pointer to one.
+    bool vwIsInstance(Node* e)
+        {
+        return e != 0 && namesRegisteredValueClass(e.ty());
+        }
+
+    // The by-value class parameter `e` is part of, if any.
+    String* vwParamOf(Node* e)
+        {
+        String* r = vwRootOf(e);
+        return r != 0 && _vwParams.get((Hashable*)r) != 0 ? r : (String*)0;
+        }
+
+    bool vwIsTensor(String* p)
+        {
+        Number* t = (Number*)_vwParams.get((Hashable*)p);
+        return t != 0 && t.asU32() != (u32)0;
+        }
+
+    void vwMark(String* name)
+        {
+        if (name != 0 && !_vwWritten.has(name))
+            _vwWritten.add(name);
+        }
+
+    // A store to `lhs`, or ++ / -- on it. A tensor's element (a subscript or
+    // a slice of it) is its storage's, not one of its own words.
+    void vwStoreTo(Node* lhs)
+        {
+        String* p = vwParamOf(lhs);
+        if (p == 0)
+            return;
+        if (vwIsTensor(p) && (lhs.kind() == (u16)nkSubscript || lhs.kind() == (u16)nkSlice))
+            return;
+        vwMark(p);
+        }
+
+    // An instance handed on where it may be taken by address: changed unless
+    // `copies` says the place takes a copy. A tensor is not taken by address.
+    void vwHandOn(Node* e, bool copies)
+        {
+        String* p = vwParamOf(e);
+        if (p != 0 && !vwIsTensor(p) && vwIsInstance(e))
+            {
+            if (!copies)
+                vwMark(p);
+            return;
+            }
+        vwScan(e);
+        }
+
+    // The function a call reaches, as rbvCallByValue finds it.
+    Node* vwFunctionFor(Node* e)
+        {
+        Object* d = e.sym() == 0 ? (Object*)0 : _funcsBySym.get((Hashable*)e.sym());
+        if (d == 0)
+            {
+            d = _funcs.get((Hashable*)e.name());
+            if (d != 0 && e.sym() != 0 && ((Node*)d).sym() != 0 && !((Node*)d).sym().equals(e.sym()))
+                d = (Object*)0;
+            }
+        return (Node*)d;
+        }
+
+    // The type of a declaration's i-th parameter, or 0.
+    String* vwParamType(Node* d, u32 at)
+        {
+        u32 n = (u32)0;
+        for (u32 i = (u32)0; d != 0 && i < d.kidCount(); i = i + (u32)1)
+            {
+            Node* p = d.kid(i);
+            if (p.kind() != (u16)nkParam)
+                continue;
+            if (n == at)
+                return p.op();
+            n = n + (u32)1;
+            }
+        return (String*)0;
+        }
+
+    // A method call's receiver and arguments, and the opcall kid an operator
+    // node carries past its operands, which the walks leave alone.
+    static bool vwKnownLeaf(u16 k)
+        {
+        return k == (u16)nkInt || k == (u16)nkFloat || k == (u16)nkStr || k == (u16)nkChar || k == (u16)nkBool
+            || k == (u16)nkSizeof || k == (u16)nkBreak || k == (u16)nkContinue;
+        }
+
+    void vwScanKids(Node* n, u32 from)
+        {
+        for (u32 i = from; i < n.kidCount(); i = i + (u32)1)
+            vwScan(n.kid(i));
+        }
+
+    void vwScan(Node* n)
+        {
+        if (n == 0 || _vwAll)
+            return;
+        u16 k = n.kind();
+        if (k == (u16)nkBlock || k == (u16)nkIf || k == (u16)nkWhile || k == (u16)nkForCStyle || k == (u16)nkMarkerInit
+            || k == (u16)nkMarkerCond || k == (u16)nkMarkerStep || k == (u16)nkSwitch || k == (u16)nkCase || k == (u16)nkTry
+            || k == (u16)nkCatch || k == (u16)nkDefer || k == (u16)nkThrow || k == (u16)nkExprStatement
+            || k == (u16)nkTernary || k == (u16)nkCast)
+            {
+            vwScanKids(n, (u32)0);
+            return;
+            }
+        if (k == (u16)nkForIn)
+            {
+            vwScanKids(n, (u32)1);
+            return;
+            }
+        if (k == (u16)nkReturn)
+            {
+            for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+                vwHandOn(n.kid(i), false);
+            return;
+            }
+        if (k == (u16)nkVariableDecl)
+            {
+            if (n.kidCount() > (u32)0)
+                vwHandOn(n.kid((u32)0), namesRegisteredValueClass(n.op()));
+            return;
+            }
+        if (k == (u16)nkAssign)
+            {
+            if (n.kidCount() < (u32)2)
+                return;
+            vwStoreTo(n.kid((u32)0));
+            vwScan(n.kid((u32)0));
+            vwHandOn(n.kid((u32)1), namesRegisteredValueClass(n.kid((u32)0).ty()));
+            return;
+            }
+        if (k == (u16)nkUnary)
+            {
+            if (n.kidCount() == (u32)0)
+                return;
+            if (isName(n.op(), "&"))
+                vwMark(vwParamOf(n.kid((u32)0)));
+            else if (isName(n.op(), "++") || isName(n.op(), "--"))
+                vwStoreTo(n.kid((u32)0));
+            vwScan(n.kid((u32)0));
+            return;
+            }
+        if (k == (u16)nkPostfix)
+            {
+            if (n.kidCount() == (u32)0)
+                return;
+            vwStoreTo(n.kid((u32)0));
+            vwScan(n.kid((u32)0));
+            return;
+            }
+        if (k == (u16)nkBinary || k == (u16)nkRange)
+            {
+            for (u32 i = (u32)0; i < n.kidCount() && i < (u32)2; i = i + (u32)1)
+                vwScan(n.kid(i));
+            return;
+            }
+        if (k == (u16)nkMember)
+            {
+            if (n.kidCount() == (u32)0)
+                return;
+            // A property read calls its getter on the instance.
+            String* p = vwParamOf(n.kid((u32)0));
+            if (p != 0 && n.getter() != 0 && !vwIsTensor(p))
+                vwMark(p);
+            // A field read of a named instance reads it and nothing else.
+            if (n.kid((u32)0).kind() != (u16)nkIdent)
+                vwScan(n.kid((u32)0));
+            return;
+            }
+        if (k == (u16)nkSubscript || k == (u16)nkSlice)
+            {
+            if (n.kidCount() == (u32)0)
+                return;
+            bool opc = n.hasFlag((u32)NF_OPCALL);
+            String* p = vwParamOf(n.kid((u32)0));
+            if (p != 0 && opc && !vwIsTensor(p))
+                vwMark(p);
+            if (n.kid((u32)0).kind() != (u16)nkIdent)
+                vwScan(n.kid((u32)0));
+            u32 end = opc ? n.kidCount() - (u32)1 : n.kidCount();
+            for (u32 i = (u32)1; i < end; i = i + (u32)1)
+                vwScan(n.kid(i));
+            return;
+            }
+        if (k == (u16)nkMethodCall)
+            {
+            if (n.kidCount() == (u32)0)
+                return;
+            Node* rv = n.kid((u32)0);
+            String* p = vwParamOf(rv);
+            if (p != 0 && !vwIsTensor(p) && vwIsInstance(rv))
+                {
+                Node* md = (Node*)0;
+                if (rv.kind() == (u16)nkIdent)
+                    {
+                    ClassInfo* ci = classFor(stripQual(rv.ty()));
+                    if (ci != (ClassInfo*)0)
+                        md = methodDeclFor(ci, n);
+                    }
+                if (md == 0 || !methodIsReadOnly(md))
+                    vwMark(p);
+                }
+            if (rv.kind() != (u16)nkIdent)
+                vwScan(rv);
+            for (u32 i = (u32)1; i < n.kidCount(); i = i + (u32)1)
+                vwHandOn(n.kid(i), false);
+            return;
+            }
+        if (k == (u16)nkCall)
+            {
+            Node* fd = vwFunctionFor(n);
+            for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+                vwHandOn(n.kid(i), namesRegisteredValueClass(vwParamType(fd, i)));
+            return;
+            }
+        if (k == (u16)nkNew)
+            {
+            for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+                vwHandOn(n.kid(i), false);
+            return;
+            }
+        if (k == (u16)nkIdent)
+            {
+            // A parameter used whole anywhere else (an operator's operand, a
+            // conditional's arm) may be taken by address.
+            if (n.name() != 0 && _vwParams.get((Hashable*)n.name()) != 0 && !vwIsTensor(n.name()))
+                vwMark(n.name());
+            return;
+            }
+        if (vwKnownLeaf(k) || k == (u16)nkGoto || k == (u16)nkGotoLabel || k == (u16)nkLabel)
+            return;
+        _vwAll = true;
+        }
+
+    // A method that cannot change the instance it is called on: its body
+    // writes only its own locals, takes no address but theirs, calls methods
+    // only on them, on class names and through pointers, calls only known
+    // functions, and never uses `self` or an instance it holds by value except
+    // to read a field. A construct the walk does not know makes it not
+    // read-only, and so does a method the walk is already deciding
+    // (recursion). As the reference.
+    bool methodIsReadOnly(Node* m)
+        {
+        if (_roNodes == (Array*)0)
+            {
+            _roNodes = new Array();
+            _roVals = new Array();
+            }
+        for (u32 i = (u32)0; i < _roNodes.count(); i = i + (u32)1)
+            if ((Node*)_roNodes.get(i) == m)
+                return ((Number*)_roVals.get(i)).asU32() != (u32)0;
+        Node* body = methodBody(m);
+        if (body == 0 || m.hasFlag((u32)NF_STATIC))
+            return false;
+        u32 at = _roNodes.count();
+        _roNodes.add((Object*)m);
+        _roVals.add((Object*)Number.withU32((u32)0));
+        NameList* saveLocals = _roLocals;
+        bool saveFails = _roFails;
+        _roLocals = new NameList();
+        for (u32 i = (u32)0; i < m.kidCount(); i = i + (u32)1)
+            {
+            Node* p = m.kid(i);
+            if (p.kind() == (u16)nkParam && p.name() != 0 && !isName(p.name(), "self") && !_roLocals.has(p.name()))
+                _roLocals.add(p.name());
+            }
+        roCollectLocals(body);
+        _roFails = false;
+        roScan(body);
+        bool ok = !_roFails;
+        _roLocals = saveLocals;
+        _roFails = saveFails;
+        _roVals.set(at, (Object*)Number.withU32(ok ? (u32)1 : (u32)0));
+        return ok;
+        }
+
+    // Every name the body declares.
+    void roCollectLocals(Node* n)
+        {
+        if (n == 0)
+            return;
+        u16 k = n.kind();
+        if (k == (u16)nkVariableDecl)
+            {
+            if (n.name() != 0 && !_roLocals.has(n.name()))
+                _roLocals.add(n.name());
+            return;
+            }
+        if (k == (u16)nkBlock || k == (u16)nkMarkerInit)
+            {
+            for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+                roCollectLocals(n.kid(i));
+            return;
+            }
+        if (k == (u16)nkIf)
+            {
+            for (u32 i = (u32)1; i < n.kidCount(); i = i + (u32)1)
+                roCollectLocals(n.kid(i));
+            return;
+            }
+        if (k == (u16)nkWhile && n.kidCount() > (u32)1)
+            roCollectLocals(n.kid((u32)1));
+        else if (k == (u16)nkForCStyle && n.kidCount() > (u32)3)
+            {
+            roCollectLocals(n.kid((u32)0));
+            roCollectLocals(n.kid((u32)3));
+            }
+        }
+
+    // Part of a variable the method itself declared.
+    bool roIsLocal(Node* e)
+        {
+        String* r = vwRootOf(e);
+        return r != 0 && !isName(r, "self") && _roLocals.has(r);
+        }
+
+    // Part of self, or of an instance the method does not own.
+    bool roIsOwnInstance(Node* e)
+        {
+        String* r = vwRootOf(e);
+        return r != 0 && !roIsLocal(e) && (isName(r, "self") || vwIsInstance(e));
+        }
+
+    // An instance handed on where it may be taken by address, unless `copies`.
+    void roHandOn(Node* e, bool copies)
+        {
+        if (!copies && roIsOwnInstance(e))
+            {
+            _roFails = true;
+            return;
+            }
+        roScan(e);
+        }
+
+    void roStoreTo(Node* lhs)
+        {
+        if (!roIsLocal(lhs))
+            _roFails = true;
+        }
+
+    void roScan(Node* n)
+        {
+        if (n == 0 || _roFails)
+            return;
+        u16 k = n.kind();
+        if (k == (u16)nkBlock || k == (u16)nkIf || k == (u16)nkWhile || k == (u16)nkForCStyle || k == (u16)nkMarkerInit
+            || k == (u16)nkMarkerCond || k == (u16)nkMarkerStep || k == (u16)nkExprStatement || k == (u16)nkTernary
+            || k == (u16)nkCast)
+            {
+            for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+                roScan(n.kid(i));
+            return;
+            }
+        if (k == (u16)nkReturn)
+            {
+            for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+                roHandOn(n.kid(i), false);
+            return;
+            }
+        if (k == (u16)nkVariableDecl)
+            {
+            if (n.kidCount() > (u32)0)
+                roHandOn(n.kid((u32)0), namesRegisteredValueClass(n.op()));
+            return;
+            }
+        if (k == (u16)nkAssign)
+            {
+            if (n.kidCount() < (u32)2)
+                return;
+            roStoreTo(n.kid((u32)0));
+            roScan(n.kid((u32)0));
+            roHandOn(n.kid((u32)1), namesRegisteredValueClass(n.kid((u32)0).ty()));
+            return;
+            }
+        if (k == (u16)nkUnary)
+            {
+            if (n.kidCount() == (u32)0)
+                return;
+            if (isName(n.op(), "&") || isName(n.op(), "++") || isName(n.op(), "--"))
+                roStoreTo(n.kid((u32)0));
+            roScan(n.kid((u32)0));
+            return;
+            }
+        if (k == (u16)nkPostfix)
+            {
+            if (n.kidCount() == (u32)0)
+                return;
+            roStoreTo(n.kid((u32)0));
+            roScan(n.kid((u32)0));
+            return;
+            }
+        if (k == (u16)nkBinary)
+            {
+            for (u32 i = (u32)0; i < n.kidCount() && i < (u32)2; i = i + (u32)1)
+                roScan(n.kid(i));
+            return;
+            }
+        if (k == (u16)nkMember)
+            {
+            if (n.kidCount() == (u32)0)
+                return;
+            if (n.getter() != 0 && !roIsLocal(n.kid((u32)0)))
+                _roFails = true;
+            if (n.kid((u32)0).kind() != (u16)nkIdent)
+                roScan(n.kid((u32)0));
+            return;
+            }
+        if (k == (u16)nkSubscript)
+            {
+            if (n.kidCount() == (u32)0)
+                return;
+            bool opc = n.hasFlag((u32)NF_OPCALL);
+            if (opc && !roIsLocal(n.kid((u32)0)))
+                _roFails = true;
+            if (n.kid((u32)0).kind() != (u16)nkIdent)
+                roScan(n.kid((u32)0));
+            u32 end = opc ? n.kidCount() - (u32)1 : n.kidCount();
+            for (u32 i = (u32)1; i < end; i = i + (u32)1)
+                roScan(n.kid(i));
+            return;
+            }
+        if (k == (u16)nkMethodCall)
+            {
+            if (n.kidCount() == (u32)0)
+                return;
+            Node* r = n.kid((u32)0);
+            bool onClassName = r.kind() == (u16)nkIdent && r.name() != 0 && classFor(r.name()) != (ClassInfo*)0
+                               && !_roLocals.has(r.name());
+            if (!onClassName && roIsOwnInstance(r))
+                _roFails = true;
+            if (r.kind() != (u16)nkIdent)
+                roScan(r);
+            for (u32 i = (u32)1; i < n.kidCount(); i = i + (u32)1)
+                roHandOn(n.kid(i), false);
+            return;
+            }
+        if (k == (u16)nkCall)
+            {
+            Node* fd = vwFunctionFor(n);
+            // A bare name that is no known function is a method of the
+            // class, called on self.
+            if (fd == 0)
+                {
+                _roFails = true;
+                return;
+                }
+            for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
+                roHandOn(n.kid(i), namesRegisteredValueClass(vwParamType(fd, i)));
+            return;
+            }
+        if (k == (u16)nkIdent)
+            {
+            if (roIsOwnInstance(n))
+                _roFails = true;
+            return;
+            }
+        if (vwKnownLeaf(k))
+            return;
+        _roFails = true;
         }
 
     void noteStrongLocal(String* name)

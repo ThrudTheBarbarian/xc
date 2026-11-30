@@ -1,0 +1,15 @@
+store -> 5, a.n 1
+compound -> 8, a.n 1
+increment -> 3, a.n 1
+method -> 11, a.n 1
+element -> 9, a.arr[2] 0
+address -> 77, a.n 1
+jumps -> 11, a.n 1
+inBlock -> 1, a.n 1
+replace -> 2, a.o 1, objs 1
+nested -> 101, a.n 1
+reads -> 4
+handedOn -> 9, a.n 1
+readsOnly -> 9, counted 1
+counted after 0
+written parameter -1, local copy -1
