@@ -917,8 +917,15 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
         XTIRType* vp = [XTIRType ptrToType:[XTIRType voidType] window:XTIRWindowUnbanked];
         XTIROperand* kaddr = [XTIROperand useWithValueId:[self value:vp in:P fn:fn op:XTIROpAddrOf
                                                               operands:@[ [XTIROperand symWithSymbolId:sid] ]]];
+        // The element's bytes; plus 512 (the driver's `vec`, bit 1 above the
+        // size) where the kernel is arm64's checked, accuracy entry: that is
+        // the unfused NEON kernel on the cores' own vector units (#844), so
+        // the driver sizes its threads and tiles for NEON, not for the matrix
+        // unit the fast entry selects. As the port.
+        NSString* kname = mod.symbols[sid].name;
+        BOOL vecK = ([kname hasPrefix:@"__xt_sme_gemm_"] || [kname hasPrefix:@"__xt_neon_gemm_"]) && ![kname hasSuffix:@"_fast"];
         XTIROperand* esz = [self u32Value:[XTIROperand immIWithType:[XTIRType u32Type] value:0]
-                                    konst:@([c.elem isEqualToString:@"f64"] ? 8 : 4) in:P fn:fn];
+                                    konst:@(([c.elem isEqualToString:@"f64"] ? 8 : 4) + (vecK ? 512 : 0)) in:P fn:fn];
         args = @[
             [XTIROperand symWithSymbolId:[mod.symbols indexOfObjectIdenticalTo:driver]], kaddr, A, B, Cb,
             [XTIROperand useWithValueId:mn], K, lda, ldb, ldc, esz, [XTIROperand useWithValueId:c.memIn]

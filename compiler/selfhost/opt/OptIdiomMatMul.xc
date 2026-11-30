@@ -860,7 +860,15 @@
         if (drive)
             {
             kaddr = IROperand.useVal(mmEmit(String.withCString("AddrOf"), String.withCString("Ptr(Void, unbanked)"), IROperand.sym(name), (IROperand*)0));
-            esz = mmU32Value(IROperand.immI((i64)0, String.withCString("U32")), _mmElem.equals(String.withCString("f64")) ? (i64)8 : (i64)4);
+            // The element's bytes; plus 512 (the driver's `vec`, bit 1 above
+            // the size) where the kernel is arm64's checked, accuracy entry:
+            // the unfused NEON kernel on the cores' own vector units (#844),
+            // so the driver sizes its threads and tiles for NEON, not for the
+            // matrix unit the fast entry selects. As the reference.
+            bool vecK = (name.hasPrefix(String.withCString("__xt_sme_gemm_")) || name.hasPrefix(String.withCString("__xt_neon_gemm_")))
+                        && !name.hasSuffix(String.withCString("_fast"));
+            esz = mmU32Value(IROperand.immI((i64)0, String.withCString("U32")),
+                             (_mmElem.equals(String.withCString("f64")) ? (i64)8 : (i64)4) + (vecK ? (i64)512 : (i64)0));
             }
         IRValue* done = new IRValue(String.withCString("Bool"));
         IRValue* mem = new IRValue(String.withCString("Mem"));

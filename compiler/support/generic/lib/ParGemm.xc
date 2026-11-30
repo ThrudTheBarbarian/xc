@@ -346,10 +346,12 @@ class ParGemm : ParChunk
         }
 
     // The product C = A * B over M x N x K, as the kernel at `k` computes it,
-    // in tiles; false when the nest must run instead. esz: bytes per element.
+    // in tiles; false when the nest must run instead. esz: bytes per element
+    // in its low byte; above it, driveOn's `how` (the compiler sets vec for
+    // arm64's checked, accuracy kernel, which is NEON on every Mac: #844).
     static bool drive(pointer k, pointer a, pointer b, pointer c, u64 mn, u32 kk, u32 lda, u32 ldb, u32 ldc, u32 esz)
         {
-        return ParGemm.driveOn(k, a, b, c, mn, kk, lda, ldb, ldc, esz, (u32)0);
+        return ParGemm.driveOn(k, a, b, c, mn, kk, lda, ldb, ldc, esz & (u32)255, esz >> (u32)8);
         }
 
     // drive, with `how`: bit 0 (held), its tiles run by Par.runCpu, for a
