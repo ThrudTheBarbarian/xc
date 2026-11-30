@@ -3644,7 +3644,12 @@ class LlvmReader
         String* cast = castOp(op);
         if (cast != (String*)0)
             {
-            eat("nneg");
+            // `uitofp nneg`: clang knows the operand is not negative (a
+            // negative one is poison), so the signed conversion gives the
+            // same value in one instruction, not the unsigned 64-bit sequence
+            // (perlin.cpp's (float)(i % W) on a size_t, #705).
+            if (eat("nneg") && cast.equals(String.withCString("UIToFp")))
+                cast = String.withCString("SIToFp");
             // trunc's `nuw` / `nsw` (LLVM 19): promises, nothing to compute.
             eat("nuw");
             eat("nsw");
