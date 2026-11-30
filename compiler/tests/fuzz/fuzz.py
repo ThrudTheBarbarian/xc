@@ -52,6 +52,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 BIN  = os.path.join(ROOT, "bin", "osx")
 # XCC=<compiler> runs another compiler (bin/<plat>/xcc-xc, the self-hosted one).
 XCC  = os.environ.get("XCC") or os.path.join(BIN, "xcc")
+# XCC2=<compiler> builds every variant a second time with that compiler, so the
+# port and the reference are compared on the same program (labels end in /2).
+XCC2 = os.environ.get("XCC2")
 FIND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "findings")
 
 # ── backend definitions ────────────────────────────────────────────────────
@@ -168,11 +171,13 @@ class Gen:
         # fuzzer-upgrade.md). FUZZ_FEATURES=a,b turns those on for every seed,
         # and no-a turns one off.
         self.f_casts = rng.random() < 0.7         # tier 1: explicit width casts
+        self.f_exc = rng.random() < 0.5           # tier 2: throws/try/catch/defer + live count
         forced = set(filter(None, os.environ.get("FUZZ_FEATURES", "").split(",")))
-        for f in ("casts",):
+        for f in ("casts", "exc"):
             if f in forced: setattr(self, "f_" + f, True)
             if "no-" + f in forced: setattr(self, "f_" + f, False)
-
+        self.throwers = []         # (name, nparams) of the generated `throws` functions
+        self.errclasses = []       # (name, superclass or None)
         self.useVec   = rng.random() < 0.55   # vectoriser-shaped global loops
         self.useForIn = rng.random() < 0.55   # for-in (array / range / slice)
         self.useProto = rng.random() < 0.35   # protocols + optional methods
@@ -504,8 +509,10 @@ class Gen:
             out.append(f"u16 {ctr};")
             lines = [f"class {nm} {{", "    u16 v;"]
             if child: lines.append(f"    {child}* kid;")
-            lines.append("    void init(void) { v = (u16)0; }")
-            lines.append(f"    void dealloc(void) {{ {ctr} = {ctr} + (u16)1; }}")
+            lv_in = " live = live + (u16)1;" if self.f_exc else ""
+            lv_out = " live = live - (u16)1;" if self.f_exc else ""
+            lines.append(f"    void init(void) {{ v = (u16)0;{lv_in} }}")
+            lines.append(f"    void dealloc(void) {{ {ctr} = {ctr} + (u16)1;{lv_out} }}")
             lines.append("}")
             self.tracked.append((nm, child)); self.dcounters.append(ctr)
             out += lines
@@ -659,6 +666,90 @@ class Gen:
                 "    return s;",
                 "}"]
 
+    # Tier 2: errors. Every error class and tracked class counts itself in
+    # `live`, so a throw that leaks an object (or releases one twice) shows up
+    # as a LEAK line, which is a finding even when every variant agrees.
+    def gen_errors(self):
+        r = self.rng; U16 = ("u16", 16, False)
+        out = ["u16 gdef;"]
+        msg = "    String* message(void) { return (String*)0; }"
+        out += ["class EK0 <Error> {", "    u16 code;", msg,
+                "    void init(u16 c) { code = c; live = live + (u16)1; }",
+                "    void dealloc(void) { live = live - (u16)1; }", "}"]
+        self.errclasses.append(("EK0", None))
+        if r.random() < 0.6:                          # a subclass: typed arms in order
+            out += ["class EK1 : EK0 {", "    u16 extra;",
+                    "    void init(u16 c) { super.init(c); extra = c ^ (u16)$5a; }", "}"]
+            self.errclasses.append(("EK1", "EK0"))
+        else:
+            out += ["class EK1 <Error> {", "    u16 code;", msg,
+                    "    void init(u16 c) { code = c; live = live + (u16)1; }",
+                    "    void dealloc(void) { live = live - (u16)1; }", "}"]
+            self.errclasses.append(("EK1", None))
+        for i in range(r.randint(1, 3)):
+            nm = f"tf{i}"; sc = [("a", U16), ("b", U16)]
+            body = [f"u16 {nm}(u16 a, u16 b) throws {{"]
+            if self.tracked and r.random() < 0.7:     # an object alive across the throw
+                tc, child = r.choice(self.tracked)
+                body.append(f"    {tc}* hold = new {tc}();")
+                if child and r.random() < 0.5:
+                    body.append(f"    hold.kid = new {child}();")
+            if r.random() < 0.5:
+                body.append("    defer { gdef = gdef + (u16)1; }")
+            body.append("    u16 c = (u16)0;")
+            if self.throwers and r.random() < 0.7:
+                callee = r.choice(self.throwers)[0]
+                args = f"(u16)({self.expr(sc, U16, 2)}), (u16)({self.expr(sc, U16, 2)})"
+                if r.random() < 0.5:                  # propagate without a try
+                    body.append(f"    c = {callee}({args});")
+                else:                                 # catch, maybe rethrow
+                    ek = r.choice(self.errclasses)[0]
+                    body += [f"    try {{ c = {callee}({args}); }}",
+                             f"    catch ({ek} e) {{",
+                             f"        if (({self.cond([('a', U16), ('b', U16)])})) throw e;",
+                             "        c = e.code;", "    }"]
+                    if r.random() < 0.5:
+                        body.append("    catch (e) { c = (u16)7; }")
+            ek = r.choice(self.errclasses)[0]
+            # a random condition is usually lopsided; a parity test on the
+            # arguments throws on about half the calls
+            tc = (self.cond(sc) if r.random() < 0.35
+                  else f"(((a ^ b) & (u16){r.choice([1, 2, 4])}) == (u16)0)")
+            if r.random() < 0.3 and self.tracked:     # the throw from inside a loop
+                tc2 = r.choice(self.tracked)[0]
+                body += [f"    for (u16 i = (u16)0; i < (u16)3; i = i + (u16)1) {{",
+                         f"        {tc2}* it = new {tc2}();",
+                         f"        if (i == (b & (u16)3)) {{ if ({tc}) throw new {ek}(i); }}",
+                         "    }"]
+            else:
+                body.append(f"    if ({tc}) throw new {ek}((u16)({self.expr(sc, U16, 2)}));")
+            body.append(f"    return (u16)(c + ({self.expr(sc, U16, 2)}));")
+            body.append("}")
+            out += body
+            self.throwers.append((nm, 2))
+        return out
+
+    def st_try(self, scope, ind, depth):
+        r = self.rng
+        v, ty = r.choice(scope)
+        lk = f"lk{self.n}"; self.n += 1
+        lines = [f"{ind}{{", f"{ind}    u16 {lk} = live;", f"{ind}    try {{"]
+        for _ in range(r.randint(1, 2)):
+            f = r.choice(self.throwers)[0]
+            a = self.expr(scope, ("u16", 16, False), 2); b = self.expr(scope, ("u16", 16, False), 2)
+            lines.append(f"{ind}        {v} = ({ty[0]})({v} + ({ty[0]}){f}((u16)({a}), (u16)({b})));")
+        lines.append(f"{ind}    }}")
+        arms = [e for e in self.errclasses]
+        # a subclass arm must come before its base's, or it can never run
+        arms.sort(key=lambda e: 0 if e[1] else 1)
+        for nm, _ in arms:
+            if r.random() < 0.7:
+                lines.append(f"{ind}    catch ({nm} e) {{ {v} = ({ty[0]})({v} ^ ({ty[0]})e.code); }}")
+        lines.append(f"{ind}    catch (e) {{ {v} = ({ty[0]})({v} + ({ty[0]})1); }}")
+        lines.append(f'{ind}    if (live != {lk}) {{ Stdio.printf("LEAK %lu %lu\\n", (u32){lk}, (u32)live); }}')
+        lines.append(f"{ind}}}")
+        return lines
+
     def gen_churn(self):
         # Create K tracked objects, optionally set/reassign their strong ivar,
         # return — ARC releases everything at function exit (cascading through
@@ -690,6 +781,7 @@ class Gen:
         if self.useDeep and self.chains:       kinds += ["chainref"] * 2
         if self.useBound and self.objects:     kinds += ["bound"] * 2
         if self.useObjFn and self.objmakers:   kinds += ["objmake"] * 2
+        if self.throwers and scope:            kinds += ["try"] * 3
         if not kinds: return []
         return getattr(self, "st_" + r.choice(kinds))(scope, ind, depth)
 
@@ -1028,6 +1120,8 @@ class Gen:
     def program(self, nstmts):
         r = self.rng
         lines = ['#import "Stdio.xc"', ""]
+        if self.f_exc:
+            lines[1:1] = ['#import "Error.xc"']
         lines += self.gen_struct_types(r.randint(1, 2))
         for _ in range(r.randint(0, 3)):     # globals FIRST so functions can use them
             ty = self.ty(); g = f"g{len(self.globals)}"
@@ -1038,9 +1132,11 @@ class Gen:
         lines += self.gen_hierarchies(r.randint(1, 2))   # inheritance + virtual dispatch
         if self.useDeep:  lines += self.gen_chains(1)        # 3-4 level chain + overrides
         if self.useProto: lines += self.gen_protocols(1)     # protocol + conformers
+        if self.f_exc:    lines += ["u16 live;"]
         lines += self.gen_tracked_classes(r.randint(1, 2))   # ARC dealloc-count classes
         if self.useWeak:  lines += self.gen_weak_classes(1)  # weak back-pointers
         lines += self.gen_churn()                     # the ARC churn function
+        if self.f_exc:    lines += self.gen_errors()  # throws functions + error classes
         if self.weakers:  lines += self.gen_weak_probe()
         gca = self.gen_class_global_array() if self.useGArr else []
         lines += gca
@@ -1063,6 +1159,8 @@ class Gen:
             self.n += 1
         for ctr in self.dcounters:                     # zero the ARC dealloc counters
             lines.append(f"    {ctr} = (u16)0;")
+        if self.f_exc:
+            lines += ["    live = (u16)0;", "    gdef = (u16)0;"]
         if self.weakers:
             wv = self.fresh(scope, ("u16", 16, False))
             lines.append(f"    u16 {wv} = weakprobe();")
@@ -1074,6 +1172,9 @@ class Gen:
             gv = self.fresh(scope, ("u16", 16, False))
             lines.append(f"    u16 {gv} = gcafill();")
         lines += self.block(scope, 1, 2, nstmts)
+        if self.throwers and scope:                    # tries that certainly run
+            for _ in range(r.randint(1, 3)):
+                lines += self.st_try(scope, "    ", 1)
         for _ in range(r.randint(1, 3)):               # churn: create+release tracked objects
             lines.append("    churn();")
         # Print every observable as u32 (%lu is 32-bit by contract), so one
@@ -1094,6 +1195,8 @@ class Gen:
         printables += [(f"{p[0]}.{m[0]}()", m[1]) for p in self.proto_refs
                        for m in p[2] if not m[2]]                         # protocol dispatch
         printables += [(d, U16) for d in self.dcounters]   # ARC dealloc counts (oracle)
+        if self.f_exc:
+            printables += [("live", U16), ("gdef", U16)]
         cols = []
         for e, t in printables:
             if t[1] == 64:      # two u32 halves — %lu cannot carry a 64-bit value
@@ -1112,12 +1215,15 @@ class Gen:
 
 # ── running one backend ─────────────────────────────────────────────────────
 def run_backend(spec, src, workdir, timeout=20):
-    """spec is (backend, opt). Returns (status, output).
-    status: 'ok' | 'compile' | 'run' | 'timeout'."""
-    name, opt = spec
+    """spec is (backend, opt) or (backend, opt, "2") for the XCC2 compiler.
+    Returns (status, output). status: 'ok' | 'compile' | 'run' | 'timeout'."""
+    name, opt = spec[0], spec[1]
+    second = len(spec) > 2
     builder, ext = BACKENDS[name]
-    out = os.path.join(workdir, f"{name}-O{opt}{ext}")
+    out = os.path.join(workdir, f"{name}-O{opt}{'-2' if second else ''}{ext}")
     cargv, rargv, artifact = builder(src, out, opt)
+    if second:
+        cargv = [XCC2] + cargv[1:]
     # Run from the repo ROOT: the xt6502 subprocess pipeline (xcc-cg-6502) reads its
     # runtime harness (tests/corpus/xt6502-corpus-harness.asm — where _u32LShr etc.
     # live) and the support/ asm tree via CWD-relative paths. Invoked from anywhere
@@ -1190,7 +1296,8 @@ def test_one(seed, backends, verbose=False):
         bad = {b: (st, out) for b, (st, out) in usable.items() if st != "ok"}
         # a finding: any non-ok backend, or any disagreement among the ok ones
         outs = set(oks.values())
-        diverge = len(outs) > 1
+        # the live-object oracle: a LEAK line is wrong even where all agree
+        diverge = len(outs) > 1 or any("LEAK" in o for o in outs)
         if bad or diverge:
             return ("FINDING", seed, prog, results)
         return ("OK", seed, prog, results)
@@ -1291,7 +1398,7 @@ def minimize(seed, backends):
         n //= 2
     return "\n".join(lines)
 
-def label(spec): return f"{spec[0]}@O{spec[1]}"
+def label(spec): return f"{spec[0]}@O{spec[1]}" + ("/2" if len(spec) > 2 else "")
 
 def save_finding(seed, prog, results):
     d = os.path.join(FIND, str(seed)); os.makedirs(d, exist_ok=True)
@@ -1328,7 +1435,9 @@ def main():
                 if s and s not in backends: backends.append(s)
     if not backends:
         print(f"no known backends in --only (known: {', '.join(BACKENDS)})"); return 2
-    if any("win64" in b for b, _ in backends) and os.path.exists(WINE):
+    if XCC2:
+        backends += [(b, o, "2") for b, o in backends]
+    if any("win64" in b[0] for b in backends) and os.path.exists(WINE):
         # Initialise the Wine prefix once so the first real run is not charged its
         # (multi-second) cold-start cost.
         try: subprocess.run([WINE, "--version"], capture_output=True, timeout=120)
