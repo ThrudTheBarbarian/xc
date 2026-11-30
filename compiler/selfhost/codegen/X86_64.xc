@@ -99,6 +99,13 @@ class X86_64
         _buildFma = v;
         }
 
+    // The whole build runs only on AVX-512 CPUs (-march=x86-64-v4): every
+    // function may use its instructions, not only the avx512 copies.
+    void setBuildAvx512(bool v)
+        {
+        _buildAvx512 = v;
+        }
+
     bool failed(void)
         {
         return _failed;
@@ -1807,11 +1814,21 @@ class X86_64
             }
         else
             {
-            loadZX(src, (u8)'a');
-            if (w < (u32)8)
-                _out.appendFormat("\txorps\t%s, %s\n\tcvtsi2%s\t%s, rax\n", D.cString(), D.cString(), sfx, D.cString());
+            // AVX-512 converts a u32 as it is, from its own register: no
+            // zero-extending copy into rax first (perlin's floor, #24).
+            String* uh = _avx512Ok && src.kind() == (u8)OPK_USE && src.val() != (IRValue*)0
+                         && widthOfValue(src.val()) == (u32)4 ? homeOf(src.val()) : (String*)0;
+            if (uh != (String*)0 && !isXmmHome(uh) && !D.equals(String.withCString("xmm0")))
+                _out.appendFormat("\txorps\t%s, %s\n\tvcvtusi2%s\t%s, %s, %s\n", D.cString(), D.cString(), sfx,
+                                  D.cString(), D.cString(), regView(uh, (u32)4).cString());
             else
-                emitUintToFp(sfx, w);
+                {
+                loadZX(src, (u8)'a');
+                if (w < (u32)8)
+                    _out.appendFormat("\txorps\t%s, %s\n\tcvtsi2%s\t%s, rax\n", D.cString(), D.cString(), sfx, D.cString());
+                else
+                    emitUintToFp(sfx, w);
+                }
             }
         storeF(D, n.res());
         }
@@ -6124,6 +6141,8 @@ class X86_64
         // the copies of a dispatching build: perlin built -march=x86-64-v4
         // ran 3.7% slower than its own avx512 copy for want of them (#24).
         _vexOk = fn.simdLevel() != (String*)0 || _buildFma;
+        _avx512Ok = (fn.simdLevel() != (String*)0 && fn.simdLevel().equals(String.withCString("avx512")))
+                    || _buildAvx512;
         // The vectors whose lanes are all one value: VMulHi's odd-lane shuffle
         // of one is the same register, so it is not made (2026-11-01). As the
         // reference.
@@ -9481,6 +9500,8 @@ class X86_64
     Map* _aligned;   // pinned large arrays placed on a 64-byte boundary
     bool _fmaOk;     // this function's code has FMA (an avx2/avx512 copy, or a build that has it)
     bool _buildFma;  // the build needs an FMA CPU (-mavx2, -msimd=avx512)
+    bool _buildAvx512;  // the build needs an AVX-512 CPU (-march=x86-64-v4)
+    bool _avx512Ok;  // this function may use AVX-512 instructions
     Map* _fZero;     // the float Consts that are +0.0 (made by xorps, not loaded)
     Map* _splatVec;  // this function's VSplat results (every lane the same)
     Map* _vlFold;    // a VLoad folded into its one vector-binop reader -> the VLoad

@@ -55,6 +55,8 @@ static NSDictionary<NSNumber*, XTIRInsn*>* sSelSink = nil; // Select id -> its t
 static NSDictionary<NSNumber*, NSNumber*>* sFmaUc = nil; // value id -> its use count, for fmaPair
 static BOOL sFmaOk = NO;                                  // this function's code has FMA (avx2/avx512 copy, or a build that has it)
 static BOOL sBuildFma = NO;                               // the build needs an FMA CPU (-mavx2, -msimd=avx512)
+static BOOL sBuildAvx512 = NO;                             // the build needs an AVX-512 CPU (-march=x86-64-v4)
+static BOOL sAvx512Ok = NO;                                // this function may use AVX-512 instructions
 static BOOL sVexOk = NO;                                  // this function is an avx2/avx512 copy: three-operand forms
 static NSSet<NSNumber*>* sSplatVec = nil;                // this function's VSplat results (every lane the same)
 static NSSet<NSNumber*>* sAligned = nil;                  // pinned large arrays placed on a 64-byte boundary
@@ -2384,6 +2386,10 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
     {
     sBuildFma = fma;
     }
++ (void)setBuildAvx512:(BOOL)v
+    {
+    sBuildAvx512 = v;
+    }
 + (BOOL)threadSafeARC
     {
     return sX86ThreadSafeARC;
@@ -3831,6 +3837,7 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
     // A build that needs an FMA CPU is VEX throughout (FMA comes with AVX),
     // so every function may use the three-operand forms (#24). As the port.
     sVexOk = fn.simdLevel != nil || sBuildFma;
+    sAvx512Ok = [fn.simdLevel isEqualToString:@"avx512"] || sBuildAvx512;
     // The vectors whose lanes are all one value: VMulHi's odd-lane shuffle of
     // one is the same register, so it is not made (2026-11-01). As the port.
     NSMutableSet<NSNumber*>* splats = [NSMutableSet set];
@@ -6236,11 +6243,21 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
             }
         else
             {
-            [self loadZX:ops[0] into:'a' fn:fn slot:slot out:out];
-            if (w < 8)
-                [out appendFormat:@"\txorps\t%@, %@\n\tcvtsi2%@\t%@, rax\n", D, D, sfx, D];
+            // AVX-512 converts a u32 as it is, from its own register: no
+            // zero-extending copy into rax first (perlin's floor, #24). As the
+            // port.
+            NSString* uh = (sAvx512Ok && sv && [self widthOf:sv] == 4) ? sHome[@(sv.valueId)] : nil;
+            if (uh && ![self isXmmHome:uh] && ![D isEqualToString:@"xmm0"])
+                [out appendFormat:@"\txorps\t%@, %@\n\tvcvtusi2%@\t%@, %@, %@\n", D, D, sfx, D, D,
+                                  [self regView:uh width:4]];
             else
-                [out appendString:[self uintToFpText:sfx width:w]];
+                {
+                [self loadZX:ops[0] into:'a' fn:fn slot:slot out:out];
+                if (w < 8)
+                    [out appendFormat:@"\txorps\t%@, %@\n\tcvtsi2%@\t%@, rax\n", D, D, sfx, D];
+                else
+                    [out appendString:[self uintToFpText:sfx width:w]];
+                }
             }
         [self storeF:D into:res slot:slot out:out];
         return;

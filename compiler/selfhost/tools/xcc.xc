@@ -2510,6 +2510,7 @@ void emitWin64(DriverOptions* d, IRModule* mod)
     be.setWin64(true);
     be.setThreadSafeArcOverride(d.fe().threadSafeArc());
     be.setBuildFma(!pw.simdDispatch() && pw.vectorLaneBytes() >= (u32)32);
+    be.setBuildAvx512(!pw.simdDispatch() && pw.vectorLaneBytes() >= (u32)64);
     String* prog = be.assembly(mod);
     if (be.failed()) {
         String* list = String.withCString("");
@@ -2946,6 +2947,7 @@ void emitX86_64(DriverOptions* d, IRModule* mod)
     X86_64* be = new X86_64();
     be.setThreadSafeArcOverride(d.fe().threadSafeArc());
     be.setBuildFma(!px.simdDispatch() && px.vectorLaneBytes() >= (u32)32);
+    be.setBuildAvx512(!px.simdDispatch() && px.vectorLaneBytes() >= (u32)64);
     String* prog = be.assembly(mod);
     if (be.failed()) {
         String* list = String.withCString("");

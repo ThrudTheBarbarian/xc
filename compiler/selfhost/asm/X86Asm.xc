@@ -1395,6 +1395,23 @@ class X86Mn
             eModRM(a.reg(), b);
             return _out;
             }
+        // AVX-512's unsigned integer to float, xmm, xmm, r32/r64: EVEX.LIG
+        // F3 (ss) or F2 (sd) 0F 7B, W1 for a 64-bit source (#24). As the
+        // reference.
+        if (_ops.count() == (u32)3 && a.kind() == (u32)OP_REG && a.size() == (u32)16
+            && b.kind() == (u32)OP_REG && b.size() == (u32)16
+            && (mn.equals(String.withCString("vcvtusi2ss")) || mn.equals(String.withCString("vcvtusi2sd"))))
+            {
+            XOperand* c = (XOperand*)_ops.get((u32)2);
+            if (c.kind() == (u32)OP_REG && (c.size() == (u32)4 || c.size() == (u32)8))
+                {
+                eEvex((u32)1, mn.byteAt((u32)9) == (u8)'s' ? (u32)2 : (u32)3, c.size() == (u32)8 ? (u32)1 : (u32)0,
+                      a.reg(), (i32)b.reg(), c, (u32)0);
+                e8((u32)$7B);
+                eModRM(a.reg(), c);
+                return _out;
+                }
+            }
         encGroupA(mn, mc, a, b);
         if (_hit || _failed)
             return _failed ? (Array*)0 : _out;

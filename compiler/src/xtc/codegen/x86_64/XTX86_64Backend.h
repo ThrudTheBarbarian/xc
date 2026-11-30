@@ -26,6 +26,9 @@ NS_ASSUME_NONNULL_BEGIN
 // function may fuse what the IR marks contract, not only the avx2/avx512
 // copies of a dispatching build. As the port's setBuildFma.
 + (void)setBuildFma:(BOOL)fma;
+// The whole build needs an AVX-512 CPU (-march=x86-64-v4): every function may
+// use its instructions. As the port's setBuildAvx512.
++ (void)setBuildAvx512:(BOOL)v;
 + (BOOL)threadSafeARC;
 
 @end

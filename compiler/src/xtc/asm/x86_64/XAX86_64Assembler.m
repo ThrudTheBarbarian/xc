@@ -525,6 +525,17 @@ static BOOL namesHighZmm(NSString *s) {
         emitModRM(out, a->reg, b); CLEANUP(); return out;
     }
 
+    // AVX-512's unsigned integer to float, xmm, xmm, r32/r64: EVEX.LIG F3 (ss)
+    // or F2 (sd) 0F 7B, W1 for a 64-bit source (#24). As the port.
+    if (opCount == 3 && a->kind == OpReg && a->size == 16 && b->kind == OpReg && b->size == 16
+        && ([mn isEqualToString:@"vcvtusi2ss"] || [mn isEqualToString:@"vcvtusi2sd"])) {
+        if (c && c->kind == OpReg && (c->size == 4 || c->size == 8)) {
+            emitEvex(out, 1, [mn characterAtIndex:9] == 's' ? 2 : 3, c->size == 8, a->reg, b->reg, c, 0);
+            emit8(out, 0x7B);
+            emitModRM(out, a->reg, c); CLEANUP(); return out;
+        }
+    }
+
     // A segment override is the OUTERMOST prefix: it precedes the operand-size
     // 0x66 and the REX byte, so it is emitted first and once.
     for (NSUInteger i = 0; i < nops; i++)

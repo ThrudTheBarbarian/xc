@@ -241,6 +241,7 @@ int main(int argc, const char* argv[])
         // this only forwards an explicit -f[no-]thread-safe-arc.
         [XTX86_64Backend setThreadSafeARCOverride:threadSafeARC];
         [XTX86_64Backend setBuildFma:!simdDispatch && simdLaneBytes >= 32];
+        [XTX86_64Backend setBuildAvx512:!simdDispatch && simdLaneBytes >= 64];
         NSString* asmText = [XTX86_64Backend assemblyFromModule:mod];
         if (!asmText)
             {
