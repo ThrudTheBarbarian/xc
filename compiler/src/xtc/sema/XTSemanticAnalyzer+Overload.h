@@ -108,6 +108,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)narrowLengthArgs:(NSArray<XTType*>*)paramTypes arguments:(NSArray<XTASTNode*>*)args;
 - (void)narrowLengthArgsOfMethod:(XTMethodDeclNode*)m arguments:(NSArray<XTASTNode*>*)args;
 - (BOOL)packAdoptLiteral:(XTASTNode*)expr to:(XTType*)pack;
+- (BOOL)f64AdoptLiteral:(nullable XTASTNode*)expr to:(nullable XTType*)type;
 - (void)packAdoptInitialiser:(XTASTNode*)init type:(nullable XTType*)type;
 - (void)checkPackFlow:(XTASTNode*)expr to:(nullable XTType*)type compound:(BOOL)compound;
 - (void)checkPackOperands:(XTASTNode*)left right:(XTASTNode*)right at:(XTSourceLocation*)loc;

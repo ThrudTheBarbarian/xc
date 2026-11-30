@@ -19,6 +19,10 @@ NS_ASSUME_NONNULL_BEGIN
 |* For integer literals, the parsed value.
 \****************************************************************************/
 @property(nonatomic, readonly) int64_t intValue;
+/****************************************************************************\
+|* For float literals, YES when the literal was written with the `f` suffix.
+\****************************************************************************/
+@property(nonatomic) BOOL singleSuffix;
 @property(nonatomic, readonly) XTSourceLocation* location;
 
 /****************************************************************************\

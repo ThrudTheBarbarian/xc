@@ -1672,12 +1672,16 @@ static void XTSharedLvalue(XTASTNode* lv, NSMutableArray<XTASTNode*>* out)
             }
         if (![self tensorIndexOK:icls indices:idx range:range at:lhs.location])
             return YES;
-        // A literal stored into a tensor of small floats takes the element's
+        // A literal stored into a tensor of small floats or of f64 takes the element's
         // type, as it does stored into a variable (`h[i] = 0.5`). As the port.
         if (!bop && XTTensorRank(icls) > 0)
             for (XTMethodDeclNode* m in XTOwnerMethods(icls))
-                if ([m.methodName isEqualToString:@"_set"] && m.parameters.count && m.parameters.lastObject.paramType.isFloatPack)
-                    [self packAdoptLiteral:node.rhs to:m.parameters.lastObject.paramType];
+                if ([m.methodName isEqualToString:@"_set"] && m.parameters.count)
+                    {
+                    if (m.parameters.lastObject.paramType.isFloatPack)
+                        [self packAdoptLiteral:node.rhs to:m.parameters.lastObject.paramType];
+                    [self f64AdoptLiteral:node.rhs to:m.parameters.lastObject.paramType];
+                    }
         NSString* setShape = XTIndexShape(idx.count, range, YES);
         NSString* setOp = XTIndexSpelling(range, YES);
         XTASTNode* value = node.rhs;

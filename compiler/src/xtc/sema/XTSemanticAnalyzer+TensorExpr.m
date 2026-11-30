@@ -163,6 +163,8 @@ static BOOL XTTensorIsLiteral(XTASTNode* n)
         [self packAdoptLiteral:lit to:e];
         return YES;
         }
+    if ([self f64AdoptLiteral:lit to:e])
+        return YES;
     if (XTElemInt(e))
         {
         BOOL neg = lit.nodeKind == XTASTNodeKindUnaryExpr;

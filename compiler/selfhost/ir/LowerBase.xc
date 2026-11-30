@@ -7693,7 +7693,7 @@ class ClassInfo
             // INTEGER leaf (`double a[2] = {1, 2};`) folds too, as the
             // original's does; this used to accept only a float literal, so
             // such a global was written by code at run time instead.
-            Array* d8 = floatLeafBytes(e);
+            Array* d8 = floatLeafBytes(e, Types.isF64(stripQual(ty)));
             if (d8 == 0)
                 return d8;
             if (astWidth(ty) == (u32)8)
@@ -7713,17 +7713,19 @@ class ClassInfo
     // negation of anything foldable (the sign bit flips, so `-0` is -0.0), a
     // cast looked through, and otherwise an integer constant converted to
     // the nearest double. `~` and `!` are not float operators, so they stop
-    // the fold rather than reaching the integer path.
-    Array* floatLeafBytes(Node* e)
+    // the fold rather than reaching the integer path. In an f64 slot
+    // (inDouble) an unsuffixed literal is its digits rounded once to double;
+    // a cast looked through makes its own type the slot.
+    Array* floatLeafBytes(Node* e, bool inDouble)
         {
         u16 k = e.kind();
         if (k == (u16)nkFloat)
-            return literalDoubleBytes(e.name(), e);
+            return literalDoubleBytes(e.name(), e, inDouble);
         if (k == (u16)nkUnary)
             {
             if (!isName(e.op(), "-") || e.kidCount() == (u32)0)
                 return (Array*)0;
-            Array* inner = floatLeafBytes(e.kid((u32)0));
+            Array* inner = floatLeafBytes(e.kid((u32)0), inDouble);
             if (inner == 0)
                 return inner;
             u32 top = ((Number*)inner.get((u32)7)).asU32() ^ (u32)$80;
@@ -7731,7 +7733,7 @@ class ClassInfo
             return inner;
             }
         if (k == (u16)nkCast)
-            return floatLeafBytes(e.kid((u32)0));
+            return floatLeafBytes(e.kid((u32)0), Types.isF64(stripQual(e.name())));
         _constOk = true;
         i64 v = constEval(e);
         if (!_constOk)
@@ -7814,10 +7816,11 @@ class ClassInfo
     // as a double put a different value in a `double` global than the one
     // `double x = 3.1;` computes. The parser records the `d` suffix in the
     // literal's `num`; its type is not used, since sema does not visit every
-    // initialiser (a static ivar's, for one).
-    Array* literalDoubleBytes(String* text, Node* lit)
+    // initialiser (a static ivar's, for one). An f64 slot (inDouble) takes an
+    // unsuffixed literal from its digits, as sema's f64AdoptLiteral does.
+    Array* literalDoubleBytes(String* text, Node* lit, bool inDouble)
         {
-        if (lit.num() != (i64)0)
+        if (lit.num() != (i64)0 || (inDouble && !lit.hasSrc(SRC_SINGLE)))
             return bytesOfData(FloatEncoding.ieeeBytes(text, true));
         String* hx = fpBitsOfBytes(bytesOfData(FloatEncoding.ieeeBytes(text, false)));
         Array* out = new Array();
@@ -7876,7 +7879,7 @@ class ClassInfo
         if (Types.isFloating(ty) && ini.kind() != (u16)nkBlock)
             {
             if (ini.kind() == (u16)nkFloat)
-                return literalDoubleBytes(ini.name(), ini);
+                return literalDoubleBytes(ini.name(), ini, Types.isF64(stripQual(ty)));
             return (Array*)0;
             }
         // An AGGREGATE's initialiser is baked into the image, so its bytes

@@ -97,3 +97,5 @@
 // An integer literal written at or above 2^63 (`$FFFFFFFFFFFFFFFF`): its
 // value is held as an i64, so it reads as negative, and it is a u64 (#709).
 #define SRC_U64 $2000
+// A float literal written with the `f` suffix: an f32 in every context.
+#define SRC_SINGLE $4000

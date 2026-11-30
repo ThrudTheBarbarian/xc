@@ -732,6 +732,8 @@ static BOOL parPlainDecimal(NSString* t)
         [self advance];
         XTLiteralFloatNode* lit = [[XTLiteralFloatNode alloc] initWithFloatData:cur.floatData location:loc];
         lit.sourceText = cur.value;
+        if (cur.singleSuffix)
+            lit.srcFacts |= XTSrcSingle;
         return lit;
         }
     case XTTokenStringLiteral:

@@ -520,6 +520,10 @@ static NSHashTable* gDualLength;
             out[i] = cv;
             continue;
             }
+        // A literal given to an f64 parameter takes the double from its
+        // digits, whichever candidate the parameter came from.
+        if ([self f64AdoptLiteral:arg to:pt])
+            continue;
         NSString* boxed = [self autoboxClassNameForArgType:at toParamType:pt];
         if (!boxed)
             continue;
@@ -4819,13 +4823,42 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
     }
 
 /****************************************************************************\
+|* A literal in an f64 context is taken from its digits and rounded once to
+|* double, as a pack takes one (`f64 d = 0.1;` is the double nearest 0.1, not
+|* the float nearest it widened): a float literal, or one negated, written
+|* without a suffix. An `f` literal stays an f32 and a `d` literal is a double
+|* already. NO when the type is no f64 or the expression no such literal.
+\****************************************************************************/
+- (BOOL)f64AdoptLiteral:(nullable XTASTNode*)expr to:(nullable XTType*)type
+    {
+    if (!expr || type.kind != XTTypeKindDouble)
+        return NO;
+    XTASTNode* lit = expr;
+    XTUnaryExprNode* neg = nil;
+    if (lit.nodeKind == XTASTNodeKindUnaryExpr && ((XTUnaryExprNode*)lit).op == XTUnaryOpNeg)
+        {
+        neg = (XTUnaryExprNode*)lit;
+        lit = neg.operand;
+        }
+    if (lit.nodeKind != XTASTNodeKindLiteralFloat || (lit.srcFacts & XTSrcSingle) ||
+        ((XTLiteralFloatNode*)lit).floatData.length == 8)
+        return NO;
+    lit.resolvedType = [XTType doubleType];
+    if (neg)
+        neg.resolvedType = [XTType doubleType];
+    return YES;
+    }
+
+/****************************************************************************\
 |* A value given to a slot (a declaration, an assignment, a return, an
 |* argument) converts implicitly only when it is exact, if either side is a
 |* 16-bit float; anything else needs a cast. A compound assignment gives the
-|* slot its operation's result.
+|* slot its operation's result. An f64 slot takes a literal from its digits.
 \****************************************************************************/
 - (void)checkPackFlow:(XTASTNode*)expr to:(nullable XTType*)type compound:(BOOL)compound
     {
+    if ([self f64AdoptLiteral:expr to:type])
+        return;
     XTType* from = expr.resolvedType;
     if (!expr || !type || !from || (!type.isFloatPack && !from.isFloatPack))
         return;
@@ -4852,14 +4885,14 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
     }
 
 /****************************************************************************\
-|* A brace initialiser's 16-bit float leaves, in an array or a struct: each
-|* takes its slot's type as a declaration's value does.
+|* A brace initialiser's 16-bit float and f64 leaves, in an array or a
+|* struct: each takes its slot's type as a declaration's value does.
 \****************************************************************************/
 - (void)packAdoptInitialiser:(XTASTNode*)init type:(nullable XTType*)type
     {
     if (!init || !type)
         return;
-    if (type.isFloatPack)
+    if (type.isFloatPack || type.kind == XTTypeKindDouble)
         {
         [self checkPackFlow:init to:type compound:NO];
         return;
@@ -4891,12 +4924,15 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
 /****************************************************************************\
 |* The operands of a binary operator or the arms of a conditional, when one is
 |* a 16-bit float: a literal takes the other's type, and two different packs
-|* have no common type.
+|* have no common type. A literal beside an f64 takes the double from its
+|* digits.
 \****************************************************************************/
 - (void)checkPackOperands:(XTASTNode*)left right:(XTASTNode*)right at:(XTSourceLocation*)loc
     {
     XTType* lt = left.resolvedType;
     XTType* rt = right.resolvedType;
+    if ([self f64AdoptLiteral:right to:lt] || [self f64AdoptLiteral:left to:rt])
+        return;
     if (!lt || !rt || (!lt.isFloatPack && !rt.isFloatPack))
         return;
     if (lt.isFloatPack && !rt.isFloatPack && [self packAdoptLiteral:right to:lt])
@@ -5303,6 +5339,7 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
     // `(f16)0.1` is the literal rounded once, from its digits.
     if (node.castType.isFloatPack)
         [self packAdoptLiteral:node.operand to:node.castType];
+    [self f64AdoptLiteral:node.operand to:node.castType];
     // `(u16)a.get(i)` converts the VALUE, so a boxed element read unboxes
     // first. Only for a cast to a PRIMITIVE: a cast to a class pointer is how
     // the unbox rewrite itself is spelled — `((Number*)e).asI32()` — and

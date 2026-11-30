@@ -760,6 +760,7 @@ class Lexer
         // then an identifier, which is true and useless. A literal with a point
         // is already a float, so the suffix only decides the WIDTH here.
         bool isDouble = false;
+        bool isSingle = false;
         if (_cur() == (u8)'d' || _cur() == (u8)'D')
             {
             isFloat = true;
@@ -769,6 +770,7 @@ class Lexer
         else if (_cur() == (u8)'f' || _cur() == (u8)'F')
             {
             isFloat = true;
+            isSingle = true;
             _advance();
             }
 
@@ -776,10 +778,10 @@ class Lexer
             {
             // The token carries the SOURCE TEXT; FloatEncoding turns it into
             // the 5- or 8-byte form when something needs the bytes. intValue
-            // doubles as the "was there a `d` suffix" flag, since a float
-            // literal has no integer payload of its own.
+            // says which suffix there was, since a float literal has no
+            // integer payload of its own: 1 for `d`, 2 for `f`, 0 for none.
             _add(Token.withInt((u16)tokFloatLiteral, raw,
-                               isDouble ? (i64)1 : (i64)0, line, col));
+                               isDouble ? (i64)1 : isSingle ? (i64)2 : (i64)0, line, col));
             return;
             }
 

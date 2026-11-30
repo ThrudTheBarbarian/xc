@@ -85,6 +85,7 @@ typedef NS_OPTIONS(NSUInteger, XTSrcFact) {
                                // dropping it would lift that loop, a widening of auto deferred to #523
     XTSrcU64 = 1 << 13,        // an integer literal written at or above 2^63: held as an int64_t it reads
                                // as negative, and it is a u64 (#709)
+    XTSrcSingle = 1 << 14,     // a float literal written with the `f` suffix: an f32 in every context
 };
 
 @interface XTASTNode : NSObject

@@ -553,6 +553,31 @@ class Sema
         return true;
         }
 
+    // A literal in an f64 context is taken from its digits and rounded once
+    // to double, as a pack takes one (`f64 d = 0.1;` is the double nearest
+    // 0.1, not the float nearest it widened): a float literal, or one
+    // negated, written without a suffix. An `f` literal stays an f32 and a
+    // `d` literal is a double already. False when the type is no f64 or the
+    // expression no such literal. As the reference's f64AdoptLiteral:to:.
+    bool f64AdoptLiteral(Node* e, String* want)
+        {
+        if (e == 0 || want == 0 || !Types.isF64(want))
+            return false;
+        Node* lit = e;
+        Node* neg = (Node*)0;
+        if (lit.kind() == (u16)nkUnary && _isOp(lit.op(), "-") && lit.kidCount() > 0)
+            {
+            neg = lit;
+            lit = lit.kid(0);
+            }
+        if (lit.kind() != (u16)nkFloat || lit.hasSrc(SRC_SINGLE) || lit.num() != (i64)0)
+            return false;
+        lit.setTy(String.withCString("double"));
+        if (neg != 0)
+            neg.setTy(String.withCString("double"));
+        return true;
+        }
+
     static bool numericSpelling(String* t)
         {
         return Types.isPack(t) || Types.isFloating(t) || Types.isInteger(t) || Types.isEnumName(t);
@@ -561,10 +586,12 @@ class Sema
     // A value given to a slot (a declaration, an assignment, a return, an
     // argument) converts implicitly only when it is exact, if either side is
     // a 16-bit float; anything else needs a cast. A compound assignment gives
-    // the slot its operation's result. As the reference's
-    // checkPackFlow:to:compound:.
+    // the slot its operation's result. An f64 slot takes a literal from its
+    // digits. As the reference's checkPackFlow:to:compound:.
     void checkPackFlow(Node* e, String* want, bool compound)
         {
+        if (f64AdoptLiteral(e, want))
+            return;
         if (e == 0 || want == 0)
             return;
         String* from = e.ty();
@@ -607,12 +634,14 @@ class Sema
 
     // The operands of a binary operator or the arms of a conditional, when one
     // is a 16-bit float: a literal takes the other's type, and two different
-    // packs have no common type. As the reference's
-    // checkPackOperands:right:at:.
+    // packs have no common type. A literal beside an f64 takes the double
+    // from its digits. As the reference's checkPackOperands:right:at:.
     void checkPackOperands(Node* l, Node* r, Node* at)
         {
         String* lt = l.ty();
         String* rt = r.ty();
+        if (f64AdoptLiteral(r, lt) || f64AdoptLiteral(l, rt))
+            return;
         if (lt == 0 || rt == 0 || (!Types.isPack(lt) && !Types.isPack(rt)))
             return;
         if (Types.isPack(lt) && !Types.isPack(rt) && packAdoptLiteral(r, lt))
@@ -649,14 +678,14 @@ class Sema
             }
         }
 
-    // A brace initialiser's 16-bit float leaves, in an array or a struct:
-    // each takes its slot's type as a declaration's value does. As the
-    // reference's packAdoptInitialiser:type:.
+    // A brace initialiser's 16-bit float and f64 leaves, in an array or a
+    // struct: each takes its slot's type as a declaration's value does. As
+    // the reference's packAdoptInitialiser:type:.
     void packAdoptInitialiser(Node* init, String* ty)
         {
         if (init == 0 || ty == 0)
             return;
-        if (Types.isPack(ty))
+        if (Types.isPack(ty) || Types.isF64(ty))
             {
             checkPackFlow(init, ty, false);
             return;
@@ -4115,6 +4144,8 @@ class Sema
             // `(f16)0.1` is the literal rounded once, from its digits.
             if (n.kidCount() > 0 && Types.isPack(n.name()))
                 packAdoptLiteral(n.kid(0), n.name());
+            if (n.kidCount() > 0)
+                f64AdoptLiteral(n.kid(0), n.name());
             n.setTy(n.name());
             if (n.hasFlag((u32)NF_FAILABLE))
                 checkFailableCast(n);
@@ -5740,6 +5771,8 @@ class Sema
             packAdoptLiteral(lit, e);
             return true;
             }
+        if (f64AdoptLiteral(lit, e))
+            return true;
         if (Sema.elemInt(e))
             {
             bool neg = lit.kind() == (u16)nkUnary;
@@ -7101,6 +7134,8 @@ class Sema
                             lastP = m.kid(pi);
                     if (lastP != (Node*)0 && lastP.op() != 0 && Types.isPack(lastP.op()))
                         packAdoptLiteral(n.kid(1), lastP.op());
+                    if (lastP != (Node*)0 && lastP.op() != 0)
+                        f64AdoptLiteral(n.kid(1), lastP.op());
                     }
             String* setShape = Sema.indexShape(idx.count(), range, true);
             String* setOp = Sema.indexSpelling(range, true);
@@ -9390,6 +9425,11 @@ class Sema
                 call.setKid(ai, cv);
                 continue;
                 }
+            // A literal given to an f64 parameter takes the double from its
+            // digits, whichever candidate the parameter came from. As the
+            // reference's applyAutoboxToArguments.
+            if (f64AdoptLiteral(a, p.op()))
+                continue;
             String* box = autoboxClassFor(a.ty(), p.op());
             if (box != 0)
                 {

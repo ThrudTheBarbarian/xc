@@ -4524,8 +4524,12 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     // Format-neutral Const: the IR carries the literal's abstract numeric
     // value (raw IEEE-754 double bits), NOT a backend-specific encoding. The
     // lexer stores the literal as IEEE bytes, so this is a widening read, not
-    // a decode — 4 bytes for a single, 8 for a double.
-    double value = [XTFloatEncoding doubleFromIEEEData:node.floatData];
+    // a decode — 4 bytes for a single, 8 for a double. A literal sema typed
+    // f64 (an f64 context, or a `d` suffix) is its digits rounded once to
+    // double.
+    double value = (ty.kind == XTIRTypeKindF64 && node.sourceText.length)
+                       ? strtod(node.sourceText.UTF8String, NULL)
+                       : [XTFloatEncoding doubleFromIEEEData:node.floatData];
     uint64_t raw = 0;
     memcpy(&raw, &value, sizeof(raw));
     XTIRValue* r = [self allocateValueOfType:ty atSite:self.currentBlock];
@@ -20319,8 +20323,10 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
 // Best-effort constant-fold of an initialiser expression to a double, as the
 // float twin of tryFoldInitialiserInt. Handles a float literal, a negated one
 // (`-0.25` is UnaryOpNeg over the literal — sema doesn't pre-fold it), and an
-// integer constant in a float slot (`float f = 1;`).
-- (BOOL)tryFoldInitialiserFloat:(XTASTNode*)node value:(double*)outVal
+// integer constant in a float slot (`float f = 1;`). In an f64 slot
+// (inDouble) an unsuffixed literal is its digits rounded once to double; a
+// cast looked through makes its own type the slot.
+- (BOOL)tryFoldInitialiserFloat:(XTASTNode*)node value:(double*)outVal inDouble:(BOOL)inDouble
     {
     if (!node || !outVal)
         return NO;
@@ -20328,10 +20334,13 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         {
     case XTASTNodeKindLiteralFloat:
         {
-        NSData* d = ((XTLiteralFloatNode*)node).floatData;
+        XTLiteralFloatNode* f = (XTLiteralFloatNode*)node;
+        NSData* d = f.floatData;
         if (!d.length)
             return NO;
-        *outVal = [XTFloatEncoding doubleFromIEEEData:d];
+        *outVal = (inDouble && f.sourceText.length && !(f.srcFacts & XTSrcSingle))
+                      ? strtod(f.sourceText.UTF8String, NULL)
+                      : [XTFloatEncoding doubleFromIEEEData:d];
         return YES;
         }
     case XTASTNodeKindUnaryExpr:
@@ -20340,14 +20349,15 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         if (u.op != XTUnaryOpNeg)
             return NO;
         double inner = 0.0;
-        if (![self tryFoldInitialiserFloat:u.operand value:&inner])
+        if (![self tryFoldInitialiserFloat:u.operand value:&inner inDouble:inDouble])
             return NO;
         *outVal = -inner;
         return YES;
         }
     case XTASTNodeKindCastExpr:
         return [self tryFoldInitialiserFloat:((XTCastExprNode*)node).operand
-                                       value:outVal];
+                                       value:outVal
+                                    inDouble:((XTCastExprNode*)node).castType.kind == XTTypeKindDouble];
     default:
         break;
         }
@@ -20551,7 +20561,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     if (astTy.kind == XTTypeKindFloat || astTy.kind == XTTypeKindDouble)
         {
         double v = 0.0;
-        if (![self tryFoldInitialiserFloat:expr value:&v])
+        if (![self tryFoldInitialiserFloat:expr value:&v inDouble:astTy.kind == XTTypeKindDouble])
             return NO;
         // Encode in the TARGET's float format, at the slot's own width — the
         // front end is told the target, so it can. (Truncating xtc's 5-byte
@@ -20658,8 +20668,11 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         {
         if (expr.nodeKind != XTASTNodeKindLiteralFloat)
             return nil;
-        NSData* d = ((XTLiteralFloatNode*)expr).floatData;
-        double value = [XTFloatEncoding doubleFromIEEEData:d];
+        XTLiteralFloatNode* f = (XTLiteralFloatNode*)expr;
+        // An f64 slot takes an unsuffixed literal from its digits.
+        double value = (astTy.kind == XTTypeKindDouble && f.sourceText.length && !(f.srcFacts & XTSrcSingle))
+                           ? strtod(f.sourceText.UTF8String, NULL)
+                           : [XTFloatEncoding doubleFromIEEEData:f.floatData];
         uint64_t raw = 0;
         memcpy(&raw, &value, sizeof(raw));
         return [self packLE:(int64_t)raw width:8];

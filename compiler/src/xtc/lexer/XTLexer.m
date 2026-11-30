@@ -654,6 +654,7 @@ static int XTLexerBracketChar(unichar ch)
     }
 
     BOOL isDouble = NO;
+    BOOL isSingle = NO;
     if ([self currentChar] == 'd' || [self currentChar] == 'D') {
         // `d`/`D` suffix upgrades to the 8-byte double format. Implies float
         // even without a decimal point (e.g. `1d`).
@@ -669,6 +670,7 @@ static int XTLexerBracketChar(unichar ch)
         // a float, so the suffix only decides the WIDTH here; `1f` is the case
         // it adds, matching `1d`.
         isFloat = YES;
+        isSingle = YES;
         [self advance];
     }
 
@@ -687,6 +689,7 @@ static int XTLexerBracketChar(unichar ch)
                                                value:raw
                                            floatData:floatData
                                             location:loc];
+        tok.singleSuffix = isSingle;
         [_tokens addObject:tok];
     } else {
         errno = 0;

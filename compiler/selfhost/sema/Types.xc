@@ -60,6 +60,12 @@ class Types
         return Types._is(t, "float") || Types._is(t, "double");
         }
 
+    // f64, by either spelling.
+    static bool isF64(String* t)
+        {
+        return Types._is(t, "double") || Types._is(t, "f64");
+        }
+
     // A small float, one width in one pack: f16 (IEEE binary16, pack e5m10),
     // bf16 (pack e8m7), f8 (OCP E4M3), and every other pack by its canonical
     // name: `fW$eXmY`, with `$kind` when the kind is not the split's default

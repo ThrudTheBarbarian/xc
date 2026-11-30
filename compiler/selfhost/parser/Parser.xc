@@ -15394,7 +15394,9 @@ class Parser
         if (t == (u16)tokFloatLiteral) {
             Token* tok = advance();
             Node* n = mkNamed((u16)nkFloat, tok.value());
-            n.setNum(tok.intValue());       // 1 when the literal said `d`
+            n.setNum(tok.intValue() == (i64)1 ? (i64)1 : (i64)0); // 1 when the literal said `d`
+            if (tok.intValue() == (i64)2)
+                n.addSrc(SRC_SINGLE);
             return n;
         }
         if (t == (u16)tokStringLiteral) {
