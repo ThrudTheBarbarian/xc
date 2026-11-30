@@ -218,6 +218,8 @@
 // raising call inside that `try` must branch to. Empty means a raising call
 // propagates instead (which is only legal in a `throws` function).
 @property(nonatomic) NSMutableArray<XTIRBlock*>* tryHandlerStack;
+@property(nonatomic) NSMutableArray<NSNumber*>* tryArcDepthStack; // each enclosing try's scope depth (#873)
+@property(nonatomic, nullable) XTIRValue* scopeReleaseExempt;    // a scope teardown leaves this value's count alone
 // The handlers something branched to (by identity): a try whose handler
 // nothing reaches lowers no catch arms, which would be blocks unreachable from
 // entry (the verifier's §12.10).
@@ -14245,9 +14247,12 @@ static const NSUInteger kVarargSlotBytes = 8;
 
     // Raised: either the enclosing try's handler, or propagate out of here.
     self.currentBlock = raised;
+    [self releaseOwnedTempsOnRaiseExcept:nil];
     XTIRBlock* handler = self.tryHandlerStack.lastObject;
     if (handler)
         {
+        if (![self unwindTryScopesExcept:nil])
+            return;
         [self noteTryHandlerUsed:handler];
         [self emitTerminator:XTIROpBranch operands:@[ [XTIROperand blockWithRef:handler] ]];
         }
@@ -14296,6 +14301,7 @@ static const NSUInteger kVarargSlotBytes = 8;
     // Store BEFORE teardown: the error was built from locals the teardown is
     // about to release.
     [self emitStore:slot value:err];
+    [self releaseOwnedTempsOnRaiseExcept:err];
 
     // Inside a `try` in this function the throw goes to its handler, as a
     // raising call there does (the port's emitPropagate, and what 0.86
@@ -14304,6 +14310,8 @@ static const NSUInteger kVarargSlotBytes = 8;
     XTIRBlock* handler = self.tryHandlerStack.lastObject;
     if (handler)
         {
+        if (![self unwindTryScopesExcept:err])
+            return;
         [self noteTryHandlerUsed:handler];
         [self emitTerminator:XTIROpBranch operands:@[ [XTIROperand blockWithRef:handler] ]];
         return;
@@ -14334,6 +14342,41 @@ static const NSUInteger kVarargSlotBytes = 8;
 // branch to it (see emitErrorCheckAfterCallAt:); the handler reads the error
 // channel into the binder and clears it, because the error has been handled and
 // must not keep propagating.
+// A raise into the enclosing try's handler leaves the scopes opened inside
+// the try: they are torn down first, as a jump out of them does (#873). The
+// thrown error is exempt, its count now the handler's. As the port.
+- (BOOL)unwindTryScopesExcept:(nullable XTIRValue*)err
+    {
+    NSUInteger depth = self.tryArcDepthStack.lastObject.unsignedIntegerValue;
+    self.scopeReleaseExempt = err;
+    NSDictionary* saved = [self unwindScopesToDepth:depth];
+    self.scopeReleaseExempt = nil;
+    if (self.aborted)
+        return NO;
+    [self restoreBindingTables:saved];
+    return YES;
+    }
+
+// A raising path out of a statement (#874): the owned temporaries it has
+// made so far are released here, as its end releases them on the path that
+// reaches it, and stay pending for that path. Only those made at this
+// conditional depth or an outer one; the thrown error is exempt. As the port.
+- (void)releaseOwnedTempsOnRaiseExcept:(nullable XTIRValue*)err
+    {
+    if (self.currentBlock.terminator != nil)
+        return;
+    for (NSUInteger i = 0; i < self.ownedTemps.count; i++)
+        {
+        XTIRValue* v = self.ownedTemps[i];
+        if (err && v == err)
+            continue;
+        NSInteger d = (i < self.ownedTempDepths.count) ? self.ownedTempDepths[i].integerValue : self.condDepth;
+        if (d > self.condDepth)
+            continue;
+        [self emitRelease:v];
+        }
+    }
+
 - (void)noteTryHandlerUsed:(XTIRBlock*)handler
     {
     if (!self.usedTryHandlers)
@@ -14382,8 +14425,12 @@ static const NSUInteger kVarargSlotBytes = 8;
     NSMutableArray<XTIRBlock*>* edgeBlocks = [NSMutableArray array];
 
     [self.tryHandlerStack addObject:handler];
+    if (!self.tryArcDepthStack)
+        self.tryArcDepthStack = [NSMutableArray array];
+    [self.tryArcDepthStack addObject:@(self.arcScopeStack.count)];
     [self lowerStatement:node.tryBlock];
     [self.tryHandlerStack removeLastObject];
+    [self.tryArcDepthStack removeLastObject];
     if (self.aborted)
         return;
     if (!self.currentBlock.terminator)
@@ -15106,7 +15153,7 @@ static const NSUInteger kVarargSlotBytes = 8;
             if ([self emitStrongPinReleaseNamed:name])
                 continue;
             XTIRValue* v = self.locals[name];
-            if (v)
+            if (v && !(self.scopeReleaseExempt && [self value:v isExemptedBy:self.scopeReleaseExempt]))
                 [self emitRelease:v];
             }
         }

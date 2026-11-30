@@ -561,6 +561,7 @@ class ClassInfo
     IRValue* _retainedSelf;   // …and the retain to undo at every exit, if any
     Array* _arcScopes;        // Array@ per scope of the strong names it owns
     Array* _tryHandlers;      // the enclosing `catch` blocks, innermost last
+    Array* _tryArcDepths;     // the scope depth each enclosing `try` opened at (#873)
     Array* _usedHandlers;     // …those something branched to (a try whose handler
                               // nothing reaches lowers no catch arms)
     Array* _tryPrefixes;      // the prefixes this function's trys took, String@
@@ -7140,12 +7141,14 @@ class ClassInfo
         call.setCc(placedCallConv(decl));
         _blk.add(call);
         _mem = nextMem;
-        noteOwnedTemp(res, ret);
         // A call to a `throws` function may have raised. Checked here, at the
         // one point every direct call passes through, rather than at each of
         // the several return sites — one of which would eventually be missed.
+        // Before its result is an owned temporary: on the raising path the
+        // result is indeterminate, so that path releases nothing of it (#874).
         if (decl.hasFlag((u32)NF_THROWS))
             emitErrorCheckAfterCall();
+        noteOwnedTemp(res, ret);
         if (cpkRet)
             res = packFromCarrier(res);
         return res;
@@ -9670,8 +9673,22 @@ class ClassInfo
     // there is one, otherwise out of the function with the channel still set.
     void emitPropagate(IRValue* exempt)
         {
+        // The statement's owned temporaries go on this path too (#874).
+        _returning = exempt;
+        releaseTempsOnRaise();
+        _returning = (IRValue*)0;
         if (_tryHandlers.count() > (u32)0)
             {
+            // The scopes the raise leaves inside the try go first, as a jump
+            // out of them tears them down (#873); the thrown error is exempt,
+            // its count now the handler's.
+            u32 depth = ((Number*)_tryArcDepths.get(_tryArcDepths.count() - (u32)1)).asU32();
+            _returning = exempt;
+            Array* saved = unwindScopesTo(depth);
+            _returning = (IRValue*)0;
+            if (_failed)
+                return;
+            restoreBindings(saved);
             IRBlock* h = (IRBlock*)_tryHandlers.get(_tryHandlers.count() - (u32)1);
             bool seen = false;
             for (u32 i = (u32)0; i < _usedHandlers.count() && !seen; i = i + (u32)1)
@@ -9688,9 +9705,8 @@ class ClassInfo
             giveUp(String.withCString("raising call with no try and no throws"));
             return;
             }
-        // NOT flushOwnedTemps: an owned temporary the guarded statement made
-        // is released by the statement that made it, on the path that reaches
-        // its end. This path does not.
+        // Its temporaries are already released (releaseTempsOnRaise); the
+        // pending list is the statement's, for the path that reaches its end.
         _returning = exempt;
         releaseAlongExit();
         _returning = (IRValue*)0;
@@ -9708,6 +9724,26 @@ class ClassInfo
         _blk.setTerm(r);
         }
 
+    // A raising path out of a statement (#874): the owned temporaries it has
+    // made so far are released here, as its end releases them on the path
+    // that reaches it, and stay pending for that path. Only those made at
+    // this conditional depth or an outer one, whose values the raise is
+    // dominated by; the thrown error (_returning) is exempt.
+    void releaseTempsOnRaise(void)
+        {
+        if (_ownedTemps == 0 || _blk.term() != (IRInsn*)0)
+            return;
+        for (u32 i = (u32)0; i < _ownedTemps.count(); i = i + (u32)1)
+            {
+            IRValue* v = (IRValue*)_ownedTemps.get(i);
+            if (isReturningValue(v))
+                continue;
+            if (((Number*)_ownedBlocks.get(i)).asU32() > _condDepth)
+                continue;
+            refOp(String.withCString("Release"), v);
+            }
+        }
+
     void lowerThrow(Node* n)
         {
         if (!_fnThrows)
@@ -9723,6 +9759,12 @@ class ClassInfo
         // teardown is about to release.
         storeThrough(slot, err);
         emitPropagate(err);
+        // Nothing follows a throw: the temporaries it made were released on
+        // its path and are dropped here, as a statement that ends in a jump
+        // drops them, so no later path (the next catch arm's) names them.
+        releaseValueTempsAtDepth(_condDepth, true);
+        _ownedTemps = new Array();
+        _ownedBlocks = new Array();
         }
 
     // `try { … } catch (e) { … }`. The handler is an ordinary block that any
@@ -9779,8 +9821,10 @@ class ClassInfo
         Array* edgeBlocks = new Array();
 
         _tryHandlers.add((Object*)handler);
+        _tryArcDepths.add((Object*)Number.with(_arcScopes.count()));
         lowerStmt(n.kid((u32)0));
         _tryHandlers.removeAt(_tryHandlers.count() - (u32)1);
+        _tryArcDepths.removeAt(_tryArcDepths.count() - (u32)1);
         if (_failed)
             return;
         if (_blk.term() == (IRInsn*)0)
@@ -14523,10 +14567,12 @@ class ClassInfo
         c.setCc(conv);
         _blk.add(c);
         _mem = nm;
-        if (_tupleIrRet == (String*)0)
-            noteOwnedTemp(r, retTy);
+        // The check first: on the raising path the result is indeterminate
+        // and is not one of the temporaries released there (#874).
         if (callee != 0 && callee.isThrowing())
             emitErrorCheckAfterCall();
+        if (_tupleIrRet == (String*)0)
+            noteOwnedTemp(r, retTy);
         return r;
         }
 
@@ -18325,6 +18371,7 @@ class ClassInfo
         _gotoLabelDepths = new Map();
         _deferScopes = new Array();
         _tryHandlers = new Array();
+        _tryArcDepths = new Array();
         _usedHandlers = new Array();
         _fnThrows = false;
         _strongLocals = new NameList();
