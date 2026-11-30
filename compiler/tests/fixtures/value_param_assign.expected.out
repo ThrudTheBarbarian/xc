@@ -1,0 +1,19 @@
+tensorCopy before: live 1
+tensorCopy after: live 2, x[3] 9.0 d[3] 2.0
+caller: live 1, a[3] 3.0
+tensorNew: live 2, x[0] 7.0
+after tensorNew: live 1, a[0] 0.0
+tensorLoop: live 1, shape 7
+tensorLoop -> 3.0, live 1
+tensorReturn: live 2, r 2, s[3] 3.0
+holderInner: objs 2, h.o 20 h.n 2
+holderInner -> 20
+caller: objs 1, h.o 10 h.n 1
+holderBranch(no) -> 10, objs 1
+holderBranch(yes) -> 30, objs 1
+holderLoop: objs 2
+holderLoop -> 42, objs 1
+holderReturn: k.o 50, objs 2
+after holderReturn: objs 1
+holderFromParam -> 6, objs 2
+caller: h.o 10 h.n 1
