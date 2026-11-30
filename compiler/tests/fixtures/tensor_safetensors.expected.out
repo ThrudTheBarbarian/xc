@@ -1,0 +1,133 @@
+D: every dtype
+  22 tensors, in the order of their data: f64 f32 f16 bf16 e4m3 e5m2 i64 i32 i16 i8 u8 u16 u32 u64 bool f4 e8m0 f6 c64 scalar empty empty2
+  f64: F64 f64 rank 1 [4] strides [1] count 4 bytes 32
+  f32: F32 f32 rank 2 [2, 3] strides [3, 1] count 6 bytes 24
+  f16: F16 f16 rank 1 [4] strides [1] count 4 bytes 8
+  bf16: BF16 bf16 rank 1 [4] strides [1] count 4 bytes 8
+  e4m3: F8_E4M3 f8 rank 1 [4] strides [1] count 4 bytes 4
+  e5m2: F8_E5M2 f8:pack(e5m2) rank 1 [4] strides [1] count 4 bytes 4
+  i64: I64 i64 rank 1 [2] strides [1] count 2 bytes 16
+  i32: I32 i32 rank 1 [2] strides [1] count 2 bytes 8
+  i16: I16 i16 rank 1 [2] strides [1] count 2 bytes 4
+  i8: I8 i8 rank 1 [2] strides [1] count 2 bytes 2
+  u8: U8 u8 rank 1 [2] strides [1] count 2 bytes 2
+  u16: U16 u16 rank 1 [2] strides [1] count 2 bytes 4
+  u32: U32 u32 rank 1 [2] strides [1] count 2 bytes 8
+  u64: U64 u64 rank 1 [2] strides [1] count 2 bytes 16
+  bool: BOOL bool rank 1 [3] strides [1] count 3 bytes 3
+  f4: F4 f4 rank 1 [4] strides [1] count 4 bytes 2
+  e8m0: F8_E8M0 u8 rank 1 [2] strides [1] count 2 bytes 2
+  f6: F6_E2M3 - rank 1 [4] strides [1] count 4 bytes 3
+  c64: C64 - rank 1 [1] strides [1] count 1 bytes 8
+  scalar: F32 f32 rank 0 [] strides [] count 1 bytes 4
+  empty: F32 f32 rank 1 [0] strides [1] count 0 bytes 0
+  empty2: I32 i32 rank 2 [2, 0] strides [0, 1] count 0 bytes 0
+  f64 1.500000 -2.250000 1 0.000000
+  f32 0.500000 -3.000000 1 7.000000 8.000000 9.000000
+  f16 1.000000 -2.000000 65504.000000 1
+  bf16 1.000000 -3.000000 10.000000 0.000000
+  e4m3 1.000000 -2.000000 448.000000 1
+  e5m2 1.000000 -2.000000 57344.000000 1
+  i64 -1 1099511627776
+  i32 -2 2147483647
+  i16 -32768 258
+  i8 -128 127
+  u8 255 16
+  u16 65535 4660
+  u32 4294967295 305419896
+  u64 18446744073709551615 1311768467463790320
+  bool 0 1 1
+  f4 0.500000 1.000000 6.000000 -6.000000
+  e8m0 127 130
+  empty 0, 2 x 0
+  scalar 42.000000
+  f6 bytes 255 255 255
+M: metadata
+  2 keys, format pt, shared 1
+  note: 116 97 98 9 104 101 114 101 44 32 34 113 117 111 116 101 100 34 44 32 195 169 32 240 159 152 128
+W: writes
+  written 40.000000, seen through another view 40.000000, in the file 4.000000
+R: round trips
+  saved in the order m mt e v q
+  mt 4 x 3: 20.000000 13.000000 2.000000
+  v -7 2 9
+  q 4: 0.500000 1.000000 -6.000000 3.000000
+  e 2.500000, metadata tensor_safetensors
+  saved, loaded and saved again: the same bytes
+  the reference layout saved back: the same bytes
+X: block-scaled tensors
+  combined: w v v_scales
+  w:  mxfp4 rank 2 [2, 64] strides [64, 1] count 128 bytes 64
+  w[0, 1] 0.500000 w[0, 15] -6.000000 w[0, 47] -12.000000 w[1, 7] 3.000000 w[1, 63] 8.000000
+  as f32: 4.000000 8.000000
+  v mxfp8: v[0, 8] 0.015625 v[0, 40] 1.000000
+  error: safetensors: tmp/st_mx_out.safetensors: tensor 'w' holds tensor<mxfp4, 2> [2, 64], which is block-scaled: save its elements() and scales() as two tensors
+  error: Tensor.mx('w_blocks', 'v_scales'): elements U8 [2, 2, 16] do not match scales F8_E8M0 [1, 2]: U8 elements are [..., nb, 16] for scales [..., nb]
+H: hostile files
+  truncated
+  error: safetensors: tmp/st_bad.safetensors: the file holds 5 bytes, fewer than the 8 of the header's length
+  header past the end
+  error: safetensors: tmp/st_bad.safetensors: the header's length, 200 bytes, runs past the end of the file (16 bytes)
+  header too large
+  error: safetensors: tmp/st_bad.safetensors: the header's length, 1073741824 bytes, is more than the 100000000 allowed
+  missing file
+  error: safetensors: tmp/st_none.safetensors: cannot be opened
+  not an object
+  error: safetensors: tmp/st_bad.safetensors: the header does not start with '{'
+  bad JSON
+  error: safetensors: tmp/st_bad.safetensors: the header is not valid JSON at byte 20: a string expected
+  unclosed
+  error: safetensors: tmp/st_bad.safetensors: the header is not valid JSON at byte 53: ',' or '}' expected
+  text after the object
+  error: safetensors: tmp/st_bad.safetensors: the header is not valid JSON at byte 3: text after the header's object
+  offsets out of range
+  error: safetensors: tmp/st_bad.safetensors: tensor 'a': data_offsets [0, 8] run past the end of the data (4 bytes)
+  overlap
+  error: safetensors: tmp/st_bad.safetensors: tensors 'a' and 'b' overlap: [0, 8] and [4, 8]
+  gap
+  error: safetensors: tmp/st_bad.safetensors: tensor 'b' starts at byte 8, but 'a' ends at 4: the data must leave no gaps
+  first tensor not at 0
+  error: safetensors: tmp/st_bad.safetensors: tensor 'a' starts at byte 2 of the data, not 0: the data must leave no gaps
+  bytes after the tensors
+  error: safetensors: tmp/st_bad.safetensors: the data holds 3 bytes, but the tensors end at 2
+  wrong size
+  error: safetensors: tmp/st_bad.safetensors: tensor 'a': data_offsets [0, 24] hold 24 bytes, but F32 [2, 2] takes 16
+  end before begin
+  error: safetensors: tmp/st_bad.safetensors: tensor 'a': data_offsets [4, 0] end before they begin
+  huge shape
+  error: safetensors: tmp/st_bad.safetensors: tensor 'a': F32 [4294967296, 4294967296, 16] holds more elements than 64 bits count
+  shape times bits overflows
+  error: safetensors: tmp/st_bad.safetensors: tensor 'a': F64 [1152921504606846976] holds more elements than 64 bits count
+  huge number
+  error: safetensors: tmp/st_bad.safetensors: the header is not valid JSON at byte 47: an integer too large for 64 bits
+  negative
+  error: safetensors: tmp/st_bad.safetensors: the header is not valid JSON at byte 28: a non-negative integer expected
+  unknown dtype
+  error: safetensors: tmp/st_bad.safetensors: tensor 'a': unknown dtype 'F12'
+  no dtype
+  error: safetensors: tmp/st_bad.safetensors: tensor 'a': no dtype
+  two shapes
+  error: safetensors: tmp/st_bad.safetensors: tensor 'a': two shape fields
+  rank 9
+  error: safetensors: tmp/st_bad.safetensors: tensor 'a': rank 9, but a Tensor holds at most 8 dimensions
+  half a byte
+  error: safetensors: tmp/st_bad.safetensors: tensor 'a': F4 [3] does not fill a whole number of bytes
+  duplicate name
+  error: safetensors: tmp/st_bad.safetensors: tensor 'a' appears twice in the header
+  metadata not strings
+  error: safetensors: tmp/st_bad.safetensors: __metadata__: the value of 'n' is not a string
+  metadata twice
+  error: safetensors: tmp/st_bad.safetensors: __metadata__ appears twice
+  a lone surrogate
+  error: safetensors: tmp/st_bad.safetensors: the header is not valid JSON at byte 8: a lone low surrogate
+  not UTF-8
+  error: safetensors: tmp/st_bad.safetensors: the header is not UTF-8 text at byte 2
+  nested too deep
+  error: safetensors: tmp/st_bad.safetensors: the header is not valid JSON at byte 120: nesting deeper than 64
+  the empty header is fine
+  LOADED 0 tensors
+  save refuses
+  error: safetensors: tmp/st_out.safetensors: tensor 'odd' holds tensor<f8:pack(e4m3, ieee), 1> [2], which safetensors has no dtype for
+  error: safetensors: tmp/st_out.safetensors: tensors 'a' and 'c' give the metadata 'k' different values
+  error: safetensors: tmp/st_out.safetensors: tensor '__metadata__' has the name the header keeps for the metadata
+storages left: 0
