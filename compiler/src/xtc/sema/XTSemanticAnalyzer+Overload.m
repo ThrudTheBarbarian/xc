@@ -4578,7 +4578,21 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
     //     That is a compile-time map keyed on the variable name, NOT the
     //     runtime header read this comment used to claim — a runtime count
     //     has no entry and fails in lowering. private:docs/bugs/045.
-    if ([node.memberName isEqualToString:@"length"] &&
+    // On a pointer only where the pointee is not a class or protocol, whose
+    // `.length` is an ordinary member asked first, nor a struct that declares
+    // a field named `length` (#872). As the port.
+    BOOL lengthIsMember = NO;
+    if ([rawBase isKindOfClass:[XTPointerType class]])
+        {
+        XTType* pt = ((XTPointerType*)rawBase).pointeeType;
+        if (pt.kind == XTTypeKindClass || (pt.displayName && self.protocolsByName[pt.displayName] != nil))
+            lengthIsMember = YES;
+        else if ([pt isKindOfClass:[XTStructType class]])
+            for (XTStructField* f in ((XTStructType*)pt).fields)
+                if ([f.fieldName isEqualToString:node.memberName])
+                    lengthIsMember = YES;
+        }
+    if ([node.memberName isEqualToString:@"length"] && !lengthIsMember &&
         ([rawBase isKindOfClass:[XTArrayType class]] ||
          [rawBase isKindOfClass:[XTPointerType class]]))
         {

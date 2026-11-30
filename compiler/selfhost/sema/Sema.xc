@@ -715,6 +715,20 @@ class Sema
             packAdoptInitialiser(init.kid(i), st.kid(i).op());
         }
 
+    // Whether a struct of this name declares a field of this name.
+    bool structHasField(String* t, String* name)
+        {
+        if (t == (String*)0)
+            return false;
+        Node* st = (Node*)_structs.get((Hashable*)t);
+        if (st == (Node*)0)
+            return false;
+        for (u32 i = (u32)0; i < st.kidCount(); i = i + (u32)1)
+            if (st.kid(i).name() != (String*)0 && st.kid(i).name().equals(name))
+                return true;
+        return false;
+        }
+
     // The type a `new T` names: `f32` and `f64` are float and double, and a
     // typedef is its target, followed to the end of a chain. The parser
     // resolves these names everywhere else a type is written; `new` keeps the
@@ -7850,7 +7864,9 @@ class Sema
         // it reads the allocation header — but only where the pointee is not a
         // class, because there `.length` is an ordinary member and the class
         // has to be asked first (that reading cost 97 files).
-        if (_isOp(n.name(), "length") && (isArrayLike(recv) || (Types.isPointer(recv) && _classes.get((Hashable*)classNameOf(recv)) == 0 && _protocols.get((Hashable*)classNameOf(recv)) == 0)))
+        // A struct with a field named `length` is asked first as well (#872).
+        if (_isOp(n.name(), "length") && (isArrayLike(recv) || (Types.isPointer(recv) && _classes.get((Hashable*)classNameOf(recv)) == 0 && _protocols.get((Hashable*)classNameOf(recv)) == 0
+                                                             && !structHasField(classNameOf(recv), n.name()))))
             {
             // The AST width must equal the IR width Lower gives `.length`, or
             // `buf[buf.length - (u16)1]` builds a Sub with mismatched operand

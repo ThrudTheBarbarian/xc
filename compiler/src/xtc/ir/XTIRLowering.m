@@ -8691,7 +8691,13 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     // free-list heap with no count cookie, so it keeps the honest
     // diagnostic. Discriminated by heap-pointer width — the 6502 family is
     // 2/3 bytes, every counted-header target is >= 4. private:docs/bugs/045.
-    if ([node.memberName isEqualToString:@"length"] && node.base.resolvedType && [node.base.resolvedType isKindOfClass:[XTPointerType class]])
+    // A class with a field named `length` is read as that field: the header's
+    // count is an array's (#872). (A struct's field resolved above.) As the
+    // port.
+    BOOL lengthIsIvar = NO;
+    if (pointeeAST && pointeeAST.kind == XTTypeKindClass)
+        lengthIsIvar = YES;   // a class's `.length` is a member (the analyser refuses one it lacks)
+    if ([node.memberName isEqualToString:@"length"] && !lengthIsIvar && node.base.resolvedType && [node.base.resolvedType isKindOfClass:[XTPointerType class]])
         {
         if ([XTType isF4Ref:node.base.resolvedType] && [XTPointerType heapCountWidth] < 8)
             {

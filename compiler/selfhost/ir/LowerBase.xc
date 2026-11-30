@@ -1990,6 +1990,20 @@ class ClassInfo
             }
         }
 
+    // Whether the type a pointer points to is a class or a struct with a field
+    // of this name (a class's inherited ones included).
+    bool pointeeHasField(String* pt, String* name)
+        {
+        String* t = pointeeOf(pt);
+        if (t == (String*)0)
+            return false;
+        ClassInfo* ci = classResolving(t);
+        if (ci != (ClassInfo*)0)
+            return ci.ivarType().get((Hashable*)name) != (Object*)0;
+        Node* st = structDeclFor(t);
+        return st != (Node*)0 && fieldTypeOf(st, name) != (String*)0;
+        }
+
     // The index of a struct's field, and its declared type. -1 when the struct
     // has no such field.
     // The DECLARED type of a named field. Looked up by name rather than by
@@ -5336,7 +5350,9 @@ class ClassInfo
                 errorAtNode(String.withCString("the length of an f4[] is known here only where 'new f4[n]' gives it a constant: on this target its heap block counts bytes, not elements; keep the count beside the array"), n);
                 return (IRValue*)0;
                 }
-            if (pbt != 0 && Types.isPointer(pbt) && _ptrW >= (u32)4)
+            // A class or struct with a field named `length` is read as that
+            // field: the header's count is an array's (#872). As the reference.
+            if (pbt != 0 && Types.isPointer(pbt) && _ptrW >= (u32)4 && !pointeeHasField(pbt, n.name()))
                 {
                 IRValue* pv = lowerExpr(n.kid((u32)0));
                 if (_failed)
