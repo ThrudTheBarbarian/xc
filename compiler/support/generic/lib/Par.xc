@@ -617,8 +617,40 @@ class Par
 #endif
         }
 
+    // The GPU still opening in the background (#230), before a block's run
+    // asks for it: by default the run waits for it, so its device (and the
+    // hardware key its learned choices are kept under) and its results are
+    // those of any other run. XC_PAR_WARMUP_LATE=1 runs it on the CPU
+    // meanwhile, neither measured nor learned from; true then.
+    static bool warmGate(ParChunk* proto, i64 lo, i64 hi)
+        {
+#if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
+        if (_xt_atomic_cas_i32((pointer)&gParWarmState, (i32)1, (i32)1) != (i32)1)
+            return false;
+        if (Platform.env(String.withCString("XC_PAR_WARMUP_LATE")).equals(String.withCString("1")))
+            {
+            if (ParDevice.reporting())
+                Log.info("par: %s: the GPU is still opening, so this run is on the CPU", proto.parName());
+            Par.runCpu(proto, lo, hi);
+            ParDevice.ranClear(proto);
+            ParDevice.ranAdd(proto, String.withCString("cpu"));
+            return true;
+            }
+        i64 w0 = ParDevice.nowUs();
+        while (_xt_atomic_cas_i32((pointer)&gParWarmState, (i32)1, (i32)1) == (i32)1)
+            _xt_thread_sleep_ms((u32)1);
+        if (ParDevice.reporting())
+            Log.info("par: %s: waited %ld us for the GPU to open", proto.parName(), ParDevice.nowUs() - w0);
+#endif
+        return false;
+        }
+
     static void _runOwned(ParChunk* proto, i64 lo, i64 hi)
         {
+        // Every way into a run passes here: none may ask for the GPU while
+        // it is still opening in the background (#230).
+        if (Par.warmGate(proto, lo, hi))
+            return;
         ParDevice.ranClear(proto);
         // A block --par-style=auto made from a plain loop that par-check could not
         // prove independent, or that a GPU could not run: its kernel is the
@@ -795,27 +827,8 @@ class Par
     static void dispatch(ParChunk* proto, i64 lo, i64 hi)
         {
 #if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
-        // The GPU still opening in the background (#230): by default the
-        // block waits for it, so its device and results are those of any
-        // other run. XC_PAR_WARMUP_LATE=1 runs it on the CPU meanwhile,
-        // neither measured nor learned from.
-        if (_xt_atomic_cas_i32((pointer)&gParWarmState, (i32)1, (i32)1) == (i32)1)
-            {
-            if (Platform.env(String.withCString("XC_PAR_WARMUP_LATE")).equals(String.withCString("1")))
-                {
-                if (ParDevice.reporting())
-                    Log.info("par: %s: the GPU is still opening, so this run is on the CPU", proto.parName());
-                Par.runCpu(proto, lo, hi);
-                ParDevice.ranClear(proto);
-                ParDevice.ranAdd(proto, String.withCString("cpu"));
-                return;
-                }
-            i64 w0 = ParDevice.nowUs();
-            while (_xt_atomic_cas_i32((pointer)&gParWarmState, (i32)1, (i32)1) == (i32)1)
-                _xt_thread_sleep_ms((u32)1);
-            if (ParDevice.reporting())
-                Log.info("par: %s: waited %ld us for the GPU to open", proto.parName(), ParDevice.nowUs() - w0);
-            }
+        if (Par.warmGate(proto, lo, hi))
+            return;
 #endif
         ParDevice.dispatchBegins(proto);
         dispatchOne(proto, lo, hi);

@@ -824,10 +824,12 @@ class ParDevice
                 continue;
             if (k.hasPrefix(learned))
                 {
-                // <cpuUpTo>,<gpuFrom>: the GPU has won at some size.
-                u32 comma = v.indexOfByte((u8)',');
-                if (comma < v.byteLength() && !v.substringFromByte(comma + (u32)1).equals(String.withCString("-1")))
-                    return true;
+                // cpuUpTo,gpuFrom,gpusFrom,allFrom[,api]: a GPU set (one
+                // GPU, every GPU, or every device) has won at some size.
+                Array* f = v.splitOnByte((u8)',');
+                for (u32 q = (u32)1; q < (u32)4 && q < f.count(); q = q + (u32)1)
+                    if (!((String*)f.get(q)).equals(String.withCString("-1")))
+                        return true;
                 }
             else if (k.hasPrefix(user) && v.equals(String.withCString("gpu")))
                 return true;
