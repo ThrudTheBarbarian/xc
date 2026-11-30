@@ -532,7 +532,10 @@ tensor has no `data()` or `bytes()`.
 
 ### Converting
 
-The tensor cast converts both ways, from and to any element type.
+The tensor cast converts both ways, from and to any element type. It is the
+kernel of an element-wise expression, run on the CPU's threads or a GPU as
+the others are (see [Computing with block-scaled
+tensors](#computing-with-block-scaled-tensors)).
 
 Into block-scaled storage, each block's scale is 2^X with X = ⌊log2(amax)⌋ −
 emax, where amax is the largest finite magnitude in the block and emax is 8
@@ -581,9 +584,114 @@ dimension, or a constant bound that is not a multiple of B. A bound known only
 as the program runs copies without a warning. The other dimensions slice
 freely. `copy()` copies every block exactly.
 
-Block-scaled tensors take no `transpose`, `permute`, `view`, `reshape` or
-`broadcast`, no element-wise expressions and no `par` block: each is an
-error. Convert to a plain tensor first, as in `(tensor<f32, 2>)q`.
+`q.transpose()` and `q.permute(…)` are views that move the blocked dimension
+with its blocks: the result is blocked along the dimension the blocked one
+goes to, so the transpose of a `tensor<mxfp4, 2>` is a
+`tensor<mx<f4, 32, axis: 0>, 2>`, and transposing it again gives a
+`tensor<mxfp4, 2>`. The scales are permuted with the elements, and nothing is
+copied. `view`, `reshape` and `broadcast` could split or repeat a block, and
+are errors: `copy()` or convert the tensor first.
+
+A slice that is written, as the target of an assignment, must be a view:
+one that does not start and end on block boundaries along the blocked
+dimension would be a copy, and the write would be lost. A constant bound off
+a boundary, or an index on the blocked dimension, is an error as the program
+compiles; a bound known only as it runs stops the program with a report, as
+a failed bounds check does.
+
+### Computing with block-scaled tensors
+
+A block-scaled tensor is an operand of any element-wise expression, and its
+elements read as `f32`, so it mixes with any float operand by the usual
+[element type rules](#element-types). In an `f64` expression its elements are
+read in `f64`, where every element times every scale is exact. The kernel
+reads each element through its own type and scales it by its block's scale
+byte, exactly, so the result is what the same expression over `q[i, j]` gives.
+
+```c
+tensor<f32, 2> y = q * w + b;                  // q a tensor<mxfp8, 2>
+tensor<mxfp4, 2> p = (tensor<mxfp4, 2>)(a * b); // encoded block by block
+p[.., 0..64] = c[.., 0..64] * 2.0;              // two blocks of each row
+p += a;                                         // reads its own blocks
+```
+
+A block-scaled destination (a new result of a cast, a slice written in
+place, a compound assignment) is written a block at a time, never a part of
+one: the kernel computes the block's values, chooses its scale by the rule
+of [Converting](#converting), and encodes every value with that scale, so the
+stored block is what converting those values gives. It takes any float value
+(an integer tensor needs a cast); `f64` values are encoded from `f64`. A cast
+from one block-scaled format to another goes through `f32`. An operand that
+shares the destination's storage, or its scales, is copied first.
+
+The work is split on block boundaries: each work item, on the CPU's threads
+or on a GPU, writes whole blocks, so two of them never write one block. An
+`f4` destination whose blocks do not all start on a byte (an odd stride, or
+rows of odd length) is written on the calling thread.
+
+### Block-scaled tensors in par blocks
+
+A [`par` block](#in-a-par-block) may read block-scaled elements, with the
+rules for any tensor; it runs on the CPU's threads, since an element read
+follows the storage's scale bytes, which a GPU version cannot follow, and the
+compiler says so. A block that writes block-scaled elements runs serially,
+with a warning: each write re-rounds a whole block, which two work items
+could share. A tensor expression writes whole blocks in parallel, and is the
+way to fill a block-scaled tensor in parallel.
+
+### Block-scaled tensors on a GPU
+
+Every block-scaled expression has a Metal, CUDA, Vulkan and WebGPU version,
+bit for bit the CPU's: the decoding and the encoding are integer operations
+on the floats' bits, so a GPU that flushes subnormals gives the same bytes.
+The kernel passes a block-scaled tensor as two buffers, its elements and its
+scales, and par keeps each as it keeps any buffer, copying it only when the
+device's copy is out of date. Indices are 32-bit, so the Raspberry Pi 5's GPU
+runs these kernels too. Encoding `f64` values is done on the CPU.
+
+### Matrix products of block-scaled tensors
+
+`a.matmul(b)` takes a block-scaled `a`, `b` or both, rank 2. Each block-scaled
+operand is converted to `f32` (to `f64` when the other operand is
+`tensor<f64, 2>`) by a kernel that decodes it block by block, and the product
+is that type's [matrix multiply](#matrix-multiply), so it is the product of
+the operands' exact values, in tiles on the CPU's threads or a GPU. A
+transposed operand is a view, so `a.matmul(q.transpose())` decodes `q`
+blocked down its columns. The decoded copy costs one more pass and four bytes
+an element. `c.matmul(a, b)` into a block-scaled `c` is an error;
+`c[.., ..] = a.matmul(b)` encodes the product block by block.
+
+### Cost of block-scaled storage
+
+Reading an mx operand costs a scale byte and a decode for each element;
+writing an mx destination computes each block's values twice (once for the
+scale, once to encode them) and encodes each in integer steps. A
+single-element write `q[i, j] = v` costs a whole block.
+
+At 2^24 elements, in milliseconds, each the median of seven runs after a
+warm-up, writing into existing tensors (`q[.., ..] = a` encodes into an mx
+tensor, `d[.., ..] = …` writes an `f32` one). The CPU machines are the arm64
+macOS and x86-64 Linux machines of the [performance page](/compiler/performance/),
+with all their threads; the GPUs are the Mac's, through Metal, and a discrete
+NVIDIA GPU through CUDA with the tensors kept on the device
+(`XC_PAR_RESIDENT=1`), both wall times.
+
+| | arm64 CPU | x86-64 CPU | Metal | CUDA |
+|---|---|---|---|---|
+| `q[.., ..] = a`, mxfp8 | 15.1 | 12.5 | 3.4 | 1.3 |
+| `q[.., ..] = a`, mxfp4 | 14.4 | 12.3 | 3.5 | 0.8 |
+| `d[.., ..] = (tensor<f32, 2>)q`, mxfp8 | 4.8 | 3.9 | 4.5 | 0.3 |
+| `d[.., ..] = (tensor<f32, 2>)q`, mxfp4 | 5.4 | 4.2 | 4.4 | 0.3 |
+| `d[.., ..] = a * b + c`, all f32 | 1.0 | 5.3 | 5.8 | 0.5 |
+| `d[.., ..] = a * b + c`, `a` mxfp8 | 6.3 | 4.7 | 5.6 | 0.4 |
+| `d[.., ..] = a * b + c`, `a` mxfp4 | 6.8 | 5.1 | 5.0 | 0.4 |
+| `q[.., ..] = a * b + c`, mxfp8 | 23.6 | 14.9 | 5.9 | 2.3 |
+
+An mx operand moves a quarter (mxfp8) or an eighth (mxfp4) of an `f32`
+operand's bytes, which pays where an expression waits on memory (the x86-64
+CPU, the GPUs); the arm64 CPU, whose `f32` loop keeps up with its memory,
+spends the difference on decoding. Encoding is the expensive direction on
+the CPUs. The Metal times are mostly the cost of a dispatch at this size.
 
 ## Value semantics
 
@@ -733,7 +841,9 @@ CPU's, bit for bit, under the rules below.
   its shape, members or bounds (`-fbounds-check`) has no GPU version, and the
   compiler says so. Offsets and strides are 64-bit integers, so a Vulkan
   device without them (the Raspberry Pi 5's) runs tensor work on the CPU,
-  except [matrix products](#matrix-multiply), whose indices fit 32 bits.
+  except [matrix products](#matrix-multiply) and
+  [block-scaled expressions](#block-scaled-tensors-on-a-gpu), whose indices
+  fit 32 bits.
 
 ## C
 
