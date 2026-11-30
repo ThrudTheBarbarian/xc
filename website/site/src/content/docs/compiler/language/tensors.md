@@ -1,6 +1,6 @@
 ---
 title: Tensors
-description: The tensor<T, R> value type — creating, indexing, views (slices, transpose, broadcast, view and reshape), element-wise expressions with broadcasting, matrix multiply, block-scaled (MX) storage, value semantics, bounds checks, par and C.
+description: The tensor<T, R> value type — creating, indexing, views (slices, transpose, broadcast, view and reshape), element-wise expressions with broadcasting, matrix multiply, block-scaled (MX) storage, value semantics, bounds checks, par, C, and loading and saving files.
 ---
 
 A `tensor<T, R>` is an R-dimensional array of elements of type T, held as a
@@ -861,6 +861,24 @@ Tensor types appear in a library's interface like any other type: a library
 function `tensor<f32, 2> make(u64 r, u64 c)` can be called from a client that
 has only the interface. So can one that returns a view, such as
 `tensor<f32, 1> column(tensor<f32, 2> t, u64 j)` returning `t[.., j]`.
+
+## Loading and saving
+
+A `tensor<T, R>` has its element type and rank in its type. The Foundation
+class [`Tensor`](/compiler/api/tensor/) holds one whose type is known only at
+run time, and loads and saves safetensors files:
+
+```c
+#import "Tensor.xc"
+
+Map<String, Tensor>* w = Tensor.load("model.safetensors");   // throws a TensorError
+tensor<bf16, 2> m = w.get(String.withCString("embed.weight")).as<bf16, 2>();
+```
+
+`as<T, R>()` checks the element type and rank once and gives a view of the
+same storage, which for a loaded file is the mapped file itself.
+`Tensor.of(t)` wraps a `tensor<T, R>` the same way, for `Tensor.save` or a
+collection.
 
 ## Worked example
 

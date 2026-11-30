@@ -88,6 +88,7 @@ const SIDEBAR = [
 								{ label: 'SortDescriptor', slug: 'compiler/api/sortdescriptor' },
 								{ label: 'StateMachine', slug: 'compiler/api/statemachine' },
 								{ label: 'String', slug: 'compiler/api/string' },
+								{ label: 'Tensor', slug: 'compiler/api/tensor' },
 								{ label: 'UndoManager', slug: 'compiler/api/undomanager' },
 								{ label: 'Validator', slug: 'compiler/api/validator' },
 							],

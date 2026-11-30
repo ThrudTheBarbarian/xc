@@ -34,6 +34,7 @@ support/
     WebSocket.xc        ← WebSocket clients and servers over it
     Comparable.xc  Hashable.xc  Enumerable.xc  Copying.xc  Codable.xc  Error.xc   ← protocols
     Coder.xc            ← keyed archiving to JSON, with gzip
+    Tensor.xc           ← tensors typed at run time; safetensors files
     Thread.xc  Mutex.xc  Cond.xc  Sem.xc  Atomic.xc  ThreadLocal.xc  Pool.xc
     Assert.xc  Sort.xc
     Platform.xc         ← auto-included prelude
@@ -147,6 +148,7 @@ and every method grouped by task with a jump-list at the top.
 | [`WebSocket`](/compiler/api/websocket/) | WebSocket (RFC 6455) clients and servers over Socket; wss through the TLS layer |
 | [`CSV`](/compiler/api/csv/) | comma-separated values to rows and back |
 | [`Coder`](/compiler/api/coder/) | keyed archiving of an object graph to JSON, optionally gzipped |
+| [`Tensor`](/compiler/api/tensor/) | a tensor whose element type and rank are known at run time; safetensors files loaded and saved |
 
 **Protocols**: [`Comparable`](/compiler/api/comparable/), [`Hashable`](/compiler/api/hashable/), [`Enumerable`](/compiler/api/enumerable/), [`Copying`](/compiler/api/copying/), [`Codable`](/compiler/api/codable/) and [`Error`](/compiler/api/error/), the small interfaces the classes conform to.
 
