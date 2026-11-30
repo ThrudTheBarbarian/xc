@@ -954,12 +954,12 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
       if (reads)
           [t appendString:@"u32 sd = (u32)rc[zs];\n"];
       BOOL wide = [VT isEqualToString:@"f64"];
-      [t appendFormat:@"%@ am = 0;\nbool sp = false;\nfor (%@ t = 0; t < L; t++)\n{\n%@", wide ? @"u64" : @"u32", T, blockIdx(T, w, @"t", @"")];
+      [t appendFormat:@"%@ am = 0;\nu32 sp = 0;\nfor (%@ t = 0; t < L; t++)\n{\n%@", wide ? @"u64" : @"u32", T, blockIdx(T, w, @"t", @"")];
       if (wide)
           [t appendFormat:@"u64 a = _xt_fpk_bits64(%@) & 0x7FFFFFFFFFFFFFFF;\nif (a >= 0x7FF0000000000000)\n", value(@"", VT)];
       else
           [t appendFormat:@"u32 a = _xt_fpk_bits(%@) & 0x7FFFFFFF;\nif (a >= 0x7F800000)\n", value(@"", VT)];
-      [t appendFormat:@"sp = true;\nelse if (a > am)\nam = a;\n}\nu32 sc = _xt_mxk_scale%@(am, sp, %ld);\n", wide ? @"64" : @"", (long)dcode];
+      [t appendFormat:@"sp = 1;\nelse if (a > am)\nam = a;\n}\nu32 sc = _xt_mxk_scale%@(am, sp, %ld);\n", wide ? @"64" : @"", (long)dcode];
       NSString* (^enc)(NSString*) = ^NSString*(NSString* sfx) {
         return wide ? [NSString stringWithFormat:@"(u32)_xt_mx_enc(%@, (u8)sc, %ld)", value(sfx, VT), (long)dcode]
                     : [NSString stringWithFormat:@"_xt_mxk_enc(_xt_fpk_bits(%@), sc, %ld)", value(sfx, VT), (long)dcode];

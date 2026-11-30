@@ -2717,14 +2717,14 @@ class Parser
         }
         if (_tkmReads) t.appendCString("u32 sd = (u32)rc[zs];\n");
         bool wide = Parser._same(_tkmVT, "f64");
-        t.append(String.withFormat("%s am = 0;\nbool sp = false;\nfor (%s t = 0; t < L; t++)\n{\n%s", wide ? "u64" : "u32", Tc,
+        t.append(String.withFormat("%s am = 0;\nu32 sp = 0;\nfor (%s t = 0; t < L; t++)\n{\n%s", wide ? "u64" : "u32", Tc,
                                    tkmBlockIdx(T, w, String.withCString("t"), none).cString()));
         if (wide)
             t.append(String.withFormat("u64 a = _xt_fpk_bits64(%s) & 0x7FFFFFFFFFFFFFFF;\nif (a >= 0x7FF0000000000000)\n",
                                        tkmValue(none, _tkmVT).cString()));
         else
             t.append(String.withFormat("u32 a = _xt_fpk_bits(%s) & 0x7FFFFFFF;\nif (a >= 0x7F800000)\n", tkmValue(none, _tkmVT).cString()));
-        t.append(String.withFormat("sp = true;\nelse if (a > am)\nam = a;\n}\nu32 sc = _xt_mxk_scale%s(am, sp, %ld);\n", wide ? "64" : "",
+        t.append(String.withFormat("sp = 1;\nelse if (a > am)\nam = a;\n}\nu32 sc = _xt_mxk_scale%s(am, sp, %ld);\n", wide ? "64" : "",
                                    _tkmCode));
         if (_tkmF4 && par) {
             String* b = String.withCString("b");

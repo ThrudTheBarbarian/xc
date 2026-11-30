@@ -196,11 +196,11 @@ i32 _xt_mxk_emax(u32 code)
 }
 
 // The scale byte of a block whose largest finite magnitude has the f32 bits
-// am (sp: the block holds a NaN or an infinity): the OCP rule, as
+// am (sp not 0: the block holds a NaN or an infinity): the OCP rule, as
 // _xt_mx_scale.
-u32 _xt_mxk_scale(u32 am, bool sp, u32 code)
+u32 _xt_mxk_scale(u32 am, u32 sp, u32 code)
 {
-    if (sp && code >= 2)
+    if (sp != 0 && code >= 2)
         return 255;
     i32 e = (i32)(am >> 23);
     if (e == 0)
@@ -214,9 +214,9 @@ u32 _xt_mxk_scale(u32 am, bool sp, u32 code)
 }
 
 // The same from the f64 bits of the largest magnitude.
-u32 _xt_mxk_scale64(u64 am, bool sp, u32 code)
+u32 _xt_mxk_scale64(u64 am, u32 sp, u32 code)
 {
-    if (sp && code >= 2)
+    if (sp != 0 && code >= 2)
         return 255;
     i32 e = (i32)(am >> 52);
     if (e == 0)
@@ -257,9 +257,9 @@ u32 _xt_mxk_enc(u32 vb, u32 s, u32 code)
 {
     if (s == 255)
         return 0;
-    bool neg = (vb >> 31) != 0;
+    u32 neg = vb >> 31;
     u32 sign = 0;
-    if (neg)
+    if (neg != 0)
         sign = code == 2 ? 8 : 128;
     u32 a = vb & 0x7FFFFFFF;
     if (a >= 0x7F800000)
@@ -287,7 +287,7 @@ u32 _xt_mxk_enc(u32 vb, u32 s, u32 code)
         u32 k = _xt_mxk_rne(sig, ex - X + 6);
         if (k > 127)
             k = 127;
-        if (neg)
+        if (neg != 0)
             return (256 - k) & 255;
         return k;
         }
