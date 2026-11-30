@@ -10733,7 +10733,10 @@ static BOOL vecPhiInLive(XTIRFunction* fn, XTIRInsn* p, NSUInteger h, XTIRValueI
     // frame, so a param spilled to the stack lives at [sp, #frameSize + <off>].
     // Same classifier as the caller, so the offsets match exactly.
     NSMutableArray *pTypes = [[fn.paramTypes subarrayWithRange:NSMakeRange(0, userParams)] mutableCopy];
-    XTIRSymbol *hs = sArm64Aapcs64Abi ? nil : [ctx.module symbolForName:fn.name];
+    // A float-dispatch clone (`m1$fp16`) has no symbol of its own: its callers
+    // call the base, and the base's symbol carries the half marks the
+    // arguments were packed by. As the port.
+    XTIRSymbol *hs = sArm64Aapcs64Abi ? nil : [ctx.module symbolForName:(fn.simdBaseName ?: fn.name)];
     for (NSUInteger i = 0; i < userParams; i++)
         if ([self arm64Half:hs at:i])
             pTypes[i] = @"half";

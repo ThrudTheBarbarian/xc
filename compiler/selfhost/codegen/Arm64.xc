@@ -1773,7 +1773,13 @@ class Arm64
         if (fn.sretParam() && user > (u32)0)
             first = (u32)1;
         Array* types = new Array();
-        IRSymbol* hs = (_aapcs64Abi || first != (u32)0) ? (IRSymbol*)0 : symbolNamed(fn.name());
+        // A float-dispatch clone (`m1$fp16`) has no symbol of its own: its
+        // callers call the base, and the base's symbol carries the half marks
+        // the arguments were packed by. Read from the clone's own name, a half
+        // on the stack was taken as four bytes and every later one was read
+        // from the wrong place. As the reference.
+        String* hn = fn.simdBaseName() != (String*)0 ? fn.simdBaseName() : fn.name();
+        IRSymbol* hs = (_aapcs64Abi || first != (u32)0) ? (IRSymbol*)0 : symbolNamed(hn);
         for (u32 i = first; i < user; i = i + (u32)1)
             types.add(halfAt(hs, i) ? (Object*)String.withCString("H16") : (Object*)((IRValue*)fn.params().get(i)).ty());
         // A parameter that arrived on the stack lives in the CALLER's outgoing
