@@ -188,7 +188,6 @@ empty value is the same as an unset one.
 | `XC_PAR_THREADS` | a number above 0 | the machine's CPU count | how many threads a block on the CPU uses |
 | `XC_PAR_REPORT` | `1`, or `2` | off | prints where each block ran, how long it took, why it stayed on the CPU, and what `auto` measured and learned. `2` adds each tile's worker and time, and the text of a matrix product's tiled kernel |
 | `XC_PAR_WARMUP` | `0` | on | when the run will use a GPU (`XC_PAR` asks for one, or `auto` has learned that a block runs faster there), the program opens it on a thread of its own from the start of `main`, so the first block finds it open; `0` opens it when the first block needs it |
-| `XC_PAR_WARMUP_LATE` | `1` | off | a block that comes before the GPU is open runs on the CPU for that run (neither measured nor learned from) instead of waiting for it; results can then differ in their last bits from one run to the next |
 | `XC_PAR_FORGET` | `1` | off | removes the program's `par.learned`, `par.measuring` and `par.resident` records when it starts, so `auto` measures again |
 | `XC_PAR_RESIDENT` | `1`, `auto`, `0` | `auto` in a program of xc alone, else off | a CUDA card keeps a block's outputs between runs instead of copying them back: `1` every output it can, `auto` per block until the host touches one between runs (see [Arrays kept on the GPU](/compiler/language/par/#arrays-kept-on-the-gpu-between-runs)) |
 | `XC_PAR_GPU` | `cuda`, `vulkan` | CUDA where there is a CUDA card, else Vulkan | which GPU interface is used where both exist (Windows, Linux on x86-64) |

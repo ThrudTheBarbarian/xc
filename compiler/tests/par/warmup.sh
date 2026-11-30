@@ -6,9 +6,7 @@
 # other run. tests/fixtures/par_warmup.xc, built by both compilers:
 #   - XC_PAR=gpu: the report says the device was opened in the background;
 #   - XC_PAR_WARMUP=0, or XC_PAR=cpu: it is not;
-#   - 20 runs under XC_PAR=gpu give the same bits for a :goal(speed) result;
-#   - XC_PAR_WARMUP_LATE=1 (run on the CPU while the device opens) still
-#     gives the right answer.
+#   - 20 runs under XC_PAR=gpu give the same bits for a :goal(speed) result.
 # Every run prints the expected sum.
 #
 #   bash tests/par/warmup.sh
@@ -36,7 +34,6 @@ for C in xcc-xc xcc; do
     grep -q 'in the background' "$W/o" "$W/e" && { echo "FAIL warmup ($C): XC_PAR_WARMUP=0 still opened the device in the background"; fail=1; }
     run cpu XC_PAR=cpu
     grep -q 'in the background' "$W/o" "$W/e" && { echo "FAIL warmup ($C): XC_PAR=cpu opened a GPU"; fail=1; }
-    run late XC_PAR=gpu XC_PAR_WARMUP_LATE=1
     first=""
     for i in $(seq 1 20); do
         run "run $i" XC_PAR=gpu

@@ -680,8 +680,7 @@ faster there, the program opens it on a thread of its own from the start of
 `main`. The work the program does before its first block hides the wait. A
 block that comes before the GPU is open waits for it, so it runs on the same
 device, with the same results, as in any other run. `XC_PAR_WARMUP=0` turns
-this off, and `XC_PAR_WARMUP_LATE=1` runs such a block on the CPU instead of
-waiting (see [Environment variables](/compiler/usage/environment/)).
+this off (see [Environment variables](/compiler/usage/environment/)).
 
 What `auto` measures is kept, so a program measures once on a machine
 rather than on every run. It is kept in the program's own settings store (see
