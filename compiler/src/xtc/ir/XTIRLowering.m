@@ -122,7 +122,7 @@
 // Module-level state, populated during pre-scan.
 @property(nonatomic) NSMutableDictionary<NSString*, XTIRClassInfo*>* classesByName;
 @property(nonatomic) NSMutableDictionary<NSString*, XTClassDeclNode*>* classDeclsByName;
-// Functions by mangled name and by name, and returnsByValue:'s callees being
+// Functions by mangled name and by name, and declReturnsByValue:'s callees being
 // decided (#758): the port's _funcsBySym / _funcs / _rbvStack.
 @property(nonatomic) NSMutableDictionary<NSString*, XTFunctionDeclNode*>* rbvFuncsBySym;
 @property(nonatomic) NSMutableDictionary<NSString*, XTFunctionDeclNode*>* rbvFuncsByName;
@@ -2291,7 +2291,7 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
         }
     [ops addObject:[XTIROperand useWithValueId:self.memToken.valueId]];
 
-    // A callee registered returning a class instance BY VALUE (returnsByValue:)
+    // A callee registered returning a class instance BY VALUE (declReturnsByValue:)
     // hands back the aggregate, whatever the call site typed from the AST.
     XTIRSymbol* calleeSym = [self.module symbolForId:calleeSymbolId];
     if (resultType && resultType.kind == XTIRTypeKindPtr && calleeSym.function
@@ -9048,17 +9048,45 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
 // `V v(args)`), or one of its parameters that takes the class by value (an
 // instance of the function's own). Blocks, ifs and loops are walked; the port
 // walks the same ones.
-- (BOOL)returnsByValue:(NSArray<XTType*>*)rets
-                params:(nullable NSArray<XTParamNode*>*)params
-                  body:(nullable XTASTNode*)body
+//
+// A declaration with no body (a library's function or method, from its
+// interface) returns by value when the interface says so: the library decided
+// it from the body and recorded it (byValueReturn), so the client's call takes
+// the result as the library returns it. A decision made here from a body is
+// recorded on the declaration the same way, for the interface this
+// compilation writes.
+- (BOOL)declReturnsByValue:(XTASTNode*)decl
     {
+    NSArray<XTType*>* rets = nil;
+    NSArray<XTParamNode*>* params = nil;
+    XTASTNode* body = nil;
+    BOOL marked = NO;
+    if ([decl isKindOfClass:[XTFunctionDeclNode class]])
+        {
+        XTFunctionDeclNode* fd = (XTFunctionDeclNode*)decl;
+        rets = fd.returnTypes;
+        params = fd.parameters;
+        body = fd.body;
+        marked = fd.byValueReturn;
+        }
+    else if ([decl isKindOfClass:[XTMethodDeclNode class]])
+        {
+        XTMethodDeclNode* md = (XTMethodDeclNode*)decl;
+        rets = md.returnTypes;
+        params = md.parameters;
+        body = md.body;
+        marked = md.byValueReturn;
+        }
+    else
+        return NO;
     // A tensor (XTParser+Tensors.m) is a value, never a reference: returned by
-    // value whatever the body returns, and with no body at all (a library's
-    // function, from its interface). As the port.
+    // value whatever the body returns, and with no body at all. As the port.
     if (rets.count == 1 && [rets.firstObject.displayName hasPrefix:@"__tensor_"] &&
         [self valueClassForASTType:rets.firstObject])
         return YES;
-    if (!body || rets.count != 1 || ![self valueClassForASTType:rets.firstObject])
+    if (!body)
+        return marked;
+    if (rets.count != 1 || ![self valueClassForASTType:rets.firstObject])
         return NO;
     NSMutableSet<NSString*>* inst = [NSMutableSet set];
     NSString* rcls = rets.firstObject.displayName;
@@ -9070,7 +9098,13 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             [inst addObject:p.paramName];
         }
     [self rbvDeclsIn:body class:rcls into:inst];
-    return [self rbvReturnsIn:body instances:inst];
+    if (![self rbvReturnsIn:body instances:inst])
+        return NO;
+    if ([decl isKindOfClass:[XTFunctionDeclNode class]])
+        ((XTFunctionDeclNode*)decl).byValueReturn = YES;
+    else
+        ((XTMethodDeclNode*)decl).byValueReturn = YES;
+    return YES;
     }
 
 // A STATIC method call: the receiver is a class's name, not an instance
@@ -9118,8 +9152,6 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
 - (BOOL)rbvCallByValue:(XTASTNode*)e
     {
     XTASTNode* decl = nil;
-    NSArray<XTType*>* rets = nil;
-    NSArray<XTParamNode*>* params = nil;
     XTASTNode* body = nil;
     if (e.nodeKind == XTASTNodeKindCallExpr)
         {
@@ -9132,8 +9164,6 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                 fd = nil;
             }
         decl = fd;
-        rets = fd.returnTypes;
-        params = fd.parameters;
         body = fd.body;
         }
     else if (e.nodeKind == XTASTNodeKindMethodCallExpr)
@@ -9160,18 +9190,20 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             if (md && md.isStatic)
                 {
                 decl = md;
-                rets = md.returnTypes;
-                params = md.parameters;
                 body = md.body;
                 }
             }
         }
-    if (!decl || !body)
+    if (!decl)
         return NO;
+    // A library's, from its interface.
+    if (!body)
+        return [decl isKindOfClass:[XTFunctionDeclNode class]] ? ((XTFunctionDeclNode*)decl).byValueReturn
+                                                               : ((XTMethodDeclNode*)decl).byValueReturn;
     if ([self.rbvStack indexOfObjectIdenticalTo:decl] != NSNotFound)
         return NO;
     [self.rbvStack addObject:decl];
-    BOOL r = [self returnsByValue:rets params:params body:body];
+    BOOL r = [self declReturnsByValue:decl];
     [self.rbvStack removeLastObject];
     return r;
     }
@@ -20846,7 +20878,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         return YES;
         }
     XTType* astRetType = fnDecl.returnTypes.firstObject ?: [XTType voidType];
-    XTIRClassInfo* retVc = [self returnsByValue:fnDecl.returnTypes params:fnDecl.parameters body:fnDecl.body] ? [self valueClassForASTType:astRetType] : nil;
+    XTIRClassInfo* retVc = [self declReturnsByValue:fnDecl] ? [self valueClassForASTType:astRetType] : nil;
     XTIRType* irRetType = retVc ? [XTIRType aggWithLayout:retVc.instanceLayout] : [self irTypeForASTTypeQuiet:astRetType];
     if (!irRetType)
         return YES;
@@ -22829,7 +22861,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             continue;
             }
         XTType* astRet = m.returnTypes.firstObject ?: [XTType voidType];
-        XTIRClassInfo* retVc = [self returnsByValue:m.returnTypes params:m.parameters body:m.body] ? [self valueClassForASTType:astRet] : nil;
+        XTIRClassInfo* retVc = [self declReturnsByValue:m] ? [self valueClassForASTType:astRet] : nil;
         XTIRType* irRet = retVc ? [XTIRType aggWithLayout:retVc.instanceLayout] : [self irTypeForASTTypeQuiet:astRet];
         if (!irRet)
             continue; // skip-on-unsupported

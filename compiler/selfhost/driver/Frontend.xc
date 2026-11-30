@@ -1448,35 +1448,6 @@ class FeOptions
             stdExport = stdStateNames(program, ownFiles);
             stdExport.add((Hashable*)String.withCString("__xtc_va_buf"));
             }
-        if (o.emitIface())
-            {
-            String* j = IfaceWrite.jsonWithState(program, sema.vtable(), pp.ambientFiles(), cImports,
-                                                 o.classTable(), pp.stdImports(), stdState,
-                                                 o.emitLib() ? pp.ownDefines() : (Array*)0);
-            if (o.runtimeMembers() != (Array*)0)
-                {
-                // …and the root file itself, which no #import named.
-                Array* pv = pp.providedFiles();
-                String* root = o.input() == (String*)0 ? (String*)0 : o.input().lastPathComponent();
-                bool member = false, listed = false;
-                for (u32 k = (u32)0; root != (String*)0 && k < o.runtimeMembers().count(); k = k + (u32)1)
-                    if (((String*)o.runtimeMembers().get(k)).equals(root))
-                        member = true;
-                for (u32 k = (u32)0; member && k < pv.count(); k = k + (u32)1)
-                    if (((String*)pv.get(k)).equals(root))
-                        listed = true;
-                if (member && !listed)
-                    {
-                    pv.add((Object*)root);
-                    pv.sort();
-                    }
-                j = IfaceWrite.withProvides(j, pv);
-                }
-            // A library of xc alone says so (#15): its clients stay all xc.
-            if (o.emitLib() && o.pureProgram() && Frontend.onlyRuntimeLibs(o))
-                j = IfaceWrite.withPure(j);
-            o.setIfaceJson(j);
-            }
         // Where each definition came from, for the link's clash check (#663).
         if (o.emitIface())
             o.setOriginsText(Origins.table(program));
@@ -1607,6 +1578,39 @@ class FeOptions
                          lower.why() == 0 ? "?" : lower.why().cString());
             driverExit((i32)3);
             return (IRModule*)0;
+            }
+
+        // The interface, after the lowering: whether a function returns its
+        // class by value is decided there from the body (NF_BYVALUE), and a
+        // client that sees no body takes it from here. As the reference.
+        if (o.emitIface())
+            {
+            String* j = IfaceWrite.jsonWithState(program, sema.vtable(), pp.ambientFiles(), cImports,
+                                                 o.classTable(), pp.stdImports(), stdState,
+                                                 o.emitLib() ? pp.ownDefines() : (Array*)0);
+            if (o.runtimeMembers() != (Array*)0)
+                {
+                // …and the root file itself, which no #import named.
+                Array* pv = pp.providedFiles();
+                String* root = o.input() == (String*)0 ? (String*)0 : o.input().lastPathComponent();
+                bool member = false, listed = false;
+                for (u32 k = (u32)0; root != (String*)0 && k < o.runtimeMembers().count(); k = k + (u32)1)
+                    if (((String*)o.runtimeMembers().get(k)).equals(root))
+                        member = true;
+                for (u32 k = (u32)0; member && k < pv.count(); k = k + (u32)1)
+                    if (((String*)pv.get(k)).equals(root))
+                        listed = true;
+                if (member && !listed)
+                    {
+                    pv.add((Object*)root);
+                    pv.sort();
+                    }
+                j = IfaceWrite.withProvides(j, pv);
+                }
+            // A library of xc alone says so (#15): its clients stay all xc.
+            if (o.emitLib() && o.pureProgram() && Frontend.onlyRuntimeLibs(o))
+                j = IfaceWrite.withPure(j);
+            o.setIfaceJson(j);
             }
 
         return mod;

@@ -527,6 +527,8 @@ static NSUInteger sUnderPointer = 0;
     // import demands a method a class may legally omit (e.g. Object <Comparable>
     // implements the required `equals` but omits the optional `compare`).
     md.isOptional = [m[@"optional"] boolValue];
+    // Returns its class by value: the library decided it from the body.
+    md.byValueReturn = [m[@"byValue"] boolValue];
     // §4.3b: a chain-dispatched method stays marked, so a client subclass
     // trying to override it is refused rather than silently mis-slotted.
     md.isChainMethod = [m[@"chain"] boolValue];
@@ -737,6 +739,7 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
                                             location:loc];
         proto.mangledName = f[@"symbol"] ?: nm;
         proto.isExtern = [f[@"extern"] boolValue];
+        proto.byValueReturn = [f[@"byValue"] boolValue];
         [decls addObject:proto];
         }
     // GLOBALS ARE DELIBERATELY NOT IMPORTED. XTVariableDeclNode has no "external"

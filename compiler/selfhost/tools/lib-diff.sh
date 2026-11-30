@@ -35,6 +35,7 @@ echo "building xcc.xc (the xtc driver → native arm64)…"
 if [ ! -x "$WORK/xccxc" ]; then grep -a error "$WORK/build.log" | head -5; exit 1; fi
 
 LIBS="tests/arm64/emit-lib/TheLib.xc tests/arm64/emit-lib-overload/OvLib.xc
+      tests/arm64/emit-lib-byvalue/BoxLib.xc
       tests/x86_64/emit-lib/TheLib.xc
       tests/wasm32/emit-lib/TheLib.xc tests/wasm-shared/SLib.xc
       tests/crossmod/bmlib.xc tests/crossmod/blib.xc tests/crossmod/clib.xc

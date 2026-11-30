@@ -86,6 +86,10 @@ typedef NS_ENUM(NSInteger, XTStackConvention) {
 // Written `extern`, with a body or without: C may call it or define it, so a
 // 16-bit float it takes or returns travels by C's convention.
 @property(nonatomic) BOOL isExtern;
+// Returns its class by value: the lowering decides it from the body and sets
+// this, and a library's interface carries it, so a client calling a bodyless
+// declaration takes the result as the library returns it.
+@property(nonatomic) BOOL byValueReturn;
 /****************************************************************************\
 |* The host package a bodyless (imported) function binds to, set by the
 |* `#package <name>` directive in force at the declaration site. nil = the
@@ -445,6 +449,8 @@ typedef NS_ENUM(NSInteger, XTPlacement) {
 |* Needs no codegen: a method with no slot already lowers to a direct call.
 \****************************************************************************/
 @property(nonatomic) BOOL isFinal;
+// Returns its class by value, as on a function (XTFunctionDeclNode).
+@property(nonatomic) BOOL byValueReturn;
 /****************************************************************************\
 |* Declared `throws` — same effect as on a free function. Must be copied from
 |* the parsed signature or a `throw` in the body has no channel to store into.

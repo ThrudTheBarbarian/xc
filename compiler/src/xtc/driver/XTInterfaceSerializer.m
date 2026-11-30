@@ -137,6 +137,8 @@ static void appendCanonicalJSON(NSMutableString *out, id v) {
     // saw the class through its interface counted one more slot than the file
     // that defined it (#393).
     if (m.isFinal) d[@"final"] = @YES;
+    // A method that returns its class by value says so, as a function does.
+    if (m.byValueReturn) d[@"byValue"] = @YES;
     // `:operator(pattern)`, as "<shape> <names…>", so a client of a library
     // class resolves its operators (and gives up pointer arithmetic for them)
     // as the library itself does. Written only when set.
@@ -393,6 +395,11 @@ static void appendCanonicalJSON(NSMutableString *out, id v) {
             for (XTParamNode *pn in f.parameters) takesPack = takesPack || pn.paramType.isCPack;
             if (f.isExtern && takesPack)
                 fj[@"extern"] = @YES;
+            // A bare class return is a reference unless the body returns an
+            // instance; the lowering decided which from the body, and a client
+            // sees no body. Written only when set.
+            if (f.byValueReturn)
+                fj[@"byValue"] = @YES;
             [functions addObject:fj];
         } else if ([d isKindOfClass:[XTVariableDeclNode class]]) {
             XTVariableDeclNode *v = (XTVariableDeclNode *)d;

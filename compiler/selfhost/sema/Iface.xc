@@ -1034,6 +1034,9 @@ class JsonVal
         // when final, so a client calls its symbol directly and cannot override it.
         if (m.memberBool((u8*)"final"))
             md.addFlag((u32)NF_FINAL);
+        // Returns its class by value: the library decided it from the body.
+        if (m.memberBool((u8*)"byValue"))
+            md.addFlag((u32)NF_BYVALUE);
         // `:operator(pattern)`: "<shape> <names…>".
         String* opPat = m.memberStr((u8*)"operator");
         if (opPat != 0 && opPat.byteLength() > (u32)0)
@@ -1245,6 +1248,8 @@ class JsonVal
                 fd.addFlag((u32)NF_VARARGS);
             if (f.memberBool((u8*)"extern"))
                 fd.addFlag((u32)NF_EXTERN);
+            if (f.memberBool((u8*)"byValue"))
+                fd.addFlag((u32)NF_BYVALUE);
             fd.addFlag((u32)NF_EXTERNAL);
             JsonVal* ps = f.member((u8*)"params");
             if (ps != 0)

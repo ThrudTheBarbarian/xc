@@ -14812,21 +14812,30 @@ class ClassInfo
     // A bare class return type is ambiguous: `Node init() { return self; }`
     // hands back a reference. The BODY says which: a function returns by value
     // exactly when one of its returns names a stack instance it declared
-    // itself (`V v;` or `V v(args)`). Blocks, ifs and loops are walked; the
-    // reference walks the same ones.
+    // itself (`V v;` or `V v(args)`), or one of its parameters that takes the
+    // class by value. Blocks, ifs and loops are walked; the reference walks the
+    // same ones.
+    //
+    // A declaration with no body (a library's function or method, from its
+    // interface) returns by value when the interface says so: the library
+    // decided it from the body and recorded it (NF_BYVALUE), so the client's
+    // call takes the result as the library returns it. A decision made here
+    // from a body is recorded on the declaration the same way, for the
+    // interface this compilation writes.
     bool returnsByValue(Node* d, Node* body)
         {
         // A tensor (the parser's fuseTensorTypes) is a value, never a
         // reference: returned by value whatever the body returns, and with no
-        // body at all (a library's function, from its interface). As the
-        // reference.
+        // body at all. As the reference.
         if (d != 0 && d.op() != 0 && !isMultiReturn(d.op()))
             {
             String* trt = firstReturn(d.op());
             if (stripQual(trt).hasPrefix(String.withCString("__tensor_")) && valueClassOf(trt) != 0)
                 return true;
             }
-        if (d == 0 || body == 0 || isMultiReturn(d.op()))
+        if (d != 0 && body == 0)
+            return d.hasFlag((u32)NF_BYVALUE);
+        if (d == 0 || isMultiReturn(d.op()))
             return false;
         String* rt = firstReturn(d.op());
         if (valueClassOf(rt) == 0)
@@ -14842,7 +14851,10 @@ class ClassInfo
                 inst.set((Hashable*)p.name(), (Object*)p);
             }
         rbvDecls(body, stripQual(rt), inst);
-        return rbvReturns(body, inst);
+        if (!rbvReturns(body, inst))
+            return false;
+        d.addFlag((u32)NF_BYVALUE);
+        return true;
         }
 
     static bool rbvWalks(u16 k)
@@ -14926,10 +14938,15 @@ class ClassInfo
                 decl = methodDeclFor(ci, e);
                 if (decl != 0 && decl.hasFlag((u32)NF_STATIC))
                     body = methodBody(decl);
+                else
+                    decl = (Node*)0;
                 }
             }
-        if (decl == 0 || body == 0)
+        if (decl == 0)
             return false;
+        // A library's, from its interface.
+        if (body == 0)
+            return decl.hasFlag((u32)NF_BYVALUE);
         if (_rbvStack == (Array*)0)
             _rbvStack = new Array();
         for (u32 i = (u32)0; i < _rbvStack.count(); i = i + (u32)1)

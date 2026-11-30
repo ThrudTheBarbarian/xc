@@ -368,6 +368,9 @@ class IfaceWrite
         // interface counted one more slot than the file that defined it (#393).
         if (m.hasFlag((u32)NF_FINAL))
             IfaceWrite.kb(out, "final", true, true);
+        // A method that returns its class by value says so, as a function does.
+        if (m.hasFlag((u32)NF_BYVALUE))
+            IfaceWrite.kb(out, "byValue", true, true);
         // `:operator(pattern)`, as "<shape> <names…>", so a client of a library
         // class resolves its operators as the library itself does. Written only
         // when set.
@@ -832,6 +835,11 @@ class IfaceWrite
             // so a client calls it that way (only said where it matters).
             if (d.hasFlag((u32)NF_EXTERN) && IfaceWrite.takesPack(d))
                 IfaceWrite.kb(out, "extern", true, true);
+            // A bare class return is a reference unless the body returns an
+            // instance; the lowering decided which from the body, and a client
+            // sees no body. Written only when set.
+            if (d.hasFlag((u32)NF_BYVALUE))
+                IfaceWrite.kb(out, "byValue", true, true);
             IfaceWrite.kb(out, "varargs", d.hasFlag((u32)NF_VARARGS), true);
             IfaceWrite.params(out, d);
             IfaceWrite.returnsList(out, d);

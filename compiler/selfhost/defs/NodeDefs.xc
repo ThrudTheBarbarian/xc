@@ -54,6 +54,11 @@
 // On a class declaration only: the class the parser made of a par block. Its
 // bit is NF_IRQ's and NF_GOAL_SPEED's, which are on functions and loops.
 #define NF_PARBLOCK $40000
+// On a function or method declaration only: it returns its class by value.
+// The lowering decides it from the body, and a library's interface carries it
+// to a client, which sees no body. Its bit is NF_DECLLIST's, which only a
+// block carries.
+#define NF_BYVALUE $4000
 
 // Source facts (Node.src()): what the tokens said that the tree no longer
 // shows, kept in a word of their own so no reader of the flags above sees
