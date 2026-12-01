@@ -10129,11 +10129,51 @@ class X86_64
             }
         loadExt((IROperand*)n.ops().get((u32)0), (u8)'a', sgned, w);
         loadExt((IROperand*)n.ops().get((u32)1), (u8)'c', sgned, w);
+        // The most negative value divided by -1 wraps (quotient = dividend,
+        // remainder 0), where idiv would trap: a divisor of -1 negates
+        // instead. A constant divisor other than -1 needs no check.
+        bool isConst = false;
+        i64 cv = (i64)0;
+        if (sgned)
+            {
+            if (w == (u32)8)
+                isConst = constDivisor64((IROperand*)n.ops().get((u32)1), &cv);
+            else
+                {
+                i32 cv32 = (i32)0;
+                isConst = constDivisor((IROperand*)n.ops().get((u32)1), &cv32);
+                cv = (i64)cv32;
+                }
+            }
+        if (sgned && isConst && cv == (i64)-1)
+            {
+            if (rem)
+                _out.appendCString("\txor\tedx, edx\n");
+            else
+                _out.appendFormat("\tneg\t%s\n", reg((u8)'a', w).cString());
+            store(rem ? (u8)'d' : (u8)'a', n.res());
+            return;
+            }
+        u32 lbl = (u32)0;
+        bool guard = sgned && !isConst;
+        if (guard)
+            {
+            lbl = _arcLabel;
+            _arcLabel = _arcLabel + (u32)1;
+            _out.appendFormat("\tcmp\t%s, -1\n\tjne\t.L_sdiv_%lu\n", reg((u8)'c', w).cString(), lbl);
+            if (rem)
+                _out.appendCString("\txor\tedx, edx\n");
+            else
+                _out.appendFormat("\tneg\t%s\n", reg((u8)'a', w).cString());
+            _out.appendFormat("\tjmp\t.L_sdivd_%lu\n.L_sdiv_%lu:\n", lbl, lbl);
+            }
         if (sgned)
             _out.appendFormat("\t%s\n", w == (u32)8 ? "cqo" : "cdq");
         else
             _out.appendCString("\txor\tedx, edx\n");
         _out.appendFormat("\t%s\t%s\n", sgned ? "idiv" : "div", reg((u8)'c', w).cString());
+        if (guard)
+            _out.appendFormat(".L_sdivd_%lu:\n", lbl);
         store(rem ? (u8)'d' : (u8)'a', n.res());
         }
 

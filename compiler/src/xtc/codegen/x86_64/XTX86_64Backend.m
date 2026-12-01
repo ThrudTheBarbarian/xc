@@ -6787,11 +6787,44 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
             }
         [self loadExt:ops[0] into:'a' signed:sgned width:w fn:fn slot:slot out:out];
         [self loadExt:ops[1] into:'c' signed:sgned width:w fn:fn slot:slot out:out];
+        // The most negative value divided by -1 wraps (quotient = dividend,
+        // remainder 0), where idiv would trap: a divisor of -1 negates
+        // instead. A constant divisor other than -1 needs no check. As the
+        // port's emitDivRem.
+        int64_t cv = 0;
+        BOOL isConst = sgned && [self x86ConstDivisor:ops[1] fn:fn out:&cv];
+        if (isConst && w == 4)
+            cv = (int32_t)cv;
+        NSString* ra = [self reg:'a' width:w];
+        NSString* rc = [self reg:'c' width:w];
+        if (isConst && cv == -1)
+            {
+            if (rem)
+                [out appendString:@"\txor\tedx, edx\n"];
+            else
+                [out appendFormat:@"\tneg\t%@\n", ra];
+            [self store:(rem ? 'd' : 'a') into:res slot:slot out:out];
+            return;
+            }
+        BOOL guard = sgned && !isConst;
+        NSUInteger lbl = 0;
+        if (guard)
+            {
+            lbl = sArcLabel++;
+            [out appendFormat:@"\tcmp\t%@, -1\n\tjne\t.L_sdiv_%lu\n", rc, (unsigned long)lbl];
+            if (rem)
+                [out appendString:@"\txor\tedx, edx\n"];
+            else
+                [out appendFormat:@"\tneg\t%@\n", ra];
+            [out appendFormat:@"\tjmp\t.L_sdivd_%lu\n.L_sdiv_%lu:\n", (unsigned long)lbl, (unsigned long)lbl];
+            }
         if (sgned)
             [out appendFormat:@"\t%@\n", w == 8 ? @"cqo" : @"cdq"];
         else
             [out appendString:@"\txor\tedx, edx\n"];
-        [out appendFormat:@"\t%@\t%@\n", sgned ? @"idiv" : @"div", [self reg:'c' width:w]];
+        [out appendFormat:@"\t%@\t%@\n", sgned ? @"idiv" : @"div", rc];
+        if (guard)
+            [out appendFormat:@".L_sdivd_%lu:\n", (unsigned long)lbl];
         [self store:(rem ? 'd' : 'a') into:res slot:slot out:out];
         return;
         }

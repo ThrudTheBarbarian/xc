@@ -2245,9 +2245,41 @@ class Wasm32
                       : op == opUDiv ? String.withCString("div_u")
                       : op == opSRem ? String.withCString("rem_s")
                       : String.withCString("rem_u");
-            pushOperand((IROperand*)ops.get((u32)0), out);
-            pushOperand((IROperand*)ops.get((u32)1), out);
-            out.appendFormat("    %s.%s\n", Wasm32.valType(res.ty()).cString(), m.cString());
+            String* T = Wasm32.valType(res.ty());
+            IROperand* a = (IROperand*)ops.get((u32)0);
+            IROperand* b = (IROperand*)ops.get((u32)1);
+            // The most negative value divided by -1 wraps (the quotient is the
+            // dividend), where div_s traps; rem_s already gives 0. A divisor
+            // of -1 negates instead: cond ? 0 - a : a / (cond ? 1 : b). A
+            // constant divisor other than -1 needs no check.
+            if (op == opSDiv && b.kind() == (u8)OPK_IMMI) {
+                bool m1 = Wasm32.is64Ty(res.ty()) ? b.imm() == (i64)-1 : (i32)b.imm() == (i32)-1;
+                if (m1) {
+                    out.appendFormat("    %s.const 0\n", T.cString());
+                    pushOperand(a, out);
+                    out.appendFormat("    %s.sub\n", T.cString());
+                    setResult(res, true, out);
+                    return true;
+                }
+            }
+            else if (op == opSDiv) {
+                out.appendFormat("    %s.const 0\n", T.cString());
+                pushOperand(a, out);
+                out.appendFormat("    %s.sub\n", T.cString());
+                pushOperand(a, out);
+                out.appendFormat("    %s.const 1\n", T.cString());
+                pushOperand(b, out);
+                pushOperand(b, out);
+                out.appendFormat("    %s.const -1\n    %s.eq\n    select\n", T.cString(), T.cString());
+                out.appendFormat("    %s.div_s\n", T.cString());
+                pushOperand(b, out);
+                out.appendFormat("    %s.const -1\n    %s.eq\n    select\n", T.cString(), T.cString());
+                setResult(res, true, out);
+                return true;
+            }
+            pushOperand(a, out);
+            pushOperand(b, out);
+            out.appendFormat("    %s.%s\n", T.cString(), m.cString());
             setResult(res, true, out);
             return true;
         }

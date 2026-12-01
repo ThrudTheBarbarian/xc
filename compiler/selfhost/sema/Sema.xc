@@ -4569,13 +4569,15 @@ class Sema
             {
             if (b == (i64)0)
                 return (String*)0;
-            v = a / b;
+            // A divisor of -1 negates, wrapping: the most negative value
+            // stays itself, where the host's division would trap.
+            v = b == (i64)-1 ? (i64)0 - a : a / b;
             }
         else if (_isOp(op, "%"))
             {
             if (b == (i64)0)
                 return (String*)0;
-            v = a % b;
+            v = b == (i64)-1 ? (i64)0 : a % b;
             }
         else if (_isOp(op, "&"))
             v = a & b;

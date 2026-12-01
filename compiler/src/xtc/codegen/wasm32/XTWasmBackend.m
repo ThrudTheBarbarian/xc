@@ -1589,10 +1589,40 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
         NSString *m = insn.opcode == XTIROpSDiv ? @"div_s"
                     : insn.opcode == XTIROpUDiv ? @"div_u"
                     : insn.opcode == XTIROpSRem ? @"rem_s" : @"rem_u";
-        [self pushOperand:ops[0] fn:fn out:out];
-        [self pushOperand:ops[1] fn:fn out:out];
-        // wasm traps on ÷0 and INT_MIN/−1 — documented divergence (§7).
-        [out appendFormat:@"    %@.%@\n", opPrefix(res.type), m];
+        NSString *T = opPrefix(res.type);
+        XTIROperand *a = ops[0], *b = ops[1];
+        // The most negative value divided by -1 wraps (the quotient is the
+        // dividend), where div_s traps; rem_s already gives 0. A divisor of
+        // -1 negates instead: cond ? 0 - a : a / (cond ? 1 : b). A constant
+        // divisor other than -1 needs no check. As the port.
+        if (insn.opcode == XTIROpSDiv && b.kind == XTIROperandKindImmI) {
+            BOOL m1 = [T isEqualToString:@"i64"] ? b.intValue == -1 : (int32_t)b.intValue == -1;
+            if (m1) {
+                [out appendFormat:@"    %@.const 0\n", T];
+                [self pushOperand:a fn:fn out:out];
+                [out appendFormat:@"    %@.sub\n", T];
+                [self setResult:res canon:YES out:out];
+                return;
+            }
+        } else if (insn.opcode == XTIROpSDiv) {
+            [out appendFormat:@"    %@.const 0\n", T];
+            [self pushOperand:a fn:fn out:out];
+            [out appendFormat:@"    %@.sub\n", T];
+            [self pushOperand:a fn:fn out:out];
+            [out appendFormat:@"    %@.const 1\n", T];
+            [self pushOperand:b fn:fn out:out];
+            [self pushOperand:b fn:fn out:out];
+            [out appendFormat:@"    %@.const -1\n    %@.eq\n    select\n", T, T];
+            [out appendFormat:@"    %@.div_s\n", T];
+            [self pushOperand:b fn:fn out:out];
+            [out appendFormat:@"    %@.const -1\n    %@.eq\n    select\n", T, T];
+            [self setResult:res canon:YES out:out];
+            return;
+        }
+        [self pushOperand:a fn:fn out:out];
+        [self pushOperand:b fn:fn out:out];
+        // wasm traps on a zero divisor.
+        [out appendFormat:@"    %@.%@\n", T, m];
         [self setResult:res canon:YES out:out];
         return;
     }
