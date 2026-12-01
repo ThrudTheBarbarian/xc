@@ -41,6 +41,12 @@
 //     attention           scaled dot-product attention, grouped-query, causal
 //     embedding           rows of a table gathered by token id
 //     argmax              the first index of the largest logit
+//     linear              x times w^T, w f32, f16 or bf16 [out, in] as stored
+//     l2Norm              each row divided by its length
+//     rmsNormGated        rmsNorm times silu(gate) (a gated DeltaNet's norm)
+//     sigmoid             1 / (1 + exp(-x)) (an attention output gate)
+//     causalConv          a short depthwise causal convolution with its state
+//     deltaRule           one step of the gated delta rule, a state per head
 //
 // KVCache keeps the keys and values of past positions in two preallocated
 // tensors and hands out views of the filled part. Sampler draws a token from
@@ -54,7 +60,8 @@
 // operations, each rounded on its own, in the same order. The element-wise
 // parts are tensor expressions, so they run where those run (the CPU's
 // threads or a GPU) with the same bits; the row reductions (rmsNorm's sums,
-// softmax) and attention run on the CPU's threads, each sum in index order.
+// softmax) and attention run on the CPU's threads, each sum in index order;
+// linear's sums run in 64 lanes, as its comment shows.
 // Under `#goal speed` the compiler may reorder and fuse those loops.
 
 #import "Math.xc"
@@ -106,7 +113,8 @@ void _xt_inf_dim(u8* op, u8* name, u8* what, u64 got, u8* other, u64 want)
 // any view will do. The CPU's threads take rows; within a row the loops run
 // in index order.
 
-// rmsNorm's scale for each row: 1 / sqrt(sum of squares / n + eps).
+// rmsNorm's scale for each row: 1 / sqrt(sum of squares / n + eps), or with
+// `l2` set l2Norm's, 1 / sqrt(sum of squares + eps).
 class _InfRmsRows : ParChunk
     {
     f32* x;
@@ -115,6 +123,7 @@ class _InfRmsRows : ParChunk
     f32* r;
     u64 n;
     f32 eps;
+    u32 l2;
 
     void run(void)
         {
@@ -124,6 +133,7 @@ class _InfRmsRows : ParChunk
         u64 xc_ = xc;
         u64 n_ = n;
         f32 eps_ = eps;
+        bool l2_ = l2 != 0;
         for (i64 row = lo; row < hi; row++)
             {
             f32* xrow = x_ + (u64)row * xr_;
@@ -133,8 +143,10 @@ class _InfRmsRows : ParChunk
                 f32 v = xrow[k * xc_];
                 ss = ss + v * v;
                 }
-            f32 mean = ss / (f32)n_;
-            r_[row] = 1.0 / Math.sqrt(mean + eps_);
+            if (l2_)
+                r_[row] = 1.0 / Math.sqrt(ss + eps_);
+            else
+                r_[row] = 1.0 / Math.sqrt(ss / (f32)n_ + eps_);
             }
         }
     ParChunk* copyChunk(void)
@@ -146,6 +158,7 @@ class _InfRmsRows : ParChunk
         c.r = r;
         c.n = n;
         c.eps = eps;
+        c.l2 = l2;
         return (ParChunk*)c;
         }
     u8* parName(void)
@@ -538,6 +551,414 @@ class _InfAttnRows : ParChunk
         }
     }
 
+// The product x times w^T for a row of w: one work item is one output
+// feature (a row of w) for every row of x, so each row of w is read once. A
+// row's dot product is cut into 64 lanes: product j joins partial sum
+// j % 64, each partial summed in j order from +0.0, and the partials are then
+// added in lane order from +0.0. Those lanes are what lets the loop run as
+// vector operations with the order fixed (a single running sum cannot). x
+// arrives with adjacent elements in a row (the caller gathers it when not);
+// w's elements in a row are adjacent or `wc` apart.
+class _InfLinF32 : ParChunk
+    {
+    f32* x;
+    u64 xr;
+    u64 rows;
+    u64 k;
+    f32* w;
+    u64 wr;
+    u64 wc;
+    f32* o;
+    u64 orow;
+    u64 ocol;
+
+    void run(void)
+        {
+        f32* x_ = x;
+        f32* w_ = w;
+        f32* o_ = o;
+        u64 xr_ = xr;
+        u64 rows_ = rows;
+        u64 k_ = k;
+        u64 wr_ = wr;
+        u64 wc_ = wc;
+        u64 or_ = orow;
+        u64 oc_ = ocol;
+        u64 kb = k_ - k_ % 64;
+        f32* acc = new f32[64];
+        for (i64 it = lo; it < hi; it++)
+            {
+            f32* wrow = w_ + (u64)it * wr_;
+            for (u64 r = 0; r < rows_; r++)
+                {
+                f32* xrow = x_ + r * xr_;
+                for (u64 l = 0; l < 64; l++)
+                    acc[l] = 0.0;
+                if (wc_ == 1)
+                    {
+                    for (u64 j = 0; j < kb; j = j + 64)
+                        {
+                        f32* xs = xrow + j;
+                        f32* ws = wrow + j;
+                        for (u64 l = 0; l < 64; l++)
+                            acc[l] = acc[l] + xs[l] * ws[l];
+                        }
+                    }
+                else
+                    for (u64 j = 0; j < kb; j++)
+                        acc[j % 64] = acc[j % 64] + xrow[j] * wrow[j * wc_];
+                for (u64 j = kb; j < k_; j++)
+                    acc[j - kb] = acc[j - kb] + xrow[j] * wrow[j * wc_];
+                f32 s = 0.0;
+                for (u64 l = 0; l < 64; l++)
+                    s = s + acc[l];
+                o_[r * or_ + (u64)it * oc_] = s;
+                }
+            }
+        delete acc;
+        }
+    ParChunk* copyChunk(void)
+        {
+        _InfLinF32* c = new _InfLinF32();
+        c.x = x;
+        c.xr = xr;
+        c.rows = rows;
+        c.k = k;
+        c.w = w;
+        c.wr = wr;
+        c.wc = wc;
+        c.o = o;
+        c.orow = orow;
+        c.ocol = ocol;
+        return (ParChunk*)c;
+        }
+    u8* parName(void)
+        {
+        return "Inference.linear";
+        }
+    }
+
+// The same with a bf16 w, each element widened to f32 exactly.
+class _InfLinBf16 : ParChunk
+    {
+    f32* x;
+    u64 xr;
+    u64 rows;
+    u64 k;
+    bf16* w;
+    u64 wr;
+    u64 wc;
+    f32* o;
+    u64 orow;
+    u64 ocol;
+
+    void run(void)
+        {
+        f32* x_ = x;
+        bf16* w_ = w;
+        f32* o_ = o;
+        u64 xr_ = xr;
+        u64 rows_ = rows;
+        u64 k_ = k;
+        u64 wr_ = wr;
+        u64 wc_ = wc;
+        u64 or_ = orow;
+        u64 oc_ = ocol;
+        u64 kb = k_ - k_ % 64;
+        f32* acc = new f32[64];
+        for (i64 it = lo; it < hi; it++)
+            {
+            bf16* wrow = w_ + (u64)it * wr_;
+            for (u64 r = 0; r < rows_; r++)
+                {
+                f32* xrow = x_ + r * xr_;
+                for (u64 l = 0; l < 64; l++)
+                    acc[l] = 0.0;
+                if (wc_ == 1)
+                    {
+                    for (u64 j = 0; j < kb; j = j + 64)
+                        {
+                        f32* xs = xrow + j;
+                        bf16* ws = wrow + j;
+                        for (u64 l = 0; l < 64; l++)
+                            acc[l] = acc[l] + xs[l] * (f32)ws[l];
+                        }
+                    }
+                else
+                    for (u64 j = 0; j < kb; j++)
+                        acc[j % 64] = acc[j % 64] + xrow[j] * (f32)wrow[j * wc_];
+                for (u64 j = kb; j < k_; j++)
+                    acc[j - kb] = acc[j - kb] + xrow[j] * (f32)wrow[j * wc_];
+                f32 s = 0.0;
+                for (u64 l = 0; l < 64; l++)
+                    s = s + acc[l];
+                o_[r * or_ + (u64)it * oc_] = s;
+                }
+            }
+        delete acc;
+        }
+    ParChunk* copyChunk(void)
+        {
+        _InfLinBf16* c = new _InfLinBf16();
+        c.x = x;
+        c.xr = xr;
+        c.rows = rows;
+        c.k = k;
+        c.w = w;
+        c.wr = wr;
+        c.wc = wc;
+        c.o = o;
+        c.orow = orow;
+        c.ocol = ocol;
+        return (ParChunk*)c;
+        }
+    u8* parName(void)
+        {
+        return "Inference.linear";
+        }
+    }
+
+// The same with an f16 w.
+class _InfLinF16 : ParChunk
+    {
+    f32* x;
+    u64 xr;
+    u64 rows;
+    u64 k;
+    f16* w;
+    u64 wr;
+    u64 wc;
+    f32* o;
+    u64 orow;
+    u64 ocol;
+
+    void run(void)
+        {
+        f32* x_ = x;
+        f16* w_ = w;
+        f32* o_ = o;
+        u64 xr_ = xr;
+        u64 rows_ = rows;
+        u64 k_ = k;
+        u64 wr_ = wr;
+        u64 wc_ = wc;
+        u64 or_ = orow;
+        u64 oc_ = ocol;
+        u64 kb = k_ - k_ % 64;
+        f32* acc = new f32[64];
+        for (i64 it = lo; it < hi; it++)
+            {
+            f16* wrow = w_ + (u64)it * wr_;
+            for (u64 r = 0; r < rows_; r++)
+                {
+                f32* xrow = x_ + r * xr_;
+                for (u64 l = 0; l < 64; l++)
+                    acc[l] = 0.0;
+                if (wc_ == 1)
+                    {
+                    for (u64 j = 0; j < kb; j = j + 64)
+                        {
+                        f32* xs = xrow + j;
+                        f16* ws = wrow + j;
+                        for (u64 l = 0; l < 64; l++)
+                            acc[l] = acc[l] + xs[l] * (f32)ws[l];
+                        }
+                    }
+                else
+                    for (u64 j = 0; j < kb; j++)
+                        acc[j % 64] = acc[j % 64] + xrow[j] * (f32)wrow[j * wc_];
+                for (u64 j = kb; j < k_; j++)
+                    acc[j - kb] = acc[j - kb] + xrow[j] * (f32)wrow[j * wc_];
+                f32 s = 0.0;
+                for (u64 l = 0; l < 64; l++)
+                    s = s + acc[l];
+                o_[r * or_ + (u64)it * oc_] = s;
+                }
+            }
+        delete acc;
+        }
+    ParChunk* copyChunk(void)
+        {
+        _InfLinF16* c = new _InfLinF16();
+        c.x = x;
+        c.xr = xr;
+        c.rows = rows;
+        c.k = k;
+        c.w = w;
+        c.wr = wr;
+        c.wc = wc;
+        c.o = o;
+        c.orow = orow;
+        c.ocol = ocol;
+        return (ParChunk*)c;
+        }
+    u8* parName(void)
+        {
+        return "Inference.linear";
+        }
+    }
+
+// One step of the gated delta rule for each value head: work item h decays
+// the head's state, reads it at the key, writes the correction, and reads
+// the result at the query. With S the head's state [dk, dv], kq the key head
+// h / group:
+//
+//     e = exp(g[h]); S[i, j] = S[i, j] * e
+//     kv[j] = sum over i in order, from +0.0, of S[i, j] * k[kq, i]
+//     d[j] = (v[h, j] - kv[j]) * beta[h]
+//     S[i, j] = S[i, j] + k[kq, i] * d[j]
+//     out[h, j] = sum over i in order, from +0.0, of S[i, j] * q[kq, i]
+//
+// Each pass runs along j for each i, so with a state whose j stride is 1 the
+// inner loops are element-wise and each sum keeps its order.
+class _InfDeltaRows : ParChunk
+    {
+    f32* q;
+    u64 qh;
+    u64 qt;
+    f32* k;
+    u64 kh;
+    u64 kt;
+    f32* v;
+    u64 vh;
+    u64 vt;
+    f32* g;
+    u64 gs;
+    f32* beta;
+    u64 bs;
+    f32* s;
+    u64 sh;
+    u64 si;
+    u64 sj;
+    f32* o;
+    u64 oh;
+    u64 ot;
+    u64 dk;
+    u64 dv;
+    u64 group;
+
+    void run(void)
+        {
+        f32* q_ = q;
+        f32* k_ = k;
+        f32* v_ = v;
+        f32* s_ = s;
+        f32* o_ = o;
+        u64 qh_ = qh;
+        u64 qt_ = qt;
+        u64 kh_ = kh;
+        u64 kt_ = kt;
+        u64 vh_ = vh;
+        u64 vt_ = vt;
+        u64 sh_ = sh;
+        u64 si_ = si;
+        u64 sj_ = sj;
+        u64 oh_ = oh;
+        u64 ot_ = ot;
+        u64 dk_ = dk;
+        u64 dv_ = dv;
+        u64 group_ = group;
+        f32* kv = new f32[dv_];
+        f32* dd = new f32[dv_];
+        f32* acc = new f32[dv_];
+        for (i64 item = lo; item < hi; item++)
+            {
+            u64 h = (u64)item;
+            u64 kq = h / group_;
+            f32* kr = k_ + kq * kh_;
+            f32* qr = q_ + kq * qh_;
+            f32* vr = v_ + h * vh_;
+            f32* sm = s_ + h * sh_;
+            f32 e = Math.exp(g[h * gs]);
+            f32 bt = beta[h * bs];
+            for (u64 j = 0; j < dv_; j++)
+                kv[j] = 0.0;
+            for (u64 i = 0; i < dk_; i++)
+                {
+                f32* row = sm + i * si_;
+                f32 ki = kr[i * kt_];
+                if (sj_ == 1)
+                    for (u64 j = 0; j < dv_; j++)
+                        {
+                        f32 x = row[j] * e;
+                        row[j] = x;
+                        kv[j] = kv[j] + x * ki;
+                        }
+                else
+                    for (u64 j = 0; j < dv_; j++)
+                        {
+                        f32 x = row[j * sj_] * e;
+                        row[j * sj_] = x;
+                        kv[j] = kv[j] + x * ki;
+                        }
+                }
+            for (u64 j = 0; j < dv_; j++)
+                {
+                dd[j] = (vr[j * vt_] - kv[j]) * bt;
+                acc[j] = 0.0;
+                }
+            for (u64 i = 0; i < dk_; i++)
+                {
+                f32* row = sm + i * si_;
+                f32 ki = kr[i * kt_];
+                f32 qi = qr[i * qt_];
+                if (sj_ == 1)
+                    for (u64 j = 0; j < dv_; j++)
+                        {
+                        f32 x = row[j] + ki * dd[j];
+                        row[j] = x;
+                        acc[j] = acc[j] + x * qi;
+                        }
+                else
+                    for (u64 j = 0; j < dv_; j++)
+                        {
+                        f32 x = row[j * sj_] + ki * dd[j];
+                        row[j * sj_] = x;
+                        acc[j] = acc[j] + x * qi;
+                        }
+                }
+            f32* orow = o_ + h * oh_;
+            for (u64 j = 0; j < dv_; j++)
+                orow[j * ot_] = acc[j];
+            }
+        delete kv;
+        delete dd;
+        delete acc;
+        }
+    ParChunk* copyChunk(void)
+        {
+        _InfDeltaRows* c = new _InfDeltaRows();
+        c.q = q;
+        c.qh = qh;
+        c.qt = qt;
+        c.k = k;
+        c.kh = kh;
+        c.kt = kt;
+        c.v = v;
+        c.vh = vh;
+        c.vt = vt;
+        c.g = g;
+        c.gs = gs;
+        c.beta = beta;
+        c.bs = bs;
+        c.s = s;
+        c.sh = sh;
+        c.si = si;
+        c.sj = sj;
+        c.o = o;
+        c.oh = oh;
+        c.ot = ot;
+        c.dk = dk;
+        c.dv = dv;
+        c.group = group;
+        return (ParChunk*)c;
+        }
+    u8* parName(void)
+        {
+        return "Inference.deltaRule";
+        }
+    }
+
 // ── The operations ─────────────────────────────────────────────────────────
 
 class Inference
@@ -570,6 +991,7 @@ class Inference
         c.r = r.data();
         c.n = n;
         c.eps = eps;
+        c.l2 = 0;
         _xt_tensor_run((ParChunk*)c, (i64)rows, rows * n, false);
         return r;
         }
@@ -879,6 +1301,353 @@ class Inference
         {
         tensor<f32, 2> out = new tensor<f32, 2>(ids.shape(0), table.shape(1));
         Inference.embedding(out, table, ids);
+        return out;
+        }
+
+    // ── linear ───────────────────────────────────────────────────────────
+    //
+    // out [rows, n] = x [rows, k] times the transpose of w [n, k], the layout
+    // of a Hugging Face weight ([out features, in features]). An f16 or bf16
+    // w is widened to f32 exactly, element by element, so a checkpoint's
+    // weights are used where they are mapped, with no f32 copy. Each output
+    // element's sum runs in 64 lanes:
+    //
+    //     f32 acc[64] = +0.0;
+    //     for (j = 0; j < k; j++) acc[j % 64] = acc[j % 64] + x[r, j] * (f32)w[o, j];
+    //     f32 s = 0.0;
+    //     for (l = 0; l < 64; l++) s = s + acc[l];
+    //     out[r, o] = s;
+    //
+    // One work item is one row of w (an output feature) for every row of x,
+    // on the CPU's threads. `out` may share x's storage (x is then copied
+    // first).
+    static u64 _extent(u64 rows, u64 rs, u64 cols, u64 cs)
+        {
+        if (rows == 0 || cols == 0)
+            return 0;
+        return (rows - 1) * rs + (cols - 1) * cs + 1;
+        }
+    static tensor<f32, 2> _linX(tensor<f32, 2> out, tensor<f32, 2> x, u64 n, u64 kw)
+        {
+        u8* op = "Inference.linear";
+        _xt_inf_dim(op, "a row of w", "elements", kw, "a row of x", x.shape(1));
+        _xt_inf_dim(op, "out", "rows", out.shape(0), "x", x.shape(0));
+        _xt_inf_dim(op, "a row of out", "elements", out.shape(1), "w's rows", n);
+        f32* xp = x.data();
+        f32* op_ = out.data();
+        u64 xe = Inference._extent(x.shape(0), x.stride(0), x.shape(1), x.stride(1));
+        u64 oe = Inference._extent(out.shape(0), out.stride(0), out.shape(1), out.stride(1));
+        bool apart = xe == 0 || oe == 0 || xp + xe <= op_ || op_ + oe <= xp;
+        if (x.stride(1) == 1 && apart)
+            return x;
+        tensor<f32, 2> xc = new tensor<f32, 2>(x.shape(0), x.shape(1));
+        xc[.., ..] = x;
+        return xc;
+        }
+    static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> w)
+        {
+        tensor<f32, 2> xs = Inference._linX(out, x, w.shape(0), w.shape(1));
+        u64 n = w.shape(0);
+        if (n == 0 || x.shape(0) == 0)
+            return;
+        _InfLinF32* c = new _InfLinF32();
+        c.x = xs.data();
+        c.xr = xs.stride(0);
+        c.rows = xs.shape(0);
+        c.k = xs.shape(1);
+        c.w = w.data();
+        c.wr = w.stride(0);
+        c.wc = w.stride(1);
+        c.o = out.data();
+        c.orow = out.stride(0);
+        c.ocol = out.stride(1);
+        _xt_tensor_run((ParChunk*)c, (i64)n, n * xs.shape(0) * xs.shape(1), false);
+        }
+    static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 2> w)
+        {
+        tensor<f32, 2> xs = Inference._linX(out, x, w.shape(0), w.shape(1));
+        u64 n = w.shape(0);
+        if (n == 0 || x.shape(0) == 0)
+            return;
+        _InfLinBf16* c = new _InfLinBf16();
+        c.x = xs.data();
+        c.xr = xs.stride(0);
+        c.rows = xs.shape(0);
+        c.k = xs.shape(1);
+        c.w = w.data();
+        c.wr = w.stride(0);
+        c.wc = w.stride(1);
+        c.o = out.data();
+        c.orow = out.stride(0);
+        c.ocol = out.stride(1);
+        _xt_tensor_run((ParChunk*)c, (i64)n, n * xs.shape(0) * xs.shape(1), false);
+        }
+    static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f16, 2> w)
+        {
+        tensor<f32, 2> xs = Inference._linX(out, x, w.shape(0), w.shape(1));
+        u64 n = w.shape(0);
+        if (n == 0 || x.shape(0) == 0)
+            return;
+        _InfLinF16* c = new _InfLinF16();
+        c.x = xs.data();
+        c.xr = xs.stride(0);
+        c.rows = xs.shape(0);
+        c.k = xs.shape(1);
+        c.w = w.data();
+        c.wr = w.stride(0);
+        c.wc = w.stride(1);
+        c.o = out.data();
+        c.orow = out.stride(0);
+        c.ocol = out.stride(1);
+        _xt_tensor_run((ParChunk*)c, (i64)n, n * xs.shape(0) * xs.shape(1), false);
+        }
+    static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<f32, 2> w)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), w.shape(0));
+        Inference.linear(out, x, w);
+        return out;
+        }
+    static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<bf16, 2> w)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), w.shape(0));
+        Inference.linear(out, x, w);
+        return out;
+        }
+    static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<f16, 2> w)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), w.shape(0));
+        Inference.linear(out, x, w);
+        return out;
+        }
+
+    // ── l2Norm, rmsNormGated, sigmoid ────────────────────────────────────
+    //
+    // l2Norm: each row of x [rows, n] divided by its length,
+    //
+    //     f32 ss = 0.0;
+    //     for (k = 0; k < n; k++) ss = ss + x[i, k] * x[i, k];
+    //     f32 r = 1.0 / Math.sqrt(ss + eps);
+    //     for (k = 0; k < n; k++) out[i, k] = x[i, k] * r;
+    //
+    // rmsNormGated: rmsNorm's row scale r (as rmsNorm computes it), then
+    //
+    //     out[i, k] = x[i, k] * r * (f32)weight[k] * (gate[i, k] / (1.0 + Math.exp(-gate[i, k])))
+    //
+    // the output norm of a gated DeltaNet layer. sigmoid: 1.0 / (1.0 +
+    // Math.exp(-x)), an attention output gate. `out` may be x.
+    static void l2Norm(tensor<f32, 2> out, tensor<f32, 2> x, f32 eps)
+        {
+        u64 rows = x.shape(0);
+        u64 n = x.shape(1);
+        _xt_inf_dim("Inference.l2Norm", "out", "rows", out.shape(0), "x", rows);
+        _xt_inf_dim("Inference.l2Norm", "a row of out", "elements", out.shape(1), "a row of x", n);
+        if (n == 0 || rows == 0)
+            return;
+        tensor<f32, 2> r = new tensor<f32, 2>(rows, 1);
+        _InfRmsRows* c = new _InfRmsRows();
+        c.x = x.data();
+        c.xr = x.stride(0);
+        c.xc = x.stride(1);
+        c.r = r.data();
+        c.n = n;
+        c.eps = eps;
+        c.l2 = 1;
+        _xt_tensor_run((ParChunk*)c, (i64)rows, rows * n, false);
+        out[.., ..] = x * r;
+        }
+    static tensor<f32, 2> l2Norm(tensor<f32, 2> x, f32 eps)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), x.shape(1));
+        Inference.l2Norm(out, x, eps);
+        return out;
+        }
+    static void _gateCheck(tensor<f32, 2> x, tensor<f32, 2> gate)
+        {
+        _xt_inf_dim("Inference.rmsNormGated", "gate", "rows", gate.shape(0), "x", x.shape(0));
+        _xt_inf_dim("Inference.rmsNormGated", "a row of gate", "elements", gate.shape(1), "a row of x", x.shape(1));
+        }
+    static void rmsNormGated(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 1> weight, tensor<f32, 2> gate, f32 eps)
+        {
+        Inference._gateCheck(x, gate);
+        tensor<f32, 2> r = Inference._rmsScale(out, x, weight.shape(0), eps);
+        out[.., ..] = x * r * weight * (gate / (1.0 + Math.exp(-gate)));
+        }
+    static void rmsNormGated(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 1> weight, tensor<f32, 2> gate, f32 eps)
+        {
+        Inference._gateCheck(x, gate);
+        tensor<f32, 2> r = Inference._rmsScale(out, x, weight.shape(0), eps);
+        out[.., ..] = x * r * weight * (gate / (1.0 + Math.exp(-gate)));
+        }
+    static tensor<f32, 2> rmsNormGated(tensor<f32, 2> x, tensor<f32, 1> weight, tensor<f32, 2> gate, f32 eps)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), x.shape(1));
+        Inference.rmsNormGated(out, x, weight, gate, eps);
+        return out;
+        }
+    static tensor<f32, 2> rmsNormGated(tensor<f32, 2> x, tensor<bf16, 1> weight, tensor<f32, 2> gate, f32 eps)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), x.shape(1));
+        Inference.rmsNormGated(out, x, weight, gate, eps);
+        return out;
+        }
+    static void sigmoid(tensor<f32, 2> out, tensor<f32, 2> x)
+        {
+        out[.., ..] = 1.0 / (1.0 + Math.exp(-x));
+        }
+    static tensor<f32, 2> sigmoid(tensor<f32, 2> x)
+        {
+        return 1.0 / (1.0 + Math.exp(-x));
+        }
+
+    // ── causalConv ───────────────────────────────────────────────────────
+    //
+    // A depthwise causal convolution over time, one position after another:
+    // x and out [seq, channels], weight [channels, width], and state
+    // [channels, width - 1] holding each channel's previous width - 1
+    // inputs, oldest first (zero before the first position). For each
+    // position s, each channel c:
+    //
+    //     f32 a = 0.0;
+    //     for (j = 0; j < width - 1; j++) a = a + state[c, j] * weight[c, j];
+    //     a = a + x[s, c] * weight[c, width - 1];
+    //     state[c, ..] moves one place towards 0 and takes x[s, c] last;
+    //     out[s, c] = a;
+    //
+    // so a run over a prompt and the same positions one at a time give the
+    // same bits, and the state carries on to the next call. A checkpoint's
+    // [channels, 1, width] weight is viewed as [channels, width]. `out` may be
+    // x. The activation (silu in a gated DeltaNet layer) is the caller's.
+    static void causalConv(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> weight, tensor<f32, 2> state)
+        {
+        u8* op = "Inference.causalConv";
+        u64 seq = x.shape(0);
+        u64 ch = x.shape(1);
+        u64 width = weight.shape(1);
+        _xt_inf_dim(op, "weight", "channels", weight.shape(0), "x", ch);
+        if (width == 0)
+            _xt_inf_fail(op, "the weight has ", 0, " taps for each of ", ch, " channels; it needs at least 1");
+        _xt_inf_dim(op, "state", "channels", state.shape(0), "x", ch);
+        _xt_inf_dim(op, "a row of state", "elements", state.shape(1), "the weight's width less one", width - 1);
+        _xt_inf_dim(op, "out", "positions", out.shape(0), "x", seq);
+        _xt_inf_dim(op, "a row of out", "elements", out.shape(1), "a row of x", ch);
+        f32* xp = x.data();
+        f32* wp = weight.data();
+        f32* sp = state.data();
+        f32* opp = out.data();
+        u64 xs = x.stride(0);
+        u64 xc = x.stride(1);
+        u64 wr = weight.stride(0);
+        u64 wc = weight.stride(1);
+        u64 sr = state.stride(0);
+        u64 sc = state.stride(1);
+        u64 os = out.stride(0);
+        u64 oc = out.stride(1);
+        u64 last = width - 1;
+        for (u64 s = 0; s < seq; s++)
+            for (u64 c = 0; c < ch; c++)
+                {
+                f32* st = sp + c * sr;
+                f32* wt = wp + c * wr;
+                f32 xv = xp[s * xs + c * xc];
+                f32 a = 0.0;
+                for (u64 j = 0; j < last; j++)
+                    a = a + st[j * sc] * wt[j * wc];
+                a = a + xv * wt[last * wc];
+                for (u64 j = 0; j + 1 < last; j++)
+                    st[j * sc] = st[(j + 1) * sc];
+                if (last > 0)
+                    st[(last - 1) * sc] = xv;
+                opp[s * os + c * oc] = a;
+                }
+        }
+    static void causalConv(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 2> weight, tensor<f32, 2> state)
+        {
+        tensor<f32, 2> wf = new tensor<f32, 2>(weight.shape(0), weight.shape(1));
+        wf[.., ..] = weight;
+        Inference.causalConv(out, x, wf, state);
+        }
+    static tensor<f32, 2> causalConv(tensor<f32, 2> x, tensor<f32, 2> weight, tensor<f32, 2> state)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), x.shape(1));
+        Inference.causalConv(out, x, weight, state);
+        return out;
+        }
+    static tensor<f32, 2> causalConv(tensor<f32, 2> x, tensor<bf16, 2> weight, tensor<f32, 2> state)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), x.shape(1));
+        Inference.causalConv(out, x, weight, state);
+        return out;
+        }
+
+    // ── deltaRule ────────────────────────────────────────────────────────
+    //
+    // One position of a gated DeltaNet layer's recurrence. q and k [keyHeads,
+    // dk], v and out [valueHeads, dv], g and beta [valueHeads], state
+    // [valueHeads, dk, dv]; valueHeads is a multiple of keyHeads, and value
+    // head h reads key head h / (valueHeads / keyHeads). g is the log of the
+    // decay (exp(g) multiplies the state), beta the write strength. For head
+    // h, S = state[h], kq its key head:
+    //
+    //     f32 e = Math.exp(g[h]);
+    //     S[i, j] = S[i, j] * e;
+    //     kv[j] = sum over i in order, from +0.0, of S[i, j] * k[kq, i];
+    //     d[j] = (v[h, j] - kv[j]) * beta[h];
+    //     S[i, j] = S[i, j] + k[kq, i] * d[j];
+    //     out[h, j] = sum over i in order, from +0.0, of S[i, j] * q[kq, i];
+    //
+    // The state is updated in place. q and k arrive as the layer uses them
+    // (Qwen3.5 and Qwen3-Next divide each by its length and q by
+    // sqrt(dk) first). One work item is one value head, on the CPU's threads.
+    static void deltaRule(tensor<f32, 2> out, tensor<f32, 2> q, tensor<f32, 2> k, tensor<f32, 2> v, tensor<f32, 1> g, tensor<f32, 1> beta, tensor<f32, 3> state)
+        {
+        u8* op = "Inference.deltaRule";
+        u64 kh = k.shape(0);
+        u64 dk = k.shape(1);
+        u64 vh = v.shape(0);
+        u64 dv = v.shape(1);
+        if (kh == 0 || vh % kh != 0)
+            _xt_inf_fail(op, "v has ", vh, " heads, which is not a multiple of k's ", kh, "");
+        _xt_inf_dim(op, "q", "heads", q.shape(0), "k", kh);
+        _xt_inf_dim(op, "a row of q", "elements", q.shape(1), "a row of k", dk);
+        _xt_inf_dim(op, "g", "elements", g.shape(0), "v's heads", vh);
+        _xt_inf_dim(op, "beta", "elements", beta.shape(0), "v's heads", vh);
+        _xt_inf_dim(op, "state", "heads", state.shape(0), "v", vh);
+        _xt_inf_dim(op, "state", "rows", state.shape(1), "a row of k", dk);
+        _xt_inf_dim(op, "a row of state", "elements", state.shape(2), "a row of v", dv);
+        _xt_inf_dim(op, "out", "heads", out.shape(0), "v", vh);
+        _xt_inf_dim(op, "a row of out", "elements", out.shape(1), "a row of v", dv);
+        if (vh == 0 || dv == 0)
+            return;
+        _InfDeltaRows* c = new _InfDeltaRows();
+        c.q = q.data();
+        c.qh = q.stride(0);
+        c.qt = q.stride(1);
+        c.k = k.data();
+        c.kh = k.stride(0);
+        c.kt = k.stride(1);
+        c.v = v.data();
+        c.vh = v.stride(0);
+        c.vt = v.stride(1);
+        c.g = g.data();
+        c.gs = g.stride(0);
+        c.beta = beta.data();
+        c.bs = beta.stride(0);
+        c.s = state.data();
+        c.sh = state.stride(0);
+        c.si = state.stride(1);
+        c.sj = state.stride(2);
+        c.o = out.data();
+        c.oh = out.stride(0);
+        c.ot = out.stride(1);
+        c.dk = dk;
+        c.dv = dv;
+        c.group = vh / kh;
+        _xt_tensor_run((ParChunk*)c, (i64)vh, vh * dk * dv * 4, false);
+        }
+    static tensor<f32, 2> deltaRule(tensor<f32, 2> q, tensor<f32, 2> k, tensor<f32, 2> v, tensor<f32, 1> g, tensor<f32, 1> beta, tensor<f32, 3> state)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(v.shape(0), v.shape(1));
+        Inference.deltaRule(out, q, k, v, g, beta, state);
         return out;
         }
 
