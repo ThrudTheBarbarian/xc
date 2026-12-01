@@ -121,9 +121,118 @@ i32 munmap(pointer addr, u64 len);
 
 #define _TENSOR_DTYPES 20
 #define _TENSOR_NONE 255
+#define _TENSOR_GGML 32    // the code of ggml block type g is 32 + g
+#define _GGML_TYPES 42
+
+// Is c the code of a ggml block type (Q4_K, ...)?
+bool _tensor_blocks(u32 c)
+    {
+    return c >= _TENSOR_GGML && c < _TENSOR_GGML + _GGML_TYPES;
+    }
+
+// ggml's types, by number: the name, the elements a block holds and the bytes
+// it takes (0 for a number ggml does not use, or no longer reads).
+u8* _ggml_name(u32 g)
+    {
+    if (g == 0) return "F32";
+    if (g == 1) return "F16";
+    if (g == 2) return "Q4_0";
+    if (g == 3) return "Q4_1";
+    if (g == 6) return "Q5_0";
+    if (g == 7) return "Q5_1";
+    if (g == 8) return "Q8_0";
+    if (g == 9) return "Q8_1";
+    if (g == 10) return "Q2_K";
+    if (g == 11) return "Q3_K";
+    if (g == 12) return "Q4_K";
+    if (g == 13) return "Q5_K";
+    if (g == 14) return "Q6_K";
+    if (g == 15) return "Q8_K";
+    if (g == 16) return "IQ2_XXS";
+    if (g == 17) return "IQ2_XS";
+    if (g == 18) return "IQ3_XXS";
+    if (g == 19) return "IQ1_S";
+    if (g == 20) return "IQ4_NL";
+    if (g == 21) return "IQ3_S";
+    if (g == 22) return "IQ2_S";
+    if (g == 23) return "IQ4_XS";
+    if (g == 24) return "I8";
+    if (g == 25) return "I16";
+    if (g == 26) return "I32";
+    if (g == 27) return "I64";
+    if (g == 28) return "F64";
+    if (g == 29) return "IQ1_M";
+    if (g == 30) return "BF16";
+    if (g == 34) return "TQ1_0";
+    if (g == 35) return "TQ2_0";
+    if (g == 39) return "MXFP4";
+    if (g == 40) return "NVFP4";
+    if (g == 41) return "Q1_0";
+    return "";
+    }
+
+u64 _ggml_block(u32 g)
+    {
+    if (g >= _GGML_TYPES || _ggml_name(g)[0] == 0) return 0;
+    if (g <= 1 || (g >= 24 && g <= 28) || g == 30) return 1;
+    if (g <= 9 || g == 20 || g == 39) return 32;
+    if (g == 40) return 64;
+    if (g == 41) return 128;
+    return 256;
+    }
+
+u64 _ggml_bytes(u32 g)
+    {
+    if (g == 0 || g == 26) return 4;
+    if (g == 1 || g == 25 || g == 30) return 2;
+    if (g == 24) return 1;
+    if (g == 27 || g == 28) return 8;
+    if (g == 2 || g == 20) return 18;
+    if (g == 3) return 20;
+    if (g == 6) return 22;
+    if (g == 7) return 24;
+    if (g == 8) return 34;
+    if (g == 9) return 36;
+    if (g == 10) return 84;
+    if (g == 11 || g == 21) return 110;
+    if (g == 12) return 144;
+    if (g == 13) return 176;
+    if (g == 14) return 210;
+    if (g == 15) return 292;
+    if (g == 16 || g == 35) return 66;
+    if (g == 17) return 74;
+    if (g == 18) return 98;
+    if (g == 19) return 50;
+    if (g == 22) return 82;
+    if (g == 23) return 136;
+    if (g == 29) return 56;
+    if (g == 34) return 54;
+    if (g == 39) return 17;
+    if (g == 40) return 36;
+    if (g == 41) return 18;
+    return 0;
+    }
+
+// The dtype a ggml type loads as: the safetensors dtype of a plain type, MXFP4
+// none (it loads as mxfp4), every other block type 32 + g.
+u32 _ggml_code(u32 g)
+    {
+    if (g == 0) return 15;
+    if (g == 1) return 11;
+    if (g == 30) return 12;
+    if (g == 28) return 17;
+    if (g == 24) return 5;
+    if (g == 25) return 9;
+    if (g == 26) return 13;
+    if (g == 27) return 18;
+    if (g == 39) return _TENSOR_NONE;
+    return _TENSOR_GGML + g;
+    }
 
 u8* _tensor_dtype_name(u32 c)
     {
+    if (_tensor_blocks(c))
+        return _ggml_name(c - _TENSOR_GGML);
     if (c == 0) return "BOOL";
     if (c == 1) return "F4";
     if (c == 2) return "F6_E2M3";
@@ -149,6 +258,7 @@ u8* _tensor_dtype_name(u32 c)
 
 u64 _tensor_dtype_bits(u32 c)
     {
+    if (_tensor_blocks(c)) return 0;
     if (c == 1) return 4;
     if (c == 2 || c == 3) return 6;
     if (c <= 8) return 8;
@@ -276,17 +386,23 @@ class _TensorFile
     // The file at `path`, mapped or opened; a TensorError when it cannot be.
     static _TensorFile* opened(String* path) throws
         {
+        return _TensorFile.openedAs(path, false);
+        }
+
+    // The same, its messages naming GGUF when `gguf`.
+    static _TensorFile* openedAs(String* path, bool gguf) throws
+        {
         _TensorFile* f = new _TensorFile();
 #if OS_windows
         // GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL.
         u64 h = CreateFileA(path.cString(), (u32)$80000000, 1, (pointer)0, 3, $80, 0);
         if (h == (u64)0 - (u64)1)
-            throw new TensorError(Tensor._fileMessage(path, "cannot be opened"));
+            throw new TensorError(Tensor._openMessage(path, "cannot be opened", gguf));
         i64 size = 0;
         if (GetFileSizeEx(h, &size) == 0)
             {
             CloseHandle(h);
-            throw new TensorError(Tensor._fileMessage(path, "cannot be read"));
+            throw new TensorError(Tensor._openMessage(path, "cannot be read", gguf));
             }
         f.fileSize = (u64)size;
         if (f.fileSize >= 8)
@@ -300,19 +416,19 @@ class _TensorFile
                 }
             CloseHandle(h);
             if (f.base == (u8*)0)
-                throw new TensorError(Tensor._fileMessage(path, "cannot be mapped"));
+                throw new TensorError(Tensor._openMessage(path, "cannot be mapped", gguf));
             }
         else
             CloseHandle(h);
 #elif OS_unix
         i32 fd = open(path.cString(), 0);
         if (fd < 0)
-            throw new TensorError(Tensor._fileMessage(path, "cannot be opened"));
+            throw new TensorError(Tensor._openMessage(path, "cannot be opened", gguf));
         i64 size = lseek(fd, 0, 2);
         if (size < 0)
             {
             close(fd);
-            throw new TensorError(Tensor._fileMessage(path, "cannot be read"));
+            throw new TensorError(Tensor._openMessage(path, "cannot be read", gguf));
             }
         f.fileSize = (u64)size;
         if (f.fileSize >= 8)
@@ -327,7 +443,7 @@ class _TensorFile
             pointer p = mmap((pointer)0, f.fileSize, 3, flags, fd, 0);
             close(fd);
             if (p == (pointer)0 || (i64)(u64)p == -1)
-                throw new TensorError(Tensor._fileMessage(path, "cannot be mapped"));
+                throw new TensorError(Tensor._openMessage(path, "cannot be mapped", gguf));
             f.base = (u8*)p;
             }
         else
@@ -339,7 +455,7 @@ class _TensorFile
             {
             if (h >= 0)
                 _xt_file_close(h);
-            throw new TensorError(Tensor._fileMessage(path, "cannot be opened"));
+            throw new TensorError(Tensor._openMessage(path, "cannot be opened", gguf));
             }
         f.fileSize = (u64)size;
         f.handle = h;
@@ -405,6 +521,7 @@ class _TensorEntry
     {
     String* name;
     u32 code;
+    u32 ggml;      // the ggml type of a GGUF file's tensor
     u64 rank;
     u64 shape[8];
     u64 count;
@@ -929,12 +1046,14 @@ class Tensor
     u64 _sstride[8];
     TensorStorage* _storage;
     Map<String, String>* _metadata;
+    i32 _ggml;             // the ggml type of a tensor loaded from GGUF, else -1
 
     void init(void)
         {
         _name = String.withCString("");
         _code = _TENSOR_NONE;
         _metadata = new Map();
+        _ggml = -1;
         }
 
     // ── What it holds ────────────────────────────────────────────────────
@@ -994,9 +1113,36 @@ class Tensor
         return c;
         }
 
-    // The size of one element in bits.
+    // The ggml type of a tensor loaded from a GGUF file (0 F32, 12 Q4_K,
+    // ...), else -1.
+    i32 ggmlType(void)
+        {
+        return _ggml;
+        }
+
+    // How many elements one block of a ggml block type holds (256 for Q4_K),
+    // else 1.
+    u64 blockLength(void)
+        {
+        if (_tensor_blocks(_code))
+            return _ggml_block(_code - _TENSOR_GGML);
+        return 1;
+        }
+
+    // The bytes one block of a ggml block type takes (144 for Q4_K), else 0.
+    u64 blockBytes(void)
+        {
+        if (_tensor_blocks(_code))
+            return _ggml_bytes(_code - _TENSOR_GGML);
+        return 0;
+        }
+
+    // The size of one element in bits; 0 for a ggml block type, whose
+    // elements share their block's bytes.
     u64 bits(void)
         {
+        if (_tensor_blocks(_code))
+            return 0;
         if (_storage != (TensorStorage*)0)
             return _storage.bits;
         return _tensor_dtype_bits(_code);
@@ -1027,6 +1173,8 @@ class Tensor
     // How many bytes its elements take, laid out contiguously.
     u64 byteCount(void)
         {
+        if (_tensor_blocks(_code))
+            return count() / blockLength() * blockBytes();
         return (count() * bits() + 7) >> 3;
         }
 
@@ -1266,6 +1414,13 @@ class Tensor
         return Tensor._fileMessageS(path, String.withCString(what));
         }
 
+    static String* _openMessage(String* path, u8* what, bool gguf)
+        {
+        if (gguf)
+            return Tensor._ggufMessage(path, String.withCString(what));
+        return Tensor._fileMessage(path, what);
+        }
+
     static String* _fileMessageS(String* path, String* what)
         {
         String* s = String.withCString("safetensors: ");
@@ -1341,8 +1496,8 @@ class Tensor
         return Tensor.load(p);
         }
 
-    // Every tensor of the safetensors file at `path`, by name, in the order
-    // of their data.
+    // Every tensor of the safetensors or GGUF file at `path` (a GGUF file
+    // starts with the bytes "GGUF"), by name, in the order of their data.
     static Map<String, Tensor>* load(String* path) throws
         {
         _TensorFile* f = _TensorFile.opened(path);
@@ -1357,6 +1512,11 @@ class Tensor
         u8 lb[8];
         if (!f.read(0, &lb[0], 8))
             throw new TensorError(Tensor._fileMessage(path, "cannot be read"));
+        if (lb[0] == 'G' && lb[1] == 'G' && lb[2] == 'U' && lb[3] == 'F')
+            {
+            GGUFFile* g = _GGUFReader.parse(f, path, &lb[0]);
+            return g.tensors();
+            }
         u64 hn = 0;
         for (u32 k = 0; k < 8; k++)
             hn = hn | ((u64)lb[k] << (8 * k));
@@ -1627,6 +1787,178 @@ class Tensor
         return out;
         }
 
+    // ── GGUF ─────────────────────────────────────────────────────────────
+
+    static GGUFFile* loadGGUF(u8* path) throws
+        {
+        String* p = String.withCString(path);
+        return Tensor.loadGGUF(p);
+        }
+
+    // The GGUF file at `path`: its tensors, as load gives them, and its
+    // metadata, typed.
+    static GGUFFile* loadGGUF(String* path) throws
+        {
+        _TensorFile* f = _TensorFile.openedAs(path, true);
+        u8 lb[8];
+        if (f.fileSize < 8 || !f.read(0, &lb[0], 8) || lb[0] != 'G' || lb[1] != 'G' || lb[2] != 'U' || lb[3] != 'F')
+            throw new TensorError(Tensor._ggufMessage(path, String.withCString("not a GGUF file: it does not start with \"GGUF\"")));
+        return _GGUFReader.parse(f, path, &lb[0]);
+        }
+
+    static String* _ggufMessage(String* path, String* what)
+        {
+        String* s = String.withCString("gguf: ");
+        s.append(path);
+        s.appendCString(": ");
+        s.append(what);
+        return s;
+        }
+
+    // ── Dequantizing ─────────────────────────────────────────────────────
+
+    String* _dqMessage(u8* what)
+        {
+        String* m = String.withCString("tensor '");
+        m.append(_name);
+        m.appendCString("': dequantize: ");
+        m.appendCString(what);
+        return m;
+        }
+
+    // The tensor's values as a new F32 tensor of the same shape: the ggml
+    // block types Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K
+    // and Q8_K as ggml's reference code decodes them, mxfp4, and every plain
+    // number type (floating point, integers, bool). Any other type is a
+    // TensorError.
+    Tensor* dequantize(void) throws
+        {
+        if (_storage == (TensorStorage*)0)
+            throw new TensorError(_dqMessage("the tensor has no storage"));
+        bool plain = _code < _TENSOR_DTYPES && _code != 1 && _code != 2 && _code != 3 && _code != 6 && _code != 7 &&
+                     _code != 8 && _code != 16 && _storage.scales == (TensorStorage*)0;
+        bool mx4 = _storage.scales != (TensorStorage*)0 && _tensor_same(_elem, "mx_f4_32");
+        u32 g = _tensor_blocks(_code) ? _code - _TENSOR_GGML : 0;
+        bool blocks = _tensor_blocks(_code) && (g == 2 || g == 3 || g == 6 || g == 7 || g == 8 || (g >= 10 && g <= 15));
+        if (!plain && !mx4 && !blocks)
+            {
+            String* m = String.withCString("");
+            if (_code != _TENSOR_NONE)
+                m.appendCString(_tensor_dtype_name(_code));
+            else if (_spell != (u8*)0)
+                m.appendCString(_spell);
+            else
+                m.appendCString("this type");
+            m.appendCString(" is not supported for conversion yet");
+            throw new TensorError(_dqMessage(m.cString()));
+            }
+        u64 n = count();
+        Tensor* t = new Tensor();
+        t._name = _name;
+        t._metadata = _metadata;
+        t._code = 15;
+        t._elem = "f32";
+        t._spell = "f32";
+        t._rank = _rank;
+        u64 st = 1;
+        u64 k = _rank;
+        while (k > 0)
+            {
+            k = k - 1;
+            t._shape[k] = _shape[k];
+            t._stride[k] = st;
+            st = st * _shape[k];
+            }
+        t._storage = TensorStorage.alloc(n, 32);
+        f32* y = (f32*)t._storage.data;
+        if (n == 0)
+            return t;
+        if (plain)
+            _dqPlain(y, n);
+        else if (mx4)
+            _dqMx4(y, n);
+        else
+            {
+            if (!isContiguous() || _offset != 0)
+                throw new TensorError(_dqMessage("the blocks are not contiguous"));
+            _gguf_dequantize(g, _storage.data, y, n / _ggml_block(g));
+            }
+        return t;
+        }
+
+    // Each element of a plain type, through the strides.
+    void _dqPlain(f32* y, u64 n)
+        {
+        u64 idx[8];
+        for (u64 k = 0; k < _rank; k++)
+            idx[k] = 0;
+        u64 size = _storage.bits / 8;
+        u8* data = _storage.data;
+        for (u64 e = 0; e < n; e++)
+            {
+            u64 at = _offset;
+            for (u64 k = 0; k < _rank; k++)
+                at = at + idx[k] * _stride[k];
+            u8* p = data + at * size;
+            f32 v = 0.0;
+            u32 c = _code;
+            if (c == 15)
+                v = *(f32*)p;
+            else if (c == 17)
+                v = (f32)*(f64*)p;
+            else if (c == 11)
+                v = _gguf_half((u32)*(u16*)p);
+            else if (c == 12)
+                v = _gguf_f32((u32)*(u16*)p << 16);
+            else if (c == 5)
+                v = (f32)*(i8*)p;
+            else if (c == 4)
+                v = (f32)*(u8*)p;
+            else if (c == 9)
+                v = (f32)*(i16*)p;
+            else if (c == 10)
+                v = (f32)*(u16*)p;
+            else if (c == 13)
+                v = (f32)*(i32*)p;
+            else if (c == 14)
+                v = (f32)*(u32*)p;
+            else if (c == 18)
+                v = (f32)*(i64*)p;
+            else if (c == 19)
+                v = (f32)*(u64*)p;
+            else if (c == 0)
+                v = p[0] != 0 ? 1.0 : 0.0;
+            y[e] = v;
+            u64 k = _rank;
+            while (k > 0)
+                {
+                k = k - 1;
+                idx[k] = idx[k] + 1;
+                if (idx[k] < _shape[k])
+                    break;
+                idx[k] = 0;
+                }
+            }
+        }
+
+    // mxfp4, contiguous: element i is f4 code x scale 2^(s - 127), the scale
+    // of its block of 32 along the last dimension (NaN for a scale byte of
+    // 255, as the OCP format reads it).
+    void _dqMx4(f32* y, u64 n)
+        {
+        u64 last = _rank > 0 ? _shape[_rank - 1] : 1;
+        u64 nb = (last + 31) / 32;
+        u8* el = _storage.data;
+        u8* sc = _storage.sdata;
+        for (u64 i = 0; i < n; i++)
+            {
+            u64 at = _offset + i;
+            u32 code = (u32)((el[at >> 1] >> ((at & 1) * 4)) & 15);
+            u32 s = (u32)sc[_soffset + (i / last) * nb + (i % last) / 32];
+            y[i] = _gguf_e2m1(code) * _gguf_e8m0(s);
+            }
+        }
+
     // ── Saving ───────────────────────────────────────────────────────────
 
     static void save(Map<String, Tensor>* tensors, u8* path) throws
@@ -1670,14 +2002,22 @@ class Tensor
                 delete k1;
                 throw new TensorError(Tensor._fileMessageS(path, m));
                 }
-            if (t._code == _TENSOR_NONE)
+            if (t._code == _TENSOR_NONE || _tensor_blocks(t._code))
                 {
                 m.appendCString("holds ");
-                m.append(Tensor._holds(t._code, t._spell, t._rank, &t._shape[0]));
-                if (t._storage.scales != (TensorStorage*)0)
-                    m.appendCString(", which is block-scaled: save its elements() and scales() as two tensors");
+                if (_tensor_blocks(t._code))
+                    {
+                    m.append(Tensor._describe(t._code, t._rank, &t._shape[0]));
+                    m.appendCString(", a ggml block type safetensors has no dtype for: dequantize() it first");
+                    }
                 else
-                    m.appendCString(", which safetensors has no dtype for");
+                    {
+                    m.append(Tensor._holds(t._code, t._spell, t._rank, &t._shape[0]));
+                    if (t._storage.scales != (TensorStorage*)0)
+                        m.appendCString(", which is block-scaled: save its elements() and scales() as two tensors");
+                    else
+                        m.appendCString(", which safetensors has no dtype for");
+                    }
                 delete k1;
                 throw new TensorError(Tensor._fileMessageS(path, m));
                 }
@@ -1924,5 +2264,1361 @@ class Tensor
         if (fill > 0 && _xt_file_write(fh, buf, (u32)fill) != (i32)fill)
             return false;
         return true;
+        }
+    }
+
+// ═════════════════════════════════════════════════════════════════════════════
+// GGUF — ggml's model files: a header, typed metadata, tensor infos, the data.
+// ═════════════════════════════════════════════════════════════════════════════
+
+f32 _gguf_f32(u32 b)
+    {
+    u32 x = b;
+    return *(f32*)&x;
+    }
+
+f64 _gguf_f64(u64 b)
+    {
+    u64 x = b;
+    return *(f64*)&x;
+    }
+
+// An IEEE half's value, exactly.
+f32 _gguf_half(u32 h)
+    {
+    u32 s = (h & $8000) << 16;
+    u32 e = (h >> 10) & 31;
+    u32 m = h & 1023;
+    if (e == 31)
+        return _gguf_f32(s | $7F800000 | (m << 13));
+    if (e != 0)
+        return _gguf_f32(s | ((e + 112) << 23) | (m << 13));
+    if (m == 0)
+        return _gguf_f32(s);
+    u32 x = 113;
+    while ((m & $400) == 0)
+        {
+        m = m << 1;
+        x = x - 1;
+        }
+    return _gguf_f32(s | (x << 23) | ((m & 1023) << 13));
+    }
+
+// The half at p, little-endian.
+f32 _gguf_h(u8* p)
+    {
+    return _gguf_half((u32)p[0] | ((u32)p[1] << 8));
+    }
+
+// An f4 (e2m1) code's value; code 8 is -0.
+f32 _gguf_e2m1(u32 c)
+    {
+    u32 m = c & 7;
+    u32 b = 0;
+    if (m == 1) b = $3F000000;
+    else if (m == 2) b = $3F800000;
+    else if (m == 3) b = $3FC00000;
+    else if (m == 4) b = $40000000;
+    else if (m == 5) b = $40400000;
+    else if (m == 6) b = $40800000;
+    else if (m == 7) b = $40C00000;
+    if ((c & 8) != 0)
+        b = b | $80000000;
+    return _gguf_f32(b);
+    }
+
+// An E8M0 scale byte's value, 2^(s - 127); NaN for 255.
+f32 _gguf_e8m0(u32 s)
+    {
+    if (s == 255)
+        return _gguf_f32($7FC00000);
+    if (s == 0)
+        return _gguf_f32($00400000);
+    return _gguf_f32(s << 23);
+    }
+
+// Q4_K's and Q5_K's 6-bit scale (`min` false) or min of sub-block j.
+u32 _gguf_k4(u8* s, u32 j, bool min)
+    {
+    if (j < 4)
+        return (u32)(min ? s[j + 4] : s[j]) & 63;
+    if (min)
+        return ((u32)s[j + 4] >> 4) | (((u32)s[j] >> 6) << 4);
+    return ((u32)s[j + 4] & 15) | (((u32)s[j - 4] >> 6) << 4);
+    }
+
+// `nb` blocks of ggml type g at x, decoded into y as ggml's reference code
+// (dequantize_row_*) decodes them, operation for operation in f32.
+void _gguf_dequantize(u32 g, u8* x, f32* y, u64 nb)
+    {
+    for (u64 i = 0; i < nb; i++)
+        {
+        if (g == 2 || g == 3 || g == 6 || g == 7 || g == 8)
+            {
+            // Q4_0 d qs[16]; Q4_1 d m qs[16]; Q5_0 d qh[4] qs[16];
+            // Q5_1 d m qh[4] qs[16]; Q8_0 d qs[32].
+            u8* b = x + i * _ggml_bytes(g);
+            u64 o = i * 32;
+            f32 d = _gguf_h(b);
+            if (g == 8)
+                {
+                for (u32 j = 0; j < 32; j++)
+                    y[o + j] = (f32)(i32)(i8)b[2 + j] * d;
+                continue;
+                }
+            bool hasMin = g == 3 || g == 7;
+            f32 m = hasMin ? _gguf_h(b + 2) : 0.0;
+            u8* p = b + (hasMin ? 4 : 2);
+            u32 qh = 0;
+            if (g == 6 || g == 7)
+                {
+                qh = (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
+                p = p + 4;
+                }
+            for (u32 j = 0; j < 16; j++)
+                {
+                i32 x0 = (i32)(p[j] & 15);
+                i32 x1 = (i32)(p[j] >> 4);
+                if (g == 6 || g == 7)
+                    {
+                    x0 = x0 | (i32)(((qh >> j) << 4) & $10);
+                    x1 = x1 | (i32)((qh >> (j + 12)) & $10);
+                    }
+                if (g == 2)
+                    {
+                    x0 = x0 - 8;
+                    x1 = x1 - 8;
+                    }
+                else if (g == 6)
+                    {
+                    x0 = x0 - 16;
+                    x1 = x1 - 16;
+                    }
+                if (hasMin)
+                    {
+                    y[o + j] = (f32)x0 * d + m;
+                    y[o + j + 16] = (f32)x1 * d + m;
+                    }
+                else
+                    {
+                    y[o + j] = (f32)x0 * d;
+                    y[o + j + 16] = (f32)x1 * d;
+                    }
+                }
+            continue;
+            }
+        u64 o = i * 256;
+        if (g == 10)
+            {
+            // Q2_K: scales[16] qs[64] d dmin.
+            u8* b = x + i * 84;
+            u8* q = b + 16;
+            f32 d = _gguf_h(b + 80);
+            f32 mn = _gguf_h(b + 82);
+            u32 is = 0;
+            for (u32 n = 0; n < 2; n++)
+                {
+                u32 shift = 0;
+                for (u32 j = 0; j < 4; j++)
+                    {
+                    for (u32 half = 0; half < 2; half++)
+                        {
+                        u32 sc = (u32)b[is];
+                        is = is + 1;
+                        f32 dl = d * (f32)(sc & 15);
+                        f32 ml = mn * (f32)(sc >> 4);
+                        for (u32 l = 0; l < 16; l++)
+                            {
+                            y[o] = dl * (f32)(i32)((q[l + 16 * half] >> shift) & 3) - ml;
+                            o = o + 1;
+                            }
+                        }
+                    shift = shift + 2;
+                    }
+                q = q + 32;
+                }
+            }
+        else if (g == 11)
+            {
+            // Q3_K: hmask[32] qs[64] scales[12] d.
+            u8* b = x + i * 110;
+            u8* hm = b;
+            u8* q = b + 32;
+            u8* s = b + 96;
+            f32 d = _gguf_h(b + 108);
+            i32 scl[16];
+            for (u32 k = 0; k < 16; k++)
+                {
+                u32 lo = ((u32)s[k % 8] >> (4 * (k / 8))) & 15;
+                u32 hi = ((u32)s[8 + k % 4] >> (2 * (k / 4))) & 3;
+                scl[k] = (i32)(lo | (hi << 4)) - 32;
+                }
+            u32 is = 0;
+            u32 m = 1;
+            for (u32 n = 0; n < 2; n++)
+                {
+                u32 shift = 0;
+                for (u32 j = 0; j < 4; j++)
+                    {
+                    for (u32 half = 0; half < 2; half++)
+                        {
+                        f32 dl = d * (f32)scl[is];
+                        is = is + 1;
+                        for (u32 l = 0; l < 16; l++)
+                            {
+                            u32 at = l + 16 * half;
+                            i32 v = (i32)((q[at] >> shift) & 3) - ((hm[at] & m) != 0 ? 0 : 4);
+                            y[o] = dl * (f32)v;
+                            o = o + 1;
+                            }
+                        }
+                    shift = shift + 2;
+                    m = m << 1;
+                    }
+                q = q + 32;
+                }
+            }
+        else if (g == 12 || g == 13)
+            {
+            // Q4_K: d dmin scales[12] qs[128]; Q5_K: d dmin scales[12] qh[32] qs[128].
+            u8* b = x + i * _ggml_bytes(g);
+            f32 d = _gguf_h(b);
+            f32 mn = _gguf_h(b + 2);
+            u8* s = b + 4;
+            u8* qh = b + 16;
+            u8* q = b + (g == 12 ? 16 : 48);
+            u32 u1 = 1;
+            u32 u2 = 2;
+            for (u32 c = 0; c < 4; c++)
+                {
+                f32 d1 = d * (f32)_gguf_k4(s, 2 * c, false);
+                f32 m1 = mn * (f32)_gguf_k4(s, 2 * c, true);
+                f32 d2 = d * (f32)_gguf_k4(s, 2 * c + 1, false);
+                f32 m2 = mn * (f32)_gguf_k4(s, 2 * c + 1, true);
+                for (u32 l = 0; l < 32; l++)
+                    {
+                    i32 v = (i32)(q[l] & 15);
+                    if (g == 13 && (qh[l] & u1) != 0)
+                        v = v + 16;
+                    y[o + l] = d1 * (f32)v - m1;
+                    }
+                for (u32 l = 0; l < 32; l++)
+                    {
+                    i32 v = (i32)(q[l] >> 4);
+                    if (g == 13 && (qh[l] & u2) != 0)
+                        v = v + 16;
+                    y[o + 32 + l] = d2 * (f32)v - m2;
+                    }
+                o = o + 64;
+                q = q + 32;
+                u1 = u1 << 2;
+                u2 = u2 << 2;
+                }
+            }
+        else if (g == 14)
+            {
+            // Q6_K: ql[128] qh[64] scales[16] (signed) d.
+            u8* b = x + i * 210;
+            u8* ql = b;
+            u8* qh = b + 128;
+            u8* sc = b + 192;
+            f32 d = _gguf_h(b + 208);
+            for (u32 n = 0; n < 2; n++)
+                {
+                for (u32 l = 0; l < 32; l++)
+                    {
+                    u32 is = l / 16;
+                    u32 h = (u32)qh[l];
+                    i32 q1 = (i32)(((u32)ql[l] & 15) | (((h >> 0) & 3) << 4)) - 32;
+                    i32 q2 = (i32)(((u32)ql[l + 32] & 15) | (((h >> 2) & 3) << 4)) - 32;
+                    i32 q3 = (i32)(((u32)ql[l] >> 4) | (((h >> 4) & 3) << 4)) - 32;
+                    i32 q4 = (i32)(((u32)ql[l + 32] >> 4) | (((h >> 6) & 3) << 4)) - 32;
+                    f32 s1 = d * (f32)(i32)(i8)sc[is];
+                    f32 s2 = d * (f32)(i32)(i8)sc[is + 2];
+                    f32 s3 = d * (f32)(i32)(i8)sc[is + 4];
+                    f32 s4 = d * (f32)(i32)(i8)sc[is + 6];
+                    y[o + l] = s1 * (f32)q1;
+                    y[o + l + 32] = s2 * (f32)q2;
+                    y[o + l + 64] = s3 * (f32)q3;
+                    y[o + l + 96] = s4 * (f32)q4;
+                    }
+                o = o + 128;
+                ql = ql + 64;
+                qh = qh + 32;
+                sc = sc + 8;
+                }
+            }
+        else if (g == 15)
+            {
+            // Q8_K: d (f32) qs[256] bsums[16].
+            u8* b = x + i * 292;
+            f32 d = _gguf_f32((u32)b[0] | ((u32)b[1] << 8) | ((u32)b[2] << 16) | ((u32)b[3] << 24));
+            for (u32 j = 0; j < 256; j++)
+                y[o + j] = d * (f32)(i32)(i8)b[4 + j];
+            }
+        }
+    }
+
+// The bytes a metadata value of the type takes (the least, for a string or an
+// array), and its name as xc spells the type.
+u64 _gguf_size(u32 t)
+    {
+    if (t == 0 || t == 1 || t == 7) return 1;
+    if (t == 2 || t == 3) return 2;
+    if (t == 4 || t == 5 || t == 6) return 4;
+    if (t == 9) return 12;
+    return 8;
+    }
+
+u8* _gguf_type_name(u32 t)
+    {
+    if (t == 0) return "u8";
+    if (t == 1) return "i8";
+    if (t == 2) return "u16";
+    if (t == 3) return "i16";
+    if (t == 4) return "u32";
+    if (t == 5) return "i32";
+    if (t == 6) return "f32";
+    if (t == 7) return "bool";
+    if (t == 8) return "string";
+    if (t == 9) return "array";
+    if (t == 10) return "u64";
+    if (t == 11) return "i64";
+    if (t == 12) return "f64";
+    return "?";
+    }
+
+// A float in the fewest significant digits that read back as the same value
+// (as an f32 when `single`), written as C's %g writes it.
+String* _gguf_float_text(f64 v, bool single)
+    {
+    if (v != v)
+        return String.withCString("nan");
+    if (v - v != v - v)
+        return String.withCString(v < 0.0 ? "-inf" : "inf");
+    u32 most = single ? 9 : 17;
+    for (u32 p = 1; p < most; p++)
+        {
+        String* s = String.withFormat("%.*e", (i32)(p - 1), v);
+        u8* c = s.cString();
+        u32 i = 0;
+        bool neg = c[0] == '-';
+        if (neg)
+            i = 1;
+        u64 m = 0;
+        while (c[i] == '.' || (c[i] >= '0' && c[i] <= '9'))
+            {
+            if (c[i] != '.')
+                m = m * 10 + (u64)(c[i] - '0');
+            i = i + 1;
+            }
+        if (c[i] != 'e')
+            continue;
+        i = i + 1;
+        bool eneg = c[i] == '-';
+        if (c[i] == '-' || c[i] == '+')
+            i = i + 1;
+        i32 ex = 0;
+        while (c[i] >= '0' && c[i] <= '9')
+            {
+            ex = ex * 10 + (i32)(c[i] - '0');
+            i = i + 1;
+            }
+        if (eneg)
+            ex = 0 - ex;
+        i32 k = ex - (i32)(p - 1);
+        if (p > 15 || k > 22 || k < -22)
+            continue;
+        f64 pw = 1.0;
+        for (i32 q = 0; q < (k < 0 ? 0 - k : k); q++)
+            pw = pw * 10.0;
+        f64 back = k >= 0 ? (f64)m * pw : (f64)m / pw;
+        if (neg)
+            back = 0.0 - back;
+        if (single ? (f32)back == (f32)v : back == v)
+            return String.withFormat("%.*g", (i32)p, v);
+        }
+    return String.withFormat("%.*g", (i32)most, v);
+    }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// GGUFValue — one metadata value: a number, a bool, a string, or an array of
+// any of them (arrays included).
+// ─────────────────────────────────────────────────────────────────────────────
+
+class GGUFValue
+    {
+    u32 _type;       // GGUF's value type: 0 u8 ... 12 f64
+    u32 _etype;      // an array's element type
+    u64 _n;          // an array's length
+    u64 _v;          // a scalar's bytes, as a little-endian number
+    String* _s;      // a string
+    u8* _raw;        // an array of numbers or bools: its elements, little-endian
+    Array* _items;   // an array of strings or arrays
+
+    void init(void)
+        {
+        _raw = (u8*)0;
+        }
+
+    void dealloc(void)
+        {
+        if (_raw != (u8*)0)
+            delete _raw;
+        }
+
+    // GGUF's type number (0 u8, 1 i8, 2 u16, 3 i16, 4 u32, 5 i32, 6 f32,
+    // 7 bool, 8 string, 9 array, 10 u64, 11 i64, 12 f64).
+    u32 type(void)
+        {
+        return _type;
+        }
+
+    // "u32", "string", "array", ...
+    String* typeName(void)
+        {
+        return String.withCString(_gguf_type_name(_type));
+        }
+
+    bool isArray(void)
+        {
+        return _type == 9;
+        }
+
+    // An array's element type (a type number), else the value's own.
+    u32 elementType(void)
+        {
+        return _type == 9 ? _etype : _type;
+        }
+
+    // An array's length; 1 for any other value.
+    u64 count(void)
+        {
+        return _type == 9 ? _n : 1;
+        }
+
+    static i64 _int(u32 t, u64 v)
+        {
+        if (t == 1) return (i64)(i8)(u8)v;
+        if (t == 3) return (i64)(i16)(u16)v;
+        if (t == 5) return (i64)(i32)(u32)v;
+        if (t == 6) return (i64)_gguf_f32((u32)v);
+        if (t == 12) return (i64)_gguf_f64(v);
+        if (t == 8 || t == 9) return 0;
+        return (i64)v;
+        }
+
+    static f64 _float(u32 t, u64 v)
+        {
+        if (t == 6) return (f64)_gguf_f32((u32)v);
+        if (t == 12) return _gguf_f64(v);
+        if (t == 10) return (f64)v;
+        if (t == 8 || t == 9) return 0.0;
+        return (f64)GGUFValue._int(t, v);
+        }
+
+    static String* _text(u32 t, u64 v)
+        {
+        if (t == 7) return String.withCString(v != 0 ? "true" : "false");
+        if (t == 6) return _gguf_float_text((f64)_gguf_f32((u32)v), true);
+        if (t == 12) return _gguf_float_text(_gguf_f64(v), false);
+        if (t == 0 || t == 2 || t == 4 || t == 10) return String.withU64(v);
+        return String.withI64(GGUFValue._int(t, v));
+        }
+
+    // A scalar as an integer (a float truncated, a bool 0 or 1); 0 for a
+    // string or an array.
+    i64 intValue(void)
+        {
+        return GGUFValue._int(_type, _v);
+        }
+
+    // A u64 as it is; any other number as intValue gives it.
+    u64 uintValue(void)
+        {
+        if (_type == 10)
+            return _v;
+        return (u64)GGUFValue._int(_type, _v);
+        }
+
+    f64 floatValue(void)
+        {
+        return GGUFValue._float(_type, _v);
+        }
+
+    bool boolValue(void)
+        {
+        return _type != 8 && _type != 9 && GGUFValue._float(_type, _v) != 0.0;
+        }
+
+    // A string, or null for any other value.
+    String* stringValue(void)
+        {
+        return _type == 8 ? _s : (String*)0;
+        }
+
+    u64 _rawAt(u64 i)
+        {
+        u64 sz = _gguf_size(_etype);
+        u64 v = 0;
+        for (u64 k = 0; k < sz; k++)
+            v = v | ((u64)_raw[i * sz + k] << (8 * k));
+        return v;
+        }
+
+    bool _numAt(u64 i)
+        {
+        return _type == 9 && i < _n && _raw != (u8*)0;
+        }
+
+    // Item i of an array of numbers or bools, as intValue, uintValue,
+    // floatValue and boolValue read a scalar: 0 or false past the end, or
+    // when the items are strings or arrays.
+    i64 intAt(u64 i)
+        {
+        return _numAt(i) ? GGUFValue._int(_etype, _rawAt(i)) : 0;
+        }
+
+    u64 uintAt(u64 i)
+        {
+        if (!_numAt(i))
+            return 0;
+        if (_etype == 10)
+            return _rawAt(i);
+        return (u64)GGUFValue._int(_etype, _rawAt(i));
+        }
+
+    f64 floatAt(u64 i)
+        {
+        return _numAt(i) ? GGUFValue._float(_etype, _rawAt(i)) : 0.0;
+        }
+
+    bool boolAt(u64 i)
+        {
+        return _numAt(i) && GGUFValue._float(_etype, _rawAt(i)) != 0.0;
+        }
+
+    // Item i of an array of strings, or null.
+    String* stringAt(u64 i)
+        {
+        if (_type != 9 || _etype != 8 || i >= _n)
+            return (String*)0;
+        return (String*)_items.get((u32)i);
+        }
+
+    // Item i of an array as a value of its own, or null past the end.
+    GGUFValue* at(u64 i)
+        {
+        if (_type != 9 || i >= _n)
+            return (GGUFValue*)0;
+        if (_etype == 9)
+            return (GGUFValue*)_items.get((u32)i);
+        GGUFValue* v = new GGUFValue();
+        v._type = _etype;
+        if (_etype == 8)
+            v._s = (String*)_items.get((u32)i);
+        else
+            v._v = _rawAt(i);
+        return v;
+        }
+
+    // The value as text: a string as it is, a number in decimal (a float in
+    // the fewest digits that read back as it), true or false, an array as
+    // [a, b, ...] with its strings quoted as JSON quotes them.
+    String* text(void)
+        {
+        if (_type == 8)
+            return String.withString(_s);
+        if (_type != 9)
+            return GGUFValue._text(_type, _v);
+        String* s = String.withCString("[");
+        for (u64 i = 0; i < _n; i++)
+            {
+            if (i > 0)
+                s.appendCString(", ");
+            if (_etype == 8)
+                Tensor._quote(s, (String*)_items.get((u32)i));
+            else if (_etype == 9)
+                s.append(((GGUFValue*)_items.get((u32)i)).text());
+            else
+                s.append(GGUFValue._text(_etype, _rawAt(i)));
+            }
+        s.appendByte(']');
+        return s;
+        }
+    }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// GGUFFile — what Tensor.loadGGUF gives: the tensors and the metadata.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class GGUFFile
+    {
+    String* _path;
+    u32 _version;
+    u64 _alignment;
+    u64 _dataOffset;
+    Map<String, Tensor>* _tensors;
+    Map<String, GGUFValue>* _metadata;
+    Array* _keys;
+    Array* _names;
+
+    String* path(void)
+        {
+        return _path;
+        }
+
+    // 2 or 3.
+    u32 version(void)
+        {
+        return _version;
+        }
+
+    // general.alignment, or 32 when the file does not set it.
+    u64 alignment(void)
+        {
+        return _alignment;
+        }
+
+    // The byte of the file where the tensors' data starts.
+    u64 dataOffset(void)
+        {
+        return _dataOffset;
+        }
+
+    // The tensors by name, as Tensor.load gives them.
+    Map<String, Tensor>* tensors(void)
+        {
+        return _tensors;
+        }
+
+    // Every metadata value by key.
+    Map<String, GGUFValue>* metadata(void)
+        {
+        return _metadata;
+        }
+
+    // The metadata's keys, in the file's order.
+    Array* keys(void)
+        {
+        return _keys;
+        }
+
+    // The tensors' names, in the order of the file's tensor infos.
+    Array* tensorNames(void)
+        {
+        return _names;
+        }
+
+    // The value of `key`, or null.
+    GGUFValue* get(u8* key)
+        {
+        return _metadata.get(String.withCString(key));
+        }
+
+    GGUFValue* get(String* key)
+        {
+        return _metadata.get(key);
+        }
+    }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// _GGUFReader — reads and checks a GGUF file. Every count and length is
+// checked against the bytes left in the file before anything is read or
+// allocated for it, and every tensor before any is made.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _GGUFReader
+    {
+    _TensorFile* f;
+    String* path;
+    u8* buf;        // the file from byte 0: the mapping, or what has been read
+    u8* own;        // buf, when the reader allocated it
+    u64 loaded;     // how many bytes of buf hold the file
+    u64 cap;
+    u64 size;       // the file's size
+    u64 at;         // where the next read starts
+    String* where;  // the key or tensor being read, for messages
+
+    void init(void)
+        {
+        own = (u8*)0;
+        where = (String*)0;
+        }
+
+    void dealloc(void)
+        {
+        if (own != (u8*)0)
+            delete own;
+        }
+
+    void fail(String* what) throws
+        {
+        String* m = String.withCString("");
+        if (where != (String*)0)
+            {
+            m.append(where);
+            m.appendCString(": ");
+            }
+        m.append(what);
+        throw new TensorError(Tensor._ggufMessage(path, m));
+        }
+
+    void failC(u8* what) throws
+        {
+        fail(String.withCString(what));
+        }
+
+    void setWhere(u8* kind, String* name)
+        {
+        String* w = String.withCString(kind);
+        w.appendCString(" '");
+        w.append(name);
+        w.appendCString("'");
+        where = w;
+        }
+
+    void setWhereN(u8* kind, u64 n)
+        {
+        String* w = String.withCString(kind);
+        w.appendCString(" #");
+        w.append(String.withU64(n));
+        where = w;
+        }
+
+    // The next n bytes: within the file, else an error saying `what` runs
+    // past its end; read into buf when the file is not mapped.
+    void need(u64 n, u8* what) throws
+        {
+        if (n > size - at)
+            {
+            String* m = String.withCString(what);
+            m.appendCString(" runs past the end of the file (");
+            m.append(String.withU64(size));
+            m.appendCString(" bytes)");
+            fail(m);
+            }
+        if (n <= loaded - at)
+            return;
+        u64 want = at + n;
+        u64 to = size - want > $10000 ? want + $10000 : size;
+        if (to > cap)
+            {
+            u64 nc = cap * 2;
+            if (nc < to)
+                nc = to;
+            u8* nb = new u8[nc];
+            for (u64 i = 0; i < loaded; i++)
+                nb[i] = buf[i];
+            if (own != (u8*)0)
+                delete own;
+            own = nb;
+            buf = nb;
+            cap = nc;
+            }
+        if (!f.read(loaded, buf + loaded, to - loaded))
+            failC("the file cannot be read");
+        loaded = to;
+        }
+
+    // A little-endian number of `bytes` bytes, already in buf.
+    u64 le(u64 bytes)
+        {
+        u64 v = 0;
+        for (u64 k = 0; k < bytes; k++)
+            v = v | ((u64)buf[at + k] << (8 * k));
+        at = at + bytes;
+        return v;
+        }
+
+    // A string: a u64 length, then its bytes.
+    String* str(u8* what) throws
+        {
+        String* lw = String.withCString(what);
+        lw.appendCString("'s length");
+        need(8, lw.cString());
+        u64 n = le(8);
+        if (n > size - at || n > $7FFFFFFF)
+            {
+            String* m = String.withCString(what);
+            m.appendCString(", ");
+            m.append(String.withU64(n));
+            if (n > size - at)
+                {
+                m.appendCString(" bytes, runs past the end of the file (");
+                m.append(String.withU64(size));
+                m.appendCString(" bytes)");
+                }
+            else
+                m.appendCString(" bytes, is longer than the 2147483647 a String holds");
+            fail(m);
+            }
+        need(n, what);
+        String* s = String.withBytes(buf + at, (u32)n);
+        at = at + n;
+        return s;
+        }
+
+    // A value of type t; arrays inside arrays at most 16 deep.
+    GGUFValue* value(u32 t, u32 depth) throws
+        {
+        GGUFValue* v = new GGUFValue();
+        v._type = t;
+        if (t == 8)
+            {
+            v._s = str("the string");
+            return v;
+            }
+        if (t != 9)
+            {
+            u64 sz = _gguf_size(t);
+            need(sz, "the value");
+            v._v = le(sz);
+            if (t == 7 && v._v > 1)
+                {
+                String* m = String.withCString("a bool that is neither 0 nor 1 (");
+                m.append(String.withU64(v._v));
+                m.appendCString(")");
+                fail(m);
+                }
+            return v;
+            }
+        if (depth >= 16)
+            failC("arrays nested more than 16 deep");
+        need(12, "the array's type and length");
+        u32 et = (u32)le(4);
+        u64 n = le(8);
+        if (et > 12)
+            {
+            String* m = String.withCString("an array of unknown type ");
+            m.append(String.withU64(et));
+            fail(m);
+            }
+        v._etype = et;
+        v._n = n;
+        u64 min = _gguf_size(et);
+        if (n > (size - at) / min)
+            {
+            String* m = String.withCString("an array of ");
+            m.append(String.withU64(n));
+            m.appendCString(" items, more than the ");
+            m.append(String.withU64(size - at));
+            m.appendCString(" bytes left in the file hold");
+            fail(m);
+            }
+        if (n > $7FFFFFFF && (et == 8 || et == 9))
+            failC("an array of more than 2147483647 strings or arrays");
+        if (et == 8 || et == 9)
+            {
+            v._items = new Array();
+            for (u64 i = 0; i < n; i++)
+                {
+                if (et == 8)
+                    v._items.add(str("a string in the array"));
+                else
+                    v._items.add(value(9, depth + 1));
+                }
+            return v;
+            }
+        u64 bytes = n * min;
+        need(bytes, "the array");
+        v._raw = new u8[bytes == 0 ? 1 : bytes];
+        for (u64 i = 0; i < bytes; i++)
+            v._raw[i] = buf[at + i];
+        at = at + bytes;
+        if (et == 7)
+            for (u64 i = 0; i < n; i++)
+                if (v._raw[i] > 1)
+                    {
+                    String* m = String.withCString("item ");
+                    m.append(String.withU64(i));
+                    m.appendCString(" of the array is a bool that is neither 0 nor 1 (");
+                    m.append(String.withU64((u64)v._raw[i]));
+                    m.appendCString(")");
+                    fail(m);
+                    }
+        return v;
+        }
+
+    // n bytes of the file from `from` into dst: tensors are copied in the
+    // order of their data, so a file that is read is read forwards.
+    bool copyOut(u64 from, u8* dst, u64 n)
+        {
+        u64 done = 0;
+        if (from < loaded)
+            {
+            done = loaded - from < n ? loaded - from : n;
+            for (u64 i = 0; i < done; i++)
+                dst[i] = buf[from + i];
+            }
+        if (done == n)
+            return true;
+        u64 pos = from + done;
+        u8 skip[512];
+        while (f.at < pos)
+            {
+            u64 c = pos - f.at;
+            if (c > 512)
+                c = 512;
+            if (!f.read(f.at, &skip[0], c))
+                return false;
+            }
+        return f.read(pos, dst + done, n - done);
+        }
+
+    static String* describe(u32 g, u64 rank, u64* shape)
+        {
+        String* s = String.withCString(_ggml_name(g));
+        s.appendByte(' ');
+        Tensor._appendShape(s, rank, shape);
+        return s;
+        }
+
+    // The file whose first 8 bytes, "GGUF" and the version, are in lb.
+    static GGUFFile* parse(_TensorFile* f, String* path, u8* lb) throws
+        {
+        _GGUFReader* r = new _GGUFReader();
+        r.f = f;
+        r.path = path;
+        r.size = f.fileSize;
+        if (f.base != (u8*)0)
+            {
+            r.buf = f.base;
+            r.loaded = r.size;
+            r.cap = r.size;
+            }
+        else
+            {
+            r.own = new u8[8];
+            for (u32 k = 0; k < 8; k++)
+                r.own[k] = lb[k];
+            r.buf = r.own;
+            r.loaded = 8;
+            r.cap = 8;
+            }
+        r.at = 4;
+        GGUFFile* g = r.read();
+        f.finish();
+        return g;
+        }
+
+    GGUFFile* read(void) throws
+        {
+        u32 ver = (u32)le(4);
+        if (ver == $02000000 || ver == $03000000)
+            failC("a big-endian GGUF file, which this reader does not read");
+        if (ver != 2 && ver != 3)
+            {
+            String* m = String.withCString("GGUF version ");
+            m.append(String.withU64(ver));
+            m.appendCString(", which this reader does not read (it reads 2 and 3)");
+            fail(m);
+            }
+        need(16, "the header");
+        u64 nt = le(8);
+        u64 nkv = le(8);
+        if (nkv > (size - at) / 13)
+            {
+            String* m = String.withCString("the header counts ");
+            m.append(String.withU64(nkv));
+            m.appendCString(" metadata keys, more than the file's ");
+            m.append(String.withU64(size));
+            m.appendCString(" bytes hold");
+            fail(m);
+            }
+
+        // The metadata.
+        Map<String, GGUFValue>* meta = new Map();
+        Map<String, String>* text = new Map();
+        Array* keys = new Array();
+        for (u64 i = 0; i < nkv; i++)
+            {
+            setWhereN("key", i);
+            String* key = str("the key");
+            setWhere("key", key);
+            if (meta.containsKey(key))
+                failC("appears twice");
+            need(4, "the value's type");
+            u32 t = (u32)le(4);
+            if (t > 12)
+                {
+                String* m = String.withCString("a value of unknown type ");
+                m.append(String.withU64(t));
+                fail(m);
+                }
+            GGUFValue* v = value(t, 0);
+            meta.set(key, v);
+            keys.add(key);
+            if (t != 9)
+                text.set(key, v.text());
+            }
+        u64 align = 32;
+        GGUFValue* av = meta.get(String.withCString("general.alignment"));
+        if (av != (GGUFValue*)0)
+            {
+            where = String.withCString("key 'general.alignment'");
+            if (av._type != 4)
+                {
+                String* m = String.withCString("a ");
+                m.appendCString(_gguf_type_name(av._type));
+                m.appendCString(", not a u32");
+                fail(m);
+                }
+            if (av._v == 0 || (av._v & (av._v - 1)) != 0)
+                {
+                String* m = String.withU64(av._v);
+                m.appendCString(", which is not a power of two");
+                fail(m);
+                }
+            align = av._v;
+            }
+
+        // The tensor infos.
+        where = (String*)0;
+        if (nt > (size - at) / 24 || nt > $7FFFFFFF)
+            {
+            String* m = String.withCString("the header counts ");
+            m.append(String.withU64(nt));
+            m.appendCString(" tensors, more than the ");
+            m.append(String.withU64(size - at));
+            m.appendCString(" bytes left in the file describe");
+            fail(m);
+            }
+        Array* entries = new Array();
+        Array* names = new Array();
+        Map<String, _TensorEntry>* seen = new Map();
+        for (u64 j = 0; j < nt; j++)
+            {
+            setWhereN("tensor", j);
+            String* name = str("the tensor's name");
+            setWhere("tensor", name);
+            if (seen.containsKey(name))
+                failC("appears twice");
+            _TensorEntry* e = new _TensorEntry();
+            e.name = name;
+            need(4, "the tensor's rank");
+            u64 nd = le(4);
+            if (nd > 8)
+                {
+                String* m = String.withU64(nd);
+                m.appendCString(" dimensions, but a Tensor holds at most 8");
+                fail(m);
+                }
+            need(8 * nd, "the tensor's dimensions");
+            e.rank = nd;
+            e.count = 1;
+            bool over = false;
+            for (u64 k = 0; k < nd; k++)
+                {
+                u64 d = le(8);
+                if (d > $7FFFFFFFFFFFFFFF)
+                    {
+                    String* m = String.withCString("dimension ");
+                    m.append(String.withU64(k));
+                    m.appendCString(" is ");
+                    m.append(String.withU64(d));
+                    m.appendCString(", more than 2^63 - 1");
+                    fail(m);
+                    }
+                // GGUF lists the innermost dimension first.
+                e.shape[nd - 1 - k] = d;
+                if (d != 0 && e.count > $FFFFFFFFFFFFFFFF / d)
+                    over = true;
+                e.count = e.count * d;
+                }
+            need(12, "the tensor's type and offset");
+            u32 g = (u32)le(4);
+            e.begin = le(8);
+            if (g >= _GGML_TYPES || _ggml_block(g) == 0)
+                {
+                String* m = String.withCString("unknown ggml type ");
+                m.append(String.withU64(g));
+                fail(m);
+                }
+            e.ggml = g;
+            e.code = _ggml_code(g);
+            u64 blk = _ggml_block(g);
+            u64 tb = _ggml_bytes(g);
+            if (over)
+                {
+                String* m = _GGUFReader.describe(g, nd, &e.shape[0]);
+                m.appendCString(" holds more elements than 64 bits count");
+                fail(m);
+                }
+            u64 inner = nd > 0 ? e.shape[nd - 1] : 1;
+            if (inner % blk != 0)
+                {
+                String* m = _GGUFReader.describe(g, nd, &e.shape[0]);
+                m.appendCString(": the innermost dimension, ");
+                m.append(String.withU64(inner));
+                m.appendCString(", is not a multiple of the ");
+                m.append(String.withU64(blk));
+                m.appendCString(" elements of a block");
+                fail(m);
+                }
+            u64 nblocks = e.count / blk;
+            if (nblocks > $FFFFFFFFFFFFFFFF / tb)
+                {
+                String* m = _GGUFReader.describe(g, nd, &e.shape[0]);
+                m.appendCString(" takes more bytes than 64 bits count");
+                fail(m);
+                }
+            u64 bytes = nblocks * tb;
+            if (e.begin % align != 0)
+                {
+                String* m = String.withCString("offset ");
+                m.append(String.withU64(e.begin));
+                m.appendCString(" is not a multiple of the alignment, ");
+                m.append(String.withU64(align));
+                fail(m);
+                }
+            e.end = bytes > $FFFFFFFFFFFFFFFF - e.begin ? $FFFFFFFFFFFFFFFF : e.begin + bytes;
+            seen.set(name, e);
+            entries.add(e);
+            names.add(name);
+            }
+
+        // The data: after the infos, at the alignment.
+        where = (String*)0;
+        u64 start = at + (align - at % align) % align;
+        if (nt == 0 && size > start)
+            {
+            String* m = String.withU64(size - start);
+            m.appendCString(" bytes after the header, which holds no tensors");
+            fail(m);
+            }
+        if (nt > 0 && start > size)
+            {
+            String* m = String.withCString("the data would start at byte ");
+            m.append(String.withU64(start));
+            m.appendCString(", past the end of the file (");
+            m.append(String.withU64(size));
+            m.appendCString(" bytes)");
+            fail(m);
+            }
+        u64 dataLen = nt > 0 ? size - start : 0;
+        u32 n = (u32)nt;
+        u64* k1 = new u64[n == 0 ? 1 : n];
+        u64* k2 = new u64[n == 0 ? 1 : n];
+        for (u32 j = 0; j < n; j++)
+            {
+            _TensorEntry* e = (_TensorEntry*)entries.get(j);
+            if (e.end > dataLen)
+                {
+                setWhere("tensor", e.name);
+                delete k1;
+                delete k2;
+                String* m = String.withCString("its data, ");
+                if (e.end == $FFFFFFFFFFFFFFFF)
+                    m.appendCString("more bytes than 64 bits count");
+                else
+                    {
+                    m.append(String.withU64(e.end - e.begin));
+                    m.appendCString(" bytes at offset ");
+                    m.append(String.withU64(e.begin));
+                    }
+                m.appendCString(", runs past the end of the data (");
+                m.append(String.withU64(dataLen));
+                m.appendCString(" bytes)");
+                fail(m);
+                }
+            k1[j] = e.begin;
+            k2[j] = e.end;
+            }
+        u32* order = new u32[n == 0 ? 1 : n];
+        _tensor_sort(order, n, k1, k2, (Array*)0);
+        delete k1;
+        delete k2;
+        // In offset order, each starts where the last ends, padded to the
+        // alignment; nothing follows the last but its padding.
+        u64 pos = 0;
+        _TensorEntry* prev = (_TensorEntry*)0;
+        for (u32 j = 0; j < n; j++)
+            {
+            _TensorEntry* e = (_TensorEntry*)entries.get(order[j]);
+            if (e.begin != pos)
+                {
+                String* m = String.withCString("");
+                if (prev != (_TensorEntry*)0 && e.begin < prev.end)
+                    {
+                    m.appendCString("tensors '");
+                    m.append(prev.name);
+                    m.appendCString("' and '");
+                    m.append(e.name);
+                    m.appendCString("' overlap: [");
+                    m.append(String.withU64(prev.begin));
+                    m.appendCString(", ");
+                    m.append(String.withU64(prev.end));
+                    m.appendCString(") and [");
+                    m.append(String.withU64(e.begin));
+                    m.appendCString(", ");
+                    m.append(String.withU64(e.end));
+                    m.appendCString(")");
+                    }
+                else
+                    {
+                    m.appendCString("tensor '");
+                    m.append(e.name);
+                    m.appendCString("' starts at byte ");
+                    m.append(String.withU64(e.begin));
+                    m.appendCString(" of the data, not at ");
+                    m.append(String.withU64(pos));
+                    if (prev == (_TensorEntry*)0)
+                        m.appendCString(", where the first tensor's data starts");
+                    else
+                        {
+                        m.appendCString(", where '");
+                        m.append(prev.name);
+                        m.appendCString("' ends, padded to the alignment");
+                        }
+                    }
+                delete order;
+                fail(m);
+                }
+            pos = e.end + (align - e.end % align) % align;
+            if (e.end > e.begin || prev == (_TensorEntry*)0)
+                prev = e;
+            }
+        if (n > 0 && dataLen > pos)
+            {
+            String* m = String.withCString("the data holds ");
+            m.append(String.withU64(dataLen));
+            m.appendCString(" bytes, but the tensors end at ");
+            m.append(String.withU64(pos));
+            delete order;
+            fail(m);
+            }
+
+        // The tensors, in the order of their data.
+        Map<String, Tensor>* out = new Map();
+        for (u32 j = 0; j < n; j++)
+            {
+            _TensorEntry* e = (_TensorEntry*)entries.get(order[j]);
+            Tensor* t = makeTensor(e, start, text);
+            if (t == (Tensor*)0)
+                {
+                delete order;
+                where = (String*)0;
+                failC("the file cannot be read");
+                }
+            out.set(e.name, t);
+            }
+        delete order;
+        GGUFFile* gf = new GGUFFile();
+        gf._path = path;
+        gf._version = ver;
+        gf._alignment = align;
+        gf._dataOffset = start;
+        gf._tensors = out;
+        gf._metadata = meta;
+        gf._keys = keys;
+        gf._names = names;
+        return gf;
+        }
+
+    // A checked entry's tensor: plain types borrow from the mapping (or are
+    // read into storages of their own), MXFP4 is laid out as mxfp4, every
+    // other block type keeps its blocks as the file has them. Null when the
+    // file cannot be read.
+    Tensor* makeTensor(_TensorEntry* e, u64 start, Map<String, String>* text)
+        {
+        Tensor* t = new Tensor();
+        t._name = e.name;
+        t._code = e.code;
+        t._ggml = (i32)e.ggml;
+        t._rank = e.rank;
+        t._metadata = text;
+        u64 st = 1;
+        u64 k = e.rank;
+        while (k > 0)
+            {
+            k = k - 1;
+            t._shape[k] = e.shape[k];
+            t._stride[k] = st;
+            st = st * e.shape[k];
+            }
+        u64 pos = start + e.begin;
+        u64 nbytes = e.end - e.begin;
+        if (e.ggml == 39)
+            {
+            // MXFP4 blocks are a scale byte, then 16 bytes whose low nibbles
+            // are elements 0-15 and high nibbles 16-31; mxfp4 keeps elements
+            // in order, two a byte (the first in the low nibble), and the
+            // scales apart.
+            u64 nb = e.count / 32;
+            TensorStorage* es = TensorStorage.alloc(e.count, 4);
+            TensorStorage* ss = TensorStorage.alloc(nb, 8);
+            u8* src = (u8*)0;
+            u8* tmp = (u8*)0;
+            if (pos + nbytes <= loaded)
+                src = buf + pos;
+            else
+                {
+                tmp = new u8[nbytes == 0 ? 1 : nbytes];
+                if (!copyOut(pos, tmp, nbytes))
+                    {
+                    delete tmp;
+                    return (Tensor*)0;
+                    }
+                src = tmp;
+                }
+            for (u64 b = 0; b < nb; b++)
+                {
+                u8* blk = src + b * 17;
+                ss.data[b] = blk[0];
+                for (u64 j = 0; j < 16; j++)
+                    {
+                    u8 lo = (u8)(blk[1 + j] & 15);
+                    u8 hi = (u8)(blk[1 + j] >> 4);
+                    u64 sh = (j & 1) * 4;
+                    es.data[b * 16 + (j >> 1)] = es.data[b * 16 + (j >> 1)] | (u8)(lo << sh);
+                    es.data[b * 16 + 8 + (j >> 1)] = es.data[b * 16 + 8 + (j >> 1)] | (u8)(hi << sh);
+                    }
+                }
+            if (tmp != (u8*)0)
+                delete tmp;
+            u64 q = e.rank;
+            u64 sst = 1;
+            k = q;
+            while (k > 0)
+                {
+                k = k - 1;
+                t._sstride[k] = sst;
+                sst = sst * (k == q - 1 ? e.shape[k] / 32 : e.shape[k]);
+                }
+            es.scales = ss;
+            es.sdata = ss.data;
+            t._storage = es;
+            t._elem = "mx_f4_32";
+            t._spell = "mxfp4";
+            return t;
+            }
+        bool plainType = e.code < _TENSOR_DTYPES;
+        u64 bits = plainType ? _tensor_dtype_bits(e.code) : 8;
+        u64 n = plainType ? e.count : nbytes;
+        u64 size1 = bits / 8;
+        if (plainType)
+            {
+            t._elem = _tensor_dtype_elem(e.code);
+            t._spell = _tensor_dtype_spell(e.code);
+            }
+#if OS_windows || OS_unix
+        bool borrow = f.base != (u8*)0 && pos >= 64 && pos % size1 == 0;
+#else
+        bool borrow = false;
+#endif
+        if (borrow)
+            t._storage = TensorStorage.borrow(f.base + pos, n, bits, (pointer)f);
+        else
+            {
+            t._storage = TensorStorage.alloc(n, bits);
+            if (!copyOut(pos, t._storage.data, nbytes))
+                return (Tensor*)0;
+#if ARCH_m68k
+            if (plainType)
+                _tensor_swap(t._storage.data, nbytes, _tensor_swap_unit(e.code));
+#endif
+            }
+        return t;
         }
     }
