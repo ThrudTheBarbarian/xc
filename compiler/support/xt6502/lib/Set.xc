@@ -72,6 +72,7 @@
 #import "Hashable.xc"
 #import "Comparable.xc"
 #import "Enumerable.xc"
+#import "Copying.xc"
 #import "Array.xc"
 
 // File-scope helpers that retain / release a stored element pointer.
@@ -158,7 +159,7 @@ void _set_slots_free(pointer* buf)
     }
     }
 
-class Set<Enumerable>
+class Set<Enumerable, Copying>
     {
     pointer* _slots; // capacity pointer cells
     u16 _count;      // live entries (excludes tombstones)
@@ -571,6 +572,13 @@ class Set<Enumerable>
         }
 
     // ── Destruction ──────────────────────────────────────────────
+    // <Copying>: a new Set holding the same elements. SHALLOW: the elements are
+    // shared, each retained by the new Set.
+    Set* copy(void)
+        {
+        return Set.withArray(allObjects());
+        }
+
     void dealloc(void)
         {
         u16 i = (u16)0;

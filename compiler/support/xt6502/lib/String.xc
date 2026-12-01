@@ -80,6 +80,7 @@
 #import "Comparable.xc"
 #import "CharacterSet.xc"
 #import "Hashable.xc"
+#import "Copying.xc"
 #import "Array.xc"
 
 // Free a String's byte buffer. `new u8[N]` comes from the same allocator as any
@@ -115,7 +116,7 @@ void _string_bytes_free(u8* buf)
     }
     }
 
-class String<Comparable, Hashable>
+class String<Comparable, Hashable, Copying>
     {
     u8* _bytes;    // owned heap allocation, includes trailing \0
     u16 _length;   // cached length (number of bytes before the \0)
@@ -306,6 +307,12 @@ class String<Comparable, Hashable>
     // `_bytes` is a raw `u8*`, not a class pointer, so the automatic aggregate
     // walker does not reclaim it — a String has to free it itself. It never
     // did: 300,000 Strings leaked 90 MB.
+    // <Copying>: an independent String with the same bytes.
+    String* copy(void)
+        {
+        return String.withBytes(_bytes, _length);
+        }
+
     void dealloc(void)
         {
         _string_bytes_free(_bytes);

@@ -42,6 +42,7 @@
 #import "Comparable.xc"
 #import "Enumerable.xc"
 #import "Array.xc"
+#import "Copying.xc"
 
 void _bag_arc_retain(pointer ptr)
     {
@@ -59,7 +60,7 @@ void _bag_buf_free(pointer buf)
     __arc_release(buf);
     }
 
-class Bag<Enumerable>
+class Bag<Enumerable, Copying>
     {
     pointer* _slots; // capacity key cells: 0 empty, 1 tombstone, else a member
     i32* _counts;    // the count beside each occupied slot
@@ -345,6 +346,16 @@ class Bag<Enumerable>
     Object* enumAt(u32 i)
         {
         return memberAt((i32)i);
+        }
+
+    // <Copying>: a new bag with the same members and counts, in the same
+    // order. SHALLOW: the members are shared, each retained by the new bag.
+    Bag* copy(void)
+        {
+        Bag* c = new Bag();
+        for (u32 i = (u32)0; i < _count; i = i + (u32)1)
+            c.addTimes(memberAt((i32)i), countAt((i32)i));
+        return c;
         }
 
     void dealloc(void)

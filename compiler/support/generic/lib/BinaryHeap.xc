@@ -40,6 +40,7 @@
 // member while it is in the heap.
 //
 // Heap-capable targets only.
+#import "Copying.xc"
 
 void _bheap_release(pointer p)
     {
@@ -51,7 +52,7 @@ void _bheap_retain(pointer p)
     __arc_retain(p);
     }
 
-class BinaryHeap
+class BinaryHeap<Copying>
     {
     pointer* _objs; // members in heap order
     i32* _pris;     // the priority beside each
@@ -207,6 +208,30 @@ class BinaryHeap
             _put(i, (pointer)0, (i32)0);
             }
         _count = (u32)0;
+        }
+
+    // <Copying>: a new heap with the same members and priorities, in the same
+    // order. SHALLOW: the members are shared, each retained by the new heap.
+    BinaryHeap* copy(void)
+        {
+        BinaryHeap* c = new BinaryHeap();
+        if (_count > (u32)0)
+            {
+            pointer* nb = new pointer[_capacity];
+            i32* np = new i32[_capacity];
+            for (u32 i = (u32)0; i < _count; i = i + (u32)1)
+                {
+                pointer o = _obj(i);
+                _bheap_retain(o);
+                nb[i] = o;
+                np[i] = _pri(i);
+                }
+            c._objs = nb;
+            c._pris = np;
+            c._capacity = _capacity;
+            c._count = _count;
+            }
+        return c;
         }
 
     void dealloc(void)

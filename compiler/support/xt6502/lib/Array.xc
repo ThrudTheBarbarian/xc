@@ -89,6 +89,7 @@
 
 #import "Object.xc"
 #import "Enumerable.xc"
+#import "Copying.xc"
 #import "Comparable.xc"
 
 // File-scope helpers that retain / release a stored element pointer.
@@ -192,7 +193,7 @@ i8 _array_natural_cmp(Object* a, Object* b)
     return f(b);
     }
 
-class Array<Enumerable>
+class Array<Enumerable, Copying>
     {
     pointer* _slots; // heap pointer-cell buffer, length == _capacity
     u16 _count;      // number of valid elements
@@ -552,6 +553,13 @@ class Array<Enumerable>
     // path after the Array's own refcount hits zero. `_slots` is
     // a `pointer*` (not a class pointer) so the auto-aggregate
     // walker doesn't free it for us — handle it here.
+    // <Copying>: a new Array over the same elements. SHALLOW: the elements are
+    // shared, each retained by the new Array.
+    Array* copy(void)
+        {
+        return Array.withArray(self);
+        }
+
     void dealloc(void)
         {
         u16 i = (u16)0;
