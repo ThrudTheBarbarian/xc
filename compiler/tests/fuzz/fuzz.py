@@ -173,11 +173,14 @@ class Gen:
         self.f_casts = rng.random() < 0.7         # tier 1: explicit width casts
         self.f_exc = rng.random() < 0.5           # tier 2: throws/try/catch/defer + live count
         self.f_float = rng.random() < 0.5         # tier 3: f16/bf16/f32/f64 (IEEE targets only)
+        self.f_par = rng.random() < 0.4           # tier 4: par blocks against their serial loop
         forced = set(filter(None, os.environ.get("FUZZ_FEATURES", "").split(",")))
-        for f in ("casts", "exc", "float"):
+        for f in ("casts", "exc", "float", "par"):
             if f in forced: setattr(self, "f_" + f, True)
             if "no-" + f in forced: setattr(self, "f_" + f, False)
         self.fvars = []            # (name, float type) — tier 3's float locals in main
+        self.in_par = False        # generating a par body: plain integer expressions only
+        self.npar = 0
         self.throwers = []         # (name, nparams) of the generated `throws` functions
         self.errclasses = []       # (name, superclass or None)
         self.useVec   = rng.random() < 0.55   # vectoriser-shaped global loops
@@ -289,6 +292,8 @@ class Gen:
             if bms:     choices += [("bcall",)]* 2
             if objfns:  choices += [("objfn",)]* 1
             choices += [("lit",)]
+            if self.in_par:   # a par body: no objects, calls, pointers or struct consumers
+                choices = [c for c in choices if c[0] in ("var", "glb", "arr", "garr", "lit")]
             kind = r.choice(choices)[0]
             if kind == "var": return r.choice(same)[0]
             if kind == "glb": return r.choice(glbs)
@@ -329,7 +334,7 @@ class Gen:
             if kind == "ptr": return f"(*{r.choice(ptrs)[0]})"
             if scope and r.random() < 0.3:  return f"({ty[0]}){r.choice(scope)[0]}"
             return f"({ty[0]}){self.lit(ty)}"
-        if self.fvars and r.random() < 0.06:      # a float converted, kept in range
+        if self.fvars and not self.in_par and r.random() < 0.06:  # a float converted, kept in range
             # An out-of-range conversion is 0 on arm64/x86-64 (spec §3.1) and
             # saturates to the end on wasm32 (types.md): with the owner until
             # ruled, so the value is clamped into [-100, 100] first.
@@ -338,7 +343,7 @@ class Gen:
             e = self.cast_expr(scope, ty, depth)
             if e is not None:
                 return e
-        callable_ = [f for f in self.funcs if f[1] == ty]
+        callable_ = [] if self.in_par else [f for f in self.funcs if f[1] == ty]
         if callable_ and r.random() < 0.25:
             nm, fty, npar = r.choice(callable_)
             args = ", ".join(self.expr(scope, fty, depth-1) for _ in range(npar))
@@ -451,6 +456,83 @@ class Gen:
             return [f"{ind}{v} {r.choice(['+=', '-=', '*='])} {self.fexpr(scope, fty, 2)};"]
         return [f"{ind}{v} = {self.fexpr(scope, fty, 3)};"]
 
+    # Tier 4: par blocks. Each block is paired with the same loop run
+    # serially into a second copy; a difference prints PARDIFF, a finding even
+    # where every target agrees. Integer arithmetic only, so a reduction's
+    # result does not depend on how the work was split. Bodies hold to par's
+    # rules: the index, captured scalars (read-only) and global arrays.
+    def gen_par(self, scope):
+        r = self.rng
+        U32 = ("u32", 32, False)
+        out = []; pre = []
+        captured = [v for v in scope if v[1][1] <= 32]   # read-only inside
+        for _ in range(r.randint(1, 3)):
+            k = self.npar; self.npar += 1
+            n = r.choice([64, 1000, 5000, 100000])
+            shape = r.choice(["map", "map", "reduce", "hist", "grid"])
+            src = f"ps{k}"
+            pre.append(f"u32 {src}[{n}];")
+            out.append(f"    for (u32 si{k} in 0..{n}) {src}[si{k}] = si{k} * (u32){r.randint(3, 999)} + (u32){r.randint(0, 99)};")
+            iv = ("i", U32)
+            def body(ty):
+                self.in_par = True
+                garr_save = self.garrays
+                self.garrays = garr_save + [(src, U32, n)]
+                e = self.expr(captured + [iv], ty, 3)   # array indices are literals in range
+                self.garrays = garr_save; self.in_par = False
+                return e
+            if shape == "map":
+                ty = r.choice([U32, ("i32", 32, True), ("u16", 16, False), ("u8", 8, False)])
+                pre += [f"{ty[0]} pd{k}[{n}];", f"{ty[0]} pq{k}[{n}];"]
+                e = body(ty)
+                out += [f"    par pm{k} {{",
+                        f"        for (u32 i in 0..{n}) pd{k}[i] = ({ty[0]})({e});",
+                        "    }",
+                        f"    for (u32 i in 0..{n}) pq{k}[i] = ({ty[0]})({e});",
+                        f"    u32 pb{k} = (u32)0; u32 pc{k} = (u32)0;",
+                        f"    for (u32 i in 0..{n}) {{ if (pd{k}[i] != pq{k}[i]) pb{k} = pb{k} + (u32)1; pc{k} = pc{k} * (u32)31 + (u32)pd{k}[i]; }}"]
+            elif shape == "reduce":
+                op = r.choice(["+", "*", "&", "|", "^", "min", "max"])
+                ty = r.choice([U32, ("i32", 32, True), ("u64", 64, False)])
+                e = body(ty)
+                init = {"+": "0", "*": "1", "&": "4294967295", "|": "0", "^": "0", "min": "4294967295", "max": "0"}[op]
+                if ty[0] == "i32" and op in ("&", "min"): init = "2147483647"
+                upd = (f"@S@ = @S@ {op} ({ty[0]})({e});" if op not in ("min", "max")
+                       else f"{{ {ty[0]} t = ({ty[0]})({e}); if (t {'<' if op == 'min' else '>'} @S@) @S@ = t; }}")
+                out += [f"    {ty[0]} pr{k} = ({ty[0]}){init};",
+                        f"    {ty[0]} pw{k} = ({ty[0]}){init};",
+                        f"    par pr{k}b :reduce({op} pr{k}) {{",
+                        f"        for (u32 i in 0..{n}) {upd.replace('@S@', f'pr{k}')}",
+                        "    }",
+                        f"    for (u32 i in 0..{n}) {upd.replace('@S@', f'pw{k}')}",
+                        f"    u32 pb{k} = (pr{k} != pw{k}) ? (u32)1 : (u32)0; u32 pc{k} = (u32)(pr{k});"]
+            elif shape == "hist":
+                kk = r.choice([4, 16, 64, 256])
+                e = body(U32)
+                pre += [f"u32 ph{k}[{kk}];", f"u32 pg{k}[{kk}];"]
+                out += [f"    for (u32 b in 0..{kk}) {{ ph{k}[b] = b; pg{k}[b] = b; }}",
+                        f"    par ph{k}b :reduce(+ ph{k}[]) {{",
+                        f"        for (u32 i in 0..{n}) ph{k}[({src}[i] ^ i) & (u32){kk - 1}] += (u32)({e});",
+                        "    }",
+                        f"    for (u32 i in 0..{n}) pg{k}[({src}[i] ^ i) & (u32){kk - 1}] += (u32)({e});",
+                        f"    u32 pb{k} = (u32)0; u32 pc{k} = (u32)0;",
+                        f"    for (u32 b in 0..{kk}) {{ if (ph{k}[b] != pg{k}[b]) pb{k} = pb{k} + (u32)1; pc{k} = pc{k} * (u32)31 + ph{k}[b]; }}"]
+            else:  # grid
+                w = r.choice([8, 33, 256]); h = r.choice([4, 17, 100])
+                pre += [f"u32 pgd{k}[{w * h}];"]
+                self.in_par = True
+                e = self.expr(captured + [("par.x", U32), ("par.y", U32)], U32, 3)
+                self.in_par = False
+                es = e.replace("par.x", "gx").replace("par.y", "gy")
+                out += [f"    par pg{k}b :grid({w}, {h}) {{",
+                        f"        pgd{k}[par.y * (u32){w} + par.x] = (u32)({e});",
+                        "    }",
+                        f"    u32 pb{k} = (u32)0; u32 pc{k} = (u32)0;",
+                        f"    for (u32 gy in 0..{h}) for (u32 gx in 0..{w}) {{ u32 want = (u32)({es}); if (pgd{k}[gy * (u32){w} + gx] != want) pb{k} = pb{k} + (u32)1; pc{k} = pc{k} * (u32)31 + want; }}"]
+            out += [f'    if (pb{k} != (u32)0) {{ Stdio.printf("PARDIFF {k} %lu\\n", pb{k}); }}',
+                    f'    Stdio.printf("par{k} %lu\\n", pc{k});']
+        return pre, out
+
     def cond(self, scope):
         """A boolean expression. `&&` / `||` are short-circuit (spec §4.4), so a
         call in the right-hand operand may or may not run — deterministic, and
@@ -461,7 +543,7 @@ class Gen:
             return (f"({self.expr(scope, ty, 2)} {r.choice(['<','>','<=','>=','==','!='])} "
                     f"{self.expr(scope, ty, 2)})")
         k = r.random()
-        if self.fvars and 0.86 < k <= 0.90:
+        if self.fvars and not self.in_par and 0.86 < k <= 0.90:
             return self.fcond(scope)
         if self.f_casts and k > 0.90:             # operands of two different widths
             t1 = self.ty(); t2 = self.ty()
@@ -1185,6 +1267,8 @@ class Gen:
         lines = ['#import "Stdio.xc"', ""]
         if self.f_exc:
             lines[1:1] = ['#import "Error.xc"']
+        if self.f_par:
+            lines[1:1] = ['#import "Par.xc"']
         if self.f_float:
             # A float prints as its bits; any NaN as one pattern, because a
             # NaN's sign and payload are not portable (the owner's rule).
@@ -1253,6 +1337,10 @@ class Gen:
         if self.throwers and scope:                    # tries that certainly run
             for _ in range(r.randint(1, 3)):
                 lines += self.st_try(scope, "    ", 1)
+        if self.f_par:
+            ppre, pcode = self.gen_par(scope)
+            lines[tdAt:tdAt] = ppre + ["// fuzz:par — no par runtime on xt6502"]
+            lines += pcode
         for _ in range(r.randint(1, 3)):               # churn: create+release tracked objects
             lines.append("    churn();")
         # Print every observable as u32 (%lu is 32-bit by contract), so one
@@ -1369,9 +1457,12 @@ def test_one(seed, backends, verbose=False):
         # miscompile. Drop just that variant; the rest still form a differential.
         capped = {b for b, (st, out) in results.items()
                   if st == "compile" and is_capacity_limit(out)}
-        # A float program runs only where floats are IEEE: not on xt6502.
-        if "// fuzz:float" in prog:
+        # A float program runs only where floats are IEEE: not on xt6502. A
+        # par program needs the par runtime, which xt6502 and m68k lack.
+        if "// fuzz:float" in prog or "// fuzz:par" in prog:
             capped |= {b for b in results if b[0] == "xt6502"}
+        if "// fuzz:par" in prog:
+            capped |= {b for b in results if b[0] == "m68k"}
         usable = {b: r for b, r in results.items() if b not in capped}
         if len(usable) < 2:
             return ("SKIP", seed, prog, results)
@@ -1380,7 +1471,7 @@ def test_one(seed, backends, verbose=False):
         # a finding: any non-ok backend, or any disagreement among the ok ones
         outs = set(oks.values())
         # the live-object oracle: a LEAK line is wrong even where all agree
-        diverge = len(outs) > 1 or any("LEAK" in o for o in outs)
+        diverge = len(outs) > 1 or any("LEAK" in o or "PARDIFF" in o for o in outs)
         if bad or diverge:
             return ("FINDING", seed, prog, results)
         return ("OK", seed, prog, results)
