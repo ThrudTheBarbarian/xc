@@ -81,7 +81,8 @@ and `capacity`.
   not read.
 - The projection matrices and the embedding table must be `BF16`. They stay
   in the mapped files, and [linear](/compiler/api/inference/#linear) widens
-  each element as it reads it, so memory holds no `f32` copy of them. The
+  each element as it reads it, so memory holds no `f32` copy of them; the
+  decoder asks linear for its `speed` order (64 lanes). The
   norms, convolution weights, `A_log` and `dt_bias` may be `BF16` or `F32`
   and are copied to `f32`.
 

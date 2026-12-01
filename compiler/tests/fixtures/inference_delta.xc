@@ -2,9 +2,10 @@
 // (Qwen3.5, Qwen3-Next): linear with f32, f16 and bf16 weights, l2Norm,
 // rmsNormGated, sigmoid, causalConv and deltaRule. Each is checked bit for
 // bit against a plain scalar loop doing the same operations in the same
-// order: linear over row lengths below, at and past its 64 lanes, a strided
-// and a transposed weight, a strided x, out over x; causalConv over a run of
-// positions against the same positions one at a time, carrying its state;
+// order: linear (its k-ordered chain, and its 64 lanes with speed) over row
+// lengths below, at and past 64, a strided and a transposed weight, a
+// strided x, out over x; causalConv over a run of positions against the
+// same positions one at a time, carrying its state;
 // deltaRule with key-head ratios 1 and 3, a strided state, several steps.
 // The large cases are big enough for the operations to run on threads.
 //xtc-na: xt6502, m68k — a tensor value is wider than the 16 bytes xt6502 returns by value; on the ST the linear cases (4100 x 96 weights in four element types at once, about 6 MB) need more than its 4 MB (#925)
@@ -56,7 +57,23 @@ u32 differ3(tensor<f32, 3> a, tensor<f32, 3> b)
 
 // ── linear ───────────────────────────────────────────────────────────────
 
-// w given as f32 (the widened weight): 64 lanes, then the lanes in order.
+// w given as f32 (the widened weight): the k-ordered chain from +0.0
+// (linear's default, accuracy).
+tensor<f32, 2> refChain(tensor<f32, 2> x, tensor<f32, 2> w)
+    {
+    tensor<f32, 2> o = new tensor<f32, 2>(x.shape(0), w.shape(0));
+    for (u64 r = 0; r < x.shape(0); r++) : serial
+        for (u64 n = 0; n < w.shape(0); n++) : serial
+            {
+            f32 s = 0.0;
+            for (u64 j = 0; j < x.shape(1); j++) : serial
+                s = s + x[r, j] * w[n, j];
+            o[r, n] = s;
+            }
+    return o;
+    }
+
+// w given as f32: 64 lanes, then the lanes in order (linear with speed).
 tensor<f32, 2> refLinear(tensor<f32, 2> x, tensor<f32, 2> w)
     {
     u64 k = x.shape(1);
@@ -92,11 +109,14 @@ void linear(u64 rows, u64 n, u64 k)
             wh[i, j] = (f16)rnd();
             wb[i, j] = (bf16)rnd();
             }
-    u32 bad = differ2(Inference.linear(x, w), refLinear(x, w));
+    u32 bad = differ2(Inference.linear(x, w), refChain(x, w));
+    bad = bad + differ2(Inference.linear(x, w, true), refLinear(x, w));
     wf[.., ..] = wh;
-    bad = bad + differ2(Inference.linear(x, wh), refLinear(x, wf));
+    bad = bad + differ2(Inference.linear(x, wh), refChain(x, wf));
+    bad = bad + differ2(Inference.linear(x, wh, true), refLinear(x, wf));
     wf[.., ..] = wb;
-    tensor<f32, 2> want = refLinear(x, wf);
+    bad = bad + differ2(Inference.linear(x, wb, true), refLinear(x, wf));
+    tensor<f32, 2> want = refChain(x, wf);
     bad = bad + differ2(Inference.linear(x, wb), want);
     // A strided x (a transposed copy), a weight with a wider row stride, a
     // transposed weight (columns apart), and out written over x.

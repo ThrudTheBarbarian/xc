@@ -84,9 +84,9 @@ between runs.
   calling `Math.exp` (silu, swiglu) stays on the CPU.
 - The row reductions (rmsNorm's sum of squares, softmax) and attention run
   on the CPU's threads, a row (or, for attention, a query position of a
-  group of heads) to a thread, each sum in index order. So do linear (a
-  weight row to a work item, its sums in 64 lanes) and deltaRule (a value
-  head to a work item); causalConv runs on the calling thread.
+  group of heads) to a thread, each sum in index order. So do linear (the
+  skinny product tensor matmul uses) and deltaRule (a value head to a work
+  item); causalConv runs on the calling thread.
 - argmax and sampling run on the calling thread.
 
 On a GPU the element-wise parts give the CPU's bits; see
@@ -265,9 +265,15 @@ a tensor of NaNs, or an empty one, gives 0.
 static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<f32, 2> w)
 static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<f16, 2> w)
 static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<bf16, 2> w)
+static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<f32, 2> w, bool speed)
+static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<f16, 2> w, bool speed)
+static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<bf16, 2> w, bool speed)
 static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> w)
 static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f16, 2> w)
 static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 2> w)
+static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> w, bool speed)
+static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f16, 2> w, bool speed)
+static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 2> w, bool speed)
 ```
 `x` [rows, k] times the transpose of `w` [n, k], giving [rows, n]: a layer's
 projection with its weight laid out as a Hugging Face checkpoint stores it,
@@ -275,10 +281,23 @@ output features first. An `f16` or `bf16` weight is widened to `f32` element
 by element as the product reads it, so the weights of a
 [loaded](/compiler/api/tensor/#load) checkpoint are used where they are
 mapped, with no `f32` copy. `out` may share `x`'s storage; `x` is then copied
-first, as it is when its elements in a row are not adjacent.
+first, as it is when its elements in a row are not adjacent. A weight whose
+elements in a row are not adjacent is copied once.
 
-Each output element's sum runs in 64 lanes: product j goes into partial sum
-j % 64, and the partial sums are then added in order.
+The product is the skinny product [tensor matmul](/compiler/language/tensors/)
+uses for a few rows. By default each output element is the k-ordered chain,
+as under the accuracy goal:
+
+```c
+f32 s = 0.0;
+for (u64 j = 0; j < k; j++)
+    s = s + x[r, j] * (f32)w[o, j];
+out[r, o] = s;
+```
+
+With `speed` true the sum runs in 64 lanes, an order a vector unit runs at
+its width: product j goes into partial sum j % 64, and the partial sums are
+then added in order.
 
 ```c
 f32 acc[64];                                  // each +0.0
@@ -290,9 +309,9 @@ for (u64 l = 0; l < 64; l++)
 out[r, o] = s;
 ```
 
-The lanes let the inner loop run as vector operations while the order stays
-fixed; a single running sum is a chain of dependent adds. One work item is
-one row of `w` for every row of `x`, so each weight is read once per call.
+Each multiply and add is rounded on its own in both orders. On an M4 Max, a
+bf16 weight of 17408 × 5120 times one row takes about 1.5 ms by default and
+about 1 ms with `speed`. [Qwen35](/compiler/api/qwen35/) uses `speed`.
 
 ### l2Norm
 ```c

@@ -61,12 +61,14 @@
 // parts are tensor expressions, so they run where those run (the CPU's
 // threads or a GPU) with the same bits; the row reductions (rmsNorm's sums,
 // softmax) and attention run on the CPU's threads, each sum in index order;
-// linear's sums run in 64 lanes, as its comment shows.
+// linear's sums are k-ordered chains, or 64 lanes when asked for speed, as
+// its comment shows.
 // Under `#goal speed` the compiler may reorder and fuse those loops.
 
 #import "Math.xc"
 #import "TensorStorage.xc"
 #import "TensorPar.xc"
+#import "ParGemm.xc"
 
 // ── Reports ────────────────────────────────────────────────────────────────
 
@@ -548,253 +550,6 @@ class _InfAttnRows : ParChunk
     u8* parName(void)
         {
         return "Inference.attention";
-        }
-    }
-
-// The product x times w^T for a row of w: one work item is one output
-// feature (a row of w) for every row of x, so each row of w is read once. A
-// row's dot product is cut into 64 lanes: product j joins partial sum
-// j % 64, each partial summed in j order from +0.0, and the partials are then
-// added in lane order from +0.0. Those lanes are what lets the loop run as
-// vector operations with the order fixed (a single running sum cannot). x
-// arrives with adjacent elements in a row (the caller gathers it when not);
-// w's elements in a row are adjacent or `wc` apart.
-class _InfLinF32 : ParChunk
-    {
-    f32* x;
-    u64 xr;
-    u64 rows;
-    u64 k;
-    f32* w;
-    u64 wr;
-    u64 wc;
-    f32* o;
-    u64 orow;
-    u64 ocol;
-
-    void run(void)
-        {
-        f32* x_ = x;
-        f32* w_ = w;
-        f32* o_ = o;
-        u64 xr_ = xr;
-        u64 rows_ = rows;
-        u64 k_ = k;
-        u64 wr_ = wr;
-        u64 wc_ = wc;
-        u64 or_ = orow;
-        u64 oc_ = ocol;
-        u64 kb = k_ - k_ % 64;
-        f32* acc = new f32[64];
-        for (i64 it = lo; it < hi; it++)
-            {
-            f32* wrow = w_ + (u64)it * wr_;
-            for (u64 r = 0; r < rows_; r++)
-                {
-                f32* xrow = x_ + r * xr_;
-                for (u64 l = 0; l < 64; l++)
-                    acc[l] = 0.0;
-                if (wc_ == 1)
-                    {
-                    for (u64 j = 0; j < kb; j = j + 64)
-                        {
-                        f32* xs = xrow + j;
-                        f32* ws = wrow + j;
-                        for (u64 l = 0; l < 64; l++)
-                            acc[l] = acc[l] + xs[l] * ws[l];
-                        }
-                    }
-                else
-                    for (u64 j = 0; j < kb; j++)
-                        acc[j % 64] = acc[j % 64] + xrow[j] * wrow[j * wc_];
-                for (u64 j = kb; j < k_; j++)
-                    acc[j - kb] = acc[j - kb] + xrow[j] * wrow[j * wc_];
-                f32 s = 0.0;
-                for (u64 l = 0; l < 64; l++)
-                    s = s + acc[l];
-                o_[r * or_ + (u64)it * oc_] = s;
-                }
-            }
-        delete acc;
-        }
-    ParChunk* copyChunk(void)
-        {
-        _InfLinF32* c = new _InfLinF32();
-        c.x = x;
-        c.xr = xr;
-        c.rows = rows;
-        c.k = k;
-        c.w = w;
-        c.wr = wr;
-        c.wc = wc;
-        c.o = o;
-        c.orow = orow;
-        c.ocol = ocol;
-        return (ParChunk*)c;
-        }
-    u8* parName(void)
-        {
-        return "Inference.linear";
-        }
-    }
-
-// The same with a bf16 w, each element widened to f32 exactly.
-class _InfLinBf16 : ParChunk
-    {
-    f32* x;
-    u64 xr;
-    u64 rows;
-    u64 k;
-    bf16* w;
-    u64 wr;
-    u64 wc;
-    f32* o;
-    u64 orow;
-    u64 ocol;
-
-    void run(void)
-        {
-        f32* x_ = x;
-        bf16* w_ = w;
-        f32* o_ = o;
-        u64 xr_ = xr;
-        u64 rows_ = rows;
-        u64 k_ = k;
-        u64 wr_ = wr;
-        u64 wc_ = wc;
-        u64 or_ = orow;
-        u64 oc_ = ocol;
-        u64 kb = k_ - k_ % 64;
-        f32* acc = new f32[64];
-        for (i64 it = lo; it < hi; it++)
-            {
-            bf16* wrow = w_ + (u64)it * wr_;
-            for (u64 r = 0; r < rows_; r++)
-                {
-                f32* xrow = x_ + r * xr_;
-                for (u64 l = 0; l < 64; l++)
-                    acc[l] = 0.0;
-                if (wc_ == 1)
-                    {
-                    for (u64 j = 0; j < kb; j = j + 64)
-                        {
-                        f32* xs = xrow + j;
-                        bf16* ws = wrow + j;
-                        for (u64 l = 0; l < 64; l++)
-                            acc[l] = acc[l] + xs[l] * (f32)ws[l];
-                        }
-                    }
-                else
-                    for (u64 j = 0; j < kb; j++)
-                        acc[j % 64] = acc[j % 64] + xrow[j] * (f32)wrow[j * wc_];
-                for (u64 j = kb; j < k_; j++)
-                    acc[j - kb] = acc[j - kb] + xrow[j] * (f32)wrow[j * wc_];
-                f32 s = 0.0;
-                for (u64 l = 0; l < 64; l++)
-                    s = s + acc[l];
-                o_[r * or_ + (u64)it * oc_] = s;
-                }
-            }
-        delete acc;
-        }
-    ParChunk* copyChunk(void)
-        {
-        _InfLinBf16* c = new _InfLinBf16();
-        c.x = x;
-        c.xr = xr;
-        c.rows = rows;
-        c.k = k;
-        c.w = w;
-        c.wr = wr;
-        c.wc = wc;
-        c.o = o;
-        c.orow = orow;
-        c.ocol = ocol;
-        return (ParChunk*)c;
-        }
-    u8* parName(void)
-        {
-        return "Inference.linear";
-        }
-    }
-
-// The same with an f16 w.
-class _InfLinF16 : ParChunk
-    {
-    f32* x;
-    u64 xr;
-    u64 rows;
-    u64 k;
-    f16* w;
-    u64 wr;
-    u64 wc;
-    f32* o;
-    u64 orow;
-    u64 ocol;
-
-    void run(void)
-        {
-        f32* x_ = x;
-        f16* w_ = w;
-        f32* o_ = o;
-        u64 xr_ = xr;
-        u64 rows_ = rows;
-        u64 k_ = k;
-        u64 wr_ = wr;
-        u64 wc_ = wc;
-        u64 or_ = orow;
-        u64 oc_ = ocol;
-        u64 kb = k_ - k_ % 64;
-        f32* acc = new f32[64];
-        for (i64 it = lo; it < hi; it++)
-            {
-            f16* wrow = w_ + (u64)it * wr_;
-            for (u64 r = 0; r < rows_; r++)
-                {
-                f32* xrow = x_ + r * xr_;
-                for (u64 l = 0; l < 64; l++)
-                    acc[l] = 0.0;
-                if (wc_ == 1)
-                    {
-                    for (u64 j = 0; j < kb; j = j + 64)
-                        {
-                        f32* xs = xrow + j;
-                        f16* ws = wrow + j;
-                        for (u64 l = 0; l < 64; l++)
-                            acc[l] = acc[l] + xs[l] * (f32)ws[l];
-                        }
-                    }
-                else
-                    for (u64 j = 0; j < kb; j++)
-                        acc[j % 64] = acc[j % 64] + xrow[j] * (f32)wrow[j * wc_];
-                for (u64 j = kb; j < k_; j++)
-                    acc[j - kb] = acc[j - kb] + xrow[j] * (f32)wrow[j * wc_];
-                f32 s = 0.0;
-                for (u64 l = 0; l < 64; l++)
-                    s = s + acc[l];
-                o_[r * or_ + (u64)it * oc_] = s;
-                }
-            }
-        delete acc;
-        }
-    ParChunk* copyChunk(void)
-        {
-        _InfLinF16* c = new _InfLinF16();
-        c.x = x;
-        c.xr = xr;
-        c.rows = rows;
-        c.k = k;
-        c.w = w;
-        c.wr = wr;
-        c.wc = wc;
-        c.o = o;
-        c.orow = orow;
-        c.ocol = ocol;
-        return (ParChunk*)c;
-        }
-    u8* parName(void)
-        {
-        return "Inference.linear";
         }
     }
 
@@ -1309,18 +1064,27 @@ class Inference
     // out [rows, n] = x [rows, k] times the transpose of w [n, k], the layout
     // of a Hugging Face weight ([out features, in features]). An f16 or bf16
     // w is widened to f32 exactly, element by element, so a checkpoint's
-    // weights are used where they are mapped, with no f32 copy. Each output
-    // element's sum runs in 64 lanes:
+    // weights are used where they are mapped, with no f32 copy. The product
+    // is ParGemm.skinnyW, the skinny product tensor matmul uses too.
+    //
+    // By default (accuracy) each output element is the k-ordered chain:
+    //
+    //     f32 s = +0.0;
+    //     for (j = 0; j < k; j++) s = s + x[r, j] * (f32)w[o, j];
+    //     out[r, o] = s;
+    //
+    // With `speed` true the sum runs in 64 lanes, an order a vector unit runs
+    // at its width:
     //
     //     f32 acc[64] = +0.0;
     //     for (j = 0; j < k; j++) acc[j % 64] = acc[j % 64] + x[r, j] * (f32)w[o, j];
-    //     f32 s = 0.0;
+    //     f32 s = +0.0;
     //     for (l = 0; l < 64; l++) s = s + acc[l];
     //     out[r, o] = s;
     //
-    // One work item is one row of w (an output feature) for every row of x,
-    // on the CPU's threads. `out` may share x's storage (x is then copied
-    // first).
+    // Each multiply and add is rounded on its own in both orders. `out` may
+    // share x's storage (x is then copied first); a w whose rows are not
+    // contiguous is copied once.
     static u64 _extent(u64 rows, u64 rs, u64 cols, u64 cs)
         {
         if (rows == 0 || cols == 0)
@@ -1344,80 +1108,79 @@ class Inference
         xc[.., ..] = x;
         return xc;
         }
-    static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> w)
+    static void _linRun(u32 wt, tensor<f32, 2> out, tensor<f32, 2> xs, pointer w, u64 wr, u64 n, bool speed)
+        {
+        if (n == 0 || xs.shape(0) == 0)
+            return;
+        ParGemm.skinnyW(wt, (pointer)xs.data(), (i64)0, (i64)xs.stride(0), (i64)1, w, (i64)0, (i64)wr, (i64)1,
+                        (pointer)out.data(), (i64)0, (i64)out.stride(0), (i64)out.stride(1),
+                        (i64)xs.shape(0), (i64)n, (i64)xs.shape(1), speed ? (u32)1 : (u32)0);
+        }
+    static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> w, bool speed)
         {
         tensor<f32, 2> xs = Inference._linX(out, x, w.shape(0), w.shape(1));
-        u64 n = w.shape(0);
-        if (n == 0 || x.shape(0) == 0)
-            return;
-        _InfLinF32* c = new _InfLinF32();
-        c.x = xs.data();
-        c.xr = xs.stride(0);
-        c.rows = xs.shape(0);
-        c.k = xs.shape(1);
-        c.w = w.data();
-        c.wr = w.stride(0);
-        c.wc = w.stride(1);
-        c.o = out.data();
-        c.orow = out.stride(0);
-        c.ocol = out.stride(1);
-        _xt_tensor_run((ParChunk*)c, (i64)n, n * xs.shape(0) * xs.shape(1), false);
+        tensor<f32, 2> wc = w;
+        if (w.stride(1) != 1)
+            wc = w.copy();
+        Inference._linRun((u32)0, out, xs, (pointer)wc.data(), wc.stride(0), w.shape(0), speed);
+        }
+    static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 2> w, bool speed)
+        {
+        tensor<f32, 2> xs = Inference._linX(out, x, w.shape(0), w.shape(1));
+        tensor<bf16, 2> wc = w;
+        if (w.stride(1) != 1)
+            wc = w.copy();
+        Inference._linRun((u32)1, out, xs, (pointer)wc.data(), wc.stride(0), w.shape(0), speed);
+        }
+    static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f16, 2> w, bool speed)
+        {
+        tensor<f32, 2> xs = Inference._linX(out, x, w.shape(0), w.shape(1));
+        tensor<f16, 2> wc = w;
+        if (w.stride(1) != 1)
+            wc = w.copy();
+        Inference._linRun((u32)2, out, xs, (pointer)wc.data(), wc.stride(0), w.shape(0), speed);
+        }
+    static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> w)
+        {
+        Inference.linear(out, x, w, false);
         }
     static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 2> w)
         {
-        tensor<f32, 2> xs = Inference._linX(out, x, w.shape(0), w.shape(1));
-        u64 n = w.shape(0);
-        if (n == 0 || x.shape(0) == 0)
-            return;
-        _InfLinBf16* c = new _InfLinBf16();
-        c.x = xs.data();
-        c.xr = xs.stride(0);
-        c.rows = xs.shape(0);
-        c.k = xs.shape(1);
-        c.w = w.data();
-        c.wr = w.stride(0);
-        c.wc = w.stride(1);
-        c.o = out.data();
-        c.orow = out.stride(0);
-        c.ocol = out.stride(1);
-        _xt_tensor_run((ParChunk*)c, (i64)n, n * xs.shape(0) * xs.shape(1), false);
+        Inference.linear(out, x, w, false);
         }
     static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f16, 2> w)
         {
-        tensor<f32, 2> xs = Inference._linX(out, x, w.shape(0), w.shape(1));
-        u64 n = w.shape(0);
-        if (n == 0 || x.shape(0) == 0)
-            return;
-        _InfLinF16* c = new _InfLinF16();
-        c.x = xs.data();
-        c.xr = xs.stride(0);
-        c.rows = xs.shape(0);
-        c.k = xs.shape(1);
-        c.w = w.data();
-        c.wr = w.stride(0);
-        c.wc = w.stride(1);
-        c.o = out.data();
-        c.orow = out.stride(0);
-        c.ocol = out.stride(1);
-        _xt_tensor_run((ParChunk*)c, (i64)n, n * xs.shape(0) * xs.shape(1), false);
+        Inference.linear(out, x, w, false);
+        }
+    static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<f32, 2> w, bool speed)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), w.shape(0));
+        Inference.linear(out, x, w, speed);
+        return out;
+        }
+    static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<bf16, 2> w, bool speed)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), w.shape(0));
+        Inference.linear(out, x, w, speed);
+        return out;
+        }
+    static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<f16, 2> w, bool speed)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), w.shape(0));
+        Inference.linear(out, x, w, speed);
+        return out;
         }
     static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<f32, 2> w)
         {
-        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), w.shape(0));
-        Inference.linear(out, x, w);
-        return out;
+        return Inference.linear(x, w, false);
         }
     static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<bf16, 2> w)
         {
-        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), w.shape(0));
-        Inference.linear(out, x, w);
-        return out;
+        return Inference.linear(x, w, false);
         }
     static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<f16, 2> w)
         {
-        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), w.shape(0));
-        Inference.linear(out, x, w);
-        return out;
+        return Inference.linear(x, w, false);
         }
 
     // ── l2Norm, rmsNormGated, sigmoid ────────────────────────────────────

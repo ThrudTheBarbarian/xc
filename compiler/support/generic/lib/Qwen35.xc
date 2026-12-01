@@ -394,10 +394,10 @@ class Qwen35
         {
         u64 d = headDim;
         // q_proj gives each head its query and then its gate.
-        tensor<f32, 2> qg = Inference.linear(x, L.qProj).view(heads, 2 * d);
+        tensor<f32, 2> qg = Inference.linear(x, L.qProj, true).view(heads, 2 * d);
         tensor<f32, 2> q = Inference.rmsNorm(qg[.., 0..d], L.qNorm, eps);
-        tensor<f32, 2> k = Inference.rmsNorm(Inference.linear(x, L.kProj).view(kvHeads, d), L.kNorm, eps);
-        tensor<f32, 2> v = Inference.linear(x, L.vProj).view(kvHeads, d);
+        tensor<f32, 2> k = Inference.rmsNorm(Inference.linear(x, L.kProj, true).view(kvHeads, d), L.kNorm, eps);
+        tensor<f32, 2> v = Inference.linear(x, L.vProj, true).view(kvHeads, d);
         tensor<f32, 3> q3 = q.view(heads, 1, d);
         tensor<f32, 3> k3 = k.view(kvHeads, 1, d);
         Inference.ropeHalves(q3, _position, theta, rotaryDim);
@@ -405,17 +405,17 @@ class Qwen35
         L.cache.append(k3, v.view(kvHeads, 1, d));
         tensor<f32, 3> o = Inference.attention(q3, L.cache.keys(), L.cache.values(), true);
         tensor<f32, 2> gated = o.view(heads, d) * Inference.sigmoid(qg[.., d..2 * d]);
-        return Inference.linear(gated.view(1, heads * d), L.oProj);
+        return Inference.linear(gated.view(1, heads * d), L.oProj, true);
         }
 
     tensor<f32, 2> _deltaNet(_Qwen35Layer* L, tensor<f32, 2> x)
         {
         u64 kd = keyHeads * keyDim;
         u64 vd = valueHeads * valueDim;
-        tensor<f32, 2> mixed = Inference.linear(x, L.qkvProj);
-        tensor<f32, 2> z = Inference.linear(x, L.zProj);
-        tensor<f32, 2> b = Inference.linear(x, L.bProj);
-        tensor<f32, 2> a = Inference.linear(x, L.aProj);
+        tensor<f32, 2> mixed = Inference.linear(x, L.qkvProj, true);
+        tensor<f32, 2> z = Inference.linear(x, L.zProj, true);
+        tensor<f32, 2> b = Inference.linear(x, L.bProj, true);
+        tensor<f32, 2> a = Inference.linear(x, L.aProj, true);
         tensor<f32, 2> conv = Inference.silu(Inference.causalConv(mixed, L.convWeight, L.convState));
         tensor<f32, 1> c = conv[0, ..];
         tensor<f32, 2> q = Inference.l2Norm(c[0..kd].view(keyHeads, keyDim), 0.000001);
@@ -435,7 +435,7 @@ class Qwen35
             }
         tensor<f32, 2> o = Inference.deltaRule(q, k, v, g, beta[0, ..], L.state);
         o = Inference.rmsNormGated(o, L.norm, z.view(valueHeads, valueDim), eps);
-        return Inference.linear(o.view(1, vd), L.outProj);
+        return Inference.linear(o.view(1, vd), L.outProj, true);
         }
 
     // One position: the token's embedding through every layer, and the
@@ -456,11 +456,11 @@ class Qwen35
                 y = _deltaNet(L, x);
             h = h + y;
             x = Inference.rmsNorm(h, L.postNorm, eps);
-            tensor<f32, 2> act = Inference.swiglu(Inference.linear(x, L.gateProj), Inference.linear(x, L.upProj));
-            h = h + Inference.linear(act, L.downProj);
+            tensor<f32, 2> act = Inference.swiglu(Inference.linear(x, L.gateProj, true), Inference.linear(x, L.upProj, true));
+            h = h + Inference.linear(act, L.downProj, true);
             }
         _position++;
-        tensor<f32, 2> logits = Inference.linear(Inference.rmsNorm(h, _norm, eps), _lmHead);
+        tensor<f32, 2> logits = Inference.linear(Inference.rmsNorm(h, _norm, eps), _lmHead, true);
         return logits[0, ..];
         }
     }
