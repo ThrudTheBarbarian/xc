@@ -366,8 +366,9 @@ The annotation goes after the closing `)` of the `for` clause and before the bod
 ## Speed or accuracy: `:goal`
 
 A `for` loop can say whether the compiler may trade exactness for speed in it:
-`:goal(speed)` or `:goal(accuracy)`, after the closing `)` like `:unroll` (the
-two can be combined: `:unroll, goal(speed)`). The goal holds for the loop and
+`:goal(speed)` or `:goal(accuracy)`, after the closing `)` like `:unroll`.
+Annotations combine in any order, each after a comma or a colon:
+`:unroll, goal(speed)` and `: serial :goal(accuracy)` both work. The goal holds for the loop and
 every loop inside it, `while` loops included, down to one that sets its own. A
 loop that sets none takes the goal of the loop or block around it, else the
 file's `#goal speed` or `#goal accuracy` line, else the build's `-fgoal=`, and

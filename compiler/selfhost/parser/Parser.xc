@@ -15439,7 +15439,17 @@ class Parser
                 w.appendCString("'");
                 warnAt(String.withCString("unknown-annotation"), w, tok);
             }
-            if (!match((u16)tokComma)) break;
+            // The next one follows a comma or, as on a function, a colon:
+            // `: serial :goal(accuracy)` as well as `: serial, goal(accuracy)`.
+            // A colon cannot start a statement, so one followed by a name is
+            // an annotation's. As the reference.
+            if (match((u16)tokComma)) continue;
+            Token* nx = peek((u32)1);
+            if (check((u16)tokColon) && nx != (Token*)0 && nx.type() == (u16)tokIdentifier) {
+                advance();
+                continue;
+            }
+            break;
         }
         return annots;
     }

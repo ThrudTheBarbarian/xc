@@ -7698,8 +7698,18 @@ static XTForCStyleNode* _Nullable parFuseLoop(XTBlockNode* body)
                              category:XTWarnUnknownAnnotation
                                    at:tok.location];
             }
-        if (![self match:XTTokenComma])
-            break;
+        // The next one follows a comma or, as on a function, a colon:
+        // `: serial :goal(accuracy)` as well as `: serial, goal(accuracy)`.
+        // A colon cannot start a statement, so one followed by a name is an
+        // annotation's. As the port.
+        if ([self match:XTTokenComma])
+            continue;
+        if ([self check:XTTokenColon] && [[self peekToken:1] type] == XTTokenIdentifier)
+            {
+            [self advance];
+            continue;
+            }
+        break;
         }
     return annots;
     }

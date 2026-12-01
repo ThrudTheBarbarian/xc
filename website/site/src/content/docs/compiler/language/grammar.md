@@ -342,7 +342,9 @@ range-bounds    ::= expr ('..' | '...') expr
                   | '..' expr
                   | expr '..'
 
-loop-annotation ::= ':' 'unroll'
+loop-annotation ::= ':' loop-annot ((',' | ':') loop-annot)*
+
+loop-annot      ::= 'unroll' | 'serial' | 'goal' '(' ('speed' | 'accuracy') ')'
 ```
 
 `..` is exclusive and `...` is inclusive. A `step` must be an integer literal or
