@@ -388,6 +388,16 @@
 // The stack instances whose address is taken (`&y`), which live on the heap
 // instead (#604): the slot holds a strong reference to the instance.
 @property(nonatomic) NSMutableSet<NSString*>* promotedLocals;
+// The slot of every by-value class result: adopting one is a move, not a copy
+// (#944). The variable an implicit copy initialises or assigns, the parameter
+// it makes, and what makes it (0 another, 1 a variable, 2 a parameter, 3 a
+// return), for its diagnostic.
+@property(nonatomic, nullable) NSMutableArray<XTIRValue*>* freshVals;
+@property(nonatomic, copy, nullable) NSString* destOfCopy;
+@property(nonatomic, copy, nullable) NSString* paramOfCopy;
+@property(nonatomic) NSUInteger copyCtx;
+@property(nonatomic, nullable) NSMutableArray<XTASTNode*>* warnedCopies; // a value-copy warning's nodes, once each
+@property(nonatomic, nullable) NSDictionary<NSString*, XTParamNode*>* currentParamNodes;
 
 // Names of pinned locals that were declared as ARRAY (not struct).
 // Populated by the same pre-scan that fills `pinnedLocals`. A bare
@@ -6888,7 +6898,11 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                         XTIRValue* srcAddr = [self lowerExpression:call.receiver];
                         if (srcAddr)
                             {
-                            [self valueCopyFrom:srcAddr into:nil pinned:pl class:vci assign:YES];
+                            self.destOfCopy = lhs.identName;
+                            self.copyCtx = 1;
+                            [self valueCopyFrom:srcAddr into:nil pinned:pl class:vci assign:YES at:node.rhs];
+                            self.destOfCopy = nil;
+                            self.copyCtx = 0;
                             return nil; // void-ish assignment result
                             }
                         }
@@ -6929,7 +6943,11 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                     XTIRValue* srcAddr = [self lowerExpression:node.rhs];
                     if (srcAddr && srcAddr.type.kind == XTIRTypeKindPtr)
                         {
-                        [self valueCopyFrom:srcAddr into:nil pinned:pl class:vci assign:YES];
+                        self.destOfCopy = lhs.identName;
+                        self.copyCtx = 1;
+                        [self valueCopyFrom:srcAddr into:nil pinned:pl class:vci assign:YES at:node.rhs];
+                        self.destOfCopy = nil;
+                        self.copyCtx = 0;
                         return nil;
                         }
                     }
@@ -7048,7 +7066,11 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             if (srcAddr && srcAddr.type.kind == XTIRTypeKindPtr)
                 {
                 XTIRValue* dst = [self globalInstanceAddr:gid.unsignedIntegerValue class:gci];
-                [self valueCopyFrom:srcAddr into:dst pinned:nil class:gci assign:YES];
+                self.destOfCopy = lhs.identName;
+                self.copyCtx = 1;
+                [self valueCopyFrom:srcAddr into:dst pinned:nil class:gci assign:YES at:node.rhs];
+                self.destOfCopy = nil;
+                self.copyCtx = 0;
                 }
             return nil;
             }
@@ -7245,7 +7267,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                 [self softFailLoweringAt:rhsNode.location withMessage:@"an instance held by value takes an instance"];
                 return nil;
                 }
-            [self valueCopyFrom:src into:dst pinned:nil class:svc assign:YES];
+            [self valueCopyFrom:src into:dst pinned:nil class:svc assign:YES at:rhsNode];
             return nil;
             }
         if (lhs == self.compoundLhs)
@@ -9039,7 +9061,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         return;
         }
     XTIRValue* dst = [self emitFieldAddr:recv fieldIndex:slot resultType:mc.selfPtrType];
-    [self valueCopyFrom:src into:dst pinned:nil class:mc assign:YES];
+    [self valueCopyFrom:src into:dst pinned:nil class:mc assign:YES at:rhs];
     }
 
 // A bare class return type is ambiguous: `Node init() { return self; }` hands
@@ -9321,6 +9343,9 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                                  result:ci.selfPtrType
                                operands:@[ [XTIROperand useWithValueId:vid] ]];
     [self emitStore:a value:r];
+    if (!self.freshVals)
+        self.freshVals = [NSMutableArray array];
+    [self.freshVals addObject:a];
     // An instance that owns references is held by this slot until something
     // adopts it (#551).
     if ([self stackDeallocSymbolFor:ci])
@@ -9378,11 +9403,17 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
 // on top of what the original does.
 - (void)stackClaimAt:(XTIRValue*)addr class:(XTIRClassInfo*)ci
     {
+    [self stackClaimAt:addr class:ci from:0];
+    }
+
+// …those from field `from` on.
+- (void)stackClaimAt:(XTIRValue*)addr class:(XTIRClassInfo*)ci from:(NSUInteger)from
+    {
     for (NSString* name in [self stackIvarNamesOf:ci])
         {
         XTType* t = ci.ivarASTType[name];
         NSUInteger slot = ci.ivarFieldIndex[name].unsignedIntegerValue;
-        if (!t || [self astTypeIsWeakSlot:t])
+        if (!t || [self astTypeIsWeakSlot:t] || slot < from)
             continue;
         XTIRClassInfo* cvc = [self valueIvarClassFor:t];
         if (cvc)
@@ -9586,9 +9617,25 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                pinned:(nullable XTIRPinnedLocal*)pl
                 class:(XTIRClassInfo*)ci
                assign:(BOOL)assign
+                   at:(nullable XTASTNode*)at
     {
     BOOL owns = [self stackDeallocSymbolFor:ci] != nil;
     BOOL moved = owns && [self consumeValueTemp:src];
+    // Anything but a by-value result being adopted is an implicit copy (#944),
+    // made as copyRuleFor: says.
+    BOOL fresh = owns ? moved : [self isFreshValue:src];
+    [self consumeFresh:src];
+    if (!fresh)
+        {
+        NSUInteger rule = [self copyRuleFor:ci at:at];
+        if (self.aborted)
+            return;
+        if (rule == 1)
+            {
+            [self copyByCopying:src into:dst pinned:pl class:ci assign:assign];
+            return;
+            }
+        }
     if (owns && !moved)
         [self stackClaimAt:src class:ci];
     if (owns && assign)
@@ -9613,6 +9660,341 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     if (moved)
         [self stackWeakLinksAt:src class:ci relink:NO];
     [self stackWeakLinksAt:dst class:ci relink:YES];
+    }
+
+#pragma mark - Implicit copies of a stack instance (#944)
+
+// `T c = a;`, `c = a;`, a by-value parameter the body changes and a by-value
+// return each copy an instance. How depends on its class:
+//   1  the class or an ancestor implements Copying: copy() makes the copy, and
+//      its result moves into the destination (copyByCopying);
+//   2  no Copying, and a raw pointer somewhere in the instance: an error, as
+//      the two instances would share what it points at;
+//   3  no Copying, only scalars and objects: field by field, the objects
+//      retained, with a warning that init() does not run for the copy while
+//      dealloc() runs for both;
+//   0  field by field and silent: the class has no init() or dealloc() a copy
+//      could unbalance, or it is a tensor, whose copy is another view of the
+//      same storage.
+// The error or warning is given at `at`. As the port.
+- (NSUInteger)copyRuleFor:(XTIRClassInfo*)ci at:(nullable XTASTNode*)at
+    {
+    if ([self copyExempt:ci])
+        return 0;
+    XTIRClassInfo* cc = [self copyingClassFor:ci];
+    if (cc)
+        {
+        // copy() inherited from an ancestor builds the ancestor: a raw pointer
+        // the class adds to it has nothing to copy it.
+        if (cc != ci)
+            {
+            NSString* rf = [self rawPointerFieldOf:ci from:cc.instanceLayout.fields.count];
+            if (rf)
+                {
+                [self.diag emitError:[NSString stringWithFormat:@"%@ inherits copy() from %@, which does not copy the buffer %@ that %@ adds: override copy() in %@",
+                                                                ci.className, cc.className, rf, ci.className, ci.className]
+                                  at:at.location];
+                self.aborted = YES;
+                return 2;
+                }
+            }
+        return 1;
+        }
+    NSString* raw = [self rawPointerFieldOf:ci from:0];
+    if (raw)
+        {
+        [self.diag emitError:[NSString stringWithFormat:@"%@ has no copy mechanism: copying it would share its buffer %@. Implement Copying, or %@",
+                                                        ci.className, raw, [self copyReferenceHintFor:ci at:at]]
+                          at:at.location];
+        self.aborted = YES;
+        return 2;
+        }
+    if (![self copyUnbalances:ci])
+        return 0;
+    // A copy lowered twice (a block's capture, say) is warned about once.
+    if (at)
+        {
+        if (!self.warnedCopies)
+            self.warnedCopies = [NSMutableArray array];
+        if ([self.warnedCopies indexOfObjectIdenticalTo:at] != NSNotFound)
+            return 3;
+        [self.warnedCopies addObject:at];
+        }
+    [self.diag emitWarning:[NSString stringWithFormat:@"copy of %@ runs no init(); dealloc() will run for both. Implement Copying to control the copy", ci.className]
+                  category:XTWarnValueCopy
+                        at:at.location];
+    return 3;
+    }
+
+// The spelling the error suggests in place of the copy.
+- (NSString*)copyReferenceHintFor:(XTIRClassInfo*)ci at:(nullable XTASTNode*)at
+    {
+    if (self.copyCtx == 2)
+        return [NSString stringWithFormat:@"take a reference: %@* %@", ci.className, self.paramOfCopy ?: @""];
+    if (self.copyCtx == 3)
+        return [NSString stringWithFormat:@"return a reference: %@*", ci.className];
+    NSMutableString* h = [NSMutableString stringWithFormat:@"use a reference: %@*", ci.className];
+    if (self.copyCtx == 1 && self.destOfCopy)
+        {
+        [h appendFormat:@" %@", self.destOfCopy];
+        if (at && at.nodeKind == XTASTNodeKindIdentifier)
+            [h appendFormat:@" = &%@;", ((XTIdentifierNode*)at).identName];
+        }
+    return h;
+    }
+
+// A tensor's copy is another view of the same storage.
+- (BOOL)copyExempt:(XTIRClassInfo*)ci
+    {
+    return [ci.className hasPrefix:@"__tensor_"];
+    }
+
+// The nearest class in the chain that defines copy(), when the class or an
+// ancestor implements Copying; nil otherwise.
+- (nullable XTIRClassInfo*)copyingClassFor:(XTIRClassInfo*)ci
+    {
+    BOOL conforms = NO;
+    for (XTIRClassInfo* c = ci; c && !conforms; c = c.parent)
+        conforms = [self.classDeclsByName[c.className].protocolNames containsObject:@"Copying"];
+    if (!conforms)
+        return nil;
+    for (XTIRClassInfo* c = ci; c; c = c.parent)
+        if ([self copyMethodOf:c])
+            return c;
+    return nil;
+    }
+
+- (nullable XTMethodDeclNode*)copyMethodOf:(XTIRClassInfo*)c
+    {
+    for (XTMethodDeclNode* m in self.classDeclsByName[c.className].methods)
+        if (!m.isStatic && [m.methodName isEqualToString:@"copy"] && m.parameters.count == 0)
+            return m;
+    return nil;
+    }
+
+// Does the chain declare an init() or a dealloc() that a field-by-field copy
+// leaves unbalanced?
+- (BOOL)copyUnbalances:(XTIRClassInfo*)ci
+    {
+    for (XTIRClassInfo* c = ci; c; c = c.parent)
+        for (XTMethodDeclNode* m in self.classDeclsByName[c.className].methods)
+            if (!m.isStatic && ([m.methodName isEqualToString:@"init"] || [m.methodName isEqualToString:@"dealloc"]))
+                return YES;
+    return NO;
+    }
+
+// The first ivar from field `from` on that holds a raw pointer (a `pointer`, a
+// `T*` of a type that is not a class), named with the path to it through an
+// instance or struct held by value; nil when there is none.
+- (nullable NSString*)rawPointerFieldOf:(XTIRClassInfo*)ci from:(NSUInteger)from
+    {
+    for (NSString* name in [self stackIvarNamesOf:ci])
+        {
+        if (ci.ivarFieldIndex[name].unsignedIntegerValue < from)
+            continue;
+        NSString* r = [self rawPointerIn:ci.ivarASTType[name] depth:0];
+        if (r)
+            return [name stringByAppendingString:r];
+        }
+    return nil;
+    }
+
+// @"" when a value of type `t` is itself a raw pointer, @".x" (and so on) when
+// one is inside it, nil when there is none.
+- (nullable NSString*)rawPointerIn:(nullable XTType*)t depth:(NSUInteger)depth
+    {
+    if (!t || depth > 8 || [self astTypeIsWeakSlot:t])
+        return nil;
+    if (t.kind == XTTypeKindArray && [t isKindOfClass:[XTArrayType class]])
+        return [self rawPointerIn:((XTArrayType*)t).elementType depth:depth + 1];
+    // A function's address is code, not a buffer.
+    if (t.kind == XTTypeKindFunction)
+        return nil;
+    if ([t isKindOfClass:[XTPointerType class]])
+        {
+        XTType* pe = ((XTPointerType*)t).pointeeType;
+        if (pe && pe.kind == XTTypeKindFunction)
+            return nil;
+        return [self astTypeIsAnyClassPointer:t] ? nil : @"";
+        }
+    if (t.kind == XTTypeKindPointer)
+        return @"";
+    XTIRClassInfo* vc = [self valueIvarClassFor:t];
+    if (vc)
+        {
+        if ([self copyExempt:vc])
+            return nil;
+        for (NSString* name in [self stackIvarNamesOf:vc])
+            {
+            NSString* r = [self rawPointerIn:vc.ivarASTType[name] depth:depth + 1];
+            if (r)
+                return [NSString stringWithFormat:@".%@%@", name, r];
+            }
+        return nil;
+        }
+    if (t.kind == XTTypeKindStruct && [t isKindOfClass:[XTStructType class]])
+        {
+        for (XTStructField* f in ((XTStructType*)t).fields)
+            {
+            NSString* r = [self rawPointerIn:f.fieldType depth:depth + 1];
+            if (r)
+                return [NSString stringWithFormat:@".%@%@", f.fieldName, r];
+            }
+        }
+    return nil;
+    }
+
+// Rule 1: the copy is `src.copy()`, called on the class that defines it, and
+// its fields MOVE into the destination: the heap instance it returned is freed
+// without its dealloc, since what it held now belongs to the destination. When
+// copy() is inherited, the fields the class adds are copied from `src` and
+// retained. Replacing an instance (`assign`) tears the old one down after the
+// copy is made, so `c = c` works.
+- (void)copyByCopying:(XTIRValue*)src
+                 into:(nullable XTIRValue*)dst
+               pinned:(nullable XTIRPinnedLocal*)pl
+                class:(XTIRClassInfo*)ci
+               assign:(BOOL)assign
+    {
+    XTIRClassInfo* cc = [self copyingClassFor:ci];
+    XTMethodDeclNode* m = [self copyMethodOf:cc];
+    XTIRSymbol* sym = [self.module symbolForName:[NSString stringWithFormat:@"%@$%@", cc.className, m.mangledName ?: m.methodName]];
+    XTIRSymbolId sid = [self.module.symbols indexOfObjectIdenticalTo:sym];
+    XTIRCallConv* conv = sym.attributes[@"cloaked"].boolValue  ? [XTIRCallConv cloaked]
+                         : sym.attributes[@"banked"].boolValue ? [XTIRCallConv banked]
+                                                               : [XTIRCallConv standard];
+    XTIRValue* r = [self emitCall:sid callConv:conv argValues:@[ src ] resultType:[self irTypeForASTTypeQuiet:m.returnTypes.firstObject]];
+    XTIRValue* h = [self emitInsnOpcode:XTIROpBitcast
+                                 result:ci.selfPtrType
+                               operands:@[ [XTIROperand useWithValueId:r.valueId] ]];
+    NSUInteger nc = cc.instanceLayout.fields.count;
+    BOOL owns = [self stackDeallocSymbolFor:ci] != nil;
+    if (cc != ci && owns)
+        [self stackClaimAt:src class:ci from:nc];
+    if (owns && assign)
+        [self stackTeardownAt:(dst ?: [self instanceAddrOf:pl class:ci]) class:ci];
+    if (!dst)
+        dst = [self instanceAddrOf:pl class:ci];
+    XTIRLayout* layout = ci.instanceLayout;
+    for (NSUInteger i = 0; i < layout.fields.count; i++)
+        {
+        XTIRType* fieldTy = layout.fields[i].type;
+        XTIRType* fieldPtrTy = [XTIRType ptrToType:fieldTy window:XTIRWindowUnbanked];
+        XTIRValue* from = i == 0 || i >= nc ? src : h;
+        XTIRValue* sv = [self emitLoad:[self emitFieldAddr:from fieldIndex:i resultType:fieldPtrTy] pointeeType:fieldTy];
+        [self emitStore:[self emitFieldAddr:dst fieldIndex:i resultType:fieldPtrTy] value:sv];
+        }
+    [self stackWeakLinksAt:h class:cc relink:NO];
+    [self disposeCopyShell:h];
+    [self stackWeakLinksAt:dst class:ci relink:YES];
+    }
+
+// The heap instance copy() returned, emptied into a stack slot, is freed
+// without its dealloc: its first word becomes Object's vtable, whose dealloc
+// word is null on a compact-objects target, and which the dealloc of a Copying
+// class checks for elsewhere (copyShellGuard).
+- (void)disposeCopyShell:(XTIRValue*)h
+    {
+    [self emitVtableInitFor:h class:self.classesByName[@"Object"]];
+    [self emitRelease:h];
+    }
+
+// The entry of the dealloc of a class with Copying in its chain, on a target
+// whose allocator keeps the dealloc in the block header: a shell
+// disposeCopyShell freed returns at once.
+- (void)copyShellGuardFor:(nullable XTIRClassInfo*)info
+    {
+    if (!info || sCompactObjects || !self.currentSelf)
+        return;
+    BOOL conforms = NO;
+    for (XTIRClassInfo* c = info; c && !conforms; c = c.parent)
+        conforms = [self.classDeclsByName[c.className].protocolNames containsObject:@"Copying"];
+    XTIRClassInfo* oc = self.classesByName[@"Object"];
+    if (!conforms || !oc || !oc.needsVtable)
+        return;
+    XTIRType* fnPtrT = [XTIRType ptrToType:[XTIRType voidType] window:XTIRWindowUnbanked];
+    XTIRType* slotPtrT = [XTIRType ptrToType:fnPtrT window:XTIRWindowXtData];
+    XTIRValue* vt = [self emitLoad:[self emitFieldAddr:self.currentSelf fieldIndex:0 resultType:slotPtrT] pointeeType:fnPtrT];
+    XTIRValue* ov = [self emitInsnOpcode:XTIROpAddrOf
+                                  result:fnPtrT
+                                operands:@[ [XTIROperand symWithSymbolId:oc.vtableSymbolId] ]];
+    XTIRValue* eq = [self allocateValueOfType:[XTIRType boolType] atSite:self.currentBlock];
+    [self.currentBlock appendInstruction:[[XTIRInsn alloc] initWithOpcode:XTIROpICmp
+                                                                   result:eq
+                                                                 operands:@[ [XTIROperand useWithValueId:vt.valueId],
+                                                                             [XTIROperand useWithValueId:ov.valueId] ]
+                                                                predicate:XTIRICmpEQ
+                                                                   dbgLoc:nil]];
+    NSString* pfx = [NSString stringWithFormat:@"bb_%lu", (unsigned long)self.currentFunction.blocks.count];
+    XTIRBlock* shellBB = [self addBlockWithName:[pfx stringByAppendingString:@"_shell"]];
+    XTIRBlock* bodyBB = [self addBlockWithName:[pfx stringByAppendingString:@"_dealloc"]];
+    [self emitTerminator:XTIROpCondBranch
+                operands:@[ [XTIROperand useWithValueId:eq.valueId],
+                            [XTIROperand blockWithRef:shellBB],
+                            [XTIROperand blockWithRef:bodyBB] ]];
+    self.currentBlock = shellBB;
+    [self emitTerminator:XTIROpReturn operands:@[ [XTIROperand useWithValueId:self.memToken.valueId] ]];
+    self.currentBlock = bodyBB;
+    }
+
+// `return e;` of a class by value, when e is not this function's own instance
+// or a by-value result, is an implicit copy too. Under rule 1 the copy is made
+// into a slot of this frame and its address returned, for the return to read;
+// otherwise nil, and the return reads e as before.
+- (nullable XTIRValue*)valueReturnCopyFrom:(XTIRValue*)from expr:(XTASTNode*)e class:(XTIRClassInfo*)ci
+    {
+    if ([self isFreshValue:from] || [self isValueTemp:from])
+        return nil;
+    if (e.nodeKind == XTASTNodeKindIdentifier)
+        {
+        NSString* name = ((XTIdentifierNode*)e).identName;
+        NSString* key = [self stackKeyOf:name];
+        if (key && [key characterAtIndex:name.length] != '^')
+            return nil;
+        if (!key && self.pinnedLocals[name] && self.valueClassLocals[name] && ![self.promotedLocals containsObject:name])
+            return nil;
+        }
+    self.copyCtx = 3;
+    NSUInteger rule = [self copyRuleFor:ci at:e];
+    self.copyCtx = 0;
+    if (rule != 1)
+        return nil;
+    XTIRType* aggTy = [XTIRType aggWithLayout:ci.instanceLayout];
+    XTIRFunction* fn = self.currentFunction;
+    XTIRValueId vid = [fn allocateValueId];
+    uint32_t off = fn.frameInfo.pinnedLocalSize;
+    XTIRPinnedLocal* pl = [[XTIRPinnedLocal alloc] initWithName:[NSString stringWithFormat:@"__copy%llu", (unsigned long long)vid]
+                                                           type:aggTy
+                                                     byteOffset:off
+                                                        valueId:vid];
+    pl.escapesViaPointer = YES;
+    XTIRValue* v = [[XTIRValue alloc] initWithValueId:vid type:aggTy defSite:[XTIRDefSite parameterDef]];
+    [fn registerValue:v];
+    fn.frameInfo.pinnedLocals = [(fn.frameInfo.pinnedLocals ?: @[]) arrayByAddingObject:pl];
+    fn.frameInfo.pinnedLocalSize = off + aggTy.byteWidth;
+    XTIRValue* dst = [self instanceAddrOf:pl class:ci];
+    [self copyByCopying:from into:dst pinned:nil class:ci assign:NO];
+    return dst;
+    }
+
+// Is `addr` the slot of a by-value class result nothing has adopted?
+- (BOOL)isFreshValue:(nullable XTIRValue*)addr
+    {
+    return addr && self.freshVals && [self.freshVals indexOfObjectIdenticalTo:addr] != NSNotFound;
+    }
+
+- (void)consumeFresh:(nullable XTIRValue*)addr
+    {
+    if (!addr || !self.freshVals)
+        return;
+    NSUInteger i = [self.freshVals indexOfObjectIdenticalTo:addr];
+    if (i != NSNotFound)
+        [self.freshVals removeObjectAtIndex:i];
+    }
+
+- (BOOL)isValueTemp:(nullable XTIRValue*)addr
+    {
+    return addr && self.valTemps && [self.valTemps indexOfObjectIdenticalTo:addr] != NSNotFound;
     }
 
 // Enrol a stack instance in the current scope, when it owns anything, under a
@@ -9711,7 +10093,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     }
 
 // A copy of an instance in a fresh slot of this frame.
-- (XTIRValue*)copyToTemp:(XTIRValue*)src class:(XTIRClassInfo*)ci
+- (XTIRValue*)copyToTemp:(XTIRValue*)src class:(XTIRClassInfo*)ci at:(nullable XTASTNode*)at
     {
     XTIRType* aggTy = [XTIRType aggWithLayout:ci.instanceLayout];
     XTIRFunction* fn = self.currentFunction;
@@ -9727,7 +10109,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     fn.frameInfo.pinnedLocals = [(fn.frameInfo.pinnedLocals ?: @[]) arrayByAddingObject:pl];
     fn.frameInfo.pinnedLocalSize = off + aggTy.byteWidth;
     XTIRValue* dst = [self instanceAddrOf:pl class:ci];
-    [self valueCopyFrom:src into:dst pinned:nil class:ci assign:NO];
+    [self valueCopyFrom:src into:dst pinned:nil class:ci assign:NO at:at];
     return dst;
     }
 
@@ -9757,7 +10139,11 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     self.pinnedLocals[pname] = pl;
     self.pinnedLocalASTType[pname] = self.currentParamASTTypes[pname];
     self.valueClassLocals[pname] = ci;
-    [self valueCopyFrom:pv into:nil pinned:pl class:ci assign:NO];
+    self.copyCtx = 2;
+    self.paramOfCopy = pname;
+    [self valueCopyFrom:pv into:nil pinned:pl class:ci assign:NO at:self.currentParamNodes[pname]];
+    self.copyCtx = 0;
+    self.paramOfCopy = nil;
     }
 
 // A class named without `*`, already registered: the type of a stack
@@ -10377,7 +10763,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
 // value. An arm of an owning class is always an instance of its own (a copy
 // when it named one), so the join is a temporary either way. A pointer arm may
 // point into one of them, so those stay pending, as before.
-- (XTIRValue*)valueArmEnd:(XTIRValue*)v type:(nullable XTType*)ty
+- (XTIRValue*)valueArmEnd:(XTIRValue*)v type:(nullable XTType*)ty at:(nullable XTASTNode*)at
     {
     XTIRClassInfo* ci = [self valueClassForASTType:ty];
     if (ci && [self stackDeallocSymbolFor:ci] && [self irValueIsPointer:v])
@@ -10385,7 +10771,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         BOOL t = [self consumeValueTemp:v];
         [self releaseValueTempsAtDepth:self.condDepth all:NO];
         if (!t)
-            v = [self copyToTemp:v class:ci];
+            v = [self copyToTemp:v class:ci at:at];
         return v;
         }
     if (![self irValueIsPointer:v] && v.type.kind != XTIRTypeKindAgg)
@@ -17614,7 +18000,11 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
                         {
                         if ([self.promotedLocals containsObject:node.varName])
                             [self allocPromotedNamed:pl class:vci];
-                        [self valueCopyFrom:srcAddr into:nil pinned:pl class:vci assign:NO];
+                        self.destOfCopy = node.varName;
+                        self.copyCtx = 1;
+                        [self valueCopyFrom:srcAddr into:nil pinned:pl class:vci assign:NO at:node.initialiser];
+                        self.destOfCopy = nil;
+                        self.copyCtx = 0;
                         [self enrolStackNamed:node.varName type:node.declaredType viaLocal:NO];
                         return;
                         }
@@ -17644,7 +18034,11 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
                     {
                     if ([self.promotedLocals containsObject:node.varName])
                         [self allocPromotedNamed:pl class:vci];
-                    [self valueCopyFrom:srcAddr into:nil pinned:pl class:vci assign:NO];
+                    self.destOfCopy = node.varName;
+                    self.copyCtx = 1;
+                    [self valueCopyFrom:srcAddr into:nil pinned:pl class:vci assign:NO at:node.initialiser];
+                    self.destOfCopy = nil;
+                    self.copyCtx = 0;
                     [self enrolStackNamed:node.varName type:node.declaredType viaLocal:NO];
                     return;
                     }
@@ -17967,6 +18361,7 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
     [self consumeOwnedTemp:initVal];
     self.locals[node.varName] = initVal;
     // A name bound straight to a call's by-value result slot owns it.
+    [self consumeFresh:made];
     if ([self consumeValueTemp:made])
         [self enrolStackNamed:node.varName type:node.declaredType viaLocal:YES];
     // Release any other +1 temps produced by the initialiser (e.g. factory
@@ -18205,9 +18600,20 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
         if (rvc)
             {
             XTIRValue* from = returnValue;
-            returnValue = [self emitLoad:returnValue pointeeType:[XTIRType aggWithLayout:rvc.instanceLayout]];
+            XTIRValue* made = [self valueReturnCopyFrom:from expr:node.values[0] class:rvc];
+            if (self.aborted)
+                return;
             classByValue = YES;
-            [self valueReturnArcFrom:from expr:node.values[0] class:rvc];
+            if (made)
+                {
+                returnValue = [self emitLoad:made pointeeType:[XTIRType aggWithLayout:rvc.instanceLayout]];
+                [self stackWeakLinksAt:made class:rvc relink:NO];
+                }
+            else
+                {
+                returnValue = [self emitLoad:returnValue pointeeType:[XTIRType aggWithLayout:rvc.instanceLayout]];
+                [self valueReturnArcFrom:from expr:node.values[0] class:rvc];
+                }
             }
         }
     BOOL returnIsOwnedTemp = returnValue && self.ownedTemps && [self.ownedTemps indexOfObjectIdenticalTo:returnValue] != NSNotFound;
@@ -18741,7 +19147,7 @@ static NSString* XTIRTypeKindName(XTIRTypeKind k)
         self.condDepth -= 1;
         return nil;
         }
-    thenVal = [self valueArmEnd:thenVal type:node.resolvedType];
+    thenVal = [self valueArmEnd:thenVal type:node.resolvedType at:node.thenExpr];
     thenVal = [self ownedArmEnd:thenVal type:node.resolvedType since:thenMark];
     XTIRBlock* thenExit = self.currentBlock;
     XTIRLocalSnapshot* thenSnap = [self snapshotLocals];
@@ -18769,7 +19175,7 @@ static NSString* XTIRTypeKindName(XTIRTypeKind k)
         self.condDepth -= 1;
         return nil;
         }
-    elseVal = [self valueArmEnd:elseVal type:node.resolvedType];
+    elseVal = [self valueArmEnd:elseVal type:node.resolvedType at:node.elseExpr];
     elseVal = [self ownedArmEnd:elseVal type:node.resolvedType since:elseMark];
     XTIRBlock* elseExit = self.currentBlock;
     XTIRLocalSnapshot* elseSnap = [self snapshotLocals];
@@ -21678,6 +22084,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     self.valueClassLocals = [NSMutableDictionary dictionary];
     self.promotedLocals = [NSMutableSet set];
     self.valTemps = nil;
+    self.freshVals = nil;
     self.valTempDepths = nil;
     self.valTempClasses = nil;
     self.returnExemptValueKey = nil;
@@ -21805,6 +22212,9 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // A program the driver links of xc alone, that uses par: main's first act
     // tells the par runtime, which then learns per block whether to keep
     // outputs on a GPU between runs (#15). As the port.
+    // A shell an implicit copy emptied is freed without its dealloc (#944).
+    if (selfName && [fn.name hasSuffix:@"$dealloc"] && !self.staticSelfClassName)
+        [self copyShellGuardFor:self.currentClassInfo];
     if (sPureProgram && [fn.name isEqualToString:@"main"])
         {
         XTIRSymbol* mp = [self.module symbolForName:@"Par$markPure"];
@@ -22250,13 +22660,17 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
 
     NSMutableArray<NSString*>* paramNames = [NSMutableArray array];
     NSMutableDictionary<NSString*, XTType*>* paramAST = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString*, XTParamNode*>* paramNodes = [NSMutableDictionary dictionary];
     for (XTParamNode* p in fnDecl.parameters)
         {
         [paramNames addObject:p.paramName];
         if (p.paramName && p.paramType)
             paramAST[p.paramName] = p.paramType;
+        if (p.paramName)
+            paramNodes[p.paramName] = p;
         }
     self.currentParamASTTypes = paramAST;
+    self.currentParamNodes = paramNodes;
     self.currentFnThrows = fnDecl.throwsError;
     self.currentFnMultiReturn = fnDecl.returnTypes.count > 1;
     self.currentFnReturnAST = fnDecl.returnTypes.firstObject;
@@ -23446,13 +23860,17 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             if (!m.isStatic)
                 [paramNames addObject:@"self"];
             NSMutableDictionary<NSString*, XTType*>* paramAST = [NSMutableDictionary dictionary];
+            NSMutableDictionary<NSString*, XTParamNode*>* paramNodes = [NSMutableDictionary dictionary];
             for (XTParamNode* p in m.parameters)
                 {
                 [paramNames addObject:p.paramName];
                 if (p.paramName && p.paramType)
                     paramAST[p.paramName] = p.paramType;
+                if (p.paramName)
+                    paramNodes[p.paramName] = p;
                 }
             self.currentParamASTTypes = paramAST;
+            self.currentParamNodes = paramNodes;
             self.staticSelfClassName = m.isStatic ? cls.className : nil;
             self.pendingRetainSelf = m.hasHeapReceiver && !m.hasNonHeapReceiver && !m.isStatic;
             self.currentFnThrows = m.throwsError;
@@ -23480,13 +23898,17 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         if (!m.isStatic)
             [paramNames addObject:@"self"];
         NSMutableDictionary<NSString*, XTType*>* paramAST = [NSMutableDictionary dictionary];
+        NSMutableDictionary<NSString*, XTParamNode*>* paramNodes = [NSMutableDictionary dictionary];
         for (XTParamNode* p in m.parameters)
             {
             [paramNames addObject:p.paramName];
             if (p.paramName && p.paramType)
                 paramAST[p.paramName] = p.paramType;
+            if (p.paramName)
+                paramNodes[p.paramName] = p;
             }
         self.currentParamASTTypes = paramAST;
+        self.currentParamNodes = paramNodes;
         // Static methods have no `self` param; their `self` is the
         // address of the class's `__sdata` block, synthesized at
         // function entry by _lowerCallable when staticSelfClassName
@@ -23517,6 +23939,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             self.staticSelfClassName = nil;
             self.pendingRetainSelf = NO;
             self.currentParamASTTypes = nil;
+            self.currentParamNodes = nil;
             [self _lowerCallable:dsym.function
                       paramNames:@[ @"self" ]
                             body:emptyBody

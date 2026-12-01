@@ -687,6 +687,10 @@ class ClassInfo
     Map* _stackKeyTy;            // key -> its declared class
     String* _returnExemptValue;  // the key a by-value `return` moves out
     Array* _valTemps;            // a call's by-value class result, not yet adopted: its slot address
+    Array* _freshVals;           // the slot of every by-value class result: adopting one is a move, not a copy (#944)
+    String* _copyDest;           // the variable an implicit copy initialises or assigns, for its diagnostic
+    u32 _copyCtx;                // what makes the copy: 0 another, 1 a variable, 2 a parameter, 3 a return
+    Array* _copyWarned;          // the nodes a value-copy warning was given at, once each
     Array* _valTempDepth;        // …the conditional depth it was made at
     Array* _valTempCls;          // …and its class
 
@@ -982,6 +986,8 @@ class ClassInfo
         _stackKeyName = new Map();
         _stackKeyTy = new Map();
         _valTemps = new Array();
+        _freshVals = new Array();
+        _copyWarned = new Array();
         _valTempDepth = new Array();
         _valTempCls = new Array();
         _arcScopes = new Array();
@@ -2395,7 +2401,7 @@ class ClassInfo
             return (IRValue*)0;
             }
         a = coerce(a, n.kid((u32)1).ty(), ty);
-        a = valueArmEnd(a, ty);
+        a = valueArmEnd(a, ty, n.kid((u32)1));
         a = ownedArmEnd(a, ty, markA);
         _condDepth = _condDepth - (u32)1;
         IRBlock* thenExit = _blk;
@@ -2413,7 +2419,7 @@ class ClassInfo
             return (IRValue*)0;
             }
         b = coerce(b, n.kid((u32)2).ty(), ty);
-        b = valueArmEnd(b, ty);
+        b = valueArmEnd(b, ty, n.kid((u32)2));
         b = ownedArmEnd(b, ty, markB);
         _condDepth = _condDepth - (u32)1;
         IRBlock* elseExit = _blk;
@@ -6392,7 +6398,7 @@ class ClassInfo
                     giveUpAt(String.withCString("an instance held by value takes an instance"), n.kid((u32)1));
                     return (IRValue*)0;
                     }
-                valueCopyInto(src, dst, (IRPinned*)0, svc, true);
+                valueCopyInto(src, dst, (IRPinned*)0, svc, true, n.kid((u32)1));
                 return (IRValue*)0;
                 }
             i32 fidx = (i32)0;
@@ -6680,7 +6686,12 @@ class ClassInfo
         // slot already is, not a rebinding of it — the same field-by-field
         // copy a decl-init does. Storing the returned pointer here would put
         // an address where the ivars live.
-        if (valueClassAssign(lhs.name(), n.kid((u32)1)))
+        _copyDest = lhs.name();
+        _copyCtx = (u32)1;
+        bool valueAssigned = valueClassAssign(lhs.name(), n.kid((u32)1));
+        _copyDest = (String*)0;
+        _copyCtx = (u32)0;
+        if (valueAssigned)
             return (IRValue*)0;
         if (_failed)
             return (IRValue*)0;
@@ -10541,8 +10552,19 @@ class ClassInfo
                 if (rvc != 0 && isPtrIr(v.ty()) && IRType.isAgg(_fn.ret()))
                     {
                     IRValue* from = v;
-                    v = loadThroughIr(v, rvc.agg());
-                    valueReturnArc(from, n.kid((u32)0), rvc);
+                    IRValue* copiedRet = valueReturnCopy(from, n.kid((u32)0), rvc);
+                    if (_failed)
+                        return;
+                    if (copiedRet != (IRValue*)0)
+                        {
+                        v = loadThroughIr(copiedRet, rvc.agg());
+                        stackUnlink(copiedRet, rvc);
+                        }
+                    else
+                        {
+                        v = loadThroughIr(v, rvc.agg());
+                        valueReturnArc(from, n.kid((u32)0), rvc);
+                        }
                     }
                 // Every class pointer LEAVES at +1. A value that is already
                 // owned here — a call's result, or a strong local whose
@@ -10954,7 +10976,12 @@ class ClassInfo
             if (vco != 0 && n.kidCount() > (u32)0 && n.kid((u32)0).kind() != (u16)nkNew && valueClassOf(n.kid((u32)0).ty()) != 0
                 && isInstanceSlot(pin))
                 {
-                if (valueClassInit(n.kid((u32)0), pin, (ClassInfo*)vco, false))
+                _copyDest = n.name();
+                _copyCtx = (u32)1;
+                bool valueInited = valueClassInit(n.kid((u32)0), pin, (ClassInfo*)vco, false);
+                _copyDest = (String*)0;
+                _copyCtx = (u32)0;
+                if (valueInited)
                     {
                     enrolStack(n.name(), n.op(), false);
                     return;
@@ -11225,6 +11252,7 @@ class ClassInfo
         _locals.set((Hashable*)n.name(), (Object*)v);
         _localTypes.set((Hashable*)n.name(), (Object*)n.op());
         // A name bound straight to a call's by-value result slot owns it.
+        consumeFresh(made);
         if (consumeValueTemp(made))
             enrolStack(n.name(), n.op(), true);
         }
@@ -12007,7 +12035,7 @@ class ClassInfo
             if (_failed)
                 return true;
             if (src != 0 && isPtrIr(src.ty()))
-                valueCopyInto(src, globalInstanceAddr(name, gci), (IRPinned*)0, gci, true);
+                valueCopyInto(src, globalInstanceAddr(name, gci), (IRPinned*)0, gci, true, rhs);
             return true;
             }
         if (vpin == 0 || !isInstanceSlot(vpin))
@@ -12054,7 +12082,7 @@ class ClassInfo
             return false;
         if (!assign && isPromotedPin(pin))
             allocPromoted(pin, ci);
-        valueCopyInto(src, (IRValue*)0, pin, ci, assign);
+        valueCopyInto(src, (IRValue*)0, pin, ci, assign, call);
         return true;
         }
 
@@ -12145,10 +12173,25 @@ class ClassInfo
     // `src` is a call's by-value result nothing else holds, whose references
     // MOVE. Replacing an instance (`assign`) retains the new references
     // before the old instance comes apart, so `c = c` keeps what it has.
-    void valueCopyInto(IRValue* src, IRValue* dst, IRPinned* pin, ClassInfo* ci, bool assign)
+    void valueCopyInto(IRValue* src, IRValue* dst, IRPinned* pin, ClassInfo* ci, bool assign, Node* at)
         {
         bool owns = stackDeallocSym(ci) != (String*)0;
         bool moved = owns && consumeValueTemp(src);
+        // Anything but a by-value result being adopted is an implicit copy
+        // (#944), made as copyRule says.
+        bool fresh = owns ? moved : isFreshValue(src);
+        consumeFresh(src);
+        if (!fresh)
+            {
+            u32 rule = copyRule(ci, at);
+            if (_failed)
+                return;
+            if (rule == (u32)1)
+                {
+                copyByCopying(src, dst, pin, ci, assign);
+                return;
+                }
+            }
         if (owns && !moved)
             stackClaim(src, ci);
         if (owns && assign)
@@ -12167,6 +12210,395 @@ class ClassInfo
         if (moved)
             stackUnlink(src, ci);
         stackRelink(dst, ci);
+        }
+
+    // ── implicit copies of a stack instance (#944) ───────────────────────
+    // `T c = a;`, `c = a;`, a by-value parameter the body changes and a
+    // by-value return each copy an instance. How depends on its class:
+    //   1  the class or an ancestor implements Copying: copy() makes the copy,
+    //      and its result moves into the destination (copyByCopying);
+    //   2  no Copying, and a raw pointer somewhere in the instance: an error,
+    //      as the two instances would share what it points at;
+    //   3  no Copying, only scalars and objects: field by field, the objects
+    //      retained, with a warning that init() does not run for the copy while
+    //      dealloc() runs for both;
+    //   0  field by field and silent: the class has no init() or dealloc() a
+    //      copy could unbalance, or it is a tensor, whose copy is another view
+    //      of the same storage.
+    // The error or warning is given at `at`. As the reference.
+    u32 copyRule(ClassInfo* ci, Node* at)
+        {
+        if (copyExempt(ci))
+            return (u32)0;
+        ClassInfo* cc = copyingClass(ci);
+        if (cc != 0)
+            {
+            // copy() inherited from an ancestor builds the ancestor: a raw
+            // pointer the class adds to it has nothing to copy it.
+            if (cc != ci)
+                {
+                String* rf = rawPointerField(ci, layoutOfAgg(cc.agg()).fieldCount());
+                if (rf != (String*)0)
+                    {
+                    String* m = String.withString(ci.name());
+                    m.appendCString(" inherits copy() from ");
+                    m.append(cc.name());
+                    m.appendCString(", which does not copy the buffer ");
+                    m.append(rf);
+                    m.appendCString(" that ");
+                    m.append(ci.name());
+                    m.appendCString(" adds: override copy() in ");
+                    m.append(ci.name());
+                    errorAtNode(m, at);
+                    return (u32)2;
+                    }
+                }
+            return (u32)1;
+            }
+        String* raw = rawPointerField(ci, (u32)0);
+        if (raw != (String*)0)
+            {
+            String* m = String.withString(ci.name());
+            m.appendCString(" has no copy mechanism: copying it would share its buffer ");
+            m.append(raw);
+            m.appendCString(". Implement Copying, or ");
+            m.append(copyReferenceHint(ci, at));
+            errorAtNode(m, at);
+            return (u32)2;
+            }
+        if (!copyUnbalances(ci))
+            return (u32)0;
+        // A copy lowered twice (a block's capture, say) is warned about once.
+        if (at != (Node*)0)
+            {
+            for (u32 i = (u32)0; i < _copyWarned.count(); i = i + (u32)1)
+                if ((Node*)_copyWarned.get(i) == at)
+                    return (u32)3;
+            _copyWarned.add((Object*)at);
+            }
+        String* w = String.withCString("copy of ");
+        w.append(ci.name());
+        w.appendCString(" runs no init(); dealloc() will run for both. Implement Copying to control the copy");
+        warnAtNode(String.withCString("value-copy"), w, at);
+        return (u32)3;
+        }
+
+    // The spelling the error suggests in place of the copy.
+    String* copyReferenceHint(ClassInfo* ci, Node* at)
+        {
+        String* h = String.withCString("");
+        if (_copyCtx == (u32)2)
+            {
+            h.appendCString("take a reference: ");
+            h.append(ci.name());
+            h.appendCString("* ");
+            h.append(at.name());
+            return h;
+            }
+        if (_copyCtx == (u32)3)
+            {
+            h.appendCString("return a reference: ");
+            h.append(ci.name());
+            h.appendCString("*");
+            return h;
+            }
+        h.appendCString("use a reference: ");
+        h.append(ci.name());
+        h.appendCString("*");
+        if (_copyCtx == (u32)1 && _copyDest != (String*)0)
+            {
+            h.appendCString(" ");
+            h.append(_copyDest);
+            if (at != (Node*)0 && at.kind() == (u16)nkIdent)
+                {
+                h.appendCString(" = &");
+                h.append(at.name());
+                h.appendCString(";");
+                }
+            }
+        return h;
+        }
+
+    // A tensor's copy is another view of the same storage.
+    bool copyExempt(ClassInfo* ci)
+        {
+        return ci.name().hasPrefix(String.withCString("__tensor_"));
+        }
+
+    // The nearest class in the chain that defines copy(), when the class or an
+    // ancestor implements Copying; 0 otherwise.
+    ClassInfo* copyingClass(ClassInfo* ci)
+        {
+        if (!staticallyConforms(ci, String.withCString("Copying")))
+            return (ClassInfo*)0;
+        for (ClassInfo* c = ci; c != 0; c = c.parent())
+            if (copyMethodOf(c) != (Node*)0)
+                return c;
+        return (ClassInfo*)0;
+        }
+
+    Node* copyMethodOf(ClassInfo* c)
+        {
+        Node* d = c.decl();
+        for (u32 i = (u32)0; i < d.kidCount(); i = i + (u32)1)
+            {
+            Node* m = d.kid(i);
+            if (m.kind() != (u16)nkMethodDecl || m.hasFlag((u32)NF_STATIC) || !isName(m.name(), "copy"))
+                continue;
+            bool params = false;
+            for (u32 j = (u32)0; j < m.kidCount(); j = j + (u32)1)
+                if (m.kid(j).kind() == (u16)nkParam)
+                    params = true;
+            if (!params)
+                return m;
+            }
+        return (Node*)0;
+        }
+
+    // Does the chain declare an init() or a dealloc() that a field-by-field
+    // copy leaves unbalanced?
+    bool copyUnbalances(ClassInfo* ci)
+        {
+        for (ClassInfo* c = ci; c != 0; c = c.parent())
+            {
+            Node* d = c.decl();
+            for (u32 i = (u32)0; i < d.kidCount(); i = i + (u32)1)
+                {
+                Node* m = d.kid(i);
+                if (m.kind() == (u16)nkMethodDecl && !m.hasFlag((u32)NF_STATIC) && (isName(m.name(), "init") || isName(m.name(), "dealloc")))
+                    return true;
+                }
+            }
+        return false;
+        }
+
+    // The first ivar from field `from` on that holds a raw pointer (a
+    // `pointer`, a `T*` of a type that is not a class), named
+    // with the path to it through an instance or struct held by value; 0 when
+    // there is none.
+    String* rawPointerField(ClassInfo* ci, u32 from)
+        {
+        Array* names = sortedByIvarIndex(ci);
+        for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+            {
+            String* nm = (String*)names.get(i);
+            String* ty = (String*)ci.ivarType().get((Hashable*)nm);
+            u32 slot = ((Number*)ci.ivarIndex().get((Hashable*)nm)).asU32();
+            if (slot < from)
+                continue;
+            String* r = rawPointerIn(ty, (u32)0);
+            if (r != (String*)0)
+                {
+                String* out = String.withString(nm);
+                out.append(r);
+                return out;
+                }
+            }
+        return (String*)0;
+        }
+
+    // "" when a value of type `ty` is itself a raw pointer, ".x" (and so on)
+    // when one is inside it, 0 when there is none.
+    String* rawPointerIn(String* ty, u32 depth)
+        {
+        if (ty == (String*)0 || depth > (u32)8 || isWeakSlot(ty))
+            return (String*)0;
+        String* s = stripQual(ty);
+        if (isBoundSig(s))
+            return (String*)0;
+        if (isArrayLike(s))
+            return rawPointerIn(elementOf(s), depth + (u32)1);
+        // A function's address is code, not a buffer.
+        for (u32 i = (u32)0; i < s.byteLength(); i = i + (u32)1)
+            if (s.byteAt(i) == (u8)'(')
+                return (String*)0;
+        if (Types.isPointer(s))
+            return isAnyClassPointer(s) ? (String*)0 : String.withCString("");
+        ClassInfo* vc = valueIvarClass(s);
+        if (vc != 0)
+            {
+            if (copyExempt(vc))
+                return (String*)0;
+            Array* names = sortedByIvarIndex(vc);
+            for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+                {
+                String* nm = (String*)names.get(i);
+                String* r = rawPointerIn((String*)vc.ivarType().get((Hashable*)nm), depth + (u32)1);
+                if (r != (String*)0)
+                    {
+                    String* out = String.withCString(".");
+                    out.append(nm);
+                    out.append(r);
+                    return out;
+                    }
+                }
+            return (String*)0;
+            }
+        Node* st = structDeclFor(s);
+        if (st != (Node*)0)
+            {
+            for (u32 i = (u32)0; i < st.kidCount(); i = i + (u32)1)
+                {
+                String* r = rawPointerIn(st.kid(i).op(), depth + (u32)1);
+                if (r != (String*)0)
+                    {
+                    String* out = String.withCString(".");
+                    out.append(st.kid(i).name());
+                    out.append(r);
+                    return out;
+                    }
+                }
+            }
+        return (String*)0;
+        }
+
+    // Rule 1: the copy is `src.copy()`, called on the class that defines it,
+    // and its fields MOVE into the destination: the heap instance it returned
+    // is freed without its dealloc, since what it held now belongs to the
+    // destination. When copy() is inherited, the fields the class adds are
+    // copied from `src` and retained. Replacing an instance (`assign`) tears
+    // the old one down after the copy is made, so `c = c` works.
+    void copyByCopying(IRValue* src, IRValue* dst, IRPinned* pin, ClassInfo* ci, bool assign)
+        {
+        ClassInfo* cc = copyingClass(ci);
+        Node* m = copyMethodOf(cc);
+        IRValue* r = emitMethodCall(methodSymbolName(cc.decl(), m), src, new Array(), returnOf(m), true);
+        consumeOwnedTemp(r);
+        Array* bops = new Array();
+        bops.add((Object*)IROperand.useVal(r));
+        IRValue* h = emit(String.withCString("Bitcast"), ci.selfPtr(), bops);
+        u32 nc = layoutOfAgg(cc.agg()).fieldCount();
+        bool owns = stackDeallocSym(ci) != (String*)0;
+        if (cc != ci && owns)
+            stackClaimFrom(src, ci, nc);
+        if (owns && assign)
+            stackTeardown(dst != (IRValue*)0 ? dst : instanceAddr(pin, ci), ci);
+        if (dst == (IRValue*)0)
+            dst = instanceAddr(pin, ci);
+        IRLayout* lay = layoutOfAgg(ci.agg());
+        for (u32 i = (u32)0; i < lay.fieldCount(); i = i + (u32)1)
+            {
+            String* ft = lay.typeAt(i);
+            IRValue* from = i == (u32)0 || i >= nc ? src : h;
+            IRValue* sv = loadThroughIr(fieldAddr(from, i, ptrTo(ft)), ft);
+            storeThrough(fieldAddr(dst, i, ptrTo(ft)), sv);
+            }
+        stackUnlink(h, cc);
+        disposeCopyShell(h);
+        stackRelink(dst, ci);
+        }
+
+    // The heap instance copy() returned, emptied into a stack slot, is freed
+    // without its dealloc: its first word becomes Object's vtable, whose
+    // dealloc word is null on a compact-objects target, and which the dealloc
+    // of a Copying class checks for elsewhere (copyShellGuard).
+    void disposeCopyShell(IRValue* h)
+        {
+        ClassInfo* oc = classFor(String.withCString("Object"));
+        if (oc != 0)
+            stampInstanceIdentity(h, oc);
+        refOp(String.withCString("Release"), h);
+        }
+
+    // The entry of the dealloc of a class with Copying in its chain, on a
+    // target whose allocator keeps the dealloc in the block header: a shell
+    // disposeCopyShell freed returns at once.
+    void copyShellGuard(ClassInfo* info)
+        {
+        if (_compactObjects || _self == (IRValue*)0 || !staticallyConforms(info, String.withCString("Copying")))
+            return;
+        ClassInfo* oc = classFor(String.withCString("Object"));
+        if (oc == 0 || !oc.needsVtable())
+            return;
+        String* fnPtr = ptrTo(String.withCString("Void"));
+        String* slotPtr = String.withCString("Ptr(");
+        slotPtr.append(fnPtr);
+        slotPtr.appendCString(", xt_data)");
+        IRValue* vt = loadThroughIr(fieldAddr(_self, (u32)0, slotPtr), fnPtr);
+        String* vn = String.withString(oc.name());
+        vn.appendCString("$vtbl");
+        Array* vops = new Array();
+        vops.add((Object*)IROperand.sym(vn));
+        IRValue* ov = emit(String.withCString("AddrOf"), fnPtr, vops);
+        IRInsn* eq = IRInsn.with(String.withCString("ICmp"));
+        eq.setRes(new IRValue(String.withCString("Bool")));
+        eq.setPred(String.withCString("EQ"));
+        eq.add(IROperand.useVal(vt));
+        eq.add(IROperand.useVal(ov));
+        _blk.add(eq);
+        String* prefix = blockPrefix();
+        String* sn = String.withString(prefix);
+        sn.appendCString("_shell");
+        String* bn = String.withString(prefix);
+        bn.appendCString("_dealloc");
+        IRBlock* shellB = addBlock(sn);
+        IRBlock* bodyB = addBlock(bn);
+        IRInsn* cb = IRInsn.with(String.withCString("CondBranch"));
+        cb.add(IROperand.useVal(eq.res()));
+        cb.add(IROperand.block(shellB));
+        cb.add(IROperand.block(bodyB));
+        _blk.setTerm(cb);
+        IRInsn* r = IRInsn.with(String.withCString("Return"));
+        r.add(IROperand.useVal(_mem));
+        shellB.setTerm(r);
+        _blk = bodyB;
+        }
+
+    // `return e;` of a class by value, when e is not this function's own
+    // instance or a by-value result, is an implicit copy too. Under rule 1 the
+    // copy is made into a slot of this frame and its address returned, for the
+    // return to read; otherwise 0, and the return reads e as before.
+    IRValue* valueReturnCopy(IRValue* from, Node* e, ClassInfo* ci)
+        {
+        if (isFreshValue(from) || isValueTemp(from))
+            return (IRValue*)0;
+        if (e.kind() == (u16)nkIdent)
+            {
+            String* key = stackKeyOf(e.name());
+            if (key != (String*)0 && key.byteAt(e.name().byteLength()) != (u8)'^')
+                return (IRValue*)0;
+            if (key == (String*)0 && pinOf(e.name()) != 0 && _valueClass.get((Hashable*)e.name()) != 0 && !_promoted.has(e.name()))
+                return (IRValue*)0;
+            }
+        _copyCtx = (u32)3;
+        u32 rule = copyRule(ci, e);
+        _copyCtx = (u32)0;
+        if (rule != (u32)1)
+            return (IRValue*)0;
+        u32 off = _fn.pinnedSize();
+        IRPinned* p = IRPinned.with(new IRValue(ci.agg()), ci.agg(), off, true);
+        _fn.addPinned(p);
+        _fn.setPinnedSize(off + irWidth(ci.agg()));
+        IRValue* dst = instanceAddr(p, ci);
+        copyByCopying(from, dst, (IRPinned*)0, ci, false);
+        return dst;
+        }
+
+    // Is `addr` the slot of a by-value class result nothing has adopted?
+    bool isFreshValue(IRValue* addr)
+        {
+        for (u32 i = (u32)0; i < _freshVals.count(); i = i + (u32)1)
+            if ((IRValue*)_freshVals.get(i) == addr)
+                return true;
+        return false;
+        }
+
+    void consumeFresh(IRValue* addr)
+        {
+        for (u32 i = (u32)0; i < _freshVals.count(); i = i + (u32)1)
+            if ((IRValue*)_freshVals.get(i) == addr)
+                {
+                _freshVals.removeAt(i);
+                return;
+                }
+        }
+
+    bool isValueTemp(IRValue* addr)
+        {
+        for (u32 i = (u32)0; i < _valTemps.count(); i = i + (u32)1)
+            if ((IRValue*)_valTemps.get(i) == addr)
+                return true;
+        return false;
         }
 
     // ── stack instances that own references (#551) ───────────────────────
@@ -12201,13 +12633,19 @@ class ClassInfo
     // retained: what a copy of it owns on top of what the original does.
     void stackClaim(IRValue* addr, ClassInfo* ci)
         {
+        stackClaimFrom(addr, ci, (u32)0);
+        }
+
+    // …those from field `from` on.
+    void stackClaimFrom(IRValue* addr, ClassInfo* ci, u32 from)
+        {
         Array* names = sortedByIvarIndex(ci);
         for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
             {
             String* nm = (String*)names.get(i);
             String* ty = (String*)ci.ivarType().get((Hashable*)nm);
             u32 slot = ((Number*)ci.ivarIndex().get((Hashable*)nm)).asU32();
-            if (ty == (String*)0 || isWeakSlot(ty))
+            if (ty == (String*)0 || isWeakSlot(ty) || slot < from)
                 continue;
             ClassInfo* cvc = valueIvarClass(ty);
             if (cvc != 0)
@@ -12407,14 +12845,14 @@ class ClassInfo
         }
 
     // A copy of an instance in a fresh slot of this frame.
-    IRValue* copyToTemp(IRValue* src, ClassInfo* ci)
+    IRValue* copyToTemp(IRValue* src, ClassInfo* ci, Node* at)
         {
         u32 off = _fn.pinnedSize();
         IRPinned* p = IRPinned.with(new IRValue(ci.agg()), ci.agg(), off, true);
         _fn.addPinned(p);
         _fn.setPinnedSize(off + irWidth(ci.agg()));
         IRValue* dst = instanceAddr(p, ci);
-        valueCopyInto(src, dst, (IRPinned*)0, ci, false);
+        valueCopyInto(src, dst, (IRPinned*)0, ci, false, at);
         return dst;
         }
 
@@ -12423,7 +12861,7 @@ class ClassInfo
     // arm's value. An arm of an owning class is always an instance of its own
     // (a copy when it named one), so the join is a temporary either way. A
     // pointer arm may point into one of them, so those stay pending, as before.
-    IRValue* valueArmEnd(IRValue* v, String* ty)
+    IRValue* valueArmEnd(IRValue* v, String* ty, Node* at)
         {
         ClassInfo* ci = valueClassOf(ty);
         if (ci != 0 && stackDeallocSym(ci) != (String*)0 && isPtrIr(v.ty()))
@@ -12431,7 +12869,7 @@ class ClassInfo
             bool t = consumeValueTemp(v);
             releaseValueTempsAtDepth(_condDepth, false);
             if (!t)
-                v = copyToTemp(v, ci);
+                v = copyToTemp(v, ci, at);
             return v;
             }
         if (!isPtrIr(v.ty()) && !IRType.isAgg(v.ty()))
@@ -15168,7 +15606,7 @@ class ClassInfo
             giveUpAt(String.withCString("an instance held by value takes an instance"), rhs);
             return;
             }
-        valueCopyInto(src, fieldAddr(recv, slot, mc.selfPtr()), (IRPinned*)0, mc, true);
+        valueCopyInto(src, fieldAddr(recv, slot, mc.selfPtr()), (IRPinned*)0, mc, true, rhs);
         }
 
     // A call that handed back a class instance by value: its aggregate goes
@@ -15189,6 +15627,7 @@ class ClassInfo
         aops.add((Object*)IROperand.useVal(p.val()));
         IRValue* a = emit(String.withCString("AddrOf"), ci.selfPtr(), aops);
         storeThrough(a, r);
+        _freshVals.add((Object*)a);
         // An instance that owns references is held by this slot until
         // something adopts it (#551).
         if (stackDeallocSym(ci) != (String*)0)
@@ -15495,7 +15934,7 @@ class ClassInfo
                                                               : (IRValue*)_locals.get((Hashable*)p.name());
                 if (src != (IRValue*)0 && written.has(p.name()))
                     {
-                    ownValueParam(p.name(), src, p.op(), pvc);
+                    ownValueParam(p.name(), src, p.op(), pvc, p);
                     enrolStack(p.name(), p.op(), false);
                     }
                 continue;
@@ -15525,7 +15964,7 @@ class ClassInfo
     // assignment of the whole. Assignments and the scope exit then treat it as
     // any stack instance, and the caller's instance is left as it was (#869,
     // #883). As the reference.
-    void ownValueParam(String* name, IRValue* pv, String* ty, ClassInfo* ci)
+    void ownValueParam(String* name, IRValue* pv, String* ty, ClassInfo* ci, Node* at)
         {
         u32 off = _fn.pinnedSize();
         IRPinned* p = IRPinned.with(new IRValue(ci.agg()), ci.agg(), off, true);
@@ -15534,7 +15973,9 @@ class ClassInfo
         _pins.set((Hashable*)name, (Object*)p);
         _pinAst.set((Hashable*)name, (Object*)ty);
         _valueClass.set((Hashable*)name, (Object*)ci);
-        valueCopyInto(pv, (IRValue*)0, p, ci, false);
+        _copyCtx = (u32)2;
+        valueCopyInto(pv, (IRValue*)0, p, ci, false, at);
+        _copyCtx = (u32)0;
         }
 
     // Which class parameters taken by value the body may change, and so need
@@ -17667,6 +18108,7 @@ class ClassInfo
         _blk = new IRBlock(String.withCString("bb_entry"));
         _fn.addBlock(_blk);
         pushArcScope();
+        copyShellGuard(info);
         // The body is EMPTY. Its whole content is the ivar teardown, which
         // every dealloc's exit path emits anyway — writing it here as well
         // released each ivar twice.
@@ -18784,6 +19226,8 @@ class ClassInfo
         _fn.addBlock(_blk);
         pushArcScope();
         emitPinnedParamCopies();
+        if (isName(m.name(), "dealloc") && !m.hasFlag((u32)NF_STATIC))
+            copyShellGuard(info);
         // A STATIC method's `self` is the class's own storage block, taken
         // once at entry — which is what lets ivar access reuse the instance
         // FieldAddr machinery unchanged. It is not an object, so it is never
@@ -19033,6 +19477,7 @@ class ClassInfo
         _arrayElem = new Map();
         _valueClass = new Map();
         _valTemps = new Array();
+        _freshVals = new Array();
         _valTempDepth = new Array();
         _valTempCls = new Array();
         _returnExemptValue = (String*)0;

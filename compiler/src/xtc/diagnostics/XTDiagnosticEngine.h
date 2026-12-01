@@ -97,6 +97,11 @@ typedef NS_ENUM(NSInteger, XTWarningCategory) {
                              // timing it.
     XTWarnRetainCycle,       // -Wno-retain-cycle — a class whose strong class-pointer
                              // fields lead back to itself (sema, whole program)
+    XTWarnValueCopy,         // -Wno-value-copy — a stack instance copied field by
+                             // field (`T c = a;`, a by-value parameter or
+                             // return) of a class with an init() or dealloc()
+                             // and no Copying: init() does not run for the
+                             // copy, and dealloc() runs for both.
 };
 
 /****************************************************************************\
