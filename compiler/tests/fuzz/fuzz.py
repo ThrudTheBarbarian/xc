@@ -473,7 +473,7 @@ class Gen:
             k = self.npar; self.npar += 1
             n = r.choice([64, 1000, 5000, 100000])
             shape = r.choice(["map", "map", "reduce", "hist", "grid"])
-            src = f"ps{k}"
+            src = f"pzs{k}"
             pre.append(f"u32 {src}[{n}];")
             out.append(f"    for (u32 si{k} in 0..{n}) {src}[si{k}] = si{k} * (u32){r.randint(3, 999)} + (u32){r.randint(0, 99)};")
             iv = ("i", U32)
@@ -486,14 +486,14 @@ class Gen:
                 return e
             if shape == "map":
                 ty = r.choice([U32, ("i32", 32, True), ("u16", 16, False), ("u8", 8, False)])
-                pre += [f"{ty[0]} pd{k}[{n}];", f"{ty[0]} pq{k}[{n}];"]
+                pre += [f"{ty[0]} pzd{k}[{n}];", f"{ty[0]} pzq{k}[{n}];"]
                 e = body(ty)
-                out += [f"    par pm{k} {{",
-                        f"        for (u32 i in 0..{n}) pd{k}[i] = ({ty[0]})({e});",
+                out += [f"    par pzm{k} {{",
+                        f"        for (u32 i in 0..{n}) pzd{k}[i] = ({ty[0]})({e});",
                         "    }",
-                        f"    for (u32 i in 0..{n}) pq{k}[i] = ({ty[0]})({e});",
-                        f"    u32 pb{k} = (u32)0; u32 pc{k} = (u32)0;",
-                        f"    for (u32 i in 0..{n}) {{ if (pd{k}[i] != pq{k}[i]) pb{k} = pb{k} + (u32)1; pc{k} = pc{k} * (u32)31 + (u32)pd{k}[i]; }}"]
+                        f"    for (u32 i in 0..{n}) pzq{k}[i] = ({ty[0]})({e});",
+                        f"    u32 pzb{k} = (u32)0; u32 pzc{k} = (u32)0;",
+                        f"    for (u32 i in 0..{n}) {{ if (pzd{k}[i] != pzq{k}[i]) pzb{k} = pzb{k} + (u32)1; pzc{k} = pzc{k} * (u32)31 + (u32)pzd{k}[i]; }}"]
             elif shape == "reduce":
                 op = r.choice(["+", "*", "&", "|", "^", "min", "max"])
                 ty = r.choice([U32, ("i32", 32, True), ("u64", 64, False)])
@@ -502,38 +502,38 @@ class Gen:
                 if ty[0] == "i32" and op in ("&", "min"): init = "2147483647"
                 upd = (f"@S@ = @S@ {op} ({ty[0]})({e});" if op not in ("min", "max")
                        else f"{{ {ty[0]} t = ({ty[0]})({e}); if (t {'<' if op == 'min' else '>'} @S@) @S@ = t; }}")
-                out += [f"    {ty[0]} pr{k} = ({ty[0]}){init};",
-                        f"    {ty[0]} pw{k} = ({ty[0]}){init};",
-                        f"    par pr{k}b :reduce({op} pr{k}) {{",
-                        f"        for (u32 i in 0..{n}) {upd.replace('@S@', f'pr{k}')}",
+                out += [f"    {ty[0]} pzr{k} = ({ty[0]}){init};",
+                        f"    {ty[0]} pzw{k} = ({ty[0]}){init};",
+                        f"    par pzr{k}b :reduce({op} pzr{k}) {{",
+                        f"        for (u32 i in 0..{n}) {upd.replace('@S@', f'pzr{k}')}",
                         "    }",
-                        f"    for (u32 i in 0..{n}) {upd.replace('@S@', f'pw{k}')}",
-                        f"    u32 pb{k} = (pr{k} != pw{k}) ? (u32)1 : (u32)0; u32 pc{k} = (u32)(pr{k});"]
+                        f"    for (u32 i in 0..{n}) {upd.replace('@S@', f'pzw{k}')}",
+                        f"    u32 pzb{k} = (pzr{k} != pzw{k}) ? (u32)1 : (u32)0; u32 pzc{k} = (u32)(pzr{k});"]
             elif shape == "hist":
                 kk = r.choice([4, 16, 64, 256])
                 e = body(U32)
-                pre += [f"u32 ph{k}[{kk}];", f"u32 pg{k}[{kk}];"]
-                out += [f"    for (u32 b in 0..{kk}) {{ ph{k}[b] = b; pg{k}[b] = b; }}",
-                        f"    par ph{k}b :reduce(+ ph{k}[]) {{",
-                        f"        for (u32 i in 0..{n}) ph{k}[({src}[i] ^ i) & (u32){kk - 1}] += (u32)({e});",
+                pre += [f"u32 pzh{k}[{kk}];", f"u32 pzg{k}[{kk}];"]
+                out += [f"    for (u32 b in 0..{kk}) {{ pzh{k}[b] = b; pzg{k}[b] = b; }}",
+                        f"    par pzh{k}b :reduce(+ pzh{k}[]) {{",
+                        f"        for (u32 i in 0..{n}) pzh{k}[({src}[i] ^ i) & (u32){kk - 1}] += (u32)({e});",
                         "    }",
-                        f"    for (u32 i in 0..{n}) pg{k}[({src}[i] ^ i) & (u32){kk - 1}] += (u32)({e});",
-                        f"    u32 pb{k} = (u32)0; u32 pc{k} = (u32)0;",
-                        f"    for (u32 b in 0..{kk}) {{ if (ph{k}[b] != pg{k}[b]) pb{k} = pb{k} + (u32)1; pc{k} = pc{k} * (u32)31 + ph{k}[b]; }}"]
+                        f"    for (u32 i in 0..{n}) pzg{k}[({src}[i] ^ i) & (u32){kk - 1}] += (u32)({e});",
+                        f"    u32 pzb{k} = (u32)0; u32 pzc{k} = (u32)0;",
+                        f"    for (u32 b in 0..{kk}) {{ if (pzh{k}[b] != pzg{k}[b]) pzb{k} = pzb{k} + (u32)1; pzc{k} = pzc{k} * (u32)31 + pzh{k}[b]; }}"]
             else:  # grid
                 w = r.choice([8, 33, 256]); h = r.choice([4, 17, 100])
-                pre += [f"u32 pgd{k}[{w * h}];"]
+                pre += [f"u32 pzgd{k}[{w * h}];"]
                 self.in_par = True
                 e = self.expr(captured + [("par.x", U32), ("par.y", U32)], U32, 3)
                 self.in_par = False
                 es = e.replace("par.x", "gx").replace("par.y", "gy")
-                out += [f"    par pg{k}b :grid({w}, {h}) {{",
-                        f"        pgd{k}[par.y * (u32){w} + par.x] = (u32)({e});",
+                out += [f"    par pzg{k}b :grid({w}, {h}) {{",
+                        f"        pzgd{k}[par.y * (u32){w} + par.x] = (u32)({e});",
                         "    }",
-                        f"    u32 pb{k} = (u32)0; u32 pc{k} = (u32)0;",
-                        f"    for (u32 gy in 0..{h}) for (u32 gx in 0..{w}) {{ u32 want = (u32)({es}); if (pgd{k}[gy * (u32){w} + gx] != want) pb{k} = pb{k} + (u32)1; pc{k} = pc{k} * (u32)31 + want; }}"]
-            out += [f'    if (pb{k} != (u32)0) {{ Stdio.printf("PARDIFF {k} %lu\\n", pb{k}); }}',
-                    f'    Stdio.printf("par{k} %lu\\n", pc{k});']
+                        f"    u32 pzb{k} = (u32)0; u32 pzc{k} = (u32)0;",
+                        f"    for (u32 gy in 0..{h}) for (u32 gx in 0..{w}) {{ u32 want = (u32)({es}); if (pzgd{k}[gy * (u32){w} + gx] != want) pzb{k} = pzb{k} + (u32)1; pzc{k} = pzc{k} * (u32)31 + want; }}"]
+            out += [f'    if (pzb{k} != (u32)0) {{ Stdio.printf("PARDIFF {k} %lu\\n", pzb{k}); }}',
+                    f'    Stdio.printf("par{k} %lu\\n", pzc{k});']
         return pre, out
 
     # Tier 4b: tensors. Each test builds tensors from index formulas, computes
