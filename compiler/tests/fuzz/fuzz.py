@@ -174,13 +174,15 @@ class Gen:
         self.f_exc = rng.random() < 0.5           # tier 2: throws/try/catch/defer + live count
         self.f_float = rng.random() < 0.5         # tier 3: f16/bf16/f32/f64 (IEEE targets only)
         self.f_par = rng.random() < 0.4           # tier 4: par blocks against their serial loop
+        self.f_tensor = rng.random() < 0.4        # tier 4b: tensors against scalar loops
         forced = set(filter(None, os.environ.get("FUZZ_FEATURES", "").split(",")))
-        for f in ("casts", "exc", "float", "par"):
+        for f in ("casts", "exc", "float", "par", "tensor"):
             if f in forced: setattr(self, "f_" + f, True)
             if "no-" + f in forced: setattr(self, "f_" + f, False)
         self.fvars = []            # (name, float type) — tier 3's float locals in main
         self.in_par = False        # generating a par body: plain integer expressions only
         self.npar = 0
+        self.nten = 0
         self.throwers = []         # (name, nparams) of the generated `throws` functions
         self.errclasses = []       # (name, superclass or None)
         self.useVec   = rng.random() < 0.55   # vectoriser-shaped global loops
@@ -532,6 +534,131 @@ class Gen:
             out += [f'    if (pb{k} != (u32)0) {{ Stdio.printf("PARDIFF {k} %lu\\n", pb{k}); }}',
                     f'    Stdio.printf("par{k} %lu\\n", pc{k});']
         return pre, out
+
+    # Tier 4b: tensors. Each test builds tensors from index formulas, computes
+    # a tensor result (an element-wise expression with broadcasting, a view, a
+    # write through a slice, a matrix product, a block-scaled round trip) and
+    # checks every element against the same thing computed in scalar loops.
+    # A mismatch prints TENSORDIFF, a finding even where every target agrees.
+    # Integer elements, and floats holding small integers, keep it exact.
+    def gen_tensor(self, scope):
+        r = self.rng
+        out = []
+        ITY = ["i32", "u8", "i16", "u16", "u32"]
+        def fill(nm, ty, dims, salt):
+            idx = [f"i{d}" for d in range(len(dims))]
+            loops = "".join(f"for (u32 {v} in 0..{n}) " for v, n in zip(idx, dims))
+            form = " + ".join(f"{v} * (u32){r.randint(1, 13)}" for v in idx) + f" + (u32){salt}"
+            return f"{loops}{nm}[{', '.join(idx)}] = ({ty})({form});"
+        for _ in range(r.randint(1, 3)):
+            k = self.nten; self.nten += 1
+            shape = r.choice(["expr", "expr", "view", "slicew", "matmul", "mx"])
+            T = f"t{k}"
+            if shape in ("expr", "view", "slicew"):
+                ty = r.choice(ITY); R = r.randint(1, 3)
+                dims = [r.randint(1, 6) for _ in range(R)]
+                out.append(f"    tensor<{ty}, {R}> {T}a = new tensor<{ty}, {R}>({', '.join(map(str, dims))});")
+                out.append("    " + fill(f"{T}a", ty, dims, r.randint(0, 50)))
+            idx = None
+            if shape == "expr":
+                # b: the same rank, each dimension the same or 1 (broadcast)
+                bd = [d if r.random() < 0.6 else 1 for d in dims]
+                out.append(f"    tensor<{ty}, {R}> {T}b = new tensor<{ty}, {R}>({', '.join(map(str, bd))});")
+                out.append("    " + fill(f"{T}b", ty, bd, r.randint(0, 50)))
+                op1 = r.choice(["+", "-", "*"]); op2 = r.choice(["+", "-", "*"])
+                sc = r.randint(0, 9)
+                cmp_ = r.random() < 0.25
+                iv = [f"i{d}" for d in range(R)]
+                bix = ", ".join(v if bd[d] != 1 else "0" for d, v in enumerate(iv))
+                ai = f"{T}a[{', '.join(iv)}]"; bi = f"{T}b[{bix}]"
+                if cmp_:
+                    c = r.choice(["<", ">", "==", "!="])
+                    out.append(f"    tensor<{ty}, {R}> {T}c = (tensor<{ty}, {R}>)({T}a {c} {T}b);")
+                    want = f"({ty})({ai} {c} {bi})"
+                else:
+                    out.append(f"    tensor<{ty}, {R}> {T}c = ({T}a {op1} {T}b) {op2} ({ty}){sc};")
+                    want = f"({ty})(({ty})({ai} {op1} {bi}) {op2} ({ty}){sc})"
+                loops = "".join(f"for (u32 {v} in 0..{n}) " for v, n in zip(iv, dims))
+                got = f"{T}c[{', '.join(iv)}]"
+            elif shape == "view":
+                iv = [f"i{d}" for d in range(R)]
+                if R == 2 and r.random() < 0.5:
+                    out.append(f"    tensor<{ty}, 2> {T}c = {T}a.transpose();")
+                    loops = f"for (u32 i0 in 0..{dims[1]}) for (u32 i1 in 0..{dims[0]}) "
+                    got = f"{T}c[i0, i1]"; want = f"{T}a[i1, i0]"
+                elif R == 3 and r.random() < 0.5:
+                    out.append(f"    tensor<{ty}, 3> {T}c = {T}a.permute(2, 0, 1);")
+                    loops = f"for (u32 i0 in 0..{dims[2]}) for (u32 i1 in 0..{dims[0]}) for (u32 i2 in 0..{dims[1]}) "
+                    got = f"{T}c[i0, i1, i2]"; want = f"{T}a[i1, i2, i0]"
+                else:   # a slice that keeps every dimension, starting part way in
+                    st = [r.randint(0, d - 1) for d in dims]
+                    pos = ", ".join(f"{a}.." for a in st)
+                    out.append(f"    tensor<{ty}, {R}> {T}c = {T}a[{pos}];")
+                    loops = "".join(f"for (u32 {v} in 0..{d - a}) " for v, d, a in zip(iv, dims, st))
+                    got = f"{T}c[{', '.join(iv)}]"
+                    want = f"{T}a[{', '.join(f'{v} + (u32){a}' for v, a in zip(iv, st))}]"
+                # a view then an expression over it
+                if r.random() < 0.5:
+                    sc = r.randint(1, 5)
+                    out.append(f"    {T}c = {T}c * ({ty}){sc};")
+                    want = f"({ty})({want} * ({ty}){sc})"
+                    # the expression made a new tensor; the original is unchanged
+            elif shape == "slicew":
+                d0 = r.randint(0, dims[-1] - 1)
+                iv = [f"i{d}" for d in range(R)]
+                sl = ", ".join([".."] * (R - 1) + [str(d0)])
+                val = r.randint(0, 99)
+                out.append(f"    tensor<{ty}, {R}> {T}k = {T}a.copy();")
+                if R == 1:
+                    out.append(f"    {T}a[{d0}] = ({ty}){val};")
+                else:
+                    out.append(f"    {T}a[{sl}] = ({ty}){val};")
+                loops = "".join(f"for (u32 {v} in 0..{n}) " for v, n in zip(iv, dims))
+                last = iv[-1]
+                got = f"{T}a[{', '.join(iv)}]"
+                want = f"(({last} == (u32){d0}) ? ({ty}){val} : {T}k[{', '.join(iv)}])"
+            elif shape == "matmul":
+                fty = r.choice(["f32", "f64"])
+                m, kk, n = r.randint(1, 9), r.randint(1, 12), r.randint(1, 9)
+                out.append(f"    tensor<{fty}, 2> {T}a = new tensor<{fty}, 2>({m}, {kk});")
+                out.append(f"    tensor<{fty}, 2> {T}b = new tensor<{fty}, 2>({kk}, {n});")
+                out.append(f"    for (u32 i0 in 0..{m}) for (u32 i1 in 0..{kk}) {T}a[i0, i1] = ({fty})((i0 * (u32){r.randint(1, 7)} + i1 * (u32){r.randint(1, 7)}) % (u32)9);")
+                out.append(f"    for (u32 i0 in 0..{kk}) for (u32 i1 in 0..{n}) {T}b[i0, i1] = ({fty})((i0 * (u32){r.randint(1, 7)} + i1 * (u32){r.randint(1, 7)}) % (u32)7) - ({fty})3;")
+                if r.random() < 0.3:   # through a transposed copy
+                    out.append(f"    tensor<{fty}, 2> {T}bt = {T}b.transpose().copy();")
+                    out.append(f"    tensor<{fty}, 2> {T}c = {T}a.matmul({T}bt.transpose());")
+                else:
+                    out.append(f"    tensor<{fty}, 2> {T}c = {T}a.matmul({T}b);")
+                out.append(f"    {fty} {T}s = ({fty})0;")
+                loops = f"for (u32 i0 in 0..{m}) for (u32 i1 in 0..{n}) "
+                got = f"{T}c[i0, i1]"
+                want = f"{T}w"
+                out.append(f"    u32 tb{k} = (u32)0; u32 tc{k} = (u32)0;")
+                out.append(f"    {loops}{{ {fty} {T}w = ({fty})0; for (u32 q in 0..{kk}) {T}w = {T}w + {T}a[i0, q] * {T}b[q, i1]; "
+                           f"if ({got} != {T}w) tb{k} = tb{k} + (u32)1; tc{k} = tc{k} * (u32)31 + (u32)(i32)({got}); }}")
+                out += [f'    if (tb{k} != (u32)0) {{ Stdio.printf("TENSORDIFF {k} %lu\\n", tb{k}); }}',
+                        f'    Stdio.printf("ten{k} %lu\\n", tc{k});']
+                continue
+            else:  # mx: a round trip through block-scaled storage, values it holds exactly
+                fmt = r.choice(["mxfp8", "mxint8"])
+                rows, cols = r.randint(1, 4), r.randint(1, 70)
+                out.append(f"    tensor<f32, 2> {T}a = new tensor<f32, 2>({rows}, {cols});")
+                vals = "(f32)((i0 * (u32)3 + i1 * (u32)5) % (u32)8)" if fmt == "mxfp8" else "(f32)((i0 * (u32)3 + i1 * (u32)5) % (u32)64) / (f32)64.0"
+                out.append(f"    for (u32 i0 in 0..{rows}) for (u32 i1 in 0..{cols}) {T}a[i0, i1] = {vals};")
+                out.append(f"    tensor<{fmt}, 2> {T}q = (tensor<{fmt}, 2>){T}a;")
+                out.append(f"    tensor<f32, 2> {T}c = (tensor<f32, 2>){T}q;")
+                loops = f"for (u32 i0 in 0..{rows}) for (u32 i1 in 0..{cols}) "
+                got = f"{T}c[i0, i1]"; want = f"{T}a[i0, i1]"
+                out.append(f"    u32 tb{k} = (u32)0; u32 tc{k} = (u32)0;")
+                out.append(f"    {loops}{{ if ({got} != {want} || {T}q[i0, i1] != {want}) tb{k} = tb{k} + (u32)1; tc{k} = tc{k} * (u32)31 + (u32)({got} * (f32)64.0); }}")
+                out += [f'    if (tb{k} != (u32)0) {{ Stdio.printf("TENSORDIFF {k} %lu\\n", tb{k}); }}',
+                        f'    Stdio.printf("ten{k} %lu\\n", tc{k});']
+                continue
+            out.append(f"    u32 tb{k} = (u32)0; u32 tc{k} = (u32)0;")
+            out.append(f"    {loops}{{ if ({got} != {want}) tb{k} = tb{k} + (u32)1; tc{k} = tc{k} * (u32)31 + (u32)({got}); }}")
+            out += [f'    if (tb{k} != (u32)0) {{ Stdio.printf("TENSORDIFF {k} %lu\\n", tb{k}); }}',
+                    f'    Stdio.printf("ten{k} %lu\\n", tc{k});']
+        return out
 
     def cond(self, scope):
         """A boolean expression. `&&` / `||` are short-circuit (spec §4.4), so a
@@ -1337,6 +1464,8 @@ class Gen:
         if self.throwers and scope:                    # tries that certainly run
             for _ in range(r.randint(1, 3)):
                 lines += self.st_try(scope, "    ", 1)
+        if self.f_tensor:
+            lines += ["// fuzz:tensor — not on xt6502"] + self.gen_tensor(scope)
         if self.f_par:
             ppre, pcode = self.gen_par(scope)
             lines[tdAt:tdAt] = ppre + ["// fuzz:par — no par runtime on xt6502"]
@@ -1459,9 +1588,10 @@ def test_one(seed, backends, verbose=False):
                   if st == "compile" and is_capacity_limit(out)}
         # A float program runs only where floats are IEEE: not on xt6502. A
         # par program needs the par runtime, which xt6502 and m68k lack.
-        if "// fuzz:float" in prog or "// fuzz:par" in prog:
+        if "// fuzz:float" in prog or "// fuzz:par" in prog or "// fuzz:tensor" in prog:
             capped |= {b for b in results if b[0] == "xt6502"}
-        if "// fuzz:par" in prog:
+        # Tensor expressions run as par kernels, so tensors need it as well.
+        if "// fuzz:par" in prog or "// fuzz:tensor" in prog:
             capped |= {b for b in results if b[0] == "m68k"}
         usable = {b: r for b, r in results.items() if b not in capped}
         if len(usable) < 2:
@@ -1471,7 +1601,7 @@ def test_one(seed, backends, verbose=False):
         # a finding: any non-ok backend, or any disagreement among the ok ones
         outs = set(oks.values())
         # the live-object oracle: a LEAK line is wrong even where all agree
-        diverge = len(outs) > 1 or any("LEAK" in o or "PARDIFF" in o for o in outs)
+        diverge = len(outs) > 1 or any("LEAK" in o or "PARDIFF" in o or "TENSORDIFF" in o for o in outs)
         if bad or diverge:
             return ("FINDING", seed, prog, results)
         return ("OK", seed, prog, results)
