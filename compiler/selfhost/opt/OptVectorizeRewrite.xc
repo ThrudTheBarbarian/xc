@@ -2228,7 +2228,7 @@
             return (VecCand*)0;
         IRValue* acc = accPhi.res();
         i32 n = (i32)0;
-        if (!self.vecConst((IROperand*)guard.ops().get((u32)1), defOf, &n) || n <= (i32)0)
+        if (!self.vecConst((IROperand*)guard.ops().get((u32)1), defOf, &n) || n <= (i32)0 || !self.vecStrictLT(guard))
             return (VecCand*)0;
 
         IRBlock* L = self.vecCountEdge(fn, accPhi, H, true);

@@ -819,11 +819,23 @@
         // shipped compiler left call_depth's 2,800,000,000-trip reduction
         // scalar while the reference vectorised it.
         if (vecConstWide((IROperand*)guard.ops().get((u32)1), defOf, n))
-            return *n > (i64)0;
+            return *n > (i64)0 && vecStrictLT(guard);
         if (((IROperand*)guard.ops().get((u32)1)).kind() != (u8)OPK_USE)
             return false;
         _vrMapRT = true;
         return true;
+        }
+
+    // A loop guard the vectoriser can count with: `i < N`. Every path steps
+    // the counter by the vector width and keeps the guard, or reads N as the
+    // trip, so `i <= N` (N + 1 trips) is taken for N: C's `for (i = 0; i <= 8;
+    // i++)` over a 9-element array ran a third 4-lane step and wrote three
+    // elements past it (Csmith 1949). A constant bound needs it as much as a
+    // runtime one does.
+    final bool vecStrictLT(IRInsn* g)
+        {
+        return g.pred() != (String*)0
+               && (g.pred().equals(String.withCString("ULT")) || g.pred().equals(String.withCString("SLT")));
         }
 
     // Is a RUNTIME map bound usable? It needs a strict `<` -- with `i <= n` the

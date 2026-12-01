@@ -815,7 +815,7 @@
         else
             {
             _vrAllowRT = false;
-            if (n <= (i32)0)
+            if (n <= (i32)0 || !self.vecStrictLT(guard))
                 return false;
             }
 
@@ -1637,7 +1637,7 @@
         if (ivPhi == (IRInsn*)0 || accPhi == (IRInsn*)0)
             return false;
         i32 n = (i32)0;
-        if (!vecConst((IROperand*)guard.ops().get((u32)1), defOf, &n) || n <= (i32)0)
+        if (!vecConst((IROperand*)guard.ops().get((u32)1), defOf, &n) || n <= (i32)0 || !vecStrictLT(guard))
             return false;
 
         // Both the preheader and the latch branch to the header, so they are

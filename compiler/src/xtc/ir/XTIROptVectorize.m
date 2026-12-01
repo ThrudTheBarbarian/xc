@@ -1618,7 +1618,7 @@ static BOOL xtvBasesApart(NSArray<XTIROperand*>* stBases, NSArray<XTIROperand*>*
                 continue;
             runtimeTrip = YES;
             }
-        else if (N <= 0)
+        else if (N <= 0 || !(guard.predicate == XTIRICmpULT || guard.predicate == XTIRICmpSLT))
             continue;
 
         // body B latches to H unconditionally; E is the other target.
@@ -3389,9 +3389,10 @@ static XTIRValue* xtvApplyConv(XTIRFunction* fn, XTIRInsn* n, XTVecCand* c, XTIR
         // The bound may be a literal or a RUNTIME value. A runtime bound is
         // accepted only when loop-INVARIANT (checked below, once the body block
         // is known) and the guard is a STRICT less-than: with `i <= n` the trip
-        // count is n+1 and the vector limit n & ~(vw-1) is simply wrong. The
-        // constant path is left exactly as it was -- it has always assumed `<`
-        // without checking, and tightening it here would alter accepted loops.
+        // count is n+1 and the vector limit n & ~(vw-1) is simply wrong. A
+        // constant bound needs the strict `<` as much: it is read as the trip,
+        // so `i <= 8` over 9 elements took 8 and stepped past them (Csmith
+        // 1949). As the port's vecStrictLT.
         int64_t N = 0;
         BOOL constBound = resolveConstIntExt(guard.operands[1], defOf, &N);
         BOOL runtimeTrip = NO;
@@ -3403,7 +3404,7 @@ static XTIRValue* xtvApplyConv(XTIRFunction* fn, XTIRInsn* n, XTVecCand* c, XTIR
                 continue;
             runtimeTrip = YES;
             }
-        else if (N <= 0)
+        else if (N <= 0 || !(guard.predicate == XTIRICmpULT || guard.predicate == XTIRICmpSLT))
             continue;
 
         // body B latches to H unconditionally; E is the other target.
@@ -4633,7 +4634,8 @@ static XTIRValue* xtvApplyConv(XTIRFunction* fn, XTIRInsn* n, XTVecCand* c, XTIR
             continue;
         XTIRValueId accId = accPhi.result.valueId;
         int64_t N = 0;
-        if (!resolveConstInt(guard.operands[1], defOf, &N) || N <= 0)
+        if (!resolveConstInt(guard.operands[1], defOf, &N) || N <= 0
+            || !(guard.predicate == XTIRICmpULT || guard.predicate == XTIRICmpSLT))
             continue;
 
         // Both the preheader (loop entry) and the latch (back-edge) branch to H,
@@ -5146,7 +5148,8 @@ static XTIRValue* xtvApplyConv(XTIRFunction* fn, XTIRInsn* n, XTVecCand* c, XTIR
             continue;
         XTIRValueId accId = accPhi.result.valueId;
         int64_t N = 0;
-        if (!resolveConstInt(guard.operands[1], defOf, &N) || N <= 0)
+        if (!resolveConstInt(guard.operands[1], defOf, &N) || N <= 0
+            || !(guard.predicate == XTIRICmpULT || guard.predicate == XTIRICmpSLT))
             continue;
 
         // Latch L (back-edge block, follows H); preheader precedes H. Both phis agree.
@@ -6547,7 +6550,7 @@ static BOOL vecInterleaveFits(XTIRFunction* fn, XTIRBlock* B, XTIRValueId vaccId
                 continue;
             runtimeTrip = YES;
             }
-        else if (N <= 0)
+        else if (N <= 0 || !(guard.predicate == XTIRICmpULT || guard.predicate == XTIRICmpSLT))
             continue;
 
         XTIRBlock *t0 = term.operands[1].blockRef, *t1 = term.operands[2].blockRef;
@@ -6848,7 +6851,7 @@ static BOOL vecInterleaveFits(XTIRFunction* fn, XTIRBlock* B, XTIRValueId vaccId
                 continue;
             runtimeTrip = YES;
             }
-        else if (N <= 0)
+        else if (N <= 0 || !(guard.predicate == XTIRICmpULT || guard.predicate == XTIRICmpSLT))
             continue;
 
         XTIRBlock *t0 = term.operands[1].blockRef, *t1 = term.operands[2].blockRef;
