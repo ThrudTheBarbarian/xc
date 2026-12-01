@@ -1,0 +1,171 @@
+---
+title: Qwen35
+description: "A decoder for the Qwen3.5 text architecture (gated DeltaNet and gated attention layers): a Hugging Face checkpoint loaded from its safetensors shards, one token at a time, in f32 on mapped bf16 weights."
+---
+
+`Qwen35` runs checkpoints of the Qwen3.5 architecture (`model_type`
+`qwen3_5`: Qwen3.5 and its successors with the same layout) one token at a
+time. It is built from the [`Inference`](/compiler/api/inference/)
+operations and reads the checkpoint with [`Tensor`](/compiler/api/tensor/).
+
+```c
+#import "Qwen35.xc"        // not in the Foundation umbrella: import it by name
+```
+
+## Overview
+
+Greedy decoding after a prompt of token ids:
+
+```c
+Qwen35* m = Qwen35.load(String.withCString("Qwen3.8-27B"), 4096);
+tensor<f32, 1> logits;
+for (u64 i = 0; i < n; i++)
+    logits = m.step(prompt[i]);
+for (u64 t = 0; t < 20; t++)
+    {
+    u64 next = Inference.argmax(logits);
+    Stdio.printf("%d\n", (i32)next);
+    logits = m.step(next);
+    }
+```
+
+`examples/inference/decode.xc` in the compiler's tree is this loop with timing:
+`decode <model directory> <tokens> <prompt ids>…`. A
+[`Sampler`](/compiler/api/inference/#sampler) draws from the logits instead of
+taking the argmax.
+
+:::note[Availability]
+Every target with tensors (all but xt6502). A checkpoint is mapped on macOS,
+Linux, Android and Windows; elsewhere each tensor is read into memory, and
+files are limited to 2 GB.
+:::
+
+## Topics
+
+**Loading** · [load](#load) · [What it reads](#what-it-reads)
+
+**Decoding** · [step](#step) · [reset](#reset) · [position](#position) · [The forward pass](#the-forward-pass)
+
+**Cost** · [Cost](#cost)
+
+---
+
+## Loading
+
+### load
+```c
+static Qwen35* load(String* dir, u64 capacity) throws
+```
+The model in directory `dir`: `config.json`, and the safetensors shards that
+`model.safetensors.index.json` lists, or `model.safetensors` when there is no
+index. `capacity` is the number of positions the attention layers' KV caches
+hold. Throws a [`TensorError`](/compiler/api/tensor/#tensorerror) for a file
+that cannot be read, a tensor that is missing or has the wrong shape or type,
+or a configuration it cannot use, and a [`JSONError`](/compiler/api/json/#jsonerror)
+for a `config.json` that is not JSON.
+
+The configuration's sizes are fields of the model: `hidden`, `layerCount`,
+`heads`, `kvHeads`, `headDim`, `rotaryDim`, `intermediate`, `vocab`,
+`keyHeads`, `valueHeads`, `keyDim`, `valueDim`, `convWidth`, `eps`, `theta`
+and `capacity`.
+
+### What it reads
+
+- `config.json`, or its `text_config` in a multimodal checkpoint
+  (`Qwen3_5ForConditionalGeneration`): the sizes, `layer_types`,
+  `rms_norm_eps`, and `rope_parameters` (`rope_theta`,
+  `partial_rotary_factor`).
+- The tensors under `model.language_model.` (or `model.` in a text-only
+  checkpoint) and `lm_head.weight` (the embedding table when the checkpoint
+  has none). Vision tensors and the multi-token prediction head (`mtp.`) are
+  not read.
+- The projection matrices and the embedding table must be `BF16`. They stay
+  in the mapped files, and [linear](/compiler/api/inference/#linear) widens
+  each element as it reads it, so memory holds no `f32` copy of them. The
+  norms, convolution weights, `A_log` and `dt_bias` may be `BF16` or `F32`
+  and are copied to `f32`.
+
+## Decoding
+
+### step
+```c
+tensor<f32, 1> step(u64 token)
+```
+Runs `token` at the next position through every layer and returns the
+logits [vocab] for the position after it. A prompt goes in one `step` per
+token. Past `capacity` positions an attention layer's cache stops the program
+with a report.
+
+### reset
+```c
+void reset(void)
+```
+Forgets every position: the KV caches empty, the convolution and recurrent
+states zero.
+
+### position
+```c
+u64 position(void)
+```
+The number of positions run since loading or the last `reset`.
+
+### The forward pass
+
+Everything is computed in `f32`. Every RMS norm but the gated one multiplies
+by `1 + weight`: the checkpoint stores each such weight as its offset from 1.
+
+```
+h = embed_tokens[token]
+each layer:
+    h = h + mixer(rmsNorm(h, 1 + input_layernorm))
+    h = h + down_proj(swiglu(gate_proj x, up_proj x)),  x = rmsNorm(h, 1 + post_attention_layernorm)
+logits = lm_head rmsNorm(h, 1 + norm)
+```
+
+The mixer is the layer's kind in `layer_types`:
+
+- **full_attention.** `q_proj` gives each head its query and then its gate.
+  q and k are each RMS-normalised per head (`1 + q_norm`, `1 + k_norm`), and
+  rotated in the first `rotaryDim` elements of each head (rotate-half
+  layout; Qwen3.5's multimodal rope is this rope for text). Grouped-query
+  [attention](/compiler/api/inference/#attention) over a
+  [KVCache](/compiler/api/inference/#kvcache), the output multiplied by
+  [sigmoid](/compiler/api/inference/#sigmoid)(gate), then `o_proj`.
+- **linear_attention**, a gated DeltaNet. `in_proj_qkv` gives q, k and v,
+  which go through a [causalConv](/compiler/api/inference/#causalconv) with
+  its state and silu. q and k are divided by their length per head
+  ([l2Norm](/compiler/api/inference/#l2norm), eps 1e-6) and q by
+  sqrt(`keyDim`). beta = sigmoid(`in_proj_b` x), g = −exp(`A_log`) ×
+  softplus(`in_proj_a` x + `dt_bias`) (softplus(t) = t past 20).
+  [deltaRule](/compiler/api/inference/#deltarule) updates each value head's
+  state, then [rmsNormGated](/compiler/api/inference/#rmsnormgated) with
+  `in_proj_z` x as the gate, then `out_proj`.
+
+## Cost
+
+One decode step of Qwen3.8-27B (64 layers, hidden 5120, 51.2 GB of `bf16`
+weights read per token) on the arm64 macOS machine of the
+[performance page](/compiler/performance/), all its threads, after the
+weights are in memory. The mean of 10 steps after 4, in milliseconds; other
+work kept the machine's load average near 7.
+
+| Part | ms | weights read | GB/s |
+|---|---|---|---|
+| MLP products (gate, up, down) | 204.2 | 34.2 GB | 168 |
+| DeltaNet in/out products | 78.0 | 11.1 GB | 143 |
+| attention q/k/v/o products | 22.7 | 3.4 GB | 148 |
+| lm_head product | 15.6 | 2.5 GB | 163 |
+| embedding, residuals, swiglu, argmax | 12.2 | | |
+| deltaRule (48 layers) | 4.8 | | |
+| rmsNorm | 2.6 | | |
+| gated norm, l2Norm, decay and write gates | 2.5 | | |
+| causalConv and silu | 2.4 | | |
+| attention: norms, rope, cache, attend, gate | 1.5 | | |
+| total | 346.6 | 51.2 GB | |
+
+That is 2.9 tokens a second. The products take 92% of the step, at about
+160 GB/s of weights, a third of the machine's memory bandwidth: widening each
+`bf16` element and keeping the 64 lanes' sums costs more instructions than
+the loads (one thread reaches 16 GB/s). On first use the weights come from
+the disk through the mapping, so the first step takes as long as reading the
+files.

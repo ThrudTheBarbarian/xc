@@ -1,6 +1,6 @@
 ---
 title: Inference
-description: "The operations of a transformer's forward pass and its sampling on tensor<T, R> values: rmsNorm, rotary embeddings, softmax, silu and swiglu, grouped-query attention with a KV cache, embedding, and seeded sampling with temperature, top-k and top-p."
+description: "The operations of a transformer's forward pass and its sampling on tensor<T, R> values: rmsNorm, rotary embeddings, softmax, silu and swiglu, grouped-query attention with a KV cache, embedding, projections on stored bf16 weights, the gated DeltaNet step, and seeded sampling with temperature, top-k and top-p."
 ---
 
 `Inference` holds the operations a transformer's forward pass is made of, as
@@ -18,7 +18,9 @@ random number generator it draws with.
 One attention block of a decode step, for one new token at position `pos`.
 The projections are [matrix products](/compiler/language/tensors/#matrix-multiply);
 their weights may be `f32` or block-scaled (`tensor<mxfp4, 2>` and the other
-MX formats).
+MX formats). For `bf16` or `f16` weights as a checkpoint stores them
+([out, in]), [linear](#linear) computes `x` times the weight's transpose
+without an `f32` copy.
 
 ```c
 tensor<f32, 2> h = Inference.rmsNorm(x, normWeight, 1e-5);       // [1, 4096]
@@ -50,6 +52,8 @@ Every target with tensors (all but xt6502).
 
 **Operations** · [rmsNorm](#rmsnorm) · [ropePairs, ropeHalves](#ropepairs-ropehalves) · [positions](#positions) · [softmax](#softmax) · [silu, swiglu](#silu-swiglu) · [attention](#attention) · [embedding](#embedding) · [argmax](#argmax)
 
+**Gated DeltaNet and projections** · [linear](#linear) · [l2Norm](#l2norm) · [rmsNormGated](#rmsnormgated) · [sigmoid](#sigmoid) · [causalConv](#causalconv) · [deltaRule](#deltarule)
+
 **Classes** · [KVCache](#kvcache) · [Sampler](#sampler) · [SeededRandom](#seededrandom)
 
 **Errors and cost** · [Shapes it refuses](#shapes-it-refuses) · [Cost](#cost)
@@ -80,7 +84,9 @@ between runs.
   calling `Math.exp` (silu, swiglu) stays on the CPU.
 - The row reductions (rmsNorm's sum of squares, softmax) and attention run
   on the CPU's threads, a row (or, for attention, a query position of a
-  group of heads) to a thread, each sum in index order.
+  group of heads) to a thread, each sum in index order. So do linear (a
+  weight row to a work item, its sums in 64 lanes) and deltaRule (a value
+  head to a work item); causalConv runs on the calling thread.
 - argmax and sampling run on the calling thread.
 
 On a GPU the element-wise parts give the CPU's bits; see
@@ -254,6 +260,131 @@ static u64 argmax(tensor<f32, 1> x)
 The lowest index holding the largest element. NaN elements are passed over;
 a tensor of NaNs, or an empty one, gives 0.
 
+### linear
+```c
+static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<f32, 2> w)
+static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<f16, 2> w)
+static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<bf16, 2> w)
+static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> w)
+static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f16, 2> w)
+static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 2> w)
+```
+`x` [rows, k] times the transpose of `w` [n, k], giving [rows, n]: a layer's
+projection with its weight laid out as a Hugging Face checkpoint stores it,
+output features first. An `f16` or `bf16` weight is widened to `f32` element
+by element as the product reads it, so the weights of a
+[loaded](/compiler/api/tensor/#load) checkpoint are used where they are
+mapped, with no `f32` copy. `out` may share `x`'s storage; `x` is then copied
+first, as it is when its elements in a row are not adjacent.
+
+Each output element's sum runs in 64 lanes: product j goes into partial sum
+j % 64, and the partial sums are then added in order.
+
+```c
+f32 acc[64];                                  // each +0.0
+for (u64 j = 0; j < k; j++)
+    acc[j % 64] = acc[j % 64] + x[r, j] * (f32)w[o, j];
+f32 s = 0.0;
+for (u64 l = 0; l < 64; l++)
+    s = s + acc[l];
+out[r, o] = s;
+```
+
+The lanes let the inner loop run as vector operations while the order stays
+fixed; a single running sum is a chain of dependent adds. One work item is
+one row of `w` for every row of `x`, so each weight is read once per call.
+
+### l2Norm
+```c
+static tensor<f32, 2> l2Norm(tensor<f32, 2> x, f32 eps)
+static void l2Norm(tensor<f32, 2> out, tensor<f32, 2> x, f32 eps)
+```
+Each row of `x` divided by its length. `out` may be `x`.
+
+```c
+f32 ss = 0.0;
+for (u64 k = 0; k < n; k++)
+    ss = ss + x[i, k] * x[i, k];
+f32 r = 1.0 / Math.sqrt(ss + eps);
+for (u64 k = 0; k < n; k++)
+    out[i, k] = x[i, k] * r;
+```
+
+### rmsNormGated
+```c
+static tensor<f32, 2> rmsNormGated(tensor<f32, 2> x, tensor<f32, 1> weight, tensor<f32, 2> gate, f32 eps)
+static tensor<f32, 2> rmsNormGated(tensor<f32, 2> x, tensor<bf16, 1> weight, tensor<f32, 2> gate, f32 eps)
+static void rmsNormGated(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 1> weight, tensor<f32, 2> gate, f32 eps)
+static void rmsNormGated(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 1> weight, tensor<f32, 2> gate, f32 eps)
+```
+[rmsNorm](#rmsnorm) multiplied by `silu(gate)`, `gate` of `x`'s shape: the
+output norm of a gated DeltaNet layer. With r rmsNorm's scale for row i:
+
+```c
+out[i, k] = x[i, k] * r * (f32)weight[k] * (gate[i, k] / (1.0 + Math.exp(-gate[i, k])));
+```
+
+### sigmoid
+```c
+static tensor<f32, 2> sigmoid(tensor<f32, 2> x)
+static void sigmoid(tensor<f32, 2> out, tensor<f32, 2> x)
+```
+`1.0 / (1.0 + Math.exp(-x))`, element by element: the output gate of a gated
+attention layer, or a DeltaNet's write strength.
+
+### causalConv
+```c
+static tensor<f32, 2> causalConv(tensor<f32, 2> x, tensor<f32, 2> weight, tensor<f32, 2> state)
+static tensor<f32, 2> causalConv(tensor<f32, 2> x, tensor<bf16, 2> weight, tensor<f32, 2> state)
+static void causalConv(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> weight, tensor<f32, 2> state)
+static void causalConv(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 2> weight, tensor<f32, 2> state)
+```
+A depthwise causal convolution over time. `x` and `out` are [seq, channels],
+`weight` [channels, width] (a checkpoint's [channels, 1, width] viewed as
+rank 2), and `state` [channels, width − 1] holds each channel's previous
+width − 1 inputs, oldest first; a new state is zero. The positions run in
+order, each updating the state, so a whole prompt in one call and the same
+positions one at a time give the same bits, and the next call carries on.
+For each position s and channel c:
+
+```c
+f32 a = 0.0;
+for (u64 j = 0; j < width - 1; j++)
+    a = a + state[c, j] * weight[c, j];
+a = a + x[s, c] * weight[c, width - 1];
+// state[c, ..] moves one place towards 0 and takes x[s, c] last
+out[s, c] = a;
+```
+
+The activation is the caller's (silu in a gated DeltaNet layer). `out` may be
+`x`.
+
+### deltaRule
+```c
+static tensor<f32, 2> deltaRule(tensor<f32, 2> q, tensor<f32, 2> k, tensor<f32, 2> v, tensor<f32, 1> g, tensor<f32, 1> beta, tensor<f32, 3> state)
+static void deltaRule(tensor<f32, 2> out, tensor<f32, 2> q, tensor<f32, 2> k, tensor<f32, 2> v, tensor<f32, 1> g, tensor<f32, 1> beta, tensor<f32, 3> state)
+```
+One position of a gated DeltaNet layer's recurrence (Qwen3.5, Qwen3-Next).
+`q` and `k` are [keyHeads, dk], `v` and `out` [valueHeads, dv], `g` and
+`beta` [valueHeads], `state` [valueHeads, dk, dv]. valueHeads is a multiple
+of keyHeads, and value head h reads key head h / (valueHeads / keyHeads).
+`g` is the log of the decay and `beta` the strength of the write. The state
+is updated in place. For head h, with S its state and kq its key head:
+
+```c
+f32 e = Math.exp(g[h]);
+S[i, j] = S[i, j] * e;                                    // every i, j
+kv[j] = sum over i in order, from +0.0, of S[i, j] * k[kq, i];
+d[j] = (v[h, j] - kv[j]) * beta[h];
+S[i, j] = S[i, j] + k[kq, i] * d[j];
+out[h, j] = sum over i in order, from +0.0, of S[i, j] * q[kq, i];
+```
+
+`q` and `k` arrive as the layer uses them: Qwen3.5 divides each by its
+length ([l2Norm](#l2norm)) and `q` then by sqrt(dk). One work item is one
+value head, on the CPU's threads; with a state whose last stride is 1 the
+inner loops run along j and the vectoriser takes them.
+
 ---
 
 ## Classes
@@ -382,7 +513,7 @@ A shape an operation cannot take stops the program with a report and status
 ```
 
 Each operation checks its operands' shapes against each other and against
-`out`'s, the rotary dimension, a causal mask over fewer keys than queries,
+`out`'s, the head counts of attention and deltaRule, the rotary dimension, a causal mask over fewer keys than queries,
 embedding ids outside the table, and appending past a KV cache's capacity.
 
 ### Cost
@@ -405,8 +536,15 @@ time is the median of 7 to 11 runs, in microseconds, under the default goal.
 | `KVCache.append`, one position | 6.9 | 6.9 |
 | `embedding`, one token from a `bf16` table | 1.2 | 1.2 |
 | `argmax`, 128256 logits | 100 | 95 |
+| `linear`, [1, 5120] by a `bf16` [17408, 5120] weight | 1111 | 10945 |
+| `linear`, the same with an `f32` weight | 1470 | |
 | `sample`, temperature 0.7, top-k 40, top-p 0.9 | 370 | 370 |
 | `sample`, temperature 1, top-p 0.9 (9912 kept) | 1993 | 2034 |
+
+`linear` reads its 178 MB `bf16` weight at 160 GB/s (the `f32` one at
+243 GB/s). The same product as `x.matmul(w.transpose())` with an `f32`
+weight takes 15052 µs, and 7383 µs with the weight stored transposed: the
+matrix tiles are built for products with many rows.
 
 The decode step's element-wise parts have fewer than 32768 elements, so they
 run on the calling thread wherever par would put a larger one. The sampling

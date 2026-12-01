@@ -888,7 +888,8 @@ operations of a transformer's forward pass on `tensor<T, R>` values: rmsNorm,
 rotary embeddings, softmax, silu and swiglu, grouped-query attention over a
 `KVCache`, the embedding gather, and a `Sampler` with temperature, top-k and
 top-p. Each gives the bits of a plain loop doing the same operations in the
-same order.
+same order. [`Qwen35`](/compiler/api/qwen35/) puts them together into a
+decoder for Qwen3.5-architecture checkpoints.
 
 ```c
 #import "Inference.xc"

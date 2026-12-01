@@ -79,6 +79,7 @@ const SIDEBAR = [
 								{ label: 'OperationQueue', slug: 'compiler/api/operationqueue' },
 								{ label: 'Predicate', slug: 'compiler/api/predicate' },
 								{ label: 'Progress', slug: 'compiler/api/progress' },
+								{ label: 'Qwen35', slug: 'compiler/api/qwen35' },
 								{ label: 'Range', slug: 'compiler/api/range' },
 								{ label: 'Regex', slug: 'compiler/api/regex' },
 								{ label: 'RunLoop', slug: 'compiler/api/runloop' },

@@ -36,6 +36,7 @@ support/
     Coder.xc            ← keyed archiving to JSON, with gzip
     Tensor.xc           ← tensors typed at run time; safetensors and GGUF files
     Inference.xc        ← transformer operations on tensors, KV cache, sampling
+    Qwen35.xc           ← a Qwen3.5-architecture decoder on a safetensors checkpoint
     Thread.xc  Mutex.xc  Cond.xc  Sem.xc  Atomic.xc  ThreadLocal.xc  Pool.xc
     Assert.xc  Sort.xc
     Platform.xc         ← auto-included prelude
@@ -150,7 +151,8 @@ and every method grouped by task with a jump-list at the top.
 | [`CSV`](/compiler/api/csv/) | comma-separated values to rows and back |
 | [`Coder`](/compiler/api/coder/) | keyed archiving of an object graph to JSON, optionally gzipped |
 | [`Tensor`](/compiler/api/tensor/) | a tensor whose element type and rank are known at run time; safetensors files loaded and saved, GGUF files loaded |
-| [`Inference`](/compiler/api/inference/) | rmsNorm, rotary embeddings, softmax, swiglu, grouped-query attention with a KV cache, embedding, and seeded sampling on tensors |
+| [`Inference`](/compiler/api/inference/) | rmsNorm, rotary embeddings, softmax, swiglu, grouped-query attention with a KV cache, embedding, projections on bf16 weights, the gated DeltaNet step, and seeded sampling on tensors |
+| [`Qwen35`](/compiler/api/qwen35/) | a decoder for Qwen3.5-architecture checkpoints, one token at a time |
 
 **Protocols**: [`Comparable`](/compiler/api/comparable/), [`Hashable`](/compiler/api/hashable/), [`Enumerable`](/compiler/api/enumerable/), [`Copying`](/compiler/api/copying/), [`Codable`](/compiler/api/codable/) and [`Error`](/compiler/api/error/), the small interfaces the classes conform to.
 
