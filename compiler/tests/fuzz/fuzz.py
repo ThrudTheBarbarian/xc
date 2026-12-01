@@ -172,10 +172,12 @@ class Gen:
         # and no-a turns one off.
         self.f_casts = rng.random() < 0.7         # tier 1: explicit width casts
         self.f_exc = rng.random() < 0.5           # tier 2: throws/try/catch/defer + live count
+        self.f_float = rng.random() < 0.5         # tier 3: f16/bf16/f32/f64 (IEEE targets only)
         forced = set(filter(None, os.environ.get("FUZZ_FEATURES", "").split(",")))
-        for f in ("casts", "exc"):
+        for f in ("casts", "exc", "float"):
             if f in forced: setattr(self, "f_" + f, True)
             if "no-" + f in forced: setattr(self, "f_" + f, False)
+        self.fvars = []            # (name, float type) — tier 3's float locals in main
         self.throwers = []         # (name, nparams) of the generated `throws` functions
         self.errclasses = []       # (name, superclass or None)
         self.useVec   = rng.random() < 0.55   # vectoriser-shaped global loops
@@ -327,6 +329,11 @@ class Gen:
             if kind == "ptr": return f"(*{r.choice(ptrs)[0]})"
             if scope and r.random() < 0.3:  return f"({ty[0]}){r.choice(scope)[0]}"
             return f"({ty[0]}){self.lit(ty)}"
+        if self.fvars and r.random() < 0.06:      # a float converted, kept in range
+            # An out-of-range conversion is 0 on arm64/x86-64 (spec §3.1) and
+            # saturates to the end on wasm32 (types.md): with the owner until
+            # ruled, so the value is clamped into [-100, 100] first.
+            return f"({ty[0]})(fin((f64)({self.fexpr(scope, r.choice(self.FTYPES), depth - 1)})))"
         if self.f_casts and r.random() < 0.16:
             e = self.cast_expr(scope, ty, depth)
             if e is not None:
@@ -391,6 +398,59 @@ class Gen:
         return (f"({ty[0]})((({t2[0]})({self.cond(scope)})) "
                 f"{r.choice(['+', '-', '&', '|', '^'])} ({self.expr(scope, t2, depth - 1)}))")
 
+    # Tier 3: floats. Every operation here is defined on an IEEE target —
+    # division by zero gives an infinity or a NaN, a float beyond an integer's
+    # range saturates and a NaN gives 0 (types.md) — and the default goal is
+    # accuracy, which fuses nothing, so every IEEE back end must agree bit for
+    # bit. xt6502's software float is not IEEE: float programs leave it out.
+    FTYPES = ["f32", "f32", "f64", "f64", "f16", "bf16"]
+    FMAX = {"f16": 60000, "bf16": 10 ** 30, "f32": 10 ** 30, "f64": 10 ** 200}
+
+    def flit(self, fty):
+        r = self.rng
+        k = r.random()
+        if k < 0.15:   v = r.choice(["0.0", "1.0", "0.5", "2.0", "-1.0", "-0.0", "3.0"])
+        elif k < 0.5:  v = f"{r.randint(0, 999)}.{r.randint(0, 9999):04d}"
+        elif k < 0.75: v = f"0.{'0' * r.randint(0, 6)}{r.randint(1, 99999)}"
+        else:
+            hi = min(self.FMAX[fty], 10 ** r.randint(3, 30))
+            v = f"{r.randint(1, hi)}.{r.randint(0, 99)}"
+        if r.random() < 0.3 and not v.startswith("-"):
+            v = "-" + v
+        return f"({fty})({v})"
+
+    def fexpr(self, scope, fty, depth):
+        r = self.rng
+        if depth <= 0 or r.random() < 0.3:
+            same = [v for v, t in self.fvars if t == fty]
+            other = [(v, t) for v, t in self.fvars if t != fty]
+            k = r.random()
+            if same and k < 0.45: return r.choice(same)
+            if other and k < 0.6:
+                v, t = r.choice(other); return f"({fty})({v})"
+            if scope and k < 0.75:                  # an integer converted
+                ity = self.ty()
+                return f"({fty})({self.expr(scope, ity, 1)})"
+            return self.flit(fty)
+        k = r.random()
+        if k < 0.08:
+            return f"(-({self.fexpr(scope, fty, depth - 1)}))"
+        op = r.choice(["+", "-", "*", "*", "/"])
+        return f"({self.fexpr(scope, fty, depth - 1)} {op} {self.fexpr(scope, fty, depth - 1)})"
+
+    def fcond(self, scope):
+        r = self.rng
+        fty = r.choice([t for _, t in self.fvars])
+        return (f"({self.fexpr(scope, fty, 2)} {r.choice(['<', '>', '<=', '>=', '==', '!='])} "
+                f"{self.fexpr(scope, fty, 2)})")
+
+    def st_fassign(self, scope, ind, depth):
+        r = self.rng
+        v, fty = r.choice(self.fvars)
+        if r.random() < 0.25:
+            return [f"{ind}{v} {r.choice(['+=', '-=', '*='])} {self.fexpr(scope, fty, 2)};"]
+        return [f"{ind}{v} = {self.fexpr(scope, fty, 3)};"]
+
     def cond(self, scope):
         """A boolean expression. `&&` / `||` are short-circuit (spec §4.4), so a
         call in the right-hand operand may or may not run — deterministic, and
@@ -401,6 +461,8 @@ class Gen:
             return (f"({self.expr(scope, ty, 2)} {r.choice(['<','>','<=','>=','==','!='])} "
                     f"{self.expr(scope, ty, 2)})")
         k = r.random()
+        if self.fvars and 0.86 < k <= 0.90:
+            return self.fcond(scope)
         if self.f_casts and k > 0.90:             # operands of two different widths
             t1 = self.ty(); t2 = self.ty()
             return (f"(({t1[0]})({self.expr(scope, t1, 2)}) "
@@ -782,6 +844,7 @@ class Gen:
         if self.useBound and self.objects:     kinds += ["bound"] * 2
         if self.useObjFn and self.objmakers:   kinds += ["objmake"] * 2
         if self.throwers and scope:            kinds += ["try"] * 3
+        if self.fvars:                         kinds += ["fassign"] * 4
         if not kinds: return []
         return getattr(self, "st_" + r.choice(kinds))(scope, ind, depth)
 
@@ -1122,6 +1185,16 @@ class Gen:
         lines = ['#import "Stdio.xc"', ""]
         if self.f_exc:
             lines[1:1] = ['#import "Error.xc"']
+        if self.f_float:
+            # A float prints as its bits; any NaN as one pattern, because a
+            # NaN's sign and payload are not portable (the owner's rule).
+            lines += ["// fuzz:float — IEEE back ends only",
+                      "u32 fb32(f32 x) { if (x != x) return (u32)$7FC00000; return *(u32*)&x; }",
+                      "u32 fb64h(f64 x) { if (x != x) return (u32)$7FF80000; u64 u = *(u64*)&x; return (u32)(u >> (u64)32); }",
+                      "u32 fb64l(f64 x) { if (x != x) return (u32)0; u64 u = *(u64*)&x; return (u32)u; }",
+                      "u32 fb16(f16 x) { if (x != x) return (u32)$7E00; return (u32)*(u16*)&x; }",
+                      "u32 fbb16(bf16 x) { if (x != x) return (u32)$7FC0; return (u32)*(u16*)&x; }",
+                      "f64 fin(f64 x) { if (x != x) return 0.0; if (x > 100.0) return 100.0; if (x < -100.0) return -100.0; return x; }", ""]
         lines += self.gen_struct_types(r.randint(1, 2))
         for _ in range(r.randint(0, 3)):     # globals FIRST so functions can use them
             ty = self.ty(); g = f"g{len(self.globals)}"
@@ -1161,6 +1234,11 @@ class Gen:
             lines.append(f"    {ctr} = (u16)0;")
         if self.f_exc:
             lines += ["    live = (u16)0;", "    gdef = (u16)0;"]
+        if self.f_float:
+            for _ in range(r.randint(3, 6)):
+                fty = r.choice(self.FTYPES); nm = f"fv{len(self.fvars)}"
+                lines.append(f"    {fty} {nm} = {self.flit(fty)};")
+                self.fvars.append((nm, fty))
         if self.weakers:
             wv = self.fresh(scope, ("u16", 16, False))
             lines.append(f"    u16 {wv} = weakprobe();")
@@ -1197,6 +1275,8 @@ class Gen:
         printables += [(d, U16) for d in self.dcounters]   # ARC dealloc counts (oracle)
         if self.f_exc:
             printables += [("live", U16), ("gdef", U16)]
+        FB = {"f32": ["fb32"], "f64": ["fb64h", "fb64l"], "f16": ["fb16"], "bf16": ["fbb16"]}
+        printables += [(f"{h}({v})", ("u32", 32, False)) for v, t in self.fvars for h in FB[t]]
         cols = []
         for e, t in printables:
             if t[1] == 64:      # two u32 halves — %lu cannot carry a 64-bit value
@@ -1289,6 +1369,9 @@ def test_one(seed, backends, verbose=False):
         # miscompile. Drop just that variant; the rest still form a differential.
         capped = {b for b, (st, out) in results.items()
                   if st == "compile" and is_capacity_limit(out)}
+        # A float program runs only where floats are IEEE: not on xt6502.
+        if "// fuzz:float" in prog:
+            capped |= {b for b in results if b[0] == "xt6502"}
         usable = {b: r for b, r in results.items() if b not in capped}
         if len(usable) < 2:
             return ("SKIP", seed, prog, results)
