@@ -1445,8 +1445,16 @@ static NSString* intrinsicFor(NSString* callee)
             {
             XTParSpace s = (XTParSpace)[self.space[@(i.result.valueId)] unsignedIntegerValue];
             NSString* pt = rt.kind == XTIRTypeKindPtr ? [self pointerType:rt space:s] : scalarName(rt);
-            return pt ? [NSString stringWithFormat:@"%@ = as_type<%@>(%@);", r, pt,
-                                                   [self expr:i.operands[0] type:nil]] : nil;
+            if (!pt)
+                return nil;
+            // MSL's as_type refuses bool on either side ("as_type cast from
+            // 'bool' to 'char' is not allowed"); a bool and a byte are the same
+            // value, so it converts. As the port.
+            XTIRType* st = i.operands[0].kind == XTIROperandKindUse ? [self typeOf:i.operands[0].valueId] : i.operands[0].type;
+            if (rt.kind == XTIRTypeKindBool || (st && st.kind == XTIRTypeKindBool))
+                return [NSString stringWithFormat:@"%@ = %@(%@);", r, pt, [self expr:i.operands[0] type:nil]];
+            return [NSString stringWithFormat:@"%@ = as_type<%@>(%@);", r, pt,
+                                              [self expr:i.operands[0] type:nil]];
             }
         case XTIROpLoad:
             {

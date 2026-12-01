@@ -611,6 +611,15 @@
             {
             String* pt = self.mslIsPtr(rt) ? mslPtrType(rt, (String*)_mSpace.get((Hashable*)self.mslKey(r))) : self.mslScalar(rt);
             if (pt == (String*)0) return (String*)0;
+            // MSL's as_type refuses bool on either side ("as_type cast from
+            // 'bool' to 'char' is not allowed"); a bool and a byte are the same
+            // value, so it converts. As the reference.
+            String* st = (o0.kind() == (u8)OPK_USE && o0.val() != (IRValue*)0) ? o0.val().ty() : o0.ty();
+            if (IRType.is(rt, tyBool) || (st != (String*)0 && IRType.is(st, tyBool)))
+                {
+                String* c = String.withString(pt); c.appendCString("("); c.append(mslExpr(o0, (String*)0)); c.appendCString(")");
+                return mslAssign(r, c);
+                }
             String* e = String.withCString("as_type<"); e.append(pt); e.appendCString(">("); e.append(mslExpr(o0, (String*)0)); e.appendCString(")");
             return mslAssign(r, e);
             }
