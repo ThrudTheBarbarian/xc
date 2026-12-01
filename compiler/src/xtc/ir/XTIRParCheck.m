@@ -2697,8 +2697,18 @@ static BOOL gEmitsWGSL = NO;
             }
         // A block the run must check (guard= words) and no form to carry the
         // check runs serially: its threads could otherwise meet.
+        BOOL serialMarked = serialBlock;
         if (!all.length && gParGuards[fcls].count)
+            {
             [all appendData:[@"// xcpar serial\n" dataUsingEncoding:NSUTF8StringEncoding]];
+            serialMarked = YES;
+            }
+        // A block with the serial marker runs as its loop does, one run over
+        // the range on one thread (Par.run): its run() is no kernel, so the
+        // vectoriser does not take its items as independent and run them as
+        // lanes (#942). As the port.
+        if (serialMarked)
+            f.parKernel = XTIRParKernelNone;
         if (all.length)
             kernel = all;
         else

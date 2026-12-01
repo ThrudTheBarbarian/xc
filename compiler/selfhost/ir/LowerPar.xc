@@ -5298,12 +5298,19 @@ class ParMMScan
         // A block the run must check and no form to carry the check runs
         // serially (as the reference).
         Array* fg = (Array*)_parGuards.get((Hashable*)fcls);
+        bool serialMarked = serialBlock;
         if (all.count() == (u32)0 && fg != (Array*)0 && fg.count() > (u32)0)
             {
             String* marker2 = String.withCString("// xcpar serial\n");
             for (u32 q = (u32)0; q < marker2.byteLength(); q = q + (u32)1)
                 all.add((Object*)Number.withU8(marker2.byteAt(q)));
+            serialMarked = true;
             }
+        // A block with the serial marker runs as its loop does, one run over
+        // the range on one thread: its run() is no kernel, so the vectoriser
+        // does not take its items as independent (#942). As the reference.
+        if (serialMarked)
+            f.setParKernel((u8)PARK_NONE);
         if (all.count() > (u32)0)
             {
             kernelBytes = all;

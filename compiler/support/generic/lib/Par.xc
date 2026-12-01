@@ -605,6 +605,14 @@ class Par
 #if !(ARCH_6502 || ARCH_m68k)
         if (_xt_atomic_cas_i32((pointer)&gParActive, (i32)0, (i32)1) == (i32)0)
             {
+            // Arrays that overlap, or items a guard says meet, take the
+            // items in order here too (#942).
+            u8* src = proto.gpuSource();
+            if (!ParDevice.guardsHold(proto, src, lo, hi) || ParDevice.bufferOverlap(proto, src, lo, hi))
+                {
+                Par.runInOrder(proto, lo, hi);
+                return;
+                }
             proto.lo = lo;
             proto.hi = hi;
             proto.run();
@@ -615,6 +623,26 @@ class Par
 #else
         Par._runOwned(proto, lo, hi);
 #endif
+        }
+
+    // The block's items over [lo, hi) one after another, each a run of its
+    // own, as the loop it came from runs them (#942): a block whose items may
+    // touch each other's elements at this run (two of its arrays overlap, or a
+    // guard says two items meet). One run over the range is not that
+    // loop: its item loop may run several items at once as SIMD lanes, each
+    // reading its inputs before the items before it have stored theirs. A run
+    // of one item has no lanes. Each run folds into the block's reductions in
+    // item order, as the loop does.
+    static void runInOrder(ParChunk* proto, i64 lo, i64 hi)
+        {
+        for (i64 k = lo; k < hi; k = k + (i64)1)
+            {
+            proto.lo = k;
+            proto.hi = k + (i64)1;
+            proto.run();
+            }
+        proto.lo = lo;
+        proto.hi = hi;
         }
 
     // The GPU still opening in the background (#230), before a block's run
@@ -647,6 +675,8 @@ class Par
         // marker `// xcpar serial`, and it runs as its source reads, one item
         // after another, on this thread. First, before anything asks the
         // hardware: that cost a demoted loop 15 % over the plain one.
+        // Its run() is compiled as the plain loop (no lanes), so one run
+        // over the range is that loop.
         if (ParDevice.serialOnly(proto.gpuSource()))
             {
             proto.lo = lo;
@@ -662,9 +692,7 @@ class Par
             {
             if (ParDevice.reporting())
                 Log.info("par: %s: at this run's offset two work items touch the same element, so it runs serially", proto.parName());
-            proto.lo = lo;
-            proto.hi = hi;
-            proto.run();
+            Par.runInOrder(proto, lo, hi);
             ParDevice.ranAdd(proto, String.withCString("serial"));
             return;
             }
@@ -672,9 +700,7 @@ class Par
             {
             if (ParDevice.reporting())
                 Log.info("par: %s: two of its arrays overlap and one is written, so it runs serially", proto.parName());
-            proto.lo = lo;
-            proto.hi = hi;
-            proto.run();
+            Par.runInOrder(proto, lo, hi);
             ParDevice.ranAdd(proto, String.withCString("serial"));
             return;
             }
