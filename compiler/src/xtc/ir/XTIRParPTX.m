@@ -869,6 +869,13 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
             // put back in its register form (an i8 read as a u8).
             XTIRType* st = o[0].kind == XTIROperandKindUse ? [self typeOf:o[0].valueId] : rt;
             NSString* a = [self ptxOp:o[0] type:st];
+            // A bool's byte as an integer: 1 or 0 from its predicate, as a
+            // conversion makes it (a predicate has no bits to move). As the port.
+            if (a && st && st.kind == XTIRTypeKindBool && rt.kind != XTIRTypeKindBool)
+                return [NSString stringWithFormat:@"\tselp.%@ %@, 1, 0, %@;\n", ptxWide(rt) ? @"b64" : @"b32", r, a];
+            // And an integer as a bool: not zero.
+            if (a && st && rt.kind == XTIRTypeKindBool && st.kind != XTIRTypeKindBool)
+                return [NSString stringWithFormat:@"\tsetp.ne.%@ %@, %@, 0;\n", ptxWide(st) ? @"u64" : @"u32", r, a];
             if (!a || !st || rt.kind == XTIRTypeKindBool || st.kind == XTIRTypeKindBool)
                 return nil;
             BOOL w = ptxWide(rt) || rt.kind == XTIRTypeKindF64;
@@ -916,6 +923,11 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
         case XTIROpSelect:
             {
             if (rt.kind == XTIRTypeKindBool)
+                return nil;
+            // selp takes a predicate: an integer condition (a `(bool)` of a byte
+            // folded into its Select) is not one; the kernel is refused. As the
+            // port.
+            if (o[0].kind == XTIROperandKindUse && [self typeOf:o[0].valueId].kind != XTIRTypeKindBool)
                 return nil;
             NSString* c = [self ptxOp:o[0] type:nil];
             NSString* a = [self ptxOp:o[1] type:rt];

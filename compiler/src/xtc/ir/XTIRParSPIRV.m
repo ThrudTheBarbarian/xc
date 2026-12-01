@@ -1325,6 +1325,17 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
         case XTIROpSelect:
             {
             uint32_t c = [self value:i.operands[0] type:nil];
+            // An integer condition is true when not zero: OpSelect takes a
+            // bool only (a `(bool)` of a byte is folded into its Select). As
+            // the port.
+            XTIRType* ct = i.operands[0].kind == XTIROperandKindUse ? [self typeOf:i.operands[0].valueId] : nil;
+            if (c && ct && ct.kind != XTIRTypeKindBool)
+                {
+                uint32_t z = [self value:[XTIROperand immIWithType:ct value:0] type:ct];
+                if (!z)
+                    return NO;
+                c = [self emit:SpvOpINotEqual type:[self.spv typeBool] args:@[ @(c), @(z) ]];
+                }
             uint32_t a = [self value:i.operands[1] type:rt];
             uint32_t b = [self value:i.operands[2] type:rt];
             if (!c || !a || !b)
@@ -1415,6 +1426,27 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
                 }
             XTIRType* st = i.operands[0].kind == XTIROperandKindUse ? [self typeOf:i.operands[0].valueId] : rt;
             uint32_t a = [self value:i.operands[0] type:st];
+            // A bool's byte as an integer: SPIR-V's OpTypeBool has no bits to
+            // reinterpret (OpBitcast of one is invalid, and RADV's compiler
+            // crashed on it), so it is 1 or 0 by OpSelect. As the port.
+            if (a && st.kind == XTIRTypeKindBool && rt.kind != XTIRTypeKindBool && [self spvType:rt])
+                {
+                uint32_t one = [self value:[XTIROperand immIWithType:rt value:1] type:rt];
+                uint32_t zero = [self value:[XTIROperand immIWithType:rt value:0] type:rt];
+                if (!one || !zero)
+                    return NO;
+                [self setResult:i to:[self emit:SpvOpSelect type:[self spvType:rt] args:@[ @(a), @(one), @(zero) ]]];
+                return YES;
+                }
+            // And an integer's byte as a bool: not zero.
+            if (a && rt.kind == XTIRTypeKindBool && st.kind != XTIRTypeKindBool && [self spvType:st])
+                {
+                uint32_t zero = [self value:[XTIROperand immIWithType:st value:0] type:st];
+                if (!zero)
+                    return NO;
+                [self setResult:i to:[self emit:SpvOpINotEqual type:[self.spv typeBool] args:@[ @(a), @(zero) ]]];
+                return YES;
+                }
             if (!a || st.byteWidth != rt.byteWidth || ![self spvType:rt])
                 return NO;
             // A narrow result is re-wrapped to its own form: (u8) of a negative

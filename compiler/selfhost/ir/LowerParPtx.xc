@@ -717,6 +717,11 @@
             // The same bits under another type: a move, and a narrow result
             // put back in its register form (an i8 read as a u8).
             String* st = o0.kind() == (u8)OPK_USE ? self.mslTypeOf(o0) : rt;
+            // A bool's byte as an integer: 1 or 0 from its predicate, as a
+            // conversion makes it (a predicate has no bits to move). As the
+            // reference.
+            if (st != (String*)0 && IRType.is(st, tyBool) != IRType.is(rt, tyBool))
+                return ptxConvert(ip, r, rt);   // and an integer as a bool: not zero
             String* a = ptxOp(o0, st);
             if (a == (String*)0 || st == (String*)0 || IRType.is(rt, tyBool) || IRType.is(st, tyBool)) return (String*)0;
             bool w = ptxWide(rt) || IRType.is(rt, tyF64);
@@ -727,6 +732,9 @@
         if (op == opSelect)
             {
             if (IRType.is(rt, tyBool)) return (String*)0;
+            // selp takes a predicate: an integer condition (a `(bool)` of a
+            // byte folded into its Select) is not one; the kernel is refused.
+            if (o0.kind() == (u8)OPK_USE && !IRType.is(self.mslTypeOf(o0), tyBool)) return (String*)0;
             String* c = ptxOp(o0, (String*)0);
             String* a = ptxOp((IROperand*)ip.ops().get((u32)1), rt);
             String* b = ptxOp((IROperand*)ip.ops().get((u32)2), rt);

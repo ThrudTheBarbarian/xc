@@ -926,6 +926,11 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
         case XTIROpSelect:
             {
             NSString* c = [self wgValue:i.operands[0] type:nil];
+            // An integer condition is true when not zero: select() takes a bool
+            // only. As the port.
+            XTIRType* ct = i.operands[0].kind == XTIROperandKindUse ? [self typeOf:i.operands[0].valueId] : nil;
+            if (c && ct && ct.kind != XTIRTypeKindBool)
+                c = [NSString stringWithFormat:@"bool(%@)", c];
             NSString* a = [self wgValue:i.operands[1] type:rt];
             NSString* b = [self wgValue:i.operands[2] type:rt];
             if (!c || !a || !b)
@@ -991,6 +996,19 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
                 }
             XTIRType* st = i.operands[0].kind == XTIROperandKindUse ? [self typeOf:i.operands[0].valueId] : rt;
             NSString* a = [self wgValue:i.operands[0] type:st];
+            // A bool's byte as an integer: 1 or 0, by WGSL's conversion (a bool
+            // has no bits to reinterpret). As the port.
+            if (a && st.kind == XTIRTypeKindBool && rt.kind != XTIRTypeKindBool && wgType(rt))
+                {
+                [self wgSet:i to:[self wgCanon:[NSString stringWithFormat:@"%@(%@)", wgType(rt), a] type:rt]];
+                return YES;
+                }
+            // And an integer's byte as a bool: not zero.
+            if (a && rt.kind == XTIRTypeKindBool && st.kind != XTIRTypeKindBool)
+                {
+                [self wgSet:i to:[NSString stringWithFormat:@"bool(%@)", a]];
+                return YES;
+                }
             if (!a || st.byteWidth != rt.byteWidth || !wgType(rt) || !wgType(st))
                 return NO;
             if ([wgType(st) isEqualToString:wgType(rt)])

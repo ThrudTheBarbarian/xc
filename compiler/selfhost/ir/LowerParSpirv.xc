@@ -842,6 +842,15 @@
         if (o == opSelect)
             {
             u32 c = spvValue(o0, (String*)0);
+            // An integer condition is true when not zero: OpSelect takes a
+            // bool only (a `(bool)` of a byte is folded into its Select).
+            String* ct = o0.kind() == (u8)OPK_USE ? self.mslTypeOf(o0) : (String*)0;
+            if (c != (u32)0 && ct != (String*)0 && !IRType.is(ct, tyBool))
+                {
+                u32 z = spvImm((i64)0, ct);
+                if (z == (u32)0) return false;
+                c = spvEmitR((u32)SPV_INOTEQUAL, _sMod.typeBool(), spvA2(c, z));
+                }
             u32 a = spvValue((IROperand*)ip.ops().get((u32)1), rt);
             u32 b = spvValue((IROperand*)ip.ops().get((u32)2), rt);
             if (c == (u32)0 || a == (u32)0 || b == (u32)0) return false;
@@ -924,6 +933,27 @@
                 }
             String* st = o0.kind() == (u8)OPK_USE ? self.mslTypeOf(o0) : rt;
             u32 a = spvValue(o0, st);
+            // A bool's byte as an integer: SPIR-V's OpTypeBool has no bits to
+            // reinterpret (OpBitcast of one is invalid, and RADV's compiler
+            // crashed on it), so it is 1 or 0 by OpSelect. As the reference.
+            if (a != (u32)0 && IRType.is(st, tyBool) && !IRType.is(rt, tyBool) && spvType(rt) != (u32)0)
+                {
+                u32 one = spvImm((i64)1, rt);
+                u32 zero = spvImm((i64)0, rt);
+                if (one == (u32)0 || zero == (u32)0)
+                    return false;
+                spvSetResult(ip, spvEmitR((u32)SPV_SELECT, spvType(rt), spvA3(a, one, zero)));
+                return true;
+                }
+            // And an integer's byte as a bool: not zero.
+            if (a != (u32)0 && IRType.is(rt, tyBool) && !IRType.is(st, tyBool) && spvType(st) != (u32)0)
+                {
+                u32 zero = spvImm((i64)0, st);
+                if (zero == (u32)0)
+                    return false;
+                spvSetResult(ip, spvEmitR((u32)SPV_INOTEQUAL, _sMod.typeBool(), spvA2(a, zero)));
+                return true;
+                }
             if (a == (u32)0 || gpuBytes(st) != gpuBytes(rt) || spvType(rt) == (u32)0) return false;
             // A narrow result is re-wrapped to its own form. As the reference.
             spvSetResult(ip, spvCanon(spvEmitR((u32)SPV_BITCAST, spvType(rt), spvA1(a)), rt));

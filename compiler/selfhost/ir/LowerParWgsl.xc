@@ -640,6 +640,11 @@
         if (o == opSelect)
             {
             String* c = wgValue(o0, (String*)0);
+            // An integer condition is true when not zero: select() takes a
+            // bool only. As the SPIR-V.
+            String* ct = o0.kind() == (u8)OPK_USE ? self.mslTypeOf(o0) : (String*)0;
+            if (c != (String*)0 && ct != (String*)0 && !IRType.is(ct, tyBool))
+                c = String.withFormat("bool(%s)", c.cString());
             String* a = wgValue((IROperand*)ip.ops().get((u32)1), rt);
             String* b = wgValue((IROperand*)ip.ops().get((u32)2), rt);
             if (c == (String*)0 || a == (String*)0 || b == (String*)0) return false;
@@ -704,6 +709,19 @@
                 }
             String* st = o0.kind() == (u8)OPK_USE ? self.mslTypeOf(o0) : rt;
             String* a = wgValue(o0, st);
+            // A bool's byte as an integer: 1 or 0, by WGSL's conversion (a
+            // bool has no bits to reinterpret). As the SPIR-V and the reference.
+            if (a != (String*)0 && IRType.is(st, tyBool) && !IRType.is(rt, tyBool) && wgType(rt) != (String*)0)
+                {
+                wgSet(ip, wgCanon(String.withFormat("%s(%s)", wgType(rt).cString(), a.cString()), rt));
+                return true;
+                }
+            // And an integer's byte as a bool: not zero.
+            if (a != (String*)0 && IRType.is(rt, tyBool) && !IRType.is(st, tyBool))
+                {
+                wgSet(ip, String.withFormat("bool(%s)", a.cString()));
+                return true;
+                }
             if (a == (String*)0 || self.gpuBytes(st) != self.gpuBytes(rt) || wgType(rt) == (String*)0 || wgType(st) == (String*)0) return false;
             if (wgType(st).equals(wgType(rt)))
                 wgSet(ip, wgCanon(a, rt));   // a narrow result in its own form
