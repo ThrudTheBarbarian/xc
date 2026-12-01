@@ -252,6 +252,16 @@
             pl.append(pb); pl.appendCString(";\n");
             return pl;
             }
+        // A bool operand of integer arithmetic (a `(u8)` of a comparison is
+        // dropped, a Bool being a byte) is a predicate, which arithmetic cannot
+        // read: the kernel is refused. As the reference.
+        if (!IRType.is(rt, tyBool))
+            for (u32 k = (u32)0; k < (u32)2 && k < ip.ops().count(); k = k + (u32)1)
+                {
+                IROperand* bo = (IROperand*)ip.ops().get(k);
+                if (bo.kind() == (u8)OPK_USE && IRType.is(self.mslTypeOf(bo), tyBool))
+                    return (String*)0;
+                }
         if (ptxNarrow(rt))
             {
             // An 8- or 16-bit value sits in its 32-bit register extended by

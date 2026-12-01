@@ -830,6 +830,23 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
     uint32_t b = [self value:i.operands[1] type:t];
     if (!ty || !a || !b)
         return NO;
+    // A bool operand of integer arithmetic (a `(u8)` of a comparison is
+    // dropped, a Bool being a byte): 1 or 0 first. As the port.
+    if (t.kind != XTIRTypeKindBool)
+        {
+        for (NSUInteger k = 0; k < 2; k++)
+            {
+            XTIROperand* o = i.operands[k];
+            if (o.kind != XTIROperandKindUse || [self spvValType:o.valueId type:[self typeOf:o.valueId]].kind != XTIRTypeKindBool)
+                continue;
+            uint32_t one = [self value:[XTIROperand immIWithType:t value:1] type:t];
+            uint32_t zero = [self value:[XTIROperand immIWithType:t value:0] type:t];
+            if (!one || !zero)
+                return NO;
+            uint32_t s = [self emit:SpvOpSelect type:ty args:@[ @(k == 0 ? a : b), @(one), @(zero) ]];
+            if (k == 0) a = s; else b = s;
+            }
+        }
     // A narrow operand is held in its own type's form; an operation of the
     // other signedness rereads its bits that way first.
     uint32_t nb = spvNarrowBits(t);

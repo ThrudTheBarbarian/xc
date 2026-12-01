@@ -389,6 +389,20 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
     NSString* b = [self wgValue:i.operands[1] type:t];
     if (!a || !b || !wgType(t))
         return NO;
+    // A bool operand of integer arithmetic (a `(u8)` of a comparison is
+    // dropped, a Bool being a byte): 1 or 0 first, by WGSL's conversion; a
+    // 64-bit one (a pair of words) is refused. As the port.
+    if (t.kind != XTIRTypeKindBool)
+        {
+        BOOL b0 = i.operands[0].kind == XTIROperandKindUse && [self typeOf:i.operands[0].valueId].kind == XTIRTypeKindBool;
+        BOOL b1 = i.operands[1].kind == XTIROperandKindUse && [self typeOf:i.operands[1].valueId].kind == XTIRTypeKindBool;
+        if ((b0 || b1) && wgWide(t))
+            return NO;
+        if (b0)
+            a = [NSString stringWithFormat:@"%@(%@)", wgType(t), a];
+        if (b1)
+            b = [NSString stringWithFormat:@"%@(%@)", wgType(t), b];
+        }
     if (wgWide(t))
         {
         // A shift's count may be 32-bit: its low word either way.

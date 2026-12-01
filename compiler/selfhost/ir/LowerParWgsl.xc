@@ -143,6 +143,21 @@
         String* b = wgValue(o1, t);
         if (a == (String*)0 || b == (String*)0 || wgType(t) == (String*)0)
             return false;
+        // A bool operand of integer arithmetic (a `(u8)` of a comparison is
+        // dropped, a Bool being a byte): 1 or 0 first, by WGSL's conversion;
+        // a 64-bit one (a pair of words) is refused. As the reference.
+        if (!IRType.is(t, tyBool))
+            {
+            IROperand* o0 = (IROperand*)ip.ops().get((u32)0);
+            bool b0 = o0.kind() == (u8)OPK_USE && IRType.is(self.mslTypeOf(o0), tyBool);
+            bool b1 = o1.kind() == (u8)OPK_USE && IRType.is(self.mslTypeOf(o1), tyBool);
+            if ((b0 || b1) && wgWide(t))
+                return false;
+            if (b0)
+                a = String.withFormat("%s(%s)", wgType(t).cString(), a.cString());
+            if (b1)
+                b = String.withFormat("%s(%s)", wgType(t).cString(), b.cString());
+            }
         if (wgWide(t))
             {
             // A shift's count may be 32-bit: its low word either way.

@@ -189,6 +189,18 @@
         return (u32)0;
         }
 
+    // v, the value of o, as 1 or 0 of type t where o is a Bool; else v.
+    final u32 spvBoolInt(IROperand* o, u32 v, String* t)
+        {
+        if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0 || !IRType.is(spvValType(o.val()), tyBool))
+            return v;
+        u32 one = spvImm((i64)1, t);
+        u32 zero = spvImm((i64)0, t);
+        if (one == (u32)0 || zero == (u32)0)
+            return (u32)0;
+        return spvEmitR((u32)SPV_SELECT, spvType(t), spvA3(v, one, zero));
+        }
+
     final void spvSetResult(IRInsn* ip, u32 v)
         {
         Number* var = (Number*)_spvFn.varOf.get((Hashable*)self.mslKey(ip.res()));
@@ -398,6 +410,15 @@
         u32 b = spvValue((IROperand*)ip.ops().get((u32)1), t);
         if (ty == (u32)0 || a == (u32)0 || b == (u32)0)
             return false;
+        // A bool operand of integer arithmetic (a `(u8)` of a comparison is
+        // dropped, a Bool being a byte): 1 or 0 first. As the reference.
+        if (!IRType.is(t, tyBool))
+            {
+            a = spvBoolInt((IROperand*)ip.ops().get((u32)0), a, t);
+            b = spvBoolInt((IROperand*)ip.ops().get((u32)1), b, t);
+            if (a == (u32)0 || b == (u32)0)
+                return false;
+            }
         u16 o = ip.opc();
         u32 nb = spvNarrowBits(t);
         if (nb != (u32)0)

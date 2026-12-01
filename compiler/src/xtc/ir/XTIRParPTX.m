@@ -601,6 +601,13 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
         case XTIROpShl: case XTIROpLShr: case XTIROpAShr:
         case XTIROpFAdd: case XTIROpFSub: case XTIROpFMul: case XTIROpFDiv:
             {
+            // A bool operand of integer arithmetic (a `(u8)` of a comparison is
+            // dropped, a Bool being a byte) is a predicate, which arithmetic
+            // cannot read: the kernel is refused. As the port.
+            if (rt.kind != XTIRTypeKindBool)
+                for (NSUInteger k = 0; k < 2 && k < i.operands.count; k++)
+                    if (o[k].kind == XTIROperandKindUse && [self typeOf:o[k].valueId].kind == XTIRTypeKindBool)
+                        return nil;
             // Logic on predicates: what if-conversion makes of `a && b` (the
             // two tests of a loop such as mandelbrot's escape test). Register
             // operands only; a constant one still declines the block.
