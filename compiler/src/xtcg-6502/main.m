@@ -14,6 +14,7 @@
 #import "XT6502AsmPeephole.h"
 #import "XTIRRuntimeEmitter.h"
 #import "XAAssembler.h" // declares XASegment too
+#import "XTIROptVectorize.h"
 
 // xtcg-6502 — IR → xt6502 asm/xex code generator.
 //
@@ -285,6 +286,9 @@ int main(int argc, const char* argv[])
                 {
                 optLevel = 3;
                 }
+            // -Wpar-auto: the vectoriser says which loops of plain code run as lanes.
+            else if ([arg isEqualToString:@"-Wpar-auto"])
+                [XTIROptVectorize setWarnParAuto:YES];
             else if ([arg isEqualToString:@"-q"] || [arg isEqualToString:@"--quiet"])
                 {
                 quiet = YES;

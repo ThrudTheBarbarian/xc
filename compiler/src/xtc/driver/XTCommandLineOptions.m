@@ -1876,6 +1876,7 @@ static NSString* sExecutablePath = nil;
             "  -fgoal=speed|accuracy      The default goal of loops and par blocks\n"
             "                             (#goal in a file overrides it, :goal(...) both)\n"
             "  -Wpar-auto                 Say what --par-style lifted and what it left\n"
+            "                             as loops, and which loops run as SIMD lanes\n"
             "  -fmalloc=system|mimalloc   Host malloc behind the runtime (hosted\n"
             "                             targets only; mimalloc must link FIRST to\n"
             "                             override, so it is passed as an object)\n"

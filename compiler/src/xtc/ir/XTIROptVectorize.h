@@ -25,6 +25,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface XTIROptVectorize : NSObject <XTIROptPass>
 @property(nonatomic, strong, nullable) XTIROptTargetProfile* profile;
+// -Wpar-auto (the driver passes it to the back end): a plain function's outer
+// loop the escape-time pass runs as lanes says so on stderr. As the port's
+// optWarnParAuto.
++ (void)setWarnParAuto:(BOOL)on;
 @end
 
 NS_ASSUME_NONNULL_END

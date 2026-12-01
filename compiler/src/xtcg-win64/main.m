@@ -8,6 +8,7 @@
 #import "XTIRPrinter.h"
 #import "XTX86_64Backend.h"
 #import "XTCommandLineOptions.h"
+#import "XTIROptVectorize.h"
 
 // xtcg-win64 — IR → x86-64 (Win64 ABI) .s code generator for Windows.
 // Sibling of xtcg-x86_64: SAME x86-64 ISA and SAME opt profile, but it selects
@@ -91,6 +92,9 @@ int main(int argc, const char* argv[])
                 {
                 optLevel = 3;
                 }
+            // -Wpar-auto: the vectoriser says which loops of plain code run as lanes.
+            else if ([arg isEqualToString:@"-Wpar-auto"])
+                [XTIROptVectorize setWarnParAuto:YES];
             else if ([arg isEqualToString:@"-q"] || [arg isEqualToString:@"--quiet"])
                 {
                 quiet = YES;

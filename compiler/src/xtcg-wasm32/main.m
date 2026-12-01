@@ -8,6 +8,7 @@
 #import "XTIRPrinter.h"
 #import "XTWasmBackend.h"
 #import "XTCommandLineOptions.h"
+#import "XTIROptVectorize.h"
 
 // xtcg-wasm32 — IR → WebAssembly text (.wat) code generator.
 //
@@ -123,6 +124,9 @@ int main(int argc, const char* argv[])
                 {
                 threadSafeARC = 0;
                 }
+            // -Wpar-auto: the vectoriser says which loops of plain code run as lanes.
+            else if ([arg isEqualToString:@"-Wpar-auto"])
+                [XTIROptVectorize setWarnParAuto:YES];
             else if ([arg isEqualToString:@"-q"] || [arg isEqualToString:@"--quiet"])
                 {
                 quiet = YES;

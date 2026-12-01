@@ -5259,6 +5259,9 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
         [cgArgs addObject:@"-O0"];
     }
     if (opts.quiet) [cgArgs addObject:@"-q"];
+    // -Wpar-auto: the vectoriser in the code generator reports a plain loop it
+    // runs as lanes on one thread.
+    if (opts.warnParAuto) [cgArgs addObject:@"-Wpar-auto"];
     // Thread-safe ARC. Forwarded only when the user forced it: left alone, the
     // code generator decides per module ("does anything here spawn a thread?"),
     // which is the answer the driver can't compute — it never sees the IR.

@@ -25,10 +25,49 @@
         for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
             if (escRecognise(fn, (IRBlock*)fn.blocks().get(b)))
                 {
+                String* note = optWarnParAuto() ? self.escLaneNote(fn) : (String*)0;
                 escApply(fn);
+                if (note != (String*)0)
+                    Stdio.error(note);
                 return true;
                 }
         return false;
+        }
+
+    // -Wpar-auto: what a loop in plain code (not a par block's run, not a
+    // -msimd clone) became, as one line: the loop's file:line:col when the IR
+    // carries it (-g), from its test, else the header's first located
+    // instruction, else the body's; then the function. Null for a par block's
+    // or a clone's loop. As the reference (laneNote).
+    final String* escLaneNote(IRFunc* fn)
+        {
+        if (fn.parKernel() != (u8)PARK_NONE || fn.simdLevel() != (String*)0)
+            return (String*)0;
+        IRInsn* at = (IRInsn*)0;
+        IRInsn* term = _esH.term();
+        if (term != (IRInsn*)0 && term.ops().count() > (u32)0)
+            {
+            IROperand* co = (IROperand*)term.ops().get((u32)0);
+            if (co.kind() == (u8)OPK_USE)
+                {
+                IRInsn* g = (IRInsn*)_esDefOf.get((Hashable*)co.val());
+                if (g != (IRInsn*)0 && g.hasDbg())
+                    at = g;
+                }
+            }
+        for (u32 i = (u32)0; i < _esH.insns().count() && at == (IRInsn*)0; i = i + (u32)1)
+            if (((IRInsn*)_esH.insns().get(i)).hasDbg())
+                at = (IRInsn*)_esH.insns().get(i);
+        for (u32 i = (u32)0; i < _esB.insns().count() && at == (IRInsn*)0; i = i + (u32)1)
+            if (((IRInsn*)_esB.insns().get(i)).hasDbg())
+                at = (IRInsn*)_esB.insns().get(i);
+        String* where = String.withCString("");
+        if (at != (IRInsn*)0 && at.dbgFile() < IRDbg.files().count())
+            where = String.withFormat("%s:%u:%u: ", ((String*)IRDbg.files().get(at.dbgFile())).cString(),
+                                      at.dbgLine(), at.dbgCol());
+        return String.withFormat("%snote: in %s: an outer loop runs as %u lanes on one thread, each lane its "
+                                 "own accumulators in source order (-Wpar-auto)\n",
+                                 where.cString(), fn.name().cString(), _esVF);
         }
 
     final bool escRecognise(IRFunc* fn, IRBlock* H)

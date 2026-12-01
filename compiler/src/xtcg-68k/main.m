@@ -12,6 +12,7 @@
 #import "XTM68kBackend.h"
 #import "XAM68kAssembler.h"
 #import "XTCommandLineOptions.h"
+#import "XTIROptVectorize.h"
 
 // xtcg-68k — IR → Motorola 68000/68030 (.s) code generator for the
 // Atari ST/TT target. Sibling of xtcg-6502 / xtcg-arm64.
@@ -120,6 +121,9 @@ int main(int argc, const char* argv[])
                 {
                 optLevel = 3;
                 }
+            // -Wpar-auto: the vectoriser says which loops of plain code run as lanes.
+            else if ([arg isEqualToString:@"-Wpar-auto"])
+                [XTIROptVectorize setWarnParAuto:YES];
             else if ([arg isEqualToString:@"-q"] || [arg isEqualToString:@"--quiet"])
                 {
                 quiet = YES;

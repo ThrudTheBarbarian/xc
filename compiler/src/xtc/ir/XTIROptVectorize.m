@@ -44,6 +44,7 @@
 #import "XTIROpcode.h"
 #import "XTIRValue.h"
 #import "XTIRType.h"
+#import "XTIRSupport.h"
 
 @interface XTVecCand : NSObject
 @property(nonatomic) XTIRBlock *H, *B, *E;
@@ -158,8 +159,14 @@ static XTIRModule* sVecModule = nil;
 // The headers the escape-time pass has rewritten in this function: their
 // scalar loops remain, as the remainder, and are not taken again.
 static NSMutableSet<NSValue*>* sEscDone = nil;
+static BOOL sWarnParAuto = NO;
 
 @implementation XTIROptVectorize
+
++ (void)setWarnParAuto:(BOOL)on
+    {
+    sWarnParAuto = on;
+    }
 
 - (NSString*)passName
     {
@@ -7455,12 +7462,43 @@ static void escMergeLatches(XTIRFunction* fn)
             continue;
         if ([self recognise:H])
             {
+            NSString* note = sWarnParAuto ? [self laneNote] : nil;
             [self apply];
             [done addObject:[NSValue valueWithNonretainedObject:H]];
+            if (note)
+                fprintf(stderr, "%s\n", note.UTF8String);
             return YES;
             }
         }
     return NO;
+    }
+
+// -Wpar-auto: what a loop in plain code (not a par block's run, not a -msimd
+// clone) became, as one line: the loop's file:line:col when the IR carries it
+// (-g), from its test, else the header's first located instruction, else the
+// body's; then the function. nil for a par block's or a clone's loop. As the
+// port's escLaneNote.
+- (nullable NSString*)laneNote
+    {
+    if (_fn.parKernel != XTIRParKernelNone || _fn.simdLevel)
+        return nil;
+    XTIRDbgLoc* at = nil;
+    XTIROperand* co = _H.terminator.operands.count ? _H.terminator.operands[0] : nil;
+    if (co.kind == XTIROperandKindUse)
+        at = _defOf[@(co.valueId)].dbgLoc;
+    for (XTIRInsn* n in _H.instructions)
+        if (!at)
+            at = n.dbgLoc;
+    for (XTIRInsn* n in _B.instructions)
+        if (!at)
+            at = n.dbgLoc;
+    NSArray<NSString*>* files = [XTIRDbgLoc files];
+    NSString* where = at && at.fileId < files.count
+                          ? [NSString stringWithFormat:@"%@:%u:%u: ", files[at.fileId], at.line, at.column]
+                          : @"";
+    return [NSString stringWithFormat:@"%@note: in %@: an outer loop runs as %lu lanes on one thread, each lane its "
+                                      @"own accumulators in source order (-Wpar-auto)",
+                                      where, _fn.name, (unsigned long)_vf];
     }
 
 static NSArray<XTIRBlock*>* escPreds(XTIRFunction* fn, XTIRBlock* t)
@@ -7575,8 +7613,11 @@ static BOOL escLane32(XTIRType* t)
     if (!ult && g.predicate != XTIRICmpSLT)
         return NO;
     _signed = !ult;
+    // Constants only besides the test, a widened one too: `i < 8192` reads its
+    // bound as ZExt(Const) when the literal is narrower than i, which kept a
+    // plain loop out where a par block's run() (bound from its hi) went in.
     for (XTIRInsn* n in _H.instructions)
-        if (n != g && n.opcode != XTIROpConst)
+        if (n != g && n.opcode != XTIROpConst && ![self isConstExt:n])
             return NO;
     XTIROperand* g0 = g.operands[0];
     if (g0.kind != XTIROperandKindUse)

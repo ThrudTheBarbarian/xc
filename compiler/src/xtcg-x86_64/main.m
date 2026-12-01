@@ -8,6 +8,7 @@
 #import "XTIRPrinter.h"
 #import "XTX86_64Backend.h"
 #import "XTCommandLineOptions.h"
+#import "XTIROptVectorize.h"
 
 // xtcg-x86_64 — IR → x86-64 (System V AMD64) .s code generator for Linux.
 // Sibling of xtcg-arm64 / xtcg-arm9 / xtcg-6502 / xtcg-68k.
@@ -94,6 +95,9 @@ int main(int argc, const char* argv[])
                 {
                 optLevel = 3;
                 }
+            // -Wpar-auto: the vectoriser says which loops of plain code run as lanes.
+            else if ([arg isEqualToString:@"-Wpar-auto"])
+                [XTIROptVectorize setWarnParAuto:YES];
             else if ([arg isEqualToString:@"-q"] || [arg isEqualToString:@"--quiet"])
                 {
                 quiet = YES;

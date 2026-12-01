@@ -7758,6 +7758,7 @@ void capabilityUsage(void)
     Stdio.printf("  -fgoal=speed|accuracy      The default goal of loops and par blocks\n");
     Stdio.printf("                             (#goal in a file overrides it, :goal(...) both)\n");
     Stdio.printf("  -Wpar-auto                 Say what --par-style lifted and what it left\n");
+    Stdio.printf("                             as loops, and which loops run as SIMD lanes\n");
     Stdio.printf("  -Wpar-fields               For each array of structs a par block or lifted\n");
     Stdio.printf("                             loop uses: the fields it reads and writes, and\n");
     Stdio.printf("                             whether a GPU copy of only those would move less\n");

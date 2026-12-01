@@ -43,10 +43,12 @@
         if (!ult && !g.pred().equals(String.withCString("SLT")))
             return false;
         _esSigned = !ult;
+        // Constants only besides the test, a widened one too (`i < 8192`
+        // reads its bound as ZExt(Const)). As the reference.
         for (u32 i = (u32)0; i < H.insns().count(); i = i + (u32)1)
             {
             IRInsn* n = (IRInsn*)H.insns().get(i);
-            if (n != g && !Opt.escIs(n, "Const"))
+            if (n != g && !Opt.escIs(n, "Const") && !self.escIsConstExt(n))
                 return false;
             }
         IROperand* g0 = (IROperand*)g.ops().get((u32)0);
