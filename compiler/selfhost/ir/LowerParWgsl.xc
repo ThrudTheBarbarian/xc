@@ -278,6 +278,16 @@
         return true;
         }
 
+    // v, the value of o, as 1 or 0 of type t where o is a bool, by WGSL's
+    // conversion; else v. Null for a 64-bit t (a pair of words). As the reference.
+    final String* wgBoolInt(IROperand* o, String* v, String* t)
+        {
+        if (v == (String*)0 || o.kind() != (u8)OPK_USE || !IRType.is(self.mslTypeOf(o), tyBool))
+            return v;
+        if (wgWide(t) || wgType(t) == (String*)0 || IRType.is(t, tyBool))
+            return (String*)0;
+        return String.withFormat("%s(%s)", wgType(t).cString(), v.cString());
+        }
     final bool wgCompare(IRInsn* ip)
         {
         IROperand* o0 = (IROperand*)ip.ops().get((u32)0);
@@ -290,8 +300,17 @@
             wgSet(ip, self.spvS(bk != (i32)0 ? "true" : "false"));
             return true;
             }
+        // A bool compared with an integer, or by order: its 0 or 1, as the reference.
+        String* bt = parBoolCmpType(ip, self.mslTypeOf(o0), self.mslTypeOf(o1));
+        if (bt != (String*)0)
+            t = bt;
         String* a = wgValue(o0, t);
         String* b = wgValue(o1, t);
+        if (bt != (String*)0)
+            {
+            a = wgBoolInt(o0, a, t);
+            b = wgBoolInt(o1, b, t);
+            }
         if (a == (String*)0 || b == (String*)0) return false;
         String* p = ip.pred();
         String* e = (String*)0;
@@ -619,6 +638,9 @@
         if (o == opNot)
             {
             String* a = wgValue(o0, rt);
+            // A bool operand of an integer ~: its 0 or 1 first. As the reference.
+            if (!IRType.is(rt, tyBool))
+                a = wgBoolInt(o0, a, rt);
             if (a == (String*)0) return false;
             wgSet(ip, IRType.is(rt, tyBool) ? String.withFormat("!%s", a.cString()) : wgCanon(String.withFormat("~%s", a.cString()), rt));
             return true;
@@ -626,6 +648,8 @@
         if (o == opNeg || o == opFNeg)
             {
             String* a = wgValue(o0, rt);
+            if (!IRType.is(rt, tyF32))
+                a = wgBoolInt(o0, a, rt);
             if (a == (String*)0) return false;
             if (IRType.is(rt, tyF32))
                 wgSet(ip, String.withFormat("-%s", a.cString()));

@@ -5350,3 +5350,23 @@ int XTIRParBoolImmCompare(XTIRInsn* i, XTIRType* _Nullable t)
            || i.predicate == XTIRICmpULT || i.predicate == XTIRICmpULE;
     return lt == (left == below) ? 1 : 0;
     }
+
+XTIRType* _Nullable XTIRParBoolCompareType(XTIRInsn* i, XTIRType* _Nullable t0, XTIRType* _Nullable t1)
+    {
+    if (i.opcode != XTIROpICmp)
+        return nil;
+    BOOL b0 = t0 && t0.kind == XTIRTypeKindBool;
+    BOOL b1 = t1 && t1.kind == XTIRTypeKindBool;
+    if (!b0 && !b1)
+        return nil;
+    BOOL eq = i.predicate == XTIRICmpEQ || i.predicate == XTIRICmpNE;
+    if (b0 && b1)
+        return eq ? nil : [XTIRType u32Type];
+    XTIROperand* other = i.operands[b0 ? 1 : 0];
+    XTIRType* ot = b0 ? t1 : t0;
+    if (other.kind == XTIROperandKindUse)
+        return ot && XTIRTypeKindIsInteger(ot.kind) ? ot : nil;
+    if (eq || other.kind != XTIROperandKindImmI)
+        return nil;
+    return other.type && XTIRTypeKindIsInteger(other.type.kind) ? other.type : [XTIRType u32Type];
+    }

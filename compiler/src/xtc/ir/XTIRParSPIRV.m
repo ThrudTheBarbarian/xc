@@ -620,6 +620,18 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
         }
     }
 
+// v, the value of o, as 1 or 0 of type t where o is a bool; else v. As the port.
+- (uint32_t)boolInt:(XTIROperand*)o value:(uint32_t)v type:(XTIRType*)t
+    {
+    if (o.kind != XTIROperandKindUse || [self spvValType:o.valueId type:[self typeOf:o.valueId]].kind != XTIRTypeKindBool)
+        return v;
+    uint32_t one = [self value:[XTIROperand immIWithType:t value:1] type:t];
+    uint32_t zero = [self value:[XTIROperand immIWithType:t value:0] type:t];
+    if (!one || !zero)
+        return 0;
+    return [self emit:SpvOpSelect type:[self spvType:t] args:@[ @(v), @(one), @(zero) ]];
+    }
+
 - (void)setResult:(XTIRInsn*)i to:(uint32_t)v
     {
     [self emit:SpvOpStore words:@[ self.sf.varOf[@(i.result.valueId)], @(v) ]];
@@ -834,18 +846,10 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
     // dropped, a Bool being a byte): 1 or 0 first. As the port.
     if (t.kind != XTIRTypeKindBool)
         {
-        for (NSUInteger k = 0; k < 2; k++)
-            {
-            XTIROperand* o = i.operands[k];
-            if (o.kind != XTIROperandKindUse || [self spvValType:o.valueId type:[self typeOf:o.valueId]].kind != XTIRTypeKindBool)
-                continue;
-            uint32_t one = [self value:[XTIROperand immIWithType:t value:1] type:t];
-            uint32_t zero = [self value:[XTIROperand immIWithType:t value:0] type:t];
-            if (!one || !zero)
-                return NO;
-            uint32_t s = [self emit:SpvOpSelect type:ty args:@[ @(k == 0 ? a : b), @(one), @(zero) ]];
-            if (k == 0) a = s; else b = s;
-            }
+        a = [self boolInt:i.operands[0] value:a type:t];
+        b = [self boolInt:i.operands[1] value:b type:t];
+        if (!a || !b)
+            return NO;
         }
     // A narrow operand is held in its own type's form; an operation of the
     // other signedness rereads its bits that way first.
@@ -989,8 +993,18 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
         [self setResult:i to:[self.spv constBool:bk != 0]];
         return YES;
         }
+    // A bool compared with an integer, or by order: its 0 or 1, as the port.
+    XTIRType* bt = XTIRParBoolCompareType(i, i.operands[0].kind == XTIROperandKindUse ? [self typeOf:i.operands[0].valueId] : nil,
+                                          i.operands[1].kind == XTIROperandKindUse ? [self typeOf:i.operands[1].valueId] : nil);
+    if (bt)
+        t = bt;
     uint32_t a = [self value:i.operands[0] type:t];
     uint32_t b = [self value:i.operands[1] type:t];
+    if (bt)
+        {
+        a = a ? [self boolInt:i.operands[0] value:a type:t] : 0;
+        b = b ? [self boolInt:i.operands[1] value:b type:t] : 0;
+        }
     if (!a || !b)
         return NO;
     uint32_t op;
@@ -1316,6 +1330,9 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
         case XTIROpNot:
             {
             uint32_t a = [self value:i.operands[0] type:rt];
+            // A bool operand of an integer ~: its 0 or 1 first. As the port.
+            if (a && rt.kind != XTIRTypeKindBool)
+                a = [self boolInt:i.operands[0] value:a type:rt];
             if (!a)
                 return NO;
             [self setResult:i to:[self spvCanon:[self emit:rt.kind == XTIRTypeKindBool ? SpvOpLogicalNot : SpvOpNot
@@ -1326,6 +1343,8 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
         case XTIROpFNeg:
             {
             uint32_t a = [self value:i.operands[0] type:rt];
+            if (a && !spvIsFloat(rt))
+                a = [self boolInt:i.operands[0] value:a type:rt];
             if (!a)
                 return NO;
             [self setResult:i to:[self spvCanon:[self emit:spvIsFloat(rt) ? SpvOpFNegate : SpvOpSNegate

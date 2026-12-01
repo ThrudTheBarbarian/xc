@@ -147,6 +147,20 @@
             }
         return (String*)0;
         }
+    // Operand o as an integer of type t: its register or constant, or, for a
+    // bool (a predicate, which arithmetic cannot read: a `(u8)` of a
+    // comparison is no instruction), the register sc holding its 1 or 0, set
+    // by a line appended to pre. As the reference.
+    final String* ptxInt(IROperand* o, String* t, String* sc, String* pre)
+        {
+        String* v = ptxOp(o, t);
+        if (v == (String*)0 || o.kind() != (u8)OPK_USE || !IRType.is(self.mslTypeOf(o), tyBool))
+            return v;
+        pre.appendCString("\tselp.");
+        pre.appendCString(ptxWide(t) ? "b64" : "b32");
+        pre.appendCString(" "); pre.append(sc); pre.appendCString(", 1, 0, "); pre.append(v); pre.appendCString(";\n");
+        return sc;
+        }
     // Joins: a list of pieces into one string.
     final String* ptxJoin(Array* parts)
         {
@@ -270,14 +284,15 @@
             }
         // A bool operand of integer arithmetic (a `(u8)` of a comparison is
         // dropped, a Bool being a byte) is a predicate, which arithmetic cannot
-        // read: the kernel is refused. As the reference.
-        if (!IRType.is(rt, tyBool))
-            for (u32 k = (u32)0; k < (u32)2 && k < ip.ops().count(); k = k + (u32)1)
-                {
-                IROperand* bo = (IROperand*)ip.ops().get(k);
-                if (bo.kind() == (u8)OPK_USE && IRType.is(self.mslTypeOf(bo), tyBool))
-                    return (String*)0;
-                }
+        // read: its 1 or 0 goes to %k first, a second one's to the result's
+        // register (ptxInt). A 64-bit operation never has one, as a cast to 64
+        // bits is a conversion, and is refused. As the reference.
+        String* pre = self.ptxS("");
+        IROperand* bo0 = (IROperand*)ip.ops().get((u32)0);
+        IROperand* bo1 = (IROperand*)ip.ops().get((u32)1);
+        bool b0 = !IRType.is(rt, tyBool) && bo0.kind() == (u8)OPK_USE && IRType.is(self.mslTypeOf(bo0), tyBool);
+        bool b1 = !IRType.is(rt, tyBool) && bo1.kind() == (u8)OPK_USE && IRType.is(self.mslTypeOf(bo1), tyBool);
+        if ((b0 || b1) && ptxWide(rt)) return (String*)0;
         if (ptxNarrow(rt))
             {
             // An 8- or 16-bit value sits in its 32-bit register extended by
@@ -291,8 +306,8 @@
             if ((uop && sg) || (sop && !sg)) return (String*)0;
             IROperand* nb = (IROperand*)ip.ops().get((u32)1);
             if (nb.kind() == (u8)OPK_USE && ptxWide(mslTypeOf(nb))) return (String*)0;
-            String* na = ptxOp((IROperand*)ip.ops().get((u32)0), rt);
-            String* nbs = ptxOp(nb, rt);
+            String* na = ptxInt(bo0, rt, self.ptxS("%k"), pre);
+            String* nbs = ptxInt(nb, rt, b0 ? r : self.ptxS("%k"), pre);
             if (na == (String*)0 || nbs == (String*)0) return (String*)0;
             String* n32 = self.ptxS(sg ? "s32" : "u32");
             String* nl = (String*)0;
@@ -307,13 +322,13 @@
             else if (nop == opShl) nl = self.ptxS("shl.b32");
             else if (nop == opLShr || nop == opAShr) nl = ptxCat("shr.", n32);
             if (nl == (String*)0) return (String*)0;
-            String* ns = ptx3(nl, r, na, nbs);
-            ns.append(ptxNarrowFix(rt, r));
-            return ns;
+            pre.append(ptx3(nl, r, na, nbs));
+            pre.append(ptxNarrowFix(rt, r));
+            return pre;
             }
         if (IRType.is(rt, tyBool)) return (String*)0; // no bool arithmetic
-        String* a = ptxOp((IROperand*)ip.ops().get((u32)0), rt);
-        String* b = ptxOp((IROperand*)ip.ops().get((u32)1), rt);
+        String* a = ptxInt(bo0, rt, self.ptxS("%k"), pre);
+        String* b = ptxInt(bo1, rt, b0 ? r : self.ptxS("%k"), pre);
         String* sfx = ptxArith(rt);
         if (a == (String*)0 || b == (String*)0 || sfx == (String*)0) return (String*)0;
         bool w = ptxWide(rt);
@@ -353,10 +368,12 @@
                 s.append(ptx3(sop, r, a, self.ptxS("%k")));
                 return s;
                 }
-            return ptx3(sop, r, a, b);
+            pre.append(ptx3(sop, r, a, b));
+            return pre;
             }
         if (line == (String*)0) return (String*)0;
-        return ptx3(line, r, a, b);
+        pre.append(ptx3(line, r, a, b));
+        return pre;
         }
 
     final String* ptxCompare(IRInsn* ip, String* r)
@@ -373,9 +390,24 @@
             if (bk != (i32)0) z.append(ptx2(ptxS("not.pred"), r, r));
             return z;
             }
+        // A bool compared with an integer, or by order: its 1 or 0 in %k, or,
+        // for two bools, theirs in %x and %y as 64-bit values. As the reference.
+        String* t0 = self.mslTypeOf(o0);
+        String* t1 = self.mslTypeOf(o1);
+        String* bt = parBoolCmpType(ip, t0, t1);
+        String* pre = self.ptxS("");
+        String* a = (String*)0;
+        String* b = (String*)0;
+        if (bt != (String*)0)
+            {
+            bool both = IRType.is(t0, tyBool) && IRType.is(t1, tyBool);
+            t = both ? self.ptxS("U64") : bt;
+            a = ptxInt(o0, t, self.ptxS(ptxWide(t) ? "%x" : "%k"), pre);
+            b = ptxInt(o1, t, self.ptxS(ptxWide(t) ? "%y" : "%k"), pre);
+            }
         // Two predicates are equal when their exclusive or is false; one
         // against a constant is itself or its negation.
-        if (t != (String*)0 && IRType.is(t, tyBool) && ip.isOp(opICmp)
+        else if (t != (String*)0 && IRType.is(t, tyBool) && ip.isOp(opICmp)
             && (ip.pred().equals(self.ptxS("EQ")) || ip.pred().equals(self.ptxS("NE"))))
             {
             bool eq = ip.pred().equals(self.ptxS("EQ"));
@@ -393,8 +425,11 @@
         // An 8- or 16-bit value sits in its 32-bit register extended by its
         // own signedness, so it compares as a 32-bit one.
         if (t == (String*)0 || IRType.is(t, tyBool)) return (String*)0;
-        String* a = ptxOp(o0, t);
-        String* b = ptxOp(o1, t);
+        if (bt == (String*)0)
+            {
+            a = ptxOp(o0, t);
+            b = ptxOp(o1, t);
+            }
         if (a == (String*)0 || b == (String*)0) return (String*)0;
         String* p = ip.pred();
         String* cmp = (String*)0;
@@ -427,7 +462,8 @@
         if (cmp == (String*)0 || ty == (String*)0) return (String*)0;
         String* op = self.ptxS("setp.");
         op.append(cmp); op.appendCString("."); op.append(ty);
-        return ptx3(op, r, a, b);
+        pre.append(ptx3(op, r, a, b));
+        return pre;
         }
 
     final String* ptxCall(IRInsn* ip, String* r, String* rt)
@@ -705,35 +741,45 @@
             return ptxBinary(ip, r, rt);
         if (op == opNot)
             {
-            String* a = ptxOp(o0, rt);
+            if (IRType.is(rt, tyBool))
+                {
+                String* pa = ptxOp(o0, rt);
+                return pa != (String*)0 ? ptx2(ptxS("not.pred"), r, pa) : (String*)0;
+                }
+            // A bool operand: its 1 or 0 in the result's register first.
+            String* pre = self.ptxS("");
+            String* a = ptxInt(o0, rt, r, pre);
             if (a == (String*)0) return (String*)0;
-            if (IRType.is(rt, tyBool)) return ptx2(ptxS("not.pred"), r, a);
             if (ptxNarrow(rt))
                 {
                 // In 32 bits, then back in the register form.
                 if (o0.kind() == (u8)OPK_IMMI) return ptx2(ptxS("mov.b32"), r, String.withI64(ptxNarrowValue(rt, ~o0.imm())));
-                String* s = ptx2(ptxS("not.b32"), r, a);
-                s.append(ptxNarrowFix(rt, r));
-                return s;
+                pre.append(ptx2(ptxS("not.b32"), r, a));
+                pre.append(ptxNarrowFix(rt, r));
+                return pre;
                 }
-            return ptx2(ptxS(ptxWide(rt) ? "not.b64" : "not.b32"), r, a);
+            pre.append(ptx2(ptxS(ptxWide(rt) ? "not.b64" : "not.b32"), r, a));
+            return pre;
             }
         if (op == opNeg || op == opFNeg)
             {
-            String* a = ptxOp(o0, rt);
+            // A bool operand: its 1 or 0 in the result's register first.
+            String* pre = self.ptxS("");
+            String* a = ptxInt(o0, rt, r, pre);
             if (a != (String*)0 && ptxNarrow(rt))
                 {
                 // In 32 bits, then back in the register form.
                 if (o0.kind() == (u8)OPK_IMMI) return ptx2(ptxS("mov.b32"), r, String.withI64(ptxNarrowValue(rt, (i64)0 - o0.imm())));
-                String* s = ptx2(ptxS("neg.s32"), r, a);
-                s.append(ptxNarrowFix(rt, r));
-                return s;
+                pre.append(ptx2(ptxS("neg.s32"), r, a));
+                pre.append(ptxNarrowFix(rt, r));
+                return pre;
                 }
             String* sfx = ptxArith(rt);
             if (a == (String*)0 || sfx == (String*)0) return (String*)0;
             if (IRType.is(rt, tyU32)) sfx = self.ptxS("s32");
             if (IRType.is(rt, tyU64)) sfx = self.ptxS("s64");
-            return ptx2(ptxCat("neg.", sfx), r, a);
+            pre.append(ptx2(ptxCat("neg.", sfx), r, a));
+            return pre;
             }
         if (op == opFSqrt)
             {
@@ -773,21 +819,25 @@
             // selp takes a predicate: an integer condition (a `(bool)` of a
             // byte folded into its Select) is not one; the kernel is refused.
             if (o0.kind() == (u8)OPK_USE && !IRType.is(self.mslTypeOf(o0), tyBool)) return (String*)0;
-            // A bool arm (a predicate) of a Select of bytes: refused too.
-            for (u32 k = (u32)1; k <= (u32)2; k = k + (u32)1)
-                {
-                IROperand* so = (IROperand*)ip.ops().get(k);
-                if (so.kind() == (u8)OPK_USE && IRType.is(self.mslTypeOf(so), tyBool)) return (String*)0;
-                }
+            // A bool arm (a predicate) of a Select of bytes: its 1 or 0 in %k,
+            // a second one's in the result's register. As the reference.
+            IROperand* sa = (IROperand*)ip.ops().get((u32)1);
+            IROperand* sb = (IROperand*)ip.ops().get((u32)2);
+            bool ba = sa.kind() == (u8)OPK_USE && IRType.is(self.mslTypeOf(sa), tyBool);
+            if ((ba || (sb.kind() == (u8)OPK_USE && IRType.is(self.mslTypeOf(sb), tyBool)))
+                && (ptxWide(rt) || IRType.isFloat(rt)))
+                return (String*)0;
+            String* pre = self.ptxS("");
             String* c = ptxOp(o0, (String*)0);
-            String* a = ptxOp((IROperand*)ip.ops().get((u32)1), rt);
-            String* b = ptxOp((IROperand*)ip.ops().get((u32)2), rt);
+            String* a = ptxInt(sa, rt, self.ptxS("%k"), pre);
+            String* b = ptxInt(sb, rt, ba ? r : self.ptxS("%k"), pre);
             String* t = ptxNarrow(rt) ? self.ptxS("b32") : ptxWide(rt) ? self.ptxS("b64") : ptxArith(rt);
             if (c == (String*)0 || a == (String*)0 || b == (String*)0 || t == (String*)0) return (String*)0;
             String* s = ptx3(ptxCat("selp.", t), r, a, b);
             String* u = s.substringBytes((u32)0, s.byteLength() - (u32)2);
             u.appendCString(", "); u.append(c); u.appendCString(";\n");
-            return u;
+            pre.append(u);
+            return pre;
             }
         if (op == opFieldAddr)
             {

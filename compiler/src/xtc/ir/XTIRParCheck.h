@@ -64,4 +64,14 @@ BOOL XTIRParIsMathCallee(NSString* callee);
 // constant. -1 for any other comparison. t is the compared operands' type.
 int XTIRParBoolImmCompare(XTIRInsn* i, XTIRType* _Nullable t);
 
+// The integer type an integer comparison with a bool operand compares in (a
+// narrowing cast of a comparison's result is no instruction, so in
+// `(u8)(x != y) == (u8)z` the kernel compares a bool with a u8): the other
+// operand's type, or u32 for two bools compared by order, or the constant's
+// type for a bool compared by order with 0 or 1. The bool operand then takes
+// its 0 or 1 in that type. nil when no operand is a bool, or for a comparison
+// of bools by equality, which the kernel makes between bools. t0 and t1 are
+// the operands' types, nil for a constant.
+XTIRType* _Nullable XTIRParBoolCompareType(XTIRInsn* i, XTIRType* _Nullable t0, XTIRType* _Nullable t1);
+
 NS_ASSUME_NONNULL_END

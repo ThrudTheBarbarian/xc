@@ -126,6 +126,29 @@
         bool lt = p.hasSuffix(String.withCString("LT")) || p.hasSuffix(String.withCString("LE"));
         return lt == (left == below) ? (i32)1 : (i32)0;
         }
+    // The integer type an integer comparison with a bool operand compares in
+    // (a narrowing cast of a comparison's result is no instruction, so in
+    // `(u8)(x != y) == (u8)z` the kernel compares a bool with a u8): the
+    // other operand's type, or u32 for two bools compared by order, or the
+    // constant's type for a bool compared by order with 0 or 1. The bool
+    // operand then takes its 0 or 1 in that type. Null when no operand is a
+    // bool, or for a comparison of bools by equality, which the kernel makes
+    // between bools. t0 and t1 are the operands' types, null for a constant.
+    final String* parBoolCmpType(IRInsn* ip, String* t0, String* t1)
+        {
+        if (!ip.isOp(opICmp)) return (String*)0;
+        bool b0 = IRType.is(t0, tyBool);
+        bool b1 = IRType.is(t1, tyBool);
+        if (!b0 && !b1) return (String*)0;
+        String* p = ip.pred();
+        bool eq = p.equals(String.withCString("EQ")) || p.equals(String.withCString("NE"));
+        if (b0 && b1) return eq ? (String*)0 : String.withCString("U32");
+        IROperand* other = (IROperand*)ip.ops().get(b0 ? (u32)1 : (u32)0);
+        String* ot = b0 ? t1 : t0;
+        if (other.kind() == (u8)OPK_USE) return IRType.isInt(ot) ? ot : (String*)0;
+        if (eq || other.kind() != (u8)OPK_IMMI) return (String*)0;
+        return IRType.isInt(other.ty()) ? other.ty() : String.withCString("U32");
+        }
     final String* mslTypeOf(IROperand* op)
         {
         if (op.kind() == (u8)OPK_USE && op.val() != (IRValue*)0) return op.val().ty();

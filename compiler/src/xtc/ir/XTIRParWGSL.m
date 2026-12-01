@@ -380,6 +380,17 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
         }
     }
 
+// v, the value of o, as 1 or 0 of type t where o is a bool, by WGSL's
+// conversion; else v. nil for a 64-bit t (a pair of words). As the port.
+- (nullable NSString*)wgBoolInt:(XTIROperand*)o value:(nullable NSString*)v type:(XTIRType*)t
+    {
+    if (!v || o.kind != XTIROperandKindUse || [self typeOf:o.valueId].kind != XTIRTypeKindBool)
+        return v;
+    if (wgWide(t) || !wgType(t) || t.kind == XTIRTypeKindBool)
+        return nil;
+    return [NSString stringWithFormat:@"%@(%@)", wgType(t), v];
+    }
+
 // ── instructions ────────────────────────────────────────────────────────────
 
 - (BOOL)wgBinary:(XTIRInsn*)i
@@ -545,8 +556,18 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
         [self wgSet:i to:bk ? @"true" : @"false"];
         return YES;
         }
+    // A bool compared with an integer, or by order: its 0 or 1, as the port.
+    XTIRType* bt = XTIRParBoolCompareType(i, i.operands[0].kind == XTIROperandKindUse ? [self typeOf:i.operands[0].valueId] : nil,
+                                          i.operands[1].kind == XTIROperandKindUse ? [self typeOf:i.operands[1].valueId] : nil);
+    if (bt)
+        t = bt;
     NSString* a = [self wgValue:i.operands[0] type:t];
     NSString* b = [self wgValue:i.operands[1] type:t];
+    if (bt)
+        {
+        a = [self wgBoolInt:i.operands[0] value:a type:t];
+        b = [self wgBoolInt:i.operands[1] value:b type:t];
+        }
     if (!a || !b)
         return NO;
     NSString* e = nil;
@@ -896,6 +917,9 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
         case XTIROpNot:
             {
             NSString* a = [self wgValue:i.operands[0] type:rt];
+            // A bool operand of an integer ~: its 0 or 1 first. As the port.
+            if (rt.kind != XTIRTypeKindBool)
+                a = [self wgBoolInt:i.operands[0] value:a type:rt];
             if (!a)
                 return NO;
             [self wgSet:i to:rt.kind == XTIRTypeKindBool ? [NSString stringWithFormat:@"!%@", a]
@@ -906,6 +930,8 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
         case XTIROpFNeg:
             {
             NSString* a = [self wgValue:i.operands[0] type:rt];
+            if (rt.kind != XTIRTypeKindF32)
+                a = [self wgBoolInt:i.operands[0] value:a type:rt];
             if (!a)
                 return NO;
             if (rt.kind == XTIRTypeKindF32)

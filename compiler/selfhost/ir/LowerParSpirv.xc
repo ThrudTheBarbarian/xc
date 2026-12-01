@@ -536,8 +536,17 @@
             spvSetResult(ip, _sMod.constBool(bk != (i32)0));
             return true;
             }
+        // A bool compared with an integer, or by order: its 0 or 1, as the reference.
+        String* bt = parBoolCmpType(ip, self.mslTypeOf(o0), self.mslTypeOf(o1));
+        if (bt != (String*)0)
+            t = bt;
         u32 a = spvValue(o0, t);
         u32 b = spvValue(o1, t);
+        if (bt != (String*)0)
+            {
+            a = a != (u32)0 ? spvBoolInt(o0, a, t) : (u32)0;
+            b = b != (u32)0 ? spvBoolInt(o1, b, t) : (u32)0;
+            }
         if (a == (u32)0 || b == (u32)0)
             return false;
         String* p = ip.pred();
@@ -842,6 +851,9 @@
         if (o == opNot)
             {
             u32 a = spvValue(o0, rt);
+            // A bool operand of an integer ~: its 0 or 1 first. As the reference.
+            if (a != (u32)0 && !IRType.is(rt, tyBool))
+                a = spvBoolInt(o0, a, rt);
             if (a == (u32)0) return false;
             spvSetResult(ip, spvCanon(spvEmitR(IRType.is(rt, tyBool) ? SPV_LOGICALNOT : SPV_NOT, spvType(rt), spvA1(a)), rt));
             return true;
@@ -849,6 +861,8 @@
         if (o == opNeg || o == opFNeg)
             {
             u32 a = spvValue(o0, rt);
+            if (a != (u32)0 && !spvIsFloat(rt))
+                a = spvBoolInt(o0, a, rt);
             if (a == (u32)0) return false;
             spvSetResult(ip, spvCanon(spvEmitR(spvIsFloat(rt) ? (u32)SPV_FNEGATE : (u32)SPV_SNEGATE, spvType(rt), spvA1(a)), rt));
             return true;

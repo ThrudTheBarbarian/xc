@@ -517,6 +517,19 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
     return nil;
     }
 
+// Operand o as an integer of type t: its register or constant, or, for a bool
+// (a predicate, which arithmetic cannot read: a `(u8)` of a comparison is no
+// instruction), the register s holding its 1 or 0, set by a line appended to
+// pre. As the port.
+- (nullable NSString*)ptxInt:(XTIROperand*)o type:(XTIRType*)t scratch:(NSString*)s pre:(NSMutableString*)pre
+    {
+    NSString* v = [self ptxOp:o type:t];
+    if (!v || o.kind != XTIROperandKindUse || [self typeOf:o.valueId].kind != XTIRTypeKindBool)
+        return v;
+    [pre appendFormat:@"\tselp.%@ %@, 1, 0, %@;\n", ptxWide(t) ? @"b64" : @"b32", s, v];
+    return s;
+    }
+
 // Declare every value's register (and a copy register per phi).
 - (nullable NSString*)ptxDecls
     {
@@ -611,11 +624,16 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
             {
             // A bool operand of integer arithmetic (a `(u8)` of a comparison is
             // dropped, a Bool being a byte) is a predicate, which arithmetic
-            // cannot read: the kernel is refused. As the port.
-            if (rt.kind != XTIRTypeKindBool)
-                for (NSUInteger k = 0; k < 2 && k < i.operands.count; k++)
-                    if (o[k].kind == XTIROperandKindUse && [self typeOf:o[k].valueId].kind == XTIRTypeKindBool)
-                        return nil;
+            // cannot read: its 1 or 0 goes to %k first, a second one's to the
+            // result's register (ptxInt:). A 64-bit operation never has one,
+            // as a cast to 64 bits is a conversion, and is refused. As the port.
+            NSMutableString* pre = [NSMutableString string];
+            BOOL b0 = rt.kind != XTIRTypeKindBool && o[0].kind == XTIROperandKindUse
+                   && [self typeOf:o[0].valueId].kind == XTIRTypeKindBool;
+            BOOL b1 = rt.kind != XTIRTypeKindBool && o[1].kind == XTIROperandKindUse
+                   && [self typeOf:o[1].valueId].kind == XTIRTypeKindBool;
+            if ((b0 || b1) && ptxWide(rt))
+                return nil;
             // Logic on predicates: what if-conversion makes of `a && b` (the
             // two tests of a loop such as mandelbrot's escape test). Register
             // operands only; a constant one still declines the block.
@@ -644,8 +662,8 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                     return nil;
                 if (o[1].kind == XTIROperandKindUse && ptxWide([self typeOf:o[1].valueId]))
                     return nil;
-                NSString* na = [self ptxOp:o[0] type:rt];
-                NSString* nb = [self ptxOp:o[1] type:rt];
+                NSString* na = [self ptxInt:o[0] type:rt scratch:@"%k" pre:pre];
+                NSString* nb = [self ptxInt:o[1] type:rt scratch:b0 ? r : @"%k" pre:pre];
                 if (!na || !nb)
                     return nil;
                 NSString* n32 = sg ? @"s32" : @"u32";
@@ -666,12 +684,13 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                     }
                 if (!nl)
                     return nil;
-                return [[NSString stringWithFormat:@"\t%@ %@, %@, %@;\n", nl, r, na, nb] stringByAppendingString:ptxNarrowFix(rt, r)];
+                [pre appendFormat:@"\t%@ %@, %@, %@;\n", nl, r, na, nb];
+                return [pre stringByAppendingString:ptxNarrowFix(rt, r)];
                 }
             if (rt.kind == XTIRTypeKindBool)
                 return nil; // no bool arithmetic
-            NSString* a = [self ptxOp:o[0] type:rt];
-            NSString* b = [self ptxOp:o[1] type:rt];
+            NSString* a = [self ptxInt:o[0] type:rt scratch:@"%k" pre:pre];
+            NSString* b = [self ptxInt:o[1] type:rt scratch:b0 ? r : @"%k" pre:pre];
             NSString* sfx = ptxArith(rt);
             if (!a || !b || !sfx)
                 return nil;
@@ -714,39 +733,48 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                     // A 64-bit count is narrowed first; a 32-bit one is already the operand.
                     if (ptxWide(rt) && o[1].kind == XTIROperandKindUse && ptxWide([self typeOf:o[1].valueId]))
                         return [NSString stringWithFormat:@"\tcvt.u32.u64 %%k, %@;\n\t%@ %@, %@, %%k;\n", b, op, r, a];
-                    return [NSString stringWithFormat:@"\t%@ %@, %@, %@;\n", op, r, a, b];
+                    return [pre stringByAppendingFormat:@"\t%@ %@, %@, %@;\n", op, r, a, b];
                     }
                 default: break;
                 }
             (void)fl;
-            return line ? [NSString stringWithFormat:@"\t%@ %@, %@, %@;\n", line, r, a, b] : nil;
+            return line ? [pre stringByAppendingFormat:@"\t%@ %@, %@, %@;\n", line, r, a, b] : nil;
             }
         case XTIROpNot:
             {
-            NSString* a = [self ptxOp:o[0] type:rt];
+            if (rt.kind == XTIRTypeKindBool)
+                {
+                NSString* p = [self ptxOp:o[0] type:rt];
+                return p ? [NSString stringWithFormat:@"\tnot.pred %@, %@;\n", r, p] : nil;
+                }
+            // A bool operand: its 1 or 0 in the result's register first.
+            NSMutableString* pre = [NSMutableString string];
+            NSString* a = [self ptxInt:o[0] type:rt scratch:r pre:pre];
             if (!a)
                 return nil;
-            if (rt.kind == XTIRTypeKindBool)
-                return [NSString stringWithFormat:@"\tnot.pred %@, %@;\n", r, a];
             if (ptxNarrow(rt))
                 {
                 // In 32 bits, then back in the register form.
                 if (o[0].kind == XTIROperandKindImmI)
                     return [NSString stringWithFormat:@"\tmov.b32 %@, %lld;\n", r, ptxNarrowValue(rt, ~(long long)o[0].intValue)];
-                return [[NSString stringWithFormat:@"\tnot.b32 %@, %@;\n", r, a] stringByAppendingString:ptxNarrowFix(rt, r)];
+                [pre appendFormat:@"\tnot.b32 %@, %@;\n", r, a];
+                return [pre stringByAppendingString:ptxNarrowFix(rt, r)];
                 }
-            return [NSString stringWithFormat:@"\tnot.%@ %@, %@;\n", ptxWide(rt) ? @"b64" : @"b32", r, a];
+            return [pre stringByAppendingFormat:@"\tnot.%@ %@, %@;\n", ptxWide(rt) ? @"b64" : @"b32", r, a];
             }
         case XTIROpNeg:
         case XTIROpFNeg:
             {
-            NSString* a = [self ptxOp:o[0] type:rt];
+            // A bool operand: its 1 or 0 in the result's register first.
+            NSMutableString* pre = [NSMutableString string];
+            NSString* a = [self ptxInt:o[0] type:rt scratch:r pre:pre];
             if (a && ptxNarrow(rt))
                 {
                 // In 32 bits, then back in the register form.
                 if (o[0].kind == XTIROperandKindImmI)
                     return [NSString stringWithFormat:@"\tmov.b32 %@, %lld;\n", r, ptxNarrowValue(rt, -(long long)o[0].intValue)];
-                return [[NSString stringWithFormat:@"\tneg.s32 %@, %@;\n", r, a] stringByAppendingString:ptxNarrowFix(rt, r)];
+                [pre appendFormat:@"\tneg.s32 %@, %@;\n", r, a];
+                return [pre stringByAppendingString:ptxNarrowFix(rt, r)];
                 }
             NSString* sfx = ptxArith(rt);
             if (!a || !sfx)
@@ -755,7 +783,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                 sfx = @"s32";
             if (rt.kind == XTIRTypeKindU64)
                 sfx = @"s64";
-            return [NSString stringWithFormat:@"\tneg.%@ %@, %@;\n", sfx, r, a];
+            return [pre stringByAppendingFormat:@"\tneg.%@ %@, %@;\n", sfx, r, a];
             }
         case XTIROpFSqrt:
             {
@@ -780,9 +808,24 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                 NSString* z = [NSString stringWithFormat:@"\txor.pred %@, %@, %@;\n", r, [self ptxReg:pv], [self ptxReg:pv]];
                 return bk ? [z stringByAppendingFormat:@"\tnot.pred %@, %@;\n", r, r] : z;
                 }
+            // A bool compared with an integer, or by order: its 1 or 0 in %k,
+            // or, for two bools, theirs in %x and %y as 64-bit values. As the port.
+            XTIRType* t0 = o[0].kind == XTIROperandKindUse ? [self typeOf:o[0].valueId] : nil;
+            XTIRType* t1 = o[1].kind == XTIROperandKindUse ? [self typeOf:o[1].valueId] : nil;
+            XTIRType* bt = XTIRParBoolCompareType(i, t0, t1);
+            NSMutableString* pre = [NSMutableString string];
+            NSString* a = nil;
+            NSString* b = nil;
+            if (bt)
+                {
+                BOOL both = t0.kind == XTIRTypeKindBool && t1.kind == XTIRTypeKindBool;
+                t = both ? [XTIRType u64Type] : bt;
+                a = [self ptxInt:o[0] type:t scratch:ptxWide(t) ? @"%x" : @"%k" pre:pre];
+                b = [self ptxInt:o[1] type:t scratch:ptxWide(t) ? @"%y" : @"%k" pre:pre];
+                }
             // Two predicates are equal when their exclusive or is false; one
             // against a constant is itself or its negation.
-            if (t && t.kind == XTIRTypeKindBool && i.opcode == XTIROpICmp &&
+            else if (t && t.kind == XTIRTypeKindBool && i.opcode == XTIROpICmp &&
                 (i.predicate == XTIRICmpEQ || i.predicate == XTIRICmpNE))
                 {
                 BOOL eq = i.predicate == XTIRICmpEQ;
@@ -803,8 +846,11 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
             // own signedness, so it compares as a 32-bit one.
             if (!t || t.kind == XTIRTypeKindBool)
                 return nil;
-            NSString* a = [self ptxOp:o[0] type:t];
-            NSString* b = [self ptxOp:o[1] type:t];
+            if (!bt)
+                {
+                a = [self ptxOp:o[0] type:t];
+                b = [self ptxOp:o[1] type:t];
+                }
             if (!a || !b)
                 return nil;
             NSString* cmp = nil;
@@ -826,7 +872,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                 BOOL sg = i.predicate >= XTIRICmpSLT && i.predicate <= XTIRICmpSGE;
                 ty = ptxWide(t) ? (sg ? @"s64" : @"u64") : (sg ? @"s32" : @"u32");
                 }
-            return [NSString stringWithFormat:@"\tsetp.%@.%@ %@, %@, %@;\n", cmp, ty, r, a, b];
+            return [pre stringByAppendingFormat:@"\tsetp.%@.%@ %@, %@, %@;\n", cmp, ty, r, a, b];
             }
         case XTIROpZExt:
         case XTIROpSExt:
@@ -958,16 +1004,18 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
             // port.
             if (o[0].kind == XTIROperandKindUse && [self typeOf:o[0].valueId].kind != XTIRTypeKindBool)
                 return nil;
-            // A bool arm (a predicate) of a Select of bytes: refused too. As
-            // the port.
-            for (NSUInteger k = 1; k <= 2; k++)
-                if (o[k].kind == XTIROperandKindUse && [self typeOf:o[k].valueId].kind == XTIRTypeKindBool)
-                    return nil;
+            // A bool arm (a predicate) of a Select of bytes: its 1 or 0 in %k,
+            // a second one's in the result's register. As the port.
+            BOOL ba = o[1].kind == XTIROperandKindUse && [self typeOf:o[1].valueId].kind == XTIRTypeKindBool;
+            if ((ba || (o[2].kind == XTIROperandKindUse && [self typeOf:o[2].valueId].kind == XTIRTypeKindBool))
+                && (ptxWide(rt) || rt.kind == XTIRTypeKindF32 || rt.kind == XTIRTypeKindF64))
+                return nil;
+            NSMutableString* pre = [NSMutableString string];
             NSString* c = [self ptxOp:o[0] type:nil];
-            NSString* a = [self ptxOp:o[1] type:rt];
-            NSString* b = [self ptxOp:o[2] type:rt];
+            NSString* a = [self ptxInt:o[1] type:rt scratch:@"%k" pre:pre];
+            NSString* b = [self ptxInt:o[2] type:rt scratch:ba ? r : @"%k" pre:pre];
             NSString* t = ptxNarrow(rt) ? @"b32" : (ptxWide(rt) ? @"b64" : ptxArith(rt));
-            return (c && a && b && t) ? [NSString stringWithFormat:@"\tselp.%@ %@, %@, %@, %@;\n", t, r, a, b, c] : nil;
+            return (c && a && b && t) ? [pre stringByAppendingFormat:@"\tselp.%@ %@, %@, %@, %@;\n", t, r, a, b, c] : nil;
             }
         case XTIROpFieldAddr:
             {
