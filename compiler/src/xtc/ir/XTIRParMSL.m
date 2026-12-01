@@ -1489,6 +1489,12 @@ static NSString* intrinsicFor(NSString* callee)
             NSString* pt = rt.kind == XTIRTypeKindPtr ? [self pointerType:rt space:s] : scalarName(rt);
             if (!pt)
                 return nil;
+            // A pointer cast to another element type: Metal refuses as_type
+            // of a pointer, and a pointer converted to a wider or narrower
+            // element reaches elements the block's footprint does not name,
+            // so the block keeps the CPU, as on Vulkan and WebGPU. As the port.
+            if (rt.kind == XTIRTypeKindPtr)
+                return nil;
             // MSL's as_type refuses bool on either side ("as_type cast from
             // 'bool' to 'char' is not allowed"); a bool and a byte are the same
             // value, so it converts. As the port.
