@@ -1,0 +1,4 @@
+c.v 101, c.w 20, a.w 2, kind 2
+shared: bo 1, dobj 1
+d.v 201, d.w 20
+inits 4, deallocs 4, objs 0

@@ -1,0 +1,11 @@
+before: inits 1, deallocs 0, copies 0, objs 0
+decl: a.v 1, c.v 11, same obj 1
+assign: d.v 10, old torn down 1, objs 1
+self: d.v 100
+param -> 11, a.v 1
+return param: r.v 10
+return global: q.v 50
+return promoted: w.v 40
+arm: t.v 10
+held: 10
+after: inits 14, deallocs 13, copies 9, objs 0

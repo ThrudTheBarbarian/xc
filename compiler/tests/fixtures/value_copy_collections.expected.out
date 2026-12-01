@@ -1,0 +1,9 @@
+Array: a 1, c 2
+Tag 2 dealloc
+Tag 1 dealloc
+Tag deallocs: 2 (should be 2)
+String: a abc, c abcdef
+Map: a 1 (k1 1), c 1 (k1 0)
+Set: a 1 (y 0), c 2 (y 1)
+Data: a 2, c 3
+Bag: a 1, c 2
