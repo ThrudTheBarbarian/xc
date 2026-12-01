@@ -3948,7 +3948,11 @@ static XTIRValue* xtvApplyConv(XTIRFunction* fn, XTIRInsn* n, XTVecCand* c, XTIR
         c.vecBytes = vb;
         c.isReduction = YES;
         c.isIota = (wantIota && usesIv);
-        c.isOrdered = orderedRedux;
+        // Ordered is a float sum's rule (its lanes added one by one, in order);
+        // vecHeavyFloat looks at the exit block too, so an integer sum ahead of
+        // a float divide was taken as one and its lanes added with FAdd on
+        // integer registers ("fadd w2, w2, w3"). As the port.
+        c.isOrdered = orderedRedux && accNext.opcode == XTIROpFAdd;
         c.divMagic = divMagic;
         c.accPhi = accPhi;
         c.accNext = accNext;

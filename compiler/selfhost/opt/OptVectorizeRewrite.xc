@@ -1611,7 +1611,11 @@
         c.setReduction(accPhi, accNext, acc, elemOp.val(), initOp, PH);
         c.setDivMagic(_vrDivMagic);
         c.setIota(_profile.iota() && _vrUsesIv);
-        c.setOrdered(orderedRedux);
+        // Ordered is a float sum's rule (its lanes added one by one, in order);
+        // vecHeavyFloat looks at the exit block too, so an integer sum ahead of
+        // a float divide was taken as one and its lanes added with FAdd on
+        // integer registers ("fadd w2, w2, w3"). As the reference.
+        c.setOrdered(orderedRedux && accNext.isOp(opFAdd));
         c.setEpi(_vrRuntime || epiM != n, epiM);
         c.setRuntime(_vrRuntime, _vrBoundOp);
         c.setIvStart(_vrIvStart);
