@@ -41,10 +41,9 @@ When it goes out of scope (the end of the block, each loop iteration, or a
 `return`, `break`, `continue` or `goto` out of the block), its class's
 `dealloc()` runs on it and its strong ivars are released.
 
-- `MyClass b = a;` copies `a`, retaining each object it refers to, so `b` and
-  `a` each own their references.
-- `b = a;` retains `a`'s references, runs `dealloc()` on the instance `b` held,
-  then copies `a` into `b`.
+- `MyClass b = a;` and `b = a;` copy `a`. How the copy is made depends on the
+  class, as described in [Copying a stack instance](#copying-a-stack-instance).
+  `b = a;` runs `dealloc()` on the instance `b` held once the copy is made.
 - A stack instance, a by-value parameter or a global instance cannot take a
   reference: `b = new MyClass();` and `b = p;` with `p` a `MyClass*` are
   compile errors. Declare `MyClass* b` to hold a reference, or copy the object
@@ -55,14 +54,46 @@ When it goes out of scope (the end of the block, each loop iteration, or a
   reads uses the caller's instance and makes no copy. One the function may
   change is copied on entry as `MyClass c = b;` copies, and like that copy it
   is torn down when the function returns, so its `dealloc()` runs then.
-- A function that returns a stack instance by value moves it to the caller: the
-  references are not retained again, and the callee does not release them.
+- A function that returns its own stack instance by value moves it to the
+  caller: the references are not retained again, and the callee does not
+  release them. Returning a parameter, or a local whose address is taken,
+  returns a copy.
 - A returned instance that is not stored (`make().n`) is torn down at the end
   of the statement.
 - A copy of a subclass instance into a superclass value is a compile error,
   whether it is an initialiser, an assignment, a `return` or a by-value
   argument, because the copy would keep only the superclass's ivars. Use the
   subclass's type, or a pointer of the superclass's type.
+
+#### Copying a stack instance
+
+`MyClass b = a;`, `b = a;`, a by-value parameter the function may change, and a
+by-value return that is not a move each copy an instance. The class decides
+how:
+
+- **The class, or an ancestor, implements `Copying`.** The copy calls
+  `a.copy()` and moves the result into `b`. The heap instance `copy()` returned
+  is freed without running its `dealloc()`, since what it held now belongs to
+  `b`. Each instance runs `init()` (inside `copy()`) and `dealloc()` once.
+  `Array`, `String`, `Map`, `Set`, `Data`, `Bag` and `BinaryHeap` implement
+  `Copying`, so a copy of one has its own buffer.
+- **No `Copying`, and the class holds a raw pointer** (a `pointer`, a `T*` of a
+  type that is not a class, or one inside a struct or instance it holds by
+  value): the copy is a compile error, because the two instances would share
+  what the pointer points at and both would free it. Implement `Copying`, or
+  use a reference: `MyClass* b = &a;`.
+- **No `Copying`, and only scalar and object fields:** the copy is made field
+  by field, retaining each object. `init()` does not run for the copy, but
+  `dealloc()` runs for both, so a class that declares either gets a
+  `value-copy` warning. A class that declares neither is copied silently.
+
+When `copy()` is inherited from an ancestor, it builds an instance of the
+ancestor. The copy takes the ancestor's fields from it and copies the fields
+the subclass adds from `a`, retaining their objects. A raw pointer among the
+fields the subclass adds is a compile error: override `copy()` in the subclass.
+
+A tensor copy is another view of the same storage. Tensors are not affected by
+these rules.
 
 A local array of class instances (`MyClass arr[4];`) is not supported. Declare
 an array of references (`MyClass* arr[4];`) instead.
@@ -169,7 +200,9 @@ the owner is a stack instance or a heap instance:
 - When the owner is created, the member is zero-filled and its own
   parameterless `init()` runs, before the owner's.
 - When the owner comes apart, the owner's `dealloc()` runs the member's.
-- Copying the owner copies the member, retaining each object it refers to.
+- Copying the owner copies the member, retaining each object it refers to. A
+  raw pointer in the member counts as one in the owner, so an owner without
+  `Copying` that holds such a member cannot be copied.
 - `o.inner = x;` copies `x` into the member, as `b = a;` does for a stack
   instance, and `Inner c = o.inner;` copies the member out.
 - `o.inner` used as a value, for a member access or a method call, is the
