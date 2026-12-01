@@ -91,6 +91,7 @@ const SIDEBAR = [
 								{ label: 'StateMachine', slug: 'compiler/api/statemachine' },
 								{ label: 'String', slug: 'compiler/api/string' },
 								{ label: 'Tensor', slug: 'compiler/api/tensor' },
+								{ label: 'Tokenizer', slug: 'compiler/api/tokenizer' },
 								{ label: 'UndoManager', slug: 'compiler/api/undomanager' },
 								{ label: 'Validator', slug: 'compiler/api/validator' },
 							],
