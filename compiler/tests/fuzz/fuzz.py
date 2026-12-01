@@ -99,6 +99,10 @@ def _arm9(src, out, o):
 X86_HOST = os.environ.get("XTC_LINUX_HOST", "")
 
 def _x86_remote_run(out):
+    # On an x86-64 Linux host itself (XTC_LINUX_HOST unset or "local"), the
+    # program just runs here.
+    if X86_HOST in ("", "local") and sys.platform.startswith("linux"):
+        return [out]
     # The program's own work dir in the name too: programs tested in parallel
     # (-j) share the pid and the file name, and one's cleanup removed the
     # other's binary before it ran.
@@ -472,7 +476,7 @@ class Gen:
         for _ in range(r.randint(1, 3)):
             k = self.npar; self.npar += 1
             n = r.choice([64, 1000, 5000, 100000])
-            shape = r.choice(["map", "map", "reduce", "hist", "grid"])
+            shape = r.choice(["map", "map", "reduce", "hist", "grid", "ptr", "ptr"])
             # Half the blocks ask for the GPU, so a kernel runs where there is
             # one whatever auto would choose; with none, the block runs on the CPU.
             dev = " :device(gpu)" if r.random() < 0.5 else ""
@@ -523,6 +527,22 @@ class Gen:
                         f"    for (u32 i in 0..{n}) : serial pzg{k}[({src}[i] ^ i) & (u32){kk - 1}] += (u32)({e});",
                         f"    u32 pzb{k} = (u32)0; u32 pzc{k} = (u32)0;",
                         f"    for (u32 b in 0..{kk}) {{ if (pzh{k}[b] != pzg{k}[b]) pzb{k} = pzb{k} + (u32)1; pzc{k} = pzc{k} * (u32)31 + pzh{k}[b]; }}"]
+            elif shape == "ptr":
+                # Pointers in the body (#931: par footprints too narrow, writes
+                # lost under tiles): each item takes the address of its own
+                # stride-3 group, writes through it, reads one write back, and
+                # writes through a second pointer made from the first.
+                e1 = body(U32); e2 = body(("u16", 16, False))
+                pre += [f"u32 pzpg{k}[{n * 3}];", f"u32 pzpq{k}[{n * 3}];"]
+                def wr(arr):
+                    return (f"{{ u32* rp = &{arr}[i * (u32)3]; rp[0] = (u32)({e1}); "
+                            f"rp[1] = rp[0] ^ (u32)({e2}); u32* rq = rp + 2; rq[0] = (u32)((u16)rp[1] + (u16)i); }}")
+                out += [f"    par pzm{k}{dev} {{",
+                        f"        for (u32 i in 0..{n}) {wr(f'pzpg{k}')}",
+                        "    }",
+                        f"    for (u32 i in 0..{n}) : serial {wr(f'pzpq{k}')}",
+                        f"    u32 pzb{k} = (u32)0; u32 pzc{k} = (u32)0;",
+                        f"    for (u32 i in 0..{n * 3}) {{ if (pzpg{k}[i] != pzpq{k}[i]) pzb{k} = pzb{k} + (u32)1; pzc{k} = pzc{k} * (u32)31 + pzpg{k}[i]; }}"]
             else:  # grid
                 w = r.choice([8, 33, 256]); h = r.choice([4, 17, 100])
                 pre += [f"u32 pzgd{k}[{w * h}];"]
