@@ -235,6 +235,11 @@ in the last ULP between targets.
 
   Unlike C, an expression means the same thing wherever its result
   goes.
+- **Integer division truncates toward zero**, and `%` takes the sign
+  of the dividend. Signed division wraps like the other operators: the
+  most negative value of a type divided by -1 is that value again, and
+  the remainder is 0 (`i32` -2147483648 / -1 is -2147483648). This holds
+  at every width, on every target, and in par blocks on every device.
 
 ### 3.2 Structs
 

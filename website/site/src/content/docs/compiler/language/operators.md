@@ -33,6 +33,8 @@ Listed from highest to lowest. Rows at the same level have the same precedence; 
 
 `<:` and `:>` **rotate** through carry. They map to the 6502 `ROL` / `ROR` instructions, which read and write the carry flag. `<<` and `>>` are **arithmetic shifts** (`ASL`, and `ASR` for the right shift). Use rotate to chain bytes through carry; use shift to multiply or divide by powers of two.
 
+Integer division truncates toward zero, and `%` takes the sign of the dividend. Signed arithmetic wraps at the operands' width, division included: the most negative value of a type divided by -1 is that value again, and the remainder is 0. An `i32` -2147483648 / -1 is -2147483648, at every width, on every target, and in par blocks on the GPU.
+
 ```c
 u8 a = $80;
 u8 b = a <: 1;    // a is rotated left through carry; one-bit shift left + carry-in

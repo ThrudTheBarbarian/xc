@@ -490,17 +490,26 @@
         // REMAINDER is not OpSRem at all (the reference explains both, bug 649).
         if (isSgn && (op == (u32)SPV_SDIV || op == (u32)SPV_SREM))
             {
-            u32 sg = _sMod.typeIntSigned(IRType.is(t, tyI64) ? 64 : 32);
+            bool w64 = IRType.is(t, tyI64);
+            u32 sg = _sMod.typeIntSigned(w64 ? 64 : 32);
+            // The most negative value divided by -1 wraps: the quotient is the
+            // dividend and the remainder 0. OpSDiv leaves it undefined, so the
+            // division never sees -1: it divides by 1, and the quotient is
+            // then 0 - a. The reference does the same.
+            u32 m1 = spvEmitR((u32)SPV_IEQUAL, _sMod.typeBool(),
+                              spvA2(b, _sMod.constant(ty, w64 ? (u64)0xFFFFFFFFFFFFFFFF : (u64)0xFFFFFFFF, w64)));
+            u32 b1 = spvEmitR((u32)SPV_SELECT, ty, spvA3(m1, _sMod.constant(ty, (u64)1, w64), b));
             u32 sa = spvEmitR((u32)SPV_BITCAST, sg, spvA1(a));
-            u32 sb = spvEmitR((u32)SPV_BITCAST, sg, spvA1(b));
+            u32 sb = spvEmitR((u32)SPV_BITCAST, sg, spvA1(b1));
             u32 q = spvEmitR((u32)SPV_SDIV, sg, spvA2(sa, sb));
             u32 qu = spvEmitR((u32)SPV_BITCAST, ty, spvA1(q));
             if (op == (u32)SPV_SDIV)
                 {
-                spvSetResult(ip, spvCanon(qu, t));
+                u32 ng = spvEmitR((u32)SPV_ISUB, ty, spvA2(_sMod.constant(ty, (u64)0, w64), a));
+                spvSetResult(ip, spvCanon(spvEmitR((u32)SPV_SELECT, ty, spvA3(m1, ng, qu)), t));
                 return true;
                 }
-            u32 p = spvEmitR((u32)SPV_IMUL, ty, spvA2(qu, b));
+            u32 p = spvEmitR((u32)SPV_IMUL, ty, spvA2(qu, b1));
             spvSetResult(ip, spvCanon(spvEmitR((u32)SPV_ISUB, ty, spvA2(a, p)), t));
             return true;
             }

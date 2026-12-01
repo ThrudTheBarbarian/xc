@@ -2597,12 +2597,14 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
     case XTBinaryOpDiv:
         if (rv == 0)
             return;
-        result = lv / rv;
+        // A divisor of -1 negates, wrapping: the most negative value stays
+        // itself, where the host's division would trap.
+        result = rv == -1 ? (int64_t)(0 - (uint64_t)lv) : lv / rv;
         break;
     case XTBinaryOpMod:
         if (rv == 0)
             return;
-        result = lv % rv;
+        result = rv == -1 ? 0 : lv % rv;
         break;
     case XTBinaryOpBitAnd:
         result = lv & rv;

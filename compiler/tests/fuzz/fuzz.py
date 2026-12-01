@@ -374,7 +374,7 @@ class Gen:
         op = r.choice(["+","-","*","/","%","&","|","^","<<",">>","<:",":>"])
         a = self.expr(scope, ty, depth-1)        # both operands `ty` ⇒ result `ty`
         b = self.expr(scope, ty, depth-1)        # (same-width, no promotion)
-        if op in ("/","%"):  return f"({a} {op} {self.divisor(b, ty)})"
+        if op in ("/","%"):  return f"({a} {op} ({b} | ({ty[0]})1))"     # divisor != 0
         # shift/rotate distance in range
         if op in ("<<",">>","<:",":>"): return f"({a} {op} ({b} & ({ty[0]}){ty[1]-1}))"
         return f"({a} {op} {b})"
@@ -755,15 +755,6 @@ class Gen:
         out.append(f'    Stdio.printf("lib-tuple {" ".join(["%lu"] * len(cols))}\\n", {", ".join(cols)});')
         out.append(f'    Stdio.printf("lib-frame %lu\\n", bigframe((u32){k}));')
         return out
-
-    # A divisor that is never 0, and for a signed type never -1 either: the
-    # most negative value divided by -1 overflows, and the targets disagree
-    # about it (arm64 wraps, x86-64 and wasm32 trap) with no rule in the
-    # language yet, so the generator stays clear of it.
-    def divisor(self, e, ty):
-        if ty[2]:
-            return f"(({e} & ({ty[0]}){(1 << (ty[1] - 1)) - 1}) | ({ty[0]})1)"
-        return f"({e} | ({ty[0]})1)"
 
     def cond(self, scope):
         """A boolean expression. `&&` / `||` are short-circuit (spec §4.4), so a
@@ -1166,7 +1157,7 @@ class Gen:
         r = self.rng; v, ty = r.choice(scope)
         op = r.choice(["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="])
         e = self.expr(scope, ty, 2)
-        if op in ("/=", "%="):   e = self.divisor(e, ty)
+        if op in ("/=", "%="):   e = f"({e} | ({ty[0]})1)"          # divisor != 0
         if op in ("<<=", ">>="): e = f"({e} & ({ty[0]}){ty[1]-1})"  # distance in range
         return [f"{ind}{v} {op} ({ty[0]})({e});"]
 

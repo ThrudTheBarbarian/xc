@@ -379,6 +379,34 @@
         else if (oc == opLShr) { sym = String.withCString(" >> "); ca = mslUnsigned(t); castLeftOnly = true; }
         else if (oc == opAShr) { sym = String.withCString(" >> "); ca = mslSigned(t); castLeftOnly = true; }
         if (sym == (String*)0) return (String*)0;
+        // The most negative value divided by -1 wraps: the quotient is the
+        // dividend and the remainder 0. MSL leaves it undefined, so the
+        // division never sees -1: it divides by 1 instead, and the quotient
+        // is then the negation, done unsigned. select, not ?:, serves vectors.
+        if (oc == opSDiv || oc == opSRem)
+            {
+            String* cb = String.withString(ca); cb.appendCString("("); cb.append(b); cb.appendCString(")");
+            String* m1 = String.withString(cb); m1.appendCString(" == "); m1.append(ca); m1.appendCString("(-1)");
+            String* e = String.withString(n);
+            e.appendCString("(");
+            // The quotient is cast back to its type: short / short is an int,
+            // and select's operands must agree.
+            if (oc == opSDiv) e.appendCString("select(");
+            e.append(ca); e.appendCString("(");
+            e.append(ca); e.appendCString("("); e.append(a); e.appendCString(")");
+            e.append(sym);
+            e.appendCString("select("); e.append(cb); e.appendCString(", "); e.append(ca); e.appendCString("(1), ");
+            e.append(m1); e.appendCString("))");
+            if (oc == opSDiv)
+                {
+                String* u = mslUnsigned(t);
+                e.appendCString(", "); e.append(ca); e.appendCString("(");
+                e.append(u); e.appendCString("(0) - "); e.append(u); e.appendCString("("); e.append(a); e.appendCString(")), ");
+                e.append(m1); e.appendCString(")");
+                }
+            e.appendCString(")");
+            return e;
+            }
         // Signed overflow is undefined in MSL (as in C++): a signed + - * <<
         // is done in the unsigned type, which wraps, and converted back.
         if (ca == (String*)0 && mslSignedInt(t) && (oc == opAdd || oc == opSub

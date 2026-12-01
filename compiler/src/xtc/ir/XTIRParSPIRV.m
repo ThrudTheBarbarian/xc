@@ -924,13 +924,28 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
     // OPERATION (OpSDiv against OpUDiv), which the drivers honour here. The
     // bits are the same, so the operands and the result cross by OpBitcast and
     // cost nothing.
+    //
+    // The most negative value divided by -1 wraps: the quotient is the
+    // dividend and the remainder 0. OpSDiv leaves it undefined, so the
+    // division never sees -1: it divides by 1, and the quotient is then 0 - a.
+    // The port does the same.
+    BOOL w64 = t.kind == XTIRTypeKindI64;
+    uint32_t m1 = 0, b1 = b;
+    if (spvSigned(t) && (op == SpvOpSDiv || op == SpvOpSRem))
+        {
+        m1 = [self emit:SpvOpIEqual type:[self.spv typeBool]
+                   args:@[ @(b), @([self.spv constant:ty bits:(w64 ? 0xFFFFFFFFFFFFFFFFull : 0xFFFFFFFFull) wide:w64]) ]];
+        b1 = [self emit:SpvOpSelect type:ty args:@[ @(m1), @([self.spv constant:ty bits:1 wide:w64]), @(b) ]];
+        }
     if (spvSigned(t) && op == SpvOpSDiv)
         {
-        uint32_t sg = [self.spv typeIntSigned:t.kind == XTIRTypeKindI64 ? 64 : 32];
+        uint32_t sg = [self.spv typeIntSigned:w64 ? 64 : 32];
         uint32_t sa = [self emit:SpvOpBitcast type:sg args:@[ @(a) ]];
-        uint32_t sb = [self emit:SpvOpBitcast type:sg args:@[ @(b) ]];
+        uint32_t sb = [self emit:SpvOpBitcast type:sg args:@[ @(b1) ]];
         uint32_t r = [self emit:SpvOpSDiv type:sg args:@[ @(sa), @(sb) ]];
-        [self setResult:i to:[self spvCanon:[self emit:SpvOpBitcast type:ty args:@[ @(r) ]] type:t]];
+        uint32_t qu = [self emit:SpvOpBitcast type:ty args:@[ @(r) ]];
+        uint32_t ng = [self emit:SpvOpISub type:ty args:@[ @([self.spv constant:ty bits:0 wide:w64]), @(a) ]];
+        [self setResult:i to:[self spvCanon:[self emit:SpvOpSelect type:ty args:@[ @(m1), @(ng), @(qu) ]] type:t]];
         return YES;
         }
     // A signed REMAINDER is not OpSRem. The NVIDIA Vulkan driver reads the
@@ -942,12 +957,12 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
     // driver measured, so that is what is emitted.
     if (spvSigned(t) && op == SpvOpSRem)
         {
-        uint32_t sg = [self.spv typeIntSigned:t.kind == XTIRTypeKindI64 ? 64 : 32];
+        uint32_t sg = [self.spv typeIntSigned:w64 ? 64 : 32];
         uint32_t sa = [self emit:SpvOpBitcast type:sg args:@[ @(a) ]];
-        uint32_t sb = [self emit:SpvOpBitcast type:sg args:@[ @(b) ]];
+        uint32_t sb = [self emit:SpvOpBitcast type:sg args:@[ @(b1) ]];
         uint32_t q = [self emit:SpvOpSDiv type:sg args:@[ @(sa), @(sb) ]];
         uint32_t qu = [self emit:SpvOpBitcast type:ty args:@[ @(q) ]];
-        uint32_t p = [self emit:SpvOpIMul type:ty args:@[ @(qu), @(b) ]];
+        uint32_t p = [self emit:SpvOpIMul type:ty args:@[ @(qu), @(b1) ]];
         [self setResult:i to:[self spvCanon:[self emit:SpvOpISub type:ty args:@[ @(a), @(p) ]] type:t]];
         return YES;
         }

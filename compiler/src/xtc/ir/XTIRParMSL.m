@@ -1267,8 +1267,25 @@ static NSString* arrFn(unichar c)
                 }
             return [NSString stringWithFormat:@"%@(%@(%@) %@ %@(%@))", n, u, a, sym, u, b];
             }
-        case XTIROpSDiv: return [NSString stringWithFormat:@"%@(%@(%@) / %@(%@))", n, signedName(t), a, signedName(t), b];
-        case XTIROpSRem: return [NSString stringWithFormat:@"%@(%@(%@) %% %@(%@))", n, signedName(t), a, signedName(t), b];
+        case XTIROpSDiv: case XTIROpSRem:
+            {
+            // The most negative value divided by -1 wraps: the quotient is
+            // the dividend and the remainder 0. MSL leaves it undefined, so
+            // the division never sees -1: it divides by 1 instead, and the
+            // quotient is then the negation, done unsigned. select, not ?:,
+            // serves vectors. As the port.
+            NSString* c = signedName(t);
+            NSString* cb = [NSString stringWithFormat:@"%@(%@)", c, b];
+            NSString* m1 = [NSString stringWithFormat:@"%@ == %@(-1)", cb, c];
+            // The quotient is cast back to its type: short / short is an
+            // int, and select's operands must agree.
+            NSString* d = [NSString stringWithFormat:@"%@(%@(%@) %@ select(%@, %@(1), %@))", c, c, a,
+                           i.opcode == XTIROpSDiv ? @"/" : @"%", cb, c, m1];
+            if (i.opcode == XTIROpSRem)
+                return [NSString stringWithFormat:@"%@(%@)", n, d];
+            NSString* u = unsignedName(t);
+            return [NSString stringWithFormat:@"%@(select(%@, %@(%@(0) - %@(%@)), %@))", n, d, c, u, u, a, m1];
+            }
         case XTIROpAnd: return [NSString stringWithFormat:@"%@(%@ & %@)", n, a, b];
         case XTIROpOr: return [NSString stringWithFormat:@"%@(%@ | %@)", n, a, b];
         case XTIROpXor: return [NSString stringWithFormat:@"%@(%@ ^ %@)", n, a, b];
