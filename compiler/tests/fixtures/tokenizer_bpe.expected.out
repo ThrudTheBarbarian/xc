@@ -1,0 +1,85 @@
+toy1 vocab 285 merges 22 added 7 bos 278 eos 282 pad -1 unk -1
+t1 "hello world" -> 259 264 | "hello world"
+t1 "it's" -> 105 116 267 | "it's"
+t1 "IT'S" -> 73 84 39 83 | "IT'S"
+t1 "aaa" -> 272 97 | "aaa"
+t1 "abc" -> 97 273 | "abc"
+t1 "    x" -> 265 32 32 120 | "    x"
+t1 "\u{a}\u{a}\u{a}" -> 275 10 | "\u{a}\u{a}\u{a}"
+t1 "\u{4e00}" -> 277 | "\u{4e00}"
+t1 "caf\u{e9}" -> 280 | "caf\u{fffd}"
+t1 "cafe\u{301}" -> 280 | "caf\u{fffd}"
+t1 "caf" -> 270 | "caf"
+t1 "e\u{301}" -> 268 | "\u{e9}"
+t1 "x[L]y" -> 120 281 121 | "x[L]y"
+t1 "x  [L]y" -> 120 281 121 | "x[L]y"
+t1 "x[R]  y" -> 120 282 121 | "x[R]y"
+t1 "<|s|>x" -> 284 | "<|s|>x"
+t1 "<|s|>y" -> 278 121 | "<|s|>y"
+t1 "a tok b" -> 97 32 283 32 98 | "a tok b"
+t1 "atok" -> 97 116 111 107 | "atok"
+t1 "tok_" -> 116 111 107 95 | "tok_"
+t1 "\u{b2}tok" -> 194 178 283 | "\u{b2}tok"
+t1 "<x><x>" -> 279 279 | "<x><x>"
+t1 "12" -> 49 50 | "12"
+t1 "hello<|s|>world" -> 259 278 119 261 108 100 | "hello<|s|>world"
+t1 "" -> | ""
+t1s "<|s|>x" -> 284 | "<|s|>x"
+t1s "<|s|>y" -> 60 124 115 124 62 121 | "<|s|>y"
+t1s "[R]" -> 91 82 93 | "[R]"
+t1d "<|s|>hello[R]<x>"
+t1d "hello<x>"
+t1d "caf\u{fffd}"
+t1d "\u{fffd}"
+t1d "\u{e9}"
+t1d "hello"
+t1q idToToken(264) "\u{120}world" tokenToId 264, <x> 279, nope -1, idToToken(9999) null
+t1q special 278 1 279 0 282 1 5 0
+t1q normalize "\u{e9} \u{c5} \u{ac01} \u{1ead}"
+t1p "hello  world\u{a}" -> "hello" "\u{120}" "\u{120}world" "\u{10a}"
+t1p "it's 12 \u{4e00}\u{4e8c}!? x" -> "it" "'s" "\u{120}" "1" "2" "\u{120}\u{e4}\u{b8}\u{122}\u{e4}\u{ba}\u{12e}" "!?" "\u{120}x"
+t4 "hello world" -> 32 259 264 | " hello world"
+t4p "hello world" -> "\u{120}hello" "\u{120}world"
+t4q bos -1 (no config)
+t2 "abc" -> 7 | "abc"
+t2 "abcabc" -> 7 7 | "abc abc"
+t2 "bca" -> 8 3 | "bc a"
+t2 "xyz" -> 9 | "xyz"
+t2 "xyzx" -> 14 12 10 | "xy z x"
+t2 "\u{e9}" -> 1 2 | "<0xC3> <0xA9>"
+t2 "a\u{20ac}b" -> 3 0 4 | "a <unk> b"
+t2 "\u{20ac}\u{20ac}" -> 0 0 | "<unk> <unk>"
+t2 "ab ab  c" -> 6 6 5 | "ab ab c"
+t2d "a <unk> b"
+t3 "abc" -> 5 | "abc</w>"
+t3 "ab" -> 8 | "ab</w>"
+t3 "a" -> 6 | "a</w>"
+t3 "aqqb" -> 1 0 7 | "a <unk> ##b</w>"
+t3 "qq" -> 0 | "<unk>"
+t3 "xq" -> 9 0 | "x <unk>"
+split Removed "a--b-c-" -> "a" "b" "c"
+split Isolated "a--b-c-" -> "a" "-" "-" "b" "-" "c" "-"
+split MergedWithPrevious "a--b-c-" -> "a-" "-" "b-" "c-"
+split MergedWithNext "a--b-c-" -> "a" "-" "-b" "-c" "-"
+split Contiguous "a--b-c-" -> "a" "--" "b" "-" "c" "-"
+split Removed invert "a--b-c-" -> "-" "-" "-" "-"
+split Isolated invert "a--b-c-" -> "a" "-" "-" "b" "-" "c" "-"
+split MergedWithPrevious invert "a--b-c-" -> "a" "-" "-b" "-c" "-"
+split MergedWithNext invert "a--b-c-" -> "a-" "-" "b-" "c-"
+split Contiguous invert "a--b-c-" -> "a" "--" "b" "-" "c" "-"
+r1: tokenizer: tokenizer.json text: not valid JSON at byte 0: an object was expected
+r2: tokenizer: tokenizer.json text: there is no model
+r3: tokenizer: tokenizer.json text: the model 'WordPiece' is not supported
+r4: tokenizer: tokenizer.json text: merge 0: 'q' is not in the vocabulary
+r5: tokenizer: tokenizer.json text: the normalizer 'Lowercase' is not supported
+r6: tokenizer: tokenizer.json text: the pre-tokenizer ByteLevel with use_regex true is not supported
+r7: tokenizer: tokenizer.json text: the Split pattern \s+ is not one Tokenizer follows
+r8: tokenizer: tokenizer.json text: BPE dropout is not supported (it makes encoding random)
+r9: tokenizer: tokenizer.json text: the decoder 'WordPiece' is not supported
+r10: tokenizer: tokenizer.json text: not valid JSON at byte 38: a value was expected
+r11: tokenizer: tokenizer.json text: merge 0 has no space between its two tokens
+r12: tokenizer: tokenizer.json text: not valid JSON at byte 40: a lone leading surrogate
+r13: tokenizer: tokenizer.json text: the pre-tokenizer's ByteLevel is not its last step
+r14: tokenizer: tokenizer.json text: not valid JSON at byte 68: text after the top-level object
+r15: tokenizer: tmp/tok_missing/tokenizer.json: cannot be read
+failures 0
