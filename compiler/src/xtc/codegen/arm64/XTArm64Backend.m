@@ -8286,34 +8286,19 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                 [self storeReg:d intoValue:insn.result.valueId ctx:ctx];
                 break;
             }
-            // Convert to 64-bit, then if the truncated value doesn't fit the
-            // destination integer width, produce 0. LANGUAGE-SPEC §3.1 says an
-            // out-of-range float→int saturates to 0 (and xt6502 does); ARMv8
-            // fcvtz* alone would saturate to INT_MAX/MIN instead. Re-extend the
-            // low W bits (sign/zero per target) and compare: equal ⇒ it fit.
-            [ctx.out appendFormat:@"    %@ x16, %@\n",
-             toSigned ? @"fcvtzs" : @"fcvtzu", src];
             NSUInteger w = insn.result.type.byteWidth;
-            // The re-extend-and-compare fit check only makes sense for a
-            // destination NARROWER than the 64-bit fcvtz result. For a 64-bit
-            // destination the fcvtz value IS the result — there is nothing wider
-            // to range-check against, and the old `else` branch re-extended the
-            // low 32 BITS (sxtw / mov w17,w16), so every value above 2^32 failed
-            // the compare and was csel'd to 0: `(i64)3000000000.5` and
-            // `(u64)12345678900.5` both came back 0 (bug 173). ARMv8 fcvtz
-            // saturates a >2^63 double to INT64_MIN/MAX; the sub-64-bit
-            // saturate-to-0 rule does not reach the widest integer.
-            // UNCHECKED (C's casts, out of range undefined): no check, the
-            // low bits of the 64-bit conversion, as clang emits.
-            if (w < 8 && insn.predicate != XTIRConvUnchecked) {
-                NSString *ext;
-                if (toSigned) ext = (w==1) ? @"sxtb x17, w16"
-                                   : (w==2) ? @"sxth x17, w16" : @"sxtw x17, w16";
-                else          ext = (w==1) ? @"uxtb w17, w16"
-                                   : (w==2) ? @"uxth w17, w16" : @"mov w17, w16";
-                [ctx.out appendFormat:@"    %@\n", ext];
-                [ctx.out appendString:@"    cmp x16, x17\n"];
-                [ctx.out appendString:@"    csel x16, x16, xzr, eq\n"];
+            // An out-of-range conversion saturates to the type's end, NaN gives
+            // 0 (owner, 2026-12-01): fcvtz does exactly that at 32 and 64 bits;
+            // an 8- or 16-bit result clamps the 32-bit one to its range. As the
+            // port.
+            BOOL narrow = w < 8;
+            [ctx.out appendFormat:@"    %@ %@, %@\n",
+             toSigned ? @"fcvtzs" : @"fcvtzu", narrow ? @"w16" : @"x16", src];
+            if (narrow && w < 4) {
+                int hi = toSigned ? (w == 1 ? 127 : 32767) : (w == 1 ? 255 : 65535);
+                [ctx.out appendFormat:@"    mov w17, #%d\n    cmp w16, w17\n    csel w16, w17, w16, %@\n", hi, toSigned ? @"gt" : @"hi"];
+                if (toSigned)
+                    [ctx.out appendFormat:@"    mov w17, #%d\n    cmp w16, w17\n    csel w16, w17, w16, lt\n", w == 1 ? -128 : -32768];
             }
             // A 64-bit result must be STORED from x16 — passing w16 for it wrote
             // only the low 32 bits, which is the other half of bug 173.

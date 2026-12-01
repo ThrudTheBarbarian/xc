@@ -2717,12 +2717,14 @@ static XTIRValue* xtvApplyConv(XTIRFunction* fn, XTIRInsn* n, XTVecCand* c, XTIR
         r = xtvPut1(fn, B, body, XTIROpVFpToSI, rty, @[ use(a) ], 0, n);
         if (!unchecked)
             {
-            XTIROperand* lo = fk(sl, 0xc1e0000000000000ULL);
+            // 2^31 and up the maximum; a NaN lane (x != x) 0 (spec 3.1: an
+            // out-of-range conversion saturates). As the port.
             XTIROperand* hi = fk(sl, 0x41e0000000000000ULL);
-            XTIRValue* m1 = cmp((uint8_t)XTIRFCmpOGE, a, lo);
-            XTIRValue* m2 = cmp((uint8_t)XTIRFCmpOLT, a, hi);
-            XTIRValue* m = xtvPut1(fn, B, body, XTIROpVAnd, rty, @[ use(m1), use(m2) ], 0, n);
-            r = xtvPut1(fn, B, body, XTIROpVAnd, rty, @[ use(r), use(m) ], 0, n);
+            XTIROperand* imax = xtvConstSplat(fn, entry, rl, [XTIROperand immIWithType:rl value:2147483647LL], c, cache);
+            XTIRValue* big = cmp((uint8_t)XTIRFCmpOGE, a, hi);
+            XTIRValue* sat = xtvPut1(fn, B, body, XTIROpVBsl, rty, @[ use(big), imax, use(r) ], 0, n);
+            XTIRValue* ok = cmp((uint8_t)XTIRFCmpOEQ, a, use(a));
+            r = xtvPut1(fn, B, body, XTIROpVAnd, rty, @[ use(sat), use(ok) ], 0, n);
             }
         break;
     default:
@@ -2737,12 +2739,15 @@ static XTIRValue* xtvApplyConv(XTIRFunction* fn, XTIRInsn* n, XTVecCand* c, XTIR
         r = xtvPut1(fn, B, body, XTIROpVBsl, rty, @[ use(sel), use(h), use(lo) ], 0, n);
         if (!unchecked)
             {
+            // 2^32 and up the maximum; kept where x > -1 (0 below, and for
+            // NaN). As the port.
             XTIROperand* m1k = fk(sl, 0xbff0000000000000ULL);
             XTIROperand* t32 = fk(sl, 0x41f0000000000000ULL);
-            XTIRValue* m1 = cmp((uint8_t)XTIRFCmpOGT, a, m1k);
-            XTIRValue* m2 = cmp((uint8_t)XTIRFCmpOLT, a, t32);
-            XTIRValue* m = xtvPut1(fn, B, body, XTIROpVAnd, rty, @[ use(m1), use(m2) ], 0, n);
-            r = xtvPut1(fn, B, body, XTIROpVAnd, rty, @[ use(r), use(m) ], 0, n);
+            XTIROperand* umax = xtvConstSplat(fn, entry, rl, [XTIROperand immIWithType:rl value:4294967295LL], c, cache);
+            XTIRValue* big = cmp((uint8_t)XTIRFCmpOGE, a, t32);
+            XTIRValue* sat = xtvPut1(fn, B, body, XTIROpVBsl, rty, @[ use(big), umax, use(r) ], 0, n);
+            XTIRValue* pos = cmp((uint8_t)XTIRFCmpOGT, a, m1k);
+            r = xtvPut1(fn, B, body, XTIROpVAnd, rty, @[ use(sat), use(pos) ], 0, n);
             }
         break;
         }

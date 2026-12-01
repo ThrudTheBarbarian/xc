@@ -275,42 +275,52 @@ static NSArray<NSString *> *XTAsmStatements(NSString *text) {
 // overwrote the previous unrolled copy's result (`btc` flips the bit instead).
 + (NSString*)fpToIntText:(NSString*)sfx signed:(BOOL)sgn width:(NSUInteger)rw from:(NSString*)src
     {
+    // An out-of-range conversion saturates to the type's end, and NaN gives
+    // 0 (owner, 2026-12-01). The value is in xmm0. cvtt* gives one
+    // "indefinite" value (-2^63) for NaN and for anything out of its range:
+    // the fix-ups below test the value itself. As the port.
     BOOL d = [sfx isEqualToString:@"sd"];
     NSMutableString* o = [NSMutableString string];
+    // 2^63 in the source's format, into xmm1.
+    if (d)
+        [o appendString:@"\tmovabs\trcx, 0x43E0000000000000\n\tmovq\txmm1, rcx\n"];
+    else
+        [o appendString:@"\tmov\tecx, 0x5F000000\n\tmovd\txmm1, ecx\n"];
     if (rw < 8)
         {
-        [o appendFormat:@"\tcvtt%@2si\trax, %@\n", sfx, src];
-        if (sgn)
-            [o appendString:rw == 1 ? @"\tmovsx\trcx, al\n" : rw == 2 ? @"\tmovsx\trcx, ax\n"
-                                                                  : @"\tmovsxd\trcx, eax\n"];
-        else
-            [o appendString:rw == 1 ? @"\tmovzx\tecx, al\n" : rw == 2 ? @"\tmovzx\tecx, ax\n"
-                                                                  : @"\tmov\tecx, eax\n"];
-        [o appendString:@"\txor\tedx, edx\n\tcmp\trax, rcx\n\tcmovne\trax, rdx\n"];
+        // Converted at 64 bits, exact below 2^63, then clamped to the width;
+        // 2^63 and up its maximum; NaN 0.
+        long long hi = sgn ? (rw == 1 ? 127LL : rw == 2 ? 32767LL : 2147483647LL)
+                           : (rw == 1 ? 255LL : rw == 2 ? 65535LL : 4294967295LL);
+        long long lo = sgn ? (rw == 1 ? -128LL : rw == 2 ? -32768LL : -2147483648LL) : 0LL;
+        NSString* mh = hi > 2147483647LL ? [NSString stringWithFormat:@"\tmov\tecx, %lld\n", hi]
+                                         : [NSString stringWithFormat:@"\tmov\trcx, %lld\n", hi];
+        [o appendFormat:@"\tcvtt%@2si\trax, xmm0\n", sfx];
+        [o appendFormat:@"%@\tcmp\trax, rcx\n\tcmovg\trax, rcx\n", mh];
+        [o appendFormat:@"\tmov\trcx, %lld\n\tcmp\trax, rcx\n\tcmovl\trax, rcx\n", lo];
+        [o appendFormat:@"\tucomi%@\txmm0, xmm1\n%@\tcmovae\trax, rcx\n", sfx, mh];
+        [o appendFormat:@"\txor\tecx, ecx\n\tucomi%@\txmm0, xmm0\n\tcmovp\trax, rcx\n", sfx];
         return o;
         }
-    // The bit pattern of -2^63 (signed) or 2^63 (unsigned) in the source's
-    // format, into xmm1.
-    if (d)
-        [o appendFormat:@"\tmovabs\trcx, %@\n\tmovq\txmm1, rcx\n",
-                        sgn ? @"0xC3E0000000000000" : @"0x43E0000000000000"];
-    else
-        [o appendFormat:@"\tmov\tecx, %@\n\tmovd\txmm1, ecx\n", sgn ? @"0xDF000000" : @"0x5F000000"];
     if (sgn)
         {
-        // Equal to -2^63 and ordered: a NaN sets ZF as well, and PF with it.
+        // -2^63 and below are the indefinite value already; 2^63 and up the
+        // maximum; NaN 0.
         [o appendFormat:@"\tcvtt%@2si\trax, xmm0\n", sfx];
-        [o appendString:@"\tmovabs\trdx, 0x8000000000000000\n\txor\tecx, ecx\n"
-                         "\tcmp\trax, rdx\n\tcmove\trax, rcx\n"];
-        [o appendFormat:@"\tucomi%@\txmm0, xmm1\n\tcmove\trax, rdx\n\tcmovp\trax, rcx\n", sfx];
+        [o appendFormat:@"\tucomi%@\txmm0, xmm1\n\tmovabs\trcx, 0x7FFFFFFFFFFFFFFF\n\tcmovae\trax, rcx\n", sfx];
+        [o appendFormat:@"\txor\tecx, ecx\n\tucomi%@\txmm0, xmm0\n\tcmovp\trax, rcx\n", sfx];
         return o;
         }
+    // u64: below 2^63 directly (a negative or NaN gives the indefinite value,
+    // negative: 0); from 2^63 less 2^63, with the top bit set again; 2^64 and
+    // up the maximum.
     [o appendFormat:@"\tucomi%@\txmm0, xmm1\n\tsetae\tdl\n", sfx];
     [o appendFormat:@"\tcvtt%@2si\trax, xmm0\n", sfx];
     [o appendString:@"\txor\tecx, ecx\n\ttest\trax, rax\n\tcmovs\trax, rcx\n"];
     [o appendFormat:@"\tsub%@\txmm0, xmm1\n\tcvtt%@2si\trcx, xmm0\n", sfx, sfx];
     [o appendString:@"\tbtc\trcx, 63\n"
                      "\ttest\tdl, dl\n\tcmovne\trax, rcx\n"];
+    [o appendFormat:@"\tucomi%@\txmm0, xmm1\n\tmov\trcx, -1\n\tcmovae\trax, rcx\n", sfx];
     return o;
     }
 
@@ -6346,12 +6356,8 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
             }
         // Narrower than 64 bits the operand is only read, so from its own
         // home; the 64-bit forms subtract in xmm0.
-        NSString* S = @"xmm0";
-        if (rw < 8)
-            S = [self fsrcForStore:ops[0] fn:fn slot:slot out:out];
-        else
-            [self loadF:ops[0] into:@"xmm0" fn:fn slot:slot out:out];
-        [out appendString:[self fpToIntText:(d ? @"sd" : @"ss") signed:(op == XTIROpFpToSI) width:rw from:S]];
+        [self loadF:ops[0] into:@"xmm0" fn:fn slot:slot out:out];
+        [out appendString:[self fpToIntText:(d ? @"sd" : @"ss") signed:(op == XTIROpFpToSI) width:rw from:@"xmm0"]];
         [self store:'a' into:res slot:slot out:out];
         return;
         }

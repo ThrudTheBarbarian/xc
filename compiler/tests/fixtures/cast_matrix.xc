@@ -1,4 +1,3 @@
-//xtc-flags: skip  — T76 exercises float->int overflow-to-0 (LANGUAGE-SPEC 3.1); xt6502/MECH lacks the fcvt fit-check arm64 has + xts VFP saturation. The other 91 casts pass (incl. the signed narrow->float fix, phase-684). FOLLOW-UP: port the fit-check.
 // cast_matrix.xc — every-type → every-other-type cast matrix.
 //
 // Covers the full cast cross product (8 types × 8 types) for three
@@ -189,7 +188,7 @@ void t_flt(void)
     fn = -12345.0;
     float fpFr = 100.7;                                          // truncates to 100
     float fnFr = -3.9;                                           // truncates to -3 (toward 0)
-    float fhuge = 1.0e20;                                        // out-of-range → 0
+    float fhuge = 1.0e20;                                        // out of range → INT_MAX
     float ftiny = 0.5;                                           // < 1 → 0
 
     Assert.isTrue((i32)fz   == 0);                               // T71
@@ -197,7 +196,7 @@ void t_flt(void)
     Assert.isTrue((i32)fn   == -12345);                          // T73
     Assert.isTrue((i32)fpFr == 100);                             // T74 — truncate
     Assert.isTrue((i32)fnFr == -3);                              // T75 — truncate toward zero
-    Assert.isTrue((i32)fhuge == 0);                              // T76 — saturate
+    Assert.isTrue((i32)fhuge == (i32)2147483647);                // T76 — saturates
     Assert.isTrue((i32)ftiny == 0);                              // T77 — < 1
     Assert.isTrue((i16)fp   == 12345);                           // T78
     Assert.isTrue((i16)fn   == -12345);                          // T79

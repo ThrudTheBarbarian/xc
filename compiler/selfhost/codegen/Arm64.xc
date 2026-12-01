@@ -6155,26 +6155,20 @@ class Arm64
             storeReg(d, n.res());
             return;
         }
-        _out.appendFormat("    %s x16, %s\n", sgn ? "fcvtzs" : "fcvtzu", src.cString());
-        // The re-extend-and-compare fit check only applies to a destination
-        // NARROWER than the 64-bit fcvtz result. For a 64-bit destination the
-        // fcvtz value IS the result; the old `else` branch re-extended the low
-        // 32 BITS, so every value above 2^32 was csel'd to 0 (bug 173).
-        // UNCHECKED (C's casts, out of range undefined): no check, the low
-        // bits of the 64-bit conversion, as clang emits.
-        bool unchecked = n.pred() != (String*)0 && n.pred().equals(String.withCString("unchecked"));
-        if (w < (u32)8 && !unchecked) {
-            String* ext;
-            if (sgn) ext = String.withCString(w == (u32)1 ? "sxtb x17, w16"
-                                            : w == (u32)2 ? "sxth x17, w16" : "sxtw x17, w16");
-            else     ext = String.withCString(w == (u32)1 ? "uxtb w17, w16"
-                                            : w == (u32)2 ? "uxth w17, w16" : "mov w17, w16");
-            _out.appendFormat("    %s\n", ext.cString());
-            _out.appendCString("    cmp x16, x17\n");
-            _out.appendCString("    csel x16, x16, xzr, eq\n");
-        }
-        // A 64-bit result must be STORED from x16 — w16 wrote only the low 32
-        // bits, the other half of bug 173.
+        // An out-of-range conversion saturates to the type's end, NaN gives 0
+        // (owner, 2026-12-01): fcvtz does exactly that at 32 and 64 bits;
+        // an 8- or 16-bit result clamps the 32-bit one to its range.
+        bool narrow = w < (u32)8 && !(n.pred() != (String*)0 && n.pred().equals(String.withCString("unchecked")));
+        _out.appendFormat("    %s %s, %s\n", sgn ? "fcvtzs" : "fcvtzu", narrow ? "w16" : "x16", src.cString());
+        if (narrow && w < (u32)4)
+            {
+            i32 hi = sgn ? (w == (u32)1 ? (i32)127 : (i32)32767) : (w == (u32)1 ? (i32)255 : (i32)65535);
+            _out.appendFormat("    mov w17, #%d\n    cmp w16, w17\n    csel w16, w17, w16, %s\n", hi, sgn ? "gt" : "hi");
+            if (sgn)
+                _out.appendFormat("    mov w17, #%d\n    cmp w16, w17\n    csel w16, w17, w16, lt\n", w == (u32)1 ? (i32)-128 : (i32)-32768);
+            }
+        // A 64-bit result is stored from x16 (w16 would write only the low 32
+        // bits, bug 173).
         String* outReg = (w >= (u32)8) ? String.withCString("x16")
                                        : String.withCString("w16");
         canonicalise(outReg, n.res().ty());

@@ -2625,10 +2625,9 @@ class Arm9
         vfpStore(dst, res);
         }
 
-    // An out-of-range float→int SATURATES TO ZERO (LANGUAGE-SPEC §3.1), which
-    // takes two tests: re-extending the low bits catches a value that overflows
-    // a NARROW destination, and the FPSCR invalid-operation flag catches a vcvt
-    // that saturated the 32-bit conversion itself.
+    // An out-of-range float→int saturates to the type's end and NaN gives 0
+    // (LANGUAGE-SPEC §3.1): the VFP's vcvt does exactly that at 32 bits, and
+    // an 8- or 16-bit result clamps it to its own range. As the reference.
     void emitFloatToInt(u16 op, Array* ops, IRValue* res)
         {
         if (ops.count() == (u32)0 || res == 0)
@@ -2638,14 +2637,14 @@ class Arm9
         bool sgn = op == opFpToSI;
         String* src = String.withCString(d ? "d2" : "s0");
         vfpLoad(src, (IROperand*)ops.get((u32)0));
-        _out.appendCString("\tvmrs\tr1, fpscr\n\tbic\tr1, r1, #1\n\tvmsr\tfpscr, r1\n");
         _out.appendFormat("\tvcvt.%s32.%s\ts0, %s\n", sgn ? "s" : "u",
                           d ? "f64" : "f32", src.cString());
         _out.appendCString("\tvmov\tr0, s0\n");
-        _out.appendCString("\tmov\tr1, r0\n");
-        canonicalise(String.withCString("r1"), res.ty());
-        _out.appendCString("\tcmp\tr0, r1\n\tmovne\tr0, #0\n");
-        _out.appendCString("\tvmrs\tr1, fpscr\n\ttst\tr1, #1\n\tmovne\tr0, #0\n");
+        u32 w = IRType.bytes(res.ty());
+        if (w == (u32)1)
+            _out.appendCString(sgn ? "\tcmp\tr0, #127\n\tmovgt\tr0, #127\n\tcmn\tr0, #128\n\tmvnlt\tr0, #127\n" : "\tcmp\tr0, #255\n\tmovhi\tr0, #255\n");
+        else if (w == (u32)2)
+            _out.appendCString(sgn ? "\tmov\tr1, #0x7f00\n\torr\tr1, r1, #0xff\n\tcmp\tr0, r1\n\tmovgt\tr0, r1\n\tmvn\tr1, #0x7f00\n\tbic\tr1, r1, #0xff\n\tcmp\tr0, r1\n\tmovlt\tr0, r1\n" : "\tmov\tr1, #0xff00\n\torr\tr1, r1, #0xff\n\tcmp\tr0, r1\n\tmovhi\tr0, r1\n");
         canonicalise(String.withCString("r0"), res.ty());
         storeResult(res, String.withCString("r0"));
         }

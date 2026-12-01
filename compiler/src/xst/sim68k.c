@@ -784,6 +784,26 @@ static inline void la_f64d(double d, uint32_t* hi, uint32_t* lo)
     *hi = (uint32_t)(b >> 32);
     *lo = (uint32_t)b;
     }
+/* A float to a 64-bit integer, saturating: beyond the range the nearest
+ * end, NaN 0 (LANGUAGE-SPEC §3.1). */
+static inline uint64_t la_fix64(double v)
+    {
+    if (v != v)
+        return 0;
+    if (v >= 9223372036854775808.0)
+        return (uint64_t)INT64_MAX;
+    if (v < -9223372036854775808.0)
+        return (uint64_t)INT64_MIN;
+    return (uint64_t)(int64_t)v;
+    }
+static inline uint64_t la_fixu64(double v)
+    {
+    if (v != v || v <= -1.0)
+        return 0;
+    if (v >= 18446744073709551616.0)
+        return UINT64_MAX;
+    return v < 0.0 ? 0 : (uint64_t)v;
+    }
 static inline void la_u64d(uint64_t v, uint32_t* hi, uint32_t* lo)
     {
     *hi = (uint32_t)(v >> 32);
@@ -963,40 +983,21 @@ static int line_a_step(uint16_t op)
     case 0x32:
         D[0] = la_f32b((float)la_u64a);
         break; /* floatundisf u64 -> f32 */
-    /* Out-of-range float->int saturates to 0, matching LANGUAGE-SPEC §3.1 and
-     * what the 32-bit fixdfsi path above does. */
+    /* Out-of-range float->int saturates to the type's end and NaN gives 0
+     * (LANGUAGE-SPEC §3.1, as arm64's fcvtz). An f32 widens to double
+     * exactly, so both widths share the tests. */
     case 0x33:
-        la_u64d((a64 >= -9223372036854775808.0 && a64 < 9223372036854775808.0)
-                    ? (uint64_t)(int64_t)a64
-                    : 0,
-                &D[0], &D[1]);
+        la_u64d(la_fix64(a64), &D[0], &D[1]);
         break; /* fixdfdi    f64 -> i64 */
     case 0x34:
-        la_u64d((a64 >= 0.0 && a64 < 18446744073709551616.0)
-                    ? (uint64_t)a64
-                    : 0,
-                &D[0], &D[1]);
+        la_u64d(la_fixu64(a64), &D[0], &D[1]);
         break; /* fixunsdfdi f64 -> u64 */
-    /* fixsfdi   f32 -> i64 */
     case 0x35:
-        {
-        float f = la_f32(D[0]);
-        la_u64d((f >= -9223372036854775808.0f && f < 9223372036854775808.0f)
-                    ? (uint64_t)(int64_t)f
-                    : 0,
-                &D[0], &D[1]);
-        break;
-        }
-    /* fixunssfdi f32 -> u64 */
+        la_u64d(la_fix64((double)la_f32(D[0])), &D[0], &D[1]);
+        break; /* fixsfdi    f32 -> i64 */
     case 0x36:
-        {
-        float f = la_f32(D[0]);
-        la_u64d((f >= 0.0f && f < 18446744073709551616.0f)
-                    ? (uint64_t)f
-                    : 0,
-                &D[0], &D[1]);
-        break;
-        }
+        la_u64d(la_fixu64((double)la_f32(D[0])), &D[0], &D[1]);
+        break; /* fixunssfdi f32 -> u64 */
     /* Math.* transcendentals without the FPU (`_xm_<op>f` / `_xm_<op>`).
      * Arguments are on the stack where the 68881 bodies read them: an f32 at
      * 4(sp) (a second at 8(sp)), an f64 at 4(sp):8(sp) (a second at

@@ -217,7 +217,10 @@ in the last ULP between targets.
 - Assigning wider integer → narrower: truncates, no sign
   extension.
 - Assigning `float`/`double` → integer: takes the integral part,
-  truncated toward zero. Out-of-range magnitudes saturate to 0.
+  truncated toward zero. A value beyond the integer type's range
+  saturates to the type's nearest end, and NaN gives 0:
+  `(u16)1.2e23` is 65535, `(i32)-1.2e23` is INT_MIN, `(u32)-5.0`
+  is 0. Literal conversions fold to the same values.
 - Mixed-width arithmetic widens the result type (`u8 + u16` →
   `u16`).
 - **Same-width arithmetic does not widen.** An operator's type is the

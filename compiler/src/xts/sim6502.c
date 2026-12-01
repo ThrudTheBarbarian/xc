@@ -426,6 +426,23 @@ static int64_t mc_as_int64(mc_val v, uint8_t t)
                                                         : v.l;
     }
 
+/* A float to an integer of range [lo, hi) saturates: beyond the range the
+   nearest end, NaN 0 (LANGUAGE-SPEC §3.1, as A64's fcvtzs). An integer
+   source converts as before. */
+static int64_t mc_sat(mc_val v, uint8_t t, double lo, double hi)
+    {
+    if (t != MC_T_F32 && t != MC_T_F64)
+        return mc_as_int64(v, t);
+    double d = mc_as_double(v, t);
+    if (d != d)
+        return 0;
+    if (d >= hi)
+        return hi > 4294967296.0 ? INT64_MAX : (int64_t)2147483647;
+    if (d < lo)
+        return lo < -4294967296.0 ? INT64_MIN : (int64_t)-2147483648LL;
+    return (int64_t)d;
+    }
+
 static mc_val mc_convert(uint8_t dst_t, uint8_t src_t, mc_val v)
     {
     mc_val r;
@@ -443,10 +460,10 @@ static mc_val mc_convert(uint8_t dst_t, uint8_t src_t, mc_val v)
         r.d = mc_as_double(v, src_t);
         break;
     case MC_T_I32:
-        r.i = (int32_t)mc_as_int64(v, src_t);
+        r.i = (int32_t)mc_sat(v, src_t, -2147483648.0, 2147483648.0);
         break;
     default:
-        r.l = mc_as_int64(v, src_t);
+        r.l = mc_sat(v, src_t, -9223372036854775808.0, 9223372036854775808.0);
         break;
         }
     return r;

@@ -1,7 +1,7 @@
 // float_int_range.xc — bug 264. Conversions between floating point and
 // integers give the same answer on every target, at every width:
 //   * float/double to an integer keeps the integral part, and a value that
-//     does not fit a destination narrower than 64 bits gives 0;
+//     does not fit the destination gives the destination's nearest end;
 //   * a u64 destination reaches past 2^63, and a negative value gives 0;
 //   * an i64/u64 source keeps all 64 bits, including a u64 with its top bit
 //     set, which a signed conversion would read as negative.
@@ -34,7 +34,7 @@ void fbits(u8* tag, float f)
     Stdio.printf("%s %lx\n", tag, p[0]);
 }
 
-// float/double -> narrow integer: in range converts, out of range is 0
+// float/double -> narrow integer: in range converts, out of range saturates
 void toNarrow(void)
 {
     show("u8 300.5", (u64)(u8)gd[0]);

@@ -1767,6 +1767,24 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
         // Saturating: out-of-range clamps instead of trapping — matches the
         // other backends' non-trapping conversions.
         [out appendFormat:@"    %@.trunc_sat_%@_%@\n", ip, fp, sgn];
+        // trunc_sat saturates to the 32- or 64-bit range and gives 0 for NaN
+        // (spec 3.1); an 8- or 16-bit result clamps that to its own range,
+        // in the result local. As the port.
+        uint32_t w = res.type ? res.type.byteWidth : 4;
+        BOOL s = insn.opcode == XTIROpFpToSI;
+        if (w == 1 || w == 2) {
+            uint32_t v = vnum(res.valueId);
+            long hi = s ? (w == 1 ? 127 : 32767) : (w == 1 ? 255 : 65535);
+            [out appendFormat:@"    local.set $v%u\n", v];
+            [out appendFormat:@"    i32.const %ld\n    local.get $v%u\n    local.get $v%u\n    i32.const %ld\n    i32.%@\n    select\n    local.set $v%u\n",
+                              hi, v, v, hi, s ? @"gt_s" : @"gt_u", v];
+            if (s) {
+                long lo = w == 1 ? -128 : -32768;
+                [out appendFormat:@"    i32.const %ld\n    local.get $v%u\n    local.get $v%u\n    i32.const %ld\n    i32.lt_s\n    select\n    local.set $v%u\n",
+                                  lo, v, v, lo, v];
+            }
+            return;
+        }
         [self setResult:res canon:YES out:out];
         return;
     }

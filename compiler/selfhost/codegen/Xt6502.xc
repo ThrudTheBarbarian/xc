@@ -2831,8 +2831,9 @@ class Xt6502
     }
 
     // MECH CVT, float source, always to i64 so every destination width sees
-    // the whole truncated value. A narrower destination then keeps it only
-    // if it fits, and is 0 otherwise, as on every other target.
+    // the whole truncated value; CVT saturates to the i64 range and gives 0
+    // for NaN. A narrower destination keeps it if it fits, and is its own end
+    // on the value's side otherwise (LANGUAGE-SPEC §3.1). As the reference.
     void emitFpToInt(IRInsn* n)
     {
         if (n.ops().count() < (u32)1 || n.res() == (IRValue*)0) return;
@@ -2855,9 +2856,14 @@ class Xt6502
             for (u32 b = iw; b < (u32)8; b = b + (u32)1)
                 _out.appendFormat("    CPX $%s\n    BNE .Lfi%lu_z\n",
                                   hex4((u32)$4050 + b).cString(), l);
-            _out.appendFormat("    JMP .Lfi%lu_k\n.Lfi%lu_z:\n    LDA #$00\n", l, l);
+            _out.appendFormat("    JMP .Lfi%lu_k\n.Lfi%lu_z:\n    LDA $4057\n    BMI .Lfi%lu_n\n", l, l, l);
             for (u32 b = (u32)0; b < iw; b = b + (u32)1)
-                _out.appendFormat("    STA $%s\n", hex4((u32)$4050 + b).cString());
+                _out.appendFormat("    LDA #$%s\n    STA $%s\n", (sgn && b == iw - (u32)1) ? "7F" : "FF",
+                                  hex4((u32)$4050 + b).cString());
+            _out.appendFormat("    JMP .Lfi%lu_k\n.Lfi%lu_n:\n", l, l);
+            for (u32 b = (u32)0; b < iw; b = b + (u32)1)
+                _out.appendFormat("    LDA #$%s\n    STA $%s\n", (sgn && b == iw - (u32)1) ? "80" : "00",
+                                  hex4((u32)$4050 + b).cString());
             _out.appendFormat(".Lfi%lu_k:\n", l);
         }
         mechResult(n, (u32)2, iw);
@@ -2887,7 +2893,10 @@ class Xt6502
         mechOpWord((u32)2, ((u32)3 << (u32)6) | (u32)$20, (u32)3, srcType, (u32)3);
         mechOpWord((u32)3, st | (u32)$0A, (u32)0, (u32)1, (u32)4);
         mechRun((u32)4);
-        _out.appendFormat("    LDA $4060\n    CMP #$FF\n    BNE .Lfu%lu_h\n", l);
+        // CMP gives -1 below 2^63, 1 above, and 0 for 2^63 itself and for
+        // NaN: the low conversion tells those two apart (INT64_MAX, 0).
+        _out.appendFormat("    LDA $4060\n    CMP #$FF\n    BEQ .Lfu%lu_l\n    CMP #$00\n    BNE .Lfu%lu_h\n", l, l);
+        _out.appendFormat("    LDA $4057\n    CMP #$7F\n    BEQ .Lfu%lu_h\n    JMP .Lfu%lu_k\n.Lfu%lu_l:\n", l, l, l);
         _out.appendFormat("    LDA $4057\n    BPL .Lfu%lu_k\n    LDA #$00\n", l);
         for (u32 b = (u32)0; b < (u32)8; b = b + (u32)1)
             _out.appendFormat("    STA $%s\n", hex4((u32)$4050 + b).cString());

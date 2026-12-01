@@ -32,10 +32,10 @@ i32 main(void)
     if ((u64)q == (u64)3000000000) ok = ok + (i32)1;
     if ((i64)q == (i64)3000000000) ok = ok + (i32)1;    // was 0
 
-    // Narrower destinations still saturate out-of-range to 0 (unchanged).
+    // Narrower destinations saturate out of range to the type's end.
     double big = 5000000000.5d;                          // > u32 max
-    if ((u32)big == (u32)0) ok = ok + (i32)1;            // out of u32 range -> 0
-    if ((i32)big == (i32)0) ok = ok + (i32)1;            // out of i32 range -> 0
+    if ((u32)big == (u32)4294967295) ok = ok + (i32)1;   // out of u32 range -> its max
+    if ((i32)big == (i32)2147483647) ok = ok + (i32)1;   // out of i32 range -> its max
 
     // In-range narrow still converts.
     double small = 2000000000.5d;
