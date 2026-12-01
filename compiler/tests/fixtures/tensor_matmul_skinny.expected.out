@@ -1,0 +1,17 @@
+f32 x.W^T 1x300x517: 0 differ
+f32 x.W^T 2x300x517: 0 differ
+f32 x.W^T 3x300x517: 0 differ
+f32 x.W^T 4x300x517: 0 differ
+f32 x.W^T 5x300x517: 0 differ
+f32 x.W^T 6x300x517: 0 differ
+f32 x.W^T 7x300x517: 0 differ
+f32 x.W^T 8x300x517: 0 differ
+f32 x.W^T 1x1024x200: 0 differ
+f32 x.W^T 8x257x513: 0 differ
+f64 x.W^T 1x400x300: 0 differ
+f64 x.W^T 5x129x513: 0 differ
+f32 tall 600x1x300: 0 differ
+f32 tall 777x3x300: 0 differ
+f32 tall 1500x8x64: 0 differ
+f32 views 3x200x300: 0 differ
+f32 views 1x1000x130: 0 differ

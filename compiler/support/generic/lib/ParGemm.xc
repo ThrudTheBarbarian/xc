@@ -425,6 +425,77 @@ class ParGemm : ParChunk
         }
 
 #if PAR_MATMUL
+    // A skinny product (#914): out[i, j] = the sum over k of x[i, k] * w[j, k]
+    // for m <= 8 rows of x, each element the k-ordered chain from +0.0 with
+    // its multiply and add each rounded, as the tiles' exact loops; the
+    // weight w is read through any view, no copy: row-contiguous (k stride 1,
+    // a transposed [out, in] weight) runs each output as its own chain,
+    // several outputs a pass sharing x's row; column-contiguous (output
+    // stride 1, a [k, n] weight) runs along the outputs, each lane its own
+    // chain. The work items are runs of outputs. False when neither layout
+    // fits (the tiles run instead).
+    static bool skinny(u32 esz, pointer x, i64 ox, i64 yx, i64 kx, pointer w, i64 ow, i64 jw, i64 kw,
+                       pointer c, i64 oc, i64 yc, i64 jc, i64 m, i64 n, i64 kk, bool alone)
+        {
+        if (m <= (i64)0 || n <= (i64)0 || m > (i64)8 || (esz != (u32)4 && esz != (u32)8))
+            return false;
+        // Row-contiguous weights only for now: along a column-contiguous
+        // weight the tiles are faster (the cols path below is kept for the
+        // register-blocked version to come).
+        if (kw != (i64)1)
+            return false;
+        ParSkinny* g = new ParSkinny();
+        g._esz = esz;
+        g._w = w;
+        g._ow = ow;
+        g._jw = jw;
+        g._kw = kw;
+        g._c = c;
+        g._oc = oc;
+        g._yc = yc;
+        g._jc = jc;
+        g._m = m;
+        g._n = n;
+        g._kk = kk;
+        // x's rows, contiguous (m x k elements at most 8 rows): one copy.
+        g._x = malloc((u64)(m * (kk > (i64)0 ? kk : (i64)1)) * (u64)esz);
+        if (g._x == (pointer)0)
+            return false;
+        for (i64 i = (i64)0; i < m; i = i + (i64)1)
+            for (i64 k = (i64)0; k < kk; k = k + (i64)1)
+                {
+                u64 at = (u64)(ox + i * yx + k * kx) * (u64)esz;
+                u64 to = (u64)(i * kk + k) * (u64)esz;
+                if (esz == (u32)8)
+                    *(u64*)((u8*)g._x + to) = *(u64*)((u8*)x + at);
+                else
+                    *(u32*)((u8*)g._x + to) = *(u32*)((u8*)x + at);
+                }
+        // Runs of outputs: row-contiguous in blocks of 8 outputs, column-
+        // contiguous in blocks of 256; four runs a thread, or one when small.
+        g._jb = kw == (i64)1 ? (i64)8 : (i64)256;
+        i64 blocks = (n + g._jb - (i64)1) / g._jb;
+        i64 want = (i64)4 * (i64)Par.threads();
+        if (m * n * kk < (i64)65536)
+            want = (i64)1;
+        g._items = blocks < want ? blocks : want;
+        g._blocks = blocks;
+        if (alone)
+            g._items = (i64)1;
+        if (g._items <= (i64)1)
+            {
+            g._items = (i64)1;
+            g.lo = (i64)0;
+            g.hi = (i64)1;
+            g.run();
+            }
+        else
+            Par.runCpu((ParChunk*)g, (i64)0, g._items);
+        free(g._x);
+        g._x = (pointer)0;
+        return true;
+        }
+
     // A tensor's matrix product (tensor<T, 2>.matmul) on the CPU. The
     // compiler writes it as a par block over the storages' elements, which a
     // GPU runs as ParGemmGpu's tiles; where the runtime runs it on the CPU
@@ -540,6 +611,18 @@ class ParGemm : ParChunk
         u64 e = (u64)esz;
         i64 w = v[0];
         i64 kk = v[2];
+        // The whole of a skinny product (m or n up to 8): the skinny path,
+        // which reads B (or A) through its own view, with no copy (#914).
+        if (lo == (i64)0 && w > (i64)0 && hi % w == (i64)0 && kk > (i64)0)
+            {
+            i64 hm = hi / w;
+            if (hm <= (i64)8
+                && ParGemm.skinny(esz, a, v[3], v[4], v[5], b, v[6], v[8], v[7], c, v[9], v[10], v[11], hm, w, kk, alone))
+                return true;
+            if (w <= (i64)8 && hm > (i64)8
+                && ParGemm.skinny(esz, b, v[6], v[8], v[7], a, v[3], v[4], v[5], c, v[9], v[11], v[10], w, hm, kk, alone))
+                return true;
+            }
         i64 r0 = lo / w;
         i64 c0 = lo % w;
         i64 r1 = hi / w;
@@ -647,3 +730,204 @@ class ParGemm : ParChunk
         }
 #endif
     }
+
+#if PAR_MATMUL
+// ParGemm.skinny's work items: runs of outputs.
+class ParSkinny : ParChunk
+    {
+    u32 _esz;
+    pointer _x;     // x's rows, contiguous: m x kk
+    pointer _w;
+    i64 _ow;
+    i64 _jw;        // the weight's stride between outputs
+    i64 _kw;        // and along k
+    pointer _c;
+    i64 _oc;
+    i64 _yc;
+    i64 _jc;
+    i64 _m;
+    i64 _n;
+    i64 _kk;
+    i64 _jb;        // outputs a block
+    i64 _blocks;
+    i64 _items;
+
+    void run(void)
+        {
+        i64 b0 = lo * _blocks / _items;
+        i64 b1 = hi * _blocks / _items;
+        for (i64 b = b0; b < b1; b = b + (i64)1)
+            {
+            i64 j0 = b * _jb;
+            i64 j1 = j0 + _jb < _n ? j0 + _jb : _n;
+            if (_kw == (i64)1)
+                {
+                if (_esz == (u32)4)
+                    rows32(j0, j1);
+                else
+                    rows64(j0, j1);
+                }
+            else if (_esz == (u32)4)
+                cols32(j0, j1);
+            else
+                cols64(j0, j1);
+            }
+        }
+
+    // Row-contiguous weight, outputs [j0, j1): each its own chain over k,
+    // eight at a time sharing x's element.
+    void rows32(i64 j0, i64 j1)
+        {
+        f32* x = (f32*)_x;
+        f32* w = (f32*)_w;
+        f32* c = (f32*)_c;
+        // The sums of the block's outputs for each row, carried from one run
+        // of k to the next (the chain's order is k's): a run's eight rows of
+        // the weight stay in the cache while every row of x reads them.
+        f32 acc[64];
+        i64 kc = (i64)1024;
+        i64 j = j0;
+        while (j + (i64)8 <= j1)
+            {
+            f32* w0 = w + _ow + j * _jw;
+            for (i64 t = (i64)0; t < _m * (i64)8; t = t + (i64)1)
+                acc[t] = 0.0;
+            for (i64 k0 = (i64)0; k0 < _kk; k0 = k0 + kc)
+                {
+                i64 k1 = k0 + kc < _kk ? k0 + kc : _kk;
+                for (i64 i = (i64)0; i < _m; i = i + (i64)1)
+                    {
+                    f32* xr = x + i * _kk;
+                    f32* a = &acc[i * (i64)8];
+                    f32 s0 = a[0]; f32 s1 = a[1]; f32 s2 = a[2]; f32 s3 = a[3];
+                    f32 s4 = a[4]; f32 s5 = a[5]; f32 s6 = a[6]; f32 s7 = a[7];
+                    for (i64 k = k0; k < k1; k = k + (i64)1) : serial
+                        {
+                        f32 xv = xr[k];
+                        s0 = s0 + xv * w0[k];
+                        s1 = s1 + xv * w0[_jw + k];
+                        s2 = s2 + xv * w0[(i64)2 * _jw + k];
+                        s3 = s3 + xv * w0[(i64)3 * _jw + k];
+                        s4 = s4 + xv * w0[(i64)4 * _jw + k];
+                        s5 = s5 + xv * w0[(i64)5 * _jw + k];
+                        s6 = s6 + xv * w0[(i64)6 * _jw + k];
+                        s7 = s7 + xv * w0[(i64)7 * _jw + k];
+                        }
+                    a[0] = s0; a[1] = s1; a[2] = s2; a[3] = s3;
+                    a[4] = s4; a[5] = s5; a[6] = s6; a[7] = s7;
+                    }
+                }
+            for (i64 i = (i64)0; i < _m; i = i + (i64)1)
+                for (i64 t = (i64)0; t < (i64)8; t = t + (i64)1)
+                    c[_oc + i * _yc + (j + t) * _jc] = acc[i * (i64)8 + t];
+            j = j + (i64)8;
+            }
+        while (j < j1)
+            {
+            f32* wr = w + _ow + j * _jw;
+            for (i64 i = (i64)0; i < _m; i = i + (i64)1)
+                {
+                f32* xr = x + i * _kk;
+                f32 s = 0.0;
+                for (i64 k = (i64)0; k < _kk; k = k + (i64)1) : serial
+                    s = s + xr[k] * wr[k];
+                c[_oc + i * _yc + j * _jc] = s;
+                }
+            j = j + (i64)1;
+            }
+        }
+
+    void rows64(i64 j0, i64 j1)
+        {
+        f64* x = (f64*)_x;
+        f64* w = (f64*)_w;
+        f64* c = (f64*)_c;
+        for (i64 i = (i64)0; i < _m; i = i + (i64)1)
+            {
+            f64* xr = x + i * _kk;
+            for (i64 j = j0; j < j1; j = j + (i64)1)
+                {
+                f64* wr = w + _ow + j * _jw;
+                f64 s = 0.0d;
+                for (i64 k = (i64)0; k < _kk; k = k + (i64)1) : serial
+                    s = s + xr[k] * wr[k];
+                c[_oc + i * _yc + j * _jc] = s;
+                }
+            }
+        }
+
+    // Column-contiguous weight, outputs [j0, j1): along the outputs, each
+    // lane its own chain, the sums kept in a block of 256.
+    void cols32(i64 j0, i64 j1)
+        {
+        f32* x = (f32*)_x;
+        f32* w = (f32*)_w;
+        f32* c = (f32*)_c;
+        // Each row of the weight read once, for every row of x: the sums of
+        // the block's outputs, row by row, along the outputs.
+        f32 acc[2048];
+        i64 nj = j1 - j0;
+        for (i64 t = (i64)0; t < _m * nj; t = t + (i64)1)
+            acc[t] = 0.0;
+        for (i64 k = (i64)0; k < _kk; k = k + (i64)1) : serial
+            {
+            f32* wr = w + _ow + k * _kw + j0;
+            for (i64 i = (i64)0; i < _m; i = i + (i64)1) : serial
+                {
+                f32 xv = x[i * _kk + k];
+                f32* a = &acc[i * nj];
+                for (i64 t = (i64)0; t < nj; t = t + (i64)1)
+                    a[t] = a[t] + xv * wr[t];
+                }
+            }
+        for (i64 i = (i64)0; i < _m; i = i + (i64)1)
+            for (i64 t = (i64)0; t < nj; t = t + (i64)1)
+                c[_oc + i * _yc + (j0 + t) * _jc] = acc[i * nj + t];
+        }
+
+    void cols64(i64 j0, i64 j1)
+        {
+        f64* x = (f64*)_x;
+        f64* w = (f64*)_w;
+        f64* c = (f64*)_c;
+        // Each row of the weight read once, for every row of x: the sums of
+        // the block's outputs, row by row, along the outputs.
+        f64 acc[2048];
+        i64 nj = j1 - j0;
+        for (i64 t = (i64)0; t < _m * nj; t = t + (i64)1)
+            acc[t] = 0.0d;
+        for (i64 k = (i64)0; k < _kk; k = k + (i64)1) : serial
+            {
+            f64* wr = w + _ow + k * _kw + j0;
+            for (i64 i = (i64)0; i < _m; i = i + (i64)1) : serial
+                {
+                f64 xv = x[i * _kk + k];
+                f64* a = &acc[i * nj];
+                for (i64 t = (i64)0; t < nj; t = t + (i64)1)
+                    a[t] = a[t] + xv * wr[t];
+                }
+            }
+        for (i64 i = (i64)0; i < _m; i = i + (i64)1)
+            for (i64 t = (i64)0; t < nj; t = t + (i64)1)
+                c[_oc + i * _yc + (j0 + t) * _jc] = acc[i * nj + t];
+        }
+
+    ParChunk* copyChunk(void)
+        {
+        ParSkinny* g = new ParSkinny();
+        g._esz = _esz; g._x = _x; g._w = _w; g._ow = _ow; g._jw = _jw; g._kw = _kw;
+        g._c = _c; g._oc = _oc; g._yc = _yc; g._jc = _jc; g._m = _m; g._n = _n; g._kk = _kk;
+        g._jb = _jb; g._blocks = _blocks; g._items = _items;
+        return (ParChunk*)g;
+        }
+
+    void merge(ParChunk* other)
+        {
+        }
+
+    u8* parName(void)
+        {
+        return "matmul";
+        }
+    }
+#endif
