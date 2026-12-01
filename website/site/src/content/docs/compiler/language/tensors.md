@@ -409,9 +409,24 @@ add. Where the product runs decides which:
 | a Raspberry Pi 5's GPU (V3D) | separate (its fused multiply-add is not fused) |
 | arm64 CPU | fused (the matrix kernels, SME or NEON) |
 | x86-64 CPU | separate (the matrix kernel multiplies, then adds) |
+| a product with at most 8 rows or 8 columns whose other operand is row-contiguous (a transposed `[out, in]` weight), on the CPU | separate |
 | a product under 32768 multiply-adds | the target's rule for a plain loop under speed |
 
 WebGPU under Chrome on a Mac may flush subnormal values to zero.
+
+The skinny product behind [`Inference.linear`](/compiler/api/inference/), an
+f32 `x` of a few rows times the transpose of an f32, bf16 or f16 weight read
+where it lies, follows the goals too. Under accuracy each element is the
+chain above, k in order from +0.0, the weight widened to f32 exactly. Under
+speed it is summed in 64 lanes, an order a vector unit runs at its width:
+
+1. lane l is the chain from +0.0 of the products whose k is l modulo 64,
+   below the last whole multiple of 64;
+2. the remaining products, the last `k % 64`, are added to lanes 0, 1, 2, …
+   in order;
+3. the result is the 64 lanes added in order from +0.0.
+
+Every multiply and every add is rounded on its own in both orders.
 
 ### Where it runs
 

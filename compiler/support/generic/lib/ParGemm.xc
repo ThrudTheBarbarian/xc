@@ -424,7 +424,6 @@ class ParGemm : ParChunk
         return g._fail == (i32)0;
         }
 
-#if PAR_MATMUL
     // A skinny product (#914): out[i, j] = the sum over k of x[i, k] * w[j, k]
     // for m <= 8 rows of x, each element the k-ordered chain from +0.0 with
     // its multiply and add each rounded, as the tiles' exact loops; the
@@ -446,6 +445,8 @@ class ParGemm : ParChunk
             return false;
         ParSkinny* g = new ParSkinny();
         g._esz = esz;
+        g._wt = (u32)0;
+        g._lanes = false;
         g._w = w;
         g._ow = ow;
         g._jw = jw;
@@ -496,6 +497,76 @@ class ParGemm : ParChunk
         return true;
         }
 
+    // The skinny path for an f32 x and output with a weight of its own
+    // element (Inference.linear's x [m, in] times W [out, in]ᵀ, W in f32,
+    // bf16 or f16, read where it lies, widened in the registers): `wt` 0 f32,
+    // 1 bf16, 2 f16. The weight row-contiguous (k stride 1); any m (beyond 8
+    // the same chains, more of them). Each output the k-ordered chain from
+    // +0.0 of x times the widened weight, a multiply and an add each
+    // rounded. `how` bit 0, the block's goal is speed: the sum in 64 lanes
+    // instead, lane l the chain from +0.0 of the elements whose k is l
+    // modulo 64 below the last whole 64, the rest of k added to lanes 0, 1,
+    // ... in order, then the 64 lanes added in order from +0.0 (each multiply
+    // and add rounded): an order a vector unit runs at its width. False for
+    // another layout.
+    static bool skinnyW(u32 wt, pointer x, i64 ox, i64 yx, i64 kx, pointer w, i64 ow, i64 jw, i64 kw,
+                        pointer c, i64 oc, i64 yc, i64 jc, i64 m, i64 n, i64 kk, u32 how)
+        {
+        if (m <= (i64)0 || n <= (i64)0 || kw != (i64)1 || wt > (u32)2)
+            return false;
+        // Up to 8 rows of x a pass (the kernel's sums are 8 rows by 8 outputs).
+        for (i64 i0 = (i64)0; i0 < m; i0 = i0 + (i64)8)
+            {
+            i64 mm = m - i0 < (i64)8 ? m - i0 : (i64)8;
+            ParGemm.skinnyW8(wt, x, ox + i0 * yx, yx, kx, w, ow, jw, kw, c, oc + i0 * yc, yc, jc, mm, n, kk, how);
+            }
+        return true;
+        }
+
+    static void skinnyW8(u32 wt, pointer x, i64 ox, i64 yx, i64 kx, pointer w, i64 ow, i64 jw, i64 kw,
+                         pointer c, i64 oc, i64 yc, i64 jc, i64 m, i64 n, i64 kk, u32 how)
+        {
+        ParSkinny* g = new ParSkinny();
+        g._lanes = (how & (u32)1) != (u32)0;
+        g._esz = (u32)4;
+        g._wt = wt;
+        g._w = w;
+        g._ow = ow;
+        g._jw = jw;
+        g._kw = kw;
+        g._c = c;
+        g._oc = oc;
+        g._yc = yc;
+        g._jc = jc;
+        g._m = m;
+        g._n = n;
+        g._kk = kk;
+        g._x = malloc((u64)(m * (kk > (i64)0 ? kk : (i64)1)) * (u64)4);
+        if (g._x == (pointer)0)
+            return;
+        for (i64 i = (i64)0; i < m; i = i + (i64)1)
+            for (i64 k = (i64)0; k < kk; k = k + (i64)1)
+                *(u32*)((u8*)g._x + (u64)(i * kk + k) * (u64)4) = *(u32*)((u8*)x + (u64)(ox + i * yx + k * kx) * (u64)4);
+        // One work item a block of 8 outputs, on the CPU's threads directly
+        // (as the tensor operations run theirs): Par.run's choice of device
+        // cost a third of the time of a decode step's product.
+        g._jb = (i64)8;
+        g._blocks = (n + g._jb - (i64)1) / g._jb;
+        g._items = m * n * kk < (i64)65536 ? (i64)1 : g._blocks;
+        if (g._items <= (i64)1)
+            {
+            g._items = (i64)1;
+            g.lo = (i64)0;
+            g.hi = (i64)1;
+            g.run();
+            }
+        else
+            Par.runCpuShared((ParChunk*)g, (i64)0, g._items);
+        free(g._x);
+        g._x = (pointer)0;
+        }
+
+#if PAR_MATMUL
     // A tensor's matrix product (tensor<T, 2>.matmul) on the CPU. The
     // compiler writes it as a par block over the storages' elements, which a
     // GPU runs as ParGemmGpu's tiles; where the runtime runs it on the CPU
@@ -731,11 +802,12 @@ class ParGemm : ParChunk
 #endif
     }
 
-#if PAR_MATMUL
 // ParGemm.skinny's work items: runs of outputs.
 class ParSkinny : ParChunk
     {
     u32 _esz;
+    u32 _wt;        // the weight's element: 0 as x's, 1 bf16, 2 f16
+    bool _lanes;    // skinnyW's speed order: 64 lanes, then the lanes in order
     pointer _x;     // x's rows, contiguous: m x kk
     pointer _w;
     i64 _ow;
@@ -760,9 +832,22 @@ class ParSkinny : ParChunk
             {
             i64 j0 = b * _jb;
             i64 j1 = j0 + _jb < _n ? j0 + _jb : _n;
-            if (_kw == (i64)1)
+            if (_lanes)
                 {
-                if (_esz == (u32)4)
+                if (_wt == (u32)1)
+                    lanesBf(j0, j1);
+                else if (_wt == (u32)2)
+                    lanesH(j0, j1);
+                else
+                    lanes32(j0, j1);
+                }
+            else if (_kw == (i64)1)
+                {
+                if (_wt == (u32)1)
+                    rowsBf(j0, j1);
+                else if (_wt == (u32)2)
+                    rowsH(j0, j1);
+                else if (_esz == (u32)4)
                     rows32(j0, j1);
                 else
                     rows64(j0, j1);
@@ -790,6 +875,14 @@ class ParSkinny : ParChunk
         while (j + (i64)8 <= j1)
             {
             f32* w0 = w + _ow + j * _jw;
+            f32* p0 = w0 + (i64)0 * _jw;
+            f32* p1 = w0 + (i64)1 * _jw;
+            f32* p2 = w0 + (i64)2 * _jw;
+            f32* p3 = w0 + (i64)3 * _jw;
+            f32* p4 = w0 + (i64)4 * _jw;
+            f32* p5 = w0 + (i64)5 * _jw;
+            f32* p6 = w0 + (i64)6 * _jw;
+            f32* p7 = w0 + (i64)7 * _jw;
             for (i64 t = (i64)0; t < _m * (i64)8; t = t + (i64)1)
                 acc[t] = 0.0;
             for (i64 k0 = (i64)0; k0 < _kk; k0 = k0 + kc)
@@ -804,14 +897,14 @@ class ParSkinny : ParChunk
                     for (i64 k = k0; k < k1; k = k + (i64)1) : serial
                         {
                         f32 xv = xr[k];
-                        s0 = s0 + xv * w0[k];
-                        s1 = s1 + xv * w0[_jw + k];
-                        s2 = s2 + xv * w0[(i64)2 * _jw + k];
-                        s3 = s3 + xv * w0[(i64)3 * _jw + k];
-                        s4 = s4 + xv * w0[(i64)4 * _jw + k];
-                        s5 = s5 + xv * w0[(i64)5 * _jw + k];
-                        s6 = s6 + xv * w0[(i64)6 * _jw + k];
-                        s7 = s7 + xv * w0[(i64)7 * _jw + k];
+                        s0 = s0 + xv * p0[k];
+                        s1 = s1 + xv * p1[k];
+                        s2 = s2 + xv * p2[k];
+                        s3 = s3 + xv * p3[k];
+                        s4 = s4 + xv * p4[k];
+                        s5 = s5 + xv * p5[k];
+                        s6 = s6 + xv * p6[k];
+                        s7 = s7 + xv * p7[k];
                         }
                     a[0] = s0; a[1] = s1; a[2] = s2; a[3] = s3;
                     a[4] = s4; a[5] = s5; a[6] = s6; a[7] = s7;
@@ -835,6 +928,258 @@ class ParSkinny : ParChunk
                 }
             j = j + (i64)1;
             }
+        }
+
+    void rowsBf(i64 j0, i64 j1)
+        {
+        f32* x = (f32*)_x;
+        bf16* w = (bf16*)_w;
+        f32* c = (f32*)_c;
+        // The sums of the block's outputs for each row, carried from one run
+        // of k to the next (the chain's order is k's): a run's eight rows of
+        // the weight stay in the cache while every row of x reads them.
+        f32 acc[64];
+        i64 kc = (i64)1024;
+        i64 j = j0;
+        while (j + (i64)8 <= j1)
+            {
+            bf16* w0 = w + _ow + j * _jw;
+            bf16* p0 = w0 + (i64)0 * _jw;
+            bf16* p1 = w0 + (i64)1 * _jw;
+            bf16* p2 = w0 + (i64)2 * _jw;
+            bf16* p3 = w0 + (i64)3 * _jw;
+            bf16* p4 = w0 + (i64)4 * _jw;
+            bf16* p5 = w0 + (i64)5 * _jw;
+            bf16* p6 = w0 + (i64)6 * _jw;
+            bf16* p7 = w0 + (i64)7 * _jw;
+            for (i64 t = (i64)0; t < _m * (i64)8; t = t + (i64)1)
+                acc[t] = 0.0;
+            for (i64 k0 = (i64)0; k0 < _kk; k0 = k0 + kc)
+                {
+                i64 k1 = k0 + kc < _kk ? k0 + kc : _kk;
+                for (i64 i = (i64)0; i < _m; i = i + (i64)1)
+                    {
+                    f32* xr = x + i * _kk;
+                    f32* a = &acc[i * (i64)8];
+                    f32 s0 = a[0]; f32 s1 = a[1]; f32 s2 = a[2]; f32 s3 = a[3];
+                    f32 s4 = a[4]; f32 s5 = a[5]; f32 s6 = a[6]; f32 s7 = a[7];
+                    for (i64 k = k0; k < k1; k = k + (i64)1) : serial
+                        {
+                        f32 xv = xr[k];
+                        s0 = s0 + xv * (f32)p0[k];
+                        s1 = s1 + xv * (f32)p1[k];
+                        s2 = s2 + xv * (f32)p2[k];
+                        s3 = s3 + xv * (f32)p3[k];
+                        s4 = s4 + xv * (f32)p4[k];
+                        s5 = s5 + xv * (f32)p5[k];
+                        s6 = s6 + xv * (f32)p6[k];
+                        s7 = s7 + xv * (f32)p7[k];
+                        }
+                    a[0] = s0; a[1] = s1; a[2] = s2; a[3] = s3;
+                    a[4] = s4; a[5] = s5; a[6] = s6; a[7] = s7;
+                    }
+                }
+            for (i64 i = (i64)0; i < _m; i = i + (i64)1)
+                for (i64 t = (i64)0; t < (i64)8; t = t + (i64)1)
+                    c[_oc + i * _yc + (j + t) * _jc] = acc[i * (i64)8 + t];
+            j = j + (i64)8;
+            }
+        while (j < j1)
+            {
+            bf16* wr = w + _ow + j * _jw;
+            for (i64 i = (i64)0; i < _m; i = i + (i64)1)
+                {
+                f32* xr = x + i * _kk;
+                f32 s = 0.0;
+                for (i64 k = (i64)0; k < _kk; k = k + (i64)1) : serial
+                    s = s + xr[k] * (f32)wr[k];
+                c[_oc + i * _yc + j * _jc] = s;
+                }
+            j = j + (i64)1;
+            }
+        }
+
+    void rowsH(i64 j0, i64 j1)
+        {
+        f32* x = (f32*)_x;
+        f16* w = (f16*)_w;
+        f32* c = (f32*)_c;
+        // The sums of the block's outputs for each row, carried from one run
+        // of k to the next (the chain's order is k's): a run's eight rows of
+        // the weight stay in the cache while every row of x reads them.
+        f32 acc[64];
+        i64 kc = (i64)1024;
+        i64 j = j0;
+        while (j + (i64)8 <= j1)
+            {
+            f16* w0 = w + _ow + j * _jw;
+            f16* p0 = w0 + (i64)0 * _jw;
+            f16* p1 = w0 + (i64)1 * _jw;
+            f16* p2 = w0 + (i64)2 * _jw;
+            f16* p3 = w0 + (i64)3 * _jw;
+            f16* p4 = w0 + (i64)4 * _jw;
+            f16* p5 = w0 + (i64)5 * _jw;
+            f16* p6 = w0 + (i64)6 * _jw;
+            f16* p7 = w0 + (i64)7 * _jw;
+            for (i64 t = (i64)0; t < _m * (i64)8; t = t + (i64)1)
+                acc[t] = 0.0;
+            for (i64 k0 = (i64)0; k0 < _kk; k0 = k0 + kc)
+                {
+                i64 k1 = k0 + kc < _kk ? k0 + kc : _kk;
+                for (i64 i = (i64)0; i < _m; i = i + (i64)1)
+                    {
+                    f32* xr = x + i * _kk;
+                    f32* a = &acc[i * (i64)8];
+                    f32 s0 = a[0]; f32 s1 = a[1]; f32 s2 = a[2]; f32 s3 = a[3];
+                    f32 s4 = a[4]; f32 s5 = a[5]; f32 s6 = a[6]; f32 s7 = a[7];
+                    for (i64 k = k0; k < k1; k = k + (i64)1) : serial
+                        {
+                        f32 xv = xr[k];
+                        s0 = s0 + xv * (f32)p0[k];
+                        s1 = s1 + xv * (f32)p1[k];
+                        s2 = s2 + xv * (f32)p2[k];
+                        s3 = s3 + xv * (f32)p3[k];
+                        s4 = s4 + xv * (f32)p4[k];
+                        s5 = s5 + xv * (f32)p5[k];
+                        s6 = s6 + xv * (f32)p6[k];
+                        s7 = s7 + xv * (f32)p7[k];
+                        }
+                    a[0] = s0; a[1] = s1; a[2] = s2; a[3] = s3;
+                    a[4] = s4; a[5] = s5; a[6] = s6; a[7] = s7;
+                    }
+                }
+            for (i64 i = (i64)0; i < _m; i = i + (i64)1)
+                for (i64 t = (i64)0; t < (i64)8; t = t + (i64)1)
+                    c[_oc + i * _yc + (j + t) * _jc] = acc[i * (i64)8 + t];
+            j = j + (i64)8;
+            }
+        while (j < j1)
+            {
+            f16* wr = w + _ow + j * _jw;
+            for (i64 i = (i64)0; i < _m; i = i + (i64)1)
+                {
+                f32* xr = x + i * _kk;
+                f32 s = 0.0;
+                for (i64 k = (i64)0; k < _kk; k = k + (i64)1) : serial
+                    s = s + xr[k] * (f32)wr[k];
+                c[_oc + i * _yc + j * _jc] = s;
+                }
+            j = j + (i64)1;
+            }
+        }
+
+    // skinnyW's speed order (its comment): per output and row, 64 lanes
+    // along k, then the lanes in order.
+    void lanes32(i64 j0, i64 j1)
+        {
+        f32* x_ = (f32*)_x;
+        f32* w_ = (f32*)_w;
+        f32* o_ = (f32*)_c;
+        u64 rows_ = (u64)_m;
+        u64 k_ = (u64)_kk;
+        u64 wr_ = (u64)_jw;
+        u64 kb = k_ - k_ % 64;
+        f32* acc = new f32[64];
+        for (i64 it = j0; it < j1; it++)
+            {
+            f32* wrow = w_ + (u64)_ow + (u64)it * wr_;
+            for (u64 r = 0; r < rows_; r++)
+                {
+                f32* xrow = x_ + r * k_;
+                for (u64 l = 0; l < 64; l++)
+                    acc[l] = 0.0;
+                for (u64 j = 0; j < kb; j = j + 64)
+                    {
+                    f32* xs = xrow + j;
+                    f32* ws = wrow + j;
+                    for (u64 l = 0; l < 64; l++)
+                        acc[l] = acc[l] + xs[l] * ws[l];
+                    }
+                for (u64 j = kb; j < k_; j++)
+                    acc[j - kb] = acc[j - kb] + xrow[j] * wrow[j];
+                f32 s = 0.0;
+                for (u64 l = 0; l < 64; l++)
+                    s = s + acc[l];
+                o_[_oc + (i64)r * _yc + it * _jc] = s;
+                }
+            }
+        delete acc;
+        }
+
+    // skinnyW's speed order (its comment): per output and row, 64 lanes
+    // along k, then the lanes in order.
+    void lanesBf(i64 j0, i64 j1)
+        {
+        f32* x_ = (f32*)_x;
+        bf16* w_ = (bf16*)_w;
+        f32* o_ = (f32*)_c;
+        u64 rows_ = (u64)_m;
+        u64 k_ = (u64)_kk;
+        u64 wr_ = (u64)_jw;
+        u64 kb = k_ - k_ % 64;
+        f32* acc = new f32[64];
+        for (i64 it = j0; it < j1; it++)
+            {
+            bf16* wrow = w_ + (u64)_ow + (u64)it * wr_;
+            for (u64 r = 0; r < rows_; r++)
+                {
+                f32* xrow = x_ + r * k_;
+                for (u64 l = 0; l < 64; l++)
+                    acc[l] = 0.0;
+                for (u64 j = 0; j < kb; j = j + 64)
+                    {
+                    f32* xs = xrow + j;
+                    bf16* ws = wrow + j;
+                    for (u64 l = 0; l < 64; l++)
+                        acc[l] = acc[l] + xs[l] * (f32)ws[l];
+                    }
+                for (u64 j = kb; j < k_; j++)
+                    acc[j - kb] = acc[j - kb] + xrow[j] * (f32)wrow[j];
+                f32 s = 0.0;
+                for (u64 l = 0; l < 64; l++)
+                    s = s + acc[l];
+                o_[_oc + (i64)r * _yc + it * _jc] = s;
+                }
+            }
+        delete acc;
+        }
+
+    // skinnyW's speed order (its comment): per output and row, 64 lanes
+    // along k, then the lanes in order.
+    void lanesH(i64 j0, i64 j1)
+        {
+        f32* x_ = (f32*)_x;
+        f16* w_ = (f16*)_w;
+        f32* o_ = (f32*)_c;
+        u64 rows_ = (u64)_m;
+        u64 k_ = (u64)_kk;
+        u64 wr_ = (u64)_jw;
+        u64 kb = k_ - k_ % 64;
+        f32* acc = new f32[64];
+        for (i64 it = j0; it < j1; it++)
+            {
+            f16* wrow = w_ + (u64)_ow + (u64)it * wr_;
+            for (u64 r = 0; r < rows_; r++)
+                {
+                f32* xrow = x_ + r * k_;
+                for (u64 l = 0; l < 64; l++)
+                    acc[l] = 0.0;
+                for (u64 j = 0; j < kb; j = j + 64)
+                    {
+                    f32* xs = xrow + j;
+                    f16* ws = wrow + j;
+                    for (u64 l = 0; l < 64; l++)
+                        acc[l] = acc[l] + xs[l] * (f32)ws[l];
+                    }
+                for (u64 j = kb; j < k_; j++)
+                    acc[j - kb] = acc[j - kb] + xrow[j] * (f32)wrow[j];
+                f32 s = 0.0;
+                for (u64 l = 0; l < 64; l++)
+                    s = s + acc[l];
+                o_[_oc + (i64)r * _yc + it * _jc] = s;
+                }
+            }
+        delete acc;
         }
 
     void rows64(i64 j0, i64 j1)
@@ -915,7 +1260,7 @@ class ParSkinny : ParChunk
     ParChunk* copyChunk(void)
         {
         ParSkinny* g = new ParSkinny();
-        g._esz = _esz; g._x = _x; g._w = _w; g._ow = _ow; g._jw = _jw; g._kw = _kw;
+        g._esz = _esz; g._wt = _wt; g._lanes = _lanes; g._x = _x; g._w = _w; g._ow = _ow; g._jw = _jw; g._kw = _kw;
         g._c = _c; g._oc = _oc; g._yc = _yc; g._jc = _jc; g._m = _m; g._n = _n; g._kk = _kk;
         g._jb = _jb; g._blocks = _blocks; g._items = _items;
         return (ParChunk*)g;
@@ -930,4 +1275,3 @@ class ParSkinny : ParChunk
         return "matmul";
         }
     }
-#endif
