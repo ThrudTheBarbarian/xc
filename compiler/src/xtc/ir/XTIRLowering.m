@@ -15736,6 +15736,8 @@ static const NSUInteger kVarargSlotBytes = 8;
         save[@"heapLen"] = self.heapArrayLengthByLocal[name];
     if (self.arrayLocalElementType[name])
         save[@"arrElem"] = self.arrayLocalElementType[name];
+    if (self.valueClassLocals[name])
+        save[@"valueClass"] = self.valueClassLocals[name];
     frame[name] = save;
     }
 
@@ -15801,6 +15803,10 @@ static const NSUInteger kVarargSlotBytes = 8;
             self.arrayLocalElementType[name] = save[@"arrElem"];
         else
             [self.arrayLocalElementType removeObjectForKey:name];
+        if (save[@"valueClass"])
+            self.valueClassLocals[name] = save[@"valueClass"];
+        else
+            [self.valueClassLocals removeObjectForKey:name];
         }
     }
 
@@ -17525,6 +17531,16 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
     // instances: from here on it is THIS declaration's class (#551).
     if (pl && self.valueClassLocals[node.varName] && [self valueClassForASTType:node.declaredType])
         self.valueClassLocals[node.varName] = [self valueClassForASTType:node.declaredType];
+    // A name declared as an instance in one block and as anything else in
+    // another (#893): the slot is the instance's, so this declaration is an
+    // ordinary local until its scope closes, which restores the instance.
+    else if (pl && self.valueClassLocals[node.varName])
+        {
+        [self.valueClassLocals removeObjectForKey:node.varName];
+        [self.pinnedLocals removeObjectForKey:node.varName];
+        [self.pinnedLocalASTType removeObjectForKey:node.varName];
+        pl = nil;
+        }
     if (pl)
         {
         // `<ValueClass> b = recv.clone()` where recv's class has no

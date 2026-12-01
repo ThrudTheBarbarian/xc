@@ -1,0 +1,19 @@
+tensor q 3
+try q 7 9 7, boxes 1
+boxes 0
+pair q 4 5
+block q 11 12 11, boxes 1
+boxes 0
+tensor q 6
+block q 13 14 13, boxes 1
+boxes 0
+pointer q 21 21, boxes 1
+pair q 22
+boxes 0
+pair q 30
+box q 40 40, boxes 1
+pair q.b 50 q.a 0
+pair q 31
+box q 41 41, boxes 1
+pair q.b 51 q.a 0
+boxes 0

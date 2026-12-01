@@ -208,6 +208,7 @@ class ClassInfo
     Object* _strongPin;    // _strongPins entry (bug 584)
     Object* _heapLen;      // _heapArrayLen entry
     Object* _arrElem;      // _arrayElem entry
+    Object* _vclass;       // _valueClass entry (#893)
 
     void init(void)
         {
@@ -224,6 +225,7 @@ class ClassInfo
         _strongPin = (Object*)0;
         _heapLen = (Object*)0;
         _arrElem = (Object*)0;
+        _vclass = (Object*)0;
         }
     String* name(void)
         {
@@ -328,6 +330,14 @@ class ClassInfo
     void setArrElem(Object* v)
         {
         _arrElem = v;
+        }
+    Object* vclass(void)
+        {
+        return _vclass;
+        }
+    void setVclass(Object* v)
+        {
+        _vclass = v;
         }
     }
 
@@ -10909,6 +10919,17 @@ class ClassInfo
         // instances: from here on it is THIS declaration's class (#551).
         if (pin != 0 && _valueClass.get((Hashable*)n.name()) != 0 && valueClassOf(n.op()) != 0)
             _valueClass.set((Hashable*)n.name(), (Object*)valueClassOf(n.op()));
+        // A name declared as an instance in one block and as anything else
+        // in another (#893): the slot is the instance's, so this declaration
+        // is an ordinary local until its scope closes, which restores the
+        // instance. As the reference.
+        else if (pin != 0 && _valueClass.get((Hashable*)n.name()) != 0)
+            {
+            _valueClass.remove((Hashable*)n.name());
+            _pins.remove((Hashable*)n.name());
+            _pinAst.remove((Hashable*)n.name());
+            pin = (IRPinned*)0;
+            }
         if (pin != 0)
             {
             // A STACK instance is made into an object here rather than
@@ -15306,6 +15327,7 @@ class ClassInfo
         sv.setStrongPin(_strongPins.get((Hashable*)name));
         sv.setHeapLen(hl);
         sv.setArrElem(ae);
+        sv.setVclass(_valueClass.get((Hashable*)name));
         frame.add((Object*)sv);
         }
 
@@ -15364,6 +15386,10 @@ class ClassInfo
                 _arrayElem.set((Hashable*)name, sv.arrElem());
             else
                 _arrayElem.remove((Hashable*)name);
+            if (sv.vclass() != 0)
+                _valueClass.set((Hashable*)name, sv.vclass());
+            else
+                _valueClass.remove((Hashable*)name);
             }
         }
 
