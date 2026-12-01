@@ -1892,44 +1892,53 @@ class X86_64
             store((u8)'a', n.res());
             return;
             }
-        // Narrower than 64 bits the operand is only read, so from its own
-        // home; the 64-bit forms subtract in xmm0.
+        // An out-of-range conversion saturates to the type's end, and NaN
+        // gives 0 (owner, 2026-12-01). cvtt* gives one "indefinite" value
+        // (-2^63) for NaN and for anything out of its range: the fix-ups test
+        // the value itself, in xmm0. As the reference.
+        loadF(src, String.withCString("xmm0"));
+        // 2^63 in the source's format, into xmm1.
+        if (d)
+            _out.appendCString("\tmovabs\trcx, 0x43E0000000000000\n\tmovq\txmm1, rcx\n");
+        else
+            _out.appendCString("\tmov\tecx, 0x5F000000\n\tmovd\txmm1, ecx\n");
         if (rw < (u32)8)
             {
-            String* S = fsrcForStore(src);
-            _out.appendFormat("\tcvtt%s2si\trax, %s\n", sfx, S.cString());
-            if (sgn)
-                _out.appendCString(rw == (u32)1 ? "\tmovsx\trcx, al\n" : rw == (u32)2 ? "\tmovsx\trcx, ax\n" : "\tmovsxd\trcx, eax\n");
-            else
-                _out.appendCString(rw == (u32)1 ? "\tmovzx\tecx, al\n" : rw == (u32)2 ? "\tmovzx\tecx, ax\n" : "\tmov\tecx, eax\n");
-            _out.appendCString("\txor\tedx, edx\n\tcmp\trax, rcx\n\tcmovne\trax, rdx\n");
+            // Converted at 64 bits, exact below 2^63, then clamped to the
+            // width; 2^63 and up its maximum; NaN 0.
+            i64 hi = sgn ? (rw == (u32)1 ? (i64)127 : rw == (u32)2 ? (i64)32767 : (i64)2147483647)
+                         : (rw == (u32)1 ? (i64)255 : rw == (u32)2 ? (i64)65535 : (i64)4294967295);
+            i64 lo = sgn ? (rw == (u32)1 ? (i64)-128 : rw == (u32)2 ? (i64)-32768 : (i64)-2147483648) : (i64)0;
+            String* mh = hi > (i64)2147483647 ? String.withFormat("\tmov\tecx, %ld\n", hi)
+                                              : String.withFormat("\tmov\trcx, %ld\n", hi);
+            _out.appendFormat("\tcvtt%s2si\trax, xmm0\n", sfx);
+            _out.appendFormat("%s\tcmp\trax, rcx\n\tcmovg\trax, rcx\n", mh.cString());
+            _out.appendFormat("\tmov\trcx, %ld\n\tcmp\trax, rcx\n\tcmovl\trax, rcx\n", lo);
+            _out.appendFormat("\tucomi%s\txmm0, xmm1\n%s\tcmovae\trax, rcx\n", sfx, mh.cString());
+            _out.appendFormat("\txor\tecx, ecx\n\tucomi%s\txmm0, xmm0\n\tcmovp\trax, rcx\n", sfx);
             store((u8)'a', n.res());
             return;
             }
-        loadF(src, String.withCString("xmm0"));
-        // The bit pattern of -2^63 (signed) or 2^63 (unsigned) in the
-        // source's format, into xmm1.
-        if (d)
-            _out.appendFormat("\tmovabs\trcx, %s\n\tmovq\txmm1, rcx\n",
-                              sgn ? "0xC3E0000000000000" : "0x43E0000000000000");
-        else
-            _out.appendFormat("\tmov\tecx, %s\n\tmovd\txmm1, ecx\n", sgn ? "0xDF000000" : "0x5F000000");
         if (sgn)
             {
-            // Equal to -2^63 and ordered: a NaN sets ZF as well, and PF with it.
+            // -2^63 and below are the indefinite value already; 2^63 and up
+            // the maximum; NaN 0.
             _out.appendFormat("\tcvtt%s2si\trax, xmm0\n", sfx);
-            _out.appendCString("\tmovabs\trdx, 0x8000000000000000\n\txor\tecx, ecx\n");
-            _out.appendCString("\tcmp\trax, rdx\n\tcmove\trax, rcx\n");
-            _out.appendFormat("\tucomi%s\txmm0, xmm1\n\tcmove\trax, rdx\n\tcmovp\trax, rcx\n", sfx);
+            _out.appendFormat("\tucomi%s\txmm0, xmm1\n\tmovabs\trcx, 0x7FFFFFFFFFFFFFFF\n\tcmovae\trax, rcx\n", sfx);
+            _out.appendFormat("\txor\tecx, ecx\n\tucomi%s\txmm0, xmm0\n\tcmovp\trax, rcx\n", sfx);
             store((u8)'a', n.res());
             return;
             }
+        // u64: below 2^63 directly (a negative or NaN gives the indefinite
+        // value, negative: 0); from 2^63 less 2^63, with the top bit set
+        // again; 2^64 and up the maximum.
         _out.appendFormat("\tucomi%s\txmm0, xmm1\n\tsetae\tdl\n", sfx);
         _out.appendFormat("\tcvtt%s2si\trax, xmm0\n", sfx);
         _out.appendCString("\txor\tecx, ecx\n\ttest\trax, rax\n\tcmovs\trax, rcx\n");
         _out.appendFormat("\tsub%s\txmm0, xmm1\n\tcvtt%s2si\trcx, xmm0\n", sfx, sfx);
         _out.appendCString("\tbtc\trcx, 63\n");
         _out.appendCString("\ttest\tdl, dl\n\tcmovne\trax, rcx\n");
+        _out.appendFormat("\tucomi%s\txmm0, xmm1\n\tmov\trcx, -1\n\tcmovae\trax, rcx\n", sfx);
         store((u8)'a', n.res());
         }
 

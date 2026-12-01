@@ -6,7 +6,7 @@
 # `o[i] = (i32)f[i]` stayed scalar. Now I32/U32 <-> F32 conversions vectorise
 # on arm64 and x86-64: signed through scvtf/fcvtzs (cvtdq2ps/cvttps2dq), the
 # unsigned forms built from them, and xc's rule that an out-of-range float
-# converts to 0 (spec 3.1) kept by a lane mask. Checked: each direction over
+# saturates and NaN gives 0 (spec 3.1) kept by lane fix-ups. Checked: each direction over
 # the edges (both sides of each range limit, -0.5, NaN and the infinities,
 # u32 values above 2^31, values that round) prints at -O3 what the scalar
 # loop prints at -O0, with both compilers; each loop is vector code; and an

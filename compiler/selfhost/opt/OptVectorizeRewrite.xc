@@ -2048,15 +2048,18 @@
 
     // A conversion between 32-bit integer and float lanes (#27). The back ends
     // convert signed lanes both ways (scvtf/fcvtzs, cvtdq2ps/cvttps2dq); the
-    // unsigned forms and xc's rule that an out-of-range float converts to 0
-    // (spec 3.1, where the lane instruction saturates or gives 2^31) are
-    // built here from lane ops every such back end has:
+    // unsigned forms and xc's rule that an out-of-range float saturates to
+    // the type's end and NaN gives 0 (spec 3.1; a lane instruction saturates,
+    // or gives -2^31 for all of them) are built here from lane ops every such
+    // back end has:
     //   UIToFp: the high and low 16 bits converted apart, hi * 65536 + lo,
     //           one rounding of an exact sum, as ucvtf rounds;
-    //   FpToSI: the result kept where -2^31 <= x < 2^31 (NaN fails both);
+    //   FpToSI: 2^31 and up the maximum (-2^31 and below give -2^31
+    //           already); a NaN lane (x != x) 0;
     //   FpToUI: x >= 2^31 converts x - 2^31 and sets the top bit back, the
-    //           rest converts as signed; kept where -1 < x < 2^32.
-    // An unchecked conversion (C's casts) leaves the range test out.
+    //           rest converts as signed; 2^32 and up the maximum; kept where
+    //           x > -1 (0 below, and for NaN).
+    // An unchecked conversion (C's casts) leaves the range fix-ups out.
     final void vecApplyConv(IRInsn* n, VecCand* c, IRBlock* entry)
         {
         u16 oc = n.opc();
@@ -2085,12 +2088,13 @@
             r = self.vecPut1("VFpToSI", rty, IROperand.useVal(a), (IROperand*)0, n);
             if (!unchecked)
                 {
-                IROperand* lo = self.vecConstSplat(entry, sl, IROperand.immF(String.withCString("c1e0000000000000"), sl), c);
                 IROperand* hi = self.vecConstSplat(entry, sl, IROperand.immF(String.withCString("41e0000000000000"), sl), c);
-                IRValue* m1 = self.vecPutCmp("OGE", rty, a, lo, n);
-                IRValue* m2 = self.vecPutCmp("OLT", rty, a, hi, n);
-                IRValue* m = self.vecPut1("VAnd", rty, IROperand.useVal(m1), IROperand.useVal(m2), n);
-                r = self.vecPut1("VAnd", rty, IROperand.useVal(r), IROperand.useVal(m), n);
+                IROperand* imax = self.vecConstSplat(entry, rl, IROperand.immI((i64)2147483647, rl), c);
+                IRValue* big = self.vecPutCmp("OGE", rty, a, hi, n);
+                IRValue* sat = self.vecPut1("VBsl", rty, IROperand.useVal(big), imax, n);
+                ((IRInsn*)_vecBody.get(_vecBody.count() - (u32)1)).add(IROperand.useVal(r));
+                IRValue* ok = self.vecPutCmp("OEQ", rty, a, IROperand.useVal(a), n);
+                r = self.vecPut1("VAnd", rty, IROperand.useVal(sat), IROperand.useVal(ok), n);
                 }
             }
         else
@@ -2108,10 +2112,12 @@
                 {
                 IROperand* m1k = self.vecConstSplat(entry, sl, IROperand.immF(String.withCString("bff0000000000000"), sl), c);
                 IROperand* t32 = self.vecConstSplat(entry, sl, IROperand.immF(String.withCString("41f0000000000000"), sl), c);
-                IRValue* m1 = self.vecPutCmp("OGT", rty, a, m1k, n);
-                IRValue* m2 = self.vecPutCmp("OLT", rty, a, t32, n);
-                IRValue* m = self.vecPut1("VAnd", rty, IROperand.useVal(m1), IROperand.useVal(m2), n);
-                r = self.vecPut1("VAnd", rty, IROperand.useVal(r), IROperand.useVal(m), n);
+                IROperand* umax = self.vecConstSplat(entry, rl, IROperand.immI((i64)4294967295, rl), c);
+                IRValue* big = self.vecPutCmp("OGE", rty, a, t32, n);
+                IRValue* sat = self.vecPut1("VBsl", rty, IROperand.useVal(big), umax, n);
+                ((IRInsn*)_vecBody.get(_vecBody.count() - (u32)1)).add(IROperand.useVal(r));
+                IRValue* pos = self.vecPutCmp("OGT", rty, a, m1k, n);
+                r = self.vecPut1("VAnd", rty, IROperand.useVal(sat), IROperand.useVal(pos), n);
                 }
             }
         _vecMap.set((Hashable*)n.res(), (Object*)r);

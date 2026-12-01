@@ -1572,8 +1572,9 @@ static NSString *padLeft(NSString *s, NSUInteger width) {
 }
 
 // MECH CVT, float source, always to i64 so every destination width sees the
-// whole truncated value. A narrower destination then keeps it only if it fits,
-// and is 0 otherwise, as on every other target.
+// whole truncated value; CVT saturates to the i64 range and gives 0 for NaN.
+// A narrower destination keeps it if it fits, and is its own end on the
+// value's side otherwise (LANGUAGE-SPEC §3.1). As the port.
 + (void)emitMechFpToInt:(XTIRInsn *)insn floatWidth:(NSUInteger)fw intWidth:(NSUInteger)iw
                  signed:(BOOL)sgn ctx:(XT6502FnCtx *)ctx {
     NSMutableString *o = ctx.out;
@@ -1591,9 +1592,12 @@ static NSString *padLeft(NSString *s, NSUInteger width) {
                 (unsigned)(0x4050 + iw - 1), l, l];
         for (NSUInteger b = iw; b < 8; b++)
             [o appendFormat:@"    CPX $%04X\n    BNE .Lfi%lu_z\n", (unsigned)(0x4050 + b), l];
-        [o appendFormat:@"    JMP .Lfi%lu_k\n.Lfi%lu_z:\n    LDA #$00\n", l, l];
+        [o appendFormat:@"    JMP .Lfi%lu_k\n.Lfi%lu_z:\n    LDA $4057\n    BMI .Lfi%lu_n\n", l, l, l];
         for (NSUInteger b = 0; b < iw; b++)
-            [o appendFormat:@"    STA $%04X\n", (unsigned)(0x4050 + b)];
+            [o appendFormat:@"    LDA #$%@\n    STA $%04X\n", (sgn && b == iw - 1) ? @"7F" : @"FF", (unsigned)(0x4050 + b)];
+        [o appendFormat:@"    JMP .Lfi%lu_k\n.Lfi%lu_n:\n", l, l];
+        for (NSUInteger b = 0; b < iw; b++)
+            [o appendFormat:@"    LDA #$%@\n    STA $%04X\n", (sgn && b == iw - 1) ? @"80" : @"00", (unsigned)(0x4050 + b)];
         [o appendFormat:@".Lfi%lu_k:\n", l];
     }
     [self mechResult:insn slot:2 bytes:iw ctx:ctx];
@@ -1623,7 +1627,10 @@ static NSString *padLeft(NSString *s, NSUInteger width) {
     [self mechOpWord:2 b0:(3 << 6) | 0x20 s1:3 s2:srcType dst:3 ctx:ctx];
     [self mechOpWord:3 b0:st | 0x0A s1:0 s2:1 dst:4 ctx:ctx];
     [self mechRun:4 ctx:ctx];
-    [o appendFormat:@"    LDA $4060\n    CMP #$FF\n    BNE .Lfu%lu_h\n", l];
+    // CMP gives -1 below 2^63, 1 above, and 0 for 2^63 itself and for NaN:
+    // the low conversion tells those two apart (INT64_MAX, 0). As the port.
+    [o appendFormat:@"    LDA $4060\n    CMP #$FF\n    BEQ .Lfu%lu_l\n    CMP #$00\n    BNE .Lfu%lu_h\n", l, l];
+    [o appendFormat:@"    LDA $4057\n    CMP #$7F\n    BEQ .Lfu%lu_h\n    JMP .Lfu%lu_k\n.Lfu%lu_l:\n", l, l, l];
     [o appendFormat:@"    LDA $4057\n    BPL .Lfu%lu_k\n    LDA #$00\n", l];
     for (unsigned b = 0; b < 8; b++)
         [o appendFormat:@"    STA $%04X\n", 0x4050 + b];

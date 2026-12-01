@@ -273,8 +273,9 @@ i64 asI64(void)
 u64 asU64(void)
 ```
 The full 64-bit integer view. `asI64` is a conversion point: on a float `Number`
-it converts via the `(i64)f64` cast (truncate toward zero, saturate to 0 on
-overflow), caches the result, and returns the cached value on later calls.
+it converts via the `(i64)f64` cast (truncate toward zero, saturating to the
+`i64` range, with NaN giving 0), caches the result, and returns the cached value
+on later calls.
 
 ### asFloat / asDouble
 ```c

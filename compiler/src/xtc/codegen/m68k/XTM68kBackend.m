@@ -3311,20 +3311,20 @@ static NSString* m68kRefusePredicate(int p, NSString* dflt)
                                   ro.intValue, ro.intValue + 4];
             break;
             }
-        // A narrow result (8 to 32 bits) is the 64-bit truncation, kept only
-        // when it fits the destination and 0 otherwise (LANGUAGE-SPEC §3.1,
-        // what arm64 and xt6502 give). Neither 32-bit conversion can decide
-        // that: the 68881's fmove.l saturates to INT_MAX/INT_MIN, the soft
-        // __fixdfsi is a signed cast, and a u32 needs the range up to 2^32
-        // with a negative value giving 0. So the value is formed as an i64 in
-        // d0:d1 (high:low) and range-checked for the destination's width and
+        // A narrow result (8 to 32 bits) is the 64-bit truncation when it
+        // fits the destination, and the destination's end on the value's side
+        // otherwise (LANGUAGE-SPEC §3.1: out of range saturates, NaN gives 0).
+        // Neither 32-bit conversion can decide that: the soft __fixdfsi is a
+        // signed cast, and a u32 needs the range up to 2^32 with a negative
+        // value giving 0. So the value is formed as an i64 in d0:d1
+        // (high:low) and range-checked for the destination's width and
         // signedness.
         //
         // With the 68881, a magnitude below 2^31 (biased exponent under
         // bias+31) converts exactly in hardware; fintrz truncates whatever the
-        // FPCR rounding mode is. Anything larger, and every soft-float
-        // conversion, goes through __fix{d,s}fdi, which gives 0 outside the
-        // i64 range.
+        // FPCR rounding mode is. Anything larger, NaN, and every soft-float
+        // conversion, goes through __fix{d,s}fdi, which saturates to the i64
+        // range and gives 0 for NaN.
         // Labels from the module sequence, not the value id: an id is not
         // stable across a dump-and-reparse of the IR.
         int vid = gLabelSeq++;
@@ -3375,8 +3375,13 @@ static NSString* m68kRefusePredicate(int p, NSString* dflt)
                 [out appendFormat:@"\tmove.l\td1,d2\n\tand.l\t#%@,d2\n\tbne.s\t.fsat%d\n",
                                   (W == 1) ? @"$ffffff00" : @"$ffff0000", vid];
             }
-        [out appendFormat:@"\tmove.l\td1,d0\n\tbra.s\t.fsd%d\n.fsat%d:\n\tmoveq\t#0,d0\n.fsd%d:\n",
-                          vid, vid, vid];
+        // Out of range: the type's end on the side of the value's sign (d0,
+        // the high long), as LANGUAGE-SPEC §3.1 says. As the port.
+        NSString* hi = sgn ? (W == 1 ? @"$7f" : W == 2 ? @"$7fff" : @"$7fffffff")
+                           : (W == 1 ? @"$ff" : W == 2 ? @"$ffff" : @"$ffffffff");
+        NSString* lo = sgn ? (W == 1 ? @"$ffffff80" : W == 2 ? @"$ffff8000" : @"$80000000") : @"0";
+        [out appendFormat:@"\tmove.l\td1,d0\n\tbra.s\t.fsd%d\n.fsat%d:\n\ttst.l\td0\n\tbmi.s\t.fsn%d\n\tmove.l\t#%@,d0\n\tbra.s\t.fsd%d\n.fsn%d:\n\tmove.l\t#%@,d0\n.fsd%d:\n",
+                          vid, vid, vid, hi, vid, vid, lo, vid];
         [self storeReg:@"d0" toResult:insn.result slots:slots into:out];
         break;
         }

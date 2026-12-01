@@ -2512,6 +2512,24 @@ class Wasm32
                              Wasm32.is64Ty(res.ty()) ? "i64" : "i32",
                              (st != 0 && IRType.is(st, tyF32)) ? "f32" : "f64",
                              op == opFpToSI ? "s" : "u");
+            // trunc_sat saturates to the 32- or 64-bit range and gives 0 for
+            // NaN (spec 3.1); an 8- or 16-bit result clamps that to its own
+            // range, in the result local. As the reference.
+            u32 w = Wasm32.leafWidth(res.ty());
+            bool sgn = op == opFpToSI;
+            if (w == (u32)1 || w == (u32)2) {
+                u32 v = vnum(res.pid());
+                i32 hi = sgn ? (w == (u32)1 ? (i32)127 : (i32)32767) : (w == (u32)1 ? (i32)255 : (i32)65535);
+                out.appendFormat("    local.set $v%lu\n", v);
+                out.appendFormat("    i32.const %ld\n    local.get $v%lu\n    local.get $v%lu\n    i32.const %ld\n    i32.%s\n    select\n    local.set $v%lu\n",
+                                 hi, v, v, hi, sgn ? "gt_s" : "gt_u", v);
+                if (sgn) {
+                    i32 lo = w == (u32)1 ? (i32)-128 : (i32)-32768;
+                    out.appendFormat("    i32.const %ld\n    local.get $v%lu\n    local.get $v%lu\n    i32.const %ld\n    i32.lt_s\n    select\n    local.set $v%lu\n",
+                                     lo, v, v, lo, v);
+                }
+                return true;
+            }
             setResult(res, true, out);
             return true;
         }

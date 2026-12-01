@@ -544,7 +544,7 @@ class Number<Comparable, Hashable>
             {
             // _i is stale — the canonical slot must be _f. Convert
             // via the language-level (i64)double cast: truncate
-            // toward zero, saturate to 0 on overflow.
+            // toward zero, saturating to the i64 range (NaN gives 0).
             _i = (i64)_f;
             _valid = _valid | (u8)$01;
             }
