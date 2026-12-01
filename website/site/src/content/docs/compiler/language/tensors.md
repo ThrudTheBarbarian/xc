@@ -1,6 +1,6 @@
 ---
 title: Tensors
-description: The tensor<T, R> value type — creating, indexing, views (slices, transpose, broadcast, view and reshape), element-wise expressions with broadcasting, matrix multiply, block-scaled (MX) storage, value semantics, bounds checks, par, C, and loading and saving files.
+description: The tensor<T, R> value type — creating, indexing, views (slices, transpose, broadcast, view and reshape), element-wise expressions with broadcasting, matrix multiply, block-scaled (MX) storage, value semantics, bounds checks, par, C, loading and saving files, and inference operations.
 ---
 
 A `tensor<T, R>` is an R-dimensional array of elements of type T, held as a
@@ -880,6 +880,24 @@ same storage, which for a loaded file is the mapped file itself.
 `Tensor.of(t)` wraps a `tensor<T, R>` the same way, for `Tensor.save` or a
 collection. A GGUF tensor of a quantised type, such as `Q4_K`, keeps its
 blocks; `dequantize()` gives its values as an `F32` tensor.
+
+## Inference operations
+
+The Foundation class [`Inference`](/compiler/api/inference/) holds the
+operations of a transformer's forward pass on `tensor<T, R>` values: rmsNorm,
+rotary embeddings, softmax, silu and swiglu, grouped-query attention over a
+`KVCache`, the embedding gather, and a `Sampler` with temperature, top-k and
+top-p. Each gives the bits of a plain loop doing the same operations in the
+same order.
+
+```c
+#import "Inference.xc"
+
+tensor<f32, 2> h = Inference.rmsNorm(x, w, 1e-5);
+Inference.ropeHalves(q, pos, 500000.0, 128);
+cache.append(k, v);
+tensor<f32, 3> o = Inference.attention(q, cache.keys(), cache.values(), true);
+```
 
 ## Worked example
 
