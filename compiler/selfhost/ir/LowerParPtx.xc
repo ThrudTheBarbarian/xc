@@ -707,12 +707,29 @@
         else if (op != opFpExt) c.appendCString(".rn");
         c.appendCString("."); c.append(d); c.appendCString("."); c.append(s);
         String* out = ptx2(c, r, a);
+        // cvt.rzi saturates, but NaN gives 0 only from f32 to 32 bits (a
+        // 64-bit result, or an f64 source, gives the minimum), so every
+        // conversion tests for NaN (%pz is every kernel's scratch predicate).
+        // As the reference.
+        if (op == opFpToUI || op == opFpToSI)
+            out.append(String.withFormat("\tsetp.nan.%s %%pz, %s, %s;\n\tselp.b%s %s, 0, %s, %%pz;\n",
+                                         s.cString(), a.cString(), a.cString(), ptxWide(rt) ? "64" : "32", r.cString(), r.cString()));
+        // cvt.rzi saturated the value to the 32-bit range (NaN 0), and
+        // LANGUAGE-SPEC 3.1 saturates it to the narrow one. As the reference.
         if ((op == opFpToUI || op == opFpToSI) && ptxNarrow(rt))
             {
-            if (IRType.is(rt, tyU8)) out.append(ptx3(ptxS("and.b32"), r, r, self.ptxS("255")));
-            else if (IRType.is(rt, tyU16)) out.append(ptx3(ptxS("and.b32"), r, r, self.ptxS("65535")));
-            else if (IRType.is(rt, tyI8)) out.append(ptxBfe(r, "8"));
-            else if (IRType.is(rt, tyI16)) out.append(ptxBfe(r, "16"));
+            if (IRType.is(rt, tyU8)) out.append(ptx3(ptxS("min.u32"), r, r, self.ptxS("255")));
+            else if (IRType.is(rt, tyU16)) out.append(ptx3(ptxS("min.u32"), r, r, self.ptxS("65535")));
+            else if (IRType.is(rt, tyI8))
+                {
+                out.append(ptx3(ptxS("max.s32"), r, r, self.ptxS("-128")));
+                out.append(ptx3(ptxS("min.s32"), r, r, self.ptxS("127")));
+                }
+            else if (IRType.is(rt, tyI16))
+                {
+                out.append(ptx3(ptxS("max.s32"), r, r, self.ptxS("-32768")));
+                out.append(ptx3(ptxS("min.s32"), r, r, self.ptxS("32767")));
+                }
             }
         return out;
         }

@@ -319,6 +319,26 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
 
 // A u32 holding a narrow value, wrapped to type t's form (masked for unsigned,
 // sign-extended for signed); anything else unchanged.
+// A float to a 32-bit or narrower integer, saturating (LANGUAGE-SPEC 3.1): NaN
+// 0 (tested by its bits), the low end by max, and the high end by min where
+// the type's maximum is a float (8 and 16 bits); 32 bits, by min to the
+// largest float below the end and a select of the maximum from the end up. No
+// out-of-range value is ever converted. As the port.
+- (NSString*)wgFpToInt:(XTIRType*)rt value:(NSString*)a signed:(BOOL)sgn
+    {
+    NSUInteger w = rt.byteWidth;
+    NSString* lo = sgn ? (w == 1 ? @"-128.0" : w == 2 ? @"-32768.0" : @"-2147483648.0") : @"0.0";
+    NSString* t = [NSString stringWithFormat:@"max(select(%@, 0.0, (bitcast<u32>(%@) & 0x7fffffffu) > 0x7f800000u), %@)", a, a, lo];
+    if (w <= 2)
+        {
+        NSString* hi = sgn ? (w == 1 ? @"127.0" : @"32767.0") : (w == 1 ? @"255.0" : @"65535.0");
+        return [self wgCanon:[NSString stringWithFormat:sgn ? @"u32(i32(min(%@, %@)))" : @"u32(min(%@, %@))", t, hi] type:rt];
+        }
+    if (sgn)
+        return [NSString stringWithFormat:@"u32(select(i32(min(%@, 2147483520.0)), 2147483647i, %@ >= 2147483648.0))", t, a];
+    return [NSString stringWithFormat:@"select(u32(min(%@, 4294967040.0)), 4294967295u, %@ >= 4294967296.0)", t, a];
+    }
+
 - (NSString*)wgCanon:(NSString*)v type:(XTIRType*)t
     {
     uint32_t bits = wgNarrowBits(t);
@@ -687,9 +707,12 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
                 else
                     {
                     BOOL s = i.opcode == XTIROpFpToSI || (i.opcode == XTIROpCopy && wgSigned(rt));
-                    v = [self wgCanon:s ? [NSString stringWithFormat:@"u32(i32(%@))", a]
-                                        : [NSString stringWithFormat:@"u32(%@)", a]
-                                 type:rt];
+                    if (i.opcode != XTIROpCopy)
+                        v = [self wgFpToInt:rt value:a signed:s];
+                    else
+                        v = [self wgCanon:s ? [NSString stringWithFormat:@"u32(i32(%@))", a]
+                                            : [NSString stringWithFormat:@"u32(%@)", a]
+                                     type:rt];
                     }
                 break;
                 }

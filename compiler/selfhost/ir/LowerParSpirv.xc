@@ -125,6 +125,55 @@
         }
 
     // An integer immediate as type `want`.
+    // A GLSL.std.450 instruction of two operands.
+    final u32 spvGlsl2(u32 g, u32 t, u32 x, u32 y)
+        {
+        Array* a = new Array();
+        a.add((Object*)Number.withU32(_sMod.glslImport()));
+        a.add((Object*)Number.withU32(g));
+        a.add((Object*)Number.withU32(x));
+        a.add((Object*)Number.withU32(y));
+        return spvEmitR((u32)SPV_EXTINST, t, a);
+        }
+
+    // A float to an integer, saturating (LANGUAGE-SPEC 3.1; OpConvertFTo* is
+    // undefined out of range): NaN 0 (tested by its bits), the low end by
+    // FMax, and the high end by FMin where the type's maximum is a float (8
+    // and 16 bits); wider, by FMin to the largest float below the end (the
+    // end's bits less one) and a select of the maximum from the end up. No
+    // out-of-range value is ever converted. As the reference.
+    final u32 spvFpToInt(String* st, String* rt, u32 ty, u32 a, bool sgn)
+        {
+        bool d = IRType.is(st, tyF64);
+        u32 ft = _sMod.typeFloat(d ? (u32)64 : (u32)32);
+        u32 it = _sMod.typeInt(d ? (u32)64 : (u32)32);
+        u32 bt = _sMod.typeBool();
+        u32 w = IRType.bytes(rt);
+        u32 bits = spvEmitR((u32)SPV_BITCAST, it, spvA1(a));
+        u32 mag = spvEmitR((u32)SPV_BITWISEAND, it, spvA2(bits, _sMod.constant(it, d ? (u64)$7FFFFFFFFFFFFFFF : (u64)$7FFFFFFF, d)));
+        u32 nan = spvEmitR((u32)SPV_UGREATERTHAN, bt, spvA2(mag, _sMod.constant(it, d ? (u64)$7FF0000000000000 : (u64)$7F800000, d)));
+        u32 t = spvEmitR((u32)SPV_SELECT, ft, spvA3(nan, _sMod.constant(ft, (u64)0, d), a));
+        u64 lo = sgn ? (w == (u32)1 ? (d ? (u64)$C060000000000000 : (u64)$C3000000)
+                      : w == (u32)2 ? (d ? (u64)$C0E0000000000000 : (u64)$C7000000)
+                      : w == (u32)4 ? (d ? (u64)$C1E0000000000000 : (u64)$CF000000)
+                      : (d ? (u64)$C3E0000000000000 : (u64)$DF000000)) : (u64)0;
+        t = spvGlsl2((u32)GLSL_FMAX, ft, t, _sMod.constant(ft, lo, d));
+        if (w <= (u32)2)
+            {
+            u64 hi = sgn ? (w == (u32)1 ? (d ? (u64)$405FC00000000000 : (u64)$42FE0000) : (d ? (u64)$40DFFFC000000000 : (u64)$46FFFE00))
+                         : (w == (u32)1 ? (d ? (u64)$406FE00000000000 : (u64)$437F0000) : (d ? (u64)$40EFFFE000000000 : (u64)$477FFF00));
+            t = spvGlsl2((u32)GLSL_FMIN, ft, t, _sMod.constant(ft, hi, d));
+            return spvCanon(spvEmitR(sgn ? (u32)SPV_CONVERTFTOS : (u32)SPV_CONVERTFTOU, ty, spvA1(t)), rt);
+            }
+        u64 he = sgn ? (w == (u32)4 ? (d ? (u64)$41E0000000000000 : (u64)$4F000000) : (d ? (u64)$43E0000000000000 : (u64)$5F000000))
+                     : (w == (u32)4 ? (d ? (u64)$41F0000000000000 : (u64)$4F800000) : (d ? (u64)$43F0000000000000 : (u64)$5F800000));
+        t = spvGlsl2((u32)GLSL_FMIN, ft, t, _sMod.constant(ft, he - (u64)1, d));
+        u32 c = spvEmitR(sgn ? (u32)SPV_CONVERTFTOS : (u32)SPV_CONVERTFTOU, ty, spvA1(t));
+        u32 big = spvEmitR((u32)SPV_FORDGREATERTHANEQUAL, bt, spvA2(a, _sMod.constant(ft, he, d)));
+        i64 mx = sgn ? (w == (u32)4 ? (i64)2147483647 : (i64)9223372036854775807) : (w == (u32)4 ? (i64)4294967295 : (i64)-1);
+        return spvEmitR((u32)SPV_SELECT, ty, spvA3(big, spvImm(mx, rt), c));
+        }
+
     final u32 spvImm(i64 iv, String* want)
         {
         if (want == (String*)0)
@@ -678,10 +727,8 @@
                 v = spvEmitR((u32)SPV_CONVERTSTOF, ty, spvA1(a));
             else if (o == opUIToFp)
                 v = spvEmitR((u32)SPV_CONVERTUTOF, ty, spvA1(a));
-            else if (o == opFpToSI)
-                v = spvCanon(spvEmitR((u32)SPV_CONVERTFTOS, ty, spvA1(a)), rt);
-            else if (o == opFpToUI)
-                v = spvCanon(spvEmitR((u32)SPV_CONVERTFTOU, ty, spvA1(a)), rt);
+            else if (o == opFpToSI || o == opFpToUI)
+                v = self.spvFpToInt(st, rt, ty, a, o == opFpToSI);
             else
                 return false;
             }

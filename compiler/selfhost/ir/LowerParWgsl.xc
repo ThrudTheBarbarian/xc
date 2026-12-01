@@ -78,6 +78,27 @@
         l.appendCString(" = "); l.append(expr); l.appendCString(";");
         wgLine(l);
         }
+    // A float to a 32-bit or narrower integer, saturating (LANGUAGE-SPEC 3.1):
+    // NaN 0 (tested by its bits), the low end by max, and the high end by min
+    // where the type's maximum is a float (8 and 16 bits); 32 bits, by min to
+    // the largest float below the end and a select of the maximum from the
+    // end up. No out-of-range value is ever converted. As the reference.
+    final String* wgFpToInt(String* rt, String* a, bool sgn)
+        {
+        u32 w = IRType.bytes(rt);
+        string lo = sgn ? (w == (u32)1 ? "-128.0" : w == (u32)2 ? "-32768.0" : "-2147483648.0") : "0.0";
+        String* t = String.withFormat("max(select(%s, 0.0, (bitcast<u32>(%s) & 0x7fffffffu) > 0x7f800000u), %s)",
+                                      a.cString(), a.cString(), lo);
+        if (w <= (u32)2)
+            {
+            string hi = sgn ? (w == (u32)1 ? "127.0" : "32767.0") : (w == (u32)1 ? "255.0" : "65535.0");
+            return wgCanon(String.withFormat(sgn ? "u32(i32(min(%s, %s)))" : "u32(min(%s, %s))", t.cString(), hi), rt);
+            }
+        if (sgn)
+            return String.withFormat("u32(select(i32(min(%s, 2147483520.0)), 2147483647i, %s >= 2147483648.0))", t.cString(), a.cString());
+        return String.withFormat("select(u32(min(%s, 4294967040.0)), 4294967295u, %s >= 4294967296.0)", t.cString(), a.cString());
+        }
+
     final String* wgCanon(String* v, String* t)
         {
         u32 bits = self.spvNarrowBits(t);
@@ -434,7 +455,10 @@
             else
                 {
                 bool s = o == opFpToSI || (isCopy && wgSigned(rt));
-                v = wgCanon(s ? String.withFormat("u32(i32(%s))", a.cString()) : String.withFormat("u32(%s)", a.cString()), rt);
+                if (!isCopy)
+                    v = self.wgFpToInt(rt, a, s);
+                else
+                    v = wgCanon(s ? String.withFormat("u32(i32(%s))", a.cString()) : String.withFormat("u32(%s)", a.cString()), rt);
                 }
             }
         else

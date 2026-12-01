@@ -438,6 +438,21 @@ static long long ptxNarrowValue(XTIRType* t, long long v)
     return v;
     }
 
+// A float converted to a narrow integer: cvt.rzi saturated it to the 32-bit
+// range (NaN 0), and LANGUAGE-SPEC 3.1 saturates it to the narrow one. As the
+// port.
+static NSString* ptxNarrowSat(XTIRType* t, NSString* r)
+    {
+    switch (t.kind)
+        {
+        case XTIRTypeKindU8: return [NSString stringWithFormat:@"\tmin.u32 %@, %@, 255;\n", r, r];
+        case XTIRTypeKindU16: return [NSString stringWithFormat:@"\tmin.u32 %@, %@, 65535;\n", r, r];
+        case XTIRTypeKindI8: return [NSString stringWithFormat:@"\tmax.s32 %@, %@, -128;\n\tmin.s32 %@, %@, 127;\n", r, r, r, r];
+        case XTIRTypeKindI16: return [NSString stringWithFormat:@"\tmax.s32 %@, %@, -32768;\n\tmin.s32 %@, %@, 32767;\n", r, r, r, r];
+        default: return @"";
+        }
+    }
+
 // The line that puts a narrow result in r back in its register form.
 static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
     {
@@ -991,8 +1006,14 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
             NSString* mode = (i.opcode == XTIROpFpToSI || i.opcode == XTIROpFpToUI) ? @".rzi"
                            : i.opcode == XTIROpFpExt ? @"" : @".rn";
             NSString* cvt = [NSString stringWithFormat:@"\tcvt%@.%@.%@ %@, %@;\n", mode, d, s, r, a];
+            // cvt.rzi saturates, but NaN gives 0 only from f32 to 32 bits (a
+            // 64-bit result, or an f64 source, gives the minimum), so every
+            // conversion tests for NaN (%pz is every kernel's scratch
+            // predicate). As the port.
+            if (i.opcode == XTIROpFpToSI || i.opcode == XTIROpFpToUI)
+                cvt = [cvt stringByAppendingFormat:@"\tsetp.nan.%@ %%pz, %@, %@;\n\tselp.b%@ %@, 0, %@, %%pz;\n", s, a, a, ptxWide(rt) ? @"64" : @"32", r, r];
             if ((i.opcode == XTIROpFpToSI || i.opcode == XTIROpFpToUI) && ptxNarrow(rt))
-                cvt = [cvt stringByAppendingString:ptxNarrowFix(rt, r)];
+                cvt = [cvt stringByAppendingString:ptxNarrowSat(rt, r)];
             return cvt;
             }
         case XTIROpSelect:

@@ -42,6 +42,33 @@ static NSString* scalarName(XTIRType* t)
     return gLaneVecW == 2 ? [b stringByAppendingString:@"2"] : b;
     }
 
+// A float to an integer, saturating (LANGUAGE-SPEC 3.1): NaN 0 (tested by its
+// bits, which fast math cannot fold away), the low end by max, and the high
+// end by min where the type's maximum is a float (8 and 16 bits); wider, by
+// min to the largest float below the end and a select of the maximum from the
+// end up. No out-of-range value is ever converted. select() serves both
+// scalars and the vectorised body's lanes. As the port.
+static NSString* mslFpToInt(XTIRType* rt, NSString* a, BOOL sgn)
+    {
+    NSString* R = scalarName(rt);
+    BOOL v2 = gLaneVecW == 2;
+    NSString* F = v2 ? @"float2" : @"float";
+    NSString* U = v2 ? @"uint2" : @"uint";
+    NSUInteger w = rt.byteWidth;
+    NSString* lo = sgn ? (w == 1 ? @"-128.0" : w == 2 ? @"-32768.0" : w == 4 ? @"-2147483648.0" : @"-9223372036854775808.0") : @"0.0";
+    NSString* t = [NSString stringWithFormat:@"max(select(%@, %@(0.0), (as_type<%@>(%@) & 0x7fffffffu) > 0x7f800000u), %@(%@))",
+                                             a, F, U, a, F, lo];
+    if (w <= 2)
+        {
+        NSString* hi = sgn ? (w == 1 ? @"127.0" : @"32767.0") : (w == 1 ? @"255.0" : @"65535.0");
+        return [NSString stringWithFormat:@"%@(min(%@, %@(%@)))", R, t, F, hi];
+        }
+    NSString* hm = sgn ? (w == 4 ? @"2147483520.0" : @"9223371487098961920.0") : (w == 4 ? @"4294967040.0" : @"18446742974197923840.0");
+    NSString* he = sgn ? (w == 4 ? @"2147483648.0" : @"9223372036854775808.0") : (w == 4 ? @"4294967296.0" : @"18446744073709551616.0");
+    NSString* mx = sgn ? (w == 4 ? @"0x7fffffff" : @"0x7fffffffffffffff") : (w == 4 ? @"0xffffffffu" : @"0xffffffffffffffffu");
+    return [NSString stringWithFormat:@"select(%@(min(%@, %@(%@))), %@(%@), %@ >= %@(%@))", R, t, F, hm, R, mx, a, F, he];
+    }
+
 static NSString* signedName(XTIRType* t)
     {
     NSString* b;
@@ -1445,6 +1472,8 @@ static NSString* intrinsicFor(NSString* callee)
                 a = [NSString stringWithFormat:@"%@(%@)", unsignedName(st), a];
             else if (i.opcode == XTIROpSExt)
                 a = [NSString stringWithFormat:@"%@(%@)", signedName(st), a];
+            if ((i.opcode == XTIROpFpToSI || i.opcode == XTIROpFpToUI) && st.kind == XTIRTypeKindF32)
+                return [NSString stringWithFormat:@"%@ = %@;", r, mslFpToInt(rt, a, i.opcode == XTIROpFpToSI)];
             return [NSString stringWithFormat:@"%@ = %@(%@);", r, scalarName(rt), a];
             }
         case XTIROpSelect:

@@ -26,6 +26,35 @@
 
     class Lower (ParMetal)
     {
+    // A float to an integer, saturating (LANGUAGE-SPEC 3.1): NaN 0 (tested
+    // by its bits, which fast math cannot fold away), the low end by max, and
+    // the high end by min where the type's maximum is a float (8 and 16
+    // bits); wider, by min to the largest float below the end and a select of
+    // the maximum from the end up. No out-of-range value is ever converted.
+    // select() serves both scalars and the vectorised body's lanes. As the
+    // reference.
+    final String* mslFpToInt(String* rt, String* a, bool sgn)
+        {
+        String* R = self.mslScalar(rt);
+        bool v2 = _mVecW == (u32)2;
+        string F = v2 ? "float2" : "float";
+        string U = v2 ? "uint2" : "uint";
+        u32 w = IRType.bytes(rt);
+        string lo = sgn ? (w == (u32)1 ? "-128.0" : w == (u32)2 ? "-32768.0" : w == (u32)4 ? "-2147483648.0" : "-9223372036854775808.0") : "0.0";
+        String* t = String.withFormat("max(select(%s, %s(0.0), (as_type<%s>(%s) & 0x7fffffffu) > 0x7f800000u), %s(%s))",
+                                      a.cString(), F, U, a.cString(), F, lo);
+        if (w <= (u32)2)
+            {
+            string hi = sgn ? (w == (u32)1 ? "127.0" : "32767.0") : (w == (u32)1 ? "255.0" : "65535.0");
+            return String.withFormat("%s(min(%s, %s(%s)))", R.cString(), t.cString(), F, hi);
+            }
+        string hm = sgn ? (w == (u32)4 ? "2147483520.0" : "9223371487098961920.0") : (w == (u32)4 ? "4294967040.0" : "18446742974197923840.0");
+        string he = sgn ? (w == (u32)4 ? "2147483648.0" : "9223372036854775808.0") : (w == (u32)4 ? "4294967296.0" : "18446744073709551616.0");
+        string mx = sgn ? (w == (u32)4 ? "0x7fffffff" : "0x7fffffffffffffff") : (w == (u32)4 ? "0xffffffffu" : "0xffffffffffffffffu");
+        return String.withFormat("select(%s(min(%s, %s(%s))), %s(%s), %s >= %s(%s))",
+                                 R.cString(), t.cString(), F, hm, R.cString(), mx, a.cString(), F, he);
+        }
+
     final String* mslSigned(String* t)
         {
         String* b = (String*)0;
@@ -614,6 +643,8 @@
             // Widen through the source's own signedness, as the CPU does.
             if (oc == opZExt) { String* w = String.withString(mslUnsigned(st)); w.appendCString("("); w.append(a); w.appendCString(")"); a = w; }
             else if (oc == opSExt) { String* w = String.withString(mslSigned(st)); w.appendCString("("); w.append(a); w.appendCString(")"); a = w; }
+            if ((oc == opFpToSI || oc == opFpToUI) && IRType.is(st, tyF32))
+                return mslAssign(r, mslFpToInt(rt, a, oc == opFpToSI));
             String* e = String.withString(self.mslScalar(rt)); e.appendCString("("); e.append(a); e.appendCString(")");
             return mslAssign(r, e);
             }
