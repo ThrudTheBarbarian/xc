@@ -1647,6 +1647,7 @@ CAPACITY_LIMITS = (
     "struct return wider than",      # xt6502: sret >16 bytes is unimplemented, not wrong
     "unsupported: Return:aggwidth",  # the same, as the back end's unsupported reason spells it
     "bank page size",                # xt6502: one banked segment larger than a bank page
+    "byte code bank",                # xt6502: one function larger than a code bank (the reference's words)
 )
 def is_capacity_limit(out):
     return any(p in out for p in CAPACITY_LIMITS)
