@@ -3656,6 +3656,25 @@ static NSString* shownIndex(XTParIndex x)
     return (k >= 1 && (NSUInteger)k <= ivars.count) ? ivars[(NSUInteger)k - 1] : nil;
     }
 
+// The buffer an address is derived from by element addresses and pointer
+// casts of any type, or nil. As the port's parRootBufferOf.
+- (nullable NSString*)rootBufferOf:(XTIROperand*)base self:(XTIRValueId)selfId ivars:(NSArray<NSString*>*)ivars
+                              defs:(NSDictionary<NSNumber*, XTIRInsn*>*)def
+    {
+    XTIROperand* at = base;
+    for (int g = 0; g < 16 && at.kind == XTIROperandKindUse; g++)
+        {
+        NSString* buf = [self bufferOf:at self:selfId ivars:ivars defs:def];
+        if (buf)
+            return buf;
+        XTIRInsn* d = def[@(at.valueId)];
+        if ((d.opcode != XTIROpElementAddr && d.opcode != XTIROpBitcast) || !d.operands.count)
+            return nil;
+        at = d.operands[0];
+        }
+    return nil;
+    }
+
 // A tensor accessor's element type, from its symbol `__tensor_<T>_<R>$_get`:
 // `<T>` (the rank and method cut off). Mirrored in the port.
 static NSString* XTTensorElemOf(NSString* sym)
@@ -4148,6 +4167,271 @@ static long long parCapAtom(NSDictionary<NSString*, NSNumber*>* p)
     return once;
     }
 
+// A pointer type's scalar pointee's width; 0 for any other type. As the
+// port's parPointeeWidth.
+static uint32_t parPointeeWidth(XTIRType* _Nullable t)
+    {
+    XTIRType* p = t.kind == XTIRTypeKindPtr ? t.pointeeType : nil;
+    if (!p || p.kind == XTIRTypeKindVec)
+        return 0;
+    return XTIRTypeKindByteWidth(p.kind);
+    }
+
+// Whether every path from f's entry to b passes through t, and t's one
+// predecessor is h: a value h tests is known on t's side of the test in b.
+// As the port's parOnlyThrough.
+static BOOL parOnlyThrough(XTIRFunction* f, XTIRBlock* t, XTIRBlock* h, XTIRBlock* b)
+    {
+    if (!f.blocks.count || !b || t == h)
+        return NO;
+    NSUInteger preds = 0;
+    for (XTIRBlock* bb in f.blocks)
+        for (XTIROperand* o in bb.terminator.operands)
+            if (o.kind == XTIROperandKindBlock && o.blockRef == t)
+                {
+                if (bb != h)
+                    return NO;
+                preds++;
+                }
+    if (preds != 1)
+        return NO;
+    if (b == t)
+        return YES;
+    XTIRBlock* entry = f.blocks[0];
+    if (entry == t || entry == b)
+        return NO;
+    NSMutableSet<XTIRBlock*>* seen = [NSMutableSet setWithObject:entry];
+    NSMutableArray<XTIRBlock*>* work = [NSMutableArray arrayWithObject:entry];
+    for (NSUInteger w = 0; w < work.count; w++)
+        for (XTIROperand* o in work[w].terminator.operands)
+            {
+            if (o.kind != XTIROperandKindBlock || !o.blockRef || o.blockRef == t || [seen containsObject:o.blockRef])
+                continue;
+            if (o.blockRef == b)
+                return NO;
+            [seen addObject:o.blockRef];
+            [work addObject:o.blockRef];
+            }
+    return YES;
+    }
+
+// The immediate value of op (an immediate or a Const), in *v.
+static BOOL parImmOf(XTIROperand* op, NSDictionary<NSNumber*, XTIRInsn*>* def, long long* v)
+    {
+    if (op.kind == XTIROperandKindImmI)
+        {
+        *v = op.intValue;
+        return YES;
+        }
+    if (op.kind != XTIROperandKindUse)
+        return NO;
+    XTIRInsn* d = def[@(op.valueId)];
+    if (d.opcode != XTIROpConst || !d.operands.count || d.operands[0].kind != XTIROperandKindImmI)
+        return NO;
+    *v = d.operands[0].intValue;
+    return YES;
+    }
+
+// The values an inner counting loop's induction phi takes where block `at`
+// uses it, in [*lo, *hi]: from a constant, by a positive constant step,
+// while below a constant. Its header tests it (pv < bound, `at` reached only
+// on the true side) or, rotated, tests the next value at the bottom of the
+// one-block body (pv + c < bound, c no less than the step, looping back to
+// the phi's own block). As the port's parPhiRange.
+static BOOL parPhiRange(XTIRFunction* f, XTIRInsn* phi, NSDictionary<NSNumber*, XTIRInsn*>* def,
+                        NSDictionary<NSNumber*, XTIRBlock*>* phiBlk, XTIRBlock* at, long long* lo, long long* hi)
+    {
+    if (!phi.result)
+        return NO;
+    XTIRValueId pv = phi.result.valueId;
+    XTIRBlock* H = phiBlk[@(pv)];
+    if (!H)
+        return NO;
+    long long start = 0;
+    long long step = 0;
+    BOOL haveStart = NO;
+    for (NSUInteger e = 0; e < 2; e++)
+        {
+        XTIROperand* ev = phi.operands[e * 2 + 1];
+        long long v = 0;
+        if (parImmOf(ev, def, &v))
+            {
+            start = v;
+            haveStart = YES;
+            continue;
+            }
+        if (ev.kind != XTIROperandKindUse)
+            return NO;
+        XTIRInsn* ed = def[@(ev.valueId)];
+        if (!ed)
+            return NO;
+        XTIROperand* a0 = ed.operands.count == 2 ? ed.operands[0] : nil;
+        XTIROperand* a1 = ed.operands.count == 2 ? ed.operands[1] : nil;
+        if (ed.opcode == XTIROpAdd && a0 && a0.kind == XTIROperandKindUse && a0.valueId == pv && a1.kind == XTIROperandKindImmI
+            && a1.intValue > 0 && step == 0)
+            {
+            step = a1.intValue;
+            continue;
+            }
+        return NO;
+        }
+    if (!haveStart || step == 0 || start < 0)
+        return NO;
+    XTIRInsn* t = H.terminator;
+    if (!t || t.opcode != XTIROpCondBranch || t.operands.count < 3 || t.operands[0].kind != XTIROperandKindUse)
+        return NO;
+    XTIRInsn* g = def[@(t.operands[0].valueId)];
+    if (!g || g.opcode != XTIROpICmp || g.operands.count < 2)
+        return NO;
+    XTIROperand* g0 = g.operands[0];
+    XTIROperand* t1 = t.operands[1];
+    if (g0.kind != XTIROperandKindUse || t1.kind != XTIROperandKindBlock || !t1.blockRef)
+        return NO;
+    BOOL rotated = NO;
+    if (g0.valueId != pv)
+        {
+        XTIRInsn* nd = def[@(g0.valueId)];
+        long long c = 0;
+        if (!nd || nd.opcode != XTIROpAdd || nd.operands.count != 2 || nd.operands[0].kind != XTIROperandKindUse
+            || nd.operands[0].valueId != pv || !parImmOf(nd.operands[1], def, &c) || c < step || t1.blockRef != H)
+            return NO;
+        rotated = YES;
+        }
+    else if (!parOnlyThrough(f, t1.blockRef, H, at))
+        return NO;
+    long long bound = 0;
+    if (!parImmOf(g.operands[1], def, &bound))
+        return NO;
+    BOOL lt = g.predicate == XTIRICmpSLT || g.predicate == XTIRICmpULT;
+    BOOL le = g.predicate == XTIRICmpSLE || g.predicate == XTIRICmpULE;
+    if (!lt && !le)
+        return NO;
+    *lo = start;
+    *hi = le ? bound : bound - 1;
+    // A rotated loop runs its body once before its first test.
+    if (rotated && *hi < start)
+        *hi = start;
+    return *hi >= *lo;
+    }
+
+// An index term as k * i plus a value in [*lo, *hi], where block `at` uses
+// it: a constant, i, an extension or sum or difference of such, a product
+// with a constant, or an inner counting loop's induction phi. As the port's
+// parRangeIndex.
+static BOOL parRangeIndex(XTIRFunction* f, XTIROperand* op, XTIRValueId iv, NSDictionary<NSNumber*, XTIRInsn*>* def,
+                          NSDictionary<NSNumber*, XTIRBlock*>* phiBlk, XTIRBlock* at, int depth, long long* k,
+                          long long* lo, long long* hi)
+    {
+    *k = 0;
+    if (depth > 16)
+        return NO;
+    if (op.kind == XTIROperandKindImmI)
+        {
+        *lo = op.intValue;
+        *hi = op.intValue;
+        return YES;
+        }
+    if (op.kind != XTIROperandKindUse)
+        return NO;
+    if (op.valueId == iv)
+        {
+        *k = 1;
+        *lo = 0;
+        *hi = 0;
+        return YES;
+        }
+    XTIRInsn* d = def[@(op.valueId)];
+    if (!d || !d.operands.count)
+        return NO;
+    XTIROperand* o0 = d.operands[0];
+    switch (d.opcode)
+        {
+        case XTIROpConst:
+            if (o0.kind != XTIROperandKindImmI)
+                return NO;
+            *lo = o0.intValue;
+            *hi = o0.intValue;
+            return YES;
+        case XTIROpZExt:
+        case XTIROpSExt:
+        case XTIROpCopy:
+            if (!parRangeIndex(f, o0, iv, def, phiBlk, at, depth + 1, k, lo, hi))
+                return NO;
+            return d.opcode != XTIROpZExt || (*lo >= 0 && *k == 0);
+        case XTIROpAdd:
+        case XTIROpSub:
+        case XTIROpMul:
+            {
+            if (d.operands.count != 2)
+                return NO;
+            long long ak = 0, al = 0, ah = 0, bk = 0, bl = 0, bh = 0;
+            if (!parRangeIndex(f, o0, iv, def, phiBlk, at, depth + 1, &ak, &al, &ah)
+                || !parRangeIndex(f, d.operands[1], iv, def, phiBlk, at, depth + 1, &bk, &bl, &bh))
+                return NO;
+            if (d.opcode == XTIROpAdd)
+                {
+                *k = ak + bk;
+                *lo = al + bl;
+                *hi = ah + bh;
+                return YES;
+                }
+            if (d.opcode == XTIROpSub)
+                {
+                *k = ak - bk;
+                *lo = al - bh;
+                *hi = ah - bl;
+                return YES;
+                }
+            // A product with a constant (one side a single value, no i),
+            // none of it overflowing.
+            long long m = 0;
+            if (bk == 0 && bl == bh && parMulOk(bl, ak) && parMulOk(bl, al) && parMulOk(bl, ah))
+                {
+                m = bl;
+                *k = ak * m;
+                *lo = al * m;
+                *hi = ah * m;
+                }
+            else if (ak == 0 && al == ah && parMulOk(al, bk) && parMulOk(al, bl) && parMulOk(al, bh))
+                {
+                m = al;
+                *k = bk * m;
+                *lo = bl * m;
+                *hi = bh * m;
+                }
+            else
+                return NO;
+            if (m < 0)
+                {
+                long long s = *lo;
+                *lo = *hi;
+                *hi = s;
+                }
+            return YES;
+            }
+        case XTIROpShl:
+            {
+            // A multiply by a power of two, as the optimiser leaves it.
+            long long n = -1;
+            if (d.operands.count != 2 || !parImmOf(d.operands[1], def, &n) || n < 0 || n > 30)
+                return NO;
+            if (!parRangeIndex(f, o0, iv, def, phiBlk, at, depth + 1, k, lo, hi))
+                return NO;
+            long long m = 1LL << n;
+            if (!parMulOk(*k, m) || !parMulOk(*lo, m) || !parMulOk(*hi, m))
+                return NO;
+            *k = *k * m;
+            *lo = *lo * m;
+            *hi = *hi * m;
+            return YES;
+            }
+        case XTIROpPhi:
+            return d.operands.count == 4 && parPhiRange(f, d, def, phiBlk, at, lo, hi);
+        default:
+            return NO;
+        }
+    }
+
 - (NSString*)footprintWordsIn:(XTIRFunction*)f ivarNames:(NSArray<NSString*>*)ivars
     {
     NSMutableDictionary<NSNumber*, XTIRInsn*>* def = [NSMutableDictionary dictionary];
@@ -4205,28 +4489,100 @@ static long long parCapAtom(NSDictionary<NSString*, NSNumber*>* p)
             XTIRInsn* ea = def[@(i.operands[0].valueId)];
             if (ea.opcode != XTIROpElementAddr || ea.operands.count < 2)
                 continue;
-            NSString* buf = [self bufferOf:ea.operands[0] self:selfId ivars:ivars defs:def];
+            // Element addresses of one type nested (a row of C's a[R][C],
+            // then its element; a flattened struct's element, then its
+            // field; an element of a pointer to an element): their indices
+            // summed, into the array outermost. As the port.
+            XTIROperand* baseOp = ea.operands[0];
+            NSMutableArray<XTIROperand*>* terms = [NSMutableArray arrayWithObject:ea.operands[1]];
+            for (int dd = 0; dd < 4 && baseOp.kind == XTIROperandKindUse; dd++)
+                {
+                XTIRInsn* inner = def[@(baseOp.valueId)];
+                if (inner.opcode != XTIROpElementAddr || inner.operands.count < 2 || !inner.result || !ea.result
+                    || ![inner.result.type isEqual:ea.result.type])
+                    break;
+                [terms addObject:inner.operands[1]];
+                baseOp = inner.operands[0];
+                }
+            // Through pointer casts that keep the element's width (the C
+            // path casts its untyped pointers where they are used); through
+            // one to another width, the indices count other units.
+            XTIROperand* at = baseOp;
+            BOOL castOk = YES;
+            for (int g = 0; g < 8 && castOk && at.kind == XTIROperandKindUse; g++)
+                {
+                XTIRInsn* c = def[@(at.valueId)];
+                if (c.opcode != XTIROpBitcast)
+                    break;
+                XTIRInsn* src = c.operands.count == 1 && c.operands[0].kind == XTIROperandKindUse ? def[@(c.operands[0].valueId)] : nil;
+                uint32_t wd = parPointeeWidth(c.result.type);
+                castOk = src && wd != 0 && wd == parPointeeWidth(src.result.type);
+                at = c.operands.count ? c.operands[0] : at;
+                }
+            if (at.kind == XTIROperandKindUse && def[@(at.valueId)].opcode == XTIROpBitcast)
+                castOk = NO;
+            NSString* buf = castOk ? [self bufferOf:at self:selfId ivars:ivars defs:def] : nil;
             if (!buf)
+                {
+                // An element of an array reached some other way (deeper,
+                // through an element of another type, or a cast to another
+                // width): that array has no footprint.
+                NSString* root = [self rootBufferOf:baseOp self:selfId ivars:ivars defs:def];
+                if (root && !fp[root])
+                    {
+                    fp[root] = [NSMutableArray arrayWithObjects:@0, @0, @0, @NO, nil];
+                    rowFld[root] = @(-1);
+                    rowWhole[root] = @NO;
+                    [order addObject:root];
+                    }
+                else if (root)
+                    {
+                    fp[root][3] = @NO;
+                    rowFld[root] = @(-1);
+                    }
                 continue;
-            XTParIndex x = [self indexOf:ea.operands[1] iv:iv defs:def depth:0];
+                }
+            XTParIndex x = { NO, 0, 0 };
+            long long rlo = 0;
+            long long rhi = 0;
+            if (terms.count == 1)
+                {
+                x = [self indexOf:ea.operands[1] iv:iv defs:def depth:0];
+                if (!x.affine)
+                    x = [self gridIndexOf:ea.operands[1] iv:iv self:selfId ivars:ivars defs:def];
+                rlo = x.c;
+                rhi = x.c;
+                }
+            // Else, or where that is not affine: k * i plus terms whose range
+            // is known (an inner counting loop's counter).
             if (!x.affine)
-                x = [self gridIndexOf:ea.operands[1] iv:iv self:selfId ivars:ivars defs:def];
-            // One element address (the port's terms), not one nested in another.
-            XTIRInsn* inner = ea.operands[0].kind == XTIROperandKindUse ? def[@(ea.operands[0].valueId)] : nil;
-            BOOL nested = inner.opcode == XTIROpElementAddr && inner.operands.count >= 2 && inner.result && ea.result
-                          && [inner.result.type isEqual:ea.result.type];
+                {
+                long long rk = 0;
+                BOOL ok = YES;
+                rlo = 0;
+                rhi = 0;
+                for (NSUInteger q = 0; q < terms.count && ok; q++)
+                    {
+                    long long tk = 0, tl = 0, th = 0;
+                    ok = parRangeIndex(f, terms[q], iv, def, phiBlk, b, 0, &tk, &tl, &th);
+                    rk += tk;
+                    rlo += tl;
+                    rhi += th;
+                    }
+                x = (XTParIndex){ ok, rk, rlo };
+                }
             if (every && [every containsObject:b] && x.affine && x.k != 0)
                 {
                 NSString* kk = [NSString stringWithFormat:@"%@:%lld", buf, (long long)x.k];
-                if (!onceLo[kk] || x.c < onceLo[kk].longLongValue)
-                    onceLo[kk] = @(x.c);
-                if (!onceHi[kk] || x.c > onceHi[kk].longLongValue)
-                    onceHi[kk] = @(x.c);
+                if (!onceLo[kk] || rlo < onceLo[kk].longLongValue)
+                    onceLo[kk] = @(rlo);
+                if (!onceHi[kk] || rhi > onceHi[kk].longLongValue)
+                    onceHi[kk] = @(rhi);
                 }
             long long rowF = -1;
             XTIRBlock* rowHead = nil;
             long long rowStep = 0;
-            if (!nested && !x.affine)
+            if (terms.count == 1 && !x.affine)
                 rowF = [self rowFieldOf:ea.operands[1] iv:iv self:selfId ivars:ivars defs:def phiBlocks:phiBlk
                                    head:&rowHead step:&rowStep];
             BOOL rw = rowF >= 0 && every && rowHead && rowStep == 1 && [every containsObject:rowHead];
@@ -4256,7 +4612,7 @@ static long long parCapAtom(NSDictionary<NSString*, NSNumber*>* p)
             NSMutableArray<NSNumber*>* e = fp[buf];
             if (!e)
                 {
-                e = [NSMutableArray arrayWithObjects:@(x.k), @(x.c), @(x.c), @(x.affine && x.k != 0), nil];
+                e = [NSMutableArray arrayWithObjects:@(x.k), @(rlo), @(rhi), @(x.affine && x.k != 0), nil];
                 fp[buf] = e;
                 [order addObject:buf];
                 continue;
@@ -4265,10 +4621,10 @@ static long long parCapAtom(NSDictionary<NSString*, NSNumber*>* p)
                 e[3] = @NO;
             else
                 {
-                if (x.c < e[1].longLongValue)
-                    e[1] = @(x.c);
-                if (x.c > e[2].longLongValue)
-                    e[2] = @(x.c);
+                if (rlo < e[1].longLongValue)
+                    e[1] = @(rlo);
+                if (rhi > e[2].longLongValue)
+                    e[2] = @(rhi);
                 }
             }
         }
