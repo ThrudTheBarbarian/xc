@@ -391,6 +391,7 @@ Suppress a category with `-Wno-<category>`. All are on by default except `par-au
 | `par-gpu` | compiling for a target with a GPU, a `par` block that cannot run there, and why: it runs on the CPU's threads instead |
 | `range-init-count` | a range initialiser (`u8 a[10] = 0..9;`) that supplies fewer or more values than the array holds |
 | `retain-cycle` | a class whose strong class-pointer fields, its own or inherited, lead back to it through another class (`Parent.kids` holds `Child` and `Child.dad` holds `Parent`): ARC can free none of them. Named at the field that closes the cycle; mark one side `weak:`. A field of the class's own type (a list's `next`) is not a cycle, and typed collections are not followed. |
+| `value-copy` | a stack instance copied field by field (`T c = a;`, `c = a;`, a by-value parameter or return) whose class declares an `init()` or a `dealloc()` and does not implement `Copying`: `init()` does not run for the copy, and `dealloc()` runs for both |
 
 `xcc --help` prints the full category list, including any checks added after this
 page.
