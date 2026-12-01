@@ -1,0 +1,41 @@
+rmsNorm 1x1: 0 differ
+rmsNorm 3x1: 0 differ
+rmsNorm 1x7: 0 differ
+rmsNorm 5x96: 0 differ
+rmsNorm 64x1024: 0 differ
+softmax 1x1: 0 differ
+softmax 4x1: 0 differ
+softmax 3x17: 0 differ
+softmax 64x1024: 0 differ
+silu, swiglu 3x5: 0 differ (silu(-100) -0.0, silu(100) 100.0)
+silu, swiglu 64x1024: 0 differ (silu(-100) -0.0, silu(100) 100.0)
+rope 2x3x8, rotary 8: 0 differ
+rope 3x4x16, rotary 8: 0 differ
+rope 2x1x10, rotary 4: 0 differ
+rope 4x5x12, rotary 0: 0 differ
+rope 32x16x128, rotary 128: 0 differ
+rope 32x16x128, rotary 64: 0 differ
+attention heads 2/2 seq 1 kv 1 d 4 causal: 0 differ
+attention heads 4/4 seq 3 kv 5 d 8: 0 differ
+attention heads 4/1 seq 3 kv 5 d 8 causal: 0 differ
+attention heads 8/1 seq 1 kv 9 d 16 causal: 0 differ
+attention heads 8/2 seq 6 kv 6 d 16 causal: 0 differ
+attention heads 6/2 seq 5 kv 7 d 12 causal: 0 differ
+attention heads 3/1 seq 2 kv 2 d 5: 0 differ
+attention heads 8/1 seq 4 kv 10 d 8 causal: 0 differ
+attention heads 8/2 seq 16 kv 64 d 32 causal: 0 differ
+attention heads 32/8 seq 1 kv 300 d 64 causal: 0 differ
+cache 3 + 4 steps: 0 differ, length 3 of 10 after truncate, views shared 1
+cache 20 + 3 steps: 0 differ, length 20 of 26 after truncate, views shared 1
+embedding 3 of 10x4: 0 differ
+embedding 200 of 300x256: 0 differ
+pcg32(42, 54): a15c02b7 7b47f409 ba1d3330 83d2f293 bfa4784b cbed606e
+order: 0 (0.2500) 1 (0.1250) 2 (0.1250) 3 (0.5000)
+top-p kept: 0 -> 1, 0.3 -> 1, 0.5 -> 1, 0.5000001 -> 2, 0.74 -> 2, 0.75 -> 2, 0.9 -> 4, 1 -> 4
+top-k kept: 1 -> 1, 3 -> 3 (last id 3), 9 -> 4; k 3 p 0.8 -> 2
+argmax 2, temperature 0 -> 2, no draw 1
+draws t 1.0 k 0 p 1.0: 0 differ, kept 1000, token sum 105342
+draws t 0.7 k 40 p 0.9: 0 differ, kept 36, token sum 99328
+draws t 1.3 k 0 p 0.5: 0 differ, kept 174, token sum 93908
+draws t 0.0 k 5 p 0.9: 0 differ, kept 1, token sum 46400
+storages alive 0
