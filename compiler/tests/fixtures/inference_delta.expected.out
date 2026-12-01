@@ -1,0 +1,22 @@
+linear 1x5 by 7: 0 differ
+linear 1x64 by 33: 0 differ
+linear 3x130 by 17: 0 differ
+linear 1x200 by 300: 0 differ
+linear 2x96 by 4100: 0 differ
+l2Norm 1x1: 0 differ
+rmsNormGated 1x1: 0 differ
+sigmoid 1x1: 0 differ
+l2Norm 4x37: 0 differ
+rmsNormGated 4x37: 0 differ
+sigmoid 4x37: 0 differ
+l2Norm 48x128: 0 differ
+rmsNormGated 48x128: 0 differ
+sigmoid 48x128: 0 differ
+causalConv 1 positions, 5 channels, width 4: 0 differ
+causalConv 7 positions, 33 channels, width 4: 0 differ
+causalConv 3 positions, 4 channels, width 1: 0 differ
+causalConv 5 positions, 2050 channels, width 3: 0 differ
+deltaRule 1 key heads, 1 value heads, 1x1, 1 steps: 0 differ
+deltaRule 2 key heads, 6 value heads, 8x5, 4 steps: 0 differ
+deltaRule 4 key heads, 12 value heads, 32x32, 3 steps: 0 differ
+deltaRule 16 key heads, 48 value heads, 64x64, 2 steps: 0 differ

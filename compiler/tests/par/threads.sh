@@ -9,8 +9,8 @@
 # most chunks), and every run must print the expected output. On a Mac with
 # Apple silicon it also runs with XC_PAR=gpu, which must agree too. The
 # compile itself must print nothing. tensor_expr_par.xc, tensor_expr_gpu.xc and
-# inference_ops.xc are here too: the kernels of tensor expressions are par
-# blocks, and Inference's row kernels run on the same threads.
+# the inference fixtures are here too: the kernels of tensor expressions are
+# par blocks, and Inference's row kernels run on the same threads.
 #
 #   bash tests/par/threads.sh                 # this machine, with bin/<plat>/xcc-xc
 #   XCC=path/to/xcc ARCH=x86_64 bash tests/par/threads.sh
@@ -27,7 +27,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/par-threads.XXXXXX")
 trap 'rm -rf "${WORK:?}"' EXIT
 
 pass=0; fail=0
-for src in tests/fixtures/par_*.xc tests/fixtures/tensor_expr_par.xc tests/fixtures/tensor_expr_gpu.xc tests/fixtures/inference_ops.xc; do
+for src in tests/fixtures/par_*.xc tests/fixtures/tensor_expr_par.xc tests/fixtures/tensor_expr_gpu.xc tests/fixtures/inference_ops.xc tests/fixtures/inference_delta.xc tests/fixtures/inference_qwen35.xc; do
     name=$(basename "$src" .xc)
     exp="tests/fixtures/$name.expected.out"
     [ -f "$exp" ] || continue
