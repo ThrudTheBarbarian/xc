@@ -2,12 +2,14 @@
 # win64: asm and exe agreement between the two drivers, per fixture, at -O0 and -O3.
 # Fixtures run in parallel: -j N or GATE_SHARDS=N (default: the number of CPUs).
 # Exits 1 when any fixture differs, or when fewer than MIN_FIXTURES (default 700)
-# were compared.
+# were compared. SHARD_I/SHARD_N: compare only every Nth fixture (index mod N ==
+# I), so hosts can split the sweep; MIN_FIXTURES is then shared out by N.
 XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
 cd "$(dirname "$0")/../.." || exit 1
 J=${GATE_SHARDS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}
 while getopts "j:" o; do case $o in j) J=$OPTARG ;; *) echo "usage: $0 [-j N]" >&2; exit 2 ;; esac; done
-MIN=${MIN_FIXTURES:-700}
+SI=${SHARD_I:-0}; SN=${SHARD_N:-1}
+MIN=$(( ${MIN_FIXTURES:-700} / SN ))
 W=$(mktemp -d "${TMPDIR:-/tmp}/winsweep.XXXXXX") || exit 1
 trap 'rm -rf "$W"' EXIT
 
@@ -35,7 +37,7 @@ one() {
 }
 export -f one; export W XC_PLAT
 mkdir -p "$W/res" "$W/f"
-ls tests/fixtures/*.xc | xargs -P "$J" -n 1 bash -c 'one "$0"'
+ls tests/fixtures/*.xc | awk -v i="$SI" -v n="$SN" 'NR % n == i' | xargs -P "$J" -n 1 bash -c 'one "$0"'
 
 n=0; asm0=0; asm3=0; exe3=0; a0d=(); a3d=(); e3d=()
 for r in $(ls "$W/res" | sort); do
@@ -44,7 +46,8 @@ for r in $(ls "$W/res" | sort); do
     [ "$a3" = 1 ] && { asm3=$((asm3+1)); a3d+=("$r"); }
     [ "$e3" = 1 ] && { exe3=$((exe3+1)); e3d+=("$r ($nb bytes)"); }
 done
-echo "--- win64 sweep: fixtures=$n asm-O0-differ=$asm0 asm-O3-differ=$asm3 exe-differ-with-identical-asm=$exe3 ---"
+sh=""; [ "$SN" -gt 1 ] && sh=" shard=$((SI+1))of$SN"
+echo "--- win64 sweep:$sh fixtures=$n asm-O0-differ=$asm0 asm-O3-differ=$asm3 exe-differ-with-identical-asm=$exe3 ---"
 echo "asm -O0 differ:"; [ $asm0 -gt 0 ] && printf '  %s\n' "${a0d[@]}"
 echo "asm -O3 differ:"; [ $asm3 -gt 0 ] && printf '  %s\n' "${a3d[@]}"
 echo "exe differ (asm identical):"; [ $exe3 -gt 0 ] && printf '  %s\n' "${e3d[@]}"
