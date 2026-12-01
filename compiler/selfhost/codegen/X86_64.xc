@@ -8773,12 +8773,15 @@ class X86_64
             store((u8)'a', n.res());
             return true;
             }
-        if (op == opLoad)
+        // A volatile access is the plain one, one instruction, as written
+        // (#901): no fold, fusion or merge matches it, since each of those
+        // looks for a Load or a Store by name.
+        if (op == opLoad || op == opLoadVolatile)
             {
             emitLoad(n);
             return true;
             }
-        if (op == opStore)
+        if (op == opStore || op == opStoreVolatile)
             {
             emitStore(n);
             return true;

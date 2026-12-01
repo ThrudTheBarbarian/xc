@@ -3367,12 +3367,15 @@ class LlvmReader
             // a volatile (clang for windows-msvc writes every volatile read
             // so), and on x86-64 an acquire load is a plain one: read as the
             // volatile read it stands for. Any other atomic is clang's.
-            if (eat("atomic") && !(_msvc && eat("volatile")))
+            bool atom = eat("atomic");
+            if (atom && !(_msvc && eat("volatile")))
                 {
                 readAtomicLoad(res);
                 return;
                 }
-            eat("volatile");
+            // A volatile read stays one, exactly as written (#901): the msvc
+            // form above is one too.
+            bool vol = atom || eat("volatile");
             String* t = irOf(llType());
             eat(",");
             IRValue* addr = typedOperand();
@@ -3382,7 +3385,7 @@ class LlvmReader
                 return;
                 }
             addr = asPtrTo(addr, t);
-            IRInsn* ld = IRInsn.with(String.withCString("Load"));
+            IRInsn* ld = IRInsn.with(String.withCString(vol ? "LoadVolatile" : "Load"));
             IRValue* r = valNamed(res, t);
             r.setTy(t);
             IRValue* mo = new IRValue(String.withCString("Mem"));
@@ -3412,12 +3415,13 @@ class LlvmReader
             // `store atomic volatile ... release`, as the load (a release
             // store is a plain one on x86-64). A seq_cst store needs a fence a
             // plain store does not have, and any other atomic is clang's.
-            if (eat("atomic") && (!_msvc || _s.contains(String.withCString(" seq_cst")) || !eat("volatile")))
+            bool atom = eat("atomic");
+            if (atom && (!_msvc || _s.contains(String.withCString(" seq_cst")) || !eat("volatile")))
                 {
                 readAtomicStore();
                 return;
                 }
-            eat("volatile");
+            bool vol = atom || eat("volatile");
             IRValue* v = typedOperand();
             eat(",");
             IRValue* addr = typedOperand();
@@ -3427,7 +3431,7 @@ class LlvmReader
                 return;
                 }
             addr = asPtrTo(addr, v.ty());
-            IRInsn* st = IRInsn.with(String.withCString("Store"));
+            IRInsn* st = IRInsn.with(String.withCString(vol ? "StoreVolatile" : "Store"));
             IRValue* mo = new IRValue(String.withCString("Mem"));
             st.add(IROperand.useVal(addr));
             st.add(IROperand.useVal(v));

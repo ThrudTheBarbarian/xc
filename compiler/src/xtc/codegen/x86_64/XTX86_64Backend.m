@@ -5223,7 +5223,11 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
         [self store:'a' into:res slot:slot out:out];
         return;
         }
+    // A volatile access is the plain one, one instruction, as written (#901):
+    // no fold, fusion or merge matches it, since each looks for a Load or a
+    // Store by name. As the port.
     case XTIROpLoad:
+    case XTIROpLoadVolatile:
         {
         // [addr, memInput] → result. Deref through the (zero-extended) pointer.
         if (!res || ops.count < 1)
@@ -5282,6 +5286,7 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
         return;
         }
     case XTIROpStore:
+    case XTIROpStoreVolatile:
         {
         // [addr, value, memInput]. Write value through the pointer.
         if (ops.count < 2)
