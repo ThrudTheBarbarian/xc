@@ -342,6 +342,25 @@
             String* e = String.withString(fn); e.appendCString("("); e.append(a); e.appendCString(", "); e.append(b); e.appendCString(")");
             return e;
             }
+        // A 32- or 64-bit unsigned division by a value that is not a
+        // constant halves the dividend first and corrects the quotient by one
+        // (Metal's compiler divides a constant from 0xFFFFFF80 to 0xFFFFFFFF
+        // wrongly, #918). As the reference.
+        bool wide = IRType.is(t, tyI32) || IRType.is(t, tyU32) || IRType.is(t, tyI64) || IRType.is(t, tyU64);
+        if ((oc == opUDiv || oc == opURem) && wide && self.mslPackConst((IROperand*)ip.ops().get((u32)1)) == (i64)-1)
+            {
+            String* u = mslUnsigned(t);
+            String* ua = String.withString(u); ua.appendCString("("); ua.append(a); ua.appendCString(")");
+            String* ub = String.withString(u); ub.appendCString("("); ub.append(b); ub.appendCString(")");
+            String* q = String.withCString("((("); q.append(ua); q.appendCString(" >> 1) / "); q.append(ub); q.appendCString(") << 1)");
+            String* rm = String.withCString("("); rm.append(ua); rm.appendCString(" - "); rm.append(q); rm.appendCString(" * "); rm.append(ub); rm.appendCString(")");
+            String* e = String.withString(n); e.appendCString("(");
+            if (oc == opUDiv)
+                { e.append(q); e.appendCString(" + "); e.append(u); e.appendCString("("); e.append(rm); e.appendCString(" >= "); e.append(ub); e.appendCString("))"); }
+            else
+                { e.append(rm); e.appendCString(" - "); e.append(u); e.appendCString("("); e.append(rm); e.appendCString(" >= "); e.append(ub); e.appendCString(") * "); e.append(ub); e.appendCString(")"); }
+            return e;
+            }
         String* sym = (String*)0;
         String* ca = (String*)0;   // the cast both operands take, if any
         bool castLeftOnly = false;

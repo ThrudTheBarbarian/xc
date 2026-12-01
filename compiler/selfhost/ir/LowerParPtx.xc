@@ -615,6 +615,9 @@
             x.append(a); x.appendCString(", 0, "); x.append(bits); x.appendCString(";\n");
             if (rw) x.append(ptx2(ptxS("cvt.s64.s32"), r, self.ptxS("%k")));
             else x.append(ptx2(ptxS("mov.b32"), r, self.ptxS("%k")));
+            // A narrow unsigned result is zero-extended in its register. As
+            // the reference.
+            if (!rw && (IRType.is(rt, tyU8) || IRType.is(rt, tyU16))) x.append(ptxNarrowFix(rt, r));
             return x;
             }
         if (op == opZExt && (IRType.is(st, tyI8) || IRType.is(st, tyI16)))

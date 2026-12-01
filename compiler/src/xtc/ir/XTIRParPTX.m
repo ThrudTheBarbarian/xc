@@ -860,7 +860,13 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                 NSString* x = [NSString stringWithFormat:@"\tbfe.s32 %%k, %@, 0, %@;\n", a, bits];
                 if (rw)
                     return [x stringByAppendingFormat:@"\tcvt.s64.s32 %@, %%k;\n", r];
-                return [x stringByAppendingFormat:@"\tmov.b32 %@, %%k;\n", r];
+                x = [x stringByAppendingFormat:@"\tmov.b32 %@, %%k;\n", r];
+                // A narrow unsigned result is zero-extended in its register:
+                // an i8 sign-extended to u16 keeps only its low 16 bits (#918).
+                if (rt.kind == XTIRTypeKindU8 || rt.kind == XTIRTypeKindU16)
+                    x = [x stringByAppendingFormat:@"\tand.b32 %@, %@, %@;\n", r, r,
+                                                   rt.kind == XTIRTypeKindU8 ? @"255" : @"65535"];
+                return x;
                 }
             if (i.opcode == XTIROpZExt && (st.kind == XTIRTypeKindI8 || st.kind == XTIRTypeKindI16))
                 {

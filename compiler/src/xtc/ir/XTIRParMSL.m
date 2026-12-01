@@ -1243,8 +1243,30 @@ static NSString* arrFn(unichar c)
         case XTIROpFSub: return [NSString stringWithFormat:@"%@(%@ - %@)", n, a, b];
         case XTIROpFMul: return [NSString stringWithFormat:@"%@(%@ * %@)", n, a, b];
         case XTIROpFDiv: return [NSString stringWithFormat:@"%@(%@ / %@)", n, a, b];
-        case XTIROpUDiv: return [NSString stringWithFormat:@"%@(%@(%@) / %@(%@))", n, unsignedName(t), a, unsignedName(t), b];
-        case XTIROpURem: return [NSString stringWithFormat:@"%@(%@(%@) %% %@(%@))", n, unsignedName(t), a, unsignedName(t), b];
+        case XTIROpUDiv: case XTIROpURem:
+            {
+            NSString* u = unsignedName(t);
+            NSString* sym = i.opcode == XTIROpUDiv ? @"/" : @"%";
+            // Metal's compiler divides a constant from 0xFFFFFF80 to
+            // 0xFFFFFFFF (a byte's sign extended) by a value it does not know
+            // wrongly, as though the constant were a float: 0xFFFFFFA2 / 1
+            // gave 0xFFFFFFFF. The constant can be its own folding of the
+            // kernel, so a 32- or 64-bit division by a value that is not a
+            // constant halves the dividend first, which is never in that
+            // range, and corrects the quotient by one: q = (a / 2 / b) * 2 is
+            // the quotient or one less, and a - q * b says which (#918).
+            BOOL wide = t.kind == XTIRTypeKindI32 || t.kind == XTIRTypeKindU32
+                     || t.kind == XTIRTypeKindI64 || t.kind == XTIRTypeKindU64;
+            if (wide && [self packConst:i.operands[1]] == -1)
+                {
+                NSString* q = [NSString stringWithFormat:@"(((%@(%@) >> 1) / %@(%@)) << 1)", u, a, u, b];
+                NSString* r = [NSString stringWithFormat:@"(%@(%@) - %@ * %@(%@))", u, a, q, u, b];
+                if (i.opcode == XTIROpUDiv)
+                    return [NSString stringWithFormat:@"%@(%@ + %@(%@ >= %@(%@)))", n, q, u, r, u, b];
+                return [NSString stringWithFormat:@"%@(%@ - %@(%@ >= %@(%@)) * %@(%@))", n, r, u, r, u, b, u, b];
+                }
+            return [NSString stringWithFormat:@"%@(%@(%@) %@ %@(%@))", n, u, a, sym, u, b];
+            }
         case XTIROpSDiv: return [NSString stringWithFormat:@"%@(%@(%@) / %@(%@))", n, signedName(t), a, signedName(t), b];
         case XTIROpSRem: return [NSString stringWithFormat:@"%@(%@(%@) %% %@(%@))", n, signedName(t), a, signedName(t), b];
         case XTIROpAnd: return [NSString stringWithFormat:@"%@(%@ & %@)", n, a, b];
