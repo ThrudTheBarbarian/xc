@@ -175,8 +175,9 @@ class Gen:
         self.f_float = rng.random() < 0.5         # tier 3: f16/bf16/f32/f64 (IEEE targets only)
         self.f_par = rng.random() < 0.4           # tier 4: par blocks against their serial loop
         self.f_tensor = rng.random() < 0.4        # tier 4b: tensors against scalar loops
+        self.f_lib = rng.random() < 0.5           # tier 5: Array, String, statics, sizeof, tuples, big frames
         forced = set(filter(None, os.environ.get("FUZZ_FEATURES", "").split(",")))
-        for f in ("casts", "exc", "float", "par", "tensor"):
+        for f in ("casts", "exc", "float", "par", "tensor", "lib"):
             if f in forced: setattr(self, "f_" + f, True)
             if "no-" + f in forced: setattr(self, "f_" + f, False)
         self.fvars = []            # (name, float type) — tier 3's float locals in main
@@ -658,6 +659,78 @@ class Gen:
             out.append(f"    {loops}{{ if ({got} != {want}) tb{k} = tb{k} + (u32)1; tc{k} = tc{k} * (u32)31 + (u32)({got}); }}")
             out += [f'    if (tb{k} != (u32)0) {{ Stdio.printf("TENSORDIFF {k} %lu\\n", tb{k}); }}',
                     f'    Stdio.printf("ten{k} %lu\\n", tc{k});']
+        return out
+
+    # Tier 5: the library's generic collections and strings, static members,
+    # sizeof, multi-value returns of mixed widths, and big frames. Each part
+    # checks itself where it can (a sum against its formula, a count against
+    # what was added) and prints LIBDIFF on a mismatch; everything prints a
+    # checksum for the cross-target comparison as well.
+    def gen_lib_decls(self):
+        r = self.rng; out = []
+        # a class of statics: a counter and a function of it
+        out += ["class SX {", "    static u32 calls;", "    static u32 bump(u32 by) { calls = calls + by; return calls; }",
+                "    static void reset(u32 v) { calls = v; }", "    static u32 now(void) { return calls; }",
+                f"    static u32 mix(u32 a, u32 b) {{ return (a * (u32){r.randint(3, 99)}) ^ (b + (u32){r.randint(0, 99)}); }}", "}"]
+        # a three-value return of mixed widths
+        t1, t2, t3 = r.choice(NARROW), r.choice(NARROW + WIDE), r.choice(NARROW)
+        self.mr3 = (t1, t2, t3)
+        a = ("x", t1); b = ("y", t2)
+        # a free function: main's objects and local arrays are out of reach
+        save = (self.in_par, self.arrays); self.in_par = True; self.arrays = []
+        e1 = self.expr([a, b], t1, 2); e2 = self.expr([a, b], t2, 2); e3 = self.expr([a, b], t3, 2)
+        self.in_par, self.arrays = save
+        out.append(f"{t1[0]}, {t2[0]}, {t3[0]} mr3({t1[0]} x, {t2[0]} y) "
+                   f"{{ return ({t1[0]})({e1}), ({t2[0]})({e2}), ({t3[0]})({e3}); }}")
+        # a big frame: a local array of some kilobytes, written and summed
+        n = r.choice([300, 1200, 4000])
+        ety = r.choice(["u32", "u16", "u8"])
+        out += [f"u32 bigframe(u32 seed) {{",
+                f"    {ety} big[{n}];",
+                f"    for (u32 i = (u32)0; i < (u32)(sizeof(big) / sizeof(big[0])); i = i + (u32)1) big[i] = ({ety})(seed * i + (u32){r.randint(1, 9)});",
+                "    u32 s = (u32)0;",
+                f"    for (u32 i = (u32)0; i < (u32){n}; i = i + (u32)1) s = s * (u32)31 + (u32)big[i];",
+                "    return s;", "}"]
+        return out
+
+    def gen_lib(self, scope):
+        r = self.rng; out = []
+        k = r.randint(0, 9999)
+        # Array<T>: add, sum by get and by for-in against the formula, remove
+        ety = r.choice([("i32", "(i32)"), ("u16", "(u16)"), ("u32", "(u32)")])
+        n = r.randint(1, 300); m1 = r.randint(1, 9); c0 = r.randint(0, 99)
+        out += [f"    Array<{ety[0]}>* la = new Array();",
+                f"    for (u32 i = (u32)0; i < (u32){n}; i = i + (u32)1) la.add({ety[1]}(i * (u32){m1} + (u32){c0}));",
+                "    u32 lsum = (u32)0; u32 lsum2 = (u32)0; u32 lwant = (u32)0;",
+                f"    for (u32 i = (u32)0; i < (u32){n}; i = i + (u32)1) {{ lsum = lsum + (u32)la.get((u16)i); lwant = lwant + (u32)({ety[1]}(i * (u32){m1} + (u32){c0})); }}",
+                f"    for ({ety[0]} e in la) lsum2 = lsum2 + (u32)e;",
+                '    if (lsum != lwant || lsum2 != lwant || la.count() != (u32)' + str(n) + ') { Stdio.printf("LIBDIFF array %lu %lu %lu\\n", lsum, lsum2, lwant); }']
+        if n > 2:
+            out += ["    la.removeAt((u32)1);",
+                    f'    if (la.count() != (u32){n - 1} || (u32)la.get((u16)1) != (u32)({ety[1]}((u32)2 * (u32){m1} + (u32){c0}))) {{ Stdio.printf("LIBDIFF removeAt\\n"); }}']
+        out.append('    Stdio.printf("lib-array %lu %lu\\n", lsum, (u32)la.count());')
+        # String: bytes appended one by one; length, equality, compare, hash
+        ln = r.randint(0, 40); b0 = r.randint(97, 110); st = r.randint(1, 5)
+        out += ['    String* ls1 = String.withCString("");',
+                '    String* ls2 = String.withCString("");',
+                f"    for (u32 i = (u32)0; i < (u32){ln}; i = i + (u32)1) {{ ls1.appendByte((u8)((u32){b0} + (i * (u32){st}) % (u32)26)); ls2.appendByte((u8)((u32){b0} + (i * (u32){st}) % (u32)26)); }}",
+                "    ls2.appendByte((u8)122);",
+                f'    if (ls1.byteLength() != (u32){ln} || ls2.byteLength() != (u32){ln + 1} || ls1.equals(ls2) || ls1.compare(ls2) >= (i8)0 || ls2.compare(ls1) <= (i8)0) {{ Stdio.printf("LIBDIFF string\\n"); }}',
+                '    Stdio.printf("lib-string %lu %lu\\n", ls1.hash(), ls2.hash());']
+        # statics
+        nb = r.randint(1, 20); c0 = r.randint(0, 9)
+        out += [f"    SX.reset((u32){c0});",
+                f"    for (u32 i = (u32)0; i < (u32){nb}; i = i + (u32)1) SX.bump(i);",
+                f'    if (SX.now() != (u32){c0 + nb * (nb - 1) // 2}) {{ Stdio.printf("LIBDIFF static %lu\\n", SX.now()); }}',
+                f'    Stdio.printf("lib-static %lu %lu\\n", SX.now(), SX.mix(SX.now(), (u32){k}));']
+        # the three-value return, unpacked into fresh locals
+        t1, t2, t3 = self.mr3
+        a = self.expr(scope, t1, 2); b = self.expr(scope, t2, 2)
+        out += [f"    {t1[0]} lt1; {t2[0]} lt2; {t3[0]} lt3;",
+                f"    (lt1, lt2, lt3) = mr3(({t1[0]})({a}), ({t2[0]})({b}));"]
+        cols = ["(u32)lt1"] + ([f"(u32)(lt2 >> ({t2[0]})32)", "(u32)lt2"] if t2[1] == 64 else ["(u32)lt2"]) + ["(u32)lt3"]
+        out.append(f'    Stdio.printf("lib-tuple {" ".join(["%lu"] * len(cols))}\\n", {", ".join(cols)});')
+        out.append(f'    Stdio.printf("lib-frame %lu\\n", bigframe((u32){k}));')
         return out
 
     def cond(self, scope):
@@ -1396,6 +1469,8 @@ class Gen:
             lines[1:1] = ['#import "Error.xc"']
         if self.f_par:
             lines[1:1] = ['#import "Par.xc"']
+        if self.f_lib:
+            lines[1:1] = ['#import "Foundation.xc"']
         if self.f_float:
             # A float prints as its bits; any NaN as one pattern, because a
             # NaN's sign and payload are not portable (the owner's rule).
@@ -1466,6 +1541,9 @@ class Gen:
                 lines += self.st_try(scope, "    ", 1)
         if self.f_tensor:
             lines += ["// fuzz:tensor — not on xt6502"] + self.gen_tensor(scope)
+        if self.f_lib:
+            lines[tdAt:tdAt] = self.gen_lib_decls()
+            lines += self.gen_lib(scope)
         if self.f_par:
             ppre, pcode = self.gen_par(scope)
             lines[tdAt:tdAt] = ppre + ["// fuzz:par — no par runtime on xt6502"]
@@ -1601,7 +1679,7 @@ def test_one(seed, backends, verbose=False):
         # a finding: any non-ok backend, or any disagreement among the ok ones
         outs = set(oks.values())
         # the live-object oracle: a LEAK line is wrong even where all agree
-        diverge = len(outs) > 1 or any("LEAK" in o or "PARDIFF" in o or "TENSORDIFF" in o for o in outs)
+        diverge = len(outs) > 1 or any(w in o for o in outs for w in ("LEAK", "PARDIFF", "TENSORDIFF", "LIBDIFF"))
         if bad or diverge:
             return ("FINDING", seed, prog, results)
         return ("OK", seed, prog, results)
