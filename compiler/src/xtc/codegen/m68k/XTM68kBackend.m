@@ -3407,6 +3407,23 @@ static NSString* m68kRefusePredicate(int p, NSString* dflt)
             break;
             }
         [self loadOperand:insn.operands[0] intoReg:@"d0" slots:slots into:out];
+        // A byte or halfword source is a long in its slot whose upper bits are
+        // whatever the operation that made it left there: a u16 shifted left
+        // came back as the full 32-bit product, so (f64)(u16)(40000 << 3) was
+        // 320000. Extend it from its own width, by its own signedness, before
+        // the 32-bit conversion. As the port.
+        if (sop.kind == XTIROperandKindUse && srcT)
+            {
+            XTIRTypeKind k = srcT.kind;
+            if (k == XTIRTypeKindI8)
+                [out appendString:@"\text.w\td0\n\text.l\td0\n"];
+            else if (k == XTIRTypeKindI16)
+                [out appendString:@"\text.l\td0\n"];
+            else if (k == XTIRTypeKindU8 || k == XTIRTypeKindBool)
+                [out appendString:@"\tand.l\t#$FF,d0\n"];
+            else if (k == XTIRTypeKindU16)
+                [out appendString:@"\tand.l\t#$FFFF,d0\n"];
+            }
         // A u32 is out of reach of the SIGNED 32-bit conversions (fmove.l,
         // __floatsidf): 3000000000 converted as -1294967296. It goes through
         // the u64 helper with a zero high half, in both float modes.

@@ -2318,10 +2318,26 @@ class M68k
             return;
             }
         loadOperand(s0, String.withCString("d0"));
+        String* st = (s0.kind() == (u8)OPK_USE && s0.val() != (IRValue*)0) ? s0.val().ty() : s0.ty();
+        // A byte or halfword source is a long in its slot whose upper bits are
+        // whatever the operation that made it left there: a u16 shifted left
+        // came back as the full 32-bit product, so (f64)(u16)(40000 << 3) was
+        // 320000. Extend it from its own width, by its own signedness, before
+        // the 32-bit conversion. As the reference.
+        if (s0.kind() == (u8)OPK_USE && st != (String*)0)
+            {
+            if (IRType.is(st, tyI8))
+                _out.appendCString("\text.w\td0\n\text.l\td0\n");
+            else if (IRType.is(st, tyI16))
+                _out.appendCString("\text.l\td0\n");
+            else if (IRType.is(st, tyU8) || IRType.is(st, tyBool))
+                _out.appendCString("\tand.l\t#$FF,d0\n");
+            else if (IRType.is(st, tyU16))
+                _out.appendCString("\tand.l\t#$FFFF,d0\n");
+            }
         // A u32 is out of reach of the SIGNED 32-bit conversions (fmove.l,
         // __floatsidf): 3000000000 converted as -1294967296. It goes through
         // the u64 helper with a zero high half, in both float modes.
-        String* st = (s0.kind() == (u8)OPK_USE && s0.val() != (IRValue*)0) ? s0.val().ty() : s0.ty();
         if (n.isOp(opUIToFp) && st != (String*)0 && IRType.is(st, tyU32))
             {
             _out.appendFormat("\tmove.l\td0,-(sp)\n\tclr.l\t-(sp)\n\tjsr\t%s\n\taddq.l\t#8,sp\n",
