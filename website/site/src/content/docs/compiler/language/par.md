@@ -926,6 +926,18 @@ with nothing to wrap is built without it.
 | `gpu` | become `par` blocks where they can | on the GPU first |
 | `cpu` | stay as written, on one thread (still vectorised) | as written |
 
+A loop that stays a loop is still vectorised on its thread. A loop around a
+counted or escape-time inner loop, such as `for (i) { ax = 0; for (j) { ax += …; }
+fx[i] = ax; }`, runs its items as SIMD lanes, 4 to 16 at a time, when its values
+are 32-bit and the compiler can tell its arrays apart: a loop that stores to an
+array must read and write only global arrays, and must not read the one it writes.
+Each lane keeps its own accumulators and works through the inner loop in source
+order, so under the accuracy goal, a plain loop's default, the results are the
+serial loop's bit for bit. The items left over at
+the end run one at a time. This holds under `cpu` and for every loop `auto`
+leaves as written. With `-Wpar-auto` the compiler names the function of each
+loop it runs this way.
+
 A block's own `:device(…)` and `XC_PAR` at run time still decide over the
 style. A loop becomes a block only when the compiler can prove that no two
 iterations write the same element and none reads what another writes. The block
