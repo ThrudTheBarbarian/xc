@@ -1355,6 +1355,22 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
                 }
             uint32_t a = [self value:i.operands[1] type:rt];
             uint32_t b = [self value:i.operands[2] type:rt];
+            // A bool arm of a Select of bytes (a `(u8)` of a comparison is
+            // dropped): 1 or 0. As the port.
+            if (rt.kind != XTIRTypeKindBool)
+                for (NSUInteger k = 1; k <= 2; k++)
+                    {
+                    XTIROperand* o = i.operands[k];
+                    if (o.kind != XTIROperandKindUse || [self spvValType:o.valueId type:[self typeOf:o.valueId]].kind != XTIRTypeKindBool
+                        || !(k == 1 ? a : b))
+                        continue;
+                    uint32_t one = [self value:[XTIROperand immIWithType:rt value:1] type:rt];
+                    uint32_t zero = [self value:[XTIROperand immIWithType:rt value:0] type:rt];
+                    if (!one || !zero)
+                        return NO;
+                    uint32_t s = [self emit:SpvOpSelect type:[self spvType:rt] args:@[ @(k == 1 ? a : b), @(one), @(zero) ]];
+                    if (k == 1) a = s; else b = s;
+                    }
             if (!c || !a || !b)
                 return NO;
             [self setResult:i to:[self emit:SpvOpSelect type:[self spvType:rt] args:@[ @(c), @(a), @(b) ]]];
@@ -1628,6 +1644,26 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
         uint32_t v = [self value:in type:phi.result.type];
         if (!v)
             return NO;
+        // A bool incoming at a phi of bytes (a `(u8)` of a comparison is
+        // dropped, a Bool being a byte) is 1 or 0; a byte at a bool phi, not
+        // zero. As the port.
+        XTIRType* it = in.kind == XTIROperandKindUse ? [self typeOf:in.valueId] : nil;
+        if (it && (it.kind == XTIRTypeKindBool) != (phi.result.type.kind == XTIRTypeKindBool))
+            {
+            XTIRType* zt = it.kind == XTIRTypeKindBool ? phi.result.type : it;
+            uint32_t zero = [self value:[XTIROperand immIWithType:zt value:0] type:zt];
+            if (!zero)
+                return NO;
+            if (it.kind == XTIRTypeKindBool)
+                {
+                uint32_t one = [self value:[XTIROperand immIWithType:zt value:1] type:zt];
+                if (!one)
+                    return NO;
+                v = [self emit:SpvOpSelect type:[self spvType:zt] args:@[ @(v), @(one), @(zero) ]];
+                }
+            else
+                v = [self emit:SpvOpINotEqual type:[self.spv typeBool] args:@[ @(v), @(zero) ]];
+            }
         NSNumber* dst = self.sf.varOf[@(phi.result.valueId)];
         if (cond)
             {

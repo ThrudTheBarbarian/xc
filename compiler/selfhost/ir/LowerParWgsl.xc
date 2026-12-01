@@ -663,6 +663,17 @@
             String* a = wgValue((IROperand*)ip.ops().get((u32)1), rt);
             String* b = wgValue((IROperand*)ip.ops().get((u32)2), rt);
             if (c == (String*)0 || a == (String*)0 || b == (String*)0) return false;
+            // A bool arm of a Select of bytes: 1 or 0, by WGSL's conversion.
+            if (!IRType.is(rt, tyBool))
+                {
+                IROperand* a1 = (IROperand*)ip.ops().get((u32)1);
+                IROperand* a2 = (IROperand*)ip.ops().get((u32)2);
+                bool ba = a1.kind() == (u8)OPK_USE && IRType.is(self.mslTypeOf(a1), tyBool);
+                bool bb = a2.kind() == (u8)OPK_USE && IRType.is(self.mslTypeOf(a2), tyBool);
+                if ((ba || bb) && (wgWide(rt) || wgType(rt) == (String*)0)) return false;
+                if (ba) a = String.withFormat("%s(%s)", wgType(rt).cString(), a.cString());
+                if (bb) b = String.withFormat("%s(%s)", wgType(rt).cString(), b.cString());
+                }
             wgSet(ip, String.withFormat("select(%s, %s, %s)", b.cString(), a.cString(), c.cString()));
             return true;
             }
@@ -872,6 +883,19 @@
             String* v = wgValue(inc, ph.res().ty());
             String* dst = (String*)_wf.varOf.get((Hashable*)self.mslKey(ph.res()));
             if (v == (String*)0) return false;
+            // A bool incoming at a phi of bytes is 1 or 0, by WGSL's
+            // conversion; a byte at a bool phi, not zero. As the SPIR-V.
+            String* it = inc.kind() == (u8)OPK_USE ? self.mslTypeOf(inc) : (String*)0;
+            if (it != (String*)0 && IRType.is(it, tyBool) != IRType.is(ph.res().ty(), tyBool))
+                {
+                if (IRType.is(it, tyBool))
+                    {
+                    if (wgWide(ph.res().ty()) || wgType(ph.res().ty()) == (String*)0) return false;
+                    v = String.withFormat("%s(%s)", wgType(ph.res().ty()).cString(), v.cString());
+                    }
+                else
+                    v = String.withFormat("bool(%s)", v.cString());
+                }
             if (dst == (String*)0) continue;
             if (cond != (String*)0)
                 v = whenTrue ? String.withFormat("select(%s, %s, %s)", dst.cString(), v.cString(), cond.cString())

@@ -949,6 +949,19 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
             NSString* b = [self wgValue:i.operands[2] type:rt];
             if (!c || !a || !b)
                 return NO;
+            // A bool arm of a Select of bytes: 1 or 0, by WGSL's conversion. As
+            // the port.
+            if (rt.kind != XTIRTypeKindBool)
+                {
+                BOOL ba = i.operands[1].kind == XTIROperandKindUse && [self typeOf:i.operands[1].valueId].kind == XTIRTypeKindBool;
+                BOOL bb = i.operands[2].kind == XTIROperandKindUse && [self typeOf:i.operands[2].valueId].kind == XTIRTypeKindBool;
+                if ((ba || bb) && (wgWide(rt) || !wgType(rt)))
+                    return NO;
+                if (ba)
+                    a = [NSString stringWithFormat:@"%@(%@)", wgType(rt), a];
+                if (bb)
+                    b = [NSString stringWithFormat:@"%@(%@)", wgType(rt), b];
+                }
             [self wgSet:i to:[NSString stringWithFormat:@"select(%@, %@, %@)", b, a, c]];
             return YES;
             }
@@ -1168,6 +1181,20 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
         NSString* dst = self.wf.varOf[@(phi.result.valueId)];
         if (!v)
             return NO;
+        // A bool incoming at a phi of bytes is 1 or 0, by WGSL's conversion; a
+        // byte at a bool phi, not zero. As the port.
+        XTIRType* it = in.kind == XTIROperandKindUse ? [self typeOf:in.valueId] : nil;
+        if (it && (it.kind == XTIRTypeKindBool) != (phi.result.type.kind == XTIRTypeKindBool))
+            {
+            if (it.kind == XTIRTypeKindBool)
+                {
+                if (wgWide(phi.result.type) || !wgType(phi.result.type))
+                    return NO;
+                v = [NSString stringWithFormat:@"%@(%@)", wgType(phi.result.type), v];
+                }
+            else
+                v = [NSString stringWithFormat:@"bool(%@)", v];
+            }
         if (!dst)
             continue;
         if (cond)

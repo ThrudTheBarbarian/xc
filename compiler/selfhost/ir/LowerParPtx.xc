@@ -204,7 +204,23 @@
             String* rt = ptxRegType(ph.res().ty());
             if (src == (String*)0 || rt == (String*)0) return (String*)0;
             String* o = ptxOrdOf(ph.res());
-            a.appendCString("\tmov"); a.append(rt); a.appendCString(" %c"); a.append(o); a.appendCString(", "); a.append(src); a.appendCString(";\n");
+            // A bool incoming at a phi of bytes is 1 or 0 from its predicate;
+            // a byte at a bool phi, not zero. As the reference.
+            String* it = inc.kind() == (u8)OPK_USE ? self.mslTypeOf(inc) : (String*)0;
+            if (it != (String*)0 && IRType.is(it, tyBool) && !IRType.is(ph.res().ty(), tyBool))
+                {
+                a.appendCString(ptxWide(ph.res().ty()) ? "\tselp.b64 %c" : "\tselp.b32 %c"); a.append(o);
+                a.appendCString(", 1, 0, "); a.append(src); a.appendCString(";\n");
+                }
+            else if (it != (String*)0 && !IRType.is(it, tyBool) && IRType.is(ph.res().ty(), tyBool))
+                {
+                a.appendCString(ptxWide(it) ? "\tsetp.ne.u64 %c" : "\tsetp.ne.u32 %c"); a.append(o);
+                a.appendCString(", "); a.append(src); a.appendCString(", 0;\n");
+                }
+            else
+                {
+                a.appendCString("\tmov"); a.append(rt); a.appendCString(" %c"); a.append(o); a.appendCString(", "); a.append(src); a.appendCString(";\n");
+                }
             b.appendCString("\tmov"); b.append(rt); b.appendCString(" %v"); b.append(o); b.appendCString(", %c"); b.append(o); b.appendCString(";\n");
             }
         a.append(b);
@@ -745,6 +761,12 @@
             // selp takes a predicate: an integer condition (a `(bool)` of a
             // byte folded into its Select) is not one; the kernel is refused.
             if (o0.kind() == (u8)OPK_USE && !IRType.is(self.mslTypeOf(o0), tyBool)) return (String*)0;
+            // A bool arm (a predicate) of a Select of bytes: refused too.
+            for (u32 k = (u32)1; k <= (u32)2; k = k + (u32)1)
+                {
+                IROperand* so = (IROperand*)ip.ops().get(k);
+                if (so.kind() == (u8)OPK_USE && IRType.is(self.mslTypeOf(so), tyBool)) return (String*)0;
+                }
             String* c = ptxOp(o0, (String*)0);
             String* a = ptxOp((IROperand*)ip.ops().get((u32)1), rt);
             String* b = ptxOp((IROperand*)ip.ops().get((u32)2), rt);

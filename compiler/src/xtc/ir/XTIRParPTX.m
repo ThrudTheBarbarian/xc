@@ -566,7 +566,15 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
             return nil;
         NSUInteger o = [self.ordinal[@(phi.result.valueId)] unsignedIntegerValue];
         NSString* mt = [rt isEqualToString:@".pred"] ? @".pred" : rt;
-        [a appendFormat:@"\tmov%@ %%c%lu, %@;\n", mt, (unsigned long)o, src];
+        // A bool incoming at a phi of bytes is 1 or 0 from its predicate; a
+        // byte at a bool phi, not zero. As the port.
+        XTIRType* it = in.kind == XTIROperandKindUse ? [self typeOf:in.valueId] : nil;
+        if (it && it.kind == XTIRTypeKindBool && phi.result.type.kind != XTIRTypeKindBool)
+            [a appendFormat:@"\tselp.%@ %%c%lu, 1, 0, %@;\n", ptxWide(phi.result.type) ? @"b64" : @"b32", (unsigned long)o, src];
+        else if (it && it.kind != XTIRTypeKindBool && phi.result.type.kind == XTIRTypeKindBool)
+            [a appendFormat:@"\tsetp.ne.%@ %%c%lu, %@, 0;\n", ptxWide(it) ? @"u64" : @"u32", (unsigned long)o, src];
+        else
+            [a appendFormat:@"\tmov%@ %%c%lu, %@;\n", mt, (unsigned long)o, src];
         [b appendFormat:@"\tmov%@ %%v%lu, %%c%lu;\n", mt, (unsigned long)o, (unsigned long)o];
         }
     [a appendString:b];
@@ -936,6 +944,11 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
             // port.
             if (o[0].kind == XTIROperandKindUse && [self typeOf:o[0].valueId].kind != XTIRTypeKindBool)
                 return nil;
+            // A bool arm (a predicate) of a Select of bytes: refused too. As
+            // the port.
+            for (NSUInteger k = 1; k <= 2; k++)
+                if (o[k].kind == XTIROperandKindUse && [self typeOf:o[k].valueId].kind == XTIRTypeKindBool)
+                    return nil;
             NSString* c = [self ptxOp:o[0] type:nil];
             NSString* a = [self ptxOp:o[1] type:rt];
             NSString* b = [self ptxOp:o[2] type:rt];

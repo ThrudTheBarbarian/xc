@@ -874,6 +874,13 @@
                 }
             u32 a = spvValue((IROperand*)ip.ops().get((u32)1), rt);
             u32 b = spvValue((IROperand*)ip.ops().get((u32)2), rt);
+            // A bool arm of a Select of bytes (a `(u8)` of a comparison is
+            // dropped): 1 or 0. As the reference.
+            if (!IRType.is(rt, tyBool))
+                {
+                a = a == (u32)0 ? a : spvBoolInt((IROperand*)ip.ops().get((u32)1), a, rt);
+                b = b == (u32)0 ? b : spvBoolInt((IROperand*)ip.ops().get((u32)2), b, rt);
+                }
             if (c == (u32)0 || a == (u32)0 || b == (u32)0) return false;
             spvSetResult(ip, spvEmitR((u32)SPV_SELECT, spvType(rt), spvA3(c, a, b)));
             return true;
@@ -1131,6 +1138,21 @@
             if (inc == (IROperand*)0) return false;
             u32 v = spvValue(inc, ph.res().ty());
             if (v == (u32)0) return false;
+            // A bool incoming at a phi of bytes (a `(u8)` of a comparison is
+            // dropped, a Bool being a byte) is 1 or 0; a byte at a bool phi,
+            // not zero. As the reference.
+            String* it = inc.kind() == (u8)OPK_USE ? self.mslTypeOf(inc) : (String*)0;
+            if (it != (String*)0 && IRType.is(it, tyBool) != IRType.is(ph.res().ty(), tyBool))
+                {
+                if (IRType.is(it, tyBool))
+                    v = spvBoolInt(inc, v, ph.res().ty());
+                else
+                    {
+                    u32 z = spvImm((i64)0, it);
+                    v = z == (u32)0 ? (u32)0 : spvEmitR((u32)SPV_INOTEQUAL, _sMod.typeBool(), spvA2(v, z));
+                    }
+                if (v == (u32)0) return false;
+                }
             Number* dst = (Number*)_spvFn.varOf.get((Hashable*)self.mslKey(ph.res()));
             if (cond != (u32)0)
                 {
