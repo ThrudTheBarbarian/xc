@@ -14871,7 +14871,7 @@ class ClassInfo
                 && !Types.isPointer(p.op()) && stripQual(p.op()).equals(stripQual(rt)))
                 inst.set((Hashable*)p.name(), (Object*)p);
             }
-        rbvDecls(body, stripQual(rt), inst);
+        rbvDecls(body, stripQual(rt), wholeAssignedNames(body), inst);
         if (!rbvReturns(body, inst))
             return false;
         d.addFlag((u32)NF_BYVALUE);
@@ -14883,7 +14883,32 @@ class ClassInfo
         return k == (u16)nkBlock || k == (u16)nkIf || k == (u16)nkWhile || k == (u16)nkForCStyle || k == (u16)nkForIn;
         }
 
-    void rbvDecls(Node* n, String* cls, Map* out)
+    // The locals a body assigns whole (`name = …`) where the name is a class
+    // pointer or an instance: the pre-scan's _assignedNames for that body,
+    // collected without disturbing the current function's. As the reference.
+    NameList* wholeAssignedNames(Node* body)
+        {
+        NameList* ampTaken = _ampTaken;
+        NameList* ampWhole = _ampWhole;
+        NameList* asmNamed = _asmNamed;
+        NameList* vaCursors = _vaCursors;
+        NameList* assigned = _assignedNames;
+        _ampTaken = new NameList();
+        _ampWhole = new NameList();
+        _asmNamed = new NameList();
+        _vaCursors = new NameList();
+        _assignedNames = new NameList();
+        collectAddressTaken(body, new Array());
+        NameList* r = _assignedNames;
+        _ampTaken = ampTaken;
+        _ampWhole = ampWhole;
+        _asmNamed = asmNamed;
+        _vaCursors = vaCursors;
+        _assignedNames = assigned;
+        return r;
+        }
+
+    void rbvDecls(Node* n, String* cls, NameList* assigned, Map* out)
         {
         if (n == 0)
             return;
@@ -14892,17 +14917,19 @@ class ClassInfo
             {
             // …initialised by a copy or a call's result too: that is a slot of
             // its own (`V b = make(); return b;`). Only a name bound straight
-            // to a stack instance's method result has none.
+            // to a stack instance's method result has none, unless the name is
+            // assigned whole later (#916).
             if (n.name() != 0 && n.op() != 0 && !Types.isPointer(n.op()) && stripQual(n.op()).equals(cls)
                 && (n.kidCount() == (u32)0 || n.kid((u32)0).ty() == 0 || !stripQual(n.kid((u32)0).ty()).equals(cls)
-                    || !bindsWithoutSlot(n.kid((u32)0))))
+                    || !bindsWithoutSlot(n.kid((u32)0))
+                    || (n.kid((u32)0).kind() != (u16)nkNew && assigned.has(n.name()))))
                 out.set((Hashable*)n.name(), (Object*)n);
             return;
             }
         if (!rbvWalks(k))
             return;
         for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
-            rbvDecls(n.kid(i), cls, out);
+            rbvDecls(n.kid(i), cls, assigned, out);
         }
 
     bool rbvReturns(Node* n, Map* inst)
@@ -18420,8 +18447,15 @@ class ClassInfo
             // and binds directly — neither needs storage of its own.
             // …and one whose address is taken moves to the heap (#604): its
             // slot holds the reference, whatever the initialiser.
+            // …and one assigned whole later (`y = make()`, `y = other`): the
+            // assignment copies into its slot, tearing down what it held.
+            // Bound to a call's result slot instead, the name was rebound to
+            // the new value's slot, which the statement's end tore down while
+            // the name still used it, and the first value leaked; bound to
+            // another instance, a write through it changed that one (#916).
             if (classFor(ty) != 0 && !Types.isPointer(ty) && (n.kidCount() == (u32)0 || !bindsWithoutSlot(n.kid((u32)0))
-                                                              || (_ampWhole.has(n.name()) && n.kid((u32)0).kind() != (u16)nkNew)))
+                                                              || (_ampWhole.has(n.name()) && n.kid((u32)0).kind() != (u16)nkNew)
+                                                              || (_assignedNames.has(n.name()) && n.kid((u32)0).kind() != (u16)nkNew)))
                 {
                 addUnique(names, n.name());
                 types.set((Hashable*)n.name(), (Object*)ty);

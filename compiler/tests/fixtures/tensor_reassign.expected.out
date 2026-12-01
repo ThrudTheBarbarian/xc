@@ -1,0 +1,20 @@
+start 0
+made 2
+call 40 42 44 46 48 50
+call 3
+copy 10 11 12 23 25 27
+g 10 11 12 13 14 15
+copy 4
+variable 0 1 2 3 4 5
+g 0 1 2 3 4 5
+variable 4
+view 4 8 16 20
+x 0 4 8 3 16 20
+x 1 5 9 4 17 21
+view 4
+loop 45 65 89 36 49 64
+inner 49 70 95 43 57 73
+loop 5
+returned 10 12 14 16 18 20
+outer 7 8 9 10 11 12
+returned 6

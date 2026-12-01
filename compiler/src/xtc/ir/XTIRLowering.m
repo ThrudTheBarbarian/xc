@@ -9097,7 +9097,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             && ![t isKindOfClass:[XTPointerType class]] && [t.displayName isEqualToString:rcls])
             [inst addObject:p.paramName];
         }
-    [self rbvDeclsIn:body class:rcls into:inst];
+    [self rbvDeclsIn:body class:rcls assigned:[self wholeAssignedNamesIn:body] into:inst];
     if (![self rbvReturnsIn:body instances:inst])
         return NO;
     if ([decl isKindOfClass:[XTFunctionDeclNode class]])
@@ -9115,7 +9115,35 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     return [r isKindOfClass:[XTIdentifierNode class]] && self.classesByName[((XTIdentifierNode*)r).identName] != nil;
     }
 
-- (void)rbvDeclsIn:(nullable XTASTNode*)n class:(NSString*)cls into:(NSMutableSet<NSString*>*)out
+// The locals a body assigns whole (`name = …`) where the name is a class
+// pointer or an instance: the pre-scan's preScanAssignedNames for that body,
+// collected without disturbing the current function's. As the port.
+- (NSSet<NSString*>*)wholeAssignedNamesIn:(nullable XTASTNode*)body
+    {
+    NSMutableSet<NSString*>* ampTaken = self.preScanAmpTakenNames;
+    NSMutableSet<NSString*>* ampWhole = self.preScanAmpWholeNames;
+    NSMutableSet<NSString*>* asmNamed = self.preScanAsmNamedNames;
+    NSMutableSet<NSString*>* vaCursors = self.preScanVarargCursorNames;
+    NSMutableSet<NSString*>* assigned = self.preScanAssignedNames;
+    self.preScanAmpTakenNames = [NSMutableSet set];
+    self.preScanAmpWholeNames = [NSMutableSet set];
+    self.preScanAsmNamedNames = [NSMutableSet set];
+    self.preScanVarargCursorNames = [NSMutableSet set];
+    self.preScanAssignedNames = [NSMutableSet set];
+    [self collectAddressTakenIn:body into:[NSMutableSet set]];
+    NSSet<NSString*>* r = [self.preScanAssignedNames copy];
+    self.preScanAmpTakenNames = ampTaken;
+    self.preScanAmpWholeNames = ampWhole;
+    self.preScanAsmNamedNames = asmNamed;
+    self.preScanVarargCursorNames = vaCursors;
+    self.preScanAssignedNames = assigned;
+    return r;
+    }
+
+- (void)rbvDeclsIn:(nullable XTASTNode*)n
+             class:(NSString*)cls
+          assigned:(NSSet<NSString*>*)assigned
+              into:(NSMutableSet<NSString*>*)out
     {
     if (!n)
         return;
@@ -9138,13 +9166,17 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                     copied = NO;
                 }
             }
+        // …and a name assigned whole later has a slot of its own whatever its
+        // initialiser (#916).
+        if (init && init.nodeKind != XTASTNodeKindNewExpr && vd.varName && [assigned containsObject:vd.varName])
+            copied = YES;
         if (vd.varName && t && t.kind == XTTypeKindClass && ![t isKindOfClass:[XTPointerType class]]
             && [t.displayName isEqualToString:cls] && (!vd.initialiser || copied))
             [out addObject:vd.varName];
         return;
         }
     for (XTASTNode* k in [self rbvKidsOf:n])
-        [self rbvDeclsIn:k class:cls into:out];
+        [self rbvDeclsIn:k class:cls assigned:assigned into:out];
     }
 
 // Does this call reach a function, or a static method, that returns the class
@@ -20733,6 +20765,15 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             // and its slot holds the reference, whatever the initialiser.
             if (!needsPin && vd.initialiser.nodeKind != XTASTNodeKindNewExpr
                 && [self.preScanAmpWholeNames containsObject:vd.varName])
+                needsPin = YES;
+            // …and one assigned whole later (`y = make()`, `y = other`): the
+            // assignment copies into its slot, tearing down what it held.
+            // Bound to a call's result slot instead, the name was rebound to
+            // the new value's slot, which the statement's end tore down while
+            // the name still used it, and the first value leaked; bound to
+            // another instance, a write through it changed that one (#916).
+            if (!needsPin && vd.initialiser && vd.initialiser.nodeKind != XTASTNodeKindNewExpr
+                && [self.preScanAssignedNames containsObject:vd.varName])
                 needsPin = YES;
             if (needsPin)
                 out[vd.varName] = ty;
