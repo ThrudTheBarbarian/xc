@@ -67,6 +67,14 @@ When it goes out of scope (the end of the block, each loop iteration, or a
 A local array of class instances (`MyClass arr[4];`) is not supported. Declare
 an array of references (`MyClass* arr[4];`) instead.
 
+A reference to an instance held by value is always written with `&`. Using
+`mine` itself where a `MyClass*` is expected is a compile error: `MyClass* p =
+mine;`, `p = mine;`, a field or array element assigned `mine`, `mine` passed to
+a `MyClass*` parameter, and `return mine;` from a function that returns
+`MyClass*`. Write `&mine` for a local or a global instance. A by-value
+parameter, or an instance held inside another, has no address a reference can
+hold: copy it into a local and take the local's address.
+
 A local stack instance whose address is taken moves to the heap. If `&mine`
 appears anywhere in the function, `mine` is allocated as an ordinary
 reference-counted object instead of in local storage, and the variable holds a

@@ -998,7 +998,14 @@ static NSHashTable* gDualLength;
             {
             XTUnaryExprNode* u = (XTUnaryExprNode*)arg;
             if (u.op != XTUnaryOpAddrOf)
+                {
+                [self checkInstanceAsReference:pt
+                                         value:arg
+                                          site:[NSString stringWithFormat:@"argument %lu of %@", (unsigned long)(i + 1),
+                                                                          calleeDesc]
+                                      location:loc];
                 continue;
+                }
             XTType* ot = u.operand.resolvedType;
             if (!ot || ot.kind != XTTypeKindClass)
                 continue;
@@ -1017,6 +1024,11 @@ static NSHashTable* gDualLength;
             }
         else
             {
+            [self checkInstanceAsReference:pt
+                                     value:arg
+                                      site:[NSString stringWithFormat:@"argument %lu of %@", (unsigned long)(i + 1),
+                                                                      calleeDesc]
+                                  location:loc];
             continue;
             }
         [self.diagnostics emitError:[NSString stringWithFormat:
@@ -1101,6 +1113,82 @@ static NSHashTable* gDualLength;
                                              obj, cls, obj];
         }
     [self.diagnostics emitError:msg at:loc];
+    }
+
+/****************************************************************************\
+|* An instance held by value where a class reference is expected (#892):
+|* `Box* q = b;`, `q = b;`, `return b;` from a function returning `Box*`, or
+|* `b` passed to a `Box*` parameter. The reference would be the instance's
+|* own address, which has no count for the slot to hold, so the slot's
+|* release at the end of its scope freed an object that was never allocated.
+|* Refused, naming the spelling that says what is meant: `&b` of a local
+|* (which moves it to the heap) or of a global instance (whose count is
+|* immortal). A by-value parameter, a member or anything else held inside
+|* another has no address a reference can hold, and is copied out first.
+|* @param slotType  The type of the slot that takes the value.
+|* @param value     The value stored.
+|* @param site      The context, which leads the message.
+\****************************************************************************/
+- (void)checkInstanceAsReference:(nullable XTType*)slotType
+                           value:(nullable XTASTNode*)value
+                            site:(NSString*)site
+                        location:(XTSourceLocation*)loc
+    {
+    if (![slotType isKindOfClass:[XTPointerType class]] || !value)
+        return;
+    XTType* lp = ((XTPointerType*)slotType).pointeeType;
+    if (!lp || lp.kind != XTTypeKindClass || [lp isKindOfClass:[XTPointerType class]])
+        return;
+    if (!self.classesByName[lp.displayName] && !self.protocolsByName[lp.displayName])
+        return;
+    // A name, a member or an element. A call whose declared return type is
+    // a bare class returns a reference unless its body returns an instance,
+    // which the lowering decides.
+    if (![value isKindOfClass:[XTIdentifierNode class]] && ![value isKindOfClass:[XTMemberAccessNode class]]
+        && ![value isKindOfClass:[XTSubscriptExprNode class]])
+        return;
+    XTType* vt = value.resolvedType;
+    if (!vt || vt.kind != XTTypeKindClass || [vt isKindOfClass:[XTPointerType class]])
+        return;
+    NSString* cls = vt.displayName;
+    if (!self.classesByName[cls])
+        return;
+    NSString* msg = nil;
+    if ([value isKindOfClass:[XTIdentifierNode class]])
+        {
+        NSString* n = ((XTIdentifierNode*)value).identName;
+        XTSymbol* sym = [[self currentScope] lookupSymbol:n];
+        if (sym && sym == [self.globalScope lookupLocalSymbol:n])
+            msg = [NSString stringWithFormat:@"%@: '%@' holds a '%@' by value and is not a reference; write '&%@' "
+                                              "for a reference to it",
+                                             site, n, cls, n];
+        else if (sym && sym.storageClass == XTStorageClassStack && !sym.isParameter)
+            msg = [NSString stringWithFormat:@"%@: '%@' holds a '%@' by value and is not a reference; write '&%@' "
+                                              "for a reference to it, which moves it to the heap",
+                                             site, n, cls, n];
+        else if (sym && sym.storageClass == XTStorageClassStack)
+            msg = [NSString stringWithFormat:@"%@: the parameter '%@' holds a '%@' by value and is not a reference; "
+                                              "copy it into a local (%@ c = %@;) and write '&c'",
+                                             site, n, cls, cls, n];
+        }
+    if (!msg)
+        msg = [NSString stringWithFormat:@"%@: a '%@' held by value is not a reference; copy it into a local "
+                                          "(%@ c = ...;) and write '&c', or allocate it with new",
+                                         site, cls, cls];
+    [self.diagnostics emitError:msg at:loc];
+    }
+
+/****************************************************************************\
+|* The same for the arguments of `new T(...)`, against the init it chose.
+\****************************************************************************/
+- (void)checkInstanceAsReferenceArgs:(XTMethodDeclNode*)init newExpr:(XTNewExprNode*)node
+    {
+    for (NSUInteger ai = 0; ai < init.parameters.count && ai < node.arguments.count; ai++)
+        [self checkInstanceAsReference:init.parameters[ai].paramType
+                                 value:node.arguments[ai]
+                                  site:[NSString stringWithFormat:@"argument %lu of '%@.init'",
+                                                                  (unsigned long)(ai + 1), node.className]
+                              location:node.location];
     }
 
 /****************************************************************************\
@@ -5250,12 +5338,19 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
                                                  at:node.location];
                         }
                     if (!tied)
+                        {
                         [self narrowLengthArgsOfMethod:chosen arguments:node.arguments];
+                        [self checkInstanceAsReferenceArgs:chosen newExpr:node];
+                        }
                     node.resolvedInitMangledName = chosen.mangledName;
                     NSString* initLabel = [NSString stringWithFormat:
                                                         @"_cls_%@_%@", node.className, chosen.mangledName];
                     [self recordCallEdgeToLabel:initLabel];
                     }
+                // The one init of this arity, which the instance did not
+                // match: say why, rather than leave the call with no init.
+                else if (!chosen && candidates.count == 1)
+                    [self checkInstanceAsReferenceArgs:candidates[0] newExpr:node];
                 }
             else if (chainHasAnyInit && node.arguments.count > 0)
                 {

@@ -832,9 +832,15 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
     // `P* r = &y;` of a stack instance (#604). After the inference above, as
     // `auto r = &y;` is a strong `P*` too.
     if (node.initialiser)
+        {
         [self checkStackAddressInStrongSlot:node.declaredType
                                       value:node.initialiser
                                    location:node.location];
+        [self checkInstanceAsReference:node.declaredType
+                                 value:node.initialiser
+                                  site:@"initialiser"
+                              location:node.location];
+        }
 
     // Infer a sizeless array's length from its initialiser list:
     // `u8 a[] = {10,20,30}` parses to an XTArrayType with elementCount 0
@@ -1465,6 +1471,10 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
         [self checkStackAddressInStrongSlot:retTypes[i]
                                       value:node.values[i]
                                    location:node.location];
+        [self checkInstanceAsReference:retTypes[i]
+                                 value:node.values[i]
+                                  site:@"return"
+                              location:node.location];
         [self checkClassPointerAssign:retTypes[i]
                               rhsType:node.values[i].resolvedType
                               rhsNode:node.values[i]
@@ -3341,6 +3351,10 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
         [self checkStackAddressInStrongSlot:node.lhs.resolvedType
                                       value:node.rhs
                                    location:node.location];
+        [self checkInstanceAsReference:node.lhs.resolvedType
+                                 value:node.rhs
+                                  site:@"assignment"
+                              location:node.location];
         [self checkClassPointerAssign:node.lhs.resolvedType
                               rhsType:node.rhs.resolvedType
                               rhsNode:node.rhs

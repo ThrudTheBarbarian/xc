@@ -87,6 +87,11 @@ NS_ASSUME_NONNULL_BEGIN
                                 value:(nullable XTASTNode*)value
                              location:(XTSourceLocation*)loc;
 - (BOOL)isStackAddress:(nullable XTASTNode*)value inStrongSlot:(nullable XTType*)slotType;
+- (void)checkInstanceAsReference:(nullable XTType*)slotType
+                           value:(nullable XTASTNode*)value
+                            site:(NSString*)site
+                        location:(XTSourceLocation*)loc;
+- (void)checkInstanceAsReferenceArgs:(XTMethodDeclNode*)init newExpr:(XTNewExprNode*)node;
 - (BOOL)isPromotableAddress:(nullable XTASTNode*)value;
 - (BOOL)isGlobalInstanceAddress:(nullable XTASTNode*)value;
 - (void)checkThrowsEffectForMethod:(nullable XTMethodDeclNode*)chosen

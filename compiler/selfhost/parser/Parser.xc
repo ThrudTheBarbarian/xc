@@ -15112,6 +15112,9 @@ class Parser
             for (u32 i = (u32)0; i < ctorArgs.count(); i = i + (u32)1)
                 call.add((Node*)ctorArgs.get(i));
             call.setNum((i64)ctorArgs.count());
+            // At the declaration, as the reference places it: a diagnostic
+            // on an argument names the declaration, not its semicolon.
+            call.setPos(startTok.fileId(), startTok.line(), startTok.col());
             Node* st = mk((u16)nkExprStatement);
             st.add(call);
             st.setStmtPos(startTok.fileId(), startTok.line(), startTok.col());

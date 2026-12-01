@@ -1,0 +1,23 @@
+start: boxes 1 objs 1
+q.o.v 7
+b.o.v 7
+b.o.v 8 readP 8
+locals: boxes 2 objs 2
+after locals: boxes 1 objs 1
+arr 9 holder 9
+stores: boxes 2 objs 2
+after stores (holder keeps one): boxes 2 objs 2
+holder cleared: boxes 1 objs 1
+make 11
+made: boxes 2 objs 2
+made released: boxes 1 objs 1
+escapes: boxes 2 objs 2
+kept 12
+after escapes (kept holds one): boxes 2 objs 2
+kept cleared: boxes 1 objs 1
+shared 13
+shared 13
+end: boxes 1 objs 1
+objs 2
+viaParam 14
+objs 2

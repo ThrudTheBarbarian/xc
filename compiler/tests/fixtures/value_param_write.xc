@@ -2,7 +2,8 @@
 // copy, whatever the body does to it: a field store, a compound assignment,
 // `++`, a method that writes a field, a store through the address of a field,
 // an element of an array field, a store in a function with a `goto`, one from
-// a block, and one through a pointer parameter it was handed to. The caller's
+// a block, and one through a pointer parameter given the address of a local
+// copy (the parameter itself is not a reference, #892). The caller's
 // instance is unchanged after each call, and the objects its fields refer to
 // are neither leaked nor freed early: a field replaced in the callee drops
 // only the callee's reference. A parameter that is only read, through fields
@@ -47,7 +48,7 @@ i32 writesCounted(Counted c) { c.v = 5; return c.v; }
 i32 localCounted(Counted a) { Counted c = a; c.v = 5; return c.v; }
 
 void viaPointer(Box* p) { p.n = 9; }
-u32 handedOn(Box b) { viaPointer(b); return b.n; }
+u32 handedOn(Box b) { Box c = b; viaPointer(&c); return c.n; }
 
 u32 store(Box b) { b.n = 5; return b.n; }
 u32 compound(Box b) { b.n += 3; b.n *= 2; return b.n; }

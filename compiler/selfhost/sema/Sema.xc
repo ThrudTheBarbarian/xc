@@ -2812,9 +2812,20 @@ class Sema
                 checkSliceByValue(pt, a.ty(), site.cString(), call);
                 continue;
                 }
-            if (pt == 0 || !Types.isPointer(pt) || _classes.get((Hashable*)classNameOf(pt)) == 0)
+            if (pt == 0 || !Types.isPointer(pt))
                 continue;
-            if (a.kind() != (u16)nkUnary || !_isOp(a.op(), "&") || a.kidCount() == (u32)0)
+            // An instance passed where a reference is expected (#892): a
+            // class or a protocol parameter.
+            if (a.kind() != (u16)nkUnary || !_isOp(a.op(), "&"))
+                {
+                String* site = String.withCString("argument ");
+                site.append(String.withU32(pi));
+                site.appendCString(" of ");
+                site.append(desc);
+                checkInstanceAsReference(pt, a, site, call);
+                continue;
+                }
+            if (_classes.get((Hashable*)classNameOf(pt)) == 0 || a.kidCount() == (u32)0)
                 continue;
             Node* operand = a.kid((u32)0);
             if (!isStackClassType(operand.ty()))
@@ -3006,6 +3017,118 @@ class Sema
         m.append(obj);
         m.appendCString(";), or allocate it with new");
         _errorAt(m, at);
+        }
+
+    // An instance held by value where a class reference is expected (#892):
+    // `Box* q = b;`, `q = b;`, `return b;` from a function returning `Box*`,
+    // or `b` passed to a `Box*` parameter. The reference would be the
+    // instance's own address, which has no count for the slot to hold, so the
+    // slot's release at the end of its scope freed an object that was never
+    // allocated. Refused, naming the spelling that says what is meant: `&b`
+    // of a local (which moves it to the heap) or of a global instance (whose
+    // count is immortal). A by-value parameter, a member or anything else
+    // held inside another is copied out first. As the reference.
+    void checkInstanceAsReference(String* slot, Node* value, String* site, Node* at)
+        {
+        if (slot == 0 || value == 0 || !Types.isPointer(slot) || Types.isPointer(pointeeOf(slot)))
+            return;
+        String* lc = classNameOf(slot);
+        if (lc == 0 || (_classes.get((Hashable*)lc) == 0 && _protocols.get((Hashable*)lc) == 0))
+            return;
+        // A name, a member or an element. A call whose declared return type
+        // is a bare class returns a reference unless its body returns an
+        // instance, which the lowering decides.
+        u16 vk = value.kind();
+        if (vk != (u16)nkIdent && vk != (u16)nkMember && vk != (u16)nkSubscript)
+            return;
+        String* cls = value.ty();
+        if (!isStackClassType(cls))
+            return;
+        String* m = String.withString(site);
+        if (value.kind() == (u16)nkIdent && value.name() != 0)
+            {
+            String* nm = value.name();
+            u32 nk = nameKindOf(nm);
+            if (nk == (u32)3 || (nk == (u32)1 && !isParamName(nm)))
+                {
+                m.appendCString(": '");
+                m.append(nm);
+                m.appendCString("' holds a '");
+                m.append(cls);
+                m.appendCString("' by value and is not a reference; write '&");
+                m.append(nm);
+                m.appendCString(nk == (u32)3 ? "' for a reference to it" : "' for a reference to it, which moves it to the heap");
+                _errorAt(m, at);
+                return;
+                }
+            if (nk == (u32)1)
+                {
+                m.appendCString(": the parameter '");
+                m.append(nm);
+                m.appendCString("' holds a '");
+                m.append(cls);
+                m.appendCString("' by value and is not a reference; copy it into a local (");
+                m.append(cls);
+                m.appendCString(" c = ");
+                m.append(nm);
+                m.appendCString(";) and write '&c'");
+                _errorAt(m, at);
+                return;
+                }
+            }
+        m.appendCString(": a '");
+        m.append(cls);
+        m.appendCString("' held by value is not a reference; copy it into a local (");
+        m.append(cls);
+        m.appendCString(" c = ...;) and write '&c', or allocate it with new");
+        _errorAt(m, at);
+        }
+
+    // The init of `cls` (or of the nearest ancestor that declares one) that
+    // takes `argc` parameters, when it is the only one.
+    Node* soleInitOfArity(Node* cls, u32 argc)
+        {
+        for (Node* c = cls; c != 0; c = parentOf(c))
+            {
+            Node* found = (Node*)0;
+            u32 inits = (u32)0;
+            u32 count = (u32)0;
+            for (u32 i = (u32)0; i < c.kidCount(); i = i + (u32)1)
+                {
+                Node* m = c.kid(i);
+                if (m.kind() != (u16)nkMethodDecl || m.name() == 0 || !_isOp(m.name(), "init"))
+                    continue;
+                inits = inits + (u32)1;
+                if (paramCount(m) != argc)
+                    continue;
+                found = m;
+                count = count + (u32)1;
+                }
+            if (inits > (u32)0)
+                return count == (u32)1 ? found : (Node*)0;
+            }
+        return (Node*)0;
+        }
+
+    // The same for the arguments of `new T(...)`, against the init it chose.
+    void checkInstanceAsReferenceArgs(Node* ini, Node* n, String* cls)
+        {
+        u32 ai = (u32)0;
+        for (u32 i = (u32)0; i < ini.kidCount(); i = i + (u32)1)
+            {
+            Node* p = ini.kid(i);
+            if (p.kind() != (u16)nkParam)
+                continue;
+            if (ai >= (u32)n.num() || ai >= n.kidCount())
+                return;
+            String* site = String.withCString("argument ");
+            site.append(String.withU32(ai + (u32)1));
+            site.appendCString(" of '");
+            site.append(cls);
+            site.appendCString(".init'");
+            checkInstanceAsReference(p.op(), n.kid(ai), site, n);
+            ai = ai + (u32)1;
+            }
         }
 
     // A callee declared `throws`, called outside a try's guarded block from a
@@ -3663,7 +3786,10 @@ class Sema
             // `P* r = &y;` of a stack instance (#604). After the inference
             // above, as `auto r = &y;` is a strong `P*` too.
             if (n.kidCount() > (u32)0)
+                {
                 checkStackAddrStrong(n.op(), n.kid((u32)0), n);
+                checkInstanceAsReference(n.op(), n.kid((u32)0), String.withCString("initialiser"), n);
+                }
             // `u16 v = a.get(0)` — a boxed value arriving in a primitive
             // slot unboxes on the way in.
             if (n.kidCount() > (u32)0 && canUnboxType(n.kid((u32)0).ty(), n.op()))
@@ -3907,6 +4033,7 @@ class Sema
                     if (want == 0)
                         continue;
                     checkStackAddrStrong(want, n.kid(i), n);
+                    checkInstanceAsReference(want, n.kid(i), String.withCString("return"), n);
                     checkClassPointerAssignAt(want, n.kid(i).ty(), n.kid(i), "return", n);
                     }
                 }
@@ -4093,6 +4220,7 @@ class Sema
             if (_isOp(n.op(), "="))
                 {
                 checkStackAddrStrong(n.kid((u32)0).ty(), n.kid((u32)1), n);
+                checkInstanceAsReference(n.kid((u32)0).ty(), n.kid((u32)1), String.withCString("assignment"), n);
                 checkClassPointerAssignAt(n.kid((u32)0).ty(), n.kid((u32)1).ty(),
                                           n.kid((u32)1), "assignment", n);
                 checkReferenceIntoInstance(n);
@@ -4353,11 +4481,20 @@ class Sema
                 if (ini != 0)
                     {
                     narrowLengthArgs(ini, n, (u32)0);
+                    checkInstanceAsReferenceArgs(ini, n, n.name());
                     n.setSym(ini.sym());
                     noteCallEdge(clsLabel(n.name(), ini.sym() != 0 ? ini.sym() : ini.name()));
                     }
                 else
+                    {
+                    // The one init of this arity, which the instance did
+                    // not match: say why, rather than leave the call with
+                    // no init. As the reference.
+                    Node* sole = soleInitOfArity(cls, (u32)n.num());
+                    if (sole != 0)
+                        checkInstanceAsReferenceArgs(sole, n, n.name());
                     reportUnmatchedInit(cls, n);
+                    }
                 }
             return;
             }
