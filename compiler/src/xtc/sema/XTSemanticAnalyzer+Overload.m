@@ -4653,6 +4653,16 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
 |* pointer types, and resolve the member's type from a struct or class.
 |* @param node  The member access node.
 \****************************************************************************/
+// Is `owner` the class `from`, or one of its ancestors? (The class whose code
+// is being analysed may reach its own and its parents' static fields.)
+- (BOOL)classChain:(nullable XTClassDeclNode*)from includes:(XTClassDeclNode*)owner
+    {
+    for (XTClassDeclNode* c = from; c != nil; c = c.parentClass)
+        if (c == owner || [c.className isEqualToString:owner.className])
+            return YES;
+    return NO;
+    }
+
 - (void)visitMemberAccess:(XTMemberAccessNode*)node
     {
     [self analyzeNode:node.base];
@@ -4775,6 +4785,15 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
                 {
                 if ([ivar.varName isEqualToString:node.memberName])
                     {
+                    // A static field is reached only from its own class: the
+                    // lowering has no way in from outside, and said so as
+                    // "unsupported: member of a non-struct C". As the port.
+                    if (ivar.isStatic && ![self classChain:self.currentClassNode includes:c])
+                        [self.diagnostics emitError:[NSString stringWithFormat:
+                                                                  @"static field '%@' of '%@' is used outside its class; "
+                                                                  @"read and write it through a static method of %@",
+                                                                  ivar.varName, c.className, c.className]
+                                                 at:node.location];
                     node.resolvedType = ivar.declaredType ?: [XTType u8Type];
                     return;
                     }

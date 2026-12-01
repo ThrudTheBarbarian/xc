@@ -8131,6 +8131,13 @@ class Sema
                 String* ft = fieldType(c, n.name());
                 if (ft != 0)
                     {
+                    // A static field is reached only from its own class: the
+                    // lowering has no way in from outside, and said so as
+                    // "unsupported: member of a non-struct C". As the reference.
+                    Node* fd = fieldDecl(c, n.name());
+                    if (fd != 0 && fd.hasFlag((u32)NF_STATIC) && !classChainHas(_curClass, c))
+                        _errorAt(String.withFormat("static field '%s' of '%s' is used outside its class; read and write it through a static method of %s",
+                                                   n.name().cString(), c.name().cString(), c.name().cString()), n);
                     n.setTy(ft);
                     return;
                     }
@@ -10654,6 +10661,27 @@ class Sema
         else
             _error(msg);
         return String.withCString("u8");
+        }
+
+    // The declaration of `field` in `owner`'s own body, or 0.
+    Node* fieldDecl(Node* owner, String* field)
+        {
+        for (u32 i = (u32)0; i < owner.kidCount(); i = i + (u32)1)
+            {
+            Node* f = owner.kid(i);
+            if (f.kind() == (u16)nkVariableDecl && f.name() != 0 && f.name().equals(field))
+                return f;
+            }
+        return (Node*)0;
+        }
+
+    // Is `owner` the class `from`, or one of its ancestors?
+    bool classChainHas(Node* from, Node* owner)
+        {
+        for (Node* c = from; c != 0; c = parentOf(c))
+            if (c == owner || (c.name() != 0 && owner.name() != 0 && c.name().equals(owner.name())))
+                return true;
+        return false;
         }
 
     String* fieldType(Node* owner, String* field)
