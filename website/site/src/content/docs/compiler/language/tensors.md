@@ -866,7 +866,7 @@ has only the interface. So can one that returns a view, such as
 
 A `tensor<T, R>` has its element type and rank in its type. The Foundation
 class [`Tensor`](/compiler/api/tensor/) holds one whose type is known only at
-run time, and loads and saves safetensors files:
+run time. It loads and saves safetensors files, and loads GGUF files:
 
 ```c
 #import "Tensor.xc"
@@ -878,7 +878,8 @@ tensor<bf16, 2> m = w.get(String.withCString("embed.weight")).as<bf16, 2>();
 `as<T, R>()` checks the element type and rank once and gives a view of the
 same storage, which for a loaded file is the mapped file itself.
 `Tensor.of(t)` wraps a `tensor<T, R>` the same way, for `Tensor.save` or a
-collection.
+collection. A GGUF tensor of a quantised type, such as `Q4_K`, keeps its
+blocks; `dequantize()` gives its values as an `F32` tensor.
 
 ## Worked example
 

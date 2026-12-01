@@ -1,11 +1,12 @@
 ---
 title: Tensor
-description: "A tensor whose element type and rank are known at run time: safetensors files loaded (mapped, zero copy) and saved, views as tensor<T, R>, block-scaled (MX) tensors from their elements and scales."
+description: "A tensor whose element type and rank are known at run time: safetensors files loaded (mapped, zero copy) and saved, GGUF files loaded with their metadata and quantised blocks, views as tensor<T, R>, block-scaled (MX) tensors from their elements and scales."
 ---
 
 `Tensor` holds a tensor whose element type and rank are known only at run
 time: one read from a file, or one kept in a collection beside others of other
 types. It loads and saves [safetensors](https://github.com/huggingface/safetensors)
+files, and loads [GGUF](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md)
 files. All computation happens on [`tensor<T, R>`](/compiler/language/tensors/)
 values; a `Tensor` gives one with `as<T, R>()`, and `Tensor.of` wraps one.
 Neither copies: both share the storage.
@@ -53,6 +54,8 @@ Every target with tensors (all but xt6502).
 
 **Block-scaled tensors** · [mx](#mx) · [combineMx](#combinemx)
 
+**GGUF files** · [loadGGUF](#loadgguf) · [GGUFFile](#gguffile) · [GGUFValue](#ggufvalue) · [ggml types](#ggml-types) · [dequantize](#dequantize) · [ggmlType, blockLength, blockBytes](#ggmltype-blocklength-blockbytes)
+
 **Errors** · [TensorError](#tensorerror) · [What a file is checked for](#what-a-file-is-checked-for)
 
 ---
@@ -64,11 +67,13 @@ Every target with tensors (all but xt6502).
 static Map<String, Tensor>* load(String* path) throws
 static Map<String, Tensor>* load(u8* path) throws
 ```
-Every tensor of the safetensors file at `path`, by name, in the order of their
-data in the file. Each gets the file's `__metadata__` map (one map, shared by
-all of them; empty when the file has none). Throws a
+Every tensor of the safetensors or GGUF file at `path`, by name, in the order
+of their data in the file. A file that starts with the bytes `GGUF` is read as
+GGUF (see [GGUF files](#gguf-files)); any other as safetensors. Each tensor of
+a safetensors file gets the file's `__metadata__` map (one map, shared by all
+of them; empty when the file has none). Throws a
 [`TensorError`](#tensorerror) for a file that cannot be read or is not a valid
-safetensors file. The file is checked whole before any tensor is made.
+file of its kind. The file is checked whole before any tensor is made.
 
 ### save
 ```c
@@ -87,7 +92,8 @@ bytes. Every element is then aligned in the file, and a file loaded and saved
 again is the same bytes.
 
 `save` throws for a key `__metadata__`, a tensor with no storage, a
-block-scaled tensor (save its `elements()` and `scales()` as two tensors), an
+block-scaled tensor (save its `elements()` and `scales()` as two tensors), a
+tensor of a ggml block type such as `Q4_K` (save its `dequantize()`), an
 element type safetensors has no dtype for (`f8:pack(e4m3, ieee)` and the other
 packs but `e5m2`), and a file that cannot be written.
 
@@ -191,15 +197,17 @@ under its key in the map, not its name.
 ```c
 String* dtype(void)
 ```
-The safetensors dtype, as in `"F32"`. Empty for an element type safetensors
-has none for, and for a block-scaled tensor.
+The safetensors dtype, as in `"F32"`; for a tensor of a ggml block type, the
+ggml type's name, as in `"Q4_K"`. Empty for an element type safetensors has
+none for, and for a block-scaled tensor.
 
 ### elementType
 ```c
 String* elementType(void)
 ```
 The element type `as<T, R>()` takes, as it is written: `"f32"`,
-`"f8:pack(e5m2)"`, `"mxfp4"`. Null for `F6_E2M3`, `F6_E3M2` and `C64`.
+`"f8:pack(e5m2)"`, `"mxfp4"`. Null for `F6_E2M3`, `F6_E3M2`, `C64` and the
+ggml block types.
 
 ### rank, shape, stride
 ```c
@@ -218,7 +226,8 @@ u64 bits(void)
 u64 byteCount(void)
 ```
 How many elements, the size of one in bits, and the bytes they take laid out
-contiguously.
+contiguously. For a ggml block type `bits` is 0 (elements share their block's
+bytes) and `byteCount` is the blocks times the bytes of one.
 
 ### bytes
 ```c
@@ -232,7 +241,9 @@ The byte holding the first element, and the storage.
 Map<String, String>* metadata(void)
 void setMetadata(Map<String, String>* m)
 ```
-The metadata map: the file's `__metadata__` for a loaded tensor.
+The metadata map: the file's `__metadata__` for a tensor loaded from
+safetensors; for one loaded from GGUF, every metadata value that is not an
+array, as text (see [GGUFValue](#ggufvalue)'s `text`).
 
 [↑ Topics](#topics)
 
@@ -275,6 +286,149 @@ tensor<mxfp4, 3> up = w.get(String.withCString("experts.up_proj")).as<mxfp4, 3>(
 
 [↑ Topics](#topics)
 
+## GGUF files
+
+GGUF is ggml's file format (llama.cpp's models). Versions 2 and 3,
+little-endian, load. A file is a header (`GGUF`, the version, the tensor and
+metadata counts), the metadata as typed key/value pairs, an info for each
+tensor (name, dimensions, ggml type, offset), then the data at
+`general.alignment` (32 when the file does not set it).
+
+`Tensor.load` gives the tensors. Each tensor's [`metadata`](#metadata) map
+holds the file's metadata values that are not arrays, as text:
+`general.architecture` is `"llama"`, `llama.rope.freq_base` is `"1e+06"`.
+Arrays, such as the tokenizer's tokens, scores and merges, are reached through
+`loadGGUF`, which keeps every value with its type.
+
+GGUF lists a tensor's dimensions innermost first; a `Tensor`'s shape is
+row-major, so it is the reverse. A GGUF tensor with dimensions `[4096, 32000]`
+has shape `[32000, 4096]`.
+
+### loadGGUF
+```c
+static GGUFFile* loadGGUF(String* path) throws
+static GGUFFile* loadGGUF(u8* path) throws
+```
+The GGUF file at `path`: its tensors, as `load` gives them, and its metadata.
+
+```c
+try
+    {
+    GGUFFile* f = Tensor.loadGGUF("model.gguf");
+    Stdio.printf("%s\n", f.get("general.architecture").stringValue().cString());
+    GGUFValue* tokens = f.get("tokenizer.ggml.tokens");
+    for (u64 i = 0; i < 5 && i < tokens.count(); i++)
+        Stdio.printf("token %d: %s\n", (i32)i, tokens.stringAt(i).cString());
+    Tensor* q = f.tensors().get(String.withCString("blk.0.attn_q.weight"));
+    Stdio.printf("%s, %d bytes\n", q.dtype().cString(), (i32)q.byteCount());   // Q4_K
+    tensor<f32, 2> w = q.dequantize().as<f32, 2>();
+    }
+catch (TensorError err)
+    {
+    Stdio.printf("%s\n", err.message().cString());
+    }
+```
+
+### GGUFFile
+```c
+u32 version(void)
+u64 alignment(void)
+u64 dataOffset(void)
+Map<String, Tensor>* tensors(void)
+Map<String, GGUFValue>* metadata(void)
+Array* keys(void)
+Array* tensorNames(void)
+GGUFValue* get(u8* key)
+GGUFValue* get(String* key)
+String* path(void)
+```
+The version (2 or 3), the alignment, the byte where the data starts, the
+tensors by name, the metadata by key, the keys and the tensor names in the
+file's order, and one key's value (null when the file has none).
+
+### GGUFValue
+```c
+u32 type(void)
+String* typeName(void)
+bool isArray(void)
+u32 elementType(void)
+u64 count(void)
+i64 intValue(void)
+u64 uintValue(void)
+f64 floatValue(void)
+bool boolValue(void)
+String* stringValue(void)
+i64 intAt(u64 i)
+u64 uintAt(u64 i)
+f64 floatAt(u64 i)
+bool boolAt(u64 i)
+String* stringAt(u64 i)
+GGUFValue* at(u64 i)
+String* text(void)
+```
+One metadata value. `type` is GGUF's type number: 0 `u8`, 1 `i8`, 2 `u16`,
+3 `i16`, 4 `u32`, 5 `i32`, 6 `f32`, 7 `bool`, 8 `string`, 9 `array`, 10 `u64`,
+11 `i64`, 12 `f64`; `typeName` is the name. An array has an element type and a
+count, and its items are of any type, arrays included.
+
+The scalar accessors convert between number types as a C cast does, a bool
+reading as 0 or 1; they give 0 for a string or an array. `stringValue` is null
+for anything but a string. The `…At` accessors read item `i` of an array of
+numbers or bools the same way, and `stringAt` an array of strings; past the
+end they give 0, false or null. `at(i)` gives any item as a value of its own,
+and is how an array of arrays is read.
+
+`text` is the value as text: a string as it is, an integer in decimal, a
+float in the fewest digits that read back as the same value (written as C's
+`%g` writes them), `true` or `false`, and an array as `[a, b, …]` with its
+strings quoted as in JSON.
+
+### ggml types
+
+| ggml type | Loads as |
+|---|---|
+| `F32`, `F16`, `BF16`, `F64` | `f32`, `f16`, `bf16`, `f64`, the dtypes of the same names |
+| `I8`, `I16`, `I32`, `I64` | `i8`, `i16`, `i32`, `i64` |
+| `MXFP4` | `mxfp4`, the [block-scaled](#block-scaled-tensors) storage |
+| every other type | its blocks, as the file has them |
+
+The plain types borrow their bytes from the mapping, as a safetensors file's
+tensors do (see [Storage](#storage)).
+
+An `MXFP4` block is a scale byte and 16 bytes whose low nibbles are the first
+16 elements and high nibbles the last 16. The values are those of `mxfp4`
+(f4 elements times 2^(scale - 127)), so loading lays the elements out in order
+and the scales apart, with no rounding. A scale byte of 255 is kept; `mxfp4`
+reads it as NaN.
+
+Any other type (the `Q` and `K` quantisations, `IQ`, `TQ`, `NVFP4`, …) loads
+as its blocks, in the file's byte order on every target. `dtype()` names it,
+`elementType()` is null, `as<T, R>()` refuses it, and `bytes()` reaches the
+blocks. A tensor's innermost dimension is a whole number of blocks.
+
+### dequantize
+```c
+Tensor* dequantize(void) throws
+```
+A new `F32` tensor of the same shape and name, holding the values. It decodes
+`Q4_0`, `Q4_1`, `Q5_0`, `Q5_1`, `Q8_0`, `Q2_K`, `Q3_K`, `Q4_K`, `Q5_K`,
+`Q6_K` and `Q8_K` as ggml's reference code does, operation for operation in
+f32, so each value is the one ggml gives. It also converts `mxfp4` and every
+plain number type (floats, integers, bool). Any other type throws a
+`TensorError` saying the type is not supported for conversion yet.
+
+### ggmlType, blockLength, blockBytes
+```c
+i32 ggmlType(void)
+u64 blockLength(void)
+u64 blockBytes(void)
+```
+The ggml type number of a tensor loaded from GGUF (0 `F32`, 12 `Q4_K`, 39
+`MXFP4`, …), else -1; the elements one block of a ggml block type holds (256
+for `Q4_K`), else 1; the bytes one block takes (144 for `Q4_K`), else 0.
+
+[↑ Topics](#topics)
+
 ## Errors
 
 ### TensorError
@@ -282,11 +436,13 @@ tensor<mxfp4, 3> up = w.get(String.withCString("experts.up_proj")).as<mxfp4, 3>(
 class TensorError <Error>
 String* message(void)
 ```
-What `load`, `save`, `mx` and `combineMx` throw. A file's message names the
-file and, where one is at fault, the tensor:
+What `load`, `loadGGUF`, `save`, `mx`, `combineMx` and `dequantize` throw. A
+file's message names the file and, where one is at fault, the tensor or the
+metadata key:
 
 ```
 safetensors: model.safetensors: tensor 'a': data_offsets [0, 24] hold 24 bytes, but F32 [2, 2] takes 16
+gguf: model.gguf: key 'general.alignment': 48, which is not a power of two
 ```
 
 ### What a file is checked for
@@ -306,5 +462,26 @@ tensor is made, `load` refuses:
   a string;
 - data_offsets past the end of the data, tensors that overlap, a gap between
   tensors or before the first, and bytes after the last.
+
+A GGUF file is checked as strictly. Every count and length is checked against
+the bytes left in the file before anything is read or allocated for it.
+`load` and `loadGGUF` refuse:
+
+- a version other than 2 or 3, and a big-endian file;
+- a metadata or tensor count that the rest of the file cannot hold, and a
+  string, array or tensor name that runs past the end of the file;
+- a value type or array element type GGUF does not define, a bool other than
+  0 or 1, arrays nested more than 16 deep, a key used twice;
+- a `general.alignment` that is not a `u32` or not a power of two;
+- a tensor of more than 8 dimensions, a dimension above 2^63 - 1, an element
+  count or byte size that overflows 64 bits, an unknown ggml type, or an
+  innermost dimension that is not a whole number of blocks;
+- an offset that is not a multiple of the alignment, data past the end of the
+  file, and a name used twice;
+- in offset order, a first tensor not at 0, a tensor that does not start where
+  the one before ends (padded to the alignment), so that tensors overlap or
+  leave gaps, and bytes after the last tensor's padding.
+
+`dequantize` throws for a type it does not convert, naming the tensor.
 
 [↑ Topics](#topics)
