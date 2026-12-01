@@ -5,7 +5,7 @@
 // add each rounded; under speed, that sum in 64 lanes then the lanes in
 // order. Both checked bit for bit, m up to 12 (eight rows a pass), k below
 // and above 64 and not a multiple of it.
-//xtc-na: xt6502, m68k — tensors are not available on the 6502; on the ST the products and their checks outrun the simulator's time limit, and a failed allocation there is #925
+//xtc-na: xt6502, m68k, arm9, win64, wasm32 — it calls ParGemm, which Par imports only on arm64 and non-Windows x86-64 (the targets with its kernels); tensors are not available on the 6502, and on the ST the products outrun the simulator's time limit (#925)
 #import "Stdio.xc"
 #import "Par.xc"
 
