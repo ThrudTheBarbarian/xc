@@ -1,0 +1,40 @@
+trip 64: right 32 fx 2735355342
+trip 65: right 32 fx 2787439411
+trip 66: right 32 fx 3385702170
+trip 67: right 33 fx 2099042523
+trip 68: right 33 fx 3156683240
+trip 69: right 33 fx 641840248
+trip 70: right 34 fx 2937883876
+trip 71: right 35 fx 1502200129
+trip 72: right 35 fx 3326276463
+trip 73: right 36 fx 4281248651
+trip 74: right 36 fx 3658323862
+trip 75: right 36 fx 261300499
+trip 76: right 37 fx 1929434171
+trip 77: right 37 fx 3962610128
+trip 78: right 38 fx 3864876095
+trip 79: right 39 fx 504757605
+trip 80: right 40 fx 3405526521
+var 0: right 0 fx 987181381
+var 1: right 1 fx 1938146401
+var 2: right 1 fx 3648906231
+var 3: right 1 fx 1156525317
+var 4: right 2 fx 1324629060
+var 5: right 2 fx 3387073866
+var 6: right 3 fx 3978027565
+var 7: right 3 fx 645487036
+var 8: right 3 fx 1447975729
+var 9: right 4 fx 3906634717
+var 10: right 5 fx 2869166352
+var 11: right 5 fx 2046153518
+var 12: right 6 fx 117393922
+var 13: right 7 fx 3791905351
+var 14: right 7 fx 3171103348
+var 15: right 8 fx 4018720385
+var 16: right 9 fx 2546759047
+var 17: right 10 fx 3623530204
+double: right 33 dfx 1198257760
+int: odd 37 ifx 875839672
+triangle: right 32 fx 2712245339
+serial: right 33 fx 3042728199
+dependent: right 26 fx 773622679
