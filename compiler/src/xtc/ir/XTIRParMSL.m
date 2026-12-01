@@ -1288,6 +1288,9 @@ static NSString* arrFn(unichar c)
                                                                         : i.operands[1].valueId];
     if (!t)
         return nil;
+    int bk = XTIRParBoolImmCompare(i, t);
+    if (bk >= 0)
+        return bk ? @"true" : @"false";
     NSString* a = [self expr:i.operands[0] type:t];
     NSString* b = [self expr:i.operands[1] type:t];
     if (!a || !b)

@@ -539,6 +539,12 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
                                                                         : i.operands[1].valueId];
     if (!t)
         return NO;
+    int bk = XTIRParBoolImmCompare(i, t);
+    if (bk >= 0)
+        {
+        [self wgSet:i to:bk ? @"true" : @"false"];
+        return YES;
+        }
     NSString* a = [self wgValue:i.operands[0] type:t];
     NSString* b = [self wgValue:i.operands[1] type:t];
     if (!a || !b)

@@ -772,6 +772,14 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
             {
             XTIRType* t = o[0].kind == XTIROperandKindUse ? [self typeOf:o[0].valueId]
                                                           : [self typeOf:o[1].valueId];
+            // A constant result: false is a predicate's exclusive or with itself.
+            int bk = XTIRParBoolImmCompare(i, t);
+            if (bk >= 0)
+                {
+                XTIRValueId pv = o[0].kind == XTIROperandKindUse ? o[0].valueId : o[1].valueId;
+                NSString* z = [NSString stringWithFormat:@"\txor.pred %@, %@, %@;\n", r, [self ptxReg:pv], [self ptxReg:pv]];
+                return bk ? [z stringByAppendingFormat:@"\tnot.pred %@, %@;\n", r, r] : z;
+                }
             // Two predicates are equal when their exclusive or is false; one
             // against a constant is itself or its negation.
             if (t && t.kind == XTIRTypeKindBool && i.opcode == XTIROpICmp &&

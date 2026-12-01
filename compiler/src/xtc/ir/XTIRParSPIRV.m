@@ -968,6 +968,12 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
                                                                         : i.operands[1].valueId];
     if (!t)
         return NO;
+    int bk = XTIRParBoolImmCompare(i, t);
+    if (bk >= 0)
+        {
+        [self setResult:i to:[self.spv constBool:bk != 0]];
+        return YES;
+        }
     uint32_t a = [self value:i.operands[0] type:t];
     uint32_t b = [self value:i.operands[1] type:t];
     if (!a || !b)

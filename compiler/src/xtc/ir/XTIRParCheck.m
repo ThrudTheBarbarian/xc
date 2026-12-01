@@ -4963,3 +4963,24 @@ static BOOL parIsComputeOp(XTIROpcode op)
     }
 
 @end
+
+int XTIRParBoolImmCompare(XTIRInsn* i, XTIRType* _Nullable t)
+    {
+    if (!t || t.kind != XTIRTypeKindBool || i.opcode != XTIROpICmp)
+        return -1;
+    XTIROperand* o0 = i.operands[0];
+    XTIROperand* o1 = i.operands[1];
+    BOOL left = o1.kind == XTIROperandKindImmI && o1.intValue != 0 && o1.intValue != 1;
+    if (!left && !(o0.kind == XTIROperandKindImmI && o0.intValue != 0 && o0.intValue != 1))
+        return -1;
+    int64_t k = left ? o1.intValue : o0.intValue;
+    if (i.predicate == XTIRICmpEQ)
+        return 0;
+    if (i.predicate == XTIRICmpNE)
+        return 1;
+    BOOL sg = i.predicate >= XTIRICmpSLT && i.predicate <= XTIRICmpSGE;
+    BOOL below = k > 1 || (k < 0 && !sg);
+    BOOL lt = i.predicate == XTIRICmpSLT || i.predicate == XTIRICmpSLE
+           || i.predicate == XTIRICmpULT || i.predicate == XTIRICmpULE;
+    return lt == (left == below) ? 1 : 0;
+    }

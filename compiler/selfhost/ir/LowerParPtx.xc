@@ -364,6 +364,15 @@
         IROperand* o0 = (IROperand*)ip.ops().get((u32)0);
         IROperand* o1 = (IROperand*)ip.ops().get((u32)1);
         String* t = o0.kind() == (u8)OPK_USE ? self.mslTypeOf(o0) : self.mslTypeOf(o1);
+        // A constant result: false is a predicate's exclusive or with itself.
+        i32 bk = parBoolImmCmp(ip, t);
+        if (bk >= (i32)0)
+            {
+            IROperand* pv = o0.kind() == (u8)OPK_USE ? o0 : o1;
+            String* z = ptx3(ptxS("xor.pred"), r, ptxReg(pv.val()), ptxReg(pv.val()));
+            if (bk != (i32)0) z.append(ptx2(ptxS("not.pred"), r, r));
+            return z;
+            }
         // Two predicates are equal when their exclusive or is false; one
         // against a constant is itself or its negation.
         if (t != (String*)0 && IRType.is(t, tyBool) && ip.isOp(opICmp)

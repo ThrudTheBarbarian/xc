@@ -58,4 +58,10 @@ NSString* _Nullable XTParWordStructs(XTIRFunction* f);
 // kernel called Metal's max in its place).
 BOOL XTIRParIsMathCallee(NSString* callee);
 
+// A comparison of a bool with a constant other than 0 or 1, as a narrowing
+// cast of the bool leaves it (in `(u8)(x != y) < (u8)100` the cast is no
+// instruction): the result, 1 or 0, as the bool is 0 or 1 and never the
+// constant. -1 for any other comparison. t is the compared operands' type.
+int XTIRParBoolImmCompare(XTIRInsn* i, XTIRType* _Nullable t);
+
 NS_ASSUME_NONNULL_END

@@ -107,6 +107,25 @@
         s.append(o != (String*)0 ? o : String.withCString("0"));
         return s;
         }
+    // A comparison of a bool with a constant other than 0 or 1, as a
+    // narrowing cast of the bool leaves it (in `(u8)(x != y) < (u8)100` the
+    // cast is no instruction): the result, 1 or 0, as the bool is 0 or 1 and
+    // never the constant. -1 for any other comparison.
+    final i32 parBoolImmCmp(IRInsn* ip, String* t)
+        {
+        if (t == (String*)0 || !IRType.is(t, tyBool) || !ip.isOp(opICmp)) return (i32)-1;
+        IROperand* o0 = (IROperand*)ip.ops().get((u32)0);
+        IROperand* o1 = (IROperand*)ip.ops().get((u32)1);
+        bool left = o1.kind() == (u8)OPK_IMMI && o1.imm() != (i64)0 && o1.imm() != (i64)1;
+        if (!left && !(o0.kind() == (u8)OPK_IMMI && o0.imm() != (i64)0 && o0.imm() != (i64)1)) return (i32)-1;
+        i64 k = left ? o1.imm() : o0.imm();
+        String* p = ip.pred();
+        if (p.equals(String.withCString("EQ"))) return (i32)0;
+        if (p.equals(String.withCString("NE"))) return (i32)1;
+        bool below = k > (i64)1 || (k < (i64)0 && !p.hasPrefix(String.withCString("S")));
+        bool lt = p.hasSuffix(String.withCString("LT")) || p.hasSuffix(String.withCString("LE"));
+        return lt == (left == below) ? (i32)1 : (i32)0;
+        }
     final String* mslTypeOf(IROperand* op)
         {
         if (op.kind() == (u8)OPK_USE && op.val() != (IRValue*)0) return op.val().ty();

@@ -400,6 +400,8 @@
         IROperand* o1 = (IROperand*)ip.ops().get((u32)1);
         String* t = self.mslTypeOf(o0) != (String*)0 ? self.mslTypeOf(o0) : self.mslTypeOf(o1);
         if (t == (String*)0) return (String*)0;
+        i32 bk = parBoolImmCmp(ip, t);
+        if (bk >= (i32)0) return String.withCString(bk != (i32)0 ? "true" : "false");
         String* a = mslExpr(o0, t);
         String* b = mslExpr(o1, t);
         if (a == (String*)0 || b == (String*)0) return (String*)0;

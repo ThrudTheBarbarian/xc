@@ -1,12 +1,14 @@
 // par_narrow_grid.xc: 8- and 16-bit integer arithmetic in a GPU kernel gives
 // the CPU's answer. Each work item of the block grid takes one pair of edge
-// values and computes 189 expressions: every operator at each narrow
+// values and computes 199 expressions: every operator at each narrow
 // width, conversions between widths, signed and unsigned operands mixed, and
 // expressions of literals the kernel's own compiler can fold (Metal's compiler
 // divided a constant from 0xFFFFFF80 to 0xFFFFFFFF by a value known only at
-// run time wrongly). The block wide has the 64-bit cases, so a device without 64-bit
-// integers still runs grid. The same expressions run serially on the CPU, and
-// the program prints how many results differ.
+// run time wrongly). A comparison cast to a narrow type and compared with a
+// constant other than 0 or 1 is a bool against that constant in the kernel.
+// The block wide has the 64-bit cases, so a device without 64-bit integers
+// still runs grid. The same expressions run serially on the CPU, and the
+// program prints how many results differ.
 //
 //xtc-na: xt6502, m68k — par has no threads there
 #import "Stdio.xc"
@@ -14,7 +16,7 @@
 
 #define NV 36
 #define NP 1296
-#define NG 189
+#define NG 199
 #define NW 7
 
 i32 vals[NV];
@@ -271,6 +273,16 @@ i32 main(void)
             ggpu[at + (u32)186] = (u32)((u32)((i8)300));   // 186: (i8)300
             ggpu[at + (u32)187] = (u32)((u32)((u8)(i8)-1));   // 187: (u8)(i8)-1
             ggpu[at + (u32)188] = (u32)((u32)((i16)(u16)65535));   // 188: (i16)(u16)65535
+            ggpu[at + (u32)189] = (u32)((u32)((u8)(va != vb) < (u8)100));   // 189: (u8)(a != b) < 100
+            ggpu[at + (u32)190] = (u32)((u32)((u8)(va < vb) == (u8)2));   // 190: (u8)(a < b) == 2
+            ggpu[at + (u32)191] = (u32)((u32)((u8)(va < vb) != (u8)2));   // 191: (u8)(a < b) != 2
+            ggpu[at + (u32)192] = (u32)((u32)((u8)(va == vb) >= (u8)2));   // 192: (u8)(a == b) >= 2
+            ggpu[at + (u32)193] = (u32)((u32)((u16)(va > vb) <= (u16)300));   // 193: (u16)(a > b) <= 300
+            ggpu[at + (u32)194] = (u32)((u32)((i8)(va > vb) > (i8)-1));   // 194: (i8)(a > b) > -1
+            ggpu[at + (u32)195] = (u32)((u32)(((u8)(va != vb) < (u8)100) < (u8)50));   // 195: ((u8)(a != b) < 100) < 50
+            ggpu[at + (u32)196] = (u32)((u32)((u8)((va & 1) != 0 || vb > 70) != (u8)7));   // 196: (u8)(a & 1 || b > 70) != 7
+            ggpu[at + (u32)197] = (u32)((u32)((u8)((va & 1) != 0 && vb > 70) < (u8)9));   // 197: (u8)(a & 1 && b > 70) < 9
+            ggpu[at + (u32)198] = (u32)((u32)((u16)(((u8)((u16)va != (u16)((u8)vb > (u8)3)) < (u8)100) && ((i16)vb < (i16)5611)) * (u16)va));   // 198: ((u8)(a != (b > 3)) < 100 && b < 5611) * a
             }
         }
     for (u32 i in 0..NP)
@@ -467,6 +479,16 @@ i32 main(void)
         gcpu[at + (u32)186] = (u32)((u32)((i8)300));   // 186: (i8)300
         gcpu[at + (u32)187] = (u32)((u32)((u8)(i8)-1));   // 187: (u8)(i8)-1
         gcpu[at + (u32)188] = (u32)((u32)((i16)(u16)65535));   // 188: (i16)(u16)65535
+        gcpu[at + (u32)189] = (u32)((u32)((u8)(va != vb) < (u8)100));   // 189: (u8)(a != b) < 100
+        gcpu[at + (u32)190] = (u32)((u32)((u8)(va < vb) == (u8)2));   // 190: (u8)(a < b) == 2
+        gcpu[at + (u32)191] = (u32)((u32)((u8)(va < vb) != (u8)2));   // 191: (u8)(a < b) != 2
+        gcpu[at + (u32)192] = (u32)((u32)((u8)(va == vb) >= (u8)2));   // 192: (u8)(a == b) >= 2
+        gcpu[at + (u32)193] = (u32)((u32)((u16)(va > vb) <= (u16)300));   // 193: (u16)(a > b) <= 300
+        gcpu[at + (u32)194] = (u32)((u32)((i8)(va > vb) > (i8)-1));   // 194: (i8)(a > b) > -1
+        gcpu[at + (u32)195] = (u32)((u32)(((u8)(va != vb) < (u8)100) < (u8)50));   // 195: ((u8)(a != b) < 100) < 50
+        gcpu[at + (u32)196] = (u32)((u32)((u8)((va & 1) != 0 || vb > 70) != (u8)7));   // 196: (u8)(a & 1 || b > 70) != 7
+        gcpu[at + (u32)197] = (u32)((u32)((u8)((va & 1) != 0 && vb > 70) < (u8)9));   // 197: (u8)(a & 1 && b > 70) < 9
+        gcpu[at + (u32)198] = (u32)((u32)((u16)(((u8)((u16)va != (u16)((u8)vb > (u8)3)) < (u8)100) && ((i16)vb < (i16)5611)) * (u16)va));   // 198: ((u8)(a != (b > 3)) < 100 && b < 5611) * a
         }
     par wide :device(gpu)
         {

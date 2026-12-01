@@ -520,6 +520,12 @@
         String* t = self.mslTypeOf(o0) != (String*)0 ? self.mslTypeOf(o0) : self.mslTypeOf(o1);
         if (t == (String*)0)
             return false;
+        i32 bk = parBoolImmCmp(ip, t);
+        if (bk >= (i32)0)
+            {
+            spvSetResult(ip, _sMod.constBool(bk != (i32)0));
+            return true;
+            }
         u32 a = spvValue(o0, t);
         u32 b = spvValue(o1, t);
         if (a == (u32)0 || b == (u32)0)
