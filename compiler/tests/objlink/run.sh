@@ -25,7 +25,11 @@ _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 [ -f "$_root/tools/build-env.sh" ] && . "$_root/tools/build-env.sh"
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
-XCC="bin/$XC_PLAT/xcc"
+# The compiler that ships: the self-hosted one. XCC=<driver> runs another.
+# It was the reference driver, whose x86-64 linker has no thread-local layout
+# for a glibc executable (#611 is the port's), so the __thread case failed
+# there while the shipped compiler linked and ran it (#899).
+XCC="${XCC:-bin/$XC_PLAT/xcc-xc}"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 fail=0
 ok()   { echo "PASS  $1"; }
