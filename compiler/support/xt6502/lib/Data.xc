@@ -79,6 +79,7 @@
 #import "String.xc"
 #import "Comparable.xc"
 #import "Hashable.xc"
+#import "Copying.xc"
 
 // Free a Data's byte buffer. `new u8[N]` comes from the same allocator as any
 // object — a heap header with refcount 1 and no destructor — so releasing it to
@@ -113,7 +114,7 @@ void _data_bytes_free(u8* buf)
     }
     }
 
-class Data<Comparable, Hashable>
+class Data<Comparable, Hashable, Copying>
     {
     u8* _bytes;    // owned heap allocation
     u16 _length;   // number of valid bytes in _bytes
@@ -207,6 +208,12 @@ class Data<Comparable, Hashable>
     // ── Destruction ──────────────────────────────────────────────
     // `_bytes` is a raw `u8*`, not a class pointer, so the automatic aggregate
     // walker does not reclaim it — a Data has to free it itself. It never did.
+    // <Copying>: an independent Data over the same bytes.
+    Data* copy(void)
+        {
+        return Data.withData(self);
+        }
+
     void dealloc(void)
         {
         _data_bytes_free(_bytes);

@@ -77,6 +77,7 @@
 #import "Hashable.xc"
 #import "Comparable.xc"
 #import "Enumerable.xc"
+#import "Copying.xc"
 #import "Array.xc"
 
 // File-scope helpers that retain / release a stored element pointer.
@@ -168,7 +169,7 @@ void _map_slots_free(pointer* buf)
     }
     }
 
-class Map<Enumerable>
+class Map<Enumerable, Copying>
     {
     pointer* _slots; // capacity * 2 pointer cells (key, value)
     u16 _count;      // live entries (excludes tombstones)
@@ -566,6 +567,20 @@ class Map<Enumerable>
     // ── Destruction ──────────────────────────────────────────────
     // Walk the slot table releasing every live key+value pair, then
     // free the slot buffer.
+    // <Copying>: a new Map with the same key/value pairs, in the same insertion
+    // order. SHALLOW: keys and values are shared, each retained by the new Map.
+    Map* copy(void)
+        {
+        Map* out = Map.withCapacity(_count);
+        Array* ks = allKeys();
+        for (u16 i = (u16)0; i < ks.count(); i = i + (u16)1)
+            {
+            Hashable* k = (Hashable*)ks.get(i);
+            out.set(k, get(k));
+            }
+        return out;
+        }
+
     void dealloc(void)
         {
         u16 i = (u16)0;
