@@ -56,11 +56,12 @@ R: round trips
   saved, loaded and saved again: the same bytes
   the reference layout saved back: the same bytes
 X: block-scaled tensors
-  combined: w v v_scales
+  combined: w v v_scales u b b_scale_inv
   w:  mxfp4 rank 2 [2, 64] strides [64, 1] count 128 bytes 64
   w[0, 1] 0.500000 w[0, 15] -6.000000 w[0, 47] -12.000000 w[1, 7] 3.000000 w[1, 63] 8.000000
   as f32: 4.000000 8.000000
   v mxfp8: v[0, 8] 0.015625 v[0, 40] 1.000000
+  u mxfp8: u[0, 8] 0.031250 u[0, 40] 0.062500; b F8_E4M3, b_scale_inv BF16
   error: safetensors: tmp/st_mx_out.safetensors: tensor 'w' holds tensor<mxfp4, 2> [2, 64], which is block-scaled: save its elements() and scales() as two tensors
   error: Tensor.mx('w_blocks', 'v_scales'): elements U8 [2, 2, 16] do not match scales F8_E8M0 [1, 2]: U8 elements are [..., nb, 16] for scales [..., nb]
 H: hostile files

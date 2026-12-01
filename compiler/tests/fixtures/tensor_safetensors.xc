@@ -379,11 +379,26 @@ void blockScaled(void)
         d.appendByte((u8)k);
     d.appendByte(127);
     d.appendByte(129);
+    // An MXFP8 checkpoint's pair, `u` and `u_scale_inv` (U8, one per 32):
+    // combined. A block-wise FP8 pair, `b` with a BF16 `b_scale_inv` (one per
+    // 128 x 128 tile): left as it is.
+    for (u32 k = 0; k < 64; k++)
+        d.appendByte((u8)k);
+    d.appendByte(128);
+    d.appendByte(125);
+    for (u32 k = 0; k < 128; k++)
+        d.appendByte((u8)(k % 64));
+    d.appendByte($80);
+    d.appendByte($3F);
     writeFile("tmp/st_mx.safetensors",
               "{\"w_blocks\":{\"dtype\":\"U8\",\"shape\":[2,2,16],\"data_offsets\":[0,64]},"
               "\"w_scales\":{\"dtype\":\"U8\",\"shape\":[2,2],\"data_offsets\":[64,68]},"
               "\"v\":{\"dtype\":\"F8_E4M3\",\"shape\":[1,64],\"data_offsets\":[68,132]},"
-              "\"v_scales\":{\"dtype\":\"F8_E8M0\",\"shape\":[1,2],\"data_offsets\":[132,134]}}",
+              "\"v_scales\":{\"dtype\":\"F8_E8M0\",\"shape\":[1,2],\"data_offsets\":[132,134]},"
+              "\"u\":{\"dtype\":\"F8_E4M3\",\"shape\":[1,64],\"data_offsets\":[134,198]},"
+              "\"u_scale_inv\":{\"dtype\":\"U8\",\"shape\":[1,2],\"data_offsets\":[198,200]},"
+              "\"b\":{\"dtype\":\"F8_E4M3\",\"shape\":[2,64],\"data_offsets\":[200,328]},"
+              "\"b_scale_inv\":{\"dtype\":\"BF16\",\"shape\":[1,1],\"data_offsets\":[328,330]}}",
               d);
     try
         {
@@ -404,6 +419,9 @@ void blockScaled(void)
         tensor<mxfp8, 2> v8 = v.as<mxfp8, 2>();
         Stdio.printf("  %s %s: v[0, 8] %f v[0, 40] %f\n", v.name().cString(), v.elementType().cString(), (f64)v8[0, 8],
                      (f64)v8[0, 40]);
+        tensor<mxfp8, 2> uq = get(w, "u").as<mxfp8, 2>();
+        Stdio.printf("  u %s: u[0, 8] %f u[0, 40] %f; b %s, b_scale_inv %s\n", get(w, "u").elementType().cString(),
+                     (f64)uq[0, 8], (f64)uq[0, 40], get(w, "b").dtype().cString(), get(w, "b_scale_inv").dtype().cString());
         }
     catch (TensorError err)
         {

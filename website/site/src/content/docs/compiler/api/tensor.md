@@ -275,9 +275,17 @@ Throws when the shapes do not match, naming both tensors.
 ```c
 static Map<String, Tensor>* combineMx(Map<String, Tensor>* tensors) throws
 ```
-`tensors` with each pair `<x>_blocks` and `<x>_scales` (the convention of
-MXFP4 checkpoints) replaced by `Tensor.mx` of the two, under `<x>`. Every other
-tensor is kept as it was.
+`tensors` with each block-scaled pair replaced by `Tensor.mx` of the two, under
+`<x>`. Two conventions are recognised:
+
+- `<x>_blocks` and `<x>_scales`, as MXFP4 checkpoints store them;
+- `<x>` with `<x>_scale_inv`, as MXFP8 checkpoints (`quant_method: mxfp8`)
+  store them: F8_E4M3, F8_E5M2 or I8 elements, and U8 or F8_E8M0 scales with
+  one byte per 32 elements along the last dimension.
+
+Every other tensor is kept as it was. That includes a block-wise FP8
+checkpoint's `<x>_scale_inv` (BF16 or F32, one scale per 128 × 128 tile),
+which is not an MX scale.
 
 ```c
 Map<String, Tensor>* w = Tensor.combineMx(Tensor.load("model.safetensors"));

@@ -1364,19 +1364,63 @@ class Tensor
         return t;
         }
 
-    // `tensors` with each pair `<x>_blocks` and `<x>_scales` that Tensor.mx
-    // takes (the MXFP4 checkpoints' convention) replaced by one block-scaled
-    // tensor `<x>`; every other tensor as it was. A pair Tensor.mx refuses is
-    // an error.
+    // Whether `sc` is the ue8m0 scale tensor of an MXFP8 (or MX-int8)
+    // checkpoint's `el`: U8 or F8_E8M0, one byte per 32 elements along the
+    // last dimension, every other dimension the same. A block-wise FP8
+    // checkpoint's `_scale_inv` (BF16 or F32, one per 128 x 128 tile) is not.
+    static bool _mxScaleOf(Tensor* el, Tensor* sc)
+        {
+        String* ed = el.dtype();
+        if (!ed.equals(String.withCString("F8_E4M3")) && !ed.equals(String.withCString("F8_E5M2"))
+            && !ed.equals(String.withCString("I8")))
+            return false;
+        String* sd = sc.dtype();
+        if (!sd.equals(String.withCString("U8")) && !sd.equals(String.withCString("F8_E8M0")))
+            return false;
+        u64 r = el.rank();
+        if (r == 0 || sc.rank() != r)
+            return false;
+        for (u64 k = 0; k + 1 < r; k++)
+            if (sc.shape(k) != el.shape(k))
+                return false;
+        return sc.shape(r - 1) == (el.shape(r - 1) + 31) / 32;
+        }
+
+    // `tensors` with each block-scaled pair replaced by one block-scaled
+    // tensor; every other tensor as it was. Two conventions are recognised:
+    // `<x>_blocks` and `<x>_scales` (the MXFP4 checkpoints'), and `<x>` with
+    // `<x>_scale_inv` holding one ue8m0 byte per 32 along the last dimension
+    // (the MXFP8 checkpoints', `quant_method: mxfp8`). A `_scale_inv` of any
+    // other shape or type (block-wise FP8) is left as it is. A `_blocks` pair
+    // Tensor.mx refuses is an error.
     static Map<String, Tensor>* combineMx(Map<String, Tensor>* tensors) throws
         {
         Map<String, Tensor>* out = new Map();
         Array* keys = tensors.allKeys();
         String* bs = String.withCString("_blocks");
         String* ss = String.withCString("_scales");
+        String* si = String.withCString("_scale_inv");
         for (u32 j = 0; j < keys.count(); j++)
             {
             String* key = (String*)keys.get(j);
+            // `<x>` with an MXFP8 `<x>_scale_inv`: one mx tensor named <x>.
+            String* ik = String.withString(key);
+            ik.append(si);
+            Tensor* isc = tensors.get(ik);
+            if (isc != (Tensor*)0 && Tensor._mxScaleOf(tensors.get(key), isc))
+                {
+                Tensor* m = Tensor.mx(tensors.get(key), isc);
+                m._name = key;
+                out.set(key, m);
+                continue;
+                }
+            if (key.hasSuffix(si))
+                {
+                String* b = String.withBytes(key.cString(), key.byteLength() - 10);
+                Tensor* el = tensors.get(b);
+                if (el != (Tensor*)0 && Tensor._mxScaleOf(el, tensors.get(key)))
+                    continue;
+                }
             String* base = (String*)0;
             if (key.hasSuffix(bs))
                 base = String.withBytes(key.cString(), key.byteLength() - 7);
