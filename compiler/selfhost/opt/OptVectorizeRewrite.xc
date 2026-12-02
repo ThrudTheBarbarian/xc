@@ -600,7 +600,7 @@
             all = all == (IRValue*)0 ? ok : self.escPut(_esPre, "And", b, IROperand.useVal(all), IROperand.useVal(ok));
             }
         // A uniform load's own slot: no store may reach it either.
-        Array* ul = _esUniLoads.allObjects();
+        Array* ul = self.escUniLoadsInOrder();
         for (u32 i = (u32)0; i < ul.count(); i = i + (u32)1)
             {
             IRInsn* d = (IRInsn*)_esDefOf.get((Hashable*)ul.get(i));
@@ -677,7 +677,7 @@
         _esViv = viv;
         _esVB = VB;
         _esUniCopy = new Map();
-        Array* ul = _esUniLoads.allObjects();
+        Array* ul = self.escUniLoadsInOrder();
         for (u32 i = (u32)0; i < ul.count(); i = i + (u32)1)
             {
             IRValue* v = (IRValue*)ul.get(i);
