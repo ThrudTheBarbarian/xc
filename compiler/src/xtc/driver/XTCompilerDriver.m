@@ -1979,10 +1979,14 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
         [_diagnostics truncateToCount:diagMark];
         return [self frontendPassForFile:inputFile];
         }
-    for (NSString* line in parser.parAutoTrace)
-        fprintf(stderr, "%s\n", line.UTF8String);
+    // XC_PAR_AUTO_TRACE is printed by the pass that is kept: here when the
+    // parse fails, else after sema's own start-again below (a small float, a
+    // `%@` or a class-name call started the unit again after the trace had
+    // been printed, so every loop was listed twice). As the port.
     if (!ast || _diagnostics.hasFatalError)
         {
+        for (NSString* line in parser.parAutoTrace)
+            fprintf(stderr, "%s\n", line.UTF8String);
         [_diagnostics printAll];
         return nil;
         }
@@ -2460,6 +2464,8 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
         [_diagnostics truncateToCount:diagMark];
         return [self frontendPassForFile:inputFile];
         }
+    for (NSString* line in parser.parAutoTrace)
+        fprintf(stderr, "%s\n", line.UTF8String);
     if (_diagnostics.hasFatalError)
         {
         // The warnings first, then the errors that stop the build, as the

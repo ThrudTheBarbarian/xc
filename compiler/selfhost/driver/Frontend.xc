@@ -685,6 +685,22 @@ class FeOptions
     // the par runtime (after the parse), and the class-name table and Stdio's
     // `%@` support (after sema). Anything said before such a restart is held
     // in `early` and dropped by it, so each message prints once.
+    // XC_PAR_AUTO_TRACE is printed by the pass that is kept: when the parse
+    // fails, else after sema's own start-again (a small float, a `%@` or a
+    // class-name call started the unit again after the trace had been
+    // printed, so every loop was listed twice). As the reference.
+    static void printAutoTrace(Parser* parser)
+        {
+        if (parser.parAutoTrace() == (Array*)0)
+            return;
+        for (u32 t = 0; t < parser.parAutoTrace().count(); t++)
+            {
+            String* tl = String.withString((String*)parser.parAutoTrace().get(t));
+            tl.appendByte(10);
+            Stdio.error(tl);
+            }
+        }
+
     static IRModule* lowerUnit(FeOptions* o)
         {
         resolveIncludePaths(o);
@@ -1050,13 +1066,6 @@ class FeOptions
             o.setTensorImport(true);
             return Frontend.lowerUnit(o);
             }
-        if (parser.parAutoTrace() != (Array*)0)
-            for (u32 t = 0; t < parser.parAutoTrace().count(); t++)
-                {
-                String* tl = String.withString((String*)parser.parAutoTrace().get(t));
-                tl.appendByte(10);
-                Stdio.error(tl);
-                }
         // A PARSE ERROR MUST FAIL THE BUILD. The parser collected these all
         // along and nothing ever read them, so the shipped compiler took
         // `i32 x = ;`, said nothing, exited 0 and wrote a runnable binary —
@@ -1082,6 +1091,7 @@ class FeOptions
             }
         if (parser.errors().count() > (u32)0)
             {
+            Frontend.printAutoTrace(parser);
             Frontend.flushEarly(early);
             // Each message carries its own `file:line:col: error:` now (#78);
             // printDiagnostic adds the source line and the caret under it.
@@ -1296,6 +1306,7 @@ class FeOptions
                 }
             return Frontend.lowerUnit(o);
             }
+        Frontend.printAutoTrace(parser);
         Frontend.flushEarly(early);
         // SEMA warnings — same shape and same suppression as the parser's
         // ("<category>\t<text>"), and printed BEFORE the error check so a
