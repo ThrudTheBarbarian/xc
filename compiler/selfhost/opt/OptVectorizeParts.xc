@@ -1112,6 +1112,44 @@
         return op == opAdd || op == opSub || op == opMul || op == opAnd || op == opOr || op == opXor || op == opFAdd || op == opFSub || op == opFMul;
         }
 
+    // A scalar add marked `contract` (clang's llvm.fmuladd, as the C reader
+    // gives it) stays one in its lanes, with its product -- the multiply just
+    // before it in the scalar block, the fmuladd's own -- moved to just before
+    // the vector add, past any splat made for the other operand, so the back
+    // end fuses them as the scalar loop does (#968). vop is not yet added.
+    final void vecContract(IRInsn* n, IRInsn* prev, IRInsn* vop)
+        {
+        if (!(n.isOp(opFAdd) || n.isOp(opFSub)) || n.pred() == (String*)0
+            || !n.pred().equals(String.withCString("contract")))
+            return;
+        vop.setPred(n.pred());
+        if (prev == (IRInsn*)0 || !prev.isOp(opFMul) || prev.res() == (IRValue*)0)
+            return;
+        bool reads = false;
+        for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+            {
+            IROperand* o = (IROperand*)n.ops().get(k);
+            if (o.kind() == (u8)OPK_USE && o.val() == prev.res())
+                reads = true;
+            }
+        Object* vm = _vecMap.get((Hashable*)prev.res());
+        if (!reads || vm == (Object*)0)
+            return;
+        for (u32 j = _vecBody.count(); j > (u32)0; j = j - (u32)1)
+            {
+            IRInsn* m = (IRInsn*)_vecBody.get(j - (u32)1);
+            if (m.res() == (IRValue*)vm)
+                {
+                if (j != _vecBody.count() && m.isOp(opVMul))
+                    {
+                    _vecBody.removeAt(j - (u32)1);
+                    _vecBody.add((Object*)m);
+                    }
+                return;
+                }
+            }
+        }
+
     // A lane multiply the back end has: x86 has none on 8-bit lanes.
     final bool vecLaneMulOK(u16 op, String* ty)
         {

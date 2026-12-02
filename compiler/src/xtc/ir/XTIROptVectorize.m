@@ -268,6 +268,49 @@ static XTIROpcode vectorOpFor(XTIROpcode op)
         }
     }
 
+// A scalar add marked `contract` (clang's llvm.fmuladd, as the C reader gives
+// it) stays one in its lanes, with its product -- the multiply just before it
+// in the scalar block, the fmuladd's own -- moved to just before the vector
+// add, past any splat made for the other operand, so the back end fuses them
+// as the scalar loop does (#968). vop is not yet added. As the port's
+// vecContract.
+static void xtvContract(XTIRInsn* n, XTIRInsn* prev, XTIRInsn* vop, NSMutableArray<XTIRInsn*>* body,
+                        NSDictionary<NSNumber*, XTIRValue*>* vmap)
+    {
+    if ((n.opcode != XTIROpFAdd && n.opcode != XTIROpFSub) || n.predicate != XTIRFpContract)
+        return;
+    vop.predicate = n.predicate;
+    if (!prev || prev.opcode != XTIROpFMul || !prev.result)
+        return;
+    BOOL reads = NO;
+    for (XTIROperand* o in n.operands)
+        if (o.kind == XTIROperandKindUse && o.valueId == prev.result.valueId)
+            reads = YES;
+    XTIRValue* vm = vmap[@(prev.result.valueId)];
+    if (!reads || !vm)
+        return;
+    for (NSUInteger j = body.count; j > 0; j--)
+        {
+        XTIRInsn* m = body[j - 1];
+        if (m.result && m.result.valueId == vm.valueId)
+            {
+            if (j != body.count && m.opcode == XTIROpVMul)
+                {
+                [body removeObjectAtIndex:j - 1];
+                [body addObject:m];
+                }
+            return;
+            }
+        }
+    }
+
+// The instruction before n in B, or nil.
+static XTIRInsn* xtvPrevInsn(XTIRBlock* B, XTIRInsn* n)
+    {
+    NSUInteger i = [B.instructions indexOfObjectIdenticalTo:n];
+    return i != NSNotFound && i > 0 ? B.instructions[i - 1] : nil;
+    }
+
 // Lane types the map vectoriser handles: 8/16/32-bit integer (same-width
 // wrapping arithmetic — 16×i8 / 8×i16 / 4×i32 per vector), or 32-bit float
 // (float maps; float reductions need associativity the source doesn't grant).
@@ -3229,6 +3272,7 @@ static XTIRValue* xtvApplyConv(XTIRFunction* fn, XTIRInsn* n, XTVecCand* c, XTIR
                                                       result:vr
                                                     operands:@[ va, vb ]
                                                       dbgLoc:insn.dbgLoc];
+            xtvContract(insn, xtvPrevInsn(B, insn), vop, newBody, vmap);
             [newBody addObject:vop];
             vmap[@(insn.result.valueId)] = vr;
             break;
@@ -4409,6 +4453,7 @@ static XTIRValue* xtvApplyConv(XTIRFunction* fn, XTIRInsn* n, XTVecCand* c, XTIR
                                                       result:vr
                                                     operands:@[ va, vb ]
                                                       dbgLoc:insn.dbgLoc];
+            xtvContract(insn, xtvPrevInsn(B, insn), vop, newBody, vmap);
             [newBody addObject:vop];
             vmap[@(insn.result.valueId)] = vr;
             break;
@@ -5614,6 +5659,7 @@ static XTIRValue* xtvApplyConv(XTIRFunction* fn, XTIRInsn* n, XTVecCand* c, XTIR
                                                       result:vr
                                                     operands:@[ va, vb ]
                                                       dbgLoc:insn.dbgLoc];
+            xtvContract(insn, xtvPrevInsn(B, insn), vop, nb, vmap);
             [nb addObject:vop];
             vmap[@(insn.result.valueId)] = vr;
             }

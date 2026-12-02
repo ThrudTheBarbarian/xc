@@ -3013,6 +3013,7 @@
             vop.setRes(vr);
             vop.add(va);
             vop.add(vb);
+            self.vecContract(n, i > (u32)0 ? (IRInsn*)B.insns().get(i - (u32)1) : (IRInsn*)0, vop);
             _vecBody.add((Object*)vop);
             _vecMap.set((Hashable*)n.res(), (Object*)vr);
             }

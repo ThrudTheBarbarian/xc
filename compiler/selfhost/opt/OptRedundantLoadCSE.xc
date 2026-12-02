@@ -193,6 +193,11 @@
     final void cseInFunc(IRFunc* fn)
         {
         _cseDefOf = new Map();
+        // A product an add marked `contract` reads (clang's llvm.fmuladd, as
+        // the C reader gives it) is that add's own: two of them with the same
+        // operands are two fused multiply-adds, each rounding once, and merged
+        // they would be one rounded product that neither add can fuse.
+        _cseKeepProducts = new Set();
         for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
             {
             IRBlock* bb = (IRBlock*)fn.blocks().get(b);
@@ -201,6 +206,14 @@
                 IRInsn* n = (IRInsn*)bb.insns().get(i);
                 if (n.res() != (IRValue*)0)
                     _cseDefOf.set((Hashable*)n.res(), (Object*)n);
+                if ((n.isOp(opFAdd) || n.isOp(opFSub) || n.isOp(opVAdd) || n.isOp(opVSub))
+                    && n.pred() != (String*)0 && n.pred().equals(String.withCString("contract")))
+                    for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+                        {
+                        IROperand* o = (IROperand*)n.ops().get(k);
+                        if (o.kind() == (u8)OPK_USE && o.val() != (IRValue*)0)
+                            _cseKeepProducts.add((Hashable*)o.val());
+                        }
                 }
             }
         Map* replace = new Map();  // value -> the value that wins
@@ -395,6 +408,9 @@
             {
             IRInsn* n = (IRInsn*)bb.insns().get(i);
             if (keepSplats && n.isOp(opVSplat))
+                continue;
+            if ((n.isOp(opFMul) || n.isOp(opVMul)) && n.res() != (IRValue*)0
+                && _cseKeepProducts.contains((Hashable*)n.res()))
                 continue;
             if (n.res() != 0 && n.memRes() == 0 && isCSEable(n.opc()))
                 {
