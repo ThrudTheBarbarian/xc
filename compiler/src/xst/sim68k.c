@@ -865,18 +865,22 @@ static int line_a_step(uint16_t op)
     case 0x15:
         D[0] = la_f32b((float)a64);
         break; /* truncdfsf2 f64 (sp) -> f32 d0 */
-    /* 32-bit integer: a=d0, b=d1 -> d0 (divide-by-zero yields 0) */
+    /* 32-bit integer: a=d0, b=d1 -> d0 (divide-by-zero yields 0). The most
+     * negative value divided by -1 wraps (quotient = dividend, remainder 0),
+     * as xc defines it; the host's own division would trap on x86-64. */
     case 0x18:
         D[0] = (uint32_t)((int32_t)D[0] * (int32_t)D[1]);
         break; /* mulsi3  */
     case 0x19:
-        D[0] = (int32_t)D[1] ? (uint32_t)((int32_t)D[0] / (int32_t)D[1]) : 0;
+        D[0] = (int32_t)D[1] == -1 ? 0u - D[0]
+             : (int32_t)D[1] ? (uint32_t)((int32_t)D[0] / (int32_t)D[1]) : 0;
         break; /* divsi3  */
     case 0x1A:
         D[0] = D[1] ? (D[0] / D[1]) : 0;
         break; /* udivsi3 */
     case 0x1B:
-        D[0] = (int32_t)D[1] ? (uint32_t)((int32_t)D[0] % (int32_t)D[1]) : 0;
+        D[0] = (int32_t)D[1] == -1 ? 0
+             : (int32_t)D[1] ? (uint32_t)((int32_t)D[0] % (int32_t)D[1]) : 0;
         break; /* modsi3 */
     case 0x1C:
         D[0] = D[1] ? (D[0] % D[1]) : 0;
@@ -894,14 +898,16 @@ static int line_a_step(uint16_t op)
         la_u64d(la_u64a * la_u64b, &D[0], &D[1]);
         break; /* muldi3  */
     case 0x23:
-        la_u64d(la_u64b ? (uint64_t)((int64_t)la_u64a / (int64_t)la_u64b) : 0,
+        la_u64d((int64_t)la_u64b == -1 ? 0 - la_u64a
+                : la_u64b ? (uint64_t)((int64_t)la_u64a / (int64_t)la_u64b) : 0,
                 &D[0], &D[1]);
         break; /* divdi3  */
     case 0x24:
         la_u64d(la_u64b ? (la_u64a / la_u64b) : 0, &D[0], &D[1]);
         break; /* udivdi3 */
     case 0x25:
-        la_u64d(la_u64b ? (uint64_t)((int64_t)la_u64a % (int64_t)la_u64b) : 0,
+        la_u64d((int64_t)la_u64b == -1 ? 0
+                : la_u64b ? (uint64_t)((int64_t)la_u64a % (int64_t)la_u64b) : 0,
                 &D[0], &D[1]);
         break; /* moddi3  */
     case 0x26:
@@ -1511,6 +1517,14 @@ static int step(void)
                 do_trap(5);
                 break;
                 }
+            if (is_signed && s == 0xFFFFFFFFu && D[dq] == 0x80000000u)
+                {
+                /* The one 32/32 overflow: the 68020 sets V and leaves both
+                 * registers as they were (the host's division would trap). */
+                flag_v = 1;
+                flag_c = 0;
+                break;
+                }
             if (is_signed)
                 {
                 int32_t q = (int32_t)D[dq] / (int32_t)s, rm = (int32_t)D[dq] % (int32_t)s;
@@ -1666,8 +1680,10 @@ static int step(void)
                 do_trap(5);
                 break;
                 }
-            int32_t dv = (int32_t)D[reg];
-            int32_t q = dv / s, r = dv % s;
+            /* In 64 bits: $80000000 / -1 overflows 32 (and traps on an
+             * x86-64 host); the quotient check below sets V for it. */
+            int64_t dv = (int32_t)D[reg];
+            int64_t q = dv / s, r = dv % s;
             flag_c = 0;
             if (q < -32768 || q > 32767)
                 {

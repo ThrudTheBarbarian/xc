@@ -491,7 +491,6 @@
         if (isSgn && (op == (u32)SPV_SDIV || op == (u32)SPV_SREM))
             {
             bool w64 = IRType.is(t, tyI64);
-            u32 sg = _sMod.typeIntSigned(w64 ? 64 : 32);
             // The most negative value divided by -1 wraps: the quotient is the
             // dividend and the remainder 0. OpSDiv leaves it undefined, so the
             // division never sees -1: it divides by 1, and the quotient is
@@ -499,6 +498,8 @@
             u32 m1 = spvEmitR((u32)SPV_IEQUAL, _sMod.typeBool(),
                               spvA2(b, _sMod.constant(ty, w64 ? (u64)0xFFFFFFFFFFFFFFFF : (u64)0xFFFFFFFF, w64)));
             u32 b1 = spvEmitR((u32)SPV_SELECT, ty, spvA3(m1, _sMod.constant(ty, (u64)1, w64), b));
+            // The signed type after the constants, in the reference's order.
+            u32 sg = _sMod.typeIntSigned(w64 ? 64 : 32);
             u32 sa = spvEmitR((u32)SPV_BITCAST, sg, spvA1(a));
             u32 sb = spvEmitR((u32)SPV_BITCAST, sg, spvA1(b1));
             u32 q = spvEmitR((u32)SPV_SDIV, sg, spvA2(sa, sb));
