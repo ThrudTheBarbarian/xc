@@ -2,6 +2,7 @@
 #import "XTASTNode.h"
 #import "XTDeclNodes.h"
 #import "XTType.h"
+#import "XTArrayType.h"
 
 // The interface as CANONICAL JSON: no whitespace, object keys sorted by their
 // UTF-8 bytes, `/` unescaped, a control byte as `\n`, `\t`, `\r` or `\u00XX`.
@@ -404,8 +405,17 @@ static void appendCanonicalJSON(NSMutableString *out, id v) {
         } else if ([d isKindOfClass:[XTVariableDeclNode class]]) {
             XTVariableDeclNode *v = (XTVariableDeclNode *)d;
             if (v.varName.length == 0) continue;
-            [globals addObject:@{ @"name": v.varName,
-                                  @"type": v.declaredType.displayName ?: @"void" }];
+            // An unsized array (`T a[] = {…}`) takes its count from the list
+            // in sema, which sets elementCount in place; the type's display
+            // name was built at parse time and still reads `T[]`. The
+            // interface publishes the size a client needs, `T[n]`, as the
+            // port does.
+            NSString *gty = v.declaredType.displayName ?: @"void";
+            if ([v.declaredType isKindOfClass:[XTArrayType class]] && [gty hasSuffix:@"[]"]
+                && ((XTArrayType *)v.declaredType).elementCount > 0)
+                gty = [NSString stringWithFormat:@"%@[%lu]", ((XTArrayType *)v.declaredType).elementType.displayName,
+                                                  (unsigned long)((XTArrayType *)v.declaredType).elementCount];
+            [globals addObject:@{ @"name": v.varName, @"type": gty }];
         } else if ([d isKindOfClass:[XTProtocolDeclNode class]]) {
             XTProtocolDeclNode *p = (XTProtocolDeclNode *)d;
             // Another library's protocol, imported: a client that wants it
