@@ -76,7 +76,11 @@
             if (p.res() == g0.val())
                 _esIvPhi = p;
             }
-        if (_esIvPhi == (IRInsn*)0 || !Opt.escLane32(_esIvPhi.res().ty()) || IRType.is(_esIvPhi.res().ty(), tyF32))
+        if (_esIvPhi == (IRInsn*)0 || IRType.is(_esIvPhi.res().ty(), tyF32))
+            return false;
+        // A 64-bit counter (C++'s size_t) counts in 32-bit lanes, under the
+        // vector head's guard that the bound is below 2^31 (escNarrowPlan).
+        if (!Opt.escLane32(_esIvPhi.res().ty()) && (_esSigned || !Opt.escWide64(_esIvPhi.res().ty())))
             return false;
         // The latch is the predecessor whose value is iv + 1; the other enters.
         IRBlock* p0 = (IRBlock*)ps.get((u32)0);
@@ -139,6 +143,7 @@
         // in order; a second could alias the first across lanes.
         _esStoreAddr = (IRInsn*)0;
         _esStore = (IRInsn*)0;
+        _esStoreExt = (IRInsn*)0;
         for (u32 i = (u32)0; i < _esE.insns().count(); i = i + (u32)1)
             {
             IRInsn* n = (IRInsn*)_esE.insns().get(i);
@@ -152,8 +157,21 @@
                 || self.escUses(ea.res()) != (u32)1)
                 return false;
             IROperand* ix = (IROperand*)ea.ops().get((u32)1);
-            if (ix.kind() != (u8)OPK_USE || ix.val() != iv || ((IROperand*)ea.ops().get((u32)0)).kind() != (u8)OPK_USE)
+            if (ix.kind() != (u8)OPK_USE || ((IROperand*)ea.ops().get((u32)0)).kind() != (u8)OPK_USE)
                 return false;
+            if (ix.val() != iv)
+                {
+                // The iv widened for the address (C++'s 64-bit offsets): the
+                // vector store indexes by the same widening of its own
+                // counter, so the element is the one the scalar loop wrote.
+                IRInsn* xe = (IRInsn*)_esDefOf.get((Hashable*)ix.val());
+                if (!(Opt.escIs(xe, "ZExt") || Opt.escIs(xe, "SExt")) || xe.ops().count() != (u32)1
+                    || !Opt.vecIsIvUse((IROperand*)xe.ops().get((u32)0), iv)
+                    || self.escBlockOf(fn, ix.val()) != _esE || self.escUses(ix.val()) != (u32)1)
+                    return false;
+                _esStoreExt = xe;
+                special.add((Hashable*)ix.val());
+                }
             _esStore = n;
             _esStoreAddr = ea;
             special.add((Hashable*)ea.res());
@@ -196,6 +214,7 @@
         {
         if (n.ops().count() < (u32)1 || n.res() == (IRValue*)0 || !Opt.escLane32(n.res().ty()))
             return false;
+        _esLoads.add((Object*)n);
         IROperand* ad = (IROperand*)n.ops().get((u32)0);
         if (ad.kind() != (u8)OPK_USE)
             return false;
@@ -239,6 +258,149 @@
                 }
             }
         return loads == self.escUses(n.res());
+        }
+
+    // A 64-bit iv's lanes in 32 bits (C++'s size_t counters). The vector head
+    // runs a step only while the bound is below 2^31, so every lane's i fits;
+    // the 64-bit values made from i by an And, a right shift or an unsigned
+    // remainder or quotient by a constant stay below it too, and are computed
+    // as U32 lanes. Anything else that reads one (an add or multiply could
+    // pass 2^31) refuses the loop; addresses, the iv's own step and int to
+    // float conversions are fine.
+    final bool escNarrowPlan(IRFunc* fn)
+        {
+        _esNarrow = (Set*)0;
+        if (Opt.escLane32(_esIvPhi.res().ty()))
+            return true;
+        Set* nar = new Set();
+        nar.add((Hashable*)_esIvPhi.res());
+        Array* blks = self.escRegionBlocks();
+        Array* all = new Array();
+        all.addAll(_esB.insns());
+        for (u32 b = (u32)0; b < blks.count(); b = b + (u32)1)
+            all.addAll(((IRBlock*)blks.get(b)).insns());
+        all.addAll(_esE.insns());
+        for (u32 i = (u32)0; i < all.count(); i = i + (u32)1)
+            {
+            IRInsn* n = (IRInsn*)all.get(i);
+            // A Trunc to 32 bits (`int x = i % W`): the lane itself.
+            if (escIs(n, "Trunc") && n.res() != (IRValue*)0 && n.ops().count() == (u32)1 && Opt.escLane32(n.res().ty())
+                && !IRType.is(n.res().ty(), tyF32))
+                {
+                IROperand* t = (IROperand*)n.ops().get((u32)0);
+                if (t.kind() == (u8)OPK_USE && nar.contains((Hashable*)t.val()))
+                    nar.add((Hashable*)n.res());
+                continue;
+                }
+            if (n.res() == (IRValue*)0 || n.ops().count() != (u32)2 || !Opt.escWide64(n.res().ty()))
+                continue;
+            if (!(escIs(n, "And") || escIs(n, "LShr") || escIs(n, "URem") || escIs(n, "UDiv")))
+                continue;
+            IROperand* a = (IROperand*)n.ops().get((u32)0);
+            i64 k = self.escConstOf((IROperand*)n.ops().get((u32)1));
+            if (a.kind() == (u8)OPK_USE && nar.contains((Hashable*)a.val()) && k >= (i64)0 && k <= (i64)$7FFFFFFF)
+                nar.add((Hashable*)n.res());
+            }
+        // (A narrowed op's constant is read as a U32 immediate, escLane2: the
+        // constant itself needs no lane form, whatever else reads it.)
+        // Every reader of a narrowed value inside the loop is one of the above,
+        // a conversion to float, an address, or the iv's step.
+        Array* loopBlks = self.escRegionBlocks();
+        loopBlks.add((Object*)_esB);
+        loopBlks.add((Object*)_esE);
+        loopBlks.add((Object*)_esH);
+        for (u32 b = (u32)0; b < loopBlks.count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)loopBlks.get(b);
+            Array* ins = new Array();
+            ins.addAll(bb.phis());
+            ins.addAll(bb.insns());
+            if (bb.term() != (IRInsn*)0)
+                ins.add((Object*)bb.term());
+            for (u32 i = (u32)0; i < ins.count(); i = i + (u32)1)
+                {
+                IRInsn* n = (IRInsn*)ins.get(i);
+                // Only the 64-bit ones count: a Trunc's 32-bit result is an
+                // ordinary lane value, its readers checked as any other.
+                bool reads = false;
+                for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+                    {
+                    IROperand* o = (IROperand*)n.ops().get(k);
+                    if (o.kind() == (u8)OPK_USE && nar.contains((Hashable*)o.val()) && Opt.escWide64(o.val().ty()))
+                        reads = true;
+                    }
+                if (!reads || (n.res() != (IRValue*)0 && nar.contains((Hashable*)n.res())))
+                    continue;
+                if (n == _esIvPhi || n == _esIvNext || n == _esStoreAddr || n == _esStoreExt
+                    || escIs(n, "UIToFp") || escIs(n, "SIToFp") || escIs(n, "ElementAddr"))
+                    continue;
+                // H's own compare against the bound.
+                if (bb == _esH && escIs(n, "ICmp"))
+                    continue;
+                // A compare with another narrowed value or a constant below 2^31
+                // (`(i & 1) == 0`): signed and unsigned agree there.
+                if (escIs(n, "ICmp") && n.ops().count() == (u32)2 && self.escNarrowCmpOK(n, nar))
+                    continue;
+                return false;
+                }
+            }
+        _esNarrow = nar;
+        return true;
+        }
+
+    // A 64-bit T0 counter's `p + 1`, or a compare of it with a constant or an
+    // invariant.
+    final bool escWideCtrInsn(IRInsn* n)
+        {
+        for (u32 i = (u32)0; i < _esWidePhis.count(); i = i + (u32)1)
+            {
+            IRInsn* p = (IRInsn*)_esWidePhis.get(i);
+            if (escCounterOf(p) == n)
+                return true;
+            if (escIs(n, "ICmp") && n.ops().count() == (u32)2)
+                {
+                IROperand* a = (IROperand*)n.ops().get((u32)0);
+                IROperand* b = (IROperand*)n.ops().get((u32)1);
+                i32 kb = (i32)0;
+                if (a.kind() == (u8)OPK_USE && a.val() == p.res()
+                    && (vecConst(b, _esDefOf, &kb) || (b.kind() == (u8)OPK_USE && self.escIsInvariant(b.val()))))
+                    return true;
+                }
+            }
+        return false;
+        }
+
+    // Both of a compare's operands narrowed values or constants in [0, 2^31),
+    // at least one of them a value.
+    final bool escNarrowCmpOK(IRInsn* n, Set* nar)
+        {
+        bool anyVal = false;
+        for (u32 k = (u32)0; k < (u32)2; k = k + (u32)1)
+            {
+            IROperand* o = (IROperand*)n.ops().get(k);
+            if (o.kind() == (u8)OPK_USE && nar.contains((Hashable*)o.val()))
+                {
+                anyVal = true;
+                continue;
+                }
+            i64 c = self.escConstOf(o);
+            if (c < (i64)0 || c > (i64)$7FFFFFFF)
+                return false;
+            }
+        return anyVal;
+        }
+
+    // A constant a narrowed op reads: a Const, or a ZExt/SExt/Trunc of one
+    // (xc's `(u64)64`), of any width.
+    final bool escIsConst64(IRInsn* d)
+        {
+        if (d == (IRInsn*)0 || d.res() == (IRValue*)0)
+            return false;
+        if (escIs(d, "Const"))
+            return true;
+        i32 k = (i32)0;
+        return (escIs(d, "ZExt") || escIs(d, "SExt") || escIs(d, "Trunc"))
+            && vecConst(IROperand.useVal(d.res()), _esDefOf, &k);
         }
 
     // A shift count or divisor that is a constant: its value, else -1.
@@ -499,6 +661,7 @@
 
     final void escTripTest(void)
         {
+        _esTripNOp = (IROperand*)0;
         _esTripTest = (i32)0 - (i32)1;
         _esTripPhi = (IRInsn*)0;
         for (u32 t = (u32)0; t < _esTests.count(); t = t + (u32)1)
@@ -542,7 +705,12 @@
             IROperand* k = (IROperand*)g.ops().get((u32)0);
             i32 n = (i32)0;
             i32 c0 = (i32)0;
-            if (k.kind() != (u8)OPK_USE || !vecConst((IROperand*)g.ops().get((u32)1), _esDefOf, &n))
+            // The bound: a constant, or a value from outside the loop (C++'s
+            // `j < n`), whose first trip the vector head checks (escVecHead).
+            IROperand* nOp = (IROperand*)g.ops().get((u32)1);
+            bool nConst = vecConst(nOp, _esDefOf, &n);
+            if (k.kind() != (u8)OPK_USE || (!nConst && (nOp.kind() != (u8)OPK_USE || !self.escIsInvariant(nOp.val())
+                                                         || !nOp.val().ty().equals(k.val().ty()))))
                 continue;
             IRInsn* p = (IRInsn*)0;
             for (u32 i = (u32)0; i < _esT0.phis().count(); i = i + (u32)1)
@@ -550,9 +718,10 @@
                     p = (IRInsn*)_esT0.phis().get(i);
             if (p == (IRInsn*)0 || escCounterOf(p) == (IRInsn*)0 || !vecConst(escFrom(p, _esB), _esDefOf, &c0))
                 continue;
-            bool below = ult ? (u32)c0 < (u32)n : c0 < n;
+            bool below = !nConst || (ult ? (u32)c0 < (u32)n : c0 < n);
             if (!below)
                 continue;
+            _esTripNOp = nConst ? (IROperand*)0 : nOp;
             _esTripTest = (i32)t;
             _esTripPhi = p;
             _esTripN = ult ? (i64)(u32)n : (i64)n;

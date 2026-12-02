@@ -2349,6 +2349,8 @@ class BeFact : Object
     IRInsn* _esIvNext;
     IRInsn* _esStoreAddr;    // E's `&a[i]`, or 0
     IRInsn* _esStore;        // E's store of a lane value there, or 0
+    Set* _esNarrow;          // 64-bit values computed as U32 lanes (a 64-bit iv under the head's 2^31 guard), or 0
+    IRInsn* _esStoreExt;     // the ZExt/SExt of the iv its index is, or 0 (the iv itself)
     i64 _esN;
     IROperand* _esBoundOp;
     bool _esBoundConst;
@@ -2408,6 +2410,11 @@ class BeFact : Object
     // smaller k and are already out of the mask.
     i32 _esTripTest;     // the test's index in _esTests, or -1
     i64 _esTripN;
+    IROperand* _esTripNOp;   // a run-time trip bound (loop-invariant), or 0 for _esTripN
+    Array* _esWidePhis;
+    Array* _esLoads;         // the region's loads (for the overlap guard)
+    bool _esGuardApart;      // a store with loads not all globals: the head checks the ranges apart
+    IRValue* _esApart;       // that check's result, made in PH, or 0      // T0 phis of 64 bits: allowed only as the uniform trip counter
     i64 _esTripC0;
     String* _esTripTy;
     bool _esTripSigned;

@@ -90,7 +90,7 @@
                 || _esBoundOp.val().ty() == (String*)0 || !_esBoundOp.val().ty().equals(_esIvPhi.res().ty()))
                 return false;
             }
-        if (!escRegionOK(fn))
+        if (!self.escNarrowPlan(fn) || !escRegionOK(fn))
             return false;
         return escPlan();
         }
@@ -100,6 +100,8 @@
     // writes nothing a load reads.
     final bool escRegionOK(IRFunc* fn)
         {
+        _esLoads = new Array();
+        _esGuardApart = false;
         _esRegion = new Set();
         _esLoadRoots = new Set();
         _esIdxPhis = new Set();
@@ -152,13 +154,22 @@
             if (!self.escOperandOK(sv, false) || sv.kind() != (u8)OPK_USE
                 || at == _esH || at == _esE || blks.contains((Object*)at))
                 return false;
+            // Arrays the loop reads and the one it writes: apart by name when
+            // all are globals; else (pointers, C++'s vectors) checked apart at
+            // run time by the vector head (escApartGuard). One read and written
+            // is refused either way.
             String* sr = self.escRootOf(base.val());
-            if (!_esParItems && _esLoadRoots.count() > (u32)0 && (!sr.hasPrefix(String.withCString("s:")) || _esLoadRoots.contains((Hashable*)sr)))
-                return false;
-            Array* roots = _esLoadRoots.allObjects();
-            for (u32 i = (u32)0; i < roots.count(); i = i + (u32)1)
-                if (!_esParItems && !((String*)roots.get(i)).hasPrefix(String.withCString("s:")))
+            if (!_esParItems && _esLoadRoots.count() > (u32)0)
+                {
+                if (_esLoadRoots.contains((Hashable*)sr))
                     return false;
+                bool named = sr.hasPrefix(String.withCString("s:"));
+                Array* roots = _esLoadRoots.allObjects();
+                for (u32 i = (u32)0; i < roots.count(); i = i + (u32)1)
+                    if (!((String*)roots.get(i)).hasPrefix(String.withCString("s:")))
+                        named = false;
+                _esGuardApart = !named;
+                }
             }
         // Outside the loop nothing reads a region value; inside it nothing but
         // E's add reads a sum.
@@ -240,6 +251,9 @@
             if (escUses(_esTripPhi.res()) == idx + (u32)2)
                 _esUniform.add((Hashable*)_esTripPhi.res());
             }
+        for (u32 i = (u32)0; i < _esWidePhis.count(); i = i + (u32)1)
+            if (!_esUniform.contains((Hashable*)((IRInsn*)_esWidePhis.get(i)).res()))
+                return false;
         return true;
         }
 
@@ -252,13 +266,24 @@
             return n.res() != (IRValue*)0;
         if (escIsConstExt(n))
             return true;
+        // A 64-bit inner counter's step, or its test against an invariant: the
+        // trip count replaces both (escPlan refuses the loop if it cannot).
+        if (_esWidePhis != (Array*)0 && _esWidePhis.count() > (u32)0 && self.escWideCtrInsn(n))
+            return true;
+        // A narrowed op (escNarrowPlan checked its shape) or a 64-bit constant
+        // (only ever read as a narrowed op's immediate).
+        if (_esNarrow != (Set*)0 && n.res() != (IRValue*)0
+            && (_esNarrow.contains((Hashable*)n.res()) || self.escIsConst64(n)))
+            return true;
+        if (_esNarrow != (Set*)0 && oc == opICmp && n.ops().count() == (u32)2 && self.escNarrowCmpOK(n, _esNarrow))
+            return n.res() != (IRValue*)0 && IRType.is(n.res().ty(), tyBool) && n.pred() != (String*)0;
         if (oc == opElementAddr)
             return self.escAddrOK(n);
         if (oc == opLoad)
             return self.escLoadOK(n);
         if (n.res() == (IRValue*)0)
             return false;
-        String* t = n.res().ty();
+        String* t = self.escTyOf(n.res());
         bool isBool = IRType.is(t, tyBool);
         if (!Opt.escLane32(t) && !isBool)
             return false;
@@ -310,6 +335,25 @@
                 return false;
             return oc == opICmp || Opt.escFloatPred(n.pred());
             }
+        if (oc == opSelect && isBool)
+            {
+            // clang's passes write `a && b` as `select a, b, false` and `a || b`
+            // as `select a, true, b`: a blend of masks, a constant being all
+            // lanes' 0 or -1.
+            if (nops != (u32)3)
+                return false;
+            for (u32 k = (u32)0; k < (u32)3; k = k + (u32)1)
+                {
+                IROperand* o = (IROperand*)n.ops().get(k);
+                i32 kc = (i32)0;
+                if (k > (u32)0 && vecConst(o, _esDefOf, &kc))
+                    continue;
+                if (o.kind() != (u8)OPK_USE || !IRType.is(o.val().ty(), tyBool) || !self.escOperandOK(o, true)
+                    || !_esRegion.contains((Hashable*)o.val()))
+                    return false;
+                }
+            return true;
+            }
         if (oc == opSelect)
             {
             if (isBool || nops != (u32)3)
@@ -339,14 +383,20 @@
         {
         u16 oc = n.opc();
         if (oc == opConst || _esSkip.contains((Hashable*)n.res()) || self.escIsConstExt(n)
-            || oc == opElementAddr)
+            || oc == opElementAddr
+            || (_esNarrow != (Set*)0 && !_esNarrow.contains((Hashable*)n.res()) && self.escIsConst64(n)))
             return;     // an address is made by the load that reads it
         if (oc == opLoad)
             {
             self.escLaneLoad(into, n);
             return;
             }
-        String* vty = self.escVecTy(n.res().ty());
+        if (oc == opTrunc && _esNarrow != (Set*)0 && _esNarrow.contains((Hashable*)n.res()))
+            {
+            _esMap.set((Hashable*)n.res(), _esMap.get((Hashable*)((IROperand*)n.ops().get((u32)0)).val()));
+            return;
+            }
+        String* vty = self.escVecTy(self.escTyOf(n.res()));
         IRValue* r = (IRValue*)0;
         IROperand* a = (IROperand*)n.ops().get((u32)0);
         if (oc == opNot)
@@ -358,8 +408,22 @@
         else if (oc == opSelect)
             {
             IRValue* m = (IRValue*)_esMap.get((Hashable*)a.val());
-            IRValue* x = escV((IROperand*)n.ops().get((u32)1), n.res().ty()).val();
-            IRValue* y = escV((IROperand*)n.ops().get((u32)2), n.res().ty()).val();
+            IROperand* xo = (IROperand*)n.ops().get((u32)1);
+            IROperand* yo = (IROperand*)n.ops().get((u32)2);
+            String* st = n.res().ty();
+            if (IRType.is(st, tyBool))
+                {
+                // Masks: a constant operand is every lane's 0 or -1.
+                st = String.withCString("I32");
+                i32 kx = (i32)0;
+                i32 ky = (i32)0;
+                if (!(xo.kind() == (u8)OPK_USE && _esMap.get((Hashable*)xo.val()) != (Object*)0) && vecConst(xo, _esDefOf, &kx))
+                    xo = IROperand.immI(kx != (i32)0 ? (i64)0 - (i64)1 : (i64)0, st);
+                if (!(yo.kind() == (u8)OPK_USE && _esMap.get((Hashable*)yo.val()) != (Object*)0) && vecConst(yo, _esDefOf, &ky))
+                    yo = IROperand.immI(ky != (i32)0 ? (i64)0 - (i64)1 : (i64)0, st);
+                }
+            IRValue* x = escV(xo, st).val();
+            IRValue* y = escV(yo, st).val();
             r = self.escBlend(into, vty, m, x, y);
             }
         else
@@ -384,20 +448,43 @@
         IROperand* b = (IROperand*)n.ops().get((u32)1);
         String* ta = Opt.escOpTy(n, (u32)0);
         String* tb = Opt.escOpTy(n, (u32)1);
+        String* rt = self.escTyOf(n.res());
+        if (_esNarrow != (Set*)0 && _esNarrow.contains((Hashable*)n.res()))
+            {
+            // A narrowed op: its constant operand as a U32 immediate.
+            ta = rt;
+            tb = rt;
+            b = IROperand.immI(self.escConstOf(b), rt);
+            }
         if (oc == opShl || oc == opLShr)
             return self.escPut(into, oc == opShl ? "VShl" : "VLShr", vty, escV(a, ta),
-                          IROperand.immI(self.escConstOf(b), n.res().ty()));
+                          IROperand.immI(self.escConstOf(b), rt));
         if (oc == opUDiv)
-            return self.escPut(into, "VLShr", vty, escV(a, ta), IROperand.immI(Opt.escLog2(escConstOf(b)), n.res().ty()));
+            return self.escPut(into, "VLShr", vty, escV(a, ta), IROperand.immI(Opt.escLog2(escConstOf(b)), rt));
         if (oc == opURem)
             return self.escPut(into, "VAnd", vty, escV(a, ta),
-                          IROperand.useVal(self.escSplatOf(IROperand.immI(self.escConstOf(b) - (i64)1, n.res().ty()), n.res().ty())));
+                          IROperand.useVal(self.escSplatOf(IROperand.immI(self.escConstOf(b) - (i64)1, rt), rt)));
+        if (oc == opICmp && _esNarrow != (Set*)0 && self.escNarrowCmpOK(n, _esNarrow))
+            {
+            String* u = String.withCString("U32");
+            ta = u;
+            tb = u;
+            if (!(a.kind() == (u8)OPK_USE && _esNarrow.contains((Hashable*)a.val())))
+                a = IROperand.immI(self.escConstOf(a), u);
+            if (!(b.kind() == (u8)OPK_USE && _esNarrow.contains((Hashable*)b.val())))
+                b = IROperand.immI(self.escConstOf(b), u);
+            }
         if (oc == opICmp || oc == opFCmp)
             {
             IRValue* r = self.escPut(into, oc == opICmp ? "VICmp" : "VFCmp", vty, escV(a, ta), escV(b, tb));
             ((IRInsn*)into.get(into.count() - (u32)1)).setPred(n.pred());
             return r;
             }
+        // A product a fused add reads: its own instruction, as the scalar
+        // loop has it, so the back end can fuse it (one use, straight before
+        // the add); a shared one would be rounded and the lanes' values differ.
+        if (oc == opFMul && !(self.escIsTwo(a) || self.escIsTwo(b)) && self.escFeedsContract(n.res()))
+            return self.escPut(into, "VMul", vty, escV(a, ta), escV(b, tb));
         // 2.0 * v is v + v, exactly, and needs no splat of 2.0.
         if (oc == opFMul && (self.escIsTwo(a) || self.escIsTwo(b)))
             {
@@ -417,7 +504,114 @@
             vop = "VOr";
         else if (oc == opXor)
             vop = "VXor";
+        // A multiply-add the scalar loop fuses (an add marked `contract`, as
+        // the C reader marks clang's llvm.fmuladd) is fused in the lanes too,
+        // so each lane's value is the scalar loop's; its own instruction, never
+        // one shared with an unfused add of the same operands.
+        if ((oc == opFAdd || oc == opFSub) && n.pred() != (String*)0 && n.pred().equals(String.withCString("contract")))
+            {
+            IRValue* r = self.escPut(into, vop, vty, escV(a, ta), escV(b, tb));
+            ((IRInsn*)into.get(into.count() - (u32)1)).setPred(n.pred());
+            return r;
+            }
         return self.escPutC(into, vop, vty, escV(a, ta), escV(b, tb));
+        }
+
+    // PH: the bytes the loop stores, [&a[start], &a[bound]), apart from every
+    // load's: a[i] over the same range, a[j] over the trip count's [c0, n), any
+    // other a single element. True when all are apart; the vector head then
+    // runs, else the scalar loop does everything (lanes read before a store
+    // the scalar loop makes first).
+    final IRValue* escApartGuard(void)
+        {
+        String* b = String.withCString("Bool");
+        String* w = String.withCString("I64");
+        String* ivTy = _esIvPhi.res().ty();
+        IROperand* start = escFrom(_esIvPhi, _esPH);
+        IROperand* bound = _esBoundConst ? IROperand.immI(_esN, ivTy) : _esBoundOp;
+        IROperand* sb = (IROperand*)_esStoreAddr.ops().get((u32)0);
+        String* sty = _esStoreAddr.res().ty();
+        IRValue* sLo = self.escAddrInt(sb, start, sty);
+        IRValue* sHi = self.escAddrInt(sb, bound, sty);
+        IRValue* all = (IRValue*)0;
+        for (u32 i = (u32)0; i < _esLoads.count(); i = i + (u32)1)
+            {
+            IRInsn* ld = (IRInsn*)_esLoads.get(i);
+            IROperand* ad = (IROperand*)ld.ops().get((u32)0);
+            IRInsn* ea = self.escOwnAddr(ad);
+            IRValue* lLo = (IRValue*)0;
+            IRValue* lHi = (IRValue*)0;
+            if (ea == (IRInsn*)0)
+                {
+                lLo = self.escAddrInt(ad, IROperand.immI((i64)0, w), ad.val().ty());
+                lHi = self.escAddrInt(ad, IROperand.immI((i64)1, w), ad.val().ty());
+                }
+            else
+                {
+                IROperand* lb = (IROperand*)ea.ops().get((u32)0);
+                IROperand* ix = (IROperand*)ea.ops().get((u32)1);
+                String* lty = ea.res().ty();
+                u32 k = self.escAddrKind(ea);
+                if (k == (u32)1)
+                    {
+                    lLo = self.escAddrInt(lb, start, lty);
+                    lHi = self.escAddrInt(lb, bound, lty);
+                    }
+                else if (k == (u32)2)
+                    {
+                    lLo = self.escAddrInt(lb, IROperand.immI(_esTripC0, _esTripTy), lty);
+                    lHi = self.escAddrInt(lb, _esTripNOp != (IROperand*)0 ? _esTripNOp : IROperand.immI(_esTripN, _esTripTy), lty);
+                    }
+                else
+                    {
+                    String* xt = ix.kind() == (u8)OPK_USE ? ix.val().ty() : w;
+                    IRValue* nx = self.escPut(_esPre, "Add", xt, ix, IROperand.immI((i64)1, xt));
+                    lLo = self.escAddrInt(lb, ix, lty);
+                    lHi = self.escAddrInt(lb, IROperand.useVal(nx), lty);
+                    }
+                }
+            // apart: sHi <= lLo || lHi <= sLo (unsigned addresses)
+            IRValue* c1 = self.escPut(_esPre, "ICmp", b, IROperand.useVal(sHi), IROperand.useVal(lLo));
+            ((IRInsn*)_esPre.get(_esPre.count() - (u32)1)).setPred(String.withCString("ULE"));
+            IRValue* c2 = self.escPut(_esPre, "ICmp", b, IROperand.useVal(lHi), IROperand.useVal(sLo));
+            ((IRInsn*)_esPre.get(_esPre.count() - (u32)1)).setPred(String.withCString("ULE"));
+            IRValue* ok = self.escPut(_esPre, "Or", b, IROperand.useVal(c1), IROperand.useVal(c2));
+            all = all == (IRValue*)0 ? ok : self.escPut(_esPre, "And", b, IROperand.useVal(all), IROperand.useVal(ok));
+            }
+        return all;
+        }
+
+    // &base[ix] as an integer, made in PH.
+    final IRValue* escAddrInt(IROperand* base, IROperand* ix, String* pty)
+        {
+        IRValue* a = self.escPut(_esPre, "ElementAddr", pty, base, ix);
+        return self.escPut(_esPre, "PtrToInt", String.withCString("I64"), IROperand.useVal(a), (IROperand*)0);
+        }
+
+    // Whether an add marked `contract` in the loop reads v.
+    final bool escFeedsContract(IRValue* v)
+        {
+        Array* blks = self.escRegionBlocks();
+        blks.add((Object*)_esB);
+        blks.add((Object*)_esE);
+        for (u32 b = (u32)0; b < blks.count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)blks.get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* n = (IRInsn*)bb.insns().get(i);
+                if (!(n.isOp(opFAdd) || n.isOp(opFSub)) || n.pred() == (String*)0
+                    || !n.pred().equals(String.withCString("contract")))
+                    continue;
+                for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+                    {
+                    IROperand* o = (IROperand*)n.ops().get(k);
+                    if (o.kind() == (u8)OPK_USE && o.val() == v)
+                        return true;
+                    }
+                }
+            }
+        return false;
         }
 
     final void escApply(IRFunc* fn)
@@ -446,6 +640,7 @@
         IRValue* viv = new IRValue(ivTy);
         _esViv = viv;
         _esVB = VB;
+        _esApart = _esGuardApart ? self.escApartGuard() : (IRValue*)0;
         IRValue* vivNext = self.escVecHead(fn, VH, VB, VE, VX, viv);
         escVecBody(fn, VB, VI, viv);
         escVecInner(fn, VI, VE);
@@ -491,7 +686,7 @@
     // VB: <i, i+1, …> and B's arithmetic, then into the masked inner loop.
     final void escVecBody(IRFunc* fn, IRBlock* VB, IRBlock* VI, IRValue* viv)
         {
-        String* ivTy = _esIvPhi.res().ty();
+        String* ivTy = self.escTyOf(_esIvPhi.res());
         String* vty = self.escVecTy(ivTy);
         String* nm = self.vecIotaSymbol(ivTy, _esBytes, fn);
         String* pty = new String();
@@ -506,7 +701,10 @@
         Map* outer = _esSplat;
         _esSplat = new Map();
         Array* body = new Array();
-        IRValue* s = self.escPut(body, "VSplat", vty, IROperand.useVal(viv), (IROperand*)0);
+        IROperand* sv = IROperand.useVal(viv);
+        if (_esNarrow != (Set*)0)
+            sv = IROperand.useVal(self.escPut(body, "Trunc", ivTy, sv, (IROperand*)0));
+        IRValue* s = self.escPut(body, "VSplat", vty, sv, (IROperand*)0);
         IRValue* lanes = self.escPut(body, "VAdd", vty, IROperand.useVal(s), IROperand.useVal(iota));
         _esMap.set((Hashable*)_esIvPhi.res(), (Object*)lanes);
         for (u32 i = (u32)0; i < _esB.insns().count(); i = i + (u32)1)
@@ -626,7 +824,7 @@
             inc.add(IROperand.immI((i64)1, _esTripTy));
             VI.insns().add((Object*)inc);
             IRValue* more = self.escPut(VI.insns(), "ICmp", String.withCString("Bool"), IROperand.useVal(tripNext),
-                                   IROperand.immI(_esTripN, _esTripTy));
+                                   _esTripNOp != (IROperand*)0 ? _esTripNOp : IROperand.immI(_esTripN, _esTripTy));
             ((IRInsn*)VI.insns().get(VI.insns().count() - (u32)1)).setPred(String.withCString(_esTripSigned ? "SLT" : "ULT"));
             if (c == (IRValue*)0)
                 c = more;
@@ -752,10 +950,15 @@
             IROperand* sv = (IROperand*)_esStore.ops().get((u32)1);
             IROperand* vv = escV(sv, sv.val().ty());
             IRValue* av = new IRValue(_esStoreAddr.res().ty());
+            IRValue* vix = viv;
+            if (_esStoreExt != (IRInsn*)0)
+                vix = Opt.escIs(_esStoreExt, "ZExt")
+                    ? self.escPut(VE.insns(), "ZExt", _esStoreExt.res().ty(), IROperand.useVal(viv), (IROperand*)0)
+                    : self.escPut(VE.insns(), "SExt", _esStoreExt.res().ty(), IROperand.useVal(viv), (IROperand*)0);
             IRInsn* ea = IRInsn.with(String.withCString("ElementAddr"));
             ea.setRes(av);
             ea.add((IROperand*)_esStoreAddr.ops().get((u32)0));
-            ea.add(IROperand.useVal(viv));
+            ea.add(IROperand.useVal(vix));
             VE.insns().add((Object*)ea);
             IRInsn* vs = IRInsn.with(String.withCString("VStore"));
             vs.copyDbg(_esStore);

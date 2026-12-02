@@ -246,11 +246,13 @@ BOOL XTIROpcodeClobbersCallerSaved(XTIROpcode op);
 /// Opcodes whose instruction carries a predicate a copy must keep: the
 /// compares' operator, FpToSI / FpToUI's XTIRConvUnchecked (C's casts), and
 /// FAdd / FSub's XTIRFpContract (a copy of a fused add fuses too, as in the
-/// port: the unrolled copies of a matrix nest's accumulator, #351).
+/// port: the unrolled copies of a matrix nest's accumulator, #351), and a
+/// vectorised one's VAdd / VSub (its lanes fuse as the scalar add did).
 static inline BOOL XTIROpCarriesPredicate(XTIROpcode op)
     {
     return op == XTIROpICmp || op == XTIROpFCmp || op == XTIROpVICmp || op == XTIROpVFCmp
-        || op == XTIROpFpToSI || op == XTIROpFpToUI || op == XTIROpFAdd || op == XTIROpFSub;
+        || op == XTIROpFpToSI || op == XTIROpFpToUI || op == XTIROpFAdd || op == XTIROpFSub
+        || op == XTIROpVAdd || op == XTIROpVSub;
     }
 
 NS_ASSUME_NONNULL_END
