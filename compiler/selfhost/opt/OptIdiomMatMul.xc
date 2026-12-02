@@ -23,9 +23,18 @@
         bool kernel = _profile.matMulPrefix() != (String*)0;
         if (!kernel && !_profile.matMulContract())
             return;
-        for (u32 f = (u32)0; f < m.funcs().count(); f = f + (u32)1)
+        // The functions with handlers (C++ read with its exception handlers,
+        // held out of the other passes) too: a C++ main that allocates its
+        // matrices as vectors is one. The rewrite only puts a call that does
+        // not throw at the end of the nest's preheader, which ends in a plain
+        // Branch, so no unwind edge is touched.
+        Array* fns = new Array();
+        fns.addAll(m.funcs());
+        if (_held != (Array*)0)
+            fns.addAll(_held);
+        for (u32 f = (u32)0; f < fns.count(); f = f + (u32)1)
             {
-            IRFunc* fn = (IRFunc*)m.funcs().get(f);
+            IRFunc* fn = (IRFunc*)fns.get(f);
             _mmLeft = new Map();
             for (u32 iter = (u32)0; iter < (u32)64; iter = iter + (u32)1)
                 {
@@ -35,6 +44,15 @@
                              && fn.isSpeedHeader(_mxHead.name());
                 if (kernel)
                     {
+                    // C's multiply-adds (clang's llvm.fmuladd, read as an FMul
+                    // and a `contract` FAdd) go to a kernel only where it fuses
+                    // as well: arm64's `_fast` entry. x86-64's kernel multiplies
+                    // and then adds, so there such a nest stays a loop, fused.
+                    if (!speed && mmAccContract() && _profile.matMulFastSuffix() == (String*)0)
+                        {
+                        _mmLeft.set((Hashable*)_mmLeftKey, (Object*)_mmLeftKey);
+                        continue;
+                        }
                     applyMatMul(m, fn);
                     continue;
                     }
@@ -50,6 +68,125 @@
     final bool mmIsUse(IROperand* o, IRValue* v)
         {
         return o.kind() == (u8)OPK_USE && o.val() == v;
+        }
+
+    // The k loop's FAdd came marked `contract`: C's fused multiply-add.
+    final bool mmAccContract(void)
+        {
+        return _mxAcc != (IRInsn*)0 && _mxAcc.pred() != (String*)0
+               && _mxAcc.pred().equals(String.withCString("contract"));
+        }
+
+    // The values some instruction, phi or terminator of fn reads.
+    final Map* mmUsedMap(IRFunc* fn)
+        {
+        Map* used = new Map();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            mmNoteUses(used, bb.phis());
+            mmNoteUses(used, bb.insns());
+            if (bb.term() != 0)
+                {
+                Array* t = new Array();
+                t.add((Object*)bb.term());
+                mmNoteUses(used, t);
+                }
+            }
+        return used;
+        }
+
+    final void mmNoteUses(Map* used, Array* list)
+        {
+        for (u32 i = (u32)0; i < list.count(); i = i + (u32)1)
+            {
+            IRInsn* n = (IRInsn*)list.get(i);
+            for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+                {
+                IROperand* o = (IROperand*)n.ops().get(k);
+                if (o.kind() == (u8)OPK_USE && o.val() != 0)
+                    used.set((Hashable*)o.val(), (Object*)o.val());
+                }
+            }
+        }
+
+    // An instruction nothing reads that touches no memory: clang's -O0 IR
+    // leaves a local's address taken where the local was (dead-code removes
+    // it after this pass). It changes nothing the nest computes.
+    final bool mmDead(IRInsn* n)
+        {
+        return n.memRes() == 0 && n.res() != 0 && _mxUsed != (Map*)0
+               && _mxUsed.get((Hashable*)n.res()) == (Object*)0;
+        }
+
+    // A base reached through a Bitcast (C++'s `float*` from operator new's
+    // `void*`, or from a std::array's address): the Bitcast, else 0.
+    final IRInsn* mmBaseCast(IROperand* o, Map* defOf)
+        {
+        IRInsn* bc = mmDefWith(o, String.withCString("Bitcast"), defOf);
+        if (bc == 0 || bc.ops().count() != (u32)1 || ((IROperand*)bc.ops().get((u32)0)).kind() != (u8)OPK_USE)
+            return (IRInsn*)0;
+        return bc;
+        }
+
+    // `AddrOf %slot` of one of fn's frame slots (a C/C++ local array): the
+    // same address wherever it is taken.
+    final IRInsn* mmSlotAddr(IRFunc* fn, IROperand* o, Map* defOf)
+        {
+        IRInsn* a = mmDefWith(o, String.withCString("AddrOf"), defOf);
+        if (a == 0 || a.ops().count() != (u32)1)
+            return (IRInsn*)0;
+        IROperand* s = (IROperand*)a.ops().get((u32)0);
+        if (s.kind() != (u8)OPK_USE || s.val() == 0)
+            return (IRInsn*)0;
+        for (u32 i = (u32)0; i < fn.pinned().count(); i = i + (u32)1)
+            if (((IRPinned*)fn.pinned().get(i)).val() == s.val())
+                return a;
+        return (IRInsn*)0;
+        }
+
+    // The object a base points into, for telling C's from A's and B's: 1 a
+    // global (key: its name), 2 a frame slot (its value), 3 the result of
+    // its own operator new call (that value); 0 anything else.
+    final u32 mmObject(IRFunc* fn, IROperand* root, Map* defOf, Object** key)
+        {
+        IRInsn* g = mmGlobalAddr(root, defOf);
+        if (g != 0)
+            {
+            key[0] = (Object*)((IROperand*)g.ops().get((u32)0)).name();
+            return (u32)1;
+            }
+        IRInsn* sl = mmSlotAddr(fn, root, defOf);
+        if (sl != 0)
+            {
+            key[0] = (Object*)((IROperand*)sl.ops().get((u32)0)).val();
+            return (u32)2;
+            }
+        if (root.kind() != (u8)OPK_USE || root.val() == 0)
+            return (u32)0;
+        IRInsn* c = (IRInsn*)defOf.get((Hashable*)root.val());
+        if (c == 0 || (!c.isOp(opCall) && !c.isOp(opInvoke)) || c.res() != root.val() || c.ops().count() < (u32)1)
+            return (u32)0;
+        IROperand* callee = (IROperand*)c.ops().get((u32)0);
+        if (callee.kind() != (u8)OPK_SYM || callee.name() == (String*)0
+            || (!callee.name().equals(String.withCString("_Znwm")) && !callee.name().equals(String.withCString("_Znam"))))
+            return (u32)0;
+        key[0] = (Object*)root.val();
+        return (u32)3;
+        }
+
+    // Two bases into distinct objects: two globals of different names, two
+    // different frame slots, two operator new results (separate allocations
+    // while both live), or objects of two different kinds.
+    final bool mmDistinct(u32 ka, Object* a, u32 kb, Object* b)
+        {
+        if (ka == (u32)0 || kb == (u32)0)
+            return false;
+        if (ka != kb)
+            return true;
+        if (ka == (u32)1)
+            return !((String*)a).equals((String*)b);
+        return a != b;
         }
 
     // The defining insn of a Use operand, when it has the given opcode.
@@ -164,6 +301,18 @@
         }
     final IRInsn* mmSplitIndex(IROperand* idx, Map* defOf)
         {
+        // clang's `zext nneg` of an I32 index: seen through, and noted, so the
+        // caller proves the index expression non-negative (below 2^31, from
+        // the counters' bounds and constant strides) before it is the U32
+        // index the kernel computes.
+        IRInsn* z = mmDefWith(idx, String.withCString("ZExt"), defOf);
+        if (z != 0 && z.ops().count() == (u32)1 && ((IROperand*)z.ops().get((u32)0)).kind() == (u8)OPK_USE
+            && ((IROperand*)z.ops().get((u32)0)).val() != 0
+            && IRType.is(((IROperand*)z.ops().get((u32)0)).val().ty(), tyI32))
+            {
+            idx = (IROperand*)z.ops().get((u32)0);
+            _mxSawZExt = true;
+            }
         IRInsn* add = mmDefWith(idx, String.withCString("Add"), defOf);
         if (add == 0 || add.ops().count() != (u32)2)
             return (IRInsn*)0;
@@ -228,17 +377,24 @@
             && ((IROperand*)t.ops().get((u32)0)).blk() == to;
         }
 
-    final bool mmOnlyConsts(IRBlock* b, Map* defOf)
+    // Only loop inits: Consts, ZExts of constants and unread instructions.
+    // Where scaled is a counter, also its product with a constant (the row
+    // offset i * M that clang hoists into the j loop's preheader).
+    final bool mmOnlyConsts(IRBlock* b, Map* defOf, IRValue* scaled)
         {
         for (u32 i = (u32)0; i < b.insns().count(); i = i + (u32)1)
             {
             IRInsn* n = (IRInsn*)b.insns().get(i);
             if (n.memRes() != 0)
                 return false;
-            if (n.isOp(opConst))
+            if (n.isOp(opConst) || mmDead(n))
                 continue;
             i64 v = (i64)0;
             if (n.isOp(opZExt) && self.constValue(defOf, (IROperand*)n.ops().get(0), &v))
+                continue;
+            if (scaled != (IRValue*)0 && (n.isOp(opShl) || n.isOp(opMul)) && n.ops().count() == (u32)2
+                && mmIsUse((IROperand*)n.ops().get((u32)0), scaled)
+                && self.constValue(defOf, (IROperand*)n.ops().get((u32)1), &v))
                 continue;
             return false;
             }
@@ -251,8 +407,18 @@
         if (H.phis().count() != (u32)1 + extraPhis || H.insns().count() < (u32)1)
             return false;
         // The guard is the last instruction; anything before it is a constant
-        // (a literal bound is materialised in the header: Const, ZExt).
+        // (a literal bound is materialised in the header: Const, ZExt). Or
+        // the compare the CondBranch tests, constants after it (clang's -O1
+        // IR hoists the inner loop's inits there).
         IRInsn* guard = (IRInsn*)H.insns().get(H.insns().count() - (u32)1);
+        IRInsn* ht = H.term();
+        if (ht != 0 && ht.isOp(opCondBranch) && ht.ops().count() == 3)
+            for (u32 i = (u32)0; i < H.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* n = (IRInsn*)H.insns().get(i);
+                if (n.res() != 0 && mmIsUse((IROperand*)ht.ops().get((u32)0), n.res()))
+                    guard = n;
+                }
         for (u32 i = (u32)0; i < H.insns().count(); i = i + (u32)1)
             {
             IRInsn* n = (IRInsn*)H.insns().get(i);
@@ -263,7 +429,11 @@
             i64 v = (i64)0;
             bool k = n.isOp(opConst) && n.ops().count() == 1
                   && ((IROperand*)n.ops().get((u32)0)).kind() == (u8)OPK_IMMI;
-            if (!k && !(n.isOp(opZExt) && self.constValue(defOf, (IROperand*)n.ops().get(0), &v)))
+            // A float Const only as the sum's init: a j header that is also
+            // the k loop's preheader (clang's -O1 IR has no block between).
+            bool acc = _mxAccInit != (IRValue*)0 && n.res() == _mxAccInit && n.isOp(opConst)
+                       && n.ops().count() == 1 && ((IROperand*)n.ops().get((u32)0)).kind() == (u8)OPK_IMMF;
+            if (!k && !acc && !mmDead(n) && !(n.isOp(opZExt) && self.constValue(defOf, (IROperand*)n.ops().get(0), &v)))
                 return false;
             }
         IRInsn* t = H.term();
@@ -280,7 +450,8 @@
             if (phi.res() != 0 && mmIsUse((IROperand*)guard.ops().get((u32)0), phi.res()))
                 iv = phi;
             }
-        if (iv == 0 || !IRType.is(iv.res().ty(), tyU32) || iv.ops().count() != 4)
+        bool ivI32 = iv != 0 && IRType.is(iv.res().ty(), tyI32);
+        if (iv == 0 || (!IRType.is(iv.res().ty(), tyU32) && !ivI32) || iv.ops().count() != 4)
             return false;
         IRBlock* body = ((IROperand*)t.ops().get((u32)1)).blk();
         IRBlock* exitB = ((IROperand*)t.ops().get((u32)2)).blk();
@@ -301,6 +472,18 @@
         _mxStartOf = zero ? (IROperand*)0 : mmIncoming(iv, pre);
         if (!mmIncOf(mmIncoming(iv, latch), iv.res(), defOf))
             return false;
+        // An I32 counter (the C/C++ reader types LLVM's i32 as I32) under the
+        // ULT guard, by +1, from 0 (or from a U32 start made outside the nest)
+        // and below a bound that fits U32, takes the values [start, bound):
+        // the same as a U32 counter's, so the kernel's U32 indexing and the
+        // loop's I32 arithmetic agree (the caller proves the indices stay
+        // below 2^31).
+        if (ivI32 && !mmU32((IROperand*)guard.ops().get((u32)1), defOf))
+            return false;
+        if (ivI32 && !zero && !(_mxStartOf.kind() == (u8)OPK_USE && _mxStartOf.val() != 0
+                              && IRType.is(_mxStartOf.val().ty(), tyU32)))
+            return false;
+        _mxIvI32 = ivI32;
         _mxIv = iv;
         _mxBound = (IROperand*)guard.ops().get((u32)1);
         _mxBody = body;
@@ -358,11 +541,14 @@
         {
         Map* defOf = self.defMapAll(fn);
         Map* defBlk = self.defBlockMap(fn);
+        _mxUsed = mmUsedMap(fn);
         for (u32 hb = (u32)0; hb < fn.blocks().count(); hb = hb + (u32)1)
             {
             IRBlock* Hk = (IRBlock*)fn.blocks().get(hb);
             if (Hk.phis().count() != (u32)2)
                 continue;
+            _mxAccInit = (IRValue*)0;
+            _mxSawZExt = false;
             // A nest idiomMatMul left as a loop (#569).
             String* leftKey = Hk.name() != (String*)0 ? Hk.name() : String.withFormat("#%u", hb);
             if (_mmLeft != (Map*)0 && _mmLeft.get((Hashable*)leftKey) != (Object*)0)
@@ -385,6 +571,9 @@
                 continue;
             if (!mmCountedHeader(Hk, (u32)1, Bk, defOf) || _mxBody != Bk)
                 continue;
+            // Any counter of the nest I32: the C/C++ shape, whose indices and
+            // bases are proved below.
+            bool i32s = _mxIvI32;
             IRInsn* kPhi = _mxIv;
             IROperand* K = _mxBound;
             IRBlock* Ek = _mxExitOf;
@@ -501,12 +690,17 @@
             else
                 continue;
             IROperand* ldb = mmMulOther(mulB, kv, defOf);
+            // A base's Bitcast may sit in the k body (C++: the vector's data
+            // pointer cast at each access); its source is checked below.
+            IRInsn* bcA = mmBaseCast((IROperand*)eaA.ops().get((u32)0), defOf);
+            IRInsn* bcB = mmBaseCast((IROperand*)eaB.ops().get((u32)0), defOf);
             bool bkClean = true;
             for (u32 i = (u32)0; i < Bk.insns().count(); i = i + (u32)1)
                 {
                 IRInsn* n = (IRInsn*)Bk.insns().get(i);
                 if (n == loadA || n == loadB || (cast0 != 0 && n == cast0) || (cast1 != 0 && n == cast1)
-                    || (sumIn != 0 && n == sumIn) || (sumOut != 0 && n == sumOut))
+                    || (sumIn != 0 && n == sumIn) || (sumOut != 0 && n == sumOut)
+                    || (bcA != 0 && n == bcA) || (bcB != 0 && n == bcB))
                     continue;
                 if (n.memRes() != 0 || !mmOpIn(n.op(), (u32)2))
                     {
@@ -541,11 +735,12 @@
             IRBlock* Hj = ekS.count() == (u32)1 ? (IRBlock*)ekS.get((u32)0) : (IRBlock*)0;
             if (Hj == 0 || !mmBranchesTo(Ek, Hj))
                 continue;
+            IRInsn* bcC = mmBaseCast((IROperand*)eaC.ops().get((u32)0), defOf);
             bool ekClean = true;
             for (u32 i = (u32)0; i < Ek.insns().count(); i = i + (u32)1)
                 {
                 IRInsn* n = (IRInsn*)Ek.insns().get(i);
-                if (n == store)
+                if (n == store || (bcC != 0 && n == bcC))
                     continue;
                 if (n.memRes() != 0 || !mmOpIn(n.op(), (u32)1))
                     {
@@ -556,18 +751,29 @@
             if (!ekClean)
                 continue;
 
-            if (!mmCountedHeader(Hj, (u32)0, Ek, defOf))
+            // The j header may be the k loop's preheader too (clang's -O1 IR):
+            // then it holds the sum's init.
+            IROperand* accIn = mmIncoming(sPhi, Pk);
+            _mxAccInit = Pk == Hj && accIn.kind() == (u8)OPK_USE ? accIn.val() : (IRValue*)0;
+            bool hjOk = mmCountedHeader(Hj, (u32)0, Ek, defOf);
+            _mxAccInit = (IRValue*)0;
+            if (!hjOk)
                 continue;
+            i32s = i32s || _mxIvI32;
             IRInsn* jPhi = _mxIv;
             IROperand* N = _mxBound;
             IRBlock* Bj = _mxBody;
             IRBlock* Ej = _mxExitOf;
             IRBlock* Pj = _mxPreOf;
-            if (Bj != Pk || !mmBranchesTo(Bj, Hk) || Bj.phis().count() != (u32)0 || self.predsOfBlock(fn, Bj).count() != (u32)1
-                || self.predsOfBlock(fn, Hj).count() != (u32)2 || self.predsOfBlock(fn, Ej).count() != (u32)1
+            // No k preheader: the j header branches straight into the k header.
+            bool direct = Pk == Hj && Bj == Hk;
+            if (!direct && (Bj != Pk || !mmBranchesTo(Bj, Hk) || Bj.phis().count() != (u32)0
+                            || self.predsOfBlock(fn, Bj).count() != (u32)1))
+                continue;
+            if (self.predsOfBlock(fn, Hj).count() != (u32)2 || self.predsOfBlock(fn, Ej).count() != (u32)1
                 || Ej.phis().count() != (u32)0)
                 continue;
-            if (!mmOnlyConsts(Bj, defOf))
+            if (!direct && !mmOnlyConsts(Bj, defOf, (IRValue*)0))
                 continue;
             if (!mmIsUse(bCol, jPhi.res()) || !mmIsUse(cCol, jPhi.res()))
                 continue;
@@ -583,6 +789,7 @@
             _mxTakeStart = false;
             if (!hiOk)
                 continue;
+            i32s = i32s || _mxIvI32;
             IROperand* iStart = _mxStartOf;
             IRInsn* iPhi = _mxIv;
             IROperand* M = _mxBound;
@@ -593,13 +800,13 @@
                 || self.predsOfBlock(fn, Hi).count() != (u32)2 || self.predsOfBlock(fn, Ei).count() != (u32)1
                 || Ei.phis().count() != (u32)0)
                 continue;
-            if (!mmOnlyConsts(Bi, defOf) || !mmBranchesTo(Pi, Hi) || Pi == Hi)
+            if (!mmOnlyConsts(Bi, defOf, iPhi.res()) || !mmBranchesTo(Pi, Hi) || Pi == Hi)
                 continue;
             bool ejClean = true;
             for (u32 i = (u32)0; i < Ej.insns().count(); i = i + (u32)1)
                 {
                 IRInsn* n = (IRInsn*)Ej.insns().get(i);
-                if (n.memRes() != 0 || !mmOpIn(n.op(), (u32)0))
+                if (!mmDead(n) && (n.memRes() != 0 || !mmOpIn(n.op(), (u32)0)))
                     ejClean = false;
                 }
             if (!ejClean)
@@ -616,13 +823,20 @@
             IROperand* Aop = (IROperand*)eaA.ops().get((u32)0);
             IROperand* Bop = (IROperand*)eaB.ops().get((u32)0);
             IROperand* Cop = (IROperand*)eaC.ops().get((u32)0);
+            // In the C/C++ shape a base may be a Bitcast made in the nest (of
+            // a value made outside it, or of a global's or a frame slot's
+            // address, taken anywhere): the call re-makes it.
+            IROperand* rA = i32s && bcA != 0 ? (IROperand*)bcA.ops().get((u32)0) : Aop;
+            IROperand* rB = i32s && bcB != 0 ? (IROperand*)bcB.ops().get((u32)0) : Bop;
+            IROperand* rC = i32s && bcC != 0 ? (IROperand*)bcC.ops().get((u32)0) : Cop;
             Array* inputs = new Array();
             inputs.add((Object*)M); inputs.add((Object*)N); inputs.add((Object*)K);
             inputs.add((Object*)lda); inputs.add((Object*)ldb); inputs.add((Object*)ldc);
-            inputs.add((Object*)Aop); inputs.add((Object*)Bop); inputs.add((Object*)Cop);
+            inputs.add((Object*)rA); inputs.add((Object*)rB); inputs.add((Object*)rC);
             bool inv = true;
             for (u32 i = (u32)0; i < inputs.count(); i = i + (u32)1)
-                if (!mmOutside((IROperand*)inputs.get(i), defOf, defBlk, nest))
+                if (!mmOutside((IROperand*)inputs.get(i), defOf, defBlk, nest)
+                    && !(i32s && i >= (u32)6 && mmSlotAddr(fn, (IROperand*)inputs.get(i), defOf) != 0))
                     inv = false;
             if (iStart != 0 && (!mmOutside(iStart, defOf, defBlk, nest) || !mmU32(iStart, defOf)))
                 inv = false;
@@ -638,6 +852,8 @@
             // loads', which differs from C's only in signedness).
             if (eaA.res() == 0 || eaB.res() == 0 || eaC.res() == 0 || !eaA.res().ty().hasPrefix(mmPtrOf(loadA.res().ty()))
                 || !eaB.res().ty().hasPrefix(mmPtrOf(loadB.res().ty())) || !eaC.res().ty().hasPrefix(mmPtrOf(fty)))
+                continue;
+            if ((i32s || _mxSawZExt) && !mmCShapeProved(fn, inputs, defOf))
                 continue;
             if (mmEscapes(fn, nest))
                 continue;
@@ -670,9 +886,18 @@
             _mxM = M; _mxN = N; _mxK = K;
             _mxLda = lda; _mxLdb = ldb; _mxLdc = ldc;
             _mxA = Aop; _mxB = Bop; _mxC = Cop;
-            _mxAddrA = mmGlobalAddr(Aop, defOf);
-            _mxAddrB = mmGlobalAddr(Bop, defOf);
-            _mxAddrC = mmGlobalAddr(Cop, defOf);
+            _mxAddrA = mmGlobalAddr(rA, defOf);
+            _mxAddrB = mmGlobalAddr(rB, defOf);
+            _mxAddrC = mmGlobalAddr(rC, defOf);
+            if (i32s && _mxAddrA == (IRInsn*)0)
+                _mxAddrA = mmSlotAddr(fn, rA, defOf);
+            if (i32s && _mxAddrB == (IRInsn*)0)
+                _mxAddrB = mmSlotAddr(fn, rB, defOf);
+            if (i32s && _mxAddrC == (IRInsn*)0)
+                _mxAddrC = mmSlotAddr(fn, rC, defOf);
+            _mxCastA = i32s ? bcA : (IRInsn*)0;
+            _mxCastB = i32s ? bcB : (IRInsn*)0;
+            _mxCastC = i32s ? bcC : (IRInsn*)0;
             _mxStart = iStart;
             _mxPtrTy = eaA.res().ty();
             _mxMem = mem;
@@ -686,6 +911,38 @@
             return true;
             }
         return false;
+        }
+
+    // The C/C++ shape (I32 counters, I32 indices, clang's `zext nneg`) is
+    // the kernel's U32 one only when every index stays below 2^31: then no
+    // I32 step wraps and each index is non-negative, so its ZExt (or its
+    // I32 value) is the U32 index the kernel computes. With [0, bound)
+    // counters the largest is (rows - 1) * stride + cols - 1, so the sizes
+    // and strides must be constants. The bases must point into objects the
+    // nest provably does not write through A or B: C's object distinct from
+    // A's and from B's (globals, frame slots, operator new results).
+    final bool mmCShapeProved(IRFunc* fn, Array* inputs, Map* defOf)
+        {
+        i64* v = new i64[6];
+        for (u32 i = (u32)0; i < (u32)6; i = i + (u32)1)
+            {
+            i64 c = (i64)0;
+            if (!self.constValue(defOf, (IROperand*)inputs.get(i), &c) || c < (i64)0 || c >= (i64)$80000000)
+                return false;
+            v[i] = c;
+            }
+        i64 lim = (i64)$80000000;
+        if (v[0] > (i64)0 && v[1] > (i64)0 && v[2] > (i64)0
+            && ((v[0] - (i64)1) * v[3] + v[2] - (i64)1 >= lim || (v[2] - (i64)1) * v[4] + v[1] - (i64)1 >= lim
+                || (v[0] - (i64)1) * v[5] + v[1] - (i64)1 >= lim))
+            return false;
+        Object* oA = (Object*)0;
+        Object* oB = (Object*)0;
+        Object* oC = (Object*)0;
+        u32 kA = mmObject(fn, (IROperand*)inputs.get((u32)6), defOf, &oA);
+        u32 kB = mmObject(fn, (IROperand*)inputs.get((u32)7), defOf, &oB);
+        u32 kC = mmObject(fn, (IROperand*)inputs.get((u32)8), defOf, &oC);
+        return kA != (u32)0 && kB != (u32)0 && mmDistinct(kC, oC, kA, oA) && mmDistinct(kC, oC, kB, oB);
         }
 
     // A value made in the nest (not memory) read outside it.
@@ -767,11 +1024,24 @@
         return v;
         }
 
+    // A base as a value in the preheader: the address re-taken, else the
+    // Bitcast's source, else the base as it is; then the Bitcast re-made.
+    final IROperand* mmRetake(IRInsn* addr, IRInsn* cast, IROperand* base)
+        {
+        IROperand* x = addr != 0 ? IROperand.useVal(mmEmit(String.withCString("AddrOf"), addr.res().ty(), (IROperand*)addr.ops().get((u32)0), (IROperand*)0))
+                                 : (cast != 0 ? (IROperand*)cast.ops().get((u32)0) : base);
+        if (cast != 0)
+            x = IROperand.useVal(mmEmit(String.withCString("Bitcast"), cast.res().ty(), x, (IROperand*)0));
+        return x;
+        }
+
     final void applyMatMul(IRModule* m, IRFunc* fn)
         {
         // Under speed the nest fuses as the `_fast` kernel does; under accuracy
         // neither fuses (the reference explains).
         bool speed = _mxHead.name() != (String*)0 && fn.isSpeedHeader(_mxHead.name());
+        // C's `contract` sum asks for the fused kernel, as speed does.
+        bool fused = speed || mmAccContract();
         if (speed && _mxAcc != (IRInsn*)0 && (_profile.matMulPrefix().hasPrefix(String.withCString("__xt_sme_"))
                                               || _profile.matMulPrefix().hasPrefix(String.withCString("__xt_neon_"))))
             _mxAcc.setPred(String.withCString("contract"));
@@ -782,7 +1052,7 @@
         // Under `:goal(speed)` (the i loop's header was lowered as one), the
         // target's kernel that may skip its exactness check. As the reference.
         // An integer kernel has no check to skip.
-        if (_mmElem.byteAt((u32)0) == (u8)'f' && _profile.matMulFastSuffix() != (String*)0 && speed)
+        if (_mmElem.byteAt((u32)0) == (u8)'f' && _profile.matMulFastSuffix() != (String*)0 && fused)
             name.append(_profile.matMulFastSuffix());
         bool have = false;
         for (u32 i = (u32)0; i < m.syms().count(); i = i + (u32)1)
@@ -828,9 +1098,10 @@
         IROperand* ldc = mmU32Value(_mxLdc, _mxConsts[5]);
         // A global's address taken inside the nest is taken again here, A
         // then B then C, so the call reads no value the nest defines.
-        IROperand* A = _mxAddrA != 0 ? IROperand.useVal(mmEmit(String.withCString("AddrOf"), _mxAddrA.res().ty(), (IROperand*)_mxAddrA.ops().get((u32)0), (IROperand*)0)) : _mxA;
-        IROperand* B = _mxAddrB != 0 ? IROperand.useVal(mmEmit(String.withCString("AddrOf"), _mxAddrB.res().ty(), (IROperand*)_mxAddrB.ops().get((u32)0), (IROperand*)0)) : _mxB;
-        IROperand* Cb = _mxAddrC != 0 ? IROperand.useVal(mmEmit(String.withCString("AddrOf"), _mxAddrC.res().ty(), (IROperand*)_mxAddrC.ops().get((u32)0), (IROperand*)0)) : _mxC;
+        // A base's Bitcast made in the nest is made again here after it.
+        IROperand* A = mmRetake(_mxAddrA, _mxCastA, _mxA);
+        IROperand* B = mmRetake(_mxAddrB, _mxCastB, _mxB);
+        IROperand* Cb = mmRetake(_mxAddrC, _mxCastC, _mxC);
         if (S != 0)
             {
             String* u32b = String.withCString("U32");

@@ -38,6 +38,12 @@
 @property(nonatomic, nullable) XTIRInsn* addrA;
 @property(nonatomic, nullable) XTIRInsn* addrB;
 @property(nonatomic, nullable) XTIRInsn* addrC;
+// The C/C++ shape: a base's Bitcast made in the nest, re-made in the
+// preheader after its source (addrA/B/C, else the Bitcast's operand), or nil.
+// addrA/B/C may then be a frame slot's AddrOf as well as a global's.
+@property(nonatomic, nullable) XTIRInsn* castA;
+@property(nonatomic, nullable) XTIRInsn* castB;
+@property(nonatomic, nullable) XTIRInsn* castC;
 // Where the i loop starts when that is not 0 (a par tile's lo), else nil; the
 // element pointer type, for advancing A and C to that row.
 @property(nonatomic, nullable) XTIROperand* start;
@@ -53,13 +59,28 @@
 @interface XTMatMulDefs : NSObject
 @property(nonatomic) NSMutableDictionary<NSNumber*, XTIRInsn*>* defOf;
 @property(nonatomic) NSMutableDictionary<NSNumber*, XTIRBlock*>* defBlk;
+// The values some instruction, phi or terminator reads.
+@property(nonatomic) NSMutableSet<NSNumber*>* used;
+// The function's values, for a value's type.
+@property(nonatomic) NSDictionary<NSNumber*, XTIRValue*>* values;
 @end
+
+// The type kind of a Use operand's value.
+static XTIRTypeKind useKind(XTIROperand* o, XTMatMulDefs* d)
+    {
+    if (o.kind != XTIROperandKindUse)
+        return XTIRTypeKindVoid;
+    XTIRValue* v = d.values[@(o.valueId)];
+    return v ? v.type.kind : XTIRTypeKindVoid;
+    }
 @implementation XTMatMulDefs
 @end
 
 @interface XTIROptIdiomMatMul ()
 // The k loop headers of the nests left as loops in the function being run (#569).
 @property(nonatomic, strong, nullable) NSMutableSet<NSString*>* leftHeaders;
+// The module being run: the callee names recognise reads (operator new).
+@property(nonatomic, weak, nullable) XTIRModule* curModule;
 @end
 
 @implementation XTIROptIdiomMatMul
@@ -86,6 +107,7 @@
     BOOL kernel = self.profile && self.profile.matMulPrefix;
     if (!self.profile || (!kernel && !self.profile.matMulContract))
         return YES;
+    self.curModule = mod;
     for (XTIRFunction* fn in mod.functions)
         {
         // Each rewrite leaves the nest in place behind the call, so a nest
@@ -101,6 +123,16 @@
             BOOL speed = c.header.name && [fn.speedLoopHeaders containsObject:c.header.name];
             if (kernel)
                 {
+                // C's multiply-adds (clang's llvm.fmuladd, read as an FMul and
+                // a `contract` FAdd) go to a kernel only where it fuses as
+                // well: arm64's `_fast` entry. x86-64's kernel multiplies and
+                // then adds, so there such a nest stays a loop, fused. As the
+                // port.
+                if (!speed && c.acc && c.acc.predicate == XTIRFpContract && !self.profile.matMulFastSuffix)
+                    {
+                    [self.leftHeaders addObject:c.kHeader];
+                    continue;
+                    }
                 [self apply:c inFunction:fn module:mod];
                 continue;
                 }
@@ -238,8 +270,19 @@ static XTIRInsn* scaleOf(XTIROperand* o, XTMatMulDefs* d)
 
 // index = Add(Mul(p, q), r) in any operand order. Returns the Mul and the
 // addend; the caller decides which Mul operand is which.
-static BOOL splitIndex(XTIROperand* idx, XTMatMulDefs* d, XTIRInsn** mulOut, XTIROperand** addendOut)
+static BOOL splitIndex(XTIROperand* idx, XTMatMulDefs* d, XTIRInsn** mulOut, XTIROperand** addendOut, BOOL* sawZExt)
     {
+    // clang's `zext nneg` of an I32 index: seen through, and noted, so the
+    // caller proves the index expression non-negative (below 2^31, from the
+    // counters' bounds and constant strides) before it is the U32 index the
+    // kernel computes.
+    XTIRInsn* z = defWith(idx, XTIROpZExt, d);
+    if (z && z.operands.count == 1 && z.operands[0].kind == XTIROperandKindUse
+        && useKind(z.operands[0], d) == XTIRTypeKindI32)
+        {
+        idx = z.operands[0];
+        *sawZExt = YES;
+        }
     XTIRInsn* add = defWith(idx, XTIROpAdd, d);
     if (!add || add.operands.count != 2)
         return NO;
@@ -282,19 +325,47 @@ static XTIROperand* mulOther(XTIRInsn* mul, XTIRValueId v, XTMatMulDefs* d)
     return nil;
     }
 
+// An instruction nothing reads that touches no memory: clang's -O0 IR leaves
+// a local's address taken where the local was (dead-code removes it after
+// this pass). It changes nothing the nest computes.
+static BOOL isDead(XTIRInsn* insn, XTMatMulDefs* d)
+    {
+    return !insn.memoryResult && insn.result && ![d.used containsObject:@(insn.result.valueId)];
+    }
+
+// A U32 operand: an immediate in range, or a value whose type is U32.
+static BOOL u32Operand(XTIROperand* o, XTMatMulDefs* d)
+    {
+    int64_t v;
+    if (intConst(o, d, &v))
+        return v >= 0 && v <= 0xFFFFFFFFLL;
+    return o.kind == XTIROperandKindUse && useKind(o, d) == XTIRTypeKindU32;
+    }
+
 // A counted loop header: one integer phi (plus `extra` more phis), guard
 // `ICmp ULT iv, bound` as the only instruction, CondBranch guard, body, exit.
 // Fills the iv phi, the bound operand, the body and exit blocks, and the
 // preheader (the phi's non-latch incoming block, whose init must be 0).
+// accInit, when not nil, is the sum's init: a float Const the header may hold
+// (a j header that is also the k loop's preheader, as clang's -O1 IR has it).
+// *i32Out: the counter is I32.
 static BOOL countedHeader(XTIRBlock* H, NSUInteger extraPhis, XTIRBlock* latch, XTMatMulDefs* d,
                           XTIRInsn** ivOut, XTIROperand** boundOut, XTIRBlock** bodyOut,
-                          XTIRBlock** exitOut, XTIRBlock** preOut, XTIROperand** startOut)
+                          XTIRBlock** exitOut, XTIRBlock** preOut, XTIROperand** startOut,
+                          XTIROperand* _Nullable accInit, BOOL* i32Out)
     {
     if (H.phiNodes.count != 1 + extraPhis || H.instructions.count < 1)
         return NO;
     // The guard is the last instruction; anything before it is a constant
-    // (a literal bound is materialised in the header: Const, ZExt).
+    // (a literal bound is materialised in the header: Const, ZExt). Or the
+    // compare the CondBranch tests, constants after it (clang's -O1 IR hoists
+    // the inner loop's inits there).
     XTIRInsn* guard = H.instructions.lastObject;
+    XTIRInsn* ht = H.terminator;
+    if (ht && ht.opcode == XTIROpCondBranch && ht.operands.count == 3)
+        for (XTIRInsn* insn in H.instructions)
+            if (insn.result && isUse(ht.operands[0], insn.result.valueId))
+                guard = insn;
     for (XTIRInsn* insn in H.instructions)
         {
         if (insn == guard)
@@ -302,8 +373,11 @@ static BOOL countedHeader(XTIRBlock* H, NSUInteger extraPhis, XTIRBlock* latch, 
         int64_t v;
         if (insn.memoryResult || !insn.result)
             return NO;
+        // A float Const only as the sum's init.
+        BOOL acc = accInit && isUse(accInit, insn.result.valueId) && insn.opcode == XTIROpConst
+                   && insn.operands.count == 1 && insn.operands[0].kind == XTIROperandKindImmF;
         if (!(insn.opcode == XTIROpConst && insn.operands.count == 1 && insn.operands[0].kind == XTIROperandKindImmI) &&
-            !(insn.opcode == XTIROpZExt && intConst(insn.operands[0], d, &v)))
+            !acc && !isDead(insn, d) && !(insn.opcode == XTIROpZExt && intConst(insn.operands[0], d, &v)))
             return NO;
         }
     XTIRInsn* t = H.terminator;
@@ -315,7 +389,8 @@ static BOOL countedHeader(XTIRBlock* H, NSUInteger extraPhis, XTIRBlock* latch, 
     for (XTIRInsn* phi in H.phiNodes)
         if (phi.result && isUse(guard.operands[0], phi.result.valueId))
             iv = phi;
-    if (!iv || iv.result.type.kind != XTIRTypeKindU32 || iv.operands.count != 4)
+    BOOL ivI32 = iv && iv.result.type.kind == XTIRTypeKindI32;
+    if (!iv || (iv.result.type.kind != XTIRTypeKindU32 && !ivI32) || iv.operands.count != 4)
         return NO;
     XTIRBlock* body = t.operands[1].blockRef;
     XTIRBlock* exitB = t.operands[2].blockRef;
@@ -338,6 +413,16 @@ static BOOL countedHeader(XTIRBlock* H, NSUInteger extraPhis, XTIRBlock* latch, 
         *startOut = zero ? nil : incoming(iv, pre);
     if (!isIncOf(incoming(iv, latch), iv.result.valueId, d))
         return NO;
+    // An I32 counter (the C/C++ reader types LLVM's i32 as I32) under the ULT
+    // guard, by +1, from 0 (or from a U32 start made outside the nest) and
+    // below a bound that fits U32, takes the values [start, bound): the same
+    // as a U32 counter's, so the kernel's U32 indexing and the loop's I32
+    // arithmetic agree (the caller proves the indices stay below 2^31).
+    if (ivI32 && !u32Operand(guard.operands[1], d))
+        return NO;
+    if (ivI32 && !zero && useKind(incoming(iv, pre), d) != XTIRTypeKindU32)
+        return NO;
+    *i32Out = ivI32;
     *ivOut = iv;
     *boundOut = guard.operands[1];
     *bodyOut = body;
@@ -365,7 +450,10 @@ static BOOL branchesTo(XTIRBlock* b, XTIRBlock* to)
 
 // Every instruction in b is a Const or a ZExt of a constant (loop inits),
 // apart from the ones listed.
-static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMulDefs* d)
+// Unread instructions too; where scaled is given (a counter), also its
+// product with a constant (the row offset i * M clang hoists into the j
+// loop's preheader).
+static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMulDefs* d, XTIRInsn* _Nullable scaled)
     {
     for (XTIRInsn* insn in b.instructions)
         {
@@ -373,12 +461,39 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
             continue;
         if (insn.opcode == XTIROpConst && !insn.memoryResult)
             continue;
+        if (isDead(insn, d))
+            continue;
         int64_t v;
         if (insn.opcode == XTIROpZExt && !insn.memoryResult && intConst(insn.operands[0], d, &v))
+            continue;
+        if (scaled && !insn.memoryResult && (insn.opcode == XTIROpShl || insn.opcode == XTIROpMul)
+            && insn.operands.count == 2 && isUse(insn.operands[0], scaled.result.valueId)
+            && intConst(insn.operands[1], d, &v))
             continue;
         return NO;
         }
     return YES;
+    }
+
+// A base reached through a Bitcast (C++'s `float*` from operator new's
+// `void*`, or from a std::array's address): the Bitcast, else nil.
+static XTIRInsn* baseCast(XTIROperand* o, XTMatMulDefs* d)
+    {
+    XTIRInsn* bc = defWith(o, XTIROpBitcast, d);
+    return (bc && bc.operands.count == 1 && bc.operands[0].kind == XTIROperandKindUse) ? bc : nil;
+    }
+
+// `AddrOf %slot` of one of fn's frame slots (a C/C++ local array): the same
+// address wherever it is taken.
+static XTIRInsn* slotAddr(XTIRFunction* fn, XTIROperand* o, XTMatMulDefs* d)
+    {
+    XTIRInsn* a = defWith(o, XTIROpAddrOf, d);
+    if (!a || a.operands.count != 1 || a.operands[0].kind != XTIROperandKindUse)
+        return nil;
+    for (XTIRPinnedLocal* p in fn.frameInfo.pinnedLocals)
+        if (p.valueId == a.operands[0].valueId)
+            return a;
+    return nil;
     }
 
 #pragma mark - Recognition
@@ -388,6 +503,8 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
     XTMatMulDefs* d = [XTMatMulDefs new];
     d.defOf = [NSMutableDictionary dictionary];
     d.defBlk = [NSMutableDictionary dictionary];
+    d.used = [NSMutableSet set];
+    d.values = fn.values;
     NSMapTable<XTIRBlock*, NSMutableArray<XTIRBlock*>*>* predsOf =
         [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality
                               valueOptions:NSPointerFunctionsStrongMemory];
@@ -409,6 +526,9 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
                 d.defOf[@(insn.memoryResult.valueId)] = insn;
                 d.defBlk[@(insn.memoryResult.valueId)] = bb;
                 }
+            for (XTIROperand* o in insn.operands)
+                if (o.kind == XTIROperandKindUse)
+                    [d.used addObject:@(o.valueId)];
             }
         for (XTIRBlock* s in succs(bb))
             {
@@ -459,8 +579,13 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
         XTIRInsn* kPhi;
         XTIROperand* K;
         XTIRBlock *bodyK, *Ek, *Pk;
-        if (!countedHeader(Hk, 1, Bk, d, &kPhi, &K, &bodyK, &Ek, &Pk, NULL) || bodyK != Bk)
+        BOOL ivI32 = NO;
+        if (!countedHeader(Hk, 1, Bk, d, &kPhi, &K, &bodyK, &Ek, &Pk, NULL, nil, &ivI32) || bodyK != Bk)
             continue;
+        // Any counter of the nest I32: the C/C++ shape, whose indices and
+        // bases are proved below.
+        BOOL i32s = ivI32;
+        BOOL sawZExt = NO;
         if (preds(Hk).count != 2 || preds(Ek).count != 1 || Ek.phiNodes.count != 0 || Bk.phiNodes.count != 0)
             continue;
         XTIRInsn* sPhi = (Hk.phiNodes[0] == kPhi) ? Hk.phiNodes[1] : Hk.phiNodes[0];
@@ -537,7 +662,7 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
         XTIRValueId kv = kPhi.result.valueId;
         XTIRInsn *mul0, *mul1;
         XTIROperand *add0, *add1;
-        if (!splitIndex(ea0.operands[1], d, &mul0, &add0) || !splitIndex(ea1.operands[1], d, &mul1, &add1))
+        if (!splitIndex(ea0.operands[1], d, &mul0, &add0, &sawZExt) || !splitIndex(ea1.operands[1], d, &mul1, &add1, &sawZExt))
             continue;
         XTIRInsn *eaA, *eaB, *mulA, *mulB, *loadA, *loadB;
         XTIROperand* bCol;
@@ -554,6 +679,10 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
         else
             continue;
         XTIROperand* ldb = mulOther(mulB, kv, d);
+        // A base's Bitcast may sit in the k body (C++: the vector's data
+        // pointer cast at each access); its source is checked below.
+        XTIRInsn* bcA = baseCast(eaA.operands[0], d);
+        XTIRInsn* bcB = baseCast(eaB.operands[0], d);
         // Bk holds exactly: the two loads, their ElementAddrs, the products and
         // the k increment, plus index arithmetic and constants (nothing that
         // writes memory or calls).
@@ -561,7 +690,7 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
         for (XTIRInsn* insn in Bk.instructions)
             {
             if (insn == loadA || insn == loadB || (cast0 && insn == cast0) || (cast1 && insn == cast1)
-                || (sumIn && insn == sumIn) || (sumOut && insn == sumOut))
+                || (sumIn && insn == sumIn) || (sumOut && insn == sumOut) || (bcA && insn == bcA) || (bcB && insn == bcB))
                 continue;
             if (insn.memoryResult)
                 {
@@ -607,16 +736,17 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
         XTIRInsn* eaC = defWith(store.operands[0], XTIROpElementAddr, d);
         XTIRInsn* mulC;
         XTIROperand* cCol;
-        if (!eaC || eaC.operands.count != 2 || !splitIndex(eaC.operands[1], d, &mulC, &cCol))
+        if (!eaC || eaC.operands.count != 2 || !splitIndex(eaC.operands[1], d, &mulC, &cCol, &sawZExt))
             continue;
         XTIRBlock* Hj = succs(Ek).count == 1 ? succs(Ek)[0] : nil;
         if (!Hj || !branchesTo(Ek, Hj))
             continue;
         // Everything else in Ek is index arithmetic / constants / the j increment.
+        XTIRInsn* bcC = baseCast(eaC.operands[0], d);
         BOOL ekClean = YES;
         for (XTIRInsn* insn in Ek.instructions)
             {
-            if (insn == store)
+            if (insn == store || (bcC && insn == bcC))
                 continue;
             if (insn.memoryResult ||
                 !(insn.opcode == XTIROpConst || insn.opcode == XTIROpZExt || insn.opcode == XTIROpAdd ||
@@ -635,12 +765,20 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
         XTIRInsn* jPhi;
         XTIROperand* N;
         XTIRBlock *Bj, *Ej, *Pj;
-        if (!countedHeader(Hj, 0, Ek, d, &jPhi, &N, &Bj, &Ej, &Pj, NULL))
+        // The j header may be the k loop's preheader too (clang's -O1 IR): then
+        // it holds the sum's init.
+        XTIROperand* accIn = incoming(sPhi, Pk);
+        if (!countedHeader(Hj, 0, Ek, d, &jPhi, &N, &Bj, &Ej, &Pj, NULL,
+                           (Pk == Hj && accIn.kind == XTIROperandKindUse) ? accIn : nil, &ivI32))
             continue;
-        if (Bj != Pk || !branchesTo(Bj, Hk) || Bj.phiNodes.count != 0 || preds(Bj).count != 1 ||
-            preds(Hj).count != 2 || preds(Ej).count != 1 || Ej.phiNodes.count != 0)
+        i32s = i32s || ivI32;
+        // No k preheader: the j header branches straight into the k header.
+        BOOL direct = Pk == Hj && Bj == Hk;
+        if (!direct && (Bj != Pk || !branchesTo(Bj, Hk) || Bj.phiNodes.count != 0 || preds(Bj).count != 1))
             continue;
-        if (!onlyConstsBesides(Bj, @[], d))
+        if (preds(Hj).count != 2 || preds(Ej).count != 1 || Ej.phiNodes.count != 0)
+            continue;
+        if (!direct && !onlyConstsBesides(Bj, @[], d, nil))
             continue;
         if (!isUse(bCol, jPhi.result.valueId) || !isUse(cCol, jPhi.result.valueId))
             continue;
@@ -655,17 +793,18 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
         XTIROperand* M;
         XTIROperand* iStart = nil;
         XTIRBlock *Bi, *Ei, *Pi;
-        if (!countedHeader(Hi, 0, Ej, d, &iPhi, &M, &Bi, &Ei, &Pi, &iStart))
+        if (!countedHeader(Hi, 0, Ej, d, &iPhi, &M, &Bi, &Ei, &Pi, &iStart, nil, &ivI32))
             continue;
+        i32s = i32s || ivI32;
         if (Bi != Pj || !branchesTo(Bi, Hj) || Bi.phiNodes.count != 0 || preds(Bi).count != 1 ||
             preds(Hi).count != 2 || preds(Ei).count != 1 || Ei.phiNodes.count != 0)
             continue;
-        if (!onlyConstsBesides(Bi, @[], d) || !branchesTo(Pi, Hi) || Pi == Hi)
+        if (!onlyConstsBesides(Bi, @[], d, iPhi) || !branchesTo(Pi, Hi) || Pi == Hi)
             continue;
-        // Ej: only the i increment (and constants).
+        // Ej: only the i increment (and constants, and unread instructions).
         BOOL ejClean = YES;
         for (XTIRInsn* insn in Ej.instructions)
-            if (insn.memoryResult || !(insn.opcode == XTIROpConst || insn.opcode == XTIROpZExt || insn.opcode == XTIROpAdd))
+            if (!isDead(insn, d) && (insn.memoryResult || !(insn.opcode == XTIROpConst || insn.opcode == XTIROpZExt || insn.opcode == XTIROpAdd)))
                 ejClean = NO;
         if (!ejClean)
             continue;
@@ -689,10 +828,16 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
           return !b || [nest indexOfObjectIdenticalTo:b] == NSNotFound;
         };
         XTIROperand *Aop = eaA.operands[0], *Bop = eaB.operands[0], *Cop = eaC.operands[0];
-        NSArray<XTIROperand*>* inputs = @[ M, N, K, lda, ldb, ldc, Aop, Bop, Cop ];
+        // In the C/C++ shape a base may be a Bitcast made in the nest (of a
+        // value made outside it, or of a global's or a frame slot's address,
+        // taken anywhere): the call re-makes it.
+        XTIROperand* rA = (i32s && bcA) ? bcA.operands[0] : Aop;
+        XTIROperand* rB = (i32s && bcB) ? bcB.operands[0] : Bop;
+        XTIROperand* rC = (i32s && bcC) ? bcC.operands[0] : Cop;
+        NSArray<XTIROperand*>* inputs = @[ M, N, K, lda, ldb, ldc, rA, rB, rC ];
         BOOL inv = YES;
-        for (XTIROperand* o in inputs)
-            if (!outside(o))
+        for (NSUInteger q = 0; q < inputs.count; q++)
+            if (!outside(inputs[q]) && !(i32s && q >= 6 && slotAddr(fn, inputs[q], d)))
                 inv = NO;
         if (iStart && (!outside(iStart) || !u32Op(iStart)))
             inv = NO;
@@ -713,6 +858,9 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
             if (eas[q].result.type.kind != XTIRTypeKindPtr || eas[q].result.type.pointeeType.kind != kinds[q])
                 ptrs = NO;
         if (!ptrs)
+            continue;
+
+        if ((i32s || sawZExt) && ![self cShapeProved:fn inputs:inputs defs:d])
             continue;
 
         // ── no value made in the nest is read outside it (memory aside) ──
@@ -755,9 +903,18 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
         c.M = M, c.N = N, c.K = K;
         c.lda = lda, c.ldb = ldb, c.ldc = ldc;
         c.A = Aop, c.B = Bop, c.C = Cop;
-        c.addrA = globalAddr(Aop, d);
-        c.addrB = globalAddr(Bop, d);
-        c.addrC = globalAddr(Cop, d);
+        c.addrA = globalAddr(rA, d);
+        c.addrB = globalAddr(rB, d);
+        c.addrC = globalAddr(rC, d);
+        if (i32s && !c.addrA)
+            c.addrA = slotAddr(fn, rA, d);
+        if (i32s && !c.addrB)
+            c.addrB = slotAddr(fn, rB, d);
+        if (i32s && !c.addrC)
+            c.addrC = slotAddr(fn, rC, d);
+        c.castA = i32s ? bcA : nil;
+        c.castB = i32s ? bcB : nil;
+        c.castC = i32s ? bcC : nil;
         c.start = iStart;
         c.ptrType = eaA.result.type;
         NSMutableArray<NSNumber*>* cv = [NSMutableArray array];
@@ -783,6 +940,78 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
         return c;
         }
     return nil;
+    }
+
+// The object a base points into, for telling C's from A's and B's: 1 a global
+// (key: its symbol), 2 a frame slot (its value), 3 the result of its own
+// operator new call (that value); 0 anything else.
+- (NSUInteger)objectOf:(XTIROperand*)root fn:(XTIRFunction*)fn defs:(XTMatMulDefs*)d key:(int64_t*)key
+    {
+    XTIRInsn* g = globalAddr(root, d);
+    if (g)
+        {
+        *key = (int64_t)g.operands[0].symbolId;
+        return 1;
+        }
+    XTIRInsn* sl = slotAddr(fn, root, d);
+    if (sl)
+        {
+        *key = sl.operands[0].valueId;
+        return 2;
+        }
+    if (root.kind != XTIROperandKindUse)
+        return 0;
+    XTIRInsn* c = d.defOf[@(root.valueId)];
+    if (!c || c.opcode != XTIROpCall || !c.result || c.result.valueId != root.valueId || c.operands.count < 1)
+        return 0;
+    XTIROperand* callee = c.operands[0];
+    if (callee.kind != XTIROperandKindSym || callee.symbolId >= self.curModule.symbols.count)
+        return 0;
+    NSString* name = self.curModule.symbols[callee.symbolId].name;
+    if (![name isEqualToString:@"_Znwm"] && ![name isEqualToString:@"_Znam"])
+        return 0;
+    *key = root.valueId;
+    return 3;
+    }
+
+// Two bases into distinct objects: two different globals, two different frame
+// slots, two operator new results (separate allocations while both live), or
+// objects of two different kinds.
+static BOOL distinctObjects(NSUInteger ka, int64_t a, NSUInteger kb, int64_t b)
+    {
+    if (ka == 0 || kb == 0)
+        return NO;
+    return ka != kb || a != b;
+    }
+
+// The C/C++ shape (I32 counters, I32 indices, clang's `zext nneg`) is the
+// kernel's U32 one only when every index stays below 2^31: then no I32 step
+// wraps and each index is non-negative, so its ZExt (or its I32 value) is the
+// U32 index the kernel computes. With [0, bound) counters the largest is
+// (rows - 1) * stride + cols - 1, so the sizes and strides must be constants.
+// The bases must point into objects the nest provably does not write through
+// A or B: C's object distinct from A's and from B's (globals, frame slots,
+// operator new results). As the port.
+- (BOOL)cShapeProved:(XTIRFunction*)fn inputs:(NSArray<XTIROperand*>*)inputs defs:(XTMatMulDefs*)d
+    {
+    int64_t v[6];
+    for (NSUInteger i = 0; i < 6; i++)
+        {
+        int64_t c;
+        if (!intConst(inputs[i], d, &c) || c < 0 || c >= 0x80000000LL)
+            return NO;
+        v[i] = c;
+        }
+    int64_t lim = 0x80000000LL;
+    if (v[0] > 0 && v[1] > 0 && v[2] > 0
+        && ((v[0] - 1) * v[3] + v[2] - 1 >= lim || (v[2] - 1) * v[4] + v[1] - 1 >= lim
+            || (v[0] - 1) * v[5] + v[1] - 1 >= lim))
+        return NO;
+    int64_t oA = 0, oB = 0, oC = 0;
+    NSUInteger kA = [self objectOf:inputs[6] fn:fn defs:d key:&oA];
+    NSUInteger kB = [self objectOf:inputs[7] fn:fn defs:d key:&oB];
+    NSUInteger kC = [self objectOf:inputs[8] fn:fn defs:d key:&oC];
+    return kA != 0 && kB != 0 && distinctObjects(kC, oC, kA, oA) && distinctObjects(kC, oC, kB, oB);
     }
 
 #pragma mark - Rewrite
@@ -816,6 +1045,17 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
     return [XTIROperand useWithValueId:[self value:a.result.type in:P fn:fn op:XTIROpAddrOf operands:@[ a.operands[0] ]]];
     }
 
+// A base as a value in P: the address re-taken, else the Bitcast's source,
+// else the base as it is; then the Bitcast re-made.
+- (XTIROperand*)retake:(nullable XTIRInsn*)addr cast:(nullable XTIRInsn*)cast base:(XTIROperand*)base
+                    in:(XTIRBlock*)P fn:(XTIRFunction*)fn
+    {
+    XTIROperand* x = addr ? [self addrOf:addr in:P fn:fn] : (cast ? cast.operands[0] : base);
+    if (cast)
+        x = [XTIROperand useWithValueId:[self value:cast.result.type in:P fn:fn op:XTIROpBitcast operands:@[ x ]]];
+    return x;
+    }
+
 - (void)apply:(XTMatMulCand*)c inFunction:(XTIRFunction*)fn module:(XTIRModule*)mod
     {
     XTIRBlock* P = c.preheader;
@@ -826,6 +1066,8 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
     // (#844). arm64's kernels only: x86-64's multiplies then adds, as its loop
     // does.
     BOOL speed = c.header.name && [fn.speedLoopHeaders containsObject:c.header.name];
+    // C's `contract` sum asks for the fused kernel, as speed does.
+    BOOL fused = speed || (c.acc && c.acc.predicate == XTIRFpContract);
     if (speed && c.acc && ([self.profile.matMulPrefix hasPrefix:@"__xt_sme_"]
                            || [self.profile.matMulPrefix hasPrefix:@"__xt_neon_"]))
         c.acc.predicate = XTIRFpContract;
@@ -837,7 +1079,7 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
     // arm64's skips the NaN check of C (only NaN payloads can differ). An
     // integer kernel has no check to skip.
     BOOL isFloat = [c.elem hasPrefix:@"f"];
-    if (isFloat && self.profile.matMulFastSuffix && speed)
+    if (isFloat && self.profile.matMulFastSuffix && fused)
         name = [name stringByAppendingString:self.profile.matMulFastSuffix];
     XTIRSymbol* sym = [mod symbolForName:name];
     if (!sym)
@@ -891,9 +1133,10 @@ static BOOL onlyConstsBesides(XTIRBlock* b, NSArray<XTIRInsn*>* allowed, XTMatMu
     XTIROperand* ldc = [self u32Value:c.ldc konst:c.consts[5] in:P fn:fn];
     // A global's address taken inside the nest is taken again here, A then B
     // then C, so the call reads no value the nest defines.
-    XTIROperand* A = c.addrA ? [self addrOf:c.addrA in:P fn:fn] : c.A;
-    XTIROperand* B = c.addrB ? [self addrOf:c.addrB in:P fn:fn] : c.B;
-    XTIROperand* Cb = c.addrC ? [self addrOf:c.addrC in:P fn:fn] : c.C;
+    // A base's Bitcast made in the nest is made again here after it.
+    XTIROperand* A = [self retake:c.addrA cast:c.castA base:c.A in:P fn:fn];
+    XTIROperand* B = [self retake:c.addrB cast:c.castB base:c.B in:P fn:fn];
+    XTIROperand* Cb = [self retake:c.addrC cast:c.castC base:c.C in:P fn:fn];
     if (S)
         {
         XTIRType* u32 = [XTIRType u32Type];
