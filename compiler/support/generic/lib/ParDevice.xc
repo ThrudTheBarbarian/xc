@@ -532,6 +532,83 @@ void parDeviceBlockFreed(pointer payload)
     }
 }
 
+// What a block's header line says, read once per block (Par.headOf) rather
+// than at every run: the serial marker, the run-time checks (guard=,
+// guardx=, and the buf=, fp=, fpr= and tz= words bufferOverlap reads), the
+// f4 parity and the cost words. The values a check needs from the block's
+// object (its pointers and captured integers) are read at each run. The
+// small path (Par.runSmall, #957) keeps its state here too.
+#define PAR_HEAD_GUARDS 8
+#define PAR_HEAD_GUARDXS 4
+class ParHead : Object
+    {
+    u8* name;
+    u8* src;
+    bool serial;          // `// xcpar serial`: the loop as written, on one thread
+    bool kernel;          // a GPU form (ParDevice.hasKernel)
+    bool mm;              // a matrix product (` mm=`): runCpu has kernels for it
+    i32 pairs;            // Par.pairsOf
+    i32 slot;             // ParDevice.slot of its name, -1 until asked
+    i32 user;             // ParDevice.userSetting of that slot, 0 until asked
+    i32 defDev;           // proto.defaultDevice()
+    i64 ops;              // ` ops=`, -1 for none
+    bool loop;            // ` loop`: each item runs a loop of its own
+    // guardx= words, 16 numbers each, and guard= words, 5 each. With more
+    // than there is room for here (no block has had more than two) the
+    // checks count as failed, and the run takes its items in order, which
+    // is always right.
+    bool checks;          // the line starts with '/', so it may carry guards
+    bool guardMore;
+    u32 ngx;
+    i64 gx[64];
+    u32 ng;
+    i64 g[40];
+    // bufferOverlap's words, read as it always read them.
+    u32 nbuf;
+    i64 bufOff[16];
+    i64 bufIvar[16];
+    i64 bufW[16];
+    // What proto.gpuReadsOnly said of each (0 not asked, 1 read only, 2
+    // written), and whether its gpuLength is PAR_LEN_CHECKED_AT_CALL (0 not
+    // asked, 1 it is, 2 it is not): both are the same at every run, being
+    // what the compiler generated for the capture, and a capture's length
+    // is wanted at a run only where it has no footprint.
+    u8 bufRo[16];
+    u8 bufAtCall[16];
+    i64 bufFp[16];        // its footprint: the last fp= word naming it, or -1
+    u32 nfp;
+    i64 fpId[16];
+    i64 fpK[16];
+    i64 fpLo[16];
+    i64 fpHi[16];
+    u32 nfr;
+    i64 frId[16];
+    i64 frWo[16];
+    i64 frKo[16];
+    u32 ntz;
+    i64 tzId[16];
+    // The small path: the most items a run may have to take it (0: none
+    // may), whether a run has taken the full path yet, the small runs so
+    // far (every 64th is timed), and the Par.ranOn record this head wrote
+    // last, with the record's generation then (ranClear moves it on).
+    i64 smallMax;
+    i64 tryMax;           // the largest size a timed trial may take (0: none)
+    i64 tried;            // the largest size tried so far
+    bool fullRan;
+    u32 smallRuns;
+    bool slowOnce;        // the last timed small run took PAR_SMALL_US or more
+    u8* ranLabel;
+    u32 ranGen;
+    }
+
+// The heads (Par.headOf): gParHeadTab is the table looked up, a place set
+// once and never changed; gParHeads holds the same heads for the program.
+pointer gParHeadTab[256];
+ParHead* gParHeads[256];
+i32 gParHeadLock;
+u32 gParRanGen;
+bool gParResEver;      // an array has been kept on a device (#15) in this process
+
 class ParDevice
     {
     static i32 _mode;            // XC_PAR: 0 unread, 1 cpu, 2 gpu, 3 auto, 4 unset
@@ -757,9 +834,13 @@ class ParDevice
 #endif
         }
 
+    // Read once: every run asks.
+    static i32 _report;      // 0 unread, 1 set, 2 not
     static bool reporting(void)
         {
-        return Platform.env(String.withCString("XC_PAR_REPORT")).byteLength() > (u32)0;
+        if (_report == (i32)0)
+            _report = Platform.env(String.withCString("XC_PAR_REPORT")).byteLength() > (u32)0 ? (i32)1 : (i32)2;
+        return _report == (i32)1;
         }
 
     // XC_PAR_REPORT=2: the tile queue's timeline as well — each tile's
@@ -1119,9 +1200,12 @@ class ParDevice
     // per-worker boundaries here, `<ident>:<knee>:<saturation>:<rate>;…`
     // (rate in items per us times 1024). Run-time learning starts from
     // them and keeps adjusting; the probe only says where to begin.
+    static i32 _probe;       // 0 unread, 1 set, 2 not
     static bool probing(void)
         {
-        return Platform.env(String.withCString("XC_PAR_PROBE")).byteLength() > (u32)0;
+        if (_probe == (i32)0)
+            _probe = Platform.env(String.withCString("XC_PAR_PROBE")).byteLength() > (u32)0 ? (i32)1 : (i32)2;
+        return _probe == (i32)1;
         }
     static bool probed(ParChunk* proto)
         {
@@ -1711,10 +1795,9 @@ class ParDevice
         return gParMeasuring[i];
         }
 
-    static i32 choose(ParChunk* proto, i64 n)
+    // XC_PAR, read once: 1 cpu, 2 gpu, 3 auto, 4 unset, 5 gpus, 6 all.
+    static i32 mode(void)
         {
-        gParRunSlot = (i32)slot(proto.parName());
-        readVariant((u32)gParRunSlot, proto);
         if (_mode == (i32)0)
             {
             String* v = Platform.env(String.withCString("XC_PAR"));
@@ -1724,6 +1807,62 @@ class ParDevice
                   : v.equals(String.withCString("gpus")) ? (i32)5
                   : v.equals(String.withCString("all")) ? (i32)6 : (i32)4;
             }
+        return _mode;
+        }
+
+    // Whether a small run of n items (Par.runSmall, #957) may stay on the
+    // calling thread: nothing asks for another device. XC_PAR=gpu, gpus or
+    // all, a user's setting of the block (or of every block) to a GPU, to
+    // a set or to a size, the program's Par.device or the block's :device
+    // naming anything but the CPU, and XC_PAR_PROBE all send the run the
+    // full way, as does a size auto's learned bounds give another device
+    // (Par.runSmall checks XC_PAR_WORKERS).
+    static bool smallOk(ParChunk* proto, ParHead* h, i64 n)
+        {
+        i32 m = mode();
+        if (m == (i32)2 || m >= (i32)5)
+            return false;
+        if (probing())
+            return false;
+        if (h.slot < (i32)0)
+            h.slot = (i32)slot(h.name);
+        u32 i = (u32)h.slot;
+        if (m == (i32)4)
+            {
+            if (h.user == (i32)0)
+                h.user = userSetting(i);
+            i32 u = h.user;
+            if (u == (i32)2 || u == (i32)4 || u == (i32)6 || u == (i32)7)
+                return false;
+            if (u != (i32)3)
+                {
+                i32 dev = gParSet[i];
+                if (dev < (i32)0 && gParAll > (i32)0)
+                    dev = gParAll - (i32)1;
+                if (dev > (i32)1)
+                    return false;
+                if (dev < (i32)0 && h.defDev > (i32)1)
+                    return false;
+                }
+            }
+        if (m == (i32)1)
+            return true;
+        if (gParGpuFrom[i] >= (i64)0 && n >= gParGpuFrom[i])
+            return false;
+        if (gParGpusFrom[i] >= (i64)0 && n >= gParGpusFrom[i])
+            return false;
+        if (gParAllFrom[i] >= (i64)0 && n >= gParAllFrom[i])
+            return false;
+        if (gParRemFrom[i] >= (i64)0 && n >= gParRemFrom[i])
+            return false;
+        return true;
+        }
+
+    static i32 choose(ParChunk* proto, i64 n)
+        {
+        gParRunSlot = (i32)slot(proto.parName());
+        readVariant((u32)gParRunSlot, proto);
+        mode();
         // The item count is kept for the report whatever decides the device:
         // a forced XC_PAR=cpu run said "0 items" before.
         if (n >= (i64)0)
@@ -2307,6 +2446,7 @@ class ParDevice
         if (kept)
             {
             gParResHost[at] = host;
+            gParResEver = true;
             gParResOwner[at] = owner;
             gParResSlot[at] = slot;
             gParResBytes[at] = bytes;
@@ -2946,9 +3086,11 @@ class ParDevice
     static Map* _ranOn;
     static Map* _ranText;   // its name -> the list as one string (xc_par_ran_on)
 
-    // A run of the block starts: forget where the last one went.
+    // A run of the block starts: forget where the last one went. The
+    // generation tells a small run's head (ranOnly) that a record changed.
     static void ranClear(ParChunk* proto)
         {
+        gParRanGen = gParRanGen + (u32)1;
         if (_ranOn == (Map*)0)
             _ranOn = new Map();
         _ranOn.set((Hashable*)String.withCString(proto.parName()), (Object*)new Array());
@@ -2972,6 +3114,20 @@ class ParDevice
             if (((String*)a.get(i)).equals(dev))
                 return;
         a.add((Object*)String.withString(dev));
+        }
+
+    // A run that did all its work as `label` ("cpu", "serial"), with the
+    // block's head: the record is written only when it may have changed
+    // since this head last wrote it, so a block run many times over a small
+    // range does not rebuild it every time (#957).
+    static void ranOnly(ParChunk* proto, ParHead* h, u8* label)
+        {
+        if (h.ranLabel == label && h.ranGen == gParRanGen)
+            return;
+        ranClear(proto);
+        ranAdd(proto, String.withCString(label));
+        h.ranLabel = label;
+        h.ranGen = gParRanGen;
         }
 
     // The devices of the block's last run; empty when it has not run.
@@ -3061,11 +3217,12 @@ class ParDevice
         return d == (i64)0 || d % kk != (i64)0 || ad >= kk * (hi - lo);
         }
 
-    static bool guardsHold(ParChunk* proto, u8* src, i64 lo, i64 hi)
+    // The guard words of a block's header line, into its head (Par.headOf).
+    static void parseGuards(ParHead* h, u8* src)
         {
-        if (src == (u8*)0 || src[0] != (u8)'/')
-            return true;
-        u8* obj = proto.objBytes();
+        h.checks = !(src == (u8*)0 || src[0] != (u8)'/');
+        if (!h.checks)
+            return;
         u8* gx = "guardx=";
         for (u32 at = (u32)0; src[at] != (u8)0 && src[at] != (u8)10; at = at + (u32)1)
             {
@@ -3074,8 +3231,13 @@ class ParDevice
                 k = k + (u32)1;
             if (gx[k] != (u8)0 || (at > (u32)0 && src[at - (u32)1] != (u8)' '))
                 continue;
+            if (h.ngx >= (u32)PAR_HEAD_GUARDXS)
+                {
+                h.guardMore = true;
+                continue;
+                }
             u32 q = at + k;
-            i64 f[16];
+            i64* f = &h.gx[h.ngx * (u32)16];
             f[10] = (i64)-1; f[11] = (i64)0; f[12] = (i64)0;
             f[13] = (i64)-1; f[14] = (i64)0; f[15] = (i64)0;
             bool more = true;
@@ -3093,8 +3255,7 @@ class ParDevice
                 more = src[q] == (u8)':';
                 if (more) q = q + (u32)1;
                 }
-            if (!ParDevice.intervalHolds(obj, &f[0], lo, hi))
-                return false;
+            h.ngx = h.ngx + (u32)1;
             }
         u8* g = "guard=";
         u32 at = (u32)0;
@@ -3123,6 +3284,30 @@ class ParDevice
                 f[q] = neg ? (i64)0 - v : v;
                 if (src[at] == (u8)':') at = at + (u32)1;
                 }
+            if (h.ng >= (u32)PAR_HEAD_GUARDS)
+                {
+                h.guardMore = true;
+                continue;
+                }
+            for (u32 q = (u32)0; q < (u32)5; q = q + (u32)1)
+                h.g[h.ng * (u32)5 + q] = f[q];
+            h.ng = h.ng + (u32)1;
+            }
+        }
+
+    static bool guardsHold(ParChunk* proto, ParHead* h, i64 lo, i64 hi)
+        {
+        if (!h.checks)
+            return true;
+        if (h.guardMore)
+            return false;
+        u8* obj = proto.objBytes();
+        for (u32 w = (u32)0; w < h.ngx; w = w + (u32)1)
+            if (!ParDevice.intervalHolds(obj, &h.gx[w * (u32)16], lo, hi))
+                return false;
+        for (u32 w = (u32)0; w < h.ng; w = w + (u32)1)
+            {
+            i64* f = &h.g[w * (u32)5];
             i64 v = (i64)0;
             u8* p = obj + f[0];
             if (f[1] == (i64)1) v = (i64)*(i8*)p;
@@ -3196,179 +3381,203 @@ class ParDevice
     // to threads that read what an earlier item had already overwritten
     // (#96). One array passed twice is apart where both footprints are one
     // element, the same one, at each item.
-    static bool bufferOverlap(ParChunk* proto, u8* src, i64 lo, i64 hi)
+    // The words bufferOverlap and bufferAliased read, into the block's head
+    // (Par.headOf), read as they always were: buf=<off>:<ivar>:<width>,
+    // fp=, fpr= and tz=.
+    static void parseBufs(ParHead* h, u8* src)
         {
         if (src == (u8*)0 || src[0] == (u8)0)
-            return false;
-        u8* obj = proto.objBytes();
-        pointer ptr[16];
-        i64 len[16];
-        i64 ivr[16];
-        i64 wid[16];
-        bool ro[16];
-        u32 nbuf = (u32)0;
-        i64 fpId[16];
-        i64 fpK[16];
-        i64 fpLo[16];
-        i64 fpHi[16];
-        u32 nfp = (u32)0;
-        // fpr=<k>:<woff>:<koff>: captured array k's footprint is whole rows of
-        // a grid (#776), K elements each, row = item / W, with W and K read
-        // from the block's object at those offsets.
-        i64 frId[16];
-        i64 frW[16];
-        i64 frK[16];
-        u32 nfr = (u32)0;
-        // tz=<k>: captured array k is a tensor's storage, and two of those
-        // are ordered by the block's call site (two views of one storage
-        // that differ in layout run serially there), not here.
-        i64 tzId[16];
-        u32 ntz = (u32)0;
+            return;
         u32 at = (u32)0;
         while (src[at] != (u8)0 && src[at] != (u8)10)
             {
             if (src[at] == (u8)'t' && src[at + (u32)1] == (u8)'z' && src[at + (u32)2] == (u8)'='
-                && at > (u32)0 && src[at - (u32)1] == (u8)' ' && ntz < (u32)16)
+                && at > (u32)0 && src[at - (u32)1] == (u8)' ' && h.ntz < (u32)16)
                 {
                 at = at + (u32)3;
-                tzId[ntz] = num(src, &at);
-                ntz = ntz + (u32)1;
+                h.tzId[h.ntz] = num(src, &at);
+                h.ntz = h.ntz + (u32)1;
                 continue;
                 }
-            if (src[at] == (u8)'b' && src[at + (u32)1] == (u8)'u' && src[at + (u32)3] == (u8)'=' && nbuf < (u32)16)
+            if (src[at] == (u8)'b' && src[at + (u32)1] == (u8)'u' && src[at + (u32)3] == (u8)'=' && h.nbuf < (u32)16)
                 {
                 at = at + (u32)4;
-                i64 off = num(src, &at);
+                h.bufOff[h.nbuf] = num(src, &at);
                 at = at + (u32)1;
-                i64 ivar = num(src, &at);
+                h.bufIvar[h.nbuf] = num(src, &at);
                 at = at + (u32)1;
-                i64 w = num(src, &at);
-                // The field at off, through an integer address: the block's
-                // bytes are one object, and a checked build (which runs this
-                // guard for a block that stays on the CPU) read `obj + off` as
-                // subscript off of a one-element array and stopped the program.
-                ptr[nbuf] = *(pointer*)((pointer)((u64)obj + (u64)off));
-                len[nbuf] = proto.gpuLength((i32)ivar);
-                ro[nbuf] = proto.gpuReadsOnly((i32)ivar);
-                ivr[nbuf] = ivar;
-                wid[nbuf] = w;
-                nbuf = nbuf + (u32)1;
+                h.bufW[h.nbuf] = num(src, &at);
+                h.nbuf = h.nbuf + (u32)1;
                 continue;
                 }
             if (src[at] == (u8)'f' && src[at + (u32)1] == (u8)'p' && src[at + (u32)2] == (u8)'r' && src[at + (u32)3] == (u8)'='
-                && at > (u32)0 && src[at - (u32)1] == (u8)' ' && nfr < (u32)16)
+                && at > (u32)0 && src[at - (u32)1] == (u8)' ' && h.nfr < (u32)16)
                 {
                 at = at + (u32)4;
-                frId[nfr] = num(src, &at);
+                h.frId[h.nfr] = num(src, &at);
                 at = at + (u32)1;
-                i64 wo = num(src, &at);
+                h.frWo[h.nfr] = num(src, &at);
                 at = at + (u32)1;
-                i64 ko = num(src, &at);
-                frW[nfr] = (i64)*(u32*)((pointer)((u64)obj + (u64)wo));
-                frK[nfr] = (i64)*(u32*)((pointer)((u64)obj + (u64)ko));
-                nfr = nfr + (u32)1;
+                h.frKo[h.nfr] = num(src, &at);
+                h.nfr = h.nfr + (u32)1;
                 continue;
                 }
             // fp=, not gfp= (a global's): the word starts after a space.
             if (src[at] == (u8)'f' && src[at + (u32)1] == (u8)'p' && src[at + (u32)2] == (u8)'='
-                && at > (u32)0 && src[at - (u32)1] == (u8)' ' && nfp < (u32)16)
+                && at > (u32)0 && src[at - (u32)1] == (u8)' ' && h.nfp < (u32)16)
                 {
                 at = at + (u32)3;
-                fpId[nfp] = num(src, &at);
+                h.fpId[h.nfp] = num(src, &at);
                 at = at + (u32)1;
-                fpK[nfp] = snum(src, &at);
+                h.fpK[h.nfp] = snum(src, &at);
                 at = at + (u32)1;
-                fpLo[nfp] = snum(src, &at);
+                h.fpLo[h.nfp] = snum(src, &at);
                 at = at + (u32)1;
-                fpHi[nfp] = snum(src, &at);
-                nfp = nfp + (u32)1;
+                h.fpHi[h.nfp] = snum(src, &at);
+                h.nfp = h.nfp + (u32)1;
                 continue;
                 }
             at = at + (u32)1;
             }
-        u64 a0s[16];
-        u64 a1s[16];
-        bool bounded[16];
-        i64 fpOf[16];
-        for (u32 i = (u32)0; i < nbuf; i = i + (u32)1)
+        for (u32 b = (u32)0; b < h.nbuf; b = b + (u32)1)
             {
-            fpOf[i] = (i64)-1;
-            for (u32 q = (u32)0; q < nfp; q = q + (u32)1)
-                if (fpId[q] == ivr[i])
-                    fpOf[i] = (i64)q;
-            bounded[i] = true;
-            if (fpOf[i] >= (i64)0 && hi > lo)
-                {
-                u32 q = (u32)fpOf[i];
-                i64 e0 = fpK[q] * lo;
-                i64 e1 = fpK[q] * (hi - (i64)1);
-                if (e1 < e0)
-                    {
-                    i64 t = e0;
-                    e0 = e1;
-                    e1 = t;
-                    }
-                a0s[i] = (u64)((i64)(u64)ptr[i] + (e0 + fpLo[q]) * wid[i]);
-                a1s[i] = (u64)((i64)(u64)ptr[i] + (e1 + fpHi[q]) * wid[i]);
-                }
-            else if (len[i] > (i64)0)
-                {
-                a0s[i] = (u64)ptr[i];
-                a1s[i] = (u64)ptr[i] + (u64)len[i];
-                }
-            else
-                {
-                bounded[i] = false;
-                // Whole rows of a grid: rows lo / W to (hi - 1) / W.
-                for (u32 q = (u32)0; q < nfr && hi > lo; q = q + (u32)1)
-                    if (frId[q] == ivr[i] && frW[q] > (i64)0)
-                        {
-                        i64 r0 = lo / frW[q];
-                        i64 r1 = (hi - (i64)1) / frW[q];
-                        a0s[i] = (u64)((i64)(u64)ptr[i] + r0 * frK[q] * wid[i]);
-                        a1s[i] = (u64)((i64)(u64)ptr[i] + (r1 + (i64)1) * frK[q] * wid[i]);
-                        bounded[i] = true;
-                        }
-                }
+            h.bufFp[b] = (i64)-1;
+            for (u32 q = (u32)0; q < h.nfp; q = q + (u32)1)
+                if (h.fpId[q] == h.bufIvar[b])
+                    h.bufFp[b] = (i64)q;
             }
+        }
+
+    static bool bufferOverlap(ParChunk* proto, ParHead* h, i64 lo, i64 hi)
+        {
+        u32 nbuf = h.nbuf;
+        if (nbuf < (u32)2)
+            return false;
+        u8* obj = proto.objBytes();
         for (u32 i = (u32)0; i < nbuf; i = i + (u32)1)
             for (u32 j = i + (u32)1; j < nbuf; j = j + (u32)1)
                 {
-                if (ptr[i] == (pointer)0 || ptr[j] == (pointer)0)
+                pointer pi = ParDevice.bufPtr(obj, h, i);
+                pointer pj = ParDevice.bufPtr(obj, h, j);
+                if (pi == (pointer)0 || pj == (pointer)0)
                     continue;
-                if (ro[i] && ro[j])
+                if (ParDevice.bufReadsOnly(proto, h, i) && ParDevice.bufReadsOnly(proto, h, j))
                     continue;
                 // An array the block's call site has already compared by
                 // range with every stored one: apart (PAR_LEN_CHECKED_AT_CALL).
-                if (len[i] == (i64)PAR_LEN_CHECKED_AT_CALL || len[j] == (i64)PAR_LEN_CHECKED_AT_CALL)
+                i64 li = ParDevice.bufLength(proto, h, i);
+                i64 lj = ParDevice.bufLength(proto, h, j);
+                if (li == (i64)PAR_LEN_CHECKED_AT_CALL || lj == (i64)PAR_LEN_CHECKED_AT_CALL)
                     continue;
                 // Two tensors' storages: the call site's guard ordered them.
                 bool tzi = false;
                 bool tzj = false;
-                for (u32 q = (u32)0; q < ntz; q = q + (u32)1)
+                for (u32 q = (u32)0; q < h.ntz; q = q + (u32)1)
                     {
-                    if (tzId[q] == ivr[i])
+                    if (h.tzId[q] == h.bufIvar[i])
                         tzi = true;
-                    if (tzId[q] == ivr[j])
+                    if (h.tzId[q] == h.bufIvar[j])
                         tzj = true;
                     }
                 if (tzi && tzj)
                     continue;
                 // One array, each item touching its own element in both.
-                if (ptr[i] == ptr[j] && wid[i] == wid[j] && fpOf[i] >= (i64)0 && fpOf[j] >= (i64)0)
+                i64 fi = h.bufFp[i];
+                i64 fj = h.bufFp[j];
+                if (pi == pj && h.bufW[i] == h.bufW[j] && fi >= (i64)0 && fj >= (i64)0)
                     {
-                    u32 p = (u32)fpOf[i];
-                    u32 q = (u32)fpOf[j];
-                    if (fpK[p] != (i64)0 && fpK[p] == fpK[q] && fpLo[p] == fpLo[q] && fpHi[p] == fpHi[q]
-                        && fpHi[p] == fpLo[p] + (i64)1)
+                    u32 p = (u32)fi;
+                    u32 q = (u32)fj;
+                    if (h.fpK[p] != (i64)0 && h.fpK[p] == h.fpK[q] && h.fpLo[p] == h.fpLo[q] && h.fpHi[p] == h.fpHi[q]
+                        && h.fpHi[p] == h.fpLo[p] + (i64)1)
                         continue;
                     }
-                if (!bounded[i] || !bounded[j])
+                u64 i0 = (u64)0;
+                u64 i1 = (u64)0;
+                u64 j0 = (u64)0;
+                u64 j1 = (u64)0;
+                bool bi = ParDevice.bufSpan(obj, h, i, pi, li, fi, lo, hi, &i0, &i1);
+                bool bj = ParDevice.bufSpan(obj, h, j, pj, lj, fj, lo, hi, &j0, &j1);
+                if (!bi || !bj)
                     return true;
-                if (a0s[i] < a1s[j] && a0s[j] < a1s[i])
+                if (i0 < j1 && j0 < i1)
                     return true;
                 }
         return false;
+        }
+
+    // bufferOverlap's view of captured array b: its pointer (the field at
+    // its offset, through an integer address: the block's bytes are one
+    // object, and a checked build, which runs this guard for a block that
+    // stays on the CPU, read `obj + off` as subscript off of a one-element
+    // array and stopped the program), whether the block only reads it, and
+    // its length where it has no footprint.
+    static pointer bufPtr(u8* obj, ParHead* h, u32 b)
+        {
+        return *(pointer*)((pointer)((u64)obj + (u64)h.bufOff[b]));
+        }
+
+    static bool bufReadsOnly(ParChunk* proto, ParHead* h, u32 b)
+        {
+        if (h.bufRo[b] == (u8)0)
+            h.bufRo[b] = proto.gpuReadsOnly((i32)h.bufIvar[b]) ? (u8)1 : (u8)2;
+        return h.bufRo[b] == (u8)1;
+        }
+
+    static i64 bufLength(ParChunk* proto, ParHead* h, u32 b)
+        {
+        if (h.bufAtCall[b] == (u8)1)
+            return (i64)PAR_LEN_CHECKED_AT_CALL;
+        if (h.bufAtCall[b] == (u8)2 && h.bufFp[b] >= (i64)0)
+            return (i64)-1;      // not wanted: the footprint bounds it
+        i64 len = proto.gpuLength((i32)h.bufIvar[b]);
+        h.bufAtCall[b] = len == (i64)PAR_LEN_CHECKED_AT_CALL ? (u8)1 : (u8)2;
+        return len;
+        }
+
+    // The bytes [*a0, *a1) captured array b touches over [lo, hi): the
+    // elements its footprint reaches, else those from its pointer to the
+    // end of its heap block (len), else whole rows of a grid (fpr=, rows
+    // lo / W to (hi - 1) / W). False when none of them bounds it.
+    static bool bufSpan(u8* obj, ParHead* h, u32 b, pointer ptr, i64 len, i64 fp, i64 lo, i64 hi, u64* a0, u64* a1)
+        {
+        i64 wid = h.bufW[b];
+        if (fp >= (i64)0 && hi > lo)
+            {
+            u32 q = (u32)fp;
+            i64 e0 = h.fpK[q] * lo;
+            i64 e1 = h.fpK[q] * (hi - (i64)1);
+            if (e1 < e0)
+                {
+                i64 t = e0;
+                e0 = e1;
+                e1 = t;
+                }
+            *a0 = (u64)((i64)(u64)ptr + (e0 + h.fpLo[q]) * wid);
+            *a1 = (u64)((i64)(u64)ptr + (e1 + h.fpHi[q]) * wid);
+            return true;
+            }
+        if (len > (i64)0)
+            {
+            *a0 = (u64)ptr;
+            *a1 = (u64)ptr + (u64)len;
+            return true;
+            }
+        bool bounded = false;
+        for (u32 q = (u32)0; q < h.nfr && hi > lo; q = q + (u32)1)
+            {
+            i64 w = (i64)*(u32*)((pointer)((u64)obj + (u64)h.frWo[q]));
+            i64 k = (i64)*(u32*)((pointer)((u64)obj + (u64)h.frKo[q]));
+            if (h.frId[q] == h.bufIvar[b] && w > (i64)0)
+                {
+                i64 r0 = lo / w;
+                i64 r1 = (hi - (i64)1) / w;
+                *a0 = (u64)((i64)(u64)ptr + r0 * k * wid);
+                *a1 = (u64)((i64)(u64)ptr + (r1 + (i64)1) * k * wid);
+                bounded = true;
+                }
+            }
+        return bounded;
         }
 
     // Whether two of the block's arrays are one pointer, one of them written:
@@ -3377,29 +3586,16 @@ class ParDevice
     // each array as a buffer of its own, so an item that writes an element
     // through one and then reads it through the other reads the value from
     // before the run (#264).
-    static bool bufferAliased(ParChunk* proto, u8* src)
+    static bool bufferAliased(ParChunk* proto, ParHead* h)
         {
-        if (src == (u8*)0 || src[0] == (u8)0)
-            return false;
         u8* obj = proto.objBytes();
         pointer ptr[16];
         bool ro[16];
-        u32 nbuf = (u32)0;
-        u32 at = (u32)0;
-        while (src[at] != (u8)0 && src[at] != (u8)10)
+        u32 nbuf = h.nbuf;
+        for (u32 b = (u32)0; b < nbuf; b = b + (u32)1)
             {
-            if (src[at] == (u8)'b' && src[at + (u32)1] == (u8)'u' && src[at + (u32)3] == (u8)'=' && nbuf < (u32)16)
-                {
-                at = at + (u32)4;
-                i64 off = num(src, &at);
-                at = at + (u32)1;
-                i64 ivar = num(src, &at);
-                ptr[nbuf] = *(pointer*)((pointer)((u64)obj + (u64)off));
-                ro[nbuf] = proto.gpuReadsOnly((i32)ivar);
-                nbuf = nbuf + (u32)1;
-                continue;
-                }
-            at = at + (u32)1;
+            ptr[b] = ParDevice.bufPtr(obj, h, b);
+            ro[b] = ParDevice.bufReadsOnly(proto, h, b);
             }
         for (u32 i = (u32)0; i < nbuf; i = i + (u32)1)
             for (u32 j = i + (u32)1; j < nbuf; j = j + (u32)1)
