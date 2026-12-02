@@ -2032,6 +2032,19 @@ class BeFact : Object
 
     // index = Add(Mul(p, q), r) in either order: the Mul, and the addend in _mxAddend.
     IROperand* _mxAddend;
+    // The C/C++ shapes (the reader's): the counter just accepted is I32; an
+    // index was seen through a ZExt of an I32; the float Const the header
+    // check takes (the sum's init, in a j header that is the k preheader);
+    // the values something reads (an unread pure instruction is allowed
+    // anywhere in the nest); and a base Bitcast in the nest, re-made in the
+    // preheader (0 when none).
+    bool _mxIvI32;
+    bool _mxSawZExt;
+    IRValue* _mxAccInit;
+    Map* _mxUsed;
+    IRInsn* _mxCastA;
+    IRInsn* _mxCastB;
+    IRInsn* _mxCastC;
 
     // A store's address as a key, when it is a function's own local reached
     // by constant field and element steps (`q.x`, `a[2]`); 0 for anything
