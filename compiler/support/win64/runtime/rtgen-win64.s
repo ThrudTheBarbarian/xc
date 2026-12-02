@@ -4669,58 +4669,60 @@ xt_simd_veh:                            # @xt_simd_veh
 	jne	.LBB109_4
 	jmp	.LBB109_3
 .LBB109_5:
-	mov	r8, qword ptr [rip + xt_simd_n]
+	mov	rdx, qword ptr [rip + xt_simd_n]
 	xor	esi, esi
-	test	r8, r8
+	test	rdx, rdx
 	je	.LBB109_6
 # %bb.7:
 	mov	r9, qword ptr [rip + xt_simd_tab]
-	xor	edx, edx
+	xor	r8d, r8d
 	movabs	r10, 2305843009213693950
 	.p2align	4, 0x90
 .LBB109_8:                              # =>This Inner Loop Header: Depth=1
-	lea	r11, [r8 + rdx]
+	lea	r11, [rdx + r8]
 	mov	rdi, r11
 	shr	rdi
 	and	r11, r10
 	cmp	qword ptr [r9 + 8*r11], rcx
 	lea	r11, [rdi + 1]
-	cmova	r8, rdi
-	cmovbe	rdx, r11
-	cmp	rdx, r8
+	cmova	rdx, rdi
+	cmovbe	r8, r11
+	cmp	r8, rdx
 	jb	.LBB109_8
 # %bb.9:
-	test	rdx, rdx
+	test	r8, r8
 	jne	.LBB109_10
 	jmp	.LBB109_17
 .LBB109_6:
-	xor	edx, edx
-	test	rdx, rdx
+	xor	r8d, r8d
+	test	r8, r8
 	je	.LBB109_17
 .LBB109_10:
-	mov	r8, qword ptr [rip + xt_simd_tab]
-	lea	r9, [2*rdx - 2]
-	cmp	qword ptr [r8 + 8*r9 + 8], rcx
+	mov	r9, qword ptr [rip + xt_simd_tab]
+	lea	r10, [2*r8 - 2]
+	cmp	qword ptr [r9 + 8*r10 + 8], rcx
 	jbe	.LBB109_11
 # %bb.12:
-	lea	rcx, [rdx - 1]
-	mov	r10, qword ptr [rip + xt_simd_flag]
-	movzx	r11d, byte ptr [r10 + rcx]
-	test	r11b, 2
+	lea	rcx, [r8 - 1]
+	mov	r11, qword ptr [rip + xt_simd_flag]
+	movzx	edi, byte ptr [r11 + rcx]
+	test	dil, 2
 	jne	.LBB109_13
 # %bb.14:
-	cmp	rax, 1
-	jne	.LBB109_11
-# %bb.15:
+	xor	edx, edx
 	mov	esi, 1
-	test	r11b, 1
-	je	.LBB109_17
+	cmp	rax, 1
+	jne	.LBB109_18
+# %bb.15:
+	mov	eax, edi
+	and	eax, 1
+	je	.LBB109_18
 # %bb.16:
-	lea	rax, [2*rdx - 1]
-	and	r11b, -4
-	mov	byte ptr [r10 + rcx], r11b
-	mov	rcx, qword ptr [r8 + 8*r9]
-	mov	rdx, qword ptr [r8 + 8*rax]
+	lea	rax, [2*r8 - 1]
+	and	dil, -4
+	mov	byte ptr [r11 + rcx], dil
+	mov	rcx, qword ptr [r9 + 8*r10]
+	mov	rdx, qword ptr [r9 + 8*rax]
 	sub	rdx, rcx
 	add	rdx, 16383
 	and	rdx, -16384
@@ -4736,6 +4738,7 @@ xt_simd_veh:                            # @xt_simd_veh
 .LBB109_11:
 	xor	edx, edx
 	xor	esi, esi
+.LBB109_18:
 	cmp	dword ptr [rip + _xt_threads_active], 0
 	je	.LBB109_20
 .LBB109_19:
@@ -4764,7 +4767,7 @@ xt_simd_veh:                            # @xt_simd_veh
 	pop	rsi
 	ret
 .LBB109_13:
-	mov	rdx, qword ptr [r8 + 8*r9]
+	mov	rdx, qword ptr [r9 + 8*r10]
 	mov	esi, 1
 	cmp	dword ptr [rip + _xt_threads_active], 0
 	jne	.LBB109_19

@@ -858,8 +858,15 @@ void _xtc_simd_on_fetch(void* code, void* recv)
     xt_simd_hook_recv = recv;
     xt_simd_hook_code = code;
     }
-/* write: whether the access was a write. A read only ever faults in a parked
-   block; anywhere else it is not ours. */
+/* write: whether the access was a write. Any fault inside a block is ours.
+   A block that is no longer parked when the lock is taken was parked when
+   the access faulted, and another thread has fetched it since: several CPU
+   lanes reading a resident array all fault at once, the first copies it back,
+   and the rest are retried. Watched pages are readable and unwatched ones
+   read-write, so a retried read cannot fault again unless the block is parked
+   again, which only the par runtime does around its own runs. Taking such a
+   read for a real access violation killed the process (a par fixture on
+   Windows, about 2% of runs under load). */
 static int xt_simd_hit(uint8_t* a, int write)
     {
     int ours = 0;
@@ -873,10 +880,10 @@ static int xt_simd_hit(uint8_t* a, int write)
             ours = 1;
             fb = xt_simd_tab[2 * (i - 1)];
             }
-        else if (write)
+        else
             {
             ours = 1;
-            if (xt_simd_flag[i - 1] & XT_SIMD_WATCHED)
+            if (write && (xt_simd_flag[i - 1] & XT_SIMD_WATCHED))
                 {
                 xt_simd_flag[i - 1] &= (uint8_t)~XT_SIMD_WATCHED;
                 xt_simd_protect(xt_simd_tab[2 * (i - 1)], xt_simd_pages(i - 1), 0);
