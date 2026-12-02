@@ -12513,10 +12513,13 @@ class Sema
                 // the dump's sym= annotations depend on that).
                 if (_classes.get((Hashable*)d.name()) != 0)
                     {
+                    Node* prevCls = (Node*)_classes.get((Hashable*)d.name());
                     String* msg = String.withCString("Redefinition of class '");
                     msg.append(d.name());
-                    msg.appendCString("'");
-                    _error(msg);
+                    msg.appendCString("' (previously defined at ");
+                    msg.append(prevCls.file() != 0 ? prevCls.file() : String.withCString("(null)"));
+                    msg.appendFormat(":%u)", prevCls.line());
+                    _errorAt(msg, d);
                     }
                 else
                     {
