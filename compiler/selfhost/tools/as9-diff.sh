@@ -43,10 +43,12 @@ echo "building xtas9 (xtc → native arm64)…"
 "${XC_TOOL_XCC:-$BIN/xcc}" --par-style=cpu -O2 -A $XC_HOST_ARCH -H . -o "$WORK/xtas9" selfhost/tools/xtas9.xc \
     -I selfhost/asm -I selfhost/defs 2>&1 | grep -E "^[^ ].*error" && exit 1
 
-pass=0; fail=0; unsup=0; oracle=0
 
 # The .s files under test: a directory if one was named, else the whole tree
-# compiled for arm9. SHARD_I/SHARD_N split the tree form across all-diff slots.
+# compiled for arm9. SHARD_I/SHARD_N split the tree form between hosts; the
+# files of a shard run AS9_JOBS at a time (default: half the CPUs), each in its
+# own directory. Nearly all the time is the compile to arm9, so the jobs
+# divide the run time.
 if [ -n "$SRC" ]; then
     LIST=$(ls "$SRC"/*.s 2>/dev/null)
 else
@@ -59,37 +61,49 @@ else
     LIST=$(find tests support selfhost -name '*.xc' -not -path 'tests/fuzz/findings/*' \
            | sort | awk -v i="${SHARD_I:-0}" -v n="${SHARD_N:-1}" 'NR % n == i')
 fi
-
-for src in $LIST; do
+JOBS=${AS9_JOBS:-$(( ( $(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2) + 1 ) / 2 ))}
+# One file: prints PASS, FAIL <name>, UNSUP <name> — <what>, or ORACLE.
+one() {
+    local src=$1 d f rc
+    d=$(mktemp -d "$WORK/j.XXXXXX")
     case "$src" in
         *.s) f="$src" ;;
         *)   # Compile it for arm9 first. A file that will not build is an
              # ORACLE failure, named as such — it was never assembled, so it is
              # not a pass. 6502-only fixtures land here, as they should.
              if ! "$BIN/xcc" -A arm9 -H . -L "$ARM9_SYSROOT" -q -S \
-                    -o "$WORK/src.s" "$src" >/dev/null 2>&1 || [ ! -s "$WORK/src.s" ]; then
-                 oracle=$((oracle+1)); continue
+                    -o "$d/src.s" "$src" >/dev/null 2>&1 || [ ! -s "$d/src.s" ]; then
+                 echo ORACLE; rm -rf "$d"; return
              fi
-             f="$WORK/src.s" ;;
+             f="$d/src.s" ;;
     esac
-    if ! arm-none-eabi-as -mcpu=cortex-a9 -mfpu=neon -o "$WORK/a.o" "$f" 2>/dev/null; then
-        oracle=$((oracle+1)); continue
+    if ! arm-none-eabi-as -mcpu=cortex-a9 -mfpu=neon -o "$d/a.o" "$f" 2>/dev/null; then
+        echo ORACLE; rm -rf "$d"; return
     fi
-    arm-none-eabi-objcopy -O binary --only-section=.text "$WORK/a.o" "$WORK/a.bin"
-    "$WORK/xtas9" "$f" --raw -o "$WORK/b.bin" >"$WORK/msg" 2>&1
+    arm-none-eabi-objcopy -O binary --only-section=.text "$d/a.o" "$d/a.bin"
+    "$WORK/xtas9" "$f" --raw -o "$d/b.bin" >"$d/msg" 2>&1
     rc=$?
     if [ $rc -eq 3 ]; then
-        unsup=$((unsup+1)); echo "  $(basename "$src") — $(sed 's/.*unsupported: //' "$WORK/msg")"
-        continue
+        echo "UNSUP $(basename "$src") — $(sed 's/.*unsupported: //' "$d/msg")"
+    elif cmp -s "$d/a.bin" "$d/b.bin"; then
+        echo PASS
+    else
+        echo "FAIL $(basename "$src")"
     fi
-    if cmp -s "$WORK/a.bin" "$WORK/b.bin"; then pass=$((pass+1))
-    else fail=$((fail+1)); echo "  $(basename "$src") differs"; fi
-done
+    rm -rf "$d"
+}
+export -f one
+export BIN WORK ARM9_SYSROOT
+printf '%s\n' $LIST | xargs -P "$JOBS" -n 1 bash -c 'one "$0"' > "$WORK/results"
+sed -n 's/^UNSUP /  /p; s/^FAIL \(.*\)/  \1 differs/p' "$WORK/results"
+pass=$(grep -c '^PASS' "$WORK/results"); fail=$(grep -c '^FAIL' "$WORK/results")
+unsup=$(grep -c '^UNSUP' "$WORK/results"); oracle=$(grep -c '^ORACLE' "$WORK/results")
 if [ "$pass" -eq 0 ] && [ "$fail" -eq 0 ]; then
     echo "--- as9-diff: BROKEN (0 files compared; $oracle oracle failures)"
     exit 1
 fi
-echo "--- as9-diff: pass=$pass fail=$fail unsupported=$unsup oracle-failed=$oracle ---"
+SH=""; [ "${SHARD_N:-1}" -gt 1 ] && SH=" shard=$(( ${SHARD_I:-0} + 1 ))of${SHARD_N}"
+echo "--- as9-diff: pass=$pass fail=$fail unsupported=$unsup oracle-failed=$oracle$SH ---"
 # A harness that REPORTS failures must also SIGNAL them. These printed the
 # summary and fell off the end with status 0, which is fine for a human
 # reading the table and useless to CI, to `&&` chains, and to anything else
