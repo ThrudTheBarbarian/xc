@@ -164,9 +164,12 @@ static BOOL chOnCycle(XTIRBlock* b)
                 if (b == other || [seen containsObject:b]) continue;
                 [seen addObject:b];
                 if (!b.terminator) { escaped = YES; break; }
-                // A block that leaves without a branch (a Return) escapes the
-                // loop; one that ends in Unreachable (a failed check's trap,
-                // XTIROptTrapCut) does not take anything out of it.
+                // A terminator with no operands that is not a Branch or an
+                // Unreachable (a failed check's trap, XTIROptTrapCut) leaves
+                // the loop. A Return carries its value and memory, so it does
+                // not stop the walk: the region can take in the code after the
+                // loop, and the rewrite touches only the blocks the preheader
+                // dominates.
                 if (b.terminator.operands.count == 0 &&
                     b.terminator.opcode != XTIROpBranch &&
                     b.terminator.opcode != XTIROpUnreachable) { escaped = YES; break; }
@@ -229,7 +232,10 @@ static BOOL chOnCycle(XTIRBlock* b)
         // that cannot tell that from a real divergence. private:docs/bugs/242.
         for (XTIRBlock* body in fn.blocks)
             {
-            if (![bodyBlocks containsObject:body])
+            // A block the preheader does not dominate cannot read its Const: the
+            // body walk can take in the code after the loop, which a path around
+            // the loop also reaches.
+            if (![bodyBlocks containsObject:body] || !chDominates(fn, PH, body))
                 continue;
         for (NSUInteger i = 0; i < body.instructions.count; i++)
             {
@@ -352,7 +358,8 @@ static BOOL chArm64CmpImm(int64_t v, uint32_t width)
         // Function block order, as hoistMulImmediates (private:docs/bugs/242).
         for (XTIRBlock* b in fn.blocks)
             {
-            if (![loop containsObject:b])
+            // Only where the preheader's Const is defined, as hoistMulImmediates.
+            if (![loop containsObject:b] || !chDominates(fn, PH, b))
                 continue;
             for (XTIRInsn* insn in b.instructions)
                 {

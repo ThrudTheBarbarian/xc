@@ -12,7 +12,8 @@
 # tests/par/c-reads/reads.c: xcc builds it with no function left to clang,
 # and it gives clang's output. sext.c, read from clang's optimised IR, has a
 # `sext i1` (all ones when true). switch.c's switches are read as chains of
-# compares (2026-11-26). Skipped without clang.
+# compares (2026-11-26). hoist.c's tail is reached around a loop's
+# preheader. Skipped without clang.
 #
 #   bash tests/par/c-reads.sh
 set -u
@@ -58,6 +59,15 @@ for O in -O0 -O2; do
     XC_C_TRACE=1 "$XC" -q $O -H . -o "$W/xx" "$X" > "$W/xb" 2>&1 || { echo "FAIL c-reads: cplx.c $O does not build"; grep -v warning "$W/xb" | head -3; fail=1; continue; }
     [ "$("$W/xx")" = "$("$W/xref")" ] || { echo "FAIL c-reads: cplx.c $O gives '$("$W/xx")', clang's '$("$W/xref")'"; fail=1; }
     grep -q 'left to clang' "$W/xb" && { echo "FAIL c-reads: cplx.c $O left to clang:"; grep 'because of' "$W/xb" | head -2; fail=1; }
+done
+# hoist.c: a loop's constant moved to its preheader, read only where the
+# preheader dominates (the tail after the loop is reached around it).
+K=tests/par/c-reads/hoist.c
+clang -O2 -o "$W/kref" "$K" || { echo "FAIL c-reads: clang does not build hoist.c"; exit 1; }
+for O in -O0 -O2; do
+    XC_C_TRACE=1 "$XC" -q $O -H . -o "$W/kx" "$K" > "$W/kb" 2>&1 || { echo "FAIL c-reads: hoist.c $O does not build"; grep -v warning "$W/kb" | head -3; fail=1; continue; }
+    [ "$("$W/kx" 2>&1)" = "$("$W/kref")" ] || { echo "FAIL c-reads: hoist.c $O gives '$("$W/kx" 2>&1)', clang's '$("$W/kref")'"; fail=1; }
+    grep -q 'left to clang' "$W/kb" && { echo "FAIL c-reads: hoist.c $O left to clang:"; grep 'because of' "$W/kb" | head -2; fail=1; }
 done
 clang -O2 -o "$W/ref" "$F" || { echo "FAIL c-reads: clang does not build it"; exit 1; }
 want=$("$W/ref")

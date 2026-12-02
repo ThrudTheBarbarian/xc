@@ -96,7 +96,8 @@
             for (u32 bi = (u32)0; bi < fn.blocks().count(); bi = bi + (u32)1)
                 {
                 IRBlock* bb = (IRBlock*)fn.blocks().get(bi);
-                if (!chHas(loop, bb))
+                // Only where the preheader's Const is defined, as chRewriteMuls.
+                if (!chHas(loop, bb) || !chDominates(fn, PH, bb))
                     continue;
                 for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
                     {
@@ -264,9 +265,11 @@
             if (b == other || chHas(seen, b)) continue;
             if (b.term() == (IRInsn*)0) return (Array*)0;
             seen.add((Object*)b);
-            // A block that leaves without a branch (a Return) escapes the loop;
-            // one that ends in Unreachable (a failed check's trap, trapCut)
-            // does not take anything out of it. As the reference.
+            // A terminator with no operands that is not a Branch or an
+            // Unreachable (a failed check's trap, trapCut) leaves the loop. A
+            // Return carries its value and memory, so it does not stop the walk:
+            // the region can take in the code after the loop, and the rewrite
+            // touches only the blocks the preheader dominates. As the reference.
             if (b.term().ops().count() == 0 && !b.term().isOp(opBranch)
                 && !b.term().isOp(opUnreachable))
                 return (Array*)0;
@@ -302,7 +305,10 @@
         for (u32 bi = (u32)0; bi < fn.blocks().count(); bi = bi + (u32)1)
             {
             IRBlock* bb = (IRBlock*)fn.blocks().get(bi);
-            if (!chHas(body, bb))
+            // A block the preheader does not dominate cannot read its Const: the
+            // body walk can take in the code after the loop, which a path around
+            // the loop also reaches.
+            if (!chHas(body, bb) || !chDominates(fn, PH, bb))
                 continue;
             for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
                 {
