@@ -7433,6 +7433,8 @@ static BOOL vecInterleaveFits(XTIRFunction* fn, XTIRBlock* B, XTIRValueId vaccId
     XTIROperand* _tripNOp;              // a run-time trip bound (loop-invariant), or nil for _tripN
     NSMutableArray<XTIRInsn*>* _widePhis;   // T0 phis of 64 bits: allowed only as the uniform trip counter
     NSMutableArray<XTIRInsn*>* _loads;      // the region's loads (for the overlap guard)
+    NSMutableSet<NSNumber*>* _uniLoads;     // B's pointer loads from invariant addresses (a C++ vector's data pointer)
+    NSMutableDictionary<NSNumber*, XTIRValue*>* _uniCopy;  // each one's copy made in PH, which the vector path reads
     BOOL _guardApart;                   // a store with loads not all globals: the head checks the ranges apart
     XTIRValue* _apart;                  // that check's result, made in PH, or nil
     XTIRType* _tripTy;
@@ -8000,7 +8002,15 @@ static BOOL escWide64(XTIRType* t)
     if (!ea || ea.opcode != XTIROpElementAddr || ea.operands.count != 2)
         return 0;
     XTIROperand *base = ea.operands[0], *ix = ea.operands[1];
-    if (base.kind != XTIROperandKindUse || ![self isInvariant:base.valueId])
+    // (x + i)[j]: kind 5, a[i + j] by another route.
+    if (ix.kind == XTIROperandKindUse && [self rowBase:base])
+        {
+        for (XTIRInsn* p in _T0.phiNodes)
+            if (p.result.valueId == ix.valueId && _valOf[@(ix.valueId)].type.kind == _ivPhi.result.type.kind)
+                return 5;
+        return 0;
+        }
+    if (base.kind != XTIROperandKindUse || ![self sharedBase:base])
         return 0;
     if (ix.kind == XTIROperandKindImmI)
         return 3;
@@ -8011,7 +8021,133 @@ static BOOL escWide64(XTIRType* t)
     for (XTIRInsn* p in _T0.phiNodes)
         if (p.result.valueId == ix.valueId)
             return 2;
+    if ([self isAddrAdd:_defOf[@(ix.valueId)]])
+        return 4;
     return [self isInvariant:ix.valueId] ? 3 : 0;
+    }
+
+// B's load of a pointer from an invariant address (clang reloads a C++
+// vector's data pointer every outer trip, unable to prove the stores leave it
+// alone): the same for every lane if nothing the loop stores reaches its slot,
+// which the vector head's run-time check covers (apartGuard). Read once in PH;
+// every reader an ElementAddr base. As the port (escUniLoad).
+- (BOOL)uniLoad:(XTIRInsn*)n
+    {
+    if (!n || n.opcode != XTIROpLoad || !n.result || n.operands.count < 1 || n.result.type.kind != XTIRTypeKindPtr)
+        return NO;
+    XTIROperand* ad = n.operands[0];
+    if (ad.kind != XTIROperandKindUse || ![self isInvariant:ad.valueId] || [self blockOf:n.result.valueId] != _B)
+        return NO;
+    // Read only as ElementAddr bases, directly or through pointer Bitcasts.
+    if (![self onlyBases:n.result.valueId casts:YES])
+        return NO;
+    [_uniLoads addObject:@(n.result.valueId)];
+    return YES;
+    }
+
+// Every reader of v an ElementAddr's base (or, when casts, a pointer Bitcast in
+// B whose every reader is one).
+- (BOOL)onlyBases:(XTIRValueId)v casts:(BOOL)casts
+    {
+    NSUInteger ok = 0;
+    for (XTIRBlock* bb in [self regionBlocks])
+        for (XTIRInsn* m in bb.instructions)
+            {
+            if (m.operands.count < 1)
+                continue;
+            XTIROperand* o = m.operands[0];
+            if (o.kind != XTIROperandKindUse || o.valueId != v)
+                continue;
+            if (m.opcode == XTIROpElementAddr && m.operands.count == 2)
+                ok++;
+            else if (casts && m.opcode == XTIROpBitcast && m.result && bb == _B
+                     && m.result.type.kind == XTIRTypeKindPtr && [self onlyBases:m.result.valueId casts:NO])
+                ok++;
+            }
+    return ok > 0 && ok == [self uses:v];
+    }
+
+// A pointer Bitcast in B of one of B's uniform loads.
+- (BOOL)uniCast:(XTIRInsn*)n
+    {
+    if (!n || n.opcode != XTIROpBitcast || n.operands.count != 1 || !n.result)
+        return NO;
+    XTIROperand* o = n.operands[0];
+    if (o.kind != XTIROperandKindUse)
+        return NO;
+    XTIRInsn* d = _defOf[@(o.valueId)];
+    return d && [self uniLoad:d] && [self blockOf:n.result.valueId] == _B;
+    }
+
+// The vector path's operand for a shared base: a uniform load's PH copy.
+- (XTIROperand*)shared:(XTIROperand*)o
+    {
+    if (o.kind == XTIROperandKindUse && _uniCopy)
+        {
+        XTIRValue* c = _uniCopy[@(o.valueId)];
+        if (c)
+            return [XTIROperand useWithValueId:c.valueId];
+        }
+    return o;
+    }
+
+// A base the lanes share: invariant, or one of B's uniform loads.
+- (BOOL)sharedBase:(XTIROperand*)base
+    {
+    if (base.kind != XTIROperandKindUse)
+        return NO;
+    if ([self isInvariant:base.valueId])
+        return YES;
+    XTIRInsn* d = _defOf[@(base.valueId)];
+    return d && ([self uniLoad:d] || [self uniCast:d]);
+    }
+
+// &P[i] in B, P shared and i the pixel iv, read only as the base of
+// ElementAddrs indexed by a phi of T0: C++'s x[i + k] as (x + i)[k] (kind 5).
+// Answers P's operand, or nil.
+- (XTIROperand*)rowBase:(XTIROperand*)o
+    {
+    if (o.kind != XTIROperandKindUse)
+        return nil;
+    XTIRInsn* d = _defOf[@(o.valueId)];
+    if (!d || d.opcode != XTIROpElementAddr || d.operands.count != 2 || [self blockOf:d.result.valueId] != _B)
+        return nil;
+    XTIROperand *p = d.operands[0], *ix = d.operands[1];
+    if (ix.kind != XTIROperandKindUse || ix.valueId != _ivPhi.result.valueId || ![self sharedBase:p])
+        return nil;
+    return p;
+    }
+
+// a[i + j], i the pixel iv and j a phi of T0 (a convolution's x[i + k]): the
+// Add of the two, read only as ElementAddr indices, of the iv's type. Each
+// lane's element is one past the last's, so the lanes load as one vector at
+// &a[viv + trip] (kind 4); the Add itself has no lane form. Answers j's phi,
+// or nil.
+- (XTIRInsn*)isAddrAdd:(XTIRInsn*)n
+    {
+    if (!n || n.opcode != XTIROpAdd || !n.result || n.operands.count != 2)
+        return nil;
+    XTIROperand *a = n.operands[0], *b = n.operands[1];
+    if (a.kind != XTIROperandKindUse || b.kind != XTIROperandKindUse)
+        return nil;
+    XTIRValueId iv = _ivPhi.result.valueId;
+    XTIROperand* jo = a.valueId == iv ? b : b.valueId == iv ? a : nil;
+    if (!jo || n.result.type.kind != _ivPhi.result.type.kind || _valOf[@(jo.valueId)].type.kind != n.result.type.kind)
+        return nil;
+    XTIRInsn* jp = nil;
+    for (XTIRInsn* p in _T0.phiNodes)
+        if (p.result.valueId == jo.valueId)
+            jp = p;
+    if (!jp)
+        return nil;
+    // Every reader an ElementAddr indexing by it.
+    NSUInteger eas = 0;
+    for (XTIRBlock* bb in [self regionBlocks])
+        for (XTIRInsn* m in bb.instructions)
+            if (m.opcode == XTIROpElementAddr && m.operands.count == 2 && m.operands[1].kind == XTIROperandKindUse
+                && m.operands[1].valueId == n.result.valueId)
+                eas++;
+    return eas > 0 && eas == [self uses:n.result.valueId] ? jp : nil;
     }
 
 - (XTIRInsn*)ownAddr:(XTIROperand*)ad
@@ -8024,6 +8160,8 @@ static BOOL escWide64(XTIRType* t)
 
 - (BOOL)loadOK:(XTIRInsn*)n
     {
+    if ([self uniLoad:n])
+        return YES;
     if (n.operands.count < 1 || !n.result || !escLane32(n.result.type))
         return NO;
     [_loads addObject:n];
@@ -8038,6 +8176,10 @@ static BOOL escWide64(XTIRType* t)
             return NO;
         if (k == 2)
             [_idxPhis addObject:@(ea.operands[1].valueId)];
+        if (k == 4)
+            [_idxPhis addObject:@([self isAddrAdd:_defOf[@(ea.operands[1].valueId)]].result.valueId)];
+        if (k == 5)
+            [_idxPhis addObject:@(ea.operands[1].valueId)];
         [_loadRoots addObject:[self rootOf:ea.operands[0].valueId]];
         return YES;
         }
@@ -8049,6 +8191,19 @@ static BOOL escWide64(XTIRType* t)
 
 - (BOOL)addrOK:(XTIRInsn*)n
     {
+    if ([self rowBase:[XTIROperand useWithValueId:n.result.valueId]])
+        {
+        // &P[i]: every reader a kind-5 ElementAddr.
+        NSUInteger rows = 0;
+        for (XTIRBlock* bb in [self regionBlocks])
+            for (XTIRInsn* m in bb.instructions)
+                if (m.opcode == XTIROpElementAddr && m.operands.count == 2 && m.operands[0].kind == XTIROperandKindUse
+                    && m.operands[0].valueId == n.result.valueId && [self addrKind:m] == 5)
+                    rows++;
+        if (rows > 0 && rows == [self uses:n.result.valueId])
+            return YES;
+        // Otherwise an ordinary a[i], checked below.
+        }
     if ([self addrKind:n] == 0)
         return NO;
     NSUInteger loads = 0;
@@ -8126,7 +8281,7 @@ static BOOL escWide64(XTIRType* t)
             if (!reads || (n.result && [nar containsObject:@(n.result.valueId)]))
                 continue;
             if (n == _ivPhi || n == _ivNext || n == _storeAddr || n == _storeExt || n.opcode == XTIROpUIToFp
-                || n.opcode == XTIROpSIToFp || n.opcode == XTIROpElementAddr)
+                || n.opcode == XTIROpSIToFp || n.opcode == XTIROpElementAddr || [self isAddrAdd:n])
                 continue;
             // H's own compare against the bound.
             if (bb == _H && n.opcode == XTIROpICmp)
@@ -8198,6 +8353,7 @@ static BOOL escWide64(XTIRType* t)
 - (BOOL)regionOK
     {
     _loads = [NSMutableArray array];
+    _uniLoads = [NSMutableSet set];
     _guardApart = NO;
     _region = [NSMutableSet set];
     _loadRoots = [NSMutableSet set];
@@ -8310,9 +8466,14 @@ static BOOL escWide64(XTIRType* t)
         NSUInteger idx = 0;
         for (XTIRBlock* bb in [self regionBlocks])
             for (XTIRInsn* m in bb.instructions)
+                {
                 if (m.opcode == XTIROpElementAddr && m.operands.count == 2 && m.operands[1].kind == XTIROperandKindUse
                     && m.operands[1].valueId == _tripPhi.result.valueId)
                     idx++;
+                // An a[i + j] address's Add reads it too (kind 4).
+                if ([self isAddrAdd:m] == _tripPhi)
+                    idx++;
+                }
         if ([self uses:_tripPhi.result.valueId] == idx + 2)
             [_uniform addObject:@(_tripPhi.result.valueId)];
         }
@@ -8423,6 +8584,10 @@ static BOOL escFloatPred(uint8_t p)
         return n.result && n.result.type.kind == XTIRTypeKindBool;
     if (op == XTIROpElementAddr)
         return [self addrOK:n];
+    if (op == XTIROpAdd && [self isAddrAdd:n])
+        return YES;
+    if ([self uniCast:n])
+        return YES;
     if (op == XTIROpLoad)
         return [self loadOK:n];
     if (!n.result)
@@ -8619,9 +8784,11 @@ static BOOL escFloatPred(uint8_t p)
     {
     XTIROpcode op = n.opcode;
     if (op == XTIROpConst || [_skip containsObject:@(n.result.valueId)] || [self isConstExt:n]
-        || op == XTIROpElementAddr
+        || op == XTIROpElementAddr || (op == XTIROpAdd && [self isAddrAdd:n])
         || (_narrow && ![_narrow containsObject:@(n.result.valueId)] && [self isConst64:n]))
         return;     // an address is made by the load that reads it
+    if ((op == XTIROpLoad && [_uniLoads containsObject:@(n.result.valueId)]) || [self uniCast:n])
+        return;     // made once in PH (apply)
     if (op == XTIROpLoad)
         {
         [self laneLoad:into home:home insn:n];
@@ -8696,12 +8863,18 @@ static BOOL escFloatPred(uint8_t p)
     NSUInteger kind = ea ? [self addrKind:ea] : 3;
     XTIRType* vty = [self vecTy:n.result.type];
     XTIRValue* r = nil;
-    if (kind == 1)
+    if (kind == 1 || kind == 4 || kind == 5)
         {
+        // a[i]: at a[viv]; a[i + j] and (a + i)[j] at a[viv + trip].
+        XTIROperand* vix = [XTIROperand useWithValueId:_viv.valueId];
+        if (kind == 4 || kind == 5)
+            vix = [XTIROperand useWithValueId:[self put:into home:home op:XTIROpAdd ty:_viv.type a:vix
+                                                       b:[XTIROperand useWithValueId:_tripV.valueId]].valueId];
+        XTIROperand* vb = kind == 5 ? [self rowBase:ea.operands[0]] : ea.operands[0];
         XTIRValue* av = [self newVal:ea.result.type home:home];
         [into addObject:[[XTIRInsn alloc] initWithOpcode:XTIROpElementAddr
                                                   result:av
-                                                operands:@[ ea.operands[0], [XTIROperand useWithValueId:_viv.valueId] ]
+                                                operands:@[ [self shared:vb], vix ]
                                                   dbgLoc:nil]];
         r = [self put:into home:home op:XTIROpVLoad ty:vty a:[XTIROperand useWithValueId:av.valueId] b:nil];
         }
@@ -8714,7 +8887,7 @@ static BOOL escFloatPred(uint8_t p)
             XTIROperand* ix = kind == 2 ? [XTIROperand useWithValueId:_tripV.valueId] : ea.operands[1];
             [into addObject:[[XTIRInsn alloc] initWithOpcode:XTIROpElementAddr
                                                       result:av
-                                                    operands:@[ ea.operands[0], ix ]
+                                                    operands:@[ [self shared:ea.operands[0]], ix ]
                                                       dbgLoc:nil]];
             addr = [XTIROperand useWithValueId:av.valueId];
             }
@@ -9030,14 +9203,27 @@ static BOOL escFloatPred(uint8_t p)
             }
         else
             {
-            XTIROperand* lb = ea.operands[0];
+            NSUInteger k = [self addrKind:ea];
+            XTIROperand* lb = [self shared:(k == 5 ? [self rowBase:ea.operands[0]] : ea.operands[0])];
             XTIROperand* ix = ea.operands[1];
             XTIRType* lty = ea.result.type;
-            NSUInteger k = [self addrKind:ea];
             if (k == 1)
                 {
                 lLo = [self addrInt:lb ix:start ty:lty];
                 lHi = [self addrInt:lb ix:bound ty:lty];
+                }
+            else if (k == 4 || k == 5)
+                {
+                // a[i + j]: [start + c0, bound + n - 1).
+                XTIRType* xt = ivTy;
+                XTIRValue* lo = [self put:_pre home:_PH op:XTIROpAdd ty:xt a:start
+                                        b:[XTIROperand immIWithType:xt value:_tripC0]];
+                XTIROperand* tn = _tripNOp ? _tripNOp : [XTIROperand immIWithType:xt value:_tripN];
+                XTIRValue* hi0 = [self put:_pre home:_PH op:XTIROpAdd ty:xt a:bound b:tn];
+                XTIRValue* hi = [self put:_pre home:_PH op:XTIROpSub ty:xt a:[XTIROperand useWithValueId:hi0.valueId]
+                                        b:[XTIROperand immIWithType:xt value:1]];
+                lLo = [self addrInt:lb ix:[XTIROperand useWithValueId:lo.valueId] ty:lty];
+                lHi = [self addrInt:lb ix:[XTIROperand useWithValueId:hi.valueId] ty:lty];
                 }
             else if (k == 2)
                 {
@@ -9065,7 +9251,35 @@ static BOOL escFloatPred(uint8_t p)
                    : [self put:_pre home:_PH op:XTIROpAnd ty:b a:[XTIROperand useWithValueId:all.valueId]
                              b:[XTIROperand useWithValueId:ok.valueId]];
         }
+    // A uniform load's own slot: no store may reach it either.
+    for (NSNumber* v in [self uniLoadsInOrder])
+        {
+        XTIRInsn* d = _defOf[v];
+        XTIROperand* ad = d.operands[0];
+        XTIRType* at = _valOf[@(ad.valueId)].type;
+        XTIRValue* lLo = [self addrInt:ad ix:[XTIROperand immIWithType:w value:0] ty:at];
+        XTIRValue* lHi = [self addrInt:ad ix:[XTIROperand immIWithType:w value:1] ty:at];
+        XTIRValue* c1 = [self put:_pre home:_PH op:XTIROpICmp ty:b a:[XTIROperand useWithValueId:sHi.valueId]
+                                b:[XTIROperand useWithValueId:lLo.valueId] pred:XTIRICmpULE];
+        XTIRValue* c2 = [self put:_pre home:_PH op:XTIROpICmp ty:b a:[XTIROperand useWithValueId:lHi.valueId]
+                                b:[XTIROperand useWithValueId:sLo.valueId] pred:XTIRICmpULE];
+        XTIRValue* ok = [self put:_pre home:_PH op:XTIROpOr ty:b a:[XTIROperand useWithValueId:c1.valueId]
+                                b:[XTIROperand useWithValueId:c2.valueId]];
+        all = !all ? ok
+                   : [self put:_pre home:_PH op:XTIROpAnd ty:b a:[XTIROperand useWithValueId:all.valueId]
+                             b:[XTIROperand useWithValueId:ok.valueId]];
+        }
     return all;
+    }
+
+// The uniform loads in B's order (the port takes them from its set).
+- (NSArray<NSNumber*>*)uniLoadsInOrder
+    {
+    NSMutableArray<NSNumber*>* r = [NSMutableArray array];
+    for (XTIRInsn* n in _B.instructions)
+        if (n.result && [_uniLoads containsObject:@(n.result.valueId)])
+            [r addObject:@(n.result.valueId)];
+    return r;
     }
 
 // &base[ix] as an integer, made in PH.
@@ -9106,6 +9320,33 @@ static BOOL escFloatPred(uint8_t p)
     XTIRValue* viv = [self newVal:_ivPhi.result.type home:VH];
     _viv = viv;
     _VB = VB;
+    // Each uniform load read once, in PH, and its pointer casts.
+    _uniCopy = [NSMutableDictionary dictionary];
+    NSArray<NSNumber*>* ul = [self uniLoadsInOrder];
+    for (NSNumber* v in ul)
+        {
+        XTIRInsn* d = _defOf[v];
+        XTIRValue* cv = [self newVal:_valOf[v].type home:_PH];
+        XTIRValueId mem = (XTIRValueId)(_fn.paramTypes.count - 1);
+        XTIRInsn* ld = [[XTIRInsn alloc] initWithOpcode:XTIROpLoad
+                                                 result:cv
+                                               operands:@[ d.operands[0], [XTIROperand useWithValueId:mem] ]
+                                                 dbgLoc:nil];
+        ld.memoryResult = [self newVal:[XTIRType memoryType] home:_PH];
+        [_pre addObject:ld];
+        _uniCopy[v] = cv;
+        }
+    for (XTIRInsn* n in _B.instructions)
+        {
+        if (![self uniCast:n])
+            continue;
+        XTIRValue* src = _uniCopy[@(n.operands[0].valueId)];
+        XTIRValue* cc = [self put:_pre home:_PH op:XTIROpBitcast ty:n.result.type
+                                a:[XTIROperand useWithValueId:src.valueId] b:nil];
+        _uniCopy[@(n.result.valueId)] = cc;
+        }
+    if (ul.count > 0 && _store)
+        _guardApart = YES;
     _apart = _guardApart ? [self apartGuard] : nil;
     XTIRValue* vivNext = [self head:VH body:VB latch:VE exit:VX iv:viv];
     [self body:VB inner:VI iv:viv];
