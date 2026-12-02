@@ -4478,6 +4478,21 @@ BOOL pacIsOne(XTASTNode* _Nullable e)
            ((XTLiteralIntNode*)e).intValue == 1;
     }
 
+// A counted loop's step's 1: the literal, or the literal cast to an integer
+// type, `(u32)1` (#523). As the port.
+BOOL parStepIsOne(XTASTNode* _Nullable e)
+    {
+    if ([e isKindOfClass:[XTLiteralIntNode class]])
+        return ((XTLiteralIntNode*)e).intValue == 1;
+    if (![e isKindOfClass:[XTCastExprNode class]])
+        return NO;
+    XTCastExprNode* c = (XTCastExprNode*)e;
+    XTTypeKind k = c.castType.kind;
+    BOOL integer = k == XTTypeKindI8 || k == XTTypeKindU8 || k == XTTypeKindI16 || k == XTTypeKindU16 ||
+                   k == XTTypeKindI32 || k == XTTypeKindU32 || k == XTTypeKindI64 || k == XTTypeKindU64;
+    return integer && [c.operand isKindOfClass:[XTLiteralIntNode class]] && ((XTLiteralIntNode*)c.operand).intValue == 1;
+    }
+
 // A running total under --par-style=auto (#144): the loop's tree as the
 // `par :scan(op acc) { loop }` block the scan expansion makes of it
 // (parScanExpand), with the tests a written :scan's tokens get, read from
@@ -5253,14 +5268,12 @@ static XTForCStyleNode* _Nullable parAutoAscending(XTASTNode* node, XTVariableDe
     if ([inc isKindOfClass:[XTAssignExprNode class]])
         {
         XTAssignExprNode* a = (XTAssignExprNode*)inc;
-        stepOk = a.assignOp == XTAssignOpAdd && [a.rhs isKindOfClass:[XTLiteralIntNode class]] &&
-                 ((XTLiteralIntNode*)a.rhs).intValue == 1;
+        stepOk = a.assignOp == XTAssignOpAdd && parStepIsOne(a.rhs);
         if (!stepOk && a.assignOp == XTAssignOpAssign && [a.rhs isKindOfClass:[XTBinaryExprNode class]])
             {
             XTBinaryExprNode* b = (XTBinaryExprNode*)a.rhs;
             stepOk = b.op == XTBinaryOpAdd && [b.left isKindOfClass:[XTIdentifierNode class]] &&
-                     [((XTIdentifierNode*)b.left).identName isEqualToString:iv.varName] &&
-                     [b.right isKindOfClass:[XTLiteralIntNode class]] && ((XTLiteralIntNode*)b.right).intValue == 1;
+                     [((XTIdentifierNode*)b.left).identName isEqualToString:iv.varName] && parStepIsOne(b.right);
             }
         }
     else if ([inc isKindOfClass:[XTPostfixExprNode class]])
@@ -7037,14 +7050,13 @@ static XTForCStyleNode* _Nullable parFuseLoop(XTBlockNode* body)
     if ([inc isKindOfClass:[XTAssignExprNode class]])
         {
         XTAssignExprNode* s = (XTAssignExprNode*)inc;
-        BOOL one = [s.rhs isKindOfClass:[XTLiteralIntNode class]] && ((XTLiteralIntNode*)s.rhs).intValue == 1;
+        BOOL one = parStepIsOne(s.rhs);
         if (s.assignOp == XTAssignOpAdd && one && isIv(s.lhs))
             stepOk = YES;
         else if (s.assignOp == XTAssignOpAssign && isIv(s.lhs) && [s.rhs isKindOfClass:[XTBinaryExprNode class]])
             {
             XTBinaryExprNode* b = (XTBinaryExprNode*)s.rhs;
-            stepOk = b.op == XTBinaryOpAdd && isIv(b.left) && [b.right isKindOfClass:[XTLiteralIntNode class]] &&
-                     ((XTLiteralIntNode*)b.right).intValue == 1;
+            stepOk = b.op == XTBinaryOpAdd && isIv(b.left) && parStepIsOne(b.right);
             }
         }
     else if ([inc isKindOfClass:[XTPostfixExprNode class]])
