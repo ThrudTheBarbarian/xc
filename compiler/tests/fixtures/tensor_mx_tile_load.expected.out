@@ -1,0 +1,13 @@
+9 tensors, 5 after combining
+  norm: f32 [1, 8]
+  a: fp8block [300, 200]
+  b: fp8block32 [130, 260]
+  c.weight: mx<f8, 32 x 32, scale: e8m0> [70, 96]
+  d: mxfp8 [4, 64]
+combined: 0 mismatches
+weight_block_size [128, 128]
+with the config: fp8block
+Tensor.mx: fp8block32
+Tensor.mxTiles: mx<f8, 32 x 32, scale: e8m0>
+error: Tensor.mx('a', 'a_scale_inv'): elements F8_E4M3 [300, 200] do not match scales BF16 [3, 2] in tiles of 64 x 64: elements [..., r, c] take scales [..., r / 64, c / 64] rounded up
+storages left: 0

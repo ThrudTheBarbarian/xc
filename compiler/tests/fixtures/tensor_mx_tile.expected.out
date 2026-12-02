@@ -1,0 +1,20 @@
+f8 4 x 3, e8m0 (the default): 0 mismatches
+f8 4 x 3, bf16: 0 mismatches
+f8 4 x 3, f16: 0 mismatches
+f8 4 x 3, f32: 0 mismatches
+f8:pack(e5m2) 5 x 2, bf16: 0 mismatches
+f4 3 x 4, f32: 0 mismatches
+f4 3 x 3, ue8m0: 0 mismatches
+i8 2 x 8, f16: 0 mismatches
+fp8block 260 x 300: 0 mismatches
+fp8block32 260 x 300: 0 mismatches
+mx<f8, 32 x 32> 260 x 300: 0 mismatches
+fp8block scales 3 x 3, elements 260 x 300
+reads: 0 mismatches
+writes: 0 mismatches
+views: 0 mismatches
+expressions: 0 mismatches
+3-D scales 2 x 3 x 2
+3-D: 0 mismatches
+matmul: 0 mismatches
+q1[1, 5] -2.270099e-08 fb[200, 250] 1.788139e-06 qi[3, 9] -2.360903e-06

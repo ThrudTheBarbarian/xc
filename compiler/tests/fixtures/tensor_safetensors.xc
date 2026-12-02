@@ -380,8 +380,8 @@ void blockScaled(void)
     d.appendByte(127);
     d.appendByte(129);
     // An MXFP8 checkpoint's pair, `u` and `u_scale_inv` (U8, one per 32):
-    // combined. A block-wise FP8 pair, `b` with a BF16 `b_scale_inv` (one per
-    // 128 x 128 tile): left as it is.
+    // combined. A block-FP8 pair, `b` with a BF16 `b_scale_inv` of one scale
+    // per tile: combined into tiles, the tile the shapes say (64 x 64).
     for (u32 k = 0; k < 64; k++)
         d.appendByte((u8)k);
     d.appendByte(128);
@@ -420,8 +420,9 @@ void blockScaled(void)
         Stdio.printf("  %s %s: v[0, 8] %f v[0, 40] %f\n", v.name().cString(), v.elementType().cString(), (f64)v8[0, 8],
                      (f64)v8[0, 40]);
         tensor<mxfp8, 2> uq = get(w, "u").as<mxfp8, 2>();
-        Stdio.printf("  u %s: u[0, 8] %f u[0, 40] %f; b %s, b_scale_inv %s\n", get(w, "u").elementType().cString(),
-                     (f64)uq[0, 8], (f64)uq[0, 40], get(w, "b").dtype().cString(), get(w, "b_scale_inv").dtype().cString());
+        tensor<mx<f8, 64 x 64, scale: bf16>, 2> bq = get(w, "b").as<mx<f8, 64 x 64, scale: bf16>, 2>();
+        Stdio.printf("  u %s: u[0, 8] %f u[0, 40] %f; b %s: b[1, 44] %f\n", get(w, "u").elementType().cString(), (f64)uq[0, 8],
+                     (f64)uq[0, 40], get(w, "b").elementType().cString(), (f64)bq[1, 44]);
         }
     catch (TensorError err)
         {
