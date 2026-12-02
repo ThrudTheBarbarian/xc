@@ -15,7 +15,9 @@
 // laned, and must give the scalar answer called with out = in + 1 too.
 // convv() is a convolution over std::vectors (clang reloads x's data pointer
 // every outer trip and addresses x[i + k] as (x + i)[k]); convp() the same
-// through pointers, called apart and with out overlapping x.
+// through pointers, called apart and with out overlapping x. castrow() reads
+// ((float*)((char*)x + 4*i))[k]: the row address and the inner index count
+// in different units, so it is never laned.
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -151,6 +153,17 @@ static void convp(float* out, const float* x, const float* w, size_t n, size_t k
         out[i] = s;
         }
     }
+static void castrow(const std::vector<float>& x, const std::vector<float>& w, std::vector<float>& out)
+    {
+    for (size_t i = 0; i < out.size(); i++)
+        {
+        const float* row = (const float*)((const char*)x.data() + 4 * i);
+        float s = 0.0f;
+        for (size_t k = 0; k < w.size(); k++)
+            s = s + w[k] * row[k];
+        out[i] = s;
+        }
+    }
 static unsigned fold(const float* v, size_t n)
     {
     // The bits of every value, so the comparison is exact.
@@ -206,6 +219,8 @@ int main(int argc, char** argv)
     p3 = p3 * 31u + fold(co.data(), 500);
     convp(cx.data() + 2, cx.data(), cw.data(), 400, 16);
     p3 = p3 * 31u + fold(cx.data(), 600);
+    castrow(cx, cw, co);
+    p3 = p3 * 31u + fold(co.data(), 500);
     size_t n = argc > 1 ? (size_t)strtoull(argv[1], 0, 10) : (size_t)1000003;
     std::printf("%u %u %u %u %u %u %u\n", sum, odd, s2, p1, p2, p3, count(n));
     return 0;

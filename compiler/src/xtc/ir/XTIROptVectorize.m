@@ -8003,7 +8003,8 @@ static BOOL escWide64(XTIRType* t)
         return 0;
     XTIROperand *base = ea.operands[0], *ix = ea.operands[1];
     // (x + i)[j]: kind 5, a[i + j] by another route.
-    if (ix.kind == XTIROperandKindUse && [self rowBase:base])
+    if (ix.kind == XTIROperandKindUse && [self rowBase:base]
+        && [ea.result.type isEqual:_valOf[@(base.valueId)].type])
         {
         for (XTIRInsn* p in _T0.phiNodes)
             if (p.result.valueId == ix.valueId && _valOf[@(ix.valueId)].type.kind == _ivPhi.result.type.kind)
@@ -8114,6 +8115,11 @@ static BOOL escWide64(XTIRType* t)
         return nil;
     XTIROperand *p = d.operands[0], *ix = d.operands[1];
     if (ix.kind != XTIROperandKindUse || ix.valueId != _ivPhi.result.valueId || ![self sharedBase:p])
+        return nil;
+    // &P[i] counts in P's elements: the same pointer type, so (x + i)[k]
+    // indexes x itself and i + k is one element count. As the port.
+    XTIRType* pt = _valOf[@(p.valueId)].type;
+    if (!pt || ![d.result.type isEqual:pt])
         return nil;
     return p;
     }
