@@ -481,7 +481,7 @@ class Gen:
         for _ in range(r.randint(1, 3)):
             k = self.npar; self.npar += 1
             n = r.choice([64, 1000, 5000, 100000])
-            shape = r.choice(["map", "map", "reduce", "hist", "grid", "ptr", "ptr"])
+            shape = r.choice(["map", "map", "reduce", "hist", "grid", "ptr", "ptr", "f2i", "f2i"])
             # Half the blocks ask for the GPU, so a kernel runs where there is
             # one whatever auto would choose; with none, the block runs on the CPU.
             dev = " :device(gpu)" if r.random() < 0.5 else ""
@@ -548,6 +548,27 @@ class Gen:
                         f"    for (u32 i in 0..{n}) : serial {wr(f'pzpq{k}')}",
                         f"    u32 pzb{k} = (u32)0; u32 pzc{k} = (u32)0;",
                         f"    for (u32 i in 0..{n * 3}) {{ if (pzpg{k}[i] != pzpq{k}[i]) pzb{k} = pzb{k} + (u32)1; pzc{k} = pzc{k} * (u32)31 + pzpg{k}[i]; }}"]
+            elif shape == "f2i":
+                # Float to integer on the device: a float beyond the type's
+                # range saturates to its end and a NaN gives 0, on the CPU and
+                # on every GPU (owner ruling 2026-12-01). The inputs mix NaN,
+                # both infinities, values far outside every integer type and
+                # ordinary ones, at a scale that puts many beyond the type.
+                ty = r.choice([U32, ("i32", 32, True), ("i16", 16, True), ("u16", 16, False), ("u8", 8, False), ("i8", 8, True)])
+                scale = r.choice(["0.001", "1.0", "1000.0", "1.0e7", "3.0e9"])
+                mul = r.choice(["1.0", "0.5", "-2.0", "65536.0"])
+                pre += [f"f32 pzf{k}[{n}];", f"{ty[0]} pzd{k}[{n}];", f"{ty[0]} pzq{k}[{n}];", f"f32 pzz{k} = 0.0;"]
+                out += [f"    for (u32 si in 0..{n}) : serial {{ u32 m = si % (u32)13; "
+                        f"if (m == (u32)0) pzf{k}[si] = pzz{k} / pzz{k}; "
+                        f"else if (m == (u32)1) pzf{k}[si] = (f32)1.0 / pzz{k}; "
+                        f"else if (m == (u32)2) pzf{k}[si] = (f32)-1.0 / pzz{k}; "
+                        f"else pzf{k}[si] = (f32)((i32)({src}[si] * (u32)2654435761)) * (f32){scale}; }}",
+                        f"    par pzm{k}{dev} {{",
+                        f"        for (u32 i in 0..{n}) pzd{k}[i] = ({ty[0]})(pzf{k}[i] * (f32){mul});",
+                        "    }",
+                        f"    for (u32 i in 0..{n}) : serial pzq{k}[i] = ({ty[0]})(pzf{k}[i] * (f32){mul});",
+                        f"    u32 pzb{k} = (u32)0; u32 pzc{k} = (u32)0;",
+                        f"    for (u32 i in 0..{n}) {{ if (pzd{k}[i] != pzq{k}[i]) pzb{k} = pzb{k} + (u32)1; pzc{k} = pzc{k} * (u32)31 + (u32)pzd{k}[i]; }}"]
             else:  # grid
                 w = r.choice([8, 33, 256]); h = r.choice([4, 17, 100])
                 pre += [f"u32 pzgd{k}[{w * h}];"]
