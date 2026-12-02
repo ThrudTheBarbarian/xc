@@ -341,11 +341,16 @@ class Gen:
             if kind == "ptr": return f"(*{r.choice(ptrs)[0]})"
             if scope and r.random() < 0.3:  return f"({ty[0]}){r.choice(scope)[0]}"
             return f"({ty[0]}){self.lit(ty)}"
-        if self.fvars and not self.in_par and r.random() < 0.06:  # a float converted, kept in range
-            # An out-of-range conversion is 0 on arm64/x86-64 (spec §3.1) and
-            # saturates to the end on wasm32 (types.md): with the owner until
-            # ruled, so the value is clamped into [-100, 100] first.
-            return f"({ty[0]})(fin((f64)({self.fexpr(scope, r.choice(self.FTYPES), depth - 1)})))"
+        if self.fvars and not self.in_par and r.random() < 0.06:  # a float converted
+            # A float beyond the integer type's range saturates to its end and
+            # a NaN gives 0 on every CPU target (owner ruling 2026-12-01), so
+            # half the conversions take the value as it comes. The other half
+            # clamp it into [-100, 100] first, which keeps ordinary in-range
+            # results common. par bodies stay clamped until the GPUs follow.
+            fe = self.fexpr(scope, r.choice(self.FTYPES), depth - 1)
+            if r.random() < 0.5:
+                return f"({ty[0]})((f64)({fe}))"
+            return f"({ty[0]})(fin((f64)({fe})))"
         if self.f_casts and r.random() < 0.16:
             e = self.cast_expr(scope, ty, depth)
             if e is not None:
