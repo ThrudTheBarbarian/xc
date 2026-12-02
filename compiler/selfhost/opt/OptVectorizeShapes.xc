@@ -292,6 +292,21 @@
         return o;
         }
 
+    // B's uniform loads in B's order (a Set's own order follows its hash, a
+    // pointer's, and would make the PH copies and guard terms differ run to
+    // run).
+    final Array* escUniLoadsInOrder(void)
+        {
+        Array* out = new Array();
+        for (u32 i = (u32)0; i < _esB.insns().count(); i = i + (u32)1)
+            {
+            IRInsn* n = (IRInsn*)_esB.insns().get(i);
+            if (n.res() != (IRValue*)0 && _esUniLoads.contains((Hashable*)n.res()))
+                out.add((Object*)n.res());
+            }
+        return out;
+        }
+
     // A base the lanes share: invariant, or one of B's uniform loads.
     final bool escSharedBase(IROperand* base)
         {
