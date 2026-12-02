@@ -3593,7 +3593,19 @@ class LlvmReader
                     contract = true;
                     continue;
                     }
-                if (eat("nsw") || eat("nuw") || eat("exact") || eat("disjoint") || eat("nnan")
+                // `or disjoint`: no bit set in both, so the same value as an
+                // Add -- the index form xc lowers (clang's -O1 writes i*M + k,
+                // M a power of two, as (i << s) | k), which the optimiser's
+                // affine matchers take. Bit by bit and lane by lane, so a
+                // vector or an i1 `or disjoint` is its Add too. A plain `or`
+                // stays an Or; eat() takes the flag only as a whole word.
+                if (eat("disjoint"))
+                    {
+                    if (bin.equals(String.withCString("Or")))
+                        bin = String.withCString("Add");
+                    continue;
+                    }
+                if (eat("nsw") || eat("nuw") || eat("exact") || eat("nnan")
                     || eat("ninf") || eat("nsz") || eat("arcp") || eat("afn") || eat("reassoc"))
                     continue;
                 break;

@@ -61,6 +61,20 @@ for O in -O0 -O2; do
     [ "$("$W/xx")" = "$("$W/xref")" ] || { echo "FAIL c-reads: cplx.c $O gives '$("$W/xx")', clang's '$("$W/xref")'"; fail=1; }
     grep -q 'left to clang' "$W/xb" && { echo "FAIL c-reads: cplx.c $O left to clang:"; grep 'because of' "$W/xb" | head -2; fail=1; }
 done
+# disjoint.c: i * 16 + k as clang -O1 writes it, `or disjoint (shl i, 4), k`,
+# read as an Add; the index is both an address and a printed value. Built
+# at -O0 and -O2, and from clang's -O1 IR, where the `or disjoint` is.
+D=tests/par/c-reads/disjoint.c
+clang -O2 -o "$W/dref" "$D" && clang -O1 -S -emit-llvm -fno-discard-value-names -o "$W/disjoint.ll" "$D" \
+    || { echo "FAIL c-reads: clang does not build disjoint.c"; exit 1; }
+grep -q 'or disjoint' "$W/disjoint.ll" || { echo "FAIL c-reads: clang's IR for disjoint.c has no or disjoint"; fail=1; }
+for how in -O0 -O2 ll; do
+    if [ $how = ll ]; then env XC_C_LL="$W/disjoint.ll" XC_C_TRACE=1 "$XC" -q -O2 -H . -o "$W/dx" "$D" > "$W/db" 2>&1
+    else XC_C_TRACE=1 "$XC" -q $how -H . -o "$W/dx" "$D" > "$W/db" 2>&1; fi \
+        || { echo "FAIL c-reads: disjoint.c ($how) does not build"; grep -v warning "$W/db" | head -3; fail=1; continue; }
+    [ "$("$W/dx")" = "$("$W/dref")" ] || { echo "FAIL c-reads: disjoint.c ($how) gives '$("$W/dx")', clang's '$("$W/dref")'"; fail=1; }
+    grep -q 'left to clang' "$W/db" && { echo "FAIL c-reads: disjoint.c ($how) left to clang:"; grep 'because of' "$W/db" | head -2; fail=1; }
+done
 # hoist.c: a loop's constant moved to its preheader, read only where the
 # preheader dominates (the tail after the loop is reached around it).
 K=tests/par/c-reads/hoist.c
