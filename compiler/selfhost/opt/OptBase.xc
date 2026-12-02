@@ -2052,6 +2052,7 @@ class BeFact : Object
     // Defining instruction per value, so the alias test can look through a
     // pointer to the FieldAddr that produced it.
     Map* _cseDefOf;
+    Set* _cseKeepProducts;   // products a `contract` add reads: never merged (each fuses into its own add)
 
     bool _cseCrossBlock;
     IRModule* _dcModule;     // dead-code: the module deadCode() walks (asm bodies), else 0

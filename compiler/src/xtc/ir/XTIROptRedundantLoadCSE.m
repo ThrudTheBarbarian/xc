@@ -297,6 +297,19 @@ static XTIRInsn* rebuiltInsn(XTIRInsn* insn, NSArray<XTIROperand*>* newOps)
     // the order the IR text lists the blocks. A predecessor that has not been
     // processed yet simply contributes nothing, which costs an opportunity and
     // never correctness.
+    // A product an add marked contract reads (clang's llvm.fmuladd, as the C
+    // reader gives it) is that add's own: two with the same operands are two
+    // fused multiply-adds, each rounding once; merged they would be one rounded
+    // product neither add could fuse. As the port's _cseKeepProducts.
+    NSMutableSet<NSNumber*>* keepProducts = [NSMutableSet set];
+    for (XTIRBlock* bb in fn.blocks)
+        for (XTIRInsn* n in bb.instructions)
+            if ((n.opcode == XTIROpFAdd || n.opcode == XTIROpFSub || n.opcode == XTIROpVAdd || n.opcode == XTIROpVSub)
+                && n.predicate == XTIRFpContract)
+                for (XTIROperand* o in n.operands)
+                    if (o.kind == XTIROperandKindUse)
+                        [keepProducts addObject:@(o.valueId)];
+
     NSMutableDictionary<NSValue*, NSDictionary<NSString*, NSNumber*>*>* outPure = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSValue*, NSDictionary*>* outLoaded = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSValue*, NSMutableArray<XTIRBlock*>*>* predsOf =
@@ -409,6 +422,10 @@ static XTIRInsn* rebuiltInsn(XTIRInsn* insn, NSArray<XTIROperand*>* newOps)
             {
             XTIROpcode op = insn.opcode;
             if (keepSplats && op == XTIROpVSplat)
+                continue;
+
+            if ((op == XTIROpFMul || op == XTIROpVMul) && insn.result
+                && [keepProducts containsObject:@(insn.result.valueId)])
                 continue;
 
             // ── Pure-op CSE ──────────────────────────────────────────
