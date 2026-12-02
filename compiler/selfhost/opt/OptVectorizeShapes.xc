@@ -197,7 +197,8 @@
         IROperand* base = (IROperand*)ea.ops().get((u32)0);
         IROperand* ix = (IROperand*)ea.ops().get((u32)1);
         // (x + i)[j]: kind 5, a[i + j] by another route.
-        if (ix.kind() == (u8)OPK_USE && self.escRowBase(base) != (IROperand*)0)
+        if (ix.kind() == (u8)OPK_USE && self.escRowBase(base) != (IROperand*)0
+            && ea.res().ty().equals(base.val().ty()))
             {
             for (u32 i = (u32)0; i < _esT0.phis().count(); i = i + (u32)1)
                 if (((IRInsn*)_esT0.phis().get(i)).res() == ix.val()
@@ -331,6 +332,10 @@
         IROperand* p = (IROperand*)d.ops().get((u32)0);
         IROperand* ix = (IROperand*)d.ops().get((u32)1);
         if (ix.kind() != (u8)OPK_USE || ix.val() != _esIvPhi.res() || !self.escSharedBase(p))
+            return (IROperand*)0;
+        // &P[i] counts in P's elements: the same pointer type, so (x + i)[k]
+        // indexes x itself and i + k is one element count.
+        if (p.val().ty() == (String*)0 || !d.res().ty().equals(p.val().ty()))
             return (IROperand*)0;
         return p;
         }

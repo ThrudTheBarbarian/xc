@@ -49,6 +49,9 @@ if "$XC" -q -O3 -std=c++17 --par-style=cpu -H . -S -o "$W/x.s" "$F" > "$W/b" 2>&
         grep -Eq "ZL[0-9]+${fn}[^[:space:]]*_esc" "$W/x.s" \
             || { echo "FAIL cpp-escape: $fn's outer loop is not laned"; fail=1; }
     done
+    # castrow's row address and inner index count in different units.
+    ! grep -Eq "ZL[0-9]+castrow[^[:space:]]*_esc" "$W/x.s" \
+        || { echo "FAIL cpp-escape: castrow's outer loop is laned (a width-changing cast between its row address and its index)"; fail=1; }
     # shift's in[i + 1] has no range the guard could check: never laned.
     ! grep -Eq "ZL[0-9]+shift[^[:space:]]*_esc" "$W/x.s" \
         || { echo "FAIL cpp-escape: shift's outer loop is laned (its read in[i + 1] cannot be checked apart)"; fail=1; }
