@@ -505,12 +505,14 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
                 break;
             default: return NO;
             }
-        // An accuracy block's product through an integer OR with a 0 the
-        // shader compiler cannot see: WGSL lets it contract a*b + c into an
-        // FMA, and a browser's compiler reassociates float operations too, so
-        // only an integer operation keeps the product rounded on its own.
-        if (i.opcode == XTIROpFMul && !self.fast)
-            [self wgSet:i to:[NSString stringWithFormat:@"bitcast<f32>(bitcast<u32>(%@ * %@) | xc_zero)", a, b]];
+        // An accuracy block's product, sum and difference through an integer
+        // OR with a 0 the shader compiler cannot see: WGSL lets it contract
+        // a*b + c into an FMA, and a browser's compiler reassociates float
+        // operations too (Metal's fast math regrouped a reduction's running
+        // sum, #967), so only an integer operation keeps each one rounded on
+        // its own, in source order. As the port.
+        if ((i.opcode == XTIROpFMul || i.opcode == XTIROpFAdd || i.opcode == XTIROpFSub) && !self.fast)
+            [self wgSet:i to:[NSString stringWithFormat:@"bitcast<f32>(bitcast<u32>(%@ %@ %@) | xc_zero)", a, op, b]];
         else
             [self wgSet:i to:[NSString stringWithFormat:@"(%@ %@ %@)", a, op, b]];
         return YES;
