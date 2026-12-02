@@ -289,6 +289,32 @@ class Types
             return String.withCString("mxint8");
         Array* parts = elem.substringFromByte((u32)3).splitOnByte((u8)'$');
         u32 n = parts.count();
+        // A tile-scaled name, `mx$<E>$<R>x<C>$s<S>`.
+        if (elem.equals(String.withCString("mx$f8$128x128$sbf16")))
+            return String.withCString("fp8block");
+        if (elem.equals(String.withCString("mx$f8$128x128$sf32")))
+            return String.withCString("fp8block32");
+        if (n >= (u32)3 && ((String*)parts.get(n - (u32)1)).hasPrefix(String.withCString("s"))
+            && ((String*)parts.get(n - (u32)2)).byteIndexOf(String.withCString("x")) != String.notFound())
+            {
+            String* sc = ((String*)parts.get(n - (u32)1)).substringFromByte((u32)1);
+            String* rcs = (String*)parts.get(n - (u32)2);
+            String* rc = String.withCString("");
+            for (u32 k = (u32)0; k < rcs.byteLength(); k = k + (u32)1)
+                {
+                if (rcs.byteAt(k) == (u8)'x')
+                    rc.appendCString(" x ");
+                else
+                    rc.appendByte(rcs.byteAt(k));
+                }
+            String* te = String.withString((String*)parts.get(0));
+            for (u32 k = (u32)1; k + (u32)2 < n; k = k + (u32)1)
+                {
+                te.appendByte((u8)'$');
+                te.append((String*)parts.get(k));
+                }
+            return String.withFormat("mx<%s, %s, scale: %s>", te.cString(), rc.cString(), sc.cString());
+            }
         String* axis = (String*)0;
         if (n >= (u32)3 && ((String*)parts.get(n - (u32)1)).hasPrefix(String.withCString("a")))
             {

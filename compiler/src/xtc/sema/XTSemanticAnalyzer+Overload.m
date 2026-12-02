@@ -4101,6 +4101,20 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
             node.resolvedType = [XTType u8Type];
             return;
             }
+        // A tile-scaled tensor's scales cover tiles of its last two
+        // dimensions: it takes no transpose() or permute(…) yet.
+        if ([className hasPrefix:@"__tensor_mx_"] && [className rangeOfString:@"x"].location != NSNotFound &&
+            [[className componentsSeparatedByString:@"_"][[className componentsSeparatedByString:@"_"].count - 2] hasPrefix:@"s"] &&
+            ([mn isEqualToString:@"transpose"] || [mn isEqualToString:@"permute"]))
+            {
+            [self.diagnostics emitError:[NSString stringWithFormat:@"the tile-scaled tensor '%@' takes no %@() yet: its scales cover "
+                                                                   @"tiles of its last two dimensions; convert it first, as in "
+                                                                   @"(tensor<f32, %@>)x",
+                                                                   className, mn, [className substringFromIndex:className.length - 1]]
+                                     at:node.location];
+            node.resolvedType = [XTType u8Type];
+            return;
+            }
         if ([className hasPrefix:@"__tensor_mx_"] && [@[ @"view", @"reshape", @"broadcast" ] containsObject:mn])
             {
             [self.diagnostics emitError:[NSString stringWithFormat:@"the block-scaled tensor '%@' takes no %@() yet: copy() it, or "

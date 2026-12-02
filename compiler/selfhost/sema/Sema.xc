@@ -6954,7 +6954,14 @@ class Sema
         for (u32 i = (u32)0; i < args.count(); i = i + (u32)1)
             ops.add(args.get(i));
         Node* call = opPick(shape, String.withCString("[..]"), ops, n, cls, (Node*)0);
-        if (call == 0 && !_opAmbig)
+        Array* np = cls.name().splitOnByte((u8)'_');
+        u32 pl = pattern.byteLength();
+        if (call == 0 && !_opAmbig && cls.name().hasPrefix(String.withCString("__tensor_mx_")) && np.count() >= (u32)4
+            && ((String*)np.get(np.count() - (u32)2)).hasPrefix(String.withCString("s")) && pl >= (u32)2
+            && (pattern.byteAt(pl - (u32)1) == (u8)'i' || pattern.byteAt(pl - (u32)2) == (u8)'i'))
+            _errorAt(String.withFormat("a slice of the tile-scaled tensor '%s' keeps its last two dimensions as ranges, which its tiles cover; convert it first, as in (tensor<f32, %lu>)x",
+                                       cls.name().cString(), pl), n);
+        else if (call == 0 && !_opAmbig)
             _errorAt(String.withFormat("'%s' has no slice '%s'", cls.name().cString(), pattern.cString()), n);
         if (call != 0 && cls.name().hasPrefix(String.withCString("__tensor_mx_")) && !tensorMxSliceWarn(n, cls.name(), pattern, args)
             && (_tensorMxWrite || n == _tensorMxWriteNode))
@@ -6987,6 +6994,8 @@ class Sema
         if (c < (u32)4)
             return false;
         u32 rank = pattern.byteLength();
+        if (((String*)parts.get(c - (u32)2)).hasPrefix(String.withCString("s")))
+            return tensorMxTileSliceWarn(n, name, pattern, args, (String*)parts.get(c - (u32)3));
         u32 A = rank - (u32)1;
         u32 bi = c - (u32)2;
         String* ap = (String*)parts.get(c - (u32)2);
@@ -7041,6 +7050,68 @@ class Sema
         else if (copies)
             _warnAt(String.withCString(""), String.withFormat("this slice of '%s' does not start and end on its blocks of %s along dimension %lu, so it copies the elements into new blocks, which can round them again",
                                                               name.cString(), String.withI64(B).cString(), A), n);
+        return copies;
+        }
+
+    // A slice of a tile-scaled tensor (`__tensor_mx_<E>_<R>x<C>_s<S>_<N>`)
+    // keeps its last two dimensions as ranges, and is a view when they start
+    // and end on tile boundaries, otherwise a copy into new tiles. As the
+    // reference's tensorMxTileSliceWarn (which explains).
+    bool tensorMxTileSliceWarn(Node* n, String* name, String* pattern, Array* args, String* tile)
+        {
+        Array* rc = tile.splitOnByte((u8)'x');
+        if (rc.count() != (u32)2)
+            return false;
+        i64 side0 = (i64)0;
+        i64 side1 = (i64)0;
+        String* r0 = (String*)rc.get(0);
+        String* r1 = (String*)rc.get(1);
+        for (u32 k = (u32)0; k < r0.byteLength(); k = k + (u32)1)
+            side0 = side0 * (i64)10 + (i64)(r0.byteAt(k) - (u8)'0');
+        for (u32 k = (u32)0; k < r1.byteLength(); k = k + (u32)1)
+            side1 = side1 * (i64)10 + (i64)(r1.byteAt(k) - (u8)'0');
+        u32 rank = pattern.byteLength();
+        bool copies = false;
+        u32 ai = (u32)0;
+        for (u32 k = (u32)0; k < rank; k = k + (u32)1)
+            {
+            u8 p = pattern.byteAt(k);
+            if (p == (u8)'i')
+                {
+                ai = ai + (u32)1;
+                continue;
+                }
+            Node* lo = (Node*)0;
+            Node* hi = (Node*)0;
+            if ((p == (u8)'r' || p == (u8)'R' || p == (u8)'f') && ai < args.count())
+                {
+                lo = (Node*)args.get(ai);
+                ai = ai + (u32)1;
+                }
+            if ((p == (u8)'r' || p == (u8)'R' || p == (u8)'t' || p == (u8)'T') && ai < args.count())
+                {
+                hi = (Node*)args.get(ai);
+                ai = ai + (u32)1;
+                }
+            if (k + (u32)2 < rank)
+                continue;
+            i64 B = side0;
+            if (k + (u32)1 == rank)
+                B = side1;
+            if (lo != 0 && lo.kind() == (u16)nkInt && !lo.nilLit() && lo.num() % B != (i64)0)
+                copies = true;
+            i64 incl = (i64)0;
+            if (p == (u8)'R' || p == (u8)'T')
+                incl = (i64)1;
+            if (hi != 0 && hi.kind() == (u16)nkInt && !hi.nilLit() && (hi.num() + incl) % B != (i64)0)
+                copies = true;
+            }
+        if (copies && (_tensorMxWrite || n == _tensorMxWriteNode))
+            _errorAt(String.withFormat("this slice of '%s' is written, but it does not start and end on its tiles of %s x %s: a write re-rounds whole tiles, so write a slice of whole tiles",
+                                       name.cString(), String.withI64(side0).cString(), String.withI64(side1).cString()), n);
+        else if (copies)
+            _warnAt(String.withCString(""), String.withFormat("this slice of '%s' does not start and end on its tiles of %s x %s, so it copies the elements into new tiles, which can round them again",
+                                                              name.cString(), String.withI64(side0).cString(), String.withI64(side1).cString()), n);
         return copies;
         }
 
@@ -9173,6 +9244,18 @@ class Sema
                 {
                 _errorAt(String.withFormat("the block-scaled tensor '%s' keeps its elements and its scales apart, so it has no %s(); elements() and scales() give each as a tensor",
                                            owner.cString(), n.name().cString()), n);
+                n.setTy(String.withCString("u8"));
+                return;
+                }
+            // A tile-scaled tensor's scales cover tiles of its last two
+            // dimensions: it takes no transpose() or permute(…) yet.
+            Array* op = owner.splitOnByte((u8)'_');
+            if (mx && owner.byteIndexOf(String.withCString("x")) != String.notFound()
+                && ((String*)op.get(op.count() - (u32)2)).hasPrefix(String.withCString("s"))
+                && (_isOp(n.name(), "transpose") || _isOp(n.name(), "permute")))
+                {
+                _errorAt(String.withFormat("the tile-scaled tensor '%s' takes no %s() yet: its scales cover tiles of its last two dimensions; convert it first, as in (tensor<f32, %s>)x",
+                                           owner.cString(), n.name().cString(), owner.substringFromByte(owner.byteLength() - (u32)1).cString()), n);
                 n.setTy(String.withCString("u8"));
                 return;
                 }

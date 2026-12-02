@@ -1276,7 +1276,15 @@ static BOOL XTSubscriptHasRange(XTASTNode* node)
     BOOL ambiguous = NO;
     XTMethodCallExprNode* call = [self operatorPickForShape:shape spelling:@"[..]" operands:ops at:node.location
                                                        left:cls right:nil ambiguous:&ambiguous];
-    if (!call && !ambiguous)
+    NSArray<NSString*>* np = [n componentsSeparatedByString:@"_"];
+    if (!call && !ambiguous && [n hasPrefix:@"__tensor_mx_"] && np.count >= 4 && [np[np.count - 2] hasPrefix:@"s"] &&
+        pattern.length >= 2 && ([pattern characterAtIndex:pattern.length - 1] == 'i' || [pattern characterAtIndex:pattern.length - 2] == 'i'))
+        [self.diagnostics emitError:[NSString stringWithFormat:@"a slice of the tile-scaled tensor '%@' keeps its last two dimensions "
+                                                               @"as ranges, which its tiles cover; convert it first, as in "
+                                                               @"(tensor<f32, %lu>)x",
+                                                               n, (unsigned long)pattern.length]
+                                 at:node.location];
+    else if (!call && !ambiguous)
         [self.diagnostics emitError:[NSString stringWithFormat:@"'%@' has no slice '%@'", n, pattern] at:node.location];
     if (call && [n hasPrefix:@"__tensor_mx_"] && ![self tensorMxSliceWarn:node cls:n pattern:pattern args:args] &&
         (self.tensorMxWrite || node == self.tensorMxWriteNode))
@@ -1310,6 +1318,8 @@ static BOOL XTSubscriptHasRange(XTASTNode* node)
     if (c < 4)
         return NO;
     NSInteger rank = (NSInteger)pattern.length;
+    if ([parts[c - 2] hasPrefix:@"s"])
+        return [self tensorMxTileSliceWarn:node cls:n pattern:pattern args:args tile:parts[c - 3]];
     NSInteger A = rank - 1;
     NSUInteger bi = c - 2;
     if ([parts[c - 2] hasPrefix:@"a"])
@@ -1358,6 +1368,62 @@ static BOOL XTSubscriptHasRange(XTASTNode* node)
                                                                  @"along dimension %ld, so it copies the elements into new "
                                                                  @"blocks, which can round them again",
                                                                  n, (long long)B, (long)A]
+                             category:XTWarnNone
+                                   at:node.location];
+    return copies;
+    }
+
+/****************************************************************************\
+|* A slice of a tile-scaled tensor (`__tensor_mx_<E>_<R>x<C>_s<S>_<N>`) keeps
+|* its last two dimensions as ranges (an index there has no slice), and is a
+|* view when they start and end on tile boundaries, otherwise a copy into
+|* new tiles: a warning where a constant bound shows it, an error where the
+|* slice is written. As the port's tensorMxTileSliceWarn.
+\****************************************************************************/
+- (BOOL)tensorMxTileSliceWarn:(XTASTNode*)node cls:(NSString*)n pattern:(NSString*)pattern args:(NSArray<XTASTNode*>*)args tile:(NSString*)tile
+    {
+    NSArray<NSString*>* rc = [tile componentsSeparatedByString:@"x"];
+    if (rc.count != 2)
+        return NO;
+    int64_t side[2] = { rc[0].longLongValue, rc[1].longLongValue };
+    NSInteger rank = (NSInteger)pattern.length;
+    BOOL copies = NO;
+    NSUInteger ai = 0;
+    for (NSInteger k = 0; k < rank; k++)
+        {
+        unichar p = [pattern characterAtIndex:(NSUInteger)k];
+        if (p == 'i')
+            {
+            ai++;
+            continue;
+            }
+        XTASTNode* lo = nil;
+        XTASTNode* hi = nil;
+        if ((p == 'r' || p == 'R' || p == 'f') && ai < args.count)
+            lo = args[ai++];
+        if ((p == 'r' || p == 'R' || p == 't' || p == 'T') && ai < args.count)
+            hi = args[ai++];
+        if (k < rank - 2)
+            continue;
+        int64_t B = side[k - (rank - 2)];
+        if ([lo isKindOfClass:[XTLiteralIntNode class]] && !((XTLiteralIntNode*)lo).isNil && ((XTLiteralIntNode*)lo).intValue % B != 0)
+            copies = YES;
+        int64_t incl = (p == 'R' || p == 'T') ? 1 : 0;
+        if ([hi isKindOfClass:[XTLiteralIntNode class]] && !((XTLiteralIntNode*)hi).isNil &&
+            (((XTLiteralIntNode*)hi).intValue + incl) % B != 0)
+            copies = YES;
+        }
+    if (copies && (self.tensorMxWrite || node == self.tensorMxWriteNode))
+        [self.diagnostics emitError:[NSString stringWithFormat:@"this slice of '%@' is written, but it does not start and end on its "
+                                                               @"tiles of %lld x %lld: a write re-rounds whole tiles, so write a slice "
+                                                               @"of whole tiles",
+                                                               n, side[0], side[1]]
+                                 at:node.location];
+    else if (copies)
+        [self.diagnostics emitWarning:[NSString stringWithFormat:@"this slice of '%@' does not start and end on its tiles of %lld x "
+                                                                 @"%lld, so it copies the elements into new tiles, which can round "
+                                                                 @"them again",
+                                                                 n, side[0], side[1]]
                              category:XTWarnNone
                                    at:node.location];
     return copies;

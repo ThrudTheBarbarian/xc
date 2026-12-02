@@ -452,6 +452,355 @@ void _xt_mx_write(u8* d, u64 bits, u64 code, u64 base, u64 step, u64 n, u8* scal
     _xt_mx_put(d, bits, code, base, step, n, scale, buf);
 }
 
+// Tile-scaled storage, `tensor<mx<E, R x C, scale: S>, N>`: the elements as
+// for mx<E, B>, and one scale per R x C tile of the last two dimensions, of
+// type S by code: 0 e8m0 (a byte, 2^(s - 127)), 1 bf16, 2 f16, 3 f32. An
+// element reads as its value times its tile's scale: exactly for e8m0, as
+// mx<E, B> reads, and in f32 for the others (exact for bf16 and f16 scales,
+// rounded once for f32). A tile is quantised as DeepSeek's reference
+// quantiser does it, in f32: amax, the largest finite magnitude, at least
+// 1e-4; the scale amax * (1 / max(E)) rounded to S (to nearest even; for
+// e8m0 up to a power of two, so no element clips); each element x / scale,
+// rounded to E to nearest even and saturating. These work on f32 bits in
+// 32-bit integers, so a kernel on any device and the CPU agree bit for bit.
+
+// The f32 bits of a float and back, on the CPU.
+u32 _xt_mxt_bits(f32 v)
+{
+    return *(u32*)&v;
+}
+
+f32 _xt_mxt_float(u32 u)
+{
+    return *(f32*)&u;
+}
+
+// One scale's bits, and a scale stored.
+u32 _xt_mxt_sload(u8* p, u64 scode, u64 i)
+{
+    if (scode == 0)
+        return (u32)p[i];
+    if (scode == 3)
+        return ((u32*)p)[i];
+    return (u32)((u16*)p)[i];
+}
+
+void _xt_mxt_sstore(u8* p, u64 scode, u64 i, u32 v)
+{
+    if (scode == 0)
+        p[i] = (u8)v;
+    else if (scode == 3)
+        ((u32*)p)[i] = v;
+    else
+        ((u16*)p)[i] = (u16)v;
+}
+
+// An f16's bits as the f32 bits of the same value.
+u32 _xt_mxt_h2f(u32 h)
+{
+    u32 sign = (h & 0x8000) << 16;
+    u32 e = (h >> 10) & 31;
+    u32 m = h & 1023;
+    if (e == 31)
+        return sign | 0x7F800000 | (m << 13);
+    if (e == 0)
+        {
+        if (m == 0)
+            return sign;
+        e = 113;
+        while ((m & 1024) == 0)
+            {
+            m = m << 1;
+            e = e - 1;
+            }
+        return sign | (e << 23) | ((m & 1023) << 13);
+        }
+    return sign | ((e + 112) << 23) | (m << 13);
+}
+
+// A scale's bits (S by code) as the f32 bits of its value; the e8m0 NaN
+// (255) is the quiet NaN.
+u32 _xt_mxt_s32(u32 s, u32 scode)
+{
+    if (scode == 3)
+        return s;
+    if (scode == 1)
+        return s << 16;
+    if (scode == 2)
+        return _xt_mxt_h2f(s);
+    if (s == 255)
+        return 0x7FC00000;
+    if (s == 0)
+        return 0x400000;
+    return s << 23;
+}
+
+// A positive normal f32 (its bits b) rounded to S: bf16 and f16 to nearest
+// even, saturating at their largest finite value; e8m0 to the power of two
+// at or above it (DeepSeek's fast_round_scale), at most 2^127.
+u32 _xt_mxt_sround(u32 b, u32 scode)
+{
+    u32 one = 1;
+    if (scode == 3)
+        return b;
+    if (scode == 1)
+        {
+        u32 r = (b + 0x7FFF + ((b >> 16) & 1)) >> 16;
+        if (r >= 0x7F80)
+            r = 0x7F7F;
+        return r;
+        }
+    if (scode == 2)
+        {
+        if (b >= 0x477FF000)
+            return 0x7BFF;
+        i32 e = (i32)(b >> 23) - 127;
+        u32 m = b & 0x7FFFFF;
+        if (e >= -14)
+            {
+            u32 h = ((u32)(e + 15) << 10) | (m >> 13);
+            u32 rem = m & 0x1FFF;
+            if (rem > 0x1000 || (rem == 0x1000 && (h & 1) != 0))
+                h = h + 1;
+            return h;
+            }
+        if (e < -25)
+            return 0;
+        m = m | 0x800000;
+        u32 r = (u32)(0 - e - 1);
+        u32 q = m >> r;
+        u32 rem = m & ((one << r) - one);
+        u32 half = one << (r - one);
+        if (rem > half || (rem == half && (q & 1) != 0))
+            q = q + 1;
+        return q;
+        }
+    u32 e = b >> 23;
+    if ((b & 0x7FFFFF) != 0)
+        e = e + 1;
+    if (e > 254)
+        e = 254;
+    return e;
+}
+
+// The f32 bits of 1 / max(E), the reference quantiser's factor: 1/448,
+// 1/57344, 1/6, and 64/127 (MXINT8's largest value is 127/64), each rounded
+// to f32.
+u32 _xt_mxt_inv(u32 code)
+{
+    if (code == 0)
+        return 0x3B124925;
+    if (code == 1)
+        return 0x37924925;
+    if (code == 2)
+        return 0x3E2AAAAB;
+    return 0x3F010204;
+}
+
+// The f32 bits of a / b, rounded to nearest even: a finite, b positive and
+// finite. Restoring division of the significands, in 32-bit integers.
+u32 _xt_mxt_div(u32 a, u32 b)
+{
+    u32 one = 1;
+    u32 sign = a & (u32)0x80000000;
+    u32 aa = a & 0x7FFFFFFF;
+    if (aa == 0)
+        return sign;
+    i32 ea = (i32)(aa >> 23);
+    u32 ma = aa & 0x7FFFFF;
+    if (ea == 0)
+        {
+        ea = 1;
+        while ((ma & 0x800000) == 0)
+            {
+            ma = ma << 1;
+            ea = ea - 1;
+            }
+        }
+    else
+        ma = ma | 0x800000;
+    i32 eb = (i32)(b >> 23);
+    u32 mb = b & 0x7FFFFF;
+    if (eb == 0)
+        {
+        eb = 1;
+        while ((mb & 0x800000) == 0)
+            {
+            mb = mb << 1;
+            eb = eb - 1;
+            }
+        }
+    else
+        mb = mb | 0x800000;
+    i32 e = ea - eb + 127;
+    if (ma < mb)
+        {
+        ma = ma << 1;
+        e = e - 1;
+        }
+    // 26 quotient bits: the leading one, 23 more, a guard bit and one below.
+    u32 r = ma;
+    u32 q = 0;
+    for (u32 i = 0; i < 26; i++)
+        {
+        q = q << 1;
+        if (r >= mb)
+            {
+            r = r - mb;
+            q = q | 1;
+            }
+        r = r << 1;
+        }
+    u32 sh = 2;
+    if (e <= 0)
+        sh = (u32)(3 - e);
+    if (sh >= 27)
+        return sign;
+    u32 m = q >> sh;
+    u32 rem = q & ((one << sh) - one);
+    u32 half = one << (sh - one);
+    if (rem > half || (rem == half && (r != 0 || (m & 1) != 0)))
+        m = m + 1;
+    if (e <= 0)
+        return sign | m;
+    if (m >= 0x1000000)
+        {
+        m = m >> 1;
+        e = e + 1;
+        }
+    if (e >= 255)
+        return sign | 0x7F800000;
+    return sign | ((u32)e << 23) | (m & 0x7FFFFF);
+}
+
+// A tile's largest finite magnitude (f32 bits) as the quantiser takes it:
+// at least 1e-4.
+u32 _xt_mxt_floor(u32 am)
+{
+    if (am < 0x38D1B717)
+        return 0x38D1B717;
+    return am;
+}
+
+// A tile's scale (S's bits) from sf, the f32 bits of amax * (1 / max(E));
+// sp not 0: the tile holds a NaN or an infinity, which makes an f4 or i8
+// tile's scale NaN.
+u32 _xt_mxt_sfinish(u32 sf, u32 sp, u32 code, u32 scode)
+{
+    if (sp != 0 && code >= 2)
+        {
+        if (scode == 0)
+            return 255;
+        if (scode == 1)
+            return 0x7FC0;
+        if (scode == 2)
+            return 0x7E00;
+        return 0x7FC00000;
+        }
+    return _xt_mxt_sround(sf, scode);
+}
+
+// The same from am, the f32 bits of the tile's largest finite magnitude
+// (on the CPU).
+u32 _xt_mxt_scale(u32 am, u32 sp, u32 code, u32 scode)
+{
+    u32 sf = _xt_mxt_bits(_xt_mxt_float(_xt_mxt_floor(am)) * _xt_mxt_float(_xt_mxt_inv(code)));
+    return _xt_mxt_sfinish(sf, sp, code, scode);
+}
+
+// The f32 bits of x / scale for an element x (its f32 bits vb) of a tile
+// whose scale is not e8m0 (bits s): what the element format rounds. A NaN
+// or infinite x stays as it is; a zero scale gives a zero.
+u32 _xt_mxt_quot(u32 vb, u32 s, u32 scode)
+{
+    u32 sv = _xt_mxt_s32(s, scode);
+    if ((vb & 0x7FFFFFFF) >= 0x7F800000)
+        return vb;
+    if ((sv & 0x7FFFFFFF) == 0)
+        return vb & (u32)0x80000000;
+    return _xt_mxt_div(vb, sv);
+}
+
+// Is a scale (S's bits) NaN? Its tile's elements are then all NaN.
+u32 _xt_mxt_snan(u32 s, u32 scode)
+{
+    if ((_xt_mxt_s32(s, scode) & 0x7FFFFFFF) > 0x7F800000)
+        return 1;
+    return 0;
+}
+
+// An element's pattern in a tile with scale bits s (on the CPU).
+u8 _xt_mxt_enc(u32 vb, u32 s, u64 code, u64 scode)
+{
+    if (scode == 0)
+        return _xt_mx_enc((f64)_xt_mxt_float(vb), (u8)s, code);
+    if (_xt_mxt_snan(s, (u32)scode) != 0)
+        return 0;
+    return _xt_mx_enc((f64)_xt_mxt_float(_xt_mxt_quot(vb, s, (u32)scode)), 127, code);
+}
+
+// An element's value: pattern p times scale s (exact for e8m0, as mx<E, B>
+// reads; rounded to f32 for the others, as an f32 multiply rounds it).
+f64 _xt_mxt_dec64(u8 p, u32 s, u64 code, u64 scode)
+{
+    if (scode == 0)
+        return _xt_mx_dec(p, (u8)s, code);
+    return (f64)(f32)(_xt_mx_dec(p, 127, code) * (f64)_xt_mxt_float(_xt_mxt_s32(s, (u32)scode)));
+}
+
+f32 _xt_mxt_dec(u8 p, u32 s, u64 code, u64 scode)
+{
+    return (f32)_xt_mxt_dec64(p, s, code, scode);
+}
+
+// The L0 x L1 values of buf (row by row) encoded as one tile: its scale at
+// index si of sd, its elements at base + t0 * rs + t1 * cs of d.
+void _xt_mxt_put(u8* d, u64 bits, u64 code, u64 scode, u64 base, u64 rs, u64 cs, u64 L0, u64 L1, u8* sd, u64 si, f32* buf)
+{
+    u32 am = 0;
+    u32 sp = 0;
+    u64 n = L0 * L1;
+    for (u64 q = 0; q < n; q++)
+        {
+        u32 a = _xt_mxt_bits(buf[q]) & 0x7FFFFFFF;
+        if (a >= 0x7F800000)
+            sp = 1;
+        else if (a > am)
+            am = a;
+        }
+    u32 s = _xt_mxt_scale(am, sp, (u32)code, (u32)scode);
+    _xt_mxt_sstore(sd, scode, si, s);
+    for (u64 t0 = 0; t0 < L0; t0++)
+        for (u64 t1 = 0; t1 < L1; t1++)
+            _xt_mx_store(d, bits, base + t0 * rs + t1 * cs, _xt_mxt_enc(_xt_mxt_bits(buf[t0 * L1 + t1]), s, code, scode));
+}
+
+// One element written: its tile decoded, element (j0, j1) of the tile
+// replaced by v, and the tile encoded again with its scale chosen afresh.
+void _xt_mxt_write(u8* d, u64 bits, u64 code, u64 scode, u64 base, u64 rs, u64 cs, u64 L0, u64 L1, u8* sd, u64 si, u64 j0,
+                   u64 j1, f32 v)
+{
+    f32* buf = new f32[L0 * L1];
+    u32 s = _xt_mxt_sload(sd, scode, si);
+    for (u64 t0 = 0; t0 < L0; t0++)
+        for (u64 t1 = 0; t1 < L1; t1++)
+            buf[t0 * L1 + t1] = _xt_mxt_dec(_xt_mx_load(d, bits, base + t0 * rs + t1 * cs), s, code, scode);
+    buf[j0 * L1 + j1] = v;
+    _xt_mxt_put(d, bits, code, scode, base, rs, cs, L0, L1, sd, si, buf);
+    delete buf;
+}
+
+// A slice of a tile-scaled tensor written as an assignment's target must be
+// a view: one whose last two dimensions do not start and end on tile
+// boundaries is a copy, and a write into it would be lost.
+void _xt_mxt_fail_slice(void)
+{
+    _xt_tensor_put("\n=== xcc: a write into a slice of a tile-scaled tensor that is not a view ===\n  the slice does not "
+                   "start and end on tile boundaries along its last two dimensions; a write re-rounds whole tiles, so "
+                   "write a slice of whole tiles\n");
+    _xt_tensor_stop();
+}
+
 class TensorStorage
     {
     simd: u8* data;      // the elements, page-aligned, zero-filled

@@ -185,6 +185,16 @@ static BOOL XTKMxInfo(NSString* e, NSString* _Nullable* _Nullable elem, NSIntege
     NSArray<NSString*>* parts = [e componentsSeparatedByString:@"$"];
     NSInteger last = (NSInteger)parts.count - 1;
     *axis = -1;
+    // A tile-scaled name, `mx$<E>$<R>x<C>$s<S>`: its element type; the
+    // block length is the tile's columns.
+    if ([parts[(NSUInteger)last] hasPrefix:@"s"])
+        {
+        NSArray<NSString*>* rc = [parts[(NSUInteger)last - 1] componentsSeparatedByString:@"x"];
+        *b = rc.lastObject.integerValue;
+        if (elem)
+            *elem = [[parts subarrayWithRange:NSMakeRange(1, (NSUInteger)last - 2)] componentsJoinedByString:@"$"];
+        return YES;
+        }
     if ([parts[(NSUInteger)last] hasPrefix:@"a"])
         {
         *axis = [parts[(NSUInteger)last] substringFromIndex:1].integerValue;
@@ -194,6 +204,27 @@ static BOOL XTKMxInfo(NSString* e, NSString* _Nullable* _Nullable elem, NSIntege
     if (elem)
         *elem = [[parts subarrayWithRange:NSMakeRange(1, (NSUInteger)last - 1)] componentsJoinedByString:@"$"];
     return YES;
+    }
+
+// A tile-scaled element name's tile rows and columns and scale code
+// (TensorStorage.xc's: 0 e8m0, 1 bf16, 2 f16, 3 f32); NO for any other.
+static BOOL XTKMxTile(NSString* e, NSInteger* tr, NSInteger* tc, NSInteger* sc)
+    {
+    NSArray<NSString*>* parts = [e componentsSeparatedByString:@"$"];
+    if (![e hasPrefix:@"mx$"] || parts.count < 4 || ![parts.lastObject hasPrefix:@"s"])
+        return NO;
+    NSArray<NSString*>* rc = [parts[parts.count - 2] componentsSeparatedByString:@"x"];
+    *tr = rc.firstObject.integerValue;
+    *tc = rc.lastObject.integerValue;
+    NSUInteger k = [@[ @"se8m0", @"sbf16", @"sf16", @"sf32" ] indexOfObject:parts.lastObject];
+    *sc = k == NSNotFound ? 0 : (NSInteger)k;
+    return YES;
+    }
+
+// The integer type a tile-scaled operand's scales are read as.
+static NSString* XTKScaleInt(NSInteger sc)
+    {
+    return sc == 0 ? @"u8" : sc == 3 ? @"u32" : @"u16";
     }
 
 // The element format's code (TensorStorage.xc): 0 E4M3, 1 E5M2, 2 E2M1, 3
@@ -270,6 +301,11 @@ static NSString* XTKExpr(XTKGen* g, NSString** type)
             if (![e hasPrefix:@"mx$"])
                 return [NSString stringWithFormat:@"b%lu[x%lu%@]", (unsigned long)i, (unsigned long)i, g->sfx];
             *type = @"mx";
+            NSInteger tr = 0, tc = 0, sc = 0;
+            if (XTKMxTile(e, &tr, &tc, &sc) && sc != 0)
+                return [NSString stringWithFormat:@"_xt_mxk_tv((f32)b%lu[x%lu%@], (u32)c%lu[y%lu%@], %ld, %d)", (unsigned long)i,
+                                                  (unsigned long)i, g->sfx, (unsigned long)i, (unsigned long)i, g->sfx, (long)sc,
+                                                  XTKMxCode(e) == 3 ? -6 : 0];
             return [NSString stringWithFormat:@"_xt_mxk_v((f32)b%lu[x%lu%@], (u32)c%lu[y%lu%@], %d)", (unsigned long)i, (unsigned long)i,
                                               g->sfx, (unsigned long)i, (unsigned long)i, g->sfx, XTKMxCode(e) == 3 ? -6 : 0];
             }
@@ -741,10 +777,17 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
         dA = R - 1;
     NSInteger dcode = dmx ? XTKMxCode(de) : 0;
     BOOL df4 = dmx && dcode == 2;
+    // A tile-scaled destination: its tile and its scale's code.
+    NSInteger dTR = 0, dTC = 0, dsc = 0;
+    BOOL dtile = dmx && XTKMxTile(de, &dTR, &dTC, &dsc);
     // The destination's own element at z<sfx> (a compound assignment's `d`).
     NSString* (^dread)(NSString*) = ^NSString*(NSString* sfx) {
       if (!dmx)
           return [NSString stringWithFormat:@"rb[z%@]", sfx];
+      if (dtile && dsc != 0)
+          return df4 ? [NSString stringWithFormat:@"_xt_mxk_td(((u32)rb[z%@ >> 1] >> ((z%@ & 1) * 4)) & 15, sd, %ld, %ld)", sfx, sfx,
+                                                  (long)dcode, (long)dsc]
+                     : [NSString stringWithFormat:@"_xt_mxk_td((u32)rb[z%@], sd, %ld, %ld)", sfx, (long)dcode, (long)dsc];
       if (df4)
           return [NSString stringWithFormat:@"_xt_mxk_d(((u32)rb[z%@ >> 1] >> ((z%@ & 1) * 4)) & 15, sd, %ld)", sfx, sfx, (long)dcode];
       return [NSString stringWithFormat:@"_xt_mxk_d((u32)rb[z%@], sd, %ld)", sfx, (long)dcode];
@@ -761,7 +804,7 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
         }
     // An mx destination encodes f32 values, or f64 ones (also wide
     // integers, which f32 does not hold).
-    NSString* VT = [@[ @"f64", @"i32", @"u32", @"i64", @"u64" ] containsObject:vt] ? @"f64" : @"f32";
+    NSString* VT = [@[ @"f64", @"i32", @"u32", @"i64", @"u64" ] containsObject:vt] && !dtile ? @"f64" : @"f32";
     NSString* (^value)(NSString*, NSString*) = ^NSString*(NSString* sfx, NSString* to) {
       XTKGen gv = { tk, kind, elem, rank, start, 0, R, de, 4, NO, sfx, dread(sfx), dtype };
       NSString* t = nil;
@@ -775,24 +818,43 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
 
     // Each mx operand's blocked axis among the result's dimensions, its
     // block length; -1 for the others.
+    // A tile-scaled operand's blocked axis is its last (its block length
+    // the tile's columns), and its tile's rows divide the one before it
+    // (`tr`, 0 for the others); `ts` its scale's code.
     NSMutableArray<NSNumber*>* ax = [NSMutableArray array];
     NSMutableArray<NSNumber*>* bl = [NSMutableArray array];
+    NSMutableArray<NSNumber*>* trs = [NSMutableArray array];
+    NSMutableArray<NSNumber*>* ts = [NSMutableArray array];
     for (NSUInteger i = 0; i < n; i++)
         {
         NSString* e = nil;
-        NSInteger b = 0, a = -1;
+        NSInteger b = 0, a = -1, tr = 0, tc = 0, sc = 0;
         if ([kind[i] isEqualToString:@"t"] && XTKMxInfo(elem[i], &e, &b, &a))
             {
             NSInteger r = rank[i].integerValue;
             [ax addObject:@((a < 0 ? r - 1 : a) + R - r)];
             [bl addObject:@(b)];
+            BOOL tile = XTKMxTile(elem[i], &tr, &tc, &sc);
+            [trs addObject:@(tile ? tr : 0)];
+            [ts addObject:@(sc)];
             }
         else
             {
             [ax addObject:@(-1)];
             [bl addObject:@0];
+            [trs addObject:@0];
+            [ts addObject:@0];
             }
         }
+    // `j<k> * t<i>_<k><w>`, or j<k> divided by the operand's block length or
+    // tile rows along k: an mx operand's scale index term.
+    NSString* (^yterm)(NSUInteger, NSInteger, NSString*, NSString*) = ^NSString*(NSUInteger i, NSInteger k, NSString* jv, NSString* w) {
+      if (k == ax[i].integerValue)
+          return [NSString stringWithFormat:@"(%@ / %ld) * t%lu_%ld%@", jv, (long)bl[i].integerValue, (unsigned long)i, (long)k, w];
+      if (trs[i].integerValue > 0 && k == R - 2)
+          return [NSString stringWithFormat:@"(%@ / %ld) * t%lu_%ld%@", jv, (long)trs[i].integerValue, (unsigned long)i, (long)k, w];
+      return [NSString stringWithFormat:@"%@ * t%lu_%ld%@", jv, (unsigned long)i, (long)k, w];
+    };
 
     // The helper's parameters, and the function's arguments to it.
     NSMutableString* params = [NSMutableString stringWithFormat:@"%@ rb, u64 ro", P];
@@ -804,7 +866,7 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
         }
     if (dmx)
         {
-        [params appendString:@", simd: u8* rc, u64 rp"];
+        [params appendFormat:@", simd: %@* rc, u64 rp", XTKScaleInt(dsc)];
         [args appendString:@", rc, rp"];
         for (NSInteger k = 0; k < R; k++)
             {
@@ -832,7 +894,7 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
             }
         if (ax[i].integerValue < 0)
             continue;
-        [params appendFormat:@", simd: u8* c%lu, u64 p%lu", (unsigned long)i, (unsigned long)i];
+        [params appendFormat:@", simd: %@* c%lu, u64 p%lu", XTKScaleInt(ts[i].integerValue), (unsigned long)i, (unsigned long)i];
         [args appendFormat:@", c%lu, p%lu", (unsigned long)i, (unsigned long)i];
         for (NSInteger k = 0; k < R; k++)
             {
@@ -862,6 +924,8 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
       for (NSInteger k = R - 1; k > 0; k--)
           {
           NSString* sz = blocks && k == dA ? [@"nb" stringByAppendingString:w] : [NSString stringWithFormat:@"n%ld%@", (long)k, w];
+          if (blocks && dtile && k >= R - 2)
+              sz = [(k == R - 1 ? @"nbc" : @"nbr") stringByAppendingString:w];
           [t appendFormat:@"%@ j%ld = r %% %@;\nr = r / %@;\n", T, (long)k, sz, sz];
           }
       [t appendFormat:@"%@ j0 = r;\n", T];
@@ -882,12 +946,7 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
               continue;
           NSMutableString* y = [NSMutableString stringWithFormat:@"p%lu%@", (unsigned long)i, w];
           for (NSInteger k = 0; k < R; k++)
-              {
-              if (k == a)
-                  [y appendFormat:@" + (j%ld / %ld) * t%lu_%ld%@", (long)k, (long)bl[i].integerValue, (unsigned long)i, (long)k, w];
-              else
-                  [y appendFormat:@" + j%ld * t%lu_%ld%@", (long)k, (unsigned long)i, (long)k, w];
-              }
+              [y appendFormat:@" + %@", yterm(i, k, [NSString stringWithFormat:@"j%ld", (long)k], w)];
           [t appendFormat:@"%@ y%lu%@ = %@;\n", T, (unsigned long)i, sfx, y];
           }
       [t appendFormat:@"%@ z%@ = %@;\n", T, sfx, sum([@"ro" stringByAppendingString:w], @"rs", w, -1)];
@@ -904,12 +963,8 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
           NSInteger a = ax[i].integerValue;
           if (a < 0)
               continue;
-          if (a == dA)
-              [t appendFormat:@"%@ y%lu%@ = yb%lu + ((bs + %@) / %ld) * t%lu_%ld%@;\n", T, (unsigned long)i, sfx, (unsigned long)i, tv,
-                              (long)bl[i].integerValue, (unsigned long)i, (long)dA, w];
-          else
-              [t appendFormat:@"%@ y%lu%@ = yb%lu + (bs + %@) * t%lu_%ld%@;\n", T, (unsigned long)i, sfx, (unsigned long)i, tv,
-                              (unsigned long)i, (long)dA, w];
+          [t appendFormat:@"%@ y%lu%@ = yb%lu + %@;\n", T, (unsigned long)i, sfx, (unsigned long)i,
+                          yterm(i, dA, [NSString stringWithFormat:@"(bs + %@)", tv], w)];
           }
       [t appendFormat:@"%@ z%@ = zb + %@ * rs%ld%@;\n", T, sfx, tv, (long)dA, w];
       return t;
@@ -922,6 +977,34 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
           [t appendString:decompose(T, w, NO)];
           [t appendString:elementIdx(T, w, @"")];
           [t appendFormat:@"rb[z] = %@;\n", value(@"", de)];
+          return (NSString*)t;
+          }
+      if (dtile)
+          {
+          // A tile: its values once for the largest magnitude, so the
+          // scale, then again to encode them; the scale last.
+          NSInteger ra = R - 2, rb2 = R - 1;
+          [t appendString:decompose(T, w, YES)];
+          [t appendFormat:@"%@ tr0 = j%ld * %ld;\n%@ tc0 = j%ld * %ld;\n", T, (long)ra, (long)dTR, T, (long)rb2, (long)dTC];
+          [t appendFormat:@"%@ L0 = n%ld%@ - tr0;\nif (L0 > %ld)\nL0 = %ld;\n%@ L1 = n%ld%@ - tc0;\nif (L1 > %ld)\nL1 = %ld;\n", T, (long)ra, w,
+                          (long)dTR, (long)dTR, T, (long)rb2, w, (long)dTC, (long)dTC];
+          [t appendFormat:@"%@ zs = %@;\n", T, sum([@"rp" stringByAppendingString:w], @"rt", w, -1)];
+          if (reads)
+              [t appendString:@"u32 sd = (u32)rc[zs];\n"];
+          NSString* at = [NSString stringWithFormat:@"j%ld = tr0 + t / L1;\nj%ld = tc0 + t %% L1;\n%@", (long)ra, (long)rb2,
+                                                    elementIdx(T, w, @"")];
+          [t appendFormat:@"u32 am = 0;\nu32 sp = 0;\nfor (%@ t = 0; t < L0 * L1; t++)\n{\n%@u32 a = _xt_fpk_bits(%@) & 0x7FFFFFFF;\n"
+                          @"if (a >= 0x7F800000)\nsp = 1;\nelse if (a > am)\nam = a;\n}\n",
+                          T, at, value(@"", @"f32")];
+          [t appendFormat:@"u32 sc = _xt_mxk_tscale(am, sp, %ld, %ld);\nfor (%@ t = 0; t < L0 * L1; t++)\n{\n%@"
+                          @"u32 q = _xt_mxk_tenc(_xt_fpk_bits(%@), sc, %ld, %ld);\n",
+                          (long)dcode, (long)dsc, T, at, value(@"", @"f32"), (long)dcode, (long)dsc];
+          if (df4)
+              [t appendString:@"u8 ob = rb[z >> 1];\nif ((z & 1) != 0)\nrb[z >> 1] = (ob & 15) | (u8)(q << 4);\nelse\n"
+                              @"rb[z >> 1] = (ob & 240) | (u8)q;\n}\n"];
+          else
+              [t appendString:@"rb[z] = (u8)q;\n}\n"];
+          [t appendFormat:@"rc[zs] = %@;\n", dsc == 0 ? @"(u8)sc" : dsc == 3 ? @"sc" : @"(u16)sc"];
           return (NSString*)t;
           }
       [t appendString:decompose(T, w, YES)];
@@ -941,14 +1024,8 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
               continue;
           NSMutableString* y = [NSMutableString stringWithFormat:@"p%lu%@", (unsigned long)i, w];
           for (NSInteger k = 0; k < R; k++)
-              {
-              if (k == dA)
-                  continue;
-              if (k == a)
-                  [y appendFormat:@" + (j%ld / %ld) * t%lu_%ld%@", (long)k, (long)bl[i].integerValue, (unsigned long)i, (long)k, w];
-              else
-                  [y appendFormat:@" + j%ld * t%lu_%ld%@", (long)k, (unsigned long)i, (long)k, w];
-              }
+              if (k != dA)
+                  [y appendFormat:@" + %@", yterm(i, k, [NSString stringWithFormat:@"j%ld", (long)k], w)];
           [t appendFormat:@"%@ yb%lu = %@;\n", T, (unsigned long)i, y];
           }
       if (reads)
@@ -988,7 +1065,16 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
     // The helper: the calling thread's loop, else the par blocks.
     [s appendFormat:@"void __tkm_%@(%@, u64 total, u32 flat, u32 serial)\n{\n", h, params];
     NSString* items = @"total";
-    if (dmx)
+    if (dtile)
+        {
+        NSMutableString* bk = [NSMutableString string];
+        for (NSInteger k = 0; k < R; k++)
+            [bk appendFormat:@"%@%@", k ? @" * " : @"", k == R - 1 ? @"nbc" : k == R - 2 ? @"nbr" : [NSString stringWithFormat:@"n%ld", (long)k]];
+        [s appendFormat:@"u64 nbr = (n%ld + %ld) / %ld;\nu64 nbc = (n%ld + %ld) / %ld;\nu64 blocks = %@;\n", (long)(R - 2), (long)(dTR - 1),
+                        (long)dTR, (long)(R - 1), (long)(dTC - 1), (long)dTC, bk];
+        items = @"blocks";
+        }
+    else if (dmx)
         {
         NSMutableString* bk = [NSMutableString string];
         for (NSInteger k = 0; k < R; k++)
@@ -1023,8 +1109,8 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
     for (NSInteger k = 0; k < R; k++)
         [s appendFormat:@"u32 n%ldw = (u32)n%ld;\n", (long)k, (long)k];
     if (dmx)
-        [s appendFormat:@"u32 nbw = (u32)nb;\nu32 blocksw = (u32)blocks;\npar tensor_mx_blocks%@\n{\nfor (u32 i in 0..blocksw)\n{\n%@}\n}\n}\n",
-                        goalAttr, body(@"u32", @"w", YES)];
+        [s appendFormat:@"%@u32 blocksw = (u32)blocks;\npar tensor_mx_blocks%@\n{\nfor (u32 i in 0..blocksw)\n{\n%@}\n}\n}\n",
+                        dtile ? @"u32 nbrw = (u32)nbr;\nu32 nbcw = (u32)nbc;\n" : @"u32 nbw = (u32)nb;\n", goalAttr, body(@"u32", @"w", YES)];
     else
         {
         // Contiguous: element i of every operand at its offset + i, an mx
@@ -1106,7 +1192,10 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
         [s appendFormat:@"u64 rs%ld = d._stride[%ld];\n", (long)k, (long)k];
     if (dmx)
         {
-        [s appendString:@"simd: u8* rc = d._storage.scales.data;\nu64 rp = d._soffset;\n"];
+        if (dsc == 0)
+            [s appendString:@"simd: u8* rc = d._storage.scales.data;\nu64 rp = d._soffset;\n"];
+        else
+            [s appendFormat:@"simd: %@* rc = (simd: %@*)d._storage.scales.data;\nu64 rp = d._soffset;\n", XTKScaleInt(dsc), XTKScaleInt(dsc)];
         for (NSInteger k = 0; k < R; k++)
             [s appendFormat:@"u64 rt%ld = d._sstride[%ld];\n", (long)k, (long)k];
         }
@@ -1145,8 +1234,13 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
         [wide appendString:last([NSString stringWithFormat:@"o%lu", (unsigned long)i], [NSString stringWithFormat:@"s%lu_", (unsigned long)i])];
         if (a >= 0)
             {
-            [s appendFormat:@"simd: u8* c%lu = u%lu._storage.scales.data;\nu64 p%lu = u%lu._soffset;\n", (unsigned long)i, (unsigned long)i,
-                            (unsigned long)i, (unsigned long)i];
+            if (ts[i].integerValue == 0)
+                [s appendFormat:@"simd: u8* c%lu = u%lu._storage.scales.data;\nu64 p%lu = u%lu._soffset;\n", (unsigned long)i, (unsigned long)i,
+                                (unsigned long)i, (unsigned long)i];
+            else
+                [s appendFormat:@"simd: %@* c%lu = (simd: %@*)u%lu._storage.scales.data;\nu64 p%lu = u%lu._soffset;\n",
+                                XTKScaleInt(ts[i].integerValue), (unsigned long)i, XTKScaleInt(ts[i].integerValue), (unsigned long)i,
+                                (unsigned long)i, (unsigned long)i];
             for (NSInteger k = 0; k < R; k++)
                 {
                 NSInteger j = k - (R - r);
@@ -1158,7 +1252,7 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
                 }
             [wide appendString:last([NSString stringWithFormat:@"p%lu", (unsigned long)i], [NSString stringWithFormat:@"t%lu_", (unsigned long)i])];
             }
-        if (r < R || (a >= 0 && a != R - 1))
+        if (r < R || (a >= 0 && a != R - 1) || trs[i].integerValue > 0)
             [flat setString:@"false"];
         else if (![flat isEqualToString:@"false"])
             {
@@ -1190,7 +1284,9 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
         [s appendString:@"if (d.__repeats())\nserial = 1;\n"];
     if ([de isEqualToString:@"f4"])
         [s appendString:@"serial = 1;\n"];
-    if (df4)
+    if (df4 && dtile)
+        [s appendString:@"serial = 1;\n"];
+    else if (df4)
         {
         // Each block's first element on a byte, or the calling thread.
         [s appendFormat:@"if (rs%ld != 1 || (ro & 1) != 0", (long)dA];

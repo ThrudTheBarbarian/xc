@@ -314,3 +314,46 @@ u32 _xt_mxk_enc(u32 vb, u32 s, u32 code)
         p = top;
     return sign | p;
 }
+
+// Tile-scaled operands and destinations, `mx<E, R x C, scale: S>`
+// (TensorStorage.xc's _xt_mxt_ routines; S by code: 0 e8m0, 1 bf16, 2 f16,
+// 3 f32). An e8m0 tile reads as mx<E, B> does (_xt_mxk_v); the others read
+// as the element's value times the scale, one f32 multiply.
+f32 _xt_mxk_tv(f32 v, u32 s, u32 scode, i32 adj)
+{
+    if (adj != 0)
+        v = v * 0.015625;
+    return v * _xt_fpk_float(_xt_mxt_s32(s, scode));
+}
+
+f64 _xt_mxk_tv64(f32 v, u32 s, u32 scode, i32 adj)
+{
+    return (f64)_xt_mxk_tv(v, s, scode, adj);
+}
+
+// A destination tile's own element (pattern p, scale bits s), for a
+// compound assignment.
+f32 _xt_mxk_td(u32 p, u32 s, u32 code, u32 scode)
+{
+    if (scode == 0)
+        return _xt_mxk_d(p, s, code);
+    return _xt_mxk_tv(_xt_mxk_d(p, 127, code), s, scode, 0);
+}
+
+// A tile's scale (S's bits) from the f32 bits of its largest finite
+// magnitude (sp not 0: it holds a NaN or an infinity).
+u32 _xt_mxk_tscale(u32 am, u32 sp, u32 code, u32 scode)
+{
+    u32 sf = _xt_fpk_bits(_xt_fpk_float(_xt_mxt_floor(am)) * _xt_fpk_float(_xt_mxt_inv(code)));
+    return _xt_mxt_sfinish(sf, sp, code, scode);
+}
+
+// An f32 value (its bits vb) as an element of a tile with scale bits s.
+u32 _xt_mxk_tenc(u32 vb, u32 s, u32 code, u32 scode)
+{
+    if (scode == 0)
+        return _xt_mxk_enc(vb, s, code);
+    if (_xt_mxt_snan(s, scode) != 0)
+        return 0;
+    return _xt_mxk_enc(_xt_mxt_quot(vb, s, scode), 127, code);
+}

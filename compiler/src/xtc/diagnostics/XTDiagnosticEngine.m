@@ -168,6 +168,19 @@ static NSString* XTMxElemSpelling(NSString* elem)
     if (named[elem])
         return named[elem];
     NSMutableArray<NSString*>* parts = [[[elem substringFromIndex:3] componentsSeparatedByString:@"$"] mutableCopy];
+    // A tile-scaled name, `mx$<E>$<R>x<C>$s<S>`.
+    if ([elem isEqualToString:@"mx$f8$128x128$sbf16"])
+        return @"fp8block";
+    if ([elem isEqualToString:@"mx$f8$128x128$sf32"])
+        return @"fp8block32";
+    if (parts.count >= 3 && [parts.lastObject hasPrefix:@"s"] && [parts[parts.count - 2] rangeOfString:@"x"].location != NSNotFound)
+        {
+        NSString* sc = [parts.lastObject substringFromIndex:1];
+        NSString* rc = [parts[parts.count - 2] stringByReplacingOccurrencesOfString:@"x" withString:@" x "];
+        [parts removeLastObject];
+        [parts removeLastObject];
+        return [NSString stringWithFormat:@"mx<%@, %@, scale: %@>", [parts componentsJoinedByString:@"$"], rc, sc];
+        }
     NSString* axis = nil;
     if (parts.count >= 3 && [parts.lastObject hasPrefix:@"a"])
         {
