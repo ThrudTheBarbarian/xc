@@ -2414,6 +2414,8 @@ class BeFact : Object
     IROperand* _esTripNOp;   // a run-time trip bound (loop-invariant), or 0 for _esTripN
     Array* _esWidePhis;
     Array* _esLoads;         // the region's loads (for the overlap guard)
+    Set* _esUniLoads;        // B's pointer loads from invariant addresses (a C++ vector's data pointer)
+    Map* _esUniCopy;         // each one's copy made in PH, which the vector path reads
     bool _esGuardApart;      // a store with loads not all globals: the head checks the ranges apart
     IRValue* _esApart;       // that check's result, made in PH, or 0      // T0 phis of 64 bits: allowed only as the uniform trip counter
     i64 _esTripC0;
