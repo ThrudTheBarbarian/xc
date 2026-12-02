@@ -201,12 +201,21 @@
         Array* tp = escPreds(fn, _esT0);
         if (tp.count() != (u32)2)
             return false;
+        _esWidePhis = new Array();
         for (u32 i = (u32)0; i < _esT0.phis().count(); i = i + (u32)1)
             {
             IRInsn* p = (IRInsn*)_esT0.phis().get(i);
-            if (p.res() == (IRValue*)0 || !escLane32(p.res().ty()) || p.ops().count() != (u32)4
+            if (p.res() == (IRValue*)0 || p.ops().count() != (u32)4
                 || escFrom(p, _esB) == (IROperand*)0 || escFrom(p, _esL) == (IROperand*)0)
                 return false;
+            // A 64-bit counter (C++'s size_t j): only as the trip count, which
+            // needs no lane vector (escPlan refuses the loop otherwise).
+            if (!escLane32(p.res().ty()))
+                {
+                if (!escWide64(p.res().ty()))
+                    return false;
+                _esWidePhis.add((Object*)p);
+                }
             }
         // E is reached from the tests and nothing else.
         Array* ep = escPreds(fn, _esE);
@@ -352,7 +361,7 @@
             return false;
         IRValue* v = o.val();
         if (v == _esIvPhi.res() || _esRegion.contains((Hashable*)v))
-            return escLane32(v.ty()) || (maskOK && IRType.is(v.ty(), tyBool));
+            return escLane32(escTyOf(v)) || (maskOK && IRType.is(v.ty(), tyBool));
         if (escIsAcc(v))
             return false;
         // An invariant: a constant, or defined outside the loop, and a
@@ -406,6 +415,19 @@
         }
 
     // The scalar type an operand of `n` has: its own, or the other operand's.
+    static bool escWide64(String* t)
+        {
+        return IRType.is(t, tyI64) || IRType.is(t, tyU64);
+        }
+
+    // A value's lane type: U32 for a narrowed 64-bit one, else its own.
+    final String* escTyOf(IRValue* v)
+        {
+        if (_esNarrow != (Set*)0 && v != (IRValue*)0 && _esNarrow.contains((Hashable*)v))
+            return String.withCString("U32");
+        return v.ty();
+        }
+
     static String* escOpTy(IRInsn* n, u32 k)
         {
         IROperand* o = (IROperand*)n.ops().get(k);
@@ -653,6 +675,25 @@
             _esJamCmp = (IRInsn*)VH.insns().get(VH.insns().count() - (u32)1);
             ((IRInsn*)VH.insns().get(VH.insns().count() - (u32)1)).setPred(String.withCString(_esSigned ? "SGE" : "UGE"));
             c = escPut(VH.insns(), "And", b, IROperand.useVal(c1), IROperand.useVal(c2));
+            if (_esNarrow != (Set*)0)
+                {
+                // 32-bit lanes: only while every i is below 2^31; else the
+                // scalar loop does the rest.
+                IRValue* c3 = escPut(VH.insns(), "ICmp", b, _esBoundOp, IROperand.immI((i64)$80000000, ivTy));
+                ((IRInsn*)VH.insns().get(VH.insns().count() - (u32)1)).setPred(String.withCString("ULT"));
+                c = escPut(VH.insns(), "And", b, IROperand.useVal(c), IROperand.useVal(c3));
+                }
+            }
+        if (_esApart != (IRValue*)0)
+            c = escPut(VH.insns(), "And", String.withCString("Bool"), IROperand.useVal(c), IROperand.useVal(_esApart));
+        // A run-time inner bound: the vector code's inner loop makes its first
+        // trip unconditionally, so only where the scalar one would (c0 < n).
+        if (_esTripNOp != (IROperand*)0)
+            {
+            String* b = String.withCString("Bool");
+            IRValue* c4 = escPut(VH.insns(), "ICmp", b, _esTripNOp, IROperand.immI(_esTripC0, _esTripTy));
+            ((IRInsn*)VH.insns().get(VH.insns().count() - (u32)1)).setPred(String.withCString(_esTripSigned ? "SGT" : "UGT"));
+            c = escPut(VH.insns(), "And", b, IROperand.useVal(c), IROperand.useVal(c4));
             }
         IRInsn* br = IRInsn.with(String.withCString("CondBranch"));
         br.add(IROperand.useVal(c));
