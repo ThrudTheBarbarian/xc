@@ -238,6 +238,7 @@ BOOL pacStepInBound(XTASTNode* _Nullable e);
 XTASTNode* _Nullable pacFirstKid(XTASTNode* e);
 BOOL pacIsVar(XTASTNode* _Nullable e, NSString* v);
 BOOL pacIsOne(XTASTNode* _Nullable e);
+BOOL parStepIsOne(XTASTNode* _Nullable e);
 
 // XTParser+Blocks.m: the name an element access is rooted at, and the key an
 // array update is counted under, with its uses.

@@ -81,7 +81,7 @@ par-auto-trace: par_auto_library_names.xc:132 serial rule=serial form=range name
 par-auto-trace: par_auto_library_names.xc:142 serial rule=serial form=range name=- reds=- grid=- impl=-
 par-auto-trace: par_auto_minmax.xc:16 lifted rule=block form=range name=par_auto_minmax.xc:16 reds=- grid=1 impl=0
 par-auto-trace: par_auto_minmax.xc:22 lifted rule=block form=range name=par_auto_minmax.xc:22+par_auto_minmax.xc:25+par_auto_minmax.xc:28+par_auto_minmax.xc:31 reds=min:least,max:most,min:least2,max:most2 grid=1 impl=1
-par-auto-trace: par_auto_minmax.xc:37 serial rule=step form=for name=- reds=- grid=- impl=-
+par-auto-trace: par_auto_minmax.xc:37 serial rule=outer-write form=for name=- reds=- grid=- impl=-
 par-auto-trace: par_auto_nest3.xc:16 lifted rule=block form=range name=par_auto_nest3.xc:16 reds=- grid=3 impl=0
 par-auto-trace: par_auto_nest3.xc:21 serial rule=small form=range name=- reds=- grid=- impl=-
 par-auto-trace: par_auto_pointer_arg.xc:53 serial rule=pointer-arg form=for name=- reds=- grid=- impl=-

@@ -1795,6 +1795,7 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
     return NO;
     }
 
+
 - (nullable XTASTNode*)parDesugarBody:(XTBlockNode*)body
                                  frame:(NSDictionary*)frame
                                   name:(nullable NSString*)parName
@@ -1825,14 +1826,13 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
     if ([inc isKindOfClass:[XTAssignExprNode class]])
         {
         XTAssignExprNode* a = (XTAssignExprNode*)inc;
-        BOOL one = [a.rhs isKindOfClass:[XTLiteralIntNode class]] && ((XTLiteralIntNode*)a.rhs).intValue == 1;
+        BOOL one = parStepIsOne(a.rhs);
         if (a.assignOp == XTAssignOpAdd && one)
             stepOk = YES;
         else if (a.assignOp == XTAssignOpAssign && isIv(a.lhs) && [a.rhs isKindOfClass:[XTBinaryExprNode class]])
             {
             XTBinaryExprNode* b = (XTBinaryExprNode*)a.rhs;
-            stepOk = b.op == XTBinaryOpAdd && isIv(b.left) && [b.right isKindOfClass:[XTLiteralIntNode class]] &&
-                     ((XTLiteralIntNode*)b.right).intValue == 1;
+            stepOk = b.op == XTBinaryOpAdd && isIv(b.left) && parStepIsOne(b.right);
             }
         }
     else if ([inc isKindOfClass:[XTPostfixExprNode class]])
