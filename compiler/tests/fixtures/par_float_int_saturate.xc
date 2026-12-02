@@ -3,9 +3,10 @@
 // as on the CPU (LANGUAGE-SPEC 3.1): f32 values in range, beyond either end of
 // every integer width, the infinities and NaN, converted to all eight widths
 // in a :device(cpu) block and in :device(gpu) blocks at both goals (four
-// widths a block, within WebGPU's eight storage buffers a stage), and the
-// same values widened to f64 where the GPU has doubles; every result compared bit for
-// bit with the CPU's, and the CPU's printed for the first values.
+// widths a block, within WebGPU's eight storage buffers a stage); every
+// result compared bit for bit with the CPU's, and the CPU's printed for the
+// first values. (An f64 block would warn on the GPUs without doubles, Apple's
+// and the Pi's, and the par harnesses refuse any warning.)
 // On a target with no GPU every block runs on the CPU, with the same output.
 //xtc-na: xt6502, m68k — par has no threads there
 #define ENABLE_64BIT 1
@@ -135,30 +136,6 @@ i32 main(void)
             }
         }
     Stdio.printf("gpu speed: %u differ\n", differ());
-    clearGpu();
-    par conv_f64_narrow :device(gpu)
-        {
-        for (u32 i in 0..N)
-            {
-            f64 x = (f64)xs[i];
-            g_u8[i] = (u8)x;
-            g_i8[i] = (i8)x;
-            g_u16[i] = (u16)x;
-            g_i16[i] = (i16)x;
-            }
-        }
-    par conv_f64_wide :device(gpu)
-        {
-        for (u32 i in 0..N)
-            {
-            f64 x = (f64)xs[i];
-            g_u32[i] = (u32)x;
-            g_i32[i] = (i32)x;
-            g_u64[i] = (u64)x;
-            g_i64[i] = (i64)x;
-            }
-        }
-    Stdio.printf("gpu f64: %u differ\n", differ());
     for (u32 q = 0; q < 11; q++) : serial
         {
         Stdio.printf("%u u8: %lu\n", q, (u64)c_u8[q]);
