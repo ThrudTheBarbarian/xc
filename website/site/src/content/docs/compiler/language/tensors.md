@@ -522,7 +522,8 @@ The OCP formats have names of their own:
 | `mxint8` | `mx<i8, 32>` |
 
 `mx<…>` and these names are only a tensor's element type: `mxfp4 x;` is an
-error.
+error. `mx<E, R x C, scale: S>` scales tiles of the last two dimensions
+instead of blocks (see [Tile-scaled storage](#tile-scaled-storage)).
 
 ```c
 tensor<mxfp4, 2> q = (tensor<mxfp4, 2>)w;   // a scale for each 32 elements
@@ -675,6 +676,103 @@ transposed operand is a view, so `a.matmul(q.transpose())` decodes `q`
 blocked down its columns. The decoded copy costs one more pass and four bytes
 an element. `c.matmul(a, b)` into a block-scaled `c` is an error;
 `c[.., ..] = a.matmul(b)` encodes the product block by block.
+
+### Tile-scaled storage
+
+`mx<E, R x C, scale: S>` gives one scale to each R × C tile of a tensor's last
+two dimensions, as the block-FP8 checkpoints of large language models store
+their weights. R and C are constants from 1 to 256. E is any element type
+`mx<E, B>` takes. S, the scale's type, is `e8m0` (also written `ue8m0`),
+`bf16`, `f16` or `f32`. It is optional, and the default is `e8m0`: the
+tensor then keeps one scale byte per tile, as a block does, and the
+checkpoints of that layout use it. The tensor's rank is 2 or more; a rank-3
+tensor has one grid of tiles for each leading index. Where a dimension is
+not a multiple of the tile, the tiles at the bottom and the right edge are
+shorter: a 2560 × 640 tensor in 128 × 128 tiles has 20 × 5 tiles.
+
+Two layouts have names of their own:
+
+| Name | Means |
+|---|---|
+| `fp8block` | `mx<f8:pack(e4m3), 128 x 128, scale: bf16>` |
+| `fp8block32` | `mx<f8:pack(e4m3), 128 x 128, scale: f32>` |
+
+```c
+tensor<fp8block, 2> w = (tensor<fp8block, 2>)a;       // a bf16 scale per 128 x 128 tile
+tensor<mx<f8, 32 x 32>, 2> v = (tensor<mx<f8, 32 x 32>, 2>)a;   // e8m0 scales
+f32 x = w[300, 7];                                     // the element times its tile's scale
+```
+
+The layouts of the checkpoints this was built against:
+
+| Model | Tile | Scale |
+|---|---|---|
+| Qwen3.8 FP8 models | 128 × 128 | bf16 |
+| GLM-5.3 | 128 × 128 | f32 |
+| LongCat-2.0-FP8 | 128 × 128 (config `weight_block_size`) | not located |
+| DeepSeek-V4-Pro | 128 × 128 | e8m0 |
+| DeepSeek-V4.1-Flash | 32 × 32 | e8m0 (its scale tensors are named `<x>.scale`) |
+
+**Storage.** The elements are stored as for `mx<E, B>`, row-major. The scales
+are a second buffer of S, shaped like the tensor with each of the last two
+dimensions divided by its tile side, rounded up: the shape the checkpoints
+give their `weight_scale_inv`. `q.elements()` is a `tensor<E, R>` view, and
+`q.scales()` a `tensor<u8, R>` view for `e8m0` or a `tensor<S, R>` view for
+the others. `new` gives zero elements and zero scales.
+
+**Reading.** An element reads as its value times its tile's scale: the
+scale multiplies, as a checkpoint's `scale_inv` does (value = element ×
+scale_inv). With an `e8m0` scale the product is exact, as for `mx<E, B>`;
+with `bf16` or `f16` it is exact in `f32`; with `f32` it is one `f32`
+multiply, rounded to nearest. So `(tensor<f32, 2>)q` gives what
+`element.float() * scale_inv` gives in Python.
+
+**Converting.** The cast into tile-scaled storage quantises each tile as
+DeepSeek's reference quantiser does, in `f32`:
+
+1. amax is the tile's largest finite magnitude, at least 1e-4.
+2. The scale is amax × (1 / max(E)), the factor rounded to `f32` first
+   (max(E) is 448 for `f8`, 57344 for `f8:pack(e5m2)`, 6 for `f4` and 127/64
+   for `i8`). It is then rounded to S: to nearest even for `bf16` and `f16`,
+   saturating at their largest finite value; for `e8m0`, up to the next power
+   of two, so no element clips.
+3. Each element is x / scale, divided in `f32` and rounded to the nearest
+   element, a tie to the even one, saturating at the largest.
+
+Non-finite values follow the rules for blocks: in `f8` a NaN or an infinity
+becomes that element's NaN, `f8:pack(e5m2)` keeps infinities, and in `f4` and
+`i8` one non-finite value makes the tile's scale NaN.
+
+**Blocks and tiles quantise differently.** Each shape follows the producers
+of its format. `mx<E, B>` takes the OCP MX rule, the scale 2^(⌊log2(amax)⌋ −
+emax), as the OCP specification gives it. `mx<E, R x C>` takes the
+reference rule of the block-FP8 checkpoints above, whose `e8m0` scale is
+rounded up instead. The difference shows when a tile is quantised again: of
+the DeepSeek-V4.1-Flash weights checked, requantising each dequantised 32 ×
+32 tile with the tile rule gave the stored scale and elements for every tile
+whose largest element is 240 or more, and the OCP rule failed on 3 to 20% of
+the tiles. A tile whose largest element is 224 cannot tell the two rules
+apart. Requantising the Qwen3.8 bf16 tiles with the tile rule gave every
+stored scale and element.
+
+**Writes and views.** These follow the rules for blocks. A write re-rounds
+its whole tile: R × C elements decoded, one replaced, the scale chosen again
+and the tile encoded again, so a single-element write of an `fp8block`
+tensor costs 16384 elements. A slice keeps the last two dimensions as ranges;
+it is a view when they start and end on tile boundaries (or at the
+dimension's end), otherwise a copy into new tiles, rounded again, with the
+warning blocks give. An index on either of the last two dimensions is an
+error. The leading dimensions slice freely. `copy()` copies the elements and
+the scales as they are. `transpose()`, `permute(…)`, `view`, `reshape` and
+`broadcast` are errors for now: convert the tensor first.
+
+**Computing.** A tile-scaled tensor is an operand of any element-wise
+expression and of `matmul`, decoded as it is read. A tile-scaled destination
+is written a tile at a time, on the CPU's threads or a GPU, bit for bit the
+same everywhere: the division is done on the floats' bits in integers. An
+`f4` destination is written on the calling thread. Values are quantised from
+`f32`, so an `f64` expression is rounded to `f32` first. A tile is one work
+item, so a tensor with few tiles uses few threads.
 
 ### Cost of block-scaled storage
 

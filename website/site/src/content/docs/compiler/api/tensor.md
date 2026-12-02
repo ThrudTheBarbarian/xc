@@ -52,7 +52,7 @@ Every target with tensors (all but xt6502).
 
 **What it holds** · [name](#name) · [dtype](#dtype) · [elementType](#elementtype) · [rank, shape, stride](#rank-shape-stride) · [count, bits, byteCount](#count-bits-bytecount) · [bytes](#bytes) · [metadata](#metadata)
 
-**Block-scaled tensors** · [mx](#mx) · [combineMx](#combinemx)
+**Block-scaled tensors** · [mx](#mx) · [mxTiles](#mxtiles) · [combineMx](#combinemx) · [weightBlockSize](#weightblocksize)
 
 **GGUF files** · [loadGGUF](#loadgguf) · [GGUFFile](#gguffile) · [GGUFValue](#ggufvalue) · [ggml types](#ggml-types) · [dequantize](#dequantize) · [ggmlType, blockLength, blockBytes](#ggmltype-blocklength-blockbytes)
 
@@ -269,28 +269,76 @@ shaped `[..., nb]`. `elements` is one of:
 with `nb` = n / 32 rounded up. The result shares both storages (on wasm32, the
 Atari ST and armv7 it copies them); `as<mxfp4, R>()` gives the
 `tensor<mxfp4, R>`. Its name is the elements' without a `_blocks` suffix.
-Throws when the shapes do not match, naming both tensors.
+When the shapes do not fit blocks of 32 but fit tiles of the last two
+dimensions, or the scales are `BF16`, `F16` or `F32`, it is
+[`mxTiles`](#mxtiles) with the tile the shapes say. Throws when the shapes
+fit neither, naming both tensors.
+
+### mxTiles
+```c
+static Tensor* mxTiles(Tensor* elements, Tensor* scales, u64 rows, u64 cols) throws
+```
+A [tile-scaled](/compiler/language/tensors/#tile-scaled-storage) tensor,
+`tensor<mx<E, rows x cols, scale: S>, R>`, from its elements and its scales as
+block-FP8 checkpoints keep them. `elements` is `F8_E4M3`, `F8_E5M2`, `F4` or
+`I8`, shaped `[..., r, c]`; `scales` holds one scale per tile of the last two
+dimensions, shaped `[..., r / rows, c / cols]`, each rounded up:
+
+| scales | S |
+|---|---|
+| `U8` or `F8_E8M0` | `e8m0` |
+| `BF16` | `bf16` (`F8_E4M3` in 128 × 128 tiles is `fp8block`) |
+| `F16` | `f16` |
+| `F32` | `f32` (`F8_E4M3` in 128 × 128 tiles is `fp8block32`) |
+
+An element's value is its pattern's value times its tile's scale: a
+checkpoint's `weight_scale_inv` multiplies. The result shares both storages
+(on wasm32, the Atari ST and armv7 it copies them); `as<fp8block, 2>()` gives
+the tensor. Throws when the shapes do not fit the tile.
 
 ### combineMx
 ```c
 static Map<String, Tensor>* combineMx(Map<String, Tensor>* tensors) throws
 ```
-`tensors` with each block-scaled pair replaced by `Tensor.mx` of the two, under
-`<x>`. Two conventions are recognised:
+```c
+static Map<String, Tensor>* combineMx(Map<String, Tensor>* tensors, String* configPath) throws
+```
+`tensors` with each block- or tile-scaled pair replaced by one tensor. The
+conventions recognised:
 
-- `<x>_blocks` and `<x>_scales`, as MXFP4 checkpoints store them;
+- `<x>_blocks` and `<x>_scales`, as MXFP4 checkpoints store them, under `<x>`;
 - `<x>` with `<x>_scale_inv`, as MXFP8 checkpoints (`quant_method: mxfp8`)
   store them: F8_E4M3, F8_E5M2 or I8 elements, and U8 or F8_E8M0 scales with
-  one byte per 32 elements along the last dimension.
+  one byte per 32 elements along the last dimension, under `<x>`;
+- `<x>` with `<x>_scale_inv`, as block-FP8 checkpoints (`quant_method: fp8`)
+  store them: F8_E4M3 or F8_E5M2 elements and one scale per tile of the last
+  two dimensions (U8, F8_E8M0, BF16, F16 or F32), under `<x>`, by
+  [`mxTiles`](#mxtiles);
+- `<y>.weight` with `<y>.scale`, DeepSeek's naming of the same, under
+  `<y>.weight`.
 
-Every other tensor is kept as it was. That includes a block-wise FP8
-checkpoint's `<x>_scale_inv` (BF16 or F32, one scale per 128 × 128 tile),
-which is not an MX scale.
+A tile is what the shapes say: the smallest power of two that fits both
+dimensions, else each dimension divided exactly. With `configPath`, the
+checkpoint's `config.json`, its `weight_block_size` is used where it fits.
+Every other tensor is kept as it was. `I8` weights pair only as MXFP8 blocks:
+an `I8` tensor beside tile scales is often packed `f4` pairs, which tiles of
+`i8` would misread.
 
 ```c
 Map<String, Tensor>* w = Tensor.combineMx(Tensor.load("model.safetensors"));
 tensor<mxfp4, 3> up = w.get(String.withCString("experts.up_proj")).as<mxfp4, 3>();
+Map<String, Tensor>* q = Tensor.combineMx(Tensor.load("model-00002-of-00131.safetensors"),
+                                          String.withCString("config.json"));
+tensor<fp8block, 2> g = q.get(String.withCString("mlp.experts.0.gate_proj.weight")).as<fp8block, 2>();
 ```
+
+### weightBlockSize
+```c
+static u64 weightBlockSize(String* configPath, u64 k)
+```
+The `weight_block_size` of a checkpoint's `config.json`, wherever it is in
+the file: its rows for k 0, its columns for k 1. 0 when the file or the key
+is missing.
 
 [↑ Topics](#topics)
 
