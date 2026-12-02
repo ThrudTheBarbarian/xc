@@ -46,8 +46,26 @@
 i32 _xt_atomic_cas_i32(pointer slot, i32 expected, i32 desired);
 void _xt_atomic_store_i32(pointer slot, i32 v);
 #endif
+#if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
+i32 _xt_atomic_load_i32(pointer slot);
+#endif
+#if !(ARCH_6502 || ARCH_m68k || ARCH_wasm32)
+pointer _xt_atomic_load_ptr(pointer slot);
+void _xt_atomic_store_ptr(pointer slot, pointer v);
+#endif
 // 1 while a thread's block holds the runtime (Par.run).
 i32 gParActive;
+// The CPU path's last run used one thread (Par.runCpu, Par.noteOneThread).
+bool gParRanOne;
+// The small path (#957): a run that takes under PAR_SMALL_US on one thread
+// is one no other device can finish sooner: the CPU's own threads cost more
+// than that to wake and join (25 to 45 us on an M4 Max and on an x86-64
+// desktop), and a GPU's dispatch more still.
+// PAR_SMALL_OPS is how many of the operations the compiler counts in an
+// item (` ops=`) a run may hold and still be known to be that small, at a
+// nanosecond an operation; a vectorised map does dozens in a nanosecond.
+#define PAR_SMALL_US 20
+#define PAR_SMALL_OPS 20000
 
 #if ARCH_arm64 || ARCH_x86_64 || OS_windows
 // The bytes from p to the end of the page-aligned heap block it points into,
@@ -607,8 +625,8 @@ class Par
             {
             // Arrays that overlap, or items a guard says meet, take the
             // items in order here too (#942).
-            u8* src = proto.gpuSource();
-            if (!ParDevice.guardsHold(proto, src, lo, hi) || ParDevice.bufferOverlap(proto, src, lo, hi))
+            ParHead* h = Par.headOf(proto);
+            if (!ParDevice.guardsHold(proto, h, lo, hi) || ParDevice.bufferOverlap(proto, h, lo, hi))
                 {
                 Par.runInOrder(proto, lo, hi);
                 return;
@@ -623,6 +641,175 @@ class Par
 #else
         Par._runOwned(proto, lo, hi);
 #endif
+        }
+
+    // The block's head (ParHead): its header line read once and kept for
+    // the process, per block (its name and source). Any thread may ask.
+    static ParHead* headOf(ParChunk* proto)
+        {
+        u8* name = proto.parName();
+        u8* src = proto.gpuSource();
+        u64 k = (u64)name * (u64)0x9E3779B97F4A7C15 ^ (u64)src;
+        u32 at = (u32)((k ^ (k >> (u64)29)) & (u64)255);
+#if !(ARCH_6502 || ARCH_m68k || ARCH_wasm32)
+        // Without the lock first: a place, once set, holds its head for
+        // good, and is set only after the head is read.
+        for (u32 p = (u32)0; p < (u32)256; p = p + (u32)1)
+            {
+            ParHead* e = (ParHead*)_xt_atomic_load_ptr((pointer)&gParHeadTab[(at + p) & (u32)255]);
+            if (e == (ParHead*)0)
+                break;
+            if (e.name == name && e.src == src)
+                return e;
+            }
+#endif
+#if !(ARCH_6502 || ARCH_m68k)
+        while (_xt_atomic_cas_i32((pointer)&gParHeadLock, (i32)0, (i32)1) == (i32)0)
+            {
+            }
+#endif
+        ParHead* h = (ParHead*)0;
+        for (u32 p = (u32)0; p < (u32)256; p = p + (u32)1)
+            {
+            u32 q = (at + p) & (u32)255;
+            ParHead* e = gParHeads[q];
+            if (e == (ParHead*)0)
+                {
+                h = Par.readHead(proto, name, src);
+                gParHeads[q] = h;
+#if ARCH_6502 || ARCH_m68k || ARCH_wasm32
+                gParHeadTab[q] = (pointer)h;
+#else
+                _xt_atomic_store_ptr((pointer)&gParHeadTab[q], (pointer)h);
+#endif
+                break;
+                }
+            if (e.name == name && e.src == src)
+                {
+                h = e;
+                break;
+                }
+            }
+#if !(ARCH_6502 || ARCH_m68k)
+        _xt_atomic_store_i32((pointer)&gParHeadLock, (i32)0);
+#endif
+        // Every place taken: read for this run alone.
+        if (h == (ParHead*)0)
+            h = Par.readHead(proto, name, src);
+        return h;
+        }
+
+    static ParHead* readHead(ParChunk* proto, u8* name, u8* src)
+        {
+        ParHead* h = new ParHead();
+        h.name = name;
+        h.src = src;
+        h.serial = ParDevice.serialOnly(src);
+        h.kernel = ParDevice.hasKernel(src);
+        h.mm = ParDevice.countWord(src, "mm=") > (u32)0;
+        h.pairs = Par.pairsOf(src);
+        h.slot = (i32)-1;
+        h.defDev = proto.defaultDevice();
+        h.loop = ParDevice.countWord(src, "loop") > (u32)0;
+        h.ops = (i64)-1;
+        if (src != (u8*)0)
+            for (u32 i = (u32)0; src[i] != (u8)0 && src[i] != (u8)10; i = i + (u32)1)
+                if (src[i] == (u8)' ' && src[i + (u32)1] == (u8)'o' && src[i + (u32)2] == (u8)'p' && src[i + (u32)3] == (u8)'s'
+                    && src[i + (u32)4] == (u8)'=')
+                    {
+                    u32 at = i + (u32)5;
+                    h.ops = ParDevice.num(src, &at);
+                    break;
+                    }
+        ParDevice.parseGuards(h, src);
+        ParDevice.parseBufs(h, src);
+        // The small path's first bound, from the compiler's count of the
+        // operations in one item (` ops=`): a run of at most PAR_SMALL_OPS
+        // operations, taken as a nanosecond each, is one that neither the
+        // CPU's other threads nor a GPU can finish sooner, their own costs
+        // being more than that. A block whose items run loops of their own
+        // has no such bound: one item may be any amount of work, and only a
+        // measured run sets one (noteOneThread).
+        h.smallMax = (i64)0;
+        if (h.kernel && !h.serial && !h.mm && !h.loop && h.ops >= (i64)0)
+            {
+            h.smallMax = (i64)PAR_SMALL_OPS / (h.ops > (i64)0 ? h.ops : (i64)1);
+            h.tryMax = h.smallMax * (i64)8;
+            }
+        return h;
+        }
+
+#if !(ARCH_6502 || ARCH_m68k)
+    // A small run (#957): the block's items over [lo, hi) on this thread, in
+    // one run, as the CPU path runs them when it uses one thread, without
+    // the device choice and its bookkeeping. Taken after the block's first
+    // run has gone the full way, for a range of at most the head's
+    // smallMax items, when nothing asks for another device (ParDevice.
+    // smallOk) and XC_PAR_REPORT is not set (the report describes each
+    // run's choice). Every 64th small run is timed, and two in a row that
+    // take PAR_SMALL_US or more (one may be a thread switch) halve the
+    // bound to below the size. False: the run goes the full way.
+    static bool runSmall(ParChunk* proto, ParHead* h, i64 lo, i64 hi)
+        {
+        i64 n = hi - lo;
+        if (!h.fullRan || ParDevice.reporting())
+            return false;
+        // Above the bound, a block with a static one tries a size up to
+        // eight times it, timed, at most once per doubling: under
+        // PAR_SMALL_US, the bound rises to it.
+        bool trial = n > h.smallMax;
+        if (trial && (h.tryMax == (i64)0 || n > h.tryMax || n < h.tried * (i64)2))
+            return false;
+        if (h.pairs >= (i32)0 && ((lo ^ (i64)h.pairs) & (i64)1) != (i64)0)
+            return false;
+        if (!ParDevice.smallOk(proto, h, n))
+            return false;
+#if !ARCH_wasm32
+        if (ParTiles.explicit())
+            return false;
+#endif
+        bool timed = trial || (h.smallRuns & (u32)63) == (u32)0;
+        h.smallRuns = h.smallRuns + (u32)1;
+        if (trial)
+            h.tried = n;
+        i64 t0 = timed ? ParDevice.nowUs() : (i64)0;
+        // An array kept on a device (#15) faults back as it does in any CPU
+        // run of the block.
+        bool res = gParResEver;
+        if (res)
+            ParDevice.dispatchBegins(proto);
+        proto.lo = lo;
+        proto.hi = hi;
+        proto.run();
+        if (res)
+            ParDevice.dispatchEnds();
+        if (trial)
+            {
+            if (ParDevice.nowUs() - t0 < (i64)PAR_SMALL_US)
+                h.smallMax = n;
+            }
+        else if (timed)
+            {
+            bool slow = ParDevice.nowUs() - t0 >= (i64)PAR_SMALL_US;
+            if (slow && h.slowOnce)
+                h.smallMax = n / (i64)2;
+            h.slowOnce = slow;
+            }
+        ParDevice.ranOnly(proto, h, "cpu");
+        return true;
+        }
+#endif
+
+    // A run of n items on the CPU took us microseconds, on one thread when
+    // runCpu says so (gParRanOne): under PAR_SMALL_US, a run of n items or
+    // fewer takes the small path from now on.
+    static void noteOneThread(ParChunk* proto, i64 n, i64 us)
+        {
+        if (!gParRanOne || us >= (i64)PAR_SMALL_US)
+            return;
+        ParHead* h = Par.headOf(proto);
+        if (h.kernel && !h.serial && !h.mm && n > h.smallMax)
+            h.smallMax = n;
         }
 
     // The block's items over [lo, hi) one after another, each a run of its
@@ -652,7 +839,7 @@ class Par
     static bool warmGate(ParChunk* proto, i64 lo, i64 hi)
         {
 #if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
-        if (_xt_atomic_cas_i32((pointer)&gParWarmState, (i32)1, (i32)1) != (i32)1)
+        if (_xt_atomic_load_i32((pointer)&gParWarmState) != (i32)1)
             return false;
         i64 w0 = ParDevice.nowUs();
         while (_xt_atomic_cas_i32((pointer)&gParWarmState, (i32)1, (i32)1) == (i32)1)
@@ -669,7 +856,7 @@ class Par
         // it is still opening in the background (#230).
         if (Par.warmGate(proto, lo, hi))
             return;
-        ParDevice.ranClear(proto);
+        ParHead* h = Par.headOf(proto);
         // A block --par-style=auto made from a plain loop that par-check could not
         // prove independent, or that a GPU could not run: its kernel is the
         // marker `// xcpar serial`, and it runs as its source reads, one item
@@ -677,31 +864,31 @@ class Par
         // hardware: that cost a demoted loop 15 % over the plain one.
         // Its run() is compiled as the plain loop (no lanes), so one run
         // over the range is that loop.
-        if (ParDevice.serialOnly(proto.gpuSource()))
+        if (h.serial)
             {
             proto.lo = lo;
             proto.hi = hi;
             proto.run();
-            ParDevice.ranAdd(proto, String.withCString("serial"));
+            ParDevice.ranOnly(proto, h, "serial");
             return;
             }
         // Two captured arrays that overlap, one written, run serially too
         // (the alias guard). Before the tile queue, which would split the
         // range across devices as well (#96).
-        if (!ParDevice.guardsHold(proto, proto.gpuSource(), lo, hi))
+        if (!ParDevice.guardsHold(proto, h, lo, hi))
             {
             if (ParDevice.reporting())
                 Log.info("par: %s: at this run's offset two work items touch the same element, so it runs serially", proto.parName());
             Par.runInOrder(proto, lo, hi);
-            ParDevice.ranAdd(proto, String.withCString("serial"));
+            ParDevice.ranOnly(proto, h, "serial");
             return;
             }
-        if (ParDevice.bufferOverlap(proto, proto.gpuSource(), lo, hi))
+        if (ParDevice.bufferOverlap(proto, h, lo, hi))
             {
             if (ParDevice.reporting())
                 Log.info("par: %s: two of its arrays overlap and one is written, so it runs serially", proto.parName());
             Par.runInOrder(proto, lo, hi);
-            ParDevice.ranAdd(proto, String.withCString("serial"));
+            ParDevice.ranOnly(proto, h, "serial");
             return;
             }
         // A block writing f4 arrays, two elements to a byte (`pairs=` on its
@@ -715,15 +902,25 @@ class Par
         // the parity. (A GPU starts each thread's partials from the block's
         // own values, so the first item's cannot be in the block yet.)
         // `pairs=2`: its writes could not be placed, so it runs on one thread.
-        i32 pairs = Par.pairsOf(proto.gpuSource());
+        i32 pairs = h.pairs;
         if (pairs == (i32)2)
             {
             proto.lo = lo;
             proto.hi = hi;
             proto.run();
-            ParDevice.ranAdd(proto, String.withCString("serial"));
+            ParDevice.ranOnly(proto, h, "serial");
             return;
             }
+#if !(ARCH_6502 || ARCH_m68k)
+        // A small run on the calling thread, without the device choice
+        // (#957).
+        if (Par.runSmall(proto, h, lo, hi))
+            return;
+#endif
+        // The full path from here: the record of where the run went starts
+        // empty, and each device that takes part adds itself.
+        h.fullRan = true;
+        ParDevice.ranClear(proto);
         if (pairs >= (i32)0 && ((lo ^ (i64)pairs) & (i64)1) != (i64)0)
             {
             ParChunk* first = proto.copyChunk();
@@ -740,7 +937,7 @@ class Par
 #if (ARCH_arm64 && !OS_ios) || ARCH_x86_64 || ARCH_wasm32
         // One array passed twice and written runs on the CPU's threads: a
         // device binds each of the two as its own buffer (#264).
-        if (ParDevice.bufferAliased(proto, proto.gpuSource()))
+        if (ParDevice.bufferAliased(proto, h))
             {
             if (ParDevice.reporting())
                 Log.info("par: %s: one array is passed twice and written, so it runs on the CPU", proto.parName());
@@ -953,8 +1150,11 @@ class Par
             ParDevice.gpuDeclined(proto);
             }
         i64 t0 = ParDevice.nowUs();
+        gParRanOne = false;
         Par.runCpu(proto, lo, hi);
-        ParDevice.ranOnCpu(proto, ParDevice.nowUs() - t0);
+        i64 us = ParDevice.nowUs() - t0;
+        Par.noteOneThread(proto, hi - lo, us);
+        ParDevice.ranOnCpu(proto, us);
         ParDevice.ranAdd(proto, String.withCString("cpu"));
         }
 #endif
@@ -1071,6 +1271,7 @@ class Par
             return;
 #endif
 #if ARCH_6502 || ARCH_m68k || ARCH_wasm32
+        gParRanOne = true;
         proto.lo = lo;
         proto.hi = hi;
         proto.run();
@@ -1084,6 +1285,7 @@ class Par
             k = (i32)n;
         if (k <= (i32)1)
             {
+            gParRanOne = true;
             proto.lo = lo;
             proto.hi = hi;
             proto.run();

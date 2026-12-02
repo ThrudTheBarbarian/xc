@@ -748,6 +748,34 @@ or set the block's own setting (below), which `auto` never overrides.
 `XC_PAR_REPORT=1` prints each decision, each measurement and each change to
 the two numbers as it happens.
 
+#### Small runs
+
+A run of few items is over before the CPU's other threads or a GPU could
+start on it: waking the threads and waiting for them costs tens of
+microseconds, and a GPU dispatch costs more. After a block's first run, a run
+that is small enough runs on the calling thread, as one run over its range,
+without a device being chosen. Its items and reductions are those of a run on
+one CPU thread, the run-time checks of
+[Independent work items](#independent-work-items) still apply, and `auto`
+neither measures it nor learns from it.
+
+Each block has its own bound. The compiler counts the operations in one item,
+and a run of at most 20,000 operations, taken as a nanosecond each, is small:
+5,000 items of a body of four operations. Above that, a run of up to eight
+times as many items is tried on the calling thread, timed, once for each
+doubling of the size. A block whose items run loops of their own has no such
+count. For any block, a run that takes under 20 µs, tried or on one CPU
+thread, raises the bound to its number of items. One small run in 64 is
+timed, and two timed runs in a row that take 20 µs or more halve the bound.
+
+A run takes the usual path when `XC_PAR` is `gpu`, `gpus` or `all`; when a
+setting, `Par.device` or the block's `:device` names a device other than the
+CPU; when `auto` has learned that another arrangement wins at its size; and
+under `XC_PAR_WORKERS`, `XC_PAR_PROBE` or `XC_PAR_REPORT` (so the report
+still names every run's device). On an M4 Max, a block of 64 items called
+repeatedly costs about 50 ns a call this way, and 1.5 µs through the usual
+path.
+
 #### Several devices at once
 
 A block can run on every device the machine has at once: each GPU
