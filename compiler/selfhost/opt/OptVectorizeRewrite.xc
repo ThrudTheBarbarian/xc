@@ -101,6 +101,7 @@
     final bool escRegionOK(IRFunc* fn)
         {
         _esLoads = new Array();
+        _esUniLoads = new Set();
         _esGuardApart = false;
         _esRegion = new Set();
         _esLoadRoots = new Set();
@@ -246,6 +247,9 @@
                         if (o.kind() == (u8)OPK_USE && o.val() == _esTripPhi.res())
                             idx = idx + (u32)1;
                         }
+                    // An a[i + j] address's Add reads it too (kind 4).
+                    if (self.escIsAddrAdd(m) == _esTripPhi)
+                        idx = idx + (u32)1;
                     }
                 }
             if (escUses(_esTripPhi.res()) == idx + (u32)2)
@@ -279,6 +283,10 @@
             return n.res() != (IRValue*)0 && IRType.is(n.res().ty(), tyBool) && n.pred() != (String*)0;
         if (oc == opElementAddr)
             return self.escAddrOK(n);
+        if (oc == opAdd && self.escIsAddrAdd(n) != (IRInsn*)0)
+            return true;
+        if (self.escUniCast(n))
+            return true;
         if (oc == opLoad)
             return self.escLoadOK(n);
         if (n.res() == (IRValue*)0)
@@ -383,9 +391,11 @@
         {
         u16 oc = n.opc();
         if (oc == opConst || _esSkip.contains((Hashable*)n.res()) || self.escIsConstExt(n)
-            || oc == opElementAddr
+            || oc == opElementAddr || (oc == opAdd && self.escIsAddrAdd(n) != (IRInsn*)0)
             || (_esNarrow != (Set*)0 && !_esNarrow.contains((Hashable*)n.res()) && self.escIsConst64(n)))
             return;     // an address is made by the load that reads it
+        if ((oc == opLoad && _esUniLoads.contains((Hashable*)n.res())) || self.escUniCast(n))
+            return;     // made once in PH (escApply)
         if (oc == opLoad)
             {
             self.escLaneLoad(into, n);
@@ -548,14 +558,25 @@
                 }
             else
                 {
-                IROperand* lb = (IROperand*)ea.ops().get((u32)0);
+                u32 k = self.escAddrKind(ea);
+                IROperand* lb = self.escShared(k == (u32)5 ? self.escRowBase((IROperand*)ea.ops().get((u32)0))
+                                                           : (IROperand*)ea.ops().get((u32)0));
                 IROperand* ix = (IROperand*)ea.ops().get((u32)1);
                 String* lty = ea.res().ty();
-                u32 k = self.escAddrKind(ea);
                 if (k == (u32)1)
                     {
                     lLo = self.escAddrInt(lb, start, lty);
                     lHi = self.escAddrInt(lb, bound, lty);
+                    }
+                else if (k == (u32)4 || k == (u32)5)
+                    {
+                    String* xt = ivTy;
+                    IRValue* lo = self.escPut(_esPre, "Add", xt, start, IROperand.immI(_esTripC0, xt));
+                    IROperand* tn = _esTripNOp != (IROperand*)0 ? _esTripNOp : IROperand.immI(_esTripN, xt);
+                    IRValue* hi0 = self.escPut(_esPre, "Add", xt, bound, tn);
+                    IRValue* hi = self.escPut(_esPre, "Sub", xt, IROperand.useVal(hi0), IROperand.immI((i64)1, xt));
+                    lLo = self.escAddrInt(lb, IROperand.useVal(lo), lty);
+                    lHi = self.escAddrInt(lb, IROperand.useVal(hi), lty);
                     }
                 else if (k == (u32)2)
                     {
@@ -571,6 +592,21 @@
                     }
                 }
             // apart: sHi <= lLo || lHi <= sLo (unsigned addresses)
+            IRValue* c1 = self.escPut(_esPre, "ICmp", b, IROperand.useVal(sHi), IROperand.useVal(lLo));
+            ((IRInsn*)_esPre.get(_esPre.count() - (u32)1)).setPred(String.withCString("ULE"));
+            IRValue* c2 = self.escPut(_esPre, "ICmp", b, IROperand.useVal(lHi), IROperand.useVal(sLo));
+            ((IRInsn*)_esPre.get(_esPre.count() - (u32)1)).setPred(String.withCString("ULE"));
+            IRValue* ok = self.escPut(_esPre, "Or", b, IROperand.useVal(c1), IROperand.useVal(c2));
+            all = all == (IRValue*)0 ? ok : self.escPut(_esPre, "And", b, IROperand.useVal(all), IROperand.useVal(ok));
+            }
+        // A uniform load's own slot: no store may reach it either.
+        Array* ul = _esUniLoads.allObjects();
+        for (u32 i = (u32)0; i < ul.count(); i = i + (u32)1)
+            {
+            IRInsn* d = (IRInsn*)_esDefOf.get((Hashable*)ul.get(i));
+            IROperand* ad = (IROperand*)d.ops().get((u32)0);
+            IRValue* lLo = self.escAddrInt(ad, IROperand.immI((i64)0, w), ad.val().ty());
+            IRValue* lHi = self.escAddrInt(ad, IROperand.immI((i64)1, w), ad.val().ty());
             IRValue* c1 = self.escPut(_esPre, "ICmp", b, IROperand.useVal(sHi), IROperand.useVal(lLo));
             ((IRInsn*)_esPre.get(_esPre.count() - (u32)1)).setPred(String.withCString("ULE"));
             IRValue* c2 = self.escPut(_esPre, "ICmp", b, IROperand.useVal(lHi), IROperand.useVal(sLo));
@@ -640,6 +676,32 @@
         IRValue* viv = new IRValue(ivTy);
         _esViv = viv;
         _esVB = VB;
+        _esUniCopy = new Map();
+        Array* ul = _esUniLoads.allObjects();
+        for (u32 i = (u32)0; i < ul.count(); i = i + (u32)1)
+            {
+            IRValue* v = (IRValue*)ul.get(i);
+            IRInsn* d = (IRInsn*)_esDefOf.get((Hashable*)v);
+            IRValue* cv = new IRValue(v.ty());
+            IRInsn* ld = IRInsn.with(String.withCString("Load"));
+            ld.setRes(cv);
+            ld.add((IROperand*)d.ops().get((u32)0));
+            ld.add(IROperand.useVal((IRValue*)fn.params().get(fn.params().count() - (u32)1)));
+            ld.setMemRes(new IRValue(String.withCString("Mem")));
+            _esPre.add((Object*)ld);
+            _esUniCopy.set((Hashable*)v, (Object*)cv);
+            }
+        for (u32 i = (u32)0; i < _esB.insns().count(); i = i + (u32)1)
+            {
+            IRInsn* n = (IRInsn*)_esB.insns().get(i);
+            if (!self.escUniCast(n))
+                continue;
+            IRValue* src = (IRValue*)_esUniCopy.get((Hashable*)((IROperand*)n.ops().get((u32)0)).val());
+            IRValue* cc = self.escPut(_esPre, "Bitcast", n.res().ty(), IROperand.useVal(src), (IROperand*)0);
+            _esUniCopy.set((Hashable*)n.res(), (Object*)cc);
+            }
+        if (ul.count() > (u32)0 && _esStore != (IRInsn*)0)
+            _esGuardApart = true;
         _esApart = _esGuardApart ? self.escApartGuard() : (IRValue*)0;
         IRValue* vivNext = self.escVecHead(fn, VH, VB, VE, VX, viv);
         escVecBody(fn, VB, VI, viv);

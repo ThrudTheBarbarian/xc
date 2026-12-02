@@ -45,7 +45,7 @@ done
 # Laned: each loop's function holds the outer-loop vectoriser's blocks (their
 # labels end in _esc) in the one-thread build.
 if "$XC" -q -O3 -std=c++17 --par-style=cpu -H . -S -o "$W/x.s" "$F" > "$W/b" 2>&1; then
-    for fn in render shapes walk count pull chain; do
+    for fn in render shapes walk count pull chain convv convp; do
         grep -Eq "ZL[0-9]+${fn}[^[:space:]]*_esc" "$W/x.s" \
             || { echo "FAIL cpp-escape: $fn's outer loop is not laned"; fail=1; }
     done

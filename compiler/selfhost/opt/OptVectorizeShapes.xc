@@ -196,7 +196,16 @@
             return (u32)0;
         IROperand* base = (IROperand*)ea.ops().get((u32)0);
         IROperand* ix = (IROperand*)ea.ops().get((u32)1);
-        if (base.kind() != (u8)OPK_USE || !self.escIsInvariant(base.val()))
+        // (x + i)[j]: kind 5, a[i + j] by another route.
+        if (ix.kind() == (u8)OPK_USE && self.escRowBase(base) != (IROperand*)0)
+            {
+            for (u32 i = (u32)0; i < _esT0.phis().count(); i = i + (u32)1)
+                if (((IRInsn*)_esT0.phis().get(i)).res() == ix.val()
+                    && ix.val().ty().equals(_esIvPhi.res().ty()))
+                    return (u32)5;
+            return (u32)0;
+            }
+        if (base.kind() != (u8)OPK_USE || !self.escSharedBase(base))
             return (u32)0;
         if (ix.kind() == (u8)OPK_IMMI)
             return (u32)3;
@@ -207,11 +216,156 @@
         for (u32 i = (u32)0; i < _esT0.phis().count(); i = i + (u32)1)
             if (((IRInsn*)_esT0.phis().get(i)).res() == ix.val())
                 return (u32)2;
+        if (self.escIsAddrAdd((IRInsn*)_esDefOf.get((Hashable*)ix.val())) != (IRInsn*)0)
+            return (u32)4;
         return self.escIsInvariant(ix.val()) ? (u32)3 : (u32)0;
+        }
+
+    // B's load of a pointer from an invariant address (clang reloads a C++
+    // vector's data pointer every outer trip, unable to prove the stores
+    // leave it alone): the same for every lane if nothing the loop stores
+    // reaches its slot, which the vector head's run-time check covers
+    // (escApartGuard). Read once in PH; every reader an ElementAddr base.
+    final bool escUniLoad(IRInsn* n)
+        {
+        if (!escIs(n, "Load") || n.res() == (IRValue*)0 || n.ops().count() < (u32)1
+            || !n.res().ty().hasPrefix(String.withCString("Ptr(")))
+            return false;
+        IROperand* ad = (IROperand*)n.ops().get((u32)0);
+        if (ad.kind() != (u8)OPK_USE || !self.escIsInvariant(ad.val()) || self.escBlockOf(_esFn, n.res()) != _esB)
+            return false;
+        // Read only as ElementAddr bases, directly or through pointer Bitcasts.
+        if (!self.escOnlyBases(n.res(), true))
+            return false;
+        _esUniLoads.add((Hashable*)n.res());
+        return true;
+        }
+
+    // Every reader of v an ElementAddr's base (or, when casts, a pointer
+    // Bitcast in B whose every reader is one).
+    final bool escOnlyBases(IRValue* v, bool casts)
+        {
+        u32 ok = (u32)0;
+        Array* blks = self.escRegionBlocks();
+        for (u32 bi = (u32)0; bi < blks.count(); bi = bi + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)blks.get(bi);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* m = (IRInsn*)bb.insns().get(i);
+                if (m.ops().count() < (u32)1)
+                    continue;
+                IROperand* o = (IROperand*)m.ops().get((u32)0);
+                if (o.kind() != (u8)OPK_USE || o.val() != v)
+                    continue;
+                if (escIs(m, "ElementAddr") && m.ops().count() == (u32)2)
+                    ok = ok + (u32)1;
+                else if (casts && escIs(m, "Bitcast") && m.res() != (IRValue*)0 && bb == _esB
+                         && m.res().ty().hasPrefix(String.withCString("Ptr(")) && self.escOnlyBases(m.res(), false))
+                    ok = ok + (u32)1;
+                }
+            }
+        return ok > (u32)0 && ok == self.escUses(v);
+        }
+
+    // A pointer Bitcast in B of one of B's uniform loads.
+    final bool escUniCast(IRInsn* n)
+        {
+        if (!escIs(n, "Bitcast") || n.ops().count() != (u32)1 || n.res() == (IRValue*)0)
+            return false;
+        IROperand* o = (IROperand*)n.ops().get((u32)0);
+        if (o.kind() != (u8)OPK_USE)
+            return false;
+        IRInsn* d = (IRInsn*)_esDefOf.get((Hashable*)o.val());
+        return d != (IRInsn*)0 && self.escUniLoad(d) && self.escBlockOf(_esFn, n.res()) == _esB;
+        }
+
+    // The vector path's operand for a shared base: a uniform load's PH copy.
+    final IROperand* escShared(IROperand* o)
+        {
+        if (o.kind() == (u8)OPK_USE && _esUniCopy != (Map*)0)
+            {
+            Object* c = _esUniCopy.get((Hashable*)o.val());
+            if (c != (Object*)0)
+                return IROperand.useVal((IRValue*)c);
+            }
+        return o;
+        }
+
+    // A base the lanes share: invariant, or one of B's uniform loads.
+    final bool escSharedBase(IROperand* base)
+        {
+        if (base.kind() != (u8)OPK_USE)
+            return false;
+        if (self.escIsInvariant(base.val()))
+            return true;
+        IRInsn* d = (IRInsn*)_esDefOf.get((Hashable*)base.val());
+        return d != (IRInsn*)0 && (self.escUniLoad(d) || self.escUniCast(d));
+        }
+
+    // &P[i] in B, P shared and i the pixel iv, read only as the base of
+    // ElementAddrs indexed by a phi of T0: C++'s x[i + k] as (x + i)[k]
+    // (kind 5). Answers P's operand, or 0.
+    final IROperand* escRowBase(IROperand* o)
+        {
+        if (o.kind() != (u8)OPK_USE)
+            return (IROperand*)0;
+        IRInsn* d = (IRInsn*)_esDefOf.get((Hashable*)o.val());
+        if (d == (IRInsn*)0 || !escIs(d, "ElementAddr") || d.ops().count() != (u32)2 || self.escBlockOf(_esFn, d.res()) != _esB)
+            return (IROperand*)0;
+        IROperand* p = (IROperand*)d.ops().get((u32)0);
+        IROperand* ix = (IROperand*)d.ops().get((u32)1);
+        if (ix.kind() != (u8)OPK_USE || ix.val() != _esIvPhi.res() || !self.escSharedBase(p))
+            return (IROperand*)0;
+        return p;
+        }
+
+    // a[i + j], i the pixel iv and j a phi of T0 (a convolution's x[i + k]):
+    // the Add of the two, read only as ElementAddr indices, of the iv's type.
+    // Each lane's element is one past the last's, so the lanes load as one
+    // vector at &a[viv + trip] (kind 4); the Add itself has no lane form.
+    // Answers j's phi, or 0.
+    final IRInsn* escIsAddrAdd(IRInsn* n)
+        {
+        if (n == (IRInsn*)0 || !escIs(n, "Add") || n.res() == (IRValue*)0 || n.ops().count() != (u32)2)
+            return (IRInsn*)0;
+        IROperand* a = (IROperand*)n.ops().get((u32)0);
+        IROperand* b = (IROperand*)n.ops().get((u32)1);
+        if (a.kind() != (u8)OPK_USE || b.kind() != (u8)OPK_USE)
+            return (IRInsn*)0;
+        IROperand* jo = a.val() == _esIvPhi.res() ? b : b.val() == _esIvPhi.res() ? a : (IROperand*)0;
+        if (jo == (IROperand*)0 || !n.res().ty().equals(_esIvPhi.res().ty()) || !jo.val().ty().equals(n.res().ty()))
+            return (IRInsn*)0;
+        IRInsn* jp = (IRInsn*)0;
+        for (u32 i = (u32)0; i < _esT0.phis().count(); i = i + (u32)1)
+            if (((IRInsn*)_esT0.phis().get(i)).res() == jo.val())
+                jp = (IRInsn*)_esT0.phis().get(i);
+        if (jp == (IRInsn*)0)
+            return (IRInsn*)0;
+        // Every reader an ElementAddr indexing by it.
+        u32 eas = (u32)0;
+        Array* blks = self.escRegionBlocks();
+        for (u32 bi = (u32)0; bi < blks.count(); bi = bi + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)blks.get(bi);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* m = (IRInsn*)bb.insns().get(i);
+                if (escIs(m, "ElementAddr") && m.ops().count() == (u32)2)
+                    {
+                    IROperand* o = (IROperand*)m.ops().get((u32)1);
+                    if (o.kind() == (u8)OPK_USE && o.val() == n.res())
+                        eas = eas + (u32)1;
+                    }
+                }
+            }
+        return eas > (u32)0 && eas == self.escUses(n.res()) ? jp : (IRInsn*)0;
         }
 
     final bool escLoadOK(IRInsn* n)
         {
+        if (self.escUniLoad(n))
+            return true;
         if (n.ops().count() < (u32)1 || n.res() == (IRValue*)0 || !Opt.escLane32(n.res().ty()))
             return false;
         _esLoads.add((Object*)n);
@@ -226,6 +380,10 @@
                 return false;
             if (k == (u32)2)
                 _esIdxPhis.add((Hashable*)((IROperand*)ea.ops().get((u32)1)).val());
+            if (k == (u32)4)
+                _esIdxPhis.add((Hashable*)self.escIsAddrAdd((IRInsn*)_esDefOf.get((Hashable*)((IROperand*)ea.ops().get((u32)1)).val())).res());
+            if (k == (u32)5)
+                _esIdxPhis.add((Hashable*)((IROperand*)ea.ops().get((u32)1)).val());
             _esLoadRoots.add((Hashable*)self.escRootOf(((IROperand*)ea.ops().get((u32)0)).val()));
             return true;
             }
@@ -238,6 +396,27 @@
     // The loop's own address arithmetic: read by its loads alone.
     final bool escAddrOK(IRInsn* n)
         {
+        if (self.escRowBase(IROperand.useVal(n.res())) != (IROperand*)0)
+            {
+            // &P[i]: every reader a kind-5 ElementAddr.
+            u32 rows = (u32)0;
+            Array* rb = self.escRegionBlocks();
+            for (u32 b = (u32)0; b < rb.count(); b = b + (u32)1)
+                {
+                IRBlock* bb = (IRBlock*)rb.get(b);
+                for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                    {
+                    IRInsn* m = (IRInsn*)bb.insns().get(i);
+                    if (escIs(m, "ElementAddr") && m.ops().count() == (u32)2
+                        && ((IROperand*)m.ops().get((u32)0)).kind() == (u8)OPK_USE
+                        && ((IROperand*)m.ops().get((u32)0)).val() == n.res() && escAddrKind(m) == (u32)5)
+                        rows = rows + (u32)1;
+                    }
+                }
+            if (rows > (u32)0 && rows == self.escUses(n.res()))
+                return true;
+            // Otherwise an ordinary a[i], checked below.
+            }
         if (escAddrKind(n) == (u32)0)
             return false;
         u32 loads = (u32)0;
@@ -332,7 +511,8 @@
                 if (!reads || (n.res() != (IRValue*)0 && nar.contains((Hashable*)n.res())))
                     continue;
                 if (n == _esIvPhi || n == _esIvNext || n == _esStoreAddr || n == _esStoreExt
-                    || escIs(n, "UIToFp") || escIs(n, "SIToFp") || escIs(n, "ElementAddr"))
+                    || escIs(n, "UIToFp") || escIs(n, "SIToFp") || escIs(n, "ElementAddr")
+                    || self.escIsAddrAdd(n) != (IRInsn*)0)
                     continue;
                 // H's own compare against the bound.
                 if (bb == _esH && escIs(n, "ICmp"))
@@ -504,13 +684,17 @@
         u32 kind = ea != (IRInsn*)0 ? escAddrKind(ea) : (u32)3;
         String* vty = self.escVecTy(n.res().ty());
         IRValue* r = (IRValue*)0;
-        if (kind == (u32)1)
+        if (kind == (u32)1 || kind == (u32)4 || kind == (u32)5)
             {
+            IROperand* vix = IROperand.useVal(_esViv);
+            if (kind == (u32)4 || kind == (u32)5)
+                vix = IROperand.useVal(self.escPut(into, "Add", _esViv.ty(), vix, IROperand.useVal(_esTripV)));
+            IROperand* vb = kind == (u32)5 ? self.escRowBase((IROperand*)ea.ops().get((u32)0)) : (IROperand*)ea.ops().get((u32)0);
             IRValue* av = new IRValue(ea.res().ty());
             IRInsn* e2 = IRInsn.with(String.withCString("ElementAddr"));
             e2.setRes(av);
-            e2.add((IROperand*)ea.ops().get((u32)0));
-            e2.add(IROperand.useVal(_esViv));
+            e2.add(self.escShared(vb));
+            e2.add(vix);
             into.add((Object*)e2);
             r = self.escPut(into, "VLoad", vty, IROperand.useVal(av), (IROperand*)0);
             }
@@ -522,7 +706,7 @@
                 IRValue* av = new IRValue(ea.res().ty());
                 IRInsn* e2 = IRInsn.with(String.withCString("ElementAddr"));
                 e2.setRes(av);
-                e2.add((IROperand*)ea.ops().get((u32)0));
+                e2.add(self.escShared((IROperand*)ea.ops().get((u32)0)));
                 e2.add(kind == (u32)2 ? IROperand.useVal(_esTripV) : (IROperand*)ea.ops().get((u32)1));
                 into.add((Object*)e2);
                 addr = IROperand.useVal(av);
