@@ -553,12 +553,35 @@ kernel of an element-wise expression, run on the CPU's threads or a GPU as
 the others are (see [Computing with block-scaled
 tensors](#computing-with-block-scaled-tensors)).
 
-Into block-scaled storage, each block's scale is 2^X with X = ⌊log2(amax)⌋ −
-emax, where amax is the largest finite magnitude in the block and emax is 8
-for `f8`, 15 for `f8:pack(e5m2)`, 2 for `f4` and 0 for `i8`. X is kept to
-−127…127. Each element is v / 2^X rounded to the nearest element, a tie to
-the even one, and saturates at the largest. An `i8` element is an integer
-times 2^-6 and saturates at ±127.
+Into block-scaled storage, each block is quantised in `f32`:
+
+1. amax is the block's largest finite magnitude, at least 1e-4.
+2. The scale is the power of two at or above amax × (1 / max(E)), the factor
+   rounded to `f32` first. max(E) is 448 for `f8`, 57344 for
+   `f8:pack(e5m2)`, 6 for `f4` and 127/64 for `i8`. The scale is at most
+   2^127.
+3. Each element is v / scale rounded to the nearest element, a tie to the
+   even one, saturating at the largest. An `i8` element is an integer times
+   2^-6.
+
+Every shape of `mx` uses this rule, blocks and tiles alike.
+
+**This departs from the OCP MX v1.0 specification.** Its reference
+conversion takes the power of two below, 2^(⌊log2(amax)⌋ − emax), so a
+block's largest values can clip to max(E). xc rounds up, as the makers of
+the published model checkpoints do, for three reasons:
+
+- No element clips.
+- A block's outliers matter more to a model than the last bit of its small
+  values, which rounding up can cost.
+- It reproduces the published checkpoints byte for byte. Requantising the
+  dequantised weights gave the stored scales and elements for every MXFP8
+  block of MiniMax-M3 checked (the OCP rule: 94% of the blocks), every `bf16`
+  tile of the Qwen3.8 FP8 models and every `e8m0` tile of
+  DeepSeek-V4.1-Flash.
+
+Reading MX data is unaffected. Each element decodes as E × 2^X, as the
+specification gives it, so xc reads MX data made by either rule.
 
 Out of block-scaled storage, each element is E × 2^X. `f64` holds every such
 value exactly, and `f32` holds every value of a tensor converted from `f32`.
@@ -567,13 +590,13 @@ value exactly, and `f32` holds every value of a tensor converted from `f32`.
 |---|---|---|---|
 | NaN | that element is NaN | that element is NaN | the block's scale is NaN, so every element of the block is NaN |
 | ±infinity | that element is NaN | that element is ±infinity | the block's scale is NaN |
-| beyond the largest element | ±448 × 2^X | ±57344 × 2^X | ±6 × 2^X, ±127/64 × 2^X |
 | small elements | rounded to the subnormals or to zero | likewise | rounded to the nearest, or to zero |
 
-A block of zeros takes the scale 2^-127 and keeps each zero's sign (`i8` has
-no −0). So does a block whose amax is below 2^(emax − 127): its elements
-round to the subnormals or to zero. A block whose amax is 2^(emax + 128) or
-more (only from `f64`) takes the scale 2^127, and its elements saturate.
+A block of zeros keeps each zero's sign (`i8` has no −0) and takes the scale
+of amax 1e-4: 2^-22 for `f8`, 2^-29 for `f8:pack(e5m2)`, 2^-15 for `f4` and
+2^-14 for `i8`. A block whose values are all far below 1e-4 rounds to zeros.
+A block whose amax is above max(E) × 2^127 (from `f64`, or from `f32` in `i8`)
+takes the scale 2^127, and its elements saturate.
 
 `f4` and `i8` have no NaN or infinity, so in those formats one non-finite
 value poisons its whole block: every element of its 32 (or B) reads as NaN.
@@ -727,33 +750,16 @@ with `bf16` or `f16` it is exact in `f32`; with `f32` it is one `f32`
 multiply, rounded to nearest. So `(tensor<f32, 2>)q` gives what
 `element.float() * scale_inv` gives in Python.
 
-**Converting.** The cast into tile-scaled storage quantises each tile as
-DeepSeek's reference quantiser does, in `f32`:
-
-1. amax is the tile's largest finite magnitude, at least 1e-4.
-2. The scale is amax × (1 / max(E)), the factor rounded to `f32` first
-   (max(E) is 448 for `f8`, 57344 for `f8:pack(e5m2)`, 6 for `f4` and 127/64
-   for `i8`). It is then rounded to S: to nearest even for `bf16` and `f16`,
-   saturating at their largest finite value; for `e8m0`, up to the next power
-   of two, so no element clips.
-3. Each element is x / scale, divided in `f32` and rounded to the nearest
-   element, a tie to the even one, saturating at the largest.
+**Converting.** The cast into tile-scaled storage quantises each tile by the
+rule for blocks (see [Converting](#converting)), which is DeepSeek's
+reference quantiser, with the scale rounded to S: up to a power of two for
+`e8m0`, to nearest even for `bf16` and `f16` (saturating at their largest
+finite value), and not at all for `f32`. With a scale other than `e8m0`, each
+element is x / scale divided in `f32`.
 
 Non-finite values follow the rules for blocks: in `f8` a NaN or an infinity
 becomes that element's NaN, `f8:pack(e5m2)` keeps infinities, and in `f4` and
 `i8` one non-finite value makes the tile's scale NaN.
-
-**Blocks and tiles quantise differently.** Each shape follows the producers
-of its format. `mx<E, B>` takes the OCP MX rule, the scale 2^(⌊log2(amax)⌋ −
-emax), as the OCP specification gives it. `mx<E, R x C>` takes the
-reference rule of the block-FP8 checkpoints above, whose `e8m0` scale is
-rounded up instead. The difference shows when a tile is quantised again: of
-the DeepSeek-V4.1-Flash weights checked, requantising each dequantised 32 ×
-32 tile with the tile rule gave the stored scale and elements for every tile
-whose largest element is 240 or more, and the OCP rule failed on 3 to 20% of
-the tiles. A tile whose largest element is 224 cannot tell the two rules
-apart. Requantising the Qwen3.8 bf16 tiles with the tile rule gave every
-stored scale and element.
 
 **Writes and views.** These follow the rules for blocks. A write re-rounds
 its whole tile: R × C elements decoded, one replaced, the scale chosen again

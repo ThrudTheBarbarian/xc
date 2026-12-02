@@ -6,22 +6,22 @@ f8 inf: scale 120 patterns 7f ff 7c 60 values nan nan 3.000000 0.250000
 e5m2 inf: scale 113 patterns 7c fc 7a 6c values inf -inf 3.000000 0.250000
 f4 inf: scale 255 patterns 0 0 0 0 values nan nan nan nan
 i8 inf: scale 255 patterns 0 0 0 0 values nan nan nan nan
-f8 saturate: scale 127 patterns 7e 7e 7e fe values 448.000000 448.000000 448.000000 -448.000000
-e5m2 saturate: scale 127 patterns 7b 7b fb 79 values 57344.000000 57344.000000 -57344.000000 40960.000000
-f4 saturate: scale 127 patterns 7 7 6 f values 6.000000 6.000000 4.000000 -6.000000
-i8 saturate: scale 127 patterns 7f 81 7f 20 values 1.984375 -1.984375 1.984375 0.500000
+f8 above max: scale 128 patterns 78 76 76 f7 values 512.000000 448.000000 448.000000 -480.000000
+e5m2 above max: scale 128 patterns 78 78 f7 75 values 65536.000000 65536.000000 -57344.000000 40960.000000
+f4 above max: scale 128 patterns 6 5 4 e values 8.000000 6.000000 4.000000 -8.000000
+i8 above max: scale 128 patterns 40 c0 40 10 values 2.000000 -2.000000 2.000000 0.500000
 f8 subnormal: scale 119 patterns 78 4 0 2 values 1.000000 0.000031 0 0.000015
 e5m2 subnormal: scale 112 patterns 78 1 0 2 values 1.000000 0.000000 0 0.000000
 f4 subnormal: scale 127 patterns 6 0 1 2 values 4.000000 0 0.500000 1.000000
 i8 small: scale 127 patterns 40 0 2 fe values 1.000000 0 0.031250 -0.031250
-f8 zero: scale 0 patterns 0 80 0 0 values 0 0 0 0
-e5m2 zero: scale 0 patterns 0 80 0 0 values 0 0 0 0
-f4 zero: scale 0 patterns 0 8 0 0 values 0 0 0 0
-i8 zero: scale 0 patterns 0 0 0 0 values 0 0 0 0
-f8 tiny: scale 0 patterns 0 0 80 0 values 0 0 0 0
-e5m2 tiny: scale 0 patterns 8 4 88 0 values 0.000000 0.000000 -0.000000 0
-f4 tiny: scale 0 patterns 0 0 8 0 values 0 0 0 0
-i8 tiny: scale 0 patterns 0 0 0 0 values 0 0 0 0
+f8 zero: scale 105 patterns 0 80 0 0 values 0 0 0 0
+e5m2 zero: scale 98 patterns 0 80 0 0 values 0 0 0 0
+f4 zero: scale 112 patterns 0 8 0 0 values 0 0 0 0
+i8 zero: scale 113 patterns 0 0 0 0 values 0 0 0 0
+f8 tiny: scale 105 patterns 0 0 80 0 values 0 0 0 0
+e5m2 tiny: scale 98 patterns 0 0 80 0 values 0 0 0 0
+f4 tiny: scale 112 patterns 0 0 8 0 values 0 0 0 0
+i8 tiny: scale 113 patterns 0 0 0 0 values 0 0 0 0
 f8 huge: scale 254, f64 1, f32 1
-e5m2 tiny in f32: 1 1
+e5m2 tiny in f32: 0 0
 new: 0.000000 0.000000 scales 0 0 0 0, 2 x 2

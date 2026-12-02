@@ -183,50 +183,18 @@ f64 _xt_mxk_d64(u32 p, u32 s, u32 code)
     return r;
 }
 
-// The largest power of two an element format holds: emax.
-i32 _xt_mxk_emax(u32 code)
-{
-    if (code == 0)
-        return 8;
-    if (code == 1)
-        return 15;
-    if (code == 2)
-        return 2;
-    return 0;
-}
-
 // The scale byte of a block whose largest finite magnitude has the f32 bits
-// am (sp not 0: the block holds a NaN or an infinity): the OCP rule, as
-// _xt_mx_scale.
+// am (sp not 0: the block holds a NaN or an infinity): the tile rule with an
+// e8m0 scale, as _xt_mx_scale.
 u32 _xt_mxk_scale(u32 am, u32 sp, u32 code)
 {
-    if (sp != 0 && code >= 2)
-        return 255;
-    i32 e = (i32)(am >> 23);
-    if (e == 0)
-        return 0;
-    i32 x = e - 127 - _xt_mxk_emax(code);
-    if (x < -127)
-        x = -127;
-    if (x > 127)
-        x = 127;
-    return (u32)(x + 127);
+    return _xt_mxk_tscale(am, sp, code, 0);
 }
 
-// The same from the f64 bits of the largest magnitude.
+// The same from the f64 bits of the largest magnitude, taken in f32.
 u32 _xt_mxk_scale64(u64 am, u32 sp, u32 code)
 {
-    if (sp != 0 && code >= 2)
-        return 255;
-    i32 e = (i32)(am >> 52);
-    if (e == 0)
-        return 0;
-    i32 x = e - 1023 - _xt_mxk_emax(code);
-    if (x < -127)
-        x = -127;
-    if (x > 127)
-        x = 127;
-    return (u32)(x + 127);
+    return _xt_mxt_scale(_xt_mxt_bits((f32)_xt_mx_float(am)), sp, code, 0);
 }
 
 // sig * 2^sh rounded to an integer, a tie to the even one; 65535 for a

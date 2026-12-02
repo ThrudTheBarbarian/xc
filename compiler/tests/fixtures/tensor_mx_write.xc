@@ -1,6 +1,7 @@
 // tensor_mx_write.xc — a single-element write to a block-scaled tensor
 // re-rounds its whole block: the block is decoded, the element replaced, the
-// scale chosen again by the OCP rule and the block encoded again. A write
+// scale chosen again (the power of two at or above amax / max(E), so the new
+// largest element is kept, not clipped) and the block encoded again. A write
 // that raises the block's scale (a value beyond the block's largest) and one
 // that lowers it (the largest replaced by a small one) are each checked,
 // scale and elements, against the tensor cast of the decoded, edited block.

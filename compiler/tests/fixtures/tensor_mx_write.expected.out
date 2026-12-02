@@ -2,6 +2,6 @@ raise: scale 125 -> 130, element 32.000000, 0 mismatches
 lower: scale 130 -> 122, element 0.125000, 0 mismatches
 keep: scale 125 -> 125, element -1.000000, 0 mismatches
 view write: q[1, 35] 4.000000 scale 127
-short raise: scale 123 -> 128, element 896.000000, 0 mismatches
-short lower: scale 128 -> 123, element 0.000977, 0 mismatches
+short raise: scale 123 -> 129, element 1024.000000, 0 mismatches
+short lower: scale 129 -> 123, element 0.000977, 0 mismatches
 compound: 3.500000

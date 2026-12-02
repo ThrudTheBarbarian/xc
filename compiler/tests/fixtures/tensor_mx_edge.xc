@@ -2,12 +2,14 @@
 // and scale bytes. A NaN is an element NaN in f8 and f8:pack(e5m2) and makes
 // the whole block NaN (scale 255) in f4 and i8, which hold no NaN; an
 // infinity is an infinity in f8:pack(e5m2), NaN in f8, and makes the block
-// NaN in f4 and i8. Elements beyond the largest finite value saturate (f8's
-// 464, the tie with its NaN pattern, gives 448). Small elements round to the
-// subnormals, a tie to the even pattern. An all-zero block takes scale 0,
-// 2^-127, and keeps the sign of a zero; a block below the range takes it too.
-// An f64 source above f32's range saturates at scale 254, which reads back
-// exactly in f64 and as infinity in f32. A new tensor is zero with scale 0.
+// NaN in f4 and i8. The scale is the power of two at or above amax / max(E),
+// so a block whose largest element is beyond max(E) takes the next scale up
+// and keeps that element instead of clipping it. Small elements round to the
+// subnormals, a tie to the even pattern. amax is taken as at least 1e-4: an
+// all-zero block takes the scale of 1e-4 and keeps the sign of a zero, and a
+// block far below it rounds to zero. An f64 source above f32's range
+// saturates at scale 254, which reads back exactly in f64 and as infinity in
+// f32. A new tensor is zero with scale 0.
 //xtc-na: xt6502 — a tensor value is wider than the 16 bytes it returns by value
 #import "Stdio.xc"
 
@@ -115,10 +117,10 @@ i32 main(void)
     e5("e5m2 inf", t);
     fp4("f4 inf", t);
     i8s("i8 inf", t);
-    e4("f8 saturate", block(500.0, 464.0, 456.0, -470.0));
-    e5("e5m2 saturate", block(65000.0, 61440.0, -60000.0, 40000.0));
-    fp4("f4 saturate", block(7.5, 6.9, 5.0, -7.0));
-    i8s("i8 saturate", block(1.999, -1.999, 1.9921875, 0.5));
+    e4("f8 above max", block(500.0, 464.0, 456.0, -470.0));
+    e5("e5m2 above max", block(65000.0, 61440.0, -60000.0, 40000.0));
+    fp4("f4 above max", block(7.5, 6.9, 5.0, -7.0));
+    i8s("i8 above max", block(1.999, -1.999, 1.9921875, 0.5));
     e4("f8 subnormal", block(1.0, twoTo(-15), twoTo(-18), 3.0 * twoTo(-18)));
     e5("e5m2 subnormal", block(1.0, twoTo(-31), twoTo(-32), 3.0 * twoTo(-32)));
     fp4("f4 subnormal", block(4.0, 0.25, 0.3, 0.75));
@@ -128,7 +130,8 @@ i32 main(void)
     e5("e5m2 zero", t);
     fp4("f4 zero", t);
     i8s("i8 zero", t);
-    // Below the range: amax 2^-140 (an f32 subnormal) keeps scale 2^-127.
+    // Far below 1e-4: amax 2^-140 (an f32 subnormal) takes the scale of 1e-4,
+    // and every element rounds to zero.
     t = block(twoTo(-140), twoTo(-141), 0.0 - twoTo(-140), 0.0);
     e4("f8 tiny", t);
     e5("e5m2 tiny", t);
@@ -140,7 +143,7 @@ i32 main(void)
     tensor<f32, 1> bf = (tensor<f32, 1>)big;
     Stdio.printf("f8 huge: scale %d, f64 %d, f32 %d\n", (i32)big.scales()[0], (i32)(bd[0] == 448.0 * twoTo(127)),
                  (i32)((f64)bf[0] == inf));
-    // The values of a tiny block are exact in f32 too.
+    // So the tiny block reads back as zeros in f32 too.
     tensor<mxfp8e5, 1> tq = (tensor<mxfp8e5, 1>)block(twoTo(-140), twoTo(-141), 0.0, 0.0);
     tensor<f32, 1> tf = (tensor<f32, 1>)tq;
     Stdio.printf("e5m2 tiny in f32: %d %d\n", (i32)((f64)tf[0] == twoTo(-140)), (i32)((f64)tf[1] == twoTo(-141)));

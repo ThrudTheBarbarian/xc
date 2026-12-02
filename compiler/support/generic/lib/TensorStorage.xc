@@ -215,18 +215,6 @@ f64 _xt_mx_pow2(i64 n)
     return _xt_mx_float((u64)(n + 1023) << 52);
 }
 
-// The largest power of two an element format holds: emax.
-i64 _xt_mx_emax(u64 code)
-{
-    if (code == 0)
-        return 8;
-    if (code == 1)
-        return 15;
-    if (code == 2)
-        return 2;
-    return 0;
-}
-
 // x >= 0 rounded to the nearest integer, a tie to the even one.
 u64 _xt_mx_rne(f64 x)
 {
@@ -264,10 +252,11 @@ void _xt_mx_store(u8* d, u64 bits, u64 i, u8 v)
     d[i] = v;
 }
 
-// The scale byte of a block of n values, by the OCP MX rule: the power of
-// two 2^X with X = floor(log2(amax)) - emax, amax the largest finite
-// magnitude, X kept to -127..127 (so an all-zero block, or one below the
-// range, takes 2^-127). A NaN or an infinity in a block whose elements have
+// The scale byte of a block of n values, by the tile rule with an e8m0
+// scale: the power of two at or above amax / max(E), amax the largest finite
+// magnitude taken in f32 and at least 1e-4, so no element clips. (The OCP MX
+// reference conversion takes the power of two below, which can clip the
+// block maximum.) A NaN or an infinity in a block whose elements have
 // neither (f4, i8) makes the scale NaN.
 u8 _xt_mx_scale(f64* v, u64 n, u64 code)
 {
@@ -286,17 +275,7 @@ u8 _xt_mx_scale(f64* v, u64 n, u64 code)
         if (x > amax)
             amax = x;
         }
-    if (special && code >= 2)
-        return 255;
-    u64 e = (_xt_mx_bits(amax) >> 52) & 2047;
-    if (e == 0)
-        return 0;
-    i64 x = (i64)e - 1023 - _xt_mx_emax(code);
-    if (x < -127)
-        x = -127;
-    if (x > 127)
-        x = 127;
-    return (u8)(x + 127);
+    return (u8)_xt_mxt_scale(_xt_mxt_bits((f32)amax), special ? 1 : 0, (u32)code, 0);
 }
 
 // v as an element of a block with scale byte s: v / 2^(s - 127), rounded to

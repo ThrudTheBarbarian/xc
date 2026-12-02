@@ -8,10 +8,11 @@
 // own destination. Every result is checked against a scalar reference
 // written here: an mx element read is q[i, j] (T4d-1's exact read), the
 // arithmetic is the expression's own in its element type, and an mx result
-// is the OCP rule applied to each block of the reference values (the scale
-// 2^X, X = floor(log2(amax)) - emax kept to -127..127, each element the
-// nearest value of the format to v / 2^X, a tie to the even pattern,
-// saturating), compared as scale bytes and element values with their signs.
+// is xc's rule applied to each block of the reference values (the scale
+// 2^X the power of two at or above amax * (1 / max(E)) in f32, amax at
+// least 1e-4 and X at most 127, each element the nearest value of the
+// format to v / 2^X, a tie to the even pattern, saturating), compared as
+// scale bytes and element values with their signs.
 // Small tensors run on the calling thread, the 256 x 256 ones as par blocks
 // (the CPU's threads or a GPU). The checks' own loops are `: serial`.
 //xtc-na: xt6502 — a tensor value is wider than the 16 bytes it returns by value
@@ -58,7 +59,6 @@ f64 twoTo(i32 e)
 // (E4M3), 1 f8:pack(e5m2), 2 f4 (E2M1), 3 i8 (an integer times 2^-6).
 f64 gVal[128];
 u32 gCount;
-i32 gEmax;
 
 void table(u32 fmt)
     {
@@ -105,13 +105,6 @@ void table(u32 fmt)
             gCount = gCount + 1;
             }
         }
-    gEmax = 8;
-    if (fmt == 1)
-        gEmax = 15;
-    else if (fmt == 2)
-        gEmax = 2;
-    else if (fmt == 3)
-        gEmax = 0;
     }
 
 // The pattern nearest s >= 0: a tie to the even pattern, saturating.
@@ -132,36 +125,24 @@ u32 nearest(f64 s)
     return best;
     }
 
-// X for a block of values.
+// X for a block of values: the f32 product amax * (1 / max(E)), max(E) the
+// table's largest value, then the power of two at or above it.
 i32 scaleOf(f64* v, u64 n)
     {
-    f64 amax = 0.0;
+    f32 amax = 0.0001;
     for (u64 q = 0; q < n; q++) : serial
         {
-        f64 a = v[q];
+        f32 a = (f32)v[q];
         if (a < 0.0)
             a = -a;
         if (a > amax)
             amax = a;
         }
-    if (amax == 0.0)
-        return -127;
-    i32 e = 0;
-    while (amax >= 2.0)
-        {
-        amax = amax / 2.0;
-        e = e + 1;
-        }
-    while (amax < 1.0)
-        {
-        amax = amax * 2.0;
-        e = e - 1;
-        }
-    i32 x = e - gEmax;
-    if (x < -127)
-        x = -127;
-    if (x > 127)
-        x = 127;
+    f32 inv = (f32)(1.0 / gVal[gCount - 1]);
+    f64 sf = (f64)(amax * inv);
+    i32 x = -127;
+    while (x < 127 && twoTo(x) < sf)
+        x = x + 1;
     return x;
     }
 
@@ -184,9 +165,9 @@ bool sameElement(f32 got, f64 v, i32 x, bool intFormat)
     }
 
 // The reference blocks of `want` (r x c, row major) along dimension `axis`
-// in blocks of B, against the result's scale bytes (`sc`, blocks along the
-// axis) and element reads (`got`).
-void checkBlocks(tensor<f64, 2> want, tensor<f32, 2> got, tensor<u8, 2> sc, u64 axis, u64 B, u32 fmt)
+// in blocks of B, up to `lim` along the axis, against the result's scale
+// bytes (`sc`, blocks along the axis) and element reads (`got`).
+void checkBlocksTo(tensor<f64, 2> want, tensor<f32, 2> got, tensor<u8, 2> sc, u64 axis, u64 B, u32 fmt, u64 lim)
     {
     table(fmt);
     f64 buf[32];
@@ -194,6 +175,8 @@ void checkBlocks(tensor<f64, 2> want, tensor<f32, 2> got, tensor<u8, 2> sc, u64 
     u64 c = want.shape(1);
     u64 outer = axis == 1 ? r : c;
     u64 along = axis == 1 ? c : r;
+    if (along > lim)
+        along = lim;
     for (u64 o = 0; o < outer; o++) : serial
         for (u64 b0 = 0; b0 < along; b0 = b0 + B) : serial
             {
@@ -213,6 +196,11 @@ void checkBlocks(tensor<f64, 2> want, tensor<f32, 2> got, tensor<u8, 2> sc, u64 
                     gBad = gBad + 1;
                 }
             }
+    }
+
+void checkBlocks(tensor<f64, 2> want, tensor<f32, 2> got, tensor<u8, 2> sc, u64 axis, u64 B, u32 fmt)
+    {
+    checkBlocksTo(want, got, sc, axis, B, fmt, want.shape(axis));
     }
 
 // Element reads of each format's tensors, as f32.
@@ -388,6 +376,10 @@ void run(u64 r, u64 c, u8* what)
     // next (theirs fall), a compound assignment reading its own blocks, and
     // the destination read as an operand of its own write.
     tensor<f32, 2> old8 = reads8(q8);
+    tensor<u8, 2> oldS = new tensor<u8, 2>(r, q8.scales().shape(1));
+    for (u64 i = 0; i < r; i++) : serial
+        for (u64 k = 0; k < oldS.shape(1); k++) : serial
+            oldS[i, k] = q8.scales()[i, k];
     q8[.., 32..64] = b[.., 0..32] * 3.0;
     q8[.., 0..32] = a[.., 0..32] * 1000.0;
     q8[.., 64..96] = a[.., 64..96] * 0.001;
@@ -400,10 +392,19 @@ void run(u64 r, u64 c, u8* what)
                 want[i, j] = (f64)(b[i, j - 32] * 3.0);
             else if (j < 96)
                 want[i, j] = (f64)(a[i, j] * 0.001);
-            else
-                want[i, j] = (f64)old8[i, j];
             }
-    checkBlocks(want, reads8(q8), q8.scales(), 1, 32, 0);
+    checkBlocksTo(want, reads8(q8), q8.scales(), 1, 32, 0, 96);
+    // The blocks from 96 on are as they were: scale bytes and elements.
+    tensor<f32, 2> now8 = reads8(q8);
+    for (u64 i = 0; i < r; i++) : serial
+        {
+        for (u64 k = 3; k < oldS.shape(1); k++) : serial
+            if (q8.scales()[i, k] != oldS[i, k])
+                gBad = gBad + 1;
+        for (u64 j = 96; j < c; j++) : serial
+            if (now8[i, j] != old8[i, j])
+                gBad = gBad + 1;
+        }
     report("slice writes");
 
     tensor<f32, 2> old4 = reads4(q4);

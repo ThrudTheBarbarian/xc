@@ -1,9 +1,10 @@
 // tensor_mx_roundtrip.xc — block-scaled tensors (mxfp8, mxfp8e5, mxfp4,
 // mxint8, and an mx<f8, 16, axis: 0>) made by the tensor cast from f32 and
 // read back, every element and scale checked against a scalar reference
-// written here from the OCP MX rule alone: the scale 2^X with X =
-// floor(log2(amax)) - emax kept to -127..127, each element the nearest value
-// of the element format to v / 2^X (a tie to the even pattern), saturating.
+// written here from xc's rule alone: the scale 2^X the power of two at or
+// above amax * (1 / max(E)) in f32, amax at least 1e-4 and X at most 127,
+// each element the nearest value of the element format to v / 2^X (a tie
+// to the even pattern), saturating.
 // The values span many binades, so blocks get many scales and their small
 // elements land on subnormals and zero; the rows are 70 long, so the last
 // block of each is short. The reference builds each format's value table by
@@ -52,7 +53,6 @@ f64 twoTo(i32 e)
 // (E4M3), 1 f8:pack(e5m2), 2 f4 (E2M1), 3 i8 (an integer times 2^-6).
 f64 gVal[128];
 u32 gCount;
-i32 gEmax;
 
 void table(u32 fmt)
     {
@@ -99,13 +99,6 @@ void table(u32 fmt)
             gCount = gCount + 1;
             }
         }
-    gEmax = 8;
-    if (fmt == 1)
-        gEmax = 15;
-    else if (fmt == 2)
-        gEmax = 2;
-    else if (fmt == 3)
-        gEmax = 0;
     }
 
 // The pattern nearest s >= 0: a tie to the even pattern, saturating.
@@ -126,36 +119,24 @@ u32 nearest(f64 s)
     return best;
     }
 
-// X for a block of values.
+// X for a block of values: the f32 product amax * (1 / max(E)), max(E) the
+// table's largest value, then the power of two at or above it.
 i32 scaleOf(f64* v, u32 n)
     {
-    f64 amax = 0.0;
+    f32 amax = 0.0001;
     for (u32 q = 0; q < n; q++)
         {
-        f64 a = v[q];
+        f32 a = (f32)v[q];
         if (a < 0.0)
             a = -a;
         if (a > amax)
             amax = a;
         }
-    if (amax == 0.0)
-        return -127;
-    i32 e = 0;
-    while (amax >= 2.0)
-        {
-        amax = amax / 2.0;
-        e = e + 1;
-        }
-    while (amax < 1.0)
-        {
-        amax = amax * 2.0;
-        e = e - 1;
-        }
-    i32 x = e - gEmax;
-    if (x < -127)
-        x = -127;
-    if (x > 127)
-        x = 127;
+    f32 inv = (f32)(1.0 / gVal[gCount - 1]);
+    f64 sf = (f64)(amax * inv);
+    i32 x = -127;
+    while (x < 127 && twoTo(x) < sf)
+        x = x + 1;
     return x;
     }
 

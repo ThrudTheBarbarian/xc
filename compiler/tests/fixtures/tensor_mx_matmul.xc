@@ -7,8 +7,8 @@
 // CPU's threads or a GPU): an mxfp8 left operand, a transposed mxfp4 right
 // operand (blocked down its columns, the dimension the product sums), both
 // mx, an f64 product, and a product written into an mx destination through
-// a slice (each block encoded from the product's values, against the OCP
-// rule applied to the reference).
+// a slice (each block encoded from the product's values, against xc's
+// scale rule applied to the reference).
 //xtc-na: xt6502 — a tensor value is wider than the 16 bytes it returns by value
 #import "Stdio.xc"
 
@@ -79,16 +79,27 @@ void report(u8* what)
     gBad = 0;
     }
 
-// The largest power of two at most v > 0, and E4M3's value nearest s >= 0
-// (a tie to the even pattern, saturating at 448).
-f64 floorPow2(f64 v)
+// The scale exponent X of a block of E4M3 elements whose largest magnitude
+// is amax: 2^X the power of two at or above amax * (1 / 448) in f32, amax
+// at least 1e-4. Then E4M3's value nearest s >= 0 (a tie to the even
+// pattern, saturating at 448).
+i32 scaleExp(f64 amax)
     {
+    f32 a = (f32)amax;
+    if (a < (f32)0.0001)
+        a = 0.0001;
+    f32 inv = (f32)(1.0 / 448.0);
+    f64 sf = (f64)(a * inv);
+    i32 x = -127;
     f64 p = 1.0;
-    while (p * 2.0 <= v)
-        p = p * 2.0;
-    while (p > v)
+    for (i32 k = 0; k < 127; k++) : serial
         p = p / 2.0;
-    return p;
+    while (x < 127 && p < sf)
+        {
+        p = p * 2.0;
+        x = x + 1;
+        }
+    return x;
     }
 
 f64 nearestE4M3(f64 s)
@@ -118,7 +129,7 @@ f64 nearestE4M3(f64 s)
     }
 
 // c (mxfp8) against the product `want`: each row's blocks of 32 scaled by
-// 2^(floor(log2(amax)) - 8) and every element the nearest E4M3 value.
+// 2^X from scaleExp, and every element the nearest E4M3 value.
 void sameMx(tensor<mxfp8, 2> c, tensor<f32, 2> want)
     {
     tensor<u8, 2> sc = c.scales();
@@ -137,7 +148,14 @@ void sameMx(tensor<mxfp8, 2> c, tensor<f32, 2> want)
                 if (a > amax)
                     amax = a;
                 }
-            f64 x = amax == 0.0 ? 1.0 : floorPow2(amax) / 256.0;
+            i32 e = scaleExp(amax);
+            if ((i32)sc[i, b0 / 32] != e + 127)
+                gBad = gBad + 1;
+            f64 x = 1.0;
+            for (i32 k = 0; k < e; k++) : serial
+                x = x * 2.0;
+            for (i32 k = e; k < 0; k++) : serial
+                x = x / 2.0;
             for (u64 q = 0; q < n; q++) : serial
                 {
                 f64 v = (f64)want[i, b0 + q];
