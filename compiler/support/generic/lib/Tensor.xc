@@ -1047,6 +1047,8 @@ class Tensor
     TensorStorage* _storage;
     Map<String, String>* _metadata;
     i32 _ggml;             // the ggml type of a tensor loaded from GGUF, else -1
+    String* _elemS;        // _elem and _spell when they are built (a tile-scaled tensor's)
+    String* _spellS;
 
     void init(void)
         {
@@ -1273,6 +1275,16 @@ class Tensor
         if (elements == (Tensor*)0 || scales == (Tensor*)0 || elements._storage == (TensorStorage*)0 ||
             scales._storage == (TensorStorage*)0)
             throw new TensorError(String.withCString("Tensor.mx: a tensor with no storage"));
+        // Tiles of the last two dimensions, when the shapes say so and blocks
+        // of 32 along the last do not fit.
+        u64 tile = Tensor._tileOf(elements, scales);
+        bool blocks = (scales._code == 4 || scales._code == 8) && elements._code != 4 && elements._rank == scales._rank &&
+                      elements._rank > 0 && (elements._shape[elements._rank - 1] + 31) / 32 == scales._shape[scales._rank - 1];
+        for (u64 k = 0; blocks && k + 1 < elements._rank; k++)
+            if (elements._shape[k] != scales._shape[k])
+                blocks = false;
+        if (!blocks && tile != 0 && elements._code != 4)
+            return Tensor.mxTiles(elements, scales, tile / 512, tile % 512);
         if (scales._code != 4 && scales._code != 8)
             throw new TensorError(Tensor._mxMessage(elements, scales, "the scales are U8 or F8_E8M0"));
         if (!elements.isContiguous() || !scales.isContiguous())
@@ -1386,14 +1398,40 @@ class Tensor
         return sc.shape(r - 1) == (el.shape(r - 1) + 31) / 32;
         }
 
-    // `tensors` with each block-scaled pair replaced by one block-scaled
-    // tensor; every other tensor as it was. Two conventions are recognised:
-    // `<x>_blocks` and `<x>_scales` (the MXFP4 checkpoints'), and `<x>` with
+    // `tensors` with each block- or tile-scaled pair replaced by one
+    // tensor; every other tensor as it was. The conventions recognised:
+    // `<x>_blocks` and `<x>_scales` (the MXFP4 checkpoints'); `<x>` with
     // `<x>_scale_inv` holding one ue8m0 byte per 32 along the last dimension
-    // (the MXFP8 checkpoints', `quant_method: mxfp8`). A `_scale_inv` of any
-    // other shape or type (block-wise FP8) is left as it is. A `_blocks` pair
-    // Tensor.mx refuses is an error.
+    // (the MXFP8 checkpoints', `quant_method: mxfp8`); and an F8_E4M3 or
+    // F8_E5M2 `<x>` with `<x>_scale_inv`, or `<y>.weight` with `<y>.scale`,
+    // holding one scale per tile of the last two dimensions (the block-FP8
+    // checkpoints', `quant_method: fp8`), the tile the shapes say. A
+    // `_blocks` pair Tensor.mx refuses is an error.
     static Map<String, Tensor>* combineMx(Map<String, Tensor>* tensors) throws
+        {
+        return Tensor._combine(tensors, 0);
+        }
+
+    // The same, the tile taken from the checkpoint's config.json
+    // (`weight_block_size`) where it fits the shapes.
+    static Map<String, Tensor>* combineMx(Map<String, Tensor>* tensors, String* configPath) throws
+        {
+        return Tensor._combine(tensors, Tensor._weightBlock(configPath));
+        }
+
+    // The weight a `.scale` or `_scale_inv` key belongs to: `<y>.weight` for
+    // `<y>.scale`, else 0.
+    static String* _dotWeight(String* key)
+        {
+        String* sc = String.withCString(".scale");
+        if (!key.hasSuffix(sc))
+            return (String*)0;
+        String* b = String.withBytes(key.cString(), key.byteLength() - 6);
+        b.appendCString(".weight");
+        return b;
+        }
+
+    static Map<String, Tensor>* _combine(Map<String, Tensor>* tensors, u64 tile) throws
         {
         Map<String, Tensor>* out = new Map();
         Array* keys = tensors.allKeys();
@@ -1414,13 +1452,32 @@ class Tensor
                 out.set(key, m);
                 continue;
                 }
+            // `<x>` with `<x>_scale_inv`, or `<y>.weight` with `<y>.scale`,
+            // in tiles.
+            if (isc == (Tensor*)0 && key.hasSuffix(String.withCString(".weight")))
+                {
+                String* dk = String.withBytes(key.cString(), key.byteLength() - 7);
+                dk.appendCString(".scale");
+                isc = tensors.get(dk);
+                }
+            u64 tl = Tensor._tileScaleOf(tensors.get(key), isc, tile);
+            if (tl != 0)
+                {
+                Tensor* m = Tensor.mxTiles(tensors.get(key), isc, tl / 512, tl % 512);
+                m._name = key;
+                out.set(key, m);
+                continue;
+                }
             if (key.hasSuffix(si))
                 {
                 String* b = String.withBytes(key.cString(), key.byteLength() - 10);
                 Tensor* el = tensors.get(b);
-                if (el != (Tensor*)0 && Tensor._mxScaleOf(el, tensors.get(key)))
+                if (el != (Tensor*)0 && (Tensor._mxScaleOf(el, tensors.get(key)) || Tensor._tileScaleOf(el, tensors.get(key), tile) != 0))
                     continue;
                 }
+            String* dw = Tensor._dotWeight(key);
+            if (dw != (String*)0 && Tensor._tileScaleOf(tensors.get(dw), tensors.get(key), tile) != 0)
+                continue;
             String* base = (String*)0;
             if (key.hasSuffix(bs))
                 base = String.withBytes(key.cString(), key.byteLength() - 7);
@@ -1449,6 +1506,236 @@ class Tensor
             out.set(key, tensors.get(key));
             }
         return out;
+        }
+
+    // ── Tile-scaled tensors ──────────────────────────────────────────────
+
+    // The code of a tile scale's dtype (TensorStorage.xc's: 0 e8m0, 1 bf16,
+    // 2 f16, 3 f32), or -1.
+    static i32 _tileScaleCode(u32 c)
+        {
+        if (c == 4 || c == 8)
+            return 0;
+        if (c == 12)
+            return 1;
+        if (c == 11)
+            return 2;
+        if (c == 15)
+            return 3;
+        return -1;
+        }
+
+    // Do elements [..., r, c] and scales [..., sr, sc] fit tiles of tr x tc?
+    static bool _tilesFit(Tensor* el, Tensor* sc, u64 tr, u64 tc)
+        {
+        u64 q = el._rank;
+        if (q < 2 || sc._rank != q || tr < 1 || tr > 256 || tc < 1 || tc > 256)
+            return false;
+        for (u64 k = 0; k + 2 < q; k++)
+            if (el._shape[k] != sc._shape[k])
+                return false;
+        return (el._shape[q - 2] + tr - 1) / tr == sc._shape[q - 2] && (el._shape[q - 1] + tc - 1) / tc == sc._shape[q - 1];
+        }
+
+    // The tile the shapes say, as rows * 512 + columns, or 0: the smallest
+    // power of two that fits both dimensions (square tiles, as every block-
+    // FP8 checkpoint has them), else each dimension divided exactly.
+    static u64 _tileOf(Tensor* el, Tensor* sc)
+        {
+        u64 q = el._rank;
+        if (q < 2 || sc._rank != q || sc._shape[q - 2] == 0 || sc._shape[q - 1] == 0)
+            return 0;
+        for (u64 t = 1; t <= 256; t = t * 2)
+            if (Tensor._tilesFit(el, sc, t, t))
+                return t * 512 + t;
+        u64 tr = (el._shape[q - 2] + sc._shape[q - 2] - 1) / sc._shape[q - 2];
+        u64 tc = (el._shape[q - 1] + sc._shape[q - 1] - 1) / sc._shape[q - 1];
+        if (Tensor._tilesFit(el, sc, tr, tc))
+            return tr * 512 + tc;
+        return 0;
+        }
+
+    // A tile-scaled tensor, tensor<mx<E, tr x tc, scale: S>, R>, from its
+    // elements (F8_E4M3, F8_E5M2, F4 or I8, [..., r, c]) and its scales, one
+    // per tile of the last two dimensions ([..., r / tr, c / tc], each
+    // rounded up, as block-FP8 checkpoints keep their `weight_scale_inv`):
+    // U8 or F8_E8M0 (e8m0), BF16, F16 or F32. An element's value is its
+    // pattern's value times its tile's scale (the checkpoints' scale_inv
+    // multiplies). No copy: the result shares both storages (on wasm32, the
+    // Atari ST and armv7 it copies them).
+    static Tensor* mxTiles(Tensor* elements, Tensor* scales, u64 tr, u64 tc) throws
+        {
+        if (elements == (Tensor*)0 || scales == (Tensor*)0 || elements._storage == (TensorStorage*)0 ||
+            scales._storage == (TensorStorage*)0)
+            throw new TensorError(String.withCString("Tensor.mx: a tensor with no storage"));
+        i32 sc = Tensor._tileScaleCode(scales._code);
+        if (sc < 0)
+            throw new TensorError(Tensor._mxMessage(elements, scales, "tile scales are U8, F8_E8M0, BF16, F16 or F32"));
+        u32 c = elements._code;
+        if (!(c == 1 || c == 7 || c == 6 || c == 5))
+            throw new TensorError(Tensor._mxMessage(elements, scales, "tile-scaled elements are F4, F8_E4M3, F8_E5M2 or I8"));
+        if (!elements.isContiguous() || !scales.isContiguous())
+            throw new TensorError(Tensor._mxMessage(elements, scales, "the elements and scales must be contiguous"));
+        if (!Tensor._tilesFit(elements, scales, tr, tc))
+            {
+            String* m = String.withCString("elements ");
+            m.append(Tensor._describe(c, elements._rank, &elements._shape[0]));
+            m.appendCString(" do not match scales ");
+            m.append(Tensor._describe(scales._code, scales._rank, &scales._shape[0]));
+            m.appendFormat(" in tiles of %lu x %lu: elements [..., r, c] take scales [..., r / %lu, c / %lu] rounded up", tr, tc, tr,
+                           tc);
+            throw new TensorError(Tensor._mxMessage(elements, scales, m.cString()));
+            }
+        if (c == 1 && (elements._offset & 1) != 0)
+            throw new TensorError(Tensor._mxMessage(elements, scales, "the F4 elements do not start on a byte"));
+        Tensor* t = new Tensor();
+        t._name = String.withString(elements._name);
+        t._metadata = elements._metadata;
+        u64 q = elements._rank;
+        t._rank = q;
+        u64 total = 1;
+        u64 stotal = 1;
+        for (u64 k = 0; k < q; k++)
+            {
+            t._shape[k] = elements._shape[k];
+            total = total * elements._shape[k];
+            stotal = stotal * scales._shape[k];
+            }
+        u64 st = 1;
+        u64 sst = 1;
+        u64 k = q;
+        while (k > 0)
+            {
+            k = k - 1;
+            t._stride[k] = st;
+            t._sstride[k] = sst;
+            st = st * t._shape[k];
+            sst = sst * scales._shape[k];
+            }
+        u64 bits = c == 1 ? 4 : 8;
+        u64 sbits = 16;
+        if (sc == 0)
+            sbits = 8;
+        else if (sc == 3)
+            sbits = 32;
+        t._storage = Tensor._share(elements, total, bits);
+        t._storage.scales = Tensor._share(scales, stotal, sbits);
+        t._storage.sdata = t._storage.scales.data;
+        u8* en = "f8";
+        u8* es = "f8";
+        if (c == 1)
+            {
+            en = "f4";
+            es = "f4";
+            }
+        else if (c == 6)
+            {
+            en = "f8_e5m2";
+            es = "f8:pack(e5m2)";
+            }
+        else if (c == 5)
+            {
+            en = "i8";
+            es = "i8";
+            }
+        u8* sn = "e8m0";
+        if (sc == 1)
+            sn = "bf16";
+        else if (sc == 2)
+            sn = "f16";
+        else if (sc == 3)
+            sn = "f32";
+        t._elemS = String.withFormat("mx_%s_%lux%lu_s%s", en, tr, tc, sn);
+        if (c == 7 && tr == 128 && tc == 128 && sc == 1)
+            t._spellS = String.withCString("fp8block");
+        else if (c == 7 && tr == 128 && tc == 128 && sc == 3)
+            t._spellS = String.withCString("fp8block32");
+        else
+            t._spellS = String.withFormat("mx<%s, %lu x %lu, scale: %s>", es, tr, tc, sn);
+        t._elem = t._elemS.cString();
+        t._spell = t._spellS.cString();
+        return t;
+        }
+
+    // `weight_block_size` [r, c] in a checkpoint's config.json (anywhere in
+    // it: quantization_config, or text_config's): r for k 0, c for k 1; 0
+    // when the file or the key is missing.
+    static u64 weightBlockSize(String* configPath, u64 k)
+        {
+        u64 b = Tensor._weightBlock(configPath);
+        if (k == 0)
+            return b / 512;
+        return b % 512;
+        }
+
+    // The same as r * 512 + c.
+    static u64 _weightBlock(String* configPath)
+        {
+        i32 size = _xt_file_size(configPath.cString());
+        i32 h = _xt_file_open(configPath.cString(), "rb");
+        if (h < 0 || size <= 0)
+            {
+            if (h >= 0)
+                _xt_file_close(h);
+            return 0;
+            }
+        u8* buf = new u8[(u64)size + 1];
+        i32 got = _xt_file_read(h, buf, (u32)size);
+        _xt_file_close(h);
+        u64 out = 0;
+        if (got == size)
+            {
+            buf[size] = 0;
+            u8* key = "\"weight_block_size\"";
+            for (u64 i = 0; out == 0 && i + 19 <= (u64)size; i++)
+                {
+                u64 m = 0;
+                while (m < 19 && buf[i + m] == key[m])
+                    m = m + 1;
+                if (m < 19)
+                    continue;
+                u64 j = i + 19;
+                while (j < (u64)size && (buf[j] == ' ' || buf[j] == '\n' || buf[j] == '\r' || buf[j] == '\t' || buf[j] == ':'))
+                    j = j + 1;
+                if (j >= (u64)size || buf[j] != '[')
+                    continue;
+                u64 v[2];
+                u64 nv = 0;
+                j = j + 1;
+                while (nv < 2 && j < (u64)size)
+                    {
+                    while (j < (u64)size && (buf[j] == ' ' || buf[j] == '\n' || buf[j] == '\r' || buf[j] == '\t' || buf[j] == ','))
+                        j = j + 1;
+                    if (j >= (u64)size || buf[j] < '0' || buf[j] > '9')
+                        break;
+                    u64 x = 0;
+                    while (j < (u64)size && buf[j] >= '0' && buf[j] <= '9' && x < 100000)
+                        {
+                        x = x * 10 + (u64)(buf[j] - '0');
+                        j = j + 1;
+                        }
+                    v[nv] = x;
+                    nv = nv + 1;
+                    }
+                if (nv == 2 && v[0] >= 1 && v[0] <= 256 && v[1] >= 1 && v[1] <= 256)
+                    out = v[0] * 512 + v[1];
+                }
+            }
+        delete buf;
+        return out;
+        }
+
+    // Is `sc` a tile scale tensor of the block-FP8 checkpoint weight `el`
+    // (F8_E4M3 or F8_E5M2 elements; tile 0 when none fits)? The tile is
+    // `tile` (rows * 512 + columns) when given and it fits, else what the
+    // shapes say.
+    static u64 _tileScaleOf(Tensor* el, Tensor* sc, u64 tile)
+        {
+        if (el == (Tensor*)0 || sc == (Tensor*)0 || (el._code != 7 && el._code != 6) || Tensor._tileScaleCode(sc._code) < 0)
+            return 0;
+        if (tile != 0 && Tensor._tilesFit(el, sc, tile / 512, tile % 512))
+            return tile;
+        return Tensor._tileOf(el, sc);
         }
 
     // ── Messages ─────────────────────────────────────────────────────────
