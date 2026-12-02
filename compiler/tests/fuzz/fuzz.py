@@ -1201,7 +1201,10 @@ class Gen:
         pool = [a for a in self.arrays] + [g for g in self.garrays]
         nm, ety, size = r.choice(pool)
         acc = self.fresh(scope, ety)
-        v = f"fv{self.n}"; self.n += 1
+        # ev, not fv: the float variables are fv<k>, and a loop variable of
+        # the same name shadowed one, so a float expression divided the
+        # integer element by itself unguarded (0 / 0 traps on m68k).
+        v = f"ev{self.n}"; self.n += 1
         inner = scope + [(v, ety)]
         return [f"{ind}{ety[0]} {acc} = ({ety[0]})0;",
                 f"{ind}for ({ety[0]} {v} in {nm}) {{ {acc} = ({ety[0]})"
@@ -1214,7 +1217,10 @@ class Gen:
         lo = r.randint(0, size - 2); hi = r.randint(lo + 1, size)
         sl = r.choice([f"{lo}..{hi}", f"{lo}...{min(hi, size-1)}", f"..{hi}", f"{lo}.."])
         acc = self.fresh(scope, ety)
-        v = f"fv{self.n}"; self.n += 1
+        # ev, not fv: the float variables are fv<k>, and a loop variable of
+        # the same name shadowed one, so a float expression divided the
+        # integer element by itself unguarded (0 / 0 traps on m68k).
+        v = f"ev{self.n}"; self.n += 1
         inner = scope + [(v, ety)]
         return [f"{ind}{ety[0]} {acc} = ({ety[0]})0;",
                 f"{ind}for ({ety[0]} {v} in {nm}[{sl}]) {{ {acc} = ({ety[0]})"
