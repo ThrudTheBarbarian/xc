@@ -65,33 +65,52 @@ else
     )
 fi
 
-pass=0; fail=0; oracle_stopped=0
-: > "$TMP/failures.txt"
-for f in "${files[@]}"; do
-    [ -f "$f" ] || continue
-    "$FE" --dump-sema "$f" "${INCS[@]}" > "$TMP/oracle.txt" 2>"$TMP/oracle.err"
+# The files run SEMA_JOBS at a time (default: half the CPUs), each in a
+# directory of its own. Each job writes its result to a file named by the
+# file's index; the results are read back in the files' order, so the output
+# and the summary are as before.
+JOBS=${SEMA_JOBS:-$(( ( $(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2) + 1 ) / 2 ))}
+one() {
+    local k=$1 f=$2 d orc n
+    [ -f "$f" ] || return
+    d=$(mktemp -d "$TMP/j.XXXXXX")
+    # shellcheck disable=SC2086
+    "$FE" --dump-sema "$f" $INCS_S > "$d/oracle.txt" 2>"$d/oracle.err"
     orc=$?
-    "$TMP/xtsema" "${INCS[@]}" "$f" > "$TMP/port.txt" 2>/dev/null
+    # shellcheck disable=SC2086
+    "$TMP/xtsema" $INCS_S "$f" > "$d/port.txt" 2>/dev/null
+    {
     if [ "$orc" != 0 ]; then
         # The oracle could not produce a tree at all — an unresolvable import,
         # usually. That is a HARNESS or COMPILER bug, not a parser difference,
         # and it used to be silent: the oracle printed an empty `Program`,
         # exited 0, and this script wrote it off as "stopped early" (#836).
-        oracle_stopped=$((oracle_stopped+1))
-        echo "  ORACLE FAILED  $f: $(head -1 "$TMP/oracle.err" | tr -d '\033')" >&2
-    elif diff -q "$TMP/oracle.txt" "$TMP/port.txt" >/dev/null; then
-        pass=$((pass+1))
+        echo "ORACLE $f: $(head -1 "$d/oracle.err" | tr -d '\033')"
+    elif diff -q "$d/oracle.txt" "$d/port.txt" >/dev/null; then
+        echo PASS
     else
-        fail=$((fail+1))
-        n=$(diff "$TMP/oracle.txt" "$TMP/port.txt" | grep -c '^[<>]')
-        echo "$n $f" >> "$TMP/failures.txt"
+        n=$(diff "$d/oracle.txt" "$d/port.txt" | grep -c '^[<>]')
+        echo "FAIL $n $f"
         if [ "${VERBOSE:-0}" = "1" ]; then
-            echo "FAIL  $f ($n differing lines)"
-            diff "$TMP/oracle.txt" "$TMP/port.txt" | head -12 | sed 's/^/      /'
+            echo "VERB FAIL  $f ($n differing lines)"
+            diff "$d/oracle.txt" "$d/port.txt" | head -12 | sed 's/^/VERB       /'
         fi
     fi
-done
-
+    } > "$TMP/r.$k"
+    rm -rf "$d"
+}
+export -f one
+export FE TMP VERBOSE
+INCS_S="${INCS[*]}"; export INCS_S
+k=0
+for f in "${files[@]}"; do k=$((k+1)); printf '%s %s\n' "$k" "$f"; done > "$TMP/list"
+xargs -P "$JOBS" -n 2 bash -c 'one "$0" "$1"' < "$TMP/list"
+for i in $(seq 1 "$k" 2>/dev/null); do [ -f "$TMP/r.$i" ] && cat "$TMP/r.$i"; done > "$TMP/results"
+sed -n 's/^ORACLE \(.*\)/  ORACLE FAILED  \1/p' "$TMP/results" >&2
+sed -n 's/^VERB //p' "$TMP/results"
+sed -n 's/^FAIL \([0-9]*\) \(.*\)/\1 \2/p' "$TMP/results" > "$TMP/failures.txt"
+pass=$(grep -c '^PASS$' "$TMP/results"); fail=$(grep -c '^FAIL ' "$TMP/results")
+oracle_stopped=$(grep -c '^ORACLE ' "$TMP/results")
 if [ -s "$TMP/failures.txt" ]; then
     echo "--- closest failures (differing lines, file):"
     sort -n "$TMP/failures.txt" | head -15

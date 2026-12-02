@@ -55,38 +55,63 @@ ORACLE_FAILED=()
 # across several parallel slots. all-diff uses it on the long ones; the
 # default 0/1 is every file, which is what a direct run gets.
 FILES=$(find tests support selfhost -name '*.xc' -not -path 'tests/fuzz/findings/*' | sort | awk -v i="${SHARD_I:-0}" -v n="${SHARD_N:-1}" 'NR % n == i')
-for f in $FILES; do
-    [ -n "$PATTERN" ] && [[ "$f" != *"$PATTERN"* ]] && continue
+# The files run IRWIDE_JOBS at a time (default: half the CPUs), each in a
+# directory of its own. Each job writes its result line to a file named by the
+# file's index, and the results are read back in the files' order, so the
+# output is as before.
+JOBS=${IRWIDE_JOBS:-$(( ( $(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2) + 1 ) / 2 ))}
+one() {
+    local k=$1 f=$2 d rc r
+    d=$(mktemp -d "$WORK/j.XXXXXX")
     # -m xt EXPLICITLY — the port is run with `-D ARCH_6502=1` below, so the
     # oracle must target the same machine. This used to be the default; xcc now
     # builds for the host unless told otherwise, as cc does.
-    if ! "$BIN/xcc-fe" -m xt "$f" -o "$WORK/oracle.ir" "${INCS[@]}" 2>"$WORK/oracle.err" \
-       || [ ! -s "$WORK/oracle.ir" ]; then
+    # shellcheck disable=SC2086
+    if ! "$BIN/xcc-fe" -m xt "$f" -o "$d/oracle.ir" $INCS_S 2>"$d/oracle.err" \
+       || [ ! -s "$d/oracle.ir" ]; then
         # SAY WHICH. A silently-counted skip is indistinguishable from a pass in
         # the summary line, so the port is simply never compared on that file and
         # nobody notices. That blind spot is how a bare `return;` in a bool
         # function sat in Xt6502.xc (#1011) while the sweep reported all-clear.
         # sema-diff has always named them; this one only counted them.
-        oracle=$((oracle+1))
-        ORACLE_FAILED+=("$f: $(grep -m1 'error:' "$WORK/oracle.err" 2>/dev/null \
-                              | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-90)")
-        continue
-    fi
-    "$WORK/xtir" -D ARCH_6502=1 "${INCS[@]}" "$f" > "$WORK/port.ir" 2>/dev/null
-    rc=$?
-    if [ $rc -eq 3 ]; then
-        unsup=$((unsup+1))
-        UNSUP+=("$("$WORK/xtir" -D ARCH_6502=1 "${INCS[@]}" "$f" 2>/dev/null | grep unsupported | sed 's/.*unsupported: //')")
-        continue
-    fi
-    if [ $rc -ne 0 ]; then fail=$((fail+1)); FAILED+=("$f (exit $rc)"); continue; fi
-    if diff -q "$WORK/oracle.ir" "$WORK/port.ir" >/dev/null; then
-        pass=$((pass+1))
+        r="ORACLE $f: $(grep -m1 'error:' "$d/oracle.err" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-90)"
     else
-        fail=$((fail+1))
-        FAILED+=("$f ($(diff "$WORK/oracle.ir" "$WORK/port.ir" | grep -c '^[<>]') lines)")
+        # shellcheck disable=SC2086
+        "$WORK/xtir" -D ARCH_6502=1 $INCS_S "$f" > "$d/port.ir" 2>/dev/null
+        rc=$?
+        if [ $rc -eq 3 ]; then
+            # shellcheck disable=SC2086
+            r="UNSUP $("$WORK/xtir" -D ARCH_6502=1 $INCS_S "$f" 2>/dev/null | grep unsupported | sed 's/.*unsupported: //')"
+        elif [ $rc -ne 0 ]; then
+            r="FAIL $f (exit $rc)"
+        elif diff -q "$d/oracle.ir" "$d/port.ir" >/dev/null; then
+            r=PASS
+        else
+            r="FAIL $f ($(diff "$d/oracle.ir" "$d/port.ir" | grep -c '^[<>]') lines)"
+        fi
     fi
-done
+    printf '%s\n' "$r" > "$WORK/r.$k"
+    rm -rf "$d"
+}
+export -f one
+export BIN WORK
+INCS_S="${INCS[*]}"; export INCS_S
+k=0
+for f in $FILES; do
+    [ -n "$PATTERN" ] && [[ "$f" != *"$PATTERN"* ]] && continue
+    k=$((k+1)); printf '%s %s\n' "$k" "$f"
+done > "$WORK/list"
+xargs -P "$JOBS" -n 2 bash -c 'one "$0" "$1"' < "$WORK/list"
+for i in $(seq 1 "$k" 2>/dev/null); do [ -f "$WORK/r.$i" ] && cat "$WORK/r.$i"; done > "$WORK/results"
+pass=$(grep -c '^PASS$' "$WORK/results"); fail=$(grep -c '^FAIL ' "$WORK/results")
+unsup=$(grep -c '^UNSUP' "$WORK/results"); oracle=$(grep -c '^ORACLE ' "$WORK/results")
+while IFS= read -r l; do
+    case "$l" in
+        "FAIL "*) FAILED+=("${l#FAIL }") ;;
+        "UNSUP"*) UNSUP+=("${l#UNSUP }") ;;
+        "ORACLE "*) ORACLE_FAILED+=("${l#ORACLE }") ;;
+    esac
+done < "$WORK/results"
 
 if [ "${#UNSUP[@]}" -gt 0 ]; then
     echo "--- unsupported, by cause:"
