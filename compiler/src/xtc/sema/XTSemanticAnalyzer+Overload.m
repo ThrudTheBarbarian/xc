@@ -5366,10 +5366,36 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
                                                         @"_cls_%@_%@", node.className, chosen.mangledName];
                     [self recordCallEdgeToLabel:initLabel];
                     }
-                // The one init of this arity, which the instance did not
-                // match: say why, rather than leave the call with no init.
-                else if (!chosen && candidates.count == 1)
-                    [self checkInstanceAsReferenceArgs:candidates[0] newExpr:node];
+                // An init of this arity exists but none accepts the
+                // arguments: say so, naming them, rather than leave the call
+                // with no init (#897: `new Holder(5)` against init(Box* b) ran
+                // nothing and every field read zero). The one init of this
+                // arity is first checked for an instance passed by value,
+                // which has its own message. As the port.
+                else if (!chosen)
+                    {
+                    NSUInteger before = self.diagnostics.errorCount;
+                    if (candidates.count == 1)
+                        [self checkInstanceAsReferenceArgs:candidates[0] newExpr:node];
+                    if (self.diagnostics.errorCount == before)
+                        {
+                        NSMutableArray<NSString*>* sigs = [NSMutableArray array];
+                        for (XTMethodDeclNode* m in candidates)
+                            {
+                            NSMutableArray<NSString*>* ps = [NSMutableArray array];
+                            for (XTParamNode* p in m.parameters)
+                                [ps addObject:p.paramName ?: @"_"];
+                            [sigs addObject:[NSString stringWithFormat:@"%@.init(%@)", initOwner.className ?: node.className,
+                                                                       [ps componentsJoinedByString:@", "]]];
+                            }
+                        [self.diagnostics emitError:[NSString stringWithFormat:
+                                                                  @"`new %@(...)` matches no init: the arguments do not convert to "
+                                                                  @"the parameters of %@. An allocation that matches no init would "
+                                                                  @"leave every field uninitialised.",
+                                                                  node.className, [sigs componentsJoinedByString:@" or "]]
+                                                 at:node.location];
+                        }
+                    }
                 }
             else if (chainHasAnyInit && node.arguments.count > 0)
                 {

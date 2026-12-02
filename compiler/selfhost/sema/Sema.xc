@@ -4491,9 +4491,11 @@ class Sema
                     // not match: say why, rather than leave the call with
                     // no init. As the reference.
                     Node* sole = soleInitOfArity(cls, (u32)n.num());
+                    u32 before = _errors.count();
                     if (sole != 0)
                         checkInstanceAsReferenceArgs(sole, n, n.name());
-                    reportUnmatchedInit(cls, n);
+                    if (_errors.count() == before)
+                        reportUnmatchedInit(cls, n);
                     }
                 }
             return;
@@ -11027,6 +11029,11 @@ class Sema
         // scores them and picks one. That is a pre-existing difference in
         // overload resolution, not a bad `new`, and reporting it here said
         // "supplies 1 argument, but 'Gfx8.init' takes 1".
+        // An init of this arity that the arguments convert to is a choice
+        // pickOverload declined to make, and stays quiet; one they do not
+        // convert to is #897 (`new Holder(5)` against init(Box* b) ran nothing
+        // and every field read zero), and is named. As the reference.
+        Array* arityInits = new Array();
         if (owner != 0)
             {
             for (u32 i = (u32)0; i < owner.kidCount(); i = i + (u32)1)
@@ -11038,8 +11045,43 @@ class Sema
                     continue;
                 u32 pc = paramCount(m);
                 if (m.hasFlag((u32)NF_VARARGS) ? (argc >= pc) : (argc == pc))
-                    return;
+                    {
+                    if (scoreCandidate(m, newExpr, (u32)0) != Overload.noMatch())
+                        return;
+                    arityInits.add((Object*)m);
+                    }
                 }
+            }
+        if (arityInits.count() > (u32)0)
+            {
+            String* cn0 = cls.name() != 0 ? cls.name() : String.withCString("?");
+            String* on = owner.name() != 0 ? owner.name() : cn0;
+            String* m0 = String.withCString("`new ");
+            m0.append(cn0);
+            m0.appendCString("(...)` matches no init: the arguments do not convert to the parameters of ");
+            for (u32 j = (u32)0; j < arityInits.count(); j = j + (u32)1)
+                {
+                Node* m = (Node*)arityInits.get(j);
+                if (j > (u32)0)
+                    m0.appendCString(" or ");
+                m0.append(on);
+                m0.appendCString(".init(");
+                bool first = true;
+                for (u32 k = (u32)0; k < m.kidCount(); k = k + (u32)1)
+                    {
+                    Node* pnode = m.kid(k);
+                    if (pnode.kind() != (u16)nkParam)
+                        continue;
+                    if (!first)
+                        m0.appendCString(", ");
+                    m0.append(pnode.name() != 0 ? pnode.name() : String.withCString("_"));
+                    first = false;
+                    }
+                m0.appendCString(")");
+                }
+            m0.appendCString(". An allocation that matches no init would leave every field uninitialised.");
+            _errorAt(m0, newExpr);
+            return;
             }
         String* cn = cls.name() != 0 ? cls.name() : String.withCString("?");
         String* msg = String.withCString("`new ");
