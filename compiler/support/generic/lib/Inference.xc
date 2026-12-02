@@ -68,7 +68,9 @@
 #import "Math.xc"
 #import "TensorStorage.xc"
 #import "TensorPar.xc"
+#if !ARCH_wasm32
 #import "ParGemm.xc"
+#endif
 
 // ── Reports ────────────────────────────────────────────────────────────────
 
@@ -1112,10 +1114,53 @@ class Inference
         {
         if (n == 0 || xs.shape(0) == 0)
             return;
+#if ARCH_wasm32
+        // wasm32's Par has no ParGemm: the same two orders as plain loops.
+        f32* xp = xs.data();
+        f32* op = out.data();
+        u64 rows = xs.shape(0);
+        u64 k = xs.shape(1);
+        u64 xr = xs.stride(0);
+        u64 orow = out.stride(0);
+        u64 ocol = out.stride(1);
+        f32 acc[64];
+        for (u64 r = 0; r < rows; r++) : serial
+            for (u64 o = 0; o < n; o++) : serial
+                {
+                f32 s = 0.0;
+                if (speed)
+                    {
+                    for (u64 l = 0; l < 64; l++) : serial
+                        acc[l] = 0.0;
+                    for (u64 j = 0; j < k; j++) : serial
+                        acc[j % 64] = acc[j % 64] + xp[r * xr + j] * Inference._linW(wt, w, o * wr + j);
+                    for (u64 l = 0; l < 64; l++) : serial
+                        s = s + acc[l];
+                    }
+                else
+                    {
+                    for (u64 j = 0; j < k; j++) : serial
+                        s = s + xp[r * xr + j] * Inference._linW(wt, w, o * wr + j);
+                    }
+                op[r * orow + o * ocol] = s;
+                }
+#else
         ParGemm.skinnyW(wt, (pointer)xs.data(), (i64)0, (i64)xs.stride(0), (i64)1, w, (i64)0, (i64)wr, (i64)1,
                         (pointer)out.data(), (i64)0, (i64)out.stride(0), (i64)out.stride(1),
                         (i64)xs.shape(0), (i64)n, (i64)xs.shape(1), speed ? (u32)1 : (u32)0);
+#endif
         }
+#if ARCH_wasm32
+    // Element e of a weight of element type wt (0 f32, 1 bf16, 2 f16), widened.
+    static f32 _linW(u32 wt, pointer w, u64 e)
+        {
+        if (wt == (u32)1)
+            return (f32)((bf16*)w)[e];
+        if (wt == (u32)2)
+            return (f32)((f16*)w)[e];
+        return ((f32*)w)[e];
+        }
+#endif
     static void linear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> w, bool speed)
         {
         tensor<f32, 2> xs = Inference._linX(out, x, w.shape(0), w.shape(1));
