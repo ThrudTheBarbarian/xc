@@ -450,8 +450,8 @@ Draws a token from a row of logits [vocab], in these steps:
    largest z; of two equal values the lower id comes first. Otherwise every
    token is a candidate.
 4. The candidates' probabilities are their softmax, taken in order of their
-   ids: m is the largest z, e = `Math.exp(z - m)`, s is the sum of e from
-   0.0, and p = e / s.
+   ids: m is the largest z, e = `Math.exp(z - m)`, s is the sum of e
+   starting at `0.0`, and p = e / s.
 5. With a top-p between 0 and 1, the candidates are ordered by p, largest
    first, a tie going to the lower id, and the kept ones are the shortest run
    from the first whose p, summed in that order from 0.0, reach top-p or

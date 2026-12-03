@@ -69,7 +69,7 @@ cannot be read, is not valid JSON, or uses something `Tokenizer` does not
 implement.
 
 A tokenizer with a vocabulary of 248,044 tokens and 247,587 merges (12.8 MB
-of JSON) loads in 0.14 s on an M4 Max.
+of JSON) loads in 140 ms on an M4 Max.
 
 ### withJSON
 ```c

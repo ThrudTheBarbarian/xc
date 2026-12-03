@@ -3,6 +3,249 @@ title: ChangeLog
 description: Release notes for the xcc toolchain, with bug fixes and new features per version.
 ---
 
+## Version 1.0.4 — wrong-code fixes, tensors, and a language model decoder
+
+Everything since 1.0.3. 1.0.3 can compile some programs to code that gives
+wrong answers or crashes; the first section lists those cases, and every
+1.0.3 user should update.
+
+### Wrong code and crashes in 1.0.3, fixed
+
+- **Loops at `-O2` and `-O3` could compute garbage, in xc and in C.** The
+  optimiser moved a multiply or compare constant from code after a loop into
+  the loop's preheader, which that code can be reached without passing. On
+  that path the value was never set: a program printed 9 instead of 81 on
+  arm64, and read a garbage address and crashed on x86-64. Only code the
+  preheader dominates is rewritten now.
+- **A lifted loop's serial fallback ran as SIMD lanes.** When a block's
+  arrays overlap, or a run-time guard sees two items meet, the block runs
+  serially; that path still took several items at once as lanes, which read
+  their inputs before earlier items stored theirs. A loop called with its
+  output one element past its input gave a different answer from the loop,
+  even under `:goal(accuracy)`. A fallback now runs its items one after
+  another, in order.
+- **Copying a stack `Array`, `String`, `Map`, `Set` or `Data` (`T c = a;`)
+  shared its buffer,** and both copies freed it at scope exit. Every implicit
+  copy of a stack instance now follows the class's copy rule (see below), and
+  these classes copy through `copy()`.
+- **Writes were lost when a `par` block ran in tiles.** A write through a
+  chain of element addresses (`r = &g[3*i]; r[1] = …`) was left out of the
+  block's footprint, so a tile was sent back without it (`XC_PAR=all`, a
+  remote worker). Nested element addresses now add to the footprint, and an
+  access that cannot be traced makes its array move whole.
+- **A value-class local reassigned from a call's result read freed memory.**
+  `y = make();` tore the new value down at the end of the statement while `y`
+  still used it, and `y = g;` made `y` an alias of `g`, so both scope exits
+  freed one instance. Such a local now has a slot of its own, and each
+  assignment replaces its contents.
+- **Windows: CPU threads reading an array just copied back from the GPU
+  could crash** (0xC0000005) when two of them faulted on it at once.
+- **GPU kernels mishandled a comparison's result used as an integer.**
+  `(u8)(a < b)` in a phi, a select, `~`, a negation, a store or a comparison
+  with a constant other than 0 or 1 produced invalid SPIR-V, which AMD's RADV
+  driver miscompiled or crashed on; WGSL and PTX kernels gave wrong answers or
+  fell back to the CPU, and Metal turned `b < 100` into `!b`. Each back end
+  now converts the bool to 0 or 1 of the right type, and every SPIR-V module
+  passes `spirv-val`.
+- **Metal and CUDA gave wrong narrow and unsigned integer results.** Apple's
+  Metal compiler divides an unsigned 32-bit constant from 0xFFFFFF80 up by a
+  run-time divisor as if through a float; such a division is now emitted in a
+  form that avoids it. CUDA left an `i8` to `u16` conversion sign-extended.
+  A pointer cast to another element type, which Metal refused only at run
+  time, keeps the block on the CPU at compile time with a warning.
+
+### Other wrong code fixed
+
+- **The optimiser:** a constant reached through a zero or sign extension
+  (`(i64)(u32)v`) was folded without the extension (every target, from 1.0);
+  loop versioning read a null receiver's class before the loop's own null
+  test; on arm64 a 64-bit value truncated to 32 bits kept its high word
+  (`(u64)(u32)w` at `-O2`).
+- **The vectoriser:** a C loop to `i <= 8` over a nine-element array ran
+  twelve elements; a min or max reduction starting past 0 read past its
+  array; an integer sum beside a float divide failed to build at `-O3`; on
+  x86-64 a byte multiply stopped the build with `unsupported: VBin:lane`.
+- **Class values:** a function returning a call's by-value result
+  (`V f() { return makeV(); }`) returned a freed instance, and so did
+  `V g = V.make(); return g;`; `S c = a;` copied a struct without retaining
+  the class references it holds; a stack instance's array and struct ivars
+  started with stack litter instead of zero; `new` on a typedef of a class
+  ran no `init`; a class field named `length`, read through a pointer, gave a
+  heap array's count instead.
+- **Errors:** every error a `catch` arm took leaked, and a raise inside a
+  `try` skipped the `defer`s and releases of the scopes it left, and the
+  temporaries of the statement that raised.
+- **Calls:** a variadic call through a protocol never packed its tail, so
+  arm64, x86-64 and win64 read stale arguments; on arm9 a variadic call
+  through a method table lost its tail. On x86-64 a signed byte or halfword
+  argument is passed sign-extended, as clang and gcc expect. On arm64 a
+  narrow parameter on the stack was read 4 bytes wide (or failed to build
+  past offset 255), and a float-dispatch clone read stacked `f16` arguments
+  at the wrong offsets.
+- **NaNs:** x86-64 float add and multiply swapped their operands with the
+  register allocation, so which NaN payload came out depended on `-O`; on the
+  6502 a comparison with a NaN was not unordered.
+- **par:** a loop marked `: serial` could still be outlined into a block; a
+  block built with `-g` passed the independence check whatever it did; with
+  residency on, a kept result replaced by the next run was copied back for
+  nothing; on WebGPU, Chrome fused an accuracy block's `a*b - c`; a bool
+  stored to an integer element on Vulkan and WebGPU wrote its raw byte.
+- **Links:** an arm64 GOT load of a symbol the image defines loaded a word of
+  code; an ELF `.comm` alignment was read as a power of two; a Mach-O data
+  section lost its alignment above 8 bytes, which clang's code relies on;
+  every arm9 library carried a program entry, so cross-module arm9 programs
+  failed to load; arm9 par programs did not load; on arm9 `new S[n]` gave
+  each struct 8 bytes; a program linked with `-c` objects numbered its method
+  tables differently from them (a crash on x86-64 and win64), skipped their
+  load-time constructors and could skip a class's `static init`; a wasm32
+  program's own `extern` of a library global did not load; an x86-64
+  `-static` program wrote its zero-filled globals into the file.
+- **Library and runtime:** `Files.createDirectory` answered the opposite on
+  x86-64 Linux and win64; arm9 gave the main thread and the first worker the
+  same `Thread.currentId()`; printf of a boxed collection element under
+  `#use Stdio` could print the box; on the 6502, `%f` rounded ties up and
+  `%.0f` printed six decimals, and the simulator dropped empty lines.
+- **m68k:** an `i8`/`i16`/`u16` value converted to a float took its long
+  slot's upper bits.
+
+### Language changes
+
+- **arm64: a matrix-multiply nest under the default goal is ISO,** each
+  multiply and add rounded on its own, as the loop is. Only `:goal(speed)`
+  takes the fused SME, AMX and NEON kernels.
+- **`INT_MIN / -1` is `INT_MIN`, and `INT_MIN % -1` is 0,** at every signed
+  width, on every target and every GPU. x86-64, win64 and wasm32 trapped.
+- **An out-of-range float to integer conversion saturates to the type's
+  nearest end, and NaN gives 0,** on every CPU target and in every GPU
+  kernel: `(u16)1.2e23` is 65535, `(i32)-1.2e23` is `INT_MIN`, `(u32)-5.0` is
+  0. An out-of-range result narrower than 64 bits was 0, and GPUs gave their
+  own values.
+- **Implicit copies of stack instances follow the class's copy rule:**
+  `T c = a;`, `c = a;`, a copied by-value parameter or return, and a copied
+  `?:` arm. A class that implements `Copying` (or inherits it) is copied by
+  `copy()`. A class without it whose fields include a raw pointer is a
+  compile error naming the field and the fix. Otherwise the copy is
+  memberwise, with a `value-copy` warning when the class has an `init()` or
+  `dealloc()`. `Bag` and `BinaryHeap` gain `Copying`. See [Copying a stack
+  instance](/compiler/language/classes/#copying-a-stack-instance).
+- **A by-value class parameter is the callee's own copy** when the function
+  may change it; one it only reads is still passed without a copy. Writing
+  a field of such a parameter changed the caller's instance.
+- **A stack instance is not a reference.** `Box* q = b;` with `b` held by
+  value, and `Box c; c = new Box();`, are errors saying what to write
+  (`&b`, `Box* c = new Box();`, `c = *p;`).
+- **`new T(args)` that matches no `init` is an error** naming the inits. It
+  allocated an instance and ran no `init`.
+- **A static field used outside its class is an error** that says to reach
+  it through a static method of the class.
+- **An ivar's initialiser is an error** (`i32 n = 7;` in a class), since it
+  never ran; set it in `init()`. A static's initialiser runs and stays
+  allowed.
+- **`%`, `&`, `|`, `^`, shifts and rotates refuse float operands** at the
+  operator.
+- **An `f64` context takes an unsuffixed float literal from its digits:**
+  `f64 a = 0.1;` is the double nearest 0.1, not the float 0.1 widened, and
+  `f64 b = 1.0e39;` is finite. An untyped or `f32` context is unchanged.
+- **An integer literal at or above 2^63 is a `u64`,** so
+  `(f64)$FFFFFFFFFFFFFFFF` is 1.8e19, not -1.0.
+- **A loop's annotations combine after a colon too:**
+  `for (…) : serial :goal(accuracy)`.
+- **A class's static arrays** compile, with brace or string initialisers.
+- **Inline assembly has no `clobbers` annotation.** It was documented and
+  never implemented; the [inline assembly page](/compiler/language/inline-asm/)
+  now lists the registers a block may use on each target.
+- **A link refuses a name two `-c` objects define from different sources,**
+  naming both objects and source lines. Copies from one source still link.
+
+### New
+
+- **Tensors.** `tensor<T, R>` is a value type: an n-dimensional view (offset,
+  shape and strides) over shared storage, with `m[i, j]` indexing. Slices
+  (`m[1...2, 2..5]`), transpose, permute, broadcast, `view`, `reshape` and
+  `copy` make views without copying. Element-wise expressions with
+  broadcasting (`sqrt(a * b + c) - e`, `acc += row`) fuse into one parallel
+  kernel per expression, on the CPU's threads or a GPU (Metal, CUDA, Vulkan,
+  WebGPU). `a.matmul(b)` multiplies `f32` and `f64` matrices, checking
+  shapes. `par` blocks capture tensors. See [Tensors](/compiler/language/tensors/).
+- **`Tensor`, `Inference`, `Qwen35` and `Tokenizer` in Foundation.**
+  `Tensor` holds a tensor whose element type and rank are known at run time,
+  and loads and saves safetensors and GGUF files, memory-mapped. `Inference`
+  has a transformer's forward-pass operations (RMS norm, rope, softmax,
+  SwiGLU, grouped-query attention, embedding, a KV cache, the DeltaNet
+  operations) and seeded top-k/top-p sampling, each bit for bit a scalar
+  loop under accuracy. `Qwen35` decodes Qwen3.5-architecture models from
+  their safetensors; on Qwen3.5-0.8B its greedy output matches the Hugging
+  Face reference token for token. `Tokenizer` loads byte-level BPE
+  `tokenizer.json` files.
+- **Skinny matrix products,** up to 8 rows or columns, read their weight
+  where it lies, in `f32`, `bf16` or `f16`: a `[1, 5120] · [17408, 5120]ᵀ`
+  product takes 1.81 ms, from about 15 ms, on an M4 Max. `Inference.linear`
+  uses the same kernel.
+- **8-bit and 4-bit floats.** `f8` is OCP FP8 E4M3, `f8:pack(e5m2)` E5M2 and
+  `f8:pack(ue8m0)` the MX scale; custom packs run from e2m5 to e6m1. `f4` is
+  the OCP MX FP4 element, two to a byte in arrays. Block-scaled tensors
+  (`tensor<mxfp4, 2>`, MXFP8) quantise, compute and convert exactly, and
+  `Tensor.combineMx` joins MX checkpoint pairs. `par` blocks in `f16`, `bf16`,
+  `f8` and `f4` run on every GPU with the CPU's bits.
+- **Matrix multiplies on every core and on GPUs.** A large float matrix
+  multiply runs in tiles on the par runtime's threads, bit for bit the loop.
+  A `par` block that computes a matrix product runs as a tiled kernel on the
+  GPU. arm64 without SME gets a NEON kernel, and M1 to M3 Macs an AMX kernel
+  for `f32` and `f64`.
+- **Arrays stay on the GPU by default** in a program made of xc alone, learned
+  per block (`XC_PAR_RESIDENT=auto`); a program with C code or a foreign
+  library keeps it opt-in.
+- **The GPU opens in the background** from the start of `main` when a run
+  will use one, so the first block does not pay the device's start-up
+  (`XC_PAR_WARMUP=0` turns it off).
+- **More blocks run as one:** adjacent loops that `--par-style` lifts, adjacent
+  C loops (over pointers, with a run-time overlap check), and blocks in
+  different functions once inlining makes them neighbours
+  (`c = a.mul(2.0).add(b)`). An intermediate array that only passes a value
+  from one part to the next stays in a register.
+- **`Deflate.xc`:** deflate, inflate and CRC-32 in a file of their own,
+  usable on every target.
+
+### Faster
+
+- **Plain loops on one thread run as SIMD lanes** when their bound is a
+  widened constant, each lane keeping its own accumulators in source order,
+  so the result is the scalar loop's. nbody over 8192 bodies under
+  `--par-style=cpu`: 80.8 ms to 18.5 ms on x86-64 with AVX2, 39.8 ms to
+  19.5 ms on an M4 Max. `-Wpar-auto` reports these loops.
+- **`f16` and `bf16` use the target's own instructions** where it has them,
+  with bit-identical results, and loops over them vectorise. A function
+  using `f16` picks its level at load on arm64 and x86-64, so one binary uses
+  FP16 on a Pi 5 and runs on a Pi 4.
+- **Small arrays reach the GPU:** written and grid blocks say which arrays
+  they walk whole, so a GPU can size arrays under 64 KB; an outlined C loop
+  does not send the old contents of an array it overwrites.
+- **x86-64:** a carried sum fuses along its whole chain under
+  `:goal(speed)`; every function of a single-level AVX build uses the
+  three-operand float forms; AVX-512 converts a `u32` to float directly.
+
+### C and C++
+
+- **Functions xcc now reads itself** instead of leaving them to clang:
+  `switch`, structs passed by value on the x86-64 stack, small vectors,
+  literal struct types (`std::complex`, `std::function`), two-word results
+  (`std::pair<T*, bool>`), `[N x i64]` arguments (`std::span`) and
+  constant rotates.
+- **Wrong code fixed:** `x != y` on floats computed `==` on arm64 (a
+  `std::sort` comparator sorted wrongly, and crashed on x86-64 Linux); a
+  counted loop from a negative start ran no iteration; a pointer a loop steps
+  was one element short after the loop; on arm64 a function returning a
+  struct over 16 bytes homed its parameters one register up; a `volatile`
+  access could be merged, moved or removed.
+- **Builds:** `xcc main.cpp add.c twice.xc -o prog` links on arm64 macOS, as
+  does an xc object built with `-c` among C and C++ objects; C++ programs
+  whose `main` has exception handlers link on arm64 Linux.
+- **The overlap guard** ranges a `std::vector` by its own begin and end, and
+  an inner loop bounded by a value from outside, so the C++ perlin and nbody
+  blocks run in parallel on Linux. A C++ function keeps clang's copy only
+  where clang's calls a parallel algorithm, so md5's and nbody's `main` run
+  xcc's code.
+
 ## Version 1.0.3 — operators defined by a class, 16-bit floats, and C++ programs
 
 Everything since 1.0.2.
