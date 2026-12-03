@@ -620,6 +620,21 @@ class IrParser
             giveUpAt("expected a symbol kind");
             return;
             }
+        // A function declared again (the C reader's `memcpy` after the
+        // runtime's) is the same symbol: it keeps the first signature and
+        // takes the attributes and flags the later lines give, as the
+        // reference reads it.
+        if (kind.equals(String.withCString("function")))
+            {
+            IRSymbol* existing = _m.symNamed(name);
+            if (existing != 0 && existing.kind() == (u8)SYM_FUNCTION)
+                {
+                nextLine();
+                attributesInto(existing);
+                flagsInto(existing);
+                return;
+                }
+            }
         IRSymbol* sym = symbolBody(name, kind);
         if (sym == 0)
             return;
@@ -693,6 +708,9 @@ class IrParser
         if (!expectWord("attributes"))
             {
             _ci = save;
+            // A function symbol with no attributes line prints none again.
+            if (sym.kind() == (u8)SYM_FUNCTION)
+                sym.setNoAttrs();
             return;
             }
         expectChar((u8)':');

@@ -123,7 +123,9 @@
     // entry memory token (every later use moves to the call's).
     final void gpuGlobalsHandOver(IRModule* m, String* fnName, String* hook)
         {
-        m.addSym(IRSymbol.func(fnName, String.withCString("() -> Void"), false, false));
+        IRSymbol* fs = IRSymbol.func(fnName, String.withCString("() -> Void"), false, false);
+        fs.setNoAttrs();
+        m.addSym(fs);
         IRFunc* mainF = (IRFunc*)0;
         for (u32 f = (u32)0; f < m.funcs().count(); f = f + (u32)1)
             if (((IRFunc*)m.funcs().get(f)).name().equals(String.withCString("main")))

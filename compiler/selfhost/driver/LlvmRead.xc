@@ -3143,7 +3143,9 @@ class LlvmReader
                 for (u32 k = le.byteLength(); k >= (u32)2; k = k - (u32)2)
                     hex.append(le.substringBytes(k - (u32)2, (u32)2));
                 }
-            return emit(String.withCString("Const"), t, IROperand.immF(hex, t), (IROperand*)0, (IROperand*)0);
+            // Lower-case digits, as the xc front end and the code generators
+            // print a float constant (LLVM writes `0x3FE0...`).
+            return emit(String.withCString("Const"), t, IROperand.immF(hex.lowercased(), t), (IROperand*)0, (IROperand*)0);
             }
         if (w.byteLength() > (u32)0 && (w.byteAt((u32)0) == (u8)'-' || (w.byteAt((u32)0) >= (u8)'0' && w.byteAt((u32)0) <= (u8)'9')))
             {

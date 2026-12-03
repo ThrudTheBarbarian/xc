@@ -2500,6 +2500,13 @@ class IRType
             _extraKeys = new Array();
             _extraVals = new Array();
             }
+        // Setting a key again replaces its value, as in the dictionary.
+        for (u32 i = (u32)0; i < _extraKeys.count(); i = i + (u32)1)
+            if (((String*)_extraKeys.get(i)).equals(key))
+                {
+                _extraVals.set(i, (Object*)Number.with(v ? (u32)1 : (u32)0));
+                return;
+                }
         _extraKeys.add((Object*)key);
         _extraVals.add((Object*)Number.with(v ? (u32)1 : (u32)0));
         }
@@ -2752,6 +2759,14 @@ class IRType
         if (_kind == (u8)SYM_FUNCTION)
             {
             out.appendFormat(": function %s", _sig.cString());
+            // A function the optimiser declared with no attributes (the GPU
+            // globals' constructor) prints none, as the reference.
+            if (_noAttrs)
+                {
+                out.append(flagsLine());
+                out.appendCString("\n");
+                return out;
+                }
             // The attribute keys print in SORTED order, which for these four
             // is the order they are written here.
             // Every branch merges the GENERIC keys at their sorted positions.
@@ -2803,15 +2818,19 @@ class IRType
                 }
             else
                 {
-                out.appendFormat("\n    attributes: { banked: %s, cabi: %s, cloaked: %s, ",
-                                 _banked ? "true" : "false", _cabi ? "true" : "false",
-                                 _cloaked ? "true" : "false");
                 // The keys print in SORTED order, which is where irq and vbi
                 // land relative to throws and variadic — and where the
-                // generic keys (expname_<n> then exported, both < "irq")
-                // merge in (task #33).
+                // generic keys (byval_<n> before cabi, expname_<n> then
+                // exported, both < "irq") merge in (task #33).
                 Array* ex = extrasSorted();
                 u32 xi = (u32)0;
+                out.appendCString("\n    attributes: { ");
+                xi = extrasBefore(out, ex, xi, "banked");
+                out.appendFormat("banked: %s, ", _banked ? "true" : "false");
+                xi = extrasBefore(out, ex, xi, "cabi");
+                out.appendFormat("cabi: %s, ", _cabi ? "true" : "false");
+                xi = extrasBefore(out, ex, xi, "cloaked");
+                out.appendFormat("cloaked: %s, ", _cloaked ? "true" : "false");
                 xi = extrasBefore(out, ex, xi, "irq");
                 if (_irq)
                     out.appendCString("irq: true, ");
