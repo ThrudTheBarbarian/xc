@@ -118,6 +118,11 @@ void cPathSetProtect(bool b) { gCPathProtect = b; }
 // driver sets it; LlvmReader.setFuseMulAdd); -fgoal=accuracy asks for none.
 bool gCPathFuseMulAdd;
 void cPathSetFuseMulAdd(bool b) { gCPathFuseMulAdd = b; }
+// x86-64's runtime dispatch in a C or C++ build: a function clang compiles
+// with a multiply-add gets an AVX2 + FMA twin, picked at load with xcc's own
+// copies (Languages.fmaCopies, #969).
+bool gCPathFmaCopies;
+void cPathSetFmaCopies(bool b) { gCPathFmaCopies = b; }
 void cPathSetTarget(String* t) { gCPathTarget = t; }
 void cPathSetFpContract(String* v) { gCPathFpContract = v; }
 String* cPathFpContract(void) { return gCPathFpContract; }
@@ -803,6 +808,8 @@ class CPath
         if (gCPathElf)
             restText = restText.replacing(String.withCString("@__dso_handle = external hidden global i8"),
                                           String.withCString("@__dso_handle = hidden global i8 0"));
+        if (gCPathFmaCopies)
+            restText = Languages.fmaCopies(restText);
         if (keep.byteLength() > (u32)0)
             Files.writeText(keep.appending(String.withCString(".rest.ll")), restText);
         if (!Files.writeText(restLl, restText))

@@ -116,10 +116,17 @@ for an xc program. `--par-style=auto` and the `par` environment variables (`XC_P
 expression (one rounding instead of two), as C allows and as `clang` does by
 default (`-ffp-contract=on`), on every target. A result can therefore differ
 from the separately rounded one in its last bits. On x86-64 the fused
-instruction needs FMA, so it is in the code built for a CPU that has it: the
-whole program under `-mavx2` or `-msimd=avx512`, and under the default
-`-msimd=auto` the AVX2 and AVX-512 copies of a function that the program picks
-at load; the baseline copy rounds each operation on its own.
+instruction needs FMA. Under `-mavx2` or `-msimd=avx512` the whole program is
+built for a CPU that has it. Under the default `-msimd=auto` the program runs
+everywhere, and at one level: every function with a multiply-add (whichever
+half of the build compiles it) has a baseline copy and one for AVX2 and FMA,
+and the program picks a level for all of them when it loads. On a CPU with FMA
+every multiply-add fuses, as in `clang`'s `-mfma` build; on one without, none
+does, as in `clang`'s default build.
+
+`-fsimd-clones=vector` copies only the functions `xcc` vectorises, as for an xc
+program, which makes a smaller program: a multiply-add in any other function
+then rounds each operation on its own, on every CPU.
 
 On arm64 a matrix multiply (three nested loops that sum `a[i][k] * b[k][j]`
 into each element of the result) is one call to `xcc`'s matrix kernel, which

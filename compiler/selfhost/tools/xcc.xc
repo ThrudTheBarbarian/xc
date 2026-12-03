@@ -147,6 +147,7 @@ class CapOptions
     bool _staticLink;      // -static: the static musl link instead
     bool _rowStatic;       // the last -A named the musl row (merged after parsing)
     bool _noMatmul;           // -fno-matmul: no SME matrix kernels (arm64 macOS)
+    bool _simdClonesVector;   // -fsimd-clones=vector: a C or C++ program copies only its vector functions per level (#969)
 
     void init(void)
     {
@@ -172,6 +173,7 @@ class CapOptions
         _staticLink = false;
         _rowStatic = false;
         _noMatmul = false;
+        _simdClonesVector = false;
     }
 
     String* alloc(void)     { return _alloc; }
@@ -202,6 +204,8 @@ class CapOptions
     void resolveDynamic(bool x86) { _dynamic = x86 && !_staticLink; }
     bool noMatmul(void)        { return _noMatmul; }
     void setNoMatmul(void)     { _noMatmul = true; }
+    bool simdClonesVector(void)    { return _simdClonesVector; }
+    void setSimdClonesVector(void) { _simdClonesVector = true; }
 
     void setAlloc(String* v)     { _alloc = v; }
     void setHostMalloc(String* v) { _malloc = v; }
@@ -6143,6 +6147,15 @@ void xccMain(void)
         // 2026-11-09). Under -fgoal=accuracy nothing fuses (owner: accuracy
         // never fuses), so clang is asked for none, whatever -ffp-contract says.
         cPathSetFuseMulAdd(true);
+        // x86-64 and win64 with runtime dispatch (no -m level, a program not
+        // an assembly listing or a library, -O2 and up, as applyOptFlags and
+        // the clone pass decide it): clang's functions with a multiply-add
+        // get their AVX2 + FMA twins too, so the program runs at one level
+        // (#969). -fsimd-clones=vector: as xc, only vector functions.
+        String* cSimd = d.caps().simd();
+        cPathSetFmaCopies((isX86_64(d) || isWin64(d)) && !d.keepAsm() && !d.emitLib() && d.opt() >= (u32)2
+                          && (cSimd == (String*)0 || cSimd.equals(String.withCString("auto")))
+                          && !d.caps().simdClonesVector() && d.fe().goalDefault() != (u32)2);
         if (d.fe().goalDefault() == (u32)2)
             cPathSetFpContract(String.withCString("off"));
         cPathSetFe(d.fe());
@@ -7740,6 +7753,9 @@ void capabilityUsage(void)
     Stdio.printf("  -fno-matmul                Leave recognised matrix multiplies as loops\n");
     Stdio.printf("                             (arm64 macOS: no SME kernel; x86-64: no\n");
     Stdio.printf("                             vector kernel)\n");
+    Stdio.printf("  -fsimd-clones=vector       C and C++ on x86-64: only vectorised functions\n");
+    Stdio.printf("                             get AVX2/AVX-512 copies, as for xc (by default\n");
+    Stdio.printf("                             every function with a multiply-add does too)\n");
     Stdio.printf("  -fthread-safe-arc          Atomic ARC refcounts. Default: on when the\n");
     Stdio.printf("                             program spawns a thread\n");
     Stdio.printf("  -fno-thread-safe-arc       Plain, non-atomic refcounts\n");
@@ -8112,6 +8128,13 @@ void applyOptFlags(DriverOptions* d, OptProfile* p)
                              : (simd.equals(String.withCString("avx2")) ? (u32)32 : (u32)16));
         // -msimd=auto: base code plus avx2 clones, picked at load.
         p.setSimdDispatch(simd.equals(String.withCString("auto")));
+        // A C or C++ program (its xcc half) runs at one level throughout:
+        // every function with a multiply-add to fuse gets its avx2 copy too,
+        // so all of them fuse on an FMA CPU and none on an older one, as
+        // clang's one rule per build (#969). -fsimd-clones=vector: only the
+        // vectorised ones, as for xc.
+        p.setSimdContractClone(p.simdDispatch() && gCSplitOut != (String*)0
+                               && !d.caps().simdClonesVector());
         // F16C under a fixed AVX2 or AVX-512 level (pack-native): every AVX2
         // CPU has it, and the dispatched and base builds' scalar code runs on
         // any x86-64. As the reference's code generators.
@@ -8301,6 +8324,10 @@ bool parseCapabilityFlag(DriverOptions* d, u32* ip, u32 argc)
     }
     if (a.equals(String.withCString("-fno-matmul"))) {
         c.setNoMatmul();
+        *ip = i + (u32)1; return true;
+    }
+    if (a.equals(String.withCString("-fsimd-clones=vector"))) {
+        c.setSimdClonesVector();
         *ip = i + (u32)1; return true;
     }
     if (a.equals(String.withCString("-mavx2"))) {
@@ -9707,6 +9734,7 @@ String* driverStateDump(DriverOptions* d)
     stateDumpBool(out, "caps._dynamicExplicit", c._dynamicExplicit);
     stateDumpBool(out, "caps._staticLink", c._staticLink);
     stateDumpBool(out, "caps._noMatmul", c._noMatmul);
+    stateDumpBool(out, "caps._simdClonesVector", c._simdClonesVector);
     // FeOptions
     FeOptions* o = d._fe;
     stateDumpStr(out, "fe._input", o._input);

@@ -215,6 +215,7 @@ class OptProfile
     // factor key off it (SIMD step 1, S2); set from the driver's vector level.
     u32 _vectorLaneBytes;
     bool _simdDispatch;
+    bool _simdContractClone; // C and C++ under dispatch: every function with a multiply-add to fuse gets its avx2 copy (#969)
     bool _simdF16Clone;    // float dispatch on arm64: `$fp16` clones of the f16 functions
     // Matrix kernels (--matmul): idiom-matmul puts a call to the back end's
     // kernel, prefix + "f32"/"f64" + suffix, in front of a matrix-multiply nest:
@@ -243,6 +244,7 @@ class OptProfile
         _intBytes = (u32)4;
         _vectorLaneBytes = (u32)16;
         _simdDispatch = false;
+        _simdContractClone = false;
         _simdF16Clone = false;
         _matMulPrefix = (String*)0;
         _matMulSuffix = String.withCString("");
@@ -307,6 +309,11 @@ class OptProfile
     // `<name>$avx2` clones at 32 that the runtime picks between at load.
     bool simdDispatch(void) { return _simdDispatch; }
     void setSimdDispatch(bool d) { _simdDispatch = d; }
+    // C and C++ (--simd-clone-contract): under dispatch, a function with a
+    // multiply-add marked to fuse is copied though it has no loop, so the
+    // whole program fuses on an FMA CPU and nothing does on an older one.
+    bool simdContractClone(void) { return _simdContractClone; }
+    void setSimdContractClone(bool b) { _simdContractClone = b; }
     bool simdF16Clone(void) { return _simdF16Clone; }
     void setSimdF16Clone(bool b) { _simdF16Clone = b; }
     String* matMulPrefix(void) { return _matMulPrefix; }

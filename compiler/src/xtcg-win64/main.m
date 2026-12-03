@@ -46,6 +46,7 @@ int main(int argc, const char* argv[])
         {
         NSUInteger simdLaneBytes = 16; // --simd: the profile's vector width
         BOOL simdDispatch = NO;         // --simd=auto: base + avx2 clones, picked at load
+        BOOL contractClone = NO;        // --simd-clone-contract: C and C++'s copies of every function with a multiply-add (#969)
         // Record argv[0] so the support tree is found relative to THIS binary.
         // An installed tool must not depend on the current directory to find
         // its own libraries.
@@ -122,6 +123,10 @@ int main(int argc, const char* argv[])
                 {
                 [XTIROptDeadFunctionElim setKeepAllFunctions:YES]; // keep it all
                 }
+            else if ([arg isEqualToString:@"--simd-clone-contract"])
+            {
+                contractClone = YES;
+            }
             else if ([arg hasPrefix:@"--simd="])
             {
                 // The vector level the driver chose (-mavx2 / -msimd / -mnative):
@@ -190,6 +195,7 @@ int main(int argc, const char* argv[])
             XTIRX86_64TargetProfile* x86Profile = [XTIRX86_64TargetProfile new];
             x86Profile.vectorLaneBytes = simdLaneBytes; // 32 under -mavx2: the back end emits ymm
             x86Profile.simdDispatch = simdDispatch;
+            x86Profile.simdContractClone = contractClone;
             x86Profile.inlineChecks = inlineChecks;
             // F16C under a fixed AVX2 or AVX-512 level; the dispatched and base
             // builds' scalar code runs on any x86-64.

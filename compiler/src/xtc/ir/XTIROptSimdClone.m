@@ -142,8 +142,13 @@ static BOOL hasContractPair(XTIRFunction* fn)
     // constant and layout ids match this module's because both list the same
     // tables in the same order.
     NSMutableArray<NSString*>* names = [NSMutableArray array];
+    // C and C++ copy a function with a multiply-add to fuse too, loop or not
+    // (a par kernel has none): only a copy with FMA fuses, and the whole
+    // program must fuse on an FMA CPU (#969). The prune keeps its avx2 copy;
+    // the avx512 slot falls back to it. As the port.
     for (XTIRFunction* fn in mod.functions)
-        if (!fn.simdLevel && (hasPhi(fn) || [XTIROptPackNative functionHasHalfCall:fn module:mod]))
+        if (!fn.simdLevel && (hasPhi(fn) || [XTIROptPackNative functionHasHalfCall:fn module:mod]
+                              || (self.profile.simdContractClone && hasContractPair(fn))))
             [names addObject:fn.name];
     if (!names.count)
         return YES;

@@ -134,6 +134,23 @@ class PtrIv
     String* elem(void)   { return _elem; }
     }
 
+// What Languages.fmaCopies gathers as it splits clang's functions (#969).
+class FmaState
+    {
+    Map* _groups;       // "#N" -> an attribute group's contents
+    Map* _fmaGroup;     // "#N" -> "#K", its twin with AVX2 and FMA
+    u32 _nextGroup;     // the next free group number
+    String* _added;     // the twins' groups and the slots
+    String* _table;     // the selector's rows: slot, base, avx2, avx512
+
+    void init(void)
+        {
+        _fmaGroup = new Map();
+        _added = new String();
+        _table = new String();
+        }
+    }
+
 // The characters of an LLVM value's name after its `%`.
 class LlvmName
     {
@@ -513,6 +530,341 @@ class Languages
                 out.appendCString("\n");
             }
         return out;
+        }
+
+    // ── clang's half at the program's one level (#969) ─────────────────
+    // Under x86-64's runtime dispatch, xcc's half runs every function with a
+    // multiply-add to fuse at the level the CPU has (its avx2 copies). A
+    // function clang compiles (one xcc cannot read yet) gets the same: two
+    // bodies, `<f>$base` as written and `<f>$avx2` built for AVX2 and FMA,
+    // and `<f>` becomes a jump through a slot that a load-time constructor
+    // fills by the runtime's own selector (_xt_simd_select4, the level xcc's
+    // half took). So the whole program fuses on an FMA CPU and nothing does
+    // on an older one, as clang's one rule per build. Functions without a
+    // multiply-add stay single: the level changes no other result.
+    static String* fmaCopies(String* text)
+        {
+        Array* lines = text.splitOnByte((u8)10);
+        Map* groups = new Map();      // "#N" -> the group's contents
+        u32 nextGroup = 0;
+        for (u32 i = 0; i < lines.count(); i = i + 1)
+            {
+            String* l = (String*)lines.get(i);
+            if (!l.hasPrefix(String.withCString("attributes #")))
+                continue;
+            u32 eq = l.byteIndexOf(String.withCString(" = { "));
+            if (eq == String.notFound() || !l.hasSuffix(String.withCString(" }")))
+                continue;
+            String* id = l.substringBytes(11, eq - 11);
+            groups.set((Hashable*)id, (Object*)l.substringBytes(eq + 5, l.byteLength() - eq - 7));
+            u32 n = Languages.decimalOf(id.substringFromByte(1));
+            if (n + 1 > nextGroup)
+                nextGroup = n + 1;
+            }
+        FmaState* st = new FmaState();
+        st._groups = groups;
+        st._nextGroup = nextGroup;
+        String* out = new String();
+        u32 copies = 0;
+        u32 i = 0;
+        while (i < lines.count())
+            {
+            String* l = (String*)lines.get(i);
+            u32 end = i;
+            if (l.hasPrefix(String.withCString("define ")))
+                {
+                end = i + 1;
+                while (end < lines.count() && !((String*)lines.get(end)).equals(String.withCString("}")))
+                    end = end + 1;
+                }
+            String* done = end > i && end < lines.count() ? Languages.fmaSplit(lines, i, end, st) : (String*)0;
+            if (done != (String*)0)
+                {
+                out.append(done);
+                copies = copies + 1;
+                }
+            else
+                for (u32 k = i; k <= end && k < lines.count(); k = k + 1)
+                    {
+                    out.append((String*)lines.get(k));
+                    if (k + 1 < lines.count())
+                        out.appendCString("\n");
+                    }
+            i = end + 1;
+            }
+        if (copies == 0)
+            return text;
+        out.appendCString("\n");
+        out.append(st._added);
+        out.appendFormat("@__xc_fma_table = internal global [%u x ptr] [%s]\n", copies * 4, st._table.cString());
+        out.appendCString("declare void @_xt_simd_select4(ptr, i32)\n");
+        out.appendFormat("define internal void @__xc_fma_init() {\nxc.entry:\n"
+                         "  call void @_xt_simd_select4(ptr @__xc_fma_table, i32 %u)\n  ret void\n}\n", copies);
+        // The constructor runs first (priority 101), before C++'s own.
+        String* entry = String.withCString("{ i32, ptr, ptr } { i32 101, ptr @__xc_fma_init, ptr null }");
+        String* key = String.withCString("@llvm.global_ctors = appending global [");
+        u32 at = out.byteIndexOf(key);
+        if (at == String.notFound())
+            {
+            out.appendFormat("@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [%s]\n", entry.cString());
+            return out;
+            }
+        u32 nb = at + key.byteLength();
+        u32 x = Languages.byteFrom(out, (u8)' ', nb);
+        u32 n = Languages.decimalOf(out.substringBytes(nb, x - nb));
+        u32 open = out.byteIndexOf(String.withCString("}] ["), x);
+        String* r = out.substringBytes(0, nb);
+        r.appendFormat("%u", n + 1);
+        r.append(out.substringBytes(x, open + 4 - x));
+        r.append(entry);
+        r.appendCString(", ");
+        r.append(out.substringFromByte(open + 4));
+        return r;
+        }
+
+    static u32 decimalOf(String* s)
+        {
+        u32 n = 0;
+        for (u32 i = 0; i < s.byteLength() && s.byteAt(i) >= (u8)'0' && s.byteAt(i) <= (u8)'9'; i = i + 1)
+            n = n * 10 + (u32)(s.byteAt(i) - (u8)'0');
+        return n;
+        }
+
+    // `@name` with a suffix: inside the quotes of a quoted name.
+    static String* fmaName(String* raw, u8* sfx)
+        {
+        if (raw.byteLength() > 1 && raw.byteAt(0) == (u8)'"')
+            return raw.substringBytes(0, raw.byteLength() - 1).appending(String.withCString(sfx)).appending(String.withCString("\""));
+        return raw.appending(String.withCString(sfx));
+        }
+
+    // A define line's linkage, visibility or storage word, which an internal
+    // copy drops.
+    static bool fmaLinkageWord(String* t)
+        {
+        String* all = String.withCString(" private internal linkonce weak common appending extern_weak linkonce_odr"
+                                         " weak_odr external default hidden protected dso_local dso_preemptable"
+                                         " dllimport dllexport available_externally ");
+        return all.contains(String.withFormat(" %s ", t.cString()));
+        }
+
+    // The three functions for the define at lines[d..e] (e its `}`), its
+    // slot and table row added to st; 0 when it keeps one body (no
+    // multiply-add, or a form the jump cannot pass on: varargs, a calling
+    // convention named, a block address).
+    static String* fmaSplit(Array* lines, u32 d, u32 e, FmaState* st)
+        {
+        bool worth = false;
+        for (u32 i = d + 1; i < e; i = i + 1)
+            {
+            String* l = (String*)lines.get(i);
+            if (l.contains(String.withCString("blockaddress(")) || l.contains(String.withCString("musttail "))
+                || l.contains(String.withCString("@llvm.localescape")) || l.contains(String.withCString("indirectbr ")))
+                return (String*)0;
+            if (l.contains(String.withCString("@llvm.fmuladd."))
+                || ((l.contains(String.withCString("= fadd ")) || l.contains(String.withCString("= fsub ")))
+                    && (l.contains(String.withCString(" contract ")) || l.contains(String.withCString(" fast ")))))
+                worth = true;
+            }
+        if (!worth)
+            return (String*)0;
+        String* def = (String*)lines.get(d);
+        if (!def.hasSuffix(String.withCString(" {")) || def.contains(String.withCString("...)"))
+            || def.contains(String.withCString(" prefix ")) || def.contains(String.withCString(" prologue ")))
+            return (String*)0;
+        u32 at = def.byteIndexOf(String.withCString(" @"));
+        if (at == String.notFound())
+            return (String*)0;
+        u32 open = String.notFound();
+        if (def.byteAt(at + 2) == (u8)'"')
+            {
+            u32 q = Languages.byteFrom(def, (u8)'"', at + 3);
+            open = q != String.notFound() ? q + 1 : String.notFound();
+            }
+        else
+            open = Languages.byteFrom(def, (u8)'(', at);
+        if (open == String.notFound() || open >= def.byteLength() || def.byteAt(open) != (u8)'(')
+            return (String*)0;
+        u32 depth = 0;
+        u32 close = String.notFound();
+        for (u32 i = open; i < def.byteLength() && close == String.notFound(); i = i + 1)
+            {
+            u8 c = def.byteAt(i);
+            if (c == (u8)'(')
+                depth = depth + 1;
+            else if (c == (u8)')')
+                {
+                depth = depth - 1;
+                if (depth == 0)
+                    close = i;
+                }
+            }
+        if (close == String.notFound())
+            return (String*)0;
+        String* raw = def.substringBytes(at + 2, open - at - 2);
+        String* params = def.substringBytes(open + 1, close - open - 1);
+        String* prefix = def.substringBytes(0, at);           // "define ... <ret type>"
+        String* tail = def.substringBytes(close + 1, def.byteLength() - close - 3);
+        // The return type: the prefix's last word, or its last bracketed one.
+        u32 rs = prefix.byteLength();
+        u8 last = prefix.byteAt(rs - 1);
+        if (last == (u8)'}' || last == (u8)']' || last == (u8)'>')
+            {
+            u32 nest = 0;
+            bool found = false;
+            while (rs > 0 && !found)
+                {
+                rs = rs - 1;
+                u8 c = prefix.byteAt(rs);
+                if (c == (u8)'}' || c == (u8)']' || c == (u8)'>')
+                    nest = nest + 1;
+                else if (c == (u8)'{' || c == (u8)'[' || c == (u8)'<')
+                    {
+                    nest = nest - 1;
+                    found = nest == 0;
+                    }
+                }
+            }
+        else
+            while (rs > 0 && prefix.byteAt(rs - 1) != (u8)' ')
+                rs = rs - 1;
+        String* ret = prefix.substringFromByte(rs);
+        // The copies are internal: the prefix without its linkage, visibility
+        // and storage words. A calling convention keeps the function single.
+        Array* words = prefix.substringBytes(0, rs).splitOnByte((u8)' ');
+        String* head = String.withCString("define internal");
+        for (u32 w = 1; w < words.count(); w = w + 1)
+            {
+            String* t = (String*)words.get(w);
+            if (t.byteLength() == 0)
+                continue;
+            if (t.hasSuffix(String.withCString("cc")) || t.equals(String.withCString("cc")))
+                return (String*)0;
+            if (!Languages.fmaLinkageWord(t))
+                head.appendFormat(" %s", t.cString());
+            }
+        head.appendFormat(" %s", ret.cString());
+        // The tails: the base keeps its group, personality and debug scope;
+        // the twin takes the AVX2 + FMA group and no debug scope (LLVM allows
+        // a scope in one function only); the jump keeps the comdat and group.
+        Array* toks = tail.splitOnByte((u8)' ');
+        String* baseTail = new String();
+        String* twinTail = new String();
+        String* jumpTail = new String();
+        u32 t = 0;
+        while (t < toks.count())
+            {
+            String* k = (String*)toks.get(t);
+            if (k.byteLength() == 0)
+                {
+                t = t + 1;
+                continue;
+                }
+            if (k.equals(String.withCString("personality")) && t + 2 < toks.count())
+                {
+                String* p = String.withFormat(" personality %s %s", ((String*)toks.get(t + 1)).cString(),
+                                              ((String*)toks.get(t + 2)).cString());
+                baseTail.append(p);
+                twinTail.append(p);
+                t = t + 3;
+                continue;
+                }
+            if (k.equals(String.withCString("!dbg")) && t + 1 < toks.count())
+                {
+                baseTail.appendFormat(" !dbg %s", ((String*)toks.get(t + 1)).cString());
+                t = t + 2;
+                continue;
+                }
+            if (k.equals(String.withCString("comdat")) || k.hasPrefix(String.withCString("comdat(")))
+                {
+                jumpTail.appendFormat(" %s", k.cString());
+                t = t + 1;
+                continue;
+                }
+            if (k.hasPrefix(String.withCString("#")))
+                {
+                String* g = (String*)st._groups.get((Hashable*)k);
+                if (g != (String*)0 && g.contains(String.withCString("naked")))
+                    return (String*)0;
+                String* twin = (String*)st._fmaGroup.get((Hashable*)k);
+                if (twin == (String*)0)
+                    {
+                    twin = String.withFormat("#%u", st._nextGroup);
+                    st._nextGroup = st._nextGroup + 1;
+                    st._fmaGroup.set((Hashable*)k, (Object*)twin);
+                    String* body = g != (String*)0 ? g : String.withCString("");
+                    String* tf = String.withCString("\"target-features\"=\"");
+                    u32 f = body.byteIndexOf(tf);
+                    if (f != String.notFound())
+                        body = body.substringBytes(0, f + tf.byteLength()).appending(String.withCString("+avx,+avx2,+fma,"))
+                                   .appending(body.substringFromByte(f + tf.byteLength()));
+                    else
+                        body = body.appending(String.withCString(" \"target-features\"=\"+avx,+avx2,+fma\""));
+                    st._added.appendFormat("attributes %s = { %s }\n", twin.cString(), body.cString());
+                    }
+                baseTail.appendFormat(" %s", k.cString());
+                twinTail.appendFormat(" %s", twin.cString());
+                jumpTail.appendFormat(" %s", k.cString());
+                t = t + 1;
+                continue;
+                }
+            baseTail.appendFormat(" %s", k.cString());
+            twinTail.appendFormat(" %s", k.cString());
+            jumpTail.appendFormat(" %s", k.cString());
+            t = t + 1;
+            }
+        String* baseName = Languages.fmaName(raw, "$base");
+        String* twinName = Languages.fmaName(raw, "$avx2");
+        String* slot = Languages.fmaName(raw, "$slot");
+        String* out = new String();
+        out.appendFormat("%s @%s(%s)%s {\n", head.cString(), baseName.cString(), params.cString(), baseTail.cString());
+        for (u32 i = d + 1; i < e; i = i + 1)
+            {
+            out.append((String*)lines.get(i));
+            out.appendCString("\n");
+            }
+        out.appendCString("}\n");
+        out.appendFormat("%s @%s(%s)%s {\n", head.cString(), twinName.cString(), params.cString(), twinTail.cString());
+        for (u32 i = d + 1; i < e; i = i + 1)
+            {
+            String* l = (String*)lines.get(i);
+            if (l.trimmed().hasPrefix(String.withCString("#dbg_")) || l.contains(String.withCString("@llvm.dbg.")))
+                continue;
+            out.append(Languages.withoutMd(Languages.withoutDbg(l), " !llvm.loop !"));
+            out.appendCString("\n");
+            }
+        out.appendCString("}\n");
+        // The jump: the original's name and linkage, the slot's function.
+        out.appendFormat("%s @%s(%s)%s {\nxc.entry:\n  %%xc.f = load ptr, ptr @%s\n",
+                         prefix.cString(), raw.cString(), params.cString(), jumpTail.cString(), slot.cString());
+        if (ret.equals(String.withCString("void")))
+            out.appendFormat("  musttail call void %%xc.f(%s)\n  ret void\n}", params.cString());
+        else
+            out.appendFormat("  %%xc.r = musttail call %s %%xc.f(%s)\n  ret %s %%xc.r\n}",
+                             ret.cString(), params.cString(), ret.cString());
+        if (e + 1 < lines.count())
+            out.appendCString("\n");
+        st._added.appendFormat("@%s = internal global ptr @%s\n", slot.cString(), baseName.cString());
+        st._table.appendFormat("%sptr @%s, ptr @%s, ptr @%s, ptr @%s", st._table.byteLength() == 0 ? "" : ", ",
+                              slot.cString(), baseName.cString(), twinName.cString(), twinName.cString());
+        return out;
+        }
+
+    // l without each `, <key><digits>` (a metadata attachment).
+    static String* withoutMd(String* l, u8* k)
+        {
+        String* key = String.withCString(k);
+        u32 p = l.byteIndexOf(key);
+        while (p != String.notFound())
+            {
+            u32 e = p + key.byteLength();
+            while (e < l.byteLength() && l.byteAt(e) >= (u8)'0' && l.byteAt(e) <= (u8)'9')
+                e = e + 1;
+            u32 b = p > 0 && l.byteAt(p - 1) == (u8)',' ? p - 1 : p;
+            l = l.substringBytes(0, b).appending(l.substringFromByte(e));
+            p = l.byteIndexOf(key);
+            }
+        return l;
         }
 
     // Whether l is a block's label line (`name:`, maybe with a comment).
