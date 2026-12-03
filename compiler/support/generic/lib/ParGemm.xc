@@ -124,7 +124,17 @@ class ParGemm : ParChunk
 
     // The kind of matrix unit the kernel runs on: 1 Apple's SME (one to a
     // cluster of cores), 2 x86-64's vectors, 0 arm64's NEON (or AMX: amx()).
+    // Asked once: every product reads it (threshold), and sysctlbyname cost
+    // about 1.7 us a call, which a loop of small products paid each time
+    // (matrix_mul_f32, 128^3 x 10000: 28 -> 46 ms on SME).
+    static u32 _unit;   // the unit + 1; 0 until asked
     static u32 unit(void)
+        {
+        if (_unit == (u32)0)
+            _unit = ParGemm.unitAsked() + (u32)1;
+        return _unit - (u32)1;
+        }
+    static u32 unitAsked(void)
         {
 #if OS_macos && ARCH_arm64
         i32 sme = (i32)0;
@@ -237,9 +247,9 @@ class ParGemm : ParChunk
         return ParGemm.unit() == (u32)0 ? row >= (u64)16384 : row >= (u64)4096;
         }
 
-    // Products below this many multiply-adds are one call: there, the tiles'
-    // start costs more than the threads save: about 320^3 on SME, 128^3 on
-    // x86-64, 80^3 on NEON.
+    // Products of up to this many multiply-adds are one call: there, the
+    // tiles' start costs more than the threads save: about 320^3 on SME,
+    // 128^3 on x86-64, 80^3 on NEON.
     static u64 threshold(void)
         {
         u32 u = ParGemm.unit();
@@ -368,7 +378,7 @@ class ParGemm : ParChunk
         bool vec = (how & (u32)2) != (u32)0;
         u32 m = (u32)(mn & (u64)4294967295);
         u32 n = (u32)(mn >> (u64)32);
-        if ((u64)m * (u64)n * (u64)kk < (vec ? (u64)524288 : ParGemm.threshold()))
+        if ((u64)m * (u64)n * (u64)kk <= (vec ? (u64)524288 : ParGemm.threshold()))
             return ParGemm.call(k, a, b, c, mn, kk, lda, ldb, ldc);
         ParGemm* g = new ParGemm();
         g._k = k;
