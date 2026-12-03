@@ -224,6 +224,17 @@ wrong answers or crashes; the first section lists those cases, and every
   `:goal(speed)`; every function of a single-level AVX build uses the
   three-operand float forms; AVX-512 converts a `u32` to float directly.
 
+### Slower
+
+- **A remote GPU served from Windows is slower than in 1.0.3.** On Windows,
+  every page-aligned allocation is now a pagefile section mapped twice, which
+  keeps a CUDA card from running out of memory when it keeps a block's
+  outputs. That costs a program that allocates for each run, as xcd does when
+  it serves a GPU. From an x86-64 Linux machine, `mandel_deep` on a remote RTX
+  5080 takes 335 ms, where 1.0.3 took 295 ms, and `saxpy` across every GPU
+  97.5 ms, where it took 44.9 ms. A fix that limits the double mapping to
+  blocks a CUDA card can keep is planned.
+
 ### C and C++
 
 - **Functions xcc now reads itself** instead of leaving them to clang:
@@ -244,7 +255,8 @@ wrong answers or crashes; the first section lists those cases, and every
   an inner loop bounded by a value from outside, so the C++ perlin and nbody
   blocks run in parallel on Linux. A C++ function keeps clang's copy only
   where clang's calls a parallel algorithm, so md5's and nbody's `main` run
-  xcc's code.
+  xcc's code: the C++ md5 takes 231 ms on one thread of a Ryzen 9 9955HX,
+  from 2543 ms, and nbody on every thread 6.9 ms, from 96.6 ms.
 
 ## Version 1.0.3 — operators defined by a class, 16-bit floats, and C++ programs
 

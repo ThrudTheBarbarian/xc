@@ -1,0 +1,1044 @@
+{
+ "mandel_deep": {
+  "linuxgpu": {
+   "auto": {
+    "best_us": 20294,
+    "first_us": 336538
+   },
+   "checksum": "2738",
+   "gpu": {
+    "best_us": 20296,
+    "first_us": 143154
+   },
+   "gpus": {
+    "best_us": 20190,
+    "first_us": 325890
+   },
+   "vulkan": {
+    "best_us": 29139,
+    "first_us": 161101
+   }
+  },
+  "mac": {
+   "auto": {
+    "best_us": 42093,
+    "first_us": 83727
+   },
+   "checksum": "2738",
+   "gpu": {
+    "best_us": 47825,
+    "first_us": 78960
+   },
+   "gpus": {
+    "best_us": 49517,
+    "first_us": 83625
+   }
+  },
+  "pi": {
+   "all": {
+    "best_us": 8355587,
+    "first_us": 8411698
+   },
+   "auto": {
+    "best_us": 5702104,
+    "first_us": 5761504
+   },
+   "checksum": "2738",
+   "cpu": {
+    "best_us": 13522724,
+    "first_us": 13530927
+   },
+   "gpu": {
+    "best_us": 8393589,
+    "first_us": 8467239
+   },
+   "gpus": {
+    "best_us": 8357308,
+    "first_us": 8411957
+   },
+   "serial": {
+    "best_us": 50771677,
+    "first_us": 50779778
+   }
+  },
+  "windows": {
+   "auto": {
+    "best_us": 10715,
+    "first_us": 434937
+   },
+   "checksum": "2738",
+   "gpu": {
+    "best_us": 17551,
+    "first_us": 130207
+   },
+   "gpus": {
+    "best_us": 10405,
+    "first_us": 423017
+   },
+   "vulkan": {
+    "best_us": 27615,
+    "first_us": 255279
+   }
+  }
+ },
+ "mandelbrot": {
+  "browser": {
+   "auto": {
+    "best_us": 1600,
+    "first_us": 10400
+   },
+   "checksum": "199",
+   "gpu": {
+    "best_us": 1800,
+    "first_us": 9800
+   },
+   "serial": {
+    "best_us": 486600,
+    "first_us": 1090700
+   }
+  },
+  "linux": {
+   "all": {
+    "best_us": 9380,
+    "first_us": 30498
+   },
+   "auto": {
+    "best_us": 2359,
+    "first_us": 27800
+   },
+   "checksum": "199",
+   "cpu": {
+    "best_us": 2336,
+    "first_us": 3302
+   },
+   "gpu": {
+    "best_us": 9315,
+    "first_us": 31977
+   },
+   "gpus": {
+    "best_us": 9346,
+    "first_us": 31990
+   },
+   "serial": {
+    "best_us": 56097,
+    "first_us": 57016
+   }
+  },
+  "linuxgpu": {
+   "all": {
+    "best_us": 236,
+    "first_us": 286749
+   },
+   "auto": {
+    "best_us": 199,
+    "first_us": 290109
+   },
+   "checksum": "199",
+   "cpu": {
+    "best_us": 8405,
+    "first_us": 9231
+   },
+   "gpu": {
+    "best_us": 199,
+    "first_us": 122392
+   },
+   "gpus": {
+    "best_us": 237,
+    "first_us": 344052
+   },
+   "serial": {
+    "best_us": 101516,
+    "first_us": 111644
+   },
+   "vulkan": {
+    "best_us": 250,
+    "first_us": 120696
+   }
+  },
+  "mac": {
+   "all": {
+    "best_us": 1163,
+    "first_us": 36359
+   },
+   "auto": {
+    "best_us": 1553,
+    "first_us": 35890
+   },
+   "checksum": "199",
+   "cpu": {
+    "best_us": 13724,
+    "first_us": 14005
+   },
+   "gpu": {
+    "best_us": 1101,
+    "first_us": 41020
+   },
+   "gpus": {
+    "best_us": 1360,
+    "first_us": 36578
+   },
+   "serial": {
+    "best_us": 167743,
+    "first_us": 168625
+   }
+  },
+  "pi": {
+   "all": {
+    "best_us": 110989,
+    "first_us": 155243
+   },
+   "auto": {
+    "best_us": 60721,
+    "first_us": 114463
+   },
+   "checksum": "199",
+   "cpu": {
+    "best_us": 86464,
+    "first_us": 86713
+   },
+   "gpu": {
+    "best_us": 110290,
+    "first_us": 157328
+   },
+   "gpus": {
+    "best_us": 110808,
+    "first_us": 155030
+   },
+   "serial": {
+    "best_us": 324836,
+    "first_us": 324934
+   }
+  },
+  "windows": {
+   "all": {
+    "best_us": 196,
+    "first_us": 394996
+   },
+   "auto": {
+    "best_us": 143,
+    "first_us": 388391
+   },
+   "checksum": "199",
+   "cpu": {
+    "best_us": 4144,
+    "first_us": 4764
+   },
+   "gpu": {
+    "best_us": 144,
+    "first_us": 88419
+   },
+   "gpus": {
+    "best_us": 201,
+    "first_us": 458304
+   },
+   "serial": {
+    "best_us": 84490,
+    "first_us": 87053
+   },
+   "vulkan": {
+    "best_us": 290,
+    "first_us": 206142
+   }
+  }
+ },
+ "md5": {
+  "browser": {
+   "auto": {
+    "best_us": 5400,
+    "first_us": 32500
+   },
+   "checksum": "2573682417",
+   "gpu": {
+    "best_us": 5400,
+    "first_us": 25400
+   },
+   "serial": {
+    "best_us": 4328400,
+    "first_us": 6810200
+   }
+  },
+  "linux": {
+   "all": {
+    "best_us": 108719,
+    "first_us": 138982
+   },
+   "auto": {
+    "best_us": 9387,
+    "first_us": 29091
+   },
+   "checksum": "2573682417",
+   "cpu": {
+    "best_us": 9389,
+    "first_us": 11348
+   },
+   "gpu": {
+    "best_us": 107595,
+    "first_us": 138046
+   },
+   "gpus": {
+    "best_us": 107734,
+    "first_us": 136862
+   },
+   "serial": {
+    "best_us": 228281,
+    "first_us": 228281
+   }
+  },
+  "linuxgpu": {
+   "all": {
+    "best_us": 1730,
+    "first_us": 290643
+   },
+   "auto": {
+    "best_us": 1484,
+    "first_us": 289591
+   },
+   "checksum": "2573682417",
+   "cpu": {
+    "best_us": 61751,
+    "first_us": 62452
+   },
+   "gpu": {
+    "best_us": 1484,
+    "first_us": 214887
+   },
+   "gpus": {
+    "best_us": 1697,
+    "first_us": 293536
+   },
+   "serial": {
+    "best_us": 647378,
+    "first_us": 650729
+   },
+   "vulkan": {
+    "best_us": 2506,
+    "first_us": 118543
+   }
+  },
+  "mac": {
+   "all": {
+    "best_us": 5711,
+    "first_us": 41522
+   },
+   "auto": {
+    "best_us": 4959,
+    "first_us": 39814
+   },
+   "checksum": "2573682417",
+   "cpu": {
+    "best_us": 109017,
+    "first_us": 111611
+   },
+   "gpu": {
+    "best_us": 4974,
+    "first_us": 42166
+   },
+   "gpus": {
+    "best_us": 5687,
+    "first_us": 41342
+   },
+   "serial": {
+    "best_us": 1374842,
+    "first_us": 1379963
+   }
+  },
+  "pi": {
+   "all": {
+    "best_us": 1132628,
+    "first_us": 1180011
+   },
+   "auto": {
+    "best_us": 609309,
+    "first_us": 706582
+   },
+   "checksum": "2573682417",
+   "cpu": {
+    "best_us": 718598,
+    "first_us": 719428
+   },
+   "gpu": {
+    "best_us": 660150,
+    "first_us": 707215
+   },
+   "gpus": {
+    "best_us": 922305,
+    "first_us": 969003
+   },
+   "serial": {
+    "best_us": 2874304,
+    "first_us": 2874443
+   }
+  },
+  "windows": {
+   "all": {
+    "best_us": 786,
+    "first_us": 397734
+   },
+   "auto": {
+    "best_us": 896,
+    "first_us": 394945
+   },
+   "checksum": "2573682417",
+   "cpu": {
+    "best_us": 32179,
+    "first_us": 32800
+   },
+   "gpu": {
+    "best_us": 897,
+    "first_us": 90583
+   },
+   "gpus": {
+    "best_us": 791,
+    "first_us": 437504
+   },
+   "serial": {
+    "best_us": 709355,
+    "first_us": 711608
+   },
+   "vulkan": {
+    "best_us": 1643,
+    "first_us": 208802
+   }
+  }
+ },
+ "md5_mask": {
+  "browser": {
+   "auto": {
+    "best_us": 4300,
+    "first_us": 19800
+   },
+   "checksum": "1683609514",
+   "gpu": {
+    "best_us": 4400,
+    "first_us": 32100
+   },
+   "serial": {
+    "best_us": 3506800,
+    "first_us": 5535400
+   }
+  },
+  "linux": {
+   "all": {
+    "best_us": 87112,
+    "first_us": 115218
+   },
+   "auto": {
+    "best_us": 8163,
+    "first_us": 28792
+   },
+   "checksum": "1683609514",
+   "cpu": {
+    "best_us": 8167,
+    "first_us": 9647
+   },
+   "gpu": {
+    "best_us": 89109,
+    "first_us": 117525
+   },
+   "gpus": {
+    "best_us": 87047,
+    "first_us": 116203
+   },
+   "serial": {
+    "best_us": 198961,
+    "first_us": 198961
+   }
+  },
+  "linuxgpu": {
+   "all": {
+    "best_us": 1346,
+    "first_us": 304042
+   },
+   "auto": {
+    "best_us": 1239,
+    "first_us": 296975
+   },
+   "checksum": "1683609514",
+   "cpu": {
+    "best_us": 48650,
+    "first_us": 49276
+   },
+   "gpu": {
+    "best_us": 1238,
+    "first_us": 124384
+   },
+   "gpus": {
+    "best_us": 1354,
+    "first_us": 320359
+   },
+   "serial": {
+    "best_us": 526418,
+    "first_us": 530756
+   },
+   "vulkan": {
+    "best_us": 2121,
+    "first_us": 122093
+   }
+  },
+  "mac": {
+   "all": {
+    "best_us": 4350,
+    "first_us": 35324
+   },
+   "auto": {
+    "best_us": 4170,
+    "first_us": 34055
+   },
+   "checksum": "1683609514",
+   "cpu": {
+    "best_us": 84952,
+    "first_us": 87303
+   },
+   "gpu": {
+    "best_us": 4170,
+    "first_us": 32298
+   },
+   "gpus": {
+    "best_us": 4301,
+    "first_us": 35347
+   },
+   "serial": {
+    "best_us": 1111301,
+    "first_us": 1111301
+   }
+  },
+  "pi": {
+   "all": {
+    "best_us": 475146,
+    "first_us": 519172
+   },
+   "auto": {
+    "best_us": 326679,
+    "first_us": 373824
+   },
+   "checksum": "1683609514",
+   "cpu": {
+    "best_us": 586414,
+    "first_us": 586835
+   },
+   "gpu": {
+    "best_us": 474435,
+    "first_us": 518794
+   },
+   "gpus": {
+    "best_us": 474948,
+    "first_us": 519865
+   },
+   "serial": {
+    "best_us": 2345494,
+    "first_us": 2345755
+   }
+  },
+  "windows": {
+   "all": {
+    "best_us": 711,
+    "first_us": 391600
+   },
+   "auto": {
+    "best_us": 751,
+    "first_us": 398836
+   },
+   "checksum": "1683609514",
+   "cpu": {
+    "best_us": 27455,
+    "first_us": 28558
+   },
+   "gpu": {
+    "best_us": 748,
+    "first_us": 90640
+   },
+   "gpus": {
+    "best_us": 655,
+    "first_us": 428035
+   },
+   "serial": {
+    "best_us": 572056,
+    "first_us": 574473
+   },
+   "vulkan": {
+    "best_us": 1366,
+    "first_us": 208513
+   }
+  }
+ },
+ "nbody": {
+  "browser": {
+   "auto": {
+    "best_us": 1000,
+    "first_us": 9500
+   },
+   "checksum": "42",
+   "gpu": {
+    "best_us": 1000,
+    "first_us": 8400
+   },
+   "serial": {
+    "best_us": 60100,
+    "first_us": 289600
+   }
+  },
+  "linux": {
+   "all": {
+    "best_us": 3377,
+    "first_us": 25803
+   },
+   "auto": {
+    "best_us": 560,
+    "first_us": 22778
+   },
+   "checksum": "42",
+   "cpu": {
+    "best_us": 547,
+    "first_us": 1330
+   },
+   "gpu": {
+    "best_us": 3327,
+    "first_us": 27087
+   },
+   "gpus": {
+    "best_us": 3393,
+    "first_us": 26447
+   },
+   "serial": {
+    "best_us": 7447,
+    "first_us": 7511
+   }
+  },
+  "linuxgpu": {
+   "all": {
+    "best_us": 398,
+    "first_us": 295337
+   },
+   "auto": {
+    "best_us": 369,
+    "first_us": 287020
+   },
+   "checksum": "42",
+   "cpu": {
+    "best_us": 3409,
+    "first_us": 7315
+   },
+   "gpu": {
+    "best_us": 369,
+    "first_us": 121811
+   },
+   "gpus": {
+    "best_us": 397,
+    "first_us": 300539
+   },
+   "serial": {
+    "best_us": 18513,
+    "first_us": 32520
+   },
+   "vulkan": {
+    "best_us": 344,
+    "first_us": 113928
+   }
+  },
+  "mac": {
+   "all": {
+    "best_us": 1097,
+    "first_us": 35602
+   },
+   "auto": {
+    "best_us": 1144,
+    "first_us": 36165
+   },
+   "checksum": "42",
+   "cpu": {
+    "best_us": 1535,
+    "first_us": 1727
+   },
+   "gpu": {
+    "best_us": 1103,
+    "first_us": 34366
+   },
+   "gpus": {
+    "best_us": 985,
+    "first_us": 32189
+   },
+   "serial": {
+    "best_us": 18210,
+    "first_us": 18425
+   }
+  },
+  "pi": {
+   "all": {
+    "best_us": 23925,
+    "first_us": 68052
+   },
+   "auto": {
+    "best_us": 19787,
+    "first_us": 63509
+   },
+   "checksum": "42",
+   "cpu": {
+    "best_us": 23812,
+    "first_us": 24104
+   },
+   "gpu": {
+    "best_us": 23746,
+    "first_us": 67561
+   },
+   "gpus": {
+    "best_us": 23927,
+    "first_us": 67795
+   },
+   "serial": {
+    "best_us": 95893,
+    "first_us": 96023
+   }
+  },
+  "windows": {
+   "all": {
+    "best_us": 447,
+    "first_us": 392864
+   },
+   "auto": {
+    "best_us": 401,
+    "first_us": 394954
+   },
+   "checksum": "42",
+   "cpu": {
+    "best_us": 1049,
+    "first_us": 1733
+   },
+   "gpu": {
+    "best_us": 398,
+    "first_us": 90096
+   },
+   "gpus": {
+    "best_us": 445,
+    "first_us": 395502
+   },
+   "serial": {
+    "best_us": 14890,
+    "first_us": 14988
+   },
+   "vulkan": {
+    "best_us": 730,
+    "first_us": 210278
+   }
+  }
+ },
+ "perlin": {
+  "browser": {
+   "auto": {
+    "best_us": 3100,
+    "first_us": 13900
+   },
+   "checksum": "243",
+   "gpu": {
+    "best_us": 2400,
+    "first_us": 11900
+   },
+   "serial": {
+    "best_us": 106600,
+    "first_us": 508800
+   }
+  },
+  "linux": {
+   "all": {
+    "best_us": 5308,
+    "first_us": 27675
+   },
+   "auto": {
+    "best_us": 4786,
+    "first_us": 24231
+   },
+   "checksum": "243",
+   "cpu": {
+    "best_us": 4843,
+    "first_us": 5872
+   },
+   "gpu": {
+    "best_us": 5004,
+    "first_us": 26852
+   },
+   "gpus": {
+    "best_us": 5283,
+    "first_us": 27204
+   },
+   "serial": {
+    "best_us": 70161,
+    "first_us": 70695
+   }
+  },
+  "linuxgpu": {
+   "all": {
+    "best_us": 412,
+    "first_us": 283410
+   },
+   "auto": {
+    "best_us": 374,
+    "first_us": 289700
+   },
+   "checksum": "243",
+   "cpu": {
+    "best_us": 9330,
+    "first_us": 9823
+   },
+   "gpu": {
+    "best_us": 380,
+    "first_us": 249732
+   },
+   "gpus": {
+    "best_us": 404,
+    "first_us": 346661
+   },
+   "serial": {
+    "best_us": 94854,
+    "first_us": 106883
+   },
+   "vulkan": {
+    "best_us": 601,
+    "first_us": 116216
+   }
+  },
+  "mac": {
+   "all": {
+    "best_us": 838,
+    "first_us": 35766
+   },
+   "auto": {
+    "best_us": 900,
+    "first_us": 37886
+   },
+   "checksum": "243",
+   "cpu": {
+    "best_us": 5760,
+    "first_us": 6034
+   },
+   "gpu": {
+    "best_us": 785,
+    "first_us": 32589
+   },
+   "gpus": {
+    "best_us": 955,
+    "first_us": 33426
+   },
+   "serial": {
+    "best_us": 66773,
+    "first_us": 70681
+   }
+  },
+  "pi": {
+   "all": {
+    "best_us": 77430,
+    "first_us": 122438
+   },
+   "auto": {
+    "best_us": 52009,
+    "first_us": 101229
+   },
+   "checksum": "243",
+   "cpu": {
+    "best_us": 74737,
+    "first_us": 75102
+   },
+   "gpu": {
+    "best_us": 56179,
+    "first_us": 127250
+   },
+   "gpus": {
+    "best_us": 77245,
+    "first_us": 122184
+   },
+   "serial": {
+    "best_us": 297842,
+    "first_us": 298488
+   }
+  },
+  "windows": {
+   "all": {
+    "best_us": 382,
+    "first_us": 404470
+   },
+   "auto": {
+    "best_us": 439,
+    "first_us": 398809
+   },
+   "checksum": "243",
+   "cpu": {
+    "best_us": 6459,
+    "first_us": 7598
+   },
+   "gpu": {
+    "best_us": 449,
+    "first_us": 82681
+   },
+   "gpus": {
+    "best_us": 502,
+    "first_us": 505218
+   },
+   "serial": {
+    "best_us": 98557,
+    "first_us": 100070
+   },
+   "vulkan": {
+    "best_us": 709,
+    "first_us": 214589
+   }
+  }
+ },
+ "saxpy": {
+  "browser": {
+   "auto": {
+    "best_us": 1500,
+    "first_us": 9300
+   },
+   "checksum": "3011510272",
+   "gpu": {
+    "best_us": 29900,
+    "first_us": 53300
+   },
+   "serial": {
+    "best_us": 1500,
+    "first_us": 9600
+   }
+  },
+  "linux": {
+   "all": {
+    "best_us": 2571,
+    "first_us": 3624
+   },
+   "auto": {
+    "best_us": 2217,
+    "first_us": 4332
+   },
+   "checksum": "3011510272",
+   "cpu": {
+    "best_us": 2229,
+    "first_us": 4048
+   },
+   "gpu": {
+    "best_us": 9619,
+    "first_us": 9997
+   },
+   "gpus": {
+    "best_us": 9706,
+    "first_us": 9949
+   },
+   "serial": {
+    "best_us": 3351,
+    "first_us": 5527
+   }
+  },
+  "linuxgpu": {
+   "all": {
+    "best_us": 2646,
+    "first_us": 9993
+   },
+   "auto": {
+    "best_us": 2549,
+    "first_us": 2732
+   },
+   "checksum": "3011510272",
+   "cpu": {
+    "best_us": 2467,
+    "first_us": 2782
+   },
+   "gpu": {
+    "best_us": 6310,
+    "first_us": 11041
+   },
+   "gpus": {
+    "best_us": 6324,
+    "first_us": 10949
+   },
+   "serial": {
+    "best_us": 4313,
+    "first_us": 4467
+   },
+   "vulkan": {
+    "best_us": 14703,
+    "first_us": 27282
+   }
+  },
+  "mac": {
+   "all": {
+    "best_us": 2101,
+    "first_us": 8197
+   },
+   "auto": {
+    "best_us": 1079,
+    "first_us": 1170
+   },
+   "checksum": "3011510272",
+   "cpu": {
+    "best_us": 1095,
+    "first_us": 1174
+   },
+   "gpu": {
+    "best_us": 3350,
+    "first_us": 3917
+   },
+   "gpus": {
+    "best_us": 3521,
+    "first_us": 3670
+   },
+   "serial": {
+    "best_us": 1434,
+    "first_us": 1511
+   }
+  },
+  "pi": {
+   "all": {
+    "best_us": 59940,
+    "first_us": 100538
+   },
+   "auto": {
+    "best_us": 26948,
+    "first_us": 29296
+   },
+   "checksum": "3011510272",
+   "cpu": {
+    "best_us": 34530,
+    "first_us": 35087
+   },
+   "gpu": {
+    "best_us": 119780,
+    "first_us": 134516
+   },
+   "gpus": {
+    "best_us": 120526,
+    "first_us": 135413
+   },
+   "serial": {
+    "best_us": 26475,
+    "first_us": 29238
+   }
+  },
+  "windows": {
+   "all": {
+    "best_us": 3365,
+    "first_us": 8518
+   },
+   "auto": {
+    "best_us": 3173,
+    "first_us": 6470
+   },
+   "checksum": "3011510272",
+   "cpu": {
+    "best_us": 3051,
+    "first_us": 5549
+   },
+   "gpu": {
+    "best_us": 5407,
+    "first_us": 20271
+   },
+   "gpus": {
+    "best_us": 5400,
+    "first_us": 14528
+   },
+   "serial": {
+    "best_us": 4790,
+    "first_us": 5843
+   },
+   "vulkan": {
+    "best_us": 16636,
+    "first_us": 27242
+   }
+  }
+ }
+}
