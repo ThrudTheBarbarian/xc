@@ -66,6 +66,9 @@ typedef NS_ENUM(NSUInteger, XTIRTokKind) {
 @property(nonatomic) NSUInteger lineNumber;
 @property(nonatomic) XTIRModule* module;
 @property(nonatomic) NSMutableArray<NSString*>* errors;
+// An instruction line with an opcode this reader does not know: the module
+// is not returned, rather than built without that line.
+@property(nonatomic) BOOL unknownOpcode;
 // moduleFromString:sharingLayoutsOf: — the layout objects to use, by index,
 // instead of creating new ones.
 @property(nonatomic, nullable) NSArray<XTIRLayout*>* sharedLayouts;
@@ -2505,6 +2508,7 @@ static NSUInteger gPendingVa;
         {
         [state.errors addObject:[NSString stringWithFormat:@"line %lu: unknown opcode '%@'",
                                                            (unsigned long)state.lineNumber, opTok.text]];
+        state.unknownOpcode = YES;
         return;
         }
     XTIROpcode op = (XTIROpcode)opNum.intValue;
@@ -2608,6 +2612,10 @@ static NSUInteger gPendingVa;
                                  userInfo:@{NSLocalizedDescriptionKey :
                                                 [state.errors componentsJoinedByString:@"\n"]}];
         }
+    // A function missing an instruction it was written with (an exception
+    // edge, an atomic) would be compiled as some other program.
+    if (state.unknownOpcode)
+        return nil;
     return state.module;
     }
 
