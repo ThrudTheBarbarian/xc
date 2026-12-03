@@ -1472,7 +1472,9 @@ static NSString* intrinsicFor(NSString* callee)
                 a = [NSString stringWithFormat:@"%@(%@)", unsignedName(st), a];
             else if (i.opcode == XTIROpSExt)
                 a = [NSString stringWithFormat:@"%@(%@)", signedName(st), a];
-            if ((i.opcode == XTIROpFpToSI || i.opcode == XTIROpFpToUI) && st.kind == XTIRTypeKindF32)
+            // A conversion float-range proved in range (`unchecked`) is the
+            // plain cast, as on the CPU. As the port.
+            if ((i.opcode == XTIROpFpToSI || i.opcode == XTIROpFpToUI) && st.kind == XTIRTypeKindF32 && !(i.predicate == XTIRConvUnchecked))
                 return [NSString stringWithFormat:@"%@ = %@;", r, mslFpToInt(rt, a, i.opcode == XTIROpFpToSI)];
             return [NSString stringWithFormat:@"%@ = %@(%@);", r, scalarName(rt), a];
             }

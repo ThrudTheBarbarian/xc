@@ -127,6 +127,7 @@
 #define GLSL_UMIN 38
 #define GLSL_SMIN 39
 #define GLSL_FMAX 40
+#define GLSL_NMAX 80
 #define GLSL_UMAX 41
 #define GLSL_SMAX 42
 #define GLSL_FMA 50

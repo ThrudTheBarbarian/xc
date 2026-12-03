@@ -111,6 +111,7 @@ static BOOL sCanary = NO;
 static BOOL sNeedMulHiIdx = NO; // VMulHi's AVX-512 merge used its lane-order constant
 static NSString* sCanaryFn = nil;
 static NSUInteger sCanaryN = 0;
+static NSUInteger sFiN = 0;     // the module's float-to-int fix-up labels, numbered from 1
 
 // When the current function returns a >8-byte aggregate, Win64 passes a HIDDEN
 // pointer to the caller's destination in rcx (all real params shift right by one);
@@ -273,35 +274,41 @@ static NSArray<NSString *> *XTAsmStatements(NSString *text) {
 // than 64 bits it is read from `src`, its own home, and not written). NOT r11:
 // the allocator homes values there, and a u64 conversion that put 2^63 in it
 // overwrote the previous unrolled copy's result (`btc` flips the bit instead).
-+ (NSString*)fpToIntText:(NSString*)sfx signed:(BOOL)sgn width:(NSUInteger)rw from:(NSString*)src
++ (NSString*)fpToIntText:(NSString*)sfx signed:(BOOL)sgn width:(NSUInteger)rw from:(NSString*)src label:(NSString*)lab
     {
     // An out-of-range conversion saturates to the type's end, and NaN gives
     // 0 (owner, 2026-12-01). The value is in xmm0. cvtt* gives one
     // "indefinite" value (-2^63) for NaN and for anything out of its range:
-    // the fix-ups below test the value itself. As the port.
+    // the fix-ups test the value itself. As the port.
     BOOL d = [sfx isEqualToString:@"sd"];
     NSMutableString* o = [NSMutableString string];
+    if (rw < 8)
+        {
+        // Narrower than 64 bits: converted at 64 bits (exact below 2^63), and
+        // kept when its low bits, extended back, are the whole value, as
+        // 1.0.3 tested it. Otherwise (out of the type's range, or the
+        // indefinite value cvtt* gives for NaN and |x| >= 2^63) the type's end
+        // on the value's side, or 0 for NaN, off the hot path. `lab` names
+        // the join label. As the port.
+        long long hi = sgn ? (rw == 1 ? 127LL : rw == 2 ? 32767LL : 2147483647LL)
+                           : (rw == 1 ? 255LL : rw == 2 ? 65535LL : 4294967295LL);
+        long long lo = sgn ? (rw == 1 ? -128LL : rw == 2 ? -32768LL : -2147483648LL) : 0LL;
+        [o appendFormat:@"\tcvtt%@2si\trax, xmm0\n", sfx];
+        if (sgn)
+            [o appendString:rw == 1 ? @"\tmovsx\trcx, al\n" : rw == 2 ? @"\tmovsx\trcx, ax\n" : @"\tmovsxd\trcx, eax\n"];
+        else
+            [o appendString:rw == 1 ? @"\tmovzx\tecx, al\n" : rw == 2 ? @"\tmovzx\tecx, ax\n" : @"\tmov\tecx, eax\n"];
+        [o appendFormat:@"\tcmp\trax, rcx\n\tje\t%@\n", lab];
+        [o appendFormat:@"\txorps\txmm1, xmm1\n\tucomi%@\txmm0, xmm1\n\tmov\trax, %lld\n", sfx, lo];
+        [o appendFormat:(hi > 2147483647LL ? @"\tmov\tecx, %lld\n" : @"\tmov\trcx, %lld\n"), hi];
+        [o appendFormat:@"\tcmova\trax, rcx\n\tmov\tecx, 0\n\tcmovp\trax, rcx\n%@:\n", lab];
+        return o;
+        }
     // 2^63 in the source's format, into xmm1.
     if (d)
         [o appendString:@"\tmovabs\trcx, 0x43E0000000000000\n\tmovq\txmm1, rcx\n"];
     else
         [o appendString:@"\tmov\tecx, 0x5F000000\n\tmovd\txmm1, ecx\n"];
-    if (rw < 8)
-        {
-        // Converted at 64 bits, exact below 2^63, then clamped to the width;
-        // 2^63 and up its maximum; NaN 0.
-        long long hi = sgn ? (rw == 1 ? 127LL : rw == 2 ? 32767LL : 2147483647LL)
-                           : (rw == 1 ? 255LL : rw == 2 ? 65535LL : 4294967295LL);
-        long long lo = sgn ? (rw == 1 ? -128LL : rw == 2 ? -32768LL : -2147483648LL) : 0LL;
-        NSString* mh = hi > 2147483647LL ? [NSString stringWithFormat:@"\tmov\tecx, %lld\n", hi]
-                                         : [NSString stringWithFormat:@"\tmov\trcx, %lld\n", hi];
-        [o appendFormat:@"\tcvtt%@2si\trax, xmm0\n", sfx];
-        [o appendFormat:@"%@\tcmp\trax, rcx\n\tcmovg\trax, rcx\n", mh];
-        [o appendFormat:@"\tmov\trcx, %lld\n\tcmp\trax, rcx\n\tcmovl\trax, rcx\n", lo];
-        [o appendFormat:@"\tucomi%@\txmm0, xmm1\n%@\tcmovae\trax, rcx\n", sfx, mh];
-        [o appendFormat:@"\txor\tecx, ecx\n\tucomi%@\txmm0, xmm0\n\tcmovp\trax, rcx\n", sfx];
-        return o;
-        }
     if (sgn)
         {
         // -2^63 and below are the indefinite value already; 2^63 and up the
@@ -2414,6 +2421,7 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
 + (NSString*)assemblyFromModule:(XTIRModule*)mod
     {
     sCanaryN = 0;
+    sFiN = 0;
     // Atomic reference counts (the security review, 2026-10-21): on when the
     // module spawns a thread, has no main (a library or plugin, whose caller
     // may have threads), or loads a plugin. Not always, as arm64 is: a locked
@@ -6357,7 +6365,10 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
         // Narrower than 64 bits the operand is only read, so from its own
         // home; the 64-bit forms subtract in xmm0.
         [self loadF:ops[0] into:@"xmm0" fn:fn slot:slot out:out];
-        [out appendString:[self fpToIntText:(d ? @"sd" : @"ss") signed:(op == XTIROpFpToSI) width:rw from:@"xmm0"]];
+        if (rw < 8)
+            sFiN++;
+        NSString* fiLab = [NSString stringWithFormat:@".L%@_fi_%lu", [self safeSym:fn.name], (unsigned long)sFiN];
+        [out appendString:[self fpToIntText:(d ? @"sd" : @"ss") signed:(op == XTIROpFpToSI) width:rw from:@"xmm0" label:fiLab]];
         [self store:'a' into:res slot:slot out:out];
         return;
         }

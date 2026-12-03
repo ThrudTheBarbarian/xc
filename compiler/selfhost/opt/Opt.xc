@@ -226,6 +226,11 @@
         self.blockMerge(m);
         self.loopRotate(m);
         self.deadCode(m);
+        // A conversion whose operand is known finite and in range drops its
+        // range check, as in the main pipeline: on a GPU the check is a NaN
+        // test and clamps per conversion (perlin's octave coordinates, 9% on
+        // RADV). On the final loop shapes. As the reference.
+        self.floatRange(m);
         }
 
     // Several trips of a GPU kernel's `while` per exit test (2026-11-01). A

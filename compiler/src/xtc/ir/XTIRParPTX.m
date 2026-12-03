@@ -1006,6 +1006,11 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
             NSString* mode = (i.opcode == XTIROpFpToSI || i.opcode == XTIROpFpToUI) ? @".rzi"
                            : i.opcode == XTIROpFpExt ? @"" : @".rn";
             NSString* cvt = [NSString stringWithFormat:@"\tcvt%@.%@.%@ %@, %@;\n", mode, d, s, r, a];
+            // A conversion float-range proved in range (`unchecked`): cvt.rzi
+            // alone, a narrow result put back in its register form. As the
+            // port.
+            if ((i.opcode == XTIROpFpToSI || i.opcode == XTIROpFpToUI) && i.predicate == XTIRConvUnchecked)
+                return ptxNarrow(rt) ? [cvt stringByAppendingString:ptxNarrowFix(rt, r)] : cvt;
             // cvt.rzi saturates, but NaN gives 0 only from f32 to 32 bits (a
             // 64-bit result, or an f64 source, gives the minimum), so every
             // conversion tests for NaN (%pz is every kernel's scratch

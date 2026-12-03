@@ -707,7 +707,9 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
                 else
                     {
                     BOOL s = i.opcode == XTIROpFpToSI || (i.opcode == XTIROpCopy && wgSigned(rt));
-                    if (i.opcode != XTIROpCopy)
+                    // A conversion float-range proved in range (`unchecked`)
+                    // is the plain one, as on the CPU. As the port.
+                    if (i.opcode != XTIROpCopy && !(i.predicate == XTIRConvUnchecked))
                         v = [self wgFpToInt:rt value:a signed:s];
                     else
                         v = [self wgCanon:s ? [NSString stringWithFormat:@"u32(i32(%@))", a]

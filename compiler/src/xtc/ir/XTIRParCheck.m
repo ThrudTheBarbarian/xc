@@ -26,6 +26,7 @@
 #import "XTIROptStaticInitGuard.h"
 #import "XTIROptSqrtIntrinsic.h"
 #import "XTIROptBlockMerge.h"
+#import "XTIROptFloatRange.h"
 #import "XTIROptLoopRotate.h"
 #import "XTIROptLoopUnrollVarTrip.h"
 
@@ -2361,6 +2362,11 @@ static BOOL gEmitsWGSL = NO;
     rot.profile = prof;
     [p addPass:rot];
     [p addPass:[XTIROptDeadCode new]];
+    // A conversion whose operand is known finite and in range drops its
+    // range check, as in the main pipeline: on a GPU the check is a NaN test
+    // and clamps per conversion (perlin's octave coordinates, 9% on RADV). On
+    // the final loop shapes. As the port.
+    [p addPass:[[XTIROptFloatRange alloc] init]];
     if (![p runOnModule:copy errors:NULL])
         return nil;
     if (changed)

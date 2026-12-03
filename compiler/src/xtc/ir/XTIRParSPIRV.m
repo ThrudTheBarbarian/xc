@@ -75,7 +75,7 @@ enum
     SpvCapShader = 1, SpvCapFloat64 = 10, SpvCapInt64 = 11, SpvCapStorageBuffer8BitAccess = 4448,
     // GLSL.std.450
     GlslFAbs = 4, GlslSAbs = 5, GlslFloor = 8, GlslSin = 13, GlslCos = 14, GlslPow = 26, GlslExp = 27,
-    GlslLog = 28, GlslSqrt = 31, GlslFMin = 37, GlslUMin = 38, GlslSMin = 39, GlslFMax = 40, GlslUMax = 41,
+    GlslLog = 28, GlslSqrt = 31, GlslFMin = 37, GlslUMin = 38, GlslSMin = 39, GlslFMax = 40, GlslUMax = 41, GlslNMax = 80,
     GlslSMax = 42, GlslFma = 50,
 };
 
@@ -576,18 +576,29 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
     uint32_t it = [self.spv typeInt:d ? 64 : 32];
     uint32_t bt = [self.spv typeBool];
     NSUInteger w = rt.byteWidth;
-    uint32_t bits = [self emit:SpvOpBitcast type:it args:@[ @(a) ]];
-    uint32_t mag = [self emit:SpvOpBitwiseAnd type:it
-                         args:@[ @(bits), @([self.spv constant:it bits:d ? 0x7FFFFFFFFFFFFFFFull : 0x7FFFFFFFull wide:d]) ]];
-    uint32_t nan = [self emit:SpvOpUGreaterThan type:bt
-                         args:@[ @(mag), @([self.spv constant:it bits:d ? 0x7FF0000000000000ull : 0x7F800000ull wide:d]) ]];
-    uint32_t t = [self emit:SpvOpSelect type:ft args:@[ @(nan), @([self.spv constant:ft bits:0 wide:d]), @(a) ]];
-    uint64_t lo = sgn ? (w == 1 ? (d ? 0xC060000000000000ull : 0xC3000000ull)
-                         : w == 2 ? (d ? 0xC0E0000000000000ull : 0xC7000000ull)
-                         : w == 4 ? (d ? 0xC1E0000000000000ull : 0xCF000000ull)
-                         : (d ? 0xC3E0000000000000ull : 0xDF000000ull)) : 0;
-    uint32_t klo = [self.spv constant:ft bits:lo wide:d];
-    t = [self emit:SpvOpExtInst type:ft args:@[ @([self.spv glslImport]), @(GlslFMax), @(t), @(klo) ]];
+    uint32_t t = 0;
+    if (!sgn)
+        {
+        // Unsigned: NMax gives the operand that is not NaN, so NaN and every
+        // negative value become 0 in one instruction. As the port.
+        uint32_t kz = [self.spv constant:ft bits:0 wide:d];
+        t = [self emit:SpvOpExtInst type:ft args:@[ @([self.spv glslImport]), @(GlslNMax), @(a), @(kz) ]];
+        }
+    else
+        {
+        uint32_t bits = [self emit:SpvOpBitcast type:it args:@[ @(a) ]];
+        uint32_t mag = [self emit:SpvOpBitwiseAnd type:it
+                             args:@[ @(bits), @([self.spv constant:it bits:d ? 0x7FFFFFFFFFFFFFFFull : 0x7FFFFFFFull wide:d]) ]];
+        uint32_t nan = [self emit:SpvOpUGreaterThan type:bt
+                             args:@[ @(mag), @([self.spv constant:it bits:d ? 0x7FF0000000000000ull : 0x7F800000ull wide:d]) ]];
+        t = [self emit:SpvOpSelect type:ft args:@[ @(nan), @([self.spv constant:ft bits:0 wide:d]), @(a) ]];
+        uint64_t lo = w == 1 ? (d ? 0xC060000000000000ull : 0xC3000000ull)
+                    : w == 2 ? (d ? 0xC0E0000000000000ull : 0xC7000000ull)
+                    : w == 4 ? (d ? 0xC1E0000000000000ull : 0xCF000000ull)
+                    : (d ? 0xC3E0000000000000ull : 0xDF000000ull);
+        uint32_t klo = [self.spv constant:ft bits:lo wide:d];
+        t = [self emit:SpvOpExtInst type:ft args:@[ @([self.spv glslImport]), @(GlslFMax), @(t), @(klo) ]];
+        }
     if (w <= 2)
         {
         uint64_t hi = sgn ? (w == 1 ? (d ? 0x405FC00000000000ull : 0x42FE0000ull) : (d ? 0x40DFFFC000000000ull : 0x46FFFE00ull))
@@ -1182,7 +1193,12 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
             case XTIROpSIToFp: v = [self emit:SpvOpConvertSToF type:ty args:@[ @(a) ]]; break;
             case XTIROpUIToFp: v = [self emit:SpvOpConvertUToF type:ty args:@[ @(a) ]]; break;
             case XTIROpFpToSI: case XTIROpFpToUI:
-                v = [self spvFpToInt:st result:rt type:ty value:a signed:i.opcode == XTIROpFpToSI];
+                // A conversion float-range proved in range (`unchecked`) is
+                // the plain one, as on the CPU. As the port.
+                if (i.predicate == XTIRConvUnchecked)
+                    v = [self spvCanon:[self emit:i.opcode == XTIROpFpToSI ? SpvOpConvertFToS : SpvOpConvertFToU type:ty args:@[ @(a) ]] type:rt];
+                else
+                    v = [self spvFpToInt:st result:rt type:ty value:a signed:i.opcode == XTIROpFpToSI];
                 break;
             default:
                 return NO;

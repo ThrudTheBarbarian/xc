@@ -707,6 +707,21 @@
         else if (op != opFpExt) c.appendCString(".rn");
         c.appendCString("."); c.append(d); c.appendCString("."); c.append(s);
         String* out = ptx2(c, r, a);
+        // A conversion float-range proved in range (`unchecked`): cvt.rzi
+        // alone, a narrow result put back in its register form. As the
+        // reference.
+        bool unchecked = ip.pred() != (String*)0 && ip.pred().equals(String.withCString("unchecked"));
+        if ((op == opFpToUI || op == opFpToSI) && unchecked)
+            {
+            if (ptxNarrow(rt))
+                {
+                if (IRType.is(rt, tyU8)) out.append(ptx3(ptxS("and.b32"), r, r, self.ptxS("255")));
+                else if (IRType.is(rt, tyU16)) out.append(ptx3(ptxS("and.b32"), r, r, self.ptxS("65535")));
+                else if (IRType.is(rt, tyI8)) out.append(ptxBfe(r, "8"));
+                else if (IRType.is(rt, tyI16)) out.append(ptxBfe(r, "16"));
+                }
+            return out;
+            }
         // cvt.rzi saturates, but NaN gives 0 only from f32 to 32 bits (a
         // 64-bit result, or an f64 source, gives the minimum), so every
         // conversion tests for NaN (%pz is every kernel's scratch predicate).

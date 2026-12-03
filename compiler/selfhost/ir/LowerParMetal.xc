@@ -643,7 +643,9 @@
             // Widen through the source's own signedness, as the CPU does.
             if (oc == opZExt) { String* w = String.withString(mslUnsigned(st)); w.appendCString("("); w.append(a); w.appendCString(")"); a = w; }
             else if (oc == opSExt) { String* w = String.withString(mslSigned(st)); w.appendCString("("); w.append(a); w.appendCString(")"); a = w; }
-            if ((oc == opFpToSI || oc == opFpToUI) && IRType.is(st, tyF32))
+            // A conversion float-range proved in range (`unchecked`) is the
+            // plain cast, as on the CPU. As the reference.
+            if ((oc == opFpToSI || oc == opFpToUI) && IRType.is(st, tyF32) && !(ip.pred() != (String*)0 && ip.pred().equals(String.withCString("unchecked"))))
                 return mslAssign(r, mslFpToInt(rt, a, oc == opFpToSI));
             String* e = String.withString(self.mslScalar(rt)); e.appendCString("("); e.append(a); e.appendCString(")");
             return mslAssign(r, e);

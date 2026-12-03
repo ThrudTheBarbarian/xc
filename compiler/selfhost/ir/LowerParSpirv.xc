@@ -149,15 +149,24 @@
         u32 it = _sMod.typeInt(d ? (u32)64 : (u32)32);
         u32 bt = _sMod.typeBool();
         u32 w = IRType.bytes(rt);
-        u32 bits = spvEmitR((u32)SPV_BITCAST, it, spvA1(a));
-        u32 mag = spvEmitR((u32)SPV_BITWISEAND, it, spvA2(bits, _sMod.constant(it, d ? (u64)$7FFFFFFFFFFFFFFF : (u64)$7FFFFFFF, d)));
-        u32 nan = spvEmitR((u32)SPV_UGREATERTHAN, bt, spvA2(mag, _sMod.constant(it, d ? (u64)$7FF0000000000000 : (u64)$7F800000, d)));
-        u32 t = spvEmitR((u32)SPV_SELECT, ft, spvA3(nan, _sMod.constant(ft, (u64)0, d), a));
-        u64 lo = sgn ? (w == (u32)1 ? (d ? (u64)$C060000000000000 : (u64)$C3000000)
-                      : w == (u32)2 ? (d ? (u64)$C0E0000000000000 : (u64)$C7000000)
-                      : w == (u32)4 ? (d ? (u64)$C1E0000000000000 : (u64)$CF000000)
-                      : (d ? (u64)$C3E0000000000000 : (u64)$DF000000)) : (u64)0;
-        t = spvGlsl2((u32)GLSL_FMAX, ft, t, _sMod.constant(ft, lo, d));
+        u32 t = (u32)0;
+        if (!sgn)
+            // Unsigned: NMax gives the operand that is not NaN, so NaN and
+            // every negative value become 0 in one instruction (#960 cost
+            // perlin 9% on RADV with the bit test).
+            t = spvGlsl2((u32)GLSL_NMAX, ft, a, _sMod.constant(ft, (u64)0, d));
+        else
+            {
+            u32 bits = spvEmitR((u32)SPV_BITCAST, it, spvA1(a));
+            u32 mag = spvEmitR((u32)SPV_BITWISEAND, it, spvA2(bits, _sMod.constant(it, d ? (u64)$7FFFFFFFFFFFFFFF : (u64)$7FFFFFFF, d)));
+            u32 nan = spvEmitR((u32)SPV_UGREATERTHAN, bt, spvA2(mag, _sMod.constant(it, d ? (u64)$7FF0000000000000 : (u64)$7F800000, d)));
+            t = spvEmitR((u32)SPV_SELECT, ft, spvA3(nan, _sMod.constant(ft, (u64)0, d), a));
+            u64 lo = w == (u32)1 ? (d ? (u64)$C060000000000000 : (u64)$C3000000)
+                   : w == (u32)2 ? (d ? (u64)$C0E0000000000000 : (u64)$C7000000)
+                   : w == (u32)4 ? (d ? (u64)$C1E0000000000000 : (u64)$CF000000)
+                   : (d ? (u64)$C3E0000000000000 : (u64)$DF000000);
+            t = spvGlsl2((u32)GLSL_FMAX, ft, t, _sMod.constant(ft, lo, d));
+            }
         if (w <= (u32)2)
             {
             u64 hi = sgn ? (w == (u32)1 ? (d ? (u64)$405FC00000000000 : (u64)$42FE0000) : (d ? (u64)$40DFFFC000000000 : (u64)$46FFFE00))
@@ -727,6 +736,10 @@
                 v = spvEmitR((u32)SPV_CONVERTSTOF, ty, spvA1(a));
             else if (o == opUIToFp)
                 v = spvEmitR((u32)SPV_CONVERTUTOF, ty, spvA1(a));
+            // A conversion float-range proved in range (`unchecked`) is the
+            // plain one, as on the CPU. As the reference.
+            else if ((o == opFpToSI || o == opFpToUI) && (ip.pred() != (String*)0 && ip.pred().equals(String.withCString("unchecked"))))
+                v = spvCanon(spvEmitR(o == opFpToSI ? (u32)SPV_CONVERTFTOS : (u32)SPV_CONVERTFTOU, ty, spvA1(a)), rt);
             else if (o == opFpToSI || o == opFpToUI)
                 v = self.spvFpToInt(st, rt, ty, a, o == opFpToSI);
             else

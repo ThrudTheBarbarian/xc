@@ -455,7 +455,9 @@
             else
                 {
                 bool s = o == opFpToSI || (isCopy && wgSigned(rt));
-                if (!isCopy)
+                // A conversion float-range proved in range (`unchecked`) is
+                // the plain one, as on the CPU. As the reference.
+                if (!isCopy && !(ip.pred() != (String*)0 && ip.pred().equals(String.withCString("unchecked"))))
                     v = self.wgFpToInt(rt, a, s);
                 else
                     v = wgCanon(s ? String.withFormat("u32(i32(%s))", a.cString()) : String.withFormat("u32(%s)", a.cString()), rt);

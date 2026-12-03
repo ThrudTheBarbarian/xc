@@ -79,6 +79,7 @@ class X86_64
         _simdNames = new Array();
         _canary = false;
         _canaryN = (u32)0;
+        _fiN = (u32)0;
         }
 
     void setWin64(bool v)
@@ -615,6 +616,7 @@ class X86_64
     u32 _frame;
     bool _canary;      // this frame keeps a stack canary at [rbp-8]
     u32 _canaryN;      // the module's canary-check labels, numbered from 1
+    u32 _fiN;          // the module's float-to-int fix-up labels, numbered from 1
     Homing* _homing;
     bool _seh;         // win64 unwind tables for this function (C/C++ input)
     u32 _sehResv;      // its largest call area, folded into the frame (_seh)
@@ -1897,28 +1899,35 @@ class X86_64
         // (-2^63) for NaN and for anything out of its range: the fix-ups test
         // the value itself, in xmm0. As the reference.
         loadF(src, String.withCString("xmm0"));
+        if (rw < (u32)8)
+            {
+            // Narrower than 64 bits: converted at 64 bits (exact below 2^63),
+            // and kept when its low bits, extended back, are the whole value,
+            // as 1.0.3 tested it. Otherwise (out of the type's range, or the
+            // indefinite value cvtt* gives for NaN and |x| >= 2^63) the
+            // type's end on the value's side, or 0 for NaN, off the hot path.
+            i64 hi = sgn ? (rw == (u32)1 ? (i64)127 : rw == (u32)2 ? (i64)32767 : (i64)2147483647)
+                         : (rw == (u32)1 ? (i64)255 : rw == (u32)2 ? (i64)65535 : (i64)4294967295);
+            i64 lo = sgn ? (rw == (u32)1 ? (i64)-128 : rw == (u32)2 ? (i64)-32768 : (i64)-2147483648) : (i64)0;
+            _fiN = _fiN + (u32)1;
+            String* nm = safeSym(_fn.name());
+            _out.appendFormat("\tcvtt%s2si\trax, xmm0\n", sfx);
+            if (sgn)
+                _out.appendCString(rw == (u32)1 ? "\tmovsx\trcx, al\n" : rw == (u32)2 ? "\tmovsx\trcx, ax\n" : "\tmovsxd\trcx, eax\n");
+            else
+                _out.appendCString(rw == (u32)1 ? "\tmovzx\tecx, al\n" : rw == (u32)2 ? "\tmovzx\tecx, ax\n" : "\tmov\tecx, eax\n");
+            _out.appendFormat("\tcmp\trax, rcx\n\tje\t.L%s_fi_%lu\n", nm.cString(), _fiN);
+            _out.appendFormat("\txorps\txmm1, xmm1\n\tucomi%s\txmm0, xmm1\n\tmov\trax, %ld\n", sfx, lo);
+            _out.appendFormat(hi > (i64)2147483647 ? "\tmov\tecx, %ld\n" : "\tmov\trcx, %ld\n", hi);
+            _out.appendFormat("\tcmova\trax, rcx\n\tmov\tecx, 0\n\tcmovp\trax, rcx\n.L%s_fi_%lu:\n", nm.cString(), _fiN);
+            store((u8)'a', n.res());
+            return;
+            }
         // 2^63 in the source's format, into xmm1.
         if (d)
             _out.appendCString("\tmovabs\trcx, 0x43E0000000000000\n\tmovq\txmm1, rcx\n");
         else
             _out.appendCString("\tmov\tecx, 0x5F000000\n\tmovd\txmm1, ecx\n");
-        if (rw < (u32)8)
-            {
-            // Converted at 64 bits, exact below 2^63, then clamped to the
-            // width; 2^63 and up its maximum; NaN 0.
-            i64 hi = sgn ? (rw == (u32)1 ? (i64)127 : rw == (u32)2 ? (i64)32767 : (i64)2147483647)
-                         : (rw == (u32)1 ? (i64)255 : rw == (u32)2 ? (i64)65535 : (i64)4294967295);
-            i64 lo = sgn ? (rw == (u32)1 ? (i64)-128 : rw == (u32)2 ? (i64)-32768 : (i64)-2147483648) : (i64)0;
-            String* mh = hi > (i64)2147483647 ? String.withFormat("\tmov\tecx, %ld\n", hi)
-                                              : String.withFormat("\tmov\trcx, %ld\n", hi);
-            _out.appendFormat("\tcvtt%s2si\trax, xmm0\n", sfx);
-            _out.appendFormat("%s\tcmp\trax, rcx\n\tcmovg\trax, rcx\n", mh.cString());
-            _out.appendFormat("\tmov\trcx, %ld\n\tcmp\trax, rcx\n\tcmovl\trax, rcx\n", lo);
-            _out.appendFormat("\tucomi%s\txmm0, xmm1\n%s\tcmovae\trax, rcx\n", sfx, mh.cString());
-            _out.appendFormat("\txor\tecx, ecx\n\tucomi%s\txmm0, xmm0\n\tcmovp\trax, rcx\n", sfx);
-            store((u8)'a', n.res());
-            return;
-            }
         if (sgn)
             {
             // -2^63 and below are the indefinite value already; 2^63 and up
