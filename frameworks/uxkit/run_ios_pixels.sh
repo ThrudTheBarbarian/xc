@@ -3,11 +3,12 @@
 # back as pixels: orientation, region, scale, alpha, both byte layouts, and the per-view clip.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/tools/ios_sim.sh" # ux_sim_boot / ux_sim_cleanup: shut down a simulator this script booted
 xcc=${XCC:-xcc}
 command -v xcrun >/dev/null || { echo "== ios-pixels: skipped (no xcrun) =="; exit 0; }
 xcrun simctl list devices available 2>/dev/null | grep -q "iPhone" || { echo "== ios-pixels: skipped (no iPhone simulator) =="; exit 0; }
 
-work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+work=$(mktemp -d); trap 'rm -rf "$work"; ux_sim_cleanup' EXIT
 echo "== ios-pixels: building the shim + the test for ios-sim =="
 xcrun -sdk iphonesimulator clang -target arm64-apple-ios15.0-simulator -fobjc-arc -fno-objc-msgsend-selector-stubs \
     -c "$here/libUXIos.m" -o "$work/libUXIos.o"
@@ -39,8 +40,7 @@ PLIST
 
 UDID=$(xcrun simctl list devices available | grep -m1 "iPhone 16 Pro (" | grep -oE "[0-9A-F-]{36}")
 [ -n "$UDID" ] || UDID=$(xcrun simctl list devices available | grep -m1 "iPhone" | grep -oE "[0-9A-F-]{36}")
-xcrun simctl bootstatus "$UDID" -b >/dev/null 2>&1 || xcrun simctl boot "$UDID" || true
-xcrun simctl bootstatus "$UDID" >/dev/null
+ux_sim_boot "$UDID"
 xcrun simctl install "$UDID" "$APP"
 out=$(xcrun simctl launch --console-pty "$UDID" com.compile-xc.ios-pixels 2>&1 | tee /dev/stderr) || true
 echo "$out" | grep -q "^PASS" || { echo "== ios-pixels: FAILED =="; exit 1; }
