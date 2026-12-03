@@ -147,7 +147,13 @@
         for (u32 f = (u32)0; f < m.funcs().count(); f = f + (u32)1)
             {
             IRFunc* fn = (IRFunc*)m.funcs().get(f);
-            if (fn.simdLevel() == (String*)0 && (simdHasPhi(fn) || self.pnHasHalfCall(fn)))
+            // C and C++ copy a function with a multiply-add to fuse too, loop
+            // or not (a par kernel has none): only a copy with FMA fuses, and
+            // the whole program must fuse on an FMA CPU (#969). The prune
+            // keeps its avx2 copy; the avx512 slot falls back to it.
+            if (fn.simdLevel() == (String*)0
+                && (simdHasPhi(fn) || self.pnHasHalfCall(fn)
+                    || (_profile.simdContractClone() && simdContractPair(fn))))
                 names.add((Object*)fn.name());
             }
         if (names.count() == (u32)0)

@@ -302,6 +302,10 @@ NS_ASSUME_NONNULL_BEGIN
 // twice, at 16 bytes and as `<name>$avx2` clones at 32, and the runtime picks
 // one per function at load. vectorLaneBytes stays 16 for the base code.
 @property(nonatomic) BOOL simdDispatch;
+// C and C++ under dispatch (`--simd-clone-contract`): a function with a
+// multiply-add marked to fuse is copied though it has no loop, so the whole
+// program fuses on an FMA CPU and nothing does on an older one (#969).
+@property(nonatomic) BOOL simdContractClone;
 // Float dispatch on arm64 (`--simd=auto`): each function whose f16 code would
 // differ with FEAT_FP16 arithmetic is built twice, the base at ARMv8.0 and a
 // `<name>$fp16` clone, and the runtime picks one at load. pack-native keeps a

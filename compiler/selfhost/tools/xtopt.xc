@@ -27,6 +27,7 @@ void main(void)
     u32 level = (u32)0;
     u32 simdBytes = (u32)16;
     bool simdDispatch = false; // --simd=auto: runtime SIMD dispatch clones
+    bool contractClone = false; // --simd-clone-contract: C and C++'s copies of every function with a multiply-add (#969)
     bool matMul = false;       // --matmul: idiom-matmul's kernel for the target
     bool matMulNeon = false;   // --matmul-neon: the NEON kernel (arm64 without SME)
     bool inlineChecks = false; // --inline-checks: -fbounds-check=light's checks inline
@@ -84,6 +85,14 @@ void main(void)
         // -mavx2, as the reference's --simd does (opt-diff's OPT_SIMD).
         // --matmul: the matrix kernels, as the reference's code generators
         // take it (arm64 SME; x86-64 one per vector tier).
+        // --simd-clone-contract: a C or C++ build's dispatch, as the driver
+        // gives it (#969).
+        if (a.equals(String.withCString("--simd-clone-contract")))
+            {
+            contractClone = true;
+            i = i + (u32)1;
+            continue;
+            }
         if (a.equals(String.withCString("--matmul")))
             {
             matMul = true;
@@ -154,6 +163,7 @@ void main(void)
     OptProfile* prof = OptProfile.forTarget(target);
     prof.setVectorLaneBytes(simdBytes);
     prof.setSimdDispatch(simdDispatch);
+    prof.setSimdContractClone(contractClone);
     prof.setInlineChecks(inlineChecks);
     // pack-native, as xcc-cg-arm64 and xcc-cg-x86_64 set it: FEAT_FP16
     // arithmetic on a row with LSE, F16C under a fixed AVX2/AVX-512 level.
