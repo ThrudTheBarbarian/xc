@@ -266,6 +266,9 @@ static NSSet<NSValue*>* XTIRCyclicBlocks(XTIRFunction* fn)
                               [sym.name isEqualToString:@"_xt_fpk_bits64"] || [sym.name isEqualToString:@"xcF32Bits"] ||
                               [sym.name isEqualToString:@"xcF32FromBits"]))
         return nil;
+    // C's noinline: kept a call (the reader marks it).
+    if (callee.noInline)
+        return nil;
     // A subscript check inlines only after bounds-elide, and then nothing else.
     BOOL isCheck = XTIRRuntimeInlinesWithChecks(sym.name);
     if (isCheck != self.checksOnly)

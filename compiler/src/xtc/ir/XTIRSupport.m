@@ -44,6 +44,11 @@
     return [(XTIRCallConv*)[self alloc] initWithKind:XTIRCallConvRuntimeHelper hwStack:YES naked:NO];
     }
 
++ (instancetype)sret
+    {
+    return [(XTIRCallConv*)[self alloc] initWithKind:XTIRCallConvSret hwStack:NO naked:NO];
+    }
+
 + (instancetype)varargsFrom:(NSUInteger)vaStart
     {
     XTIRCallConv* c = [(XTIRCallConv*)[self alloc] initWithKind:XTIRCallConvStandard hwStack:YES naked:NO];

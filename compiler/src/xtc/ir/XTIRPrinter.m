@@ -507,6 +507,8 @@ static NSString* dbgSuffix(XTIRInsn* insn)
         return @"CallConv::Inline";
     case XTIRCallConvRuntimeHelper:
         return @"CallConv::RuntimeHelper";
+    case XTIRCallConvSret:
+        return @"CallConv::Sret";
         }
     return @"CallConv::Standard";
     }
@@ -823,6 +825,14 @@ static NSString* dbgSuffix(XTIRInsn* insn)
         [out appendString:@"    par: kernel\n"];
     else if (fn.parKernel == XTIRParKernelOutlined)
         [out appendString:@"    par: outlined\n"];
+    // `inline: never`, after `par:`, only on a function never inlined (C's
+    // noinline, from the C/C++ reader).
+    if (fn.noInline)
+        [out appendString:@"    inline: never\n"];
+    // `abi: sret`, after `inline:`: the first parameter arrives where the
+    // target's C ABI puts a hidden result pointer.
+    if (fn.sretParam)
+        [out appendString:@"    abi: sret\n"];
 
     // Blocks.
     for (XTIRBlock* block in fn.blocks)

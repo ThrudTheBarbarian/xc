@@ -115,6 +115,11 @@ typedef NS_ENUM(uint8_t, XTIRParKernelKind) {
 /// `par: outlined`; the passes that treat a kernel apart read this, not the
 /// function's name.
 @property(nonatomic) uint8_t parKernel;
+/// Never inlined (C's noinline, from the C/C++ reader), printed `inline: never`.
+@property(nonatomic) BOOL noInline;
+/// The first parameter is the hidden result pointer (C's sret), printed
+/// `abi: sret`.
+@property(nonatomic) BOOL sretParam;
 // -g: where the function begins (its body's opening brace), the line its
 // prologue is attributed to.
 @property(nonatomic, strong, nullable) XTIRDbgLoc* dbgLoc;

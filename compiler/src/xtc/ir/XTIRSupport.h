@@ -34,6 +34,9 @@ typedef NS_ENUM(uint8_t, XTIRCallConvKind) {
     XTIRCallConvBanked,
     XTIRCallConvInline,
     XTIRCallConvRuntimeHelper,
+    // A call to a function whose first parameter is the hidden result pointer
+    // (C's sret, from the C/C++ reader), printed `CallConv::Sret`.
+    XTIRCallConvSret,
 };
 
 @interface XTIRCallConv : NSObject <NSCopying>
@@ -54,6 +57,7 @@ typedef NS_ENUM(uint8_t, XTIRCallConvKind) {
 + (instancetype)banked;
 + (instancetype)inlineConv;
 + (instancetype)runtimeHelper;
++ (instancetype)sret;
 + (instancetype)varargsFrom:(NSUInteger)vaStart;
 @end
 

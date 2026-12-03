@@ -1044,6 +1044,8 @@ typedef NS_ENUM(NSUInteger, XTIRTokKind) {
         return [XTIRCallConv inlineConv];
     if ([k.text isEqualToString:@"RuntimeHelper"])
         return [XTIRCallConv runtimeHelper];
+    if ([k.text isEqualToString:@"Sret"])
+        return [XTIRCallConv sret];
     // `CallConv::Va<N>`: a call made from a dispatch to a variadic method,
     // its tail starting at N (#664).
     if ([k.text hasPrefix:@"Va"] && k.text.length > 2)
@@ -2230,6 +2232,20 @@ static NSUInteger gPendingVa;
                 state.currentFunction.parKernel = XTIRParKernelBlock;
             else if ([what isEqualToString:@"outlined"])
                 state.currentFunction.parKernel = XTIRParKernelOutlined;
+            return YES;
+            }
+        // inline: never — a function the inliner leaves alone (C's noinline);
+        // abi: sret — its first parameter is the hidden result pointer. A bare
+        // `inline:` / `abi:` with nothing after it is a block of that name (the
+        // inliner names one `inline`), not one of these lines.
+        if (([kw isEqualToString:@"inline"] || [kw isEqualToString:@"abi"])
+            && [self tok:tokens at:1].kind == XTIRTokColon && [self tok:tokens at:2].kind == XTIRTokWord)
+            {
+            NSString* what = [self tok:tokens at:2].text;
+            if ([kw isEqualToString:@"inline"] && [what isEqualToString:@"never"])
+                state.currentFunction.noInline = YES;
+            else if ([kw isEqualToString:@"abi"] && [what isEqualToString:@"sret"])
+                state.currentFunction.sretParam = YES;
             return YES;
             }
         // frame: { pinned: [(%loc:T @off), ...], size: N }
