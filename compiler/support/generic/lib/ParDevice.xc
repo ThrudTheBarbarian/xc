@@ -563,6 +563,10 @@ class ParHead : Object
     i64 gx[64];
     u32 ng;
     i64 g[40];
+    // guardhi=<K> (#16): the block writes rows of K elements, item i's at
+    // K * i plus an inner counter below i, which stays in the row only while
+    // the run ends at or before item K. 0 for none.
+    i64 rowsHi;
     // bufferOverlap's words, read as it always read them.
     u32 nbuf;
     i64 bufOff[16];
@@ -3223,6 +3227,20 @@ class ParDevice
         h.checks = !(src == (u8*)0 || src[0] != (u8)'/');
         if (!h.checks)
             return;
+        u8* gh = "guardhi=";
+        for (u32 at = (u32)0; src[at] != (u8)0 && src[at] != (u8)10; at = at + (u32)1)
+            {
+            u32 k = (u32)0;
+            while (gh[k] != (u8)0 && src[at + k] == gh[k])
+                k = k + (u32)1;
+            if (gh[k] != (u8)0 || (at > (u32)0 && src[at - (u32)1] != (u8)' '))
+                continue;
+            i64 v = (i64)0;
+            for (u32 q = at + k; src[q] >= (u8)'0' && src[q] <= (u8)'9'; q = q + (u32)1)
+                v = v * (i64)10 + (i64)(src[q] - (u8)'0');
+            // A bound of 0 holds for no run: the word still marks one.
+            h.rowsHi = v > (i64)0 ? v : (i64)-1;
+            }
         u8* gx = "guardx=";
         for (u32 at = (u32)0; src[at] != (u8)0 && src[at] != (u8)10; at = at + (u32)1)
             {
@@ -3300,6 +3318,8 @@ class ParDevice
         if (!h.checks)
             return true;
         if (h.guardMore)
+            return false;
+        if (h.rowsHi != (i64)0 && hi > h.rowsHi)
             return false;
         u8* obj = proto.objBytes();
         for (u32 w = (u32)0; w < h.ngx; w = w + (u32)1)

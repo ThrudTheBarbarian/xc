@@ -3913,6 +3913,12 @@ static NSString* XTTensorElemOf(NSString* sym)
                 }
             continue;
             }
+        // `guardhi=<most items a run may end at>` (#16).
+        if ([p[0] isEqualToString:@"r"] && p.count == 2)
+            {
+            [words appendFormat:@" guardhi=%@", p[1]];
+            continue;
+            }
         NSInteger slot = p[0].integerValue;
         if (!lay || slot < 0 || (NSUInteger)slot >= lay.fieldCount)
             continue;
@@ -4794,6 +4800,291 @@ static BOOL parIsComputeOp(XTIROpcode op)
     return w;
     }
 
+// Whether block b's terminator can go to t.
+static BOOL parBranchesTo(XTIRBlock* b, XTIRBlock* t)
+    {
+    for (XTIROperand* o in b.terminator.operands)
+        if (o.kind == XTIROperandKindBlock && o.blockRef == t)
+            return YES;
+    return NO;
+    }
+
+// Whether target is reached from start by a path that does not enter avoid
+// (start itself counts; a start that is avoid reaches nothing).
+static BOOL parReachesAvoiding(XTIRBlock* start, XTIRBlock* avoid, XTIRBlock* target)
+    {
+    if (start == avoid || target == avoid)
+        return NO;
+    NSMutableArray<XTIRBlock*>* work = [NSMutableArray arrayWithObject:start];
+    NSHashTable<XTIRBlock*>* seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    [seen addObject:start];
+    for (NSUInteger w = 0; w < work.count; w++)
+        {
+        XTIRBlock* b = work[w];
+        if (b == target)
+            return YES;
+        for (XTIROperand* o in b.terminator.operands)
+            {
+            if (o.kind != XTIROperandKindBlock || !o.blockRef || o.blockRef == avoid || [seen containsObject:o.blockRef])
+                continue;
+            [seen addObject:o.blockRef];
+            [work addObject:o.blockRef];
+            }
+        }
+    return NO;
+    }
+
+// A constant, through width changes (xc writes 1 as a byte, widened).
+static BOOL parImmExt(XTIROperand* op, NSDictionary<NSNumber*, XTIRInsn*>* def, long long* v)
+    {
+    if (parImmOf(op, def, v))
+        return YES;
+    XTIRInsn* d = parStripExt(op, def);
+    if (!d || d.opcode != XTIROpConst || !d.operands.count || d.operands[0].kind != XTIROperandKindImmI)
+        return NO;
+    *v = d.operands[0].intValue;
+    return YES;
+    }
+
+// Whether op is v, through width changes and copies.
+static BOOL parIsValue(XTIROperand* op, XTIRValueId v, NSDictionary<NSNumber*, XTIRInsn*>* def)
+    {
+    XTIROperand* o = op;
+    for (int g = 0; g < 4; g++)
+        {
+        if (o.kind != XTIROperandKindUse)
+            return NO;
+        if (o.valueId == v)
+            return YES;
+        XTIRInsn* d = def[@(o.valueId)];
+        if (!d || !(d.opcode == XTIROpZExt || d.opcode == XTIROpSExt || d.opcode == XTIROpCopy) || !d.operands.count)
+            return NO;
+        o = d.operands[0];
+        }
+    return NO;
+    }
+
+// Whether op is an inner loop's counter in [0, K) wherever block at uses it
+// (#16): a phi of its loop's header, from a constant no less than 0, stepped
+// by a positive constant, the header's test `phi < B` with B a constant no
+// more than K, or the item itself; at reached only through the test's true
+// edge. -1 when not; 0 for a constant B; K + 1 for B the item, the most a
+// run's end may be. As the port's parRowCounter.
+- (long long)rowCounter:(XTIROperand*)op iv:(XTIRValueId)iv in:(XTIRFunction*)f
+                   defs:(NSDictionary<NSNumber*, XTIRInsn*>*)def phiBlocks:(NSDictionary<NSNumber*, XTIRBlock*>*)phiBlk
+                     at:(XTIRBlock*)at row:(long long)K
+    {
+    XTIRInsn* ph = parStripExt(op, def);
+    if (!ph || ph.opcode != XTIROpPhi || ph.operands.count != 4 || !ph.result || ph.result.valueId == iv)
+        return -1;
+    XTIRValueId pv = ph.result.valueId;
+    XTIRBlock* H = phiBlk[@(pv)];
+    if (!H)
+        return -1;
+    BOOL started = NO;
+    BOOL stepped = NO;
+    for (NSUInteger e = 0; e < 2; e++)
+        {
+        XTIROperand* ev = ph.operands[e * 2 + 1];
+        long long sv = 0;
+        if (parImmOf(ev, def, &sv))
+            {
+            if (sv < 0)
+                return -1;
+            started = YES;
+            continue;
+            }
+        XTIRInsn* ed = parStripExt(ev, def);
+        if (ed && ed.opcode == XTIROpConst && ed.operands.count && ed.operands[0].kind == XTIROperandKindImmI)
+            {
+            if (ed.operands[0].intValue < 0)
+                return -1;
+            started = YES;
+            continue;
+            }
+        long long st = 0;
+        if (ed && ed.opcode == XTIROpAdd && ed.operands.count == 2 && ed.operands[0].kind == XTIROperandKindUse
+            && ed.operands[0].valueId == pv && parImmExt(ed.operands[1], def, &st) && st > 0)
+            {
+            stepped = YES;
+            continue;
+            }
+        return -1;
+        }
+    if (!started || !stepped)
+        return -1;
+    XTIRInsn* t = H.terminator;
+    if (!t || t.opcode != XTIROpCondBranch || t.operands.count < 3)
+        return -1;
+    XTIROperand* c0 = t.operands[0];
+    XTIROperand* tOp = t.operands[1];
+    XTIROperand* fOp = t.operands[2];
+    if (c0.kind != XTIROperandKindUse || tOp.kind != XTIROperandKindBlock || fOp.kind != XTIROperandKindBlock)
+        return -1;
+    XTIRInsn* g = def[@(c0.valueId)];
+    if (!g || g.opcode != XTIROpICmp || g.operands.count < 2)
+        return -1;
+    if (g.predicate != XTIRICmpULT && g.predicate != XTIRICmpSLT)
+        return -1;
+    if (g.operands[0].kind != XTIROperandKindUse || g.operands[0].valueId != pv)
+        return -1;
+    XTIROperand* bo = g.operands[1];
+    long long res = -1;
+    long long bc = 0;
+    if (parImmOf(bo, def, &bc))
+        {
+        if (bc > K)
+            return -1;
+        res = 0;
+        }
+    else if (bo.kind == XTIROperandKindUse && bo.valueId == iv)
+        res = K + 1;
+    else
+        {
+        XTIRInsn* bd = parStripExt(bo, def);
+        if (bd && bd.opcode == XTIROpConst && bd.operands.count && bd.operands[0].kind == XTIROperandKindImmI)
+            {
+            if (bd.operands[0].intValue > K)
+                return -1;
+            res = 0;
+            }
+        else if (parIsValue(bo, iv, def))
+            res = K + 1;
+        else
+            return -1;
+        }
+    XTIRBlock* T = tOp.blockRef;
+    XTIRBlock* F = fOp.blockRef;
+    if (!T || !F || T == H || F == T)
+        return -1;
+    for (XTIRBlock* bb in f.blocks)
+        if (bb != H && parBranchesTo(bb, T))
+            return -1;
+    if (parReachesAvoiding(f.blocks[0], T, at) || parReachesAvoiding(F, T, at))
+        return -1;
+    return res;
+    }
+
+// Rows (#16): whether op indexes K * i + j, j an inner counter in [0, K)
+// wherever block at uses it. K (above 0), else 0; *needHi as the port's
+// parRowStripe.
+- (long long)rowStripe:(XTIROperand*)op iv:(XTIRValueId)iv in:(XTIRFunction*)f
+                  defs:(NSDictionary<NSNumber*, XTIRInsn*>*)def phiBlocks:(NSDictionary<NSNumber*, XTIRBlock*>*)phiBlk
+                    at:(XTIRBlock*)at needHi:(long long*)needHi
+    {
+    *needHi = 0;
+    XTIRInsn* d = parStripExt(op, def);
+    if (!d || d.opcode != XTIROpAdd || d.operands.count != 2)
+        return 0;
+    for (NSUInteger s = 0; s < 2; s++)
+        {
+        XTParIndex b = [self indexOf:d.operands[s] iv:iv defs:def depth:0];
+        if (!b.affine || b.k <= 0 || b.c != 0)
+            continue;
+        long long hiMax = [self rowCounter:d.operands[1 - s] iv:iv in:f defs:def phiBlocks:phiBlk at:at row:b.k];
+        if (hiMax < 0)
+            continue;
+        *needHi = hiMax;
+        return b.k;
+        }
+    return 0;
+    }
+
+// The buffers of a one-dimensional block every access of which stays in the
+// item's own row (#16), buffer -> K, and the guardhi= the rows need, into
+// guards. As the port's parRowBuffers.
+- (NSDictionary<NSString*, NSNumber*>*)rowBuffersIn:(XTIRFunction*)f iv:(XTIRValueId)iv self:(XTIRValueId)selfId
+                                              ivars:(NSArray<NSString*>*)ivars defs:(NSDictionary<NSNumber*, XTIRInsn*>*)def
+                                            arrBufs:(NSSet<NSString*>*)arrBufs guards:(nullable NSMutableArray<NSString*>*)guards
+    {
+    NSMutableDictionary<NSString*, NSNumber*>* rows = [NSMutableDictionary dictionary];
+    if ([ivars containsObject:@"par$w"] || [ivars containsObject:@"par$d"])
+        return rows;
+    NSMutableDictionary<NSNumber*, XTIRBlock*>* phiBlk = [NSMutableDictionary dictionary];
+    for (XTIRBlock* b in f.blocks)
+        for (XTIRInsn* ph in b.phiNodes)
+            if (ph.result)
+                phiBlk[@(ph.result.valueId)] = b;
+    NSMutableDictionary<NSString*, NSNumber*>* kOf = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString*, NSNumber*>* hiOf = [NSMutableDictionary dictionary];
+    NSMutableSet<NSString*>* striped = [NSMutableSet set];
+    NSMutableArray<NSString*>* order = [NSMutableArray array];
+    for (XTIRBlock* b in f.blocks)
+        for (XTIRInsn* i in b.instructions)
+            {
+            BOOL acc = i.opcode == XTIROpStore || i.opcode == XTIROpStoreVolatile || i.opcode == XTIROpLoad
+                       || i.opcode == XTIROpLoadVolatile;
+            if (!acc || !i.operands.count || i.operands[0].kind != XTIROperandKindUse)
+                continue;
+            XTIRInsn* ea = def[@(i.operands[0].valueId)];
+            if (ea.opcode != XTIROpElementAddr || ea.operands.count < 2)
+                continue;
+            NSString* buf = [self bufferOf:ea.operands[0] self:selfId ivars:ivars defs:def];
+            if (!buf || [arrBufs containsObject:buf])
+                continue;
+            NSNumber* had = kOf[buf];
+            if (had && had.longLongValue == 0)
+                continue;
+            long long k = 0;
+            long long hi = 0;
+            BOOL stripe = NO;
+            if (!XTIRF4ElementIndex(ea))
+                {
+                XTIROperand* idx = ea.operands[1];
+                k = [self rowStripe:idx iv:iv in:f defs:def phiBlocks:phiBlk at:b needHi:&hi];
+                stripe = k > 0;
+                if (!stripe)
+                    {
+                    XTParIndex px = [self indexOf:idx iv:iv defs:def depth:0];
+                    if (px.affine && px.k > 0 && px.c >= 0 && px.c < px.k)
+                        k = px.k;
+                    }
+                }
+            if (!had)
+                [order addObject:buf];
+            if (k <= 0 || (had && had.longLongValue != k))
+                {
+                kOf[buf] = @0;
+                continue;
+                }
+            kOf[buf] = @(k);
+            if (stripe)
+                [striped addObject:buf];
+            if (hi > 0 && (!hiOf[buf] || hi < hiOf[buf].longLongValue))
+                hiOf[buf] = @(hi);
+            }
+    if (!striped.count)
+        return rows;
+    long long runHi = 0;
+    for (NSString* buf in order)
+        {
+        long long k = kOf[buf].longLongValue;
+        if (k <= 0 || ![striped containsObject:buf])
+            continue;
+        NSNumber* h = hiOf[buf];
+        if (h)
+            {
+            if (!guards)
+                continue;
+            if (runHi == 0 || h.longLongValue < runHi)
+                runHi = h.longLongValue;
+            }
+        rows[buf] = @(k);
+        }
+    if (runHi > 0)
+        {
+        NSString* g = [NSString stringWithFormat:@"r:%lld", runHi];
+        NSUInteger at = [guards indexOfObjectPassingTest:^BOOL(NSString* s, NSUInteger idx, BOOL* stop) {
+          return [s hasPrefix:@"r:"];
+        }];
+        if (at == NSNotFound)
+            [guards addObject:g];
+        else
+            guards[at] = g;
+        }
+    return rows;
+    }
+
 // §4: a read of a buffer the block also writes must be at the element this
 // work item writes. `b[i] = b[i - 1] + …` reads another item's result: that
 // is a scan, not a par. Returns the complaint, or nil.
@@ -4871,6 +5162,8 @@ static BOOL parIsComputeOp(XTIROpcode op)
     // f4 arrays: their elements are tested, not their bytes; a write the
     // chunks cannot keep apart (two to a byte) is a dependence.
     NSString* f4Why = nil;
+    NSDictionary<NSString*, NSNumber*>* rowsOf = [self rowBuffersIn:f iv:iv self:selfId ivars:ivars defs:def
+                                                            arrBufs:arrBufs guards:guards];
     for (XTIRBlock* b in f.blocks)
         {
         for (XTIRInsn* i in b.instructions)
@@ -4890,6 +5183,11 @@ static BOOL parIsComputeOp(XTIROpcode op)
             XTParIndex x = [self indexOf:idxOp iv:iv defs:def depth:0];
             if (!x.affine)
                 x = [self gridIndexOf:idxOp iv:iv self:selfId ivars:ivars defs:def];
+            // A buffer every access of which stays in the item's row of K
+            // elements (#16): each access counts as the row's start.
+            NSNumber* rowK = f4i ? nil : rowsOf[buf];
+            if (rowK)
+                x = (XTParIndex){ YES, rowK.longLongValue, 0 };
             // An f4 write: two elements share each byte, so the chunks must
             // start on one parity of k * i + c (k odd); one every item writes
             // (k 0) or an index from data cannot be kept apart.
