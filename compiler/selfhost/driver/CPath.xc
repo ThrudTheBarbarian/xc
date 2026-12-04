@@ -65,6 +65,17 @@ bool gCPathHandlers;
 bool gCPathHandlersTarget;
 void cPathSetHandlers(bool b) { gCPathHandlersTarget = b; }
 
+// clang's half (the functions xcc does not read) is built as a native clang
+// build of the program would be: at -O3 when xcc's build is (cPathSetRestOpt3),
+// and for the build's CPU level when the build has one (cPathSetRestLevel:
+// the target features of -mavx2 or -msimd=avx512, added to each function's
+// own, which clang's command line would not change; none under -msimd=auto,
+// where the program picks its level at load) (#705).
+bool gCPathRestOpt3;
+String* gCPathRestLevel;
+void cPathSetRestOpt3(bool b) { gCPathRestOpt3 = b; }
+void cPathSetRestLevel(String* s) { gCPathRestLevel = s; }
+
 i32 cPathRelocatable(String* xo, String* out)
     {
     String* cc = String.withCString("clang");
@@ -257,6 +268,48 @@ class CPath
             }
         }
         return false;
+    }
+
+    // Each function attribute group (one with a "target-cpu") of clang's
+    // half gains the build level's features (`+avx,+avx2,+fma`) after its
+    // own, so clang compiles the function for that level (#705).
+    static String* withFeatures(String* ll, String* feats)
+    {
+        Array* lines = ll.splitOnByte((u8)10);
+        String* out = String.withCString("");
+        String* tf = String.withCString("\"target-features\"=\"");
+        for (u32 i = (u32)0; i < lines.count(); i = i + (u32)1)
+        {
+            String* l = (String*)lines.get(i);
+            if (l.hasPrefix(String.withCString("attributes #"))
+                && l.byteIndexOf(String.withCString("\"target-cpu\"=")) != String.notFound())
+            {
+                u32 at = l.byteIndexOf(tf);
+                if (at != String.notFound())
+                {
+                    u32 b = at + tf.byteLength();
+                    u32 e = l.byteIndexOf(String.withCString("\""), b);
+                    if (e != String.notFound())
+                        l = String.withFormat("%s%s%s%s", l.substringBytes((u32)0, e).cString(),
+                                              e > b ? "," : "", feats.cString(),
+                                              l.substringFromByte(e).cString());
+                }
+                else
+                {
+                    u32 close = l.byteLength();
+                    while (close > (u32)0 && l.byteAt(close - (u32)1) != (u8)'}')
+                        close = close - (u32)1;
+                    if (close > (u32)0)
+                        l = String.withFormat("%s\"target-features\"=\"%s\" %s",
+                                              l.substringBytes((u32)0, close - (u32)1).cString(), feats.cString(),
+                                              l.substringFromByte(close - (u32)1).cString());
+                }
+            }
+            out.append(l);
+            if (i + (u32)1 < lines.count())
+                out.appendCString("\n");
+        }
+        return out;
     }
 
     static bool labelChar(u8 c)
@@ -803,6 +856,8 @@ class CPath
         if (gCPathElf)
             restText = restText.replacing(String.withCString("@__dso_handle = external hidden global i8"),
                                           String.withCString("@__dso_handle = hidden global i8 0"));
+        if (gCPathRestLevel != (String*)0)
+            restText = CPath.withFeatures(restText, gCPathRestLevel);
         if (keep.byteLength() > (u32)0)
             Files.writeText(keep.appending(String.withCString(".rest.ll")), restText);
         if (!Files.writeText(restLl, restText))
@@ -816,7 +871,9 @@ class CPath
         String* cc = String.withCString("clang");
         if (gCPathTarget != (String*)0)
             cc.append(gCPathTarget);
-        cc.appendCString(gCPathProtect ? " -O2 -fstack-protector-strong" : " -O2");
+        cc.appendCString(gCPathRestOpt3 ? " -O3" : " -O2");
+        if (gCPathProtect)
+            cc.appendCString(" -fstack-protector-strong");
         // Unwind tables only for a language that needs them (C++'s
         // exceptions): one with a frame table, or a platform linker.
         if (lang.linker().byteLength() == 0 && !lang.ehFrames())
