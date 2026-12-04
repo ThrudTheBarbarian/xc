@@ -1456,13 +1456,17 @@ static BOOL x86LeaFlagsRead(NSArray<NSString*>* lines, NSUInteger from)
     return [NSString stringWithFormat:@"v%@\t%@, %@, %@", mn, d, a, o1];
     }
 
-+ (NSString*)withVzeroupper:(NSString*)text avx:(BOOL)avx
++ (NSString*)withVzeroupper:(NSString*)text avx:(BOOL)avx vexAll:(BOOL)vexAll
     {
     // zmm too: a 512-bit register dirties the same upper state. A function's
     // AVX clone takes the VEX forms even with no wide register (a scalar
     // float loop, 2026-10-25): their three operands save the copy a
-    // destructive SSE op needs.
-    if (!avx && [text rangeOfString:@"ymm"].location == NSNotFound && [text rangeOfString:@"zmm"].location == NSNotFound)
+    // destructive SSE op needs. So does every function of a build for one
+    // AVX level (vexAll: -mavx2, -msimd=avx512), whose fused multiply-adds
+    // are VEX already. Such a function needs no vzeroupper unless it has a
+    // wide register itself.
+    BOOL wide = avx || [text rangeOfString:@"ymm"].location != NSNotFound || [text rangeOfString:@"zmm"].location != NSNotFound;
+    if (!wide && !vexAll)
         return text;
     NSMutableString* out = [NSMutableString stringWithCapacity:text.length + 256];
     NSArray<NSString*>* lines = [text componentsSeparatedByString:@"\n"];
@@ -1484,7 +1488,7 @@ static BOOL x86LeaFlagsRead(NSArray<NSString*>* lines, NSUInteger from)
             }
         BOOL exitInsn = [t hasPrefix:@"call\t"] || [t hasPrefix:@"call "] || [t isEqualToString:@"ret"]
                         || ([t hasPrefix:@"jmp\t"] && ![t hasPrefix:@"jmp\t."]);
-        if (exitInsn)
+        if (exitInsn && wide)
             [out appendString:@"\tvzeroupper\n"];
         // ...and no legacy movd/movq between an xmm and a GPR: a legacy write
         // to an xmm whose upper ymm half is live merges with it, and the AVX2
@@ -2474,7 +2478,7 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
             NSString* pp = [self peepholeLea:[self peepholeTailDup:[self peepholeFlags:[self peepholeFallthrough:[self peepholeLea:[self peepholeCopyProp:hasAsm ? XTX86HideAsm(fbuf, asmBodies) : fbuf]]]]]];
             if (hasAsm)
                 pp = XTX86RestoreAsm(pp, asmBodies, fbuf);
-            [out appendString:[self withVzeroupper:pp avx:fn.simdLevel != nil]];
+            [out appendString:[self withVzeroupper:pp avx:fn.simdLevel != nil vexAll:sBuildFma]];
             }
         }
     // The matrix kernels the module calls (idiom-matmul): `_auto` is dispatched

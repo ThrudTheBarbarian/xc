@@ -537,7 +537,7 @@ class X86_64
             fl = peepholeLeaLines(peepholeTailDupLines(peepholeFlagsLines(fl)));
             if (hasAsm)
                 fl = x86RestoreAsm(fl, asmBodies, emitted);
-            module.append(withVzeroupper(x86JoinLines(fl), fn.simdLevel() != (String*)0));
+            module.append(withVzeroupper(x86JoinLines(fl), fn.simdLevel() != (String*)0, _buildFma));
             _out = module;
             }
         // The matrix kernels the module calls (idiom-matmul): `_auto` is
@@ -5334,13 +5334,18 @@ class X86_64
     // each way out (a call, a return, a jump to another function) is the rule
     // every compiler follows; done as a pass over the finished text so no call
     // site has to remember it. Functions with no ymm or zmm are returned unchanged.
-    String* withVzeroupper(String* text, bool avx)
+    String* withVzeroupper(String* text, bool avx, bool vexAll)
         {
         // zmm too: a 512-bit register dirties the same upper state. A
         // function's AVX clone takes the VEX forms even with no wide register
         // (a scalar float loop, 2026-10-25): their three operands save the
-        // copy a destructive SSE op needs.
-        if (!avx && !text.contains(String.withCString("ymm")) && !text.contains(String.withCString("zmm")))
+        // copy a destructive SSE op needs. So does every function of a build
+        // for one AVX level (vexAll: -mavx2, -msimd=avx512), whose fused
+        // multiply-adds are VEX already: its scalar code was legacy SSE beside
+        // them. Such a function needs no vzeroupper unless it has a wide
+        // register itself.
+        bool wide = avx || text.contains(String.withCString("ymm")) || text.contains(String.withCString("zmm"));
+        if (!wide && !vexAll)
             return text;
         Array* lines = text.splitOnByte((u8)'\n');
         String* out = String.withCString("");
@@ -5363,7 +5368,7 @@ class X86_64
             bool exitInsn = t.hasPrefix(String.withCString("call\t")) || t.hasPrefix(String.withCString("call "))
                             || t.equals(String.withCString("ret"))
                             || (t.hasPrefix(String.withCString("jmp\t")) && !t.hasPrefix(String.withCString("jmp\t.")));
-            if (exitInsn)
+            if (exitInsn && wide)
                 out.appendCString("\tvzeroupper\n");
             // ...and no legacy movd/movq between an xmm and a GPR: a legacy
             // write to an xmm whose upper ymm half is live merges with it, and
