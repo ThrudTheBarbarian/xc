@@ -598,6 +598,12 @@ class ParWarmUp
             Log.info("par: opened %s in the background (%ld us)", id.byteLength() > (u32)0 ? id.cString() : (u8*)"no GPU", took);
         if (id.byteLength() > (u32)0)
             gParWarmOpenUs = took;
+#if ARCH_arm64 && !OS_linux && !OS_android
+        // The process's first dispatch, done here rather than in a block's
+        // first run (#230).
+        if (id.byteLength() > (u32)0)
+            ParMetal.warmDispatch();
+#endif
         _xt_atomic_store_i32((pointer)&gParWarmState, (i32)2);
         }
     }
