@@ -5219,9 +5219,9 @@ class ParMMScan
             lostWhy = String.withCString("it uses the global ");
             lostWhy.append(self.parShown(lost));
             }
-        // An array reduction has Metal, CUDA and Vulkan forms (their atomics,
-        // in mslArrStore, ptxArrStore and spvArrStore, #143): WebGPU's keeps
-        // the block on the CPU's threads. As the reference.
+        // An array reduction has a form for every GPU (its atomics, in
+        // mslArrStore, ptxArrStore, spvArrStore and wgArrStore, #143). As the
+        // reference.
         bool arrRed = !serialBlock && lost == (String*)0 && _mArrRed.count() > (u32)0;
         String* arrWhy = arrRed ? String.withCString("it has an array reduction (:reduce(op a[])), which has no GPU version yet") : (String*)0;
         bool scanPass = !serialBlock && lost == (String*)0 && !arrRed && parIsScanBlock(fcls.substringBytes((u32)8, fcls.byteLength() - (u32)8));
@@ -5265,8 +5265,8 @@ class ParMMScan
         _mWhy = lostWhy;
         String* ptx = _parPTX && !noForms ? parPtxK(f, kfUse, kmod) : (String*)0;
         ptxWhy = _mWhy;
-        _mWhy = arrRed ? arrWhy : lostWhy;
-        String* wgsl = _parWGSL && !noForms && !arrRed ? parWgslK(f, kfUse, kmod) : (String*)0;
+        _mWhy = lostWhy;
+        String* wgsl = _parWGSL && !noForms ? parWgslK(f, kfUse, kmod) : (String*)0;
         wgslWhy = _mWhy;
         _mWhy = lostWhy;
         Array* spv = _parSPIRV && !noForms ? parSpirvK(f, kfUse, kmod) : (Array*)0;

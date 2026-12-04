@@ -641,11 +641,55 @@
         return String.withFormat("%s[%s]", r.base.cString(), r.index.cString());
         }
 
+    // An array reduction's array fits a workgroup copy: at most 16 KB of
+    // 32-bit elements, as on the other GPUs (#143). As the reference.
+    final bool wgArrTg(i64 k)
+        {
+        String* w = (String*)_mArrRed.get((Hashable*)String.withI64(k));
+        return w != (String*)0 && w.byteLength() > (u32)2 && self.mslArrNum(w, (u32)2) * (i64)4 <= (i64)16384;
+        }
+
+    // The atomic that folds a value into an element for an operator.
+    final string wgArrFn(u8 c)
+        {
+        return c == (u8)'+' ? "atomicAdd" : c == (u8)'|' ? "atomicOr" : c == (u8)'&' ? "atomicAnd" : "atomicXor";
+        }
+
+    // An update a[k] = a[k] op x of an array reduction (mslArrMatch has just
+    // matched it, #143): one atomic on the workgroup's copy of the array, or
+    // on the array itself. As the reference.
+    final bool wgArrStore(IRInsn* st)
+        {
+        String* w = (String*)_mArrRed.get((Hashable*)String.withI64(_mArrK));
+        IROperand* a = (IROperand*)st.ops().get((u32)0);
+        if (w == (String*)0 || a.kind() != (u8)OPK_USE || a.val() == (IRValue*)0)
+            return false;
+        WgRecipe* r = (WgRecipe*)_wf.recipeOf.get((Hashable*)self.mslKey(a.val()));
+        if (r == (WgRecipe*)0)
+            return false;
+        String* x = wgValue(_mArrX, r.pointee);
+        if (x == (String*)0)
+            return false;
+        String* idx = r.index != (String*)0 ? r.index : self.spvS("0u");
+        String* base = wgArrTg(_mArrK) ? String.withFormat("xc_tg%ld", _mArrK) : r.base;
+        wgLine(String.withFormat("%s(&%s[%s], %s);", wgArrFn(w.byteAt((u32)0)), base.cString(), idx.cString(), x.cString()));
+        return true;
+        }
+
     final bool wgStatement(IRInsn* ip)
         {
         IRValue* res = ip.res();
         String* rt = res != (IRValue*)0 ? res.ty() : (String*)0;
         u16 o = ip.opc();
+        // An array reduction's update (mslArrCheck, #143): its load and
+        // operation print as nothing, its store as one atomic.
+        if (!_mHelper && _mArrSkip != (Map*)0)
+            {
+            if (res != (IRValue*)0 && _mArrSkip.get((Hashable*)self.mslKey(res)) != (Object*)0)
+                return true;
+            if (o == opStore && self.mslArrMatch(ip))
+                return wgArrStore(ip);
+            }
         if (res != (IRValue*)0 && !IRType.is(rt, tyMem) && _wf.used.get((Hashable*)self.mslKey(res)) == (Object*)0 &&
             o != opCall && o != opStore)
             return true;
@@ -817,6 +861,18 @@
             }
         if (o == opLoad)
             {
+            // An array reduction's array: a binding of its own (#143).
+            String* arr = res != (IRValue*)0 && !_mHelper && _mArrOf != (Map*)0 ? (String*)_mArrOf.get((Hashable*)self.mslKey(res)) : (String*)0;
+            if (arr != (String*)0)
+                {
+                WgRecipe* r = new WgRecipe();
+                r.base = String.withFormat("xc_arr%s", arr.cString());
+                r.index = (String*)0;
+                r.pointee = self.mslPointee(rt);
+                r.words = false;
+                _wf.recipeOf.set((Hashable*)self.mslKey(res), (Object*)r);
+                return true;
+                }
             String* buf = res != (IRValue*)0 ? (String*)_mBufOf.get((Hashable*)self.mslKey(res)) : (String*)0;
             if (buf != (String*)0)
                 {
@@ -1524,6 +1580,46 @@
             }
         if (!anyRed)
             devred = false;
+        // The array reductions (#143): `arr=<off>:<bytes>:<tg>` each, the
+        // array a binding of atomics after the reductions'; one of at most
+        // 16 KB also a copy in workgroup memory, filled with the operator's
+        // identity before the body and folded into the array after it, a
+        // workgroup's invocations taking every 64th (256th with a device
+        // reduction) element. Every invocation reaches both barriers.
+        String* arrDecls = new String();
+        String* arrFill = new String();
+        String* arrFold = new String();
+        u32 wgSize = devred ? (u32)256 : (u32)64;
+        for (u32 k = (u32)0; _mArrUsed != (Map*)0 && k < _mObj.fieldCount(); k = k + (u32)1)
+            {
+            if (_mArrUsed.get((Hashable*)String.withI64((i64)k)) == (Object*)0)
+                continue;
+            String* aw = (String*)_mArrRed.get((Hashable*)String.withI64((i64)k));
+            String* et = self.mslPointee(_mObj.typeAt(k));
+            String* ty = et != (String*)0 ? wgType(et) : (String*)0;
+            if (aw == (String*)0 || ty == (String*)0)
+                {
+                self.parBecause(spvS("its WebGPU version cannot hold its array reduction's array"));
+                return false;
+                }
+            i64 n = self.mslArrNum(aw, (u32)2);
+            bool tg = wgArrTg((i64)k);
+            meta.appendCString(" arr="); meta.append(String.withU32(_mObj.offsetAt(k))); meta.appendCString(":");
+            meta.append(String.withI64(n * (i64)4)); meta.appendCString(tg ? ":1" : ":0");
+            decls.append(String.withFormat("@group(0) @binding(%u) var<storage, read_write> xc_arr%u: array<atomic<%s>>;\n", _wgBinding, k, ty.cString()));
+            _wgBinding = _wgBinding + (u32)1;
+            if (tg)
+                {
+                u8 c = aw.byteAt((u32)0);
+                bool sgn = ty.equals(spvS("i32"));
+                string idv = c == (u8)'&' ? (sgn ? "-1i" : "0xffffffffu") : (sgn ? "0i" : "0u");
+                arrDecls.append(String.withFormat("var<workgroup> xc_tg%u: array<atomic<%s>, %ld>;\n", k, ty.cString(), n));
+                arrFill.append(String.withFormat("  for (var i = lid; i < %ldu; i = i + %uu) { atomicStore(&xc_tg%u[i], %s); }\n", n, wgSize, k, idv));
+                arrFold.append(String.withFormat("  for (var i = lid; i < %ldu; i = i + %uu) { let v = atomicLoad(&xc_tg%u[i]); if (v != %s) { %s(&xc_arr%u[i], v); } }\n",
+                                                 n, wgSize, k, idv, wgArrFn(c), k));
+                }
+            }
+        bool anyTg = arrFill.byteLength() > (u32)0;
 
         if (!wgDeclareValues(f)) return false;
         String* body = new String();
@@ -1541,7 +1637,17 @@
         body.appendCString("  let hi = select(span[1], end, xc_slt64(end, span[1]));\n");
         body.appendCString("  f1 = lo;\n  f2 = hi;\n");
         if (!wgBody(f, self.spvS("xc_slt64(lo, hi)"))) return false;
+        if (anyTg)
+            {
+            body.append(arrFill);
+            body.appendCString("  workgroupBarrier();\n");
+            }
         body.append(_wf.code);
+        if (anyTg)
+            {
+            body.appendCString("  workgroupBarrier();\n");
+            body.append(arrFold);
+            }
         if (devred)
             // Every thread reaches every barrier: one past the range holds its
             // reductions' starting values, which leave the result unchanged.
@@ -1564,10 +1670,13 @@
         out.append(decls);
         if (!_mFast) out.appendCString("var<private> xc_zero: u32;\n");
         if (devred) out.append(wgDecls);
+        out.append(arrDecls);
         out.append(wgSixtyFour());
         out.append(_wgHelperText);
         if (devred)
             out.appendCString("@compute @workgroup_size(256)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wid: vec3<u32>) {\n");
+        else if (anyTg)
+            out.appendCString("@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) lid: u32) {\n");
         else
             out.appendCString("@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>) {\n");
         out.append(_wf.vars);

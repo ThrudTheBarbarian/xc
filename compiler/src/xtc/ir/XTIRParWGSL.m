@@ -920,9 +920,55 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
     return [NSString stringWithFormat:@"%@[%@]", r.base, r.index];
     }
 
+// An array reduction's array fits a workgroup copy: at most 16 KB of 32-bit
+// elements, as on the other GPUs (#143). As the port's wgArrTg.
+static BOOL wgArrTg(NSString* w)
+    {
+    return w.length > 2 && [w substringFromIndex:2].longLongValue * 4 <= 16384;
+    }
+
+// The atomic that folds a value into an element for an operator.
+static NSString* wgArrFn(unichar c)
+    {
+    return c == '+' ? @"atomicAdd" : c == '|' ? @"atomicOr" : c == '&' ? @"atomicAnd" : @"atomicXor";
+    }
+
+// An update a[k] = a[k] op x of an array reduction (arrMatch: has just
+// matched it, #143): one atomic on the workgroup's copy of the array, or on
+// the array itself. As the port's wgArrStore.
+- (BOOL)wgArrayStore:(XTIRInsn*)st field:(NSInteger)k x:(XTIROperand*)xo
+    {
+    NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
+    XTIROperand* a = st.operands[0];
+    if (!w.length || a.kind != XTIROperandKindUse)
+        return NO;
+    XTWgRecipe* r = self.wf.recipeOf[@(a.valueId)];
+    if (!r)
+        return NO;
+    NSString* x = [self wgValue:xo type:r.pointee];
+    if (!x)
+        return NO;
+    NSString* idx = r.index ?: @"0u";
+    NSString* base = wgArrTg(w) ? [NSString stringWithFormat:@"xc_tg%ld", (long)k] : r.base;
+    [self wgLine:[NSString stringWithFormat:@"%@(&%@[%@], %@);", wgArrFn([w characterAtIndex:0]), base, idx, x]];
+    return YES;
+    }
+
 - (BOOL)wgStatement:(XTIRInsn*)i
     {
     XTIRType* rt = i.result.type;
+    // An array reduction's update (arrayCheck, #143): its load and operation
+    // print as nothing, its store as one atomic.
+    if (!self.helperMode && self.arrSkip)
+        {
+        if (i.result && [self.arrSkip containsObject:@(i.result.valueId)])
+            return YES;
+        NSInteger fk = 0;
+        XTIRValueId ldv = 0, binv = 0;
+        XTIROperand* x = nil;
+        if (i.opcode == XTIROpStore && [self arrMatch:i field:&fk load:&ldv op:&binv x:&x])
+            return [self wgArrayStore:i field:fk x:x];
+        }
     if (i.result && rt.kind != XTIRTypeKindMemory && ![self.wf.used containsObject:@(i.result.valueId)] &&
         i.opcode != XTIROpCall && i.opcode != XTIROpStore)
         return YES;
@@ -1107,6 +1153,17 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
             }
         case XTIROpLoad:
             {
+            // An array reduction's array: a binding of its own (#143).
+            NSNumber* arr = self.helperMode ? nil : self.arrOf[@(i.result.valueId)];
+            if (arr)
+                {
+                XTWgRecipe* r = [XTWgRecipe new];
+                r.base = [NSString stringWithFormat:@"xc_arr%@", arr];
+                r.pointee = rt.pointeeType;
+                r.words = NO;
+                self.wf.recipeOf[@(i.result.valueId)] = r;
+                return YES;
+                }
             NSNumber* buf = self.bufferOf[@(i.result.valueId)];
             if (buf)
                 {
@@ -1829,6 +1886,42 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
     }];
     if (bad)
         return nil;
+    // The array reductions (#143): `arr=<off>:<bytes>:<tg>` each, the array a
+    // binding of atomics after the reductions'; one of at most 16 KB also a
+    // copy in workgroup memory. As the port.
+    NSMutableString* arrDecls = [NSMutableString string];
+    NSMutableString* arrFill = [NSMutableString string];
+    NSMutableString* arrFold = [NSMutableString string];
+    unsigned wgSize = devred ? 256u : 64u;
+    for (NSUInteger k = 0; self.arrUsed && k < fl.count; k++)
+        {
+        if (![self.arrUsed containsIndex:k])
+            continue;
+        NSString* aw = [XTIRParMSL arrayReductionOf:k];
+        NSString* ty = wgType(fl[k].type.pointeeType);
+        if (!aw || !ty)
+            {
+            [self because:@"its WebGPU version cannot hold its array reduction's array"];
+            return nil;
+            }
+        long long n = [aw substringFromIndex:2].longLongValue;
+        BOOL tg = wgArrTg(aw);
+        [meta appendFormat:@" arr=%u:%lld:%u", fl[k].byteOffset, n * 4, tg ? 1u : 0u];
+        [decls appendFormat:@"@group(0) @binding(%u) var<storage, read_write> xc_arr%lu: array<atomic<%@>>;\n", binding++,
+                            (unsigned long)k, ty];
+        if (tg)
+            {
+            unichar c = [aw characterAtIndex:0];
+            BOOL sgn = [ty isEqualToString:@"i32"];
+            NSString* idv = c == '&' ? (sgn ? @"-1i" : @"0xffffffffu") : (sgn ? @"0i" : @"0u");
+            [arrDecls appendFormat:@"var<workgroup> xc_tg%lu: array<atomic<%@>, %lld>;\n", (unsigned long)k, ty, n];
+            [arrFill appendFormat:@"  for (var i = lid; i < %lldu; i = i + %uu) { atomicStore(&xc_tg%lu[i], %@); }\n", n, wgSize,
+                                  (unsigned long)k, idv];
+            [arrFold appendFormat:@"  for (var i = lid; i < %lldu; i = i + %uu) { let v = atomicLoad(&xc_tg%lu[i]); if (v != %@) { %@(&xc_arr%lu[i], v); } }\n",
+                                  n, wgSize, (unsigned long)k, idv, wgArrFn(c), (unsigned long)k];
+            }
+        }
+    BOOL anyTg = arrFill.length > 0;
 
     // The kernel: the thread's lo and hi, the run loop, its partials.
     if (![self wgDeclareValues])
@@ -1851,7 +1944,17 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
     [body appendString:@"  f1 = lo;\n  f2 = hi;\n"];
     if (![self wgBodyGuard:@"xc_slt64(lo, hi)"])
         return nil;
+    if (anyTg)
+        {
+        [body appendString:arrFill];
+        [body appendString:@"  workgroupBarrier();\n"];
+        }
     [body appendString:self.wf.code];
+    if (anyTg)
+        {
+        [body appendString:@"  workgroupBarrier();\n"];
+        [body appendString:arrFold];
+        }
     if (devred)
         // Every thread reaches every barrier: one past the range holds its
         // reductions' starting values, which leave the result unchanged.
@@ -1873,11 +1976,16 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
         [out appendString:@"var<private> xc_zero: u32;\n"];
     if (devred)
         [out appendString:wgDecls];
+    [out appendString:arrDecls];
     [out appendString:kWg64];
     [out appendString:self.wgHelperText];
     if (devred)
         [out appendFormat:@"@compute @workgroup_size(256)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>, "
                           @"@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wid: vec3<u32>) {\n%@%@}\n",
+                          self.wf.vars, body];
+    else if (anyTg)
+        [out appendFormat:@"@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>, "
+                          @"@builtin(local_invocation_index) lid: u32) {\n%@%@}\n",
                           self.wf.vars, body];
     else
         [out appendFormat:@"@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>) {\n%@%@}\n",
