@@ -44,9 +44,10 @@ XC
 "$XC" -q -O2 -H . -o "$W/t" "$W/t.xc" > "$W/o" 2>&1 || { echo "FAIL warmup-cpu: build"; head -3 "$W/o"; exit 1; }
 want=$(XC_PAR=cpu "$W/t")
 mkdir -p "$W/st"
-fail=0; started=0; waited_after=0
+fail=0; started=0; waited_after=0; bg=0
 for r in $(seq 1 16); do
     XCC_SETTINGS_DIR="$W/st" XC_PAR_REPORT=1 "$W/t" > "$W/r" 2>&1 || { echo "FAIL warmup-cpu: run $r failed"; head -5 "$W/r"; fail=1; break; }
+    grep -qE 'in the background|while the GPU opens|before the GPU would open|for the GPU to open' "$W/r" && bg=1
     got=$(grep -v '^par:' "$W/r")
     [ "$got" = "$want" ] || { echo "FAIL warmup-cpu: run $r prints '$got'"; fail=1; break; }
     if grep -q 'par: small: runs on the CPU while the GPU opens' "$W/r"; then
@@ -55,7 +56,7 @@ for r in $(seq 1 16); do
         waited_after=1
     fi
 done
-if ! grep -q 'in the background' "$W/r"; then
+if [ $bg = 0 ]; then
     echo "warmup-cpu: no GPU opened in the background here, nothing to check"
     exit $fail
 fi
