@@ -616,11 +616,40 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
     return sp == XTParSpaceDevice || sp == XTParSpaceConstant ? @"global" : @"local";
     }
 
+// An update a[k] = a[k] op x of an array reduction (arrMatch: has just
+// matched it, #143): one atomic on the array's element, its old value
+// unused. As the port's ptxArrStore.
+- (nullable NSString*)ptxArrayStore:(XTIRInsn*)st field:(NSInteger)k x:(XTIROperand*)xo
+    {
+    NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
+    XTIROperand* a = st.operands[0];
+    XTIRType* pt = [self typeOf:a.valueId].pointeeType;
+    NSString* x = [self ptxOp:xo type:pt];
+    if (!w.length || !x || a.kind != XTIROperandKindUse)
+        return nil;
+    unichar c = [w characterAtIndex:0];
+    NSString* op = c == '+' ? @"add.u32" : c == '|' ? @"or.b32" : c == '&' ? @"and.b32" : @"xor.b32";
+    return [NSString stringWithFormat:@"\tmov.b32 %%k, %@;\n\tred.global.%@ [%@], %%k;\n", x, op,
+                                      [self ptxReg:a.valueId]];
+    }
+
 - (nullable NSString*)ptxStatement:(XTIRInsn*)i
     {
     XTIRType* rt = i.result.type;
     NSString* r = i.result ? [self ptxReg:i.result.valueId] : nil;
     NSArray<XTIROperand*>* o = i.operands;
+    // An array reduction's update (arrayCheck, #143): its load and operation
+    // print as nothing, its store as one atomic on the array.
+    if (!self.helperMode && self.arrSkip)
+        {
+        if (i.result && [self.arrSkip containsObject:@(i.result.valueId)])
+            return @"";
+        NSInteger fk = 0;
+        XTIRValueId ldv = 0, binv = 0;
+        XTIROperand* x = nil;
+        if (i.opcode == XTIROpStore && [self arrMatch:i field:&fk load:&ldv op:&binv x:&x])
+            return [self ptxArrayStore:i field:fk x:x];
+        }
     switch (i.opcode)
         {
         case XTIROpConst:
@@ -1095,6 +1124,10 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
             NSNumber* buf = self.bufferOf[@(i.result.valueId)];
             if (buf)
                 return [NSString stringWithFormat:@"\tld.param.u64 %@, [buf_%@];\n\tcvta.to.global.u64 %@, %@;\n", r, buf, r, r];
+            // An array reduction's array: a parameter of its own (#143).
+            NSNumber* arr = self.helperMode ? nil : self.arrOf[@(i.result.valueId)];
+            if (arr)
+                return [NSString stringWithFormat:@"\tld.param.u64 %@, [arr_%@];\n\tcvta.to.global.u64 %@, %@;\n", r, arr, r, r];
             NSString* m = ptxMem(rt);
             if (!m)
                 return nil;
@@ -1550,6 +1583,19 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
     if (bad)
         return nil;
 
+    // The array reductions (#143): `arr=<off>:<bytes>:0` each, the array a
+    // parameter after the reductions', updated in place with device atomics.
+    for (NSUInteger k = 0; self.arrUsed && k < fl.count; k++)
+        {
+        if (![self.arrUsed containsIndex:k])
+            continue;
+        NSString* aw = [XTIRParMSL arrayReductionOf:k];
+        if (!aw)
+            return nil;
+        long long count = [aw substringFromIndex:2].longLongValue;
+        [meta appendFormat:@" arr=%u:%lld:0", fl[k].byteOffset, count * 4];
+        [params addObject:[NSString stringWithFormat:@".param .u64 arr_%lu", (unsigned long)k]];
+        }
     NSMutableString* out = [NSMutableString string];
     if (devred)
         [meta appendString:@" devred devlast"];

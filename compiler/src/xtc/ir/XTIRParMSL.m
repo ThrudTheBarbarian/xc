@@ -134,6 +134,10 @@ static NSString* spaceName(XTParSpace s)
     {
     gParArrWords = words;
     }
++ (nullable NSString*)arrayReductionOf:(NSUInteger)field
+    {
+    return gParArrWords[@(field)];
+    }
 + (NSString*)extraMeta
     {
     return gParExtraMeta ?: @"";

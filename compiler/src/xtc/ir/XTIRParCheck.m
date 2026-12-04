@@ -2647,12 +2647,12 @@ static BOOL parChecksSubscripts(XTIRModule* module, XTIRFunction* f)
         NSString* lost = serialBlock ? nil : unlocatedGlobal(f, module, module, fcls);
         if (lost)
             mslWhy = ptxWhy = wgslWhy = spvWhy = [@"it uses the global " stringByAppendingString:shownName(lost)];
-        // An array reduction has a Metal form only (its atomics, in
-        // arrayStore:): the other printers keep the block on the CPU's
-        // threads. Mirrored in the port.
+        // An array reduction has Metal and CUDA forms (their atomics, in
+        // arrayStore: and ptxArrayStore:, #143): the other printers keep the
+        // block on the CPU's threads. Mirrored in the port.
         BOOL arrRed = !serialBlock && !lost && arrFields.count > 0;
         if (arrRed)
-            ptxWhy = wgslWhy = spvWhy = @"it has an array reduction (:reduce(op a[])), which has no GPU version yet";
+            wgslWhy = spvWhy = @"it has an array reduction (:reduce(op a[])), which has no GPU version yet";
         BOOL scanPass = !serialBlock && !lost && !arrRed && [self isScanBlock:module number:[fcls substringFromIndex:8]];
         if (scanPass)
             mslWhy = ptxWhy = wgslWhy = spvWhy = @"it is a pass of a :scan block, which has no GPU version yet";
@@ -2686,7 +2686,7 @@ static BOOL parChecksSubscripts(XTIRModule* module, XTIRFunction* f)
                                                                             @"CPU's, and its goal is accuracy", transc];
         BOOL noForms = serialBlock || lost || scanPass || f4Pass || tensorPass || transc;
         NSString* msl = gEmitsMetal && !noForms ? metalOf(&mslWhy) : nil;
-        NSString* ptx = gEmitsPTX && !noForms && !arrRed ? ptxOf(&ptxWhy) : nil;
+        NSString* ptx = gEmitsPTX && !noForms ? ptxOf(&ptxWhy) : nil;
         NSString* wgsl = gEmitsWGSL && !noForms && !arrRed ? wgslOf(&wgslWhy) : nil;
         NSData* spv = gEmitsSPIRV && !noForms && !arrRed ? spirvOf(&spvWhy) : nil;
         // The variant of each form there is (`trips=<n>` on its header line),
@@ -2759,6 +2759,11 @@ static BOOL parChecksSubscripts(XTIRModule* module, XTIRFunction* f)
             if (!why && gEmitsSPIRV) why = spvWhy;
             if (!why && gEmitsPTX) why = ptxWhy;
             if (!why && gEmitsWGSL) why = wgslWhy;
+            // An array reduction CUDA could take but did not says why, rather
+            // than the printers with no form for any (#143).
+            if (arrRed && [why isEqualToString:@"it has an array reduction (:reduce(op a[])), which has no GPU version yet"]
+                && gEmitsPTX && ptxWhy)
+                why = ptxWhy;
             // An array of structs left as it was says why itself.
             if (wordWhy)
                 why = wordWhy;
