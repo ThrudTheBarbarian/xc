@@ -59,7 +59,7 @@ enum
     SpvOpSGreaterThanEqual = 175, SpvOpULessThan = 176, SpvOpSLessThan = 177, SpvOpULessThanEqual = 178,
     SpvOpSLessThanEqual = 179, SpvOpFOrdEqual = 180, SpvOpFUnordNotEqual = 183, SpvOpFOrdLessThan = 184,
     SpvOpFOrdGreaterThan = 186, SpvOpFOrdLessThanEqual = 188, SpvOpFOrdGreaterThanEqual = 190,
-    SpvOpAtomicAnd = 240, SpvOpAtomicOr = 241,
+    SpvOpAtomicIAdd = 234, SpvOpAtomicAnd = 240, SpvOpAtomicOr = 241, SpvOpAtomicXor = 242,
     SpvOpShiftRightLogical = 194, SpvOpShiftRightArithmetic = 195, SpvOpShiftLeftLogical = 196,
     SpvOpBitwiseOr = 197, SpvOpBitwiseXor = 198, SpvOpBitwiseAnd = 199, SpvOpNot = 200,
     SpvOpLoopMerge = 246, SpvOpSelectionMerge = 247, SpvOpLabel = 248, SpvOpBranch = 249,
@@ -1366,9 +1366,53 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
     return r;
     }
 
+// The storage buffer of an array reduction's array, by field (#143): keys of
+// their own beside the captured arrays' (k) and the globals' (-1 - g).
+static NSNumber* spvArrKey(NSUInteger k)
+    {
+    return @(100000 + (NSInteger)k);
+    }
+
+// An update a[k] = a[k] op x of an array reduction (arrMatch: has just
+// matched it, #143): one atomic on the array's element, Device scope,
+// relaxed. As the port's spvArrStore.
+- (BOOL)spvArrayStore:(XTIRInsn*)st field:(NSInteger)k x:(XTIROperand*)xo
+    {
+    NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
+    XTIROperand* a = st.operands[0];
+    if (!w.length || a.kind != XTIROperandKindUse)
+        return NO;
+    XTSpvRecipe* r = self.sf.recipeOf[@(a.valueId)];
+    if (!r)
+        return NO;
+    uint32_t t = [self spvType:r.pointee];
+    uint32_t v = [self value:xo type:r.pointee];
+    uint32_t p = [self address:r];
+    if (!t || !v || !p)
+        return NO;
+    unichar c = [w characterAtIndex:0];
+    uint32_t op = c == '+' ? SpvOpAtomicIAdd : c == '|' ? SpvOpAtomicOr : c == '&' ? SpvOpAtomicAnd : SpvOpAtomicXor;
+    uint32_t scope = [self.spv u32:1];   // Device
+    uint32_t sem = [self.spv u32:0];     // relaxed
+    [self emit:op type:t args:@[ @(p), @(scope), @(sem), @(v) ]];
+    return YES;
+    }
+
 - (BOOL)spvStatement:(XTIRInsn*)i
     {
     XTIRType* rt = i.result.type;
+    // An array reduction's update (arrayCheck, #143): its load and operation
+    // print as nothing, its store as one atomic.
+    if (!self.helperMode && self.arrSkip)
+        {
+        if (i.result && [self.arrSkip containsObject:@(i.result.valueId)])
+            return YES;
+        NSInteger fk = 0;
+        XTIRValueId ldv = 0, binv = 0;
+        XTIROperand* x = nil;
+        if (i.opcode == XTIROpStore && [self arrMatch:i field:&fk load:&ldv op:&binv x:&x])
+            return [self spvArrayStore:i field:fk x:x];
+        }
     // A value nothing reads, from an instruction with no other effect.
     if (i.result && rt.kind != XTIRTypeKindMemory && ![self.sf.used containsObject:@(i.result.valueId)] &&
         i.opcode != XTIROpCall && i.opcode != XTIROpStore)
@@ -1590,6 +1634,22 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
             }
         case XTIROpLoad:
             {
+            // An array reduction's array: a storage buffer of its own (#143).
+            NSNumber* arr = self.helperMode ? nil : self.arrOf[@(i.result.valueId)];
+            if (arr)
+                {
+                NSNumber* av = self.bufVar[spvArrKey(arr.unsignedIntegerValue)];
+                if (!av)
+                    return NO;
+                XTSpvRecipe* r = [XTSpvRecipe new];
+                r.base = av.unsignedIntValue;
+                r.storage = SpvStorageStorageBuffer;
+                r.members = @[ @([self.spv u32:0]) ];
+                r.runArray = YES;
+                r.pointee = rt.pointeeType;
+                self.sf.recipeOf[@(i.result.valueId)] = r;
+                return YES;
+                }
             NSNumber* buf = self.bufferOf[@(i.result.valueId)];
             if (buf)
                 {
@@ -2707,6 +2767,24 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
     }];
     if (bad)
         return nil;
+    // The array reductions (#143): `arr=<off>:<bytes>:0` each, the array a
+    // storage buffer after the reductions', updated in place with atomics.
+    for (NSUInteger k = 0; self.arrUsed && k < fl.count; k++)
+        {
+        if (![self.arrUsed containsIndex:k])
+            continue;
+        NSString* aw = [XTIRParMSL arrayReductionOf:k];
+        uint32_t et = [self spvType:fl[k].type.pointeeType];
+        if (!aw || !et)
+            {
+            [self because:@"its Vulkan version cannot hold its array reduction's array"];
+            return nil;
+            }
+        [meta appendFormat:@" arr=%u:%lld:0", fl[k].byteOffset, [aw substringFromIndex:2].longLongValue * 4];
+        uint32_t av = [self spvBuffer:et stride:4 binding:binding++ readOnly:NO];
+        self.bufVar[spvArrKey(k)] = @(av);
+        [interface addObject:@(av)];
+        }
 
     // The kernel function.
     uint32_t voidT = [m typeVoid];

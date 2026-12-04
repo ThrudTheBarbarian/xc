@@ -885,11 +885,45 @@
         return true;
         }
 
+    // An update a[k] = a[k] op x of an array reduction (mslArrMatch has just
+    // matched it, #143): one atomic on the array's element, Device scope,
+    // relaxed. As the reference.
+    final bool spvArrStore(IRInsn* st)
+        {
+        String* w = (String*)_mArrRed.get((Hashable*)String.withI64(_mArrK));
+        IROperand* a = (IROperand*)st.ops().get((u32)0);
+        if (w == (String*)0 || a.kind() != (u8)OPK_USE || a.val() == (IRValue*)0)
+            return false;
+        SpvRecipe* r = (SpvRecipe*)_spvFn.recipeOf.get((Hashable*)self.mslKey(a.val()));
+        if (r == (SpvRecipe*)0)
+            return false;
+        u32 t = spvType(r.pointee);
+        u32 v = spvValue(_mArrX, r.pointee);
+        u32 p = spvAddress(r);
+        if (t == (u32)0 || v == (u32)0 || p == (u32)0)
+            return false;
+        u8 c = w.byteAt((u32)0);
+        u32 op = c == (u8)'+' ? (u32)SPV_ATOMICIADD : c == (u8)'|' ? (u32)SPV_ATOMICOR : c == (u8)'&' ? (u32)SPV_ATOMICAND : (u32)SPV_ATOMICXOR;
+        u32 scope = _sMod.u32c((u32)1);   // Device
+        u32 sem = _sMod.u32c((u32)0);     // relaxed
+        spvEmitR(op, t, spvW((u32)4, p, scope, sem, v, (u32)0, (u32)0));
+        return true;
+        }
+
     final bool spvStatement(IRInsn* ip)
         {
         IRValue* res = ip.res();
         String* rt = res != (IRValue*)0 ? res.ty() : (String*)0;
         u16 o = ip.opc();
+        // An array reduction's update (mslArrCheck, #143): its load and
+        // operation print as nothing, its store as one atomic.
+        if (!_mHelper && _mArrSkip != (Map*)0)
+            {
+            if (res != (IRValue*)0 && _mArrSkip.get((Hashable*)self.mslKey(res)) != (Object*)0)
+                return true;
+            if (o == opStore && self.mslArrMatch(ip))
+                return spvArrStore(ip);
+            }
         // A value nothing reads, from an instruction with no other effect.
         if (res != (IRValue*)0 && !IRType.is(rt, tyMem) && _spvFn.used.get((Hashable*)self.mslKey(res)) == (Object*)0 &&
             o != opCall && o != opStore)
@@ -1079,6 +1113,25 @@
             }
         if (o == opLoad)
             {
+            // An array reduction's array: a storage buffer of its own (#143).
+            String* arr = res != (IRValue*)0 && !_mHelper && _mArrOf != (Map*)0 ? (String*)_mArrOf.get((Hashable*)self.mslKey(res)) : (String*)0;
+            if (arr != (String*)0)
+                {
+                String* akey = spvS("a");
+                akey.append(arr);
+                Number* av = (Number*)_sBufVar.get((Hashable*)akey);
+                if (av == (Number*)0)
+                    return false;
+                SpvRecipe* r = new SpvRecipe();
+                r.base = av.asU32();
+                r.storage = (u32)SPV_ST_STORAGEBUFFER;
+                r.members = new Array();
+                r.members.add((Object*)Number.withU32(_sMod.u32c((u32)0)));
+                r.runArray = true;
+                r.pointee = self.mslPointee(rt);
+                _spvFn.recipeOf.set((Hashable*)self.mslKey(res), (Object*)r);
+                return true;
+                }
             String* buf = res != (IRValue*)0 ? (String*)_mBufOf.get((Hashable*)self.mslKey(res)) : (String*)0;
             if (buf != (String*)0)
                 {
@@ -2190,6 +2243,29 @@
                 shVars.add((Object*)Number.withU32(sv));
                 iface.add((Object*)Number.withU32(sv));
                 }
+            }
+        // The array reductions (#143): `arr=<off>:<bytes>:0` each, the array
+        // a storage buffer after the reductions', updated in place with
+        // atomics.
+        for (u32 k = (u32)0; _mArrUsed != (Map*)0 && k < _mObj.fieldCount(); k = k + (u32)1)
+            {
+            if (_mArrUsed.get((Hashable*)String.withI64((i64)k)) == (Object*)0)
+                continue;
+            String* aw = (String*)_mArrRed.get((Hashable*)String.withI64((i64)k));
+            u32 et = spvType(self.mslPointee(_mObj.typeAt(k)));
+            if (aw == (String*)0 || et == (u32)0)
+                {
+                self.parBecause(spvS("its Vulkan version cannot hold its array reduction's array"));
+                return false;
+                }
+            meta.appendCString(" arr="); meta.append(String.withU32(_mObj.offsetAt(k))); meta.appendCString(":");
+            meta.append(String.withI64(self.mslArrNum(aw, (u32)2) * (i64)4)); meta.appendCString(":0");
+            u32 av = spvBuffer(et, (u32)4, binding);
+            binding = binding + (u32)1;
+            String* akey = spvS("a");
+            akey.append(String.withU32(k));
+            _sBufVar.set((Hashable*)akey, (Object*)Number.withU32(av));
+            iface.add((Object*)Number.withU32(av));
             }
 
         // The kernel function.
