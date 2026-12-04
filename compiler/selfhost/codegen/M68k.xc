@@ -4520,7 +4520,12 @@ class M68k
             _out.appendCString("\tmove.l\td0,a0\n\tmove.w\t6(sp),(a0)\n\tmove.w\t10(sp),2(a0)\n\tmove.l\t12(sp),4(a0)\n");
             _out.appendCString("\tclr.l\t8(a0)\n\tmove.w\t#1,12(a0)\n\tadd.l\t#14,d0\n\tmove.l\td0,a1\n.xa_zl:\n");
             _out.appendCString("\ttst.l\td2\n\tbeq.s\t.xa_done\n\tclr.b\t(a1)+\n\tsubq.l\t#1,d2\n\tbra.s\t.xa_zl\n");
-            _out.appendCString(".xa_done:\n\trts\n.xa_fail:\n\tmoveq\t#0,d0\n\trts\n\n");
+            // A Malloc with no room (#925) stops the program, as the other
+            // targets do, instead of returning an object at address 0: the
+            // message through Cconws, then Pterm with ENSMEM (-39). As the
+            // reference.
+            _out.appendCString(".xa_done:\n\trts\n");
+            _out.appendCString(".xa_fail:\n\tlea\t.xa_oom,a0\n\tmove.l\ta0,-(sp)\n\tmove.w\t#9,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n\tmove.w\t#$FFD9,-(sp)\n\tmove.w\t#$4C,-(sp)\n\ttrap\t#1\n.xa_oom:\n\t.dc.b\t$78,$63,$63,$3A,$20,$6F,$75,$74,$20,$6F,$66,$20\n\t.dc.b\t$6D,$65,$6D,$6F,$72,$79,$0D,$0A,$00\n\t.even\n\n");
             }
         bool usesWeak = usesHelper(String.withCString("__xtc_weak_register")) || usesHelper(String.withCString("__xtc_weak_unregister"));
         if (usesHelper(String.withCString("_xtc_dealloc")))
