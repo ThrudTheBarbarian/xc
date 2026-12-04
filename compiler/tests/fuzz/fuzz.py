@@ -1674,6 +1674,14 @@ def run_backend(spec, src, workdir, timeout=20):
     runTimeout = timeout * 6 if (name in SLOW or "win64" in name) else timeout
     try:
         rr = subprocess.run(rargv, capture_output=True, timeout=runTimeout, text=True, cwd=ROOT)
+        # Wine ends every process from wineserver with a SIGKILL as part of
+        # ExitProcess; under load that kill can land before the process's own
+        # exit, and a clean run reports -9 (caught with a signal_generate
+        # tracepoint: the sender is always wineserver). A real crash fails
+        # the same way again; a lost race does not, so a -9 under wine gets
+        # one more run.
+        if rr.returncode == -9 and "win64" in name:
+            rr = subprocess.run(rargv, capture_output=True, timeout=runTimeout, text=True, cwd=ROOT)
     except subprocess.TimeoutExpired:
         return ("timeout", "run-timeout (likely infinite loop)")
     # xt6502's exit code is the ACCUMULATOR at the final BRK — sim6502.c calls it
