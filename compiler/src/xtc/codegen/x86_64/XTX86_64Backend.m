@@ -7856,7 +7856,10 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
             [out appendFormat:@"\tpcmpeqd\txmm0, xmm0\n\tpxor\t%@, xmm0\n", d]; // ^ all-ones
         return;
         }
-    // widen pairwise add: u8→u16 (pmaddubsw) or u16→u32 (pmaddwd)
+    // widen pairwise add: u8→u16 (pmaddubsw, which multiplies unsigned bytes),
+    // u16→u32 as each dword's high half shifted down plus its low half
+    // (pmaddwd multiplies signed words: a u16 of 0x8000 or more would add as
+    // negative)
     case XTIROpVAddLP:
         {
         if (!res || ops.count < 1 || ops[0].kind != XTIROperandKindUse || !sVec[@(ops[0].valueId)] || !sVec[@(res.valueId)])
@@ -7867,6 +7870,13 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
         // 256 and 512 bits (bug 644): the VEX/EVEX three-operand forms, the +1
         // constant built in ymm0/zmm0 (all-ones: vpcmpeqd, or vpternlogd 0xff
         // for a zmm, which vpcmpeqd cannot write).
+        if (iw != 1 && ([d hasPrefix:@"ymm"] || [d hasPrefix:@"zmm"]))
+            {
+            NSString* k = [d hasPrefix:@"zmm"] ? @"zmm0" : @"ymm0";
+            [out appendFormat:@"\tvpsrld\t%@, %@, 16\n\tvpslld\t%@, %@, 16\n\tvpsrld\t%@, %@, 16\n\tvpaddd\t%@, %@, %@\n",
+                              k, a, d, a, d, d, d, d, k];
+            return;
+            }
         if ([d hasPrefix:@"ymm"] || [d hasPrefix:@"zmm"])
             {
             BOOL z = [d hasPrefix:@"zmm"];
@@ -7889,6 +7899,8 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
                 [out appendFormat:@"\tvpmaddwd\t%@, %@, %@\n", d, a, k];
             return;
             }
+        if (iw != 1)
+            [out appendFormat:@"\tmovdqa\txmm0, %@\n\tpsrld\txmm0, 16\n", a];
         if (![d isEqualToString:a])
             [out appendFormat:@"\tmovdqa\t%@, %@\n", d, a];
         // u8 pairs → u16 : pmaddubsw with +1 bytes (xmm0)
@@ -7897,12 +7909,9 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
             [out appendString:@"\tpcmpeqd\txmm0, xmm0\n\tpabsb\txmm0, xmm0\n"]; // 0x01×16
             [out appendFormat:@"\tpmaddubsw\t%@, xmm0\n", d];
             }
-        // u16 pairs → u32 : pmaddwd with +1 words (xmm0)
+        // u16 pairs → u32 : the low halves, plus the high ones in xmm0
         else
-            {
-            [out appendString:@"\tpcmpeqd\txmm0, xmm0\n\tpsrlw\txmm0, 15\n"]; // 0x0001×8
-            [out appendFormat:@"\tpmaddwd\t%@, xmm0\n", d];
-            }
+            [out appendFormat:@"\tpslld\t%@, 16\n\tpsrld\t%@, 16\n\tpaddd\t%@, xmm0\n", d, d, d];
         return;
         }
 
