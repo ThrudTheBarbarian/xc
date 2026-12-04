@@ -2295,6 +2295,13 @@ class ParMMScan
                     }
                 continue;
                 }
+            // `guardhi=<most items a run may end at>` (#16).
+            if (g.hasPrefix(String.withCString("r:")))
+                {
+                words.appendCString(" guardhi=");
+                words.append(g.substringBytes((u32)2, g.byteLength() - (u32)2));
+                continue;
+                }
             u32 c1 = (u32)0;
             i64 sl = (i64)0;
             while (c1 < g.byteLength() && g.byteAt(c1) != (u8)':')
@@ -3340,6 +3347,337 @@ class ParMMScan
         return false;
         }
 
+    // Rows (#16): whether op indexes K * i + j, i the item and j an inner
+    // loop's counter that stays in [0, K) wherever block at uses it, so that
+    // each item touches only its own row of K elements. The row length K
+    // (above 0), else 0. *needHi is 0 when that holds for any run, else the
+    // most items a run may end at (hi, guardhi=): with j below i, the row
+    // holds j only while i is at most K. As the reference's rowStripe.
+    final i64 parRowStripe(IRFunc* f, IROperand* op, IRValue* iv, Map* def, Map* phiBlk, IRBlock* at, i64* needHi)
+        {
+        needHi[0] = (i64)0;
+        IRInsn* d = parStripExt(op, def);
+        if (d == (IRInsn*)0 || !d.isOp(opAdd) || d.ops().count() != (u32)2)
+            return (i64)0;
+        for (u32 s = (u32)0; s < (u32)2; s = s + (u32)1)
+            {
+            ParIdx* b = parIndex((IROperand*)d.ops().get(s), iv, def, (u32)0);
+            if (!b.affine || b.k <= (i64)0 || b.c != (i64)0)
+                continue;
+            i64 hiMax = parRowCounter(f, (IROperand*)d.ops().get((u32)1 - s), iv, def, phiBlk, at, b.k);
+            if (hiMax < (i64)0)
+                continue;
+            needHi[0] = hiMax;
+            return b.k;
+            }
+        return (i64)0;
+        }
+
+    // Whether op is an inner loop's counter that is in [0, K) wherever block
+    // at uses it: a phi of its loop's header, from a constant no less than 0,
+    // stepped by a positive constant, the header's test `phi < B` (unsigned
+    // or signed) with B a constant no more than K, or the item i itself. And
+    // at is reached only through that test's true edge: the body's one way
+    // in, at is not reached without it, and not again from the loop's exit
+    // without it. -1 when not; 0 for a constant B; K + 1 for B the item, the
+    // most a run's end may be.
+    final i64 parRowCounter(IRFunc* f, IROperand* op, IRValue* iv, Map* def, Map* phiBlk, IRBlock* at, i64 K)
+        {
+        IRInsn* ph = parStripExt(op, def);
+        if (ph == (IRInsn*)0 || !ph.isOp(opPhi) || ph.ops().count() != (u32)4 || ph.res() == (IRValue*)0 || ph.res() == iv)
+            return (i64)-1;
+        IRValue* pv = ph.res();
+        IRBlock* H = (IRBlock*)phiBlk.get((Hashable*)String.withU32(pv.seq()));
+        if (H == (IRBlock*)0)
+            return (i64)-1;
+        bool started = false;
+        bool stepped = false;
+        for (u32 e = (u32)0; e < (u32)2; e = e + (u32)1)
+            {
+            IROperand* ev = (IROperand*)ph.ops().get(e * (u32)2 + (u32)1);
+            i64 sv = (i64)0;
+            if (parImmOf(ev, def, &sv))
+                {
+                if (sv < (i64)0)
+                    return (i64)-1;
+                started = true;
+                continue;
+                }
+            IRInsn* ed = parStripExt(ev, def);
+            if (ed != (IRInsn*)0 && ed.isOp(opConst) && ((IROperand*)ed.ops().get((u32)0)).kind() == (u8)OPK_IMMI)
+                {
+                if (((IROperand*)ed.ops().get((u32)0)).imm() < (i64)0)
+                    return (i64)-1;
+                started = true;
+                continue;
+                }
+            i64 st = (i64)0;
+            if (ed != (IRInsn*)0 && ed.isOp(opAdd) && ed.ops().count() == (u32)2
+                && ((IROperand*)ed.ops().get((u32)0)).kind() == (u8)OPK_USE && ((IROperand*)ed.ops().get((u32)0)).val() == pv
+                && parImmExt((IROperand*)ed.ops().get((u32)1), def, &st) && st > (i64)0)
+                {
+                stepped = true;
+                continue;
+                }
+            return (i64)-1;
+            }
+        if (!started || !stepped)
+            return (i64)-1;
+        IRInsn* t = H.term();
+        if (t == (IRInsn*)0 || !t.isOp(opCondBranch) || t.ops().count() < (u32)3)
+            return (i64)-1;
+        IROperand* c0 = (IROperand*)t.ops().get((u32)0);
+        IROperand* tOp = (IROperand*)t.ops().get((u32)1);
+        IROperand* fOp = (IROperand*)t.ops().get((u32)2);
+        if (c0.kind() != (u8)OPK_USE || tOp.kind() != (u8)OPK_BLOCK || fOp.kind() != (u8)OPK_BLOCK)
+            return (i64)-1;
+        IRInsn* g = (IRInsn*)def.get((Hashable*)String.withU32(c0.val().seq()));
+        if (g == (IRInsn*)0 || !g.isOp(opICmp) || g.ops().count() < (u32)2 || g.pred() == (String*)0)
+            return (i64)-1;
+        if (!(g.pred().equals(String.withCString("ULT")) || g.pred().equals(String.withCString("SLT"))))
+            return (i64)-1;
+        IROperand* g0 = (IROperand*)g.ops().get((u32)0);
+        if (g0.kind() != (u8)OPK_USE || g0.val() != pv)
+            return (i64)-1;
+        IROperand* bo = (IROperand*)g.ops().get((u32)1);
+        i64 res = (i64)-1;
+        i64 bc = (i64)0;
+        if (parImmOf(bo, def, &bc))
+            {
+            if (bc > K)
+                return (i64)-1;
+            res = (i64)0;
+            }
+        else if (bo.kind() == (u8)OPK_USE && bo.val() == iv)
+            res = K + (i64)1;
+        else
+            {
+            IRInsn* bd = parStripExt(bo, def);
+            if (bd != (IRInsn*)0 && bd.isOp(opConst) && ((IROperand*)bd.ops().get((u32)0)).kind() == (u8)OPK_IMMI)
+                {
+                if (((IROperand*)bd.ops().get((u32)0)).imm() > K)
+                    return (i64)-1;
+                res = (i64)0;
+                }
+            else if (parIsValue(bo, iv, def))
+                res = K + (i64)1;
+            else
+                return (i64)-1;
+            }
+        IRBlock* T = tOp.blk();
+        IRBlock* F = fOp.blk();
+        if (T == H || F == T)
+            return (i64)-1;
+        // The body's one way in is the true edge.
+        for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)f.blocks().get(b);
+            if (bb != H && parBranchesTo(bb, T))
+                return (i64)-1;
+            }
+        if (parReachesAvoiding(f, (IRBlock*)f.blocks().get((u32)0), T, at)
+            || parReachesAvoiding(f, F, T, at))
+            return (i64)-1;
+        return res;
+        }
+
+    // A constant, through width changes (xc writes 1 as a byte, widened).
+    final bool parImmExt(IROperand* op, Map* def, i64* v)
+        {
+        if (parImmOf(op, def, v))
+            return true;
+        IRInsn* d = parStripExt(op, def);
+        if (d == (IRInsn*)0 || !d.isOp(opConst) || d.ops().count() == (u32)0 || ((IROperand*)d.ops().get((u32)0)).kind() != (u8)OPK_IMMI)
+            return false;
+        v[0] = ((IROperand*)d.ops().get((u32)0)).imm();
+        return true;
+        }
+
+    // Whether op is v, through width changes and copies.
+    final bool parIsValue(IROperand* op, IRValue* v, Map* def)
+        {
+        IROperand* o = op;
+        for (u32 g = (u32)0; g < (u32)4; g = g + (u32)1)
+            {
+            if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+                return false;
+            if (o.val() == v)
+                return true;
+            IRInsn* d = (IRInsn*)def.get((Hashable*)String.withU32(o.val().seq()));
+            if (d == (IRInsn*)0 || !(d.isOp(opZExt) || d.isOp(opSExt) || d.isOp(opCopy)) || d.ops().count() == (u32)0)
+                return false;
+            o = (IROperand*)d.ops().get((u32)0);
+            }
+        return false;
+        }
+
+    // Whether block b's terminator can go to t.
+    final bool parBranchesTo(IRBlock* b, IRBlock* t)
+        {
+        IRInsn* tm = b.term();
+        if (tm == (IRInsn*)0)
+            return false;
+        for (u32 i = (u32)0; i < tm.ops().count(); i = i + (u32)1)
+            {
+            IROperand* o = (IROperand*)tm.ops().get(i);
+            if (o.kind() == (u8)OPK_BLOCK && o.blk() == t)
+                return true;
+            }
+        return false;
+        }
+
+    // Whether target is reached from start by a path that does not enter
+    // avoid (start itself counts; a start that is avoid reaches nothing).
+    final bool parReachesAvoiding(IRFunc* f, IRBlock* start, IRBlock* avoid, IRBlock* target)
+        {
+        if (start == avoid || target == avoid)
+            return false;
+        Set* seen = new Set();
+        Array* work = new Array();
+        seen.add((Hashable*)start.name());
+        work.add((Object*)start);
+        for (u32 w = (u32)0; w < work.count(); w = w + (u32)1)
+            {
+            IRBlock* b = (IRBlock*)work.get(w);
+            if (b == target)
+                return true;
+            IRInsn* tm = b.term();
+            if (tm == (IRInsn*)0)
+                continue;
+            for (u32 i = (u32)0; i < tm.ops().count(); i = i + (u32)1)
+                {
+                IROperand* o = (IROperand*)tm.ops().get(i);
+                if (o.kind() != (u8)OPK_BLOCK || o.blk() == avoid || seen.contains((Hashable*)o.blk().name()))
+                    continue;
+                seen.add((Hashable*)o.blk().name());
+                work.add((Object*)o.blk());
+                }
+            }
+        return false;
+        }
+
+    // The buffers of a one-dimensional block every access of which stays in
+    // the item's own row (#16): K * i + j (parRowStripe), or K * i + c with c
+    // in [0, K), with one K for the buffer. Buffer -> K. A row an inner
+    // counter bounded by i holds needs the run to end by K + 1: a guardhi=
+    // word, the smallest such, in the block's guard list (when it has one).
+    // As the reference's rowBuffers.
+    final Map* parRowBuffers(IRFunc* f, IRValue* iv, IRValue* selfVal, Array* ivars, Map* def, Set* arrBufs)
+        {
+        Map* rows = new Map();
+        for (u32 j = (u32)0; j < ivars.count(); j = j + (u32)1)
+            {
+            String* n = (String*)ivars.get(j);
+            if (n.equals(String.withCString("par$w")) || n.equals(String.withCString("par$d")))
+                return rows;
+            }
+        Map* phiBlk = new Map();
+        for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)f.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.phis().count(); i = i + (u32)1)
+                {
+                IRInsn* ph = (IRInsn*)bb.phis().get(i);
+                if (ph.res() != (IRValue*)0)
+                    phiBlk.set((Hashable*)String.withU32(ph.res().seq()), (Object*)bb);
+                }
+            }
+        Map* kOf = new Map();       // buffer -> K, or 0 once any access is not a row's
+        Map* hiOf = new Map();      // buffer -> the smallest run end its rows need
+        bool anyStripe = false;
+        for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)f.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* ip = (IRInsn*)bb.insns().get(i);
+                u16 oc = ip.opc();
+                if (!(oc == opStore || oc == opStoreVolatile || oc == opLoad || oc == opLoadVolatile) || ip.ops().count() == (u32)0)
+                    continue;
+                IROperand* a0 = (IROperand*)ip.ops().get((u32)0);
+                if (a0.kind() != (u8)OPK_USE)
+                    continue;
+                IRInsn* ea = (IRInsn*)def.get((Hashable*)String.withU32(a0.val().seq()));
+                if (ea == (IRInsn*)0 || !ea.isOp(opElementAddr) || ea.ops().count() < 2)
+                    continue;
+                String* buf = parBufferOf((IROperand*)ea.ops().get((u32)0), selfVal, ivars, def);
+                if (buf == (String*)0 || arrBufs.contains((Hashable*)buf))
+                    continue;
+                Number* had = (Number*)kOf.get((Hashable*)buf);
+                if (had != (Number*)0 && had.asI64() == (i64)0)
+                    continue;
+                i64 k = (i64)0;
+                i64 hi = (i64)0;
+                bool stripe = false;
+                if (f4IndexOf(ea.res()) == (IRValue*)0)
+                    {
+                    IROperand* idx = (IROperand*)ea.ops().get((u32)1);
+                    k = parRowStripe(f, idx, iv, def, phiBlk, bb, &hi);
+                    stripe = k > (i64)0;
+                    if (!stripe)
+                        {
+                        ParIdx* px = parIndex(idx, iv, def, (u32)0);
+                        if (px.affine && px.k > (i64)0 && px.c >= (i64)0 && px.c < px.k)
+                            k = px.k;
+                        }
+                    }
+                if (k <= (i64)0 || (had != (Number*)0 && had.asI64() != k))
+                    {
+                    kOf.set((Hashable*)buf, (Object*)Number.withI64((i64)0));
+                    continue;
+                    }
+                kOf.set((Hashable*)buf, (Object*)Number.withI64(k));
+                if (stripe)
+                    {
+                    anyStripe = true;
+                    hiOf.set((Hashable*)(String.withFormat("%s+", buf.cString())), (Object*)Number.with((u32)1));
+                    }
+                if (hi > (i64)0)
+                    {
+                    Number* h0 = (Number*)hiOf.get((Hashable*)buf);
+                    if (h0 == (Number*)0 || hi < h0.asI64())
+                        hiOf.set((Hashable*)buf, (Object*)Number.withI64(hi));
+                    }
+                }
+            }
+        if (!anyStripe)
+            return rows;
+        i64 runHi = (i64)0;
+        Array* bufs = kOf.allKeys();
+        for (u32 q = (u32)0; q < bufs.count(); q = q + (u32)1)
+            {
+            String* buf = (String*)bufs.get(q);
+            i64 k = ((Number*)kOf.get((Hashable*)buf)).asI64();
+            // Only a buffer with a row access proper: one written at K * i
+            // + c alone is the plain affine case already.
+            if (k <= (i64)0 || hiOf.get((Hashable*)(String.withFormat("%s+", buf.cString()))) == (Object*)0)
+                continue;
+            Number* h = (Number*)hiOf.get((Hashable*)buf);
+            if (h != (Number*)0)
+                {
+                if (_parGuardList == (Array*)0)
+                    continue;
+                if (runHi == (i64)0 || h.asI64() < runHi)
+                    runHi = h.asI64();
+                }
+            rows.set((Hashable*)buf, (Object*)Number.withI64(k));
+            }
+        if (runHi > (i64)0)
+            {
+            String* g = String.withFormat("r:%ld", runHi);
+            bool have = false;
+            for (u32 q = (u32)0; q < _parGuardList.count(); q = q + (u32)1)
+                if (((String*)_parGuardList.get(q)).hasPrefix(String.withCString("r:")))
+                    {
+                    have = true;
+                    _parGuardList.set(q, (Object*)g);
+                    }
+            if (!have)
+                _parGuardList.add((Object*)g);
+            }
+        return rows;
+        }
+
     final String* parDependence(IRFunc* f, Array* ivars)
         {
         _parF4Pair = (i32)-1;
@@ -3409,6 +3747,7 @@ class ParMMScan
         // f4 arrays: their elements are tested, not their bytes; a write the
         // chunks cannot keep apart (two to a byte) is a dependence.
         String* f4Why = (String*)0;
+        Map* rowsOf = parRowBuffers(f, iv, selfVal, ivars, def, arrBufs);
         for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
             {
             IRBlock* bb = (IRBlock*)f.blocks().get(b);
@@ -3434,6 +3773,11 @@ class ParMMScan
                 ParIdx* px = parIndex(idxOp, iv, def, (u32)0);
                 if (!px.affine)
                     px = parGridIndex(idxOp, iv, selfVal, ivars, def);
+                // A buffer every access of which stays in the item's row of K
+                // elements (#16): each access counts as the row's start.
+                Number* rowK = f4i == (IRValue*)0 ? (Number*)rowsOf.get((Hashable*)buf) : (Number*)0;
+                if (rowK != (Number*)0)
+                    px = ParIdx.of(true, rowK.asI64(), (i64)0);
                 bool af = px.affine; i64 k = px.k; i64 c = px.c;
                 // An f4 write: two elements share each byte, so the chunks
                 // must start on one parity of k * i + c (k odd); one every item
