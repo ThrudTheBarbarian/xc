@@ -2269,7 +2269,12 @@
             IRValue* cv = new IRValue(laneTy);
             IRInsn* ci = IRInsn.with(String.withCString("Const"));
             ci.setRes(cv);
-            ci.add(IROperand.immI(k, laneTy));
+            // vecConst reads 32 bits signed; a u32 lane's constant is the
+            // unsigned value it is, as in vecSplatConst.
+            i64 kw = (i64)k;
+            if (kw < (i64)0 && IRType.is(laneTy, tyU32))
+                kw = kw + (i64)4294967296;
+            ci.add(IROperand.immI(kw, laneTy));
             PH.insns().add((Object*)ci);
             scalar = IROperand.useVal(cv);
             }
