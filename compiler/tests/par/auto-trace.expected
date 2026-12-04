@@ -98,6 +98,17 @@ par-auto-trace: par_auto_pointer_arg.xc:89 lifted rule=block form=range name=par
 par-auto-trace: par_auto_pointer_arg.xc:95 lifted rule=block form=range name=par_auto_pointer_arg.xc:95 reds=- grid=1 impl=4
 par-auto-trace: par_auto_pointer_arg.xc:101 lifted rule=block form=range name=par_auto_pointer_arg.xc:101+par_auto_pointer_arg.xc:103+par_auto_pointer_arg.xc:105 reds=+:s1,+:s2,+:s3 grid=1 impl=5
 par-auto-trace: par_auto_pointer_arg.xc:107 serial rule=serial form=for name=- reds=- grid=- impl=-
+par-auto-trace: par_auto_rows.xc:19 serial rule=serial form=range name=- reds=- grid=- impl=-
+par-auto-trace: par_auto_rows.xc:25 serial rule=serial form=range name=- reds=- grid=- impl=-
+par-auto-trace: par_auto_rows.xc:30 serial rule=serial form=range name=- reds=- grid=- impl=-
+par-auto-trace: par_auto_rows.xc:31 serial rule=serial form=range name=- reds=- grid=- impl=-
+par-auto-trace: par_auto_rows.xc:35 serial rule=serial form=range name=- reds=- grid=- impl=-
+par-auto-trace: par_auto_rows.xc:38 lifted rule=block form=range name=par_auto_rows.xc:38 reds=- grid=1 impl=0
+par-auto-trace: par_auto_rows.xc:43 lifted rule=block form=range name=par_auto_rows.xc:43 reds=- grid=1 impl=1
+par-auto-trace: par_auto_rows.xc:52 lifted rule=block form=range name=par_auto_rows.xc:52 reds=- grid=1 impl=2
+par-auto-trace: par_auto_rows.xc:59 lifted rule=block form=range name=par_auto_rows.xc:59 reds=- grid=1 impl=3
+par-auto-trace: par_auto_rows.xc:65 lifted rule=block form=range name=par_auto_rows.xc:65 reds=- grid=1 impl=4
+par-auto-trace: par_auto_rows.xc:71 lifted rule=block form=range name=par_auto_rows.xc:71 reds=- grid=2 impl=5
 par-auto-trace: par_auto_simd.xc:23 serial rule=outer-write form=range name=- reds=- grid=- impl=-
 par-auto-trace: par_auto_simd.xc:37 lifted rule=block form=range name=par_auto_simd.xc:37 reds=- grid=1 impl=0
 par-auto-trace: par_auto_simd.xc:42 serial rule=small form=range name=- reds=- grid=- impl=-
