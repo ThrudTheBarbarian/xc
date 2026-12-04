@@ -648,27 +648,45 @@ class Par
     // The GPU still opening in the background (#230), before a block's run
     // asks for it: the run waits for it, so its device (and the hardware key
     // its learned choices are kept under) and its results are those of any
-    // other run (owner, 2026-11-30). False: the caller goes on with the run.
-    static bool warmGate(ParChunk* proto, i64 lo, i64 hi)
+    // other run (owner, 2026-11-30); except where auto's choices for this
+    // size, kept under the last run's hardware key, are the CPU anyway
+    // (ParDevice.warmCpuFits): that run starts on the CPU at once, as it
+    // would with the GPU open. 0: go on with the run; 2: run it on the CPU.
+    static i32 warmGate(ParChunk* proto, i64 lo, i64 hi)
         {
 #if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
         if (_xt_atomic_cas_i32((pointer)&gParWarmState, (i32)1, (i32)1) != (i32)1)
-            return false;
+            return (i32)0;
+        if (ParDevice.warmCpuFits(proto, hi - lo))
+            {
+            if (ParDevice.reporting())
+                Log.info("par: %s: runs on the CPU while the GPU opens (its choice at this size)", proto.parName());
+            return (i32)2;
+            }
+#endif
+        Par.warmWait(proto);
+        return (i32)0;
+        }
+
+    // Waits while the GPU is still opening in the background (#230).
+    static void warmWait(ParChunk* proto)
+        {
+#if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
+        if (_xt_atomic_cas_i32((pointer)&gParWarmState, (i32)1, (i32)1) != (i32)1)
+            return;
         i64 w0 = ParDevice.nowUs();
         while (_xt_atomic_cas_i32((pointer)&gParWarmState, (i32)1, (i32)1) == (i32)1)
             _xt_thread_sleep_ms((u32)1);
         if (ParDevice.reporting())
             Log.info("par: %s: waited %ld us for the GPU to open", proto.parName(), ParDevice.nowUs() - w0);
 #endif
-        return false;
         }
 
     static void _runOwned(ParChunk* proto, i64 lo, i64 hi)
         {
         // Every way into a run passes here: none may ask for the GPU while
         // it is still opening in the background (#230).
-        if (Par.warmGate(proto, lo, hi))
-            return;
+        i32 warm = Par.warmGate(proto, lo, hi);
         ParDevice.ranClear(proto);
         // A block --par-style=auto made from a plain loop that par-check could not
         // prove independent, or that a GPU could not run: its kernel is the
@@ -744,6 +762,14 @@ class Par
             {
             if (ParDevice.reporting())
                 Log.info("par: %s: one array is passed twice and written, so it runs on the CPU", proto.parName());
+            Par.runCpu(proto, lo, hi);
+            ParDevice.ranAdd(proto, String.withCString("cpu"));
+            return;
+            }
+        // Its choice while the GPU is still opening: the CPU (warmGate). The
+        // GPU's runtime is not asked anything until it is open.
+        if (warm == (i32)2)
+            {
             Par.runCpu(proto, lo, hi);
             ParDevice.ranAdd(proto, String.withCString("cpu"));
             return;
@@ -843,8 +869,7 @@ class Par
     static void dispatch(ParChunk* proto, i64 lo, i64 hi)
         {
 #if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
-        if (Par.warmGate(proto, lo, hi))
-            return;
+        Par.warmWait(proto);
 #endif
         ParDevice.dispatchBegins(proto);
         dispatchOne(proto, lo, hi);
