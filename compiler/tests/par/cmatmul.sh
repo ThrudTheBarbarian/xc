@@ -4,8 +4,9 @@
 # arrays, mm_f32.cpp over std::vector buffers, mm_u32.cpp over std::array
 # locals. Each program is built on one thread (--par-style=cpu), where it
 # must call the kernel (its name in -S), and lifted (the default), where the
-# outliner makes functions of the loops first; both builds must print
-# clang's answer. The f32 programs sum with C's fused multiply-adds (clang's
+# nest goes to the kernel before the outliner makes functions of the loops
+# (#973), so it must call the kernel too; both builds must print clang's
+# answer. The f32 programs sum with C's fused multiply-adds (clang's
 # llvm.fmuladd), so the kernel is the one that fuses (arm64's `_fast`), and
 # mm_f32.cpp's values are not small integers: its sums round, and the bits
 # must still be clang++'s. x86-64 has no fused kernel and no integer one, so
@@ -49,7 +50,7 @@ for f in mm_f32.c mm_u32.c mm_f32.cpp mm_u32.cpp mm_new.cpp mm_alias.cpp; do
     for style in cpu auto; do
         "$XC" -q -O3 ${STD[@]+"${STD[@]}"} --par-style=$style -H . -S -o "$W/x.s" "$D/$f" > "$W/b" 2>&1 \
             || { echo "FAIL cmatmul: $f ($style) -S does not build"; grep -v warning "$W/b" | head -3; fail=1; continue; }
-        if [ -n "$want_k" ] && [ $style = cpu ]; then
+        if [ -n "$want_k" ]; then
             grep -q "$want_k" "$W/x.s" || { echo "FAIL cmatmul: $f ($style) is not recognised (no $want_k)"; fail=1; }
         else
             grep -q '__xt_x86_gemm_' "$W/x.s" && { echo "FAIL cmatmul: $f ($style) calls the x86-64 kernel, which does not fuse"; fail=1; }
