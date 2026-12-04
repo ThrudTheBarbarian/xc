@@ -7834,8 +7834,18 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
                 [out appendString:@"\tpcmpeqd\txmm1, xmm1\n\tpsllw\txmm1, 15\n"];
             else
                 [out appendString:@"\tpcmpeqd\txmm1, xmm1\n\tpslld\txmm1, 31\n"];
-            [out appendFormat:@"\tmovdqa\t%@, %@\n\tpxor\t%@, xmm1\n", d, lhs, d];
-            [out appendFormat:@"\tmovdqa\txmm0, %@\n\tpxor\txmm0, xmm1\n", rhs];
+            // The result may share rhs's register (a swapped predicate puts
+            // the vector there), so rhs is read first when it does.
+            if ([d isEqualToString:rhs] && ![d isEqualToString:lhs])
+                {
+                [out appendFormat:@"\tmovdqa\txmm0, %@\n\tpxor\txmm0, xmm1\n", rhs];
+                [out appendFormat:@"\tmovdqa\t%@, %@\n\tpxor\t%@, xmm1\n", d, lhs, d];
+                }
+            else
+                {
+                [out appendFormat:@"\tmovdqa\t%@, %@\n\tpxor\t%@, xmm1\n", d, lhs, d];
+                [out appendFormat:@"\tmovdqa\txmm0, %@\n\tpxor\txmm0, xmm1\n", rhs];
+                }
             [out appendFormat:@"\tpcmpgt%@\t%@, xmm0\n", sfx, d];
             }
         else
@@ -7846,6 +7856,13 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
                 [out appendFormat:@"\t%@\t%@, %@\n", cmp, d, rhs];
             else if (useEq && [d isEqualToString:rhs])
                 [out appendFormat:@"\t%@\t%@, %@\n", cmp, d, lhs];
+            else if ([d isEqualToString:rhs])
+                {
+                // pcmpgt is not symmetric: rhs, in the result's register,
+                // goes to xmm0 before lhs is copied over it.
+                [out appendFormat:@"\tmovdqa\txmm0, %@\n\tmovdqa\t%@, %@\n", rhs, d, lhs];
+                [out appendFormat:@"\t%@\t%@, xmm0\n", cmp, d];
+                }
             else
                 {
                 [out appendFormat:@"\tmovdqa\t%@, %@\n", d, lhs];

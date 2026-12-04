@@ -3091,9 +3091,20 @@ class X86_64
                 _out.appendCString("\tpcmpeqd\txmm1, xmm1\n\tpsllw\txmm1, 15\n");
             else
                 _out.appendCString("\tpcmpeqd\txmm1, xmm1\n\tpslld\txmm1, 31\n");
-            _out.appendFormat("\tmovdqa\t%s, %s\n\tpxor\t%s, xmm1\n",
-                              d.cString(), lhs.cString(), d.cString());
-            _out.appendFormat("\tmovdqa\txmm0, %s\n\tpxor\txmm0, xmm1\n", rhs.cString());
+            // The result may share rhs's register (a swapped predicate puts
+            // the vector there), so rhs is read first when it does.
+            if (d.equals(rhs) && !d.equals(lhs))
+                {
+                _out.appendFormat("\tmovdqa\txmm0, %s\n\tpxor\txmm0, xmm1\n", rhs.cString());
+                _out.appendFormat("\tmovdqa\t%s, %s\n\tpxor\t%s, xmm1\n",
+                                  d.cString(), lhs.cString(), d.cString());
+                }
+            else
+                {
+                _out.appendFormat("\tmovdqa\t%s, %s\n\tpxor\t%s, xmm1\n",
+                                  d.cString(), lhs.cString(), d.cString());
+                _out.appendFormat("\tmovdqa\txmm0, %s\n\tpxor\txmm0, xmm1\n", rhs.cString());
+                }
             _out.appendFormat("\tpcmpgt%s\t%s, xmm0\n", sfx.cString(), d.cString());
             }
         else
@@ -3107,6 +3118,13 @@ class X86_64
             else if (useEq && d.equals(rhs))
                 {
                 _out.appendFormat("\t%s\t%s, %s\n", cmp.cString(), d.cString(), lhs.cString());
+                }
+            else if (d.equals(rhs))
+                {
+                // pcmpgt is not symmetric: rhs, in the result's register,
+                // goes to xmm0 before lhs is copied over it.
+                _out.appendFormat("\tmovdqa\txmm0, %s\n\tmovdqa\t%s, %s\n", rhs.cString(), d.cString(), lhs.cString());
+                _out.appendFormat("\t%s\t%s, xmm0\n", cmp.cString(), d.cString());
                 }
             else
                 {
