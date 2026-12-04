@@ -864,6 +864,10 @@ void parAutoGoals(XTASTNode* n, NSInteger g)
     if ([n isKindOfClass:[XTIfNode class]])
         {
         XTIfNode* i = (XTIfNode*)n;
+        // A min or max array update counts its two uses of the array (#143).
+        NSString* mk = parMinMaxKey(n);
+        if (mk)
+            [self pfwCount:@"updates" name:mk by:2];
         [self pfwNode:i.condition];
         [self pfwNode:i.thenBlock];
         [self pfwNode:i.elseBlock];
