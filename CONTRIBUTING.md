@@ -17,8 +17,8 @@ happens after you open a pull request.
 ## The contributor licence agreement
 
 Before your first pull request can be merged, you sign the
-[contributor licence agreement](CLA.md) once. A bot asks you on that pull
-request, and you sign by replying with one comment:
+[contributor licence agreement](CLA.md) once. You sign by adding one
+comment to that pull request:
 
 > I have read the Contributor Licence Agreement and I sign it
 
