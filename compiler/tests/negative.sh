@@ -13,7 +13,7 @@ L=$(mktemp -d "${TMPDIR:-/tmp}/negative.XXXX")
 pass=0; fail=0
 # `// xtc: error "…"`: the build must fail and say so. `// xtc: warn "…"` (one
 # or more): the build must succeed and each warning must appear; `// xtc:
-# nowarn "…"`: and this text must not. `// xtc: target <t>`: built for that
+# nowarn "…"`: and this text must not (on an error fixture too). `// xtc: target <t>`: built for that
 # target instead of $A.
 for f in tests/fixtures/negative/*.xc; do
     b=$(basename "$f" .xc)
@@ -30,7 +30,19 @@ for f in tests/fixtures/negative/*.xc; do
     if [ -n "$want" ]; then
         if [ $rc = 0 ]; then echo "FAIL $b: compiled, expected: $want"; fail=$((fail + 1)); continue; fi
         if grep -qF -- "$want" "$L/$b.out"; then
-            pass=$((pass + 1))
+            # `// xtc: nowarn "…"` on an error fixture: text that must not
+            # appear alongside the error (a knock-on message, say).
+            extra=
+            while IFS= read -r nw; do
+                [ -n "$nw" ] && grep -qF -- "$nw" "$L/$b.out" && extra="$nw"
+            done <<EOF
+$nowarns
+EOF
+            if [ -n "$extra" ]; then
+                echo "FAIL $b: also reported: $extra"; fail=$((fail + 1))
+            else
+                pass=$((pass + 1))
+            fi
         else
             echo "FAIL $b: refused with another message; expected: $want"; sed -n 1,3p "$L/$b.out" | cut -c1-160; fail=$((fail + 1))
         fi

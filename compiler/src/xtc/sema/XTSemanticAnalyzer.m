@@ -131,6 +131,7 @@ static int xtVersionGT(NSString* a, NSString* b)
         _addressTakenFunctions = [NSMutableSet set];
         _externalFunctions = [NSMutableSet set];
         _recursiveFunctions = [NSMutableSet set];
+        _undefinedIdents = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
         _overriddenMethodLabels = [NSMutableSet set];
         _classIdsByName = [NSMutableDictionary dictionary];
         _virtualSlotByLabel = [NSMutableDictionary dictionary];

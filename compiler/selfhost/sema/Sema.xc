@@ -97,6 +97,7 @@ class Sema
     bool _rangeIsInitialiser; // inside an ARRAY declaration's initialiser,
                               // the one position a range survives the parser
     Array* _errors;           // of String@
+    Array* _undefinedIdents;  // of Node*: names already reported undefined
     // Tensor expressions (tensorExprBinary and the rest): the nodes that made
     // trees, their trees, whether a larger tree took each in; the kernels the
     // driver has had the parse write; tensorPair's two element types.
@@ -178,6 +179,7 @@ class Sema
         _classDecls = new Array();
         _functions = new Map();
         _errors = new Array();
+        _undefinedIdents = new Array();
         _warnings = new Array();
         _rangeIsInitialiser = false;
         _migrateBase = (String*)0;
@@ -590,8 +592,38 @@ class Sema
     // a 16-bit float; anything else needs a cast. A compound assignment gives
     // the slot its operation's result. An f64 slot takes a literal from its
     // digits. As the reference's checkPackFlow:to:compound:.
+    // An integer reaching a class- or protocol-pointer slot (a declaration,
+    // an assignment, a return, an argument) is refused (#897): `Box* b = n`
+    // made an object pointer of a number, and `new Holder(5)` against
+    // init(Box* b) passed one. A literal 0 stays the null pointer, nil is
+    // nil, and an integer the slot boxes (into a Number) becomes an object,
+    // so those pass. As the reference's checkIntToClass:to:.
+    void checkIntToClass(Node* e, String* want)
+        {
+        if (e == 0 || want == 0 || e.ty() == 0 || !Types.isInteger(e.ty()) || !Types.isPointer(want))
+            return;
+        if (e.kind() == (u16)nkInt && (e.nilLit() || e.num() == (i64)0))
+            return;
+        // An undefined name is already reported, and typed u8 only so the
+        // passes after it have a type: a second error about that u8 is noise.
+        // As the reference.
+        if (e.kind() == (u16)nkIdent)
+            for (u32 i = (u32)0; i < _undefinedIdents.count(); i = i + (u32)1)
+                if ((Node*)_undefinedIdents.get(i) == e)
+                    return;
+        String* tc = classNameOf(want);
+        if (tc == 0 || (_classes.get((Hashable*)tc) == 0 && _protocols.get((Hashable*)tc) == 0))
+            return;
+        if (autoboxClassFor(e.ty(), want) != 0)
+            return;
+        _errorAt(String.withFormat("'%s' does not convert to the class pointer '%s': write nil for no object, or '(%s)' before the value if it really holds one",
+                                   e.ty().cString(), want.cString(), want.cString()), e);
+        }
+
     void checkPackFlow(Node* e, String* want, bool compound)
         {
+        if (!compound)
+            checkIntToClass(e, want);
         if (f64AdoptLiteral(e, want))
             return;
         if (e == 0 || want == 0)
@@ -4344,6 +4376,7 @@ class Sema
             um.appendCString("'");
             _errorAt(um, n);
             n.setTy(String.withCString("u8"));
+            _undefinedIdents.add((Object*)n);
             return;
             }
         if (k == (u16)nkCast)
