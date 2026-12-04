@@ -12,20 +12,21 @@
 # passes.
 #
 #   [XTC_LINUX_CUDA_HOST=<host>] bash tests/par/arrayreduce-gpu.sh
-XCC=${XCC:-bin/osx/xcc-xc}
+PLAT=$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )
+XCC=${XCC:-bin/$PLAT/xcc-xc}
 RUNS=${RUNS:-20}
 LH=${XTC_LINUX_CUDA_HOST:-}
-[ -x "$XCC" ] || { echo "arrayreduce-gpu: no compiler at $XCC"; exit 2; }
-W=$(mktemp -d "${TMPDIR:-/tmp}/par-arrgpu.XXXXXX")
-trap 'rm -rf "${W:?}"' EXIT
-fail=0
-NAMES="par_array_reduce_gpu par_array_reduce par_auto_array_reduce"
 metal=0
 [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] && metal=1
 if [ $metal = 0 ] && [ -z "$LH" ]; then
     echo "arrayreduce-gpu: not macOS on Apple silicon and no XTC_LINUX_CUDA_HOST, nothing to check"
     exit 0
 fi
+[ -x "$XCC" ] || { echo "arrayreduce-gpu: no compiler at $XCC"; exit 2; }
+W=$(mktemp -d "${TMPDIR:-/tmp}/par-arrgpu.XXXXXX")
+trap 'rm -rf "${W:?}"' EXIT
+fail=0
+NAMES="par_array_reduce_gpu par_array_reduce par_auto_array_reduce"
 
 # check LEG DIR: the outputs of every run (DIR/<name>.<mode>.<run>, report
 # lines included) against the expected ones; DIR/<name>.rep is the first
