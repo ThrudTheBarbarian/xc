@@ -1051,6 +1051,52 @@ class ParDevice
         _hw = String.withFormat("%08x", hash(both.cString(), (u32)2166136261));
         if (reporting())
             Log.info("par: hardware key %s (%s)", _hw.cString(), both.cString());
+        // Kept for the next run's start, while its GPU is still opening
+        // (warmCpuFits, #230).
+        Settings* st = store();
+        if (st != (Settings*)0)
+            {
+            String* key = String.withCString("par.hw.last");
+            String* was = st.get(key);
+            if (was == (String*)0 || !was.equals(_hw))
+                {
+                st.set(key, _hw);
+                st.save();
+                }
+            }
+        }
+
+    // A run that comes while the GPU is still opening in the background
+    // (#230): whether it can start on the CPU at once rather than wait. Only
+    // where auto would choose, and its choices kept under the last run's
+    // hardware key say the CPU wins at n items (n no more than cpuUpTo): the
+    // CPU is then what a run with the GPU open would take, so the device and
+    // the results are the same. Anything else waits for the GPU as before.
+    static bool warmCpuFits(ParChunk* proto, i64 n)
+        {
+        if (_hw != (String*)0 || n <= (i64)0 || !needsHardware(proto))
+            return false;
+        Settings* st = store();
+        if (st == (Settings*)0)
+            return false;
+        String* last = st.get(String.withCString("par.hw.last"));
+        if (last == (String*)0 || last.byteLength() == (u32)0)
+            return false;
+        u32 i = slot(proto.parName());
+        String* key = keyHead("learned");
+        key.append(last);
+        key.appendCString(".");
+        key.appendCString(gParBlock[i]);
+        key.appendFormat(".%08x", hash(proto.gpuSource(), (u32)2166136261));
+        String* v = st.get(key);
+        if (v == (String*)0)
+            return false;
+        // cpuUpTo first, as readLearned reads it (-1: the CPU never wins).
+        u8* c = v.cString();
+        if (c[0] == (u8)'-')
+            return false;
+        u32 at = (u32)0;
+        return num(c, &at) >= n;
         }
 
     // The user's setting for block i: par.<block>, else par.
