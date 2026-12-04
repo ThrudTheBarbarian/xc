@@ -121,14 +121,20 @@ if clang++ --version >/dev/null 2>&1; then
     XC_C_TRACE=1 "$XC" -q -O2 -H . -o "$W/qx" "$Q" > "$W/qb" 2>&1 || { echo "FAIL c-reads: selsink.cpp does not build"; grep -v warning "$W/qb" | head -3; fail=1; }
     [ -x "$W/qx" ] && { [ "$("$W/qx")" = "$("$W/qref")" ] || { echo "FAIL c-reads: selsink.cpp gives '$("$W/qx")', clang++'s '$("$W/qref")'"; fail=1; }; }
     grep -q 'left to clang' "$W/qb" && { echo "FAIL c-reads: selsink.cpp left to clang:"; grep 'because of' "$W/qb" | head -2; fail=1; }
-    "$XC" -q -A x86_64 -O2 -H . -S -o "$W/q.s" "$Q" > "$W/qb" 2>&1 || { echo "FAIL c-reads: selsink.cpp -A x86_64 -S does not build"; fail=1; }
-    # The instructions between each select's branch and its label.
-    sunk=$(awk '/^_ZL5picks.*:$/{f=1; next} f && /^[A-Za-z_]/{exit}
-                f && /^\tj[a-z]+\t\.L_fsel_/{in_=1; next} f && /^\.L_fsel_/{in_=0}
-                f && in_ {print $1}' "$W/q.s" | tr '\n' ' ')
-    for op in subss divss; do
-        case " $sunk " in *" $op "*) ;; *) echo "FAIL c-reads: selsink.cpp's $op is not after its select's branch on x86-64 (sunk: $sunk)"; fail=1 ;; esac
-    done
+    # A cross build needs the x86-64 C++ headers; a host without them says so.
+    if "$XC" -q -A x86_64 -O2 -H . -S -o "$W/q.s" "$Q" > "$W/qb" 2>&1; then
+        # The instructions between each select's branch and its label.
+        sunk=$(awk '/^_ZL5picks.*:$/{f=1; next} f && /^[A-Za-z_]/{exit}
+                    f && /^\tj[a-z]+\t\.L_fsel_/{in_=1; next} f && /^\.L_fsel_/{in_=0}
+                    f && in_ {print $1}' "$W/q.s" | tr '\n' ' ')
+        for op in subss divss; do
+            case " $sunk " in *" $op "*) ;; *) echo "FAIL c-reads: selsink.cpp's $op is not after its select's branch on x86-64 (sunk: $sunk)"; fail=1 ;; esac
+        done
+    elif grep -q "needs that target's C headers" "$W/qb"; then
+        echo "c-reads: no x86-64 C++ headers here; selsink.cpp's x86-64 code not checked"
+    else
+        echo "FAIL c-reads: selsink.cpp -A x86_64 -S does not build"; grep -v warning "$W/qb" | head -3; fail=1
+    fi
 fi
 [ $fail = 0 ] && echo "--- c-reads: pass ---" || echo "--- c-reads: FAIL ---"
 exit $fail
