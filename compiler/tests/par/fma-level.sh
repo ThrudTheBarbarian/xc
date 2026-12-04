@@ -6,9 +6,8 @@
 # half compiles it (xcc's, or clang's for a function xcc does not read yet),
 # has a base body and an AVX2 + FMA one. So the whole program fuses on a CPU
 # with FMA and nothing does at the base level. tests/par/fma-level/level.cpp
-# has one multiply-add in a function clang compiles (a dynamic exception
-# specification) and one in a function with no loop; level.c has one that xcc
-# reads. Each must print what clang's build prints: -mfma by default on a CPU
+# has a multiply-add in a function with a loop and one in a function with no
+# loop, which the C++ build leaves to clang; level.c has one that xcc reads. Each must print what clang's build prints: -mfma by default on a CPU
 # with FMA, plain under XC_SIMD=base, and under -fsimd-clones=vector (only
 # vector functions copied) the base level's. x86-64 with FMA only; skipped
 # without clang.
@@ -36,12 +35,12 @@ for src in level.cpp level.c; do
         || { echo "FAIL fma-level: $CC does not build $src"; fail=1; continue; }
     base=$("$W/ref0"); fma=$("$W/ref1")
     [ "$base" != "$fma" ] || { echo "FAIL fma-level: $src fuses nothing under clang -mfma"; fail=1; }
-    if ! XC_C_TRACE=1 "$XC" -q -O3 $STD -H . -o "$W/x" "$F" > "$W/b" 2>&1; then
+    if ! XC_C_KEEP="$W/k" "$XC" -q -O3 $STD -H . -o "$W/x" "$F" > "$W/b" 2>&1; then
         echo "FAIL fma-level: $src does not build"; grep -v warning "$W/b" | head -3; fail=1; continue
     fi
-    # The C++ case must still have a function in clang's half.
-    if [ $src = level.cpp ] && ! grep -q 'left to clang: @_Z6clangsfffi' "$W/b"; then
-        echo "FAIL fma-level: clangs() is no longer left to clang; give the test another function xcc does not read"; fail=1
+    # The C++ case must have a multiply-add in clang's half: xccs().
+    if [ $src = level.cpp ] && ! grep -q '^define.*@_Z4xccsfff' "$W/k.rest.ll"; then
+        echo "FAIL fma-level: xccs() is not in clang's half; give the test another function clang compiles"; fail=1
     fi
     got=$("$W/x");                  [ "$got" = "$fma" ]  || { echo "FAIL fma-level: $src gives '$got', clang -mfma's '$fma'"; fail=1; }
     got=$(XC_SIMD=base "$W/x");     [ "$got" = "$base" ] || { echo "FAIL fma-level: $src at base gives '$got', clang's '$base'"; fail=1; }
