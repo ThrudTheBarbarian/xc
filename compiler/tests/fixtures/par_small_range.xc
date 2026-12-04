@@ -1,4 +1,5 @@
 //xtc-flags: target=arm64 --par-style=auto
+//xtc-na: wasm32 — the small path is the native CPU's; WebGPU would dispatch every one of its runs
 // par_small_range.xc: blocks called many times over small ranges (#957).
 // After a block's first run, a run of few items goes on the calling thread
 // without the device choice; each shape must still give what its `: serial`
@@ -6,7 +7,9 @@
 // map and sum, a written map, sum and max, arrays that overlap at shift +1
 // and -1 (the items run in order, #942), and a guarded block whose offset
 // lets its items meet (off 1) or not (off n). Integer values, so the
-// default goal cannot round them differently.
+// default goal cannot round them differently. 600 rounds visit every size
+// once (37 and 600 share no factor), few enough for XC_PAR=gpu, where each
+// run is a dispatch of its own.
 #import "Stdio.xc"
 #import "Par.xc"
 
@@ -131,7 +134,7 @@ i32 main(void)
         bad[k] = (u32)0;
     u32 h = (u32)2166136261;
     fill(&src[0], (u32)99);
-    for (u32 r in 0..3000) : serial
+    for (u32 r in 0..600) : serial
         {
         u32 n = (u32)1 + (r * (u32)37) % (u32)600;
         u32 k = r & (u32)15;
