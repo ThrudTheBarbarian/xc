@@ -1011,7 +1011,24 @@ int _xtc_simd_dirty(void* p)
     _xt_rt_unlock();
     return d;
     }
-void* _xtc_alloc_aligned(uint64_t count, uint64_t stride, void (*dealloc)(void*))
+/* A page-aligned block. On Windows, `twin` asks for the second view a CUDA
+   card copies a parked block back through (#798); only a block that may be
+   parked needs one, and the section it takes costs a mapping per allocation
+   and a fault per fresh page (#976). */
+#ifdef XT_WIN64
+/* Whether a page-aligned block gets the second view: only a process that may
+   park a block on a CUDA card needs it (#976). Page-locking a section view
+   costs the driver some 35 times what locking heap memory does (15 ms for a
+   64 MB block, against 0.4), paid at every registration, so a process that
+   never parks (residency off: a program with C in it, XC_PAR_RESIDENT=0, the
+   xcd daemon) turns it off. Blocks made before then keep theirs. */
+static int xt_twin_off;
+void _xtc_twin_set(int on)
+    {
+    xt_twin_off = !on;
+    }
+#endif
+static void* xt_alloc_aligned(uint64_t count, uint64_t stride, void (*dealloc)(void*), int twin_ok)
     {
     xt_size_check(count, stride);
     uint64_t b = count * stride;
@@ -1023,7 +1040,7 @@ void* _xtc_alloc_aligned(uint64_t count, uint64_t stride, void (*dealloc)(void*)
     uint8_t* raw = 0;
     uint8_t* payload = 0;
 #ifdef XT_WIN64
-    uint8_t* twin = xt_twin_alloc(XT_PAGE + b);
+    uint8_t* twin = twin_ok && !xt_twin_off ? xt_twin_alloc(XT_PAGE + b) : 0;
     if (twin)
         {
         raw = (uint8_t*)((uint64_t)twin | 1);
@@ -1047,6 +1064,18 @@ void* _xtc_alloc_aligned(uint64_t count, uint64_t stride, void (*dealloc)(void*)
     *(void**)(p - 8) = raw;
     xt_simd_reg(payload, count * stride);
     return payload;
+    }
+void* _xtc_alloc_aligned(uint64_t count, uint64_t stride, void (*dealloc)(void*))
+    {
+    return xt_alloc_aligned(count, stride, dealloc, 1);
+    }
+/* n bytes, page-aligned, never twinned: the C allocator's large blocks
+   (CAlloc's _xcTake), which a GPU never parks. On Windows a block allocated
+   per run, as xcd's buffers are, would otherwise map a section each time
+   (#976). */
+void* _xtc_alloc_pages(uint64_t n)
+    {
+    return xt_alloc_aligned(n, 1, 0, 0);
     }
 /* A numeric array of XT_SIMD_FROM bytes or more is page-aligned without being
    asked (par-blocks.md §3, "auto-simd"): a par block that captures it is then

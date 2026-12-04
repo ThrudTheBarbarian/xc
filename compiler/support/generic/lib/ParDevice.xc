@@ -447,6 +447,8 @@ void _xtc_simd_on_fetch(pointer code, pointer recv);
 // driver registers and copies the block there (ParCuda's parCuView) while the
 // program's view is parked.
 pointer _xtc_simd_alias(pointer p);
+// Whether a page-aligned block made from now on gets that second view (#976).
+void _xtc_twin_set(i32 on);
 #endif
 i32 _xt_atomic_cas_i32(pointer slot, i32 expected, i32 desired);
 void _xt_atomic_store_i32(pointer slot, i32 v);
@@ -2099,6 +2101,17 @@ class ParDevice
                 gParResOn = (i32)3;
             }
         return gParResOn;
+        }
+
+    // Residency off for the rest of the run, and on Windows no second views
+    // for the blocks made from now on: the xcd daemon, which never parks a
+    // block (#976).
+    static void residentOff(void)
+        {
+        gParResOn = (i32)2;
+#if OS_windows
+        _xtc_twin_set((i32)0);
+#endif
         }
 
     static bool residentOn(void)

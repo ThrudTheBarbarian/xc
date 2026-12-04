@@ -61,6 +61,9 @@ void _xt_thread_yield(void);
 // The runtime's registry (rt.c, rt-freestanding.c).
 void _xtc_simd_register(pointer p, u64 bytes);
 pointer _xtc_alloc_aligned(u64 count, u64 stride, pointer dealloc);
+#if OS_windows
+pointer _xtc_alloc_pages(u64 n);
+#endif
 void _xtc_dealloc(pointer o);
 #if !OS_macos
 pointer __libc_malloc(u64 n);
@@ -554,6 +557,10 @@ pointer _xcTake(u64 n)
     _xcLock();
 #if OS_macos
     pointer p = _xcMap(n);
+#elif OS_windows
+    // Never twinned: a large C block is not parked on a GPU, and a section
+    // per allocation cost a program that allocates per run (xcd, #976).
+    pointer p = _xtc_alloc_pages(n);
 #else
     pointer p = _xtc_alloc_aligned(n, (u64)1, (pointer)0);
 #endif

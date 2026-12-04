@@ -28,6 +28,10 @@ typedef u32 XcdTimePeriod_t(u32 ms);
 
 i32 main(void)
 {
+    // The daemon never parks a block on its GPU: residency off, and on
+    // Windows no second views for its buffers, made fresh for every run,
+    // whose registration with the CUDA driver cost some 15 ms each (#976).
+    ParDevice.residentOff();
 #if OS_windows
     // Windows rounds every short wait (Sleep, a socket wait) up to its timer
     // tick, 15.6 ms by default, and the daemon's tile loop waits 1 ms at a

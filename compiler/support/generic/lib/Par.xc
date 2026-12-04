@@ -862,6 +862,13 @@ class Par
     // program goes on, so the first block finds it open.
     static void warmUp(void)
         {
+#if OS_windows
+        // A process whose residency is off never parks a block, so its blocks
+        // need no second view, which costs every registration with the CUDA
+        // driver (#976). markPure has run by now, so the mode is final.
+        if (!ParDevice.residentOn())
+            _xtc_twin_set((i32)0);
+#endif
 #if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
         if (!ParDevice.warmUpWanted())
             return;
