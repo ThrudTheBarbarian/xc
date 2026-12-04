@@ -18,7 +18,8 @@ trap 'rm -rf "$TMP"' EXIT
 cases='ret42.xc:42 arith.xc:32 arith.xc:32:68030
        loopsum.xc:15 ifelse.xc:3 while.xc:45 fact.xc:120:68030
        muldiv.xc:196 fact.xc:120 struct_array.xc:54 class_stack.xc:3
-       heap_class.xc:42 virtual.xc:36 multiret.xc:103 float_arith.xc:10:68030 float_cmp.xc:3:68030'
+       heap_class.xc:42 virtual.xc:36 multiret.xc:103 float_arith.xc:10:68030 float_cmp.xc:3:68030
+       out_of_memory.xc:217'
 
 # The simulator runs a 68000 unless told otherwise, and a 68030 build uses
 # instructions a 68000 does not have (muls.l, divs.l), so it has to be told.
