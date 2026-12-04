@@ -976,6 +976,12 @@ asked for explicitly (see **The goal** below). A `:goal(accuracy)` on the loop,
 a `#goal accuracy` line or `-fgoal=accuracy` makes every float operation round
 as the serial loop's does, so the answer is the one the serial loop gives.
 
+In a checked build (`-fbounds-check` or `-fbounds-check=light`), a loop that
+checks its subscripts stays a loop. A failed check stops the loop on its own
+iteration, after every iteration before it, which a block's threads cannot
+promise. A `par` block written in the source still runs as written, on the
+CPU's threads, since its GPU version has no checks.
+
 ```c
 for (u32 i in 0..N)
     a[i] = (u32)3 * x[i] + y[i];            // becomes par prog.xc:1 { … }

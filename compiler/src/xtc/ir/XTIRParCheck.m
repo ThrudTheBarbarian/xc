@@ -2180,6 +2180,7 @@ static BOOL gEmitsMetal = NO;
 static BOOL gEmitsPTX = NO;
 static BOOL gEmitsSPIRV = NO;
 static BOOL gEmitsWGSL = NO;
+static BOOL gParBoundsCheck = NO;
 
 + (void)setEmitsMetal:(BOOL)on
     {
@@ -2199,6 +2200,37 @@ static BOOL gEmitsWGSL = NO;
 + (void)setEmitsSPIRV:(BOOL)on
     {
     gEmitsSPIRV = on;
+    }
+
++ (void)setBoundsCheck:(BOOL)on
+    {
+    gParBoundsCheck = on;
+    }
+
+// Whether f checks a subscript: it names a check site, the string a checked
+// build's subscript check reports (`file:line:col`). As the port's
+// parChecksSubscripts.
+static BOOL parChecksSubscripts(XTIRModule* module, XTIRFunction* f)
+    {
+    NSMutableSet<NSString*>* lits = [NSMutableSet set];
+    for (XTIRSymbol* g in module.symbols)
+        {
+        if (g.kind != XTIRSymbolKindStringLit)
+            continue;
+        NSString* t = [[NSString alloc] initWithData:g.stringBytes ?: [NSData data] encoding:NSUTF8StringEncoding];
+        while ([t hasSuffix:@"\0"])
+            t = [t substringToIndex:t.length - 1];
+        if (t && [t rangeOfString:@"^.+:[0-9]+:[0-9]+$" options:NSRegularExpressionSearch].location != NSNotFound)
+            [lits addObject:g.name];
+        }
+    if (!lits.count)
+        return NO;
+    for (XTIRBlock* b in f.blocks)
+        for (XTIRInsn* i in b.instructions)
+            for (XTIROperand* o in i.operands)
+                if (o.kind == XTIROperandKindSym && [lits containsObject:[module symbolForId:o.symbolId].name ?: @""])
+                    return YES;
+    return NO;
     }
 
 // Each block's gpuSource() returns a placeholder literal, `__XC_PAR_MSL_<n>__`;
@@ -2911,6 +2943,11 @@ static BOOL gEmitsWGSL = NO;
             // for (r) { for (i) c[i] = … } wrote all of c from every r at once.
             if (!dep && isAuto && scatter)
                 dep = [NSString stringWithFormat:@"writes %@, and two of them could write the same element", scatter];
+            // A checked build's loop that checks its subscripts stays a loop:
+            // a failed check stops it on the failing iteration, after every one
+            // before it, which threads cannot promise. Mirrored in the port.
+            if (!dep && isAuto && gParBoundsCheck && parChecksSubscripts(module, f))
+                dep = @"checks its subscripts (a -fbounds-check build), and a failed check must stop the loop on its own iteration";
             if (!dep && guards.count)
                 gParGuards[cls] = guards;
             // A tensor expression's kernel: independent by construction.

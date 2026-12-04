@@ -23,6 +23,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)setEmitsMetal:(BOOL)on;
 + (void)setEmitsPTX:(BOOL)on;
 + (void)setEmitsSPIRV:(BOOL)on;
+// -fbounds-check (full or light): --par-style=auto keeps a loop that checks
+// its subscripts a loop.
++ (void)setBoundsCheck:(BOOL)on;
 + (void)setEmitsWGSL:(BOOL)on;
 
 // NO when a block broke a rule; each such block has an error in `diag`.

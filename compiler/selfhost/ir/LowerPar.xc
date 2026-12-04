@@ -593,6 +593,13 @@ class ParMMScan
                     dep.append(_parScatter);
                     dep.appendCString(", and two of them could write the same element");
                     }
+                // A checked build's loop that checks its subscripts stays a
+                // loop: a failed check stops it on the failing iteration,
+                // after every one before it, which threads cannot promise,
+                // and the plain loop keeps its hoisted and vectorised checks.
+                // A written block still runs as written. As the reference.
+                if (dep == (String*)0 && isAuto && _boundsCheck && parChecksSubscripts(f))
+                    dep = String.withCString("checks its subscripts (a -fbounds-check build), and a failed check must stop the loop on its own iteration");
                 if (dep == (String*)0 && _parGuardList.count() > (u32)0)
                     _parGuards.set((Hashable*)cls, (Object*)_parGuardList);
                 _parGuardList = (Array*)0;
@@ -3303,6 +3310,36 @@ class ParMMScan
     // §4: a read of a buffer the block also writes must be at the element
     // this work item writes. `b[i] = b[i - 1] + …` reads another item's
     // result: that is a scan, not a par. Returns the complaint, or 0.
+    // Whether f checks a subscript: it names a check site, the string a
+    // checked build's subscript check reports (Lower.isCheckSite).
+    final bool parChecksSubscripts(IRFunc* f)
+        {
+        Map* lits = new Map();
+        for (u32 j = (u32)0; j < _m.syms().count(); j = j + (u32)1)
+            {
+            IRSymbol* sym = (IRSymbol*)_m.syms().get(j);
+            if (sym.kind() == (u8)SYM_STRINGLIT && sym.bytes() != (Array*)0 && Lower.isCheckSite(sym.bytes()))
+                lits.set((Hashable*)sym.name(), (Object*)sym);
+            }
+        if (lits.count() == (u32)0)
+            return false;
+        for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)f.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* ip = (IRInsn*)bb.insns().get(i);
+                for (u32 q = (u32)0; q < ip.ops().count(); q = q + (u32)1)
+                    {
+                    IROperand* o = (IROperand*)ip.ops().get(q);
+                    if (o.kind() == (u8)OPK_SYM && lits.get((Hashable*)o.name()) != (Object*)0)
+                        return true;
+                    }
+                }
+            }
+        return false;
+        }
+
     final String* parDependence(IRFunc* f, Array* ivars)
         {
         _parF4Pair = (i32)-1;
