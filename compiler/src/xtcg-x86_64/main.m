@@ -210,6 +210,9 @@ int main(int argc, const char* argv[])
                 {
                 x86Profile.matMulPrefix = @"__xt_x86_gemm_";
                 x86Profile.matMulSuffix = [@"_" stringByAppendingString:simdLevelName];
+                // The fused entry (C's multiply-adds, :goal(speed)): vfmadd231
+                // at the AVX tiers, multiply then add at the base tier (#993).
+                x86Profile.matMulFastSuffix = @"_fast";
                 }
             // Always run the pipeline (even -O0): the VaArgExpand pass lowers the
             // abstract VaStart/VaArg → __xtc_va_buf and runs unconditionally; the

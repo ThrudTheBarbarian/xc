@@ -121,12 +121,14 @@ whole program under `-mavx2` or `-msimd=avx512`, and under the default
 `-msimd=auto` the AVX2 and AVX-512 copies of a function that the program picks
 at load; the baseline copy rounds each operation on its own.
 
-On arm64 a matrix multiply (three nested loops that sum `a[i][k] * b[k][j]`
-into each element of the result) is one call to `xcc`'s matrix kernel, which
-fuses each multiply-add as `clang` does. Its results are bit-identical to
-`clang`'s when no input is a NaN. When one is, the result is a NaN as well, but
-its payload bits can differ from `clang`'s; ISO C leaves NaN payloads
-unspecified.
+On arm64 and x86-64 a matrix multiply (three nested loops that sum
+`a[i][k] * b[k][j]` into each element of the result) is one call to `xcc`'s
+matrix kernel, which fuses each multiply-add as `clang` does (on x86-64, at
+the AVX2 and AVX-512 levels; at the base level nothing fuses, as in `clang`'s
+default build). Its results are bit-identical to
+`clang`'s when no input is a NaN. When one is, the result is a NaN as well; on
+arm64 its payload bits can differ from `clang`'s (ISO C leaves NaN payloads
+unspecified), and on x86-64 the loop runs, so they are `clang`'s.
 
 `-ffp-contract=fast` also fuses across statements, as GCC does by default, and
 `-ffp-contract=off` fuses nothing. Under `-fgoal=accuracy` nothing is fused on

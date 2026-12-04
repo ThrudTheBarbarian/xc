@@ -2239,8 +2239,13 @@ static BOOL x86IsShift(NSString* m)
 // The k block (above): 256 rows of B, 256 x 64 columns x 4 bytes = 64 KB of
 // f32 for a two-row pass over a tile 64 columns wide.
 enum { XG_KC = 256 };
-static NSString* xtX86GemmKernel(BOOL f64, NSString* tier, NSString* sym) {
+// fused (a `_fast` name, #993): at the AVX tiers each step of a sum is one
+// vfmadd231, the vector body's and the scalar tail's alike, still in k order,
+// so each element is clang's -mfma loop's bit for bit (a NaN in A or B still
+// returns 0, and the fused loop runs). The base tier ignores it.
+static NSString* xtX86GemmKernel(BOOL f64, NSString* tier, NSString* sym, BOOL fusedAsked) {
     BOOL v512 = [tier isEqualToString:@"avx512"], v256 = [tier isEqualToString:@"avx2"];
+    BOOL fused = fusedAsked && (v512 || v256);
     NSString* R = v512 ? @"zmm" : v256 ? @"ymm" : @"xmm";    // vector register class
     NSString* W = v512 ? @"zmmword" : v256 ? @"ymmword" : @"xmmword";
     int vb = v512 ? 64 : v256 ? 32 : 16;                     // bytes per vector
@@ -2352,7 +2357,9 @@ static NSString* xtX86GemmKernel(BOOL f64, NSString* tier, NSString* sym) {
                     [o appendFormat:@"\tmovups\txmm5, [rdx+%d]\n", u * vb];
                 for (int r = 0; r < nr; r++) {
                     int bc = r == 0 ? 4 : 12, tmp = r == 0 ? 6 : 13, acc = u + 8 * r;
-                    if (v512 || v256)
+                    if (fused)
+                        [o appendFormat:@"\tvfmadd231%@\t%@%d, %@%d, %@5\n", P, R, acc, R, bc, R];
+                    else if (v512 || v256)
                         [o appendFormat:@"\tvmul%@\t%@%d, %@%d, %@5\n\tvadd%@\t%@%d, %@%d, %@%d\n",
                                         P, R, tmp, R, bc, R, P, R, acc, R, acc, R, tmp];
                     else
@@ -2381,8 +2388,12 @@ static NSString* xtX86GemmKernel(BOOL f64, NSString* tier, NSString* sym) {
             [o appendFormat:@"\txorps\txmm0, xmm0\n\tmov\trax, [rsp+16]\n\ttest\trax, rax\n\tjz\t%@_sz%d\n\tmov%@\txmm0, [%@ + rcx*%d]\n",
                             G, r, S, rowC, es];
             [o appendFormat:@"%@_sz%d:\n\tlea\trdx, [r13 + rcx*%d]\n\tcmp\trax, rbp\n\tjae\t%@_ss%d\n", G, r, es, G, r];
-            [o appendFormat:@"%@_sk%d:\n\tmov%@\txmm1, [%@ + rax*%d]\n\tmul%@\txmm1, [rdx]\n\tadd%@\txmm0, xmm1\n\tadd\trdx, r11\n\tinc\trax\n\tcmp\trax, rbp\n\tjb\t%@_sk%d\n",
-                            G, r, S, rowA, es, S, S, G, r];
+            if (fused)
+                [o appendFormat:@"%@_sk%d:\n\tmov%@\txmm1, [%@ + rax*%d]\n\tvfmadd231%@\txmm0, xmm1, [rdx]\n\tadd\trdx, r11\n\tinc\trax\n\tcmp\trax, rbp\n\tjb\t%@_sk%d\n",
+                                G, r, S, rowA, es, S, G, r];
+            else
+                [o appendFormat:@"%@_sk%d:\n\tmov%@\txmm1, [%@ + rax*%d]\n\tmul%@\txmm1, [rdx]\n\tadd%@\txmm0, xmm1\n\tadd\trdx, r11\n\tinc\trax\n\tcmp\trax, rbp\n\tjb\t%@_sk%d\n",
+                                G, r, S, rowA, es, S, S, G, r];
             [o appendFormat:@"%@_ss%d:\n\tmov%@\t[%@ + rcx*%d], xmm0\n", G, r, S, rowC, es];
         }
         [o appendFormat:@"\tinc\trcx\n\tjmp\t%@_js\n%@_in:\n", G, G];
@@ -2480,24 +2491,29 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
     // The matrix kernels the module calls (idiom-matmul): `_auto` is dispatched
     // like a vectorised function (a stub, three bodies, a table row); a fixed
     // tier is one body under the called name. Module-private.
+    // A `_fast` name is the fused kernel (C's multiply-adds, :goal(speed)):
+    // vfmadd231 at the AVX2 and AVX-512 tiers, multiply then add at the base
+    // tier, which has no FMA (#993).
     NSMutableSet<NSString*>* kernelBodies = [NSMutableSet set];
     for (NSString* et in @[ @"f32", @"f64" ])
         for (NSString* tier in @[ @"auto", @"base", @"avx2", @"avx512" ])
+            for (NSString* fz in @[ @"", @"_fast" ])
             {
-            NSString* nm = [NSString stringWithFormat:@"__xt_x86_gemm_%@_%@", et, tier];
+            BOOL fused = fz.length > 0;
+            NSString* nm = [NSString stringWithFormat:@"__xt_x86_gemm_%@_%@%@", et, tier, fz];
             if (![mod referencesSymbolNamed:nm])
                 continue;
             BOOL f64 = [et isEqualToString:@"f64"];
             if (![tier isEqualToString:@"auto"])
                 {
-                [out appendString:xtX86GemmKernel(f64, tier, nm)];
+                [out appendString:xtX86GemmKernel(f64, tier, nm, fused)];
                 continue;
                 }
             [out appendFormat:@"\t.text\n%@:\n\tjmp\tqword ptr [rip + __simd_%@]\n", nm, nm];
             for (NSString* t in @[ @"base", @"avx2", @"avx512" ])
                 {
                 NSString* body = [NSString stringWithFormat:@"%@$%@", nm, t];
-                [out appendString:xtX86GemmKernel(f64, t, body)];
+                [out appendString:xtX86GemmKernel(f64, t, body, fused)];
                 [kernelBodies addObject:body];
                 }
             [simdNames addObject:nm];
