@@ -1,8 +1,9 @@
 // par_array_reduce_gpu.xc — `:reduce(op h[])` over 32-bit integers, which has
-// a Metal version. An array of at most 16 KB is updated in a copy each
-// threadgroup keeps, with atomics, and the copies are folded into the array;
-// a larger one is updated with atomics on the array itself. On the CPU each
-// chunk updates a private copy, as for every array reduction.
+// Metal and CUDA versions. On Metal an array of at most 16 KB is updated in a
+// copy each threadgroup keeps, with atomics, and the copies are folded into
+// the array; a larger one, and every array on CUDA, is updated with atomics on
+// the array itself. On the CPU each chunk updates a private copy, as for every
+// array reduction.
 //
 // + into a local u32[256] (a copy per threadgroup), + into a global
 // u32[65536] (atomics on the array), | into a local u32[128], & into a local

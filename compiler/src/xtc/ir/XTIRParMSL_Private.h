@@ -102,6 +102,10 @@ typedef NS_ENUM(uint8_t, XTParSpace) {
 - (void)because:(NSString*)why;
 - (NSString*)whyFor:(XTIRInsn*)i ptx:(BOOL)ptx;
 - (NSString*)callFailed:(NSString*)callee helper:(nullable XTIRParMSL*)h;
+// Whether a store is an array reduction's update a[k] = a[k] op x: its field,
+// the load and operation it replaces, and x (shared with the PTX printer).
+- (BOOL)arrMatch:(XTIRInsn*)st field:(NSInteger*)fk load:(XTIRValueId*)ldv op:(XTIRValueId*)binv
+               x:(XTIROperand* _Nullable* _Nullable)x;
 @end
 
 NS_ASSUME_NONNULL_END

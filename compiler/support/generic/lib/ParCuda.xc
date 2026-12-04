@@ -692,7 +692,8 @@ class ParCuda
     // buffer's element size known.
     static bool tileable(ParLayout* l)
         {
-        if (!_tiles || l.byval == (i64)0)
+        // An array reduction updates its array in place: one launch (#143).
+        if (!_tiles || l.byval == (i64)0 || l.narr > (u32)0)
             return false;
         for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
             {
@@ -1448,7 +1449,8 @@ class ParCuda
             return true;
 
         // The kernel's parameters, in its order: args, span, buffers,
-        // globals, reductions. Each is a device address, passed by pointer.
+        // globals, reductions, array reductions' arrays. Each is a device
+        // address, passed by pointer.
         i64 span[3];
         span[0] = lo;
         span[1] = hi;
@@ -1490,6 +1492,13 @@ class ParCuda
         for (u32 i = (u32)0; i < l.nred; i = i + (u32)1)
             {
             dev[nd] = upload(nd, (pointer)0, l.nparts * l.redStride[i]);
+            nd = nd + (u32)1;
+            }
+        // An array reduction's array (#143): its contents go in, the
+        // kernel's atomics add to them, and the result comes back.
+        for (u32 i = (u32)0; i < l.narr && nd < (u32)52; i = i + (u32)1)
+            {
+            dev[nd] = upload(nd, *(pointer*)(obj + l.arrOff[i]), l.arrLen[i]);
             nd = nd + (u32)1;
             }
         bool ok = true;
@@ -1611,6 +1620,14 @@ class ParCuda
                 parts[i] = (u8*)malloc((u64)bytes);
                 nparts = i + (u32)1;
                 ok = _toHost((pointer)parts[i], dev[at], (u64)bytes) == (i32)0;
+                copies = copies + (u32)1;
+                at = at + (u32)1;
+                }
+            for (u32 i = (u32)0; i < l.narr && ok; i = i + (u32)1)
+                {
+                pointer h = *(pointer*)(obj + l.arrOff[i]);
+                ParDevice.wrote(h);
+                ok = _toHost(h, dev[at], (u64)l.arrLen[i]) == (i32)0;
                 copies = copies + (u32)1;
                 at = at + (u32)1;
                 }

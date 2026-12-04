@@ -5219,9 +5219,9 @@ class ParMMScan
             lostWhy = String.withCString("it uses the global ");
             lostWhy.append(self.parShown(lost));
             }
-        // An array reduction has a Metal form only (its atomics, in
-        // mslArrStore): the other printers keep the block on the CPU's
-        // threads. As the reference.
+        // An array reduction has Metal and CUDA forms (their atomics, in
+        // mslArrStore and ptxArrStore, #143): the other printers keep the
+        // block on the CPU's threads. As the reference.
         bool arrRed = !serialBlock && lost == (String*)0 && _mArrRed.count() > (u32)0;
         String* arrWhy = arrRed ? String.withCString("it has an array reduction (:reduce(op a[])), which has no GPU version yet") : (String*)0;
         bool scanPass = !serialBlock && lost == (String*)0 && !arrRed && parIsScanBlock(fcls.substringBytes((u32)8, fcls.byteLength() - (u32)8));
@@ -5262,8 +5262,8 @@ class ParMMScan
         String* mslText = _parMetal && !noForms ? parMslK(f, kfUse, kmod) : (String*)0;
         mslWhy = _mWhy;
         _mMslWhy = mslWhy;
-        _mWhy = arrRed ? arrWhy : lostWhy;
-        String* ptx = _parPTX && !noForms && !arrRed ? parPtxK(f, kfUse, kmod) : (String*)0;
+        _mWhy = lostWhy;
+        String* ptx = _parPTX && !noForms ? parPtxK(f, kfUse, kmod) : (String*)0;
         ptxWhy = _mWhy;
         _mWhy = arrRed ? arrWhy : lostWhy;
         String* wgsl = _parWGSL && !noForms && !arrRed ? parWgslK(f, kfUse, kmod) : (String*)0;
@@ -5363,6 +5363,10 @@ class ParMMScan
             if (_mWhy == (String*)0 && _parSPIRV) _mWhy = spvWhy;
             if (_mWhy == (String*)0 && _parPTX) _mWhy = ptxWhy;
             if (_mWhy == (String*)0 && _parWGSL) _mWhy = wgslWhy;
+            // An array reduction CUDA could take but did not says why, rather
+            // than the printers with no form for any (#143).
+            if (arrRed && _mWhy != (String*)0 && _mWhy.equals(arrWhy) && _parPTX && ptxWhy != (String*)0)
+                _mWhy = ptxWhy;
             // An array of structs left as it was says why itself.
             if (_mWordWhy != (String*)0)
                 _mWhy = _mWordWhy;
