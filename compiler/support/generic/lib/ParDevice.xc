@@ -136,6 +136,7 @@ i64 gParRemFrom[64];
 i64 gParCpu1Us[64];
 bool gParCpuOne[64];
 bool gParOneNow[64];
+bool gParRateKept[64];          // noteCpuRate has looked at block i this run (#230)
 u32 gParRemoteWorkers;  // remote GPU workers in the default set (ParTiles tells)
 // Measurements in progress, kept across processes of the program: up to four
 // size bands a block, each the size measured and the four candidates' times.
@@ -969,18 +970,88 @@ class ParDevice
         if (reporting())
             Log.info("par: hardware key %s (%s)", _hw.cString(), both.cString());
         // Kept for the next run's start, while its GPU is still opening
-        // (warmCpuFits, #230).
+        // (warmCpuFits, #230), with how long this GPU took to open in the
+        // background (warmCpuFaster): rewritten only when it moves by more
+        // than a quarter, not at every run.
         Settings* st = store();
         if (st != (Settings*)0)
             {
+            bool dirty = false;
             String* key = String.withCString("par.hw.last");
             String* was = st.get(key);
             if (was == (String*)0 || !was.equals(_hw))
                 {
                 st.set(key, _hw);
-                st.save();
+                dirty = true;
                 }
+            if (gParWarmOpenUs > (i64)0)
+                {
+                String* ok = String.withFormat("par.open.%s", _hw.cString());
+                String* ov = st.get(ok);
+                i64 old = (i64)-1;
+                if (ov != (String*)0)
+                    {
+                    u32 at = (u32)0;
+                    old = num(ov.cString(), &at);
+                    }
+                if (old <= (i64)0 || gParWarmOpenUs * (i64)4 > old * (i64)5 || gParWarmOpenUs * (i64)5 < old * (i64)4)
+                    {
+                    st.set(ok, String.withFormat("%ld", gParWarmOpenUs));
+                    dirty = true;
+                    }
+                }
+            if (dirty)
+                st.save();
             }
+        }
+
+    // The CPU's time an item for block i (ns), kept once under the hardware
+    // key from a run of the CPU path (#230), for warmCpuFaster.
+    static void noteCpuRate(u32 i, ParChunk* proto, i64 n, i64 us)
+        {
+        if (_hw == (String*)0 || n <= (i64)0 || us <= (i64)0 || gParRateKept[i])
+            return;
+        gParRateKept[i] = true;
+        Settings* st = store();
+        if (st == (Settings*)0)
+            return;
+        String* key = String.withFormat("par.cpurate.%s.%s.%08x", _hw.cString(), gParBlock[i], hash(proto.gpuSource(), (u32)2166136261));
+        if (st.get(key) != (String*)0)
+            return;
+        st.set(key, String.withFormat("%ld", us * (i64)1000 / n + (i64)1));
+        st.save();
+        }
+
+    // A run auto would send to the GPU, coming while the GPU is still
+    // opening (#230): whether the CPU finishes it before the GPU would be
+    // open, from this GPU's kept opening time less the time already spent
+    // (elapsed) and the block's kept CPU rate. Only a block whose result is
+    // the same bits on either device: no reductions (a CPU and a GPU fold
+    // their partials in different groupings), no array reduction, and no
+    // float code built for speed (` fast`: a GPU may fuse it differently).
+    static bool warmCpuFaster(ParChunk* proto, i64 n, i64 elapsed)
+        {
+        if (_hw != (String*)0 || n <= (i64)0 || !needsHardware(proto))
+            return false;
+        u8* src = proto.gpuSource();
+        if (isFast(src) || countWord(src, "red=") > (u32)0 || countWord(src, "arr=") > (u32)0)
+            return false;
+        Settings* st = store();
+        if (st == (Settings*)0)
+            return false;
+        String* last = st.get(String.withCString("par.hw.last"));
+        if (last == (String*)0 || last.byteLength() == (u32)0)
+            return false;
+        String* ov = st.get(String.withFormat("par.open.%s", last.cString()));
+        u32 i = slot(proto.parName());
+        String* rv = st.get(String.withFormat("par.cpurate.%s.%s.%08x", last.cString(), gParBlock[i], hash(src, (u32)2166136261)));
+        if (ov == (String*)0 || rv == (String*)0)
+            return false;
+        u32 a = (u32)0;
+        u32 b = (u32)0;
+        i64 left = num(ov.cString(), &a) - elapsed;
+        i64 cpuUs = num(rv.cString(), &b) * n / (i64)1000;
+        return left > (i64)0 && cpuUs < left;
         }
 
     // A run that comes while the GPU is still opening in the background
@@ -1980,6 +2051,7 @@ class ParDevice
         {
         u32 i = slot(proto.parName());
         noteRun(i, proto);
+        noteCpuRate(i, proto, gParLastN[i], us);
         if (gParMeasuring[i] && gParRecheck[i] == (u32)1)
             {
             gParOneNow[i] = false;

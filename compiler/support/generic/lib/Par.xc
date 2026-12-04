@@ -520,6 +520,11 @@ class ParFnChunkBase : ParFnChunk
         }
     }
 
+// When the warm-up began, and how long the GPU took to open (0 until it
+// is): the run thread keeps the latter in the settings (ParDevice), for the
+// next run to judge what is left of an opening (warmCpuFaster).
+i64 gParWarmStart;
+i64 gParWarmOpenUs;
 #if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
 // The background opening of the GPU (#230): 0 none, 1 opening, 2 open.
 i32 gParWarmState;
@@ -529,9 +534,11 @@ class ParWarmUp
         {
         i64 t0 = ParDevice.nowUs();
         String* id = Par.gpuIdentity();
+        i64 took = ParDevice.nowUs() - t0;
         if (ParDevice.reporting())
-            Log.info("par: opened %s in the background (%ld us)", id.byteLength() > (u32)0 ? id.cString() : (u8*)"no GPU",
-                     ParDevice.nowUs() - t0);
+            Log.info("par: opened %s in the background (%ld us)", id.byteLength() > (u32)0 ? id.cString() : (u8*)"no GPU", took);
+        if (id.byteLength() > (u32)0)
+            gParWarmOpenUs = took;
         _xt_atomic_store_i32((pointer)&gParWarmState, (i32)2);
         }
     }
@@ -661,6 +668,12 @@ class Par
             {
             if (ParDevice.reporting())
                 Log.info("par: %s: runs on the CPU while the GPU opens (its choice at this size)", proto.parName());
+            return (i32)2;
+            }
+        if (ParDevice.warmCpuFaster(proto, hi - lo, ParDevice.nowUs() - gParWarmStart))
+            {
+            if (ParDevice.reporting())
+                Log.info("par: %s: runs on the CPU, which finishes before the GPU would open", proto.parName());
             return (i32)2;
             }
 #endif
@@ -891,6 +904,7 @@ class Par
         if (!ParDevice.warmUpWanted())
             return;
         _xt_atomic_store_i32((pointer)&gParWarmState, (i32)1);
+        gParWarmStart = ParDevice.nowUs();
         ParWarmUp* w = new ParWarmUp();
         Thread.spawn(&w.run);
 #endif
