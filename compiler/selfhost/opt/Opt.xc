@@ -637,6 +637,12 @@
             self.parProposeReport(m);
         if (ppOutline())
             {
+            // A matrix-multiply nest goes to the kernel before the outliner
+            // makes a function of each of its loops, which the recogniser
+            // would no longer see as one nest (#973). The kernel runs on the
+            // par runtime's threads itself.
+            if (_level >= (u32)2)
+                self.idiomMatMul(m);
             _ppMade = new Array();
             _cpFuseNames = new Map();
             _cpFuseChecked = new Map();
