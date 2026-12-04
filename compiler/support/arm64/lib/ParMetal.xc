@@ -159,6 +159,31 @@ class ParMetal
         }
 
     // The compiled pipeline for a kernel source, made once.
+    // One empty dispatch, on the warm-up's thread once the device is open
+    // (#230): a process's first command buffer costs some 3 ms more than
+    // later ones, which a block's first run paid. A kernel of no work, one
+    // thread, waited for.
+    static void warmDispatch(void)
+        {
+        if (!start())
+            return;
+        pointer pso = pipeline("kernel void par_kernel() {}\n");
+        if (pso == (pointer)0)
+            return;
+        parMsg0_t* send0 = (parMsg0_t*)_send;
+        pointer cb = send0(_queue, sel("commandBuffer"));
+        pointer enc = send0(cb, sel("computeCommandEncoder"));
+        ((parMsgP_t*)_send)(enc, sel("setComputePipelineState:"), pso);
+        ParMTLSize grid;
+        ParMTLSize group;
+        grid.w = (u64)1; grid.h = (u64)1; grid.d = (u64)1;
+        group.w = (u64)1; group.h = (u64)1; group.d = (u64)1;
+        ((parMsgDispatch_t*)_send)(enc, sel("dispatchThreads:threadsPerThreadgroup:"), &grid, &group);
+        send0(enc, sel("endEncoding"));
+        send0(cb, sel("commit"));
+        send0(cb, sel("waitUntilCompleted"));
+        }
+
     static pointer pipeline(u8* src)
         {
         for (u32 i = (u32)0; i < gParKernels; i = i + (u32)1)
