@@ -18729,6 +18729,14 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
                 {
                 // identical representation — no coercion.
                 }
+            else if (dstPtr)
+                {
+                // An integer into a pointer result: only the literal 0 or nil
+                // gets here (sema refuses any other, #897), and it leaves as
+                // it is, as the port's coerceArg does. The integer cascade
+                // below read the pointer's IR width as 0 and wrapped the
+                // value in a Trunc, which the port never emits.
+                }
             else if (srcFloat || dstFloat)
                 {
                 // Float-aware coercion — keyed off IR types so a
