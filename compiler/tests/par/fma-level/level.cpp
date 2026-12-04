@@ -1,7 +1,8 @@
-// One multiply-add in a function clang compiles (its exception
-// specification, a filter, is one xcc does not read) and one in a function
-// with no loop. On x86-64 each must fuse exactly when clang++'s build for the
-// same level does: with FMA on a CPU that has it, not at the base level.
+// Two functions with a multiply-add: clangs, with a loop and an exception
+// specification, and xccs, with no loop, which the C++ build leaves to
+// clang (xcc reads the functions with loops). On x86-64 each must fuse
+// exactly when clang++'s build for the same level does: with FMA on a CPU
+// that has it, not at the base level.
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -20,8 +21,7 @@ __attribute__((noinline)) float may(float x)
     return x;
     }
 
-// A loop, so xcc would take it, but its exception specification (a
-// filter) is one xcc does not read: clang compiles it. n is 1.
+// A loop and a dynamic exception specification. n is 1.
 __attribute__((noinline)) float clangs(float a, float b, float c, int n) throw(int)
     {
     float s = c;
@@ -30,7 +30,7 @@ __attribute__((noinline)) float clangs(float a, float b, float c, int n) throw(i
     return s;
     }
 
-// xcc reads this one: a multiply-add, no loop.
+// No loop: clang compiles it.
 __attribute__((noinline)) float xccs(float a, float b, float c)
     {
     return a * b + c;
