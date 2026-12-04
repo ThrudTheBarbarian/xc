@@ -1,15 +1,16 @@
 #!/bin/bash
-# arrayreduce-gpu.sh — an array reduction over 32-bit integers runs on Metal
-# and on CUDA (#143). par_array_reduce_gpu's blocks (a threadgroup copy of the
+# arrayreduce-gpu.sh — an array reduction over 32-bit integers runs on Metal,
+# CUDA and Vulkan (#143). par_array_reduce_gpu's blocks (a threadgroup copy of the
 # array on Metal, and atomics on the array itself) and the u32 block of
 # par_array_reduce must report their items on the GPU under XC_PAR=gpu; the
 # u8, u16 and u64 blocks stay on the CPU, and the compiler says why. Every
 # run prints the expected output: the atomics race only now and then, so
 # each program runs RUNS times (default 20), under XC_PAR=gpu and under the
 # default auto. A block never runs as tiles split between devices.
-# The Metal leg runs on macOS on Apple silicon; the CUDA leg on a Linux host
-# with an NVIDIA card (XTC_LINUX_CUDA_HOST). With neither it says so and
-# passes.
+# The Metal leg runs on macOS on Apple silicon; on Linux each GPU interface
+# the host has (Vulkan, CUDA) runs here; from a Mac, the CUDA leg runs on a
+# Linux host with an NVIDIA card (XTC_LINUX_CUDA_HOST). With none of them it
+# says so and passes.
 #
 #   [XTC_LINUX_CUDA_HOST=<host>] bash tests/par/arrayreduce-gpu.sh
 PLAT=$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )
@@ -18,8 +19,10 @@ RUNS=${RUNS:-20}
 LH=${XTC_LINUX_CUDA_HOST:-}
 metal=0
 [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] && metal=1
-if [ $metal = 0 ] && [ -z "$LH" ]; then
-    echo "arrayreduce-gpu: not macOS on Apple silicon and no XTC_LINUX_CUDA_HOST, nothing to check"
+linux=0
+[ "$(uname -s)" = Linux ] && linux=1
+if [ $metal = 0 ] && [ $linux = 0 ] && [ -z "$LH" ]; then
+    echo "arrayreduce-gpu: not macOS on Apple silicon, not Linux, and no XTC_LINUX_CUDA_HOST, nothing to check"
     exit 0
 fi
 [ -x "$XCC" ] || { echo "arrayreduce-gpu: no compiler at $XCC"; exit 2; }
@@ -85,6 +88,37 @@ if [ $metal = 1 ]; then
         done
     done
     check metal "$d"
+fi
+
+if [ $linux = 1 ]; then
+    d0="$W/linux"; mkdir -p "$d0"
+    built=""
+    for name in $NAMES; do
+        if "$XCC" -q -O2 -H . -o "$d0/$name" "tests/fixtures/$name.xc" > "$d0/$name.err" 2>&1; then
+            built="$built $name"
+        else
+            echo "FAIL linux $name: does not build"; head -5 "$d0/$name.err"; fail=1
+        fi
+    done
+    for api in vulkan cuda; do
+        d="$W/$api"; mkdir -p "$d"
+        for name in $built; do
+            cp "$d0/$name.err" "$d/$name.err"
+            mkdir -p "$d/st-$name"
+            for mode in gpu auto; do
+                for r in $(seq 1 "$RUNS"); do
+                    XCC_SETTINGS_DIR="$d/st-$name" XC_PAR=$mode XC_PAR_GPU=$api XC_PAR_REPORT=1 timeout 60 "$d0/$name" > "$d/$name.$mode.$r" 2>&1 ||
+                        { echo "FAIL $api $name with XC_PAR=$mode, run $r: it failed"; head -5 "$d/$name.$mode.$r"; fail=1; break; }
+                done
+            done
+        done
+        # A host without this interface runs every block on the CPU: no leg.
+        if ! grep -q 'items on the GPU' "$d/par_array_reduce_gpu.gpu.1" 2>/dev/null; then
+            echo "arrayreduce-gpu: no $api GPU here, $api not checked"
+            continue
+        fi
+        check "$api" "$d"
+    done
 fi
 
 if [ -n "$LH" ]; then

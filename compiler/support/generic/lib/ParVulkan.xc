@@ -915,7 +915,8 @@ class ParVulkan
         gParVkFull[slot] = (u64)0;
         gParVkWg[slot] = ParVulkan.headerHas(src, " wg=256") ? (i64)256 : (i64)64;
 
-        // The header: bindings (block, then one per buf=, glob=, red=) and spirv=<words>.
+        // The header: bindings (block, then one per buf=, glob=, red=, arr=)
+        // and spirv=<words>.
         u32 nb = (u32)1;
         u64 words = (u64)0;
         u32 devlast = (u32)0;
@@ -924,7 +925,9 @@ class ParVulkan
             {
             if (src[at] == (u8)' ' && ((src[at + (u32)1] == (u8)'b' && src[at + (u32)4] == (u8)'=') ||
                                        (src[at + (u32)1] == (u8)'g' && src[at + (u32)5] == (u8)'=') ||
-                                       (src[at + (u32)1] == (u8)'r' && src[at + (u32)4] == (u8)'=')))
+                                       (src[at + (u32)1] == (u8)'r' && src[at + (u32)4] == (u8)'=') ||
+                                       (src[at + (u32)1] == (u8)'a' && src[at + (u32)2] == (u8)'r' &&
+                                        src[at + (u32)3] == (u8)'r' && src[at + (u32)4] == (u8)'=')))
                 nb = nb + (u32)1;
             // devlast: the module has a fold entry point the run dispatches
             // after the kernel (bug 645).
@@ -1382,7 +1385,7 @@ class ParVulkan
             }
         u8* obj = proto.objBytes();
         u32 nb = gParVkBindings[slot];
-        if (nb != (u32)1 + l.nbuf + l.nglob + l.nred)
+        if (nb != (u32)1 + l.nbuf + l.nglob + l.nred + l.narr)
             return ParDevice.cpu("its GPU version's header does not match");
         // A matrix product (ParGemmGpu): the runtime's tiled kernel, over the
         // same bindings, as one dispatch of 256-thread workgroups. 8 x 8
@@ -1439,6 +1442,12 @@ class ParVulkan
         for (u32 i = (u32)0; i < l.nred; i = i + (u32)1)
             {
             sizes[b] = l.nparts * l.redStride[i];
+            b = b + (u32)1;
+            }
+        // An array reduction's array (#143), after the reductions.
+        for (u32 i = (u32)0; i < l.narr; i = i + (u32)1)
+            {
+            sizes[b] = l.arrLen[i];
             b = b + (u32)1;
             }
         // Whole 32-bit words: an array of 8- or 16-bit values is read and
@@ -1555,6 +1564,15 @@ class ParVulkan
                     else
                         gParVkUpHost[b] = (pointer)0;
                     }
+                b = b + (u32)1;
+                }
+            // An array reduction's array: its contents go in, the kernel's
+            // atomics add to them, and the result comes back (#143).
+            b = b + l.nred;
+            for (u32 i = (u32)0; i < l.narr; i = i + (u32)1)
+                {
+                memcpy((pointer)maps[b], *(pointer*)(obj + l.arrOff[i]), (u64)l.arrLen[i]);
+                gParVkUpHost[b] = (pointer)0;
                 b = b + (u32)1;
                 }
             }
@@ -1750,6 +1768,13 @@ class ParVulkan
             for (u32 i = (u32)0; i < l.nred; i = i + (u32)1)
                 {
                 parts[i] = maps[b];
+                b = b + (u32)1;
+                }
+            for (u32 i = (u32)0; i < l.narr; i = i + (u32)1)
+                {
+                pointer h = *(pointer*)(obj + l.arrOff[i]);
+                ParDevice.wrote(h);
+                memcpy(h, (pointer)maps[b], (u64)l.arrLen[i]);
                 b = b + (u32)1;
                 }
             l.fold(proto, &parts[0]);
