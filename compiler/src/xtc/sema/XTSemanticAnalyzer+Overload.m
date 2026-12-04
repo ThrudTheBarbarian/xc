@@ -4911,6 +4911,7 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
         [self.diagnostics emitError:[NSString stringWithFormat:@"Undefined identifier '%@'", node.identName]
                                  at:node.location];
         node.resolvedType = [XTType u8Type];
+        [self->_undefinedIdents addObject:node];
         }
     }
 
@@ -5014,6 +5015,37 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
     }
 
 /****************************************************************************\
+|* An integer reaching a class- or protocol-pointer slot (a declaration, an
+|* assignment, a return, an argument) is refused (#897): `Box* b = n` made an
+|* object pointer of a number, and `new Holder(5)` against init(Box* b)
+|* passed one. A literal 0 stays the null pointer, nil is nil, and an integer
+|* the slot boxes (into a Number) becomes an object, so those pass. As the
+|* port's checkIntToClass.
+\****************************************************************************/
+- (void)checkIntToClass:(XTASTNode*)expr to:(nullable XTType*)type
+    {
+    XTType* from = expr.resolvedType;
+    if (!expr || !type || !from || !from.isInteger || ![type isKindOfClass:[XTPointerType class]])
+        return;
+    XTType* pointee = ((XTPointerType*)type).pointeeType;
+    if (!pointee || pointee.kind != XTTypeKindClass)
+        return;
+    if ([expr isKindOfClass:[XTLiteralIntNode class]]
+        && (((XTLiteralIntNode*)expr).isNil || ((XTLiteralIntNode*)expr).intValue == 0))
+        return;
+    if ([self autoboxClassNameForArgType:from toParamType:type])
+        return;
+    // An undefined name is already reported, and typed u8 only so the passes
+    // after it have a type: a second error about that u8 is noise. As the port.
+    if ([self->_undefinedIdents containsObject:expr])
+        return;
+    [self.diagnostics emitError:[NSString stringWithFormat:@"'%@' does not convert to the class pointer '%@': write nil "
+                                                           @"for no object, or '(%@)' before the value if it really holds one",
+                                                           from.displayName, type.displayName, type.displayName]
+                             at:expr.location];
+    }
+
+/****************************************************************************\
 |* A value given to a slot (a declaration, an assignment, a return, an
 |* argument) converts implicitly only when it is exact, if either side is a
 |* 16-bit float; anything else needs a cast. A compound assignment gives the
@@ -5021,6 +5053,8 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
 \****************************************************************************/
 - (void)checkPackFlow:(XTASTNode*)expr to:(nullable XTType*)type compound:(BOOL)compound
     {
+    if (!compound)
+        [self checkIntToClass:expr to:type];
     if ([self f64AdoptLiteral:expr to:type])
         return;
     XTType* from = expr.resolvedType;

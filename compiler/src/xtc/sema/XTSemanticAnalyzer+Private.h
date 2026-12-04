@@ -50,6 +50,9 @@
     NSMutableSet<NSString*>* _regionCLocallyUsing;
     NSMutableSet<NSString*>* _regionCUsing;
     NSMutableDictionary<NSString*, NSNumber*>* _cloakInferredSafe;
+    // Identifier nodes already reported as undefined (typed u8 only so the
+    // passes after have a type): checkIntToClass stays quiet about them.
+    NSHashTable<XTASTNode*>* _undefinedIdents;
     }
 @property(nonatomic, readwrite) XTScope* globalScope;
 @property(nonatomic, readwrite) NSUInteger totalVirtualSlots;
