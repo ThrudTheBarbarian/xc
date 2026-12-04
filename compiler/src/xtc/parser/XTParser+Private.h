@@ -244,6 +244,7 @@ BOOL parStepIsOne(XTASTNode* _Nullable e);
 // array update is counted under, with its uses.
 NSString* _Nullable parRootName(XTASTNode* _Nullable n);
 NSString* _Nullable parUpdateKey(XTASTNode* _Nullable target, XTAssignOp aop, XTASTNode* _Nullable rhs, NSUInteger* uses);
+NSString* _Nullable parMinMaxKey(XTASTNode* _Nullable node);
 
 // Callbacks (0.5) — the named spelling of a bound method
 // (XTParser+Callbacks.m). New SYNTAX for the existing `^` type, not a new
