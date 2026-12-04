@@ -258,19 +258,60 @@ class ParFnChunk : ParChunk
         delete p;
         }
 #endif
+    // A min or max array reduction's private copy (#143): every element the
+    // operator's identity, from the code (arrMerge's): an unsigned min all
+    // ones, an unsigned max 0, a signed min the largest value, a signed max
+    // the smallest.
+    static u8* arrNewFor(i64 code)
+        {
+        i64 bytes = code >> (i64)8;
+        u32 op = (u32)((code >> (i64)4) & (i64)15);
+        i64 w = code & (i64)15;
+        u8* p = ParFnChunk.arrNew(bytes, op == (u32)5 ? (u32)255 : (u32)0);
+        if (op == (u32)7 || op == (u32)8)
+            {
+            u64 top = (u64)1 << (u64)(w * (i64)8 - (i64)1);
+            u64 v = op == (u32)7 ? top - (u64)1 : top;
+            for (i64 at = (i64)0; at < bytes; at = at + w)
+                ParFnChunk.arrSet(p + at, w, v);
+            }
+        return p;
+        }
     // One chunk's copy folded into another's, or into the array itself at
     // the end of the block, and freed. code: the array's bytes << 8, the
-    // operator << 4 (1 +, 2 |, 3 &, 4 ^), the element's width in bytes.
+    // operator << 4 (1 +, 2 |, 3 &, 4 ^, 5 unsigned min, 6 unsigned max,
+    // 7 signed min, 8 signed max), the element's width in bytes.
     static u8* arrMerge(u8* into, u8* from, i64 code)
         {
         i64 bytes = code >> (i64)8;
         u32 op = (u32)((code >> (i64)4) & (i64)15);
         i64 w = code & (i64)15;
+        // A signed element compared as itself: its bits moved up to the top
+        // of an i64, so the order is the element's.
+        i64 sh = (i64)64 - w * (i64)8;
         for (i64 at = (i64)0; at < bytes; at = at + w)
             {
             u64 a = ParFnChunk.arrGet(into + at, w);
             u64 b = ParFnChunk.arrGet(from + at, w);
-            u64 r = op == (u32)1 ? a + b : op == (u32)2 ? (a | b) : op == (u32)3 ? (a & b) : (a ^ b);
+            u64 r = (u64)0;
+            if (op == (u32)1)
+                r = a + b;
+            else if (op == (u32)2)
+                r = a | b;
+            else if (op == (u32)3)
+                r = a & b;
+            else if (op == (u32)4)
+                r = a ^ b;
+            else if (op == (u32)5)
+                r = b < a ? b : a;
+            else if (op == (u32)6)
+                r = b > a ? b : a;
+            else
+                {
+                i64 sa = (i64)(a << (u64)sh);
+                i64 sb = (i64)(b << (u64)sh);
+                r = (op == (u32)7 ? sb < sa : sb > sa) ? b : a;
+                }
             ParFnChunk.arrSet(into + at, w, r);
             }
         ParFnChunk.arrFree(from);

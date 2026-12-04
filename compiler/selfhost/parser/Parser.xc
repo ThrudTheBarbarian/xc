@@ -8396,6 +8396,12 @@ class Parser
     {
         if (n == (Node*)0) return;
         u16 k = n.kind();
+        // A min or max array update counts its two uses of the array (#143);
+        // the walk then goes on into it as into any other if.
+        if (k == nkIf) {
+            String* mk = Parser.parMinMaxKey(n);
+            if (mk != (String*)0) pfwCount("updates", mk, (u32)2);
+        }
         if (k == nkIdent) {
             if (n.hasSrc(SRC_SYNTH)) pfwGridName(n.name());
             else pfwUse(n.name());
@@ -12945,6 +12951,39 @@ class Parser
     // of a, so an array reduction (:reduce(+ a[])) can check that the body
     // uses a in no other way (pfwUpdate). The key, with the uses of a it
     // makes in *uses; 0 when the assignment is no such update.
+    // An array reduction's min or max update (#143): `if (x < h[k]) h[k] =
+    // x;` (or `h[k] > x`, `x > h[k]`, `h[k] < x`, with <= or >= alike), no
+    // else, the assignment the whole body, x and the index alike on both
+    // sides. The key "min<h>" or "max<h>" (two uses of h), else 0. As the
+    // reference's parMinMaxKey.
+    static String* parMinMaxKey(Node* n)
+    {
+        if (n == (Node*)0 || n.kind() != nkIf || n.kidCount() != 2) return (String*)0;
+        Node* c = n.kid(0);
+        Node* s = n.kid(1);
+        if (s.kind() == nkBlock && s.kidCount() == 1) s = s.kid(0);
+        if (s.kind() == nkExprStatement && s.kidCount() == 1) s = s.kid(0);
+        if (c.kind() != nkBinary || c.kidCount() != 2 || c.op() == (String*)0 || s.kind() != nkAssign || s.kidCount() != 2
+            || !Parser._same(s.op(), "="))
+            return (String*)0;
+        bool lt = Parser._same(c.op(), "<") || Parser._same(c.op(), "<=");
+        bool gt = Parser._same(c.op(), ">") || Parser._same(c.op(), ">=");
+        if (!lt && !gt) return (String*)0;
+        Node* t = s.kid(0);
+        Node* x = s.kid(1);
+        if (t.kind() != nkSubscript || t.kidCount() < 2 || t.kid(0).kind() != nkIdent || t.kid(0).name() == (String*)0)
+            return (String*)0;
+        // Which side of the test is the element: h[k] cmp x, or x cmp h[k].
+        bool elemLeft = Parser.parSameIndex(c.kid(0), t) && Parser.parSameIndex(c.kid(1), x);
+        bool elemRight = Parser.parSameIndex(c.kid(1), t) && Parser.parSameIndex(c.kid(0), x);
+        if (elemLeft == elemRight) return (String*)0;
+        // x < h[k] or h[k] > x: the smaller x is kept, a min.
+        bool isMin = elemRight ? lt : gt;
+        String* key = String.withCString(isMin ? "min" : "max");
+        key.append(t.kid(0).name());
+        return key;
+    }
+
     static String* parUpdateKey(Node* t, String* op, Node* rhs, u32* uses)
     {
         if (t == (Node*)0 || t.kind() != nkSubscript || t.kidCount() < 2 || op == (String*)0) return (String*)0;
@@ -13511,8 +13550,12 @@ class Parser
             q = q + (u32)1;
         }
         if (count <= (i64)0 || q + (u32)1 != ty.byteLength() || ty.byteAt(q) != (u8)']') return (i64)0;
+        // min and max (#143): 5 and 6 over unsigned elements, 7 and 8 over
+        // signed ones, whose identity and comparison differ.
+        bool sgn = e.byteAt((u32)0) == (u8)'i';
         i64 o = Parser._same(op, "+") ? (i64)1 : Parser._same(op, "|") ? (i64)2
-              : Parser._same(op, "&") ? (i64)3 : Parser._same(op, "^") ? (i64)4 : (i64)0;
+              : Parser._same(op, "&") ? (i64)3 : Parser._same(op, "^") ? (i64)4
+              : Parser._same(op, "min") ? (sgn ? (i64)7 : (i64)5) : Parser._same(op, "max") ? (sgn ? (i64)8 : (i64)6) : (i64)0;
         if (o == (i64)0) return (i64)0;
         return ((count * w) << (i64)8) | (o << (i64)4) | w;
     }
@@ -13526,6 +13569,17 @@ class Parser
     Node* parArrNew(String* op, String* ty)
     {
         i64 code = Parser.parArrCode(ty, op);
+        // min and max: an identity per element, which a byte fill cannot
+        // spell for signed elements (#143).
+        if (Parser._same(op, "min") || Parser._same(op, "max")) {
+            Node* mc = mkNamed((u16)nkMethodCall, String.withCString("arrNewFor"));
+            mc.add(parIdent(String.withCString("ParFnChunk")));
+            mc.add(parCast(String.withCString("i64"), parInt(code)));
+            mc.setNum((i64)1);
+            String* mt = Parser.parArrElem(ty);
+            mt.appendByte((u8)'*');
+            return parCast(mt, mc);
+        }
         Node* call = mkNamed((u16)nkMethodCall, String.withCString("arrNew"));
         call.add(parIdent(String.withCString("ParFnChunk")));
         call.add(parCast(String.withCString("i64"), parInt(code >> (i64)8)));
@@ -13733,8 +13787,9 @@ class Parser
             // size known when the program is built, which the body only
             // updates, as h[k] op= x or h[k] = h[k] op x. As the reference.
             if (r.num() != (i64)0) {
-                if (!Parser._same(r.op(), "+") && !Parser._same(r.op(), "|") && !Parser._same(r.op(), "&") && !Parser._same(r.op(), "^")) {
-                    _errorAt(String.withFormat("':reduce(%s %s[])': an array reduction takes + | & or ^",
+                if (!Parser._same(r.op(), "+") && !Parser._same(r.op(), "|") && !Parser._same(r.op(), "&") && !Parser._same(r.op(), "^")
+                    && !Parser._same(r.op(), "min") && !Parser._same(r.op(), "max")) {
+                    _errorAt(String.withFormat("':reduce(%s %s[])': an array reduction takes + | & ^ min or max",
                                                r.op().cString(), r.name().cString()), parKeywordNode());
                     return (Node*)0;
                 }
@@ -13749,6 +13804,14 @@ class Parser
                 Map* ups = (Map*)frame.get((Hashable*)String.withCString("updates"));
                 Number* nr = refs != (Map*)0 ? (Number*)refs.get((Hashable*)r.name()) : (Number*)0;
                 Number* nu = ups != (Map*)0 ? (Number*)ups.get((Hashable*)key) : (Number*)0;
+                bool mm = Parser._same(r.op(), "min") || Parser._same(r.op(), "max");
+                if (mm && (nr == (Number*)0 || nu == (Number*)0 || nr.asU32() != nu.asU32())) {
+                    _errorAt(String.withFormat("':reduce(%s %s[])': the '%s' block uses '%s' other than as if (x %s %s[k]) %s[k] = x",
+                                               r.op().cString(), r.name().cString(), label.cString(), r.name().cString(),
+                                               Parser._same(r.op(), "min") ? (u8*)"<" : (u8*)">", r.name().cString(), r.name().cString()),
+                             parKeywordNode());
+                    return (Node*)0;
+                }
                 if (nr == (Number*)0 || nu == (Number*)0 || nr.asU32() != nu.asU32()) {
                     _errorAt(String.withFormat("':reduce(%s %s[])': the '%s' block uses '%s' other than as %s[k] %s= x or %s[k] = %s[k] %s x",
                                                r.op().cString(), r.name().cString(), label.cString(), r.name().cString(),
