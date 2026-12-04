@@ -6975,7 +6975,11 @@ static BOOL vecInterleaveFits(XTIRFunction* fn, XTIRBlock* B, XTIRValueId vaccId
             else
                 accPhi = phi;
             }
-        if (!ivPhi || !accPhi || accPhi.result.type.kind != XTIRTypeKindU32)
+        // U32, or I32 (C's `unsigned`, read as I32, and an xc i32): an integer
+        // add wraps either way, so the lanes are summed as U32 and the total is
+        // cast back to the accumulator's type at the exit (#1000).
+        if (!ivPhi || !accPhi
+            || (accPhi.result.type.kind != XTIRTypeKindU32 && accPhi.result.type.kind != XTIRTypeKindI32))
             continue;
         XTIRValueId accId = accPhi.result.valueId;
         int64_t N = 0;
@@ -7364,6 +7368,17 @@ static BOOL vecInterleaveFits(XTIRFunction* fn, XTIRBlock* B, XTIRValueId vaccId
                                                 operands:@[ [XTIROperand useWithValueId:red.valueId], c.seedOp ]
                                                   dbgLoc:nil]];
         outId = withSeed.valueId;
+        }
+    // An I32 accumulator takes the U32 total back as its own type, so what
+    // reads it after the loop reads an I32 as before.
+    if (c.accPhi.result.type.kind == XTIRTypeKindI32)
+        {
+        XTIRValue* asAcc = newVal(c.accPhi.result.type);
+        [head addObject:[[XTIRInsn alloc] initWithOpcode:XTIROpBitcast
+                                                  result:asAcc
+                                                operands:@[ [XTIROperand useWithValueId:outId] ]
+                                                  dbgLoc:nil]];
+        outId = asAcc.valueId;
         }
     // Epilogue, part 2: the horizontal add lands in a landing pad between the
     // vector loop and the remainder, because the remainder's accumulator starts
