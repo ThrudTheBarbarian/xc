@@ -1,4 +1,5 @@
 //xtc-flags: target=arm64
+//xtc-na: arm9 — EventQueue has no XTOS backend yet (#996)
 // EventQueue: a wake from another thread ends a wait, a wake while nobody
 // waits is kept for the next wait, a wait with nothing to wake it times out,
 // and a watched socket with bytes to read ends one.
