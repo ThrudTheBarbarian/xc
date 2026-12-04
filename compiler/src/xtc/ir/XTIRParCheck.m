@@ -2647,12 +2647,10 @@ static BOOL parChecksSubscripts(XTIRModule* module, XTIRFunction* f)
         NSString* lost = serialBlock ? nil : unlocatedGlobal(f, module, module, fcls);
         if (lost)
             mslWhy = ptxWhy = wgslWhy = spvWhy = [@"it uses the global " stringByAppendingString:shownName(lost)];
-        // An array reduction has Metal, CUDA and Vulkan forms (their atomics,
-        // in arrayStore:, ptxArrayStore: and spvArrayStore:, #143): WebGPU's
-        // keeps the block on the CPU's threads. Mirrored in the port.
+        // An array reduction has a form for every GPU (its atomics, in
+        // arrayStore:, ptxArrayStore:, spvArrayStore: and wgArrayStore:, #143).
+        // Mirrored in the port.
         BOOL arrRed = !serialBlock && !lost && arrFields.count > 0;
-        if (arrRed)
-            wgslWhy = @"it has an array reduction (:reduce(op a[])), which has no GPU version yet";
         BOOL scanPass = !serialBlock && !lost && !arrRed && [self isScanBlock:module number:[fcls substringFromIndex:8]];
         if (scanPass)
             mslWhy = ptxWhy = wgslWhy = spvWhy = @"it is a pass of a :scan block, which has no GPU version yet";
@@ -2687,7 +2685,7 @@ static BOOL parChecksSubscripts(XTIRModule* module, XTIRFunction* f)
         BOOL noForms = serialBlock || lost || scanPass || f4Pass || tensorPass || transc;
         NSString* msl = gEmitsMetal && !noForms ? metalOf(&mslWhy) : nil;
         NSString* ptx = gEmitsPTX && !noForms ? ptxOf(&ptxWhy) : nil;
-        NSString* wgsl = gEmitsWGSL && !noForms && !arrRed ? wgslOf(&wgslWhy) : nil;
+        NSString* wgsl = gEmitsWGSL && !noForms ? wgslOf(&wgslWhy) : nil;
         NSData* spv = gEmitsSPIRV && !noForms ? spirvOf(&spvWhy) : nil;
         // The variant of each form there is (`trips=<n>` on its header line),
         // from the copy whose escape loop runs several trips per exit test, for

@@ -84,7 +84,7 @@ class ParWebGpu
                 }
             }
 #endif
-        u32 nb = (u32)2 + l.nbuf + l.nglob + l.nred;
+        u32 nb = (u32)2 + l.nbuf + l.nglob + l.nred + l.narr;
         if (nb > (u32)50)
             return ParDevice.cpu("it uses more buffers than its WebGPU version can bind");
         u32 desc[150];
@@ -120,6 +120,15 @@ class ParWebGpu
             parts[i] = new u8[bytes + (u32)4];
             desc[b * (u32)3] = (u32)(pointer)parts[i];
             desc[b * (u32)3 + (u32)1] = bytes;
+            desc[b * (u32)3 + (u32)2] = (u32)1;
+            b = b + (u32)1;
+            }
+        // An array reduction's array (#143): its contents go in, the kernel's
+        // atomics add to them, and the result comes back.
+        for (u32 i = (u32)0; i < l.narr; i = i + (u32)1)
+            {
+            desc[b * (u32)3] = (u32)*(pointer*)(obj + l.arrOff[i]);
+            desc[b * (u32)3 + (u32)1] = (u32)l.arrLen[i];
             desc[b * (u32)3 + (u32)2] = (u32)1;
             b = b + (u32)1;
             }
