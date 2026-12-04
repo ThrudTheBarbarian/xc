@@ -46,6 +46,13 @@ static BOOL ptxSigned(XTIRType* t)
            t.kind == XTIRTypeKindI64;
     }
 
+// An array reduction's array fits a workgroup copy in shared memory: at most
+// 16 KB of 32-bit elements, as on Metal (#143).
+static BOOL ptxArrTg(NSString* w)
+    {
+    return w.length > 2 && [w substringFromIndex:2].longLongValue * 4 <= 16384;
+    }
+
 static BOOL ptxWide(XTIRType* t)
     {
     return t.kind == XTIRTypeKindI64 || t.kind == XTIRTypeKindU64 || t.kind == XTIRTypeKindPtr;
@@ -629,8 +636,77 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
         return nil;
     unichar c = [w characterAtIndex:0];
     NSString* op = c == '+' ? @"add.u32" : c == '|' ? @"or.b32" : c == '&' ? @"and.b32" : @"xor.b32";
-    return [NSString stringWithFormat:@"\tmov.b32 %%k, %@;\n\tred.global.%@ [%@], %%k;\n", x, op,
-                                      [self ptxReg:a.valueId]];
+    NSMutableString* s = [NSMutableString stringWithFormat:@"\tmov.b32 %%k, %@;\n", x];
+    // An array of at most 16 KB: the workgroup's copy of it in shared memory,
+    // at the element's index (ptxArrTgText:).
+    if (ptxArrTg(w))
+        {
+        XTIRInsn* ea = self.def[@(a.valueId)];
+        if (!ea || ea.operands.count < 2)
+            return nil;
+        XTIROperand* io = ea.operands[1];
+        if (io.kind == XTIROperandKindImmI)
+            [s appendFormat:@"\tmov.u64 %%ap, %lld;\n", (long long)io.intValue * 4];
+        else
+            {
+            XTIRType* it = io.kind == XTIROperandKindUse ? [self typeOf:io.valueId] : nil;
+            NSString* iv = it ? [self ptxOp:io type:it] : nil;
+            if (!iv)
+                return nil;
+            if (ptxWide(it))
+                [s appendFormat:@"\tshl.b64 %%ap, %@, 2;\n", iv];
+            else
+                [s appendFormat:@"\tmul.wide.u32 %%ap, %@, 4;\n", iv];
+            }
+        [s appendFormat:@"\tmov.u64 %%ag, ta_%ld;\n\tadd.u64 %%ap, %%ap, %%ag;\n\tred.shared.%@ [%%ap], %%k;\n", (long)k, op];
+        return s;
+        }
+    [s appendFormat:@"\tred.global.%@ [%@], %%k;\n", op, [self ptxReg:a.valueId]];
+    return s;
+    }
+
+// The workgroup copies of the array reductions' arrays of at most 16 KB
+// (#143): part 0 their declarations, 1 the fill before the body, 2 the fold
+// after it. As the port's ptxArrTgText.
+- (NSString*)ptxArrTgText:(int)part
+    {
+    NSMutableString* s = [NSMutableString string];
+    BOOL any = NO;
+    for (NSUInteger k = 0; self.arrUsed && k < self.objLayout.fields.count; k++)
+        {
+        NSString* aw = [self.arrUsed containsIndex:k] ? [XTIRParMSL arrayReductionOf:k] : nil;
+        if (!aw || !ptxArrTg(aw))
+            continue;
+        long long n = [aw substringFromIndex:2].longLongValue;
+        unichar c = [aw characterAtIndex:0];
+        NSString* idv = c == '&' ? @"0xffffffff" : @"0";
+        NSString* op = c == '+' ? @"add.u32" : c == '|' ? @"or.b32" : c == '&' ? @"and.b32" : @"xor.b32";
+        unsigned long ku = (unsigned long)k;
+        any = YES;
+        if (part == 0)
+            [s appendFormat:@"\t.shared .align 4 .b32 ta_%lu[%lld];\n", ku, n];
+        else if (part == 1)
+            [s appendFormat:@"\tmov.u32 %%ai, %%tx;\nTAF_%lu:\n\tsetp.ge.u32 %%ae, %%ai, %lld;\n\t@%%ae bra TAFD_%lu;\n"
+                            @"\tmul.wide.u32 %%ap, %%ai, 4;\n\tmov.u64 %%ag, ta_%lu;\n\tadd.u64 %%ap, %%ap, %%ag;\n"
+                            @"\tst.shared.u32 [%%ap], %@;\n\tadd.u32 %%ai, %%ai, %%nt;\n\tbra.uni TAF_%lu;\nTAFD_%lu:\n",
+                            ku, n, ku, ku, idv, ku, ku];
+        else
+            [s appendFormat:@"\tmov.u32 %%ai, %%tx;\nTAG_%lu:\n\tsetp.ge.u32 %%ae, %%ai, %lld;\n\t@%%ae bra TAGD_%lu;\n"
+                            @"\tmul.wide.u32 %%ap, %%ai, 4;\n\tmov.u64 %%ag, ta_%lu;\n\tadd.u64 %%ag, %%ap, %%ag;\n"
+                            @"\tld.shared.u32 %%av, [%%ag];\n\tsetp.eq.u32 %%ae, %%av, %@;\n\t@%%ae bra TAGN_%lu;\n"
+                            @"\tld.param.u64 %%ag, [arr_%lu];\n\tcvta.to.global.u64 %%ag, %%ag;\n\tadd.u64 %%ag, %%ag, %%ap;\n"
+                            @"\tred.global.%@ [%%ag], %%av;\nTAGN_%lu:\n\tadd.u32 %%ai, %%ai, %%nt;\n\tbra.uni TAG_%lu;\nTAGD_%lu:\n",
+                            ku, n, ku, ku, idv, ku, ku, op, ku, ku, ku];
+        }
+    if (!any)
+        return s;
+    if (part == 0)
+        [s appendString:@"\t.reg .b32 %ai, %av;\n\t.reg .b64 %ap, %ag;\n\t.reg .pred %ae;\n"];
+    else if (part == 1)
+        [s appendString:@"\tbar.sync 0;\n"];
+    else
+        return [@"\tbar.sync 0;\n" stringByAppendingString:s];
+    return s;
     }
 
 - (nullable NSString*)ptxStatement:(XTIRInsn*)i
@@ -1593,7 +1669,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
         if (!aw)
             return nil;
         long long count = [aw substringFromIndex:2].longLongValue;
-        [meta appendFormat:@" arr=%u:%lld:0", fl[k].byteOffset, count * 4];
+        [meta appendFormat:@" arr=%u:%lld:%u", fl[k].byteOffset, count * 4, ptxArrTg(aw) ? 1u : 0u];
         [params addObject:[NSString stringWithFormat:@".param .u64 arr_%lu", (unsigned long)k]];
         }
     NSMutableString* out = [NSMutableString string];
@@ -1620,6 +1696,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                           @"\t.reg .b32 %k2, %nc, %nv, %j;\n\t.reg .f32 %fk2;\n\t.reg .f64 %dk2;\n\t.reg .pred %pl;\n"];
     [out appendString:@"\t.reg .b64 %stp, %ga, %gs, %lo, %hi, %end, %per, %tid64, %x, %y;\n"
                       @"\t.reg .b32 %gid, %k, %nt, %ct, %tx;\n\t.reg .f32 %fk;\n\t.reg .f64 %dk;\n\t.reg .pred %pz;\n"];
+    [out appendString:[self ptxArrTgText:0]];
     [out appendString:decls];
     [out appendString:byval ? @"\tmov.u64 %stp, st;\n"
                              : @"\tmov.u64 %stp, st;\n\tld.param.u64 %ga, [args];\n\tcvta.to.global.u64 %ga, %ga;\n"];
@@ -1647,13 +1724,16 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                           @"\tmad.lo.u64 %lo, %tid64, %per, %lo;\n\tadd.s64 %hi, %lo, %per;\n\tmin.s64 %hi, %hi, %end;\n"];
     [out appendFormat:@"\tst.local.u64 [%%stp+%u], %%lo;\n\tst.local.u64 [%%stp+%u], %%hi;\n", fl[1].byteOffset,
                       fl[2].byteOffset];
+    [out appendString:[self ptxArrTgText:1]];
     [out appendString:@"\tsetp.ge.s64 %pz, %lo, %hi;\n\t@%pz bra BODY_END;\n"];
     [out appendString:body];
     if (devred)
         {
         // Every thread reaches every barrier: one past the range holds its
         // reductions' starting values, which leave the result unchanged.
-        [out appendString:@"BODY_END:\n\tmov.u64 %shb, sh;\n\tmul.wide.u32 %sha, %tx, 8;\n\tadd.u64 %sha, %sha, %shb;\n"
+        [out appendString:@"BODY_END:\n"];
+        [out appendString:[self ptxArrTgText:2]];
+        [out appendString:@"\tmov.u64 %shb, sh;\n\tmul.wide.u32 %sha, %tx, 8;\n\tadd.u64 %sha, %sha, %shb;\n"
                           @"\tcvt.u64.u32 %cta64, %ct;\n"];
         [out appendString:dtail];
         // Thread 0 makes its workgroup's partials visible, then counts it in;
@@ -1671,7 +1751,9 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
         }
     else
         {
-        [out appendString:@"BODY_END:\n\tsetp.ge.s64 %pz, %lo, %end;\n\t@%pz bra DONE;\n"];
+        [out appendString:@"BODY_END:\n"];
+        [out appendString:[self ptxArrTgText:2]];
+        [out appendString:@"\tsetp.ge.s64 %pz, %lo, %end;\n\t@%pz bra DONE;\n"];
         [out appendString:tail];
         }
     [out appendString:@"DONE:\n\tret;\n}\n"];

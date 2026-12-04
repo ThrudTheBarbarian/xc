@@ -749,6 +749,14 @@
         return out;
         }
 
+    // An array reduction's array fits a workgroup copy in shared memory: at
+    // most 16 KB of 32-bit elements, as on Metal (#143). As the reference.
+    final bool ptxArrTg(i64 k)
+        {
+        String* w = (String*)_mArrRed.get((Hashable*)String.withI64(k));
+        return w != (String*)0 && w.byteLength() > (u32)2 && self.mslArrNum(w, (u32)2) * (i64)4 <= (i64)16384;
+        }
+
     // An update a[k] = a[k] op x of an array reduction (mslArrMatch has just
     // matched it, #143): one atomic on the array's element, its old value
     // unused. As the reference.
@@ -763,7 +771,92 @@
         u8 c = w.byteAt((u32)0);
         string op = c == (u8)'+' ? "add.u32" : c == (u8)'|' ? "or.b32" : c == (u8)'&' ? "and.b32" : "xor.b32";
         String* s = ptx2(ptxS("mov.b32"), self.ptxS("%k"), x);
+        // An array of at most 16 KB: the workgroup's copy of it in shared
+        // memory, at the element's index (ptxArrTgText).
+        if (ptxArrTg(_mArrK))
+            {
+            IRInsn* ea = self.mslDefOf(a);
+            if (ea == (IRInsn*)0 || ea.ops().count() < (u32)2)
+                return (String*)0;
+            IROperand* io = (IROperand*)ea.ops().get((u32)1);
+            if (io.kind() == (u8)OPK_IMMI)
+                {
+                s.appendCString("\tmov.u64 %ap, "); s.append(String.withI64(io.imm() * (i64)4)); s.appendCString(";\n");
+                }
+            else
+                {
+                String* it = mslTypeOf(io);
+                String* iv = it != (String*)0 ? ptxOp(io, it) : (String*)0;
+                if (iv == (String*)0)
+                    return (String*)0;
+                if (ptxWide(it))
+                    { s.appendCString("\tshl.b64 %ap, "); s.append(iv); s.appendCString(", 2;\n"); }
+                else
+                    { s.appendCString("\tmul.wide.u32 %ap, "); s.append(iv); s.appendCString(", 4;\n"); }
+                }
+            s.appendCString("\tmov.u64 %ag, ta_"); s.append(String.withI64(_mArrK)); s.appendCString(";\n\tadd.u64 %ap, %ap, %ag;\n");
+            s.appendCString("\tred.shared."); s.appendCString(op); s.appendCString(" [%ap], %k;\n");
+            return s;
+            }
         s.appendCString("\tred.global."); s.appendCString(op); s.appendCString(" ["); s.append(ptxReg(a.val())); s.appendCString("], %k;\n");
+        return s;
+        }
+
+    // The workgroup copies of the array reductions' arrays of at most 16 KB
+    // (#143): part 0 their declarations, 1 the fill with the operator's
+    // identity before the body (every thread, then a barrier), 2 the fold
+    // after it (a barrier, then each thread folds every ntid-th element that
+    // changed into the array with one atomic). Every thread reaches both
+    // barriers: a thread with no items goes from the fill to the fold.
+    final String* ptxArrTgText(u32 part)
+        {
+        String* s = self.ptxS("");
+        bool any = false;
+        for (u32 k = (u32)0; _mArrUsed != (Map*)0 && k < _mObj.fieldCount(); k = k + (u32)1)
+            {
+            if (_mArrUsed.get((Hashable*)String.withI64((i64)k)) == (Object*)0 || !ptxArrTg((i64)k))
+                continue;
+            String* aw = (String*)_mArrRed.get((Hashable*)String.withI64((i64)k));
+            String* ks = String.withU32(k);
+            String* n = String.withI64(self.mslArrNum(aw, (u32)2));
+            u8 c = aw.byteAt((u32)0);
+            string id = c == (u8)'&' ? "0xffffffff" : "0";
+            string op = c == (u8)'+' ? "add.u32" : c == (u8)'|' ? "or.b32" : c == (u8)'&' ? "and.b32" : "xor.b32";
+            any = true;
+            if (part == (u32)0)
+                {
+                s.appendCString("\t.shared .align 4 .b32 ta_"); s.append(ks); s.appendCString("["); s.append(n); s.appendCString("];\n");
+                }
+            else if (part == (u32)1)
+                {
+                s.appendCString("\tmov.u32 %ai, %tx;\nTAF_"); s.append(ks); s.appendCString(":\n\tsetp.ge.u32 %ae, %ai, "); s.append(n);
+                s.appendCString(";\n\t@%ae bra TAFD_"); s.append(ks); s.appendCString(";\n\tmul.wide.u32 %ap, %ai, 4;\n\tmov.u64 %ag, ta_"); s.append(ks);
+                s.appendCString(";\n\tadd.u64 %ap, %ap, %ag;\n\tst.shared.u32 [%ap], "); s.appendCString(id);
+                s.appendCString(";\n\tadd.u32 %ai, %ai, %nt;\n\tbra.uni TAF_"); s.append(ks); s.appendCString(";\nTAFD_"); s.append(ks); s.appendCString(":\n");
+                }
+            else
+                {
+                s.appendCString("\tmov.u32 %ai, %tx;\nTAG_"); s.append(ks); s.appendCString(":\n\tsetp.ge.u32 %ae, %ai, "); s.append(n);
+                s.appendCString(";\n\t@%ae bra TAGD_"); s.append(ks); s.appendCString(";\n\tmul.wide.u32 %ap, %ai, 4;\n\tmov.u64 %ag, ta_"); s.append(ks);
+                s.appendCString(";\n\tadd.u64 %ag, %ap, %ag;\n\tld.shared.u32 %av, [%ag];\n\tsetp.eq.u32 %ae, %av, "); s.appendCString(id);
+                s.appendCString(";\n\t@%ae bra TAGN_"); s.append(ks); s.appendCString(";\n\tld.param.u64 %ag, [arr_"); s.append(ks);
+                s.appendCString("];\n\tcvta.to.global.u64 %ag, %ag;\n\tadd.u64 %ag, %ag, %ap;\n\tred.global."); s.appendCString(op);
+                s.appendCString(" [%ag], %av;\nTAGN_"); s.append(ks); s.appendCString(":\n\tadd.u32 %ai, %ai, %nt;\n\tbra.uni TAG_"); s.append(ks);
+                s.appendCString(";\nTAGD_"); s.append(ks); s.appendCString(":\n");
+                }
+            }
+        if (!any)
+            return s;
+        if (part == (u32)0)
+            s.appendCString("\t.reg .b32 %ai, %av;\n\t.reg .b64 %ap, %ag;\n\t.reg .pred %ae;\n");
+        else if (part == (u32)1)
+            s.appendCString("\tbar.sync 0;\n");
+        else
+            {
+            String* b = self.ptxS("\tbar.sync 0;\n");
+            b.append(s);
+            return b;
+            }
         return s;
         }
 
@@ -1711,7 +1804,7 @@
             if (aw == (String*)0)
                 return (String*)0;
             meta.appendCString(" arr="); meta.append(String.withU32(_mObj.offsetAt(k))); meta.appendCString(":");
-            meta.append(String.withI64(self.mslArrNum(aw, (u32)2) * (i64)4)); meta.appendCString(":0");
+            meta.append(String.withI64(self.mslArrNum(aw, (u32)2) * (i64)4)); meta.appendCString(ptxArrTg((i64)k) ? ":1" : ":0");
             params.appendCString(", .param .u64 arr_"); params.append(String.withU32(k));
             }
         if (devred) meta.appendCString(" devred devlast");
@@ -1736,6 +1829,7 @@
             out.appendCString("\t.shared .align 8 .b8 sh[2056];\n\t.reg .b64 %sha, %shb, %cta64, %y2, %fa;\n\t.reg .b32 %k2, %nc, %nv, %j;\n\t.reg .f32 %fk2;\n\t.reg .f64 %dk2;\n\t.reg .pred %pl;\n");
         out.appendCString("\t.reg .b64 %stp, %ga, %gs, %lo, %hi, %end, %per, %tid64, %x, %y;\n");
         out.appendCString("\t.reg .b32 %gid, %k, %nt, %ct, %tx;\n\t.reg .f32 %fk;\n\t.reg .f64 %dk;\n\t.reg .pred %pz;\n");
+        out.append(ptxArrTgText((u32)0));
         out.append(decls);
         if (byval)
             out.appendCString("\tmov.u64 %stp, st;\n");
@@ -1776,13 +1870,16 @@
         out.appendCString("\tmad.lo.u64 %lo, %tid64, %per, %lo;\n\tadd.s64 %hi, %lo, %per;\n\tmin.s64 %hi, %hi, %end;\n");
         out.appendCString("\tst.local.u64 [%stp+"); out.append(String.withU32(_mObj.offsetAt((u32)1))); out.appendCString("], %lo;\n");
         out.appendCString("\tst.local.u64 [%stp+"); out.append(String.withU32(_mObj.offsetAt((u32)2))); out.appendCString("], %hi;\n");
+        out.append(ptxArrTgText((u32)1));
         out.appendCString("\tsetp.ge.s64 %pz, %lo, %hi;\n\t@%pz bra BODY_END;\n");
         out.append(body);
         if (devred)
             {
             // Every thread reaches every barrier: one past the range holds its
             // reductions' starting values, which leave the result unchanged.
-            out.appendCString("BODY_END:\n\tmov.u64 %shb, sh;\n\tmul.wide.u32 %sha, %tx, 8;\n\tadd.u64 %sha, %sha, %shb;\n\tcvt.u64.u32 %cta64, %ct;\n");
+            out.appendCString("BODY_END:\n");
+            out.append(ptxArrTgText((u32)2));
+            out.appendCString("\tmov.u64 %shb, sh;\n\tmul.wide.u32 %sha, %tx, 8;\n\tadd.u64 %sha, %sha, %shb;\n\tcvt.u64.u32 %cta64, %ct;\n");
             out.append(dtail);
             // The last workgroup to finish folds them all (the reference
             // explains; bug 645).
@@ -1798,7 +1895,9 @@
             }
         else
             {
-            out.appendCString("BODY_END:\n\tsetp.ge.s64 %pz, %lo, %end;\n\t@%pz bra DONE;\n");
+            out.appendCString("BODY_END:\n");
+            out.append(ptxArrTgText((u32)2));
+            out.appendCString("\tsetp.ge.s64 %pz, %lo, %end;\n\t@%pz bra DONE;\n");
             out.append(tail);
             }
         out.appendCString("DONE:\n\tret;\n}\n");
