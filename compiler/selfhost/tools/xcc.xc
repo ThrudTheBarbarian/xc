@@ -8147,6 +8147,9 @@ void applyOptFlags(DriverOptions* d, OptProfile* p)
         String* suffix = String.withCString("_");
         suffix.append(lv);
         p.setMatMul(String.withCString("__xt_x86_gemm_"), suffix);
+        // The fused entry (C's multiply-adds, :goal(speed)): vfmadd231 at the
+        // AVX tiers, multiply then add at the base tier (#993).
+        p.setMatMulFastSuffix(String.withCString("_fast"));
     }
 }
 

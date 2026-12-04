@@ -543,19 +543,25 @@ class X86_64
         // The matrix kernels the module calls (idiom-matmul): `_auto` is
         // dispatched like a vectorised function (a stub, three bodies, a table
         // row); a fixed tier is one body under the called name.
+        // A `_fast` name is the fused kernel (C's multiply-adds, :goal(speed)):
+        // each sum a vfmadd231 in k order at the AVX2 and AVX-512 tiers; the
+        // base tier, which has no FMA, multiplies and then adds, as nothing
+        // fuses at that level (#993).
         _kernelBodies = new Array();
         for (u32 e = (u32)0; e < (u32)2; e = e + (u32)1)
             for (u32 t = (u32)0; t < (u32)4; t = t + (u32)1)
+                for (u32 fz = (u32)0; fz < (u32)2; fz = fz + (u32)1)
                 {
                 u8* et = e == (u32)0 ? "f32" : "f64";
                 u8* tier = t == (u32)0 ? "auto" : (t == (u32)1 ? "base" : (t == (u32)2 ? "avx2" : "avx512"));
-                String* nm = String.withFormat("__xt_x86_gemm_%s_%s", et, tier);
+                bool fused = fz == (u32)1;
+                String* nm = String.withFormat("__xt_x86_gemm_%s_%s%s", et, tier, fused ? "_fast" : "");
                 if (!CgCommon.referencesSymbol(m, nm))
                     continue;
                 bool f64 = e == (u32)1;
                 if (t != (u32)0)
                     {
-                    _out.append(x86GemmKernel(f64, String.withCString(tier), nm));
+                    _out.append(x86GemmKernel(f64, String.withCString(tier), nm, fused));
                     continue;
                     }
                 _out.appendFormat("\t.text\n%s:\n\tjmp\tqword ptr [rip + __simd_%s]\n", nm.cString(), nm.cString());
@@ -563,7 +569,7 @@ class X86_64
                     {
                     u8* kt = k == (u32)1 ? "base" : (k == (u32)2 ? "avx2" : "avx512");
                     String* body = String.withFormat("%s$%s", nm.cString(), kt);
-                    _out.append(x86GemmKernel(f64, String.withCString(kt), body));
+                    _out.append(x86GemmKernel(f64, String.withCString(kt), body, fused));
                     _kernelBodies.add((Object*)body);
                     }
                 _simdNames.add((Object*)nm);
@@ -3988,15 +3994,20 @@ class X86_64
 
     // The x86-64 matrix kernel, one body per vector tier. Text identical to the
     // reference's xtX86GemmKernel, which carries the full contract: k in order,
-    // multiplied then added (never fused), scalar tail with mulss/addss, K in
+    // multiplied then added (fused only for a `_fast` name), scalar tail with mulss/addss, K in
     // blocks of 256 with C holding the partial sums between them, and a
     // return of 0 (the loop runs) on a 32-bit index wrap, overlapping rows of C,
     // C overlapping A or B, or a NaN in A or B.
-    String* x86GemmKernel(bool f64, String* tier, String* sym)
+    // fused (a `_fast` name, #993): at the AVX tiers each step of a sum is
+    // one vfmadd231, the vector body's and the scalar tail's alike, still in k
+    // order, so each element is clang's -mfma loop's bit for bit (a NaN in A
+    // or B still returns 0, and the fused loop runs). The base tier ignores it.
+    String* x86GemmKernel(bool f64, String* tier, String* sym, bool fusedAsked)
         {
         bool v512 = tier.equals(String.withCString("avx512"));
         bool v256 = tier.equals(String.withCString("avx2"));
         bool vex = v512 || v256;
+        bool fused = fusedAsked && vex;
         u8* R = v512 ? "zmm" : (v256 ? "ymm" : "xmm");
         u8* W = v512 ? "zmmword" : (v256 ? "ymmword" : "xmmword");
         i32 vb = v512 ? (i32)64 : (v256 ? (i32)32 : (i32)16);
@@ -4114,7 +4125,9 @@ class X86_64
                         i32 bc = r == (i32)0 ? (i32)4 : (i32)12;
                         i32 tmp = r == (i32)0 ? (i32)6 : (i32)13;
                         i32 acc = u + (i32)8 * r;
-                        if (vex)
+                        if (fused)
+                            o.appendFormat("\tvfmadd231%s\t%s%d, %s%d, %s5\n", P, R, acc, R, bc, R);
+                        else if (vex)
                             o.appendFormat("\tvmul%s\t%s%d, %s%d, %s5\n\tvadd%s\t%s%d, %s%d, %s%d\n",
                                            P, R, tmp, R, bc, R, P, R, acc, R, acc, R, tmp);
                         else
@@ -4145,8 +4158,12 @@ class X86_64
                 o.appendFormat("\txorps\txmm0, xmm0\n\tmov\trax, [rsp+16]\n\ttest\trax, rax\n\tjz\t%s_sz%d\n\tmov%s\txmm0, [%s + rcx*%d]\n",
                                g, r, S, rowC, es);
                 o.appendFormat("%s_sz%d:\n\tlea\trdx, [r13 + rcx*%d]\n\tcmp\trax, rbp\n\tjae\t%s_ss%d\n", g, r, es, g, r);
-                o.appendFormat("%s_sk%d:\n\tmov%s\txmm1, [%s + rax*%d]\n\tmul%s\txmm1, [rdx]\n\tadd%s\txmm0, xmm1\n\tadd\trdx, r11\n\tinc\trax\n\tcmp\trax, rbp\n\tjb\t%s_sk%d\n",
-                               g, r, S, rowA, es, S, S, g, r);
+                if (fused)
+                    o.appendFormat("%s_sk%d:\n\tmov%s\txmm1, [%s + rax*%d]\n\tvfmadd231%s\txmm0, xmm1, [rdx]\n\tadd\trdx, r11\n\tinc\trax\n\tcmp\trax, rbp\n\tjb\t%s_sk%d\n",
+                                   g, r, S, rowA, es, S, g, r);
+                else
+                    o.appendFormat("%s_sk%d:\n\tmov%s\txmm1, [%s + rax*%d]\n\tmul%s\txmm1, [rdx]\n\tadd%s\txmm0, xmm1\n\tadd\trdx, r11\n\tinc\trax\n\tcmp\trax, rbp\n\tjb\t%s_sk%d\n",
+                                   g, r, S, rowA, es, S, S, g, r);
                 o.appendFormat("%s_ss%d:\n\tmov%s\t[%s + rcx*%d], xmm0\n", g, r, S, rowC, es);
                 }
             o.appendFormat("\tinc\trcx\n\tjmp\t%s_js\n%s_in:\n", g, g);

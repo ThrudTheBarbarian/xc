@@ -1043,7 +1043,8 @@
         // C's `contract` sum asks for the fused kernel, as speed does.
         bool fused = speed || mmAccContract();
         if (speed && _mxAcc != (IRInsn*)0 && (_profile.matMulPrefix().hasPrefix(String.withCString("__xt_sme_"))
-                                              || _profile.matMulPrefix().hasPrefix(String.withCString("__xt_neon_"))))
+                                              || _profile.matMulPrefix().hasPrefix(String.withCString("__xt_neon_"))
+                                              || _profile.matMulPrefix().hasPrefix(String.withCString("__xt_x86_"))))
             _mxAcc.setPred(String.withCString("contract"));
         String* name = new String();
         name.append(_profile.matMulPrefix());

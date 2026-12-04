@@ -1069,7 +1069,8 @@ static BOOL distinctObjects(NSUInteger ka, int64_t a, NSUInteger kb, int64_t b)
     // C's `contract` sum asks for the fused kernel, as speed does.
     BOOL fused = speed || (c.acc && c.acc.predicate == XTIRFpContract);
     if (speed && c.acc && ([self.profile.matMulPrefix hasPrefix:@"__xt_sme_"]
-                           || [self.profile.matMulPrefix hasPrefix:@"__xt_neon_"]))
+                           || [self.profile.matMulPrefix hasPrefix:@"__xt_neon_"]
+                           || [self.profile.matMulPrefix hasPrefix:@"__xt_x86_"]))
         c.acc.predicate = XTIRFpContract;
     XTIRType* u64 = [XTIRType u64Type];
     NSString* name = [NSString stringWithFormat:@"%@%@%@", self.profile.matMulPrefix, c.elem,
