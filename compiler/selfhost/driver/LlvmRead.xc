@@ -4784,9 +4784,27 @@ class LlvmReader
                     }
                 return true;
                 }
+            // A dynamic exception specification: `filter [N x ptr] [ptr @a,
+            // ptr @b]`, or `filter [0 x ptr] zeroinitializer` for throw().
+            // Read as kind 1, the count, then each typeinfo; the back end
+            // writes it into the LSDA's exception-spec table (#983).
             if (t.hasPrefix(String.withCString("filter ")))
                 {
-                fail("an exception specification (filter) not read");
+                Array* tys = new Array();
+                u32 at = t.byteIndexOf(String.withCString("@"));
+                while (at != String.notFound())
+                    {
+                    u32 e = at + (u32)1;
+                    while (e < t.byteLength() && t.byteAt(e) != (u8)',' && t.byteAt(e) != (u8)' '
+                           && t.byteAt(e) != (u8)']')
+                        e = e + (u32)1;
+                    tys.add((Object*)t.substringBytes(at + (u32)1, e - at - (u32)1));
+                    at = t.byteIndexOf(String.withCString("@"), e);
+                    }
+                _lastPad.add(IROperand.immI((i64)1, String.withCString("I32")));
+                _lastPad.add(IROperand.immI((i64)tys.count(), String.withCString("I32")));
+                for (u32 k = (u32)0; k < tys.count(); k = k + (u32)1)
+                    _lastPad.add(IROperand.sym((String*)tys.get(k)));
                 return true;
                 }
             }

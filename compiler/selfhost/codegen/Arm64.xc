@@ -9309,11 +9309,15 @@ class Arm64
     // clauses, a catch's type index or 0 for a cleanup, chained) and the type
     // table (the typeinfo each catch names, 0 for catch (...)), written as
     // .xc_lsda directives the assembler turns into bytes once the labels are
-    // placed. The personality is __gxx_personality_v0, named by the CIE.
+    // placed. A filter (a dynamic exception specification, #983) is a list of
+    // type indices ending in 0 in the exception-spec table after the type
+    // table, and its record's value is -(1 + the list's offset there). The
+    // personality is __gxx_personality_v0, named by the CIE.
     Array* _ehSites;    // String@ quads: begin label, end label, pad label, action index
     Array* _ehTypes;    // String@ typeinfo symbols ("0" for catch-all), index i+1
     Map* _ehPadAction;  // pad block name -> Number(action index, 1-based; 0 for none)
     String* _ehActions; // the action table as hex bytes
+    String* _ehSpecs;   // the exception-spec table as hex bytes
     u32 _ehN;
 
     static void slebInto(String* hex, i64 v)
@@ -9328,6 +9332,27 @@ class Arm64
         }
     }
 
+    static void ulebHexInto(String* hex, u32 v)
+    {
+        while (true) {
+            u32 b = v & (u32)$7F;
+            v = v >> (u32)7;
+            if (v == (u32)0) { hex.appendFormat("%02x", b); return; }
+            hex.appendFormat("%02x", b | (u32)$80);
+        }
+    }
+
+    // A clause's typeinfo as a 1-based type-table index ("0" for catch
+    // (...)), added to the table the first time.
+    u32 ehTypeIndex(IROperand* to)
+    {
+        String* ty = to.kind() == (u8)OPK_SYM ? to.name() : String.withCString("0");
+        for (u32 t = (u32)0; t < _ehTypes.count(); t = t + (u32)1)
+            if (((String*)_ehTypes.get(t)).equals(ty)) return t + (u32)1;
+        _ehTypes.add((Object*)ty);
+        return _ehTypes.count();
+    }
+
     // The tables a function's pads need, before its blocks are emitted (an
     // EhTypeId may come before the pad it belongs to).
     void ehPrepare(IRFunc* fn)
@@ -9336,6 +9361,7 @@ class Arm64
         _ehTypes = new Array();
         _ehPadAction = new Map();
         _ehActions = new String();
+        _ehSpecs = new String();
         _ehN = (u32)0;
         u32 bytes = (u32)0;
         for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1) {
@@ -9355,22 +9381,30 @@ class Arm64
                 q = q + (u32)1;
                 if (kind == (i64)2) { cleanup = true; continue; }
                 if (q >= lp.ops().count()) break;
+                if (kind == (i64)1) {
+                    // filter: the count, then its typeinfos.
+                    u32 nt = (u32)((IROperand*)lp.ops().get(q)).imm();
+                    q = q + (u32)1;
+                    u32 off = _ehSpecs.byteLength() / (u32)2;
+                    for (u32 j = (u32)0; j < nt && q < lp.ops().count(); j = j + (u32)1) {
+                        Arm64.ulebHexInto(_ehSpecs, ehTypeIndex((IROperand*)lp.ops().get(q)));
+                        q = q + (u32)1;
+                    }
+                    _ehSpecs.appendCString("00");
+                    filters.add((Object*)Number.with((i64)-1 - (i64)off));
+                    continue;
+                }
                 IROperand* to = (IROperand*)lp.ops().get(q);
                 q = q + (u32)1;
-                String* ty = to.kind() == (u8)OPK_SYM ? to.name() : String.withCString("0");
-                u32 idx = (u32)0;
-                for (u32 t = (u32)0; t < _ehTypes.count(); t = t + (u32)1)
-                    if (((String*)_ehTypes.get(t)).equals(ty)) idx = t + (u32)1;
-                if (idx == (u32)0) { _ehTypes.add((Object*)ty); idx = _ehTypes.count(); }
-                filters.add((Object*)Number.with(idx));
+                filters.add((Object*)Number.with((i64)ehTypeIndex(to)));
             }
             // A cleanup's record comes last (filter 0), as clang orders them.
-            if (cleanup) filters.add((Object*)Number.with((u32)0));
+            if (cleanup) filters.add((Object*)Number.with((i64)0));
             if (filters.count() == (u32)0) { _ehPadAction.set((Hashable*)bb.name(), (Object*)Number.with((u32)0)); continue; }
             _ehPadAction.set((Hashable*)bb.name(), (Object*)Number.with(bytes + (u32)1));
             for (u32 r = (u32)0; r < filters.count(); r = r + (u32)1) {
                 String* rec = new String();
-                Arm64.slebInto(rec, (i64)((Number*)filters.get(r)).asU32());
+                Arm64.slebInto(rec, ((Number*)filters.get(r)).asI64());
                 // The displacement to the next record, from this field: the
                 // next record starts right after it (1); 0 ends the chain.
                 Arm64.slebInto(rec, r + (u32)1 < filters.count() ? (i64)1 : (i64)0);
@@ -9445,6 +9479,8 @@ class Arm64
                               ((Number*)_ehSites.get(i + (u32)3)).asU32());
         if (_ehActions.byteLength() > (u32)0)
             _out.appendFormat("    .xc_lsda_actions %s\n", _ehActions.cString());
+        if (_ehSpecs != (String*)0 && _ehSpecs.byteLength() > (u32)0)
+            _out.appendFormat("    .xc_lsda_specs %s\n", _ehSpecs.cString());
         // In the assembly's spelling (Mach-O's leading underscore, which an
         // ELF row's text loses as every symbol's does); "0" for catch (...).
         for (u32 i = (u32)0; i < _ehTypes.count(); i = i + (u32)1) {
