@@ -257,7 +257,7 @@ _xt_file_open:
 	mov	r7, #768
 	mov	r2, #0
 	.syntax divided
-@ 107 "support/arm9/runtime/libxt-pic.c" 1
+@ 110 "support/arm9/runtime/libxt-pic.c" 1
 	svc #1
 @ 0 "" 2
 	.arm
@@ -277,7 +277,7 @@ _xt_file_read:
 	str	r7, [sp, #-4]!
 	movw	r7, #770
 	.syntax divided
-@ 107 "support/arm9/runtime/libxt-pic.c" 1
+@ 110 "support/arm9/runtime/libxt-pic.c" 1
 	svc #1
 @ 0 "" 2
 	.arm
@@ -297,7 +297,7 @@ _xt_file_write:
 	str	r7, [sp, #-4]!
 	movw	r7, #771
 	.syntax divided
-@ 107 "support/arm9/runtime/libxt-pic.c" 1
+@ 110 "support/arm9/runtime/libxt-pic.c" 1
 	svc #1
 @ 0 "" 2
 	.arm
@@ -319,7 +319,7 @@ _xt_file_close:
 	mov	r2, r1
 	movw	r7, #769
 	.syntax divided
-@ 107 "support/arm9/runtime/libxt-pic.c" 1
+@ 110 "support/arm9/runtime/libxt-pic.c" 1
 	svc #1
 @ 0 "" 2
 	.arm
@@ -342,7 +342,7 @@ _xt_file_size:
 	add	r1, sp, #4
 	mov	r2, #0
 	.syntax divided
-@ 107 "support/arm9/runtime/libxt-pic.c" 1
+@ 110 "support/arm9/runtime/libxt-pic.c" 1
 	svc #1
 @ 0 "" 2
 	.arm
@@ -370,7 +370,7 @@ _xt_file_exists:
 	add	r1, sp, #4
 	mov	r2, #0
 	.syntax divided
-@ 107 "support/arm9/runtime/libxt-pic.c" 1
+@ 110 "support/arm9/runtime/libxt-pic.c" 1
 	svc #1
 @ 0 "" 2
 	.arm
@@ -397,7 +397,7 @@ _xt_file_exists_exact:
 	add	r1, sp, #4
 	mov	r2, #0
 	.syntax divided
-@ 107 "support/arm9/runtime/libxt-pic.c" 1
+@ 110 "support/arm9/runtime/libxt-pic.c" 1
 	svc #1
 @ 0 "" 2
 	.arm
@@ -410,6 +410,52 @@ _xt_file_exists_exact:
 	bx	lr
 	.size	_xt_file_exists_exact, .-_xt_file_exists_exact
 	.align	2
+	.global	_xt_mkdir
+	.syntax unified
+	.arm
+	.type	_xt_mkdir, %function
+_xt_mkdir:
+	@ args = 0, pretend = 0, frame = 16
+	@ frame_needed = 0, uses_anonymous_args = 0
+	@ link register save eliminated.
+	str	r7, [sp, #-4]!
+	mov	r3, r0
+	sub	sp, sp, #20
+	movw	r7, #779
+	mov	r1, #448
+	mov	r2, #0
+	.syntax divided
+@ 110 "support/arm9/runtime/libxt-pic.c" 1
+	svc #1
+@ 0 "" 2
+	.arm
+	.syntax unified
+	cmp	r0, r2
+	moveq	r0, #1
+	beq	.L52
+	movw	r7, #773
+	mov	r0, r3
+	add	r1, sp, #4
+	.syntax divided
+@ 110 "support/arm9/runtime/libxt-pic.c" 1
+	svc #1
+@ 0 "" 2
+	.arm
+	.syntax unified
+	cmp	r0, r2
+	ldreq	r0, [sp, #4]
+	movne	r0, r2
+	andeq	r0, r0, #61440
+	subeq	r0, r0, #16384
+	clzeq	r0, r0
+	lsreq	r0, r0, #5
+.L52:
+	add	sp, sp, #20
+	@ sp needed
+	ldr	r7, [sp], #4
+	bx	lr
+	.size	_xt_mkdir, .-_xt_mkdir
+	.align	2
 	.global	_xt_capture_args
 	.syntax unified
 	.arm
@@ -418,12 +464,12 @@ _xt_capture_args:
 	@ args = 0, pretend = 0, frame = 0
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
-	ldr	r3, .L53
+	ldr	r3, .L58
 	strd	r0, [r3, #4]
 	bx	lr
-.L54:
+.L59:
 	.align	2
-.L53:
+.L58:
 	.word	.LANCHOR0
 	.size	_xt_capture_args, .-_xt_capture_args
 	.align	2
@@ -435,12 +481,12 @@ _xt_argc:
 	@ args = 0, pretend = 0, frame = 0
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
-	ldr	r3, .L56
+	ldr	r3, .L61
 	ldr	r0, [r3, #4]
 	bx	lr
-.L57:
+.L62:
 	.align	2
-.L56:
+.L61:
 	.word	.LANCHOR0
 	.size	_xt_argc, .-_xt_argc
 	.section	.rodata.str1.4,"aMS",%progbits,1
@@ -458,22 +504,22 @@ _xt_argv:
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
 	cmp	r0, #0
-	blt	.L62
-	ldr	r3, .L63
+	blt	.L67
+	ldr	r3, .L68
 	ldr	r2, [r3, #4]
 	cmp	r2, r0
-	ble	.L62
+	ble	.L67
 	ldr	r3, [r3, #8]
 	cmp	r3, #0
-	beq	.L62
+	beq	.L67
 	ldr	r0, [r3, r0, lsl #2]
 	bx	lr
-.L62:
-	ldr	r0, .L63+4
+.L67:
+	ldr	r0, .L68+4
 	bx	lr
-.L64:
+.L69:
 	.align	2
-.L63:
+.L68:
 	.word	.LANCHOR0
 	.word	.LC0
 	.size	_xt_argv, .-_xt_argv
@@ -492,13 +538,13 @@ _xt_exit:
 	mov	r2, r1
 	movw	r7, #257
 	.syntax divided
-@ 107 "support/arm9/runtime/libxt-pic.c" 1
+@ 110 "support/arm9/runtime/libxt-pic.c" 1
 	svc #1
 @ 0 "" 2
 	.arm
 	.syntax unified
-.L66:
-	b	.L66
+.L71:
+	b	.L71
 	.size	_xt_exit, .-_xt_exit
 	.align	2
 	.global	_xt_threads_multi
@@ -509,12 +555,12 @@ _xt_threads_multi:
 	@ args = 0, pretend = 0, frame = 0
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
-	ldr	r3, .L69
+	ldr	r3, .L74
 	ldr	r0, [r3, #12]
 	bx	lr
-.L70:
+.L75:
 	.align	2
-.L69:
+.L74:
 	.word	.LANCHOR0
 	.size	_xt_threads_multi, .-_xt_threads_multi
 	.align	2
@@ -527,16 +573,16 @@ _xt_thread_create:
 	@ frame_needed = 0, uses_anonymous_args = 0
 	push	{r4, r5, r7, lr}
 	subs	r4, r0, #0
-	beq	.L80
-	ldr	r3, .L81
+	beq	.L85
+	ldr	r3, .L86
 	mov	r2, #1
 	mov	r0, #8
 	mov	r5, r1
 	str	r2, [r3, #12]
 	bl	malloc
 	subs	r1, r0, #0
-	beq	.L80
-	ldr	r0, .L81+4
+	beq	.L85
+	ldr	r0, .L86+4
 	movw	r7, #270
 	strd	r4, [r1]
 	mov	r2, #0
@@ -550,12 +596,12 @@ _xt_thread_create:
 	popgt	{r4, r5, r7, pc}
 	mov	r0, r1
 	bl	free
-.L80:
+.L85:
 	mov	r0, #0
 	pop	{r4, r5, r7, pc}
-.L82:
+.L87:
 	.align	2
-.L81:
+.L86:
 	.word	.LANCHOR0
 	.word	xt_thread_entry
 	.size	_xt_thread_create, .-_xt_thread_create
@@ -569,7 +615,7 @@ _xt_thread_join:
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
 	cmp	r0, #0
-	beq	.L85
+	beq	.L90
 	mov	r1, #0
 	str	r7, [sp, #-4]!
 	mov	r2, r1
@@ -585,7 +631,7 @@ _xt_thread_join:
 	movne	r0, #1
 	rsb	r0, r0, #0
 	bx	lr
-.L85:
+.L90:
 	mvn	r0, #0
 	bx	lr
 	.size	_xt_thread_join, .-_xt_thread_join
@@ -707,15 +753,15 @@ _xt_rt_lock:
 	@ args = 0, pretend = 0, frame = 0
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
-	ldr	r0, .L110
+	ldr	r0, .L115
 	ldr	r3, [r0, #12]
 	cmp	r3, #0
 	bxeq	lr
 	add	r0, r0, #16
 	b	xt_lock
-.L111:
+.L116:
 	.align	2
-.L110:
+.L115:
 	.word	.LANCHOR0
 	.size	_xt_rt_lock, .-_xt_rt_lock
 	.align	2
@@ -727,7 +773,7 @@ _xt_rt_unlock:
 	@ args = 0, pretend = 0, frame = 0
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
-	ldr	r3, .L122
+	ldr	r3, .L127
 	ldr	r2, [r3, #12]
 	cmp	r2, #0
 	bxeq	lr
@@ -739,7 +785,7 @@ _xt_rt_unlock:
 	.syntax unified
 	mov	r0, #0
 	add	r3, r3, #16
-.L115:
+.L120:
 	.syntax divided
 @ 131 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r1, [r3]
@@ -750,7 +796,7 @@ _xt_rt_unlock:
 	.arm
 	.syntax unified
 	cmp	r2, #0
-	bne	.L115
+	bne	.L120
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
@@ -761,7 +807,7 @@ _xt_rt_unlock:
 	bxne	lr
 	str	r7, [sp, #-4]!
 	mov	r1, #1
-	ldr	r0, .L122+4
+	ldr	r0, .L127+4
 	movw	r7, #277
 	.syntax divided
 @ 87 "support/arm9/runtime/xt-threads-xtos.c" 1
@@ -771,9 +817,9 @@ _xt_rt_unlock:
 	.syntax unified
 	ldr	r7, [sp], #4
 	bx	lr
-.L123:
+.L128:
 	.align	2
-.L122:
+.L127:
 	.word	.LANCHOR0
 	.word	.LANCHOR0+16
 	.size	_xt_rt_unlock, .-_xt_rt_unlock
@@ -835,7 +881,7 @@ _xt_mutex_unlock:
 	.arm
 	.syntax unified
 	mov	r1, #0
-.L136:
+.L141:
 	.syntax divided
 @ 131 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r3, [r0]
@@ -846,7 +892,7 @@ _xt_mutex_unlock:
 	.arm
 	.syntax unified
 	cmp	r2, #0
-	bne	.L136
+	bne	.L141
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
@@ -879,8 +925,8 @@ _xt_mutex_trylock:
 	cmp	r0, #0
 	bxeq	lr
 	mov	r2, #1
-	b	.L147
-.L145:
+	b	.L152
+.L150:
 	.syntax divided
 @ 118 "support/arm9/runtime/xt-threads-xtos.c" 1
 	strex r3, r2, [r0]
@@ -888,8 +934,8 @@ _xt_mutex_trylock:
 	.arm
 	.syntax unified
 	cmp	r3, #0
-	beq	.L150
-.L147:
+	beq	.L155
+.L152:
 	.syntax divided
 @ 112 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r3, [r0]
@@ -897,7 +943,7 @@ _xt_mutex_trylock:
 	.arm
 	.syntax unified
 	cmp	r3, #0
-	beq	.L145
+	beq	.L150
 	.syntax divided
 @ 115 "support/arm9/runtime/xt-threads-xtos.c" 1
 	clrex
@@ -906,7 +952,7 @@ _xt_mutex_trylock:
 	.syntax unified
 	mov	r0, #0
 	bx	lr
-.L150:
+.L155:
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
@@ -966,7 +1012,7 @@ _xt_cond_wait:
 @ 0 "" 2
 	.arm
 	.syntax unified
-.L160:
+.L165:
 	.syntax divided
 @ 131 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r1, [r3]
@@ -977,7 +1023,7 @@ _xt_cond_wait:
 	.arm
 	.syntax unified
 	cmp	r2, #0
-	bne	.L160
+	bne	.L165
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
@@ -985,7 +1031,7 @@ _xt_cond_wait:
 	.arm
 	.syntax unified
 	cmp	r1, #2
-	bne	.L161
+	bne	.L166
 	movw	r7, #277
 	mov	r0, r3
 	mov	r1, #1
@@ -995,7 +1041,7 @@ _xt_cond_wait:
 @ 0 "" 2
 	.arm
 	.syntax unified
-.L161:
+.L166:
 	mov	r7, #276
 	mov	r0, ip
 	mov	r1, r4
@@ -1022,7 +1068,7 @@ _xt_cond_signal:
 	cmp	r0, #0
 	bxeq	lr
 	str	r7, [sp, #-4]!
-.L166:
+.L171:
 	.syntax divided
 @ 144 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r3, [r0]
@@ -1037,7 +1083,7 @@ _xt_cond_signal:
 	.arm
 	.syntax unified
 	cmp	r2, #0
-	bne	.L166
+	bne	.L171
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
@@ -1067,7 +1113,7 @@ _xt_cond_broadcast:
 	cmp	r0, #0
 	bxeq	lr
 	str	r7, [sp, #-4]!
-.L176:
+.L181:
 	.syntax divided
 @ 144 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r3, [r0]
@@ -1082,7 +1128,7 @@ _xt_cond_broadcast:
 	.arm
 	.syntax unified
 	cmp	r2, #0
-	bne	.L176
+	bne	.L181
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
@@ -1141,11 +1187,11 @@ _xt_sem_wait:
 	bxeq	lr
 	ldr	r1, [r3]
 	cmp	r1, #0
-	ble	.L210
-.L212:
+	ble	.L215
+.L217:
 	sub	r0, r1, #1
-	b	.L206
-.L208:
+	b	.L211
+.L213:
 	.syntax divided
 @ 118 "support/arm9/runtime/xt-threads-xtos.c" 1
 	strex r2, r0, [r3]
@@ -1153,8 +1199,8 @@ _xt_sem_wait:
 	.arm
 	.syntax unified
 	cmp	r2, #0
-	beq	.L211
-.L206:
+	beq	.L216
+.L211:
 	.syntax divided
 @ 112 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r2, [r3]
@@ -1162,7 +1208,7 @@ _xt_sem_wait:
 	.arm
 	.syntax unified
 	cmp	r1, r2
-	beq	.L208
+	beq	.L213
 	.syntax divided
 @ 115 "support/arm9/runtime/xt-threads-xtos.c" 1
 	clrex
@@ -1171,10 +1217,10 @@ _xt_sem_wait:
 	.syntax unified
 	ldr	r1, [r3]
 	cmp	r1, #0
-	bgt	.L212
-.L210:
+	bgt	.L217
+.L215:
 	str	r7, [sp, #-4]!
-.L194:
+.L199:
 	mov	r7, #276
 	mov	r0, r3
 	mov	r1, #0
@@ -1185,13 +1231,13 @@ _xt_sem_wait:
 @ 0 "" 2
 	.arm
 	.syntax unified
-.L193:
+.L198:
 	ldr	r1, [r3]
 	cmp	r1, #0
-	ble	.L194
+	ble	.L199
 	sub	r0, r1, #1
-	b	.L197
-.L195:
+	b	.L202
+.L200:
 	.syntax divided
 @ 118 "support/arm9/runtime/xt-threads-xtos.c" 1
 	strex r2, r0, [r3]
@@ -1199,8 +1245,8 @@ _xt_sem_wait:
 	.arm
 	.syntax unified
 	cmp	r2, #0
-	beq	.L213
-.L197:
+	beq	.L218
+.L202:
 	.syntax divided
 @ 112 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r2, [r3]
@@ -1208,15 +1254,15 @@ _xt_sem_wait:
 	.arm
 	.syntax unified
 	cmp	r1, r2
-	beq	.L195
+	beq	.L200
 	.syntax divided
 @ 115 "support/arm9/runtime/xt-threads-xtos.c" 1
 	clrex
 @ 0 "" 2
 	.arm
 	.syntax unified
-	b	.L193
-.L211:
+	b	.L198
+.L216:
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
@@ -1224,7 +1270,7 @@ _xt_sem_wait:
 	.arm
 	.syntax unified
 	bx	lr
-.L213:
+.L218:
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
@@ -1244,14 +1290,14 @@ _xt_sem_trywait:
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
 	subs	r3, r0, #0
-	beq	.L217
+	beq	.L222
 	ldr	r1, [r3]
 	cmp	r1, #0
-	ble	.L217
-.L219:
+	ble	.L222
+.L224:
 	sub	r0, r1, #1
-	b	.L220
-.L218:
+	b	.L225
+.L223:
 	.syntax divided
 @ 118 "support/arm9/runtime/xt-threads-xtos.c" 1
 	strex r2, r0, [r3]
@@ -1259,8 +1305,8 @@ _xt_sem_trywait:
 	.arm
 	.syntax unified
 	cmp	r2, #0
-	beq	.L223
-.L220:
+	beq	.L228
+.L225:
 	.syntax divided
 @ 112 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r2, [r3]
@@ -1268,7 +1314,7 @@ _xt_sem_trywait:
 	.arm
 	.syntax unified
 	cmp	r1, r2
-	beq	.L218
+	beq	.L223
 	.syntax divided
 @ 115 "support/arm9/runtime/xt-threads-xtos.c" 1
 	clrex
@@ -1277,11 +1323,11 @@ _xt_sem_trywait:
 	.syntax unified
 	ldr	r1, [r3]
 	cmp	r1, #0
-	bgt	.L219
-.L217:
+	bgt	.L224
+.L222:
 	mov	r0, #0
 	bx	lr
-.L223:
+.L228:
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
@@ -1303,7 +1349,7 @@ _xt_sem_post:
 	cmp	r0, #0
 	bxeq	lr
 	str	r7, [sp, #-4]!
-.L226:
+.L231:
 	.syntax divided
 @ 144 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r3, [r0]
@@ -1318,7 +1364,7 @@ _xt_sem_post:
 	.arm
 	.syntax unified
 	cmp	r2, #0
-	bne	.L226
+	bne	.L231
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
@@ -1345,8 +1391,8 @@ _xt_tls_new:
 	@ args = 0, pretend = 0, frame = 0
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
-	ldr	r3, .L239
-.L235:
+	ldr	r3, .L244
+.L240:
 	.syntax divided
 @ 144 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r0, [r3]
@@ -1361,7 +1407,7 @@ _xt_tls_new:
 	.arm
 	.syntax unified
 	cmp	r2, #0
-	bne	.L235
+	bne	.L240
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
@@ -1371,9 +1417,9 @@ _xt_tls_new:
 	cmp	r0, #31
 	mvngt	r0, #0
 	bx	lr
-.L240:
+.L245:
 	.align	2
-.L239:
+.L244:
 	.word	.LANCHOR0+20
 	.size	_xt_tls_new, .-_xt_tls_new
 	.align	2
@@ -1397,10 +1443,10 @@ _xt_tls_set:
 	.syntax unified
 	cmp	r3, #0
 	mov	r6, r3
-	beq	.L252
+	beq	.L257
 	str	r5, [r3, r4, lsl #2]
 	pop	{r4, r5, r6, r7, r8, pc}
-.L252:
+.L257:
 	mov	r1, #4
 	mov	r0, #32
 	bl	calloc
@@ -1427,7 +1473,7 @@ _xt_tls_get:
 	@ args = 0, pretend = 0, frame = 0
 	@ frame_needed = 0, uses_anonymous_args = 0
 	cmp	r0, #31
-	bhi	.L261
+	bhi	.L266
 	push	{r4, r5, r7, lr}
 	mov	r4, r0
 	.syntax divided
@@ -1438,15 +1484,15 @@ _xt_tls_get:
 	.syntax unified
 	cmp	r3, #0
 	mov	r5, r3
-	beq	.L264
+	beq	.L269
 	ldr	r0, [r3, r4, lsl #2]
 	pop	{r4, r5, r7, pc}
-.L264:
+.L269:
 	mov	r1, #4
 	mov	r0, #32
 	bl	calloc
 	subs	r3, r0, #0
-	beq	.L254
+	beq	.L259
 	movw	r7, #275
 	mov	r1, r5
 	mov	r2, r5
@@ -1458,10 +1504,10 @@ _xt_tls_get:
 	.syntax unified
 	ldr	r0, [r3, r4, lsl #2]
 	pop	{r4, r5, r7, pc}
-.L254:
+.L259:
 	mov	r0, #0
 	pop	{r4, r5, r7, pc}
-.L261:
+.L266:
 	mov	r0, #0
 	bx	lr
 	.size	_xt_tls_get, .-_xt_tls_get
@@ -1521,8 +1567,8 @@ _xt_atomic_add_i32:
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
 	subs	r3, r0, #0
-	beq	.L276
-.L275:
+	beq	.L281
+.L280:
 	.syntax divided
 @ 144 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r0, [r3]
@@ -1537,7 +1583,7 @@ _xt_atomic_add_i32:
 	.arm
 	.syntax unified
 	cmp	r2, #0
-	bne	.L275
+	bne	.L280
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
@@ -1545,7 +1591,7 @@ _xt_atomic_add_i32:
 	.arm
 	.syntax unified
 	bx	lr
-.L276:
+.L281:
 	mov	r0, r3
 	bx	lr
 	.size	_xt_atomic_add_i32, .-_xt_atomic_add_i32
@@ -1560,7 +1606,7 @@ _xt_atomic_xchg_i32:
 	@ link register save eliminated.
 	cmp	r0, #0
 	bxeq	lr
-.L280:
+.L285:
 	.syntax divided
 @ 131 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r2, [r0]
@@ -1571,7 +1617,7 @@ _xt_atomic_xchg_i32:
 	.arm
 	.syntax unified
 	cmp	r3, #0
-	bne	.L280
+	bne	.L285
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
@@ -1591,9 +1637,9 @@ _xt_atomic_cas_i32:
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
 	cmp	r0, #0
-	bne	.L287
+	bne	.L292
 	bx	lr
-.L285:
+.L290:
 	.syntax divided
 @ 118 "support/arm9/runtime/xt-threads-xtos.c" 1
 	strex ip, r2, [r0]
@@ -1601,8 +1647,8 @@ _xt_atomic_cas_i32:
 	.arm
 	.syntax unified
 	cmp	ip, #0
-	beq	.L290
-.L287:
+	beq	.L295
+.L292:
 	.syntax divided
 @ 112 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r3, [r0]
@@ -1610,26 +1656,26 @@ _xt_atomic_cas_i32:
 	.arm
 	.syntax unified
 	cmp	r1, r3
-	beq	.L285
+	beq	.L290
 	.syntax divided
 @ 115 "support/arm9/runtime/xt-threads-xtos.c" 1
 	clrex
 @ 0 "" 2
 	.arm
 	.syntax unified
-.L286:
+.L291:
 	sub	r0, r1, r3
 	clz	r0, r0
 	lsr	r0, r0, #5
 	bx	lr
-.L290:
+.L295:
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
 @ 0 "" 2
 	.arm
 	.syntax unified
-	b	.L286
+	b	.L291
 	.size	_xt_atomic_cas_i32, .-_xt_atomic_cas_i32
 	.align	2
 	.global	_xt_atomic_load_ptr
@@ -1687,9 +1733,9 @@ _xt_atomic_cas_ptr:
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
 	cmp	r0, #0
-	bne	.L303
+	bne	.L308
 	bx	lr
-.L301:
+.L306:
 	.syntax divided
 @ 118 "support/arm9/runtime/xt-threads-xtos.c" 1
 	strex ip, r2, [r0]
@@ -1697,8 +1743,8 @@ _xt_atomic_cas_ptr:
 	.arm
 	.syntax unified
 	cmp	ip, #0
-	beq	.L306
-.L303:
+	beq	.L311
+.L308:
 	.syntax divided
 @ 112 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r3, [r0]
@@ -1706,26 +1752,26 @@ _xt_atomic_cas_ptr:
 	.arm
 	.syntax unified
 	cmp	r1, r3
-	beq	.L301
+	beq	.L306
 	.syntax divided
 @ 115 "support/arm9/runtime/xt-threads-xtos.c" 1
 	clrex
 @ 0 "" 2
 	.arm
 	.syntax unified
-.L302:
+.L307:
 	sub	r0, r1, r3
 	clz	r0, r0
 	lsr	r0, r0, #5
 	bx	lr
-.L306:
+.L311:
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
 @ 0 "" 2
 	.arm
 	.syntax unified
-	b	.L302
+	b	.L307
 	.size	_xt_atomic_cas_ptr, .-_xt_atomic_cas_ptr
 	.align	2
 	.global	_xtc_sinit_run
@@ -1740,19 +1786,19 @@ _xtc_sinit_run:
 	popeq	{r4, r5, r6, r7, r8, r9, r10, pc}
 	mov	r8, r1
 	mov	r9, r2
-	ldr	r10, .L351
+	ldr	r10, .L356
 	ldr	r3, [r10, #12]
 	add	r5, r10, #16
 	add	r6, r10, #156
 	cmp	r3, #0
-	bne	.L347
-.L310:
+	bne	.L352
+.L315:
 	ldrb	r0, [r4]	@ zero_extendqisi2
 	cmp	r0, #2
-	beq	.L326
-.L311:
+	beq	.L331
+.L316:
 	cmp	r0, #0
-	beq	.L348
+	beq	.L353
 	mov	r0, #0
 	movw	r7, #274
 	mov	r1, r0
@@ -1768,26 +1814,26 @@ _xtc_sinit_run:
 	addgt	ip, r0, #1
 	movle	ip, #1
 	cmp	r1, #0
-	ble	.L318
-	ldr	r0, .L351+4
+	ble	.L323
+	ldr	r0, .L356+4
 	mov	r3, #0
-	b	.L321
-.L319:
+	b	.L326
+.L324:
 	add	r3, r3, #1
 	cmp	r3, r1
-	beq	.L318
-.L321:
+	beq	.L323
+.L326:
 	ldr	r2, [r0], #4
 	cmp	r2, r4
-	bne	.L319
+	bne	.L324
 	ldr	r2, [r6, r3, lsl #2]
 	cmp	r2, ip
-	bne	.L319
+	bne	.L324
 	ldr	r3, [r10, #12]
 	cmp	r3, #0
 	popeq	{r4, r5, r6, r7, r8, r9, r10, pc}
 	mov	ip, #1
-.L329:
+.L334:
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
@@ -1795,7 +1841,7 @@ _xtc_sinit_run:
 	.arm
 	.syntax unified
 	mov	r1, #0
-.L322:
+.L327:
 	.syntax divided
 @ 131 "support/arm9/runtime/xt-threads-xtos.c" 1
 	ldrex r3, [r5]
@@ -1806,7 +1852,7 @@ _xtc_sinit_run:
 	.arm
 	.syntax unified
 	cmp	r2, #0
-	bne	.L322
+	bne	.L327
 	.syntax divided
 @ 104 "support/arm9/runtime/xt-threads-xtos.c" 1
 	dmb ish
@@ -1814,7 +1860,7 @@ _xtc_sinit_run:
 	.arm
 	.syntax unified
 	cmp	r3, #2
-	bne	.L323
+	bne	.L328
 	movw	r7, #277
 	mov	r0, r5
 	mov	r1, #1
@@ -1824,10 +1870,10 @@ _xtc_sinit_run:
 @ 0 "" 2
 	.arm
 	.syntax unified
-.L323:
+.L328:
 	cmp	ip, #0
 	popne	{r4, r5, r6, r7, r8, r9, r10, pc}
-.L330:
+.L335:
 	mov	r0, #0
 	movw	r7, #1026
 	mov	r1, r0
@@ -1840,55 +1886,55 @@ _xtc_sinit_run:
 	.syntax unified
 	ldr	r3, [r10, #12]
 	cmp	r3, #0
-	beq	.L310
-.L347:
+	beq	.L315
+.L352:
 	mov	r0, r5
 	bl	xt_lock
 	ldrb	r0, [r4]	@ zero_extendqisi2
 	cmp	r0, #2
-	bne	.L311
-.L326:
+	bne	.L316
+.L331:
 	pop	{r4, r5, r6, r7, r8, r9, r10, lr}
 	b	_xt_rt_unlock
-.L318:
+.L323:
 	ldr	r3, [r10, #12]
 	cmp	r3, #0
-	beq	.L330
+	beq	.L335
 	mov	ip, #0
-	b	.L329
-.L348:
+	b	.L334
+.L353:
 	ldr	r2, [r10, #24]
 	mov	r3, #1
 	strb	r3, [r4]
 	cmp	r2, #31
-	ble	.L349
-.L313:
+	ble	.L354
+.L318:
 	bl	_xt_rt_unlock
 	cmp	r8, #0
-	beq	.L316
+	beq	.L321
 	mov	r0, r9
 	blx	r8
-.L316:
+.L321:
 	ldr	r3, [r10, #12]
 	cmp	r3, #0
-	bne	.L350
-.L325:
+	bne	.L355
+.L330:
 	ldr	r0, [r10, #24]
 	mov	r3, #2
 	strb	r3, [r4]
 	cmp	r0, #0
-	ble	.L326
-	ldr	r2, .L351+4
+	ble	.L331
+	ldr	r2, .L356+4
 	mov	r3, #0
-	b	.L328
-.L327:
+	b	.L333
+.L332:
 	add	r3, r3, #1
 	cmp	r0, r3
-	beq	.L326
-.L328:
+	beq	.L331
+.L333:
 	ldr	r1, [r2], #4
 	cmp	r1, r4
-	bne	.L327
+	bne	.L332
 	sub	r0, r0, #1
 	add	r3, r10, r3, lsl #2
 	add	r2, r10, r0, lsl #2
@@ -1899,7 +1945,7 @@ _xtc_sinit_run:
 	str	r1, [r3, #28]
 	str	r2, [r3, #156]
 	b	_xt_rt_unlock
-.L349:
+.L354:
 	lsl	ip, r2, #2
 	movw	r7, #274
 	mov	r1, r0
@@ -1919,14 +1965,14 @@ _xtc_sinit_run:
 	ldr	r3, [r10, #24]
 	add	r3, r3, #1
 	str	r3, [r10, #24]
-	b	.L313
-.L350:
-	ldr	r0, .L351+8
+	b	.L318
+.L355:
+	ldr	r0, .L356+8
 	bl	xt_lock
-	b	.L325
-.L352:
+	b	.L330
+.L357:
 	.align	2
-.L351:
+.L356:
 	.word	.LANCHOR0
 	.word	.LANCHOR0+28
 	.word	.LANCHOR0+16

@@ -86,6 +86,9 @@ void _xt_clk_delay(uint32_t jiffies)
 #define XT_SYS_WRITE 0x303
 #define XT_SYS_LSEEK 0x304
 #define XT_SYS_STAT 0x305
+#define XT_SYS_MKDIR 0x30B
+#define XT_S_IFMT 0xF000u
+#define XT_S_IFDIR 0x4000u
 
 // vfs.h's open flags. O_RDONLY is the absence of the others.
 #define XT_O_WRONLY 0x0001
@@ -158,6 +161,18 @@ int32_t _xt_file_exists(const char* path)
 int32_t _xt_file_exists_exact(const char* path)
     {
     return _xt_file_exists(path);
+    }
+
+// Create a directory, and accept one that is already there, as the arm64
+// runtime does: 1 when the directory exists afterwards, 0 when it does not.
+int32_t _xt_mkdir(const char* path)
+    {
+    if (xt_sc(XT_SYS_MKDIR, (long)path, 0700, 0) == 0)
+        return 1;
+    struct xt_stat_abi st;
+    if (xt_sc(XT_SYS_STAT, (long)path, (long)&st, 0) == 0 && (st.mode & XT_S_IFMT) == XT_S_IFDIR)
+        return 1;
+    return 0;
     }
 
 // argc/argv, captured at entry. The loader calls the program with them in
