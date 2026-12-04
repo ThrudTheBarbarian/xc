@@ -265,6 +265,13 @@ if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
         && { echo "FAIL auto: the u32 array update at line 11 has no Metal version"; cat "$W/b10"; fail=1; }
     grep -q "hist.xc:13:.*runs on the CPU only (--par-style), because its array reduction (:reduce(op a\[\])) is over 8-bit integers" "$W/b10" \
         || { echo "FAIL auto: the u8 array update at line 13 does not say why it stays on the CPU"; cat "$W/b10"; fail=1; }
+elif [ "$(uname -m)" = x86_64 ]; then
+    # x86-64 builds carry a CUDA form: the u32 array runs on a GPU, the u8
+    # one says why it stays on the CPU (#143).
+    grep -q "hist.xc:11:.*runs on the CPU only" "$W/b10" \
+        && { echo "FAIL auto: the u32 array update at line 11 has no GPU version"; cat "$W/b10"; fail=1; }
+    grep -q "hist.xc:13:.*runs on the CPU only (--par-style), because its array reduction (:reduce(op a\[\])) is over 8-bit integers" "$W/b10" \
+        || { echo "FAIL auto: the u8 array update at line 13 does not say why it stays on the CPU"; cat "$W/b10"; fail=1; }
 else
     for k in 11 13; do
         grep -q "hist.xc:$k:.*runs on the CPU only (--par-style), because it has an array reduction" "$W/b10" \
