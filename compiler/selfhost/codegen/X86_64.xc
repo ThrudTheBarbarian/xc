@@ -8367,12 +8367,37 @@ class X86_64
     // ── C++ exception handlers (C/C++ input, option (a) phase 2) ─────────
     // As the arm64 back end: each Invoke's call between two labels, its pad
     // and action; the function's call-site, action and type tables as
-    // .xc_lsda directives, which the assembler turns into the LSDA.
+    // .xc_lsda directives, which the assembler turns into the LSDA. A filter
+    // (a dynamic exception specification, #983) is a list in the
+    // exception-spec table, its record's value -(1 + the list's offset).
     Array* _ehSites;
     Array* _ehTypes;
     Map* _ehPadAction;
     String* _ehActions;
+    String* _ehSpecs;
     u32 _ehN;
+
+    static void ulebHexInto(String* hex, u32 v)
+        {
+        while (true)
+            {
+            u32 b = v & (u32)$7F;
+            v = v >> (u32)7;
+            if (v == (u32)0) { hex.appendFormat("%02x", b); return; }
+            hex.appendFormat("%02x", b | (u32)$80);
+            }
+        }
+
+    // A clause's typeinfo as a 1-based type-table index ("0" for catch
+    // (...)), added to the table the first time.
+    u32 ehTypeIndex(IROperand* to)
+        {
+        String* ty = to.kind() == (u8)OPK_SYM ? to.name() : String.withCString("0");
+        for (u32 t = (u32)0; t < _ehTypes.count(); t = t + (u32)1)
+            if (((String*)_ehTypes.get(t)).equals(ty)) return t + (u32)1;
+        _ehTypes.add((Object*)ty);
+        return _ehTypes.count();
+        }
 
     static void slebInto(String* hex, i64 v)
         {
@@ -8393,6 +8418,7 @@ class X86_64
         _ehTypes = new Array();
         _ehPadAction = new Map();
         _ehActions = new String();
+        _ehSpecs = new String();
         _ehN = (u32)0;
         u32 bytes = (u32)0;
         for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
@@ -8413,22 +8439,32 @@ class X86_64
                 q = q + (u32)1;
                 if (kind == (i64)2) { cleanup = true; continue; }
                 if (q >= lp.ops().count()) break;
+                if (kind == (i64)1)
+                    {
+                    // filter: the count, then its typeinfos.
+                    u32 nt = (u32)((IROperand*)lp.ops().get(q)).imm();
+                    q = q + (u32)1;
+                    u32 off = _ehSpecs.byteLength() / (u32)2;
+                    for (u32 j = (u32)0; j < nt && q < lp.ops().count(); j = j + (u32)1)
+                        {
+                        X86_64.ulebHexInto(_ehSpecs, ehTypeIndex((IROperand*)lp.ops().get(q)));
+                        q = q + (u32)1;
+                        }
+                    _ehSpecs.appendCString("00");
+                    filters.add((Object*)Number.with((i64)-1 - (i64)off));
+                    continue;
+                    }
                 IROperand* to = (IROperand*)lp.ops().get(q);
                 q = q + (u32)1;
-                String* ty = to.kind() == (u8)OPK_SYM ? to.name() : String.withCString("0");
-                u32 idx = (u32)0;
-                for (u32 t = (u32)0; t < _ehTypes.count(); t = t + (u32)1)
-                    if (((String*)_ehTypes.get(t)).equals(ty)) idx = t + (u32)1;
-                if (idx == (u32)0) { _ehTypes.add((Object*)ty); idx = _ehTypes.count(); }
-                filters.add((Object*)Number.with(idx));
+                filters.add((Object*)Number.with((i64)ehTypeIndex(to)));
                 }
-            if (cleanup) filters.add((Object*)Number.with((u32)0));
+            if (cleanup) filters.add((Object*)Number.with((i64)0));
             if (filters.count() == (u32)0) { _ehPadAction.set((Hashable*)bb.name(), (Object*)Number.with((u32)0)); continue; }
             _ehPadAction.set((Hashable*)bb.name(), (Object*)Number.with(bytes + (u32)1));
             for (u32 r = (u32)0; r < filters.count(); r = r + (u32)1)
                 {
                 String* rec = new String();
-                X86_64.slebInto(rec, (i64)((Number*)filters.get(r)).asU32());
+                X86_64.slebInto(rec, ((Number*)filters.get(r)).asI64());
                 X86_64.slebInto(rec, r + (u32)1 < filters.count() ? (i64)1 : (i64)0);
                 _ehActions.append(rec);
                 bytes = bytes + rec.byteLength() / (u32)2;
@@ -8480,6 +8516,8 @@ class X86_64
                               ((Number*)_ehSites.get(i + (u32)3)).asU32());
         if (_ehActions.byteLength() > (u32)0)
             _out.appendFormat("\t.xc_lsda_actions %s\n", _ehActions.cString());
+        if (_ehSpecs != (String*)0 && _ehSpecs.byteLength() > (u32)0)
+            _out.appendFormat("\t.xc_lsda_specs %s\n", _ehSpecs.cString());
         for (u32 i = (u32)0; i < _ehTypes.count(); i = i + (u32)1)
             _out.appendFormat("\t.xc_lsda_type %s\n", ((String*)_ehTypes.get(i)).cString());
         _out.appendCString("\t.xc_lsda_end\n");

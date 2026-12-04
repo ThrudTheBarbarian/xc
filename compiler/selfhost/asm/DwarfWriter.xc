@@ -1098,6 +1098,7 @@ class DwarfWriter
             u32 fnEnd = (u32)0;
             Array* sites = new Array();   // Number quads: start, len, pad, action
             Data* actions = new Data();
+            Data* specs = new Data();     // the exception-spec table (filters, #983)
             Array* types = new Array();
             bool bad = false;
             for (u32 k = (u32)0; k < ls.count(); k = k + (u32)1)
@@ -1126,6 +1127,12 @@ class DwarfWriter
                     String* hx = (String*)w.get((u32)1);
                     for (u32 q = (u32)0; q + (u32)1 < hx.byteLength(); q = q + (u32)2)
                         actions.appendByte((u8)DwarfWriter.hexByte(hx.byteAt(q), hx.byteAt(q + (u32)1)));
+                    }
+                else if (d.equals(String.withCString(".xc_lsda_specs")) && w.count() >= (u32)2)
+                    {
+                    String* hx = (String*)w.get((u32)1);
+                    for (u32 q = (u32)0; q + (u32)1 < hx.byteLength(); q = q + (u32)2)
+                        specs.appendByte((u8)DwarfWriter.hexByte(hx.byteAt(q), hx.byteAt(q + (u32)1)));
                     }
                 else if (d.equals(String.withCString(".xc_lsda_type")) && w.count() >= (u32)2)
                     types.add(w.get((u32)1));
@@ -1172,7 +1179,7 @@ class DwarfWriter
             Data* lsda = new Data();
             lsda.appendByte((u8)$FF);   // LPStart: the function's start
             Array* refs = new Array();
-            if (types.count() == (u32)0)
+            if (types.count() == (u32)0 && specs.length() == (u32)0)
                 {
                 lsda.appendByte((u8)$FF);
                 for (u32 i = (u32)0; i < body.length(); i = i + (u32)1) lsda.appendByte(body.bytes()[i]);
@@ -1217,6 +1224,9 @@ class DwarfWriter
                         }
                     for (u32 b = (u32)0; b < esz; b = b + (u32)1) lsda.appendByte((u8)0);
                     }
+                // The exception-spec table starts at the base: a filter's
+                // value -k names the list k - 1 bytes into it.
+                for (u32 i = (u32)0; i < specs.length(); i = i + (u32)1) lsda.appendByte(specs.bytes()[i]);
                 }
             Array* rec = new Array();
             rec.add((Object*)fnLabel);
