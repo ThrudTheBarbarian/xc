@@ -2698,9 +2698,115 @@ class LlvmReader
                 _bad = false;
             return;
             }
+        selectsSinkFirst();
         _fn.setPinnedSize(_pinOff);
         _m.addFunc(_fn);
         _readFns.add((Object*)name);
+        }
+
+    // clang's instcombine writes `(g & 1) != 0 ? 0 - u : u` as
+    // `select (icmp eq (and g, 1), 0), u, (0 - u)`: the value worth computing
+    // only when it is chosen is the false one. A float Select whose false
+    // value is a plain add, subtract, multiply or divide read only there, and
+    // whose true value is not one, is turned round (the compare negated, the
+    // arms swapped) when nothing else reads the compare. The x86-64 back end
+    // then computes that value after the Select's branch, as it does for C's
+    // own selects: perlin.cpp's grad() computed both arms of 16 selects a
+    // pixel. A `contract` operation (a multiply-add that fuses) is left as it
+    // is, so it still fuses as clang's does.
+    final void selectsSinkFirst(void)
+        {
+        Map* uses = new Map();
+        Map* defs = new Map();
+        for (u32 b = (u32)0; b < _fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)_fn.blocks().get(b);
+            noteSelUses(bb.phis(), uses, defs);
+            noteSelUses(bb.insns(), uses, defs);
+            if (bb.term() != 0)
+                {
+                Array* t = new Array();
+                t.add((Object*)bb.term());
+                noteSelUses(t, uses, defs);
+                }
+            }
+        for (u32 b = (u32)0; b < _fn.blocks().count(); b = b + (u32)1)
+            {
+            Array* insns = ((IRBlock*)_fn.blocks().get(b)).insns();
+            for (u32 i = (u32)0; i < insns.count(); i = i + (u32)1)
+                {
+                IRInsn* n = (IRInsn*)insns.get(i);
+                if (!n.isOp(opSelect) || n.res() == (IRValue*)0 || n.ops().count() != (u32)3
+                    || !IRType.isFloat(n.res().ty()))
+                    continue;
+                IROperand* c = (IROperand*)n.ops().get((u32)0);
+                IROperand* t = (IROperand*)n.ops().get((u32)1);
+                IROperand* f = (IROperand*)n.ops().get((u32)2);
+                if (!sinkableArm(f, uses, defs) || sinkableArm(t, uses, defs))
+                    continue;
+                if (c.kind() != (u8)OPK_USE || c.val() == (IRValue*)0 || useCountOf(uses, c.val()) != (i64)1)
+                    continue;
+                IRInsn* cmp = (IRInsn*)defs.get((Hashable*)c.val());
+                if (cmp == (IRInsn*)0 || !cmp.isOp(opICmp) || cmp.pred() == (String*)0)
+                    continue;
+                String* np = notIntPred(cmp.pred());
+                if (np == (String*)0)
+                    continue;
+                cmp.setPred(np);
+                n.ops().set((u32)1, (Object*)f);
+                n.ops().set((u32)2, (Object*)t);
+                }
+            }
+        }
+
+    static void noteSelUses(Array* list, Map* uses, Map* defs)
+        {
+        for (u32 i = (u32)0; i < list.count(); i = i + (u32)1)
+            {
+            IRInsn* n = (IRInsn*)list.get(i);
+            if (n.res() != (IRValue*)0)
+                defs.set((Hashable*)n.res(), (Object*)n);
+            for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+                {
+                IROperand* o = (IROperand*)n.ops().get(k);
+                if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+                    continue;
+                uses.set((Hashable*)o.val(), (Object*)Number.with(useCountOf(uses, o.val()) + (i64)1));
+                }
+            }
+        }
+
+    static i64 useCountOf(Map* uses, IRValue* v)
+        {
+        Number* c = (Number*)uses.get((Hashable*)v);
+        return c == (Number*)0 ? (i64)0 : c.asI64();
+        }
+
+    // A Select arm the x86-64 back end may compute after the branch: a plain
+    // two-operand FAdd, FSub, FMul or FDiv read only by the Select.
+    static bool sinkableArm(IROperand* o, Map* uses, Map* defs)
+        {
+        if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0 || useCountOf(uses, o.val()) != (i64)1)
+            return false;
+        IRInsn* d = (IRInsn*)defs.get((Hashable*)o.val());
+        if (d == (IRInsn*)0 || d.ops().count() != (u32)2 || d.pred() != (String*)0)
+            return false;
+        return d.isOp(opFAdd) || d.isOp(opFSub) || d.isOp(opFMul) || d.isOp(opFDiv);
+        }
+
+    static String* notIntPred(String* p)
+        {
+        if (p.equals(String.withCString("EQ"))) return String.withCString("NE");
+        if (p.equals(String.withCString("NE"))) return String.withCString("EQ");
+        if (p.equals(String.withCString("ULT"))) return String.withCString("UGE");
+        if (p.equals(String.withCString("UGE"))) return String.withCString("ULT");
+        if (p.equals(String.withCString("ULE"))) return String.withCString("UGT");
+        if (p.equals(String.withCString("UGT"))) return String.withCString("ULE");
+        if (p.equals(String.withCString("SLT"))) return String.withCString("SGE");
+        if (p.equals(String.withCString("SGE"))) return String.withCString("SLT");
+        if (p.equals(String.withCString("SLE"))) return String.withCString("SGT");
+        if (p.equals(String.withCString("SGT"))) return String.withCString("SLE");
+        return (String*)0;
         }
 
     // `switch iN %x, label %default [ iN K, label %case ... ]` (after

@@ -13,7 +13,8 @@
 # and it gives clang's output. sext.c, read from clang's optimised IR, has a
 # `sext i1` (all ones when true). switch.c's switches are read as chains of
 # compares (2026-11-26). hoist.c's tail is reached around a loop's
-# preheader. Skipped without clang.
+# preheader. selsink.cpp's selects are turned round so that their
+# arithmetic follows the branch. Skipped without clang.
 #
 #   bash tests/par/c-reads.sh
 set -u
@@ -110,5 +111,24 @@ for how in read ll; do
     [ "$("$W/w")" = "$("$W/wref")" ] || { echo "FAIL c-reads: switch.c ($how) gives '$("$W/w")', clang's '$("$W/wref")'"; fail=1; }
     grep -q 'left to clang' "$W/wb" && { echo "FAIL c-reads: switch.c ($how) left to clang:"; grep 'because of' "$W/wb" | head -2; fail=1; }
 done
+# selsink.cpp: clang's passes write `c ? 0 - u : u` as a select whose false
+# value is the subtraction; the reader turns it round, so the x86-64 code
+# computes the subtraction (and the division of the next select) only after
+# the select's branch. Every build prints clang++'s answer.
+Q=tests/par/c-reads/selsink.cpp
+if clang++ --version >/dev/null 2>&1; then
+    clang++ -O2 -o "$W/qref" "$Q" || { echo "FAIL c-reads: clang++ does not build selsink.cpp"; exit 1; }
+    XC_C_TRACE=1 "$XC" -q -O2 -H . -o "$W/qx" "$Q" > "$W/qb" 2>&1 || { echo "FAIL c-reads: selsink.cpp does not build"; grep -v warning "$W/qb" | head -3; fail=1; }
+    [ -x "$W/qx" ] && { [ "$("$W/qx")" = "$("$W/qref")" ] || { echo "FAIL c-reads: selsink.cpp gives '$("$W/qx")', clang++'s '$("$W/qref")'"; fail=1; }; }
+    grep -q 'left to clang' "$W/qb" && { echo "FAIL c-reads: selsink.cpp left to clang:"; grep 'because of' "$W/qb" | head -2; fail=1; }
+    "$XC" -q -A x86_64 -O2 -H . -S -o "$W/q.s" "$Q" > "$W/qb" 2>&1 || { echo "FAIL c-reads: selsink.cpp -A x86_64 -S does not build"; fail=1; }
+    # The instructions between each select's branch and its label.
+    sunk=$(awk '/^_ZL5picks.*:$/{f=1; next} f && /^[A-Za-z_]/{exit}
+                f && /^\tj[a-z]+\t\.L_fsel_/{in_=1; next} f && /^\.L_fsel_/{in_=0}
+                f && in_ {print $1}' "$W/q.s" | tr '\n' ' ')
+    for op in subss divss; do
+        case " $sunk " in *" $op "*) ;; *) echo "FAIL c-reads: selsink.cpp's $op is not after its select's branch on x86-64 (sunk: $sunk)"; fail=1 ;; esac
+    done
+fi
 [ $fail = 0 ] && echo "--- c-reads: pass ---" || echo "--- c-reads: FAIL ---"
 exit $fail
