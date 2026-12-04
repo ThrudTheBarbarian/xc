@@ -3119,7 +3119,9 @@ class X86_64
         }
 
     // A widening pairwise add: u8 pairs to u16 via pmaddubsw against all-ones
-    // bytes, or u16 pairs to u32 via pmaddwd against all-ones words.
+    // bytes (it multiplies unsigned bytes), and u16 pairs to u32 as each
+    // dword's high half shifted down plus its low half. pmaddwd multiplies
+    // signed words, so a u16 of 0x8000 or more would add as negative.
     void emitVAddLP(IRInsn* n)
         {
         if (n.res() == (IRValue*)0 || n.ops().count() < (u32)1)
@@ -3135,6 +3137,13 @@ class X86_64
         u32 iw = inLane == (String*)0 ? (u32)2 : fieldWidth(inLane);
         // 256 and 512 bits (bug 644): the VEX/EVEX three-operand forms (the
         // reference explains).
+        if (iw != (u32)1 && (d.hasPrefix(String.withCString("ymm")) || d.hasPrefix(String.withCString("zmm"))))
+            {
+            string k = d.hasPrefix(String.withCString("zmm")) ? "zmm0" : "ymm0";
+            _out.appendFormat("\tvpsrld\t%s, %s, 16\n\tvpslld\t%s, %s, 16\n\tvpsrld\t%s, %s, 16\n\tvpaddd\t%s, %s, %s\n",
+                              k, a.cString(), d.cString(), a.cString(), d.cString(), d.cString(), d.cString(), d.cString(), k);
+            return;
+            }
         if (d.hasPrefix(String.withCString("ymm")) || d.hasPrefix(String.withCString("zmm")))
             {
             bool z = d.hasPrefix(String.withCString("zmm"));
@@ -3155,6 +3164,8 @@ class X86_64
                 _out.appendFormat("\tvpmaddwd\t%s, %s, %s\n", d.cString(), a.cString(), k);
             return;
             }
+        if (iw != (u32)1)
+            _out.appendFormat("\tmovdqa\txmm0, %s\n\tpsrld\txmm0, 16\n", a.cString());
         if (!d.equals(a))
             _out.appendFormat("\tmovdqa\t%s, %s\n", d.cString(), a.cString());
         if (iw == (u32)1)
@@ -3163,10 +3174,7 @@ class X86_64
             _out.appendFormat("\tpmaddubsw\t%s, xmm0\n", d.cString());
             }
         else
-            {
-            _out.appendCString("\tpcmpeqd\txmm0, xmm0\n\tpsrlw\txmm0, 15\n");
-            _out.appendFormat("\tpmaddwd\t%s, xmm0\n", d.cString());
-            }
+            _out.appendFormat("\tpslld\t%s, 16\n\tpsrld\t%s, 16\n\tpaddd\t%s, xmm0\n", d.cString(), d.cString(), d.cString());
         }
 
     // Whether a vector phi's incoming value must keep its own register (#220):
