@@ -158,8 +158,11 @@ static int64_t parArrCode(XTType* t, NSString* op)
                                                                            : 0;
     if (!w)
         return 0;
+    // min and max (#143): 5 and 6 over unsigned elements, 7 and 8 over signed.
+    BOOL sgn = [n hasPrefix:@"i"];
     int64_t o = [op isEqualToString:@"+"] ? 1 : [op isEqualToString:@"|"] ? 2 : [op isEqualToString:@"&"] ? 3
-                : [op isEqualToString:@"^"] ? 4 : 0;
+                : [op isEqualToString:@"^"] ? 4 : [op isEqualToString:@"min"] ? (sgn ? 7 : 5)
+                : [op isEqualToString:@"max"] ? (sgn ? 8 : 6) : 0;
     if (!o)
         return 0;
     return (((int64_t)at.elementCount * w) << 8) | (o << 4) | w;
@@ -1372,6 +1375,46 @@ static BOOL parSameIndex(XTASTNode* a, XTASTNode* b)
 |* other way (pfwUpdate). The key, with the uses of a it makes in *uses; nil
 |* when the assignment is no such update.
 \****************************************************************************/
+// An array reduction's min or max update (#143): `if (x < h[k]) h[k] = x;`
+// (or `h[k] > x`, `x > h[k]`, `h[k] < x`, with <= or >= alike), no else, the
+// assignment the whole body, x and the index alike on both sides. The key
+// "min<h>" or "max<h>" (two uses of h), else nil. Mirrored in the port
+// (parMinMaxKey).
+NSString* _Nullable parMinMaxKey(XTASTNode* _Nullable node)
+    {
+    if (![node isKindOfClass:[XTIfNode class]])
+        return nil;
+    XTIfNode* n = (XTIfNode*)node;
+    if (n.elseBlock)
+        return nil;
+    XTASTNode* s = n.thenBlock;
+    if ([s isKindOfClass:[XTBlockNode class]] && ((XTBlockNode*)s).statements.count == 1)
+        s = ((XTBlockNode*)s).statements[0];
+    if ([s isKindOfClass:[XTExpressionStatementNode class]])
+        s = ((XTExpressionStatementNode*)s).expression;
+    if (![n.condition isKindOfClass:[XTBinaryExprNode class]] || ![s isKindOfClass:[XTAssignExprNode class]]
+        || ((XTAssignExprNode*)s).assignOp != XTAssignOpAssign)
+        return nil;
+    XTBinaryExprNode* c = (XTBinaryExprNode*)n.condition;
+    BOOL lt = c.op == XTBinaryOpLt || c.op == XTBinaryOpLe;
+    BOOL gt = c.op == XTBinaryOpGt || c.op == XTBinaryOpGe;
+    if (!lt && !gt)
+        return nil;
+    XTASTNode* t = ((XTAssignExprNode*)s).lhs;
+    XTASTNode* x = ((XTAssignExprNode*)s).rhs;
+    if (![t isKindOfClass:[XTSubscriptExprNode class]]
+        || ![((XTSubscriptExprNode*)t).base isKindOfClass:[XTIdentifierNode class]])
+        return nil;
+    // Which side of the test is the element: h[k] cmp x, or x cmp h[k].
+    BOOL elemLeft = parSameIndex(c.left, t) && parSameIndex(c.right, x);
+    BOOL elemRight = parSameIndex(c.right, t) && parSameIndex(c.left, x);
+    if (elemLeft == elemRight)
+        return nil;
+    // x < h[k] or h[k] > x: the smaller x is kept, a min.
+    BOOL isMin = elemRight ? lt : gt;
+    return [(isMin ? @"min" : @"max") stringByAppendingString:((XTIdentifierNode*)((XTSubscriptExprNode*)t).base).identName];
+    }
+
 NSString* _Nullable parUpdateKey(XTASTNode* _Nullable target, XTAssignOp aop, XTASTNode* _Nullable rhs, NSUInteger* uses)
     {
     if (![target isKindOfClass:[XTSubscriptExprNode class]])
@@ -1893,10 +1936,10 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
             {
             NSString* op = r[0];
             if (![op isEqualToString:@"+"] && ![op isEqualToString:@"|"] && ![op isEqualToString:@"&"]
-                && ![op isEqualToString:@"^"])
+                && ![op isEqualToString:@"^"] && ![op isEqualToString:@"min"] && ![op isEqualToString:@"max"])
                 {
                 [self.diagnostics emitError:[NSString stringWithFormat:@"':reduce(%@ %@[])': an array reduction "
-                                                                         "takes + | & or ^",
+                                                                         "takes + | & ^ min or max",
                                                                        op, r[1]]
                                          at:loc];
                 return nil;
@@ -1912,6 +1955,16 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
                 }
             NSNumber* nr = frame[@"refs"][r[1]];
             NSNumber* nu = frame[@"updates"][[op stringByAppendingString:r[1]]];
+            BOOL mm = [op isEqualToString:@"min"] || [op isEqualToString:@"max"];
+            if (mm && (!nr || !nu || nr.unsignedIntValue != nu.unsignedIntValue))
+                {
+                [self.diagnostics emitError:[NSString stringWithFormat:@"':reduce(%@ %@[])': the '%@' block uses '%@' "
+                                                                         "other than as if (x %@ %@[k]) %@[k] = x",
+                                                                       op, r[1], label, r[1],
+                                                                       [op isEqualToString:@"min"] ? @"<" : @">", r[1], r[1]]
+                                         at:loc];
+                return nil;
+                }
             if (!nr || !nu || nr.unsignedIntValue != nu.unsignedIntValue)
                 {
                 [self.diagnostics emitError:[NSString stringWithFormat:@"':reduce(%@ %@[])': the '%@' block uses '%@' "
@@ -2210,7 +2263,16 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
             if (r.count > 2)
                 {
                 int64_t code = parArrCode(redTypes[r[1]], r[0]);
-                XTASTNode* call = [[XTMethodCallExprNode alloc]
+                // min and max: an identity per element, which a byte fill
+                // cannot spell for signed elements (#143).
+                BOOL mm = [r[0] isEqualToString:@"min"] || [r[0] isEqualToString:@"max"];
+                XTASTNode* call = mm
+                    ? [[XTMethodCallExprNode alloc]
+                          initWithReceiver:ident(@"ParFnChunk")
+                                methodName:@"arrNewFor"
+                                 arguments:@[ cast(i64T, [[XTLiteralIntNode alloc] initWithValue:code location:loc]) ]
+                                  location:loc]
+                    : [[XTMethodCallExprNode alloc]
                     initWithReceiver:ident(@"ParFnChunk")
                           methodName:@"arrNew"
                            arguments:@[ cast(i64T, [[XTLiteralIntNode alloc] initWithValue:code >> 8 location:loc]),
