@@ -749,6 +749,24 @@
         return out;
         }
 
+    // An update a[k] = a[k] op x of an array reduction (mslArrMatch has just
+    // matched it, #143): one atomic on the array's element, its old value
+    // unused. As the reference.
+    final String* ptxArrStore(IRInsn* st)
+        {
+        String* w = (String*)_mArrRed.get((Hashable*)String.withI64(_mArrK));
+        IROperand* a = (IROperand*)st.ops().get((u32)0);
+        String* pt = self.mslPointee(mslTypeOf(a));
+        String* x = ptxOp(_mArrX, pt);
+        if (w == (String*)0 || x == (String*)0 || a.kind() != (u8)OPK_USE)
+            return (String*)0;
+        u8 c = w.byteAt((u32)0);
+        string op = c == (u8)'+' ? "add.u32" : c == (u8)'|' ? "or.b32" : c == (u8)'&' ? "and.b32" : "xor.b32";
+        String* s = ptx2(ptxS("mov.b32"), self.ptxS("%k"), x);
+        s.appendCString("\tred.global."); s.appendCString(op); s.appendCString(" ["); s.append(ptxReg(a.val())); s.appendCString("], %k;\n");
+        return s;
+        }
+
     final String* ptxStatement(IRInsn* ip)
         {
         u16 op = ip.opc();
@@ -756,6 +774,15 @@
         String* rt = rv != (IRValue*)0 ? rv.ty() : (String*)0;
         String* r = rv != (IRValue*)0 ? ptxReg(rv) : (String*)0;
         IROperand* o0 = ip.ops().count() > (u32)0 ? (IROperand*)ip.ops().get((u32)0) : (IROperand*)0;
+        // An array reduction's update (mslArrCheck, #143): its load and
+        // operation print as nothing, its store as one atomic on the array.
+        if (!_mHelper && _mArrSkip != (Map*)0)
+            {
+            if (rv != (IRValue*)0 && _mArrSkip.get((Hashable*)self.mslKey(rv)) != (Object*)0)
+                return self.ptxS("");
+            if (op == opStore && self.mslArrMatch(ip))
+                return ptxArrStore(ip);
+            }
         if (op == opConst)
             {
             if (IRType.is(rt, tyBool))
@@ -931,6 +958,15 @@
                 {
                 String* s = self.ptxS("\tld.param.u64 ");
                 s.append(r); s.appendCString(", [buf_"); s.append(buf); s.appendCString("];\n");
+                s.append(ptx2(ptxS("cvta.to.global.u64"), r, r));
+                return s;
+                }
+            // An array reduction's array: a parameter of its own (#143).
+            String* arr = !_mHelper && _mArrOf != (Map*)0 ? (String*)_mArrOf.get((Hashable*)self.mslKey(rv)) : (String*)0;
+            if (arr != (String*)0)
+                {
+                String* s = self.ptxS("\tld.param.u64 ");
+                s.append(r); s.appendCString(", [arr_"); s.append(arr); s.appendCString("];\n");
                 s.append(ptx2(ptxS("cvta.to.global.u64"), r, r));
                 return s;
                 }
@@ -1664,6 +1700,20 @@
                 }
             }
 
+        // The array reductions (#143): `arr=<off>:<bytes>:0` each, the array
+        // a parameter after the reductions', updated in place with device
+        // atomics.
+        for (u32 k = (u32)0; _mArrUsed != (Map*)0 && k < _mObj.fieldCount(); k = k + (u32)1)
+            {
+            if (_mArrUsed.get((Hashable*)String.withI64((i64)k)) == (Object*)0)
+                continue;
+            String* aw = (String*)_mArrRed.get((Hashable*)String.withI64((i64)k));
+            if (aw == (String*)0)
+                return (String*)0;
+            meta.appendCString(" arr="); meta.append(String.withU32(_mObj.offsetAt(k))); meta.appendCString(":");
+            meta.append(String.withI64(self.mslArrNum(aw, (u32)2) * (i64)4)); meta.appendCString(":0");
+            params.appendCString(", .param .u64 arr_"); params.append(String.withU32(k));
+            }
         if (devred) meta.appendCString(" devred devlast");
         if (byval) meta.appendCString(" byval");
         if (_mFast) meta.appendCString(" fast");

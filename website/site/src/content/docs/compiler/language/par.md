@@ -148,15 +148,15 @@ same index on both sides. Each thread updates its own copy of the array, filled 
 operator's identity, and the copies are combined into the array when the block
 ends, so the result is the sequential loop's.
 
-On macOS, a block whose array holds 32-bit integers (`u32` or `i32`) also has a
-Metal version. An array of up to 16 KB (4096 elements) is updated in a copy
-each threadgroup keeps in its own memory, with atomic operations, and each
-copy is folded into the array with one atomic operation per element it
-changed. A larger array is updated with atomic operations on the array
-itself. The GPU updates the array in place, so such a block runs on one
-device at a time: the GPU or the CPU's threads, never split between them.
-Over 8-, 16- or 64-bit integers, and on CUDA, Vulkan and WebGPU, the block
-runs on the CPU's threads, and the compiler says why.
+A block whose array holds 32-bit integers (`u32` or `i32`) also has Metal and
+CUDA versions. On Metal, an array of up to 16 KB (4096 elements) is updated in
+a copy each threadgroup keeps in its own memory, with atomic operations, and
+each copy is folded into the array with one atomic operation per element it
+changed. A larger array, and every array on CUDA, is updated with atomic
+operations on the array itself. The GPU updates the array in place, so such a
+block runs on one device at a time: the GPU or the CPU's threads, never split
+between them. Over 8-, 16- or 64-bit integers, and on Vulkan and WebGPU, the
+block runs on the CPU's threads, and the compiler says why.
 
 ## Running totals: `:scan`
 

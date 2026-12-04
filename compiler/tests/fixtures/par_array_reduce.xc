@@ -3,7 +3,7 @@
 // of the array, filled with the operator's identity, and the copies are
 // folded into the array when the block ends, so the result is the serial
 // loop's whatever the thread count (XC_PAR_THREADS). Over 32-bit integers the
-// block has a Metal version (par_array_reduce_gpu); over 8-, 16- and 64-bit
+// block has Metal and CUDA versions (par_array_reduce_gpu); over 8-, 16- and 64-bit
 // ones it runs on the CPU's threads, and the compiler says why.
 //
 // A local u32 histogram with +, a global u16 array with |, a global u8 array

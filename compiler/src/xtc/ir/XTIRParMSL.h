@@ -29,6 +29,8 @@ NS_ASSUME_NONNULL_BEGIN
 // The block's array reductions by field index, each `<op>:<elements>` (the
 // placeholder's `a<field>=` words), for the next kernel printed.
 + (void)setArrayReductions:(nullable NSDictionary<NSNumber*, NSString*>*)words;
+// The `<op>:<elements>` word of a field's array reduction, nil for none.
++ (nullable NSString*)arrayReductionOf:(NSUInteger)field;
 + (NSString*)extraMeta;
 // Whether the next block's kernels keep subnormal floats: their float + - * /,
 // square roots and comparisons call ParSoftFloat.xc's routines in place of
