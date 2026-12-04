@@ -1372,6 +1372,95 @@ static NSNumber* spvArrKey(NSUInteger k)
     {
     return @(100000 + (NSInteger)k);
     }
+// The workgroup copy of that array, when it has one.
+static NSNumber* spvArrTgKey(NSUInteger k)
+    {
+    return @(200000 + (NSInteger)k);
+    }
+
+// An array reduction's array fits a workgroup copy: at most 16 KB of 32-bit
+// elements, as on Metal and CUDA (#143). As the port's spvArrTg.
+static BOOL spvArrTg(NSString* w)
+    {
+    return w.length > 2 && [w substringFromIndex:2].longLongValue * 4 <= 16384;
+    }
+
+// The workgroup copies of the arrays spvArrTg takes (#143): part 1 fills,
+// part 2 folds. As the port's spvArrTgCode.
+- (void)spvArrTgCode:(uint32_t)lidV part:(int)part
+    {
+    XTSpvModule* m = self.spv;
+    uint32_t u32t = [m typeInt:32];
+    uint32_t boolT = [m typeBool];
+    uint32_t uvec3 = [m cached:@"uvec3" op:SpvOpTypeVector words:@[ @(u32t), @3 ] resultFirst:YES];
+    uint32_t scope = [m u32:2];      // Workgroup
+    uint32_t sem = [m u32:0x108];    // AcquireRelease | WorkgroupMemory
+    BOOL any = NO;
+    uint32_t lid32 = 0;
+    for (NSUInteger k = 0; self.arrUsed && k < self.objLayout.fields.count; k++)
+        {
+        NSString* aw = [self.arrUsed containsIndex:k] ? [XTIRParMSL arrayReductionOf:k] : nil;
+        if (!aw || !spvArrTg(aw))
+            continue;
+        uint32_t n = (uint32_t)[aw substringFromIndex:2].longLongValue;
+        uint32_t et = [self spvType:self.objLayout.fields[k].type.pointeeType];
+        uint32_t ta = [self.bufVar[spvArrTgKey(k)] unsignedIntValue];
+        uint32_t av = [self.bufVar[spvArrKey(k)] unsignedIntValue];
+        unichar c = [aw characterAtIndex:0];
+        uint32_t idv = [m constant:et bits:(c == '&' ? 0xFFFFFFFFull : 0) wide:NO];
+        uint32_t op = c == '+' ? SpvOpAtomicIAdd : c == '|' ? SpvOpAtomicOr : c == '&' ? SpvOpAtomicAnd : SpvOpAtomicXor;
+        uint32_t pW = [m pointer:SpvStorageWorkgroup to:et];
+        uint32_t pS = [m pointer:SpvStorageStorageBuffer to:et];
+        if (!any)
+            {
+            any = YES;
+            if (part == 2)
+                [self emit:SpvOpControlBarrier words:@[ @(scope), @(scope), @(sem) ]];
+            uint32_t lidv = [self emit:SpvOpLoad type:uvec3 args:@[ @(lidV) ]];
+            lid32 = [self emit:SpvOpCompositeExtract type:u32t args:@[ @(lidv), @0 ]];
+            }
+        uint32_t nc = [m u32:n];
+        for (uint32_t j = 0; j * 256 < n; j++)
+            {
+            uint32_t idx = j == 0 ? lid32 : [self emit:SpvOpIAdd type:u32t args:@[ @(lid32), @([m u32:j * 256]) ]];
+            BOOL partial = (j + 1) * 256 > n;
+            uint32_t mrg = 0;
+            if (partial)
+                {
+                uint32_t cin = [self emit:SpvOpULessThan type:boolT args:@[ @(idx), @(nc) ]];
+                uint32_t body = [self label];
+                mrg = [self label];
+                [self emit:SpvOpSelectionMerge words:@[ @(mrg), @0 ]];
+                [self emit:SpvOpBranchConditional words:@[ @(cin), @(body), @(mrg) ]];
+                [self place:body];
+                }
+            uint32_t pw = [self emit:SpvOpAccessChain type:pW args:@[ @(ta), @(idx) ]];
+            if (part == 1)
+                [self emit:SpvOpStore words:@[ @(pw), @(idv) ]];
+            else
+                {
+                uint32_t v = [self emit:SpvOpLoad type:et args:@[ @(pw) ]];
+                uint32_t ch = [self emit:SpvOpINotEqual type:boolT args:@[ @(v), @(idv) ]];
+                uint32_t fb = [self label];
+                uint32_t fm = [self label];
+                [self emit:SpvOpSelectionMerge words:@[ @(fm), @0 ]];
+                [self emit:SpvOpBranchConditional words:@[ @(ch), @(fb), @(fm) ]];
+                [self place:fb];
+                uint32_t pg = [self emit:SpvOpAccessChain type:pS args:@[ @(av), @([m u32:0]), @(idx) ]];
+                [self emit:op type:et args:@[ @(pg), @([m u32:1]), @([m u32:0]), @(v) ]];
+                [self emit:SpvOpBranch words:@[ @(fm) ]];
+                [self place:fm];
+                }
+            if (partial)
+                {
+                [self emit:SpvOpBranch words:@[ @(mrg) ]];
+                [self place:mrg];
+                }
+            }
+        }
+    if (any && part == 1)
+        [self emit:SpvOpControlBarrier words:@[ @(scope), @(scope), @(sem) ]];
+    }
 
 // An update a[k] = a[k] op x of an array reduction (arrMatch: has just
 // matched it, #143): one atomic on the array's element, Device scope,
@@ -1394,6 +1483,18 @@ static NSNumber* spvArrKey(NSUInteger k)
     uint32_t op = c == '+' ? SpvOpAtomicIAdd : c == '|' ? SpvOpAtomicOr : c == '&' ? SpvOpAtomicAnd : SpvOpAtomicXor;
     uint32_t scope = [self.spv u32:1];   // Device
     uint32_t sem = [self.spv u32:0];     // relaxed
+    // An array of at most 16 KB: the workgroup's copy, at the element's index
+    // (spvArrTgCode:part:).
+    if (spvArrTg(w))
+        {
+        NSNumber* tv = self.bufVar[spvArrTgKey((NSUInteger)k)];
+        if (!tv)
+            return NO;
+        uint32_t idx = r.indexVar ? [self emit:SpvOpLoad type:r.indexType args:@[ @(r.indexVar) ]] : [self.spv u32:0];
+        uint32_t pw = [self emit:SpvOpAccessChain type:[self.spv pointer:SpvStorageWorkgroup to:t] args:@[ tv, @(idx) ]];
+        [self emit:op type:t args:@[ @(pw), @([self.spv u32:2]), @(sem), @(v) ]];
+        return YES;
+        }
     [self emit:op type:t args:@[ @(p), @(scope), @(sem), @(v) ]];
     return YES;
     }
@@ -2644,11 +2745,20 @@ static NSNumber* spvArrKey(NSUInteger k)
         spvOp(m.decos, SpvOpDecorate, @[ @(self.fullC), @(SpvDecSpecId), @0 ]);
         }
     uint32_t lidV = 0, wgV = 0;
-    if (devred)
+    // An array reduction's workgroup copy needs the invocation's index in its
+    // group too (#143).
+    BOOL anyTg = NO;
+    for (NSUInteger k = 0; self.arrUsed && k < fl.count; k++)
+        if ([self.arrUsed containsIndex:k] && spvArrTg([XTIRParMSL arrayReductionOf:k]))
+            anyTg = YES;
+    if (devred || anyTg)
         {
         lidV = [m newId];
         spvOp(m.globals, SpvOpVariable, @[ @([m pointer:SpvStorageInput to:uvec3]), @(lidV), @(SpvStorageInput) ]);
         spvOp(m.decos, SpvOpDecorate, @[ @(lidV), @(SpvDecBuiltIn), @(SpvBuiltInLocalInvocationId) ]);
+        }
+    if (devred)
+        {
         wgV = [m newId];
         spvOp(m.globals, SpvOpVariable, @[ @([m pointer:SpvStorageInput to:uvec3]), @(wgV), @(SpvStorageInput) ]);
         spvOp(m.decos, SpvOpDecorate, @[ @(wgV), @(SpvDecBuiltIn), @(SpvBuiltInWorkgroupId) ]);
@@ -2667,11 +2777,10 @@ static NSNumber* spvArrKey(NSUInteger k)
     // dispatches from this word; a kernel without it keeps 64.
     [meta appendString:@" wg=256"];
     NSMutableArray<NSNumber*>* interface = [NSMutableArray arrayWithObjects:@(gidV), @(argsV), @(spanV), nil];
-    if (devred)
-        {
+    if (devred || anyTg)
         [interface addObject:@(lidV)];
+    if (devred)
         [interface addObject:@(wgV)];
-        }
     __block uint32_t binding = 1;
     [self.bufferFields enumerateIndexesUsingBlock:^(NSUInteger k, BOOL* stop) {
         XTIRType* et = fl[k].type.pointeeType;
@@ -2780,10 +2889,22 @@ static NSNumber* spvArrKey(NSUInteger k)
             [self because:@"its Vulkan version cannot hold its array reduction's array"];
             return nil;
             }
-        [meta appendFormat:@" arr=%u:%lld:0", fl[k].byteOffset, [aw substringFromIndex:2].longLongValue * 4];
+        BOOL tg = spvArrTg(aw);
+        [meta appendFormat:@" arr=%u:%lld:%u", fl[k].byteOffset, [aw substringFromIndex:2].longLongValue * 4, tg ? 1u : 0u];
         uint32_t av = [self spvBuffer:et stride:4 binding:binding++ readOnly:NO];
         self.bufVar[spvArrKey(k)] = @(av);
         [interface addObject:@(av)];
+        if (tg)
+            {
+            // The workgroup's copy of the array.
+            uint32_t nArr = [m u32:(uint32_t)[aw substringFromIndex:2].longLongValue];
+            uint32_t arrT = [m cached:[NSString stringWithFormat:@"arrtg_%u_%u", et, nArr] op:SpvOpTypeArray
+                                words:@[ @(et), @(nArr) ] resultFirst:YES];
+            uint32_t tv = [m newId];
+            spvOp(m.globals, SpvOpVariable, @[ @([m pointer:SpvStorageWorkgroup to:arrT]), @(tv), @(SpvStorageWorkgroup) ]);
+            self.bufVar[spvArrTgKey(k)] = @(tv);
+            [interface addObject:@(tv)];
+            }
         }
 
     // The kernel function.
@@ -2839,9 +2960,13 @@ static NSNumber* spvArrKey(NSUInteger k)
     uint32_t guard = [self emit:SpvOpSLessThan type:[m typeBool] args:@[ @(lo), @(hi) ]];
     if (self.fullC)
         guard = [self emit:SpvOpLogicalOr type:[m typeBool] args:@[ @(self.fullC), @(guard) ]];
+    if (anyTg)
+        [self spvArrTgCode:lidV part:1];
     uint32_t merge = [self label];
     if (![self spvBodyMerge:merge guard:guard])
         return nil;
+    if (anyTg)
+        [self spvArrTgCode:lidV part:2];
     if (devred)
         {
         // Every thread reaches every barrier: one past the range holds its

@@ -888,6 +888,100 @@
     // An update a[k] = a[k] op x of an array reduction (mslArrMatch has just
     // matched it, #143): one atomic on the array's element, Device scope,
     // relaxed. As the reference.
+    // An array reduction's array fits a workgroup copy: at most 16 KB of
+    // 32-bit elements, as on Metal and CUDA (#143). As the reference.
+    final bool spvArrTg(i64 k)
+        {
+        String* w = (String*)_mArrRed.get((Hashable*)String.withI64(k));
+        return w != (String*)0 && w.byteLength() > (u32)2 && self.mslArrNum(w, (u32)2) * (i64)4 <= (i64)16384;
+        }
+
+    // The workgroup copies of the arrays spvArrTg takes (#143): part 1 fills
+    // each with its operator's identity (every invocation, 256 to a group,
+    // then a barrier), part 2 folds it (a barrier, then each invocation adds
+    // every 256th element that changed into the array with one atomic).
+    // Every invocation reaches both barriers: one with no items goes from the
+    // fill to the fold. As the reference.
+    final void spvArrTgCode(u32 lidV, u32 part)
+        {
+        SpvMod* m = _sMod;
+        u32 u32t = m.typeInt((u32)32);
+        u32 boolT = m.typeBool();
+        u32 uvec3 = m.cached(spvS("uvec3"), (u32)SPV_TYPEVECTOR, spvA2(u32t, (u32)3), true);
+        u32 scope = m.u32c((u32)2);      // Workgroup
+        u32 sem = m.u32c((u32)0x108);    // AcquireRelease | WorkgroupMemory
+        bool any = false;
+        u32 lid32 = (u32)0;
+        for (u32 k = (u32)0; _mArrUsed != (Map*)0 && k < _mObj.fieldCount(); k = k + (u32)1)
+            {
+            if (_mArrUsed.get((Hashable*)String.withI64((i64)k)) == (Object*)0 || !spvArrTg((i64)k))
+                continue;
+            String* aw = (String*)_mArrRed.get((Hashable*)String.withI64((i64)k));
+            u32 n = (u32)self.mslArrNum(aw, (u32)2);
+            String* pe = self.mslPointee(_mObj.typeAt(k));
+            u32 et = spvType(pe);
+            String* wkey = spvS("w"); wkey.append(String.withU32(k));
+            u32 ta = ((Number*)_sBufVar.get((Hashable*)wkey)).asU32();
+            String* akey = spvS("a"); akey.append(String.withU32(k));
+            u32 av = ((Number*)_sBufVar.get((Hashable*)akey)).asU32();
+            u8 c = aw.byteAt((u32)0);
+            u32 idv = m.constant(et, c == (u8)'&' ? (u64)$FFFFFFFF : (u64)0, false);
+            u32 op = c == (u8)'+' ? (u32)SPV_ATOMICIADD : c == (u8)'|' ? (u32)SPV_ATOMICOR : c == (u8)'&' ? (u32)SPV_ATOMICAND : (u32)SPV_ATOMICXOR;
+            u32 pW = m.ptrType((u32)SPV_ST_WORKGROUP, et);
+            u32 pS = m.ptrType((u32)SPV_ST_STORAGEBUFFER, et);
+            if (!any)
+                {
+                any = true;
+                if (part == (u32)2)
+                    spvEmit((u32)SPV_CONTROLBARRIER, spvA3(scope, scope, sem));
+                u32 lidv = spvEmitR((u32)SPV_LOAD, uvec3, spvA1(lidV));
+                lid32 = spvEmitR((u32)SPV_COMPOSITEEXTRACT, u32t, spvA2(lidv, (u32)0));
+                }
+            u32 nc = m.u32c(n);
+            for (u32 j = (u32)0; j * (u32)256 < n; j = j + (u32)1)
+                {
+                u32 idx = j == (u32)0 ? lid32 : spvEmitR((u32)SPV_IADD, u32t, spvA2(lid32, m.u32c(j * (u32)256)));
+                // The last round of a size that is not a multiple of 256 has
+                // invocations past the end: they skip it.
+                bool partial = (j + (u32)1) * (u32)256 > n;
+                u32 mrg = (u32)0;
+                if (partial)
+                    {
+                    u32 cin = spvEmitR((u32)SPV_ULESSTHAN, boolT, spvA2(idx, nc));
+                    u32 body = spvLabel();
+                    mrg = spvLabel();
+                    spvEmit((u32)SPV_SELECTIONMERGE, spvA2(mrg, (u32)0));
+                    spvEmit((u32)SPV_BRANCHCONDITIONAL, spvA3(cin, body, mrg));
+                    spvPlace(body);
+                    }
+                u32 pw = spvEmitR((u32)SPV_ACCESSCHAIN, pW, spvA2(ta, idx));
+                if (part == (u32)1)
+                    spvEmit((u32)SPV_STORE, spvA2(pw, idv));
+                else
+                    {
+                    u32 v = spvEmitR((u32)SPV_LOAD, et, spvA1(pw));
+                    u32 ch = spvEmitR((u32)SPV_INOTEQUAL, boolT, spvA2(v, idv));
+                    u32 fb = spvLabel();
+                    u32 fm = spvLabel();
+                    spvEmit((u32)SPV_SELECTIONMERGE, spvA2(fm, (u32)0));
+                    spvEmit((u32)SPV_BRANCHCONDITIONAL, spvA3(ch, fb, fm));
+                    spvPlace(fb);
+                    u32 pg = spvEmitR((u32)SPV_ACCESSCHAIN, pS, spvA3(av, m.u32c((u32)0), idx));
+                    spvEmitR(op, et, spvW((u32)4, pg, m.u32c((u32)1), m.u32c((u32)0), v, (u32)0, (u32)0));
+                    spvEmit((u32)SPV_BRANCH, spvA1(fm));
+                    spvPlace(fm);
+                    }
+                if (partial)
+                    {
+                    spvEmit((u32)SPV_BRANCH, spvA1(mrg));
+                    spvPlace(mrg);
+                    }
+                }
+            }
+        if (any && part == (u32)1)
+            spvEmit((u32)SPV_CONTROLBARRIER, spvA3(scope, scope, sem));
+        }
+
     final bool spvArrStore(IRInsn* st)
         {
         String* w = (String*)_mArrRed.get((Hashable*)String.withI64(_mArrK));
@@ -906,6 +1000,19 @@
         u32 op = c == (u8)'+' ? (u32)SPV_ATOMICIADD : c == (u8)'|' ? (u32)SPV_ATOMICOR : c == (u8)'&' ? (u32)SPV_ATOMICAND : (u32)SPV_ATOMICXOR;
         u32 scope = _sMod.u32c((u32)1);   // Device
         u32 sem = _sMod.u32c((u32)0);     // relaxed
+        // An array of at most 16 KB: the workgroup's copy, at the element's
+        // index (spvArrTgCode).
+        if (spvArrTg(_mArrK))
+            {
+            String* wkey = spvS("w"); wkey.append(String.withI64(_mArrK));
+            Number* tv = (Number*)_sBufVar.get((Hashable*)wkey);
+            if (tv == (Number*)0)
+                return false;
+            u32 idx = r.indexVar != (u32)0 ? spvEmitR((u32)SPV_LOAD, r.indexType, spvA1(r.indexVar)) : _sMod.u32c((u32)0);
+            u32 pw = spvEmitR((u32)SPV_ACCESSCHAIN, _sMod.ptrType((u32)SPV_ST_WORKGROUP, t), spvA2(tv.asU32(), idx));
+            spvEmitR(op, t, spvW((u32)4, pw, _sMod.u32c((u32)2), sem, v, (u32)0, (u32)0));
+            return true;
+            }
         spvEmitR(op, t, spvW((u32)4, p, scope, sem, v, (u32)0, (u32)0));
         return true;
         }
@@ -2108,11 +2215,20 @@
             }
         u32 lidV = (u32)0;
         u32 wgV = (u32)0;
-        if (devred)
+        // An array reduction's workgroup copy needs the invocation's index in
+        // its group too (#143).
+        bool anyTg = false;
+        for (u32 k = (u32)0; _mArrUsed != (Map*)0 && k < _mObj.fieldCount(); k = k + (u32)1)
+            if (_mArrUsed.get((Hashable*)String.withI64((i64)k)) != (Object*)0 && spvArrTg((i64)k))
+                anyTg = true;
+        if (devred || anyTg)
             {
             lidV = m.newId();
             spvOp(m.globals, (u32)SPV_VARIABLE, spvA3(m.ptrType((u32)SPV_ST_INPUT, uvec3), lidV, (u32)SPV_ST_INPUT));
             spvOp(m.decos, (u32)SPV_DECORATE, spvA3(lidV, (u32)SPV_DEC_BUILTIN, (u32)SPV_BUILTIN_LOCALINVOCATIONID));
+            }
+        if (devred)
+            {
             wgV = m.newId();
             spvOp(m.globals, (u32)SPV_VARIABLE, spvA3(m.ptrType((u32)SPV_ST_INPUT, uvec3), wgV, (u32)SPV_ST_INPUT));
             spvOp(m.decos, (u32)SPV_DECORATE, spvA3(wgV, (u32)SPV_DEC_BUILTIN, (u32)SPV_BUILTIN_WORKGROUPID));
@@ -2132,11 +2248,10 @@
         iface.add((Object*)Number.withU32(gidV));
         iface.add((Object*)Number.withU32(argsV));
         iface.add((Object*)Number.withU32(spanV));
-        if (devred)
-            {
+        if (devred || anyTg)
             iface.add((Object*)Number.withU32(lidV));
+        if (devred)
             iface.add((Object*)Number.withU32(wgV));
-            }
         u32 binding = (u32)1;
         for (u32 k = (u32)0; k < _mObj.fieldCount(); k = k + (u32)1)
             {
@@ -2259,13 +2374,28 @@
                 return false;
                 }
             meta.appendCString(" arr="); meta.append(String.withU32(_mObj.offsetAt(k))); meta.appendCString(":");
-            meta.append(String.withI64(self.mslArrNum(aw, (u32)2) * (i64)4)); meta.appendCString(":0");
+            bool tg = spvArrTg((i64)k);
+            meta.append(String.withI64(self.mslArrNum(aw, (u32)2) * (i64)4)); meta.appendCString(tg ? ":1" : ":0");
             u32 av = spvBuffer(et, (u32)4, binding);
             binding = binding + (u32)1;
             String* akey = spvS("a");
             akey.append(String.withU32(k));
             _sBufVar.set((Hashable*)akey, (Object*)Number.withU32(av));
             iface.add((Object*)Number.withU32(av));
+            if (tg)
+                {
+                // The workgroup's copy of the array.
+                u32 nArr = m.u32c((u32)self.mslArrNum(aw, (u32)2));
+                String* tkey = spvS("arrtg_");
+                tkey.append(String.withU32(et)); tkey.appendCString("_"); tkey.append(String.withU32(nArr));
+                u32 arrT = m.cached(tkey, (u32)SPV_TYPEARRAY, spvA2(et, nArr), true);
+                u32 tv = m.newId();
+                spvOp(m.globals, (u32)SPV_VARIABLE, spvA3(m.ptrType((u32)SPV_ST_WORKGROUP, arrT), tv, (u32)SPV_ST_WORKGROUP));
+                String* wkey = spvS("w");
+                wkey.append(String.withU32(k));
+                _sBufVar.set((Hashable*)wkey, (Object*)Number.withU32(tv));
+                iface.add((Object*)Number.withU32(tv));
+                }
             }
 
         // The kernel function.
@@ -2308,8 +2438,12 @@
         u32 guard = spvEmitR((u32)SPV_SLESSTHAN, m.typeBool(), spvA2(lo, hi));
         if (_sFullC != (u32)0)
             guard = spvEmitR((u32)SPV_LOGICALOR, m.typeBool(), spvA2(_sFullC, guard));
+        if (anyTg)
+            spvArrTgCode(lidV, (u32)1);
         u32 merge = spvLabel();
         if (!spvBody(f, merge, guard)) return false;
+        if (anyTg)
+            spvArrTgCode(lidV, (u32)2);
         if (devred)
             {
             // Every thread reaches every barrier: one past the range holds its
