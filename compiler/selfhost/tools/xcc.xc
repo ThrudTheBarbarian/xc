@@ -5914,6 +5914,11 @@ void xccMain(void)
         d.setEmitLib(false);
         d.fe().setEmitIface(false);
         d.fe().setLibraryBuild(false);
+        // Its loops stay loops: a plugin calls only the functions its host
+        // gives it, and the par runtime is not one, so a loop --par-style=auto
+        // made a block of failed when it ran (#523 lifts loops stepped by a
+        // cast, which plugin code is written with).
+        d.fe().setParAuto(false);
     }
     // A program linked with an xcc object (-Wl,x.o) is numbered as that object
     // is (#654). The object carries its own copy of every class it uses, the
