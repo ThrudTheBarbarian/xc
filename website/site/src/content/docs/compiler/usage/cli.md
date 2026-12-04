@@ -291,6 +291,11 @@ indexes through a lookup table ran 1.67 times faster checked, and checked
 binaries are about 40% larger. `-fbounds-check` keeps them calls, so its stack
 report has a frame for each.
 
+In a checked build `--par-style=auto` leaves a loop that checks its subscripts
+serial: the failing iteration stops the program with every iteration before it
+done, as the loop is written. A `par` block written in the source still runs
+on the CPU's threads.
+
 On the Atari ST both spellings also check the stack: each function, on entry,
 checks that its frame fits in what is left of the stack reserve, and if it does
 not the program stops with `stack overflow in <function>: the 64 KB stack was
