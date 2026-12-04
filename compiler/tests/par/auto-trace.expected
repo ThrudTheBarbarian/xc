@@ -6,6 +6,17 @@ par-auto-trace: par_auto_address.xc:46 lifted rule=block form=range name=par_aut
 par-auto-trace: par_auto_address.xc:51 lifted rule=block form=range name=par_auto_address.xc:51+par_auto_address.xc:53 reds=- grid=1 impl=1
 par-auto-trace: par_auto_address.xc:55 lifted rule=block form=range name=par_auto_address.xc:55 reds=- grid=1 impl=2
 par-auto-trace: par_auto_address.xc:63 lifted rule=block form=range name=par_auto_address.xc:63+par_auto_address.xc:65+par_auto_address.xc:67 reds=+:s1,+:s2,+:s3 grid=1 impl=3
+par-auto-trace: par_auto_array_minmax.xc:20 serial rule=serial form=range name=- reds=- grid=- impl=-
+par-auto-trace: par_auto_array_minmax.xc:33 serial rule=serial form=range name=- reds=- grid=- impl=-
+par-auto-trace: par_auto_array_minmax.xc:40 lifted rule=block form=range name=par_auto_array_minmax.xc:40 reds=min:lo[] grid=1 impl=0
+par-auto-trace: par_auto_array_minmax.xc:43 lifted rule=block form=range name=par_auto_array_minmax.xc:43 reds=max:hi[] grid=1 impl=1
+par-auto-trace: par_auto_array_minmax.xc:46 lifted rule=block form=range name=par_auto_array_minmax.xc:46 reds=max:mx[] grid=1 impl=2
+par-auto-trace: par_auto_array_minmax.xc:48 serial rule=serial form=range name=- reds=- grid=- impl=-
+par-auto-trace: par_auto_array_minmax.xc:55 serial rule=serial form=range name=- reds=- grid=- impl=-
+par-auto-trace: par_auto_array_minmax.xc:65 serial rule=serial form=range name=- reds=- grid=- impl=-
+par-auto-trace: par_auto_array_minmax.xc:66 lifted rule=block form=range name=par_auto_array_minmax.xc:66 reds=- grid=1 impl=3
+par-auto-trace: par_auto_array_minmax.xc:71 serial rule=serial form=range name=- reds=- grid=- impl=-
+par-auto-trace: par_auto_array_minmax.xc:77 serial rule=serial form=range name=- reds=- grid=- impl=-
 par-auto-trace: par_auto_array_reduce.xc:22 lifted rule=block form=range name=par_auto_array_reduce.xc:22 reds=- grid=1 impl=0
 par-auto-trace: par_auto_array_reduce.xc:28 serial rule=small form=range name=- reds=- grid=- impl=-
 par-auto-trace: par_auto_array_reduce.xc:33 lifted rule=block form=range name=par_auto_array_reduce.xc:33 reds=+:hist[] grid=1 impl=1

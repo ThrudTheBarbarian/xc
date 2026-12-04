@@ -10245,6 +10245,11 @@ class Parser
             if (stmtStart && next == (u16)tokLBracket && !own && !name.equals(var)) {
                 u32 want = (u32)0;
                 String* sym = parAutoArrUpdate(i, be, name, &want);
+                // `if (x < h[k]) h[k] = x;`: a min or max (#143).
+                if (sym == (String*)0) {
+                    sym = parAutoArrMinMax(i, be, name);
+                    want = (u32)2;
+                }
                 if (sym != (String*)0) {
                     String* had = (String*)arrOps.get((Hashable*)name);
                     if (had == (String*)0) {
@@ -10457,6 +10462,93 @@ class Parser
         if (sym == (String*)0 || !parAutoTailIsOp(o + (u32)1, be, ot, false)) return (String*)0;
         *wantOut = (u32)2;
         return sym;
+    }
+
+    // At token i, a name followed by `[` at a statement's start (#143):
+    // "min" or "max" when the statement is `h[k] = x;`, the whole body of
+    // `if (x cmp h[k])` or `if (h[k] cmp x)` (cmp < > <= >=) with no else,
+    // the element and x alike token for token, no call or member in the
+    // index; else 0. Two uses of h. As the reference's parAutoArrMinMaxAt.
+    String* parAutoArrMinMax(u32 i, u32 be, String* name)
+    {
+        // The element: h[ ... ], tokens i .. rb.
+        u32 d = (u32)0;
+        u32 rb = (u32)0;
+        for (u32 j = i + (u32)1; j < be; j = j + (u32)1) {
+            u16 t = parTokType(j);
+            if (t == (u16)tokLBracket || t == (u16)tokLParen) d = d + (u32)1;
+            else if (t == (u16)tokRBracket || t == (u16)tokRParen) {
+                d = d - (u32)1;
+                if (d == (u32)0) { rb = j; break; }
+            }
+        }
+        if (rb == (u32)0 || parTokType(rb + (u32)1) != (u16)tokAssign) return (String*)0;
+        for (u32 q = i + (u32)1; q < rb; q = q + (u32)1) {
+            u16 ta = parTokType(q);
+            if (ta == (u16)tokDot || ta == (u16)tokArrow) return (String*)0;
+            if (ta == (u16)tokIdentifier && parTokType(q + (u32)1) == (u16)tokLParen) return (String*)0;
+        }
+        // x: rb + 2 .. the statement's `;`.
+        u32 xs = rb + (u32)2;
+        u32 semi = (u32)0;
+        d = (u32)0;
+        for (u32 j = xs; j <= be; j = j + (u32)1) {
+            u16 t = parTokType(j);
+            if (t == (u16)tokLBracket || t == (u16)tokLParen) d = d + (u32)1;
+            else if (t == (u16)tokRBracket || t == (u16)tokRParen) d = d - (u32)1;
+            else if (t == (u16)tokSemicolon && d == (u32)0) { semi = j; break; }
+        }
+        if (semi == (u32)0 || semi == xs || parTokType(semi + (u32)1) == (u16)tokElse) return (String*)0;
+        // The if: `if (` p ... `)` i-1.
+        if (i < (u32)4 || parTokType(i - (u32)1) != (u16)tokRParen) return (String*)0;
+        u32 p = i - (u32)1;
+        i32 dd = (i32)0;
+        while (p > (u32)0) {
+            u16 t = parTokType(p);
+            if (t == (u16)tokRParen) dd = dd + (i32)1;
+            if (t == (u16)tokLParen) dd = dd - (i32)1;
+            if (dd == (i32)0) break;
+            p = p - (u32)1;
+        }
+        if (dd != (i32)0 || p == (u32)0 || parTokType(p - (u32)1) != (u16)tokIf) return (String*)0;
+        // The one comparison at the condition's top level.
+        u32 cmp = (u32)0;
+        dd = (i32)0;
+        for (u32 j = p + (u32)1; j < i - (u32)1; j = j + (u32)1) {
+            u16 t = parTokType(j);
+            if (t == (u16)tokLParen || t == (u16)tokLBracket) dd = dd + (i32)1;
+            if (t == (u16)tokRParen || t == (u16)tokRBracket) dd = dd - (i32)1;
+            if (dd == (i32)0 && (t == (u16)tokLess || t == (u16)tokGreater || t == (u16)tokLessEq || t == (u16)tokGreaterEq)) {
+                if (cmp != (u32)0) return (String*)0;
+                cmp = j;
+            }
+        }
+        if (cmp == (u32)0) return (String*)0;
+        u32 ne = rb + (u32)1 - i;
+        u32 nx = semi - xs;
+        bool elemLeft = cmp - (p + (u32)1) == ne && i - (u32)1 - (cmp + (u32)1) == nx
+                        && parAutoSameToks(p + (u32)1, i, ne) && parAutoSameToks(cmp + (u32)1, xs, nx);
+        bool elemRight = cmp - (p + (u32)1) == nx && i - (u32)1 - (cmp + (u32)1) == ne
+                         && parAutoSameToks(cmp + (u32)1, i, ne) && parAutoSameToks(p + (u32)1, xs, nx);
+        if (elemLeft == elemRight) return (String*)0;
+        u16 c = parTokType(cmp);
+        bool less = c == (u16)tokLess || c == (u16)tokLessEq;
+        // x < h[k] or h[k] > x: the smaller x is kept, a min.
+        return String.withCString((elemRight ? less : !less) ? "min" : "max");
+    }
+
+    // Whether the n tokens from a are those from b, type and text.
+    bool parAutoSameToks(u32 a, u32 b, u32 n)
+    {
+        for (u32 q = (u32)0; q < n; q = q + (u32)1) {
+            if (parTokType(a + q) != parTokType(b + q)) return false;
+            String* va = parTokValue(a + q);
+            String* vb = parTokValue(b + q);
+            u32 la = va == (String*)0 ? (u32)0 : va.byteLength();
+            u32 lb = vb == (String*)0 ? (u32)0 : vb.byteLength();
+            if ((la > (u32)0 || lb > (u32)0) && (va == (String*)0 || vb == (String*)0 || !va.equals(vb))) return false;
+        }
+        return true;
     }
 
     // Whether the statement's tail, from token `from` to its `;`, is one
