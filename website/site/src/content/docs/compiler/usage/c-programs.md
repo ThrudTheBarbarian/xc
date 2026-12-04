@@ -59,6 +59,10 @@ linker.
 
 A function `xcc` cannot read yet is compiled by `clang` instead, and so are the
 program's global variables; the two halves are linked into one executable.
+`clang` builds its half as it would build the program: at `-O3` when `xcc` is
+given `-O3`, and for the build's x86-64 level when one is named (`-mavx2`,
+`-msimd=avx512`, `-march=x86-64-v3` or `-v4`). Under the default `-msimd=auto`
+its half is baseline x86-64 code.
 A global array of a numeric type, 64 KB or more, gets pages of its own in
 clang's half, so a `par` block on a unified-memory GPU uses it in place (see
 [global arrays](/compiler/language/par/#arrays-the-gpu-shares-simd-pointers)). A

@@ -6148,6 +6148,21 @@ void xccMain(void)
         // 2026-11-09). Under -fgoal=accuracy nothing fuses (owner: accuracy
         // never fuses), so clang is asked for none, whatever -ffp-contract says.
         cPathSetFuseMulAdd(true);
+        // clang's half as a native clang build: -O3 when xcc's is, and the
+        // build's x86-64 level when it names one (the dispatcher's: AVX2 with
+        // FMA; AVX-512 F, DQ, BW and VL), so that what clang still compiles
+        // is not baseline SSE2 code in an AVX2 program (#705).
+        cPathSetRestOpt3(d.opt() >= (u32)3);
+        String* restSimd = d.caps().simd();
+        String* restLevel = (String*)0;
+        if ((isX86_64(d) || isWin64(d)) && restSimd != (String*)0)
+            {
+            if (restSimd.equals(String.withCString("avx2")))
+                restLevel = String.withCString("+avx,+avx2,+fma");
+            else if (restSimd.equals(String.withCString("avx512")))
+                restLevel = String.withCString("+avx,+avx2,+fma,+avx512f,+avx512dq,+avx512bw,+avx512vl");
+            }
+        cPathSetRestLevel(restLevel);
         if (d.fe().goalDefault() == (u32)2)
             cPathSetFpContract(String.withCString("off"));
         cPathSetFe(d.fe());
