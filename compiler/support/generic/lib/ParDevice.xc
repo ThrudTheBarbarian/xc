@@ -594,6 +594,8 @@ class ParHead : Object
     i64 smallMax;
     i64 tryMax;           // the largest size a timed trial may take (0: none)
     i64 tried;            // the largest size tried so far
+    i64 psItem;           // a one-thread run's time an item, in picoseconds (0: not known, #962)
+    u64 triedBits;        // the sizes tried, one bit per power of two (bit b: [2^b, 2^(b+1)))
     bool fullRan;
     u32 smallRuns;
     bool slowOnce;        // the last timed small run took PAR_SMALL_US or more
@@ -1393,6 +1395,17 @@ class ParDevice
         for (; c[at] != (u8)0 && c[at] != (u8)';'; at = at + (u32)1)
             if (c[at] == (u8)',' && c[at + (u32)1] == (u8)'o' && c[at + (u32)2] == (u8)'n' && c[at + (u32)3] == (u8)'e')
                 gParCpuOne[i] = true;
+        }
+
+    // A one-thread run's time an item, in picoseconds, from auto's timing of
+    // the block on one thread (gParCpu1Us at gParMeasN items); 0 when it has
+    // none (#962).
+    static i64 oneThreadPs(ParChunk* proto)
+        {
+        u32 i = slot(proto.parName());
+        if (gParCpu1Us[i] <= (i64)0 || gParMeasN[i] <= (i64)0)
+            return (i64)0;
+        return gParCpu1Us[i] * (i64)1000000 / gParMeasN[i] + (i64)1;
         }
 
     // The CPU's time: all its threads, or one when that was faster.

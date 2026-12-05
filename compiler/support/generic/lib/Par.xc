@@ -756,9 +756,28 @@ class Par
             return false;
         // Above the bound, a block with a static one tries a size up to
         // eight times it, timed, at most once per doubling: under
-        // PAR_SMALL_US, the bound rises to it.
+        // PAR_SMALL_US, the bound rises to it. So does any size a one-thread
+        // run's time an item says takes under PAR_SMALL_US (#962): a block
+        // that only ever runs above eight times its first bound reaches it
+        // too. That rate comes from the timed small runs, else from auto's
+        // own timing of the block on one thread.
         bool trial = n > h.smallMax;
-        if (trial && (h.tryMax == (i64)0 || n > h.tryMax || n < h.tried * (i64)2))
+        if (trial && h.psItem == (i64)0)
+            h.psItem = ParDevice.oneThreadPs(proto);
+        // With no rate yet, one timed trial learns it, at a size no more
+        // than 64 times the first bound (which takes an operation as a
+        // nanosecond; vectorised code runs up to some fifty in one), so a
+        // size far past it never pays a slow trial. A block whose items run
+        // loops of their own never tries: an item may be any amount of work.
+        bool canTry = h.tryMax != (i64)0
+                      && (n <= h.tryMax || (h.psItem == (i64)0 && n <= h.tryMax * (i64)8)
+                          || (h.psItem > (i64)0 && h.psItem * n < (i64)PAR_SMALL_US * (i64)1000000));
+        // Once for each power of two, whichever order the sizes come in.
+        u32 bucket = (u32)0;
+        for (i64 v = n; v > (i64)1 && bucket < (u32)63; v = v >> (i64)1)
+            bucket = bucket + (u32)1;
+        u64 bit = (u64)1 << (u64)bucket;
+        if (trial && (!canTry || (h.triedBits & bit) != (u64)0))
             return false;
         if (h.pairs >= (i32)0 && ((lo ^ (i64)h.pairs) & (i64)1) != (i64)0)
             return false;
@@ -771,7 +790,10 @@ class Par
         bool timed = trial || (h.smallRuns & (u32)63) == (u32)0;
         h.smallRuns = h.smallRuns + (u32)1;
         if (trial)
+            {
             h.tried = n;
+            h.triedBits = h.triedBits | bit;
+            }
         i64 t0 = timed ? ParDevice.nowUs() : (i64)0;
         // An array kept on a device (#15) faults back as it does in any CPU
         // run of the block.
@@ -783,14 +805,18 @@ class Par
         proto.run();
         if (res)
             ParDevice.dispatchEnds();
+        i64 took = timed ? ParDevice.nowUs() - t0 : (i64)0;
+        // A timed run long enough to read (2 us or more) keeps the rate.
+        if (timed && n >= (i64)256 && took >= (i64)2)
+            h.psItem = took * (i64)1000000 / n + (i64)1;
         if (trial)
             {
-            if (ParDevice.nowUs() - t0 < (i64)PAR_SMALL_US)
+            if (took < (i64)PAR_SMALL_US)
                 h.smallMax = n;
             }
         else if (timed)
             {
-            bool slow = ParDevice.nowUs() - t0 >= (i64)PAR_SMALL_US;
+            bool slow = took >= (i64)PAR_SMALL_US;
             if (slow && h.slowOnce)
                 h.smallMax = n / (i64)2;
             h.slowOnce = slow;
