@@ -60,6 +60,7 @@ enum
     SpvOpSLessThanEqual = 179, SpvOpFOrdEqual = 180, SpvOpFUnordNotEqual = 183, SpvOpFOrdLessThan = 184,
     SpvOpFOrdGreaterThan = 186, SpvOpFOrdLessThanEqual = 188, SpvOpFOrdGreaterThanEqual = 190,
     SpvOpAtomicIAdd = 234, SpvOpAtomicAnd = 240, SpvOpAtomicOr = 241, SpvOpAtomicXor = 242,
+    SpvOpAtomicSMin = 236, SpvOpAtomicUMin = 237, SpvOpAtomicSMax = 238, SpvOpAtomicUMax = 239,
     SpvOpShiftRightLogical = 194, SpvOpShiftRightArithmetic = 195, SpvOpShiftLeftLogical = 196,
     SpvOpBitwiseOr = 197, SpvOpBitwiseXor = 198, SpvOpBitwiseAnd = 199, SpvOpNot = 200,
     SpvOpLoopMerge = 246, SpvOpSelectionMerge = 247, SpvOpLabel = 248, SpvOpBranch = 249,
@@ -1385,6 +1386,36 @@ static BOOL spvArrTg(NSString* w)
     return w.length > 2 && XTParArrElems(w) * 4 <= 16384;
     }
 
+// The atomic for field k's array reduction: + | & ^, or a min or max, signed
+// over i32 (#143). As the port's spvArrOp.
+- (uint32_t)spvArrOp:(NSInteger)k
+    {
+    NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
+    unichar c = [w characterAtIndex:0];
+    if (w.length > 2 && c == 'm')
+        {
+        BOOL sgn = self.objLayout.fields[(NSUInteger)k].type.pointeeType.kind == XTIRTypeKindI32;
+        if ([w characterAtIndex:1] == 'i')
+            return sgn ? SpvOpAtomicSMin : SpvOpAtomicUMin;
+        return sgn ? SpvOpAtomicSMax : SpvOpAtomicUMax;
+        }
+    return c == '+' ? SpvOpAtomicIAdd : c == '|' ? SpvOpAtomicOr : c == '&' ? SpvOpAtomicAnd : SpvOpAtomicXor;
+    }
+
+// The bits of the identity a workgroup copy starts from (#143).
+- (uint64_t)spvArrIdBits:(NSInteger)k
+    {
+    NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
+    if (w.length > 2 && [w characterAtIndex:0] == 'm')
+        {
+        BOOL sgn = self.objLayout.fields[(NSUInteger)k].type.pointeeType.kind == XTIRTypeKindI32;
+        if ([w characterAtIndex:1] == 'i')
+            return sgn ? 0x7FFFFFFFull : 0xFFFFFFFFull;
+        return sgn ? 0x80000000ull : 0;
+        }
+    return [w characterAtIndex:0] == '&' ? 0xFFFFFFFFull : 0;
+    }
+
 // The workgroup copies of the arrays spvArrTg takes (#143): part 1 fills,
 // part 2 folds. As the port's spvArrTgCode.
 - (void)spvArrTgCode:(uint32_t)lidV part:(int)part
@@ -1406,9 +1437,8 @@ static BOOL spvArrTg(NSString* w)
         uint32_t et = [self spvType:self.objLayout.fields[k].type.pointeeType];
         uint32_t ta = [self.bufVar[spvArrTgKey(k)] unsignedIntValue];
         uint32_t av = [self.bufVar[spvArrKey(k)] unsignedIntValue];
-        unichar c = [aw characterAtIndex:0];
-        uint32_t idv = [m constant:et bits:(c == '&' ? 0xFFFFFFFFull : 0) wide:NO];
-        uint32_t op = c == '+' ? SpvOpAtomicIAdd : c == '|' ? SpvOpAtomicOr : c == '&' ? SpvOpAtomicAnd : SpvOpAtomicXor;
+        uint32_t idv = [m constant:et bits:[self spvArrIdBits:(NSInteger)k] wide:NO];
+        uint32_t op = [self spvArrOp:(NSInteger)k];
         uint32_t pW = [m pointer:SpvStorageWorkgroup to:et];
         uint32_t pS = [m pointer:SpvStorageStorageBuffer to:et];
         if (!any)
@@ -1468,9 +1498,6 @@ static BOOL spvArrTg(NSString* w)
 - (BOOL)spvArrayStore:(XTIRInsn*)st field:(NSInteger)k x:(XTIROperand*)xo
     {
     NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
-    // A min or max has no Vulkan form yet (#143): the block stays on the CPU.
-    if (w.length > 2 && [w characterAtIndex:0] == 'm')
-        return NO;
     XTIROperand* a = st.operands[0];
     if (!w.length || a.kind != XTIROperandKindUse)
         return NO;
@@ -1482,8 +1509,7 @@ static BOOL spvArrTg(NSString* w)
     uint32_t p = [self address:r];
     if (!t || !v || !p)
         return NO;
-    unichar c = [w characterAtIndex:0];
-    uint32_t op = c == '+' ? SpvOpAtomicIAdd : c == '|' ? SpvOpAtomicOr : c == '&' ? SpvOpAtomicAnd : SpvOpAtomicXor;
+    uint32_t op = [self spvArrOp:k];
     uint32_t scope = [self.spv u32:1];   // Device
     uint32_t sem = [self.spv u32:0];     // relaxed
     // An array of at most 16 KB: the workgroup's copy, at the element's index
