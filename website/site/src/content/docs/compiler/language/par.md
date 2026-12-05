@@ -148,6 +148,25 @@ same index on both sides. Each thread updates its own copy of the array, filled 
 operator's identity, and the copies are combined into the array when the block
 ends, so the result is the sequential loop's.
 
+The operator can also be `min` or `max`, for a body that keeps each element
+the smallest or largest value it sees:
+
+```c
+u32 low[256];                   // filled with 0xffffffff before the block
+par lowest :reduce(min low[])
+{
+    for (u32 i in 0..n)
+        if (v[i] < low[key[i]])
+            low[key[i]] = v[i];
+}
+```
+
+The update is a test of the value against the element followed by a store of
+that same value: `<` or `<=` for `min`, `>` or `>=` for `max`, written either
+way round (`low[k] > x` is `x < low[k]`). The element's type decides whether
+the comparison is signed. Each thread's copy starts from the identity of the
+operator (the type's largest value for `min`, its smallest for `max`).
+
 A block whose array holds 32-bit integers (`u32` or `i32`) also has a GPU
 version on Metal, CUDA, Vulkan and WebGPU. An array of up to 16 KB (4096
 elements) is updated in a copy each workgroup keeps in its own memory, with
@@ -155,7 +174,8 @@ atomic operations, and each copy is folded into the array with one atomic
 operation per element it changed. A larger array is updated with atomic
 operations on the array itself. The GPU updates the array in place, so such a
 block runs on one device at a time: the GPU or the CPU's threads, never split
-between them. Over 8-, 16- or 64-bit integers the block runs on the CPU's
+between them. `min` and `max` use the GPU's signed or unsigned atomic minimum
+and maximum. Over 8-, 16- or 64-bit integers the block runs on the CPU's
 threads, and the compiler says why.
 
 ## Running totals: `:scan`
@@ -992,7 +1012,8 @@ is made from the loop as written, once it is parsed, so it is the same in
 every build.
 
 A loop that updates an outer array through an index read from data, as
-`h[k] += e`, `h[k]++` or `h[k] = h[k] + e` with `+`, `|`, `&` or `^`, becomes a
+`h[k] += e`, `h[k]++` or `h[k] = h[k] + e` with `+`, `|`, `&` or `^`, or keeps
+each element's minimum or maximum (`if (x < h[k]) h[k] = x;`), becomes a
 block with `:reduce(op h[])` when `h` is a one-dimensional array of integers of
 a size known when the program is built and the loop uses `h` in no other way
 (see [Reductions](#reductions)), which says where it runs:
