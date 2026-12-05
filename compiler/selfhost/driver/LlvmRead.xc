@@ -2700,6 +2700,7 @@ class LlvmReader
                 _bad = false;
             return;
             }
+        unsignedNarrowLoads();
         selectsSinkFirst();
         _fn.setPinnedSize(_pinOff);
         _m.addFunc(_fn);
@@ -2749,6 +2750,170 @@ class LlvmReader
         if (e > (u32)$3FF && e < (u32)$7FF)
             return (u32)2;
         return (u32)0;
+        }
+
+    // C's `unsigned char` is an i8 to clang, read as I8, so its zext is read
+    // as ZExt then And 255 (a back end widens an I8 by its sign). A byte or
+    // halfword load whose only reader is that ZExt is an unsigned load: typed
+    // U8/U16, as xc's u8 is, its ZExt is the zero-extension already and the
+    // And goes. The vectoriser's widening sum then sees the shape an xc loop
+    // gives it (string_scan.cpp's byte sum, #1000).
+    final void unsignedNarrowLoads(void)
+        {
+        Map* uses = new Map();
+        Map* defs = new Map();
+        for (u32 b = (u32)0; b < _fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)_fn.blocks().get(b);
+            noteNarrowUses(bb.phis(), uses, defs);
+            noteNarrowUses(bb.insns(), uses, defs);
+            if (bb.term() != 0)
+                {
+                Array* t = new Array();
+                t.add((Object*)bb.term());
+                noteNarrowUses(t, uses, defs);
+                }
+            }
+        Map* repl = new Map();   // an And's result -> its ZExt's
+        Map* retyped = new Map(); // a retyped load's result -> the load
+        bool any = false;
+        for (u32 b = (u32)0; b < _fn.blocks().count(); b = b + (u32)1)
+            {
+            Array* insns = ((IRBlock*)_fn.blocks().get(b)).insns();
+            for (u32 i = (u32)0; i < insns.count(); i = i + (u32)1)
+                {
+                IRInsn* an = (IRInsn*)insns.get(i);
+                if (!an.isOp(opAnd) || an.res() == (IRValue*)0 || an.ops().count() != (u32)2)
+                    continue;
+                IROperand* zo = (IROperand*)an.ops().get((u32)0);
+                IROperand* mo = (IROperand*)an.ops().get((u32)1);
+                if (zo.kind() != (u8)OPK_USE || zo.val() == (IRValue*)0 || mo.kind() != (u8)OPK_IMMI)
+                    continue;
+                IRInsn* zx = (IRInsn*)defs.get((Hashable*)zo.val());
+                if (zx == (IRInsn*)0 || !zx.isOp(opZExt) || zx.ops().count() != (u32)1 || narrowUses(uses, zo.val()) != (i64)1)
+                    continue;
+                IROperand* lo = (IROperand*)zx.ops().get((u32)0);
+                if (lo.kind() != (u8)OPK_USE || lo.val() == (IRValue*)0 || narrowUses(uses, lo.val()) != (i64)1)
+                    continue;
+                IRInsn* ld = (IRInsn*)defs.get((Hashable*)lo.val());
+                if (ld == (IRInsn*)0 || !ld.isOp(opLoad))
+                    continue;
+                String* lt = lo.val().ty();
+                bool b8 = lt.equals(String.withCString("I8")) && mo.imm() == (i64)255;
+                bool b16 = lt.equals(String.withCString("I16")) && mo.imm() == (i64)65535;
+                if (!b8 && !b16)
+                    continue;
+                lo.val().setTy(String.withCString(b8 ? "U8" : "U16"));
+                retyped.set((Hashable*)ld.res(), (Object*)ld);
+                repl.set((Hashable*)an.res(), (Object*)zx.res());
+                any = true;
+                }
+            }
+        if (!any)
+            return;
+        // The load reads through a pointer to its own type, and so does the
+        // address arithmetic that only it uses (the ElementAddr, the Bitcast
+        // from the C pointer): a back end takes the extension from the
+        // pointee, and a GPU kernel its buffer's element type, so a Ptr(I8)
+        // anywhere on the way would still read the byte signed. Where the
+        // chain meets a pointer something else uses too, a Bitcast to the
+        // new type goes before the link that reads it.
+        Map* castBefore = new Map(); // an insn -> the new type of its operand 0
+        Array* lds = retyped.allValues();
+        for (u32 i = (u32)0; i < lds.count(); i = i + (u32)1)
+            {
+            IRInsn* ld = (IRInsn*)lds.get(i);
+            String* want = ptrTo(ld.res().ty());
+            IRInsn* at = ld;
+            while (true)
+                {
+                IROperand* ao = (IROperand*)at.ops().get((u32)0);
+                if (ao.kind() != (u8)OPK_USE || ao.val() == (IRValue*)0 || ao.val().ty().equals(want))
+                    break;
+                IRInsn* d = (IRInsn*)defs.get((Hashable*)ao.val());
+                bool link = d != (IRInsn*)0 && (d.isOp(opElementAddr) || d.isOp(opBitcast)) && d.ops().count() >= (u32)1;
+                if (!link || narrowUses(uses, ao.val()) != (i64)1)
+                    {
+                    castBefore.set((Hashable*)at, (Object*)want);
+                    break;
+                    }
+                ao.val().setTy(want);
+                if (d.isOp(opBitcast))
+                    break; // a Bitcast takes any pointer
+                at = d;
+                }
+            }
+        if (castBefore.count() > (u32)0)
+            for (u32 b = (u32)0; b < _fn.blocks().count(); b = b + (u32)1)
+                {
+                Array* insns = ((IRBlock*)_fn.blocks().get(b)).insns();
+                for (u32 i = (u32)0; i < insns.count(); i = i + (u32)1)
+                    {
+                    IRInsn* n = (IRInsn*)insns.get(i);
+                    String* want = (String*)castBefore.get((Hashable*)n);
+                    if (want == (String*)0)
+                        continue;
+                    IROperand* ao = (IROperand*)n.ops().get((u32)0);
+                    IRValue* na = new IRValue(want);
+                    IRInsn* bc = IRInsn.with(String.withCString("Bitcast"));
+                    bc.setRes(na);
+                    bc.add(IROperand.useVal(ao.val()));
+                    insns.insert(i, (Object*)bc);
+                    n.ops().set((u32)0, (Object*)IROperand.useVal(na));
+                    i = i + (u32)1;
+                    }
+                }
+        for (u32 b = (u32)0; b < _fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)_fn.blocks().get(b);
+            replaceNarrowUses(bb.phis(), repl);
+            replaceNarrowUses(bb.insns(), repl);
+            if (bb.term() != 0)
+                {
+                Array* t = new Array();
+                t.add((Object*)bb.term());
+                replaceNarrowUses(t, repl);
+                }
+            }
+        }
+
+    static void replaceNarrowUses(Array* list, Map* repl)
+        {
+        for (u32 i = (u32)0; i < list.count(); i = i + (u32)1)
+            {
+            IRInsn* n = (IRInsn*)list.get(i);
+            for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+                {
+                IROperand* o = (IROperand*)n.ops().get(k);
+                if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+                    continue;
+                IRValue* to = (IRValue*)repl.get((Hashable*)o.val());
+                if (to != (IRValue*)0)
+                    n.ops().set(k, (Object*)IROperand.useVal(to));
+                }
+            }
+        }
+
+    static void noteNarrowUses(Array* list, Map* uses, Map* defs)
+        {
+        for (u32 i = (u32)0; i < list.count(); i = i + (u32)1)
+            {
+            IRInsn* n = (IRInsn*)list.get(i);
+            if (n.res() != (IRValue*)0)
+                defs.set((Hashable*)n.res(), (Object*)n);
+            for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+                {
+                IROperand* o = (IROperand*)n.ops().get(k);
+                if (o.kind() == (u8)OPK_USE && o.val() != (IRValue*)0)
+                    uses.set((Hashable*)o.val(), (Object*)Number.with(narrowUses(uses, o.val()) + (i64)1));
+                }
+            }
+        }
+
+    static i64 narrowUses(Map* uses, IRValue* v)
+        {
+        Number* c = (Number*)uses.get((Hashable*)v);
+        return c == (Number*)0 ? (i64)0 : c.asI64();
         }
 
     // clang's instcombine writes `(g & 1) != 0 ? 0 - u : u` as

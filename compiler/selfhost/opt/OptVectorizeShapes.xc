@@ -1691,9 +1691,12 @@
         if (!vecReduxShape(H, defOf, defBlk))
             return (VecCand*)0;
         IRValue* acc = _vrAccPhi.res();
-        // The accumulator is unsigned 32-bit — that is what makes the widening
-        // regrouping sound.
-        if (!IRType.is(acc.ty(), tyU32))
+        // The accumulator is 32-bit and wraps — that is what makes the
+        // widening regrouping sound. U32, or I32 (C's `unsigned`, read as I32,
+        // and an xc i32): an integer add wraps either way, so the lanes are
+        // summed as U32 and the total is the I32's bits (vecReduxExit casts
+        // it back, #1000).
+        if (!IRType.is(acc.ty(), tyU32) && !IRType.is(acc.ty(), tyI32))
             return (VecCand*)0;
         IRInsn* zx = vecWidenElem(defOf, defBlk, uses);
         if (zx == (IRInsn*)0)
@@ -2883,6 +2886,19 @@
             ai.add(c.seed());
             head.add((Object*)ai);
             outV = withInit;
+            }
+        // A widening sum's lanes are U32; an I32 accumulator takes the total
+        // back as its own type, so what reads it after the loop (a signed
+        // compare, a division) reads an I32 as before.
+        if (c.acc().ty() != (String*)0 && c.laneTy() != (String*)0 && !c.acc().ty().equals(c.laneTy())
+            && IRType.is(c.acc().ty(), tyI32) && IRType.is(c.laneTy(), tyU32))
+            {
+            IRValue* asAcc = new IRValue(c.acc().ty());
+            IRInsn* bc = IRInsn.with(String.withCString("Bitcast"));
+            bc.setRes(asAcc);
+            bc.add(IROperand.useVal(outV));
+            head.add((Object*)bc);
+            outV = asAcc;
             }
         IRValue* finalV = outV;
         if (c.needEpi())
