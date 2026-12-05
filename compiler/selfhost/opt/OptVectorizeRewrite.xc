@@ -2159,10 +2159,77 @@
         // one for this loop's vector width, as the unroller's check of the
         // same body (vecInterleaveFits): an AVX-512 loop has 30 registers,
         // not 14.
-        if (B.insns().count() > (u32)VEC_SPLAT_BIG_BODY
-            && !self.vecScalarBodyFits(B, elems, self.vecPoolForTy(_vecFn, self.vecTyOf(laneTy, self.vectorBytes()))))
-            return (String*)0;
+        if (B.insns().count() > (u32)VEC_SPLAT_BIG_BODY)
+            {
+            u32 pool = self.vecPoolForTy(_vecFn, self.vecTyOf(laneTy, self.vectorBytes()));
+            if (!self.vecScalarBodyFits(B, elems, pool) && !self.vecFitWithNotsAtEachUse(B, elems, pool))
+                return (String*)0;
+            }
         return laneTy;
+        }
+
+    // A per-lane Not read again later in the body (one ~b serving MD5's F of
+    // one step and G of a later one) holds a vector from its first read to
+    // its last. Made again before each later read, from the same operand, it
+    // holds none between them. Tried only on a body that does not fit as it
+    // is, and kept only if the body then fits; otherwise undone.
+    final bool vecFitWithNotsAtEachUse(IRBlock* B, Array* elems, u32 pool)
+        {
+        Array* insns = B.insns();
+        Map* isElem = new Map();
+        for (u32 i = (u32)0; i < elems.count(); i = i + (u32)1)
+            isElem.set((Hashable*)elems.get(i), elems.get(i));
+        Map* nots = new Map();
+        Map* seen = new Map();
+        Array* made = new Array();   // the Nots made
+        Array* users = new Array();  // the instruction, operand index, old operand
+        u32 added = elems.count();
+        for (u32 i = (u32)0; i < insns.count(); i = i + (u32)1)
+            {
+            IRInsn* n = (IRInsn*)insns.get(i);
+            for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+                {
+                IROperand* o = (IROperand*)n.ops().get(k);
+                if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+                    continue;
+                IRInsn* d = (IRInsn*)nots.get((Hashable*)o.val());
+                if (d == (IRInsn*)0)
+                    continue;
+                if (seen.get((Hashable*)o.val()) == (Object*)0)
+                    {
+                    seen.set((Hashable*)o.val(), (Object*)d);
+                    continue;
+                    }
+                IRValue* v = new IRValue(d.res().ty());
+                IRInsn* c = IRInsn.with(String.withCString("Not"));
+                c.setRes(v);
+                c.add(IROperand.useVal(((IROperand*)d.ops().get((u32)0)).val()));
+                c.copyDbg(d);
+                insns.insert(i, (Object*)c);
+                i = i + (u32)1;
+                made.add((Object*)c);
+                users.add((Object*)n);
+                users.add((Object*)Number.with(k));
+                users.add((Object*)o);
+                n.ops().set(k, (Object*)IROperand.useVal(v));
+                elems.add((Object*)v);
+                }
+            if (n.isOp(opNot) && n.res() != (IRValue*)0 && n.ops().count() == (u32)1
+                && isElem.get((Hashable*)n.res()) != (Object*)0
+                && ((IROperand*)n.ops().get((u32)0)).kind() == (u8)OPK_USE)
+                nots.set((Hashable*)n.res(), (Object*)n);
+            }
+        if (made.count() == (u32)0)
+            return false;
+        if (self.vecScalarBodyFits(B, elems, pool))
+            return true;
+        for (u32 u = (u32)0; u < users.count(); u = u + (u32)3)
+            ((IRInsn*)users.get(u)).ops().set(((Number*)users.get(u + (u32)1)).asU32(), users.get(u + (u32)2));
+        for (u32 m = (u32)0; m < made.count(); m = m + (u32)1)
+            insns.remove(made.get(m));
+        while (elems.count() > added)
+            elems.removeLast();
+        return false;
         }
 
     final void vecApplyMap(IRFunc* fn, VecCand* c)

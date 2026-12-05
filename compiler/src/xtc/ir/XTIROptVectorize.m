@@ -215,6 +215,8 @@ static BOOL xtvMagicU32(uint64_t d, uint64_t* Mout, int* sout)
     }
 
 static BOOL vecScalarBodyFits(XTIRBlock* B, NSSet<NSNumber*>* elemIds, NSUInteger pool);
+static BOOL vecFitWithNotsAtEachUse(XTIRFunction* fn, XTIRBlock* B, NSMutableSet<NSNumber*>* elemIds,
+                                     NSUInteger pool);
 static NSUInteger vecPoolFor(XTIRFunction* fn, XTIROptTargetProfile* prof);
 static NSUInteger vecPoolForTy(XTIRFunction* fn, XTIROptTargetProfile* prof, XTIRType* t);
 static void vecRematLanes(XTIRFunction* fn, XTIRBlock* B, NSDictionary<NSNumber*, XTIRBlock*>* defBlk);
@@ -3887,11 +3889,13 @@ static XTIRValue* xtvApplyConv(XTIRFunction* fn, XTIRInsn* n, XTVecCand* c, XTIR
         // a vector, and running out is a build error. The pool is the one for
         // this loop's vector width, as the unroller's check of the same body
         // (vecInterleaveFits): an AVX-512 loop has 30 registers, not 14.
-        if (B.instructions.count > XTIR_VEC_SPLAT_BIG_BODY &&
-            !vecScalarBodyFits(B, elemIds,
-                               vecPoolForTy(fn, self.profile ?: [XTIROptTargetProfile conservativeProfile],
-                                            [XTIRType vecWithLane:laneType bytes:(uint32_t)[self vectorBytes]])))
-            continue;
+        if (B.instructions.count > XTIR_VEC_SPLAT_BIG_BODY)
+            {
+            NSUInteger pool = vecPoolForTy(fn, self.profile ?: [XTIROptTargetProfile conservativeProfile],
+                                           [XTIRType vecWithLane:laneType bytes:(uint32_t)[self vectorBytes]]);
+            if (!vecScalarBodyFits(B, elemIds, pool) && !vecFitWithNotsAtEachUse(fn, B, elemIds, pool))
+                continue;
+            }
         // The accumulator lane type must match the loads (i32/u32 add, or f32
         // in a float reduction).
         if (!(accNext.result.type.kind == XTIRTypeKindI32 ||
@@ -6436,6 +6440,78 @@ static BOOL vecScalarBodyFits(XTIRBlock* B, NSSet<NSNumber*>* elemIds, NSUIntege
             }
         }
     return peak + 3 <= pool;
+    }
+
+// A per-lane Not read again later in the body (one ~b serving MD5's F of one
+// step and G of a later one) holds a vector from its first read to its last.
+// Made again before each later read, from the same operand, it holds none
+// between them. Tried only on a body that does not fit as it is, and kept only
+// if the body then fits; otherwise undone. As the port's
+// vecFitWithNotsAtEachUse.
+static BOOL vecFitWithNotsAtEachUse(XTIRFunction* fn, XTIRBlock* B, NSMutableSet<NSNumber*>* elemIds,
+                                     NSUInteger pool)
+    {
+    NSMutableArray<XTIRInsn*>* insns = B.instructions;
+    NSSet<NSNumber*>* isElem = [elemIds copy];
+    NSMutableDictionary<NSNumber*, XTIRInsn*>* nots = [NSMutableDictionary dictionary];
+    NSMutableSet<NSNumber*>* seen = [NSMutableSet set];
+    NSMutableArray<XTIRInsn*>* made = [NSMutableArray array];
+    NSMutableArray<XTIRInsn*>* users = [NSMutableArray array];
+    NSMutableArray<NSArray<XTIROperand*>*>* before = [NSMutableArray array];
+    NSMutableArray<NSNumber*>* added = [NSMutableArray array];
+    for (NSUInteger i = 0; i < insns.count; i++)
+        {
+        XTIRInsn* n = insns[i];
+        for (NSUInteger k = 0; k < n.operands.count; k++)
+            {
+            XTIROperand* o = n.operands[k];
+            if (o.kind != XTIROperandKindUse)
+                continue;
+            XTIRInsn* d = nots[@(o.valueId)];
+            if (!d)
+                continue;
+            if (![seen containsObject:@(o.valueId)])
+                {
+                [seen addObject:@(o.valueId)];
+                continue;
+                }
+            XTIRValue* v = [[XTIRValue alloc] initWithValueId:[fn allocateValueId]
+                                                         type:d.result.type
+                                                      defSite:[[XTIRDefSite alloc] initWithBlock:B insnIndex:i]];
+            [fn registerValue:v];
+            XTIRInsn* c = [[XTIRInsn alloc] initWithOpcode:XTIROpNot
+                                                    result:v
+                                                  operands:@[ [XTIROperand useWithValueId:d.operands[0].valueId] ]
+                                                    dbgLoc:d.dbgLoc];
+            [insns insertObject:c atIndex:i];
+            i++;
+            [made addObject:c];
+            if ([users indexOfObjectIdenticalTo:n] == NSNotFound)
+                {
+                [users addObject:n];
+                [before addObject:[n.operands copy]];
+                }
+            NSMutableArray<XTIROperand*>* ops = [n.operands mutableCopy];
+            ops[k] = [XTIROperand useWithValueId:v.valueId];
+            [n replaceOperands:ops];
+            [elemIds addObject:@(v.valueId)];
+            [added addObject:@(v.valueId)];
+            }
+        if (n.opcode == XTIROpNot && n.result && n.operands.count == 1 &&
+            [isElem containsObject:@(n.result.valueId)] && n.operands[0].kind == XTIROperandKindUse)
+            nots[@(n.result.valueId)] = n;
+        }
+    if (made.count == 0)
+        return NO;
+    if (vecScalarBodyFits(B, elemIds, pool))
+        return YES;
+    for (NSUInteger u = 0; u < users.count; u++)
+        [users[u] replaceOperands:before[u]];
+    for (XTIRInsn* c in made)
+        [insns removeObjectIdenticalTo:c];
+    for (NSNumber* id in added)
+        [elemIds removeObject:id];
+    return NO;
     }
 
 // Would two interleaved copies of B's vector work fit the back end's pool?
