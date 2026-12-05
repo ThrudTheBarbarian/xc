@@ -40,6 +40,10 @@ i32 main(void)
     for (i32 i = 0; i < 3; i = i + 1) :unroll { w = (u8)((i16)-56); }
     Stdio.printf("unroll8 %d %u\n", (w != w) ? 1 : 2, (u32)w);
 
+    i8 s0 = (i8)-3;
+    u16 a = (u16)s0 | (u16)2;
+    Stdio.printf("or %d %u\n", (a > (u16)s0) ? 1 : 0, (u32)a);
+
     u16 x = (u16)0xFFFF;
     Stdio.printf("local %d %d\n", (x < (u16)((i8)-108)) ? 1 : 2, (x >= (u16)((i8)-1)) ? 1 : 2);
     return 0;
