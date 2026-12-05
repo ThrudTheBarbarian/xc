@@ -444,13 +444,11 @@
         return true;
         }
 
-    // Two base objects (vecBaseObject's: a global's name, or a frame slot or
-    // allocation's value) are the same one.
+    // Two base objects (vecBaseObject's: a global's name, or `%<seq>` for a
+    // frame slot or allocation's value) are the same one.
     static bool vecSameObject(Object* a, Object* b)
         {
-        if (a == b)
-            return true;
-        return a.className().equals(b.className()) && a.equals(b);
+        return a == b || ((String*)a).equals((String*)b);
         }
 
     // The vector limit again, for a pack map's bases of different element

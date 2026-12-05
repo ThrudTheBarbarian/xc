@@ -1493,8 +1493,19 @@
 
     // The object a base points to the start of, where the IR says so: a
     // global (its name), a local array (its frame slot) or a new allocation
-    // (the call's result). 0 for anything else: a parameter, a loaded pointer,
-    // an address computed from one, any of which may point into another.
+    // (the call's result), as a String either way: the name, or `%<seq>` for
+    // a value, which no symbol name can be. One kind, so two compare with
+    // String.equals and need no class test (className, which the 6502's
+    // Object has not, kept irwide-diff from compiling this file). 0 for
+    // anything else: a parameter, a loaded pointer, an address computed from
+    // one, any of which may point into another.
+    final String* vecBaseKey(IRValue* v)
+        {
+        String* k = String.withCString("%");
+        k.append(String.withU32(v.seq()));
+        return k;
+        }
+
     final Object* vecBaseObject(IROperand* base, Map* defOf)
         {
         if (base.kind() != (u8)OPK_USE)
@@ -1509,12 +1520,12 @@
                 return (Object*)o.name();
             // A frame slot is defined by no instruction.
             if (o.kind() == (u8)OPK_USE && defOf.get((Hashable*)o.val()) == (Object*)0)
-                return (Object*)o.val();
+                return (Object*)self.vecBaseKey(o.val());
             return (Object*)0;
             }
         if (d.isOp(opCall) && o.kind() == OPK_SYM
             && o.name().hasPrefix(String.withCString("_xtc_new_")))
-            return (Object*)base.val();
+            return (Object*)self.vecBaseKey(base.val());
         return (Object*)0;
         }
 
