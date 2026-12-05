@@ -929,6 +929,9 @@ class ParVulkan
                                        (src[at + (u32)1] == (u8)'a' && src[at + (u32)2] == (u8)'r' &&
                                         src[at + (u32)3] == (u8)'r' && src[at + (u32)4] == (u8)'=')))
                 nb = nb + (u32)1;
+            // dz=<file>: the divide-by-zero flag word, the last binding.
+            if (src[at] == (u8)' ' && src[at + (u32)1] == (u8)'d' && src[at + (u32)2] == (u8)'z' && src[at + (u32)3] == (u8)'=')
+                nb = nb + (u32)1;
             // devlast: the module has a fold entry point the run dispatches
             // after the kernel (bug 645).
             if (src[at] == (u8)' ' && src[at + (u32)1] == (u8)'d' && src[at + (u32)2] == (u8)'e' &&
@@ -1385,7 +1388,7 @@ class ParVulkan
             }
         u8* obj = proto.objBytes();
         u32 nb = gParVkBindings[slot];
-        if (nb != (u32)1 + l.nbuf + l.nglob + l.nred + l.narr)
+        if (nb != (u32)1 + l.nbuf + l.nglob + l.nred + l.narr + (l.dz != (i64)0 ? (u32)1 : (u32)0))
             return ParDevice.cpu("its GPU version's header does not match");
         // A matrix product (ParGemmGpu): the runtime's tiled kernel, over the
         // same bindings, as one dispatch of 256-thread workgroups. 8 x 8
@@ -1448,6 +1451,12 @@ class ParVulkan
         for (u32 i = (u32)0; i < l.narr; i = i + (u32)1)
             {
             sizes[b] = l.arrLen[i];
+            b = b + (u32)1;
+            }
+        // The divide-by-zero flag word (header `dz=`): the last binding.
+        if (l.dz != (i64)0)
+            {
+            sizes[b] = (i64)4;
             b = b + (u32)1;
             }
         // Whole 32-bit words: an array of 8- or 16-bit values is read and
@@ -1575,6 +1584,9 @@ class ParVulkan
                 gParVkUpHost[b] = (pointer)0;
                 b = b + (u32)1;
                 }
+            // The divide-by-zero flag word starts clear; it goes up and comes back.
+            if (l.dz != (i64)0)
+                *(u32*)(pointer)maps[nb - (u32)1] = (u32)0;
             }
 
         // One descriptor set naming them.
@@ -1748,6 +1760,9 @@ class ParVulkan
             gpuUs = ParDevice.nowUs() - gpuStart;
             }
 
+        // An item divided by zero: the program stops, as on the CPU.
+        if (ok && l.dz != (i64)0 && *(u32*)(pointer)maps[nb - (u32)1] != (u32)0)
+            ParDevice.divZero(l, *(u32*)(pointer)maps[nb - (u32)1]);
         // The arrays come back; each thread's partials fold in thread order.
         if (ok)
             {
@@ -1911,6 +1926,10 @@ class ParVulkanWorker : ParWorker
         // differ from the first section's in what the kernel form needs).
         l = ParDevice.workerLayout(proto, spv, l);
         if (l == (ParLayout*)0)
+            return false;
+        // A block with a divide-by-zero flag word runs in one launch, which
+        // binds and reads it (ParVulkan.run).
+        if (l.dz != (i64)0)
             return false;
         i32 slot = ParVulkan.pipeline(spv);
         l.maxThreads = ParVulkan.maxThreads(slot);

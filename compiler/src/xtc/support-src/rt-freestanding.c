@@ -2809,3 +2809,19 @@ void _xt_simd_select4(void** table, uint32_t n)
 #define XT_THREAD_EXIT_MIMALLOC 1
 #endif
 #include "../../../support/generic/runtime/xt-thread-exit.c"
+
+void _xt_exit(int32_t code);
+// An integer divide or remainder by zero in an xc program (the compiler tests
+// the divisor before the instruction): the site, then exit status 70.
+void _xt_div_zero(const char* site)
+    {
+    static const char head[] = "xcc: ";
+    static const char tail[] = ": integer division by zero\n";
+    long n = 0;
+    while (site[n])
+        n++;
+    write(2, head, sizeof head - 1);
+    write(2, site, n);
+    write(2, tail, sizeof tail - 1);
+    _xt_exit(70);
+    }

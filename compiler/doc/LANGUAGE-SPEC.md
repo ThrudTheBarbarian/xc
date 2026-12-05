@@ -243,6 +243,12 @@ in the last ULP between targets.
   most negative value of a type divided by -1 is that value again, and
   the remainder is 0 (`i32` -2147483648 / -1 is -2147483648). This holds
   at every width, on every target, and in par blocks on every device.
+- **An integer divide or remainder by zero stops the program.** It
+  prints `xcc: <file>:<line>:<col>: integer division by zero` on the
+  error stream and exits with status 70, on every target and in par
+  blocks on every device. The 6502 has no error stream, so there the
+  status says it alone. A divisor that is a nonzero literal is not
+  tested. C and C++ programs keep their platform's behaviour.
 
 ### 3.2 Structs
 

@@ -1988,7 +1988,76 @@ _xt_thread_exiting:
 	@ link register save eliminated.
 	bx	lr
 	.size	_xt_thread_exiting, .-_xt_thread_exiting
+	.align	2
+	.global	_xt_div_zero
+	.syntax unified
+	.arm
+	.type	_xt_div_zero, %function
+_xt_div_zero:
+	@ args = 0, pretend = 0, frame = 0
+	@ frame_needed = 0, uses_anonymous_args = 0
+	push	{r4, r5, r7, lr}
+	mov	r4, r0
+	ldrb	ip, [r0]	@ zero_extendqisi2
+	cmp	ip, #0
+	beq	.L355
+	mov	r3, r0
+	rsb	lr, r0, #1
+.L356:
+	add	ip, lr, r3
+	ldrb	r2, [r3, #1]!	@ zero_extendqisi2
+	cmp	r2, #0
+	bne	.L356
+.L355:
+	ldr	r1, .L360
+	movw	r7, #771
+	mov	r0, #2
+	mov	r2, #5
+	.syntax divided
+@ 107 "support/arm9/runtime/libxt-pic.c" 1
+	svc #1
+@ 0 "" 2
+	.arm
+	.syntax unified
+	mov	r0, #2
+	mov	r1, r4
+	mov	r2, ip
+	.syntax divided
+@ 107 "support/arm9/runtime/libxt-pic.c" 1
+	svc #1
+@ 0 "" 2
+	.arm
+	.syntax unified
+	ldr	r1, .L360+4
+	mov	r0, #2
+	mov	r2, #27
+	.syntax divided
+@ 107 "support/arm9/runtime/libxt-pic.c" 1
+	svc #1
+@ 0 "" 2
+	.arm
+	.syntax unified
+	mov	r0, #70
+	bl	_xt_exit
+.L361:
+	.align	2
+.L360:
+	.word	.LANCHOR1
+	.word	.LANCHOR1+8
+	.size	_xt_div_zero, .-_xt_div_zero
 	.global	_xt_threads_active
+	.section	.rodata
+	.align	2
+	.set	.LANCHOR1,. + 0
+	.type	head.1, %object
+	.size	head.1, 6
+head.1:
+	.ascii	"xcc: \000"
+	.space	2
+	.type	tail.0, %object
+	.size	tail.0, 28
+tail.0:
+	.ascii	": integer division by zero\012\000"
 	.bss
 	.align	2
 	.set	.LANCHOR0,. + 0

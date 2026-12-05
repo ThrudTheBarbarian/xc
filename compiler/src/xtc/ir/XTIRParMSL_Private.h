@@ -57,6 +57,15 @@ typedef NS_ENUM(uint8_t, XTParSpace) {
 // (YES for the flag). The host ran every init before the block started, so
 // the flag reads as done (2) and the rest prints nothing.
 @property(nonatomic, readonly) NSMutableDictionary<NSNumber*, NSNumber*>* sinitOf;
+// A divide-by-zero site (`file:line:col`, the AddrOf of its string) whose only
+// user is the `_xt_div_zero` call, by value. The kernel prints nothing for it,
+// and the call becomes a store to the flag word, which the host reads after
+// the dispatch. usesDz says the kernel has one. As the port.
+@property(nonatomic, readonly) NSMutableDictionary<NSNumber*, NSString*>* dzSites;
+@property(nonatomic) BOOL usesDz;
+// The sites' file, for the header's `dz=<file>`: the block's own (a helper's
+// divide keeps the block on the CPU).
+@property(nonatomic, copy, nullable) NSString* dzFile;
 // A work item's own array (`float a[64];` in the body, a pinned frame value):
 // the AddrOf's value -> the pinned value it names. Each is declared in the
 // kernel as `thread <elem> loc_<k>[<count>];`, k in the order first met.

@@ -692,6 +692,9 @@ class ParCuda
     // buffer's element size known.
     static bool tileable(ParLayout* l)
         {
+        // A divide-by-zero flag word is bound and read by the single launch.
+        if (l.dz != (i64)0)
+            return false;
         // An array reduction updates its array in place: one launch (#143).
         if (!_tiles || l.byval == (i64)0 || l.narr > (u32)0)
             return false;
@@ -1501,6 +1504,14 @@ class ParCuda
             dev[nd] = upload(nd, *(pointer*)(obj + l.arrOff[i]), l.arrLen[i]);
             nd = nd + (u32)1;
             }
+        // The divide-by-zero flag word (header `dz=`): the last parameter,
+        // sent up clear.
+        u32 flag0 = (u32)0;
+        if (l.dz != (i64)0)
+            {
+            dev[nd] = upload(nd, (pointer)&flag0, (i64)4);
+            nd = nd + (u32)1;
+            }
         bool ok = true;
         pointer params[52];
         for (u32 i = (u32)0; i < nd; i = i + (u32)1)
@@ -1630,6 +1641,16 @@ class ParCuda
                 ok = _toHost(h, dev[at], (u64)l.arrLen[i]) == (i32)0;
                 copies = copies + (u32)1;
                 at = at + (u32)1;
+                }
+            // An item divided by zero: the program stops, as on the CPU.
+            if (ok && l.dz != (i64)0)
+                {
+                u32 hit = (u32)0;
+                ok = _toHost((pointer)&hit, dev[at], (u64)4) == (i32)0;
+                copies = copies + (u32)1;
+                at = at + (u32)1;
+                if (ok && hit != (u32)0)
+                    ParDevice.divZero(l, hit);
                 }
             if (ok && copies == (u32)0)
                 ok = _sync() == (i32)0;
@@ -1860,7 +1881,9 @@ class ParCudaWorker : ParWorker
         gCu_ctxSetCurrent(_ctx);
         // The block laid out from this worker's own section (`byval`).
         ParLayout* ml = ParDevice.workerLayout(proto, src, l);
-        bool ok = ml != (ParLayout*)0 && ParCuda.tileable(ml) && kernel(src) != (pointer)0;
+        // A block with a divide-by-zero flag word runs in one launch, which
+        // binds and reads it (ParCuda.runOne).
+        bool ok = ml != (ParLayout*)0 && ml.dz == (i64)0 && ParCuda.tileable(ml) && kernel(src) != (pointer)0;
         if (!ok && _nrefused < (u32)64)
             {
             _refused[_nrefused] = (pointer)src;

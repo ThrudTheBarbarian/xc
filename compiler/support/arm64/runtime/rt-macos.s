@@ -105,9 +105,9 @@ Lloh7:
 	ldr	x0, [x8]
 	stp	x19, x20, [sp]
 Lloh8:
-	adrp	x1, l_.str.11@PAGE
+	adrp	x1, l_.str.12@PAGE
 Lloh9:
-	add	x1, x1, l_.str.11@PAGEOFF
+	add	x1, x1, l_.str.12@PAGEOFF
 	bl	_fprintf
 	bl	_abort
 	.loh AdrpAdd	Lloh3, Lloh4
@@ -413,9 +413,9 @@ Lloh25:
 	ldr	x0, [x8]
 	stp	x21, x20, [sp]
 Lloh26:
-	adrp	x1, l_.str.11@PAGE
+	adrp	x1, l_.str.12@PAGE
 Lloh27:
-	add	x1, x1, l_.str.11@PAGEOFF
+	add	x1, x1, l_.str.12@PAGEOFF
 	bl	_fprintf
 	bl	_abort
 	.loh AdrpAdd	Lloh10, Lloh11
@@ -492,9 +492,9 @@ Lloh35:
 	ldr	x0, [x8]
 	stp	x20, x19, [sp]
 Lloh36:
-	adrp	x1, l_.str.11@PAGE
+	adrp	x1, l_.str.12@PAGE
 Lloh37:
-	add	x1, x1, l_.str.11@PAGEOFF
+	add	x1, x1, l_.str.12@PAGEOFF
 	bl	_fprintf
 	bl	_abort
 	.loh AdrpAdd	Lloh31, Lloh32
@@ -2666,9 +2666,9 @@ __xtc_pfp:                              ; @_xtc_pfp
 	str	d0, [sp, #8]
 	str	x8, [sp]
 Lloh153:
-	adrp	x2, l_.str.13@PAGE
+	adrp	x2, l_.str.14@PAGE
 Lloh154:
-	add	x2, x2, l_.str.13@PAGEOFF
+	add	x2, x2, l_.str.14@PAGEOFF
 	add	x19, sp, #16
 	add	x0, sp, #16
 	mov	w1, #64                         ; =0x40
@@ -2740,9 +2740,9 @@ __xtc_pdp:                              ; @_xtc_pdp
 	str	d0, [sp, #8]
 	str	x8, [sp]
 Lloh157:
-	adrp	x2, l_.str.13@PAGE
+	adrp	x2, l_.str.14@PAGE
 Lloh158:
-	add	x2, x2, l_.str.13@PAGEOFF
+	add	x2, x2, l_.str.14@PAGEOFF
 	add	x19, sp, #16
 	add	x0, sp, #16
 	mov	w1, #64                         ; =0x40
@@ -4690,9 +4690,9 @@ __xt_simd_select:                       ; @_xt_simd_select
 	mov	w8, #4                          ; =0x4
 	str	x8, [sp]
 Lloh214:
-	adrp	x0, l_.str.14@PAGE
+	adrp	x0, l_.str.15@PAGE
 Lloh215:
-	add	x0, x0, l_.str.14@PAGEOFF
+	add	x0, x0, l_.str.15@PAGEOFF
 	add	x1, sp, #12
 	mov	x2, sp
 	mov	x3, #0                          ; =0x0
@@ -4775,6 +4775,40 @@ LBB131_9:
 	.loh AdrpLdrGotLdr	Lloh222, Lloh223, Lloh224
 	.cfi_endproc
                                         ; -- End function
+	.globl	__xt_div_zero                   ; -- Begin function _xt_div_zero
+	.p2align	2
+__xt_div_zero:                          ; @_xt_div_zero
+	.cfi_startproc
+; %bb.0:
+	sub	sp, sp, #48
+	stp	x20, x19, [sp, #16]             ; 16-byte Folded Spill
+	stp	x29, x30, [sp, #32]             ; 16-byte Folded Spill
+	.cfi_def_cfa_offset 48
+	.cfi_offset w30, -8
+	.cfi_offset w29, -16
+	.cfi_offset w19, -24
+	.cfi_offset w20, -32
+	mov	x19, x0
+	mov	x0, #0                          ; =0x0
+	bl	_fflush
+Lloh227:
+	adrp	x8, ___stderrp@GOTPAGE
+Lloh228:
+	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
+Lloh229:
+	ldr	x0, [x8]
+	str	x19, [sp]
+Lloh230:
+	adrp	x1, l_.str.11@PAGE
+Lloh231:
+	add	x1, x1, l_.str.11@PAGEOFF
+	bl	_fprintf
+	mov	w0, #70                         ; =0x46
+	bl	__exit
+	.loh AdrpAdd	Lloh230, Lloh231
+	.loh AdrpLdrGotLdr	Lloh227, Lloh228, Lloh229
+	.cfi_endproc
+                                        ; -- End function
 	.p2align	2                               ; -- Begin function xt_simd_fault
 _xt_simd_fault:                         ; @xt_simd_fault
 	.cfi_startproc
@@ -4793,25 +4827,25 @@ _xt_simd_fault:                         ; @xt_simd_fault
 	ldr	x20, [x1, #24]
 	adrp	x21, __xt_threads_active@PAGE
 	ldr	w8, [x21, __xt_threads_active@PAGEOFF]
-	cbz	w8, LBB132_2
+	cbz	w8, LBB133_2
 ; %bb.1:
-Lloh227:
+Lloh232:
 	adrp	x0, _xt_rt_mtx@PAGE
-Lloh228:
+Lloh233:
 	add	x0, x0, _xt_rt_mtx@PAGEOFF
 	bl	_pthread_mutex_lock
-LBB132_2:
-Lloh229:
+LBB133_2:
+Lloh234:
 	adrp	x8, _xt_simd_n@PAGE
-Lloh230:
+Lloh235:
 	ldr	x10, [x8, _xt_simd_n@PAGEOFF]
-Lloh231:
+Lloh236:
 	adrp	x8, _xt_simd_tab@PAGE
 	mov	x9, #0                          ; =0x0
-	cbz	x10, LBB132_5
+	cbz	x10, LBB133_5
 ; %bb.3:
 	ldr	x11, [x8, _xt_simd_tab@PAGEOFF]
-LBB132_4:                               ; =>This Inner Loop Header: Depth=1
+LBB133_4:                               ; =>This Inner Loop Header: Depth=1
 	add	x12, x10, x9
 	lsr	x13, x12, #1
 	and	x12, x12, #0x1ffffffffffffffe
@@ -4820,26 +4854,26 @@ LBB132_4:                               ; =>This Inner Loop Header: Depth=1
 	csel	x10, x13, x10, hi
 	csinc	x9, x9, x13, hi
 	cmp	x9, x10
-	b.lo	LBB132_4
-LBB132_5:
-	cbz	x9, LBB132_11
+	b.lo	LBB133_4
+LBB133_5:
+	cbz	x9, LBB133_11
 ; %bb.6:
 	ldr	x8, [x8, _xt_simd_tab@PAGEOFF]
 	sub	x10, x9, #1
 	add	x9, x8, x10, lsl #4
 	ldr	x9, [x9, #8]
 	cmp	x20, x9
-	b.hs	LBB132_11
+	b.hs	LBB133_11
 ; %bb.7:
 	lsl	x11, x10, #1
-Lloh232:
+Lloh237:
 	adrp	x12, _xt_simd_flag@PAGE
-Lloh233:
+Lloh238:
 	ldr	x12, [x12, _xt_simd_flag@PAGEOFF]
 	ldrb	w13, [x12, x10]
-	tbnz	w13, #1, LBB132_20
+	tbnz	w13, #1, LBB133_20
 ; %bb.8:
-	tbz	w13, #0, LBB132_10
+	tbz	w13, #0, LBB133_10
 ; %bb.9:
 	and	w13, w13, #0xfc
 	strb	w13, [x12, x10]
@@ -4850,52 +4884,52 @@ Lloh233:
 	and	x1, x8, #0xffffffffffffc000
 	mov	w2, #3                          ; =0x3
 	bl	_mprotect
-LBB132_10:
+LBB133_10:
 	mov	x20, #0                         ; =0x0
-	b	LBB132_21
-LBB132_11:
+	b	LBB133_21
+LBB133_11:
 	mov	x20, #0                         ; =0x0
 	mov	w22, #0                         ; =0x0
 	ldr	w8, [x21, __xt_threads_active@PAGEOFF]
-	cbz	w8, LBB132_13
-LBB132_12:
-Lloh234:
+	cbz	w8, LBB133_13
+LBB133_12:
+Lloh239:
 	adrp	x0, _xt_rt_mtx@PAGE
-Lloh235:
+Lloh240:
 	add	x0, x0, _xt_rt_mtx@PAGEOFF
 	bl	_pthread_mutex_unlock
-LBB132_13:
-	cbz	x20, LBB132_17
+LBB133_13:
+	cbz	x20, LBB133_17
 ; %bb.14:
-Lloh236:
+Lloh241:
 	adrp	x8, _xt_simd_hook_code@PAGE
-Lloh237:
+Lloh242:
 	ldr	x8, [x8, _xt_simd_hook_code@PAGEOFF]
-	cbz	x8, LBB132_16
+	cbz	x8, LBB133_16
 ; %bb.15:
-Lloh238:
+Lloh243:
 	adrp	x9, _xt_simd_hook_recv@PAGE
-Lloh239:
+Lloh244:
 	ldr	x0, [x9, _xt_simd_hook_recv@PAGEOFF]
 	mov	x1, x20
 	mov	w2, #0                          ; =0x0
 	blr	x8
-	cbnz	w0, LBB132_17
-LBB132_16:
+	cbnz	w0, LBB133_17
+LBB133_16:
 	mov	w22, #0                         ; =0x0
-LBB132_17:
-	cbz	w22, LBB132_19
+LBB133_17:
+	cbz	w22, LBB133_19
 ; %bb.18:
 	ldp	x29, x30, [sp, #32]             ; 16-byte Folded Reload
 	ldp	x20, x19, [sp, #16]             ; 16-byte Folded Reload
 	ldp	x22, x21, [sp], #48             ; 16-byte Folded Reload
 	ret
-LBB132_19:
+LBB133_19:
 	cmp	w19, #11
 	cset	w8, ne
-Lloh240:
+Lloh245:
 	adrp	x9, _xt_simd_old@PAGE
-Lloh241:
+Lloh246:
 	add	x9, x9, _xt_simd_old@PAGEOFF
 	add	x1, x9, w8, uxtw #4
 	mov	x0, x19
@@ -4904,21 +4938,21 @@ Lloh241:
 	ldp	x20, x19, [sp, #16]             ; 16-byte Folded Reload
 	ldp	x22, x21, [sp], #48             ; 16-byte Folded Reload
 	b	_sigaction
-LBB132_20:
+LBB133_20:
 	ldr	x20, [x8, x11, lsl #3]
-LBB132_21:
+LBB133_21:
 	mov	w22, #1                         ; =0x1
 	ldr	w8, [x21, __xt_threads_active@PAGEOFF]
-	cbnz	w8, LBB132_12
-	b	LBB132_13
-	.loh AdrpAdd	Lloh227, Lloh228
-	.loh AdrpAdrp	Lloh229, Lloh231
-	.loh AdrpLdr	Lloh229, Lloh230
-	.loh AdrpLdr	Lloh232, Lloh233
-	.loh AdrpAdd	Lloh234, Lloh235
-	.loh AdrpLdr	Lloh236, Lloh237
-	.loh AdrpLdr	Lloh238, Lloh239
-	.loh AdrpAdd	Lloh240, Lloh241
+	cbnz	w8, LBB133_12
+	b	LBB133_13
+	.loh AdrpAdd	Lloh232, Lloh233
+	.loh AdrpAdrp	Lloh234, Lloh236
+	.loh AdrpLdr	Lloh234, Lloh235
+	.loh AdrpLdr	Lloh237, Lloh238
+	.loh AdrpAdd	Lloh239, Lloh240
+	.loh AdrpLdr	Lloh241, Lloh242
+	.loh AdrpLdr	Lloh243, Lloh244
+	.loh AdrpAdd	Lloh245, Lloh246
 	.cfi_endproc
                                         ; -- End function
 	.p2align	2                               ; -- Begin function xt_wtab_put
@@ -4955,7 +4989,7 @@ _xt_wtab_put:                           ; @xt_wtab_put
 	adrp	x25, _xt_wtab@PAGE
 	adrp	x23, _xt_wtab_n@PAGE
 	cmp	x8, x26
-	b.ls	LBB133_10
+	b.ls	LBB134_10
 ; %bb.1:
 	ldr	x21, [x25, _xt_wtab@PAGEOFF]
 	lsl	x8, x26, #1
@@ -4964,40 +4998,40 @@ _xt_wtab_put:                           ; @xt_wtab_put
 	csel	x8, x9, x8, eq
 	ldr	x9, [x23, _xt_wtab_n@PAGEOFF]
 	lsl	x9, x9, #1
-LBB133_2:                               ; =>This Inner Loop Header: Depth=1
+LBB134_2:                               ; =>This Inner Loop Header: Depth=1
 	mov	x0, x8
 	lsl	x8, x8, #1
 	cmp	x9, x0
-	b.hs	LBB133_2
+	b.hs	LBB134_2
 ; %bb.3:
 	str	x0, [x24, _xt_wtab_cap@PAGEOFF]
 	mov	w1, #16                         ; =0x10
 	bl	_calloc
 	str	x0, [x25, _xt_wtab@PAGEOFF]
-	cbz	x0, LBB133_15
+	cbz	x0, LBB134_15
 ; %bb.4:
 	str	xzr, [x23, _xt_wtab_n@PAGEOFF]
 	str	xzr, [x22, _xt_wtab_used@PAGEOFF]
-	cbz	x26, LBB133_9
+	cbz	x26, LBB134_9
 ; %bb.5:
 	add	x27, x21, #8
-	b	LBB133_7
-LBB133_6:                               ;   in Loop: Header=BB133_7 Depth=1
+	b	LBB134_7
+LBB134_6:                               ;   in Loop: Header=BB134_7 Depth=1
 	add	x27, x27, #16
 	subs	x26, x26, #1
-	b.eq	LBB133_9
-LBB133_7:                               ; =>This Inner Loop Header: Depth=1
+	b.eq	LBB134_9
+LBB134_7:                               ; =>This Inner Loop Header: Depth=1
 	ldur	x0, [x27, #-8]
 	cmp	x0, #2
-	b.lo	LBB133_6
-; %bb.8:                                ;   in Loop: Header=BB133_7 Depth=1
+	b.lo	LBB134_6
+; %bb.8:                                ;   in Loop: Header=BB134_7 Depth=1
 	ldr	x1, [x27]
 	bl	_xt_wtab_put
-	b	LBB133_6
-LBB133_9:
+	b	LBB134_6
+LBB134_9:
 	mov	x0, x21
 	bl	_free
-LBB133_10:
+LBB134_10:
 	lsr	x8, x20, #3
 	eor	x8, x8, x20, lsr #20
 	mov	w9, #54459                      ; =0xd4bb
@@ -5007,21 +5041,21 @@ LBB133_10:
 	ldr	x8, [x24, _xt_wtab_cap@PAGEOFF]
 	sub	x9, x8, #1
 	ldr	x8, [x25, _xt_wtab@PAGEOFF]
-LBB133_11:                              ; =>This Inner Loop Header: Depth=1
+LBB134_11:                              ; =>This Inner Loop Header: Depth=1
 	and	x12, x10, x9
 	lsl	x10, x12, #4
 	ldr	x11, [x8, x10]
 	add	x10, x12, #1
 	cmp	x11, #1
-	b.hi	LBB133_11
+	b.hi	LBB134_11
 ; %bb.12:
 	add	x8, x8, x12, lsl #4
-	cbnz	x11, LBB133_14
+	cbnz	x11, LBB134_14
 ; %bb.13:
 	ldr	x9, [x22, _xt_wtab_used@PAGEOFF]
 	add	x9, x9, #1
 	str	x9, [x22, _xt_wtab_used@PAGEOFF]
-LBB133_14:
+LBB134_14:
 	stp	x20, x19, [x8]
 	ldr	x8, [x23, _xt_wtab_n@PAGEOFF]
 	add	x8, x8, #1
@@ -5033,39 +5067,12 @@ LBB133_14:
 	ldp	x26, x25, [sp, #16]             ; 16-byte Folded Reload
 	ldp	x28, x27, [sp], #96             ; 16-byte Folded Reload
 	ret
-LBB133_15:
+LBB134_15:
 	bl	_xt_wtab_put.cold.1
 	.cfi_endproc
                                         ; -- End function
 	.p2align	2                               ; -- Begin function _xtc_alloc_object.cold.1
 __xtc_alloc_object.cold.1:              ; @_xtc_alloc_object.cold.1
-	.cfi_startproc
-; %bb.0:
-	sub	sp, sp, #32
-	stp	x29, x30, [sp, #16]             ; 16-byte Folded Spill
-	.cfi_def_cfa_offset 32
-	.cfi_offset w30, -8
-	.cfi_offset w29, -16
-Lloh242:
-	adrp	x8, ___stderrp@GOTPAGE
-Lloh243:
-	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
-Lloh244:
-	ldr	x8, [x8]
-	str	x0, [sp]
-Lloh245:
-	adrp	x1, l_.str.1@PAGE
-Lloh246:
-	add	x1, x1, l_.str.1@PAGEOFF
-	mov	x0, x8
-	bl	_fprintf
-	bl	_abort
-	.loh AdrpAdd	Lloh245, Lloh246
-	.loh AdrpLdrGotLdr	Lloh242, Lloh243, Lloh244
-	.cfi_endproc
-                                        ; -- End function
-	.p2align	2                               ; -- Begin function _xtc_alloc_object.cold.2
-__xtc_alloc_object.cold.2:              ; @_xtc_alloc_object.cold.2
 	.cfi_startproc
 ; %bb.0:
 	sub	sp, sp, #32
@@ -5079,12 +5086,11 @@ Lloh248:
 	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
 Lloh249:
 	ldr	x8, [x8]
-	mov	w9, #1                          ; =0x1
-	stp	x9, x0, [sp]
+	str	x0, [sp]
 Lloh250:
-	adrp	x1, l_.str.11@PAGE
+	adrp	x1, l_.str.1@PAGE
 Lloh251:
-	add	x1, x1, l_.str.11@PAGEOFF
+	add	x1, x1, l_.str.1@PAGEOFF
 	mov	x0, x8
 	bl	_fprintf
 	bl	_abort
@@ -5092,12 +5098,13 @@ Lloh251:
 	.loh AdrpLdrGotLdr	Lloh247, Lloh248, Lloh249
 	.cfi_endproc
                                         ; -- End function
-	.p2align	2                               ; -- Begin function _xtc_weak_register.cold.1
-__xtc_weak_register.cold.1:             ; @_xtc_weak_register.cold.1
+	.p2align	2                               ; -- Begin function _xtc_alloc_object.cold.2
+__xtc_alloc_object.cold.2:              ; @_xtc_alloc_object.cold.2
 	.cfi_startproc
 ; %bb.0:
-	stp	x29, x30, [sp, #-16]!           ; 16-byte Folded Spill
-	.cfi_def_cfa_offset 16
+	sub	sp, sp, #32
+	stp	x29, x30, [sp, #16]             ; 16-byte Folded Spill
+	.cfi_def_cfa_offset 32
 	.cfi_offset w30, -8
 	.cfi_offset w29, -16
 Lloh252:
@@ -5105,19 +5112,22 @@ Lloh252:
 Lloh253:
 	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
 Lloh254:
-	ldr	x3, [x8]
+	ldr	x8, [x8]
+	mov	w9, #1                          ; =0x1
+	stp	x9, x0, [sp]
 Lloh255:
-	adrp	x0, l_.str.12@PAGE
+	adrp	x1, l_.str.12@PAGE
 Lloh256:
-	add	x0, x0, l_.str.12@PAGEOFF
-	bl	_OUTLINED_FUNCTION_0
+	add	x1, x1, l_.str.12@PAGEOFF
+	mov	x0, x8
+	bl	_fprintf
 	bl	_abort
 	.loh AdrpAdd	Lloh255, Lloh256
 	.loh AdrpLdrGotLdr	Lloh252, Lloh253, Lloh254
 	.cfi_endproc
                                         ; -- End function
-	.p2align	2                               ; -- Begin function xt_wtab_put.cold.1
-_xt_wtab_put.cold.1:                    ; @xt_wtab_put.cold.1
+	.p2align	2                               ; -- Begin function _xtc_weak_register.cold.1
+__xtc_weak_register.cold.1:             ; @_xtc_weak_register.cold.1
 	.cfi_startproc
 ; %bb.0:
 	stp	x29, x30, [sp, #-16]!           ; 16-byte Folded Spill
@@ -5131,13 +5141,37 @@ Lloh258:
 Lloh259:
 	ldr	x3, [x8]
 Lloh260:
-	adrp	x0, l_.str.12@PAGE
+	adrp	x0, l_.str.13@PAGE
 Lloh261:
-	add	x0, x0, l_.str.12@PAGEOFF
+	add	x0, x0, l_.str.13@PAGEOFF
 	bl	_OUTLINED_FUNCTION_0
 	bl	_abort
 	.loh AdrpAdd	Lloh260, Lloh261
 	.loh AdrpLdrGotLdr	Lloh257, Lloh258, Lloh259
+	.cfi_endproc
+                                        ; -- End function
+	.p2align	2                               ; -- Begin function xt_wtab_put.cold.1
+_xt_wtab_put.cold.1:                    ; @xt_wtab_put.cold.1
+	.cfi_startproc
+; %bb.0:
+	stp	x29, x30, [sp, #-16]!           ; 16-byte Folded Spill
+	.cfi_def_cfa_offset 16
+	.cfi_offset w30, -8
+	.cfi_offset w29, -16
+Lloh262:
+	adrp	x8, ___stderrp@GOTPAGE
+Lloh263:
+	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
+Lloh264:
+	ldr	x3, [x8]
+Lloh265:
+	adrp	x0, l_.str.13@PAGE
+Lloh266:
+	add	x0, x0, l_.str.13@PAGEOFF
+	bl	_OUTLINED_FUNCTION_0
+	bl	_abort
+	.loh AdrpAdd	Lloh265, Lloh266
+	.loh AdrpLdrGotLdr	Lloh262, Lloh263, Lloh264
 	.cfi_endproc
                                         ; -- End function
 	.p2align	2                               ; -- Begin function OUTLINED_FUNCTION_0
@@ -5211,6 +5245,9 @@ l_.str.10:                              ; @.str.10
 	.asciz	"xc: XC_SIMD=fp16, but this machine has no FP16 arithmetic; using base\n"
 
 l_.str.11:                              ; @.str.11
+	.asciz	"xcc: %s: integer division by zero\n"
+
+l_.str.12:                              ; @.str.12
 	.asciz	"xcc: an allocation of %lu x %lu bytes overflows\n"
 
 .zerofill __DATA,__bss,_xt_simd_n,8,3   ; @xt_simd_n
@@ -5218,16 +5255,16 @@ l_.str.11:                              ; @.str.11
 .zerofill __DATA,__bss,_xt_simd_installed,1,2 ; @xt_simd_installed
 .zerofill __DATA,__bss,_xt_simd_old,32,3 ; @xt_simd_old
 .zerofill __DATA,__bss,_xt_wcell_free,8,3 ; @xt_wcell_free
-l_.str.12:                              ; @.str.12
+l_.str.13:                              ; @.str.13
 	.asciz	"xcc: out of memory (weak references)\n"
 
 .zerofill __DATA,__bss,_xt_wtab_used,8,3 ; @xt_wtab_used
 .zerofill __DATA,__bss,_xt_wtab_cap,8,3 ; @xt_wtab_cap
 .zerofill __DATA,__bss,_xt_wtab,8,3     ; @xt_wtab
-l_.str.13:                              ; @.str.13
+l_.str.14:                              ; @.str.14
 	.asciz	"%.*f"
 
-l_.str.14:                              ; @.str.14
+l_.str.15:                              ; @.str.15
 	.asciz	"hw.optional.arm.FEAT_FP16"
 
 .subsections_via_symbols

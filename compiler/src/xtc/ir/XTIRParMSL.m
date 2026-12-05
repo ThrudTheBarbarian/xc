@@ -239,6 +239,74 @@ static BOOL isTranscendental(NSString* callee)
     }
 
 @synthesize sinitOf = _sinitOf;
+@synthesize dzSites = _dzSites;
+
+- (NSMutableDictionary<NSNumber*, NSString*>*)dzSites
+    {
+    if (!_dzSites)
+        _dzSites = [NSMutableDictionary dictionary];
+    return _dzSites;
+    }
+
+// A site's flag value: (line << 12) | column, the column capped at 4095, which
+// the host turns back into `file:line:col` with the file the header names
+// (`dz=<file>`). The first site's file is the block's. As the port.
+- (NSString*)dzCode:(NSData*)bytes
+    {
+    const uint8_t* b = bytes.bytes;
+    NSUInteger n = bytes.length;
+    if (n > 0 && b[n - 1] == 0)
+        n--;
+    NSUInteger c2 = n;
+    while (c2 > 0 && b[c2 - 1] != ':')
+        c2--;
+    NSUInteger c1 = c2 > 0 ? c2 - 1 : 0;
+    while (c1 > 0 && b[c1 - 1] != ':')
+        c1--;
+    uint32_t line = 0;
+    for (NSUInteger i = c1; i + 1 < c2; i++)
+        line = line * 10 + (uint32_t)(b[i] - '0');
+    uint32_t col = 0;
+    for (NSUInteger i = c2; i < n; i++)
+        col = col * 10 + (uint32_t)(b[i] - '0');
+    if (col > 4095)
+        col = 4095;
+    if (!self.dzFile && c1 > 0)
+        self.dzFile = [[NSString alloc] initWithBytes:b length:c1 - 1 encoding:NSUTF8StringEncoding];
+    return [NSString stringWithFormat:@"%u", (line << 12) | col];
+    }
+
+// Is value r used by nothing but `_xt_div_zero` calls (as their site)? Then it
+// is a divide-by-zero site and the kernel raises its flag word instead.
+- (BOOL)dzSiteOnly:(XTIRValueId)r
+    {
+    BOOL any = NO;
+    for (XTIRBlock* b in self.fn.blocks)
+        {
+        NSMutableArray<XTIRInsn*>* all = [NSMutableArray arrayWithArray:b.instructions];
+        if (b.terminator)
+            [all addObject:b.terminator];
+        for (XTIRInsn* i in all)
+            {
+            BOOL uses = NO;
+            for (XTIROperand* o in i.operands)
+                if (o.kind == XTIROperandKindUse && o.valueId == r)
+                    uses = YES;
+            if (!uses)
+                continue;
+            if (![self isDzCall:i])
+                return NO;
+            any = YES;
+            }
+        }
+    return any;
+    }
+
+- (BOOL)isDzCall:(XTIRInsn*)i
+    {
+    return i.opcode == XTIROpCall && i.operands.count > 0 && i.operands[0].kind == XTIROperandKindSym
+           && [[self.module symbolForId:i.operands[0].symbolId].name isEqualToString:@"_xt_div_zero"];
+    }
 
 - (NSMutableDictionary<NSNumber*, NSNumber*>*)sinitOf
     {
@@ -508,6 +576,13 @@ static BOOL isTranscendental(NSString* callee)
                     // A string: the site a checked build's subscript check
                     // reports (`file:line:col`), or one the body names. Said
                     // as that, not as the literal's internal name (str_2060).
+                    if (g.kind == XTIRSymbolKindStringLit && [self dzSiteOnly:r])
+                        {
+                        self.dzSites[@(r)] = [self dzCode:g.stringBytes ?: [NSData data]];
+                        self.space[@(r)] = @(XTParSpaceThread);
+                        self.usesDz = YES;
+                        break;
+                        }
                     if (g.kind == XTIRSymbolKindStringLit)
                         {
                         NSString* t = [[NSString alloc] initWithData:g.stringBytes ?: [NSData data] encoding:NSUTF8StringEncoding];
@@ -1625,6 +1700,14 @@ static NSString* intrinsicFor(NSString* callee)
             // The static-init machinery: the host has run it.
             if ([callee isEqualToString:@"_xtc_sinit_run"] || [callee hasSuffix:@"$init"])
                 return @"";
+            // An integer divide by zero: raise the flag word; the host reports
+            // the error after the dispatch. Every writer stores the same 1.
+            if ([callee isEqualToString:@"_xt_div_zero"] && self.usesDz && !self.helperMode)
+                {
+                NSString* code = (i.operands.count > 1 && i.operands[1].kind == XTIROperandKindUse)
+                                     ? self.dzSites[@(i.operands[1].valueId)] : nil;
+                return code ? [NSString stringWithFormat:@"*xflag = %@u;", code] : nil;
+                }
             // A float's bits and back (FloatPack.xc, ParSoftFloat.xc): Metal's bit cast.
             BOOL toBits = [callee isEqualToString:@"_xt_fpk_bits"] || [callee isEqualToString:@"xcF32Bits"];
             if ((toBits || [callee isEqualToString:@"_xt_fpk_float"] || [callee isEqualToString:@"xcF32FromBits"])
@@ -1690,6 +1773,8 @@ static NSString* intrinsicFor(NSString* callee)
         case XTIROpAddrOf:
             {
             if (self.sinitOf[@(i.result.valueId)])
+                return @"";
+            if (self.dzSites[@(i.result.valueId)])
                 return @"";
             NSNumber* loc = self.localOf[@(i.result.valueId)];
             if (loc)
@@ -1796,6 +1881,13 @@ static NSString* intrinsicFor(NSString* callee)
                     [body appendString:@"            pc = 0xffffffffu; continue;\n"];
                 break;
                 }
+            // After a divide by zero has raised the flag: this work item stops,
+            // as at its end, so the barriers and the reduction still run.
+            case XTIROpUnreachable:
+                if (!self.usesDz || self.helperMode)
+                    return NO;
+                [body appendString:@"            pc = 0xffffffffu; continue;\n"];
+                break;
             default:
                 return NO;
             }
@@ -2190,6 +2282,14 @@ static NSString* intrinsicFor(NSString* callee)
                                @"        %@ w = atomic_load_explicit(&ta_%lu[q], memory_order_relaxed);\n"
                                @"        if (w != %@) %@(device %@*)arr_%lu + q, w, memory_order_relaxed);\n    }\n",
                                count, vT, (unsigned long)k, idv, arrFnW(aw), atT, (unsigned long)k];
+        }
+    // The divide-by-zero flag word: the last buffer, so no other slot moves.
+    // The host zeroes it, reads it after the dispatch, and stops the program
+    // when an item raised it. As the port.
+    if (self.usesDz)
+        {
+        [meta appendFormat:@" dz=%@", self.dzFile ?: @"?"];
+        [params appendFormat:@", device uint* xflag [[buffer(%lu)]]", (unsigned long)slot++];
         }
     if (tgAny)
         {

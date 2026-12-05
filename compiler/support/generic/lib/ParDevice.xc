@@ -211,6 +211,8 @@ u32 gParHeldN;
 // per thread, unless the range is huge — or the block has reductions, whose
 // per-thread partials the host folds: then at most 65536 threads, each
 // taking a run of items.
+void _xt_div_zero(u8* site);   // the runtime's: prints the site, exits 70
+
 class ParLayout : Object
     {
     i64 size;
@@ -278,6 +280,15 @@ class ParLayout : Object
     // slot 0, so one partial comes back instead of `nparts` (bug 645). The
     // buffers are still `nparts` long: every workgroup writes its own first.
     i64 devlast;
+    // 1: the kernel's header says `dz=<file>`: it has an integer divide whose
+    // divisor can be zero, and its LAST buffer is a flag word, zeroed before
+    // the dispatch, that an item sets to (line << 12) | column when it divides
+    // by zero. The host reads it after the wait and stops the program with
+    // the language's error (ParDevice.divZero), naming <file>, which stays in
+    // the header's text: dzName points into it, dzNameLen bytes.
+    i64 dz;
+    u8* dzName;
+    i64 dzNameLen;
     // 1: the kernel's header says `goff`: its workgroups write their partials
     // from the slot the span's fourth word names, so a run can be split over
     // several dispatches, each told the groups the earlier ones took, and
@@ -2842,6 +2853,21 @@ class ParDevice
         }
 
     // XC_PAR_REPORT=1: why a block stays on the CPU. False, for `return`.
+    // A kernel raised its divide-by-zero flag (header `dz=<file>`): the
+    // program stops as it would on the CPU, through the runtime's own
+    // _xt_div_zero, with the site rebuilt from the flag's (line << 12) | column.
+    static void divZero(ParLayout* l, u32 code)
+        {
+        String* site = String.withCString("");
+        for (i64 i = (i64)0; i < l.dzNameLen; i = i + (i64)1)
+            site.appendByte(l.dzName[i]);
+        site.appendByte((u8)':');
+        site.append(String.withU32(code >> (u32)12));
+        site.appendByte((u8)':');
+        site.append(String.withU32(code & (u32)4095));
+        _xt_div_zero(site.cString());
+        }
+
     static bool cpu(u8* why)
         {
         if (gParHolding)
@@ -3896,6 +3922,18 @@ class ParDevice
                 {
                 l.byval = (i64)1;
                 at = at + (u32)5;
+                continue;
+                }
+            // dz=<file>: the last buffer is the divide-by-zero flag word.
+            if (src[at] == (u8)'d' && src[at + (u32)1] == (u8)'z' && src[at + (u32)2] == (u8)'=')
+                {
+                l.dz = (i64)1;
+                at = at + (u32)3;
+                l.dzName = &src[at];
+                u32 st = at;
+                while (src[at] != (u8)0 && src[at] != (u8)' ' && src[at] != (u8)'\n')
+                    at = at + (u32)1;
+                l.dzNameLen = (i64)(at - st);
                 continue;
                 }
             // devlast: and its last workgroup folds the workgroups' partials.

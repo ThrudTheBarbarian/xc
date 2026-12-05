@@ -1405,6 +1405,10 @@ class ParRemoteWorker : ParWorker
         {
         if (_bad || !ParDevice.hasKernel(src) || l == (ParLayout*)0 || !connect())
             return false;
+        // A divide-by-zero flag word is bound and read by a local launch; a
+        // daemon would stop itself, not this program.
+        if (l.dz != (i64)0)
+            return false;
         if (_heldSrc == (pointer)src)
             return _held;
         _heldSrc = (pointer)src;

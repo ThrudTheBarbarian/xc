@@ -218,3 +218,18 @@ void _xt_exit(int32_t code)
 // #include rather than a separate translation unit — the arm9 PIC runtime is
 // compiled as ONE file by the driver (src/xtc/main.m).
 #include "xt-threads-xtos.c"
+
+// An integer divide or remainder by zero in an xc program (the compiler tests
+// the divisor before the instruction): the site, then exit status 70.
+void _xt_div_zero(const char* site)
+    {
+    static const char head[] = "xcc: ";
+    static const char tail[] = ": integer division by zero\n";
+    long n = 0;
+    while (site[n])
+        n++;
+    xt_sc(XT_SYS_WRITE, 2, (long)head, (long)(sizeof head - 1));
+    xt_sc(XT_SYS_WRITE, 2, (long)site, n);
+    xt_sc(XT_SYS_WRITE, 2, (long)tail, (long)(sizeof tail - 1));
+    _xt_exit(70);
+    }

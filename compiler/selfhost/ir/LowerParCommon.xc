@@ -177,6 +177,87 @@
         if (op.kind() != (u8)OPK_USE || op.val() == (IRValue*)0) return (String*)0;
         return (String*)_mSpace.get((Hashable*)mslKey(op.val()));
         }
+    // Is r used by nothing but `_xt_div_zero` calls (as their site)? Then it
+    // is a divide-by-zero site and the kernel raises its flag word instead.
+    final bool mslDzSiteOnly(IRFunc* f, IRValue* r)
+        {
+        String* key = mslKey(r);
+        bool any = false;
+        for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)f.blocks().get(b);
+            u32 n = bb.insns().count();
+            for (u32 i = (u32)0; i <= n; i = i + (u32)1)
+                {
+                IRInsn* ip = i < n ? (IRInsn*)bb.insns().get(i) : bb.term();
+                if (ip == (IRInsn*)0)
+                    continue;
+                bool uses = false;
+                for (u32 k = (u32)0; k < ip.ops().count(); k = k + (u32)1)
+                    {
+                    IROperand* o = (IROperand*)ip.ops().get(k);
+                    if (o.kind() == (u8)OPK_USE && o.val() != (IRValue*)0 && mslKey(o.val()).equals(key))
+                        uses = true;
+                    }
+                if (!uses)
+                    continue;
+                if (!mslIsDzCall(ip))
+                    return false;
+                any = true;
+                }
+            }
+        return any;
+        }
+
+    // A site's flag value: (line << 12) | column, the column capped at 4095,
+    // which the host turns back into `file:line:col` with the file the header
+    // names (`dz=<file>`). The first site's file is the block's.
+    final String* mslDzCode(Array* b)
+        {
+        u32 n = b.count();
+        if (n > (u32)0 && ((Number*)b.get(n - (u32)1)).asU32() == (u32)0)
+            n = n - (u32)1;
+        u32 c2 = n;
+        while (c2 > (u32)0 && ((Number*)b.get(c2 - (u32)1)).asU32() != (u32)':')
+            c2 = c2 - (u32)1;
+        u32 c1 = c2 > (u32)0 ? c2 - (u32)1 : (u32)0;
+        while (c1 > (u32)0 && ((Number*)b.get(c1 - (u32)1)).asU32() != (u32)':')
+            c1 = c1 - (u32)1;
+        u32 line = (u32)0;
+        for (u32 i = c1; i + (u32)1 < c2; i = i + (u32)1)
+            line = line * (u32)10 + (((Number*)b.get(i)).asU32() - (u32)'0');
+        u32 col = (u32)0;
+        for (u32 i = c2; i < n; i = i + (u32)1)
+            col = col * (u32)10 + (((Number*)b.get(i)).asU32() - (u32)'0');
+        if (col > (u32)4095)
+            col = (u32)4095;
+        if (_mDzFile == (String*)0 && c1 > (u32)0)
+            {
+            String* f = String.withCString("");
+            for (u32 i = (u32)0; i + (u32)1 < c1; i = i + (u32)1)
+                f.appendByte((u8)((Number*)b.get(i)).asU32());
+            _mDzFile = f;
+            }
+        return String.withU32((line << (u32)12) | col);
+        }
+
+    // A site's code (mslDzCode's decimal) as the number the binary printers
+    // store.
+    final u32 mslDzNum(String* code)
+        {
+        u32 v = (u32)0;
+        for (u32 i = (u32)0; i < code.byteLength(); i = i + (u32)1)
+            v = v * (u32)10 + ((u32)code.byteAt(i) - (u32)'0');
+        return v;
+        }
+
+    final bool mslIsDzCall(IRInsn* ip)
+        {
+        return ip != (IRInsn*)0 && ip.op().equals(String.withCString("Call")) && ip.ops().count() > (u32)0
+               && ((IROperand*)ip.ops().get((u32)0)).kind() == (u8)OPK_SYM
+               && ((IROperand*)ip.ops().get((u32)0)).name().equals(String.withCString("_xt_div_zero"));
+        }
+
     final bool mslAnalyse(IRFunc* f)
         {
         if (!_mHelper)
@@ -336,6 +417,13 @@
                     // reports (`file:line:col`), or one the body names. Said
                     // as that, not as the literal's internal name. As the
                     // reference.
+                    if (gs != (IRSymbol*)0 && gs.kind() == (u8)SYM_STRINGLIT && r != (IRValue*)0 && mslDzSiteOnly(f, r))
+                        {
+                        _mDz.set((Hashable*)mslKey(r), (Object*)mslDzCode(gs.bytes()));
+                        _mSpace.set((Hashable*)mslKey(r), (Object*)String.withCString("thread"));
+                        _mUsesDz = true;
+                        continue;
+                        }
                     if (gs != (IRSymbol*)0 && gs.kind() == (u8)SYM_STRINGLIT)
                         {
                         parBecause(String.withCString(Lower.isCheckSite(gs.bytes())

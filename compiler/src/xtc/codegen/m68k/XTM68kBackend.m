@@ -811,6 +811,11 @@ static NSString* m68kSym(NSString* name)
         [out appendString:@"\trts\n"];
         [out appendString:@"\n"];
         }
+    if (used(@"_xt_div_zero") && ![defined containsObject:@"_xt_div_zero"])
+        {
+        [out appendString:@"; runtime: _xt_div_zero(site) : an integer divide by zero; the site, then Pterm 70\n"];
+        [out appendString:@"\t.globl\t_xt_div_zero\n_xt_div_zero:\n\tlea\t.dz_head,a0\n\tmove.l\ta0,-(sp)\n\tmove.w\t#9,-(sp)\t\t; Cconws\n\ttrap\t#1\n\taddq.l\t#6,sp\n\tmove.l\t4(sp),-(sp)\t\t; the site\n\tmove.w\t#9,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n\tlea\t.dz_tail,a0\n\tmove.l\ta0,-(sp)\n\tmove.w\t#9,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n\tmove.w\t#70,-(sp)\n\tmove.w\t#$4C,-(sp)\t\t; Pterm\n\ttrap\t#1\n.dz_head:\n\t.dc.b\t$78,$63,$63,$3A,$20,$00\n.dz_tail:\n\t.dc.b\t$3A,$20,$69,$6E,$74,$65,$67,$65,$72,$20,$64,$69\n\t.dc.b\t$76,$69,$73,$69,$6F,$6E,$20,$62,$79,$20,$7A,$65\n\t.dc.b\t$72,$6F,$0D,$0A,$00\n\t.even\n\n"];
+        }
     if (used(@"_xt_argc") && ![defined containsObject:@"_xt_argc"])
         {
         [out appendString:@"; runtime: _xt_argc() -> 1 + words on the GEMDOS command line (argv[0] is the name TOS does not pass)\n"];

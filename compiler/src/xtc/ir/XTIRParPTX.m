@@ -1213,6 +1213,8 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
             {
             if (self.sinitOf[@(i.result.valueId)])
                 return @"";
+            if (self.dzSites[@(i.result.valueId)])
+                return @"";
             // A work item's own array: a .local array of the thread's.
             NSNumber* loc = self.localOf[@(i.result.valueId)];
             if (loc)
@@ -1282,6 +1284,16 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
             NSString* callee = sym.name;
             if ([callee isEqualToString:@"_xtc_sinit_run"] || [callee hasSuffix:@"$init"])
                 return @"";
+            // An integer divide by zero: raise the flag word with the site's
+            // code; the host reports the error after the dispatch. As the port.
+            if ([callee isEqualToString:@"_xt_div_zero"] && self.usesDz && !self.helperMode)
+                {
+                NSString* code = (o.count > 1 && o[1].kind == XTIROperandKindUse) ? self.dzSites[@(o[1].valueId)] : nil;
+                if (!code)
+                    return nil;
+                return [NSString stringWithFormat:@"\tld.param.u64 %%dzp, [xflag];\n\tcvta.to.global.u64 %%dzp, %%dzp;\n"
+                                                  @"\tst.global.u32 [%%dzp], %@;\n", code];
+                }
             BOOL isVoid = !rt || rt.kind == XTIRTypeKindMemory;
             NSMutableArray<NSString*>* args = [NSMutableArray array];
             NSMutableArray<XTIRType*>* argTypes = [NSMutableArray array];
@@ -1486,6 +1498,10 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
             else
                 [s appendFormat:@"\tbra.uni %@;\n", endLabel];
             }
+        // After a divide by zero has raised the flag: this work item stops, as
+        // at its end, so the barriers and the reduction still run.
+        else if (t.opcode == XTIROpUnreachable && self.usesDz && !self.helperMode)
+            [s appendFormat:@"\tbra.uni %@;\n", endLabel];
         else
             return nil;
         }
@@ -1700,6 +1716,14 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
         [meta appendFormat:@" arr=%u:%lld:%u", fl[k].byteOffset, count * 4, ptxArrTg(aw) ? 1u : 0u];
         [params addObject:[NSString stringWithFormat:@".param .u64 arr_%lu", (unsigned long)k]];
         }
+    // The divide-by-zero flag word: the last parameter, so no other moves. The
+    // host zeroes it, reads it after the launch, and stops the program when an
+    // item raised it. As the port.
+    if (self.usesDz)
+        {
+        [meta appendFormat:@" dz=%@", self.dzFile ?: @"?"];
+        [params addObject:@".param .u64 xflag"];
+        }
     NSMutableString* out = [NSMutableString string];
     if (devred)
         [meta appendString:@" devred devlast"];
@@ -1725,6 +1749,8 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
     [out appendString:@"\t.reg .b64 %stp, %ga, %gs, %lo, %hi, %end, %per, %tid64, %x, %y;\n"
                       @"\t.reg .b32 %gid, %k, %nt, %ct, %tx;\n\t.reg .f32 %fk;\n\t.reg .f64 %dk;\n\t.reg .pred %pz;\n"];
     [out appendString:[self ptxArrTgText:0]];
+    if (self.usesDz)
+        [out appendString:@"\t.reg .b64 %dzp;\n"];
     [out appendString:decls];
     [out appendString:byval ? @"\tmov.u64 %stp, st;\n"
                              : @"\tmov.u64 %stp, st;\n\tld.param.u64 %ga, [args];\n\tcvta.to.global.u64 %ga, %ga;\n"];

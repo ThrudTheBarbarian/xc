@@ -842,6 +842,17 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
     NSString* callee = sym.name;
     if ([callee isEqualToString:@"_xtc_sinit_run"] || [callee hasSuffix:@"$init"])
         return YES;
+    // An integer divide by zero: raise the flag word with the site's code; the
+    // host reports the error after the dispatch. As the port.
+    if ([callee isEqualToString:@"_xt_div_zero"] && self.usesDz && !self.helperMode)
+        {
+        NSString* code = (i.operands.count > 1 && i.operands[1].kind == XTIROperandKindUse)
+                             ? self.dzSites[@(i.operands[1].valueId)] : nil;
+        if (!code)
+            return NO;
+        [self wgLine:[NSString stringWithFormat:@"xflag[0] = %@u;", code]];
+        return YES;
+        }
     XTIRType* rt = i.result.type;
     BOOL isVoid = !rt || rt.kind == XTIRTypeKindMemory;
     NSMutableArray<NSString*>* args = [NSMutableArray array];
@@ -1277,6 +1288,8 @@ static NSString* wgArrFnW(NSString* w)
             return [self wgCall:i];
         case XTIROpAddrOf:
             {
+            if (self.dzSites[@(i.result.valueId)])
+                return YES;
             if (self.sinitOf[@(i.result.valueId)])
                 return YES;
             // A work item's own array (declared by wgDeclareValues).
@@ -1425,6 +1438,13 @@ static NSString* wgArrFnW(NSString* w)
                 [self wgLine:[NSString stringWithFormat:@"pc = %uu;", kWgExit]];
                 break;
                 }
+            // After a divide by zero has raised the flag: this work item stops,
+            // as at its end, so the barriers and the reduction still run.
+            case XTIROpUnreachable:
+                if (!self.usesDz || self.helperMode)
+                    return NO;
+                [self wgLine:[NSString stringWithFormat:@"pc = %uu;", kWgExit]];
+                break;
             default:
                 return NO;
             }
@@ -1961,6 +1981,14 @@ static NSString* wgArrFnW(NSString* w)
             }
         }
     BOOL anyTg = arrFill.length > 0;
+    // The divide-by-zero flag word: the last binding, so no other moves. The
+    // host zeroes it, reads it after the dispatch, and stops the program when
+    // an item raised it. As the port.
+    if (self.usesDz)
+        {
+        [meta appendFormat:@" dz=%@", self.dzFile ?: @"?"];
+        [decls appendFormat:@"@group(0) @binding(%u) var<storage, read_write> xflag: array<u32>;\n", binding++];
+        }
 
     // The kernel: the thread's lo and hi, the run loop, its partials.
     if (![self wgDeclareValues])

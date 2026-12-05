@@ -411,6 +411,7 @@ static BOOL spvNarrowSigned(XTIRType* t)
 @property(nonatomic) NSMutableSet<NSNumber*>* wordBufs;                         // buffer variables of 32-bit words
 @property(nonatomic) NSMutableSet<NSNumber*>* byteBufs;                         // buffer variables of 8-bit integers
 @property(nonatomic) uint32_t localObj;            // the kernel's Function copy of the object
+@property(nonatomic) uint32_t dzVar;               // the divide-by-zero flag word (the last binding), or 0
 @property(nonatomic) uint32_t localObjType;
 @property(nonatomic) NSMutableDictionary<NSNumber*, NSNumber*>* bufVar;       // field / global index -> variable
 @property(nonatomic) BOOL span32;                                             // the 32-bit span form (no Int64)
@@ -423,7 +424,7 @@ static BOOL spvNarrowSigned(XTIRType* t)
 
 @implementation XTIRParMSL (SPIRVState)
 
-static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift, kWordBufs, kByteBufs, kSpan32, kNarrowVals, kFullCmps, kFullC;
+static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kDzVar, kBufVar, kNarrowShift, kWordBufs, kByteBufs, kSpan32, kNarrowVals, kFullCmps, kFullC;
 
 - (NSDictionary*)fullCmps { return objc_getAssociatedObject(self, &kFullCmps); }
 - (void)setFullCmps:(NSDictionary*)v { objc_setAssociatedObject(self, &kFullCmps, v, OBJC_ASSOCIATION_RETAIN); }
@@ -452,6 +453,8 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
 - (void)setMemberOf:(NSMutableDictionary*)v { objc_setAssociatedObject(self, &kMember, v, OBJC_ASSOCIATION_RETAIN); }
 - (uint32_t)localObj { return [objc_getAssociatedObject(self, &kLocal) unsignedIntValue]; }
 - (void)setLocalObj:(uint32_t)v { objc_setAssociatedObject(self, &kLocal, @(v), OBJC_ASSOCIATION_RETAIN); }
+- (uint32_t)dzVar { return [objc_getAssociatedObject(self, &kDzVar) unsignedIntValue]; }
+- (void)setDzVar:(uint32_t)v { objc_setAssociatedObject(self, &kDzVar, @(v), OBJC_ASSOCIATION_RETAIN); }
 - (uint32_t)localObjType { return [objc_getAssociatedObject(self, &kLocalT) unsignedIntValue]; }
 - (void)setLocalObjType:(uint32_t)v { objc_setAssociatedObject(self, &kLocalT, @(v), OBJC_ASSOCIATION_RETAIN); }
 - (NSMutableDictionary*)bufVar { return objc_getAssociatedObject(self, &kBufVar); }
@@ -1275,6 +1278,19 @@ static char kSpv, kSf, kHelpers, kMember, kLocal, kLocalT, kBufVar, kNarrowShift
     NSString* callee = sym.name;
     if ([callee isEqualToString:@"_xtc_sinit_run"] || [callee hasSuffix:@"$init"])
         return YES;
+    // An integer divide by zero: raise the flag word with the site's code; the
+    // host reports the error after the dispatch. As the port.
+    if ([callee isEqualToString:@"_xt_div_zero"] && self.usesDz && !self.helperMode && self.dzVar)
+        {
+        NSString* code = (i.operands.count > 1 && i.operands[1].kind == XTIROperandKindUse)
+                             ? self.dzSites[@(i.operands[1].valueId)] : nil;
+        if (!code)
+            return NO;
+        uint32_t at = [self emit:SpvOpAccessChain type:[self.spv pointer:SpvStorageStorageBuffer to:[self.spv typeInt:32]]
+                            args:@[ @(self.dzVar), @([self.spv u32:0]), @([self.spv u32:0]) ]];
+        [self emit:SpvOpStore words:@[ @(at), @([self.spv u32:(uint32_t)code.longLongValue]) ]];
+        return YES;
+        }
     XTIRType* rt = i.result.type;
     BOOL isVoid = !rt || rt.kind == XTIRTypeKindMemory;
     NSMutableArray<NSNumber*>* args = [NSMutableArray array];
@@ -1854,6 +1870,8 @@ static BOOL spvArrTg(NSString* w)
             {
             if (self.sinitOf[@(i.result.valueId)])
                 return YES;
+            if (self.dzSites[@(i.result.valueId)])
+                return YES;
             // A work item's own array: a Function variable of an array type,
             // an element a slot of its SPIR-V type (a narrow one in 32 bits).
             NSNumber* loc = self.localOf[@(i.result.valueId)];
@@ -2067,6 +2085,13 @@ static BOOL spvArrTg(NSString* w)
                 [self emit:SpvOpStore words:@[ @(f.pcVar), @([self.spv u32:kExit]) ]];
                 break;
                 }
+            // After a divide by zero has raised the flag: this work item stops,
+            // as at its end, so the barriers and the reduction still run.
+            case XTIROpUnreachable:
+                if (!self.usesDz || self.helperMode)
+                    return NO;
+                [self emit:SpvOpStore words:@[ @(f.pcVar), @([self.spv u32:kExit]) ]];
+                break;
             default:
                 return NO;
             }
@@ -2934,6 +2959,16 @@ static BOOL spvArrTg(NSString* w)
             self.bufVar[spvArrTgKey(k)] = @(tv);
             [interface addObject:@(tv)];
             }
+        }
+    // The divide-by-zero flag word: the last binding, so no other moves. The
+    // host zeroes it, reads it after the dispatch, and stops the program when
+    // an item raised it. As the port.
+    self.dzVar = 0;
+    if (self.usesDz)
+        {
+        self.dzVar = [self spvBuffer:[m typeInt:32] stride:4 binding:binding++ readOnly:NO];
+        [interface addObject:@(self.dzVar)];
+        [meta appendFormat:@" dz=%@", self.dzFile ?: @"?"];
         }
 
     // The kernel function.

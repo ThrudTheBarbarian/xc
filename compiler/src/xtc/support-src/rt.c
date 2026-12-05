@@ -556,3 +556,7 @@ void _xt_simd_select(void **table, uint32_t n){
     _xt_simd_level = lvl;
     for (uint32_t i = 0; i < n; i++) *(void **)table[3 * i] = table[3 * i + 1 + lvl];
 }
+
+// An integer divide or remainder by zero in an xc program (the compiler tests
+// the divisor before the instruction): the site, then exit status 70.
+void _xt_div_zero(const char *site){fflush(NULL);fprintf(stderr,"xcc: %s: integer division by zero\n",site);_exit(70);}

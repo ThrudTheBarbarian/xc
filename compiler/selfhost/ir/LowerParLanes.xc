@@ -231,7 +231,7 @@
     final String* parMsl(IRFunc* f)
         {
         _mDef = new Map(); _mSpace = new Map(); _mBufOf = new Map(); _mOrd = new Map();
-        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
+        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
         _mHelper = false;
         _mVecW = (u32)0;
         _mParams = (Map*)0;
@@ -369,6 +369,16 @@
                                    count, vt, k);
             mArrMerge.appendFormat("        if (w != %s) %s(device %s*)arr_%u + q, w, memory_order_relaxed);\n    }\n",
                                    idv.cString(), self.mslArrFnW(aw).cString(), at, k);
+            }
+        // The divide-by-zero flag word: the last buffer, so no other slot
+        // moves. The host zeroes it, reads it after the dispatch, and stops
+        // the program when an item raised it.
+        if (_mUsesDz)
+            {
+            meta.appendCString(" dz=");
+            meta.append(_mDzFile != (String*)0 ? _mDzFile : String.withCString("?"));
+            params.appendFormat(", device uint* xflag [[buffer(%u)]]", slot);
+            slot = slot + (u32)1;
             }
         if (mTg)
             {

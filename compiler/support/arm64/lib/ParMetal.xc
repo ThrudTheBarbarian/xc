@@ -292,6 +292,10 @@ class ParMetal
         span[3] = l.nparts;
         pointer args = withBytes(_dev, sel("newBufferWithBytes:length:options:"), (pointer)obj, (u64)l.size, (u64)0);
         pointer spanB = withBytes(_dev, sel("newBufferWithBytes:length:options:"), (pointer)&span[0], (u64)32, (u64)0);
+        // The divide-by-zero flag word (header `dz=`): zeroed, bound last.
+        u32 flag0 = (u32)0;
+        pointer flagB = l.dz != (i64)0 ? withBytes(_dev, sel("newBufferWithBytes:length:options:"), (pointer)&flag0, (u64)4, (u64)0)
+                                       : (pointer)0;
         pointer bufs[16];
         bool bufShared[16];
         u64 bufAt[16];
@@ -340,7 +344,7 @@ class ParMetal
             arrs[i] = bufferFor(*(pointer*)(obj + l.arrOff[i]), (u64)l.arrLen[i], &arrShared[i], &arrAt[i]);
         // A buffer Metal did not make is nil, and a kernel bound to nil
         // writes nowhere: the block runs on the CPU instead.
-        bool made = args != (pointer)0 && spanB != (pointer)0;
+        bool made = args != (pointer)0 && spanB != (pointer)0 && (l.dz == (i64)0 || flagB != (pointer)0);
         for (u32 i = (u32)0; i < narr; i = i + (u32)1)
             made = made && arrs[i] != (pointer)0;
         for (u32 i = (u32)0; i < nbuf; i = i + (u32)1)
@@ -367,6 +371,8 @@ class ParMetal
                 send0(args, sel("release"));
             if (spanB != (pointer)0)
                 send0(spanB, sel("release"));
+            if (flagB != (pointer)0)
+                send0(flagB, sel("release"));
             return ParDevice.cpu("Metal could not make one of its buffers");
             }
 
@@ -394,6 +400,11 @@ class ParMetal
         for (u32 i = (u32)0; i < narr; i = i + (u32)1)
             {
             setBuf(enc, sel("setBuffer:offset:atIndex:"), arrs[i], arrAt[i], slot);
+            slot = slot + (u64)1;
+            }
+        if (flagB != (pointer)0)
+            {
+            setBuf(enc, sel("setBuffer:offset:atIndex:"), flagB, (u64)0, slot);
             slot = slot + (u64)1;
             }
         u64 width = ((parMsgU_t*)_send)(pso, sel("maxTotalThreadsPerThreadgroup"));
@@ -453,6 +464,14 @@ class ParMetal
         send0(enc, sel("endEncoding"));
         send0(cb, sel("commit"));
         send0(cb, sel("waitUntilCompleted"));
+        // An item divided by zero: the program stops, as on the CPU.
+        if (flagB != (pointer)0)
+            {
+            u32 hit = *(u32*)send0(flagB, sel("contents"));
+            send0(flagB, sel("release"));
+            if (hit != (u32)0)
+                ParDevice.divZero(l, hit);
+            }
 
         // The arrays come back; each thread's partials fold in thread order.
         for (u32 i = (u32)0; i < nbuf; i = i + (u32)1)
@@ -557,6 +576,10 @@ class ParMetalWorker : ParWorker
             return false;
         // An array reduction runs in one launch on one device.
         if (l.narr > (u32)0)
+            return false;
+        // So does a block with a divide-by-zero flag word: the single launch
+        // binds and reads it (ParMetal.run).
+        if (l.dz != (i64)0)
             return false;
         // Every written buffer needs a footprint, so a tile knows which slice
         // to copy back; a read-only one is whole in any case, and a `simd:`

@@ -472,6 +472,18 @@
         String* callee = o0.name();
         if (callee.equals(self.ptxS("_xtc_sinit_run")) || callee.hasSuffix(self.ptxS("$init")))
             return self.ptxS("");
+        // An integer divide by zero: raise the flag word with the site's code;
+        // the host reports the error after the dispatch.
+        if (callee.equals(self.ptxS("_xt_div_zero")) && _mUsesDz && !_mHelper)
+            {
+            String* code = ip.ops().count() > (u32)1 && ((IROperand*)ip.ops().get((u32)1)).kind() == (u8)OPK_USE
+                               ? (String*)_mDz.get((Hashable*)self.mslKey(((IROperand*)ip.ops().get((u32)1)).val())) : (String*)0;
+            if (code == (String*)0) return (String*)0;
+            String* s = self.ptxS("\tld.param.u64 %dzp, [xflag];\n\tcvta.to.global.u64 %dzp, %dzp;\n\tst.global.u32 [%dzp], ");
+            s.append(code);
+            s.appendCString(";\n");
+            return s;
+            }
         bool isVoid = rt == (String*)0 || IRType.is(rt, tyMem);
         Array* args = new Array();
         Array* argTypes = new Array();
@@ -1053,6 +1065,7 @@
         if (op == opAddrOf)
             {
             if (_mSinit.get((Hashable*)self.mslKey(rv)) != (Object*)0) return self.ptxS("");
+            if (_mDz.get((Hashable*)self.mslKey(rv)) != (Object*)0) return self.ptxS("");
             // A work item's own array: a .local array of the thread's. As the reference.
             String* lk = (String*)_mLocalOf.get((Hashable*)self.mslKey(rv));
             if (lk != (String*)0)
@@ -1220,6 +1233,10 @@
                 else
                     { s.appendCString("\tbra.uni "); s.appendCString(endLabel); s.appendCString(";\n"); }
                 }
+            // After a divide by zero has raised the flag: this work item stops,
+            // as at its end, so the barriers and the reduction still run.
+            else if (t.isOp(opUnreachable) && _mUsesDz && !_mHelper)
+                { s.appendCString("\tbra.uni "); s.appendCString(endLabel); s.appendCString(";\n"); }
             else
                 return (String*)0;
             }
@@ -1596,14 +1613,14 @@
         {
         Map* sDef = _mDef; Map* sSpace = _mSpace; Map* sBufOf = _mBufOf; Map* sOrd = _mOrd;
         Map* sBlk = _mBlk; Map* sBufs = _mBufs; Map* sReds = _mReds; IRLayout* sObj = _mObj;
-        bool sFailed = _mFailed; bool sHelper = _mHelper; Map* sParams = _mParams; Map* sSinit = _mSinit; String* sWhy = _mWhy;
+        bool sFailed = _mFailed; bool sHelper = _mHelper; Map* sParams = _mParams; Map* sSinit = _mSinit; Map* sDz = _mDz; bool sUsesDz = _mUsesDz; String* sDzFile = _mDzFile; String* sWhy = _mWhy;
         Map* sLocalOf = _mLocalOf; Map* sLocalIndex = _mLocalIndex; Array* sLocalDecls = _mLocalDecls; Array* sLocalBytes = _mLocalBytes; Array* sLocalElem = _mLocalElem;
         u32 sEdge = _pEdge;
         String* out = ptxHelperText(g, name);
         _mHelperWhy = _mWhy;
         _mDef = sDef; _mSpace = sSpace; _mBufOf = sBufOf; _mOrd = sOrd;
         _mBlk = sBlk; _mBufs = sBufs; _mReds = sReds; _mObj = sObj;
-        _mFailed = sFailed; _mHelper = sHelper; _mParams = sParams; _mSinit = sSinit; _mWhy = sWhy;
+        _mFailed = sFailed; _mHelper = sHelper; _mParams = sParams; _mSinit = sSinit; _mDz = sDz; _mUsesDz = sUsesDz; _mDzFile = sDzFile; _mWhy = sWhy;
         _mLocalOf = sLocalOf; _mLocalIndex = sLocalIndex; _mLocalDecls = sLocalDecls; _mLocalBytes = sLocalBytes; _mLocalElem = sLocalElem;
         _pEdge = sEdge;
         return out;
@@ -1611,7 +1628,7 @@
     final String* ptxHelperText(IRFunc* g, String* name)
         {
         _mDef = new Map(); _mSpace = new Map(); _mBufOf = new Map(); _mOrd = new Map();
-        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
+        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
         _mHelper = true;
         _mParams = new Map();
         _mObj = (IRLayout*)0;
@@ -1684,7 +1701,7 @@
     final String* parPtx(IRFunc* f)
         {
         _mDef = new Map(); _mSpace = new Map(); _mBufOf = new Map(); _mOrd = new Map();
-        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
+        _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
         _mHelper = false;
         _mParams = (Map*)0;
         _mGlobals = new Array();
@@ -1834,6 +1851,15 @@
             meta.append(String.withI64(self.mslArrElems(aw) * (i64)4)); meta.appendCString(ptxArrTg((i64)k) ? ":1" : ":0");
             params.appendCString(", .param .u64 arr_"); params.append(String.withU32(k));
             }
+        // The divide-by-zero flag word: the last parameter, so no other moves.
+        // The host zeroes it, reads it after the launch, and stops the program
+        // when an item raised it. As the reference.
+        if (_mUsesDz)
+            {
+            meta.appendCString(" dz=");
+            meta.append(_mDzFile != (String*)0 ? _mDzFile : self.ptxS("?"));
+            params.appendCString(", .param .u64 xflag");
+            }
         if (devred) meta.appendCString(" devred devlast");
         if (byval) meta.appendCString(" byval");
         if (_mFast) meta.appendCString(" fast");
@@ -1857,6 +1883,8 @@
         out.appendCString("\t.reg .b64 %stp, %ga, %gs, %lo, %hi, %end, %per, %tid64, %x, %y;\n");
         out.appendCString("\t.reg .b32 %gid, %k, %nt, %ct, %tx;\n\t.reg .f32 %fk;\n\t.reg .f64 %dk;\n\t.reg .pred %pz;\n");
         out.append(ptxArrTgText((u32)0));
+        if (_mUsesDz)
+            out.appendCString("\t.reg .b64 %dzp;\n");
         out.append(decls);
         if (byval)
             out.appendCString("\tmov.u64 %stp, st;\n");

@@ -4599,6 +4599,55 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
                        operands:@[ [XTIROperand symWithSymbolId:sid] ]];
     }
 
+static BOOL isNonzeroIntLiteral(XTASTNode* n);
+
+// An integer divide or remainder by zero stops an xc program on every
+// target: "integer division by zero" with the site, exit status 70 (owner,
+// 2026-12-04). The hardware disagrees (arm64 gives 0, x86 traps, the 6502 and
+// 68000 runtimes give 0 or -1), so the test is made here and every back end
+// gets the same answer. C and C++ come through the LLVM IR reader, not this
+// lowering, and keep their native behaviour. A literal nonzero divisor needs
+// no test; one the optimiser proves nonzero loses it. As the port.
+- (void)emitDivZeroCheck:(XTIRValue*)d divisorNode:(XTASTNode*)dn at:(XTSourceLocation*)loc
+    {
+    if (!d || isNonzeroIntLiteral(dn))
+        return;
+    NSString* site = [NSString stringWithFormat:@"%@:%lu:%lu",
+                                                loc.filename.lastPathComponent ?: @"?",
+                                                (unsigned long)loc.line, (unsigned long)loc.column];
+    XTIRValue* siteVal = [self internCString:site];
+    if (!siteVal)
+        return;
+    XTIRValue* zero = [self emitInsnOpcode:XTIROpConst
+                                    result:d.type
+                                  operands:@[ [XTIROperand immIWithType:d.type value:0] ]];
+    XTIRValue* ok = [self allocateValueOfType:[XTIRType boolType] atSite:self.currentBlock];
+    [self.currentBlock appendInstruction:[[XTIRInsn alloc] initWithOpcode:XTIROpICmp
+                                                                   result:ok
+                                                                 operands:@[ [XTIROperand useWithValueId:d.valueId],
+                                                                             [XTIROperand useWithValueId:zero.valueId] ]
+                                                                predicate:XTIRICmpNE
+                                                                   dbgLoc:nil]];
+    NSString* pfx = [NSString stringWithFormat:@"bb_%lu", (unsigned long)self.currentFunction.blocks.count];
+    XTIRBlock* cont = [self addBlockWithName:[pfx stringByAppendingString:@"_div_ok"]];
+    XTIRBlock* trap = [self addBlockWithName:[pfx stringByAppendingString:@"_div_zero"]];
+    [self emitTerminator:XTIROpCondBranch
+                operands:@[ [XTIROperand useWithValueId:ok.valueId],
+                            [XTIROperand blockWithRef:cont],
+                            [XTIROperand blockWithRef:trap] ]];
+    // The trap's call threads a memory token of its own; the ok path carries
+    // on from the one before the branch.
+    XTIRValue* memBefore = self.memToken;
+    self.currentBlock = trap;
+    [self emitCall:[self runtimeHelperSymbolNamed:@"_xt_div_zero"]
+          callConv:[XTIRCallConv standard]
+         argValues:@[ siteVal ]
+        resultType:nil];
+    [self emitTerminator:XTIROpUnreachable operands:@[]];
+    self.currentBlock = cont;
+    self.memToken = memBefore;
+    }
+
 /****************************************************************************\
 |* A checked build's bounds check: `_xt_check_bounds(ptr, index, site)`.
 |*
@@ -5193,6 +5242,15 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
 
 #pragma mark - Binary expressions
 
+// `7`, `(u16)7`: an integer literal other than zero, under any casts.
+static BOOL isNonzeroIntLiteral(XTASTNode* n)
+    {
+    while ([n isKindOfClass:[XTCastExprNode class]])
+        n = ((XTCastExprNode*)n).operand;
+    return [n isKindOfClass:[XTLiteralIntNode class]] && !((XTLiteralIntNode*)n).isNil
+           && ((XTLiteralIntNode*)n).intValue != 0;
+    }
+
 static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isCmpOut, uint8_t* predOut)
     {
     BOOL sgn = resolvedType.isSigned;
@@ -5532,6 +5590,8 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                                        [XTIROperand useWithValueId:parts[1].valueId] ]];
         }
 
+    if (!isCmp && (op == XTIROpSDiv || op == XTIROpUDiv || op == XTIROpSRem || op == XTIROpURem))
+        [self emitDivZeroCheck:r divisorNode:node.right at:node.location];
     XTIRType* resultIRType = isCmp        ? [XTIRType boolType]
                              : packResult ? [XTIRType f32Type]
                                           : [self irTypeForASTType:node.resolvedType at:node.location];

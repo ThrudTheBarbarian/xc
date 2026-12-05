@@ -259,6 +259,15 @@
       return argvPtr(i, s);
     },
     _xt_exit: (c) => { if (isNode) process.exit(c | 0); throw new Error(`Process.exit(${c})`); },
+    // An integer divide or remainder by zero in an xc program: the site, then
+    // exit status 70, as on every other target.
+    _xt_div_zero: (p) => {
+      const m = `xcc: ${cstr(p)}: integer division by zero\n`;
+      flush();
+      if (isNode) { process.stderr.write(m); process.exit(70); }
+      console.error(m);
+      throw new Error(m);
+    },
     // Math.rand host surface: a seeded xorshift32 — deterministic per
     // seed; the rand fixtures assert BOUNDS, not a reference sequence.
     _xt_srand: (s) => { rndState = (s >>> 0) || 1; },

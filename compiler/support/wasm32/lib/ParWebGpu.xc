@@ -84,7 +84,10 @@ class ParWebGpu
                 }
             }
 #endif
-        u32 nb = (u32)2 + l.nbuf + l.nglob + l.nred + l.narr;
+        // The divide-by-zero flag word (header `dz=`): the last binding, of the
+        // block's own kernel (a matrix product's runtime kernel has none).
+        bool dz = l.dz != (i64)0 && !tiled;
+        u32 nb = (u32)2 + l.nbuf + l.nglob + l.nred + l.narr + (dz ? (u32)1 : (u32)0);
         if (nb > (u32)50)
             return ParDevice.cpu("it uses more buffers than its WebGPU version can bind");
         u32 desc[150];
@@ -132,6 +135,14 @@ class ParWebGpu
             desc[b * (u32)3 + (u32)2] = (u32)1;
             b = b + (u32)1;
             }
+        u32 flag = (u32)0;
+        if (dz)
+            {
+            desc[b * (u32)3] = (u32)(pointer)&flag;
+            desc[b * (u32)3 + (u32)1] = (u32)4;
+            desc[b * (u32)3 + (u32)2] = (u32)1;
+            b = b + (u32)1;
+            }
         i64 gpuStart = ParDevice.nowUs();
         // Workgroups: of 256 for a kernel that reduces on the device (bug 645),
         // one partial each; else of 64.
@@ -140,6 +151,9 @@ class ParWebGpu
             groups = mmGroups;
         i32 rc = _xc_gpu_run(ksrc, parWebGpuLen(ksrc), &desc[0], nb, groups);
         i64 gpuUs = ParDevice.nowUs() - gpuStart;
+        // An item divided by zero: the program stops, as on the CPU.
+        if (rc == (i32)1 && flag != (u32)0)
+            ParDevice.divZero(l, flag);
         if (rc == (i32)1)
             l.fold(proto, &parts[0]);
         for (u32 i = (u32)0; i < l.nred; i = i + (u32)1)

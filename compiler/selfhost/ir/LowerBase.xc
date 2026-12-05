@@ -795,6 +795,13 @@ class ClassInfo
     // data ("0"). The host ran every init before the block started, so the
     // flag reads as done (2) and the rest prints nothing.
     Map* _mSinit;
+    // A divide-by-zero site (`file:line:col`, the AddrOf of its string) whose
+    // only user is the `_xt_div_zero` call: value seq -> "1". The kernel
+    // prints nothing for it, and the call becomes a store to the flag word,
+    // which the host reads after the dispatch. _mUsesDz says the kernel has one.
+    Map* _mDz;
+    bool _mUsesDz;
+    String* _mDzFile;   // the sites' file: the block's own (a helper's divide keeps it on the CPU)
     // A work item's own array (`float a[64];` in the body, a pinned frame
     // value): the AddrOf's value seq -> its number k, the pinned value's seq
     // -> k, and each k's declaration, `thread <elem> loc_<k>[<count>];`, k in
@@ -859,6 +866,7 @@ class ClassInfo
     Map* _sWordBufs;  // buffer variable (String) -> 1: a buffer of 32-bit words
     u32 _sLocalObj;
     Map* _sBufVar;    // "f<k>" for a captured array field, "g<i>" for a global -> variable (Number)
+    u32 _sDzVar;      // the divide-by-zero flag word's variable (the last binding), or 0
     Array* _sOut;     // the last module's bytes (header, NUL, padding, words)
 
     // A narrow element of a word buffer: a pointer to its 32-bit word, and in
@@ -3351,6 +3359,68 @@ class ClassInfo
         protoTrapOnMiss(ok, prefix);
         retargetOwnedTemp(src, asP);
         return asP;
+        }
+
+    // An integer divide or remainder by zero stops an xc program on every
+    // target: "integer division by zero" with the site, exit status 70
+    // (owner, 2026-12-04). The hardware disagrees (arm64 gives 0, x86 traps,
+    // the 6502 and 68000 runtimes give 0 or -1), so the test is made here and
+    // every back end gets the same answer. C and C++ come through the LLVM IR
+    // reader, not this lowering, and keep their native behaviour. A literal
+    // nonzero divisor needs no test; one the optimiser proves nonzero loses it.
+    void emitDivZeroCheck(IRValue* d, Node* dn, Node* at)
+        {
+        if (d == 0 || isNonzeroIntLiteral(dn))
+            return;
+        IRValue* sv = stringAddr(boundsSite(at));
+        if (sv == 0)
+            return;
+        Array* zo = new Array();
+        zo.add((Object*)IROperand.immI((i32)0, d.ty()));
+        IRValue* zero = emit(String.withCString("Const"), d.ty(), zo);
+        IRInsn* cmp = IRInsn.with(String.withCString("ICmp"));
+        cmp.setRes(new IRValue(String.withCString("Bool")));
+        cmp.setPred(String.withCString("NE"));
+        cmp.add(IROperand.useVal(d));
+        cmp.add(IROperand.useVal(zero));
+        _blk.add(cmp);
+        String* pre = blockPrefix();
+        String* cn = String.withString(pre);
+        cn.appendCString("_div_ok");
+        String* tn = String.withString(pre);
+        tn.appendCString("_div_zero");
+        IRBlock* contB = addBlock(cn);
+        IRBlock* trapB = addBlock(tn);
+        IRInsn* t = IRInsn.with(String.withCString("CondBranch"));
+        t.add(IROperand.useVal(cmp.res()));
+        t.add(IROperand.block(contB));
+        t.add(IROperand.block(trapB));
+        _blk.setTerm(t);
+        _blk = trapB;
+        IRInsn* c = IRInsn.with(String.withCString("Call"));
+        c.add(IROperand.sym(runtimeHelper(String.withCString("_xt_div_zero"))));
+        c.add(IROperand.useVal(sv));
+        c.add(IROperand.useVal(_mem));
+        IRValue* nm = new IRValue(String.withCString("Mem"));
+        c.setMemRes(nm);
+        c.setCc(String.withCString("CallConv::Standard"));
+        _blk.add(c);
+        _blk.setTerm(IRInsn.with(String.withCString("Unreachable")));
+        _blk = contB;
+        }
+
+    // `7`, `(u16)7`: an integer literal other than zero, under any casts.
+    static bool isNonzeroIntLiteral(Node* n)
+        {
+        while (n != 0 && n.kind() == (u16)nkCast)
+            n = n.kid((u32)0);
+        return n != 0 && n.kind() == (u16)nkInt && !n.nilLit() && n.num() != (i64)0;
+        }
+
+    static bool isIntDivide(String* op)
+        {
+        return op != 0 && (op.equals(String.withCString("SDiv")) || op.equals(String.withCString("UDiv"))
+                           || op.equals(String.withCString("SRem")) || op.equals(String.withCString("URem")));
         }
 
     // A plain `(P@)obj` that does not conform is a program error, the same
@@ -6107,6 +6177,8 @@ class ClassInfo
         // IS the operand type; a shift operates at the wider of its operand
         // and its context and narrows on the way out, so `(1000 >> 8) & $FF`
         // shifts a u16 and yields a u8.
+        if (isIntDivide(mn))
+            emitDivZeroCheck(r, n.kid((u32)1), n);
         if (packResult != 0)
             return packFromF32(emit(mn, String.withCString("F32"), ops), packResult);
         return emit(mn, irType(n.ty()), ops);
@@ -6565,6 +6637,8 @@ class ClassInfo
                 giveUpAt(w, n);
                 return (IRValue*)0;
                 }
+            if (isIntDivide(cmn))
+                emitDivZeroCheck(crhs, n.kid((u32)1), n);
             Array* cops = new Array();
             cops.add((Object*)IROperand.useVal(cold));
             cops.add((Object*)IROperand.useVal(crhs));
@@ -6664,6 +6738,8 @@ class ClassInfo
                 giveUp(w);
                 return (IRValue*)0;
                 }
+            if (isIntDivide(mn))
+                emitDivZeroCheck(v, n.kid((u32)1), n);
             Array* ops = new Array();
             ops.add((Object*)IROperand.useVal(cur));
             ops.add((Object*)IROperand.useVal(v));
