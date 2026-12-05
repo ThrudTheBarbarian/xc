@@ -83,7 +83,7 @@
 
         Array* loops = self.lrcLoops(fn);
         for (u32 i = (u32)0; i < loops.count(); i = i + (u32)1)
-            if (lrcHoistInner(fn, (LRCLoop*)loops.get(i), loops, defBlk))
+            if (lrcHoistInner(fn, (LRCLoop*)loops.get(i), loops, defOf, defBlk))
                 return true;
         for (u32 i = (u32)0; i < loops.count(); i = i + (u32)1)
             if (lrcCollapseOuter(fn, (LRCLoop*)loops.get(i), loops,
@@ -332,7 +332,7 @@
     // its preheader use no value defined inside O's body, and O's body outside
     // L writes no memory. The relocation is three edge redirects and one phi
     // relabel — P_i and E_i are repurposed rather than moved.
-    final bool lrcHoistInner(IRFunc* fn, LRCLoop* O, Array* loops, Map* defBlk)
+    final bool lrcHoistInner(IRFunc* fn, LRCLoop* O, Array* loops, Map* defOf, Map* defBlk)
         {
         if (O.pre() == (IRBlock*)0)
             return false;
@@ -353,6 +353,11 @@
                 return false;
             }
         if (cont == (IRBlock*)0)
+            return false;
+        // The hoisted loop runs once, before O's test: right only when O runs
+        // at least once, which idempotence then makes the same as N times. A
+        // zero-trip O must not run it at all (#1012).
+        if (!lrcRunsOnce(O, cont, defOf))
             return false;
 
         for (u32 li = (u32)0; li < loops.count(); li = li + (u32)1)
@@ -450,6 +455,42 @@
             return true;
             }
         return false;
+        }
+
+    // Does O provably run its body at least once? Its header counts an
+    // induction variable from a constant start by a constant step against a
+    // constant bound (lrcTryInductionVar), the trip count is at least 1, and
+    // the compare's true edge is the one into the body (`cont`). Anything
+    // else is unproven, and the hoist is refused. The _lrc* ivars it sets are
+    // cleared for the collapse, which classifies afresh.
+    final bool lrcRunsOnce(LRCLoop* O, IRBlock* cont, Map* defOf)
+        {
+        IRBlock* H = O.header();
+        IRInsn* t = H.term();
+        if (t == (IRInsn*)0 || !t.isOp(opCondBranch) || t.ops().count() < (u32)3)
+            return false;
+        IROperand* c = (IROperand*)t.ops().get((u32)0);
+        IROperand* yes = (IROperand*)t.ops().get((u32)1);
+        if (c.kind() != (u8)OPK_USE || yes.kind() != (u8)OPK_BLOCK || yes.blk() != cont)
+            return false;
+        bool once = false;
+        for (u32 p = (u32)0; p < H.phis().count() && !once; p = p + (u32)1)
+            {
+            IRInsn* phi = (IRInsn*)H.phis().get(p);
+            IRValue* next = phi.res() != (IRValue*)0 ? lrcIncoming(phi, O.latch()) : (IRValue*)0;
+            if (next == (IRValue*)0 || next == phi.res())
+                continue;
+            _lrcIv = (IRInsn*)0;
+            _lrcCmp = (IRInsn*)0;
+            _lrcTrip = (u32)0;
+            if (lrcTryInductionVar(O, phi, next, defOf) && _lrcTrip >= (u32)1
+                && _lrcCmp != (IRInsn*)0 && _lrcCmp.res() == c.val())
+                once = true;
+            }
+        _lrcIv = (IRInsn*)0;
+        _lrcCmp = (IRInsn*)0;
+        _lrcTrip = (u32)0;
+        return once;
         }
 
     // True when any instruction in `region` uses a value defined inside

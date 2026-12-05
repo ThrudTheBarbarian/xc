@@ -288,6 +288,7 @@ static NSUInteger computeTrip(int64_t init, int64_t step, int64_t bound,
                                  fn:fn
                              blocks:blocks
                               preds:preds
+                              defOf:defOf
                              defBlk:defBlk])
             return YES;
     for (XTLRCLoop* O in loops)
@@ -427,11 +428,76 @@ static NSNumber* lrcAddrBaseSym(XTIROperand* addr,
 // preheader) uses no value defined inside O's body, and O's body outside L
 // writes no memory. The relocation is 3 edge redirects + 1 phi relabel — the
 // glue blocks P_i and E_i are repurposed rather than moved.
+// Does O provably run its body at least once? Its header counts an
+// induction variable from a constant start by a constant step against a
+// constant bound, the trip count is at least 1, and the compare's true edge
+// is the one into the body (contIdx). Anything else is unproven, and the
+// hoist is refused (#1012). As the port's lrcRunsOnce.
+- (BOOL)outerRunsOnce:(XTLRCLoop*)O
+              contIdx:(NSInteger)contIdx
+               blocks:(NSArray<XTIRBlock*>*)blocks
+                defOf:(NSDictionary<NSNumber*, XTIRInsn*>*)defOf
+    {
+    XTIRBlock* H = blocks[O.header];
+    XTIRInsn* t = H.terminator;
+    if (!t || t.opcode != XTIROpCondBranch || t.operands.count < 3)
+        return NO;
+    XTIROperand *c = t.operands[0], *yes = t.operands[1];
+    if (c.kind != XTIROperandKindUse || yes.kind != XTIROperandKindBlock
+        || [blocks indexOfObjectIdenticalTo:yes.blockRef] != (NSUInteger)contIdx)
+        return NO;
+    for (XTIRInsn* phi in H.phiNodes)
+        {
+        if (!phi.result)
+            continue;
+        XTIRValueId next = 0;
+        BOOL haveNext = NO;
+        for (NSUInteger k = 0; k + 1 < phi.operands.count; k += 2)
+            {
+            XTIROperand *bo = phi.operands[k], *vo = phi.operands[k + 1];
+            if (bo.kind == XTIROperandKindBlock && vo.kind == XTIROperandKindUse
+                && [blocks indexOfObjectIdenticalTo:bo.blockRef] == O.latch)
+                {
+                next = vo.valueId;
+                haveNext = YES;
+                }
+            }
+        if (!haveNext || next == phi.result.valueId)
+            continue;
+        XTIRInsn* nextDef = defOf[@(next)];
+        if (!nextDef || nextDef.opcode != XTIROpAdd || nextDef.operands.count != 2)
+            continue;
+        int64_t step = 0;
+        XTIROperand *a = nextDef.operands[0], *b = nextDef.operands[1];
+        BOOL isIV = (a.kind == XTIROperandKindUse && a.valueId == phi.result.valueId && resolveConst(defOf, b, &step))
+                    || (b.kind == XTIROperandKindUse && b.valueId == phi.result.valueId && resolveConst(defOf, a, &step));
+        if (!isIV)
+            continue;
+        for (XTIRInsn* insn in H.instructions)
+            {
+            if (insn.opcode != XTIROpICmp || insn.operands.count < 2 || !insn.result
+                || insn.result.valueId != c.valueId)
+                continue;
+            if (insn.operands[0].kind != XTIROperandKindUse || insn.operands[0].valueId != phi.result.valueId)
+                continue;
+            int64_t init = 0, bound = 0;
+            if (!resolveConst(defOf, [self seedOperandOf:phi predIdx:(NSUInteger)O.preheader blocks:blocks], &init))
+                continue;
+            if (!resolveConst(defOf, insn.operands[1], &bound))
+                continue;
+            if (computeTrip(init, step, bound, insn.predicate) >= 1)
+                return YES;
+            }
+        }
+    return NO;
+    }
+
 - (BOOL)tryHoistInnerLoop:(XTLRCLoop*)O
                     loops:(NSArray<XTLRCLoop*>*)loops
                        fn:(XTIRFunction*)fn
                    blocks:(NSArray<XTIRBlock*>*)blocks
                     preds:(NSArray<NSMutableArray<NSNumber*>*>*)preds
+                    defOf:(NSDictionary<NSNumber*, XTIRInsn*>*)defOf
                    defBlk:(NSDictionary<NSNumber*, NSNumber*>*)defBlk
     {
     if (O.preheader < 0)
@@ -451,6 +517,11 @@ static NSNumber* lrcAddrBaseSym(XTIROperand* addr,
             }
         }
     if (contIdx < 0)
+        return NO;
+    // The hoisted loop runs once, before O's test: right only when O runs at
+    // least once, which idempotence then makes the same as N times. A
+    // zero-trip O must not run it at all (#1012). As the port.
+    if (![self outerRunsOnce:O contIdx:contIdx blocks:blocks defOf:defOf])
         return NO;
 
     for (XTLRCLoop* L in loops)
