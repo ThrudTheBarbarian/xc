@@ -43,6 +43,7 @@ class LlvmReader
     Map* _globalElem;       // "@name" -> the IR type an AddrOf of it addresses (the element of an array)
     Map* _cpage;            // "@name" -> its bytes: a numeric array clang's half gives pages of its own (gpu-globals)
     Map* _negOf;            // a value read from `fneg x` -> x
+    Map* _fconstHex;        // a float constant's value -> its double's bits, 16 hex digits (operand)
     Map* _retTy;            // "@name" -> the function's IR return type
     bool _sawZext;          // the last skipAttrs() passed a `zeroext`
     bool _sawSret;          // ... or an `sret(T)`: the hidden result pointer
@@ -104,6 +105,7 @@ class LlvmReader
         _globalElem = new Map();
         _cpage = new Map();
         _negOf = new Map();
+        _fconstHex = new Map();
         _retTy = new Map();
         _defined = new Map();
         _structs = new Map();
@@ -2704,6 +2706,51 @@ class LlvmReader
         _readFns.add((Object*)name);
         }
 
+    // A multiply-add whose fused and unfused results are the same in every
+    // case, so that it need not be marked `contract`: one factor is +-1 (the
+    // product is exact), or one factor is +-2^k, k >= 1, and the addend is
+    // +-0 (the product is exact unless it overflows, and then both give the
+    // same infinity). perlin.cpp's `0.0f - 2.0f * v` reaches here as
+    // fmuladd(v, -2, 0): unmarked, it is a plain add that a select can
+    // compute after its branch (selectsSinkFirst).
+    final bool mulAddExact(IRValue* a, IRValue* b, IRValue* c)
+        {
+        u32 sa = scaleOfConst(a);
+        u32 sb = scaleOfConst(b);
+        if (sa == (u32)1 || sb == (u32)1)
+            return true;
+        if (sa == (u32)0 && sb == (u32)0)
+            return false;
+        String* hc = (String*)_fconstHex.get((Hashable*)c);
+        if (hc == (String*)0 || hc.byteLength() != (u32)16)
+            return false;
+        for (u32 k = (u32)1; k < (u32)16; k = k + (u32)1)
+            if (hc.byteAt(k) != (u8)'0')
+                return false;
+        return hc.byteAt((u32)0) == (u8)'0' || hc.byteAt((u32)0) == (u8)'8';
+        }
+
+    // A float constant's scale: 1 for +-1, 2 for +-2^k with k >= 1 (and
+    // finite), 0 for anything else or a value that is not a constant.
+    final u32 scaleOfConst(IRValue* v)
+        {
+        String* h = (String*)_fconstHex.get((Hashable*)v);
+        if (h == (String*)0 || h.byteLength() != (u32)16)
+            return (u32)0;
+        u32 e = (u32)0;
+        for (u32 k = (u32)0; k < (u32)3; k = k + (u32)1)
+            e = e * (u32)16 + (u32)LlvmReader.hexNibble(h.byteAt(k));
+        e = e & (u32)$7FF;
+        for (u32 k = (u32)3; k < (u32)16; k = k + (u32)1)
+            if (h.byteAt(k) != (u8)'0')
+                return (u32)0;
+        if (e == (u32)$3FF)
+            return (u32)1;
+        if (e > (u32)$3FF && e < (u32)$7FF)
+            return (u32)2;
+        return (u32)0;
+        }
+
     // clang's instcombine writes `(g & 1) != 0 ? 0 - u : u` as
     // `select (icmp eq (and g, 1), 0), u, (0 - u)`: the value worth computing
     // only when it is chosen is the false one. A float Select whose false
@@ -2739,6 +2786,8 @@ class LlvmReader
                 if (!n.isOp(opSelect) || n.res() == (IRValue*)0 || n.ops().count() != (u32)3
                     || !IRType.isFloat(n.res().ty()))
                     continue;
+                if (negArmAsSub(n, (u32)2, (u32)1, insns, uses, defs) || negArmAsSub(n, (u32)1, (u32)2, insns, uses, defs))
+                    i = insns.indexOf((Object*)n);
                 IROperand* c = (IROperand*)n.ops().get((u32)0);
                 IROperand* t = (IROperand*)n.ops().get((u32)1);
                 IROperand* f = (IROperand*)n.ops().get((u32)2);
@@ -2757,6 +2806,71 @@ class LlvmReader
                 n.ops().set((u32)2, (Object*)t);
                 }
             }
+        }
+
+    // clang folds the negation of `c ? 0 - K*x : K*x` into the constant: the
+    // one arm is K*x, the other x*(-K) + 0 (an fmuladd, mulAddExact). With
+    // K a power of two of at least one, x*(-K) + 0 is 0 - K*x in every case
+    // (the products are exact, and a zero product gives +0 both ways), so
+    // that arm is read as `0 - <the other arm>`, just before the select:
+    // one multiply, the other arm read twice, and the subtraction an arm
+    // the select can compute after its branch, as C's own select does.
+    // Both arms and the select in one block; arm `na` is the add, `nm` the
+    // multiply.
+    final bool negArmAsSub(IRInsn* sel, u32 na, u32 nm, Array* insns, Map* uses, Map* defs)
+        {
+        IROperand* oa = (IROperand*)sel.ops().get(na);
+        IROperand* om = (IROperand*)sel.ops().get(nm);
+        if (oa.kind() != (u8)OPK_USE || om.kind() != (u8)OPK_USE || oa.val() == (IRValue*)0 || om.val() == (IRValue*)0
+            || useCountOf(uses, oa.val()) != (i64)1)
+            return false;
+        IRInsn* add = (IRInsn*)defs.get((Hashable*)oa.val());
+        IRInsn* mul = (IRInsn*)defs.get((Hashable*)om.val());
+        if (add == (IRInsn*)0 || mul == (IRInsn*)0 || !add.isOp(opFAdd) || !mul.isOp(opFMul)
+            || add.pred() != (String*)0 || mul.pred() != (String*)0 || add.ops().count() != (u32)2 || mul.ops().count() != (u32)2)
+            return false;
+        if (insns.indexOf((Object*)add) >= insns.count() || insns.indexOf((Object*)mul) >= insns.count())
+            return false;
+        IROperand* p = (IROperand*)add.ops().get((u32)0);
+        IROperand* z = (IROperand*)add.ops().get((u32)1);
+        if (p.kind() != (u8)OPK_USE || p.val() == (IRValue*)0 || z.kind() != (u8)OPK_USE || z.val() == (IRValue*)0
+            || useCountOf(uses, p.val()) != (i64)1)
+            return false;
+        String* zh = (String*)_fconstHex.get((Hashable*)z.val());
+        if (zh == (String*)0 || !zh.equals(String.withCString("0000000000000000")))
+            return false;
+        IRInsn* nm2 = (IRInsn*)defs.get((Hashable*)p.val());
+        if (nm2 == (IRInsn*)0 || !nm2.isOp(opFMul) || nm2.pred() != (String*)0 || nm2.ops().count() != (u32)2
+            || insns.indexOf((Object*)nm2) >= insns.count())
+            return false;
+        // The same x, and constants K and -K, K a power of two >= 1.
+        IROperand* x1 = (IROperand*)nm2.ops().get((u32)0);
+        IROperand* k1 = (IROperand*)nm2.ops().get((u32)1);
+        IROperand* x2 = (IROperand*)mul.ops().get((u32)0);
+        IROperand* k2 = (IROperand*)mul.ops().get((u32)1);
+        if (x1.kind() != (u8)OPK_USE || x2.kind() != (u8)OPK_USE || x1.val() != x2.val()
+            || k1.kind() != (u8)OPK_USE || k2.kind() != (u8)OPK_USE)
+            return false;
+        String* h1 = (String*)_fconstHex.get((Hashable*)k1.val());
+        String* h2 = (String*)_fconstHex.get((Hashable*)k2.val());
+        if (h1 == (String*)0 || h2 == (String*)0 || scaleOfConst(k2.val()) == (u32)0
+            || h2.byteAt((u32)0) >= (u8)'8' || h1.byteLength() != (u32)16 || h2.byteLength() != (u32)16)
+            return false;
+        if ((u32)LlvmReader.hexNibble(h1.byteAt((u32)0)) != (u32)LlvmReader.hexNibble(h2.byteAt((u32)0)) + (u32)8)
+            return false;
+        if (!h1.substringFromByte((u32)1).equals(h2.substringFromByte((u32)1)))
+            return false;
+        IRInsn* sub = IRInsn.with(String.withCString("FSub"));
+        sub.setRes(add.res());
+        sub.add(IROperand.useVal(z.val()));
+        sub.add(IROperand.useVal(om.val()));
+        sub.copyDbg(add);
+        insns.remove((Object*)add);
+        insns.remove((Object*)nm2);
+        insns.insert(insns.indexOf((Object*)sel), (Object*)sub);
+        defs.set((Hashable*)add.res(), (Object*)sub);
+        uses.set((Hashable*)om.val(), (Object*)Number.with(useCountOf(uses, om.val()) + (i64)1));
+        return true;
         }
 
     static void noteSelUses(Array* list, Map* uses, Map* defs)
@@ -3145,7 +3259,10 @@ class LlvmReader
                 }
             // Lower-case digits, as the xc front end and the code generators
             // print a float constant (LLVM writes `0x3FE0...`).
-            return emit(String.withCString("Const"), t, IROperand.immF(hex.lowercased(), t), (IROperand*)0, (IROperand*)0);
+            String* lh = hex.lowercased();
+            IRValue* fv = emit(String.withCString("Const"), t, IROperand.immF(lh, t), (IROperand*)0, (IROperand*)0);
+            _fconstHex.set((Hashable*)fv, (Object*)lh);
+            return fv;
             }
         if (w.byteLength() > (u32)0 && (w.byteAt((u32)0) == (u8)'-' || (w.byteAt((u32)0) >= (u8)'0' && w.byteAt((u32)0) <= (u8)'9')))
             {
@@ -5130,6 +5247,9 @@ class LlvmReader
         if (callee.hasPrefix(String.withCString("@llvm.fmuladd.")) && args.count() == (u32)3)
             {
             String* fpred = _fuseMulAdd ? String.withCString("contract") : (String*)0;
+            if (fpred != (String*)0 && mulAddExact((IRValue*)args.get((u32)0), (IRValue*)args.get((u32)1),
+                                                   (IRValue*)args.get((u32)2)))
+                fpred = (String*)0;
             IRValue* p = emit(String.withCString("FMul"), rt, IROperand.useVal((IRValue*)args.get((u32)0)),
                               IROperand.useVal((IRValue*)args.get((u32)1)), (IROperand*)0);
             IRValue* addend = (IRValue*)args.get((u32)2);

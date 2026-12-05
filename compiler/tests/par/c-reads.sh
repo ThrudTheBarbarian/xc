@@ -128,7 +128,8 @@ done
 # selsink.cpp: clang's passes write `c ? 0 - u : u` as a select whose false
 # value is the subtraction; the reader turns it round, so the x86-64 code
 # computes the subtraction (and the division of the next select) only after
-# the select's branch. Every build prints clang++'s answer.
+# the select's branch. `c ? 0 - 2v : 2v` comes as fmuladd(v, -2, 0) and is
+# read as 0 - 2v, a second subtraction after its branch. Every build prints clang++'s answer.
 Q=tests/par/c-reads/selsink.cpp
 if clang++ --version >/dev/null 2>&1; then
     clang++ -O2 -o "$W/qref" "$Q" || { echo "FAIL c-reads: clang++ does not build selsink.cpp"; exit 1; }
@@ -144,6 +145,9 @@ if clang++ --version >/dev/null 2>&1; then
         for op in subss divss; do
             case " $sunk " in *" $op "*) ;; *) echo "FAIL c-reads: selsink.cpp's $op is not after its select's branch on x86-64 (sunk: $sunk)"; fail=1 ;; esac
         done
+        # Both negations: 0 - u, and 0 - 2 * v (from fmuladd(v, -2, 0)).
+        nsub=$(echo " $sunk " | tr ' ' '\n' | grep -c '^subss$')
+        [ "$nsub" -ge 2 ] || { echo "FAIL c-reads: selsink.cpp has $nsub subtraction(s) after a select's branch on x86-64, not 2 (sunk: $sunk)"; fail=1; }
     elif grep -q "needs that target's C headers" "$W/qb"; then
         echo "c-reads: no x86-64 C++ headers here; selsink.cpp's x86-64 code not checked"
     else
