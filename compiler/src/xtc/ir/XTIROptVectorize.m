@@ -127,6 +127,13 @@
 // product vector is uaddlp-widened into the u32 accumulator and reduced. Reuses
 // the widening-sum lowering with a VMul inserted before the widen.
 @property(nonatomic) BOOL isDotProduct;
+// A widening sum of a compare's 0/1 (`n += a[i] == k`): the ICmp of the
+// narrow load against a loop invariant, which applyWideningSum makes a VICmp
+// ANDed with 1 in the narrow lane. nil for a sum of the elements.
+@property(nonatomic, strong, nullable) XTIRInsn* wideCmp;
+/// C's widening of a byte or halfword read as i8/i16 (ZExt then And 255 or
+/// 65535): the And, dropped by the rewrite, the lanes being read unsigned.
+@property(nonatomic, strong, nullable) XTIRInsn* wideAnd;
 @property(nonatomic) XTIRValueId loadId2; // the second narrow Load result
 // A map over 16-bit float arrays (float sizes P1): FloatPack's unpack and f32
 // pack of f16 and bf16 become lane conversions. The lanes are 32-bit, so a
@@ -6975,7 +6982,11 @@ static BOOL vecInterleaveFits(XTIRFunction* fn, XTIRBlock* B, XTIRValueId vaccId
             else
                 accPhi = phi;
             }
-        if (!ivPhi || !accPhi || accPhi.result.type.kind != XTIRTypeKindU32)
+        // U32, or I32 (C's `unsigned`, read as I32, and an xc i32): an integer
+        // add wraps either way, so the lanes are summed as U32 and the total is
+        // cast back to the accumulator's type at the exit (#1000).
+        if (!ivPhi || !accPhi
+            || (accPhi.result.type.kind != XTIRTypeKindU32 && accPhi.result.type.kind != XTIRTypeKindI32))
             continue;
         XTIRValueId accId = accPhi.result.valueId;
         int64_t N = 0;
@@ -7023,16 +7034,83 @@ static BOOL vecInterleaveFits(XTIRFunction* fn, XTIRBlock* B, XTIRValueId vaccId
             continue;
         // elem = ZExt(load) — unsigned widening of a u8/u16 iv-indexed load.
         XTIRInsn* zx = defOf[@(elemOp.valueId)];
-        if (!zx || zx.opcode != XTIROpZExt || defBlk[@(elemOp.valueId)] != B ||
+        // C's `(unsigned)c` of an unsigned char clang reads as i8: ZExt then
+        // And 255 (65535 for a halfword). The And is the zero extension the
+        // narrow lane already is, so the element is the ZExt, read as
+        // unsigned lanes. As the port's vecWidenElem.
+        XTIRInsn* wand = nil;
+        if (zx && zx.opcode == XTIROpAnd && zx.operands.count == 2 && defBlk[@(elemOp.valueId)] == B)
+            {
+            XTIROperand* a0 = zx.operands[0];
+            XTIROperand* a1 = zx.operands[1];
+            XTIROperand* zop = a0.kind == XTIROperandKindUse ? a0 : a1;
+            XTIROperand* mop = a0.kind == XTIROperandKindUse ? a1 : a0;
+            XTIRInsn* inner = (zop.kind == XTIROperandKindUse && defBlk[@(zop.valueId)] == B) ? defOf[@(zop.valueId)] : nil;
+            if (mop.kind == XTIROperandKindImmI && inner && inner.opcode == XTIROpZExt && inner.operands.count == 1
+                && [uses countForObject:@(zop.valueId)] == 1 && inner.operands[0].kind == XTIROperandKindUse)
+                {
+                XTIRValue* sv = [fn valueForId:inner.operands[0].valueId];
+                XTIRTypeKind sk = sv ? sv.type.kind : XTIRTypeKindVoid;
+                if ((sk == XTIRTypeKindI8 && mop.intValue == 255) || (sk == XTIRTypeKindI16 && mop.intValue == 65535))
+                    {
+                    wand = zx;
+                    zx = inner;
+                    }
+                }
+            }
+        if (!zx || zx.opcode != XTIROpZExt || (!wand && defBlk[@(elemOp.valueId)] != B) ||
             zx.operands.count < 1 || zx.operands[0].kind != XTIROperandKindUse)
             continue;
         XTIRInsn* load = defOf[@(zx.operands[0].valueId)];
-        if (!load || load.opcode != XTIROpLoad || !load.result || defBlk[@(load.result.valueId)] != B ||
-            load.operands.count < 1 || load.operands[0].kind != XTIROperandKindUse)
+        if (!load || !load.result || defBlk[@(load.result.valueId)] != B)
+            continue;
+        // A count (`n += a[i] == k`, C's `c += s[i] == ','`): the ZExt widens
+        // an ICmp of the narrow load against a loop invariant -- an immediate,
+        // a Const, or a value defined outside the loop. Signed lanes are fine
+        // there, as the compare carries its own predicate and the sum adds
+        // only its 0/1.
+        XTIRInsn* wcmp = nil;
+        if (load.opcode == XTIROpICmp && load.operands.count >= 2)
+            {
+            XTIRInsn* cmp = load;
+            if ([uses countForObject:@(cmp.result.valueId)] != 1)
+                continue;
+            XTIRInsn* (^defIn)(XTIROperand*) = ^XTIRInsn*(XTIROperand* o) {
+              if (o.kind != XTIROperandKindUse || defBlk[@(o.valueId)] != B)
+                  return (XTIRInsn*)nil;
+              return defOf[@(o.valueId)];
+            };
+            XTIRInsn* l0 = defIn(cmp.operands[0]);
+            XTIRInsn* l1 = defIn(cmp.operands[1]);
+            BOOL is0 = l0 && l0.opcode == XTIROpLoad;
+            BOOL is1 = l1 && l1.opcode == XTIROpLoad;
+            if (is0 == is1)
+                continue;
+            load = is0 ? l0 : l1;
+            XTIROperand* k = is0 ? cmp.operands[1] : cmp.operands[0];
+            BOOL inv = NO;
+            if (k.kind == XTIROperandKindImmI)
+                inv = YES;
+            else if (k.kind == XTIROperandKindUse)
+                {
+                XTIRInsn* kd = defOf[@(k.valueId)];
+                XTIRBlock* kb = defBlk[@(k.valueId)];
+                inv = (kd && kd.opcode == XTIROpConst) || !kb || (kb != B && kb != H);
+                }
+            if (!inv)
+                continue;
+            wcmp = cmp;
+            }
+        if (load.opcode != XTIROpLoad || !load.result || load.operands.count < 1 ||
+            load.operands[0].kind != XTIROperandKindUse)
             continue;
         XTIRType* lt = load.result.type;
-        if (!lt || !(lt.kind == XTIRTypeKindU8 || lt.kind == XTIRTypeKindU16))
+        BOOL viaAnd = wand && !wcmp;
+        if (!lt || !(lt.kind == XTIRTypeKindU8 || lt.kind == XTIRTypeKindU16
+                     || ((wcmp || viaAnd) && (lt.kind == XTIRTypeKindI8 || lt.kind == XTIRTypeKindI16))))
             continue;
+        if (wand)
+            lt = (lt.kind == XTIRTypeKindI8) ? [XTIRType u8Type] : [XTIRType u16Type];
         XTIRInsn* ea = defOf[@(load.operands[0].valueId)];
         if (!ea || ea.opcode != XTIROpElementAddr || ea.operands.count < 2 ||
             ea.operands[1].kind != XTIROperandKindUse || ea.operands[1].valueId != ivId)
@@ -7069,7 +7147,8 @@ static BOOL vecInterleaveFits(XTIRFunction* fn, XTIRBlock* B, XTIRValueId vaccId
         BOOL ok = YES;
         for (XTIRInsn* insn in B.instructions)
             {
-            if (insn == accNext || insn == ivNext || insn == zx || insn == load)
+            if (insn == accNext || insn == ivNext || insn == zx || insn == load || (wcmp && insn == wcmp)
+                || (wand && insn == wand))
                 continue;
             XTIROpcode op = insn.opcode;
             if (op == XTIROpAddrOf || op == XTIROpElementAddr || op == XTIROpConst ||
@@ -7180,6 +7259,8 @@ static BOOL vecInterleaveFits(XTIRFunction* fn, XTIRBlock* B, XTIRValueId vaccId
         c.isWideningSum = YES;
         c.loadLaneType = lt;
         c.loadId = load.result.valueId;
+        c.wideCmp = wcmp;
+        c.wideAnd = wand;
         c.epiN = N;
         c.epiM = epiM_;
         c.needsEpilogue = (runtimeTrip || epiM_ != N);
@@ -7248,7 +7329,7 @@ static BOOL vecInterleaveFits(XTIRFunction* fn, XTIRBlock* B, XTIRValueId vaccId
                 mulId = insn.result.valueId;
                 break;
                 }
-    XTIRValueId zxSrc = isDot ? mulId : c.loadId;
+    XTIRValueId zxSrc = isDot ? mulId : (c.wideCmp ? c.wideCmp.result.valueId : c.loadId);
 
     XTIRValue* vacc = newVal(accVecTy);
     NSMutableArray<XTIRInsn*>* nb = [NSMutableArray array];
@@ -7257,6 +7338,10 @@ static BOOL vecInterleaveFits(XTIRFunction* fn, XTIRBlock* B, XTIRValueId vaccId
         {
         if (insn == c.accNext)
             continue; // scalar accumulate (replaced)
+        if (c.wideCmp && insn == c.wideCmp)
+            continue; // a count's compare (→ VICmp)
+        if (c.wideAnd && insn == c.wideAnd)
+            continue; // C's And 255 after a byte's ZExt: the lanes are unsigned
         if (isDot && insn.result && insn.result.valueId == mulId)
             continue; // scalar mul → VMul
         if (insn.result && (insn.result.valueId == c.loadId ||
@@ -7293,6 +7378,55 @@ static BOOL vecInterleaveFits(XTIRFunction* fn, XTIRBlock* B, XTIRValueId vaccId
                                                           [XTIROperand useWithValueId:vload2.valueId] ]
                                                 dbgLoc:nil]];
         cur = vprod;
+        }
+    // A count: VICmp of the loaded vector and the splatted invariant (the
+    // compare's own operand order and predicate), ANDed with a splat of 1, so
+    // each lane is the 0 or 1 the scalar ZExt gave. The splats go to the
+    // preheader.
+    if (c.wideCmp)
+        {
+        XTIRInsn* cmp = c.wideCmp;
+        XTIRType* lt = c.loadLaneType;
+        NSMutableDictionary<NSNumber*, XTIRInsn*>* cdef = [NSMutableDictionary dictionary];
+        for (XTIRBlock* bb in fn.blocks)
+            for (XTIRInsn* i in bb.instructions)
+                if (i.result)
+                    cdef[@(i.result.valueId)] = i;
+        XTIROperand* (^phSplat)(XTIROperand*) = ^XTIROperand*(XTIROperand* op) {
+          XTIROperand* scalar = op;
+          int64_t kv;
+          if (resolveConstInt(op, cdef, &kv))
+              {
+              XTIRValue* cst = newVal(lt);
+              [PH.instructions addObject:[[XTIRInsn alloc] initWithOpcode:XTIROpConst
+                                                                   result:cst
+                                                                 operands:@[ [XTIROperand immIWithType:lt value:(int64_t)(int32_t)kv] ]
+                                                                   dbgLoc:nil]];
+              scalar = [XTIROperand useWithValueId:cst.valueId];
+              }
+          XTIRValue* sp = newVal(loadVecTy);
+          [PH.instructions addObject:[[XTIRInsn alloc] initWithOpcode:XTIROpVSplat
+                                                               result:sp
+                                                             operands:@[ scalar ]
+                                                               dbgLoc:nil]];
+          return [XTIROperand useWithValueId:sp.valueId];
+        };
+        BOOL loadFirst = cmp.operands[0].kind == XTIROperandKindUse && cmp.operands[0].valueId == c.loadId;
+        XTIROperand* k = phSplat(loadFirst ? cmp.operands[1] : cmp.operands[0]);
+        XTIROperand* vl = [XTIROperand useWithValueId:vload.valueId];
+        XTIRValue* vmask = newVal(loadVecTy);
+        [nb addObject:[[XTIRInsn alloc] initWithOpcode:XTIROpVICmp
+                                                result:vmask
+                                              operands:(loadFirst ? @[ vl, k ] : @[ k, vl ])
+                                             predicate:cmp.predicate
+                                                dbgLoc:cmp.dbgLoc]];
+        XTIROperand* one = phSplat([XTIROperand immIWithType:lt value:1]);
+        XTIRValue* vinc = newVal(loadVecTy);
+        [nb addObject:[[XTIRInsn alloc] initWithOpcode:XTIROpVAnd
+                                                result:vinc
+                                              operands:@[ [XTIROperand useWithValueId:vmask.valueId], one ]
+                                                dbgLoc:nil]];
+        cur = vinc;
         }
     // Widen the (product) lanes up to u32 with uaddlp, then accumulate.
     XTIRType* curLane = c.loadLaneType;
@@ -7364,6 +7498,17 @@ static BOOL vecInterleaveFits(XTIRFunction* fn, XTIRBlock* B, XTIRValueId vaccId
                                                 operands:@[ [XTIROperand useWithValueId:red.valueId], c.seedOp ]
                                                   dbgLoc:nil]];
         outId = withSeed.valueId;
+        }
+    // An I32 accumulator takes the U32 total back as its own type, so what
+    // reads it after the loop reads an I32 as before.
+    if (c.accPhi.result.type.kind == XTIRTypeKindI32)
+        {
+        XTIRValue* asAcc = newVal(c.accPhi.result.type);
+        [head addObject:[[XTIRInsn alloc] initWithOpcode:XTIROpBitcast
+                                                  result:asAcc
+                                                operands:@[ [XTIROperand useWithValueId:outId] ]
+                                                  dbgLoc:nil]];
+        outId = asAcc.valueId;
         }
     // Epilogue, part 2: the horizontal add lands in a landing pad between the
     // vector loop and the remainder, because the remainder's accumulator starts

@@ -2109,6 +2109,10 @@
             IRInsn* n = (IRInsn*)B.insns().get(i);
             if (n == c.accNext())
                 continue; // the scalar accumulate goes
+            if (n == c.wCmp())
+                continue; // a count's compare: → VICmp
+            if (n == c.wAnd())
+                continue; // C's And 255 after a byte's ZExt: the lanes are unsigned
             if (c.isDot() && n.res() != (IRValue*)0 && n.res() == mul)
                 continue; // → VMul
             if (n.res() != (IRValue*)0 && (n.res() == c.load() || (c.isDot() && n.res() == c.load2())))

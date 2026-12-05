@@ -1598,6 +1598,30 @@ class OptProfile
         _load2 = l2;
         _isDot = dot;
         }
+    // A widening sum of a compare's 0/1 (`n += a[i] == k`): the ICmp of the
+    // narrow load against a loop invariant, which the rewrite makes a VICmp
+    // ANDed with 1 in the narrow lane. 0 for a sum of the elements.
+    IRInsn* _wCmp;
+    IRInsn* wCmp(void)
+        {
+        return _wCmp;
+        }
+    void setWCmp(IRInsn* c)
+        {
+        _wCmp = c;
+        }
+    // C's widening of a byte or halfword that clang reads as i8/i16 (`zext
+    // i8`, read as ZExt then And 255): the And, which the rewrite drops, the
+    // lanes being read unsigned. 0 for an element that is a plain ZExt.
+    IRInsn* _wAnd;
+    IRInsn* wAnd(void)
+        {
+        return _wAnd;
+        }
+    void setWAnd(IRInsn* a)
+        {
+        _wAnd = a;
+        }
     }
 
     // A recognised single-block-body VARIABLE-trip loop. Unlike the const-trip
@@ -2479,6 +2503,8 @@ class BeFact : Object
     IROperand* _vrBoundOp; // that bound, when it is
     IRInsn* _vrAccNext;    // vecWidenElem's: the accumulator's add ...
     IROperand* _vrElemOp;  // ... and the element it adds
+    IRInsn* _vrWCmp;       // vecWidenLoad's: the compare of a counted sum, or 0
+    IRInsn* _vrWAnd;       // vecWidenElem's: the And 255/65535 after a ZExt of an I8/I16, or 0
 
     // The vectorised body: loads become VLoad, stores VStore, elementwise
     // arithmetic its vector opcode, and the induction variable steps by the

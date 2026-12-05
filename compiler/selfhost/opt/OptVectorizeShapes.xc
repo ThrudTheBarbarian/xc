@@ -1691,9 +1691,12 @@
         if (!vecReduxShape(H, defOf, defBlk))
             return (VecCand*)0;
         IRValue* acc = _vrAccPhi.res();
-        // The accumulator is unsigned 32-bit — that is what makes the widening
-        // regrouping sound.
-        if (!IRType.is(acc.ty(), tyU32))
+        // The accumulator is 32-bit and wraps — that is what makes the
+        // widening regrouping sound. U32, or I32 (C's `unsigned`, read as I32,
+        // and an xc i32): an integer add wraps either way, so the lanes are
+        // summed as U32 and the total is the I32's bits (vecReduxExit casts
+        // it back, #1000).
+        if (!IRType.is(acc.ty(), tyU32) && !IRType.is(acc.ty(), tyI32))
             return (VecCand*)0;
         IRInsn* zx = vecWidenElem(defOf, defBlk, uses);
         if (zx == (IRInsn*)0)
@@ -1703,25 +1706,13 @@
         IRBlock* B = _vrB;
         IRValue* iv = _vrIv;
 
-        // The element is ZExt(load) — an unsigned widening of a narrow,
-        // iv-indexed load that feeds nothing else.
-        IROperand* zs = (IROperand*)zx.ops().get((u32)0);
-        if (zs.kind() != (u8)OPK_USE)
-            return (VecCand*)0;
-        Object* lo = defOf.get((Hashable*)zs.val());
-        Object* lb = defBlk.get((Hashable*)zs.val());
-        if (lo == (Object*)0 || lb == (Object*)0 || (IRBlock*)lb != B)
-            return (VecCand*)0;
-        IRInsn* load = (IRInsn*)lo;
-        if (!load.isOp(opLoad) || load.res() == (IRValue*)0 || load.ops().count() < 1)
+        IRInsn* load = vecWidenLoad(zx, H, defOf, defBlk, uses);
+        if (load == (IRInsn*)0 || countOf(uses, elemOp.val()) != (u32)1)
             return (VecCand*)0;
         String* lt = load.res().ty();
-        if (lt == (String*)0 || (!IRType.is(lt, tyU8) && !IRType.is(lt, tyU16)))
-            return (VecCand*)0;
-        if (!self.vecIsElemAddr((IROperand*)load.ops().get((u32)0), iv, defOf))
-            return (VecCand*)0;
-        if (countOf(uses, elemOp.val()) != (u32)1 || self.countOf(uses, load.res()) != (u32)1)
-            return (VecCand*)0;
+        IRInsn* wand = _vrWAnd;
+        if (wand != (IRInsn*)0)
+            lt = String.withCString(IRType.is(lt, tyI8) ? "U8" : "U16");
 
         IRInsn* ivNext = vecReduxStep(accNext, defOf);
         if (ivNext == (IRInsn*)0)
@@ -1731,6 +1722,11 @@
         known.add((Object*)ivNext);
         known.add((Object*)zx);
         known.add((Object*)load);
+        IRInsn* wcmp = _vrWCmp;
+        if (wcmp != (IRInsn*)0)
+            known.add((Object*)wcmp);
+        if (wand != (IRInsn*)0)
+            known.add((Object*)wand);
         if (!vecBodyClean(fn, H, B, known, acc, accNext, iv))
             return (VecCand*)0;
         // The preheader as vecDotAt finds it: the header's one outside
@@ -1738,8 +1734,90 @@
         IRBlock* PH = self.vecHeaderPred(fn, H, B);
         if (PH == (IRBlock*)0)
             return (VecCand*)0;
-        return vecWidenCand(H, ivNext, accNext, elemOp, lt, load.res(), (IRValue*)0, false,
-                            PH, defBlk);
+        VecCand* c = vecWidenCand(H, ivNext, accNext, elemOp, lt, load.res(), (IRValue*)0, false,
+                                  PH, defBlk);
+        if (c != (VecCand*)0)
+            {
+            c.setWCmp(wcmp);
+            c.setWAnd(wand);
+            }
+        return c;
+        }
+
+    // The narrow, iv-indexed load a widening sum adds, feeding nothing else:
+    // the ZExt's own operand (u8 or u16), or, for a count (`n += a[i] == k`,
+    // C's `c += s[i] == ','`), one side of the ICmp the ZExt widens, the other
+    // side loop-invariant: a constant, or a value defined before the loop.
+    // Signed lanes are fine there, as the compare carries its own predicate
+    // and the sum adds only its 0/1. _vrWCmp is the compare, or 0.
+    final IRInsn* vecWidenLoad(IRInsn* zx, IRBlock* H, Map* defOf, Map* defBlk, Map* uses)
+        {
+        _vrWCmp = (IRInsn*)0;
+        IROperand* zs = (IROperand*)zx.ops().get((u32)0);
+        IRInsn* load = vecWidenDefIn(zs, defOf, defBlk);
+        if (load == (IRInsn*)0)
+            return (IRInsn*)0;
+        bool narrowSigned = false;
+        if (load.isOp(opICmp) && load.ops().count() >= (u32)2 && load.pred() != (String*)0)
+            {
+            IRInsn* cmp = load;
+            if (countOf(uses, cmp.res()) != (u32)1)
+                return (IRInsn*)0;
+            IROperand* c0 = (IROperand*)cmp.ops().get((u32)0);
+            IROperand* c1 = (IROperand*)cmp.ops().get((u32)1);
+            IRInsn* l0 = vecWidenDefIn(c0, defOf, defBlk);
+            IRInsn* l1 = vecWidenDefIn(c1, defOf, defBlk);
+            bool is0 = l0 != (IRInsn*)0 && l0.isOp(opLoad);
+            bool is1 = l1 != (IRInsn*)0 && l1.isOp(opLoad);
+            if (is0 == is1)
+                return (IRInsn*)0;
+            load = is0 ? l0 : l1;
+            if (!vecWidenInvariant(is0 ? c1 : c0, H, defOf, defBlk))
+                return (IRInsn*)0;
+            _vrWCmp = cmp;
+            narrowSigned = true;
+            }
+        if (!load.isOp(opLoad) || load.res() == (IRValue*)0 || load.ops().count() < 1)
+            return (IRInsn*)0;
+        String* lt = load.res().ty();
+        if (lt == (String*)0)
+            return (IRInsn*)0;
+        bool viaAnd = _vrWAnd != (IRInsn*)0 && _vrWCmp == (IRInsn*)0;
+        if (!IRType.is(lt, tyU8) && !IRType.is(lt, tyU16)
+            && !((narrowSigned || viaAnd) && (IRType.is(lt, tyI8) || IRType.is(lt, tyI16))))
+            return (IRInsn*)0;
+        if (!self.vecIsElemAddr((IROperand*)load.ops().get((u32)0), _vrIv, defOf))
+            return (IRInsn*)0;
+        if (self.countOf(uses, load.res()) != (u32)1)
+            return (IRInsn*)0;
+        return load;
+        }
+
+    // The instruction defining a use operand in the body, else 0.
+    final IRInsn* vecWidenDefIn(IROperand* o, Map* defOf, Map* defBlk)
+        {
+        if (o.kind() != (u8)OPK_USE)
+            return (IRInsn*)0;
+        Object* d = defOf.get((Hashable*)o.val());
+        Object* b = defBlk.get((Hashable*)o.val());
+        if (d == (Object*)0 || b == (Object*)0 || (IRBlock*)b != _vrB)
+            return (IRInsn*)0;
+        return (IRInsn*)d;
+        }
+
+    // A compare's other side: an immediate, a Const, or a value defined
+    // outside the loop (a parameter has no definition).
+    final bool vecWidenInvariant(IROperand* o, IRBlock* H, Map* defOf, Map* defBlk)
+        {
+        if (o.kind() == (u8)OPK_IMMI)
+            return true;
+        if (o.kind() != (u8)OPK_USE)
+            return false;
+        Object* d = defOf.get((Hashable*)o.val());
+        if (d != (Object*)0 && ((IRInsn*)d).isOp(opConst))
+            return true;
+        Object* b = defBlk.get((Hashable*)o.val());
+        return b == (Object*)0 || ((IRBlock*)b != _vrB && (IRBlock*)b != H);
         }
 
     // The accumulator's add in the body, the element it adds, and the ZExt
@@ -1776,6 +1854,31 @@
         if (zo == (Object*)0 || zb == (Object*)0 || (IRBlock*)zb != B)
             return (IRInsn*)0;
         IRInsn* zx = (IRInsn*)zo;
+        // C's `(unsigned)c` of an unsigned char that clang reads as i8: ZExt
+        // then And 255 (65535 for a halfword). The And is the zero extension
+        // the narrow lane already is, so the element is the ZExt, read as
+        // unsigned lanes (vecWidenLoad).
+        _vrWAnd = (IRInsn*)0;
+        if (zx.isOp(opAnd) && zx.ops().count() == (u32)2)
+            {
+            IROperand* a0 = (IROperand*)zx.ops().get((u32)0);
+            IROperand* a1 = (IROperand*)zx.ops().get((u32)1);
+            IROperand* zop = a0.kind() == (u8)OPK_USE ? a0 : a1;
+            IROperand* mop = a0.kind() == (u8)OPK_USE ? a1 : a0;
+            IRInsn* inner = vecWidenDefIn(zop, defOf, defBlk);
+            if (mop.kind() == (u8)OPK_IMMI && inner != (IRInsn*)0 && inner.isOp(opZExt) && inner.ops().count() == (u32)1
+                && self.countOf(uses, zop.val()) == (u32)1)
+                {
+                IROperand* src = (IROperand*)inner.ops().get((u32)0);
+                String* st = (src.kind() == (u8)OPK_USE && src.val() != (IRValue*)0) ? src.val().ty() : (String*)0;
+                if (st != (String*)0 && ((IRType.is(st, tyI8) && mop.imm() == (i64)255)
+                                         || (IRType.is(st, tyI16) && mop.imm() == (i64)65535)))
+                    {
+                    _vrWAnd = zx;
+                    zx = inner;
+                    }
+                }
+            }
         if (!zx.isOp(opZExt) || zx.ops().count() < (u32)1)
             return (IRInsn*)0;
         _vrAccNext = accNext;
@@ -2687,7 +2790,7 @@
                     }
                 }
             }
-        IRValue* zxSrc = c.isDot() ? mul : c.load();
+        IRValue* zxSrc = c.isDot() ? mul : (c.wCmp() != (IRInsn*)0 ? c.wCmp().res() : c.load());
 
         IRValue* vacc = new IRValue(accVecTy);
         Array* nb = new Array();
@@ -2712,6 +2815,8 @@
             nb.add((Object*)vm);
             cur = vprod;
             }
+        if (c.wCmp() != (IRInsn*)0)
+            cur = vecWidenMask(fn, c, PH, vload, loadVecTy, nb);
         // Fold the lanes up to u32, one pairwise widening at a time.
         String* curLane = c.loadLaneTy();
         while (IRType.bytes(curLane) < (u32)4)
@@ -2748,6 +2853,44 @@
         self.vecZeroSeedPhi(c, H, B, PH, accVecTy, u32t, vacc, vnext);
         vecReduxExit(fn, c, vacc);
         _vecSplatPH = (IRBlock*)0;
+        }
+
+    // A counted sum's element in the narrow lane: VICmp of the loaded vector
+    // and the splatted invariant (the compare's own operand order and
+    // predicate), ANDed with a splat of 1, so each lane is the 0 or 1 the
+    // scalar ZExt gave. The splats go to the preheader.
+    final IRValue* vecWidenMask(IRFunc* fn, VecCand* c, IRBlock* PH, IRValue* vload, String* loadVecTy, Array* nb)
+        {
+        IRInsn* cmp = c.wCmp();
+        String* lt = c.loadLaneTy();
+        Map* defOf = new Map();
+        Map* defBlk = new Map();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            self.vecNoteDefs(defOf, defBlk, bb.phis(), bb);
+            self.vecNoteDefs(defOf, defBlk, bb.insns(), bb);
+            }
+        IROperand* o0 = (IROperand*)cmp.ops().get((u32)0);
+        IROperand* o1 = (IROperand*)cmp.ops().get((u32)1);
+        bool loadFirst = o0.kind() == (u8)OPK_USE && o0.val() == c.load();
+        IROperand* k = self.vecCountSplatPH(PH, loadFirst ? o1 : o0, lt, loadVecTy, defOf);
+        IRValue* vmask = new IRValue(loadVecTy);
+        IRInsn* vic = IRInsn.with(String.withCString("VICmp"));
+        vic.setRes(vmask);
+        vic.add(loadFirst ? IROperand.useVal(vload) : k);
+        vic.add(loadFirst ? k : IROperand.useVal(vload));
+        vic.setPred(cmp.pred());
+        vic.copyDbg(cmp);
+        nb.add((Object*)vic);
+        IROperand* one = self.vecCountSplatPH(PH, IROperand.immI((i32)1, lt), lt, loadVecTy, defOf);
+        IRValue* vinc = new IRValue(loadVecTy);
+        IRInsn* va = IRInsn.with(String.withCString("VAnd"));
+        va.setRes(vinc);
+        va.add(IROperand.useVal(vmask));
+        va.add(one);
+        nb.add((Object*)va);
+        return vinc;
         }
 
     // The min/max rewrite. The diamond collapses to a single straight-line
@@ -2883,6 +3026,19 @@
             ai.add(c.seed());
             head.add((Object*)ai);
             outV = withInit;
+            }
+        // A widening sum's lanes are U32; an I32 accumulator takes the total
+        // back as its own type, so what reads it after the loop (a signed
+        // compare, a division) reads an I32 as before.
+        if (c.acc().ty() != (String*)0 && c.laneTy() != (String*)0 && !c.acc().ty().equals(c.laneTy())
+            && IRType.is(c.acc().ty(), tyI32) && IRType.is(c.laneTy(), tyU32))
+            {
+            IRValue* asAcc = new IRValue(c.acc().ty());
+            IRInsn* bc = IRInsn.with(String.withCString("Bitcast"));
+            bc.setRes(asAcc);
+            bc.add(IROperand.useVal(outV));
+            head.add((Object*)bc);
+            outV = asAcc;
             }
         IRValue* finalV = outV;
         if (c.needEpi())
