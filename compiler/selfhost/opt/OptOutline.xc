@@ -6734,6 +6734,27 @@
         if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
             return (IRValue*)0;
         IRInsn* d = (IRInsn*)defOf.get((Hashable*)o.val());
+        // A zero-extension masked with all of the narrow value's bits
+        // (And(ZExt(v), #255) for a byte) is still that zero-extension.
+        if (d != (IRInsn*)0 && d.isOp(opAnd) && d.ops().count() == (u32)2)
+            {
+            for (u32 j = (u32)0; j < (u32)2; j = j + (u32)1)
+                {
+                i64 mk = (i64)0;
+                IROperand* zo = (IROperand*)d.ops().get((u32)1 - j);
+                IRInsn* z = zo.kind() == (u8)OPK_USE ? (IRInsn*)defOf.get((Hashable*)zo.val()) : (IRInsn*)0;
+                if (z == (IRInsn*)0 || !z.isOp(opZExt) || z.ops().count() != (u32)1
+                    || ((IROperand*)z.ops().get((u32)0)).kind() != (u8)OPK_USE
+                    || !self.constValue(defOf, (IROperand*)d.ops().get(j), &mk))
+                    continue;
+                i64 w = ppIntBytes(((IROperand*)z.ops().get((u32)0)).val().ty());
+                if (w > (i64)0 && w < (i64)8 && mk == ((i64)1 << (w * (i64)8)) - (i64)1)
+                    {
+                    d = z;
+                    break;
+                    }
+                }
+            }
         if (d != (IRInsn*)0 && (d.isOp(opZExt) || d.isOp(opSExt)) && d.ops().count() == (u32)1
             && ((IROperand*)d.ops().get((u32)0)).kind() == (u8)OPK_USE)
             {
