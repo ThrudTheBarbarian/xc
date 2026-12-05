@@ -1071,6 +1071,8 @@
             self.seed(m, reachable, work, String.withCString("ParFnChunk$fixRange"));
             self.seed(m, reachable, work, String.withCString("ParFnChunk$arrNew"));
             self.seed(m, reachable, work, String.withCString("ParFnChunk$arrMerge"));
+            // A min or max array reduction's copies start from its identity (#143).
+            self.seed(m, reachable, work, String.withCString("ParFnChunk$arrNewFor"));
             self.seed(m, reachable, work, String.withCString("parSameName"));
             self.seed(m, reachable, work, String.withCString("Par$spanOf"));
             }
