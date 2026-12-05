@@ -893,7 +893,7 @@
     final bool spvArrTg(i64 k)
         {
         String* w = (String*)_mArrRed.get((Hashable*)String.withI64(k));
-        return w != (String*)0 && w.byteLength() > (u32)2 && self.mslArrNum(w, (u32)2) * (i64)4 <= (i64)16384;
+        return w != (String*)0 && w.byteLength() > (u32)2 && self.mslArrElems(w) * (i64)4 <= (i64)16384;
         }
 
     // The workgroup copies of the arrays spvArrTg takes (#143): part 1 fills
@@ -917,7 +917,7 @@
             if (_mArrUsed.get((Hashable*)String.withI64((i64)k)) == (Object*)0 || !spvArrTg((i64)k))
                 continue;
             String* aw = (String*)_mArrRed.get((Hashable*)String.withI64((i64)k));
-            u32 n = (u32)self.mslArrNum(aw, (u32)2);
+            u32 n = (u32)self.mslArrElems(aw);
             String* pe = self.mslPointee(_mObj.typeAt(k));
             u32 et = spvType(pe);
             String* wkey = spvS("w"); wkey.append(String.withU32(k));
@@ -985,6 +985,9 @@
     final bool spvArrStore(IRInsn* st)
         {
         String* w = (String*)_mArrRed.get((Hashable*)String.withI64(_mArrK));
+        // A min or max has no Vulkan form yet (#143): the block stays on the CPU.
+        if (self.mslArrIsMinMax(_mArrK))
+            return false;
         IROperand* a = (IROperand*)st.ops().get((u32)0);
         if (w == (String*)0 || a.kind() != (u8)OPK_USE || a.val() == (IRValue*)0)
             return false;
@@ -1028,7 +1031,7 @@
             {
             if (res != (IRValue*)0 && _mArrSkip.get((Hashable*)self.mslKey(res)) != (Object*)0)
                 return true;
-            if (o == opStore && self.mslArrMatch(ip))
+            if (o == opStore && (self.mslArrMatch(ip) || self.mslArrMinMaxStore(ip)))
                 return spvArrStore(ip);
             }
         // A value nothing reads, from an instruction with no other effect.
@@ -2375,7 +2378,7 @@
                 }
             meta.appendCString(" arr="); meta.append(String.withU32(_mObj.offsetAt(k))); meta.appendCString(":");
             bool tg = spvArrTg((i64)k);
-            meta.append(String.withI64(self.mslArrNum(aw, (u32)2) * (i64)4)); meta.appendCString(tg ? ":1" : ":0");
+            meta.append(String.withI64(self.mslArrElems(aw) * (i64)4)); meta.appendCString(tg ? ":1" : ":0");
             u32 av = spvBuffer(et, (u32)4, binding);
             binding = binding + (u32)1;
             String* akey = spvS("a");
@@ -2385,7 +2388,7 @@
             if (tg)
                 {
                 // The workgroup's copy of the array.
-                u32 nArr = m.u32c((u32)self.mslArrNum(aw, (u32)2));
+                u32 nArr = m.u32c((u32)self.mslArrElems(aw));
                 String* tkey = spvS("arrtg_");
                 tkey.append(String.withU32(et)); tkey.appendCString("_"); tkey.append(String.withU32(nArr));
                 u32 arrT = m.cached(tkey, (u32)SPV_TYPEARRAY, spvA2(et, nArr), true);
