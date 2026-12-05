@@ -646,7 +646,7 @@
     final bool wgArrTg(i64 k)
         {
         String* w = (String*)_mArrRed.get((Hashable*)String.withI64(k));
-        return w != (String*)0 && w.byteLength() > (u32)2 && self.mslArrNum(w, (u32)2) * (i64)4 <= (i64)16384;
+        return w != (String*)0 && w.byteLength() > (u32)2 && self.mslArrElems(w) * (i64)4 <= (i64)16384;
         }
 
     // The atomic that folds a value into an element for an operator.
@@ -661,6 +661,9 @@
     final bool wgArrStore(IRInsn* st)
         {
         String* w = (String*)_mArrRed.get((Hashable*)String.withI64(_mArrK));
+        // A min or max has no WebGPU form yet (#143): the block stays on the CPU.
+        if (self.mslArrIsMinMax(_mArrK))
+            return false;
         IROperand* a = (IROperand*)st.ops().get((u32)0);
         if (w == (String*)0 || a.kind() != (u8)OPK_USE || a.val() == (IRValue*)0)
             return false;
@@ -687,7 +690,7 @@
             {
             if (res != (IRValue*)0 && _mArrSkip.get((Hashable*)self.mslKey(res)) != (Object*)0)
                 return true;
-            if (o == opStore && self.mslArrMatch(ip))
+            if (o == opStore && (self.mslArrMatch(ip) || self.mslArrMinMaxStore(ip)))
                 return wgArrStore(ip);
             }
         if (res != (IRValue*)0 && !IRType.is(rt, tyMem) && _wf.used.get((Hashable*)self.mslKey(res)) == (Object*)0 &&
@@ -1602,7 +1605,7 @@
                 self.parBecause(spvS("its WebGPU version cannot hold its array reduction's array"));
                 return false;
                 }
-            i64 n = self.mslArrNum(aw, (u32)2);
+            i64 n = self.mslArrElems(aw);
             bool tg = wgArrTg((i64)k);
             meta.appendCString(" arr="); meta.append(String.withU32(_mObj.offsetAt(k))); meta.appendCString(":");
             meta.append(String.withI64(n * (i64)4)); meta.appendCString(tg ? ":1" : ":0");

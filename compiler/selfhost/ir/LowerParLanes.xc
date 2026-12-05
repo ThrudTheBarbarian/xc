@@ -352,21 +352,23 @@
             String* aw = (String*)_mArrRed.get((Hashable*)String.withI64((i64)k));
             String* et = self.mslScalar(self.mslPointee(_mObj.typeAt(k)));
             if (aw == (String*)0 || et == (String*)0) return (String*)0;
-            i64 count = self.mslArrNum(aw, (u32)2);
+            i64 count = self.mslArrElems(aw);
             bool tg = self.mslArrTg((i64)k);
-            String* idv = String.withCString(aw.byteAt((u32)0) == (u8)'&' ? "0xffffffffu" : "0u");
+            String* idv = self.mslArrIdentity((i64)k);
+            string at = self.mslArrSigned((i64)k) ? "atomic_int" : "atomic_uint";
+            string vt = self.mslArrSigned((i64)k) ? "int" : "uint";
             meta.appendFormat(" arr=%u:%ld:%u", _mObj.offsetAt(k), count * (i64)4, tg ? (u32)1 : (u32)0);
             params.appendFormat(", device %s* arr_%u [[buffer(%u)]]", et.cString(), k, slot);
             slot = slot + (u32)1;
             if (!tg) continue;
             mTg = true;
-            mArrShared.appendFormat("    threadgroup atomic_uint ta_%u[%ld];\n", k, count);
+            mArrShared.appendFormat("    threadgroup %s ta_%u[%ld];\n", at, k, count);
             mArrInit.appendFormat("    for (uint q = lid; q < %ldu; q += lsz) atomic_store_explicit(&ta_%u[q], %s, memory_order_relaxed);\n",
                                   count, k, idv.cString());
-            mArrMerge.appendFormat("    for (uint q = lid; q < %ldu; q += lsz) {\n        uint w = atomic_load_explicit(&ta_%u[q], memory_order_relaxed);\n",
-                                   count, k);
-            mArrMerge.appendFormat("        if (w != %s) %s(device atomic_uint*)arr_%u + q, w, memory_order_relaxed);\n    }\n",
-                                   idv.cString(), self.mslArrFn(aw.byteAt((u32)0)).cString(), k);
+            mArrMerge.appendFormat("    for (uint q = lid; q < %ldu; q += lsz) {\n        %s w = atomic_load_explicit(&ta_%u[q], memory_order_relaxed);\n",
+                                   count, vt, k);
+            mArrMerge.appendFormat("        if (w != %s) %s(device %s*)arr_%u + q, w, memory_order_relaxed);\n    }\n",
+                                   idv.cString(), self.mslArrFnW(aw).cString(), at, k);
             }
         if (mTg)
             {
