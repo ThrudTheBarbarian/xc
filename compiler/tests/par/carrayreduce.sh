@@ -70,14 +70,14 @@ for r in 1 2 3 4 5; do
     got=$("$W/h")
     [ "$got" = "$want" ] || { echo "FAIL carrayreduce: run $r gives $got, clang's $want"; fail=1; break; }
 done
-# min and max (#143): lines 32-37 (u32 <, >, <=, !(<=), i32 <, <=) and 39
-# (i16 >) are blocks; 41 (stores x + 1) and 42 (tests another array) are not.
+# min and max (#143): lines 32-37 (u32 <, >, <=, !(<=), i32 <, <=), 38 (u8 <,
+# compared in int) and 39 (i16 >) are blocks; 41 (stores x + 1) and 42 (tests another array) are not.
 M=tests/c/arr_minmax.c
 clang -O2 -o "$W/m.ref" "$M" 2>/dev/null || { echo "FAIL carrayreduce: clang cannot build $M"; exit 1; }
 want=$("$W/m.ref")
 XC_PAR_OUTLINE_TRACE=1 "$XC" -q -O3 --par-style=auto -H . -o "$W/m" "$M" > "$W/m.b" 2>&1 \
     || { echo "FAIL carrayreduce: $M does not build"; head -3 "$W/m.b"; exit 1; }
-for l in 32 33 34 35 36 37 39; do
+for l in 32 33 34 35 36 37 38 39; do
     grep -qE "^outline: main:$l: outlined, a block" "$W/m.b" \
         || { echo "FAIL carrayreduce: the min/max at line $l is not a block"; grep "main:$l:" "$W/m.b" | head -3; fail=1; }
 done
