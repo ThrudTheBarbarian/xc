@@ -1005,13 +1005,21 @@ static NSNumber* lrcAddrBaseSym(XTIROperand* addr,
     [exitBB.instructions insertObject:addI atIndex:2];
 
     // 3. Redirect the post-loop accumulator uses to the closed form.
+    // An instruction that reads the accumulator twice (`v ^ v`) has a site
+    // per operand. Each instruction is rebuilt once with all of its sites
+    // redirected: rebuilding it per site edited the replaced copy the second
+    // time, so only the first operand read the closed form.
     XTIRValueId closedVid = addI.result.valueId;
+    NSMutableArray<XTIRInsn*>* siteInsns = [NSMutableArray array];
     for (NSArray* site in accUseSites)
+        if ([siteInsns indexOfObjectIdenticalTo:site[0]] == NSNotFound)
+            [siteInsns addObject:site[0]];
+    for (XTIRInsn* insn in siteInsns)
         {
-        XTIRInsn* insn = site[0];
-        NSUInteger oi = ((NSNumber*)site[1]).unsignedIntegerValue;
         NSMutableArray<XTIROperand*>* ops = [insn.operands mutableCopy];
-        ops[oi] = [XTIROperand useWithValueId:closedVid];
+        for (NSArray* site in accUseSites)
+            if (site[0] == insn)
+                ops[((NSNumber*)site[1]).unsignedIntegerValue] = [XTIROperand useWithValueId:closedVid];
         XTIRInsn* repl = insn.predicate
                              ? [[XTIRInsn alloc] initWithOpcode:insn.opcode
                                                          result:insn.result
