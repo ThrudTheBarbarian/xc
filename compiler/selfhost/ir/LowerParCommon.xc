@@ -474,6 +474,47 @@
             }
         return false;
         }
+    // An array reduction's element count, from its word `<op>:<count>` (the
+    // operator may be one byte or `min`/`max`, #143). As the reference's
+    // XTParArrElems.
+    final i64 mslArrElems(String* w)
+        {
+        u32 c = w.indexOfByte((u8)':');
+        return c == (u32)$FFFFFFFF ? (i64)0 : self.mslArrNum(w, c + (u32)1);
+        }
+
+    // Whether the array reduction of field k keeps a min or a max (#143):
+    // its word starts `min` or `max`.
+    final bool mslArrIsMinMax(i64 k)
+        {
+        String* w = (String*)_mArrRed.get((Hashable*)String.withI64(k));
+        return w != (String*)0 && w.byteLength() > (u32)2 && w.byteAt((u32)0) == (u8)'m';
+        }
+
+    // A min or max array reduction's update (#143): a store of x to one of
+    // its elements. The parser made sure every store to such an array is the
+    // body of `if (x cmp h[k]) h[k] = x`, so the store prints as one atomic
+    // min or max of x (its test, and the load in it, print as they are: a
+    // stale read only lets through an x that the atomic then weighs). The
+    // field in _mArrK, x in _mArrX.
+    final bool mslArrMinMaxStore(IRInsn* st)
+        {
+        if (st.ops().count() < (u32)2)
+            return false;
+        IROperand* a = (IROperand*)st.ops().get((u32)0);
+        if (a.kind() != (u8)OPK_USE || a.val() == (IRValue*)0)
+            return false;
+        String* ks = (String*)_mArrEl.get((Hashable*)mslKey(a.val()));
+        if (ks == (String*)0)
+            return false;
+        i64 k = mslArrNum(ks, (u32)0);
+        if (!mslArrIsMinMax(k))
+            return false;
+        _mArrK = k;
+        _mArrX = (IROperand*)st.ops().get((u32)1);
+        return true;
+        }
+
     final bool mslArrCheck(IRFunc* f)
         {
         // The element addresses, and every value's uses.
@@ -543,6 +584,16 @@
                     // element's, which needs no check beyond the match.
                     continue;
                     }
+                // A min or max update: the store, its value no element of
+                // the array (#143).
+                if (op == opStore && mslArrMinMaxStore(ip))
+                    {
+                    IROperand* xv = _mArrX;
+                    if (xv.kind() == (u8)OPK_USE && xv.val() != (IRValue*)0
+                        && (_mArrOf.get((Hashable*)mslKey(xv.val())) != (Object*)0 || _mArrEl.get((Hashable*)mslKey(xv.val())) != (Object*)0))
+                        return false;
+                    continue;
+                    }
                 for (u32 q = (u32)0; q < ip.ops().count(); q = q + (u32)1)
                     {
                     IROperand* o = (IROperand*)ip.ops().get(q);
@@ -570,8 +621,10 @@
                 if (!ip.isOp(opLoad) || ip.res() == (IRValue*)0 || ip.ops().count() < 1)
                     continue;
                 IROperand* o = (IROperand*)ip.ops().get((u32)0);
-                if (o.kind() == (u8)OPK_USE && o.val() != (IRValue*)0 && _mArrEl.get((Hashable*)mslKey(o.val())) != (Object*)0
-                    && _mArrSkip.get((Hashable*)mslKey(ip.res())) == (Object*)0)
+                String* lk = o.kind() == (u8)OPK_USE && o.val() != (IRValue*)0 ? (String*)_mArrEl.get((Hashable*)mslKey(o.val())) : (String*)0;
+                // A min or max array's loads are its tests', printed as they
+                // are (#143).
+                if (lk != (String*)0 && _mArrSkip.get((Hashable*)mslKey(ip.res())) == (Object*)0 && !mslArrIsMinMax(mslArrNum(lk, (u32)0)))
                     return false;
                 }
             }
