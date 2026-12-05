@@ -888,12 +888,41 @@
     // An update a[k] = a[k] op x of an array reduction (mslArrMatch has just
     // matched it, #143): one atomic on the array's element, Device scope,
     // relaxed. As the reference.
+    // The atomic for field k's array reduction: + | & ^, or a min or max,
+    // signed over i32 (#143). As the reference's spvArrOp.
+    final u32 spvArrOp(i64 k)
+        {
+        String* w = (String*)_mArrRed.get((Hashable*)String.withI64(k));
+        u8 c = w.byteAt((u32)0);
+        if (self.mslArrIsMinMax(k))
+            {
+            bool sgn = IRType.is(self.mslPointee(_mObj.typeAt((u32)k)), tyI32);
+            if (w.byteAt((u32)1) == (u8)'i')
+                return sgn ? (u32)SPV_ATOMICSMIN : (u32)SPV_ATOMICUMIN;
+            return sgn ? (u32)SPV_ATOMICSMAX : (u32)SPV_ATOMICUMAX;
+            }
+        return c == (u8)'+' ? (u32)SPV_ATOMICIADD : c == (u8)'|' ? (u32)SPV_ATOMICOR : c == (u8)'&' ? (u32)SPV_ATOMICAND : (u32)SPV_ATOMICXOR;
+        }
+    // The bits of the identity a workgroup copy starts from (#143).
+    final u64 spvArrIdBits(i64 k)
+        {
+        String* w = (String*)_mArrRed.get((Hashable*)String.withI64(k));
+        if (self.mslArrIsMinMax(k))
+            {
+            bool sgn = IRType.is(self.mslPointee(_mObj.typeAt((u32)k)), tyI32);
+            if (w.byteAt((u32)1) == (u8)'i')
+                return sgn ? (u64)$7FFFFFFF : (u64)$FFFFFFFF;
+            return sgn ? (u64)$80000000 : (u64)0;
+            }
+        return w.byteAt((u32)0) == (u8)'&' ? (u64)$FFFFFFFF : (u64)0;
+        }
+
     // An array reduction's array fits a workgroup copy: at most 16 KB of
     // 32-bit elements, as on Metal and CUDA (#143). As the reference.
     final bool spvArrTg(i64 k)
         {
         String* w = (String*)_mArrRed.get((Hashable*)String.withI64(k));
-        return w != (String*)0 && w.byteLength() > (u32)2 && self.mslArrNum(w, (u32)2) * (i64)4 <= (i64)16384;
+        return w != (String*)0 && w.byteLength() > (u32)2 && self.mslArrElems(w) * (i64)4 <= (i64)16384;
         }
 
     // The workgroup copies of the arrays spvArrTg takes (#143): part 1 fills
@@ -917,16 +946,15 @@
             if (_mArrUsed.get((Hashable*)String.withI64((i64)k)) == (Object*)0 || !spvArrTg((i64)k))
                 continue;
             String* aw = (String*)_mArrRed.get((Hashable*)String.withI64((i64)k));
-            u32 n = (u32)self.mslArrNum(aw, (u32)2);
+            u32 n = (u32)self.mslArrElems(aw);
             String* pe = self.mslPointee(_mObj.typeAt(k));
             u32 et = spvType(pe);
             String* wkey = spvS("w"); wkey.append(String.withU32(k));
             u32 ta = ((Number*)_sBufVar.get((Hashable*)wkey)).asU32();
             String* akey = spvS("a"); akey.append(String.withU32(k));
             u32 av = ((Number*)_sBufVar.get((Hashable*)akey)).asU32();
-            u8 c = aw.byteAt((u32)0);
-            u32 idv = m.constant(et, c == (u8)'&' ? (u64)$FFFFFFFF : (u64)0, false);
-            u32 op = c == (u8)'+' ? (u32)SPV_ATOMICIADD : c == (u8)'|' ? (u32)SPV_ATOMICOR : c == (u8)'&' ? (u32)SPV_ATOMICAND : (u32)SPV_ATOMICXOR;
+            u32 idv = m.constant(et, spvArrIdBits((i64)k), false);
+            u32 op = spvArrOp((i64)k);
             u32 pW = m.ptrType((u32)SPV_ST_WORKGROUP, et);
             u32 pS = m.ptrType((u32)SPV_ST_STORAGEBUFFER, et);
             if (!any)
@@ -996,8 +1024,7 @@
         u32 p = spvAddress(r);
         if (t == (u32)0 || v == (u32)0 || p == (u32)0)
             return false;
-        u8 c = w.byteAt((u32)0);
-        u32 op = c == (u8)'+' ? (u32)SPV_ATOMICIADD : c == (u8)'|' ? (u32)SPV_ATOMICOR : c == (u8)'&' ? (u32)SPV_ATOMICAND : (u32)SPV_ATOMICXOR;
+        u32 op = spvArrOp(_mArrK);
         u32 scope = _sMod.u32c((u32)1);   // Device
         u32 sem = _sMod.u32c((u32)0);     // relaxed
         // An array of at most 16 KB: the workgroup's copy, at the element's
@@ -1028,7 +1055,7 @@
             {
             if (res != (IRValue*)0 && _mArrSkip.get((Hashable*)self.mslKey(res)) != (Object*)0)
                 return true;
-            if (o == opStore && self.mslArrMatch(ip))
+            if (o == opStore && (self.mslArrMatch(ip) || self.mslArrMinMaxStore(ip)))
                 return spvArrStore(ip);
             }
         // A value nothing reads, from an instruction with no other effect.
@@ -2375,7 +2402,7 @@
                 }
             meta.appendCString(" arr="); meta.append(String.withU32(_mObj.offsetAt(k))); meta.appendCString(":");
             bool tg = spvArrTg((i64)k);
-            meta.append(String.withI64(self.mslArrNum(aw, (u32)2) * (i64)4)); meta.appendCString(tg ? ":1" : ":0");
+            meta.append(String.withI64(self.mslArrElems(aw) * (i64)4)); meta.appendCString(tg ? ":1" : ":0");
             u32 av = spvBuffer(et, (u32)4, binding);
             binding = binding + (u32)1;
             String* akey = spvS("a");
@@ -2385,7 +2412,7 @@
             if (tg)
                 {
                 // The workgroup's copy of the array.
-                u32 nArr = m.u32c((u32)self.mslArrNum(aw, (u32)2));
+                u32 nArr = m.u32c((u32)self.mslArrElems(aw));
                 String* tkey = spvS("arrtg_");
                 tkey.append(String.withU32(et)); tkey.appendCString("_"); tkey.append(String.withU32(nArr));
                 u32 arrT = m.cached(tkey, (u32)SPV_TYPEARRAY, spvA2(et, nArr), true);

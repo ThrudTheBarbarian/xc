@@ -19,6 +19,14 @@ NS_ASSUME_NONNULL_BEGIN
 //   // xcpar size=<bytes> lo=<off> hi=<off> buf=<off>:<own-ivar>:<elem-bytes>… red=<off>:<bytes>…
 // Buffers are bound from index 2 in field order, then the reductions; 0 is the
 // object's bytes and 1 the span {base, end, per}.
+// An array reduction's element count, from its word `<op>:<count>` (the
+// operator one byte or `min`/`max`, #143). Mirrored in the port (mslArrElems).
+static inline long long XTParArrElems(NSString* _Nullable w)
+    {
+    NSRange r = w ? [w rangeOfString:@":"] : NSMakeRange(NSNotFound, 0);
+    return r.location == NSNotFound ? 0 : [w substringFromIndex:r.location + 1].longLongValue;
+    }
+
 @interface XTIRParMSL : NSObject
 // Words the check adds to every kernel's header line for the current block
 // (the buffers' footprints, par-tiles-and-devices.md step 1): set before

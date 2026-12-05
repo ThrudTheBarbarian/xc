@@ -924,13 +924,39 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
 // elements, as on the other GPUs (#143). As the port's wgArrTg.
 static BOOL wgArrTg(NSString* w)
     {
-    return w.length > 2 && [w substringFromIndex:2].longLongValue * 4 <= 16384;
+    return w.length > 2 && XTParArrElems(w) * 4 <= 16384;
     }
 
 // The atomic that folds a value into an element for an operator.
 static NSString* wgArrFn(unichar c)
     {
     return c == '+' ? @"atomicAdd" : c == '|' ? @"atomicOr" : c == '&' ? @"atomicAnd" : @"atomicXor";
+    }
+
+// Whether field k's array reduction compares as signed: a min or max over
+// i32 (#143), whose atomics are atomic<i32>. As the port's wgArrSigned.
+- (BOOL)wgArrSigned:(NSInteger)k
+    {
+    NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
+    return w.length > 2 && [w characterAtIndex:0] == 'm'
+           && self.objLayout.fields[(NSUInteger)k].type.pointeeType.kind == XTIRTypeKindI32;
+    }
+
+// The same for a binding's name `xc_arr<k>`.
+- (BOOL)wgArrSignedBase:(NSString*)base
+    {
+    if (![base hasPrefix:@"xc_arr"])
+        return NO;
+    return [self wgArrSigned:[base substringFromIndex:6].integerValue];
+    }
+
+// The same by the reduction's word: + | & ^, min or max (#143). As the port's
+// wgArrFnW.
+static NSString* wgArrFnW(NSString* w)
+    {
+    if (w.length > 2 && [w characterAtIndex:0] == 'm')
+        return [w characterAtIndex:1] == 'i' ? @"atomicMin" : @"atomicMax";
+    return wgArrFn([w characterAtIndex:0]);
     }
 
 // An update a[k] = a[k] op x of an array reduction (arrMatch: has just
@@ -950,7 +976,9 @@ static NSString* wgArrFn(unichar c)
         return NO;
     NSString* idx = r.index ?: @"0u";
     NSString* base = wgArrTg(w) ? [NSString stringWithFormat:@"xc_tg%ld", (long)k] : r.base;
-    [self wgLine:[NSString stringWithFormat:@"%@(&%@[%@], %@);", wgArrFn([w characterAtIndex:0]), base, idx, x]];
+    if ([self wgArrSigned:k])
+        x = [NSString stringWithFormat:@"bitcast<i32>(%@)", x];
+    [self wgLine:[NSString stringWithFormat:@"%@(&%@[%@], %@);", wgArrFnW(w), base, idx, x]];
     return YES;
     }
 
@@ -966,7 +994,7 @@ static NSString* wgArrFn(unichar c)
         NSInteger fk = 0;
         XTIRValueId ldv = 0, binv = 0;
         XTIROperand* x = nil;
-        if (i.opcode == XTIROpStore && [self arrMatch:i field:&fk load:&ldv op:&binv x:&x])
+        if (i.opcode == XTIROpStore && ([self arrMatch:i field:&fk load:&ldv op:&binv x:&x] || [self arrMinMaxStore:i field:&fk x:&x]))
             return [self wgArrayStore:i field:fk x:x];
         }
     if (i.result && rt.kind != XTIRTypeKindMemory && ![self.wf.used containsObject:@(i.result.valueId)] &&
@@ -1194,7 +1222,12 @@ static NSString* wgArrFn(unichar c)
                 [self wgSet:i to:[self wgNarrowFrom:word shift:sh type:r.pointee]];
                 return YES;
                 }
-            [self wgSet:i to:[self wgAccess:r]];
+            // A min or max array's element is an atomic (#143): read so.
+            if ([r.base hasPrefix:@"xc_arr"])
+                [self wgSet:i to:[NSString stringWithFormat:[self wgArrSignedBase:r.base] ? @"bitcast<u32>(atomicLoad(&%@))" : @"atomicLoad(&%@)",
+                                                            [self wgAccess:r]]];
+            else
+                [self wgSet:i to:[self wgAccess:r]];
             return YES;
             }
         case XTIROpStore:
@@ -1904,8 +1937,10 @@ static NSString* wgArrFn(unichar c)
             [self because:@"its WebGPU version cannot hold its array reduction's array"];
             return nil;
             }
-        long long n = [aw substringFromIndex:2].longLongValue;
+        long long n = XTParArrElems(aw);
         BOOL tg = wgArrTg(aw);
+        if ([self wgArrSigned:(NSInteger)k])
+            ty = @"i32";
         [meta appendFormat:@" arr=%u:%lld:%u", fl[k].byteOffset, n * 4, tg ? 1u : 0u];
         [decls appendFormat:@"@group(0) @binding(%u) var<storage, read_write> xc_arr%lu: array<atomic<%@>>;\n", binding++,
                             (unsigned long)k, ty];
@@ -1913,12 +1948,16 @@ static NSString* wgArrFn(unichar c)
             {
             unichar c = [aw characterAtIndex:0];
             BOOL sgn = [ty isEqualToString:@"i32"];
-            NSString* idv = c == '&' ? (sgn ? @"-1i" : @"0xffffffffu") : (sgn ? @"0i" : @"0u");
+            BOOL mm = aw.length > 2 && c == 'm';
+            BOOL isMin = mm && [aw characterAtIndex:1] == 'i';
+            NSString* idv = c == '&' ? (sgn ? @"-1i" : @"0xffffffffu")
+                            : mm ? (isMin ? (sgn ? @"2147483647i" : @"0xffffffffu") : (sgn ? @"(-2147483647i - 1i)" : @"0u"))
+                            : (sgn ? @"0i" : @"0u");
             [arrDecls appendFormat:@"var<workgroup> xc_tg%lu: array<atomic<%@>, %lld>;\n", (unsigned long)k, ty, n];
             [arrFill appendFormat:@"  for (var i = lid; i < %lldu; i = i + %uu) { atomicStore(&xc_tg%lu[i], %@); }\n", n, wgSize,
                                   (unsigned long)k, idv];
             [arrFold appendFormat:@"  for (var i = lid; i < %lldu; i = i + %uu) { let v = atomicLoad(&xc_tg%lu[i]); if (v != %@) { %@(&xc_arr%lu[i], v); } }\n",
-                                  n, wgSize, (unsigned long)k, idv, wgArrFn(c), (unsigned long)k];
+                                  n, wgSize, (unsigned long)k, idv, wgArrFnW(aw), (unsigned long)k];
             }
         }
     BOOL anyTg = arrFill.length > 0;

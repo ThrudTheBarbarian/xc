@@ -50,7 +50,7 @@ static BOOL ptxSigned(XTIRType* t)
 // 16 KB of 32-bit elements, as on Metal (#143).
 static BOOL ptxArrTg(NSString* w)
     {
-    return w.length > 2 && [w substringFromIndex:2].longLongValue * 4 <= 16384;
+    return w.length > 2 && XTParArrElems(w) * 4 <= 16384;
     }
 
 static BOOL ptxWide(XTIRType* t)
@@ -626,6 +626,36 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
 // An update a[k] = a[k] op x of an array reduction (arrMatch: has just
 // matched it, #143): one atomic on the array's element, its old value
 // unused. As the port's ptxArrStore.
+// The atomic for field k's array reduction: + | & ^, or a min or max, signed
+// over i32 (#143). As the port's ptxArrOp.
+- (NSString*)ptxArrOp:(NSInteger)k
+    {
+    NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
+    unichar c = [w characterAtIndex:0];
+    if (w.length > 2 && c == 'm')
+        {
+        BOOL sgn = self.objLayout.fields[(NSUInteger)k].type.pointeeType.kind == XTIRTypeKindI32;
+        if ([w characterAtIndex:1] == 'i')
+            return sgn ? @"min.s32" : @"min.u32";
+        return sgn ? @"max.s32" : @"max.u32";
+        }
+    return c == '+' ? @"add.u32" : c == '|' ? @"or.b32" : c == '&' ? @"and.b32" : @"xor.b32";
+    }
+
+// The identity a workgroup copy starts from, as 32 bits (#143).
+- (NSString*)ptxArrId:(NSInteger)k
+    {
+    NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
+    if (w.length > 2 && [w characterAtIndex:0] == 'm')
+        {
+        BOOL sgn = self.objLayout.fields[(NSUInteger)k].type.pointeeType.kind == XTIRTypeKindI32;
+        if ([w characterAtIndex:1] == 'i')
+            return sgn ? @"0x7fffffff" : @"0xffffffff";
+        return sgn ? @"0x80000000" : @"0";
+        }
+    return [w characterAtIndex:0] == '&' ? @"0xffffffff" : @"0";
+    }
+
 - (nullable NSString*)ptxArrayStore:(XTIRInsn*)st field:(NSInteger)k x:(XTIROperand*)xo
     {
     NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
@@ -634,8 +664,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
     NSString* x = [self ptxOp:xo type:pt];
     if (!w.length || !x || a.kind != XTIROperandKindUse)
         return nil;
-    unichar c = [w characterAtIndex:0];
-    NSString* op = c == '+' ? @"add.u32" : c == '|' ? @"or.b32" : c == '&' ? @"and.b32" : @"xor.b32";
+    NSString* op = [self ptxArrOp:k];
     NSMutableString* s = [NSMutableString stringWithFormat:@"\tmov.b32 %%k, %@;\n", x];
     // An array of at most 16 KB: the workgroup's copy of it in shared memory,
     // at the element's index (ptxArrTgText:).
@@ -677,10 +706,9 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
         NSString* aw = [self.arrUsed containsIndex:k] ? [XTIRParMSL arrayReductionOf:k] : nil;
         if (!aw || !ptxArrTg(aw))
             continue;
-        long long n = [aw substringFromIndex:2].longLongValue;
-        unichar c = [aw characterAtIndex:0];
-        NSString* idv = c == '&' ? @"0xffffffff" : @"0";
-        NSString* op = c == '+' ? @"add.u32" : c == '|' ? @"or.b32" : c == '&' ? @"and.b32" : @"xor.b32";
+        long long n = XTParArrElems(aw);
+        NSString* idv = [self ptxArrId:(NSInteger)k];
+        NSString* op = [self ptxArrOp:(NSInteger)k];
         unsigned long ku = (unsigned long)k;
         any = YES;
         if (part == 0)
@@ -723,7 +751,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
         NSInteger fk = 0;
         XTIRValueId ldv = 0, binv = 0;
         XTIROperand* x = nil;
-        if (i.opcode == XTIROpStore && [self arrMatch:i field:&fk load:&ldv op:&binv x:&x])
+        if (i.opcode == XTIROpStore && ([self arrMatch:i field:&fk load:&ldv op:&binv x:&x] || [self arrMinMaxStore:i field:&fk x:&x]))
             return [self ptxArrayStore:i field:fk x:x];
         }
     switch (i.opcode)
@@ -1668,7 +1696,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
         NSString* aw = [XTIRParMSL arrayReductionOf:k];
         if (!aw)
             return nil;
-        long long count = [aw substringFromIndex:2].longLongValue;
+        long long count = XTParArrElems(aw);
         [meta appendFormat:@" arr=%u:%lld:%u", fl[k].byteOffset, count * 4, ptxArrTg(aw) ? 1u : 0u];
         [params addObject:[NSString stringWithFormat:@".param .u64 arr_%lu", (unsigned long)k]];
         }

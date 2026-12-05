@@ -60,6 +60,7 @@ enum
     SpvOpSLessThanEqual = 179, SpvOpFOrdEqual = 180, SpvOpFUnordNotEqual = 183, SpvOpFOrdLessThan = 184,
     SpvOpFOrdGreaterThan = 186, SpvOpFOrdLessThanEqual = 188, SpvOpFOrdGreaterThanEqual = 190,
     SpvOpAtomicIAdd = 234, SpvOpAtomicAnd = 240, SpvOpAtomicOr = 241, SpvOpAtomicXor = 242,
+    SpvOpAtomicSMin = 236, SpvOpAtomicUMin = 237, SpvOpAtomicSMax = 238, SpvOpAtomicUMax = 239,
     SpvOpShiftRightLogical = 194, SpvOpShiftRightArithmetic = 195, SpvOpShiftLeftLogical = 196,
     SpvOpBitwiseOr = 197, SpvOpBitwiseXor = 198, SpvOpBitwiseAnd = 199, SpvOpNot = 200,
     SpvOpLoopMerge = 246, SpvOpSelectionMerge = 247, SpvOpLabel = 248, SpvOpBranch = 249,
@@ -1382,7 +1383,37 @@ static NSNumber* spvArrTgKey(NSUInteger k)
 // elements, as on Metal and CUDA (#143). As the port's spvArrTg.
 static BOOL spvArrTg(NSString* w)
     {
-    return w.length > 2 && [w substringFromIndex:2].longLongValue * 4 <= 16384;
+    return w.length > 2 && XTParArrElems(w) * 4 <= 16384;
+    }
+
+// The atomic for field k's array reduction: + | & ^, or a min or max, signed
+// over i32 (#143). As the port's spvArrOp.
+- (uint32_t)spvArrOp:(NSInteger)k
+    {
+    NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
+    unichar c = [w characterAtIndex:0];
+    if (w.length > 2 && c == 'm')
+        {
+        BOOL sgn = self.objLayout.fields[(NSUInteger)k].type.pointeeType.kind == XTIRTypeKindI32;
+        if ([w characterAtIndex:1] == 'i')
+            return sgn ? SpvOpAtomicSMin : SpvOpAtomicUMin;
+        return sgn ? SpvOpAtomicSMax : SpvOpAtomicUMax;
+        }
+    return c == '+' ? SpvOpAtomicIAdd : c == '|' ? SpvOpAtomicOr : c == '&' ? SpvOpAtomicAnd : SpvOpAtomicXor;
+    }
+
+// The bits of the identity a workgroup copy starts from (#143).
+- (uint64_t)spvArrIdBits:(NSInteger)k
+    {
+    NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
+    if (w.length > 2 && [w characterAtIndex:0] == 'm')
+        {
+        BOOL sgn = self.objLayout.fields[(NSUInteger)k].type.pointeeType.kind == XTIRTypeKindI32;
+        if ([w characterAtIndex:1] == 'i')
+            return sgn ? 0x7FFFFFFFull : 0xFFFFFFFFull;
+        return sgn ? 0x80000000ull : 0;
+        }
+    return [w characterAtIndex:0] == '&' ? 0xFFFFFFFFull : 0;
     }
 
 // The workgroup copies of the arrays spvArrTg takes (#143): part 1 fills,
@@ -1402,13 +1433,12 @@ static BOOL spvArrTg(NSString* w)
         NSString* aw = [self.arrUsed containsIndex:k] ? [XTIRParMSL arrayReductionOf:k] : nil;
         if (!aw || !spvArrTg(aw))
             continue;
-        uint32_t n = (uint32_t)[aw substringFromIndex:2].longLongValue;
+        uint32_t n = (uint32_t)XTParArrElems(aw);
         uint32_t et = [self spvType:self.objLayout.fields[k].type.pointeeType];
         uint32_t ta = [self.bufVar[spvArrTgKey(k)] unsignedIntValue];
         uint32_t av = [self.bufVar[spvArrKey(k)] unsignedIntValue];
-        unichar c = [aw characterAtIndex:0];
-        uint32_t idv = [m constant:et bits:(c == '&' ? 0xFFFFFFFFull : 0) wide:NO];
-        uint32_t op = c == '+' ? SpvOpAtomicIAdd : c == '|' ? SpvOpAtomicOr : c == '&' ? SpvOpAtomicAnd : SpvOpAtomicXor;
+        uint32_t idv = [m constant:et bits:[self spvArrIdBits:(NSInteger)k] wide:NO];
+        uint32_t op = [self spvArrOp:(NSInteger)k];
         uint32_t pW = [m pointer:SpvStorageWorkgroup to:et];
         uint32_t pS = [m pointer:SpvStorageStorageBuffer to:et];
         if (!any)
@@ -1479,8 +1509,7 @@ static BOOL spvArrTg(NSString* w)
     uint32_t p = [self address:r];
     if (!t || !v || !p)
         return NO;
-    unichar c = [w characterAtIndex:0];
-    uint32_t op = c == '+' ? SpvOpAtomicIAdd : c == '|' ? SpvOpAtomicOr : c == '&' ? SpvOpAtomicAnd : SpvOpAtomicXor;
+    uint32_t op = [self spvArrOp:k];
     uint32_t scope = [self.spv u32:1];   // Device
     uint32_t sem = [self.spv u32:0];     // relaxed
     // An array of at most 16 KB: the workgroup's copy, at the element's index
@@ -1511,7 +1540,7 @@ static BOOL spvArrTg(NSString* w)
         NSInteger fk = 0;
         XTIRValueId ldv = 0, binv = 0;
         XTIROperand* x = nil;
-        if (i.opcode == XTIROpStore && [self arrMatch:i field:&fk load:&ldv op:&binv x:&x])
+        if (i.opcode == XTIROpStore && ([self arrMatch:i field:&fk load:&ldv op:&binv x:&x] || [self arrMinMaxStore:i field:&fk x:&x]))
             return [self spvArrayStore:i field:fk x:x];
         }
     // A value nothing reads, from an instruction with no other effect.
@@ -2890,14 +2919,14 @@ static BOOL spvArrTg(NSString* w)
             return nil;
             }
         BOOL tg = spvArrTg(aw);
-        [meta appendFormat:@" arr=%u:%lld:%u", fl[k].byteOffset, [aw substringFromIndex:2].longLongValue * 4, tg ? 1u : 0u];
+        [meta appendFormat:@" arr=%u:%lld:%u", fl[k].byteOffset, XTParArrElems(aw) * 4, tg ? 1u : 0u];
         uint32_t av = [self spvBuffer:et stride:4 binding:binding++ readOnly:NO];
         self.bufVar[spvArrKey(k)] = @(av);
         [interface addObject:@(av)];
         if (tg)
             {
             // The workgroup's copy of the array.
-            uint32_t nArr = [m u32:(uint32_t)[aw substringFromIndex:2].longLongValue];
+            uint32_t nArr = [m u32:(uint32_t)XTParArrElems(aw)];
             uint32_t arrT = [m cached:[NSString stringWithFormat:@"arrtg_%u_%u", et, nArr] op:SpvOpTypeArray
                                 words:@[ @(et), @(nArr) ] resultFirst:YES];
             uint32_t tv = [m newId];

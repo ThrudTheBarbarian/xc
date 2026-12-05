@@ -544,7 +544,7 @@
     final bool mslArrTg(i64 k)
         {
         String* w = (String*)_mArrRed.get((Hashable*)String.withI64(k));
-        return w != (String*)0 && self.mslArrNum(w, (u32)2) * (i64)4 <= (i64)16384;
+        return w != (String*)0 && self.mslArrElems(w) * (i64)4 <= (i64)16384;
         }
     // The atomic that folds x into an element for an operator.
     final String* mslArrFn(u8 c)
@@ -554,15 +554,44 @@
         if (c == (u8)'&') return String.withCString("atomic_fetch_and_explicit(");
         return String.withCString("atomic_fetch_xor_explicit(");
         }
-    // An update a[k] = a[k] op x (mslArrMatch has just matched it): one
-    // atomic on the threadgroup's copy of the array, or on the array itself.
+    // The atomic that folds a value into an element, by the reduction's
+    // word: + | & ^, min or max (#143).
+    final String* mslArrFnW(String* w)
+        {
+        if (w.byteLength() > (u32)2 && w.byteAt((u32)0) == (u8)'m')
+            return String.withCString(w.byteAt((u32)1) == (u8)'i' ? "atomic_fetch_min_explicit(" : "atomic_fetch_max_explicit(");
+        return mslArrFn(w.byteAt((u32)0));
+        }
+    // Whether field k's array reduction compares its elements as signed: a
+    // min or max over i32 (#143); its atomics are then atomic_int.
+    final bool mslArrSigned(i64 k)
+        {
+        return self.mslArrIsMinMax(k) && IRType.is(self.mslPointee(_mObj.typeAt((u32)k)), tyI32);
+        }
+    // The identity an array reduction's threadgroup copy starts from.
+    final String* mslArrIdentity(i64 k)
+        {
+        String* w = (String*)_mArrRed.get((Hashable*)String.withI64(k));
+        bool sgn = mslArrSigned(k);
+        if (w.byteLength() > (u32)2 && w.byteAt((u32)0) == (u8)'m')
+            {
+            if (w.byteAt((u32)1) == (u8)'i')
+                return String.withCString(sgn ? "2147483647" : "0xffffffffu");
+            return String.withCString(sgn ? "(-2147483647 - 1)" : "0u");
+            }
+        return String.withCString(w.byteAt((u32)0) == (u8)'&' ? "0xffffffffu" : "0u");
+        }
+    // An update a[k] = a[k] op x (mslArrMatch has just matched it), or a min
+    // or max's store (mslArrMinMaxStore): one atomic on the threadgroup's
+    // copy of the array, or on the array itself.
     final String* mslArrStore(IRInsn* st)
         {
         String* w = (String*)_mArrRed.get((Hashable*)String.withI64(_mArrK));
         IROperand* a = (IROperand*)st.ops().get((u32)0);
         String* x = mslExpr(_mArrX, self.mslPointee(mslTypeOf(a)));
         if (x == (String*)0) return (String*)0;
-        String* s = mslArrFn(w.byteAt((u32)0));
+        bool sgn = mslArrSigned(_mArrK);
+        String* s = mslArrFnW(w);
         if (mslArrTg(_mArrK))
             {
             IRInsn* ea = self.mslDefOf(a);
@@ -572,9 +601,9 @@
             }
         else
             {
-            s.appendCString("(device atomic_uint*)"); s.append(self.mslName(a.val()));
+            s.appendCString(sgn ? "(device atomic_int*)" : "(device atomic_uint*)"); s.append(self.mslName(a.val()));
             }
-        s.appendCString(", uint("); s.append(x); s.appendCString("), memory_order_relaxed);");
+        s.appendCString(sgn ? ", int(" : ", uint("); s.append(x); s.appendCString("), memory_order_relaxed);");
         return s;
         }
     final String* mslAssign(IRValue* r, String* e)
@@ -594,7 +623,7 @@
             {
             if (r != (IRValue*)0 && _mArrSkip.get((Hashable*)self.mslKey(r)) != (Object*)0)
                 return String.withCString("");
-            if (oc == opStore && self.mslArrMatch(ip))
+            if (oc == opStore && (self.mslArrMatch(ip) || self.mslArrMinMaxStore(ip)))
                 return mslArrStore(ip);
             }
         if (oc == opConst)

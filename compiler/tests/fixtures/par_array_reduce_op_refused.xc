@@ -1,7 +1,7 @@
 //xtc-flags: expect=sema-error
-// An array reduction takes + | & or ^; any other operator is refused at the
+// An array reduction takes + | & ^ min or max; any other operator is refused at the
 // block.
-// Refused: ':reduce(* prod[])': an array reduction takes + | & or ^
+// Refused: ':reduce(* prod[])': an array reduction takes + | & ^ min or max
 //xtc-na: xt6502, m68k
 #import "Stdio.xc"
 #import "Par.xc"

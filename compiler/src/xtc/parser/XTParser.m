@@ -4850,6 +4850,12 @@ static BOOL parAutoTypeUnknown(XTType* _Nullable t, NSUInteger strip)
             {
             NSUInteger want = 0;
             NSString* sym = [self parAutoArrUpdateAt:i limit:be name:name want:&want];
+            // `if (x < h[k]) h[k] = x;`: a min or max (#143).
+            if (!sym)
+                {
+                sym = [self parAutoArrMinMaxAt:i limit:be name:name];
+                want = 2;
+                }
             if (sym)
                 {
                 NSString* had = arrOps[name];
@@ -5136,6 +5142,109 @@ static NSUInteger parAutoPrec(XTTokenType t)
     if (t == XTTokenLogicalOr) return 1;
     if (t == XTTokenQuestion) return 0;
     return 0;
+    }
+
+// At token i, a name followed by `[` at a statement's start (#143): "min" or
+// "max" when the statement is `h[k] = x;`, the whole body of `if (x cmp h[k])`
+// or `if (h[k] cmp x)` with no else, the element and x alike token for token,
+// no call or member in the index; else nil. Mirrored in the port
+// (parAutoArrMinMax).
+- (nullable NSString*)parAutoArrMinMaxAt:(NSUInteger)i limit:(NSUInteger)be name:(NSString*)name
+    {
+    NSUInteger d = 0, rb = 0;
+    for (NSUInteger j = i + 1; j < be; j++)
+        {
+        XTTokenType t = [self parTokType:j];
+        if (t == XTTokenLBracket || t == XTTokenLParen)
+            d++;
+        else if (t == XTTokenRBracket || t == XTTokenRParen)
+            {
+            d--;
+            if (d == 0)
+                {
+                rb = j;
+                break;
+                }
+            }
+        }
+    if (!rb || [self parTokType:rb + 1] != XTTokenAssign)
+        return nil;
+    for (NSUInteger q = i + 1; q < rb; q++)
+        {
+        XTTokenType ta = [self parTokType:q];
+        if (ta == XTTokenDot || ta == XTTokenArrow)
+            return nil;
+        if (ta == XTTokenIdentifier && [self parTokType:q + 1] == XTTokenLParen)
+            return nil;
+        }
+    NSUInteger xs = rb + 2, semi = 0;
+    d = 0;
+    for (NSUInteger j = xs; j <= be; j++)
+        {
+        XTTokenType t = [self parTokType:j];
+        if (t == XTTokenLBracket || t == XTTokenLParen)
+            d++;
+        else if (t == XTTokenRBracket || t == XTTokenRParen)
+            d--;
+        else if (t == XTTokenSemicolon && d == 0)
+            {
+            semi = j;
+            break;
+            }
+        }
+    if (!semi || semi == xs || [self parTokType:semi + 1] == XTTokenElse)
+        return nil;
+    if (i < 4 || [self parTokType:i - 1] != XTTokenRParen)
+        return nil;
+    NSUInteger p = i - 1;
+    NSInteger dd = 0;
+    while (p > 0)
+        {
+        XTTokenType t = [self parTokType:p];
+        if (t == XTTokenRParen) dd++;
+        if (t == XTTokenLParen) dd--;
+        if (dd == 0)
+            break;
+        p--;
+        }
+    if (dd != 0 || p == 0 || [self parTokType:p - 1] != XTTokenIf)
+        return nil;
+    NSUInteger cmp = 0;
+    dd = 0;
+    for (NSUInteger j = p + 1; j < i - 1; j++)
+        {
+        XTTokenType t = [self parTokType:j];
+        if (t == XTTokenLParen || t == XTTokenLBracket) dd++;
+        if (t == XTTokenRParen || t == XTTokenRBracket) dd--;
+        if (dd == 0 && (t == XTTokenLess || t == XTTokenGreater || t == XTTokenLessEq || t == XTTokenGreaterEq))
+            {
+            if (cmp)
+                return nil;
+            cmp = j;
+            }
+        }
+    if (!cmp)
+        return nil;
+    NSUInteger ne = rb + 1 - i, nx = semi - xs;
+    BOOL elemLeft = cmp - (p + 1) == ne && i - 1 - (cmp + 1) == nx && [self parAutoSame:p + 1 as:i count:ne]
+                    && [self parAutoSame:cmp + 1 as:xs count:nx];
+    BOOL elemRight = cmp - (p + 1) == nx && i - 1 - (cmp + 1) == ne && [self parAutoSame:cmp + 1 as:i count:ne]
+                     && [self parAutoSame:p + 1 as:xs count:nx];
+    if (elemLeft == elemRight)
+        return nil;
+    XTTokenType c = [self parTokType:cmp];
+    BOOL less = c == XTTokenLess || c == XTTokenLessEq;
+    // x < h[k] or h[k] > x: the smaller x is kept, a min.
+    return (elemRight ? less : !less) ? @"min" : @"max";
+    }
+
+// Whether the n tokens from a are those from b, type and text.
+- (BOOL)parAutoSame:(NSUInteger)a as:(NSUInteger)b count:(NSUInteger)n
+    {
+    for (NSUInteger q = 0; q < n; q++)
+        if ([self parTokType:a + q] != [self parTokType:b + q] || ![[self parTokValue:a + q] isEqualToString:[self parTokValue:b + q]])
+            return NO;
+    return YES;
     }
 
 - (BOOL)parAutoTailFrom:(NSUInteger)from limit:(NSUInteger)be isOp:(XTTokenType)op again:(BOOL)again

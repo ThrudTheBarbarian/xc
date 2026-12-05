@@ -4500,6 +4500,12 @@
                 || (funcNamed(m, String.withCString("ParFnChunk$arrMerge")) == (IRFunc*)0
                     && symNamed(m, String.withCString("ParFnChunk$arrMerge")) == (IRSymbol*)0)))
             return ppNo("no ParFnChunk.arrNew or arrMerge");
+        bool mmHist = false;
+        for (u32 h = (u32)0; h < nHist; h = h + (u32)1)
+            mmHist = mmHist || ((((Number*)_ppHistCode.get(h)).asI64() >> (i64)4) & (i64)15) >= (i64)5;
+        if (mmHist && funcNamed(m, String.withCString("ParFnChunk$arrNewFor")) == (IRFunc*)0
+            && symNamed(m, String.withCString("ParFnChunk$arrNewFor")) == (IRSymbol*)0)
+            return ppNo("no ParFnChunk.arrNewFor");
         // The captures: the live-ins the body reads, less those only the
         // counter's start and the exit test read (lo and hi stand for them).
         Array* ins = new Array();
@@ -4980,7 +4986,16 @@
             u32 fill = ((code >> (i64)4) & (i64)15) == (i64)3 ? (u32)255 : (u32)0;
             IRValue* nbv = ppEmit(rb, String.withCString("Const"), String.withCString("I64"), IROperand.immI(code >> (i64)8, String.withCString("I64")), (IROperand*)0, (IROperand*)0);
             IRValue* fv = ppEmit(rb, String.withCString("Const"), String.withCString("U32"), IROperand.immI((i64)fill, String.withCString("U32")), (IROperand*)0, (IROperand*)0);
-            IRValue* pv = ppCall(rb, String.withCString("ParFnChunk$arrNew"), u8p, IROperand.useVal(nbv), IROperand.useVal(fv), (IROperand*)0, rm);
+            // A min or max's copy starts from its identity, which only
+            // arrNewFor knows (a signed one is not one byte repeated).
+            IRValue* pv = (IRValue*)0;
+            if (((code >> (i64)4) & (i64)15) >= (i64)5)
+                {
+                IRValue* cv = ppEmit(rb, String.withCString("Const"), String.withCString("I64"), IROperand.immI(code, String.withCString("I64")), (IROperand*)0, (IROperand*)0);
+                pv = ppCall(rb, String.withCString("ParFnChunk$arrNewFor"), u8p, IROperand.useVal(cv), (IROperand*)0, (IROperand*)0, rm);
+                }
+            else
+                pv = ppCall(rb, String.withCString("ParFnChunk$arrNew"), u8p, IROperand.useVal(nbv), IROperand.useVal(fv), (IROperand*)0, rm);
             rm = ppCtxStore(rb, rCtx, (histAt + h) * (u32)8, pv, _ppLastMem);
             }
         IRInsn* rr = IRInsn.with(String.withCString("Return"));
@@ -6578,6 +6593,13 @@
                     continue;
                 String* key = _ppKey;
                 IRValue* base = _ppBase;
+                // A min or max: if (x < h[k]) h[k] = x; and its kin.
+                IRInsn* mmLd = ppHistMinMax(blk, n, ao, vo, mo, body, defOf);
+                if (mmLd != (IRInsn*)0)
+                    {
+                    ppHistAdd(n, mmLd, base, key, _ppMmOp, ppIntBytes(vo.val().ty()));
+                    continue;
+                    }
                 // The value: the one operator over the element's old value
                 // and something not read from it.
                 IRInsn* d = (IRInsn*)defOf.get((Hashable*)vo.val());
@@ -6658,33 +6680,245 @@
                     }
                 if (!clear)
                     continue;
-                // The array's size, from its global.
-                IRSymbol* g = self.symNamed(_ppModule, key.substringFromByte((u32)1));
-                String* gt = g != (IRSymbol*)0 ? g.globalTy() : (String*)0;
-                i64 size = (i64)0;
-                if (gt != (String*)0 && IRType.isAgg(gt))
-                    {
-                    u32 lid = self.aeLayoutId(_ppModule, gt);
-                    if (lid < _ppModule.layouts().count())
-                        size = (i64)((IRLayout*)_ppModule.layouts().get(lid)).size();
-                    }
-                if (size <= (i64)0 || size % w != (i64)0)
-                    continue;
-                bool dupKey = false;
-                for (u32 h = (u32)0; h < _ppHistKey.count(); h = h + (u32)1)
-                    dupKey = dupKey || ((String*)_ppHistKey.get(h)).equals(key);
-                if (dupKey)
-                    {
-                    // Two updates of one array: left to the general rules.
-                    continue;
-                    }
-                _ppHistSt.add((Object*)n);
-                _ppHistLd.add((Object*)ld);
-                _ppHistBase.add((Object*)base);
-                _ppHistKey.add((Object*)key);
-                _ppHistCode.add((Object*)Number.with((size << (i64)8) | ((i64)opc << (i64)4) | w));
+                ppHistAdd(n, ld, base, key, opc, w);
                 }
             }
+        }
+
+    // One array reduction found by ppFindHist: the store n, its load ld, the
+    // array's base and key, the operator's code (1 + 2 | 3 & 4 ^, 5 unsigned
+    // min, 6 unsigned max, 7 signed min, 8 signed max) and the element's
+    // width. Left out when the array's size is not known here or when a
+    // second update of the same array turns up.
+    final void ppHistAdd(IRInsn* n, IRInsn* ld, IRValue* base, String* key, u32 opc, i64 w)
+        {
+        if (w == (i64)0)
+            return;
+        // The array's size, from its global.
+        IRSymbol* g = self.symNamed(_ppModule, key.substringFromByte((u32)1));
+        String* gt = g != (IRSymbol*)0 ? g.globalTy() : (String*)0;
+        i64 size = (i64)0;
+        if (gt != (String*)0 && IRType.isAgg(gt))
+            {
+            u32 lid = self.aeLayoutId(_ppModule, gt);
+            if (lid < _ppModule.layouts().count())
+                size = (i64)((IRLayout*)_ppModule.layouts().get(lid)).size();
+            }
+        if (size <= (i64)0 || size % w != (i64)0)
+            return;
+        bool dupKey = false;
+        for (u32 h = (u32)0; h < _ppHistKey.count(); h = h + (u32)1)
+            dupKey = dupKey || ((String*)_ppHistKey.get(h)).equals(key);
+        if (dupKey)
+            {
+            // Two updates of one array: left to the general rules.
+            return;
+            }
+        _ppHistSt.add((Object*)n);
+        _ppHistLd.add((Object*)ld);
+        _ppHistBase.add((Object*)base);
+        _ppHistKey.add((Object*)key);
+        _ppHistCode.add((Object*)Number.with((size << (i64)8) | ((i64)opc << (i64)4) | w));
+        }
+
+    // A min or max update (#143): the store n of x to h[k] is the only thing
+    // in its block, which one block of the loop reaches by a CondBranch on
+    // a comparison of x with a load of h[k] (that load's memory the store's,
+    // so nothing comes between), either way round and on either edge, the
+    // two compared as they are or both widened alike (C compares bytes in
+    // int: both zero-extended is unsigned, both sign-extended signed). The
+    // load, with _ppMmOp the code (5-8); null when n is not one.
+    final IRValue* ppMmStrip(IROperand* o, Map* defOf, u32* ext)
+        {
+        *ext = (u32)0;
+        if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+            return (IRValue*)0;
+        IRInsn* d = (IRInsn*)defOf.get((Hashable*)o.val());
+        // A zero-extension masked with all of the narrow value's bits
+        // (And(ZExt(v), #255) for a byte) is still that zero-extension.
+        if (d != (IRInsn*)0 && d.isOp(opAnd) && d.ops().count() == (u32)2)
+            {
+            for (u32 j = (u32)0; j < (u32)2; j = j + (u32)1)
+                {
+                i64 mk = (i64)0;
+                IROperand* zo = (IROperand*)d.ops().get((u32)1 - j);
+                IRInsn* z = zo.kind() == (u8)OPK_USE ? (IRInsn*)defOf.get((Hashable*)zo.val()) : (IRInsn*)0;
+                if (z == (IRInsn*)0 || !z.isOp(opZExt) || z.ops().count() != (u32)1
+                    || ((IROperand*)z.ops().get((u32)0)).kind() != (u8)OPK_USE
+                    || !self.constValue(defOf, (IROperand*)d.ops().get(j), &mk))
+                    continue;
+                i64 w = ppIntBytes(((IROperand*)z.ops().get((u32)0)).val().ty());
+                if (w > (i64)0 && w < (i64)8 && mk == ((i64)1 << (w * (i64)8)) - (i64)1)
+                    {
+                    d = z;
+                    break;
+                    }
+                }
+            }
+        if (d != (IRInsn*)0 && (d.isOp(opZExt) || d.isOp(opSExt)) && d.ops().count() == (u32)1
+            && ((IROperand*)d.ops().get((u32)0)).kind() == (u8)OPK_USE)
+            {
+            *ext = d.isOp(opZExt) ? (u32)1 : (u32)2;
+            return ((IROperand*)d.ops().get((u32)0)).val();
+            }
+        return o.val();
+        }
+    // Two operands the same value: one value, one constant, or the same pure
+    // operation (a widening, an element address, an address of a global)
+    // over operands the same in turn.
+    final bool ppMmSame(IROperand* p, IROperand* q, Map* defOf, u32 depth)
+        {
+        if (p.kind() != q.kind())
+            return false;
+        if (p.kind() == (u8)OPK_IMMI)
+            return p.imm() == q.imm();
+        if (p.kind() == (u8)OPK_SYM)
+            return p.name() != (String*)0 && q.name() != (String*)0 && p.name().equals(q.name());
+        if (p.kind() != (u8)OPK_USE || p.val() == (IRValue*)0 || q.val() == (IRValue*)0)
+            return false;
+        if (p.val() == q.val())
+            return true;
+        if (depth >= (u32)4)
+            return false;
+        IRInsn* a = (IRInsn*)defOf.get((Hashable*)p.val());
+        IRInsn* b = (IRInsn*)defOf.get((Hashable*)q.val());
+        if (a == (IRInsn*)0 || b == (IRInsn*)0 || a.opc() != b.opc() || a.ops().count() != b.ops().count()
+            || !(a.isOp(opZExt) || a.isOp(opSExt) || a.isOp(opTrunc) || a.isOp(opElementAddr) || a.isOp(opAddrOf) || a.isOp(opConst)
+                 || a.isOp(opLoad) || a.isOp(opAdd) || a.isOp(opSub) || a.isOp(opMul) || a.isOp(opAnd) || a.isOp(opOr)
+                 || a.isOp(opXor) || a.isOp(opShl) || a.isOp(opLShr) || a.isOp(opAShr)))
+            return false;
+        // Two loads of one address with only loads between them (the C path
+        // reloads key[i] for the store before values are merged).
+        if (a.isOp(opLoad))
+            {
+            if (a.ops().count() < (u32)2 || b.ops().count() < (u32)2
+                || !ppMmSame((IROperand*)a.ops().get((u32)0), (IROperand*)b.ops().get((u32)0), defOf, depth + (u32)1))
+                return false;
+            return ppMmLoadsBetween(a, b) || ppMmLoadsBetween(b, a);
+            }
+        if (!a.res().ty().equals(b.res().ty()))
+            return false;
+        for (u32 k = (u32)0; k < a.ops().count(); k = k + (u32)1)
+            if (!ppMmSame((IROperand*)a.ops().get(k), (IROperand*)b.ops().get(k), defOf, depth + (u32)1))
+                return false;
+        return true;
+        }
+    // Whether memory mv is `from`, or comes from it through loads only.
+    final bool ppMmMemFrom(IRValue* mv, IRValue* from)
+        {
+        for (u32 g = (u32)0; g < (u32)16; g = g + (u32)1)
+            {
+            if (mv == from)
+                return true;
+            IRInsn* md = (IRInsn*)0;
+            for (u32 bi = (u32)0; _ppBodyMm != (Array*)0 && bi < _ppBodyMm.count() && md == (IRInsn*)0; bi = bi + (u32)1)
+                {
+                IRBlock* bb = (IRBlock*)_ppBodyMm.get(bi);
+                for (u32 q = (u32)0; q < bb.insns().count() && md == (IRInsn*)0; q = q + (u32)1)
+                    if (((IRInsn*)bb.insns().get(q)).memRes() == mv)
+                        md = (IRInsn*)bb.insns().get(q);
+                }
+            if (md == (IRInsn*)0 || !md.isOp(opLoad) || md.ops().count() < (u32)2
+                || ((IROperand*)md.ops().get((u32)1)).kind() != (u8)OPK_USE)
+                return false;
+            mv = ((IROperand*)md.ops().get((u32)1)).val();
+            }
+        return false;
+        }
+    // Whether the memory b reads comes from a's own load through loads only.
+    final bool ppMmLoadsBetween(IRInsn* a, IRInsn* b)
+        {
+        IROperand* mo = (IROperand*)b.ops().get((u32)1);
+        if (mo.kind() != (u8)OPK_USE)
+            return false;
+        IRValue* mv = mo.val();
+        IRValue* start = ((IROperand*)a.ops().get((u32)1)).kind() == (u8)OPK_USE ? ((IROperand*)a.ops().get((u32)1)).val() : (IRValue*)0;
+        for (u32 g = (u32)0; g < (u32)16; g = g + (u32)1)
+            {
+            if (mv == a.memRes() || mv == start)
+                return true;
+            IRInsn* md = (IRInsn*)0;
+            for (u32 bi = (u32)0; _ppBodyMm != (Array*)0 && bi < _ppBodyMm.count() && md == (IRInsn*)0; bi = bi + (u32)1)
+                {
+                IRBlock* bb = (IRBlock*)_ppBodyMm.get(bi);
+                for (u32 q = (u32)0; q < bb.insns().count() && md == (IRInsn*)0; q = q + (u32)1)
+                    if (((IRInsn*)bb.insns().get(q)).memRes() == mv)
+                        md = (IRInsn*)bb.insns().get(q);
+                }
+            if (md == (IRInsn*)0 || !md.isOp(opLoad) || md.ops().count() < (u32)2
+                || ((IROperand*)md.ops().get((u32)1)).kind() != (u8)OPK_USE)
+                return false;
+            mv = ((IROperand*)md.ops().get((u32)1)).val();
+            }
+        return false;
+        }
+    final IRInsn* ppHistMinMax(IRBlock* blk, IRInsn* n, IROperand* ao, IROperand* vo, IROperand* mo, Array* body, Map* defOf)
+        {
+        if (blk.term() == (IRInsn*)0 || !blk.term().isOp(opBranch) || blk.phis().count() != (u32)0)
+            return (IRInsn*)0;
+        // Beside the store, only pure values (the C path recomputes the
+        // element's address in the store's block before values are merged).
+        for (u32 q = (u32)0; q < blk.insns().count(); q = q + (u32)1)
+            {
+            IRInsn* e = (IRInsn*)blk.insns().get(q);
+            if (e != n && (self.mayWriteMemory(e.opc()) || e.isOp(opLoadVolatile) || e.isOp(opCall)))
+                return (IRInsn*)0;
+            }
+        _ppBodyMm = body;
+        IRBlock* P = (IRBlock*)0;
+        u32 into = (u32)0;
+        bool onTrue = false;
+        for (u32 b = (u32)0; b < body.count(); b = b + (u32)1)
+            {
+            IRBlock* q = (IRBlock*)body.get(b);
+            IRInsn* t = q.term();
+            if (t == (IRInsn*)0)
+                continue;
+            for (u32 k = (u32)0; k < t.ops().count(); k = k + (u32)1)
+                {
+                IROperand* o = (IROperand*)t.ops().get(k);
+                if (o.kind() == (u8)OPK_BLOCK && o.blk() == blk)
+                    {
+                    into = into + (u32)1;
+                    P = q;
+                    onTrue = k == (u32)1;
+                    }
+                }
+            }
+        if (into != (u32)1 || P == (IRBlock*)0 || !P.term().isOp(opCondBranch) || P.term().ops().count() != (u32)3)
+            return (IRInsn*)0;
+        IROperand* co = (IROperand*)P.term().ops().get((u32)0);
+        IRInsn* cmp = co.kind() == (u8)OPK_USE ? (IRInsn*)defOf.get((Hashable*)co.val()) : (IRInsn*)0;
+        if (cmp == (IRInsn*)0 || !cmp.isOp(opICmp) || cmp.ops().count() != (u32)2 || cmp.pred() == (String*)0)
+            return (IRInsn*)0;
+        u32 ea = (u32)0;
+        u32 eb = (u32)0;
+        IRValue* a = ppMmStrip((IROperand*)cmp.ops().get((u32)0), defOf, &ea);
+        IRValue* b2 = ppMmStrip((IROperand*)cmp.ops().get((u32)1), defOf, &eb);
+        if (a == (IRValue*)0 || b2 == (IRValue*)0 || ea != eb)
+            return (IRInsn*)0;
+        IRValue* x = vo.val();
+        bool xLeft = ppMmSame(IROperand.useVal(a), vo, defOf, (u32)0);
+        IRValue* hv = xLeft ? b2 : a;
+        if (!xLeft && !ppMmSame(IROperand.useVal(b2), vo, defOf, (u32)0))
+            return (IRInsn*)0;
+        IRInsn* ld = (IRInsn*)defOf.get((Hashable*)hv);
+        if (ld == (IRInsn*)0 || !ld.isOp(opLoad) || ld.ops().count() < (u32)1 || ld.memRes() == (IRValue*)0
+            || !ppMmSame((IROperand*)ld.ops().get((u32)0), ao, defOf, (u32)0)
+            || !ppMmMemFrom(mo.val(), ld.memRes()) || !self.hasBlock(body, (IRBlock*)_ppDefBlk.get((Hashable*)ld.res())))
+            return (IRInsn*)0;
+        if (ppDependsOn(x, ld.res(), defOf, (u32)0))
+            return (IRInsn*)0;
+        String* pr = cmp.pred();
+        if (pr.byteLength() != (u32)3 || (pr.byteAt((u32)0) != (u8)'S' && pr.byteAt((u32)0) != (u8)'U'))
+            return (IRInsn*)0;
+        bool sgn = ea == (u32)2 || (ea == (u32)0 && pr.byteAt((u32)0) == (u8)'S');
+        // x < h (or <=) taken to the store is a min; x > h (or >=) a max.
+        bool less = pr.byteAt((u32)1) == (u8)'L';
+        if (!xLeft) less = !less;
+        if (!onTrue) less = !less;
+        _ppMmOp = (u32)5 + (less ? (u32)0 : (u32)1) + (sgn ? (u32)2 : (u32)0);
+        return ld;
         }
 
     final bool ppParMemoryOk(IRFunc* fn, LRCLoop* L, IRValue* iv, Map* defOf, Map* defBlk)
