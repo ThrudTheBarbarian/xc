@@ -754,7 +754,7 @@
     final bool ptxArrTg(i64 k)
         {
         String* w = (String*)_mArrRed.get((Hashable*)String.withI64(k));
-        return w != (String*)0 && w.byteLength() > (u32)2 && self.mslArrNum(w, (u32)2) * (i64)4 <= (i64)16384;
+        return w != (String*)0 && w.byteLength() > (u32)2 && self.mslArrElems(w) * (i64)4 <= (i64)16384;
         }
 
     // An update a[k] = a[k] op x of an array reduction (mslArrMatch has just
@@ -763,6 +763,9 @@
     final String* ptxArrStore(IRInsn* st)
         {
         String* w = (String*)_mArrRed.get((Hashable*)String.withI64(_mArrK));
+        // A min or max has no CUDA form yet (#143): the block stays on the CPU.
+        if (self.mslArrIsMinMax(_mArrK))
+            return (String*)0;
         IROperand* a = (IROperand*)st.ops().get((u32)0);
         String* pt = self.mslPointee(mslTypeOf(a));
         String* x = ptxOp(_mArrX, pt);
@@ -818,7 +821,7 @@
                 continue;
             String* aw = (String*)_mArrRed.get((Hashable*)String.withI64((i64)k));
             String* ks = String.withU32(k);
-            String* n = String.withI64(self.mslArrNum(aw, (u32)2));
+            String* n = String.withI64(self.mslArrElems(aw));
             u8 c = aw.byteAt((u32)0);
             string id = c == (u8)'&' ? "0xffffffff" : "0";
             string op = c == (u8)'+' ? "add.u32" : c == (u8)'|' ? "or.b32" : c == (u8)'&' ? "and.b32" : "xor.b32";
@@ -873,7 +876,7 @@
             {
             if (rv != (IRValue*)0 && _mArrSkip.get((Hashable*)self.mslKey(rv)) != (Object*)0)
                 return self.ptxS("");
-            if (op == opStore && self.mslArrMatch(ip))
+            if (op == opStore && (self.mslArrMatch(ip) || self.mslArrMinMaxStore(ip)))
                 return ptxArrStore(ip);
             }
         if (op == opConst)
@@ -1804,7 +1807,7 @@
             if (aw == (String*)0)
                 return (String*)0;
             meta.appendCString(" arr="); meta.append(String.withU32(_mObj.offsetAt(k))); meta.appendCString(":");
-            meta.append(String.withI64(self.mslArrNum(aw, (u32)2) * (i64)4)); meta.appendCString(ptxArrTg((i64)k) ? ":1" : ":0");
+            meta.append(String.withI64(self.mslArrElems(aw) * (i64)4)); meta.appendCString(ptxArrTg((i64)k) ? ":1" : ":0");
             params.appendCString(", .param .u64 arr_"); params.append(String.withU32(k));
             }
         if (devred) meta.appendCString(" devred devlast");

@@ -1382,7 +1382,7 @@ static NSNumber* spvArrTgKey(NSUInteger k)
 // elements, as on Metal and CUDA (#143). As the port's spvArrTg.
 static BOOL spvArrTg(NSString* w)
     {
-    return w.length > 2 && [w substringFromIndex:2].longLongValue * 4 <= 16384;
+    return w.length > 2 && XTParArrElems(w) * 4 <= 16384;
     }
 
 // The workgroup copies of the arrays spvArrTg takes (#143): part 1 fills,
@@ -1402,7 +1402,7 @@ static BOOL spvArrTg(NSString* w)
         NSString* aw = [self.arrUsed containsIndex:k] ? [XTIRParMSL arrayReductionOf:k] : nil;
         if (!aw || !spvArrTg(aw))
             continue;
-        uint32_t n = (uint32_t)[aw substringFromIndex:2].longLongValue;
+        uint32_t n = (uint32_t)XTParArrElems(aw);
         uint32_t et = [self spvType:self.objLayout.fields[k].type.pointeeType];
         uint32_t ta = [self.bufVar[spvArrTgKey(k)] unsignedIntValue];
         uint32_t av = [self.bufVar[spvArrKey(k)] unsignedIntValue];
@@ -1468,6 +1468,9 @@ static BOOL spvArrTg(NSString* w)
 - (BOOL)spvArrayStore:(XTIRInsn*)st field:(NSInteger)k x:(XTIROperand*)xo
     {
     NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
+    // A min or max has no Vulkan form yet (#143): the block stays on the CPU.
+    if (w.length > 2 && [w characterAtIndex:0] == 'm')
+        return NO;
     XTIROperand* a = st.operands[0];
     if (!w.length || a.kind != XTIROperandKindUse)
         return NO;
@@ -1511,7 +1514,7 @@ static BOOL spvArrTg(NSString* w)
         NSInteger fk = 0;
         XTIRValueId ldv = 0, binv = 0;
         XTIROperand* x = nil;
-        if (i.opcode == XTIROpStore && [self arrMatch:i field:&fk load:&ldv op:&binv x:&x])
+        if (i.opcode == XTIROpStore && ([self arrMatch:i field:&fk load:&ldv op:&binv x:&x] || [self arrMinMaxStore:i field:&fk x:&x]))
             return [self spvArrayStore:i field:fk x:x];
         }
     // A value nothing reads, from an instruction with no other effect.
@@ -2890,14 +2893,14 @@ static BOOL spvArrTg(NSString* w)
             return nil;
             }
         BOOL tg = spvArrTg(aw);
-        [meta appendFormat:@" arr=%u:%lld:%u", fl[k].byteOffset, [aw substringFromIndex:2].longLongValue * 4, tg ? 1u : 0u];
+        [meta appendFormat:@" arr=%u:%lld:%u", fl[k].byteOffset, XTParArrElems(aw) * 4, tg ? 1u : 0u];
         uint32_t av = [self spvBuffer:et stride:4 binding:binding++ readOnly:NO];
         self.bufVar[spvArrKey(k)] = @(av);
         [interface addObject:@(av)];
         if (tg)
             {
             // The workgroup's copy of the array.
-            uint32_t nArr = [m u32:(uint32_t)[aw substringFromIndex:2].longLongValue];
+            uint32_t nArr = [m u32:(uint32_t)XTParArrElems(aw)];
             uint32_t arrT = [m cached:[NSString stringWithFormat:@"arrtg_%u_%u", et, nArr] op:SpvOpTypeArray
                                 words:@[ @(et), @(nArr) ] resultFirst:YES];
             uint32_t tv = [m newId];
