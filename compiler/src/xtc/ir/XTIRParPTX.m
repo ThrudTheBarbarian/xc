@@ -626,19 +626,45 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
 // An update a[k] = a[k] op x of an array reduction (arrMatch: has just
 // matched it, #143): one atomic on the array's element, its old value
 // unused. As the port's ptxArrStore.
+// The atomic for field k's array reduction: + | & ^, or a min or max, signed
+// over i32 (#143). As the port's ptxArrOp.
+- (NSString*)ptxArrOp:(NSInteger)k
+    {
+    NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
+    unichar c = [w characterAtIndex:0];
+    if (w.length > 2 && c == 'm')
+        {
+        BOOL sgn = self.objLayout.fields[(NSUInteger)k].type.pointeeType.kind == XTIRTypeKindI32;
+        if ([w characterAtIndex:1] == 'i')
+            return sgn ? @"min.s32" : @"min.u32";
+        return sgn ? @"max.s32" : @"max.u32";
+        }
+    return c == '+' ? @"add.u32" : c == '|' ? @"or.b32" : c == '&' ? @"and.b32" : @"xor.b32";
+    }
+
+// The identity a workgroup copy starts from, as 32 bits (#143).
+- (NSString*)ptxArrId:(NSInteger)k
+    {
+    NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
+    if (w.length > 2 && [w characterAtIndex:0] == 'm')
+        {
+        BOOL sgn = self.objLayout.fields[(NSUInteger)k].type.pointeeType.kind == XTIRTypeKindI32;
+        if ([w characterAtIndex:1] == 'i')
+            return sgn ? @"0x7fffffff" : @"0xffffffff";
+        return sgn ? @"0x80000000" : @"0";
+        }
+    return [w characterAtIndex:0] == '&' ? @"0xffffffff" : @"0";
+    }
+
 - (nullable NSString*)ptxArrayStore:(XTIRInsn*)st field:(NSInteger)k x:(XTIROperand*)xo
     {
     NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
-    // A min or max has no CUDA form yet (#143): the block stays on the CPU.
-    if (w.length > 2 && [w characterAtIndex:0] == 'm')
-        return nil;
     XTIROperand* a = st.operands[0];
     XTIRType* pt = [self typeOf:a.valueId].pointeeType;
     NSString* x = [self ptxOp:xo type:pt];
     if (!w.length || !x || a.kind != XTIROperandKindUse)
         return nil;
-    unichar c = [w characterAtIndex:0];
-    NSString* op = c == '+' ? @"add.u32" : c == '|' ? @"or.b32" : c == '&' ? @"and.b32" : @"xor.b32";
+    NSString* op = [self ptxArrOp:k];
     NSMutableString* s = [NSMutableString stringWithFormat:@"\tmov.b32 %%k, %@;\n", x];
     // An array of at most 16 KB: the workgroup's copy of it in shared memory,
     // at the element's index (ptxArrTgText:).
@@ -681,9 +707,8 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
         if (!aw || !ptxArrTg(aw))
             continue;
         long long n = XTParArrElems(aw);
-        unichar c = [aw characterAtIndex:0];
-        NSString* idv = c == '&' ? @"0xffffffff" : @"0";
-        NSString* op = c == '+' ? @"add.u32" : c == '|' ? @"or.b32" : c == '&' ? @"and.b32" : @"xor.b32";
+        NSString* idv = [self ptxArrId:(NSInteger)k];
+        NSString* op = [self ptxArrOp:(NSInteger)k];
         unsigned long ku = (unsigned long)k;
         any = YES;
         if (part == 0)

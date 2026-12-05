@@ -760,19 +760,44 @@
     // An update a[k] = a[k] op x of an array reduction (mslArrMatch has just
     // matched it, #143): one atomic on the array's element, its old value
     // unused. As the reference.
+    // The atomic for field k's array reduction: + | & ^, or a min or max,
+    // signed over i32 (#143). As the reference's ptxArrOp.
+    final string ptxArrOp(i64 k)
+        {
+        String* w = (String*)_mArrRed.get((Hashable*)String.withI64(k));
+        u8 c = w.byteAt((u32)0);
+        if (self.mslArrIsMinMax(k))
+            {
+            bool sgn = IRType.is(self.mslPointee(_mObj.typeAt((u32)k)), tyI32);
+            if (w.byteAt((u32)1) == (u8)'i')
+                return sgn ? "min.s32" : "min.u32";
+            return sgn ? "max.s32" : "max.u32";
+            }
+        return c == (u8)'+' ? "add.u32" : c == (u8)'|' ? "or.b32" : c == (u8)'&' ? "and.b32" : "xor.b32";
+        }
+    // The identity a workgroup copy starts from, as 32 bits (#143).
+    final string ptxArrId(i64 k)
+        {
+        String* w = (String*)_mArrRed.get((Hashable*)String.withI64(k));
+        if (self.mslArrIsMinMax(k))
+            {
+            bool sgn = IRType.is(self.mslPointee(_mObj.typeAt((u32)k)), tyI32);
+            if (w.byteAt((u32)1) == (u8)'i')
+                return sgn ? "0x7fffffff" : "0xffffffff";
+            return sgn ? "0x80000000" : "0";
+            }
+        return w.byteAt((u32)0) == (u8)'&' ? "0xffffffff" : "0";
+        }
+
     final String* ptxArrStore(IRInsn* st)
         {
         String* w = (String*)_mArrRed.get((Hashable*)String.withI64(_mArrK));
-        // A min or max has no CUDA form yet (#143): the block stays on the CPU.
-        if (self.mslArrIsMinMax(_mArrK))
-            return (String*)0;
         IROperand* a = (IROperand*)st.ops().get((u32)0);
         String* pt = self.mslPointee(mslTypeOf(a));
         String* x = ptxOp(_mArrX, pt);
         if (w == (String*)0 || x == (String*)0 || a.kind() != (u8)OPK_USE)
             return (String*)0;
-        u8 c = w.byteAt((u32)0);
-        string op = c == (u8)'+' ? "add.u32" : c == (u8)'|' ? "or.b32" : c == (u8)'&' ? "and.b32" : "xor.b32";
+        string op = ptxArrOp(_mArrK);
         String* s = ptx2(ptxS("mov.b32"), self.ptxS("%k"), x);
         // An array of at most 16 KB: the workgroup's copy of it in shared
         // memory, at the element's index (ptxArrTgText).
@@ -822,9 +847,8 @@
             String* aw = (String*)_mArrRed.get((Hashable*)String.withI64((i64)k));
             String* ks = String.withU32(k);
             String* n = String.withI64(self.mslArrElems(aw));
-            u8 c = aw.byteAt((u32)0);
-            string id = c == (u8)'&' ? "0xffffffff" : "0";
-            string op = c == (u8)'+' ? "add.u32" : c == (u8)'|' ? "or.b32" : c == (u8)'&' ? "and.b32" : "xor.b32";
+            string id = ptxArrId((i64)k);
+            string op = ptxArrOp((i64)k);
             any = true;
             if (part == (u32)0)
                 {
