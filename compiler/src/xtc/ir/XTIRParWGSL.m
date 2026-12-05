@@ -922,7 +922,7 @@ static char kWf, kWgHelpers, kWgHelperText, kWgWordBufs, kWgBufName;
 // elements, as on the other GPUs (#143). As the port's wgArrTg.
 static BOOL wgArrTg(NSString* w)
     {
-    return w.length > 2 && [w substringFromIndex:2].longLongValue * 4 <= 16384;
+    return w.length > 2 && XTParArrElems(w) * 4 <= 16384;
     }
 
 // The atomic that folds a value into an element for an operator.
@@ -937,6 +937,9 @@ static NSString* wgArrFn(unichar c)
 - (BOOL)wgArrayStore:(XTIRInsn*)st field:(NSInteger)k x:(XTIROperand*)xo
     {
     NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
+    // A min or max has no WebGPU form yet (#143): the block stays on the CPU.
+    if (w.length > 2 && [w characterAtIndex:0] == 'm')
+        return NO;
     XTIROperand* a = st.operands[0];
     if (!w.length || a.kind != XTIROperandKindUse)
         return NO;
@@ -964,7 +967,7 @@ static NSString* wgArrFn(unichar c)
         NSInteger fk = 0;
         XTIRValueId ldv = 0, binv = 0;
         XTIROperand* x = nil;
-        if (i.opcode == XTIROpStore && [self arrMatch:i field:&fk load:&ldv op:&binv x:&x])
+        if (i.opcode == XTIROpStore && ([self arrMatch:i field:&fk load:&ldv op:&binv x:&x] || [self arrMinMaxStore:i field:&fk x:&x]))
             return [self wgArrayStore:i field:fk x:x];
         }
     if (i.result && rt.kind != XTIRTypeKindMemory && ![self.wf.used containsObject:@(i.result.valueId)] &&
@@ -1902,7 +1905,7 @@ static NSString* wgArrFn(unichar c)
             [self because:@"its WebGPU version cannot hold its array reduction's array"];
             return nil;
             }
-        long long n = [aw substringFromIndex:2].longLongValue;
+        long long n = XTParArrElems(aw);
         BOOL tg = wgArrTg(aw);
         [meta appendFormat:@" arr=%u:%lld:%u", fl[k].byteOffset, n * 4, tg ? 1u : 0u];
         [decls appendFormat:@"@group(0) @binding(%u) var<storage, read_write> xc_arr%lu: array<atomic<%@>>;\n", binding++,

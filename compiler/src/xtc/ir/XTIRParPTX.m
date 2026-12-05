@@ -50,7 +50,7 @@ static BOOL ptxSigned(XTIRType* t)
 // 16 KB of 32-bit elements, as on Metal (#143).
 static BOOL ptxArrTg(NSString* w)
     {
-    return w.length > 2 && [w substringFromIndex:2].longLongValue * 4 <= 16384;
+    return w.length > 2 && XTParArrElems(w) * 4 <= 16384;
     }
 
 static BOOL ptxWide(XTIRType* t)
@@ -629,6 +629,9 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
 - (nullable NSString*)ptxArrayStore:(XTIRInsn*)st field:(NSInteger)k x:(XTIROperand*)xo
     {
     NSString* w = [XTIRParMSL arrayReductionOf:(NSUInteger)k];
+    // A min or max has no CUDA form yet (#143): the block stays on the CPU.
+    if (w.length > 2 && [w characterAtIndex:0] == 'm')
+        return nil;
     XTIROperand* a = st.operands[0];
     XTIRType* pt = [self typeOf:a.valueId].pointeeType;
     NSString* x = [self ptxOp:xo type:pt];
@@ -677,7 +680,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
         NSString* aw = [self.arrUsed containsIndex:k] ? [XTIRParMSL arrayReductionOf:k] : nil;
         if (!aw || !ptxArrTg(aw))
             continue;
-        long long n = [aw substringFromIndex:2].longLongValue;
+        long long n = XTParArrElems(aw);
         unichar c = [aw characterAtIndex:0];
         NSString* idv = c == '&' ? @"0xffffffff" : @"0";
         NSString* op = c == '+' ? @"add.u32" : c == '|' ? @"or.b32" : c == '&' ? @"and.b32" : @"xor.b32";
@@ -723,7 +726,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
         NSInteger fk = 0;
         XTIRValueId ldv = 0, binv = 0;
         XTIROperand* x = nil;
-        if (i.opcode == XTIROpStore && [self arrMatch:i field:&fk load:&ldv op:&binv x:&x])
+        if (i.opcode == XTIROpStore && ([self arrMatch:i field:&fk load:&ldv op:&binv x:&x] || [self arrMinMaxStore:i field:&fk x:&x]))
             return [self ptxArrayStore:i field:fk x:x];
         }
     switch (i.opcode)
@@ -1668,7 +1671,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
         NSString* aw = [XTIRParMSL arrayReductionOf:k];
         if (!aw)
             return nil;
-        long long count = [aw substringFromIndex:2].longLongValue;
+        long long count = XTParArrElems(aw);
         [meta appendFormat:@" arr=%u:%lld:%u", fl[k].byteOffset, count * 4, ptxArrTg(aw) ? 1u : 0u];
         [params addObject:[NSString stringWithFormat:@".param .u64 arr_%lu", (unsigned long)k]];
         }

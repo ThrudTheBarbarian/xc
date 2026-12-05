@@ -106,6 +106,9 @@ typedef NS_ENUM(uint8_t, XTParSpace) {
 // the load and operation it replaces, and x (shared with the PTX printer).
 - (BOOL)arrMatch:(XTIRInsn*)st field:(NSInteger*)fk load:(XTIRValueId*)ldv op:(XTIRValueId*)binv
                x:(XTIROperand* _Nullable* _Nullable)x;
+// A min or max array reduction's store, its field and value (#143).
+- (BOOL)arrMinMaxStore:(XTIRInsn*)st field:(NSInteger*)fk x:(XTIROperand* _Nullable* _Nullable)x;
+- (BOOL)arrSigned:(NSInteger)k;
 @end
 
 NS_ASSUME_NONNULL_END

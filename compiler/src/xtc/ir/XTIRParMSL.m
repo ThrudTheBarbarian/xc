@@ -683,6 +683,14 @@ static XTIROpcode arrOpcode(unichar c)
                 [self.arrSkip addObject:@(binv)];
                 continue;
                 }
+            // A min or max update: the store, its value no element of the
+            // array (#143).
+            if (i.opcode == XTIROpStore && [self arrMinMaxStore:i field:&fk x:&x])
+                {
+                if (isArr(x))
+                    return NO;
+                continue;
+                }
             for (NSUInteger q = 0; q < i.operands.count; q++)
                 {
                 XTIROperand* o = i.operands[q];
@@ -700,7 +708,8 @@ static XTIROpcode arrOpcode(unichar c)
     for (XTIRBlock* b in self.fn.blocks)
         for (XTIRInsn* i in b.instructions)
             if (i.opcode == XTIROpLoad && i.result && i.operands.count && i.operands[0].kind == XTIROperandKindUse
-                && self.arrEl[@(i.operands[0].valueId)] && ![self.arrSkip containsObject:@(i.result.valueId)])
+                && self.arrEl[@(i.operands[0].valueId)] && ![self.arrSkip containsObject:@(i.result.valueId)]
+                && !arrIsMinMax(gParArrWords[self.arrEl[@(i.operands[0].valueId)]]))
                 return NO;
     return YES;
     }
@@ -708,7 +717,7 @@ static XTIROpcode arrOpcode(unichar c)
 // An array reduction's array fits the kernel's threadgroup copy.
 static BOOL arrTg(NSString* w)
     {
-    return w && [w substringFromIndex:2].longLongValue * 4 <= kParArrTgBytes;
+    return w && XTParArrElems(w) * 4 <= kParArrTgBytes;
     }
 
 // The atomic that folds x into an element for an operator.
@@ -720,6 +729,53 @@ static NSString* arrFn(unichar c)
 
 // An update a[k] = a[k] op x (arrMatch: has matched it): one atomic on the
 // threadgroup's copy of the array, or on the array itself.
+// Whether an array reduction's word keeps a min or a max (#143).
+static BOOL arrIsMinMax(NSString* _Nullable w)
+    {
+    return w.length > 2 && [w characterAtIndex:0] == 'm';
+    }
+
+// The atomic that folds a value into an element, by the reduction's word.
+static NSString* arrFnW(NSString* w)
+    {
+    if (arrIsMinMax(w))
+        return [w characterAtIndex:1] == 'i' ? @"atomic_fetch_min_explicit(" : @"atomic_fetch_max_explicit(";
+    return arrFn([w characterAtIndex:0]);
+    }
+
+// Whether field k's array reduction compares its elements as signed: a min
+// or max over i32 (#143). As the port's mslArrSigned.
+- (BOOL)arrSigned:(NSInteger)k
+    {
+    return arrIsMinMax(gParArrWords[@(k)]) && self.objLayout.fields[(NSUInteger)k].type.pointeeType.kind == XTIRTypeKindI32;
+    }
+
+// The identity an array reduction's threadgroup copy starts from.
+- (NSString*)arrIdentity:(NSInteger)k
+    {
+    NSString* w = gParArrWords[@(k)];
+    BOOL sgn = [self arrSigned:k];
+    if (arrIsMinMax(w))
+        return [w characterAtIndex:1] == 'i' ? (sgn ? @"2147483647" : @"0xffffffffu") : (sgn ? @"(-2147483647 - 1)" : @"0u");
+    return [w characterAtIndex:0] == '&' ? @"0xffffffffu" : @"0u";
+    }
+
+// A min or max array reduction's update (#143): a store of x to one of its
+// elements, every such store being the body of `if (x cmp h[k]) h[k] = x` (the
+// parser saw to that). As the port's mslArrMinMaxStore.
+- (BOOL)arrMinMaxStore:(XTIRInsn*)st field:(NSInteger*)fk x:(XTIROperand* _Nullable* _Nullable)x
+    {
+    if (st.operands.count < 2 || st.operands[0].kind != XTIROperandKindUse)
+        return NO;
+    NSNumber* k = self.arrEl[@(st.operands[0].valueId)];
+    if (!k || !arrIsMinMax(gParArrWords[k]))
+        return NO;
+    *fk = k.integerValue;
+    if (x)
+        *x = st.operands[1];
+    return YES;
+    }
+
 - (nullable NSString*)arrayStore:(XTIRInsn*)st field:(NSInteger)k x:(XTIROperand*)xo
     {
     NSString* w = gParArrWords[@(k)];
@@ -727,6 +783,7 @@ static NSString* arrFn(unichar c)
     NSString* x = [self expr:xo type:[self typeOf:a.valueId].pointeeType];
     if (!x)
         return nil;
+    BOOL sgn = [self arrSigned:k];
     NSString* at;
     if (arrTg(w))
         {
@@ -737,8 +794,8 @@ static NSString* arrFn(unichar c)
         at = [NSString stringWithFormat:@"&ta_%ld[%@]", (long)k, idx];
         }
     else
-        at = [NSString stringWithFormat:@"(device atomic_uint*)%@", [self name:a.valueId]];
-    return [NSString stringWithFormat:@"%@%@, uint(%@), memory_order_relaxed);", arrFn([w characterAtIndex:0]), at, x];
+        at = [NSString stringWithFormat:@"%@%@", sgn ? @"(device atomic_int*)" : @"(device atomic_uint*)", [self name:a.valueId]];
+    return [NSString stringWithFormat:@"%@%@, %@(%@), memory_order_relaxed);", arrFnW(w), at, sgn ? @"int" : @"uint", x];
     }
 
 - (nullable NSString*)declOf:(XTIRValue*)v
@@ -1406,7 +1463,7 @@ static NSString* intrinsicFor(NSString* callee)
         NSInteger fk = 0;
         XTIRValueId ldv = 0, binv = 0;
         XTIROperand* x = nil;
-        if (i.opcode == XTIROpStore && [self arrMatch:i field:&fk load:&ldv op:&binv x:&x])
+        if (i.opcode == XTIROpStore && ([self arrMatch:i field:&fk load:&ldv op:&binv x:&x] || [self arrMinMaxStore:i field:&fk x:&x]))
             return [self arrayStore:i field:fk x:x];
         }
     switch (i.opcode)
@@ -2116,21 +2173,23 @@ static NSString* intrinsicFor(NSString* callee)
         NSString* et = scalarName(fl[k].type.pointeeType);
         if (!aw || !et)
             return nil;
-        long long count = [aw substringFromIndex:2].longLongValue;
+        long long count = XTParArrElems(aw);
         BOOL tg = arrTg(aw);
-        NSString* idv = [aw characterAtIndex:0] == '&' ? @"0xffffffffu" : @"0u";
+        NSString* idv = [self arrIdentity:(NSInteger)k];
+        NSString* atT = [self arrSigned:(NSInteger)k] ? @"atomic_int" : @"atomic_uint";
+        NSString* vT = [self arrSigned:(NSInteger)k] ? @"int" : @"uint";
         [meta appendFormat:@" arr=%u:%lld:%u", fl[k].byteOffset, count * 4, tg ? 1u : 0u];
         [params appendFormat:@", device %@* arr_%lu [[buffer(%lu)]]", et, (unsigned long)k, (unsigned long)slot++];
         if (!tg)
             continue;
         tgAny = YES;
-        [arrShared appendFormat:@"    threadgroup atomic_uint ta_%lu[%lld];\n", (unsigned long)k, count];
+        [arrShared appendFormat:@"    threadgroup %@ ta_%lu[%lld];\n", atT, (unsigned long)k, count];
         [arrInit appendFormat:@"    for (uint q = lid; q < %lldu; q += lsz) atomic_store_explicit(&ta_%lu[q], %@, memory_order_relaxed);\n",
                               count, (unsigned long)k, idv];
         [arrMerge appendFormat:@"    for (uint q = lid; q < %lldu; q += lsz) {\n"
-                               @"        uint w = atomic_load_explicit(&ta_%lu[q], memory_order_relaxed);\n"
-                               @"        if (w != %@) %@(device atomic_uint*)arr_%lu + q, w, memory_order_relaxed);\n    }\n",
-                               count, (unsigned long)k, idv, arrFn([aw characterAtIndex:0]), (unsigned long)k];
+                               @"        %@ w = atomic_load_explicit(&ta_%lu[q], memory_order_relaxed);\n"
+                               @"        if (w != %@) %@(device %@*)arr_%lu + q, w, memory_order_relaxed);\n    }\n",
+                               count, vT, (unsigned long)k, idv, arrFnW(aw), atT, (unsigned long)k];
         }
     if (tgAny)
         {
