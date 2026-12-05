@@ -9670,7 +9670,15 @@ class ClassInfo
     // the process a status.
     bool fnIsIntMain(void)
         {
-        return isName(_fn.name(), "main") && !isName(irType(_fnReturn), "Void");
+        return isName(_fn.name(), "main") && isIntIrName(irType(_fnReturn));
+        }
+
+    // An integer IR type, of any width or sign (bool is not one), as the
+    // reference's XTIRTypeKindIsInteger.
+    bool isIntIrName(String* t)
+        {
+        return isName(t, "I8") || isName(t, "U8") || isName(t, "I16") || isName(t, "U16")
+               || isName(t, "I32") || isName(t, "U32") || isName(t, "I64") || isName(t, "U64");
         }
 
     // After a call to a `throws` function: read the channel and branch. Inside
@@ -9743,12 +9751,7 @@ class ClassInfo
         // The returned VALUE is indeterminate on the raising path — the
         // caller's own check guarantees it is never read.
         if (fnIsIntMain())
-            {
-            Array* zops = new Array();
-            zops.add((Object*)IROperand.immI((i32)0, String.withCString("I32")));
-            r.add(IROperand.useVal(emit(String.withCString("Const"),
-                                        String.withCString("I32"), zops)));
-            }
+            r.add(IROperand.useVal(constOf((i64)0, _fnReturn)));
         r.add(IROperand.useVal(_mem));
         _blk.setTerm(r);
         }
@@ -19545,13 +19548,13 @@ class ClassInfo
     // down, and — for `main` — produce a status.
     void finishFunction(void)
         {
-        // Only `main` (an i32 main) exits with 0 when it falls off the end. Any
-        // other non-void body cannot be reached there — a `for (;;)` that only
+        // Only `main` exits with 0 when it falls off the end, whatever integer
+        // type it returns (#1014: a u32 or u8 main trapped there). Any other
+        // non-void body cannot be reached there — a `for (;;)` that only
         // leaves by `return` — and ends in Unreachable, as the reference ends
         // it (bug 542), rather than returning an invented 0.
         bool isVoid = isName(irType(_fnReturn), "Void");
-        bool intMain = _fn.name() != 0 && _fn.name().equals(String.withCString("main"))
-                    && isName(irType(_fnReturn), "I32");
+        bool intMain = _fn.name() != 0 && fnIsIntMain();
         if (_blk.term() == 0 && !isVoid && !intMain)
             {
             _blk.setTerm(IRInsn.with(String.withCString("Unreachable")));

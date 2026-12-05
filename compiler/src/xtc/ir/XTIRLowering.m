@@ -18374,21 +18374,25 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
 // yields no value (a bare `return;` or fall-through) returns 0.
 - (BOOL)isIntMain:(XTIRFunction*)fn
     {
-    return fn && [fn.name isEqualToString:@"main"] && fn.returnType && fn.returnType.kind == XTIRTypeKindI32;
+    // Any integer main, of any width or sign (#1014: a u32 or u8 main
+    // trapped when it fell off its end). As the port's fnIsIntMain.
+    return fn && [fn.name isEqualToString:@"main"] && fn.returnType && XTIRTypeKindIsInteger(fn.returnType.kind);
     }
 
-// Materialise `(i32)0` in the current block for main's implicit exit code.
+// Materialise a 0 of main's own integer type in the current block for its
+// implicit exit code.
 - (XTIRValue*)emitMainExitZero
     {
+    XTIRType* t = self.currentFunction.returnType ?: [XTIRType i32Type];
     XTIRValueId vid = [self.currentFunction allocateValueId];
     XTIRValue* zero = [[XTIRValue alloc] initWithValueId:vid
-                                                    type:[XTIRType i32Type]
+                                                    type:t
                                                  defSite:[[XTIRDefSite alloc] initWithBlock:self.currentBlock insnIndex:0]];
     [self.currentFunction registerValue:zero];
     [self.currentBlock appendInstruction:
                            [[XTIRInsn alloc] initWithOpcode:XTIROpConst
                                                      result:zero
-                                                   operands:@[ [XTIROperand immIWithType:[XTIRType i32Type] value:0] ]
+                                                   operands:@[ [XTIROperand immIWithType:t value:0] ]
                                                      dbgLoc:nil]];
     return zero;
     }
