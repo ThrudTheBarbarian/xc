@@ -2164,6 +2164,8 @@ class BeFact : Object
     Array* _ppHistBase;
     Array* _ppHistKey;
     Array* _ppHistCode;
+    u32 _ppMmOp;          // ppHistMinMax's operator code (5-8)
+    Array* _ppBodyMm;     // ppHistMinMax's loop body (for ppMmLoadsBetween)
     // A read away from [i] whose index is bounded (#219): an inner loop's
     // counter from a constant up to the iteration (i + c), a constant, or a
     // value from outside the loop (+ c). Each bound is a term (kind, c, value):
