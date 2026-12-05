@@ -1,0 +1,15 @@
+n16 0 65422
+n32 1 1
+n8 1 1
+n32b 1 1
+s16 1 1
+s32 1 1
+n64 1
+same16 104 104
+same8 1
+less16 2 2 1
+less32 1 2
+lessS 1 2
+unroll 2 1 65412
+unroll8 2 200
+local 2 1
