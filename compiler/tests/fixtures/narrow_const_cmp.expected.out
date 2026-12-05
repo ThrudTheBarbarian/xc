@@ -12,4 +12,5 @@ less32 1 2
 lessS 1 2
 unroll 2 1 65412
 unroll8 2 200
+or 1 65535
 local 2 1
