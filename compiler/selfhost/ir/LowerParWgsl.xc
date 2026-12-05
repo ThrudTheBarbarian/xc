@@ -652,6 +652,29 @@
         {
         return c == (u8)'+' ? "atomicAdd" : c == (u8)'|' ? "atomicOr" : c == (u8)'&' ? "atomicAnd" : "atomicXor";
         }
+    // Whether field k's array reduction compares as signed: a min or max
+    // over i32 (#143), whose atomics are atomic<i32> (the kernel's other
+    // integers are u32, bitcast where an i32 is wanted). As the reference.
+    final bool wgArrSigned(i64 k)
+        {
+        return self.mslArrIsMinMax(k) && IRType.is(self.mslPointee(_mObj.typeAt((u32)k)), tyI32);
+        }
+    // The same for a binding's name `xc_arr<k>`.
+    final bool wgArrSignedBase(String* base)
+        {
+        if (!base.hasPrefix(self.spvS("xc_arr")))
+            return false;
+        return wgArrSigned(self.mslArrNum(base, (u32)6));
+        }
+
+    // The same by the reduction's word: + | & ^, min or max (#143); an
+    // atomic<i32>'s min and max are signed, an atomic<u32>'s unsigned.
+    final string wgArrFnW(String* w)
+        {
+        if (w.byteLength() > (u32)2 && w.byteAt((u32)0) == (u8)'m')
+            return w.byteAt((u32)1) == (u8)'i' ? "atomicMin" : "atomicMax";
+        return wgArrFn(w.byteAt((u32)0));
+        }
 
     // An update a[k] = a[k] op x of an array reduction (mslArrMatch has just
     // matched it, #143): one atomic on the workgroup's copy of the array, or
@@ -659,9 +682,6 @@
     final bool wgArrStore(IRInsn* st)
         {
         String* w = (String*)_mArrRed.get((Hashable*)String.withI64(_mArrK));
-        // A min or max has no WebGPU form yet (#143): the block stays on the CPU.
-        if (self.mslArrIsMinMax(_mArrK))
-            return false;
         IROperand* a = (IROperand*)st.ops().get((u32)0);
         if (w == (String*)0 || a.kind() != (u8)OPK_USE || a.val() == (IRValue*)0)
             return false;
@@ -673,7 +693,9 @@
             return false;
         String* idx = r.index != (String*)0 ? r.index : self.spvS("0u");
         String* base = wgArrTg(_mArrK) ? String.withFormat("xc_tg%ld", _mArrK) : r.base;
-        wgLine(String.withFormat("%s(&%s[%s], %s);", wgArrFn(w.byteAt((u32)0)), base.cString(), idx.cString(), x.cString()));
+        if (wgArrSigned(_mArrK))
+            x = String.withFormat("bitcast<i32>(%s)", x.cString());
+        wgLine(String.withFormat("%s(&%s[%s], %s);", wgArrFnW(w), base.cString(), idx.cString(), x.cString()));
         return true;
         }
 
@@ -904,7 +926,11 @@
                 wgSet(ip, wgNarrowFrom(word, sh, r.pointee));
                 return true;
                 }
-            wgSet(ip, wgAccess(r));
+            // A min or max array's element is an atomic (#143): read so.
+            if (r.base.hasPrefix(self.spvS("xc_arr")))
+                wgSet(ip, String.withFormat(wgArrSignedBase(r.base) ? "bitcast<u32>(atomicLoad(&%s))" : "atomicLoad(&%s)", wgAccess(r).cString()));
+            else
+                wgSet(ip, wgAccess(r));
             return true;
             }
         if (o == opStore)
@@ -1605,6 +1631,8 @@
                 }
             i64 n = self.mslArrElems(aw);
             bool tg = wgArrTg((i64)k);
+            if (wgArrSigned((i64)k))
+                ty = self.spvS("i32");
             meta.appendCString(" arr="); meta.append(String.withU32(_mObj.offsetAt(k))); meta.appendCString(":");
             meta.append(String.withI64(n * (i64)4)); meta.appendCString(tg ? ":1" : ":0");
             decls.append(String.withFormat("@group(0) @binding(%u) var<storage, read_write> xc_arr%u: array<atomic<%s>>;\n", _wgBinding, k, ty.cString()));
@@ -1613,11 +1641,15 @@
                 {
                 u8 c = aw.byteAt((u32)0);
                 bool sgn = ty.equals(spvS("i32"));
-                string idv = c == (u8)'&' ? (sgn ? "-1i" : "0xffffffffu") : (sgn ? "0i" : "0u");
+                bool mm = aw.byteLength() > (u32)2 && c == (u8)'m';
+                bool isMin = mm && aw.byteAt((u32)1) == (u8)'i';
+                string idv = c == (u8)'&' ? (sgn ? "-1i" : "0xffffffffu")
+                           : mm ? (isMin ? (sgn ? "2147483647i" : "0xffffffffu") : (sgn ? "(-2147483647i - 1i)" : "0u"))
+                           : (sgn ? "0i" : "0u");
                 arrDecls.append(String.withFormat("var<workgroup> xc_tg%u: array<atomic<%s>, %ld>;\n", k, ty.cString(), n));
                 arrFill.append(String.withFormat("  for (var i = lid; i < %ldu; i = i + %uu) { atomicStore(&xc_tg%u[i], %s); }\n", n, wgSize, k, idv));
                 arrFold.append(String.withFormat("  for (var i = lid; i < %ldu; i = i + %uu) { let v = atomicLoad(&xc_tg%u[i]); if (v != %s) { %s(&xc_arr%u[i], v); } }\n",
-                                                 n, wgSize, k, idv, wgArrFn(c), k));
+                                                 n, wgSize, k, idv, wgArrFnW(aw), k));
                 }
             }
         bool anyTg = arrFill.byteLength() > (u32)0;
