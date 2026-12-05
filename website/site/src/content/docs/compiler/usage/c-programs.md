@@ -23,8 +23,10 @@ for (unsigned i = 0; i < n; i++)
     hist[key[i]] += 1;
 ```
 
-The update must be `+=`, `|=`, `&=` or `^=` on an integer element, the array a
-global of fixed size, and the loop must touch it in no other way. Each thread
+The update must be `+=`, `|=`, `&=` or `^=` on an integer element, or a
+minimum or maximum (`if (x < h[k]) h[k] = x;`, with `<`, `<=`, `>` or `>=`
+either way round), the array a global of fixed size, and the loop must touch
+it in no other way. Each thread
 updates a private copy of the array, and the copies are combined into it when the
 block ends, so the result is the serial loop's. Such a block runs on the CPU's
 threads; it has no GPU version yet.
