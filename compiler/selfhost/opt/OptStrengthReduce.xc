@@ -773,6 +773,11 @@
         {
         IRValue* cur = v;
         Array* truncBits = new Array();     // outermost first; negative = signed
+        // The value itself is read in its own type last: the casts below are
+        // each re-applied in their SOURCE width, so without this
+        // `(u16)(i8)-114` stayed -114 where the u16 is 65422, and a compare
+        // of it against the same value computed at run time went wrong.
+        bool viaCast = false;
         for (u32 d = (u32)0; d < (u32)16; d = d + (u32)1)
             {
             Object* o = defOf.get((Hashable*)cur);
@@ -787,6 +792,13 @@
                 if (k.kind() != (u8)OPK_IMMI)
                     return false;
                 i64 val = k.imm();
+                u32 vw = IRType.bytes(v.ty());
+                if (viaCast && vw > (u32)0 && vw < (u32)8)
+                    {
+                    i32 vbits = (i32)((i32)vw * (i32)8);
+                    bool vsgn = v.ty().hasPrefix(String.withCString("I"));
+                    truncBits.insert((u32)0, (Object*)Number.with(vsgn ? -vbits : vbits));
+                    }
                 u32 ti = truncBits.count();
                 while (ti > (u32)0)
                     {
@@ -819,6 +831,7 @@
                 i32 bits = (i32)((i32)w * (i32)8);
                 bool sgn = rt.hasPrefix(String.withCString("I"));
                 truncBits.add((Object*)Number.with(sgn ? -bits : bits));
+                viaCast = true;
                 IROperand* tsrc = (IROperand*)def.ops().get((u32)0);
                 if (tsrc.kind() != (u8)OPK_USE)
                     return false;
@@ -837,6 +850,7 @@
             // through it unapplied made `(i64)(u32)(i8)-103` the constant -103,
             // not 4294967193 (an Or of it then set the high word).
             truncBits.add((Object*)Number.with(cofExtSpec(def, src)));
+            viaCast = true;
             cur = src.val();
             }
         return false;

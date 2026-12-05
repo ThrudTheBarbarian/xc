@@ -122,6 +122,12 @@ static BOOL isCommutative(XTIROpcode op)
     NSNumber* (^resolveConst)(XTIRValueId) = ^NSNumber*(XTIRValueId vid) {
       XTIRValueId cur = vid;
       [truncBits removeAllObjects];
+      // The value itself is read in its own type last: the casts below are
+      // each re-applied in their SOURCE width, so without this
+      // `(u16)(i8)-114` stayed -114 where the u16 is 65422, and a compare
+      // of it against the same value computed at run time went wrong.
+      XTIRType* vt = [fn valueForId:vid].type;
+      BOOL viaCast = NO;
       for (int depth = 0; depth < 16; depth++)
           {
           XTIRInsn* d = defOf[@(cur)];
@@ -132,6 +138,11 @@ static BOOL isCommutative(XTIROpcode op)
               if (!(d.operands.count >= 1 && d.operands[0].kind == XTIROperandKindImmI))
                   return nil;
               int64_t v = d.operands[0].intValue;
+              if (viaCast && vt && vt.byteWidth > 0 && vt.byteWidth < 8)
+                  {
+                  int64_t bits = (int64_t)vt.byteWidth * 8;
+                  [truncBits insertObject:@(XTIRTypeKindIsSigned(vt.kind) ? -bits : bits) atIndex:0];
+                  }
               for (NSInteger i = (NSInteger)truncBits.count - 1; i >= 0; i--)
                   {
                   int64_t spec = truncBits[(NSUInteger)i].longLongValue;
@@ -158,6 +169,7 @@ static BOOL isCommutative(XTIROpcode op)
                   return nil;
               int64_t bits = (int64_t)st.byteWidth * 8;
               [truncBits addObject:@(d.opcode == XTIROpSExt ? -bits : bits)];
+              viaCast = YES;
               cur = d.operands[0].valueId;
               continue;
               }
@@ -168,6 +180,7 @@ static BOOL isCommutative(XTIROpcode op)
                   return nil;
               int64_t bits = (int64_t)rt.byteWidth * 8;
               [truncBits addObject:@(XTIRTypeKindIsSigned(rt.kind) ? -bits : bits)];
+              viaCast = YES;
               cur = d.operands[0].valueId;
               continue;
               }
