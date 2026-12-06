@@ -315,6 +315,11 @@ static NSMutableIndexSet* gParArrFields = nil;
 static NSDictionary<NSString*, NSDictionary<NSNumber*, NSNumber*>*>* gParTensorFieldMap = nil;
 // Per run function with tensor fields: YES when every use was rewritten.
 static NSMutableDictionary<NSString*, NSNumber*>* gParTensorFieldOK = nil;
+// #16: per block class, its rows' length K where every row buffer has one
+// (gParRowsK), and K where its kernel walks the rows' elements (gParXGrid,
+// the header's xgrid= word). The port's _parRowsK / _parXGrid.
+static NSMutableDictionary<NSString*, NSNumber*>* gParRowsK = nil;
+static NSMutableDictionary<NSString*, NSNumber*>* gParXGrid = nil;
 
 
 
@@ -2237,6 +2242,304 @@ static BOOL parChecksSubscripts(XTIRModule* module, XTIRFunction* f)
 // give it the kernel's source for the target's GPU (Metal on macOS, PTX for
 // NVIDIA on Windows), or "" when the block stays on the CPU.
 /****************************************************************************\
+|* #16 step 2: a row block's kernel over its rows' elements. g, the kernel copy
+|* of a block whose rows are K long, made to walk the elements: the counter
+|* runs over [lo * K, hi * K), item i = counter / K, element j = counter % K,
+|* and the inner loop runs its body once, for j, when j is below its bound.
+|* Only when the item is that inner loop alone (see the port's parGridRewrite,
+|* which this follows step for step). NO, and g untouched, otherwise.
+\****************************************************************************/
+static BOOL gridConst(XTIROperand* op, NSDictionary<NSNumber*, XTIRInsn*>* def, int64_t* v)
+    {
+    XTIROperand* o = op;
+    for (int g = 0; g < 4; g++)
+        {
+        if (o.kind == XTIROperandKindImmI)
+            {
+            *v = o.intValue;
+            return YES;
+            }
+        if (o.kind != XTIROperandKindUse)
+            return NO;
+        XTIRInsn* d = def[@(o.valueId)];
+        if (d && d.opcode == XTIROpConst && d.operands.count && d.operands[0].kind == XTIROperandKindImmI)
+            {
+            *v = d.operands[0].intValue;
+            return YES;
+            }
+        if (!d || !(d.opcode == XTIROpZExt || d.opcode == XTIROpSExt) || d.operands.count != 1)
+            return NO;
+        o = d.operands[0];
+        }
+    return NO;
+    }
+
+static BOOL gridStep(XTIRInsn* d, XTIRValueId v, NSDictionary<NSNumber*, XTIRInsn*>* def)
+    {
+    if (d.opcode != XTIROpAdd || d.operands.count != 2)
+        return NO;
+    for (NSUInteger s = 0; s < 2; s++)
+        {
+        XTIROperand* a = d.operands[s];
+        int64_t c = 0;
+        if (a.kind == XTIROperandKindUse && a.valueId == v && gridConst(d.operands[1 - s], def, &c) && c == 1)
+            return YES;
+        }
+    return NO;
+    }
+
+static NSSet<XTIRBlock*>* gridLoop(XTIRFunction* g, XTIRBlock* header, XTIRBlock* latch)
+    {
+    NSMapTable<XTIRBlock*, NSMutableArray<XTIRBlock*>*>* preds = [NSMapTable strongToStrongObjectsMapTable];
+    for (XTIRBlock* bb in g.blocks)
+        for (XTIROperand* o in bb.terminator.operands)
+            {
+            if (o.kind != XTIROperandKindBlock || !o.blockRef)
+                continue;
+            NSMutableArray* ps = [preds objectForKey:o.blockRef];
+            if (!ps)
+                {
+                ps = [NSMutableArray array];
+                [preds setObject:ps forKey:o.blockRef];
+                }
+            [ps addObject:bb];
+            }
+    NSMutableSet<XTIRBlock*>* members = [NSMutableSet setWithObject:header];
+    NSMutableArray<XTIRBlock*>* work = [NSMutableArray array];
+    if (latch != header)
+        {
+        [members addObject:latch];
+        [work addObject:latch];
+        }
+    while (work.count)
+        {
+        XTIRBlock* bb = work.lastObject;
+        [work removeLastObject];
+        for (XTIRBlock* p in [preds objectForKey:bb])
+            {
+            if ([members containsObject:p])
+                continue;
+            [members addObject:p];
+            [work addObject:p];
+            }
+        }
+    return members;
+    }
+
+static void gridSubst(XTIRInsn* ip, XTIRValueId from, XTIRValueId to)
+    {
+    BOOL any = NO;
+    NSMutableArray<XTIROperand*>* ops = [NSMutableArray arrayWithCapacity:ip.operands.count];
+    for (XTIROperand* o in ip.operands)
+        {
+        if (o.kind == XTIROperandKindUse && o.valueId == from)
+            {
+            [ops addObject:[XTIROperand useWithValueId:to]];
+            any = YES;
+            }
+        else
+            [ops addObject:o];
+        }
+    if (any)
+        [ip replaceOperands:ops];
+    }
+
++ (BOOL)gridRewrite:(XTIRFunction*)g K:(int64_t)K
+    {
+    if (K <= 0 || !g.blocks.count)
+        return NO;
+    NSMutableDictionary<NSNumber*, XTIRInsn*>* def = [NSMutableDictionary dictionary];
+    XTIRInsn* ivPhi = nil;
+    XTIRBlock* H = nil;
+    for (XTIRBlock* bb in g.blocks)
+        {
+        for (XTIRInsn* ph in bb.phiNodes)
+            {
+            if (!ph.result)
+                continue;
+            def[@(ph.result.valueId)] = ph;
+            if (!ivPhi)
+                {
+                ivPhi = ph;
+                H = bb;
+                }
+            }
+        for (XTIRInsn* ip in bb.instructions)
+            if (ip.result)
+                def[@(ip.result.valueId)] = ip;
+        }
+    if (!ivPhi || H.phiNodes.count != 1 || ivPhi.operands.count != 4)
+        return NO;
+    XTIRValueId iv = ivPhi.result.valueId;
+    XTIRType* ivT = ivPhi.result.type;
+    XTIRBlock* latchO = nil;
+    XTIRInsn* ivInc = nil;
+    for (NSUInteger e = 0; e < 2; e++)
+        {
+        XTIROperand* bo = ivPhi.operands[e * 2];
+        XTIROperand* vo = ivPhi.operands[e * 2 + 1];
+        XTIRInsn* d = vo.kind == XTIROperandKindUse ? def[@(vo.valueId)] : nil;
+        if (d && gridStep(d, iv, def))
+            {
+            latchO = bo.blockRef;
+            ivInc = d;
+            }
+        }
+    XTIRInsn* hT = H.terminator;
+    if (!latchO || !hT || hT.opcode != XTIROpCondBranch || hT.operands.count != 3)
+        return NO;
+    XTIRBlock* T = hT.operands[1].blockRef;
+    XTIROperand* hc = hT.operands[0];
+    XTIRInsn* hCmp = hc.kind == XTIROperandKindUse ? def[@(hc.valueId)] : nil;
+    NSSet<XTIRBlock*>* outer = gridLoop(g, H, latchO);
+    if (!T || ![outer containsObject:T])
+        return NO;
+    // The inner loop: a header in the outer loop with one phi j, from 0
+    // stepped by 1, whose loop holds every other block of the outer loop that
+    // has phis.
+    XTIRBlock* H2 = nil;
+    XTIRInsn* jPhi = nil;
+    XTIRBlock* latch2 = nil;
+    NSSet<XTIRBlock*>* inner = nil;
+    for (XTIRBlock* cb in g.blocks)
+        {
+        if (cb == H || cb.phiNodes.count != 1 || ![outer containsObject:cb])
+            continue;
+        XTIRInsn* cp = cb.phiNodes[0];
+        if (cp.operands.count != 4 || !cp.result)
+            continue;
+        XTIRBlock* cl2 = nil;
+        BOOL zero = NO;
+        for (NSUInteger e = 0; e < 2; e++)
+            {
+            XTIROperand* bo = cp.operands[e * 2];
+            XTIROperand* vo = cp.operands[e * 2 + 1];
+            int64_t cv = -1;
+            if (gridConst(vo, def, &cv) && cv == 0)
+                zero = YES;
+            else
+                {
+                XTIRInsn* d = vo.kind == XTIROperandKindUse ? def[@(vo.valueId)] : nil;
+                if (d && gridStep(d, cp.result.valueId, def))
+                    cl2 = bo.blockRef;
+                }
+            }
+        if (!zero || !cl2)
+            continue;
+        NSSet<XTIRBlock*>* lp = gridLoop(g, cb, cl2);
+        BOOL holds = YES;
+        for (XTIRBlock* ob in g.blocks)
+            if (ob != H && ob != cb && ob.phiNodes.count && [outer containsObject:ob] && ![lp containsObject:ob])
+                {
+                holds = NO;
+                break;
+                }
+        if (!holds)
+            continue;
+        if (H2)
+            return NO;
+        H2 = cb;
+        jPhi = cp;
+        latch2 = cl2;
+        inner = lp;
+        }
+    XTIRInsn* t2 = H2.terminator;
+    if (!H2 || !t2 || t2.opcode != XTIROpCondBranch || t2.operands.count != 3)
+        return NO;
+    XTIRValueId jv = jPhi.result.valueId;
+    XTIRType* jT = jPhi.result.type;
+    XTIRBlock* body2 = t2.operands[1].blockRef;
+    XTIRBlock* exit2 = t2.operands[2].blockRef;
+    if (!body2 || !exit2 || ![inner containsObject:body2] || [inner containsObject:exit2] || exit2.phiNodes.count)
+        return NO;
+    XTIROperand* c2 = t2.operands[0];
+    XTIRInsn* cmp2 = c2.kind == XTIROperandKindUse ? def[@(c2.valueId)] : nil;
+    if (!cmp2 || cmp2.opcode != XTIROpICmp || cmp2.operands.count != 2
+        || (cmp2.predicate != XTIRICmpULT && cmp2.predicate != XTIRICmpSLT))
+        return NO;
+    XTIROperand* cl = cmp2.operands[0];
+    // The counter walks [lo * K, hi * K): it must hold that (the port explains).
+    XTIROperand* cb2 = cmp2.operands[1];
+    BOOL tri = cb2.kind == XTIROperandKindUse && cb2.valueId == iv;
+    BOOL wide = ivT.kind == XTIRTypeKindI64 || ivT.kind == XTIRTypeKindU64;
+    BOOL signedCtr = ivT.kind == XTIRTypeKindI32;
+    if (!wide && !(tri && (K + 1) * K < (signedCtr ? (int64_t)2147483647 : (int64_t)4294967295)))
+        return NO;
+    if (cl.kind != XTIROperandKindUse || cl.valueId != jv)
+        return NO;
+    for (XTIRBlock* bb in g.blocks)
+        {
+        if (![outer containsObject:bb] || [inner containsObject:bb])
+            continue;
+        for (XTIRInsn* ip in bb.instructions)
+            if (XTIROpcodeMayWriteMemory(ip.opcode))
+                return NO;
+        }
+    // The rewrite: i and j at the outer body's top.
+    XTIRValue* (^fresh)(XTIRType*, NSUInteger) = ^XTIRValue*(XTIRType* ty, NSUInteger at) {
+        XTIRValue* v = [[XTIRValue alloc] initWithValueId:[g allocateValueId]
+                                                     type:ty
+                                                  defSite:[[XTIRDefSite alloc] initWithBlock:T insnIndex:at]];
+        [g registerValue:v];
+        return v;
+    };
+    XTIRValue* kv = fresh(ivT, 0);
+    XTIRInsn* kc = [[XTIRInsn alloc] initWithOpcode:XTIROpConst result:kv
+                                           operands:@[ [XTIROperand immIWithType:ivT value:K] ] dbgLoc:nil];
+    XTIRValue* iV = fresh(ivT, 1);
+    XTIRInsn* di = [[XTIRInsn alloc] initWithOpcode:XTIROpUDiv result:iV
+                                           operands:@[ [XTIROperand useWithValueId:iv], [XTIROperand useWithValueId:kv.valueId] ]
+                                             dbgLoc:nil];
+    XTIRValue* rV = fresh(ivT, 2);
+    XTIRInsn* rj = [[XTIRInsn alloc] initWithOpcode:XTIROpURem result:rV
+                                           operands:@[ [XTIROperand useWithValueId:iv], [XTIROperand useWithValueId:kv.valueId] ]
+                                             dbgLoc:nil];
+    [T.instructions insertObject:rj atIndex:0];
+    [T.instructions insertObject:di atIndex:0];
+    [T.instructions insertObject:kc atIndex:0];
+    XTIRValueId jNew = rV.valueId;
+    if (jT.kind != ivT.kind)
+        {
+        XTIRValue* cvV = fresh(jT, 3);
+        XTIRInsn* cv = [[XTIRInsn alloc] initWithOpcode:(jT.byteWidth < ivT.byteWidth ? XTIROpTrunc : XTIROpZExt)
+                                                 result:cvV
+                                               operands:@[ [XTIROperand useWithValueId:rV.valueId] ]
+                                                 dbgLoc:nil];
+        [T.instructions insertObject:cv atIndex:3];
+        jNew = cvV.valueId;
+        }
+    for (XTIRBlock* bb in g.blocks)
+        {
+        BOOL inLoop = [outer containsObject:bb] && bb != H;
+        for (XTIRInsn* ip in bb.instructions)
+            {
+            if (ip == di || ip == rj || ip == ivInc || ip == hCmp)
+                continue;
+            if (inLoop)
+                gridSubst(ip, iv, iV.valueId);
+            gridSubst(ip, jv, jNew);
+            }
+        if (bb.terminator)
+            {
+            if (inLoop)
+                gridSubst(bb.terminator, iv, iV.valueId);
+            gridSubst(bb.terminator, jv, jNew);
+            }
+        }
+    // One trip of the inner loop: its latch goes to its exit, and j's phi goes.
+    XTIRInsn* lt = latch2.terminator;
+    if (lt)
+        {
+        NSMutableArray<XTIROperand*>* ops = [NSMutableArray array];
+        for (XTIROperand* o in lt.operands)
+            [ops addObject:(o.kind == XTIROperandKindBlock && o.blockRef == H2) ? [XTIROperand blockWithRef:exit2] : o];
+        [lt replaceOperands:ops];
+        }
+    [H2.phiNodes removeObjectAtIndex:0];
+    return YES;
+    }
+
+/****************************************************************************\
 |* The kernels as the optimiser leaves them (bug 645). A kernel is printed in
 |* the front end, before the code generator's optimiser runs, so it got none
 |* of it: mandelbrot's escape test computed x*x and y*y twice an iteration.
@@ -2321,6 +2624,18 @@ static BOOL parChecksSubscripts(XTIRModule* module, XTIRFunction* f)
                 }
         }
     [copy.functions setArray:keep];
+    // A row block whose item is one inner loop of independent elements: its
+    // kernel walks the elements, one a thread (#16). The CPU keeps the row
+    // form. As the port.
+    for (XTIRFunction* kfn in keep)
+        {
+        if (kfn.parKernel == XTIRParKernelNone || kfn.name.length <= 4)
+            continue;
+        NSString* cls = [kfn.name substringToIndex:kfn.name.length - 4];
+        NSNumber* kk = gParRowsK[cls];
+        if (kk && [self gridRewrite:kfn K:kk.longLongValue])
+            gParXGrid[cls] = kk;
+        }
     XTIROptTargetProfile* prof = [XTIRArm64TargetProfile new];
     XTIROptPipeline* p = [[XTIROptPipeline alloc] initAtLevel:3];
     // A sqrt call becomes the pure FSqrt first, as the main pipeline does
@@ -2581,7 +2896,9 @@ static BOOL parChecksSubscripts(XTIRModule* module, XTIRFunction* f)
             kf = nil;
         NSString* meta = [[[fc footprintWordsIn:f ivarNames:[fc ivarNamesOf:classDecls[fcls] in:classDecls]]
                             stringByAppendingString:[fc costWordsIn:f]]
-                            stringByAppendingString:[[fc guardWordsIn:f guards:gParGuards[fcls]]
+                            stringByAppendingString:[[[fc guardWordsIn:f guards:gParGuards[fcls]]
+                                                        stringByAppendingString:gParXGrid[fcls]
+                                                            ? [NSString stringWithFormat:@" xgrid=%lld", gParXGrid[fcls].longLongValue] : @""]
                                                         stringByAppendingString:[fc mergeWordsIn:f redOps:redOps fast:fast]]];
         meta = [meta stringByAppendingString:XTParPackWords(module, f)];
         meta = [meta stringByAppendingString:XTParMatMulWords(f)];
@@ -2875,6 +3192,8 @@ static BOOL parChecksSubscripts(XTIRModule* module, XTIRFunction* f)
 
     BOOL ok = YES;
     gParGuards = [NSMutableDictionary dictionary];
+    gParRowsK = [NSMutableDictionary dictionary];
+    gParXGrid = [NSMutableDictionary dictionary];
     gParPairs = [NSMutableDictionary dictionary];
     // The auto blocks (--par-style=auto made them from plain loops) par-check would
     // refuse: demoted to a serial run instead, with a warning (par-auto).
@@ -5204,6 +5523,18 @@ static BOOL parIsValue(XTIROperand* op, XTIRValueId v, NSDictionary<NSNumber*, X
     NSString* f4Why = nil;
     NSDictionary<NSString*, NSNumber*>* rowsOf = [self rowBuffersIn:f iv:iv self:selfId ivars:ivars defs:def
                                                             arrBufs:arrBufs guards:guards];
+    // One row length for every row buffer: the kernel may walk the rows'
+    // elements instead (gridRewrite:, #16). As the port.
+    {
+        int64_t oneK = 0;
+        for (NSString* rb in rowsOf.allKeys)
+            {
+            int64_t k = rowsOf[rb].longLongValue;
+            oneK = (oneK == 0 || oneK == k) ? k : -1;
+            }
+        if (oneK > 0 && f.name.length > 4)
+            gParRowsK[[f.name substringToIndex:f.name.length - 4]] = @(oneK);
+    }
     for (XTIRBlock* b in f.blocks)
         {
         for (XTIRInsn* i in b.instructions)

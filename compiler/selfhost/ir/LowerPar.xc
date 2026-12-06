@@ -504,6 +504,8 @@ class ParMMScan
     final void parCheck(void)
         {
         _parGuards = new Map();
+        _parRowsK = new Map();
+        _parXGrid = new Map();
         _parPairs = new Map();
         _parFns = new Map();
         _parSyms = new Map();
@@ -3556,6 +3558,306 @@ class ParMMScan
         return false;
         }
 
+    // ── #16 step 2: a row block's kernel over its rows' elements ─────────
+    // g, the kernel copy of a block whose rows are K long (parRowBuffers),
+    // made to walk the elements instead of the rows: the counter then runs
+    // over [lo * K, hi * K) (the runtime's span for an xgrid= kernel), item
+    // i = counter / K and element j = counter % K, and the inner loop runs
+    // its body once, for j, when j is below its bound. Only when the item is
+    // the inner loop alone: the outer header's one phi is the counter, the
+    // inner header's one phi is j (from 0, stepped by 1, tested j < B on its
+    // true edge, its exit without phis), and nothing outside the inner loop
+    // writes memory. False, and g untouched, otherwise. As the reference's
+    // gridRewrite.
+    final bool parGridRewrite(IRFunc* g, i64 K)
+        {
+        if (K <= (i64)0 || g.blocks().count() == (u32)0)
+            return false;
+        Map* def = new Map();
+        Map* blkOf = new Map();
+        IRInsn* ivPhi = (IRInsn*)0;
+        IRBlock* H = (IRBlock*)0;
+        for (u32 b = (u32)0; b < g.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)g.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.phis().count(); i = i + (u32)1)
+                {
+                IRInsn* ph = (IRInsn*)bb.phis().get(i);
+                if (ph.res() == (IRValue*)0) continue;
+                def.set((Hashable*)String.withU32(ph.res().seq()), (Object*)ph);
+                blkOf.set((Hashable*)String.withU32(ph.res().seq()), (Object*)bb);
+                if (ivPhi == (IRInsn*)0) { ivPhi = ph; H = bb; }
+                }
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* ip = (IRInsn*)bb.insns().get(i);
+                if (ip.res() == (IRValue*)0) continue;
+                def.set((Hashable*)String.withU32(ip.res().seq()), (Object*)ip);
+                blkOf.set((Hashable*)String.withU32(ip.res().seq()), (Object*)bb);
+                }
+            }
+        if (ivPhi == (IRInsn*)0 || H.phis().count() != (u32)1 || ivPhi.ops().count() != (u32)4)
+            return false;
+        IRValue* iv = ivPhi.res();
+        // The counter's back edge: iv + 1 from the outer latch.
+        IRBlock* latchO = (IRBlock*)0;
+        IRInsn* ivInc = (IRInsn*)0;
+        for (u32 e = (u32)0; e < (u32)2; e = e + (u32)1)
+            {
+            IROperand* bo = (IROperand*)ivPhi.ops().get(e * (u32)2);
+            IROperand* vo = (IROperand*)ivPhi.ops().get(e * (u32)2 + (u32)1);
+            IRInsn* d = vo.kind() == (u8)OPK_USE ? (IRInsn*)def.get((Hashable*)String.withU32(vo.val().seq())) : (IRInsn*)0;
+            if (d != (IRInsn*)0 && parGridStep(d, iv, def))
+                {
+                latchO = bo.blk();
+                ivInc = d;
+                }
+            }
+        if (latchO == (IRBlock*)0 || H.term() == (IRInsn*)0 || !H.term().isOp(opCondBranch) || H.term().ops().count() != (u32)3)
+            return false;
+        IRBlock* T = ((IROperand*)H.term().ops().get((u32)1)).blk();
+        IROperand* hc = (IROperand*)H.term().ops().get((u32)0);
+        IRInsn* hCmp = hc.kind() == (u8)OPK_USE ? (IRInsn*)def.get((Hashable*)String.withU32(hc.val().seq())) : (IRInsn*)0;
+        Set* outer = parGridLoop(g, H, latchO);
+        if (outer == (Set*)0 || T == (IRBlock*)0 || !outer.contains((Hashable*)T.name()))
+            return false;
+        // The inner loop: a header in the outer loop with one phi j, from 0
+        // stepped by 1, whose loop holds every other block of the outer loop
+        // that has phis (loops and joins inside an element are the
+        // element's own).
+        IRBlock* H2 = (IRBlock*)0;
+        IRInsn* jPhi = (IRInsn*)0;
+        IRBlock* latch2 = (IRBlock*)0;
+        Set* inner = (Set*)0;
+        for (u32 b = (u32)0; b < g.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* cb = (IRBlock*)g.blocks().get(b);
+            if (cb == H || cb.phis().count() != (u32)1 || !outer.contains((Hashable*)cb.name()))
+                continue;
+            IRInsn* cp = (IRInsn*)cb.phis().get((u32)0);
+            if (cp.ops().count() != (u32)4 || cp.res() == (IRValue*)0)
+                continue;
+            IRBlock* cl2 = (IRBlock*)0;
+            bool zero = false;
+            for (u32 e = (u32)0; e < (u32)2; e = e + (u32)1)
+                {
+                IROperand* bo = (IROperand*)cp.ops().get(e * (u32)2);
+                IROperand* vo = (IROperand*)cp.ops().get(e * (u32)2 + (u32)1);
+                i64 cv = (i64)-1;
+                if (parGridConst(vo, def, &cv) && cv == (i64)0)
+                    zero = true;
+                else
+                    {
+                    IRInsn* d = vo.kind() == (u8)OPK_USE ? (IRInsn*)def.get((Hashable*)String.withU32(vo.val().seq())) : (IRInsn*)0;
+                    if (d != (IRInsn*)0 && parGridStep(d, cp.res(), def))
+                        cl2 = bo.blk();
+                    }
+                }
+            if (!zero || cl2 == (IRBlock*)0)
+                continue;
+            Set* lp = parGridLoop(g, cb, cl2);
+            bool holds = true;
+            for (u32 q = (u32)0; q < g.blocks().count() && holds; q = q + (u32)1)
+                {
+                IRBlock* ob = (IRBlock*)g.blocks().get(q);
+                if (ob != H && ob != cb && ob.phis().count() > (u32)0 && outer.contains((Hashable*)ob.name())
+                    && !lp.contains((Hashable*)ob.name()))
+                    holds = false;
+                }
+            if (!holds)
+                continue;
+            if (H2 != (IRBlock*)0)
+                return false;
+            H2 = cb;
+            jPhi = cp;
+            latch2 = cl2;
+            inner = lp;
+            }
+        if (H2 == (IRBlock*)0 || H2.term() == (IRInsn*)0 || !H2.term().isOp(opCondBranch) || H2.term().ops().count() != (u32)3)
+            return false;
+        IRValue* jv = jPhi.res();
+        IRBlock* body2 = ((IROperand*)H2.term().ops().get((u32)1)).blk();
+        IRBlock* exit2 = ((IROperand*)H2.term().ops().get((u32)2)).blk();
+        if (body2 == (IRBlock*)0 || exit2 == (IRBlock*)0 || !inner.contains((Hashable*)body2.name())
+            || inner.contains((Hashable*)exit2.name()) || exit2.phis().count() != (u32)0)
+            return false;
+        // The test: j < B, j on the left.
+        IROperand* c2 = (IROperand*)H2.term().ops().get((u32)0);
+        IRInsn* cmp2 = c2.kind() == (u8)OPK_USE ? (IRInsn*)def.get((Hashable*)String.withU32(c2.val().seq())) : (IRInsn*)0;
+        if (cmp2 == (IRInsn*)0 || !cmp2.isOp(opICmp) || cmp2.pred() == (String*)0 || cmp2.ops().count() != (u32)2
+            || (!cmp2.pred().equals(String.withCString("ULT")) && !cmp2.pred().equals(String.withCString("SLT"))))
+            return false;
+        IROperand* cl = (IROperand*)cmp2.ops().get((u32)0);
+        // The counter walks [lo * K, hi * K): it must hold that. With j < i
+        // the run ends by K + 1 (guardhi=), so (K + 1) * K; with a constant
+        // bound the rows are any number, so only a 64-bit counter.
+        IROperand* cb2 = (IROperand*)cmp2.ops().get((u32)1);
+        bool tri = cb2.kind() == (u8)OPK_USE && cb2.val() == iv;
+        bool wide = IRType.is(iv.ty(), tyI64) || IRType.is(iv.ty(), tyU64);
+        bool signedCtr = IRType.is(iv.ty(), tyI32);
+        if (!wide && !(tri && (K + (i64)1) * K < (signedCtr ? (i64)2147483647 : (i64)4294967295)))
+            return false;
+        if (cl.kind() != (u8)OPK_USE || cl.val() != jv)
+            return false;
+        // Nothing outside the inner loop writes memory (it would run K times).
+        for (u32 b = (u32)0; b < g.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)g.blocks().get(b);
+            if (!outer.contains((Hashable*)bb.name()) || inner.contains((Hashable*)bb.name()))
+                continue;
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                if (((IRInsn*)bb.insns().get(i)).opHas((u32)OPF_WRITES))
+                    return false;
+            }
+        // The rewrite. i and j at the outer body's top.
+        String* ty = iv.ty();
+        IRInsn* kc = IRInsn.with(String.withCString("Const"));
+        kc.setRes(new IRValue(ty));
+        kc.add(IROperand.immI(K, ty));
+        IRInsn* di = IRInsn.with(String.withCString("UDiv"));
+        di.setRes(new IRValue(ty));
+        di.add(IROperand.useVal(iv));
+        di.add(IROperand.useVal(kc.res()));
+        // The remainder in the counter's type (converted to j's below).
+        IRInsn* rj = IRInsn.with(String.withCString("URem"));
+        rj.setRes(new IRValue(ty));
+        rj.add(IROperand.useVal(iv));
+        rj.add(IROperand.useVal(kc.res()));
+        T.insns().insert((u32)0, (Object*)rj);
+        T.insns().insert((u32)0, (Object*)di);
+        T.insns().insert((u32)0, (Object*)kc);
+        IRValue* jNew = rj.res();
+        if (!jv.ty().equals(ty))
+            {
+            IRInsn* cv = IRInsn.with(String.withCString(gpuBytes(jv.ty()) < gpuBytes(ty) ? "Trunc" : "ZExt"));
+            cv.setRes(new IRValue(String.withString(jv.ty())));
+            cv.add(IROperand.useVal(rj.res()));
+            T.insns().insert((u32)3, (Object*)cv);
+            jNew = cv.res();
+            }
+        // The counter's uses inside the loop become i, but for its own step
+        // and the outer test; j's become the remainder.
+        for (u32 b = (u32)0; b < g.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)g.blocks().get(b);
+            bool inLoop = outer.contains((Hashable*)bb.name()) && bb != H;
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* ip = (IRInsn*)bb.insns().get(i);
+                if (ip == di || ip == rj || ip == ivInc || ip == hCmp)
+                    continue;
+                if (inLoop)
+                    parGridSubst(ip, iv, di.res());
+                parGridSubst(ip, jv, jNew);
+                }
+            if (bb.term() != (IRInsn*)0)
+                {
+                if (inLoop)
+                    parGridSubst(bb.term(), iv, di.res());
+                parGridSubst(bb.term(), jv, jNew);
+                }
+            }
+        // One trip of the inner loop: its latch goes to its exit, and j's phi
+        // goes.
+        IRInsn* lt = latch2.term();
+        for (u32 k = (u32)0; lt != (IRInsn*)0 && k < lt.ops().count(); k = k + (u32)1)
+            {
+            IROperand* o = (IROperand*)lt.ops().get(k);
+            if (o.kind() == (u8)OPK_BLOCK && o.blk() == H2)
+                lt.ops().set(k, (Object*)IROperand.block(exit2));
+            }
+        H2.phis().removeAt((u32)0);
+        return true;
+        }
+
+    // d is v + 1.
+    final bool parGridStep(IRInsn* d, IRValue* v, Map* def)
+        {
+        if (!d.isOp(opAdd) || d.ops().count() != (u32)2)
+            return false;
+        for (u32 s = (u32)0; s < (u32)2; s = s + (u32)1)
+            {
+            IROperand* a = (IROperand*)d.ops().get(s);
+            i64 c = (i64)0;
+            if (a.kind() == (u8)OPK_USE && a.val() == v && parGridConst((IROperand*)d.ops().get((u32)1 - s), def, &c) && c == (i64)1)
+                return true;
+            }
+        return false;
+        }
+
+    // A constant, through widenings (the lowering's ZExt of a narrow literal).
+    final bool parGridConst(IROperand* op, Map* def, i64* v)
+        {
+        IROperand* o = op;
+        for (u32 g = (u32)0; g < (u32)4; g = g + (u32)1)
+            {
+            if (parImmOf(o, def, v))
+                return true;
+            if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+                return false;
+            IRInsn* d = (IRInsn*)def.get((Hashable*)String.withU32(o.val().seq()));
+            if (d == (IRInsn*)0 || !(d.isOp(opZExt) || d.isOp(opSExt)) || d.ops().count() != (u32)1)
+                return false;
+            o = (IROperand*)d.ops().get((u32)0);
+            }
+        return false;
+        }
+
+    // The natural loop of the back edge latch -> header: the blocks that
+    // reach latch without passing header, and header. Names, or 0.
+    final Set* parGridLoop(IRFunc* g, IRBlock* header, IRBlock* latch)
+        {
+        Map* preds = new Map();
+        for (u32 b = (u32)0; b < g.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)g.blocks().get(b);
+            IRInsn* t = bb.term();
+            for (u32 k = (u32)0; t != (IRInsn*)0 && k < t.ops().count(); k = k + (u32)1)
+                {
+                IROperand* o = (IROperand*)t.ops().get(k);
+                if (o.kind() != (u8)OPK_BLOCK || o.blk() == (IRBlock*)0)
+                    continue;
+                Array* ps = (Array*)preds.get((Hashable*)o.blk().name());
+                if (ps == (Array*)0) { ps = new Array(); preds.set((Hashable*)o.blk().name(), (Object*)ps); }
+                ps.add((Object*)bb);
+                }
+            }
+        Set* members = new Set();
+        members.add((Hashable*)header.name());
+        Array* work = new Array();
+        if (latch != header)
+            {
+            members.add((Hashable*)latch.name());
+            work.add((Object*)latch);
+            }
+        while (work.count() > (u32)0)
+            {
+            IRBlock* bb = (IRBlock*)work.get(work.count() - (u32)1);
+            work.removeLast();
+            Array* ps = (Array*)preds.get((Hashable*)bb.name());
+            for (u32 k = (u32)0; ps != (Array*)0 && k < ps.count(); k = k + (u32)1)
+                {
+                IRBlock* p = (IRBlock*)ps.get(k);
+                if (members.contains((Hashable*)p.name()))
+                    continue;
+                members.add((Hashable*)p.name());
+                work.add((Object*)p);
+                }
+            }
+        return members;
+        }
+
+    // Each use of `from` among ip's operands becomes `to`.
+    final void parGridSubst(IRInsn* ip, IRValue* from, IRValue* to)
+        {
+        for (u32 k = (u32)0; k < ip.ops().count(); k = k + (u32)1)
+            {
+            IROperand* o = (IROperand*)ip.ops().get(k);
+            if (o.kind() == (u8)OPK_USE && o.val() == from)
+                ip.ops().set(k, (Object*)IROperand.useVal(to));
+            }
+        }
+
     // The buffers of a one-dimensional block every access of which stays in
     // the item's own row (#16): K * i + j (parRowStripe), or K * i + c with c
     // in [0, K), with one K for the buffer. Buffer -> K. A row an inner
@@ -3748,6 +4050,17 @@ class ParMMScan
         // chunks cannot keep apart (two to a byte) is a dependence.
         String* f4Why = (String*)0;
         Map* rowsOf = parRowBuffers(f, iv, selfVal, ivars, def, arrBufs);
+        // One row length for every row buffer: the kernel may walk the rows'
+        // elements instead (parGridRewrite, #16).
+        Array* rk = rowsOf.allKeys();
+        i64 oneK = (i64)0;
+        for (u32 q = (u32)0; q < rk.count(); q = q + (u32)1)
+            {
+            i64 k = ((Number*)rowsOf.get((Hashable*)rk.get(q))).asI64();
+            oneK = oneK == (i64)0 || oneK == k ? k : (i64)-1;
+            }
+        if (oneK > (i64)0 && f.name().byteLength() > (u32)4)
+            _parRowsK.set((Hashable*)f.name().substringBytes((u32)0, f.name().byteLength() - (u32)4), (Object*)Number.withI64(oneK));
         for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
             {
             IRBlock* bb = (IRBlock*)f.blocks().get(b);
@@ -4265,6 +4578,19 @@ class ParMMScan
         copy.funcs().removeAll();
         for (u32 i = (u32)0; i < keep.count(); i = i + (u32)1)
             copy.funcs().add(keep.get(i));
+        // A row block whose item is one inner loop of independent elements:
+        // its kernel walks the elements, one a thread (#16). The CPU keeps
+        // the row form, which is many times faster there.
+        for (u32 i = (u32)0; i < keep.count(); i = i + (u32)1)
+            {
+            IRFunc* kfn = (IRFunc*)keep.get(i);
+            if (kfn.parKernel() == (u8)PARK_NONE || kfn.name().byteLength() <= (u32)4)
+                continue;
+            String* cls = kfn.name().substringBytes((u32)0, kfn.name().byteLength() - (u32)4);
+            Number* kk = (Number*)_parRowsK.get((Hashable*)cls);
+            if (kk != (Number*)0 && parGridRewrite(kfn, kk.asI64()))
+                _parXGrid.set((Hashable*)cls, (Object*)kk);
+            }
         Opt* opt = Opt.atLevel((u32)3, OptProfile.forTarget(String.withCString("arm64")));
         opt.setEscTrips(trips);
         if (tensor)
@@ -5501,6 +5827,10 @@ class ParMMScan
         _parExtraMeta = parFootprintWords(f, parIvarNames(f.name().substringBytes((u32)0, f.name().byteLength() - (u32)4)));
         _parExtraMeta.append(parCostWords(f));
         _parExtraMeta.append(parGuardWords(f, (Array*)_parGuards.get((Hashable*)f.name().substringBytes((u32)0, f.name().byteLength() - (u32)4))));
+        // xgrid=<K>: the kernel walks the rows' elements (parGridRewrite, #16).
+        Number* xg = (Number*)_parXGrid.get((Hashable*)f.name().substringBytes((u32)0, f.name().byteLength() - (u32)4));
+        if (xg != (Number*)0)
+            _parExtraMeta.appendFormat(" xgrid=%ld", xg.asI64());
         _parExtraMeta.append(parMergeWords(f));
         _parExtraMeta.append(parPackWords(f));
         _parExtraMeta.append(ParMMScan.words(self, f));
