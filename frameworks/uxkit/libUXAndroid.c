@@ -2753,6 +2753,102 @@ void ux_and_quit(int rc) {
     _exit(rc);
 }
 
+/* ── the sandboxed HTML view (UXHTMLView): UXHtmlView, a locked-down WebView (the bridge dex) ──
+ * The page's cid: parts are handed over before the page (htmlview_begin, htmlview_part) and served
+ * from memory on the Java side; a tapped link comes back through nativeHtmlLink.  The id is
+ * handle * 4096 + node. */
+typedef void (*ux_html_link_fn)(int handle, int node, const char *url);
+static ux_html_link_fn gHtmlLink;
+static jclass gHtmlCls;
+static jmethodID gHtmlInit, gHtmlClear, gHtmlPart, gHtmlLoad, gHtmlLoaded, gHtmlPixel, gHtmlTap;
+static jobject gHtml[UXA_MAXW][UXA_MAXN];
+void ux_and_htmlview_set_hooks(void *link) { gHtmlLink = (ux_html_link_fn)link; }
+static void n_html_link(JNIEnv *env, jclass c, jint id, jbyteArray url) {
+    (void)c;
+    jsize n = (*env)->GetArrayLength(env, url);
+    char buf[2048];
+    if (n > (jsize)sizeof buf - 1) n = (jsize)sizeof buf - 1;
+    (*env)->GetByteArrayRegion(env, url, 0, n, (jbyte *)buf);
+    buf[n] = 0;
+    if (gHtmlLink) gHtmlLink(id / 4096, id % 4096, buf);
+}
+static void htmlClassReady(JNIEnv *env) {
+    static const JNINativeMethod nt[] = { { "nativeHtmlLink", "(I[B)V", (void *)n_html_link } };
+    (*env)->RegisterNatives(env, gHtmlCls, nt, 1);
+    gHtmlInit = (*env)->GetMethodID(env, gHtmlCls, "<init>", "(Landroid/content/Context;I)V");
+    gHtmlClear = (*env)->GetMethodID(env, gHtmlCls, "clearParts", "()V");
+    gHtmlPart = (*env)->GetMethodID(env, gHtmlCls, "addPart", "([B[B[B)V");
+    gHtmlLoad = (*env)->GetMethodID(env, gHtmlCls, "load", "([B)V");
+    gHtmlLoaded = (*env)->GetMethodID(env, gHtmlCls, "testLoaded", "()I");
+    gHtmlPixel = (*env)->GetMethodID(env, gHtmlCls, "testPixel", "(II)I");
+    gHtmlTap = (*env)->GetMethodID(env, gHtmlCls, "testTap", "(II)V");
+    check(env, "UXHtmlView");
+}
+static jobject htmlAt(int handle, int node) {
+    if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN) return NULL;
+    return gHtml[handle][node];
+}
+static jbyteArray htmlBytes(JNIEnv *env, const void *p, int n) {
+    jbyteArray a = (*env)->NewByteArray(env, n > 0 ? n : 0);
+    if (n > 0) (*env)->SetByteArrayRegion(env, a, 0, n, (const jbyte *)p);
+    return a;
+}
+void ux_and_make_htmlview(int handle, int node, int x, int y, int w, int h) {
+    JNIEnv *env = envNow();
+    if (!gHtmlCls || !gHtmlInit) return;
+    jobject v = (*env)->NewObject(env, gHtmlCls, gHtmlInit, gActivity, handle * 4096 + node);
+    if (!check(env, "make_htmlview") || !v) return;
+    place(env, handle, node, v, x, y, w, h);
+    gHtml[handle][node] = gCtl[handle][node];
+}
+void ux_and_htmlview_begin(int handle, int node) {
+    JNIEnv *env = envNow();
+    jobject v = htmlAt(handle, node);
+    if (!v) return;
+    (*env)->CallVoidMethod(env, v, gHtmlClear);
+    check(env, "htmlview_begin");
+}
+void ux_and_htmlview_part(int handle, int node, const char *url, const unsigned char *bytes, int n, const char *mime) {
+    JNIEnv *env = envNow();
+    jobject v = htmlAt(handle, node);
+    if (!v) return;
+    jbyteArray u = htmlBytes(env, url, (int)strlen(url)), m = htmlBytes(env, mime, (int)strlen(mime)), b = htmlBytes(env, bytes, n);
+    (*env)->CallVoidMethod(env, v, gHtmlPart, u, m, b);
+    (*env)->DeleteLocalRef(env, u);
+    (*env)->DeleteLocalRef(env, m);
+    (*env)->DeleteLocalRef(env, b);
+    check(env, "htmlview_part");
+}
+void ux_and_htmlview_load(int handle, int node, const char *html, int nbytes) {
+    JNIEnv *env = envNow();
+    jobject v = htmlAt(handle, node);
+    if (!v) return;
+    jbyteArray a = htmlBytes(env, html, nbytes);
+    (*env)->CallVoidMethod(env, v, gHtmlLoad, a);
+    (*env)->DeleteLocalRef(env, a);
+    check(env, "htmlview_load");
+}
+/* For the tests: whether the page has loaded; the colour at (x, y) in the view's toolkit units; a real
+ * tap there. */
+int ux_and_test_htmlview_loaded(int handle, int node) {
+    JNIEnv *env = envNow();
+    jobject v = htmlAt(handle, node);
+    return v ? (*env)->CallIntMethod(env, v, gHtmlLoaded) : 0;
+}
+int ux_and_test_htmlview_pixel(int handle, int node, int x, int y) {
+    JNIEnv *env = envNow();
+    jobject v = htmlAt(handle, node);
+    int c = v ? (*env)->CallIntMethod(env, v, gHtmlPixel, (jint)PX(x), (jint)PX(y)) : 0;
+    check(env, "test_htmlview_pixel");
+    return c;
+}
+void ux_and_test_htmlview_tap(int handle, int node, int x, int y) {
+    JNIEnv *env = envNow();
+    jobject v = htmlAt(handle, node);
+    if (!v) return;
+    (*env)->CallVoidMethod(env, v, gHtmlTap, (jint)PX(x), (jint)PX(y));
+    check(env, "test_htmlview_tap");
+}
 /* ── the native text view (UXTextView): UXTextEdit, a multi-line EditText of spans (the bridge dex) ──
  * The content crosses as UTF-8 byte arrays (not JNI's modified UTF-8) and style runs of five ints; the
  * spans are the Java side's.  The id is handle * 4096 + node.  The undo is the toolkit's. */
@@ -2991,6 +3087,8 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
     LOADC(gPickerCls, "UXBridge$Picker")
     LOADC(gTextEditCls, "UXTextEdit")
     tvClassReady(env);
+    LOADC(gHtmlCls, "UXHtmlView")
+    htmlClassReady(env);
 
     static const JNINativeMethod nb[] = {
         { "nativeFire", "(I)V", (void *)n_fire },

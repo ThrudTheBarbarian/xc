@@ -867,3 +867,95 @@ class UXTextEdit extends EditText implements TextWatcher {
         e.replace(Math.min(a, b), Math.max(a, b), new String(text, U8));
     }
 }
+
+// The sandboxed HTML view (UXHTMLView): a WebView with JavaScript off, network loads blocked, no file
+// or content access, no storage, no windows, no Safe Browsing lookups.  The page's cid: parts come with
+// it from the toolkit (addPart) and go in as data: addresses; shouldInterceptRequest, which runs on a
+// WebView thread and so must not call into the app, gives every other request an empty 403.  A link
+// the user taps goes to the app (nativeHtmlLink) and is not followed; a link to a place in the page
+// (about:blank#name) scrolls.  The id is handle * 4096 + node.
+class UXHtmlView extends android.webkit.WebView {
+    private static native void nativeHtmlLink(int id, byte[] url);
+    static final java.nio.charset.Charset U8 = java.nio.charset.StandardCharsets.UTF_8;
+    final int id;
+    final java.util.concurrent.ConcurrentHashMap<String, Object[]> parts = new java.util.concurrent.ConcurrentHashMap<>();
+    volatile boolean loaded;
+
+    UXHtmlView(Context c, int id) {
+        super(c);
+        this.id = id;
+        android.webkit.WebSettings s = getSettings();
+        s.setJavaScriptEnabled(false);
+        s.setJavaScriptCanOpenWindowsAutomatically(false);
+        s.setBlockNetworkLoads(true);
+        s.setBlockNetworkImage(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setDomStorageEnabled(false);
+        s.setGeolocationEnabled(false);
+        s.setSupportMultipleWindows(false);
+        s.setMediaPlaybackRequiresUserGesture(true);
+        s.setSafeBrowsingEnabled(false);
+        s.setBuiltInZoomControls(true);
+        s.setDisplayZoomControls(false);
+        setWebViewClient(new Client());
+    }
+    void clearParts() { parts.clear(); }
+    void addPart(byte[] url, byte[] mime, byte[] bytes) {
+        parts.put(new String(url, U8), new Object[] { new String(mime, U8), bytes });
+    }
+    // The WebView sends no request for a scheme it does not know, so a cid: never reaches
+    // shouldInterceptRequest: each part's references go in as data: addresses instead (as on the web).
+    void load(byte[] html) {
+        loaded = false;
+        String page = new String(html, U8);
+        for (java.util.Map.Entry<String, Object[]> e : parts.entrySet())
+            page = page.replace(e.getKey(), "data:" + (String)e.getValue()[0] + ";base64,"
+                    + android.util.Base64.encodeToString((byte[])e.getValue()[1], android.util.Base64.NO_WRAP));
+        loadDataWithBaseURL("about:blank", page, "text/html", "utf-8", null);
+    }
+    class Client extends android.webkit.WebViewClient {
+        @Override public android.webkit.WebResourceResponse shouldInterceptRequest(android.webkit.WebView v,
+                android.webkit.WebResourceRequest r) {
+            String u = r.getUrl().toString();
+            Object[] p = parts.get(u);
+            if (p != null)
+                return new android.webkit.WebResourceResponse((String)p[0], null,
+                        new java.io.ByteArrayInputStream((byte[])p[1]));
+            if (u.startsWith("data:") || u.startsWith("about:")) return null;
+            return new android.webkit.WebResourceResponse("text/plain", "utf-8", 403, "Blocked",
+                    new java.util.HashMap<String, String>(), new java.io.ByteArrayInputStream(new byte[0]));
+        }
+        @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView v, android.webkit.WebResourceRequest r) {
+            String u = r.getUrl().toString();
+            if (u.startsWith("about:blank#")) return false; // a place in the page
+            if (r.isForMainFrame() && r.hasGesture()) nativeHtmlLink(id, u.getBytes(U8));
+            return true;
+        }
+        @Override public void onPageFinished(android.webkit.WebView v, String url) { loaded = true; }
+    }
+
+    // For the tests: whether the page has finished loading; the colour at (x, y) in view pixels; a
+    // real tap there, through the view's own touch handling.
+    int testLoaded() { return loaded ? 1 : 0; }
+    int testPixel(int x, int y) {
+        if (getWidth() <= 0 || getHeight() <= 0) return 0;
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(getWidth(), getHeight(),
+                android.graphics.Bitmap.Config.ARGB_8888);
+        draw(new Canvas(b));
+        int c = b.getPixel(Math.min(x, getWidth() - 1), Math.min(y, getHeight() - 1));
+        b.recycle();
+        return c;
+    }
+    void testTap(int x, int y) {
+        long t = android.os.SystemClock.uptimeMillis();
+        android.view.MotionEvent d = android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x, y, 0);
+        android.view.MotionEvent u = android.view.MotionEvent.obtain(t, t + 60, android.view.MotionEvent.ACTION_UP, x, y, 0);
+        d.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+        u.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+        dispatchTouchEvent(d);
+        dispatchTouchEvent(u);
+        d.recycle();
+        u.recycle();
+    }
+}
