@@ -1187,31 +1187,14 @@ class UXWebDriver : Object<UXViewDriver>
         UXHTMLView* hv = self.htmlViewWithId(handle * (i32)4096 + node);
         if (hv != (UXHTMLView*)0)
             {
-            u8 url[512];
-            Array* seen = new Array();
-            i32 at = UXHTMLView.nextCid(html, (i32)0, &url[0], (i32)512);
-            while (at >= (i32)0 && seen.count() < (u32)256)
+            Array* parts = hv.nativeParts(html);
+            for (u32 k = (u32)0; k < parts.count(); k = k + (u32)1)
                 {
-                bool dup = false;
-                for (u32 k = (u32)0; k < seen.count(); k = k + (u32)1)
+                UXHTMLResource* r = (UXHTMLResource* ?)parts.get(k);
+                if (r != (UXHTMLResource*)0)
                     {
-                    String* s = (String* ?)seen.get(k);
-                    if (s != (String*)0 && UXHTMLView.same(s.cString(), &url[0]))
-                        {
-                        dup = true;
-                        }
+                    ux_html_part(handle, node, r.url.cString(), r.bytes.bytes(), (i32)r.bytes.length(), r.mimeOrDefault());
                     }
-                if (!dup)
-                    {
-                    seen.add(String.withCString(&url[0]));
-                    UXHTMLResource* r = hv.nativeResource(&url[0]);
-                    if (r != (UXHTMLResource*)0 && r.bytes != (Data*)0)
-                        {
-                        ux_html_part(handle, node, &url[0], r.bytes.bytes(), (i32)r.bytes.length(),
-                                     r.mimeType != (u8*)0 ? r.mimeType : (u8*)"application/octet-stream");
-                        }
-                    }
-                at = UXHTMLView.nextCid(html, at, &url[0], (i32)512);
                 }
             }
         ux_html_load(handle, node, html, nbytes);

@@ -17,6 +17,8 @@
 #import "UXViewDriver.xc"
 #import "UXString.xc"
 #import "Data.xc"
+#import "Array.xc"
+#import "String.xc"
 
 #define UX_HTML_PAD 6   // the drawn view's inset
 #define UX_HTML_SIZE 13 // the drawn view's text size
@@ -27,10 +29,16 @@ class UXHTMLResource : Object
     {
     Data* bytes;
     u8* mimeType; // e.g. "image/png"; null is application/octet-stream
+    String* url;  // set by nativeParts: the reference it answers
     void init(void)
         {
         bytes = (Data*)0;
         mimeType = (u8*)0;
+        url = (String*)0;
+        }
+    u8* mimeOrDefault(void)
+        {
+        return mimeType != (u8*)0 ? mimeType : (u8*)"application/octet-stream";
         }
     static UXHTMLResource* withData(Data* d, u8* mime)
         {
@@ -154,6 +162,41 @@ class UXHTMLView : UXView
             return (UXHTMLResource*)0;
             }
         return delegate.htmlViewResource(self, url);
+        }
+    // For a backend that cannot ask as the page loads (the web's frame, Android's WebView, whose
+    // requests come on another thread): every cid: part the page names that the delegate has, each
+    // asked for once, with its url set.
+    Array* nativeParts(u8* html)
+        {
+        Array* got = new Array();
+        Array* seen = new Array();
+        u8 ref[512];
+        i32 at = UXHTMLView.nextCid(html, (i32)0, &ref[0], (i32)512);
+        while (at >= (i32)0 && seen.count() < (u32)256)
+            {
+            bool dup = false;
+            for (u32 k = (u32)0; k < seen.count(); k = k + (u32)1)
+                {
+                String* s = (String* ?)seen.get(k);
+                if (s != (String*)0 && UXHTMLView.same(s.cString(), &ref[0]))
+                    {
+                    dup = true;
+                    }
+                }
+            if (!dup)
+                {
+                String* u = String.withCString(&ref[0]);
+                seen.add(u);
+                UXHTMLResource* r = self.nativeResource(&ref[0]);
+                if (r != (UXHTMLResource*)0 && r.bytes != (Data*)0)
+                    {
+                    r.url = u;
+                    got.add(r);
+                    }
+                }
+            at = UXHTMLView.nextCid(html, at, &ref[0], (i32)512);
+            }
+        return got;
         }
     // The user activated a link: to the delegate, never followed.
     void nativeLinkActivated(u8* url)
