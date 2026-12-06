@@ -1,0 +1,84 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="400" height="300"></canvas>
+<script>
+  // run_web_htmlview.sh's page: the worker run loop, with a UXHTMLView whose frame is a sandboxed
+  // <iframe> here.  It checks the frame, then plays the user: a click on a link to a place in the
+  // page, then one to the outside, twice -- real clicks, sent by run_web_htmlview_click.mjs.  The verdict
+  // is POSTed back.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const fails = [];
+  const want = (ok, what) => { if (!ok) fails.push(what); };
+  const out = [];
+  let reported = false, linked = false, linked2 = false;
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    fetch('/result', { method: 'POST', body: (fails.length ? 'PAGE-FAIL: ' + fails.join('; ') + '\n' : '') + out.join('\n') });
+  };
+  const frame = () => document.querySelector('.ux-htmlview');
+  const loaded = (then, n = 0) => { try { loaded1(then, n); } catch (e) { fails.push('threw ' + e + ' ' + (e.stack || '')); report(); } };
+  const loaded1 = (then, n) => {
+    const f = frame(), d = f && f.contentDocument;
+    const img = d && d.getElementById('logo');
+    if (d && d.readyState === 'complete' && img && img.complete) return then(f, d);
+    if (n > 100) { want(false, 'the frame never loaded'); return report(); }
+    setTimeout(() => loaded(then, n + 1), 50);
+  };
+  // A real click on the element with this id in the frame, sent by run_web_htmlview_click.mjs.
+  const click = (name, then) => {
+    const f = frame(), a = f && f.contentDocument && f.contentDocument.getElementById(name);
+    if (!a) { want(false, 'no ' + name + ' in the frame (location ' + (f && f.contentWindow.location.href) + ', ' + (f && f.contentDocument ? f.contentDocument.body.innerHTML.slice(0, 300) : 'no document') + ')'); return report(); }
+    const fr = f.getBoundingClientRect(), ar = a.getBoundingClientRect();
+    globalThis.uxClicked = null;
+    globalThis.uxClickAt = { x: fr.left + 1 + ar.left + ar.width / 2, y: fr.top + 1 + ar.top + ar.height / 2, name };
+    const wait = (n) => {
+      if (globalThis.uxClicked === name) return setTimeout(then, 300);
+      if (n > 100) { want(false, 'no click came for ' + name); return report(); }
+      setTimeout(() => wait(n + 1), 50);
+    };
+    wait(0);
+  };
+  const steps = {
+    ready: () => loaded((f, d) => {
+      const sb = f.getAttribute('sandbox') || '';
+      want(!/allow-scripts/.test(sb) && !/allow-forms|allow-popups|allow-top-navigation/.test(sb), 'sandbox is ' + JSON.stringify(sb));
+      want(/Hello & world/.test(d.body.innerText), 'the page does not show: ' + JSON.stringify(d.body.innerText));
+      want(d.title !== 'ran', 'the page script ran');
+      want(d.getElementById('logo').naturalWidth === 1, 'the cid: image is not in');
+      want(d.getElementById('again').naturalWidth === 1, 'the second use of the cid: image is not in');
+      want(d.getElementById('missing').naturalWidth === 0, 'a cid: the app does not have loaded');
+      want(d.getElementById('far').naturalWidth === 0, 'a network image loaded');
+      want(!d.querySelector('meta[http-equiv="refresh"]'), 'the meta refresh is still there');
+      want(d.querySelectorAll('base').length === 1 && d.querySelector('base').getAttribute('href') === 'about:srcdoc', 'the page\'s own <base> is still there');
+      click('inpage', () => {
+        want(f.contentWindow.location.href === 'about:srcdoc#top', 'the link to a place in the page went to ' + f.contentWindow.location.href);
+        click('out', () => setTimeout(() => { if (!linked) { want(false, 'the app never heard of the link'); report(); } }, 3000));
+      });
+    }),
+    linked: () => {
+      linked = true;
+      const f = frame();
+      want(/^about:srcdoc/.test(f.contentWindow.location.href), 'the frame navigated to ' + f.contentWindow.location.href);
+      click('out', () => setTimeout(() => { if (!linked2) { want(false, 'the app never heard of the second click'); report(); } }, 3000));
+    },
+    linked2: () => {
+      linked2 = true;
+      const f = frame();
+      // the form: sandboxed without allow-forms, so a submit goes nowhere
+      try { f.contentDocument.querySelector('form').requestSubmit(); } catch (e) {}
+      setTimeout(() => { out.push(fails.length ? 'FAIL: page' : 'PASS: UXHTMLView in a browser'); globalThis.uxDone = true; report(); }, 1500);
+    },
+  };
+  globalThis.addEventListener('error', (e) => { fails.push('page error: ' + e.message + ' at ' + e.lineno); report(); });
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    const m = /^STEP (\S+)/.exec(s);
+    if (m && steps[m[1]]) setTimeout(() => { try { steps[m[1]](); } catch (e) { fails.push(m[1] + ' threw ' + e); report(); } }, 30);
+    if (/^\s*FAIL/.test(s)) fails.push('app: ' + s.trim());
+  };
+  setTimeout(() => { fails.push('timed out'); report(); }, 20000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_web_htmlview.js"></script>

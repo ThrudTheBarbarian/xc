@@ -477,6 +477,7 @@
       return enc.length;
     }
     if (req && req.kind === 'uxTv') return textView(req.payload);
+    if (req && req.kind === 'uxHtml') return htmlView(req.payload);
     if (req && req.kind === 'uxFileSize') return f ? f.bytes.length : -1;
     if (req && req.kind === 'uxFileFill') {
       if (!f) return -1;
@@ -921,9 +922,97 @@
   if (globalThis.xccConfig && globalThis.xccConfig.runLoop === 'worker')
     globalThis.xccConfig.workerData = Object.assign({}, globalThis.xccConfig.workerData, { uxSettings: settingsSnapshot() });
 
+  // THE HTML VIEW (UXHTMLView): an <iframe sandbox="allow-same-origin"> over the view's rect.  With
+  // no allow-scripts nothing runs in it -- the page's script, its event handlers, and (in Chrome)
+  // not even listeners this script adds -- and with no allow-forms, allow-popups or
+  // allow-top-navigation it cannot submit, open or navigate the app; allow-same-origin only lets THIS
+  // script read and change its document.  The page comes from the worker with its cid: parts, which
+  // go in as data: addresses (a browser has no cid:).  Before it is shown, the page is parsed inert
+  // (DOMParser runs nothing and loads nothing) to take out what could leave on its own -- a meta
+  // refresh and the page's own <base>, replaced by about:srcdoc -- and each link out of the page
+  // becomes a place in it, #ux-link-N, so a
+  // click only moves the frame's fragment.  The frame's fragment is watched from here: a new
+  // #ux-link-N is the user activating link N, and ring type 24 (id) tells the worker, which asks for
+  // the address ('link').  The link's own place then moves on (#ux-link-N-k), so a second click on it
+  // is a change too.  A link to a place in the page (#name) is left alone and scrolls.  The page's own
+  // Content-Security-Policy (default-src 'none') blocks every other load.
+  const htmls = new Map(); // id -> { el, links, link, hash, clicks, watch }
+  const htmlB64 = (bytes) => {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  };
+  const htmlClean = (h, src, parts) => {
+    for (const p of parts)
+      src = src.split(p.url).join('data:' + (p.mime || 'application/octet-stream') + ';base64,' + htmlB64(p.bytes));
+    const doc = new DOMParser().parseFromString(src, 'text/html');
+    for (const m of doc.querySelectorAll('meta[http-equiv]'))
+      if (m.getAttribute('http-equiv').toLowerCase() === 'refresh') m.remove();
+    for (const b of doc.querySelectorAll('base')) b.remove();
+    // A srcdoc page resolves relative addresses against the APP's page, so a bare #name would load the
+    // app's page into the frame.  Its own base, first in the head (ahead of the policy's base-uri
+    // 'none'), keeps every #name a place in this document.
+    const base = doc.createElement('base');
+    base.setAttribute('href', 'about:srcdoc');
+    doc.head.insertBefore(base, doc.head.firstChild);
+    h.links = [];
+    for (const a of doc.querySelectorAll('a[href], area[href]')) {
+      const href = a.getAttribute('href');
+      if (href.startsWith('#')) continue;
+      a.setAttribute('href', '#ux-link-' + h.links.length);
+      a.removeAttribute('target');
+      h.links.push(href);
+    }
+    return '<!DOCTYPE html>' + doc.documentElement.outerHTML;
+  };
+  const htmlWatch = (id, h) => {
+    let hash = '';
+    try { hash = h.el.contentWindow.location.hash; } catch (e) { return; }
+    if (hash === h.hash) return;
+    h.hash = hash;
+    const m = /^#ux-link-(\d+)(?:-\d+)?$/.exec(hash);
+    if (!m || !(+m[1] < h.links.length)) return;
+    const n = +m[1];
+    h.link = h.links[n];
+    h.clicks++;
+    const a = h.el.contentDocument && h.el.contentDocument.querySelector('[href="' + hash + '"]');
+    if (a) a.setAttribute('href', '#ux-link-' + n + '-' + h.clicks);
+    if (globalThis.xccPushEvent) globalThis.xccPushEvent(24, id, 0);
+  };
+  const htmlMake = (q) => {
+    if (htmls.has(q.id)) return;
+    const el = document.createElement('iframe');
+    el.className = 'ux-htmlview';
+    el.setAttribute('sandbox', 'allow-same-origin');
+    el.setAttribute('referrerpolicy', 'no-referrer');
+    el.style.cssText = 'position:absolute; z-index:800; box-sizing:border-box; margin:0; border:1px solid #b9b9b9; background:#fff;';
+    const h = { el, links: [], link: '', hash: '', clicks: 0, watch: 0 };
+    htmls.set(q.id, h);
+    h.watch = setInterval(() => htmlWatch(q.id, h), 100);
+    document.body.appendChild(el);
+  };
+  const htmlView = (q) => {
+    if (q.op === 'make') { htmlMake(q); }
+    const h = htmls.get(q.id);
+    if (!h) return -1;
+    if (q.op === 'make' || q.op === 'frame') {
+      const st = h.el.style;
+      st.left = q.x + 'px'; st.top = q.y + 'px'; st.width = q.w + 'px'; st.height = q.h + 'px';
+      st.display = q.hidden ? 'none' : 'block';
+      return 1;
+    }
+    if (q.op === 'load') { h.el.srcdoc = htmlClean(h, dec.decode(q.html), q.parts || []); h.hash = ''; return 1; }
+    if (q.op === 'link') {
+      const b = enc.encode(h.link).slice(0, q.cap);
+      new Uint8Array(q.sab).set(b);
+      return b.length;
+    }
+    if (q.op === 'remove') { clearInterval(h.watch); h.el.remove(); htmls.delete(q.id); return 1; }
+    return -1;
+  };
   globalThis.uxPage = { menu: build, menuState: state, close, openTitle: show, onPick: null,
                         popup, closePopup, onPopupPick: null, alert, onAlert: null, download, openFile, pickColor,
-                        textView };
+                        textView, htmlView };
   // The worker's posts (the loader forwards them here).
   const prev = globalThis.xccOnMessage;
   globalThis.xccOnMessage = (p) => {

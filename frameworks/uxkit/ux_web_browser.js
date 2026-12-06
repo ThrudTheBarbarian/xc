@@ -127,6 +127,12 @@
     if (globalThis.uxPage && globalThis.uxPage.textView) return globalThis.uxPage.textView(q);
     return -1;
   };
+  const htmlFrames = new Map(), htmlParts = new Map();
+  const htmlAsk = (q) => {
+    if (globalThis.xccRequest && globalThis.xccPost) return globalThis.xccRequest('uxHtml', q);
+    if (globalThis.uxPage && globalThis.uxPage.htmlView) return globalThis.uxPage.htmlView(q);
+    return -1;
+  };
   const cstr = (p) => {
     const m = U8(); let e = p >>> 0;
     while (m[e]) e++;
@@ -399,6 +405,41 @@
     ux_tv_focus: (win, node) => tvAsk({ op: 'focus', id: win * 4096 + node }),
     ux_tv_set_look: (win, node, bg, ink, caret, sel, size, mono) =>
       tvAsk({ op: 'look', id: win * 4096 + node, bg, ink, caret, sel, size, mono }),
+    // THE HTML VIEW (UXHTMLView): a sandboxed <iframe> on the page (ux_web_page.js).  Parts are staged
+    // per view and go with the page; a clicked link's address is asked for after ring type 24.
+    ux_html_make: (win, node, x, y, w, h, hidden) => {
+      const s = wins.get(win);
+      return htmlAsk({ op: 'make', id: win * 4096 + node, x: (s ? s.x : 0) + x, y: (s ? s.y : 0) + y, w, h, hidden });
+    },
+    ux_html_frame: (win, node, x, y, w, h, hidden) => {
+      const s = wins.get(win);
+      const q = { op: 'frame', id: win * 4096 + node, x: (s ? s.x : 0) + x, y: (s ? s.y : 0) + y, w, h, hidden };
+      const key = win * 4096 + node, was = htmlFrames.get(key), now = [q.x, q.y, w, h, hidden].join();
+      if (was === now) return 1;
+      htmlFrames.set(key, now);
+      return htmlAsk(q);
+    },
+    ux_html_remove: (win, node) => { htmlFrames.delete(win * 4096 + node); htmlParts.delete(win * 4096 + node);
+                                     return htmlAsk({ op: 'remove', id: win * 4096 + node }); },
+    ux_html_part: (win, node, up, bp, n, mp) => {
+      const id = win * 4096 + node;
+      if (!htmlParts.has(id)) htmlParts.set(id, []);
+      htmlParts.get(id).push({ url: ustr(up), mime: ustr(mp), bytes: U8().slice(bp >>> 0, (bp >>> 0) + n) });
+    },
+    ux_html_load: (win, node, hp, n) => {
+      const id = win * 4096 + node, parts = htmlParts.get(id) || [];
+      htmlParts.delete(id);
+      return htmlAsk({ op: 'load', id, html: U8().slice(hp >>> 0, (hp >>> 0) + n), parts });
+    },
+    ux_html_link: (win, node, bp, cap) => {
+      const sab = tvBuf(Math.max(cap, 1));
+      const k = htmlAsk({ op: 'link', id: win * 4096 + node, sab, cap: cap - 1 });
+      if (k <= 0) return 0;
+      const m = U8();
+      m.set(new Uint8Array(sab).subarray(0, k), bp >>> 0);
+      m[(bp >>> 0) + k] = 0;
+      return k;
+    },
     ux_tv_remove: (win, node) => { tvFrames.delete(win * 4096 + node); return tvAsk({ op: 'remove', id: win * 4096 + node }); },
     ux_menu_state: (t, j, what, on) => {
       const st = { t, j, what, on };

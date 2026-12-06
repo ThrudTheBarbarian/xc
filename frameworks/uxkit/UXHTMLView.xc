@@ -273,6 +273,43 @@ class UXHTMLView : UXView
         out.appendByte((u8)0);
         return out;
         }
+    // The next cid: reference in h at or after from: copied into out (capacity cap, NUL-terminated) and
+    // the index just past it returned, or -1 when there is none.  A reference ends at a quote, a
+    // bracket, white space or a '>' -- the places it can stand in markup and in CSS url().
+    static i32 nextCid(u8* h, i32 from, u8* out, i32 cap)
+        {
+        i32 i = from;
+        while (h[i] != (u8)0)
+            {
+            if ((h[i] == (u8)'c' || h[i] == (u8)'C') && (h[i + 1] == (u8)'i' || h[i + 1] == (u8)'I') &&
+                (h[i + 2] == (u8)'d' || h[i + 2] == (u8)'D') && h[i + 3] == (u8)':')
+                {
+                i32 n = (i32)0;
+                i32 j = i;
+                while (h[j] != (u8)0 && h[j] != (u8)'"' && h[j] != (u8)'\'' && h[j] != (u8)')' && h[j] != (u8)'(' &&
+                       h[j] != (u8)'>' && h[j] != (u8)'<' && h[j] != (u8)' ' && h[j] != (u8)'\t' && h[j] != (u8)'\n' &&
+                       h[j] != (u8)'\r')
+                    {
+                    if (n < cap - (i32)1)
+                        {
+                        out[n] = h[j];
+                        n = n + (i32)1;
+                        }
+                    j = j + (i32)1;
+                    }
+                out[n] = (u8)0;
+                // "cid:" in running text (followed by nothing) is not a reference
+                if (n > (i32)4)
+                    {
+                    return j;
+                    }
+                i = j;
+                continue;
+                }
+            i = i + (i32)1;
+            }
+        return (i32)-1;
+        }
     static i32 lenOf(u8* s)
         {
         i32 n = (i32)0;

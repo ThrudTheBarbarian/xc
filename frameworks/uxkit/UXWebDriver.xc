@@ -27,6 +27,7 @@
 #import "UXLibc.xc"
 #import "UXPopUpButton.xc" // runPopupMenu reads the peer's items and applies the page's pick
 #import "UXTextView.xc"    // a contenteditable on the page edits it
+#import "UXHTMLView.xc"    // a sandboxed <iframe> on the page shows it
 #import "Array.xc"
 
 // The draw-seam callbacks (call_indirect through a declared signature — the
@@ -107,6 +108,7 @@ i32 gWebDrawOX;            // draw-origin offset for a scrolled subtree paint
 i32 gWebDrawOY;
 i32 gWebBooted;
 Array* gWebTextViews; // the UXTextViews with an editor on the page
+Array* gWebHtmlViews; // the UXHTMLViews with a frame on the page
 
 class UXWebDriver : Object<UXViewDriver>
     {
@@ -167,6 +169,7 @@ class UXWebDriver : Object<UXViewDriver>
             return;
             }
         self.textViewsGone(handle);
+        self.htmlViewsGone(handle);
         ux_win_destroy(handle);
         gWebLive[handle] = (i32)0;
         gWebDirty[handle] = (i32)0;
@@ -1091,6 +1094,128 @@ class UXWebDriver : Object<UXViewDriver>
             }
         return (UXTextView*)0;
         }
+    // ---- the HTML view (UXHTMLView): a sandboxed <iframe> on the page ----------------------------
+    // Like the text view: each UXKindHTMLView node gets a frame over its rect once there is a page,
+    // and the frame follows the node.  Without a page the view draws the page's text.
+    void realizeHtmlViews(i32 handle, WebTree* t)
+        {
+        if (ux_tv_available() == (i32)0)
+            {
+            return;
+            }
+        for (i32 i = (i32)0; i < t.count; i = i + (i32)1)
+            {
+            if (t.nodes[i].kind != (i32)UXKindHTMLView)
+                {
+                continue;
+                }
+            UXHTMLView* hv = (UXHTMLView* ?)(Object*)t.nodes[i].peer;
+            if (hv == (UXHTMLView*)0)
+                {
+                continue;
+                }
+            i32 ax = (i32)0;
+            i32 ay = (i32)0;
+            i32 w = (i32)0;
+            i32 hh = (i32)0;
+            self.structAbsFrame((pointer)t, i, &ax, &ay, &w, &hh);
+            i32 hidden = (i32)0;
+            for (i32 p = i; p >= (i32)0; p = (i32)t.nodes[p].parent)
+                {
+                if (t.nodes[p].hidden != (i16)0)
+                    {
+                    hidden = (i32)1;
+                    }
+                }
+            if (!hv.isNative())
+                {
+                ux_html_make(handle, i, ax, ay, w, hh, hidden);
+                if (gWebHtmlViews == (Array*)0)
+                    {
+                    gWebHtmlViews = new Array();
+                    }
+                gWebHtmlViews.add(hv);
+                hv.nativeAttach(handle, i);
+                }
+            else
+                {
+                ux_html_frame(handle, i, ax, ay, w, hh, hidden);
+                }
+            }
+        }
+    UXHTMLView* htmlViewWithId(i32 id)
+        {
+        if (gWebHtmlViews == (Array*)0)
+            {
+            return (UXHTMLView*)0;
+            }
+        for (u32 k = (u32)0; k < gWebHtmlViews.count(); k = k + (u32)1)
+            {
+            UXHTMLView* hv = (UXHTMLView* ?)gWebHtmlViews.get(k);
+            if (hv != (UXHTMLView*)0 && hv.nativeWin * (i32)4096 + hv.nativeNode == id)
+                {
+                return hv;
+                }
+            }
+        return (UXHTMLView*)0;
+        }
+    void htmlViewsGone(i32 handle)
+        {
+        if (gWebHtmlViews == (Array*)0)
+            {
+            return;
+            }
+        Array* keep = new Array();
+        for (u32 k = (u32)0; k < gWebHtmlViews.count(); k = k + (u32)1)
+            {
+            UXHTMLView* hv = (UXHTMLView* ?)gWebHtmlViews.get(k);
+            if (hv != (UXHTMLView*)0 && hv.nativeWin == handle)
+                {
+                ux_html_remove(handle, hv.nativeNode);
+                }
+            else if (hv != (UXHTMLView*)0)
+                {
+                keep.add(hv);
+                }
+            }
+        gWebHtmlViews = keep;
+        }
+    // The page, with each cid: part it names that the view's delegate has staged beside it: the page
+    // script puts them in as data: addresses, since a browser has no cid: of its own.
+    void htmlViewLoad(i32 handle, i32 node, u8* html, i32 nbytes)
+        {
+        UXHTMLView* hv = self.htmlViewWithId(handle * (i32)4096 + node);
+        if (hv != (UXHTMLView*)0)
+            {
+            u8 url[512];
+            Array* seen = new Array();
+            i32 at = UXHTMLView.nextCid(html, (i32)0, &url[0], (i32)512);
+            while (at >= (i32)0 && seen.count() < (u32)256)
+                {
+                bool dup = false;
+                for (u32 k = (u32)0; k < seen.count(); k = k + (u32)1)
+                    {
+                    String* s = (String* ?)seen.get(k);
+                    if (s != (String*)0 && UXHTMLView.same(s.cString(), &url[0]))
+                        {
+                        dup = true;
+                        }
+                    }
+                if (!dup)
+                    {
+                    seen.add(String.withCString(&url[0]));
+                    UXHTMLResource* r = hv.nativeResource(&url[0]);
+                    if (r != (UXHTMLResource*)0 && r.bytes != (Data*)0)
+                        {
+                        ux_html_part(handle, node, &url[0], r.bytes.bytes(), (i32)r.bytes.length(),
+                                     r.mimeType != (u8*)0 ? r.mimeType : (u8*)"application/octet-stream");
+                        }
+                    }
+                at = UXHTMLView.nextCid(html, at, &url[0], (i32)512);
+                }
+            }
+        ux_html_load(handle, node, html, nbytes);
+        }
     // A window closing takes its editors off the page.
     void textViewsGone(i32 handle)
         {
@@ -1157,6 +1282,7 @@ class UXWebDriver : Object<UXViewDriver>
         WebTree* t = (WebTree*)tree;
         t.win = handle;
         self.realizeTextViews(handle, t);
+        self.realizeHtmlViews(handle, t);
         for (i32 i = (i32)0; i < t.count; i = i + (i32)1)
             {
             if (t.nodes[i].kind != (i32)UXKindGLView)
@@ -1777,6 +1903,20 @@ class UXWebDriver : Object<UXViewDriver>
                 else
                     {
                     tv.undo();
+                    }
+                }
+            ev.kind = (u8)UXEventNone;
+            }
+        else if (t == (i32)24)
+            {
+            // a link clicked in an HTML view's frame: a = window * 4096 + node; the address is asked for
+            UXHTMLView* hv = self.htmlViewWithId(r[1]);
+            if (hv != (UXHTMLView*)0)
+                {
+                u8 url[2048];
+                if (ux_html_link(r[1] / (i32)4096, r[1] % (i32)4096, &url[0], (i32)2048) > (i32)0)
+                    {
+                    hv.nativeLinkActivated(&url[0]);
                     }
                 }
             ev.kind = (u8)UXEventNone;
