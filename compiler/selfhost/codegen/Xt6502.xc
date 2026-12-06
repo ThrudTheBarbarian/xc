@@ -2503,6 +2503,23 @@ class Xt6502
         if (n.ops().count() < (u32)3 || n.res() == (IRValue*)0) return;
         u32 width = byteWidth(n.res().ty());
         if (width == (u32)0) width = (u32)1;
+        // In a `:constantTime` function: no branch (#1040, rule 1). The
+        // condition becomes a mask byte, $FF or $00 (CMP #1 sets C when it is
+        // nonzero; 0 - 0 - !C, inverted), kept in $BF, and each byte of the
+        // result is f ^ ((t ^ f) & mask), f's byte held in $B3. As the
+        // reference.
+        if (_fn != (IRFunc*)0 && _fn.constantTime()) {
+            loadCondTest((IROperand*)n.ops().get((u32)0));
+            _out.appendCString("    CMP #$01\n    LDA #$00\n    SBC #$00\n    EOR #$FF\n    STA $BF\n");
+            for (u32 b = (u32)0; b < width; b = b + (u32)1) {
+                loadOperandByte((IROperand*)n.ops().get((u32)2), b);
+                _out.appendCString("    STA $B3\n");
+                loadOperandByte((IROperand*)n.ops().get((u32)1), b);
+                _out.appendCString("    EOR $B3\n    AND $BF\n    EOR $B3\n");
+                storeAToValue(n.res(), b);
+            }
+            return;
+        }
         loadCondTest((IROperand*)n.ops().get((u32)0));
         u32 lbl = _labelCounter; _labelCounter = _labelCounter + (u32)1;
         _out.appendFormat("    BEQ .Lselfalse_%lu\n", lbl);

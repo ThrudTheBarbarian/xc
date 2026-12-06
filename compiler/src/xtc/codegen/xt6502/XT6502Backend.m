@@ -2134,6 +2134,21 @@ static NSString *padLeft(NSString *s, NSUInteger width) {
             if (insn.operands.count < 3 || !insn.result) break;
             NSUInteger width = [self byteWidthForType:insn.result.type];
             if (width == 0) width = 1;
+            // In a `:constantTime` function: no branch (#1040, rule 1). A
+            // mask byte in $BF ($FF or $00) and f ^ ((t ^ f) & mask) a byte
+            // at a time, f's byte in $B3. As the port.
+            if (ctx.fn.constantTime) {
+                [self loadCondTest:insn.operands[0] ctx:ctx];
+                [ctx.out appendString:@"    CMP #$01\n    LDA #$00\n    SBC #$00\n    EOR #$FF\n    STA $BF\n"];
+                for (NSUInteger b = 0; b < width; b++) {
+                    [self loadOperandByte:insn.operands[2] byteIndex:b ctx:ctx];
+                    [ctx.out appendString:@"    STA $B3\n"];
+                    [self loadOperandByte:insn.operands[1] byteIndex:b ctx:ctx];
+                    [ctx.out appendString:@"    EOR $B3\n    AND $BF\n    EOR $B3\n"];
+                    [self storeAToValueId:insn.result.valueId byteIndex:b ctx:ctx];
+                }
+                break;
+            }
             [self loadCondTest:insn.operands[0] ctx:ctx];
             NSUInteger lbl = ctx.labelCounter++;
             [ctx.out appendFormat:@"    BEQ .Lselfalse_%lu\n",

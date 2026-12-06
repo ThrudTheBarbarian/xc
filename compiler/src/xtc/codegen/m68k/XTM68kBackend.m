@@ -2522,6 +2522,30 @@ static NSString* m68kRefusePredicate(int p, NSString* dflt)
 // stayed invisible for as long as anyone tested with 1.5 / 3.25 / 7.75. Every
 // one of those has a ZERO low word, so half a copy still gives the right
 // answer; 3.1 does not, and came back as 3.0999984741.
+// One long of an i64 or double operand (half 0 the high one), as
+// emitWidePhiCopyTo reads it, into reg (#1040). As the port.
++ (void)loadWideHalf:(XTIROperand*)op
+                half:(int)half
+             intoReg:(NSString*)reg
+               slots:(NSDictionary*)slots
+                into:(NSMutableString*)out
+    {
+    if (op.kind == XTIROperandKindImmI)
+        {
+        uint64_t v = (uint64_t)op.intValue;
+        [out appendFormat:@"\tmove.l\t#%u,%@\n", half == 0 ? (unsigned)(v >> 32) : (unsigned)(v & 0xFFFFFFFFu), reg];
+        return;
+        }
+    if (op.kind == XTIROperandKindImmF)
+        {
+        uint64_t bits = op.floatRawBytes;
+        [out appendFormat:@"\tmove.l\t#$%08X,%@\n", half == 0 ? (uint32_t)(bits >> 32) : (uint32_t)(bits & 0xFFFFFFFF), reg];
+        return;
+        }
+    NSNumber* ss = op.kind == XTIROperandKindUse ? slots[@(op.valueId)] : nil;
+    [out appendFormat:@"\tmove.l\t%d(a6),%@\n", ss.intValue + half * 4, reg];
+    }
+
 + (BOOL)emitWidePhiCopyTo:(XTIRValue*)dest from:(XTIROperand*)src
                     slots:(NSDictionary*)slots
                      into:(NSMutableString*)out
@@ -4002,6 +4026,32 @@ static NSString* m68kRefusePredicate(int p, NSString* dflt)
         // the printf %e enum-name lookup: a chain of Selects over u8@ names.)
         if (insn.operands.count < 3 || !insn.result)
             break;
+        // In a `:constantTime` function: no branch (#1040, rule 1). The
+        // condition becomes a mask, 0 or -1 (sne, ext.w, ext.l: no extb on
+        // the 68000), and the result is f ^ ((t ^ f) & mask), a long at a
+        // time. As the port.
+        if (fn.constantTime)
+            {
+            [self loadCondition:insn.operands[0] fn:fn intoReg:@"d0" slots:slots into:out];
+            [out appendString:@"\ttst.l\td0\n\tsne\td0\n\text.w\td0\n\text.l\td0\n"];
+            XTIRTypeKind ck = insn.result.type.kind;
+            if (ck == XTIRTypeKindI64 || ck == XTIRTypeKindU64 || ck == XTIRTypeKindF64)
+                {
+                int dd = [slots[@(insn.result.valueId)] intValue];
+                for (int h = 0; h < 2; h++)
+                    {
+                    [self loadWideHalf:insn.operands[1] half:h intoReg:@"d1" slots:slots into:out];
+                    [self loadWideHalf:insn.operands[2] half:h intoReg:@"d2" slots:slots into:out];
+                    [out appendFormat:@"\teor.l\td2,d1\n\tand.l\td0,d1\n\teor.l\td1,d2\n\tmove.l\td2,%d(a6)\n", dd + h * 4];
+                    }
+                break;
+                }
+            [self loadOperand:insn.operands[1] intoReg:@"d1" slots:slots into:out];
+            [self loadOperand:insn.operands[2] intoReg:@"d2" slots:slots into:out];
+            [out appendString:@"\teor.l\td2,d1\n\tand.l\td0,d1\n\teor.l\td1,d2\n"];
+            [self storeReg:@"d2" toResult:insn.result slots:slots into:out];
+            break;
+            }
         int n = gLabelSeq++;
         [self loadCondition:insn.operands[0] fn:fn intoReg:@"d0" slots:slots into:out]; // cond
         [out appendFormat:@"\ttst.l\td0\n\tbeq.s\t.Lsel%df\n", n];

@@ -1803,6 +1803,11 @@ class M68k
             unsupported(n.op());
             return;
             }
+        if (_fn != (IRFunc*)0 && _fn.constantTime())
+            {
+            emitSelectCt(n);
+            return;
+            }
         u32 lbl = _labelSeq;
         _labelSeq = _labelSeq + (u32)1;
         loadCondition((IROperand*)n.ops().get((u32)0), String.withCString("d0"));
@@ -1823,6 +1828,59 @@ class M68k
         loadOperand((IROperand*)n.ops().get((u32)2), String.withCString("d0"));
         _out.appendFormat(".Lsel%lud:\n", lbl);
         storeReg(String.withCString("d0"), n.res());
+        }
+
+    // A select in a `:constantTime` function: no branch (#1040, rule 1). The
+    // condition becomes a mask, 0 or -1 (sne, then ext.w and ext.l: the 68000
+    // has no extb), and the result is f ^ ((t ^ f) & mask), a long at a time,
+    // which needs only d0-d2. As the reference.
+    void emitSelectCt(IRInsn* n)
+        {
+        IROperand* t = (IROperand*)n.ops().get((u32)1);
+        IROperand* f = (IROperand*)n.ops().get((u32)2);
+        loadCondition((IROperand*)n.ops().get((u32)0), String.withCString("d0"));
+        _out.appendCString("\ttst.l\td0\n\tsne\td0\n\text.w\td0\n\text.l\td0\n");
+        if (isI64(n.res().ty()) || isF64(n.res().ty()))
+            {
+            i32 dd = slotOf(n.res());
+            for (u32 h = (u32)0; h < (u32)2; h = h + (u32)1)
+                {
+                loadWideHalf(t, h, String.withCString("d1"));
+                loadWideHalf(f, h, String.withCString("d2"));
+                _out.appendFormat("\teor.l\td2,d1\n\tand.l\td0,d1\n\teor.l\td1,d2\n\tmove.l\td2,%ld(a6)\n",
+                                  dd + (i32)(h * (u32)4));
+                }
+            return;
+            }
+        loadOperand(t, String.withCString("d1"));
+        loadOperand(f, String.withCString("d2"));
+        _out.appendCString("\teor.l\td2,d1\n\tand.l\td0,d1\n\teor.l\td1,d2\n");
+        storeReg(String.withCString("d2"), n.res());
+        }
+
+    // One long of an i64 or double operand (half 0 the high one), as
+    // emitWidePhiCopy reads it, into reg.
+    void loadWideHalf(IROperand* op, u32 half, String* reg)
+        {
+        if (op.kind() == (u8)OPK_IMMI)
+            {
+            i64 v = op.imm();
+            _out.appendFormat("\tmove.l\t#%lu,%s\n", half == (u32)0 ? (u32)(v >> (i64)32) : (u32)v, reg.cString());
+            return;
+            }
+        if (op.kind() == (u8)OPK_IMMF)
+            {
+            String* hx = op.fpHex();
+            _out.appendFormat("\tmove.l\t#$%s,%s\n",
+                              upperHex(hx.substringBytes(half * (u32)8, (u32)8)).cString(), reg.cString());
+            return;
+            }
+        if (op.kind() != (u8)OPK_USE || op.val() == (IRValue*)0)
+            {
+            unsupported(String.withCString("operand"));
+            return;
+            }
+        _out.appendFormat("\tmove.l\t%ld(a6),%s\n", slotOf(op.val()) + (i32)(half * (u32)4), reg.cString());
         }
 
     // ── Aggregates ───────────────────────────────────────────────────────
