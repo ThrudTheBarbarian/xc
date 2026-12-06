@@ -1199,42 +1199,68 @@
     // narrows what this returns. The reference uses int64_t throughout.
     final bool vecConstWide(IROperand* op, Map* defOf, i64* out)
         {
+        return vecConstWideD(op, defOf, (u32)0, out);
+        }
+
+    // Each width cast is applied, not looked through: Trunc wraps the value
+    // to its result's width (signed or not), ZExt and SExt read it at their
+    // source's width, unsigned or signed. `(u32)(u8)300` is 44; looked
+    // through, it was 300, the splat a vectorised `w + ((u32)(u8)300 + i)`
+    // added (#1038). A cast whose types are not plain integers is no constant.
+    final bool vecConstWideD(IROperand* op, Map* defOf, u32 depth, i64* out)
+        {
         if (op.kind() == (u8)OPK_IMMI)
             {
             out[0] = op.imm();
             return true;
             }
-        if (op.kind() != (u8)OPK_USE)
+        if (op.kind() != (u8)OPK_USE || depth > (u32)16)
             return false;
-        IRValue* cur = op.val();
-        for (u32 d = (u32)0; d < (u32)16; d = d + (u32)1)
+        Object* o = defOf.get((Hashable*)op.val());
+        if (o == (Object*)0)
+            return false;
+        IRInsn* def = (IRInsn*)o;
+        if (def.ops().count() < (u32)1)
+            return false;
+        IROperand* a = (IROperand*)def.ops().get((u32)0);
+        if (def.isOp(opConst))
             {
-            Object* o = defOf.get((Hashable*)cur);
-            if (o == (Object*)0)
+            if (a.kind() != (u8)OPK_IMMI)
                 return false;
-            IRInsn* def = (IRInsn*)o;
-            if (def.ops().count() < (u32)1)
-                return false;
-            IROperand* a = (IROperand*)def.ops().get((u32)0);
-            if (def.isOp(opConst))
-                {
-                if (a.kind() != (u8)OPK_IMMI)
-                    return false;
-                out[0] = a.imm();
-                return true;
-                }
-            if (!def.isOp(opZExt) && !def.isOp(opSExt) && !def.isOp(opTrunc))
-                return false;
-            if (a.kind() == (u8)OPK_IMMI)
-                {
-                out[0] = a.imm();
-                return true;
-                }
-            if (a.kind() != (u8)OPK_USE)
-                return false;
-            cur = a.val();
+            out[0] = a.imm();
+            return true;
             }
-        return false;
+        bool tr = def.isOp(opTrunc);
+        bool zx = def.isOp(opZExt);
+        if (!tr && !zx && !def.isOp(opSExt))
+            return false;
+        i64 v = (i64)0;
+        if (!vecConstWideD(a, defOf, depth + (u32)1, &v))
+            return false;
+        String* t = tr ? (def.res() != (IRValue*)0 ? def.res().ty() : (String*)0)
+                       : (a.kind() == (u8)OPK_USE ? a.val().ty() : a.ty());
+        if (t == (String*)0 || !IRType.isInt(t))
+            return false;
+        bool sgn = tr ? vecIntSigned(t) : !zx;
+        out[0] = vecWrapInt(v, IRType.bytes(t) * (u32)8, sgn);
+        return true;
+        }
+
+    static bool vecIntSigned(String* t)
+        {
+        return IRType.is(t, tyI8) || IRType.is(t, tyI16) || IRType.is(t, tyI32) || IRType.is(t, tyI64);
+        }
+
+    // v's low `bits` bits, read signed or unsigned.
+    static i64 vecWrapInt(i64 v, u32 bits, bool sgn)
+        {
+        if (bits == (u32)0 || bits >= (u32)64)
+            return v;
+        i64 m = ((i64)1 << (i64)bits) - (i64)1;
+        i64 u = v & m;
+        if (sgn && ((u >> (i64)(bits - (u32)1)) & (i64)1) != (i64)0)
+            u = u - ((i64)1 << (i64)bits);
+        return u;
         }
 
     final bool vecFoldConst(IROperand* op, Map* defOf, u32 depth, i64* out)
@@ -1810,7 +1836,8 @@
                     IROperand* so = (IROperand*)sd.ops().get((u32)0);
                     if (so.kind() != (u8)OPK_USE || so.val() != iv)
                         continue;
-                    if (dep.get((Hashable*)oOp.val()) != (Object*)0 || vuLaneOf(u.res().ty()) == (String*)0)
+                    if (dep.get((Hashable*)oOp.val()) != (Object*)0 || remap.get((Hashable*)oOp.val()) != (Object*)0
+                        || vuLaneOf(u.res().ty()) == (String*)0)
                         continue;
                     Number* c = (Number*)uses.get((Hashable*)sOp.val());
                     if (c != (Number*)0 && c.asU32() == (u32)1)
@@ -1838,6 +1865,10 @@
             // k*vw, an invariant) is copy 0's result plus k*vw too, so the
             // seed's add is folded into copy 0's and copy k pays one add, not
             // two (as clang's base + 16k vectors). Mirrors the original.
+            // "Invariant" means outside the iv chain AND not a value copy k
+            // has its own of: a reduction's accumulator is in neither dep nor
+            // the preheader, and `acc + lanes` taken as copy 0's plus k*vw
+            // gave every copy copy 0's running sum (#1038).
             if (!bigBody && offK != (IRValue*)0 && n.isOp(opVAdd) && n.res() != (IRValue*)0 && n.ops().count() == 2)
                 for (u32 q = (u32)0; q < (u32)2 && ivSplatK == (IRValue*)0; q = q + (u32)1)
                     {
@@ -1845,6 +1876,7 @@
                     IROperand* oOp = (IROperand*)n.ops().get((u32)1 - q);
                     if (aOp.kind() == (u8)OPK_USE && offVals.get((Hashable*)aOp.val()) != (Object*)0
                         && oOp.kind() == (u8)OPK_USE && dep.get((Hashable*)oOp.val()) == (Object*)0
+                        && remap.get((Hashable*)oOp.val()) == (Object*)0
                         && n.res().ty().equals(offK.ty()))
                         ivSplatK = offK;
                     }
@@ -1867,7 +1899,7 @@
                     IROperand* so = (IROperand*)sd.ops().get((u32)0);
                     if (so.kind() != (u8)OPK_USE || so.val() != iv)
                         continue;
-                    if (dep.get((Hashable*)oOp.val()) != (Object*)0)
+                    if (dep.get((Hashable*)oOp.val()) != (Object*)0 || remap.get((Hashable*)oOp.val()) != (Object*)0)
                         continue;
                     String* lane = vuLaneOf(n.res().ty());
                     if (lane == (String*)0)

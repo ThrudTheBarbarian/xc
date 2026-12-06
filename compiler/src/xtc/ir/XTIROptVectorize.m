@@ -513,8 +513,31 @@ static BOOL resolveConstIntExt(XTIROperand* op, NSDictionary<NSNumber*, XTIRInsn
         *out = d.operands[0].intValue;
         return YES;
         }
+    // Each width cast is applied, not looked through (#1038): Trunc wraps to
+    // its result's width, ZExt and SExt read at their source's. As the port.
     if (d.opcode == XTIROpZExt || d.opcode == XTIROpSExt || d.opcode == XTIROpTrunc)
-        return resolveConstIntExt(d.operands[0], defOf, out);
+        {
+        int64_t v = 0;
+        if (!resolveConstIntExt(d.operands[0], defOf, &v))
+            return NO;
+        XTIROperand* a = d.operands[0];
+        XTIRType* t = d.opcode == XTIROpTrunc ? d.result.type
+                    : (a.kind == XTIROperandKindUse ? defOf[@(a.valueId)].result.type : a.type);
+        if (!t || !XTIRTypeKindIsInteger(t.kind))
+            return NO;
+        BOOL sgn = d.opcode == XTIROpTrunc ? XTIRTypeKindIsSigned(t.kind) : d.opcode == XTIROpSExt;
+        uint32_t bits = t.byteWidth * 8;
+        if (bits > 0 && bits < 64)
+            {
+            int64_t m = ((int64_t)1 << bits) - 1;
+            int64_t u = v & m;
+            if (sgn && ((u >> (bits - 1)) & 1))
+                u -= (int64_t)1 << bits;
+            v = u;
+            }
+        *out = v;
+        return YES;
+        }
     return NO;
     }
 
@@ -6074,6 +6097,7 @@ static XTIRValue* xtvApplyConv(XTIRFunction* fn, XTIRInsn* n, XTVecCand* c, XTIR
                         if (sd && sd.opcode == XTIROpVSplat && defBlk[@(sOp.valueId)] == B && sd.operands.count >= 1
                             && sd.operands[0].kind == XTIROperandKindUse && sd.operands[0].valueId == ivId
                             && oOp.kind == XTIROperandKindUse && ![dep containsObject:@(oOp.valueId)]
+                            && !remap[@(oOp.valueId)]
                             && u.result.type.pointeeType && uses[@(sOp.valueId)].integerValue == 1)
                             [skipSplat addObject:@(sOp.valueId)];
                         }
@@ -6096,12 +6120,15 @@ static XTIRValue* xtvApplyConv(XTIRFunction* fn, XTIRInsn* n, XTVecCand* c, XTIR
                 // plus k*vw, an invariant) is copy 0's result plus k*vw too,
                 // so the seed's add is folded into copy 0's and copy k pays
                 // one add, not two (as clang's base + 16k vectors).
+                // "Invariant": outside the iv chain and not a value copy k has
+                // its own of (a reduction's accumulator, #1038). As the port.
                 if (!bigBody && offK && insn.opcode == XTIROpVAdd && insn.result && insn.operands.count == 2)
                     for (NSUInteger q = 0; q < 2 && !ivSplatK; q++)
                         {
                         XTIROperand *aOp = insn.operands[q], *oOp = insn.operands[1 - q];
                         if (aOp.kind == XTIROperandKindUse && [offVals containsObject:@(aOp.valueId)]
                             && oOp.kind == XTIROperandKindUse && ![dep containsObject:@(oOp.valueId)]
+                            && !remap[@(oOp.valueId)]
                             && [insn.result.type isEqual:offK.type])
                             ivSplatK = offK;
                         }
@@ -6116,7 +6143,7 @@ static XTIRValue* xtvApplyConv(XTIRFunction* fn, XTIRInsn* n, XTVecCand* c, XTIR
                         if (!sd || sd.opcode != XTIROpVSplat || defBlk[@(sOp.valueId)] != B || sd.operands.count < 1
                             || sd.operands[0].kind != XTIROperandKindUse || sd.operands[0].valueId != ivId)
                             continue;
-                        if (oOp.kind != XTIROperandKindUse || [dep containsObject:@(oOp.valueId)])
+                        if (oOp.kind != XTIROperandKindUse || [dep containsObject:@(oOp.valueId)] || remap[@(oOp.valueId)])
                             continue;
                         XTIRType* lane = insn.result.type.pointeeType;
                         if (!lane)
