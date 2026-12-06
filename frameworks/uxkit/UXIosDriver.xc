@@ -35,6 +35,7 @@
 #import "UXTableView.xc"        // the native UITableView reads its rows from the peer table
 #import "UXScrollView.xc"       // a scroll view is a UIScrollView
 #import "UXTextView.xc"         // a UITextView edits it
+#import "UXHTMLView.xc"         // a sandboxed WKWebView shows it
 #import "UXMenuEncode.xc"       // the app's menus, handed to the "more" button as one string
 #import "UXApplication.xc"      // gApp: the driver-owned loop starts the delegate, and stop() quits
 #import "UXLibc.xc"
@@ -129,6 +130,10 @@ void ux_ios_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf
 // The native text view (UXTextView): a UITextView.
 void ux_ios_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_textview_set_hooks(pointer changed, pointer selected, pointer undo, pointer can);
+void ux_ios_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
+void ux_ios_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
+void ux_ios_htmlview_set_hooks(pointer resource, pointer link);
+void ux_ios_htmlview_reply(pointer reply, u8 * bytes, i32 n, u8 * mime);
 void ux_ios_textview_set_all(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns);
 void ux_ios_textview_replace(i32 handle, i32 node, i32 start, i32 len, u8* text, i32 nbytes, i32* runs, i32 nruns,
                              i32 attrsOnly);
@@ -377,6 +382,41 @@ void uxIosValueChanged(i32 handle, i32 node, i32 value)
             }
         }
     }
+// A sandboxed WKWebView asks for a resource its page names, or reports a link the user activated: to
+// the UXHTMLView parked in gIosCtlPeer when the view was made.
+UXHTMLView* uxIosHtmlViewAt(i32 handle, i32 node)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)1024)
+        {
+        return (UXHTMLView*)0;
+        }
+    return (UXHTMLView* ?)(Object*)gIosCtlPeer[handle * (i32)1024 + node];
+    }
+void uxIosHtmlResource(i32 handle, i32 node, u8* url, pointer reply)
+    {
+    UXHTMLView* v = uxIosHtmlViewAt(handle, node);
+    if (v == (UXHTMLView*)0)
+        {
+        return;
+        }
+    UXHTMLResource* r = v.nativeResource(url);
+    if (r != (UXHTMLResource*)0 && r.bytes != (Data*)0)
+        {
+        ux_ios_htmlview_reply(reply, r.bytes.bytes(), (i32)r.bytes.length(), r.mimeType);
+        }
+    }
+void uxIosHtmlLink(i32 handle, i32 node, u8* url)
+    {
+    UXHTMLView* v = uxIosHtmlViewAt(handle, node);
+    if (v != (UXHTMLView*)0)
+        {
+        v.nativeLinkActivated(url);
+        }
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.displayIfNeeded();
+        }
+    }
 // A UITextView: the user edited it or moved its selection, or the system asked its undo manager
 // (a key, a shake, a swipe) to undo, redo or say whether it can.  All go to its UXTextView.
 UXTextView* uxIosTextViewAt(i32 handle, i32 node)
@@ -546,6 +586,7 @@ class UXIosDriver : Object<UXViewDriver>
             ux_ios_set_field_hooks((pointer)&uxIosFieldChanged);
             ux_ios_textview_set_hooks((pointer)&uxIosTextViewChanged, (pointer)&uxIosTextViewSelected,
                                       (pointer)&uxIosTextViewUndo, (pointer)&uxIosTextViewCan);
+            ux_ios_htmlview_set_hooks((pointer)&uxIosHtmlResource, (pointer)&uxIosHtmlLink);
             ux_ios_set_field_submit_hooks((pointer)&uxIosFieldSubmitted);
             ux_ios_set_nav_popped((pointer)&uxIosNavPopped);
             ux_ios_set_touch((pointer)&uxTouch);
@@ -1178,6 +1219,10 @@ class UXIosDriver : Object<UXViewDriver>
         {
         }
     // ---- the native text view (UXTextView); the undo is the view's own --------------------------
+    void htmlViewLoad(i32 handle, i32 node, u8* html, i32 nbytes)
+        {
+        ux_ios_htmlview_load(handle, node, html, nbytes);
+        }
     void textViewSetAll(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns)
         {
         ux_ios_textview_set_all(handle, node, text, nbytes, runs, nruns);
@@ -1469,6 +1514,16 @@ class UXIosDriver : Object<UXViewDriver>
             else if (n.kind == (i32)UXKindLabel && n.spec != (pointer)0)
                 {
                 ux_ios_make_label(handle, i, ax, ay, aw, ah, (u8*)n.spec);
+                }
+            else if (n.kind == (i32)UXKindHTMLView)
+                {
+                UXHTMLView* hv = (UXHTMLView* ?)(Object*)n.peer;
+                if (hv != (UXHTMLView*)0)
+                    {
+                    ux_ios_make_htmlview(handle, i, ax, ay, aw, ah);
+                    gIosCtlPeer[handle * (i32)1024 + i] = n.peer;
+                    hv.nativeAttach(handle, i);
+                    }
                 }
             else if (n.kind == (i32)UXKindTextView)
                 {

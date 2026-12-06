@@ -12,6 +12,7 @@
 #import "UXString.xc"
 #import "Data.xc"
 
+extern i32 ux_ak_htmlview_has_rules(void);
 extern i32 ux_ak_htmlview_eval(i32 handle, i32 node, u8* expr, u8* out, i32 cap);
 extern i32 ux_ak_htmlview_click_link(i32 handle, i32 node, u8* selector);
 extern u8* getenv(u8* name);
@@ -126,6 +127,7 @@ void main(void)
     win.displayAll();
     ck(hv.isNative(), "native: the backend made a web view");
     ck((i32)hv.kind() == (i32)UXKindHTMLView, "native: the node is an HTML view");
+    ck(ux_ak_htmlview_has_rules() != (i32)0, "native: the content rule list blocking all but cid: and data: is installed");
     i32 h = win.handle;
     i32 n = (i32)hv.index;
     u8 out[512];

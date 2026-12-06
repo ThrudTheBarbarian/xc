@@ -26,8 +26,9 @@ The view puts a Content-Security-Policy at the top of every page
 | Backend | View |
 |---|---|
 | macOS | `WKWebView`, with page JavaScript off, a non-persistent data store, a content rule list that blocks every load except `cid:` and `data:`, and a navigation delegate that cancels everything but the page itself. WebKit is loaded when the first view is made, so an application does not link it. |
+| iOS | `WKWebView`, locked down as on macOS. |
 | Web | An `<iframe>` sandboxed without `allow-scripts`, `allow-forms`, `allow-popups` or `allow-top-navigation`. The page's `cid:` parts go in as `data:` addresses. A meta refresh and the page's own `<base>` are taken out before it is shown. |
-| GTK, Windows, iOS, Android, GEM | Drawn by the view: the page's text alone, without its markup, script or style sheets. |
+| GTK, Windows, Android, GEM | Drawn by the view: the page's text alone, without its markup, script or style sheets. |
 
 ## Overview
 
