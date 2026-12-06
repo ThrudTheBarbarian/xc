@@ -205,10 +205,10 @@ void main(void)
     checkTrue("the split view loads as one", spl != (UXSplitView*)0);
     check("with the control in its second pane",
           spl != (UXSplitView*)0 ? (i32)spl.secondPane().subviews.count() : (i32)0, (i32)1);
-    UXTabView* tbl = (UXTabView* ?)(Object*)loadedFor(ni, bt.root.childAt((i32)8));
-    checkTrue("the tab view loads as one", tbl != (UXTabView*)0);
+    UXTabView* tabs = (UXTabView* ?)(Object*)loadedFor(ni, bt.root.childAt((i32)8));
+    checkTrue("the tab view loads as one", tabs != (UXTabView*)0);
     check("with the control in its second tab",
-          tbl != (UXTabView*)0 ? (i32)tbl.contentAt((i32)1).subviews.count() : (i32)0, (i32)1);
+          tabs != (UXTabView*)0 ? (i32)tabs.contentAt((i32)1).subviews.count() : (i32)0, (i32)1);
     UXNavigationView* nvl = (UXNavigationView* ?)(Object*)loadedFor(ni, bt.root.childAt((i32)9));
     checkTrue("the navigation view loads as one", nvl != (UXNavigationView*)0);
     check("with its two panes", nvl != (UXNavigationView*)0 ? nvl.count() : (i32)0, (i32)2);

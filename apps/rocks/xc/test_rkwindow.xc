@@ -215,10 +215,10 @@ void main(void)
     c.identityCtl.onAddOutlet((UXControl*)0);
     c.identityCtl.actionName.setText((u8*)"onMute");
     c.identityCtl.onAddAction((UXControl*)0);
-    RKClass* mx = c.classBook.find((u8*)"Mixer");
-    checkTrue("the class is declared", mx != (RKClass*)0 && mx.origin == (i32)RKC_DECLARED);
-    check("with an outlet and an action", (i32)mx.outlets.count() * (i32)10 + (i32)mx.actions.count(), (i32)11);
-    checkTrue("of the type given", streq(((RKMember* ?)mx.outlets.get((u32)0)).type, (u8*)"UXSlider*"));
+    RKClass* mixer = c.classBook.find((u8*)"Mixer");
+    checkTrue("the class is declared", mixer != (RKClass*)0 && mixer.origin == (i32)RKC_DECLARED);
+    check("with an outlet and an action", (i32)mixer.outlets.count() * (i32)10 + (i32)mixer.actions.count(), (i32)11);
+    checkTrue("of the type given", streq(((RKMember* ?)mixer.outlets.get((u32)0)).type, (u8*)"UXSlider*"));
     Data* db = UXRscWriter.write(c.doc);
     UXRscDoc* dr = UXRscReader.read(db.bytes(), db.length());
     RKClassBook* nb = new RKClassBook();

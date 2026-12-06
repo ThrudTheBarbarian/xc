@@ -165,8 +165,8 @@ class ProbeView : UXView
     UXButton* nb = new UXButton();
     nb.setTitle((u8*)"Live");
     content.addSubview(nb, UXGeom.make((i16)20, (i16)200, (i16)80, (i16)26));
-    UXShieldView* sh = new UXShieldView();
-    content.addSubview(sh, UXGeom.make((i16)0, (i16)180, (i16)400, (i16)120));
+    UXShieldView* shield = new UXShieldView();
+    content.addSubview(shield, UXGeom.make((i16)0, (i16)180, (i16)400, (i16)120));
     win.tree.finalise();
     win.displayAll();
     check("the shield is realized as a real widget", ux_gtk_has_shield(win.handle), (i32)1);

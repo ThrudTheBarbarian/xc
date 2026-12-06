@@ -472,9 +472,9 @@ void main(void)
 
     Stdio.printf("-- the app: each layout fires what was wired for it\n");
     Data* bytes = UXRscWriter.write(c.doc);
-    UXRscDoc* saved = UXRscReader.read(bytes.bytes(), bytes.length());
+    UXRscDoc* savedDoc = UXRscReader.read(bytes.bytes(), bytes.length());
     UXRsc.registerObjectFactory((pointer)&factory);
-    UXRscInstance* nd = UXRsc.loadDocAs(saved, (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE, (UXDesignable*)new Owner(), (UXView*)0);
+    UXRscInstance* nd = UXRsc.loadDocAs(savedDoc, (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE, (UXDesignable*)new Owner(), (UXView*)0);
     checkTrue("the desktop loads", nd != (UXRscInstance*)0);
     PlayerController* pd = (PlayerController* ?)nd.topObject((i32)1);
     checkTrue("with a PlayerController", pd != (PlayerController*)0);
@@ -485,7 +485,7 @@ void main(void)
     buttonIn(nd, (u8*)"stop").fire();
     check("Play plays", gPlays, (i32)1);
     check("Stop stops", gStops, (i32)1);
-    UXRscInstance* np = UXRsc.loadDocAs(saved, (i32)0, (i32)UXR_V_PHONE, (i32)UXR_V_ORIENT_PORTRAIT, (UXDesignable*)new Owner(), (UXView*)0);
+    UXRscInstance* np = UXRsc.loadDocAs(savedDoc, (i32)0, (i32)UXR_V_PHONE, (i32)UXR_V_ORIENT_PORTRAIT, (UXDesignable*)new Owner(), (UXView*)0);
     checkTrue("the phone loads", np != (UXRscInstance*)0 && np.klass == (i32)UXR_V_PHONE);
     PlayerController* pp = (PlayerController* ?)np.topObject((i32)1);
     checkTrue("its playButton is the phone's Play", pp != (PlayerController*)0 && (Object*)pp.playButton == (Object*)buttonIn(np, (u8*)"play"));

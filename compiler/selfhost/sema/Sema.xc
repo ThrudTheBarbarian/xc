@@ -3838,6 +3838,16 @@ class Sema
                 if (n.kid(0).kind() == (u16)nkBlock)
                     packAdoptInitialiser(n.kid(0), n.op());
                 }
+            // A second declaration of a name in the same scope is an error,
+            // as in the reference (#988); an inner block may still shadow.
+            if (n.name() != 0 && _scopes.count() > (u32)0
+                && ((Map*)_scopes.get(_scopes.count() - (u32)1)).get((Hashable*)n.name()) != 0)
+                {
+                String* msg = String.withCString("Redefinition of '");
+                msg.append(n.name());
+                msg.appendCString("'");
+                _errorAt(msg, n);
+                }
             define(n.name(), n.op());
             n.setTy(n.op()); // a DECLARATION carries its own type; an
                              // ivar does not — it is never visited as a
