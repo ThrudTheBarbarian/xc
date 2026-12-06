@@ -6117,10 +6117,18 @@ class Parser
                 _lastBlkName = (String*)0;
             } else if (check((u16)tokIdentifier)) pname = advance().value();
             if (match((u16)tokLBracket)) {
-                ty.appendByte((u8)'[');
-                if (!check((u16)tokRBracket)) appendArraySize(ty);
-                expect((u16)tokRBracket);
-                ty.appendByte((u8)']');
+                // `T name[]` is a pointer to T, as in C: the caller passes
+                // its array's first element (`string args[]` in main, #1049).
+                // It was passed as a zero-size array, and every read of it
+                // was garbage.
+                if (match((u16)tokRBracket)) {
+                    ty.appendByte((u8)'*');
+                } else {
+                    ty.appendByte((u8)'[');
+                    appendArraySize(ty);
+                    expect((u16)tokRBracket);
+                    ty.appendByte((u8)']');
+                }
             }
             Node* p = mkNamed((u16)nkParam, pname);
             p.setOp(ty);

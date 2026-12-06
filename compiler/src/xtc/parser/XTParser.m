@@ -1986,6 +1986,14 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
                 {
                 paramName = [self expect:XTTokenIdentifier];
                 }
+            // `T name[]` is a pointer to T, as in C (`string args[]` in main,
+            // #1049). The port's parseParamList.
+            if (paramType && [self check:XTTokenLBracket] && [[self peekToken:1] type] == XTTokenRBracket)
+                {
+                [self advance];
+                [self advance];
+                paramType = [XTPointerType pointerToType:paramType];
+                }
             if (paramType && paramName)
                 {
                 XTParamNode* p = [[XTParamNode alloc] initWithType:paramType
