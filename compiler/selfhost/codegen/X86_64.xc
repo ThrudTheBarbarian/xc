@@ -1047,6 +1047,22 @@ class X86_64
         }
 
     // System V: integer and pointer arguments in rdi, rsi, rdx, rcx, r8, r9;
+    // The name of the symbol that carries a function's C marks (byval): its
+    // own, or for a CPU-specific copy (`f$avx2`, `f$avx512`) and a dispatched
+    // body (`f$base`) the original's, which has no symbol of its own.
+    String* ownSymName(IRFunc* fn)
+        {
+        String* n = fn.name();
+        if (symNamed(n) != (IRSymbol*)0)
+            return n;
+        if (fn.simdBaseName() != (String*)0)
+            return fn.simdBaseName();
+        String* sfx = String.withCString("$base");
+        if (n.hasSuffix(sfx))
+            return n.substringBytes((u32)0, n.byteLength() - sfx.byteLength());
+        return n;
+        }
+
     // floats in xmm0-7 on an INDEPENDENT counter; anything past those on the
     // stack above the return address.
     void spillSysVParams(IRFunc* fn, bool hasSret)
@@ -1056,7 +1072,7 @@ class X86_64
         u32 ireg = hasSret ? (u32)1 : (u32)0;
         // The C byval parameters (the function's own symbol's marks): on the
         // stack whole, at an offset of their alignment, as the caller put them.
-        Array* byv = X86_64.byvalMarks(symNamed(fn.name()), fn.params().count());
+        Array* byv = X86_64.byvalMarks(symNamed(ownSymName(fn)), fn.params().count());
         u32 freg = (u32)0;
         u32 sidx = (u32)0;
         for (u32 i = (u32)0; i < fn.params().count(); i = i + (u32)1)
