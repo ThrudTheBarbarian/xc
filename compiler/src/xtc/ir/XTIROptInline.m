@@ -535,7 +535,23 @@ static NSSet<NSValue*>* XTIRCyclicBlocks(XTIRFunction* fn)
     // One fresh caller block per callee block.
     NSMapTable<XTIRBlock*, XTIRBlock*>* blockMap = [NSMapTable strongToStrongObjectsMapTable];
     NSMutableArray<XTIRBlock*>* clones = [NSMutableArray array];
+    // The caller's block count, moved on past any tag an earlier inline used
+    // (blocks removed between two inline runs bring the count back, #1059).
+    // As the port's inlineTagUsed.
     NSUInteger tag = caller.blocks.count;
+    for (BOOL used = YES; used;)
+        {
+        used = NO;
+        NSString* pfx = [NSString stringWithFormat:@"il%lu_", (unsigned long)tag];
+        for (XTIRBlock* b in caller.blocks)
+            if ([b.name hasPrefix:pfx])
+                {
+                used = YES;
+                break;
+                }
+        if (used)
+            tag++;
+        }
     for (XTIRBlock* cbb in callee.blocks)
         {
         XTIRBlock* nb = [[XTIRBlock alloc] init];

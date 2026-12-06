@@ -283,6 +283,20 @@
         repointSuccessorPhis(t, bb, cont);
         }
 
+    // Whether a block of fn is named for inline tag t (`il<t>_...`).
+    static bool inlineTagUsed(IRFunc* fn, u32 t)
+        {
+        String* pfx = String.withCString("il");
+        pfx.appendFormat("%ld_", (i32)t);
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            String* nm = ((IRBlock*)fn.blocks().get(b)).name();
+            if (nm != (String*)0 && nm.hasPrefix(pfx))
+                return true;
+            }
+        return false;
+        }
+
     // Inline a single-return, phi-free MULTI-block callee: the caller's block is
     // SPLIT at the call. The prefix keeps its instructions and branches into the
     // cloned callee entry; a fresh continuation takes the suffix and the
@@ -294,8 +308,14 @@
         Map* remap = calleeRemap(call, callee);
 
         // One fresh caller block per callee block, plus the continuation. The
-        // names carry the caller's block count so two inlines cannot collide.
+        // names carry the caller's block count, moved on past any tag an
+        // earlier inline used: passes between two inline runs remove blocks,
+        // so the count can come back to a tag already given out (light
+        // bounds checks inline their helpers after them; two il69_bb_1_then
+        // blocks failed to assemble, #1059).
         u32 tag = caller.blocks().count();
+        while (Opt.inlineTagUsed(caller, tag))
+            tag = tag + (u32)1;
         Map* blockMap = new Map();
         Array* clones = new Array();
         for (u32 b = (u32)0; b < callee.blocks().count(); b = b + (u32)1)
