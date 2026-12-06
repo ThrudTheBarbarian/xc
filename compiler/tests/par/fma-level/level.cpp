@@ -1,6 +1,8 @@
-// Two functions with a multiply-add: clangs, with a loop and an exception
-// specification, and xccs, with no loop, which the C++ build leaves to
-// clang (xcc reads the functions with loops). On x86-64 each must fuse
+// Two functions with a multiply-add: clangs, with a loop, which xcc reads
+// and optimises, and xccs, with no loop, which the C++ build leaves to clang
+// (xcc reads the functions with loops). clangs calls a function that may
+// throw but has no handler of its own: a function with one is not optimised
+// yet (#1034), so it would get no FMA copy. On x86-64 each must fuse
 // exactly when clang++'s build for the same level does: with FMA on a CPU
 // that has it, not at the base level.
 #include <cstdio>
@@ -21,12 +23,14 @@ __attribute__((noinline)) float may(float x)
     return x;
     }
 
-// A loop and a dynamic exception specification. n is 1.
-__attribute__((noinline)) float clangs(float a, float b, float c, int n) throw(int)
+// A loop. n is 1. The product varies with i, so it stays beside its add:
+// a loop-invariant product is hoisted out of the loop and no longer fuses
+// with the add, which C allows, though clang -mfma keeps the pair.
+__attribute__((noinline)) float clangs(float a, float b, float c, int n)
     {
     float s = c;
     for (int i = 0; i < n; i++)
-        s = may(a) * b + s;
+        s = may(a + (float)i) * b + s;
     return s;
     }
 

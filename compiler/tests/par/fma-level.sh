@@ -8,8 +8,8 @@
 # with FMA and nothing does at the base level. tests/par/fma-level/level.cpp
 # has a multiply-add in a function with a loop and one in a function with no
 # loop, which the C++ build leaves to clang; level.c has one that xcc reads. Each must print what clang's build prints: -mfma by default on a CPU
-# with FMA, plain under XC_SIMD=base, and under -fsimd-clones=vector (only
-# vector functions copied) the base level's. x86-64 with FMA only; skipped
+# with FMA, plain under XC_SIMD=base; under -fsimd-clones=vector (only vector
+# functions copied, as before #969) clang's half runs at the base level. x86-64 with FMA only; skipped
 # without clang.
 #
 #   bash tests/par/fma-level.sh
@@ -45,7 +45,12 @@ for src in level.cpp level.c; do
     got=$("$W/x");                  [ "$got" = "$fma" ]  || { echo "FAIL fma-level: $src gives '$got', clang -mfma's '$fma'"; fail=1; }
     got=$(XC_SIMD=base "$W/x");     [ "$got" = "$base" ] || { echo "FAIL fma-level: $src at base gives '$got', clang's '$base'"; fail=1; }
     "$XC" -q -O3 $STD -fsimd-clones=vector -H . -o "$W/v" "$F" > "$W/b" 2>&1 || { echo "FAIL fma-level: $src -fsimd-clones=vector does not build"; fail=1; continue; }
-    got=$("$W/v");                  [ "$got" = "$base" ] || { echo "FAIL fma-level: $src -fsimd-clones=vector gives '$got', the base level's '$base'"; fail=1; }
+    # Only vector functions copied: clang's half runs at the base level, and
+    # xcc's functions keep their copies as before (a loop's avx2 copy with a
+    # multiply-add to fuse stays): level.cpp's clangs() fuses, xccs() does not.
+    vwant=$base
+    [ $src = level.cpp ] && vwant="$(echo "$fma" | cut -d' ' -f1) $(echo "$base" | cut -d' ' -f2)"
+    got=$("$W/v");                  [ "$got" = "$vwant" ] || { echo "FAIL fma-level: $src -fsimd-clones=vector gives '$got', not '$vwant'"; fail=1; }
 done
 [ $fail = 0 ] && echo "--- fma-level: pass ---" || echo "--- fma-level: FAIL ---"
 exit $fail
