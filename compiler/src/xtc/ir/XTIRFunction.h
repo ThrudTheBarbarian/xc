@@ -120,6 +120,8 @@ typedef NS_ENUM(uint8_t, XTIRParKernelKind) {
 /// The first parameter is the hidden result pointer (C's sret), printed
 /// `abi: sret`.
 @property(nonatomic) BOOL sretParam;
+/// `:constantTime` (#1040): the passes keep its timing, printed `timing: constant`.
+@property(nonatomic) BOOL constantTime;
 // -g: where the function begins (its body's opening brace), the line its
 // prologue is attributed to.
 @property(nonatomic, strong, nullable) XTIRDbgLoc* dbgLoc;

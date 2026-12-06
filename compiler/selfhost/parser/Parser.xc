@@ -6208,6 +6208,9 @@ class Parser
                 if (Parser._same(lw, "hwstack"))  owner.addFlag((u32)NF_HWSTACK);
                 // uxkit/026: `:action` marks a nib target/action method.
                 if (Parser._same(w, "action"))  owner.addFlag((u32)NF_ACTION);
+                // `:constantTime` (#1040): the optimiser and back ends keep
+                // the function's timing. Recorded here; the IR carries it.
+                if (Parser._same(lw, "constanttime")) owner.addFlag((u32)NF_CONSTTIME);
             }
             advance();
             // `:cloaked(ext1)` — an annotation may take a parenthesised

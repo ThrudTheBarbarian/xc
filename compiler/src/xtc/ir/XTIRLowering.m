@@ -21446,6 +21446,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
                                                      returnType:irRetType
                                                      paramTypes:paramTypes
                                                      entryBlock:entry];
+        irFn.constantTime = fnDecl.isConstantTime; // #1040
         XTIRSymbol* sym = [XTIRSymbol functionWithName:irName function:irFn type:nil];
         NSMutableDictionary<NSString*, NSNumber*>* attrs = [@{
             @"cloaked" : @NO,
@@ -21512,6 +21513,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
                                                  returnType:irRetType
                                                  paramTypes:paramTypes
                                                  entryBlock:entry];
+    irFn.constantTime = fnDecl.isConstantTime; // #1040
     XTIRSymbol* sym = [XTIRSymbol functionWithName:irName function:irFn type:nil];
     // `:banked` / `:main` reach the symbol the way they do on a method: the
     // xt6502 placement reads `banked` (never kept in main RAM, even under
@@ -23462,6 +23464,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
                                                        returnType:irRet
                                                        paramTypes:paramTypes
                                                        entryBlock:entry];
+            fn.constantTime = m.isConstantTime; // #1040
             XTIRSymbol* sym = [XTIRSymbol functionWithName:symName function:fn type:nil];
             if (cls.isExternal && cls.importPackage.length)
                 sym.attributes = @{@"cloaked" : @NO, @"banked" : @NO, [@"pkg_" stringByAppendingString:cls.importPackage] : @YES};
@@ -23508,6 +23511,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
                                                    returnType:irRet
                                                    paramTypes:paramTypes
                                                    entryBlock:entry];
+        fn.constantTime = m.isConstantTime; // #1040
         XTIRSymbol* sym = [XTIRSymbol functionWithName:symName function:fn type:nil];
         BOOL cloaked = (m.placement == XTPlacementCloaked);
         BOOL banked = (m.placement == XTPlacementBanked);

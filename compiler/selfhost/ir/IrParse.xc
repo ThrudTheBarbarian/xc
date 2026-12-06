@@ -812,6 +812,7 @@ class IrParser
         parLine();
         inlineLine();
         abiLine();
+        timingLine();
         collectDefs(_li, end);
         while (!_failed && _li < end)
             blockOrInsn();
@@ -1051,6 +1052,27 @@ class IrParser
             }
         if (expectWord("sret"))
             _fn.setSretParam(true);
+        nextLine();
+        }
+
+    // `timing: constant` — a `:constantTime` function (#1040). A bare
+    // `timing:` is a block of that name, as with `abi:`.
+    void timingLine(void)
+        {
+        u32 save = _ci;
+        if (!expectWord("timing"))
+            {
+            _ci = save;
+            return;
+            }
+        expectChar((u8)':');
+        if (atEnd())
+            {
+            _ci = save;
+            return;
+            }
+        if (expectWord("constant"))
+            _fn.setConstantTime(true);
         nextLine();
         }
 

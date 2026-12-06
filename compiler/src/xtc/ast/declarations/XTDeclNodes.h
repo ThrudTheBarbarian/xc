@@ -151,6 +151,8 @@ typedef NS_ENUM(NSInteger, XTStackConvention) {
 |* return + one object param (the sender); drives UIDesignable.wireAction.
 \****************************************************************************/
 @property(nonatomic) BOOL isAction;
+/// `:constantTime` (#1040): the optimiser and back ends keep its timing.
+@property(nonatomic) BOOL isConstantTime;
 /****************************************************************************\
 |* `:operator(pattern)`: the operator this method implements, as a shape with
 |* `_` for each operand (`_+_`, `-_`), and the operand names in pattern order
@@ -471,6 +473,7 @@ typedef NS_ENUM(NSInteger, XTPlacement) {
 \****************************************************************************/
 @property(nonatomic) BOOL needsOS;
 @property(nonatomic) BOOL isAction; // `:action` — XG-NIB designable target/action method
+@property(nonatomic) BOOL isConstantTime; // `:constantTime` (#1040)
 /****************************************************************************\
 |* `:operator(pattern)`: the operator this method implements, as a shape with
 |* `_` for each operand (`_+_`, `-_`), and the operand names in pattern order

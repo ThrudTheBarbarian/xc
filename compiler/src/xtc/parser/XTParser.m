@@ -1365,6 +1365,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
                 method.needsOS = fn.needsOS;
                 method.throwsError = fn.throwsError;
                 method.isAction = fn.isAction;
+                method.isConstantTime = fn.isConstantTime;
                 method.isFinal = isFinalMethod;
                 method.sinceVersion = sinceVersion;
                 method.placement = fn.placement;
@@ -2020,6 +2021,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     BOOL isIrq = NO;
     BOOL isVbi = NO;
     BOOL isAction = NO;
+    BOOL isConstantTime = NO;
     XTPlacement placement = XTPlacementDefault;
     NSString* cloakedRegionId = nil;
     NSString* operatorShape = nil;
@@ -2055,6 +2057,10 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
             else if ([annotName isEqualToString:@"vbi"])
                 {
                 isVbi = YES;
+                }
+            else if ([annotName isEqualToString:@"constanttime"])
+                {
+                isConstantTime = YES; // #1040
                 }
             else if ([annotName isEqualToString:@"action"])
                 {
@@ -2196,6 +2202,7 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     fn.isIrq = isIrq;
     fn.isVbi = isVbi;
     fn.isAction = isAction;
+    fn.isConstantTime = isConstantTime;
     fn.placement = placement;
     fn.cloakedRegionId = cloakedRegionId;
     fn.operatorShape = operatorShape;

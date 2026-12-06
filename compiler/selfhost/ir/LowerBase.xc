@@ -19351,6 +19351,8 @@ class ClassInfo
         {
         Node* body = methodBody(m);
         beginFunction(methodSymbolName(cls, m), firstReturn(m.op()));
+        if (m.hasFlag((u32)NF_CONSTTIME))
+            _fn.setConstantTime(true);
         dbgFunctionStart(body);
         Object* frozen = _methodRetIr.get((Hashable*)methodSymbolName(cls, m));
         if (frozen != 0)
@@ -19746,6 +19748,8 @@ class ClassInfo
             return; // a prototype has a symbol but no function
 
         beginFunction(d.sym() == 0 ? d.name() : d.sym(), returnOf(d));
+        if (d.hasFlag((u32)NF_CONSTTIME))
+            _fn.setConstantTime(true);
         dbgFunctionStart(body);
         _fnThrows = d.hasFlag((u32)NF_THROWS);
         if (isMultiReturn(d.op()))

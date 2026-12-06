@@ -269,6 +269,10 @@ static NSSet<NSValue*>* XTIRCyclicBlocks(XTIRFunction* fn)
     // C's noinline: kept a call (the reader marks it).
     if (callee.noInline)
         return nil;
+    // A `:constantTime` function goes inline only into another one (#1040,
+    // rule 5). As the port.
+    if (callee.constantTime && !caller.constantTime)
+        return nil;
     // A subscript check inlines only after bounds-elide, and then nothing else.
     BOOL isCheck = XTIRRuntimeInlinesWithChecks(sym.name);
     if (isCheck != self.checksOnly)

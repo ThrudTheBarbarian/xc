@@ -45,6 +45,9 @@
 #define NF_EXTERNAL $2000000
 #define NF_CHAINM $4000000
 #define NF_UNROLL $08000000
+// `:constantTime` on a function or method (#1040). Shares NF_UNROLL's bit,
+// which only a for node carries.
+#define NF_CONSTTIME $08000000
 #define NF_GOAL_SPEED $40000
 #define NF_GOAL_ACCURACY $80000
 #define NF_MODINIT $40000000

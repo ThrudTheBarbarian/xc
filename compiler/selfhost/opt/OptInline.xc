@@ -445,6 +445,11 @@
         // C's noinline: kept a call (the reader marks it).
         if (callee.noInline())
             return (IRFunc*)0;
+        // A `:constantTime` function goes inline only into another one, whose
+        // body the same rules keep (#1040, rule 5); a caller never becomes
+        // constant-time because of a callee.
+        if (callee.constantTime() && !caller.constantTime())
+            return (IRFunc*)0;
         // A subscript check inlines only after bounds-elide, and then nothing else.
         bool isCheck = IRRuntime.inlinesWithChecks(c.name());
         if (isCheck != _inlineChecks)

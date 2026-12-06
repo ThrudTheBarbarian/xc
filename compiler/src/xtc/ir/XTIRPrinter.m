@@ -833,6 +833,9 @@ static NSString* dbgSuffix(XTIRInsn* insn)
     // target's C ABI puts a hidden result pointer.
     if (fn.sretParam)
         [out appendString:@"    abi: sret\n"];
+    // `timing: constant`, after `abi:`: a `:constantTime` function (#1040).
+    if (fn.constantTime)
+        [out appendString:@"    timing: constant\n"];
 
     // Blocks.
     for (XTIRBlock* block in fn.blocks)
