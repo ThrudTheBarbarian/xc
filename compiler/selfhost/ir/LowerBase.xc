@@ -3370,7 +3370,7 @@ class ClassInfo
     // nonzero divisor needs no test; one the optimiser proves nonzero loses it.
     void emitDivZeroCheck(IRValue* d, Node* dn, Node* at)
         {
-        if (d == 0 || isNonzeroIntLiteral(dn) || isGridSize(dn))
+        if (d == 0 || isNonzeroIntLiteral(dn) || isGridSize(dn) || isSynthesisedSite(at))
             return;
         IRValue* sv = stringAddr(boundsSite(at));
         if (sv == 0)
@@ -3421,6 +3421,14 @@ class ClassInfo
         return n != 0 && n.kind() == (u16)nkIdent && n.name() != 0
                && (n.name().equals(String.withCString("par$w")) || n.name().equals(String.withCString("par$h"))
                    || n.name().equals(String.withCString("par$d")));
+        }
+
+    // Code the parser writes itself (`<tensor>`, `<scan>`: the tensor tiles,
+    // the scan chunks) divides by sizes it has made nonzero, and the GPU side
+    // reads its index arithmetic for footprints, as with a grid's sizes.
+    static bool isSynthesisedSite(Node* at)
+        {
+        return at != 0 && at.file() != 0 && at.file().hasPrefix(String.withCString("<"));
         }
 
     // `7`, `(u16)7`: an integer literal other than zero, under any casts.

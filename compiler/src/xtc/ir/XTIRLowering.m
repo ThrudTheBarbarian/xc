@@ -4611,7 +4611,9 @@ static BOOL isGridSize(XTASTNode* n);
 // no test; one the optimiser proves nonzero loses it. As the port.
 - (void)emitDivZeroCheck:(XTIRValue*)d divisorNode:(XTASTNode*)dn at:(XTSourceLocation*)loc
     {
-    if (!d || isNonzeroIntLiteral(dn) || isGridSize(dn))
+    // Code the parser writes itself (`<tensor>`, `<scan>`) divides by sizes it
+    // has made nonzero, and the GPU side reads its index arithmetic. As the port.
+    if (!d || isNonzeroIntLiteral(dn) || isGridSize(dn) || [loc.filename hasPrefix:@"<"])
         return;
     NSString* site = [NSString stringWithFormat:@"%@:%lu:%lu",
                                                 loc.filename.lastPathComponent ?: @"?",
