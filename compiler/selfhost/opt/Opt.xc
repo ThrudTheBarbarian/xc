@@ -497,6 +497,26 @@
         _held = held;
         self.runPasses(m);
         _held = (Array*)0;
+        // The held functions still get their CPU-level copies (#1034 stage
+        // 1): the clone pass copies them through IR text, which carries the
+        // handlers, and changes nothing inside them, and the prune keeps a
+        // copy with a multiply-add to fuse. So a C++ function with a
+        // handler fuses on an FMA CPU as the rest of the program does (#969).
+        if (_level >= (u32)2 && _profile.simdDispatch() && _profile.vectorize())
+            {
+            Array* done = new Array();
+            done.addAll(m.funcs());
+            m.funcs().removeAll();
+            m.funcs().addAll(held);
+            self.simdClone(m);
+            self.simdPrune(m);
+            Array* heldOut = new Array();
+            heldOut.addAll(m.funcs());
+            m.funcs().removeAll();
+            m.funcs().addAll(done);
+            m.funcs().addAll(heldOut);
+            return;
+            }
         m.funcs().addAll(held);
         }
 

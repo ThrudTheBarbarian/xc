@@ -25,7 +25,7 @@ grep -qw fma /proc/cpuinfo 2>/dev/null || { echo "--- fma-level: skipped (no FMA
 clang++ --version >/dev/null 2>&1 || { echo "--- fma-level: skipped (no clang++) ---"; exit 0; }
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 fail=0
-for src in level.cpp level.c; do
+for src in level.cpp level.c handler.cpp; do
     F=tests/par/fma-level/$src
     case $src in
         *.cpp) CC=clang++; STD=-std=c++14 ;;
@@ -50,6 +50,7 @@ for src in level.cpp level.c; do
     # multiply-add to fuse stays): level.cpp's clangs() fuses, xccs() does not.
     vwant=$base
     [ $src = level.cpp ] && vwant="$(echo "$fma" | cut -d' ' -f1) $(echo "$base" | cut -d' ' -f2)"
+    [ $src = handler.cpp ] && vwant=$fma
     got=$("$W/v");                  [ "$got" = "$vwant" ] || { echo "FAIL fma-level: $src -fsimd-clones=vector gives '$got', not '$vwant'"; fail=1; }
 done
 [ $fail = 0 ] && echo "--- fma-level: pass ---" || echo "--- fma-level: FAIL ---"
