@@ -45,6 +45,9 @@ i32 DeleteFileA(u8* path);
 i32 RemoveDirectoryA(u8* path);
 i32 MoveFileExA(u8* from, u8* to, u32 flags);
 #elif ARCH_arm64 || ARCH_x86_64
+i32 open(u8* path, i32 flags, ...);
+i32 fsync(i32 fd);
+i32 close(i32 fd);
 u8* opendir(u8* path);
 u8* readdir(u8* d);
 i32 closedir(u8* d);
@@ -102,13 +105,37 @@ class Directory
         }
 
     // Move from to to (the same volume); a file there is replaced, a
-    // directory there must be empty or absent.
+    // directory there must be empty or absent. The replacement is atomic:
+    // whoever opens `to` gets the old file or the new one, never neither.
+    // Directory.sync on the parent then makes the move itself durable.
     static bool move(String* from, String* to)
         {
 #if OS_windows
-        return MoveFileExA(from.cString(), to.cString(), (u32)1) != (i32)0;   // MOVEFILE_REPLACE_EXISTING
+        // MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH: done on the
+        // disk when it returns.
+        return MoveFileExA(from.cString(), to.cString(), (u32)9) != (i32)0;
 #elif ARCH_arm64 || ARCH_x86_64
         return rename(from.cString(), to.cString()) == (i32)0;
+#else
+        return false;
+#endif
+        }
+
+    // Makes the entries of the directory at path durable: a file created,
+    // moved or removed in it survives a crash once this returns (an fsync of
+    // the directory). On Windows a move already is (move above), so this
+    // only checks there is a directory.
+    static bool sync(String* path)
+        {
+#if OS_windows
+        return true;
+#elif ARCH_arm64 || ARCH_x86_64
+        i32 fd = open(path.cString(), (i32)0);              // O_RDONLY
+        if (fd < (i32)0)
+            return false;
+        bool ok = fsync(fd) == (i32)0;
+        close(fd);
+        return ok;
 #else
         return false;
 #endif

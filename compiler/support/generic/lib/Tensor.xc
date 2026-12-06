@@ -107,7 +107,7 @@ pointer MapViewOfFile(u64 mapping, u32 access, u32 high, u32 low, u64 bytes);
 i32 UnmapViewOfFile(pointer base);
 i32 CloseHandle(u64 h);
 #elif OS_unix
-i32 open(u8* path, i32 flags);
+i32 open(u8* path, i32 flags, ...);   // variadic, as C declares it (FileHandle passes a mode)
 i32 close(i32 fd);
 i64 lseek(i32 fd, i64 offset, i32 whence);
 pointer mmap(pointer addr, u64 len, i32 prot, i32 flags, i32 fd, i64 off);

@@ -41,7 +41,7 @@ i32 sysctlbyname(u8* name, pointer oldp, u64* oldlenp, pointer newp, u64 newlen)
 u64 __xt_mm_tiles(u32 t);
 #endif
 #if ARCH_x86_64 && OS_linux
-i32 open(u8* path, i32 flags);
+i32 open(u8* path, i32 flags, ...);   // variadic, as C declares it (FileHandle passes a mode)
 i32 read(i32 fd, u8* buf, i32 len);
 i32 close(i32 fd);
 #endif

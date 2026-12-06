@@ -1,0 +1,13 @@
+wrote 5 5, length 15
+read 15: hello, 5 zeros, world
+cursorless: 2 2 woel
+past the end: 0
+truncate 1, length 7
+sync 1
+closed: 0, read after close -1
+reopened: 7 bytes, write refused 1
+exclusive on an existing file: 0, error 2 (exists)
+a missing file: 0, error 1 (not found)
+moved 1, synced 1, b is 7 bytes
+100 handles open at once, 100 read
+removed: 1
