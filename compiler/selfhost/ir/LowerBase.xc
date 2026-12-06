@@ -2382,6 +2382,32 @@ class ClassInfo
         IRValue* cond = lowerCondition(n.kid((u32)0));
         if (_failed)
             return (IRValue*)0;
+        // In a `:constantTime` function a ternary on values is a Select, at
+        // every level, never a branch on its condition (#1040, rule 1): both
+        // arms are computed. Only where both arms are pure (ctPureExpr) and
+        // the result is a plain integer, float or bool; any other ternary
+        // keeps its arms apart, and -Wct-audit names it.
+        if (_fn != 0 && _fn.constantTime() && ctPureExpr(n.kid((u32)1), (u32)0) && ctPureExpr(n.kid((u32)2), (u32)0))
+            {
+            String* rt = n.ty();
+            String* irT = irType(rt);
+            if (irT != 0 && (IRType.isInt(irT) || IRType.isFloat(irT) || IRType.is(irT, tyBool)))
+                {
+                IRValue* a = lowerExpr(n.kid((u32)1));
+                if (_failed)
+                    return (IRValue*)0;
+                a = coerce(a, n.kid((u32)1).ty(), rt);
+                IRValue* b = lowerExpr(n.kid((u32)2));
+                if (_failed)
+                    return (IRValue*)0;
+                b = coerce(b, n.kid((u32)2).ty(), rt);
+                Array* sops = new Array();
+                sops.add((Object*)IROperand.useVal(cond));
+                sops.add((Object*)IROperand.useVal(a));
+                sops.add((Object*)IROperand.useVal(b));
+                return emit(String.withCString("Select"), irT, sops);
+                }
+            }
         String* prefix = blockPrefix();
         String* tn = String.withString(prefix);
         tn.appendCString("_tern_then");
@@ -3430,6 +3456,40 @@ class ClassInfo
     static bool isSynthesisedSite(Node* at)
         {
         return at != 0 && at.file() != 0 && at.file().hasPrefix(String.withCString("<"));
+        }
+
+    // An expression a `:constantTime` ternary may compute on both paths: no
+    // load, store, call or allocation, nothing that can fault or loop, and no
+    // operator that branches: literals, names, casts, `-` `~` `!` `+`, and
+    // `+ - * & | ^ << >>` and the comparisons, an overloaded one excepted
+    // (#1040). `/` and `%` are out: a divide can fault.
+    bool ctPureExpr(Node* e, u32 depth)
+        {
+        if (e == 0 || depth > (u32)16)
+            return false;
+        u16 k = e.kind();
+        if (k == (u16)nkInt || k == (u16)nkFloat || k == (u16)nkChar || k == (u16)nkBool || k == (u16)nkIdent)
+            return true;
+        if (k == (u16)nkCast)
+            return ctPureExpr(e.kid((u32)0), depth + (u32)1);
+        // Before the operator test: a ternary has no op().
+        if (k == (u16)nkTernary)
+            return ctPureExpr(e.kid((u32)0), depth + (u32)1) && ctPureExpr(e.kid((u32)1), depth + (u32)1)
+                   && ctPureExpr(e.kid((u32)2), depth + (u32)1);
+        if (e.hasFlag((u32)NF_OPCALL) || e.op() == 0)
+            return false;
+        String* op = e.op();
+        if (k == (u16)nkUnary)
+            return (isName(op, "-") || isName(op, "~") || isName(op, "!") || isName(op, "+"))
+                   && ctPureExpr(e.kid((u32)0), depth + (u32)1);
+        if (k == (u16)nkBinary)
+            {
+            bool ok = isName(op, "+") || isName(op, "-") || isName(op, "*") || isName(op, "&") || isName(op, "|")
+                      || isName(op, "^") || isName(op, "<<") || isName(op, ">>") || isName(op, "==") || isName(op, "!=")
+                      || isName(op, "<") || isName(op, "<=") || isName(op, ">") || isName(op, ">=");
+            return ok && ctPureExpr(e.kid((u32)0), depth + (u32)1) && ctPureExpr(e.kid((u32)1), depth + (u32)1);
+            }
+        return false;
         }
 
     // `7`, `(u16)7`: an integer literal other than zero, under any casts.

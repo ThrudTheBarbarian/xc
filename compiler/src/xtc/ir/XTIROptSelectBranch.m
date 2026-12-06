@@ -31,6 +31,10 @@
         return YES;
     for (XTIRFunction* fn in mod.functions)
         {
+        // A `:constantTime` function keeps its selects (#1040, rule 1). As
+        // the port.
+        if (fn.constantTime)
+            continue;
         _fn = fn;
         NSUInteger guard = 0;
         while (guard < SB_MAX && [self one])

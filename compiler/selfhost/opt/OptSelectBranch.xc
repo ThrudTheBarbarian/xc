@@ -30,6 +30,10 @@
         for (u32 f = (u32)0; f < m.funcs().count(); f = f + (u32)1)
             {
             IRFunc* fn = (IRFunc*)m.funcs().get(f);
+            // A `:constantTime` function keeps its selects: a branch here
+            // would be on the select's condition, a value (#1040, rule 1).
+            if (fn.constantTime())
+                continue;
             u32 guard = (u32)0;
             while (guard < (u32)SB_MAX && sbOne(fn))
                 guard = guard + (u32)1;

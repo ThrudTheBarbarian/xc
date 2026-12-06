@@ -4616,6 +4616,7 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     }
 
 static BOOL isNonzeroIntLiteral(XTASTNode* n);
+static BOOL ctPureExpr(XTASTNode* e, unsigned depth);
 static BOOL isGridSize(XTASTNode* n);
 
 // An integer divide or remainder by zero stops an xc program on every
@@ -5273,6 +5274,53 @@ static BOOL isGridSize(XTASTNode* n)
         return NO;
     NSString* s = ((XTIdentifierNode*)n).identName;
     return [s isEqualToString:@"par$w"] || [s isEqualToString:@"par$h"] || [s isEqualToString:@"par$d"];
+    }
+
+// What a `:constantTime` ternary may compute on both paths (#1040): literals,
+// names, casts, `-` `~` `!` `+`, and `+ - * & | ^ << >>` and the comparisons,
+// an overloaded one excepted. No load, store, call, divide or short circuit.
+// As the port.
+static BOOL ctPureExpr(XTASTNode* e, unsigned depth)
+    {
+    if (!e || depth > 16)
+        return NO;
+    if ([e isKindOfClass:[XTLiteralIntNode class]] || [e isKindOfClass:[XTLiteralFloatNode class]]
+        || [e isKindOfClass:[XTLiteralCharNode class]] || [e isKindOfClass:[XTLiteralBoolNode class]]
+        || [e isKindOfClass:[XTIdentifierNode class]])
+        return YES;
+    if ([e isKindOfClass:[XTCastExprNode class]])
+        return ctPureExpr(((XTCastExprNode*)e).operand, depth + 1);
+    if ([e isKindOfClass:[XTUnaryExprNode class]])
+        {
+        XTUnaryExprNode* u = (XTUnaryExprNode*)e;
+        if (u.operatorCall)
+            return NO;
+        XTUnaryOp o = u.op;
+        return (o == XTUnaryOpNeg || o == XTUnaryOpBitNot || o == XTUnaryOpLogNot || o == XTUnaryOpPlus)
+               && ctPureExpr(u.operand, depth + 1);
+        }
+    if ([e isKindOfClass:[XTBinaryExprNode class]])
+        {
+        XTBinaryExprNode* b = (XTBinaryExprNode*)e;
+        if (b.operatorCall)
+            return NO;
+        switch (b.op)
+            {
+        case XTBinaryOpAdd: case XTBinaryOpSub: case XTBinaryOpMul:
+        case XTBinaryOpBitAnd: case XTBinaryOpBitOr: case XTBinaryOpBitXor:
+        case XTBinaryOpShl: case XTBinaryOpShr:
+        case XTBinaryOpEq: case XTBinaryOpNeq: case XTBinaryOpLt: case XTBinaryOpLe: case XTBinaryOpGt: case XTBinaryOpGe:
+            return ctPureExpr(b.left, depth + 1) && ctPureExpr(b.right, depth + 1);
+        default:
+            return NO;
+            }
+        }
+    if ([e isKindOfClass:[XTTernaryExprNode class]])
+        {
+        XTTernaryExprNode* t = (XTTernaryExprNode*)e;
+        return ctPureExpr(t.condition, depth + 1) && ctPureExpr(t.thenExpr, depth + 1) && ctPureExpr(t.elseExpr, depth + 1);
+        }
+    return NO;
     }
 
 // `7`, `(u16)7`: an integer literal other than zero, under any casts.
@@ -19251,6 +19299,34 @@ static NSString* XTIRTypeKindName(XTIRTypeKind k)
     XTIRType* resultIR = [self irTypeForASTType:node.resolvedType at:node.location];
     if (!resultIR)
         return nil;
+
+    // In a `:constantTime` function a ternary on values is a Select, never a
+    // branch on its condition, where both arms are pure and the result a plain
+    // integer, float or bool (#1040, rule 1). As the port.
+    if (self.currentFunction.constantTime && ctPureExpr(node.thenExpr, 0) && ctPureExpr(node.elseExpr, 0)
+        && (XTIRTypeKindIsInteger(resultIR.kind) || XTIRTypeKindIsFloating(resultIR.kind) || resultIR.kind == XTIRTypeKindBool))
+        {
+        XTIRValue* a = [self lowerExpression:node.thenExpr];
+        if (!a)
+            return nil;
+        a = [self coerceValue:a fromType:node.thenExpr.resolvedType toType:node.resolvedType location:node.location];
+        if (!a)
+            return nil;
+        XTIRValue* b = [self lowerExpression:node.elseExpr];
+        if (!b)
+            return nil;
+        b = [self coerceValue:b fromType:node.elseExpr.resolvedType toType:node.resolvedType location:node.location];
+        if (!b)
+            return nil;
+        XTIRValue* sel = [self allocateValueOfType:resultIR atSite:self.currentBlock];
+        [self.currentBlock appendInstruction:[[XTIRInsn alloc] initWithOpcode:XTIROpSelect
+                                                                       result:sel
+                                                                     operands:@[ [XTIROperand useWithValueId:cond.valueId],
+                                                                                 [XTIROperand useWithValueId:a.valueId],
+                                                                                 [XTIROperand useWithValueId:b.valueId] ]
+                                                                       dbgLoc:nil]];
+        return sel;
+        }
 
     NSString* prefix = [NSString stringWithFormat:@"bb_%lu",
                                                   (unsigned long)self.currentFunction.blocks.count];
