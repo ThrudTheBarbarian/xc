@@ -1181,8 +1181,8 @@ class ParVulkan
             }
         i64 wgs = ParVulkan.wg(slot);
         i64 span[4];
-        span[0] = lo;
-        span[1] = hi;
+        span[0] = l.spanLo(lo);
+        span[1] = l.spanHi(hi);
         span[2] = l.per;
         span[3] = (i64)0;
         bool split = l.devred != (i64)0 && l.goff != (i64)0 && l.per == (i64)1;
@@ -1201,8 +1201,8 @@ class ParVulkan
             for (i64 off = (i64)0; off < whole; off = off + most)
                 {
                 i64 cnt = whole - off < most ? whole - off : most;
-                span[0] = lo + off;
-                span[1] = lo + off + cnt;
+                span[0] = l.spanLo(lo) + off;
+                span[1] = l.spanLo(lo) + off + cnt;
                 span[2] = (i64)1;
                 span[3] = split ? off / wgs : l.nparts;
                 _push(cb, gParVkLayout[slot], (u32)0x20, (u32)0, (u32)32, (pointer)&span[0]);
@@ -1212,8 +1212,8 @@ class ParVulkan
                 {
                 if (whole > (i64)0 && viaFull)
                     _bindPipeline(cb, (u32)1, gParVkPipe[slot]);
-                span[0] = lo + whole;
-                span[1] = hi;
+                span[0] = l.spanLo(lo) + whole;
+                span[1] = l.spanHi(hi);
                 span[2] = (i64)1;
                 span[3] = split ? whole / wgs : l.nparts;
                 _push(cb, gParVkLayout[slot], (u32)0x20, (u32)0, (u32)32, (pointer)&span[0]);
@@ -1248,8 +1248,8 @@ class ParVulkan
                      (u32)0, (pointer)0, (u32)0, (pointer)0);
             _bindPipeline(cb, (u32)1, gParVkFold[slot]);
             _bindSets(cb, (u32)1, gParVkLayout[slot], (u32)0, (u32)1, set, (u32)0, (pointer)0);
-            span[0] = lo;
-            span[1] = hi;
+            span[0] = l.spanLo(lo);
+            span[1] = l.spanHi(hi);
             span[2] = l.per;
             span[3] = l.nparts;
             _push(cb, gParVkLayout[slot], (u32)0x20, (u32)0, (u32)32, (pointer)&span[0]);

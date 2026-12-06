@@ -92,8 +92,8 @@ class ParWebGpu
             return ParDevice.cpu("it uses more buffers than its WebGPU version can bind");
         u32 desc[150];
         i64 span[3];
-        span[0] = lo;
-        span[1] = hi;
+        span[0] = l.spanLo(lo);
+        span[1] = l.spanHi(hi);
         span[2] = l.per;
         desc[0] = (u32)(pointer)obj;
         desc[1] = (u32)l.size;
