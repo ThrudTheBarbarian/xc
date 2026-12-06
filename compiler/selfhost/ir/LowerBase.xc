@@ -7017,6 +7017,19 @@ class ClassInfo
         if (_curClass != 0 && _self != 0 && !selfWrapper && methodDeclFor(_curClass, n) != 0)
             {
             Node* decl = methodDeclFor(_curClass, n);
+            // A static method has no instance, so an instance method reached
+            // by its bare name from one would run on the class's storage
+            // block, which is not an object (#1015). As the field case
+            // (ivarAddr) and the reference.
+            if (_staticSelfClass != (String*)0 && !decl.hasFlag((u32)NF_STATIC) && classMakesInstances(_curClass))
+                {
+                String* msg = String.withCString("'");
+                msg.append(n.name());
+                msg.appendCString("' is an instance method of ");
+                msg.append(_curClass.name());
+                msg.appendCString(", and a static method has no instance: make the method static, or call it on an instance");
+                errorAtNode(msg, n);
+                }
             // An implicit-self call is a METHOD call, so it evaluates every
             // argument before adjusting any of them — unlike a free call,
             // which adjusts each as it goes.

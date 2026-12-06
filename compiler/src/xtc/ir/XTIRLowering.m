@@ -4956,6 +4956,30 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     return r;
     }
 
+// A static method has no instance, so an instance method reached by its bare
+// name from one would run on the class's `__sdata` block, which is not an
+// object (#1015). Reported, in a class that makes instances, as the field case
+// below is. As the port.
+- (void)refuseStaticMethodUse:(NSString*)name at:(XTSourceLocation*)loc
+    {
+    if (!self.staticSelfClassName || !self.currentClassInfo || !name)
+        return;
+    XTClassDeclNode* cls = self.classDeclsByName[self.currentClassInfo.className];
+    BOOL makesInstances = NO;
+    for (XTMethodDeclNode* m in cls.methods)
+        if (!m.isStatic && !m.isSynthesized && ![m.methodName isEqualToString:@"init"])
+            {
+            makesInstances = YES;
+            break;
+            }
+    if (!makesInstances)
+        return;
+    [self.diag emitError:[NSString stringWithFormat:@"'%@' is an instance method of %@, and a static method has no "
+                                                    @"instance: make the method static, or call it on an instance",
+                                                    name, self.currentClassInfo.className]
+                      at:loc];
+    }
+
 // A static method has no instance, so in a class that makes instances a field
 // named there is a mistake: it would read and write the class's one `__sdata`
 // copy, shared by nobody. (A class whose methods are all static keeps its state
@@ -12905,6 +12929,7 @@ static const NSUInteger kVarargSlotBytes = 8;
             BOOL isStatic = msym.attributes[@"static"].boolValue;
             if (!isStatic)
                 {
+                [self refuseStaticMethodUse:node.calleeName at:node.location];
                 [margs addObject:self.currentSelf]; // implicit self
                 }
             for (XTASTNode* a in node.arguments)

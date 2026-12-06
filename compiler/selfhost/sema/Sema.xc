@@ -2067,7 +2067,9 @@ class Sema
         pushScope();
         _fnScopeAt = _scopes.count() - (u32)1;
         // `self` is the receiver: a pointer to the class whose method this is.
-        if (owner != 0 && owner.name() != 0)
+        // A static method has none, so there `self` is an undefined name, as
+        // in the reference (#1015).
+        if (owner != 0 && owner.name() != 0 && !decl.hasFlag((u32)NF_STATIC))
             {
             String* selfTy = String.withString(owner.name());
             selfTy.appendByte((u8)'*');
