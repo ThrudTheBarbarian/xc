@@ -85,6 +85,7 @@ typedef struct {
     mbedtls_ssl_config conf;
     mbedtls_x509_crt   ca;
     int                have_ca;
+    int                system;   // verifies against the system's roots (xt_tls_client_new_system)
 } xt_tls_client;
 
 static xt_tls_client *client_alloc(void) {
@@ -154,6 +155,7 @@ void *xt_tls_client_new_system(void) {
     }
     if (n == 0)
         return client_fail(c);
+    c->system = 1;
     return client_verify(c);
 #else
     return NULL;
@@ -164,11 +166,84 @@ void *xt_tls_client_new_system(void) {
 typedef struct {
     mbedtls_ssl_context ssl;
     mbedtls_net_context net;
+#ifdef _WIN32
+    char     host[256];   // the name a system client's chain is checked for
+    uint32_t others;      // faults other than an unknown root, over the chain
+    int      untrusted;   // some certificate's only fault was an unknown root
+#endif
 } xt_tls_conn;
 
+#ifdef _WIN32
+// Windows fills its ROOT store lazily (automatic root update): a root the
+// machine has not needed yet is not there, so the copy a system client took
+// at start-up can lack the root a server's chain ends in (#1056). Windows'
+// chain engine fetches it, so a chain whose only fault is an unknown root is
+// built and checked by Windows, for this host name and for a server; any
+// other fault (wrong name, expired, bad signature) is still refused.
+static int win_chain_ok(mbedtls_x509_crt *leaf, const char *host) {
+    WCHAR wh[256];
+    if (MultiByteToWideChar(CP_UTF8, 0, host, -1, wh, 256) == 0) return 0;
+    HCERTSTORE mem = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL);
+    if (!mem) return 0;
+    PCCERT_CONTEXT lc = NULL;
+    int ok = 0;
+    for (mbedtls_x509_crt *c = leaf; c != NULL && c->raw.p != NULL; c = c->next)
+        if (!CertAddEncodedCertificateToStore(mem, X509_ASN_ENCODING, c->raw.p, (DWORD)c->raw.len,
+                                              CERT_STORE_ADD_ALWAYS, c == leaf ? &lc : NULL))
+            goto out;
+    if (lc) {
+        char *usage[1] = { szOID_PKIX_KP_SERVER_AUTH };
+        CERT_CHAIN_PARA cp;
+        memset(&cp, 0, sizeof(cp));
+        cp.cbSize = sizeof(cp);
+        cp.RequestedUsage.dwType = USAGE_MATCH_TYPE_AND;
+        cp.RequestedUsage.Usage.cUsageIdentifier = 1;
+        cp.RequestedUsage.Usage.rgpszUsageIdentifier = usage;
+        PCCERT_CHAIN_CONTEXT chain = NULL;
+        if (CertGetCertificateChain(NULL, lc, NULL, mem, &cp, 0, NULL, &chain)) {
+            SSL_EXTRA_CERT_CHAIN_POLICY_PARA ssl;
+            memset(&ssl, 0, sizeof(ssl));
+            ssl.cbSize = sizeof(ssl);
+            ssl.dwAuthType = AUTHTYPE_SERVER;
+            ssl.pwszServerName = wh;
+            CERT_CHAIN_POLICY_PARA pp;
+            memset(&pp, 0, sizeof(pp));
+            pp.cbSize = sizeof(pp);
+            pp.pvExtraPolicyPara = &ssl;
+            CERT_CHAIN_POLICY_STATUS st;
+            memset(&st, 0, sizeof(st));
+            st.cbSize = sizeof(st);
+            ok = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &pp, &st) && st.dwError == 0;
+            CertFreeCertificateChain(chain);
+        }
+        CertFreeCertificateContext(lc);
+    }
+out:
+    CertCloseStore(mem, 0);
+    return ok;
+}
+
+// Mbed TLS's check of each certificate, the root-most first and the leaf
+// last. An unknown root is let through here only when it is the chain's one
+// fault and Windows accepts the chain at the leaf.
+static int win_verify(void *p, mbedtls_x509_crt *crt, int depth, uint32_t *flags) {
+    xt_tls_conn *co = p;
+    if (*flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) {
+        co->untrusted = 1;
+        *flags &= ~(uint32_t)MBEDTLS_X509_BADCERT_NOT_TRUSTED;
+    }
+    co->others |= *flags;
+    if (depth == 0 && co->untrusted)
+        if (co->others != 0 || co->host[0] == 0 || !win_chain_ok(crt, co->host))
+            *flags |= MBEDTLS_X509_BADCERT_NOT_TRUSTED;
+    return 0;
+}
+#endif
+
 // Allocate a connection + wire the BIO, but DON'T handshake. Shared by the
-// blocking and non-blocking entry points.
-static xt_tls_conn *conn_alloc(mbedtls_ssl_config *conf, int fd, const char *hostname) {
+// blocking and non-blocking entry points. `sys` is a system client
+// (xt_tls_client_new_system).
+static xt_tls_conn *conn_alloc(mbedtls_ssl_config *conf, int fd, const char *hostname, int sys) {
     xt_tls_conn *co = calloc(1, sizeof(*co));
     if (!co) return NULL;
     mbedtls_ssl_init(&co->ssl);
@@ -176,12 +251,21 @@ static xt_tls_conn *conn_alloc(mbedtls_ssl_config *conf, int fd, const char *hos
     co->net.fd = fd;
     if (mbedtls_ssl_setup(&co->ssl, conf) != 0) { free(co); return NULL; }
     if (hostname) mbedtls_ssl_set_hostname(&co->ssl, hostname);
+#ifdef _WIN32
+    if (sys) {
+        if (hostname && strlen(hostname) < sizeof(co->host))
+            strcpy(co->host, hostname);
+        mbedtls_ssl_set_verify(&co->ssl, win_verify, co);
+    }
+#else
+    (void)sys;
+#endif
     mbedtls_ssl_set_bio(&co->ssl, &co->net, mbedtls_net_send, mbedtls_net_recv, NULL);
     return co;
 }
 
-static void *conn_setup(mbedtls_ssl_config *conf, int fd, const char *hostname) {
-    xt_tls_conn *co = conn_alloc(conf, fd, hostname);
+static void *conn_setup(mbedtls_ssl_config *conf, int fd, const char *hostname, int sys) {
+    xt_tls_conn *co = conn_alloc(conf, fd, hostname, sys);
     if (!co) return NULL;
     int r;
     while ((r = mbedtls_ssl_handshake(&co->ssl)) != 0) {
@@ -194,20 +278,22 @@ static void *conn_setup(mbedtls_ssl_config *conf, int fd, const char *hostname) 
 
 // ---- blocking API (simple callers; blocking socket) ----
 void *xt_tls_accept(void *server, int fd) {
-    return conn_setup(&((xt_tls_server *)server)->conf, fd, NULL);
+    return conn_setup(&((xt_tls_server *)server)->conf, fd, NULL, 0);
 }
 void *xt_tls_connect(void *client, int fd, const char *hostname) {
-    return conn_setup(&((xt_tls_client *)client)->conf, fd, hostname);
+    xt_tls_client *c = client;
+    return conn_setup(&c->conf, fd, hostname, c->system);
 }
 
 // ---- non-blocking API (event loops; the socket must be O_NONBLOCK) ----
 // Create a connection WITHOUT handshaking; drive it with xt_tls_handshake on
 // each readable/writable event until it returns 0.
 void *xt_tls_wrap_server(void *server, int fd) {
-    return conn_alloc(&((xt_tls_server *)server)->conf, fd, NULL);
+    return conn_alloc(&((xt_tls_server *)server)->conf, fd, NULL, 0);
 }
 void *xt_tls_wrap_client(void *client, int fd, const char *hostname) {
-    return conn_alloc(&((xt_tls_client *)client)->conf, fd, hostname);
+    xt_tls_client *c = client;
+    return conn_alloc(&c->conf, fd, hostname, c->system);
 }
 // 0 = handshake complete; 1 = want read; 2 = want write; -1 = error.
 int xt_tls_handshake(void *conn) {
