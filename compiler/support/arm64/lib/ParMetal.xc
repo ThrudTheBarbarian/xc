@@ -310,8 +310,8 @@ class ParMetal
         parMsg0_t* send0 = (parMsg0_t*)_send;
 
         i64 span[4];
-        span[0] = lo;
-        span[1] = hi;
+        span[0] = l.spanLo(lo);
+        span[1] = l.spanHi(hi);
         span[2] = per;
         // The fold kernel reads it: how many partials to combine.
         span[3] = l.nparts;
@@ -729,8 +729,8 @@ class ParMetalWorker : ParWorker
         u32 d = _nextSlot;
         l.plan(t.lo, t.hi);
         i64* span = (i64*)send0(_span[d], ParMetal.sel("contents"));
-        span[0] = t.lo;
-        span[1] = t.hi;
+        span[0] = l.spanLo(t.lo);
+        span[1] = l.spanHi(t.hi);
         span[2] = l.per;
         span[3] = l.nparts;
         pointer cb = send0(gMtlQueue, ParMetal.sel("commandBuffer"));

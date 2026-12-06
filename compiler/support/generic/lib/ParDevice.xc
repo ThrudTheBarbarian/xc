@@ -331,10 +331,26 @@ class ParLayout : Object
     // each thread takes an even number of items, so a run that starts on the
     // block's parity (Par._runOwned) gives every thread whole bytes.
     i64 pairs;
+    // A row block's GPU kernel over the rows' bounding box (header word
+    // `xgrid=<K>`, #16): each GPU thread takes one element of a row of K,
+    // so a run of items [lo, hi) is K times as many threads, over
+    // [lo * K, hi * K) (spanLo/spanHi). 0: one thread an item.
+    i64 xgrid;
+
+    // The range a GPU kernel walks for items [lo, hi): the items, or their
+    // rows' elements in a grid kernel (xgrid).
+    i64 spanLo(i64 lo)
+        {
+        return xgrid > (i64)0 ? lo * xgrid : lo;
+        }
+    i64 spanHi(i64 hi)
+        {
+        return xgrid > (i64)0 ? hi * xgrid : hi;
+        }
 
     void plan(i64 lo, i64 hi)
         {
-        n = hi - lo;
+        n = spanHi(hi) - spanLo(lo);
         per = (i64)1;
         bool hostFold = nred > (u32)0 && devred == (i64)0;
         i64 most = hostFold ? (i64)65536 : (i64)1 << (i64)22;
@@ -4064,6 +4080,14 @@ class ParDevice
                 if (num(src, &at) != (i64)0)
                     l.arrTg = (i64)1;
                 l.narr = k + (u32)1;
+                continue;
+                }
+            // xgrid=<K>: the kernel walks the rows' elements, K to an item (#16).
+            if (src[at] == (u8)' ' && src[at + (u32)1] == (u8)'x' && src[at + (u32)2] == (u8)'g' && src[at + (u32)3] == (u8)'r'
+                && src[at + (u32)4] == (u8)'i' && src[at + (u32)5] == (u8)'d' && src[at + (u32)6] == (u8)'=')
+                {
+                at = at + (u32)7;
+                l.xgrid = num(src, &at);
                 continue;
                 }
             // pairs=<p>: the kernel writes f4 elements, two to a byte.

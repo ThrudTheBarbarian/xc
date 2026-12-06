@@ -1184,8 +1184,8 @@ class ParCuda
             tLo[d] = tlo;
             tHi[d] = thi;
             l.plan(tlo, thi);
-            span[d * (u32)3 + 0] = tlo;
-            span[d * (u32)3 + 1] = thi;
+            span[d * (u32)3 + 0] = l.spanLo(tlo);
+            span[d * (u32)3 + 1] = l.spanHi(thi);
             span[d * (u32)3 + 2] = l.per;
             // Stage the tile's inputs into pinned memory and start them up
             // on the slot's copy stream; a footprinted buffer's kernel
@@ -1455,8 +1455,8 @@ class ParCuda
         // globals, reductions, array reductions' arrays. Each is a device
         // address, passed by pointer.
         i64 span[3];
-        span[0] = lo;
-        span[1] = hi;
+        span[0] = l.spanLo(lo);
+        span[1] = l.spanHi(hi);
         span[2] = l.per;
         u64 dev[52];
         u32 nd = (u32)0;
