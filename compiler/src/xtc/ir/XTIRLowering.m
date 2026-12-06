@@ -489,6 +489,8 @@
 // A dispatch to a variadic method: where its tail starts (the receiver
 // counted), or 0 — set before each dispatch, taken by the emitter (#664).
 @property(nonatomic) NSUInteger dispatchVaStart;
+// A dispatch to a `throws` method: check the error channel after it (#1045).
+@property(nonatomic) BOOL dispatchThrows;
 - (void)emitVtblCheck:(XTIRValue*)recv;
 // Globals whose initialiser could not constant-fold (a string literal is an
 // ADDRESS; a float leaf; an expression). Lowered as ordinary stores at the
@@ -2599,7 +2601,18 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     insn.memoryResult = newMem;
     [self.currentBlock appendInstruction:insn];
     self.memToken = newMem;
+    [self checkDispatchRaised];
     return r;
+    }
+
+// A `throws` method reached through a table may have raised: checked as after
+// a direct call (#1045). The port's _dispThrows.
+- (void)checkDispatchRaised
+    {
+    BOOL raises = self.dispatchThrows;
+    self.dispatchThrows = NO;
+    if (raises)
+        [self emitErrorCheckAfterCallAt:nil];
     }
 
 - (XTIRValue*)emitVTblDispatch:(XTIRValue*)recv
@@ -2637,6 +2650,7 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     insn.memoryResult = newMem;
     [self.currentBlock appendInstruction:insn];
     self.memToken = newMem;
+    [self checkDispatchRaised];
     return r;
     }
 
@@ -2677,7 +2691,9 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
         return nil;
     NSMutableArray<XTIRValue*>* callArgs = [NSMutableArray arrayWithObject:recv];
     [callArgs addObjectsFromArray:args];
-    return [self emitCallIndirect:fn argValues:callArgs resultType:resultType];
+    XTIRValue* r = [self emitCallIndirect:fn argValues:callArgs resultType:resultType];
+    [self checkDispatchRaised];
+    return r;
     }
 
 // The address half of emitCatDispatch — also what `&obj.categoryMethod` takes.
@@ -11197,6 +11213,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             // independently built libraries, but a protocol-relative index needs no
             // agreeing.
             self.dispatchVaStart = vaTail;
+            self.dispatchThrows = [self protocolMethodOf:node].throwsError;
             if (sItableProtocols && node.resolvedProtocolName.length && node.resolvedProtocolIndex != nil)
                 {
                 return [self emitProtoDispatch:recvVal
@@ -11418,6 +11435,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     if (cslot && !isStaticCall && recvCi.needsVtable && recvCi.catChainAnchor.length)
         {
         self.vtblSiteLoc = node.location;
+        self.dispatchThrows = sym.attributes[@"throws"].boolValue;
         return [self retypeErasedResult:[self emitCatDispatch:recvVal
                                                        anchor:recvCi.catChainAnchor
                                                          slot:cslot.unsignedIntegerValue
@@ -11428,6 +11446,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     if (vslot && !isStaticCall && recvCi.needsVtable)
         {
         self.vtblSiteLoc = node.location;
+        self.dispatchThrows = sym.attributes[@"throws"].boolValue;
         // A variadic method: its tail starts after self and the fixed
         // parameters (paramTypes ends with the Memory token) (#664).
         self.dispatchVaStart = (sym.attributes[@"variadic"].boolValue && sym.function && sym.function.paramTypes.count > 1)
@@ -13095,6 +13114,7 @@ static const NSUInteger kVarargSlotBytes = 8;
                 if (cslot && canchor.length)
                     {
                     self.vtblSiteLoc = node.location;
+                    self.dispatchThrows = msym.attributes[@"throws"].boolValue;
                     return [self emitCatDispatch:self.currentSelf
                                           anchor:canchor
                                             slot:cslot.unsignedIntegerValue
@@ -13107,6 +13127,7 @@ static const NSUInteger kVarargSlotBytes = 8;
                 if (vslot)
                     {
                     self.vtblSiteLoc = node.location;
+                    self.dispatchThrows = msym.attributes[@"throws"].boolValue;
                     return [self emitVTblDispatch:self.currentSelf
                                              slot:vslot.unsignedIntegerValue
                                         argValues:[margs subarrayWithRange:NSMakeRange(1, margs.count - 1)]

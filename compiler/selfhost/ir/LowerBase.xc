@@ -435,6 +435,7 @@ class ClassInfo
     bool _boundsCheck;
     Node* _vtSite;          // the position a vtable check names (#34): set before each dispatch
     u32 _dispVa;            // a dispatch to a variadic method: where its tail starts (receiver
+    bool _dispThrows;       // a dispatch to a `throws` method: check the error channel after it (#1045)
                             // counted), or 0 — set before each dispatch (#664)
     Map* _symSeen;          // symbolExists: the names of _m's symbols seen so far
     IRModule* _symSeenM;
@@ -7173,14 +7174,18 @@ class ClassInfo
             // method on an imported class has a CHAIN slot, never a vtable one.
             i32 vs = st ? (i32)-1 : selfSlotFor(_curClass, n);
             _vtSite = n;
+            _dispThrows = !st && decl.hasFlag((u32)NF_THROWS);
             if (!st && catSlotFor(_curClass, n) >= (i32)0)
                 sres = emitCatDispatch(_self, _curClass.catAnchor(),
                                        (u32)catSlotFor(_curClass, n), args, ret);
             else if (vs >= (i32)0)
                 sres = emitDispatch(_self, (u32)vs, args, ret);
             else
+                {
+                _dispThrows = false;
                 sres = emitMethodCall(methodSymbolFor(_curClass, n), st ? (IRValue*)0 : _self,
                                       args, ret, hasRes);
+                }
             _tupleIrRet = (String*)0;
             return sres;
             }
@@ -14527,6 +14532,8 @@ class ClassInfo
                 }
             IRValue* pres = (IRValue*)0;
             _dispVa = vaTail;
+            Node* preq = protocolRequirement(n, pargs.count());
+            _dispThrows = preq != (Node*)0 && preq.hasFlag((u32)NF_THROWS);
             if (_itableDispatch && n.proto() != 0 && n.protoIdx() >= (i32)0)
                 pres = emitProtoDispatch(pv, n.proto(), (u32)n.protoIdx(), pargs, pty);
             else
@@ -14655,6 +14662,7 @@ class ClassInfo
         if (!isStatic && catSlotFor(ci, n) < (i32)0)
             vs = slotFor(ci, n);
         _vtSite = n;
+        _dispThrows = !isStatic && decl != (Node*)0 && decl.hasFlag((u32)NF_THROWS);
         if (!isStatic && catSlotFor(ci, n) >= (i32)0)
             res = emitCatDispatch(recvVal, ci.catAnchor(),
                                   (u32)catSlotFor(ci, n), args, retTy);
@@ -14664,7 +14672,10 @@ class ClassInfo
             res = emitDispatch(recvVal, (u32)vs, args, retTy);
             }
         else
+            {
+            _dispThrows = false;
             res = emitMethodCall(methodSymbolFor(ci, n), recvVal, args, retTy, hasRes);
+            }
         _tupleIrRet = (String*)0;
         if (erasedRet != 0 && res != 0)
             {
@@ -14930,6 +14941,13 @@ class ClassInfo
         d.setCc(dispatchConv());
         _blk.add(d);
         _mem = nm;
+        // A `throws` method reached through a table may have raised: the
+        // check first, as after a direct call, since on the raising path the
+        // result is indeterminate (#874, #1045).
+        bool raises = _dispThrows;
+        _dispThrows = false;
+        if (raises)
+            emitErrorCheckAfterCall();
         if (_tupleIrRet == (String*)0)
             noteOwnedTemp(r, retTy);
         return r;
@@ -15055,6 +15073,13 @@ class ClassInfo
         d.setCc(String.withCString("CallConv::Standard"));
         _blk.add(d);
         _mem = nm;
+        // A `throws` method reached through a table may have raised: the
+        // check first, as after a direct call, since on the raising path the
+        // result is indeterminate (#874, #1045).
+        bool raises = _dispThrows;
+        _dispThrows = false;
+        if (raises)
+            emitErrorCheckAfterCall();
         if (_tupleIrRet == (String*)0)
             noteOwnedTemp(r, retTy);
         return r;
@@ -15081,6 +15106,13 @@ class ClassInfo
         d.setCc(dispatchConv());
         _blk.add(d);
         _mem = nm;
+        // A `throws` method reached through a table may have raised: the
+        // check first, as after a direct call, since on the raising path the
+        // result is indeterminate (#874, #1045).
+        bool raises = _dispThrows;
+        _dispThrows = false;
+        if (raises)
+            emitErrorCheckAfterCall();
         if (_tupleIrRet == (String*)0)
             noteOwnedTemp(r, retTy);
         return r;

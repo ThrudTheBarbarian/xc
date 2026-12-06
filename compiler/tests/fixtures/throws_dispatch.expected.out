@@ -1,0 +1,15 @@
+Base via Base*: thrown (base)
+Derived via Base*: thrown (derived)
+implicit self, Base: thrown (base)
+implicit self, Derived: thrown (derived)
+Base via P*: thrown (base)
+Derived via P*: thrown (derived)
+Derived direct: thrown (derived)
+Base via Base*: returned 1
+Derived via Base*: returned 2
+implicit self, Base: returned 101
+implicit self, Derived: returned 102
+Base via P*: returned 1
+Derived via P*: returned 2
+Derived direct: returned 2
+relay: thrown (derived)

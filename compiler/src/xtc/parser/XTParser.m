@@ -1583,6 +1583,10 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
                         body:nil
                     location:fn.location];
             m.isOptional = isOptional;
+            // A `throws` requirement: a call through the protocol checks for
+            // a raise as a direct call does (#1045). The port's parseMember
+            // sets it.
+            m.throwsError = fn.throwsError;
             m.operatorShape = fn.operatorShape;
             m.operatorOperands = fn.operatorOperands;
             m.operatorFault = fn.operatorFault;
