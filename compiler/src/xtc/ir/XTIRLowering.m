@@ -18859,10 +18859,14 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
             else if (dstPtr)
                 {
                 // An integer into a pointer result: only the literal 0 or nil
-                // gets here (sema refuses any other, #897), and it leaves as
-                // it is, as the port's coerceArg does. The integer cascade
-                // below read the pointer's IR width as 0 and wrapped the
-                // value in a Trunc, which the port never emits.
+                // gets here (sema refuses any other, #897), as a narrow Const.
+                // It becomes the pointer it stands for, as an assignment of
+                // nil does: returned as the Const, a back end that moves it by
+                // its own width left the rest of the result register as it
+                // was (x86-64's early `return nil;`, #1046). As the port.
+                v = [self emitInsnOpcode:XTIROpIntToPtr
+                                  result:dstIR
+                                operands:@[ [XTIROperand useWithValueId:v.valueId] ]];
                 }
             else if (srcFloat || dstFloat)
                 {

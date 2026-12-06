@@ -1,0 +1,7 @@
+two/fullTernary  want nil: nil
+two/fullIf       want nil: nil
+grp/fullTernary  want nil: nil
+grp/fullIf       want nil: nil
+nod/fullIf       want nil: nil
+nod/ternaryOnly  want nil: nil
+nod/fullTernary  want nil: nil

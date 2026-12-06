@@ -10748,6 +10748,19 @@ class ClassInfo
                     }
                 if (!forwards)
                     v = coerceArg(v, rsrc, _fnReturn);
+                // An integer leaving as a pointer result: only the literal 0
+                // or nil (sema refuses any other, #897), which lowers to a
+                // narrow Const. Returned as that Const, a back end that moves
+                // it by its own width left the rest of the result register as
+                // it was: x86-64's early `return nil;` handed back whatever
+                // pointer was there before (#1046). IntToPtr makes it the
+                // pointer it stands for, as an assignment of nil does.
+                if (!forwards && v != 0 && isPtrIr(irType(_fnReturn)) && IRType.isInt(v.ty()))
+                    {
+                    Array* iops = new Array();
+                    iops.add((Object*)IROperand.useVal(v));
+                    v = emit(String.withCString("IntToPtr"), irType(_fnReturn), iops);
+                    }
                 if (_fnCPackRet)
                     v = packToCarrier(v);
                 r.add(IROperand.useVal(v));
