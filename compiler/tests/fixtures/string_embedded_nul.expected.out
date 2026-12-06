@@ -1,0 +1,7 @@
+source: 12 [AbC\0DeFgHiJk]
+lowercased: 12 [abc\0defghijk]
+uppercased: 12 [ABC\0DEFGHIJK]
+copy: 12 [AbC\0DeFgHiJk]
+withString: 12 [AbC\0DeFgHiJk]
+equalsIgnoringCase itself: yes
+caseInsensitiveCompare upper: 0

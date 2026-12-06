@@ -324,7 +324,9 @@ class String<Comparable, Hashable, Copying>
         {
         if (other == 0)
             return String.withCString("");
-        return String.withCString(other.cString());
+        // Every byte, an embedded NUL included: a copy cut at the first NUL
+        // was shorter than the length its callers walk (lowercased(), #1051).
+        return String.withBytes(other.cString(), other.byteLength());
         }
 
     // A String of `n` bytes taken from `src` — no NUL needed in the source.
