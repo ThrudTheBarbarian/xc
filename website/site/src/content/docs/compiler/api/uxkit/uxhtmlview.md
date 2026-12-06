@@ -1,0 +1,103 @@
+---
+title: UXHTMLView
+description: "A sandboxed HTML view: shows a page the application supplies, with no script, no network and no navigation."
+---
+
+`UXHTMLView` shows an HTML page that the application supplies, and nothing
+else. It is made for content the application does not trust, such as an HTML
+e-mail. The page's script does not run, and nothing is fetched from the
+network. The page never navigates anywhere.
+
+```c
+#import "UXHTMLView.xc"
+```
+
+Every resource the page names must come from the application. A `cid:` image
+or style sheet, carried in the message itself, is asked of the
+[delegate](#delegate), which hands back the bytes and their media type, or
+nothing. A link the user clicks is not followed. It goes to the delegate,
+which decides what to do with it. A link to a place in the page itself
+(`#name`) scrolls the page.
+
+The view puts a Content-Security-Policy at the top of every page
+(`default-src 'none'`, with images, styles, fonts and media allowed only from
+`cid:` and `data:`), so the backend's own lock-down is not the only defence.
+
+| Backend | View |
+|---|---|
+| macOS | `WKWebView`, with page JavaScript off, a non-persistent data store, a content rule list that blocks every load except `cid:` and `data:`, and a navigation delegate that cancels everything but the page itself. WebKit is loaded when the first view is made, so an application does not link it. |
+| Web, GTK, Windows, iOS, Android, GEM | Drawn by the view: the page's text alone, without its markup, script or style sheets. |
+
+## Overview
+
+```c
+class Message : Object<UXHTMLViewDelegate>
+    {
+    UXHTMLResource* htmlViewResource(UXHTMLView* v, u8* url)
+        {
+        // url is e.g. "cid:part1@example.com": the bytes of that part, or null
+        Data* d = self.partFor(url);
+        return d ? UXHTMLResource.withData(d, self.typeFor(url)) : (UXHTMLResource*)0;
+        }
+    void htmlViewLinkActivated(UXHTMLView* v, u8* url)
+        {
+        // show the real target, then open it in the system browser if the user agrees
+        }
+    }
+
+UXHTMLView* hv = new UXHTMLView();
+hv.setDelegate(message);
+content.addSubview(hv, UXGeom.make(0, 0, 600, 400));
+hv.setHTML(body);
+```
+
+## Topics
+
+[setHTML](#sethtml) · [text](#text) · [delegate](#delegate) · [UXHTMLResource](#uxhtmlresource)
+
+### setHTML
+
+```c
+void setHTML(u8* html)
+```
+
+Shows `html` (UTF-8), replacing the page shown before. The view keeps its own
+copy.
+
+### text
+
+```c
+u8* text(void)
+```
+
+The page's text without its markup, as the drawn view shows it. Script and
+style bodies are dropped, the ends of paragraphs, divisions, list items, table
+rows and headings and each `<br>` are line breaks, and the common entities
+(`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&#39;`, `&apos;` and `&nbsp;`) are decoded.
+
+### delegate
+
+```c
+void setDelegate(UXHTMLViewDelegate* d)
+
+protocol UXHTMLViewDelegate
+    {
+    optional UXHTMLResource* htmlViewResource(UXHTMLView* v, u8* url);
+    optional void htmlViewLinkActivated(UXHTMLView* v, u8* url);
+    }
+```
+
+`htmlViewResource` is asked for each `cid:` resource the page names. It
+returns the bytes and their media type, or null, and then the load fails.
+`htmlViewLinkActivated` is told of each link the user clicks, with its
+address as written in the page. The view does not follow the link. The
+delegate is held weakly.
+
+### UXHTMLResource
+
+```c
+static UXHTMLResource* withData(Data* d, u8* mime)
+```
+
+A resource for the page: its bytes and their media type, such as
+`"image/png"`. A null type is `application/octet-stream`.

@@ -60,7 +60,13 @@ enum UXKind = {UXKindBox = 0, UXKindView = 1, UXKindButton = 2, UXKindField = 3,
     // An editable rich-text view (UXTextView) the backend makes natively: NSTextView, GtkTextView,
     // RichEdit, UITextView, an EditText, a contenteditable.  Only a backend with the textView*
     // methods below sees this kind; on the rest a UXTextView is a UXKindView and draws itself.
-    UXKindTextView = 18};
+    UXKindTextView = 18,
+    // A sandboxed HTML view (UXHTMLView) the backend makes natively: WKWebView, WebView2, an
+    // Android WebView, WebKitGTK, a sandboxed iframe.  No script runs, nothing is fetched from the
+    // network, nothing navigates: the content and every resource it names (cid:) come from the app,
+    // and a link the user activates is handed to the app.  Only a backend with htmlViewLoad below
+    // sees this kind; on the rest a UXHTMLView is a UXKindView and draws the text alone.
+    UXKindHTMLView = 19};
 
 // Autoresize mask (springs & struts): how a view follows its window on resize.  A backend that
 // resizes natively (AppKit) applies it so the control tracks the frame LIVE during a drag, with no
@@ -276,6 +282,12 @@ protocol UXViewDriver
     // these, and reads back as having none.
     optional void textViewSetLook(i32 handle, i32 node, i32 background, i32 ink, i32 caret, i32 selection, i32 size,
                                   i32 monospace);
+
+    // A native sandboxed HTML view for the UXKindHTMLView node (UXHTMLView).  htmlViewLoad replaces
+    // the content (UTF-8; the view has already put its Content-Security-Policy at the top).  The
+    // backend asks the view for each resource the page names (UXHTMLView.nativeResource) and hands
+    // it each link the user activates (nativeLinkActivated); it follows neither itself.
+    optional void htmlViewLoad(i32 handle, i32 node, u8 * html, i32 nbytes);
 
     // A native file-open dialog.  hasNativeFileOpen() is true where the OS has one (AppKit NSOpenPanel,
     // GTK, Win32 GetOpenFileName, the phones' document pickers); UXOpenPanel falls back to a

@@ -48,6 +48,7 @@ i32 UXK_ABI_SYM(void)
 #endif
 #import "UXTableView.xc"
 #import "UXTextView.xc"
+#import "UXHTMLView.xc"
 #import "UXOutlineView.xc"
 
 // ---- the rest of the toolkit ------------------------------------------------

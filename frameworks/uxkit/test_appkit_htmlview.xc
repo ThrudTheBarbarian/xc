@@ -1,0 +1,168 @@
+// test_appkit_htmlview.xc — UXHTMLView on AppKit: the page's text for the drawn view, then the
+// sandboxed WKWebView: the page shows, its script does not run, a cid: image comes from the delegate,
+// a link the user clicks goes to the delegate and is not followed, and nothing the page names on the
+// network is fetched (run_appkit_htmlview.sh serves UX_HTML_NET and checks its log stays empty).
+#import <Stdio.xc>
+#import "UXAppKitDriver.xc"
+#import "UXApplication.xc"
+#import "UXWindow.xc"
+#import "UXView.xc"
+#import "UXHTMLView.xc"
+#import "UXGeometry.xc"
+#import "UXString.xc"
+#import "Data.xc"
+
+extern i32 ux_ak_htmlview_eval(i32 handle, i32 node, u8* expr, u8* out, i32 cap);
+extern i32 ux_ak_htmlview_click_link(i32 handle, i32 node, u8* selector);
+extern u8* getenv(u8* name);
+
+i32 gFails = 0;
+void ck(bool ok, u8* what)
+    {
+    Stdio.printf("  %s %s\n", ok ? (u8*)"ok  " : (u8*)"FAIL", what);
+    if (!ok)
+        {
+        gFails = gFails + 1;
+        }
+    }
+bool streq(u8* a, u8* b)
+    {
+    i32 i = (i32)0;
+    while (a[i] != (u8)0 && a[i] == b[i])
+        {
+        i = i + (i32)1;
+        }
+    return a[i] == b[i];
+    }
+bool has(u8* s, u8* p)
+    {
+    i32 i = (i32)0;
+    while (s[i] != (u8)0)
+        {
+        if (UXHTMLView.starts(&s[i], p))
+            {
+            return true;
+            }
+        i = i + (i32)1;
+        }
+    return false;
+    }
+
+// A 1x1 PNG.
+u8 gPng[67] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+               0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+               0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+               0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+               0x42, 0x60, 0x82};
+
+class Parts : Object<UXHTMLViewDelegate>
+    {
+    i32 asked;
+    i32 links;
+    u8 lastLink[256];
+    void init(void)
+        {
+        asked = (i32)0;
+        links = (i32)0;
+        lastLink[0] = (u8)0;
+        }
+    UXHTMLResource* htmlViewResource(UXHTMLView* v, u8* url)
+        {
+        asked = asked + (i32)1;
+        if (streq(url, (u8*)"cid:logo@test"))
+            {
+            return UXHTMLResource.withData(Data.withBytes(&gPng[0], (u32)67), (u8*)"image/png");
+            }
+        return (UXHTMLResource*)0;
+        }
+    void htmlViewLinkActivated(UXHTMLView* v, u8* url)
+        {
+        links = links + (i32)1;
+        i32 i = (i32)0;
+        while (url[i] != (u8)0 && i < (i32)255)
+            {
+            lastLink[i] = url[i];
+            i = i + (i32)1;
+            }
+        lastLink[i] = (u8)0;
+        }
+    }
+
+void main(void)
+    {
+    ux_ak_set_capture((i32)1);
+    UXAppKitDriver* d = new UXAppKitDriver();
+    gDriver = d;
+    i32 sw = (i32)0;
+    i32 sh = (i32)0;
+    d.boot(&sw, &sh);
+
+    u8* net = getenv((u8*)"UX_HTML_NET"); // a server whose log must stay empty, e.g. http://host:port/
+    if (net == (u8*)0)
+        {
+        net = (u8*)"http://127.0.0.1:9/";
+        }
+
+    // ---- the page's text, for a backend with no web view ----
+    UXHTMLView* hv = new UXHTMLView();
+    Parts* parts = new Parts();
+    hv.setDelegate(parts);
+    u8* page = UXStr.append(UXStr.append(UXStr.append(UXStr.append(UXStr.append(UXStr.append(UXStr.append(UXStr.append(
+        (u8*)"<html><head><meta http-equiv=\"refresh\" content=\"0; url=", net), (u8*)"refresh\"><link rel=\"stylesheet\" href=\""), net),
+        (u8*)"style.css\"><script>document.title='ran';</script></head><body><p>Hello &amp; <b>world</b></p><img id=\"logo\" src=\"cid:logo@test\"><img id=\"missing\" src=\"cid:nope@test\"><img id=\"far\" src=\""), net),
+        (u8*)"img.png\"><iframe src=\""), net), (u8*)"frame\"></iframe><p id=\"top\"><a id=\"out\" href=\"https://example.com/x?y=1\">a link</a> <a id=\"inpage\" href=\"#top\">top</a></p></body></html>");
+    hv.setHTML(page);
+    ck(has(hv.text(), (u8*)"Hello & world"), "text: the drawn view's text has the body");
+    ck(!has(hv.text(), (u8*)"document.title"), "text: script bodies are dropped");
+    ck(UXHTMLView.starts(hv.documentBytes(), (u8*)"<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'"),
+       "text: the page starts with the policy");
+
+    // ---- the native view ----
+    UXView* content = new UXView();
+    UXWindow* win = new UXWindow();
+    win.open((u8*)"HTML", UXGeom.make((i16)0, (i16)0, (i16)500, (i16)400), content);
+    content.addSubview(hv, UXGeom.make((i16)10, (i16)10, (i16)480, (i16)380));
+    win.tree.finalise();
+    win.displayAll();
+    ck(hv.isNative(), "native: the backend made a web view");
+    ck((i32)hv.kind() == (i32)UXKindHTMLView, "native: the node is an HTML view");
+    i32 h = win.handle;
+    i32 n = (i32)hv.index;
+    u8 out[512];
+    ck(ux_ak_htmlview_eval(h, n, (u8*)"document.body.innerText", &out[0], (i32)512) != (i32)0 && has(&out[0], (u8*)"Hello & world"),
+       "native: the page shows");
+    ux_ak_htmlview_eval(h, n, (u8*)"document.title", &out[0], (i32)512);
+    ck(!streq(&out[0], (u8*)"ran"), "native: the page's script does not run");
+    ux_ak_htmlview_eval(h, n, (u8*)"String(document.getElementById('logo').naturalWidth)", &out[0], (i32)512);
+    ck(streq(&out[0], (u8*)"1"), "native: a cid: image comes from the delegate");
+    ux_ak_htmlview_eval(h, n, (u8*)"String(document.getElementById('missing').naturalWidth)", &out[0], (i32)512);
+    ck(streq(&out[0], (u8*)"0"), "native: a cid: the delegate does not have fails");
+    ux_ak_htmlview_eval(h, n, (u8*)"String(document.getElementById('far').naturalWidth)", &out[0], (i32)512);
+    ck(streq(&out[0], (u8*)"0"), "native: a network image does not load");
+    ck(parts.asked >= (i32)2, "native: the delegate was asked for the cid: parts");
+
+    ux_ak_htmlview_click_link(h, n, (u8*)"#out");
+    ck(parts.links == (i32)1 && streq(&parts.lastLink[0], (u8*)"https://example.com/x?y=1"), "native: a clicked link goes to the delegate");
+    ux_ak_htmlview_eval(h, n, (u8*)"location.href", &out[0], (i32)512);
+    ck(streq(&out[0], (u8*)"about:blank"), "native: the link is not followed");
+    ux_ak_htmlview_click_link(h, n, (u8*)"#inpage");
+    ck(parts.links == (i32)1, "native: a link to a place in the page stays in the page");
+    if (parts.links != (i32)1)
+        {
+        Stdio.printf("  (links %d, last %s)\n", parts.links, &parts.lastLink[0]);
+        }
+
+    // a second page replaces the first
+    hv.setHTML((u8*)"<p>Second</p>");
+    ux_ak_htmlview_eval(h, n, (u8*)"document.body.innerText", &out[0], (i32)512);
+    ck(has(&out[0], (u8*)"Second") && !has(&out[0], (u8*)"Hello"), "native: setHTML replaces the page");
+
+    if (gFails == (i32)0)
+        {
+        Stdio.printf("PASS: UXHTMLView on AppKit\n");
+        }
+    else
+        {
+        Stdio.printf("FAIL: %d check(s)\n", gFails);
+        }
+    }

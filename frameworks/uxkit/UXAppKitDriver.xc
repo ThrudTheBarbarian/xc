@@ -35,6 +35,7 @@
 #import "UXProgressBar.xc"      // a native NSProgressIndicator overlay
 #import "UXToolbar.xc"          // realized as a native NSToolbar (window chrome), not a subview
 #import "UXTextView.xc"         // a native NSTextView in an NSScrollView
+#import "UXHTMLView.xc"         // a sandboxed WKWebView
 #import "UXLibc.xc"
 
 // The shim (libUXAppKit.m).  Primitive signatures only — no NSRect crosses into xtc.
@@ -94,6 +95,11 @@ void ux_ak_window_line(i32 handle, i32 on, i32 x0, i32 y0, i32 x1, i32 y1, i32 h
 // The native text view (UXTextView): an NSTextView in an NSScrollView.
 void ux_ak_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ak_textview_set_hooks(pointer changed, pointer selected);
+void ux_ak_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
+void ux_ak_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
+void ux_ak_htmlview_set_hooks(pointer resource, pointer link);
+void ux_ak_htmlview_reply(pointer reply, u8 * bytes, i32 n, u8 * mime);
+i32 ux_ak_has_webkit(void);
 void ux_ak_textview_set_all(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns);
 void ux_ak_textview_replace(i32 handle, i32 node, i32 start, i32 len, u8* text, i32 nbytes, i32* runs, i32 nruns,
                             i32 attrsOnly);
@@ -506,6 +512,42 @@ void xgAKFieldChanged(i32 handle, i32 node)
         }
     }
 
+// A sandboxed web view asks for a resource its page names, or reports a link the user activated: to
+// the UXHTMLView parked in gAKCtlPeer when the view was made.
+UXHTMLView* xgAKHtmlViewAt(i32 handle, i32 node)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096)
+        {
+        return (UXHTMLView*)0;
+        }
+    return (UXHTMLView* ?)(Object*)gAKCtlPeer[handle * (i32)4096 + node];
+    }
+void xgAKHtmlResource(i32 handle, i32 node, u8* url, pointer reply)
+    {
+    UXHTMLView* v = xgAKHtmlViewAt(handle, node);
+    if (v == (UXHTMLView*)0)
+        {
+        return;
+        }
+    UXHTMLResource* r = v.nativeResource(url);
+    if (r != (UXHTMLResource*)0 && r.bytes != (Data*)0)
+        {
+        ux_ak_htmlview_reply(reply, r.bytes.bytes(), (i32)r.bytes.length(), r.mimeType);
+        }
+    }
+void xgAKHtmlLink(i32 handle, i32 node, u8* url)
+    {
+    UXHTMLView* v = xgAKHtmlViewAt(handle, node);
+    if (v != (UXHTMLView*)0)
+        {
+        v.nativeLinkActivated(url);
+        }
+    if (gAKApp != (UXApplication*)0)
+        {
+        gAKApp.displayIfNeeded();
+        }
+    }
+
 // The user edited a native text view, or moved its selection: tell the UXTextView parked in
 // gAKCtlPeer when the view was made.
 UXTextView* xgAKTextViewAt(i32 handle, i32 node)
@@ -690,6 +732,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_set_field_hooks((pointer)&xgAKFieldChanged);  // NSTextField edits fire onChange
         ux_ak_set_field_submit_hooks((pointer)&xgAKFieldSubmitted); // ...and Return fires onSubmit
         ux_ak_textview_set_hooks((pointer)&xgAKTextViewChanged, (pointer)&xgAKTextViewSelected);
+        ux_ak_htmlview_set_hooks((pointer)&xgAKHtmlResource, (pointer)&xgAKHtmlLink);
         ux_ak_set_scroll_content((pointer)&ux_scroll_draw); // a scroll doc view draws its subtree
         screenW[0] = (i32)1440;
         screenH[0] = (i32)900;
@@ -1431,6 +1474,10 @@ class UXAppKitDriver : Object<UXViewDriver>
         }
 
     // ---- the native text view (UXTextView) -----------------------------------------------------
+    void htmlViewLoad(i32 handle, i32 node, u8* html, i32 nbytes)
+        {
+        ux_ak_htmlview_load(handle, node, html, nbytes);
+        }
     void textViewSetAll(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns)
         {
         ux_ak_textview_set_all(handle, node, text, nbytes, runs, nruns);
@@ -1584,7 +1631,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         i32 k = t.nodes[i].kind;
         // A native NSTableView (realizeTree) covers the table's whole area interactively, so don't
         // draw the box or recurse into its rows/cells; headless falls through and draws the subtree.
-        if ((k == (i32)UXKindTable || k == (i32)UXKindTextView) && self.nativeUI() != (i32)0)
+        if ((k == (i32)UXKindTable || k == (i32)UXKindTextView || k == (i32)UXKindHTMLView) && self.nativeUI() != (i32)0)
             {
             return;
             }
@@ -2102,6 +2149,31 @@ class UXAppKitDriver : Object<UXViewDriver>
                     if (tvp != (UXTextView*)0)
                         {
                         tvp.nativeAttach(handle, i);
+                        }
+                    }
+                else if (mask == (i32)0)
+                    {
+                    ux_ak_set_control_frame(handle, i, ax, ay, w, hh);
+                    }
+                ux_ak_set_control_hidden(handle, i, self.effectiveHidden(tree, i));
+                }
+            else if (k == (i32)UXKindHTMLView)
+                {
+                i32 ax = (i32)0;
+                i32 ay = (i32)0;
+                i32 w = (i32)0;
+                i32 hh = (i32)0;
+                self.structAbsFrame(tree, i, &ax, &ay, &w, &hh);
+                i32 mask = (i32)t.nodes[i].autoresize;
+                if (ux_ak_has_control(handle, i) == (i32)0)
+                    {
+                    ux_ak_make_htmlview(handle, i, ax, ay, w, hh);
+                    ux_ak_set_control_autoresize(handle, i, mask);
+                    gAKCtlPeer[handle * (i32)4096 + i] = t.nodes[i].peer;
+                    UXHTMLView* hv = (UXHTMLView* ?)(Object*)t.nodes[i].peer;
+                    if (hv != (UXHTMLView*)0)
+                        {
+                        hv.nativeAttach(handle, i);
                         }
                     }
                 else if (mask == (i32)0)

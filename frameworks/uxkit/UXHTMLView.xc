@@ -1,0 +1,320 @@
+// UXHTMLView.xc — a sandboxed HTML view: shows a page the app supplies, and nothing else.
+//
+// What a mail client needs to show an HTML message without the message being able to act: no script
+// runs, nothing is fetched from the network, nothing navigates.  The content and every resource it
+// names come from the app: a cid: reference (an image or style sheet carried in the message itself)
+// is asked of the delegate, which hands back the bytes and their type, or nothing.  A link the user
+// activates is not followed but handed to the delegate, which decides what to do with it.
+//
+// Where the backend has a native web view (WKWebView, WebView2, an Android WebView, WebKitGTK, a
+// sandboxed iframe) the view is that, locked down by the backend: script off, every load other than
+// cid: and data: blocked, navigation cancelled.  On top of that the view itself puts a
+// Content-Security-Policy at the top of every page (default-src 'none'), so one backend's mistake is
+// not enough to reach the network.  A backend with no web view (GEM) draws the page's text alone.
+#import "UXView.xc"
+#import "UXGraphics.xc"
+#import "UXGeometry.xc"
+#import "UXViewDriver.xc"
+#import "UXString.xc"
+#import "Data.xc"
+
+#define UX_HTML_PAD 6   // the drawn view's inset
+#define UX_HTML_SIZE 13 // the drawn view's text size
+#define UX_HTML_LINE 17 // the drawn view's line spacing
+
+// A resource the delegate supplies for a cid: (or other) reference: its bytes and their media type.
+class UXHTMLResource : Object
+    {
+    Data* bytes;
+    u8* mimeType; // e.g. "image/png"; null is application/octet-stream
+    void init(void)
+        {
+        bytes = (Data*)0;
+        mimeType = (u8*)0;
+        }
+    static UXHTMLResource* withData(Data* d, u8* mime)
+        {
+        UXHTMLResource* r = new UXHTMLResource();
+        r.bytes = d;
+        r.mimeType = mime;
+        return r;
+        }
+    }
+
+protocol UXHTMLViewDelegate
+    {
+    // The bytes for a resource the page names (url is e.g. "cid:part1@example.com"), or null.
+    optional UXHTMLResource* htmlViewResource(UXHTMLView * v, u8 * url);
+    // The user activated a link (a click or a tap).  The view does not follow it.
+    optional void htmlViewLinkActivated(UXHTMLView * v, u8 * url);
+    }
+
+class UXHTMLView : UXView
+    {
+    weak : UXHTMLViewDelegate* delegate;
+    Data* document; // the page as loaded: the policy, then the app's HTML (NUL-terminated)
+    Data* plain;    // the page's text, for a backend with no web view (NUL-terminated)
+    i32 nativeWin;
+    i32 nativeNode;
+
+    void init(void)
+        {
+        super.init();
+        delegate = (UXHTMLViewDelegate*)0;
+        document = (Data*)0;
+        plain = (Data*)0;
+        nativeWin = (i32)-1;
+        nativeNode = (i32)-1;
+        }
+
+    UXKind kind(void)
+        {
+        callback f void(i32 handle, i32 node, u8 * html, i32 nbytes) = &gDriver.htmlViewLoad;
+        return f ? UXKindHTMLView : UXKindView;
+        }
+
+    // The backend finds the view from its node (to attach the native view and ask for resources).
+    void attachTo(UXViewTree* t, UXRect frame)
+        {
+        super.attachTo(t, frame);
+        t.setPeerOf(index, (pointer)self);
+        }
+
+    void setDelegate(UXHTMLViewDelegate* d)
+        {
+        delegate = d;
+        }
+
+    bool isNative(void)
+        {
+        return nativeWin >= (i32)0;
+        }
+
+    // The policy every page starts with: nothing may load from anywhere but the message itself.
+    static u8* policy(void)
+        {
+        return (u8*)"<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src cid: data:; style-src 'unsafe-inline' cid: data:; font-src cid: data:; media-src cid: data:; form-action 'none'; base-uri 'none'\"><meta name=\"referrer\" content=\"no-referrer\">";
+        }
+
+    // Show html (UTF-8).  The view keeps its own copy.
+    void setHTML(u8* html)
+        {
+        u8* src = html != (u8*)0 ? html : (u8*)"";
+        u8* pol = UXHTMLView.policy();
+        Data* d = Data.withCapacity((u32)(UXHTMLView.lenOf(pol) + UXHTMLView.lenOf(src) + (i32)1));
+        d.appendBytes(pol, (u32)UXHTMLView.lenOf(pol));
+        d.appendBytes(src, (u32)UXHTMLView.lenOf(src));
+        d.appendByte((u8)0);
+        document = d;
+        plain = UXHTMLView.textOf(src);
+        self.push();
+        self.setNeedsDisplay();
+        }
+
+    // The page as the backend loads it (the policy first), and its length without the NUL.
+    u8* documentBytes(void)
+        {
+        return document != (Data*)0 ? document.bytes() : (u8*)"";
+        }
+    i32 documentLength(void)
+        {
+        return document != (Data*)0 ? (i32)document.length() - (i32)1 : (i32)0;
+        }
+    // The page's text, as the drawn view shows it.
+    u8* text(void)
+        {
+        return plain != (Data*)0 ? plain.bytes() : (u8*)"";
+        }
+
+    void push(void)
+        {
+        if (!self.isNative())
+            {
+            return;
+            }
+        callback f void(i32 handle, i32 node, u8 * html, i32 nbytes) = &gDriver.htmlViewLoad;
+        if (f)
+            {
+            f(nativeWin, nativeNode, self.documentBytes(), self.documentLength());
+            }
+        }
+
+    // ---- from the backend ------------------------------------------------------------------
+    void nativeAttach(i32 handle, i32 node)
+        {
+        nativeWin = handle;
+        nativeNode = node;
+        self.push();
+        }
+    // The page names a resource: the delegate's bytes for it, or null (the load fails).
+    UXHTMLResource* nativeResource(u8* url)
+        {
+        if (delegate == (UXHTMLViewDelegate*)0 || url == (u8*)0)
+            {
+            return (UXHTMLResource*)0;
+            }
+        return delegate.htmlViewResource(self, url);
+        }
+    // The user activated a link: to the delegate, never followed.
+    void nativeLinkActivated(u8* url)
+        {
+        if (delegate != (UXHTMLViewDelegate*)0 && url != (u8*)0)
+            {
+            delegate.htmlViewLinkActivated(self, url);
+            }
+        }
+
+    // ---- the drawn view: the page's text alone -------------------------------------------------
+    void drawRect(UXGraphics* g, UXRect dirty)
+        {
+        UXRect b = self.bounds();
+        g.fillRectRGB(b, (i32)255, (i32)255, (i32)255);
+        u8* t = self.text();
+        i32 y = (i32)UX_HTML_PAD + (i32)UX_HTML_SIZE;
+        u8 line[512];
+        i32 n = (i32)0;
+        i32 i = (i32)0;
+        while (y < (i32)b.h)
+            {
+            u8 c = t[i];
+            if (c == (u8)0 || c == (u8)'\n' || n == (i32)511)
+                {
+                line[n] = (u8)0;
+                g.drawText(&line[0], (i16)UX_HTML_PAD, (i16)y, (i32)1, (i32)UX_HTML_SIZE);
+                y = y + (i32)UX_HTML_LINE;
+                n = (i32)0;
+                if (c == (u8)0)
+                    {
+                    return;
+                    }
+                }
+            else
+                {
+                line[n] = c;
+                n = n + (i32)1;
+                }
+            i = i + (i32)1;
+            }
+        }
+
+    // The text of an HTML page: tags dropped, script and style bodies dropped, line breaks for the
+    // block ends, the common entities decoded.  NUL-terminated.
+    static Data* textOf(u8* h)
+        {
+        Data* out = Data.withCapacity((u32)(UXHTMLView.lenOf(h) + (i32)1));
+        i32 i = (i32)0;
+        bool skip = false; // inside <script> or <style>
+        while (h[i] != (u8)0)
+            {
+            u8 c = h[i];
+            if (c == (u8)'<')
+                {
+                // the tag's name, lower-cased, without a leading '/'
+                i32 j = i + (i32)1;
+                bool closing = false;
+                if (h[j] == (u8)'/')
+                    {
+                    closing = true;
+                    j = j + (i32)1;
+                    }
+                u8 name[16];
+                i32 k = (i32)0;
+                while (h[j] != (u8)0 && k < (i32)15 && ((h[j] >= (u8)'a' && h[j] <= (u8)'z') || (h[j] >= (u8)'A' && h[j] <= (u8)'Z') || (h[j] >= (u8)'0' && h[j] <= (u8)'9')))
+                    {
+                    u8 ch = h[j];
+                    if (ch >= (u8)'A' && ch <= (u8)'Z')
+                        {
+                        ch = ch + (u8)32;
+                        }
+                    name[k] = ch;
+                    k = k + (i32)1;
+                    j = j + (i32)1;
+                    }
+                name[k] = (u8)0;
+                while (h[j] != (u8)0 && h[j] != (u8)'>')
+                    {
+                    j = j + (i32)1;
+                    }
+                if (UXHTMLView.same(&name[0], (u8*)"script") || UXHTMLView.same(&name[0], (u8*)"style"))
+                    {
+                    skip = !closing;
+                    }
+                else if (!skip && (UXHTMLView.same(&name[0], (u8*)"br") || (closing && (UXHTMLView.same(&name[0], (u8*)"p") || UXHTMLView.same(&name[0], (u8*)"div") || UXHTMLView.same(&name[0], (u8*)"tr") || UXHTMLView.same(&name[0], (u8*)"li") || (name[0] == (u8)'h' && name[1] >= (u8)'1' && name[1] <= (u8)'6' && name[2] == (u8)0)))))
+                    {
+                    out.appendByte((u8)'\n');
+                    }
+                i = h[j] != (u8)0 ? j + (i32)1 : j;
+                continue;
+                }
+            if (skip)
+                {
+                i = i + (i32)1;
+                continue;
+                }
+            if (c == (u8)'&')
+                {
+                i32 used = (i32)0;
+                u8 ch = UXHTMLView.entity(&h[i], &used);
+                if (used > (i32)0)
+                    {
+                    out.appendByte(ch);
+                    i = i + used;
+                    continue;
+                    }
+                }
+            if (c == (u8)'\r')
+                {
+                i = i + (i32)1;
+                continue;
+                }
+            out.appendByte(c);
+            i = i + (i32)1;
+            }
+        out.appendByte((u8)0);
+        return out;
+        }
+    static i32 lenOf(u8* s)
+        {
+        i32 n = (i32)0;
+        while (s[n] != (u8)0)
+            {
+            n = n + (i32)1;
+            }
+        return n;
+        }
+    static bool same(u8* a, u8* b)
+        {
+        i32 i = (i32)0;
+        while (a[i] != (u8)0 && a[i] == b[i])
+            {
+            i = i + (i32)1;
+            }
+        return a[i] == b[i];
+        }
+    // The character an entity at s stands for, and how many bytes it takes (0: not one we decode).
+    static u8 entity(u8* s, i32* used)
+        {
+        used[0] = (i32)0;
+        if (UXHTMLView.starts(s, (u8*)"&amp;")) { used[0] = (i32)5; return (u8)'&'; }
+        if (UXHTMLView.starts(s, (u8*)"&lt;")) { used[0] = (i32)4; return (u8)'<'; }
+        if (UXHTMLView.starts(s, (u8*)"&gt;")) { used[0] = (i32)4; return (u8)'>'; }
+        if (UXHTMLView.starts(s, (u8*)"&quot;")) { used[0] = (i32)6; return (u8)'"'; }
+        if (UXHTMLView.starts(s, (u8*)"&#39;")) { used[0] = (i32)5; return (u8)'\''; }
+        if (UXHTMLView.starts(s, (u8*)"&apos;")) { used[0] = (i32)6; return (u8)'\''; }
+        if (UXHTMLView.starts(s, (u8*)"&nbsp;")) { used[0] = (i32)6; return (u8)' '; }
+        return (u8)0;
+        }
+    static bool starts(u8* s, u8* p)
+        {
+        i32 i = (i32)0;
+        while (p[i] != (u8)0)
+            {
+            if (s[i] != p[i])
+                {
+                return false;
+                }
+            i = i + (i32)1;
+            }
+        return true;
+        }
+    }
