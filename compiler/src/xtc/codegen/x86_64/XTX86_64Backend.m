@@ -3936,9 +3936,11 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
                     }
                 }
             // A float Select's true value computed after its branch (see
-            // sSelSink).
+            // sSelSink). Not in a `:constantTime` function (#1040). As the port.
             for (XTIRInsn* in in b.instructions)
                 {
+                if (fn.constantTime)
+                    break;
                 if (in.opcode != XTIROpSelect || !in.result || in.operands.count < 3 ||
                     ![self isFloatKind:in.result.type.kind])
                     continue;
@@ -7027,7 +7029,10 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
             return;
         if (res.type && [self isFloatKind:res.type.kind])
             {
-            [self emitSelectF:in fn:fn slot:slot out:out];
+            if (fn.constantTime)
+                [self emitSelectFCt:in fn:fn slot:slot out:out];
+            else
+                [self emitSelectF:in fn:fn slot:slot out:out];
             return;
             }
         NSUInteger w = [self widthOf:res];
@@ -8185,6 +8190,39 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
 // 16 of them per octave. Instead: the false value into the destination, the
 // compare, and a branch around moving the true value in (what LLVM emits for
 // an integer condition on SSE).
+// A float select in a `:constantTime` function: branchless (#1040, rule 1),
+// both values through rdx and rax and the integer select's cmov. As the port.
++ (void)emitSelectFCt:(XTIRInsn*)in fn:(XTIRFunction*)fn
+                 slot:(NSDictionary<NSNumber*, NSNumber*>*)slot
+                  out:(NSMutableString*)out
+    {
+    XTIRValue* res = in.result;
+    NSArray<XTIROperand*>* ops = in.operands;
+    BOOL d64 = res.type.kind == XTIRTypeKindF64;
+    NSUInteger w = d64 ? 8 : 4;
+    NSString* mv = d64 ? @"movq" : @"movd";
+    [self loadF:ops[1] into:@"xmm0" fn:fn slot:slot out:out];
+    [out appendFormat:@"\t%@\t%@, xmm0\n", mv, [self reg:'a' width:w]];
+    [self loadF:ops[2] into:@"xmm0" fn:fn slot:slot out:out];
+    [out appendFormat:@"\t%@\t%@, xmm0\n", mv, [self reg:'d' width:w]];
+    XTIRInsn* scmp = sSelCmp ? sSelCmp[@(res.valueId)] : nil;
+    if (scmp && ops[0].kind == XTIROperandKindUse && sSelSkip && sSelSkip[@(ops[0].valueId)])
+        {
+        [self emitSelCompare:scmp fn:fn slot:slot out:out];
+        [out appendFormat:@"\t%@\t%@, %@\n", [self cmovForNegatedICmp:scmp.predicate],
+                          [self reg:'a' width:w], [self reg:'d' width:w]];
+        }
+    else
+        {
+        [self loadZX:ops[0] into:'c' fn:fn slot:slot out:out];
+        NSUInteger cw = [self condWidth:ops[0] fn:fn];
+        [out appendFormat:@"\ttest\t%@, %@\n", [self reg:'c' width:cw], [self reg:'c' width:cw]];
+        [out appendFormat:@"\tcmove\t%@, %@\n", [self reg:'a' width:w], [self reg:'d' width:w]];
+        }
+    [out appendFormat:@"\t%@\txmm0, %@\n", mv, [self reg:'a' width:w]];
+    [self storeF:@"xmm0" into:res slot:slot out:out];
+    }
+
 + (void)emitSelectF:(XTIRInsn*)in fn:(XTIRFunction*)fn
                slot:(NSDictionary<NSNumber*, NSNumber*>*)slot
                 out:(NSMutableString*)out
@@ -8493,6 +8531,9 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
 + (BOOL)selPair:(XTIRInsn*)a with:(XTIRInsn*)b fn:(XTIRFunction*)fn
     {
     if (sVRemat.count != 0 || sVSpill.count != 0)
+        return NO;
+    // A pair shares one branch: not in a `:constantTime` function (#1040).
+    if (fn.constantTime)
         return NO;
     if (sSelSink && (sSelSink[@(a.result.valueId)] || sSelSink[@(b.result.valueId)]))
         return NO;

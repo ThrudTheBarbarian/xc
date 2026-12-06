@@ -6568,7 +6568,9 @@ class X86_64
                 }
             // A float Select's true value computed after its branch (see
             // _selSink).
-            for (u32 i2 = (u32)0; i2 < bb2.insns().count(); i2 = i2 + (u32)1)
+            // Not in a `:constantTime` function, whose float selects are
+            // branchless (#1040, rule 1).
+            for (u32 i2 = (u32)0; i2 < bb2.insns().count() && !fn.constantTime(); i2 = i2 + (u32)1)
                 {
                 IRInsn* in2 = (IRInsn*)bb2.insns().get(i2);
                 if (!in2.isOp(opSelect) || in2.res() == (IRValue*)0
@@ -9745,7 +9747,10 @@ class X86_64
             return;
         if (CgCommon.isFloatTy(n.res().ty()))
             {
-            emitSelectF(n);
+            if (_fn != (IRFunc*)0 && _fn.constantTime())
+                emitSelectFCt(n);
+            else
+                emitSelectF(n);
             return;
             }
         u32 w = widthOfValue(n.res());
@@ -9772,6 +9777,38 @@ class X86_64
         _out.appendFormat("\ttest\t%s, %s\n", reg((u8)'c', ccw).cString(), reg((u8)'c', ccw).cString());
         _out.appendFormat("\tcmove\t%s, %s\n", reg((u8)'a', w).cString(), reg((u8)'d', w).cString());
         store((u8)'a', n.res());
+        }
+
+    // A float select in a `:constantTime` function: branchless (#1040, rule 1).
+    // Both values go through rdx and rax (loadF writes no GPR) and the integer
+    // select's cmov picks one; slower than emitSelectF's branch, which is why
+    // only here. As the reference.
+    void emitSelectFCt(IRInsn* n)
+        {
+        bool d64 = IRType.is(n.res().ty(), tyF64);
+        u32 w = d64 ? (u32)8 : (u32)4;
+        string mv = d64 ? "movq" : "movd";
+        loadF((IROperand*)n.ops().get((u32)1), String.withCString("xmm0"));
+        _out.appendFormat("\t%s\t%s, xmm0\n", mv, reg((u8)'a', w).cString());
+        loadF((IROperand*)n.ops().get((u32)2), String.withCString("xmm0"));
+        _out.appendFormat("\t%s\t%s, xmm0\n", mv, reg((u8)'d', w).cString());
+        IRInsn* scmp = _selCmp == (Map*)0 ? (IRInsn*)0 : (IRInsn*)_selCmp.get((Hashable*)n.res());
+        IROperand* c0 = (IROperand*)n.ops().get((u32)0);
+        if (scmp != (IRInsn*)0 && c0.kind() == (u8)OPK_USE && inSelSkip(c0.val()))
+            {
+            emitSelCompare(scmp);
+            _out.appendFormat("\t%s\t%s, %s\n", cmovForNegated(scmp.pred()).cString(),
+                              reg((u8)'a', w).cString(), reg((u8)'d', w).cString());
+            }
+        else
+            {
+            loadZX(c0, (u8)'c');
+            u32 ccw = condWidth(c0);
+            _out.appendFormat("\ttest\t%s, %s\n", reg((u8)'c', ccw).cString(), reg((u8)'c', ccw).cString());
+            _out.appendFormat("\tcmove\t%s, %s\n", reg((u8)'a', w).cString(), reg((u8)'d', w).cString());
+            }
+        _out.appendFormat("\t%s\txmm0, %s\n", mv, reg((u8)'a', w).cString());
+        storeF(String.withCString("xmm0"), n.res());
         }
 
     // A float cond ? a : b. There is no cmov for xmm, and staging both values
@@ -10208,6 +10245,9 @@ class X86_64
     bool selPair(IRInsn* a, IRInsn* b)
         {
         if ((_vRemat != (Map*)0 && _vRemat.count() != (u32)0) || (_vSpill != (Map*)0 && _vSpill.count() != (u32)0))
+            return false;
+        // A pair shares one branch: not in a `:constantTime` function (#1040).
+        if (_fn != (IRFunc*)0 && _fn.constantTime())
             return false;
         if (_selSink != (Map*)0 && a.res() != (IRValue*)0 && b.res() != (IRValue*)0
             && (_selSink.get((Hashable*)a.res()) != (Object*)0 || _selSink.get((Hashable*)b.res()) != (Object*)0))
