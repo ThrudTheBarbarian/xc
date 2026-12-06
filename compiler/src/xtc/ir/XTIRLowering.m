@@ -4600,6 +4600,7 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     }
 
 static BOOL isNonzeroIntLiteral(XTASTNode* n);
+static BOOL isGridSize(XTASTNode* n);
 
 // An integer divide or remainder by zero stops an xc program on every
 // target: "integer division by zero" with the site, exit status 70 (owner,
@@ -4610,7 +4611,7 @@ static BOOL isNonzeroIntLiteral(XTASTNode* n);
 // no test; one the optimiser proves nonzero loses it. As the port.
 - (void)emitDivZeroCheck:(XTIRValue*)d divisorNode:(XTASTNode*)dn at:(XTSourceLocation*)loc
     {
-    if (!d || isNonzeroIntLiteral(dn))
+    if (!d || isNonzeroIntLiteral(dn) || isGridSize(dn))
         return;
     NSString* site = [NSString stringWithFormat:@"%@:%lu:%lu",
                                                 loc.filename.lastPathComponent ?: @"?",
@@ -5241,6 +5242,20 @@ static BOOL isNonzeroIntLiteral(XTASTNode* n);
     }
 
 #pragma mark - Binary expressions
+
+// A :grid body's own size (`par$w`, `par$h`, `par$d`): the parser divides the
+// work item's index by it to make par.x, par.y and par.z, and it is never 0
+// while an item runs. Testing it would only hide the grid's index arithmetic
+// from the GPU side. As the port.
+static BOOL isGridSize(XTASTNode* n)
+    {
+    while ([n isKindOfClass:[XTCastExprNode class]])
+        n = ((XTCastExprNode*)n).operand;
+    if (![n isKindOfClass:[XTIdentifierNode class]])
+        return NO;
+    NSString* s = ((XTIdentifierNode*)n).identName;
+    return [s isEqualToString:@"par$w"] || [s isEqualToString:@"par$h"] || [s isEqualToString:@"par$d"];
+    }
 
 // `7`, `(u16)7`: an integer literal other than zero, under any casts.
 static BOOL isNonzeroIntLiteral(XTASTNode* n)

@@ -3370,7 +3370,7 @@ class ClassInfo
     // nonzero divisor needs no test; one the optimiser proves nonzero loses it.
     void emitDivZeroCheck(IRValue* d, Node* dn, Node* at)
         {
-        if (d == 0 || isNonzeroIntLiteral(dn))
+        if (d == 0 || isNonzeroIntLiteral(dn) || isGridSize(dn))
             return;
         IRValue* sv = stringAddr(boundsSite(at));
         if (sv == 0)
@@ -3407,6 +3407,20 @@ class ClassInfo
         _blk.add(c);
         _blk.setTerm(IRInsn.with(String.withCString("Unreachable")));
         _blk = contB;
+        }
+
+    // A :grid body's own size (`par$w`, `par$h`, `par$d`): the parser divides
+    // the work item's index by it to make par.x, par.y and par.z, and it is
+    // never 0 while an item runs (a 0 size runs none). Testing it would only
+    // hide the grid's index arithmetic from the GPU side, which reads it to
+    // find rows, footprints and matrix products. User code cannot name it.
+    static bool isGridSize(Node* n)
+        {
+        while (n != 0 && n.kind() == (u16)nkCast)
+            n = n.kid((u32)0);
+        return n != 0 && n.kind() == (u16)nkIdent && n.name() != 0
+               && (n.name().equals(String.withCString("par$w")) || n.name().equals(String.withCString("par$h"))
+                   || n.name().equals(String.withCString("par$d")));
         }
 
     // `7`, `(u16)7`: an integer literal other than zero, under any casts.
