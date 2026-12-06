@@ -3350,3 +3350,12 @@ void ux_ios_set_busy(int on, const char* reason)
         g_ios_busy_activity = nil;
         }
     }
+
+// ---- UXHTMLView: a sandboxed WKWebView (shared with the AppKit shim) ------------------------------
+#define UX_WK_FN(name) ux_ios_##name
+#define UX_WK_MAXW UXIOS_MAXW
+#define UX_WK_MAXN UXIOS_MAXN
+#define UX_WK_PARENT(h) gWin[h]
+#define UX_WK_CTL(h, n) gCtl[h][n]
+#define UX_WK_MAC 0
+#include "ux_wk_html.h"
