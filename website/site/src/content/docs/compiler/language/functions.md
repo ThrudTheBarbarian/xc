@@ -61,6 +61,21 @@ u16 y;
 A tuple target cannot be a struct. Return a struct through a pointer parameter
 instead.
 
+A parameter written with empty brackets, `T name[]`, is a pointer to `T`, as in
+C: pass an array, and the function receives its first element, which it reads
+and writes in place. `string args[]` in [`main`](/compiler/language/statements/#program-entry-main)
+is one.
+
+```c
+u32 total(u32 v[], u32 n)       // the same as u32* v
+{
+    u32 s = 0;
+    for (u32 i = 0; i < n; i++)
+        s = s + v[i];
+    return s;
+}
+```
+
 A method may return several values too, instance or static, and is unpacked the
 same way, through a receiver or, inside the class, without one:
 
