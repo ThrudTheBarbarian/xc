@@ -303,7 +303,7 @@ void _xt_trap_bounds_n(const char *site, void *ptr, unsigned long index,
     abort();
 }
 
-void _xt_trap_bounds(const char *site, void *ptr, unsigned long index){
+void _xt_trap_bounds(const char *site, void *ptr, unsigned long index, unsigned long size){
     fprintf(stderr, "\n=== xcc: out-of-bounds access ===\n");
     if (site) fprintf(stderr, "  at %s\n", site);
     if (ptr){
@@ -312,10 +312,18 @@ void _xt_trap_bounds(const char *site, void *ptr, unsigned long index){
         if (magic == 0x58544F42U || magic == 0x58544F43U){
             unsigned long stride = *(unsigned long *)(h + 0);
             unsigned long count  = *(unsigned long *)(h + 8);
-            fprintf(stderr, "  %s: index %lu, but the allocation holds %lu "
-                            "element%s of %lu byte%s\n",
-                    "array", index, count,
-                    count == 1 ? "" : "s", stride, stride == 1 ? "" : "s");
+            /* An access through a pointer of another element size (a u8
+             * view of a u64 block, #1058): say it in bytes. */
+            if (size && size != stride)
+                fprintf(stderr, "  %s: index %lu of %lu-byte elements ends at byte %lu, but the allocation "
+                                "holds %lu bytes (%lu element%s of %lu byte%s)\n",
+                        "array", index, size, (index + 1) * size, count * stride, count,
+                        count == 1 ? "" : "s", stride, stride == 1 ? "" : "s");
+            else
+                fprintf(stderr, "  %s: index %lu, but the allocation holds %lu "
+                                "element%s of %lu byte%s\n",
+                        "array", index, count,
+                        count == 1 ? "" : "s", stride, stride == 1 ? "" : "s");
         } else {
             /* The magic is the only thing that distinguishes a heap block from
              * a stack local, a global, or a wild pointer. Say which it is
@@ -406,8 +414,15 @@ void _xt_check_object(void *ptr, const char *site){
 void _xtc_block_note(void *o);
 void *_xtc_block_find(void *p);
 
-void _xt_check_bounds(void *ptr, unsigned long index, const char *site){
-    if (!ptr) { XT_MS_CAPTURE(); _xt_trap_bounds(site, ptr, index); return; }
+/* size: the bytes the access reads or writes, its pointer's element size (the
+ * compiler passes it; 0 when the access is not a whole element, an f4's). An
+ * access must end inside the allocation, counted in bytes: a u8 view of a u64
+ * block reaches every byte (index up to count * 8), and a u64 view of a u8
+ * block only its whole elements (#1058). The fast path is the element compare;
+ * only an index past the count, or an element wider than the block's, is
+ * counted in bytes. */
+void _xt_check_bounds(void *ptr, unsigned long index, const char *site, unsigned long size){
+    if (!ptr) { XT_MS_CAPTURE(); _xt_trap_bounds(site, ptr, index, size); return; }
     unsigned char *h = (unsigned char *)ptr - 40;   /* XT_HDR; magic +32, stride +0, count +8 — see rt.c */
     /* A block of 64 KB and more is page-aligned and carries the second magic
      * (rt.c's XT_MAGIC_ALIGNED), with the same header: it used to be skipped,
@@ -415,9 +430,13 @@ void _xt_check_bounds(void *ptr, unsigned long index, const char *site){
     unsigned int magic = *(unsigned int *)(h + 32);
     if (magic == 0x58544F42U || magic == 0x58544F43U) {
         _xtc_block_note(ptr);
-        if (index >= *(unsigned long *)(h + 8)) {
-            XT_MS_CAPTURE();
-            _xt_trap_bounds(site, ptr, index);
+        unsigned long count = *(unsigned long *)(h + 8);
+        unsigned long stride = *(unsigned long *)h;
+        if (index >= count || size > stride) {
+            if (size ? index >= count * stride / size : index >= count) {
+                XT_MS_CAPTURE();
+                _xt_trap_bounds(site, ptr, index, size);
+            }
         }
         return;
     }
@@ -431,11 +450,20 @@ void _xt_check_bounds(void *ptr, unsigned long index, const char *site){
     unsigned long stride = *(unsigned long *)h;
     if ((magic != 0x58544F42U && magic != 0x58544F43U) || !stride) return;
     unsigned long off = (unsigned long)((unsigned char *)ptr - s);
+    unsigned long bytes = *(unsigned long *)(h + 8) * stride;
+    if (size) {
+        /* In bytes, from the block's start (#1058). */
+        if (off >= bytes || index >= (bytes - off) / size) {
+            XT_MS_CAPTURE();
+            _xt_trap_bounds(site, s, (off + index * size) / stride, stride);
+        }
+        return;
+    }
     if (off % stride) return;
     unsigned long at = off / stride + index;
     if (at >= *(unsigned long *)(h + 8)) {
         XT_MS_CAPTURE();
-        _xt_trap_bounds(site, s, at);
+        _xt_trap_bounds(site, s, at, 0);
     }
 }
 

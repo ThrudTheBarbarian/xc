@@ -75,7 +75,7 @@ static XTIROperand* _Nullable widen(XTIROperand* k, XTIRFunction* fn, XTIRBlock*
                 {
                 XTIRInsn* n = bb.instructions[i];
                 i++;
-                if (n.opcode != XTIROpCall || n.operands.count != 5 || n.operands[0].kind != XTIROperandKindSym ||
+                if (n.opcode != XTIROpCall || n.operands.count != 6 || n.operands[0].kind != XTIROperandKindSym ||
                     n.operands[0].symbolId != hid)
                     continue;
                 XTIROperand *po = n.operands[1], *io = n.operands[2];

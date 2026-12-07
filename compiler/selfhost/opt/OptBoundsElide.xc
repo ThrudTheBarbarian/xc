@@ -166,10 +166,29 @@
         return false;
         }
 
-    // A call to the bound, `_xt_check_limit(p)`.
+    // A check's or a bound's access size (#1058): a Const, or an immediate.
+    static bool bhSizeOf(IROperand* o, Map* defOf, i64* v)
+        {
+        if (o.kind() == (u8)OPK_IMMI)
+            {
+            v[0] = o.imm();
+            return true;
+            }
+        if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+            return false;
+        IRInsn* d = (IRInsn*)defOf.get((Hashable*)o.val());
+        if (d == (IRInsn*)0 || !d.isOp(opConst) || d.ops().count() == (u32)0
+            || ((IROperand*)d.ops().get((u32)0)).kind() != (u8)OPK_IMMI)
+            return false;
+        v[0] = ((IROperand*)d.ops().get((u32)0)).imm();
+        return true;
+        }
+
+    // A call to the bound, `_xt_check_limit(p, size)`.
     static bool bhIsLimit(IRInsn* n, String* limName)
         {
-        return n.isOp(opCall) && n.ops().count() == 3
+        // ptr, the access size (#1058), memory.
+        return n.isOp(opCall) && n.ops().count() == 4
             && ((IROperand*)n.ops().get((u32)0)).kind() == (u8)OPK_SYM
             && ((IROperand*)n.ops().get((u32)0)).name().equals(limName)
             && ((IROperand*)n.ops().get((u32)1)).kind() == (u8)OPK_USE && n.res() != (IRValue*)0;
@@ -660,8 +679,12 @@
                 {
                 IRInsn* n = (IRInsn*)bb.insns().get(i);
                 Array* chain = new Array();
-                if (!bhIsLimit(n, limName) || !bhSure(bb, exits, dom)
-                    || !bhChain(((IROperand*)n.ops().get((u32)1)).val(), defBlk, defOf, inBody, H, noStore, chain, (u32)0))
+                // The bound's access size (#1058) moves out with it.
+                i64 lsz = (i64)-1;
+                if (!bhIsLimit(n, limName) || !bhSure(bb, exits, dom) || n.ops().count() != (u32)4
+                    || !bhSizeOf((IROperand*)n.ops().get((u32)2), defOf, &lsz)
+                    || !bhChain(((IROperand*)n.ops().get((u32)1)).val(), defBlk, defOf, inBody, H, noStore, chain, (u32)0)
+                    || !bhChain(((IROperand*)n.ops().get((u32)2)).val(), defBlk, defOf, inBody, H, noStore, chain, (u32)0))
                     {
                     i = i + (u32)1;
                     continue;
@@ -670,7 +693,10 @@
                 bhMove(chain, body, pre, defBlk);
                 i = (u32)0;   // the move may have taken instructions before it
                 IRValue* p = ((IROperand*)n.ops().get((u32)1)).val();
-                IRValue* had = (IRValue*)limOf.get((Hashable*)p);
+                // One bound a pointer and access size: a u8 view and a u64
+                // view of one block reach different element counts (#1058).
+                String* lk = String.withFormat("%u:%ld", p.seq(), lsz);
+                IRValue* had = (IRValue*)limOf.get((Hashable*)lk);
                 if (had != (IRValue*)0)
                     {
                     self.rewriteUsesTo(fn, n.res(), IROperand.useVal(had));
@@ -679,7 +705,7 @@
                 if (enter != (IRValue*)0)
                     n.ops().set((u32)1, (Object*)IROperand.useVal(bhGate(pre, enter, sense, (IROperand*)n.ops().get((u32)1), n)));
                 pre.insns().add((Object*)n);
-                limOf.set((Hashable*)p, (Object*)n.res());
+                limOf.set((Hashable*)lk, (Object*)n.res());
                 }
             }
         // Each check on a pointer from outside: B[..i) + `i >= bound` | the
@@ -699,7 +725,11 @@
                 IROperand* io = (IROperand*)n.ops().get((u32)2);
                 Array* chain = new Array();
                 IRBlock* ob = (IRBlock*)origOf.get((Hashable*)bb);
-                if (io.kind() != (u8)OPK_USE || po.kind() != (u8)OPK_USE || !bhSure(ob != (IRBlock*)0 ? ob : bb, exits, dom)
+                // The access size (#1058): the bound is in its elements.
+                i64 csz = (i64)-1;
+                if (io.kind() != (u8)OPK_USE || po.kind() != (u8)OPK_USE || n.ops().count() != (u32)6
+                    || !bhSizeOf((IROperand*)n.ops().get((u32)4), defOf, &csz)
+                    || !bhSure(ob != (IRBlock*)0 ? ob : bb, exits, dom)
                     || !bhChain(po.val(), defBlk, defOf, inBody, H, noStore, chain, (u32)0))
                     continue;
                 bhMove(chain, body, pre, defBlk);
@@ -708,7 +738,8 @@
                     if ((IRInsn*)bb.insns().get(k) == n)
                         i = k;
                 done.set((Hashable*)n, (Object*)n);
-                IRValue* lim = (IRValue*)limOf.get((Hashable*)po.val());
+                String* ck = String.withFormat("%u:%ld", po.val().seq(), csz);
+                IRValue* lim = (IRValue*)limOf.get((Hashable*)ck);
                 if (lim == (IRValue*)0)
                     {
                     // The memory the check read, if it comes from before the
@@ -717,16 +748,25 @@
                     if (!bhOutside(mo, defBlk, inBody))
                         mo = IROperand.useVal((IRValue*)fn.params().get(fn.params().count() - (u32)1));
                     lim = new IRValue(String.withCString("U64"));
+                    IROperand* arg = enter != (IRValue*)0 ? IROperand.useVal(bhGate(pre, enter, sense, po, n)) : IROperand.useVal(po.val());
+                    // The access size, made again before the loop: the
+                    // check's own Const is inside it.
+                    IRInsn* zc = IRInsn.with(String.withCString("Const"));
+                    zc.copyDbg(n);
+                    zc.setRes(new IRValue(String.withCString("U64")));
+                    zc.add(IROperand.immI(csz, String.withCString("U64")));
+                    pre.insns().add((Object*)zc);
                     IRInsn* lc = IRInsn.with(String.withCString("Call"));
                     lc.copyDbg(n);
                     lc.setCc(String.withCString("CallConv::Standard"));
                     lc.setRes(lim);
                     lc.setMemRes(new IRValue(String.withCString("Mem")));
                     lc.add(IROperand.sym(limName));
-                    lc.add(enter != (IRValue*)0 ? IROperand.useVal(bhGate(pre, enter, sense, po, n)) : IROperand.useVal(po.val()));
+                    lc.add(arg);
+                    lc.add(IROperand.useVal(zc.res()));
                     lc.add(mo);
                     pre.insns().add((Object*)lc);
-                    limOf.set((Hashable*)po.val(), (Object*)lim);
+                    limOf.set((Hashable*)ck, (Object*)lim);
                     }
                 IRValue* past = new IRValue(String.withCString("Bool"));
                 IRInsn* cmp = IRInsn.with(String.withCString("ICmp"));
@@ -1489,7 +1529,8 @@
 
     static bool beIsHeapCheck(IRInsn* n)
         {
-        return n.isOp(opCall) && n.ops().count() == 5
+        // ptr, index, site, the access size (#1058), memory.
+        return n.isOp(opCall) && n.ops().count() == 6
             && ((IROperand*)n.ops().get((u32)0)).kind() == (u8)OPK_SYM
             && ((IROperand*)n.ops().get((u32)0)).name().equals(String.withCString("_xt_check_bounds"));
         }

@@ -118,8 +118,8 @@ ___xt_ms_backtrace:                     ; @__xt_ms_backtrace
 	adrp	x8, ___stderrp@GOTPAGE
 	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
 	ldr	x0, [x8]
-	adrp	x1, l_chk.str.13@PAGE
-	add	x1, x1, l_chk.str.13@PAGEOFF
+	adrp	x1, l_chk.str.14@PAGE
+	add	x1, x1, l_chk.str.14@PAGEOFF
 	bl	_fprintf
 	stur	wzr, [x29, #-12]
 	b	Lchk_BB1_1
@@ -199,8 +199,8 @@ Lchk_BB1_12:                                ;   in Loop: Header=BB1_1 Depth=1
 	str	x11, [x9]
 	str	x10, [x9, #8]
 	str	x8, [x9, #16]
-	adrp	x1, l_chk.str.14@PAGE
-	add	x1, x1, l_chk.str.14@PAGEOFF
+	adrp	x1, l_chk.str.15@PAGE
+	add	x1, x1, l_chk.str.15@PAGEOFF
 	bl	_fprintf
 	ldur	x8, [x29, #-32]
 	ldur	x9, [x29, #-8]
@@ -227,8 +227,8 @@ Lchk_BB1_15:                                ;   in Loop: Header=BB1_1 Depth=1
 	mov	x9, sp
 	str	x10, [x9]
 	str	x8, [x9, #8]
-	adrp	x1, l_chk.str.15@PAGE
-	add	x1, x1, l_chk.str.15@PAGEOFF
+	adrp	x1, l_chk.str.16@PAGE
+	add	x1, x1, l_chk.str.16@PAGEOFF
 	bl	_fprintf
 	b	Lchk_BB1_16
 Lchk_BB1_16:                                ;   in Loop: Header=BB1_1 Depth=1
@@ -259,15 +259,16 @@ Lchk_BB1_20:
 __xt_trap_bounds:                       ; @_xt_trap_bounds
 	.cfi_startproc
 ; %bb.0:
-	sub	sp, sp, #144
-	stp	x29, x30, [sp, #128]            ; 16-byte Folded Spill
-	add	x29, sp, #128
+	sub	sp, sp, #176
+	stp	x29, x30, [sp, #160]            ; 16-byte Folded Spill
+	add	x29, sp, #160
 	.cfi_def_cfa w29, 16
 	.cfi_offset w30, -8
 	.cfi_offset w29, -16
 	stur	x0, [x29, #-8]
 	stur	x1, [x29, #-16]
 	stur	x2, [x29, #-24]
+	stur	x3, [x29, #-32]
 	adrp	x8, ___stderrp@GOTPAGE
 	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
 	ldr	x0, [x8]
@@ -290,49 +291,101 @@ Lchk_BB2_1:
 	b	Lchk_BB2_2
 Lchk_BB2_2:
 	ldur	x8, [x29, #-16]
-	cbz	x8, Lchk_BB2_8
+	cbz	x8, Lchk_BB2_12
 	b	Lchk_BB2_3
 Lchk_BB2_3:
 	ldur	x8, [x29, #-16]
 	subs	x8, x8, #40
-	stur	x8, [x29, #-32]
-	ldur	x8, [x29, #-32]
+	stur	x8, [x29, #-40]
+	ldur	x8, [x29, #-40]
 	ldr	w8, [x8, #32]
-	stur	w8, [x29, #-36]
-	ldur	w8, [x29, #-36]
+	stur	w8, [x29, #-44]
+	ldur	w8, [x29, #-44]
 	mov	w9, #20290                      ; =0x4f42
 	movk	w9, #22612, lsl #16
 	subs	w8, w8, w9
 	b.eq	Lchk_BB2_5
 	b	Lchk_BB2_4
 Lchk_BB2_4:
-	ldur	w8, [x29, #-36]
+	ldur	w8, [x29, #-44]
 	mov	w9, #20291                      ; =0x4f43
 	movk	w9, #22612, lsl #16
 	subs	w8, w8, w9
-	b.ne	Lchk_BB2_6
+	b.ne	Lchk_BB2_10
 	b	Lchk_BB2_5
 Lchk_BB2_5:
-	ldur	x8, [x29, #-32]
+	ldur	x8, [x29, #-40]
 	ldr	x8, [x8]
-	stur	x8, [x29, #-48]
-	ldur	x8, [x29, #-32]
-	ldr	x8, [x8, #8]
 	stur	x8, [x29, #-56]
+	ldur	x8, [x29, #-40]
+	ldr	x8, [x8, #8]
+	stur	x8, [x29, #-64]
+	ldur	x8, [x29, #-32]
+	cbz	x8, Lchk_BB2_8
+	b	Lchk_BB2_6
+Lchk_BB2_6:
+	ldur	x8, [x29, #-32]
+	ldur	x9, [x29, #-56]
+	subs	x8, x8, x9
+	b.eq	Lchk_BB2_8
+	b	Lchk_BB2_7
+Lchk_BB2_7:
 	adrp	x8, ___stderrp@GOTPAGE
 	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
 	ldr	x0, [x8]
-	ldur	x13, [x29, #-24]
-	ldur	x12, [x29, #-56]
-	ldur	x10, [x29, #-56]
+	ldur	x16, [x29, #-24]
+	ldur	x15, [x29, #-32]
+	ldur	x8, [x29, #-24]
+	add	x8, x8, #1
+	ldur	x9, [x29, #-32]
+	mul	x14, x8, x9
+	ldur	x8, [x29, #-64]
+	ldur	x9, [x29, #-56]
+	mul	x13, x8, x9
+	ldur	x12, [x29, #-64]
+	ldur	x10, [x29, #-64]
 	adrp	x9, l_chk.str.4@PAGE
 	add	x9, x9, l_chk.str.4@PAGEOFF
 	adrp	x8, l_chk.str.3@PAGE
 	add	x8, x8, l_chk.str.3@PAGEOFF
 	subs	x10, x10, #1
 	csel	x11, x8, x9, eq
-	ldur	x10, [x29, #-48]
-	ldur	x14, [x29, #-48]
+	ldur	x10, [x29, #-56]
+	ldur	x17, [x29, #-56]
+	subs	x17, x17, #1
+	csel	x8, x8, x9, eq
+	mov	x9, sp
+	str	x9, [sp, #80]                   ; 8-byte Folded Spill
+	adrp	x17, l_chk.str.6@PAGE
+	add	x17, x17, l_chk.str.6@PAGEOFF
+	str	x17, [x9]
+	str	x16, [x9, #8]
+	str	x15, [x9, #16]
+	str	x14, [x9, #24]
+	str	x13, [x9, #32]
+	str	x12, [x9, #40]
+	str	x11, [x9, #48]
+	str	x10, [x9, #56]
+	str	x8, [x9, #64]
+	adrp	x1, l_chk.str.5@PAGE
+	add	x1, x1, l_chk.str.5@PAGEOFF
+	bl	_fprintf
+	b	Lchk_BB2_9
+Lchk_BB2_8:
+	adrp	x8, ___stderrp@GOTPAGE
+	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
+	ldr	x0, [x8]
+	ldur	x13, [x29, #-24]
+	ldur	x12, [x29, #-64]
+	ldur	x10, [x29, #-64]
+	adrp	x9, l_chk.str.4@PAGE
+	add	x9, x9, l_chk.str.4@PAGEOFF
+	adrp	x8, l_chk.str.3@PAGE
+	add	x8, x8, l_chk.str.3@PAGEOFF
+	subs	x10, x10, #1
+	csel	x11, x8, x9, eq
+	ldur	x10, [x29, #-56]
+	ldur	x14, [x29, #-56]
 	subs	x14, x14, #1
 	csel	x8, x8, x9, eq
 	mov	x9, sp
@@ -344,69 +397,71 @@ Lchk_BB2_5:
 	str	x11, [x9, #24]
 	str	x10, [x9, #32]
 	str	x8, [x9, #40]
-	adrp	x1, l_chk.str.5@PAGE
-	add	x1, x1, l_chk.str.5@PAGEOFF
+	adrp	x1, l_chk.str.7@PAGE
+	add	x1, x1, l_chk.str.7@PAGEOFF
 	bl	_fprintf
-	b	Lchk_BB2_7
-Lchk_BB2_6:
+	b	Lchk_BB2_9
+Lchk_BB2_9:
+	b	Lchk_BB2_11
+Lchk_BB2_10:
 	adrp	x8, ___stderrp@GOTPAGE
 	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
 	ldr	x0, [x8]
 	ldur	x8, [x29, #-16]
 	mov	x9, sp
 	str	x8, [x9]
-	adrp	x1, l_chk.str.7@PAGE
-	add	x1, x1, l_chk.str.7@PAGEOFF
-	bl	_fprintf
-	b	Lchk_BB2_7
-Lchk_BB2_7:
-	b	Lchk_BB2_8
-Lchk_BB2_8:
-	bl	___xt_ms_backtrace
-	mov	w0, #0                          ; =0x0
-	bl	_isatty
-	cbz	w0, Lchk_BB2_13
-	b	Lchk_BB2_9
-Lchk_BB2_9:
-	adrp	x8, ___stderrp@GOTPAGE
-	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
-	str	x8, [sp, #56]                   ; 8-byte Folded Spill
-	ldr	x0, [x8]
 	adrp	x1, l_chk.str.8@PAGE
 	add	x1, x1, l_chk.str.8@PAGEOFF
 	bl	_fprintf
-	ldr	x8, [sp, #56]                   ; 8-byte Folded Reload
-	ldr	x0, [x8]
-	bl	_fflush
-	bl	_getchar
-	stur	w0, [x29, #-60]
-	ldur	w8, [x29, #-60]
-	subs	w8, w8, #99
-	b.eq	Lchk_BB2_11
-	b	Lchk_BB2_10
-Lchk_BB2_10:
-	ldur	w8, [x29, #-60]
-	subs	w8, w8, #67
-	b.ne	Lchk_BB2_12
 	b	Lchk_BB2_11
 Lchk_BB2_11:
+	b	Lchk_BB2_12
+Lchk_BB2_12:
+	bl	___xt_ms_backtrace
+	mov	w0, #0                          ; =0x0
+	bl	_isatty
+	cbz	w0, Lchk_BB2_17
+	b	Lchk_BB2_13
+Lchk_BB2_13:
 	adrp	x8, ___stderrp@GOTPAGE
 	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
+	str	x8, [sp, #72]                   ; 8-byte Folded Spill
 	ldr	x0, [x8]
 	adrp	x1, l_chk.str.9@PAGE
 	add	x1, x1, l_chk.str.9@PAGEOFF
 	bl	_fprintf
-	ldp	x29, x30, [sp, #128]            ; 16-byte Folded Reload
-	add	sp, sp, #144
-	ret
-Lchk_BB2_12:
-	b	Lchk_BB2_13
-Lchk_BB2_13:
+	ldr	x8, [sp, #72]                   ; 8-byte Folded Reload
+	ldr	x0, [x8]
+	bl	_fflush
+	bl	_getchar
+	stur	w0, [x29, #-68]
+	ldur	w8, [x29, #-68]
+	subs	w8, w8, #99
+	b.eq	Lchk_BB2_15
+	b	Lchk_BB2_14
+Lchk_BB2_14:
+	ldur	w8, [x29, #-68]
+	subs	w8, w8, #67
+	b.ne	Lchk_BB2_16
+	b	Lchk_BB2_15
+Lchk_BB2_15:
 	adrp	x8, ___stderrp@GOTPAGE
 	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
 	ldr	x0, [x8]
 	adrp	x1, l_chk.str.10@PAGE
 	add	x1, x1, l_chk.str.10@PAGEOFF
+	bl	_fprintf
+	ldp	x29, x30, [sp, #160]            ; 16-byte Folded Reload
+	add	sp, sp, #176
+	ret
+Lchk_BB2_16:
+	b	Lchk_BB2_17
+Lchk_BB2_17:
+	adrp	x8, ___stderrp@GOTPAGE
+	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
+	ldr	x0, [x8]
+	adrp	x1, l_chk.str.11@PAGE
+	add	x1, x1, l_chk.str.11@PAGEOFF
 	bl	_fprintf
 	bl	_abort
 	.cfi_endproc
@@ -525,8 +580,8 @@ Lchk_BB4_5:
 	adrp	x8, ___stderrp@GOTPAGE
 	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
 	ldr	x0, [x8]
-	adrp	x1, l_chk.str.11@PAGE
-	add	x1, x1, l_chk.str.11@PAGEOFF
+	adrp	x1, l_chk.str.12@PAGE
+	add	x1, x1, l_chk.str.12@PAGEOFF
 	bl	_fprintf
 	ldur	x8, [x29, #-16]
 	cbz	x8, Lchk_BB4_7
@@ -550,14 +605,14 @@ Lchk_BB4_7:
 	ldur	x8, [x29, #-8]
 	mov	x9, sp
 	str	x8, [x9]
-	adrp	x1, l_chk.str.12@PAGE
-	add	x1, x1, l_chk.str.12@PAGEOFF
+	adrp	x1, l_chk.str.13@PAGE
+	add	x1, x1, l_chk.str.13@PAGEOFF
 	bl	_fprintf
 	bl	___xt_ms_backtrace
 	ldr	x8, [sp, #8]                    ; 8-byte Folded Reload
 	ldr	x0, [x8]
-	adrp	x1, l_chk.str.10@PAGE
-	add	x1, x1, l_chk.str.10@PAGEOFF
+	adrp	x1, l_chk.str.11@PAGE
+	add	x1, x1, l_chk.str.11@PAGEOFF
 	bl	_fprintf
 	bl	_abort
 Lchk_BB4_8:
@@ -571,15 +626,16 @@ Lchk_BB4_8:
 __xt_check_bounds:                      ; @_xt_check_bounds
 	.cfi_startproc
 ; %bb.0:
-	sub	sp, sp, #112
-	stp	x29, x30, [sp, #96]             ; 16-byte Folded Spill
-	add	x29, sp, #96
+	sub	sp, sp, #160
+	stp	x29, x30, [sp, #144]            ; 16-byte Folded Spill
+	add	x29, sp, #144
 	.cfi_def_cfa w29, 16
 	.cfi_offset w30, -8
 	.cfi_offset w29, -16
 	stur	x0, [x29, #-8]
 	stur	x1, [x29, #-16]
 	stur	x2, [x29, #-24]
+	stur	x3, [x29, #-32]
 	ldur	x8, [x29, #-8]
 	cbnz	x8, Lchk_BB5_8
 	b	Lchk_BB5_1
@@ -597,15 +653,15 @@ Lchk_BB5_2:
 
 	; InlineAsm End
 	mov	w8, #19                         ; =0x13
-	stur	w8, [x29, #-28]
+	stur	w8, [x29, #-36]
 	b	Lchk_BB5_3
 Lchk_BB5_3:                                 ; =>This Inner Loop Header: Depth=1
-	ldur	w8, [x29, #-28]
+	ldur	w8, [x29, #-36]
 	subs	w8, w8, #28
 	b.gt	Lchk_BB5_6
 	b	Lchk_BB5_4
 Lchk_BB5_4:                                 ;   in Loop: Header=BB5_3 Depth=1
-	ldursw	x9, [x29, #-28]
+	ldursw	x9, [x29, #-36]
 	adrp	x8, ___xt_ms_regKnown@PAGE
 	add	x8, x8, ___xt_ms_regKnown@PAGEOFF
 	add	x9, x8, x9
@@ -613,9 +669,9 @@ Lchk_BB5_4:                                 ;   in Loop: Header=BB5_3 Depth=1
 	strb	w8, [x9]
 	b	Lchk_BB5_5
 Lchk_BB5_5:                                 ;   in Loop: Header=BB5_3 Depth=1
-	ldur	w8, [x29, #-28]
+	ldur	w8, [x29, #-36]
 	add	w8, w8, #1
-	stur	w8, [x29, #-28]
+	stur	w8, [x29, #-36]
 	b	Lchk_BB5_3
 Lchk_BB5_6:
 	b	Lchk_BB5_7
@@ -623,40 +679,72 @@ Lchk_BB5_7:
 	ldur	x0, [x29, #-24]
 	ldur	x1, [x29, #-8]
 	ldur	x2, [x29, #-16]
+	ldur	x3, [x29, #-32]
 	bl	__xt_trap_bounds
-	b	Lchk_BB5_35
+	b	Lchk_BB5_51
 Lchk_BB5_8:
 	ldur	x8, [x29, #-8]
 	subs	x8, x8, #40
-	stur	x8, [x29, #-40]
-	ldur	x8, [x29, #-40]
+	stur	x8, [x29, #-48]
+	ldur	x8, [x29, #-48]
 	ldr	w8, [x8, #32]
-	stur	w8, [x29, #-44]
-	ldur	w8, [x29, #-44]
+	stur	w8, [x29, #-52]
+	ldur	w8, [x29, #-52]
 	mov	w9, #20290                      ; =0x4f42
 	movk	w9, #22612, lsl #16
 	subs	w8, w8, w9
 	b.eq	Lchk_BB5_10
 	b	Lchk_BB5_9
 Lchk_BB5_9:
-	ldur	w8, [x29, #-44]
+	ldur	w8, [x29, #-52]
 	mov	w9, #20291                      ; =0x4f43
 	movk	w9, #22612, lsl #16
 	subs	w8, w8, w9
-	b.ne	Lchk_BB5_19
+	b.ne	Lchk_BB5_24
 	b	Lchk_BB5_10
 Lchk_BB5_10:
 	ldur	x0, [x29, #-8]
 	bl	__xtc_block_note
+	ldur	x8, [x29, #-48]
+	ldr	x8, [x8, #8]
+	stur	x8, [x29, #-64]
+	ldur	x8, [x29, #-48]
+	ldr	x8, [x8]
+	str	x8, [sp, #72]
 	ldur	x8, [x29, #-16]
-	ldur	x9, [x29, #-40]
-	ldr	x9, [x9, #8]
+	ldur	x9, [x29, #-64]
 	subs	x8, x8, x9
-	b.lo	Lchk_BB5_18
+	b.hs	Lchk_BB5_12
 	b	Lchk_BB5_11
 Lchk_BB5_11:
+	ldur	x8, [x29, #-32]
+	ldr	x9, [sp, #72]
+	subs	x8, x8, x9
+	b.ls	Lchk_BB5_23
 	b	Lchk_BB5_12
 Lchk_BB5_12:
+	ldur	x8, [x29, #-32]
+	cbz	x8, Lchk_BB5_14
+	b	Lchk_BB5_13
+Lchk_BB5_13:
+	ldur	x8, [x29, #-16]
+	ldur	x9, [x29, #-64]
+	ldr	x10, [sp, #72]
+	mul	x9, x9, x10
+	ldur	x10, [x29, #-32]
+	udiv	x9, x9, x10
+	subs	x8, x8, x9
+	b.hs	Lchk_BB5_15
+	b	Lchk_BB5_22
+Lchk_BB5_14:
+	ldur	x8, [x29, #-16]
+	ldur	x9, [x29, #-64]
+	subs	x8, x8, x9
+	b.lo	Lchk_BB5_22
+	b	Lchk_BB5_15
+Lchk_BB5_15:
+	b	Lchk_BB5_16
+Lchk_BB5_16:
 	adrp	x8, ___xt_ms_reg@PAGE
 	add	x8, x8, ___xt_ms_reg@PAGEOFF
 	; InlineAsm Start
@@ -668,104 +756,183 @@ Lchk_BB5_12:
 
 	; InlineAsm End
 	mov	w8, #19                         ; =0x13
-	str	w8, [sp, #48]
-	b	Lchk_BB5_13
-Lchk_BB5_13:                                ; =>This Inner Loop Header: Depth=1
-	ldr	w8, [sp, #48]
+	str	w8, [sp, #68]
+	b	Lchk_BB5_17
+Lchk_BB5_17:                                ; =>This Inner Loop Header: Depth=1
+	ldr	w8, [sp, #68]
 	subs	w8, w8, #28
-	b.gt	Lchk_BB5_16
-	b	Lchk_BB5_14
-Lchk_BB5_14:                                ;   in Loop: Header=BB5_13 Depth=1
-	ldrsw	x9, [sp, #48]
+	b.gt	Lchk_BB5_20
+	b	Lchk_BB5_18
+Lchk_BB5_18:                                ;   in Loop: Header=BB5_17 Depth=1
+	ldrsw	x9, [sp, #68]
 	adrp	x8, ___xt_ms_regKnown@PAGE
 	add	x8, x8, ___xt_ms_regKnown@PAGEOFF
 	add	x9, x8, x9
 	mov	w8, #1                          ; =0x1
 	strb	w8, [x9]
-	b	Lchk_BB5_15
-Lchk_BB5_15:                                ;   in Loop: Header=BB5_13 Depth=1
-	ldr	w8, [sp, #48]
+	b	Lchk_BB5_19
+Lchk_BB5_19:                                ;   in Loop: Header=BB5_17 Depth=1
+	ldr	w8, [sp, #68]
 	add	w8, w8, #1
-	str	w8, [sp, #48]
-	b	Lchk_BB5_13
-Lchk_BB5_16:
+	str	w8, [sp, #68]
 	b	Lchk_BB5_17
-Lchk_BB5_17:
+Lchk_BB5_20:
+	b	Lchk_BB5_21
+Lchk_BB5_21:
 	ldur	x0, [x29, #-24]
 	ldur	x1, [x29, #-8]
 	ldur	x2, [x29, #-16]
+	ldur	x3, [x29, #-32]
 	bl	__xt_trap_bounds
-	b	Lchk_BB5_18
-Lchk_BB5_18:
-	b	Lchk_BB5_35
-Lchk_BB5_19:
+	b	Lchk_BB5_22
+Lchk_BB5_22:
+	b	Lchk_BB5_23
+Lchk_BB5_23:
+	b	Lchk_BB5_51
+Lchk_BB5_24:
 	ldur	x0, [x29, #-8]
 	bl	__xtc_block_find
-	str	x0, [sp, #40]
-	ldr	x8, [sp, #40]
-	cbnz	x8, Lchk_BB5_21
-	b	Lchk_BB5_20
-Lchk_BB5_20:
-	b	Lchk_BB5_35
-Lchk_BB5_21:
-	ldr	x8, [sp, #40]
+	str	x0, [sp, #56]
+	ldr	x8, [sp, #56]
+	cbnz	x8, Lchk_BB5_26
+	b	Lchk_BB5_25
+Lchk_BB5_25:
+	b	Lchk_BB5_51
+Lchk_BB5_26:
+	ldr	x8, [sp, #56]
 	subs	x8, x8, #40
-	stur	x8, [x29, #-40]
-	ldur	x8, [x29, #-40]
+	stur	x8, [x29, #-48]
+	ldur	x8, [x29, #-48]
 	ldr	w8, [x8, #32]
-	stur	w8, [x29, #-44]
-	ldur	x8, [x29, #-40]
+	stur	w8, [x29, #-52]
+	ldur	x8, [x29, #-48]
 	ldr	x8, [x8]
-	str	x8, [sp, #32]
-	ldur	w8, [x29, #-44]
+	str	x8, [sp, #48]
+	ldur	w8, [x29, #-52]
 	mov	w9, #20290                      ; =0x4f42
 	movk	w9, #22612, lsl #16
 	subs	w8, w8, w9
-	b.eq	Lchk_BB5_23
-	b	Lchk_BB5_22
-Lchk_BB5_22:
-	ldur	w8, [x29, #-44]
+	b.eq	Lchk_BB5_28
+	b	Lchk_BB5_27
+Lchk_BB5_27:
+	ldur	w8, [x29, #-52]
 	mov	w9, #20291                      ; =0x4f43
 	movk	w9, #22612, lsl #16
 	subs	w8, w8, w9
-	b.ne	Lchk_BB5_24
-	b	Lchk_BB5_23
-Lchk_BB5_23:
-	ldr	x8, [sp, #32]
-	cbnz	x8, Lchk_BB5_25
-	b	Lchk_BB5_24
-Lchk_BB5_24:
-	b	Lchk_BB5_35
-Lchk_BB5_25:
+	b.ne	Lchk_BB5_29
+	b	Lchk_BB5_28
+Lchk_BB5_28:
+	ldr	x8, [sp, #48]
+	cbnz	x8, Lchk_BB5_30
+	b	Lchk_BB5_29
+Lchk_BB5_29:
+	b	Lchk_BB5_51
+Lchk_BB5_30:
 	ldur	x8, [x29, #-8]
-	ldr	x9, [sp, #40]
+	ldr	x9, [sp, #56]
 	subs	x8, x8, x9
-	str	x8, [sp, #24]
-	ldr	x8, [sp, #24]
-	ldr	x10, [sp, #32]
+	str	x8, [sp, #40]
+	ldur	x8, [x29, #-48]
+	ldr	x8, [x8, #8]
+	ldr	x9, [sp, #48]
+	mul	x8, x8, x9
+	str	x8, [sp, #32]
+	ldur	x8, [x29, #-32]
+	cbz	x8, Lchk_BB5_41
+	b	Lchk_BB5_31
+Lchk_BB5_31:
+	ldr	x8, [sp, #40]
+	ldr	x9, [sp, #32]
+	subs	x8, x8, x9
+	b.hs	Lchk_BB5_33
+	b	Lchk_BB5_32
+Lchk_BB5_32:
+	ldur	x8, [x29, #-16]
+	ldr	x9, [sp, #32]
+	ldr	x10, [sp, #40]
+	subs	x9, x9, x10
+	ldur	x10, [x29, #-32]
+	udiv	x9, x9, x10
+	subs	x8, x8, x9
+	b.lo	Lchk_BB5_40
+	b	Lchk_BB5_33
+Lchk_BB5_33:
+	b	Lchk_BB5_34
+Lchk_BB5_34:
+	adrp	x8, ___xt_ms_reg@PAGE
+	add	x8, x8, ___xt_ms_reg@PAGEOFF
+	; InlineAsm Start
+	stp	x19, x20, [x8, #152]
+	stp	x21, x22, [x8, #168]
+	stp	x23, x24, [x8, #184]
+	stp	x25, x26, [x8, #200]
+	stp	x27, x28, [x8, #216]
+
+	; InlineAsm End
+	mov	w8, #19                         ; =0x13
+	str	w8, [sp, #28]
+	b	Lchk_BB5_35
+Lchk_BB5_35:                                ; =>This Inner Loop Header: Depth=1
+	ldr	w8, [sp, #28]
+	subs	w8, w8, #28
+	b.gt	Lchk_BB5_38
+	b	Lchk_BB5_36
+Lchk_BB5_36:                                ;   in Loop: Header=BB5_35 Depth=1
+	ldrsw	x9, [sp, #28]
+	adrp	x8, ___xt_ms_regKnown@PAGE
+	add	x8, x8, ___xt_ms_regKnown@PAGEOFF
+	add	x9, x8, x9
+	mov	w8, #1                          ; =0x1
+	strb	w8, [x9]
+	b	Lchk_BB5_37
+Lchk_BB5_37:                                ;   in Loop: Header=BB5_35 Depth=1
+	ldr	w8, [sp, #28]
+	add	w8, w8, #1
+	str	w8, [sp, #28]
+	b	Lchk_BB5_35
+Lchk_BB5_38:
+	b	Lchk_BB5_39
+Lchk_BB5_39:
+	ldur	x0, [x29, #-24]
+	ldr	x1, [sp, #56]
+	ldr	x8, [sp, #40]
+	ldur	x9, [x29, #-16]
+	ldur	x10, [x29, #-32]
+	mul	x9, x9, x10
+	add	x8, x8, x9
+	ldr	x9, [sp, #48]
+	udiv	x2, x8, x9
+	ldr	x3, [sp, #48]
+	bl	__xt_trap_bounds
+	b	Lchk_BB5_40
+Lchk_BB5_40:
+	b	Lchk_BB5_51
+Lchk_BB5_41:
+	ldr	x8, [sp, #40]
+	ldr	x10, [sp, #48]
 	udiv	x9, x8, x10
 	mul	x9, x9, x10
 	subs	x8, x8, x9
-	cbz	x8, Lchk_BB5_27
-	b	Lchk_BB5_26
-Lchk_BB5_26:
-	b	Lchk_BB5_35
-Lchk_BB5_27:
-	ldr	x8, [sp, #24]
-	ldr	x9, [sp, #32]
+	cbz	x8, Lchk_BB5_43
+	b	Lchk_BB5_42
+Lchk_BB5_42:
+	b	Lchk_BB5_51
+Lchk_BB5_43:
+	ldr	x8, [sp, #40]
+	ldr	x9, [sp, #48]
 	udiv	x8, x8, x9
 	ldur	x9, [x29, #-16]
 	add	x8, x8, x9
 	str	x8, [sp, #16]
 	ldr	x8, [sp, #16]
-	ldur	x9, [x29, #-40]
+	ldur	x9, [x29, #-48]
 	ldr	x9, [x9, #8]
 	subs	x8, x8, x9
-	b.lo	Lchk_BB5_35
-	b	Lchk_BB5_28
-Lchk_BB5_28:
-	b	Lchk_BB5_29
-Lchk_BB5_29:
+	b.lo	Lchk_BB5_51
+	b	Lchk_BB5_44
+Lchk_BB5_44:
+	b	Lchk_BB5_45
+Lchk_BB5_45:
 	adrp	x8, ___xt_ms_reg@PAGE
 	add	x8, x8, ___xt_ms_reg@PAGEOFF
 	; InlineAsm Start
@@ -778,36 +945,37 @@ Lchk_BB5_29:
 	; InlineAsm End
 	mov	w8, #19                         ; =0x13
 	str	w8, [sp, #12]
-	b	Lchk_BB5_30
-Lchk_BB5_30:                                ; =>This Inner Loop Header: Depth=1
+	b	Lchk_BB5_46
+Lchk_BB5_46:                                ; =>This Inner Loop Header: Depth=1
 	ldr	w8, [sp, #12]
 	subs	w8, w8, #28
-	b.gt	Lchk_BB5_33
-	b	Lchk_BB5_31
-Lchk_BB5_31:                                ;   in Loop: Header=BB5_30 Depth=1
+	b.gt	Lchk_BB5_49
+	b	Lchk_BB5_47
+Lchk_BB5_47:                                ;   in Loop: Header=BB5_46 Depth=1
 	ldrsw	x9, [sp, #12]
 	adrp	x8, ___xt_ms_regKnown@PAGE
 	add	x8, x8, ___xt_ms_regKnown@PAGEOFF
 	add	x9, x8, x9
 	mov	w8, #1                          ; =0x1
 	strb	w8, [x9]
-	b	Lchk_BB5_32
-Lchk_BB5_32:                                ;   in Loop: Header=BB5_30 Depth=1
+	b	Lchk_BB5_48
+Lchk_BB5_48:                                ;   in Loop: Header=BB5_46 Depth=1
 	ldr	w8, [sp, #12]
 	add	w8, w8, #1
 	str	w8, [sp, #12]
-	b	Lchk_BB5_30
-Lchk_BB5_33:
-	b	Lchk_BB5_34
-Lchk_BB5_34:
+	b	Lchk_BB5_46
+Lchk_BB5_49:
+	b	Lchk_BB5_50
+Lchk_BB5_50:
 	ldur	x0, [x29, #-24]
-	ldr	x1, [sp, #40]
+	ldr	x1, [sp, #56]
 	ldr	x2, [sp, #16]
+	mov	x3, #0                          ; =0x0
 	bl	__xt_trap_bounds
-	b	Lchk_BB5_35
-Lchk_BB5_35:
-	ldp	x29, x30, [sp, #96]             ; 16-byte Folded Reload
-	add	sp, sp, #112
+	b	Lchk_BB5_51
+Lchk_BB5_51:
+	ldp	x29, x30, [sp, #144]            ; 16-byte Folded Reload
+	add	sp, sp, #160
 	ret
 	.cfi_endproc
                                         ; -- End function
@@ -887,8 +1055,8 @@ Lchk_BB6_8:                                 ;   in Loop: Header=BB6_6 Depth=1
 	stur	x8, [x29, #-120]
 	ldur	x8, [x29, #-120]
 	add	x0, x8, #8
-	adrp	x1, l_chk.str.16@PAGE
-	add	x1, x1, l_chk.str.16@PAGEOFF
+	adrp	x1, l_chk.str.17@PAGE
+	add	x1, x1, l_chk.str.17@PAGEOFF
 	bl	_strcmp
 	cbnz	w0, Lchk_BB6_10
 	b	Lchk_BB6_9
@@ -974,16 +1142,16 @@ Lchk_BB6_22:                                ;   in Loop: Header=BB6_21 Depth=2
 	add	w8, w8, #1
 	sturb	w8, [x29, #-122]
 	ldr	x0, [sp, #96]
-	adrp	x1, l_chk.str.17@PAGE
-	add	x1, x1, l_chk.str.17@PAGEOFF
+	adrp	x1, l_chk.str.18@PAGE
+	add	x1, x1, l_chk.str.18@PAGEOFF
 	bl	_strcmp
 	cbnz	w0, Lchk_BB6_25
 	b	Lchk_BB6_23
 Lchk_BB6_23:                                ;   in Loop: Header=BB6_21 Depth=2
 	ldr	x8, [sp, #96]
 	add	x0, x8, #16
-	adrp	x1, l_chk.str.18@PAGE
-	add	x1, x1, l_chk.str.18@PAGEOFF
+	adrp	x1, l_chk.str.19@PAGE
+	add	x1, x1, l_chk.str.19@PAGEOFF
 	bl	_strcmp
 	cbnz	w0, Lchk_BB6_25
 	b	Lchk_BB6_24
@@ -1233,8 +1401,8 @@ Lchk_BB7_4:
 	adrp	x8, ___stderrp@GOTPAGE
 	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
 	ldr	x0, [x8]
-	adrp	x1, l_chk.str.19@PAGE
-	add	x1, x1, l_chk.str.19@PAGEOFF
+	adrp	x1, l_chk.str.20@PAGE
+	add	x1, x1, l_chk.str.20@PAGEOFF
 	bl	_fprintf
 	b	Lchk_BB7_52
 Lchk_BB7_5:
@@ -1291,8 +1459,8 @@ Lchk_BB7_15:
 	adrp	x8, ___stderrp@GOTPAGE
 	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
 	ldr	x0, [x8]
-	adrp	x1, l_chk.str.20@PAGE
-	add	x1, x1, l_chk.str.20@PAGEOFF
+	adrp	x1, l_chk.str.21@PAGE
+	add	x1, x1, l_chk.str.21@PAGEOFF
 	bl	_fprintf
 	stur	xzr, [x29, #-64]
 	b	Lchk_BB7_16
@@ -1385,8 +1553,8 @@ Lchk_BB7_24:                                ;   in Loop: Header=BB7_16 Depth=1
 	mov	x9, sp
 	str	x10, [x9]
 	str	x8, [x9, #8]
-	adrp	x1, l_chk.str.21@PAGE
-	add	x1, x1, l_chk.str.21@PAGEOFF
+	adrp	x1, l_chk.str.22@PAGE
+	add	x1, x1, l_chk.str.22@PAGEOFF
 	bl	_fprintf
 	b	Lchk_BB7_29
 Lchk_BB7_25:                                ;   in Loop: Header=BB7_16 Depth=1
@@ -1401,8 +1569,8 @@ Lchk_BB7_26:                                ;   in Loop: Header=BB7_16 Depth=1
 	ldur	x8, [x29, #-64]
 	mov	x9, sp
 	str	x8, [x9]
-	adrp	x1, l_chk.str.22@PAGE
-	add	x1, x1, l_chk.str.22@PAGEOFF
+	adrp	x1, l_chk.str.23@PAGE
+	add	x1, x1, l_chk.str.23@PAGEOFF
 	bl	_fprintf
 	b	Lchk_BB7_28
 Lchk_BB7_27:                                ;   in Loop: Header=BB7_16 Depth=1
@@ -1414,8 +1582,8 @@ Lchk_BB7_27:                                ;   in Loop: Header=BB7_16 Depth=1
 	mov	x9, sp
 	str	x10, [x9]
 	str	x8, [x9, #8]
-	adrp	x1, l_chk.str.23@PAGE
-	add	x1, x1, l_chk.str.23@PAGEOFF
+	adrp	x1, l_chk.str.24@PAGE
+	add	x1, x1, l_chk.str.24@PAGEOFF
 	bl	_fprintf
 	b	Lchk_BB7_28
 Lchk_BB7_28:                                ;   in Loop: Header=BB7_16 Depth=1
@@ -1429,8 +1597,8 @@ Lchk_BB7_30:                                ;   in Loop: Header=BB7_16 Depth=1
 	ldur	x8, [x29, #-64]
 	mov	x9, sp
 	str	x8, [x9]
-	adrp	x1, l_chk.str.24@PAGE
-	add	x1, x1, l_chk.str.24@PAGEOFF
+	adrp	x1, l_chk.str.25@PAGE
+	add	x1, x1, l_chk.str.25@PAGEOFF
 	bl	_fprintf
 	b	Lchk_BB7_31
 Lchk_BB7_31:                                ;   in Loop: Header=BB7_16 Depth=1
@@ -1456,8 +1624,8 @@ Lchk_BB7_35:                                ;   in Loop: Header=BB7_16 Depth=1
 	ldur	x8, [x29, #-64]
 	mov	x9, sp
 	str	x8, [x9]
-	adrp	x1, l_chk.str.25@PAGE
-	add	x1, x1, l_chk.str.25@PAGEOFF
+	adrp	x1, l_chk.str.26@PAGE
+	add	x1, x1, l_chk.str.26@PAGEOFF
 	bl	_fprintf
 	b	Lchk_BB7_49
 Lchk_BB7_36:                                ;   in Loop: Header=BB7_16 Depth=1
@@ -1521,8 +1689,8 @@ Lchk_BB7_43:                                ;   in Loop: Header=BB7_16 Depth=1
 	mov	x9, sp
 	str	x10, [x9]
 	str	x8, [x9, #8]
-	adrp	x1, l_chk.str.21@PAGE
-	add	x1, x1, l_chk.str.21@PAGEOFF
+	adrp	x1, l_chk.str.22@PAGE
+	add	x1, x1, l_chk.str.22@PAGEOFF
 	bl	_fprintf
 	b	Lchk_BB7_48
 Lchk_BB7_44:                                ;   in Loop: Header=BB7_16 Depth=1
@@ -1537,8 +1705,8 @@ Lchk_BB7_45:                                ;   in Loop: Header=BB7_16 Depth=1
 	ldur	x8, [x29, #-64]
 	mov	x9, sp
 	str	x8, [x9]
-	adrp	x1, l_chk.str.22@PAGE
-	add	x1, x1, l_chk.str.22@PAGEOFF
+	adrp	x1, l_chk.str.23@PAGE
+	add	x1, x1, l_chk.str.23@PAGEOFF
 	bl	_fprintf
 	b	Lchk_BB7_47
 Lchk_BB7_46:                                ;   in Loop: Header=BB7_16 Depth=1
@@ -1550,8 +1718,8 @@ Lchk_BB7_46:                                ;   in Loop: Header=BB7_16 Depth=1
 	mov	x9, sp
 	str	x10, [x9]
 	str	x8, [x9, #8]
-	adrp	x1, l_chk.str.23@PAGE
-	add	x1, x1, l_chk.str.23@PAGEOFF
+	adrp	x1, l_chk.str.24@PAGE
+	add	x1, x1, l_chk.str.24@PAGEOFF
 	bl	_fprintf
 	b	Lchk_BB7_47
 Lchk_BB7_47:                                ;   in Loop: Header=BB7_16 Depth=1
@@ -1567,8 +1735,8 @@ Lchk_BB7_50:
 	adrp	x8, ___stderrp@GOTPAGE
 	ldr	x8, [x8, ___stderrp@GOTPAGEOFF]
 	ldr	x0, [x8]
-	adrp	x1, l_chk.str.26@PAGE
-	add	x1, x1, l_chk.str.26@PAGEOFF
+	adrp	x1, l_chk.str.27@PAGE
+	add	x1, x1, l_chk.str.27@PAGEOFF
 	bl	_fprintf
 	b	Lchk_BB7_52
 Lchk_BB7_51:                                ;   in Loop: Header=BB7_6 Depth=1
@@ -1776,71 +1944,74 @@ l_chk.str.4:                               ; @.str.4
 	.asciz	"s"
 
 l_chk.str.5:                               ; @.str.5
-	.asciz	"  %s: index %lu, but the allocation holds %lu element%s of %lu byte%s\n"
+	.asciz	"  %s: index %lu of %lu-byte elements ends at byte %lu, but the allocation holds %lu bytes (%lu element%s of %lu byte%s)\n"
 
 l_chk.str.6:                               ; @.str.6
 	.asciz	"array"
 
 l_chk.str.7:                               ; @.str.7
-	.asciz	"  %p is not a heap allocation (no header) \342\200\224 its extent is unknown, so only the access was checked\n"
+	.asciz	"  %s: index %lu, but the allocation holds %lu element%s of %lu byte%s\n"
 
 l_chk.str.8:                               ; @.str.8
-	.asciz	"  [c] continue (the offending access is SUPPRESSED, not performed), any other key aborts: "
+	.asciz	"  %p is not a heap allocation (no header) \342\200\224 its extent is unknown, so only the access was checked\n"
 
 l_chk.str.9:                               ; @.str.9
-	.asciz	"  continuing\n"
+	.asciz	"  [c] continue (the offending access is SUPPRESSED, not performed), any other key aborts: "
 
 l_chk.str.10:                              ; @.str.10
+	.asciz	"  continuing\n"
+
+l_chk.str.11:                              ; @.str.11
 	.asciz	"  aborting\n"
 
 .zerofill __DATA,__bss,___xt_ms_reg,256,3 ; @__xt_ms_reg
 .zerofill __DATA,__bss,___xt_ms_regKnown,32,0 ; @__xt_ms_regKnown
-l_chk.str.11:                              ; @.str.11
+l_chk.str.12:                              ; @.str.12
 	.asciz	"\n=== xcc: a pointer cast to a class is not an object ===\n"
 
-l_chk.str.12:                              ; @.str.12
+l_chk.str.13:                              ; @.str.13
 	.asciz	"  %p has no object header\n"
 
-l_chk.str.13:                              ; @.str.13
+l_chk.str.14:                              ; @.str.14
 	.asciz	"  stack:\n"
 
-l_chk.str.14:                              ; @.str.14
+l_chk.str.15:                              ; @.str.15
 	.asciz	"    #%-2d %s +%lu\n"
 
-l_chk.str.15:                              ; @.str.15
+l_chk.str.16:                              ; @.str.16
 	.asciz	"    #%-2d %p\n"
 
-l_chk.str.16:                              ; @.str.16
+l_chk.str.17:                              ; @.str.17
 	.asciz	"__LINKEDIT"
 
-l_chk.str.17:                              ; @.str.17
+l_chk.str.18:                              ; @.str.18
 	.asciz	"__text"
 
-l_chk.str.18:                              ; @.str.18
+l_chk.str.19:                              ; @.str.19
 	.asciz	"__TEXT"
 
-l_chk.str.19:                              ; @.str.19
+l_chk.str.20:                              ; @.str.20
 	.asciz	"         args: <map unreadable>\n"
 
-l_chk.str.20:                              ; @.str.20
+l_chk.str.21:                              ; @.str.21
 	.asciz	"         args:"
 
-l_chk.str.21:                              ; @.str.21
+l_chk.str.22:                              ; @.str.22
 	.asciz	" arg%lu=%p"
 
-l_chk.str.22:                              ; @.str.22
+l_chk.str.23:                              ; @.str.23
 	.asciz	" arg%lu=<float>"
 
-l_chk.str.23:                              ; @.str.23
+l_chk.str.24:                              ; @.str.24
 	.asciz	" arg%lu=%llu"
 
-l_chk.str.24:                              ; @.str.24
+l_chk.str.25:                              ; @.str.25
 	.asciz	" arg%lu=<in a register, not recovered>"
 
-l_chk.str.25:                              ; @.str.25
+l_chk.str.26:                              ; @.str.26
 	.asciz	" arg%lu=<unavailable>"
 
-l_chk.str.26:                              ; @.str.26
+l_chk.str.27:                              ; @.str.27
 	.asciz	"\n"
 
 .subsections_via_symbols

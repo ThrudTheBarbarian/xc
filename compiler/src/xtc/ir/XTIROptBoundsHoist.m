@@ -43,13 +43,15 @@ static NSString* symName(XTIRModule* mod, XTIROperand* o)
 
 - (BOOL)isCheck:(XTIRInsn*)n
     {
-    return n.opcode == XTIROpCall && n.operands.count == 5 && n.operands[0].kind == XTIROperandKindSym
+    // ptr, index, site, the access size (#1058), memory.
+    return n.opcode == XTIROpCall && n.operands.count == 6 && n.operands[0].kind == XTIROperandKindSym
         && [symName(_mod, n.operands[0]) isEqualToString:@"_xt_check_bounds"];
     }
 
 - (BOOL)isLimit:(XTIRInsn*)n
     {
-    return n.opcode == XTIROpCall && n.operands.count == 3 && n.operands[0].kind == XTIROperandKindSym
+    // ptr, the access size (#1058), memory.
+    return n.opcode == XTIROpCall && n.operands.count == 4 && n.operands[0].kind == XTIROperandKindSym
         && [symName(_mod, n.operands[0]) isEqualToString:@"_xt_check_limit"]
         && n.operands[1].kind == XTIROperandKindUse && n.result != nil;
     }
@@ -388,6 +390,24 @@ static BOOL noStores(NSArray<XTIRBlock*>* body)
 // Can v be had before the loop? Defined there, or a field the loop reads of an
 // object from before it that the header reads a field of too, in a loop that
 // stores nothing (the port's bhChain explains).
+// A check's or a bound's access size (#1058): a Const, or an immediate. The
+// port's bhSizeOf.
+static BOOL sizeOf(XTIROperand* o, NSDictionary<NSNumber*, XTIRInsn*>* defOf, int64_t* v)
+    {
+    if (o.kind == XTIROperandKindImmI)
+        {
+        *v = o.intValue;
+        return YES;
+        }
+    if (o.kind != XTIROperandKindUse)
+        return NO;
+    XTIRInsn* d = defOf[@(o.valueId)];
+    if (!d || d.opcode != XTIROpConst || !d.operands.count || d.operands[0].kind != XTIROperandKindImmI)
+        return NO;
+    *v = d.operands[0].intValue;
+    return YES;
+    }
+
 static BOOL chain(XTIRValueId v, NSDictionary<NSNumber*, XTIRBlock*>* defBlk, NSDictionary<NSNumber*, XTIRInsn*>* defOf,
                   NSSet<XTIRBlock*>* inBody, XTIRBlock* H, BOOL noStore, NSMutableArray<XTIRInsn*>* out, NSUInteger depth)
     {
@@ -637,7 +657,7 @@ static void replaceUses(XTIRInsn* n, XTIRValueId old, XTIROperand* to)
          done:(NSHashTable<XTIRInsn*>*)done
     {
     BOOL noStore = noStores(body);
-    NSMutableDictionary<NSNumber*, XTIRValue*>* limOf = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString*, XTIRValue*>* limOf = [NSMutableDictionary dictionary];
     // What is hoisted runs only when the loop is entered: a preheader that may
     // go elsewhere (a rotated loop's trip test) gets a block of its own on the
     // edge into the loop.
@@ -709,7 +729,12 @@ static void replaceUses(XTIRInsn* n, XTIRValueId old, XTIROperand* to)
             {
             XTIRInsn* n = bb.instructions[i];
             NSMutableArray<XTIRInsn*>* ch = [NSMutableArray array];
-            if (![self isLimit:n] || ![self sure:bb exits:exits] || !chain(n.operands[1].valueId, defBlk, defOf, inBody, H, noStore, ch, 0))
+            // The bound's access size (#1058) moves out with it.
+            int64_t lsz = -1;
+            if (![self isLimit:n] || ![self sure:bb exits:exits] || n.operands.count != 4
+                || !sizeOf(n.operands[2], defOf, &lsz)
+                || !chain(n.operands[1].valueId, defBlk, defOf, inBody, H, noStore, ch, 0)
+                || !chain(n.operands[2].valueId, defBlk, defOf, inBody, H, noStore, ch, 0))
                 {
                 i++;
                 continue;
@@ -717,7 +742,8 @@ static void replaceUses(XTIRInsn* n, XTIRValueId old, XTIROperand* to)
             [bb.instructions removeObjectAtIndex:i];
             move(ch, body, pre, defBlk);
             i = 0; // the move may have taken instructions before it
-            NSNumber* p = @(n.operands[1].valueId);
+            // One bound a pointer and access size (#1058). As the port.
+            NSString* p = [NSString stringWithFormat:@"%lu:%lld", (unsigned long)n.operands[1].valueId, (long long)lsz];
             XTIRValue* had = limOf[p];
             if (had)
                 {
@@ -750,14 +776,19 @@ static void replaceUses(XTIRInsn* n, XTIRValueId old, XTIROperand* to)
             XTIROperand* io = n.operands[2];
             NSMutableArray<XTIRInsn*>* ch = [NSMutableArray array];
             XTIRBlock* ob = [origOf objectForKey:bb];
-            if (io.kind != XTIROperandKindUse || po.kind != XTIROperandKindUse || ![self sure:(ob ?: bb) exits:exits]
+            // The access size (#1058): the bound is in its elements.
+            int64_t csz = -1;
+            if (io.kind != XTIROperandKindUse || po.kind != XTIROperandKindUse || n.operands.count != 6
+                || !sizeOf(n.operands[4], defOf, &csz)
+                || ![self sure:(ob ?: bb) exits:exits]
                 || !chain(po.valueId, defBlk, defOf, inBody, H, noStore, ch, 0))
                 continue;
             move(ch, body, pre, defBlk);
             // The move may have taken instructions before it.
             i = [bb.instructions indexOfObjectIdenticalTo:n];
             [done addObject:n];
-            XTIRValue* lim = limOf[@(po.valueId)];
+            NSString* ck = [NSString stringWithFormat:@"%lu:%lld", (unsigned long)po.valueId, (long long)csz];
+            XTIRValue* lim = limOf[ck];
             if (!lim)
                 {
                 XTIROperand* mo = n.operands.lastObject;
@@ -766,15 +797,24 @@ static void replaceUses(XTIRInsn* n, XTIRValueId old, XTIROperand* to)
                 lim = [self value:[XTIRType u64Type] in:pre];
                 XTIRValue* lm = [self value:[XTIRType memoryType] in:pre];
                 XTIRValueId arg = haveEnter ? [self gate:pre enter:enter sense:sense p:po at:n] : po.valueId;
+                // The access size, made again before the loop: the check's
+                // own Const is inside it. As the port.
+                XTIRValue* zv = [self value:[XTIRType u64Type] in:pre];
+                XTIRInsn* zc = [[XTIRInsn alloc] initWithOpcode:XTIROpConst
+                                                         result:zv
+                                                       operands:@[ [XTIROperand immIWithType:[XTIRType u64Type] value:csz] ]
+                                                         dbgLoc:n.dbgLoc];
+                [pre.instructions addObject:zc];
                 XTIRInsn* lc = [[XTIRInsn alloc] initWithOpcode:XTIROpCall
                                                          result:lim
                                                        operands:@[ [XTIROperand symWithSymbolId:_lim],
-                                                                   [XTIROperand useWithValueId:arg], mo ]
+                                                                   [XTIROperand useWithValueId:arg],
+                                                                   [XTIROperand useWithValueId:zv.valueId], mo ]
                                                        callConv:[XTIRCallConv standard]
                                                          dbgLoc:n.dbgLoc];
                 lc.memoryResult = lm;
                 [pre.instructions addObject:lc];
-                limOf[@(po.valueId)] = lim;
+                limOf[ck] = lim;
                 }
             XTIRValue* past = [self value:[XTIRType boolType] in:bb];
             XTIRInsn* cmp = [[XTIRInsn alloc] initWithOpcode:XTIROpICmp
@@ -848,7 +888,7 @@ static void replaceUses(XTIRInsn* n, XTIRValueId old, XTIROperand* to)
 
 static BOOL bvIsHeapCheck(XTIRModule* mod, XTIRInsn* n)
     {
-    return n.opcode == XTIROpCall && n.operands.count == 5 && n.operands[0].kind == XTIROperandKindSym
+    return n.opcode == XTIROpCall && n.operands.count == 6 && n.operands[0].kind == XTIROperandKindSym
         && [[mod symbolForId:n.operands[0].symbolId].name isEqualToString:@"_xt_check_bounds"];
     }
 

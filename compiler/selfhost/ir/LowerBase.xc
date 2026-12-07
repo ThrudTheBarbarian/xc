@@ -5208,6 +5208,13 @@ class ClassInfo
 
     void emitBoundsCheck(IRValue* ptr, IRValue* idx, Node* at)
         {
+        emitBoundsCheckZ(ptr, idx, at, ptr == 0 ? (u32)0 : checkAccessBytes(ptr.ty()));
+        }
+
+    // The same with the access's size given: 0 for an f4 element, whose index
+    // counts half bytes, which the check counts in the block's elements.
+    void emitBoundsCheckZ(IRValue* ptr, IRValue* idx, Node* at, u32 accessBytes)
+        {
         if (!_boundsCheck || ptr == 0 || idx == 0 || inChecker())
             return;
         String* site = String.withCString("");
@@ -5222,12 +5229,19 @@ class ClassInfo
         IRValue* sv = stringAddr(site);
         if (sv == 0)
             return;
+        // The access's size in bytes, after the site: the check counts the
+        // block in bytes, so a pointer of another element size (a u8 view of
+        // a u64 block) is checked by what it reaches (#1058).
+        Array* zo = new Array();
+        zo.add((Object*)IROperand.immI((i64)accessBytes, String.withCString("U64")));
+        IRValue* sz = emit(String.withCString("Const"), String.withCString("U64"), zo);
         idx = checkIndexU64(idx);
         Array* cops = new Array();
         cops.add((Object*)IROperand.sym(runtimeHelper(String.withCString("_xt_check_bounds"))));
         cops.add((Object*)IROperand.useVal(ptr));
         cops.add((Object*)IROperand.useVal(idx));
         cops.add((Object*)IROperand.useVal(sv));
+        cops.add((Object*)IROperand.useVal(sz));
         cops.add((Object*)IROperand.useVal(_mem));
         IRInsn* c = IRInsn.with(String.withCString("Call"));
         for (u32 i = (u32)0; i < cops.count(); i = i + (u32)1)
@@ -5237,6 +5251,31 @@ class ClassInfo
         c.setCc(String.withCString("CallConv::Standard"));
         _blk.add(c);
         _mem = nm;
+        }
+
+    // The bytes one element of the pointer type ptrTy spans, which a checked
+    // access reads or writes (#1058): a scalar's width, a pointer's, an
+    // aggregate's layout size; 0 for anything else (an f4's half byte, a
+    // vector), which the check counts in the block's own elements. As the
+    // reference's checkAccessBytes:.
+    u32 checkAccessBytes(String* ptrTy)
+        {
+        IRType* pt = IRType.of(ptrTy);
+        if (pt == (IRType*)0 || pt.tag() != (u8)tyPtr || pt.sub() == (String*)0)
+            return (u32)0;
+        String* pe = pt.sub();
+        if (IRType.isPtr(pe))
+            return _ptrW;
+        if (IRType.isAgg(pe))
+            {
+            IRType* at = IRType.of(pe);
+            if (at == (IRType*)0 || at.aggId() >= _m.layouts().count())
+                return (u32)0;
+            return ((IRLayout*)_m.layouts().get(at.aggId())).size();
+            }
+        if (IRType.isVec(pe))
+            return (u32)0;
+        return IRType.bytes(pe);
         }
 
     // `a/b/c.xc` -> `c.xc`. The report names the file the user wrote, not the
@@ -5308,6 +5347,8 @@ class ClassInfo
         String* bdecl = declaredTypeOf(baseNode);
         if (isArrayLike(bdecl) && arrayCount(bdecl) > (u32)0)
             emitBoundsCheckN(base, idx, arrayCount(bdecl), n);
+        else if (isName(stripQual(n.ty()), "f4"))
+            emitBoundsCheckZ(base, idx, n, (u32)0);
         else
             emitBoundsCheck(base, idx, n);
         // An f4 element: the checks above count elements, the address is
