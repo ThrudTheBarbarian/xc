@@ -311,7 +311,8 @@
                     if (k <= (i64)0) { parBecause(String.withCString("it reads a pointer from memory, which its GPU version cannot follow")); return false; }
                     // An array reduction's array (:reduce(op a[])): updated
                     // with 32-bit atomics (mslArrCheck), not a captured array.
-                    // As the reference.
+                    // An 8- or 16-bit one is 32-bit here already
+                    // (parNarrowArrays); a 64-bit one stays on the CPU.
                     if (_mArrRed != (Map*)0 && _mArrRed.get((Hashable*)String.withI64(k)) != (Object*)0)
                         {
                         String* pe = mslPointee(r.ty());
@@ -319,7 +320,7 @@
                             {
                             String* w = String.withCString("its array reduction (:reduce(op a[])) is over ");
                             w.append(String.withU32(gpuBytes(pe) * (u32)8));
-                            w.appendCString("-bit integers, and its GPU version takes 32-bit ones");
+                            w.appendCString("-bit integers, and its GPU version takes 8-, 16- and 32-bit ones");
                             parBecause(w);
                             return false;
                             }

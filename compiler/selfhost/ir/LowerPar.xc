@@ -506,6 +506,7 @@ class ParMMScan
         _parGuards = new Map();
         _parRowsK = new Map();
         _parXGrid = new Map();
+        _parArrW = new Map();
         _parPairs = new Map();
         _parFns = new Map();
         _parSyms = new Map();
@@ -2268,6 +2269,30 @@ class ParMMScan
         words.append((String*)p.get(at + (u32)1));
         }
 
+    // The arrw= words for f's narrow array reductions, "<field>:<bytes>:<s|u>"
+    // each in aw: the field's offset in the block, as arr= gives it.
+    final String* parArrWWords(IRFunc* f, String* aw)
+        {
+        String* words = String.withCString("");
+        if (f.params().count() == (u32)0)
+            return words;
+        IRLayout* lay = self.mslLayoutOf(mslPointee(((IRValue*)f.params().get((u32)0)).ty()));
+        if (lay == (IRLayout*)0)
+            return words;
+        Array* parts = aw.splitOnByte((u8)44);
+        for (u32 i = (u32)0; i < parts.count(); i = i + (u32)1)
+            {
+            Array* p = parSplitColons((String*)parts.get(i));
+            if (p.count() != (u32)3)
+                continue;
+            u32 k = (u32)parWordI64((String*)p.get((u32)0));
+            if (k >= lay.fieldCount())
+                continue;
+            words.appendFormat(" arrw=%u:%s%s", lay.offsetAt(k), ((String*)p.get((u32)1)).cString(), ((String*)p.get((u32)2)).cString());
+            }
+        return words;
+        }
+
     final String* parGuardWords(IRFunc* f, Array* guards)
         {
         String* words = String.withCString("");
@@ -3858,6 +3883,227 @@ class ParMMScan
             }
         }
 
+    // ── #143 3f: an array reduction over 8- or 16-bit elements on a GPU ──
+    // In g, the kernel copy of block cls, each array reduction whose elements
+    // are 1 or 2 bytes works on a 32-bit copy of its array instead (the
+    // runtime widens it on the way in and narrows it on the way out, told by
+    // the header's arrw= word): the layout's field, the array's pointer and
+    // its element addresses become 32-bit (I32 for signed elements, whose
+    // min and max then compare signed); an update h[k] = h[k] op x has its
+    // load and op made 32-bit and x widened; any other read of an element
+    // is narrowed back for its uses; any other store widens its value. The
+    // printers then see the 32-bit form they print. As the reference's
+    // narrowArrays:.
+    final void parNarrowArrays(IRFunc* g, IRModule* mod, String* cls)
+        {
+        parReadGridWords(cls.substringBytes((u32)8, cls.byteLength() - (u32)8));
+        if (_mArrRed == (Map*)0 || _mArrRed.count() == (u32)0 || g.params().count() == (u32)0)
+            return;
+        IRValue* selfV = (IRValue*)g.params().get((u32)0);
+        IRType* st = IRType.of(selfV.ty());
+        if (st == (IRType*)0 || st.tag() != (u8)tyPtr || st.sub() == (String*)0)
+            return;
+        IRType* at = IRType.of(st.sub());
+        if (at == (IRType*)0 || !IRType.isAgg(st.sub()) || at.aggId() >= mod.layouts().count())
+            return;
+        IRLayout* lay = (IRLayout*)mod.layouts().get(at.aggId());
+        Array* keys = _mArrRed.allKeys();
+        // In field order, so both compilers rewrite alike.
+        Array* fields = new Array();
+        for (u32 q = (u32)0; q < lay.fieldCount(); q = q + (u32)1)
+            for (u32 r = (u32)0; r < keys.count(); r = r + (u32)1)
+                if (((String*)keys.get(r)).equals(String.withU32(q)))
+                    fields.add((Object*)Number.with(q));
+        String* words = new String();
+        for (u32 fi = (u32)0; fi < fields.count(); fi = fi + (u32)1)
+            {
+            u32 k = ((Number*)fields.get(fi)).asU32();
+            String* fty = lay.typeAt(k);
+            IRType* ft = IRType.of(fty);
+            if (ft == (IRType*)0 || ft.tag() != (u8)tyPtr || ft.sub() == (String*)0)
+                continue;
+            String* T = ft.sub();
+            u32 tb = IRType.bytes(T);
+            bool sgn = IRType.is(T, tyI8) || IRType.is(T, tyI16);
+            if ((tb != (u32)1 && tb != (u32)2) || !(sgn || IRType.is(T, tyU8) || IRType.is(T, tyU16)))
+                continue;
+            String* W = String.withCString(sgn ? "I32" : "U32");
+            String* oldP = String.withFormat("Ptr(%s,", T.cString());
+            String* newP = String.withFormat("Ptr(%s,", W.cString());
+            String* ptrW = fty.replacing(oldP, newP);
+            lay.setTypeAt(k, ptrW);
+            parNarrowField(g, selfV, k, fty, ptrW, T, W, sgn);
+            words.appendFormat("%s%u:%u:%s", words.byteLength() > (u32)0 ? "," : "", k, tb, sgn ? "s" : "u");
+            }
+        if (words.byteLength() > (u32)0)
+            _parArrW.set((Hashable*)cls, (Object*)words);
+        }
+
+    // One field's rewrite in g (parNarrowArrays): fty its pointer type, ptrW
+    // the 32-bit one, T the element and W its 32-bit type.
+    final void parNarrowField(IRFunc* g, IRValue* selfV, u32 k, String* fty, String* ptrW, String* T, String* W, bool sgn)
+        {
+        Set* fas = new Set();      // seqs of FieldAddr(self, #k)
+        Set* bps = new Set();      // seqs of the loaded pointers and element addresses
+        Map* uses = new Map();     // seq -> use count
+        Map* userOf = new Map();   // seq -> its last user
+        for (u32 b = (u32)0; b < g.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)g.blocks().get(b);
+            for (u32 i = (u32)0; i <= bb.phis().count() + bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* ip = i < bb.phis().count() ? (IRInsn*)bb.phis().get(i)
+                             : i < bb.phis().count() + bb.insns().count() ? (IRInsn*)bb.insns().get(i - bb.phis().count()) : bb.term();
+                if (ip == (IRInsn*)0)
+                    continue;
+                for (u32 q = (u32)0; q < ip.ops().count(); q = q + (u32)1)
+                    {
+                    IROperand* o = (IROperand*)ip.ops().get(q);
+                    if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+                        continue;
+                    Hashable* sk = (Hashable*)String.withU32(o.val().seq());
+                    Number* c = (Number*)uses.get(sk);
+                    uses.set(sk, (Object*)Number.with(c == (Number*)0 ? (u32)1 : c.asU32() + (u32)1));
+                    userOf.set(sk, (Object*)ip);
+                    }
+                }
+            }
+        // The pointer: FieldAddr(self, #k), its Load, then every ElementAddr off
+        // it (in block order: an address is defined before it is used).
+        for (u32 b = (u32)0; b < g.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)g.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* ip = (IRInsn*)bb.insns().get(i);
+                if (ip.res() == (IRValue*)0 || ip.ops().count() == (u32)0)
+                    continue;
+                IROperand* o0 = (IROperand*)ip.ops().get((u32)0);
+                if (ip.isOp(opFieldAddr) && o0.kind() == (u8)OPK_USE && o0.val() == selfV && ip.ops().count() > (u32)1
+                    && ((IROperand*)ip.ops().get((u32)1)).kind() == (u8)OPK_IMMI && ((IROperand*)ip.ops().get((u32)1)).imm() == (i64)k)
+                    {
+                    ip.res().setTy(ip.res().ty().replacing(fty, ptrW));
+                    fas.add((Hashable*)String.withU32(ip.res().seq()));
+                    }
+                else if (ip.isOp(opLoad) && o0.kind() == (u8)OPK_USE && fas.contains((Hashable*)String.withU32(o0.val().seq())))
+                    {
+                    ip.res().setTy(ptrW);
+                    bps.add((Hashable*)String.withU32(ip.res().seq()));
+                    }
+                else if (ip.isOp(opElementAddr) && o0.kind() == (u8)OPK_USE && bps.contains((Hashable*)String.withU32(o0.val().seq())))
+                    {
+                    ip.res().setTy(ptrW);
+                    bps.add((Hashable*)String.withU32(ip.res().seq()));
+                    }
+                }
+            }
+        // The update ops: a load of an element whose one use is an op whose one
+        // use is a store to an element.
+        Set* upd = new Set();      // seqs of the loads and ops of updates
+        for (u32 b = (u32)0; b < g.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)g.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* ld = (IRInsn*)bb.insns().get(i);
+                if (!ld.isOp(opLoad) || ld.res() == (IRValue*)0 || !parNarrowOn(ld, bps))
+                    continue;
+                Hashable* lk = (Hashable*)String.withU32(ld.res().seq());
+                Number* lc = (Number*)uses.get(lk);
+                IRInsn* op = (IRInsn*)userOf.get(lk);
+                if (lc == (Number*)0 || lc.asU32() != (u32)1 || op == (IRInsn*)0 || op.res() == (IRValue*)0
+                    || !(op.isOp(opAdd) || op.isOp(opOr) || op.isOp(opAnd) || op.isOp(opXor)) || !op.res().ty().equals(T))
+                    continue;
+                Hashable* ok = (Hashable*)String.withU32(op.res().seq());
+                Number* oc = (Number*)uses.get(ok);
+                IRInsn* stv = (IRInsn*)userOf.get(ok);
+                if (oc == (Number*)0 || oc.asU32() != (u32)1 || stv == (IRInsn*)0 || !stv.isOp(opStore) || !parNarrowOn(stv, bps))
+                    continue;
+                upd.add(lk);
+                upd.add(ok);
+                }
+            }
+        // The rewrite, block by block.
+        for (u32 b = (u32)0; b < g.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)g.blocks().get(b);
+            Array* out = new Array();
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* ip = (IRInsn*)bb.insns().get(i);
+                if (ip.isOp(opLoad) && ip.res() != (IRValue*)0 && parNarrowOn(ip, bps))
+                    {
+                    IRValue* old = ip.res();
+                    if (upd.contains((Hashable*)String.withU32(old.seq())))
+                        {
+                        old.setTy(W);
+                        out.add((Object*)ip);
+                        continue;
+                        }
+                    // Read back narrowed: the load is 32-bit, a Trunc gives
+                    // its users the element.
+                    IRValue* wide = new IRValue(W);
+                    ip.setRes(wide);
+                    out.add((Object*)ip);
+                    IRInsn* tr = IRInsn.with(String.withCString("Trunc"));
+                    tr.copyDbg(ip);
+                    tr.setRes(old);
+                    tr.add(IROperand.useVal(wide));
+                    out.add((Object*)tr);
+                    continue;
+                    }
+                if (ip.res() != (IRValue*)0 && upd.contains((Hashable*)String.withU32(ip.res().seq())))
+                    {
+                    // The update's op: 32-bit, its other operand widened.
+                    ip.res().setTy(W);
+                    for (u32 q = (u32)0; q < ip.ops().count(); q = q + (u32)1)
+                        {
+                        IROperand* o = (IROperand*)ip.ops().get(q);
+                        if (o.kind() == (u8)OPK_USE && o.val() != (IRValue*)0 && upd.contains((Hashable*)String.withU32(o.val().seq())))
+                            continue;
+                        ip.ops().set(q, (Object*)parNarrowWiden(o, W, sgn, ip, out));
+                        }
+                    out.add((Object*)ip);
+                    continue;
+                    }
+                if (ip.isOp(opStore) && parNarrowOn(ip, bps) && ip.ops().count() > (u32)1)
+                    {
+                    IROperand* v = (IROperand*)ip.ops().get((u32)1);
+                    bool already = v.kind() == (u8)OPK_USE && v.val() != (IRValue*)0 && upd.contains((Hashable*)String.withU32(v.val().seq()));
+                    if (!already)
+                        ip.ops().set((u32)1, (Object*)parNarrowWiden(v, W, sgn, ip, out));
+                    }
+                out.add((Object*)ip);
+                }
+            bb.setInsns(out);
+            }
+        }
+
+    // Whether ip's address (operand 0) is one of the array's (parNarrowField).
+    final bool parNarrowOn(IRInsn* ip, Set* bps)
+        {
+        if (ip.ops().count() == (u32)0)
+            return false;
+        IROperand* a = (IROperand*)ip.ops().get((u32)0);
+        return a.kind() == (u8)OPK_USE && a.val() != (IRValue*)0 && bps.contains((Hashable*)String.withU32(a.val().seq()));
+        }
+
+    // o as a W value: an immediate retyped, a value widened by an extension
+    // added to out before `at`'s place (parNarrowField).
+    final IROperand* parNarrowWiden(IROperand* o, String* W, bool sgn, IRInsn* at, Array* out)
+        {
+        if (o.kind() == (u8)OPK_IMMI)
+            return IROperand.immI(o.imm(), W);
+        if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0 || o.val().ty().equals(W))
+            return o;
+        IRInsn* x = IRInsn.with(String.withCString(sgn ? "SExt" : "ZExt"));
+        x.copyDbg(at);
+        x.setRes(new IRValue(W));
+        x.add(o);
+        out.add((Object*)x);
+        return IROperand.useVal(x.res());
+        }
+
     // The buffers of a one-dimensional block every access of which stays in
     // the item's own row (#16): K * i + j (parRowStripe), or K * i + c with c
     // in [0, K), with one K for the buffer. Buffer -> K. A row an inner
@@ -4590,6 +4836,18 @@ class ParMMScan
             Number* kk = (Number*)_parRowsK.get((Hashable*)cls);
             if (kk != (Number*)0 && parGridRewrite(kfn, kk.asI64()))
                 _parXGrid.set((Hashable*)cls, (Object*)kk);
+            }
+        // An array reduction over 8- or 16-bit elements: the kernel works on
+        // a 32-bit copy of the array, which the runtime widens and narrows
+        // (#143 3f).
+        for (u32 i = (u32)0; i < keep.count(); i = i + (u32)1)
+            {
+            IRFunc* kfn = (IRFunc*)keep.get(i);
+            if (kfn.parKernel() == (u8)PARK_NONE || !kfn.name().hasPrefix(String.withCString("ParImpl$"))
+                || !kfn.name().hasSuffix(String.withCString("$run")))
+                continue;
+            String* cls = kfn.name().substringBytes((u32)0, kfn.name().byteLength() - (u32)4);
+            parNarrowArrays(kfn, copy, cls);
             }
         Opt* opt = Opt.atLevel((u32)3, OptProfile.forTarget(String.withCString("arm64")));
         opt.setEscTrips(trips);
@@ -5831,6 +6089,11 @@ class ParMMScan
         Number* xg = (Number*)_parXGrid.get((Hashable*)f.name().substringBytes((u32)0, f.name().byteLength() - (u32)4));
         if (xg != (Number*)0)
             _parExtraMeta.appendFormat(" xgrid=%ld", xg.asI64());
+        // arrw=<offset>:<bytes><s|u>: an array reduction over narrow elements
+        // whose kernel works on a 32-bit copy (parNarrowArrays, #143 3f).
+        String* aw = (String*)_parArrW.get((Hashable*)f.name().substringBytes((u32)0, f.name().byteLength() - (u32)4));
+        if (aw != (String*)0)
+            _parExtraMeta.append(parArrWWords(f, aw));
         _parExtraMeta.append(parMergeWords(f));
         _parExtraMeta.append(parPackWords(f));
         _parExtraMeta.append(ParMMScan.words(self, f));

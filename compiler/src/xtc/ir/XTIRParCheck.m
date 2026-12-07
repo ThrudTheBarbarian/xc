@@ -320,6 +320,9 @@ static NSMutableDictionary<NSString*, NSNumber*>* gParTensorFieldOK = nil;
 // the header's xgrid= word). The port's _parRowsK / _parXGrid.
 static NSMutableDictionary<NSString*, NSNumber*>* gParRowsK = nil;
 static NSMutableDictionary<NSString*, NSNumber*>* gParXGrid = nil;
+// #143 3f: per block class, its narrow array reductions, "<field>:<bytes>:<s|u>"
+// each, for the header's arrw= words. The port's _parArrW.
+static NSMutableDictionary<NSString*, NSString*>* gParArrW = nil;
 
 
 
@@ -2540,6 +2543,278 @@ static void gridSubst(XTIRInsn* ip, XTIRValueId from, XTIRValueId to)
     }
 
 /****************************************************************************\
+|* #143 3f: an array reduction over 8- or 16-bit elements on a GPU. In g, the
+|* kernel copy of block cls, each such array works on a 32-bit copy (the runtime
+|* widens it on the way in and narrows it on the way out, told by arrw=): the
+|* layout's field, the array's pointer and its element addresses become 32-bit
+|* (I32 for signed elements); an update h[k] = h[k] op x has its load and op made
+|* 32-bit and x widened; any other read of an element is narrowed back; any
+|* other store widens its value. The port's parNarrowArrays, step for step.
+\****************************************************************************/
+// Each use of `from` among ip's operands becomes `to`.
+static void narrowSubst(XTIRInsn* ip, XTIRValueId from, XTIRValueId to)
+    {
+    BOOL any = NO;
+    NSMutableArray<XTIROperand*>* ops = [NSMutableArray arrayWithCapacity:ip.operands.count];
+    for (XTIROperand* o in ip.operands)
+        {
+        if (o.kind == XTIROperandKindUse && o.valueId == from)
+            {
+            [ops addObject:[XTIROperand useWithValueId:to]];
+            any = YES;
+            }
+        else
+            [ops addObject:o];
+        }
+    if (any)
+        [ip replaceOperands:ops];
+    }
+
+static XTIRValue* narrowValue(XTIRFunction* g, XTIRType* ty, XTIRBlock* bb)
+    {
+    XTIRValue* v = [[XTIRValue alloc] initWithValueId:[g allocateValueId]
+                                                 type:ty
+                                              defSite:[[XTIRDefSite alloc] initWithBlock:bb insnIndex:0]];
+    [g registerValue:v];
+    return v;
+    }
+
+// ip with result r instead (an instruction's result is fixed when it is made).
+static XTIRInsn* narrowWithResult(XTIRInsn* ip, XTIRValue* r)
+    {
+    XTIRInsn* n = [[XTIRInsn alloc] initWithOpcode:ip.opcode result:r operands:ip.operands callConv:ip.callConv dbgLoc:ip.dbgLoc];
+    n.predicate = ip.predicate;
+    n.memoryResult = ip.memoryResult;
+    return n;
+    }
+
+static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
+    {
+    for (XTIRBlock* bb in g.blocks)
+        {
+        for (XTIRInsn* ip in bb.phiNodes)
+            narrowSubst(ip, from, to);
+        for (XTIRInsn* ip in bb.instructions)
+            narrowSubst(ip, from, to);
+        if (bb.terminator)
+            narrowSubst(bb.terminator, from, to);
+        }
+    }
+
++ (void)narrowArrays:(XTIRFunction*)g module:(XTIRModule*)module cls:(NSString*)cls
+    {
+    [self readGridWords:module number:[cls substringFromIndex:8]];
+    if (!gParArrFields.count || !g.paramTypes.count)
+        return;
+    XTIRType* st = g.paramTypes[0];
+    if (st.kind != XTIRTypeKindPtr || st.pointeeType.kind != XTIRTypeKindAgg || !st.pointeeType.layout)
+        return;
+    XTIRLayout* lay = st.pointeeType.layout;
+    NSMutableString* words = [NSMutableString string];
+    for (NSUInteger k = 0; k < lay.fieldCount; k++)
+        {
+        if (![gParArrFields containsIndex:k])
+            continue;
+        XTIRType* ft = [lay fieldTypeAt:k];
+        if (ft.kind != XTIRTypeKindPtr || !ft.pointeeType)
+            continue;
+        XTIRType* T = ft.pointeeType;
+        BOOL sgn = T.kind == XTIRTypeKindI8 || T.kind == XTIRTypeKindI16;
+        if (!(sgn || T.kind == XTIRTypeKindU8 || T.kind == XTIRTypeKindU16))
+            continue;
+        XTIRType* W = sgn ? [XTIRType i32Type] : [XTIRType u32Type];
+        XTIRType* ptrW = [XTIRType ptrToType:W window:ft.windowId];
+        NSMutableArray<XTIRLayoutField*>* fs = [lay.fields mutableCopy];
+        fs[k] = [[XTIRLayoutField alloc] initWithOffset:fs[k].byteOffset type:ptrW];
+        [lay fillWithSize:lay.size fields:fs];
+        [self narrowField:g field:k ptrW:ptrW elem:T wide:W signed:sgn];
+        [words appendFormat:@"%@%lu:%u:%@", words.length ? @"," : @"", (unsigned long)k, T.byteWidth, sgn ? @"s" : @"u"];
+        }
+    if (words.length)
+        gParArrW[cls] = words;
+    }
+
++ (void)narrowField:(XTIRFunction*)g field:(NSUInteger)k ptrW:(XTIRType*)ptrW elem:(XTIRType*)T wide:(XTIRType*)W
+             signed:(BOOL)sgn
+    {
+    XTIRValueId selfId = 0;   // the block's own object, parameter 0
+    NSMutableDictionary<NSNumber*, NSNumber*>* uses = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSNumber*, XTIRInsn*>* userOf = [NSMutableDictionary dictionary];
+    for (XTIRBlock* bb in g.blocks)
+        {
+        NSMutableArray<XTIRInsn*>* all = [NSMutableArray arrayWithArray:bb.phiNodes];
+        [all addObjectsFromArray:bb.instructions];
+        if (bb.terminator)
+            [all addObject:bb.terminator];
+        for (XTIRInsn* ip in all)
+            for (XTIROperand* o in ip.operands)
+                {
+                if (o.kind != XTIROperandKindUse)
+                    continue;
+                uses[@(o.valueId)] = @(uses[@(o.valueId)].unsignedIntegerValue + 1);
+                userOf[@(o.valueId)] = ip;
+                }
+        }
+    // The pointer: FieldAddr(self, #k), its Load, every ElementAddr off it.
+    NSMutableSet<NSNumber*>* fas = [NSMutableSet set];
+    NSMutableSet<NSNumber*>* bps = [NSMutableSet set];
+    for (XTIRBlock* bb in g.blocks)
+        for (NSUInteger i = 0; i < bb.instructions.count; i++)
+            {
+            XTIRInsn* ip = bb.instructions[i];
+            if (!ip.result || !ip.operands.count)
+                continue;
+            XTIROperand* o0 = ip.operands[0];
+            XTIRType* nt = nil;
+            NSMutableSet<NSNumber*>* into = nil;
+            if (ip.opcode == XTIROpFieldAddr && o0.kind == XTIROperandKindUse && o0.valueId == selfId && ip.operands.count > 1
+                && ip.operands[1].kind == XTIROperandKindImmI && ip.operands[1].intValue == (int64_t)k)
+                {
+                nt = [XTIRType ptrToType:ptrW window:ip.result.type.windowId];
+                into = fas;
+                }
+            else if (ip.opcode == XTIROpLoad && o0.kind == XTIROperandKindUse && [fas containsObject:@(o0.valueId)])
+                {
+                nt = ptrW;
+                into = bps;
+                }
+            else if (ip.opcode == XTIROpElementAddr && o0.kind == XTIROperandKindUse && [bps containsObject:@(o0.valueId)])
+                {
+                nt = ptrW;
+                into = bps;
+                }
+            if (!nt)
+                continue;
+            XTIRValue* nv = narrowValue(g, nt, bb);
+            XTIRValueId old = ip.result.valueId;
+            bb.instructions[i] = narrowWithResult(ip, nv);
+            narrowSubstAll(g, old, nv.valueId);
+            [into addObject:@(nv.valueId)];
+            uses[@(nv.valueId)] = uses[@(old)];
+            userOf[@(nv.valueId)] = userOf[@(old)];
+            }
+    // The update ops: a load of an element whose one use is an op whose one use
+    // is a store to an element.
+    BOOL (^onArr)(XTIRInsn*) = ^BOOL(XTIRInsn* ip) {
+        return ip.operands.count && ip.operands[0].kind == XTIROperandKindUse && [bps containsObject:@(ip.operands[0].valueId)];
+    };
+    NSMutableSet<NSNumber*>* upd = [NSMutableSet set];
+    for (XTIRBlock* bb in g.blocks)
+        for (XTIRInsn* ld in bb.instructions)
+            {
+            if (ld.opcode != XTIROpLoad || !ld.result || !onArr(ld))
+                continue;
+            NSNumber* lk = @(ld.result.valueId);
+            XTIRInsn* op = userOf[lk];
+            if (uses[lk].unsignedIntegerValue != 1 || !op || !op.result
+                || !(op.opcode == XTIROpAdd || op.opcode == XTIROpOr || op.opcode == XTIROpAnd || op.opcode == XTIROpXor)
+                || op.result.type.kind != T.kind)
+                continue;
+            NSNumber* ok = @(op.result.valueId);
+            XTIRInsn* stv = userOf[ok];
+            if (uses[ok].unsignedIntegerValue != 1 || !stv || stv.opcode != XTIROpStore || !onArr(stv))
+                continue;
+            [upd addObject:lk];
+            [upd addObject:ok];
+            }
+    // The rewrite, block by block.
+    for (XTIRBlock* bb in g.blocks)
+        {
+        NSMutableArray<XTIRInsn*>* out = [NSMutableArray array];
+        XTIROperand* (^widen)(XTIROperand*, XTIRInsn*) = ^XTIROperand*(XTIROperand* o, XTIRInsn* at) {
+            if (o.kind == XTIROperandKindImmI)
+                return [XTIROperand immIWithType:W value:o.intValue];
+            if (o.kind != XTIROperandKindUse)
+                return o;
+            XTIRValue* ov = [g valueForId:o.valueId];
+            if (!ov || ov.type.kind == W.kind)
+                return o;
+            XTIRValue* xv = narrowValue(g, W, bb);
+            [out addObject:[[XTIRInsn alloc] initWithOpcode:sgn ? XTIROpSExt : XTIROpZExt result:xv operands:@[ o ] dbgLoc:at.dbgLoc]];
+            return [XTIROperand useWithValueId:xv.valueId];
+        };
+        for (XTIRInsn* ip in [bb.instructions copy])
+            {
+            if (ip.opcode == XTIROpLoad && ip.result && onArr(ip))
+                {
+                XTIRValue* old = ip.result;
+                XTIRValue* wide = narrowValue(g, W, bb);
+                [out addObject:narrowWithResult(ip, wide)];
+                if ([upd containsObject:@(old.valueId)])
+                    {
+                    narrowSubstAll(g, old.valueId, wide.valueId);
+                    for (XTIRInsn* q in out)
+                        narrowSubst(q, old.valueId, wide.valueId);
+                    [upd addObject:@(wide.valueId)];
+                    continue;
+                    }
+                // Read back narrowed: the load is 32-bit, a Trunc gives its
+                // users the element.
+                [out addObject:[[XTIRInsn alloc] initWithOpcode:XTIROpTrunc result:old
+                                                       operands:@[ [XTIROperand useWithValueId:wide.valueId] ] dbgLoc:ip.dbgLoc]];
+                continue;
+                }
+            if (ip.result && [upd containsObject:@(ip.result.valueId)])
+                {
+                // The update's op: 32-bit, its other operand widened.
+                NSMutableArray<XTIROperand*>* ops = [NSMutableArray array];
+                for (XTIROperand* o in ip.operands)
+                    {
+                    if (o.kind == XTIROperandKindUse && [upd containsObject:@(o.valueId)])
+                        [ops addObject:o];
+                    else
+                        [ops addObject:widen(o, ip)];
+                    }
+                XTIRValue* wv = narrowValue(g, W, bb);
+                XTIRInsn* nop = narrowWithResult(ip, wv);
+                [nop replaceOperands:ops];
+                XTIRValueId old = ip.result.valueId;
+                [out addObject:nop];
+                narrowSubstAll(g, old, wv.valueId);
+                [upd addObject:@(wv.valueId)];
+                continue;
+                }
+            if (ip.opcode == XTIROpStore && onArr(ip) && ip.operands.count > 1)
+                {
+                XTIROperand* v = ip.operands[1];
+                BOOL already = v.kind == XTIROperandKindUse && [upd containsObject:@(v.valueId)];
+                if (!already)
+                    {
+                    NSMutableArray<XTIROperand*>* ops = [ip.operands mutableCopy];
+                    ops[1] = widen(v, ip);
+                    [ip replaceOperands:ops];
+                    }
+                }
+            [out addObject:ip];
+            }
+        [bb.instructions setArray:out];
+        }
+    }
+
+// The arrw= words for f's narrow array reductions ("<field>:<bytes>:<s|u>" each
+// in words): the field's offset in the block, as arr= gives it. As the port.
++ (NSString*)arrWWordsIn:(XTIRFunction*)f words:(nullable NSString*)words
+    {
+    if (!words.length || !f.paramTypes.count)
+        return @"";
+    XTIRLayout* lay = f.paramTypes[0].pointeeType.layout;
+    if (!lay)
+        return @"";
+    NSMutableString* out = [NSMutableString string];
+    for (NSString* part in [words componentsSeparatedByString:@","])
+        {
+        NSArray<NSString*>* p = [part componentsSeparatedByString:@":"];
+        if (p.count != 3)
+            continue;
+        NSUInteger k = (NSUInteger)p[0].integerValue;
+        if (k >= lay.fieldCount)
+            continue;
+        [out appendFormat:@" arrw=%u:%@%@", [lay fieldOffsetAt:k], p[1], p[2]];
+        }
+    return out;
+    }
+
+/****************************************************************************\
 |* The kernels as the optimiser leaves them (bug 645). A kernel is printed in
 |* the front end, before the code generator's optimiser runs, so it got none
 |* of it: mandelbrot's escape test computed x*x and y*y twice an iteration.
@@ -2635,6 +2910,16 @@ static void gridSubst(XTIRInsn* ip, XTIRValueId from, XTIRValueId to)
         NSNumber* kk = gParRowsK[cls];
         if (kk && [self gridRewrite:kfn K:kk.longLongValue])
             gParXGrid[cls] = kk;
+        }
+    // An array reduction over 8- or 16-bit elements: the kernel works on a
+    // 32-bit copy of the array, which the runtime widens and narrows (#143 3f).
+    // As the port.
+    for (XTIRFunction* kfn in keep)
+        {
+        if (kfn.parKernel == XTIRParKernelNone || ![kfn.name hasPrefix:@"ParImpl$"] || ![kfn.name hasSuffix:@"$run"])
+            continue;
+        NSString* cls = [kfn.name substringToIndex:kfn.name.length - 4];
+        [self narrowArrays:kfn module:module cls:cls];
         }
     XTIROptTargetProfile* prof = [XTIRArm64TargetProfile new];
     XTIROptPipeline* p = [[XTIROptPipeline alloc] initAtLevel:3];
@@ -2896,9 +3181,10 @@ static void gridSubst(XTIRInsn* ip, XTIRValueId from, XTIRValueId to)
             kf = nil;
         NSString* meta = [[[fc footprintWordsIn:f ivarNames:[fc ivarNamesOf:classDecls[fcls] in:classDecls]]
                             stringByAppendingString:[fc costWordsIn:f]]
-                            stringByAppendingString:[[[fc guardWordsIn:f guards:gParGuards[fcls]]
+                            stringByAppendingString:[[[[fc guardWordsIn:f guards:gParGuards[fcls]]
                                                         stringByAppendingString:gParXGrid[fcls]
                                                             ? [NSString stringWithFormat:@" xgrid=%lld", gParXGrid[fcls].longLongValue] : @""]
+                                                        stringByAppendingString:[self arrWWordsIn:f words:gParArrW[fcls]]]
                                                         stringByAppendingString:[fc mergeWordsIn:f redOps:redOps fast:fast]]];
         meta = [meta stringByAppendingString:XTParPackWords(module, f)];
         meta = [meta stringByAppendingString:XTParMatMulWords(f)];
@@ -3194,6 +3480,7 @@ static void gridSubst(XTIRInsn* ip, XTIRValueId from, XTIRValueId to)
     gParGuards = [NSMutableDictionary dictionary];
     gParRowsK = [NSMutableDictionary dictionary];
     gParXGrid = [NSMutableDictionary dictionary];
+    gParArrW = [NSMutableDictionary dictionary];
     gParPairs = [NSMutableDictionary dictionary];
     // The auto blocks (--par-style=auto made them from plain loops) par-check would
     // refuse: demoted to a serial run instead, with a warning (par-auto).

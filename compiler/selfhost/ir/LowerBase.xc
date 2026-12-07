@@ -712,6 +712,7 @@ class ClassInfo
     Map* _parGuards;      // block class -> its guard list, for the header's guard= words
     Map* _parRowsK;       // block class -> its rows' length K, where every row buffer has one (#16)
     Map* _parXGrid;       // block class -> K, where its kernel walks the rows' elements (xgrid=, #16)
+    Map* _parArrW;        // block class -> its narrow array reductions, "<field>:<bytes>:<s|u>" each (#143 3f)
     // f4 writes (step F4): the parity each chunk of the block being checked
     // starts on (-1 when nothing constrains it), and by block class, for the
     // header's pairs= word (Par.pairsOf).

@@ -482,13 +482,15 @@ static BOOL isTranscendental(NSString* callee)
                         }
                     // An array reduction's array (:reduce(op a[])): updated
                     // with 32-bit atomics (arrayCheck), not a captured array.
+                    // An 8- or 16-bit one is 32-bit here already
+                    // (narrowArrays:); a 64-bit one stays on the CPU.
                     if (gParArrWords[@(k)])
                         {
                         XTIRType* pe = i.result.type.pointeeType;
                         if (pe.kind != XTIRTypeKindU32 && pe.kind != XTIRTypeKindI32)
                             {
                             [self because:[NSString stringWithFormat:@"its array reduction (:reduce(op a[])) is over "
-                                                                      @"%u-bit integers, and its GPU version takes 32-bit ones",
+                                                                      @"%u-bit integers, and its GPU version takes 8-, 16- and 32-bit ones",
                                                                       (unsigned)(pe.byteWidth * 8)]];
                             return NO;
                             }
