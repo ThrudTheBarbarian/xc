@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
+#include <pthread.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
@@ -421,14 +422,32 @@ void *_xtc_block_find(void *p);
  * block only its whole elements (#1058). The fast path is the element compare;
  * only an index past the count, or an element wider than the block's, is
  * counted in bytes. */
+/* Whether the 40 bytes h before ptr are a live block's header (#1079). The
+ * magic alone does not say so: a stack array can sit just above a word that
+ * reads as the magic (a register a deeper call saved; this file's own frames
+ * hold the value), with stale words before it where a stride and a count would
+ * be, and a check then read "1 element of <an address> bytes" off it. A live
+ * block also holds a reference and a stride, as Checked.xc's check asks, and
+ * nothing on this thread's live stack is a block: an array there has no
+ * header, whatever the words before it hold. The heap lies below the stack,
+ * so a heap pointer fails the first compare and costs no call. */
+static int xt_is_block(void *ptr, unsigned char *h){
+    unsigned int magic = *(unsigned int *)(h + 32);
+    if (magic != 0x58544F42U && magic != 0x58544F43U) return 0;
+    if (*(unsigned int *)(h + 36) == 0 || *(unsigned long *)h == 0) return 0;
+    unsigned char here = 0;
+    if ((unsigned char *)ptr > &here
+        && (unsigned char *)ptr < (unsigned char *)pthread_get_stackaddr_np(pthread_self())) return 0;
+    return 1;
+}
+
 void _xt_check_bounds(void *ptr, unsigned long index, const char *site, unsigned long size){
     if (!ptr) { XT_MS_CAPTURE(); _xt_trap_bounds(site, ptr, index, size); return; }
     unsigned char *h = (unsigned char *)ptr - 40;   /* XT_HDR; magic +32, stride +0, count +8 — see rt.c */
     /* A block of 64 KB and more is page-aligned and carries the second magic
      * (rt.c's XT_MAGIC_ALIGNED), with the same header: it used to be skipped,
      * so no large array was ever checked. */
-    unsigned int magic = *(unsigned int *)(h + 32);
-    if (magic == 0x58544F42U || magic == 0x58544F43U) {
+    if (xt_is_block(ptr, h)) {
         _xtc_block_note(ptr);
         unsigned long count = *(unsigned long *)(h + 8);
         unsigned long stride = *(unsigned long *)h;
@@ -446,9 +465,8 @@ void _xt_check_bounds(void *ptr, unsigned long index, const char *site, unsigned
     unsigned char *s = (unsigned char *)_xtc_block_find(ptr);
     if (!s) return;
     h = s - 40;
-    magic = *(unsigned int *)(h + 32);
+    if (!xt_is_block(s, h)) return;
     unsigned long stride = *(unsigned long *)h;
-    if ((magic != 0x58544F42U && magic != 0x58544F43U) || !stride) return;
     unsigned long off = (unsigned long)((unsigned char *)ptr - s);
     unsigned long bytes = *(unsigned long *)(h + 8) * stride;
     if (size) {
