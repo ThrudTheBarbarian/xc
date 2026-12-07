@@ -2501,6 +2501,131 @@ String* cxxHeaderFlags(String* root)
 // kernel32.dll is the floor, and the wider `win32-imports.map` rides along —
 // listing a symbol there costs nothing in the binary, because the writer emits
 // a descriptor only for names the program actually references.
+// -Wct-audit (#1040, rule 7): each conditional branch and each memory access
+// through a computed index left in the final code of every `:constantTime`
+// function, one line each on stderr, for review (and for CI to diff). arm64
+// and x86-64. A function's code runs from its label to the next global one.
+// As the reference's ctAudit.
+void ctAudit(DriverOptions* d, IRModule* mod, String* prog, bool arm64)
+{
+    if (d.fe().warningSuppressed(String.withCString("ct-audit")))
+        return;
+    Array* lines = prog.splitOnByte((u8)10);
+    for (u32 f = (u32)0; f < mod.funcs().count(); f = f + (u32)1) {
+        IRFunc* fn = (IRFunc*)mod.funcs().get(f);
+        // A SIMD clone (`name$level`) is the optimiser's, not the source's:
+        // the function it copies is the one listed.
+        if (!fn.constantTime() || fn.name().byteIndexOf(String.withCString("$")) != String.notFound())
+            continue;
+        String* label = String.withCString(arm64 ? "_" : "");
+        label.append(fn.name());
+        label.appendCString(":");
+        u32 at = (u32)$FFFF_FFFF;
+        for (u32 i = (u32)0; i < lines.count() && at == (u32)$FFFF_FFFF; i = i + (u32)1)
+            if (((String*)lines.get(i)).equals(label))
+                at = i;
+        if (at == (u32)$FFFF_FFFF)
+            continue;
+        for (u32 j = at + (u32)1; j < lines.count(); j = j + (u32)1) {
+            String* raw = (String*)lines.get(j);
+            if (ctAuditGlobalLabel(raw))
+                break;
+            String* t = raw.trimmed();
+            if (t.byteLength() == (u32)0)
+                continue;
+            u8 c0 = t.byteAt((u32)0);
+            if (c0 == (u8)46 || c0 == (u8)47 || c0 == (u8)35 || c0 == (u8)59 || t.byteAt(t.byteLength() - (u32)1) == (u8)58)
+                continue;   // a directive, a comment, a local label
+            String* kind = arm64 ? ctAuditArm64(t) : ctAuditX86(t);
+            if (kind != (String*)0)
+                Stdio.error(String.withFormat("xcc: ct-audit: %s: %s: %s\n", fn.name().cString(), kind.cString(), t.cString()));
+        }
+    }
+}
+
+// A label at column 0 that is not a local one (arm64's start with `L`,
+// x86-64's with `.`): the next function's, or data's.
+bool ctAuditGlobalLabel(String* raw)
+{
+    u32 n = raw.byteLength();
+    if (n < (u32)2 || raw.byteAt(n - (u32)1) != (u8)58)
+        return false;
+    u8 c = raw.byteAt((u32)0);
+    return c == (u8)95 || (c >= (u8)97 && c <= (u8)122) || (c >= (u8)65 && c <= (u8)90 && c != (u8)76);
+}
+
+// The mnemonic: the line up to its first space or tab.
+String* ctAuditMnemonic(String* t)
+{
+    u32 n = t.byteLength();
+    u32 i = (u32)0;
+    while (i < n && t.byteAt(i) != (u8)32 && t.byteAt(i) != (u8)9)
+        i = i + (u32)1;
+    return t.substringBytes((u32)0, i);
+}
+
+// The text between the first `[` and the `]` after it, or 0.
+String* ctAuditBracket(String* t)
+{
+    u32 lb = t.byteIndexOf(String.withCString("["));
+    if (lb == String.notFound())
+        return (String*)0;
+    u32 rb = t.byteIndexOf(String.withCString("]"), lb);
+    if (rb == String.notFound())
+        return (String*)0;
+    return t.substringBytes(lb + (u32)1, rb - lb - (u32)1);
+}
+
+String* ctAuditArm64(String* t)
+{
+    String* mn = ctAuditMnemonic(t);
+    if (mn.hasPrefix(String.withCString("b.")) || mn.equals(String.withCString("cbz")) || mn.equals(String.withCString("cbnz"))
+        || mn.equals(String.withCString("tbz")) || mn.equals(String.withCString("tbnz")))
+        return t.byteIndexOf(String.withCString("_dit_")) != String.notFound()
+               ? String.withCString("conditional branch on the CPU (the FEAT_DIT guard)")
+               : String.withCString("conditional branch");
+    if (!mn.hasPrefix(String.withCString("ld")) && !mn.hasPrefix(String.withCString("st")))
+        return (String*)0;
+    String* inner = ctAuditBracket(t);
+    if (inner == (String*)0)
+        return (String*)0;
+    u32 c = inner.byteIndexOf(String.withCString(","));
+    if (c == String.notFound())
+        return (String*)0;
+    String* second = inner.substringFromByte(c + (u32)1).trimmed();
+    if (second.byteLength() >= (u32)2 && (second.byteAt((u32)0) == (u8)120 || second.byteAt((u32)0) == (u8)119)
+        && second.byteAt((u32)1) >= (u8)48 && second.byteAt((u32)1) <= (u8)57)
+        return String.withCString("memory access at a computed index");
+    return (String*)0;
+}
+
+String* ctAuditX86(String* t)
+{
+    String* mn = ctAuditMnemonic(t);
+    if (mn.byteLength() > (u32)1 && mn.byteAt((u32)0) == (u8)106 && !mn.equals(String.withCString("jmp")))
+        return String.withCString("conditional branch");
+    // lea computes an address and reads nothing.
+    if (mn.equals(String.withCString("lea")))
+        return (String*)0;
+    String* inner = ctAuditBracket(t);
+    if (inner == (String*)0)
+        return (String*)0;
+    if (inner.byteIndexOf(String.withCString("*")) != String.notFound())
+        return String.withCString("memory access at a computed index");
+    // `base + index`: two registers added.
+    Array* parts = inner.splitOnByte((u8)43);
+    u32 regs = (u32)0;
+    for (u32 i = (u32)0; i < parts.count(); i = i + (u32)1) {
+        String* p = ((String*)parts.get(i)).trimmed();
+        if (p.byteLength() >= (u32)2 && (p.byteAt((u32)0) == (u8)114 || p.byteAt((u32)0) == (u8)101)
+            && !p.equals(String.withCString("rip")) && p.byteAt((u32)1) >= (u8)97 && p.byteAt((u32)1) <= (u8)122)
+            regs = regs + (u32)1;
+        else if (p.byteLength() >= (u32)2 && p.byteAt((u32)0) == (u8)114 && p.byteAt((u32)1) >= (u8)48 && p.byteAt((u32)1) <= (u8)57)
+            regs = regs + (u32)1;
+    }
+    return regs >= (u32)2 ? String.withCString("memory access at a computed index") : (String*)0;
+}
+
 void emitWin64(DriverOptions* d, IRModule* mod)
 {
     OptProfile* pw = OptProfile.forTarget(String.withCString("win64"));
@@ -2960,6 +3085,8 @@ void emitX86_64(DriverOptions* d, IRModule* mod)
     be.setBuildFma(!px.simdDispatch() && px.vectorLaneBytes() >= (u32)32);
     be.setBuildAvx512(!px.simdDispatch() && px.vectorLaneBytes() >= (u32)64);
     String* prog = be.assembly(mod);
+    if (!be.failed())
+        ctAudit(d, mod, prog, false);
     if (be.failed()) {
         String* list = String.withCString("");
         for (u32 k = (u32)0; k < be.missing().count(); k = k + (u32)1) {
@@ -6636,6 +6763,8 @@ void emitModule(DriverOptions* d, IRModule* mod)
     be.setMatMulSelect(d.targetRow().matmul() != (String*)0 && d.targetRow().matmul().equals(String.withCString("sme")));
     be.setThreadSafeArcOverride(d.fe().threadSafeArc());
     String* prog = be.assembly(mod);
+    if (!be.failed())
+        ctAudit(d, mod, prog, true);
     if (be.failed()) {
         Stdio.printf("xcc: %s: unsupported: %s\n", d.fe().input().cString(),
                      be.why() == 0 ? "?" : be.why().cString());
@@ -7802,6 +7931,9 @@ void capabilityUsage(void)
     Stdio.printf("                             (#goal in a file overrides it, :goal(...) both)\n");
     Stdio.printf("  -Wpar-auto                 Say what --par-style lifted and what it left\n");
     Stdio.printf("                             as loops, and which loops run as SIMD lanes\n");
+    Stdio.printf("  -Wct-audit                 List each conditional branch and computed-index\n");
+    Stdio.printf("                             memory access left in a :constantTime function\n");
+    Stdio.printf("                             (arm64 and x86-64)\n");
     Stdio.printf("  -Wpar-fields               For each array of structs a par block or lifted\n");
     Stdio.printf("                             loop uses: the fields it reads and writes, and\n");
     Stdio.printf("                             whether a GPU copy of only those would move less\n");
@@ -8439,6 +8571,10 @@ bool parseCapabilityFlag(DriverOptions* d, u32* ip, u32 argc)
     }
     if (a.equals(String.withCString("-Wpar-auto"))) {
         d.fe().enableWarning(String.withCString("par-auto"));
+        *ip = i + (u32)1; return true;
+    }
+    if (a.equals(String.withCString("-Wct-audit"))) {
+        d.fe().enableWarning(String.withCString("ct-audit"));
         *ip = i + (u32)1; return true;
     }
     if (a.equals(String.withCString("-Wpar-fields"))) {
