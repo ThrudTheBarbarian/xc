@@ -32,6 +32,7 @@ export default {
 				{ label: 'UXOutlineView', slug: 'compiler/api/uxkit/uxoutlineview' },
 				{ label: 'UXPopUpButton', slug: 'compiler/api/uxkit/uxpopupbutton' },
 				{ label: 'UXProgressBar', slug: 'compiler/api/uxkit/uxprogressbar' },
+				{ label: 'UXQRView', slug: 'compiler/api/uxkit/uxqrview' },
 				{ label: 'UXRadioButton', slug: 'compiler/api/uxkit/uxradiobutton' },
 				{ label: 'UXRadioGroup', slug: 'compiler/api/uxkit/uxradiogroup' },
 				{ label: 'UXResponder', slug: 'compiler/api/uxkit/uxresponder' },
