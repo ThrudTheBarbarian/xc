@@ -478,8 +478,14 @@
         {
         retainPairsAtJoins(fn);
         retainPairsIn(fn);
-        deadStoresIn(fn);
-        writeOnlyLocalsIn(fn);
+        // A `:constantTime` function keeps every store (#1040, rule 3): a
+        // wipe of a key buffer nothing reads again is exactly what these two
+        // would remove.
+        if (!fn.constantTime())
+            {
+            deadStoresIn(fn);
+            writeOnlyLocalsIn(fn);
+            }
         // Each sweep reads the use counts as they stood when it began. They
         // are built once and then kept: what a sweep removed leaves the
         // counts before the next one (faDropUses), which is what rebuilding

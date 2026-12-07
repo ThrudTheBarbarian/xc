@@ -530,8 +530,13 @@ static void XTIRDCEForward(XTIRFunction* fn, XTIRValueId old, XTIROperand* to)
     {
     [self retainPairsAtJoins:fn];
     [self retainPairsIn:fn];
-    [self deadStoresIn:fn];
-    [self writeOnlyLocalsIn:fn];
+    // A `:constantTime` function keeps every store (#1040, rule 3). As the
+    // port.
+    if (!fn.constantTime)
+        {
+        [self deadStoresIn:fn];
+        [self writeOnlyLocalsIn:fn];
+        }
     BOOL changed = YES;
     while (changed)
         {
