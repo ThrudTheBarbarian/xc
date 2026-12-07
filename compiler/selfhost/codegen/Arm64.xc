@@ -2767,7 +2767,26 @@ class Arm64
         // reference, so 0 can only mean "already dying"; release has always had
         // the mirror-image guard, and this makes the pair symmetric.
         _out.appendCString("    ldur w17, [x16, #-4]\n");
+        // A count with its top two bits set forwards to an owner (#636): an
+        // instance held inside another, or an array element. Out of line,
+        // the object becomes the owner (its header holds the distance back
+        // at -8) and the tests run again on its count, so the owner is
+        // retained. x15 to x17 only, and no call. As the reference.
+        String* again = labelFor(String.withCString("retain_again"), lbl);
+        String* fwd = labelFor(String.withCString("retain_fwd"), lbl);
+        _out.appendFormat("%s:\n", again.cString());
         _out.appendFormat("    cbz w17, %s\n", done.cString());
+        _out.appendCString("    and w15, w17, w17, lsl #1\n");
+        _out.appendFormat("    tbnz w15, #31, %s\n", fwd.cString());
+        {
+            String* hot = _out;
+            _out = String.withCString("");
+            _out.appendFormat("%s:\n", fwd.cString());
+            _out.appendCString("    ldur w15, [x16, #-8]\n    sub x16, x16, x15\n    ldur w17, [x16, #-4]\n");
+            _out.appendFormat("    b %s\n", again.cString());
+            _coldStubs.append(_out);
+            _out = hot;
+        }
         // A 32-bit refcount four bytes before the object. A 16-bit one
         // WRAPPED at 65,536 and freed live objects (bugs 025, 079); an 8-bit count
         // saturated at 255, so an object retained more than 255 times could
@@ -2811,6 +2830,25 @@ class Arm64
         _out.appendFormat("    cbz x0, %s\n", done.cString());
         _out.appendCString("    cmp x0, #0x10000\n");
         _out.appendFormat("    b.lo %s\n", done.cString());
+        // A forwarding count (#636): out of line, the object becomes its
+        // owner and the test runs again, so the owner is released. The plain
+        // path reads the count anyway; the atomic one reads it first here.
+        // As the reference.
+        String* again = labelFor(String.withCString("release_again"), lbl);
+        String* fwd = labelFor(String.withCString("release_fwd"), lbl);
+        _out.appendFormat("%s:\n", again.cString());
+        _out.appendCString("    ldur w17, [x0, #-4]\n");
+        _out.appendCString("    and w15, w17, w17, lsl #1\n");
+        _out.appendFormat("    tbnz w15, #31, %s\n", fwd.cString());
+        {
+            String* hot = _out;
+            _out = String.withCString("");
+            _out.appendFormat("%s:\n", fwd.cString());
+            _out.appendCString("    ldur w15, [x0, #-8]\n    sub x0, x0, x15\n");
+            _out.appendFormat("    b %s\n", again.cString());
+            _coldStubs.append(_out);
+            _out = hot;
+        }
         if (_atomicArc) {
             // Atomic decrement, and the dealloc decision comes from the value
             // THIS thread took the count down from — LDADDAL returns the OLD
@@ -2840,7 +2878,6 @@ class Arm64
                 _out.appendFormat("    cbnz w17, %s\n", done.cString());
             }
         } else {
-            _out.appendCString("    ldur w17, [x0, #-4]\n");
             _out.appendCString("    subs w17, w17, #1\n");
             _out.appendCString("    stur w17, [x0, #-4]\n");
             _out.appendFormat("    b.ne %s\n", done.cString());

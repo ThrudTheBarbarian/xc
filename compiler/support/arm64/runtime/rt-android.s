@@ -2139,12 +2139,9 @@ _xtc_weak_unregister:                   // @_xtc_weak_unregister
 	.type	_xtc_fwd_init,@function
 _xtc_fwd_init:                          // @_xtc_fwd_init
 // %bb.0:
-	sub	x9, x0, x1
-	mov	w8, #20294                      // =0x4f46
-	lsr	x9, x9, #3
-	movk	w8, #22612, lsl #16
-	orr	w9, w9, #0xc0000000
-	stp	w8, w9, [x0, #-8]
+	mov	w8, #-536870912                 // =0xe0000000
+	sub	w9, w0, w1
+	stp	w9, w8, [x0, #-8]
 	ret
 .Lrt_func_end47:
 	.size	_xtc_fwd_init, .Lrt_func_end47-_xtc_fwd_init
@@ -2156,18 +2153,15 @@ _xtc_fwd_init_n:                        // @_xtc_fwd_init_n
 // %bb.0:
 	cbz	x1, .Lrt_BB48_3
 // %bb.1:
-	mov	w10, #20294                     // =0x4f46
 	mov	x8, xzr
-	sub	x9, x0, x3
-	movk	w10, #22612, lsl #16
+	sub	w9, w0, w3
+	mov	w10, #-536870912                // =0xe0000000
 .Lrt_BB48_2:                               // =>This Inner Loop Header: Depth=1
-	add	x11, x9, x8
+	add	w11, w9, w8
 	add	x12, x0, x8
 	subs	x1, x1, #1
-	lsr	x11, x11, #3
 	add	x8, x8, x2
-	orr	w11, w11, #0xc0000000
-	stp	w10, w11, [x12, #-8]
+	stp	w11, w10, [x12, #-8]
 	b.ne	.Lrt_BB48_2
 .Lrt_BB48_3:
 	ret
@@ -2180,35 +2174,41 @@ _xtc_fwd_init_n:                        // @_xtc_fwd_init_n
 _xtc_retain_fwd:                        // @_xtc_retain_fwd
 // %bb.0:
 	mov	w8, #256                        // =0x100
-                                        // implicit-def: $x9
+                                        // implicit-def: $x1
 .Lrt_BB49_1:                               // =>This Inner Loop Header: Depth=1
-	ldur	w10, [x0, #-4]
-	lsr	w11, w10, #30
-	cmp	w11, #2
-	csel	x9, x9, x0, hi
-	cmp	w11, #3
-	b.lo	.Lrt_BB49_4
+	ldur	w9, [x0, #-4]
+	lsr	w9, w9, #30
+	cmp	w9, #3
+	b.lo	.Lrt_BB49_3
 // %bb.2:                               //   in Loop: Header=BB49_1 Depth=1
-	and	x10, x10, #0x3fffffff
+	ldur	w10, [x0, #-8]
+	sub	x0, x0, x10
+	cmp	w9, #2
+	b.hi	.Lrt_BB49_4
+	b	.Lrt_BB49_6
+.Lrt_BB49_3:                               //   in Loop: Header=BB49_1 Depth=1
+	mov	x1, x0
+	cmp	w9, #2
+	b.ls	.Lrt_BB49_6
+.Lrt_BB49_4:                               //   in Loop: Header=BB49_1 Depth=1
 	subs	w8, w8, #1
-	sub	x0, x0, x10, lsl #3
 	b.ne	.Lrt_BB49_1
-// %bb.3:
+// %bb.5:
 	ldur	w8, [x0, #-4]
-	cbnz	w8, .Lrt_BB49_5
-	b	.Lrt_BB49_7
-.Lrt_BB49_4:
-	mov	x0, x9
+	cbnz	w8, .Lrt_BB49_7
+	b	.Lrt_BB49_9
+.Lrt_BB49_6:
+	mov	x0, x1
 	ldur	w8, [x0, #-4]
-	cbz	w8, .Lrt_BB49_7
-.Lrt_BB49_5:
+	cbz	w8, .Lrt_BB49_9
+.Lrt_BB49_7:
 	sub	x8, x0, #4
-.Lrt_BB49_6:                               // =>This Inner Loop Header: Depth=1
+.Lrt_BB49_8:                               // =>This Inner Loop Header: Depth=1
 	ldxr	w9, [x8]
 	add	w9, w9, #1
 	stlxr	w10, w9, [x8]
-	cbnz	w10, .Lrt_BB49_6
-.Lrt_BB49_7:
+	cbnz	w10, .Lrt_BB49_8
+.Lrt_BB49_9:
 	ret
 .Lrt_func_end49:
 	.size	_xtc_retain_fwd, .Lrt_func_end49-_xtc_retain_fwd
@@ -2219,39 +2219,45 @@ _xtc_retain_fwd:                        // @_xtc_retain_fwd
 _xtc_release_fwd:                       // @_xtc_release_fwd
 // %bb.0:
 	mov	w8, #256                        // =0x100
-                                        // implicit-def: $x9
+                                        // implicit-def: $x1
 .Lrt_BB50_1:                               // =>This Inner Loop Header: Depth=1
-	ldur	w10, [x0, #-4]
-	lsr	w11, w10, #30
-	cmp	w11, #2
-	csel	x9, x9, x0, hi
-	cmp	w11, #3
-	b.lo	.Lrt_BB50_4
+	ldur	w9, [x0, #-4]
+	lsr	w9, w9, #30
+	cmp	w9, #3
+	b.lo	.Lrt_BB50_3
 // %bb.2:                               //   in Loop: Header=BB50_1 Depth=1
-	and	x10, x10, #0x3fffffff
+	ldur	w10, [x0, #-8]
+	sub	x0, x0, x10
+	cmp	w9, #2
+	b.hi	.Lrt_BB50_4
+	b	.Lrt_BB50_6
+.Lrt_BB50_3:                               //   in Loop: Header=BB50_1 Depth=1
+	mov	x1, x0
+	cmp	w9, #2
+	b.ls	.Lrt_BB50_6
+.Lrt_BB50_4:                               //   in Loop: Header=BB50_1 Depth=1
 	subs	w8, w8, #1
-	sub	x0, x0, x10, lsl #3
 	b.ne	.Lrt_BB50_1
-// %bb.3:
+// %bb.5:
 	ldur	w8, [x0, #-4]
-	cbnz	w8, .Lrt_BB50_5
-	b	.Lrt_BB50_9
-.Lrt_BB50_4:
-	mov	x0, x9
+	cbnz	w8, .Lrt_BB50_7
+	b	.Lrt_BB50_11
+.Lrt_BB50_6:
+	mov	x0, x1
 	ldur	w8, [x0, #-4]
-	cbz	w8, .Lrt_BB50_9
-.Lrt_BB50_5:
+	cbz	w8, .Lrt_BB50_11
+.Lrt_BB50_7:
 	sub	x8, x0, #4
-.Lrt_BB50_6:                               // =>This Inner Loop Header: Depth=1
+.Lrt_BB50_8:                               // =>This Inner Loop Header: Depth=1
 	ldaxr	w9, [x8]
 	subs	w9, w9, #1
 	stlxr	w10, w9, [x8]
-	cbnz	w10, .Lrt_BB50_6
-// %bb.7:
-	b.ne	.Lrt_BB50_9
-// %bb.8:
+	cbnz	w10, .Lrt_BB50_8
+// %bb.9:
+	b.ne	.Lrt_BB50_11
+// %bb.10:
 	b	_xtc_dealloc
-.Lrt_BB50_9:
+.Lrt_BB50_11:
 	ret
 .Lrt_func_end50:
 	.size	_xtc_release_fwd, .Lrt_func_end50-_xtc_release_fwd
@@ -2264,101 +2270,105 @@ _xtc_weak_register:                     // @_xtc_weak_register
 	str	x30, [sp, #-64]!                // 8-byte Folded Spill
 	stp	x20, x19, [sp, #48]             // 16-byte Folded Spill
 	mov	x20, x1
+	cmp	x1, #16, lsl #12                // =65536
 	mov	x19, x0
 	stp	x24, x23, [sp, #16]             // 16-byte Folded Spill
 	stp	x22, x21, [sp, #32]             // 16-byte Folded Spill
-	cbz	x1, .Lrt_BB51_6
+	b.lo	.Lrt_BB51_8
 // %bb.1:
-	mov	w9, #20303                      // =0x4f4f
-	ldur	w8, [x20, #-8]
-	movk	w9, #22612, lsl #16
-	sub	w9, w9, #9
-	cmp	w8, w9
-	b.ne	.Lrt_BB51_6
+	ldur	w8, [x20, #-4]
+	lsr	w8, w8, #30
+	cmp	w8, #3
+	b.lo	.Lrt_BB51_8
 // %bb.2:
 	mov	w8, #256                        // =0x100
-                                        // implicit-def: $x9
-.Lrt_BB51_3:                               // =>This Inner Loop Header: Depth=1
-	ldur	w10, [x20, #-4]
-	lsr	w11, w10, #30
-	cmp	w11, #2
-	csel	x9, x9, x20, hi
-	cmp	w11, #3
-	b.lo	.Lrt_BB51_5
-// %bb.4:                               //   in Loop: Header=BB51_3 Depth=1
-	and	x10, x10, #0x3fffffff
+                                        // implicit-def: $x0
+	b	.Lrt_BB51_5
+.Lrt_BB51_3:                               //   in Loop: Header=BB51_5 Depth=1
+	mov	x0, x20
+	cmp	w9, #2
+	b.ls	.Lrt_BB51_7
+.Lrt_BB51_4:                               //   in Loop: Header=BB51_5 Depth=1
 	subs	w8, w8, #1
-	sub	x20, x20, x10, lsl #3
-	b.ne	.Lrt_BB51_3
-	b	.Lrt_BB51_6
-.Lrt_BB51_5:
-	mov	x20, x9
-.Lrt_BB51_6:
+	b.eq	.Lrt_BB51_8
+.Lrt_BB51_5:                               // =>This Inner Loop Header: Depth=1
+	ldur	w9, [x20, #-4]
+	lsr	w9, w9, #30
+	cmp	w9, #3
+	b.lo	.Lrt_BB51_3
+// %bb.6:                               //   in Loop: Header=BB51_5 Depth=1
+	ldur	w10, [x20, #-8]
+	sub	x20, x20, x10
+	cmp	w9, #2
+	b.hi	.Lrt_BB51_4
+.Lrt_BB51_7:
+	mov	x20, x0
+.Lrt_BB51_8:
 	adrp	x22, _xt_threads_active
 	ldr	w8, [x22, :lo12:_xt_threads_active]
-	cbz	w8, .Lrt_BB51_8
-// %bb.7:
+	cbz	w8, .Lrt_BB51_10
+// %bb.9:
 	adrp	x0, xt_rt_mtx
 	add	x0, x0, :lo12:xt_rt_mtx
 	bl	pthread_mutex_lock
-.Lrt_BB51_8:
+.Lrt_BB51_10:
 	mov	x8, x19
 	ldr	x9, [x8, #-16]!
-	cbz	x9, .Lrt_BB51_13
-// %bb.9:
+	cbz	x9, .Lrt_BB51_15
+// %bb.11:
 	ldr	x10, [x9]
 	cmp	x10, x19
-	b.ne	.Lrt_BB51_12
-// %bb.10:
+	b.ne	.Lrt_BB51_14
+// %bb.12:
 	ldur	x10, [x19, #-8]
 	str	x10, [x9]
-	cbz	x10, .Lrt_BB51_12
-// %bb.11:
+	cbz	x10, .Lrt_BB51_14
+// %bb.13:
 	stur	x9, [x10, #-16]
-.Lrt_BB51_12:
+.Lrt_BB51_14:
 	stp	xzr, xzr, [x8]
-.Lrt_BB51_13:
-	cbz	x20, .Lrt_BB51_19
-// %bb.14:
+.Lrt_BB51_15:
+	cbz	x20, .Lrt_BB51_21
+// %bb.16:
 	ldur	w8, [x20, #-8]
 	mov	w10, #20302                     // =0x4f4e
 	movk	w10, #22612, lsl #16
 	and	w9, w8, #0xfffffffe
 	cmp	w9, w10
-	b.eq	.Lrt_BB51_24
-// %bb.15:
+	b.eq	.Lrt_BB51_26
+// %bb.17:
 	mov	w8, #20290                      // =0x4f42
 	movk	w8, #22612, lsl #16
 	cmp	w9, w8
-	b.ne	.Lrt_BB51_19
-// %bb.16:
+	b.ne	.Lrt_BB51_21
+// %bb.18:
 	sub	x21, x20, #16
-	cbnz	x21, .Lrt_BB51_20
-.Lrt_BB51_17:
+	cbnz	x21, .Lrt_BB51_22
+.Lrt_BB51_19:
 	ldr	w8, [x22, :lo12:_xt_threads_active]
-	cbnz	w8, .Lrt_BB51_23
-.Lrt_BB51_18:
+	cbnz	w8, .Lrt_BB51_25
+.Lrt_BB51_20:
 	ldp	x20, x19, [sp, #48]             // 16-byte Folded Reload
 	ldp	x22, x21, [sp, #32]             // 16-byte Folded Reload
 	ldp	x24, x23, [sp, #16]             // 16-byte Folded Reload
 	ldr	x30, [sp], #64                  // 8-byte Folded Reload
 	ret
-.Lrt_BB51_19:
+.Lrt_BB51_21:
 	mov	x21, xzr
-	cbz	x21, .Lrt_BB51_17
-.Lrt_BB51_20:
+	cbz	x21, .Lrt_BB51_19
+.Lrt_BB51_22:
 	ldr	x8, [x21]
 	mov	x9, x19
 	str	x8, [x9, #-8]!
 	stur	x21, [x9, #-8]
-	cbz	x8, .Lrt_BB51_22
-// %bb.21:
+	cbz	x8, .Lrt_BB51_24
+// %bb.23:
 	stur	x9, [x8, #-16]
-.Lrt_BB51_22:
+.Lrt_BB51_24:
 	ldr	w8, [x22, :lo12:_xt_threads_active]
 	str	x19, [x21]
-	cbz	w8, .Lrt_BB51_18
-.Lrt_BB51_23:
+	cbz	w8, .Lrt_BB51_20
+.Lrt_BB51_25:
 	ldp	x20, x19, [sp, #48]             // 16-byte Folded Reload
 	adrp	x0, xt_rt_mtx
 	add	x0, x0, :lo12:xt_rt_mtx
@@ -2366,16 +2376,16 @@ _xtc_weak_register:                     // @_xtc_weak_register
 	ldp	x24, x23, [sp, #16]             // 16-byte Folded Reload
 	ldr	x30, [sp], #64                  // 8-byte Folded Reload
 	b	pthread_mutex_unlock
-.Lrt_BB51_24:
+.Lrt_BB51_26:
 	mov	w23, #20303                     // =0x4f4f
 	movk	w23, #22612, lsl #16
 	cmp	w8, w23
-	b.ne	.Lrt_BB51_30
-// %bb.25:
+	b.ne	.Lrt_BB51_32
+// %bb.27:
 	adrp	x8, xt_wtab_cap
 	ldr	x8, [x8, :lo12:xt_wtab_cap]
-	cbz	x8, .Lrt_BB51_37
-// %bb.26:
+	cbz	x8, .Lrt_BB51_39
+// %bb.28:
 	lsr	x9, x20, #3
 	mov	w10, #54459                     // =0xd4bb
 	sub	x8, x8, #1
@@ -2388,7 +2398,7 @@ _xtc_weak_register:                     // @_xtc_weak_register
 	adrp	x9, xt_wtab
 	ldr	x9, [x9, :lo12:xt_wtab]
 	and	x10, x8, x10
-.Lrt_BB51_27:                              // =>This Inner Loop Header: Depth=1
+.Lrt_BB51_29:                              // =>This Inner Loop Header: Depth=1
 	add	x13, x9, x10, lsl #4
 	add	x15, x10, #1
 	and	x15, x15, x8
@@ -2401,38 +2411,38 @@ _xtc_weak_register:                     // @_xtc_weak_register
 	csel	w14, wzr, w16, eq
 	csel	x10, x10, x15, eq
 	csel	x12, x13, x12, eq
-	tbnz	w14, #0, .Lrt_BB51_27
-// %bb.28:
-	cbz	x12, .Lrt_BB51_31
-.Lrt_BB51_29:
-	ldr	x21, [x12, #8]
-	cbnz	x21, .Lrt_BB51_20
-	b	.Lrt_BB51_17
-.Lrt_BB51_30:
-	mov	x12, xzr
-	cbnz	x12, .Lrt_BB51_29
+	tbnz	w14, #0, .Lrt_BB51_29
+// %bb.30:
+	cbz	x12, .Lrt_BB51_33
 .Lrt_BB51_31:
+	ldr	x21, [x12, #8]
+	cbnz	x21, .Lrt_BB51_22
+	b	.Lrt_BB51_19
+.Lrt_BB51_32:
+	mov	x12, xzr
+	cbnz	x12, .Lrt_BB51_31
+.Lrt_BB51_33:
 	adrp	x24, xt_wcell_free
 	ldr	x8, [x24, :lo12:xt_wcell_free]
-	cbnz	x8, .Lrt_BB51_36
-// %bb.32:
+	cbnz	x8, .Lrt_BB51_38
+// %bb.34:
 	mov	w0, #512                        // =0x200
 	mov	w1, #8                          // =0x8
 	bl	calloc
-	cbz	x0, .Lrt_BB51_38
-// %bb.33:
+	cbz	x0, .Lrt_BB51_40
+// %bb.35:
 	mov	x8, xzr
-.Lrt_BB51_34:                              // =>This Inner Loop Header: Depth=1
+.Lrt_BB51_36:                              // =>This Inner Loop Header: Depth=1
 	add	x9, x0, x8
 	add	x8, x8, #8
 	add	x10, x9, #8
 	cmp	x8, #4088
 	str	x10, [x9]
-	b.ne	.Lrt_BB51_34
-// %bb.35:
+	b.ne	.Lrt_BB51_36
+// %bb.37:
 	str	xzr, [x0, #4088]
 	str	x0, [x24, :lo12:xt_wcell_free]
-.Lrt_BB51_36:
+.Lrt_BB51_38:
 	ldr	x21, [x24, :lo12:xt_wcell_free]
 	mov	x0, x20
 	ldr	x8, [x21]
@@ -2441,13 +2451,13 @@ _xtc_weak_register:                     // @_xtc_weak_register
 	str	xzr, [x21]
 	bl	xt_wtab_put
 	stur	w23, [x20, #-8]
-	cbnz	x21, .Lrt_BB51_20
-	b	.Lrt_BB51_17
-.Lrt_BB51_37:
+	cbnz	x21, .Lrt_BB51_22
+	b	.Lrt_BB51_19
+.Lrt_BB51_39:
 	mov	x12, xzr
-	cbnz	x12, .Lrt_BB51_29
-	b	.Lrt_BB51_31
-.Lrt_BB51_38:
+	cbnz	x12, .Lrt_BB51_31
+	b	.Lrt_BB51_33
+.Lrt_BB51_40:
 	adrp	x8, :got:stderr
 	adrp	x0, .Lrt_.str.13
 	add	x0, x0, :lo12:.Lrt_.str.13

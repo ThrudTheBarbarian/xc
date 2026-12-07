@@ -11,6 +11,8 @@
 //   T3  the last release through an inner header frees the owner (its
 //       dealloc runs once)
 //   T4  a weak pointer to an inner instance is zeroed when the owner goes
+//   T5  the compiler's own inline retain and release on a strong local that
+//       holds an inner instance count the owner (stage 2)
 #import "Stdio.xc"
 
 void _xtc_fwd_init(pointer p, pointer owner);
@@ -65,6 +67,15 @@ i32 main(void)
     Stdio.printf("T2 array %u", countOf((pointer)arr));
     _xtc_release_fwd((pointer)((u64)arr + (u64)56));
     Stdio.printf(" %u\n", countOf((pointer)arr));
+
+    // T5: a strong local holding the inner instance: its inline retain
+    // raises the box's count, and its release at the end of the scope
+    // brings it back.
+        {
+        Box* q = (Box*)deep;
+        Stdio.printf("T5 %u %u", countOf(base), q != nil ? (u32)1 : (u32)0);
+        }
+    Stdio.printf(" %u\n", countOf(base));
 
     // T4 (set up here): a weak slot naming deep; T3: hand the box's only
     // reference to deep, drop b's own, then release through deep.

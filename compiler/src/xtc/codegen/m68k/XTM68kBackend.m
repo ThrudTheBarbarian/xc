@@ -3964,8 +3964,13 @@ static NSString* m68kRefusePredicate(int p, NSString* dflt)
         [out appendFormat:@"\tbcs\t.Lrt%d\n", n];
         // Zero means "already dying" — see the arm64 back end. Retaining an
         // object whose dealloc is running relaunches dealloc (bug 038).
+        // A count of exactly $C000 forwards to an owner (#636), the distance
+        // back at -8: a0 becomes the owner and the tests run again on its
+        // count. As the port.
+        [out appendFormat:@".Lrtg%d:\n", n];
         [out appendString:@"\tmove.w\t-2(a0),d1\n"];
         [out appendFormat:@"\tbeq\t.Lrt%d\n", n];
+        [out appendFormat:@"\tcmp.w\t#$C000,d1\n\tbne.s\t.Lrtc%d\n\tsuba.l\t-8(a0),a0\n\tbra.s\t.Lrtg%d\n.Lrtc%d:\n", n, n, n];
         // The count saturates at $FFFF rather than wrapping to 0, which would
         // free the object while it is still referenced (bug 261): an addq
         // that carries out of $FFFF leaves zero, and the store is skipped.
@@ -3985,7 +3990,12 @@ static NSString* m68kRefusePredicate(int p, NSString* dflt)
         // A saturated count ($FFFF) is left alone: once retain stopped
         // counting, the true number of references is unknown, so the object
         // is leaked rather than freed while it may still be in use (bug 261).
-        [out appendString:@"\tmove.w\t-2(a0),d1\n\tcmp.w\t#$FFFF,d1\n"];
+        // A forwarding count (#636): a0 becomes the owner and the test runs
+        // again, so the owner is released. As the port.
+        [out appendFormat:@".Lrlg%d:\n", n];
+        [out appendString:@"\tmove.w\t-2(a0),d1\n"];
+        [out appendFormat:@"\tcmp.w\t#$C000,d1\n\tbne.s\t.Lrlc%d\n\tsuba.l\t-8(a0),a0\n\tbra.s\t.Lrlg%d\n.Lrlc%d:\n", n, n, n];
+        [out appendString:@"\tcmp.w\t#$FFFF,d1\n"];
         [out appendFormat:@"\tbeq\t.Lrl%d\n", n];
         [out appendString:@"\tsubq.w\t#1,d1\n\tmove.w\td1,-2(a0)\n"];
         [out appendFormat:@"\tbne\t.Lrl%d\n", n];

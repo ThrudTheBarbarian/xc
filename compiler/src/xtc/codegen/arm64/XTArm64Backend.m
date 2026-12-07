@@ -7819,7 +7819,18 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             // one reference, so 0 can only mean "already dying", and release has
             // always had the mirror-image guard. This makes the pair symmetric.
             [ctx.out appendString:@"    ldur w17, [x16, #-4]\n"];
+            // A count with its top two bits set forwards to an owner (#636): an
+            // instance held inside another, or an array element. Out of line,
+            // the object becomes the owner (its header holds the distance back
+            // at -8) and the tests run again on its count, so the owner is
+            // retained. x15 to x17 only, and no call. As the port.
+            [ctx.out appendFormat:@".L%@_retain_again_%lu:\n", fnl, (unsigned long)lbl];
             [ctx.out appendFormat:@"    cbz w17, .L%@_retain_done_%lu\n", fnl, (unsigned long)lbl];
+            [ctx.out appendString:@"    and w15, w17, w17, lsl #1\n"];
+            [ctx.out appendFormat:@"    tbnz w15, #31, .L%@_retain_fwd_%lu\n", fnl, (unsigned long)lbl];
+            [ctx.coldStubs appendFormat:@".L%@_retain_fwd_%lu:\n", fnl, (unsigned long)lbl];
+            [ctx.coldStubs appendString:@"    ldur w15, [x16, #-8]\n    sub x16, x16, x15\n    ldur w17, [x16, #-4]\n"];
+            [ctx.coldStubs appendFormat:@"    b .L%@_retain_again_%lu\n", fnl, (unsigned long)lbl];
             // 32-bit refcount at obj-4, matching the allocator's 40-byte header
             // in src/xtc/support-src/rt.c. It was 16-bit at obj-2, and a u16
             // WRAPS at 65,536 — bugs 025 and 079 were both an object freed
@@ -7873,6 +7884,17 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             // and non-heap addresses are not refcounted heap objects.
             [ctx.out appendString:@"    cmp x0, #0x10000\n"];
             [ctx.out appendFormat:@"    b.lo .L%@_release_done_%lu\n", fnl, (unsigned long)lbl];
+            // A forwarding count (#636): out of line, the object becomes its
+            // owner and the test runs again, so the owner is released. The
+            // plain path reads the count anyway; the atomic one reads it first
+            // here. As the port.
+            [ctx.out appendFormat:@".L%@_release_again_%lu:\n", fnl, (unsigned long)lbl];
+            [ctx.out appendString:@"    ldur w17, [x0, #-4]\n"];
+            [ctx.out appendString:@"    and w15, w17, w17, lsl #1\n"];
+            [ctx.out appendFormat:@"    tbnz w15, #31, .L%@_release_fwd_%lu\n", fnl, (unsigned long)lbl];
+            [ctx.coldStubs appendFormat:@".L%@_release_fwd_%lu:\n", fnl, (unsigned long)lbl];
+            [ctx.coldStubs appendString:@"    ldur w15, [x0, #-8]\n    sub x0, x0, x15\n"];
+            [ctx.coldStubs appendFormat:@"    b .L%@_release_again_%lu\n", fnl, (unsigned long)lbl];
             // 32-bit refcount at obj-4 (see Retain). subs sets the flags;
             // free when it reaches 0.
             if (sArm64ThreadSafeARC) {
@@ -7908,7 +7930,6 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                     [ctx.out appendFormat:@"    cbnz w17, .L%@_release_done_%lu\n", fnl, (unsigned long)lbl];
                 }
             } else {
-            [ctx.out appendString:@"    ldur w17, [x0, #-4]\n"];
             [ctx.out appendString:@"    subs w17, w17, #1\n"];
             [ctx.out appendString:@"    stur w17, [x0, #-4]\n"];
             [ctx.out appendFormat:@"    b.ne .L%@_release_done_%lu\n", fnl, (unsigned long)lbl];

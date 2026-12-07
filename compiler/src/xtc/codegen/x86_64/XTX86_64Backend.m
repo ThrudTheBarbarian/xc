@@ -162,6 +162,64 @@ static int64_t XTX86AsmClobberMask(XTIRFunction* fn)
 
 @implementation XTX86_64Backend
 
+// The out-of-line half of a retain or release (#636), after the function's last
+// block, where the inline half's flags sent it. rax is the object and its count
+// has had the operation applied. A count from 0xC0000000 up forwards to an
+// owner (an instance held inside another, or an array element), the distance
+// back at -8: the operation is undone, rax walks to the outermost owner, and
+// the retain or release is done there. A dying count (0, or the dying range) is
+// left as the inline code always left it. It joins at .L_arc_N; no label goes
+// into the hot path, so the copy propagation reads it as before. rax and rcx
+// only. As the port.
++ (void)arcForward:(NSUInteger)n release:(BOOL)release into:(NSMutableString*)out
+    {
+    NSString* lk = sX86ThreadSafeARC ? @"lock " : @"";
+    unsigned long l = (unsigned long)n;
+    NSMutableString* stub = [NSMutableString stringWithFormat:@".L_arcf_%lu:\n", l];
+    if (!release)
+        {
+        [stub appendFormat:@"\tcmp\tdword ptr [rax-4], 1\n\tje\t.L_arcu_%lu\n", l];
+        [stub appendFormat:@"\tcmp\tdword ptr [rax-4], -1073741824\n\tjb\t.L_arc_%lu\n", l];
+        [stub appendFormat:@"\t%@sub\tdword ptr [rax-4], 1\n", lk];
+        }
+    else
+        {
+        [stub appendFormat:@"\tcmp\tdword ptr [rax-4], -1\n\tje\t.L_arcu_%lu\n", l];
+        [stub appendFormat:@"\tcmp\tdword ptr [rax-4], -1073741825\n\tjb\t.L_arc_%lu\n", l];
+        [stub appendFormat:@"\t%@add\tdword ptr [rax-4], 1\n", lk];
+        }
+    [stub appendFormat:@".L_arcw_%lu:\n\tmov\tecx, dword ptr [rax-8]\n\tsub\trax, rcx\n", l];
+    [stub appendFormat:@"\tcmp\tdword ptr [rax-4], -1073741824\n\tjae\t.L_arcw_%lu\n", l];
+    if (!release)
+        {
+        [stub appendFormat:@"\tcmp\tdword ptr [rax-4], 0\n\tje\t.L_arc_%lu\n", l];
+        [stub appendFormat:@"\t%@add\tdword ptr [rax-4], 1\n\tjmp\t.L_arc_%lu\n", lk, l];
+        [stub appendFormat:@".L_arcu_%lu:\n\t%@sub\tdword ptr [rax-4], 1\n", l, lk];
+        }
+    else
+        {
+        if (sX86ThreadSafeARC)
+            [stub appendFormat:@"\tmov\tecx, -1\n\tlock xadd\tdword ptr [rax-4], ecx\n\tcmp\tecx, 1\n\tjne\t.L_arc_%lu\n", l];
+        else
+            [stub appendFormat:@"\tsub\tdword ptr [rax-4], 1\n\tjnz\t.L_arc_%lu\n", l];
+        [stub appendFormat:@"\tmov\t%@, rax\n", [self arg0Reg64]];
+        [self emitRTCall:@"_xtc_dealloc" into:stub];
+        [stub appendFormat:@"\tjmp\t.L_arc_%lu\n", l];
+        [stub appendFormat:@".L_arcu_%lu:\n\t%@add\tdword ptr [rax-4], 1\n", l, lk];
+        }
+    [stub appendFormat:@"\tjmp\t.L_arc_%lu\n", l];
+    if (sEdgeStubs)
+        [sEdgeStubs appendString:stub];
+    else
+        {
+        [out appendFormat:@"\tjmp\t.L_arcn_%lu\n", l];
+        [out appendString:stub];
+        [out appendFormat:@".L_arcn_%lu:\n", l];
+        }
+    }
+
+
+
 + (void)setWin64ABI:(BOOL)win64
     {
     sWin64 = win64;
@@ -2210,6 +2268,11 @@ static BOOL x86IsShift(NSString* m)
                         dead = NO;
                         break;
                         }
+                    // The ARC forward stubs (#636) come after the function's
+                    // last block and are reached only by a jump: nothing past
+                    // here reads a value of the body. As the port.
+                    if ([[lines[j] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] hasPrefix:@".L_arcf_"])
+                        break;
                     continue; // label/directive/blank
                     }
                 // hidden rax/rdx use → assume live
@@ -5244,14 +5307,17 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
         [out appendFormat:@"\tcmp\trax, 0x10000\n\tjb\t.L_arc_%lu\n", (unsigned long)n];
         // Zero means "already dying" — see the arm64 back end. Retaining an
         // object whose dealloc is running relaunches dealloc (bug 038).
-        [out appendString:@"\tcmp\tdword ptr [rax-4], 0\n"];
-        [out appendFormat:@"\tje\t.L_arc_%lu\n", (unsigned long)n];
-        // Threading: `lock` makes the read-modify-write indivisible, which
-        // a plain `add word ptr [mem], 1` is NOT — two threads retaining
-        // one object lose an increment and free it while it is still held.
+        // The increment first, and the flags after it: a result of 1 or less
+        // (signed) is a count that was 0 (destroying: retaining it would run
+        // dealloc again, bug 038), one in the dying range, or a forward to an
+        // owner (#636). The stub sorts them out of line, so a live count costs
+        // the add and one branch. `lock` makes the read-modify-write
+        // indivisible. As the port.
         [out appendString:sX86ThreadSafeARC
                               ? @"\tlock add\tdword ptr [rax-4], 1\n"
                               : @"\tadd\tdword ptr [rax-4], 1\n"];
+        [out appendFormat:@"\tjle\t.L_arcf_%lu\n", (unsigned long)n];
+        [self arcForward:n release:NO into:out];
         [out appendFormat:@".L_arc_%lu:\n", (unsigned long)n];
         return;
         }
@@ -5273,13 +5339,16 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
             [out appendString:@"\tmov\tecx, -1\n"];
             [out appendString:@"\tlock xadd\tdword ptr [rax-4], ecx\n"];
             [out appendString:@"\tcmp\tecx, 1\n"];
-            [out appendFormat:@"\tjne\t.L_arc_%lu\n", (unsigned long)n];
+            [out appendFormat:@"\tjg\t.L_arc_%lu\n\tjne\t.L_arcf_%lu\n", (unsigned long)n, (unsigned long)n];
             }
         else
             {
             [out appendString:@"\tsub\tdword ptr [rax-4], 1\n"];
-            [out appendFormat:@"\tjnz\t.L_arc_%lu\n", (unsigned long)n];
+            [out appendFormat:@"\tjg\t.L_arc_%lu\n\tjne\t.L_arcf_%lu\n", (unsigned long)n, (unsigned long)n];
             }
+        // Past 1 is still referenced; exactly 1 was the last reference; below
+        // it (a dying count, or a forward to an owner, #636) goes out of line.
+        [self arcForward:n release:YES into:out];
         [out appendFormat:@"\tmov\t%@, rax\n", [self arg0Reg64]];
         [self emitRTCall:@"_xtc_dealloc" into:out];
         [out appendFormat:@".L_arc_%lu:\n", (unsigned long)n];

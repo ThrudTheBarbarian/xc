@@ -383,22 +383,26 @@ static void ***xt_weak_head(void *obj,int make){
     xt_wtab_put(obj,cell);XT_MAGIC_AT(obj)=XT_MAGIC_OBJW;return cell;}
 /* An instance held inside another (a class-typed field held by value) or an
    element of an array of instances has an 8-byte header of its own that
-   FORWARDS to its owner (#636): magic XT_MAGIC_FWD, and in the count word
-   0xC0000000 | (the distance back to the owner's start / 8), a value no live
-   count reaches (an immortal one is 0x40000000, a dying one 0x80000000). The
-   owner is the enclosing instance (which may forward again: a chain to the
-   outermost one) or the array block. The inline retain and release send such
-   a count here: the outermost owner is retained or released, so a pointer to
-   an inner instance keeps all of it alive. The compiler fills the headers
-   through _xtc_fwd_init / _xtc_fwd_init_n as the owner is made. */
-#define XT_MAGIC_FWD  0x58544F46U
+   FORWARDS to its owner (#636): the distance back to the owner in bytes (u32
+   at -8) and, where the count is, 0xE0000000. Any count from 0xC0000000 up is
+   a forward, a range no live count reaches (an immortal one is 0x40000000, a
+   dying one 0x80000000); 0xE0000000 sits in its middle, so the x86-64 inline
+   paths, which add or subtract first and look after, can move it by a few
+   while threads race and it still reads as a forward, and the distance is
+   apart from it, so such a move never changes where it points. The owner is
+   the enclosing instance (which may forward again: a chain to the outermost
+   one) or the array block. Retain and release through one retain and release
+   the outermost owner, so a pointer to an inner instance keeps all of it
+   alive. The compiler fills the headers through _xtc_fwd_init /
+   _xtc_fwd_init_n as the owner is made. */
+#define XT_RC_FWD     0xE0000000U
 #define XT_RC_IS_FWD(c) (((c)>>30)==3U)
 static uint8_t* xt_fwd_owner(uint8_t* p){
     for(int i=0;i<256;i++){uint32_t c=__atomic_load_n((uint32_t*)(p-XT_RC_BYTES),__ATOMIC_RELAXED);
-        if(!XT_RC_IS_FWD(c))return p;p-=(uintptr_t)(c&0x3FFFFFFFU)<<3;}
+        if(!XT_RC_IS_FWD(c))return p;p-=*(uint32_t*)(p-8);}
     return p;}
-void _xtc_fwd_init(void* p,void* owner){uint8_t* q=(uint8_t*)p;uintptr_t d=(uintptr_t)(q-(uint8_t*)owner);
-    *(uint32_t*)(q-8)=XT_MAGIC_FWD;*(uint32_t*)(q-4)=0xC0000000U|(uint32_t)(d>>3);}
+void _xtc_fwd_init(void* p,void* owner){uint8_t* q=(uint8_t*)p;
+    *(uint32_t*)(q-8)=(uint32_t)(q-(uint8_t*)owner);*(uint32_t*)(q-4)=XT_RC_FWD;}
 void _xtc_fwd_init_n(void* first,unsigned long count,unsigned long stride,void* owner){
     for(unsigned long i=0;i<count;i++)_xtc_fwd_init((uint8_t*)first+i*stride,owner);}
 void _xtc_retain_fwd(void* p){uint32_t* rc=(uint32_t*)(xt_fwd_owner((uint8_t*)p)-XT_RC_BYTES);
@@ -407,7 +411,7 @@ void _xtc_retain_fwd(void* p){uint32_t* rc=(uint32_t*)(xt_fwd_owner((uint8_t*)p)
 void _xtc_release_fwd(void* p){uint8_t* o=xt_fwd_owner((uint8_t*)p);uint32_t* rc=(uint32_t*)(o-XT_RC_BYTES);
     if(__atomic_load_n(rc,__ATOMIC_RELAXED)==0)return;
     if(__atomic_fetch_sub(rc,1,__ATOMIC_ACQ_REL)==1)_xtc_dealloc(o);}
-void _xtc_weak_register(void **slot,void *obj){if(obj&&XT_MAGIC_AT(obj)==XT_MAGIC_FWD)obj=xt_fwd_owner((uint8_t*)obj);   /* an inner instance: its owner's list (#636) */
+void _xtc_weak_register(void **slot,void *obj){if(obj&&(uintptr_t)obj>=0x10000&&XT_RC_IS_FWD(*(uint32_t*)((uint8_t*)obj-XT_RC_BYTES)))obj=xt_fwd_owner((uint8_t*)obj);   /* an inner instance: its owner's list (#636) */
     _xt_rt_lock();xt_weak_unreg(slot);void ***hd=obj?xt_weak_head(obj,1):0;if(!hd){_xt_rt_unlock();return;}void **nx=*hd;slot[-2]=(void*)hd;slot[-1]=(void*)nx;if(nx)nx[-2]=(void*)&slot[-1];*hd=slot;_xt_rt_unlock();}
 void *_xtc_weak_load(void **slot){return *slot;}
 /* Zero every weak slot naming obj. An instance's entry is found once and

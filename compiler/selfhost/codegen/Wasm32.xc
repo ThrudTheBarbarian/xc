@@ -887,6 +887,7 @@ class Wasm32
         if (_linkLibs) {
             _needsAlloc = true;
             _needsHeapInfo = true;
+            _needsFwd = true;   // a library may make forward headers (#636)
             addSuffix(String.withCString("__count__"));
         }
         if (_emitLib) {
@@ -3529,6 +3530,15 @@ class Wasm32
         return h;
     }
 
+    // A program that makes forward headers (#636; _needsFwd) has its retain
+    // and release step from an inner instance to its outermost owner first;
+    // any other program has none to meet, and its runtime stays as it was.
+    String* fwdWalk(void)
+    {
+        if (!_needsFwd) return String.withCString("");
+        return String.withCString("    local.get $p\n    call $_xtc_fwd_owner\n    local.set $p\n");
+    }
+
     String* atomicRetain(void)
     {
         return String.withFormat(""
@@ -3536,6 +3546,7 @@ class Wasm32
             "    (local $rc i32)\n"
             "    local.get $p\n    global.get $__heap_base\n    i32.lt_u\n"
             "    if\n      return\n    end\n"
+            "%s"
             "    loop $again\n"
             "      local.get $p\n      i32.const 4\n      i32.sub\n      i32.atomic.load\n"
             "      local.tee $rc\n      i32.eqz\n"
@@ -3543,7 +3554,8 @@ class Wasm32
             "      local.get $p\n      i32.const 4\n      i32.sub\n"
             "      local.get $rc\n      local.get $rc\n      i32.const 1\n      i32.add\n"
             "      i32.atomic.rmw.cmpxchg\n      local.get $rc\n      i32.ne\n      br_if $again\n"
-            "    end\n  )\n");
+            "    end\n  )\n",
+            fwdWalk().cString());
     }
 
     String* atomicRelease(void)
@@ -3553,6 +3565,7 @@ class Wasm32
             "    (local $rc i32)\n"
             "    local.get $p\n    global.get $__heap_base\n    i32.lt_u\n"
             "    if\n      return\n    end\n"
+            "%s"
             "    loop $again\n"
             "      local.get $p\n      i32.const 4\n      i32.sub\n      i32.atomic.load\n"
             "      local.tee $rc\n      i32.eqz\n"
@@ -3562,7 +3575,8 @@ class Wasm32
             "      i32.atomic.rmw.cmpxchg\n      local.get $rc\n      i32.ne\n      br_if $again\n"
             "    end\n"
             "    local.get $rc\n    i32.const 1\n    i32.eq\n"
-            "    if\n      local.get $p\n      call $_xtc_dealloc\n    end\n  )\n");
+            "    if\n      local.get $p\n      call $_xtc_dealloc\n    end\n  )\n",
+            fwdWalk().cString());
     }
 
     void emitRuntime(String* out)
@@ -3734,8 +3748,8 @@ class Wasm32
 
         // Forward headers (#636): an instance held inside another, or an
         // element of an array of instances, has an 8-byte header: the
-        // distance back to its owner in bytes (i32 at -8) and the marker
-        // 0xC0000000 where a count is (-4), which no live count reaches. The
+        // distance back to its owner in bytes (i32 at -8) and 0xE0000000
+        // where a count is (-4); any count from 0xC0000000 up is a forward. The
         // owner may forward again: a chain. Retain and release through one
         // retain and release the outermost owner. As the reference.
         if (_needsFwd) {
@@ -3751,7 +3765,7 @@ class Wasm32
             "    local.get $p\n    i32.const 8\n    i32.sub\n"
             "    local.get $p\n    local.get $o\n    i32.sub\n    i32.store\n"
             "    local.get $p\n    i32.const 4\n    i32.sub\n"
-            "    i32.const -1073741824\n    i32.store\n  )\n"
+            "    i32.const -536870912\n    i32.store\n  )\n"
             "  (func $_xtc_fwd_init_n%s (param $f i32) (param $n i64) (param $s i64) (param $o i32)\n"
             "    block $done\n    loop $each\n"
             "    local.get $n\n    i64.eqz\n    br_if $done\n"
@@ -3781,18 +3795,20 @@ class Wasm32
         "    (local $rc i32)\n"
         "    local.get $p\n    global.get $__heap_base\n    i32.lt_u\n"
         "    if\n      return\n    end\n"
+        "%s"
         "    local.get $p\n    i32.const 4\n    i32.sub\n    i32.load\n"
         "    local.tee $rc\n    i32.eqz\n"
         "    if\n      return\n    end\n"
         "    local.get $p\n    i32.const 4\n    i32.sub\n"
         "    local.get $rc\n    i32.const 1\n    i32.add\n    i32.store\n  )\n",
-        rtExp(String.withCString("__xtc_retain")).cString());
+        rtExp(String.withCString("__xtc_retain")).cString(), fwdWalk().cString());
 
         out.appendFormat(
         "  (func $__xtc_release%s (param $p i32)\n"
         "    (local $rc i32)\n"
         "    local.get $p\n    global.get $__heap_base\n    i32.lt_u\n"
         "    if\n      return\n    end\n"
+        "%s"
         "    local.get $p\n    i32.const 4\n    i32.sub\n    i32.load\n"
         "    local.tee $rc\n    i32.eqz\n"
         "    if\n      return\n    end\n"
@@ -3802,7 +3818,7 @@ class Wasm32
         "    if\n"
         "      local.get $p\n      call $_xtc_dealloc\n"
         "    end\n  )\n",
-        rtExp(String.withCString("__xtc_release")).cString());
+        rtExp(String.withCString("__xtc_release")).cString(), fwdWalk().cString());
 
         out.appendFormat(
         "  (func $_xtc_weak_unregister%s (param $s i32)\n"

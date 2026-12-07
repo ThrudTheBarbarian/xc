@@ -1431,14 +1431,12 @@ static void*** xt_weak_head(void* obj, int make)
     }
 /* An instance held inside another (a class-typed field held by value) or an
    element of an array of instances has an 8-byte header of its own that
-   FORWARDS to its owner (#636): magic XT_MAGIC_FWD, and in the count word
-   0xC0000000 | (the distance back to the owner's start / 8), a value no live
-   count reaches (an immortal one is 0x40000000, a dying one 0x80000000). The
-   owner is the enclosing instance (which may forward again: a chain to the
-   outermost one) or the array block. The inline retain and release send such
-   a count here: the outermost owner is retained or released, so a pointer to
-   an inner instance keeps all of it alive. As rt.c. */
-#define XT_MAGIC_FWD 0x58544F46U
+   FORWARDS to its owner (#636): the distance back to the owner in bytes (u32
+   at -8) and, where the count is, 0xE0000000. Any count from 0xC0000000 up is
+   a forward; 0xE0000000 sits in the middle of that range, so the inline paths
+   that add or subtract first can move it by a few while threads race, and the
+   distance is apart from it. As rt.c. */
+#define XT_RC_FWD 0xE0000000U
 #define XT_RC_IS_FWD(c) (((c) >> 30) == 3U)
 static uint8_t* xt_fwd_owner(uint8_t* p)
     {
@@ -1447,16 +1445,15 @@ static uint8_t* xt_fwd_owner(uint8_t* p)
         uint32_t c = __atomic_load_n((uint32_t*)(p - XT_RC_BYTES), __ATOMIC_RELAXED);
         if (!XT_RC_IS_FWD(c))
             return p;
-        p -= (uint64_t)(c & 0x3FFFFFFFU) << 3;
+        p -= *(uint32_t*)(p - 8);
         }
     return p;
     }
 void _xtc_fwd_init(void* p, void* owner)
     {
     uint8_t* q = (uint8_t*)p;
-    uint64_t d = (uint64_t)(q - (uint8_t*)owner);
-    *(uint32_t*)(q - 8) = XT_MAGIC_FWD;
-    *(uint32_t*)(q - 4) = 0xC0000000U | (uint32_t)(d >> 3);
+    *(uint32_t*)(q - 8) = (uint32_t)(q - (uint8_t*)owner);
+    *(uint32_t*)(q - 4) = XT_RC_FWD;
     }
 void _xtc_fwd_init_n(void* first, uint64_t count, uint64_t stride, void* owner)
     {
@@ -1481,7 +1478,7 @@ void _xtc_release_fwd(void* p)
     }
 void _xtc_weak_register(void** slot, void* obj)
     {
-    if (obj && XT_MAGIC_AT(obj) == XT_MAGIC_FWD)
+    if (obj && (uint64_t)obj >= 0x10000 && XT_RC_IS_FWD(*(uint32_t*)((uint8_t*)obj - XT_RC_BYTES)))
         obj = xt_fwd_owner((uint8_t*)obj);   /* an inner instance: its owner's list (#636) */
     _xt_rt_lock();
     xt_weak_unreg(slot);

@@ -1723,8 +1723,14 @@ class M68k
         // used to cause (bug 038). A live object always holds at least one
         // reference, so 0 can only mean "already dying"; release has always had
         // the mirror-image guard, and this makes the pair symmetric.
+        // A count of exactly $C000 forwards to an owner (#636): an instance
+        // held inside another, or an array element, whose header holds the
+        // distance back at -8. a0 becomes the owner and the tests run again on
+        // its count. As the reference.
+        _out.appendFormat(".Lrtg%lu:\n", lbl);
         _out.appendCString("\tmove.w\t-2(a0),d1\n");
         _out.appendFormat("\tbeq\t.Lrt%lu\n", lbl);
+        _out.appendFormat("\tcmp.w\t#$C000,d1\n\tbne.s\t.Lrtc%lu\n\tsuba.l\t-8(a0),a0\n\tbra.s\t.Lrtg%lu\n.Lrtc%lu:\n", lbl, lbl, lbl);
         // The count saturates at $FFFF rather than wrapping to 0, which would
         // free the object while it is still referenced (bug 261): an addq that
         // carries out of $FFFF leaves zero, and the store is skipped.
@@ -1749,7 +1755,12 @@ class M68k
         // A saturated count ($FFFF) is left alone: once retain stopped
         // counting, the true number of references is unknown, so the object is
         // leaked rather than freed while it may still be in use (bug 261).
-        _out.appendCString("\tmove.w\t-2(a0),d1\n\tcmp.w\t#$FFFF,d1\n");
+        // A forwarding count (#636): a0 becomes the owner and the test runs
+        // again, so the owner is released. As the reference.
+        _out.appendFormat(".Lrlg%lu:\n", lbl);
+        _out.appendCString("\tmove.w\t-2(a0),d1\n");
+        _out.appendFormat("\tcmp.w\t#$C000,d1\n\tbne.s\t.Lrlc%lu\n\tsuba.l\t-8(a0),a0\n\tbra.s\t.Lrlg%lu\n.Lrlc%lu:\n", lbl, lbl, lbl);
+        _out.appendCString("\tcmp.w\t#$FFFF,d1\n");
         _out.appendFormat("\tbeq\t.Lrl%lu\n", lbl);
         _out.appendCString("\tsubq.w\t#1,d1\n\tmove.w\td1,-2(a0)\n");
         _out.appendFormat("\tbne\t.Lrl%lu\n", lbl);

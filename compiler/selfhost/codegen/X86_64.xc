@@ -4276,22 +4276,79 @@ class X86_64
         _arcLabel = _arcLabel + (u32)1;
         loadZX((IROperand*)n.ops().get((u32)0), (u8)'a');
         _out.appendFormat("\tcmp\trax, 0x10000\n\tjb\t.L_arc_%lu\n", lbl);
-        // A refcount of ZERO means the object is being DESTROYED: the release
-        // that took it to 0 is running dealloc right now. Retaining it here would
-        // let the matching release take it back to 0 and dispatch dealloc AGAIN,
-        // forever — which is what any strong binding of `self` inside a dealloc
-        // used to cause (bug 038). A live object always holds at least one
-        // reference, so 0 can only mean "already dying"; release has always had
-        // the mirror-image guard, and this makes the pair symmetric.
-        _out.appendCString("\tcmp\tdword ptr [rax-4], 0\n");
-        _out.appendFormat("\tje\t.L_arc_%lu\n", lbl);
-        // `lock` is what makes the read-modify-write indivisible; a plain
-        // `add word ptr [mem], 1` loses one thread's increment.
+        // The increment first, and the flags after it: a result of 1 or less
+        // (signed) is a count that was 0 (the object is DESTROYING: its
+        // release took it to 0 and dealloc is running, and retaining it would
+        // run dealloc again, bug 038), one in the dying range, or a forward to
+        // an owner (#636). arcForward's stub sorts them out of line, so a live
+        // count costs the add and one branch. `lock` is what makes the
+        // read-modify-write indivisible; a plain add loses one thread's
+        // increment.
         if (_atomicArc)
             _out.appendCString("\tlock add\tdword ptr [rax-4], 1\n");
         else
             _out.appendCString("\tadd\tdword ptr [rax-4], 1\n");
+        _out.appendFormat("\tjle\t.L_arcf_%lu\n", lbl);
+        arcForward(lbl, false);
         _out.appendFormat(".L_arc_%lu:\n", lbl);
+        }
+
+    // The out-of-line half of a retain or release (#636), after the function's
+    // last block, where the inline half's flags sent it. rax is the object and
+    // its count has had the operation applied. A count from 0xC0000000 up
+    // forwards to an owner (an instance held inside another, or an array
+    // element), the distance back at -8: the operation is undone, rax walks to
+    // the outermost owner, and the retain or release is done there. A dying
+    // count (0, or the dying range) is left as the inline code always left it.
+    // It joins at .L_arc_N; no label goes into the hot path, so the copy
+    // propagation reads it as before. rax and rcx only. As the reference.
+    void arcForward(u32 lbl, bool isRelease)
+        {
+        String* lk = _atomicArc ? String.withCString("lock ") : String.withCString("");
+        String* stub = String.withFormat(".L_arcf_%lu:\n", lbl);
+        if (!isRelease)
+            {
+            stub.appendFormat("\tcmp\tdword ptr [rax-4], 1\n\tje\t.L_arcu_%lu\n", lbl);
+            stub.appendFormat("\tcmp\tdword ptr [rax-4], -1073741824\n\tjb\t.L_arc_%lu\n", lbl);
+            stub.appendFormat("\t%ssub\tdword ptr [rax-4], 1\n", lk.cString());
+            }
+        else
+            {
+            stub.appendFormat("\tcmp\tdword ptr [rax-4], -1\n\tje\t.L_arcu_%lu\n", lbl);
+            stub.appendFormat("\tcmp\tdword ptr [rax-4], -1073741825\n\tjb\t.L_arc_%lu\n", lbl);
+            stub.appendFormat("\t%sadd\tdword ptr [rax-4], 1\n", lk.cString());
+            }
+        stub.appendFormat(".L_arcw_%lu:\n\tmov\tecx, dword ptr [rax-8]\n\tsub\trax, rcx\n", lbl);
+        stub.appendFormat("\tcmp\tdword ptr [rax-4], -1073741824\n\tjae\t.L_arcw_%lu\n", lbl);
+        if (!isRelease)
+            {
+            stub.appendFormat("\tcmp\tdword ptr [rax-4], 0\n\tje\t.L_arc_%lu\n", lbl);
+            stub.appendFormat("\t%sadd\tdword ptr [rax-4], 1\n\tjmp\t.L_arc_%lu\n", lk.cString(), lbl);
+            stub.appendFormat(".L_arcu_%lu:\n\t%ssub\tdword ptr [rax-4], 1\n", lbl, lk.cString());
+            }
+        else
+            {
+            if (_atomicArc)
+                stub.appendFormat("\tmov\tecx, -1\n\tlock xadd\tdword ptr [rax-4], ecx\n\tcmp\tecx, 1\n\tjne\t.L_arc_%lu\n", lbl);
+            else
+                stub.appendFormat("\tsub\tdword ptr [rax-4], 1\n\tjnz\t.L_arc_%lu\n", lbl);
+            stub.appendFormat("\tmov\t%s, rax\n", arg0Reg(_win64).cString());
+            String* hot = _out;
+            _out = stub;
+            emitRTCall(String.withCString("_xtc_dealloc"));
+            _out = hot;
+            stub.appendFormat("\tjmp\t.L_arc_%lu\n", lbl);
+            stub.appendFormat(".L_arcu_%lu:\n\t%sadd\tdword ptr [rax-4], 1\n", lbl, lk.cString());
+            }
+        stub.appendFormat("\tjmp\t.L_arc_%lu\n", lbl);
+        if (_edgeStubs != (String*)0)
+            _edgeStubs.append(stub);
+        else
+            {
+            _out.appendFormat("\tjmp\t.L_arcn_%lu\n", lbl);
+            _out.append(stub);
+            _out.appendFormat(".L_arcn_%lu:\n", lbl);
+            }
         }
 
     void emitRelease(IRInsn* n)
@@ -4311,13 +4368,16 @@ class X86_64
             _out.appendCString("\tmov\tecx, -1\n");
             _out.appendCString("\tlock xadd\tdword ptr [rax-4], ecx\n");
             _out.appendCString("\tcmp\tecx, 1\n");
-            _out.appendFormat("\tjne\t.L_arc_%lu\n", lbl);
+            _out.appendFormat("\tjg\t.L_arc_%lu\n\tjne\t.L_arcf_%lu\n", lbl, lbl);
             }
         else
             {
             _out.appendCString("\tsub\tdword ptr [rax-4], 1\n");
-            _out.appendFormat("\tjnz\t.L_arc_%lu\n", lbl);
+            _out.appendFormat("\tjg\t.L_arc_%lu\n\tjne\t.L_arcf_%lu\n", lbl, lbl);
             }
+        // Past 1 is still referenced; exactly 1 was the last reference; below
+        // it (a dying count, or a forward to an owner, #636) goes out of line.
+        arcForward(lbl, true);
         _out.appendFormat("\tmov\t%s, rax\n", arg0Reg(_win64).cString());
         emitRTCall(String.withCString("_xtc_dealloc"));
         _out.appendFormat(".L_arc_%lu:\n", lbl);
@@ -6138,6 +6198,11 @@ class X86_64
                 {
                 if (isAsmMark(((String*)lines.get(j)).trimmed()))
                     return false; // the asm may read it
+                // The ARC forward stubs (#636) come after the function's last
+                // block and are reached only by a jump: nothing past here reads
+                // a value of the body. As the reference.
+                if (((String*)lines.get(j)).trimmed().hasPrefix(String.withCString(".L_arcf_")))
+                    return true;
                 continue; // a label, directive or blank
                 }
             if (implicitClobber(jm))

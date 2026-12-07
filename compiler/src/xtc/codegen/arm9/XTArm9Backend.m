@@ -2591,8 +2591,13 @@ static const NSUInteger kArm9VaForwardWords = 16;
             [out appendFormat:@"\tcmp\tr0, #0x10000\n\tblo\t.L_arc_%lu\n", (unsigned long)n];
             // Zero means "already dying" — see the arm64 back end. Retaining
             // an object whose dealloc is running relaunches dealloc (bug 038).
+            // A count of exactly 0xC000 forwards to an owner (#636), the
+            // distance back at -8: conditionally, r0 becomes the owner and the
+            // tests run again on its count. As the port.
+            [out appendFormat:@".L_arc_%lug:\n", (unsigned long)n];
             [out appendString:@"\tldrh\tr1, [r0, #-2]\n\tcmp\tr1, #0\n"];
             [out appendFormat:@"\tbeq\t.L_arc_%lu\n", (unsigned long)n];
+            [out appendFormat:@"\tcmp\tr1, #0xC000\n\tldreq\tr1, [r0, #-8]\n\tsubeq\tr0, r0, r1\n\tbeq\t.L_arc_%lug\n", (unsigned long)n];
             // The count saturates at 0xFFFF rather than wrapping to 0, which
             // would free the object while it is still referenced (bug 261).
             // The add is 32-bit, so 0xFFFF + 1 is 0x10000 and the store is
@@ -2635,6 +2640,10 @@ static const NSUInteger kArm9VaForwardWords = 16;
             NSUInteger n = sArcLabel++;
             [self loadOperand:ops[0] into:@"r0" slot:slot out:out];
             [out appendFormat:@"\tcmp\tr0, #0x10000\n\tblo\t.L_arc_%lu\n", (unsigned long)n];
+            // A forwarding count (#636): r0 becomes the owner and the test
+            // runs again, so the owner is released. As the port.
+            [out appendFormat:@".L_arc_%lug:\n\tldrh\tr1, [r0, #-2]\n\tcmp\tr1, #0xC000\n\tldreq\tr1, [r0, #-8]\n\tsubeq\tr0, r0, r1\n\tbeq\t.L_arc_%lug\n",
+                              (unsigned long)n, (unsigned long)n];
             // A saturated count (0xFFFF) is left alone: once retain stopped
             // counting, the true number of references is unknown, so the
             // object is leaked rather than freed while it may still be in use

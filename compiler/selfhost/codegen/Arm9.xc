@@ -3422,8 +3422,15 @@ class Arm9
         // used to cause (bug 038). A live object always holds at least one
         // reference, so 0 can only mean "already dying"; release has always had
         // the mirror-image guard, and this makes the pair symmetric.
+        // A count of exactly 0xC000 forwards to an owner (#636): an instance
+        // held inside another, or an array element, whose header holds the
+        // distance back at -8. Conditionally, r0 becomes the owner and the
+        // tests run again on its count, so no branch is taken on the way
+        // through. As the reference.
+        _out.appendFormat("%sg:\n", lbl.cString());
         _out.appendCString("\tldrh\tr1, [r0, #-2]\n\tcmp\tr1, #0\n");
         _out.appendFormat("\tbeq\t%s\n", lbl.cString());
+        _out.appendFormat("\tcmp\tr1, #0xC000\n\tldreq\tr1, [r0, #-8]\n\tsubeq\tr0, r0, r1\n\tbeq\t%sg\n", lbl.cString());
         // The count saturates at 0xFFFF rather than wrapping to 0, which would
         // free the object while it is still referenced (bug 261). The add is
         // done in 32 bits, so 0xFFFF + 1 is 0x10000 and the store is skipped.
@@ -3458,6 +3465,10 @@ class Arm9
         String* lbl = arcLabel();
         _out.appendCString("\tcmp\tr0, #0x10000\n");
         _out.appendFormat("\tblo\t%s\n", lbl.cString());
+        // A forwarding count (#636): r0 becomes the owner and the test runs
+        // again, so the owner is released. As the reference.
+        _out.appendFormat("%sg:\n\tldrh\tr1, [r0, #-2]\n\tcmp\tr1, #0xC000\n\tldreq\tr1, [r0, #-8]\n\tsubeq\tr0, r0, r1\n\tbeq\t%sg\n",
+                          lbl.cString(), lbl.cString());
         // A saturated count (0xFFFF) is left alone: the true number of
         // references is unknown once retain stopped counting, so the object
         // is leaked rather than freed while it may still be in use (bug 261).
