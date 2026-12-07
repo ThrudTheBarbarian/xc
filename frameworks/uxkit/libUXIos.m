@@ -2576,6 +2576,24 @@ void ux_ios_set_table_refresh_hook(void* fn)
     {
     gTblRefresh = (tbl_refresh_fn)fn;
     }
+/* Swipe actions (UXTableDataSource.swipeActionsForRow): how many an edge of a row has, each one's
+ * title, colour and style (bit 0 destructive), and the one chosen.  The model lists them left to right. */
+typedef int (*swipe_count_fn)(void* peer, int row, int leading);
+typedef const char* (*swipe_title_fn)(void* peer, int row, int leading, int k);
+typedef int (*swipe_int_fn)(void* peer, int row, int leading, int k);
+typedef void (*swipe_chose_fn)(void* peer, int row, int leading, int k);
+static swipe_count_fn gSwCount;
+static swipe_title_fn gSwTitle;
+static swipe_int_fn gSwColor, gSwStyle;
+static swipe_chose_fn gSwChose;
+void ux_ios_set_table_swipe_hooks(void* count, void* title, void* color, void* style, void* chose)
+    {
+    gSwCount = (swipe_count_fn)count;
+    gSwTitle = (swipe_title_fn)title;
+    gSwColor = (swipe_int_fn)color;
+    gSwStyle = (swipe_int_fn)style;
+    gSwChose = (swipe_chose_fn)chose;
+    }
 @interface UXTableHost : NSObject <UITableViewDataSource, UITableViewDelegate>
 @property(nonatomic) void* peer;
 @property(nonatomic) BOOL outline;
@@ -2737,6 +2755,46 @@ void ux_ios_set_table_refresh_hook(void* fn)
     {
     [self report:tv];
     }
+/* UIKit lists an edge's actions from the edge inward: the trailing ones reversed from the model's
+ * left-to-right order.  A destructive action at the edge is taken by a full swipe, as Mail's Delete. */
+- (UISwipeActionsConfiguration*)swipe:(NSIndexPath*)ip leading:(int)leading
+    {
+    int n = (self.peer && gSwCount) ? gSwCount(self.peer, (int)ip.row, leading) : 0;
+    if (n <= 0)
+        return [UISwipeActionsConfiguration configurationWithActions:@[]];
+    NSMutableArray* acts = [NSMutableArray array];
+    void* peer = self.peer;
+    int row = (int)ip.row;
+    for (int i = 0; i < n; i++)
+        {
+        int k = leading ? i : n - 1 - i;
+        int destructive = gSwStyle ? (gSwStyle(peer, row, leading, k) & 1) : 0;
+        NSString* t = [NSString stringWithUTF8String:gSwTitle ? gSwTitle(peer, row, leading, k) : ""];
+        UIContextualAction* a = [UIContextualAction
+            contextualActionWithStyle:destructive ? UIContextualActionStyleDestructive : UIContextualActionStyleNormal
+                                title:t
+                              handler:^(UIContextualAction* ac, UIView* v, void (^done)(BOOL)) {
+                                  if (gSwChose)
+                                      gSwChose(peer, row, leading, k);
+                                  done(YES);
+                              }];
+        int rgb = gSwColor ? gSwColor(peer, row, leading, k) : 0;
+        a.backgroundColor = [UIColor colorWithRed:((rgb >> 16) & 255) / 255.0 green:((rgb >> 8) & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1];
+        [acts addObject:a];
+        }
+    UISwipeActionsConfiguration* c = [UISwipeActionsConfiguration configurationWithActions:acts];
+    UIContextualAction* edge = acts.firstObject;
+    c.performsFirstActionWithFullSwipe = edge.style == UIContextualActionStyleDestructive;
+    return c;
+    }
+- (UISwipeActionsConfiguration*)tableView:(UITableView*)tv trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath*)ip
+    {
+    return [self swipe:ip leading:0];
+    }
+- (UISwipeActionsConfiguration*)tableView:(UITableView*)tv leadingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath*)ip
+    {
+    return [self swipe:ip leading:1];
+    }
 - (void)refreshPulled:(UIRefreshControl*)rc
     {
     if (gTblRefresh)
@@ -2825,6 +2883,42 @@ void ux_ios_table_set_refreshing(int handle, int node, int on)
         [tv.refreshControl beginRefreshing];
     else if (!on && tv.refreshControl.refreshing)
         [tv.refreshControl endRefreshing];
+    }
+/* Tests: a row's swipe configuration as UIKit gets it, its actions' titles from the edge inward joined
+ * by "|" with "!" before a destructive one and "*" after the one a full swipe takes; and choosing the
+ * kth (from the edge), as a tap on it does. */
+int ux_ios_test_table_swipe(int handle, int node, int row, int leading, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    UITableView* tv = (UITableView*)gCtl[handle][node];
+    if (![tv isKindOfClass:UITableView.class])
+        return 0;
+    UXTableHost* host = (UXTableHost*)tv.dataSource;
+    UISwipeActionsConfiguration* c = [host swipe:[NSIndexPath indexPathForRow:row inSection:0] leading:leading];
+    NSMutableString* s = [NSMutableString string];
+    for (UIContextualAction* a in c.actions)
+        {
+        if (s.length)
+            [s appendString:@"|"];
+        [s appendFormat:@"%@%@", a.style == UIContextualActionStyleDestructive ? @"!" : @"", a.title];
+        if (a == c.actions.firstObject && c.performsFirstActionWithFullSwipe)
+            [s appendString:@"*"];
+        }
+    snprintf(out, (size_t)cap, "%s", s.UTF8String);
+    return (int)c.actions.count;
+    }
+void ux_ios_test_table_swipe_tap(int handle, int node, int row, int leading, int k)
+    {
+    UITableView* tv = (UITableView*)gCtl[handle][node];
+    if (![tv isKindOfClass:UITableView.class])
+        return;
+    UXTableHost* host = (UXTableHost*)tv.dataSource;
+    UISwipeActionsConfiguration* c = [host swipe:[NSIndexPath indexPathForRow:row inSection:0] leading:leading];
+    if (k < 0 || k >= (int)c.actions.count)
+        return;
+    UIContextualAction* a = c.actions[k];
+    a.handler(a, tv, ^(BOOL done) { (void)done; });
     }
 /* Tests: 1 when the table has a refresh control (2 while it spins), -1 with none; and a pull, sent as
  * the control's value change, as the gesture sends it. */

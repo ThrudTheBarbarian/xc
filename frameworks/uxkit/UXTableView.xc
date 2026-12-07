@@ -59,6 +59,35 @@ protocol UXTableDataSource
     // Styled text for a cell, in place of its plain text: wrapped to the cell's width, as many lines
     // as fit.
     optional AttributedString* attributedValueForCell(UXTableView * t, i32 row, i32 col);
+    // The actions a row offers when it is swiped: from the trailing edge (leading false: the user
+    // swipes left, as Mail's Archive and Delete) or the leading one (Mark as Read).  0 or empty for
+    // none.  The table calls setOnSwipeAction's callback with the action's tag when one is chosen.
+    optional Array<UXSwipeAction>* swipeActionsForRow(UXTableView * t, i32 row, bool leading);
+    }
+
+// One of a row's swipe actions: its title, its colour (0xRRGGBB), a tag for the app, and whether it
+// is destructive (it removes the row: iOS lets a full swipe take it, and draws it red by default).
+class UXSwipeAction : Object
+    {
+    u8* title;
+    i32 rgb;
+    i32 tag;
+    bool destructive;
+    static UXSwipeAction* make(u8* title, i32 rgb, i32 tag)
+        {
+        UXSwipeAction* a = new UXSwipeAction();
+        a.title = title;
+        a.rgb = rgb;
+        a.tag = tag;
+        a.destructive = false;
+        return a;
+        }
+    static UXSwipeAction* destructiveAction(u8* title, i32 tag)
+        {
+        UXSwipeAction* a = UXSwipeAction.make(title, (i32)$FF3B30, tag);
+        a.destructive = true;
+        return a;
+        }
     }
 
 protocol UXTableDelegate
@@ -286,6 +315,48 @@ class UXTableColumn : Object
         }
     }
 
+    // The drawn table's swipe actions: buttons in their colours over the end of the swiped row.
+#define UX_SWIPE_W 74
+    class UXSwipeStrip : UXView
+    {
+    weak : UXTableView* table;
+    i32 row;
+    bool leading;
+    Array<UXSwipeAction>* actions;
+    void drawRect(UXGraphics* g, UXRect dirty)
+        {
+        UXRect b = self.bounds();
+        for (u16 k = (u16)0; k < actions.count(); k = k + (u16)1)
+            {
+            UXSwipeAction* a = (UXSwipeAction* ?)actions.get(k);
+            i32 x = (i32)k * (i32)UX_SWIPE_W;
+            g.fillRectRGB(UXGeom.make((i16)x, (i16)0, (i16)UX_SWIPE_W, b.h), (a.rgb >> (i32)16) & (i32)255, (a.rgb >> (i32)8) & (i32)255,
+                          a.rgb & (i32)255);
+            i32 tw = UXTextLayout.spanWidth(a.title, (i32)0, UXSwipeStrip.len(a.title), (i32)12);
+            g.drawTextFontRGBA(a.title, (i16)(x + ((i32)UX_SWIPE_W - tw) / (i32)2), (i16)((i32)b.h / (i32)2 - (i32)7), (u8*)"", (i32)12,
+                               (i32)UXWEIGHT_SEMIBOLD, false, (i32)255, (i32)255, (i32)255, (i32)255);
+            }
+        }
+    void mouseDown(UXEvent* e)
+        {
+        UXRect a = self.absoluteFrame();
+        i32 k = ((i32)e.x - (i32)a.x) / (i32)UX_SWIPE_W;
+        if (table != (UXTableView*)0)
+            {
+            table.chooseSwipeAction(row, leading, k);
+            }
+        }
+    static i32 len(u8* s)
+        {
+        i32 n = (i32)0;
+        while (s[n] != (u8)0)
+            {
+            n = n + (i32)1;
+            }
+        return n;
+        }
+    }
+
     // The drawn table's refresh strip: shown over the top of the rows while the table refreshes.
     class UXRefreshStrip : UXView
     {
@@ -322,6 +393,8 @@ class UXTableColumn : Object
     i32* rowTops;   // with heightOfRow: each row's top in the document, and the total at [nrows]
     i32 rowTopsCap;
     callback onRefresh void(UXTableView* sender); // pull to refresh (setOnRefresh)
+    callback onSwipeAction void(UXTableView* sender, i32 row, i32 tag); // a row's swipe action chosen
+    UXSwipeStrip* swipeStrip;                     // the drawn table's revealed actions
     bool refreshing;
     UXRefreshStrip* refreshStrip; // the drawn table's indicator
     i32 refreshWin;               // where the native table lives, for its spinner
@@ -357,6 +430,8 @@ class UXTableColumn : Object
         rowTops = (i32*)0;
         rowTopsCap = (i32)0;
         onRefresh = (callback void(UXTableView * sender))0;
+        onSwipeAction = (callback void(UXTableView * sender, i32 row, i32 tag))0;
+        swipeStrip = (UXSwipeStrip*)0;
         refreshing = false;
         refreshStrip = (UXRefreshStrip*)0;
         refreshWin = (i32)-1;
@@ -624,6 +699,107 @@ class UXTableColumn : Object
     i16 contentHeight(void)
         {
         return (i16)self.documentHeight();
+        }
+
+    // ---- swipe actions ------------------------------------------------------------------------
+    // Hear a row's swipe action chosen: the row, and the action's tag (UXTableDataSource.swipeActionsForRow).
+    void setOnSwipeAction(callback c void(UXTableView* sender, i32 row, i32 tag))
+        {
+        onSwipeAction = c;
+        }
+    Array<UXSwipeAction>* swipeActions(i32 row, bool leading)
+        {
+        if (dataSource == (UXTableDataSource*)0 || row < (i32)0 || row >= nrows)
+            {
+            return (Array<UXSwipeAction>*)0;
+            }
+        callback f Array<UXSwipeAction>*(UXTableView * t, i32 r, bool l) = &dataSource.swipeActionsForRow;
+        return f ? f(self, row, leading) : (Array<UXSwipeAction>*)0;
+        }
+    UXSwipeAction* swipeActionAt(i32 row, bool leading, i32 k)
+        {
+        Array<UXSwipeAction>* a = self.swipeActions(row, leading);
+        if (a == (Array<UXSwipeAction>*)0 || k < (i32)0 || k >= (i32)a.count())
+            {
+            return (UXSwipeAction*)0;
+            }
+        return (UXSwipeAction* ?)a.get((u16)k);
+        }
+    // An action was chosen (by the native table's swipe, the drawn strip, or the app): the app hears it.
+    void chooseSwipeAction(i32 row, bool leading, i32 k)
+        {
+        UXSwipeAction* a = self.swipeActionAt(row, leading, k);
+        self.hideSwipeActions();
+        if (a != (UXSwipeAction*)0 && onSwipeAction)
+            {
+            onSwipeAction(self, row, a.tag);
+            }
+        }
+    // For a driver: how many actions an edge of a row has, one's title, colour and style (bit 0
+    // destructive), and choosing one.
+    i32 nativeSwipeCount(i32 row, i32 leading)
+        {
+        Array<UXSwipeAction>* a = self.swipeActions(row, leading != (i32)0);
+        return a == (Array<UXSwipeAction>*)0 ? (i32)0 : (i32)a.count();
+        }
+    u8* nativeSwipeTitle(i32 row, i32 leading, i32 k)
+        {
+        UXSwipeAction* a = self.swipeActionAt(row, leading != (i32)0, k);
+        return a == (UXSwipeAction*)0 ? (u8*)"" : a.title;
+        }
+    i32 nativeSwipeColor(i32 row, i32 leading, i32 k)
+        {
+        UXSwipeAction* a = self.swipeActionAt(row, leading != (i32)0, k);
+        return a == (UXSwipeAction*)0 ? (i32)0 : a.rgb;
+        }
+    i32 nativeSwipeStyle(i32 row, i32 leading, i32 k)
+        {
+        UXSwipeAction* a = self.swipeActionAt(row, leading != (i32)0, k);
+        return a != (UXSwipeAction*)0 && a.destructive ? (i32)1 : (i32)0;
+        }
+    void nativeSwipeChose(i32 row, i32 leading, i32 k)
+        {
+        self.chooseSwipeAction(row, leading != (i32)0, k);
+        }
+    // The drawn table: a row dragged sideways past 40 px shows that edge's actions as buttons over the
+    // row's end; a press on one chooses it, and a press anywhere else in the table puts them away.
+    void showSwipeActions(i32 row, bool leading)
+        {
+        Array<UXSwipeAction>* a = self.swipeActions(row, leading);
+        if (a == (Array<UXSwipeAction>*)0 || a.count() == (u16)0 || owner == (UXViewTree*)0)
+            {
+            return;
+            }
+        UXTableRow* rv = (UXTableRow* ?)rows.get((u16)row);
+        if (rv == (UXTableRow*)0)
+            {
+            return;
+            }
+        self.hideSwipeActions();
+        swipeStrip = new UXSwipeStrip();
+        swipeStrip.table = self;
+        swipeStrip.row = row;
+        swipeStrip.leading = leading;
+        swipeStrip.actions = a;
+        UXRect rf = rv.frame();
+        i32 w = (i32)a.count() * (i32)UX_SWIPE_W;
+        i32 x = leading ? (i32)0 : (i32)rf.w - w;
+        rv.addSubview(swipeStrip, UXGeom.make((i16)x, (i16)0, (i16)w, rf.h));
+        swipeStrip.setNeedsDisplay();
+        }
+    void hideSwipeActions(void)
+        {
+        if (swipeStrip != (UXSwipeStrip*)0)
+            {
+            swipeStrip.setHidden(true);
+            swipeStrip.setNeedsDisplay();
+            swipeStrip.removeFromSuperview();
+            swipeStrip = (UXSwipeStrip*)0;
+            }
+        }
+    bool swipeActionsShown(void)
+        {
+        return swipeStrip != (UXSwipeStrip*)0;
         }
 
     // ---- pull to refresh ----------------------------------------------------------------------
@@ -1184,8 +1360,24 @@ class UXTableColumn : Object
                        scroll.scrollPx() == (i32)0;
         i32 startY = (i32)-1;
         bool pulled = false;
+        i32 startX = (i32)-1;
+        i32 swipeRow = (i32)-1;
+        i32 swipeDx = (i32)0;
+        bool hadStrip = swipeStrip != (UXSwipeStrip*)0;
+        self.hideSwipeActions();
         while (gDriver.trackDragStep(&x, &y) != (i32)0)
             {
+            if (startX < (i32)0)
+                {
+                startX = x;
+                swipeRow = self.rowAtWindowY((i16)y);
+                }
+            swipeDx = x - startX;
+            i32 sdy = startY >= (i32)0 ? y - startY : (i32)0;
+            if ((swipeDx > (i32)40 || swipeDx < (i32)-40) && (sdy < (i32)20 && sdy > (i32)-20))
+                {
+                continue; // a sideways drag: a swipe, not a selection sweep
+                }
             if (canPull)
                 {
                 if (startY < (i32)0)
@@ -1220,6 +1412,10 @@ class UXTableColumn : Object
         if (pulled)
             {
             self.startRefresh();
+            }
+        else if (!hadStrip && swipeRow >= (i32)0 && (swipeDx < (i32)-40 || swipeDx > (i32)40))
+            {
+            self.showSwipeActions(swipeRow, swipeDx > (i32)0);
             }
         }
 

@@ -90,6 +90,7 @@ void ux_ak_set_item_drop(pointer fn); // a table row dropped on a window: xgAKIt
 void ux_ak_set_item_hover(pointer fn); // a table row dragged over a window: xgAKItemHover
 void ux_ak_set_table_drag_hook(pointer fn);
 void ux_ak_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
+void ux_ak_set_table_swipe_hooks(pointer count, pointer title, pointer color, pointer style, pointer chose);
 i32 ux_ak_menu_popup(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y);
 void ux_ak_set_outline_drag_hook(pointer fn);
 pointer ux_ak_outline_item_at(i32 handle, i32 node, i32 x, i32 y);
@@ -741,6 +742,35 @@ void xgAKToolbarSearchSubmitted(i32 handle, i32 node, i32 tag)
         gAKApp.displayIfNeeded();
         }
     }
+// A table row's swipe actions: how many, each one's title, colour and style, and the one chosen.
+i32 xgAKSwipeCount(pointer t, i32 row, i32 leading)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 ? tv.nativeSwipeCount(row, leading) : (i32)0;
+    }
+u8* xgAKSwipeTitle(pointer t, i32 row, i32 leading, i32 k)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 ? tv.nativeSwipeTitle(row, leading, k) : (u8*)"";
+    }
+i32 xgAKSwipeColor(pointer t, i32 row, i32 leading, i32 k)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 ? tv.nativeSwipeColor(row, leading, k) : (i32)0;
+    }
+i32 xgAKSwipeStyle(pointer t, i32 row, i32 leading, i32 k)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 ? tv.nativeSwipeStyle(row, leading, k) : (i32)0;
+    }
+void xgAKSwipeChose(pointer t, i32 row, i32 leading, i32 k)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    if (tv != (UXTableView*)0)
+        {
+        tv.nativeSwipeChose(row, leading, k);
+        }
+    }
 // A table's cells that draw themselves, drawing one, and a row's own height.
 i32 xgAKTableCellDrawn(pointer t, i32 row, i32 col)
     {
@@ -802,6 +832,8 @@ class UXAppKitDriver : Object<UXViewDriver>
                               (pointer)&xgAKTableMulti, (pointer)&xgAKTableSelectSet);
         ux_ak_set_table_drag_hook((pointer)&xgAKTableDrags);
         ux_ak_set_table_cell_hooks((pointer)&xgAKTableCellDrawn, (pointer)&xgAKTableDrawCell, (pointer)&xgAKTableRowHeight);
+        ux_ak_set_table_swipe_hooks((pointer)&xgAKSwipeCount, (pointer)&xgAKSwipeTitle, (pointer)&xgAKSwipeColor, (pointer)&xgAKSwipeStyle,
+                                    (pointer)&xgAKSwipeChose);
         ux_ak_set_outline_hooks((pointer)&xgAKOutlineChildren, (pointer)&xgAKOutlineChild,
                                 (pointer)&xgAKOutlineExpandable, (pointer)&xgAKOutlineValue,
                                 (pointer)&xgAKOutlineDidExpand);

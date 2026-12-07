@@ -57,6 +57,7 @@ void ux_ios_make_table(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer
 void ux_ios_set_outline_hooks(pointer level, pointer disclosure, pointer toggle);
 void ux_ios_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
 void ux_ios_set_table_refresh_hook(pointer fn);
+void ux_ios_set_table_swipe_hooks(pointer count, pointer title, pointer color, pointer style, pointer chose);
 void ux_ios_set_sheet_hook(pointer fn);
 void ux_ios_window_make_sheet(i32 handle, i32 parent, i32 style);
 void ux_ios_table_attach_refresh(i32 handle, i32 node);
@@ -345,6 +346,35 @@ void xgIosSheet(i32 handle, i32 what)
     gIosSheetEvent.handle = handle;
     gApp.dispatchEvent(gIosSheetEvent);
     gApp.displayIfNeeded();
+    }
+// A table row's swipe actions: how many, each one's title, colour and style, and the one chosen.
+i32 xgIosSwipeCount(pointer t, i32 row, i32 leading)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 ? tv.nativeSwipeCount(row, leading) : (i32)0;
+    }
+u8* xgIosSwipeTitle(pointer t, i32 row, i32 leading, i32 k)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 ? tv.nativeSwipeTitle(row, leading, k) : (u8*)"";
+    }
+i32 xgIosSwipeColor(pointer t, i32 row, i32 leading, i32 k)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 ? tv.nativeSwipeColor(row, leading, k) : (i32)0;
+    }
+i32 xgIosSwipeStyle(pointer t, i32 row, i32 leading, i32 k)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 ? tv.nativeSwipeStyle(row, leading, k) : (i32)0;
+    }
+void xgIosSwipeChose(pointer t, i32 row, i32 leading, i32 k)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    if (tv != (UXTableView*)0)
+        {
+        tv.nativeSwipeChose(row, leading, k);
+        }
     }
 // The user pulled a table to refresh it.
 void xgIosTableRefresh(pointer tbl)
@@ -695,6 +725,8 @@ class UXIosDriver : Object<UXViewDriver>
             ux_ios_set_outline_hooks((pointer)&xgIosTableLevel, (pointer)&xgIosTableDisclosure, (pointer)&xgIosTableToggle);
             ux_ios_set_table_cell_hooks((pointer)&xgIosTableCellDrawn, (pointer)&xgIosTableDrawCell, (pointer)&xgIosTableRowHeight);
             ux_ios_set_table_refresh_hook((pointer)&xgIosTableRefresh);
+            ux_ios_set_table_swipe_hooks((pointer)&xgIosSwipeCount, (pointer)&xgIosSwipeTitle, (pointer)&xgIosSwipeColor,
+                                         (pointer)&xgIosSwipeStyle, (pointer)&xgIosSwipeChose);
             ux_ios_set_sheet_hook((pointer)&xgIosSheet);
             ux_ios_set_toolbar_search_hooks((pointer)&xgIosToolbarSearchChanged, (pointer)&xgIosToolbarSearchSubmitted);
             ux_ios_set_sourcelist_hooks((pointer)&xgIosTableIsSourceList, (pointer)&xgIosTableBadge,

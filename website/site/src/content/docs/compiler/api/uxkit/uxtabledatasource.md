@@ -44,7 +44,7 @@ class Library : Object <UXTableDataSource>
 
 ## Topics
 
-[numberOfRows](#numberofrows) · [valueForCell](#valueforcell) · [heightOfRow](#heightofrow) · [viewForCell](#viewforcell) · [attributedValueForCell](#attributedvalueforcell)
+[numberOfRows](#numberofrows) · [valueForCell](#valueforcell) · [heightOfRow](#heightofrow) · [viewForCell](#viewforcell) · [attributedValueForCell](#attributedvalueforcell) · [swipeActionsForRow](#swipeactionsforrow)
 
 ### numberOfRows
 
@@ -125,6 +125,47 @@ Styled text for a cell, in place of its plain text: the runs keep their weight,
 slant, size and colour (see [`UXTextStyle`](/compiler/api/uxkit/uxtextstyle/)),
 wrapped to the cell's width, as many lines as fit. `viewForCell` wins where
 both answer.
+
+### swipeActionsForRow
+
+```c
+optional Array<UXSwipeAction>* swipeActionsForRow(UXTableView* t, i32 row, bool leading)
+```
+
+The actions a row offers when the user swipes it, as Mail offers Archive and
+Delete. With `leading` false they come from the trailing edge, when the user
+swipes left; with `leading` true, from the leading edge. List them in the order
+they show, left to right. Return `0` or an empty array for none.
+
+```c
+Array<UXSwipeAction>* swipeActionsForRow(UXTableView* t, i32 row, bool leading)
+    {
+    Array<UXSwipeAction>* a = new Array();
+    if (leading)
+        {
+        a.add(UXSwipeAction.make((u8*)"Read", (i32)$007AFF, (i32)TAG_READ));
+        return a;
+        }
+    a.add(UXSwipeAction.make((u8*)"Archive", (i32)$A259FF, (i32)TAG_ARCHIVE));
+    a.add(UXSwipeAction.destructiveAction((u8*)"Delete", (i32)TAG_DELETE));
+    return a;
+    }
+```
+
+A `UXSwipeAction` has a `title`, a colour (`rgb`, as `0xRRGGBB`), a `tag` for
+the application, and `destructive`, for an action that removes the row.
+`UXSwipeAction.destructiveAction` makes one in red. When the user chooses an
+action, the table calls the callback given to `UXTableView.setOnSwipeAction`
+with the row and the action's tag:
+
+```c
+table.setOnSwipeAction(&self.swiped); // void swiped(UXTableView* t, i32 row, i32 tag)
+```
+
+- iOS: the `UITableView`'s own swipe actions. A destructive action at the edge is taken by a full swipe.
+- macOS: the `NSTableView`'s row actions, shown when the user swipes a row on the trackpad.
+- Where the toolkit draws the table (the web, GEM): a row dragged sideways past 40 px shows that edge's actions as buttons over the row's end. A press on one chooses it, and a press anywhere else puts them away.
+- The native tables on Windows, Linux and Android don't offer them yet.
 
 ## Changing the data
 

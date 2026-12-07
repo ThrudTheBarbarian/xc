@@ -3993,6 +3993,25 @@ void ux_ak_set_table_cell_hooks(void* drawn, void* drawcell, void* height)
     }
 @end
 
+/* Swipe actions (UXTableDataSource.swipeActionsForRow): how many an edge of a row has, each one's
+ * title, colour and style (bit 0 destructive), and the one chosen; the model lists them left to right. */
+typedef int (*ux_sw_count_fn)(void* peer, int row, int leading);
+typedef const char* (*ux_sw_title_fn)(void* peer, int row, int leading, int k);
+typedef int (*ux_sw_int_fn)(void* peer, int row, int leading, int k);
+typedef void (*ux_sw_chose_fn)(void* peer, int row, int leading, int k);
+static ux_sw_count_fn g_sw_count;
+static ux_sw_title_fn g_sw_title;
+static ux_sw_int_fn g_sw_color, g_sw_style;
+static ux_sw_chose_fn g_sw_chose;
+void ux_ak_set_table_swipe_hooks(void* count, void* title, void* color, void* style, void* chose)
+    {
+    g_sw_count = (ux_sw_count_fn)count;
+    g_sw_title = (ux_sw_title_fn)title;
+    g_sw_color = (ux_sw_int_fn)color;
+    g_sw_style = (ux_sw_int_fn)style;
+    g_sw_chose = (ux_sw_chose_fn)chose;
+    }
+static NSMutableArray* g_sw_last; /* the handlers of the actions built last, in their order (for the tests) */
 @interface UXTableSource : NSObject <NSTableViewDataSource, NSTableViewDelegate>
 @property(assign, nonatomic) void* peer; // the UXTableView (raw xtc pointer, not ARC-managed)
 @end
@@ -4009,6 +4028,37 @@ void ux_ak_set_table_cell_hooks(void* drawn, void* drawcell, void* height)
     NSPasteboardItem* it = [[NSPasteboardItem alloc] init];
     [it setString:ak_ns(g_tbl_cell(self.peer, (int)row, 0)) forType:AK_ROW_TYPE];
     return it;
+    }
+/* A trackpad swipe on a row: AppKit lists an edge's actions from the edge inward, so the trailing
+ * ones reversed from the model's left-to-right order. */
+- (NSArray<NSTableViewRowAction*>*)tableView:(NSTableView*)tv rowActionsForRow:(NSInteger)row edge:(NSTableRowActionEdge)edge
+    {
+    int leading = edge == NSTableRowActionEdgeLeading;
+    int n = (self.peer && g_sw_count) ? g_sw_count(self.peer, (int)row, leading) : 0;
+    NSMutableArray* acts = [NSMutableArray array];
+    g_sw_last = [NSMutableArray array];
+    void* peer = self.peer;
+    for (int i = 0; i < n; i++)
+        {
+        int k = leading ? i : n - 1 - i;
+        int r = (int)row;
+        int destructive = g_sw_style ? (g_sw_style(peer, r, leading, k) & 1) : 0;
+        void (^h)(NSTableViewRowAction*, NSInteger) = ^(NSTableViewRowAction* a, NSInteger rr) {
+            (void)a; (void)rr;
+            if (g_sw_chose)
+                g_sw_chose(peer, r, leading, k);
+            [tv setRowActionsVisible:NO];
+        };
+        NSTableViewRowAction* a = [NSTableViewRowAction
+            rowActionWithStyle:destructive ? NSTableViewRowActionStyleDestructive : NSTableViewRowActionStyleRegular
+                         title:ak_ns(g_sw_title ? g_sw_title(peer, r, leading, k) : "")
+                       handler:h];
+        int rgb = g_sw_color ? g_sw_color(peer, r, leading, k) : 0;
+        a.backgroundColor = [NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.0 green:((rgb >> 8) & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1];
+        [acts addObject:a];
+        [g_sw_last addObject:h];
+        }
+    return acts;
     }
 - (CGFloat)tableView:(NSTableView*)tv heightOfRow:(NSInteger)row
     {
@@ -6241,6 +6291,41 @@ void ux_ak_test_toolbar_search_type(int handle, int tag, const char* text, int s
         }
     [sf setStringValue:ak_ns(text ? text : "")];
     [d controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:sf]];
+    }
+
+// For the tests: a row's swipe actions as the table's delegate gives them to AppKit, titles from the
+// edge inward joined by "|", "!" before a destructive one; and choosing the kth, as a click on it does.
+int ux_ak_test_table_swipe(int handle, int node, int row, int leading, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
+    if (![sv isKindOfClass:[NSScrollView class]] || ![[sv documentView] isKindOfClass:[NSTableView class]])
+        return -1;
+    NSTableView* tv = (NSTableView*)[sv documentView];
+    if (![tv.delegate respondsToSelector:@selector(tableView:rowActionsForRow:edge:)])
+        return -1;
+    NSArray* acts = [tv.delegate tableView:tv rowActionsForRow:row edge:leading ? NSTableRowActionEdgeLeading : NSTableRowActionEdgeTrailing];
+    NSMutableString* s = [NSMutableString string];
+    for (NSTableViewRowAction* a in acts)
+        {
+        if (s.length)
+            [s appendString:@"|"];
+        [s appendFormat:@"%@%@", a.style == NSTableViewRowActionStyleDestructive ? @"!" : @"", a.title];
+        }
+    snprintf(out, (size_t)cap, "%s", s.UTF8String);
+    return (int)acts.count;
+    }
+void ux_ak_test_table_swipe_click(int handle, int node, int row, int leading, int k)
+    {
+    char tmp[256];
+    int n = ux_ak_test_table_swipe(handle, node, row, leading, tmp, (int)sizeof tmp);
+    if (k < 0 || k >= n || k >= (int)g_sw_last.count)
+        return;
+    NSTableView* tv = (NSTableView*)[(NSScrollView*)g_ctl[handle][node] documentView];
+    NSArray* acts = [tv.delegate tableView:tv rowActionsForRow:row edge:leading ? NSTableRowActionEdgeLeading : NSTableRowActionEdgeTrailing];
+    void (^h)(NSTableViewRowAction*, NSInteger) = g_sw_last[k];
+    h(acts[k], row);
     }
 
 // For the tests: what a native table shows for a cell ("draw" for a self-drawn cell, else its text),
