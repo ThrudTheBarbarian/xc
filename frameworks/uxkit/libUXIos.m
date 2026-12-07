@@ -931,6 +931,94 @@ void ux_ios_toolbar_add(int handle, int node, int type, const char* label, int t
     UIToolbar* t = (UIToolbar*)c;
     t.items = [t.items arrayByAddingObject:it];
     }
+/* A search item (UXTB_SEARCH): a UISearchBar (minimal style) as the bar item's view, its delegate
+   reporting each edit and the Search key to the toolbar by tag.  Text the app sets is not reported
+   (UIKit calls the delegate for the user's edits only). */
+typedef void (*ux_tb_search_fn)(int handle, int node, int tag, const char* text);
+typedef void (*ux_tb_submit_fn)(int handle, int node, int tag);
+static ux_tb_search_fn gTbSearchChanged;
+static ux_tb_submit_fn gTbSearchSubmitted;
+static NSMutableDictionary* gTbSearchBars; /* "handle/tag" -> UISearchBar */
+void ux_ios_set_toolbar_search_hooks(void* changed, void* submitted)
+    {
+    gTbSearchChanged = (ux_tb_search_fn)changed;
+    gTbSearchSubmitted = (ux_tb_submit_fn)submitted;
+    }
+@interface UXSearchBar : UISearchBar
+@property(nonatomic) int uxHandle, uxNode, uxTag;
+@end
+@implementation UXSearchBar
+@end
+@interface UXSearchTarget : NSObject <UISearchBarDelegate>
+@end
+static UXSearchTarget* gSearchTarget;
+@implementation UXSearchTarget
+- (void)searchBar:(UISearchBar*)sb textDidChange:(NSString*)text
+    {
+    UXSearchBar* b = (UXSearchBar*)sb;
+    if (gTbSearchChanged)
+        gTbSearchChanged(b.uxHandle, b.uxNode, b.uxTag, text ? text.UTF8String : "");
+    }
+- (void)searchBarSearchButtonClicked:(UISearchBar*)sb
+    {
+    UXSearchBar* b = (UXSearchBar*)sb;
+    if (gTbSearchSubmitted)
+        gTbSearchSubmitted(b.uxHandle, b.uxNode, b.uxTag);
+    [sb resignFirstResponder];
+    }
+@end
+void ux_ios_toolbar_add_search(int handle, int node, int tag, const char* prompt, int width)
+    {
+    UIView* c = gCtl[handle][node];
+    if (![c isKindOfClass:UIToolbar.class])
+        return;
+    if (!gSearchTarget)
+        gSearchTarget = [UXSearchTarget new];
+    UXSearchBar* sb = [[UXSearchBar alloc] initWithFrame:CGRectMake(0, 0, width > 0 ? width : 200, 36)];
+    sb.searchBarStyle = UISearchBarStyleMinimal;
+    sb.placeholder = @(prompt ? prompt : "");
+    sb.uxHandle = handle;
+    sb.uxNode = node;
+    sb.uxTag = tag;
+    sb.delegate = gSearchTarget;
+    UIBarButtonItem* it = [[UIBarButtonItem alloc] initWithCustomView:sb];
+    if (!gTbSearchBars)
+        gTbSearchBars = [NSMutableDictionary dictionary];
+    gTbSearchBars[[NSString stringWithFormat:@"%d/%d", handle, tag]] = sb;
+    UIToolbar* t = (UIToolbar*)c;
+    t.items = [t.items arrayByAddingObject:it];
+    }
+void ux_ios_toolbar_search_set(int handle, int node, int tag, const char* text)
+    {
+    (void)node;
+    UISearchBar* sb = gTbSearchBars[[NSString stringWithFormat:@"%d/%d", handle, tag]];
+    sb.text = @(text ? text : "");
+    }
+/* tests: a search bar as "class|placeholder|text", and the user typing into it or pressing Search */
+int ux_ios_test_toolbar_search(int handle, int tag, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    UISearchBar* sb = gTbSearchBars[[NSString stringWithFormat:@"%d/%d", handle, tag]];
+    if (!sb)
+        return 0;
+    snprintf(out, (size_t)cap, "%s|%s|%s", [sb.superview isKindOfClass:UIToolbar.class] || sb.window ? "UISearchBar" : "detached",
+             sb.placeholder.UTF8String ?: "", sb.text.UTF8String ?: "");
+    return 1;
+    }
+void ux_ios_test_toolbar_search_type(int handle, int tag, const char* text, int submit)
+    {
+    UISearchBar* sb = gTbSearchBars[[NSString stringWithFormat:@"%d/%d", handle, tag]];
+    if (!sb)
+        return;
+    if (submit)
+        {
+        [sb.delegate searchBarSearchButtonClicked:sb];
+        return;
+        }
+    sb.text = @(text ? text : "");
+    [sb.delegate searchBar:sb textDidChange:sb.text];
+    }
 /* tests: the toolbar's items, an item's title, and a tap on it as UIKit sends one */
 int ux_ios_test_toolbar_count(int handle, int node)
     {

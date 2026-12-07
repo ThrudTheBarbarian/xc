@@ -123,6 +123,9 @@ void ux_ios_seg_select(i32 handle, i32 node, i32 seg);
 // the toolbar: a real UIToolbar; type is UXTB_ITEM / SPACE / FLEX / SEP
 void ux_ios_make_toolbar(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_toolbar_add(i32 handle, i32 node, i32 type, u8* label, i32 tag);
+void ux_ios_toolbar_add_search(i32 handle, i32 node, i32 tag, u8* prompt, i32 width);
+void ux_ios_toolbar_search_set(i32 handle, i32 node, i32 tag, u8* text);
+void ux_ios_set_toolbar_search_hooks(pointer changed, pointer submitted);
 void ux_ios_toolbar_symbol(i32 handle, i32 node, i32 tag, u8* sym);
 void ux_ios_toolbar_pixels(i32 handle, i32 node, i32 tag, u32* argb, i32 w, i32 h);
 void ux_ios_make_popup(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
@@ -293,6 +296,31 @@ u8* xgIosTableIcon(pointer tbl, i32 r)
     UXOutlineView* o = (UXOutlineView* ?)(Object*)tbl;
     u8* name = o != (UXOutlineView*)0 ? o.rowIcon(r) : (u8*)0;
     return name != (u8*)0 ? UXIcon.sfSymbol(name) : (u8*)0;
+    }
+// The user edited a toolbar's search bar, or pressed Search: to the UXToolbar.
+void xgIosToolbarSearchChanged(i32 handle, i32 node, i32 tag, u8* text)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)1024)
+        {
+        return;
+        }
+    UXToolbar* tb = (UXToolbar* ?)(Object*)gIosCtlPeer[handle * (i32)1024 + node];
+    if (tb != (UXToolbar*)0)
+        {
+        tb.nativeSearchChanged(tag, text);
+        }
+    }
+void xgIosToolbarSearchSubmitted(i32 handle, i32 node, i32 tag)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)1024)
+        {
+        return;
+        }
+    UXToolbar* tb = (UXToolbar* ?)(Object*)gIosCtlPeer[handle * (i32)1024 + node];
+    if (tb != (UXToolbar*)0)
+        {
+        tb.nativeSearchSubmitted(tag);
+        }
     }
 i32 xgIosTableLevel(pointer tbl, i32 r)
     {
@@ -619,6 +647,7 @@ class UXIosDriver : Object<UXViewDriver>
                                    (pointer)&xgIosTableColTitle, (pointer)&xgIosTableColWidth,
                                    (pointer)&xgIosTableMulti, (pointer)&xgIosTableSelectSet);
             ux_ios_set_outline_hooks((pointer)&xgIosTableLevel, (pointer)&xgIosTableDisclosure, (pointer)&xgIosTableToggle);
+            ux_ios_set_toolbar_search_hooks((pointer)&xgIosToolbarSearchChanged, (pointer)&xgIosToolbarSearchSubmitted);
             ux_ios_set_sourcelist_hooks((pointer)&xgIosTableIsSourceList, (pointer)&xgIosTableBadge,
                                         (pointer)&xgIosTableGroup, (pointer)&xgIosTableIcon);
             ux_ios_set_menu_pick((pointer)&xgIosMenuPick);
@@ -1249,6 +1278,15 @@ class UXIosDriver : Object<UXViewDriver>
         {
         ux_ios_htmlview_load(handle, node, html, nbytes);
         }
+    // The native UIToolbar makes its search bars itself.
+    i32 nativeToolbarSearch(void)
+        {
+        return (i32)1;
+        }
+    void toolbarSearchSetText(i32 handle, i32 node, i32 tag, u8* text)
+        {
+        ux_ios_toolbar_search_set(handle, node, tag, text);
+        }
     void textViewSetAll(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns)
         {
         ux_ios_textview_set_all(handle, node, text, nbytes, runs, nruns);
@@ -1631,6 +1669,11 @@ class UXIosDriver : Object<UXViewDriver>
                     ux_ios_make_toolbar(handle, i, ax, ay, aw, ah);
                     for (i32 j = (i32)0; j < tv.nativeItemCount(); j = j + (i32)1)
                         {
+                        if (tv.nativeItemType(j) == (i32)UXTB_SEARCH)
+                            {
+                            ux_ios_toolbar_add_search(handle, i, tv.nativeItemTag(j), tv.nativeItemPlaceholder(j), (i32)tv.nativeItemWidth(j));
+                            continue;
+                            }
                         ux_ios_toolbar_add(handle, i, tv.nativeItemType(j), tv.nativeItemLabel(j), tv.nativeItemTag(j));
                         // its picture: the app's own, else the SF Symbol for its UXIcon name, else its title alone
                         UXImage* pic = tv.nativeItemImage(j);
@@ -1651,6 +1694,7 @@ class UXIosDriver : Object<UXViewDriver>
                             ux_ios_toolbar_symbol(handle, i, tv.nativeItemTag(j), UXIcon.sfSymbol(tv.nativeItemIcon(j)));
                             }
                         }
+                    tv.nativeAttachSearch(handle, i);
                     gIosCtlPeer[handle * (i32)1024 + i] = n.peer;
                     }
                 }

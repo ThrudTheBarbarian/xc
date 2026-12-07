@@ -121,10 +121,11 @@ it is not a button press.
 
 On macOS it is an `NSSearchToolbarItem` in the window's toolbar, which
 collapses to a magnifier when the toolbar is short of room. On Windows it is an
-edit control in the toolbar, with the placeholder as its cue banner. Everywhere
-else (for now including the native toolbars on iOS and Android), the toolbar
-hosts a [`UXTextField`](/compiler/api/uxkit/uxtextfield/) over the item, which
-follows the layout and hides when the item overflows.
+edit control in the toolbar, with the placeholder as its cue banner, and on iOS a
+`UISearchBar` in the toolbar. Everywhere else (for now including the native
+toolbar on Android), the toolbar hosts a
+[`UXTextField`](/compiler/api/uxkit/uxtextfield/) over the item, which follows
+the layout and hides when the item overflows.
 
 ### searchText / setSearchText
 
