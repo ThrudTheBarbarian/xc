@@ -82,8 +82,14 @@ void _xt_check_putNum(u64 v)
     _xt_check_put(&buf[at]);
 }
 
-void _xt_check_trap(u8* site, u64 index, u64 count, bool known)
+// size: 0, or the access's size in bytes, when count is the block's bytes
+// rather than its elements (#1058): the report gives the elements of that size
+// the block holds (the divide is here, in the trap, so the inlined check has
+// none).
+void _xt_check_trap(u8* site, u64 index, u64 count, bool known, u64 size)
 {
+    if (size != (u64)0)
+        count = count / size;
     _xt_check_put("\n=== xcc: out-of-bounds access ===\n  at ");
     _xt_check_put(site != (u8*)0 ? site : "?");
     _xt_check_put("\n  index ");
@@ -131,7 +137,7 @@ void _xt_check_object(pointer ptr, u8* site)
 void _xt_check_bounds_n(pointer ptr, u64 index, u64 count, u8* site)
 {
     if (index >= count)
-        _xt_check_trap(site, index, count, true);
+        _xt_check_trap(site, index, count, true, (u64)0);
 }
 
 #if XT_CHECK_FULL
@@ -144,7 +150,7 @@ pointer _xtc_block_find(pointer p);
 // start in the block's own elements. A pointer it cannot place (on the stack,
 // in a global, in memory C made, or into a block no check has seen) is not
 // checked.
-void _xt_check_interior(pointer ptr, u64 index, u8* site)
+void _xt_check_interior(pointer ptr, u64 index, u8* site, u64 size)
 {
     u8* s = (u8*)_xtc_block_find(ptr);
     if (s == (u8*)0)
@@ -155,11 +161,19 @@ void _xt_check_interior(pointer ptr, u64 index, u8* site)
     if ((magic | (u32)1) != (u32)XT_CHECK_MAGIC_ALIGNED || stride == (u64)0)
         return;
     u64 off = (u64)((u8*)ptr - s);
+    u64 bytes = *(u64*)(pointer)(h + 8) * stride;
+    // In bytes, from the block's start, for an access of a known size (#1058).
+    if (size != (u64)0)
+        {
+        if (off >= bytes || index >= (bytes - off) / size)
+            _xt_check_trap(site, index, off < bytes ? bytes - off : (u64)0, true, size);
+        return;
+        }
     if (off % stride != (u64)0)
         return;
     u64 at = off / stride + index;
     if (at >= *(u64*)(pointer)(h + 8))
-        _xt_check_trap(site, at, *(u64*)(pointer)(h + 8), true);
+        _xt_check_trap(site, at, *(u64*)(pointer)(h + 8), true, (u64)0);
 }
 #endif
 
@@ -170,7 +184,9 @@ void _xt_check_interior(pointer ptr, u64 index, u8* site)
 // the null; a block's count; for any other pointer the most there is under
 // -fbounds-check=light, which checks nothing there, and 0 in the debug build,
 // whose check looks the pointer up.
-u64 _xt_check_limit(pointer ptr)
+// size: the access's element size (0: count elements); the bound is in those
+// elements, so a u8 view of a u64 block reaches every byte (#1058).
+u64 _xt_check_limit(pointer ptr, u64 size)
 {
     u64 lim = (u64)0;
     if (ptr != (pointer)0)
@@ -183,6 +199,9 @@ u64 _xt_check_limit(pointer ptr)
             _xtc_block_note(ptr);
 #endif
             lim = *(u64*)(pointer)(h + 8);
+            u64 stride = *(u64*)(pointer)h;
+            if (size != (u64)0 && size != stride)
+                lim = lim * stride / size;
             }
 #if XT_CHECK_FULL
 #else
@@ -193,10 +212,16 @@ u64 _xt_check_limit(pointer ptr)
     return lim;
 }
 
-void _xt_check_bounds(pointer ptr, u64 index, u8* site)
+// size: the bytes the access reads or writes (its pointer's element size; 0
+// when it is not a whole element). An access must end inside the block,
+// counted in bytes: a u8 view of a u64 block reaches every byte, a u64 view of
+// a u8 block only its whole elements (#1058). The fast path is still the one
+// element compare; only an index past the count, or an element wider than
+// the block's, is counted again in the access's elements.
+void _xt_check_bounds(pointer ptr, u64 index, u8* site, u64 size)
 {
     if (ptr == (pointer)0)
-        _xt_check_trap(site, index, (u64)0, false);
+        _xt_check_trap(site, index, (u64)0, false, (u64)0);
     else
         {
         // Not a block's start (a pointer into a stack or global array, into
@@ -214,15 +239,28 @@ void _xt_check_bounds(pointer ptr, u64 index, u8* site)
             // and a reference count as well: a stack array can sit just above
             // a word that reads as the magic (a register a deeper call saved),
             // with a zero after it where a live block's count of references is.
-            if (index >= *(u64*)(pointer)(h + 8))
+            // No merged values and few instructions, so the inliner still
+            // takes the check: the count and the stride loaded once, the two
+            // tests or'ed, and no divide (a divide brings its own zero check,
+            // a call the inliner will not take).
+            u64 count = *(u64*)(pointer)(h + 8);
+            u64 stride = *(u64*)(pointer)h;
+            if ((index >= count) | (size > stride))
                 {
-                if (*(u32*)(pointer)(h + 36) != (u32)0 && *(u64*)(pointer)h != (u64)0)
-                    _xt_check_trap(site, index, *(u64*)(pointer)(h + 8), true);
+                if (*(u32*)(pointer)(h + 36) != (u32)0 && stride != (u64)0)
+                    {
+                    // In bytes: past the block's bytes, or ending past them
+                    // (a size of 0 counts the block's own elements).
+                    u64 sz = size != (u64)0 ? size : stride;
+                    u64 bytes = count * stride;
+                    if ((index >= bytes) | ((index + (u64)1) * sz > bytes))
+                        _xt_check_trap(site, index, bytes, true, sz);
+                    }
                 }
             }
 #if XT_CHECK_FULL
         else
-            _xt_check_interior(ptr, index, site);
+            _xt_check_interior(ptr, index, site, size);
 #endif
         }
 }

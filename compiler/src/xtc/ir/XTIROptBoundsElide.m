@@ -685,7 +685,7 @@ static NSMapTable* dominators(XTIRFunction* fn)
         BOOL any = NO;
         for (XTIRBlock* bb in fn.blocks)
             for (XTIRInsn* n in bb.instructions)
-                if ((chk && isCall(n, chkId, 6)) || (hchk && isCall(n, hchkId, 5)) || [self wideIndexOf:n])
+                if ((chk && isCall(n, chkId, 6)) || (hchk && isCall(n, hchkId, 6)) || [self wideIndexOf:n])
                     any = YES;
         if (!any)
             continue;
@@ -734,7 +734,7 @@ static NSMapTable* dominators(XTIRFunction* fn)
                 // callee.
                 BOOL fixed = chk && isCall(n, chkId, 6);
                 BOOL known = fixed ? constWide(n.operands[3], self.defOf, &count)
-                                   : (self.profile.inlineChecks && hchk && isCall(n, hchkId, 5) &&
+                                   : (self.profile.inlineChecks && hchk && isCall(n, hchkId, 6) &&
                                       [self newCount:n.operands[1] count:&count]);
                 if (known && [self range:n.operands[2] lo:&lo hi:&hi depth:0] && lo >= 0 && hi < count && n.memoryResult)
                     {
