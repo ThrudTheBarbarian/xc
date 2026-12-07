@@ -7942,10 +7942,14 @@ class Parser
     }
 
     // A loop threads cannot pay for: a constant count of under 65536
-    // iterations whose tokens (from..to) hold no loop, goto, `new` or call.
-    // Waking the threads costs more than the work (4096 element stores took
-    // 923 us as a block, a few as a loop), and the block's code in the
-    // function crowds the loops after it. As the reference.
+    // iterations, the trips of the loops inside it multiplied in, whose
+    // tokens (from..to) hold no goto, `new`, call, `while`, or inner loop
+    // but a counted one (parAutoInnerTrips). Waking the threads costs more
+    // than the work (4096 element stores took 923 us as a block, a few as a
+    // loop; a 16 by 16 multiply in a function called 14000 times took 16 s
+    // as blocks, #1103), and the block's code in the function crowds the
+    // loops after it. Each inner loop counts as nested in the others, which
+    // can only overstate the work. As the reference.
     bool parAutoSmall(Node* loop, u32 from, u32 to)
     {
         Node* iv = (Node*)0;
@@ -7954,13 +7958,52 @@ class Parser
         i64 lo = Parser.parAutoConst(iv.kid((u32)0));
         i64 hi = Parser.parAutoConst(cond.kid((u32)1));
         if (lo < (i64)0 || hi < (i64)0 || hi - lo >= (i64)65536) return false;
+        i64 total = hi - lo;
         // The `for` itself is the first token.
         for (u32 i = from + (u32)1; i < to; i = i + (u32)1) {
             u16 t = parTokType(i);
-            if (t == (u16)tokFor || t == (u16)tokWhile || t == (u16)tokGoto || t == (u16)tokNew) return false;
+            if (t == (u16)tokFor) {
+                i64 trips = parAutoInnerTrips(i);
+                if (trips < (i64)0) return false;
+                total = total * trips;
+                if (total >= (i64)65536) return false;
+                continue;
+            }
+            if (t == (u16)tokWhile || t == (u16)tokGoto || t == (u16)tokNew) return false;
             if (t == (u16)tokIdentifier && parTokType(i + (u32)1) == (u16)tokLParen) return false;
         }
         return true;
+    }
+
+    // The trips of the inner loop whose `for` is token i, when it is
+    // `for (T v = lo; v < hi; v++)` (or `++v`) with literal bounds; -1 for
+    // any other loop. As the reference.
+    i64 parAutoInnerTrips(u32 i)
+    {
+        u32 k = i + (u32)1;
+        if (parTokType(k) != (u16)tokLParen) return (i64)-1;
+        k = k + (u32)1;
+        if (parTokType(k) != (u16)tokIdentifier) k = k + (u32)1;
+        if (parTokType(k) != (u16)tokIdentifier || parTokType(k + (u32)1) != (u16)tokAssign
+            || parTokType(k + (u32)2) != (u16)tokIntLiteral || parTokType(k + (u32)3) != (u16)tokSemicolon)
+            return (i64)-1;
+        String* v = ((Token*)_tokens.get(k)).value();
+        // From the text: a literal a #define put in has no value of its own.
+        i64 lo = (i64)Parser.parLiteralValue(((Token*)_tokens.get(k + (u32)2)).value());
+        k = k + (u32)4;
+        if (parTokType(k) != (u16)tokIdentifier || !((Token*)_tokens.get(k)).value().equals(v)
+            || parTokType(k + (u32)1) != (u16)tokLess || parTokType(k + (u32)2) != (u16)tokIntLiteral
+            || parTokType(k + (u32)3) != (u16)tokSemicolon)
+            return (i64)-1;
+        i64 hi = (i64)Parser.parLiteralValue(((Token*)_tokens.get(k + (u32)2)).value());
+        k = k + (u32)4;
+        bool post = parTokType(k) == (u16)tokIdentifier && parTokType(k + (u32)1) == (u16)tokPlusPlus;
+        bool pre = parTokType(k) == (u16)tokPlusPlus && parTokType(k + (u32)1) == (u16)tokIdentifier;
+        if (!post && !pre) return (i64)-1;
+        if (!((Token*)_tokens.get(post ? k : k + (u32)1)).value().equals(v) || parTokType(k + (u32)2) != (u16)tokRParen)
+            return (i64)-1;
+        if (lo < (i64)0 || hi < lo) return (i64)-1;
+        return hi - lo;
     }
 
     // A constant bound (literals, casts, + - *): its value, or -1.

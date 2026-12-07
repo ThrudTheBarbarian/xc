@@ -5807,11 +5807,14 @@ static int64_t parAutoConst(XTASTNode* e)
     return ok && v >= 0 ? v : -1;
     }
 
-// A loop threads cannot pay for: a constant count of under 65536 iterations
-// whose tokens (from..to) hold no loop, goto, `new` or call. Waking the
-// threads costs more than the work (4096 element stores took 923 us as a
-// block, a few as a loop), and the block's code in the function crowds the
-// loops after it. As the port.
+// A loop threads cannot pay for: a constant count of under 65536 iterations,
+// the trips of the loops inside it multiplied in, whose tokens (from..to) hold
+// no goto, `new`, call, `while`, or inner loop but a counted one
+// (parAutoInnerTrips:). Waking the threads costs more than the work (4096
+// element stores took 923 us as a block, a few as a loop; a 16 by 16 multiply
+// in a function called 14000 times took 16 s as blocks, #1103), and the
+// block's code in the function crowds the loops after it. Each inner loop
+// counts as nested in the others, which can only overstate the work. As the port.
 - (BOOL)parAutoSmall:(XTASTNode*)loop from:(NSUInteger)from to:(NSUInteger)to
     {
     XTVariableDeclNode* iv = nil;
@@ -5822,16 +5825,66 @@ static int64_t parAutoConst(XTASTNode* e)
     int64_t hi = parAutoConst(cond.right);
     if (lo < 0 || hi < 0 || hi - lo >= 65536)
         return NO;
+    int64_t total = hi - lo;
     // The `for` itself is the first token.
     for (NSUInteger i = from + 1; i < to && i < _tokens.count; i++)
         {
         XTTokenType t = _tokens[i].type;
-        if (t == XTTokenFor || t == XTTokenWhile || t == XTTokenGoto || t == XTTokenNew)
+        if (t == XTTokenFor)
+            {
+            int64_t trips = [self parAutoInnerTrips:i];
+            if (trips < 0)
+                return NO;
+            total = total * trips;
+            if (total >= 65536)
+                return NO;
+            continue;
+            }
+        if (t == XTTokenWhile || t == XTTokenGoto || t == XTTokenNew)
             return NO;
         if (t == XTTokenIdentifier && i + 1 < _tokens.count && _tokens[i + 1].type == XTTokenLParen)
             return NO;
         }
     return YES;
+    }
+
+// The trips of the inner loop whose `for` is token i, when it is
+// `for (T v = lo; v < hi; v++)` (or `++v`) with literal bounds; -1 for any
+// other loop. As the port.
+- (XTTokenType)parAutoTokType:(NSUInteger)i
+    {
+    return i < _tokens.count ? _tokens[i].type : XTTokenEOF;
+    }
+- (int64_t)parAutoInnerTrips:(NSUInteger)i
+    {
+    NSUInteger k = i + 1;
+    if ([self parAutoTokType:k] != XTTokenLParen)
+        return -1;
+    k++;
+    if ([self parAutoTokType:k] != XTTokenIdentifier)
+        k++;
+    if ([self parAutoTokType:k] != XTTokenIdentifier || [self parAutoTokType:k + 1] != XTTokenAssign
+        || [self parAutoTokType:k + 2] != XTTokenIntLiteral || [self parAutoTokType:k + 3] != XTTokenSemicolon)
+        return -1;
+    NSString* v = _tokens[k].value;
+    // From the text: a literal a #define put in has no value of its own.
+    int64_t lo = (int64_t)strtoull(_tokens[k + 2].value.UTF8String, NULL, 0);
+    k += 4;
+    if ([self parAutoTokType:k] != XTTokenIdentifier || ![_tokens[k].value isEqualToString:v]
+        || [self parAutoTokType:k + 1] != XTTokenLess || [self parAutoTokType:k + 2] != XTTokenIntLiteral
+        || [self parAutoTokType:k + 3] != XTTokenSemicolon)
+        return -1;
+    int64_t hi = (int64_t)strtoull(_tokens[k + 2].value.UTF8String, NULL, 0);
+    k += 4;
+    BOOL post = [self parAutoTokType:k] == XTTokenIdentifier && [self parAutoTokType:k + 1] == XTTokenPlusPlus;
+    BOOL pre = [self parAutoTokType:k] == XTTokenPlusPlus && [self parAutoTokType:k + 1] == XTTokenIdentifier;
+    if (!post && !pre)
+        return -1;
+    if (![_tokens[post ? k : k + 1].value isEqualToString:v] || [self parAutoTokType:k + 2] != XTTokenRParen)
+        return -1;
+    if (lo < 0 || hi < lo)
+        return -1;
+    return hi - lo;
     }
 
 // --par-style=auto on the loop at the cursor. The site table the recogniser

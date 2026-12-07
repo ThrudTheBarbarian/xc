@@ -234,6 +234,8 @@ void parAutoGoals(XTASTNode* n, NSInteger g);
 - (BOOL)parAutoWhileShape;
 - (BOOL)inTensorSource;
 - (BOOL)parAutoSmall:(XTASTNode*)loop from:(NSUInteger)from to:(NSUInteger)to;
+- (int64_t)parAutoInnerTrips:(NSUInteger)i;
+- (XTTokenType)parAutoTokType:(NSUInteger)i;
 @end
 BOOL pacStepInBound(XTASTNode* _Nullable e);
 XTASTNode* _Nullable pacFirstKid(XTASTNode* e);

@@ -2,7 +2,7 @@
 // functions (#1040): the ladder swaps with a mask, never a branch on a key
 // bit. Field elements are 16 limbs of 16 bits in i64, as in TweetNaCl.
 // Checked against RFC 7748 section 5.2's first test vector: one ladder.
-//xtc-na: xt6502,x86_64,win64 — too slow for the sweep's timeout there: over a minute in the xt6502 simulator, and x86-64 runs the ladder 13 times slower than arm64 (#1103)
+//xtc-na: xt6502 — over a minute in the simulator (it does pass)
 #import "Stdio.xc"
 
 // Carry each limb's excess into the next; the top limb's wraps as 38*c,
