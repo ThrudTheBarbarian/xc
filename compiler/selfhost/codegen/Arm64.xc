@@ -2016,8 +2016,12 @@ class Arm64
         if (op == opUnreachable) { _out.appendCString("    brk #0\n"); return true; }
         if (op == opInvoke)      { emitInvoke(n); return true; }
         if (op == opResume)      { emitResume(n); return true; }
-        if (op == opLandingPad)  { storeReg(String.withCString("x0"), n.res()); return true; }
-        if (op == opEhSelector)  { storeReg(String.withCString("w1"), n.res()); return true; }
+        if (op == opLandingPad)  { emitLandingPad(n); return true; }
+        if (op == opEhSelector)  {
+            if (_ehSelDone == (Map*)0 || _ehSelDone.get((Hashable*)n) == (Object*)0)
+                storeReg(String.withCString("w1"), n.res());
+            return true;
+        }
         if (op == opEhTypeId)    { emitEhTypeId(n); return true; }
         if (op == opSExt || op == opZExt
          || op == opTrunc || op == opBitcast)
@@ -9338,6 +9342,8 @@ class Arm64
     Map* _ehPadAction;  // pad block name -> Number(action index, 1-based; 0 for none)
     String* _ehActions; // the action table as hex bytes
     String* _ehSpecs;   // the exception-spec table as hex bytes
+    Map* _ehSelOf;      // a LandingPad -> the EhSelector right after it (emitLandingPad)
+    Map* _ehSelDone;    // EhSelectors already copied with their LandingPad
     u32 _ehN;
 
     static void slebInto(String* hex, i64 v)
@@ -9373,10 +9379,45 @@ class Arm64
         return _ehTypes.count();
     }
 
+    // A landing pad's exception arrives in x0 and its selector in x1, and
+    // both are copied to their homes as one move: copied one after the
+    // other, an exception homed in x1 overwrote the selector before it was
+    // read, the catch's type test failed and the resume came back to the
+    // same pad for ever (#1034). The EhSelector straight after the
+    // LandingPad (as the C++ reader writes them) is done here.
+    void emitLandingPad(IRInsn* n)
+    {
+        if (n.res() == (IRValue*)0)
+            return;
+        IRInsn* sel = _ehSelOf == (Map*)0 ? (IRInsn*)0 : (IRInsn*)_ehSelOf.get((Hashable*)n);
+        if (sel == (IRInsn*)0 || sel.res() == (IRValue*)0) {
+            storeReg(String.withCString("x0"), n.res());
+            return;
+        }
+        _ehSelDone.set((Hashable*)sel, (Object*)sel);
+        Object* lh = _home.get((Hashable*)n.res());
+        Object* sh = _home.get((Hashable*)sel.res());
+        bool lpIn1 = lh != (Object*)0 && (((String*)lh).equals(String.withCString("x1")) || ((String*)lh).equals(String.withCString("w1")));
+        bool selIn0 = sh != (Object*)0 && (((String*)sh).equals(String.withCString("x0")) || ((String*)sh).equals(String.withCString("w0")));
+        if (lpIn1 && selIn0) {
+            _out.appendCString("    mov x16, x0\n");
+            storeReg(String.withCString("w1"), sel.res());
+            storeReg(String.withCString("x16"), n.res());
+        } else if (lpIn1) {
+            storeReg(String.withCString("w1"), sel.res());
+            storeReg(String.withCString("x0"), n.res());
+        } else {
+            storeReg(String.withCString("x0"), n.res());
+            storeReg(String.withCString("w1"), sel.res());
+        }
+    }
+
     // The tables a function's pads need, before its blocks are emitted (an
     // EhTypeId may come before the pad it belongs to).
     void ehPrepare(IRFunc* fn)
     {
+        _ehSelOf = new Map();
+        _ehSelDone = new Map();
         _ehSites = new Array();
         _ehTypes = new Array();
         _ehPadAction = new Map();
@@ -9391,6 +9432,9 @@ class Arm64
                 if (((IRInsn*)bb.insns().get(k)).isOp(opLandingPad))
                     lp = (IRInsn*)bb.insns().get(k);
             if (lp == (IRInsn*)0) continue;
+            for (u32 k = (u32)0; k + (u32)1 < bb.insns().count(); k = k + (u32)1)
+                if ((IRInsn*)bb.insns().get(k) == lp && ((IRInsn*)bb.insns().get(k + (u32)1)).isOp(opEhSelector))
+                    _ehSelOf.set((Hashable*)lp, bb.insns().get(k + (u32)1));
             // Clauses: (#kind, then a typeinfo for a catch).
             Array* filters = new Array();
             u32 q = (u32)0;
@@ -10891,6 +10935,7 @@ class Arm64
     Map* _end;          // value -> interval end
     Map* _phiRes;       // values defined by a phi
     Map* _crossCall;    // values live across a call
+    u64* _lvLiveIn;     // live-in rows from solveLiveness, for finishIntervals
 
     i32 startOf(IRValue* v)
     { Object* o = _start.get((Hashable*)v); return o == (Object*)0 ? (i32)0 : ((Number*)o).asI32(); }
@@ -10952,6 +10997,8 @@ class Arm64
         u64* liveOut = solveLiveness(nb, w, edge, edgeAt, succ, succAt);
         finishIntervals(fn, nb, blkEnd, liveOut, w);
         delete liveOut;
+        delete _lvLiveIn;
+        _lvLiveIn = (u64*)0;
         edge.release();
         edgeAt.release();
         succ.release();
@@ -11168,7 +11215,7 @@ class Arm64
         }
         delete tOut;
         delete tIn;
-        delete lin;
+        _lvLiveIn = lin;
         return lout;
     }
 
@@ -11209,6 +11256,28 @@ class Arm64
         }
         delete anyOut;
         collectKeys(all, fn);
+        // A value live into a block placed BEFORE its definition (a layout
+        // not in dominance order: clang's, a vectorised loop's exit after a
+        // body that clang put past the return) is live from that block's
+        // start, which [def..end] does not cover: its register was given to
+        // a value of that earlier block and clobbered (#1034, containers.cpp
+        // on arm64 Linux). The interval starts at the earliest such block.
+        LiveVec* startBy = new LiveVec();    // number -> 1 + the earliest live-in block start
+        for (u32 bi = (u32)0; bi < nb && _lvLiveIn != (u64*)0; bi = bi + (u32)1) {
+            i32 bs = bi == (u32)0 ? (i32)0 : 2 * (((Number*)blkEnd.get(bi - (u32)1)).asI32() + 1);
+            u32 base = bi * w;
+            for (u32 k = (u32)0; k < w; k = k + (u32)1) {
+                u64 bits = _lvLiveIn[base + k];
+                if (bits == (u64)0) continue;
+                for (u32 j = (u32)0; j < 64; j = j + (u32)1) {
+                    if (((bits >> (u64)j) & (u64)1) == (u64)0) continue;
+                    u32 x = k * 64 + j;
+                    u32 cur = startBy.at(x);
+                    if (cur == 0 || bs < (i32)cur - 1)
+                        startBy.put(x, (u32)bs + 1);
+                }
+            }
+        }
 
         // Block -> index, and phi value -> its Phi and its block's index, so a
         // forward phi's start is found without a search per value.
@@ -11252,6 +11321,9 @@ class Arm64
             // made at its predecessor's end, after any call there, and the
             // blocks between are not on the path from an earlier
             // predecessor (a devirtualised call's join kept its w1).
+            u32 sb = lvAt(startBy, v);
+            if (sb != 0 && (i32)sb - 1 < st)
+                st = (i32)sb - 1;
             i32 cst = st;
             if (dp != 0 && inMap(_phiOf, v)) {
                 i32 fs = forwardPhiStart(v, blkEnd, fwdIdx, _phiOf, fwdPhiBlk);
@@ -11272,6 +11344,7 @@ class Arm64
                 _crossCall.set((Hashable*)v, (Object*)v);
         }
         endBy.release();
+        startBy.release();
     }
 
     // The doubled position of the earliest predecessor's terminator, where

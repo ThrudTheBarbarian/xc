@@ -470,9 +470,10 @@
         }
 
     // A function with an exception handler (an Invoke, a LandingPad: C++
-    // read with its handlers) goes through no optimisation yet: the passes
-    // walk successors and rewrite terminators without knowing an unwind edge.
-    // It is held out of the module while they run and put back as read.
+    // read with its handlers) is held out of the module while the passes
+    // run: most of them rewrite terminators as branches and know nothing of
+    // an unwind edge. It then goes through the passes that a hot loop needs
+    // and that have been made safe with unwind edges (handlerPasses).
     final void run(IRModule* m)
         {
         // Where each block was written, before inlining moves it: two
@@ -497,27 +498,164 @@
         _held = held;
         self.runPasses(m);
         _held = (Array*)0;
-        // The held functions still get their CPU-level copies (#1034 stage
-        // 1): the clone pass copies them through IR text, which carries the
-        // handlers, and changes nothing inside them, and the prune keeps a
-        // copy with a multiply-add to fuse. So a C++ function with a
-        // handler fuses on an FMA CPU as the rest of the program does (#969).
-        if (_level >= (u32)2 && _profile.simdDispatch() && _profile.vectorize())
+        if (_level < (u32)2)
             {
-            Array* done = new Array();
-            done.addAll(m.funcs());
-            m.funcs().removeAll();
             m.funcs().addAll(held);
-            self.simdClone(m);
-            self.simdPrune(m);
-            Array* heldOut = new Array();
-            heldOut.addAll(m.funcs());
-            m.funcs().removeAll();
-            m.funcs().addAll(done);
-            m.funcs().addAll(heldOut);
             return;
             }
+        Array* done = new Array();
+        done.addAll(m.funcs());
+        m.funcs().removeAll();
         m.funcs().addAll(held);
+        self.handlerPasses(m);
+        Array* heldOut = new Array();
+        heldOut.addAll(m.funcs());
+        m.funcs().removeAll();
+        m.funcs().addAll(done);
+        m.funcs().addAll(heldOut);
+        }
+
+    // The passes for the functions with handlers, alone in the module (#1034).
+    // Each Invoke's normal edge is first given a block of its own, so every
+    // loop is entered from a block that ends in a branch, as the loop passes
+    // assume; the ones left empty are folded back at the end. LICM and the
+    // vectoriser then run as in runPasses, with simplify between them, and
+    // the CPU-level copies are made where the program has them (stage 1: so
+    // a C++ function with a handler fuses on an FMA CPU as the rest of the
+    // program does, #969). LICM counts an Invoke in a loop as the call it
+    // is and never moves a LandingPad; the vectoriser's loops are a header
+    // and one body block, so none of them holds an Invoke.
+    final void handlerPasses(IRModule* m)
+        {
+        for (u32 f = (u32)0; f < m.funcs().count(); f = f + (u32)1)
+            self.ehSplitNormalEdges((IRFunc*)m.funcs().get(f));
+        self.licm(m);
+        self.simplify(m);
+        bool dispatch = _profile.simdDispatch() && _profile.vectorize();
+        if (dispatch)
+            self.simdClone(m);
+        self.vectorize(m);
+        if (_profile.bitSelect() || _profile.bitSelect512())
+            self.vecCombine(m);
+        if (dispatch)
+            self.simdPrune(m);
+        for (u32 f = (u32)0; f < m.funcs().count(); f = f + (u32)1)
+            self.ehJoinNormalEdges((IRFunc*)m.funcs().get(f));
+        }
+
+    // An Invoke's normal block operand: the first block operand.
+    static u32 ehNormalIndex(IRInsn* t)
+        {
+        for (u32 k = (u32)0; k < t.ops().count(); k = k + (u32)1)
+            if (((IROperand*)t.ops().get(k)).kind() == (u8)OPK_BLOCK)
+                return k;
+        return t.ops().count();
+        }
+
+    // Every Invoke's normal edge through a new block that only branches on,
+    // placed straight after the Invoke's block: the back ends' register
+    // allocators read live ranges in block order, and a block at the end of
+    // the function holding a value LICM moved there looked as if that value
+    // were not live across the loop's calls (#1034).
+    final void ehSplitNormalEdges(IRFunc* fn)
+        {
+        Array* inv = new Array();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* ib = (IRBlock*)fn.blocks().get(b);
+            if (ib.term() != (IRInsn*)0 && ib.term().isInvoke())
+                inv.add((Object*)ib);
+            }
+        for (u32 b = (u32)0; b < inv.count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)inv.get(b);
+            IRInsn* t = bb.term();
+            if (t == (IRInsn*)0 || !t.isInvoke())
+                continue;
+            u32 k = Opt.ehNormalIndex(t);
+            if (k >= t.ops().count())
+                continue;
+            IRBlock* d = ((IROperand*)t.ops().get(k)).blk();
+            if (d == (IRBlock*)0)
+                continue;
+            String* nm = String.withCString("ehn_");
+            nm.append(bb.name() == (String*)0 ? String.withCString("b") : bb.name());
+            IRBlock* e = new IRBlock(nm);
+            IRInsn* br = IRInsn.with(String.withCString("Branch"));
+            br.copyDbg(t);
+            br.add(IROperand.block(d));
+            e.setTerm(br);
+            for (u32 pi = (u32)0; pi < d.phis().count(); pi = pi + (u32)1)
+                {
+                IRInsn* phi = (IRInsn*)d.phis().get(pi);
+                for (u32 j = (u32)0; j < phi.ops().count(); j = j + (u32)1)
+                    {
+                    IROperand* po = (IROperand*)phi.ops().get(j);
+                    if (po.kind() == (u8)OPK_BLOCK && po.blk() == bb)
+                        phi.ops().set(j, (Object*)IROperand.block(e));
+                    }
+                }
+            t.ops().set(k, (Object*)IROperand.block(e));
+            fn.blocks().insert(self.blockIndex(fn, bb) + (u32)1, (Object*)e);
+            }
+        self.invalidateCfg(fn);
+        }
+
+    // The split blocks still empty (no phi, no instruction, a branch on)
+    // come out again: the Invoke goes straight to the branch's target.
+    final void ehJoinNormalEdges(IRFunc* fn)
+        {
+        Array* gone = new Array();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            IRInsn* t = bb.term();
+            if (t == (IRInsn*)0 || !t.isInvoke())
+                continue;
+            u32 k = Opt.ehNormalIndex(t);
+            if (k >= t.ops().count())
+                continue;
+            IRBlock* e = ((IROperand*)t.ops().get(k)).blk();
+            if (e == (IRBlock*)0 || e.name() == (String*)0 || !e.name().hasPrefix(String.withCString("ehn_"))
+                || e.phis().count() != (u32)0 || e.insns().count() != (u32)0 || e.term() == (IRInsn*)0
+                || !e.term().isOp(opBranch) || e.term().ops().count() != (u32)1)
+                continue;
+            // Only when the Invoke is its one predecessor.
+            u32 preds = (u32)0;
+            for (u32 q = (u32)0; q < fn.blocks().count(); q = q + (u32)1)
+                {
+                IRInsn* qt = ((IRBlock*)fn.blocks().get(q)).term();
+                if (qt == (IRInsn*)0)
+                    continue;
+                for (u32 j = (u32)0; j < qt.ops().count(); j = j + (u32)1)
+                    {
+                    IROperand* o = (IROperand*)qt.ops().get(j);
+                    if (o.kind() == (u8)OPK_BLOCK && o.blk() == e)
+                        preds = preds + (u32)1;
+                    }
+                }
+            if (preds != (u32)1)
+                continue;
+            IRBlock* d = ((IROperand*)e.term().ops().get((u32)0)).blk();
+            if (d == (IRBlock*)0)
+                continue;
+            for (u32 pi = (u32)0; pi < d.phis().count(); pi = pi + (u32)1)
+                {
+                IRInsn* phi = (IRInsn*)d.phis().get(pi);
+                for (u32 j = (u32)0; j < phi.ops().count(); j = j + (u32)1)
+                    {
+                    IROperand* po = (IROperand*)phi.ops().get(j);
+                    if (po.kind() == (u8)OPK_BLOCK && po.blk() == e)
+                        phi.ops().set(j, (Object*)IROperand.block(bb));
+                    }
+                }
+            t.ops().set(k, (Object*)IROperand.block(d));
+            gone.add((Object*)e);
+            }
+        for (u32 i = (u32)0; i < gone.count(); i = i + (u32)1)
+            fn.blocks().removeAt(self.blockIndex(fn, (IRBlock*)gone.get(i)));
+        if (gone.count() != (u32)0)
+            self.invalidateCfg(fn);
         }
 
     static bool hasHandler(IRFunc* fn)

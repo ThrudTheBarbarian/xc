@@ -3857,6 +3857,13 @@ class BeFact : Object
 
     // May write memory: the stores (vector and aggregate ones too), every call
     // and dispatch, the ARC and weak-reference ops, Asm and the va_list ops.
+    // Reads the unwinder's state where its landing block begins (the
+    // exception and the selector), so it stays in that block (#1034).
+    bool atLandingPad(u16 oc)
+        {
+        return oc == opLandingPad || oc == opEhSelector;
+        }
+
     bool mayWriteMemory(u16 oc)
         {
         return IROp.has(oc, OPF_WRITES);
