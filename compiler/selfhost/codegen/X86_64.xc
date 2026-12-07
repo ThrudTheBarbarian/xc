@@ -935,7 +935,7 @@ class X86_64
         }
 
     // The registers fn's asm blocks name in `: clobbers(...)`, as the parser's
-    // target-neutral mask (Parser.asmClobberBit): an Asm's operand 1, I64 when
+    // target-neutral mask (Node.asmClobberBit): an Asm's operand 1, I64 when
     // a list was given, I16 -1 when not (#834).
     static i64 asmClobberMask(IRFunc* fn)
         {

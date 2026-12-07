@@ -11585,9 +11585,12 @@ class ClassInfo
         IRInsn* a = IRInsn.with(String.withCString("Asm"));
         a.add(IROperand.cpool(cid));
         // The clobber mask: -1 (I16) is "unstated"; a `: clobbers(...)` list is
-        // its registers' bits (Parser.asmClobberBit), I64 (#834).
+        // its registers' bits (Node.asmClobberBit), I64 (#834).
         if (n.op() != (String*)0 && n.op().equals(String.withCString("clobbers")))
+            {
             a.add(IROperand.immI(n.num(), String.withCString("I64")));
+            asmClobberWarn(joined, n.num(), n);
+            }
         else
             a.add(IROperand.immI((i32)-1, String.withCString("I16")));
         a.add(IROperand.useVal(_mem));
@@ -11595,6 +11598,91 @@ class ClassInfo
         a.setMemRes(nm);
         _blk.add(a);
         _mem = nm;
+        }
+
+    // A block with a clobbers list that names a callee-saved register the list
+    // does not: warned once per register (#834; -Wno-asm-clobbers). A block
+    // with no list says nothing (it may save its own). The registers every
+    // OS of the architecture preserves, by any width's name: arm64 x19-x28
+    // (w19-w28) and d8-d15 (b, h, s, q and v); x86-64 rbx and r12-r15. Not
+    // bl (arm64's branch-with-link) nor Windows' rdi, rsi and xmm6-xmm15,
+    // which System V does not preserve. As the reference.
+    void asmClobberWarn(String* text, i64 mask, Node* at)
+        {
+        Set* said = new Set();
+        u32 i = (u32)0;
+        while (i < text.byteLength())
+            {
+            u8 c = text.byteAt(i);
+            if (c == (u8)';' || (c == (u8)'/' && i + (u32)1 < text.byteLength() && text.byteAt(i + (u32)1) == (u8)'/'))
+                {
+                while (i < text.byteLength() && text.byteAt(i) != (u8)10)
+                    i = i + (u32)1;
+                continue;
+                }
+            if (!isAsmWordByte(c))
+                {
+                i = i + (u32)1;
+                continue;
+                }
+            u32 st = i;
+            while (i < text.byteLength() && isAsmWordByte(text.byteAt(i)))
+                i = i + (u32)1;
+            if (st > (u32)0 && (text.byteAt(st - (u32)1) == (u8)'.' || text.byteAt(st - (u32)1) == (u8)'$'))
+                continue;
+            String* reg = asmCalleeSavedName(text.substringBytes(st, i - st));
+            if (reg == 0 || said.contains((Hashable*)reg))
+                continue;
+            i32 bit = Node.asmClobberBit(reg);
+            if (bit < (i32)0 || ((mask >> (i64)bit) & (i64)1) != (i64)0)
+                continue;
+            said.add((Hashable*)reg);
+            String* m = String.withCString("this asm block names ");
+            m.append(reg);
+            m.appendCString(", a callee-saved register its clobbers list does not include; add it, or save and restore it in the block");
+            warnAtNode(String.withCString("asm-clobbers"), m, at);
+            }
+        }
+
+    static bool isAsmWordByte(u8 c)
+        {
+        return (c >= (u8)'a' && c <= (u8)'z') || (c >= (u8)'A' && c <= (u8)'Z') || (c >= (u8)'0' && c <= (u8)'9') || c == (u8)'_';
+        }
+
+    // The callee-saved register a word in an asm block names, by its 64-bit
+    // (arm64 x, d) or full (x86-64) name, or 0 (asmClobberWarn).
+    static String* asmCalleeSavedName(String* w)
+        {
+        u32 n = w.byteLength();
+        if (n < (u32)2 || n > (u32)4)
+            return (String*)0;
+        u8 c0 = w.byteAt((u32)0);
+        String* rest = w.substringBytes((u32)1, n - (u32)1);
+        u32 num = (u32)0;
+        bool digits = rest.byteLength() > (u32)0;
+        for (u32 k = (u32)0; k < rest.byteLength(); k = k + (u32)1)
+            {
+            u8 d = rest.byteAt(k);
+            if (d < (u8)'0' || d > (u8)'9')
+                digits = false;
+            else
+                num = num * (u32)10 + (u32)(d - (u8)'0');
+            }
+        if (digits && rest.byteAt((u32)0) != (u8)'0')
+            {
+            if ((c0 == (u8)'x' || c0 == (u8)'w') && num >= (u32)19 && num <= (u32)28)
+                return String.withFormat("x%u", num);
+            if ((c0 == (u8)'d' || c0 == (u8)'s' || c0 == (u8)'h' || c0 == (u8)'b' || c0 == (u8)'q' || c0 == (u8)'v')
+                && num >= (u32)8 && num <= (u32)15)
+                return String.withFormat("d%u", num);
+            }
+        if (w.equals(String.withCString("rbx")) || w.equals(String.withCString("ebx")) || w.equals(String.withCString("bx"))
+            || w.equals(String.withCString("bh")))
+            return String.withCString("rbx");
+        if (c0 == (u8)'r' && n >= (u32)3 && w.byteAt((u32)1) == (u8)'1' && w.byteAt((u32)2) >= (u8)'2' && w.byteAt((u32)2) <= (u8)'5'
+            && (n == (u32)3 || (n == (u32)4 && (w.byteAt((u32)3) == (u8)'d' || w.byteAt((u32)3) == (u8)'w' || w.byteAt((u32)3) == (u8)'b'))))
+            return w.substringBytes((u32)0, (u32)3);
+        return (String*)0;
         }
 
     String* bindAsmNames(String* src)

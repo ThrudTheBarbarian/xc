@@ -56,6 +56,8 @@ NSString* XTWarningCategoryName(XTWarningCategory cat)
         return @"value-copy";
     case XTWarnCtDivision:
         return @"ct-division";
+    case XTWarnAsmClobbers:
+        return @"asm-clobbers";
         }
     return @"";
     }
@@ -109,6 +111,8 @@ XTWarningCategory XTWarningCategoryFromName(NSString* name)
         return XTWarnValueCopy;
     if ([name isEqualToString:@"ct-division"])
         return XTWarnCtDivision;
+    if ([name isEqualToString:@"asm-clobbers"])
+        return XTWarnAsmClobbers;
     return XTWarnNone;
     }
 
@@ -142,7 +146,8 @@ NSArray<NSString*>* XTWarningCategoryAllNames(void)
         @"par-gpu",
         @"retain-cycle",
         @"value-copy",
-        @"ct-division"
+        @"ct-division",
+        @"asm-clobbers"
     ];
     }
 

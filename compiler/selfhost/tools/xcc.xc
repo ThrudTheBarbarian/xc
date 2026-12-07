@@ -7963,7 +7963,7 @@ String* warningCategoryNames(void)
         "unknown-pragma, printf-format, packed-align, unowned-bound, "
         "cloaked-transitive, unreachable-catch, comment, range-init-count, "
         "covariant-return, toolchain-fallback, unguarded-action, return-type, "
-        "par-scatter, par-auto, par-gpu, retain-cycle, value-copy, ct-division");
+        "par-scatter, par-auto, par-gpu, retain-cycle, value-copy, ct-division, asm-clobbers");
 }
 
 bool isWarningCategory(String* c)
