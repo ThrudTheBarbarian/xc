@@ -1696,6 +1696,124 @@ class W32TextView : Object
         }
     }
 
+// ---- the source-list look on a SysTreeView32 (UXOutlineView.setSourceList) --------------------------
+// No lines or border, full-row selection in the Explorer theme, 24-pixel rows on the sidebar's tint;
+// headings bold and grey and never selected (TVN_SELCHANGING refused); the icon (the toolkit's glyph,
+// in the room a blank image list leaves before the title) and the badge (a grey count at the right)
+// drawn in custom draw's post-paint.
+typedef i32 W32SetWindowThemeFn(pointer hwnd, pointer app, pointer idList);
+#define W32_TVS_FULLROWSELECT $1000
+#define W32_TVS_NOHSCROLL $8000
+#define W32_TVM_SETIMAGELIST $1109
+#define W32_TVM_SETITEMHEIGHT $111B
+#define W32_TVM_SETBKCOLOR $111D
+#define W32_TVM_GETITEMRECT $1104
+#define W32_TVIF_IMAGE $0002
+#define W32_TVIF_STATE $0008
+#define W32_TVIF_SELECTEDIMAGE $0020
+#define W32_TVIS_BOLD $0010
+#define W32_TVN_SELCHANGINGA $FFFFFE6F
+#define W32_TVN_SELCHANGINGW $FFFFFE3E
+#define W32_NM_CUSTOMDRAW $FFFFFFF4
+#define W32_SL_TINT $00EEECEC // RGB(236, 236, 238) as a COLORREF
+void w32SourceListStyle(pointer c)
+    {
+    pointer ux = LoadLibraryA("uxtheme.dll");
+    W32SetWindowThemeFn* set = ux != (pointer)0 ? (W32SetWindowThemeFn*)GetProcAddress(ux, (u8*)"SetWindowTheme") : (W32SetWindowThemeFn*)0;
+    if (set != (W32SetWindowThemeFn*)0)
+        {
+        u16 explorer[9];
+        u8* e = (u8*)"Explorer";
+        for (i32 k = (i32)0; k < (i32)8; k = k + (i32)1)
+            {
+            explorer[k] = (u16)e[k];
+            }
+        explorer[8] = (u16)0;
+        set(c, (pointer)&explorer[0], (pointer)0);
+        }
+    SendMessageA(c, (u32)W32_TVM_SETITEMHEIGHT, (pointer)24, (pointer)0);
+    SendMessageA(c, (u32)W32_TVM_SETBKCOLOR, (pointer)0, (pointer)W32_SL_TINT);
+    // an empty 20 x 16 image list: the tree leaves that room before an item that names image 0
+    pointer himl = ImageList_Create((i32)20, (i32)16, (u32)ILC_COLOR32, (i32)1, (i32)1);
+    SendMessageA(c, (u32)W32_TVM_SETIMAGELIST, (pointer)0, himl);
+    }
+// WM_NOTIFY for a source-list tree: 1 in handled when it answered (the result is returned).
+pointer w32SourceListNotify(NMHDR* nh, pointer lp, i32* handled)
+    {
+    handled[0] = (i32)0;
+    if (nh.code != (u32)W32_TVN_SELCHANGINGA && nh.code != (u32)W32_TVN_SELCHANGINGW && nh.code != (u32)W32_NM_CUSTOMDRAW)
+        {
+        return (pointer)0;
+        }
+    // only a tree's user data is its outline (other controls keep other things there)
+    u8 cls[32];
+    if (GetClassNameA(nh.hwndFrom, (pointer)&cls[0], (i32)32) == (i32)0 || !UXIcon.same(&cls[0], (u8*)"SysTreeView32"))
+        {
+        return (pointer)0;
+        }
+    UXOutlineView* o = (UXOutlineView* ?)(Object*)GetWindowLongPtrA(nh.hwndFrom, (i32)GWLP_USERDATA);
+    if (o == (UXOutlineView*)0 || o.nativeIsSourceList() == (i32)0)
+        {
+        return (pointer)0;
+        }
+    if (nh.code == (u32)W32_TVN_SELCHANGINGA || nh.code == (u32)W32_TVN_SELCHANGINGW)
+        {
+        NMTREEVIEW* nt = (NMTREEVIEW*)lp;
+        handled[0] = (i32)1;
+        return o.nativeItemIsGroup(nt.nLParam) != (i32)0 ? (pointer)1 : (pointer)0;
+        }
+    if (nh.code != (u32)W32_NM_CUSTOMDRAW)
+        {
+        return (pointer)0;
+        }
+    // NMTVCUSTOMDRAW: the stage at 24, the hdc at 32, the row at 40, the item at 56, its lParam at 72,
+    // the text colour at 80
+    u8* b = (u8*)lp;
+    u32 stage = *((u32*)&b[24]);
+    handled[0] = (i32)1;
+    if (stage == (u32)1) // CDDS_PREPAINT
+        {
+        return (pointer)$20; // CDRF_NOTIFYITEMDRAW
+        }
+    pointer item = *((pointer*)&b[72]);
+    if (stage == (u32)$10001) // CDDS_ITEMPREPAINT
+        {
+        if (o.nativeItemIsGroup(item) != (i32)0)
+            {
+            *((u32*)&b[80]) = (u32)$00848080; // a heading's grey
+            }
+        return (pointer)$10; // CDRF_NOTIFYPOSTPAINT
+        }
+    if (stage != (u32)$10002) // CDDS_ITEMPOSTPAINT
+        {
+        return (pointer)0;
+        }
+    pointer hdc = *((pointer*)&b[32]);
+    i32* rc = (i32*)&b[40];
+    UXRect row = UXGeom.make((i16)rc[0], (i16)rc[1], (i16)(rc[2] - rc[0]), (i16)(rc[3] - rc[1]));
+    u8* badge = o.nativeItemBadge(item);
+    u8* icon = o.nativeItemIsGroup(item) != (i32)0 ? (u8*)0 : o.nativeItemIcon(item);
+    gW32Gfx.bind(hdc, row);
+    if (icon != (u8*)0)
+        {
+        // the title's own rect: the icon goes in the room the image list left before it
+        i32 tr[4];
+        pointer* tp = (pointer*)&tr[0];
+        tp[0] = *((pointer*)&b[56]);
+        if (SendMessageA(nh.hwndFrom, (u32)W32_TVM_GETITEMRECT, (pointer)1, (pointer)&tr[0]) != (pointer)0)
+            {
+            UXIcon.draw(gW32Gfx, icon, tr[0] - (i32)20 - row.x + (i32)2, (i32)row.h / (i32)2 - (i32)8, (i32)1);
+            }
+        }
+    if (badge != (u8*)0)
+        {
+        i32 tw = UXTextLayout.spanWidth(badge, (i32)0, UXTextLayout.slen(badge), (i32)12);
+        gW32Gfx.drawTextFontRGBA(badge, (i16)((i32)row.w - tw - (i32)12), (i16)((i32)row.h / (i32)2 - (i32)7), (u8*)0, (i32)12,
+                                 (i32)400, false, (i32)110, (i32)110, (i32)115, (i32)255);
+        }
+    return (pointer)0;
+    }
+
 pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
     {
     // WM_PRINTCLIENT (anything printing the window into a DC): the same paint, into that DC
@@ -1886,6 +2004,12 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
     if (msg == (u32)WM_NOTIFY)
         {
         NMHDR* nh = (NMHDR*)lp;
+        i32 slHandled = (i32)0;
+        pointer slResult = w32SourceListNotify(nh, lp, &slHandled);
+        if (slHandled != (i32)0)
+            {
+            return slResult;
+            }
         if (nh.code == (u32)EN_SELCHANGE)
             {
             W32TextView* stv = W32TextView.of(nh.hwndFrom);
@@ -5437,15 +5561,38 @@ class UXWin32Driver : Object<UXViewDriver>
             else if (k == (i32)UXKindTable)
                 {
                 UXTableView* tv = (UXTableView* ?)(Object*)t.nodes[i].peer;
+                // A tree made before setSourceList (the tree is filled once, so it is made again):
+                // its style says which look it has (full-row selection is the source list's).
+                UXOutlineView* slw = (UXOutlineView* ?)tv;
+                if (t.nodes[i].ctrl != (pointer)0 && slw != (UXOutlineView*)0 && slw.nativeIsOutline() != (i32)0)
+                    {
+                    bool has = ((u32)(u64)GetWindowLongPtrA(t.nodes[i].ctrl, (i32)-16) & (u32)W32_TVS_FULLROWSELECT) != (u32)0;
+                    if (has != (slw.nativeIsSourceList() != (i32)0))
+                        {
+                        DestroyWindow(t.nodes[i].ctrl);
+                        t.nodes[i].ctrl = (pointer)0;
+                        }
+                    }
                 if (t.nodes[i].ctrl == (pointer)0)
                     {
                     if (tv != (UXTableView*)0 && tv.nativeIsOutline() != (i32)0)
                         {
                         // A native TREE: SysTreeView32, populated from the outline's item hooks.
                         u32 tvs = (u32)WS_CHILD | (u32)WS_VISIBLE | (u32)WS_BORDER | (u32)TVS_HASBUTTONS | (u32)TVS_HASLINES | (u32)TVS_LINESATROOT | (u32)TVS_SHOWSELALWAYS;
+                        UXOutlineView* slo = (UXOutlineView* ?)tv;
+                        bool sl = slo != (UXOutlineView*)0 && slo.nativeIsSourceList() != (i32)0;
+                        if (sl)
+                            {
+                            tvs = (u32)WS_CHILD | (u32)WS_VISIBLE | (u32)TVS_HASBUTTONS | (u32)TVS_LINESATROOT | (u32)TVS_SHOWSELALWAYS |
+                                  (u32)W32_TVS_FULLROWSELECT | (u32)W32_TVS_NOHSCROLL;
+                            }
                         pointer c = w32Create((u32)0, (pointer) "SysTreeView32", (pointer) "",
                                                     tvs, ax, ay, w, hh, parent, (pointer)(W32_CTRL_ID_BASE + i), gW32Inst, (pointer)0);
                         SendMessageA(c, (u32)WM_SETFONT, gW32Font, (pointer)1);
+                        if (sl)
+                            {
+                            w32SourceListStyle(c);
+                            }
                         SetWindowLongPtrA(c, (i32)GWLP_USERDATA, (pointer)tv); // WM_NOTIFY maps back to the outline
                         t.nodes[i].ctrl = c;
                         self.treeFill(c, (UXOutlineView* ?)tv, (pointer)0, (pointer)0);   // NULL parent = root
@@ -5667,17 +5814,34 @@ class UXWin32Driver : Object<UXViewDriver>
             ins.hParent = hParent;
             ins.hInsertAfter = (pointer)TVI_LAST;
             ins.mask = (u32)(TVIF_TEXT | TVIF_PARAM);
+            if (o.nativeIsSourceList() != (i32)0)
+                {
+                // a heading in bold; an item with an icon names the blank image, for the room
+                if (o.nativeItemIsGroup(child) != (i32)0)
+                    {
+                    ins.mask = ins.mask | (u32)W32_TVIF_STATE;
+                    }
+                ins.mask = ins.mask | (u32)W32_TVIF_IMAGE | (u32)W32_TVIF_SELECTEDIMAGE;
+                }
             ins._pad0 = (i32)0;
             ins.hItem = (pointer)0;
             ins.state = (u32)0;
             ins.stateMask = (u32)0;
+            bool slItem = o.nativeIsSourceList() != (i32)0;
+            if (slItem && o.nativeItemIsGroup(child) != (i32)0)
+                {
+                ins.state = (u32)W32_TVIS_BOLD;
+                ins.stateMask = (u32)W32_TVIS_BOLD;
+                }
             u16 tb[256];
             i32 tn = (i32)0;
             u16* tw = w32Wide((u8*)o.nativeItemValue(child, (i32)0), (i32)-1, &tb[0], (i32)256, &tn);
             ins.pszText = (pointer)tw;
             ins.cchTextMax = (i32)0;
-            ins.iImage = (i32)0;
-            ins.iSelectedImage = (i32)0;
+            // I_IMAGENONE (-2) takes no room; image 0 (blank) leaves the icon's
+            i32 img = slItem && o.nativeItemIcon(child) != (u8*)0 && o.nativeItemIsGroup(child) == (i32)0 ? (i32)0 : (i32)-2;
+            ins.iImage = img;
+            ins.iSelectedImage = img;
             ins.cChildren = (i32)0;
             ins.lParam = child;
             pointer hChild = SendMessageW(tv, (u32)TVM_INSERTITEMW, (pointer)0, (pointer)&ins);

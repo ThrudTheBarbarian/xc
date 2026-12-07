@@ -764,13 +764,15 @@ struct LVCOLUMN
     i32 cChildren;
     pointer lParam;
     }
-    // NMTREEVIEW: NMHDR (24) + action (+pad) + itemOld (TVITEM,56) + itemNew (TVITEM,56) + POINT (8).
+    // NMTREEVIEW: NMHDR (24) + action (+pad, 8) + itemOld (TVITEM,56) + itemNew (TVITEM,56) + POINT (8).
     struct NMTREEVIEW
     {
     pointer hwndFrom;
     pointer idFrom;
     u32 code;
-    u32 action; // hdr(24 incl this u32) + action
+    i32 _h0;    // NMHDR's padding: the header is 24 bytes
+    u32 action; // at 24
+    i32 _a0;    // itemOld is pointer-aligned, at 32
     u32 oMask;
     i32 _o0;
     pointer oHItem;

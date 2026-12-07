@@ -292,7 +292,7 @@ class UXOutlineNode : Object
     u8* nativeItemBadge(pointer item)
         {
         callback f u8*(UXOutlineView * o, Object * item) = &outlineSource.badgeForItem;
-        if (outlineSource == (UXOutlineDataSource*)0 || !f)
+        if (outlineSource == (UXOutlineDataSource*)0 || !f || item == (pointer)0)
             {
             return (u8*)0;
             }
@@ -302,12 +302,12 @@ class UXOutlineNode : Object
     i32 nativeItemIsGroup(pointer item)
         {
         callback f bool(UXOutlineView * o, Object * item) = &outlineSource.isGroupItem;
-        return outlineSource != (UXOutlineDataSource*)0 && f && f(self, (Object*)item) ? (i32)1 : (i32)0;
+        return outlineSource != (UXOutlineDataSource*)0 && f && item != (pointer)0 && f(self, (Object*)item) ? (i32)1 : (i32)0;
         }
     u8* nativeItemIcon(pointer item)
         {
         callback f u8*(UXOutlineView * o, Object * item) = &outlineSource.iconForItem;
-        return outlineSource != (UXOutlineDataSource*)0 && f ? f(self, (Object*)item) : (u8*)0;
+        return outlineSource != (UXOutlineDataSource*)0 && f && item != (pointer)0 ? f(self, (Object*)item) : (u8*)0;
         }
     i32 nativeIsSourceList(void)
         {
