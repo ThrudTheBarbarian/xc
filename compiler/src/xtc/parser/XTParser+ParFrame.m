@@ -629,6 +629,13 @@ void parAutoGoals(XTASTNode* n, NSInteger g)
         }
     if (n.srcFacts & XTSrcSynth)
         return;
+    // A loop --par-style=auto would lift whose body throws (#1072): its block
+    // form is refused, so the loop stays the function's own. As the port.
+    if (self.pfwAuto && [n isKindOfClass:[XTThrowNode class]])
+        {
+        [self.diagnostics emitError:@"a 'par' block cannot throw: its work items run where no caller can catch the error; throw after the block" at:n.location];
+        return;
+        }
     if (self.pfwAuto && [n isKindOfClass:[XTMemberAccessNode class]])
         {
         XTIdentifierNode* f = [self pfwSelfIvar:(XTMemberAccessNode*)n];

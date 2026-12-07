@@ -8973,6 +8973,14 @@ class Parser
     {
         if (n == (Node*)0) return;
         u16 k = n.kind();
+        // A loop --par-style=auto would lift whose body throws (#1072): its
+        // block form is refused, as a written block's parse refuses one
+        // (parThrowRefused), so the loop stays the function's own. As the
+        // reference.
+        if (k == nkThrow && _pfwAuto) {
+            _errorAt(String.withCString("a 'par' block cannot throw: its work items run where no caller can catch the error; throw after the block"), n);
+            return;
+        }
         // A min or max array update counts its two uses of the array (#143);
         // the walk then goes on into it as into any other if.
         if (k == nkIf) {
@@ -13741,6 +13749,18 @@ class Parser
 
     // The innermost capture frame when it is a `par :grid` body's, else 0. A
     // block literal inside the body has its own frame. As the reference.
+    // A `throw` in a `par` body (#1072): the body becomes a work item's run,
+    // which nothing that could catch the error calls. Refused here, so a loop
+    // --par-style=auto would lift keeps its serial form, where a throw is
+    // the function's own. As the reference.
+    void parThrowRefused(Token* at)
+    {
+        if (_blkFrames.count() == (u32)0) return;
+        Map* frame = (Map*)_blkFrames.get(_blkFrames.count() - (u32)1);
+        if (frame.get((Hashable*)String.withCString("par")) == 0) return;
+        _errorAt(String.withCString("a 'par' block cannot throw: its work items run where no caller can catch the error; throw after the block"), parTokNode(at));
+    }
+
     Map* parGridFrame(void)
     {
         if (_blkFrames.count() == (u32)0) return (Map*)0;
@@ -15595,7 +15615,7 @@ class Parser
             d.add(parseBlockOrStatement());
             return d;
         }
-        if (check((u16)tokThrow))    { advance(); Node* t = mk((u16)nkThrow); t.add(parseExpression()); expect((u16)tokSemicolon); return t; }
+        if (check((u16)tokThrow))    { Token* tt = cur(); advance(); parThrowRefused(tt); Node* t = mk((u16)nkThrow); t.add(parseExpression()); expect((u16)tokSemicolon); return t; }
         if (check((u16)tokTry))      return parseTry();
         if (check((u16)tokAsm))      return parseAsmBlock();
         if (check((u16)tokTypedef))  return parseTypedef();

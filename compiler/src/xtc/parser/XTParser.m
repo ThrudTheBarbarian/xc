@@ -3808,6 +3808,11 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
 - (nullable XTASTNode*)parseThrow
     {
     XTSourceLocation* loc = [self currentLocation];
+    // A `throw` in a `par` body (#1072): the body becomes a work item's run,
+    // which nothing that could catch the error calls. Refused, so a loop
+    // --par-style=auto would lift stays serial. As the port.
+    if ([[self blkFrames].lastObject[@"par"] boolValue])
+        [self.diagnostics emitError:@"a 'par' block cannot throw: its work items run where no caller can catch the error; throw after the block" at:loc];
     [self advance]; // consume 'throw'
     XTASTNode* operand = [self parseExpression];
     if (!operand)

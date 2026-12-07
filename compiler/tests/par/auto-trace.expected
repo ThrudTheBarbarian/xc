@@ -126,6 +126,8 @@ par-auto-trace: par_auto_simd.xc:42 serial rule=small form=range name=- reds=- g
 par-auto-trace: par_auto_simd.xc:44 serial rule=body-block form=range name=- reds=- grid=- impl=-
 par-auto-trace: par_auto_simd.xc:59 lifted rule=block form=range name=par_auto_simd.xc:59 reds=+:bad,+:sum grid=1 impl=3
 par-auto-trace: par_auto_simd.xc:69 serial rule=small form=range name=- reds=- grid=- impl=-
+par-auto-trace: par_auto_throw_loop.xc:17 serial rule=block-refused form=range name=- reds=- grid=- impl=-
+par-auto-trace: par_auto_throw_loop.xc:27 serial rule=block-refused form=for name=- reds=- grid=- impl=-
 par-auto-trace: par_auto_while_field.xc:19 serial rule=while-shape form=while name=- reds=- grid=- impl=-
 par-auto-trace: par_auto_while_field.xc:25 serial rule=while-shape form=while name=- reds=- grid=- impl=-
 par-auto-trace: par_auto_while_field.xc:32 lifted rule=block form=for name=par_auto_while_field.xc:32 reds=+:s grid=1 impl=0
