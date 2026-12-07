@@ -57,8 +57,11 @@ static inline NSString* _Nonnull XTArm64GuardThroughGot(NSString* _Nonnull prog)
     {
     NSString* a = [prog stringByReplacingOccurrencesOfString:@"    adrp x16, ___xt_stack_guard@PAGE\n    ldr x16, [x16, ___xt_stack_guard@PAGEOFF]\n"
                                                   withString:@"    adrp x16, ___xt_stack_guard@GOTPAGE\n    ldr x16, [x16, ___xt_stack_guard@GOTPAGEOFF]\n    ldr x16, [x16]\n"];
-    return [a stringByReplacingOccurrencesOfString:@"    adrp x17, ___xt_stack_guard@PAGE\n    ldr x17, [x17, ___xt_stack_guard@PAGEOFF]\n"
-                                        withString:@"    adrp x17, ___xt_stack_guard@GOTPAGE\n    ldr x17, [x17, ___xt_stack_guard@GOTPAGEOFF]\n    ldr x17, [x17]\n"];
+    a = [a stringByReplacingOccurrencesOfString:@"    adrp x17, ___xt_stack_guard@PAGE\n    ldr x17, [x17, ___xt_stack_guard@PAGEOFF]\n"
+                                     withString:@"    adrp x17, ___xt_stack_guard@GOTPAGE\n    ldr x17, [x17, ___xt_stack_guard@GOTPAGEOFF]\n    ldr x17, [x17]\n"];
+    // …and so is the FEAT_DIT byte a `:constantTime` function tests (#1040).
+    return [a stringByReplacingOccurrencesOfString:@"    adrp x16, ___xt_has_dit@PAGE\n    ldrb w16, [x16, ___xt_has_dit@PAGEOFF]\n"
+                                        withString:@"    adrp x16, ___xt_has_dit@GOTPAGE\n    ldr x16, [x16, ___xt_has_dit@GOTPAGEOFF]\n    ldrb w16, [x16]\n"];
     }
 
 #endif

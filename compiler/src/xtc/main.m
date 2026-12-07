@@ -360,7 +360,10 @@ static NSString *_Nullable crtArm64WithXcArgs(NSString *support, NSString *crtTe
 }
 static NSString *runtimeForLibRuntime(NSString *rt) {
     NSString *a = [rt stringByReplacingOccurrencesOfString:@".private_extern\t___xt_stack_guard" withString:@".globl\t___xt_stack_guard"];
-    return [a stringByReplacingOccurrencesOfString:@"\t.hidden\t__xt_stack_guard" withString:@"\t.globl\t__xt_stack_guard"];
+    a = [a stringByReplacingOccurrencesOfString:@"\t.hidden\t__xt_stack_guard" withString:@"\t.globl\t__xt_stack_guard"];
+    // …and the FEAT_DIT byte a `:constantTime` function tests (#1040). As the port.
+    a = [a stringByReplacingOccurrencesOfString:@".private_extern\t___xt_has_dit" withString:@".globl\t___xt_has_dit"];
+    return [a stringByReplacingOccurrencesOfString:@"\t.hidden\t__xt_has_dit" withString:@"\t.globl\t__xt_has_dit"];
 }
 
 // Rename the xtc entry `_main` → `_xt_main` so the C stub owns the real `main`

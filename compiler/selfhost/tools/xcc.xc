@@ -972,8 +972,12 @@ String* guardThroughGot(String* prog)
 {
     String* a = prog.replacing(String.withCString("    adrp x16, ___xt_stack_guard@PAGE\n    ldr x16, [x16, ___xt_stack_guard@PAGEOFF]\n"),
                                String.withCString("    adrp x16, ___xt_stack_guard@GOTPAGE\n    ldr x16, [x16, ___xt_stack_guard@GOTPAGEOFF]\n    ldr x16, [x16]\n"));
-    return a.replacing(String.withCString("    adrp x17, ___xt_stack_guard@PAGE\n    ldr x17, [x17, ___xt_stack_guard@PAGEOFF]\n"),
-                       String.withCString("    adrp x17, ___xt_stack_guard@GOTPAGE\n    ldr x17, [x17, ___xt_stack_guard@GOTPAGEOFF]\n    ldr x17, [x17]\n"));
+    a = a.replacing(String.withCString("    adrp x17, ___xt_stack_guard@PAGE\n    ldr x17, [x17, ___xt_stack_guard@PAGEOFF]\n"),
+                    String.withCString("    adrp x17, ___xt_stack_guard@GOTPAGE\n    ldr x17, [x17, ___xt_stack_guard@GOTPAGEOFF]\n    ldr x17, [x17]\n"));
+    // …and so is the FEAT_DIT byte a `:constantTime` function's prologue and
+    // epilogue test (#1040, rule 6).
+    return a.replacing(String.withCString("    adrp x16, ___xt_has_dit@PAGE\n    ldrb w16, [x16, ___xt_has_dit@PAGEOFF]\n"),
+                       String.withCString("    adrp x16, ___xt_has_dit@GOTPAGE\n    ldr x16, [x16, ___xt_has_dit@GOTPAGEOFF]\n    ldrb w16, [x16]\n"));
 }
 
 // …and on x86-64 (r10 holds the address at the check: volatile, and no
@@ -1085,7 +1089,10 @@ String* runtimeForLibRuntime(String* rt)
 {
     String* a = rt.replacing(String.withCString(".private_extern\t___xt_stack_guard"),
                              String.withCString(".globl\t___xt_stack_guard"));
-    return a.replacing(String.withCString("\t.hidden\t__xt_stack_guard"), String.withCString("\t.globl\t__xt_stack_guard"));
+    a = a.replacing(String.withCString("\t.hidden\t__xt_stack_guard"), String.withCString("\t.globl\t__xt_stack_guard"));
+    // …and the FEAT_DIT byte a `:constantTime` function tests (#1040).
+    a = a.replacing(String.withCString(".private_extern\t___xt_has_dit"), String.withCString(".globl\t___xt_has_dit"));
+    return a.replacing(String.withCString("\t.hidden\t__xt_has_dit"), String.withCString("\t.globl\t__xt_has_dit"));
 }
 
 // A runtime or startup file from the support tree. The SUBDIRECTORY is the
