@@ -142,6 +142,24 @@ static NSArray<NSString *> *XTAsmStatements(NSString *text) {
     return out;
 }
 
+// The registers fn's asm blocks name in `: clobbers(...)`, as the parser's
+// target-neutral mask (asmClobberBit): an Asm's operand 1, I64 when a list
+// was given, I16 -1 when not (#834).
+static int64_t XTX86AsmClobberMask(XTIRFunction* fn)
+    {
+    int64_t m = 0;
+    for (XTIRBlock* bb in fn.blocks)
+        for (XTIRInsn* n in bb.instructions)
+            {
+            if (n.opcode != XTIROpAsm || n.operands.count < 2)
+                continue;
+            XTIROperand* o = n.operands[1];
+            if (o.kind == XTIROperandKindImmI && o.intValue >= 0)
+                m |= o.intValue;
+            }
+    return m;
+    }
+
 @implementation XTX86_64Backend
 
 + (void)setWin64ABI:(BOOL)win64
@@ -4184,6 +4202,31 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
         slot[@(v.valueId)] = @(cur);
         }
     NSMutableDictionary<NSString*, NSNumber*>* saves = [NSMutableDictionary dictionary];
+    // An asm block's `: clobbers(...)` (#834): the callee-saved registers it
+    // names join the save area in pool order (rbx, r12..r15, then Windows' rdi
+    // and rsi), and its xmm6..xmm15 the xmm saves below, so the prologue saves
+    // them and every epilogue restores them.
+    int64_t clob = XTX86AsmClobberMask(fn);
+    if (clob != 0)
+        {
+        if (clob & (((int64_t)1 << 18) - 1))
+            {
+            fprintf(stderr, "xcc-cg-x86_64: error: unsupported: inline asm clobbers(...) names an arm64 register in '%s'\n", fn.name.UTF8String);
+            exit(1);
+            }
+        if (!sWin64 && (clob >> 23) != 0)
+            {
+            fprintf(stderr, "xcc-cg-x86_64: error: unsupported: inline asm clobbers(...) names rdi, rsi or xmm6-xmm15, "
+                            "which System V does not preserve, in '%s'\n", fn.name.UTF8String);
+            exit(1);
+            }
+        NSArray<NSString*>* names = @[ @"rbx", @"r12", @"r13", @"r14", @"r15", @"rdi", @"rsi" ];
+        NSMutableArray<NSString*>* sorted = [NSMutableArray array];
+        for (NSUInteger i = 0; i < names.count; i++)
+            if ([usedSaves containsObject:names[i]] || ((clob >> (18 + i)) & 1))
+                [sorted addObject:names[i]];
+        usedSaves = sorted;
+        }
     // callee-save area
     for (NSString* r in usedSaves)
         {
@@ -4208,7 +4251,7 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
             NSString* want = [NSString stringWithFormat:@"%lu", (unsigned long)r];
             // The remat and spill scratch, named only while an instruction is
             // emitted: in use whenever anything was given up.
-            BOOL used = r >= 12 && (sVRemat.count > 0 || sVSpill.count > 0);
+            BOOL used = (r >= 12 && (sVRemat.count > 0 || sVSpill.count > 0)) || ((clob >> (19 + r)) & 1);
             for (NSString* g in regs)
                 if (g.length >= 4 && ([g hasPrefix:@"xmm"] || [g hasPrefix:@"ymm"] || [g hasPrefix:@"zmm"])
                     && [[g substringFromIndex:3] isEqualToString:want])
