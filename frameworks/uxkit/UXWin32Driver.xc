@@ -1815,6 +1815,63 @@ pointer w32SourceListNotify(NMHDR* nh, pointer lp, i32* handled)
     return (pointer)0;
     }
 
+// ---- a toolbar search field (UXToolbar.addSearchField) on a ToolbarWindow32 --------------------------
+// The toolbar keeps a separator button as wide as the field, and an EDIT (a child of the toolbar, with
+// a cue banner for the placeholder) sits over it.  Its control id is W32_SEARCH_ID + the item's tag;
+// its user data is the UXToolbar.  The toolbar forwards the edit's EN_CHANGE to the window as
+// WM_COMMAND; a subclass hears Return.  gW32SearchQuiet keeps the app's own setSearchText from being
+// reported as an edit.
+#define W32_SEARCH_ID $7000
+#define W32_EM_SETCUEBANNER $1501
+#define W32_TB_GETITEMRECT $041D
+i32 gW32SearchQuiet;
+pointer gW32SearchPrev; // the EDIT class's own procedure, which the subclass forwards to
+UXToolbar* w32SearchToolbar(pointer edit)
+    {
+    i32 id = (i32)(i64)GetWindowLongPtrA(edit, (i32)-12); // GWLP_ID
+    if (id < (i32)W32_SEARCH_ID || id >= (i32)W32_SEARCH_ID + (i32)$1000)
+        {
+        return (UXToolbar*)0;
+        }
+    return (UXToolbar* ?)(Object*)GetWindowLongPtrA(edit, (i32)GWLP_USERDATA);
+    }
+pointer w32SearchProc(pointer hwnd, u32 msg, pointer wp, pointer lp)
+    {
+    if (msg == (u32)WM_KEYDOWN && (u32)(u64)wp == (u32)$0D)
+        {
+        UXToolbar* tb = w32SearchToolbar(hwnd);
+        if (tb != (UXToolbar*)0)
+            {
+            tb.nativeSearchSubmitted((i32)(i64)GetWindowLongPtrA(hwnd, (i32)-12) - (i32)W32_SEARCH_ID);
+            }
+        return (pointer)0;
+        }
+    if (msg == (u32)WM_CHAR && (u32)(u64)wp == (u32)$0D)
+        {
+        return (pointer)0; // no beep for Return in a single-line edit
+        }
+    return CallWindowProcA(gW32SearchPrev, hwnd, msg, wp, lp);
+    }
+// The edit's text changed: to the toolbar (unless the app set it).
+void w32SearchChanged(pointer edit)
+    {
+    UXToolbar* tb = w32SearchToolbar(edit);
+    if (tb == (UXToolbar*)0 || gW32SearchQuiet != (i32)0)
+        {
+        return;
+        }
+    i32 n = GetWindowTextLengthW(edit);
+    u16* w = (u16*)malloc((u32)(n + (i32)1) * (u32)2);
+    GetWindowTextW(edit, (pointer)w, n + (i32)1);
+    i32 len = WideCharToMultiByte((u32)CP_UTF8, (u32)0, (pointer)w, (i32)-1, (pointer)0, (i32)0, (pointer)0, (pointer)0);
+    u8* u = (u8*)malloc((u32)(len + (i32)1));
+    WideCharToMultiByte((u32)CP_UTF8, (u32)0, (pointer)w, (i32)-1, (pointer)u, len, (pointer)0, (pointer)0);
+    u[len] = (u8)0;
+    tb.nativeSearchChanged((i32)(i64)GetWindowLongPtrA(edit, (i32)-12) - (i32)W32_SEARCH_ID, u);
+    free((pointer)w);
+    free((pointer)u);
+    }
+
 pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
     {
     // WM_PRINTCLIENT (anything printing the window into a DC): the same paint, into that DC
@@ -1914,6 +1971,12 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
     // userdata is the UXToolbar/UXSegmentedControl peer.  The command id encodes the button (segment index
     // / item tag), NOT a node id, so route it here before the node-id path.  Gating on BN_CLICKED keeps the
     // checked casts safe (an EDIT's WM_COMMAND carries an EN_* note and a non-Object userdata).
+    if (msg == (u32)WM_COMMAND && lp != (pointer)0 && (((u32)wp >> (u32)16) & (u32)$FFFF) == (u32)EN_CHANGE &&
+        w32SearchToolbar(lp) != (UXToolbar*)0)
+        {
+        w32SearchChanged(lp);
+        return (pointer)0;
+        }
     if (msg == (u32)WM_COMMAND && lp != (pointer)0 && (((u32)wp >> (u32)16) & (u32)$FFFF) == (u32)BN_CLICKED)
         {
         i32 cid = (i32)((u32)wp & (u32)$FFFF);
@@ -4966,6 +5029,64 @@ class UXWin32Driver : Object<UXViewDriver>
         return (i32)0;
         }
 
+    // Each search item's EDIT, over the separator that keeps its room (the toolbar's button index j).
+    void w32SearchFields(pointer tb, UXToolbar* tbw)
+        {
+        i32 btn = (i32)0;
+        for (i32 j = (i32)0; j < tbw.nativeItemCount(); j = j + (i32)1)
+            {
+            if (tbw.nativeItemType(j) == (i32)UXTB_SEARCH)
+                {
+                RECT r;
+                SendMessageA(tb, (u32)W32_TB_GETITEMRECT, (pointer)(i64)btn, (pointer)&r);
+                i32 eh = (i32)22;
+                i32 ey = r.top + ((r.bottom - r.top) - eh) / (i32)2;
+                pointer e = w32Create((u32)WS_EX_CLIENTEDGE, (pointer) "EDIT", (pointer) "",
+                                      (u32)WS_CHILD | (u32)WS_VISIBLE | (u32)ES_AUTOHSCROLL,
+                                      r.left, ey, r.right - r.left, eh, tb, (pointer)(i64)((i32)W32_SEARCH_ID + tbw.nativeItemTag(j)),
+                                      gW32Inst, (pointer)0);
+                SendMessageA(e, (u32)WM_SETFONT, gW32Font, (pointer)1);
+                u16 pb[128];
+                i32 pn = (i32)0;
+                u16* pw = w32Wide(tbw.nativeItemPlaceholder(j), (i32)-1, &pb[0], (i32)127, &pn);
+                SendMessageW(e, (u32)W32_EM_SETCUEBANNER, (pointer)1, (pointer)pw);
+                w32WideDone(pw, &pb[0]);
+                SetWindowLongPtrA(e, (i32)GWLP_USERDATA, (pointer)tbw);
+                gW32SearchPrev = SetWindowLongPtrA(e, (i32)GWLP_WNDPROC, (pointer)&w32SearchProc);
+                }
+            btn = btn + (i32)1; // every item is one toolbar button (spaces and separators are separator buttons)
+            }
+        }
+    // A native toolbar makes its search fields itself; the app's text is set without an edit report.
+    i32 nativeToolbarSearch(void)
+        {
+        return (i32)1;
+        }
+    void toolbarSearchSetText(i32 handle, i32 node, i32 tag, u8* text)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || gW32TreeOf[handle] == (pointer)0)
+            {
+            return;
+            }
+        W32Tree* t = (W32Tree*)gW32TreeOf[handle];
+        if (node < (i32)0 || node >= t.count || t.nodes[node].ctrl == (pointer)0)
+            {
+            return;
+            }
+        pointer e = GetDlgItem(t.nodes[node].ctrl, (i32)W32_SEARCH_ID + tag);
+        if (e == (pointer)0)
+            {
+            return;
+            }
+        u16 tbuf[256];
+        i32 tn = (i32)0;
+        u16* tw = w32Wide(text, (i32)-1, &tbuf[0], (i32)256, &tn);
+        gW32SearchQuiet = gW32SearchQuiet + (i32)1;
+        SetWindowTextW(e, (pointer)tw);
+        gW32SearchQuiet = gW32SearchQuiet - (i32)1;
+        w32WideDone(tw, &tbuf[0]);
+        }
+
     // ---- native ToolbarWindow32 (UXToolbar button row + UXSegmentedControl check-group) ----------
     // A ToolbarWindow32 normally snaps to the top of its parent; the CCS_NORESIZE|NOPARENTALIGN|NODIVIDER
     // trio pins it to the frame the neutral layout computed.  TB_BUTTONSTRUCTSIZE MUST precede any button.
@@ -5602,7 +5723,17 @@ class UXWin32Driver : Object<UXViewDriver>
                         SendMessageA(c, (u32)TB_SETIMAGELIST, (pointer)0, self.w32IconList());
                         for (i32 j = (i32)0; j < tbw.nativeItemCount(); j = j + (i32)1)
                             {
-                            if (tbw.nativeItemType(j) == (i32)UXTB_ITEM)
+                            if (tbw.nativeItemType(j) == (i32)UXTB_SEARCH)
+                                {
+                                // the room for the field: a separator button as wide as it
+                                TBBUTTON sb;
+                                self.w32TbbInit(&sb);
+                                sb.iBitmap = (i32)tbw.nativeItemWidth(j);
+                                sb.idCommand = (i32)W32_SEARCH_ID + tbw.nativeItemTag(j);
+                                sb.fsStyle = (u8)BTNS_SEP;
+                                SendMessageA(c, (u32)TB_ADDBUTTONS, (pointer)1, (pointer)&sb);
+                                }
+                            else if (tbw.nativeItemType(j) == (i32)UXTB_ITEM)
                                 {
                                 self.w32ToolbarAdd(c, tbw.nativeItemTag(j), tbw.nativeItemLabel(j),
                                                    (i32)BTNS_BUTTON | (i32)BTNS_SHOWTEXT | (i32)BTNS_AUTOSIZE, (i32)0,
@@ -5614,6 +5745,8 @@ class UXWin32Driver : Object<UXViewDriver>
                                 }
                             }
                         SendMessageA(c, (u32)TB_AUTOSIZE, (pointer)0, (pointer)0);
+                        self.w32SearchFields(c, tbw);
+                        tbw.nativeAttachSearch(handle, i);
                         SetWindowLongPtrA(c, (i32)GWLP_USERDATA, (pointer)tbw); // WM_COMMAND -> the toolbar
                         t.nodes[i].ctrl = c;
                         }
