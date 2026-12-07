@@ -2308,6 +2308,21 @@ void ux_ios_set_outline_hooks(void* level, void* disclosure, void* toggle)
     gTblDisclosure = (tbl_rowint_fn)disclosure;
     gTblToggle = (tbl_toggle_fn)toggle;
     }
+/* The source-list look (UXOutlineView.setSourceList), by row: whether the outline wants it, a row's
+ * badge, whether it is a group heading, and its icon as an SF Symbol name. */
+typedef int (*tbl_peerint_fn)(void*);
+typedef const char* (*tbl_rowstr_fn)(void*, int);
+static tbl_peerint_fn gTblIsSL;
+static tbl_rowstr_fn gTblBadge, gTblIcon;
+static tbl_rowint_fn gTblGroup;
+void ux_ios_set_sourcelist_hooks(void* isSourceList, void* badge, void* group, void* icon)
+    {
+    gTblIsSL = (tbl_peerint_fn)isSourceList;
+    gTblBadge = (tbl_rowstr_fn)badge;
+    gTblGroup = (tbl_rowint_fn)group;
+    gTblIcon = (tbl_rowstr_fn)icon;
+    }
+#define UX_TBL_SL_ROW_H 44
 #define UX_TBL_INDENT 16
 #define UX_TBL_CHEVRON 22
 static tbl_rows_fn gTblRows;
@@ -2361,12 +2376,48 @@ void ux_ios_set_table_hooks(void* rows, void* cell, void* cols, void* title, voi
             [chev addTarget:self action:@selector(disclose:) forControlEvents:UIControlEventTouchUpInside];
             [cell.contentView addSubview:chev];
             }
-        chev.frame = CGRectMake(x - 4, 0, UX_TBL_CHEVRON + 4, UX_TBL_ROW_H);
+        chev.frame = CGRectMake(x - 4, 0, UX_TBL_CHEVRON + 4,
+                                (self.outline && gTblIsSL && gTblIsSL(self.peer)) ? UX_TBL_SL_ROW_H : UX_TBL_ROW_H);
         chev.hidden = (disc & 1) == 0;
         [chev setImage:[UIImage systemImageNamed:(disc & 2) ? @"chevron.down" : @"chevron.right"]
               forState:UIControlStateNormal];
         x += UX_TBL_CHEVRON;
         }
+    /* the source-list look: an SF Symbol before the title (tag 300), the badge as a grey count at the
+       right (tag 301), a heading small and grey and never selected */
+    BOOL sl = self.outline && gTblIsSL && gTblIsSL(self.peer);
+    BOOL group = sl && gTblGroup && gTblGroup(self.peer, (int)ip.row);
+    UIImageView* icon = (UIImageView*)[cell.contentView viewWithTag:300];
+    UILabel* badge = (UILabel*)[cell.contentView viewWithTag:301];
+    if (sl && !icon)
+        {
+        icon = [UIImageView new];
+        icon.tag = 300;
+        icon.contentMode = UIViewContentModeScaleAspectFit;
+        [cell.contentView addSubview:icon];
+        badge = [UILabel new];
+        badge.tag = 301;
+        badge.textAlignment = NSTextAlignmentRight;
+        badge.textColor = UIColor.secondaryLabelColor;
+        badge.font = [UIFont systemFontOfSize:15];
+        [cell.contentView addSubview:badge];
+        }
+    const char* sym = (sl && !group && gTblIcon) ? gTblIcon(self.peer, (int)ip.row) : NULL;
+    UIImage* im = (sym && sym[0]) ? [UIImage systemImageNamed:[NSString stringWithUTF8String:sym]] : nil;
+    icon.hidden = im == nil;
+    icon.image = im;
+    CGFloat rowH = sl ? UX_TBL_SL_ROW_H : UX_TBL_ROW_H;
+    if (im)
+        {
+        icon.frame = CGRectMake(x, (rowH - 22) / 2, 24, 22);
+        x += 32;
+        }
+    const char* b = (sl && !group && gTblBadge) ? gTblBadge(self.peer, (int)ip.row) : NULL;
+    badge.hidden = !(b && b[0]);
+    badge.text = (b && b[0]) ? [NSString stringWithUTF8String:b] : @"";
+    badge.frame = CGRectMake(tv.bounds.size.width - 76, 0, 60, rowH);
+    cell.selectionStyle = group ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
+    cell.backgroundColor = sl ? UIColor.secondarySystemBackgroundColor : nil;
     /* one label per column, kept by tag 100 + column */
     for (int c = 0; c < ncols; c++)
         {
@@ -2380,8 +2431,10 @@ void ux_ios_set_table_hooks(void* rows, void* cell, void* cols, void* title, voi
             }
         int w = gTblWidth ? gTblWidth(self.peer, c) : 80;
         if (c == ncols - 1)
-            w = (int)(tv.bounds.size.width - x - 8);
-        l.frame = CGRectMake(x, 0, w > 0 ? w : 40, UX_TBL_ROW_H);
+            w = (int)(tv.bounds.size.width - x - 8 - ((b && b[0]) ? 70 : 0));
+        l.frame = CGRectMake(x, 0, w > 0 ? w : 40, rowH);
+        l.font = group ? [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold] : [UIFont systemFontOfSize:sl ? 17 : 15];
+        l.textColor = group ? UIColor.secondaryLabelColor : UIColor.labelColor;
         const char* t = gTblCell ? gTblCell(self.peer, (int)ip.row, c) : "";
         l.text = [NSString stringWithUTF8String:t ? t : ""];
         x += w;
@@ -2406,6 +2459,13 @@ void ux_ios_set_table_hooks(void* rows, void* cell, void* cols, void* title, voi
         rows[i] = (int)sel[i].row;
     gTblSelSet(self.peer, rows, n);
     free(rows);
+    }
+/* a source list's heading is never selected (a tap on its chevron opens or shuts it) */
+- (NSIndexPath*)tableView:(UITableView*)tv willSelectRowAtIndexPath:(NSIndexPath*)ip
+    {
+    if (self.outline && gTblIsSL && gTblIsSL(self.peer) && gTblGroup && gTblGroup(self.peer, (int)ip.row))
+        return nil;
+    return ip;
     }
 - (void)tableView:(UITableView*)tv didSelectRowAtIndexPath:(NSIndexPath*)ip
     {
@@ -2465,6 +2525,12 @@ void ux_ios_table_reload(int handle, int node)
     if ([tv isKindOfClass:UITableView.class])
         {
         NSArray* keep = tv.indexPathsForSelectedRows;
+        UXTableHost* host = (UXTableHost*)tv.dataSource;
+        BOOL sl = host.outline && gTblIsSL && gTblIsSL(host.peer);
+        tv.rowHeight = sl ? UX_TBL_SL_ROW_H : UX_TBL_ROW_H;
+        tv.backgroundColor = sl ? UIColor.secondarySystemBackgroundColor : UIColor.systemBackgroundColor;
+        if (sl)
+            tv.tableHeaderView = nil;
         tv.tag = 1;
         [tv reloadData];
         for (NSIndexPath* ip in keep)
@@ -3359,3 +3425,22 @@ void ux_ios_set_busy(int on, const char* reason)
 #define UX_WK_CTL(h, n) gCtl[h][n]
 #define UX_WK_MAC 0
 #include "ux_wk_html.h"
+/* Tests: a source-list row as "group selectable title|badge|image" (or "" for no table). */
+int ux_ios_test_sourcelist_row(int handle, int node, int row, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    UITableView* tv = (UITableView*)gCtl[handle][node];
+    if (![tv isKindOfClass:UITableView.class] || row < 0 || row >= [tv numberOfRowsInSection:0])
+        return 0;
+    NSIndexPath* ip = [NSIndexPath indexPathForRow:row inSection:0];
+    UITableViewCell* cell = [tv.dataSource tableView:tv cellForRowAtIndexPath:ip];
+    BOOL selectable = [(id<UITableViewDelegate>)tv.delegate tableView:tv willSelectRowAtIndexPath:ip] != nil;
+    UILabel* l = (UILabel*)[cell.contentView viewWithTag:100];
+    UILabel* b = (UILabel*)[cell.contentView viewWithTag:301];
+    UIImageView* iv = (UIImageView*)[cell.contentView viewWithTag:300];
+    BOOL group = l.font.pointSize < 14;
+    snprintf(out, (size_t)cap, "%d %d %s|%s|%d", group ? 1 : 0, selectable ? 1 : 0, l.text ? l.text.UTF8String : "",
+             (b && !b.hidden && b.text) ? b.text.UTF8String : "", (iv && !iv.hidden && iv.image) ? 1 : 0);
+    return 1;
+    }
