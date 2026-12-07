@@ -63,6 +63,7 @@ void ux_and_reparent_to_scroll(i32 handle, i32 node, i32 scrollNode, i32 ax, i32
 void ux_and_set_table_hooks(pointer rows, pointer cell, pointer cols, pointer title, pointer width, pointer multi, pointer selset);
 void ux_and_make_table(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer peer, i32 outline);
 void ux_and_set_outline_hooks(pointer level, pointer disclosure, pointer toggle);
+void ux_and_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer group, pointer icon);
 // The app's menus, from an overflow button (UXMenuEncode's string); a pick comes back as (title, item).
 void ux_and_set_menu_pick(pointer fn);
 void ux_and_menu_set(u8* enc);
@@ -286,6 +287,28 @@ void xgAndMenuPick(i32 t, i32 j)
     gApp.displayIfNeeded();
     }
 // An outline's rows: depth, disclosure (bit 0 can open, bit 1 open), and an arrow tap.
+// The source-list look, by row, for an outline (0 for a plain table).
+i32 xgAndTableIsSourceList(pointer tbl)
+    {
+    UXOutlineView* o = (UXOutlineView* ?)(Object*)tbl;
+    return o != (UXOutlineView*)0 ? o.nativeIsSourceList() : (i32)0;
+    }
+u8* xgAndTableBadge(pointer tbl, i32 r)
+    {
+    UXOutlineView* o = (UXOutlineView* ?)(Object*)tbl;
+    return o != (UXOutlineView*)0 ? o.rowBadge(r) : (u8*)0;
+    }
+i32 xgAndTableGroup(pointer tbl, i32 r)
+    {
+    UXOutlineView* o = (UXOutlineView* ?)(Object*)tbl;
+    return o != (UXOutlineView*)0 && o.isGroupRow(r) ? (i32)1 : (i32)0;
+    }
+u8* xgAndTableIcon(pointer tbl, i32 r)
+    {
+    UXOutlineView* o = (UXOutlineView* ?)(Object*)tbl;
+    u8* name = o != (UXOutlineView*)0 ? o.rowIcon(r) : (u8*)0;
+    return name != (u8*)0 ? UXIcon.androidDrawable(name) : (u8*)0;
+    }
 i32 xgAndTableLevel(pointer tbl, i32 r)
     {
     return ((UXTableView* ?)(Object*)tbl).nativeRowLevel(r);
@@ -579,6 +602,8 @@ class UXAndroidDriver : Object<UXViewDriver>
                                    (pointer)&xgAndTableColTitle, (pointer)&xgAndTableColWidth,
                                    (pointer)&xgAndTableMulti, (pointer)&xgAndTableSelectSet);
             ux_and_set_outline_hooks((pointer)&xgAndTableLevel, (pointer)&xgAndTableDisclosure, (pointer)&xgAndTableToggle);
+            ux_and_set_sourcelist_hooks((pointer)&xgAndTableIsSourceList, (pointer)&xgAndTableBadge,
+                                        (pointer)&xgAndTableGroup, (pointer)&xgAndTableIcon);
             ux_and_set_menu_pick((pointer)&xgAndMenuPick);
             }
         return ux_and_boot(screenW, screenH) != (i32)0;

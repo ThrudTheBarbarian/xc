@@ -368,7 +368,14 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
     private static native int nativeLevel(int id, int row);
     private static native int nativeDisclosure(int id, int row);
     private static native void nativeToggle(int id, int row);
+    // the source-list look (UXOutlineView.setSourceList): taller rows on a tint, the icon on the
+    // title, the badge as a grey count at the right, a heading small and grey and never selected
+    private static native int nativeSourceList(int id);
+    private static native String nativeBadge(int id, int row);
+    private static native int nativeGroup(int id, int row);
+    private static native String nativeIcon(int id, int row);
     private final boolean outline;
+    static final int SL_ROW_H = 44;
     static final int INDENT = 16, ARROW = 24;
     static final int ROW_H = 32, HEAD_H = 28;
     public UXTable(Context c, int id, boolean multi, boolean outline) {
@@ -390,12 +397,16 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
             public Object getItem(int r) { return null; }
             public long getItemId(int r) { return r; }
             public View getView(int r, View old, android.view.ViewGroup parent) { return row(r, old); }
+            // a source list's heading is never selected (its arrow still opens and shuts it)
+            public boolean areAllItemsEnabled() { return !sourceList(); }
+            public boolean isEnabled(int r) { return !(sourceList() && nativeGroup(UXTable.this.id, r) != 0); }
         };
         list.setAdapter(adapter);
         addView(list, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
         titles();
     }
     private int colW(int c) { return (int)(nativeColWidth(id, c) * dp); }
+    private boolean sourceList() { return outline && nativeSourceList(id) != 0; }
     private void titles() {
         header.removeAllViews();
         int n = nativeCols(id);
@@ -417,11 +428,14 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
     private View row(int r, View old) {
         int n = Math.max(1, nativeCols(id));
         int first = outline ? 1 : 0; // an outline row's child 0 is its arrow
+        boolean sl = sourceList();
+        int rowH = sl ? SL_ROW_H : ROW_H;
+        int kids = n + first + (sl ? 1 : 0); // a source-list row's last child is its badge
         android.widget.LinearLayout v = old instanceof android.widget.LinearLayout
-                && ((android.widget.LinearLayout)old).getChildCount() == n + first ? (android.widget.LinearLayout)old : null;
+                && ((android.widget.LinearLayout)old).getChildCount() == kids ? (android.widget.LinearLayout)old : null;
         if (v == null) {
             v = new android.widget.LinearLayout(getContext());
-            v.setMinimumHeight((int)(ROW_H * dp));
+            v.setMinimumHeight((int)(rowH * dp));
             // the checked row shows as activated (ListView activates a choice-mode row's view)
             android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
             bg.addState(new int[] { android.R.attr.state_activated },
@@ -437,7 +451,7 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
                 a.setOnClickListener(new View.OnClickListener() {
                     public void onClick(View av) { nativeToggle(UXTable.this.id, (Integer)av.getTag()); }
                 });
-                v.addView(a, new LayoutParams((int)(ARROW * dp), (int)(ROW_H * dp)));
+                v.addView(a, new LayoutParams((int)(ARROW * dp), (int)(rowH * dp)));
             }
             for (int c = 0; c < n; c++) {
                 TextView l = new TextView(getContext());
@@ -447,8 +461,37 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
                 l.setGravity(android.view.Gravity.CENTER_VERTICAL);
                 l.setPadding(c == 0 && !outline ? (int)(16 * dp) : 0, 0, 0, 0);
                 int w = c == n - 1 ? 0 : colW(c) + (c == 0 && !outline ? (int)(16 * dp) : 0);
-                v.addView(l, new LayoutParams(w, (int)(ROW_H * dp), c == n - 1 ? 1f : 0f));
+                v.addView(l, new LayoutParams(w, (int)(rowH * dp), c == n - 1 ? 1f : 0f));
             }
+            if (sl) {
+                TextView b = new TextView(getContext());
+                b.setTextColor(0xFF6E6E73);
+                b.setTextSize(15);
+                b.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.END);
+                b.setPadding(0, 0, (int)(16 * dp), 0);
+                v.addView(b, new LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, (int)(rowH * dp)));
+            }
+        }
+        if (sl) {
+            boolean group = nativeGroup(id, r) != 0;
+            TextView title = (TextView)v.getChildAt(first);
+            title.setTextSize(group ? 13 : 17);
+            title.setTypeface(group ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
+            title.setTextColor(group ? 0xFF6E6E73 : 0xFF1C1B1F);
+            String icon = group ? null : nativeIcon(id, r);
+            int res = icon == null || icon.isEmpty() ? 0 : getResources().getIdentifier(icon, "drawable", "android");
+            if (res != 0) {
+                android.graphics.drawable.Drawable d = getContext().getDrawable(res);
+                int sz = (int)(22 * dp);
+                d.setBounds(0, 0, sz, sz);
+                title.setCompoundDrawablesRelative(d, null, null, null);
+                title.setCompoundDrawablePadding((int)(10 * dp));
+            } else {
+                title.setCompoundDrawablesRelative(null, null, null, null);
+            }
+            String badge = group ? null : nativeBadge(id, r);
+            ((TextView)v.getChildAt(kids - 1)).setText(badge == null ? "" : badge);
+            setBackgroundColor(0xFFF2F2F7);
         }
         if (outline) {
             int disc = nativeDisclosure(id, r);
@@ -490,6 +533,16 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
     // USER's tap (performItemClick: the list's own choice handling, then the click listener)
     public int rowCount() { return adapter.getCount(); }
     public boolean isSelected(int r) { return list.isItemChecked(r); }
+    // tests: a source-list row as "group selectable title|badge|image"
+    public String sourceListRow(int r) {
+        android.widget.LinearLayout v = (android.widget.LinearLayout)adapter.getView(r, null, list);
+        int first = outline ? 1 : 0;
+        TextView title = (TextView)v.getChildAt(first);
+        boolean group = title.getTextSize() < 14 * getResources().getDisplayMetrics().scaledDensity;
+        String badge = sourceList() ? ((TextView)v.getChildAt(v.getChildCount() - 1)).getText().toString() : "";
+        boolean image = title.getCompoundDrawablesRelative()[0] != null;
+        return (group ? 1 : 0) + " " + (adapter.isEnabled(r) ? 1 : 0) + " " + title.getText() + "|" + badge + "|" + (image ? 1 : 0);
+    }
     public String cellText(int r, int c) {
         android.widget.LinearLayout v = (android.widget.LinearLayout)adapter.getView(r, null, list);
         return ((TextView)v.getChildAt(c + (outline ? 1 : 0))).getText().toString();

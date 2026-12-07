@@ -150,6 +150,13 @@ typedef void (*tbl_selset_fn)(void *, int *, int);
 typedef int (*tbl_rowint_fn)(void *, int);
 typedef void (*tbl_toggle_fn)(void *, int);
 static tbl_rowint_fn gTblLevel, gTblDisclosure;
+/* the source-list look, by row: whether the outline wants it, a row's badge, heading flag and icon
+ * (as an android.R.drawable name) */
+typedef int (*tbl_peerint_fn)(void *);
+typedef const char *(*tbl_rowstr_fn)(void *, int);
+static tbl_peerint_fn gTblIsSL;
+static tbl_rowstr_fn gTblBadge, gTblIcon;
+static tbl_rowint_fn gTblGroup;
 static tbl_toggle_fn gTblToggle;
 static tbl_rows_fn gTblRows;
 static tbl_cell_fn gTblCell;
@@ -279,6 +286,28 @@ static jint n_tbl_width(JNIEnv *env, jclass c, jint id, jint col) {
     (void)env; (void)c;
     void *p = tblPeer(id);
     return p && gTblWidth ? gTblWidth(p, col) : 80;
+}
+static jint n_tbl_sourcelist(JNIEnv *env, jclass c, jint id) {
+    (void)env; (void)c;
+    void *p = tblPeer(id);
+    return p && gTblIsSL ? gTblIsSL(p) : 0;
+}
+static jstring n_tbl_badge(JNIEnv *env, jclass c, jint id, jint r) {
+    (void)c;
+    void *p = tblPeer(id);
+    const char *t = p && gTblBadge ? gTblBadge(p, r) : NULL;
+    return (*env)->NewStringUTF(env, t ? t : "");
+}
+static jint n_tbl_group(JNIEnv *env, jclass c, jint id, jint r) {
+    (void)env; (void)c;
+    void *p = tblPeer(id);
+    return p && gTblGroup ? gTblGroup(p, r) : 0;
+}
+static jstring n_tbl_icon(JNIEnv *env, jclass c, jint id, jint r) {
+    (void)c;
+    void *p = tblPeer(id);
+    const char *t = p && gTblIcon ? gTblIcon(p, r) : NULL;
+    return (*env)->NewStringUTF(env, t ? t : "");
 }
 static jint n_tbl_level(JNIEnv *env, jclass c, jint id, jint r) {
     (void)env; (void)c;
@@ -1151,6 +1180,26 @@ void ux_and_set_outline_hooks(void *level, void *disclosure, void *toggle) {
     gTblLevel = (tbl_rowint_fn)level;
     gTblDisclosure = (tbl_rowint_fn)disclosure;
     gTblToggle = (tbl_toggle_fn)toggle;
+}
+void ux_and_set_sourcelist_hooks(void *isSourceList, void *badge, void *group, void *icon) {
+    gTblIsSL = (tbl_peerint_fn)isSourceList;
+    gTblBadge = (tbl_rowstr_fn)badge;
+    gTblGroup = (tbl_rowint_fn)group;
+    gTblIcon = (tbl_rowstr_fn)icon;
+}
+/* For the tests: a source-list row as "group selectable title|badge|image". */
+int ux_and_test_sourcelist_row(int handle, int node, int row, char *out, int cap) {
+    if (cap > 0) out[0] = 0;
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return 0;
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetMethodID(env, gTableCls, "sourceListRow", "(I)Ljava/lang/String;");
+    if (!check(env, "sourceListRow") || !m) return 0;
+    jstring s = (jstring)(*env)->CallObjectMethod(env, gCtl[handle][node], m, row);
+    if (!check(env, "sourceListRow call") || !s) return 0;
+    const char *u = (*env)->GetStringUTFChars(env, s, NULL);
+    snprintf(out, (size_t)cap, "%s", u ? u : "");
+    (*env)->ReleaseStringUTFChars(env, s, u);
+    return 1;
 }
 void ux_and_make_table(int handle, int node, int x, int y, int w, int h, void *peer, int outline) {
     if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN) return;
@@ -3112,8 +3161,12 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeLevel", "(II)I", (void *)n_tbl_level },
         { "nativeDisclosure", "(II)I", (void *)n_tbl_disclosure },
         { "nativeToggle", "(II)V", (void *)n_tbl_toggle },
+        { "nativeSourceList", "(I)I", (void *)n_tbl_sourcelist },
+        { "nativeBadge", "(II)Ljava/lang/String;", (void *)n_tbl_badge },
+        { "nativeGroup", "(II)I", (void *)n_tbl_group },
+        { "nativeIcon", "(II)Ljava/lang/String;", (void *)n_tbl_icon },
     };
-    (*env)->RegisterNatives(env, gTableCls, nt, 9);
+    (*env)->RegisterNatives(env, gTableCls, nt, 13);
     static const JNINativeMethod nm[] = { { "nativeMenuPick", "(II)V", (void *)n_menu_pick } };
     (*env)->RegisterNatives(env, gMenuCls, nm, 1);
     static const JNINativeMethod np[] = { { "nativePicked", "(Ljava/lang/String;)V", (void *)n_picked } };
