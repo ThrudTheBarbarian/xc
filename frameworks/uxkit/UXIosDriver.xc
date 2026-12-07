@@ -35,6 +35,7 @@
 #import "UXTableView.xc"        // the native UITableView reads its rows from the peer table
 #import "UXScrollView.xc"       // a scroll view is a UIScrollView
 #import "UXTextView.xc"         // a UITextView edits it
+#import "UXOutlineView.xc"      // a source list's badges, headings and icons
 #import "UXHTMLView.xc"         // a sandboxed WKWebView shows it
 #import "UXMenuEncode.xc"       // the app's menus, handed to the "more" button as one string
 #import "UXApplication.xc"      // gApp: the driver-owned loop starts the delegate, and stop() quits

@@ -35,6 +35,7 @@
 #import "UXTableView.xc"   // the native table (a ListView) reads its rows from the peer table
 #import "UXScrollView.xc"  // a scroll view is a ScrollView
 #import "UXTextView.xc"    // an EditText of spans edits it
+#import "UXOutlineView.xc"      // a source list's badges, headings and icons
 #import "UXHTMLView.xc"    // a locked-down WebView shows it
 #import "UXMenuEncode.xc"  // the app's menus, handed to the overflow button as one string
 #import "UXApplication.xc" // gApp: the driver-owned loop starts the delegate, and stop() quits
