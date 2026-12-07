@@ -32,6 +32,8 @@
 // it on every draw.  The strings must outlive the table — a literal, or a buffer the
 // datasource owns.  Nothing is copied.
 
+#import "AttributedString.xc"
+#import "UXRichText.xc"
 #import "UXGem.xc"
 #import "UXView.xc"
 #import "UXEvent.xc"
@@ -47,6 +49,16 @@ protocol UXTableDataSource
     {
     i32 numberOfRows(UXTableView * t);
     u8* valueForCell(UXTableView * t, i32 row, i32 col);
+    // A row's own height (rows that differ, as a mail list's do); without it every row is rowHeight.
+    optional i16 heightOfRow(UXTableView * t, i32 row);
+    // A view for a cell, in place of its text: the view fills the cell and draws what the row shows
+    // (several lines, glyphs, a dot).  reuse is the view the cell had for its last row, or 0 the first
+    // time: give it back filled in for this row, or a new view.  On a native table the view draws into
+    // the platform's own cell; a click selects the row.
+    optional UXView* viewForCell(UXTableView * t, i32 row, i32 col, UXView * reuse);
+    // Styled text for a cell, in place of its plain text: wrapped to the cell's width, as many lines
+    // as fit.
+    optional AttributedString* attributedValueForCell(UXTableView * t, i32 row, i32 col);
     }
 
 protocol UXTableDelegate
@@ -74,16 +86,43 @@ class UXTableColumn : Object
     // a list.  Win32/AppKit render the table natively and never draw this.
 #define UX_CELL_PLAIN 0
 #define UX_CELL_GROUP 1 // a source list's group heading: small, bold, grey
+#define UX_CELL_TEXT 13 // a styled cell's text size
 
     class UXTableCell : UXView
     {
     u8* text;
-    i32 style; // UX_CELL_*
+    i32 style;             // UX_CELL_*
+    UXView* custom;        // the data source's view for this cell, filling it (viewForCell)
+    AttributedString* rich; // styled text in place of text (attributedValueForCell)
     void init(void)
         {
         super.init();
         text = (u8*)0;
         style = (i32)UX_CELL_PLAIN;
+        custom = (UXView*)0;
+        rich = (AttributedString*)0;
+        }
+    // The cell shows v (0: none), filling it; a different view replaces the last.
+    void setCustom(UXView* v)
+        {
+        if (v == custom)
+            {
+            if (v != (UXView*)0)
+                {
+                owner.setFrameOf(v.index, UXGeom.make((i16)0, (i16)0, self.frame().w, self.frame().h));
+                v.setNeedsDisplay();
+                }
+            return;
+            }
+        if (custom != (UXView*)0)
+            {
+            custom.removeFromSuperview();
+            }
+        custom = v;
+        if (v != (UXView*)0)
+            {
+            self.addSubview(v, UXGeom.make((i16)0, (i16)0, self.frame().w, self.frame().h));
+            }
         }
     UXKind kind(void)
         {
@@ -92,6 +131,16 @@ class UXTableColumn : Object
 
     void drawRect(UXGraphics* g, UXRect dirty)
         {
+        if (custom != (UXView*)0)
+            {
+            return; // the view draws the cell
+            }
+        if (rich != (AttributedString*)0)
+            {
+            UXRect b = self.bounds();
+            UXRichText.draw(g, rich, UXGeom.make((i16)4, (i16)2, (i16)(b.w - (i16)8), (i16)(b.h - (i16)4)), (i32)UX_CELL_TEXT, (i32)0);
+            return;
+            }
         if (text == (u8*)0)
             {
             return;
@@ -258,6 +307,8 @@ class UXTableColumn : Object
     bool allowsMultiple; // off: one row at a time; on: ctrl toggles, shift extends a range
     bool dragsRows;      // a row can be dragged out, onto a window of the app (UXApplication.setItemDropHandler)
     i32 nrows;
+    i32* rowTops;   // with heightOfRow: each row's top in the document, and the total at [nrows]
+    i32 rowTopsCap;
 
     // How many rows the AES actually called back into.  This is the scaling number: a row
     // that is scrolled out of sight is pruned by OF_CLIPCHILDREN *before* draw_obj runs, so
@@ -286,6 +337,8 @@ class UXTableColumn : Object
         allowsMultiple = false;
         dragsRows = false;
         nrows = (i32)0;
+        rowTops = (i32*)0;
+        rowTopsCap = (i32)0;
         drawCount = (i32)0;
         builtRows = (i32)0;
         }
@@ -463,7 +516,7 @@ class UXTableColumn : Object
                 if (rv != (UXTableRow*)0)
                     {
                     UXRect f = rv.frame();
-                    owner.setFrameOf(rv.index, UXGeom.make(f.x, (i16)((i32)r * (i32)h), f.w, h));
+                    owner.setFrameOf(rv.index, UXGeom.make(f.x, (i16)self.rowTop((i32)r), f.w, (i16)self.rowHeightAt((i32)r)));
                     }
                 }
             }
@@ -548,7 +601,121 @@ class UXTableColumn : Object
     // UXView -> UXWindow import would be a cycle — so the app wires the two together.)
     i16 contentHeight(void)
         {
-        return (i16)((i32)nrows * (i32)rowHeight);
+        return (i16)self.documentHeight();
+        }
+
+    // ---- row heights: one for all (rowHeight), or each its own (heightOfRow) -------------------
+    // The height of row r as the data source (or a subclass, from its items) gives it, else rowHeight.
+    i32 heightFor(i32 r)
+        {
+        if (dataSource == (UXTableDataSource*)0)
+            {
+            return (i32)rowHeight;
+            }
+        callback f i16(UXTableView * t, i32 row) = &dataSource.heightOfRow;
+        return f ? (i32)f(self, r) : (i32)rowHeight;
+        }
+    bool variableHeights(void)
+        {
+        if (dataSource == (UXTableDataSource*)0)
+            {
+            return false;
+            }
+        callback f i16(UXTableView * t, i32 row) = &dataSource.heightOfRow;
+        return f ? true : false;
+        }
+    // Each row's top, from the heights (when they vary); recomputed on every reload.
+    void computeRowTops(void)
+        {
+        if (!self.variableHeights())
+            {
+            return;
+            }
+        if (rowTopsCap < nrows + (i32)1)
+            {
+            if (rowTops != (i32*)0)
+                {
+                free((pointer)rowTops);
+                }
+            rowTopsCap = nrows + (i32)64;
+            rowTops = (i32*)malloc((u32)rowTopsCap * (u32)4);
+            }
+        i32 y = (i32)0;
+        for (i32 r = (i32)0; r < nrows; r = r + (i32)1)
+            {
+            rowTops[r] = y;
+            i32 h = self.heightFor(r);
+            y = y + (h > (i32)0 ? h : (i32)1);
+            }
+        rowTops[nrows] = y;
+        }
+    i32 rowTop(i32 r)
+        {
+        if (rowTops != (i32*)0 && self.variableHeights() && r >= (i32)0 && r <= nrows)
+            {
+            return rowTops[r];
+            }
+        return r * (i32)rowHeight;
+        }
+    i32 rowHeightAt(i32 r)
+        {
+        if (rowTops != (i32*)0 && self.variableHeights() && r >= (i32)0 && r < nrows)
+            {
+            return rowTops[r + (i32)1] - rowTops[r];
+            }
+        return (i32)rowHeight;
+        }
+    i32 documentHeight(void)
+        {
+        return self.rowTop(nrows);
+        }
+    // The row whose band holds content-y (a binary search when the heights vary).
+    i32 rowAtContentY(i32 y)
+        {
+        if (!self.variableHeights() || rowTops == (i32*)0)
+            {
+            return y / (i32)rowHeight;
+            }
+        i32 lo = (i32)0;
+        i32 hi = nrows - (i32)1;
+        while (lo < hi)
+            {
+            i32 mid = (lo + hi + (i32)1) / (i32)2;
+            if (rowTops[mid] <= y)
+                {
+                lo = mid;
+                }
+            else
+                {
+                hi = mid - (i32)1;
+                }
+            }
+        return lo;
+        }
+    // A cell's view or styled text, as the data source (or a subclass, from its items) gives them.
+    UXView* cellViewFor(i32 r, i32 c, UXView* reuse)
+        {
+        if (dataSource == (UXTableDataSource*)0)
+            {
+            return (UXView*)0;
+            }
+        callback f UXView*(UXTableView * t, i32 row, i32 col, UXView * reuse) = &dataSource.viewForCell;
+        return f ? f(self, r, c, reuse) : (UXView*)0;
+        }
+    AttributedString* cellRichFor(i32 r, i32 c)
+        {
+        if (dataSource == (UXTableDataSource*)0)
+            {
+            return (AttributedString*)0;
+            }
+        callback f AttributedString*(UXTableView * t, i32 row, i32 col) = &dataSource.attributedValueForCell;
+        return f ? f(self, r, c) : (AttributedString*)0;
+        }
+    // Fill a cell's custom view or styled text for row r (the plain text stays the fallback).
+    void configureCellContent(UXTableCell* cell, i32 r, i32 c)
+        {
+        cell.setCustom(self.cellViewFor(r, c, cell.custom));
+        cell.rich = cell.custom == (UXView*)0 ? self.cellRichFor(r, c) : (AttributedString*)0;
         }
 
     // Scrolling lives in the UXScrollView the table sits in (clip + bar + wheel/arrows/thumb): the
@@ -593,8 +760,9 @@ class UXTableColumn : Object
             {
             UXTableColumn* col = (UXTableColumn* ?)columns.get((u16)c);
             UXTableCell* cell = (UXTableCell* ?)rv.subviews.get((u16)c);
-            owner.setFrameOf(cell.index, UXGeom.make(cx, (i16)0, col.width, rowHeight));
+            owner.setFrameOf(cell.index, UXGeom.make(cx, (i16)0, col.width, (i16)self.rowHeightAt(r)));
             cell.text = dataSource.valueForCell(self, r, c); // custom-drawn; NOT copied
+            self.configureCellContent(cell, r, c);
             cx = (i16)(cx + col.width);
             }
         }
@@ -659,12 +827,15 @@ class UXTableColumn : Object
         {
         nativeReload = true;
         nrows = self.countRows();
+        self.computeRowTops();
         self.ensureHeader();
         self.ensureRows(nrows);
 
         for (i32 r = (i32)0; r < nrows; r++)
             {
             UXTableRow* rv = (UXTableRow* ?)rows.get((u16)r);
+            UXRect rf = rv.frame();
+            owner.setFrameOf(rv.index, UXGeom.make(rf.x, (i16)self.rowTop(r), rf.w, (i16)self.rowHeightAt(r)));
             owner.setHiddenOf(rv.index, false); // shown
             owner.setSelectedOf(rv.index, false);
             self.configureRow(rv, r);
@@ -680,7 +851,7 @@ class UXTableColumn : Object
         // Tell the scroller how tall the document is (rows are laid out at fixed r*rowHeight in it);
         // it clips + shows/hides its bar, and clamps any now-out-of-range scroll.
         scroll.setLineHeight(rowHeight);
-        scroll.setDocumentHeight((i32)nrows * (i32)rowHeight);
+        scroll.setDocumentHeight(self.documentHeight());
 
         selectedRow = (i32)-1; // the row that was selected may no longer be the same row
         self.setNeedsDisplay();
@@ -698,8 +869,7 @@ class UXTableColumn : Object
             rv.row = r;
             // Rows live in the scroller's DOCUMENT at a fixed y; the scroller moves the whole document,
             // so a row never moves relative to its neighbours and never paints over the pinned header.
-            docv.addSubview(rv, UXGeom.make((i16)0, (i16)((i32)r * (i32)rowHeight),
-                                            docv.frame().w, rowHeight));
+            docv.addSubview(rv, UXGeom.make((i16)0, (i16)self.rowTop(r), docv.frame().w, (i16)self.rowHeightAt(r)));
 
             // A row clips its children: a cell whose text overruns its column is cut at the
             // column edge rather than scribbling over the next one — and, more importantly,
@@ -838,7 +1008,7 @@ class UXTableColumn : Object
         // The document is MOVED by -scrollOffset, so its absolute y already encodes the scroll: a row's
         // content-y is just the pointer minus the document's top.
         i32 contentY = (i32)wy - (i32)scroll.document().absoluteFrame().y;
-        i32 row = contentY / (i32)rowHeight;
+        i32 row = contentY >= (i32)0 ? self.rowAtContentY(contentY) : (i32)0;
         if (contentY < (i32)0)
             {
             row = (i32)0;

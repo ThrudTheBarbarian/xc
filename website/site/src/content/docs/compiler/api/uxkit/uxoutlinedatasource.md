@@ -23,6 +23,9 @@ protocol UXOutlineDataSource {
     optional u8*  badgeForItem(UXOutlineView* o, Object* item);
     optional bool isGroupItem(UXOutlineView* o, Object* item);
     optional u8*  iconForItem(UXOutlineView* o, Object* item);
+    optional i16 heightOfItem(UXOutlineView* o, Object* item);
+    optional UXView* viewForItem(UXOutlineView* o, Object* item, i32 col, UXView* reuse);
+    optional AttributedString* attributedValueForItem(UXOutlineView* o, Object* item, i32 col);
 }
 ```
 
@@ -52,7 +55,7 @@ return. There is no separate call for the root, because `0` means the root.
 
 ## Topics
 
-[numberOfChildren](#numberofchildren) · [childOfItem](#childofitem) · [isExpandable](#isexpandable) · [valueForItem](#valueforitem) · [badgeForItem](#badgeforitem) · [isGroupItem](#isgroupitem) · [iconForItem](#iconforitem)
+[numberOfChildren](#numberofchildren) · [childOfItem](#childofitem) · [isExpandable](#isexpandable) · [valueForItem](#valueforitem) · [badgeForItem](#badgeforitem) · [isGroupItem](#isgroupitem) · [iconForItem](#iconforitem) · [heightOfItem, viewForItem, attributedValueForItem](#heightofitem-viewforitem-attributedvalueforitem)
 
 ### numberOfChildren
 
@@ -129,6 +132,21 @@ optional u8* iconForItem(UXOutlineView* o, Object* item)
 The name of the [`UXIcon`](/compiler/api/uxkit/uxicon/) shown in front of a
 row's title in the source-list look, or `0` for none. Group headings show no
 icon.
+
+### heightOfItem, viewForItem, attributedValueForItem
+
+```c
+optional i16 heightOfItem(UXOutlineView* o, Object* item)
+optional UXView* viewForItem(UXOutlineView* o, Object* item, i32 col, UXView* reuse)
+optional AttributedString* attributedValueForItem(UXOutlineView* o, Object* item, i32 col)
+```
+
+An item's own row height, a view for its cell, and styled text for its cell.
+They work as the table's
+[`heightOfRow`](/compiler/api/uxkit/uxtabledatasource/#heightofrow),
+[`viewForCell`](/compiler/api/uxkit/uxtabledatasource/#viewforcell) and
+[`attributedValueForCell`](/compiler/api/uxkit/uxtabledatasource/#attributedvalueforcell)
+do, by item rather than row.
 
 ## See also
 

@@ -43,6 +43,11 @@ protocol UXOutlineDataSource
     optional u8* badgeForItem(UXOutlineView * o, Object * item);
     optional bool isGroupItem(UXOutlineView * o, Object * item);
     optional u8* iconForItem(UXOutlineView * o, Object * item);
+    // As a table's: an item's own row height, a view for its cell (reuse: the cell's last view, or 0),
+    // styled text for its cell.
+    optional i16 heightOfItem(UXOutlineView * o, Object * item);
+    optional UXView* viewForItem(UXOutlineView * o, Object * item, i32 col, UXView * reuse);
+    optional AttributedString* attributedValueForItem(UXOutlineView * o, Object * item, i32 col);
     }
 
 #define UX_INDENT 12 // px per level
@@ -288,6 +293,42 @@ class UXOutlineNode : Object
         callback f u8*(UXOutlineView * o, Object * item) = &outlineSource.iconForItem;
         return f ? f(self, n.item) : (u8*)0;
         }
+    // ---- per-row heights, views and styled text, from the items --------------------------------
+    i32 heightFor(i32 r)
+        {
+        UXOutlineNode* n = self.nodeAt(r);
+        callback f i16(UXOutlineView * o, Object * item) = &outlineSource.heightOfItem;
+        if (outlineSource == (UXOutlineDataSource*)0 || !f || n == (UXOutlineNode*)0)
+            {
+            return (i32)rowHeight;
+            }
+        return (i32)f(self, n.item);
+        }
+    bool variableHeights(void)
+        {
+        callback f i16(UXOutlineView * o, Object * item) = &outlineSource.heightOfItem;
+        return outlineSource != (UXOutlineDataSource*)0 && f;
+        }
+    UXView* cellViewFor(i32 r, i32 c, UXView* reuse)
+        {
+        UXOutlineNode* n = self.nodeAt(r);
+        callback f UXView*(UXOutlineView * o, Object * item, i32 col, UXView * reuse) = &outlineSource.viewForItem;
+        if (outlineSource == (UXOutlineDataSource*)0 || !f || n == (UXOutlineNode*)0)
+            {
+            return (UXView*)0;
+            }
+        return f(self, n.item, c, reuse);
+        }
+    AttributedString* cellRichFor(i32 r, i32 c)
+        {
+        UXOutlineNode* n = self.nodeAt(r);
+        callback f AttributedString*(UXOutlineView * o, Object * item, i32 col) = &outlineSource.attributedValueForItem;
+        if (outlineSource == (UXOutlineDataSource*)0 || !f || n == (UXOutlineNode*)0)
+            {
+            return (AttributedString*)0;
+            }
+        return f(self, n.item, c);
+        }
     // For a native outline: the same, by item.
     u8* nativeItemBadge(pointer item)
         {
@@ -380,7 +421,9 @@ class UXOutlineNode : Object
         // from code after the user opens a group still clamps to the old, shorter list.
         if (scroll != (UXScrollView*)0)
             {
-            scroll.setDocumentHeight((i32)nodes.count() * (i32)rowHeight);
+            nrows = (i32)nodes.count();
+            self.computeRowTops();
+            scroll.setDocumentHeight(self.documentHeight());
             }
         }
     u8* nativeDragText(pointer item)
@@ -568,8 +611,9 @@ class UXOutlineNode : Object
 
             UXTableCell* cell = (UXTableCell* ?)rv.subviews.get((u16)c);
             owner.setFrameOf(cell.index, UXGeom.make((i16)(cx + ind), (i16)0,
-                                                     (i16)(col.width - ind), rowHeight));
+                                                     (i16)(col.width - ind), (i16)self.rowHeightAt(r)));
             cell.text = outlineSource.valueForItem(self, node.item, c); // custom-drawn cell (not spec)
+            self.configureCellContent(cell, r, c);
             cx = (i16)(cx + col.width);
             }
         }

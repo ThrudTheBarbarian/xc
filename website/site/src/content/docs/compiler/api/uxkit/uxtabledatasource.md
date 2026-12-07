@@ -16,6 +16,9 @@ asks for its contents. The contract is two methods.
 protocol UXTableDataSource {
     i32 numberOfRows(UXTableView* t);
     u8* valueForCell(UXTableView* t, i32 row, i32 col);
+    optional i16 heightOfRow(UXTableView* t, i32 row);
+    optional UXView* viewForCell(UXTableView* t, i32 row, i32 col, UXView* reuse);
+    optional AttributedString* attributedValueForCell(UXTableView* t, i32 row, i32 col);
 }
 ```
 
@@ -41,7 +44,7 @@ class Library : Object <UXTableDataSource>
 
 ## Topics
 
-[numberOfRows](#numberofrows) · [valueForCell](#valueforcell)
+[numberOfRows](#numberofrows) · [valueForCell](#valueforcell) · [heightOfRow](#heightofrow) · [viewForCell](#viewforcell) · [attributedValueForCell](#attributedvalueforcell)
 
 ### numberOfRows
 
@@ -76,6 +79,45 @@ immediately is safe.
 `col` indexes the columns you added with `addColumn`, which carry only a title
 and a width. A column does not know what it holds, so reordering columns is a
 layout change and nothing in your model moves.
+
+### heightOfRow
+
+```c
+optional i16 heightOfRow(UXTableView* t, i32 row)
+```
+
+A row's own height, for rows that differ (a mail list's, say). Without it every
+row is the table's `rowHeight`. The heights are asked for again on each
+`reloadData`.
+
+### viewForCell
+
+```c
+optional UXView* viewForCell(UXTableView* t, i32 row, i32 col, UXView* reuse)
+```
+
+A view for a cell, in place of its text. The view fills the cell and draws what
+the row shows: several lines, mixed weights, small glyphs, an unread dot. Return
+`0` for a cell that keeps its text.
+
+`reuse` is the view the cell had for its last row, or `0` the first time. Fill
+it in for this row and give it back, rather than making a new one each time.
+Rows are pooled, so a table of a thousand rows keeps the views it has.
+
+Where the toolkit draws the table (the web, GEM) the view is part of the row.
+The native tables on macOS, Windows, Linux, iOS and Android show each cell's
+plain text, at the table's row height, for now.
+
+### attributedValueForCell
+
+```c
+optional AttributedString* attributedValueForCell(UXTableView* t, i32 row, i32 col)
+```
+
+Styled text for a cell, in place of its plain text: the runs keep their weight,
+slant, size and colour (see [`UXTextStyle`](/compiler/api/uxkit/uxtextstyle/)),
+wrapped to the cell's width, as many lines as fit. `viewForCell` wins where
+both answer.
 
 ## Changing the data
 
