@@ -4503,3 +4503,330 @@ void ux_gtk_wake_posted(void)
         return;
     g_idle_add_full(G_PRIORITY_DEFAULT, ux_gtk_posted, NULL, NULL);
     }
+
+/* ---- UXHTMLView: a sandboxed WebKitGTK view ------------------------------------------------------
+ * WebKitGTK 6 (the GTK 4 build) is opened by name on the first HTML view and its functions found with
+ * dlsym, so nothing that links the shim needs it, and a system without it gets the drawn view.  Locked
+ * down besides the page's own Content-Security-Policy: page script off (enable-javascript-markup; the
+ * embedder's own evaluate still runs, for the tests), an ephemeral network session, a content filter
+ * that blocks every load but cid: and data:, a decide-policy handler that lets only the page through
+ * (a link the user clicks goes to the app instead), and every download cancelled.  cid: resources are
+ * asked of the app through a URI scheme handler. */
+typedef void (*ux_html_res_fn)(int handle, int node, const char* url, void* reply);
+typedef void (*ux_html_link_fn)(int handle, int node, const char* url);
+static ux_html_res_fn gHtmlResource;
+static ux_html_link_fn gHtmlLink;
+void ux_gtk_htmlview_set_hooks(void* resource, void* link)
+    {
+    gHtmlResource = (ux_html_res_fn)resource;
+    gHtmlLink = (ux_html_link_fn)link;
+    }
+typedef struct
+    {
+    GBytes* data;
+    char mime[128];
+    } ux_html_reply;
+void ux_gtk_htmlview_reply(void* reply, const unsigned char* bytes, int n, const char* mime)
+    {
+    ux_html_reply* r = (ux_html_reply*)reply;
+    if (!r)
+        return;
+    if (r->data)
+        g_bytes_unref(r->data);
+    r->data = g_bytes_new(bytes, (gsize)(n > 0 ? n : 0));
+    snprintf(r->mime, sizeof r->mime, "%s", mime && mime[0] ? mime : "application/octet-stream");
+    }
+/* the WebKitGTK and JavaScriptCore entry points, found by name */
+static struct
+    {
+    int state; /* 0 untried, 1 loaded, -1 absent */
+    GType (*view_type)(void);
+    void* (*session_ephemeral)(void);
+    void* (*get_settings)(void*);
+    void (*set_js_markup)(void*, gboolean);
+    void (*set_js_windows)(void*, gboolean);
+    void (*set_webgl)(void*, gboolean);
+    void (*set_webaudio)(void*, gboolean);
+    void (*set_local_storage)(void*, gboolean);
+    void (*set_page_cache)(void*, gboolean);
+    void* (*get_context)(void*);
+    void (*register_scheme)(void*, const char*, void (*)(void*, gpointer), gpointer, GDestroyNotify);
+    const char* (*req_uri)(void*);
+    void* (*req_view)(void*);
+    void (*req_finish)(void*, GInputStream*, gint64, const char*);
+    void (*req_finish_error)(void*, GError*);
+    void* (*nav_decision_action)(void*);
+    int (*nav_action_type)(void*);
+    void* (*nav_action_request)(void*);
+    const char* (*uri_request_uri)(void*);
+    void (*decision_use)(void*);
+    void (*decision_ignore)(void*);
+    void (*load_html)(void*, const char*, const char*);
+    gboolean (*is_loading)(void*);
+    void* (*get_ucm)(void*);
+    void* (*filter_store_new)(const char*);
+    void (*filter_store_save)(void*, const char*, GBytes*, GCancellable*, GAsyncReadyCallback, gpointer);
+    void* (*filter_store_save_finish)(void*, GAsyncResult*, GError**);
+    void (*ucm_add_filter)(void*, void*);
+    void (*download_cancel)(void*);
+    void (*eval)(void*, const char*, gssize, const char*, const char*, GCancellable*, GAsyncReadyCallback, gpointer);
+    void* (*eval_finish)(void*, GAsyncResult*, GError**);
+    char* (*jsc_to_string)(void*);
+    } wk;
+static void* gHtmlFilter; /* WebKitUserContentFilter*, once compiled */
+static void* gHtmlSession;
+static int gHtmlFilterDone;
+static int html_webkit(void)
+    {
+    if (wk.state)
+        return wk.state > 0;
+    void* h = dlopen("libwebkitgtk-6.0.so.4", RTLD_NOW | RTLD_GLOBAL);
+    wk.state = -1;
+    if (!h)
+        return 0;
+#define WK(f, name) *(void**)&wk.f = dlsym(h, name); if (!wk.f) return 0;
+    WK(view_type, "webkit_web_view_get_type")
+    WK(session_ephemeral, "webkit_network_session_new_ephemeral")
+    WK(get_settings, "webkit_web_view_get_settings")
+    WK(set_js_markup, "webkit_settings_set_enable_javascript_markup")
+    WK(set_js_windows, "webkit_settings_set_javascript_can_open_windows_automatically")
+    WK(set_webgl, "webkit_settings_set_enable_webgl")
+    WK(set_webaudio, "webkit_settings_set_enable_webaudio")
+    WK(set_local_storage, "webkit_settings_set_enable_html5_local_storage")
+    WK(set_page_cache, "webkit_settings_set_enable_page_cache")
+    WK(get_context, "webkit_web_view_get_context")
+    WK(register_scheme, "webkit_web_context_register_uri_scheme")
+    WK(req_uri, "webkit_uri_scheme_request_get_uri")
+    WK(req_view, "webkit_uri_scheme_request_get_web_view")
+    WK(req_finish, "webkit_uri_scheme_request_finish")
+    WK(req_finish_error, "webkit_uri_scheme_request_finish_error")
+    WK(nav_decision_action, "webkit_navigation_policy_decision_get_navigation_action")
+    WK(nav_action_type, "webkit_navigation_action_get_navigation_type")
+    WK(nav_action_request, "webkit_navigation_action_get_request")
+    WK(uri_request_uri, "webkit_uri_request_get_uri")
+    WK(decision_use, "webkit_policy_decision_use")
+    WK(decision_ignore, "webkit_policy_decision_ignore")
+    WK(load_html, "webkit_web_view_load_html")
+    WK(is_loading, "webkit_web_view_is_loading")
+    WK(get_ucm, "webkit_web_view_get_user_content_manager")
+    WK(filter_store_new, "webkit_user_content_filter_store_new")
+    WK(filter_store_save, "webkit_user_content_filter_store_save")
+    WK(filter_store_save_finish, "webkit_user_content_filter_store_save_finish")
+    WK(ucm_add_filter, "webkit_user_content_manager_add_filter")
+    WK(download_cancel, "webkit_download_cancel")
+    WK(eval, "webkit_web_view_evaluate_javascript")
+    WK(eval_finish, "webkit_web_view_evaluate_javascript_finish")
+    WK(jsc_to_string, "jsc_value_to_string")
+#undef WK
+    wk.state = 1;
+    return 1;
+    }
+int ux_gtk_has_webkit(void)
+    {
+    return html_webkit();
+    }
+static void html_wait(int* done, int ms)
+    {
+    gint64 end = g_get_monotonic_time() + (gint64)ms * 1000;
+    while (!*done && g_get_monotonic_time() < end)
+        g_main_context_iteration(NULL, FALSE), g_usleep(2000);
+    }
+static void html_filter_saved(GObject* store, GAsyncResult* res, gpointer done)
+    {
+    gHtmlFilter = wk.filter_store_save_finish(store, res, NULL);
+    *(int*)done = 1;
+    }
+/* block everything, then let cid:, data: and the page itself through: one rule per scheme, since
+ * WebKit's rule language has no disjunction */
+static void* html_filter(void)
+    {
+    if (gHtmlFilterDone)
+        return gHtmlFilter;
+    gHtmlFilterDone = 1;
+    static const char json[] =
+        "[{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"block\"}},"
+        "{\"trigger\":{\"url-filter\":\"^cid:\"},\"action\":{\"type\":\"ignore-previous-rules\"}},"
+        "{\"trigger\":{\"url-filter\":\"^data:\"},\"action\":{\"type\":\"ignore-previous-rules\"}},"
+        "{\"trigger\":{\"url-filter\":\"^about:\"},\"action\":{\"type\":\"ignore-previous-rules\"}}]";
+    char* dir = g_build_filename(g_get_user_cache_dir(), "uxkit", "html-filter", NULL);
+    void* store = wk.filter_store_new(dir);
+    g_free(dir);
+    GBytes* src = g_bytes_new_static(json, sizeof json - 1);
+    int done = 0;
+    wk.filter_store_save(store, "ux-html-sandbox", src, NULL, html_filter_saved, &done);
+    html_wait(&done, 5000);
+    g_bytes_unref(src);
+    return gHtmlFilter;
+    }
+static void html_scheme(void* req, gpointer data)
+    {
+    (void)data;
+    GtkWidget* v = (GtkWidget*)wk.req_view(req);
+    const char* uri = wk.req_uri(req);
+    ux_html_reply r;
+    memset(&r, 0, sizeof r);
+    if (v && uri && gHtmlResource)
+        gHtmlResource(hOf(v), nOf(v), uri, &r);
+    if (!r.data)
+        {
+        GError* e = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "no such part");
+        wk.req_finish_error(req, e);
+        g_error_free(e);
+        return;
+        }
+    gsize n = 0;
+    gconstpointer p = g_bytes_get_data(r.data, &n);
+    GInputStream* s = g_memory_input_stream_new_from_data(g_memdup2(p, n), (gssize)n, g_free);
+    wk.req_finish(req, s, (gint64)n, r.mime);
+    g_object_unref(s);
+    g_bytes_unref(r.data);
+    }
+enum { UX_WK_DECIDE_NAVIGATION = 0, UX_WK_DECIDE_NEW_WINDOW = 1, UX_WK_DECIDE_RESPONSE = 2 };
+enum { UX_WK_NAV_LINK_CLICKED = 0 };
+static gboolean html_decide(GtkWidget* v, void* decision, int type, gpointer data)
+    {
+    (void)data;
+    if (type == UX_WK_DECIDE_RESPONSE)
+        {
+        wk.decision_use(decision);
+        return TRUE;
+        }
+    void* action = wk.nav_decision_action(decision);
+    const char* uri = action ? wk.uri_request_uri(wk.nav_action_request(action)) : NULL;
+    int link = action && wk.nav_action_type(action) == UX_WK_NAV_LINK_CLICKED;
+    /* a place in the page itself (#name) scrolls */
+    if (type == UX_WK_DECIDE_NAVIGATION && uri && link &&
+        (strncmp(uri, "about:blank#", 12) == 0 || strncmp(uri, "about:blank%23", 14) == 0))
+        {
+        wk.decision_use(decision);
+        return TRUE;
+        }
+    if (link)
+        {
+        wk.decision_ignore(decision);
+        if (gHtmlLink && uri)
+            gHtmlLink(hOf(v), nOf(v), uri);
+        return TRUE;
+        }
+    /* only the page the toolkit loaded */
+    if (type == UX_WK_DECIDE_NAVIGATION && uri && strncmp(uri, "about:", 6) == 0)
+        wk.decision_use(decision);
+    else
+        wk.decision_ignore(decision);
+    return TRUE;
+    }
+/* "load-changed": WEBKIT_LOAD_FINISHED (3) marks the page loaded, for the tests' waits */
+static void html_load_changed(GtkWidget* v, int event, gpointer data)
+    {
+    (void)data;
+    if (event == 3)
+        g_object_set_data(G_OBJECT(v), "ux-loaded", GINT_TO_POINTER(1));
+    }
+static void html_download(void* session, void* download, gpointer data)
+    {
+    (void)session;
+    (void)data;
+    wk.download_cancel(download);
+    }
+void ux_gtk_make_htmlview(int handle, int node, int x, int y, int w, int h)
+    {
+    if (handle < 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gFix[handle] || !html_webkit())
+        return;
+    static int schemed;
+    void* filter = html_filter();
+    if (!gHtmlSession)
+        {
+        gHtmlSession = wk.session_ephemeral();
+        g_signal_connect(gHtmlSession, "download-started", G_CALLBACK(html_download), NULL);
+        }
+    GtkWidget* v = GTK_WIDGET(g_object_new(wk.view_type(), "network-session", gHtmlSession, NULL));
+    void* st = wk.get_settings(v);
+    wk.set_js_markup(st, FALSE);
+    wk.set_js_windows(st, FALSE);
+    wk.set_webgl(st, FALSE);
+    wk.set_webaudio(st, FALSE);
+    wk.set_local_storage(st, FALSE);
+    wk.set_page_cache(st, FALSE);
+    if (!schemed)
+        {
+        wk.register_scheme(wk.get_context(v), "cid", html_scheme, NULL, NULL);
+        schemed = 1;
+        }
+    if (filter)
+        wk.ucm_add_filter(wk.get_ucm(v), filter);
+    g_signal_connect(v, "decide-policy", G_CALLBACK(html_decide), NULL);
+    g_signal_connect(v, "load-changed", G_CALLBACK(html_load_changed), NULL);
+    park(handle, node, v, x, y, w, h);
+    }
+void ux_gtk_htmlview_load(int handle, int node, const char* html, int nbytes)
+    {
+    if (handle < 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node] || wk.state <= 0)
+        return;
+    char* s = g_strndup(html ? html : "", (gsize)(nbytes > 0 ? nbytes : 0));
+    g_object_set_data(G_OBJECT(gCtl[handle][node]), "ux-loaded", GINT_TO_POINTER(0));
+    wk.load_html(gCtl[handle][node], s, "about:blank");
+    g_free(s);
+    }
+/* For the tests: whether the content filter compiled; wait for the page, then evaluate expr through
+ * the embedder (page script is off; this is the API's evaluate, which the page cannot reach) and copy
+ * the result as text into out.  1, or 0 on a timeout or an error. */
+int ux_gtk_htmlview_has_rules(void)
+    {
+    return gHtmlFilter != NULL;
+    }
+typedef struct
+    {
+    int done;
+    char* out;
+    int cap;
+    } html_eval_wait;
+static void html_evaluated(GObject* v, GAsyncResult* res, gpointer data)
+    {
+    html_eval_wait* w = (html_eval_wait*)data;
+    GError* e = NULL;
+    void* val = wk.eval_finish(v, res, &e);
+    if (val)
+        {
+        char* s = wk.jsc_to_string(val);
+        snprintf(w->out, (size_t)w->cap, "%s", s ? s : "");
+        g_free(s);
+        g_object_unref(val);
+        w->done = 1;
+        }
+    else
+        {
+        if (e)
+            g_error_free(e);
+        w->done = -1;
+        }
+    }
+int ux_gtk_htmlview_eval(int handle, int node, const char* expr, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (handle < 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node] || wk.state <= 0)
+        return 0;
+    void* v = gCtl[handle][node];
+    gint64 end = g_get_monotonic_time() + 10 * G_USEC_PER_SEC;
+    while ((wk.is_loading(v) || !g_object_get_data(G_OBJECT(v), "ux-loaded")) && g_get_monotonic_time() < end)
+        g_main_context_iteration(NULL, FALSE), g_usleep(2000);
+    html_eval_wait w = { 0, out, cap };
+    wk.eval(v, expr, -1, NULL, NULL, NULL, html_evaluated, &w);
+    while (!w.done && g_get_monotonic_time() < end)
+        g_main_context_iteration(NULL, FALSE), g_usleep(2000);
+    return w.done == 1;
+    }
+/* For the tests: activate a link the way a click does (dispatched through the embedder, which WebKit
+ * treats as a link click), then let the result arrive. */
+int ux_gtk_htmlview_click_link(int handle, int node, const char* selector)
+    {
+    char js[512], out[16];
+    snprintf(js, sizeof js, "(function(){var a=document.querySelector('%s');if(!a)return '0';a.click();return '1';})()",
+             selector && selector[0] ? selector : "a");
+    if (!ux_gtk_htmlview_eval(handle, node, js, out, sizeof out) || out[0] != '1')
+        return 0;
+    gint64 end = g_get_monotonic_time() + G_USEC_PER_SEC;
+    while (g_get_monotonic_time() < end)
+        g_main_context_iteration(NULL, FALSE), g_usleep(5000);
+    return 1;
+    }
