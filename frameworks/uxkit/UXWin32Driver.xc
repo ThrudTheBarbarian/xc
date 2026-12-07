@@ -22,6 +22,7 @@
 #import "UXSegmentedControl.xc" // native ToolbarWindow32 check-group (connected buttons, one/many selected)
 #import "UXToolbar.xc"          // native ToolbarWindow32 button row
 #import "UXTextView.xc"         // native RichEdit
+#import "UXWebView2.xc"         // UXHTMLView: a sandboxed WebView2, started without the loader DLL
 #import "Array.xc"
 #import "UXWin32.h.xc"
 #import "UXDate.xc" // localOffsetMinutes compares civil days
@@ -5095,6 +5096,45 @@ class UXWin32Driver : Object<UXViewDriver>
             }
         }
 
+    // A link the user clicked in a WebView2: to the UXHTMLView on that node, never followed.
+    static void htmlLinked(i32 handle, i32 node, u8* url)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || gW32TreeOf[handle] == (pointer)0)
+            {
+            return;
+            }
+        W32Tree* t = (W32Tree*)gW32TreeOf[handle];
+        if (node < (i32)0 || node >= t.count)
+            {
+            return;
+            }
+        UXHTMLView* hv = (UXHTMLView* ?)(Object*)t.nodes[node].peer;
+        if (hv != (UXHTMLView*)0)
+            {
+            hv.nativeLinkActivated(url);
+            }
+        }
+    i32 htmlViewAvailable(void)
+        {
+        return w2Available();
+        }
+    // The browser has no cid:, so the page's parts go in as data: addresses first.
+    void htmlViewLoad(i32 handle, i32 node, u8* html, i32 nbytes)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || gW32TreeOf[handle] == (pointer)0)
+            {
+            return;
+            }
+        W32Tree* t = (W32Tree*)gW32TreeOf[handle];
+        UXHTMLView* hv = node >= (i32)0 && node < t.count ? (UXHTMLView* ?)(Object*)t.nodes[node].peer : (UXHTMLView*)0;
+        if (hv == (UXHTMLView*)0)
+            {
+            return;
+            }
+        Data* page = hv.withDataParts(UXHTMLView.withoutRefresh(html).bytes());
+        w2Load(handle * (i32)4096 + node, page.bytes());
+        }
+
     void realizeTree(i32 handle, pointer tree)
         {
         W32Tree* t = (W32Tree*)tree;
@@ -5111,7 +5151,32 @@ class UXWin32Driver : Object<UXViewDriver>
             i32 w = (i32)0;
             i32 hh = (i32)0;
             self.structAbsFrame(tree, i, &ax, &ay, &w, &hh);
-            if (k == (i32)UXKindTextView)
+            if (k == (i32)UXKindHTMLView)
+                {
+                if (t.nodes[i].ctrl == (pointer)0)
+                    {
+                    // a plain child window holds the WebView2 controller, so the node moves and hides
+                    // like every other control
+                    pointer host = w32Create((u32)0, (pointer) "STATIC", (pointer) "",
+                                             (u32)WS_CHILD | (u32)WS_VISIBLE | (u32)W2_WS_CLIPCHILDREN,
+                                             ax, ay, w, hh, parent, (pointer)(W32_CTRL_ID_BASE + i), gW32Inst, (pointer)0);
+                    t.nodes[i].ctrl = host;
+                    w2SetLinkHook((pointer)&UXWin32Driver.htmlLinked);
+                    w2Make(handle * (i32)4096 + i, host, w, hh);
+                    UXHTMLView* hvp = (UXHTMLView* ?)(Object*)t.nodes[i].peer;
+                    if (hvp != (UXHTMLView*)0)
+                        {
+                        hvp.nativeAttach(handle, i);
+                        }
+                    }
+                else
+                    {
+                    MoveWindow(t.nodes[i].ctrl, ax, ay, w, hh, (i32)1);
+                    ShowWindow(t.nodes[i].ctrl, self.effectiveHidden(tree, i) != (i32)0 ? (i32)0 : (i32)SW_SHOW);
+                    w2Resize(handle * (i32)4096 + i, w, hh);
+                    }
+                }
+            else if (k == (i32)UXKindTextView)
                 {
                 if (t.nodes[i].ctrl == (pointer)0)
                     {
