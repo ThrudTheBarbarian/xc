@@ -638,7 +638,10 @@ class AstDump
         if (k == (u16)nkAsmBlock)
             {
             AstDump.indent(out, depth);
-            out.appendFormat("AsmBlock lines=%lu\n", n.kidCount());
+            if (n.op() != (String*)0 && n.op().equals(String.withCString("clobbers")))
+                out.appendFormat("AsmBlock lines=%lu clobbers=%lx\n", n.kidCount(), n.num());
+            else
+                out.appendFormat("AsmBlock lines=%lu\n", n.kidCount());
             AstDump.emitKids(n, out, depth + (u32)1, (u32)0);
             return;
             }
