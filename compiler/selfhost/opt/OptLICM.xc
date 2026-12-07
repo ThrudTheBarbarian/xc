@@ -93,6 +93,17 @@
                 if (p.res() != (IRValue*)0)
                     defBlk.set((Hashable*)p.res(), (Object*)bb);
                 }
+            // A terminator can define values too: an Invoke's result and
+            // memory. Left out, a use of them in the loop looked invariant
+            // and was hoisted above the call that makes them (#1034).
+            IRInsn* t = bb.term();
+            if (t != (IRInsn*)0)
+                {
+                if (t.res() != (IRValue*)0)
+                    defBlk.set((Hashable*)t.res(), (Object*)bb);
+                if (t.memRes() != (IRValue*)0)
+                    defBlk.set((Hashable*)t.memRes(), (Object*)bb);
+                }
             }
 
         bool any = false;
@@ -166,6 +177,11 @@
             return false;
         if (!dom.dominates(pre, H))
             return false;
+        // An Invoke defines its result and runs its call at the end of the
+        // block: an instruction put before it would run before the call.
+        // (Opt.handlerPasses splits these edges first; this is the guard.)
+        if (pre.term() != (IRInsn*)0 && pre.term().isInvoke())
+            return false;
 
         bool hasMemWrite = false;
         // A large loop keeps its vector splats where they are used: hoisted,
@@ -184,6 +200,9 @@
                     hasMemWrite = true;
                     break;
                     }
+            // A terminator can write too: an Invoke is a call (#1034).
+            if (bb.term() != (IRInsn*)0 && licmWritesMemory(bb.term().opc()))
+                hasMemWrite = true;
             if (hasMemWrite)
                 break;
             }
@@ -202,6 +221,8 @@
                     hasCall = true;
                     break;
                     }
+            if (bb.term() != (IRInsn*)0 && licmIsCall(bb.term().opc()))
+                hasCall = true;
             }
 
         // Grow the hoist set to a fixpoint: an instruction joins once all its
@@ -337,6 +358,10 @@
             return false;
         u16 oc = n.opc();
         if (oc == opConst || oc == opPhi || oc == opSDiv || oc == opUDiv || oc == opSRem || oc == opURem)
+            return false;
+        // A LandingPad and an EhSelector read what the unwinder left at
+        // their landing block's entry (#1034).
+        if (self.atLandingPad(oc))
             return false;
         return !licmIsTerminator(oc);
         }
