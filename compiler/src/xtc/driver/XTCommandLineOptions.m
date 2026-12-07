@@ -1883,7 +1883,6 @@ static NSString* sExecutablePath = nil;
             "                             as loops, and which loops run as SIMD lanes\n"
             "  -Wct-audit                 List each conditional branch and computed-index\n"
             "                             memory access left in a :constantTime function\n"
-            "                             (arm64 and x86-64)\n"
             "  -fmalloc=system|mimalloc   Host malloc behind the runtime (hosted\n"
             "                             targets only; mimalloc must link FIRST to\n"
             "                             override, so it is passed as an object)\n"

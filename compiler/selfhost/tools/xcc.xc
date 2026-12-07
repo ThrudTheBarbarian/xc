@@ -2155,6 +2155,8 @@ void emitWasm(DriverOptions* d, IRModule* mod)
     // -ss: the app's shadow stack (a library runs on the app's).
     if (!d.emitLib()) be.setStackSize(d.stackSize());
     String* wat = be.assembly(mod);
+    if (!be.fatalImport())
+        ctAudit(d, mod, wat, "wasm32");
     // The wasm back end reports a fatal unresolved import rather than a
     // generic failure — a module that imports something the host will not
     // supply cannot be instantiated, so it is refused here rather than
@@ -2503,10 +2505,14 @@ String* cxxHeaderFlags(String* root)
 // a descriptor only for names the program actually references.
 // -Wct-audit (#1040, rule 7): each conditional branch and each memory access
 // through a computed index left in the final code of every `:constantTime`
-// function, one line each on stderr, for review (and for CI to diff). arm64
-// and x86-64. A function's code runs from its label to the next global one.
+// function, one line each on stderr, for review (and for CI to diff), on
+// every target. A function's code runs from its label to the next global
+// one (xt6502's `_f__bb` block labels are its own; wasm32's to the next
+// `(func`). Only what the target's code shows is listed: an xt6502 pointer
+// access is (zp),Y with Y constant, and a wasm32 load's address is always
+// computed, so neither is.
 // As the reference's ctAudit.
-void ctAudit(DriverOptions* d, IRModule* mod, String* prog, bool arm64)
+void ctAudit(DriverOptions* d, IRModule* mod, String* prog, string arch)
 {
     if (d.fe().warningSuppressed(String.withCString("ct-audit")))
         return;
@@ -2517,18 +2523,25 @@ void ctAudit(DriverOptions* d, IRModule* mod, String* prog, bool arm64)
         // the function it copies is the one listed.
         if (!fn.constantTime() || fn.name().byteIndexOf(String.withCString("$")) != String.notFound())
             continue;
-        String* label = String.withCString(arm64 ? "_" : "");
+        String* a = String.withCString(arch);
+        bool wasm = a.equals(String.withCString("wasm32"));
+        String* label = String.withCString(wasm ? "  (func $"
+                                                : (a.equals(String.withCString("arm64")) || a.equals(String.withCString("6502")) ? "_" : ""));
         label.append(fn.name());
-        label.appendCString(":");
+        label.appendCString(wasm ? " " : ":");
         u32 at = (u32)$FFFF_FFFF;
         for (u32 i = (u32)0; i < lines.count() && at == (u32)$FFFF_FFFF; i = i + (u32)1)
-            if (((String*)lines.get(i)).equals(label))
+            if (wasm ? ((String*)lines.get(i)).hasPrefix(label) : ((String*)lines.get(i)).equals(label))
                 at = i;
+        // xt6502 names its blocks `_g__bb_entry:`, global in form but the
+        // function's own.
+        String* blocks = label.substringBytes((u32)0, label.byteLength() - (u32)1);
+        blocks.appendCString("__");
         if (at == (u32)$FFFF_FFFF)
             continue;
         for (u32 j = at + (u32)1; j < lines.count(); j = j + (u32)1) {
             String* raw = (String*)lines.get(j);
-            if (ctAuditGlobalLabel(raw))
+            if (wasm ? raw.hasPrefix(String.withCString("  (func ")) : (ctAuditGlobalLabel(raw) && !raw.hasPrefix(blocks)))
                 break;
             String* t = raw.trimmed();
             if (t.byteLength() == (u32)0)
@@ -2536,7 +2549,7 @@ void ctAudit(DriverOptions* d, IRModule* mod, String* prog, bool arm64)
             u8 c0 = t.byteAt((u32)0);
             if (c0 == (u8)46 || c0 == (u8)47 || c0 == (u8)35 || c0 == (u8)59 || t.byteAt(t.byteLength() - (u32)1) == (u8)58)
                 continue;   // a directive, a comment, a local label
-            String* kind = arm64 ? ctAuditArm64(t) : ctAuditX86(t);
+            String* kind = ctAuditFor(a, t);
             if (kind != (String*)0)
                 Stdio.error(String.withFormat("xcc: ct-audit: %s: %s: %s\n", fn.name().cString(), kind.cString(), t.cString()));
         }
@@ -2574,6 +2587,92 @@ String* ctAuditBracket(String* t)
     if (rb == String.notFound())
         return (String*)0;
     return t.substringBytes(lb + (u32)1, rb - lb - (u32)1);
+}
+
+// What line t is, for the target arch: a kind to list, or 0.
+String* ctAuditFor(String* arch, String* t)
+{
+    if (arch.equals(String.withCString("arm64"))) return ctAuditArm64(t);
+    if (arch.equals(String.withCString("x86_64")) || arch.equals(String.withCString("win64"))) return ctAuditX86(t);
+    if (arch.equals(String.withCString("68k"))) return ctAuditM68k(t);
+    if (arch.equals(String.withCString("arm9"))) return ctAuditArm9(t);
+    if (arch.equals(String.withCString("6502"))) return ctAudit6502(t);
+    if (arch.equals(String.withCString("wasm32"))) return ctAuditWasm(t);
+    return (String*)0;
+}
+
+// A conditional branch's mnemonic on the 68000 (size suffix dropped) and arm9.
+bool ctAuditCondBranch(String* base)
+{
+    string[16] cc = { "beq", "bne", "bgt", "bge", "blt", "ble", "bhi", "bls", "bcc", "bcs", "bpl", "bmi", "bvc", "bvs", "bhs", "blo" };
+    for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
+        if (base.equals(String.withCString(cc[i])))
+            return true;
+    return false;
+}
+
+String* ctAuditM68k(String* t)
+{
+    String* mn = ctAuditMnemonic(t);
+    u32 dot = mn.byteIndexOf(String.withCString("."));
+    String* base = dot == String.notFound() ? mn : mn.substringBytes((u32)0, dot);
+    if (ctAuditCondBranch(base) || base.hasPrefix(String.withCString("db")))
+        return String.withCString("conditional branch");
+    // (An,Xn) or (pc,Xn): an index register inside the parentheses.
+    u32 open = t.byteIndexOf(String.withCString("("));
+    if (open == String.notFound())
+        return (String*)0;
+    u32 close = t.byteIndexOf(String.withCString(")"), open);
+    if (close == String.notFound())
+        return (String*)0;
+    u32 comma = t.byteIndexOf(String.withCString(","), open);
+    if (comma != String.notFound() && comma < close)
+        return String.withCString("memory access at a computed index");
+    return (String*)0;
+}
+
+String* ctAuditArm9(String* t)
+{
+    String* mn = ctAuditMnemonic(t);
+    if (ctAuditCondBranch(mn))
+        return String.withCString("conditional branch");
+    if (!mn.hasPrefix(String.withCString("ldr")) && !mn.hasPrefix(String.withCString("str")))
+        return (String*)0;
+    String* inner = ctAuditBracket(t);
+    if (inner == (String*)0)
+        return (String*)0;
+    u32 c = inner.byteIndexOf(String.withCString(","));
+    if (c == String.notFound())
+        return (String*)0;
+    String* second = inner.substringFromByte(c + (u32)1).trimmed();
+    if (second.byteLength() >= (u32)2 && second.byteAt((u32)0) == (u8)114 && second.byteAt((u32)1) >= (u8)48 && second.byteAt((u32)1) <= (u8)57)
+        return String.withCString("memory access at a computed index");
+    return (String*)0;
+}
+
+String* ctAudit6502(String* t)
+{
+    String* mn = ctAuditMnemonic(t);
+    string[8] cc = { "BEQ", "BNE", "BCC", "BCS", "BMI", "BPL", "BVC", "BVS" };
+    for (u32 i = (u32)0; i < (u32)8; i = i + (u32)1)
+        if (mn.equals(String.withCString(cc[i])))
+            return String.withCString("conditional branch");
+    // An absolute X- or Y-indexed operand. A pointer's (zp),Y access is
+    // every dereference's form here, its Y a constant, so none is listed.
+    if ((t.hasSuffix(String.withCString(",X")) || t.hasSuffix(String.withCString(",Y")))
+        && t.byteIndexOf(String.withCString("(")) == String.notFound())
+        return String.withCString("memory access at a computed index");
+    return (String*)0;
+}
+
+// wasm32's code is a loop over the function's blocks: its branches are the
+// `if`s and `br_if`s; every load's address is computed, so none is listed.
+String* ctAuditWasm(String* t)
+{
+    if (t.equals(String.withCString("if")) || t.hasPrefix(String.withCString("if ")) || t.hasPrefix(String.withCString("(if"))
+        || t.hasPrefix(String.withCString("br_if")))
+        return String.withCString("conditional branch");
+    return (String*)0;
 }
 
 String* ctAuditArm64(String* t)
@@ -2648,6 +2747,8 @@ void emitWin64(DriverOptions* d, IRModule* mod)
     be.setBuildFma(!pw.simdDispatch() && pw.vectorLaneBytes() >= (u32)32);
     be.setBuildAvx512(!pw.simdDispatch() && pw.vectorLaneBytes() >= (u32)64);
     String* prog = be.assembly(mod);
+    if (!be.failed())
+        ctAudit(d, mod, prog, "win64");
     if (be.failed()) {
         String* list = String.withCString("");
         for (u32 k = (u32)0; k < be.missing().count(); k = k + (u32)1) {
@@ -3086,7 +3187,7 @@ void emitX86_64(DriverOptions* d, IRModule* mod)
     be.setBuildAvx512(!px.simdDispatch() && px.vectorLaneBytes() >= (u32)64);
     String* prog = be.assembly(mod);
     if (!be.failed())
-        ctAudit(d, mod, prog, false);
+        ctAudit(d, mod, prog, "x86_64");
     if (be.failed()) {
         String* list = String.withCString("");
         for (u32 k = (u32)0; k < be.missing().count(); k = k + (u32)1) {
@@ -3823,6 +3924,8 @@ void emitArm9(DriverOptions* d, IRModule* mod)
     // keeps default visibility — the same rule --emit-lib follows.
     be.setEmitLib(d.emitLib() || d.compileOnly());
     String* prog = be.assembly(mod);
+    if (!be.failed())
+        ctAudit(d, mod, prog, "arm9");
     if (be.failed()) {
         String* list = String.withCString("");
         for (u32 k = (u32)0; k < be.missing().count(); k = k + (u32)1) {
@@ -4334,6 +4437,8 @@ void emitM68k(DriverOptions* d, IRModule* mod)
     // -fbounds-check, either spelling: every prologue checks its frame (#596).
     be.setStackCheck(d.fe().boundsCheck());
     String* prog = be.assembly(mod);
+    if (!be.failed())
+        ctAudit(d, mod, prog, "68k");
     if (be.failed()) {
         String* list = String.withCString("");
         for (u32 k = (u32)0; k < be.missing().count(); k = k + (u32)1) {
@@ -4469,6 +4574,8 @@ void emitXt6502(DriverOptions* d, IRModule* mod)
     be.setXtcStackDefault(d.xtcStack());
     be.setFnMinBanked(d.fnMinBanked());
     String* asmText = be.assembly(mod);
+    if (!be.failed())
+        ctAudit(d, mod, asmText, "6502");
     if (be.failed()) {
         String* list = String.withCString("");
         for (u32 k = (u32)0; k < be.missing().count(); k = k + (u32)1) {
@@ -6764,7 +6871,7 @@ void emitModule(DriverOptions* d, IRModule* mod)
     be.setThreadSafeArcOverride(d.fe().threadSafeArc());
     String* prog = be.assembly(mod);
     if (!be.failed())
-        ctAudit(d, mod, prog, true);
+        ctAudit(d, mod, prog, "arm64");
     if (be.failed()) {
         Stdio.printf("xcc: %s: unsupported: %s\n", d.fe().input().cString(),
                      be.why() == 0 ? "?" : be.why().cString());
@@ -7933,7 +8040,6 @@ void capabilityUsage(void)
     Stdio.printf("                             as loops, and which loops run as SIMD lanes\n");
     Stdio.printf("  -Wct-audit                 List each conditional branch and computed-index\n");
     Stdio.printf("                             memory access left in a :constantTime function\n");
-    Stdio.printf("                             (arm64 and x86-64)\n");
     Stdio.printf("  -Wpar-fields               For each array of structs a par block or lifted\n");
     Stdio.printf("                             loop uses: the fields it reads and writes, and\n");
     Stdio.printf("                             whether a GPU copy of only those would move less\n");

@@ -1765,7 +1765,63 @@ static NSString *ctAuditX86(NSString *t) {
     }
     return regs >= 2 ? @"memory access at a computed index" : nil;
 }
-static void ctAudit(NSString *irText, NSString *prog, BOOL arm64) {
+static BOOL ctAuditCondBranch(NSString *base) {
+    for (NSString *c in @[ @"beq", @"bne", @"bgt", @"bge", @"blt", @"ble", @"bhi", @"bls", @"bcc", @"bcs", @"bpl", @"bmi", @"bvc", @"bvs", @"bhs", @"blo" ])
+        if ([base isEqualToString:c]) return YES;
+    return NO;
+}
+static NSString *ctAuditM68k(NSString *t) {
+    NSString *mn = ctAuditMnemonic(t);
+    NSRange dot = [mn rangeOfString:@"."];
+    NSString *base = dot.location == NSNotFound ? mn : [mn substringToIndex:dot.location];
+    if (ctAuditCondBranch(base) || [base hasPrefix:@"db"]) return @"conditional branch";
+    // (An,Xn) or (pc,Xn): an index register inside the parentheses.
+    NSRange open = [t rangeOfString:@"("];
+    if (open.location == NSNotFound) return nil;
+    NSRange rest = NSMakeRange(open.location, t.length - open.location);
+    NSRange close = [t rangeOfString:@")" options:0 range:rest];
+    if (close.location == NSNotFound) return nil;
+    NSRange comma = [t rangeOfString:@"," options:0 range:rest];
+    if (comma.location != NSNotFound && comma.location < close.location) return @"memory access at a computed index";
+    return nil;
+}
+static NSString *ctAuditArm9(NSString *t) {
+    NSString *mn = ctAuditMnemonic(t);
+    if (ctAuditCondBranch(mn)) return @"conditional branch";
+    if (![mn hasPrefix:@"ldr"] && ![mn hasPrefix:@"str"]) return nil;
+    NSString *in = ctAuditBracket(t);
+    if (!in) return nil;
+    NSRange c = [in rangeOfString:@","];
+    if (c.location == NSNotFound) return nil;
+    NSString *second = [[in substringFromIndex:c.location + 1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (second.length >= 2 && [second characterAtIndex:0] == 'r' && [second characterAtIndex:1] >= '0' && [second characterAtIndex:1] <= '9')
+        return @"memory access at a computed index";
+    return nil;
+}
+static NSString *ctAudit6502(NSString *t) {
+    NSString *mn = ctAuditMnemonic(t);
+    for (NSString *c in @[ @"BEQ", @"BNE", @"BCC", @"BCS", @"BMI", @"BPL", @"BVC", @"BVS" ])
+        if ([mn isEqualToString:c]) return @"conditional branch";
+    // An absolute X- or Y-indexed operand; a pointer's (zp),Y access, its Y a constant, is not listed.
+    if (([t hasSuffix:@",X"] || [t hasSuffix:@",Y"]) && [t rangeOfString:@"("].location == NSNotFound)
+        return @"memory access at a computed index";
+    return nil;
+}
+static NSString *ctAuditWasm(NSString *t) {
+    if ([t isEqualToString:@"if"] || [t hasPrefix:@"if "] || [t hasPrefix:@"(if"] || [t hasPrefix:@"br_if"])
+        return @"conditional branch";
+    return nil;
+}
+static NSString *ctAuditFor(NSString *arch, NSString *t) {
+    if ([arch isEqualToString:@"arm64"]) return ctAuditArm64(t);
+    if ([arch isEqualToString:@"x86_64"] || [arch isEqualToString:@"win64"]) return ctAuditX86(t);
+    if ([arch isEqualToString:@"68k"]) return ctAuditM68k(t);
+    if ([arch isEqualToString:@"arm9"]) return ctAuditArm9(t);
+    if ([arch isEqualToString:@"6502"]) return ctAudit6502(t);
+    if ([arch isEqualToString:@"wasm32"]) return ctAuditWasm(t);
+    return nil;
+}
+static void ctAudit(NSString *irText, NSString *prog, NSString *arch) {
     NSMutableArray<NSString *> *names = [NSMutableArray array];
     NSString *cur = nil;
     for (NSString *l in [irText componentsSeparatedByString:@"\n"]) {
@@ -1779,18 +1835,24 @@ static void ctAudit(NSString *irText, NSString *prog, BOOL arm64) {
         }
     }
     NSArray<NSString *> *lines = [prog componentsSeparatedByString:@"\n"];
+    BOOL wasm = [arch isEqualToString:@"wasm32"];
     for (NSString *name in names) {
-        NSString *label = [NSString stringWithFormat:@"%@%@:", arm64 ? @"_" : @"", name];
-        NSUInteger at = [lines indexOfObject:label];
+        NSString *label = wasm ? [NSString stringWithFormat:@"  (func $%@ ", name]
+                               : [NSString stringWithFormat:@"%@%@:", ([arch isEqualToString:@"arm64"] || [arch isEqualToString:@"6502"]) ? @"_" : @"", name];
+        NSUInteger at = NSNotFound;
+        for (NSUInteger i = 0; i < lines.count && at == NSNotFound; i++)
+            if (wasm ? [lines[i] hasPrefix:label] : [lines[i] isEqualToString:label]) at = i;
         if (at == NSNotFound) continue;
+        // xt6502 names its blocks `_g__bb_entry:`, global in form but the function's own.
+        NSString *blocks = [[label substringToIndex:label.length - 1] stringByAppendingString:@"__"];
         for (NSUInteger j = at + 1; j < lines.count; j++) {
             NSString *raw = lines[j];
-            if (ctAuditGlobalLabel(raw)) break;
+            if (wasm ? [raw hasPrefix:@"  (func "] : (ctAuditGlobalLabel(raw) && ![raw hasPrefix:blocks])) break;
             NSString *t = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
             if (t.length == 0) continue;
             unichar c0 = [t characterAtIndex:0];
             if (c0 == '.' || c0 == '/' || c0 == '#' || c0 == ';' || [t characterAtIndex:t.length - 1] == ':') continue;
-            NSString *kind = arm64 ? ctAuditArm64(t) : ctAuditX86(t);
+            NSString *kind = ctAuditFor(arch, t);
             if (kind) fprintf(stderr, "xcc: ct-audit: %s: %s: %s\n", name.UTF8String, kind.UTF8String, t.UTF8String);
         }
     }
@@ -5459,12 +5521,11 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
 
     int cgRc = runChild(cgTool, cgArgs);
     // -Wct-audit (#1040): before the IR goes. arm64 and x86-64.
-    if (cgRc == 0 && opts.warnCtAudit && cgOut &&
-        ([opts.effectiveTarget.codegen isEqualToString:@"arm64"] || [opts.effectiveTarget.codegen isEqualToString:@"x86_64"])) {
+    if (cgRc == 0 && opts.warnCtAudit && cgOut) {
         NSString *irText = [NSString stringWithContentsOfFile:irPath encoding:NSUTF8StringEncoding error:NULL];
         NSString *asmText = [NSString stringWithContentsOfFile:cgOut encoding:NSUTF8StringEncoding error:NULL];
         if (irText && asmText)
-            ctAudit(irText, asmText, [opts.effectiveTarget.codegen isEqualToString:@"arm64"]);
+            ctAudit(irText, asmText, opts.effectiveTarget.codegen);
     }
 
     // Clean up the intermediate .ir unless verbose (keeps it for debugging).

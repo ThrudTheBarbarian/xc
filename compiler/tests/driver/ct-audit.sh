@@ -1,10 +1,12 @@
 #!/bin/bash
 # ct-audit.sh — -Wct-audit lists each conditional branch and each memory
 # access at a computed index left in a `:constantTime` function's final code
-# (#1040, rule 7), on arm64 and x86-64. A pure select leaves nothing; a
-# ternary whose arm loads keeps its branch; a table lookup by a secret index
-# is a computed-index access; a plain function is never listed; without the
-# option nothing is printed. Both compilers' lists must be the same.
+# (#1040, rule 7), on every target. A ternary whose arm loads keeps its
+# branch; a plain function is never listed; without the option nothing is
+# printed; both compilers' lists must be the same. Where the target's code
+# shows them (arm64, x86-64, win64; m68k for the index), a pure select leaves
+# nothing and a table lookup by a secret index is a computed-index access.
+# arm9 needs an XTOS loader build in XTC_ARM9_SYSROOT, else it is skipped.
 #
 #   bash tests/driver/ct-audit.sh
 set -u
@@ -38,19 +40,26 @@ i32 main(void)
     return 0;
 }
 XC
-for a in arm64 x86_64; do
+A9=${XTC_ARM9_SYSROOT:-}
+for a in arm64 x86_64 win64 m68k 6502 arm9 wasm32; do
     prev=""
+    X=""
+    if [ $a = arm9 ]; then
+        [ -n "$A9" ] && [ -f "$A9/libc.so" ] || { echo "SKIP ct-audit (arm9): set XTC_ARM9_SYSROOT to an XTOS loader build"; continue; }
+        X="-L $A9"
+    fi
+    case $a in arm64|x86_64|win64) sel=1 idx=1 ;; m68k) sel=0 idx=1 ;; *) sel=0 idx=0 ;; esac
     for C in xcc-xc xcc; do
         XC=bin/$PLAT/$C
         [ -x "$XC" ] || continue
-        "$XC" -q -O2 -A $a -H . -Wct-audit -S -o "$W/$C.$a.s" "$W/au.xc" > "$W/$C.$a.err" 2>&1 \
+        "$XC" -q -O2 -A $a $X -H . -Wct-audit -S -o "$W/$C.$a.s" "$W/au.xc" > "$W/$C.$a.err" 2>&1 \
             || { echo "FAIL ct-audit ($C $a): does not build: $(head -c 200 "$W/$C.$a.err")"; fail=1; continue; }
         list=$(grep "^xcc: ct-audit:" "$W/$C.$a.err")
-        echo "$list" | grep -q "ct-audit: pick:" && { echo "FAIL ct-audit ($C $a): the pure select is listed"; echo "$list" | sed 's/^/    /'; fail=1; }
+        [ $sel = 1 ] && echo "$list" | grep -q "ct-audit: pick:" && { echo "FAIL ct-audit ($C $a): the pure select is listed"; echo "$list" | sed 's/^/    /'; fail=1; }
         echo "$list" | grep -q "ct-audit: guarded: conditional branch" || { echo "FAIL ct-audit ($C $a): the guarded ternary's branch is not listed"; echo "$list" | sed 's/^/    /'; fail=1; }
-        echo "$list" | grep -q "ct-audit: lookup: memory access at a computed index" || { echo "FAIL ct-audit ($C $a): the table lookup is not listed"; echo "$list" | sed 's/^/    /'; fail=1; }
+        [ $idx = 1 ] && ! echo "$list" | grep -q "ct-audit: lookup: memory access at a computed index" && { echo "FAIL ct-audit ($C $a): the table lookup is not listed"; echo "$list" | sed 's/^/    /'; fail=1; }
         echo "$list" | grep -q "plainLookup" && { echo "FAIL ct-audit ($C $a): a plain function is listed"; fail=1; }
-        "$XC" -q -O2 -A $a -H . -S -o "$W/q.s" "$W/au.xc" > "$W/q.err" 2>&1
+        "$XC" -q -O2 -A $a $X -H . -S -o "$W/q.s" "$W/au.xc" > "$W/q.err" 2>&1
         grep -q "ct-audit" "$W/q.err" && { echo "FAIL ct-audit ($C $a): listed without -Wct-audit"; fail=1; }
         if [ -n "$prev" ] && [ "$list" != "$prev" ]; then
             echo "FAIL ct-audit ($a): the two compilers' lists differ:"; diff <(echo "$prev") <(echo "$list") | sed 's/^/    /'; fail=1
