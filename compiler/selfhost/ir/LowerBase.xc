@@ -18015,6 +18015,21 @@ class ClassInfo
             ClassInfo* vic = valueIvarLayout(owner, iv);
             if (vic == 0 && namesClassByValue(iv.op()))
                 return fieldIndex;
+            // An instance held by value has an 8-byte header of its own just
+            // before it, which forwards to this object (#636): two hidden U32
+            // fields, the distance back and the forward word. The recorded
+            // index is the instance's, as for a weak slot's link words. Not in
+            // a par block's own class, whose captures nothing outside the
+            // block can point into, and whose fields the par runtime numbers
+            // by position.
+            if (vic != 0 && !owner.hasFlag((u32)NF_PARBLOCK))
+                {
+                offs.add((Object*)Number.with((u32)0));
+                tys.add((Object*)String.withCString("U32"));
+                offs.add((Object*)Number.with((u32)0));
+                tys.add((Object*)String.withCString("U32"));
+                fieldIndex = fieldIndex + (u32)2;
+                }
             offs.add((Object*)Number.with((u32)0));
             tys.add((Object*)(vic != 0 ? vic.agg() : irType(iv.op())));
             info.ivarIndex().set((Hashable*)iv.name(), (Object*)Number.with(fieldIndex));
@@ -18110,7 +18125,19 @@ class ClassInfo
             u32 fa = vic != 0 ? vic.instAlign() : fieldAlignFor(ty);
             if (fa > instAlign)
                 instAlign = fa;
-            off = (off + fa - (u32)1) & ~(fa - (u32)1);
+            // An instance held by value: its 8-byte forward header (#636)
+            // directly before it, and the instance aligned as before (not in
+            // a par block's class: addIvarFields).
+            if (vic != 0 && !cls.hasFlag((u32)NF_PARBLOCK))
+                {
+                u32 inst = (off + (u32)8 + fa - (u32)1) & ~(fa - (u32)1);
+                offs.set(fi, (Object*)Number.with(inst - (u32)8));
+                offs.set(fi + (u32)1, (Object*)Number.with(inst - (u32)4));
+                fi = fi + (u32)2;
+                off = inst;
+                }
+            else
+                off = (off + fa - (u32)1) & ~(fa - (u32)1);
             if (isWeakSlot(ty))
                 {
                 offs.set(fi, (Object*)Number.with(off));

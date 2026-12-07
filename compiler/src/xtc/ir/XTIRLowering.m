@@ -23267,7 +23267,22 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             NSUInteger fa = vic ? vic.instanceAlign : [XTStructType fieldAlignmentForType:ivarType];
             if (fa > instAlign)
                 instAlign = fa;
-            instOffset = (uint32_t)((instOffset + fa - 1) & ~(fa - 1));
+            // An instance held by value has an 8-byte header of its own just before
+            // it, which forwards to this object (#636): two hidden U32 fields, the
+            // distance back and the forward word; the instance aligns as before and
+            // the recorded index is its own, as for a weak slot's link words. Not in
+            // a par block's own class, whose fields the par runtime numbers by
+            // position and which nothing outside the block points into.
+            if (vic && !cls.isParBlock)
+                {
+                uint32_t inst = (uint32_t)((instOffset + 8 + fa - 1) & ~(fa - 1));
+                [instanceFields addObject:[[XTIRLayoutField alloc] initWithOffset:inst - 8 type:[XTIRType u32Type]]];
+                [instanceFields addObject:[[XTIRLayoutField alloc] initWithOffset:inst - 4 type:[XTIRType u32Type]]];
+                fieldIndex += 2;
+                instOffset = inst;
+                }
+            else
+                instOffset = (uint32_t)((instOffset + fa - 1) & ~(fa - 1));
             // A weak slot is preceded by two hidden link words; the recorded
             // field index points at the PAYLOAD, so every load/store is
             // unchanged. The links are pointer-pairs, so aligning the START
@@ -23314,7 +23329,22 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         NSUInteger fa = vic ? vic.instanceAlign : [XTStructType fieldAlignmentForType:ivarType];
         if (fa > instAlign)
             instAlign = fa;
-        instOffset = (uint32_t)((instOffset + fa - 1) & ~(fa - 1));
+        // An instance held by value has an 8-byte header of its own just before
+        // it, which forwards to this object (#636): two hidden U32 fields, the
+        // distance back and the forward word; the instance aligns as before and
+        // the recorded index is its own, as for a weak slot's link words. Not in
+        // a par block's own class, whose fields the par runtime numbers by
+        // position and which nothing outside the block points into.
+        if (vic && !cls.isParBlock)
+            {
+            uint32_t inst = (uint32_t)((instOffset + 8 + fa - 1) & ~(fa - 1));
+            [instanceFields addObject:[[XTIRLayoutField alloc] initWithOffset:inst - 8 type:[XTIRType u32Type]]];
+            [instanceFields addObject:[[XTIRLayoutField alloc] initWithOffset:inst - 4 type:[XTIRType u32Type]]];
+            fieldIndex += 2;
+            instOffset = inst;
+            }
+        else
+            instOffset = (uint32_t)((instOffset + fa - 1) & ~(fa - 1));
         // Weak slot: two hidden link words first — see appendWeakLinkFieldsTo:.
         if ([self astTypeIsWeakSlot:ivarType])
             {
