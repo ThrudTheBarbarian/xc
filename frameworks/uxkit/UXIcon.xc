@@ -86,6 +86,22 @@ class UXIcon : Object
         }
 
     // The Android system drawable (a field of android.R.drawable), or "".
+    // The freedesktop icon name (its symbolic form) a GTK sidebar shows, or "" where there is none.
+    static u8* freedesktopIcon(u8* name)
+        {
+        u8* a[25];
+        a[0] = (u8*)"document-new-symbolic"; a[1] = (u8*)"document-open-symbolic"; a[2] = (u8*)"document-save-symbolic";
+        a[3] = (u8*)"edit-delete-symbolic"; a[4] = (u8*)"edit-cut-symbolic"; a[5] = (u8*)"edit-copy-symbolic";
+        a[6] = (u8*)"edit-paste-symbolic"; a[7] = (u8*)"edit-undo-symbolic"; a[8] = (u8*)"edit-redo-symbolic";
+        a[9] = (u8*)"list-add-symbolic"; a[10] = (u8*)"list-remove-symbolic"; a[11] = (u8*)"media-playback-start-symbolic";
+        a[12] = (u8*)"media-playback-pause-symbolic"; a[13] = (u8*)"media-playback-stop-symbolic"; a[14] = (u8*)"go-previous-symbolic";
+        a[15] = (u8*)"go-next-symbolic"; a[16] = (u8*)"edit-find-symbolic"; a[17] = (u8*)"emblem-system-symbolic";
+        a[18] = (u8*)"dialog-information-symbolic"; a[19] = (u8*)"send-to-symbolic"; a[20] = (u8*)"document-print-symbolic";
+        a[21] = (u8*)"view-refresh-symbolic"; a[22] = (u8*)"document-edit-symbolic"; a[23] = (u8*)"window-close-symbolic";
+        a[24] = (u8*)"folder-symbolic";
+        i32 k = UXIcon.indexOf(name);
+        return k >= (i32)0 ? a[k] : (u8*)"";
+        }
     static u8* androidDrawable(u8* name)
         {
         u8* a[25];

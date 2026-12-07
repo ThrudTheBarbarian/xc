@@ -67,6 +67,7 @@ void ux_gtk_table_reload(i32 handle, i32 node);
 void ux_gtk_table_select(i32 handle, i32 node, i32* rows, i32 n);
 // ...and the native outline (a GtkTreeListModel), fed by the peer UXOutlineView.
 void ux_gtk_set_outline_hooks(pointer children, pointer child, pointer expandable, pointer value, pointer didexpand, pointer isexpanded);
+void ux_gtk_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer group, pointer icon);
 void ux_gtk_make_outline(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer peer);
 void ux_gtk_outline_reload(i32 handle, i32 node);
 void ux_gtk_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
@@ -555,6 +556,29 @@ void xgGtkOutlineDidExpand(pointer o, pointer item, i32 on)
     {
     ((UXOutlineView* ?)(Object*)o).nativeDidExpand(item, on);
     }
+// The source-list look, by item: whether the outline wants it, and an item's badge, heading flag and
+// icon (as its freedesktop name).
+i32 xgGtkOutlineIsSourceList(pointer o)
+    {
+    UXOutlineView* ov = (UXOutlineView* ?)(Object*)o;
+    return ov != (UXOutlineView*)0 ? ov.nativeIsSourceList() : (i32)0;
+    }
+u8* xgGtkOutlineBadge(pointer o, pointer item)
+    {
+    UXOutlineView* ov = (UXOutlineView* ?)(Object*)o;
+    return ov != (UXOutlineView*)0 ? ov.nativeItemBadge(item) : (u8*)0;
+    }
+i32 xgGtkOutlineIsGroup(pointer o, pointer item)
+    {
+    UXOutlineView* ov = (UXOutlineView* ?)(Object*)o;
+    return ov != (UXOutlineView*)0 ? ov.nativeItemIsGroup(item) : (i32)0;
+    }
+u8* xgGtkOutlineIcon(pointer o, pointer item)
+    {
+    UXOutlineView* ov = (UXOutlineView* ?)(Object*)o;
+    u8* name = ov != (UXOutlineView*)0 ? ov.nativeItemIcon(item) : (u8*)0;
+    return name != (u8*)0 ? UXIcon.freedesktopIcon(name) : (u8*)0;
+    }
 i32 xgGtkOutlineIsExpanded(pointer o, pointer item)
     {
     return ((UXOutlineView* ?)(Object*)o).nativeIsItemExpanded(item);
@@ -633,6 +657,8 @@ class UXGtkDriver : Object<UXViewDriver>
             ux_gtk_set_outline_hooks((pointer)&xgGtkOutlineChildren, (pointer)&xgGtkOutlineChild,
                                      (pointer)&xgGtkOutlineExpandable, (pointer)&xgGtkOutlineValue,
                                      (pointer)&xgGtkOutlineDidExpand, (pointer)&xgGtkOutlineIsExpanded);
+            ux_gtk_set_sourcelist_hooks((pointer)&xgGtkOutlineIsSourceList, (pointer)&xgGtkOutlineBadge,
+                                        (pointer)&xgGtkOutlineIsGroup, (pointer)&xgGtkOutlineIcon);
             ux_gtk_set_drop_hooks((pointer)&xgGtkFileDrop, (pointer)&xgGtkItemDrop, (pointer)&xgGtkItemHover,
                                   (pointer)&xgGtkTableDrags, (pointer)&xgGtkOutlineDragText);
             }
