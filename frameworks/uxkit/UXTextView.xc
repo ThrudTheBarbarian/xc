@@ -106,7 +106,7 @@ class UXTextView : UXView
     bool nativeUndoes(void)
         {
         callback f i32(i32 handle, i32 node, i32 what) = &gDriver.textViewUndo;
-        return self.isNative() && f;
+        return f && self.isNative(); // f first: #1123
         }
 
     // ---- content -----------------------------------------------------------------------------
@@ -188,7 +188,7 @@ class UXTextView : UXView
     void focus(void)
         {
         callback f void(i32 handle, i32 node) = &gDriver.textViewFocus;
-        if (self.isNative() && f)
+        if (f && self.isNative()) // f first: #1123
             {
             f(nativeWin, nativeNode);
             }
@@ -1183,7 +1183,7 @@ class UXTextView : UXView
     void pushTyping(void)
         {
         callback f void(i32 handle, i32 node, i32 flags, i32 colour, i32 size) = &gDriver.textViewSetTyping;
-        if (self.isNative() && f)
+        if (f && self.isNative()) // f first: #1123
             {
             f(nativeWin, nativeNode, UXTextView.flagsOf(typing), UXTextView.colourOf(typing), (i32)typing.size);
             }

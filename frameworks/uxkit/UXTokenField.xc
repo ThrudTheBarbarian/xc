@@ -218,7 +218,7 @@ class UXTokenField : UXView
             }
         u8* v = t.cString();
         callback f u8*(UXTokenField * fld, u8* text) = &delegate.valueForText;
-        if (delegate != (UXTokenFieldDelegate*)0 && f)
+        if (f && delegate != (UXTokenFieldDelegate*)0) // f first: #1123
             {
             v = f(self, t.cString());
             if (v == (u8*)0)
@@ -433,7 +433,7 @@ class UXTokenField : UXView
     u8* labelOf(UXTokenItem* it)
         {
         callback f u8*(UXTokenField * fld, u8* value) = &delegate.labelForToken;
-        if (delegate != (UXTokenFieldDelegate*)0 && f)
+        if (f && delegate != (UXTokenFieldDelegate*)0) // f first: #1123
             {
             u8* l = f(self, it.value.cString());
             if (l != (u8*)0)
@@ -446,13 +446,13 @@ class UXTokenField : UXView
     i32 styleOf(UXTokenItem* it)
         {
         callback f i32(UXTokenField * fld, u8* value) = &delegate.styleForToken;
-        return delegate != (UXTokenFieldDelegate*)0 && f ? f(self, it.value.cString()) : (i32)0;
+        return f && delegate != (UXTokenFieldDelegate*)0 ? f(self, it.value.cString()) : (i32)0; // f first: #1123
         }
     void changed(void)
         {
         self.relayout();
         callback f void(UXTokenField * fld) = &delegate.tokensDidChange;
-        if (delegate != (UXTokenFieldDelegate*)0 && f)
+        if (f && delegate != (UXTokenFieldDelegate*)0) // f first: #1123
             {
             f(self);
             }
@@ -472,7 +472,7 @@ class UXTokenField : UXView
         {
         callback f Array<String>*(UXTokenField * fld, u8* p) = &delegate.completionsFor;
         Array<String>* got = (Array<String>*)0;
-        if (delegate != (UXTokenFieldDelegate*)0 && f && UXTokenField.len(prefix) > (i32)0)
+        if (f && delegate != (UXTokenFieldDelegate*)0 && UXTokenField.len(prefix) > (i32)0) // f first: #1123
             {
             got = f(self, prefix);
             }
