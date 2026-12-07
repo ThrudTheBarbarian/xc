@@ -1815,6 +1815,78 @@ pointer w32SourceListNotify(NMHDR* nh, pointer lp, i32* handled)
     return (pointer)0;
     }
 
+// ---- a table's self-drawn cells on a SysListView32 (viewForCell / attributedValueForCell) ------------
+// Custom draw at the sub-item stage: a cell that draws itself is drawn by the toolkit into the list's
+// DC over its sub-item rectangle (the table's own cell, offset to land there), and the native text is
+// skipped; the rest draw as before.  A report-view ListView has one row height, so rows of their own
+// heights (heightOfRow) all take the tallest (a blank image list of that height sets it).
+#define W32_LVM_GETSUBITEMRECT $1038
+#define W32_LVM_SETIMAGELIST $1003
+pointer w32TableNotify(NMHDR* nh, pointer lp, i32* handled)
+    {
+    handled[0] = (i32)0;
+    if (nh.code != (u32)W32_NM_CUSTOMDRAW)
+        {
+        return (pointer)0;
+        }
+    u8 cls[32];
+    if (GetClassNameA(nh.hwndFrom, (pointer)&cls[0], (i32)32) == (i32)0 || !UXIcon.same(&cls[0], (u8*)"SysListView32"))
+        {
+        return (pointer)0;
+        }
+    UXTableView* tv = (UXTableView* ?)(Object*)GetWindowLongPtrA(nh.hwndFrom, (i32)GWLP_USERDATA);
+    if (tv == (UXTableView*)0)
+        {
+        return (pointer)0;
+        }
+    // NMLVCUSTOMDRAW: the stage at 24, the hdc at 32, the item at 56, the sub-item at 88
+    u8* b = (u8*)lp;
+    u32 stage = *((u32*)&b[24]);
+    handled[0] = (i32)1;
+    if (stage == (u32)1) // CDDS_PREPAINT
+        {
+        return (pointer)$20; // CDRF_NOTIFYITEMDRAW
+        }
+    if (stage == (u32)$10001) // CDDS_ITEMPREPAINT
+        {
+        return (pointer)$20; // CDRF_NOTIFYSUBITEMDRAW
+        }
+    if (stage != (u32)$30001) // CDDS_ITEMPREPAINT | CDDS_SUBITEM
+        {
+        return (pointer)0;
+        }
+    i32 row = (i32)*((i64*)&b[56]);
+    i32 col = *((i32*)&b[88]);
+    if (tv.nativeCellIsDrawn(row, col) == (i32)0)
+        {
+        return (pointer)0; // CDRF_DODEFAULT: its text
+        }
+    RECT rc;
+    rc.top = col;
+    rc.left = (i32)0; // LVIR_BOUNDS
+    SendMessageA(nh.hwndFrom, (u32)W32_LVM_GETSUBITEMRECT, (pointer)(i64)row, (pointer)&rc);
+    if (col == (i32)0)
+        {
+        // sub-item 0's bounds are the whole row: its column alone
+        rc.right = rc.left + tv.columnWidth((i32)0);
+        }
+    UXTableCell* cell = tv.shadowCell(row, col);
+    if (cell == (UXTableCell*)0)
+        {
+        return (pointer)0;
+        }
+    pointer hdc = *((pointer*)&b[32]);
+    UXRect abs = cell.absoluteFrame();
+    pointer was = gW32CurHdc;
+    gW32CurHdc = hdc;
+    gDriver.setDrawOffset((i32)abs.x - rc.left, (i32)abs.y - rc.top);
+    gDriver.treeSetUserDraw((pointer)&ux_surface_userdraw, (pointer)tv.owner);
+    gDriver.treeDraw((pointer)tv.owner.objects(), (i32)cell.index, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top);
+    gDriver.setDrawOffset((i32)0, (i32)0);
+    gW32CurHdc = was;
+    return (pointer)4; // CDRF_SKIPDEFAULT: the cell is drawn
+    }
+
 // ---- a toolbar search field (UXToolbar.addSearchField) on a ToolbarWindow32 --------------------------
 // The toolbar keeps a separator button as wide as the field, and an EDIT (a child of the toolbar, with
 // a cue banner for the placeholder) sits over it.  Its control id is W32_SEARCH_ID + the item's tag;
@@ -2073,6 +2145,11 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
         if (slHandled != (i32)0)
             {
             return slResult;
+            }
+        pointer tcResult = w32TableNotify(nh, lp, &slHandled);
+        if (slHandled != (i32)0)
+            {
+            return tcResult;
             }
         if (nh.code == (u32)EN_SELCHANGE)
             {
@@ -5966,6 +6043,17 @@ class UXWin32Driver : Object<UXViewDriver>
             w32WideDone(cw, &cb[0]);
             }
         i32 nrow = tv.nativeRowCount();
+        // rows of their own heights: the list's one height is the tallest (a blank image list sets it)
+        i32 tallest = (i32)0;
+        for (i32 r = (i32)0; r < nrow; r = r + (i32)1)
+            {
+            i32 rh = tv.nativeRowHeight(r);
+            tallest = rh > tallest ? rh : tallest;
+            }
+        if (tallest > (i32)0)
+            {
+            SendMessageA(lv, (u32)W32_LVM_SETIMAGELIST, (pointer)1, ImageList_Create((i32)1, tallest, (u32)ILC_COLOR32, (i32)1, (i32)1)); // LVSIL_SMALL
+            }
         for (i32 r = (i32)0; r < nrow; r = r + (i32)1)
             {
             LVITEM it;
