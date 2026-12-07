@@ -773,7 +773,12 @@ class Gen:
                 f"    for (u32 i = (u32)0; i < (u32){ln}; i = i + (u32)1) {{ ls1.appendByte((u8)((u32){b0} + (i * (u32){st}) % (u32)26)); ls2.appendByte((u8)((u32){b0} + (i * (u32){st}) % (u32)26)); }}",
                 "    ls2.appendByte((u8)122);",
                 f'    if (ls1.byteLength() != (u32){ln} || ls2.byteLength() != (u32){ln + 1} || ls1.equals(ls2) || ls1.compare(ls2) >= (i8)0 || ls2.compare(ls1) <= (i8)0) {{ Stdio.printf("LIBDIFF string\\n"); }}',
-                '    Stdio.printf("lib-string %lu %lu\\n", ls1.hash(), ls2.hash());']
+                # The hash is the target's own (a u8 fold on xt6502, a u32
+                # FNV-1a elsewhere): what every target must agree on is that
+                # equal strings hash equal, so that is what is printed.
+                "    String* ls3 = String.withCString(\"\");",
+                f"    for (u32 i = (u32)0; i < (u32){ln}; i = i + (u32)1) {{ ls3.appendByte((u8)((u32){b0} + (i * (u32){st}) % (u32)26)); }}",
+                '    Stdio.printf("lib-string %lu\\n", (u32)(ls1.hash() == ls3.hash()));']
         # statics
         nb = r.randint(1, 20); c0 = r.randint(0, 9)
         out += [f"    SX.reset((u32){c0});",
