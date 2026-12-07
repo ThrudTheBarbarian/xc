@@ -288,6 +288,9 @@ protocol UXViewDriver
     // backend asks the view for each resource the page names (UXHTMLView.nativeResource) and hands
     // it each link the user activates (nativeLinkActivated); it follows neither itself.
     optional void htmlViewLoad(i32 handle, i32 node, u8 * html, i32 nbytes);
+    // Whether the web view can be made on this system (GTK's WebKitGTK is opened at run time); a
+    // backend without this has it whenever it has htmlViewLoad.
+    optional i32 htmlViewAvailable(void);
 
     // A native file-open dialog.  hasNativeFileOpen() is true where the OS has one (AppKit NSOpenPanel,
     // GTK, Win32 GetOpenFileName, the phones' document pickers); UXOpenPanel falls back to a

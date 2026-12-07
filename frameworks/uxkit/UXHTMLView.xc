@@ -78,7 +78,16 @@ class UXHTMLView : UXView
     UXKind kind(void)
         {
         callback f void(i32 handle, i32 node, u8 * html, i32 nbytes) = &gDriver.htmlViewLoad;
-        return f ? UXKindHTMLView : UXKindView;
+        if (!f)
+            {
+            return UXKindView;
+            }
+        callback a i32(void) = &gDriver.htmlViewAvailable;
+        if (a && a() == (i32)0)
+            {
+            return UXKindView;
+            }
+        return UXKindHTMLView;
         }
 
     // The backend finds the view from its node (to attach the native view and ask for resources).
@@ -197,6 +206,127 @@ class UXHTMLView : UXView
             at = UXHTMLView.nextCid(html, at, &ref[0], (i32)512);
             }
         return got;
+        }
+    // The page with each cid: part the delegate has put in as a data: address, for a browser that has
+    // no cid: of its own (WebView2).  NUL-terminated.
+    Data* withDataParts(u8* html)
+        {
+        Array* parts = self.nativeParts(html);
+        Data* out = Data.withCapacity((u32)(UXHTMLView.lenOf(html) + (i32)1));
+        i32 i = (i32)0;
+        while (html[i] != (u8)0)
+            {
+            bool done = false;
+            for (u32 k = (u32)0; k < parts.count() && !done; k = k + (u32)1)
+                {
+                UXHTMLResource* r = (UXHTMLResource* ?)parts.get(k);
+                if (r != (UXHTMLResource*)0 && UXHTMLView.starts(&html[i], r.url.cString()))
+                    {
+                    u8* pre = (u8*)"data:";
+                    out.appendBytes(pre, (u32)5);
+                    u8* m = r.mimeOrDefault();
+                    out.appendBytes(m, (u32)UXHTMLView.lenOf(m));
+                    out.appendBytes((u8*)";base64,", (u32)8);
+                    UXHTMLView.base64Into(out, r.bytes.bytes(), (i32)r.bytes.length());
+                    i = i + UXHTMLView.lenOf(r.url.cString());
+                    done = true;
+                    }
+                }
+            if (!done)
+                {
+                out.appendByte(html[i]);
+                i = i + (i32)1;
+                }
+            }
+        out.appendByte((u8)0);
+        return out;
+        }
+    // The page without its <meta http-equiv="refresh"> tags (a backend that cannot tell a refresh from
+    // a click: WebView2 reports one as user-initiated).  NUL-terminated.
+    static Data* withoutRefresh(u8* h)
+        {
+        Data* out = Data.withCapacity((u32)(UXHTMLView.lenOf(h) + (i32)1));
+        i32 i = (i32)0;
+        while (h[i] != (u8)0)
+            {
+            if (h[i] == (u8)'<' && (h[i + 1] == (u8)'m' || h[i + 1] == (u8)'M') && UXHTMLView.startsNoCase(&h[i], (u8*)"<meta"))
+                {
+                i32 j = i;
+                while (h[j] != (u8)0 && h[j] != (u8)'>')
+                    {
+                    j = j + (i32)1;
+                    }
+                if (UXHTMLView.hasNoCase(&h[i], j - i, (u8*)"http-equiv") && UXHTMLView.hasNoCase(&h[i], j - i, (u8*)"refresh"))
+                    {
+                    i = h[j] != (u8)0 ? j + (i32)1 : j;
+                    continue;
+                    }
+                }
+            out.appendByte(h[i]);
+            i = i + (i32)1;
+            }
+        out.appendByte((u8)0);
+        return out;
+        }
+    static bool startsNoCase(u8* s, u8* p)
+        {
+        i32 i = (i32)0;
+        while (p[i] != (u8)0)
+            {
+            u8 a = s[i];
+            if (a >= (u8)'A' && a <= (u8)'Z')
+                {
+                a = a + (u8)32;
+                }
+            if (a != p[i])
+                {
+                return false;
+                }
+            i = i + (i32)1;
+            }
+        return true;
+        }
+    static bool hasNoCase(u8* s, i32 n, u8* p)
+        {
+        i32 m = UXHTMLView.lenOf(p);
+        for (i32 i = (i32)0; i + m <= n; i = i + (i32)1)
+            {
+            if (UXHTMLView.startsNoCase(&s[i], p))
+                {
+                return true;
+                }
+            }
+        return false;
+        }
+    static void base64Into(Data* out, u8* b, i32 n)
+        {
+        u8* abc = (u8*)"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        i32 i = (i32)0;
+        while (i + (i32)2 < n)
+            {
+            u32 v = ((u32)b[i] << (u32)16) | ((u32)b[i + (i32)1] << (u32)8) | (u32)b[i + (i32)2];
+            out.appendByte(abc[(v >> (u32)18) & (u32)63]);
+            out.appendByte(abc[(v >> (u32)12) & (u32)63]);
+            out.appendByte(abc[(v >> (u32)6) & (u32)63]);
+            out.appendByte(abc[v & (u32)63]);
+            i = i + (i32)3;
+            }
+        if (n - i == (i32)1)
+            {
+            u32 v = (u32)b[i] << (u32)16;
+            out.appendByte(abc[(v >> (u32)18) & (u32)63]);
+            out.appendByte(abc[(v >> (u32)12) & (u32)63]);
+            out.appendByte((u8)'=');
+            out.appendByte((u8)'=');
+            }
+        else if (n - i == (i32)2)
+            {
+            u32 v = ((u32)b[i] << (u32)16) | ((u32)b[i + (i32)1] << (u32)8);
+            out.appendByte(abc[(v >> (u32)18) & (u32)63]);
+            out.appendByte(abc[(v >> (u32)12) & (u32)63]);
+            out.appendByte(abc[(v >> (u32)6) & (u32)63]);
+            out.appendByte((u8)'=');
+            }
         }
     // The user activated a link: to the delegate, never followed.
     void nativeLinkActivated(u8* url)
