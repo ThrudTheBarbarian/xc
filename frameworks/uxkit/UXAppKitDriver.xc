@@ -40,6 +40,7 @@
 
 // The shim (libUXAppKit.m).  Primitive signatures only — no NSRect crosses into xtc.
 void ux_ak_boot(void);
+void ux_ak_window_make_sheet(i32 handle, i32 parent);
 i32 ux_ak_window_create(i32 x, i32 y, i32 w, i32 h);
 i32 ux_ak_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
 void ux_ak_window_set_content(i32 handle, pointer fn, pointer ud);
@@ -835,6 +836,11 @@ class UXAppKitDriver : Object<UXViewDriver>
     void windowDestroy(i32 handle)
         {
         ux_ak_window_close(handle);
+        }
+    // a sheet: attached to the parent's title bar (style is the size the app gave; no half height here)
+    void windowMakeSheet(i32 handle, i32 parent, i32 style)
+        {
+        ux_ak_window_make_sheet(handle, parent);
         }
     void windowOrderFront(i32 handle)
         {

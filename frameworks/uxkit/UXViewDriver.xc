@@ -308,6 +308,12 @@ protocol UXViewDriver
     optional i32 tableRefreshNative(void);
     optional void tableSetRefreshing(i32 handle, i32 node, i32 on);
 
+    // A sheet (UXWindow.openSheet): called between windowCreate and windowOpen, so the window opens
+    // as a sheet on parent -- attached to it on macOS, presented over it on iOS (style 1: half height
+    // first, a grabber to pull it up), an owned modal window elsewhere.  The user dismissing a sheet
+    // (iOS's swipe down) is a UXEventClose for its handle.  Without it a sheet opens as a window.
+    optional void windowMakeSheet(i32 handle, i32 parent, i32 style);
+
     // A native file-open dialog.  hasNativeFileOpen() is true where the OS has one (AppKit NSOpenPanel,
     // GTK, Win32 GetOpenFileName, the phones' document pickers); UXOpenPanel falls back to a
     // toolkit-drawn panel where it is false (GEM).

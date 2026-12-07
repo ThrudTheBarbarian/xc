@@ -256,11 +256,116 @@ void ux_ios_window_set_content(int handle, void* fn, void* ud)
     gContent[handle] = (ux_content_fn)fn;
     gContentUd[handle] = ud;
     }
+/* A sheet (UXWindow.openSheet): the window's view in a view controller presented as a page sheet,
+ * half height first (style 1, a medium detent the user pulls up to large) or full; the toolkit hears
+ * its size as the sheet settles, and the user swiping it away closes the window. */
+typedef void (*sheet_fn)(int handle, int what); /* what: 0 resized, 1 dismissed by the user */
+static sheet_fn gSheetFn;
+static int gSheetStyle[UXIOS_MAXW]; /* 0 not a sheet, else style + 1 */
+static UIViewController* gSheetVC[UXIOS_MAXW];
+void ux_ios_set_sheet_hook(void* fn)
+    {
+    gSheetFn = (sheet_fn)fn;
+    }
+void ux_ios_window_make_sheet(int handle, int parent, int style)
+    {
+    (void)parent;
+    if (handle > 0 && handle < UXIOS_MAXW)
+        gSheetStyle[handle] = style + 1;
+    }
+@interface UXSheetController : UIViewController <UIAdaptivePresentationControllerDelegate>
+@property(nonatomic) int handle;
+@end
+@implementation UXSheetController
+- (void)viewDidLayoutSubviews
+    {
+    [super viewDidLayoutSubviews];
+    UIView* v = gWin[self.handle];
+    if (!v)
+        return;
+    CGRect b = self.view.bounds;
+    if (!CGRectEqualToRect(v.frame, b))
+        {
+        v.frame = b;
+        gDraw[self.handle].frame = v.bounds;
+        if (gSheetFn)
+            gSheetFn(self.handle, 0);
+        }
+    }
+- (void)presentationControllerDidDismiss:(UIPresentationController*)pc
+    {
+    gSheetVC[self.handle] = nil;
+    if (gSheetFn)
+        gSheetFn(self.handle, 1);
+    }
+@end
+/* Tests: a sheet as "style detent" (style 1 full / 2 half; detent the current one, "medium" or
+ * "large"), or "" when it is not presented. */
+int ux_ios_test_sheet(int handle, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (handle <= 0 || handle >= UXIOS_MAXW || !gSheetVC[handle] || !gSheetVC[handle].presentingViewController)
+        return 0;
+    /* (iOS 15 API, the deployment target: no availability check, which would need compiler-rt) */
+    UISheetPresentationController* sp = gSheetVC[handle].sheetPresentationController;
+    NSString* id = sp.selectedDetentIdentifier ?: sp.detents.firstObject.identifier;
+    NSString* det = [id isEqualToString:UISheetPresentationControllerDetentIdentifierMedium] ? @"medium" : @"large";
+    snprintf(out, (size_t)cap, "%d %s %d", gSheetStyle[handle], det.UTF8String, (int)gWin[handle].bounds.size.height);
+    return 1;
+    }
+/* Tests: the user swiping the sheet away, as UIKit reports it after the gesture. */
+void ux_ios_test_sheet_swipe(int handle)
+    {
+    UXSheetController* vc = (UXSheetController*)gSheetVC[handle];
+    if (!vc)
+        return;
+    [vc dismissViewControllerAnimated:NO completion:nil];
+    [vc presentationControllerDidDismiss:vc.presentationController];
+    }
+/* Present over the topmost controller; while one is still going away (a sheet closed in the same
+ * turn as another opens), present once it has gone. */
+static void sheetPresent(UXSheetController* vc, int tries)
+    {
+    if (gSheetVC[vc.handle] != vc)
+        return; /* closed before it could show */
+    UIViewController* top = gWindow.rootViewController;
+    while (top.presentedViewController && !top.presentedViewController.isBeingDismissed)
+        top = top.presentedViewController;
+    if (top.presentedViewController && tries < 40)
+        {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            sheetPresent(vc, tries + 1);
+        });
+        return;
+        }
+    [top presentViewController:vc animated:NO completion:nil];
+    }
 void ux_ios_window_open(int handle, int x, int y, int w, int h)
     {
     UIView* v = gWin[handle];
     if (!v)
         return;
+    if (gSheetStyle[handle])
+        {
+        UXSheetController* vc = [UXSheetController new];
+        vc.handle = handle;
+        vc.view.backgroundColor = UIColor.systemBackgroundColor;
+        v.frame = vc.view.bounds;
+        gDraw[handle].frame = v.bounds;
+        [vc.view addSubview:v];
+        vc.modalPresentationStyle = UIModalPresentationPageSheet;
+        UISheetPresentationController* sp = vc.sheetPresentationController;
+        if (gSheetStyle[handle] == 2)
+            sp.detents = @[ UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent ];
+        else
+            sp.detents = @[ UISheetPresentationControllerDetent.largeDetent ];
+        sp.prefersGrabberVisible = gSheetStyle[handle] == 2;
+        vc.presentationController.delegate = vc;
+        gSheetVC[handle] = vc;
+        sheetPresent(vc, 0);
+        return;
+        }
     v.frame = CGRectMake(x, y, w, h);
     gDraw[handle].frame = v.bounds;
     // safe-area coordinates: (0,0) is below the notch, above the home bar
@@ -279,6 +384,10 @@ void ux_ios_window_close(int handle)
     if (!v)
         return;
     navWindowClosed(handle);
+    if (gSheetVC[handle])
+        [gSheetVC[handle] dismissViewControllerAnimated:NO completion:nil];
+    gSheetVC[handle] = nil;
+    gSheetStyle[handle] = 0;
     [v removeFromSuperview];
     for (int n = 0; n < UXIOS_MAXN; n++)
         {

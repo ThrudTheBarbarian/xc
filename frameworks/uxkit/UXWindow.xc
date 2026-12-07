@@ -107,6 +107,9 @@ void ux_window_draw(i32 handle, i32 wx, i32 wy, i32 ww, i32 wh, pointer ud)
     gDriver.treeDraw((pointer)w.tree.objects(), (i32)0, cx, cy, cw, ch);
     }
 
+#define UX_SHEET_FULL 0
+#define UX_SHEET_HALF 1
+
 class UXWindow : UXResponder
     {
     i32 handle;
@@ -146,6 +149,11 @@ class UXWindow : UXResponder
     i16 prevW;
     i16 prevH;
 
+    // A sheet: the window it is on (weak: the parent owns its own life), its style, and who hears it close.
+    weak : UXWindow* sheetParent;
+    i32 sheetStyle;
+    callback onSheetClose void(UXWindow* sheet);
+
     void init(void)
         {
         super.init();
@@ -155,6 +163,9 @@ class UXWindow : UXResponder
         firstResponder = (UXResponder*)0;
         defaultButton = (UXControl*)0;
         resizesContent = true;
+        sheetParent = (UXWindow*)0;
+        sheetStyle = (i32)0;
+        onSheetClose = (callback void(UXWindow * sheet))0;
         mouseGrab = (UXView*)0;
         damage = UXGeom.zero();
         hasDamage = false;
@@ -184,6 +195,44 @@ class UXWindow : UXResponder
         gDriver.windowOpen(handle, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
         tree.finalise();
         self.displayAll(); // first paint: everything
+        }
+
+    // Open as a sheet on parent: a compose sheet on a phone, a dialog that belongs to one window on the
+    // desktop.  style UX_SHEET_FULL or UX_SHEET_HALF (iOS: half the screen first, the user pulls it
+    // up; elsewhere the same as full).  On macOS it is attached to the parent's title bar; on iOS it
+    // slides up over the parent and the user can swipe it away; on Windows and Linux it is a window
+    // owned by the parent, which takes no input until the sheet closes.  f gives its size (its
+    // place, where the platform does not choose it).  Close it with close(), or app.closeWindow.
+    void openSheet(u8* title, UXRect f, UXView* content, UXWindow* parent, i32 style)
+        {
+        sheetParent = parent;
+        sheetStyle = style;
+        contentView = content;
+        content.attachTo(tree, UXGeom.make((i16)0, (i16)0, f.w, f.h));
+        content.setNextResponder(self);
+        prevW = f.w;
+        prevH = f.h;
+        handle = gDriver.windowCreate((i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
+        tree.winHandle = handle;
+        self.setTitle(title);
+        gDriver.windowSetContent(handle, (pointer)&ux_window_draw, (pointer)self);
+        callback mk void(i32 h, i32 p, i32 st) = &gDriver.windowMakeSheet;
+        if (mk && parent != (UXWindow*)0 && parent.handle != (i32)0)
+            {
+            mk(handle, parent.handle, style);
+            }
+        gDriver.windowOpen(handle, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
+        tree.finalise();
+        self.displayAll();
+        }
+    bool isSheet(void)
+        {
+        return sheetParent != (UXWindow*)0;
+        }
+    // Hear the sheet close, by close() or by the user (iOS's swipe down): read its fields there.
+    void setOnSheetClose(callback c void(UXWindow* sheet))
+        {
+        onSheetClose = c;
         }
 
     // Open a window whose content came out of a .rsc.  The resource's OBJECT tree
@@ -452,6 +501,10 @@ class UXWindow : UXResponder
         gDriver.windowDestroy(handle);
         handle = (i32)0;
         tree.winHandle = (i32)0; // the surface a GL view realized is gone with the window
+        if (sheetParent != (UXWindow*)0 && onSheetClose)
+            {
+            onSheetClose(self);
+            }
         }
 
     // A window dropped without an explicit close must still release its native object — the

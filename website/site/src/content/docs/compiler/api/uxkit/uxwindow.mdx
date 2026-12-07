@@ -57,7 +57,7 @@ closes as a backstop. From a control's action, prefer
 
 ## Topics
 
-**Opening** · [open](#open) · [openWithTree](#openwithtree) · [close](#close) · [isOpen](#isopen)
+**Opening** · [open](#open) · [openWithTree](#openwithtree) · [openSheet](#opensheet) · [setOnSheetClose](#setonsheetclose--issheet) · [isSheet](#setonsheetclose--issheet) · [close](#close) · [isOpen](#isopen)
 **Chrome** · [setTitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setSubtitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setModified](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setInfo](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setIcon](#settitle--setsubtitle--setmodified--setinfo--seticon) · [orderFront](#orderfront) · [setMinimumSize](#setminimumsize) · [toolbarInChrome](#toolbarinchrome) · [showLine](#showline--hideline) · [hideLine](#showline--hideline)
 **Scrolling** · [setContentSize](#setcontentsize) · [scrollTo](#scrollto--scrollx--scrolly) · [scrollX](#scrollto--scrollx--scrolly) · [scrollY](#scrollto--scrollx--scrolly)
 **Painting** · [display](#display) · [displayAll](#displayall) · [snapshot](#snapshot)
@@ -83,6 +83,45 @@ void openWithTree(u8* title, UXRect f, UXViewTree* vt)
 The rsc path: adopts a tree that already exists.
 [`UXRsc`](/compiler/api/uxkit/uxrsc/) built it from the resource, with behaviour
 already bound.
+
+### openSheet
+
+```c
+void openSheet(u8* title, UXRect f, UXView* content, UXWindow* parent, i32 style)
+```
+
+Opens the window as a sheet on `parent`: a compose sheet on a phone, or a
+dialog that belongs to one window on the desktop. Add it to the application
+with `addWindow`, as any other window. Close it with [`close`](#close) or
+`app.closeWindow`; the parent stays open.
+
+- `UX_SHEET_FULL`: the sheet's full height.
+- `UX_SHEET_HALF`: on iOS, half the screen first, with a grabber the user pulls to bring it up to full height. Elsewhere it is the same as `UX_SHEET_FULL`.
+
+On macOS the sheet is attached below the parent's title bar, at the size
+`f` gives. On iOS it is a page sheet that slides up over what is open,
+whatever `f` says. Its content is laid out again each time the sheet settles
+at a new height, and the user can swipe it away, which closes the window. On
+the other backends a sheet opens, for now, as an ordinary window at `f`.
+
+```c
+UXWindow* compose = new UXWindow();
+compose.setOnSheetClose(&self.composeClosed);
+compose.openSheet((u8*)"New Message", UXGeom.make((i16)0, (i16)0, (i16)560, (i16)420),
+                  form, mainWindow, (i32)UX_SHEET_HALF);
+app.addWindow(compose);
+```
+
+### setOnSheetClose / isSheet
+
+```c
+void setOnSheetClose(callback c void(UXWindow* sheet))
+bool isSheet(void)
+```
+
+`c` is called when the sheet closes, by `close` or by the user swiping it away,
+after its native window has gone; the sheet's views and fields can still be
+read. `isSheet` is true for a window opened with `openSheet`.
 
 ### close
 

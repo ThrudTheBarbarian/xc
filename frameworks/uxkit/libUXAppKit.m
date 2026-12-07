@@ -1896,6 +1896,28 @@ void ux_ak_window_topleft(int handle, int* x, int* y)
     *x = (int)f.origin.x;
     *y = (int)(top - (f.origin.y + f.size.height));
     }
+/* A sheet: the window opens attached to its parent's title bar, and closes off it. */
+static int g_sheetParent[UX_MAXW];
+void ux_ak_window_make_sheet(int handle, int parent)
+    {
+    if (handle > 0 && handle < UX_MAXW && parent > 0 && parent < UX_MAXW)
+        g_sheetParent[handle] = parent;
+    }
+/* Tests: the window a sheet is attached to, as AppKit has it (0 for none). */
+int ux_ak_test_window_sheet_parent(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return 0;
+    NSWindow* p = [g_win[handle] sheetParent];
+    for (int i = 1; i < UX_MAXW; i++)
+        if (p && g_win[i] == p)
+            return i;
+    return 0;
+    }
+int ux_ak_test_window_has_sheet(int handle)
+    {
+    return handle > 0 && handle < UX_MAXW && g_win[handle] && [g_win[handle] attachedSheet] ? 1 : 0;
+    }
 void ux_ak_window_open(int handle)
     {
     if (!g_interactive)
@@ -1904,6 +1926,13 @@ void ux_ak_window_open(int handle)
     if (!win)
         return;
     [win setDelegate:ak_win_delegate()];
+    int sp = g_sheetParent[handle];
+    if (sp && g_win[sp])
+        {
+        [g_win[sp] beginSheet:win completionHandler:nil];
+        [win makeFirstResponder:g_view[handle]];
+        return;
+        }
     // Honour the requested position instead of centring every window.  Neutral coords are top-left
     // origin (like GEM/Win32); AppKit screen coords are bottom-left, so flip Y against the screen top.
     NSScreen* scr = [win screen] ? [win screen] : [NSScreen mainScreen];
@@ -1933,6 +1962,10 @@ void ux_ak_window_close(int handle)
     /* Before the window goes: a live context needs a drawable to be cleared from,
      * and after this line there is not one. */
     ux_ak_gl_close(handle);
+    int sp = g_sheetParent[handle];
+    g_sheetParent[handle] = 0;
+    if (sp && g_win[sp] && [g_win[handle] sheetParent] == g_win[sp])
+        [g_win[sp] endSheet:g_win[handle]];
     [g_win[handle] close];
     g_win[handle] = nil;
     g_view[handle] = nil;

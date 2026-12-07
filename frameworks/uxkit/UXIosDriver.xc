@@ -57,6 +57,8 @@ void ux_ios_make_table(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer
 void ux_ios_set_outline_hooks(pointer level, pointer disclosure, pointer toggle);
 void ux_ios_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
 void ux_ios_set_table_refresh_hook(pointer fn);
+void ux_ios_set_sheet_hook(pointer fn);
+void ux_ios_window_make_sheet(i32 handle, i32 parent, i32 style);
 void ux_ios_table_attach_refresh(i32 handle, i32 node);
 void ux_ios_table_set_refreshing(i32 handle, i32 node, i32 on);
 void ux_ios_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer group, pointer icon);
@@ -325,6 +327,24 @@ void xgIosToolbarSearchSubmitted(i32 handle, i32 node, i32 tag)
         {
         tb.nativeSearchSubmitted(tag);
         }
+    }
+// A sheet settled at a new size (what 0), or the user swiped it away (what 1).
+UXEvent* gIosSheetEvent;
+void xgIosSheet(i32 handle, i32 what)
+    {
+    if (gApp == (UXApplication*)0)
+        {
+        return;
+        }
+    if (gIosSheetEvent == (UXEvent*)0)
+        {
+        gIosSheetEvent = new UXEvent();
+        }
+    gIosSheetEvent.init();
+    gIosSheetEvent.kind = what == (i32)1 ? (u8)UXEventClose : (u8)UXEventResize;
+    gIosSheetEvent.handle = handle;
+    gApp.dispatchEvent(gIosSheetEvent);
+    gApp.displayIfNeeded();
     }
 // The user pulled a table to refresh it.
 void xgIosTableRefresh(pointer tbl)
@@ -675,6 +695,7 @@ class UXIosDriver : Object<UXViewDriver>
             ux_ios_set_outline_hooks((pointer)&xgIosTableLevel, (pointer)&xgIosTableDisclosure, (pointer)&xgIosTableToggle);
             ux_ios_set_table_cell_hooks((pointer)&xgIosTableCellDrawn, (pointer)&xgIosTableDrawCell, (pointer)&xgIosTableRowHeight);
             ux_ios_set_table_refresh_hook((pointer)&xgIosTableRefresh);
+            ux_ios_set_sheet_hook((pointer)&xgIosSheet);
             ux_ios_set_toolbar_search_hooks((pointer)&xgIosToolbarSearchChanged, (pointer)&xgIosToolbarSearchSubmitted);
             ux_ios_set_sourcelist_hooks((pointer)&xgIosTableIsSourceList, (pointer)&xgIosTableBadge,
                                         (pointer)&xgIosTableGroup, (pointer)&xgIosTableIcon);
@@ -810,6 +831,11 @@ class UXIosDriver : Object<UXViewDriver>
     void windowDestroy(i32 handle)
         {
         ux_ios_window_close(handle);
+        }
+    // a sheet: a page sheet over what is open, half height first for style 1
+    void windowMakeSheet(i32 handle, i32 parent, i32 style)
+        {
+        ux_ios_window_make_sheet(handle, parent, style);
         }
     // iOS windows have no chrome title (nav bars later)
     void windowSetTitle(i32 handle, u8* s)
