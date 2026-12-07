@@ -328,6 +328,39 @@ static jstring n_tbl_icon(JNIEnv *env, jclass c, jint id, jint r) {
     const char *t = p && gTblIcon ? gTblIcon(p, r) : NULL;
     return (*env)->NewStringUTF(env, t ? t : "");
 }
+/* cells that draw themselves and rows of their own heights (the table's cell hooks) */
+typedef int (*tbl_drawn_fn)(void *peer, int row, int col);
+typedef void (*tbl_drawcell_fn)(void *peer, int row, int col, int w, int h);
+static tbl_drawn_fn gTblDrawn;
+static tbl_drawcell_fn gTblDrawCell;
+static tbl_rowint_fn gTblRowH;
+void ux_and_set_table_cell_hooks(void *drawn, void *drawcell, void *height) {
+    gTblDrawn = (tbl_drawn_fn)drawn;
+    gTblDrawCell = (tbl_drawcell_fn)drawcell;
+    gTblRowH = (tbl_rowint_fn)height;
+}
+static jint n_tbl_cell_drawn(JNIEnv *env, jclass c, jint id, jint r, jint col) {
+    (void)env; (void)c;
+    void *p = tblPeer(id);
+    return p && gTblDrawn ? gTblDrawn(p, r, col) : 0;
+}
+static void n_tbl_cell_draw(JNIEnv *env, jclass c, jint id, jint r, jint col, jobject canvas, jint w, jint h) {
+    (void)c;
+    void *p = tblPeer(id);
+    if (!p || !gTblDrawCell) return;
+    /* the view is density-scaled: work in neutral units, as the content walk does */
+    if (gCanvasScale)
+        (*env)->CallVoidMethod(env, canvas, gCanvasScale, (jfloat)gDensity, (jfloat)gDensity);
+    jobject was = gDrawCanvas;
+    gDrawCanvas = canvas;
+    gTblDrawCell(p, r, col, (int)(w / gDensity + 0.5f), (int)(h / gDensity + 0.5f));
+    gDrawCanvas = was;
+}
+static jint n_tbl_row_height(JNIEnv *env, jclass c, jint id, jint r) {
+    (void)env; (void)c;
+    void *p = tblPeer(id);
+    return p && gTblRowH ? gTblRowH(p, r) : 0;
+}
 static jint n_tbl_level(JNIEnv *env, jclass c, jint id, jint r) {
     (void)env; (void)c;
     void *p = tblPeer(id);
@@ -1205,6 +1238,33 @@ void ux_and_set_sourcelist_hooks(void *isSourceList, void *badge, void *group, v
     gTblBadge = (tbl_rowstr_fn)badge;
     gTblGroup = (tbl_rowint_fn)group;
     gTblIcon = (tbl_rowstr_fn)icon;
+}
+/* For the tests: a cell as "draw" or its text, a row's height (dp), a self-drawn cell's pixel. */
+int ux_and_test_table_cell(int handle, int node, int row, int col, char *out, int cap) {
+    if (cap > 0) out[0] = 0;
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return 0;
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetMethodID(env, gTableCls, "cellShows", "(II)Ljava/lang/String;");
+    jstring s = (jstring)(*env)->CallObjectMethod(env, gCtl[handle][node], m, row, col);
+    if (!check(env, "cellShows") || !s) return 0;
+    const char *u = (*env)->GetStringUTFChars(env, s, NULL);
+    snprintf(out, (size_t)cap, "%s", u ? u : "");
+    (*env)->ReleaseStringUTFChars(env, s, u);
+    return 1;
+}
+int ux_and_test_table_row_height(int handle, int node, int row) {
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return -1;
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetMethodID(env, gTableCls, "rowHeightDp", "(I)I");
+    jint h = (*env)->CallIntMethod(env, gCtl[handle][node], m, row);
+    return check(env, "rowHeightDp") ? h : -1;
+}
+int ux_and_test_table_cell_pixel(int handle, int node, int row, int col, int x, int y) {
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return -1;
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetMethodID(env, gTableCls, "cellPixel", "(IIII)I");
+    jint px = (*env)->CallIntMethod(env, gCtl[handle][node], m, row, col, x, y);
+    return check(env, "cellPixel") ? px : -1;
 }
 /* For the tests: a source-list row as "group selectable title|badge|image". */
 int ux_and_test_sourcelist_row(int handle, int node, int row, char *out, int cap) {
@@ -3224,8 +3284,11 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeBadge", "(II)Ljava/lang/String;", (void *)n_tbl_badge },
         { "nativeGroup", "(II)I", (void *)n_tbl_group },
         { "nativeIcon", "(II)Ljava/lang/String;", (void *)n_tbl_icon },
+        { "nativeCellDrawn", "(III)I", (void *)n_tbl_cell_drawn },
+        { "nativeCellDraw", "(IIILandroid/graphics/Canvas;II)V", (void *)n_tbl_cell_draw },
+        { "nativeRowHeight", "(II)I", (void *)n_tbl_row_height },
     };
-    (*env)->RegisterNatives(env, gTableCls, nt, 13);
+    (*env)->RegisterNatives(env, gTableCls, nt, 16);
     static const JNINativeMethod nm[] = { { "nativeMenuPick", "(II)V", (void *)n_menu_pick } };
     (*env)->RegisterNatives(env, gMenuCls, nm, 1);
     static const JNINativeMethod np[] = { { "nativePicked", "(Ljava/lang/String;)V", (void *)n_picked } };

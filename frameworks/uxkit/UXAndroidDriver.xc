@@ -65,6 +65,7 @@ void ux_and_set_table_hooks(pointer rows, pointer cell, pointer cols, pointer ti
 void ux_and_make_table(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer peer, i32 outline);
 void ux_and_set_outline_hooks(pointer level, pointer disclosure, pointer toggle);
 void ux_and_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer group, pointer icon);
+void ux_and_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
 // The app's menus, from an overflow button (UXMenuEncode's string); a pick comes back as (title, item).
 void ux_and_set_menu_pick(pointer fn);
 void ux_and_menu_set(u8* enc);
@@ -291,6 +292,19 @@ void xgAndMenuPick(i32 t, i32 j)
     gApp.displayIfNeeded();
     }
 // An outline's rows: depth, disclosure (bit 0 can open, bit 1 open), and an arrow tap.
+// A table's cells that draw themselves, drawing one, and a row's own height.
+i32 xgAndTableCellDrawn(pointer tbl, i32 row, i32 col)
+    {
+    return ((UXTableView* ?)(Object*)tbl).nativeCellIsDrawn(row, col);
+    }
+void xgAndTableDrawCell(pointer tbl, i32 row, i32 col, i32 w, i32 h)
+    {
+    ((UXTableView* ?)(Object*)tbl).nativeDrawCell(row, col, w, h);
+    }
+i32 xgAndTableRowHeight(pointer tbl, i32 row)
+    {
+    return ((UXTableView* ?)(Object*)tbl).nativeRowHeight(row);
+    }
 // The source-list look, by row, for an outline (0 for a plain table).
 i32 xgAndTableIsSourceList(pointer tbl)
     {
@@ -634,6 +648,7 @@ class UXAndroidDriver : Object<UXViewDriver>
             ux_and_set_toolbar_search_hooks((pointer)&xgAndToolbarSearchChanged, (pointer)&xgAndToolbarSearchSubmitted);
             ux_and_set_sourcelist_hooks((pointer)&xgAndTableIsSourceList, (pointer)&xgAndTableBadge,
                                         (pointer)&xgAndTableGroup, (pointer)&xgAndTableIcon);
+            ux_and_set_table_cell_hooks((pointer)&xgAndTableCellDrawn, (pointer)&xgAndTableDrawCell, (pointer)&xgAndTableRowHeight);
             ux_and_set_menu_pick((pointer)&xgAndMenuPick);
             }
         return ux_and_boot(screenW, screenH) != (i32)0;

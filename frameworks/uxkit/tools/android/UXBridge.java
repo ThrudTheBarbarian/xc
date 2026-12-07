@@ -412,6 +412,20 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
     private static native String nativeBadge(int id, int row);
     private static native int nativeGroup(int id, int row);
     private static native String nativeIcon(int id, int row);
+    // cells that draw themselves (viewForCell / attributedValueForCell) and rows of their own heights
+    static native int nativeCellDrawn(int id, int row, int col);
+    static native void nativeCellDraw(int id, int row, int col, Canvas c, int w, int h);
+    private static native int nativeRowHeight(int id, int row);
+    // A column's view: its text, or, for a cell that draws itself, the toolkit drawing the cell.
+    static class UXCellText extends TextView {
+        int tid, row, col;
+        boolean drawn;
+        UXCellText(Context c) { super(c); }
+        @Override protected void onDraw(Canvas canvas) {
+            if (drawn) nativeCellDraw(tid, row, col, canvas, getWidth(), getHeight());
+            else super.onDraw(canvas);
+        }
+    }
     private final boolean outline;
     static final int SL_ROW_H = 44;
     static final int INDENT = 16, ARROW = 24;
@@ -468,6 +482,8 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
         int first = outline ? 1 : 0; // an outline row's child 0 is its arrow
         boolean sl = sourceList();
         int rowH = sl ? SL_ROW_H : ROW_H;
+        int own = nativeRowHeight(id, r);
+        if (own > 0) rowH = own;
         int kids = n + first + (sl ? 1 : 0); // a source-list row's last child is its badge
         android.widget.LinearLayout v = old instanceof android.widget.LinearLayout
                 && ((android.widget.LinearLayout)old).getChildCount() == kids ? (android.widget.LinearLayout)old : null;
@@ -492,7 +508,7 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
                 v.addView(a, new LayoutParams((int)(ARROW * dp), (int)(rowH * dp)));
             }
             for (int c = 0; c < n; c++) {
-                TextView l = new TextView(getContext());
+                TextView l = new UXCellText(getContext());
                 l.setTextColor(0xFF1C1B1F);
                 l.setTextSize(15);
                 l.setSingleLine(true);
@@ -539,9 +555,19 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
             a.setClickable((disc & 1) != 0);
             v.setPadding((int)((8 + nativeLevel(id, r) * INDENT) * dp), 0, 0, 0);
         }
+        v.setMinimumHeight((int)(rowH * dp));
         for (int c = 0; c < n; c++) {
             String t = nativeCell(id, r, c);
-            ((TextView)v.getChildAt(c + first)).setText(t == null ? "" : t);
+            TextView tv = (TextView)v.getChildAt(c + first);
+            tv.setText(t == null ? "" : t);
+            android.view.ViewGroup.LayoutParams lp = tv.getLayoutParams();
+            if (lp != null && lp.height != (int)(rowH * dp)) { lp.height = (int)(rowH * dp); tv.setLayoutParams(lp); }
+            if (tv instanceof UXCellText) {
+                UXCellText ct = (UXCellText)tv;
+                ct.tid = id; ct.row = r; ct.col = c;
+                ct.drawn = nativeCellDrawn(id, r, c) != 0;
+                ct.invalidate();
+            }
         }
         return v;
     }
@@ -571,6 +597,28 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
     // USER's tap (performItemClick: the list's own choice handling, then the click listener)
     public int rowCount() { return adapter.getCount(); }
     public boolean isSelected(int r) { return list.isItemChecked(r); }
+    // tests: a cell as "draw" (it draws itself) or its text, a row's height in dp, and the colour of a
+    // self-drawn cell at (x, y) in dp, drawn into a bitmap of its own
+    public String cellShows(int r, int c) {
+        android.widget.LinearLayout v = (android.widget.LinearLayout)adapter.getView(r, null, list);
+        TextView tv = (TextView)v.getChildAt(c + (outline ? 1 : 0));
+        return tv instanceof UXCellText && ((UXCellText)tv).drawn ? "draw" : tv.getText().toString();
+    }
+    public int rowHeightDp(int r) {
+        android.widget.LinearLayout v = (android.widget.LinearLayout)adapter.getView(r, null, list);
+        return (int)(v.getMinimumHeight() / dp + 0.5f);
+    }
+    public int cellPixel(int r, int c, int x, int y) {
+        android.widget.LinearLayout v = (android.widget.LinearLayout)adapter.getView(r, null, list);
+        TextView tv = (TextView)v.getChildAt(c + (outline ? 1 : 0));
+        int w = Math.max(1, colW(c)), h = (int)(Math.max(1, nativeRowHeight(id, r)) * dp);
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(b);
+        nativeCellDraw(id, r, c, cv, w, h);
+        int px = b.getPixel(Math.min(w - 1, (int)(x * dp)), Math.min(h - 1, (int)(y * dp)));
+        b.recycle();
+        return px & 0xFFFFFF;
+    }
     // tests: a source-list row as "group selectable title|badge|image"
     public String sourceListRow(int r) {
         android.widget.LinearLayout v = (android.widget.LinearLayout)adapter.getView(r, null, list);
