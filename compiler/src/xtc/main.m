@@ -1830,7 +1830,10 @@ static void ctAudit(NSString *irText, NSString *prog, NSString *arch) {
             NSRange p = [rest rangeOfString:@"("];
             cur = p.location == NSNotFound ? nil : [rest substringToIndex:p.location];
         } else if (cur && [[l stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] isEqualToString:@"timing: constant"]) {
-            if ([cur rangeOfString:@"$"].location == NSNotFound) [names addObject:cur];
+            // A SIMD clone (`name$level`) is audited with the function it copies, each once.
+            NSRange dl = [cur rangeOfString:@"$"];
+            NSString *nm = dl.location == NSNotFound ? cur : [cur substringToIndex:dl.location];
+            if (![names containsObject:nm]) [names addObject:nm];
             cur = nil;
         }
     }
@@ -1839,21 +1842,30 @@ static void ctAudit(NSString *irText, NSString *prog, NSString *arch) {
     for (NSString *name in names) {
         NSString *label = wasm ? [NSString stringWithFormat:@"  (func $%@ ", name]
                                : [NSString stringWithFormat:@"%@%@:", ([arch isEqualToString:@"arm64"] || [arch isEqualToString:@"6502"]) ? @"_" : @"", name];
-        NSUInteger at = NSNotFound;
-        for (NSUInteger i = 0; i < lines.count && at == NSNotFound; i++)
-            if (wasm ? [lines[i] hasPrefix:label] : [lines[i] isEqualToString:label]) at = i;
-        if (at == NSNotFound) continue;
         // xt6502 names its blocks `_g__bb_entry:`, global in form but the function's own.
-        NSString *blocks = [[label substringToIndex:label.length - 1] stringByAppendingString:@"__"];
-        for (NSUInteger j = at + 1; j < lines.count; j++) {
-            NSString *raw = lines[j];
-            if (wasm ? [raw hasPrefix:@"  (func "] : (ctAuditGlobalLabel(raw) && ![raw hasPrefix:blocks])) break;
-            NSString *t = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-            if (t.length == 0) continue;
-            unichar c0 = [t characterAtIndex:0];
-            if (c0 == '.' || c0 == '/' || c0 == '#' || c0 == ';' || [t characterAtIndex:t.length - 1] == ':') continue;
-            NSString *kind = ctAuditFor(arch, t);
-            if (kind) fprintf(stderr, "xcc: ct-audit: %s: %s: %s\n", name.UTF8String, kind.UTF8String, t.UTF8String);
+        // x86-64 and win64 emit a function with SIMD clones as a dispatcher at its label
+        // and its bodies at `g$base:` and `g$avx2:` (elsewhere in the file): each is
+        // audited, under its own label, so a clone's vectorised code is listed too.
+        NSString *stem = [label substringToIndex:label.length - 1];
+        NSString *blocks = [stem stringByAppendingString:@"__"];
+        NSString *clones = [stem stringByAppendingString:@"$"];
+        for (NSUInteger at = 0; at < lines.count; at++) {
+            NSString *head = lines[at];
+            NSString *shown = nil;
+            if (wasm ? [head hasPrefix:label] : [head isEqualToString:label]) shown = name;
+            else if (!wasm && [head hasPrefix:clones] && ctAuditGlobalLabel(head))
+                shown = [name stringByAppendingString:[head substringWithRange:NSMakeRange(stem.length, head.length - stem.length - 1)]];
+            if (!shown) continue;
+            for (NSUInteger j = at + 1; j < lines.count; j++) {
+                NSString *raw = lines[j];
+                if (wasm ? [raw hasPrefix:@"  (func "] : (ctAuditGlobalLabel(raw) && ![raw hasPrefix:blocks])) break;
+                NSString *t = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                if (t.length == 0) continue;
+                unichar c0 = [t characterAtIndex:0];
+                if (c0 == '.' || c0 == '/' || c0 == '#' || c0 == ';' || [t characterAtIndex:t.length - 1] == ':') continue;
+                NSString *kind = ctAuditFor(arch, t);
+                if (kind) fprintf(stderr, "xcc: ct-audit: %s: %s: %s\n", shown.UTF8String, kind.UTF8String, t.UTF8String);
+            }
         }
     }
 }

@@ -2517,41 +2517,69 @@ void ctAudit(DriverOptions* d, IRModule* mod, String* prog, string arch)
     if (d.fe().warningSuppressed(String.withCString("ct-audit")))
         return;
     Array* lines = prog.splitOnByte((u8)10);
+    // The functions by their source names. A SIMD clone (`name$level`) is
+    // the optimiser's: its code is audited with the function it copies,
+    // below. By now the x86-64 back end has renamed that function
+    // `name$base` and made `name` its dispatcher, so a clone's name gives
+    // the source's, each listed once.
+    Array* names = new Array();
     for (u32 f = (u32)0; f < mod.funcs().count(); f = f + (u32)1) {
-        IRFunc* fn = (IRFunc*)mod.funcs().get(f);
-        // A SIMD clone (`name$level`) is the optimiser's, not the source's:
-        // the function it copies is the one listed.
-        if (!fn.constantTime() || fn.name().byteIndexOf(String.withCString("$")) != String.notFound())
+        IRFunc* g = (IRFunc*)mod.funcs().get(f);
+        if (!g.constantTime())
             continue;
+        String* nm = g.name();
+        u32 dl = nm.byteIndexOf(String.withCString("$"));
+        if (dl != String.notFound())
+            nm = nm.substringBytes((u32)0, dl);
+        bool seen = false;
+        for (u32 k = (u32)0; k < names.count() && !seen; k = k + (u32)1)
+            seen = ((String*)names.get(k)).equals(nm);
+        if (!seen)
+            names.add((Object*)nm);
+    }
+    for (u32 f = (u32)0; f < names.count(); f = f + (u32)1) {
+        String* fnName = (String*)names.get(f);
         String* a = String.withCString(arch);
         bool wasm = a.equals(String.withCString("wasm32"));
         String* label = String.withCString(wasm ? "  (func $"
                                                 : (a.equals(String.withCString("arm64")) || a.equals(String.withCString("6502")) ? "_" : ""));
-        label.append(fn.name());
+        label.append(fnName);
         label.appendCString(wasm ? " " : ":");
-        u32 at = (u32)$FFFF_FFFF;
-        for (u32 i = (u32)0; i < lines.count() && at == (u32)$FFFF_FFFF; i = i + (u32)1)
-            if (wasm ? ((String*)lines.get(i)).hasPrefix(label) : ((String*)lines.get(i)).equals(label))
-                at = i;
         // xt6502 names its blocks `_g__bb_entry:`, global in form but the
-        // function's own.
-        String* blocks = label.substringBytes((u32)0, label.byteLength() - (u32)1);
+        // function's own. x86-64 and win64 emit a function with SIMD clones
+        // as a dispatcher at its label and its bodies at `g$base:` and
+        // `g$avx2:` (elsewhere in the file): each is audited, under its own
+        // label, so a clone's vectorised code is listed too.
+        String* stem = label.substringBytes((u32)0, label.byteLength() - (u32)1);
+        String* blocks = stem.substringBytes((u32)0, stem.byteLength());
         blocks.appendCString("__");
-        if (at == (u32)$FFFF_FFFF)
-            continue;
-        for (u32 j = at + (u32)1; j < lines.count(); j = j + (u32)1) {
-            String* raw = (String*)lines.get(j);
-            if (wasm ? raw.hasPrefix(String.withCString("  (func ")) : (ctAuditGlobalLabel(raw) && !raw.hasPrefix(blocks)))
-                break;
-            String* t = raw.trimmed();
-            if (t.byteLength() == (u32)0)
+        String* clones = stem.substringBytes((u32)0, stem.byteLength());
+        clones.appendCString("$");
+        for (u32 at = (u32)0; at < lines.count(); at = at + (u32)1) {
+            String* head = (String*)lines.get(at);
+            String* shown = (String*)0;
+            if (wasm ? head.hasPrefix(label) : head.equals(label))
+                shown = fnName;
+            else if (!wasm && head.hasPrefix(clones) && ctAuditGlobalLabel(head)) {
+                shown = fnName.substringBytes((u32)0, fnName.byteLength());
+                shown.append(head.substringBytes(stem.byteLength(), head.byteLength() - stem.byteLength() - (u32)1));
+            }
+            if (shown == (String*)0)
                 continue;
-            u8 c0 = t.byteAt((u32)0);
-            if (c0 == (u8)46 || c0 == (u8)47 || c0 == (u8)35 || c0 == (u8)59 || t.byteAt(t.byteLength() - (u32)1) == (u8)58)
-                continue;   // a directive, a comment, a local label
-            String* kind = ctAuditFor(a, t);
-            if (kind != (String*)0)
-                Stdio.error(String.withFormat("xcc: ct-audit: %s: %s: %s\n", fn.name().cString(), kind.cString(), t.cString()));
+            for (u32 j = at + (u32)1; j < lines.count(); j = j + (u32)1) {
+                String* raw = (String*)lines.get(j);
+                if (wasm ? raw.hasPrefix(String.withCString("  (func ")) : (ctAuditGlobalLabel(raw) && !raw.hasPrefix(blocks)))
+                    break;
+                String* t = raw.trimmed();
+                if (t.byteLength() == (u32)0)
+                    continue;
+                u8 c0 = t.byteAt((u32)0);
+                if (c0 == (u8)46 || c0 == (u8)47 || c0 == (u8)35 || c0 == (u8)59 || t.byteAt(t.byteLength() - (u32)1) == (u8)58)
+                    continue;   // a directive, a comment, a local label
+                String* kind = ctAuditFor(a, t);
+                if (kind != (String*)0)
+                    Stdio.error(String.withFormat("xcc: ct-audit: %s: %s: %s\n", shown.cString(), kind.cString(), t.cString()));
+            }
         }
     }
 }

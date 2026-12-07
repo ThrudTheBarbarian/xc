@@ -67,5 +67,28 @@ for a in arm64 x86_64 win64 m68k 6502 arm9 wasm32; do
         prev=$list
     done
 done
+# x86-64 and win64 emit a function with SIMD clones as a dispatcher at its
+# label and its bodies at `f$base:` and `f$avx2:`: each body must be listed,
+# and the two compilers must list the same. ML-KEM's decapsulation gets clones.
+MK=tests/fixtures/ct_mlkem.xc
+if [ -f $MK ]; then
+    for a in x86_64 win64; do
+        prev=""
+        for C in xcc-xc xcc; do
+            XC=bin/$PLAT/$C
+            [ -x "$XC" ] || continue
+            "$XC" -q -O2 -A $a -H . -Wct-audit -S -o "$W/mk.$C.$a.s" $MK > "$W/mk.$C.$a.err" 2>&1 \
+                || { echo "FAIL ct-audit ($C $a): ct_mlkem does not build"; fail=1; continue; }
+            list=$(grep "^xcc: ct-audit:" "$W/mk.$C.$a.err")
+            if grep -q '^decaps\$base:' "$W/mk.$C.$a.s"; then
+                echo "$list" | grep -q 'ct-audit: decaps\$base: ' || { echo "FAIL ct-audit ($C $a): decaps has clones and decaps\$base is not listed"; fail=1; }
+            fi
+            if [ -n "$prev" ] && [ "$list" != "$prev" ]; then
+                echo "FAIL ct-audit ($a, ct_mlkem): the two compilers' lists differ"; diff <(echo "$prev") <(echo "$list") | head -5 | sed 's/^/    /'; fail=1
+            fi
+            prev=$list
+        done
+    done
+fi
 [ "$fail" = 0 ] && echo "ct-audit: ok"
 exit $fail
