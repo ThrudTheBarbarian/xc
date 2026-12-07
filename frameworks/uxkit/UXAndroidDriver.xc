@@ -67,6 +67,7 @@ void ux_and_set_outline_hooks(pointer level, pointer disclosure, pointer toggle)
 void ux_and_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer group, pointer icon);
 void ux_and_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
 void ux_and_set_table_refresh_hook(pointer fn);
+void ux_and_set_table_swipe_hooks(pointer count, pointer title, pointer color, pointer style, pointer chose);
 void ux_and_set_sheet_hook(pointer fn);
 void ux_and_window_make_sheet(i32 handle, i32 parent, i32 style);
 void ux_and_table_attach_refresh(i32 handle, i32 node);
@@ -314,6 +315,35 @@ void xgAndSheet(i32 handle, i32 what)
     gAndSheetEvent.handle = handle;
     gApp.dispatchEvent(gAndSheetEvent);
     gApp.displayIfNeeded();
+    }
+// A table row's swipe actions: how many, each one's title, colour and style, and the one chosen.
+i32 xgAndSwipeCount(pointer t, i32 row, i32 leading)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 ? tv.nativeSwipeCount(row, leading) : (i32)0;
+    }
+u8* xgAndSwipeTitle(pointer t, i32 row, i32 leading, i32 k)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 ? tv.nativeSwipeTitle(row, leading, k) : (u8*)"";
+    }
+i32 xgAndSwipeColor(pointer t, i32 row, i32 leading, i32 k)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 ? tv.nativeSwipeColor(row, leading, k) : (i32)0;
+    }
+i32 xgAndSwipeStyle(pointer t, i32 row, i32 leading, i32 k)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 ? tv.nativeSwipeStyle(row, leading, k) : (i32)0;
+    }
+void xgAndSwipeChose(pointer t, i32 row, i32 leading, i32 k)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    if (tv != (UXTableView*)0)
+        {
+        tv.nativeSwipeChose(row, leading, k);
+        }
     }
 // The user pulled a table to refresh it.
 void xgAndTableRefresh(pointer tbl)
@@ -682,6 +712,8 @@ class UXAndroidDriver : Object<UXViewDriver>
                                         (pointer)&xgAndTableGroup, (pointer)&xgAndTableIcon);
             ux_and_set_table_cell_hooks((pointer)&xgAndTableCellDrawn, (pointer)&xgAndTableDrawCell, (pointer)&xgAndTableRowHeight);
             ux_and_set_table_refresh_hook((pointer)&xgAndTableRefresh);
+            ux_and_set_table_swipe_hooks((pointer)&xgAndSwipeCount, (pointer)&xgAndSwipeTitle, (pointer)&xgAndSwipeColor,
+                                         (pointer)&xgAndSwipeStyle, (pointer)&xgAndSwipeChose);
             ux_and_set_sheet_hook((pointer)&xgAndSheet);
             ux_and_set_menu_pick((pointer)&xgAndMenuPick);
             }

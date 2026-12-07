@@ -356,6 +356,68 @@ static void n_tbl_cell_draw(JNIEnv *env, jclass c, jint id, jint r, jint col, jo
     gTblDrawCell(p, r, col, (int)(w / gDensity + 0.5f), (int)(h / gDensity + 0.5f));
     gDrawCanvas = was;
 }
+static jobject tableAt(int handle, int node);
+/* swipe actions: how many an edge of a row has, each one's title and colour, and the one chosen */
+typedef int (*sw_count_fn)(void *peer, int row, int leading);
+typedef const char *(*sw_title_fn)(void *peer, int row, int leading, int k);
+typedef int (*sw_int_fn)(void *peer, int row, int leading, int k);
+typedef void (*sw_chose_fn)(void *peer, int row, int leading, int k);
+static sw_count_fn gSwCount;
+static sw_title_fn gSwTitle;
+static sw_int_fn gSwColor;
+static sw_chose_fn gSwChose;
+void ux_and_set_table_swipe_hooks(void *count, void *title, void *color, void *style, void *chose) {
+    (void)style;
+    gSwCount = (sw_count_fn)count; gSwTitle = (sw_title_fn)title; gSwColor = (sw_int_fn)color; gSwChose = (sw_chose_fn)chose;
+}
+static jint n_sw_count(JNIEnv *env, jclass c, jint id, jint r, jint lead) {
+    (void)env; (void)c;
+    void *p = tblPeer(id);
+    return p && gSwCount ? gSwCount(p, r, lead) : 0;
+}
+static jstring n_sw_title(JNIEnv *env, jclass c, jint id, jint r, jint lead, jint k) {
+    (void)c;
+    void *p = tblPeer(id);
+    const char *t = p && gSwTitle ? gSwTitle(p, r, lead, k) : "";
+    return (*env)->NewStringUTF(env, t ? t : "");
+}
+static jint n_sw_color(JNIEnv *env, jclass c, jint id, jint r, jint lead, jint k) {
+    (void)env; (void)c;
+    void *p = tblPeer(id);
+    return p && gSwColor ? gSwColor(p, r, lead, k) : 0;
+}
+static void n_sw_chose(JNIEnv *env, jclass c, jint id, jint r, jint lead, jint k) {
+    (void)env; (void)c;
+    void *p = tblPeer(id);
+    if (p && gSwChose) gSwChose(p, r, lead, k);
+}
+/* Tests: a sideways drag on a row, the actions then showing ("a|b", "" for none), and a tap on one. */
+void ux_and_test_table_swipe(int handle, int node, int row, int dir) {
+    jobject t = tableAt(handle, node);
+    if (!t) return;
+    JNIEnv *env = envNow();
+    (*env)->CallVoidMethod(env, t, (*env)->GetMethodID(env, gTableCls, "testSwipe", "(II)V"), row, dir);
+    check(env, "testSwipe");
+}
+int ux_and_test_table_swipe_showing(int handle, int node, char *out, int cap) {
+    if (cap > 0) out[0] = 0;
+    jobject t = tableAt(handle, node);
+    if (!t) return 0;
+    JNIEnv *env = envNow();
+    jstring s = (jstring)(*env)->CallObjectMethod(env, t, (*env)->GetMethodID(env, gTableCls, "swipeShowing", "()Ljava/lang/String;"));
+    if (!check(env, "swipeShowing") || !s) return 0;
+    const char *u = (*env)->GetStringUTFChars(env, s, NULL);
+    snprintf(out, (size_t)cap, "%s", u ? u : "");
+    (*env)->ReleaseStringUTFChars(env, s, u);
+    return out[0] != 0;
+}
+void ux_and_test_table_swipe_tap(int handle, int node, int k) {
+    jobject t = tableAt(handle, node);
+    if (!t) return;
+    JNIEnv *env = envNow();
+    (*env)->CallVoidMethod(env, t, (*env)->GetMethodID(env, gTableCls, "testSwipeTap", "(I)V"), k);
+    check(env, "testSwipeTap");
+}
 /* pull to refresh: the list tells the toolkit the user pulled */
 typedef void (*tbl_refresh_fn)(void *peer);
 static tbl_refresh_fn gTblRefresh;
@@ -3377,8 +3439,12 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeCellDraw", "(IIILandroid/graphics/Canvas;II)V", (void *)n_tbl_cell_draw },
         { "nativeRowHeight", "(II)I", (void *)n_tbl_row_height },
         { "nativeRefresh", "(I)V", (void *)n_tbl_refresh },
+        { "nativeSwipeCount", "(III)I", (void *)n_sw_count },
+        { "nativeSwipeTitle", "(IIII)Ljava/lang/String;", (void *)n_sw_title },
+        { "nativeSwipeColor", "(IIII)I", (void *)n_sw_color },
+        { "nativeSwipeChose", "(IIII)V", (void *)n_sw_chose },
     };
-    (*env)->RegisterNatives(env, gTableCls, nt, 17);
+    (*env)->RegisterNatives(env, gTableCls, nt, 21);
     static const JNINativeMethod nm[] = { { "nativeMenuPick", "(II)V", (void *)n_menu_pick } };
     (*env)->RegisterNatives(env, gMenuCls, nm, 1);
     static const JNINativeMethod np[] = { { "nativePicked", "(Ljava/lang/String;)V", (void *)n_picked } };

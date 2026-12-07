@@ -2932,6 +2932,30 @@ static void cell_draw_cb(GtkDrawingArea* a, cairo_t* cr, int w, int h, gpointer 
                  GPOINTER_TO_INT(g_object_get_data(G_OBJECT(a), "ux-col")), w, h);
     gCr = was;
     }
+/* A secondary click on a row: the table's swipe actions as a context menu (GTK has no swipe). */
+typedef int (*tbl_rclick_fn)(void* peer, int row, int x, int y);
+static tbl_rclick_fn gTblRClick;
+void ux_gtk_set_table_rclick_hook(void* fn)
+    {
+    gTblRClick = (tbl_rclick_fn)fn;
+    }
+static void tbl_rclick_at(GtkWidget* box, double x, double y)
+    {
+    GtkWidget* cv = g_object_get_data(G_OBJECT(box), "ux-cv");
+    void* peer = cv ? g_object_get_data(G_OBJECT(cv), "ux-peer") : NULL;
+    int handle = cv ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(cv), "ux-handle")) : 0;
+    if (!peer || !gTblRClick || handle <= 0 || handle >= UXGTK_MAXW || !gFix[handle])
+        return;
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
+    if (!gtk_widget_compute_point(box, GTK_WIDGET(gFix[handle]), &in, &out))
+        out = in;
+    gTblRClick(peer, GPOINTER_TO_INT(g_object_get_data(G_OBJECT(box), "ux-row")), (int)out.x, (int)out.y);
+    }
+static void tbl_rclick(GtkGestureClick* g, int n, double x, double y, gpointer ud)
+    {
+    (void)n; (void)ud;
+    tbl_rclick_at(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g)), x, y);
+    }
 static void tbl_setup(GtkSignalListItemFactory* f, GtkListItem* item, gpointer ud)
     {
     (void)ud;
@@ -2957,6 +2981,10 @@ static void tbl_setup(GtkSignalListItemFactory* f, GtkListItem* item, gpointer u
     g_signal_connect(ds, "prepare", G_CALLBACK(tbl_drag_prepare), item);
     g_signal_connect(ds, "drag-begin", G_CALLBACK(row_drag_begin), NULL);
     gtk_widget_add_controller(box, GTK_EVENT_CONTROLLER(ds));
+    GtkGesture* rc = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(rc), GDK_BUTTON_SECONDARY);
+    g_signal_connect(rc, "pressed", G_CALLBACK(tbl_rclick), NULL);
+    gtk_widget_add_controller(box, GTK_EVENT_CONTROLLER(rc));
     }
 static void tbl_bind(GtkSignalListItemFactory* f, GtkListItem* item, gpointer col)
     {
@@ -3055,6 +3083,7 @@ void ux_gtk_make_table(int handle, int node, int x, int y, int w, int h, void* p
     GtkWidget* cv = gtk_column_view_new(sel);
     gtk_column_view_set_show_row_separators(GTK_COLUMN_VIEW(cv), FALSE);
     g_object_set_data(G_OBJECT(cv), "ux-peer", peer);
+    g_object_set_data(G_OBJECT(cv), "ux-handle", GINT_TO_POINTER(handle));
     g_object_set_data(G_OBJECT(cv), "ux-store", store);
     int ncols = gTblCols ? gTblCols(peer) : 1;
     for (int c = 0; c < ncols; c++)
@@ -3442,6 +3471,7 @@ void ux_gtk_make_outline(int handle, int node, int x, int y, int w, int h, void*
     GtkWidget* cv = gtk_column_view_new(sel);
     gtk_column_view_set_show_row_separators(GTK_COLUMN_VIEW(cv), FALSE);
     g_object_set_data(G_OBJECT(cv), "ux-peer", peer);
+    g_object_set_data(G_OBJECT(cv), "ux-handle", GINT_TO_POINTER(handle));
     g_object_set_data(G_OBJECT(cv), "ux-store", root);
     g_object_set_data(G_OBJECT(cv), "ux-handle", GINT_TO_POINTER(handle));
     int ncols = gTblCols ? gTblCols(peer) : 1;
@@ -5085,4 +5115,13 @@ int ux_gtk_test_table_cell_pixel(int handle, int node, int row, int col, int w, 
     unsigned int px = *(unsigned int*)(d + y * stride + x * 4);
     cairo_surface_destroy(sf);
     return (int)(px & 0xFFFFFF);
+    }
+
+/* Tests: a secondary click on a bound row, at (5, 5) in its first cell. */
+void ux_gtk_test_table_rclick(int handle, int node, int row)
+    {
+    GtkColumnView* cv = tbl_view(handle, node);
+    GtkWidget* box = cv ? tbl_bound_cell(cv, row, 0) : NULL;
+    if (box)
+        tbl_rclick_at(box, 5, 5);
     }

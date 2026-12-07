@@ -165,7 +165,8 @@ table.setOnSwipeAction(&self.swiped); // void swiped(UXTableView* t, i32 row, i3
 - iOS: the `UITableView`'s own swipe actions. A destructive action at the edge is taken by a full swipe.
 - macOS: the `NSTableView`'s row actions, shown when the user swipes a row on the trackpad.
 - Where the toolkit draws the table (the web, GEM): a row dragged sideways past 40 px shows that edge's actions as buttons over the row's end. A press on one chooses it, and a press anywhere else puts them away.
-- The native tables on Windows, Linux and Android don't offer them yet.
+- Android: a row dragged sideways past 40 dp shows that edge's actions as coloured buttons in a pop-up over the row's end. A tap on one chooses it.
+- Windows and Linux, which have no swipe: a right click on a row shows its actions as a context menu, the leading edge's first.
 
 ## Changing the data
 

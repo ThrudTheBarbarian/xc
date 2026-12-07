@@ -761,6 +761,64 @@ class UXTableColumn : Object
         {
         self.chooseSwipeAction(row, leading != (i32)0, k);
         }
+    // A secondary click on a row of a native table that has no swipe (Windows, Linux): the row's actions
+    // as a context menu at (x, y) in the window's content, the leading edge's first; true when one was
+    // chosen.  The driver calls it from the table's own right click.
+    bool nativeRowSecondaryClick(i32 row, i32 x, i32 y)
+        {
+        Array<UXSwipeAction>* lead = self.swipeActions(row, true);
+        Array<UXSwipeAction>* trail = self.swipeActions(row, false);
+        i32 nl = lead == (Array<UXSwipeAction>*)0 ? (i32)0 : (i32)lead.count();
+        i32 nt = trail == (Array<UXSwipeAction>*)0 ? (i32)0 : (i32)trail.count();
+        callback f i32(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y) = &gDriver.menuPopUp;
+        if (!f || nl + nt == (i32)0 || owner == (UXViewTree*)0)
+            {
+            return false;
+            }
+        i32 n = nl + nt + (nl > (i32)0 && nt > (i32)0 ? (i32)1 : (i32)0);
+        pointer tbuf = malloc((u32)n * (u32)sizeof(pointer));
+        u8** titles = (u8**)tbuf;
+        i32* flags = new i32[(u32)n];
+        i32 j = (i32)0;
+        for (i32 k = (i32)0; k < nl; k = k + (i32)1)
+            {
+            titles[j] = ((UXSwipeAction* ?)lead.get((u16)k)).title;
+            flags[j] = (i32)0;
+            j = j + (i32)1;
+            }
+        if (nl > (i32)0 && nt > (i32)0)
+            {
+            titles[j] = (u8*)"-";
+            flags[j] = (i32)1; // a separator between the two edges
+            j = j + (i32)1;
+            }
+        for (i32 k = (i32)0; k < nt; k = k + (i32)1)
+            {
+            titles[j] = ((UXSwipeAction* ?)trail.get((u16)k)).title;
+            flags[j] = (i32)0;
+            j = j + (i32)1;
+            }
+        i32 pick = f(owner.winHandle, tbuf, (pointer)flags, n, x, y);
+        free(tbuf);
+        if (pick < (i32)0 || pick >= n)
+            {
+            return false;
+            }
+        if (pick < nl)
+            {
+            self.chooseSwipeAction(row, true, pick);
+            }
+        else
+            {
+            i32 tk = pick - nl - (nl > (i32)0 ? (i32)1 : (i32)0);
+            if (tk < (i32)0)
+                {
+                return false;
+                }
+            self.chooseSwipeAction(row, false, tk);
+            }
+        return true;
+        }
     // The drawn table: a row dragged sideways past 40 px shows that edge's actions as buttons over the
     // row's end; a press on one chooses it, and a press anywhere else in the table puts them away.
     void showSwipeActions(i32 row, bool leading)

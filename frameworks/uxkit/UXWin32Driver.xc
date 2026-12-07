@@ -1826,7 +1826,7 @@ pointer w32SourceListNotify(NMHDR* nh, pointer lp, i32* handled)
 pointer w32TableNotify(NMHDR* nh, pointer lp, i32* handled)
     {
     handled[0] = (i32)0;
-    if (nh.code != (u32)W32_NM_CUSTOMDRAW)
+    if (nh.code != (u32)W32_NM_CUSTOMDRAW && nh.code != (u32)$FFFFFFFB) // NM_RCLICK
         {
         return (pointer)0;
         }
@@ -1840,8 +1840,24 @@ pointer w32TableNotify(NMHDR* nh, pointer lp, i32* handled)
         {
         return (pointer)0;
         }
-    // NMLVCUSTOMDRAW: the stage at 24, the hdc at 32, the item at 56, the sub-item at 88
     u8* b = (u8*)lp;
+    if (nh.code == (u32)$FFFFFFFB)
+        {
+        // a right click (NMITEMACTIVATE: the item at 24, the point in the list at 44): the row's swipe
+        // actions as a context menu, Windows having no swipe
+        i32 row = *((i32*)&b[24]);
+        if (row < (i32)0)
+            {
+            return (pointer)0;
+            }
+        UXRect ab = tv.absoluteFrame();
+        if (tv.nativeRowSecondaryClick(row, (i32)ab.x + *((i32*)&b[44]), (i32)ab.y + *((i32*)&b[48])))
+            {
+            handled[0] = (i32)1;
+            }
+        return (pointer)0;
+        }
+    // NMLVCUSTOMDRAW: the stage at 24, the hdc at 32, the item at 56, the sub-item at 88
     u32 stage = *((u32*)&b[24]);
     handled[0] = (i32)1;
     if (stage == (u32)1) // CDDS_PREPAINT

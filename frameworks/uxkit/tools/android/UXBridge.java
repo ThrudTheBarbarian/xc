@@ -454,6 +454,17 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
     // pull to refresh (UXTableView.setOnRefresh): a drag down from the top of the list past 60 dp,
     // a spinner above the rows while the app refreshes
     private static native void nativeRefresh(int id);
+    // swipe actions (UXTableDataSource.swipeActionsForRow): a row dragged sideways past 40 dp shows its
+    // actions from that edge as coloured buttons in a popup over the row's end; a tap chooses one
+    private static native int nativeSwipeCount(int id, int row, int leading);
+    private static native String nativeSwipeTitle(int id, int row, int leading, int k);
+    private static native int nativeSwipeColor(int id, int row, int leading, int k);
+    private static native void nativeSwipeChose(int id, int row, int leading, int k);
+    private android.widget.PopupWindow swipePop;
+    private android.widget.LinearLayout swipeBar;
+    private float swX = -1, swY;
+    private int swRow = -1;
+    private boolean swiping;
     private android.widget.ProgressBar spinner;
     private boolean refreshOn, refreshing, pulled;
     private float pullY = -1;
@@ -502,8 +513,9 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
         addView(list, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
         list.setOnTouchListener(new View.OnTouchListener() {
             public boolean onTouch(View v, android.view.MotionEvent e) {
-                if (!refreshOn || refreshing) return false;
                 int a = e.getActionMasked();
+                if (swipeTouch(e)) return true;
+                if (!refreshOn || refreshing) return false;
                 if (a == android.view.MotionEvent.ACTION_DOWN) {
                     boolean atTop = list.getFirstVisiblePosition() == 0 &&
                                     (list.getChildCount() == 0 || list.getChildAt(0).getTop() >= 0);
@@ -661,6 +673,92 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
     // USER's tap (performItemClick: the list's own choice handling, then the click listener)
     public int rowCount() { return adapter.getCount(); }
     public boolean isSelected(int r) { return list.isItemChecked(r); }
+    // A sideways drag on a row: past 40 dp, and more sideways than down, it is a swipe (the list does
+    // not see the rest of it); let go, that edge's actions show.
+    private boolean swipeTouch(android.view.MotionEvent e) {
+        int a = e.getActionMasked();
+        if (a == android.view.MotionEvent.ACTION_DOWN) {
+            hideSwipe();
+            swX = e.getX(); swY = e.getY();
+            swRow = list.pointToPosition((int)e.getX(), (int)e.getY());
+            swiping = false;
+            return false;
+        }
+        if (swX < 0 || swRow < 0) return false;
+        float dx = e.getX() - swX, dy = e.getY() - swY;
+        if (a == android.view.MotionEvent.ACTION_MOVE) {
+            if (!swiping && Math.abs(dx) > 40 * dp && Math.abs(dy) < 20 * dp) {
+                swiping = true;
+                android.view.MotionEvent c = android.view.MotionEvent.obtain(e);
+                c.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                list.onTouchEvent(c);
+                c.recycle();
+            }
+            return swiping;
+        }
+        if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) {
+            boolean was = swiping;
+            if (was && a == android.view.MotionEvent.ACTION_UP) showSwipe(swRow, dx > 0);
+            swX = -1; swiping = false;
+            return was;
+        }
+        return false;
+    }
+    private void showSwipe(final int row, boolean leading) {
+        final int lead = leading ? 1 : 0;
+        int n = nativeSwipeCount(id, row, lead);
+        View rv = list.getChildAt(row - list.getFirstVisiblePosition());
+        if (n <= 0 || rv == null) return;
+        swipeBar = new android.widget.LinearLayout(getContext());
+        int bw = (int)(74 * dp);
+        for (int k = 0; k < n; k++) {
+            TextView b = new TextView(getContext());
+            String t = nativeSwipeTitle(id, row, lead, k);
+            b.setText(t == null ? "" : t);
+            b.setTextColor(0xFFFFFFFF);
+            b.setGravity(android.view.Gravity.CENTER);
+            b.setBackgroundColor(0xFF000000 | nativeSwipeColor(id, row, lead, k));
+            final int kk = k;
+            b.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { hideSwipe(); nativeSwipeChose(id, row, lead, kk); }
+            });
+            swipeBar.addView(b, new android.widget.LinearLayout.LayoutParams(bw, rv.getHeight()));
+        }
+        swipePop = new android.widget.PopupWindow(swipeBar, bw * n, rv.getHeight(), true);
+        swipePop.setOutsideTouchable(true);
+        swipePop.showAsDropDown(rv, leading ? 0 : rv.getWidth() - bw * n, -rv.getHeight());
+    }
+    private void hideSwipe() {
+        if (swipePop != null) { swipePop.dismiss(); swipePop = null; swipeBar = null; }
+    }
+    // tests: a sideways drag on row r (dir < 0 left, > 0 right), as the user makes it; the titles of the
+    // actions showing, joined by "|" ("" for none); and a tap on the kth
+    public void testSwipe(int r, int dir) {
+        View rv = list.getChildAt(r - list.getFirstVisiblePosition());
+        if (rv == null) return;
+        long t = android.os.SystemClock.uptimeMillis();
+        float y = rv.getTop() + rv.getHeight() / 2f, x0 = rv.getWidth() / 2f, x1 = x0 + dir * 120 * dp;
+        int[] acts = { android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE,
+                       android.view.MotionEvent.ACTION_MOVE, android.view.MotionEvent.ACTION_UP };
+        float[] xs = { x0, (x0 + x1) / 2, x1, x1 };
+        for (int i = 0; i < acts.length; i++) {
+            android.view.MotionEvent e = android.view.MotionEvent.obtain(t, t + i * 16, acts[i], xs[i], y, 0);
+            list.dispatchTouchEvent(e);
+            e.recycle();
+        }
+    }
+    public String swipeShowing() {
+        if (swipePop == null || !swipePop.isShowing()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < swipeBar.getChildCount(); k++) {
+            if (k > 0) sb.append('|');
+            sb.append(((TextView)swipeBar.getChildAt(k)).getText());
+        }
+        return sb.toString();
+    }
+    public void testSwipeTap(int k) {
+        if (swipeBar != null && k >= 0 && k < swipeBar.getChildCount()) swipeBar.getChildAt(k).performClick();
+    }
     public void setRefreshEnabled(boolean on) { refreshOn = on; }
     public void setRefreshing(boolean on) {
         refreshing = on;
