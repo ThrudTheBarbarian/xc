@@ -53,6 +53,7 @@ void ux_ios_set_nav_popped(pointer fn);
 void ux_ios_set_table_hooks(pointer rows, pointer cell, pointer cols, pointer title, pointer width, pointer multi, pointer selset);
 void ux_ios_make_table(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer peer, i32 outline);
 void ux_ios_set_outline_hooks(pointer level, pointer disclosure, pointer toggle);
+void ux_ios_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer group, pointer icon);
 // The app's menus, from a "more" button (UXMenuEncode's string); a pick comes back as (title, item).
 void ux_ios_set_menu_pick(pointer fn);
 void ux_ios_menu_set(u8* enc);
@@ -265,6 +266,28 @@ void xgIosMenuPick(i32 t, i32 j)
     gApp.displayIfNeeded();
     }
 // An outline's rows: depth, disclosure (bit 0 can open, bit 1 open), and a chevron tap.
+// The source-list look, by row, for an outline (0 for a plain table).
+i32 xgIosTableIsSourceList(pointer tbl)
+    {
+    UXOutlineView* o = (UXOutlineView* ?)(Object*)tbl;
+    return o != (UXOutlineView*)0 ? o.nativeIsSourceList() : (i32)0;
+    }
+u8* xgIosTableBadge(pointer tbl, i32 r)
+    {
+    UXOutlineView* o = (UXOutlineView* ?)(Object*)tbl;
+    return o != (UXOutlineView*)0 ? o.rowBadge(r) : (u8*)0;
+    }
+i32 xgIosTableGroup(pointer tbl, i32 r)
+    {
+    UXOutlineView* o = (UXOutlineView* ?)(Object*)tbl;
+    return o != (UXOutlineView*)0 && o.isGroupRow(r) ? (i32)1 : (i32)0;
+    }
+u8* xgIosTableIcon(pointer tbl, i32 r)
+    {
+    UXOutlineView* o = (UXOutlineView* ?)(Object*)tbl;
+    u8* name = o != (UXOutlineView*)0 ? o.rowIcon(r) : (u8*)0;
+    return name != (u8*)0 ? UXIcon.sfSymbol(name) : (u8*)0;
+    }
 i32 xgIosTableLevel(pointer tbl, i32 r)
     {
     return ((UXTableView* ?)(Object*)tbl).nativeRowLevel(r);
@@ -554,6 +577,8 @@ class UXIosDriver : Object<UXViewDriver>
                                    (pointer)&xgIosTableColTitle, (pointer)&xgIosTableColWidth,
                                    (pointer)&xgIosTableMulti, (pointer)&xgIosTableSelectSet);
             ux_ios_set_outline_hooks((pointer)&xgIosTableLevel, (pointer)&xgIosTableDisclosure, (pointer)&xgIosTableToggle);
+            ux_ios_set_sourcelist_hooks((pointer)&xgIosTableIsSourceList, (pointer)&xgIosTableBadge,
+                                        (pointer)&xgIosTableGroup, (pointer)&xgIosTableIcon);
             ux_ios_set_menu_pick((pointer)&xgIosMenuPick);
             }
         return ux_ios_boot(screenW, screenH) != (i32)0;
