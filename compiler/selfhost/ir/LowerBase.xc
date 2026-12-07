@@ -16025,6 +16025,22 @@ class ClassInfo
             if (mc == 0)
                 continue;
             u32 slot = ((Number*)ci.ivarIndex().get((Hashable*)nm)).asU32();
+            // Its forward header (#636), the two hidden fields before it: the
+            // distance back to this object (the instance's own offset in it)
+            // and the word 0xC000C000, so a retain or release through a
+            // pointer to the inner instance counts this object. A par block's
+            // class has none (addIvarFields).
+            if (ci.decl() == 0 || !ci.decl().hasFlag((u32)NF_PARBLOCK))
+                {
+                IRType* at = IRType.of(ci.agg());
+                IRLayout* lay = at != (IRType*)0 && at.aggId() < _m.layouts().count() ? (IRLayout*)_m.layouts().get(at.aggId()) : (IRLayout*)0;
+                if (lay != (IRLayout*)0 && slot >= (u32)2)
+                    {
+                    String* u32t = String.withCString("U32");
+                    storeThrough(fieldAddr(addr, slot - (u32)2, ptrTo(u32t)), constOfIr((i64)lay.offsetAt(slot), u32t));
+                    storeThrough(fieldAddr(addr, slot - (u32)1, ptrTo(u32t)), constOfIr((i64)3221274624, u32t));
+                    }
+                }
             setUpInstance(fieldAddr(addr, slot, mc.selfPtr()), mc, true);
             }
         }

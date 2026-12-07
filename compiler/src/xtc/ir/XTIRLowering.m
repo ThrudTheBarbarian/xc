@@ -9287,6 +9287,19 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         if (!mc)
             continue;
         NSUInteger slot = ci.ivarFieldIndex[name].unsignedIntegerValue;
+        // Its forward header (#636), the two hidden fields before it: the
+        // distance back to this object (the instance's own offset in it) and
+        // the word 0xC000C000, so a retain or release through a pointer to the
+        // inner instance counts this object. A par block's class has none.
+        if (!self.classDeclsByName[ci.className].isParBlock && slot >= 2)
+            {
+            XTIRType* u32t = [XTIRType u32Type];
+            XTIRType* u32p = [XTIRType ptrToType:u32t window:XTIRWindowUnbanked];
+            [self emitStore:[self emitFieldAddr:addr fieldIndex:slot - 2 resultType:u32p]
+                      value:[self constOfIR:(int64_t)[ci.instanceLayout fieldOffsetAt:slot] type:u32t]];
+            [self emitStore:[self emitFieldAddr:addr fieldIndex:slot - 1 resultType:u32p]
+                      value:[self constOfIR:(int64_t)(int32_t)0xC000C000u type:u32t]];
+            }
         XTIRValue* ma = [self emitFieldAddr:addr fieldIndex:slot resultType:mc.selfPtrType];
         [self setUpInstanceAt:ma class:mc zero:YES];
         }
