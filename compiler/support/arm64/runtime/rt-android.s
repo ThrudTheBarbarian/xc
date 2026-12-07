@@ -2139,7 +2139,7 @@ _xtc_weak_unregister:                   // @_xtc_weak_unregister
 	.type	_xtc_fwd_init,@function
 _xtc_fwd_init:                          // @_xtc_fwd_init
 // %bb.0:
-	mov	w8, #-536870912                 // =0xe0000000
+	mov	w8, #-1073692672                // =0xc000c000
 	sub	w9, w0, w1
 	stp	w9, w8, [x0, #-8]
 	ret
@@ -2155,7 +2155,7 @@ _xtc_fwd_init_n:                        // @_xtc_fwd_init_n
 // %bb.1:
 	mov	x8, xzr
 	sub	w9, w0, w3
-	mov	w10, #-536870912                // =0xe0000000
+	mov	w10, #-1073692672               // =0xc000c000
 .Lrt_BB48_2:                               // =>This Inner Loop Header: Depth=1
 	add	w11, w9, w8
 	add	x12, x0, x8

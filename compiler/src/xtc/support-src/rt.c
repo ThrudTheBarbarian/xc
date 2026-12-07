@@ -384,18 +384,20 @@ static void ***xt_weak_head(void *obj,int make){
 /* An instance held inside another (a class-typed field held by value) or an
    element of an array of instances has an 8-byte header of its own that
    FORWARDS to its owner (#636): the distance back to the owner in bytes (u32
-   at -8) and, where the count is, 0xE0000000. Any count from 0xC0000000 up is
+   at -8) and, where the count is, 0xC000C000. Any count from 0xC0000000 up is
    a forward, a range no live count reaches (an immortal one is 0x40000000, a
-   dying one 0x80000000); 0xE0000000 sits in its middle, so the x86-64 inline
-   paths, which add or subtract first and look after, can move it by a few
-   while threads race and it still reads as a forward, and the distance is
-   apart from it, so such a move never changes where it points. The owner is
+   dying one 0x80000000); the x86-64 inline paths, which add or subtract first
+   and look after, can move it by a few while threads race and it stays in the
+   range, and the distance is apart from it, so such a move never changes
+   where it points. The same word, written natively, is 0xC000 in the 16-bit
+   count at -2 of every other target, little- or big-endian, so one header
+   (two stores the compiler writes) serves them all. The owner is
    the enclosing instance (which may forward again: a chain to the outermost
    one) or the array block. Retain and release through one retain and release
    the outermost owner, so a pointer to an inner instance keeps all of it
    alive. The compiler fills the headers through _xtc_fwd_init /
    _xtc_fwd_init_n as the owner is made. */
-#define XT_RC_FWD     0xE0000000U
+#define XT_RC_FWD     0xC000C000U
 #define XT_RC_IS_FWD(c) (((c)>>30)==3U)
 static uint8_t* xt_fwd_owner(uint8_t* p){
     for(int i=0;i<256;i++){uint32_t c=__atomic_load_n((uint32_t*)(p-XT_RC_BYTES),__ATOMIC_RELAXED);

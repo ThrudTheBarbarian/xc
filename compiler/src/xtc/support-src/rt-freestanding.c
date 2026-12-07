@@ -1432,11 +1432,10 @@ static void*** xt_weak_head(void* obj, int make)
 /* An instance held inside another (a class-typed field held by value) or an
    element of an array of instances has an 8-byte header of its own that
    FORWARDS to its owner (#636): the distance back to the owner in bytes (u32
-   at -8) and, where the count is, 0xE0000000. Any count from 0xC0000000 up is
-   a forward; 0xE0000000 sits in the middle of that range, so the inline paths
-   that add or subtract first can move it by a few while threads race, and the
-   distance is apart from it. As rt.c. */
-#define XT_RC_FWD 0xE0000000U
+   at -8) and, where the count is, 0xC000C000. Any count from 0xC0000000 up is
+   a forward, so the inline paths that add or subtract first can move it by a
+   few while threads race, and the distance is apart from it. As rt.c. */
+#define XT_RC_FWD 0xC000C000U
 #define XT_RC_IS_FWD(c) (((c) >> 30) == 3U)
 static uint8_t* xt_fwd_owner(uint8_t* p)
     {

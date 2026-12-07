@@ -52,6 +52,7 @@ _obj_retain:
 
     ; tmp = ptr - 2 (refcount-lo byte lives two bytes behind the
     ; payload; refcount-hi at ptr-1 = tmp+1, reached via Y=1).
+_or_tmp:
     SEC
     LDA _obj_ptr
     SBC #$02
@@ -59,6 +60,36 @@ _obj_retain:
     LDA _obj_ptr+1
     SBC #$00
     STA {{zp.tmp}}+1
+    ; A count of exactly $C000 forwards to an owner (#636): an instance held
+    ; inside another, or an array element, whose 8-byte header holds the
+    ; distance back to the owner at ptr-8 (lo/hi; the owner is in the same
+    ; bank). The object becomes the owner and the count is looked at again,
+    ; so the owner is the one counted.
+    LDY #$01
+    LDA ({{zp.tmp}}),Y
+    CMP #$C0
+    BNE _or_live
+    DEY
+    LDA ({{zp.tmp}}),Y
+    BNE _or_live
+    SEC                            ; tmp = ptr - 8 (the distance)
+    LDA {{zp.tmp}}
+    SBC #$06
+    STA {{zp.tmp}}
+    LDA {{zp.tmp}}+1
+    SBC #$00
+    STA {{zp.tmp}}+1
+    SEC                            ; ptr -= distance
+    LDY #$00
+    LDA _obj_ptr
+    SBC ({{zp.tmp}}),Y
+    STA _obj_ptr
+    INY
+    LDA _obj_ptr+1
+    SBC ({{zp.tmp}}),Y
+    STA _obj_ptr+1
+    JMP _or_tmp
+_or_live:
 
     ; Refcount ZERO means the object is being DESTROYED: _obj_decref has
     ; already taken it to 0 and the caller is running dealloc. Retaining it
@@ -134,6 +165,7 @@ _obj_decref:
     JSR _heap_select_bank          ; switch to object's bank
 
     ; tmp = ptr - 2 (refcount-lo address).
+_od_tmp:
     SEC
     LDA _obj_ptr
     SBC #$02
@@ -141,6 +173,36 @@ _obj_decref:
     LDA _obj_ptr+1
     SBC #$00
     STA {{zp.tmp}}+1
+    ; A count of exactly $C000 forwards to an owner (#636): an instance held
+    ; inside another, or an array element, whose 8-byte header holds the
+    ; distance back to the owner at ptr-8 (lo/hi; the owner is in the same
+    ; bank). The object becomes the owner and the count is looked at again,
+    ; so the owner is the one counted.
+    LDY #$01
+    LDA ({{zp.tmp}}),Y
+    CMP #$C0
+    BNE _od_live
+    DEY
+    LDA ({{zp.tmp}}),Y
+    BNE _od_live
+    SEC                            ; tmp = ptr - 8 (the distance)
+    LDA {{zp.tmp}}
+    SBC #$06
+    STA {{zp.tmp}}
+    LDA {{zp.tmp}}+1
+    SBC #$00
+    STA {{zp.tmp}}+1
+    SEC                            ; ptr -= distance
+    LDY #$00
+    LDA _obj_ptr
+    SBC ({{zp.tmp}}),Y
+    STA _obj_ptr
+    INY
+    LDA _obj_ptr+1
+    SBC ({{zp.tmp}}),Y
+    STA _obj_ptr+1
+    JMP _od_tmp
+_od_live:
 
     ; Guard against double-release: if both refcount bytes are zero
     ; leave them alone (don't wrap to $FFFF and leak the block).

@@ -2358,7 +2358,7 @@ __xtc_fwd_init:                         ; @_xtc_fwd_init
 	.cfi_startproc
 ; %bb.0:
 	sub	w8, w0, w1
-	mov	w9, #-536870912                 ; =0xe0000000
+	mov	w9, #-1073692672                ; =0xc000c000
 	stp	w8, w9, [x0, #-8]
 	ret
 	.cfi_endproc
@@ -2372,7 +2372,7 @@ __xtc_fwd_init_n:                       ; @_xtc_fwd_init_n
 ; %bb.1:
 	sub	x8, x0, #4
 	sub	w9, w0, w3
-	mov	w10, #-536870912                ; =0xe0000000
+	mov	w10, #-1073692672               ; =0xc000c000
 LBB48_2:                                ; =>This Inner Loop Header: Depth=1
 	stp	w9, w10, [x8, #-4]
 	add	x8, x8, x2

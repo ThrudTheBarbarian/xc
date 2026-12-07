@@ -3748,7 +3748,7 @@ class Wasm32
 
         // Forward headers (#636): an instance held inside another, or an
         // element of an array of instances, has an 8-byte header: the
-        // distance back to its owner in bytes (i32 at -8) and 0xE0000000
+        // distance back to its owner in bytes (i32 at -8) and 0xC000C000
         // where a count is (-4); any count from 0xC0000000 up is a forward. The
         // owner may forward again: a chain. Retain and release through one
         // retain and release the outermost owner. As the reference.
@@ -3765,7 +3765,7 @@ class Wasm32
             "    local.get $p\n    i32.const 8\n    i32.sub\n"
             "    local.get $p\n    local.get $o\n    i32.sub\n    i32.store\n"
             "    local.get $p\n    i32.const 4\n    i32.sub\n"
-            "    i32.const -536870912\n    i32.store\n  )\n"
+            "    i32.const -1073692672\n    i32.store\n  )\n"
             "  (func $_xtc_fwd_init_n%s (param $f i32) (param $n i64) (param $s i64) (param $o i32)\n"
             "    block $done\n    loop $each\n"
             "    local.get $n\n    i64.eqz\n    br_if $done\n"

@@ -308,11 +308,10 @@ _xtc_fwd_init:
 	@ args = 0, pretend = 0, frame = 0
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
-	mov	r2, #0
-	sub	r1, r0, r1
 	mov	r3, #49152
+	sub	r1, r0, r1
 	str	r1, [r0, #-8]
-	strh	r2, [r0, #-4]	@ movhi
+	strh	r3, [r0, #-4]	@ movhi
 	strh	r3, [r0, #-2]	@ movhi
 	bx	lr
 	.size	_xtc_fwd_init, .-_xtc_fwd_init
@@ -324,27 +323,26 @@ _xtc_fwd_init:
 _xtc_fwd_init_n:
 	@ args = 12, pretend = 0, frame = 0
 	@ frame_needed = 0, uses_anonymous_args = 0
-	push	{r4, r5, r6, r7, lr}
+	push	{r4, r5, r6, lr}
 	orrs	r1, r2, r3
-	ldr	r5, [sp, #20]
-	ldr	r4, [sp, #28]
-	popeq	{r4, r5, r6, r7, pc}
+	ldr	r6, [sp, #16]
+	ldr	r5, [sp, #24]
+	popeq	{r4, r5, r6, pc}
 	mov	r1, #0
-	mov	r6, #49152
+	mov	lr, #49152
 	mov	ip, r1
-	mov	r7, r1
 .L77:
 	adds	r1, r1, #1
-	sub	lr, r0, r4
+	sub	r4, r0, r5
 	adc	ip, ip, #0
-	str	lr, [r0, #-8]
+	str	r4, [r0, #-8]
 	cmp	r3, ip
 	cmpeq	r2, r1
-	strh	r7, [r0, #-4]	@ movhi
-	strh	r6, [r0, #-2]	@ movhi
-	add	r0, r0, r5
+	strh	lr, [r0, #-4]	@ movhi
+	strh	lr, [r0, #-2]	@ movhi
+	add	r0, r0, r6
 	bne	.L77
-	pop	{r4, r5, r6, r7, pc}
+	pop	{r4, r5, r6, pc}
 	.size	_xtc_fwd_init_n, .-_xtc_fwd_init_n
 	.align	2
 	.global	_xtc_retain_fwd

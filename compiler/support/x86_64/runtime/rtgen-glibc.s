@@ -4059,7 +4059,7 @@ _xtc_fwd_init:                          # @_xtc_fwd_init
 	mov	eax, edi
 	sub	eax, esi
 	mov	dword ptr [rdi - 8], eax
-	mov	dword ptr [rdi - 4], -536870912
+	mov	dword ptr [rdi - 4], -1073692672
 	ret
 .Lfunc_end64:
 	.size	_xtc_fwd_init, .Lfunc_end64-_xtc_fwd_init
@@ -4079,7 +4079,7 @@ _xtc_fwd_init_n:                        # @_xtc_fwd_init_n
 .LBB65_2:                               # =>This Inner Loop Header: Depth=1
 	lea	r8d, [rax + rcx]
 	mov	dword ptr [rdi + rcx - 8], r8d
-	mov	dword ptr [rdi + rcx - 4], -536870912
+	mov	dword ptr [rdi + rcx - 4], -1073692672
 	add	rcx, rdx
 	dec	rsi
 	jne	.LBB65_2

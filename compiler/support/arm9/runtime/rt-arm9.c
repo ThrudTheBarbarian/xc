@@ -158,9 +158,12 @@ static uint8_t* xt_fwd_owner(uint8_t* p)
 void _xtc_fwd_init(void* p, void* owner)
     {
     uint8_t* q = (uint8_t*)p;
-    *(uint32_t*)(q - 8) = (uint32_t)(q - (uint8_t*)owner);
-    *(uint16_t*)(q - 4) = 0;
-    *(uint16_t*)(q - 2) = 0xC000u;
+    /* Every target's one header word, 0xC000C000 (0xC000 at -2), as two
+       halves, and volatile: merged, gcc makes one stmdb of the pair and a
+       movt for the word, neither of which the in-house assembler takes. */
+    *(volatile uint32_t*)(q - 8) = (uint32_t)(q - (uint8_t*)owner);
+    *(volatile uint16_t*)(q - 4) = 0xC000u;
+    *(volatile uint16_t*)(q - 2) = 0xC000u;
     }
 void _xtc_fwd_init_n(void* first, uint64_t count, uint64_t stride, void* owner)
     {

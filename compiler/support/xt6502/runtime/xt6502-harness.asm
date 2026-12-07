@@ -217,6 +217,8 @@ __xtc_release:
     STY $92                  ; save bank
     JSR _obj_decref          ; decrement refcount (A:X:Y still = ptr; $83-safe)
     BCC rel_done             ; carry clear → still referenced; $83 untouched
+    STA $90                  ; the block to free: the owner, when the count
+    STX $91                  ; forwarded to one (#636); else ptr unchanged
     INC $95                  ; diagnostic: bump 8-bit counter
     ; Preserve the caller's data-bank selector ($83) across the descriptor
     ; read + dispatch + free below. The shipping ARC runtime is $83-neutral;

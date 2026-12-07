@@ -2890,7 +2890,7 @@ _xtc_fwd_init:                          # @_xtc_fwd_init
 	mov	eax, ecx
 	sub	eax, edx
 	mov	dword ptr [rcx - 8], eax
-	mov	dword ptr [rcx - 4], -536870912
+	mov	dword ptr [rcx - 4], -1073692672
 	ret
                                         # -- End function
 	.def	_xtc_fwd_init_n;
@@ -2911,7 +2911,7 @@ _xtc_fwd_init_n:                        # @_xtc_fwd_init_n
 .LBB60_2:                               # =>This Inner Loop Header: Depth=1
 	lea	r10d, [rax + r9]
 	mov	dword ptr [rcx + r9 - 8], r10d
-	mov	dword ptr [rcx + r9 - 4], -536870912
+	mov	dword ptr [rcx + r9 - 4], -1073692672
 	add	r9, r8
 	dec	rdx
 	jne	.LBB60_2
