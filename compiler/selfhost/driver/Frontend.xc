@@ -176,6 +176,8 @@ class FeOptions
         suppressWarning(String.withCString("par-auto"));
         // par-fields too (-Wpar-fields, #146): a report, not a problem.
         suppressWarning(String.withCString("par-fields"));
+        // ct-audit too (-Wct-audit, #1040): a review list, not a problem.
+        suppressWarning(String.withCString("ct-audit"));
         }
 
     String* input(void)

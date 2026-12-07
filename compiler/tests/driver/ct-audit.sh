@@ -1,0 +1,62 @@
+#!/bin/bash
+# ct-audit.sh — -Wct-audit lists each conditional branch and each memory
+# access at a computed index left in a `:constantTime` function's final code
+# (#1040, rule 7), on arm64 and x86-64. A pure select leaves nothing; a
+# ternary whose arm loads keeps its branch; a table lookup by a secret index
+# is a computed-index access; a plain function is never listed; without the
+# option nothing is printed. Both compilers' lists must be the same.
+#
+#   bash tests/driver/ct-audit.sh
+set -u
+cd "$(dirname "$0")/../.." || exit 1
+PLAT=$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+fail=0
+cat > "$W/au.xc" <<'XC'
+#import "Stdio.xc"
+u8 sbox[16] = { 99, 124, 119, 123, 242, 107, 111, 197, 48, 1, 103, 43, 254, 215, 171, 118 };
+u32 pick(u32 a, u32 b, u32 k) : constantTime
+{
+    return k > (u32)2 ? a ^ b : a + b;
+}
+i32 guarded(i32* p, u32 k) : constantTime
+{
+    return p != (i32*)0 ? p[0] + (i32)k : -1;
+}
+u32 lookup(u32 x) : constantTime
+{
+    return (u32)sbox[x & (u32)15];
+}
+u32 plainLookup(u32 x)
+{
+    return (u32)sbox[x & (u32)15];
+}
+i32 main(void)
+{
+    i32 v = 5;
+    Stdio.printf("%u %d %u %u\n", pick((u32)3, (u32)5, (u32)7), guarded(&v, (u32)2), lookup((u32)9), plainLookup((u32)9));
+    return 0;
+}
+XC
+for a in arm64 x86_64; do
+    prev=""
+    for C in xcc-xc xcc; do
+        XC=bin/$PLAT/$C
+        [ -x "$XC" ] || continue
+        "$XC" -q -O2 -A $a -H . -Wct-audit -S -o "$W/$C.$a.s" "$W/au.xc" > "$W/$C.$a.err" 2>&1 \
+            || { echo "FAIL ct-audit ($C $a): does not build: $(head -c 200 "$W/$C.$a.err")"; fail=1; continue; }
+        list=$(grep "^xcc: ct-audit:" "$W/$C.$a.err")
+        echo "$list" | grep -q "ct-audit: pick:" && { echo "FAIL ct-audit ($C $a): the pure select is listed"; echo "$list" | sed 's/^/    /'; fail=1; }
+        echo "$list" | grep -q "ct-audit: guarded: conditional branch" || { echo "FAIL ct-audit ($C $a): the guarded ternary's branch is not listed"; echo "$list" | sed 's/^/    /'; fail=1; }
+        echo "$list" | grep -q "ct-audit: lookup: memory access at a computed index" || { echo "FAIL ct-audit ($C $a): the table lookup is not listed"; echo "$list" | sed 's/^/    /'; fail=1; }
+        echo "$list" | grep -q "plainLookup" && { echo "FAIL ct-audit ($C $a): a plain function is listed"; fail=1; }
+        "$XC" -q -O2 -A $a -H . -S -o "$W/q.s" "$W/au.xc" > "$W/q.err" 2>&1
+        grep -q "ct-audit" "$W/q.err" && { echo "FAIL ct-audit ($C $a): listed without -Wct-audit"; fail=1; }
+        if [ -n "$prev" ] && [ "$list" != "$prev" ]; then
+            echo "FAIL ct-audit ($a): the two compilers' lists differ:"; diff <(echo "$prev") <(echo "$list") | sed 's/^/    /'; fail=1
+        fi
+        prev=$list
+    done
+done
+[ "$fail" = 0 ] && echo "ct-audit: ok"
+exit $fail
