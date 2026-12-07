@@ -22,6 +22,7 @@
 #import "AttributedString.xc"
 #import "UndoManager.xc"
 #import "Range.xc"
+#import "UXHTMLText.xc" // the content as HTML, and HTML as content
 #import "Map.xc"
 #import "Number.xc"
 #import "UXPasteboard.xc"
@@ -135,6 +136,18 @@ class UXTextView : UXView
     AttributedString* attributedText(void)
         {
         return model.copy();
+        }
+
+    // The content as HTML (UXHTMLText): a message's text/html part.  Text at the view's own size and
+    // ink is written without a size or colour.
+    String* htmlText(void)
+        {
+        return UXHTMLText.fromAttributed(model, baseSize);
+        }
+    // HTML as the content (UXHTMLText.toAttributed): its text and styles, nothing fetched or run.
+    void setHTMLText(u8* html)
+        {
+        self.setAttributedText(UXHTMLText.toAttributed(html));
         }
 
     String* text(void)

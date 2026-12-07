@@ -58,7 +58,7 @@ for (u32 k = 0; k < as.runCount(); k = k + 1)
 
 ## Topics
 
-[setAttributedText](#setattributedtext) · [setText](#settext) · [attributedText](#attributedtext) · [text](#text) · [length](#length) · [selectedRange](#selectedrange) · [setSelectedRange](#setselectedrange) · [focus](#focus) · [insertText](#inserttext) · [toggleBold](#togglebold--toggleitalic--toggleunderline) · [toggleItalic](#togglebold--toggleitalic--toggleunderline) · [toggleUnderline](#togglebold--toggleitalic--toggleunderline) · [setColor](#setcolor) · [setFontSize](#setfontsize) · [setAlignment](#setalignment) · [selectionStyle](#selectionstyle) · [setBackgroundColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setInk](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setCaretColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setSelectionColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setDefaultFontSize](#setdefaultfontsize) · [setMonospace](#setmonospace) · [undo](#undo--redo) · [redo](#undo--redo) · [canUndo](#canundo--canredo) · [canRedo](#canundo--canredo) · [delegate](#delegate)
+[setAttributedText](#setattributedtext) · [setText](#settext) · [attributedText](#attributedtext) · [text](#text) · [htmlText](#htmltext--sethtmltext) · [setHTMLText](#htmltext--sethtmltext) · [length](#length) · [selectedRange](#selectedrange) · [setSelectedRange](#setselectedrange) · [focus](#focus) · [insertText](#inserttext) · [toggleBold](#togglebold--toggleitalic--toggleunderline) · [toggleItalic](#togglebold--toggleitalic--toggleunderline) · [toggleUnderline](#togglebold--toggleitalic--toggleunderline) · [setColor](#setcolor) · [setFontSize](#setfontsize) · [setAlignment](#setalignment) · [selectionStyle](#selectionstyle) · [setBackgroundColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setInk](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setCaretColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setSelectionColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setDefaultFontSize](#setdefaultfontsize) · [setMonospace](#setmonospace) · [undo](#undo--redo) · [redo](#undo--redo) · [canUndo](#canundo--canredo) · [canRedo](#canundo--canredo) · [delegate](#delegate)
 
 ### setAttributedText
 
@@ -92,6 +92,19 @@ String* text(void)
 ```
 
 The content's text, without its styles.
+
+### htmlText / setHTMLText
+
+```c
+String* htmlText(void)
+void    setHTMLText(u8* html)
+```
+
+The content as HTML, and HTML as the content, through
+[`UXHTMLText`](/compiler/api/uxkit/uxhtmltext/). A mail client writes a
+message's text/html part with `htmlText`, and shows the message it replies to
+with `setHTMLText`. Text at the view's own size and ink is written without a size
+or a colour, so the reader's defaults show it.
 
 ### length
 
