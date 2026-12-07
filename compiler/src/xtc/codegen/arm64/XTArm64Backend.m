@@ -32,6 +32,7 @@
 
 // The module's stack-canary check labels, numbered from 1 (reset per module).
 static NSUInteger sArm64CanaryN = 0;
+static NSUInteger sArm64DitN = 0;     // the DIT guards' label numbers (#1040)
 // Loop heads aligned to 2^n bytes, 0 none: the target row's loop-align (5 on
 // Apple's cores), from --loop-align.
 static NSUInteger sArm64LoopAlign = 0;
@@ -83,6 +84,7 @@ static BOOL sArm64MatMulSelect = NO;  // the row's matrix kernels choose at run 
 // stows it here, and each `return` writes the struct through it. 0 = none.
 @property (nonatomic) NSUInteger sretSaveOffset;
 @property (nonatomic) NSUInteger canaryOff;   // the stack canary's slot, or 0 when the frame has none
+@property (nonatomic) NSUInteger ditOff;      // a `:constantTime` function's saved DIT slot, or 0 (#1040)
 // AAPCS outgoing-stack-argument area, reserved at the BOTTOM of the frame
 // ([sp, #0 .. maxOutStack)) for calls that pass more than 8 GP / 8 FP arguments.
 // 0 for any function that makes no such call — then the frame is byte-identical
@@ -1665,6 +1667,13 @@ static NSString *xtArm64MatMulTiles(BOOL select) {
             ctx.canaryOff = cur;
             cur += 16;
         }
+    }
+    // A `:constantTime` function saves the caller's DIT here (#1040, rule 6).
+    ctx.ditOff = 0;
+    if (ctx.fn.constantTime) {
+        cur = (cur + 7) & ~(NSUInteger)7;
+        ctx.ditOff = cur;
+        cur += 8;
     }
     ctx.valueSlotEnd = cur;                   // save area (if any) starts here
     NSUInteger bytes = (cur + 15) & ~(NSUInteger)15;   // round up to 16
@@ -7251,6 +7260,16 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                 [ctx.out appendString:@"    bl ___xt_stack_fail\n"];
                 [ctx.out appendFormat:@"L%@_canary_%lu:\n", ctx.fn.name, (unsigned long)sArm64CanaryN];
             }
+            // The caller's DIT back (#1040, rule 6). As the port.
+            if (ctx.ditOff) {
+                sArm64DitN++;
+                [ctx.out appendString:@"    adrp x16, ___xt_has_dit@PAGE\n"];
+                [ctx.out appendString:@"    ldrb w16, [x16, ___xt_has_dit@PAGEOFF]\n"];
+                [ctx.out appendFormat:@"    cbz w16, L%@_dit_%lu\n", ctx.fn.name, (unsigned long)sArm64DitN];
+                [ctx.out appendFormat:@"    ldr x16, %@\n", [self spMemForOff:ctx.ditOff reg:@"x17" ctx:ctx]];
+                [ctx.out appendString:@"    msr DIT, x16\n"];
+                [ctx.out appendFormat:@"L%@_dit_%lu:\n", ctx.fn.name, (unsigned long)sArm64DitN];
+            }
             // Reload the callee-saved registers. This must come AFTER the
             // return value is read (it may itself be homed in one of these
             // registers) and BEFORE the frame teardown.
@@ -10703,6 +10722,18 @@ static BOOL vecPhiInLive(XTIRFunction* fn, XTIRInsn* p, NSUInteger h, XTIRValueI
         [out appendString:@"    adrp x16, ___xt_stack_guard@PAGE\n"];
         [out appendString:@"    ldr x16, [x16, ___xt_stack_guard@PAGEOFF]\n"];
         [out appendFormat:@"    str x16, %@\n", [self spMemForOff:ctx.canaryOff reg:@"x16" ctx:ctx]];
+    }
+    // FEAT_DIT for a `:constantTime` function (#1040, rule 6): where the CPU
+    // has it, save the caller's DIT and set it. As the port.
+    if (ctx.ditOff) {
+        sArm64DitN++;
+        [out appendString:@"    adrp x16, ___xt_has_dit@PAGE\n"];
+        [out appendString:@"    ldrb w16, [x16, ___xt_has_dit@PAGEOFF]\n"];
+        [out appendFormat:@"    cbz w16, L%@_dit_%lu\n", ctx.fn.name, (unsigned long)sArm64DitN];
+        [out appendString:@"    mrs x16, DIT\n"];
+        [out appendFormat:@"    str x16, %@\n", [self spMemForOff:ctx.ditOff reg:@"x17" ctx:ctx]];
+        [out appendString:@"    msr DIT, #1\n"];
+        [out appendFormat:@"L%@_dit_%lu:\n", ctx.fn.name, (unsigned long)sArm64DitN];
     }
 
     // Spill parameters into their stack slots. The last param is the

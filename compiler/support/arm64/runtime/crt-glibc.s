@@ -59,6 +59,7 @@ xtc_glibc_main:
     stp x0, x1, [sp, #16]               // argc, argv, envp: kept across the calls
     str x2, [sp, #32]
     bl _xt_stack_guard_init             // the stack canary's guard word, first
+    bl _xt_dit_init                     // FEAT_DIT, for :constantTime functions (#1040)
     ldp x0, x1, [sp, #16]
     bl _xt_set_args
     ldp x0, x1, [sp, #16]               // reloaded: no callee keeps x0-x2

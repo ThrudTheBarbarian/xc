@@ -43,6 +43,7 @@ _xtc_start:
     mov x29, sp
     stp x0, x1, [sp, #16]               // argc, argv: kept across the calls
     bl __xt_stack_guard_init            // the stack canary's guard word, first
+    bl __xt_dit_init                    // FEAT_DIT, for :constantTime functions (#1040)
     ldp x0, x1, [sp, #16]
     bl __xt_set_args
     ldp x0, x1, [sp, #16]               // reloaded: no callee keeps x0/x1

@@ -547,6 +547,22 @@ static int xt_cpu_fp16(void){
     return (h & (1UL << 9)) && (h & (1UL << 10));     /* HWCAP_FPHP, HWCAP_ASIMDHP */
 #endif
 }
+/* FEAT_DIT, data independent timing (#1040, rule 6): a `:constantTime`
+   function's prologue sets PSTATE.DIT where this byte says the CPU has it
+   (writing DIT without the feature faults), and its epilogue puts the
+   caller's back. Every arm64 crt calls _xt_dit_init at start, after the
+   stack guard. Hidden, as __xt_stack_guard is. */
+#if defined(__aarch64__)
+__attribute__((visibility("hidden"))) unsigned char __xt_has_dit;
+void _xt_dit_init(void){
+#ifdef __APPLE__
+    int v = 0; size_t n = sizeof v;
+    if (sysctlbyname("hw.optional.arm.FEAT_DIT", &v, &n, 0, 0) == 0 && v) __xt_has_dit = 1;
+#else
+    if (getauxval(16) & (1UL << 24)) __xt_has_dit = 1;  /* AT_HWCAP, HWCAP_DIT */
+#endif
+}
+#endif
 void _xt_simd_select(void **table, uint32_t n){
     int has = xt_cpu_fp16(), lvl = has;
     const char *want = getenv("XC_SIMD");

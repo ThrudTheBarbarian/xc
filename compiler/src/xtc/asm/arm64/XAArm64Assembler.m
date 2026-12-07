@@ -492,6 +492,27 @@ static int xaSveMem(NSString *s, int *rn, int *rm, int *lsl) {
 }
 static int xaEncodeSME(NSString *mn, NSArray<NSString *> *ops, uint32_t *out, NSError **error) {
     #define SMEBAD(...) do { if (error) *error = asmErr(__VA_ARGS__); return -1; } while (0)
+    // `mrs Xt, DIT`, `msr DIT, Xt`, `msr DIT, #0|1`: FEAT_DIT, which a
+    // `:constantTime` function sets (#1040, rule 6). As the port.
+    if (ops.count == 2 && ([mn isEqualToString:@"mrs"] || [mn isEqualToString:@"msr"])) {
+        BOOL rd = [mn isEqualToString:@"mrs"];
+        NSString *sr = [[ops[rd ? 1 : 0] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] lowercaseString];
+        if ([sr isEqualToString:@"dit"]) {
+            NSString *o = [ops[rd ? 0 : 1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+            if (!rd && [o hasPrefix:@"#"]) {
+                NSString *v = [[o substringFromIndex:1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                if ([v isEqualToString:@"0"] || [v isEqualToString:@"1"]) {
+                    *out = 0xD503405Fu | ((uint32_t)([v isEqualToString:@"1"] ? 1 : 0) << 8);
+                    return 1;
+                }
+                SMEBAD(@"%@: DIT takes #0 or #1", mn);
+            }
+            int r; BOOL is64, isSP;
+            if (!parseReg(o, &r, &is64, &isSP) || !is64 || isSP) SMEBAD(@"%@: DIT moves through an x register", mn);
+            *out = (rd ? 0xD53B42A0u : 0xD51B42A0u) | (uint32_t)r;
+            return 1;
+        }
+    }
     if ([mn isEqualToString:@"smstart"] || [mn isEqualToString:@"smstop"]) {
         // msr svcr: CRm = (sm|za mask)<<1 | on
         int on = [mn isEqualToString:@"smstart"];

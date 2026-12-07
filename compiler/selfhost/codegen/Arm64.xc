@@ -183,6 +183,8 @@ class Arm64
         _frame = (u32)0;
         _canaryOff = (u32)0;
         _canaryN = (u32)0;
+        _ditOff = (u32)0;
+        _ditN = (u32)0;
         _maxOutStack = (u32)0;
         _aapcs64Abi = false;      // Darwin's deviations unless told otherwise
         _lseAtomics = true;       // Apple Silicon always has them
@@ -1566,6 +1568,8 @@ class Arm64
     u32 _saveAreaOffset;
     u32 _canaryOff;     // the stack canary's slot, or 0 when the frame has none
     u32 _canaryN;       // the next check's label number
+    u32 _ditOff;        // a `:constantTime` function's saved PSTATE.DIT slot, or 0 (#1040)
+    u32 _ditN;          // the next DIT guard's label number
     String* _fnName;    // the function being emitted, for its labels
 
     // The frame byte range a taken address could reach; [lo, hi). Outside it, a
@@ -1690,6 +1694,22 @@ class Arm64
             _out.appendCString("    adrp x16, ___xt_stack_guard@PAGE\n");
             _out.appendCString("    ldr x16, [x16, ___xt_stack_guard@PAGEOFF]\n");
             _out.appendFormat("    str x16, %s\n", spMemForOff(_canaryOff, String.withCString("x16")).cString());
+            }
+        // FEAT_DIT, data independent timing, for a `:constantTime` function
+        // (#1040, rule 6): where the CPU has it (the runtime's start sets
+        // __xt_has_dit), the caller's DIT is saved and DIT set. The test is on
+        // the CPU, not on data. x16 and x17 are free until the parameters are
+        // spilled. As the reference.
+        if (_ditOff != (u32)0)
+            {
+            _ditN = _ditN + (u32)1;
+            _out.appendCString("    adrp x16, ___xt_has_dit@PAGE\n");
+            _out.appendCString("    ldrb w16, [x16, ___xt_has_dit@PAGEOFF]\n");
+            _out.appendFormat("    cbz w16, L%s_dit_%lu\n", _fnName.cString(), _ditN);
+            _out.appendCString("    mrs x16, DIT\n");
+            _out.appendFormat("    str x16, %s\n", spMemForOff(_ditOff, String.withCString("x17")).cString());
+            _out.appendCString("    msr DIT, #1\n");
+            _out.appendFormat("L%s_dit_%lu:\n", _fnName.cString(), _ditN);
             }
         spillParams(fn);
     }
@@ -10405,6 +10425,16 @@ class Arm64
             _out.appendCString("    bl ___xt_stack_fail\n");
             _out.appendFormat("L%s_canary_%lu:\n", _fnName.cString(), _canaryN);
         }
+        // The caller's DIT back (#1040, rule 6); x0/d0 hold the result.
+        if (_ditOff != (u32)0) {
+            _ditN = _ditN + (u32)1;
+            _out.appendCString("    adrp x16, ___xt_has_dit@PAGE\n");
+            _out.appendCString("    ldrb w16, [x16, ___xt_has_dit@PAGEOFF]\n");
+            _out.appendFormat("    cbz w16, L%s_dit_%lu\n", _fnName.cString(), _ditN);
+            _out.appendFormat("    ldr x16, %s\n", spMemForOff(_ditOff, String.withCString("x17")).cString());
+            _out.appendCString("    msr DIT, x16\n");
+            _out.appendFormat("L%s_dit_%lu:\n", _fnName.cString(), _ditN);
+        }
         emitCalleeSaves(true);
         if (_maxOutStack == (u32)0) {
             if (_frame <= (u32)504) {
@@ -12678,6 +12708,15 @@ class Arm64
             cur = (cur + (u32)7) & ~(u32)7;
             _canaryOff = cur;
             cur = cur + (u32)16;
+            }
+        // A `:constantTime` function saves the caller's PSTATE.DIT here and
+        // runs with DIT set (#1040, rule 6).
+        _ditOff = (u32)0;
+        if (fn.constantTime())
+            {
+            cur = (cur + (u32)7) & ~(u32)7;
+            _ditOff = cur;
+            cur = cur + (u32)8;
             }
         _valueSlotEnd = cur;                   // the save area, if any, starts here
         _frame = (cur + (u32)15) & ~(u32)15;   // the stack stays 16-aligned

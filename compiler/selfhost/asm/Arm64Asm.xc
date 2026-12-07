@@ -178,7 +178,8 @@ enum Arm64Mnemonic = {
     a64Uxth, a64Uxtw, a64Uzp1, a64Uzp2, a64Whilelo, a64Whilelt,
     a64Zero, a64Zip1, a64Zip2,
     a64Fcvtl, a64Fcvtl2, a64Fcvtn, a64Fcvtn2, a64Xtn, a64Xtn2,
-    a64Ushll, a64Ushll2, a64Shll, a64Shll2
+    a64Ushll, a64Ushll2, a64Shll, a64Shll2,
+    a64Mrs, a64Msr
 };
 
 class Arm64Mn
@@ -265,6 +266,7 @@ class Arm64Mn
         Arm64Mn.def(a64Fcvtn2, "fcvtn2"); Arm64Mn.def(a64Xtn, "xtn"); Arm64Mn.def(a64Xtn2, "xtn2");
         Arm64Mn.def(a64Ushll, "ushll"); Arm64Mn.def(a64Ushll2, "ushll2"); Arm64Mn.def(a64Shll, "shll");
         Arm64Mn.def(a64Shll2, "shll2");
+        Arm64Mn.def(a64Mrs, "mrs"); Arm64Mn.def(a64Msr, "msr");
     }
 
     // The number of a mnemonic, or a64Unknown for one no encoder tests.
@@ -1655,6 +1657,30 @@ class Arm64Asm
 
     u32 encSme(String* mn, u16 mc, Array* ops)
     {
+        // `mrs Xt, DIT`, `msr DIT, Xt`, `msr DIT, #0|1`: FEAT_DIT's data
+        // independent timing, which a `:constantTime` function sets (#1040,
+        // rule 6). The one system register this assembler names. As the
+        // reference.
+        if (ops.count() == (u32)2 && (mc == a64Mrs || mc == a64Msr)) {
+            bool rd = mc == a64Mrs;
+            String* sr = opAt(ops, rd ? (u32)1 : (u32)0).lowercased();
+            if (sr.equals(String.withCString("dit"))) {
+                String* o = opAt(ops, rd ? (u32)0 : (u32)1);
+                if (!rd && o.hasPrefix(String.withCString("#"))) {
+                    String* v = o.substringFromByte((u32)1).trimmed();
+                    if (v.equals(String.withCString("0")) || v.equals(String.withCString("1"))) {
+                        _hit = true;
+                        return (u32)$D503405F | ((v.equals(String.withCString("1")) ? (u32)1 : (u32)0) << (u32)8);
+                    }
+                    return smeBad(mn, String.withCString("DIT takes #0 or #1"));
+                }
+                RegRef* r = parseReg(o);
+                if (!r.ok() || !r.is64() || r.isSP())
+                    return smeBad(mn, String.withCString("DIT moves through an x register"));
+                _hit = true;
+                return (rd ? (u32)$D53B42A0 : (u32)$D51B42A0) | r.num();
+            }
+        }
         bool start = mc == a64Smstart;
         if (start || mc == a64Smstop) {
             u32 mask = (u32)3;
