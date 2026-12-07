@@ -3896,3 +3896,100 @@ int ux_ios_test_table_cell_pixel(int handle, int node, int row, int col, int x, 
     free(buf);
     return (px[0] << 16) | (px[1] << 8) | px[2];
     }
+
+/* ── signing in through the system browser (UXAuthSession) ─────────────────────────────────────────
+ * ASWebAuthenticationSession, looked up at run time (the framework is loaded on first use, so no app
+ * has to link it): the provider's page in the user's browser, the redirect to the callback scheme
+ * handed back.  One at a time, as the system allows. */
+#include <dlfcn.h>
+#import <objc/message.h>
+#import <AuthenticationServices/AuthenticationServices.h> /* declarations only: the class is looked up by name */
+typedef void (*ux_auth_done_fn)(void* sess, const char* url, int status);
+static ux_auth_done_fn g_auth_done;
+static id g_auth;                 /* the running ASWebAuthenticationSession */
+static void* g_auth_sess;         /* its UXAuthSession */
+static void (^g_auth_handler)(NSURL*, NSError*);
+static int g_auth_test;           /* tests: make the session, do not show it */
+static NSString* g_auth_url;      /* what it was started with, for the tests */
+static NSString* g_auth_scheme;
+void ux_ios_set_auth_hook(void* fn) { g_auth_done = (ux_auth_done_fn)fn; }
+void ux_ios_set_auth_test(int on) { g_auth_test = on; }
+@interface UXAuthAnchor : NSObject
+@end
+@implementation UXAuthAnchor
+- (UIWindow*)presentationAnchorForWebAuthenticationSession:(id)session
+    {
+    return gWindow;
+    }
+@end
+static UXAuthAnchor* g_auth_anchor;
+int ux_ios_auth_start(int handle, const char* url, const char* scheme, int ephemeral, void* sess)
+    {
+    if (g_auth)
+        return 0; /* one at a time */
+    dlopen("/System/Library/Frameworks/AuthenticationServices.framework/AuthenticationServices", RTLD_LAZY);
+    Class cls = NSClassFromString(@"ASWebAuthenticationSession");
+    NSURL* u = [NSURL URLWithString:[NSString stringWithUTF8String:url ?: ""]];
+    if (!cls || !u)
+        return 0;
+    g_auth_sess = sess;
+    g_auth_handler = ^(NSURL* cb, NSError* err) {
+        void* s = g_auth_sess;
+        g_auth = nil;
+        g_auth_sess = NULL;
+        /* ASWebAuthenticationSessionErrorCodeCanceledLogin is 1 */
+        int st = cb ? 1 : (err && err.code == 1 ? 2 : 4);
+        if (g_auth_done && s)
+            g_auth_done(s, cb ? cb.absoluteString.UTF8String : NULL, st);
+    };
+    void (^h)(NSURL*, NSError*) = g_auth_handler;
+    id a = [[cls alloc] initWithURL:u callbackURLScheme:[NSString stringWithUTF8String:scheme ?: ""] completionHandler:^(NSURL* cb, NSError* err) {
+        dispatch_async(dispatch_get_main_queue(), ^{ h(cb, err); });
+    }];
+    if (!a)
+        return 0;
+    if (!g_auth_anchor)
+        g_auth_anchor = [UXAuthAnchor new];
+    (void)handle;
+    [a setValue:g_auth_anchor forKey:@"presentationContextProvider"];
+    [a setValue:@(ephemeral != 0) forKey:@"prefersEphemeralWebBrowserSession"];
+    g_auth = a;
+    g_auth_url = [NSString stringWithUTF8String:url ?: ""];
+    g_auth_scheme = [NSString stringWithUTF8String:scheme ?: ""];
+    if (g_auth_test)
+        return 1;
+    if (![[a valueForKey:@"canStart"] boolValue] || !((BOOL (*)(id, SEL))objc_msgSend)(a, @selector(start)))
+        {
+        g_auth = nil;
+        g_auth_sess = NULL;
+        return 0;
+        }
+    return 1;
+    }
+void ux_ios_auth_cancel(void* sess)
+    {
+    if (g_auth && g_auth_sess == sess)
+        {
+        ((void (*)(id, SEL))objc_msgSend)(g_auth, @selector(cancel));
+        if (g_auth_handler)
+            g_auth_handler(nil, [NSError errorWithDomain:@"UXAuth" code:1 userInfo:nil]);
+        }
+    }
+/* Tests: the running session's request as "url|scheme|ephemeral" ("" for none); and ending it as the
+ * browser would, coming back to url (NULL: the user cancelled). */
+int ux_ios_test_auth(char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (!g_auth)
+        return 0;
+    snprintf(out, (size_t)cap, "%s|%s|%d", g_auth_url.UTF8String, g_auth_scheme.UTF8String,
+             [[g_auth valueForKey:@"prefersEphemeralWebBrowserSession"] boolValue] ? 1 : 0);
+    return 1;
+    }
+void ux_ios_test_auth_return(const char* url)
+    {
+    if (!g_auth_handler || !g_auth)
+        return;
+    g_auth_handler(url ? [NSURL URLWithString:[NSString stringWithUTF8String:url ?: ""]] : nil, url ? nil : [NSError errorWithDomain:@"UXAuth" code:1 userInfo:nil]);
+    }

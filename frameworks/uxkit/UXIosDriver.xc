@@ -19,6 +19,7 @@
 // ring-fed nextEvent (ios-loop).  formFactorClass answers phone/tablet from
 // the idiom — the first backend that does not say desktop.
 #import "UXViewDriver.xc"
+#import "UXAuthSession.xc" // ux_auth_finished: the shim ends a sign-in through it
 #import "UXGeometry.xc"
 #import "UXGraphics.xc"
 #import "UXIosGraphics.xc"
@@ -59,6 +60,9 @@ void ux_ios_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height
 void ux_ios_set_table_refresh_hook(pointer fn);
 void ux_ios_set_table_swipe_hooks(pointer count, pointer title, pointer color, pointer style, pointer chose);
 void ux_ios_set_sheet_hook(pointer fn);
+i32 ux_ios_auth_start(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess);
+void ux_ios_auth_cancel(pointer sess);
+void ux_ios_set_auth_hook(pointer fn);
 void ux_ios_window_make_sheet(i32 handle, i32 parent, i32 style);
 void ux_ios_table_attach_refresh(i32 handle, i32 node);
 void ux_ios_table_set_refreshing(i32 handle, i32 node, i32 on);
@@ -863,6 +867,16 @@ class UXIosDriver : Object<UXViewDriver>
     void windowDestroy(i32 handle)
         {
         ux_ios_window_close(handle);
+        }
+    // sign-in through the system browser: ASWebAuthenticationSession
+    i32 authStart(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess)
+        {
+        ux_ios_set_auth_hook((pointer)&ux_auth_finished);
+        return ux_ios_auth_start(handle, url, scheme, ephemeral, sess);
+        }
+    void authCancel(pointer sess)
+        {
+        ux_ios_auth_cancel(sess);
         }
     // a sheet: a page sheet over what is open, half height first for style 1
     void windowMakeSheet(i32 handle, i32 parent, i32 style)

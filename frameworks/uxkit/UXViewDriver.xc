@@ -314,6 +314,12 @@ protocol UXViewDriver
     // (iOS's swipe down) is a UXEventClose for its handle.  Without it a sheet opens as a window.
     optional void windowMakeSheet(i32 handle, i32 parent, i32 style);
 
+    // Sign-in through the system browser (UXAuthSession): start one over window handle (url, the
+    // callback scheme, no shared cookies when ephemeral), 1 when it started; the driver calls
+    // ux_auth_finished(sess, url, status) when it ends.  authCancel gives up on one.
+    optional i32 authStart(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess);
+    optional void authCancel(pointer sess);
+
     // A native file-open dialog.  hasNativeFileOpen() is true where the OS has one (AppKit NSOpenPanel,
     // GTK, Win32 GetOpenFileName, the phones' document pickers); UXOpenPanel falls back to a
     // toolkit-drawn panel where it is false (GEM).

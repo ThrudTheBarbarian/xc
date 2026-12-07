@@ -20,6 +20,7 @@
 #import <OpenGL>
 #import <QuartzCore>
 #import "UXViewDriver.xc"
+#import "UXAuthSession.xc" // ux_auth_finished: the shim ends a sign-in through it
 #import "UXGeometry.xc"
 #import "UXGraphics.xc"
 #import "UXCocoaGraphics.xc"
@@ -41,6 +42,9 @@
 // The shim (libUXAppKit.m).  Primitive signatures only — no NSRect crosses into xtc.
 void ux_ak_boot(void);
 void ux_ak_window_make_sheet(i32 handle, i32 parent);
+i32 ux_ak_auth_start(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess);
+void ux_ak_auth_cancel(pointer sess);
+void ux_ak_set_auth_hook(pointer fn);
 i32 ux_ak_window_create(i32 x, i32 y, i32 w, i32 h);
 i32 ux_ak_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
 void ux_ak_window_set_content(i32 handle, pointer fn, pointer ud);
@@ -868,6 +872,16 @@ class UXAppKitDriver : Object<UXViewDriver>
     void windowDestroy(i32 handle)
         {
         ux_ak_window_close(handle);
+        }
+    // sign-in through the system browser: ASWebAuthenticationSession
+    i32 authStart(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess)
+        {
+        ux_ak_set_auth_hook((pointer)&ux_auth_finished);
+        return ux_ak_auth_start(handle, url, scheme, ephemeral, sess);
+        }
+    void authCancel(pointer sess)
+        {
+        ux_ak_auth_cancel(sess);
         }
     // a sheet: attached to the parent's title bar (style is the size the app gave; no half height here)
     void windowMakeSheet(i32 handle, i32 parent, i32 style)
