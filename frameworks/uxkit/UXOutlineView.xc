@@ -421,9 +421,15 @@ class UXOutlineNode : Object
         // from code after the user opens a group still clamps to the old, shorter list.
         if (scroll != (UXScrollView*)0)
             {
-            nrows = (i32)nodes.count();
-            self.computeRowTops();
-            scroll.setDocumentHeight(self.documentHeight());
+            // (nrows stays until the next reload: the shadow rows are built to it, and code that walks
+            // them must not meet a row that is not there yet)
+            i32 total = (i32)0;
+            for (i32 r = (i32)0; r < (i32)nodes.count(); r = r + (i32)1)
+                {
+                i32 rh = self.heightFor(r);
+                total = total + (rh > (i32)0 ? rh : (i32)1);
+                }
+            scroll.setDocumentHeight(total);
             }
         }
     u8* nativeDragText(pointer item)
