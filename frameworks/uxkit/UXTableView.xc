@@ -711,6 +711,40 @@ class UXTableColumn : Object
         callback f AttributedString*(UXTableView * t, i32 row, i32 col) = &dataSource.attributedValueForCell;
         return f ? f(self, r, c) : (AttributedString*)0;
         }
+    // ---- for a native table: which cells draw themselves, drawing one, a row's height ------------
+    UXTableCell* shadowCell(i32 r, i32 c)
+        {
+        if (r < (i32)0 || r >= nrows || r >= (i32)rows.count())
+            {
+            return (UXTableCell*)0;
+            }
+        UXTableRow* rv = (UXTableRow* ?)rows.get((u16)r);
+        if (rv == (UXTableRow*)0 || c < (i32)0 || c >= (i32)rv.subviews.count())
+            {
+            return (UXTableCell*)0;
+            }
+        return (UXTableCell* ?)rv.subviews.get((u16)c);
+        }
+    // 1 when the cell has a view or styled text, which the native table draws through the toolkit.
+    i32 nativeCellIsDrawn(i32 r, i32 c)
+        {
+        UXTableCell* cell = self.shadowCell(r, c);
+        return cell != (UXTableCell*)0 && (cell.custom != (UXView*)0 || cell.rich != (AttributedString*)0) ? (i32)1 : (i32)0;
+        }
+    // Draw the cell's view (or styled text) into the native cell's surface, w x h.
+    void nativeDrawCell(i32 r, i32 c, i32 w, i32 h)
+        {
+        UXTableCell* cell = self.shadowCell(r, c);
+        if (cell != (UXTableCell*)0)
+            {
+            ux_draw_node_surface(owner, (i32)cell.index, w, h);
+            }
+        }
+    // A row's own height, or 0 when every row is rowHeight.
+    i32 nativeRowHeight(i32 r)
+        {
+        return self.variableHeights() ? self.rowHeightAt(r) : (i32)0;
+        }
     // Fill a cell's custom view or styled text for row r (the plain text stays the fallback).
     void configureCellContent(UXTableCell* cell, i32 r, i32 c)
         {

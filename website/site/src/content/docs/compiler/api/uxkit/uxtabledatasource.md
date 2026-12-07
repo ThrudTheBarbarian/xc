@@ -104,9 +104,12 @@ the row shows: several lines, mixed weights, small glyphs, an unread dot. Return
 it in for this row and give it back, rather than making a new one each time.
 Rows are pooled, so a table of a thousand rows keeps the views it has.
 
-Where the toolkit draws the table (the web, GEM) the view is part of the row.
-The native tables on macOS, Windows, Linux, iOS and Android show each cell's
-plain text, at the table's row height, for now.
+Where the toolkit draws the table (the web, GEM) the view is part of the row. On
+macOS the `NSTableView` keeps its own rows, scrolling and selection: a cell with
+a view or styled text is a native cell the toolkit draws into, the rest keep
+their text, rows take their own heights, and a click selects the row. The
+native tables on Windows, Linux, iOS and Android show each cell's plain text,
+at the table's row height, for now.
 
 ### attributedValueForCell
 

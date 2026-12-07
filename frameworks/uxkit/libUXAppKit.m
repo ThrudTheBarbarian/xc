@@ -3928,6 +3928,38 @@ void ux_ak_set_table_hooks(void* rows, void* cell, void* cols, void* title, void
 
 static int g_tbl_reloading = 0; // guard: a reload's selection-restore must not read back as a click
 
+/* Cells that draw themselves (UXTableDataSource.viewForCell / attributedValueForCell): a flipped view
+   whose drawRect hands its surface to the toolkit, which draws the table's own cell there; and rows
+   of their own heights (heightOfRow). */
+typedef int (*ux_tbl_drawn_fn)(void* peer, int row, int col);
+typedef void (*ux_tbl_drawcell_fn)(void* peer, int row, int col, int w, int h);
+typedef int (*ux_tbl_height_fn)(void* peer, int row);
+static ux_tbl_drawn_fn g_tbl_drawn = 0;
+static ux_tbl_drawcell_fn g_tbl_drawcell = 0;
+static ux_tbl_height_fn g_tbl_height = 0;
+void ux_ak_set_table_cell_hooks(void* drawn, void* drawcell, void* height)
+    {
+    g_tbl_drawn = (ux_tbl_drawn_fn)drawn;
+    g_tbl_drawcell = (ux_tbl_drawcell_fn)drawcell;
+    g_tbl_height = (ux_tbl_height_fn)height;
+    }
+@interface UXCellDrawView : NSView
+@property(assign, nonatomic) void* peer;
+@property(assign, nonatomic) int row;
+@property(assign, nonatomic) int col;
+@end
+@implementation UXCellDrawView
+- (BOOL)isFlipped
+    {
+    return YES;
+    }
+- (void)drawRect:(NSRect)dirty
+    {
+    if (self.peer && g_tbl_drawcell)
+        g_tbl_drawcell(self.peer, self.row, self.col, (int)[self bounds].size.width, (int)[self bounds].size.height);
+    }
+@end
+
 @interface UXTableSource : NSObject <NSTableViewDataSource, NSTableViewDelegate>
 @property(assign, nonatomic) void* peer; // the UXTableView (raw xtc pointer, not ARC-managed)
 @end
@@ -3945,8 +3977,28 @@ static int g_tbl_reloading = 0; // guard: a reload's selection-restore must not 
     [it setString:ak_ns(g_tbl_cell(self.peer, (int)row, 0)) forType:AK_ROW_TYPE];
     return it;
     }
+- (CGFloat)tableView:(NSTableView*)tv heightOfRow:(NSInteger)row
+    {
+    int h = (self.peer && g_tbl_height) ? g_tbl_height(self.peer, (int)row) : 0;
+    return h > 0 ? (CGFloat)h : [tv rowHeight];
+    }
 - (NSView*)tableView:(NSTableView*)tv viewForTableColumn:(NSTableColumn*)col row:(NSInteger)row
     {
+    int dc = col.identifier ? [col.identifier intValue] : 0;
+    if (self.peer && g_tbl_drawn && g_tbl_drawn(self.peer, (int)row, dc))
+        {
+        UXCellDrawView* d = [tv makeViewWithIdentifier:@"xgdraw" owner:self];
+        if (!d)
+            {
+            d = [[UXCellDrawView alloc] initWithFrame:NSZeroRect];
+            d.identifier = @"xgdraw";
+            }
+        d.peer = self.peer;
+        d.row = (int)row;
+        d.col = dc;
+        [d setNeedsDisplay:YES];
+        return d;
+        }
     // An NSTableCellView holding an NSTextField pinned to the row's vertical centre.  A bare
     // NSTextField as the cell view top-aligns its text in a tall row; the centreY constraint is the
     // reliable native way to keep it centred at any row height.
@@ -4060,6 +4112,26 @@ void ux_ak_table_reload(int handle, int node)
     if (![sv isKindOfClass:[NSScrollView class]])
         return;
     NSTableView* tv = (NSTableView*)[sv documentView];
+    // columns added after the table was made: rebuild them from the peer
+    UXTableSource* src = g_tbl_src[handle][node];
+    void* peer = src ? src.peer : NULL;
+    int want = (peer && g_tbl_cols) ? g_tbl_cols(peer) : 0;
+    if (want > 0 && want != (int)[[tv tableColumns] count])
+        {
+        while ([[tv tableColumns] count])
+            [tv removeTableColumn:[[tv tableColumns] lastObject]];
+        for (int c = 0; c < want; c++)
+            {
+            NSTableColumn* tc = [[NSTableColumn alloc] initWithIdentifier:[NSString stringWithFormat:@"%d", c]];
+            const char* ti = g_tbl_title ? g_tbl_title(peer, c) : "";
+            [[tc headerCell] setStringValue:(ti ? ak_ns(ti) : @"")];
+            int cw = g_tbl_width ? g_tbl_width(peer, c) : 80;
+            [tc setWidth:(cw > 0 ? cw : 80)];
+            [tv addTableColumn:tc];
+            }
+        if (ak_untitled(peer, want))
+            [tv setHeaderView:nil];
+        }
     // reloadData clears the selection; a repaint must not lose it (the app repaints on every row
     // click, to update its own views).  Save + restore the FULL set (multi-select), guarded so the
     // restore is not read back as a fresh click that would re-fire the delegate and repaint again.
@@ -6136,4 +6208,46 @@ void ux_ak_test_toolbar_search_type(int handle, int tag, const char* text, int s
         }
     [sf setStringValue:ak_ns(text ? text : "")];
     [d controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:sf]];
+    }
+
+// For the tests: what a native table shows for a cell ("draw" for a self-drawn cell, else its text),
+// a row's height, and the pixel at (x, y) of a cell's view drawn into a bitmap of its own.
+int ux_ak_test_table_cell(int handle, int node, int row, int col, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
+    if (![sv isKindOfClass:[NSScrollView class]] || ![[sv documentView] isKindOfClass:[NSTableView class]])
+        return 0;
+    NSTableView* tv = (NSTableView*)[sv documentView];
+    NSView* v = [tv viewAtColumn:col row:row makeIfNecessary:YES];
+    if ([v isKindOfClass:[UXCellDrawView class]])
+        snprintf(out, (size_t)cap, "draw");
+    else if ([v isKindOfClass:[NSTableCellView class]])
+        snprintf(out, (size_t)cap, "%s", [[[(NSTableCellView*)v textField] stringValue] UTF8String]);
+    return 1;
+    }
+int ux_ak_test_table_row_height(int handle, int node, int row)
+    {
+    NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
+    if (![sv isKindOfClass:[NSScrollView class]])
+        return -1;
+    NSTableView* tv = (NSTableView*)[sv documentView];
+    return (int)NSHeight([tv rectOfRow:row]);
+    }
+int ux_ak_test_table_cell_pixel(int handle, int node, int row, int col, int x, int y)
+    {
+    NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
+    if (![sv isKindOfClass:[NSScrollView class]])
+        return -1;
+    NSTableView* tv = (NSTableView*)[sv documentView];
+    NSView* v = [tv viewAtColumn:col row:row makeIfNecessary:YES];
+    if (!v || NSWidth([v bounds]) < 1 || NSHeight([v bounds]) < 1)
+        return -1;
+    NSBitmapImageRep* rep = [v bitmapImageRepForCachingDisplayInRect:[v bounds]];
+    [v cacheDisplayInRect:[v bounds] toBitmapImageRep:rep];
+    /* (x, y) are points; a Retina bitmap has more pixels than points */
+    double scale = (double)[rep pixelsWide] / NSWidth([v bounds]);
+    NSColor* c = [[rep colorAtX:(NSInteger)(x * scale) y:(NSInteger)(y * scale)] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+    return ((int)([c redComponent] * 255 + 0.5) << 16) | ((int)([c greenComponent] * 255 + 0.5) << 8) | (int)([c blueComponent] * 255 + 0.5);
     }

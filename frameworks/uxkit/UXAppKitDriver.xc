@@ -88,6 +88,7 @@ void ux_ak_set_file_drop(pointer fn); // files dropped on a window: xgAKFileDrop
 void ux_ak_set_item_drop(pointer fn); // a table row dropped on a window: xgAKItemDrop
 void ux_ak_set_item_hover(pointer fn); // a table row dragged over a window: xgAKItemHover
 void ux_ak_set_table_drag_hook(pointer fn);
+void ux_ak_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
 i32 ux_ak_menu_popup(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y);
 void ux_ak_set_outline_drag_hook(pointer fn);
 pointer ux_ak_outline_item_at(i32 handle, i32 node, i32 x, i32 y);
@@ -739,6 +740,19 @@ void xgAKToolbarSearchSubmitted(i32 handle, i32 node, i32 tag)
         gAKApp.displayIfNeeded();
         }
     }
+// A table's cells that draw themselves, drawing one, and a row's own height.
+i32 xgAKTableCellDrawn(pointer t, i32 row, i32 col)
+    {
+    return ((UXTableView*)t).nativeCellIsDrawn(row, col);
+    }
+void xgAKTableDrawCell(pointer t, i32 row, i32 col, i32 w, i32 h)
+    {
+    ((UXTableView*)t).nativeDrawCell(row, col, w, h);
+    }
+i32 xgAKTableRowHeight(pointer t, i32 row)
+    {
+    return ((UXTableView*)t).nativeRowHeight(row);
+    }
 u8* xgAKOutlineDragText(pointer o, pointer item, i32 unused)
     {
     return ((UXOutlineView*)o).nativeDragText(item);
@@ -786,6 +800,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                               (pointer)&xgAKTableColTitle, (pointer)&xgAKTableColWidth,
                               (pointer)&xgAKTableMulti, (pointer)&xgAKTableSelectSet);
         ux_ak_set_table_drag_hook((pointer)&xgAKTableDrags);
+        ux_ak_set_table_cell_hooks((pointer)&xgAKTableCellDrawn, (pointer)&xgAKTableDrawCell, (pointer)&xgAKTableRowHeight);
         ux_ak_set_outline_hooks((pointer)&xgAKOutlineChildren, (pointer)&xgAKOutlineChild,
                                 (pointer)&xgAKOutlineExpandable, (pointer)&xgAKOutlineValue,
                                 (pointer)&xgAKOutlineDidExpand);
