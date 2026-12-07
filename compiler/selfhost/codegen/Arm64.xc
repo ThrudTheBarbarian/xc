@@ -1502,9 +1502,35 @@ class Arm64
             if (_vecCalleeUsed.get((Hashable*)d) != (Object*)0 && !hasStr(_savedRegs, d))
                 _savedRegs.add((Object*)d);
         }
+        // An asm block's `: clobbers(...)` (#834): the callee-saved registers
+        // it names join the save area, in the order homing sorts to (x19..x28,
+        // then d8..d15), so the prologue saves them and every epilogue
+        // restores them. As the reference.
+        i64 clob = asmClobberMask(fn);
+        if (clob != (i64)0) {
+            if ((clob >> (i64)18) != (i64)0)
+                unsupported(String.withCString("inline asm clobbers(...) names an x86-64 register"));
+            Array* sorted = new Array();
+            for (u32 r = (u32)19; r <= (u32)28; r = r + (u32)1) {
+                String* x = String.withFormat("x%u", r);
+                if (hasStr(_savedRegs, x) || ((clob >> (i64)(r - (u32)19)) & (i64)1) != (i64)0)
+                    sorted.add((Object*)x);
+            }
+            for (u32 r = (u32)8; r <= (u32)15; r = r + (u32)1) {
+                String* d = String.withFormat("d%u", r);
+                if (hasStr(_savedRegs, d) || ((clob >> (i64)(r + (u32)2)) & (i64)1) != (i64)0)
+                    sorted.add((Object*)d);
+            }
+            for (u32 i = (u32)0; i < _savedRegs.count(); i = i + (u32)1)
+                if (!hasStr(sorted, (String*)_savedRegs.get(i)))
+                    sorted.add(_savedRegs.get(i));
+            _savedRegs = sorted;
+        }
         _frameBase = (u32)0;
         if (_frame > (u32)16380) {
             u32 base = ((_frame - (u32)16380 + (u32)4095) / (u32)4096) * (u32)4096;
+            if ((clob & ((i64)1 << (i64)9)) != (i64)0)
+                unsupported(String.withCString("inline asm clobbers(x28) in a function whose frame needs x28 as its base"));
             if ((base >> (u32)12) <= (u32)4095) {
                 _frameBase = base;
                 _savedRegs.add((Object*)String.withCString("x28"));
@@ -12257,6 +12283,25 @@ class Arm64
         for (u32 k = (u32)0; k + 1 < iv.count(); k = k + (u32)2)
             if (s <= (i32)iv.get(k + 1) && (i32)iv.get(k) <= e) return true;
         return false;
+    }
+
+    // The registers fn's asm blocks name in `: clobbers(...)`, as the parser's
+    // target-neutral mask (Parser.asmClobberBit): an Asm's operand 1, I64 when
+    // a list was given, I16 -1 when not (#834).
+    static i64 asmClobberMask(IRFunc* fn)
+    {
+        i64 m = (i64)0;
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1) {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1) {
+                IRInsn* n = (IRInsn*)bb.insns().get(i);
+                if (!n.isOp(opAsm) || n.ops().count() < (u32)2) continue;
+                IROperand* o = (IROperand*)n.ops().get((u32)1);
+                if (o.kind() == (u8)OPK_IMMI && o.imm() >= (i64)0)
+                    m = m | o.imm();
+            }
+        }
+        return m;
     }
 
     // The prologue and every epilogue walk _savedRegs together, so the order

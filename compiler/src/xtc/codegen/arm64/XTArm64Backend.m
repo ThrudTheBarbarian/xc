@@ -1349,6 +1349,21 @@ static NSString *xtArm64MatMulTiles(BOOL select) {
 }
 
 
+// The registers fn's asm blocks name in `: clobbers(...)`, as the parser's
+// target-neutral mask (asmClobberBit): an Asm's operand 1, I64 when a list
+// was given, I16 -1 when not (#834).
+static int64_t XTAsmClobberMask(XTIRFunction *fn)
+{
+    int64_t m = 0;
+    for (XTIRBlock *bb in fn.blocks)
+        for (XTIRInsn *n in bb.instructions) {
+            if (n.opcode != XTIROpAsm || n.operands.count < 2) continue;
+            XTIROperand *o = n.operands[1];
+            if (o.kind == XTIROperandKindImmI && o.intValue >= 0) m |= o.intValue;
+        }
+    return m;
+}
+
 @implementation XTArm64Backend
 
 #pragma mark - Frame / slot helpers
@@ -10617,9 +10632,37 @@ static BOOL vecPhiInLive(XTIRFunction* fn, XTIRInsn* p, NSUInteger h, XTIRValueI
         }
         ctx.savedRegs = sr;
     }
+    // An asm block's `: clobbers(...)` (#834): the callee-saved registers it
+    // names join the save area, in the order homing sorts to (x19..x28, then
+    // d8..d15), so the prologue saves them and every epilogue restores them.
+    int64_t clob = XTAsmClobberMask(ctx.fn);
+    if (clob != 0) {
+        if ((clob >> 18) != 0) {
+            fprintf(stderr, "xcc-cg-arm64: error: unsupported: inline asm clobbers(...) names an x86-64 register in '%s'\n",
+                    ctx.fn.name.UTF8String);
+            exit(1);
+        }
+        NSMutableArray *sorted = [NSMutableArray array];
+        for (int r = 19; r <= 28; r++) {
+            NSString *x = [NSString stringWithFormat:@"x%d", r];
+            if ([ctx.savedRegs containsObject:x] || ((clob >> (r - 19)) & 1)) [sorted addObject:x];
+        }
+        for (int r = 8; r <= 15; r++) {
+            NSString *d = [NSString stringWithFormat:@"d%d", r];
+            if ([ctx.savedRegs containsObject:d] || ((clob >> (r + 2)) & 1)) [sorted addObject:d];
+        }
+        for (NSString *s in ctx.savedRegs)
+            if (![sorted containsObject:s]) [sorted addObject:s];
+        ctx.savedRegs = sorted;
+    }
     ctx.frameBase = 0;
     if (ctx.frameSize > 16380) {
         NSUInteger base = ((ctx.frameSize - 16380 + 4095) / 4096) * 4096;
+        if (clob & ((int64_t)1 << 9)) {
+            fprintf(stderr, "xcc-cg-arm64: error: unsupported: inline asm clobbers(x28) in a function whose frame needs x28 as its base ('%s')\n",
+                    ctx.fn.name.UTF8String);
+            exit(1);
+        }
         if ((base >> 12) <= 4095) {
             ctx.frameBase = base;
             NSMutableArray *sr = [ctx.savedRegs mutableCopy] ?: [NSMutableArray array];

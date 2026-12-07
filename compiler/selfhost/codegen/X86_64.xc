@@ -659,6 +659,39 @@ class X86_64
         // The callee-save area sits past the value slots, then Win64's hidden
         // result pointer; the frame rounds to 16 so rsp stays aligned at a call.
         u32 cur = _frame;
+        // An asm block's `: clobbers(...)` (#834): the callee-saved registers
+        // it names join the save area in pool order (rbx, r12..r15, then
+        // Windows' rdi and rsi), and its xmm6..xmm15 the xmm saves below, so
+        // the prologue saves them and every epilogue restores them. As the
+        // reference.
+        i64 clob = asmClobberMask(fn);
+        if (clob != (i64)0)
+            {
+            if ((clob & (((i64)1 << (i64)18) - (i64)1)) != (i64)0)
+                unsupported(String.withCString("inline asm clobbers(...) names an arm64 register"));
+            if (!_win64 && (clob >> (i64)23) != (i64)0)
+                unsupported(String.withCString("inline asm clobbers(...) names rdi, rsi or xmm6-xmm15, which System V does not preserve"));
+            Array* names = new Array();
+            names.add((Object*)String.withCString("rbx"));
+            names.add((Object*)String.withCString("r12"));
+            names.add((Object*)String.withCString("r13"));
+            names.add((Object*)String.withCString("r14"));
+            names.add((Object*)String.withCString("r15"));
+            names.add((Object*)String.withCString("rdi"));
+            names.add((Object*)String.withCString("rsi"));
+            Array* sorted = new Array();
+            for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+                {
+                String* r = (String*)names.get(i);
+                bool had = false;
+                for (u32 k = (u32)0; k < _homeSaves.count(); k = k + (u32)1)
+                    if (((String*)_homeSaves.get(k)).equals(r))
+                        had = true;
+                if (had || ((clob >> (i64)((u32)18 + i)) & (i64)1) != (i64)0)
+                    sorted.add((Object*)r);
+                }
+            _homeSaves = sorted;
+            }
         _homeSaveOff = new Map();
         for (u32 i = (u32)0; i < _homeSaves.count(); i = i + (u32)1)
             {
@@ -676,7 +709,7 @@ class X86_64
         if (_win64)
             {
             for (u32 r = (u32)6; r <= (u32)15; r = r + (u32)1)
-                if (usesVecRegNumber(r))
+                if (usesVecRegNumber(r) || ((clob >> (i64)((u32)19 + r)) & (i64)1) != (i64)0)
                     {
                     String* x = String.withFormat("xmm%lu", r);
                     cur = cur + (u32)16;
@@ -899,6 +932,28 @@ class X86_64
             }
         body.appendCString("\t.seh_endproc\n");
         _out = body;
+        }
+
+    // The registers fn's asm blocks name in `: clobbers(...)`, as the parser's
+    // target-neutral mask (Parser.asmClobberBit): an Asm's operand 1, I64 when
+    // a list was given, I16 -1 when not (#834).
+    static i64 asmClobberMask(IRFunc* fn)
+        {
+        i64 m = (i64)0;
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* n = (IRInsn*)bb.insns().get(i);
+                if (!n.isOp(opAsm) || n.ops().count() < (u32)2)
+                    continue;
+                IROperand* o = (IROperand*)n.ops().get((u32)1);
+                if (o.kind() == (u8)OPK_IMMI && o.imm() >= (i64)0)
+                    m = m | o.imm();
+                }
+            }
+        return m;
         }
 
     // rbx and r12-r15 are the callee-saved pool; there is no caller-saved tier
