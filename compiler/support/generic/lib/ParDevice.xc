@@ -366,12 +366,12 @@ class ParLayout : Object
         {
         if (arrW[i] == (i64)0 || host == (pointer)0)
             return host;
-        i64 n = arrLen[i] / (i64)4;
+        i64 elems = arrLen[i] / (i64)4;
         // new, not malloc: the wasm32 loader has no C allocator.
         u32* wide = (u32*)new u8[(u32)arrLen[i]];
         if (wide == (u32*)0)
             return (pointer)0;
-        for (i64 e = (i64)0; e < n; e = e + (i64)1)
+        for (i64 e = (i64)0; e < elems; e = e + (i64)1)
             {
             if (arrW[i] == (i64)1)
                 wide[e] = arrS[i] ? (u32)(i32)((i8*)host)[e] : (u32)((u8*)host)[e];
@@ -395,8 +395,8 @@ class ParLayout : Object
     // reads straight from) into host.
     void arrNarrow(u32 i, pointer host, pointer src)
         {
-        i64 n = arrLen[i] / (i64)4;
-        for (i64 e = (i64)0; e < n; e = e + (i64)1)
+        i64 elems = arrLen[i] / (i64)4;
+        for (i64 e = (i64)0; e < elems; e = e + (i64)1)
             {
             u32 v = ((u32*)src)[e];
             if (arrW[i] == (i64)1)
