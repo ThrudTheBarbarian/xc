@@ -81,11 +81,14 @@ void _xtc_weak_unregister(void** slot)
     slot[-2] = 0;
     slot[-1] = 0;
     }
+static uint8_t* xt_fwd_owner(uint8_t* p);
 void _xtc_weak_register(void** slot, void* obj)
     {
     _xtc_weak_unregister(slot);
     if (!obj)
         return;
+    if (*(uint16_t*)((uint8_t*)obj - 2) == 0xC000u)
+        obj = xt_fwd_owner((uint8_t*)obj);   /* an inner instance: its owner's list (#636) */
     if (*(uint32_t*)((uint8_t*)obj - 24) != 0x58544F42U)
         return;
     void** nx = _XT_WH(obj);
@@ -129,6 +132,56 @@ void _xtc_dealloc(void* o)
             d((uint8_t*)o + i * stride);
         }
     free(base);
+    }
+
+/* An instance held inside another (a class-typed field held by value) or an
+   element of an array of instances has an 8-byte header that FORWARDS to its
+   owner (#636). The count here is 16 bits at -2, so the header is: the
+   distance back to the owner in bytes, u32 at -8; a u16 at -4 unused; and at
+   -2 the marker 0xC000 exactly: not a dying count (0x8000), nor an immortal
+   one (0xFFFF, a global instance's), and a live one never gets that far.
+   The owner is the enclosing instance (which may forward again: a chain) or
+   the array block. The inline retain and release send such a count here,
+   and the outermost owner is retained or released. As rt.c, in this
+   target's header. */
+static uint8_t* xt_fwd_owner(uint8_t* p)
+    {
+    for (int i = 0; i < 256; i++)
+        {
+        uint16_t c = __atomic_load_n((uint16_t*)(p - 2), __ATOMIC_RELAXED);
+        if (c != 0xC000u)
+            return p;
+        p -= *(uint32_t*)(p - 8);
+        }
+    return p;
+    }
+void _xtc_fwd_init(void* p, void* owner)
+    {
+    uint8_t* q = (uint8_t*)p;
+    *(uint32_t*)(q - 8) = (uint32_t)(q - (uint8_t*)owner);
+    *(uint16_t*)(q - 4) = 0;
+    *(uint16_t*)(q - 2) = 0xC000u;
+    }
+void _xtc_fwd_init_n(void* first, uint64_t count, uint64_t stride, void* owner)
+    {
+    for (uint64_t i = 0; i < count; i++)
+        _xtc_fwd_init((uint8_t*)first + i * stride, owner);
+    }
+void _xtc_retain_fwd(void* p)
+    {
+    uint16_t* rc = (uint16_t*)(xt_fwd_owner((uint8_t*)p) - 2);
+    if (__atomic_load_n(rc, __ATOMIC_RELAXED) == 0)
+        return;   /* dying: as the inline retain */
+    __atomic_fetch_add(rc, 1, __ATOMIC_RELEASE);
+    }
+void _xtc_release_fwd(void* p)
+    {
+    uint8_t* o = xt_fwd_owner((uint8_t*)p);
+    uint16_t* rc = (uint16_t*)(o - 2);
+    if (__atomic_load_n(rc, __ATOMIC_RELAXED) == 0)
+        return;
+    if (__atomic_fetch_sub(rc, 1, __ATOMIC_ACQ_REL) == 1)
+        _xtc_dealloc(o);
     }
 
 static void* _xtc_bank_regions[3][256] = {{0}};
