@@ -13962,6 +13962,101 @@ static const NSUInteger kVarargSlotBytes = 8;
 
 #pragma mark - Inline asm
 
+// The bit of a callee-saved register in an asm block's clobber mask, or -1
+// (the parser's asmClobberBit).
+static int lowerAsmClobberBit(NSString* r)
+    {
+    NSArray<NSString*>* names = [@"x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 d8 d9 d10 d11 d12 d13 d14 d15 rbx r12 r13 r14 r15 rdi rsi xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15" componentsSeparatedByString:@" "];
+    NSUInteger i = [names indexOfObject:r];
+    return i == NSNotFound ? -1 : (int)i;
+    }
+
+// The callee-saved register a word in an asm block names, by its 64-bit
+// (arm64 x, d) or full (x86-64) name, or nil (asmClobberWarn).
+static NSString* asmCalleeSavedName(NSString* w)
+    {
+    NSUInteger n = w.length;
+    if (n < 2 || n > 4)
+        return nil;
+    unichar c0 = [w characterAtIndex:0];
+    NSString* rest = [w substringFromIndex:1];
+    BOOL digits = YES;
+    unsigned num = 0;
+    for (NSUInteger k = 0; k < rest.length; k++)
+        {
+        unichar d = [rest characterAtIndex:k];
+        if (d < '0' || d > '9')
+            digits = NO;
+        else
+            num = num * 10 + (unsigned)(d - '0');
+        }
+    if (digits && [rest characterAtIndex:0] != '0')
+        {
+        if ((c0 == 'x' || c0 == 'w') && num >= 19 && num <= 28)
+            return [NSString stringWithFormat:@"x%u", num];
+        if ((c0 == 'd' || c0 == 's' || c0 == 'h' || c0 == 'b' || c0 == 'q' || c0 == 'v') && num >= 8 && num <= 15)
+            return [NSString stringWithFormat:@"d%u", num];
+        }
+    if ([w isEqualToString:@"rbx"] || [w isEqualToString:@"ebx"] || [w isEqualToString:@"bx"] || [w isEqualToString:@"bh"])
+        return @"rbx";
+    if (c0 == 'r' && n >= 3 && [w characterAtIndex:1] == '1' && [w characterAtIndex:2] >= '2' && [w characterAtIndex:2] <= '5'
+        && (n == 3 || (n == 4 && ([w characterAtIndex:3] == 'd' || [w characterAtIndex:3] == 'w' || [w characterAtIndex:3] == 'b'))))
+        return [w substringToIndex:3];
+    return nil;
+    }
+
+static BOOL isAsmWordChar(unichar c)
+    {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    }
+
+// A block with a clobbers list that names a callee-saved register the list
+// does not: warned once per register (#834; -Wno-asm-clobbers). A block with
+// no list says nothing (it may save its own). The registers every OS of the
+// architecture preserves, by any width's name: arm64 x19-x28 (w19-w28) and
+// d8-d15 (b, h, s, q and v); x86-64 rbx and r12-r15. Not bl (arm64's
+// branch-with-link) nor Windows' rdi, rsi and xmm6-xmm15, which System V does
+// not preserve. As the port.
+static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockNode* node)
+    {
+    if (node.userClobbers < 0)
+        return;
+    int64_t mask = (int64_t)node.userClobbers;
+    NSMutableSet<NSString*>* said = [NSMutableSet set];
+    NSUInteger i = 0, n = text.length;
+    while (i < n)
+        {
+        unichar c = [text characterAtIndex:i];
+        if (c == ';' || (c == '/' && i + 1 < n && [text characterAtIndex:i + 1] == '/'))
+            {
+            while (i < n && [text characterAtIndex:i] != '\n')
+                i++;
+            continue;
+            }
+        if (!isAsmWordChar(c))
+            {
+            i++;
+            continue;
+            }
+        NSUInteger st = i;
+        while (i < n && isAsmWordChar([text characterAtIndex:i]))
+            i++;
+        if (st > 0 && ([text characterAtIndex:st - 1] == '.' || [text characterAtIndex:st - 1] == '$'))
+            continue;
+        NSString* reg = asmCalleeSavedName([text substringWithRange:NSMakeRange(st, i - st)]);
+        if (!reg || [said containsObject:reg])
+            continue;
+        int bit = lowerAsmClobberBit(reg);
+        if (bit < 0 || ((mask >> bit) & 1))
+            continue;
+        [said addObject:reg];
+        [diag emitWarning:[NSString stringWithFormat:@"this asm block names %@, a callee-saved register its clobbers list does not include; add it, or save and restore it in the block", reg]
+                 category:XTWarnAsmClobbers
+                       at:node.location];
+        }
+    }
+
+
 // Lower an asm block into an XTIROpAsm instruction. The opcode
 // captures the raw text via a constant-pool entry; the memory
 // token is threaded through so loads/stores around the block
@@ -14180,6 +14275,8 @@ static const NSUInteger kVarargSlotBytes = 8;
             }
         joined = rewritten;
         }
+    // A clobbers list that leaves out a callee-saved register the block names.
+    asmClobberWarn(self.diag, [node.lines componentsJoinedByString:@"\n"], node);
     NSData* textData = [joined dataUsingEncoding:NSUTF8StringEncoding];
     XTIRConstant* textConst = [XTIRConstant stringConstantWithBytes:textData];
     XTIRConstantId cid = [self.module addConstant:textConst];

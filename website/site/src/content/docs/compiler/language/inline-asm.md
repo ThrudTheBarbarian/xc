@@ -37,6 +37,8 @@ asm {
 
 The names are the callee-saved registers: x19–x28 and d8–d15 (or v8–v15, the same registers) on arm64; rbx and r12–r15 on x86-64, plus rdi, rsi and xmm6–xmm15 on Windows. Any other name is an error. The frame and stack pointers cannot be listed: a block must leave them as it found them. A register of the other architecture, or a Windows one in a System V build, stops the build; put such a block under `#if ARCH_arm64` / `#if ARCH_x86_64`. On arm64, x28 cannot be listed in a function whose frame is larger than 16 KB, which uses it as its frame base.
 
+A block with a list that names a callee-saved register the list leaves out, by any of its names (`w21` is x21, `s9` is d9, `r12d` is r12), is warned once per register; `-Wno-asm-clobbers` turns the warning off. A block with no list is not warned, since it may save its own registers. rdi, rsi and xmm6–xmm15 are not warned: they are callee-saved on Windows only.
+
 ## Accessing xcc variables
 
 Identifiers declared in xcc are visible inside `asm` blocks under their declared names. The assembler resolves each to its allocated address, so it can appear anywhere a label or constant can.

@@ -16435,7 +16435,7 @@ class Parser
         closeBlock();
         // `: clobbers(x19, d8, ...)`: the callee-saved registers the block
         // writes, which the function's prologue then saves (#834). The mask
-        // is target-neutral, a bit per name (asmClobberBit); the back end
+        // is target-neutral, a bit per name (Node.asmClobberBit); the back end
         // takes the bits of its own registers. op "clobbers" marks a list.
         if (check((u16)tokColon) && peek((u32)1).type() == (u16)tokIdentifier
             && peek((u32)1).value().equals(String.withCString("clobbers"))) {
@@ -16450,7 +16450,7 @@ class Parser
                     break;
                 }
                 advance();
-                i32 bit = asmClobberBit(r.value());
+                i32 bit = Node.asmClobberBit(r.value());
                 if (bit < (i32)0) {
                     String* m = String.withCString("clobbers(");
                     m.append(r.value());
@@ -16467,25 +16467,6 @@ class Parser
             n.setNum(mask);
         }
         return n;
-    }
-
-    // The bit of a callee-saved register in an asm block's clobber mask, or
-    // -1: arm64 x19-x28 (0-9) and d8-d15 (10-17, v8-v15 alike); x86-64 rbx
-    // (18), r12-r15 (19-22), and Windows' rdi (23), rsi (24) and xmm6-xmm15
-    // (25-34). As the reference's asmClobberBit.
-    static i32 asmClobberBit(String* r)
-    {
-        String* names = String.withCString("x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 d8 d9 d10 d11 d12 d13 d14 d15 rbx r12 r13 r14 r15 rdi rsi xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15");
-        String* key = r;
-        if (r.byteLength() >= (u32)2 && r.byteAt((u32)0) == (u8)'v') {
-            key = String.withCString("d");
-            key.append(r.substringBytes((u32)1, r.byteLength() - (u32)1));
-        }
-        Array* all = names.splitOnByte((u8)32);
-        for (u32 i = (u32)0; i < all.count(); i = i + (u32)1)
-            if (((String*)all.get(i)).equals(key))
-                return (i32)i;
-        return (i32)-1;
     }
 
     // ── Expressions ──────────────────────────────────────────────

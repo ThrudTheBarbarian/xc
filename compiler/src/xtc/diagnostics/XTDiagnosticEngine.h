@@ -104,6 +104,8 @@ typedef NS_ENUM(NSInteger, XTWarningCategory) {
                              // copy, and dealloc() runs for both.
     XTWarnCtDivision,        // -Wno-ct-division — a divide or remainder by a
                              // value in a `:constantTime` function (#1040)
+    XTWarnAsmClobbers,       // -Wno-asm-clobbers — an asm block with a clobbers
+                             // list names a callee-saved register it omits (#834)
 };
 
 /****************************************************************************\

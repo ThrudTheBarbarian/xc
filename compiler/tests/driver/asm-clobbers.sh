@@ -8,7 +8,10 @@
 #   - an x86-64 register on arm64, an arm64 one on x86-64, and rdi or xmm6 in
 #     a System V build stop the build;
 #   - x28 on arm64 in a function whose frame needs it as its base stops the build;
-#   - a block with no list compiles as before (no saves added).
+#   - a block with no list compiles as before (no saves added);
+#   - a block with a list that names a callee-saved register it leaves out is
+#     warned once per register (any width's name: w21 is x21), -Wno-asm-clobbers
+#     silences it, and a block with no list, or bl (a branch), is not warned.
 #
 #   [XCC=bin/osx/xcc-xc] bash tests/driver/asm-clobbers.sh
 set -u
@@ -106,6 +109,38 @@ if build plain -A arm64 -S -o "$W/plain.s"; then
 else
     no "a block with no list does not build"
 fi
+
+# The warning: x21 (named as w21, twice) and d9 (as s9) left out of a list.
+cat > "$W/warn.xc" <<'XC'
+u64 work(u64 a)
+    {
+    asm {
+        mov x19, #7
+        mov w21, #1
+        add w21, w21, #1
+        fmov s9, #1.0
+        bl _abs
+    } : clobbers(x19)
+    asm {
+        mov x22, #1
+        mov x22, #0
+    }
+    return a + (u64)1;
+    }
+i32 main(void) { return (i32)work((u64)1); }
+XC
+build warn -A arm64 -S -o "$W/warn.s" || { no "the warning case does not build"; head -3 "$W/warn.out"; }
+for r in x21 d9; do
+    n=$(grep -c "names $r, a callee-saved register its clobbers list does not include" "$W/warn.out")
+    [ "$n" = 1 ] || no "$n warnings for $r left out of the list, wanted 1"
+done
+grep -q "names x19,\|names x22,\|names rbx," "$W/warn.out" && no "a listed register, or one in a block with no list, was warned"
+[ "$(grep -c 'asm-clobbers\|its clobbers list does not include' "$W/warn.out")" -le 2 ] || { no "more warnings than x21 and d9"; cat "$W/warn.out"; }
+build warn -A arm64 -S -o "$W/warn.s" -Wno-asm-clobbers
+grep -q "its clobbers list does not include" "$W/warn.out" && no "-Wno-asm-clobbers did not silence the warning"
+# The fixture lists every register it writes: no warning.
+"$XCC" -q -O2 -H . -A arm64 -S -o /dev/null tests/fixtures/asm_clobbers.xc > "$W/fx.out" 2>&1
+grep -q "its clobbers list does not include" "$W/fx.out" && no "asm_clobbers was warned"
 
 [ $fail = 0 ] && echo "asm-clobbers: ok"
 exit $fail
