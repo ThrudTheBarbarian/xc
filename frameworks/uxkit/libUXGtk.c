@@ -3080,6 +3080,20 @@ static ol_expandable_fn gOlExpandable;
 static ol_value_fn gOlValue;
 static ol_didexpand_fn gOlDidExpand;
 static ol_isexpanded_fn gOlIsExpanded;
+/* the source-list look (UXOutlineView.setSourceList): whether the outline wants it, and an item's
+ * badge, heading flag and icon (a freedesktop icon name) */
+typedef int (*ol_is_sl_fn)(void*);
+typedef const char* (*ol_str_fn)(void*, void*);
+static ol_is_sl_fn gOlIsSL;
+static ol_str_fn gOlBadge, gOlIcon;
+static ol_expandable_fn gOlGroup;
+void ux_gtk_set_sourcelist_hooks(void* isSourceList, void* badge, void* group, void* icon)
+    {
+    gOlIsSL = (ol_is_sl_fn)isSourceList;
+    gOlBadge = (ol_str_fn)badge;
+    gOlGroup = (ol_expandable_fn)group;
+    gOlIcon = (ol_str_fn)icon;
+    }
 void ux_gtk_set_outline_hooks(void* children, void* child, void* expandable, void* value, void* didexpand, void* isexpanded)
     {
     gOlChildren = (ol_children_fn)children;
@@ -3193,8 +3207,22 @@ static void ol_setup(GtkSignalListItemFactory* f, GtkListItem* li, gpointer col)
     GtkWidget* cell = l;
     if (GPOINTER_TO_INT(col) == 0)
         {
+        /* the first column: an icon, the title and a badge (shown in the source-list look) */
+        GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GtkWidget* icon = gtk_image_new();
+        gtk_widget_set_visible(icon, FALSE);
+        GtkWidget* badge = gtk_label_new("");
+        gtk_widget_add_css_class(badge, "dim-label");
+        gtk_widget_set_visible(badge, FALSE);
+        gtk_widget_set_hexpand(l, TRUE);
+        gtk_box_append(GTK_BOX(box), icon);
+        gtk_box_append(GTK_BOX(box), l);
+        gtk_box_append(GTK_BOX(box), badge);
         GtkWidget* ex = gtk_tree_expander_new();
-        gtk_tree_expander_set_child(GTK_TREE_EXPANDER(ex), l);
+        gtk_tree_expander_set_child(GTK_TREE_EXPANDER(ex), box);
+        g_object_set_data(G_OBJECT(ex), "ux-label", l);
+        g_object_set_data(G_OBJECT(ex), "ux-icon", icon);
+        g_object_set_data(G_OBJECT(ex), "ux-badge", badge);
         gtk_list_item_set_child(li, ex);
         cell = ex;
         }
@@ -3229,7 +3257,27 @@ static void ol_bind(GtkSignalListItemFactory* f, GtkListItem* li, gpointer col)
     if (GPOINTER_TO_INT(col) == 0)
         {
         gtk_tree_expander_set_list_row(GTK_TREE_EXPANDER(child), row);
-        label = gtk_tree_expander_get_child(GTK_TREE_EXPANDER(child));
+        label = g_object_get_data(G_OBJECT(child), "ux-label");
+        int sl = gOlIsSL && gOlIsSL(peer);
+        int group = sl && gOlGroup && item && gOlGroup(peer, item);
+        GtkWidget* icon = g_object_get_data(G_OBJECT(child), "ux-icon");
+        GtkWidget* badge = g_object_get_data(G_OBJECT(child), "ux-badge");
+        const char* in = (sl && !group && gOlIcon && item) ? gOlIcon(peer, item) : NULL;
+        gtk_image_set_from_icon_name(GTK_IMAGE(icon), (in && in[0]) ? in : NULL);
+        gtk_widget_set_visible(icon, in && in[0]);
+        const char* b = (sl && !group && gOlBadge && item) ? gOlBadge(peer, item) : NULL;
+        gtk_label_set_text(GTK_LABEL(badge), (b && b[0]) ? b : "");
+        gtk_widget_set_visible(badge, b && b[0]);
+        if (group)
+            {
+            gtk_widget_add_css_class(label, "heading");
+            gtk_widget_add_css_class(label, "dim-label");
+            }
+        else
+            {
+            gtk_widget_remove_css_class(label, "heading");
+            gtk_widget_remove_css_class(label, "dim-label");
+            }
         /* (Expansion is NOT applied here: bind runs inside the list's layout, and opening a row
          * inserts rows mid-measure -- GTK crashes on it.  ol_apply_expansion does it after a reload.) */
         if (!g_object_get_data(G_OBJECT(row), "ux-watched"))
@@ -3240,6 +3288,25 @@ static void ol_bind(GtkSignalListItemFactory* f, GtkListItem* li, gpointer col)
         }
     const char* t = gOlValue ? gOlValue(peer, item, GPOINTER_TO_INT(col)) : "";
     gtk_label_set_text(GTK_LABEL(label), t ? t : "");
+    }
+/* A source list's heading is never selected: the row factory marks its row unselectable. */
+static void ol_row_bind(GtkSignalListItemFactory* f, GObject* r, gpointer cv)
+    {
+    void* peer = g_object_get_data(G_OBJECT(cv), "ux-peer");
+    GtkTreeListRow* row = GTK_TREE_LIST_ROW(gtk_column_view_row_get_item(GTK_COLUMN_VIEW_ROW(r)));
+    GObject* o = row ? gtk_tree_list_row_get_item(row) : NULL;
+    void* item = o ? g_object_get_data(o, "ux-item") : NULL;
+    if (o)
+        g_object_unref(o);
+    int group = gOlIsSL && gOlIsSL(peer) && gOlGroup && item && gOlGroup(peer, item);
+    gtk_column_view_row_set_selectable(GTK_COLUMN_VIEW_ROW(r), !group);
+    g_object_set_data(G_OBJECT(cv), group ? "ux-sl-group-unselectable" : "ux-sl-row-selectable", GINT_TO_POINTER(1));
+    }
+/* The sidebar look on the column view (Adwaita's navigation-sidebar), once asked for. */
+static void ol_sidebar(GtkColumnView* cv, void* peer)
+    {
+    if (gOlIsSL && gOlIsSL(peer) && !gtk_widget_has_css_class(GTK_WIDGET(cv), "navigation-sidebar"))
+        gtk_widget_add_css_class(GTK_WIDGET(cv), "navigation-sidebar");
     }
 /* The model's expansion, shown: walk the visible rows and open each item the outline has open.
  * Opening one inserts its children right after it, so the same walk reaches them in turn. */
@@ -3281,6 +3348,7 @@ void ux_gtk_outline_reload(int handle, int node)
         g_object_unref(items[i]);
     g_free(items);
     g_object_unref(fresh);
+    ol_sidebar(cv, peer);
     ol_apply_expansion(cv, peer);
     }
 void ux_gtk_make_outline(int handle, int node, int x, int y, int w, int h, void* peer)
@@ -3324,6 +3392,10 @@ void ux_gtk_make_outline(int handle, int node, int x, int y, int w, int h, void*
         }
     g_signal_connect(sel, "selection-changed", G_CALLBACK(tbl_sel_changed), cv);
     hide_untitled_header(cv, peer, ncols);
+    GtkListItemFactory* rf = gtk_signal_list_item_factory_new();
+    g_signal_connect(rf, "bind", G_CALLBACK(ol_row_bind), cv);
+    gtk_column_view_set_row_factory(GTK_COLUMN_VIEW(cv), rf);
+    g_object_unref(rf);
     GtkWidget* sw = gtk_scrolled_window_new();
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), cv);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
@@ -4502,4 +4574,51 @@ void ux_gtk_wake_posted(void)
     if (__atomic_exchange_n(&g_posted_queued, 1, __ATOMIC_SEQ_CST) != 0)
         return;
     g_idle_add_full(G_PRIORITY_DEFAULT, ux_gtk_posted, NULL, NULL);
+    }
+
+/* Tests: a source-list row as "sidebar group selectable title|badge|image", read from the widgets
+ * bound to that row's item (the view laid out first); selectable is the row widget's own flag. */
+int ux_gtk_test_sourcelist_row(int handle, int node, int row, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    GtkColumnView* cv = tbl_view(handle, node);
+    if (!cv)
+        return 0;
+    GListModel* m = G_LIST_MODEL(gtk_column_view_get_model(cv));
+    GtkTreeListRow* r = g_list_model_get_item(m, (guint)row);
+    if (!r)
+        return 0;
+    GObject* o = gtk_tree_list_row_get_item(r);
+    void* item = o ? g_object_get_data(o, "ux-item") : NULL;
+    if (o)
+        g_object_unref(o);
+    g_object_unref(r);
+    GtkWidget* found = NULL;
+    GPtrArray* stack = g_ptr_array_new();
+    g_ptr_array_add(stack, cv);
+    while (stack->len && !found)
+        {
+        GtkWidget* w = g_ptr_array_remove_index(stack, stack->len - 1);
+        if (GTK_IS_TREE_EXPANDER(w) && g_object_get_data(G_OBJECT(w), "ux-olitem") == item)
+            found = w;
+        for (GtkWidget* c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c))
+            g_ptr_array_add(stack, c);
+        }
+    g_ptr_array_free(stack, TRUE);
+    if (!found)
+        return 0;
+    /* GtkColumnViewRow objects are not reachable by position, so the row factory leaves a mark on
+       the view when it binds a heading's row unselectable */
+    void* peer = g_object_get_data(G_OBJECT(cv), "ux-peer");
+    int group = gOlIsSL && gOlIsSL(peer) && gOlGroup && item && gOlGroup(peer, item);
+    int selectable = !(group && g_object_get_data(G_OBJECT(cv), "ux-sl-group-unselectable"));
+    GtkWidget* l = g_object_get_data(G_OBJECT(found), "ux-label");
+    GtkWidget* b = g_object_get_data(G_OBJECT(found), "ux-badge");
+    GtkWidget* i = g_object_get_data(G_OBJECT(found), "ux-icon");
+    snprintf(out, (size_t)cap, "%s %d %d %s|%s|%d", gtk_widget_has_css_class(GTK_WIDGET(cv), "navigation-sidebar") ? "sidebar" : "plain",
+             gtk_widget_has_css_class(l, "heading") ? 1 : 0, selectable, gtk_label_get_text(GTK_LABEL(l)),
+             gtk_widget_get_visible(b) ? gtk_label_get_text(GTK_LABEL(b)) : "",
+             (gtk_widget_get_visible(i) && gtk_image_get_storage_type(GTK_IMAGE(i)) == GTK_IMAGE_ICON_NAME) ? 1 : 0);
+    return 1;
     }
