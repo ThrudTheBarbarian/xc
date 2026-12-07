@@ -109,9 +109,11 @@ macOS the `NSTableView` keeps its own rows, scrolling and selection: a cell with
 a view or styled text is a native cell the toolkit draws into, the rest keep
 their text, rows take their own heights, and a click selects the row. On iOS the
 `UITableView` does the same, a column with a view or styled text drawn by the
-toolkit in its cell, and so does the `ListView` on Android. The native tables on
-Windows and Linux show each cell's plain text, at the table's row height, for
-now.
+toolkit in its cell, and so does the `ListView` on Android. On Windows the
+`SysListView32` draws such cells through the toolkit too, but a report-view list
+has one row height, so rows of their own heights all take the tallest. The
+native table on Linux shows each cell's plain text, at the table's row height,
+for now.
 
 ### attributedValueForCell
 
