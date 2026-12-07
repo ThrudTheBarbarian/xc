@@ -681,8 +681,10 @@ static NSString* semaAnnotation(XTASTNode* node)
     case XTASTNodeKindAsmBlock:
         {
         XTAsmBlockNode* n = (XTAsmBlockNode*)node;
-        [self line:[NSString stringWithFormat:@"AsmBlock lines=%lu",
-                                              (unsigned long)n.lines.count]
+        [self line:n.userClobbers >= 0 ? [NSString stringWithFormat:@"AsmBlock lines=%lu clobbers=%lx",
+                                                                       (unsigned long)n.lines.count, (long)n.userClobbers]
+                                       : [NSString stringWithFormat:@"AsmBlock lines=%lu",
+                                                                       (unsigned long)n.lines.count]
               into:out
             indent:ind];
         for (NSString* l in n.lines)

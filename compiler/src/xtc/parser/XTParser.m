@@ -8284,6 +8284,19 @@ static XTForCStyleNode* _Nullable parFuseLoop(XTBlockNode* body)
     return [[XTDeleteNode alloc] initWithOperand:operand op:op location:loc];
     }
 
+// The bit of a callee-saved register in an asm block's clobber mask, or -1:
+// arm64 x19-x28 (0-9) and d8-d15 (10-17, v8-v15 alike); x86-64 rbx (18),
+// r12-r15 (19-22), and Windows' rdi (23), rsi (24) and xmm6-xmm15 (25-34).
+static int asmClobberBit(NSString* r)
+    {
+    NSArray<NSString*>* names = [@"x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 d8 d9 d10 d11 d12 d13 d14 d15 rbx r12 r13 r14 r15 rdi rsi xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15" componentsSeparatedByString:@" "];
+    NSString* key = r;
+    if (r.length >= 2 && [r characterAtIndex:0] == 'v')
+        key = [@"d" stringByAppendingString:[r substringFromIndex:1]];
+    NSUInteger i = [names indexOfObject:key];
+    return i == NSNotFound ? -1 : (int)i;
+    }
+
 /****************************************************************************\
 |* Parse an inline assembly block: `asm { ... }`. Reconstructs assembly lines from the
 |* token stream, preserving `#` and `.` adjacency for 6502 syntax.
@@ -8346,6 +8359,38 @@ static XTForCStyleNode* _Nullable parFuseLoop(XTBlockNode* body)
     [self expectBlockClose];
 
     XTAsmBlockNode* block = [[XTAsmBlockNode alloc] initWithLines:lines location:loc];
+    // `: clobbers(x19, d8, ...)`: the callee-saved registers the block writes,
+    // which the function's prologue then saves (#834). A target-neutral mask,
+    // a bit per name (asmClobberBit); the back end takes its own registers'.
+    if ([self check:XTTokenColon] && [self peekToken:1].type == XTTokenIdentifier
+        && [[self peekToken:1].value isEqualToString:@"clobbers"])
+        {
+        [self advance];
+        [self advance];
+        [self expect:XTTokenLParen];
+        int64_t mask = 0;
+        while (![self check:XTTokenRParen] && ![self check:XTTokenEOF])
+            {
+            XTToken* r = [self currentToken];
+            if (![self check:XTTokenIdentifier])
+                {
+                [self expect:XTTokenIdentifier];
+                break;
+                }
+            [self advance];
+            int bit = asmClobberBit(r.value);
+            if (bit < 0)
+                [_diagnostics emitError:[NSString stringWithFormat:@"clobbers(%@): not a callee-saved register; the list names the callee-saved registers the block writes"
+                                                                    @" (arm64: x19-x28, d8-d15; x86-64: rbx, r12-r15, and on Windows rdi, rsi, xmm6-xmm15)", r.value]
+                                     at:r.location];
+            else
+                mask |= (int64_t)1 << bit;
+            if (![self match:XTTokenComma])
+                break;
+            }
+        [self expect:XTTokenRParen];
+        block.userClobbers = (NSInteger)mask;
+        }
 
     return block;
     }

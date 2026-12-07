@@ -14187,8 +14187,9 @@ static const NSUInteger kVarargSlotBytes = 8;
                                            atSite:self.currentBlock];
     NSArray<XTIROperand*>* operands = @[
         [XTIROperand constAggWithConstantId:cid],
-        [XTIROperand immIWithType:[XTIRType i16Type]
-                            value:node.userClobbers],
+        // -1 (I16): unstated; a `: clobbers(...)` list's mask is I64 (#834).
+        node.userClobbers < 0 ? [XTIROperand immIWithType:[XTIRType i16Type] value:-1]
+                              : [XTIROperand immIWithType:[XTIRType i64Type] value:(int64_t)node.userClobbers],
         [XTIROperand useWithValueId:self.memToken.valueId],
     ];
     XTIRInsn* insn = [[XTIRInsn alloc] initWithOpcode:XTIROpAsm

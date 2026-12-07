@@ -11584,9 +11584,12 @@ class ClassInfo
 
         IRInsn* a = IRInsn.with(String.withCString("Asm"));
         a.add(IROperand.cpool(cid));
-        // The clobber mask. -1 is "unstated", which is what a body that does
-        // not declare one means, and every body in this slice.
-        a.add(IROperand.immI((i32)-1, String.withCString("I16")));
+        // The clobber mask: -1 (I16) is "unstated"; a `: clobbers(...)` list is
+        // its registers' bits (Parser.asmClobberBit), I64 (#834).
+        if (n.op() != (String*)0 && n.op().equals(String.withCString("clobbers")))
+            a.add(IROperand.immI(n.num(), String.withCString("I64")));
+        else
+            a.add(IROperand.immI((i32)-1, String.withCString("I16")));
         a.add(IROperand.useVal(_mem));
         IRValue* nm = new IRValue(String.withCString("Mem"));
         a.setMemRes(nm);
