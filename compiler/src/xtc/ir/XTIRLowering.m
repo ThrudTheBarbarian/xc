@@ -4830,6 +4830,15 @@ static BOOL isGridSize(XTASTNode* n);
                      index:(XTIRValue*)idx
                         at:(XTSourceLocation*)loc
     {
+    [self emitBoundsCheckPtr:ptr index:idx at:loc bytes:ptr ? [self checkAccessBytes:ptr.type] : 0];
+    }
+
+// The same with the access's size given (the port's emitBoundsCheckZ).
+- (void)emitBoundsCheckPtr:(XTIRValue*)ptr
+                     index:(XTIRValue*)idx
+                        at:(XTSourceLocation*)loc
+                     bytes:(uint64_t)accessBytes
+    {
     if (!self.boundsCheck || !ptr || !idx || XTIRRuntimeIsRuntime(self.currentFunction.name))
         return;
     NSString* site = [NSString stringWithFormat:@"%@:%lu:%lu",
@@ -4838,12 +4847,35 @@ static BOOL isGridSize(XTASTNode* n);
     XTIRValue* siteVal = [self internCString:site];
     if (!siteVal)
         return;
+    // The access's size in bytes, after the site (#1058). As the port.
+    XTIRType* u64 = [XTIRType u64Type];
+    XTIRValue* sz = [self emitInsnOpcode:XTIROpConst
+                                  result:u64
+                                operands:@[ [XTIROperand immIWithType:u64 value:(int64_t)accessBytes] ]];
     idx = [self checkIndexU64:idx];
     XTIRSymbolId sid = [self runtimeHelperSymbolNamed:@"_xt_check_bounds"];
     [self emitCall:sid
           callConv:[XTIRCallConv standard]
-         argValues:@[ ptr, idx, siteVal ]
+         argValues:@[ ptr, idx, siteVal, sz ]
         resultType:nil];
+    }
+
+// The bytes one element of the pointer type spans, which a checked access
+// reads or writes (#1058): a scalar's width, a pointer's, an aggregate's layout
+// size; 0 for anything else (an f4, a vector), which the check counts in the
+// block's own elements. The port's checkAccessBytes.
+- (uint64_t)checkAccessBytes:(nullable XTIRType*)ptrTy
+    {
+    if (!ptrTy || ptrTy.kind != XTIRTypeKindPtr || !ptrTy.pointeeType)
+        return 0;
+    XTIRType* pe = ptrTy.pointeeType;
+    if (pe.kind == XTIRTypeKindPtr)
+        return [XTPointerType heapPointerWidth];
+    if (pe.kind == XTIRTypeKindAgg)
+        return pe.layout ? pe.layout.size : 0;
+    if (pe.kind == XTIRTypeKindVec)
+        return 0;
+    return pe.byteWidth;
     }
 
 /****************************************************************************\
@@ -12201,7 +12233,17 @@ static NSString* _Nullable primElemNameForType(XTType* t)
                              count:((XTArrayType*)baseAST).elementCount
                                 at:loc];
     else
-        [self emitBoundsCheckPtr:basePtr index:idxVal at:loc];
+        {
+        // An f4 element's index counts half bytes: checked in the block's own
+        // elements, as before (size 0, #1058). As the port.
+        XTType* ckT = [baseAST isKindOfClass:[XTPointerType class]] ? ((XTPointerType*)baseAST).pointeeType
+                      : [baseAST isKindOfClass:[XTArrayType class]]  ? ((XTArrayType*)baseAST).elementType
+                                                                     : nil;
+        if (ckT.isF4)
+            [self emitBoundsCheckPtr:basePtr index:idxVal at:loc bytes:0];
+        else
+            [self emitBoundsCheckPtr:basePtr index:idxVal at:loc];
+        }
     // An f4 element: the checks above count elements, the address is its
     // byte's.
     XTType* elemT = [baseAST isKindOfClass:[XTPointerType class]] ? ((XTPointerType*)baseAST).pointeeType
