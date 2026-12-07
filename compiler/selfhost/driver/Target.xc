@@ -118,10 +118,14 @@ class TargetRow
 
     // The C header roots, from the clang target: musl's for x86-64 Linux
     // (glibc's for C++, which links libstdc++), glibc's (usr/include, copied
-    // from an arm64 Linux machine) for arm64 Linux, mingw's for win64.
+    // from an arm64 Linux machine) for arm64 Linux, mingw's for win64. iOS
+    // has none here: its headers are the SDK's, found where the link finds
+    // it (appleSdkRoot), so the two always agree.
     void setCRoots(void)
         {
         String* t = _cTriple;
+        if (t.contains(String.withCString("-apple-")))
+            return;
         if (t.hasPrefix(String.withCString("x86_64-linux")))
             {
             _cRoot = String.withCString("/opt/clang/linux/x86_64-linux-musl");
@@ -356,9 +360,9 @@ class Targets
         Array* t = new Array();
         t.add((Object*)TargetRow.make("arm64-macos", "arm64", (u32)0, "macos", "", "darwin", "arm64", "arm64", "arm64", "arm64", "", "darwin64", true, "macosx", "metal", "sme", "macho", "crt-macos.s", "rt-macos.s", "", "", "macos-arm64", "dylib so", "rt-checked-macos.s", "", true,
                                       "arm64 aarch64-apple-darwin arm64-apple-macos arm64-apple-darwin").withLoopAlign((u32)5));
-        t.add((Object*)TargetRow.make("arm64-ios", "arm64", (u32)0, "ios", "", "darwin", "ios", "arm64", "arm64", "ios arm64", "ios", "darwin64", true, "iphoneos", "", "", "macho", "crt-macos.s", "rt-macos.s", "", "", "ios-arm64", "dylib so", "rt-checked-macos.s", "", true,
+        t.add((Object*)TargetRow.make("arm64-ios", "arm64", (u32)0, "ios", "", "darwin", "ios", "arm64", "arm64", "ios arm64", "ios", "darwin64", true, "iphoneos", "", "", "macho", "crt-macos.s", "rt-macos.s", "", "", "ios-arm64", "dylib so", "rt-checked-macos.s", "arm64-apple-ios15.0", true,
                                       "ios arm64-apple-ios").withLoopAlign((u32)5));
-        t.add((Object*)TargetRow.make("arm64-ios-sim", "arm64", (u32)0, "ios", "simulator", "darwin", "ios-sim", "arm64", "arm64", "ios arm64", "ios-sim", "darwin64", true, "iphonesimulator", "", "", "macho", "crt-macos.s", "rt-macos.s", "", "", "ios-arm64", "dylib so", "rt-checked-macos.s", "", true,
+        t.add((Object*)TargetRow.make("arm64-ios-sim", "arm64", (u32)0, "ios", "simulator", "darwin", "ios-sim", "arm64", "arm64", "ios arm64", "ios-sim", "darwin64", true, "iphonesimulator", "", "", "macho", "crt-macos.s", "rt-macos.s", "", "", "ios-arm64", "dylib so", "rt-checked-macos.s", "arm64-apple-ios15.0-simulator", true,
                                       "ios-sim arm64-apple-ios-simulator").withLoopAlign((u32)5));
         t.add((Object*)TargetRow.make("arm64-android", "arm64", (u32)0, "android", "", "bionic", "android", "arm64", "arm64", "arm64", "android", "aapcs64", false, "", "spirv", "", "elf-pie", "crt-android.s", "rt-android.s", "/system/bin/linker64", "libc.so libm.so libdl.so", "android-arm64", "so", "", "", true,
                                       "android aarch64-linux-android").withRotateChain());

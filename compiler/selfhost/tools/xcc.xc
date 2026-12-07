@@ -2420,8 +2420,22 @@ String* cPathTargetFlags(DriverOptions* d, bool cxx)
     String* root = (String*)0;
     String* rootVar = (String*)0;
     if (triple.byteLength() == (u32)0) {
-        Stdio.error(String.withFormat("xcc: error: a C program builds for the host or for x86_64, win64 and arm64-linux; not for '%s'\n", a.cString()));
+        Stdio.error(String.withFormat("xcc: error: a C program builds for the host or for x86_64, win64, arm64-linux, ios and ios-sim; not for '%s'\n", a.cString()));
         return (String*)0;
+    }
+    // iOS (#1098): the SDK's headers, the SDK the link reads its stubs from.
+    if (isIos(d)) {
+        String* sdk = appleSdkRoot(d);
+        if (sdk == (String*)0) {
+            Stdio.error(String.withFormat("xcc: error: a C program for %s needs the iOS SDK (Xcode), or SDKROOT set to one\n", a.cString()));
+            return (String*)0;
+        }
+        gCPathRoot = sdk;
+        String* fi = String.withCString(" -target ");
+        fi.append(triple);
+        fi.appendCString(" -isysroot ");
+        fi.append(sdk);
+        return fi;
     }
     // The row's header root and the variable that overrides it; C++ has its
     // own (it links the target's libstdc++).

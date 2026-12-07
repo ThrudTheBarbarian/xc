@@ -49,7 +49,17 @@ A C program is built for the machine `xcc` runs on by default. `-A x86_64`,
 `-A win64` and `-A arm64-linux` cross-compile it, given that target's C headers:
 musl's for x86-64 Linux (`XTC_MUSL_ROOT`), mingw's for win64, and glibc's for arm64
 Linux (`XTC_ARM64_LINUX_ROOT`, a copy of an arm64 Linux machine's `usr/include`).
-Without them `xcc` says which headers it needs. Other targets do not build C.
+Without them `xcc` says which headers it needs.
+
+On a Mac, `-A ios` and `-A ios-sim` build C for iPhone and the iOS simulator.
+The headers are the iOS SDK's (Xcode's, or the one `SDKROOT` names), the same
+SDK the link reads, so the system libraries link by name:
+
+```sh
+xcc -A ios-sim -o app app.c -lsqlite3
+```
+
+Other targets do not build C.
 
 ## What xcc compiles
 
