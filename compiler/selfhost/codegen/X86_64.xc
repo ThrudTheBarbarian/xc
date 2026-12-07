@@ -925,6 +925,10 @@ class X86_64
         Array* ec = _fusedCmp.allKeys();
         for (u32 i = (u32)0; i < ec.count(); i = i + (u32)1)
             h.exclude(((IRValue*)ec.get(i)).pid());
+        // A ZExt read only as a folded index is never emitted (_zxIdx).
+        Array* ez = _zxIdx.allKeys();
+        for (u32 i = (u32)0; i < ez.count(); i = i + (u32)1)
+            h.exclude(((IRValue*)ez.get(i)).pid());
         Array* es = _selSkip.allKeys();
         for (u32 i = (u32)0; i < es.count(); i = i + (u32)1)
             h.exclude(((IRValue*)es.get(i)).pid());
@@ -936,6 +940,12 @@ class X86_64
             {
             IRValue* v = (IRValue*)fk.get(i);
             byId.set((Hashable*)Number.with(v.pid()), _fold.get((Hashable*)v));
+            }
+        // …and through an unemitted ZExt index, its source is read there.
+        for (u32 i = (u32)0; i < ez.count(); i = i + (u32)1)
+            {
+            IRValue* v = (IRValue*)ez.get(i);
+            byId.set((Hashable*)Number.with(v.pid()), _zxIdx.get((Hashable*)v));
             }
         h.setFoldInfo(byId);
         // …and so does a Select-fused ICmp: its compare is re-issued at the
@@ -6203,6 +6213,7 @@ class X86_64
     void computeFoldsAndFusion(IRFunc* fn)
         {
         _fold = new Map();
+        _zxIdx = new Map();
         Array* vk = _vlFold.allKeys();
         for (u32 i = (u32)0; i < vk.count(); i = i + (u32)1)
             _fold.set((Hashable*)vk.get(i), _vlFold.get((Hashable*)vk.get(i)));
@@ -6332,6 +6343,33 @@ class X86_64
                     _fold.set((Hashable*)ea.res(), (Object*)ea);
                     }
                 }
+            }
+        // (d) A 32-bit value zero-extended only to index one folded address
+        // (clang's `zext i32 to i64` before a getelementptr) is not extended
+        // at all: the folded address reads the source's home as 64 bits,
+        // whose upper half the 32-bit write that made it has already cleared,
+        // as a homed unsigned 32-bit index is read (foldedMemOp). The copy
+        // into a second register was most of perlin.cpp's remaining time
+        // against perlin.c (#705).
+        Array* fks = _fold.allKeys();
+        for (u32 i = (u32)0; i < fks.count(); i = i + (u32)1)
+            {
+            IRInsn* ea = (IRInsn*)_fold.get((Hashable*)fks.get(i));
+            if (!ea.isOp(opElementAddr) || ea.ops().count() < (u32)2)
+                continue;
+            IROperand* iop = (IROperand*)ea.ops().get((u32)1);
+            if (iop.kind() != (u8)OPK_USE || iop.val() == (IRValue*)0 || useCount(uc, iop.val()) != (u32)1)
+                continue;
+            IRInsn* zx = defInsnFor(iop.val());
+            if (zx == (IRInsn*)0 || !zx.isOp(opZExt) || zx.ops().count() < (u32)1)
+                continue;
+            IROperand* src = (IROperand*)zx.ops().get((u32)0);
+            if (src.kind() != (u8)OPK_USE || src.val() == (IRValue*)0)
+                continue;
+            String* st = src.val().ty();
+            if (fieldWidth(st) != (u32)4 || CgCommon.isFloatTy(st) || isVecTy(st) || fieldWidth(iop.val().ty()) != (u32)8)
+                continue;
+            _zxIdx.set((Hashable*)iop.val(), (Object*)zx);
             }
         // (c) A scalar Load whose only use is a 256- or 512-bit VSplat later
         // in the block, with nothing that writes memory between them, is
@@ -7089,6 +7127,7 @@ class X86_64
 
     // ── Addresses and memory ─────────────────────────────────────────────
     Map* _fold; // an addr result -> the addr insn folded into it
+    Map* _zxIdx; // a ZExt result read only as a folded address's index -> the ZExt (never emitted)
 
     bool isFolded(IRValue* v)
         {
@@ -7394,7 +7433,24 @@ class X86_64
                 o.appendCString("]");
             return o;
             }
-        if (iop.kind() == (u8)OPK_USE && iop.val() != (IRValue*)0)
+        // A ZExt left unemitted (_zxIdx): its 32-bit source, zero-extended
+        // by the write that made it, or by the 32-bit load from its slot.
+        IRInsn* zx = iop.kind() == (u8)OPK_USE && iop.val() != (IRValue*)0 && _zxIdx != (Map*)0
+                         ? (IRInsn*)_zxIdx.get((Hashable*)iop.val())
+                         : (IRInsn*)0;
+        if (zx != (IRInsn*)0)
+            {
+            IROperand* zs = (IROperand*)zx.ops().get((u32)0);
+            String* zh = homeOf(zs.val());
+            if (zh != (String*)0 && !isXmmHome(zh))
+                idxReg = regView(zh, (u32)8);
+            else
+                {
+                loadZX(zs, (u8)'c');
+                idxReg = String.withCString("rcx");
+                }
+            }
+        else if (iop.kind() == (u8)OPK_USE && iop.val() != (IRValue*)0)
             {
             IRValue* iv = iop.val();
             String* ihome = homeOf(iv);
@@ -8797,6 +8853,8 @@ class X86_64
             }
         if (op == opZExt)
             {
+            if (n.res() != (IRValue*)0 && _zxIdx != (Map*)0 && _zxIdx.get((Hashable*)n.res()) != (Object*)0)
+                return true;
             emitZExt(n);
             return true;
             }

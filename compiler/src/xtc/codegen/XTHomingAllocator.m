@@ -132,6 +132,19 @@
               usePos[v] = [NSMutableArray array];
           [usePos[v] addObject:@(pos)];
         };
+        // A folded address whose index is a ZExt the x86-64 back end leaves
+        // unemitted (registered in foldInfo): the address reads the ZExt's
+        // source, so the source is used here too. As the port.
+        void (^recordFolded)(XTIRInsn*) = ^(XTIRInsn* ea) {
+          for (XTIROperand* fo in ea.operands)
+              {
+              recordUse(fo);
+              XTIRInsn* z = fo.kind == XTIROperandKindUse ? foldInfo[@(fo.valueId)] : nil;
+              if (z && z.opcode == XTIROpZExt)
+                  for (XTIROperand* zo in z.operands)
+                      recordUse(zo);
+              }
+        };
         for (XTIRInsn* insn in b.instructions)
             {
             for (XTIROperand* o in insn.operands)
@@ -146,14 +159,12 @@
                 {
                 XTIRInsn* fea = foldInfo[@(insn.operands[0].valueId)];
                 if (fea)
-                    for (XTIROperand* fo in fea.operands)
-                        recordUse(fo);
+                    recordFolded(fea);
                 if (fea && fea.opcode == XTIROpLoad && fea.operands.count >= 1 && fea.operands[0].kind == XTIROperandKindUse)
                     {
                     XTIRInsn* fea2 = foldInfo[@(fea.operands[0].valueId)];
                     if (fea2)
-                        for (XTIROperand* fo in fea2.operands)
-                            recordUse(fo);
+                        recordFolded(fea2);
                     }
                 }
             // A VLoad folded into a vector binop (the x86 back end's
@@ -173,8 +184,7 @@
                         {
                         XTIRInsn* fea = foldInfo[@(fv.operands[0].valueId)];
                         if (fea)
-                            for (XTIROperand* fo in fea.operands)
-                                recordUse(fo);
+                            recordFolded(fea);
                         }
                     }
             // A Select-fused ICmp is elided and its compare re-issued AT the

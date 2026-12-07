@@ -362,6 +362,22 @@ class BitSet
             }
         }
 
+    // A folded address whose index is a ZExt the x86-64 back end leaves
+    // unemitted (_zxIdx, registered in the fold info): the address reads the
+    // ZExt's source, so the source is used here too.
+    void recordFoldedIndex(IRInsn* ea, u32 pos, BitSet* defs, BitSet* ue)
+        {
+        for (u32 i = (u32)0; i < ea.ops().count(); i = i + (u32)1)
+            {
+            IROperand* o = (IROperand*)ea.ops().get(i);
+            if (o.kind() != (u8)OPK_USE || o.val() == 0)
+                continue;
+            Object* z = _foldInfo.get((Hashable*)Number.with(o.val().pid()));
+            if (z != 0 && ((IRInsn*)z).isOp(opZExt))
+                recordUses((IRInsn*)z, pos, defs, ue);
+            }
+        }
+
     void scan(void)
         {
         u32 pos = (u32)0;
@@ -400,6 +416,7 @@ class BitSet
                         if (fea != 0)
                             {
                             recordUses((IRInsn*)fea, pos, defs, ue);
+                            recordFoldedIndex((IRInsn*)fea, pos, defs, ue);
                             IRInsn* fi = (IRInsn*)fea;
                             if (fi.isOp(opLoad) && fi.ops().count() >= 1)
                                 {
@@ -408,7 +425,7 @@ class BitSet
                                     {
                                     Object* fea2 = _foldInfo.get((Hashable*)Number.with(q0.val().pid()));
                                     if (fea2 != 0)
-                                        recordUses((IRInsn*)fea2, pos, defs, ue);
+                                        { recordUses((IRInsn*)fea2, pos, defs, ue); recordFoldedIndex((IRInsn*)fea2, pos, defs, ue); }
                                     }
                                 }
                             }
@@ -432,7 +449,10 @@ class BitSet
                             {
                             Object* fea = _foldInfo.get((Hashable*)Number.with(q0.val().pid()));
                             if (fea != 0)
+                                {
                                 recordUses((IRInsn*)fea, pos, defs, ue);
+                                recordFoldedIndex((IRInsn*)fea, pos, defs, ue);
+                                }
                             }
                         }
                     }

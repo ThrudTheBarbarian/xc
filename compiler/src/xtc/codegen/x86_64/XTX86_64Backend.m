@@ -29,6 +29,9 @@ static NSDictionary<NSString*, NSNumber*>* sXmmSaveOff = nil;   // each one's [r
 // its single, immediately-following Load's memory operand (that addr op's own
 // emission is skipped). The allocator extends base/index live ranges to the Load.
 static NSDictionary<NSNumber*, XTIRInsn*>* sFold = nil;
+// A ZExt result read only as a folded address's index -> the ZExt, which is
+// never emitted: the address reads its 32-bit source as 64 bits (#705).
+static NSDictionary<NSNumber*, XTIRInsn*>* sZxIdx = nil;
 // Compare-and-branch fusion: an ICmp result-value-id whose ONLY use is its
 // block's CondBranch condition (and which is the last instruction before the
 // terminator). Its emission drops the setcc/movzx/store and emits just `cmp`;
@@ -977,7 +980,21 @@ static NSArray<NSString *> *XTAsmStatements(NSString *text) {
         return disp ? [NSString stringWithFormat:@"[%@%+lld]", baseReg, disp]
                     : [NSString stringWithFormat:@"[%@]", baseReg];
         }
-    if (iop.kind == XTIROperandKindUse)
+    // A ZExt left unemitted (sZxIdx): its 32-bit source, zero-extended by the
+    // write that made it, or by the 32-bit load from its slot.
+    XTIRInsn* zx = iop.kind == XTIROperandKindUse ? sZxIdx[@(iop.valueId)] : nil;
+    if (zx)
+        {
+        NSString* zh = sHome[@(zx.operands[0].valueId)];
+        if (zh && ![self isXmmHome:zh])
+            idxReg = [self regView:zh width:8];
+        else
+            {
+            [self loadZX:zx.operands[0] into:'c' fn:fn slot:slot out:out];
+            idxReg = @"rcx";
+            }
+        }
+    else if (iop.kind == XTIROperandKindUse)
         {
         XTIRValue* iv = fn.values[@(iop.valueId)];
         NSString* ihome = sHome[@(iop.valueId)];
@@ -3596,6 +3613,7 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
     NSMutableSet<NSNumber*>* nonNeg = [NSMutableSet set];
     NSMutableDictionary<NSNumber*, NSNumber*>* nonNegMax = [NSMutableDictionary dictionary]; // its largest value
     NSDictionary<NSNumber*, NSNumber*>* fmaUc = nil;
+    NSMutableDictionary<NSNumber*, XTIRInsn*>* zxIdx = [NSMutableDictionary dictionary];
     if (!hasAsm)
         {
         NSMutableDictionary<NSNumber*, NSNumber*>* uc = [NSMutableDictionary dictionary];
@@ -3673,6 +3691,35 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
                     continue;
                     }
                 }
+            }
+        // (d) A 32-bit value zero-extended only to index one folded address
+        // (clang's `zext i32 to i64` before a getelementptr) is not extended
+        // at all: the folded address reads the source's home as 64 bits,
+        // whose upper half the 32-bit write that made it has already cleared,
+        // as a homed unsigned 32-bit index is read (foldedMemOp). The copy
+        // into a second register was most of perlin.cpp's remaining time
+        // against perlin.c. As the port.
+        NSMutableDictionary<NSNumber*, XTIRInsn*>* zdef = [NSMutableDictionary dictionary];
+        for (XTIRBlock* b in fn.blocks)
+            for (XTIRInsn* in in b.instructions)
+                if (in.opcode == XTIROpZExt && in.result)
+                    zdef[@(in.result.valueId)] = in;
+        for (NSNumber* k in fold)
+            {
+            XTIRInsn* ea = fold[k];
+            if (ea.opcode != XTIROpElementAddr || ea.operands.count < 2)
+                continue;
+            XTIROperand* iop = ea.operands[1];
+            if (iop.kind != XTIROperandKindUse || uc[@(iop.valueId)].integerValue != 1)
+                continue;
+            XTIRInsn* zx = zdef[@(iop.valueId)];
+            if (!zx || zx.operands.count < 1 || zx.operands[0].kind != XTIROperandKindUse)
+                continue;
+            XTIRValue* sv = fn.values[@(zx.operands[0].valueId)];
+            if (!sv || !sv.type || [self fieldWidth:sv.type] != 4 || [self isFloatKind:sv.type.kind] ||
+                sv.type.kind == XTIRTypeKindVec || [self fieldWidth:zx.result.type] != 8)
+                continue;
+            zxIdx[@(iop.valueId)] = zx;
             }
         // (c) A scalar Load whose only use is a 256- or 512-bit VSplat later in
         // the block, with nothing that writes memory between them, is elided:
@@ -3911,6 +3958,7 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
             }
         }
     sFold = fold;
+    sZxIdx = zxIdx;
     sFusedCmp = fused;
     sSelSkip = skip;
     sSelCmp = selCmp;
@@ -3974,6 +4022,10 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
         NSMutableSet<NSNumber*>* excluded = [NSMutableSet setWithArray:fold.allKeys];
         [excluded unionSet:fused]; // fused ICmp results are never materialised
         [excluded addObjectsFromArray:skip.allKeys]; // ...nor are Select-fused ones
+        [excluded addObjectsFromArray:zxIdx.allKeys]; // ...nor a ZExt read only as a folded index
+        // Through that ZExt, a folded address reads its source.
+        NSMutableDictionary<NSNumber*, id>* foldInfo = [fold mutableCopy];
+        [foldInfo addEntriesFromDictionary:zxIdx];
         // Floats used to stay in slots entirely, and float_math showed it:
         // sixteen instructions for four of arithmetic, every intermediate
         // stored and immediately reloaded. Every xmm is caller-saved under
@@ -4045,7 +4097,7 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
                                                               fpCallee:@[]
                                                               fpCaller:fpPool
                                                               excluded:excluded
-                                                              foldInfo:fold
+                                                              foldInfo:foldInfo
                                                                selInfo:skip];
         // A parameter homed in one of these is safe even though four of them
         // are incoming-argument registers: the prologue SPILLS every parameter
@@ -6465,6 +6517,8 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
     // Width casts: load src, the destination width view writes the slot. movzx/
     // movsx widen a narrow source; a same/narrowing cast is just a re-store.
     case XTIROpZExt:
+        if (res && sZxIdx[@(res.valueId)])
+            return; // read as a folded index's source (sZxIdx)
         if (res && ops.count >= 1)
             {
             // A 32-bit value from one GPR home to another: a 32-bit mov clears
