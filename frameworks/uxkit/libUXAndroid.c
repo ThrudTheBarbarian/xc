@@ -200,6 +200,25 @@ static void n_value(JNIEnv *env, jclass c, jint id, jint value) {
     (void)env;
     if (gValueChanged) gValueChanged(id >> 8, id & 0xFF, value);
 }
+/* a toolbar search field: its edits and Return, by the toolbar's id and the item's tag */
+typedef void (*tb_search_fn)(int handle, int node, int tag, const char *text);
+typedef void (*tb_submit_fn)(int handle, int node, int tag);
+static tb_search_fn gTbSearchChanged;
+static tb_submit_fn gTbSearchSubmitted;
+void ux_and_set_toolbar_search_hooks(void *changed, void *submitted) {
+    gTbSearchChanged = (tb_search_fn)changed;
+    gTbSearchSubmitted = (tb_submit_fn)submitted;
+}
+static void n_search_text(JNIEnv *env, jclass c, jint id, jint tag, jstring s) {
+    (void)c;
+    const char *u = s ? (*env)->GetStringUTFChars(env, s, NULL) : NULL;
+    if (gTbSearchChanged) gTbSearchChanged(id >> 8, id & 0xFF, tag, u ? u : "");
+    if (u) (*env)->ReleaseStringUTFChars(env, s, u);
+}
+static void n_search_submit(JNIEnv *env, jclass c, jint id, jint tag) {
+    (void)env; (void)c;
+    if (gTbSearchSubmitted) gTbSearchSubmitted(id >> 8, id & 0xFF, tag);
+}
 static void n_submit(JNIEnv *env, jclass c, jint id) {
     (void)env; (void)c;
     if (gFieldSubmit) gFieldSubmit(id >> 8, id & 0xFF);
@@ -1589,6 +1608,44 @@ void ux_and_toolbar_add(int handle, int node, int type, const char *label, int t
     (*env)->CallStaticVoidMethod(env, gBridgeCls, m, gCtl[handle][node], s, tag);
     (*env)->DeleteLocalRef(env, s);
     check(env, "toolbar add");
+}
+/* A search item: a SearchView in the toolbar's menu (the bridge's toolbarAddSearch). */
+void ux_and_toolbar_add_search(int handle, int node, int tag, const char *hint, int width) {
+    JNIEnv *env = envNow();
+    if (!gCtl[handle][node]) return;
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarAddSearch", "(Landroid/view/View;ILjava/lang/String;II)V");
+    jstring s = (*env)->NewStringUTF(env, hint ? hint : "");
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, gCtl[handle][node], (handle << 8) | node, s, tag, PX(width));
+    (*env)->DeleteLocalRef(env, s);
+    check(env, "toolbar add search");
+}
+void ux_and_toolbar_search_set(int handle, int node, int tag, const char *text) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarSearchSet", "(IILjava/lang/String;)V");
+    jstring s = (*env)->NewStringUTF(env, text ? text : "");
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, (handle << 8) | node, tag, s);
+    (*env)->DeleteLocalRef(env, s);
+    check(env, "toolbar search set");
+}
+/* For the tests: a search field as "SearchView|hint|query", and the user typing or pressing Return. */
+int ux_and_test_toolbar_search(int handle, int node, int tag, char *out, int cap) {
+    JNIEnv *env = envNow();
+    if (cap > 0) out[0] = 0;
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarSearchInfo", "(II)Ljava/lang/String;");
+    jstring s = (jstring)(*env)->CallStaticObjectMethod(env, gBridgeCls, m, (handle << 8) | node, tag);
+    if (!check(env, "toolbar search info") || !s) return 0;
+    const char *u = (*env)->GetStringUTFChars(env, s, NULL);
+    snprintf(out, (size_t)cap, "%s", u ? u : "");
+    (*env)->ReleaseStringUTFChars(env, s, u);
+    return out[0] != 0;
+}
+void ux_and_test_toolbar_search_type(int handle, int node, int tag, const char *text, int submit) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarSearchType", "(IILjava/lang/String;Z)V");
+    jstring s = (*env)->NewStringUTF(env, text ? text : "");
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, (handle << 8) | node, tag, s, (jboolean)(submit != 0));
+    (*env)->DeleteLocalRef(env, s);
+    check(env, "toolbar search type");
 }
 /* A toolbar item's picture, after it is added: an Android system drawable by name (a field of
  * android.R.drawable), or the app's own (w x h pixels of 0xAARRGGBB).  The item is a MenuItem of the
@@ -3144,11 +3201,13 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeValue", "(II)V", (void *)n_value },
         { "nativeText", "(ILjava/lang/String;)V", (void *)n_text },
         { "nativeSubmit", "(I)V", (void *)n_submit },
+        { "nativeSearchText", "(IILjava/lang/String;)V", (void *)n_search_text },
+        { "nativeSearchSubmit", "(II)V", (void *)n_search_submit },
     };
     static const JNINativeMethod nr[] = { { "nativeRun", "(I)V", (void *)n_run } };
     static const JNINativeMethod nd[] = { { "nativeDraw", "(ILandroid/graphics/Canvas;II)V", (void *)n_draw },
                                           { "nativeTouch", "(IIFF)V", (void *)n_touch } };
-    (*env)->RegisterNatives(env, gBridgeCls, nb, 4);
+    (*env)->RegisterNatives(env, gBridgeCls, nb, 6);
     (*env)->RegisterNatives(env, gRunCls, nr, 1);
     (*env)->RegisterNatives(env, gDrawCls, nd, 2);
     static const JNINativeMethod nt[] = {

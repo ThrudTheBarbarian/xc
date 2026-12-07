@@ -136,6 +136,9 @@ void ux_and_seg_set(i32 handle, i32 node, i32 seg, i32 on);
 // the toolbar: a real android.widget.Toolbar; type is UXTB_ITEM / SPACE / FLEX / SEP
 void ux_and_make_toolbar(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_and_toolbar_add(i32 handle, i32 node, i32 type, u8* label, i32 tag);
+void ux_and_toolbar_add_search(i32 handle, i32 node, i32 tag, u8* hint, i32 width);
+void ux_and_toolbar_search_set(i32 handle, i32 node, i32 tag, u8* text);
+void ux_and_set_toolbar_search_hooks(pointer changed, pointer submitted);
 void ux_and_toolbar_icon(i32 handle, i32 node, i32 tag, u8* drawable);
 void ux_and_toolbar_pixels(i32 handle, i32 node, i32 tag, u32* argb, i32 w, i32 h);
 void ux_and_update_field(i32 handle, i32 node);
@@ -309,6 +312,31 @@ u8* xgAndTableIcon(pointer tbl, i32 r)
     UXOutlineView* o = (UXOutlineView* ?)(Object*)tbl;
     u8* name = o != (UXOutlineView*)0 ? o.rowIcon(r) : (u8*)0;
     return name != (u8*)0 ? UXIcon.androidDrawable(name) : (u8*)0;
+    }
+// The user edited a toolbar's search field, or pressed Return in it: to the UXToolbar.
+void xgAndToolbarSearchChanged(i32 handle, i32 node, i32 tag, u8* text)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)1024)
+        {
+        return;
+        }
+    UXToolbar* tb = (UXToolbar* ?)(Object*)gAndCtlPeer[handle * (i32)1024 + node];
+    if (tb != (UXToolbar*)0)
+        {
+        tb.nativeSearchChanged(tag, text);
+        }
+    }
+void xgAndToolbarSearchSubmitted(i32 handle, i32 node, i32 tag)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)1024)
+        {
+        return;
+        }
+    UXToolbar* tb = (UXToolbar* ?)(Object*)gAndCtlPeer[handle * (i32)1024 + node];
+    if (tb != (UXToolbar*)0)
+        {
+        tb.nativeSearchSubmitted(tag);
+        }
     }
 i32 xgAndTableLevel(pointer tbl, i32 r)
     {
@@ -603,6 +631,7 @@ class UXAndroidDriver : Object<UXViewDriver>
                                    (pointer)&xgAndTableColTitle, (pointer)&xgAndTableColWidth,
                                    (pointer)&xgAndTableMulti, (pointer)&xgAndTableSelectSet);
             ux_and_set_outline_hooks((pointer)&xgAndTableLevel, (pointer)&xgAndTableDisclosure, (pointer)&xgAndTableToggle);
+            ux_and_set_toolbar_search_hooks((pointer)&xgAndToolbarSearchChanged, (pointer)&xgAndToolbarSearchSubmitted);
             ux_and_set_sourcelist_hooks((pointer)&xgAndTableIsSourceList, (pointer)&xgAndTableBadge,
                                         (pointer)&xgAndTableGroup, (pointer)&xgAndTableIcon);
             ux_and_set_menu_pick((pointer)&xgAndMenuPick);
@@ -1250,6 +1279,15 @@ class UXAndroidDriver : Object<UXViewDriver>
             }
         ux_and_htmlview_load(handle, node, html, nbytes);
         }
+    // The native Toolbar makes its search fields itself.
+    i32 nativeToolbarSearch(void)
+        {
+        return (i32)1;
+        }
+    void toolbarSearchSetText(i32 handle, i32 node, i32 tag, u8* text)
+        {
+        ux_and_toolbar_search_set(handle, node, tag, text);
+        }
     void textViewSetAll(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns)
         {
         ux_and_textview_set_all(handle, node, text, nbytes, runs, nruns);
@@ -1614,6 +1652,11 @@ class UXAndroidDriver : Object<UXViewDriver>
                     ux_and_make_toolbar(handle, i, ax, ay, aw, ah);
                     for (i32 j = (i32)0; j < tv.nativeItemCount(); j = j + (i32)1)
                         {
+                        if (tv.nativeItemType(j) == (i32)UXTB_SEARCH)
+                            {
+                            ux_and_toolbar_add_search(handle, i, tv.nativeItemTag(j), tv.nativeItemPlaceholder(j), (i32)tv.nativeItemWidth(j));
+                            continue;
+                            }
                         ux_and_toolbar_add(handle, i, tv.nativeItemType(j), tv.nativeItemLabel(j), tv.nativeItemTag(j));
                         // its picture: the app's own, else the system drawable for its UXIcon name, else its title alone
                         UXImage* pic = tv.nativeItemImage(j);
@@ -1634,6 +1677,7 @@ class UXAndroidDriver : Object<UXViewDriver>
                             ux_and_toolbar_icon(handle, i, tv.nativeItemTag(j), UXIcon.androidDrawable(tv.nativeItemIcon(j)));
                             }
                         }
+                    tv.nativeAttachSearch(handle, i);
                     gAndCtlPeer[handle * (i32)1024 + i] = n.peer;
                     }
                 }

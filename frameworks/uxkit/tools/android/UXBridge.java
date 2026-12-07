@@ -31,6 +31,8 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
     private static native void nativeValue(int id, int value);
     private static native void nativeText(int id, String s);
     private static native void nativeSubmit(int id);
+    private static native void nativeSearchText(int id, int tag, String s);
+    private static native void nativeSearchSubmit(int id, int tag);
 
     // buttons and toggles (a toggle's click reports its new state)
     @Override public void onClick(View v) {
@@ -141,6 +143,42 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         android.view.Menu m = ((android.widget.Toolbar) t).getMenu();
         android.view.MenuItem it = m.add(0, tag, m.size(), label);
         it.setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_IF_ROOM | android.view.MenuItem.SHOW_AS_ACTION_WITH_TEXT);
+    }
+    // a toolbar search field (UXToolbar.addSearchField): a SearchView as a menu item's action view,
+    // always shown; each edit and Return go to the toolbar by its tag.  Text the app sets is quiet.
+    static final java.util.HashMap<String, android.widget.SearchView> searches = new java.util.HashMap<>();
+    static int searchQuiet;
+    public static void toolbarAddSearch(View t, final int id, String hint, final int tag, int widthPx) {
+        android.widget.Toolbar tb = (android.widget.Toolbar) t;
+        android.view.Menu m = tb.getMenu();
+        android.view.MenuItem it = m.add(0, tag, m.size(), hint);
+        android.widget.SearchView sv = new android.widget.SearchView(tb.getContext());
+        sv.setQueryHint(hint);
+        sv.setIconifiedByDefault(false);
+        if (widthPx > 0) sv.setMaxWidth(widthPx);
+        sv.setOnQueryTextListener(new android.widget.SearchView.OnQueryTextListener() {
+            @Override public boolean onQueryTextChange(String q) { if (searchQuiet == 0) nativeSearchText(id, tag, q); return true; }
+            @Override public boolean onQueryTextSubmit(String q) { nativeSearchSubmit(id, tag); return true; }
+        });
+        it.setActionView(sv);
+        it.setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS);
+        searches.put(id + "/" + tag, sv);
+    }
+    public static void toolbarSearchSet(int id, int tag, String text) {
+        android.widget.SearchView sv = searches.get(id + "/" + tag);
+        if (sv == null) return;
+        searchQuiet++;
+        sv.setQuery(text, false);
+        searchQuiet--;
+    }
+    // tests: a search field as "SearchView|hint|query", and the user typing (or pressing Return)
+    public static String toolbarSearchInfo(int id, int tag) {
+        android.widget.SearchView sv = searches.get(id + "/" + tag);
+        return sv == null ? "" : "SearchView|" + sv.getQueryHint() + "|" + sv.getQuery();
+    }
+    public static void toolbarSearchType(int id, int tag, String text, boolean submit) {
+        android.widget.SearchView sv = searches.get(id + "/" + tag);
+        if (sv != null) sv.setQuery(submit ? sv.getQuery() : text, submit);
     }
     // tests: the menu's items, and an item's title
     public static int toolbarCount(View t) {
