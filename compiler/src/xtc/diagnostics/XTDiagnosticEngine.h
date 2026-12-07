@@ -102,6 +102,8 @@ typedef NS_ENUM(NSInteger, XTWarningCategory) {
                              // return) of a class with an init() or dealloc()
                              // and no Copying: init() does not run for the
                              // copy, and dealloc() runs for both.
+    XTWarnCtDivision,        // -Wno-ct-division — a divide or remainder by a
+                             // value in a `:constantTime` function (#1040)
 };
 
 /****************************************************************************\

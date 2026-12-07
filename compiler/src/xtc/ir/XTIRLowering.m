@@ -5673,6 +5673,20 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
 
     if (!isCmp && (op == XTIROpSDiv || op == XTIROpUDiv || op == XTIROpSRem || op == XTIROpURem))
         [self emitDivZeroCheck:r divisorNode:node.right at:node.location];
+    // A divide or remainder by anything but a literal in a `:constantTime`
+    // function: warned (#1040, rule 4; -Wno-ct-division). As the port.
+    if (!isCmp && self.currentFunction.constantTime
+        && (op == XTIROpSDiv || op == XTIROpUDiv || op == XTIROpSRem || op == XTIROpURem || op == XTIROpFDiv))
+        {
+        XTASTNode* d = node.right;
+        while ([d isKindOfClass:[XTCastExprNode class]])
+            d = ((XTCastExprNode*)d).operand;
+        if (d && ![d isKindOfClass:[XTLiteralIntNode class]] && ![d isKindOfClass:[XTLiteralFloatNode class]]
+            && ![node.location.filename hasPrefix:@"<"])
+            [self.diag emitWarning:@"a divide or remainder by a value takes data-dependent time on most CPUs, in a :constantTime function"
+                          category:XTWarnCtDivision
+                                at:node.location];
+        }
     XTIRType* resultIRType = isCmp        ? [XTIRType boolType]
                              : packResult ? [XTIRType f32Type]
                                           : [self irTypeForASTType:node.resolvedType at:node.location];

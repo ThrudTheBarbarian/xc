@@ -3500,6 +3500,27 @@ class ClassInfo
         return n != 0 && n.kind() == (u16)nkInt && !n.nilLit() && n.num() != (i64)0;
         }
 
+    // A divide or remainder by anything but a literal in a `:constantTime`
+    // function: warned, as its time depends on the operands on most CPUs
+    // (#1040, rule 4; -Wno-ct-division). Code the parser writes itself is
+    // not the author's. As the reference.
+    void ctDivisionWarn(String* mn, Node* dn, Node* at)
+        {
+        if (_fn == (IRFunc*)0 || !_fn.constantTime() || mn == 0)
+            return;
+        if (!isIntDivide(mn) && !mn.equals(String.withCString("FDiv")))
+            return;
+        Node* d = dn;
+        while (d != 0 && d.kind() == (u16)nkCast)
+            d = d.kid((u32)0);
+        if (d == 0 || d.kind() == (u16)nkInt || d.kind() == (u16)nkFloat)
+            return;
+        if (at != 0 && at.file() != 0 && at.file().hasPrefix(String.withCString("<")))
+            return;
+        warnAtNode(String.withCString("ct-division"),
+                   String.withCString("a divide or remainder by a value takes data-dependent time on most CPUs, in a :constantTime function"), at);
+        }
+
     static bool isIntDivide(String* op)
         {
         return op != 0 && (op.equals(String.withCString("SDiv")) || op.equals(String.withCString("UDiv"))
@@ -6262,6 +6283,7 @@ class ClassInfo
         // shifts a u16 and yields a u8.
         if (isIntDivide(mn))
             emitDivZeroCheck(r, n.kid((u32)1), n);
+        ctDivisionWarn(mn, n.kid((u32)1), n);
         if (packResult != 0)
             return packFromF32(emit(mn, String.withCString("F32"), ops), packResult);
         return emit(mn, irType(n.ty()), ops);
@@ -6722,6 +6744,7 @@ class ClassInfo
                 }
             if (isIntDivide(cmn))
                 emitDivZeroCheck(crhs, n.kid((u32)1), n);
+            ctDivisionWarn(cmn, n.kid((u32)1), n);
             Array* cops = new Array();
             cops.add((Object*)IROperand.useVal(cold));
             cops.add((Object*)IROperand.useVal(crhs));
@@ -6823,6 +6846,7 @@ class ClassInfo
                 }
             if (isIntDivide(mn))
                 emitDivZeroCheck(v, n.kid((u32)1), n);
+            ctDivisionWarn(mn, n.kid((u32)1), n);
             Array* ops = new Array();
             ops.add((Object*)IROperand.useVal(cur));
             ops.add((Object*)IROperand.useVal(v));
