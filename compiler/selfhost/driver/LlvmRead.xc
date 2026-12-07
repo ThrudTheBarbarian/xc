@@ -734,8 +734,18 @@ class LlvmReader
             {
             String* d = String.withCString(word);
             u32 at = (u32)$FFFFFFFF;
+            // Only outside quotes: a c"..." constant, a !"..." string or a
+            // quoted @"..." name may hold the word, and taking it out of a
+            // constant broke its length ("reserved for internal use" in
+            // SQLite, #1091). LLVM writes a quote inside one as \22, so
+            // every quote opens or closes one.
+            bool quoted = false;
             for (u32 q = (u32)0; q + d.byteLength() <= r.byteLength() && at == (u32)$FFFFFFFF; q = q + (u32)1)
                 {
+                if (r.byteAt(q) == (u8)'"')
+                    quoted = !quoted;
+                if (quoted)
+                    continue;
                 bool same = true;
                 for (u32 j = (u32)0; j < d.byteLength() && same; j = j + (u32)1)
                     same = r.byteAt(q + j) == d.byteAt(j);
