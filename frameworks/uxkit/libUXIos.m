@@ -2431,6 +2431,35 @@ void ux_ios_set_table_hooks(void* rows, void* cell, void* cols, void* title, voi
     gTblSelSet = (tbl_selset_fn)selset;
     }
 #define UX_TBL_ROW_H 32
+/* Cells that draw themselves (UXTableDataSource.viewForCell / attributedValueForCell): a view in the
+   column's place whose drawRect hands its surface to the toolkit, which draws the table's own cell
+   there; and rows of their own heights (heightOfRow). */
+typedef int (*tbl_drawn_fn)(void* peer, int row, int col);
+typedef void (*tbl_drawcell_fn)(void* peer, int row, int col, int w, int h);
+static tbl_drawn_fn gTblDrawn;
+static tbl_drawcell_fn gTblDrawCell;
+static tbl_rowint_fn gTblHeight;
+void ux_ios_set_table_cell_hooks(void* drawn, void* drawcell, void* height)
+    {
+    gTblDrawn = (tbl_drawn_fn)drawn;
+    gTblDrawCell = (tbl_drawcell_fn)drawcell;
+    gTblHeight = (tbl_rowint_fn)height;
+    }
+@interface UXCellDrawView : UIView
+@property(nonatomic) void* peer;
+@property(nonatomic) int row, col;
+@end
+@implementation UXCellDrawView
+- (void)drawRect:(CGRect)dirty
+    {
+    if (!self.peer || !gTblDrawCell)
+        return;
+    CGContextRef was = gCtx;
+    gCtx = UIGraphicsGetCurrentContext();
+    gTblDrawCell(self.peer, self.row, self.col, (int)self.bounds.size.width, (int)self.bounds.size.height);
+    gCtx = was;
+    }
+@end
 @interface UXTableHost : NSObject <UITableViewDataSource, UITableViewDelegate>
 @property(nonatomic) void* peer;
 @property(nonatomic) BOOL outline;
@@ -2520,7 +2549,30 @@ void ux_ios_set_table_hooks(void* rows, void* cell, void* cols, void* title, voi
         int w = gTblWidth ? gTblWidth(self.peer, c) : 80;
         if (c == ncols - 1)
             w = (int)(tv.bounds.size.width - x - 8 - ((b && b[0]) ? 70 : 0));
+        int th = gTblHeight ? gTblHeight(self.peer, (int)ip.row) : 0;
+        if (th > 0)
+            rowH = th;
         l.frame = CGRectMake(x, 0, w > 0 ? w : 40, rowH);
+        /* a cell that draws itself: its view in the label's place */
+        BOOL drawn = gTblDrawn && gTblDrawn(self.peer, (int)ip.row, c);
+        UXCellDrawView* dv = (UXCellDrawView*)[cell.contentView viewWithTag:500 + c];
+        if (drawn && !dv)
+            {
+            dv = [UXCellDrawView new];
+            dv.tag = 500 + c;
+            dv.backgroundColor = UIColor.clearColor;
+            [cell.contentView addSubview:dv];
+            }
+        l.hidden = drawn;
+        dv.hidden = !drawn;
+        if (drawn)
+            {
+            dv.peer = self.peer;
+            dv.row = (int)ip.row;
+            dv.col = c;
+            dv.frame = CGRectMake(x, 0, w > 0 ? w : 40, rowH);
+            [dv setNeedsDisplay];
+            }
         l.font = group ? [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold] : [UIFont systemFontOfSize:sl ? 17 : 15];
         l.textColor = group ? UIColor.secondaryLabelColor : UIColor.labelColor;
         const char* t = gTblCell ? gTblCell(self.peer, (int)ip.row, c) : "";
@@ -2547,6 +2599,12 @@ void ux_ios_set_table_hooks(void* rows, void* cell, void* cols, void* title, voi
         rows[i] = (int)sel[i].row;
     gTblSelSet(self.peer, rows, n);
     free(rows);
+    }
+/* a row of its own height (heightOfRow), else the table's */
+- (CGFloat)tableView:(UITableView*)tv heightForRowAtIndexPath:(NSIndexPath*)ip
+    {
+    int h = gTblHeight ? gTblHeight(self.peer, (int)ip.row) : 0;
+    return h > 0 ? (CGFloat)h : tv.rowHeight;
     }
 /* a source list's heading is never selected (a tap on its chevron opens or shuts it) */
 - (NSIndexPath*)tableView:(UITableView*)tv willSelectRowAtIndexPath:(NSIndexPath*)ip
@@ -3531,4 +3589,58 @@ int ux_ios_test_sourcelist_row(int handle, int node, int row, char* out, int cap
     snprintf(out, (size_t)cap, "%d %d %s|%s|%d", group ? 1 : 0, selectable ? 1 : 0, l.text ? l.text.UTF8String : "",
              (b && !b.hidden && b.text) ? b.text.UTF8String : "", (iv && !iv.hidden && iv.image) ? 1 : 0);
     return 1;
+    }
+
+/* Tests: what a cell shows ("draw" for a self-drawn column, else its text), a row's height, and the
+   pixel at (x, y) of a self-drawn column, rendered on its own. */
+int ux_ios_test_table_cell(int handle, int node, int row, int col, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    UITableView* tv = (UITableView*)gCtl[handle][node];
+    if (![tv isKindOfClass:UITableView.class])
+        return 0;
+    UITableViewCell* cell = [tv.dataSource tableView:tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+    UIView* dv = [cell.contentView viewWithTag:500 + col];
+    UILabel* l = (UILabel*)[cell.contentView viewWithTag:100 + col];
+    if (dv && !dv.hidden)
+        snprintf(out, (size_t)cap, "draw");
+    else
+        snprintf(out, (size_t)cap, "%s", l.text ? l.text.UTF8String : "");
+    return 1;
+    }
+int ux_ios_test_table_row_height(int handle, int node, int row)
+    {
+    UITableView* tv = (UITableView*)gCtl[handle][node];
+    if (![tv isKindOfClass:UITableView.class])
+        return -1;
+    return (int)[(id<UITableViewDelegate>)tv.delegate tableView:tv heightForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+    }
+int ux_ios_test_table_cell_pixel(int handle, int node, int row, int col, int x, int y)
+    {
+    UITableView* tv = (UITableView*)gCtl[handle][node];
+    if (![tv isKindOfClass:UITableView.class])
+        return -1;
+    UITableViewCell* cell = [tv.dataSource tableView:tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+    UIView* dv = [cell.contentView viewWithTag:500 + col];
+    if (!dv || dv.hidden || dv.bounds.size.width < 1)
+        return -1;
+    /* the view's own drawRect, into a bitmap of its size (an offscreen layer renders nothing yet) */
+    int bw = (int)dv.bounds.size.width, bh = (int)dv.bounds.size.height;
+    if (x < 0 || y < 0 || x >= bw || y >= bh)
+        return -1;
+    unsigned char* buf = calloc((size_t)bw * bh * 4, 1);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef c = CGBitmapContextCreate(buf, bw, bh, 8, bw * 4, cs, kCGImageAlphaPremultipliedLast);
+    CGContextTranslateCTM(c, 0, bh); /* UIKit's top-left origin */
+    CGContextScaleCTM(c, 1, -1);
+    UIGraphicsPushContext(c);
+    [dv drawRect:dv.bounds];
+    UIGraphicsPopContext();
+    unsigned char* p = buf + ((size_t)y * bw + x) * 4;
+    unsigned char px[3] = { p[0], p[1], p[2] };
+    CGContextRelease(c);
+    CGColorSpaceRelease(cs);
+    free(buf);
+    return (px[0] << 16) | (px[1] << 8) | px[2];
     }

@@ -55,6 +55,7 @@ void ux_ios_set_nav_popped(pointer fn);
 void ux_ios_set_table_hooks(pointer rows, pointer cell, pointer cols, pointer title, pointer width, pointer multi, pointer selset);
 void ux_ios_make_table(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer peer, i32 outline);
 void ux_ios_set_outline_hooks(pointer level, pointer disclosure, pointer toggle);
+void ux_ios_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
 void ux_ios_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer group, pointer icon);
 // The app's menus, from a "more" button (UXMenuEncode's string); a pick comes back as (title, item).
 void ux_ios_set_menu_pick(pointer fn);
@@ -321,6 +322,19 @@ void xgIosToolbarSearchSubmitted(i32 handle, i32 node, i32 tag)
         {
         tb.nativeSearchSubmitted(tag);
         }
+    }
+// A table's cells that draw themselves, drawing one, and a row's own height.
+i32 xgIosTableCellDrawn(pointer tbl, i32 row, i32 col)
+    {
+    return ((UXTableView* ?)(Object*)tbl).nativeCellIsDrawn(row, col);
+    }
+void xgIosTableDrawCell(pointer tbl, i32 row, i32 col, i32 w, i32 h)
+    {
+    ((UXTableView* ?)(Object*)tbl).nativeDrawCell(row, col, w, h);
+    }
+i32 xgIosTableRowHeight(pointer tbl, i32 row)
+    {
+    return ((UXTableView* ?)(Object*)tbl).nativeRowHeight(row);
     }
 i32 xgIosTableLevel(pointer tbl, i32 r)
     {
@@ -647,6 +661,7 @@ class UXIosDriver : Object<UXViewDriver>
                                    (pointer)&xgIosTableColTitle, (pointer)&xgIosTableColWidth,
                                    (pointer)&xgIosTableMulti, (pointer)&xgIosTableSelectSet);
             ux_ios_set_outline_hooks((pointer)&xgIosTableLevel, (pointer)&xgIosTableDisclosure, (pointer)&xgIosTableToggle);
+            ux_ios_set_table_cell_hooks((pointer)&xgIosTableCellDrawn, (pointer)&xgIosTableDrawCell, (pointer)&xgIosTableRowHeight);
             ux_ios_set_toolbar_search_hooks((pointer)&xgIosToolbarSearchChanged, (pointer)&xgIosToolbarSearchSubmitted);
             ux_ios_set_sourcelist_hooks((pointer)&xgIosTableIsSourceList, (pointer)&xgIosTableBadge,
                                         (pointer)&xgIosTableGroup, (pointer)&xgIosTableIcon);
