@@ -246,6 +246,7 @@ static NSMutableArray<NSString *> *sFnTableOrder;
 // call_indirect signatures: sig text "(param i32) (result i32)" → type name.
 static NSMutableDictionary<NSString *, NSString *> *sIndirectTypes;
 static BOOL sNeedsARC, sNeedsAlloc, sNeedsHeapInfo;
+static BOOL sNeedsFwd;   // the program calls the forward-header runtime (#636)
 // ── emit-lib state ─────────────────────────────────────────────────────────
 // The single relative data image (segment offset = global.get $__memory_base;
 // every sSymAddr/sConstAddr value is an offset INTO it), the reloc word list
@@ -358,6 +359,7 @@ static NSString *watStringLit(NSData *bytes) {
     sIndirectTypes = [NSMutableDictionary dictionary];
     sNewSuffixes = [NSMutableSet set];
     sNeedsARC = sNeedsAlloc = sNeedsHeapInfo = NO;
+    sNeedsFwd = NO;
     sLibImage = sEmitLib ? [NSMutableData data] : nil;
     sLibRelocs = sEmitLib ? [NSMutableArray array] : nil;
     sAddrGetters = sEmitLib ? [NSMutableArray array] : nil;
@@ -407,6 +409,11 @@ static NSString *watStringLit(NSData *bytes) {
             sNeedsHeapInfo = YES;
             sNeedsAlloc = YES;   // the helpers read $__heap / $__free
         }
+        if ([sym.name isEqualToString:@"_xtc_fwd_init"] || [sym.name isEqualToString:@"_xtc_fwd_init_n"]
+            || [sym.name isEqualToString:@"_xtc_retain_fwd"] || [sym.name isEqualToString:@"_xtc_release_fwd"]) {
+            sNeedsFwd = YES;
+            sNeedsAlloc = YES;
+        }
     }
     if (needsCount) [sNewSuffixes addObject:@"__count__"];   // marker, emitted below
     sNeedsWeakReg = sNeedsWeakUnreg = NO;
@@ -447,6 +454,12 @@ static NSString *watStringLit(NSData *bytes) {
         [sDefinedFns addObject:@"_xtc_weak_register"];
         [sDefinedFns addObject:@"_xtc_weak_unregister"];
         [sDefinedFns addObject:@"_xtc_weak_load"];
+        if (sNeedsFwd) {
+            [sDefinedFns addObject:@"_xtc_fwd_init"];
+            [sDefinedFns addObject:@"_xtc_fwd_init_n"];
+            [sDefinedFns addObject:@"_xtc_retain_fwd"];
+            [sDefinedFns addObject:@"_xtc_release_fwd"];
+        }
         if (sNeedsHeapInfo) {
             [sDefinedFns addObject:@"_xtc_heap_free_bytes"];
             [sDefinedFns addObject:@"_xtc_heap_total_bytes"];
@@ -2721,6 +2734,40 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
         X(@"_xtc_heap_free_bytes"), X(@"_xtc_heap_largest")];
     }
 
+    // Forward headers (#636): an instance held inside another, or an element
+    // of an array of instances, has an 8-byte header: the distance back to its
+    // owner in bytes (i32 at -8) and the marker 0xC0000000 where a count is
+    // (-4), which no live count reaches. The owner may forward again: a chain.
+    // Retain and release through one retain and release the outermost owner.
+    // As the port.
+    if (sNeedsFwd) {
+        [out appendFormat:
+        @"  (func $_xtc_fwd_owner (param $p i32) (result i32)\n"
+        "    block $done\n    loop $walk\n"
+        "    local.get $p\n    i32.const 4\n    i32.sub\n    i32.load\n"
+        "    i32.const 30\n    i32.shr_u\n    i32.const 3\n    i32.ne\n    br_if $done\n"
+        "    local.get $p\n    local.get $p\n    i32.const 8\n    i32.sub\n    i32.load\n    i32.sub\n"
+        "    local.set $p\n    br $walk\n    end\n    end\n"
+        "    local.get $p\n  )\n"
+        "  (func $_xtc_fwd_init%@ (param $p i32) (param $o i32)\n"
+        "    local.get $p\n    i32.const 8\n    i32.sub\n"
+        "    local.get $p\n    local.get $o\n    i32.sub\n    i32.store\n"
+        "    local.get $p\n    i32.const 4\n    i32.sub\n"
+        "    i32.const -1073741824\n    i32.store\n  )\n"
+        "  (func $_xtc_fwd_init_n%@ (param $f i32) (param $n i64) (param $s i64) (param $o i32)\n"
+        "    block $done\n    loop $each\n"
+        "    local.get $n\n    i64.eqz\n    br_if $done\n"
+        "    local.get $f\n    local.get $o\n    call $_xtc_fwd_init\n"
+        "    local.get $f\n    local.get $s\n    i32.wrap_i64\n    i32.add\n    local.set $f\n"
+        "    local.get $n\n    i64.const 1\n    i64.sub\n    local.set $n\n"
+        "    br $each\n    end\n    end\n  )\n"
+        "  (func $_xtc_retain_fwd%@ (param $p i32)\n"
+        "    local.get $p\n    call $_xtc_fwd_owner\n    call $__xtc_retain\n  )\n"
+        "  (func $_xtc_release_fwd%@ (param $p i32)\n"
+        "    local.get $p\n    call $_xtc_fwd_owner\n    call $__xtc_release\n  )\n",
+        X(@"_xtc_fwd_init"), X(@"_xtc_fwd_init_n"), X(@"_xtc_retain_fwd"), X(@"_xtc_release_fwd")];
+    }
+
     // The count is 32-bit at payload-4, the hosts' 40-byte header (rt.c). It
     // was 16-bit at payload-2 and SATURATED at 65535 (bug 261): an object
     // referenced that often leaked for good, and the 38-byte header put every
@@ -2781,6 +2828,7 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     "    (local $nx i32)\n"
     "    local.get $s\n    call $_xtc_weak_unregister\n"
     "    local.get $o\n    i32.eqz\n    if\n      return\n    end\n"
+    "%@"
     "    local.get $o\n    global.get $__heap_base\n    i32.lt_u\n    if\n      return\n    end\n"
     "    local.get $o\n    i32.const 40\n    i32.sub\n    i32.load\n"
     "    i32.const 1481920322\n    i32.ne\n    if\n      return\n    end\n"
@@ -2794,7 +2842,9 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     "      local.get $s\n      i32.const 4\n      i32.sub\n      i32.store\n"
     "    end\n"
     "    local.get $o\n    i32.const 12\n    i32.sub\n    local.get $s\n    i32.store\n  )\n",
-    X(@"_xtc_weak_register")];
+    X(@"_xtc_weak_register"),
+    // An inner instance (#636) registers on its owner's list.
+    sNeedsFwd ? @"    local.get $o\n    call $_xtc_fwd_owner\n    local.set $o\n" : @""];
     [out appendString:@""
     "  (func $_xtc_weak_load (param $s i32) (result i32)\n"
     "    local.get $s\n    i32.load\n  )\n"

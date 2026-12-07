@@ -158,6 +158,7 @@ class Wasm32
     bool      _needsARC;
     bool      _needsAlloc;
     bool      _needsHeapInfo;
+    bool      _needsFwd;      // the program calls the forward-header runtime (#636)
     Array*    _newSuffixes;     // String@, deduped
     u32       _optLevel;        // 0 = dispatch loop; 1+ = structured CFG
     bool      _tailCalls;       // -x-wasm32,return-call
@@ -666,6 +667,7 @@ class Wasm32
         _needsARC = false;
         _needsAlloc = false;
         _needsHeapInfo = false;
+        _needsFwd = false;
         _libImage = new Array();
         _libRelocAddr = new Array();
         _libRelocIsFn = new Array();
@@ -853,6 +855,11 @@ class Wasm32
                 _needsHeapInfo = true;
                 _needsAlloc = true;
             }
+            if (sym.name().equals(String.withCString("_xtc_fwd_init")) || sym.name().equals(String.withCString("_xtc_fwd_init_n"))
+             || sym.name().equals(String.withCString("_xtc_retain_fwd")) || sym.name().equals(String.withCString("_xtc_release_fwd"))) {
+                _needsFwd = true;
+                _needsAlloc = true;
+            }
         }
         if (needsCount) addSuffix(String.withCString("__count__"));
         _needsWeakReg = false;
@@ -899,6 +906,12 @@ class Wasm32
             defineFn(String.withCString("_xtc_weak_register"));
             defineFn(String.withCString("_xtc_weak_unregister"));
             defineFn(String.withCString("_xtc_weak_load"));
+            if (_needsFwd) {
+                defineFn(String.withCString("_xtc_fwd_init"));
+                defineFn(String.withCString("_xtc_fwd_init_n"));
+                defineFn(String.withCString("_xtc_retain_fwd"));
+                defineFn(String.withCString("_xtc_release_fwd"));
+            }
             if (_needsHeapInfo) {
                 defineFn(String.withCString("_xtc_heap_free_bytes"));
                 defineFn(String.withCString("_xtc_heap_total_bytes"));
@@ -3719,6 +3732,43 @@ class Wasm32
             rtExp(String.withCString("_xtc_heap_largest")).cString());
         }
 
+        // Forward headers (#636): an instance held inside another, or an
+        // element of an array of instances, has an 8-byte header: the
+        // distance back to its owner in bytes (i32 at -8) and the marker
+        // 0xC0000000 where a count is (-4), which no live count reaches. The
+        // owner may forward again: a chain. Retain and release through one
+        // retain and release the outermost owner. As the reference.
+        if (_needsFwd) {
+            out.appendFormat(
+            "  (func $_xtc_fwd_owner (param $p i32) (result i32)\n"
+            "    block $done\n    loop $walk\n"
+            "    local.get $p\n    i32.const 4\n    i32.sub\n    i32.load\n"
+            "    i32.const 30\n    i32.shr_u\n    i32.const 3\n    i32.ne\n    br_if $done\n"
+            "    local.get $p\n    local.get $p\n    i32.const 8\n    i32.sub\n    i32.load\n    i32.sub\n"
+            "    local.set $p\n    br $walk\n    end\n    end\n"
+            "    local.get $p\n  )\n"
+            "  (func $_xtc_fwd_init%s (param $p i32) (param $o i32)\n"
+            "    local.get $p\n    i32.const 8\n    i32.sub\n"
+            "    local.get $p\n    local.get $o\n    i32.sub\n    i32.store\n"
+            "    local.get $p\n    i32.const 4\n    i32.sub\n"
+            "    i32.const -1073741824\n    i32.store\n  )\n"
+            "  (func $_xtc_fwd_init_n%s (param $f i32) (param $n i64) (param $s i64) (param $o i32)\n"
+            "    block $done\n    loop $each\n"
+            "    local.get $n\n    i64.eqz\n    br_if $done\n"
+            "    local.get $f\n    local.get $o\n    call $_xtc_fwd_init\n"
+            "    local.get $f\n    local.get $s\n    i32.wrap_i64\n    i32.add\n    local.set $f\n"
+            "    local.get $n\n    i64.const 1\n    i64.sub\n    local.set $n\n"
+            "    br $each\n    end\n    end\n  )\n"
+            "  (func $_xtc_retain_fwd%s (param $p i32)\n"
+            "    local.get $p\n    call $_xtc_fwd_owner\n    call $__xtc_retain\n  )\n"
+            "  (func $_xtc_release_fwd%s (param $p i32)\n"
+            "    local.get $p\n    call $_xtc_fwd_owner\n    call $__xtc_release\n  )\n",
+            rtExp(String.withCString("_xtc_fwd_init")).cString(),
+            rtExp(String.withCString("_xtc_fwd_init_n")).cString(),
+            rtExp(String.withCString("_xtc_retain_fwd")).cString(),
+            rtExp(String.withCString("_xtc_release_fwd")).cString());
+        }
+
         // The count is 32-bit at payload-4, the hosts' 40-byte header (rt.c). It
         // was 16-bit at payload-2 and SATURATED at 65535 (bug 261): an object
         // referenced that often leaked for good, and the 38-byte header put
@@ -3773,6 +3823,7 @@ class Wasm32
         "    (local $nx i32)\n"
         "    local.get $s\n    call $_xtc_weak_unregister\n"
         "    local.get $o\n    i32.eqz\n    if\n      return\n    end\n"
+        "%s"
         "    local.get $o\n    global.get $__heap_base\n    i32.lt_u\n    if\n      return\n    end\n"
         "    local.get $o\n    i32.const 40\n    i32.sub\n    i32.load\n"
         "    i32.const 1481920322\n    i32.ne\n    if\n      return\n    end\n"
@@ -3786,7 +3837,9 @@ class Wasm32
         "      local.get $s\n      i32.const 4\n      i32.sub\n      i32.store\n"
         "    end\n"
         "    local.get $o\n    i32.const 12\n    i32.sub\n    local.get $s\n    i32.store\n  )\n",
-        rtExp(String.withCString("_xtc_weak_register")).cString());
+        rtExp(String.withCString("_xtc_weak_register")).cString(),
+        // An inner instance (#636) registers on its owner's list.
+        _needsFwd ? "    local.get $o\n    call $_xtc_fwd_owner\n    local.set $o\n" : "");
         out.appendCString(
         "  (func $_xtc_weak_load (param $s i32) (result i32)\n"
         "    local.get $s\n    i32.load\n  )\n"

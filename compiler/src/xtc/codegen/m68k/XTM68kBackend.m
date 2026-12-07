@@ -1018,6 +1018,13 @@ static NSString* m68kSym(NSString* name)
                   ".xa_fail:\n\tlea\t.xa_oom,a0\n\tmove.l\ta0,-(sp)\n\tmove.w\t#9,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n\tmove.w\t#$FFD9,-(sp)\n\tmove.w\t#$4C,-(sp)\n\ttrap\t#1\n.xa_oom:\n\t.dc.b\t$78,$63,$63,$3A,$20,$6F,$75,$74,$20,$6F,$66,$20\n\t.dc.b\t$6D,$65,$6D,$6F,$72,$79,$0D,$0A,$00\n\t.even\n\n"];
         }
     BOOL usesWeak = used(@"__xtc_weak_register") || used(@"__xtc_weak_unregister");
+    // Forward headers (#636), before _xtc_dealloc so a release through one
+    // brings it in; the walk too for a weak registration. As the port.
+    BOOL usesFwd = used(@"_xtc_fwd_init") || used(@"_xtc_fwd_init_n") || used(@"_xtc_retain_fwd") || used(@"_xtc_release_fwd");
+    if (usesFwd)
+        [out appendString:@"; runtime: forward headers (#636). An instance held inside another, or an\n; element of an array of instances, has an 8-byte header: the distance back to\n; its owner (u32 at -8), a u16 unused, and $C000 exactly where a count is\n; (u16 at -2; a dying count is $8000, an immortal one $FFFF). A chain may follow.\n\t.globl\t_xtc_fwd_init\n_xtc_fwd_init:\n\tmove.l\t4(sp),a0\n\tmove.l\ta0,d0\n\tsub.l\t8(sp),d0\n\tmove.l\td0,-8(a0)\n\tclr.w\t-4(a0)\n\tmove.w\t#$C000,-2(a0)\n\trts\n\t.globl\t_xtc_fwd_init_n\n_xtc_fwd_init_n:\n\tmove.l\td2,-(sp)\n\tmove.l\t8(sp),a0\n\tmove.l\t16(sp),d1\n\tmove.l\t24(sp),d2\n\tmove.l\t28(sp),a1\n.xfi_l:\n\ttst.l\td1\n\tbeq.s\t.xfi_x\n\tmove.l\ta0,d0\n\tsub.l\ta1,d0\n\tmove.l\td0,-8(a0)\n\tclr.w\t-4(a0)\n\tmove.w\t#$C000,-2(a0)\n\tadda.l\td2,a0\n\tsubq.l\t#1,d1\n\tbra.s\t.xfi_l\n.xfi_x:\n\tmove.l\t(sp)+,d2\n\trts\n\t.globl\t_xtc_retain_fwd\n_xtc_retain_fwd:\n\tmove.l\t4(sp),a0\n\tjsr\t__xtc_fwd_walk\n\ttst.w\t-2(a0)\n\tbeq.s\t.xfr_x\n\taddq.w\t#1,-2(a0)\n.xfr_x:\n\trts\n\t.globl\t_xtc_release_fwd\n_xtc_release_fwd:\n\tmove.l\t4(sp),a0\n\tjsr\t__xtc_fwd_walk\n\ttst.w\t-2(a0)\n\tbeq.s\t.xfq_x\n\tsubq.w\t#1,-2(a0)\n\tbne.s\t.xfq_x\n\tmove.l\ta0,-(sp)\n\tjsr\t_xtc_dealloc\n\taddq.l\t#4,sp\n.xfq_x:\n\trts\n"];
+    if (usesFwd || usesWeak)
+        [out appendString:@"; runtime: __xtc_fwd_walk: a0 -> the outermost owner of a0 (itself unless its\n; count is a forward). Uses d1 only, so a weak registration keeps d0.\n\t.globl\t__xtc_fwd_walk\n__xtc_fwd_walk:\n.xfw_l:\n\tmove.w\t-2(a0),d1\n\tcmp.w\t#$C000,d1\n\tbne.s\t.xfw_x\n\tsuba.l\t-8(a0),a0\n\tbra.s\t.xfw_l\n.xfw_x:\n\trts\n\n"];
     if (used(@"_xtc_dealloc"))
         {
         [out appendString:
@@ -1101,6 +1108,7 @@ static NSString* m68kSym(NSString* name)
                   "\t.globl\t__xtc_weak_register\n__xtc_weak_register:\n"                  // d0 = slot, d1 = obj
                   "\tmove.l\td1,-(sp)\n\tjsr\t__xtc_weak_unregister\n\tmove.l\t(sp)+,d1\n" // drop any prior link
                   "\ttst.l\td1\n\tbeq.s\t.wkr_x\n"                                         // null obj -> nothing to track
+                  "\tmove.l\td1,a0\n\tjsr\t__xtc_fwd_walk\n\tmove.l\ta0,d1\n"                // an inner instance: its owner (#636)
                   "\tmove.l\td0,a0\n"                                                      // a0 = slot
                   "\tmove.l\td1,a1\n\tlea\t-6(a1),a1\n"                                    // a1 = &obj.weak_head
                   "\tmove.l\t(a1),d1\n"                                                    // d1 = nx = *head

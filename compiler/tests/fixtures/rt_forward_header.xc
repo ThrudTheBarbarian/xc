@@ -1,4 +1,4 @@
-//xtc-na: arm9,m68k,xt6502,wasm32 — their forward headers come with the 16-bit-count runtimes (#636)
+//xtc-na: xt6502 — its forward headers come with its runtime (#636)
 // rt_forward_header.xc — the runtime's forward headers (#636, stage 1): an
 // instance held inside another, or an element of an array of instances, has
 // an 8-byte header that forwards to its owner, and retaining or releasing it
@@ -26,7 +26,12 @@ class Box : Object
     void dealloc(void) { freed = freed + (u32)1; }
     }
 
+// The owner's count: 32 bits at -4, or 16 at -2 on arm9 and m68k.
+#if ARCH_armv7 || ARCH_m68k
+u32 countOf(pointer o) { return (u32)*(u16*)((u64)o - (u64)2); }
+#else
 u32 countOf(pointer o) { return *(u32*)((u64)o - (u64)4); }
+#endif
 
 i32 main(void)
     {
