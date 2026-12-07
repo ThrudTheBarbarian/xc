@@ -1090,8 +1090,51 @@ int ux_and_window_create(int x, int y, int w, int h) {
 void ux_and_window_set_content(int handle, void *fn, void *ud) {
     gContent[handle] = (ux_content_fn)fn; gContentUd[handle] = ud;
 }
+/* A sheet (UXWindow.openSheet): across the bottom of the screen, half its height (style 1) or all but
+ * a strip at the top, over a scrim; the toolkit hears the size, and a tap on the scrim is the close. */
+typedef void (*sheet_fn)(int handle, int what); /* what: 0 resized, 1 dismissed by the user */
+static sheet_fn gSheetFn;
+static int gSheetStyle[UXA_MAXW]; /* 0 not a sheet, else style + 1 */
+static jobject gSheetScrim[UXA_MAXW];
+void ux_and_set_sheet_hook(void *fn) { gSheetFn = (sheet_fn)fn; }
+void ux_and_window_make_sheet(int handle, int parent, int style) {
+    (void)parent;
+    if (handle > 0 && handle < UXA_MAXW) gSheetStyle[handle] = style + 1;
+}
+static void n_sheet_dismiss(JNIEnv *env, jclass c, jint handle) {
+    (void)env; (void)c;
+    if (gSheetFn && handle > 0 && handle < UXA_MAXW && gWinV[handle]) gSheetFn(handle, 1);
+}
+/* Tests: a sheet as "style w h y" in dp (y its top), or 0 when the window is not one; and a tap on its scrim. */
+int ux_and_test_sheet(int handle, char *out, int cap) {
+    if (cap > 0) out[0] = 0;
+    if (handle <= 0 || handle >= UXA_MAXW || !gWinV[handle] || !gSheetScrim[handle]) return 0;
+    JNIEnv *env = envNow();
+    jfloat ty = (*env)->CallFloatMethod(env, gWinV[handle], (*env)->GetMethodID(env, gViewCls, "getTranslationY", "()F"));
+    snprintf(out, (size_t)cap, "%d %d %d %d", gSheetStyle[handle], gWinW[handle], gWinH[handle], (int)(ty / gDensity + 0.5f));
+    return 1;
+}
+void ux_and_test_sheet_tap_scrim(int handle) {
+    if (handle <= 0 || handle >= UXA_MAXW || !gSheetScrim[handle]) return;
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "tapScrim", "(Landroid/view/View;)V");
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, gSheetScrim[handle]);
+    check(env, "tapScrim");
+}
 void ux_and_window_open(int handle, int x, int y, int w, int h) {
     JNIEnv *env = envNow();
+    if (gSheetStyle[handle] && !gSheetScrim[handle]) {
+        int sw = gScreenW, sh = gSheetStyle[handle] == 2 ? gScreenH / 2 : gScreenH - 24;
+        jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "sheet",
+            "(Landroid/view/ViewGroup;Landroid/view/View;IIIIF)Landroid/view/View;");
+        jobject scrim = (*env)->CallStaticObjectMethod(env, gBridgeCls, m, gRoot, gWinV[handle], handle,
+                                                       PX(sw), PX(sh), PX(gScreenH - sh), (jfloat)gDensity);
+        if (!check(env, "sheet") || !scrim) return;
+        gSheetScrim[handle] = (*env)->NewGlobalRef(env, scrim);
+        gWinW[handle] = sw; gWinH[handle] = sh;
+        if (gSheetFn) gSheetFn(handle, 0);
+        return;
+    }
     gWinW[handle] = w; gWinH[handle] = h;
     (*env)->CallVoidMethod(env, gWinV[handle], gSetTransX, (jfloat)PX(x));
     (*env)->CallVoidMethod(env, gWinV[handle], gSetTransY, (jfloat)PX(y));
@@ -1105,6 +1148,12 @@ void ux_and_window_front(int handle) {
 void ux_and_window_close(int handle) {
     JNIEnv *env = envNow();
     if (!gWinV[handle]) return;
+    if (gSheetScrim[handle]) {
+        (*env)->CallVoidMethod(env, gRoot, gRemoveView, gSheetScrim[handle]);
+        (*env)->DeleteGlobalRef(env, gSheetScrim[handle]);
+        gSheetScrim[handle] = NULL;
+    }
+    gSheetStyle[handle] = 0;
     (*env)->CallVoidMethod(env, gRoot, gRemoveView, gWinV[handle]);
     (*env)->DeleteGlobalRef(env, gWinV[handle]);
     gWinV[handle] = NULL; gContent[handle] = NULL;
@@ -3302,11 +3351,12 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeSubmit", "(I)V", (void *)n_submit },
         { "nativeSearchText", "(IILjava/lang/String;)V", (void *)n_search_text },
         { "nativeSearchSubmit", "(II)V", (void *)n_search_submit },
+        { "nativeSheetDismiss", "(I)V", (void *)n_sheet_dismiss },
     };
     static const JNINativeMethod nr[] = { { "nativeRun", "(I)V", (void *)n_run } };
     static const JNINativeMethod nd[] = { { "nativeDraw", "(ILandroid/graphics/Canvas;II)V", (void *)n_draw },
                                           { "nativeTouch", "(IIFF)V", (void *)n_touch } };
-    (*env)->RegisterNatives(env, gBridgeCls, nb, 6);
+    (*env)->RegisterNatives(env, gBridgeCls, nb, 7);
     (*env)->RegisterNatives(env, gRunCls, nr, 1);
     (*env)->RegisterNatives(env, gDrawCls, nd, 2);
     static const JNINativeMethod nt[] = {

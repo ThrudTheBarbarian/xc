@@ -91,6 +91,8 @@ i32 gWebCw[UXWEB_MAXW];    // handle -> reported content size (scroll range)
 i32 gWebCh[UXWEB_MAXW];
 i32 gWebSx[UXWEB_MAXW]; // handle -> scroll offset (the toolkit owns it: §5 web-scroll)
 i32 gWebSy[UXWEB_MAXW];
+i32 gWebWinW[UXWEB_MAXW];    // handle -> the width it opened at (a sheet centres on it)
+i32 gWebSheetOf[UXWEB_MAXW]; // a sheet's parent handle (UXWindow.openSheet), or 0
 i32 gWebWinX[UXWEB_MAXW]; // handle -> its origin on the canvas.  Drawing offsets by it, so a
 i32 gWebWinY[UXWEB_MAXW]; // pointer point (canvas coords) has it subtracted before it reaches a view.
 pointer gWebContentFn[UXWEB_MAXW];
@@ -156,9 +158,30 @@ class UXWebDriver : Object<UXViewDriver>
         gWebContentFn[handle] = fn;
         gWebContentUd[handle] = ud;
         }
+    // A sheet: in front of its parent, centred on it and at its top, as a sheet comes out of a title
+    // bar; input goes to the front window only, so the parent takes none until the sheet closes.
+    void windowMakeSheet(i32 handle, i32 parent, i32 style)
+        {
+        if (handle > (i32)0 && handle < (i32)UXWEB_MAXW && parent > (i32)0 && parent < (i32)UXWEB_MAXW && gWebLive[parent] != (i32)0)
+            {
+            gWebSheetOf[handle] = parent;
+            }
+        }
     void windowOpen(i32 handle, i32 x, i32 y, i32 w, i32 h)
         {
-        ux_win_open(handle, x, y, w, h);
+        i32 ox = x;
+        i32 oy = y;
+        i32 sp = gWebSheetOf[handle];
+        if (sp > (i32)0 && gWebLive[sp] != (i32)0)
+            {
+            ox = gWebWinX[sp] + (gWebWinW[sp] - w) / (i32)2;
+            ox = ox > (i32)0 ? ox : (i32)0;
+            oy = gWebWinY[sp];
+            gWebWinX[handle] = ox;
+            gWebWinY[handle] = oy;
+            }
+        gWebWinW[handle] = w;
+        ux_win_open(handle, ox, oy, w, h);
         gWebFront = handle;
         self.windowInvalidate(handle);
         }
@@ -179,6 +202,14 @@ class UXWebDriver : Object<UXViewDriver>
             gWebFront = (i32)0;
             }
         gWebNative = gWebNative - (i32)1;
+        // a sheet hands the front back to its parent
+        i32 sp = gWebSheetOf[handle];
+        gWebSheetOf[handle] = (i32)0;
+        if (sp > (i32)0 && gWebLive[sp] != (i32)0)
+            {
+            gWebFront = sp;
+            self.windowInvalidate(sp);
+            }
         }
 
     void windowSetTitle(i32 handle, u8* s)

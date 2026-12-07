@@ -501,9 +501,12 @@ class UXWindow : UXResponder
         gDriver.windowDestroy(handle);
         handle = (i32)0;
         tree.winHandle = (i32)0; // the surface a GL view realized is gone with the window
-        if (sheetParent != (UXWindow*)0 && onSheetClose)
+        if (sheetParent != (UXWindow*)0)
             {
-            onSheetClose(self);
+            if (onSheetClose)
+                {
+                onSheetClose(self);
+                }
             }
         }
 

@@ -1563,6 +1563,24 @@ void ux_gtk_window_set_content(int handle, void* fn, void* ud)
     gContent[handle] = (ux_content_fn)fn;
     gContentUd[handle] = ud;
     }
+/* A sheet (UXWindow.openSheet): a window transient for its parent, modal (the parent takes no input
+ * until it closes), gone with it, and with no maximise or minimise in its title bar -- a dialog of
+ * that window, as GTK has them. */
+void ux_gtk_window_make_sheet(int handle, int parent)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || parent <= 0 || parent >= UXGTK_MAXW || !gWin[handle] || !gWin[parent])
+        return;
+    gtk_window_set_transient_for(gWin[handle], gWin[parent]);
+    gtk_window_set_modal(gWin[handle], TRUE);
+    gtk_window_set_destroy_with_parent(gWin[handle], TRUE);
+    }
+/* Tests: 1 when the window is transient for parent and modal. */
+int ux_gtk_test_window_is_sheet_of(int handle, int parent)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || parent <= 0 || parent >= UXGTK_MAXW || !gWin[handle] || !gWin[parent])
+        return 0;
+    return gtk_window_get_transient_for(gWin[handle]) == gWin[parent] && gtk_window_get_modal(gWin[handle]);
+    }
 void ux_gtk_window_open(int handle, int x, int y, int w, int h)
     {
     gtk_window_set_default_size(gWin[handle], w, h);

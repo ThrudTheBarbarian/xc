@@ -67,6 +67,8 @@ void ux_and_set_outline_hooks(pointer level, pointer disclosure, pointer toggle)
 void ux_and_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer group, pointer icon);
 void ux_and_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
 void ux_and_set_table_refresh_hook(pointer fn);
+void ux_and_set_sheet_hook(pointer fn);
+void ux_and_window_make_sheet(i32 handle, i32 parent, i32 style);
 void ux_and_table_attach_refresh(i32 handle, i32 node);
 void ux_and_table_set_refreshing(i32 handle, i32 node, i32 on);
 // The app's menus, from an overflow button (UXMenuEncode's string); a pick comes back as (title, item).
@@ -295,6 +297,24 @@ void xgAndMenuPick(i32 t, i32 j)
     gApp.displayIfNeeded();
     }
 // An outline's rows: depth, disclosure (bit 0 can open, bit 1 open), and an arrow tap.
+// A sheet took its size (what 0), or the user tapped its scrim away (what 1).
+UXEvent* gAndSheetEvent;
+void xgAndSheet(i32 handle, i32 what)
+    {
+    if (gApp == (UXApplication*)0)
+        {
+        return;
+        }
+    if (gAndSheetEvent == (UXEvent*)0)
+        {
+        gAndSheetEvent = new UXEvent();
+        }
+    gAndSheetEvent.init();
+    gAndSheetEvent.kind = what == (i32)1 ? (u8)UXEventClose : (u8)UXEventResize;
+    gAndSheetEvent.handle = handle;
+    gApp.dispatchEvent(gAndSheetEvent);
+    gApp.displayIfNeeded();
+    }
 // The user pulled a table to refresh it.
 void xgAndTableRefresh(pointer tbl)
     {
@@ -662,6 +682,7 @@ class UXAndroidDriver : Object<UXViewDriver>
                                         (pointer)&xgAndTableGroup, (pointer)&xgAndTableIcon);
             ux_and_set_table_cell_hooks((pointer)&xgAndTableCellDrawn, (pointer)&xgAndTableDrawCell, (pointer)&xgAndTableRowHeight);
             ux_and_set_table_refresh_hook((pointer)&xgAndTableRefresh);
+            ux_and_set_sheet_hook((pointer)&xgAndSheet);
             ux_and_set_menu_pick((pointer)&xgAndMenuPick);
             }
         return ux_and_boot(screenW, screenH) != (i32)0;
@@ -786,6 +807,11 @@ class UXAndroidDriver : Object<UXViewDriver>
     void windowSetContent(i32 handle, pointer fn, pointer ud)
         {
         ux_and_window_set_content(handle, fn, ud);
+        }
+    // a sheet: across the bottom of the screen over a scrim, half its height for style 1
+    void windowMakeSheet(i32 handle, i32 parent, i32 style)
+        {
+        ux_and_window_make_sheet(handle, parent, style);
         }
     void windowOpen(i32 handle, i32 x, i32 y, i32 w, i32 h)
         {

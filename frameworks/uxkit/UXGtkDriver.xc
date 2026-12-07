@@ -49,6 +49,7 @@ i32 ux_gtk_setting_get(u8* domain, u8* key, u8* out, i32 cap);
 i32 ux_gtk_setting_set(u8* domain, u8* key, u8* value);
 i32 ux_gtk_setting_remove(u8* domain, u8* key);
 i32 ux_gtk_window_create(i32 x, i32 y, i32 w, i32 h);
+void ux_gtk_window_make_sheet(i32 handle, i32 parent);
 void ux_gtk_window_set_content(i32 handle, pointer fn, pointer ud);
 void ux_gtk_window_open(i32 handle, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_window_set_title(i32 handle, u8* s);
@@ -871,6 +872,11 @@ class UXGtkDriver : Object<UXViewDriver>
     void windowDestroy(i32 handle)
         {
         ux_gtk_window_close(handle);
+        }
+    // a sheet: transient for its parent and modal, a dialog of that window
+    void windowMakeSheet(i32 handle, i32 parent, i32 style)
+        {
+        ux_gtk_window_make_sheet(handle, parent);
         }
     void windowSetTitle(i32 handle, u8* s)
         {

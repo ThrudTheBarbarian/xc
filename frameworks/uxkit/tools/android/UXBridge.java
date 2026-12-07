@@ -33,6 +33,7 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
     private static native void nativeSubmit(int id);
     private static native void nativeSearchText(int id, int tag, String s);
     private static native void nativeSearchSubmit(int id, int tag);
+    private static native void nativeSheetDismiss(int handle);
 
     // buttons and toggles (a toggle's click reports its new state)
     @Override public void onClick(View v) {
@@ -254,6 +255,40 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
     // UXWindow.snapshot: the window's FrameLayout and every view on it (the draw view, with the GL frame
     // painted into it, and the native widgets) drawn into a bitmap at the toolkit's scale, one pixel a
     // dp, over the window's white: w * h 0xAARRGGBB ints, top row first, for the region (x, y, w, h).
+    // A sheet (UXWindow.openSheet): the window across the bottom of the screen, its top corners rounded
+    // and raised, over a dimmed scrim of everything under it; a tap on the scrim dismisses it, as a
+    // bottom sheet's does.  Returns the scrim, for the window's close to take away.
+    public static View sheet(android.view.ViewGroup root, View win, final int handle, int wpx, int hpx, int ypx, float density) {
+        View scrim = new View(win.getContext());
+        scrim.setBackgroundColor(0x66000000);
+        scrim.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { nativeSheetDismiss(handle); }
+        });
+        root.addView(scrim, root.indexOfChild(win),
+                     new android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                                             android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        android.view.ViewGroup.LayoutParams lp = win.getLayoutParams();
+        lp.width = wpx; lp.height = hpx;
+        win.setLayoutParams(lp);
+        if (win instanceof android.view.ViewGroup && ((android.view.ViewGroup)win).getChildCount() > 0) {
+            View area = ((android.view.ViewGroup)win).getChildAt(0);
+            android.view.ViewGroup.LayoutParams alp = area.getLayoutParams();
+            alp.width = wpx; alp.height = hpx;
+            area.setLayoutParams(alp);
+        }
+        win.setTranslationX(0);
+        win.setTranslationY(ypx);
+        float r = 12 * density;
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xFFFFFFFF);
+        bg.setCornerRadii(new float[] { r, r, r, r, 0, 0, 0, 0 });
+        win.setBackground(bg);
+        win.setClipToOutline(true);
+        win.setElevation(16 * density);
+        return scrim;
+    }
+    // tests: a tap on a sheet's scrim, as the user makes it
+    public static void tapScrim(View scrim) { scrim.performClick(); }
     public static int[] snapshot(View v, int x, int y, int w, int h, float density) {
         android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);

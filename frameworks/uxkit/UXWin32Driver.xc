@@ -84,7 +84,8 @@ struct W32Node
 
     // ── driver state ────────────────────────────────────────────────────────────
     i32 gW32Native;     // §10 native-object counter (live windows)
-pointer gW32Hwnds[64];  // i32 handle -> HWND (handles start at 1)
+pointer gW32Hwnds[64];
+i32 gW32SheetOf[64];    // a sheet's parent handle (UXWindow.openSheet), or 0  // i32 handle -> HWND (handles start at 1)
 // Tests only: a hook for the common dialogs (ChooseColor, ChooseFont, GetOpenFileName,
 // GetSaveFileName).  It sees the real dialog's messages first, so a gate can answer the dialog as a
 // user would; 0 in an app.
@@ -3631,12 +3632,46 @@ class UXWin32Driver : Object<UXViewDriver>
         gW32ContentFn = fn;
         SetWindowLongPtrA(gW32Hwnds[handle], (i32)GWLP_USERDATA, ud); // reverse map
         }
+    // A sheet: owned by its parent (on top of it, minimised with it, out of the taskbar), no minimise or
+    // maximise box, centred over it, and the parent takes no input until the sheet closes -- as a modal
+    // dialog of that window does.  Windows has no sheet that slides out of the title bar.
+    void windowMakeSheet(i32 handle, i32 parent, i32 style)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || parent <= (i32)0 || parent >= (i32)64 || gW32Hwnds[parent] == (pointer)0)
+            {
+            return;
+            }
+        pointer hw = gW32Hwnds[handle];
+        pointer ph = gW32Hwnds[parent];
+        gW32SheetOf[handle] = parent;
+        SetWindowLongPtrA(hw, (i32)-8, ph); // GWLP_HWNDPARENT: the owner
+        u32 st = (u32)(i64)GetWindowLongPtrA(hw, (i32)GWL_STYLE);
+        st = st & ~((u32)$00020000 | (u32)$00010000); // WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+        SetWindowLongPtrA(hw, (i32)GWL_STYLE, (pointer)(i64)st);
+        RECT pr;
+        GetWindowRect(ph, (pointer)&pr);
+        RECT sr;
+        GetWindowRect(hw, (pointer)&sr);
+        i32 sw = sr.right - sr.left;
+        i32 sh = sr.bottom - sr.top;
+        i32 x = pr.left + (pr.right - pr.left - sw) / (i32)2;
+        i32 y = pr.top + (i32)40;
+        SetWindowPos(hw, (pointer)0, x, y, sw, sh, (u32)$0024); // SWP_NOZORDER | SWP_FRAMECHANGED
+        EnableWindow(ph, (i32)0);
+        }
     void windowOpen(i32 handle, i32 x, i32 y, i32 w, i32 h)
         {
         ShowWindow(gW32Hwnds[handle], (i32)SW_SHOW); // just map it; the caller's displayAll paints
         }
     void windowDestroy(i32 handle)
         {
+        // a sheet's parent takes input again BEFORE the sheet goes, so Windows gives it the activation
+        i32 sp = gW32SheetOf[handle];
+        gW32SheetOf[handle] = (i32)0;
+        if (sp > (i32)0 && gW32Hwnds[sp] != (pointer)0)
+            {
+            EnableWindow(gW32Hwnds[sp], (i32)1);
+            }
         w32ScrollerDropWindow(handle); // BEFORE the destroy: its children die with it
         DestroyWindow(gW32Hwnds[handle]);
         gW32Hwnds[handle] = (pointer)0;

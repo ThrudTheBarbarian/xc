@@ -96,13 +96,20 @@ with `addWindow`, as any other window. Close it with [`close`](#close) or
 `app.closeWindow`; the parent stays open.
 
 - `UX_SHEET_FULL`: the sheet's full height.
-- `UX_SHEET_HALF`: on iOS, half the screen first, with a grabber the user pulls to bring it up to full height. Elsewhere it is the same as `UX_SHEET_FULL`.
+- `UX_SHEET_HALF`: on iOS, half the screen first, with a grabber the user pulls to bring it up to full height; on Android, the bottom half of the screen. Elsewhere it is the same as `UX_SHEET_FULL`.
 
-On macOS the sheet is attached below the parent's title bar, at the size
-`f` gives. On iOS it is a page sheet that slides up over what is open,
-whatever `f` says. Its content is laid out again each time the sheet settles
-at a new height, and the user can swipe it away, which closes the window. On
-the other backends a sheet opens, for now, as an ordinary window at `f`.
+| Backend | The sheet |
+|---|---|
+| macOS | an AppKit sheet attached below the parent's title bar, at the size `f` gives |
+| iOS | a page sheet that slides up over what is open, whatever `f` says; the user can swipe it away |
+| Android | across the bottom of the screen over a dimmed scrim, half its height or all but a strip at the top; a tap on the scrim dismisses it |
+| Windows | a window owned by the parent, centred on it, with no minimise or maximise box; the parent takes no input until the sheet closes |
+| Linux | a GTK window transient for the parent and modal |
+| Web | the front window, centred on the parent at its top; the parent takes no input until the sheet closes |
+| GEM | an ordinary window at `f` |
+
+On iOS and Android the sheet's content is laid out again at the sheet's size,
+and the user dismissing it closes the window.
 
 ```c
 UXWindow* compose = new UXWindow();
