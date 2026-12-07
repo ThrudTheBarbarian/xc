@@ -152,6 +152,8 @@ void ux_ak_set_table_hooks(pointer rows, pointer cell, pointer cols, pointer tit
 void ux_ak_make_outline(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer peer);
 void ux_ak_outline_reload(i32 handle, i32 node);
 void ux_ak_set_outline_hooks(pointer children, pointer child, pointer expandable, pointer value, pointer didexpand);
+void ux_ak_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer group, pointer icon);
+void ux_ak_set_outline_expanded_hook(pointer fn);
 // The NSTextField's controlTextDidChange: calls this (handle, node) after syncing the buffer.
 void ux_ak_set_field_hooks(pointer changed);
 // The same delegate's controlTextDidEndEditing with a RETURN movement: the field's onSubmit.
@@ -678,6 +680,29 @@ u8* xgAKOutlineValue(pointer o, pointer item, i32 c)
     {
     return ((UXOutlineView*)o).nativeItemValue(item, c);
     }
+// The source-list look: whether the outline wants it, and a row's badge, heading flag and icon (the
+// icon as its SF Symbol name).
+i32 xgAKOutlineIsExpanded(pointer o, pointer item)
+    {
+    return ((UXOutlineView*)o).nativeIsItemExpanded(item);
+    }
+i32 xgAKOutlineIsSourceList(pointer o)
+    {
+    return ((UXOutlineView*)o).nativeIsSourceList();
+    }
+u8* xgAKOutlineBadge(pointer o, pointer item)
+    {
+    return ((UXOutlineView*)o).nativeItemBadge(item);
+    }
+i32 xgAKOutlineIsGroup(pointer o, pointer item)
+    {
+    return ((UXOutlineView*)o).nativeItemIsGroup(item);
+    }
+u8* xgAKOutlineIcon(pointer o, pointer item)
+    {
+    u8* name = ((UXOutlineView*)o).nativeItemIcon(item);
+    return name != (u8*)0 ? UXIcon.sfSymbol(name) : (u8*)0;
+    }
 u8* xgAKOutlineDragText(pointer o, pointer item, i32 unused)
     {
     return ((UXOutlineView*)o).nativeDragText(item);
@@ -729,6 +754,9 @@ class UXAppKitDriver : Object<UXViewDriver>
                                 (pointer)&xgAKOutlineExpandable, (pointer)&xgAKOutlineValue,
                                 (pointer)&xgAKOutlineDidExpand);
         ux_ak_set_outline_drag_hook((pointer)&xgAKOutlineDragText);
+        ux_ak_set_sourcelist_hooks((pointer)&xgAKOutlineIsSourceList, (pointer)&xgAKOutlineBadge,
+                                   (pointer)&xgAKOutlineIsGroup, (pointer)&xgAKOutlineIcon);
+        ux_ak_set_outline_expanded_hook((pointer)&xgAKOutlineIsExpanded);
         ux_ak_set_field_hooks((pointer)&xgAKFieldChanged);  // NSTextField edits fire onChange
         ux_ak_set_field_submit_hooks((pointer)&xgAKFieldSubmitted); // ...and Return fires onSubmit
         ux_ak_textview_set_hooks((pointer)&xgAKTextViewChanged, (pointer)&xgAKTextViewSelected);

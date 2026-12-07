@@ -1,0 +1,133 @@
+// test_appkit_sourcelist.xc — UXOutlineView's source-list look on a native NSOutlineView: the
+// platform's sidebar style, the group heading as a group row that cannot be selected, and view-based
+// rows with the SF Symbol and the badge.
+#import <Stdio.xc>
+#import "UXAppKitDriver.xc"
+#import "UXApplication.xc"
+#import "UXWindow.xc"
+#import "UXOutlineView.xc"
+#import "UXEvent.xc"
+
+i32 ux_ak_test_sourcelist_row(i32 handle, i32 node, i32 row, u8* out, i32 cap);
+void ux_ak_set_capture(i32 on);
+
+i32 gFails = 0;
+void ck(bool ok, u8* what)
+    {
+    Stdio.printf("  %s %s\n", ok ? (u8*)"ok  " : (u8*)"FAIL", what);
+    if (!ok)
+        {
+        gFails = gFails + 1;
+        }
+    }
+bool near(i32 c, i32 r, i32 g, i32 b)
+    {
+    i32 dr = ((c >> 16) & 255) - r;
+    i32 dg = ((c >> 8) & 255) - g;
+    i32 db = (c & 255) - b;
+    return dr <= 6 && dr >= -6 && dg <= 6 && dg >= -6 && db <= 6 && db >= -6;
+    }
+
+class Box : Object
+    {
+    u8* name;
+    u8* badge;
+    u8* icon;
+    bool group;
+    Array* kids;
+    void init(void)
+        {
+        name = (u8*)"";
+        badge = (u8*)0;
+        icon = (u8*)0;
+        group = false;
+        kids = new Array();
+        }
+    }
+Box* box(u8* name, u8* badge, u8* icon, bool group)
+    {
+    Box* b = new Box();
+    b.name = name;
+    b.badge = badge;
+    b.icon = icon;
+    b.group = group;
+    return b;
+    }
+class Sidebar : Object<UXOutlineDataSource>
+    {
+    Box* root;
+    void init(void)
+        {
+        root = new Box();
+        }
+    i32 numberOfChildren(UXOutlineView* o, Object* item)
+        {
+        Box* n = item == (Object*)0 ? root : (Box* ?)item;
+        return (i32)n.kids.count();
+        }
+    Object* childOfItem(UXOutlineView* o, Object* item, i32 i)
+        {
+        Box* n = item == (Object*)0 ? root : (Box* ?)item;
+        return n.kids.get((u16)i);
+        }
+    bool isExpandable(UXOutlineView* o, Object* item)
+        {
+        return ((Box* ?)item).kids.count() > (u16)0;
+        }
+    u8* valueForItem(UXOutlineView* o, Object* item, i32 col)
+        {
+        return ((Box* ?)item).name;
+        }
+    u8* badgeForItem(UXOutlineView* o, Object* item)
+        {
+        return ((Box* ?)item).badge;
+        }
+    bool isGroupItem(UXOutlineView* o, Object* item)
+        {
+        return ((Box* ?)item).group;
+        }
+    u8* iconForItem(UXOutlineView* o, Object* item)
+        {
+        return ((Box* ?)item).icon;
+        }
+    }
+
+void main(void)
+    {
+    ux_ak_set_capture((i32)1);
+    UXAppKitDriver* d = new UXAppKitDriver();
+    gDriver = d;
+    i32 sw = (i32)0;
+    i32 sh = (i32)0;
+    d.boot(&sw, &sh);
+    Sidebar* sb = new Sidebar();
+    Box* mail = box((u8*)"Mailboxes", (u8*)0, (u8*)0, true);
+    mail.kids.add(box((u8*)"Inbox", (u8*)"12", (u8*)"folder", false));
+    mail.kids.add(box((u8*)"Sent", (u8*)"", (u8*)"folder", false));
+    mail.kids.add(box((u8*)"Drafts", (u8*)0, (u8*)0, false));
+    sb.root.kids.add(mail);
+
+    UXOutlineView* ov = new UXOutlineView();
+    UXWindow* win = new UXWindow();
+    win.open((u8*)"Sidebar", UXGeom.make((i16)40, (i16)40, (i16)220, (i16)200), ov);
+    ov.addColumn((u8*)"", (i16)220);
+    ov.setOutlineSource(sb);
+    ov.setSourceList(true);
+    ov.reloadData();
+    ov.setExpanded(mail, true);
+    ov.reloadData();
+    win.displayAll();
+    u8 out[256];
+    i32 h = win.handle;
+    i32 n = (i32)ov.index;
+    ck(ux_ak_test_sourcelist_row(h, n, (i32)0, &out[0], (i32)256) != (i32)0, "a native NSOutlineView was made");
+    Stdio.printf("  (row 0: %s)\n", &out[0]);
+    ck(UXIcon.same(&out[0], (u8*)"sourcelist 1 0 Mailboxes||0"), "the heading: a group row in the sidebar style, not selectable");
+    ux_ak_test_sourcelist_row(h, n, (i32)1, &out[0], (i32)256);
+    Stdio.printf("  (row 1: %s)\n", &out[0]);
+    ck(UXIcon.same(&out[0], (u8*)"sourcelist 0 1 Inbox|12|1"), "Inbox: selectable, its symbol, its badge 12");
+    ux_ak_test_sourcelist_row(h, n, (i32)3, &out[0], (i32)256);
+    Stdio.printf("  (row 3: %s)\n", &out[0]);
+    ck(UXIcon.same(&out[0], (u8*)"sourcelist 0 1 Drafts||0"), "Drafts: no symbol, no badge");
+    Stdio.printf(gFails == (i32)0 ? "PASS: source list (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
+    }

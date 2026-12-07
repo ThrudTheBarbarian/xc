@@ -4325,6 +4325,148 @@ void ux_ak_set_outline_hooks(void* children, void* child, void* expandable, void
     }
 @end
 
+/* The source-list look (UXOutlineView.setSourceList): the platform's sidebar style, view-based rows
+   with an SF Symbol in front of the title and the badge (an unread count) as a grey number at the
+   right, as Mail shows it; group headings are the outline's own group rows, never selected.  Only a
+   source list gets this delegate: an outline turns view-based when its delegate answers
+   viewForTableColumn, and every other outline stays as it was. */
+typedef const char* (*ux_ol_str_fn)(void* peer, void* item);
+typedef int (*ux_ol_flag_fn)(void* peer, void* item);
+typedef int (*ux_ol_is_sl_fn)(void* peer);
+static ux_ol_is_sl_fn g_ol_is_sl = 0;
+static ux_ol_str_fn g_ol_badge = 0;
+static ux_ol_flag_fn g_ol_group = 0;
+static ux_ol_str_fn g_ol_icon = 0;
+static ux_ol_flag_fn g_ol_isexp = 0; /* whether the model has an item open */
+void ux_ak_set_outline_expanded_hook(void* fn)
+    {
+    g_ol_isexp = (ux_ol_flag_fn)fn;
+    }
+void ux_ak_set_sourcelist_hooks(void* isSourceList, void* badge, void* group, void* icon)
+    {
+    g_ol_is_sl = (ux_ol_is_sl_fn)isSourceList;
+    g_ol_badge = (ux_ol_str_fn)badge;
+    g_ol_group = (ux_ol_flag_fn)group;
+    g_ol_icon = (ux_ol_str_fn)icon;
+    }
+@interface UXSourceListSource : UXOutlineSource
+@end
+@implementation UXSourceListSource
+- (BOOL)isGroup:(id)item
+    {
+    void* it = item ? [(NSValue*)item pointerValue] : NULL;
+    return (self.peer && g_ol_group && it && g_ol_group(self.peer, it)) ? YES : NO;
+    }
+- (BOOL)outlineView:(NSOutlineView*)ov isGroupItem:(id)item
+    {
+    return [self isGroup:item];
+    }
+- (BOOL)outlineView:(NSOutlineView*)ov shouldSelectItem:(id)item
+    {
+    return ![self isGroup:item];
+    }
+- (NSView*)outlineView:(NSOutlineView*)ov viewForTableColumn:(NSTableColumn*)col item:(id)item
+    {
+    void* it = item ? [(NSValue*)item pointerValue] : NULL;
+    int c = col.identifier ? [col.identifier intValue] : 0;
+    const char* title = (self.peer && g_ol_value && it) ? g_ol_value(self.peer, it, c) : "";
+    BOOL group = [self isGroup:item];
+    NSString* ident = group ? @"UXSLGroup" : @"UXSLCell";
+    NSTableCellView* v = [ov makeViewWithIdentifier:ident owner:self];
+    if (!v)
+        {
+        v = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, col.width, [ov rowHeight])];
+        [v setIdentifier:ident];
+        NSTextField* tf = [NSTextField labelWithString:@""];
+        [tf setLineBreakMode:NSLineBreakByTruncatingTail];
+        [tf setTranslatesAutoresizingMaskIntoConstraints:NO];
+        [v addSubview:tf];
+        [v setTextField:tf];
+        if (!group)
+            {
+            NSImageView* iv = [[NSImageView alloc] initWithFrame:NSZeroRect];
+            [iv setTranslatesAutoresizingMaskIntoConstraints:NO];
+            [v addSubview:iv];
+            [v setImageView:iv];
+            NSTextField* badge = [NSTextField labelWithString:@""];
+            [badge setIdentifier:@"UXSLBadge"];
+            [badge setTextColor:[NSColor secondaryLabelColor]];
+            [badge setAlignment:NSTextAlignmentRight];
+            [badge setTranslatesAutoresizingMaskIntoConstraints:NO];
+            [badge setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+            [v addSubview:badge];
+            [NSLayoutConstraint activateConstraints:@[
+                [iv.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:2],
+                [iv.centerYAnchor constraintEqualToAnchor:v.centerYAnchor],
+                [iv.widthAnchor constraintEqualToConstant:18],
+                [tf.leadingAnchor constraintEqualToAnchor:iv.trailingAnchor constant:5],
+                [tf.centerYAnchor constraintEqualToAnchor:v.centerYAnchor],
+                [badge.leadingAnchor constraintGreaterThanOrEqualToAnchor:tf.trailingAnchor constant:4],
+                [badge.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-6],
+                [badge.centerYAnchor constraintEqualToAnchor:v.centerYAnchor],
+            ]];
+            }
+        else
+            {
+            [NSLayoutConstraint activateConstraints:@[
+                [tf.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:2],
+                [tf.trailingAnchor constraintLessThanOrEqualToAnchor:v.trailingAnchor constant:-2],
+                [tf.centerYAnchor constraintEqualToAnchor:v.centerYAnchor],
+            ]];
+            }
+        }
+    [[v textField] setStringValue:title ? ak_ns(title) : @""];
+    if (!group)
+        {
+        const char* sym = (self.peer && g_ol_icon && it) ? g_ol_icon(self.peer, it) : NULL;
+        NSImage* im = nil;
+        if (sym && sym[0])
+            {
+            if (@available(macOS 11.0, *))
+                im = [NSImage imageWithSystemSymbolName:ak_ns(sym) accessibilityDescription:nil];
+            }
+        [[v imageView] setImage:im];
+        [[v imageView] setHidden:(im == nil)];
+        const char* b = (self.peer && g_ol_badge && it) ? g_ol_badge(self.peer, it) : NULL;
+        for (NSView* sub in [v subviews])
+            if ([[sub identifier] isEqualToString:@"UXSLBadge"])
+                [(NSTextField*)sub setStringValue:(b && b[0]) ? ak_ns(b) : @""];
+        }
+    return v;
+    }
+@end
+/* The platform's sidebar on an outline: its own background, selection and group rows, no header or
+   border, one column the sidebar's width (so a badge sits at its right edge). */
+static void ak_outline_sidebar(NSScrollView* sv, NSOutlineView* ov)
+    {
+    if (@available(macOS 11.0, *))
+        [ov setStyle:NSTableViewStyleSourceList];
+    [ov setSelectionHighlightStyle:NSTableViewSelectionHighlightStyleSourceList];
+    [ov setHeaderView:nil];
+    [ov setRowHeight:24];
+    [ov setIndentationPerLevel:12];
+    NSTableColumn* first = [ov outlineTableColumn];
+    [first setWidth:[[sv contentView] bounds].size.width];
+    [first setResizingMask:NSTableColumnAutoresizingMask];
+    [ov setColumnAutoresizingStyle:NSTableViewLastColumnOnlyAutoresizingStyle];
+    [sv setBorderType:NSNoBorder];
+    [sv setDrawsBackground:NO];
+    }
+/* Open, in the native outline, every item the model has open (rows grow as items open, so the walk
+   reads the count each time). */
+static void ak_outline_expand_model(NSOutlineView* ov, void* peer)
+    {
+    if (!peer || !g_ol_isexp)
+        return;
+    for (NSInteger r = 0; r < [ov numberOfRows]; r++)
+        {
+        id item = [ov itemAtRow:r];
+        void* it = item ? [(NSValue*)item pointerValue] : NULL;
+        if (it && [ov isExpandable:item] && ![ov isItemExpanded:item] && g_ol_isexp(peer, it))
+            [ov expandItem:item];
+        }
+    }
+
 static UXOutlineSource* g_ol_src[UX_MAXW][UX_MAXN];
 
 // ---- native NSToolbar (window chrome, with the customization sheet + icon/text modes) ----------
@@ -4520,9 +4662,12 @@ void ux_ak_make_outline(int handle, int node, int x, int y, int w, int h, void* 
     [ov setOutlineTableColumn:first]; // the column that carries the disclosure triangles + indent
     if (ak_untitled(peer, ncols))
         [ov setHeaderView:nil]; /* no titles: no header row */
-    UXOutlineSource* src = [[UXOutlineSource alloc] init];
+    BOOL sourceList = (peer && g_ol_is_sl && g_ol_is_sl(peer)) ? YES : NO;
+    UXOutlineSource* src = sourceList ? [[UXSourceListSource alloc] init] : [[UXOutlineSource alloc] init];
     src.peer = peer;
     src.handle = handle;
+    if (sourceList)
+        ak_outline_sidebar(sv, ov);
     [ov setDraggingSourceOperationMask:NSDragOperationCopy forLocal:YES];
     [ov setDraggingSourceOperationMask:NSDragOperationNone forLocal:NO];
     [ov registerForDraggedTypes:@[ AK_ROW_TYPE ]];
@@ -4533,6 +4678,7 @@ void ux_ak_make_outline(int handle, int node, int x, int y, int w, int h, void* 
     g_ctl[handle][node] = sv;
     g_ol_src[handle][node] = src;
     [ov reloadData];
+    ak_outline_expand_model(ov, peer);
     }
 void ux_ak_outline_reload(int handle, int node)
     {
@@ -4542,7 +4688,21 @@ void ux_ak_outline_reload(int handle, int node)
     if (![sv isKindOfClass:[NSScrollView class]])
         return;
     NSOutlineView* ov = (NSOutlineView*)[sv documentView];
+    UXOutlineSource* src = g_ol_src[handle][node];
+    void* peer = src ? src.peer : NULL;
+    /* the source-list look asked for after the outline was made: the sidebar delegate and style */
+    if (src && peer && g_ol_is_sl && g_ol_is_sl(peer) && ![src isKindOfClass:[UXSourceListSource class]])
+        {
+        UXSourceListSource* sl = [[UXSourceListSource alloc] init];
+        sl.peer = peer;
+        sl.handle = src.handle;
+        [ov setDataSource:sl];
+        [ov setDelegate:sl];
+        g_ol_src[handle][node] = sl;
+        ak_outline_sidebar(sv, ov);
+        }
     [ov reloadData];
+    ak_outline_expand_model(ov, peer);
     }
 
 // ---- native NSScrollView (a generic scroller over a peer UXScrollView) ------------------------
@@ -6047,5 +6207,36 @@ int ux_ak_htmlview_click_link(int handle, int node, const char* selector)
     NSDate* limit = [NSDate dateWithTimeIntervalSinceNow:1.0];
     while ([limit timeIntervalSinceNow] > 0)
         [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    return 1;
+    }
+
+// For the tests: a native source list's row as "style group selectable title|badge|image", or "" when
+// the node is not a native outline.
+int ux_ak_test_sourcelist_row(int handle, int node, int row, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return 0;
+    NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
+    if (![sv isKindOfClass:[NSScrollView class]] || ![[sv documentView] isKindOfClass:[NSOutlineView class]])
+        return 0;
+    NSOutlineView* ov = (NSOutlineView*)[sv documentView];
+    if (row < 0 || row >= [ov numberOfRows])
+        return 0;
+    id item = [ov itemAtRow:row];
+    id<NSOutlineViewDelegate> d = [ov delegate];
+    BOOL group = [d respondsToSelector:@selector(outlineView:isGroupItem:)] && [d outlineView:ov isGroupItem:item];
+    BOOL selectable = ![d respondsToSelector:@selector(outlineView:shouldSelectItem:)] || [d outlineView:ov shouldSelectItem:item];
+    int style = 0;
+    if (@available(macOS 11.0, *))
+        style = [ov style] == NSTableViewStyleSourceList ? 1 : 0;
+    NSTableCellView* v = [ov viewAtColumn:0 row:row makeIfNecessary:YES];
+    NSString* badge = @"";
+    for (NSView* sub in [v subviews])
+        if ([[sub identifier] isEqualToString:@"UXSLBadge"])
+            badge = [(NSTextField*)sub stringValue];
+    snprintf(out, (size_t)cap, "%s %d %d %s|%s|%d", style ? "sourcelist" : "plain", group ? 1 : 0, selectable ? 1 : 0,
+             v ? [[[v textField] stringValue] UTF8String] : "-", [badge UTF8String], ([v imageView] && [[v imageView] image]) ? 1 : 0);
     return 1;
     }

@@ -152,9 +152,11 @@ headings and icons come from the data source's optional
 [`isGroupItem`](/compiler/api/uxkit/uxoutlinedatasource/#isgroupitem) and
 [`iconForItem`](/compiler/api/uxkit/uxoutlinedatasource/#iconforitem).
 
-The look is drawn where the toolkit draws the outline (the web, GEM). The
-native outlines on macOS, iOS, Android, Windows and Linux keep their usual look
-for now.
+On macOS it is the platform's own sidebar (`NSTableViewStyleSourceList`), with
+group rows for the headings, an SF Symbol for the icon and the badge as a grey
+count at the right, as in Mail. Where the toolkit draws the outline (the web,
+GEM), the toolkit draws the look. The native outlines on iOS, Android, Windows
+and Linux keep their usual look for now.
 
 ## How it composes
 
