@@ -43,6 +43,7 @@ export default {
 				{ label: 'UXTabView', slug: 'compiler/api/uxkit/uxtabview' },
 				{ label: 'UXTableView', slug: 'compiler/api/uxkit/uxtableview' },
 				{ label: 'UXTextField', slug: 'compiler/api/uxkit/uxtextfield' },
+				{ label: 'UXTokenField', slug: 'compiler/api/uxkit/uxtokenfield' },
 				{ label: 'UXTextView', slug: 'compiler/api/uxkit/uxtextview' },
 				{ label: 'UXToolbar', slug: 'compiler/api/uxkit/uxtoolbar' },
 				{ label: 'UXView', slug: 'compiler/api/uxkit/uxview' },

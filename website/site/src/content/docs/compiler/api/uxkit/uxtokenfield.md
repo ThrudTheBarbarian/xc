@@ -1,0 +1,97 @@
+---
+title: UXTokenField
+description: "A field of tokens, as a mail client's To, Cc and Bcc lines are: chips with a remove button, completions while typing."
+---
+
+`UXTokenField` is a field of tokens, like the To, Cc and Bcc lines of a mail
+client. Each token is a rounded chip with a remove button. After the chips
+comes a text field for typing the next one.
+
+```c
+#import "UXTokenField.xc"
+```
+
+Typing a comma or a semicolon, or pressing Return, turns the typed text into
+a token. While the user types, completions from the [delegate](#delegate)
+show in a list under the field; Return takes the first one, and a press takes
+any of them. A press on a chip selects it, and a press on its × removes it.
+
+The chips are drawn by the toolkit and wrap onto as many lines as they need.
+The typing goes into a [`UXTextField`](/compiler/api/uxkit/uxtextfield/), so it
+is the platform's own text field on every backend that has one.
+
+```c
+UXTokenField* to = new UXTokenField();
+content.addSubview(to, UXGeom.make((i16)80, (i16)10, (i16)400, (i16)28));
+to.setDelegate(contacts);
+to.setPlaceholder((u8*)"To");
+...
+for (i32 i = (i32)0; i < to.tokenCount(); i = i + (i32)1)
+    {
+    send(to.tokenAt(i));
+    }
+```
+
+## Tokens
+
+A token is a value, such as an address. What the chip shows is its label,
+such as a name, and its style; the field asks the delegate for both.
+
+```c
+i32  tokenCount(void)
+u8*  tokenAt(i32 i)          // the value
+void addToken(u8* value)
+void removeTokenAt(i32 i)
+void removeAllTokens(void)
+i32  selectedToken(void)     // the chip pressed last, or -1
+```
+
+The value passed to `addToken` is copied. Each change, by the user or the
+application, is announced to the delegate's `tokensDidChange`.
+
+## Typing
+
+```c
+u8*          typedText(void)    // typed, and not yet a token
+bool         commitTyped(void)  // as a comma does; false when refused or empty
+void         setPlaceholder(u8* s)
+UXTextField* textField(void)
+i32          contentHeight(void)
+```
+
+The typed text is trimmed of spaces and tabs before it becomes a token. When
+the delegate refuses it, it stays in the field for the user to correct.
+
+`contentHeight` is the height that the chips and the text field take at the
+field's width. Give the field that height to show every line.
+
+## Delegate
+
+```c
+protocol UXTokenFieldDelegate {
+    optional u8*            labelForToken(UXTokenField* f, u8* value);
+    optional i32            styleForToken(UXTokenField* f, u8* value);
+    optional u8*            valueForText(UXTokenField* f, u8* text);
+    optional Array<String>* completionsFor(UXTokenField* f, u8* prefix);
+    optional void           tokensDidChange(UXTokenField* f);
+}
+```
+
+The field holds its delegate weakly. Keep the delegate in a field of your own.
+
+- `labelForToken`: what the chip shows. Without it, or when it returns `0`, the chip shows the value.
+- `styleForToken`: any of the flags below, or `0`.
+- `valueForText`: the typed text as a value. Return it trimmed, completed or corrected, or `0` to refuse it. Without it, the text is taken as typed.
+- `completionsFor`: the completions for what is typed so far, most likely first. Return `0` or an empty array for none. The list shows up to six.
+- `tokensDidChange`: a token was added or removed.
+
+| Style | Shows |
+|---|---|
+| `UX_TOKEN_SECURE` | a small lock before the label, for a recipient who can receive encrypted mail |
+| `UX_TOKEN_PROVISIONAL` | a dashed outline and no fill |
+| `UX_TOKEN_INVALID` | the chip in red |
+
+The completion list is drawn in the window's top view, over what lies under
+the field. On a backend with native controls, a native control under the
+field can show above the list. Leave room under a token field, or put the
+field below the other controls.

@@ -1,0 +1,540 @@
+// UXTokenField.xc — a field of tokens, as a mail client's To, Cc and Bcc lines are: each recipient a
+// rounded chip with a remove button, then the platform's own text field for typing the next one.
+// Typing a comma or semicolon, or pressing Return, turns the text into a token; completions from the
+// delegate show in a list under the field while the user types, and Return takes the first one.
+//
+// The chips are drawn by the toolkit, wrapping onto as many lines as they need; the typing is a
+// UXTextField, so it is the native text field on every backend that has one.  A token is a value (an
+// address) with a label (a name) and a style (a lock for a recipient who can get encrypted mail, a
+// dashed outline for a provisional one, red for one that will fail), all asked of the delegate.
+#import "UXView.xc"
+#import "UXControl.xc"
+#import "UXGraphics.xc"
+#import "UXGeometry.xc"
+#import "UXPainter.xc"
+#import "UXTextLayout.xc"
+#import "UXEvent.xc"
+#import "UXDesignable.xc" // the `outlet` field below auto-conforms to it
+
+#define UX_TOKEN_SECURE 1      // a small lock before the label
+#define UX_TOKEN_PROVISIONAL 2 // a dashed outline
+#define UX_TOKEN_INVALID 4     // red
+#define UX_TOKEN_H 22          // a chip's height
+#define UX_TOKEN_LINE 26       // a line of chips
+#define UX_TOKEN_TEXT 13       // the label's size
+#define UX_TOKEN_X 14          // the remove button's width
+#define UX_TOKEN_ROW 22        // a completion's row
+
+
+protocol UXTokenFieldDelegate
+    {
+    // What a token shows: a name for an address.  Without it, the value itself.
+    optional u8* labelForToken(UXTokenField * f, u8* value);
+    // UX_TOKEN_SECURE | UX_TOKEN_PROVISIONAL | UX_TOKEN_INVALID, or 0.
+    optional i32 styleForToken(UXTokenField * f, u8* value);
+    // Typed text as a token's value (trimmed, completed, checked): the value, or 0 to refuse it and
+    // leave the text in the field.  Without it, the text as typed.
+    optional u8* valueForText(UXTokenField * f, u8* text);
+    // Completions for what is typed so far (Strings), most likely first; 0 or empty for none.
+    optional Array<String>* completionsFor(UXTokenField * f, u8* prefix);
+    // The tokens changed: one added or removed, by the user or the app.
+    optional void tokensDidChange(UXTokenField * f);
+    }
+
+class UXTokenItem : Object
+    {
+    String* value;
+    i16 x;
+    i16 y;
+    i16 w;
+    }
+
+// The chips: drawn, and hit for a press (select, or remove on the ×).
+class UXTokenChips : UXView
+    {
+    weak : UXTokenField* field;
+    void drawRect(UXGraphics* g, UXRect dirty)
+        {
+        if (field != (UXTokenField*)0)
+            {
+            field.drawChips(g);
+            }
+        }
+    void mouseDown(UXEvent* e)
+        {
+        if (field != (UXTokenField*)0)
+            {
+            UXRect a = self.absoluteFrame();
+            field.pressAt((i32)e.x - (i32)a.x, (i32)e.y - (i32)a.y);
+            }
+        }
+    }
+
+// The completions under the field: drawn over what is below it, a press takes one.
+class UXTokenCompletions : UXView
+    {
+    weak : UXTokenField* field;
+    Array<String>* items;
+    void init(void)
+        {
+        super.init();
+        items = new Array();
+        }
+    void drawRect(UXGraphics* g, UXRect dirty)
+        {
+        UXRect b = self.bounds();
+        g.fillRectRGB(b, (i32)255, (i32)255, (i32)255);
+        g.drawRectRGB(b, (i32)1, (i32)190, (i32)190, (i32)195);
+        for (u16 k = (u16)0; k < items.count(); k = k + (u16)1)
+            {
+            i32 y = (i32)k * (i32)UX_TOKEN_ROW;
+            if (k == (u16)0)
+                {
+                g.fillRectRGB(UXGeom.make((i16)1, (i16)(y + (i32)1), (i16)(b.w - (i16)2), (i16)(UX_TOKEN_ROW - 1)), (i32)222, (i32)233,
+                              (i32)252);
+                }
+            String* s = (String* ?)items.get(k);
+            g.drawTextFontRGBA(s.cString(), (i16)8, (i16)(y + (i32)4), (u8*)"", (i32)UX_TOKEN_TEXT, (i32)UXWEIGHT_NORMAL, false,
+                               (i32)30, (i32)30, (i32)35, (i32)255);
+            }
+        }
+    void mouseDown(UXEvent* e)
+        {
+        UXRect a = self.absoluteFrame();
+        i32 k = ((i32)e.y - (i32)a.y) / (i32)UX_TOKEN_ROW;
+        if (field != (UXTokenField*)0 && k >= (i32)0 && k < (i32)items.count())
+            {
+            field.chooseCompletion(k);
+            }
+        }
+    }
+
+class UXTokenField : UXView
+    {
+    Array<UXTokenItem>* tokens;
+    UXTokenChips* chips;
+    UXTextField* entry;
+    UXTokenCompletions* list;
+    weak : outlet UXTokenFieldDelegate* delegate;
+    i32 selected; // the selected token, or -1
+    bool muted;   // while the field's text is set from here
+
+    void init(void)
+        {
+        super.init();
+        tokens = new Array();
+        chips = new UXTokenChips();
+        chips.field = self;
+        entry = new UXTextField();
+        entry.setOnChange(&self.typed);
+        entry.setOnSubmit(&self.submitted);
+        list = (UXTokenCompletions*)0;
+        delegate = (UXTokenFieldDelegate*)0;
+        selected = (i32)-1;
+        muted = false;
+        }
+    void attachTo(UXViewTree* t, UXRect frame)
+        {
+        super.attachTo(t, frame);
+        self.addSubview(chips, UXGeom.make((i16)0, (i16)0, frame.w, frame.h));
+        self.addSubview(entry, UXGeom.make((i16)4, (i16)2, (i16)((i32)frame.w - (i32)8), (i16)UX_TOKEN_H));
+        self.relayout();
+        }
+
+    // ---- the app's side --------------------------------------------------------------------
+    void setDelegate(UXTokenFieldDelegate* d)
+        {
+        delegate = d;
+        self.relayout();
+        }
+    void setPlaceholder(u8* s)
+        {
+        entry.setPlaceholder(s);
+        }
+    i32 tokenCount(void)
+        {
+        return (i32)tokens.count();
+        }
+    // A token's value (an address).
+    u8* tokenAt(i32 i)
+        {
+        if (i < (i32)0 || i >= (i32)tokens.count())
+            {
+            return (u8*)0;
+            }
+        return ((UXTokenItem* ?)tokens.get((u16)i)).value.cString();
+        }
+    void addToken(u8* value)
+        {
+        UXTokenItem* it = new UXTokenItem();
+        it.value = String.withCString(value);
+        tokens.add(it);
+        self.changed();
+        }
+    void removeTokenAt(i32 i)
+        {
+        if (i < (i32)0 || i >= (i32)tokens.count())
+            {
+            return;
+            }
+        tokens.removeAt((u32)i);
+        if (selected == i)
+            {
+            selected = (i32)-1;
+            }
+        else if (selected > i)
+            {
+            selected = selected - (i32)1;
+            }
+        self.changed();
+        }
+    void removeAllTokens(void)
+        {
+        tokens.removeAll();
+        selected = (i32)-1;
+        self.changed();
+        }
+    // The selected token (a press on its chip), or -1.
+    i32 selectedToken(void)
+        {
+        return selected;
+        }
+    // What is typed and not yet a token.
+    u8* typedText(void)
+        {
+        return entry.text();
+        }
+    UXTextField* textField(void)
+        {
+        return entry;
+        }
+    // Makes the typed text a token, as a comma does; false when the delegate refused it (or it is empty).
+    bool commitTyped(void)
+        {
+        String* t = UXTokenField.trimmed(entry.text());
+        if (t.cString()[0] == (u8)0)
+            {
+            return false;
+            }
+        u8* v = t.cString();
+        callback f u8*(UXTokenField * fld, u8* text) = &delegate.valueForText;
+        if (delegate != (UXTokenFieldDelegate*)0 && f)
+            {
+            v = f(self, t.cString());
+            if (v == (u8*)0)
+                {
+                return false;
+                }
+            }
+        self.addToken(v);
+        self.clearEntry();
+        return true;
+        }
+    // The height the chips and the text field take at the field's width (to size it to its content).
+    i32 contentHeight(void)
+        {
+        self.relayout();
+        UXRect ef = entry.frame();
+        return (i32)ef.y + (i32)UX_TOKEN_H + (i32)2;
+        }
+    bool completionsShown(void)
+        {
+        return list != (UXTokenCompletions*)0 && !list.isHidden();
+        }
+    i32 completionCount(void)
+        {
+        return self.completionsShown() ? (i32)list.items.count() : (i32)0;
+        }
+    u8* completionAt(i32 k)
+        {
+        if (k < (i32)0 || k >= self.completionCount())
+            {
+            return (u8*)0;
+            }
+        return ((String* ?)list.items.get((u16)k)).cString();
+        }
+
+    // ---- typing ----------------------------------------------------------------------------
+    void typed(UXTextField* sender)
+        {
+        if (muted)
+            {
+            return;
+            }
+        u8* s = entry.text();
+        i32 n = UXTokenField.len(s);
+        if (n > (i32)0 && (s[n - (i32)1] == (u8)44 || s[n - (i32)1] == (u8)59)) // , ;
+            {
+            String* t = String.withCString(s);
+            u8* c = t.cString();
+            c[n - (i32)1] = (u8)0;
+            self.setEntry(c);
+            if (!self.commitTyped())
+                {
+                self.setEntry(c);
+                }
+            self.hideCompletions();
+            return;
+            }
+        self.showCompletions(s);
+        }
+    void submitted(UXTextField* sender)
+        {
+        if (self.completionCount() > (i32)0)
+            {
+            self.chooseCompletion((i32)0);
+            return;
+            }
+        self.commitTyped();
+        }
+    void chooseCompletion(i32 k)
+        {
+        u8* c = self.completionAt(k);
+        if (c == (u8*)0)
+            {
+            return;
+            }
+        String* keep = String.withCString(c);
+        self.hideCompletions();
+        self.setEntry(keep.cString());
+        self.commitTyped();
+        }
+
+    // ---- presses on the chips --------------------------------------------------------------
+    void pressAt(i32 x, i32 y)
+        {
+        for (u16 k = (u16)0; k < tokens.count(); k = k + (u16)1)
+            {
+            UXTokenItem* it = (UXTokenItem* ?)tokens.get(k);
+            if (x >= (i32)it.x && x < (i32)it.x + (i32)it.w && y >= (i32)it.y && y < (i32)it.y + (i32)UX_TOKEN_H)
+                {
+                if (x >= (i32)it.x + (i32)it.w - (i32)UX_TOKEN_X - (i32)2)
+                    {
+                    self.removeTokenAt((i32)k);
+                    }
+                else
+                    {
+                    selected = selected == (i32)k ? (i32)-1 : (i32)k;
+                    chips.setNeedsDisplay();
+                    }
+                return;
+                }
+            }
+        selected = (i32)-1;
+        chips.setNeedsDisplay();
+        }
+
+    // ---- layout and drawing ----------------------------------------------------------------
+    i32 chipWidth(UXTokenItem* it)
+        {
+        u8* lab = self.labelOf(it);
+        i32 w = (i32)8 + UXTextLayout.spanWidth(lab, (i32)0, UXTokenField.len(lab), (i32)UX_TOKEN_TEXT) + (i32)4 + (i32)UX_TOKEN_X;
+        if ((self.styleOf(it) & (i32)UX_TOKEN_SECURE) != (i32)0)
+            {
+            w = w + (i32)12;
+            }
+        return w;
+        }
+    void relayout(void)
+        {
+        UXRect b = self.frame();
+        i32 x = (i32)4;
+        i32 y = (i32)2;
+        i32 right = (i32)b.w - (i32)4;
+        for (u16 k = (u16)0; k < tokens.count(); k = k + (u16)1)
+            {
+            UXTokenItem* it = (UXTokenItem* ?)tokens.get(k);
+            i32 w = self.chipWidth(it);
+            if (w > right - (i32)4)
+                {
+                w = right - (i32)4;
+                }
+            if (x + w > right && x > (i32)4)
+                {
+                x = (i32)4;
+                y = y + (i32)UX_TOKEN_LINE;
+                }
+            it.x = (i16)x;
+            it.y = (i16)y;
+            it.w = (i16)w;
+            x = x + w + (i32)4;
+            }
+        if (right - x < (i32)80 && x > (i32)4)
+            {
+            x = (i32)4;
+            y = y + (i32)UX_TOKEN_LINE;
+            }
+        if (entry.owner != (UXViewTree*)0)
+            {
+            entry.setFrame(UXGeom.make((i16)x, (i16)y, (i16)(right - x), (i16)UX_TOKEN_H));
+            chips.setFrame(UXGeom.make((i16)0, (i16)0, b.w, b.h));
+            chips.setNeedsDisplay();
+            }
+        }
+    void drawChips(UXGraphics* g)
+        {
+        for (u16 k = (u16)0; k < tokens.count(); k = k + (u16)1)
+            {
+            UXTokenItem* it = (UXTokenItem* ?)tokens.get(k);
+            i32 st = self.styleOf(it);
+            bool sel = (i32)k == selected;
+            bool bad = (st & (i32)UX_TOKEN_INVALID) != (i32)0;
+            i32 fr = sel ? (bad ? (i32)215 : (i32)0) : (bad ? (i32)252 : (i32)222);
+            i32 fg = sel ? (bad ? (i32)50 : (i32)122) : (bad ? (i32)226 : (i32)233);
+            i32 fb = sel ? (bad ? (i32)40 : (i32)255) : (bad ? (i32)224 : (i32)252);
+            i32 tr = sel ? (i32)255 : (bad ? (i32)190 : (i32)25);
+            i32 tg = sel ? (i32)255 : (bad ? (i32)30 : (i32)80);
+            i32 tb = sel ? (i32)255 : (bad ? (i32)30 : (i32)190);
+            UXRect r = UXGeom.make(it.x, it.y, it.w, (i16)UX_TOKEN_H);
+            if ((st & (i32)UX_TOKEN_PROVISIONAL) != (i32)0 && !sel)
+                {
+                // provisional: no fill, a dashed outline
+                for (i32 dx = (i32)r.x + (i32)6; dx < (i32)r.x + (i32)r.w - (i32)6; dx = dx + (i32)6)
+                    {
+                    g.fillRectRGB(UXGeom.make((i16)dx, r.y, (i16)3, (i16)1), tr, tg, tb);
+                    g.fillRectRGB(UXGeom.make((i16)dx, (i16)((i32)r.y + (i32)r.h - (i32)1), (i16)3, (i16)1), tr, tg, tb);
+                    }
+                for (i32 dy = (i32)r.y + (i32)4; dy < (i32)r.y + (i32)r.h - (i32)4; dy = dy + (i32)6)
+                    {
+                    g.fillRectRGB(UXGeom.make(r.x, (i16)dy, (i16)1, (i16)3), tr, tg, tb);
+                    g.fillRectRGB(UXGeom.make((i16)((i32)r.x + (i32)r.w - (i32)1), (i16)dy, (i16)1, (i16)3), tr, tg, tb);
+                    }
+                }
+            else
+                {
+                UXPainter.fillRoundRectRGB(g, r, (i32)UX_TOKEN_H / (i32)2, fr, fg, fb);
+                }
+            i32 x = (i32)r.x + (i32)8;
+            if ((st & (i32)UX_TOKEN_SECURE) != (i32)0)
+                {
+                // a lock: the shackle, then the body
+                i32 ly = (i32)r.y + (i32)6;
+                g.fillRectRGB(UXGeom.make((i16)(x + (i32)2), (i16)ly, (i16)5, (i16)1), tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i16)(x + (i32)1), (i16)(ly + (i32)1), (i16)1, (i16)4), tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i16)(x + (i32)7), (i16)(ly + (i32)1), (i16)1, (i16)4), tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i16)x, (i16)(ly + (i32)4), (i16)9, (i16)7), tr, tg, tb);
+                x = x + (i32)12;
+                }
+            u8* lab = self.labelOf(it);
+            g.drawTextFontRGBA(lab, (i16)x, (i16)((i32)r.y + (i32)4), (u8*)"", (i32)UX_TOKEN_TEXT, (i32)UXWEIGHT_NORMAL, false, tr, tg,
+                               tb, (i32)255);
+            // the remove button: an x
+            i32 cx = (i32)r.x + (i32)r.w - (i32)UX_TOKEN_X + (i32)1;
+            i32 cy = (i32)r.y + (i32)7;
+            for (i32 q = (i32)0; q < (i32)8; q = q + (i32)1)
+                {
+                g.fillRectRGB(UXGeom.make((i16)(cx + q), (i16)(cy + q), (i16)1, (i16)1), tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i16)(cx + (i32)7 - q), (i16)(cy + q), (i16)1, (i16)1), tr, tg, tb);
+                }
+            }
+        }
+
+    // ---- inside ----------------------------------------------------------------------------
+    u8* labelOf(UXTokenItem* it)
+        {
+        callback f u8*(UXTokenField * fld, u8* value) = &delegate.labelForToken;
+        if (delegate != (UXTokenFieldDelegate*)0 && f)
+            {
+            u8* l = f(self, it.value.cString());
+            if (l != (u8*)0)
+                {
+                return l;
+                }
+            }
+        return it.value.cString();
+        }
+    i32 styleOf(UXTokenItem* it)
+        {
+        callback f i32(UXTokenField * fld, u8* value) = &delegate.styleForToken;
+        return delegate != (UXTokenFieldDelegate*)0 && f ? f(self, it.value.cString()) : (i32)0;
+        }
+    void changed(void)
+        {
+        self.relayout();
+        callback f void(UXTokenField * fld) = &delegate.tokensDidChange;
+        if (delegate != (UXTokenFieldDelegate*)0 && f)
+            {
+            f(self);
+            }
+        }
+    void setEntry(u8* s)
+        {
+        muted = true;
+        entry.setText(s);
+        entry.fieldDidChange();
+        muted = false;
+        }
+    void clearEntry(void)
+        {
+        self.setEntry((u8*)"");
+        }
+    void showCompletions(u8* prefix)
+        {
+        callback f Array<String>*(UXTokenField * fld, u8* p) = &delegate.completionsFor;
+        Array<String>* got = (Array<String>*)0;
+        if (delegate != (UXTokenFieldDelegate*)0 && f && UXTokenField.len(prefix) > (i32)0)
+            {
+            got = f(self, prefix);
+            }
+        if (got == (Array<String>*)0 || got.count() == (u16)0)
+            {
+            self.hideCompletions();
+            return;
+            }
+        // over everything below: in the window's top view, under the text field
+        UXView* top = (UXView*)self;
+        while (top.superview != (UXView*)0)
+            {
+            top = top.superview;
+            }
+        if (list == (UXTokenCompletions*)0)
+            {
+            list = new UXTokenCompletions();
+            list.field = self;
+            top.addSubview(list, UXGeom.make((i16)0, (i16)0, (i16)10, (i16)10));
+            }
+        list.items = got;
+        UXRect ea = entry.absoluteFrame();
+        UXRect ta = top.absoluteFrame();
+        i32 n = (i32)got.count() < (i32)6 ? (i32)got.count() : (i32)6;
+        i32 w = (i32)ea.w < (i32)200 ? (i32)200 : (i32)ea.w;
+        list.setFrame(UXGeom.make((i16)((i32)ea.x - (i32)ta.x), (i16)((i32)ea.y - (i32)ta.y + (i32)UX_TOKEN_H + (i32)2), (i16)w,
+                                  (i16)(n * (i32)UX_TOKEN_ROW + (i32)2)));
+        list.setHidden(false);
+        list.setNeedsDisplay();
+        }
+    void hideCompletions(void)
+        {
+        if (list != (UXTokenCompletions*)0 && !list.isHidden())
+            {
+            list.setHidden(true);
+            list.setNeedsDisplay();
+            }
+        }
+    static i32 len(u8* s)
+        {
+        i32 n = (i32)0;
+        while (s[n] != (u8)0)
+            {
+            n = n + (i32)1;
+            }
+        return n;
+        }
+    static String* trimmed(u8* s)
+        {
+        i32 a = (i32)0;
+        i32 b = UXTokenField.len(s);
+        while (a < b && (s[a] == (u8)32 || s[a] == (u8)9))
+            {
+            a = a + (i32)1;
+            }
+        while (b > a && (s[b - (i32)1] == (u8)32 || s[b - (i32)1] == (u8)9))
+            {
+            b = b - (i32)1;
+            }
+        String* t = String.withCString(&s[a]);
+        u8* c = t.cString();
+        c[b - a] = (u8)0;
+        return String.withCString(c);
+        }
+    }
