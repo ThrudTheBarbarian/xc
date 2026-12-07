@@ -356,6 +356,15 @@ static void n_tbl_cell_draw(JNIEnv *env, jclass c, jint id, jint r, jint col, jo
     gTblDrawCell(p, r, col, (int)(w / gDensity + 0.5f), (int)(h / gDensity + 0.5f));
     gDrawCanvas = was;
 }
+/* pull to refresh: the list tells the toolkit the user pulled */
+typedef void (*tbl_refresh_fn)(void *peer);
+static tbl_refresh_fn gTblRefresh;
+void ux_and_set_table_refresh_hook(void *fn) { gTblRefresh = (tbl_refresh_fn)fn; }
+static void n_tbl_refresh(JNIEnv *env, jclass c, jint id) {
+    (void)env; (void)c;
+    void *p = tblPeer(id);
+    if (p && gTblRefresh) gTblRefresh(p);
+}
 static jint n_tbl_row_height(JNIEnv *env, jclass c, jint id, jint r) {
     (void)env; (void)c;
     void *p = tblPeer(id);
@@ -1292,6 +1301,36 @@ void ux_and_make_table(int handle, int node, int x, int y, int w, int h, void *p
 }
 static jobject tableAt(int handle, int node) {
     return ux_and_has_control(handle, node) && gTblPeer[handle][node] ? gCtl[handle][node] : NULL;
+}
+/* Pull to refresh on a table: turn the gesture on, start or stop the spinner; for the tests, its
+ * state (-1 none, 1 idle, 2 spinning) and a pull. */
+void ux_and_table_attach_refresh(int handle, int node) {
+    jobject t = tableAt(handle, node);
+    if (!t) return;
+    JNIEnv *env = envNow();
+    (*env)->CallVoidMethod(env, t, (*env)->GetMethodID(env, gTableCls, "setRefreshEnabled", "(Z)V"), (jboolean)1);
+    check(env, "setRefreshEnabled");
+}
+void ux_and_table_set_refreshing(int handle, int node, int on) {
+    jobject t = tableAt(handle, node);
+    if (!t) return;
+    JNIEnv *env = envNow();
+    (*env)->CallVoidMethod(env, t, (*env)->GetMethodID(env, gTableCls, "setRefreshing", "(Z)V"), (jboolean)(on != 0));
+    check(env, "setRefreshing");
+}
+int ux_and_test_table_refresh_state(int handle, int node) {
+    jobject t = tableAt(handle, node);
+    if (!t) return -1;
+    JNIEnv *env = envNow();
+    jint r = (*env)->CallIntMethod(env, t, (*env)->GetMethodID(env, gTableCls, "refreshState", "()I"));
+    return check(env, "refreshState") ? r : -1;
+}
+void ux_and_test_table_pull(int handle, int node) {
+    jobject t = tableAt(handle, node);
+    if (!t) return;
+    JNIEnv *env = envNow();
+    (*env)->CallVoidMethod(env, t, (*env)->GetMethodID(env, gTableCls, "testPull", "()V"));
+    check(env, "testPull");
 }
 void ux_and_table_reload(int handle, int node) {
     jobject t = tableAt(handle, node);
@@ -3287,8 +3326,9 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeCellDrawn", "(III)I", (void *)n_tbl_cell_drawn },
         { "nativeCellDraw", "(IIILandroid/graphics/Canvas;II)V", (void *)n_tbl_cell_draw },
         { "nativeRowHeight", "(II)I", (void *)n_tbl_row_height },
+        { "nativeRefresh", "(I)V", (void *)n_tbl_refresh },
     };
-    (*env)->RegisterNatives(env, gTableCls, nt, 16);
+    (*env)->RegisterNatives(env, gTableCls, nt, 17);
     static const JNINativeMethod nm[] = { { "nativeMenuPick", "(II)V", (void *)n_menu_pick } };
     (*env)->RegisterNatives(env, gMenuCls, nm, 1);
     static const JNINativeMethod np[] = { { "nativePicked", "(Ljava/lang/String;)V", (void *)n_picked } };

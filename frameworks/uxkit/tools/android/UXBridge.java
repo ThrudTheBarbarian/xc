@@ -416,6 +416,12 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
     static native int nativeCellDrawn(int id, int row, int col);
     static native void nativeCellDraw(int id, int row, int col, Canvas c, int w, int h);
     private static native int nativeRowHeight(int id, int row);
+    // pull to refresh (UXTableView.setOnRefresh): a drag down from the top of the list past 60 dp,
+    // a spinner above the rows while the app refreshes
+    private static native void nativeRefresh(int id);
+    private android.widget.ProgressBar spinner;
+    private boolean refreshOn, refreshing, pulled;
+    private float pullY = -1;
     // A column's view: its text, or, for a cell that draws itself, the toolkit drawing the cell.
     static class UXCellText extends TextView {
         int tid, row, col;
@@ -454,7 +460,30 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
             public boolean isEnabled(int r) { return !(sourceList() && nativeGroup(UXTable.this.id, r) != 0); }
         };
         list.setAdapter(adapter);
+        spinner = new android.widget.ProgressBar(c);
+        spinner.setIndeterminate(true);
+        spinner.setVisibility(View.GONE);
+        addView(spinner, new LayoutParams(LayoutParams.MATCH_PARENT, (int)(36 * dp)));
         addView(list, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
+        list.setOnTouchListener(new View.OnTouchListener() {
+            public boolean onTouch(View v, android.view.MotionEvent e) {
+                if (!refreshOn || refreshing) return false;
+                int a = e.getActionMasked();
+                if (a == android.view.MotionEvent.ACTION_DOWN) {
+                    boolean atTop = list.getFirstVisiblePosition() == 0 &&
+                                    (list.getChildCount() == 0 || list.getChildAt(0).getTop() >= 0);
+                    pullY = atTop ? e.getY() : -1;
+                    pulled = false;
+                } else if (a == android.view.MotionEvent.ACTION_MOVE && pullY >= 0) {
+                    if (e.getY() - pullY > 60 * dp) pulled = true;
+                } else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) {
+                    if (pulled && a == android.view.MotionEvent.ACTION_UP) pull();
+                    pullY = -1;
+                    pulled = false;
+                }
+                return false;
+            }
+        });
         titles();
     }
     private int colW(int c) { return (int)(nativeColWidth(id, c) * dp); }
@@ -597,6 +626,31 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
     // USER's tap (performItemClick: the list's own choice handling, then the click listener)
     public int rowCount() { return adapter.getCount(); }
     public boolean isSelected(int r) { return list.isItemChecked(r); }
+    public void setRefreshEnabled(boolean on) { refreshOn = on; }
+    public void setRefreshing(boolean on) {
+        refreshing = on;
+        spinner.setVisibility(on ? View.VISIBLE : View.GONE);
+    }
+    private void pull() {
+        if (refreshing) return;
+        setRefreshing(true);
+        nativeRefresh(id);
+    }
+    // tests: -1 with no refresh, 1 when idle, 2 while it spins; and a pull as the gesture makes it,
+    // its touches sent through the list's listener
+    public int refreshState() { return !refreshOn ? -1 : spinner.getVisibility() == View.VISIBLE ? 2 : 1; }
+    public void testPull() {
+        long t = android.os.SystemClock.uptimeMillis();
+        float x = 40 * dp, y = 10 * dp;
+        int[] acts = { android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE,
+                       android.view.MotionEvent.ACTION_MOVE, android.view.MotionEvent.ACTION_UP };
+        float[] ys = { y, y + 40 * dp, y + 90 * dp, y + 90 * dp };
+        for (int i = 0; i < acts.length; i++) {
+            android.view.MotionEvent e = android.view.MotionEvent.obtain(t, t + i * 16, acts[i], x, ys[i], 0);
+            list.dispatchTouchEvent(e);
+            e.recycle();
+        }
+    }
     // tests: a cell as "draw" (it draws itself) or its text, a row's height in dp, and the colour of a
     // self-drawn cell at (x, y) in dp, drawn into a bitmap of its own
     public String cellShows(int r, int c) {

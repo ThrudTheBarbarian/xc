@@ -66,6 +66,9 @@ void ux_and_make_table(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer
 void ux_and_set_outline_hooks(pointer level, pointer disclosure, pointer toggle);
 void ux_and_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer group, pointer icon);
 void ux_and_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
+void ux_and_set_table_refresh_hook(pointer fn);
+void ux_and_table_attach_refresh(i32 handle, i32 node);
+void ux_and_table_set_refreshing(i32 handle, i32 node, i32 on);
 // The app's menus, from an overflow button (UXMenuEncode's string); a pick comes back as (title, item).
 void ux_and_set_menu_pick(pointer fn);
 void ux_and_menu_set(u8* enc);
@@ -292,6 +295,15 @@ void xgAndMenuPick(i32 t, i32 j)
     gApp.displayIfNeeded();
     }
 // An outline's rows: depth, disclosure (bit 0 can open, bit 1 open), and an arrow tap.
+// The user pulled a table to refresh it.
+void xgAndTableRefresh(pointer tbl)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)tbl;
+    if (tv != (UXTableView*)0)
+        {
+        tv.nativeRefreshStarted();
+        }
+    }
 // A table's cells that draw themselves, drawing one, and a row's own height.
 i32 xgAndTableCellDrawn(pointer tbl, i32 row, i32 col)
     {
@@ -649,6 +661,7 @@ class UXAndroidDriver : Object<UXViewDriver>
             ux_and_set_sourcelist_hooks((pointer)&xgAndTableIsSourceList, (pointer)&xgAndTableBadge,
                                         (pointer)&xgAndTableGroup, (pointer)&xgAndTableIcon);
             ux_and_set_table_cell_hooks((pointer)&xgAndTableCellDrawn, (pointer)&xgAndTableDrawCell, (pointer)&xgAndTableRowHeight);
+            ux_and_set_table_refresh_hook((pointer)&xgAndTableRefresh);
             ux_and_set_menu_pick((pointer)&xgAndMenuPick);
             }
         return ux_and_boot(screenW, screenH) != (i32)0;
@@ -1295,6 +1308,15 @@ class UXAndroidDriver : Object<UXViewDriver>
         ux_and_htmlview_load(handle, node, html, nbytes);
         }
     // The native Toolbar makes its search fields itself.
+    // Pull to refresh is the native list's own gesture and spinner.
+    i32 tableRefreshNative(void)
+        {
+        return (i32)1;
+        }
+    void tableSetRefreshing(i32 handle, i32 node, i32 on)
+        {
+        ux_and_table_set_refreshing(handle, node, on);
+        }
     i32 nativeToolbarSearch(void)
         {
         return (i32)1;
@@ -1499,6 +1521,11 @@ class UXAndroidDriver : Object<UXViewDriver>
                     {
                     ux_and_set_control_frame(handle, i, ax, ay, aw, ah);
                     ux_and_table_reload(handle, i);
+                    }
+                if (tv.nativeHasRefresh() != (i32)0)
+                    {
+                    ux_and_table_attach_refresh(handle, i);
+                    tv.nativeAttachRefresh(handle, i);
                     }
                 if (tv.nativeSelectionNeedsPush())
                     {

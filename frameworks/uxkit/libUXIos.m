@@ -2460,6 +2460,13 @@ void ux_ios_set_table_cell_hooks(void* drawn, void* drawcell, void* height)
     gCtx = was;
     }
 @end
+/* Pull to refresh: the table's UIRefreshControl tells the toolkit the user pulled. */
+typedef void (*tbl_refresh_fn)(void* peer);
+static tbl_refresh_fn gTblRefresh;
+void ux_ios_set_table_refresh_hook(void* fn)
+    {
+    gTblRefresh = (tbl_refresh_fn)fn;
+    }
 @interface UXTableHost : NSObject <UITableViewDataSource, UITableViewDelegate>
 @property(nonatomic) void* peer;
 @property(nonatomic) BOOL outline;
@@ -2621,6 +2628,11 @@ void ux_ios_set_table_cell_hooks(void* drawn, void* drawcell, void* height)
     {
     [self report:tv];
     }
+- (void)refreshPulled:(UIRefreshControl*)rc
+    {
+    if (gTblRefresh)
+        gTblRefresh(self.peer);
+    }
 @end
 static NSMutableArray* gTblHosts; /* the hosts are the tables' (weak) data sources: keep them */
 static UIView* tblHeader(void* peer, CGFloat width)
@@ -2684,6 +2696,43 @@ void ux_ios_table_reload(int handle, int node)
                 [tv selectRowAtIndexPath:ip animated:NO scrollPosition:UITableViewScrollPositionNone];
         tv.tag = 0;
         }
+    }
+/* Pull to refresh on a table: give it a UIRefreshControl (once), and start or stop its spinner. */
+void ux_ios_table_attach_refresh(int handle, int node)
+    {
+    UITableView* tv = (UITableView*)gCtl[handle][node];
+    if (![tv isKindOfClass:UITableView.class] || tv.refreshControl)
+        return;
+    UIRefreshControl* rc = [UIRefreshControl new];
+    [rc addTarget:tv.dataSource action:@selector(refreshPulled:) forControlEvents:UIControlEventValueChanged];
+    tv.refreshControl = rc;
+    }
+void ux_ios_table_set_refreshing(int handle, int node, int on)
+    {
+    UITableView* tv = (UITableView*)gCtl[handle][node];
+    if (![tv isKindOfClass:UITableView.class] || !tv.refreshControl)
+        return;
+    if (on && !tv.refreshControl.refreshing)
+        [tv.refreshControl beginRefreshing];
+    else if (!on && tv.refreshControl.refreshing)
+        [tv.refreshControl endRefreshing];
+    }
+/* Tests: 1 when the table has a refresh control (2 while it spins), -1 with none; and a pull, sent as
+ * the control's value change, as the gesture sends it. */
+int ux_ios_test_table_refresh_state(int handle, int node)
+    {
+    UITableView* tv = (UITableView*)gCtl[handle][node];
+    if (![tv isKindOfClass:UITableView.class] || !tv.refreshControl)
+        return -1;
+    return tv.refreshControl.refreshing ? 2 : 1;
+    }
+void ux_ios_test_table_pull(int handle, int node)
+    {
+    UITableView* tv = (UITableView*)gCtl[handle][node];
+    if (![tv isKindOfClass:UITableView.class] || !tv.refreshControl)
+        return;
+    [tv.refreshControl beginRefreshing];
+    [tv.refreshControl sendActionsForControlEvents:UIControlEventValueChanged];
     }
 /* The app's selection, pushed in (programmatic selection never calls the delegate, and the tag
  * mutes it anyway). */

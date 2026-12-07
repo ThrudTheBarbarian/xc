@@ -65,6 +65,7 @@ controller field). A temporary is released as soon as `setDataSource` returns.
 **Columns** · [addColumn](#addcolumn) · [numberOfColumns](#numberofcolumns)
 **Selection** · [selection](#selection) · [selectRow](#selectrow) · [deselectAllRows](#deselectallrows) · [isRowSelected](#isrowselected) · [selectedCount](#selectedcount) · [selectedRows](#selectedrows--selectedrowlist) · [selectedRowList](#selectedrows--selectedrowlist) · [setRowSelected](#setrowselected) · [setAllowsMultipleSelection](#setallowsmultipleselection--allowsmultipleselection) · [allowsMultipleSelection](#setallowsmultipleselection--allowsmultipleselection) · [setDragsRows](#setdragsrows)
 **Delegate** · [setDelegate](#setdelegate)
+**Refresh** · [setOnRefresh](#setonrefresh) · [endRefreshing](#beginrefreshing--endrefreshing--isrefreshing) · [beginRefreshing](#beginrefreshing--endrefreshing--isrefreshing) · [isRefreshing](#beginrefreshing--endrefreshing--isrefreshing)
 **Geometry** · [setRowHeight](#setrowheight) · [contentHeight](#contentheight) · [countRows](#countrows--columntitle--columnwidth--rowheightvalue) · [columnTitle](#countrows--columntitle--columnwidth--rowheightvalue) · [columnWidth](#countrows--columntitle--columnwidth--rowheightvalue) · [rowHeightValue](#countrows--columntitle--columnwidth--rowheightvalue)
 
 ### setDataSource
@@ -250,6 +251,50 @@ protocol UXTableDelegate {
     optional void tableSelectionDidChange(UXTableView* t, i32 row);
 }
 ```
+
+### setOnRefresh
+
+```c
+void setOnRefresh(callback c void(UXTableView* sender))
+```
+
+Turns on pull to refresh, as a mail list has. When the user pulls the list down
+from its top, the table calls `c` and shows that it is refreshing until the app
+calls [`endRefreshing`](#beginrefreshing--endrefreshing--isrefreshing). A pull
+while it is refreshing does nothing.
+
+- On iOS it is the table's `UIRefreshControl`.
+- On Android, a drag down from the top of the list past 60 dp, with a spinner above the rows.
+- Where the toolkit draws the table (the web, GEM), a drag down from the top of the rows past 60 px, with a "Refreshing..." strip over the top.
+- The native tables on macOS, Windows and Linux have no such gesture. Refresh from a command or a toolbar item there.
+
+```c
+class Inbox : Object
+    {
+    UXTableView* list;
+    void refresh(UXTableView* t)
+        {
+        // fetch new mail, then, on the main thread:
+        list.reloadData();
+        list.endRefreshing();
+        }
+    }
+...
+inbox.list.setOnRefresh(&inbox.refresh);
+```
+
+### beginRefreshing / endRefreshing / isRefreshing
+
+```c
+void beginRefreshing(void)
+void endRefreshing(void)
+bool isRefreshing(void)
+```
+
+`beginRefreshing` shows the table as refreshing without calling the callback,
+for a refresh the app starts itself. `endRefreshing` stops it, whoever started
+it. `isRefreshing` is true from a pull or `beginRefreshing` until
+`endRefreshing`.
 
 ### setRowHeight
 

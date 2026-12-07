@@ -56,6 +56,9 @@ void ux_ios_set_table_hooks(pointer rows, pointer cell, pointer cols, pointer ti
 void ux_ios_make_table(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer peer, i32 outline);
 void ux_ios_set_outline_hooks(pointer level, pointer disclosure, pointer toggle);
 void ux_ios_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
+void ux_ios_set_table_refresh_hook(pointer fn);
+void ux_ios_table_attach_refresh(i32 handle, i32 node);
+void ux_ios_table_set_refreshing(i32 handle, i32 node, i32 on);
 void ux_ios_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer group, pointer icon);
 // The app's menus, from a "more" button (UXMenuEncode's string); a pick comes back as (title, item).
 void ux_ios_set_menu_pick(pointer fn);
@@ -321,6 +324,15 @@ void xgIosToolbarSearchSubmitted(i32 handle, i32 node, i32 tag)
     if (tb != (UXToolbar*)0)
         {
         tb.nativeSearchSubmitted(tag);
+        }
+    }
+// The user pulled a table to refresh it.
+void xgIosTableRefresh(pointer tbl)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)tbl;
+    if (tv != (UXTableView*)0)
+        {
+        tv.nativeRefreshStarted();
         }
     }
 // A table's cells that draw themselves, drawing one, and a row's own height.
@@ -662,6 +674,7 @@ class UXIosDriver : Object<UXViewDriver>
                                    (pointer)&xgIosTableMulti, (pointer)&xgIosTableSelectSet);
             ux_ios_set_outline_hooks((pointer)&xgIosTableLevel, (pointer)&xgIosTableDisclosure, (pointer)&xgIosTableToggle);
             ux_ios_set_table_cell_hooks((pointer)&xgIosTableCellDrawn, (pointer)&xgIosTableDrawCell, (pointer)&xgIosTableRowHeight);
+            ux_ios_set_table_refresh_hook((pointer)&xgIosTableRefresh);
             ux_ios_set_toolbar_search_hooks((pointer)&xgIosToolbarSearchChanged, (pointer)&xgIosToolbarSearchSubmitted);
             ux_ios_set_sourcelist_hooks((pointer)&xgIosTableIsSourceList, (pointer)&xgIosTableBadge,
                                         (pointer)&xgIosTableGroup, (pointer)&xgIosTableIcon);
@@ -1294,6 +1307,15 @@ class UXIosDriver : Object<UXViewDriver>
         ux_ios_htmlview_load(handle, node, html, nbytes);
         }
     // The native UIToolbar makes its search bars itself.
+    // Pull to refresh is the table's own UIRefreshControl.
+    i32 tableRefreshNative(void)
+        {
+        return (i32)1;
+        }
+    void tableSetRefreshing(i32 handle, i32 node, i32 on)
+        {
+        ux_ios_table_set_refreshing(handle, node, on);
+        }
     i32 nativeToolbarSearch(void)
         {
         return (i32)1;
@@ -1565,6 +1587,11 @@ class UXIosDriver : Object<UXViewDriver>
                     {
                     ux_ios_set_control_frame(handle, i, ax, ay, aw, ah);
                     ux_ios_table_reload(handle, i);
+                    }
+                if (tv.nativeHasRefresh() != (i32)0)
+                    {
+                    ux_ios_table_attach_refresh(handle, i);
+                    tv.nativeAttachRefresh(handle, i);
                     }
                 if (tv.nativeSelectionNeedsPush())
                     {

@@ -286,6 +286,18 @@ class UXTableColumn : Object
         }
     }
 
+    // The drawn table's refresh strip: shown over the top of the rows while the table refreshes.
+    class UXRefreshStrip : UXView
+    {
+    void drawRect(UXGraphics* g, UXRect dirty)
+        {
+        UXRect b = self.bounds();
+        g.fillRectRGB(b, (i32)236, (i32)236, (i32)238);
+        g.drawTextFontRGBA((u8*)"Refreshing...", (i16)((i32)b.w / (i32)2 - (i32)36), (i16)((i32)b.h / (i32)2 - (i32)6), (u8*)"",
+                           (i32)12, (i32)UXWEIGHT_NORMAL, false, (i32)110, (i32)110, (i32)115, (i32)255);
+        }
+    }
+
     class UXTableView : UXView
     {
     // `outlet`: a connection in the document binds the table to a controller by name (the
@@ -309,6 +321,11 @@ class UXTableColumn : Object
     i32 nrows;
     i32* rowTops;   // with heightOfRow: each row's top in the document, and the total at [nrows]
     i32 rowTopsCap;
+    callback onRefresh void(UXTableView* sender); // pull to refresh (setOnRefresh)
+    bool refreshing;
+    UXRefreshStrip* refreshStrip; // the drawn table's indicator
+    i32 refreshWin;               // where the native table lives, for its spinner
+    i32 refreshNode;
 
     // How many rows the AES actually called back into.  This is the scaling number: a row
     // that is scrolled out of sight is pruned by OF_CLIPCHILDREN *before* draw_obj runs, so
@@ -339,6 +356,11 @@ class UXTableColumn : Object
         nrows = (i32)0;
         rowTops = (i32*)0;
         rowTopsCap = (i32)0;
+        onRefresh = (callback void(UXTableView * sender))0;
+        refreshing = false;
+        refreshStrip = (UXRefreshStrip*)0;
+        refreshWin = (i32)-1;
+        refreshNode = (i32)-1;
         drawCount = (i32)0;
         builtRows = (i32)0;
         }
@@ -602,6 +624,97 @@ class UXTableColumn : Object
     i16 contentHeight(void)
         {
         return (i16)self.documentHeight();
+        }
+
+    // ---- pull to refresh ----------------------------------------------------------------------
+    // Pull to refresh, as a mail list has: the user pulls the list down from its top, the table calls
+    // c and shows that it is refreshing until endRefreshing.  Native on iOS (UIRefreshControl) and
+    // Android; on a drawn table (the web, GEM) a drag down from the top past 60 px; the desktops'
+    // native tables have no such gesture (an app refreshes from a command there).
+    void setOnRefresh(callback c void(UXTableView* sender))
+        {
+        onRefresh = c;
+        }
+    bool hasRefresh(void)
+        {
+        return onRefresh != (callback void(UXTableView * sender))0;
+        }
+    bool isRefreshing(void)
+        {
+        return refreshing;
+        }
+    // Show the refresh as running, from the app (no callback).
+    void beginRefreshing(void)
+        {
+        self.showRefreshing(true);
+        }
+    void endRefreshing(void)
+        {
+        self.showRefreshing(false);
+        }
+    void showRefreshing(bool on)
+        {
+        refreshing = on;
+        callback f void(i32 handle, i32 node, i32 on) = &gDriver.tableSetRefreshing;
+        if (f && refreshWin >= (i32)0)
+            {
+            f(refreshWin, refreshNode, on ? (i32)1 : (i32)0);
+            return;
+            }
+        if (owner == (UXViewTree*)0)
+            {
+            return;
+            }
+        if (on && refreshStrip == (UXRefreshStrip*)0)
+            {
+            refreshStrip = new UXRefreshStrip();
+            self.addSubview(refreshStrip, UXGeom.make((i16)0, (i16)0, self.frame().w, (i16)22));
+            }
+        if (refreshStrip != (UXRefreshStrip*)0)
+            {
+            refreshStrip.setHidden(!on);
+            }
+        self.setNeedsDisplay();
+        }
+    // The user pulled: refreshing, and the app hears it.
+    void startRefresh(void)
+        {
+        if (refreshing || !self.hasRefresh())
+            {
+            return;
+            }
+        self.showRefreshing(true);
+        if (onRefresh)
+            {
+            onRefresh(self);
+            }
+        }
+    // The driver's native table does the gesture: where it lives, and that the user pulled.
+    i32 nativeHasRefresh(void)
+        {
+        return self.hasRefresh() ? (i32)1 : (i32)0;
+        }
+    void nativeAttachRefresh(i32 handle, i32 node)
+        {
+        refreshWin = handle;
+        refreshNode = node;
+        }
+    void nativeRefreshStarted(void)
+        {
+        if (refreshing || !self.hasRefresh())
+            {
+            return;
+            }
+        refreshing = true;
+        if (onRefresh)
+            {
+            onRefresh(self);
+            }
+        }
+    bool refreshIsNative(void)
+        {
+        callback f i32(void) = &gDriver.tableRefreshNative;
+        return f && f() != (i32)0;
         }
 
     // ---- row heights: one for all (rowHeight), or each its own (heightOfRow) -------------------
@@ -1066,8 +1179,24 @@ class UXTableColumn : Object
         {
         i32 x = (i32)0;
         i32 y = (i32)0;
+        // pull to refresh on a drawn table: a drag down from the very top, past 60 px, refreshes on release
+        bool canPull = self.hasRefresh() && !refreshing && !self.refreshIsNative() && scroll != (UXScrollView*)0 &&
+                       scroll.scrollPx() == (i32)0;
+        i32 startY = (i32)-1;
+        bool pulled = false;
         while (gDriver.trackDragStep(&x, &y) != (i32)0)
             {
+            if (canPull)
+                {
+                if (startY < (i32)0)
+                    {
+                    startY = y;
+                    }
+                if (y - startY > (i32)60)
+                    {
+                    pulled = true;
+                    }
+                }
             i32 row = self.rowAtWindowY((i16)y);
             if (row >= (i32)0)
                 {
@@ -1087,6 +1216,10 @@ class UXTableColumn : Object
                 {
                 gApp.displayIfNeeded();
                 }
+            }
+        if (pulled)
+            {
+            self.startRefresh();
             }
         }
 

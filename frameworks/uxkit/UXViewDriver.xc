@@ -301,6 +301,13 @@ protocol UXViewDriver
     // native; absent or 0: the toolbar hosts a UXTextField.
     optional i32 nativeToolbarSearch(void);
 
+    // Pull to refresh on a native table (UXTableView.setOnRefresh): whether this backend's table does
+    // the gesture itself (1: iOS's UIRefreshControl, Android's), and starting or stopping its spinner.
+    // The driver tells the table it has a table to refresh (nativeAttachRefresh) and that the user
+    // pulled (nativeRefreshStarted).  A backend without them gets the toolkit's pull on a drawn table.
+    optional i32 tableRefreshNative(void);
+    optional void tableSetRefreshing(i32 handle, i32 node, i32 on);
+
     // A native file-open dialog.  hasNativeFileOpen() is true where the OS has one (AppKit NSOpenPanel,
     // GTK, Win32 GetOpenFileName, the phones' document pickers); UXOpenPanel falls back to a
     // toolkit-drawn panel where it is false (GEM).
