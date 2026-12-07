@@ -41,7 +41,9 @@
 // A wake that comes while nobody waits is kept, so the next wait returns at
 // once: a completion between "nothing finished" and "wait" is not lost.
 // make() gives 0 where there is nothing to wait on (wasm32, the retro
-// targets); callers then keep their timed wait.
+// targets, and arm9: XTOS gives a program no poll(), pipe() or sockets yet,
+// its POSIX shim being toybox's own, #996); callers then keep their timed
+// wait.
 #import "Foundation.xc"
 #import "Socket.xc"
 
