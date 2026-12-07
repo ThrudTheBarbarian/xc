@@ -18,10 +18,24 @@ The body is delimited by `{ ... }`, like an xcc statement body.
 
 ## Registers
 
-The compiler saves no registers around an `asm` block, and does not look inside it to see which ones it writes. What a block may change depends on the target:
+The compiler does not look inside an `asm` block to see which registers it writes. What a block may change depends on the target:
 
 - **6502:** A, X, Y and the flags are free; the compiler keeps nothing in them across a block. Zero-page bytes the block does not name belong to the compiler and must not be written.
-- **arm64 and x86-64:** a function that contains an `asm` block keeps its values in its frame, so the block may use the scratch (caller-saved) registers freely. It must preserve the platform's callee-saved registers itself: x19–x28, d8–d15 (the low halves of v8–v15) and the frame and stack pointers on arm64, where Apple platforms also reserve x18; rbx, rbp, rsp and r12–r15 on x86-64, plus rdi, rsi and xmm6–xmm15 on Windows. Save any you use and restore them before the block ends.
+- **arm64 and x86-64:** a function that contains an `asm` block keeps its values in its frame, so the block may use the scratch (caller-saved) registers freely. It must preserve the platform's callee-saved registers itself: x19–x28, d8–d15 (the low halves of v8–v15) and the frame and stack pointers on arm64, where Apple platforms also reserve x18; rbx, rbp, rsp and r12–r15 on x86-64, plus rdi, rsi and xmm6–xmm15 on Windows. Name the ones the block writes in a clobber list, or save and restore them in the block itself.
+
+### Clobber lists
+
+On arm64 and x86-64, `: clobbers(...)` after the block names the callee-saved registers it writes. The function's prologue saves them and every return restores them, so the block need not:
+
+```c
+asm {
+    mov x19, #7
+    fmov d8, #1.0
+    ...
+} : clobbers(x19, d8)
+```
+
+The names are the callee-saved registers: x19–x28 and d8–d15 (or v8–v15, the same registers) on arm64; rbx and r12–r15 on x86-64, plus rdi, rsi and xmm6–xmm15 on Windows. Any other name is an error. The frame and stack pointers cannot be listed: a block must leave them as it found them. A register of the other architecture, or a Windows one in a System V build, stops the build; put such a block under `#if ARCH_arm64` / `#if ARCH_x86_64`. On arm64, x28 cannot be listed in a function whose frame is larger than 16 KB, which uses it as its frame base.
 
 ## Accessing xcc variables
 
