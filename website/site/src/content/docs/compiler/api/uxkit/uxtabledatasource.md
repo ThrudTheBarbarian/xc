@@ -111,9 +111,9 @@ their text, rows take their own heights, and a click selects the row. On iOS the
 `UITableView` does the same, a column with a view or styled text drawn by the
 toolkit in its cell, and so does the `ListView` on Android. On Windows the
 `SysListView32` draws such cells through the toolkit too, but a report-view list
-has one row height, so rows of their own heights all take the tallest. The
-native table on Linux shows each cell's plain text, at the table's row height,
-for now.
+has one row height, so rows of their own heights all take the tallest. On Linux
+the `GtkColumnView` shows such a cell in a drawing area in its place, and rows
+take their own heights.
 
 ### attributedValueForCell
 
