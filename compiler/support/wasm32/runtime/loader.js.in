@@ -483,6 +483,7 @@
   const bmem = () => new Uint8Array(XCC.memory.buffer);
   const bstr = (p, n) => bdec.decode(bmem().subarray(p, p + n));
   const wsOpen = {};
+  const timers = {};
   imports.browser = Object.assign({
     _b_fetch(tok, url, n) {
       const u = bstr(url, n);            // decode BEFORE awaiting: the
@@ -533,6 +534,21 @@
       const c = wsOpen[tok];
       if (!c) return;
       try { c.ws.close(code, bstr(p, n)); } catch (err) { c.ws.close(); }
+    },
+    // Timers (wasm32 RunLoop.xc): the host's setTimeout / setInterval, each
+    // firing through the module's _xt_timer_fire(token).
+    _b_timer_start(tok, ms, repeat) {
+      const fire = () => {
+        if (!repeat) delete timers[tok];
+        XCC.instance.exports._xt_timer_fire(tok);
+      };
+      timers[tok] = { repeat, id: repeat ? setInterval(fire, ms) : setTimeout(fire, ms) };
+    },
+    _b_timer_cancel(tok) {
+      const t = timers[tok];
+      if (!t) return;
+      if (t.repeat) clearInterval(t.id); else clearTimeout(t.id);
+      delete timers[tok];
     },
     _b_inject(sp, sn, hp, hn) {
       if (typeof document === "undefined") return;

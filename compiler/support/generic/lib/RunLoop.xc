@@ -45,7 +45,8 @@
 // They run on the host's monotonic clock, so changing the wall clock does not
 // move them.
 //
-// Hosted targets only (arm64, android, x86_64, win64).
+// Hosted targets only (arm64, android, x86_64, win64). wasm32 has its own
+// RunLoop.xc, with the same surface over the page's event loop.
 
 #import "Foundation.xc"
 
@@ -58,39 +59,18 @@
 #import "Cond.xc"
 #import "Time.xc"
 #import "EventQueue.xc"
+#import "Clock.xc"
 
-// Microseconds on the host's monotonic clock. Time.timerValue counts from an
-// origin the PROGRAM sets with Time.clearTimer, so a library cannot use it.
+// Microseconds on the host's monotonic clock (Clock.xc).
 #if OS_windows
-i32 QueryPerformanceCounter(i64* count);
-i32 QueryPerformanceFrequency(i64* perSecond);
 pointer LoadLibraryA(u8* name);
 pointer GetProcAddress(pointer module, u8* name);
 typedef u32 _RunLoopTimePeriod_t(u32 ms);
-#else
-struct _RunLoopTimespec { i64 sec; i64 nsec; }
-i32 clock_gettime(i32 clock, pointer ts);
 #endif
 
 i64 _runloop_now_us(void)
     {
-#if OS_windows
-    // The performance counter: GetTickCount64 moves in 15.6 ms steps, which
-    // no timer could be more precise than.
-    i64 c = (i64)0;
-    i64 f = (i64)1;
-    QueryPerformanceCounter(&c);
-    QueryPerformanceFrequency(&f);
-    return (c / f) * (i64)1000000 + (c % f) * (i64)1000000 / f;
-#else
-    _RunLoopTimespec ts;
-#if ARCH_x86_64 || OS_linux || OS_android
-    clock_gettime((i32)1, (pointer)&ts);     // CLOCK_MONOTONIC on Linux
-#else
-    clock_gettime((i32)6, (pointer)&ts);     // CLOCK_MONOTONIC on Darwin
-#endif
-    return ts.sec * (i64)1000000 + ts.nsec / (i64)1000;
-#endif
+    return Clock.monotonicNanos() / (i64)1000;
     }
 
 // A scheduled block. `cancel` stops it; a one-shot timer that has fired is

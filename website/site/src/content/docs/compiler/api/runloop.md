@@ -43,13 +43,33 @@ returns. If that loop sleeps until it has an event, it installs a
 [`setWakeHook`](#setwakehook) so that a post wakes it.
 
 Timers are checked once per jiffy (1/60 s), so a timer can fire up to about
-17 ms late. They use the host's monotonic clock, so changing the wall clock
-does not move them.
+17 ms late. They use the host's monotonic clock
+([`Clock`](/compiler/api/clock/)), so changing the wall clock does not move
+them.
 
 :::note[Availability]
-**arm64** (macOS, iOS, Android), **x86_64** and **win64**. Importing it on
-**xt6502**, **m68k**, **arm9** or **wasm32** is a compile-time error.
+**arm64** (macOS, iOS, Android), **x86_64**, **win64** and **wasm32**.
+Importing it on **xt6502**, **m68k** or **arm9** is a compile-time error.
 :::
+
+## On wasm32
+
+A page's thread cannot block, so on wasm32 nothing waits: [`post`](#post),
+[`after`](#after) and [`every`](#every) hand their blocks to the host's
+`setTimeout` and `setInterval`. The blocks run from the page's (or Node's)
+event loop once the code running now returns, the way `Url.fetch` and
+`WebSocket` deliver. The surface is the same, so code that schedules work
+needs no `#if`. What differs:
+
+- [`run`](#run) and [`runPending`](#runpending) return at once. Write the
+  program so that nothing it needs runs after `run()`.
+- [`stop`](#stop) cancels every timer and posted block still waiting, which
+  lets Node exit.
+- [`setWakeHook`](#setwakehook) does nothing: the host's event loop is the
+  only one.
+
+The timers use [`Clock`](/compiler/api/clock/)'s monotonic clock,
+`performance.now()` here.
 
 ## RunLoop
 
