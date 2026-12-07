@@ -1,9 +1,11 @@
 #!/bin/bash
 # arrayreduce-gpu.sh — an array reduction over 32-bit integers runs on Metal,
 # CUDA and Vulkan (#143). par_array_reduce_gpu's blocks (a threadgroup copy of the
-# array on Metal, and atomics on the array itself) and the u32 block of
-# par_array_reduce must report their items on the GPU under XC_PAR=gpu; the
-# u8, u16 and u64 blocks stay on the CPU, and the compiler says why. Every
+# array on Metal, and atomics on the array itself), the u32, u16 and u8 blocks
+# of par_array_reduce and the narrow blocks of par_array_reduce_minmax (whose
+# kernels work on a 32-bit copy of the array, #143 3f) must report their items
+# on the GPU under XC_PAR=gpu; the u64 blocks stay on the CPU, and the
+# compiler says why. Every
 # run prints the expected output: the atomics race only now and then, so
 # each program runs RUNS times (default 20), under XC_PAR=gpu and under the
 # default auto. A block never runs as tiles split between devices.
@@ -29,7 +31,7 @@ fi
 W=$(mktemp -d "${TMPDIR:-/tmp}/par-arrgpu.XXXXXX")
 trap 'rm -rf "${W:?}"' EXIT
 fail=0
-NAMES="par_array_reduce_gpu par_array_reduce par_auto_array_reduce"
+NAMES="par_array_reduce_gpu par_array_reduce par_array_reduce_minmax par_auto_array_reduce"
 
 # check LEG DIR: the outputs of every run (DIR/<name>.<mode>.<run>, report
 # lines included) against the expected ones; DIR/<name>.rep is the first
@@ -59,17 +61,34 @@ check() {
     done
     grep -q "par: count: [0-9]* items on the GPU" "$d/par_array_reduce.rep" ||
         { echo "FAIL $leg par_array_reduce: the u32 block did not run on the GPU"; fail=1; }
-    n=$(grep -c 'stays on the CPU' "$d/par_array_reduce.rep")
-    [ "${n:-0}" -ge 3 ] || { echo "FAIL $leg par_array_reduce: ${n:-0} blocks stayed on the CPU, want at least the u8, u16 and u64 ones"; fail=1; }
+    # The u16 | and u8 & blocks (lines 63 and 82) on a 32-bit copy.
+    for at in 63 82; do
+        grep -q "par: par_array_reduce.xc:$at: [0-9]* items on the GPU" "$d/par_array_reduce.rep" ||
+            { echo "FAIL $leg par_array_reduce: the narrow block at line $at did not run on the GPU"; fail=1; }
+    done
+    # par_array_reduce_minmax: every block but the u64 one (umax8 and smin16
+    # fuse into one).
+    for b in umin smax smin umax8+smin16; do
+        grep -q "par: $b: [0-9]* items on the GPU" "$d/par_array_reduce_minmax.rep" ||
+            { echo "FAIL $leg par_array_reduce_minmax: block $b did not run on the GPU"; fail=1; }
+    done
+    for n in par_array_reduce par_array_reduce_minmax; do
+        k=$(grep -c 'stays on the CPU' "$d/$n.rep")
+        [ "${k:-0}" -ge 1 ] || { echo "FAIL $leg $n: no block stayed on the CPU, want the u64 one"; fail=1; }
+    done
     # The lifted loops into hist (u32 +=) and into mask and mix (&= and ^=).
     for at in 33 103; do
         grep -q "par: par_auto_array_reduce.xc:$at: [0-9]* items on the GPU" "$d/par_auto_array_reduce.rep" ||
             { echo "FAIL $leg par_auto_array_reduce: the loop at line $at did not run on the GPU"; fail=1; }
     done
-    # The compiler names why the narrow and wide arrays stay on the CPU.
-    for w in 8 16 64; do
-        grep -q "over $w-bit integers, and its GPU version takes 32-bit ones" "$d/par_array_reduce.err" ||
-            { echo "FAIL $leg par_array_reduce: no warning for the $w-bit array"; fail=1; }
+    # The compiler names why the u64 arrays stay on the CPU, and warns of no
+    # narrow one.
+    for n in par_array_reduce par_array_reduce_minmax; do
+        grep -q "over 64-bit integers, and its GPU version takes 8-, 16- and 32-bit ones" "$d/$n.err" ||
+            { echo "FAIL $leg $n: no warning for the 64-bit array"; fail=1; }
+        if grep -q "over 8-bit integers\|over 16-bit integers" "$d/$n.err"; then
+            echo "FAIL $leg $n: a narrow array still stays on the CPU"; fail=1
+        fi
     done
 }
 

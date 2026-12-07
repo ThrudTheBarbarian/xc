@@ -11,9 +11,7 @@
 //xtc-na: xt6502, m68k — par has no threads there
 //xtc-warn: because its GPU version cannot express its array reduction's updates
 //xtc-warn: because it has an array reduction (:reduce(op a[])), which has no GPU version yet
-//xtc-warn: because its array reduction (:reduce(op a[])) is over 16-bit integers, and its GPU version takes 32-bit ones
-//xtc-warn: because its array reduction (:reduce(op a[])) is over 8-bit integers, and its GPU version takes 32-bit ones
-//xtc-warn: because its array reduction (:reduce(op a[])) is over 64-bit integers, and its GPU version takes 32-bit ones
+//xtc-warn: because its array reduction (:reduce(op a[])) is over 64-bit integers, and its GPU version takes 8-, 16- and 32-bit ones
 #import "Stdio.xc"
 #import "Par.xc"
 

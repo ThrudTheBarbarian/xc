@@ -260,12 +260,12 @@ for k in 11 13; do
     grep -q "hist.xc:$k:.*became a 'par' block" "$W/b10" \
         || { echo "FAIL auto: the array update at line $k did not become a block"; cat "$W/b10"; fail=1; }
 done
-# Every GPU interface has a form for the u32 array (#143): it runs on a GPU;
-# the u8 one says why it stays on the CPU.
+# Every GPU interface has a form for the u32 array (#143): it runs on a GPU.
 grep -q "hist.xc:11:.*runs on the CPU only" "$W/b10" \
     && { echo "FAIL auto: the u32 array update at line 11 has no GPU version"; cat "$W/b10"; fail=1; }
-grep -q "hist.xc:13:.*runs on the CPU only (--par-style), because its array reduction (:reduce(op a\[\])) is over 8-bit integers" "$W/b10" \
-    || { echo "FAIL auto: the u8 array update at line 13 does not say why it stays on the CPU"; cat "$W/b10"; fail=1; }
+# The u8 one has a GPU version too: its kernel works on a 32-bit copy (#143 3f).
+grep -q "hist.xc:13:.*runs on the CPU only" "$W/b10" \
+    && { echo "FAIL auto: the u8 array update at line 13 has no GPU version"; cat "$W/b10"; fail=1; }
 for k in 17 21; do
     grep -q "hist.xc:$k:.*runs serially" "$W/b10" || { echo "FAIL auto: the loop at line $k (array read too / float array) was not demoted"; cat "$W/b10"; fail=1; }
 done

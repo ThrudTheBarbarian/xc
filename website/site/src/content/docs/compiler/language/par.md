@@ -167,16 +167,20 @@ way round (`low[k] > x` is `x < low[k]`). The element's type decides whether
 the comparison is signed. Each thread's copy starts from the identity of the
 operator (the type's largest value for `min`, its smallest for `max`).
 
-A block whose array holds 32-bit integers (`u32` or `i32`) also has a GPU
-version on Metal, CUDA, Vulkan and WebGPU. An array of up to 16 KB (4096
+A block whose array holds 8-, 16- or 32-bit integers also has a GPU version
+on Metal, CUDA, Vulkan and WebGPU. The GPU works on 32-bit elements: an 8- or
+16-bit array is copied into a 32-bit one before the block (a signed one
+sign-extended) and the result is copied back, which gives the same elements
+as the CPU, since `+`, `|`, `&` and `^` keep the low bits alike and a minimum
+or maximum is one of the values. An array of up to 16 KB (4096 32-bit
 elements) is updated in a copy each workgroup keeps in its own memory, with
 atomic operations, and each copy is folded into the array with one atomic
 operation per element it changed. A larger array is updated with atomic
 operations on the array itself. The GPU updates the array in place, so such a
 block runs on one device at a time: the GPU or the CPU's threads, never split
 between them. `min` and `max` use the GPU's signed or unsigned atomic minimum
-and maximum. Over 8-, 16- or 64-bit integers the block runs on the CPU's
-threads, and the compiler says why.
+and maximum. Over 64-bit integers the block runs on the CPU's threads, and
+the compiler says why.
 
 ## Running totals: `:scan`
 
