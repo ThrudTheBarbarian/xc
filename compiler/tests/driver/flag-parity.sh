@@ -743,6 +743,11 @@ same "--par-style=gpu (-A arm64 -O2)"        -q -A arm64 -O2 --par-style=gpu -o 
 same "--par-style=cpu (-A arm64 -O2)"        -q -A arm64 -O2 --par-style=cpu -o @OUT@ $ROOT/tests/fixtures/outer_vectorize_matmul.xc
 xcconly "-Wpar-fields (-A arm64 -O2)" 0 "its array of Mixed" -q -A arm64 -O2 -Wpar-fields -o @OUT@ $ROOT/tests/fixtures/par_struct_words.xc
 cover -fpar-kernels= --par-style= --par-style=auto -fgoal= -Wpar-auto -Wpar-fields
+# -Wct-audit (#1040): both drivers accept it and build the same program; the
+# list itself is compared by tests/driver/ct-audit.sh.
+same "-Wct-audit (-A arm64 -O2)"    -q -A arm64 -O2 -Wct-audit -o @OUT@ $ROOT/tests/fixtures/ct_ternary.xc
+same "-Wct-audit (-A x86_64 -O2)"   -q -A x86_64 -O2 -Wct-audit -o @OUT@ $ROOT/tests/fixtures/ct_ternary.xc
+cover -Wct-audit
 # Adjacent par blocks run as one (#147); -fno-par-fuse keeps them apart. Both
 # builds, both ways.
 same "par blocks fused (-A arm64 -O2)"       -q -A arm64 -O2 -o @OUT@ $ROOT/tests/fixtures/par_fuse.xc
