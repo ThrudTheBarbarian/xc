@@ -196,7 +196,11 @@ u64 _xt_check_limit(pointer ptr, u64 size)
         if ((magic | (u32)1) == (u32)XT_CHECK_MAGIC_ALIGNED)
             {
 #if XT_CHECK_FULL
-            _xtc_block_note(ptr);
+            // Noted only when it holds a reference and a stride: a word that
+            // reads as the magic above a stack array is no block, and noting
+            // its stale "stride" claimed a huge span of the table (#1079).
+            if (*(u32*)(pointer)(h + 36) != (u32)0 && *(u64*)(pointer)h != (u64)0)
+                _xtc_block_note(ptr);
 #endif
             lim = *(u64*)(pointer)(h + 8);
             u64 stride = *(u64*)(pointer)h;
@@ -233,7 +237,11 @@ void _xt_check_bounds(pointer ptr, u64 index, u8* site, u64 size)
         if ((magic | (u32)1) == (u32)XT_CHECK_MAGIC_ALIGNED)
             {
 #if XT_CHECK_FULL
-            _xtc_block_note(ptr);
+            // Noted only when it holds a reference and a stride: a word that
+            // reads as the magic above a stack array is no block, and noting
+            // its stale "stride" claimed a huge span of the table (#1079).
+            if (*(u32*)(pointer)(h + 36) != (u32)0 && *(u64*)(pointer)h != (u64)0)
+                _xtc_block_note(ptr);
 #endif
             // Past the count, it is a block only if the header holds a stride
             // and a reference count as well: a stack array can sit just above
