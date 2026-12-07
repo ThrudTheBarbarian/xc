@@ -13,11 +13,14 @@
 #import "Array.xc"
 #import "UXIcon.xc"
 #import "UXImage.xc"
+#import "UXString.xc"
+#import "UXViewDriver.xc"
 
 #define UXTB_ITEM 0
 #define UXTB_SPACE 1 // a fixed gap
 #define UXTB_FLEX 2  // a flexible gap that absorbs leftover width
 #define UXTB_SEP 3   // a separator line
+#define UXTB_SEARCH 4 // a search field (addSearchField)
 
 class UXToolbarItem : Object
     {
@@ -31,8 +34,14 @@ class UXToolbarItem : Object
     i16 x;
     i16 w;        // laid-out
     bool visible; // false when it overflows
+    u8* placeholder;    // a search field's prompt
+    UXTextField* field; // a search field the toolbar hosts (where the backend has no native one)
+    u8* text;           // a native search field's text, as last reported
     void init(void)
         {
+        placeholder = (u8*)"";
+        field = (UXTextField*)0;
+        text = (u8*)"";
         type = (i32)UXTB_ITEM;
         ident = (u8*)"";
         label = (u8*)"";
@@ -54,6 +63,10 @@ class UXToolbarItem : Object
     i16 fixedSpaceWidth;
     i32 selectedIndex;
     i32 overflowCount; // how many items overflowed at the last layout
+    callback onSearchChange void(UXToolbar* sender, i32 tag); // a search field's text changed
+    callback onSearchSubmit void(UXToolbar* sender, i32 tag); // Return in a search field
+    i32 searchWin;  // where the driver's native toolbar lives, for setSearchText
+    i32 searchNode;
 
     void init(void)
         {
@@ -64,6 +77,10 @@ class UXToolbarItem : Object
         fixedSpaceWidth = (i16)16;
         selectedIndex = (i32)-1;
         overflowCount = (i32)0;
+        onSearchChange = (callback void(UXToolbar * sender, i32 tag))0;
+        onSearchSubmit = (callback void(UXToolbar * sender, i32 tag))0;
+        searchWin = (i32)-1;
+        searchNode = (i32)-1;
         }
     // native NSToolbar (window chrome); drawRect is the GEM/Win32 fallback
     UXKind kind(void)
@@ -84,6 +101,7 @@ class UXToolbarItem : Object
         {
         super.attachTo(t, frame);
         t.setPeerOf(index, (pointer)self);
+        self.ensureSearchFields();
         }
 
     // ---- native-control bridge (the driver builds an NSToolbar from these) ---------------------
@@ -118,6 +136,42 @@ class UXToolbarItem : Object
     UXImage* nativeItemImage(i32 i)
         {
         return self.itemAt(i).image;
+        }
+    // a search field's prompt
+    u8* nativeItemPlaceholder(i32 i)
+        {
+        return self.itemAt(i).placeholder;
+        }
+    i16 nativeItemWidth(i32 i)
+        {
+        return self.itemAt(i).natWidth;
+        }
+    // The driver's native toolbar holds the search fields, at this window and node.
+    void nativeAttachSearch(i32 handle, i32 node)
+        {
+        searchWin = handle;
+        searchNode = node;
+        }
+    // The user edited a native search field, or pressed Return in it.
+    void nativeSearchChanged(i32 tag, u8* t)
+        {
+        UXToolbarItem* it = self.searchItem(tag);
+        if (it == (UXToolbarItem*)0)
+            {
+            return;
+            }
+        it.text = UXStr.dup(t != (u8*)0 ? t : (u8*)"");
+        if (onSearchChange != (callback void(UXToolbar * sender, i32 tag))0)
+            {
+            onSearchChange(self, tag);
+            }
+        }
+    void nativeSearchSubmitted(i32 tag)
+        {
+        if (self.searchItem(tag) != (UXToolbarItem*)0 && onSearchSubmit != (callback void(UXToolbar * sender, i32 tag))0)
+            {
+            onSearchSubmit(self, tag);
+            }
         }
     // A native toolbar item with this tag was clicked: record it as the selection (the driver fires).
     void applyNativeItemClick(i32 tag)
@@ -167,6 +221,145 @@ class UXToolbarItem : Object
                 }
             }
         self.setNeedsDisplay();
+        }
+    // A search field (NSSearchToolbarItem in shape): the platform's own search control in the
+    // toolbar where there is one, else a text field the toolbar hosts.  Its text is searchText(tag);
+    // setOnSearchChange hears each edit and setOnSearchSubmit hears Return.
+    void addSearchField(u8* ident, u8* placeholder, i32 tag, i16 width)
+        {
+        UXToolbarItem* it = new UXToolbarItem();
+        it.type = (i32)UXTB_SEARCH;
+        it.ident = ident;
+        it.placeholder = placeholder != (u8*)0 ? placeholder : (u8*)"";
+        it.tag = tag;
+        it.natWidth = width;
+        items.add(it);
+        self.ensureSearchFields();
+        }
+    void setOnSearchChange(callback c void(UXToolbar* sender, i32 tag))
+        {
+        onSearchChange = c;
+        }
+    void setOnSearchSubmit(callback c void(UXToolbar* sender, i32 tag))
+        {
+        onSearchSubmit = c;
+        }
+    UXToolbarItem* searchItem(i32 tag)
+        {
+        for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
+            {
+            UXToolbarItem* it = self.itemAt(i);
+            if (it.type == (i32)UXTB_SEARCH && it.tag == tag)
+                {
+                return it;
+                }
+            }
+        return (UXToolbarItem*)0;
+        }
+    u8* searchText(i32 tag)
+        {
+        UXToolbarItem* it = self.searchItem(tag);
+        if (it == (UXToolbarItem*)0)
+            {
+            return (u8*)"";
+            }
+        return it.field != (UXTextField*)0 ? it.field.text() : it.text;
+        }
+    void setSearchText(i32 tag, u8* t)
+        {
+        UXToolbarItem* it = self.searchItem(tag);
+        if (it == (UXToolbarItem*)0)
+            {
+            return;
+            }
+        u8* v = t != (u8*)0 ? t : (u8*)"";
+        if (it.field != (UXTextField*)0)
+            {
+            it.field.setText(v);
+            return;
+            }
+        it.text = UXStr.dup(v);
+        callback f void(i32 handle, i32 node, i32 tag, u8 * text) = &gDriver.toolbarSearchSetText;
+        if (f && searchWin >= (i32)0)
+            {
+            f(searchWin, searchNode, tag, v);
+            }
+        }
+    // Where the backend has no native search control, each search item hosts a UXTextField; it can
+    // only be added once the toolbar is in a tree.
+    bool searchIsNative(void)
+        {
+        callback f i32(void) = &gDriver.nativeToolbarSearch;
+        return f && f() != (i32)0;
+        }
+    void ensureSearchFields(void)
+        {
+        if (owner == (UXViewTree*)0 || self.searchIsNative())
+            {
+            return;
+            }
+        for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
+            {
+            UXToolbarItem* it = self.itemAt(i);
+            if (it.type == (i32)UXTB_SEARCH && it.field == (UXTextField*)0)
+                {
+                UXTextField* f = new UXTextField();
+                f.setPlaceholder(it.placeholder);
+                f.setText(it.text);
+                f.setOnChange(&self.hostedChanged);
+                f.setOnSubmit(&self.hostedSubmitted);
+                it.field = f;
+                self.addSubview(f, UXGeom.make((i16)0, (i16)4, it.natWidth, (i16)22));
+                }
+            }
+        self.placeSearchFields(self.bounds().w);
+        }
+    void hostedChanged(UXTextField* f)
+        {
+        i32 tag = self.tagOfField(f);
+        if (tag != (i32)-1 && onSearchChange != (callback void(UXToolbar * sender, i32 tag))0)
+            {
+            onSearchChange(self, tag);
+            }
+        }
+    void hostedSubmitted(UXTextField* f)
+        {
+        i32 tag = self.tagOfField(f);
+        if (tag != (i32)-1 && onSearchSubmit != (callback void(UXToolbar * sender, i32 tag))0)
+            {
+            onSearchSubmit(self, tag);
+            }
+        }
+    i32 tagOfField(UXTextField* f)
+        {
+        for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
+            {
+            if (self.itemAt(i).field == f)
+                {
+                return self.itemAt(i).tag;
+                }
+            }
+        return (i32)-1;
+        }
+    // The hosted fields follow the layout: placed over their items, hidden when they overflow.
+    void placeSearchFields(i16 width)
+        {
+        if (owner == (UXViewTree*)0 || width <= (i16)0)
+            {
+            return;
+            }
+        self.layout(width);
+        i16 h = self.bounds().h;
+        for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
+            {
+            UXToolbarItem* it = self.itemAt(i);
+            if (it.field != (UXTextField*)0)
+                {
+                i16 fh = (i16)22;
+                owner.setFrameOf(it.field.index, UXGeom.make(it.x, (i16)(((i32)h - (i32)fh) / (i32)2), it.w, fh));
+                it.field.setHidden(!it.visible);
+                }
+            }
         }
     void addFlexibleSpace(void)
         {
@@ -306,6 +499,7 @@ class UXToolbarItem : Object
         {
         UXRect b = self.bounds();
         self.layout(b.w);
+        self.placeSearchFields(b.w);
         g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, b.h), (i32)8); // toolbar face
         i16 midY = (i16)((b.h - (i16)12) / (i16)2);
         for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)

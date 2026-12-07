@@ -292,6 +292,15 @@ protocol UXViewDriver
     // backend without this has it whenever it has htmlViewLoad.
     optional i32 htmlViewAvailable(void);
 
+    // A native search field in a native toolbar (UXToolbar.addSearchField): the driver makes it from
+    // the item (nativeItemType UXTB_SEARCH, its placeholder and width), tells the toolbar where it
+    // lives (nativeAttachSearch) and reports edits (nativeSearchChanged / nativeSearchSubmitted).  This
+    // sets its text from the app.  A backend without it gets a UXTextField hosted in the toolbar.
+    optional void toolbarSearchSetText(i32 handle, i32 node, i32 tag, u8 * text);
+    // Whether this backend makes the toolbar's search fields itself (1), as it does when its toolbar is
+    // native; absent or 0: the toolbar hosts a UXTextField.
+    optional i32 nativeToolbarSearch(void);
+
     // A native file-open dialog.  hasNativeFileOpen() is true where the OS has one (AppKit NSOpenPanel,
     // GTK, Win32 GetOpenFileName, the phones' document pickers); UXOpenPanel falls back to a
     // toolkit-drawn panel where it is false (GEM).

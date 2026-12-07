@@ -207,6 +207,9 @@ void ux_ak_toolbar_add(i32 handle, i32 node, i32 tag, u8* label, i32 type);
 void ux_ak_toolbar_symbol(i32 tag, u8* sym);
 void ux_ak_toolbar_pixels(i32 tag, u32* argb, i32 w, i32 h);
 void ux_ak_toolbar_install(i32 handle, i32 node);
+void ux_ak_toolbar_add_search(i32 handle, i32 node, i32 tag, u8* prompt, i32 width);
+void ux_ak_toolbar_search_set(i32 handle, i32 node, i32 tag, u8* text);
+void ux_ak_set_toolbar_search_hooks(pointer changed, pointer submitted);
 // GL (UXKindGLView).  The surface is placed during realization, like every other native
 // thing here; the context is made on request, so a GL view that never asks for one costs
 // nothing.  `peer` is the neutral view pointer, which is the only name the two sides share.
@@ -703,6 +706,39 @@ u8* xgAKOutlineIcon(pointer o, pointer item)
     u8* name = ((UXOutlineView*)o).nativeItemIcon(item);
     return name != (u8*)0 ? UXIcon.sfSymbol(name) : (u8*)0;
     }
+// The user edited a native toolbar search field, or pressed Return in it: to the UXToolbar.
+void xgAKToolbarSearchChanged(i32 handle, i32 node, i32 tag, u8* text)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096)
+        {
+        return;
+        }
+    UXToolbar* tb = (UXToolbar* ?)(Object*)gAKCtlPeer[handle * (i32)4096 + node];
+    if (tb != (UXToolbar*)0)
+        {
+        tb.nativeSearchChanged(tag, text);
+        }
+    if (gAKApp != (UXApplication*)0)
+        {
+        gAKApp.displayIfNeeded();
+        }
+    }
+void xgAKToolbarSearchSubmitted(i32 handle, i32 node, i32 tag)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096)
+        {
+        return;
+        }
+    UXToolbar* tb = (UXToolbar* ?)(Object*)gAKCtlPeer[handle * (i32)4096 + node];
+    if (tb != (UXToolbar*)0)
+        {
+        tb.nativeSearchSubmitted(tag);
+        }
+    if (gAKApp != (UXApplication*)0)
+        {
+        gAKApp.displayIfNeeded();
+        }
+    }
 u8* xgAKOutlineDragText(pointer o, pointer item, i32 unused)
     {
     return ((UXOutlineView*)o).nativeDragText(item);
@@ -754,6 +790,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                                 (pointer)&xgAKOutlineExpandable, (pointer)&xgAKOutlineValue,
                                 (pointer)&xgAKOutlineDidExpand);
         ux_ak_set_outline_drag_hook((pointer)&xgAKOutlineDragText);
+        ux_ak_set_toolbar_search_hooks((pointer)&xgAKToolbarSearchChanged, (pointer)&xgAKToolbarSearchSubmitted);
         ux_ak_set_sourcelist_hooks((pointer)&xgAKOutlineIsSourceList, (pointer)&xgAKOutlineBadge,
                                    (pointer)&xgAKOutlineIsGroup, (pointer)&xgAKOutlineIcon);
         ux_ak_set_outline_expanded_hook((pointer)&xgAKOutlineIsExpanded);
@@ -1506,6 +1543,15 @@ class UXAppKitDriver : Object<UXViewDriver>
         {
         ux_ak_htmlview_load(handle, node, html, nbytes);
         }
+    // A native NSToolbar (interactive) makes the toolbar's search fields itself.
+    i32 nativeToolbarSearch(void)
+        {
+        return ux_ak_interactive() != (i32)0 && ux_ak_capture() == (i32)0 ? (i32)1 : (i32)0;
+        }
+    void toolbarSearchSetText(i32 handle, i32 node, i32 tag, u8* text)
+        {
+        ux_ak_toolbar_search_set(handle, node, tag, text);
+        }
     void textViewSetAll(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns)
         {
         ux_ak_textview_set_all(handle, node, text, nbytes, runs, nruns);
@@ -2136,6 +2182,11 @@ class UXAppKitDriver : Object<UXViewDriver>
                     ux_ak_toolbar_begin(handle, i);
                     for (i32 j = (i32)0; j < tv.nativeItemCount(); j = j + (i32)1)
                         {
+                        if (tv.nativeItemType(j) == (i32)UXTB_SEARCH)
+                            {
+                            ux_ak_toolbar_add_search(handle, i, tv.nativeItemTag(j), tv.nativeItemPlaceholder(j), (i32)tv.nativeItemWidth(j));
+                            continue;
+                            }
                         ux_ak_toolbar_add(handle, i, tv.nativeItemTag(j), tv.nativeItemLabel(j), tv.nativeItemType(j));
                         // its picture: the app's own, else the SF Symbol for its UXIcon name, else none
                         UXImage* pic = tv.nativeItemImage(j);
@@ -2157,6 +2208,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                             }
                         }
                     ux_ak_toolbar_install(handle, i);
+                    tv.nativeAttachSearch(handle, i);
                     gAKCtlPeer[handle * (i32)4096 + i] = t.nodes[i].peer; // realized-flag + click-routing peer
                     }
                 }

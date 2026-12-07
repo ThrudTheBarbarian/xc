@@ -4470,13 +4470,26 @@ static void ak_outline_expand_model(NSOutlineView* ov, void* peer)
 static UXOutlineSource* g_ol_src[UX_MAXW][UX_MAXN];
 
 // ---- native NSToolbar (window chrome, with the customization sheet + icon/text modes) ----------
-@interface UXToolbarDelegate : NSObject <NSToolbarDelegate>
+/* A search item (UXTB_SEARCH) is an NSSearchToolbarItem (macOS 11; before that an NSSearchField in a
+   plain item), its field delegated here: each edit and Return go to the toolbar's hooks by tag. */
+typedef void (*ux_tb_search_fn)(int handle, int node, int tag, const char* text);
+typedef void (*ux_tb_submit_fn)(int handle, int node, int tag);
+static ux_tb_search_fn g_tb_search_changed = 0;
+static ux_tb_submit_fn g_tb_search_submitted = 0;
+static NSMutableDictionary* g_tb_search_fields; /* "handle/tag" -> NSSearchField */
+void ux_ak_set_toolbar_search_hooks(void* changed, void* submitted)
+    {
+    g_tb_search_changed = (ux_tb_search_fn)changed;
+    g_tb_search_submitted = (ux_tb_submit_fn)submitted;
+    }
+@interface UXToolbarDelegate : NSObject <NSToolbarDelegate, NSSearchFieldDelegate>
 @property(assign, nonatomic) int handle;
 @property(assign, nonatomic) int node;
 @property(strong, nonatomic) NSMutableArray* order;       // NSToolbarItemIdentifiers, default order
 @property(strong, nonatomic) NSMutableDictionary* labels; // ident -> NSString
 @property(strong, nonatomic) NSMutableDictionary* tagmap; // ident -> NSNumber
 @property(strong, nonatomic) NSMutableDictionary* icons;  // ident -> NSImage (an SF Symbol or the app's)
+@property(strong, nonatomic) NSMutableDictionary* widths; // a search item's ident -> NSNumber
 @end
 @implementation UXToolbarDelegate
 - (NSArray*)toolbarDefaultItemIdentifiers:(NSToolbar*)tb
@@ -4494,6 +4507,38 @@ static UXOutlineSource* g_ol_src[UX_MAXW][UX_MAXN];
     }
 - (NSToolbarItem*)toolbar:(NSToolbar*)tb itemForItemIdentifier:(NSString*)ident willBeInsertedIntoToolbar:(BOOL)flag
     {
+    if ([ident hasPrefix:@"xgtbs_"])
+        {
+        int tag = [self.tagmap[ident] intValue];
+        NSString* prompt = self.labels[ident] ?: @"";
+        NSSearchField* sf = nil;
+        NSToolbarItem* item = nil;
+        if (@available(macOS 11.0, *))
+            {
+            NSSearchToolbarItem* si = [[NSSearchToolbarItem alloc] initWithItemIdentifier:ident];
+            sf = [si searchField];
+            CGFloat w = [self.widths[ident] doubleValue];
+            if (w > 0)
+                [si setPreferredWidthForSearchField:w];
+            item = si;
+            }
+        else
+            {
+            item = [[NSToolbarItem alloc] initWithItemIdentifier:ident];
+            sf = [[NSSearchField alloc] initWithFrame:NSMakeRect(0, 0, [self.widths[ident] doubleValue] ?: 180, 22)];
+            [item setView:sf];
+            }
+        [[sf cell] setPlaceholderString:prompt];
+        [sf setTag:tag];
+        [sf setDelegate:self];
+        [item setLabel:prompt];
+        [item setPaletteLabel:prompt];
+        [item setTag:tag];
+        if (!g_tb_search_fields)
+            g_tb_search_fields = [NSMutableDictionary dictionary];
+        g_tb_search_fields[[NSString stringWithFormat:@"%d/%d", self.handle, tag]] = sf;
+        return item;
+        }
     NSToolbarItem* it = [[NSToolbarItem alloc] initWithItemIdentifier:ident];
     NSString* label = self.labels[ident] ?: ident;
     [it setLabel:label];
@@ -4516,6 +4561,21 @@ static UXOutlineSource* g_ol_src[UX_MAXW][UX_MAXN];
     [it setTag:[self.tagmap[ident] intValue]];
     return it;
     }
+- (void)controlTextDidChange:(NSNotification*)note
+    {
+    NSSearchField* sf = [note object];
+    if ([sf isKindOfClass:[NSSearchField class]] && g_tb_search_changed)
+        g_tb_search_changed(self.handle, self.node, (int)[sf tag], [[sf stringValue] UTF8String]);
+    }
+- (BOOL)control:(NSControl*)c textView:(NSTextView*)tv doCommandBySelector:(SEL)cmd
+    {
+    if (cmd == @selector(insertNewline:) && [c isKindOfClass:[NSSearchField class]] && g_tb_search_submitted)
+        {
+        g_tb_search_submitted(self.handle, self.node, (int)[c tag]);
+        return YES;
+        }
+    return NO;
+    }
 - (void)xgToolbarClicked:(NSToolbarItem*)sender
     {
     if (g_value_changed)
@@ -4529,7 +4589,7 @@ static UXOutlineSource* g_ol_src[UX_MAXW][UX_MAXN];
 @end
 static id g_tb_delegate[UX_MAXW];        // keep each window's delegate alive
 static NSMutableArray* g_tb_build_order; // scratch during begin/add/install
-static NSMutableDictionary *g_tb_build_labels, *g_tb_build_tags, *g_tb_build_icons;
+static NSMutableDictionary *g_tb_build_labels, *g_tb_build_tags, *g_tb_build_icons, *g_tb_build_widths;
 
 void ux_ak_toolbar_begin(int handle, int node)
     {
@@ -4539,6 +4599,25 @@ void ux_ak_toolbar_begin(int handle, int node)
     g_tb_build_labels = [NSMutableDictionary dictionary];
     g_tb_build_tags = [NSMutableDictionary dictionary];
     g_tb_build_icons = [NSMutableDictionary dictionary];
+    g_tb_build_widths = [NSMutableDictionary dictionary];
+    }
+/* A search item, while the toolbar is built: its prompt and its field's width. */
+void ux_ak_toolbar_add_search(int handle, int node, int tag, const char* prompt, int width)
+    {
+    (void)handle;
+    (void)node;
+    NSString* ident = [NSString stringWithFormat:@"xgtbs_%d", tag];
+    g_tb_build_labels[ident] = ak_ns(prompt ? prompt : "");
+    g_tb_build_tags[ident] = @(tag);
+    g_tb_build_widths[ident] = @(width);
+    [g_tb_build_order addObject:ident];
+    }
+/* The app sets a search field's text (not reported back as an edit). */
+void ux_ak_toolbar_search_set(int handle, int node, int tag, const char* text)
+    {
+    (void)node;
+    NSSearchField* sf = g_tb_search_fields[[NSString stringWithFormat:@"%d/%d", handle, tag]];
+    [sf setStringValue:ak_ns(text ? text : "")];
     }
 void ux_ak_toolbar_add(int handle, int node, int tag, const char* label, int type)
     {
@@ -4606,6 +4685,7 @@ void ux_ak_toolbar_install(int handle, int node)
     d.labels = g_tb_build_labels;
     d.tagmap = g_tb_build_tags;
     d.icons = g_tb_build_icons;
+    d.widths = g_tb_build_widths;
     NSToolbar* tb = [[NSToolbar alloc] initWithIdentifier:[NSString stringWithFormat:@"ux_%d_%d", handle, node]];
     [tb setDelegate:d];
     [tb setAllowsUserCustomization:YES]; // right-click -> Customize Toolbar + icon/text modes
@@ -6023,4 +6103,37 @@ int ux_ak_test_sourcelist_row(int handle, int node, int row, char* out, int cap)
     snprintf(out, (size_t)cap, "%s %d %d %s|%s|%d", style ? "sourcelist" : "plain", group ? 1 : 0, selectable ? 1 : 0,
              v ? [[[v textField] stringValue] UTF8String] : "-", [badge UTF8String], ([v imageView] && [[v imageView] image]) ? 1 : 0);
     return 1;
+    }
+
+// For the tests: a toolbar search field as "class|prompt|text" ("" when there is none), and the user
+// typing into it (an edit, as the field reports one) or pressing Return.
+int ux_ak_test_toolbar_search(int handle, int tag, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    NSSearchField* sf = g_tb_search_fields[[NSString stringWithFormat:@"%d/%d", handle, tag]];
+    if (!sf)
+        return 0;
+    NSString* holder = @"none";
+    NSToolbar* tb = [[sf window] toolbar] ?: [g_win[handle] toolbar];
+    for (NSToolbarItem* it in [tb items])
+        if ([it tag] == tag && [[it itemIdentifier] hasPrefix:@"xgtbs_"])
+            holder = NSStringFromClass([it class]);
+    snprintf(out, (size_t)cap, "%s|%s|%s", [holder UTF8String], [[[sf cell] placeholderString] UTF8String] ?: "",
+             [[sf stringValue] UTF8String]);
+    return 1;
+    }
+void ux_ak_test_toolbar_search_type(int handle, int tag, const char* text, int submit)
+    {
+    NSSearchField* sf = g_tb_search_fields[[NSString stringWithFormat:@"%d/%d", handle, tag]];
+    if (!sf)
+        return;
+    id<NSSearchFieldDelegate> d = (id<NSSearchFieldDelegate>)[sf delegate];
+    if (submit)
+        {
+        [d control:sf textView:[[NSTextView alloc] init] doCommandBySelector:@selector(insertNewline:)];
+        return;
+        }
+    [sf setStringValue:ak_ns(text ? text : "")];
+    [d controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:sf]];
     }

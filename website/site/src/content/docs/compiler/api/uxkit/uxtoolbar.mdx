@@ -48,6 +48,7 @@ void onTool(UXControl* sender) {
 ## Topics
 
 **Items** · [addItem](#additem) · [setItemIcon](#setitemicon) · [setItemImage](#setitemimage) · [addSpace](#addspace) · [addFlexibleSpace](#addflexiblespace) · [addSeparator](#addseparator) · [count](#count)
+**Search** · [addSearchField](#addsearchfield) · [searchText](#searchtext--setsearchtext) · [setSearchText](#searchtext--setsearchtext) · [setOnSearchChange](#setonsearchchange--setonsearchsubmit) · [setOnSearchSubmit](#setonsearchchange--setonsearchsubmit)
 **Selection** · [selection](#selection)
 **Overflow** · [overflow](#overflow)
 **Geometry** · [layout](#layout)
@@ -107,6 +108,42 @@ void addSeparator(void)
 ```
 
 A thin rule between groups.
+
+### addSearchField
+
+```c
+void addSearchField(u8* ident, u8* placeholder, i32 tag, i16 width)
+```
+
+Adds a search field `width` wide, showing `placeholder` while it is empty, as
+a mail client's toolbar has. `tag` identifies it to the calls below. A click on
+it is not a button press.
+
+On macOS it is an `NSSearchToolbarItem` in the window's toolbar, which
+collapses to a magnifier when the toolbar is short of room. Everywhere else
+(for now including the native toolbars on Windows, iOS and Android), the
+toolbar hosts a [`UXTextField`](/compiler/api/uxkit/uxtextfield/) over the item,
+which follows the layout and hides when the item overflows.
+
+### searchText / setSearchText
+
+```c
+u8* searchText(i32 tag)
+void setSearchText(i32 tag, u8* text)
+```
+
+The search field's text, and setting it from the app. Text the app sets is
+not reported as an edit.
+
+### setOnSearchChange / setOnSearchSubmit
+
+```c
+void setOnSearchChange(callback c void(UXToolbar* sender, i32 tag))
+void setOnSearchSubmit(callback c void(UXToolbar* sender, i32 tag))
+```
+
+Called with the field's tag on each edit the user makes, and when the user
+presses Return in it. Like every callback, these never own their receiver.
 
 ### count
 
