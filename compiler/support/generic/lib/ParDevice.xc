@@ -325,6 +325,18 @@ class ParLayout : Object
     // never as tiles (ParTiles.runLocked).
     i64 arrOff[16];
     i64 arrLen[16];
+    // An array reduction over 1- or 2-byte elements (header word `arrw=<off>:
+    // <bytes><s|u>`, #143 3f): its kernel works on a 32-bit copy, which the
+    // run widens from the array (signed elements sign-extended) and narrows
+    // back into it (arrIn / arrOut). 0: the array goes as it is.
+    i64 arrW[16];
+    bool arrS[16];
+    // arrw= words met before their arr= (the header puts them first): offset,
+    // bytes and sign, applied when the arr= word comes.
+    i64 pendOff[16];
+    i64 pendW[16];
+    bool pendS[16];
+    u32 npend;
     i64 arrTg;
     u32 narr;
     // 1: the kernel writes f4 elements, two to a byte (header word `pairs=`):
@@ -346,6 +358,61 @@ class ParLayout : Object
     i64 spanHi(i64 hi)
         {
         return xgrid > (i64)0 ? hi * xgrid : hi;
+        }
+
+    // The memory a GPU gets for array reduction i, host the array: the array
+    // itself, or a 32-bit copy of a narrow one (arrW), arrLen bytes.
+    pointer arrIn(u32 i, pointer host)
+        {
+        if (arrW[i] == (i64)0 || host == (pointer)0)
+            return host;
+        i64 n = arrLen[i] / (i64)4;
+        // new, not malloc: the wasm32 loader has no C allocator.
+        u32* wide = (u32*)new u8[(u32)arrLen[i]];
+        if (wide == (u32*)0)
+            return (pointer)0;
+        for (i64 e = (i64)0; e < n; e = e + (i64)1)
+            {
+            if (arrW[i] == (i64)1)
+                wide[e] = arrS[i] ? (u32)(i32)((i8*)host)[e] : (u32)((u8*)host)[e];
+            else
+                wide[e] = arrS[i] ? (u32)(i32)((i16*)host)[e] : (u32)((u16*)host)[e];
+            }
+        return (pointer)wide;
+        }
+    // The run's result back into array reduction i: a narrow one's copy
+    // narrowed into host (the low bits are the narrow operation's result:
+    // + | & ^ wrap alike, and a min or max is one of the values), then freed.
+    void arrOut(u32 i, pointer host, pointer wide)
+        {
+        if (arrW[i] == (i64)0 || wide == host || wide == (pointer)0)
+            return;
+        arrNarrow(i, host, wide);
+        u8* gone = (u8*)wide;
+        delete gone;
+        }
+    // The narrowing alone, from 32-bit elements at src (a mapping a runtime
+    // reads straight from) into host.
+    void arrNarrow(u32 i, pointer host, pointer src)
+        {
+        i64 n = arrLen[i] / (i64)4;
+        for (i64 e = (i64)0; e < n; e = e + (i64)1)
+            {
+            u32 v = ((u32*)src)[e];
+            if (arrW[i] == (i64)1)
+                ((u8*)host)[e] = (u8)v;
+            else
+                ((u16*)host)[e] = (u16)v;
+            }
+        }
+    // A copy arrIn made, dropped unread (a run that did not happen).
+    void arrDrop(u32 i, pointer host, pointer wide)
+        {
+        if (arrW[i] != (i64)0 && wide != host && wide != (pointer)0)
+            {
+            u8* gone = (u8*)wide;
+            delete gone;
+            }
         }
 
     void plan(i64 lo, i64 hi)
@@ -4083,6 +4150,13 @@ class ParDevice
                 at = at + (u32)1;
                 if (num(src, &at) != (i64)0)
                     l.arrTg = (i64)1;
+                // A narrow array whose arrw= word came first.
+                for (u32 q = (u32)0; q < l.npend; q = q + (u32)1)
+                    if (l.pendOff[q] == l.arrOff[k])
+                        {
+                        l.arrW[k] = l.pendW[q];
+                        l.arrS[k] = l.pendS[q];
+                        }
                 l.narr = k + (u32)1;
                 continue;
                 }
@@ -4092,6 +4166,35 @@ class ParDevice
                 {
                 at = at + (u32)7;
                 l.xgrid = num(src, &at);
+                continue;
+                }
+            // arrw=<off>:<bytes><s|u>: array reduction off (as arr=) has narrow
+            // elements, and its kernel a 32-bit copy (#143 3f).
+            if (src[at] == (u8)' ' && src[at + (u32)1] == (u8)'a' && src[at + (u32)2] == (u8)'r' && src[at + (u32)3] == (u8)'r'
+                && src[at + (u32)4] == (u8)'w' && src[at + (u32)5] == (u8)'=')
+                {
+                at = at + (u32)6;
+                i64 off = num(src, &at);
+                at = at + (u32)1;
+                i64 w = num(src, &at);
+                bool sg = src[at] == (u8)'s';
+                if (src[at] == (u8)'s' || src[at] == (u8)'u')
+                    at = at + (u32)1;
+                bool met = false;
+                for (u32 q = (u32)0; q < l.narr; q = q + (u32)1)
+                    if (l.arrOff[q] == off)
+                        {
+                        l.arrW[q] = w;
+                        l.arrS[q] = sg;
+                        met = true;
+                        }
+                if (!met && l.npend < (u32)16)
+                    {
+                    l.pendOff[l.npend] = off;
+                    l.pendW[l.npend] = w;
+                    l.pendS[l.npend] = sg;
+                    l.npend = l.npend + (u32)1;
+                    }
                 continue;
                 }
             // pairs=<p>: the kernel writes f4 elements, two to a byte.

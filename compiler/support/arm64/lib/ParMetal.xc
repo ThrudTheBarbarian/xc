@@ -365,8 +365,13 @@ class ParMetal
         pointer arrs[16];
         bool arrShared[16];
         u64 arrAt[16];
+        // A narrow array goes as its 32-bit copy (ParLayout.arrIn, #143 3f).
+        pointer arrWide[16];
         for (u32 i = (u32)0; i < narr; i = i + (u32)1)
-            arrs[i] = bufferFor(*(pointer*)(obj + l.arrOff[i]), (u64)l.arrLen[i], &arrShared[i], &arrAt[i]);
+            {
+            arrWide[i] = l.arrIn(i, *(pointer*)(obj + l.arrOff[i]));
+            arrs[i] = bufferFor(arrWide[i], (u64)l.arrLen[i], &arrShared[i], &arrAt[i]);
+            }
         // A buffer Metal did not make is nil, and a kernel bound to nil
         // writes nowhere: the block runs on the CPU instead.
         bool made = args != (pointer)0 && spanB != (pointer)0 && (l.dz == (i64)0 || flagB != (pointer)0);
@@ -390,8 +395,11 @@ class ParMetal
                 if (reds[i] != (pointer)0)
                     send0(reds[i], sel("release"));
             for (u32 i = (u32)0; i < narr; i = i + (u32)1)
+                {
                 if (arrs[i] != (pointer)0)
                     send0(arrs[i], sel("release"));
+                l.arrDrop(i, *(pointer*)(obj + l.arrOff[i]), arrWide[i]);
+                }
             if (args != (pointer)0)
                 send0(args, sel("release"));
             if (spanB != (pointer)0)
@@ -516,7 +524,8 @@ class ParMetal
             {
             pointer host = *(pointer*)(obj + l.arrOff[i]);
             if (!arrShared[i])
-                memcpy(host, send0(arrs[i], sel("contents")), (u64)l.arrLen[i]);
+                memcpy(arrWide[i], send0(arrs[i], sel("contents")), (u64)l.arrLen[i]);
+            l.arrOut(i, host, arrWide[i]);
             ParDevice.wrote(host);
             send0(arrs[i], sel("release"));
             }

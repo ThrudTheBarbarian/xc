@@ -127,10 +127,13 @@ class ParWebGpu
             b = b + (u32)1;
             }
         // An array reduction's array (#143): its contents go in, the kernel's
-        // atomics add to them, and the result comes back.
+        // atomics add to them, and the result comes back. A narrow one goes as
+        // its 32-bit copy (ParLayout.arrIn, 3f).
+        pointer arrWide[16];
         for (u32 i = (u32)0; i < l.narr; i = i + (u32)1)
             {
-            desc[b * (u32)3] = (u32)*(pointer*)(obj + l.arrOff[i]);
+            arrWide[i] = l.arrIn(i, *(pointer*)(obj + l.arrOff[i]));
+            desc[b * (u32)3] = (u32)arrWide[i];
             desc[b * (u32)3 + (u32)1] = (u32)l.arrLen[i];
             desc[b * (u32)3 + (u32)2] = (u32)1;
             b = b + (u32)1;
@@ -158,6 +161,13 @@ class ParWebGpu
             l.fold(proto, &parts[0]);
         for (u32 i = (u32)0; i < l.nred; i = i + (u32)1)
             delete parts[i];
+        for (u32 i = (u32)0; i < l.narr; i = i + (u32)1)
+            {
+            if (rc == (i32)1)
+                l.arrOut(i, *(pointer*)(obj + l.arrOff[i]), arrWide[i]);
+            else
+                l.arrDrop(i, *(pointer*)(obj + l.arrOff[i]), arrWide[i]);
+            }
         if (rc == (i32)0)
             return ParDevice.cpu("there is no WebGPU device (or no JSPI to wait for it)");
         if (rc == (i32)2)

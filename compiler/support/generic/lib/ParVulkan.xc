@@ -1580,7 +1580,11 @@ class ParVulkan
             b = b + l.nred;
             for (u32 i = (u32)0; i < l.narr; i = i + (u32)1)
                 {
-                memcpy((pointer)maps[b], *(pointer*)(obj + l.arrOff[i]), (u64)l.arrLen[i]);
+                // A narrow array goes as its 32-bit copy (ParLayout.arrIn, #143 3f).
+                pointer ah = *(pointer*)(obj + l.arrOff[i]);
+                pointer aw = l.arrIn(i, ah);
+                memcpy((pointer)maps[b], aw, (u64)l.arrLen[i]);
+                l.arrDrop(i, ah, aw);
                 gParVkUpHost[b] = (pointer)0;
                 b = b + (u32)1;
                 }
@@ -1789,7 +1793,10 @@ class ParVulkan
                 {
                 pointer h = *(pointer*)(obj + l.arrOff[i]);
                 ParDevice.wrote(h);
-                memcpy(h, (pointer)maps[b], (u64)l.arrLen[i]);
+                if (l.arrW[i] != (i64)0)
+                    l.arrNarrow(i, h, (pointer)maps[b]);
+                else
+                    memcpy(h, (pointer)maps[b], (u64)l.arrLen[i]);
                 b = b + (u32)1;
                 }
             l.fold(proto, &parts[0]);

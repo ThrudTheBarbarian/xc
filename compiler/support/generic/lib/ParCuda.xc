@@ -1498,10 +1498,18 @@ class ParCuda
             nd = nd + (u32)1;
             }
         // An array reduction's array (#143): its contents go in, the
-        // kernel's atomics add to them, and the result comes back.
+        // kernel's atomics add to them, and the result comes back. A narrow
+        // one goes as its 32-bit copy (ParLayout.arrIn, 3f).
+        pointer arrWide[16];
+        bool arrDone[16];
+        for (u32 i = (u32)0; i < l.narr; i = i + (u32)1)
+            {
+            arrWide[i] = l.arrIn(i, *(pointer*)(obj + l.arrOff[i]));
+            arrDone[i] = false;
+            }
         for (u32 i = (u32)0; i < l.narr && nd < (u32)52; i = i + (u32)1)
             {
-            dev[nd] = upload(nd, *(pointer*)(obj + l.arrOff[i]), l.arrLen[i]);
+            dev[nd] = upload(nd, arrWide[i], l.arrLen[i]);
             nd = nd + (u32)1;
             }
         // The divide-by-zero flag word (header `dz=`): the last parameter,
@@ -1638,7 +1646,12 @@ class ParCuda
                 {
                 pointer h = *(pointer*)(obj + l.arrOff[i]);
                 ParDevice.wrote(h);
-                ok = _toHost(h, dev[at], (u64)l.arrLen[i]) == (i32)0;
+                ok = _toHost(arrWide[i], dev[at], (u64)l.arrLen[i]) == (i32)0;
+                if (ok)
+                    {
+                    l.arrOut(i, h, arrWide[i]);
+                    arrDone[i] = true;
+                    }
                 copies = copies + (u32)1;
                 at = at + (u32)1;
                 }
@@ -1661,6 +1674,10 @@ class ParCuda
             }
         for (u32 i = (u32)0; i < nparts; i = i + (u32)1)
             free((pointer)parts[i]);
+        // A narrow array's copy the run never brought back.
+        for (u32 i = (u32)0; i < l.narr; i = i + (u32)1)
+            if (!arrDone[i])
+                l.arrDrop(i, *(pointer*)(obj + l.arrOff[i]), arrWide[i]);
         // The device memory stays for the next run (gParCuDev).
         if (!ok)
             {
