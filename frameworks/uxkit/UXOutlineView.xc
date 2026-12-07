@@ -21,6 +21,9 @@
 
 #import "UXGem.xc"
 #import "UXTableView.xc"
+#import "UXIcon.xc"
+#import "UXPainter.xc"
+#import "UXTextLayout.xc"
 
 // The datasource speaks in ITEMS. `item` is nil for the root, so one method serves both
 // "what are the top-level rows?" and "what are this node's children?".
@@ -34,10 +37,19 @@ protocol UXOutlineDataSource
     // (UXApplication.setItemDropHandler); 0 for a row that is not dragged.  Where the backend
     // supports it (AppKit).
     optional u8* dragTextForItem(UXOutlineView * o, Object * item);
+    // The source-list look (setSourceList): a row's badge, such as an unread count, shown at its
+    // right (0 or "" for none); whether a row is a group heading ("Favourites", an account), drawn
+    // small and bold, never selected; and the name of the UXIcon in front of its title (0 for none).
+    optional u8* badgeForItem(UXOutlineView * o, Object * item);
+    optional bool isGroupItem(UXOutlineView * o, Object * item);
+    optional u8* iconForItem(UXOutlineView * o, Object * item);
     }
 
 #define UX_INDENT 12 // px per level
 #define UX_TRI 8     // the disclosure triangle's box
+#define UX_SL_ROW 24     // a source list's row height
+#define UX_SL_ICON 20    // the room an icon takes in front of a title
+#define UX_SL_BADGE 11   // a badge's text size
 
 // One visible line: the item, how deep it sits, and whether it is open.
 class UXOutlineNode : Object
@@ -78,6 +90,11 @@ class UXOutlineNode : Object
 
     void drawRect(UXGraphics* g, UXRect dirty)
         {
+        if (outline != (UXOutlineView*)0 && outline.sourceList)
+            {
+            self.drawSourceList(g);
+            return;
+            }
         super.drawRect(g, dirty); // the selected-row background
         if (outline == (UXOutlineView*)0)
             {
@@ -115,6 +132,62 @@ class UXOutlineNode : Object
             }
         }
 
+    // The source-list look: the sidebar's tint, a rounded selection, a chevron, the icon, the badge.
+    // The title is the cell's (configureRow places it after the icon and styles a group heading).
+    void drawSourceList(UXGraphics* g)
+        {
+        UXRect b = self.bounds();
+        g.fillRectRGB(b, (i32)236, (i32)236, (i32)238);
+        UXOutlineNode* n = outline.nodeAt(row);
+        if (n == (UXOutlineNode*)0)
+            {
+            return;
+            }
+        bool group = outline.isGroupRow(row);
+        if (!group && table != (UXTableView*)0 && table.isRowSelected(row))
+            {
+            UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)4, (i16)1, (i16)(b.w - (i16)8), (i16)(b.h - (i16)2)), (i32)6,
+                                       (i32)205, (i32)205, (i32)210);
+            }
+        i32 x = n.level * (i32)UX_INDENT + (i32)6;
+        i32 cy = (i32)b.h / (i32)2;
+        if (n.expandable)
+            {
+            // a chevron, pointing down when open
+            if (n.expanded)
+                {
+                UXIcon.ln(g, x, cy - (i32)2, x + (i32)4, cy + (i32)2, (i32)8);
+                UXIcon.ln(g, x + (i32)4, cy + (i32)2, x + (i32)8, cy - (i32)2, (i32)8);
+                }
+            else
+                {
+                UXIcon.ln(g, x + (i32)2, cy - (i32)4, x + (i32)6, cy, (i32)8);
+                UXIcon.ln(g, x + (i32)6, cy, x + (i32)2, cy + (i32)4, (i32)8);
+                }
+            }
+        x = x + (i32)UX_TRI + (i32)4;
+        u8* icon = outline.rowIcon(row);
+        if (!group && icon != (u8*)0)
+            {
+            UXIcon.draw(g, icon, x, cy - (i32)8, (i32)1);
+            }
+        u8* badge = outline.rowBadge(row);
+        if (badge != (u8*)0)
+            {
+            i32 tw = UXTextLayout.spanWidth(badge, (i32)0, UXTextLayout.slen(badge), (i32)UX_SL_BADGE);
+            i32 bw = tw + (i32)12;
+            if (bw < (i32)20)
+                {
+                bw = (i32)20;
+                }
+            i32 bx = (i32)b.w - bw - (i32)10;
+            UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)bx, (i16)(cy - (i32)8), (i16)bw, (i16)16), (i32)8,
+                                       (i32)196, (i32)196, (i32)200);
+            g.drawTextFontRGBA(badge, (i16)(bx + (bw - tw) / (i32)2), (i16)(cy - (i32)7), (u8*)0, (i32)UX_SL_BADGE,
+                               (i32)600, false, (i32)70, (i32)70, (i32)76, (i32)255);
+            }
+        }
+
     // A click in the triangle's gutter toggles; anywhere else selects, as a table row does.
     //
     // The click arrives here even when it landed on a CELL, because a cell does not handle
@@ -122,6 +195,16 @@ class UXOutlineNode : Object
     // own absolute frame rather than against whatever got hit.
     void mouseDown(UXEvent* e)
         {
+        // a source list's group heading is never selected: a click opens or closes it
+        if (outline != (UXOutlineView*)0 && outline.sourceList && outline.isGroupRow(row))
+            {
+            UXOutlineNode* gn = outline.nodeAt(row);
+            if (gn != (UXOutlineNode*)0 && gn.expandable)
+                {
+                outline.toggleRow(row);
+                }
+            return;
+            }
         if (outline != (UXOutlineView*)0)
             {
             UXOutlineNode* n = outline.nodeAt(row);
@@ -145,13 +228,90 @@ class UXOutlineNode : Object
     weak : UXOutlineDataSource* outlineSource;
     Array<UXOutlineNode>* nodes; // UXOutlineNode, one per VISIBLE line
     Array* expandedItems;        // items the user has opened — survives a re-flatten
+    bool sourceList;             // the sidebar look (setSourceList)
 
     void init(void)
         {
         super.init();
+        sourceList = false;
         outlineSource = (UXOutlineDataSource*)0;
         nodes = new Array();
         expandedItems = new Array();
+        }
+
+    // The source-list look, as a mail client's or a file browser's sidebar: no grid or header, a
+    // tinted background, taller rows, a rounded selection, group headings, icons and badges (from
+    // the data source's optional badgeForItem / isGroupItem / iconForItem).  A native outline takes
+    // the platform's own sidebar style where there is one.
+    void setSourceList(bool on)
+        {
+        sourceList = on;
+        self.setShowsHeader(!on);
+        if (on)
+            {
+            self.setRowHeight((i16)UX_SL_ROW);
+            }
+        self.loadIfShown();
+        }
+    u8* rowBadge(i32 r)
+        {
+        UXOutlineNode* n = self.nodeAt(r);
+        if (n == (UXOutlineNode*)0 || outlineSource == (UXOutlineDataSource*)0)
+            {
+            return (u8*)0;
+            }
+        callback f u8*(UXOutlineView * o, Object * item) = &outlineSource.badgeForItem;
+        if (!f)
+            {
+            return (u8*)0;
+            }
+        u8* b = f(self, n.item);
+        return b != (u8*)0 && b[0] != (u8)0 ? b : (u8*)0;
+        }
+    bool isGroupRow(i32 r)
+        {
+        UXOutlineNode* n = self.nodeAt(r);
+        if (n == (UXOutlineNode*)0 || outlineSource == (UXOutlineDataSource*)0)
+            {
+            return false;
+            }
+        callback f bool(UXOutlineView * o, Object * item) = &outlineSource.isGroupItem;
+        return f ? f(self, n.item) : false;
+        }
+    u8* rowIcon(i32 r)
+        {
+        UXOutlineNode* n = self.nodeAt(r);
+        if (n == (UXOutlineNode*)0 || outlineSource == (UXOutlineDataSource*)0)
+            {
+            return (u8*)0;
+            }
+        callback f u8*(UXOutlineView * o, Object * item) = &outlineSource.iconForItem;
+        return f ? f(self, n.item) : (u8*)0;
+        }
+    // For a native outline: the same, by item.
+    u8* nativeItemBadge(pointer item)
+        {
+        callback f u8*(UXOutlineView * o, Object * item) = &outlineSource.badgeForItem;
+        if (outlineSource == (UXOutlineDataSource*)0 || !f)
+            {
+            return (u8*)0;
+            }
+        u8* b = f(self, (Object*)item);
+        return b != (u8*)0 && b[0] != (u8)0 ? b : (u8*)0;
+        }
+    i32 nativeItemIsGroup(pointer item)
+        {
+        callback f bool(UXOutlineView * o, Object * item) = &outlineSource.isGroupItem;
+        return outlineSource != (UXOutlineDataSource*)0 && f && f(self, (Object*)item) ? (i32)1 : (i32)0;
+        }
+    u8* nativeItemIcon(pointer item)
+        {
+        callback f u8*(UXOutlineView * o, Object * item) = &outlineSource.iconForItem;
+        return outlineSource != (UXOutlineDataSource*)0 && f ? f(self, (Object*)item) : (u8*)0;
+        }
+    i32 nativeIsSourceList(void)
+        {
+        return sourceList ? (i32)1 : (i32)0;
         }
 
     void setOutlineSource(UXOutlineDataSource* d)
@@ -396,6 +556,15 @@ class UXOutlineNode : Object
             i16 ind = (i32)c == (i32)0
                           ? (i16)((i32)node.level * (i32)UX_INDENT + (i32)UX_TRI + (i32)4)
                           : (i16)0;
+            if (sourceList && (i32)c == (i32)0)
+                {
+                // after the chevron and the icon, short of the badge
+                bool grp = self.isGroupRow(r);
+                ind = (i16)((i32)node.level * (i32)UX_INDENT + (i32)UX_TRI + (i32)10 +
+                            (!grp && self.rowIcon(r) != (u8*)0 ? (i32)UX_SL_ICON : (i32)0));
+                UXTableCell* gc = (UXTableCell* ?)rv.subviews.get((u16)c);
+                gc.style = grp ? (i32)UX_CELL_GROUP : (i32)UX_CELL_PLAIN;
+                }
 
             UXTableCell* cell = (UXTableCell* ?)rv.subviews.get((u16)c);
             owner.setFrameOf(cell.index, UXGeom.make((i16)(cx + ind), (i16)0,

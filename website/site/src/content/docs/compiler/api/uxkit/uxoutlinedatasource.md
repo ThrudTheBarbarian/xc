@@ -5,8 +5,8 @@ description: "Four methods make a tree. It addresses by item rather than row, be
 
 `UXOutlineDataSource` is what a
 [`UXOutlineView`](/compiler/api/uxkit/uxoutlineview/) asks for its contents.
-It has four methods. Unlike a table's data source, it addresses by
-**item**, not by row.
+It has four methods, and three optional ones for the source-list look. Unlike a
+table's data source, it addresses by **item**, not by row.
 
 ```c
 #use <UXKit>            // or #import "UXOutlineView.xc"
@@ -20,6 +20,9 @@ protocol UXOutlineDataSource {
     Object* childOfItem(UXOutlineView* o, Object* item, i32 i);
     bool    isExpandable(UXOutlineView* o, Object* item);
     u8*     valueForItem(UXOutlineView* o, Object* item, i32 col);
+    optional u8*  badgeForItem(UXOutlineView* o, Object* item);
+    optional bool isGroupItem(UXOutlineView* o, Object* item);
+    optional u8*  iconForItem(UXOutlineView* o, Object* item);
 }
 ```
 
@@ -49,7 +52,7 @@ return. There is no separate call for the root, because `0` means the root.
 
 ## Topics
 
-[numberOfChildren](#numberofchildren) · [childOfItem](#childofitem) · [isExpandable](#isexpandable) · [valueForItem](#valueforitem)
+[numberOfChildren](#numberofchildren) · [childOfItem](#childofitem) · [isExpandable](#isexpandable) · [valueForItem](#valueforitem) · [badgeForItem](#badgeforitem) · [isGroupItem](#isgroupitem) · [iconForItem](#iconforitem)
 
 ### numberOfChildren
 
@@ -96,6 +99,36 @@ The text for one item in one column. Like a table's cell, this returns
 
 `item` is never `0` for a real row, so a null check is only needed if your
 model can contain one.
+
+### badgeForItem
+
+```c
+optional u8* badgeForItem(UXOutlineView* o, Object* item)
+```
+
+A row's badge in the [source-list look](/compiler/api/uxkit/uxoutlineview/#setsourcelist),
+such as an unread count. It is drawn in a pill at the row's right. Return `0`
+or `""` for no badge.
+
+### isGroupItem
+
+```c
+optional bool isGroupItem(UXOutlineView* o, Object* item)
+```
+
+Whether a row is a group heading in the source-list look, such as
+"Favourites" or an account. A heading is drawn small and bold. It is never
+selected: a click opens or closes it.
+
+### iconForItem
+
+```c
+optional u8* iconForItem(UXOutlineView* o, Object* item)
+```
+
+The name of the [`UXIcon`](/compiler/api/uxkit/uxicon/) shown in front of a
+row's title in the source-list look, or `0` for none. Group headings show no
+icon.
 
 ## See also
 

@@ -72,6 +72,7 @@ tree.addColumn((u8*)"Name", 200);
 **Source** · [setOutlineSource](#setoutlinesource)
 **The visible list** · [visibleCount](#visiblecount) · [nodeAt](#nodeat) · [rowForItem](#rowforitem) · [itemAtWindowPoint](#itematwindowpoint)
 **Expansion** · [isExpanded](#isexpanded) · [setExpanded](#setexpanded)
+**Look** · [setSourceList](#setsourcelist)
 
 ### setOutlineSource
 
@@ -134,6 +135,26 @@ void setExpanded(Object* item, bool open)
 
 Opens or closes an item programmatically; the next reload re-derives the
 row list. The disclosure triangle calls this method.
+
+### setSourceList
+
+```c
+void setSourceList(bool on)
+```
+
+The sidebar look of a mail client or a file browser. There is no header or grid,
+the background is tinted and the rows are taller (24), with a rounded selection.
+Group headings ("Mailboxes", an account) are drawn small and bold, and a click
+opens or closes them without selecting them. Rows can show an icon in front of
+the title and a badge, such as an unread count, at the right. The badges,
+headings and icons come from the data source's optional
+[`badgeForItem`](/compiler/api/uxkit/uxoutlinedatasource/#badgeforitem),
+[`isGroupItem`](/compiler/api/uxkit/uxoutlinedatasource/#isgroupitem) and
+[`iconForItem`](/compiler/api/uxkit/uxoutlinedatasource/#iconforitem).
+
+The look is drawn where the toolkit draws the outline (the web, GEM). The
+native outlines on macOS, iOS, Android, Windows and Linux keep their usual look
+for now.
 
 ## How it composes
 

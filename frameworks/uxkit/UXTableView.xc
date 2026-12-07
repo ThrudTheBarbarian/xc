@@ -72,13 +72,18 @@ class UXTableColumn : Object
     // A cell.  Custom-drawn (UXKindView) so the backends that paint the table themselves (GEM) control
     // the font size + vertical centring — the AES's stock G_STRING is a fixed 14px, which reads small in
     // a list.  Win32/AppKit render the table natively and never draw this.
+#define UX_CELL_PLAIN 0
+#define UX_CELL_GROUP 1 // a source list's group heading: small, bold, grey
+
     class UXTableCell : UXView
     {
     u8* text;
+    i32 style; // UX_CELL_*
     void init(void)
         {
         super.init();
         text = (u8*)0;
+        style = (i32)UX_CELL_PLAIN;
         }
     UXKind kind(void)
         {
@@ -96,6 +101,12 @@ class UXTableColumn : Object
         if (fh < (i16)13)
             {
             fh = (i16)13;
+            }
+        if (style == (i32)UX_CELL_GROUP)
+            {
+            g.drawTextFontRGBA(text, (i16)4, (i16)((self.bounds().h - (i16)11) / (i16)2), (u8*)0, (i32)11, (i32)700, false,
+                               (i32)128, (i32)128, (i32)132, (i32)255);
+            return;
             }
         i16 ty = (i16)((self.bounds().h - fh) / (i16)2); // vertically centred in the row
         g.drawText(text, (i16)4, ty, (i32)1, (i32)fh);
@@ -241,6 +252,7 @@ class UXTableColumn : Object
     bool nativeReload;             // rows changed since the native control was last filled
     bool nativeSelDirty;           // the MODEL's selection moved (replay, app code): push it to the control
     i16 headerH;                   // its height; rows start below it
+    bool showsHeader;              // false: no title strip (a source list)
     i16 rowHeight;
     i32 selectedRow;     // the anchor row: -1 = none, else the last row clicked (shift extends from it)
     bool allowsMultiple; // off: one row at a time; on: ctrl toggles, shift extends a range
@@ -268,6 +280,7 @@ class UXTableColumn : Object
         nativeReload = false;
         nativeSelDirty = false;
         headerH = (i16)20;
+        showsHeader = true;
         rowHeight = (i16)16;
         selectedRow = (i32)-1;
         allowsMultiple = false;
@@ -441,6 +454,19 @@ class UXTableColumn : Object
     void setRowHeight(i16 h)
         {
         rowHeight = h;
+        // rows already made keep their place at r * rowHeight: lay them out again at the new height
+        if (rows != (Array<UXTableRow>*)0 && owner != (UXViewTree*)0)
+            {
+            for (u16 r = (u16)0; r < rows.count(); r = r + (u16)1)
+                {
+                UXTableRow* rv = (UXTableRow* ?)rows.get(r);
+                if (rv != (UXTableRow*)0)
+                    {
+                    UXRect f = rv.frame();
+                    owner.setFrameOf(rv.index, UXGeom.make(f.x, (i16)((i32)r * (i32)h), f.w, h));
+                    }
+                }
+            }
         }
     i16 rowHeightValue(void)
         {
@@ -585,6 +611,20 @@ class UXTableColumn : Object
     // is neither drawn nor hit). That is AppKit's cell reuse, arrived at from the other
     // direction — not as an optimisation, but because the tree will not let us do otherwise.
     // Create the column-title header once, spanning the table width at the top.
+    // Whether the column-title strip shows (a source list has none).
+    void setShowsHeader(bool on)
+        {
+        showsHeader = on;
+        if (header != (UXTableHeader*)0)
+            {
+            header.setHidden(!on);
+            scroll.setHeaderView(header, on ? headerH : (i16)0);
+            }
+        }
+    bool showsHeaderStrip(void)
+        {
+        return showsHeader;
+        }
     void ensureHeader(void)
         {
         if (header != (UXTableHeader*)0)
@@ -598,7 +638,8 @@ class UXTableColumn : Object
         self.addSubview(header, UXGeom.make((i16)0, (i16)0, self.frame().w, headerH));
         owner.setClipsOf(header.index, true);
         header.setAutoresizeMask((i32)UX_FLEX_WIDTH);
-        scroll.setHeaderView(header, headerH);
+        header.setHidden(!showsHeader);
+        scroll.setHeaderView(header, showsHeader ? headerH : (i16)0);
         }
 
     // A backend with a NATIVE list (Win32 SysListView32, AppKit NSTableView) fills it from this
