@@ -3,7 +3,7 @@
 # elements gets a GPU kernel over its rows' elements, one GPU thread each
 # (#16 step 2, header word xgrid=K), while a nest carrying a value along its
 # inner loop (a running hash) keeps the row kernel; the CPU keeps the row form
-# for both. Built with --par-style=auto: exactly one kernel says xgrid=, and
+# for both. Built with --par-style=auto: only the triangle's kernel says xgrid=, and
 # the answers are the one-thread CPU run's on the CPU's threads and, where
 # there is a GPU, on it (Metal on a Mac; elsewhere XC_PAR=gpu falls back).
 #
@@ -43,8 +43,14 @@ fail=0
 for XC in ${XC:-bin/$PLAT/xcc-xc bin/$PLAT/xcc}; do
     [ -x "$XC" ] || continue
     "$XC" -q -O2 --par-style=auto -H . -o "$W/t" "$W/t.xc" > "$W/o" 2>&1 || { echo "FAIL $XC: build"; head -3 "$W/o"; fail=1; continue; }
+    # The triangle's kernel says xgrid= (once per GPU language the target
+    # carries: Metal on a Mac, PTX and SPIR-V on Linux); the hash's, which
+    # writes h, never does.
     n=$(strings "$W/t" | grep -c 'xgrid=512')
-    [ "$n" = 1 ] || { echo "FAIL $XC: $n kernels say xgrid=512, wanted the triangle's alone"; fail=1; }
+    [ "$n" -ge 1 ] || { echo "FAIL $XC: no kernel says xgrid=512"; fail=1; }
+    if strings "$W/t" | grep 'xgrid=' | grep -q 'glob=h:'; then
+        echo "FAIL $XC: the running hash's kernel says xgrid=, wanted the triangle's alone"; fail=1
+    fi
     want=$(XC_PAR=cpu XC_PAR_THREADS=1 "$W/t")
     for run in "cpu 3" "cpu 16" "gpu 0"; do
         set -- $run
