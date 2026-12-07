@@ -1022,6 +1022,22 @@ for (u32 rep in 0..8) {                      // writes `first`: stays a loop
 }
 ```
 
+A nest whose items each write a row of their own becomes a block too: item `i`
+writes `a[K * i + j]`, `K` a constant and `j` an inner counter from 0 below `i`
+(a triangle) or below a constant no greater than `K`. A triangle's rows stay
+apart only while a run ends by item `K + 1`; a longer run takes its items in
+order, as the loop is written. When an item is the inner loop alone and its
+iterations share nothing but `j`, the block's GPU version runs one GPU thread
+per element over the rows' bounding box, the elements outside the triangle
+skipped, while its CPU version keeps a thread's rows together, which is faster
+there:
+
+```c
+for (u32 i in 0..N)
+    for (u32 j in 0..i)
+        m[i * N + j] = f(i, j);              // a block; on a GPU, a thread per element
+```
+
 A loop qualifies when its body writes only its own locals, array elements,
 and integer reductions — `acc = acc + e` or `acc += e` with `+`, `*`, `&`,
 `|` or `^`, a count `acc++;`, or the smallest or largest value seen,

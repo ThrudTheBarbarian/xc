@@ -2890,14 +2890,16 @@ class ParDevice
             }
         if (!reporting())
             return;
+        // The block's items: a grid kernel's n counts its rows' elements (#16).
+        i64 items = l.xgrid > (i64)0 ? l.n / l.xgrid : l.n;
         if (gpuUs >= (i64)0 && l.tiles > (i64)0)
             Log.info("par: %s: %ld items on the GPU in %ld tiles, %ld us of GPU time (%ld us in all)",
-                     gParBlock[bi], l.n, l.tiles, gpuUs, took);
+                     gParBlock[bi], items, l.tiles, gpuUs, took);
         else if (gpuUs >= (i64)0)
             Log.info("par: %s: %ld items on the GPU, %ld threads, %ld us of GPU time (%ld us in all)",
-                     gParBlock[bi], l.n, l.threads, gpuUs, took);
+                     gParBlock[bi], items, l.threads, gpuUs, took);
         else
-            Log.info("par: %s: %ld items on the GPU, %ld threads, %ld us in all", gParBlock[bi], l.n, l.threads,
+            Log.info("par: %s: %ld items on the GPU, %ld threads, %ld us in all", gParBlock[bi], items, l.threads,
                      took);
         // A block in the small floats (`packs=` on its header line): the
         // kernel converts each value to float and rounds each result back, in
