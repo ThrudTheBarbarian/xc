@@ -67,6 +67,7 @@ NS_ASSUME_NONNULL_BEGIN
 // parAutoFor calls open, and the names parAutoLabels counted, in order.
 @property(nonatomic) NSUInteger parAutoDepthReads;
 @property(nonatomic) NSUInteger fnTok;   // where the function being parsed opens its body (#147)
+@property(nonatomic) BOOL ctBody;        // parsing a :constantTime function's body: nothing is lifted to a par block (#1040)
 @property(nonatomic, copy, nullable) NSString* parAutoFused;   // fused lifted loops: the block's name (#147)
 @property(nonatomic) BOOL parAutoNoFuseOnce;                    // the site parses again without fusing: the fused block form was refused
 @property(nonatomic, nullable) NSMutableArray* parAutoFuseSaid;   // their -Wpar-auto lines, said once the block is built

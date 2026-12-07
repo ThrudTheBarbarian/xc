@@ -72,6 +72,7 @@ class Parser
     u32     _parAutoCounter; // lifted loops so far
     bool    _parNoFuse;      // -fno-par-fuse: adjacent par blocks stay apart (#147)
     u32     _fnTok;          // where the function or method being parsed opens its body (#147)
+    bool    _ctBody;         // parsing a :constantTime function's body: nothing is lifted to a par block (#1040)
     String* _parAutoFused;   // a lifted loop fused with the loops after it: the block's name (#147)
     bool _parAutoNoFuseOnce; // the site parses again without fusing: the fused block form was refused
     Array*  _parAutoFuseSaid; // what -Wpar-auto says of them: [message, token]…, said once the block is built
@@ -6023,9 +6024,12 @@ class Parser
                     if (pk.kind() == (u16)nkParam) blkBind(pk.name(), pk.op(), (Array*)0);
                 }
                 u32 outerTok = _fnTok;
+                bool outerCt = _ctBody;
                 _fnTok = _pos;
+                _ctBody = m.hasFlag((u32)NF_CONSTTIME);
                 m.add(parseBlock());
                 _fnTok = outerTok;
+                _ctBody = outerCt;
                 blkPopScope();
             }
             else                  match((u16)tokSemicolon);
@@ -7366,11 +7370,14 @@ class Parser
                 }
                 String* outerFn = _parFn;
                 u32 outerTok = _fnTok;
+                bool outerCt = _ctBody;
                 _parFn = name;
                 _fnTok = _pos;
+                _ctBody = f.hasFlag((u32)NF_CONSTTIME);
                 f.add(parseBlock());
                 _parFn = outerFn;
                 _fnTok = outerTok;
+                _ctBody = outerCt;
                 blkPopScope();
             }
             else {
@@ -15544,8 +15551,13 @@ class Parser
         if (check((u16)tokIdentifier) && cur().value().equals(String.withCString("par"))
             && (checkAt((u32)1, (u16)tokLBrace) || checkAt((u32)1, (u16)tokColon)
                 || (checkAt((u32)1, (u16)tokIdentifier)
-                    && (checkAt((u32)2, (u16)tokLBrace) || checkAt((u32)2, (u16)tokColon)))))
+                    && (checkAt((u32)2, (u16)tokLBrace) || checkAt((u32)2, (u16)tokColon))))) {
+            // A written block in a :constantTime function is refused, for the
+            // reason par auto lifts nothing there (#1040).
+            if (_ctBody)
+                _errorAtTok(String.withCString("a 'par' block cannot be in a :constantTime function: when and where its work runs depends on the machine's load and on earlier runs; write a loop"), cur());
             return parsePar();
+        }
         if (check((u16)tokIf))       return parseIf();
         // A loop that --par-style=auto looks at because no loop is open: the
         // loop around it, parsed again as a block's, would see one (parAutoFor).
@@ -15555,7 +15567,10 @@ class Parser
         // which parAutoFor then takes or leaves (parAutoWhileShape).
         // Without the par runtime parAutoFor leaves the loop and asks for
         // Par.xc to be imported (the front end parses again).
-        if (check((u16)tokWhile) && _parAuto && _loopDepth == (u32)0 && !inTensorSource()
+        // Not in a :constantTime function: a par launch, and where par auto
+        // learned to run it, take time that depends on the machine's load and
+        // on earlier runs (#1040).
+        if (check((u16)tokWhile) && _parAuto && !_ctBody && _loopDepth == (u32)0 && !inTensorSource()
             && (_blkFrames.count() == (u32)0
                 || ((Map*)_blkFrames.get(_blkFrames.count() - 1)).get((Hashable*)String.withCString("par")) == (Object*)0)) {
             Token* wt = cur();
@@ -15594,7 +15609,7 @@ class Parser
         if (check((u16)tokFor)) {
             // --par-style=auto: an outermost loop in plain code may become a par block —
             // inside a block literal too, but not inside a par body (the reference explains).
-            if (_parAuto && _loopDepth == (u32)0 && !inTensorSource()
+            if (_parAuto && !_ctBody && _loopDepth == (u32)0 && !inTensorSource()
                 && (_blkFrames.count() == (u32)0
                     || ((Map*)_blkFrames.get(_blkFrames.count() - (u32)1)).get((Hashable*)String.withCString("par")) == (Object*)0))
                 return parAutoFor();

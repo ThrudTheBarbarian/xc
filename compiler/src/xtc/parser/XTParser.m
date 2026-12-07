@@ -2177,11 +2177,14 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
             [self blkBind:p.paramName type:p.paramType];
         id outerFn = self.blkState[@"fn"];
         NSUInteger outerTok = self.fnTok;
+        BOOL outerCt = self.ctBody;
         self.blkState[@"fn"] = name ?: (id)[NSNull null];
         self.fnTok = _pos;
+        self.ctBody = isConstantTime;
         body = [self parseBlock];
         self.blkState[@"fn"] = outerFn ?: (id)[NSNull null];
         self.fnTok = outerTok;
+        self.ctBody = outerCt;
         [self blkPopScope];
         }
     else
@@ -3228,7 +3231,13 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         XTToken* t2 = [self peekToken:2];
         if (t1.type == XTTokenLBrace || t1.type == XTTokenColon
             || (t1.type == XTTokenIdentifier && (t2.type == XTTokenLBrace || t2.type == XTTokenColon)))
+            {
+            // A written block in a :constantTime function is refused, for the reason
+            // par auto lifts nothing there (#1040).
+            if (self.ctBody)
+                [self.diagnostics emitError:@"a 'par' block cannot be in a :constantTime function: when and where its work runs depends on the machine's load and on earlier runs; write a loop" at:[self currentLocation]];
             return [self parsePar];
+            }
         }
 
     switch (cur.type)
@@ -3244,8 +3253,10 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         // --par-style=auto: a counted while loop becomes the `for` it amounts to,
         // which parAutoFor then takes or leaves (parAutoWhileShape).
         // Without the par runtime parAutoFor leaves the loop and asks for
-        // Par.xc to be imported (the driver parses again).
-        if (self.parAuto && ![[self blkFrames].lastObject[@"par"] boolValue] &&
+        // Par.xc to be imported (the driver parses again). Not in a :constantTime
+        // function: a par launch, and where par auto learned to run it, take time that
+        // depends on the machine's load and on earlier runs (#1040).
+        if (self.parAuto && !self.ctBody && ![[self blkFrames].lastObject[@"par"] boolValue] &&
             [self.blkState[@"loopDepth"] unsignedIntegerValue] == 0 && ![self inTensorSource])
             {
             XTSourceLocation* wloc = [self currentLocation];
@@ -3297,8 +3308,8 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
             self.parAutoDepthReads++;
         // --par-style=auto: an outermost loop in plain code may become a par block —
         // inside a block literal too (its captures are captured again), but
-        // not inside a par body, which is a block already.
-        if (self.parAuto && ![[self blkFrames].lastObject[@"par"] boolValue] &&
+        // not inside a par body, which is a block already, nor in a :constantTime function.
+        if (self.parAuto && !self.ctBody && ![[self blkFrames].lastObject[@"par"] boolValue] &&
             [self.blkState[@"loopDepth"] unsignedIntegerValue] == 0 && ![self inTensorSource])
             return [self parAutoFor];
         [self parGridLoop:1];
