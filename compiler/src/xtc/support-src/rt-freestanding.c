@@ -1429,8 +1429,60 @@ static void*** xt_weak_head(void* obj, int make)
     XT_MAGIC_AT(obj) = XT_MAGIC_OBJW;
     return cell;
     }
+/* An instance held inside another (a class-typed field held by value) or an
+   element of an array of instances has an 8-byte header of its own that
+   FORWARDS to its owner (#636): magic XT_MAGIC_FWD, and in the count word
+   0xC0000000 | (the distance back to the owner's start / 8), a value no live
+   count reaches (an immortal one is 0x40000000, a dying one 0x80000000). The
+   owner is the enclosing instance (which may forward again: a chain to the
+   outermost one) or the array block. The inline retain and release send such
+   a count here: the outermost owner is retained or released, so a pointer to
+   an inner instance keeps all of it alive. As rt.c. */
+#define XT_MAGIC_FWD 0x58544F46U
+#define XT_RC_IS_FWD(c) (((c) >> 30) == 3U)
+static uint8_t* xt_fwd_owner(uint8_t* p)
+    {
+    for (int i = 0; i < 256; i++)
+        {
+        uint32_t c = __atomic_load_n((uint32_t*)(p - XT_RC_BYTES), __ATOMIC_RELAXED);
+        if (!XT_RC_IS_FWD(c))
+            return p;
+        p -= (uint64_t)(c & 0x3FFFFFFFU) << 3;
+        }
+    return p;
+    }
+void _xtc_fwd_init(void* p, void* owner)
+    {
+    uint8_t* q = (uint8_t*)p;
+    uint64_t d = (uint64_t)(q - (uint8_t*)owner);
+    *(uint32_t*)(q - 8) = XT_MAGIC_FWD;
+    *(uint32_t*)(q - 4) = 0xC0000000U | (uint32_t)(d >> 3);
+    }
+void _xtc_fwd_init_n(void* first, uint64_t count, uint64_t stride, void* owner)
+    {
+    for (uint64_t i = 0; i < count; i++)
+        _xtc_fwd_init((uint8_t*)first + i * stride, owner);
+    }
+void _xtc_retain_fwd(void* p)
+    {
+    uint32_t* rc = (uint32_t*)(xt_fwd_owner((uint8_t*)p) - XT_RC_BYTES);
+    if (__atomic_load_n(rc, __ATOMIC_RELAXED) == 0)
+        return;   /* dying: as the inline retain */
+    __atomic_fetch_add(rc, 1, __ATOMIC_RELEASE);
+    }
+void _xtc_release_fwd(void* p)
+    {
+    uint8_t* o = xt_fwd_owner((uint8_t*)p);
+    uint32_t* rc = (uint32_t*)(o - XT_RC_BYTES);
+    if (__atomic_load_n(rc, __ATOMIC_RELAXED) == 0)
+        return;
+    if (__atomic_fetch_sub(rc, 1, __ATOMIC_ACQ_REL) == 1)
+        _xtc_dealloc(o);
+    }
 void _xtc_weak_register(void** slot, void* obj)
     {
+    if (obj && XT_MAGIC_AT(obj) == XT_MAGIC_FWD)
+        obj = xt_fwd_owner((uint8_t*)obj);   /* an inner instance: its owner's list (#636) */
     _xt_rt_lock();
     xt_weak_unreg(slot);
     void*** hd = obj ? xt_weak_head(obj, 1) : 0;
