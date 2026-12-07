@@ -5833,7 +5833,8 @@ static int64_t parAutoConst(XTASTNode* e)
         if (t == XTTokenFor)
             {
             int64_t trips = [self parAutoInnerTrips:i];
-            if (trips < 0)
+            // Each factor under 65536 first: two of them cannot wrap.
+            if (trips < 0 || trips >= 65536)
                 return NO;
             total = total * trips;
             if (total >= 65536)

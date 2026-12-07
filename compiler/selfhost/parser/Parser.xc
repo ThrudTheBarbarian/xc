@@ -7964,7 +7964,8 @@ class Parser
             u16 t = parTokType(i);
             if (t == (u16)tokFor) {
                 i64 trips = parAutoInnerTrips(i);
-                if (trips < (i64)0) return false;
+                // Each factor under 65536 first: two of them cannot wrap.
+                if (trips < (i64)0 || trips >= (i64)65536) return false;
                 total = total * trips;
                 if (total >= (i64)65536) return false;
                 continue;
