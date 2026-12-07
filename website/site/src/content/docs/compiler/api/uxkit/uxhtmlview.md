@@ -28,9 +28,10 @@ The view puts a Content-Security-Policy at the top of every page
 | macOS | `WKWebView`, with page JavaScript off, a non-persistent data store, a content rule list that blocks every load except `cid:` and `data:`, and a navigation delegate that cancels everything but the page itself. WebKit is loaded when the first view is made, so an application does not link it. |
 | iOS | `WKWebView`, locked down as on macOS. |
 | Android | A `WebView` with JavaScript off, network loads blocked, no file or content access, no storage, no windows and no Safe Browsing lookups. The page's `cid:` parts go in as `data:` addresses, and every other request gets an empty response. |
+| GTK | WebKitGTK 6 (the GTK 4 build), opened when the first view is made, so an application does not link it. Page script is off, the network session is ephemeral, a content filter blocks every load but `cid:` and `data:`, a policy handler cancels every navigation but the page's own, and downloads are cancelled. Where WebKitGTK is not installed, the view draws its text. |
 | Windows | WebView2, from the Evergreen runtime that Windows 10 and 11 install, started without Microsoft's loader DLL. Page script, the default context menus, dev tools, host objects, web messages and script dialogs are off. Every request but `data:` gets an empty response, every navigation but the page's own is cancelled, and new windows are refused. The page's `cid:` parts go in as `data:` addresses, and a meta refresh is taken out first. Where the runtime is not installed, the view draws its text. |
 | Web | An `<iframe>` sandboxed without `allow-scripts`, `allow-forms`, `allow-popups` or `allow-top-navigation`. The page's `cid:` parts go in as `data:` addresses. A meta refresh and the page's own `<base>` are taken out before it is shown. |
-| GTK, GEM | Drawn by the view: the page's text alone, without its markup, script or style sheets. |
+| GEM | Drawn by the view: the page's text alone, without its markup, script or style sheets. |
 
 ## Overview
 

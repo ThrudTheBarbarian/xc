@@ -22,6 +22,7 @@
 #import "UXScrollView.xc"       // a scroll view is a GtkScrolledWindow
 #import "UXOutlineView.xc"      // ...and a native tree reads its items from the peer outline
 #import "UXTextView.xc"         // a GtkTextView edits it
+#import "UXHTMLView.xc"         // a sandboxed WebKitGTK view shows it, where WebKitGTK is installed
 #import "UXApplication.xc"      // gApp: the driver-owned loop starts the delegate, and stop() quits
 #import "UXLibc.xc"
 
@@ -124,6 +125,11 @@ void ux_gtk_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf
 // The native text view (UXTextView): a GtkTextView in a GtkScrolledWindow.
 void ux_gtk_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_textview_set_hooks(pointer changed, pointer selected, pointer undo);
+void ux_gtk_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
+void ux_gtk_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
+void ux_gtk_htmlview_set_hooks(pointer resource, pointer link);
+void ux_gtk_htmlview_reply(pointer reply, u8 * bytes, i32 n, u8 * mime);
+i32 ux_gtk_has_webkit(void);
 void ux_gtk_textview_set_all(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns);
 void ux_gtk_textview_replace(i32 handle, i32 node, i32 start, i32 len, u8* text, i32 nbytes, i32* runs, i32 nruns,
                              i32 attrsOnly);
@@ -267,6 +273,41 @@ void uxGtkValueChanged(i32 handle, i32 node, i32 value)
 // A native UITextField's text changed: the buffer is already synced shim-side;
 // tell the neutral field so its onChange fires with the truth (mac pattern).
 // The user edited a GtkTextView, moved its selection or pressed an undo key: tell its UXTextView.
+// A sandboxed web view asks for a resource its page names, or reports a link the user clicked: to the
+// UXHTMLView parked in gGtkCtlPeer when the view was made.
+UXHTMLView* uxGtkHtmlViewAt(i32 handle, i32 node)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096)
+        {
+        return (UXHTMLView*)0;
+        }
+    return (UXHTMLView* ?)(Object*)gGtkCtlPeer[handle * (i32)4096 + node];
+    }
+void uxGtkHtmlResource(i32 handle, i32 node, u8* url, pointer reply)
+    {
+    UXHTMLView* v = uxGtkHtmlViewAt(handle, node);
+    if (v == (UXHTMLView*)0)
+        {
+        return;
+        }
+    UXHTMLResource* r = v.nativeResource(url);
+    if (r != (UXHTMLResource*)0 && r.bytes != (Data*)0)
+        {
+        ux_gtk_htmlview_reply(reply, r.bytes.bytes(), (i32)r.bytes.length(), r.mimeType);
+        }
+    }
+void uxGtkHtmlLink(i32 handle, i32 node, u8* url)
+    {
+    UXHTMLView* v = uxGtkHtmlViewAt(handle, node);
+    if (v != (UXHTMLView*)0)
+        {
+        v.nativeLinkActivated(url);
+        }
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.displayIfNeeded();
+        }
+    }
 UXTextView* uxGtkTextViewAt(i32 handle, i32 node)
     {
     if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096)
@@ -583,6 +624,7 @@ class UXGtkDriver : Object<UXViewDriver>
             ux_gtk_set_field_submit_hooks((pointer)&uxGtkFieldSubmitted);
             ux_gtk_textview_set_hooks((pointer)&uxGtkTextViewChanged, (pointer)&uxGtkTextViewSelected,
                                       (pointer)&uxGtkTextViewUndo);
+            ux_gtk_htmlview_set_hooks((pointer)&uxGtkHtmlResource, (pointer)&uxGtkHtmlLink);
             ux_gtk_set_mouse((pointer)&uxGtkDispatch);
             ux_gtk_set_scroll_content((pointer)&ux_scroll_draw); // a scroll document draws its subtree
             ux_gtk_set_table_hooks((pointer)&xgGtkTableRows, (pointer)&xgGtkTableCell, (pointer)&xgGtkTableCols,
@@ -1277,6 +1319,14 @@ class UXGtkDriver : Object<UXViewDriver>
         return ux_gtk_menu_popup(handle, titles, flags, n, x, y);
         }
     // ---- the native text view (UXTextView); the undo is the view's own --------------------------
+    void htmlViewLoad(i32 handle, i32 node, u8* html, i32 nbytes)
+        {
+        ux_gtk_htmlview_load(handle, node, html, nbytes);
+        }
+    i32 htmlViewAvailable(void)
+        {
+        return ux_gtk_has_webkit();
+        }
     void textViewSetAll(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns)
         {
         ux_gtk_textview_set_all(handle, node, text, nbytes, runs, nruns);
@@ -1631,6 +1681,16 @@ class UXGtkDriver : Object<UXViewDriver>
             else if (n.kind == (i32)UXKindLabel && n.spec != (pointer)0)
                 {
                 ux_gtk_make_label(handle, i, ax, ay, aw, ah, (u8*)n.spec);
+                }
+            else if (n.kind == (i32)UXKindHTMLView)
+                {
+                UXHTMLView* hv = (UXHTMLView* ?)(Object*)n.peer;
+                if (hv != (UXHTMLView*)0)
+                    {
+                    ux_gtk_make_htmlview(handle, i, ax, ay, aw, ah);
+                    gGtkCtlPeer[handle * (i32)4096 + i] = n.peer;
+                    hv.nativeAttach(handle, i);
+                    }
                 }
             else if (n.kind == (i32)UXKindTextView)
                 {
