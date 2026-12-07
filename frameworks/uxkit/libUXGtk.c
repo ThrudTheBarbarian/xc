@@ -2887,26 +2887,81 @@ static void row_drag_begin(GtkDragSource* src, GdkDrag* drag, gpointer ud)
     gtk_drag_source_set_icon(src, p, 0, 0);
     g_object_unref(p);
     }
+/* Cells that draw themselves (UXTableDataSource.viewForCell / attributedValueForCell): a drawing area
+   beside the cell's label, shown in its place, whose draw hands its cairo to the toolkit, which draws
+   the table's own cell there; and rows of their own heights (heightOfRow). */
+typedef int (*tbl_drawn_fn)(void* peer, int row, int col);
+typedef void (*tbl_drawcell_fn)(void* peer, int row, int col, int w, int h);
+typedef int (*tbl_rowh_fn)(void* peer, int row);
+static tbl_drawn_fn gTblDrawn;
+static tbl_drawcell_fn gTblDrawCell;
+static tbl_rowh_fn gTblRowH;
+void ux_gtk_set_table_cell_hooks(void* drawn, void* drawcell, void* height)
+    {
+    gTblDrawn = (tbl_drawn_fn)drawn;
+    gTblDrawCell = (tbl_drawcell_fn)drawcell;
+    gTblRowH = (tbl_rowh_fn)height;
+    }
+static void cell_draw_cb(GtkDrawingArea* a, cairo_t* cr, int w, int h, gpointer ud)
+    {
+    (void)ud;
+    void* peer = g_object_get_data(G_OBJECT(a), "ux-peer");
+    if (!peer || !gTblDrawCell)
+        return;
+    cairo_t* was = gCr;
+    gCr = cr;
+    gTblDrawCell(peer, GPOINTER_TO_INT(g_object_get_data(G_OBJECT(a), "ux-row")),
+                 GPOINTER_TO_INT(g_object_get_data(G_OBJECT(a), "ux-col")), w, h);
+    gCr = was;
+    }
 static void tbl_setup(GtkSignalListItemFactory* f, GtkListItem* item, gpointer ud)
     {
     (void)ud;
+    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     GtkWidget* l = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
     gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
-    gtk_list_item_set_child(item, l);
+    gtk_widget_set_vexpand(l, TRUE);
+    GtkWidget* area = gtk_drawing_area_new();
+    gtk_widget_set_hexpand(area, TRUE);
+    gtk_widget_set_vexpand(area, TRUE);
+    gtk_widget_set_visible(area, FALSE);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), cell_draw_cb, NULL, NULL);
+    gtk_box_append(GTK_BOX(box), l);
+    gtk_box_append(GTK_BOX(box), area);
+    gtk_list_item_set_child(item, box);
+    g_object_set_data(G_OBJECT(box), "ux-label", l);
+    g_object_set_data(G_OBJECT(box), "ux-area", area);
+    g_object_set_data(G_OBJECT(box), "ux-cv", g_object_get_data(G_OBJECT(f), "ux-view"));
     g_object_set_data(G_OBJECT(l), "ux-cv", g_object_get_data(G_OBJECT(f), "ux-view"));
     GtkDragSource* ds = gtk_drag_source_new();
     gtk_drag_source_set_actions(ds, GDK_ACTION_COPY);
     g_signal_connect(ds, "prepare", G_CALLBACK(tbl_drag_prepare), item);
     g_signal_connect(ds, "drag-begin", G_CALLBACK(row_drag_begin), NULL);
-    gtk_widget_add_controller(l, GTK_EVENT_CONTROLLER(ds));
+    gtk_widget_add_controller(box, GTK_EVENT_CONTROLLER(ds));
     }
 static void tbl_bind(GtkSignalListItemFactory* f, GtkListItem* item, gpointer col)
     {
     GtkWidget* cv = g_object_get_data(G_OBJECT(f), "ux-view");
     void* peer = cv ? g_object_get_data(G_OBJECT(cv), "ux-peer") : NULL;
-    const char* t = (peer && gTblCell) ? gTblCell(peer, (int)gtk_list_item_get_position(item), GPOINTER_TO_INT(col)) : "";
-    gtk_label_set_text(GTK_LABEL(gtk_list_item_get_child(item)), t ? t : "");
+    int row = (int)gtk_list_item_get_position(item), c = GPOINTER_TO_INT(col);
+    const char* t = (peer && gTblCell) ? gTblCell(peer, row, c) : "";
+    GtkWidget* box = gtk_list_item_get_child(item);
+    GtkWidget* l = g_object_get_data(G_OBJECT(box), "ux-label");
+    GtkWidget* area = g_object_get_data(G_OBJECT(box), "ux-area");
+    gtk_label_set_text(GTK_LABEL(l), t ? t : "");
+    int drawn = peer && gTblDrawn && gTblDrawn(peer, row, c);
+    gtk_widget_set_visible(l, !drawn);
+    gtk_widget_set_visible(area, drawn);
+    g_object_set_data(G_OBJECT(box), "ux-row", GINT_TO_POINTER(row));
+    g_object_set_data(G_OBJECT(box), "ux-col", GINT_TO_POINTER(c));
+    g_object_set_data(G_OBJECT(area), "ux-peer", peer);
+    g_object_set_data(G_OBJECT(area), "ux-row", GINT_TO_POINTER(row));
+    g_object_set_data(G_OBJECT(area), "ux-col", GINT_TO_POINTER(c));
+    int h = (peer && gTblRowH) ? gTblRowH(peer, row) : 0;
+    gtk_widget_set_size_request(box, -1, h > 0 ? h : -1);
+    if (drawn)
+        gtk_widget_queue_draw(area);
     }
 static void tbl_sel_changed(GtkSelectionModel* m, guint pos, guint n, gpointer cv)
     {
@@ -4948,4 +5003,68 @@ int ux_gtk_test_sourcelist_row(int handle, int node, int row, char* out, int cap
              gtk_widget_get_visible(b) ? gtk_label_get_text(GTK_LABEL(b)) : "",
              (gtk_widget_get_visible(i) && gtk_image_get_storage_type(GTK_IMAGE(i)) == GTK_IMAGE_ICON_NAME) ? 1 : 0);
     return 1;
+    }
+
+/* Tests: what a bound cell shows ("draw" when it draws itself, else its label), the height asked for
+ * its row, and the colour at (x, y) of a self-drawn cell drawn into an image of its own (w x h). */
+static GtkWidget* tbl_bound_cell(GtkColumnView* cv, int row, int col)
+    {
+    GPtrArray* stack = g_ptr_array_new();
+    GtkWidget* found = NULL;
+    g_ptr_array_add(stack, cv);
+    while (stack->len && !found)
+        {
+        GtkWidget* w = g_ptr_array_remove_index(stack, stack->len - 1);
+        if (g_object_get_data(G_OBJECT(w), "ux-area") && GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "ux-row")) == row &&
+            GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "ux-col")) == col)
+            found = w;
+        for (GtkWidget* c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c))
+            g_ptr_array_add(stack, c);
+        }
+    g_ptr_array_free(stack, TRUE);
+    return found;
+    }
+int ux_gtk_test_table_cell(int handle, int node, int row, int col, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    GtkColumnView* cv = tbl_view(handle, node);
+    GtkWidget* box = cv ? tbl_bound_cell(cv, row, col) : NULL;
+    if (!box)
+        return 0;
+    GtkWidget* area = g_object_get_data(G_OBJECT(box), "ux-area");
+    GtkWidget* l = g_object_get_data(G_OBJECT(box), "ux-label");
+    snprintf(out, (size_t)cap, "%s", gtk_widget_get_visible(area) ? "draw" : gtk_label_get_text(GTK_LABEL(l)));
+    return 1;
+    }
+int ux_gtk_test_table_row_height(int handle, int node, int row)
+    {
+    GtkColumnView* cv = tbl_view(handle, node);
+    GtkWidget* box = cv ? tbl_bound_cell(cv, row, 0) : NULL;
+    int w = 0, h = 0;
+    if (box)
+        gtk_widget_get_size_request(box, &w, &h);
+    return h;
+    }
+int ux_gtk_test_table_cell_pixel(int handle, int node, int row, int col, int w, int h, int x, int y)
+    {
+    GtkColumnView* cv = tbl_view(handle, node);
+    void* peer = cv ? g_object_get_data(G_OBJECT(cv), "ux-peer") : NULL;
+    if (!peer || !gTblDrawCell)
+        return -1;
+    cairo_surface_t* sf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+    cairo_t* cr = cairo_create(sf);
+    cairo_set_source_rgb(cr, 0, 0, 0);
+    cairo_paint(cr);
+    cairo_t* was = gCr;
+    gCr = cr;
+    gTblDrawCell(peer, row, col, w, h);
+    gCr = was;
+    cairo_destroy(cr);
+    cairo_surface_flush(sf);
+    unsigned char* d = cairo_image_surface_get_data(sf);
+    int stride = cairo_image_surface_get_stride(sf);
+    unsigned int px = *(unsigned int*)(d + y * stride + x * 4);
+    cairo_surface_destroy(sf);
+    return (int)(px & 0xFFFFFF);
     }

@@ -68,6 +68,7 @@ void ux_gtk_table_select(i32 handle, i32 node, i32* rows, i32 n);
 // ...and the native outline (a GtkTreeListModel), fed by the peer UXOutlineView.
 void ux_gtk_set_outline_hooks(pointer children, pointer child, pointer expandable, pointer value, pointer didexpand, pointer isexpanded);
 void ux_gtk_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer group, pointer icon);
+void ux_gtk_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
 void ux_gtk_make_outline(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer peer);
 void ux_gtk_outline_reload(i32 handle, i32 node);
 void ux_gtk_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
@@ -556,6 +557,25 @@ void xgGtkOutlineDidExpand(pointer o, pointer item, i32 on)
     {
     ((UXOutlineView* ?)(Object*)o).nativeDidExpand(item, on);
     }
+// A table's cells that draw themselves, drawing one, and a row's own height.
+i32 xgGtkTableCellDrawn(pointer t, i32 row, i32 col)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 ? tv.nativeCellIsDrawn(row, col) : (i32)0;
+    }
+void xgGtkTableDrawCell(pointer t, i32 row, i32 col, i32 w, i32 h)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    if (tv != (UXTableView*)0)
+        {
+        tv.nativeDrawCell(row, col, w, h);
+        }
+    }
+i32 xgGtkTableRowHeight(pointer t, i32 row)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 ? tv.nativeRowHeight(row) : (i32)0;
+    }
 // The source-list look, by item: whether the outline wants it, and an item's badge, heading flag and
 // icon (as its freedesktop name).
 i32 xgGtkOutlineIsSourceList(pointer o)
@@ -659,6 +679,7 @@ class UXGtkDriver : Object<UXViewDriver>
                                      (pointer)&xgGtkOutlineDidExpand, (pointer)&xgGtkOutlineIsExpanded);
             ux_gtk_set_sourcelist_hooks((pointer)&xgGtkOutlineIsSourceList, (pointer)&xgGtkOutlineBadge,
                                         (pointer)&xgGtkOutlineIsGroup, (pointer)&xgGtkOutlineIcon);
+            ux_gtk_set_table_cell_hooks((pointer)&xgGtkTableCellDrawn, (pointer)&xgGtkTableDrawCell, (pointer)&xgGtkTableRowHeight);
             ux_gtk_set_drop_hooks((pointer)&xgGtkFileDrop, (pointer)&xgGtkItemDrop, (pointer)&xgGtkItemHover,
                                   (pointer)&xgGtkTableDrags, (pointer)&xgGtkOutlineDragText);
             }
