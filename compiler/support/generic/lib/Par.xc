@@ -66,6 +66,10 @@ bool gParRanOne;
 // nanosecond an operation; a vectorised map does dozens in a nanosecond.
 #define PAR_SMALL_US 20
 #define PAR_SMALL_OPS 20000
+// A run on the CPU's lanes under PAR_LANES_TRY_US lets its size take one timed
+// run on this thread instead, kept when it is the faster (#1103). The cap
+// bounds that trial: an item so large that a run took longer is no small run.
+#define PAR_LANES_TRY_US 2000
 
 #if ARCH_arm64 || ARCH_x86_64 || OS_windows
 // The bytes from p to the end of the page-aligned heap block it points into,
@@ -783,9 +787,12 @@ class Par
         // CPU's other threads nor a GPU can finish sooner, their own costs
         // being more than that. A block whose items run loops of their own
         // has no such bound: one item may be any amount of work, and only a
-        // measured run sets one (noteOneThread).
+        // measured run sets one (noteOneThread, or a fast run on the CPU's
+        // lanes, noteFastLanes). A block with no GPU kernel takes the same
+        // small run: its full path is the lanes, which a short run pays for
+        // too (#1103).
         h.smallMax = (i64)0;
-        if (h.kernel && !h.serial && !h.mm && !h.loop && h.ops >= (i64)0)
+        if (!h.serial && !h.mm && !h.loop && h.ops >= (i64)0)
             {
             h.smallMax = (i64)PAR_SMALL_OPS / (h.ops > (i64)0 ? h.ops : (i64)1);
             h.tryMax = h.smallMax * (i64)8;
@@ -822,15 +829,18 @@ class Par
         // than 64 times the first bound (which takes an operation as a
         // nanosecond; vectorised code runs up to some fifty in one), so a
         // size far past it never pays a slow trial. A block whose items run
-        // loops of their own never tries: an item may be any amount of work.
-        bool canTry = h.tryMax != (i64)0
-                      && (n <= h.tryMax || (h.psItem == (i64)0 && n <= h.tryMax * (i64)8)
-                          || (h.psItem > (i64)0 && h.psItem * n < (i64)PAR_SMALL_US * (i64)1000000));
-        // Once for each power of two, whichever order the sizes come in.
+        // loops of their own has no such bound, and tries only a size whose
+        // run on the CPU's lanes itself took under PAR_SMALL_US (fastBits,
+        // noteFastLanes): that run's evidence, not a guess at an item's work
+        // (#1103). Once for each power of two, whichever order the sizes come.
         u32 bucket = (u32)0;
         for (i64 v = n; v > (i64)1 && bucket < (u32)63; v = v >> (i64)1)
             bucket = bucket + (u32)1;
         u64 bit = (u64)1 << (u64)bucket;
+        bool canTry = (h.tryMax != (i64)0
+                       && (n <= h.tryMax || (h.psItem == (i64)0 && n <= h.tryMax * (i64)8)
+                           || (h.psItem > (i64)0 && h.psItem * n < (i64)PAR_SMALL_US * (i64)1000000)))
+                      || (h.fastBits & bit) != (u64)0;
         if (trial && (!canTry || (h.triedBits & bit) != (u64)0))
             return false;
         if (h.pairs >= (i32)0 && ((lo ^ (i64)h.pairs) & (i64)1) != (i64)0)
@@ -863,14 +873,19 @@ class Par
         // A timed run long enough to read (2 us or more) keeps the rate.
         if (timed && n >= (i64)256 && took >= (i64)2)
             h.psItem = took * (i64)1000000 / n + (i64)1;
+        // The time a small run must beat: PAR_SMALL_US, or at a size the
+        // lanes ran in more, their best time there (noteFastLanes).
+        i64 lim = (i64)PAR_SMALL_US;
+        if ((h.fastBits & bit) != (u64)0 && h.lanesUs[bucket] > lim)
+            lim = h.lanesUs[bucket];
         if (trial)
             {
-            if (took < (i64)PAR_SMALL_US)
+            if (took < lim)
                 h.smallMax = n;
             }
         else if (timed)
             {
-            bool slow = took >= (i64)PAR_SMALL_US;
+            bool slow = took >= lim;
             if (slow && h.slowOnce)
                 h.smallMax = n / (i64)2;
             h.slowOnce = slow;
@@ -880,6 +895,26 @@ class Par
         }
 #endif
 
+    // A run of n items on the CPU's lanes took us microseconds: under
+    // PAR_LANES_TRY_US, its size's power of two may take one timed small run
+    // (runSmall), kept when one thread beats the lanes' best time at that
+    // size. Waking the lanes alone can cost a millisecond on a busy host, so
+    // the comparison is with them, not with a fixed time.
+    static void noteFastLanes(ParChunk* proto, i64 n, i64 us)
+        {
+        if (us >= (i64)PAR_LANES_TRY_US || n <= (i64)0)
+            return;
+        ParHead* h = Par.headOf(proto);
+        if (h.serial || h.mm)
+            return;
+        u32 bucket = (u32)0;
+        for (i64 v = n; v > (i64)1 && bucket < (u32)63; v = v >> (i64)1)
+            bucket = bucket + (u32)1;
+        if (h.lanesUs[bucket] == (i64)0 || us < h.lanesUs[bucket])
+            h.lanesUs[bucket] = us < (i64)1 ? (i64)1 : us;
+        h.fastBits = h.fastBits | ((u64)1 << (u64)bucket);
+        }
+
     // A run of n items on the CPU took us microseconds, on one thread when
     // runCpu says so (gParRanOne): under PAR_SMALL_US, a run of n items or
     // fewer takes the small path from now on.
@@ -888,7 +923,7 @@ class Par
         if (!gParRanOne || us >= (i64)PAR_SMALL_US)
             return;
         ParHead* h = Par.headOf(proto);
-        if (h.kernel && !h.serial && !h.mm && n > h.smallMax)
+        if (!h.serial && !h.mm && n > h.smallMax)
             h.smallMax = n;
         }
 
@@ -1405,9 +1440,16 @@ class Par
             }
 #if !ARCH_wasm32
         // The lanes made once for the process, unless they are taken: a
-        // thread spawned per run cost a third of a small block's time.
+        // thread spawned per run cost a third of a small block's time. A run
+        // there under PAR_SMALL_US marks its size (noteFastLanes): it may be
+        // faster on this thread alone, and runSmall tries that once (#1103: a
+        // block over 16 items, run some 14,000 times, woke the lanes each time).
+        i64 lt0 = ParDevice.nowUs();
         if (ParCpuLanes.run(proto, lo, hi, k))
+            {
+            Par.noteFastLanes(proto, n, ParDevice.nowUs() - lt0);
             return;
+            }
 #endif
         // The calling thread takes the first chunk itself, on `proto`, so a
         // block costs k - 1 spawns and its reductions land in proto directly.

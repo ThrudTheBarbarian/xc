@@ -1,0 +1,54 @@
+#!/bin/bash
+# small-loop.sh — a block --par-style=auto lifts from a short outer loop whose
+# items run an inner loop, called many times (#1103). Its items loop, so the
+# compiler gives it no small-run bound, and on a host with no GPU kernel for it
+# the device choice was skipped, so every run woke the CPU's lanes: X25519's
+# field multiply ran ~1000x slower than as a loop on x86-64. The run on the
+# lanes now marks its size, and one timed run on the calling thread keeps the
+# small path when it is the faster. So --par-style=auto must run within a few
+# times --par-style=cpu (the threads alone) and give the same answer.
+#
+#   [XC=bin/osx/xcc-xc] bash tests/par/small-loop.sh
+cd "$(dirname "$0")/../.." || exit 1
+PLAT=$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )
+XC=${XC:-bin/$PLAT/xcc-xc}
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+cat > "$W/t.xc" <<'XC'
+#import "Stdio.xc"
+i64 t[32];
+i64 a[16];
+i64 b[16];
+// The inner bound is a run-time value, so the nest is not one auto keeps a
+// loop for its constant size: the outer loop becomes the block.
+void mul(i32 m)
+    {
+    for (i32 k = 0; k < 32; k++) t[k] = (i64)0;
+    for (i32 i = 0; i < 16; i++)
+        for (i32 j = 0; j < m; j++)
+            t[i + j] = t[i + j] + a[i] * b[j];
+    for (i32 k = 0; k < 16; k++) a[k] = (t[k] + t[k + 16]) & (i64)65535;
+    }
+i32 main(i32 argc, u8** argv)
+    {
+    for (i32 k = 0; k < 16; k++) { a[k] = (i64)(k + 3); b[k] = (i64)(2 * k + 1); }
+    for (i32 r = 0; r < 20000; r++)
+        mul(15 + argc);
+    i64 s = (i64)0;
+    for (i32 k = 0; k < 16; k++) s = s + a[k];
+    Stdio.printf("%ld\n", s);
+    return 0;
+    }
+XC
+fail=0
+for s in auto cpu; do
+    "$XC" -q -O2 --par-style=$s -H . -o "$W/t.$s" "$W/t.xc" > "$W/b.$s" 2>&1 || { echo "FAIL small-loop: --par-style=$s does not build"; head -3 "$W/b.$s"; exit 1; }
+done
+"$XC" -q -O2 --par-style=auto -Wpar-auto -H . -o "$W/t.w" "$W/t.xc" 2> "$W/w" > /dev/null
+grep -q "became a 'par' block" "$W/w" || { echo "FAIL small-loop: auto made no block of the nest (nothing to check)"; fail=1; }
+ms() { local s=$1 best=""; for r in 1 2 3; do d=$(mktemp -d "$W/s.XXXX"); t0=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000'); XCC_SETTINGS_DIR=$d "$W/t.$s" > "$W/o.$s"; t1=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000'); e=$((t1 - t0)); [ -z "$best" ] || [ $e -lt $best ] && best=$e; done; echo $best; }
+a=$(ms auto); c=$(ms cpu)
+cmp -s "$W/o.auto" "$W/o.cpu" || { echo "FAIL small-loop: auto and cpu answers differ"; fail=1; }
+# Within four times the threads alone, plus 100 ms of process and pool start.
+[ "$a" -le $((c * 4 + 100)) ] || { echo "FAIL small-loop: auto took ${a} ms, cpu ${c} ms"; fail=1; }
+[ $fail = 0 ] && echo "small-loop: ok (auto ${a} ms, cpu ${c} ms)"
+exit $fail
