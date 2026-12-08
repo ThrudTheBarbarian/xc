@@ -1033,7 +1033,8 @@
     if (htmls.has(q.id)) return;
     const el = document.createElement('iframe');
     el.className = 'ux-htmlview';
-    el.setAttribute('sandbox', 'allow-same-origin');
+    // a print job's frame may also open the print dialog (no script runs in it: the message cannot)
+    el.setAttribute('sandbox', q.print ? 'allow-same-origin allow-modals' : 'allow-same-origin');
     el.setAttribute('referrerpolicy', 'no-referrer');
     el.style.cssText = 'position:absolute; z-index:800; box-sizing:border-box; margin:0; border:1px solid #b9b9b9; background:#fff;';
     const h = { el, links: [], link: '', hash: '', clicks: 0, watch: 0 };
@@ -1058,6 +1059,27 @@
       return b.length;
     }
     if (q.op === 'remove') { clearInterval(h.watch); h.el.remove(); htmls.delete(q.id); return 1; }
+    // PRINTING (UXPrint): once the frame has its page, its own print dialog, titled; then the frame
+    // goes and the job's end is pushed (ring type 28; the browser cannot tell printed from cancelled).
+    if (q.op === 'print') {
+      const go = () => {
+        let res = 1;
+        try {
+          const cw = h.el.contentWindow;
+          if (q.title) cw.document.title = q.title;
+          cw.focus();
+          cw.print();
+        } catch (e) { res = -1; }
+        clearInterval(h.watch);
+        h.el.remove();
+        htmls.delete(q.id);
+        if (globalThis.xccPushEvent) globalThis.xccPushEvent(28, q.id, res);
+      };
+      const d = h.el.contentDocument;
+      if (d && d.readyState === 'complete' && d.body && d.body.childNodes.length) setTimeout(go, 0);
+      else h.el.addEventListener('load', () => setTimeout(go, 0), { once: true });
+      return 1;
+    }
     return -1;
   };
   // ACCESSIBILITY: what the canvas shows, for a screen reader.  Over the canvas, a layer that takes no

@@ -75,6 +75,10 @@ extern i32 ux_html_frame(i32 win, i32 node, i32 x, i32 y, i32 w, i32 h, i32 hidd
 extern i32 ux_html_remove(i32 win, i32 node);
 extern void ux_html_part(i32 win, i32 node, u8* url, u8* bytes, i32 n, u8* mime);
 extern i32 ux_html_load(i32 win, i32 node, u8* html, i32 nbytes);
+// Print a page (UXPrint): made with ux_html_make (window 0, node = the job), its parts staged and loaded,
+// then this; the page prints its frame once loaded and pushes ring type 28 (a = the job, b = the result).
+extern i32 ux_html_print(i32 win, i32 node, u8* title);
+extern i32 ux_html_print_make(i32 job); // the job's frame (window 0), off the visible page; 0 with no page
 extern i32 ux_html_link(i32 win, i32 node, u8* buf, i32 cap);
 // A modal alert shown by the PAGE (a real browser's worker run loop): 1 if it was handed over (the
 // answer comes back through the ring as type 7), 0 where there is no page to show it.

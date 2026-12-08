@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="400" height="300"></canvas>
+<script>
+  // run_web_print.sh's page: the worker run loop printing a page (UXPrint).  The print frame is caught
+  // as it appears and its print() recorded rather than opening a dialog; the frame is checked: sandboxed
+  // with no script, the print dialog allowed, the message's text, the cid: image inlined.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const fails = [];
+  const want = (ok, what) => { if (!ok) fails.push(what); };
+  const out = [];
+  let reported = false, printedAt = null, seen = null;
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    fetch('/result', { method: 'POST', body: (fails.length ? 'PAGE-FAIL: ' + fails.join('; ') + '\n' : '') + out.join('\n') });
+  };
+  new MutationObserver((muts) => {
+    for (const m of muts) for (const n of m.addedNodes) {
+      if (n.tagName !== 'IFRAME' || !/allow-modals/.test(n.getAttribute('sandbox') || '')) continue;
+      seen = { sandbox: n.getAttribute('sandbox') };
+      n.addEventListener('load', () => {
+        const d = n.contentDocument;
+        seen.text = d && d.body ? d.body.textContent : '';
+        const img = d && d.getElementById('logo');
+        seen.logo = img ? img.getAttribute('src') || '' : '';
+        n.contentWindow.print = () => { printedAt = Date.now(); seen.title = n.contentDocument.title; };
+      });
+    }
+  }).observe(document.body, { childList: true });
+  const steps = {
+    printed: () => {
+      want(seen, 'no print frame appeared');
+      if (!seen) return report();
+      want(!/allow-scripts/.test(seen.sandbox), 'the print frame allows script: ' + seen.sandbox);
+      want(/allow-same-origin/.test(seen.sandbox) && /allow-modals/.test(seen.sandbox), 'the print frame sandbox: ' + seen.sandbox);
+      want(/Quarterly report/.test(seen.text) && /Hello from the reader/.test(seen.text), 'the frame text: ' + JSON.stringify(seen.text));
+      want(/^data:image\/png/.test(seen.logo), 'the cid: image is not inlined: ' + seen.logo.slice(0, 40));
+      want(printedAt !== null, 'print() was not called on the frame');
+      want(seen.title === 'Quarterly report', 'the frame title: ' + seen.title);
+      want(!document.querySelector('iframe[sandbox*="allow-modals"]'), 'the print frame was left on the page');
+      setTimeout(report, 300);
+    },
+  };
+  globalThis.addEventListener('error', (e) => { fails.push('page error: ' + e.message + ' at ' + e.lineno); report(); });
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    const m = /^STEP (\S+)/.exec(s);
+    if (m && steps[m[1]]) setTimeout(() => { try { steps[m[1]](); } catch (e) { fails.push(m[1] + ' threw ' + e); report(); } }, 30);
+    if (/^\s*FAIL/.test(s)) fails.push('app: ' + s.trim());
+  };
+  setTimeout(() => { fails.push('timed out'); report(); }, 20000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_web_print.js"></script>

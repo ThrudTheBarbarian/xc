@@ -458,6 +458,9 @@
       htmlParts.delete(id);
       return htmlAsk({ op: 'load', id, html: U8().slice(hp >>> 0, (hp >>> 0) + n), parts });
     },
+    ux_html_print: (win, node, tp) => htmlAsk({ op: 'print', id: win * 4096 + node, title: ustr(tp) }),
+    ux_html_print_make: (job) => (globalThis.xccPost || (globalThis.uxPage && globalThis.uxPage.htmlView))
+      ? htmlAsk({ op: 'make', id: job, print: 1, x: -10000, y: 0, w: 794, h: 1123, hidden: 0 }) : 0,
     ux_html_link: (win, node, bp, cap) => {
       const sab = tvBuf(Math.max(cap, 1));
       const k = htmlAsk({ op: 'link', id: win * 4096 + node, sab, cap: cap - 1 });

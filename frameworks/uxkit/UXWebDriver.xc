@@ -29,6 +29,7 @@
 #import "UXPopUpButton.xc" // runPopupMenu reads the peer's items and applies the page's pick
 #import "UXTextView.xc"    // a contenteditable on the page edits it
 #import "UXHTMLView.xc"    // a sandboxed <iframe> on the page shows it
+#import "UXPrint.xc"       // printing, through a frame of the same kind
 #import "Array.xc"
 
 // The draw-seam callbacks (call_indirect through a declared signature — the
@@ -1378,6 +1379,27 @@ class UXWebDriver : Object<UXViewDriver>
         }
     // The page, with each cid: part it names that the view's delegate has staged beside it: the page
     // script puts them in as data: addresses, since a browser has no cid: of its own.
+    // Printing: the page in a frame of its own, off the visible page, printed with the browser's dialog
+    // once loaded.  No PDF path here (the browser's own dialog saves PDFs); the end comes as ring 28.
+    bool printHTML(i32 job, u8* doc, i32 n, u8* title, u8* pdfPath)
+        {
+        UXPrintJob* j = UXPrint.jobOf(job);
+        if (pdfPath != (u8*)0 || j == (UXPrintJob*)0 || ux_html_print_make(job) == (i32)0)
+            {
+            return false;
+            }
+        Array* parts = j.page.nativeParts(doc);
+        for (u32 k = (u32)0; k < parts.count(); k = k + (u32)1)
+            {
+            UXHTMLResource* r = (UXHTMLResource* ?)parts.get(k);
+            if (r != (UXHTMLResource*)0)
+                {
+                ux_html_part((i32)0, job, r.url.cString(), r.bytes.bytes(), (i32)r.bytes.length(), r.mimeOrDefault());
+                }
+            }
+        ux_html_load((i32)0, job, doc, n);
+        return ux_html_print((i32)0, job, title) != (i32)0;
+        }
     void htmlViewLoad(i32 handle, i32 node, u8* html, i32 nbytes)
         {
         UXHTMLView* hv = self.htmlViewWithId(handle * (i32)4096 + node);
@@ -2124,6 +2146,12 @@ class UXWebDriver : Object<UXViewDriver>
                 {
                 ux_notify_opened(((String* ?)gWebNotifyIds.get((u16)r[1])).cString());
                 }
+            ev.kind = (u8)UXEventNone;
+            }
+        else if (t == (i32)28)
+            {
+            // a print job's frame printed (or could not): a = the job (window 0), b = the result
+            UXPrint.finished(r[1] % (i32)4096, r[2]);
             ev.kind = (u8)UXEventNone;
             }
         else if (t == (i32)24)
