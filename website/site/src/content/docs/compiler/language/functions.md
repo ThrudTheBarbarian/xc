@@ -315,9 +315,8 @@ marked `:constantTime`, on every target:
   a select, never a branch: `csel` on arm64, `cmov` on x86-64 (floats
   included), a mask and `f ^ ((t ^ f) & m)` on m68k and xt6502, `select` on
   wasm32. The optimiser does not turn a select back into a branch. Mask
-  arithmetic (`(a & m) | (b & ~m)`) is left as written. On xt6502 an
-  integer comparison itself (`m != 0`) is still computed with branches,
-  which `-Wct-audit` lists.
+  arithmetic (`(a & m) | (b & ~m)`) is left as written. An integer
+  comparison feeding a select is branchless too, on every target.
 - **No data-dependent memory accesses the author did not write.** A
   `switch` is a chain of tests on every target, never a jump table, and no
   loop is turned into an early-exit one.
