@@ -131,7 +131,8 @@ i32 ux_ak_textview_undo(i32 handle, i32 node, i32 what);
 void ux_ak_textview_set_typing(i32 handle, i32 node, i32 flags, i32 colour, i32 size);
 void ux_ak_textview_focus(i32 handle, i32 node);
 void ux_ak_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, i32 sel, i32 size, i32 mono);
-void ux_ak_window_set_min_size(i32 handle, i32 w, i32 h);     // register the toolkit event forwarder
+void ux_ak_window_set_min_size(i32 handle, i32 w, i32 h);
+i32 ux_ak_window_set_frame(i32 handle, i32 x, i32 y, i32 w, i32 h);     // register the toolkit event forwarder
 void ux_ak_set_turn_hook(pointer fn, i32 ms); // the frame clock: the display link, or a timer for a slow tick
 void ux_ak_set_posted_hook(pointer fn); // posted work: fn runs on the main queue after a wake
 void ux_ak_wake_posted(void);           // any thread
@@ -1631,6 +1632,10 @@ class UXAppKitDriver : Object<UXViewDriver>
     void windowSetMinSize(i32 handle, i32 w, i32 h)
         {
         ux_ak_window_set_min_size(handle, w, h);
+        }
+    bool windowSetFrame(i32 handle, i32 x, i32 y, i32 w, i32 h)
+        {
+        return ux_ak_window_set_frame(handle, x, y, w, h) != (i32)0;
         }
     // a clear child window over the content
     void windowLine(i32 handle, i32 on, i32 x0, i32 y0, i32 x1, i32 y1, i32 hx, i32 hy, i32 hw, i32 hh)

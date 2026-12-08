@@ -159,6 +159,23 @@ void main(void)
     ux_ak_htmlview_eval(h, n, (u8*)"document.body.innerText", &out[0], (i32)512);
     ck(has(&out[0], (u8*)"Second") && !has(&out[0], (u8*)"Hello"), "native: setHTML replaces the page");
 
+    // a window snapshot shows the page (the web view draws out of process; the snapshot composites it)
+    UXImage* shot = win.snapshot((UXRect*)0);
+    i32 ink = (i32)0;
+    for (i32 y = (i32)10; shot != (UXImage*)0 && y < (i32)60 && y < shot.h; y = y + (i32)1)
+        {
+        for (i32 x = (i32)10; x < (i32)200 && x < shot.w; x = x + (i32)1)
+            {
+            u32 p = shot.pixelRaw(x, y);
+            if (((p >> (u32)8) & (u32)255) < (u32)100 && (p & (u32)255) < (u32)100)
+                {
+                ink = ink + (i32)1;
+                }
+            }
+        }
+    Stdio.printf("  (snapshot: %d dark pixels where the page's text is)\n", ink);
+    ck(ink > (i32)20, "native: a window snapshot shows the web view's page");
+
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: UXHTMLView on AppKit\n");

@@ -386,6 +386,7 @@ class UXTableColumn : Object
     i16 headerH;                   // its height; rows start below it
     bool showsHeader;              // false: no title strip (a source list)
     i16 rowHeight;
+    bool rowHeightSet; // the app chose it (setRowHeight): a native table takes it too
     i32 selectedRow;     // the anchor row: -1 = none, else the last row clicked (shift extends from it)
     bool allowsMultiple; // off: one row at a time; on: ctrl toggles, shift extends a range
     bool dragsRows;      // a row can be dragged out, onto a window of the app (UXApplication.setItemDropHandler)
@@ -604,6 +605,7 @@ class UXTableColumn : Object
     void setRowHeight(i16 h)
         {
         rowHeight = h;
+        rowHeightSet = true;
         // rows already made keep their place at r * rowHeight: lay them out again at the new height
         if (rows != (Array<UXTableRow>*)0 && owner != (UXViewTree*)0)
             {
@@ -1091,13 +1093,23 @@ class UXTableColumn : Object
         UXTableCell* cell = self.shadowCell(r, c);
         if (cell != (UXTableCell*)0)
             {
+            // the cell's view is laid out at the native cell's size (the toolkit sizes its columns)
+            UXRect f = cell.frame();
+            if ((i32)f.w != w || (i32)f.h != h)
+                {
+                owner.setFrameOf(cell.index, UXGeom.make(f.x, f.y, (i16)w, (i16)h));
+                if (cell.custom != (UXView*)0)
+                    {
+                    owner.setFrameOf(cell.custom.index, UXGeom.make((i16)0, (i16)0, (i16)w, (i16)h));
+                    }
+                }
             ux_draw_node_surface(owner, (i32)cell.index, w, h);
             }
         }
-    // A row's own height, or 0 when every row is rowHeight.
+    // A row's own height (the data source's, or the one the app set), or 0 for the toolkit's own.
     i32 nativeRowHeight(i32 r)
         {
-        return self.variableHeights() ? self.rowHeightAt(r) : (i32)0;
+        return self.variableHeights() || rowHeightSet ? self.rowHeightAt(r) : (i32)0;
         }
     // Fill a cell's custom view or styled text for row r (the plain text stays the fallback).
     void configureCellContent(UXTableCell* cell, i32 r, i32 c)
@@ -1148,7 +1160,9 @@ class UXTableColumn : Object
             {
             UXTableColumn* col = (UXTableColumn* ?)columns.get((u16)c);
             UXTableCell* cell = (UXTableCell* ?)rv.subviews.get((u16)c);
-            owner.setFrameOf(cell.index, UXGeom.make(cx, (i16)0, col.width, (i16)self.rowHeightAt(r)));
+            // one column fills the table's visible width, whatever width it was added with
+            i16 cw = ncols == (i32)1 && rv.frame().w > (i16)0 ? rv.frame().w : col.width;
+            owner.setFrameOf(cell.index, UXGeom.make(cx, (i16)0, cw, (i16)self.rowHeightAt(r)));
             cell.text = dataSource.valueForCell(self, r, c); // custom-drawn; NOT copied
             self.configureCellContent(cell, r, c);
             cx = (i16)(cx + col.width);

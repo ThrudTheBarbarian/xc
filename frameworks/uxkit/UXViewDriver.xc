@@ -241,6 +241,9 @@ protocol UXViewDriver
     // The smallest a window's content may be made by its user (0 x 0: no limit).  Optional: a
     // backend whose windows are not resized by hand (GEM's, a device's) leaves it out.
     optional void windowSetMinSize(i32 handle, i32 w, i32 h);
+    // Move and resize an open window: (x, y) its top-left on the screen, w x h its CONTENT, as
+    // windowCreate takes them.  false where the platform does not let a program place a window.
+    optional bool windowSetFrame(i32 handle, i32 x, i32 y, i32 w, i32 h);
     // Whether a UXToolbar is drawn in the window's own chrome (AppKit's title bar) rather than in
     // the content, where an app leaves room for it.  Optional: no answer means in the content.
     optional bool toolbarInChrome(void);

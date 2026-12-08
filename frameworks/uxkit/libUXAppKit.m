@@ -1904,6 +1904,21 @@ void ux_ak_window_make_sheet(int handle, int parent)
         g_sheetParent[handle] = parent;
     }
 /* Tests: the window a sheet is attached to, as AppKit has it (0 for none). */
+/* For tests: a window's content size and its top-left in neutral (top-down) screen coords. */
+int ux_ak_test_window_frame(int handle, int* x, int* y, int* w, int* h)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return 0;
+    NSWindow* win = g_win[handle];
+    NSRect cr = [win contentRectForFrameRect:[win frame]];
+    NSScreen* scr = [win screen] ? [win screen] : [NSScreen mainScreen];
+    CGFloat top = scr ? scr.frame.origin.y + scr.frame.size.height : NSMaxY([win frame]);
+    *x = (int)NSMinX([win frame]);
+    *y = (int)(top - NSMaxY([win frame]));
+    *w = (int)NSWidth(cr);
+    *h = (int)NSHeight(cr);
+    return 1;
+    }
 int ux_ak_test_window_sheet_parent(int handle)
     {
     if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
@@ -2158,6 +2173,8 @@ int ux_ak_app_icon_pixel(int x, int y, int* outW, int* outH)
  * screen's scale): the draw view's 2-D pass with the GL frame painted into it, the native controls
  * and scroll views, any overlay.  The window's own background, which the toolkit does not paint, is
  * filled in first, as it shows on screen.  Headless or interactive alike: both have the views. */
+static NSArray* ak_web_snapshots(NSView* root);
+static void ak_draw_web_snapshots(NSView* root, NSArray* shots);
 int ux_ak_window_snapshot(int handle, int x, int y, int w, int h, uint32_t* out)
     {
     if (handle <= 0 || handle >= UX_MAXW || !g_view[handle] || w <= 0 || h <= 0 || !out)
@@ -2172,6 +2189,9 @@ int ux_ak_window_snapshot(int handle, int x, int y, int w, int h, uint32_t* out)
         NSRect b = [v bounds];
         /* the region in the view's own coordinates: a non-flipped view counts y from the bottom */
         NSRect r = NSMakeRect(b.origin.x + x, [v isFlipped] ? b.origin.y + y : b.origin.y + b.size.height - y - h, w, h);
+        /* a web view draws out of process, which displayRect does not reach: its own snapshot,
+           taken before drawing (it waits on the run loop), goes over it afterwards */
+        NSArray* webShots = ak_web_snapshots(v);
         NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
             pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
             isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:w * 4 bitsPerPixel:32];
@@ -2187,6 +2207,7 @@ int ux_ak_window_snapshot(int handle, int x, int y, int w, int h, uint32_t* out)
             /* shift the view so the region lands at the bitmap's origin */
             CGContextTranslateCTM([gctx CGContext], -(r.origin.x - b.origin.x), -(r.origin.y - b.origin.y));
             [v displayRectIgnoringOpacity:r inContext:gctx];
+            ak_draw_web_snapshots(v, webShots);
             [NSGraphicsContext restoreGraphicsState];
             const unsigned char* p = [rep bitmapData];
             long row = (long)[rep bytesPerRow];
@@ -4064,6 +4085,7 @@ void ux_ak_set_table_swipe_hooks(void* count, void* title, void* color, void* st
 static NSMutableArray* g_sw_last; /* the handlers of the actions built last, in their order (for the tests) */
 @interface UXTableSource : NSObject <NSTableViewDataSource, NSTableViewDelegate>
 @property(assign, nonatomic) void* peer; // the UXTableView (raw xtc pointer, not ARC-managed)
+@property(assign, nonatomic) BOOL stubColumn; // made before the peer had columns: one 80 px stand-in
 @end
 @implementation UXTableSource
 - (NSInteger)numberOfRowsInTableView:(NSTableView*)tv
@@ -4199,6 +4221,20 @@ static int ak_untitled(void* peer, int ncols)
         }
     return 1;
     }
+/* A table of one column: the column is the visible width and follows it as the table resizes (the
+ * model lays a single column's cells out the same way), rather than the width it was added with. */
+static void ak_single_column_fits(NSScrollView* sv, NSTableView* tv)
+    {
+    if ([[tv tableColumns] count] != 1)
+        return;
+    NSTableColumn* tc = [[tv tableColumns] firstObject];
+    [tv setColumnAutoresizingStyle:NSTableViewLastColumnOnlyAutoresizingStyle];
+    [tc setResizingMask:NSTableColumnAutoresizingMask];
+    CGFloat vw = NSWidth([[sv contentView] bounds]);
+    [tc setMinWidth:20];
+    [tc setWidth:vw > 20 ? vw - [tv intercellSpacing].width : 20];
+    [tv sizeLastColumnToFit];
+    }
 void ux_ak_make_table(int handle, int node, int x, int y, int w, int h, void* peer)
     {
     NSView* content = g_view[handle];
@@ -4212,6 +4248,7 @@ void ux_ak_make_table(int handle, int node, int x, int y, int w, int h, void* pe
     [tv setColumnAutoresizingStyle:NSTableViewUniformColumnAutoresizingStyle];
     [tv setAllowsMultipleSelection:((peer && g_tbl_multi && g_tbl_multi(peer)) ? YES : NO)];
     int ncols = (peer && g_tbl_cols) ? g_tbl_cols(peer) : 0;
+    BOOL stub = ncols <= 0;
     if (ncols <= 0)
         ncols = 1;
     for (int c = 0; c < ncols; c++)
@@ -4225,8 +4262,10 @@ void ux_ak_make_table(int handle, int node, int x, int y, int w, int h, void* pe
         }
     if (ak_untitled(peer, ncols))
         [tv setHeaderView:nil]; /* no titles: no header row */
+    ak_single_column_fits(sv, tv);
     UXTableSource* src = [[UXTableSource alloc] init];
     src.peer = peer;
+    src.stubColumn = stub;
     [tv setDraggingSourceOperationMask:NSDragOperationCopy forLocal:YES];
     [tv setDraggingSourceOperationMask:NSDragOperationNone forLocal:NO];
     [tv setDataSource:src];
@@ -4245,12 +4284,15 @@ void ux_ak_table_reload(int handle, int node)
     if (![sv isKindOfClass:[NSScrollView class]])
         return;
     NSTableView* tv = (NSTableView*)[sv documentView];
-    // columns added after the table was made: rebuild them from the peer
+    // columns added after the table was made: rebuild them from the peer.  Also when the count
+    // happens to match the stand-in column a table made with none gets (a form makes the table,
+    // then the app adds its one column): the stand-in's 80 px is not the width the app gave.
     UXTableSource* src = g_tbl_src[handle][node];
     void* peer = src ? src.peer : NULL;
     int want = (peer && g_tbl_cols) ? g_tbl_cols(peer) : 0;
-    if (want > 0 && want != (int)[[tv tableColumns] count])
+    if (want > 0 && (want != (int)[[tv tableColumns] count] || src.stubColumn))
         {
+        src.stubColumn = NO;
         while ([[tv tableColumns] count])
             [tv removeTableColumn:[[tv tableColumns] lastObject]];
         for (int c = 0; c < want; c++)
@@ -4264,6 +4306,7 @@ void ux_ak_table_reload(int handle, int node)
             }
         if (ak_untitled(peer, want))
             [tv setHeaderView:nil];
+        ak_single_column_fits(sv, tv);
         }
     // reloadData clears the selection; a repaint must not lose it (the app repaints on every row
     // click, to update its own views).  Save + restore the FULL set (multi-select), guarded so the
@@ -5470,6 +5513,23 @@ int ux_ak_test_hit(int handle, int x, int y)
     }
 
 /* The smallest the window's content may be dragged to. */
+/* Move and resize: (x, y) the top-left in neutral (top-down) screen coords, w x h the content. */
+int ux_ak_window_set_frame(int handle, int x, int y, int w, int h)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle] || w <= 0 || h <= 0)
+        return 0;
+    NSWindow* win = g_win[handle];
+    [win setContentSize:NSMakeSize(w, h)];
+    NSScreen* scr = [win screen] ? [win screen] : [NSScreen mainScreen];
+    if (scr)
+        {
+        CGFloat top = scr.frame.origin.y + scr.frame.size.height;
+        [win setFrameTopLeftPoint:NSMakePoint(x, top - y)];
+        }
+    g_winReqX[handle] = x;
+    g_winReqY[handle] = y;
+    return 1;
+    }
 void ux_ak_window_set_min_size(int handle, int w, int h)
     {
     if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
@@ -6337,6 +6397,62 @@ void ux_ak_post_mouse(int handle, int kind, int tx, int ty)
 #define UX_WK_MAC 1
 #include "ux_wk_html.h"
 
+/* For UXWindow.snapshot: each visible WKWebView under root with its own snapshot (WKWebView draws in
+ * the web content process, so cacheDisplay/displayRect leave it blank), as {view, image} pairs.  Waits
+ * on the run loop for each, up to two seconds; a web view that gives nothing is left out. */
+static void ak_collect_web_views(NSView* v, NSMutableArray* out)
+    {
+    if ([v isHidden])
+        return;
+    static Class wk = nil;
+    if (!wk)
+        wk = NSClassFromString(@"WKWebView"); /* looked up: the shim does not link WebKit */
+    if (wk && [v isKindOfClass:wk])
+        {
+        [out addObject:v];
+        return;
+        }
+    for (NSView* c in [v subviews])
+        ak_collect_web_views(c, out);
+    }
+static NSArray* ak_web_snapshots(NSView* root)
+    {
+    NSMutableArray* views = [NSMutableArray array];
+    ak_collect_web_views(root, views);
+    NSMutableArray* shots = [NSMutableArray array];
+    for (WKWebView* wv in views) /* typed for the selector only; found through NSClassFromString */
+        {
+        if (NSWidth([wv bounds]) < 1 || NSHeight([wv bounds]) < 1)
+            continue;
+        __block NSImage* img = nil;
+        __block BOOL done = NO;
+        [wv takeSnapshotWithConfiguration:nil completionHandler:^(NSImage* i, NSError* e) {
+          (void)e;
+          img = i;
+          done = YES;
+        }];
+        NSDate* until = [NSDate dateWithTimeIntervalSinceNow:2.0];
+        while (!done && [until timeIntervalSinceNow] > 0)
+            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        if (img)
+            [shots addObject:@[ wv, img ]];
+        }
+    return shots;
+    }
+/* Draw them into the current context, which is root's own (non-flipped) coordinates. */
+static void ak_draw_web_snapshots(NSView* root, NSArray* shots)
+    {
+    for (NSArray* pair in shots)
+        {
+        NSView* wv = pair[0];
+        NSImage* img = pair[1];
+        NSRect r = [root convertRect:[wv bounds] fromView:wv];
+        if ([root isFlipped])
+            r.origin.y = NSHeight([root bounds]) - r.origin.y - r.size.height;
+        [img drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+        }
+    }
+
 // For the tests: a native source list's row as "style group selectable title|badge|image", or "" when
 // the node is not a native outline.
 int ux_ak_test_sourcelist_row(int handle, int node, int row, char* out, int cap)
@@ -6452,6 +6568,17 @@ int ux_ak_test_table_cell(int handle, int node, int row, int col, char* out, int
     else if ([v isKindOfClass:[NSTableCellView class]])
         snprintf(out, (size_t)cap, "%s", [[[(NSTableCellView*)v textField] stringValue] UTF8String]);
     return 1;
+    }
+/* A native column's width, -1 when there is no such column. */
+int ux_ak_test_table_col_width(int handle, int node, int col)
+    {
+    NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
+    if (![sv isKindOfClass:[NSScrollView class]] || ![[sv documentView] isKindOfClass:[NSTableView class]])
+        return -1;
+    NSTableView* tv = (NSTableView*)[sv documentView];
+    if (col < 0 || col >= (int)[[tv tableColumns] count])
+        return -1;
+    return (int)[[[tv tableColumns] objectAtIndex:(NSUInteger)col] width];
     }
 int ux_ak_test_table_row_height(int handle, int node, int row)
     {

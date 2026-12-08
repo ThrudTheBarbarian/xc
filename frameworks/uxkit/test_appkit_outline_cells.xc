@@ -32,7 +32,7 @@ bool near(i32 c, i32 r, i32 g, i32 b)
 // clearly blue (the dot; sRGB readback shifts the exact value)
 bool blue(i32 c)
     {
-    return (c & 255) > 200 && ((c >> 16) & 255) < 60 && ((c >> 8) & 255) < 160;
+    return (c & 255) > 200 && ((c >> 16) & 255) < 110 && ((c >> 8) & 255) < 180; // sRGB readback: 0,122,255 comes back near 65,143,248
     }
 bool dark(i32 c)
     {

@@ -3943,6 +3943,16 @@ void ux_gtk_test_watchdog(int ms, int rc)
     }
 
 /* The smallest the window's content may be dragged to. */
+/* Resize the content to w x h (GTK 4 leaves a window's position to the desktop). */
+int ux_gtk_window_set_frame(int handle, int w, int h)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || !gWin[handle] || w <= 0 || h <= 0)
+        return 0;
+    gtk_widget_set_size_request(gArea[handle], w, h);
+    gtk_window_set_default_size(gWin[handle], w, h + gMenuBarH[handle]);
+    ux_gtk_pump();
+    return 1;
+    }
 void ux_gtk_window_set_min_size(int handle, int w, int h)
     {
     if (handle <= 0 || handle >= UXGTK_MAXW || !gWin[handle])

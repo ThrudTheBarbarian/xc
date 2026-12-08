@@ -625,6 +625,7 @@ void xgGtkTableSelectSet(pointer tbl, i32* rows, i32 n)
     }
 
 void ux_gtk_window_set_min_size(i32 handle, i32 w, i32 h);
+i32 ux_gtk_window_set_frame(i32 handle, i32 w, i32 h);
 void ux_gtk_set_text(i32 handle, i32 node, u8* text);
 void ux_gtk_set_drop_hooks(pointer file, pointer item, pointer hover, pointer tableDrags, pointer outlineDragText);
 pointer ux_gtk_outline_item_at(i32 handle, i32 node, i32 x, i32 y);
@@ -1381,6 +1382,11 @@ class UXGtkDriver : Object<UXViewDriver>
     void windowSetMinSize(i32 handle, i32 w, i32 h)
         {
         ux_gtk_window_set_min_size(handle, w, h);
+        }
+    // GTK 4 has no window position: the size changes, the desktop keeps the place.
+    bool windowSetFrame(i32 handle, i32 x, i32 y, i32 w, i32 h)
+        {
+        return ux_gtk_window_set_frame(handle, w, h) != (i32)0;
         }
     // a drawing area over the content that takes no input
     void windowLine(i32 handle, i32 on, i32 x0, i32 y0, i32 x1, i32 y1, i32 hx, i32 hy, i32 hw, i32 hh)

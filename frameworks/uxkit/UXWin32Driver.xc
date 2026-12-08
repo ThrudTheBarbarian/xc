@@ -3522,6 +3522,22 @@ class UXWin32Driver : Object<UXViewDriver>
             }
         return true;
         }
+    // Move and resize: the outer rectangle that gives a w x h client area at (x, y).
+    bool windowSetFrame(i32 handle, i32 x, i32 y, i32 w, i32 h)
+        {
+        if (handle <= (i32)0 || handle >= gW32NextHandle || gW32Hwnds[handle] == (pointer)0 || w <= (i32)0 || h <= (i32)0)
+            {
+            return false;
+            }
+        RECT rc;
+        rc.left = (i32)0;
+        rc.top = (i32)0;
+        rc.right = w;
+        rc.bottom = h;
+        AdjustWindowRect((pointer)&rc, (u32)WS_OVERLAPPEDWINDOW, gW32Menu != (pointer)0 ? (i32)1 : (i32)0);
+        SetWindowPos(gW32Hwnds[handle], (pointer)0, x, y, rc.right - rc.left, rc.bottom - rc.top, (u32)(SWP_NOZORDER | SWP_NOACTIVATE));
+        return true;
+        }
     // The smallest the window's content may be made by hand (WM_GETMINMAXINFO).
     void windowSetMinSize(i32 handle, i32 w, i32 h)
         {
