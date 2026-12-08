@@ -40,4 +40,42 @@ if [ -x "$CHROME" ] && command -v python3 >/dev/null 2>&1; then
 else
     echo "c-wasm32-sqlite: no Chrome; the page is not run"
 fi
+# A database file: filedb.c creates one, closes it, reopens it read only and
+# reads it back, under Node (the working directory) and, when Chrome is here,
+# in the worker run loop on the origin's private file system.
+# opfs_run <site dir> <program.js> <out file>: the program in headless Chrome,
+# in the worker run loop (the origin's private file system), through the
+# threads harness's server and DevTools client; its standard output to <out>.
+opfs_run() {
+    local site=$1 js=$2 out=$3
+    cat > "$site/opfs.html" <<HTML
+<!doctype html><html><head><meta charset="utf-8"><title>c-opfs</title></head><body><pre id="o"></pre>
+<script>
+const put = (s) => { document.getElementById("o").textContent += s + "\\n"; };
+globalThis.xccOut = (s) => put("OUT " + s);
+console.error = (...a) => put("ERR " + a.map(String).join(" "));
+globalThis.xccConfig = { runLoop: "worker" };
+</script><script src="$js"></script></body></html>
+HTML
+    local port=$((49200 + RANDOM % 600)) prof
+    prof=$(mktemp -d)
+    python3 tests/wasm32/threads/serve.py $port 1 "$site" & local sp=$!
+    "$CHROME" --headless=new --user-data-dir="$prof" --remote-debugging-port=$((port + 1)) about:blank > /dev/null 2>&1 & local cp=$!
+    sleep 3
+    timeout 90 node tests/wasm32/threads/cdp.js "http://127.0.0.1:$port/opfs.html" 15 $((port + 1)) 2>&1 | grep '^OUT ' | sed 's/^OUT //' > "$out"
+    kill $cp $sp; wait $cp $sp 2>/dev/null
+    rm -rf "${prof:?}"
+}
+cp tests/par/c-wasm32-sqlite/filedb.c "$W/"
+printf '#define SQLITE_THREADSAFE 0\n#define SQLITE_OMIT_LOAD_EXTENSION 1\n#include "sqlite3.c"\n#include "filedb.c"\n' > "$W/fall.c"
+mkdir -p "$W/fn" "$W/fw" "$W/fsite"
+cc -O2 -w -o "$W/fnative" "$W/fall.c" && ( cd "$W/fn" && "$W/fnative" > "$W/fnative.out" )
+timeout 1800 "$XC" -q -O2 -A wasm32 -H . -o "$W/fsite/fs.wasm" "$W/fall.c" > "$W/fb" 2>&1 \
+    || { echo "FAIL c-wasm32-sqlite: the file database does not build"; grep -v warning "$W/fb" | head -3; exit 1; }
+( cd "$W/fw" && timeout 60 node "$W/fsite/fs.js" > "$W/fnode.out" 2>&1 )
+cmp -s "$W/fnative.out" "$W/fnode.out" || { echo "FAIL c-wasm32-sqlite: file database under Node"; diff "$W/fnative.out" "$W/fnode.out" | head -4; exit 1; }
+if [ -x "$CHROME" ]; then
+    opfs_run "$W/fsite" fs.js "$W/fpage.out"
+    cmp -s "$W/fnative.out" "$W/fpage.out" || { echo "FAIL c-wasm32-sqlite: file database in Chrome (OPFS)"; diff "$W/fnative.out" "$W/fpage.out" | head -4; exit 1; }
+fi
 echo "--- c-wasm32-sqlite: ok ---"
