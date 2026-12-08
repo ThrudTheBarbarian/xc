@@ -278,7 +278,12 @@ class UXRscJson : Object
         form.formId = doc.indexOfTree(t);
         form.name = t.name;
         UXRscVariant* base = new UXRscVariant();
-        base.klass = (i32)UXR_V_ANY;
+        // The base layout is the desktop's, as a form drawn in Rocks has it, so the loader's chain
+        // (desktop, tablet, phone, any: UXNB-V2 §1) finds it from every device that has no theme of its
+        // own.  A form with a "desktop" theme keeps its base as the any layout under it.
+        Map* th = (Map* ?)f.get(UXRscJson.S((u8*)"themes"));
+        bool ownDesktop = th != (Map*)0 && th.get(UXRscJson.S((u8*)"desktop")) != (Object*)0;
+        base.klass = ownDesktop ? (i32)UXR_V_ANY : (i32)UXR_V_DESKTOP;
         base.tree = t;
         form.variants.add(base);
         doc.forms.add(form);
@@ -867,11 +872,8 @@ class UXRscJson : Object
         }
     static Map* formBack(UXRscDoc* d, UXRscForm* f)
         {
-        UXRscVariant* base = f.find((i32)UXR_V_ANY, (i32)UXR_V_ORIENT_NONE);
-        if (base == (UXRscVariant*)0)
-            {
-            base = f.variantAt((i32)0);
-            }
+        // the base: the first layout (the desktop's, or the any layout under a desktop theme)
+        UXRscVariant* base = f.variantAt((i32)0);
         UXRscTree* t = base.tree;
         Map* m = new Map();
         m.set(UXRscJson.S((u8*)"form"), (Object*)String.withCString(t.name));

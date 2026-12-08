@@ -1,7 +1,8 @@
 #!/bin/sh
 # run_uxrsc.sh -- JSON forms: the placement rules (test_rsclayout), the compiler and its round trip
 # (test_uxrsc: compile, write, read back, decompile, compile again to the same bytes, and the errors),
-# natively and on wasm32; then the uxrsc tool itself on tests/uxrsc/*.rsc.json.  The tree's Foundation
+# natively and on wasm32; a form loaded on the web driver under node and laid out again at its sizes
+# (test_rsc_rules_load); then the uxrsc tool itself on tests/uxrsc/*.rsc.json.  The tree's Foundation
 # (JSONSource) is used: XCC_HOME points at this tree's compiler unless set.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -21,6 +22,13 @@ done
 if command -v node >/dev/null 2>&1; then
     "$xcc" -A wasm32 -I "$here" "$here/test_rsclayout.xc" -o "$work/layoutw" -q
     node "$work/layoutw.js" | grep -q '^PASS' && echo "  ok   the rules on wasm32" || { echo "  FAIL the rules on wasm32"; fail=1; }
+fi
+if command -v node >/dev/null 2>&1; then
+    # loaded on a real driver (the web driver under node): the rules again, at its sizes
+    "$xcc" -A wasm32 -I "$here" "$here/test_rsc_rules_load.xc" -o "$work/load" -q
+    out=$(node --require "$here/ux_web_node.js" "$work/load.js")
+    printf '%s\n' "$out" | grep -E '^(  FAIL|PASS|FAIL)'
+    printf '%s\n' "$out" | grep -q '^PASS' || fail=1
 fi
 for f in "$here"/tests/uxrsc/*.rsc.json; do
     b=$(basename "$f" .rsc.json)

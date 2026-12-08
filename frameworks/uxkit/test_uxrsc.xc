@@ -84,11 +84,11 @@ void main(i32 argc, u8** argv)
         Stdio.printf("FAIL: %d\n", gFails);
         return;
         }
-    ck(d.treeCount() == (i32)2 && d.formCount() == (i32)1, "one form, two trees (any and phone)");
+    ck(d.treeCount() == (i32)2 && d.formCount() == (i32)1, "one form, two trees (desktop and phone)");
     UXRscForm* f = d.formAt((i32)0);
-    UXRscVariant* any = f.find((i32)UXR_V_ANY, (i32)UXR_V_ORIENT_NONE);
+    UXRscVariant* any = f.find((i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE);
     UXRscVariant* phone = f.find((i32)UXR_V_PHONE, (i32)UXR_V_ORIENT_NONE);
-    ck(any != (UXRscVariant*)0 && phone != (UXRscVariant*)0, "the base is the any layout, the theme the phone's");
+    ck(any != (UXRscVariant*)0 && phone != (UXRscVariant*)0, "the base is the desktop layout (as Rocks has it), the theme the phone's");
     UXRscObject* root = any.tree.root;
     ck(root.w == (i32)400 && root.h == (i32)600, "the form's size");
     UXRscObject* title = named(root, (u8*)"title");

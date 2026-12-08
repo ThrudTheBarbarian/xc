@@ -1,0 +1,134 @@
+// test_rsc_rules_load.xc — a JSON form loaded (UXRsc) on a real driver (the web driver, under node):
+// its rules resolved again at load with the platform's sizes — the button's standard height for the
+// form factor and its text's measured width, the platform's spacing — not the reference ones it was
+// compiled at; the phone theme with its own height and its cancel edge to edge; the autoresize masks
+// the rules imply; and the outlet and action reaching the owner.
+#import <Stdio.xc>
+#import "UXWebDriver.xc"
+#import "UXApplication.xc"
+#import "UXRsc.xc"
+#import "UXRscJson.xc"
+#import "UXRscWrite.xc"
+
+i32 gFails = 0;
+void ck(bool ok, u8* what)
+    {
+    Stdio.printf("  %s %s\n", ok ? (u8*)"ok  " : (u8*)"FAIL", what);
+    if (!ok)
+        {
+        gFails = gFails + 1;
+        }
+    }
+class PairingController : Object<UXDesignable>
+    {
+    UXView* scanner;
+    i32 actions;
+    bool setOutlet(u8* name, Object* value)
+        {
+        if (String.withCString(name).equals(String.withCString("scanner")))
+            {
+            scanner = (UXView* ?)value;
+            return scanner != (UXView*)0;
+            }
+        return false;
+        }
+    bool wireAction(u8* name, UXControl* control)
+        {
+        if (String.withCString(name).equals(String.withCString("showCode")))
+            {
+            actions = actions + (i32)1;
+            return true;
+            }
+        return false;
+        }
+    }
+// (UXQRScanner lands with the camera work; the form names it, and this stands in for it)
+class TestScanner : UXView
+    {
+    }
+Object* makeScanner(u8* cls)
+    {
+    if (String.withCString(cls).equals(String.withCString("UXQRScanner")))
+        {
+        return (Object*)new TestScanner();
+        }
+    return (Object*)0;
+    }
+UXView* viewNamed(UXRscInstance* ni, u8* name)
+    {
+    for (u32 i = (u32)0; i < ni.objs.count(); i = i + (u32)1)
+        {
+        UXRscObject* o = (UXRscObject* ?)ni.objs.get(i);
+        if (o.name != (u8*)0 && String.withCString(o.name).equals(String.withCString(name)))
+            {
+            return (UXView* ?)ni.views.get(i);
+            }
+        }
+    return (UXView*)0;
+    }
+bool frame(UXView* v, i32 x, i32 y, i32 w, i32 h, u8* what)
+    {
+    if (v == (UXView*)0)
+        {
+        return false;
+        }
+    UXRect f = v.frame();
+    bool ok = (i32)f.x == x && (i32)f.y == y && (i32)f.w == w && (i32)f.h == h;
+    if (!ok)
+        {
+        Stdio.printf("    (%s is %d,%d %dx%d, wanted %d,%d %dx%d)\n", what, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h, x, y, w, h);
+        }
+    return ok;
+    }
+void main(void)
+    {
+    UXWebDriver* wd = new UXWebDriver();
+    gDriver = wd;
+    i32 sw = (i32)0;
+    i32 sh = (i32)0;
+    gDriver.boot(&sw, &sh);
+    UXRsc.registerViewFactory((pointer)&makeScanner);
+    UXRscJson* c = new UXRscJson();
+    ck(c.compile(String.withCString("// The pairing screen (e3mail): read the other device's code, or show yours instead.\n{\n  \"uxrsc\": 1,\n  \"forms\": [\n    {\n      \"form\": \"Pairing\",\n      \"owner\": \"PairingController\",\n      \"width\": 400,\n      \"height\": 600,\n      \"views\": [\n        { \"id\": \"title\", \"class\": \"UXLabel\", \"text\": \"Pair a device\", \"top\": 20, \"left\": 20, \"right\": 20 },\n        {\n          \"id\": \"scanner\", \"class\": \"UXQRScanner\",\n          \"below\": \"title\", \"gap\": \"standard\", \"left\": 20, \"right\": 20,\n          \"bottom\": { \"above\": \"cancel\" }, \"minHeight\": 240,\n        },\n        { \"id\": \"cancel\", \"class\": \"UXButton\", \"text\": \"Show my code instead\", \"bottom\": 20, \"centreX\": true, \"action\": \"showCode\" },\n      ],\n      \"outlets\": { \"scanner\": \"scanner\" },\n      \"themes\": {\n        // full width on a phone\n        \"phone\": { \"cancel\": { \"left\": 0, \"right\": 0, \"centreX\": null } },\n      },\n    },\n  ],\n}\n"), String.withCString("pairing.rsc.json")), "the pairing form compiles");
+    Data* bytes = UXRscWriter.write(c.doc);
+    UXRscDoc* doc = UXRscReader.read(bytes.bytes(), (i32)bytes.length());
+    // the desktop: no desktop theme, so the any layout
+    PairingController* owner = new PairingController();
+    UXRscInstance* ni = UXRsc.loadDocAs(doc, (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE, (UXDesignable*)owner, (UXView*)0);
+    ck(ni != (UXRscInstance*)0, "the form loads");
+    i32 rs = UXMetrics.rowSpacingFor((i32)UX_FORM_DESKTOP);
+    i32 bh = UXMetrics.stdHeightFor((i32)UXKindButton, (i32)UX_FORM_DESKTOP);
+    i32 lh = UXMetrics.stdHeightFor((i32)UXKindLabel, (i32)UX_FORM_DESKTOP);
+    i32 tw = gDriver.textWidth((u8*)"Show my code instead", (i32)13) + (i32)32;
+    i32 bw = tw > UXMetrics.minWidthFor((i32)UXKindButton, (i32)UX_FORM_DESKTOP) ? tw : UXMetrics.minWidthFor((i32)UXKindButton, (i32)UX_FORM_DESKTOP);
+    Stdio.printf("  (desktop: row spacing %d, button %dx%d, label height %d)\n", rs, bw, bh, lh);
+    UXView* title = viewNamed(ni, (u8*)"title");
+    UXView* scanner = viewNamed(ni, (u8*)"scanner");
+    UXView* cancel = viewNamed(ni, (u8*)"cancel");
+    ck(frame(title, (i32)20, (i32)20, (i32)360, lh, (u8*)"title"), "title: the platform's label height");
+    ck(frame(cancel, (i32)200 - bw / (i32)2, (i32)600 - (i32)20 - bh, bw, bh, (u8*)"cancel"), "cancel: its text's measured width, the platform's button height, centred");
+    ck(frame(scanner, (i32)20, (i32)20 + lh + rs, (i32)360, (i32)600 - (i32)20 - bh - rs - ((i32)20 + lh + rs), (u8*)"scanner"),
+       "scanner: between them by the platform's spacing");
+    ck(owner.scanner == scanner && owner.actions == (i32)1, "the outlet and the action reach the owner");
+    ck(scanner != (UXView*)0 && scanner.className().equals(String.withCString("TestScanner")), "the scanner is made by the app's factory for the class the form names");
+    ck(title.autoresizeMask == ((i32)UX_ANCHOR_LEFT | (i32)UX_ANCHOR_RIGHT | (i32)UX_ANCHOR_TOP), "title stretches with the window, kept at the top");
+    ck(cancel.autoresizeMask == (i32)UX_ANCHOR_BOTTOM, "cancel keeps to the bottom (centred: neither side)");
+    ck((scanner.autoresizeMask & ((i32)UX_ANCHOR_TOP | (i32)UX_ANCHOR_BOTTOM | (i32)UX_ANCHOR_LEFT | (i32)UX_ANCHOR_RIGHT)) ==
+           ((i32)UX_ANCHOR_TOP | (i32)UX_ANCHOR_BOTTOM | (i32)UX_ANCHOR_LEFT | (i32)UX_ANCHOR_RIGHT),
+       "scanner grows both ways");
+    // the phone: its theme, its own sizes
+    PairingController* o2 = new PairingController();
+    UXRscInstance* np = UXRsc.loadDocAs(doc, (i32)0, (i32)UXR_V_PHONE, (i32)UXR_V_ORIENT_NONE, (UXDesignable*)o2, (UXView*)0);
+    ck(np != (UXRscInstance*)0 && np.klass == (i32)UXR_V_PHONE, "the phone theme loads");
+    i32 pbh = UXMetrics.stdHeightFor((i32)UXKindButton, (i32)UX_FORM_DESKTOP);
+    UXView* pc = viewNamed(np, (u8*)"cancel");
+    ck(frame(pc, (i32)0, (i32)600 - (i32)20 - pbh, (i32)400, pbh, (u8*)"phone cancel"), "phone: cancel edge to edge");
+    if (gFails == (i32)0)
+        {
+        Stdio.printf("PASS: JSON forms laid out at load\n");
+        }
+    else
+        {
+        Stdio.printf("FAIL: %d check(s)\n", gFails);
+        }
+    }

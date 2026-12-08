@@ -39,6 +39,10 @@
 #import "UXRscModel.xc"
 #import "UXRscRead.xc"
 #import "UXRscV2.xc"
+#import "UXRscLayout.xc"
+#import "UXMetrics.xc"
+#import "UXTextLayout.xc"
+#import "JSON.xc"
 
 // An rsc file instantiates app objects BY CLASS NAME: custom view subclasses (for a named G_USERDEF) and
 // non-view top-level objects (controllers, formatters).  Each MODULE that owns designable classes
@@ -687,6 +691,10 @@ class UXRsc
             UXRsc.build(doc, ni, order, treeIndex, t.root.childAt(i), rv, (i32)0, (i32)0);
             }
 
+        // a form written in JSON (uxrsc) carries its placement rules: lay it out again by them, with
+        // this platform's control sizes and spacing rather than the reference ones it was compiled at
+        UXRsc.applyRules(doc, ni, (i32)UXRscConnection.themeBit(gotClass, gotOrient));
+
         // top-level objects: the document's, made on every load
         for (u32 i = (u32)0; i < doc.topObjects.count(); i = i + (u32)1)
             {
@@ -1264,4 +1272,168 @@ class UXRsc
             }
         return (u8*)"";
         }
+    
+    // ---- JSON forms: the placement rules at load --------------------------------------------------
+    // Each view with a "layout" attribute (its rules, as JSON: UXRSC-JSON.md §3) is placed by them,
+    // against this platform's natural sizes (UXMetrics' standard heights and minimum widths, the
+    // text's real width) and spacing scale, and given the autoresize mask its rules imply so a resize
+    // keeps it in place.  A form with no rules (drawn in Rocks) keeps its frames.
+    static void applyRules(UXRscDoc* doc, UXRscInstance* ni, i32 themeBit)
+        {
+        if (ni.tree == (UXRscTree*)0 || ni.root == (UXView*)0)
+            {
+            return;
+            }
+        UXRscLayoutItem* root = new UXRscLayoutItem();
+        UXRect rf = ni.root.frame();
+        root.w = (i32)rf.w;
+        root.h = (i32)rf.h;
+        Array<UXView>* placed = new Array(); // parallel to the items made, for the frames after
+        Array<UXRscLayoutItem>* made = new Array();
+        bool any = UXRsc.ruleItems(doc, ni, themeBit, ni.tree.root, root, placed, made);
+        if (!any)
+            {
+            return;
+            }
+        UXRscLayout* l = new UXRscLayout();
+        i32 ff = gDriver.formFactorClass();
+        l.metrics.standard = UXMetrics.rowSpacingFor(ff);
+        l.metrics.small = l.metrics.standard / (i32)2;
+        l.metrics.large = UXMetrics.gutterFor(ff) + l.metrics.standard;
+        l.measure(root);
+        l.layout(root);
+        for (u32 i = (u32)0; i < made.count(); i = i + (u32)1)
+            {
+            UXRscLayoutItem* it = (UXRscLayoutItem* ?)made.get(i);
+            UXView* v = (UXView* ?)placed.get(i);
+            v.setFrame(UXGeom.make((i16)it.x, (i16)it.y, (i16)it.w, (i16)it.h));
+            if (it.hidden)
+                {
+                v.setHidden(true);
+                }
+            v.setAutoresizeMask(UXRsc.maskFromRules(it.rules));
+            }
+        }
+    static i32 viewIndex(UXRscInstance* ni, UXRscObject* o)
+        {
+        for (u32 i = (u32)0; i < ni.objs.count(); i = i + (u32)1)
+            {
+            if ((UXRscObject* ?)ni.objs.get(i) == o)
+                {
+                return (i32)i;
+                }
+            }
+        return (i32)-1;
+        }
+    // The layout items for `parent`'s children (and theirs): true when any had rules.
+    static bool ruleItems(UXRscDoc* doc, UXRscInstance* ni, i32 themeBit, UXRscObject* parent, UXRscLayoutItem* into,
+                          Array<UXView>* placed, Array<UXRscLayoutItem>* made)
+        {
+        bool any = false;
+        for (i32 i = (i32)0; i < parent.childCount(); i = i + (i32)1)
+            {
+            UXRscObject* o = parent.childAt(i);
+            i32 vi = UXRsc.viewIndex(ni, o);
+            UXView* v = vi >= (i32)0 ? (UXView* ?)ni.views.get((u32)vi) : (UXView*)0;
+            u8* lay = doc.attrIn(ni.formId, o.logicalId, themeBit, (u8*)"layout");
+            if (v == (UXView*)0 || lay == (u8*)0)
+                {
+                continue;
+                }
+            Map* rules = (Map*)0;
+            try
+                {
+                rules = (Map* ?)JSON.parse(String.withCString(lay));
+                }
+            catch (JSONError e)
+                {
+                rules = (Map*)0;
+                }
+            if (rules == (Map*)0)
+                {
+                continue;
+                }
+            any = true;
+            UXRscLayoutItem* it = new UXRscLayoutItem();
+            it.id = String.withCString(o.name != (u8*)0 ? o.name : (u8*)"");
+            it.cls = String.withCString(v.className().cString());
+            it.rules = rules;
+            Number* hid = (Number* ?)rules.get(String.withCString("hidden"));
+            it.hidden = hid != (Number*)0 && hid.asBool();
+            UXRsc.naturalSize(v, o, &it.natW, &it.natH);
+            into.children.add(it);
+            placed.add(v);
+            made.add(it);
+            UXRsc.ruleItems(doc, ni, themeBit, o, it, placed, made);
+            }
+        return any;
+        }
+    // A control's natural size on this platform: its kind's standard height, and the wider of its
+    // minimum width and its text (with the control's padding).  A view of no standard kind keeps the
+    // size it was compiled at.
+    static void naturalSize(UXView* v, UXRscObject* o, i32* w, i32* h)
+        {
+        i32 kind = (i32)v.kind();
+        *w = o.w > (i32)0 ? o.w : (i32)100;
+        *h = o.h > (i32)0 ? o.h : (i32)28;
+        if (kind == (i32)UXKindView || kind == (i32)UXKindBox)
+            {
+            return;
+            }
+        u8* text = UXRsc.textOf(o);
+        i32 tw = text != (u8*)0 && text[0] != (u8)0 ? gDriver.textWidth(text, (i32)13) : (i32)0;
+        i32 pad = (i32)0;
+        if (kind == (i32)UXKindButton || kind == (i32)UXKindPopup)
+            {
+            pad = (i32)32;
+            }
+        else if (kind == (i32)UXKindCheckbox || kind == (i32)UXKindRadio)
+            {
+            pad = (i32)24;
+            }
+        i32 minW = kind == (i32)UXKindLabel ? (i32)0 : UXMetrics.minWidth(kind);
+        *w = tw + pad > minW ? tw + pad : minW;
+        *h = UXMetrics.stdHeight(kind);
+        }
+    // The autoresize mask a view's rules imply: an edge given is an edge kept.
+    static i32 maskFromRules(Map* r)
+        {
+        i32 m = (i32)0;
+        bool l = r.get(String.withCString("left")) != (Object*)0 || r.get(String.withCString("rightOf")) != (Object*)0 ||
+                 r.get(String.withCString("alignLeft")) != (Object*)0;
+        bool rt = r.get(String.withCString("right")) != (Object*)0 || r.get(String.withCString("leftOf")) != (Object*)0 ||
+                  r.get(String.withCString("alignRight")) != (Object*)0;
+        bool t = r.get(String.withCString("top")) != (Object*)0 || r.get(String.withCString("below")) != (Object*)0 ||
+                 r.get(String.withCString("alignTop")) != (Object*)0;
+        bool b = r.get(String.withCString("bottom")) != (Object*)0 || r.get(String.withCString("above")) != (Object*)0 ||
+                 r.get(String.withCString("alignBottom")) != (Object*)0;
+        String* wv = (String* ?)r.get(String.withCString("width"));
+        String* hv = (String* ?)r.get(String.withCString("height"));
+        if (l || (!rt && r.get(String.withCString("centreX")) == (Object*)0))
+            {
+            m = m | (i32)UX_ANCHOR_LEFT;
+            }
+        if (rt)
+            {
+            m = m | (i32)UX_ANCHOR_RIGHT;
+            }
+        if (t || (!b && r.get(String.withCString("centreY")) == (Object*)0))
+            {
+            m = m | (i32)UX_ANCHOR_TOP;
+            }
+        if (b)
+            {
+            m = m | (i32)UX_ANCHOR_BOTTOM;
+            }
+        if (wv != (String*)0 && wv.equals(String.withCString("fill")))
+            {
+            m = m | (i32)UX_FLEX_WIDTH;
+            }
+        if (hv != (String*)0 && hv.equals(String.withCString("fill")))
+            {
+            m = m | (i32)UX_FLEX_HEIGHT;
+            }
+        return m;
+        }
     }
+
