@@ -2598,10 +2598,10 @@ static const NSUInteger kArm9VaForwardWords = 16;
             [out appendString:@"\tldrh\tr1, [r0, #-2]\n\tcmp\tr1, #0\n"];
             [out appendFormat:@"\tbeq\t.L_arc_%lu\n", (unsigned long)n];
             [out appendFormat:@"\tcmp\tr1, #0xC000\n\tldreq\tr1, [r0, #-8]\n\tsubeq\tr0, r0, r1\n\tbeq\t.L_arc_%lug\n", (unsigned long)n];
-            // The count saturates at 0xFFFF rather than wrapping to 0, which
-            // would free the object while it is still referenced (bug 261).
-            // The add is 32-bit, so 0xFFFF + 1 is 0x10000 and the store is
-            // skipped.
+            // The count saturates at 0xBFFF rather than wrapping to 0 (bug
+            // 261): the add is 32-bit, and a result of 0xC000 or more skips the
+            // store, so a real count never reads as a forward and the immortal
+            // 0xFFFF is left alone. As the port.
             if (sArm9ThreadSafeARC)
                 {
                 // Exclusive-monitor retry loop: LDREXH tags the address,
@@ -2616,16 +2616,16 @@ static const NSUInteger kArm9VaForwardWords = 16;
                 // are held to byte-identical output.
                 NSUInteger rl = sArcLabel++;
                 [out appendFormat:@"\tsub\tr3, r0, #2\n.L_arc_%lu:\n", (unsigned long)rl];
-                [out appendString:@"\tldrexh\tr1, [r3]\n\tadd\tr1, r1, #1\n\tcmp\tr1, #0x10000\n"];
-                [out appendFormat:@"\tbeq\t.L_arc_%lu\n", (unsigned long)n];
+                [out appendString:@"\tldrexh\tr1, [r3]\n\tadd\tr1, r1, #1\n\tcmp\tr1, #0xC000\n"];
+                [out appendFormat:@"\tbhs\t.L_arc_%lu\n", (unsigned long)n];
                 [out appendString:@"\tstrexh\tr2, r1, [r3]\n"];
                 [out appendFormat:@"\tcmp\tr2, #0\n\tbne\t.L_arc_%lu\n", (unsigned long)rl];
                 }
             else
                 {
                 // r1 still holds the count the zero test just read.
-                [out appendString:@"\tadd\tr1, r1, #1\n\tcmp\tr1, #0x10000\n"];
-                [out appendFormat:@"\tbeq\t.L_arc_%lu\n", (unsigned long)n];
+                [out appendString:@"\tadd\tr1, r1, #1\n\tcmp\tr1, #0xC000\n"];
+                [out appendFormat:@"\tbhs\t.L_arc_%lu\n", (unsigned long)n];
                 [out appendString:@"\tstrh\tr1, [r0, #-2]\n"];
                 }
             [out appendFormat:@".L_arc_%lu:\n", (unsigned long)n];
@@ -2647,7 +2647,9 @@ static const NSUInteger kArm9VaForwardWords = 16;
             // A saturated count (0xFFFF) is left alone: once retain stopped
             // counting, the true number of references is unknown, so the
             // object is leaked rather than freed while it may still be in use
-            // (bug 261). The plain path reads it sign-extended, so 0xFFFF is -1.
+            // (bug 261). Any count of 0xBFFF or more (count + 1 >= 0xC000) is not counted: a
+        // saturated or immortal one is left alone, as retain leaves it. The
+        // plain path tests the count the forward test read.
             if (sArm9ThreadSafeARC)
                 {
                 // Same monitor loop, decrementing. The "was I the last
@@ -2656,8 +2658,8 @@ static const NSUInteger kArm9VaForwardWords = 16;
                 // threads re-reading a zero would both call dealloc.
                 NSUInteger rl = sArcLabel++;
                 [out appendFormat:@"\tsub\tr3, r0, #2\n.L_arc_%lu:\n", (unsigned long)rl];
-                [out appendString:@"\tldrexh\tr1, [r3]\n\tadd\tr2, r1, #1\n\tcmp\tr2, #0x10000\n"];
-                [out appendFormat:@"\tbeq\t.L_arc_%lu\n", (unsigned long)n];
+                [out appendString:@"\tldrexh\tr1, [r3]\n\tadd\tr2, r1, #1\n\tcmp\tr2, #0xC000\n"];
+                [out appendFormat:@"\tbhs\t.L_arc_%lu\n", (unsigned long)n];
                 [out appendString:@"\tsub\tr1, r1, #1\n\tstrexh\tr2, r1, [r3]\n"];
                 [out appendFormat:@"\tcmp\tr2, #0\n\tbne\t.L_arc_%lu\n", (unsigned long)rl];
                 [out appendString:@"\tdmb\tish\n"]; // acquire before the destructor reads
@@ -2665,8 +2667,8 @@ static const NSUInteger kArm9VaForwardWords = 16;
                 }
             else
                 {
-                [out appendString:@"\tldrsh\tr1, [r0, #-2]\n\tcmn\tr1, #1\n"];
-                [out appendFormat:@"\tbeq\t.L_arc_%lu\n", (unsigned long)n];
+                [out appendString:@"\tadd\tr2, r1, #1\n\tcmp\tr2, #0xC000\n"];
+                [out appendFormat:@"\tbhs\t.L_arc_%lu\n", (unsigned long)n];
                 [out appendString:@"\tsubs\tr1, r1, #1\n\tstrh\tr1, [r0, #-2]\n"];
                 [out appendFormat:@"\tbne\t.L_arc_%lu\n", (unsigned long)n];
                 }

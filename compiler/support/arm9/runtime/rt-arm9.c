@@ -139,7 +139,8 @@ void _xtc_dealloc(void* o)
    owner (#636). The count here is 16 bits at -2, so the header is: the
    distance back to the owner in bytes, u32 at -8; a u16 at -4 unused; and at
    -2 the marker 0xC000 exactly: not a dying count (0x8000), nor an immortal
-   one (0xFFFF, a global instance's), and a live one never gets that far.
+   one (0xFFFF, a global instance's), and a live one never gets that far:
+   retain and release stop counting at 0xBFFF (saturated, bug 261).
    The owner is the enclosing instance (which may forward again: a chain) or
    the array block. The inline retain and release send such a count here,
    and the outermost owner is retained or released. As rt.c, in this
@@ -173,15 +174,17 @@ void _xtc_fwd_init_n(void* first, uint64_t count, uint64_t stride, void* owner)
 void _xtc_retain_fwd(void* p)
     {
     uint16_t* rc = (uint16_t*)(xt_fwd_owner((uint8_t*)p) - 2);
-    if (__atomic_load_n(rc, __ATOMIC_RELAXED) == 0)
-        return;   /* dying: as the inline retain */
+    uint16_t c = __atomic_load_n(rc, __ATOMIC_RELAXED);
+    if (c == 0 || c >= 0xBFFFu)
+        return;   /* dying, saturated or immortal: as the inline retain */
     __atomic_fetch_add(rc, 1, __ATOMIC_RELEASE);
     }
 void _xtc_release_fwd(void* p)
     {
     uint8_t* o = xt_fwd_owner((uint8_t*)p);
     uint16_t* rc = (uint16_t*)(o - 2);
-    if (__atomic_load_n(rc, __ATOMIC_RELAXED) == 0)
+    uint16_t c = __atomic_load_n(rc, __ATOMIC_RELAXED);
+    if (c == 0 || c >= 0xBFFFu)
         return;
     if (__atomic_fetch_sub(rc, 1, __ATOMIC_ACQ_REL) == 1)
         _xtc_dealloc(o);

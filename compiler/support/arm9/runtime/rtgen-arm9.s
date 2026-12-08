@@ -355,29 +355,32 @@ _xtc_retain_fwd:
 	@ link register save eliminated.
 	mov	r3, #256
 	b	.L83
-.L91:
+.L88:
 	ldr	r2, [r0, #-8]
 	subs	r3, r3, #1
 	sub	r0, r0, r2
-	beq	.L90
+	beq	.L87
 .L83:
 	ldrh	r2, [r0, #-2]
 	sub	r1, r0, #2
 	cmp	r2, #49152
-	beq	.L91
+	beq	.L88
 .L82:
 	ldrh	r3, [r1]
-	cmp	r3, #0
-	bxeq	lr
+	movw	r2, #49149
+	sub	r3, r3, #1
+	uxth	r3, r3
+	cmp	r3, r2
+	bxhi	lr
 	dmb	ish
-.L89:
+.L86:
 	ldrexh	r3, [r1]
 	add	r3, r3, #1
 	strexh	r2, r3, [r1]
 	cmp	r2, #0
 	bxeq	lr
-	b	.L89
-.L90:
+	b	.L86
+.L87:
 	sub	r1, r0, #2
 	b	.L82
 	.size	_xtc_retain_fwd, .-_xtc_retain_fwd
@@ -391,36 +394,39 @@ _xtc_release_fwd:
 	@ frame_needed = 0, uses_anonymous_args = 0
 	@ link register save eliminated.
 	mov	r3, #256
-	b	.L94
-.L101:
+	b	.L91
+.L98:
 	ldr	r2, [r0, #-8]
 	subs	r3, r3, #1
 	sub	r0, r0, r2
-	beq	.L100
-.L94:
+	beq	.L97
+.L91:
 	ldrh	r2, [r0, #-2]
 	sub	r1, r0, #2
 	cmp	r2, #49152
-	beq	.L101
-.L93:
+	beq	.L98
+.L90:
 	ldrh	r3, [r1]
-	cmp	r3, #0
-	bxeq	lr
+	movw	r2, #49149
+	sub	r3, r3, #1
+	uxth	r3, r3
+	cmp	r3, r2
+	bxhi	lr
 	dmb	ish
-.L99:
+.L96:
 	ldrexh	r3, [r1]
 	sub	r2, r3, #1
 	strexh	ip, r2, [r1]
 	cmp	ip, #0
-	bne	.L99
+	bne	.L96
 	uxth	r3, r3
 	dmb	ish
 	cmp	r3, #1
 	bxne	lr
 	b	_xtc_dealloc
-.L100:
+.L97:
 	sub	r1, r0, #2
-	b	.L93
+	b	.L90
 	.size	_xtc_release_fwd, .-_xtc_release_fwd
 	.align	2
 	.global	_xtc_bank
@@ -431,10 +437,10 @@ _xtc_bank:
 	@ args = 0, pretend = 0, frame = 0
 	@ frame_needed = 0, uses_anonymous_args = 0
 	cmp	r0, #1
-	bhi	.L105
+	bhi	.L102
 	push	{r4, r5, r6, lr}
 	add	r4, r1, r0, lsl #8
-	ldr	r5, .L110
+	ldr	r5, .L107
 	ldr	r0, [r5, r4, lsl #2]
 	cmp	r0, #0
 	popne	{r4, r5, r6, pc}
@@ -443,12 +449,12 @@ _xtc_bank:
 	bl	calloc
 	str	r0, [r5, r4, lsl #2]
 	pop	{r4, r5, r6, pc}
-.L105:
+.L102:
 	mov	r0, #0
 	bx	lr
-.L111:
+.L108:
 	.align	2
-.L110:
+.L107:
 	.word	.LANCHOR0
 	.size	_xtc_bank, .-_xtc_bank
 	.bss

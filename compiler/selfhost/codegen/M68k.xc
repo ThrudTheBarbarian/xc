@@ -1727,16 +1727,17 @@ class M68k
         // held inside another, or an array element, whose header holds the
         // distance back at -8. a0 becomes the owner and the tests run again on
         // its count. As the reference.
+        // A count of $BFFF or more is not counted: $C000 is a forward, and
+        // the count saturates at $BFFF rather than wrapping to 0, which would
+        // free the object while it is still referenced (bug 261). Saturating
+        // below $C000 keeps a real count from ever reading as a forward
+        // ($FFFF, immortal, is left alone the same way).
         _out.appendFormat(".Lrtg%lu:\n", lbl);
         _out.appendCString("\tmove.w\t-2(a0),d1\n");
         _out.appendFormat("\tbeq\t.Lrt%lu\n", lbl);
-        _out.appendFormat("\tcmp.w\t#$C000,d1\n\tbne.s\t.Lrtc%lu\n\tsuba.l\t-8(a0),a0\n\tbra.s\t.Lrtg%lu\n.Lrtc%lu:\n", lbl, lbl, lbl);
-        // The count saturates at $FFFF rather than wrapping to 0, which would
-        // free the object while it is still referenced (bug 261): an addq that
-        // carries out of $FFFF leaves zero, and the store is skipped.
-        _out.appendCString("\taddq.w\t#1,d1\n");
-        _out.appendFormat("\tbeq\t.Lrt%lu\n", lbl);
-        _out.appendCString("\tmove.w\td1,-2(a0)\n");
+        _out.appendFormat("\tcmp.w\t#$BFFF,d1\n\tbcc.s\t.Lrtc%lu\n", lbl);
+        _out.appendCString("\taddq.w\t#1,d1\n\tmove.w\td1,-2(a0)\n");
+        _out.appendFormat("\tbra.s\t.Lrt%lu\n.Lrtc%lu:\n\tcmp.w\t#$C000,d1\n\tbne.s\t.Lrt%lu\n\tsuba.l\t-8(a0),a0\n\tbra.s\t.Lrtg%lu\n", lbl, lbl, lbl, lbl);
         _out.appendFormat(".Lrt%lu:\n", lbl);
         }
 
@@ -1757,14 +1758,15 @@ class M68k
         // leaked rather than freed while it may still be in use (bug 261).
         // A forwarding count (#636): a0 becomes the owner and the test runs
         // again, so the owner is released. As the reference.
+        // $BFFF and above are not counted (see emitRetain): $C000 forwards,
+        // and a saturated or immortal count is left alone.
         _out.appendFormat(".Lrlg%lu:\n", lbl);
         _out.appendCString("\tmove.w\t-2(a0),d1\n");
-        _out.appendFormat("\tcmp.w\t#$C000,d1\n\tbne.s\t.Lrlc%lu\n\tsuba.l\t-8(a0),a0\n\tbra.s\t.Lrlg%lu\n.Lrlc%lu:\n", lbl, lbl, lbl);
-        _out.appendCString("\tcmp.w\t#$FFFF,d1\n");
-        _out.appendFormat("\tbeq\t.Lrl%lu\n", lbl);
+        _out.appendFormat("\tcmp.w\t#$BFFF,d1\n\tbcc.s\t.Lrlc%lu\n", lbl);
         _out.appendCString("\tsubq.w\t#1,d1\n\tmove.w\td1,-2(a0)\n");
         _out.appendFormat("\tbne\t.Lrl%lu\n", lbl);
         _out.appendCString("\tmove.l\ta0,-(sp)\n\tjsr\t_xtc_dealloc\n\taddq.l\t#4,sp\n");
+        _out.appendFormat("\tbra.s\t.Lrl%lu\n.Lrlc%lu:\n\tcmp.w\t#$C000,d1\n\tbne.s\t.Lrl%lu\n\tsuba.l\t-8(a0),a0\n\tbra.s\t.Lrlg%lu\n", lbl, lbl, lbl, lbl);
         _out.appendFormat(".Lrl%lu:\n", lbl);
         }
 
@@ -4610,7 +4612,7 @@ class M68k
         bool usesFwd = usesHelper(String.withCString("_xtc_fwd_init")) || usesHelper(String.withCString("_xtc_fwd_init_n"))
                        || usesHelper(String.withCString("_xtc_retain_fwd")) || usesHelper(String.withCString("_xtc_release_fwd"));
         if (usesFwd)
-            _out.appendCString("; runtime: forward headers (#636). An instance held inside another, or an\n; element of an array of instances, has an 8-byte header: the distance back to\n; its owner (u32 at -8), and $C000C000 (so $C000 exactly where the u16 count is)\n; (u16 at -2; a dying count is $8000, an immortal one $FFFF). A chain may follow.\n\t.globl\t_xtc_fwd_init\n_xtc_fwd_init:\n\tmove.l\t4(sp),a0\n\tmove.l\ta0,d0\n\tsub.l\t8(sp),d0\n\tmove.l\td0,-8(a0)\n\tmove.l\t#$C000C000,-4(a0)\n\trts\n\t.globl\t_xtc_fwd_init_n\n_xtc_fwd_init_n:\n\tmove.l\td2,-(sp)\n\tmove.l\t8(sp),a0\n\tmove.l\t16(sp),d1\n\tmove.l\t24(sp),d2\n\tmove.l\t28(sp),a1\n.xfi_l:\n\ttst.l\td1\n\tbeq.s\t.xfi_x\n\tmove.l\ta0,d0\n\tsub.l\ta1,d0\n\tmove.l\td0,-8(a0)\n\tmove.l\t#$C000C000,-4(a0)\n\tadda.l\td2,a0\n\tsubq.l\t#1,d1\n\tbra.s\t.xfi_l\n.xfi_x:\n\tmove.l\t(sp)+,d2\n\trts\n\t.globl\t_xtc_retain_fwd\n_xtc_retain_fwd:\n\tmove.l\t4(sp),a0\n\tjsr\t__xtc_fwd_walk\n\ttst.w\t-2(a0)\n\tbeq.s\t.xfr_x\n\taddq.w\t#1,-2(a0)\n.xfr_x:\n\trts\n\t.globl\t_xtc_release_fwd\n_xtc_release_fwd:\n\tmove.l\t4(sp),a0\n\tjsr\t__xtc_fwd_walk\n\ttst.w\t-2(a0)\n\tbeq.s\t.xfq_x\n\tsubq.w\t#1,-2(a0)\n\tbne.s\t.xfq_x\n\tmove.l\ta0,-(sp)\n\tjsr\t_xtc_dealloc\n\taddq.l\t#4,sp\n.xfq_x:\n\trts\n");
+            _out.appendCString("; runtime: forward headers (#636). An instance held inside another, or an\n; element of an array of instances, has an 8-byte header: the distance back to\n; its owner (u32 at -8), and $C000C000 (so $C000 exactly where the u16 count is)\n; (u16 at -2; a dying count is $8000, an immortal one $FFFF). A chain may follow.\n\t.globl\t_xtc_fwd_init\n_xtc_fwd_init:\n\tmove.l\t4(sp),a0\n\tmove.l\ta0,d0\n\tsub.l\t8(sp),d0\n\tmove.l\td0,-8(a0)\n\tmove.l\t#$C000C000,-4(a0)\n\trts\n\t.globl\t_xtc_fwd_init_n\n_xtc_fwd_init_n:\n\tmove.l\td2,-(sp)\n\tmove.l\t8(sp),a0\n\tmove.l\t16(sp),d1\n\tmove.l\t24(sp),d2\n\tmove.l\t28(sp),a1\n.xfi_l:\n\ttst.l\td1\n\tbeq.s\t.xfi_x\n\tmove.l\ta0,d0\n\tsub.l\ta1,d0\n\tmove.l\td0,-8(a0)\n\tmove.l\t#$C000C000,-4(a0)\n\tadda.l\td2,a0\n\tsubq.l\t#1,d1\n\tbra.s\t.xfi_l\n.xfi_x:\n\tmove.l\t(sp)+,d2\n\trts\n\t.globl\t_xtc_retain_fwd\n_xtc_retain_fwd:\n\tmove.l\t4(sp),a0\n\tjsr\t__xtc_fwd_walk\n\tmove.w\t-2(a0),d1\n\tbeq.s\t.xfr_x\n\tcmp.w\t#$BFFF,d1\n\tbcc.s\t.xfr_x\n\taddq.w\t#1,-2(a0)\n.xfr_x:\n\trts\n\t.globl\t_xtc_release_fwd\n_xtc_release_fwd:\n\tmove.l\t4(sp),a0\n\tjsr\t__xtc_fwd_walk\n\tmove.w\t-2(a0),d1\n\tbeq.s\t.xfq_x\n\tcmp.w\t#$BFFF,d1\n\tbcc.s\t.xfq_x\n\tsubq.w\t#1,-2(a0)\n\tbne.s\t.xfq_x\n\tmove.l\ta0,-(sp)\n\tjsr\t_xtc_dealloc\n\taddq.l\t#4,sp\n.xfq_x:\n\trts\n");
         if (usesFwd || usesWeak)
             _out.appendCString("; runtime: __xtc_fwd_walk: a0 -> the outermost owner of a0 (itself unless its\n; count is a forward). Uses d1 only, so a weak registration keeps d0.\n\t.globl\t__xtc_fwd_walk\n__xtc_fwd_walk:\n.xfw_l:\n\tmove.w\t-2(a0),d1\n\tcmp.w\t#$C000,d1\n\tbne.s\t.xfw_x\n\tsuba.l\t-8(a0),a0\n\tbra.s\t.xfw_l\n.xfw_x:\n\trts\n\n");
         if (usesHelper(String.withCString("_xtc_dealloc")))

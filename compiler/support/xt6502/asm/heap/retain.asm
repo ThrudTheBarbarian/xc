@@ -36,7 +36,7 @@
 ; ─────────────────────────────────────────────────────────────────────
 ; _obj_retain — increment 16-bit refcount for block at A=lo / X=hi / Y=bank.
 ;
-; Saturates at $FFFF so pathological retain loops don't wrap the count
+; Saturates at $BFFF so pathological retain loops don't wrap the count
 ; back through 0 and trigger a spurious free. Preserves nothing.
 ; ─────────────────────────────────────────────────────────────────────
 _obj_retain:
@@ -109,17 +109,19 @@ _or_live:
     ORA ({{zp.tmp}}),Y             ; | hi
     BEQ _or_done                   ; count == 0 → dying, leave it alone
 
-    ; Saturation check. If hi != $FF the count can never wrap; skip
-    ; straight to the increment. Otherwise read lo too — both bytes
-    ; $FF means the counter is already saturated and we leave it alone.
+    ; Saturation check. The count saturates at $BFFF, below $C000, so a
+    ; real count never reads as a forward (#636). A hi byte below $BF can
+    ; never reach it; skip straight to the increment. A hi byte above $BF
+    ; (the immortal $FFFF) is left alone, and so is $BFFF itself.
     LDY #$01
     LDA ({{zp.tmp}}),Y
-    CMP #$FF
-    BNE _or_inc
-    LDY #$00
+    CMP #$BF
+    BCC _or_inc                    ; hi < $BF
+    BNE _or_done                   ; hi > $BF: immortal, leave it
+    DEY
     LDA ({{zp.tmp}}),Y
     CMP #$FF
-    BEQ _or_done                   ; saturated at $FFFF
+    BEQ _or_done                   ; saturated at $BFFF
 
 _or_inc:
     ; 16-bit increment through (tmp),Y.
@@ -146,7 +148,7 @@ _or_done:
 ;   Carry clear → block still has live references, or the input was
 ;                 null, or the stored count was already 0 (guard
 ;                 against double-release), or it was saturated at
-;                 $FFFF: caller takes no action.
+;                 $BFFF (or immortal, $FFFF): caller takes no action.
 ;
 ; The payload pointer + bank are preserved in A/X/Y across the call
 ; so the caller can feed them straight into the dealloc/_heap_free
@@ -212,16 +214,21 @@ _od_live:
     ORA ({{zp.tmp}}),Y             ; | hi
     BEQ _od_restore_cc
 
-    ; A saturated count stays saturated. _obj_retain stops at $FFFF, so
+    ; A saturated count stays saturated. _obj_retain stops at $BFFF, so
     ; once it is there the true number of references is unknown, and
     ; counting down from it would free the block while references are
-    ; still live (bug 261). The block is leaked instead.
+    ; still live (bug 261). The block is leaked instead, and the immortal
+    ; $FFFF (any hi byte above $BF) is left alone the same way.
+    ; Y is 1 here (the hi byte).
+    LDA ({{zp.tmp}}),Y             ; hi
+    CMP #$BF
+    BCC _od_dec                    ; hi < $BF: counted
+    BNE _od_restore_cc             ; hi > $BF → leave it, carry clear
     DEY
     LDA ({{zp.tmp}}),Y             ; lo
-    INY
-    AND ({{zp.tmp}}),Y             ; & hi
     CMP #$FF
-    BEQ _od_restore_cc             ; $FFFF → leave it, carry clear
+    BEQ _od_restore_cc             ; $BFFF → leave it, carry clear
+_od_dec:
 
     ; 16-bit decrement through (tmp),Y.
     LDY #$00
