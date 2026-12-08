@@ -150,8 +150,14 @@ class Wasm32CObj : WasmObjResolver
 
     // A global symbol is the module's one definition of its name (weak ones
     // give way), wherever it is; a local one is this object's own.
+    Map* adapter;        // a name xc defines with another signature -> the adapter C calls (shared)
+
     String* nameOf(WasmObj* ob, WasmObjSym* s)
     {
+        if (!s.local() && !s.defined() && adapter != (Map*)0) {
+            String* a = (String*)adapter.get((Hashable*)ob.symName(s));
+            if (a != (String*)0) return a;
+        }
         if (!s.local()) return ob.symName(s);
         return (String*)fnName.get(s.index);
     }
@@ -234,6 +240,8 @@ class Wasm32
 
     bool fatalImport(void) { return _fatalImport; }
     Array*    _cObjs;           // Wasm32CObj@: clang's objects of a C program (#1092)
+    Map*      _cAdapter;        // a name xc defines with another wasm signature than C calls it with -> "__c_<name>"
+    Array*    _cAdapterOut;     // the adapters' text, emitted after the C functions
     Map*      _cSynth;          // what wasm-ld would define for C: __stack_low, __heap_base, …
     Map*      _cWinner;         // a C global name -> the object whose definition the module takes
     Map*      _importField;     // name -> the field it is imported as, where that differs (C's WASI imports)
@@ -329,6 +337,85 @@ class Wasm32
         "    i32.const 0\n  )\n");
     }
 
+    // C code calling a function xc defines with another wasm signature (xc's
+    // memcpy takes a 64-bit size, C's size_t is 32 bits on wasm32): C's
+    // calls go through an adapter with C's signature that widens (zero
+    // extends) or wraps each argument and the result to xc's types.
+    void cObjAdapters()
+    {
+        _cAdapter = new Map();
+        _cAdapterOut = new Array();
+        for (u32 ci = (u32)0; _cObjs != (Array*)0 && ci < _cObjs.count(); ci = ci + (u32)1) {
+            Wasm32CObj* c = (Wasm32CObj*)_cObjs.get(ci);
+            c.adapter = _cAdapter;
+            WasmObj* o = c.o;
+            u32 seen = (u32)0;
+            for (u32 i = (u32)0; i < o.imports().count(); i = i + (u32)1) {
+                WasmObjImport* im = (WasmObjImport*)o.imports().get(i);
+                if (im.kind != (u32)0) continue;
+                String* nm = (String*)c.fnName.get(seen);
+                seen = seen + (u32)1;
+                if (_cAdapter.get((Hashable*)nm) != (Object*)0) continue;
+                IRSymbol* xs = symbolNamed(nm);
+                if (xs == 0 || !isDefined(nm) || xs.signature() == (String*)0) continue;
+                WasmObjType* ct = (WasmObjType*)o.types().get(im.type);
+                Array* xp = new Array();
+                Array* xr = new Array();
+                Wasm32.sigTypes(signatureFromShellSig(xs.signature()), xp, xr);
+                if (xp.count() != ct.params.count() || xr.count() != ct.results.count()) continue;
+                bool same = true;
+                for (u32 q = (u32)0; q < xp.count(); q = q + (u32)1)
+                    if (!((String*)xp.get(q)).equals(String.withCString(WasmObjText.valName(((Number*)ct.params.get(q)).asU32())))) same = false;
+                for (u32 q = (u32)0; q < xr.count(); q = q + (u32)1)
+                    if (!((String*)xr.get(q)).equals(String.withCString(WasmObjText.valName(((Number*)ct.results.get(q)).asU32())))) same = false;
+                if (same) continue;
+                String* an = String.withFormat("__c_%s", nm.cString());
+                _cAdapter.set((Hashable*)nm, (Object*)an);
+                defineFn(an);
+                String* f = String.withFormat("  (func $%s", an.cString());
+                for (u32 q = (u32)0; q < ct.params.count(); q = q + (u32)1)
+                    f.appendFormat(" (param $a%u %s)", q, WasmObjText.valName(((Number*)ct.params.get(q)).asU32()));
+                for (u32 q = (u32)0; q < ct.results.count(); q = q + (u32)1)
+                    f.appendFormat(" (result %s)", WasmObjText.valName(((Number*)ct.results.get(q)).asU32()));
+                f.appendCString("\n");
+                for (u32 q = (u32)0; q < ct.params.count(); q = q + (u32)1) {
+                    f.appendFormat("    local.get $a%u\n", q);
+                    f.append(Wasm32.convertVal(String.withCString(WasmObjText.valName(((Number*)ct.params.get(q)).asU32())), (String*)xp.get(q)));
+                }
+                f.appendFormat("    call $%s\n", nm.cString());
+                for (u32 q = (u32)0; q < xr.count(); q = q + (u32)1)
+                    f.append(Wasm32.convertVal((String*)xr.get(q), String.withCString(WasmObjText.valName(((Number*)ct.results.get(q)).asU32()))));
+                f.appendCString("  )\n");
+                _cAdapterOut.add((Object*)f);
+            }
+        }
+    }
+
+    // The value types of a `(param T) … (result T)` signature.
+    static void sigTypes(String* sig, Array* params, Array* results)
+    {
+        Array* w = sig.splitOnByte((u8)' ');
+        for (u32 i = (u32)0; i + (u32)1 < w.count(); i = i + (u32)1) {
+            String* k = (String*)w.get(i);
+            String* t = ((String*)w.get(i + (u32)1)).trimmed();
+            if (t.hasSuffix(String.withCString(")"))) t = t.substringBytes((u32)0, t.byteLength() - (u32)1);
+            if (k.equals(String.withCString("(param"))) params.add((Object*)t);
+            else if (k.equals(String.withCString("(result"))) results.add((Object*)t);
+        }
+    }
+
+    // An integer value from one wasm type to another: zero-extended, or
+    // wrapped; nothing when they are the same.
+    static String* convertVal(String* from, String* to)
+    {
+        if (from.equals(to)) return String.withCString("");
+        if (from.equals(String.withCString("i32")) && to.equals(String.withCString("i64")))
+            return String.withCString("    i64.extend_i32_u\n");
+        if (from.equals(String.withCString("i64")) && to.equals(String.withCString("i32")))
+            return String.withCString("    i32.wrap_i64\n");
+        return String.withCString("    unreachable\n");
+    }
+
     bool cWins(String* nm, u32 k)
     {
         Number* w = _cWinner == (Map*)0 ? (Number*)0 : (Number*)_cWinner.get((Hashable*)nm);
@@ -395,6 +482,7 @@ class Wasm32
             c.indNames = _indirectNames;
             c.tableOrder = _fnTableOrder;
             c.synth = _cSynth;
+            c.adapter = _cAdapter;
             c.fnName = new Array();
             c.aliasNames = new Array();
             c.aliasOf = new Array();
@@ -1090,6 +1178,7 @@ class Wasm32
         if (_cObjs != (Array*)0 && (_emitLib || _linkLibs))
             cObjFail(String.withCString("C code in a wasm32 library, or in a program that links one, is not built yet (#1092)"));
         cObjNames();
+        cObjAdapters();
         prescanRuntime(mod);
         placeData(mod);
         cObjPlaceData();
@@ -1126,6 +1215,8 @@ class Wasm32
         }
         cObjFunctions(fnsOut);
         if (_cObjs != (Array*)0 && !_threaded) emitCHeap(fnsOut);
+        for (u32 i = (u32)0; _cAdapterOut != (Array*)0 && i < _cAdapterOut.count(); i = i + (u32)1)
+            fnsOut.append((String*)_cAdapterOut.get(i));
         if (_needsItab) emitItabHelper(fnsOut);
         if (_emitLib) emitLibStubs(fnsOut);
         else if (_needsAlloc) emitRuntime(fnsOut);
@@ -2342,6 +2433,24 @@ class Wasm32
             out.appendFormat("    %s.const 0\n    %s.ne\n", vt.cString(), vt.cString());
     }
 
+    // An operand of an integer operation of type `ty`: an integer
+    // immediate at that width, whatever its own type says. Narrowing
+    // (OptNarrow) keeps a wide constant in an op it narrows, Trunc(And(x,
+    // 65535:I64)) becoming And(x, 65535:I64) at I32, which was i64.const in
+    // an i32.and: a module every runtime refuses (SQLite on wasm32, #1092).
+    void pushOperandAs(IROperand* op, String* ty, String* out)
+    {
+        if (op.kind() == (u8)OPK_IMMI && ty != (String*)0
+            && !(op.ty() != (String*)0 && (IRType.is(op.ty(), tyF64) || IRType.is(op.ty(), tyF32)))) {
+            if (Wasm32.is64Ty(ty))
+                out.appendFormat("    i64.const %s\n", String.withI64(op.imm()).cString());
+            else
+                out.appendFormat("    i32.const %ld\n", (i32)op.imm());
+            return;
+        }
+        pushOperand(op, out);
+    }
+
     void pushOperand(IROperand* op, String* out)
     {
         u8 k = op.kind();
@@ -2382,6 +2491,24 @@ class Wasm32
         if (k == (u8)OPK_SYM) {
             IRSymbol* sym = symbolNamed(op.name());
             Number* addr = sym == 0 ? (Number*)0 : (Number*)_symAddr.get((Hashable*)sym.name());
+            // A C global the module declares no symbol for (clang's half
+            // defines it): its address by name (#1092).
+            if (sym == 0 && _cObjs != (Array*)0 && op.name() != (String*)0) {
+                addr = (Number*)_symAddr.get((Hashable*)op.name());
+                if (addr == 0 && _cSynth != (Map*)0) addr = (Number*)_cSynth.get((Hashable*)op.name());
+                if (addr != 0) {
+                    out.appendFormat("    i32.const %lu ;; &%s\n", addr.asU32(), op.name().cString());
+                    return;
+                }
+                Number* fi = (Number*)_fnTableIndex.get((Hashable*)op.name());
+                if (fi != 0) {
+                    out.appendFormat("    i32.const %lu ;; table:%s\n", fi.asU32(), op.name().cString());
+                    return;
+                }
+                cObjFail(String.withFormat("the address of '%s', which nothing in the program defines", op.name().cString()));
+                out.appendCString("    i32.const 0\n");
+                return;
+            }
             Number* fnIdx = sym == 0 ? (Number*)0 : (Number*)_fnTableIndex.get((Hashable*)sym.name());
             if (addr != 0) {
                 if (_emitLib)
@@ -2723,8 +2850,8 @@ class Wasm32
         String* mn = Wasm32.intBinMn(op);
         if (mn != (String*)0) {
             if (res == 0 || ops.count() < (u32)2) return true;
-            pushOperand((IROperand*)ops.get((u32)0), out);
-            pushOperand((IROperand*)ops.get((u32)1), out);
+            pushOperandAs((IROperand*)ops.get((u32)0), res.ty(), out);
+            pushOperandAs((IROperand*)ops.get((u32)1), res.ty(), out);
             out.appendFormat("    %s.%s\n", Wasm32.valType(res.ty()).cString(), mn.cString());
             setResult(res, true, out);
             return true;
@@ -3272,7 +3399,19 @@ class Wasm32
             out.appendFormat("    global.get $__sp\n    i32.const %lu\n    i32.add\n    global.set $__sp\n", block);
         if (res != 0 && !sretCall && !Wasm32.memOrVoid(res.ty()))
             setResult(res, false, out);
+        else if (!sretCall && returnsValue(sym))
+            out.appendCString("    drop\n");
         return true;
+    }
+
+    // Whether a call to `sym` leaves a value on the stack: its declared
+    // signature returns one. A call whose result the IR does not take (C's
+    // memcpy from LLVM's void llvm.memcpy, once the unused result is gone)
+    // must drop it, or the block it is in ends with a value too many.
+    bool returnsValue(IRSymbol* sym)
+    {
+        if (sym == 0 || sym.signature() == (String*)0) return false;
+        return signatureFromShellSig(sym.signature()).contains(String.withCString("(result"));
     }
 
     bool emitCalls(IRInsn* insn, u16 op, String* out)
@@ -3301,6 +3440,8 @@ class Wasm32
             out.appendFormat("    call $%s\n", callee.name().cString());
             if (res != 0 && !sretCall && !Wasm32.memOrVoid(res.ty()))
                 setResult(res, false, out);
+            else if (!sretCall && returnsValue(csym))
+                out.appendCString("    drop\n");
             return true;
         }
         if (op == opCallIndirect

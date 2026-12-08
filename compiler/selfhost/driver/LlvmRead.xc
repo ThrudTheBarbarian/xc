@@ -58,6 +58,7 @@ class LlvmReader
     Array* _invokeAfter;    // what the invoke's reading added after its call: the normal block's first work
     Map* _defined;          // "@name" -> 1 for a function defined in this file
     u32 _strN;
+    u32 _ptrBytes;   // a pointer's size and alignment, from the IR's target datalayout (8 unless it says p:32)
     String* _path;          // the C file, for source lines (0: none)
     u32 _fileId;
     Map* _locs;             // "!N" -> Number@ line << 16 | column, from the DILocations
@@ -360,6 +361,24 @@ class LlvmReader
         {
         _m = m;
         Array* lines = text.splitOnByte((u8)10);
+        // The target's pointer size, from `target datalayout = "...-p:32:32-..."`
+        // (wasm32, #1092): a struct of pointers is laid out as clang laid it
+        // out, so a field xcc reads is where clang's half wrote it.
+        _ptrBytes = (u32)8;
+        for (u32 i = (u32)0; i < lines.count() && i < (u32)64; i = i + (u32)1)
+            {
+            String* l = (String*)lines.get(i);
+            if (!l.hasPrefix(String.withCString("target datalayout = \"")))
+                continue;
+            Array* parts = l.substringFromByte((u32)21).splitOnByte((u8)'-');
+            for (u32 k = (u32)0; k < parts.count(); k = k + (u32)1)
+                {
+                String* pc = (String*)parts.get(k);
+                if (pc.hasPrefix(String.withCString("p:32")) || pc.hasPrefix(String.withCString("p0:32")))
+                    _ptrBytes = (u32)4;
+                }
+            break;
+            }
         // The attribute groups that say noinline (`attributes #3 = {
         // noinline ... }`): a function naming one is never inlined.
         _noInlineGroups = new Map();
@@ -1718,6 +1737,7 @@ class LlvmReader
         if (irT.equals(String.withCString("Bool")) || irT.equals(String.withCString("I8"))) return (u32)1;
         if (irT.equals(String.withCString("I16")) || irT.equals(String.withCString("U16"))) return (u32)2;
         if (irT.equals(String.withCString("I32")) || irT.equals(String.withCString("F32"))) return (u32)4;
+        if (irT.hasPrefix(String.withCString("Ptr("))) return _ptrBytes == (u32)0 ? (u32)8 : _ptrBytes;
         return (u32)8;
         }
 
