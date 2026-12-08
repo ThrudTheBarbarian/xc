@@ -431,6 +431,7 @@
     ux_tv_focus: (win, node) => tvAsk({ op: 'focus', id: win * 4096 + node }),
     ux_tv_set_look: (win, node, bg, ink, caret, sel, size, mono) =>
       tvAsk({ op: 'look', id: win * 4096 + node, bg, ink, caret, sel, size, mono }),
+    ux_tv_set_sensitive: (win, node, on) => tvAsk({ op: 'sensitive', id: win * 4096 + node, on }),
     // THE HTML VIEW (UXHTMLView): a sandboxed <iframe> on the page (ux_web_page.js).  Parts are staged
     // per view and go with the page; a clicked link's address is asked for after ring type 24.
     ux_html_make: (win, node, x, y, w, h, hidden) => {

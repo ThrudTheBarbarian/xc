@@ -64,6 +64,7 @@ i32 ux_gtk_has_control(i32 handle, i32 node);
 void ux_gtk_acc_control(i32 handle, i32 node, u8* label, u8* hint, u8* value);
 void ux_gtk_acc_begin(i32 handle);
 void ux_gtk_acc_hide(i32 handle, i32 node);
+void ux_gtk_set_sensitive(i32 handle, i32 node, i32 on);
 void ux_gtk_acc_element(i32 handle, i32 x, i32 y, i32 w, i32 h, i32 role, u8* label, u8* hint, u8* value);
 void ux_gtk_acc_end(i32 handle);
 void ux_gtk_acc_announce(i32 handle, u8* text);
@@ -1478,6 +1479,10 @@ class UXGtkDriver : Object<UXViewDriver>
         {
         ux_gtk_textview_focus(handle, node);
         }
+    void textViewSetSensitive(i32 handle, i32 node, i32 on)
+        {
+        ux_gtk_set_sensitive(handle, node, on);
+        }
     void textViewSetLook(i32 handle, i32 node, i32 background, i32 ink, i32 caret, i32 selection, i32 size,
                          i32 monospace)
         {
@@ -1788,6 +1793,12 @@ class UXGtkDriver : Object<UXViewDriver>
                     {
                     ux_gtk_set_align(handle, i, self.alignOf(n.peer));
                     }
+                // ...and a field's sensitivity (set only on a change)
+                UXTextField* sfld = (UXTextField* ?)(Object*)n.peer;
+                if ((i32)n.kind == (i32)UXKindField && sfld != (UXTextField*)0)
+                    {
+                    ux_gtk_set_sensitive(handle, i, sfld.sensitive ? (i32)1 : (i32)0);
+                    }
                 // ...and a label's wrapping and text style (set only on a change)
                 UXLabel* lab = (UXLabel* ?)(Object*)n.peer;
                 if ((i32)n.kind == (i32)UXKindLabel && lab != (UXLabel*)0)
@@ -1838,6 +1849,8 @@ class UXGtkDriver : Object<UXViewDriver>
                     {
                     ux_gtk_make_field(handle, i, ax, ay, aw, ah, f.buf, f.cap, f.secure);
                     gGtkCtlPeer[handle * (i32)4096 + i] = n.peer;
+                    UXTextField* sf = (UXTextField* ?)(Object*)n.peer;
+                    ux_gtk_set_sensitive(handle, i, sf != (UXTextField*)0 && sf.sensitive ? (i32)1 : (i32)0);
                     }
                 }
             else if (n.kind == (i32)UXKindCheckbox || n.kind == (i32)UXKindRadio)

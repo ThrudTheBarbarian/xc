@@ -575,14 +575,24 @@
   const fieldHide = (token) => {
     if (field && (token === undefined || token === field.token)) { field.el.remove(); field = null; }
   };
+  // Sensitive text (UXTextField/UXTextView.setSensitive): shown, but the browser does not spellcheck,
+  // correct, capitalise, complete or offer writing suggestions for it.
+  const uxQuiet = (el, on) => {
+    el.spellcheck = !on;
+    for (const [k, v] of [['autocorrect', 'off'], ['autocapitalize', 'off'], ['autocomplete', 'off'], ['writingsuggestions', 'false']]) {
+      if (on) el.setAttribute(k, v); else el.removeAttribute(k);
+    }
+    el.dataset.sensitive = on ? '1' : '';
+  };
   const fieldShow = (f) => {
     fieldHide();
     const canvas = document.getElementById('ux-canvas') || document.getElementById('xcc-canvas') ||
                    document.querySelector('canvas');
     const r = canvas ? canvas.getBoundingClientRect() : { left: 0, top: 0 };
     const el = document.createElement('input');
-    el.type = f.secure ? 'password' : 'text';
+    el.type = (f.secure & 1) ? 'password' : 'text';
     el.className = 'ux-field';
+    if (f.secure & 2) uxQuiet(el, true);
     el.value = f.text;
     el.style.cssText = `position:absolute; z-index:900; box-sizing:border-box; margin:0;
       left:${r.left + window.scrollX + f.x}px; top:${r.top + window.scrollY + f.y}px;
@@ -927,6 +937,8 @@
     if (q.op === 'typing') { t.typing = { f: q.flags, c: q.colour, z: q.size }; return 1; }
     if (q.op === 'focus') { t.el.focus(); tvSetSel(t, t.lastSel[0], t.lastSel[1]); return 1; }
     if (q.op === 'remove') { t.el.remove(); if (t.sheet) t.sheet.remove(); tvs.delete(q.id); return 1; }
+    // Sensitive text: no spellcheck, correction, capitals, completion or writing suggestions.
+    if (q.op === 'sensitive') { uxQuiet(t.el, !!q.on); return 1; }
     if (q.op === 'look') {
       // colours are 0x01RRGGBB, 0 for the page's own; text with no colour or size of its own
       // inherits these from the editor, so reading the spans back is not affected

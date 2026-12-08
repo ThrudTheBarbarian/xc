@@ -530,6 +530,7 @@ class UXControl : UXView
     pointer editor;                              // the backend field-editor bound to buf (GEM: a TEDINFO)
     u8* place;                                   // placeholder prompt shown while empty (AppKit/Win32; GEM ignores it)
     bool secure;                                 // mask input as a password (AppKit/Win32; GEM shows plain text)
+    bool sensitive;                              // shown, but kept from the platform's text services (setSensitive)
     callback onChange void(UXTextField* sender); // per-keystroke hook; never owns its receiver
     callback onSubmit void(UXTextField* sender); // Return; "the line is done"; never owns its receiver
 
@@ -601,6 +602,32 @@ class UXControl : UXView
             }
         }
 
+    // Text the platform must not learn from or send anywhere (a recovery phrase): still shown, unlike
+    // secure, but no spellcheck, correction, completion, prediction, keyboard learning or writing
+    // tools, as far as each platform lets an app say so; and never recorded by the input tap.
+    void setSensitive(bool on)
+        {
+        sensitive = on;
+        callback f void(pointer ed, i32 on) = &gDriver.fieldEditorSetSensitive;
+        if (f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            if (editor != (pointer)0)
+                {
+                f(editor, on ? (i32)1 : (i32)0);
+                }
+            }
+        self.setNeedsDisplay();
+        }
+    // Empty the field and zero the text UXKit holds for it (the buffer), so nothing is left behind.
+    void wipe(void)
+        {
+        for (u16 i = (u16)0; i < cap; i = i + (u16)1)
+            {
+            buf[i] = (u8)0;
+            }
+        caret = (i32)0;
+        self.setNeedsDisplay();
+        }
     // Mask input as a password.  Set it before attach (the native control type is chosen then).
     void setSecure(bool on)
         {
@@ -619,7 +646,7 @@ class UXControl : UXView
     // user types, and a recording must hold what was typed then, not what is there now.
     void fieldDidChange(void)
         {
-        if (gEventTap != (callback void(UXEvent * e))0 && !gInputReplay)
+        if (gEventTap != (callback void(UXEvent * e))0 && !gInputReplay && !sensitive && !secure)
             {
             UXEvent* ev = new UXEvent();
             ev.kind = (u8)UXEventTextChanged;

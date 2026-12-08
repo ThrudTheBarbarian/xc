@@ -3614,6 +3614,70 @@ static UXTvDelegate* gTvDelegate;
         gTvSelected(h, n);
     }
 @end
+/* Sensitive text (UXTextField/UXTextView.setSensitive): shown, with no autocorrection, spell checking,
+ * smart substitutions, inline prediction (iOS 17) or writing tools (iOS 18), and no undo in a text view.
+ * The keyboard's own learning has no switch an app can set for visible text: only secure entry stops
+ * it, and that hides the text. */
+static unsigned char gSens[UXIOS_MAXW][UXIOS_MAXN];
+static void ios_quiet(id<UITextInputTraits> t, BOOL on)
+    {
+    t.autocorrectionType = on ? UITextAutocorrectionTypeNo : UITextAutocorrectionTypeDefault;
+    t.spellCheckingType = on ? UITextSpellCheckingTypeNo : UITextSpellCheckingTypeDefault;
+    t.smartQuotesType = on ? UITextSmartQuotesTypeNo : UITextSmartQuotesTypeDefault;
+    t.smartDashesType = on ? UITextSmartDashesTypeNo : UITextSmartDashesTypeDefault;
+    t.smartInsertDeleteType = on ? UITextSmartInsertDeleteTypeNo : UITextSmartInsertDeleteTypeDefault;
+    t.autocapitalizationType = on ? UITextAutocapitalizationTypeNone : UITextAutocapitalizationTypeSentences;
+    /* by selector, not @available: the iOS 17/18 checks would need a runtime helper xcc does not link */
+    if ([(id)t respondsToSelector:@selector(setInlinePredictionType:)])
+        [(id)t setInlinePredictionType:(on ? UITextInlinePredictionTypeNo : UITextInlinePredictionTypeDefault)];
+    if ([(id)t respondsToSelector:@selector(setWritingToolsBehavior:)])
+        [(id)t setWritingToolsBehavior:(on ? UIWritingToolsBehaviorNone : UIWritingToolsBehaviorDefault)];
+    }
+void ux_ios_set_sensitive(int handle, int node, int on)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN)
+        return;
+    if ((gSens[handle][node] != 0) == (on != 0))
+        return;
+    gSens[handle][node] = on ? 1 : 0;
+    UIView* v = gTv[handle][node] ? (UIView*)gTv[handle][node] : gCtl[handle][node];
+    if (![v conformsToProtocol:@protocol(UITextInputTraits)])
+        return;
+    ios_quiet((id<UITextInputTraits>)v, on != 0);
+    if ([v isKindOfClass:[UITextView class]])
+        {
+        UITextView* tv = (UITextView*)v;
+        if (on)
+            {
+            [tv.undoManager removeAllActions];
+            if (tv.undoManager.isUndoRegistrationEnabled)
+                [tv.undoManager disableUndoRegistration];
+            }
+        else if (!tv.undoManager.isUndoRegistrationEnabled)
+            [tv.undoManager enableUndoRegistration];
+        }
+    if ([v isFirstResponder])
+        [(UIResponder*)v reloadInputViews];   /* the keyboard takes the new traits now */
+    }
+/* For tests: the services a text input has on, as bits -- 1 autocorrection, 2 spell checking,
+ * 4 smart substitutions, 8 inline prediction, 16 writing tools -- 0 when all are off. */
+int ux_ios_test_input_services(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN)
+        return -1;
+    UIView* v = gTv[handle][node] ? (UIView*)gTv[handle][node] : gCtl[handle][node];
+    if (![v conformsToProtocol:@protocol(UITextInputTraits)])
+        return -1;
+    id<UITextInputTraits> t = (id<UITextInputTraits>)v;
+    int b = 0;
+    if (t.autocorrectionType != UITextAutocorrectionTypeNo) b |= 1;
+    if (t.spellCheckingType != UITextSpellCheckingTypeNo) b |= 2;
+    if (t.smartQuotesType != UITextSmartQuotesTypeNo || t.smartDashesType != UITextSmartDashesTypeNo ||
+        t.smartInsertDeleteType != UITextSmartInsertDeleteTypeNo) b |= 4;
+    if ([(id)t respondsToSelector:@selector(inlinePredictionType)] && [(id)t inlinePredictionType] != UITextInlinePredictionTypeNo) b |= 8;
+    if ([(id)t respondsToSelector:@selector(writingToolsBehavior)] && [(id)t writingToolsBehavior] != UIWritingToolsBehaviorNone) b |= 16;
+    return b;
+    }
 static UITextView* ios_tv(int handle, int node)
     {
     if (handle < 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN)

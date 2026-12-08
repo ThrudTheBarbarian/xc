@@ -81,6 +81,8 @@ struct W32Node
     pointer field;
     u8* place;
     i32 secure;
+    i32 sensitive;
+    pointer ctl;      // the EDIT, once made
     }
 
     // ── driver state ────────────────────────────────────────────────────────────
@@ -882,6 +884,27 @@ pointer w32Send(pointer hwnd, u32 msg, pointer wp, u8* s)
     pointer r = SendMessageW(hwnd, msg, wp, (pointer)w);
     w32WideDone(w, &b[0]);
     return r;
+    }
+
+// A sensitive control's input scope (msctf's SetInputScope, looked up once: absent, nothing is done).
+W32SetInputScopeFn* gW32SetInputScope;
+bool gW32InputScopeLooked;
+void w32SetSensitive(pointer hwnd, i32 on)
+    {
+    if (!gW32InputScopeLooked)
+        {
+        gW32InputScopeLooked = true;
+        pointer m = LoadLibraryA("msctf.dll");
+        gW32SetInputScope = m != (pointer)0 ? (W32SetInputScopeFn*)GetProcAddress(m, (u8*)"SetInputScope") : (W32SetInputScopeFn*)0;
+        }
+    if (gW32SetInputScope != (W32SetInputScopeFn*)0)
+        {
+        gW32SetInputScope(hwnd, on != (i32)0 ? (i32)31 : (i32)0); // IS_PASSWORD / IS_DEFAULT
+        }
+    if (on != (i32)0)
+        {
+        SendMessageA(hwnd, (u32)EM_EMPTYUNDOBUFFER, (pointer)0, (pointer)0);
+        }
     }
 
 // Draw a UTF-8 string through the WIDE text API.  The neutral toolkit hands us UTF-8 (u8*); TextOutA
@@ -2199,6 +2222,10 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
                 if (f != (W32Field*)0)
                     {
                     w32GetText(lp, (u8*)&f.buf[0], f.cap); // sync the buffer first
+                    if (f.sensitive != (i32)0)
+                        {
+                        SendMessageA(lp, (u32)EM_EMPTYUNDOBUFFER, (pointer)0, (pointer)0); // no undo copy of it
+                        }
                     if (f.field != (pointer)0)
                         {
                         ((UXTextField*)f.field).fieldDidChange();
@@ -5788,6 +5815,11 @@ class UXWin32Driver : Object<UXViewDriver>
                     w32FieldSubclass(c); // its line of text centred in the frame
                     SetWindowLongPtrA(c, (i32)GWLP_USERDATA, (pointer)f); // so EN_CHANGE can sync the buffer
                     f.field = (pointer)t.nodes[i].peer;                   // and reach the field for onChange
+                    f.ctl = c;
+                    if (f.sensitive != (i32)0)
+                        {
+                        w32SetSensitive(c, f.sensitive);
+                        }
                     // grey cue banner while empty
                     if (f.place != (u8*)0)
                         {
@@ -6697,6 +6729,8 @@ class UXWin32Driver : Object<UXViewDriver>
         f.field = (pointer)0;
         f.place = (u8*)0;
         f.secure = (i32)0;
+        f.sensitive = (i32)0;
+        f.ctl = (pointer)0;
         return (pointer)f;
         }
     void fieldEditorSetValid(pointer ed, u8* valid)
@@ -6710,6 +6744,27 @@ class UXWin32Driver : Object<UXViewDriver>
     void fieldEditorSetSecure(pointer ed, i32 on)
         {
         ((W32Field*)ed).secure = on;
+        }
+    // Sensitive text: the password input scope (no touch-keyboard prediction or learning; the text stays
+    // shown, that is ES_PASSWORD's job, not the scope's) and no undo (an EDIT keeps one level: emptied on
+    // every change; the text view's RichEdit has none, its undo being the toolkit's).  Windows attaches
+    // no spell checker to these controls unless asked.
+    void fieldEditorSetSensitive(pointer ed, i32 on)
+        {
+        W32Field* f = (W32Field*)ed;
+        f.sensitive = on;
+        if (f.ctl != (pointer)0)
+            {
+            w32SetSensitive(f.ctl, on);
+            }
+        }
+    void textViewSetSensitive(i32 handle, i32 node, i32 on)
+        {
+        W32TextView* r = W32TextView.at(handle, node);
+        if (r != (W32TextView*)0)
+            {
+            w32SetSensitive(r.hwnd, on);
+            }
         }
     void fieldEditorFree(pointer ed)
         {

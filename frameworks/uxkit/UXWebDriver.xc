@@ -78,6 +78,7 @@ struct WebNode
     u8* valid;
     u8* place;
     i32 secure;
+    i32 sensitive;
     }
 
 // ── driver state ────────────────────────────────────────────────────────────
@@ -828,7 +829,8 @@ class UXWebDriver : Object<UXViewDriver>
         i32 ah = (i32)0;
         self.structAbsFrame((pointer)t, obj, &ax, &ay, &aw, &ah);
         gWebFieldToken = gWebFieldToken + (i32)1;
-        if (ux_field_overlay_show(t.win, gWebFieldToken, ax, ay, aw, ah, f.buf, f.secure, f.cap) != (i32)0)
+        // secure: 1 masked, 2 sensitive (the page's input then takes no spellcheck, correction or completion)
+        if (ux_field_overlay_show(t.win, gWebFieldToken, ax, ay, aw, ah, f.buf, f.secure | (f.sensitive != (i32)0 ? (i32)2 : (i32)0), f.cap) != (i32)0)
             {
             gWebField = tf;
             }
@@ -1650,6 +1652,7 @@ class UXWebDriver : Object<UXViewDriver>
         f.valid = (u8*)0;
         f.place = (u8*)0;
         f.secure = (i32)0;
+        f.sensitive = (i32)0;
         return (pointer)f;
         }
     void fieldEditorSetValid(pointer ed, u8* valid)
@@ -1663,6 +1666,14 @@ class UXWebDriver : Object<UXViewDriver>
     void fieldEditorSetSecure(pointer ed, i32 on)
         {
         ((WebField*)ed).secure = on;
+        }
+    void fieldEditorSetSensitive(pointer ed, i32 on)
+        {
+        ((WebField*)ed).sensitive = on;
+        }
+    void textViewSetSensitive(i32 handle, i32 node, i32 on)
+        {
+        ux_tv_set_sensitive(handle, node, on);
         }
     void fieldEditorFree(pointer ed)
         {

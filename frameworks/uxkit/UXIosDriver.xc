@@ -181,6 +181,7 @@ void ux_ios_textview_set_typing(i32 handle, i32 node, i32 flags, i32 colour, i32
 void ux_ios_textview_focus(i32 handle, i32 node);
 void ux_ios_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, i32 sel, i32 size, i32 mono);
 void ux_ios_update_field(i32 handle, i32 node);
+void ux_ios_set_sensitive(i32 handle, i32 node, i32 on);
 void ux_ios_popup_add_item(i32 handle, i32 node, u8* title);
 void ux_ios_popup_select(i32 handle, i32 node, i32 i);
 void ux_ios_set_entry(pointer fn);
@@ -1513,6 +1514,10 @@ class UXIosDriver : Object<UXViewDriver>
         {
         ux_ios_textview_focus(handle, node);
         }
+    void textViewSetSensitive(i32 handle, i32 node, i32 on)
+        {
+        ux_ios_set_sensitive(handle, node, on);
+        }
     void textViewSetLook(i32 handle, i32 node, i32 background, i32 ink, i32 caret, i32 selection, i32 size,
                          i32 monospace)
         {
@@ -1597,6 +1602,11 @@ class UXIosDriver : Object<UXViewDriver>
         if (kind == (i32)UXKindLabel && lab != (UXLabel*)0)
             {
             ux_ios_set_label_style(handle, i, lab.wraps ? (i32)1 : (i32)0, lab.textStyle);
+            }
+        UXTextField* sfld = (UXTextField* ?)(Object*)peer;
+        if (kind == (i32)UXKindField && sfld != (UXTextField*)0)
+            {
+            ux_ios_set_sensitive(handle, i, sfld.sensitive ? (i32)1 : (i32)0);
             }
         Object* o = (Object*)peer;
         if (o == (Object*)0)
@@ -1814,6 +1824,8 @@ class UXIosDriver : Object<UXViewDriver>
                     {
                     ux_ios_make_field(handle, i, ax, ay, aw, ah, f.buf, f.cap, f.secure);
                     gIosCtlPeer[handle * (i32)1024 + i] = n.peer;
+                    UXTextField* sf = (UXTextField* ?)(Object*)n.peer;
+                    ux_ios_set_sensitive(handle, i, sf != (UXTextField*)0 && sf.sensitive ? (i32)1 : (i32)0);
                     }
                 }
             else if (n.kind == (i32)UXKindCheckbox)

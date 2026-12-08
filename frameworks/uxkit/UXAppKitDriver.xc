@@ -132,6 +132,8 @@ i32 ux_ak_textview_undo(i32 handle, i32 node, i32 what);
 void ux_ak_textview_set_typing(i32 handle, i32 node, i32 flags, i32 colour, i32 size);
 void ux_ak_textview_focus(i32 handle, i32 node);
 void ux_ak_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, i32 sel, i32 size, i32 mono);
+void ux_ak_textview_sensitive(i32 handle, i32 node, i32 on);
+void ux_ak_set_field_sensitive(i32 handle, i32 node, i32 on);
 void ux_ak_window_set_min_size(i32 handle, i32 w, i32 h);
 void ux_ak_acc_control(i32 handle, i32 node, i32 role, u8* label, u8* hint, u8* value, u8* roleDesc);
 void ux_ak_acc_begin(i32 handle);
@@ -303,6 +305,7 @@ struct AKNode
     u8* valid;
     u8* place;
     i32 secure;
+    i32 sensitive;
     }
 
     // ── driver state ────────────────────────────────────────────────────────────
@@ -2537,6 +2540,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                         i32 cap = f != (AKField*)0 ? f.cap : (i32)0;
                         i32 sec = f != (AKField*)0 ? f.secure : (i32)0;
                         ux_ak_make_field(handle, i, ax, ay, w, hh, buf, cap, sec);
+                        ux_ak_set_field_sensitive(handle, i, f != (AKField*)0 ? f.sensitive : (i32)0);
                         gAKCtlPeer[handle * (i32)4096 + i] = t.nodes[i].peer; // so onChange can find the field
                         if (f != (AKField*)0 && f.place != (u8*)0)
                             {
@@ -2560,6 +2564,8 @@ class UXAppKitDriver : Object<UXViewDriver>
                         }
                     if (k == (i32)UXKindField)
                         {
+                        AKField* sf = (AKField*)t.nodes[i].spec;
+                        ux_ak_set_field_sensitive(handle, i, sf != (AKField*)0 ? sf.sensitive : (i32)0);
                         ux_ak_update_field(handle, i);
                         }
                     if (k == (i32)UXKindLabel || k == (i32)UXKindButton)
@@ -2650,6 +2656,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         f.valid = (u8*)0;
         f.place = (u8*)0;
         f.secure = (i32)0;
+        f.sensitive = (i32)0;
         return (pointer)f;
         }
     void fieldEditorSetValid(pointer ed, u8* valid)
@@ -2663,6 +2670,14 @@ class UXAppKitDriver : Object<UXViewDriver>
     void fieldEditorSetSecure(pointer ed, i32 on)
         {
         ((AKField*)ed).secure = on;
+        }
+    void fieldEditorSetSensitive(pointer ed, i32 on)
+        {
+        ((AKField*)ed).sensitive = on;
+        }
+    void textViewSetSensitive(i32 handle, i32 node, i32 on)
+        {
+        ux_ak_textview_sensitive(handle, node, on);
         }
     void fieldEditorFree(pointer ed)
         {

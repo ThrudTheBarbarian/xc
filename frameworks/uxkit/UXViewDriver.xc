@@ -684,6 +684,10 @@ protocol UXViewDriver
     // Mask input as a password (NSSecureTextField / ES_PASSWORD).  GEM's AES field editor has no
     // password mode, so its driver implements this as a no-op (the field shows plain text).
     void fieldEditorSetSecure(pointer ed, i32 on);
+    // Sensitive text (UXTextField/UXTextView.setSensitive): shown, but the platform does not spellcheck,
+    // correct, complete, predict, learn from or offer writing tools for it, and keeps no undo of it.
+    optional void fieldEditorSetSensitive(pointer ed, i32 on);
+    optional void textViewSetSensitive(i32 handle, i32 node, i32 on);
     void fieldEditorFree(pointer ed);
 
     // Native text editing (§5): the backend's edit engine operates the field in place —

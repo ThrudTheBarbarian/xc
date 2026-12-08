@@ -4810,6 +4810,71 @@ void ux_gtk_textview_focus(int handle, int node)
  * own takes the widget's colour, size and face, so reading the tags back is not affected. */
 static char* gTvCss[UXGTK_MAXW][UXGTK_MAXN];
 static GtkCssProvider* gTvCssProvider;
+/* Sensitive text (UXTextField/UXTextView.setSensitive): shown, but input hints that ask the input method
+ * not to spellcheck, offer emoji or learn (GTK_INPUT_HINT_PRIVATE), the password purpose (the text stays
+ * visible: that is the entry's visibility, not its purpose), and no undo.  GTK 4 attaches no spell
+ * checker of its own. */
+static unsigned char gSens[UXGTK_MAXW][UXGTK_MAXN];
+void ux_gtk_set_sensitive(int handle, int node, int on)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN)
+        return;
+    if ((gSens[handle][node] != 0) == (on != 0))
+        return;
+    GtkInputHints quiet = GTK_INPUT_HINT_NO_SPELLCHECK | GTK_INPUT_HINT_NO_EMOJI | GTK_INPUT_HINT_PRIVATE;
+    GtkTextView* tv = tv_at(handle, node);
+    if (tv)
+        {
+        gtk_text_view_set_input_hints(tv, on ? quiet : GTK_INPUT_HINT_NONE);
+        gtk_text_view_set_input_purpose(tv, on ? GTK_INPUT_PURPOSE_PASSWORD : GTK_INPUT_PURPOSE_FREE_FORM);
+        gtk_text_buffer_set_enable_undo(gtk_text_view_get_buffer(tv), !on);
+        }
+    else if (gCtl[handle][node] && GTK_IS_ENTRY(gCtl[handle][node]))
+        {
+        GtkEntry* e = GTK_ENTRY(gCtl[handle][node]);
+        gtk_entry_set_input_hints(e, on ? quiet : GTK_INPUT_HINT_NONE);
+        gtk_entry_set_input_purpose(e, on ? GTK_INPUT_PURPOSE_PASSWORD : GTK_INPUT_PURPOSE_FREE_FORM);
+        gtk_entry_set_visibility(e, TRUE);   /* shown: sensitive is not secure */
+        gtk_editable_set_enable_undo(GTK_EDITABLE(e), !on);
+        }
+    else
+        return;
+    gSens[handle][node] = on ? 1 : 0;
+    }
+/* For tests: bits -- 1 spellcheck not excluded, 2 learning not excluded (no PRIVATE hint), 4 undo on,
+ * 8 not the password purpose, 16 hidden text -- 0 for a sensitive input. */
+int ux_gtk_test_input_services(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN)
+        return -1;
+    GtkInputHints h;
+    GtkInputPurpose p;
+    gboolean undo, shown = TRUE;
+    GtkTextView* tv = tv_at(handle, node);
+    if (tv)
+        {
+        h = gtk_text_view_get_input_hints(tv);
+        p = gtk_text_view_get_input_purpose(tv);
+        undo = gtk_text_buffer_get_enable_undo(gtk_text_view_get_buffer(tv));
+        }
+    else if (gCtl[handle][node] && GTK_IS_ENTRY(gCtl[handle][node]))
+        {
+        GtkEntry* e = GTK_ENTRY(gCtl[handle][node]);
+        h = gtk_entry_get_input_hints(e);
+        p = gtk_entry_get_input_purpose(e);
+        undo = gtk_editable_get_enable_undo(GTK_EDITABLE(e));
+        shown = gtk_entry_get_visibility(e);
+        }
+    else
+        return -1;
+    int b = 0;
+    if (!(h & GTK_INPUT_HINT_NO_SPELLCHECK)) b |= 1;
+    if (!(h & GTK_INPUT_HINT_PRIVATE)) b |= 2;
+    if (undo) b |= 4;
+    if (p != GTK_INPUT_PURPOSE_PASSWORD) b |= 8;
+    if (!shown) b |= 16;
+    return b;
+    }
 void ux_gtk_textview_set_look(int handle, int node, int bg, int ink, int caret, int sel, int size, int mono)
     {
     GtkTextView* tv = tv_at(handle, node);

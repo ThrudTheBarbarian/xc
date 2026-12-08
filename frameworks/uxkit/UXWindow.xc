@@ -389,7 +389,11 @@ class UXWindow : UXResponder
     bool setFrame(i32 x, i32 y, i32 w, i32 h)
         {
         callback f bool(i32 handle, i32 x, i32 y, i32 w, i32 h) = &gDriver.windowSetFrame;
-        if (!f || handle == (i32)0 || !f(handle, x, y, w, h))
+        if (!f || handle == (i32)0) // (a callback is never an operand of && / || in a call here, #1123)
+            {
+            return false;
+            }
+        if (!f(handle, x, y, w, h))
             {
             return false;
             }

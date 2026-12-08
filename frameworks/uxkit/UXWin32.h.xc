@@ -531,6 +531,10 @@ struct ACTCTXA
 i32 ActivateActCtx(pointer actctx, pointer cookie);
 u32 GetSystemDirectoryA(pointer buf, u32 cap);
 typedef i32 W32InitCommonControlsExFn(pointer icc);
+typedef i32 W32SetInputScopeFn(pointer hwnd, i32 scope); // msctf.dll, looked up: IS_PASSWORD 31, IS_DEFAULT 0
+#define EM_CANUNDO $00C6
+#define EM_EMPTYUNDOBUFFER $00CD
+#define EM_REPLACESEL $00C2
 typedef i32 W32SetDpiContextFn(pointer ctx);
 #define DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED (-5)
 // uxtheme, loaded when visual styles are on: a themed field's edge, for a snapshot (WM_PRINT draws

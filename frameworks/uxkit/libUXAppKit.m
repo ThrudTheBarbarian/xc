@@ -1489,11 +1489,50 @@ static void ak_windowDidEndLiveResize(__unsafe_unretained id self, SEL _cmd, __u
     {
     ak_schedule_resize([(NSNotification*)note object]);
     }
+/* Sensitive text (UXTextField/UXTextView.setSensitive): shown, but none of the platform's text
+ * services -- spelling, grammar, correction, completion, substitutions, link and data detection,
+ * inline prediction (macOS 14), writing tools (macOS 15) -- and no undo of it.  A field is edited in
+ * a field editor of its own, configured once, which the window's delegate hands out for sensitive
+ * fields only (the shared one would carry the settings into every other field). */
+static void ak_text_quiet(NSTextView* tv, BOOL on)
+    {
+    [tv setContinuousSpellCheckingEnabled:!on];
+    [tv setGrammarCheckingEnabled:NO];
+    [tv setAutomaticSpellingCorrectionEnabled:(on ? NO : [NSSpellChecker isAutomaticSpellingCorrectionEnabled])];
+    [tv setAutomaticTextCompletionEnabled:(on ? NO : [NSSpellChecker isAutomaticTextCompletionEnabled])];
+    [tv setAutomaticQuoteSubstitutionEnabled:(on ? NO : [NSSpellChecker isAutomaticQuoteSubstitutionEnabled])];
+    [tv setAutomaticDashSubstitutionEnabled:(on ? NO : [NSSpellChecker isAutomaticDashSubstitutionEnabled])];
+    [tv setAutomaticTextReplacementEnabled:(on ? NO : [NSSpellChecker isAutomaticTextReplacementEnabled])];
+    [tv setAutomaticLinkDetectionEnabled:NO];
+    [tv setAutomaticDataDetectionEnabled:NO];
+    [tv setAllowsUndo:!on];
+    if (on)
+        [[tv undoManager] removeAllActionsWithTarget:[tv textStorage]];
+    if (@available(macOS 14.0, *))
+        [tv setInlinePredictionType:(on ? NSTextInputTraitTypeNo : NSTextInputTraitTypeDefault)];
+    if (@available(macOS 15.0, *))
+        [tv setWritingToolsBehavior:(on ? NSWritingToolsBehaviorNone : NSWritingToolsBehaviorDefault)];
+    }
+static NSHashTable* g_sensFields;   /* the sensitive NSTextFields (weak) */
+static NSTextView* g_quietEditor;   /* their field editor */
+static id ak_windowWillReturnFieldEditor(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id win, __unsafe_unretained id client)
+    {
+    if (!client || ![g_sensFields containsObject:client])
+        return nil;   /* the window's own */
+    if (!g_quietEditor)
+        {
+        g_quietEditor = [[NSTextView alloc] initWithFrame:NSZeroRect];
+        [g_quietEditor setFieldEditor:YES];
+        ak_text_quiet(g_quietEditor, YES);
+        }
+    return g_quietEditor;
+    }
 static id ak_win_delegate(void)
     {
     if (g_winDelegate)
         return g_winDelegate;
     Class c = objc_allocateClassPair([NSObject class], "UXWinDelegate", 0);
+    class_addMethod(c, sel_registerName("windowWillReturnFieldEditor:toObject:"), (IMP)ak_windowWillReturnFieldEditor, "@@:@@");
     class_addMethod(c, sel_registerName("windowWillClose:"), (IMP)ak_windowWillClose, "v@:@");
     class_addMethod(c, sel_registerName("windowDidResize:"), (IMP)ak_windowDidResize, "v@:@");
     class_addMethod(c, sel_registerName("windowDidEndLiveResize:"), (IMP)ak_windowDidEndLiveResize, "v@:@");
@@ -6422,6 +6461,67 @@ void ux_ak_textview_set_typing(int handle, int node, int flags, int colour, int 
     NSTextView* tv = ak_tv(handle, node);
     if (tv)
         [tv setTypingAttributes:ak_tv_attrs(flags, colour, size, ak_look(tv))];
+    }
+void ux_ak_set_field_sensitive(int handle, int node, int on)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSTextField class]])
+        return;
+    NSTextField* tf = (NSTextField*)g_ctl[handle][node];
+    if (!g_sensFields)
+        g_sensFields = [NSHashTable weakObjectsHashTable];
+    BOOL was = [g_sensFields containsObject:tf];
+    if ((on != 0) == was)
+        return;
+    if (on)
+        [g_sensFields addObject:tf];
+    else
+        [g_sensFields removeObject:tf];
+    [tf setAutomaticTextCompletionEnabled:!on];   /* the rest is its field editor's (above) */
+    }
+void ux_ak_textview_sensitive(int handle, int node, int on)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (tv)
+        ak_text_quiet(tv, on != 0);
+    }
+/* For tests: the text services an editor has on, as bits -- 1 spelling, 2 correction, 4 completion,
+ * 8 undo, 16 writing tools (macOS 15), 32 substitutions, 64 link/data detection -- 0 when all are off.
+ * For a field, its editor as AppKit hands it out (the window's fieldEditor:forObject:). */
+static int ak_text_services(NSTextView* tv)
+    {
+    if (!tv)
+        return -1;
+    int b = 0;
+    if ([tv isContinuousSpellCheckingEnabled]) b |= 1;
+    if ([tv isAutomaticSpellingCorrectionEnabled]) b |= 2;
+    if ([tv isAutomaticTextCompletionEnabled]) b |= 4;
+    if ([tv allowsUndo]) b |= 8;
+    if (@available(macOS 15.0, *))
+        if ([tv writingToolsBehavior] != NSWritingToolsBehaviorNone) b |= 16;
+    if ([tv isAutomaticQuoteSubstitutionEnabled] || [tv isAutomaticDashSubstitutionEnabled] || [tv isAutomaticTextReplacementEnabled]) b |= 32;
+    if ([tv isAutomaticLinkDetectionEnabled] || [tv isAutomaticDataDetectionEnabled]) b |= 64;
+    return b;
+    }
+/* For tests: a native field's text as it shows. */
+int ux_ak_test_field_text(int handle, int node, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSTextField class]])
+        return 0;
+    snprintf(out, (size_t)cap, "%s", [[(NSTextField*)g_ctl[handle][node] stringValue] UTF8String]);
+    return 1;
+    }
+int ux_ak_test_textview_services(int handle, int node)
+    {
+    return ak_text_services(ak_tv(handle, node));
+    }
+int ux_ak_test_field_services(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSTextField class]] || !g_win[handle])
+        return -1;
+    NSText* fe = [g_win[handle] fieldEditor:YES forObject:g_ctl[handle][node]];
+    return [fe isKindOfClass:[NSTextView class]] ? ak_text_services((NSTextView*)fe) : -1;
     }
 void ux_ak_textview_set_look(int handle, int node, int bg, int ink, int caret, int sel, int size, int mono)
     {

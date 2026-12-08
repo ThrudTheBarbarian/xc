@@ -61,6 +61,7 @@ class UXTextView : UXView
     i32 selectionColor;
     i32 baseSize;
     bool baseMono;
+    bool sensitive; // kept from the platform's text services, and no undo of it (setSensitive)
     weak : UXTextViewDelegate* delegate;
 
     void init(void)
@@ -429,10 +430,61 @@ class UXTextView : UXView
     // ---- from the backend --------------------------------------------------------------------
 
     // The backend made the native view for this node: give it the content.
+    // Text the platform must not learn from or send anywhere (a recovery phrase): shown, but no
+    // spellcheck, correction, completion, prediction, keyboard learning or writing tools, as far as each
+    // platform lets an app say so, and no undo history of it.
+    void setSensitive(bool on)
+        {
+        sensitive = on;
+        if (on)
+            {
+            undoer.removeAllActions();
+            }
+        self.pushSensitive();
+        }
+    void pushSensitive(void)
+        {
+        callback f void(i32 handle, i32 node, i32 on) = &gDriver.textViewSetSensitive;
+        if (f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            if (self.isNative())
+                {
+                f(nativeWin, nativeNode, sensitive ? (i32)1 : (i32)0);
+                }
+            }
+        }
+    // Empty the view and zero the text it holds now, with no undo of it.  Copies made while it was
+    // edited were freed, not zeroed (each edit makes a new string): set it sensitive before use so the
+    // platform keeps none of its own, and wipe straight after.
+    void wipe(void)
+        {
+        String* t = model._text; // its own string (text() hands out a copy)
+        u32 n = t.byteLength();
+        if (n > (u32)0)
+            {
+            u8* p = t.cString();
+            for (u32 i = (u32)0; i < n; i = i + (u32)1)
+                {
+                p[i] = (u8)0;
+                }
+            }
+        model = AttributedString.withString(String.withCString((u8*)""));
+        selStart = (i32)0;
+        selLen = (i32)0;
+        undoer.removeAllActions();
+        if (self.isNative())
+            {
+            self.pushAll();
+            self.pushSelection();
+            }
+        self.setNeedsDisplay();
+        }
+
     void nativeAttach(i32 handle, i32 node)
         {
         nativeWin = handle;
         nativeNode = node;
+        self.pushSensitive();
         self.pushLook();
         self.pushAll();
         self.pushSelection();
@@ -1255,6 +1307,10 @@ class UXTextView : UXView
     // Before a model edit: the content as it was, for undo.
     void snapshot(void)
         {
+        if (sensitive)
+            {
+            return; // no undo copies of sensitive text
+            }
         undoer.registerUndo(&self.restoreSnapshot, (Object*)model.copy());
         }
 

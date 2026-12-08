@@ -105,7 +105,7 @@ void main(void)
     gApp = app;
     gTheApp = app;
     UXWindow* win = new UXWindow();
-    win.open((u8*)"Text", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)160), new UXView());
+    win.open((u8*)"Text", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)260), new UXView());
     app.addWindow(win);
     UXTextView* tv = new UXTextView();
     Steps* steps = new Steps();
@@ -114,6 +114,10 @@ void main(void)
     AttributedString* as = AttributedString.withString(String.withCString((u8*)"hello world"));
     UXTextStyle.setBold(as, true, (i32)6, (i32)5);
     tv.setAttributedText(as);
+    // a sensitive one beside it (the page checks it takes no spellcheck, correction or suggestions)
+    UXTextView* words = new UXTextView();
+    win.contentView.addSubview(words, UXGeom.make((i16)10, (i16)160, (i16)280, (i16)80));
+    words.setSensitive(true);
     win.tree.finalise();
     win.displayAll();
     ck(tv.isNative(), "the page made an editor");
