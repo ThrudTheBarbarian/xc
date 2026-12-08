@@ -62,9 +62,14 @@ xcc -A ios-sim -o app app.c -lsqlite3
 `-A wasm32` builds C for the browser and Node into the one module the target
 writes, with xc's memory, stack and function table. It needs a clang with the
 WebAssembly back end (LLVM's; Apple's has none; `XTC_WASM_CLANG` names one) and
-wasi-libc's headers (`XTC_WASI_SYSROOT`). The C library itself is not linked
-yet: C code for `wasm32` may not call `printf`, `malloc` or the library's other
-functions.
+wasi-libc (`XTC_WASI_SYSROOT`; `brew install wasi-libc`, or a distribution's
+`wasi-libc` package). The parts of wasi-libc the program uses are linked into
+the module, and `malloc` and `free` use xc's heap, so C and xc share one
+allocator. Standard output and standard error go where xc's output goes (the
+terminal under Node, the console in a page); `main` gets the arguments and the
+environment xc's `Process` sees, and its return, or `exit`, ends the program
+after the `atexit` handlers run. A program has no files, directories or
+sockets on `wasm32`: opening one fails.
 
 Other targets do not build C.
 

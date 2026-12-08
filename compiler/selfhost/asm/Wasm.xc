@@ -1015,6 +1015,22 @@ class WasmBuf
         return (u32)$40;
         }
 
+    // A block's type: empty, one result, or (multi-value, clang's code for
+    // C on wasm32, #1092) a named function type, by its index as an s33.
+    bool encodeBlockType(WasmBuf* body, Array* toks, String* fnLabel)
+        {
+        if (toks.count() >= (u32)4 && ((String*)toks.get((u32)2)).equals(String.withCString("type")))
+            {
+            Object* ti = _namedTypeIndex.get((Hashable*)toks.get((u32)3));
+            if (ti == (Object*)0)
+                return fail(String.withFormat("a block with an unknown type (in %s)", fnLabel.cString()));
+            body.pS((i64)((Number*)ti).asU32());
+            return true;
+            }
+        body.p8(WasmWriter.blockType(toks));
+        return true;
+        }
+
     static i32 depthOf(Array* labels, String* want)
         {
         i32 n = (i32)labels.count();
@@ -1463,14 +1479,16 @@ class WasmBuf
         if (opName.equals(_kBlock) || opName.equals(_kLoop))
             {
             body.p8(opName.equals(_kBlock) ? (u32)$02 : (u32)$03);
-            body.p8(WasmWriter.blockType(toks));
+            if (!encodeBlockType(body, toks, fnLabel))
+                return false;
             labels.add(toks.count() > (u32)1 ? toks.get((u32)1) : (Object*)_kEmpty);
             return true;
             }
         if (opName.equals(_kIf))
             {
             body.p8((u32)$04);
-            body.p8(WasmWriter.blockType(toks));
+            if (!encodeBlockType(body, toks, fnLabel))
+                return false;
             labels.add(toks.count() > (u32)1 ? toks.get((u32)1) : (Object*)_kEmpty);
             return true;
             }

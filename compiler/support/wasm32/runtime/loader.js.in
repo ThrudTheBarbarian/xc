@@ -477,6 +477,116 @@
     },
   });
   const imports = Object.assign({}, extra, { env });
+  // A C program's C library (#1092) calls the host as WASI preview 1
+  // (wasi_snapshot_preview1). Standard output shares xc's buffer, so the two
+  // interleave in order; standard error goes to the host's error stream;
+  // standard input is Node's (a page has none). The arguments and the
+  // environment are the ones xc's Process sees. There are no files,
+  // preopened directories or sockets: those calls answer EBADF or ENOSYS.
+  // proc_exit (C's exit, and the end of main) ends the run with its code.
+  const wasiExit = { tag: "xcc-wasi-exit" };
+  const wasiArgs = () => isNode ? process.argv.slice(1) : ["program"];
+  const wasiEnv = () => {
+    const e = isNode ? process.env : (globalThis.xccEnv || cfg.env || {});
+    return Object.keys(e).map((k) => `${k}=${e[k]}`);
+  };
+  const errDec = new TextDecoder("utf-8");
+  let errLine = [];
+  const errFlush = () => {
+    if (!errLine.length) return;
+    const t = errDec.decode(new Uint8Array(errLine), { stream: true }); errLine = [];
+    if (isNode) process.stderr.write(t);
+    else if (isWorker) self.postMessage({ xccLog: t.replace(/\n$/, ""), lvl: 2 });
+    else console.error(t.replace(/\n$/, ""));
+  };
+  const wasiStrings = (list, ptrs, buf) => {
+    const enc = new TextEncoder();
+    let at = buf;
+    list.forEach((s, i) => {
+      const b = enc.encode(s);
+      new DataView(XCC.memory.buffer).setUint32(ptrs + 4 * i, at, true);
+      mem8().set(b, at); mem8()[at + b.length] = 0;
+      at += b.length + 1;
+    });
+    return 0;
+  };
+  const wasiSizes = (list, cp, sp) => {
+    const dv = new DataView(XCC.memory.buffer);
+    const enc = new TextEncoder();
+    dv.setUint32(cp, list.length, true);
+    dv.setUint32(sp, list.reduce((n, s) => n + enc.encode(s).length + 1, 0), true);
+    return 0;
+  };
+  const wasiFns = {
+    fd_write(fd, iovs, n, written) {
+      if (fd !== 1 && fd !== 2) return 8;              // EBADF
+      const dv = new DataView(XCC.memory.buffer), m = mem8();
+      let total = 0;
+      for (let i = 0; i < n; i++) {
+        const p = dv.getUint32(iovs + 8 * i, true), len = dv.getUint32(iovs + 8 * i + 4, true);
+        for (let k = 0; k < len; k++) {
+          const c = m[p + k];
+          if (fd === 1) putc(c);
+          else { errLine.push(c); if (c === 10 || errLine.length > 4096) errFlush(); }
+        }
+        total += len;
+      }
+      dv.setUint32(written, total, true);
+      return 0;
+    },
+    fd_read(fd, iovs, n, nread) {
+      if (fd !== 0) return 8;
+      let total = 0;
+      if (isNode) {
+        const fs = require("fs");
+        for (let i = 0; i < n; i++) {
+          const dv = new DataView(XCC.memory.buffer);
+          const p = dv.getUint32(iovs + 8 * i, true), len = dv.getUint32(iovs + 8 * i + 4, true);
+          let got = 0;
+          try { got = fs.readSync(0, mem8(), p, len, null); } catch (e) { got = 0; }
+          total += got;
+          if (got < len) break;
+        }
+      }
+      new DataView(XCC.memory.buffer).setUint32(nread, total, true);
+      return 0;
+    },
+    fd_close: (fd) => (fd <= 2 ? 0 : 8),
+    fd_seek: (fd) => (fd <= 2 ? 70 : 8),               // ESPIPE
+    fd_tell: (fd) => (fd <= 2 ? 70 : 8),
+    fd_sync: (fd) => { if (fd === 1) flush(); if (fd === 2) errFlush(); return fd <= 2 ? 0 : 8; },
+    fd_fdstat_get(fd, p) {
+      if (fd > 2) return 8;
+      const dv = new DataView(XCC.memory.buffer);
+      for (let i = 0; i < 24; i++) dv.setUint8(p + i, 0);
+      dv.setUint8(p, 2);                               // a character device
+      dv.setBigUint64(p + 8, 0xffffffffffffffffn, true);
+      dv.setBigUint64(p + 16, 0xffffffffffffffffn, true);
+      return 0;
+    },
+    fd_prestat_get: () => 8,                           // no preopened directories
+    fd_prestat_dir_name: () => 8,
+    args_sizes_get: (cp, sp) => wasiSizes(wasiArgs(), cp, sp),
+    args_get: (ptrs, buf) => wasiStrings(wasiArgs(), ptrs, buf),
+    environ_sizes_get: (cp, sp) => wasiSizes(wasiEnv(), cp, sp),
+    environ_get: (ptrs, buf) => wasiStrings(wasiEnv(), ptrs, buf),
+    clock_res_get(id, p) { new DataView(XCC.memory.buffer).setBigUint64(p, 1000n, true); return 0; },
+    clock_time_get(id, prec, p) {
+      const ns = id === 0 ? BigInt(Date.now()) * 1000000n : BigInt(Math.round(performance.now() * 1e6));
+      new DataView(XCC.memory.buffer).setBigUint64(p, ns, true);
+      return 0;
+    },
+    random_get(p, len) {
+      for (let at = 0; at < len; at += 65536)
+        crypto.getRandomValues(mem8().subarray(p + at, p + Math.min(len, at + 65536)));
+      return 0;
+    },
+    sched_yield: () => 0,
+    proc_exit(code) { flush(); errFlush(); wasiExit.code = code | 0; throw wasiExit; },
+  };
+  imports.wasi_snapshot_preview1 = new Proxy(wasiFns, {
+    get(t, name) { return name in t ? t[name] : () => 52; },   // ENOSYS
+  });
   // The `browser` package (wasm32 Platform.xc, #package browser): default
   // implementations live IN the loader so an app ships with no side files;
   // any key the page sets in xccImports.browser overrides one of these. An
@@ -1425,14 +1535,20 @@
     }
   }
   let rc = 0;
-  if (usesGpu || usesFsWait) {
-    gpuInMain = true;
-    try { rc = await WebAssembly.promising(instance.exports.main)(argc, argvArr); }
-    finally { gpuInMain = false; }
-  } else {
-    rc = instance.exports.main(argc, argvArr);
+  try {
+    if (usesGpu || usesFsWait) {
+      gpuInMain = true;
+      try { rc = await WebAssembly.promising(instance.exports.main)(argc, argvArr); }
+      finally { gpuInMain = false; }
+    } else {
+      rc = instance.exports.main(argc, argvArr);
+    }
+  } catch (e) {
+    if (e !== wasiExit) throw e;
+    rc = wasiExit.code;                                // C's exit(), or main's end
   }
   flush();
+  errFlush();
   if (isNode) process.exitCode = rc | 0;
   else if (isWorker) self.postMessage({ xccExit: rc | 0 });
   else if (rc) console.warn(`main() returned ${rc}`);

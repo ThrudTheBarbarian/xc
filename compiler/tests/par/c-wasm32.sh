@@ -4,8 +4,11 @@
 # tables.c calls through a table of static function pointers, reads static
 # and global data from both halves, and returns i64 and floating-point
 # results folded into its exit status; variadic.c calls variadic functions
-# clang compiles with ints, long longs and doubles. Under Node each must
-# return what clang's native build does. Skipped without a clang that targets wasm32
+# clang compiles with ints, long longs and doubles; libc.c and stdio.c use
+# wasi-libc (its members taken by need, the allocator xc's): formatting,
+# sorting, strings, the heap, stdout and stderr, the environment, argv and
+# atexit. Under Node each must return, print to standard output and print
+# to standard error what clang's native build does. Skipped without a clang that targets wasm32
 # ($XTC_WASM_CLANG, LLVM's), wasi-libc's sysroot, or Node.
 #
 #   bash tests/par/c-wasm32.sh
@@ -26,11 +29,13 @@ fail=0
 for F in tests/par/c-wasm32/*.c; do
     n=$(basename "$F" .c)
     cc -O2 -o "$W/$n.ref" "$F" || { echo "FAIL c-wasm32: cc does not build $n.c"; fail=1; continue; }
-    "$W/$n.ref"; want=$?
+    XCC_C_WASM32_TEST=yes "$W/$n.ref" > "$W/$n.ref.out" 2> "$W/$n.ref.err"; want=$?
     "$XC" -q -O2 -A wasm32 -H . -o "$W/$n.wasm" "$F" > "$W/$n.b" 2>&1 \
         || { echo "FAIL c-wasm32: $n.c does not build"; grep -v warning "$W/$n.b" | head -3; fail=1; continue; }
-    timeout 30 node "$W/$n.js" > "$W/$n.out" 2>&1; got=$?
-    [ "$got" = "$want" ] || { echo "FAIL c-wasm32: $n: exit $got, natively $want"; head -3 "$W/$n.out"; fail=1; }
+    XCC_C_WASM32_TEST=yes timeout 30 node "$W/$n.js" > "$W/$n.out" 2> "$W/$n.err"; got=$?
+    [ "$got" = "$want" ] || { echo "FAIL c-wasm32: $n: exit $got, natively $want"; head -3 "$W/$n.err"; fail=1; }
+    cmp -s "$W/$n.out" "$W/$n.ref.out" || { echo "FAIL c-wasm32: $n: standard output differs"; diff "$W/$n.ref.out" "$W/$n.out" | head -4; fail=1; }
+    cmp -s "$W/$n.err" "$W/$n.ref.err" || { echo "FAIL c-wasm32: $n: standard error differs"; diff "$W/$n.ref.err" "$W/$n.err" | head -4; fail=1; }
 done
 [ $fail = 0 ] && echo "--- c-wasm32: ok ---"
 exit $fail

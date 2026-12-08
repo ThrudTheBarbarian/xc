@@ -82,6 +82,10 @@ class WasmObjSym
         {
         return (flags & (u32)WOBJ_FLAG_LOCAL) != (u32)0;
         }
+    bool weak(void)
+        {
+        return (flags & (u32)WOBJ_FLAG_WEAK) != (u32)0;
+        }
     }
 
 // A relocation: its type, the byte offset in the object of the immediate it

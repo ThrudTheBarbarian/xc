@@ -81,7 +81,9 @@ i32 watMode(WasmObj* o, String* outPath)
             if (im.kind != (u32)0)
                 continue;
             if (seen == s.index)
-                m.appendFormat("  (import \"env\" \"%s\" (func $%s%s))\n", im.field.cString(), im.field.cString(),
+                m.appendFormat("  (import \"%s\" \"%s\" (func $%s%s))\n",
+                               im.module.equals(String.withCString("env")) ? "env" : im.module.cString(),
+                               im.field.cString(), o.symName(s).cString(),
                                tx.signature((WasmObjType*)o.types().get(im.type)).cString());
             seen = seen + (u32)1;
             }
@@ -90,6 +92,12 @@ i32 watMode(WasmObj* o, String* outPath)
         m.appendFormat("  (type $wobj_t%u (func%s))\n", i, tx.signature((WasmObjType*)o.types().get(i)).cString());
     m.appendCString("  (memory (export \"memory\") 4)\n");
     m.appendCString("  (global $__sp (export \"__sp\") (mut i32) (i32.const 131072))\n");
+    bool tableImported = false;
+    for (u32 k = (u32)0; k < o.imports().count(); k = k + (u32)1)
+        if (((WasmObjImport*)o.imports().get(k)).kind == (u32)1)
+            tableImported = true;
+    if (o.tableFuncs().count() == (u32)0 && tableImported)
+        m.appendCString("  (table 1 funcref)\n");
     if (o.tableFuncs().count() > (u32)0)
         {
         m.appendFormat("  (table %u funcref)\n  (elem (i32.const 1)", o.tableFuncs().count() + (u32)1);

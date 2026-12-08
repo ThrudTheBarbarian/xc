@@ -71,6 +71,7 @@
 #import <M68kAsm>         // …and its assembler, which writes the GEMDOS container
 #import "M68kAsmDefs.xc"
 #import <WasmObj>
+#import "WasmObjDefs.xc"
 #import <WasmObjText>
 #import <Wasm32>          // the wasm32 BACK END (emits WAT)
 #import <Wasm>            // …and the writer that turns WAT into a .wasm module
@@ -2192,6 +2193,7 @@ void emitWasm(DriverOptions* d, IRModule* mod)
             driverExit((i32)1); return;
         }
         be.addCObject(wo);
+        if (!wasmTakeCLibrary(be, mod, wo)) { driverExit((i32)1); return; }
     }
     String* wat = be.assembly(mod);
     if (!be.fatalImport())
@@ -6867,6 +6869,90 @@ bool irPayloadsMovable(IRModule* m)
 // The payloads of a module printed without them (IRModule.textP), from the
 // module it was printed from: the symbols are in the same order. False when
 // they are not.
+// A C program for wasm32 (#1092): the members of wasi-libc's libc.a it
+// needs, as a linker takes them: a member only for a name still undefined,
+// and what that member leaves undefined in turn. xc's module and the C
+// library's allocator (Wasm32.cHeapNames, over xc's heap) define their names
+// first, so wasi-libc's own allocator is never taken. Each member taken is
+// one more object for the back end. No libc.a: nothing is taken, and what C
+// calls stays an import.
+void wasmObjNames(WasmObj* o, Set* defined, Array* undefined)
+{
+    for (u32 i = (u32)0; i < o.syms().count(); i = i + (u32)1) {
+        WasmObjSym* s = (WasmObjSym*)o.syms().get(i);
+        if (s.kind != (u32)WOBJ_SYM_FUNCTION && s.kind != (u32)WOBJ_SYM_DATA) continue;
+        if (s.local()) continue;
+        String* nm = o.symName(s);
+        if (s.defined()) defined.add((Hashable*)nm);
+        else undefined.add((Object*)nm);
+    }
+}
+
+bool wasmTakeCLibrary(Wasm32* be, IRModule* mod, WasmObj* rest)
+{
+    if (gCPathRoot == (String*)0) return true;
+    String* lib = String.withFormat("%s/lib/wasm32-wasip1/libc.a", gCPathRoot.cString());
+    if (!Files.exists(lib)) return true;
+    Array* members = ArArchive.membersOfFile(lib);
+    if (members == (Array*)0) {
+        Stdio.printf("xcc: error: cannot read '%s'\n", lib.cString());
+        return false;
+    }
+    // Which member defines each name (the first, as in the archive).
+    Array* objs = new Array();
+    Map* defs = new Map();
+    for (u32 m = (u32)0; m < members.count(); m = m + (u32)1) {
+        ArMember* am = (ArMember*)members.get(m);
+        WasmObj* o = new WasmObj();
+        if (am.data() == (Data*)0 || !o.parse(am.data())) { objs.add((Object*)new WasmObj()); continue; }
+        objs.add((Object*)o);
+        for (u32 i = (u32)0; i < o.syms().count(); i = i + (u32)1) {
+            WasmObjSym* s = (WasmObjSym*)o.syms().get(i);
+            if ((s.kind != (u32)WOBJ_SYM_FUNCTION && s.kind != (u32)WOBJ_SYM_DATA) || !s.defined() || s.local()) continue;
+            String* nm = o.symName(s);
+            if (defs.get((Hashable*)nm) == (Object*)0) defs.set((Hashable*)nm, (Object*)Number.with(m));
+        }
+    }
+    Set* defined = new Set();
+    Array* want = new Array();
+    for (u32 f = (u32)0; f < mod.funcs().count(); f = f + (u32)1)
+        defined.add((Hashable*)((IRFunc*)mod.funcs().get(f)).name());
+    for (u32 i = (u32)0; i < mod.syms().count(); i = i + (u32)1) {
+        IRSymbol* s = (IRSymbol*)mod.syms().get(i);
+        if (s.kind() == (u8)SYM_DATAGLOBAL && !s.isExtern()) defined.add((Hashable*)s.name());
+    }
+    Array* hn = Wasm32.cHeapNames();
+    for (u32 i = (u32)0; i < hn.count(); i = i + (u32)1) defined.add((Hashable*)hn.get(i));
+    // What xc's half calls and does not define, and what clang's half needs.
+    for (u32 i = (u32)0; i < mod.syms().count(); i = i + (u32)1) {
+        IRSymbol* s = (IRSymbol*)mod.syms().get(i);
+        if ((s.kind() == (u8)SYM_FUNCTION && s.cabi()) || (s.kind() == (u8)SYM_DATAGLOBAL && s.isExtern()))
+            want.add((Object*)s.name());
+    }
+    wasmObjNames(rest, defined, want);
+    // main's end is exit(main()), as C's start-up code does it (Wasm32's
+    // entry): atexit handlers, and stdio flushed.
+    want.add((Object*)String.withCString("exit"));
+    // main(argc, argv) (__main_argc_argv on wasm32) gets them from libc's
+    // __main_void, which asks the host (WASI args_get).
+    if (defined.contains((Hashable*)String.withCString("__main_argc_argv")))
+        want.add((Object*)String.withCString("__main_void"));
+    Set* taken = new Set();
+    u32 w = (u32)0;
+    while (w < want.count()) {
+        String* nm = (String*)want.get(w);
+        w = w + (u32)1;
+        if (defined.contains((Hashable*)nm)) continue;
+        Number* at = (Number*)defs.get((Hashable*)nm);
+        if (at == (Number*)0 || taken.contains((Hashable*)at)) continue;
+        taken.add((Hashable*)at);
+        WasmObj* o = (WasmObj*)objs.get(at.asU32());
+        wasmObjNames(o, defined, want);
+        be.addCObject(o);
+    }
+    return true;
+}
+
 bool irPayloadsMove(IRModule* from, IRModule* to)
 {
     if (from.syms().count() != to.syms().count()) return false;

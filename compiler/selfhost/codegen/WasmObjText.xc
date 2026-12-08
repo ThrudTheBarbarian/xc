@@ -297,7 +297,21 @@ class WasmObjText
             else if (bt == (u32)$7F || bt == (u32)$7E || bt == (u32)$7D || bt == (u32)$7C)
                 out.appendFormat("    %s %s (result %s)\n", kw, nm.cString(), WasmObjText.valName(bt));
             else
-                return fail("a block typed by a type index (multi-value)");
+                {
+                // A type index (multi-value), an s33 whose first byte is bt.
+                u32 ti = bt & (u32)$7F;
+                u32 sh = (u32)7;
+                u32 b = bt;
+                while ((b & (u32)$80) != (u32)0)
+                    {
+                    b = u8At();
+                    ti = ti | ((b & (u32)$7F) << sh);
+                    sh = sh + (u32)7;
+                    }
+                if (ti >= _o.types().count())
+                    return fail("a block typed by a type the object does not have");
+                out.appendFormat("    %s %s (type %s)\n", kw, nm.cString(), _r.typeName(_o, ti).cString());
+                }
             return true;
             }
         if (op == (u32)$05)

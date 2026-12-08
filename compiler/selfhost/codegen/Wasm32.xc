@@ -143,27 +143,41 @@ class Wasm32CObj : WasmObjResolver
     Array* indNames;
     String* err;
 
+    Array* tableOrder;   // the back end's table, in slot order
+    Map* synth;          // the names a linker defines (__stack_low …), shared
+    Array* aliasNames;   // String@: a further global name of one of its functions
+    Array* aliasOf;      // Number@: that function's index
+
+    // A global symbol is the module's one definition of its name (weak ones
+    // give way), wherever it is; a local one is this object's own.
+    String* nameOf(WasmObj* ob, WasmObjSym* s)
+    {
+        if (!s.local()) return ob.symName(s);
+        return (String*)fnName.get(s.index);
+    }
     String* callee(WasmObj* ob, u32 sym)
     {
-        WasmObjSym* s = (WasmObjSym*)ob.syms().get(sym);
-        return String.withFormat("$%s", ((String*)fnName.get(s.index)).cString());
+        return String.withFormat("$%s", nameOf(ob, (WasmObjSym*)ob.syms().get(sym)).cString());
     }
+    // A function whose address is taken gets a slot when first asked for.
     u32 tableSlot(WasmObj* ob, u32 sym)
     {
-        WasmObjSym* s = (WasmObjSym*)ob.syms().get(sym);
-        Object* n = tableIndex.get((Hashable*)fnName.get(s.index));
+        String* nm = nameOf(ob, (WasmObjSym*)ob.syms().get(sym));
+        Object* n = tableIndex.get((Hashable*)nm);
         if (n == (Object*)0) {
-            if (err == (String*)0) err = String.withFormat("%s has no table slot", ((String*)fnName.get(s.index)).cString());
-            return (u32)0;
+            n = (Object*)Number.with(tableOrder.count() + (u32)1);
+            tableIndex.set((Hashable*)nm, n);
+            tableOrder.add((Object*)nm);
         }
         return ((Number*)n).asU32();
     }
     u32 dataAddr(WasmObj* ob, u32 sym)
     {
         WasmObjSym* s = (WasmObjSym*)ob.syms().get(sym);
-        if (s.defined())
+        if (s.defined() && s.local())
             return ((Number*)segBase.get(s.seg)).asU32() + s.off;
         Object* a = symAddr.get((Hashable*)ob.symName(s));
+        if (a == (Object*)0) a = synth.get((Hashable*)ob.symName(s));
         if (a == (Object*)0) {
             if (err == (String*)0) err = String.withFormat("C code reads '%s', which nothing defines", ob.symName(s).cString());
             return (u32)0;
@@ -220,6 +234,10 @@ class Wasm32
 
     bool fatalImport(void) { return _fatalImport; }
     Array*    _cObjs;           // Wasm32CObj@: clang's objects of a C program (#1092)
+    Map*      _cSynth;          // what wasm-ld would define for C: __stack_low, __heap_base, …
+    Map*      _cWinner;         // a C global name -> the object whose definition the module takes
+    Map*      _importField;     // name -> the field it is imported as, where that differs (C's WASI imports)
+    bool      _cNeedsTable;     // a C object calls through the table
 
     // One of clang's wasm32 objects, taken into the module this back end
     // emits (#1092): its functions decoded into the module's text, its data
@@ -233,6 +251,90 @@ class Wasm32
         _cObjs.add((Object*)c);
     }
 
+    // The C library's allocator, over xc's one heap (#1092): wasi-libc's own
+    // (dlmalloc) is never linked, since every name it defines is here.
+    static Array* cHeapNames(void)
+    {
+        String* all = String.withCString("malloc free calloc realloc posix_memalign aligned_alloc "
+                                         "malloc_usable_size __libc_malloc __libc_free __libc_calloc");
+        return all.splitOnByte((u8)' ');
+    }
+
+    // Each block is one of xc's (_xtc_alloc, zeroed, no destructor) of n +
+    // align + 8 bytes; the pointer handed out is aligned inside it, with the
+    // block's address in the word below it and the size asked for in the
+    // word below that. 16 is the alignment malloc gives, as wasi-libc's does.
+    void emitCHeap(String* out)
+    {
+        out.appendCString(
+        "  (func $__c_alloc (param $n i32) (param $al i32) (result i32)\n"
+        "    (local $raw i32) (local $u i32)\n"
+        "    local.get $n\n    i32.const -65536\n    i32.ge_u\n"
+        "    if\n      i32.const 0\n      return\n    end\n"
+        "    i32.const 1\n"
+        "    local.get $n\n    local.get $al\n    i32.add\n    i32.const 8\n    i32.add\n"
+        "    i32.const 0\n    call $_xtc_alloc\n    local.tee $raw\n    i32.eqz\n"
+        "    if\n      i32.const 0\n      return\n    end\n"
+        "    local.get $raw\n    i32.const 8\n    i32.add\n    local.get $al\n    i32.add\n"
+        "    i32.const 1\n    i32.sub\n    i32.const 0\n    local.get $al\n    i32.sub\n    i32.and\n"
+        "    local.set $u\n"
+        "    local.get $u\n    i32.const 4\n    i32.sub\n    local.get $raw\n    i32.store\n"
+        "    local.get $u\n    i32.const 8\n    i32.sub\n    local.get $n\n    i32.store\n"
+        "    local.get $u\n  )\n"
+        "  (func $malloc (param $n i32) (result i32)\n"
+        "    local.get $n\n    i32.const 16\n    call $__c_alloc\n  )\n"
+        "  (func $__libc_malloc (param $n i32) (result i32)\n"
+        "    local.get $n\n    call $malloc\n  )\n"
+        "  (func $free (param $p i32)\n"
+        "    local.get $p\n    i32.eqz\n    if\n      return\n    end\n"
+        "    local.get $p\n    i32.const 4\n    i32.sub\n    i32.load\n    call $_xtc_dealloc\n  )\n"
+        "  (func $__libc_free (param $p i32)\n"
+        "    local.get $p\n    call $free\n  )\n"
+        "  (func $calloc (param $a i32) (param $b i32) (result i32)\n"
+        "    local.get $a\n    i64.extend_i32_u\n    local.get $b\n    i64.extend_i32_u\n    i64.mul\n"
+        "    i64.const 4294967295\n    i64.gt_u\n"
+        "    if\n      i32.const 0\n      return\n    end\n"
+        "    local.get $a\n    local.get $b\n    i32.mul\n    call $malloc\n  )\n"
+        "  (func $__libc_calloc (param $a i32) (param $b i32) (result i32)\n"
+        "    local.get $a\n    local.get $b\n    call $calloc\n  )\n"
+        "  (func $malloc_usable_size (param $p i32) (result i32)\n"
+        "    local.get $p\n    i32.eqz\n    if\n      i32.const 0\n      return\n    end\n"
+        "    local.get $p\n    i32.const 8\n    i32.sub\n    i32.load\n  )\n"
+        "  (func $realloc (param $p i32) (param $n i32) (result i32)\n"
+        "    (local $q i32) (local $old i32)\n"
+        "    local.get $p\n    i32.eqz\n"
+        "    if\n      local.get $n\n      call $malloc\n      return\n    end\n"
+        "    local.get $n\n    call $malloc\n    local.tee $q\n    i32.eqz\n"
+        "    if\n      i32.const 0\n      return\n    end\n"
+        "    local.get $p\n    call $malloc_usable_size\n    local.set $old\n"
+        "    local.get $q\n    local.get $p\n"
+        "    local.get $old\n    local.get $n\n    local.get $old\n    local.get $n\n    i32.lt_u\n    select\n"
+        "    memory.copy\n"
+        "    local.get $p\n    call $free\n"
+        "    local.get $q\n  )\n"
+        "  (func $aligned_alloc (param $al i32) (param $n i32) (result i32)\n"
+        "    local.get $al\n    i32.const 16\n    i32.lt_u\n"
+        "    if\n      i32.const 16\n      local.set $al\n    end\n"
+        "    local.get $al\n    local.get $al\n    i32.const 1\n    i32.sub\n    i32.and\n"
+        "    if\n      i32.const 0\n      return\n    end\n"
+        "    local.get $n\n    local.get $al\n    call $__c_alloc\n  )\n"
+        "  (func $posix_memalign (param $pp i32) (param $al i32) (param $n i32) (result i32)\n"
+        "    (local $q i32)\n"
+        "    local.get $al\n    i32.const 4\n    i32.lt_u\n"
+        "    local.get $al\n    local.get $al\n    i32.const 1\n    i32.sub\n    i32.and\n    i32.or\n"
+        "    if\n      i32.const 28\n      return\n    end\n"
+        "    local.get $al\n    local.get $n\n    call $aligned_alloc\n    local.tee $q\n    i32.eqz\n"
+        "    if\n      i32.const 48\n      return\n    end\n"
+        "    local.get $pp\n    local.get $q\n    i32.store\n"
+        "    i32.const 0\n  )\n");
+    }
+
+    bool cWins(String* nm, u32 k)
+    {
+        Number* w = _cWinner == (Map*)0 ? (Number*)0 : (Number*)_cWinner.get((Hashable*)nm);
+        return w != (Number*)0 && (w.asU32() & (u32)$7FFFFFFF) == k;
+    }
+
     void cObjFail(String* why)
     {
         Stdio.printf("xcc-cg-wasm32: error: %s\n", why.cString());
@@ -241,9 +343,49 @@ class Wasm32
 
     // Each C function's name in the module (a global one keeps its own, a
     // static one is made unique to its object), defined so xcc's calls reach
-    // it; the address-taken ones get table slots after xcc's.
+    // it. An address-taken one gets its table slot, after xcc's, when a
+    // relocation first asks for it (Wasm32CObj.tableSlot).
     void cObjNames()
     {
+        // The definition each global name has in the module: xc's, else a
+        // strong one, else the first weak one; two strong ones are an error.
+        // The names wasm-ld defines that C code reads: the stack's ends and
+        // where data starts now; the heap's base and data's end once known.
+        _cSynth = new Map();
+        u32 dataStart = (u32)$10000 + _stackSize;
+        _cSynth.set((Hashable*)String.withCString("__stack_low"), (Object*)Number.with((u32)$10000));
+        _cSynth.set((Hashable*)String.withCString("__stack_high"), (Object*)Number.with(dataStart));
+        _cSynth.set((Hashable*)String.withCString("__global_base"), (Object*)Number.with(dataStart));
+        _cSynth.set((Hashable*)String.withCString("__dso_handle"), (Object*)Number.with(dataStart));
+        _cSynth.set((Hashable*)String.withCString("__wasm_first_page_end"), (Object*)Number.with((u32)$10000));
+        if (_cObjs != (Array*)0 && !_threaded) {
+            Array* hn = Wasm32.cHeapNames();
+            for (u32 i = (u32)0; i < hn.count(); i = i + (u32)1)
+                defineFn((String*)hn.get(i));
+        }
+        Map* winner = new Map();     // name -> Number(object k), or -1 for xc's
+        for (u32 ci = (u32)0; _cObjs != (Array*)0 && ci < _cObjs.count(); ci = ci + (u32)1) {
+            Wasm32CObj* c = (Wasm32CObj*)_cObjs.get(ci);
+            for (u32 i = (u32)0; i < c.o.syms().count(); i = i + (u32)1) {
+                WasmObjSym* s = (WasmObjSym*)c.o.syms().get(i);
+                if ((s.kind != (u32)WOBJ_SYM_FUNCTION && s.kind != (u32)WOBJ_SYM_DATA) || !s.defined() || s.local()) continue;
+                String* nm = c.o.symName(s);
+                if (s.kind == (u32)WOBJ_SYM_FUNCTION && isDefined(nm)) {
+                    if (!s.weak())
+                        cObjFail(String.withFormat("'%s' is defined twice, in C and in xc", nm.cString()));
+                    continue;
+                }
+                Number* w = (Number*)winner.get((Hashable*)nm);
+                if (w == (Number*)0) {
+                    winner.set((Hashable*)nm, (Object*)Number.with(ci | (s.weak() ? (u32)$80000000 : (u32)0)));
+                } else if ((w.asU32() & (u32)$80000000) != (u32)0 && !s.weak()) {
+                    winner.set((Hashable*)nm, (Object*)Number.with(ci));
+                } else if ((w.asU32() & (u32)$80000000) == (u32)0 && !s.weak()) {
+                    cObjFail(String.withFormat("'%s' is defined twice in the program's C code", nm.cString()));
+                }
+            }
+        }
+        _cWinner = winner;
         for (u32 ci = (u32)0; _cObjs != (Array*)0 && ci < _cObjs.count(); ci = ci + (u32)1) {
             Wasm32CObj* c = (Wasm32CObj*)_cObjs.get(ci);
             WasmObj* o = c.o;
@@ -251,7 +393,12 @@ class Wasm32
             c.symAddr = _symAddr;
             c.indKeys = _indirectKeys;
             c.indNames = _indirectNames;
+            c.tableOrder = _fnTableOrder;
+            c.synth = _cSynth;
             c.fnName = new Array();
+            c.aliasNames = new Array();
+            c.aliasOf = new Array();
+            Map* named = new Map();     // function index -> true, once it has its name
             u32 nf = o.importFuncs() + o.funcs().count();
             for (u32 i = (u32)0; i < nf; i = i + (u32)1)
                 c.fnName.add((Object*)String.withFormat("wobj%u$f%u", c.k, i));
@@ -259,16 +406,26 @@ class Wasm32
                 WasmObjSym* s = (WasmObjSym*)o.syms().get(i);
                 if (s.kind != (u32)WOBJ_SYM_FUNCTION) continue;
                 String* nm = o.symName(s);
-                if (s.defined() && s.local())
-                    nm = String.withFormat("wobj%u$%s", c.k, nm.cString());
-                c.fnName.set(s.index, (Object*)nm);
-                if (s.defined()) defineFn(nm);
-            }
-            for (u32 i = (u32)0; i < o.tableFuncs().count(); i = i + (u32)1) {
-                String* nm = (String*)c.fnName.get(((Number*)o.tableFuncs().get(i)).asU32());
-                if (_fnTableIndex.get((Hashable*)nm) != (Object*)0) continue;
-                _fnTableIndex.set((Hashable*)nm, (Object*)Number.with(_fnTableOrder.count() + (u32)1));
-                _fnTableOrder.add((Object*)nm);
+                if (!s.defined()) {
+                    c.fnName.set(s.index, (Object*)nm);
+                    continue;
+                }
+                // A static function, and a global one another definition
+                // overrides, get names of their own in the module.
+                bool own = s.local() || !cWins(nm, ci);
+                String* emitted = own ? String.withFormat("wobj%u$%s", c.k, nm.cString()) : nm;
+                Number* key = Number.with(s.index);
+                if (named.get((Hashable*)key) == (Object*)0) {
+                    named.set((Hashable*)key, (Object*)key);
+                    c.fnName.set(s.index, (Object*)emitted);
+                    defineFn(emitted);
+                } else if (!own) {
+                    // A second global name of the same function (an alias,
+                    // as musl's weak_alias): a function forwarding to it.
+                    c.aliasNames.add((Object*)nm);
+                    c.aliasOf.add((Object*)key);
+                    defineFn(nm);
+                }
             }
         }
     }
@@ -292,6 +449,7 @@ class Wasm32
                 WasmObjSym* ds = (WasmObjSym*)c.o.syms().get(i);
                 if (ds.kind != (u32)WOBJ_SYM_DATA || !ds.defined() || ds.local()) continue;
                 String* nm = c.o.symName(ds);
+                if (!cWins(nm, ci)) continue;
                 if (_symAddr.get((Hashable*)nm) != (Object*)0) {
                     cObjFail(String.withFormat("'%s' is defined twice, in C and in xc", nm.cString()));
                     continue;
@@ -327,11 +485,18 @@ class Wasm32
                 WasmObjImport* im = (WasmObjImport*)o.imports().get(i);
                 if (im.kind == (u32)3 && !im.field.equals(String.withCString("__stack_pointer")))
                     cObjFail(String.withFormat("C code imports the global '%s'", im.field.cString()));
+                if (im.kind == (u32)1) _cNeedsTable = true;
                 if (im.kind != (u32)0) continue;
                 String* nm = (String*)c.fnName.get(seen);
                 seen = seen + (u32)1;
                 if (isDefined(nm) || _importSigs.get((Hashable*)nm) != (Object*)0) continue;
                 _importNames.add((Object*)nm);
+                // Its own module and field (wasi-libc's WASI calls, from
+                // wasi_snapshot_preview1, under names of their own).
+                if (!im.module.equals(String.withCString("env")))
+                    _importPkg.set((Hashable*)nm, (Object*)im.module);
+                if (!im.field.equals(nm))
+                    _importField.set((Hashable*)nm, (Object*)im.field);
                 _importSigs.set((Hashable*)nm, (Object*)tx.signature((WasmObjType*)o.types().get(im.type)).trimmed());
             }
         }
@@ -352,6 +517,19 @@ class Wasm32
                     return;
                 }
                 out.append(f);
+            }
+            for (u32 a = (u32)0; a < c.aliasNames.count(); a = a + (u32)1) {
+                u32 fi = ((Number*)c.aliasOf.get(a)).asU32();
+                WasmObjType* t = (WasmObjType*)o.types().get(((WasmObjFunc*)o.funcs().get(fi - o.importFuncs())).type);
+                out.appendFormat("  (func $%s", ((String*)c.aliasNames.get(a)).cString());
+                for (u32 q = (u32)0; q < t.params.count(); q = q + (u32)1)
+                    out.appendFormat(" (param $a%u %s)", q, WasmObjText.valName(((Number*)t.params.get(q)).asU32()));
+                for (u32 q = (u32)0; q < t.results.count(); q = q + (u32)1)
+                    out.appendFormat(" (result %s)", WasmObjText.valName(((Number*)t.results.get(q)).asU32()));
+                out.appendCString("\n");
+                for (u32 q = (u32)0; q < t.params.count(); q = q + (u32)1)
+                    out.appendFormat("    local.get $a%u\n", q);
+                out.appendFormat("    call $%s\n  )\n", ((String*)c.fnName.get(fi)).cString());
             }
             if (c.err != (String*)0) cObjFail(c.err);
         }
@@ -863,6 +1041,8 @@ class Wasm32
         _importSigs = new Map();
         _importNames = new Array();
         _importPkg = new Map();
+        _importField = new Map();
+        _cNeedsTable = false;
         _fatalImport = false;
         _definedFns = new Map();
         _fnTableIndex = new Map();
@@ -940,7 +1120,12 @@ class Wasm32
         String* fnsOut = String.withCString("");
         for (u32 f = (u32)0; f < mod.funcs().count(); f = f + (u32)1)
             emitFunction((IRFunc*)mod.funcs().get(f), fnsOut);
+        if (_cSynth != (Map*)0) {
+            _cSynth.set((Hashable*)String.withCString("__heap_base"), (Object*)Number.with(_heapBase));
+            _cSynth.set((Hashable*)String.withCString("__data_end"), (Object*)Number.with(_dataEnd));
+        }
         cObjFunctions(fnsOut);
+        if (_cObjs != (Array*)0 && !_threaded) emitCHeap(fnsOut);
         if (_needsItab) emitItabHelper(fnsOut);
         if (_emitLib) emitLibStubs(fnsOut);
         else if (_needsAlloc) emitRuntime(fnsOut);
@@ -1006,8 +1191,9 @@ class Wasm32
         for (u32 i = (u32)0; i < impNames.count(); i = i + (u32)1) {
             String* name = (String*)impNames.get(i);
             String* pkg = (String*)_importPkg.get((Hashable*)name);
+            String* field = (String*)_importField.get((Hashable*)name);
             out.appendFormat("  (import \"%s\" \"%s\" (func $%s %s))\n",
-                             pkg == 0 ? "env" : pkg.cString(), name.cString(),
+                             pkg == 0 ? "env" : pkg.cString(), (field == 0 ? name : field).cString(),
                              name.cString(),
                              ((String*)_importSigs.get((Hashable*)name)).cString());
         }
@@ -1102,6 +1288,7 @@ class Wasm32
             }
         }
         if (_needsARC) _needsAlloc = true;
+        if (_cObjs != (Array*)0 && !_threaded) _needsAlloc = true;    // C's allocator (emitCHeap)
         // An app that links libraries carries the ONE runtime for every
         // module — emit and export the whole family (decision 3).
         if (_linkLibs) {
@@ -1155,8 +1342,9 @@ class Wasm32
         for (u32 i = (u32)0; i < impNames.count(); i = i + (u32)1) {
             String* name = (String*)impNames.get(i);
             String* pkg = (String*)_importPkg.get((Hashable*)name);
+            String* field = (String*)_importField.get((Hashable*)name);
             out.appendFormat("  (import \"%s\" \"%s\" (func $%s %s))\n",
-                             pkg == 0 ? "env" : pkg.cString(), name.cString(),
+                             pkg == 0 ? "env" : pkg.cString(), (field == 0 ? name : field).cString(),
                              name.cString(),
                              ((String*)_importSigs.get((Hashable*)name)).cString());
         }
@@ -1199,6 +1387,8 @@ class Wasm32
                 out.appendFormat("  (global $__heap (mut i32) (i32.const %lu))\n", _heapBase);
             out.appendCString("  (global $__free (mut i32) (i32.const 0))\n");
         }
+        if (_fnTableOrder.count() == (u32)0 && _cNeedsTable)
+            out.appendCString("  (table 1 funcref)\n");
         if (_fnTableOrder.count() > (u32)0) {
             // A threaded app's table is exported too: the loader starts a
             // thread by calling its bound method through it.
@@ -1221,13 +1411,64 @@ class Wasm32
     }
 
     // The entry export: run the module inits, then main.
+    // A C program whose main clang compiled (it was left in clang's half):
+    // the entry calls it, then exit with its result. False when no C object
+    // defines a main.
+    bool emitCMainExport(IRModule* mod, String* out)
+    {
+        for (u32 ci = (u32)0; _cObjs != (Array*)0 && ci < _cObjs.count(); ci = ci + (u32)1) {
+            Wasm32CObj* c = (Wasm32CObj*)_cObjs.get(ci);
+            for (u32 i = (u32)0; i < c.o.syms().count(); i = i + (u32)1) {
+                WasmObjSym* s = (WasmObjSym*)c.o.syms().get(i);
+                if (s.kind != (u32)WOBJ_SYM_FUNCTION || !s.defined() || s.local()) continue;
+                String* nm = c.o.symName(s);
+                bool args = nm.equals(String.withCString("__main_argc_argv"));
+                if (!args && !nm.equals(String.withCString("main"))) continue;
+                if (args && isDefined(String.withCString("__main_void"))) {
+                    emitCMainVoid(mod, out);
+                    return true;
+                }
+                if (args)
+                    out.appendCString("  (func (export \"main\") (param $argc i32) (param $argv i32) (result i32)\n");
+                else
+                    out.appendCString("  (func (export \"main\") (result i32)\n");
+                for (u32 m = (u32)0; m < mod.modinits().count(); m = m + (u32)1)
+                    out.appendFormat("    call $%s\n", ((String*)mod.modinits().get(m)).cString());
+                if (args) out.appendCString("    local.get $argc\n    local.get $argv\n");
+                out.appendFormat("    call $%s\n", nm.cString());
+                if (isDefined(String.withCString("exit")))
+                    out.appendCString("    call $exit\n    unreachable\n");
+                out.appendCString("  )\n");
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The entry of a C program whose main takes (argc, argv): libc's
+    // __main_void (arguments from the host), then exit with main's result.
+    void emitCMainVoid(IRModule* mod, String* out)
+    {
+        out.appendCString("  (func (export \"main\") (result i32)\n");
+        for (u32 m = (u32)0; m < mod.modinits().count(); m = m + (u32)1)
+            out.appendFormat("    call $%s\n", ((String*)mod.modinits().get(m)).cString());
+        out.appendCString("    call $__main_void\n");
+        if (isDefined(String.withCString("exit")))
+            out.appendCString("    call $exit\n    unreachable\n");
+        out.appendCString("  )\n");
+    }
+
     void emitMainExport(IRModule* mod, String* out)
     {
         IRFunc* mainFn = (IRFunc*)0;
         for (u32 f = (u32)0; f < mod.funcs().count(); f = f + (u32)1) {
             IRFunc* fn = (IRFunc*)mod.funcs().get(f);
-            if (fn.name().equals(String.withCString("main"))) { mainFn = fn; break; }
+            // C's main(int, char**) is __main_argc_argv on wasm32 (clang's
+            // name for it there).
+            if (fn.name().equals(String.withCString("main"))
+                || fn.name().equals(String.withCString("__main_argc_argv"))) { mainFn = fn; break; }
         }
+        if (mainFn == 0 && emitCMainExport(mod, out)) return;
         if (mainFn == 0) {
             // No main: a module another one loads (a plugin). The loader runs
             // its module inits through this before any call.
@@ -1237,6 +1478,13 @@ class Wasm32
                 out.appendFormat("    call $%s\n",
                                  ((String*)mod.modinits().get(i)).cString());
             out.appendCString("  )\n");
+            return;
+        }
+        // C's main(argc, argv) with its C library: wasi-libc's __main_void
+        // fetches the arguments through WASI (args_get) and calls it.
+        if (mainFn.name().equals(String.withCString("__main_argc_argv"))
+            && isDefined(String.withCString("__main_void"))) {
+            emitCMainVoid(mod, out);
             return;
         }
         bool mainReturns = !Wasm32.memOrVoid(mainFn.ret())
@@ -1289,9 +1537,14 @@ class Wasm32
                 out.appendFormat("    %s.const 0\n", vt.cString());
             k = k + (u32)1;
         }
-        out.appendCString("    call $main\n");
+        out.appendFormat("    call $%s\n", mainFn.name().cString());
         if (!mainReturns) out.appendCString("    i32.const 0\n");
         else if (Wasm32.is64Ty(mainFn.ret())) out.appendCString("    i32.wrap_i64\n");
+        // A C program with its C library: main's end is exit(main's result),
+        // as C's start-up code has it, so atexit handlers run and stdout is
+        // flushed; exit ends the run through the host (proc_exit).
+        if (_cObjs != (Array*)0 && isDefined(String.withCString("exit")))
+            out.appendCString("    call $exit\n    unreachable\n");
         out.appendCString("  )\n");
     }
 
@@ -1957,7 +2210,8 @@ class Wasm32
         // wrapper's export (emitMainExport).
         bool exported = _emitLib
                      || (fnSym != 0 && fnSym.attr(String.withCString("exported"))
-                         && !fn.name().equals(String.withCString("main")));
+                         && !fn.name().equals(String.withCString("main"))
+                         && !fn.name().equals(String.withCString("__main_argc_argv")));
         out.appendFormat("  (func $%s", fn.name().cString());
         if (exported) {
             String* lbl = fnSym == 0 ? (String*)0 : exportNameOf(fnSym);
