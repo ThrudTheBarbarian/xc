@@ -1816,6 +1816,94 @@ pointer w32SourceListNotify(NMHDR* nh, pointer lp, i32* handled)
     return (pointer)0;
     }
 
+// ---- an outline's self-drawn cells on a SysTreeView32 (viewForItem / attributedValueForItem) ----------
+// Custom draw: an item whose cell draws itself has its own text hidden (drawn in the background colour)
+// and the toolkit's cell drawn over its label, out to the tree's right edge, after the tree has drawn its
+// lines and button.  A tree view has one item height, so items of their own heights (heightOfItem) all
+// take the tallest.
+void w32TreeItemHeight(pointer c, UXOutlineView* o)
+    {
+    i32 tallest = (i32)0;
+    for (i32 r = (i32)0; r < o.nrows; r = r + (i32)1)
+        {
+        i32 rh = o.nativeRowHeight(r);
+        tallest = rh > tallest ? rh : tallest;
+        }
+    if (tallest > (i32)0 && (i32)(i64)SendMessageA(c, (u32)$111C, (pointer)0, (pointer)0) != tallest) // TVM_GETITEMHEIGHT
+        {
+        SendMessageA(c, (u32)W32_TVM_SETITEMHEIGHT, (pointer)(i64)tallest, (pointer)0);
+        }
+    }
+pointer w32OutlineCellNotify(NMHDR* nh, pointer lp, i32* handled)
+    {
+    handled[0] = (i32)0;
+    if (nh.code != (u32)W32_NM_CUSTOMDRAW)
+        {
+        return (pointer)0;
+        }
+    u8 cls[32];
+    if (GetClassNameA(nh.hwndFrom, (pointer)&cls[0], (i32)32) == (i32)0 || !UXIcon.same(&cls[0], (u8*)"SysTreeView32"))
+        {
+        return (pointer)0;
+        }
+    UXOutlineView* o = (UXOutlineView* ?)(Object*)GetWindowLongPtrA(nh.hwndFrom, (i32)GWLP_USERDATA);
+    if (o == (UXOutlineView*)0 || o.nativeIsSourceList() != (i32)0)
+        {
+        return (pointer)0;
+        }
+    // NMTVCUSTOMDRAW: the stage at 24, the hdc at 32, the row at 40, the item at 56, its lParam at 72,
+    // the text colour at 80, its background at 84
+    u8* b = (u8*)lp;
+    u32 stage = *((u32*)&b[24]);
+    handled[0] = (i32)1;
+    if (stage == (u32)1) // CDDS_PREPAINT
+        {
+        return (pointer)$20; // CDRF_NOTIFYITEMDRAW
+        }
+    i32 row = o.rowForItem(*((pointer*)&b[72]));
+    bool drawn = row >= (i32)0 && o.nativeCellIsDrawn(row, (i32)0) != (i32)0;
+    if (stage == (u32)$10001) // CDDS_ITEMPREPAINT
+        {
+        if (!drawn)
+            {
+            return (pointer)0;
+            }
+        *((u32*)&b[80]) = *((u32*)&b[84]); // the item's own text, unseen
+        return (pointer)$10;               // CDRF_NOTIFYPOSTPAINT
+        }
+    if (stage != (u32)$10002 || !drawn) // CDDS_ITEMPOSTPAINT
+        {
+        return (pointer)0;
+        }
+    i32 tr[4];
+    pointer* tp = (pointer*)&tr[0];
+    tp[0] = *((pointer*)&b[56]);
+    if (SendMessageA(nh.hwndFrom, (u32)W32_TVM_GETITEMRECT, (pointer)1, (pointer)&tr[0]) == (pointer)0)
+        {
+        return (pointer)0;
+        }
+    RECT cr;
+    GetClientRect(nh.hwndFrom, (pointer)&cr);
+    i32* rc = (i32*)&b[40];
+    UXTableCell* cell = o.shadowCell(row, (i32)0);
+    if (cell == (UXTableCell*)0)
+        {
+        return (pointer)0;
+        }
+    pointer hdc = *((pointer*)&b[32]);
+    UXRect abs = cell.absoluteFrame();
+    i32 x = tr[0];
+    i32 y = rc[1];
+    pointer was = gW32CurHdc;
+    gW32CurHdc = hdc;
+    gDriver.setDrawOffset((i32)abs.x - x, (i32)abs.y - y);
+    gDriver.treeSetUserDraw((pointer)&ux_surface_userdraw, (pointer)o.owner);
+    gDriver.treeDraw((pointer)o.owner.objects(), (i32)cell.index, x, y, cr.right - x, rc[3] - rc[1]);
+    gDriver.setDrawOffset((i32)0, (i32)0);
+    gW32CurHdc = was;
+    return (pointer)0;
+    }
+
 // ---- a table's self-drawn cells on a SysListView32 (viewForCell / attributedValueForCell) ------------
 // Custom draw at the sub-item stage: a cell that draws itself is drawn by the toolkit into the list's
 // DC over its sub-item rectangle (the table's own cell, offset to land there), and the native text is
@@ -2168,6 +2256,11 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
             {
             return tcResult;
             }
+        pointer ocResult = w32OutlineCellNotify(nh, lp, &slHandled);
+        if (slHandled != (i32)0)
+            {
+            return ocResult;
+            }
         if (nh.code == (u32)EN_SELCHANGE)
             {
             W32TextView* stv = W32TextView.of(nh.hwndFrom);
@@ -2234,6 +2327,10 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
                 {
                 NMTREEVIEW* nt = (NMTREEVIEW*)lp;
                 o.nativeDidExpand(nt.nLParam, nt.action == (u32)TVACT_EXPAND ? (i32)1 : (i32)0);
+                if (o.nativeIsSourceList() == (i32)0)
+                    {
+                    w32TreeItemHeight(nh.hwndFrom, o); // the items it revealed may be taller
+                    }
                 }
             return (pointer)0;
             }
@@ -5922,6 +6019,10 @@ class UXWin32Driver : Object<UXViewDriver>
                         SetWindowLongPtrA(c, (i32)GWLP_USERDATA, (pointer)tv); // WM_NOTIFY maps back to the outline
                         t.nodes[i].ctrl = c;
                         self.treeFill(c, (UXOutlineView* ?)tv, (pointer)0, (pointer)0);   // NULL parent = root
+                        if (!sl)
+                            {
+                            w32TreeItemHeight(c, (UXOutlineView* ?)tv);
+                            }
                         }
                     else
                         {
@@ -5953,6 +6054,12 @@ class UXWin32Driver : Object<UXViewDriver>
                     // An OUTLINE is an UXTableView subclass on a SysTreeView32 — a ListView message
                     // would be meaningless there, and its rows come from the item hooks, not the
                     // table datasource.  Tables only.
+                    // an outline's tree: its one item height follows the rows (they come after it is made)
+                    UXOutlineView* ohv = tv != (UXTableView*)0 && tv.nativeIsOutline() != (i32)0 ? (UXOutlineView* ?)tv : (UXOutlineView*)0;
+                    if (ohv != (UXOutlineView*)0 && ohv.nativeIsSourceList() == (i32)0)
+                        {
+                        w32TreeItemHeight(t.nodes[i].ctrl, ohv);
+                        }
                     if (tv != (UXTableView*)0 && tv.nativeIsOutline() == (i32)0 && tv.nativeNeedsReload())
                         {
                         SendMessageA(t.nodes[i].ctrl, (u32)LVM_DELETEALLITEMS, (pointer)0, (pointer)0);
