@@ -1051,6 +1051,12 @@ class Wasm32
             IRSymbol* sym = (IRSymbol*)mod.syms().get(i);
             if (sym.kind() != (u8)SYM_RUNTIME) continue;
             if (sym.name().equals(String.withCString("_xtc_alloc"))) _needsAlloc = true;
+            // An owner's set-up writes forward headers with plain stores
+            // (#636): retain and release walk them, and the walk is defined.
+            else if (sym.name().equals(String.withCString("_xtc_fwd_headers"))) {
+                _needsFwd = true;
+                _needsAlloc = true;
+            }
             else if (sym.name().equals(String.withCString("_xtc_count"))) {
                 _needsAlloc = true;
                 needsCount = true;

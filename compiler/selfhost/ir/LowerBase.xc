@@ -16039,6 +16039,10 @@ class ClassInfo
                     String* u32t = String.withCString("U32");
                     storeThrough(fieldAddr(addr, slot - (u32)2, ptrTo(u32t)), constOfIr((i64)lay.offsetAt(slot), u32t));
                     storeThrough(fieldAddr(addr, slot - (u32)1, ptrTo(u32t)), constOfIr((i64)3221274624, u32t));
+                    // The program makes forward headers: a back end whose
+                    // retain and release walk them only when asked (wasm32)
+                    // sees this marker. Nothing calls it.
+                    runtimeHelper(String.withCString("_xtc_fwd_headers"));
                     }
                 }
             setUpInstance(fieldAddr(addr, slot, mc.selfPtr()), mc, true);

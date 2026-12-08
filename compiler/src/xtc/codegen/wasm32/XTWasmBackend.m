@@ -392,6 +392,9 @@ static NSString *watStringLit(NSData *bytes) {
     for (XTIRSymbol *sym in mod.symbols) {
         if (sym.kind != XTIRSymbolKindRuntimeHelper) continue;
         if ([sym.name isEqualToString:@"_xtc_alloc"]) sNeedsAlloc = YES;
+        // An owner's set-up writes forward headers with plain stores (#636):
+        // retain and release walk them, and the walk is defined.
+        else if ([sym.name isEqualToString:@"_xtc_fwd_headers"]) { sNeedsFwd = YES; sNeedsAlloc = YES; }
         else if ([sym.name isEqualToString:@"_xtc_count"]) { sNeedsAlloc = YES; needsCount = YES; }
         else if ([sym.name hasPrefix:@"_xtc_new_"]) {
             sNeedsAlloc = YES;

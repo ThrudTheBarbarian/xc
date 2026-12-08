@@ -9299,6 +9299,10 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                       value:[self constOfIR:(int64_t)[ci.instanceLayout fieldOffsetAt:slot] type:u32t]];
             [self emitStore:[self emitFieldAddr:addr fieldIndex:slot - 1 resultType:u32p]
                       value:[self constOfIR:(int64_t)(int32_t)0xC000C000u type:u32t]];
+            // The program makes forward headers: a back end whose retain and
+            // release walk them only when asked (wasm32) sees this marker.
+            // Nothing calls it.
+            [self runtimeHelperSymbolNamed:@"_xtc_fwd_headers"];
             }
         XTIRValue* ma = [self emitFieldAddr:addr fieldIndex:slot resultType:mc.selfPtrType];
         [self setUpInstanceAt:ma class:mc zero:YES];
