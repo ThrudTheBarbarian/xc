@@ -1,0 +1,39 @@
+  ok   now() is in a plausible year
+  ok   the clock does not run backwards between two readings
+  ok   the epoch is 1970-01-01, a Thursday
+  ok   2^31 seconds is 2038-01-19 (no overflow past it)
+  ok   9999-12-31T23:59:59 round-trips
+  ok   one second before the epoch
+  ok   ...is 23:59:59 (negative seconds floor, not truncate)
+  ok   a leap day
+  ok   1900 was not a leap year (Feb 29 carries to Mar 1)
+  ok   2000 was
+  ok   month 13 carries into the next year
+  ok   2026-12-08 is a Tuesday
+  ok   whole seconds between, rounded toward zero
+  ok   nanoseconds between
+  ok   order
+  ok   equal and the same hash
+  ok   nanoseconds carry
+  ok   adding nanoseconds
+  ok   milliseconds
+  ok   RFC 3339
+  ok   ...with milliseconds
+  ok   ...with nanoseconds
+  ok   ...at an offset
+  ok   ...an early year in four digits
+  ok   parsing RFC 3339 with an offset
+  ok   ...lower-case t and z, and a fraction
+  ok   ...a leap second reads as the next second
+  ok   ...what is written reads back
+  ok   ...refused: no zone, a bad month, Feb 30, trailing text
+  ok   RFC 5322
+  ok   ...at an offset
+  ok   parsing RFC 5322
+  ok   ...no weekday, no seconds, a comment, an obsolete zone
+  ok   ...a two-digit year (70 is 1970) and GMT
+  ok   ...26 is 2026
+  ok   ...a folded line and PDT
+  ok   ...what is written reads back
+  ok   ...refused: no zone, a bad month name, day 32
+PASS: Date
