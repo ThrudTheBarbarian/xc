@@ -268,28 +268,12 @@
                 }
             }
 
-        // The pointers the loop tests against null (`p != nil`, `p == nil`):
-        // a load through one of them, hoisted, may run where the test would
-        // have stopped it (#1112).
-        Map* nilTested = new Map();
-        for (u32 i = (u32)0; i < body.count(); i = i + (u32)1)
-            {
-            IRBlock* tb = (IRBlock*)body.get(i);
-            for (u32 k = (u32)0; k < tb.insns().count(); k = k + (u32)1)
-                {
-                IRInsn* c = (IRInsn*)tb.insns().get(k);
-                if (!c.isOp(opICmp) || c.ops().count() < (u32)2)
-                    continue;
-                IROperand* x = (IROperand*)c.ops().get((u32)0);
-                IROperand* y = (IROperand*)c.ops().get((u32)1);
-                if (x.kind() != (u8)OPK_USE || y.kind() != (u8)OPK_USE)
-                    continue;
-                if (licmIsNull(y.val(), defOf))
-                    nilTested.set((Hashable*)x.val(), (Object*)x.val());
-                else if (licmIsNull(x.val(), defOf))
-                    nilTested.set((Hashable*)y.val(), (Object*)y.val());
-                }
-            }
+        // Does the loop's own test, in the header, let the first trip in? It
+        // does when it compares values known on entry: constants, and the
+        // header's phis by what they bring from the preheader (`r < 1600000000`
+        // with r starting at 0). Then no trip leaves at the header before the
+        // body has run once.
+        bool hEnters = licmHeaderEnters(H, pre, inBody, defOf);
 
         // Grow the hoist set to a fixpoint: an instruction joins once all its
         // operands are invariant, which can make the next one invariant too.
@@ -314,26 +298,24 @@
                         continue;
                     if (!licmHoistable(n, hasMemWrite, defOf))
                         continue;
-                    // A load runs in the preheader only if its block runs at
-                    // every iteration (dominates the latch): one under an `if`
-                    // may be the guard's whole point (`if (p != null) s +=
-                    // p.x`), and hoisted it loads through null. So may a null
-                    // test of its pointer elsewhere in the loop, before it in
-                    // the loop's condition (`p != nil && i < p.count()`, #1112)
-                    // or as an early exit: such a load must also run on the
-                    // trip that leaves (dominate each block that leaves the
-                    // loop), or load through a pointer the code dereferences
-                    // anyway, on every path into the loop or every trip
-                    // through it. As the reference.
+                    // A load runs in the preheader, before the loop, so it must
+                    // be one the loop would have run on its first trip: its
+                    // block dominates the latch, and no exit can be taken
+                    // before it. One under an `if` may be the guard's whole
+                    // point (`if (p != null) s += p.x`); so may a test before
+                    // it in the loop's condition (`p != nil && i < p.count()`,
+                    // #1112; `n > 0 && …`, #1139), or the loop's own test when
+                    // the loop may run no trips at all. Each exit the load's
+                    // block does not dominate must be the header's test, known
+                    // to let the first trip in. Otherwise it may still load
+                    // through a pointer the code dereferences anyway, on every
+                    // path into the loop or every trip through it. As the
+                    // reference.
                     if (n.isOp(opLoad) && !dom.dominates(bb, latch))
                         continue;
-                    if (n.isOp(opLoad))
-                        {
-                        IRValue* nb = licmBase(((IROperand*)n.ops().get((u32)0)).val(), defOf);
-                        if (nilTested.get((Hashable*)nb) != (Object*)0 && !licmEveryTrip(bb, latch, exiting, dom)
-                            && known.get((Hashable*)nb) == (Object*)0)
-                            continue;
-                        }
+                    if (n.isOp(opLoad) && !licmFirstTrip(bb, H, hEnters, exiting, dom)
+                        && known.get((Hashable*)licmBase(((IROperand*)n.ops().get((u32)0)).val(), defOf)) == (Object*)0)
+                        continue;
                     if (keepSplats && n.isOp(opVSplat))
                         continue;
                     if (hasCall && n.res() != (IRValue*)0 && n.res().ty() != (String*)0
@@ -398,21 +380,101 @@
         return true;
         }
 
-    // Is v the null pointer: an IntToPtr of the constant 0? (OptArcSelfRetain
-    // has its own, in a later layer of the split.) As the reference.
-    final bool licmIsNull(IRValue* v, Map* defOf)
+    // Would block bb run on the loop's first trip: is every exit it does not
+    // dominate the header's own test, known to let that trip in? As the
+    // reference.
+    final bool licmFirstTrip(IRBlock* bb, IRBlock* H, bool hEnters, Array* exiting, DomTree* dom)
         {
-        IRInsn* d = (IRInsn*)defOf.get((Hashable*)v);
-        if (d == (IRInsn*)0 || !d.isOp(opIntToPtr) || d.ops().count() < (u32)1)
+        for (u32 i = (u32)0; i < exiting.count(); i = i + (u32)1)
+            {
+            IRBlock* e = (IRBlock*)exiting.get(i);
+            if (dom.dominates(bb, e))
+                continue;
+            if (e == H && hEnters)
+                continue;
             return false;
-        IROperand* o = (IROperand*)d.ops().get((u32)0);
+            }
+        return true;
+        }
+
+    // Does the header's test let the first trip in: a CondBranch on an ICmp
+    // of two values known on entry, one target in the loop and one out, that
+    // takes the one in? As the reference.
+    final bool licmHeaderEnters(IRBlock* H, IRBlock* pre, Map* inBody, Map* defOf)
+        {
+        IRInsn* t = H.term();
+        if (t == (IRInsn*)0 || !t.isOp(opCondBranch) || t.ops().count() < (u32)3)
+            return false;
+        IROperand* co = (IROperand*)t.ops().get((u32)0);
+        IROperand* to = (IROperand*)t.ops().get((u32)1);
+        IROperand* fo = (IROperand*)t.ops().get((u32)2);
+        if (co.kind() != (u8)OPK_USE || to.kind() != (u8)OPK_BLOCK || fo.kind() != (u8)OPK_BLOCK)
+            return false;
+        bool tIn = inBody.get((Hashable*)to.blk()) != (Object*)0;
+        bool fIn = inBody.get((Hashable*)fo.blk()) != (Object*)0;
+        if (tIn == fIn)
+            return false;
+        IRInsn* c = (IRInsn*)defOf.get((Hashable*)co.val());
+        if (c == (IRInsn*)0 || !c.isOp(opICmp) || c.pred() == (String*)0 || c.ops().count() < (u32)2)
+            return false;
+        i64 a = (i64)0;
+        i64 b = (i64)0;
+        if (!licmEntryConst((IROperand*)c.ops().get((u32)0), H, pre, defOf, (u32)0, &a)
+            || !licmEntryConst((IROperand*)c.ops().get((u32)1), H, pre, defOf, (u32)0, &b))
+            return false;
+        String* p = c.pred();
+        bool r = false;
+        if (p.equals(String.withCString("EQ"))) r = a == b;
+        else if (p.equals(String.withCString("NE"))) r = a != b;
+        else if (p.equals(String.withCString("SLT"))) r = a < b;
+        else if (p.equals(String.withCString("SLE"))) r = a <= b;
+        else if (p.equals(String.withCString("SGT"))) r = a > b;
+        else if (p.equals(String.withCString("SGE"))) r = a >= b;
+        else if (p.equals(String.withCString("ULT"))) r = (u64)a < (u64)b;
+        else if (p.equals(String.withCString("ULE"))) r = (u64)a <= (u64)b;
+        else if (p.equals(String.withCString("UGT"))) r = (u64)a > (u64)b;
+        else if (p.equals(String.withCString("UGE"))) r = (u64)a >= (u64)b;
+        else return false;
+        return tIn ? r : !r;
+        }
+
+    // The value an operand has when the loop is entered: an immediate, a
+    // Const, a ZExt of one, or a header phi's incoming value from the
+    // preheader. A negative constant under a ZExt, or anything else, is not
+    // known. As the reference.
+    final bool licmEntryConst(IROperand* o, IRBlock* H, IRBlock* pre, Map* defOf, u32 depth, i64* out)
+        {
+        if (depth > (u32)4)
+            return false;
         if (o.kind() == (u8)OPK_IMMI)
-            return o.imm() == (i64)0;
+            {
+            *out = o.imm();
+            return true;
+            }
         if (o.kind() != (u8)OPK_USE)
             return false;
-        IRInsn* c = (IRInsn*)defOf.get((Hashable*)o.val());
-        return c != (IRInsn*)0 && c.isOp(opConst) && c.ops().count() == (u32)1
-            && ((IROperand*)c.ops().get((u32)0)).kind() == (u8)OPK_IMMI && ((IROperand*)c.ops().get((u32)0)).imm() == (i64)0;
+        for (u32 i = (u32)0; i < H.phis().count(); i = i + (u32)1)
+            {
+            IRInsn* ph = (IRInsn*)H.phis().get(i);
+            if (ph.res() != o.val())
+                continue;
+            for (u32 k = (u32)0; k + (u32)1 < ph.ops().count(); k = k + (u32)2)
+                if (((IROperand*)ph.ops().get(k)).blk() == pre)
+                    return licmEntryConst((IROperand*)ph.ops().get(k + (u32)1), H, pre, defOf, depth + (u32)1, out);
+            return false;
+            }
+        IRInsn* d = (IRInsn*)defOf.get((Hashable*)o.val());
+        if (d == (IRInsn*)0 || d.ops().count() < (u32)1)
+            return false;
+        if (d.isOp(opConst))
+            return licmEntryConst((IROperand*)d.ops().get((u32)0), H, pre, defOf, depth + (u32)1, out);
+        if (d.isOp(opZExt))
+            {
+            if (!licmEntryConst((IROperand*)d.ops().get((u32)0), H, pre, defOf, depth + (u32)1, out))
+                return false;
+            return *out >= (i64)0;
+            }
+        return false;
         }
 
     // The pointer an address is reached through: the object of a field's or
