@@ -143,7 +143,15 @@ for XCC in $XCCS; do
     codesign -dvvv Signed.app > cs.txt 2>&1 || bad "codesign -dvvv: $(head -c 300 cs.txt)"
     grep -q "^Identifier=org.compile_xc.Signed$" cs.txt || bad "signature identifier: $(grep Identifier cs.txt)"
     grep -q "^Sealed Resources version=2" cs.txt || bad "no sealed resources: $(head -c 300 cs.txt)"
-    grep -q "^Info.plist entries=" cs.txt || bad "the signature does not cover Info.plist"
+    # The signature binds Info.plist (special slot -1) and the seal (-3). With
+    # a self-signed identity codesign -d prints "Info.plist=not bound" because
+    # the signature does not validate, so the hashes are compared directly.
+    codesign -d --verbose=6 Signed.app > slots.txt 2>&1
+    h1=$(sed -n 's/^ *-1=//p' slots.txt); h3=$(sed -n 's/^ *-3=//p' slots.txt)
+    [ -n "$h1" ] && [ "$h1" = "$(shasum -a 256 Signed.app/Info.plist | cut -c1-64)" ] \
+        || bad "the signature does not cover Info.plist (slot -1 '$h1')"
+    [ -n "$h3" ] && [ "$h3" = "$(shasum -a 256 Signed.app/_CodeSignature/CodeResources | cut -c1-64)" ] \
+        || bad "the signature does not cover CodeResources (slot -3 '$h3')"
     # ── Android takes the name and drops the reason ──────────────────────
     "$XCC" -H "$ROOT" -q -A android --emit-apk --uses-permission 'CAMERA=Reads the pairing code' \
         -o cam.apk hello.xc > out.txt 2>&1 || bad "android with a reason: $(head -c 300 out.txt)"
