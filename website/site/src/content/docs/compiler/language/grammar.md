@@ -46,6 +46,11 @@ of a file), `block`, `callback`, `weak`, `main`, `shadow`, `banked`,
 `cloaked`, `packed`, `since`, `step`, `unroll`, and the annotation
 names below. `i32 callback = 7;` compiles.
 
+C's other reserved words are not reserved in xc: `char`, `const`, `do`, `int`,
+`long`, `restrict`, `short`, `signed`, `union` and `unsigned` name variables,
+parameters, fields and functions like any identifier (`i32 signed = 3;`
+compiles). The rest of C's are keywords here too, in the list above.
+
 ## Lexical structure
 
 ```bnf

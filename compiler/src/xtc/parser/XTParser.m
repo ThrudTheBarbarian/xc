@@ -2,58 +2,11 @@
 #import "XTParser+Private.h"
 #import "XTLexer.h"
 
-// C reserved words that may not be used as variable names
-static NSSet<NSString*>* sCReservedWords = nil;
 
 @implementation XTParser
 
 @synthesize parAutoTrace = _parAutoTrace;
 
-/****************************************************************************\
-|* One-time class setup: populate the set of C reserved words that may
-|* not be used as variable names in xtc source.
-\****************************************************************************/
-+ (void)initialize
-    {
-    if (self == [XTParser class])
-        {
-        sCReservedWords = [NSSet setWithArray:@[
-            @"auto",
-            @"break",
-            @"case",
-            @"char",
-            @"const",
-            @"continue",
-            @"default",
-            @"do",
-            @"else",
-            @"enum",
-            @"extern",
-            @"float",
-            @"for",
-            @"goto",
-            @"if",
-            @"inline",
-            @"int",
-            @"long",
-            @"register",
-            @"restrict",
-            @"return",
-            @"short",
-            @"signed",
-            @"sizeof",
-            @"static",
-            @"struct",
-            @"switch",
-            @"typedef",
-            @"union",
-            @"unsigned",
-            @"void",
-            @"volatile",
-            @"while",
-        ]];
-        }
-    }
 
 /****************************************************************************\
 |* Initialise the parser with a token stream, a type table for resolving
@@ -3532,11 +3485,9 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         varType = [XTArrayType arrayOfType:varType count:count];
         }
 
-    // Validate identifier is not a C reserved word
-    if ([sCReservedWords containsObject:nameTok.value])
-        {
-        [_diagnostics emitError:[NSString stringWithFormat:@"'%@' is a reserved word and cannot be used as a variable name", nameTok.value] at:nameTok.location];
-        }
+    // A C reserved word that is not an xc keyword (signed, restrict, int, …)
+    // is an ordinary identifier (owner, 2026-12-08, #1163); the ones that are
+    // xc keywords never reach here as names.
 
     NSMutableArray<XTASTNode*>* decls = [NSMutableArray array];
     XTASTNode* firstInit = nil;
