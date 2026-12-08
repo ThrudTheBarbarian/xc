@@ -102,9 +102,10 @@ A reference to an instance held by value is always written with `&`. Using
 `mine` itself where a `MyClass*` is expected is a compile error: `MyClass* p =
 mine;`, `p = mine;`, a field or array element assigned `mine`, `mine` passed to
 a `MyClass*` parameter, and `return mine;` from a function that returns
-`MyClass*`. Write `&mine` for a local or a global instance. A by-value
-parameter, or an instance held inside another, has no address a reference can
-hold: copy it into a local and take the local's address.
+`MyClass*`. Write `&mine` for a local or a global instance, and `&owner.part`
+for an instance held inside another class instance (below). A by-value
+parameter has no address a reference can hold: copy it into a local and take
+the local's address.
 
 A local stack instance whose address is taken moves to the heap. If `&mine`
 appears anywhere in the function, `mine` is allocated as an ordinary
@@ -124,11 +125,30 @@ instance:
 The instance moves only when the target has a heap, which every current target
 has. On a target built without one, `&mine` is a compile error.
 
-A pointer into an instance or an array cannot be counted, so a strong pointer
-cannot hold the address of a class instance held by value inside another
-(`&mine.part`), of an element of an array of instances (`&arr[i]`), or of a
-by-value parameter. Copy the member or the element out (`Part c = mine.part;`),
-copy the parameter into a local, or allocate the instance with `new`.
+A class instance held by value inside another class instance can be held by a
+strong or `weak:` pointer: `Part* p = &owner.part;`. A reference to the inner
+instance counts the object it is inside, so that object lives while any
+reference to one of its parts does, and its `dealloc()` runs once, when the
+last reference to it or to any part goes. This works at any depth
+(`&owner.mid.part`), from:
+
+- a reference to a heap object (`&o.part` with `o` a `MyClass*`);
+- `self` inside a method (`&self.part`, or `&part` alone);
+- a local stack instance, which moves to the heap as `&mine` moves it;
+- a global instance, whose count is immortal.
+
+Each instance held by value inside a class takes 8 bytes more than the
+instance itself: the header that points it at its owner.
+
+A strong pointer cannot hold the address of:
+
+- an instance inside a `struct` (`&s.part`): a struct has no count;
+- an instance inside a by-value parameter (`&param.part`): the parameter
+  cannot move to the heap;
+- an element of an array of instances (`&arr[i]`).
+
+Copy the member or the element out (`Part c = s.part;`), copy the parameter
+into a local, or allocate the instance with `new`.
 
 Where local storage lives depends on the target. It matters only when you are
 counting bytes:

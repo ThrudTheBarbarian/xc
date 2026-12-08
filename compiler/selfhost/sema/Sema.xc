@@ -2864,9 +2864,10 @@ class Sema
             Node* operand = a.kid((u32)0);
             if (!isStackClassType(operand.ty()))
                 continue;
-            // A local moves to the heap (#604); the other forms are refused
+            // A local moves to the heap (#604), and an instance held inside
+            // another forwards to it (#636); the other forms are refused
             // where they are stored (checkStackAddrStrong).
-            if (isPromotableAddr(a) || isGlobalInstAddr(a))
+            if (isPromotableAddr(a) || isGlobalInstAddr(a) || isForwardedInnerAddr(a))
                 continue;
             String* inst = operand.kind() == (u16)nkIdent ? operand.name() : String.withCString("<stack instance>");
             String* m = String.withCString("cannot pass stack-allocated instance '");
@@ -2986,6 +2987,77 @@ class Sema
         return nameKindOf(operand.name()) == (u32)3;
         }
 
+    // `&a.b.c` of an instance held by value inside another (#636 stage 4):
+    // its forward header counts the object it is in, so a strong pointer may
+    // hold it when every link is a class instance held by value, from a root
+    // whose count the header reaches: a class pointer (a heap object, self
+    // among them), a global instance, or a local stack instance, which moves
+    // to the heap as `&q` does. A bare ivar inside a method (`&inner`) is
+    // self's. A struct on the way, a by-value parameter, an element of an
+    // array or any other root stays refused (innerAddrWhy says which).
+    bool isForwardedInnerAddr(Node* value)
+        {
+        if (value == 0 || value.kind() != (u16)nkUnary || !_isOp(value.op(), "&") || value.kidCount() == (u32)0)
+            return false;
+        Node* cur = value.kid((u32)0);
+        if (!isStackClassType(cur.ty()))
+            return false;
+        if (cur.kind() == (u16)nkIdent)
+            return cur.name() != 0 && nameKindOf(cur.name()) == (u32)2;
+        if (cur.kind() != (u16)nkMember)
+            return false;
+        return innerAddrWhy(cur) == (String*)0;
+        }
+
+    // Why `&chain` (a member chain ending in an instance held by value) has
+    // no count for a strong pointer to hold, or 0 when it has one.
+    String* innerAddrWhy(Node* chain)
+        {
+        Node* cur = chain;
+        while (cur != 0 && cur.kind() == (u16)nkMember)
+            {
+            if (cur.hasFlag((u32)NF_ARROW) || cur.kidCount() == (u32)0)
+                return String.withCString("it is reached through ->, which has no count to forward to");
+            Node* base = cur.kid((u32)0);
+            String* bt = base.ty();
+            if (bt == 0)
+                return String.withCString("its owner's type is unknown");
+            if (Types.isPointer(bt))
+                {
+                if (_classes.get((Hashable*)classNameOf(bt)) != 0)
+                    return (String*)0;
+                return String.withCString("it is inside a struct, which has no count");
+                }
+            if (!isStackClassType(bt))
+                {
+                String* w = String.withCString("it is inside ");
+                w.append(stackAddrText(base));
+                w.appendCString(", a struct, which has no count (an instance in a struct cannot be pointed at)");
+                return w;
+                }
+            cur = base;
+            }
+        if (cur == 0)
+            return String.withCString("its owner has no count");
+        if (cur.kind() == (u16)nkSubscript)
+            return String.withCString("it is inside an element of an array, and a pointer into an array cannot be counted yet");
+        if (cur.kind() != (u16)nkIdent || cur.name() == 0)
+            return String.withCString("its owner is a temporary, which has no count");
+        if (_isOp(cur.name(), "self"))
+            return (String*)0;
+        u32 nk = nameKindOf(cur.name());
+        if (nk == (u32)3 || nk == (u32)2)
+            return (String*)0;
+        if (nk == (u32)1 && isParamName(cur.name()))
+            {
+            String* w = String.withCString("it is inside the parameter ");
+            w.append(cur.name());
+            w.appendCString(", which holds its instance by value and cannot move to the heap");
+            return w;
+            }
+        return (String*)0;
+        }
+
     // `&x` of an instance held by value, stored where a strong class pointer
     // would retain it: the store checkStackAddrStrong refuses.
     bool isStackAddrStrong(String* slot, Node* value)
@@ -2997,7 +3069,8 @@ class Sema
             return false;
         if (value.kind() != (u16)nkUnary || !_isOp(value.op(), "&") || value.kidCount() == (u32)0)
             return false;
-        return isStackClassType(value.kid((u32)0).ty()) && !isPromotableAddr(value) && !isGlobalInstAddr(value);
+        return isStackClassType(value.kid((u32)0).ty()) && !isPromotableAddr(value) && !isGlobalInstAddr(value)
+               && !isForwardedInnerAddr(value);
         }
 
     // `&x` of an instance held by value, stored where a strong class pointer
@@ -3025,9 +3098,11 @@ class Sema
             }
         else if (operand.kind() == (u16)nkMember && operand.kidCount() > (u32)0)
             {
-            m.appendCString("' points inside ");
-            m.append(stackAddrText(operand.kid((u32)0)));
-            m.appendCString(", and a pointer into an instance cannot be counted; copy the member out (");
+            // A member chain that reaches no count (#636 stage 4): say why.
+            String* why = innerAddrWhy(operand);
+            m.appendCString("' cannot be held by a strong pointer: ");
+            m.append(why != (String*)0 ? why : String.withCString("its owner has no count"));
+            m.appendCString("; copy the member out (");
             }
         else
             {

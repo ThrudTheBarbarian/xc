@@ -1,0 +1,9 @@
+heap: freed 0, 7 8
+one left: freed 0
+none left: freed 1
+self: freed 1, 9
+self dropped: freed 2
+local: 5, freed 3
+weak: set 1
+weak: cleared 1, freed 4
+global: 4
