@@ -29,7 +29,12 @@
 // kind is DIR_FILE, DIR_DIRECTORY, DIR_LINK (a symbolic link or reparse
 // point, never followed) or DIR_OTHER (a device, a socket, or a file system
 // that does not say). "." and ".." are left out. 0 when the directory cannot
-// be read, and always on targets without a file system.
+// be read, and always on targets without a file system. On wasm32 the
+// directories are the browser's Origin Private File System (in the worker run
+// loop) or, under node, the working directory's, as for FileHandle; there a
+// file held open cannot be moved, and a move over a file already there
+// removes it first where the browser's own move will not replace it, so that
+// replacement is not atomic; sync does nothing (OPFS has no directory sync).
 #import "Foundation.xc"
 
 #define DIR_OTHER 0
@@ -54,6 +59,14 @@ i32 closedir(u8* d);
 i32 unlink(u8* path);
 i32 rmdir(u8* path);
 i32 rename(u8* from, u8* to);
+#elif ARCH_wasm32
+#package xcfs
+// The loader's file layer (FileHandle.xc has its other calls): 0, or a
+// FILE_ERR_ number negated; list writes "<kind byte><name>\0" per entry.
+extern i32 _xcfs_remove(u8* path);
+extern i32 _xcfs_move(u8* from, u8* to);
+extern i32 _xcfs_mkdir(u8* path);
+extern i32 _xcfs_list(u8* path, u8* buf, u32 cap);
 #endif
 
 class DirEntry : Object
@@ -86,6 +99,8 @@ class Directory
             return RemoveDirectoryA(path.cString()) != (i32)0;
 #elif ARCH_arm64 || ARCH_x86_64
             return rmdir(path.cString()) == (i32)0;
+#elif ARCH_wasm32
+            return _xcfs_remove(path.cString()) == (i32)0;
 #else
             return false;
 #endif
@@ -99,6 +114,8 @@ class Directory
         return DeleteFileA(path.cString()) != (i32)0;
 #elif ARCH_arm64 || ARCH_x86_64
         return unlink(path.cString()) == (i32)0;
+#elif ARCH_wasm32
+        return _xcfs_remove(path.cString()) == (i32)0;
 #else
         return false;
 #endif
@@ -116,6 +133,8 @@ class Directory
         return MoveFileExA(from.cString(), to.cString(), (u32)9) != (i32)0;
 #elif ARCH_arm64 || ARCH_x86_64
         return rename(from.cString(), to.cString()) == (i32)0;
+#elif ARCH_wasm32
+        return _xcfs_move(from.cString(), to.cString()) == (i32)0;
 #else
         return false;
 #endif
@@ -136,6 +155,8 @@ class Directory
         bool ok = fsync(fd) == (i32)0;
         close(fd);
         return ok;
+#elif ARCH_wasm32
+        return true;
 #else
         return false;
 #endif
@@ -196,6 +217,26 @@ class Directory
             out.add((Object*)e);
             }
         closedir(d);
+        return out;
+#elif ARCH_wasm32
+        u32 cap = (u32)65536;
+        u8* buf = new u8[cap];
+        i32 n = _xcfs_list(path.cString(), buf, cap);
+        if (n < (i32)0)
+            {
+            delete buf;
+            return (Array*)0;
+            }
+        u32 i = (u32)0;
+        while (i < (u32)n)
+            {
+            DirEntry* e = new DirEntry();
+            e.kind = buf[i];
+            e.name = String.withCString(&buf[i + (u32)1]);
+            out.add((Object*)e);
+            i = i + (u32)2 + e.name.byteLength();
+            }
+        delete buf;
         return out;
 #else
         return (Array*)0;

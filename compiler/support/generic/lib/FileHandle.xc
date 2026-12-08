@@ -40,11 +40,16 @@
 // is made with Files.createDirectory.
 #import "Foundation.xc"
 
-// The hosted targets: arm64 (macOS, iOS, Linux, Android), x86_64 and win64.
-// The wasm32 version, over the browser's Origin Private File System, is
-// #1042; the Atari ST, xt6502 and arm9 targets have none.
-#if ARCH_6502 || ARCH_m68k || OS_xtos || ARCH_wasm32
-#error "FileHandle: arm64, x86_64 and win64 only (wasm32 is coming with #1042)"
+// The hosted targets: arm64 (macOS, iOS, Linux, Android), x86_64, win64, and
+// wasm32: in a browser, the Origin Private File System (from the worker run
+// loop only, where a program may hold OPFS's synchronous access handles; on
+// the page's own thread, or without JSPI, open fails with FILE_ERR_ACCESS),
+// and under node, files under the working directory. On wasm32 one writer
+// holds a file at a time, across the browser's tabs too (FILE_ERR_BUSY for
+// another), two handles on one path in one program share it, and sync() is
+// OPFS's flush. The Atari ST, xt6502 and arm9 targets have none.
+#if ARCH_6502 || ARCH_m68k || OS_xtos
+#error "FileHandle: arm64, x86_64, win64 and wasm32 only"
 #endif
 
 #define FILE_READ 1
@@ -75,6 +80,18 @@ i32 FlushFileBuffers(u8* h);
 i32 CloseHandle(u8* h);
 u32 GetLastError(void);
 #define _FH_HAVE 1
+#elif ARCH_wasm32
+// The loader's file layer (imports.xcfs): a handle >= 1, or a FILE_ERR_
+// number negated; offsets and lengths as f64, exact to 2^53.
+#package xcfs
+extern i32 _xcfs_open(u8* path, u32 mode);
+extern i32 _xcfs_read(i32 h, u8* buf, u32 n, f64 offset);
+extern i32 _xcfs_write(i32 h, u8* buf, u32 n, f64 offset);
+extern f64 _xcfs_size(i32 h);
+extern i32 _xcfs_truncate(i32 h, f64 length);
+extern i32 _xcfs_sync(i32 h);
+extern void _xcfs_close(i32 h);
+#define _FH_WASM 1
 #elif ARCH_arm64 || ARCH_x86_64
 // open and fcntl are variadic in C (and on Darwin arm64 a variadic argument
 // goes on the stack, so they must be declared so).
@@ -211,6 +228,19 @@ class FileHandle
         _fd = fd;
         _open = true;
         return true;
+#elif _FH_WASM
+        u32 m = mode;
+        if (!rd && !wr)
+            m = m | (u32)FILE_READ;
+        i32 h = _xcfs_open(path.cString(), m);
+        if (h < (i32)0)
+            {
+            _err = (i32)0 - h;
+            return false;
+            }
+        _fd = h;
+        _open = true;
+        return true;
 #else
         return false;
 #endif
@@ -222,7 +252,8 @@ class FileHandle
         }
 
     // The operating system's error number for the last call that failed
-    // (errno, or GetLastError on Windows); 0 when none has.
+    // (errno, or GetLastError on Windows; on wasm32 the FILE_ERR_ number
+    // itself); 0 when none has.
     i32 lastError(void)
         {
         return _err;
@@ -246,7 +277,11 @@ class FileHandle
         {
         if (e == (i32)0)
             return (u32)FILE_ERR_NONE;
-#if OS_windows
+#if _FH_WASM
+        // the file layer answers FILE_ERR_ numbers already
+        if (e > (i32)0 && e <= (i32)FILE_ERR_OTHER)
+            return (u32)e;
+#elif OS_windows
         if (e == (i32)2 || e == (i32)3)                      // FILE_NOT_FOUND, PATH_NOT_FOUND
             return (u32)FILE_ERR_NOT_FOUND;
         if (e == (i32)80 || e == (i32)183)                   // FILE_EXISTS, ALREADY_EXISTS
@@ -310,6 +345,14 @@ class FileHandle
                 return (i64)-1;
             }
         return (i64)-1;
+#elif _FH_WASM
+        i32 got = _xcfs_read(_fd, buf, n, (f64)offset);
+        if (got < (i32)0)
+            {
+            _err = (i32)0 - got;
+            return (i64)-1;
+            }
+        return (i64)got;
 #else
         return (i64)-1;
 #endif
@@ -351,6 +394,14 @@ class FileHandle
                 }
             if (put == (i64)0)
                 return (i64)-1;
+            done = done + (u32)put;
+#elif _FH_WASM
+            i32 put = _xcfs_write(_fd, &buf[done], n - done, (f64)(offset + (u64)done));
+            if (put <= (i32)0)
+                {
+                _err = put < (i32)0 ? (i32)0 - put : (i32)FILE_ERR_OTHER;
+                return (i64)-1;
+                }
             done = done + (u32)put;
 #else
             return (i64)-1;
@@ -411,6 +462,14 @@ class FileHandle
         if (end < (i64)0)
             _err = _FH_ERRNO;
         return end;
+#elif _FH_WASM
+        f64 sz = _xcfs_size(_fd);
+        if (sz < (f64)0)
+            {
+            _err = (i32)((f64)0 - sz);
+            return (i64)-1;
+            }
+        return (i64)sz;
 #else
         return (i64)-1;
 #endif
@@ -434,6 +493,14 @@ class FileHandle
             _err = _FH_ERRNO;
             if (_err != (i32)_FH_EINTR)
                 return false;
+            }
+        return true;
+#elif _FH_WASM
+        i32 r = _xcfs_truncate(_fd, (f64)length);
+        if (r < (i32)0)
+            {
+            _err = (i32)0 - r;
+            return false;
             }
         return true;
 #else
@@ -471,6 +538,14 @@ class FileHandle
                 return false;
             }
         return true;
+#elif _FH_WASM
+        i32 r = _xcfs_sync(_fd);
+        if (r < (i32)0)
+            {
+            _err = (i32)0 - r;
+            return false;
+            }
+        return true;
 #else
         return false;
 #endif
@@ -487,6 +562,9 @@ class FileHandle
         _h = (u8*)0;
 #elif _FH_HAVE
         _fh_closeFd(_fd);
+        _fd = (i32)-1;
+#elif _FH_WASM
+        _xcfs_close(_fd);
         _fd = (i32)-1;
 #endif
         }

@@ -766,6 +766,190 @@
   };
   imports.xcgpu = { _xc_gpu_run: gpuJspi ? new WebAssembly.Suspending(gpuRun) : () => 0,
                     _xc_gpu_info: gpuJspi ? new WebAssembly.Suspending(gpuInfo) : () => 0 };
+  // FILES at offsets (FileHandle.xc and Directory.xc, #1042): the browser's
+  // Origin Private File System, or node's fs. fsLayer is the file layer, one
+  // plain object (other runtimes' file calls can use it too: the WASI shim for
+  // C); imports.xcfs wraps it for the module. Errors are FileHandle's FILE_ERR_
+  // numbers, negated. In a browser only a worker may hold OPFS's synchronous
+  // access handles (the worker run loop), and opening one is asynchronous, so
+  // open, remove, move, mkdir and list suspend the module through JSPI, and
+  // main runs as a promise; reads, writes, size, truncate and sync on an open
+  // handle are synchronous. Without JSPI, or on the page's own thread, open
+  // answers FILE_ERR_ACCESS. Two handles on one path share one access handle.
+  const fsJspi = typeof WebAssembly.Suspending === "function" && typeof WebAssembly.promising === "function";
+  const FE_NOT_FOUND = 1, FE_EXISTS = 2, FE_BUSY = 3, FE_NO_SPACE = 4, FE_ACCESS = 5, FE_INVALID = 6, FE_OTHER = 7;
+  const fsErrOf = (e) => {
+    // node's errors carry a string code (ENOENT); a DOMException's code is a
+    // legacy number, so its name says what it is
+    const n = e && (typeof e.code === "string" ? e.code : e.name);
+    if (n === "NotFoundError" || n === "TypeMismatchError" || n === "ENOENT" || n === "ENOTDIR") return FE_NOT_FOUND;
+    if (n === "EEXIST") return FE_EXISTS;
+    if (n === "NoModificationAllowedError" || n === "EBUSY") return FE_BUSY;
+    if (n === "QuotaExceededError" || n === "ENOSPC") return FE_NO_SPACE;
+    if (n === "SecurityError" || n === "NotAllowedError" || n === "EACCES" || n === "EPERM") return FE_ACCESS;
+    if (n === "TypeError" || n === "InvalidModificationError" || n === "InvalidStateError" || n === "EINVAL" || n === "EISDIR")
+      return FE_INVALID;
+    return FE_OTHER;
+  };
+  const fsParts = (path) => String(path).split("/").filter((x) => x && x !== ".");
+  const fsHandles = new Map();     // handle -> { path, h (OPFS access handle or node fd), shared }
+  const fsShared = new Map();      // path -> { h, refs } (OPFS: one access handle per file)
+  let fsNext = 1;
+  const fsLayer = isNode ? (() => {
+    const fs = require("fs"), path = require("path");
+    const at = (p) => path.join(process.cwd(), ...fsParts(p));
+    const kindOf = (d) => d.isSymbolicLink() ? 3 : d.isDirectory() ? 2 : d.isFile() ? 1 : 0;
+    const wrap = (f) => { try { return f(); } catch (e) { return -fsErrOf(e); } };
+    return {
+      open: (p, flags) => wrap(() => {
+        const rd = (flags & 1) || !(flags & 2), wr = flags & 2;
+        let f = rd && wr ? fs.constants.O_RDWR : wr ? fs.constants.O_WRONLY : fs.constants.O_RDONLY;
+        if (flags & 4) f |= fs.constants.O_CREAT;
+        if ((flags & 4) && (flags & 8)) f |= fs.constants.O_EXCL;
+        if (flags & 16) f |= fs.constants.O_TRUNC;
+        const h = fsNext++;
+        fsHandles.set(h, { path: p, h: fs.openSync(at(p), f, 0o644) });
+        return h;
+      }),
+      readAt: (h, view, off) => wrap(() => fs.readSync(fsHandles.get(h).h, view, 0, view.length, off)),
+      writeAt: (h, view, off) => wrap(() => {
+        let done = 0;
+        while (done < view.length) done += fs.writeSync(fsHandles.get(h).h, view, done, view.length - done, off + done);
+        return done;
+      }),
+      size: (h) => wrap(() => fs.fstatSync(fsHandles.get(h).h).size),
+      truncate: (h, n) => wrap(() => { fs.ftruncateSync(fsHandles.get(h).h, n); return 0; }),
+      sync: (h) => wrap(() => { fs.fsyncSync(fsHandles.get(h).h); return 0; }),
+      close: (h) => { const o = fsHandles.get(h); fsHandles.delete(h); if (o) { try { fs.closeSync(o.h); } catch (e) {} } },
+      remove: (p) => wrap(() => { const q = at(p); if (fs.lstatSync(q).isDirectory()) fs.rmdirSync(q); else fs.unlinkSync(q); return 0; }),
+      move: (a, b) => wrap(() => { fs.renameSync(at(a), at(b)); return 0; }),
+      mkdir: (p) => wrap(() => { fs.mkdirSync(at(p), { recursive: true }); return 0; }),
+      list: (p) => wrap(() => fs.readdirSync(at(p), { withFileTypes: true }).map((d) => [d.name, kindOf(d)])),
+    };
+  })() : (() => {
+    const usable = () => isWorker && fsJspi && typeof navigator !== "undefined" && navigator.storage && navigator.storage.getDirectory;
+    // The directory holding path's last part (or the directory itself, whole).
+    const dirOf = async (parts, create) => {
+      let d = await navigator.storage.getDirectory();
+      for (const x of parts) d = await d.getDirectoryHandle(x, { create });
+      return d;
+    };
+    const live = (h) => { const o = fsHandles.get(h); return o ? fsShared.get(o.path).h : null; };
+    const sync = (f) => { try { return f(); } catch (e) { return -fsErrOf(e); } };
+    return {
+      open: async (p, flags) => {
+        if (!usable()) return -FE_ACCESS;
+        const parts = fsParts(p), name = parts.pop(), key = parts.concat(name).join("/");
+        if (!name) return -FE_INVALID;
+        try {
+          const dir = await dirOf(parts, false);
+          if ((flags & 4) && (flags & 8)) {
+            let there = true;
+            try { await dir.getFileHandle(name); } catch (e) { there = false; }
+            if (there) return -FE_EXISTS;
+          }
+          let sh = fsShared.get(key);
+          if (!sh) {
+            const fh = await dir.getFileHandle(name, { create: !!(flags & 4) });
+            // Readers share a file where the browser has the read-only mode.
+            const ro = !(flags & 2) && !(flags & 16);
+            sh = { h: await fh.createSyncAccessHandle(ro ? { mode: "read-only" } : {}), refs: 0 };
+            fsShared.set(key, sh);
+          }
+          sh.refs++;
+          if (flags & 16) sh.h.truncate(0);
+          const h = fsNext++;
+          fsHandles.set(h, { path: key });
+          return h;
+        } catch (e) { return -fsErrOf(e); }
+      },
+      readAt: (h, view, off) => sync(() => live(h).read(view, { at: off })),
+      writeAt: (h, view, off) => sync(() => {
+        let done = 0;
+        while (done < view.length) {
+          const n = live(h).write(view.subarray(done), { at: off + done });
+          if (n <= 0) return -FE_OTHER;
+          done += n;
+        }
+        return done;
+      }),
+      size: (h) => sync(() => live(h).getSize()),
+      truncate: (h, n) => sync(() => { live(h).truncate(n); return 0; }),
+      sync: (h) => sync(() => { live(h).flush(); return 0; }),
+      close: (h) => {
+        const o = fsHandles.get(h);
+        fsHandles.delete(h);
+        const sh = o && fsShared.get(o.path);
+        if (sh && --sh.refs === 0) { try { sh.h.close(); } catch (e) {} fsShared.delete(o.path); }
+      },
+      remove: async (p) => {
+        if (!usable()) return -FE_ACCESS;
+        const parts = fsParts(p), name = parts.pop();
+        try { await (await dirOf(parts, false)).removeEntry(name); return 0; } catch (e) { return -fsErrOf(e); }
+      },
+      // A file is moved by FileSystemHandle.move; a target already there is
+      // removed first where the browser's move will not replace it (that
+      // window is not atomic). A file held open cannot be moved (busy).
+      move: async (a, b) => {
+        if (!usable()) return -FE_ACCESS;
+        const pa = fsParts(a), na = pa.pop(), pb = fsParts(b), nb = pb.pop();
+        if (fsShared.has(pa.concat(na).join("/"))) return -FE_BUSY;
+        try {
+          const fh = await (await dirOf(pa, false)).getFileHandle(na);
+          const to = await dirOf(pb, false);
+          try { await fh.move(to, nb); }
+          catch (e) { await to.removeEntry(nb); await fh.move(to, nb); }
+          return 0;
+        } catch (e) { return -fsErrOf(e); }
+      },
+      mkdir: async (p) => {
+        if (!usable()) return -FE_ACCESS;
+        try { await dirOf(fsParts(p), true); return 0; } catch (e) { return -fsErrOf(e); }
+      },
+      list: async (p) => {
+        if (!usable()) return -FE_ACCESS;
+        try {
+          const out = [];
+          for await (const [n, h] of (await dirOf(fsParts(p), false)).entries()) out.push([n, h.kind === "directory" ? 2 : 1]);
+          return out;
+        } catch (e) { return -fsErrOf(e); }
+      },
+    };
+  })();
+  // The module's side: paths are C strings, views are wasm memory, offsets f64.
+  // list writes "<kind byte><name>\0" for each entry at buf, and answers the
+  // bytes written (cap too small: -FILE_ERR_INVALID).
+  const fsList = (r, buf, cap) => {
+    if (typeof r === "number") return r;
+    const enc = new TextEncoder();
+    let o = 0;
+    const m = mem8();
+    for (const [n, k] of r) {
+      const b = enc.encode(n);
+      if (o + b.length + 2 > cap) return -FE_INVALID;
+      m[buf + o] = k; m.set(b, buf + o + 1); m[buf + o + 1 + b.length] = 0;
+      o += b.length + 2;
+    }
+    return o;
+  };
+  // The calls that may wait (opening, and the directory calls): node's layer
+  // answers at once; a browser's answers a promise, which JSPI suspends the
+  // module on (without JSPI they answer FILE_ERR_ACCESS).
+  const fsWait = (f) => isNode ? f : fsJspi ? new WebAssembly.Suspending(async (...a) => f(...a)) : () => -FE_ACCESS;
+  imports.xcfs = {
+    _xcfs_open: fsWait((p, flags) => fsLayer.open(cstr(p), flags)),
+    _xcfs_read: (h, buf, n, off) => fsLayer.readAt(h, mem8().subarray(buf, buf + n), off),
+    _xcfs_write: (h, buf, n, off) => fsLayer.writeAt(h, mem8().subarray(buf, buf + n), off),
+    _xcfs_size: (h) => fsLayer.size(h),
+    _xcfs_truncate: (h, n) => fsLayer.truncate(h, n),
+    _xcfs_sync: (h) => fsLayer.sync(h),
+    _xcfs_close: (h) => fsLayer.close(h),
+    _xcfs_remove: fsWait((p) => fsLayer.remove(cstr(p))),
+    _xcfs_move: fsWait((a, b) => fsLayer.move(cstr(a), cstr(b))),
+    _xcfs_mkdir: fsWait((p) => fsLayer.mkdir(cstr(p))),
+    _xcfs_list: fsWait(async (p, buf, cap) => fsList(await fsLayer.list(cstr(p)), buf, cap)),
+  };
+  if (isNode) imports.xcfs._xcfs_list = (p, buf, cap) => fsList(fsLayer.list(cstr(p)), buf, cap);
   // The module's memory import, initial pages (a threaded program's shared
   // memory must be at least that), from the import section.
   const memPages = (b) => {
@@ -1016,6 +1200,7 @@
   }, extra.xcplugin || {});
   const instance = await WebAssembly.instantiate(wasmModule, imports);
   const usesGpu = gpuJspi && WebAssembly.Module.imports(wasmModule).some((m) => m.module === "xcgpu");
+  const usesFsWait = !isNode && fsJspi && WebAssembly.Module.imports(wasmModule).some((m) => m.module === "xcfs");
   // A per-module handle. This used to be ONLY `globalThis.xcc`, so loading a
   // second independent module clobbered the first — and the clobber was not
   // cosmetic: the callbacks below read `XCC.memory`, so module A's
@@ -1217,7 +1402,7 @@
       new DataView(mem8().buffer).setUint32(argvArr + 4 * i, p, true);
     }
   }
-  const rc = usesGpu ? await WebAssembly.promising(instance.exports.main)(argc, argvArr)
+  const rc = usesGpu || usesFsWait ? await WebAssembly.promising(instance.exports.main)(argc, argvArr)
                      : instance.exports.main(argc, argvArr);
   flush();
   if (isNode) process.exitCode = rc | 0;
