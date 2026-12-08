@@ -299,6 +299,82 @@ static BOOL pureHoistable(XTIRInsn* insn)
               return pureHoistable(insn);
             };
 
+            // The blocks that leave the loop: a branch from one goes outside
+            // the body (to the code after the loop, or to a block that returns).
+            NSMutableIndexSet* exiting = [NSMutableIndexSet indexSet];
+            for (NSUInteger s = 0; s < blocks.count; s++)
+                if (![body containsObject:@(s)])
+                    for (NSNumber* p in preds[s])
+                        if ([body containsObject:p])
+                            [exiting addIndex:p.unsignedIntegerValue];
+            // Does block b run on every trip through the loop: does it dominate
+            // the latch and each block that leaves the loop? Mirrored in the port.
+            BOOL (^everyTrip)(NSUInteger) = ^BOOL(NSUInteger b) {
+                if (![dom[li] containsIndex:b])
+                    return NO;
+                __block BOOL all = YES;
+                [exiting enumerateIndexesUsingBlock:^(NSUInteger e, BOOL* stop) {
+                    if (![dom[e] containsIndex:b]) { all = NO; *stop = YES; }
+                }];
+                return all;
+            };
+            // The pointer an address is reached through: the object of a
+            // field's or an element's address, else the address itself.
+            NSInteger (^baseOf)(NSInteger) = ^NSInteger(NSInteger v) {
+                XTIRInsn* d = defOf[@(v)];
+                if (d && (d.opcode == XTIROpFieldAddr || d.opcode == XTIROpElementAddr) && d.operands.count > 0
+                    && d.operands[0].kind == XTIROperandKindUse)
+                    return (NSInteger)d.operands[0].valueId;
+                return v;
+            };
+            // The pointers a load or store dereferences on every path into the
+            // loop or on every trip through it: a load through one of them, from
+            // a field or an element, is safe to run before the loop.
+            NSUInteger preIdx = outside[0].unsignedIntegerValue;
+            NSMutableSet<NSNumber*>* known = [NSMutableSet set];
+            for (NSUInteger kb = 0; kb < blocks.count; kb++)
+                {
+                BOOL always = [body containsObject:@(kb)] ? everyTrip(kb) : [dom[preIdx] containsIndex:kb];
+                if (!always)
+                    continue;
+                for (XTIRInsn* k in blocks[kb].instructions)
+                    if ((k.opcode == XTIROpLoad || k.opcode == XTIROpStore) && k.operands.count > 0
+                        && k.operands[0].kind == XTIROperandKindUse)
+                        [known addObject:@(baseOf((NSInteger)k.operands[0].valueId))];
+                }
+
+            // The pointers the loop tests against null (`p != nil`, `p ==
+            // nil`): a load through one of them, hoisted, may run where the
+            // test would have stopped it (#1112). Mirrored in the port.
+            BOOL (^isNull)(NSInteger) = ^BOOL(NSInteger v) {
+                XTIRInsn* d = defOf[@(v)];
+                if (!d || d.opcode != XTIROpIntToPtr || d.operands.count < 1)
+                    return NO;
+                XTIROperand* o = d.operands[0];
+                if (o.kind == XTIROperandKindImmI)
+                    return o.intValue == 0;
+                if (o.kind != XTIROperandKindUse)
+                    return NO;
+                XTIRInsn* c = defOf[@(o.valueId)];
+                return c && c.opcode == XTIROpConst && c.operands.count == 1
+                    && c.operands[0].kind == XTIROperandKindImmI && c.operands[0].intValue == 0;
+            };
+            NSMutableSet<NSNumber*>* nilTested = [NSMutableSet set];
+            for (NSNumber* tbn in body)
+                for (XTIRInsn* c in blocks[tbn.unsignedIntegerValue].instructions)
+                    {
+                    if (c.opcode != XTIROpICmp || c.operands.count < 2)
+                        continue;
+                    XTIROperand* x = c.operands[0];
+                    XTIROperand* y = c.operands[1];
+                    if (x.kind != XTIROperandKindUse || y.kind != XTIROperandKindUse)
+                        continue;
+                    if (isNull((NSInteger)y.valueId))
+                        [nilTested addObject:@((NSInteger)x.valueId)];
+                    else if (isNull((NSInteger)x.valueId))
+                        [nilTested addObject:@((NSInteger)y.valueId)];
+                    }
+
             NSMutableArray<XTIRInsn*>* hoist = [NSMutableArray array];
             NSMutableSet<XTIRInsn*>* hoistSet = [NSMutableSet set];
             BOOL progress = YES;
@@ -316,9 +392,23 @@ static BOOL pureHoistable(XTIRInsn* insn)
                         // at every iteration (dominates the latch): one under
                         // an `if` may be the guard's whole point (`if (p !=
                         // null) s += p.x`), and hoisted it loads through null.
-                        // Mirrored in the port.
-                        if (insn.opcode == XTIROpLoad && ![dom[li] containsIndex:bn.unsignedIntegerValue])
-                            continue;
+                        // So may a null test of its pointer elsewhere in the
+                        // loop, before it in the loop's condition (`p != nil &&
+                        // i < p.count()`, #1112) or as an early exit: such a
+                        // load must also run on the trip that leaves (dominate
+                        // each block that leaves the loop), or load through a
+                        // pointer the code dereferences anyway, on every path
+                        // into the loop or every trip through it. Mirrored in
+                        // the port.
+                        if (insn.opcode == XTIROpLoad)
+                            {
+                            NSUInteger me = bn.unsignedIntegerValue;
+                            if (![dom[li] containsIndex:me])
+                                continue;
+                            NSNumber* nb = @(baseOf((NSInteger)insn.operands[0].valueId));
+                            if ([nilTested containsObject:nb] && !everyTrip(me) && ![known containsObject:nb])
+                                continue;
+                            }
                         if (keepSplats && insn.opcode == XTIROpVSplat)
                             continue;
                         if (hasCall && insn.result && insn.result.type.kind == XTIRTypeKindVec)

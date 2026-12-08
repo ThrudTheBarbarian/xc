@@ -225,6 +225,72 @@
                 hasCall = true;
             }
 
+        // The blocks that leave the loop: a branch from one goes outside the
+        // body (to the code after the loop, or to a block that returns).
+        Array* exiting = new Array();
+        for (u32 i = (u32)0; i < body.count(); i = i + (u32)1)
+            {
+            IRBlock* e = (IRBlock*)body.get(i);
+            IRInsn* et = e.term();
+            if (et == (IRInsn*)0)
+                continue;
+            for (u32 k = (u32)0; k < et.ops().count(); k = k + (u32)1)
+                {
+                IROperand* o = (IROperand*)et.ops().get(k);
+                if (o.kind() == (u8)OPK_BLOCK && inBody.get((Hashable*)o.blk()) == (Object*)0)
+                    {
+                    exiting.add((Object*)e);
+                    break;
+                    }
+                }
+            }
+
+        // The pointers a load or store dereferences on every path into the
+        // loop or on every trip through it: a load through one of them, from a
+        // field or an element, is safe to run before the loop.
+        Map* known = new Map();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* kb = (IRBlock*)fn.blocks().get(b);
+            bool always = inBody.get((Hashable*)kb) != (Object*)0 ? licmEveryTrip(kb, latch, exiting, dom)
+                                                                   : dom.dominates(kb, pre);
+            if (!always)
+                continue;
+            for (u32 k = (u32)0; k < kb.insns().count(); k = k + (u32)1)
+                {
+                IRInsn* m = (IRInsn*)kb.insns().get(k);
+                if ((m.isOp(opLoad) || m.isOp(opStore)) && m.ops().count() > (u32)0
+                    && ((IROperand*)m.ops().get((u32)0)).kind() == (u8)OPK_USE)
+                    {
+                    IRValue* base = licmBase(((IROperand*)m.ops().get((u32)0)).val(), defOf);
+                    known.set((Hashable*)base, (Object*)base);
+                    }
+                }
+            }
+
+        // The pointers the loop tests against null (`p != nil`, `p == nil`):
+        // a load through one of them, hoisted, may run where the test would
+        // have stopped it (#1112).
+        Map* nilTested = new Map();
+        for (u32 i = (u32)0; i < body.count(); i = i + (u32)1)
+            {
+            IRBlock* tb = (IRBlock*)body.get(i);
+            for (u32 k = (u32)0; k < tb.insns().count(); k = k + (u32)1)
+                {
+                IRInsn* c = (IRInsn*)tb.insns().get(k);
+                if (!c.isOp(opICmp) || c.ops().count() < (u32)2)
+                    continue;
+                IROperand* x = (IROperand*)c.ops().get((u32)0);
+                IROperand* y = (IROperand*)c.ops().get((u32)1);
+                if (x.kind() != (u8)OPK_USE || y.kind() != (u8)OPK_USE)
+                    continue;
+                if (licmIsNull(y.val(), defOf))
+                    nilTested.set((Hashable*)x.val(), (Object*)x.val());
+                else if (licmIsNull(x.val(), defOf))
+                    nilTested.set((Hashable*)y.val(), (Object*)y.val());
+                }
+            }
+
         // Grow the hoist set to a fixpoint: an instruction joins once all its
         // operands are invariant, which can make the next one invariant too.
         // Blocks are visited in function order, so the result does not depend
@@ -251,9 +317,23 @@
                     // A load runs in the preheader only if its block runs at
                     // every iteration (dominates the latch): one under an `if`
                     // may be the guard's whole point (`if (p != null) s +=
-                    // p.x`), and hoisted it loads through null. As the reference.
+                    // p.x`), and hoisted it loads through null. So may a null
+                    // test of its pointer elsewhere in the loop, before it in
+                    // the loop's condition (`p != nil && i < p.count()`, #1112)
+                    // or as an early exit: such a load must also run on the
+                    // trip that leaves (dominate each block that leaves the
+                    // loop), or load through a pointer the code dereferences
+                    // anyway, on every path into the loop or every trip
+                    // through it. As the reference.
                     if (n.isOp(opLoad) && !dom.dominates(bb, latch))
                         continue;
+                    if (n.isOp(opLoad))
+                        {
+                        IRValue* nb = licmBase(((IROperand*)n.ops().get((u32)0)).val(), defOf);
+                        if (nilTested.get((Hashable*)nb) != (Object*)0 && !licmEveryTrip(bb, latch, exiting, dom)
+                            && known.get((Hashable*)nb) == (Object*)0)
+                            continue;
+                        }
                     if (keepSplats && n.isOp(opVSplat))
                         continue;
                     if (hasCall && n.res() != (IRValue*)0 && n.res().ty() != (String*)0
@@ -304,6 +384,50 @@
                 defBlk.set((Hashable*)n.memRes(), (Object*)pre);
             }
         return true;
+        }
+
+    // Does block bb run on every trip through the loop: does it dominate the
+    // latch and each block that leaves the loop? As the reference.
+    final bool licmEveryTrip(IRBlock* bb, IRBlock* latch, Array* exiting, DomTree* dom)
+        {
+        if (!dom.dominates(bb, latch))
+            return false;
+        for (u32 i = (u32)0; i < exiting.count(); i = i + (u32)1)
+            if (!dom.dominates(bb, (IRBlock*)exiting.get(i)))
+                return false;
+        return true;
+        }
+
+    // Is v the null pointer: an IntToPtr of the constant 0? (OptArcSelfRetain
+    // has its own, in a later layer of the split.) As the reference.
+    final bool licmIsNull(IRValue* v, Map* defOf)
+        {
+        IRInsn* d = (IRInsn*)defOf.get((Hashable*)v);
+        if (d == (IRInsn*)0 || !d.isOp(opIntToPtr) || d.ops().count() < (u32)1)
+            return false;
+        IROperand* o = (IROperand*)d.ops().get((u32)0);
+        if (o.kind() == (u8)OPK_IMMI)
+            return o.imm() == (i64)0;
+        if (o.kind() != (u8)OPK_USE)
+            return false;
+        IRInsn* c = (IRInsn*)defOf.get((Hashable*)o.val());
+        return c != (IRInsn*)0 && c.isOp(opConst) && c.ops().count() == (u32)1
+            && ((IROperand*)c.ops().get((u32)0)).kind() == (u8)OPK_IMMI && ((IROperand*)c.ops().get((u32)0)).imm() == (i64)0;
+        }
+
+    // The pointer an address is reached through: the object of a field's or
+    // an element's address, else the address itself. As the reference.
+    final IRValue* licmBase(IRValue* v, Map* defOf)
+        {
+        Object* pd = defOf.get((Hashable*)v);
+        if (pd != (Object*)0)
+            {
+            IRInsn* d = (IRInsn*)pd;
+            if ((d.isOp(opFieldAddr) || d.isOp(opElementAddr)) && d.ops().count() > (u32)0
+                && ((IROperand*)d.ops().get((u32)0)).kind() == (u8)OPK_USE)
+                return ((IROperand*)d.ops().get((u32)0)).val();
+            }
+        return v;
         }
 
     // Is this operand invariant for the loop? Anything not a use is; so is a
