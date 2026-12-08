@@ -159,10 +159,13 @@ void main(void)
     ux_ak_htmlview_eval(h, n, (u8*)"document.body.innerText", &out[0], (i32)512);
     ck(has(&out[0], (u8*)"Second") && !has(&out[0], (u8*)"Hello"), "native: setHTML replaces the page");
 
-    // a window snapshot shows the page (the web view draws out of process; the snapshot composites it)
+    // a window snapshot shows the page (the web view draws out of process; the snapshot composites it),
+    // even one set just before the capture, still loading
+    // (a page of twelve lines, so its ink reaches far below the one line of the page before it)
+    hv.setHTML((u8*)"<p>1</p><p>2</p><p>3</p><p>4</p><p>5</p><p>6</p><p>7</p><p>8</p><p>9</p><p>10</p><p>11</p><p>Twelve</p>");
     UXImage* shot = win.snapshot((UXRect*)0);
     i32 ink = (i32)0;
-    for (i32 y = (i32)10; shot != (UXImage*)0 && y < (i32)60 && y < shot.h; y = y + (i32)1)
+    for (i32 y = (i32)200; shot != (UXImage*)0 && y < (i32)380 && y < shot.h; y = y + (i32)1)
         {
         for (i32 x = (i32)10; x < (i32)200 && x < shot.w; x = x + (i32)1)
             {
@@ -173,8 +176,8 @@ void main(void)
                 }
             }
         }
-    Stdio.printf("  (snapshot: %d dark pixels where the page's text is)\n", ink);
-    ck(ink > (i32)20, "native: a window snapshot shows the web view's page");
+    Stdio.printf("  (snapshot: %d dark pixels where the new page's later lines are)\n", ink);
+    ck(ink > (i32)20, "native: a window snapshot shows the web view's page, a page still loading included");
 
     if (gFails == (i32)0)
         {

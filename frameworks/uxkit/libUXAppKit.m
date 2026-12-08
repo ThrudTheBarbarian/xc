@@ -6424,6 +6424,10 @@ static NSArray* ak_web_snapshots(NSView* root)
         {
         if (NSWidth([wv bounds]) < 1 || NSHeight([wv bounds]) < 1)
             continue;
+        /* a page set just before the capture is still loading: wait for it (a blank page otherwise) */
+        NSDate* loaded = [NSDate dateWithTimeIntervalSinceNow:2.0];
+        while ([wv isLoading] && [loaded timeIntervalSinceNow] > 0)
+            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         __block NSImage* img = nil;
         __block BOOL done = NO;
         [wv takeSnapshotWithConfiguration:nil completionHandler:^(NSImage* i, NSError* e) {
