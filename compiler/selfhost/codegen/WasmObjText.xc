@@ -443,6 +443,8 @@ class WasmObjText
             }
         else if (key == (u32)$FC0B)
             u8At();
+        else if (key == (u32)$3F || key == (u32)$40)
+            u8At();     // memory.size, memory.grow: the memory's index
         if (imm == (u32)WIMM_MEMPAIR)
             {
             uleb();   // alignment: the assembler writes the natural one

@@ -97,6 +97,7 @@ class WasmObjReloc
 class WasmObj
     {
     u8* _p;
+    Data* _data;     // held: _p points into it, and the object outlives the caller's copy
     u32 _n;
     u32 _pos;
     String* _why;
@@ -229,6 +230,7 @@ class WasmObj
     // ── the object ───────────────────────────────────────────────────────
     bool parse(Data* d)
         {
+        _data = d;
         _p = d.bytes();
         _n = d.length();
         _pos = (u32)0;

@@ -698,6 +698,7 @@ class WasmBuf
         buildOpsI32();
         buildOpsI64();
         buildOpsFp();
+        buildOpsMvpRest();
         buildOpsConv();
         buildOpsSimd();
         }
@@ -788,6 +789,47 @@ class WasmBuf
         op("i64.shr_u", (u32)$88, (u32)WIMM_NONE, (u32)0);
         op("i64.rotl", (u32)$89, (u32)WIMM_NONE, (u32)0);
         op("i64.rotr", (u32)$8A, (u32)WIMM_NONE, (u32)0);
+        }
+
+    // The rest of the original instruction set, which xcc's back end does
+    // not write and clang's code does (C on wasm32, #1092): bit counts,
+    // rounding, min/max/copysign, the trapping conversions, memory.size and
+    // memory.grow (named here for the decoder; written above, with their
+    // memory's index).
+    void buildOpsMvpRest(void)
+        {
+        op("memory.size", (u32)$3F, (u32)WIMM_NONE, (u32)0);
+        op("memory.grow", (u32)$40, (u32)WIMM_NONE, (u32)0);
+        op("i32.clz", (u32)$67, (u32)WIMM_NONE, (u32)0);
+        op("i32.ctz", (u32)$68, (u32)WIMM_NONE, (u32)0);
+        op("i32.popcnt", (u32)$69, (u32)WIMM_NONE, (u32)0);
+        op("i64.clz", (u32)$79, (u32)WIMM_NONE, (u32)0);
+        op("i64.ctz", (u32)$7A, (u32)WIMM_NONE, (u32)0);
+        op("i64.popcnt", (u32)$7B, (u32)WIMM_NONE, (u32)0);
+        op("f32.abs", (u32)$8B, (u32)WIMM_NONE, (u32)0);
+        op("f32.ceil", (u32)$8D, (u32)WIMM_NONE, (u32)0);
+        op("f32.floor", (u32)$8E, (u32)WIMM_NONE, (u32)0);
+        op("f32.trunc", (u32)$8F, (u32)WIMM_NONE, (u32)0);
+        op("f32.nearest", (u32)$90, (u32)WIMM_NONE, (u32)0);
+        op("f32.min", (u32)$96, (u32)WIMM_NONE, (u32)0);
+        op("f32.max", (u32)$97, (u32)WIMM_NONE, (u32)0);
+        op("f32.copysign", (u32)$98, (u32)WIMM_NONE, (u32)0);
+        op("f64.abs", (u32)$99, (u32)WIMM_NONE, (u32)0);
+        op("f64.ceil", (u32)$9B, (u32)WIMM_NONE, (u32)0);
+        op("f64.floor", (u32)$9C, (u32)WIMM_NONE, (u32)0);
+        op("f64.trunc", (u32)$9D, (u32)WIMM_NONE, (u32)0);
+        op("f64.nearest", (u32)$9E, (u32)WIMM_NONE, (u32)0);
+        op("f64.min", (u32)$A4, (u32)WIMM_NONE, (u32)0);
+        op("f64.max", (u32)$A5, (u32)WIMM_NONE, (u32)0);
+        op("f64.copysign", (u32)$A6, (u32)WIMM_NONE, (u32)0);
+        op("i32.trunc_f32_s", (u32)$A8, (u32)WIMM_NONE, (u32)0);
+        op("i32.trunc_f32_u", (u32)$A9, (u32)WIMM_NONE, (u32)0);
+        op("i32.trunc_f64_s", (u32)$AA, (u32)WIMM_NONE, (u32)0);
+        op("i32.trunc_f64_u", (u32)$AB, (u32)WIMM_NONE, (u32)0);
+        op("i64.trunc_f32_s", (u32)$AE, (u32)WIMM_NONE, (u32)0);
+        op("i64.trunc_f32_u", (u32)$AF, (u32)WIMM_NONE, (u32)0);
+        op("i64.trunc_f64_s", (u32)$B0, (u32)WIMM_NONE, (u32)0);
+        op("i64.trunc_f64_u", (u32)$B1, (u32)WIMM_NONE, (u32)0);
         }
 
     void buildOpsFp(void)

@@ -920,6 +920,14 @@ class CPath
             }
         Directory._unlink(restLl);
         gCRestObject = restO;
+        // XC_C_KEEP: clang's object too, as <prefix>.rest.o.
+        String* keepO = Platform.env(String.withCString("XC_C_KEEP"));
+        if (keepO.byteLength() > (u32)0)
+            {
+            Data* od = Files.readData(restO);
+            if (od != (Data*)0)
+                Files.writeData(keepO.appending(String.withCString(".rest.o")), od);
+            }
         return m;
         }
     }
