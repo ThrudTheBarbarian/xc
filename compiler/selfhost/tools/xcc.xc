@@ -2462,7 +2462,12 @@ String* cPathTargetFlags(DriverOptions* d, bool cxx)
     hdr.appendCString("/include/stdio.h");
     String* hdr2 = String.withString(root);
     hdr2.appendCString("/usr/include/stdio.h");
-    if (!Files.exists(hdr) && !Files.exists(hdr2)) {
+    // wasi-libc keeps each target's headers in include/<triple>/ (#1092).
+    String* hdr3 = String.withString(root);
+    hdr3.appendCString("/include/");
+    hdr3.append(triple);
+    hdr3.appendCString("/stdio.h");
+    if (!Files.exists(hdr) && !Files.exists(hdr2) && !Files.exists(hdr3)) {
         Stdio.error(String.withFormat("xcc: error: a C program for %s built on this host needs that target's C headers: "
                                       "none at %s/include or %s/usr/include%s%s%s (build it on that host instead)\n",
                                       a.cString(), root.cString(), root.cString(),

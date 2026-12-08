@@ -150,7 +150,7 @@ static XTTarget* row(NSString* name, NSString* cpu, NSInteger variant, NSString*
                 @"win64 windows x86_64-w64-mingw32 x86_64-w64-windows-gnu x86_64-pc-windows-gnu"),
             row(@"armv7-xtos", @"armv7", 0, @"xtos", @"", @"xtos", @"arm9", @"arm9", @"arm9", @"arm9", @"", @"aapcs-vfp", NO, @"", @"", @"", @"elf32-dyn", @"", @"", @"", @"", @"xtos-arm9", @"so dylib", @"", @"", NO,
                 @"arm9 armv7 armv7-a cortex-a9"),
-            row(@"wasm32-web", @"wasm32", 0, @"web", @"", @"none", @"wasm32", @"wasm32", @"wasm32", @"wasm32", @"", @"wasm", NO, @"", @"wgsl", @"", @"wasm", @"", @"", @"", @"", @"wasm32", @"wasm", @"", @"", NO,
+            row(@"wasm32-web", @"wasm32", 0, @"web", @"", @"none", @"wasm32", @"wasm32", @"wasm32", @"wasm32", @"", @"wasm", NO, @"", @"wgsl", @"", @"wasm", @"", @"", @"", @"", @"wasm32", @"wasm", @"", @"wasm32-wasip1", NO,
                 @"wasm32 wasm wasm32-unknown-unknown"),
             row(@"m68k-tos", @"m68k", 68000, @"tos", @"", @"none", @"m68k", @"atarist", @"68k", @"atarist", @"", @"m68k", NO, @"", @"", @"", @"prg", @"", @"", @"", @"", @"tos-m68k", @"so dylib", @"", @"", NO,
                 @"m68k 68000 atarist m68k-atari-tos"),

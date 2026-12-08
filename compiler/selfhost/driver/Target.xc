@@ -126,6 +126,18 @@ class TargetRow
         String* t = _cTriple;
         if (t.contains(String.withCString("-apple-")))
             return;
+        // wasm32 (#1092): wasi-libc's sysroot, where Homebrew installs it on a
+        // Mac and the distributions' package elsewhere.
+        if (t.hasPrefix(String.withCString("wasm32")))
+            {
+#if OS_darwin
+            _cRoot = String.withCString("/opt/homebrew/share/wasi-sysroot");
+#else
+            _cRoot = String.withCString("/usr/share/wasi-sysroot");
+#endif
+            _cRootVar = String.withCString("XTC_WASI_SYSROOT");
+            return;
+            }
         if (t.hasPrefix(String.withCString("x86_64-linux")))
             {
             _cRoot = String.withCString("/opt/clang/linux/x86_64-linux-musl");
@@ -376,7 +388,7 @@ class Targets
                                       "win64 windows x86_64-w64-mingw32 x86_64-w64-windows-gnu x86_64-pc-windows-gnu"));
         t.add((Object*)TargetRow.make("armv7-xtos", "armv7", (u32)0, "xtos", "", "xtos", "arm9", "arm9", "arm9", "arm9", "", "aapcs-vfp", false, "", "", "", "elf32-dyn", "", "", "", "", "xtos-arm9", "so dylib", "", "", false,
                                       "arm9 armv7 armv7-a cortex-a9"));
-        t.add((Object*)TargetRow.make("wasm32-web", "wasm32", (u32)0, "web", "", "none", "wasm32", "wasm32", "wasm32", "wasm32", "", "wasm", false, "", "wgsl", "", "wasm", "", "", "", "", "wasm32", "wasm", "", "", false,
+        t.add((Object*)TargetRow.make("wasm32-web", "wasm32", (u32)0, "web", "", "none", "wasm32", "wasm32", "wasm32", "wasm32", "", "wasm", false, "", "wgsl", "", "wasm", "", "", "", "", "wasm32", "wasm", "", "wasm32-wasip1", false,
                                       "wasm32 wasm wasm32-unknown-unknown"));
         t.add((Object*)TargetRow.make("m68k-tos", "m68k", (u32)68000, "tos", "", "none", "m68k", "atarist", "68k", "atarist", "", "m68k", false, "", "", "", "prg", "", "", "", "", "tos-m68k", "so dylib", "", "", false,
                                       "m68k 68000 atarist m68k-atari-tos"));
