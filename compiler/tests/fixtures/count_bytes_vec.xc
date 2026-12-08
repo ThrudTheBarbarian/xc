@@ -11,6 +11,7 @@
 //
 // The data is seeded from argc so the loop cannot fold to a constant, and the
 // expected count is computed by the same rule the loop uses.
+//xtc-na: xt6502 — the count must overflow a byte lane (over 4080 elements), a 4 KB frame past the software stack's 768 bytes (#1127)
 #import "Stdio.xc"
 #import "Assert.xc"
 

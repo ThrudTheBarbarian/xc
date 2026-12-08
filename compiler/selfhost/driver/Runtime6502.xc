@@ -219,6 +219,8 @@ class Runtime6502
         out.appendCString("\n");
         if (contains(generatedAsm, "JSR __xt_div_zero"))
             out.appendCString("; runtime: _xt_div_zero(site): an integer divide by zero ends the program with\n; status 70. There is no stderr here, and no OS output in the simulator, so the\n; site is not printed. The code goes to $02FD/$02FE as System.exit leaves it, and\n; the loop is the shape main's end takes, with the status in A.\n__xt_div_zero:\n    LDA #0\n    STA $02FE\n    LDA #70\n    STA $02FD\n_xt_div_zero_halt:\n    JMP _xt_div_zero_halt\n\n");
+        if (contains(generatedAsm, "JSR __xt_stack_overflow"))
+            out.appendCString("; runtime: a software-stack frame past the end of the layout's [stack] region\n; ends the program with status 70, as a divide by zero does: past the region is\n; memory the program uses for other things (#1127).\n__xt_stack_overflow:\n    LDA #0\n    STA $02FE\n    LDA #70\n    STA $02FD\n_xt_stack_overflow_halt:\n    JMP _xt_stack_overflow_halt\n\n");
 
         // ── allocators ───────────────────────────────────────────────────
         // Every heap allocation made by `new` is sized to its contents:

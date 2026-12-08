@@ -10,7 +10,9 @@
 #import "Stdio.xc"
 #import "Assert.xc"
 
-#define N 4096
+// 512 bytes, inside the xt6502 software stack's 768 (#1127); the values
+// repeat every 128 elements (31 is odd), so the expected results scale with N.
+#define N 512
 
 i32 main(i32 argc, u8** argv)
     {
@@ -28,8 +30,8 @@ i32 main(i32 argc, u8** argv)
         if (buf[i] == (u8)44) n = n + (u32)1;
         acc = acc + (u32)buf[i];
         }
-    Assert.isEqual(n, (u32)32);
-    Assert.isEqual(acc, (u32)260096);
+    Assert.isEqual(n, (u32)(N / 128));
+    Assert.isEqual(acc, (u32)(N / 128 * 8128));
 
     // T3: two sums, no count — the same multi-accumulator shape without a
     // predicate, so the two chains differ only in what they add.
@@ -40,8 +42,8 @@ i32 main(i32 argc, u8** argv)
         s1 = s1 + (u32)buf[i];
         s2 = s2 + (u32)1;
         }
-    Assert.isEqual(s1, (u32)260096);
-    Assert.isEqual(s2, (u32)4096);
+    Assert.isEqual(s1, (u32)(N / 128 * 8128));
+    Assert.isEqual(s2, (u32)N);
 
     Stdio.printf("DONE 4\n");
     return 0;

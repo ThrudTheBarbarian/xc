@@ -1,3 +1,4 @@
+//xtc-na: xt6502 — its 45 KB frame is past the software stack's 768 bytes (#1127)
 //xtc-flags: target=arm64
 // frame_big_locals.xc — the lifted arm64 frame ceiling (old 16 KB budget,
 // fuzz seeds 95/165/267): a function whose locals exceed 16 KB compiles and

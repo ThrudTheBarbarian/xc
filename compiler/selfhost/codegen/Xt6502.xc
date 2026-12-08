@@ -1764,6 +1764,7 @@ class Xt6502
                           hex2(total & (u32)$FF).cString());
         _out.appendFormat("    LDA $8B\n    ADC #$%s\n    STA $8B\n",
                           hex2((total >> (u32)8) & (u32)$FF).cString());
+        emitSoftStackCheck();
         if (_spFrameSize > (u32)0)
             _out.appendFormat("    ADD SP, #-%lu\n", _spFrameSize);
     }
@@ -1860,7 +1861,31 @@ class Xt6502
             unsupported(String.withCString("frame:budget"));
             return false;
         }
+        // A software-stack frame larger than the layout's whole [stack]
+        // region can never fit: past the region is memory the program uses
+        // for other things (#1127). As the reference.
+        if (_usesSoftStack && _layout != (Layout*)0 && _layout.stackEnd() != (u32)0
+            && _softFrameHeader + _frameLocalsSize > _layout.stackEnd() - _layout.stackStart() + (u32)1) {
+            unsupported(String.withCString("frame:softstack"));
+            return false;
+        }
         return true;
+    }
+
+    // After a frame push: a software-stack pointer past the end of the
+    // layout's [stack] region stops the program (status 70, as a divide by
+    // zero does) instead of letting the frame overwrite whatever lies beyond
+    // (#1127). The region's end is inclusive; a frame may end exactly at it.
+    // It clobbers A and the flags. As the reference.
+    void emitSoftStackCheck(void)
+    {
+        if (_layout == (Layout*)0 || _layout.stackEnd() == (u32)0) return;
+        u32 limit = _layout.stackEnd() + (u32)1;
+        u32 lbl = _labelCounter; _labelCounter = _labelCounter + (u32)1;
+        _out.appendCString("    ; --- software-stack overflow check ---\n");
+        _out.appendFormat("    LDA #$%s\n    CMP $8A\n", hex2(limit & (u32)$FF).cString());
+        _out.appendFormat("    LDA #$%s\n    SBC $8B\n", hex2((limit >> (u32)8) & (u32)$FF).cString());
+        _out.appendFormat("    BCS .Lssok_%lu\n    JSR __xt_stack_overflow\n.Lssok_%lu:\n", lbl, lbl);
     }
 
     bool _usesSoftStack;
@@ -1888,6 +1913,7 @@ class Xt6502
                           hex2(total & (u32)$FF).cString());
         _out.appendFormat("    LDA $8B\n    ADC #$%s\n    STA $8B\n",
                           hex2((total >> (u32)8) & (u32)$FF).cString());
+        emitSoftStackCheck();
     }
 
     // The matching pop: SSP = FP (drop this frame), FP = the caller FP saved at

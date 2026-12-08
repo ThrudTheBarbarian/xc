@@ -739,8 +739,11 @@ class Gen:
         self.in_par, self.arrays = save
         out.append(f"{t1[0]}, {t2[0]}, {t3[0]} mr3({t1[0]} x, {t2[0]} y) "
                    f"{{ return ({t1[0]})({e1}), ({t2[0]})({e2}), ({t3[0]})({e3}); }}")
-        # a big frame: a local array of some kilobytes, written and summed
-        n = r.choice([300, 1200, 4000])
+        # a big frame: a local array of some kilobytes, written and summed. With
+        # xt6502 in the leg, a realistic one: its software stack holds 768
+        # bytes, and a frame past that is refused (#1127). The same one choice
+        # either way, so a seed's program is otherwise unchanged.
+        n = r.choice([8, 24, 60] if XT_SIZES else [300, 1200, 4000])
         ety = r.choice(["u32", "u16", "u8"])
         out += [f"u32 bigframe(u32 seed) {{",
                 f"    {ety} big[{n}];",
@@ -1726,8 +1729,13 @@ def run_backend(spec, src, workdir, timeout=20):
 
 # Compile errors that mean "this program is too big for THIS backend" — an
 # expected per-target capacity difference, not a miscompile. Skip such programs.
+# Set in main() when the leg includes xt6502: the generator then keeps frames
+# to realistic 6502 sizes (gen_lib_decls' bigframe).
+XT_SIZES = False
+
 CAPACITY_LIMITS = (
     "frame budget",                  # arm64 16K / m68k 32K / xt6502 119 (#408)
+    "frame:softstack",               # xt6502: one frame larger than the layout's [stack] region (#1127)
     "unsupported: frame:budget",     # the same, as the back end's unsupported reason spells it
     "exceeds the declared .code",    # xt6502 banked code-region overflow
     "SP-relative offset",            # xt6502 +N,SP past +127 (#409)
@@ -1908,6 +1916,8 @@ def main():
                 if s and s not in backends: backends.append(s)
     if not backends:
         print(f"no known backends in --only (known: {', '.join(BACKENDS)})"); return 2
+    global XT_SIZES
+    XT_SIZES = any(b[0].startswith("xt6502") for b in backends)
     if XCC2:
         backends += [(b, o, "2") for b, o in backends]
     if any("win64" in b[0] for b in backends) and os.path.exists(WINE):

@@ -3,6 +3,7 @@
 // fixed-width scalars is one MemSet; a short one, a pointer array and an array
 // of structs keep their stores. dirty() first fills the same stack depth with
 // junk, so a field the zero-fill missed shows up as non-zero.
+//xtc-na: xt6502 — its long array fields make a 1 KB frame, past the software stack's 768 bytes (#1127)
 #import "Stdio.xc"
 
 #if ARCH_6502

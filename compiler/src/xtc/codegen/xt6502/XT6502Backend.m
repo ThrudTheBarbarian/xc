@@ -99,6 +99,8 @@ static XTSourceLocation *synthLoc(void) {
 @property (nonatomic) BOOL xtcStack;
 @property (nonatomic) NSUInteger frameLocalsBase;   // 7, or 1 under xtcStack
 @property (nonatomic) NSUInteger softFrameHeader;   // 2, or 8 under xtcStack
+@property (nonatomic) NSUInteger stackLimit;        // one past the layout's [stack] end, or 0 (#1127)
+@property (nonatomic) NSUInteger stackRegionSize;   // the [stack] region's bytes, or 0
 @property (nonatomic) NSMutableDictionary<NSNumber *, NSNumber *> *frameOffsets;
 @property (nonatomic) NSUInteger frameLocalsSize;
 @property (nonatomic) NSUInteger labelCounter;
@@ -420,6 +422,25 @@ typedef NS_ENUM(uint8_t, XT6502KnownAddrKind) {
     ctx.spDelta -= (NSInteger)n;
 }
 
+#pragma mark - The software-stack overflow check
+
+// After a frame push: a software-stack pointer past the end of the layout's
+// [stack] region stops the program (status 70, as a divide by zero does)
+// instead of letting the frame overwrite whatever lies beyond (#1127). The
+// region's end is inclusive; a frame may end exactly at it. It clobbers A and
+// the flags. Mirrored in the port.
++ (void)emitSoftStackCheckForCtx:(XT6502FnCtx *)ctx {
+    if (ctx.stackLimit == 0)
+        return;
+    NSUInteger lbl = ctx.labelCounter++;
+    NSMutableString *out = ctx.out;
+    [out appendString:@"    ; --- software-stack overflow check ---\n"];
+    [out appendFormat:@"    LDA #$%02X\n    CMP $%02X\n", (uint8_t)(ctx.stackLimit & 0xFF), kSSPLo];
+    [out appendFormat:@"    LDA #$%02X\n    SBC $%02X\n", (uint8_t)((ctx.stackLimit >> 8) & 0xFF), kSSPHi];
+    [out appendFormat:@"    BCS .Lssok_%lu\n    JSR __xt_stack_overflow\n.Lssok_%lu:\n",
+                      (unsigned long)lbl, (unsigned long)lbl];
+}
+
 #pragma mark - The xtc-stack calling convention
 
 // Prologue of a function on the xtc-stack convention. Where PSH #N would keep
@@ -460,6 +481,7 @@ typedef NS_ENUM(uint8_t, XT6502KnownAddrKind) {
     [out appendFormat:@"    LDA $%02X\n", kSSPHi];
     [out appendFormat:@"    ADC #$%02X\n", (uint8_t)((total >> 8) & 0xFF)];
     [out appendFormat:@"    STA $%02X\n", kSSPHi];
+    [self emitSoftStackCheckForCtx:ctx];
     if (ctx.spFrameSize > 0)
         [out appendFormat:@"    ADD SP, #-%lu\n", (unsigned long)ctx.spFrameSize];
 }
@@ -4051,6 +4073,10 @@ static NSString *padLeft(NSString *s, NSUInteger width) {
         ctx.softFrameHeader = 8;
         ctx.usesSoftStack = YES;
     }
+    if (model.stackRangeSet && model.stackRangeEnd != 0) {
+        ctx.stackLimit = (NSUInteger)model.stackRangeEnd + 1;
+        ctx.stackRegionSize = (NSUInteger)model.stackRangeEnd - model.stackRangeStart + 1;
+    }
     // Model-driven ZP var pool. nil / empty falls back to $A0..$FF.
     [ctx useZpRanges:model.zpVarsRanges];
     BOOL isLeaf = [self functionIsLeaf:fn];
@@ -4239,6 +4265,20 @@ static NSString *padLeft(NSString *s, NSUInteger width) {
         }
         return NO;
     }
+    // A software-stack frame larger than the layout's whole [stack] region can
+    // never fit: past the region is memory the program uses for other things
+    // (#1127). Mirrored in the port.
+    if (ctx.usesSoftStack && ctx.stackRegionSize != 0
+        && ctx.softFrameHeader + ctx.frameLocalsSize > ctx.stackRegionSize) {
+        if (diag) {
+            [diag emitError:[NSString stringWithFormat:
+                @"xt6502: function '%@' software-stack frame of %lu bytes exceeds "
+                @"the layout's %lu-byte [stack] region (frame:softstack)",
+                fn.name, (unsigned long)(ctx.softFrameHeader + ctx.frameLocalsSize),
+                (unsigned long)ctx.stackRegionSize] at:synthLoc()];
+        }
+        return NO;
+    }
 
     // Function label.
     [out appendFormat:@"_%@:\n", fn.name];
@@ -4354,6 +4394,7 @@ static NSString *padLeft(NSString *s, NSUInteger width) {
         [out appendFormat:@"    LDA $%02X\n", kSSPHi];
         [out appendFormat:@"    ADC #$%02X\n", (uint8_t)((total >> 8) & 0xFF)];
         [out appendFormat:@"    STA $%02X\n", kSSPHi];
+        [[self class] emitSoftStackCheckForCtx:ctx];
     }
 
     // Stage 10a — known-compile-time-address analysis. Walk the IR
