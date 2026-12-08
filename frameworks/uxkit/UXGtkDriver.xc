@@ -8,6 +8,7 @@
 // FALSE — GTK's main context pumps under the neutral blocking loop
 // (gtk-loop milestone wires the queue; the gate drives directly).
 #import "UXViewDriver.xc"
+#import "UXAuthLoopback.xc" // sign-in: the loopback redirect
 #import "UXGeometry.xc"
 #import "UXGraphics.xc"
 #import "UXCairoGraphics.xc"
@@ -71,6 +72,7 @@ void ux_gtk_set_outline_hooks(pointer children, pointer child, pointer expandabl
 void ux_gtk_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer group, pointer icon);
 void ux_gtk_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
 void ux_gtk_set_table_rclick_hook(pointer fn);
+i32 ux_gtk_open_url(u8* url);
 void ux_gtk_make_outline(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer peer);
 void ux_gtk_outline_reload(i32 handle, i32 node);
 void ux_gtk_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
@@ -880,6 +882,20 @@ class UXGtkDriver : Object<UXViewDriver>
     void windowDestroy(i32 handle)
         {
         ux_gtk_window_close(handle);
+        }
+    // sign-in through the system browser: the desktop's browser opened on the request, the loopback
+    // redirect (UXAuthLoopback) waited on
+    i32 openURL(u8* url)
+        {
+        return ux_gtk_open_url(url);
+        }
+    i32 authStart(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess)
+        {
+        return ux_auth_loopback_start(url, sess, &self.openURL);
+        }
+    void authCancel(pointer sess)
+        {
+        ux_auth_loopback_cancel(sess);
         }
     // a sheet: transient for its parent and modal, a dialog of that window
     void windowMakeSheet(i32 handle, i32 parent, i32 style)

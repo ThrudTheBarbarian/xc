@@ -108,6 +108,7 @@ pointer CallWindowProcA(pointer prev, pointer hwnd, u32 msg, pointer wp, pointer
 #define SWP_FRAMECHANGED $0020
 i32 IsWindowEnabled(pointer hwnd);
 i32 EnableWindow(pointer hwnd, i32 enable);
+pointer ShellExecuteW(pointer hwnd, pointer op, pointer file, pointer params, pointer dir, i32 show); // shell32: open a URL in the default browser
 i32 GetClientRect(pointer hwnd, pointer r);
 i32 GetSystemMetrics(i32 index);
 #define SM_CXVSCROLL 2 // a vertical scroll bar's width: the up-down's natural width

@@ -5158,3 +5158,13 @@ void ux_gtk_test_table_rclick(int handle, int node, int row)
     if (box)
         tbl_rclick_at(box, 5, 5);
     }
+
+/* Sign-in through the system browser: the default handler for the URL (the desktop's browser). */
+int ux_gtk_open_url(const char* url)
+    {
+    GError* err = NULL;
+    gboolean ok = g_app_info_launch_default_for_uri(url, NULL, &err);
+    if (err)
+        g_error_free(err);
+    return ok ? 1 : 0;
+    }

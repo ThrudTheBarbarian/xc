@@ -29,7 +29,32 @@ UXAuthSession.start(window, authURL, (u8*)"com.example.mail", false, &self.signe
 | Backend | The sign-in |
 |---|---|
 | macOS, iOS | `ASWebAuthenticationSession`: a system sheet over the window, then the browser |
-| Windows, Linux, Android, the web | not yet: `status()` is `UX_AUTH_UNAVAILABLE` |
+| Windows, Linux | the default browser, coming back to a loopback redirect (see below) |
+| Android, the web | not yet: `status()` is `UX_AUTH_UNAVAILABLE` |
+
+### The loopback redirect (Windows, Linux)
+
+Windows and Linux have no sign-in session of their own, so the browser comes
+back to the app through a redirect on the loopback address, as RFC 8252 §7.3
+describes. Ask for the redirect first, and name it, unchanged, as the request's
+`redirect_uri`:
+
+```c
+#import "UXAuthLoopback.xc"
+
+String* redirect = UXAuthLoopback.redirect((u8*)"/oauth");  // http://127.0.0.1:<port>/oauth
+... build the request with redirect_uri=redirect ...
+UXAuthSession.start(window, authURL, (u8*)"", false, &self.signedIn);
+```
+
+`redirect` starts listening on 127.0.0.1 only, on a port the system picks.
+`start` opens the request in the default browser. A thread waits up to five
+minutes for the browser's request to the redirect, shows the browser a page
+saying the user is signed in, and ends the session with that URL; the code and
+state are in its query, as with a scheme. `callbackScheme` is not used here.
+Without a redirect, `start` ends at once with `UX_AUTH_UNAVAILABLE`. Register
+the loopback redirect with the provider (most allow any port on 127.0.0.1 for a
+native app).
 
 ### start
 

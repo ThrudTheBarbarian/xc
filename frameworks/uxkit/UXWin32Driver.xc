@@ -15,6 +15,7 @@
 #import "UXControl.xc"          // UXCheckbox / UXRadioButton — the driver reads their toggle state
 #import "UXTableView.xc"        // the native SysListView32 reads columns/rows from the peer UXTableView
 #import "UXOutlineView.xc"      // the native SysTreeView32 reads the item tree from the peer UXOutlineView
+#import "UXAuthLoopback.xc"     // sign-in: the loopback redirect
 #import "UXSlider.xc"           // native trackbar (msctls_trackbar32)
 #import "UXPopUpButton.xc"      // native combobox (CBS_DROPDOWNLIST)
 #import "UXStepper.xc"          // native up-down (msctls_updown32)
@@ -3807,6 +3808,27 @@ class UXWin32Driver : Object<UXViewDriver>
     // Windows has one title, so UXKit's title, subtitle and modified flag are COMPOSED into it the
     // way Windows applications do it: "*Notes - draft" -- a leading "*" for unsaved changes (as
     // Notepad shows "*Untitled"), and the subtitle after a dash.
+    // Sign-in through the system browser: the default browser opened on the request, the loopback
+    // redirect (UXAuthLoopback) waited on.
+    i32 openURL(u8* url)
+        {
+        u16 wb[2048];
+        i32 wn = (i32)0;
+        u16* wu = w32Wide(url, (i32)-1, &wb[0], (i32)2048, &wn);
+        u16 op[5];
+        op[0] = (u16)111; op[1] = (u16)112; op[2] = (u16)101; op[3] = (u16)110; op[4] = (u16)0; // "open"
+        pointer r = ShellExecuteW((pointer)0, (pointer)&op[0], (pointer)wu, (pointer)0, (pointer)0, (i32)1); // SW_SHOWNORMAL
+        w32WideDone(wu, &wb[0]);
+        return (i64)r > (i64)32 ? (i32)1 : (i32)0;
+        }
+    i32 authStart(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess)
+        {
+        return ux_auth_loopback_start(url, sess, &self.openURL);
+        }
+    void authCancel(pointer sess)
+        {
+        ux_auth_loopback_cancel(sess);
+        }
     void windowSetTitle(i32 handle, u8* s)
         {
         if (handle <= (i32)0 || handle >= (i32)64)
