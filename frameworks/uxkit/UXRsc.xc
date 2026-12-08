@@ -1495,6 +1495,12 @@ class UXRsc
                 {
                 it.text = String.withCString(txt != (u8*)0 ? txt : (u8*)"");
                 it.heightForWidth = &uxRscWrapHeight;
+                UXLabel* wl = (UXLabel* ?)(Object*)v;
+                if (wl != (UXLabel*)0)
+                    {
+                    wl.setWraps(true);
+                    it.textStyle = wl.textStyle;
+                    }
                 }
             into.children.add(it);
             placed.add(v);
@@ -1502,6 +1508,30 @@ class UXRsc
             UXRsc.ruleItems(doc, ni, themeBit, o, it, placed, made);
             }
         return any;
+        }
+    // "title", "headline", "caption" or "body" (anything else) as a UX_TEXT_ style.
+    static i32 textStyleNamed(u8* raw)
+        {
+        String* n = String.withCString(raw);
+        if (n.equals(String.withCString("title")))
+            {
+            return (i32)UX_TEXT_TITLE;
+            }
+        if (n.equals(String.withCString("headline")))
+            {
+            return (i32)UX_TEXT_HEADLINE;
+            }
+        if (n.equals(String.withCString("caption")))
+            {
+            return (i32)UX_TEXT_CAPTION;
+            }
+        return (i32)UX_TEXT_BODY;
+        }
+    // The point size a label's style draws at here (desktop sizes, or a tablet's and phone's).
+    static i32 labelTextSize(i32 style)
+        {
+        i32 f = gDriver.formFactorClass();
+        return UXLabel.textSize(style, f == (i32)UX_FORM_TABLET || f == (i32)UX_FORM_PHONE);
         }
     // A control's natural size on this platform: its kind's standard height, and the wider of its
     // minimum width and its text (with the control's padding).  A view of no standard kind keeps the
@@ -1532,6 +1562,15 @@ class UXRsc
         i32 minW = kind == (i32)UXKindLabel ? (i32)0 : UXMetrics.minWidth(kind);
         *w = tw + pad > minW ? tw + pad : minW;
         *h = UXMetrics.stdHeight(kind);
+        // a label in a style other than body: its text measured at the style's size, a line of it high
+        UXLabel* lab = (UXLabel* ?)(Object*)v;
+        if (lab != (UXLabel*)0 && lab.textStyle != (i32)UX_TEXT_BODY)
+            {
+            i32 sz = UXRsc.labelTextSize(lab.textStyle);
+            *w = (text != (u8*)0 && text[0] != (u8)0 ? gDriver.textWidth(text, sz) : (i32)0) + pad;
+            i32 lh = UXLabel.lineHeight(sz);
+            *h = lh > *h ? lh : *h;
+            }
         }
     // The autoresize mask a view's rules imply: an edge given is an edge kept.
     static i32 maskFromRules(Map* r)
@@ -1676,6 +1715,12 @@ class UXRsc
                                  : (a.equals(String.withCString("right")) ? (i32)UX_ALIGN_RIGHT : (i32)UX_ALIGN_LEFT));
                 continue;
                 }
+            UXLabel* lab = (UXLabel* ?)(Object*)v;
+            if (k.equals(String.withCString("style")) && lab != (UXLabel*)0)
+                {
+                lab.setTextStyle(UXRsc.textStyleNamed(raw));
+                continue;
+                }
             if (k.equals(String.withCString("secure")) && tf != (UXTextField*)0)
                 {
                 tf.setSecure(String.withCString(raw).equals(String.withCString("true")));
@@ -1703,6 +1748,14 @@ i32 uxRscWrapHeight(UXRscLayoutItem* it, i32 w)
     if (it.text == (String*)0 || it.text.byteLength() == (u32)0 || w <= (i32)8)
         {
         return (i32)0;
+        }
+    if (it.textStyle != (i32)UX_TEXT_BODY)
+        {
+        // a styled label: broken and spaced at its style's size, as the backends draw it
+        i32 sz = UXRsc.labelTextSize(it.textStyle);
+        Array<Range>* sl = UXLabel.linesOf(it.text.cString(), w - (i32)6, sz, true);
+        i32 sn = (i32)sl.count() > (i32)0 ? (i32)sl.count() : (i32)1;
+        return sn * UXLabel.lineHeight(sz) + (i32)4;
         }
     Array<Range>* lines = UXTextLayout.wrapFont(it.text.cString(), (i16)(w - (i32)6), (i32)13);
     i32 n = (i32)lines.count() > (i32)0 ? (i32)lines.count() : (i32)1;

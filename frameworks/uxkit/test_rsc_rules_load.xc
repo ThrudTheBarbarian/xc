@@ -123,6 +123,34 @@ void main(void)
     i32 pbh = UXMetrics.stdHeightFor((i32)UXKindButton, (i32)UX_FORM_DESKTOP);
     UXView* pc = viewNamed(np, (u8*)"cancel");
     ck(frame(pc, (i32)0, (i32)600 - (i32)20 - pbh, (i32)400, pbh, (u8*)"phone cancel"), "phone: cancel edge to edge");
+    // "style" and "wrap" on labels: the label takes them, and is sized for them
+    UXRscJson* c2 = new UXRscJson();
+    ck(c2.compile(String.withCString("{ \"uxrsc\": 1, \"forms\": [ { \"form\": \"Words\", \"owner\": \"PairingController\", \"width\": 300, \"height\": 400, \"views\": [\n"
+                                     "  { \"id\": \"head\", \"class\": \"UXLabel\", \"text\": \"Recovery\", \"style\": \"title\", \"top\": 20, \"left\": 20 },\n"
+                                     "  { \"id\": \"note\", \"class\": \"UXLabel\", \"wrap\": true, \"below\": \"head\", \"left\": 20, \"right\": 20,\n"
+                                     "    \"text\": \"These words are the master key to your encrypted mail. With them you can get all of it back.\" },\n"
+                                     "  { \"id\": \"small\", \"class\": \"UXLabel\", \"text\": \"Keep them safe\", \"style\": \"caption\", \"below\": \"note\", \"left\": 20 } ] } ] }"),
+                  String.withCString("words.rsc.json")),
+       "a form with styled and wrapping labels compiles");
+    Data* b2 = UXRscWriter.write(c2.doc);
+    UXRscDoc* doc2 = UXRscReader.read(b2.bytes(), (i32)b2.length());
+    UXRscInstance* wi = UXRsc.loadDocAs(doc2, (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE, (UXDesignable*)new PairingController(), (UXView*)0);
+    UXLabel* head = (UXLabel* ?)(Object*)viewNamed(wi, (u8*)"head");
+    UXLabel* note = (UXLabel* ?)(Object*)viewNamed(wi, (u8*)"note");
+    UXLabel* small = (UXLabel* ?)(Object*)viewNamed(wi, (u8*)"small");
+    ck(head != (UXLabel*)0 && note != (UXLabel*)0 && small != (UXLabel*)0, "the labels load");
+    UXRect hf = head.frame();
+    UXRect nf = note.frame();
+    UXRect sf = small.frame();
+    Stdio.printf("  (title %dx%d, wrapped %dx%d, caption %dx%d)\n", (i32)hf.w, (i32)hf.h, (i32)nf.w, (i32)nf.h,
+                 (i32)sf.w, (i32)sf.h);
+    ck(head.textStyle == (i32)UX_TEXT_TITLE && small.textStyle == (i32)UX_TEXT_CAPTION && note.textStyle == (i32)UX_TEXT_BODY, "\"style\" sets the text style");
+    ck((i32)hf.h >= UXLabel.lineHeight(UXLabel.textSize((i32)UX_TEXT_TITLE, false)) &&
+           (i32)hf.w >= gDriver.textWidth((u8*)"Recovery", UXLabel.textSize((i32)UX_TEXT_TITLE, false)),
+       "a title is as tall and wide as its text at the title size");
+    ck(note.wraps && !head.wraps, "\"wrap\" makes the label wrap");
+    ck((i32)nf.w == (i32)260 && (i32)nf.h >= lh * (i32)2, "the wrapped label is several lines high at its width");
+    ck((i32)sf.y >= (i32)nf.y + (i32)nf.h, "what follows it goes below all its lines");
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: JSON forms laid out at load\n");

@@ -20,6 +20,7 @@ class UXRscLayoutItem : Object
     i32 natH;
     callback heightForWidth i32(UXRscLayoutItem* it, i32 w); // wrapped text: its height at a width; 0 = natH
     String* text;    // its text, for heightForWidth (the loader sets both for a "wrap" view)
+    i32 textStyle;   // a label's UX_TEXT_ style, for heightForWidth (0: body)
     Array<UXRscLayoutItem>* children;
     // the result, relative to the parent
     i32 x;
