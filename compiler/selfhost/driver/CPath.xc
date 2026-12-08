@@ -74,11 +74,15 @@ void cPathSetHandlers(bool b) { gCPathHandlersTarget = b; }
 bool gCPathRestOpt3;
 String* gCPathRestLevel;
 void cPathSetRestOpt3(bool b) { gCPathRestOpt3 = b; }
+// The clang that compiles C for the target: "clang", unless the target needs
+// one with its back end (wasm32: Apple's has none, #1092).
+String* gCPathClang;
+void cPathSetClang(String* c) { gCPathClang = c; }
 void cPathSetRestLevel(String* s) { gCPathRestLevel = s; }
 
 i32 cPathRelocatable(String* xo, String* out)
     {
-    String* cc = String.withCString("clang");
+    String* cc = String.withString(CPath.clang());
     if (gCPathTarget != (String*)0 && gCPathTarget.byteLength() > (u32)0)
         {
         cc.append(gCPathTarget);
@@ -382,7 +386,26 @@ class CPath
     // Whether clang runs here.
     static bool haveClang(void)
         {
-        return CPath.have(String.withCString("clang"));
+        return CPath.have(CPath.clang());
+        }
+
+    // Whether `cc` compiles C for `triple` (has that back end).
+    static bool targets(String* cc, String* triple)
+        {
+#if OS_windows
+        String* c = String.withFormat("%s -target %s -c -x c NUL -o NUL >NUL 2>&1", cc.cString(), triple.cString());
+#else
+        String* c = String.withFormat("%s -target %s -c -x c /dev/null -o /dev/null >/dev/null 2>&1", cc.cString(), triple.cString());
+#endif
+        return system(c.cString()) == 0;
+        }
+
+    // The clang to run (gCPathClang).
+    static String* clang(void)
+        {
+        if (gCPathClang != (String*)0)
+            return gCPathClang;
+        return String.withCString("clang");
         }
 
     // Whether `command` runs here.
@@ -418,7 +441,7 @@ class CPath
             Stdio.error(String.withFormat("xcc: error: cannot write '%s'\n", feLl.cString()));
             return (String*)0;
             }
-        String* cmd = String.withCString("clang");
+        String* cmd = String.withString(CPath.clang());
         if (gCPathTarget != (String*)0)
             cmd.append(gCPathTarget);
         cmd.appendCString(" ");
@@ -584,7 +607,7 @@ class CPath
             }
         String* ll = String.withString(scratch);
         ll.appendCString(".ll");
-        String* cmd = String.withString(lang.command());
+        String* cmd = String.withString(lang.name().equals(String.withCString("c")) ? CPath.clang() : lang.command());
         if (gCPathTarget != (String*)0)
             cmd.append(gCPathTarget);
         cmd.appendCString(" ");
@@ -875,7 +898,7 @@ class CPath
         // clang's half gets clang's own stack protector where its runtime is
         // there (gCPathProtect), as xcc's half gets its canaries (the
         // security review, 2026-10-21).
-        String* cc = String.withCString("clang");
+        String* cc = String.withString(CPath.clang());
         if (gCPathTarget != (String*)0)
             cc.append(gCPathTarget);
         cc.appendCString(gCPathRestOpt3 ? " -O3" : " -O2");

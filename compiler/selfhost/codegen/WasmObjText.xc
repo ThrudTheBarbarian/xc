@@ -14,8 +14,10 @@
 // assembler names both; a branch to the function's own level is a `return`.
 
 #import "Foundation.xc"
-#import "WasmObj.xc"
-#import "Wasm.xc"
+#import <WasmObj>
+#import "WasmObjDefs.xc"
+#import "WasmDefs.xc"
+#import <Wasm>
 
 // What the back end decides for the object: names, addresses, slots, types.
 // The defaults here are the object's own (each data symbol at its segment's
@@ -186,6 +188,37 @@ class WasmObjText
             }
         s.appendFormat("0x%llxp%d", mant, e);
         return s;
+        }
+
+    // A data segment's bytes as a WAT string, with each R_WASM_*_I32
+    // relocation in them filled in from the resolver.
+    String* dataText(WasmObjSeg* g)
+        {
+        u8* b = new u8[g.len + (u32)1];
+        for (u32 i = (u32)0; i < g.len; i = i + (u32)1)
+            b[i] = _o.bytes()[g.start + i];
+        for (u32 i = (u32)0; i < _o.dataRelocs().count(); i = i + (u32)1)
+            {
+            WasmObjReloc* rl = (WasmObjReloc*)_o.dataRelocs().get(i);
+            if (rl.at < g.start || rl.at >= g.start + g.len)
+                continue;
+            u32 v = (u32)0;
+            if (rl.type == (u32)WOBJ_R_MEMORY_ADDR_I32)
+                v = _r.dataAddr(_o, rl.index) + (u32)rl.addend;
+            else if (rl.type == (u32)WOBJ_R_TABLE_INDEX_I32)
+                v = _r.tableSlot(_o, rl.index);
+            else
+                continue;
+            u32 at = rl.at - g.start;
+            for (u32 k = (u32)0; k < (u32)4; k = k + (u32)1)
+                b[at + k] = (u8)((v >> ((u32)8 * k)) & (u32)$FF);
+            }
+        String* t = String.withCString("\"");
+        for (u32 i = (u32)0; i < g.len; i = i + (u32)1)
+            t.appendFormat("\\%02x", (u32)b[i]);
+        t.appendCString("\"");
+        delete b;
+        return t;
         }
 
     // The label a branch of `depth` names, or 0 for the function's own.

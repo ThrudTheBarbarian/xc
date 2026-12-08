@@ -23,6 +23,8 @@
 #import <OptBase>
 #import <Opt>
 #import "OptDefs.xc"
+#import <WasmObjText>
+#import <WasmObj>
 #import <Wasm32>
 
 void main(void)

@@ -270,5 +270,7 @@ xcc reads these when it builds a program:
 | `SDKROOT` | the Apple SDK, tried first |
 | `XCC_SIGN_PASSPHRASE` | the passphrase of the key `--sign` uses |
 | `XC_PAR_REMOTE` | set (and not `none`) when building: the program carries every GPU form of its blocks, so a remote daemon can run any of them (as `-fpar-kernels=all`) |
+| `XTC_WASM_CLANG` | [C programs](/compiler/usage/c-programs/) for `wasm32`: the clang to compile them with, tried before LLVM's in Homebrew and the `clang` on the path |
+| `XTC_WASI_SYSROOT` | C programs for `wasm32`: wasi-libc's sysroot; default `/opt/homebrew/share/wasi-sysroot` on macOS, `/usr/share/wasi-sysroot` elsewhere |
 | `XC_C_TRACE` | [C programs](/compiler/usage/c-programs/): lists the functions left to clang, and why |
 | `XC_PAR_FUSE_INLINE` | `0`: blocks in different functions stay apart even when inlining makes them neighbours ([par](/compiler/language/par/)); every other fusion still happens, as without it |

@@ -11,9 +11,9 @@
 #import "Files.xc"
 #import "Stdio.xc"
 #import "Process.xc"
-#import "WasmObj.xc"
-#import "WasmObjText.xc"
-#import "Wasm.xc"
+#import <WasmObj>
+#import <WasmObjText>
+#import <Wasm>
 
 // The standalone module's table: the element list's functions from slot 1.
 class TestResolver : WasmObjResolver

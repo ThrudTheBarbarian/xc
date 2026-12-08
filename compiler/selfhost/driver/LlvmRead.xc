@@ -592,6 +592,26 @@ class LlvmReader
                     continue;
                     }
                 }
+            // An alias of a function xcc read: clang's half cannot alias the
+            // declaration left in its place (wasi's `@__main_void = alias
+            // @main`, which only wasi's own start-up code calls, #1092).
+            if (l.hasPrefix(String.withCString("@")) && l.contains(String.withCString(" alias ")))
+                {
+                u32 last = (u32)$FFFFFFFF;
+                for (u32 q = (u32)0; q < l.byteLength(); q = q + (u32)1)
+                    if (l.byteAt(q) == (u8)'@') last = q;
+                if (last != (u32)$FFFFFFFF && last > (u32)0)
+                    {
+                    at(l);
+                    _p = last;
+                    String* target = word();
+                    if (target != (String*)0 && readSet.get((Hashable*)target) != (Object*)0)
+                        {
+                        i = i + (u32)1;
+                        continue;
+                        }
+                    }
+                }
             String* r = renamed(l);
             if (l.hasPrefix(String.withCString("define ")) || l.hasPrefix(String.withCString("@")))
                 r = external(r);
@@ -5521,6 +5541,15 @@ class LlvmReader
                 if (mset && !((IRValue*)args.get((u32)1)).ty().equals(String.withCString("I32")))
                     args.set((u32)1, (Object*)emit(String.withCString("ZExt"), String.withCString("I32"),
                                                    IROperand.useVal((IRValue*)args.get((u32)1)), (IROperand*)0, (IROperand*)0));
+                // xc's library declares it with a 64-bit size (wasm32's
+                // size_t is 32): the size widened to the declaration's.
+                IRSymbol* have = _m.symNamed(lib);
+                if (have != (IRSymbol*)0 && have.signature() != (String*)0
+                    && (have.signature().contains(String.withCString(", U64) ->"))
+                        || have.signature().contains(String.withCString(", I64) ->")))
+                    && ((IRValue*)args.get((u32)2)).ty().equals(String.withCString("I32")))
+                    args.set((u32)2, (Object*)emit(String.withCString("ZExt"), String.withCString("U64"),
+                                                   IROperand.useVal((IRValue*)args.get((u32)2)), (IROperand*)0, (IROperand*)0));
                 }
             if (lib == (String*)0)
                 {
@@ -5545,7 +5574,11 @@ class LlvmReader
                         ps.appendFormat(", %s", rt.cString());
                     sig = String.withFormat("(%s) -> %s", ps.cString(), rt.cString());
                     }
-                _m.addSym(IRSymbol.func(lib, sig, false, true));
+                // xc's library may declare it already (memcpy): one symbol
+                // of a name, or the IR's text (which has it once) no longer
+                // matches the module.
+                if (!hasSym(lib))
+                    _m.addSym(IRSymbol.func(lib, sig, false, true));
                 }
             callee = n;
             }

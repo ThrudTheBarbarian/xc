@@ -68,6 +68,8 @@
 #import <M68k>            // the m68k BACK END
 #import <M68kAsm>         // …and its assembler, which writes the GEMDOS container
 #import "M68kAsmDefs.xc"
+#import <WasmObj>
+#import <WasmObjText>
 #import <Wasm32>          // the wasm32 BACK END (emits WAT)
 #import <Wasm>            // …and the writer that turns WAT into a .wasm module
 #import "WasmDefs.xc"
@@ -2166,6 +2168,18 @@ void emitWasm(DriverOptions* d, IRModule* mod)
     if (d.tailCalls()) be.setTailCalls(true);
     // -ss: the app's shadow stack (a library runs on the app's).
     if (!d.emitLib()) be.setStackSize(d.stackSize());
+    // A C program: the half clang compiled, taken into the module (#1092).
+    String* cro = cRestObject();
+    if (cro != (String*)0 && Files.exists(cro)) {
+        WasmObj* wo = new WasmObj();
+        Data* od = Files.readData(cro);
+        if (od == (Data*)0 || !wo.parse(od)) {
+            Stdio.printf("xcc: error: cannot read clang's object for this C program: %s\n",
+                         od == (Data*)0 ? "unreadable" : wo.why().cString());
+            driverExit((i32)1); return;
+        }
+        be.addCObject(wo);
+    }
     String* wat = be.assembly(mod);
     if (!be.fatalImport())
         ctAudit(d, mod, wat, "wasm32");
@@ -2482,6 +2496,30 @@ String* cPathTargetFlags(DriverOptions* d, bool cxx)
     f.appendCString(" --sysroot ");
     f.append(root);
     f.append(atom);
+    // wasm32 (#1092): clang's half in the instructions xcc's assembler and
+    // its decoder of the object take, the original set; and a clang with the
+    // WebAssembly back end (Apple's has none): $XTC_WASM_CLANG, LLVM's from
+    // Homebrew, else the one on the path.
+    if (triple.hasPrefix(String.withCString("wasm32"))) {
+        f.appendCString(" -mcpu=mvp");
+        Array* cands = new Array();
+        String* ev = Platform.env(String.withCString("XTC_WASM_CLANG"));
+        if (ev != 0 && ev.byteLength() > (u32)0) cands.add((Object*)ev);
+        cands.add((Object*)String.withCString("/opt/homebrew/opt/llvm/bin/clang"));
+        cands.add((Object*)String.withCString("/usr/local/opt/llvm/bin/clang"));
+        cands.add((Object*)String.withCString("clang"));
+        String* pick = (String*)0;
+        for (u32 i = (u32)0; i < cands.count() && pick == (String*)0; i = i + (u32)1) {
+            String* c = (String*)cands.get(i);
+            if (CPath.targets(c, triple)) pick = c;
+        }
+        if (pick == (String*)0) {
+            Stdio.error(String.withCString("xcc: error: a C program for wasm32 needs a clang with the WebAssembly back end "
+                                           "(LLVM's; Apple's has none): set XTC_WASM_CLANG to one\n"));
+            return (String*)0;
+        }
+        cPathSetClang(pick);
+    }
     // C++ from a glibc root: clang finds libstdc++'s headers only beside a
     // whole GCC installation (crtbegin.o), which a copied usr/include lacks,
     // so they are named: usr/include/c++/<N> (the newest), its target
@@ -6500,6 +6538,10 @@ void xccMain(void)
         // written (ElfArm64.objectFromText) and gathered (ElfLinkArm64).
         else if (mod != (IRModule*)0 && cElfArm64 && !gCSplitRelocatable && isAndroid(d))
             d.linkInputs().add((Object*)cRestObject());
+        // wasm32 (#1092): the back end takes clang's object into the module
+        // it writes at the user's -o (emitWasm), so nothing links after it.
+        else if (mod != (IRModule*)0 && isWasm(d) && !gCSplitRelocatable)
+            { }
         else if (mod != (IRModule*)0)
             {
             gCSplitOut = d.fe().output() != (String*)0 ? d.fe().output() : String.withCString("a.out");

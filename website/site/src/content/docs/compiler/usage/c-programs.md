@@ -59,6 +59,13 @@ SDK the link reads, so the system libraries link by name:
 xcc -A ios-sim -o app app.c -lsqlite3
 ```
 
+`-A wasm32` builds C for the browser and Node into the one module the target
+writes, with xc's memory, stack and function table. It needs a clang with the
+WebAssembly back end (LLVM's; Apple's has none; `XTC_WASM_CLANG` names one) and
+wasi-libc's headers (`XTC_WASI_SYSROOT`). The C library itself is not linked
+yet: C code for `wasm32` may not call `printf`, `malloc` or the library's other
+functions.
+
 Other targets do not build C.
 
 ## What xcc compiles

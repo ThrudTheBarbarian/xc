@@ -18,6 +18,9 @@
 #import <CgCommon>
 #import "IrDefs.xc"
 #import <SortStable>
+#import <WasmObj>
+#import <WasmObjText>
+#import "WasmObjDefs.xc"
 
 
 // ── Per-function emission state ────────────────────────────────────────────
@@ -124,6 +127,72 @@ class WasmCFGPlan
     }
 }
 
+// One of clang's wasm32 objects in a C program (#1092), and what the back
+// end decided for it: each function's name (by function index, imports
+// first), each data segment's address and each table slot. As the resolver,
+// it answers WasmObjText's questions from those and the back end's tables.
+class Wasm32CObj : WasmObjResolver
+{
+    WasmObj* o;
+    u32 k;
+    Array* fnName;       // String@ by function index (no `$`)
+    Array* segBase;      // Number@ by segment
+    Map* tableIndex;     // the back end's name -> slot
+    Map* symAddr;        // the back end's data name -> address
+    Array* indKeys;      // the back end's call_indirect types
+    Array* indNames;
+    String* err;
+
+    String* callee(WasmObj* ob, u32 sym)
+    {
+        WasmObjSym* s = (WasmObjSym*)ob.syms().get(sym);
+        return String.withFormat("$%s", ((String*)fnName.get(s.index)).cString());
+    }
+    u32 tableSlot(WasmObj* ob, u32 sym)
+    {
+        WasmObjSym* s = (WasmObjSym*)ob.syms().get(sym);
+        Object* n = tableIndex.get((Hashable*)fnName.get(s.index));
+        if (n == (Object*)0) {
+            if (err == (String*)0) err = String.withFormat("%s has no table slot", ((String*)fnName.get(s.index)).cString());
+            return (u32)0;
+        }
+        return ((Number*)n).asU32();
+    }
+    u32 dataAddr(WasmObj* ob, u32 sym)
+    {
+        WasmObjSym* s = (WasmObjSym*)ob.syms().get(sym);
+        if (s.defined())
+            return ((Number*)segBase.get(s.seg)).asU32() + s.off;
+        Object* a = symAddr.get((Hashable*)ob.symName(s));
+        if (a == (Object*)0) {
+            if (err == (String*)0) err = String.withFormat("C code reads '%s', which nothing defines", ob.symName(s).cString());
+            return (u32)0;
+        }
+        return ((Number*)a).asU32();
+    }
+    String* globalName(WasmObj* ob, u32 sym)
+    {
+        String* nm = ob.symName((WasmObjSym*)ob.syms().get(sym));
+        // C's stack pointer is xc's: one shadow stack.
+        if (nm.equals(String.withCString("__stack_pointer")))
+            return String.withCString("$__sp");
+        if (err == (String*)0) err = String.withFormat("C code uses the global '%s'", nm.cString());
+        return String.withCString("$__sp");
+    }
+    String* typeName(WasmObj* ob, u32 type)
+    {
+        WasmObjText* tx = new WasmObjText(ob, (WasmObjResolver*)self);
+        String* key = tx.signature((WasmObjType*)ob.types().get(type)).trimmed();
+        for (u32 i = (u32)0; i < indKeys.count(); i = i + (u32)1)
+            if (((String*)indKeys.get(i)).equals(key))
+                return String.withFormat("$%s", ((String*)indNames.get(i)).cString());
+        String* name = String.withFormat("it%lu", indKeys.count());
+        indKeys.add((Object*)key);
+        indNames.add((Object*)name);
+        return String.withFormat("$%s", name.cString());
+    }
+}
+
 class Wasm32
 {
     IRModule* _m;
@@ -150,6 +219,143 @@ class Wasm32
     bool      _fatalImport;     // a C-variadic import was called (task #34)
 
     bool fatalImport(void) { return _fatalImport; }
+    Array*    _cObjs;           // Wasm32CObj@: clang's objects of a C program (#1092)
+
+    // One of clang's wasm32 objects, taken into the module this back end
+    // emits (#1092): its functions decoded into the module's text, its data
+    // placed after xc's, its address-taken functions in the one table.
+    void addCObject(WasmObj* o)
+    {
+        if (_cObjs == (Array*)0) _cObjs = new Array();
+        Wasm32CObj* c = new Wasm32CObj();
+        c.o = o;
+        c.k = _cObjs.count();
+        _cObjs.add((Object*)c);
+    }
+
+    void cObjFail(String* why)
+    {
+        Stdio.printf("xcc-cg-wasm32: error: %s\n", why.cString());
+        _fatalImport = true;
+    }
+
+    // Each C function's name in the module (a global one keeps its own, a
+    // static one is made unique to its object), defined so xcc's calls reach
+    // it; the address-taken ones get table slots after xcc's.
+    void cObjNames()
+    {
+        for (u32 ci = (u32)0; _cObjs != (Array*)0 && ci < _cObjs.count(); ci = ci + (u32)1) {
+            Wasm32CObj* c = (Wasm32CObj*)_cObjs.get(ci);
+            WasmObj* o = c.o;
+            c.tableIndex = _fnTableIndex;
+            c.symAddr = _symAddr;
+            c.indKeys = _indirectKeys;
+            c.indNames = _indirectNames;
+            c.fnName = new Array();
+            u32 nf = o.importFuncs() + o.funcs().count();
+            for (u32 i = (u32)0; i < nf; i = i + (u32)1)
+                c.fnName.add((Object*)String.withFormat("wobj%u$f%u", c.k, i));
+            for (u32 i = (u32)0; i < o.syms().count(); i = i + (u32)1) {
+                WasmObjSym* s = (WasmObjSym*)o.syms().get(i);
+                if (s.kind != (u32)WOBJ_SYM_FUNCTION) continue;
+                String* nm = o.symName(s);
+                if (s.defined() && s.local())
+                    nm = String.withFormat("wobj%u$%s", c.k, nm.cString());
+                c.fnName.set(s.index, (Object*)nm);
+                if (s.defined()) defineFn(nm);
+            }
+            for (u32 i = (u32)0; i < o.tableFuncs().count(); i = i + (u32)1) {
+                String* nm = (String*)c.fnName.get(((Number*)o.tableFuncs().get(i)).asU32());
+                if (_fnTableIndex.get((Hashable*)nm) != (Object*)0) continue;
+                _fnTableIndex.set((Hashable*)nm, (Object*)Number.with(_fnTableOrder.count() + (u32)1));
+                _fnTableOrder.add((Object*)nm);
+            }
+        }
+    }
+
+    // C's data after xcc's, each segment on its alignment; its bytes (with
+    // the data relocations filled in) as data segments. A .bss segment takes
+    // its room and writes nothing: linear memory starts zeroed.
+    void cObjPlaceData()
+    {
+        for (u32 ci = (u32)0; _cObjs != (Array*)0 && ci < _cObjs.count(); ci = ci + (u32)1) {
+            Wasm32CObj* c = (Wasm32CObj*)_cObjs.get(ci);
+            c.segBase = new Array();
+            for (u32 i = (u32)0; i < c.o.segs().count(); i = i + (u32)1) {
+                WasmObjSeg* g = (WasmObjSeg*)c.o.segs().get(i);
+                _dataEnd = Wasm32.alignUp(_dataEnd, g.align == (u32)0 ? (u32)1 : g.align);
+                c.segBase.add((Object*)Number.with(_dataEnd));
+                _dataEnd = _dataEnd + g.len;
+            }
+            // xcc's half reaches C's globals by name (AddrOf of an extern).
+            for (u32 i = (u32)0; i < c.o.syms().count(); i = i + (u32)1) {
+                WasmObjSym* ds = (WasmObjSym*)c.o.syms().get(i);
+                if (ds.kind != (u32)WOBJ_SYM_DATA || !ds.defined() || ds.local()) continue;
+                String* nm = c.o.symName(ds);
+                if (_symAddr.get((Hashable*)nm) != (Object*)0) {
+                    cObjFail(String.withFormat("'%s' is defined twice, in C and in xc", nm.cString()));
+                    continue;
+                }
+                _symAddr.set((Hashable*)nm, (Object*)Number.with(((Number*)c.segBase.get(ds.seg)).asU32() + ds.off));
+            }
+        }
+        for (u32 ci = (u32)0; _cObjs != (Array*)0 && ci < _cObjs.count(); ci = ci + (u32)1) {
+            Wasm32CObj* c = (Wasm32CObj*)_cObjs.get(ci);
+            WasmObjText* tx = new WasmObjText(c.o, (WasmObjResolver*)c);
+            for (u32 i = (u32)0; i < c.o.segs().count(); i = i + (u32)1) {
+                WasmObjSeg* g = (WasmObjSeg*)c.o.segs().get(i);
+                if (g.name != (String*)0 && g.name.hasPrefix(String.withCString(".bss")))
+                    continue;
+                String* seg = String.withFormat("  (data (i32.const %lu) %s) ;; %s\n",
+                                                ((Number*)c.segBase.get(i)).asU32(), tx.dataText(g).cString(),
+                                                g.name == (String*)0 ? "C data" : g.name.cString());
+                _dataSegs.add((Object*)seg);
+            }
+            if (c.err != (String*)0) cObjFail(c.err);
+        }
+    }
+
+    // A C function nothing in the module defines is imported from "env".
+    void cObjImports()
+    {
+        for (u32 ci = (u32)0; _cObjs != (Array*)0 && ci < _cObjs.count(); ci = ci + (u32)1) {
+            Wasm32CObj* c = (Wasm32CObj*)_cObjs.get(ci);
+            WasmObj* o = c.o;
+            WasmObjText* tx = new WasmObjText(o, (WasmObjResolver*)c);
+            u32 seen = (u32)0;
+            for (u32 i = (u32)0; i < o.imports().count(); i = i + (u32)1) {
+                WasmObjImport* im = (WasmObjImport*)o.imports().get(i);
+                if (im.kind == (u32)3 && !im.field.equals(String.withCString("__stack_pointer")))
+                    cObjFail(String.withFormat("C code imports the global '%s'", im.field.cString()));
+                if (im.kind != (u32)0) continue;
+                String* nm = (String*)c.fnName.get(seen);
+                seen = seen + (u32)1;
+                if (isDefined(nm) || _importSigs.get((Hashable*)nm) != (Object*)0) continue;
+                _importNames.add((Object*)nm);
+                _importSigs.set((Hashable*)nm, (Object*)tx.signature((WasmObjType*)o.types().get(im.type)).trimmed());
+            }
+        }
+    }
+
+    // The C functions, decoded into the module's text.
+    void cObjFunctions(String* out)
+    {
+        for (u32 ci = (u32)0; _cObjs != (Array*)0 && ci < _cObjs.count(); ci = ci + (u32)1) {
+            Wasm32CObj* c = (Wasm32CObj*)_cObjs.get(ci);
+            WasmObj* o = c.o;
+            WasmObjText* tx = new WasmObjText(o, (WasmObjResolver*)c);
+            for (u32 d = (u32)0; d < o.funcs().count(); d = d + (u32)1) {
+                String* nm = (String*)c.fnName.get(o.importFuncs() + d);
+                String* f = tx.function(d, String.withFormat("$%s", nm.cString()), (string)0);
+                if (f == (String*)0) {
+                    cObjFail(String.withFormat("C function %s: %s", nm.cString(), tx.why().cString()));
+                    return;
+                }
+                out.append(f);
+            }
+            if (c.err != (String*)0) cObjFail(c.err);
+        }
+    }
     Map*      _definedFns;      // name -> Number@ 1
     Map*      _fnTableIndex;    // name -> Number@ funcref index
     Array*    _fnTableOrder;    // String@
@@ -701,8 +907,12 @@ class Wasm32
                                   + (_emitLib ? (u32)0 : (u32)1)));
             _fnTableOrder.add((Object*)fn.name());
         }
+        if (_cObjs != (Array*)0 && (_emitLib || _linkLibs))
+            cObjFail(String.withCString("C code in a wasm32 library, or in a program that links one, is not built yet (#1092)"));
+        cObjNames();
         prescanRuntime(mod);
         placeData(mod);
+        cObjPlaceData();
         // Atomic counts only for a module that starts threads: unlike arm9 and
         // x86-64, a wasm library (no main) needs none, as threads do not
         // combine with wasm libraries (refused below), so no threaded host
@@ -721,12 +931,16 @@ class Wasm32
         }
         _rtWords = Wasm32.alignUp(_dataEnd, (u32)16);
         _heapBase = Wasm32.alignUp(_threaded ? _rtWords + (u32)32 : _dataEnd, (u32)$10000);
+        if (_cObjs != (Array*)0 && _threaded)
+            cObjFail(String.withCString("C code in a program that starts threads is not built yet on wasm32 (#1092)"));
         collectImports(mod);
+        cObjImports();
 
         // Function bodies first: they discover the call_indirect signatures.
         String* fnsOut = String.withCString("");
         for (u32 f = (u32)0; f < mod.funcs().count(); f = f + (u32)1)
             emitFunction((IRFunc*)mod.funcs().get(f), fnsOut);
+        cObjFunctions(fnsOut);
         if (_needsItab) emitItabHelper(fnsOut);
         if (_emitLib) emitLibStubs(fnsOut);
         else if (_needsAlloc) emitRuntime(fnsOut);
@@ -1733,8 +1947,11 @@ class Wasm32
         // Signature. Params ARE locals 0..n-1; Mem gets no wasm param.
         // --emit-lib: every defined function IS the public surface.
         IRSymbol* fnSym = symbolNamed(fn.name());
+        // A C program's main has external linkage, but "main" is the entry
+        // wrapper's export (emitMainExport).
         bool exported = _emitLib
-                     || (fnSym != 0 && fnSym.attr(String.withCString("exported")));
+                     || (fnSym != 0 && fnSym.attr(String.withCString("exported"))
+                         && !fn.name().equals(String.withCString("main")));
         out.appendFormat("  (func $%s", fn.name().cString());
         if (exported) {
             String* lbl = fnSym == 0 ? (String*)0 : exportNameOf(fnSym);
