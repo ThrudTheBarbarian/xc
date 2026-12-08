@@ -185,6 +185,52 @@ void main(void)
     run(st);
     ck(at(st, (u8*)"b2", (i32)155, (i32)6, (i32)145, (i32)28), "...a hidden child gives its share to the rest");
 
+    // a form grid: label column as wide as the widest label, labels against the fields, a full row
+    UXRscLayoutItem* g = new UXRscLayoutItem();
+    g.cls = String.withCString("UXFormGrid");
+    g.w = (i32)400;
+    g.h = (i32)300;
+    try
+        {
+        g.rules = (Map*)JSON.parse(String.withCString("{ \"spacing\": 8, \"columnGap\": 12, \"padding\": 10 }"));
+        }
+    catch (JSONError e)
+        {
+        }
+    u8* gids[5];
+    gids[0] = (u8*)"lName"; gids[1] = (u8*)"fName"; gids[2] = (u8*)"lServer"; gids[3] = (u8*)"fServer"; gids[4] = (u8*)"note";
+    i32 gw[5];
+    gw[0] = (i32)40; gw[1] = (i32)160; gw[2] = (i32)90; gw[3] = (i32)160; gw[4] = (i32)200;
+    i32 gh[5];
+    gh[0] = (i32)16; gh[1] = (i32)24; gh[2] = (i32)16; gh[3] = (i32)24; gh[4] = (i32)40;
+    for (i32 i = (i32)0; i < (i32)5; i = i + (i32)1)
+        {
+        UXRscLayoutItem* c = new UXRscLayoutItem();
+        c.id = String.withCString(gids[i]);
+        c.natW = gw[i];
+        c.natH = gh[i];
+        if (i == (i32)4)
+            {
+            c.rules.set(String.withCString("span"), (Object*)Number.withBool(true));
+            }
+        g.children.add(c);
+        }
+    run(g);
+    ck(at(g, (u8*)"lName", (i32)60, (i32)14, (i32)40, (i32)16) && at(g, (u8*)"fName", (i32)112, (i32)10, (i32)278, (i32)24),
+       "a grid row: the short label against the field, the field from the column's edge to the end, centred on the row");
+    ck(at(g, (u8*)"lServer", (i32)10, (i32)46, (i32)90, (i32)16) && at(g, (u8*)"fServer", (i32)112, (i32)42, (i32)278, (i32)24),
+       "...the widest label sets the column");
+    ck(at(g, (u8*)"note", (i32)10, (i32)74, (i32)380, (i32)40), "a spanning row is full width");
+    find(g, (u8*)"fServer").hidden = true;
+    run(g);
+    ck(at(g, (u8*)"note", (i32)10, (i32)42, (i32)380, (i32)40) && at(g, (u8*)"lName", (i32)10, (i32)14, (i32)40, (i32)16),
+       "a hidden field takes its row with it (the column keeps to the rows shown)");
+    find(g, (u8*)"fServer").hidden = false;
+    g.rules.set(String.withCString("stack"), (Object*)Number.withBool(true));
+    run(g);
+    ck(at(g, (u8*)"lName", (i32)10, (i32)10, (i32)380, (i32)16) && at(g, (u8*)"fName", (i32)10, (i32)30, (i32)380, (i32)24),
+       "stacked (a narrow theme): the label above its field, both full width");
+
     // errors
     UXRscLayout* e1 = run(tree((u8*)"[ { \"id\": \"a\", \"below\": \"titel\" } ]", (i32)100, (i32)100));
     ck(errorHas(e1, (u8*)"a: rules: no sibling view 'titel'"), "a missing sibling is named");

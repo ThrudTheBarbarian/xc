@@ -40,6 +40,7 @@
 #import "UXRscRead.xc"
 #import "UXRscV2.xc"
 #import "UXRscLayout.xc"
+#import "UXLayoutViews.xc"
 #import "UXMetrics.xc"
 #import "UXTextLayout.xc"
 #import "JSON.xc"
@@ -238,6 +239,15 @@ class UXRsc
         if (UXRscDoc.seq(cls, (u8*)"UXNavigationView"))
             {
             return (Object*)new UXNavigationView();
+            }
+        // a JSON form's layout containers
+        if (UXRscDoc.seq(cls, (u8*)"UXStack"))
+            {
+            return (Object*)new UXStack();
+            }
+        if (UXRscDoc.seq(cls, (u8*)"UXFormGrid"))
+            {
+            return (Object*)new UXFormGrid();
             }
         return (Object*)0;
         }

@@ -2,7 +2,7 @@
 // node.  UXStrings: a key's text, the fallback to English and then to the key, numbered and sequential
 // arguments, plural categories (English, French, Russian, Japanese); and a JSON form whose label,
 // button and field placeholder are keys: shown in the current language, the button as wide as its
-// looked-up text; a custom view taking "style" through UXFormProperties.
+// looked-up text; a custom view taking "style" through UXFormProperties; a UXFormGrid loaded as itself.
 #import <Stdio.xc>
 #import "UXWebDriver.xc"
 #import "UXApplication.xc"
@@ -133,6 +133,26 @@ void main(void)
     want = want > minW ? want : minW;
     ck(go != (UXButton*)0 && (i32)go.frame().w == want, "the button is as wide as its looked-up text (or its minimum)");
     ck(strip != (SecurityLine*)0 && is(strip.style, (u8*)"warning"), "the custom view took its style (UXFormProperties)");
+    // a form grid loads as the container, not a placeholder, and lays its rows out at this platform's sizes
+    UXStrings.setLanguage((u8*)"en");
+    UXRscJson* c2 = new UXRscJson();
+    ck(c2.compile(String.withCString("{ \"uxrsc\": 1, \"forms\": [ { \"form\": \"Account\", \"width\": 400, \"height\": 200, \"views\": [ { \"id\": \"grid\", \"class\": \"UXFormGrid\", \"top\": 10, \"left\": 10, \"right\": 10, \"bottom\": 10, \"columnGap\": 12, \"views\": [ { \"id\": \"l1\", \"class\": \"UXLabel\", \"text\": { \"key\": \"setup.go\" } }, { \"id\": \"f1\", \"class\": \"UXTextField\" } ] } ] } ] }"),
+                  String.withCString("account.json")),
+       "a form with a UXFormGrid compiles");
+    for (u32 i = (u32)0; i < c2.errors.count(); i = i + (u32)1)
+        {
+        Stdio.printf("    (%s)\n", ((String*)c2.errors.get(i)).cString());
+        }
+    Data* b2 = UXRscWriter.write(c2.doc);
+    UXRscDoc* d2 = UXRscReader.read(b2.bytes(), (i32)b2.length());
+    UXRscInstance* n2 = UXRsc.loadDocAs(d2, (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE, (UXDesignable*)new Owner(), (UXView*)0);
+    UXView* grid = viewNamed(n2, (u8*)"grid");
+    UXView* l1 = viewNamed(n2, (u8*)"l1");
+    UXView* f1 = viewNamed(n2, (u8*)"f1");
+    ck(grid != (UXView*)0 && grid.className().equals(String.withCString("UXFormGrid")), "the grid is a UXFormGrid (not a placeholder)");
+    i32 lw = gDriver.textWidth((u8*)"Continue", (i32)13);
+    ck(l1 != (UXView*)0 && f1 != (UXView*)0 && (i32)l1.frame().w == lw && (i32)f1.frame().x == lw + (i32)12 && (i32)f1.frame().w == (i32)380 - lw - (i32)12,
+       "its field starts after the label column (the label's measured text) and the gap, and fills the rest");
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: string keys and form properties\n");

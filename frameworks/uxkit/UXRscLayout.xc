@@ -228,6 +228,11 @@ class UXRscLayout : Object
             {
             self.measure((UXRscLayoutItem* ?)it.children.get(i));
             }
+        if (it.cls.equals(String.withCString("UXFormGrid")))
+            {
+            self.measureGrid(it);
+            return;
+            }
         if (!it.cls.equals(String.withCString("UXStack")))
             {
             return;
@@ -273,6 +278,10 @@ class UXRscLayout : Object
         if (parent.cls.equals(String.withCString("UXStack")))
             {
             self.layoutStack(parent);
+            }
+        else if (parent.cls.equals(String.withCString("UXFormGrid")))
+            {
+            self.layoutGrid(parent);
             }
         else
             {
@@ -800,4 +809,156 @@ class UXRscLayout : Object
             at = at + sizes[i] + gap;
             }
         }
+    
+    // ---- the form grid ---------------------------------------------------------------------------
+    // Children in label, field order; one with "span": true is a whole row.  The label column is as
+    // wide as its widest label; labels are against the fields ("labelAlign": "end", the default) or at
+    // the start; fields share one leading edge and fill the rest; a label sits centred on its field's
+    // row.  "stack": true (a narrow theme) puts each label above its field.  A row whose label or
+    // field is hidden goes, and the rest close up.  "spacing" between rows, "columnGap" between label
+    // and field, "padding" round it all.
+    void gridRows(UXRscLayoutItem* g, Array<UXRscLayoutItem>* labels, Array<UXRscLayoutItem>* fields)
+        {
+        u32 i = (u32)0;
+        while (i < g.children.count())
+            {
+            UXRscLayoutItem* c = (UXRscLayoutItem* ?)g.children.get(i);
+            if (UXRscLayout.isTrue(UXRscLayout.rule(c, (u8*)"span")) || i + (u32)1 >= g.children.count())
+                {
+                labels.add((UXRscLayoutItem*)0);
+                fields.add(c);
+                i = i + (u32)1;
+                continue;
+                }
+            labels.add(c);
+            fields.add((UXRscLayoutItem* ?)g.children.get(i + (u32)1));
+            i = i + (u32)2;
+            }
+        }
+    i32 gridLabelWidth(Array<UXRscLayoutItem>* labels, Array<UXRscLayoutItem>* fields)
+        {
+        i32 lw = (i32)0;
+        for (u32 i = (u32)0; i < labels.count(); i = i + (u32)1)
+            {
+            UXRscLayoutItem* l = (UXRscLayoutItem* ?)labels.get(i);
+            UXRscLayoutItem* f = (UXRscLayoutItem* ?)fields.get(i);
+            if (l == (UXRscLayoutItem*)0 || l.hidden || f.hidden)
+                {
+                continue;
+                }
+            i32 w = self.fixedOr(l, (u8*)"width", l.natW);
+            lw = w > lw ? w : lw;
+            }
+        return lw;
+        }
+    void measureGrid(UXRscLayoutItem* g)
+        {
+        Array<UXRscLayoutItem>* labels = new Array();
+        Array<UXRscLayoutItem>* fields = new Array();
+        self.gridRows(g, labels, fields);
+        bool stack = UXRscLayout.isTrue(UXRscLayout.rule(g, (u8*)"stack"));
+        i32 gap = self.stackSpacing(g);
+        Object* cg = UXRscLayout.rule(g, (u8*)"columnGap");
+        i32 colGap = cg == (Object*)0 ? metrics.standard : self.gapOf(g, cg);
+        i32 pad = UXRscLayout.num(UXRscLayout.rule(g, (u8*)"padding"));
+        i32 lw = self.gridLabelWidth(labels, fields);
+        i32 w = (i32)0;
+        i32 h = (i32)0;
+        i32 rows = (i32)0;
+        for (u32 i = (u32)0; i < fields.count(); i = i + (u32)1)
+            {
+            UXRscLayoutItem* l = (UXRscLayoutItem* ?)labels.get(i);
+            UXRscLayoutItem* f = (UXRscLayoutItem* ?)fields.get(i);
+            if (f.hidden || (l != (UXRscLayoutItem*)0 && l.hidden))
+                {
+                continue;
+                }
+            i32 fw = self.fixedOr(f, (u8*)"width", f.natW);
+            i32 fh = self.fixedOr(f, (u8*)"height", f.natH);
+            i32 lh = l != (UXRscLayoutItem*)0 ? self.fixedOr(l, (u8*)"height", l.natH) : (i32)0;
+            i32 rowW = l == (UXRscLayoutItem*)0 ? fw : (stack ? (lw > fw ? lw : fw) : lw + colGap + fw);
+            i32 rowH = l == (UXRscLayoutItem*)0 ? fh : (stack ? lh + metrics.small + fh : (lh > fh ? lh : fh));
+            w = rowW > w ? rowW : w;
+            h = h + rowH;
+            rows = rows + (i32)1;
+            }
+        if (rows > (i32)1)
+            {
+            h = h + gap * (rows - (i32)1);
+            }
+        g.natW = w + (i32)2 * pad;
+        g.natH = h + (i32)2 * pad;
+        }
+    void layoutGrid(UXRscLayoutItem* g)
+        {
+        Array<UXRscLayoutItem>* labels = new Array();
+        Array<UXRscLayoutItem>* fields = new Array();
+        self.gridRows(g, labels, fields);
+        bool stack = UXRscLayout.isTrue(UXRscLayout.rule(g, (u8*)"stack"));
+        String* la = UXRscLayout.str(UXRscLayout.rule(g, (u8*)"labelAlign"));
+        bool alignStart = la != (String*)0 && la.equals(String.withCString("start"));
+        i32 gap = self.stackSpacing(g);
+        Object* cg = UXRscLayout.rule(g, (u8*)"columnGap");
+        i32 colGap = cg == (Object*)0 ? metrics.standard : self.gapOf(g, cg);
+        i32 pad = UXRscLayout.num(UXRscLayout.rule(g, (u8*)"padding"));
+        i32 inner = g.w - (i32)2 * pad;
+        i32 lw = self.gridLabelWidth(labels, fields);
+        i32 y = pad;
+        for (u32 i = (u32)0; i < fields.count(); i = i + (u32)1)
+            {
+            UXRscLayoutItem* l = (UXRscLayoutItem* ?)labels.get(i);
+            UXRscLayoutItem* f = (UXRscLayoutItem* ?)fields.get(i);
+            if (f.hidden || (l != (UXRscLayoutItem*)0 && l.hidden))
+                {
+                f.x = pad;
+                f.y = y;
+                f.w = (i32)0;
+                f.h = (i32)0;
+                if (l != (UXRscLayoutItem*)0)
+                    {
+                    l.x = pad;
+                    l.y = y;
+                    l.w = (i32)0;
+                    l.h = (i32)0;
+                    }
+                continue;
+                }
+            i32 fh = self.fixedOr(f, (u8*)"height", f.natH);
+            if (l == (UXRscLayoutItem*)0)
+                {
+                f.x = pad;
+                f.w = inner;
+                f.y = y;
+                f.h = fh;
+                y = y + fh + gap;
+                continue;
+                }
+            i32 lwn = self.fixedOr(l, (u8*)"width", l.natW);
+            i32 lh = self.fixedOr(l, (u8*)"height", l.natH);
+            if (stack)
+                {
+                l.x = pad;
+                l.w = inner;
+                l.y = y;
+                l.h = lh;
+                f.x = pad;
+                f.w = inner;
+                f.y = y + lh + metrics.small;
+                f.h = fh;
+                y = f.y + fh + gap;
+                continue;
+                }
+            i32 rowH = lh > fh ? lh : fh;
+            l.w = lwn;
+            l.x = alignStart ? pad : pad + lw - lwn;
+            l.h = lh;
+            l.y = y + (rowH - lh) / (i32)2;
+            f.x = pad + lw + colGap;
+            f.w = inner - lw - colGap;
+            f.h = fh;
+            f.y = y + (rowH - fh) / (i32)2;
+            y = y + rowH + gap;
+            }
+        }
     }
+
