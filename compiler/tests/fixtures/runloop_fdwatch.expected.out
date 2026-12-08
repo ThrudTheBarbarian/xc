@@ -1,0 +1,7 @@
+call 2: readable 1, read "hello"
+calls 2, overlapped 0
+after cancel: calls 0, cancelled 1
+client writable 1
+closed under the watch: error 1
+closed: calls 1, watch ended 1
+refused connect: error 1
