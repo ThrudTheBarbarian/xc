@@ -201,9 +201,11 @@ int UX_WK_FN(htmlview_eval)(int handle, int node, const char* expr, char* out, i
         out[0] = 0;
     if (handle < 0 || handle >= UX_WK_MAXW || node < 0 || node >= UX_WK_MAXN)
         return 0;
-    WKWebView* v = (WKWebView*)UX_WK_CTL(handle, node);
-    if (!v)
+    id node_v = UX_WK_CTL(handle, node);
+    /* only a web view: a node of another kind (a stale index, a reused window) answers 0, not a crash */
+    if (!node_v || !NSClassFromString(@"WKWebView") || ![node_v isKindOfClass:NSClassFromString(@"WKWebView")])
         return 0;
+    WKWebView* v = (WKWebView*)node_v;
     NSDate* limit = [NSDate dateWithTimeIntervalSinceNow:10.0];
     while ([v isLoading] && [limit timeIntervalSinceNow] > 0)
         [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
