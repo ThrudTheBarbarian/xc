@@ -622,12 +622,19 @@ class UXControl : UXView
         }
 
     // A grey prompt shown while the field is empty.  Set it before OR after attach.
+    // The placeholder is copied, as a title is: the caller's string may be a temporary (a String's
+    // cString), and the drivers read it later.
     void setPlaceholder(u8* s)
         {
-        place = s;
+        u8* old = place;
+        place = s != (u8*)0 ? UXStr.dup(s) : (u8*)0;
         if (editor != (pointer)0)
             {
-            gDriver.fieldEditorSetPlaceholder(editor, s);
+            gDriver.fieldEditorSetPlaceholder(editor, place);
+            }
+        if (old != (u8*)0)
+            {
+            free((pointer)old);
             }
         }
 

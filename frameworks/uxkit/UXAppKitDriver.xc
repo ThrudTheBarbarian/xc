@@ -166,6 +166,8 @@ void ux_ak_make_check(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* titl
 void ux_ak_set_control_check(i32 handle, i32 node, i32 on);
 void ux_ak_set_control_align(i32 handle, i32 node, i32 a); // label/field text alignment
 void ux_ak_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLabel.setWraps / setTextStyle
+void ux_ak_note_control_frame(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
+void ux_ak_set_control_frame_if_moved(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 i32 ux_ak_control_align(i32 handle, i32 node);             // ...and what it actually is
 void ux_ak_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf, i32 cap, i32 secure);
 void ux_ak_update_field(i32 handle, i32 node);
@@ -2628,6 +2630,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                         u8* text = t.nodes[i].spec != (pointer)0 ? (u8*)t.nodes[i].spec : (u8*)"";
                         ux_ak_make_label(handle, i, ax, ay, w, hh, text);
                         }
+                    ux_ak_note_control_frame(handle, i, ax, ay, w, hh); // made at this frame
                     ux_ak_set_control_autoresize(handle, i, mask); // set once, at creation
                     }
                 else
@@ -2637,6 +2640,11 @@ class UXAppKitDriver : Object<UXViewDriver>
                     if (mask == (i32)0)
                         {
                         ux_ak_set_control_frame(handle, i, ax, ay, w, hh);
+                        }
+                    else
+                        {
+                        // AppKit moves it on a resize; the toolkit only when code moved it
+                        ux_ak_set_control_frame_if_moved(handle, i, ax, ay, w, hh);
                         }
                     if (k == (i32)UXKindField)
                         {

@@ -4205,6 +4205,32 @@ void ux_ak_set_control_frame(int handle, int node, int x, int y, int w, int h)
     else
         [v setFrame:NSMakeRect(x, y, w, h)];
     }
+/* For a control AppKit autoresizes (it has a mask): its frame pushed only when the toolkit's frame for
+ * it changed since the last push -- code moved it (a JSON form laid out again, a row shown) -- so
+ * AppKit's own autoresizing, which leaves the toolkit's frame alone, is not undone every pass.  The
+ * frame it was made with counts as the first push. */
+static int g_ctlPushed[UX_MAXW][UX_MAXN][4];
+static unsigned char g_ctlPushedSet[UX_MAXW][UX_MAXN];
+void ux_ak_note_control_frame(int handle, int node, int x, int y, int w, int h)
+    {
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return;
+    g_ctlPushed[handle][node][0] = x;
+    g_ctlPushed[handle][node][1] = y;
+    g_ctlPushed[handle][node][2] = w;
+    g_ctlPushed[handle][node][3] = h;
+    g_ctlPushedSet[handle][node] = 1;
+    }
+void ux_ak_set_control_frame_if_moved(int handle, int node, int x, int y, int w, int h)
+    {
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return;
+    int* p = g_ctlPushed[handle][node];
+    if (g_ctlPushedSet[handle][node] && p[0] == x && p[1] == y && p[2] == w && p[3] == h)
+        return;
+    ux_ak_note_control_frame(handle, node, x, y, w, h);
+    ux_ak_set_control_frame(handle, node, x, y, w, h);
+    }
 void ux_ak_set_control_enabled(int handle, int node, int on)
     {
     if (node < 0 || node >= UX_MAXN)
