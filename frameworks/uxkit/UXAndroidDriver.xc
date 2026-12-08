@@ -19,6 +19,7 @@
 // EditText overlay, menus, alerts (AlertDialog), scrolling (ScrollView),
 // SharedPreferences settings, Typeface-styled measurement.
 #import "UXViewDriver.xc"
+#import "UXNotifier.xc" // ux_notify_permission / ux_notify_opened: the shim answers through them
 #import "UXGeometry.xc"
 #import "UXGraphics.xc"
 #import "UXAndroidGraphics.xc"
@@ -69,6 +70,11 @@ void ux_and_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height
 void ux_and_set_table_refresh_hook(pointer fn);
 void ux_and_set_table_swipe_hooks(pointer count, pointer title, pointer color, pointer style, pointer chose);
 void ux_and_set_sheet_hook(pointer fn);
+void ux_and_set_notify_hooks(pointer answer, pointer opened);
+i32 ux_and_notify_permission(void);
+i32 ux_and_notify_request(void);
+i32 ux_and_notify_post(u8* ident, u8* title, u8* body);
+void ux_and_notify_remove(u8* ident);
 void ux_and_window_make_sheet(i32 handle, i32 parent, i32 style);
 void ux_and_table_attach_refresh(i32 handle, i32 node);
 void ux_and_table_set_refreshing(i32 handle, i32 node, i32 on);
@@ -715,6 +721,7 @@ class UXAndroidDriver : Object<UXViewDriver>
             ux_and_set_table_swipe_hooks((pointer)&xgAndSwipeCount, (pointer)&xgAndSwipeTitle, (pointer)&xgAndSwipeColor,
                                          (pointer)&xgAndSwipeStyle, (pointer)&xgAndSwipeChose);
             ux_and_set_sheet_hook((pointer)&xgAndSheet);
+            ux_and_set_notify_hooks((pointer)&ux_notify_permission, (pointer)&ux_notify_opened);
             ux_and_set_menu_pick((pointer)&xgAndMenuPick);
             }
         return ux_and_boot(screenW, screenH) != (i32)0;
@@ -839,6 +846,23 @@ class UXAndroidDriver : Object<UXViewDriver>
     void windowSetContent(i32 handle, pointer fn, pointer ud)
         {
         ux_and_window_set_content(handle, fn, ud);
+        }
+    // notifications: the status bar's, on a channel of the app's name; no number on the icon here
+    i32 notifyPermission(void)
+        {
+        return ux_and_notify_permission();
+        }
+    i32 notifyRequest(void)
+        {
+        return ux_and_notify_request();
+        }
+    i32 notifyPost(u8* ident, u8* title, u8* body)
+        {
+        return ux_and_notify_post(ident, title, body);
+        }
+    void notifyRemove(u8* ident)
+        {
+        ux_and_notify_remove(ident);
         }
     // a sheet: across the bottom of the screen over a scrim, half its height for style 1
     void windowMakeSheet(i32 handle, i32 parent, i32 style)

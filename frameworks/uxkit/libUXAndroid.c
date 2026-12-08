@@ -357,6 +357,81 @@ static void n_tbl_cell_draw(JNIEnv *env, jclass c, jint id, jint r, jint col, jo
     gDrawCanvas = was;
 }
 static jobject tableAt(int handle, int node);
+/* notifications (UXNotifier): the permission's answer and a notification opened, back to the toolkit */
+typedef void (*notify_answer_fn)(int state);
+typedef void (*notify_opened_fn)(const char *ident);
+static notify_answer_fn gNotifyAnswer;
+static notify_opened_fn gNotifyOpened;
+void ux_and_set_notify_hooks(void *answer, void *opened) {
+    gNotifyAnswer = (notify_answer_fn)answer;
+    gNotifyOpened = (notify_opened_fn)opened;
+}
+static void n_notify_answer(JNIEnv *env, jclass c, jint state) {
+    (void)env; (void)c;
+    if (gNotifyAnswer) gNotifyAnswer(state);
+}
+static void n_notify_opened(JNIEnv *env, jclass c, jstring ident) {
+    (void)c;
+    const char *u = (*env)->GetStringUTFChars(env, ident, NULL);
+    if (gNotifyOpened && u) gNotifyOpened(u);
+    (*env)->ReleaseStringUTFChars(env, ident, u);
+}
+static jint notifyCallI(const char *name, const char *sig, const char *a, const char *b, const char *c3) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, name, sig);
+    if (!check(env, name) || !m) return 0;
+    jstring ja = a ? (*env)->NewStringUTF(env, a) : NULL, jb = b ? (*env)->NewStringUTF(env, b) : NULL, jc = c3 ? (*env)->NewStringUTF(env, c3) : NULL;
+    jint r = 0;
+    if (!a) r = (*env)->CallStaticIntMethod(env, gBridgeCls, m, gActivity);
+    else if (!b) r = (*env)->CallStaticIntMethod(env, gBridgeCls, m, gActivity, ja);
+    else r = (*env)->CallStaticIntMethod(env, gBridgeCls, m, gActivity, ja, jb, jc);
+    if (!check(env, name)) r = 0;
+    if (ja) (*env)->DeleteLocalRef(env, ja);
+    if (jb) (*env)->DeleteLocalRef(env, jb);
+    if (jc) (*env)->DeleteLocalRef(env, jc);
+    return r;
+}
+int ux_and_notify_permission(void) { return notifyCallI("notifyPermission", "(Landroid/app/Activity;)I", NULL, NULL, NULL); }
+int ux_and_notify_request(void) { return notifyCallI("notifyRequest", "(Landroid/app/Activity;)I", NULL, NULL, NULL); }
+int ux_and_notify_post(const char *ident, const char *title, const char *body) {
+    return notifyCallI("notifyPost", "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", ident, title ? title : "", body ? body : "");
+}
+void ux_and_notify_remove(const char *ident) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "notifyRemove", "(Landroid/app/Activity;Ljava/lang/String;)V");
+    jstring j = (*env)->NewStringUTF(env, ident);
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, gActivity, j);
+    check(env, "notifyRemove");
+    (*env)->DeleteLocalRef(env, j);
+}
+/* Tests: a notification showing as "title|body" ("" for none); the user opening one. */
+int ux_and_test_notify_showing(const char *ident, char *out, int cap) {
+    if (cap > 0) out[0] = 0;
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "notifyShowing", "(Landroid/app/Activity;Ljava/lang/String;)Ljava/lang/String;");
+    jstring j = (*env)->NewStringUTF(env, ident);
+    jstring s = (jstring)(*env)->CallStaticObjectMethod(env, gBridgeCls, m, gActivity, j);
+    (*env)->DeleteLocalRef(env, j);
+    if (!check(env, "notifyShowing") || !s) return 0;
+    const char *u = (*env)->GetStringUTFChars(env, s, NULL);
+    snprintf(out, (size_t)cap, "%s", u ? u : "");
+    (*env)->ReleaseStringUTFChars(env, s, u);
+    return out[0] != 0;
+}
+void ux_and_test_notify_resume(void) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "notifyTestResume", "(Landroid/app/Activity;)V");
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, gActivity);
+    check(env, "notifyTestResume");
+}
+void ux_and_test_notify_open(const char *ident) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "notifyTestOpen", "(Landroid/app/Activity;Ljava/lang/String;)V");
+    jstring j = (*env)->NewStringUTF(env, ident);
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, gActivity, j);
+    check(env, "notifyTestOpen");
+    (*env)->DeleteLocalRef(env, j);
+}
 /* swipe actions: how many an edge of a row has, each one's title and colour, and the one chosen */
 typedef int (*sw_count_fn)(void *peer, int row, int leading);
 typedef const char *(*sw_title_fn)(void *peer, int row, int leading, int k);
@@ -3414,11 +3489,13 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeSearchText", "(IILjava/lang/String;)V", (void *)n_search_text },
         { "nativeSearchSubmit", "(II)V", (void *)n_search_submit },
         { "nativeSheetDismiss", "(I)V", (void *)n_sheet_dismiss },
+        { "nativeNotifyAnswer", "(I)V", (void *)n_notify_answer },
+        { "nativeNotifyOpened", "(Ljava/lang/String;)V", (void *)n_notify_opened },
     };
     static const JNINativeMethod nr[] = { { "nativeRun", "(I)V", (void *)n_run } };
     static const JNINativeMethod nd[] = { { "nativeDraw", "(ILandroid/graphics/Canvas;II)V", (void *)n_draw },
                                           { "nativeTouch", "(IIFF)V", (void *)n_touch } };
-    (*env)->RegisterNatives(env, gBridgeCls, nb, 7);
+    (*env)->RegisterNatives(env, gBridgeCls, nb, 9);
     (*env)->RegisterNatives(env, gRunCls, nr, 1);
     (*env)->RegisterNatives(env, gDrawCls, nd, 2);
     static const JNINativeMethod nt[] = {

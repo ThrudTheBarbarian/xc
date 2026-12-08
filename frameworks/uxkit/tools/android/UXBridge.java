@@ -255,6 +255,116 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
     // UXWindow.snapshot: the window's FrameLayout and every view on it (the draw view, with the GL frame
     // painted into it, and the native widgets) drawn into a bitmap at the toolkit's scale, one pixel a
     // dp, over the window's white: w * h 0xAARRGGBB ints, top row first, for the region (x, y, w, h).
+    // ---- notifications (UXNotifier) ----------------------------------------------------------
+    // The permission's answer comes to a headless fragment (the activity is the platform's own); a
+    // notification the user opened is one gone while the app was away that the app did not remove and
+    // the user did not swipe off (its delete intent says that), seen when the app comes back.
+    private static native void nativeNotifyAnswer(int state);
+    private static native void nativeNotifyOpened(String ident);
+    static final String NOTIFY_CHANNEL = "uxkit";
+    static final java.util.Set<String> notifyPosted = new java.util.HashSet<String>();
+    static final java.util.Set<String> notifyGone = new java.util.HashSet<String>(); // removed or swiped off
+    static boolean notifyAsked;
+    public static class UXNotifyFragment extends android.app.Fragment {
+        @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+            notifyAsked = true;
+            nativeNotifyAnswer(res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED ? 1 : 2);
+        }
+        @Override public void onResume() {
+            super.onResume();
+            notifyCheckOpened(getActivity());
+        }
+    }
+    static UXNotifyFragment notifyFragment(android.app.Activity a) {
+        android.app.FragmentManager fm = a.getFragmentManager();
+        UXNotifyFragment f = (UXNotifyFragment)fm.findFragmentByTag("ux-notify");
+        if (f == null) {
+            f = new UXNotifyFragment();
+            fm.beginTransaction().add(f, "ux-notify").commitNow();
+        }
+        return f;
+    }
+    static android.app.NotificationManager notifyManager(android.app.Activity a) {
+        android.app.NotificationManager nm = (android.app.NotificationManager)a.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm.getNotificationChannel(NOTIFY_CHANNEL) == null) {
+            CharSequence name = a.getApplicationInfo().loadLabel(a.getPackageManager());
+            nm.createNotificationChannel(new android.app.NotificationChannel(NOTIFY_CHANNEL, name, android.app.NotificationManager.IMPORTANCE_DEFAULT));
+        }
+        return nm;
+    }
+    // 1 granted, 2 denied, 0 not asked yet
+    public static int notifyPermission(android.app.Activity a) {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            if (a.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == android.content.pm.PackageManager.PERMISSION_GRANTED) return 1;
+            return notifyAsked ? 2 : 0;
+        }
+        return notifyManager(a).areNotificationsEnabled() ? 1 : 2;
+    }
+    public static int notifyRequest(android.app.Activity a) {
+        int p = notifyPermission(a);
+        if (p != 0 || android.os.Build.VERSION.SDK_INT < 33) { nativeNotifyAnswer(p == 0 ? 1 : p); return 1; }
+        notifyFragment(a).requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 0x7a11);
+        return 1;
+    }
+    public static int notifyPost(android.app.Activity a, String ident, String title, String body) {
+        if (notifyPermission(a) != 1) return 0;
+        notifyFragment(a); // so a return to the app is seen
+        android.app.NotificationManager nm = notifyManager(a);
+        android.content.Intent open = new android.content.Intent(a, a.getClass());
+        open.setFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        int req = ident.hashCode();
+        android.app.PendingIntent pi = android.app.PendingIntent.getActivity(a, req, open, android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+        android.content.Intent del = new android.content.Intent("org.compile_xc.uxkit.NOTIFY_GONE").setPackage(a.getPackageName()).putExtra("ident", ident);
+        android.app.PendingIntent pd = android.app.PendingIntent.getBroadcast(a, req, del, android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+        notifyReceiver(a);
+        int icon = a.getApplicationInfo().icon != 0 ? a.getApplicationInfo().icon : android.R.drawable.sym_def_app_icon;
+        android.app.Notification n = new android.app.Notification.Builder(a, NOTIFY_CHANNEL)
+            .setContentTitle(title).setContentText(body).setSmallIcon(icon)
+            .setAutoCancel(true).setContentIntent(pi).setDeleteIntent(pd).build();
+        nm.notify(ident, 1, n);
+        notifyPosted.add(ident);
+        notifyGone.remove(ident);
+        return 1;
+    }
+    public static void notifyRemove(android.app.Activity a, String ident) {
+        notifyGone.add(ident);
+        notifyPosted.remove(ident);
+        notifyManager(a).cancel(ident, 1);
+    }
+    static android.content.BroadcastReceiver notifyRx;
+    static void notifyReceiver(android.app.Activity a) {
+        if (notifyRx != null) return;
+        notifyRx = new android.content.BroadcastReceiver() {
+            public void onReceive(Context c, android.content.Intent i) { String id = i.getStringExtra("ident"); if (id != null) { notifyGone.add(id); notifyPosted.remove(id); } }
+        };
+        android.content.IntentFilter f = new android.content.IntentFilter("org.compile_xc.uxkit.NOTIFY_GONE");
+        if (android.os.Build.VERSION.SDK_INT >= 33) a.registerReceiver(notifyRx, f, 4 /* RECEIVER_NOT_EXPORTED */);
+        else a.registerReceiver(notifyRx, f);
+    }
+    static void notifyCheckOpened(android.app.Activity a) {
+        if (a == null || notifyPosted.isEmpty()) return;
+        java.util.Set<String> live = new java.util.HashSet<String>();
+        for (android.service.notification.StatusBarNotification sb : notifyManager(a).getActiveNotifications()) live.add(sb.getTag());
+        for (String id : new java.util.ArrayList<String>(notifyPosted)) {
+            if (!live.contains(id) && !notifyGone.contains(id)) { notifyPosted.remove(id); nativeNotifyOpened(id); }
+        }
+    }
+    // tests: whether a notification is showing, as "title|body" ("" for none); the user's tap on one
+    // (it takes it away), then the app coming back to the front
+    public static String notifyShowing(android.app.Activity a, String ident) {
+        for (android.service.notification.StatusBarNotification sb : notifyManager(a).getActiveNotifications()) {
+            if (ident.equals(sb.getTag())) {
+                android.os.Bundle x = sb.getNotification().extras;
+                return x.getCharSequence(android.app.Notification.EXTRA_TITLE) + "|" + x.getCharSequence(android.app.Notification.EXTRA_TEXT);
+            }
+        }
+        return "";
+    }
+    public static void notifyTestOpen(android.app.Activity a, String ident) {
+        notifyManager(a).cancel(ident, 1); // as auto-cancel does on the tap (it goes a moment later)
+    }
+    public static void notifyTestResume(android.app.Activity a) { notifyCheckOpened(a); } // the app back in front
+
     // A sheet (UXWindow.openSheet): the window across the bottom of the screen, its top corners rounded
     // and raised, over a dimmed scrim of everything under it; a tap on the scrim dismisses it, as a
     // bottom sheet's does.  Returns the scrim, for the window's close to take away.
