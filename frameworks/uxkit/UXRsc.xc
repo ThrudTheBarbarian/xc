@@ -249,6 +249,10 @@ class UXRsc
             {
             return (Object*)new UXFormGrid();
             }
+        if (UXRscDoc.seq(cls, (u8*)"UXGrid"))
+            {
+            return (Object*)new UXGrid();
+            }
         return (Object*)0;
         }
 

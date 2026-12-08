@@ -233,6 +233,11 @@ class UXRscLayout : Object
             self.measureGrid(it);
             return;
             }
+        if (it.cls.equals(String.withCString("UXGrid")))
+            {
+            self.measureCells(it);
+            return;
+            }
         if (!it.cls.equals(String.withCString("UXStack")))
             {
             return;
@@ -282,6 +287,10 @@ class UXRscLayout : Object
         else if (parent.cls.equals(String.withCString("UXFormGrid")))
             {
             self.layoutGrid(parent);
+            }
+        else if (parent.cls.equals(String.withCString("UXGrid")))
+            {
+            self.layoutCells(parent);
             }
         else
             {
@@ -958,6 +967,143 @@ class UXRscLayout : Object
             f.h = fh;
             f.y = y + (rowH - fh) / (i32)2;
             y = y + rowH + gap;
+            }
+        }
+    
+    // ---- the cell grid ---------------------------------------------------------------------------
+    // Cells in "columns" equal columns (a theme sets its own: 3 on a desktop, 2 on a phone), filled
+    // row by row, or with "order": "column" down each column first (1-4 down the first of a 12-word
+    // phrase in 3 columns, as people write one on paper).  Each row is as tall as its tallest cell;
+    // hidden cells take no place.  "spacing" between rows, "columnGap" between columns, "padding".
+    i32 cellColumns(UXRscLayoutItem* g)
+        {
+        i32 n = UXRscLayout.num(UXRscLayout.rule(g, (u8*)"columns"));
+        return n < (i32)1 ? (i32)1 : n;
+        }
+    void shownCells(UXRscLayoutItem* g, Array<UXRscLayoutItem>* out)
+        {
+        for (u32 i = (u32)0; i < g.children.count(); i = i + (u32)1)
+            {
+            UXRscLayoutItem* c = (UXRscLayoutItem* ?)g.children.get(i);
+            if (c.hidden)
+                {
+                c.w = (i32)0;
+                c.h = (i32)0;
+                continue;
+                }
+            out.add(c);
+            }
+        }
+    // The row and column of the i-th shown cell of n.
+    void cellAt(UXRscLayoutItem* g, i32 i, i32 n, i32* row, i32* col)
+        {
+        i32 cols = self.cellColumns(g);
+        i32 rows = (n + cols - (i32)1) / cols;
+        String* order = UXRscLayout.str(UXRscLayout.rule(g, (u8*)"order"));
+        if (order != (String*)0 && order.equals(String.withCString("column")))
+            {
+            *col = i / rows;
+            *row = i % rows;
+            }
+        else
+            {
+            *row = i / cols;
+            *col = i % cols;
+            }
+        }
+    void measureCells(UXRscLayoutItem* g)
+        {
+        Array<UXRscLayoutItem>* cells = new Array();
+        self.shownCells(g, cells);
+        i32 n = (i32)cells.count();
+        i32 cols = self.cellColumns(g);
+        i32 rows = (n + cols - (i32)1) / cols;
+        i32 gap = self.stackSpacing(g);
+        Object* cg = UXRscLayout.rule(g, (u8*)"columnGap");
+        i32 colGap = cg == (Object*)0 ? metrics.standard : self.gapOf(g, cg);
+        i32 pad = UXRscLayout.num(UXRscLayout.rule(g, (u8*)"padding"));
+        i32 cellW = (i32)0;
+        i32 rowH[256];
+        for (i32 r = (i32)0; r < rows && r < (i32)256; r = r + (i32)1)
+            {
+            rowH[r] = (i32)0;
+            }
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            UXRscLayoutItem* c = (UXRscLayoutItem* ?)cells.get((u32)i);
+            i32 row = (i32)0;
+            i32 col = (i32)0;
+            self.cellAt(g, i, n, &row, &col);
+            i32 cw = self.fixedOr(c, (u8*)"width", c.natW);
+            i32 ch = self.fixedOr(c, (u8*)"height", c.natH);
+            cellW = cw > cellW ? cw : cellW;
+            if (row < (i32)256 && ch > rowH[row])
+                {
+                rowH[row] = ch;
+                }
+            }
+        i32 h = (i32)0;
+        for (i32 r = (i32)0; r < rows && r < (i32)256; r = r + (i32)1)
+            {
+            h = h + rowH[r];
+            }
+        if (rows > (i32)1)
+            {
+            h = h + gap * (rows - (i32)1);
+            }
+        g.natW = cellW * cols + colGap * (cols - (i32)1) + (i32)2 * pad;
+        g.natH = h + (i32)2 * pad;
+        }
+    void layoutCells(UXRscLayoutItem* g)
+        {
+        Array<UXRscLayoutItem>* cells = new Array();
+        self.shownCells(g, cells);
+        i32 n = (i32)cells.count();
+        if (n == (i32)0)
+            {
+            return;
+            }
+        i32 cols = self.cellColumns(g);
+        i32 rows = (n + cols - (i32)1) / cols;
+        i32 gap = self.stackSpacing(g);
+        Object* cg = UXRscLayout.rule(g, (u8*)"columnGap");
+        i32 colGap = cg == (Object*)0 ? metrics.standard : self.gapOf(g, cg);
+        i32 pad = UXRscLayout.num(UXRscLayout.rule(g, (u8*)"padding"));
+        i32 cellW = (g.w - (i32)2 * pad - colGap * (cols - (i32)1)) / cols;
+        i32 rowH[256];
+        i32 rowY[256];
+        for (i32 r = (i32)0; r < rows && r < (i32)256; r = r + (i32)1)
+            {
+            rowH[r] = (i32)0;
+            }
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            UXRscLayoutItem* c = (UXRscLayoutItem* ?)cells.get((u32)i);
+            i32 row = (i32)0;
+            i32 col = (i32)0;
+            self.cellAt(g, i, n, &row, &col);
+            i32 ch = self.fixedOr(c, (u8*)"height", c.natH);
+            if (row < (i32)256 && ch > rowH[row])
+                {
+                rowH[row] = ch;
+                }
+            }
+        i32 y = pad;
+        for (i32 r = (i32)0; r < rows && r < (i32)256; r = r + (i32)1)
+            {
+            rowY[r] = y;
+            y = y + rowH[r] + gap;
+            }
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            UXRscLayoutItem* c = (UXRscLayoutItem* ?)cells.get((u32)i);
+            i32 row = (i32)0;
+            i32 col = (i32)0;
+            self.cellAt(g, i, n, &row, &col);
+            c.x = pad + col * (cellW + colGap);
+            c.w = cellW;
+            c.y = row < (i32)256 ? rowY[row] : pad;
+            c.h = row < (i32)256 ? rowH[row] : c.natH;
             }
         }
     }

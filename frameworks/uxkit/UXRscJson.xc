@@ -65,7 +65,7 @@ class UXRscJson : Object
     // ---- which keys are what ------------------------------------------------------------------------
     static bool isPlacement(String* k)
         {
-        u8* keys[34];
+        u8* keys[36];
         keys[0] = (u8*)"left"; keys[1] = (u8*)"right"; keys[2] = (u8*)"top"; keys[3] = (u8*)"bottom";
         keys[4] = (u8*)"below"; keys[5] = (u8*)"above"; keys[6] = (u8*)"rightOf"; keys[7] = (u8*)"leftOf";
         keys[8] = (u8*)"gap"; keys[9] = (u8*)"centreX"; keys[10] = (u8*)"centreY"; keys[11] = (u8*)"alignLeft";
@@ -74,8 +74,8 @@ class UXRscJson : Object
         keys[20] = (u8*)"minHeight"; keys[21] = (u8*)"maxHeight"; keys[22] = (u8*)"wrap"; keys[23] = (u8*)"grow";
         keys[24] = (u8*)"axis"; keys[25] = (u8*)"spacing"; keys[26] = (u8*)"align"; keys[27] = (u8*)"distribute";
         keys[28] = (u8*)"padding"; keys[29] = (u8*)"hidden"; keys[30] = (u8*)"span"; keys[31] = (u8*)"stack";
-        keys[32] = (u8*)"labelAlign"; keys[33] = (u8*)"columnGap";
-        for (i32 i = (i32)0; i < (i32)34; i = i + (i32)1)
+        keys[32] = (u8*)"labelAlign"; keys[33] = (u8*)"columnGap"; keys[34] = (u8*)"columns"; keys[35] = (u8*)"order";
+        for (i32 i = (i32)0; i < (i32)36; i = i + (i32)1)
             {
             if (k.equals(String.withCString(keys[i])))
                 {

@@ -231,6 +231,40 @@ void main(void)
     ck(at(g, (u8*)"lName", (i32)10, (i32)10, (i32)380, (i32)16) && at(g, (u8*)"fName", (i32)10, (i32)30, (i32)380, (i32)24),
        "stacked (a narrow theme): the label above its field, both full width");
 
+    // a cell grid: 12 words in 3 columns down each column first, then 2 columns (a phone)
+    UXRscLayoutItem* cg = new UXRscLayoutItem();
+    cg.cls = String.withCString("UXGrid");
+    cg.w = (i32)320;
+    cg.h = (i32)400;
+    try
+        {
+        cg.rules = (Map*)JSON.parse(String.withCString("{ \"columns\": 3, \"order\": \"column\", \"spacing\": 4, \"columnGap\": 10 }"));
+        }
+    catch (JSONError e)
+        {
+        }
+    for (i32 i = (i32)0; i < (i32)12; i = i + (i32)1)
+        {
+        UXRscLayoutItem* w = new UXRscLayoutItem();
+        w.id = String.withFormat("w%d", i + (i32)1);
+        w.natW = (i32)60;
+        w.natH = (i32)24;
+        cg.children.add(w);
+        }
+    run(cg);
+    // cells (320 - 2*10) / 3 = 100 wide; rows 28 apart
+    ck(at(cg, (u8*)"w1", (i32)0, (i32)0, (i32)100, (i32)24) && at(cg, (u8*)"w4", (i32)0, (i32)84, (i32)100, (i32)24) &&
+           at(cg, (u8*)"w5", (i32)110, (i32)0, (i32)100, (i32)24) && at(cg, (u8*)"w12", (i32)220, (i32)84, (i32)100, (i32)24),
+       "12 words in 3 columns, down each column: 1-4 in the first, 5 tops the second, 12 ends the third");
+    cg.rules.set(String.withCString("columns"), (Object*)Number.withI64((i64)2));
+    run(cg);
+    ck(at(cg, (u8*)"w6", (i32)0, (i32)140, (i32)155, (i32)24) && at(cg, (u8*)"w7", (i32)165, (i32)0, (i32)155, (i32)24),
+       "...in 2 columns (a phone): 1-6 down the first, 7 tops the second");
+    cg.rules.set(String.withCString("order"), (Object*)String.withCString("row"));
+    run(cg);
+    ck(at(cg, (u8*)"w2", (i32)165, (i32)0, (i32)155, (i32)24) && at(cg, (u8*)"w3", (i32)0, (i32)28, (i32)155, (i32)24),
+       "...row by row: 2 beside 1, 3 below");
+
     // errors
     UXRscLayout* e1 = run(tree((u8*)"[ { \"id\": \"a\", \"below\": \"titel\" } ]", (i32)100, (i32)100));
     ck(errorHas(e1, (u8*)"a: rules: no sibling view 'titel'"), "a missing sibling is named");
