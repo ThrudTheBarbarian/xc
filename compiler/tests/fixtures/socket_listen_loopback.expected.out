@@ -1,0 +1,5 @@
+listening: port given 1
+ends: client's own 1, peer's is the listener's 1
+server read: GET /callback?code=xyz
+client read: ok 22
+closed: port 0

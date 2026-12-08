@@ -147,10 +147,12 @@ i32 getsockopt(i32 fd, i32 level, i32 name, u8* value, u32* len);
 i32 bind(u64 s, u8* addr, i32 len);
 i32 listen(u64 s, i32 backlog);
 u64 accept(u64 s, u8* addr, i32* len);
+i32 getsockname(u64 s, u8* addr, i32* len);
 #else
 i32 bind(i32 fd, u8* addr, u32 len);
 i32 listen(i32 fd, i32 backlog);
 i32 accept(i32 fd, u8* addr, u32* len);
+i32 getsockname(i32 fd, u8* addr, u32* len);
 #endif
 
 bool _socket_winsock_ready = false;
@@ -177,6 +179,17 @@ bool _socket_connectFd(i64 fd, u8* addr, u32 len)
     return connect((u64)fd, addr, (i32)len) == (i32)0;
 #else
     return connect((i32)fd, addr, len) == (i32)0;
+#endif
+    }
+
+// C's bind then listen, by another name: inside Socket the bare name listen
+// is its own.
+bool _socket_bindListenFd(i64 fd, u8* addr, u32 len)
+    {
+#if OS_windows
+    return bind((u64)fd, addr, (i32)len) == (i32)0 && listen((u64)fd, (i32)16) == (i32)0;
+#else
+    return bind((i32)fd, addr, len) == (i32)0 && listen((i32)fd, (i32)16) == (i32)0;
 #endif
     }
 
@@ -399,6 +412,46 @@ class Socket
     // SocketError saying why when it cannot be. accept() takes connections.
     static Socket* listen(u16 port) throws
         {
+        return Socket._listenOn(port, false);
+        }
+
+    // A listening socket on the loopback address 127.0.0.1 only, so nothing
+    // off this machine can connect: what a native app's sign-in redirect
+    // wants (RFC 8252 §7.3, §8.3). Port 0 asks the system for a free port;
+    // localPort() says which it gave. Throws a SocketError as listen() does.
+    static Socket* listenLoopback(u16 port) throws
+        {
+        return Socket._listenOn(port, true);
+        }
+
+    // The local port this socket is bound to (a listener's, or a connection's
+    // own end), or 0 when it is closed or not bound.
+    u16 localPort(void)
+        {
+#if _SOCKET_NO_TCP
+        return (u16)0;
+#else
+        if (!_open)
+            return (u16)0;
+        u8 sa[16];
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
+            sa[i] = (u8)0;
+#if OS_windows
+        i32 len = (i32)16;
+        if (getsockname((u64)_fd, &sa[0], &len) != (i32)0)
+            return (u16)0;
+#else
+        u32 len = (u32)16;
+        if (getsockname((i32)_fd, &sa[0], &len) != (i32)0)
+            return (u16)0;
+#endif
+        // sin_port, big-endian, at the same offset in every layout.
+        return (u16)(((u16)sa[2] << (u16)8) | (u16)sa[3]);
+#endif
+        }
+
+    static Socket* _listenOn(u16 port, bool loopback) throws
+        {
 #if _SOCKET_NO_TCP
         throw new SocketError(String.withCString("no TCP sockets on this platform"));
         return (Socket*)0;
@@ -418,6 +471,12 @@ class Socket
 #endif
         sa[2] = (u8)(port >> (u16)8);
         sa[3] = (u8)(port & (u16)255);
+        // sin_addr, big-endian: 0.0.0.0 (every address) or 127.0.0.1.
+        if (loopback)
+            {
+            sa[4] = (u8)127;
+            sa[7] = (u8)1;
+            }
         i32 one = (i32)1;
 #if OS_windows
         u64 h = socket((i32)2, (i32)1, (i32)0);
@@ -431,7 +490,7 @@ class Socket
         // connection is in TIME_WAIT can still be bound.
         i32 exclusive = (i32)1;
         setsockopt(h, (i32)0xFFFF, (i32)0 - (i32)5, (u8*)&exclusive, (i32)4);   // SO_EXCLUSIVEADDRUSE (~SO_REUSEADDR)
-        if (bind(h, &sa[0], (i32)16) != (i32)0 || listen(h, (i32)16) != (i32)0)
+        if (!_socket_bindListenFd((i64)h, &sa[0], (u32)16))
             {
             closesocket(h);
             throw new SocketError(String.withCString("cannot listen on the port"));
@@ -446,7 +505,7 @@ class Socket
 #else
         setsockopt(h, (i32)0xFFFF, (i32)4, (u8*)&one, (u32)4);
 #endif
-        if (bind(h, &sa[0], (u32)16) != (i32)0 || listen(h, (i32)16) != (i32)0)
+        if (!_socket_bindListenFd((i64)h, &sa[0], (u32)16))
             {
             _socket_closeFd((i64)h);
             throw new SocketError(String.withCString("cannot listen on the port"));

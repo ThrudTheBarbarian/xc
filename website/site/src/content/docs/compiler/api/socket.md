@@ -44,12 +44,15 @@ Socket, as a client or a server.
 :::note[Availability]
 arm64 (macOS, iOS, Android), x86_64 and win64 have TCP. On wasm32, arm9 and
 m68k the file compiles, so a program can import it everywhere, and
-[`connect`](#connect) throws `no TCP sockets on this platform`. Not on xt6502.
+[`connect`](#connect) and the listeners throw `no TCP sockets on this
+platform`. Not on xt6502.
 :::
 
 ## Topics
 
 **Connecting** · [connect](#connect) · [isOpen](#isopen) · [close](#close)
+
+**Serving** · [listen](#listen) · [listenLoopback](#listenloopback) · [localPort](#localport) · [accept](#accept)
 
 **Writing** · [write](#write) · [writeData](#writedata) · [writeString](#writestring)
 
@@ -79,6 +82,52 @@ bool isOpen(void)
 void close(void)
 ```
 A socket is also closed when it is freed.
+
+[↑ Topics](#topics)
+
+---
+
+## Serving
+
+### listen
+```c
+static Socket* listen(u16 port) throws
+```
+A listening socket on every IPv4 address, port `port`. The address can be
+bound again at once, so a restarted server gets its port back. Throws a
+[`SocketError`](#socketerror) saying why when it cannot be.
+
+### listenLoopback
+```c
+static Socket* listenLoopback(u16 port) throws
+```
+A listening socket on `127.0.0.1` only, so nothing off this machine can
+connect. Port 0 asks the system for a free port, and [`localPort`](#localport)
+says which one it gave. This is the listener a native app's sign-in needs for
+its browser redirect ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252)
+§7.3, §8.3):
+
+```c
+Socket* server = Socket.listenLoopback(0);
+String* redirect = String.withFormat("http://127.0.0.1:%d/callback",
+                                     (i32)server.localPort());
+// ... open the browser on the sign-in page with that redirect ...
+Socket* c = server.accept(120000);
+```
+
+### localPort
+```c
+u16 localPort(void)
+```
+The local port this socket is bound to: a listener's port, or a connection's
+own end. 0 when it is closed.
+
+### accept
+```c
+Socket* accept(i32 ms)
+```
+The next connection to a listening socket, waiting up to `ms` milliseconds for
+one (-1: as long as it takes). Null when none came in time.
 
 [↑ Topics](#topics)
 
