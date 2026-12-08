@@ -87,3 +87,8 @@ print_i16:
     PLA
 pi16_nonneg:
     JMP print_u16
+
+; The software-stack overflow stop (#1127). The runtime ends the program
+; with status 70; this harness stops the simulator as its programs do.
+__xt_stack_overflow:
+    BRK
