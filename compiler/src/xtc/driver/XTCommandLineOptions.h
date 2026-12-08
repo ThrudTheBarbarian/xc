@@ -77,8 +77,15 @@ NS_ASSUME_NONNULL_BEGIN
 // <application> (label, debuggable, enableOnBackInvokedCallback, …), checked
 // and written by XTApkWriter (bug 616).
 @property(nonatomic, readonly, nullable) NSArray<NSString*>* manifestAttrs;
-// --uses-permission <name>, repeatable: the APK manifest's <uses-permission>s (#1134).
+// --uses-permission <name>[=<reason>], repeatable: the APK manifest's
+// <uses-permission>s (#1134), or an app bundle's usage descriptions (#1182).
 @property(nonatomic, readonly, nullable) NSArray<NSString*>* usesPermissions;
+// --emit-app (#1182): package a macOS / iOS executable as an .app bundle with a
+// generated Info.plist; --plist-merge files are merged into it (repeatable) and
+// --bundle-id names it.
+@property(nonatomic, readonly) BOOL emitApp;
+@property(nonatomic, readonly, nullable) NSArray<NSString*>* plistMerges;
+@property(nonatomic, readonly, nullable) NSString* bundleId;
 // --needed: extra DT_NEEDED sonames for the emitted android ELF. bionic
 // resolves a library's imports against its own local group plus the global
 // group, and does NOT honour RTLD_GLOBAL promotion of an already-loaded
