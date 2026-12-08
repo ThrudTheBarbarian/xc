@@ -9198,6 +9198,87 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
 // Each instance the class holds by value, its ancestors' included, set up as a
 // stack instance is: ivars zeroed, vtable seeded, its own members, then its
 // zero-argument init. The owner's init runs after.
+// One new instance's set-up: its vtable, its strong ivars zeroed (the
+// free-list heap hands back a REUSED block without clearing it, and the first
+// assignment to a strong ivar releases the old value, which must read null;
+// private:docs/bugs/008), its class id and the instances it holds by value.
+- (void)setUpNewInstance:(XTIRValue*)instance class:(XTIRClassInfo*)ci
+    {
+    [self emitVtableInitFor:instance class:ci];
+    if ([self classHasStrongPointerIvar:ci])
+        [self emitZeroInitIvarsFor:instance class:ci];
+    [self emitClassIdStampFor:instance class:ci];
+    [self setUpValueMembersAt:instance class:ci];
+    }
+
+// Does a new instance of ci need any set-up at all? A class with none keeps
+// `new C[n]` a bare allocation. As the port.
+- (BOOL)elementSetUpNeeded:(XTIRClassInfo*)ci
+    {
+    if (ci.needsVtable || ci.classId != 0 || [self classHasStrongPointerIvar:ci])
+        return YES;
+    for (NSString* name in [self stackIvarNamesOf:ci])
+        if ([self valueIvarClassFor:ci.ivarASTType[name]])
+            return YES;
+    return NO;
+    }
+
+// A new instance's set-up, or with a count (`new C[n]`) each element's, in a
+// loop (#1138): it used to set up element 0 only, so a virtual call on any
+// later element went through a null vtable. As the port's setUpElements.
+- (void)setUpNewInstances:(XTIRValue*)inst class:(XTIRClassInfo*)ci count:(nullable XTIRValue*)count
+    {
+    if (!count || ![self elementSetUpNeeded:ci])
+        {
+        [self setUpNewInstance:inst class:ci];
+        return;
+        }
+    XTIRValue* zero = [self constOfIR:0 type:count.type];
+    XTIRValue* one = [self constOfIR:1 type:count.type];
+    NSString* prefix = [NSString stringWithFormat:@"bb_%lu",
+                                                  (unsigned long)self.currentFunction.blocks.count];
+    XTIRBlock* loopB = [self addBlockWithName:[prefix stringByAppendingString:@"_newarr_loop"]];
+    XTIRBlock* bodyB = [self addBlockWithName:[prefix stringByAppendingString:@"_newarr_body"]];
+    XTIRBlock* exitB = [self addBlockWithName:[prefix stringByAppendingString:@"_newarr_exit"]];
+    XTIRBlock* pre = self.currentBlock;
+    [self emitTerminator:XTIROpBranch operands:@[ [XTIROperand blockWithRef:loopB] ]];
+    XTIRValueId ivid = [self.currentFunction allocateValueId];
+    XTIRDefSite* isite = [[XTIRDefSite alloc] initWithBlock:loopB insnIndex:0];
+    XTIRValue* idx = [[XTIRValue alloc] initWithValueId:ivid type:count.type defSite:isite];
+    [self.currentFunction registerValue:idx];
+
+    self.currentBlock = loopB;
+    XTIRValue* lt = [self allocateValueOfType:[XTIRType boolType] atSite:loopB];
+    [loopB appendInstruction:[[XTIRInsn alloc] initWithOpcode:XTIROpICmp
+                                                       result:lt
+                                                     operands:@[ [XTIROperand useWithValueId:idx.valueId],
+                                                                 [XTIROperand useWithValueId:count.valueId] ]
+                                                    predicate:XTIRICmpULT
+                                                       dbgLoc:nil]];
+    [self emitTerminator:XTIROpCondBranch
+                operands:@[ [XTIROperand useWithValueId:lt.valueId],
+                            [XTIROperand blockWithRef:bodyB],
+                            [XTIROperand blockWithRef:exitB] ]];
+
+    self.currentBlock = bodyB;
+    XTIRValue* elt = [self emitInsnOpcode:XTIROpElementAddr
+                                   result:ci.selfPtrType
+                                 operands:@[ [XTIROperand useWithValueId:inst.valueId],
+                                             [XTIROperand useWithValueId:idx.valueId] ]];
+    [self setUpNewInstance:elt class:ci];
+    XTIRValue* next = [self emitBinOp:XTIROpAdd type:count.type lhs:idx rhs:one];
+    XTIRBlock* latch = self.currentBlock;
+    [self emitTerminator:XTIROpBranch operands:@[ [XTIROperand blockWithRef:loopB] ]];
+    [loopB.phiNodes addObject:[[XTIRInsn alloc] initWithOpcode:XTIROpPhi
+                                                        result:idx
+                                                      operands:@[ [XTIROperand blockWithRef:pre],
+                                                                  [XTIROperand useWithValueId:zero.valueId],
+                                                                  [XTIROperand blockWithRef:latch],
+                                                                  [XTIROperand useWithValueId:next.valueId] ]
+                                                        dbgLoc:nil]];
+    self.currentBlock = exitB;
+    }
+
 - (void)setUpValueMembersAt:(XTIRValue*)addr class:(XTIRClassInfo*)ci
     {
     for (NSString* name in [self stackIvarNamesOf:ci])
@@ -11959,21 +12040,10 @@ static NSString* _Nullable primElemNameForType(XTType* t)
                                   resultType:resultIR];
         if (!instance)
             return nil;
-        // Set the vtable pointer before init runs (init may dispatch).
-        [self emitVtableInitFor:instance class:ci];
-        // Zero the strong-pointer ivars before init: the free-list heap
-        // hands back a REUSED block without clearing it, so a strong ivar
-        // can hold a dangling pointer from the slot's previous tenant. The
-        // first `inst.field = …` (in init or after) runs an ARC release-old
-        // on that field, which must read null — otherwise it frees an
-        // unrelated live object (private:docs/bugs/008). Stack instances already do
-        // this (emitZeroInitIvarsFor:); the heap path used to rely on the
-        // allocator zeroing, which the 6502 free-list allocator does not.
-        if ([self classHasStrongPointerIvar:ci])
-            [self emitZeroInitIvarsFor:instance class:ci];
-        // Stamp the RTTI class id so a later downcast can read the type.
-        [self emitClassIdStampFor:instance class:ci];
-        [self setUpValueMembersAt:instance class:ci];
+        // Set the vtable pointer before init runs (init may dispatch), and
+        // the rest of a new instance's set-up; `new C[n]` sets up every
+        // element (#1138).
+        [self setUpNewInstances:instance class:ci count:node.countExpr ? countVal : nil];
 
         // Resolve the init symbol, walking parents for an inherited
         // init (mirrors lowerMethodCallExpr:).
@@ -12056,17 +12126,9 @@ static NSString* _Nullable primElemNameForType(XTType* t)
                                 callConv:[XTIRCallConv standard]
                                argValues:args
                               resultType:resultIR];
-    [self emitVtableInitFor:instance class:ci];
-    // Zero strong-pointer ivars on the reused heap block (see the
-    // with-init path above and private:docs/bugs/008).
-    if (ci && [self classHasStrongPointerIvar:ci])
-        [self emitZeroInitIvarsFor:instance class:ci];
-    // Stamp the RTTI class id so a later downcast can read the type.
+    // A class instance's set-up; `new C[n]` sets up every element (#1138).
     if (ci)
-        {
-        [self emitClassIdStampFor:instance class:ci];
-        [self setUpValueMembersAt:instance class:ci];
-        }
+        [self setUpNewInstances:instance class:ci count:node.countExpr ? countVal : nil];
     // The block's header counts f4 ELEMENTS, so `.length` and the bounds
     // checks read n where the 64-bit targets' header has its count (8 bytes
     // at payload - 32, heapCount:'s); elsewhere the header keeps the byte

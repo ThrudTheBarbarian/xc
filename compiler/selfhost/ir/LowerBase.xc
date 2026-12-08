@@ -14048,15 +14048,11 @@ class ClassInfo
         _blk.add(call);
         _mem = nextMem;
 
-        stampInstanceIdentity(inst, ci);
-        // The allocator hands back a REUSED block without clearing it, so a
-        // strong ivar can hold a dangling pointer from the slot's previous
-        // tenant. The first assignment to it runs a release-of-old, which must
-        // read null — otherwise it frees an unrelated live object.
-        if (classHasStrongIvar(ci))
-            zeroInitIvars(inst, ci);
-        stampClassId(inst, ci);
-        setUpValueMembers(inst, ci);
+        // `new C[n]` sets up every element, not the first alone (#1138).
+        if (hasCount && elementSetUpNeeded(ci))
+            setUpElements(inst, ci, count);
+        else
+            setUpNewInstance(inst, ci);
         // The allocator does not run the constructor: an ivar read before init
         // would see whatever the block last held. An array of class
         // (`new C[n]`) runs none, as in the reference: it used to call init on
@@ -14069,6 +14065,92 @@ class ClassInfo
         // `new u16[N]` buffer is not ARC-managed and gets none of this.
         noteOwnedTemp(inst, n.ty());
         return inst;
+        }
+
+    // One new instance's set-up: its identity, its strong ivars zeroed, its
+    // class id and the instances it holds by value.
+    void setUpNewInstance(IRValue* inst, ClassInfo* ci)
+        {
+        stampInstanceIdentity(inst, ci);
+        // The allocator hands back a REUSED block without clearing it, so a
+        // strong ivar can hold a dangling pointer from the slot's previous
+        // tenant. The first assignment to it runs a release-of-old, which must
+        // read null — otherwise it frees an unrelated live object.
+        if (classHasStrongIvar(ci))
+            zeroInitIvars(inst, ci);
+        stampClassId(inst, ci);
+        setUpValueMembers(inst, ci);
+        }
+
+    // Does a new instance of ci need any set-up at all? A class with none
+    // keeps `new C[n]` a bare allocation.
+    bool elementSetUpNeeded(ClassInfo* ci)
+        {
+        if (ci.needsVtable() || ci.classId() != (u32)0 || classHasStrongIvar(ci))
+            return true;
+        Array* names = sortedByIvarIndex(ci);
+        for (u32 i = (u32)0; i < names.count(); i = i + (u32)1)
+            if (valueIvarClass((String*)ci.ivarType().get((Hashable*)names.get(i))) != 0)
+                return true;
+        return false;
+        }
+
+    // `new C[n]`: each of the n elements set up as one new instance, in a
+    // loop (#1138). It used to set up element 0 only, so a virtual call on
+    // any later element went through a null vtable.
+    void setUpElements(IRValue* inst, ClassInfo* ci, IRValue* count)
+        {
+        IRValue* zero = constOfIr((i64)0, count.ty());
+        IRValue* one = constOfIr((i64)1, count.ty());
+        String* prefix = blockPrefix();
+        String* ln = String.withString(prefix);
+        ln.appendCString("_newarr_loop");
+        String* bn = String.withString(prefix);
+        bn.appendCString("_newarr_body");
+        String* xn = String.withString(prefix);
+        xn.appendCString("_newarr_exit");
+        IRBlock* loopB = addBlock(ln);
+        IRBlock* bodyB = addBlock(bn);
+        IRBlock* exitB = addBlock(xn);
+        IRBlock* pre = _blk;
+        IRInsn* toLoop = IRInsn.with(String.withCString("Branch"));
+        toLoop.add(IROperand.block(loopB));
+        pre.setTerm(toLoop);
+        IRValue* idx = new IRValue(count.ty());
+
+        _blk = loopB;
+        IRInsn* c = IRInsn.with(String.withCString("ICmp"));
+        c.setRes(new IRValue(String.withCString("Bool")));
+        c.setPred(String.withCString("ULT"));
+        c.add(IROperand.useVal(idx));
+        c.add(IROperand.useVal(count));
+        _blk.add(c);
+        IRInsn* cb = IRInsn.with(String.withCString("CondBranch"));
+        cb.add(IROperand.useVal(c.res()));
+        cb.add(IROperand.block(bodyB));
+        cb.add(IROperand.block(exitB));
+        _blk.setTerm(cb);
+
+        _blk = bodyB;
+        Array* eops = new Array();
+        eops.add((Object*)IROperand.useVal(inst));
+        eops.add((Object*)IROperand.useVal(idx));
+        IRValue* elt = emit(String.withCString("ElementAddr"), ci.selfPtr(), eops);
+        setUpNewInstance(elt, ci);
+        IRValue* next = emitBin(String.withCString("Add"), count.ty(), idx, one);
+        IRInsn* back = IRInsn.with(String.withCString("Branch"));
+        back.add(IROperand.block(loopB));
+        IRBlock* latch = _blk;
+        latch.setTerm(back);
+
+        IRInsn* phi = IRInsn.with(String.withCString("Phi"));
+        phi.setRes(idx);
+        phi.add(IROperand.block(pre));
+        phi.add(IROperand.useVal(zero));
+        phi.add(IROperand.block(latch));
+        phi.add(IROperand.useVal(next));
+        loopB.addPhi(phi);
+        _blk = exitB;
         }
 
     // What the instance IS. A dispatching class says so with its vtable
