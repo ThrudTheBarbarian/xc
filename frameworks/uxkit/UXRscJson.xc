@@ -20,6 +20,7 @@ class UXRscJson : Object
     UXRscLayout* layout;
     Array<String>* errors; // "file:line: what"
     Array<String>* keep;   // strings the objects point into, kept alive with the doc
+    Array<Map>* formMaps;  // each form's JSON, for check --widths
 
     void init(void)
         {
@@ -29,6 +30,7 @@ class UXRscJson : Object
         layout = new UXRscLayout();
         errors = new Array();
         keep = new Array();
+        formMaps = new Array();
         }
 
     // ---- messages --------------------------------------------------------------------------------
@@ -243,6 +245,7 @@ class UXRscJson : Object
                 self.fail(src.lineOf((Object*)forms, i), (String*)0, (u8*)"a form is an object", (String*)0);
                 continue;
                 }
+            formMaps.add(f);
             self.compileForm(f);
             }
         return errors.count() == (u32)0;
@@ -1105,6 +1108,137 @@ class UXRscJson : Object
             return false;
             }
         return ja.equals(jb);
+        }
+    
+    // ---- check --widths: the forms at other widths ------------------------------------------------
+    // Each form, in its base layout and each theme, resolved at each width (its own height kept):
+    // sibling views that overlap, a view outside its parent, a view squeezed below its minimum.
+    // Messages go to `errors` ("file:line: at width W, theme: what").  Call after compile().
+    void checkWidths(Array<Number>* widths)
+        {
+        for (u32 f = (u32)0; f < formMaps.count() && f < (u32)doc.formCount(); f = f + (u32)1)
+            {
+            Map* fm = (Map* ?)formMaps.get(f);
+            UXRscForm* form = doc.formAt((i32)f);
+            Array* views = (Array* ?)fm.get(UXRscJson.S((u8*)"views"));
+            Map* themes = (Map* ?)fm.get(UXRscJson.S((u8*)"themes"));
+            i32 fh = UXRscLayout.isNum(fm.get(UXRscJson.S((u8*)"height"))) ? UXRscLayout.num(fm.get(UXRscJson.S((u8*)"height"))) : (i32)360;
+            if (views == (Array*)0)
+                {
+                continue;
+                }
+            for (i32 v = (i32)0; v < form.variantCount(); v = v + (i32)1)
+                {
+                UXRscVariant* var = form.variantAt(v);
+                Map* over = (Map*)0;
+                String* tname = UXRscJson.S((u8*)"base");
+                if (v > (i32)0 && themes != (Map*)0)
+                    {
+                    tname = UXRscJson.themeName(var.klass, var.orient);
+                    over = (Map* ?)themes.get(tname);
+                    }
+                i32 fw = var.tree.root.w;
+                for (u32 k = (u32)0; k < widths.count(); k = k + (u32)1)
+                    {
+                    i32 w = (i32)((Number* ?)widths.get(k)).asI64();
+                    u32 before = errors.count();
+                    var.tree.root.w = w;
+                    self.place(var.tree.root, views, over, w, fh, tname);
+                    // the resolver's own errors were reported by compile(); keep only what this finds
+                    while (errors.count() > before)
+                        {
+                        errors.removeLast();
+                        }
+                    self.inspect(var.tree.root, views, over, w, tname);
+                    }
+                // back to the form's own width, so what is written is what compile made
+                var.tree.root.w = fw;
+                u32 keepErr = errors.count();
+                self.place(var.tree.root, views, over, fw, fh, tname);
+                while (errors.count() > keepErr)
+                    {
+                    errors.removeLast();
+                    }
+                }
+            }
+        }
+    void inspect(UXRscObject* parent, Array* views, Map* over, i32 width, String* theme)
+        {
+        i32 n = parent.childCount();
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            UXRscObject* a = parent.childAt(i);
+            Map* va = self.findView(views, String.withCString(a.name != (u8*)0 ? a.name : (u8*)""));
+            Map* ma = va != (Map*)0 ? UXRscJson.merged(va, over != (Map*)0 ? (Map* ?)over.get(String.withCString(a.name)) : (Map*)0) : (Map*)0;
+            bool hidden = ma != (Map*)0 && UXRscLayout.isTrue(ma.get(UXRscJson.S((u8*)"hidden")));
+            if (hidden)
+                {
+                continue;
+                }
+            u32 line = va != (Map*)0 ? src.line((Object*)va) : (u32)0;
+            if (a.x < (i32)0 || a.y < (i32)0 || a.x + a.w > parent.w || a.y + a.h > parent.h)
+                {
+                self.widthFail(line, width, theme, a, (u8*)"falls outside its parent", (UXRscObject*)0, (i32)0);
+                }
+            if (ma != (Map*)0)
+                {
+                Object* mw = ma.get(UXRscJson.S((u8*)"minWidth"));
+                Object* mh = ma.get(UXRscJson.S((u8*)"minHeight"));
+                if ((UXRscLayout.isNum(mw) && a.w < UXRscLayout.num(mw)) || (UXRscLayout.isNum(mh) && a.h < UXRscLayout.num(mh)))
+                    {
+                    self.widthFail(line, width, theme, a, (u8*)"is squeezed below its minimum", (UXRscObject*)0, (i32)0);
+                    }
+                }
+            if (a.w <= (i32)0 || a.h <= (i32)0)
+                {
+                self.widthFail(line, width, theme, a, (u8*)"has no room (zero or negative size)", (UXRscObject*)0, (i32)0);
+                }
+            for (i32 j = i + (i32)1; j < n; j = j + (i32)1)
+                {
+                UXRscObject* b = parent.childAt(j);
+                Map* vb = self.findView(views, String.withCString(b.name != (u8*)0 ? b.name : (u8*)""));
+                Map* mb = vb != (Map*)0 ? UXRscJson.merged(vb, over != (Map*)0 ? (Map* ?)over.get(String.withCString(b.name)) : (Map*)0) : (Map*)0;
+                if (mb != (Map*)0 && UXRscLayout.isTrue(mb.get(UXRscJson.S((u8*)"hidden"))))
+                    {
+                    continue;
+                    }
+                i32 ox = (a.x + a.w < b.x + b.w ? a.x + a.w : b.x + b.w) - (a.x > b.x ? a.x : b.x);
+                i32 oy = (a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h) - (a.y > b.y ? a.y : b.y);
+                if (ox > (i32)0 && oy > (i32)0)
+                    {
+                    self.widthFail(line, width, theme, a, (u8*)"overlaps", b, ox * (i32)65536 + oy);
+                    }
+                }
+            if (a.childCount() > (i32)0)
+                {
+                self.inspect(a, views, over, width, theme);
+                }
+            }
+        }
+    void widthFail(u32 line, i32 width, String* theme, UXRscObject* a, u8* what, UXRscObject* b, i32 by)
+        {
+        String* e = path.copy();
+        e.appendCString(":");
+        e.append(String.withU32(line));
+        e.appendCString(": at width ");
+        e.append(String.withI64((i64)width));
+        e.appendCString(", ");
+        e.append(theme);
+        e.appendCString(": ");
+        e.appendCString(a.name != (u8*)0 ? a.name : (u8*)"?");
+        e.appendCString(" ");
+        e.appendCString(what);
+        if (b != (UXRscObject*)0)
+            {
+            e.appendCString(" ");
+            e.appendCString(b.name != (u8*)0 ? b.name : (u8*)"?");
+            e.appendCString(" by ");
+            e.append(String.withI64((i64)(by / (i32)65536)));
+            e.appendCString(" x ");
+            e.append(String.withI64((i64)(by % (i32)65536)));
+            e.appendCString(" px");
+            }
+        errors.add(e);
         }
     }
 

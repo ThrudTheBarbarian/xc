@@ -159,6 +159,26 @@ void main(i32 argc, u8** argv)
     ck(hasError(e4, (u8*)"t.json:2: no theme (desktop, tablet, phone"), "an unknown theme");
     UXRscJson* e5 = compileText((u8*)"{ \"uxrsc\": 1,\n \"forms\": [ { \"form\": \"F\", \"views\": [ { \"id\": \"a\", } ] ");
     ck(e5.errors.count() == (u32)1 && hasError(e5, (u8*)"t.json: bad JSON at line 2"), "bad JSON: the line");
+    // check --widths: two buttons that meet when the window is narrow
+    UXRscJson* w1 = compileText((u8*)"{ \"uxrsc\": 1, \"forms\": [ { \"form\": \"Bar\", \"width\": 800, \"height\": 100, \"views\": [\n { \"id\": \"ok\", \"class\": \"UXButton\", \"left\": 20, \"width\": 200, \"top\": 10 },\n { \"id\": \"cancel\", \"class\": \"UXButton\", \"right\": 20, \"width\": 200, \"top\": 10 },\n { \"id\": \"panel\", \"top\": 50, \"left\": 20, \"right\": 20, \"height\": 40, \"minWidth\": 400 } ] } ] }");
+    ck(w1.errors.count() == (u32)0, "a bar of two buttons compiles at its own width");
+    Array<Number>* ws = new Array();
+    ws.add(Number.withI64((i64)320));
+    ws.add(Number.withI64((i64)800));
+    w1.checkWidths(ws);
+    ck(hasError(w1, (u8*)"t.json:2: at width 320, base: ok overlaps cancel by 120 x 28 px"), "at 320 the buttons overlap: the line, the width, by how much across and down");
+    ck(hasError(w1, (u8*)"t.json:4: at width 320, base: panel falls outside its parent"), "...and the panel, held at its minimum width, spills out of the window");
+    bool at800 = false;
+    for (u32 i = (u32)0; i < w1.errors.count(); i = i + (u32)1)
+        {
+        at800 = at800 || ((String*)w1.errors.get(i)).contains(String.withCString("at width 800"));
+        }
+    ck(!at800, "at 800 nothing is wrong");
+    UXRscObject* okObj = named(w1.doc.formAt((i32)0).variantAt((i32)0).tree.root, (u8*)"ok");
+    UXRscObject* cancelObj = named(w1.doc.formAt((i32)0).variantAt((i32)0).tree.root, (u8*)"cancel");
+    ck(w1.doc.formAt((i32)0).variantAt((i32)0).tree.root.w == (i32)800 && cancelObj != (UXRscObject*)0 && cancelObj.x == (i32)580 && okObj.x == (i32)20,
+       "after the check, the form is back at its own width (what compile writes)");
+
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: uxrsc compiles JSON forms\n");
