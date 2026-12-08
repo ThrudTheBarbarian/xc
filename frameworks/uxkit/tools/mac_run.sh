@@ -60,7 +60,10 @@ ux_mac_run() {
         _run="$_run & p=\$!; (sleep $_secs; kill \$p 2>/dev/null) & w=\$!; wait \$p; r=\$?; kill \$w 2>/dev/null; exit \$r"
     fi
     _rc=0
-    ssh -o BatchMode=yes "$UX_MAC_GUI_HOST" "cd $_rdir && touch .ux_mac_run && sleep 1 && $_run" || _rc=$?
+    # The GUI Mac's display awake for the run (and woken if it slept): with it asleep the display link
+    # stops (appkit-pacing) and clicks do not route (appkit-scrollclick).  caffeinate -w holds the
+    # assertion for as long as the run's shell lives, and changes nothing in the Mac's own settings.
+    ssh -o BatchMode=yes "$UX_MAC_GUI_HOST" "cd $_rdir && touch .ux_mac_run && { caffeinate -du -w \$\$ >/dev/null 2>&1 & } && sleep 1 && $_run" || _rc=$?
     # only what the program wrote: the rest is already here, and may have changed here since
     ssh -o BatchMode=yes "$UX_MAC_GUI_HOST" "cd $_rdir && find . -type f -newer .ux_mac_run | tar cf - -T -" 2>/dev/null |
         (cd "$_dir" && tar xf - 2>/dev/null) || true
