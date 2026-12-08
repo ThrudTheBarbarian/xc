@@ -299,8 +299,11 @@
       const v = xccEnvValue(cdec.decode(mem8().subarray(p, p + n)));
       if (v !== undefined) mem8().set(new TextEncoder().encode(v), dst);
     },
+    // clock 0 is CLOCK_REALTIME (Date.xc: the wall clock, from the page's time origin); any other the
+    // monotonic one (MonotonicClock.xc)
     clock_gettime: (clk, ts) => {
-      const ns = BigInt(Math.round(performance.now() * 1e6));
+      const ms = clk === 0 ? performance.timeOrigin + performance.now() : performance.now();
+      const ns = BigInt(Math.round(ms * 1e6));
       const dv = new DataView(XCC.memory.buffer);
       dv.setBigInt64(ts, ns / 1000000000n, true);
       dv.setBigInt64(ts + 8, ns % 1000000000n, true);
@@ -1088,7 +1091,9 @@
       return 0;
     };
     e.clock_gettime = (clk, ts) => {
-      const ns = BigInt(Math.round(performance.now() * 1e6));
+      // clock 0 is CLOCK_REALTIME (Date.xc), any other the monotonic one
+      const ms = clk === 0 ? performance.timeOrigin + performance.now() : performance.now();
+      const ns = BigInt(Math.round(ms * 1e6));
       const dv = new DataView(P.inst.exports.memory.buffer);
       dv.setBigInt64(ts, ns / 1000000000n, true);
       dv.setBigInt64(ts + 8, ns % 1000000000n, true);
