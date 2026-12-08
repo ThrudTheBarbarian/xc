@@ -57,6 +57,8 @@ with the same parser.
 
 **Writing** · [stringify](#stringify) · [stringifyPretty](#stringifypretty) · [data](#data)
 
+**Documents people edit** · [JSONSource](#jsonsource) · [JSONSource.parse](#jsonsourceparse) · [lines](#lines) · [comments](#comments) · [JSONSource.stringify](#jsonsourcestringify)
+
 **Errors** · [JSONError](#jsonerror)
 
 ---
@@ -117,6 +119,99 @@ The compact text as UTF-8 bytes.
 
 [↑ Topics](#topics)
 
+## Documents people edit
+
+### JSONSource
+```c
+class JSONSource
+Object* value(void)
+```
+JSON that people and programs both edit: a settings file, a form description.
+It reads what `parse` reads, plus `//` and `/* */` comments and a comma before
+`]` or `}`. It keeps the line of every item, so a program can say where a
+problem is, and it keeps the comments, so writing the document back after a
+change does not lose them. `value` is what `parse` would have returned.
+
+```c
+JSONSource* src = JSONSource.parse(text);
+Map* form = (Map*)src.value();
+if (form.get(String.withCString("views")) == 0)
+    Stdio.printf("line %u: no views\n", src.line((Object*)form));
+form.set(String.withCString("title"), (Object*)String.withCString("Pairing"));
+Files.writeText(path, src.stringify((Object*)form));   // the comments are still there
+```
+
+A key that appears twice in one object is an error here, not the last value
+winning: in a file people edit it is almost always a mistake.
+
+### JSONSource.parse
+```c
+static JSONSource* parse(String* text) throws
+static JSONSource* parseData(Data* data) throws
+```
+Read `text`, or UTF-8 bytes. Errors give the line, as in
+`bad JSON at line 3: expected a value`.
+
+### lines
+```c
+u32 line(Object* container)
+u32 lineOf(Object* container, u32 index)
+u32 lineOfKey(Map* m, String* key)
+```
+Where a `Map` or `Array` from `value` starts, where its item at `index` is, and
+where a `Map`'s member is: 1-based, and for a member the line its key is on.
+`0` for a container that was not read from this source, or an index or key it
+did not have.
+
+### comments
+```c
+String* commentAtStart(void)
+String* commentBefore(Object* container, u32 index)
+String* commentBeforeKey(Map* m, String* key)
+String* commentAtEnd(Object* container)
+```
+The comments before the document, before an item, before a member, and after a
+container's last item. Each is the comment text as written, `//` or `/* */`
+included, several comments one to a line; `""` for none. The later lines of a
+`/* */` comment are kept relative to the column it starts in.
+
+### JSONSource.stringify
+```c
+String* stringify(Object* v) throws
+```
+`v` written as [`stringifyPretty`](#stringifypretty) writes it, with the
+comments this source read put back: a `Map`'s before the member they were
+before, wherever it is now; an `Array`'s by position. `Map`s and `Array`s made
+after reading have none. Writing what this wrote, read again, gives the same
+text. Numbers come back in JSON's shortest form, so `0.50` is written `0.5`.
+
+```c
+// the form
+{
+  /* the views,
+     top to bottom */
+  "views": [
+    { "id": "title" }
+  ]
+}
+```
+is written back as
+
+```c
+// the form
+{
+  /* the views,
+     top to bottom */
+  "views": [
+    {
+      "id": "title"
+    }
+  ]
+}
+```
+
+[↑ Topics](#topics)
+
 ## Errors
 
 ### JSONError
@@ -125,7 +220,8 @@ class JSONError <Error>
 String* message(void)
 ```
 What the methods throw. A parse error gives the byte offset where reading
-stopped, as in `bad JSON at byte 4: unterminated array`; a write error names
+stopped, as in `bad JSON at byte 4: unterminated array` (a `JSONSource` error
+gives the line instead); a write error names
 what could not be written, as in `JSON: a Set cannot be written as JSON`.
 
 [↑ Topics](#topics)
