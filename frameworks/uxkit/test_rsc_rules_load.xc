@@ -175,6 +175,31 @@ void main(void)
     Stdio.printf("  (shown: strip %d,%d %dx%d hidden %d, subject y %d)\n", (i32)s1.x, (i32)s1.y, (i32)s1.w, (i32)s1.h, strip.isHidden() ? 1 : 0, (i32)j1.y);
     ck(!strip.isHidden() && (i32)s1.w == (i32)460 && (i32)s1.h == (i32)46, "shown and relaid out, it has its size");
     ck((i32)j1.y >= (i32)s1.y + (i32)46, "what follows moves below it");
+    // wrapped text inside a column stack: the label gets its lines, the stack grows to hold them
+    UXRscJson* c4 = new UXRscJson();
+    ck(c4.compile(String.withCString("{ \"uxrsc\": 1, \"forms\": [ { \"form\": \"Restore\", \"owner\": \"PairingController\", \"width\": 480, \"height\": 300, \"views\": [\n"
+                                     "  { \"id\": \"col\", \"class\": \"UXStack\", \"axis\": \"column\", \"top\": 20, \"left\": 24, \"right\": 24, \"views\": [\n"
+                                     "    { \"id\": \"go\", \"class\": \"UXButton\", \"text\": \"Restore\" },\n"
+                                     "    { \"id\": \"why\", \"class\": \"UXLabel\", \"style\": \"caption\", \"wrap\": true,\n"
+                                     "      \"text\": \"Type the twelve words of your recovery phrase, in order, separated by spaces. Nothing you type here leaves this device.\" } ] },\n"
+                                     "  { \"id\": \"after\", \"class\": \"UXLabel\", \"text\": \"Below\", \"below\": \"col\", \"left\": 24 } ] } ] }"),
+                  String.withCString("restore.rsc.json")),
+       "a form with wrapped text in a column stack compiles");
+    Data* b4 = UXRscWriter.write(c4.doc);
+    UXRscInstance* si = UXRsc.loadDocAs(UXRscReader.read(b4.bytes(), (i32)b4.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE,
+                                        (UXDesignable*)new PairingController(), (UXView*)0);
+    UXView* col = viewNamed(si, (u8*)"col");
+    UXView* why = viewNamed(si, (u8*)"why");
+    UXView* after = viewNamed(si, (u8*)"after");
+    UXRect cf = col.frame();
+    UXRect wf = why.frame();
+    UXRect af = after.frame();
+    i32 cl = UXLabel.lineHeight(UXLabel.textSize((i32)UX_TEXT_CAPTION, false));
+    Stdio.printf("  (stack %d,%d %dx%d; wrapped label %dx%d (a line %d); below at y %d)\n", (i32)cf.x, (i32)cf.y, (i32)cf.w, (i32)cf.h, (i32)wf.w,
+                 (i32)wf.h, cl, (i32)af.y);
+    ck((i32)wf.w == (i32)432 && (i32)wf.h >= cl * (i32)2, "wrapped text in a column stack gets its lines at the stack's width");
+    ck((i32)cf.h >= (i32)wf.y + (i32)wf.h, "...the stack grows to hold them");
+    ck((i32)af.y >= (i32)cf.y + (i32)cf.h, "...and what is below the stack goes below all of it");
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: JSON forms laid out at load\n");

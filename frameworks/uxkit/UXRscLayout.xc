@@ -21,6 +21,8 @@ class UXRscLayoutItem : Object
     callback heightForWidth i32(UXRscLayoutItem* it, i32 w); // wrapped text: its height at a width; 0 = natH
     String* text;    // its text, for heightForWidth (the loader sets both for a "wrap" view)
     i32 textStyle;   // a label's UX_TEXT_ style, for heightForWidth (0: body)
+    i32 stackGap;    // a column stack's spacing and padding, kept by measure for its heightForWidth
+    i32 stackPad;
     Array<UXRscLayoutItem>* children;
     // the result, relative to the parent
     i32 x;
@@ -271,6 +273,49 @@ class UXRscLayout : Object
             }
         it.natW = (row ? along : across) + (i32)2 * pad;
         it.natH = (row ? across : along) + (i32)2 * pad;
+        // a column holding wrapped text is as tall as its children at the width it gets
+        it.stackGap = gap;
+        it.stackPad = pad;
+        if (!row)
+            {
+            for (u32 i = (u32)0; i < it.children.count(); i = i + (u32)1)
+                {
+                UXRscLayoutItem* c = (UXRscLayoutItem* ?)it.children.get(i);
+                if (!c.hidden && UXRscLayout.wrapsAtWidth(c))
+                    {
+                    it.heightForWidth = &uxRscStackHeight;
+                    break;
+                    }
+                }
+            }
+        }
+    // A child whose height depends on its width (wrapped text, or a column holding some).
+    static bool wrapsAtWidth(UXRscLayoutItem* c)
+        {
+        callback hf i32(UXRscLayoutItem * it, i32 w) = c.heightForWidth;
+        if (!hf) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            return false;
+            }
+        return !UXRscLayout.isNum(UXRscLayout.rule(c, (u8*)"height"));
+        }
+    // A child's height at width w: its own heightForWidth when it wraps, else its fixed or natural one.
+    static i32 heightAt(UXRscLayoutItem* c, i32 w)
+        {
+        if (UXRscLayout.wrapsAtWidth(c))
+            {
+            callback hf i32(UXRscLayoutItem * it, i32 w) = c.heightForWidth;
+            if (hf)
+                {
+                i32 hh = hf(c, w);
+                if (hh > (i32)0)
+                    {
+                    return hh;
+                    }
+                }
+            }
+        Object* v = UXRscLayout.rule(c, (u8*)"height");
+        return UXRscLayout.isNum(v) ? UXRscLayout.num(v) : c.natH;
         }
     i32 fixedOr(UXRscLayoutItem* it, u8* key, i32 dflt)
         {
@@ -628,8 +673,10 @@ class UXRscLayout : Object
                 size = extent;
                 }
             }
-        // wrapped text: its height at the width it got
-        if (!horiz && !explicit && !(hasN && hasF) && UXRscLayout.isTrue(UXRscLayout.rule(it, (u8*)"wrap")))
+        // wrapped text (or a column stack holding some): its height at the width it got
+        bool wrapped = UXRscLayout.isTrue(UXRscLayout.rule(it, (u8*)"wrap")) ||
+                       (it.cls.equals(String.withCString("UXStack")) && UXRscLayout.wrapsAtWidth(it));
+        if (!horiz && !explicit && !(hasN && hasF) && wrapped)
             {
             callback hf i32(UXRscLayoutItem * it, i32 w) = it.heightForWidth;
             if (hf)
@@ -752,6 +799,12 @@ class UXRscLayout : Object
             {
             UXRscLayoutItem* c = (UXRscLayoutItem* ?)shown.get((u32)i);
             sizes[i] = row ? self.fixedOr(c, (u8*)"width", c.natW) : self.fixedOr(c, (u8*)"height", c.natH);
+            if (!row && UXRscLayout.wrapsAtWidth(c))
+                {
+                // wrapped text in a column: its height at the width the column gives it
+                bool fillAcross = align == (String*)0 || align.equals(String.withCString("fill"));
+                sizes[i] = UXRscLayout.heightAt(c, fillAcross ? across : self.fixedOr(c, (u8*)"width", c.natW));
+                }
             used = used + sizes[i];
             if (UXRscLayout.isTrue(UXRscLayout.rule(c, (u8*)"grow")))
                 {
@@ -1111,3 +1164,26 @@ class UXRscLayout : Object
         }
     }
 
+// A column stack's height at width w: its children's at the width each gets (wrapped text broken to
+// it), with the spacing between them and the padding round them.
+i32 uxRscStackHeight(UXRscLayoutItem* st, i32 w)
+    {
+    i32 inner = w - (i32)2 * st.stackPad;
+    i32 total = (i32)0;
+    i32 shown = (i32)0;
+    for (u32 i = (u32)0; i < st.children.count(); i = i + (u32)1)
+        {
+        UXRscLayoutItem* c = (UXRscLayoutItem* ?)st.children.get(i);
+        if (c.hidden)
+            {
+            continue;
+            }
+        total = total + UXRscLayout.heightAt(c, inner);
+        shown = shown + (i32)1;
+        }
+    if (shown > (i32)1)
+        {
+        total = total + st.stackGap * (shown - (i32)1);
+        }
+    return total + (i32)2 * st.stackPad;
+    }
