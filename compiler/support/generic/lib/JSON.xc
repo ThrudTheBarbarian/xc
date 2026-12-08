@@ -796,16 +796,23 @@ void _json_appendDouble(String* out, double v, bool single)
 
 enum _JSONKind = {JK_NULL, JK_FALSE, JK_TRUE, JK_NUMBER, JK_STRING, JK_ARRAY, JK_OBJECT};
 
+// What a lenient read (JSONSource) keeps beside a node, so a plain parse's
+// nodes carry one pointer for it and nothing else.
+class _JSONSrc
+    {
+    u32 line;         // where the value starts (1-based); an object member's: where its key starts
+    Array* notes;     // the comments before each item (String, "" for none), parallel to the node's items
+    String* endNote;  // the comments after the last item, before the close
+    String* leadNote; // the document's root: the comments before it
+    }
+
 class _JSONNode
     {
     u8 kind;        // a _JSONKind
     String* text;   // a string's value, or a number's text
     Array* items;   // an array's elements, or an object's values
     Array* keys;    // an object's keys (String), parallel to items
-    u32 line;       // where the value starts (1-based); an object member's: where its key starts
-    Array* notes;   // lenient reading: the comments before each item (String, "" for none), parallel to items
-    String* endNote; // lenient reading: the comments after the last item, before the close
-    String* leadNote; // lenient reading, the document's root: the comments before it
+    _JSONSrc* src;  // lenient reading only (JSONSource): its line and comments; 0 otherwise
 
     // The value under `key` in an object node, or null. With `dollar`, the key
     // is matched with one extra '$' in front (the escaped form of a user key
@@ -916,8 +923,8 @@ class _JSONReader
         _ws();
         String* lead = _lenient ? _take() : (String*)0;
         _JSONNode* v = _value();
-        if (v != 0)
-            v.leadNote = lead;
+        if (v != 0 && _lenient)
+            v.src.leadNote = lead;
         if (_error != 0)
             return (_JSONNode*)0;
         _ws();
@@ -949,13 +956,31 @@ class _JSONReader
 
     void _ws(void)
         {
+        if (_lenient)
+            {
+            _wsLenient();
+            return;
+            }
+        u8* p = _p;
+        while (_i < _n)
+            {
+            u8 c = p[_i];
+            if (c != (u8)' ' && c != (u8)'\t' && c != (u8)'\n' && c != (u8)'\r')
+                return;
+            _i = _i + (u32)1;
+            }
+        }
+
+    // _ws for JSONSource: counts lines, and reads comments into _pending.
+    void _wsLenient(void)
+        {
         u8* p = _p;
         while (_i < _n)
             {
             u8 c = p[_i];
             if (c == (u8)'\n')
                 _line = _line + (u32)1;
-            else if (_lenient && c == (u8)'/' && _i + (u32)1 < _n && (p[_i + (u32)1] == (u8)'/' || p[_i + (u32)1] == (u8)'*'))
+            else if (c == (u8)'/' && _i + (u32)1 < _n && (p[_i + (u32)1] == (u8)'/' || p[_i + (u32)1] == (u8)'*'))
                 {
                 _comment();
                 if (_error != 0)
@@ -1054,7 +1079,11 @@ class _JSONReader
         {
         _JSONNode* n = new _JSONNode();
         n.kind = (u8)kind;
-        n.line = _line;
+        if (_lenient)
+            {
+            n.src = new _JSONSrc();
+            n.src.line = _line;
+            }
         return n;
         }
 
@@ -1267,14 +1296,14 @@ class _JSONReader
         _JSONNode* a = _node(JK_ARRAY);
         a.items = new Array();
         if (_lenient)
-            a.notes = new Array();
+            a.src.notes = new Array();
         _i = _i + (u32)1;
         _ws();
         u8* p = _p;
         if (_i < _n && p[_i] == (u8)']')
             {
             if (_lenient)
-                a.endNote = _take();
+                a.src.endNote = _take();
             _i = _i + (u32)1;
             _depth = _depth - (u32)1;
             return a;
@@ -1287,11 +1316,11 @@ class _JSONReader
                 String* note = _take();
                 if (_i < _n && p[_i] == (u8)']' && a.items.count() > (u32)0)
                     {
-                    a.endNote = note; // after a trailing comma
+                    a.src.endNote = note; // after a trailing comma
                     _i = _i + (u32)1;
                     break;
                     }
-                a.notes.add(note);
+                a.src.notes.add(note);
                 }
             _JSONNode* v = _value();
             if (_error != 0)
@@ -1308,7 +1337,7 @@ class _JSONReader
             if (c == (u8)']')
                 {
                 if (_lenient)
-                    a.endNote = _take();
+                    a.src.endNote = _take();
                 break;
                 }
             if (c != (u8)',')
@@ -1334,14 +1363,14 @@ class _JSONReader
         o.items = new Array();
         o.keys = new Array();
         if (_lenient)
-            o.notes = new Array();
+            o.src.notes = new Array();
         _i = _i + (u32)1;
         _ws();
         u8* p = _p;
         if (_i < _n && p[_i] == (u8)'}')
             {
             if (_lenient)
-                o.endNote = _take();
+                o.src.endNote = _take();
             _i = _i + (u32)1;
             _depth = _depth - (u32)1;
             return o;
@@ -1355,7 +1384,7 @@ class _JSONReader
                 note = _take();
                 if (_i < _n && p[_i] == (u8)'}' && o.items.count() > (u32)0)
                     {
-                    o.endNote = note; // after a trailing comma
+                    o.src.endNote = note; // after a trailing comma
                     _i = _i + (u32)1;
                     break;
                     }
@@ -1387,11 +1416,13 @@ class _JSONReader
             _JSONNode* v = _value();
             if (_error != 0)
                 return (_JSONNode*)0;
-            v.line = keyLine;
             o.keys.add(k);
             o.items.add(v);
             if (_lenient)
-                o.notes.add(note);
+                {
+                v.src.line = keyLine;
+                o.src.notes.add(note);
+                }
             _ws();
             if (_i >= _n)
                 {
@@ -1403,7 +1434,7 @@ class _JSONReader
             if (c == (u8)'}')
                 {
                 if (_lenient)
-                    o.endNote = _take();
+                    o.src.endNote = _take();
                 break;
                 }
             if (c != (u8)',')
@@ -1854,7 +1885,7 @@ class JSONSource
     u32 line(Object* container)
         {
         _JSONNode* node = _nodeOf(container);
-        return node != 0 ? node.line : (u32)0;
+        return node != 0 ? node.src.line : (u32)0;
         }
 
     // The line of a container's item at `index` as read (a member: its key's); 0 when unknown.
@@ -1863,7 +1894,7 @@ class JSONSource
         _JSONNode* node = _nodeOf(container);
         if (node == 0 || index >= node.items.count())
             return (u32)0;
-        return ((_JSONNode*)node.items.get(index)).line;
+        return ((_JSONNode*)node.items.get(index)).src.line;
         }
 
     // The line of a Map's member `key` as read; 0 when unknown.
@@ -1871,16 +1902,16 @@ class JSONSource
         {
         _JSONNode* node = _nodeOf((Object*)m);
         i32 at = JSONSource._keyIndex(node, key);
-        return at >= (i32)0 ? ((_JSONNode*)node.items.get((u32)at)).line : (u32)0;
+        return at >= (i32)0 ? ((_JSONNode*)node.items.get((u32)at)).src.line : (u32)0;
         }
 
     // The comments before a container's item at `index` as read, one comment a line; "" for none.
     String* commentBefore(Object* container, u32 index)
         {
         _JSONNode* node = _nodeOf(container);
-        if (node == 0 || node.notes == 0 || index >= node.notes.count())
+        if (node == 0 || node.src.notes == 0 || index >= node.src.notes.count())
             return String.withCString("");
-        return (String*)node.notes.get(index);
+        return (String*)node.src.notes.get(index);
         }
 
     // The comments before a Map's member `key` as read; "" for none.
@@ -1888,27 +1919,27 @@ class JSONSource
         {
         _JSONNode* node = _nodeOf((Object*)m);
         i32 at = JSONSource._keyIndex(node, key);
-        if (at < (i32)0 || node.notes == 0)
+        if (at < (i32)0 || node.src.notes == 0)
             return String.withCString("");
-        return (String*)node.notes.get((u32)at);
+        return (String*)node.src.notes.get((u32)at);
         }
 
     // The comments before the whole document; "" for none.
     String* commentAtStart(void)
         {
         _JSONNode* node = _nodeOf(_value);
-        if (node == 0 || node.leadNote == 0)
+        if (node == 0 || node.src.leadNote == 0)
             return String.withCString("");
-        return node.leadNote;
+        return node.src.leadNote;
         }
 
     // The comments after a container's last item, before its close; "" for none.
     String* commentAtEnd(Object* container)
         {
         _JSONNode* node = _nodeOf(container);
-        if (node == 0 || node.endNote == 0)
+        if (node == 0 || node.src.endNote == 0)
             return String.withCString("");
-        return node.endNote;
+        return node.src.endNote;
         }
 
     static i32 _keyIndex(_JSONNode* node, String* key)
