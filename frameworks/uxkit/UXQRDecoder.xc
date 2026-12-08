@@ -165,8 +165,10 @@ class UXQRDecoder : Object
             return false;
             }
         f64 m = (f64)total / (f64)7;
-        f64 tol = m * (f64)0.7;
-        return UXQRDecoder.near((f64)r[0], m, tol) && UXQRDecoder.near((f64)r[1], m, tol) && UXQRDecoder.near((f64)r[2], m * (f64)3, tol * (f64)2.5) &&
+        // half a module either way for the 1-runs, a module and a half for the 3-run: looser lets a
+        // checked pattern's 1:1:1:1:1 through (a tiled floor, a shirt behind the code)
+        f64 tol = m * (f64)0.5;
+        return UXQRDecoder.near((f64)r[0], m, tol) && UXQRDecoder.near((f64)r[1], m, tol) && UXQRDecoder.near((f64)r[2], m * (f64)3, tol * (f64)3) &&
                UXQRDecoder.near((f64)r[3], m, tol) && UXQRDecoder.near((f64)r[4], m, tol);
         }
     static bool near(f64 a, f64 b, f64 tol)
@@ -231,6 +233,59 @@ class UXQRDecoder : Object
         centre[0] = (f64)(r[2]) / (f64)2 - (f64)back;
         return (f64)(r[0] + r[1] + r[2] + r[3] + r[4]);
         }
+    // The runs from (cx, cy) up-left and down-right: dark, light, dark each way, 1:1:3:1:1 with the
+    // diagonal's longer modules.
+    bool diagonalOK(f64 cx, f64 cy)
+        {
+        i32 x = (i32)cx;
+        i32 y = (i32)cy;
+        i32 r[5];
+        for (i32 k = (i32)0; k < (i32)5; k = k + (i32)1)
+            {
+            r[k] = (i32)0;
+            }
+        i32 i = (i32)0;
+        while (self.dark(x - i, y - i) && i < (i32)1000)
+            {
+            r[2] = r[2] + (i32)1;
+            i = i + (i32)1;
+            }
+        while (!self.dark(x - i, y - i) && x - i >= (i32)0 && y - i >= (i32)0 && r[1] < (i32)1000)
+            {
+            r[1] = r[1] + (i32)1;
+            i = i + (i32)1;
+            }
+        while (self.dark(x - i, y - i) && r[0] < (i32)1000)
+            {
+            r[0] = r[0] + (i32)1;
+            i = i + (i32)1;
+            }
+        i = (i32)1;
+        while (self.dark(x + i, y + i) && i < (i32)1000)
+            {
+            r[2] = r[2] + (i32)1;
+            i = i + (i32)1;
+            }
+        while (!self.dark(x + i, y + i) && x + i < w && y + i < h && r[3] < (i32)1000)
+            {
+            r[3] = r[3] + (i32)1;
+            i = i + (i32)1;
+            }
+        while (self.dark(x + i, y + i) && r[4] < (i32)1000)
+            {
+            r[4] = r[4] + (i32)1;
+            i = i + (i32)1;
+            }
+        // looser than across: a turned code's diagonal runs are uneven
+        i32 total = r[0] + r[1] + r[2] + r[3] + r[4];
+        if (total < (i32)7 || r[0] == (i32)0 || r[4] == (i32)0)
+            {
+            return false;
+            }
+        f64 m = (f64)total / (f64)7;
+        return UXQRDecoder.near((f64)r[0], m, m) && UXQRDecoder.near((f64)r[1], m, m) && UXQRDecoder.near((f64)r[2], m * (f64)3, m * (f64)2) &&
+               UXQRDecoder.near((f64)r[3], m, m) && UXQRDecoder.near((f64)r[4], m, m);
+        }
     void confirm(Array<UXQRFinder>* fs, f64 cx, f64 cy, i32 total)
         {
         f64 off = (f64)0;
@@ -253,6 +308,12 @@ class UXQRDecoder : Object
             return;
             }
         ny = ny + off;
+        // and across the diagonal, which a real finder passes (its rings are square) and a checked
+        // pattern does not
+        if (!self.diagonalOK(nx, ny))
+            {
+            return;
+            }
         f64 m = (th + tv) / (f64)14;
         for (u16 k = (u16)0; k < fs.count(); k = k + (u16)1)
             {
