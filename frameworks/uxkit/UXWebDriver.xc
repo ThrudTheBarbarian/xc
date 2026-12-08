@@ -20,6 +20,7 @@
 // panels take over), and drag tracking (web-scroll).
 #import <Stdio.xc>
 #import "UXViewDriver.xc"
+#import "UXNotifier.xc" // ux_notify_permission / ux_notify_opened: the page answers through them
 #import "UXWeb.h.xc"
 #import "UXCanvasGraphics.xc"
 #import "UXGeometry.xc"
@@ -93,6 +94,9 @@ i32 gWebSx[UXWEB_MAXW]; // handle -> scroll offset (the toolkit owns it: §5 web
 i32 gWebSy[UXWEB_MAXW];
 i32 gWebWinW[UXWEB_MAXW];    // handle -> the width it opened at (a sheet centres on it)
 i32 gWebSheetOf[UXWEB_MAXW]; // a sheet's parent handle (UXWindow.openSheet), or 0
+i32 ux_web_notify(i32 op, i32 n, u8* title, u8* body); // UXNotifier: 0 perm, 1 post, 2 remove, 3 badge
+i32 ux_web_notify_ask(void);
+Array<String>* gWebNotifyIds; // the notifications posted, by the number the page knows them by
 i32 gWebWinX[UXWEB_MAXW]; // handle -> its origin on the canvas.  Drawing offsets by it, so a
 i32 gWebWinY[UXWEB_MAXW]; // pointer point (canvas coords) has it subtracted before it reaches a view.
 pointer gWebContentFn[UXWEB_MAXW];
@@ -215,6 +219,43 @@ class UXWebDriver : Object<UXViewDriver>
     void windowSetTitle(i32 handle, u8* s)
         {
         ux_win_set_title(handle, s);
+        }
+    // ---- notifications (UXNotifier): the page's Notification and the app badge ----------------
+    i32 notifyNumber(u8* ident)
+        {
+        if (gWebNotifyIds == (Array<String>*)0)
+            {
+            gWebNotifyIds = new Array();
+            }
+        for (u16 k = (u16)0; k < gWebNotifyIds.count(); k = k + (u16)1)
+            {
+            if (((String* ?)gWebNotifyIds.get(k)).equals(String.withCString(ident)))
+                {
+                return (i32)k;
+                }
+            }
+        gWebNotifyIds.add(String.withCString(ident));
+        return (i32)gWebNotifyIds.count() - (i32)1;
+        }
+    i32 notifyPermission(void)
+        {
+        return ux_web_notify((i32)0, (i32)0, (u8*)0, (u8*)0);
+        }
+    i32 notifyRequest(void)
+        {
+        return ux_web_notify_ask();
+        }
+    i32 notifyPost(u8* ident, u8* title, u8* body)
+        {
+        return ux_web_notify((i32)1, self.notifyNumber(ident), title, body);
+        }
+    void notifyRemove(u8* ident)
+        {
+        ux_web_notify((i32)2, self.notifyNumber(ident), (u8*)0, (u8*)0);
+        }
+    i32 notifyBadge(i32 n)
+        {
+        return ux_web_notify((i32)3, n, (u8*)0, (u8*)0);
         }
     // no chrome equivalent (as Win32)
     void windowSetSubtitle(i32 handle, u8* s)
@@ -1918,6 +1959,20 @@ class UXWebDriver : Object<UXViewDriver>
                     {
                     tv.undo();
                     }
+                }
+            ev.kind = (u8)UXEventNone;
+            }
+        else if (t == (i32)25 || t == (i32)26)
+            {
+            // notifications: 25 the user answered the prompt (a = UX_NOTIFY_*), 26 opened the one
+            // numbered a
+            if (t == (i32)25)
+                {
+                ux_notify_permission(r[1]);
+                }
+            else if (gWebNotifyIds != (Array<String>*)0 && r[1] >= (i32)0 && r[1] < (i32)gWebNotifyIds.count())
+                {
+                ux_notify_opened(((String* ?)gWebNotifyIds.get((u16)r[1])).cString());
                 }
             ev.kind = (u8)UXEventNone;
             }

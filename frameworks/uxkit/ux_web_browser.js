@@ -300,6 +300,20 @@
       if (globalThis.xccPost) globalThis.xccPost({ uxDownload: { name, bytes } });
       else if (globalThis.uxPage && globalThis.uxPage.download) globalThis.uxPage.download({ name, bytes });
     },
+    // NOTIFICATIONS (UXNotifier): the page's Notification and app badge, asked with a blocking request
+    // from the worker (a call on a plain page); the user's answer is ring type 25 (a = state) and a
+    // notification the user opens ring type 26 (a = its number, the driver's).
+    ux_web_notify: (op, n, tp, bp) => {
+      const q = { op: ['perm', 'post', 'remove', 'badge'][op], n, title: tp ? ustr(tp) : '', body: bp ? ustr(bp) : '' };
+      if (globalThis.xccRequest && globalThis.xccPost) return globalThis.xccRequest('uxNotify', q);
+      if (globalThis.uxPage && globalThis.uxPage.notify) return globalThis.uxPage.notify(q);
+      return op === 0 ? 3 : 0;
+    },
+    ux_web_notify_ask: () => {
+      if (globalThis.xccPost && globalThis.xccRequest) { globalThis.xccPost({ uxNotifyAsk: 1 }); return 1; }
+      if (globalThis.uxPage && globalThis.uxPage.notifyAsk) { globalThis.uxPage.notifyAsk(); return 1; }
+      return 0;
+    },
     ux_web_has_page: () => (globalThis.xccPost && globalThis.xccRequest) ? 1 : 0,
     ux_web_file_open_show: (pp) => {
       if (!globalThis.xccPost || !globalThis.xccRequest) return 0;

@@ -14,6 +14,9 @@
 //
 // THE POPUP LIST (UXPopUpButton): see popup() below; a pick is ring type 10.
 //
+// NOTIFICATIONS (UXNotifier): see notify() below; the user's answer to the prompt is ring type 25, a
+// notification the user opens ring type 26.
+//
 // THE MODAL ALERT (UXAlert): see alert() below; the answer is ring type 7, the 1-based button.
 //
 // INPUT DETAIL the loader's own listeners leave out: the modifier keys, as ring type 20 (a = the
@@ -466,6 +469,40 @@
     document.body.appendChild(colorBack);
     ok.focus();
   };
+  // NOTIFICATIONS: the browser's Notification (shown only once the user has allowed them) and the
+  // app badge (an installed app's; elsewhere the call is refused quietly).  Each shown one is kept by
+  // the driver's number, so the app can take it away and hear it opened (a click brings the page to
+  // the front).  0 not asked, 1 granted, 2 denied, 3 unavailable.
+  const permOf = (p) => p === 'granted' ? 1 : (p === 'denied' ? 2 : 0);
+  globalThis.uxNotifyShown = new Map();
+  const notify = (q) => {
+    if (typeof Notification === 'undefined') return q.op === 'perm' ? 3 : 0;
+    if (q.op === 'perm') return permOf(Notification.permission);
+    if (q.op === 'post') {
+      if (Notification.permission !== 'granted') return 0;
+      const old = uxNotifyShown.get(q.n);
+      if (old) old.close();
+      const n = new Notification(q.title, { body: q.body, tag: 'ux-' + q.n });
+      n.onclick = () => { try { window.focus(); } catch (e) {} n.close(); uxNotifyShown.delete(q.n); ring(26, q.n); };
+      uxNotifyShown.set(q.n, n);
+      return 1;
+    }
+    if (q.op === 'remove') {
+      const n = uxNotifyShown.get(q.n);
+      if (n) { n.close(); uxNotifyShown.delete(q.n); }
+      return 1;
+    }
+    if (q.op === 'badge') {
+      if (!navigator.setAppBadge) return 0;
+      (q.n > 0 ? navigator.setAppBadge(q.n) : navigator.clearAppBadge()).catch(() => {});
+      return 1;
+    }
+    return 0;
+  };
+  const notifyAsk = () => {
+    if (typeof Notification === 'undefined') return ring(25, 3);
+    Notification.requestPermission().then((p) => ring(25, permOf(p)), () => ring(25, 2));
+  };
   // the worker's pulls of a picked file: its name, its size, its bytes (into the request's buffer)
   const prevReq = globalThis.xccOnRequest;
   globalThis.xccOnRequest = (req) => {
@@ -478,6 +515,7 @@
     }
     if (req && req.kind === 'uxTv') return textView(req.payload);
     if (req && req.kind === 'uxHtml') return htmlView(req.payload);
+    if (req && req.kind === 'uxNotify') return notify(req.payload);
     if (req && req.kind === 'uxFileSize') return f ? f.bytes.length : -1;
     if (req && req.kind === 'uxFileFill') {
       if (!f) return -1;
@@ -1010,7 +1048,7 @@
     if (q.op === 'remove') { clearInterval(h.watch); h.el.remove(); htmls.delete(q.id); return 1; }
     return -1;
   };
-  globalThis.uxPage = { menu: build, menuState: state, close, openTitle: show, onPick: null,
+  globalThis.uxPage = { notify, notifyAsk, menu: build, menuState: state, close, openTitle: show, onPick: null,
                         popup, closePopup, onPopupPick: null, alert, onAlert: null, download, openFile, pickColor,
                         textView, htmlView };
   // The worker's posts (the loader forwards them here).
@@ -1039,6 +1077,7 @@
     else if (p && p.uxAlert !== undefined) alert(p.uxAlert);
     else if (p && p.uxOpen !== undefined) openFile(p.uxOpen);
     else if (p && p.uxColor !== undefined) pickColor(p.uxColor);
+    else if (p && p.uxNotifyAsk !== undefined) notifyAsk();
     else if (p && p.uxDownload !== undefined) download(p.uxDownload);
     else if (p && p.uxPopup !== undefined) popup(p.uxPopup);
     else if (p && p.uxMenu !== undefined) build(p.uxMenu);

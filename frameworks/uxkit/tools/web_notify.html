@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="400" height="300"></canvas>
+<script>
+  // run_web_notify.sh's page: the worker run loop with UXNotifier.  The app starts once the page may
+  // notify (the runner's profile allows it, as a user's Allow would); the page checks the Notification
+  // the app posts, plays the user's click on it, and checks a removed one is gone.  The verdict is
+  // POSTed back.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const fails = [];
+  const want = (ok, what) => { if (!ok) fails.push(what); };
+  const out = [];
+  let reported = false;
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    globalThis.uxDone = true;
+    fetch('/result', { method: 'POST', body: (fails.length ? 'PAGE-FAIL: ' + fails.join('; ') + '\n' : '') + out.join('\n') });
+  };
+  const steps = {
+    posted: () => {
+      const n = uxNotifyShown.get(0);
+      want(n && n.title === 'Alice' && n.body === 'Lunch on Friday?', 'no Notification for the post (' + (n ? n.title + '|' + n.body : 'none') + ')');
+      if (n) n.onclick(); // the user's click
+      else report();
+    },
+    removed: () => {
+      want(!uxNotifyShown.has(1), 'the removed notification is still shown');
+      want(!uxNotifyShown.has(0), 'the opened one is still shown');
+      setTimeout(report, 300);
+    },
+  };
+  globalThis.addEventListener('error', (e) => { fails.push('page error: ' + e.message + ' at ' + e.lineno); report(); });
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    const m = /^STEP (\S+)/.exec(s);
+    if (m && steps[m[1]]) setTimeout(() => { try { steps[m[1]](); } catch (e) { fails.push(m[1] + ' threw ' + e); report(); } }, 30);
+    if (/^\s*FAIL/.test(s)) fails.push('app: ' + s.trim());
+  };
+  // the app starts once the page may notify
+  const start = (n = 0) => {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      const sc = document.createElement('script');
+      sc.src = 'test_web_notify.js';
+      document.body.appendChild(sc);
+      return;
+    }
+    if (n > 200) { fails.push('notifications were never granted (' + (typeof Notification === 'undefined' ? 'no Notification' : Notification.permission) + ')'); return report(); }
+    setTimeout(() => start(n + 1), 50);
+  };
+  addEventListener('load', () => start());
+  setTimeout(() => { fails.push('timed out'); report(); }, 25000);
+</script>
+<script src="ux_web_page.js"></script>

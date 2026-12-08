@@ -29,6 +29,7 @@ UXNotifier.setBadge(unread);
 |---|---|---|
 | macOS | the notification centre; the app must be a bundle with an identifier | the Dock tile |
 | iOS | the notification centre | the home-screen icon |
+| Web | the browser's notifications; the user allows them for the site | an installed web app's badge |
 | Others | not yet: `permission` is `UX_NOTIFY_UNAVAILABLE` | not yet |
 
 ### permission / requestPermission
