@@ -59,6 +59,12 @@
 //     try   { Object* v = JSON.parse(text); … }
 //     catch (JSONError e) { Stdio.printf("%s\n", e.message().cString()); }
 //
+// ── Documents people edit ───────────────────────────────────────────────────
+//
+// JSONSource (at the end of this file) reads JSON with // and /* */ comments
+// and trailing commas, keeps each item's line for messages that say where,
+// and writes the text back pretty with the comments where they were.
+//
 // ── Availability ────────────────────────────────────────────────────────────
 //
 // Every target except xt6502. Coder's archives are read with the same parser.
@@ -796,6 +802,10 @@ class _JSONNode
     String* text;   // a string's value, or a number's text
     Array* items;   // an array's elements, or an object's values
     Array* keys;    // an object's keys (String), parallel to items
+    u32 line;       // where the value starts (1-based); an object member's: where its key starts
+    Array* notes;   // lenient reading: the comments before each item (String, "" for none), parallel to items
+    String* endNote; // lenient reading: the comments after the last item, before the close
+    String* leadNote; // lenient reading, the document's root: the comments before it
 
     // The value under `key` in an object node, or null. With `dollar`, the key
     // is matched with one extra '$' in front (the escaped form of a user key
@@ -886,6 +896,11 @@ class _JSONReader
     bool _strict;
     u32 _maxDepth;
     u32 _maxString;
+    // Lenient mode (JSONSource): // and /* */ comments are read and kept, a
+    // trailing comma before ] or } is allowed, and errors give the line.
+    bool _lenient;
+    u32 _line;
+    String* _pending; // comments read and not yet given to an item
 
     _JSONNode* parse(u8* p, u32 n)
         {
@@ -894,10 +909,15 @@ class _JSONReader
         _i = (u32)0;
         _depth = (u32)0;
         _error = (String*)0;
+        _line = (u32)1;
+        _pending = (String*)0;
         if (_maxDepth == (u32)0)
             _maxDepth = (u32)256;
         _ws();
+        String* lead = _lenient ? _take() : (String*)0;
         _JSONNode* v = _value();
+        if (v != 0)
+            v.leadNote = lead;
         if (_error != 0)
             return (_JSONNode*)0;
         _ws();
@@ -913,8 +933,16 @@ class _JSONReader
         {
         if (_error != 0)
             return;
-        _error = String.withCString("bad JSON at byte ");
-        _error.append(String.withU32(_i));
+        if (_lenient)
+            {
+            _error = String.withCString("bad JSON at line ");
+            _error.append(String.withU32(_line));
+            }
+        else
+            {
+            _error = String.withCString("bad JSON at byte ");
+            _error.append(String.withU32(_i));
+            }
         _error.appendCString(": ");
         _error.appendCString(why);
         }
@@ -925,10 +953,87 @@ class _JSONReader
         while (_i < _n)
             {
             u8 c = p[_i];
-            if (c != (u8)' ' && c != (u8)'\t' && c != (u8)'\n' && c != (u8)'\r')
+            if (c == (u8)'\n')
+                _line = _line + (u32)1;
+            else if (_lenient && c == (u8)'/' && _i + (u32)1 < _n && (p[_i + (u32)1] == (u8)'/' || p[_i + (u32)1] == (u8)'*'))
+                {
+                _comment();
+                if (_error != 0)
+                    return;
+                continue;
+                }
+            else if (c != (u8)' ' && c != (u8)'\t' && c != (u8)'\r')
                 return;
             _i = _i + (u32)1;
             }
+        }
+
+    // At a // or /* comment: past it, its text kept in _pending (one comment a
+    // line).  A block comment's later lines are kept relative to the column it
+    // starts in, so writing it back at another depth (or again) re-indents it
+    // rather than adding to its indent.
+    void _comment(void)
+        {
+        u8* p = _p;
+        u32 start = _i;
+        String* body = String.withCString("");
+        if (p[_i + (u32)1] == (u8)'/')
+            {
+            while (_i < _n && p[_i] != (u8)'\n')
+                _i = _i + (u32)1;
+            u32 end = _i;
+            while (end > start && (p[end - (u32)1] == (u8)' ' || p[end - (u32)1] == (u8)'\r' || p[end - (u32)1] == (u8)'\t'))
+                end = end - (u32)1;
+            body.appendBytes(&p[start], end - start);
+            }
+        else
+            {
+            u32 col = (u32)0;
+            while (col < start && p[start - col - (u32)1] != (u8)'\n')
+                col = col + (u32)1;
+            _i = _i + (u32)2;
+            u32 from = start;
+            while (_i + (u32)1 < _n && !(p[_i] == (u8)'*' && p[_i + (u32)1] == (u8)'/'))
+                {
+                if (p[_i] != (u8)'\n')
+                    {
+                    _i = _i + (u32)1;
+                    continue;
+                    }
+                _line = _line + (u32)1;
+                body.appendBytes(&p[from], _i + (u32)1 - from);
+                _i = _i + (u32)1;
+                u32 drop = (u32)0;
+                while (drop < col && _i < _n && p[_i] == (u8)' ')
+                    {
+                    _i = _i + (u32)1;
+                    drop = drop + (u32)1;
+                    }
+                from = _i;
+                }
+            if (_i + (u32)1 >= _n)
+                {
+                _fail("a /* comment is not closed");
+                return;
+                }
+            _i = _i + (u32)2;
+            body.appendBytes(&p[from], _i - from);
+            }
+        if (_pending == 0)
+            _pending = body;
+        else
+            {
+            _pending.appendByte((u8)'\n');
+            _pending.append(body);
+            }
+        }
+
+    // The comments read since the last item was given its own ("" for none).
+    String* _take(void)
+        {
+        String* c = _pending;
+        _pending = (String*)0;
+        return c != 0 ? c : String.withCString("");
         }
 
     bool _word(string w, u32 len)
@@ -949,6 +1054,7 @@ class _JSONReader
         {
         _JSONNode* n = new _JSONNode();
         n.kind = (u8)kind;
+        n.line = _line;
         return n;
         }
 
@@ -1160,11 +1266,15 @@ class _JSONReader
             }
         _JSONNode* a = _node(JK_ARRAY);
         a.items = new Array();
+        if (_lenient)
+            a.notes = new Array();
         _i = _i + (u32)1;
         _ws();
         u8* p = _p;
         if (_i < _n && p[_i] == (u8)']')
             {
+            if (_lenient)
+                a.endNote = _take();
             _i = _i + (u32)1;
             _depth = _depth - (u32)1;
             return a;
@@ -1172,6 +1282,17 @@ class _JSONReader
         while (true)
             {
             _ws();
+            if (_lenient)
+                {
+                String* note = _take();
+                if (_i < _n && p[_i] == (u8)']' && a.items.count() > (u32)0)
+                    {
+                    a.endNote = note; // after a trailing comma
+                    _i = _i + (u32)1;
+                    break;
+                    }
+                a.notes.add(note);
+                }
             _JSONNode* v = _value();
             if (_error != 0)
                 return (_JSONNode*)0;
@@ -1185,7 +1306,11 @@ class _JSONReader
             u8 c = p[_i];
             _i = _i + (u32)1;
             if (c == (u8)']')
+                {
+                if (_lenient)
+                    a.endNote = _take();
                 break;
+                }
             if (c != (u8)',')
                 {
                 _i = _i - (u32)1;
@@ -1208,11 +1333,15 @@ class _JSONReader
         _JSONNode* o = _node(JK_OBJECT);
         o.items = new Array();
         o.keys = new Array();
+        if (_lenient)
+            o.notes = new Array();
         _i = _i + (u32)1;
         _ws();
         u8* p = _p;
         if (_i < _n && p[_i] == (u8)'}')
             {
+            if (_lenient)
+                o.endNote = _take();
             _i = _i + (u32)1;
             _depth = _depth - (u32)1;
             return o;
@@ -1220,6 +1349,18 @@ class _JSONReader
         while (true)
             {
             _ws();
+            String* note = (String*)0;
+            if (_lenient)
+                {
+                note = _take();
+                if (_i < _n && p[_i] == (u8)'}' && o.items.count() > (u32)0)
+                    {
+                    o.endNote = note; // after a trailing comma
+                    _i = _i + (u32)1;
+                    break;
+                    }
+                }
+            u32 keyLine = _line;
             if (_i >= _n || p[_i] != (u8)'"')
                 {
                 _fail("expected a key");
@@ -1228,7 +1369,7 @@ class _JSONReader
             String* k = _string();
             if (_error != 0)
                 return (_JSONNode*)0;
-            if (_strict)
+            if (_strict || _lenient)
                 for (u32 q = (u32)0; q < o.keys.count(); q = q + (u32)1)
                     if (((String*)o.keys.get(q)).equals(k))
                         {
@@ -1246,8 +1387,11 @@ class _JSONReader
             _JSONNode* v = _value();
             if (_error != 0)
                 return (_JSONNode*)0;
+            v.line = keyLine;
             o.keys.add(k);
             o.items.add(v);
+            if (_lenient)
+                o.notes.add(note);
             _ws();
             if (_i >= _n)
                 {
@@ -1257,7 +1401,11 @@ class _JSONReader
             u8 c = p[_i];
             _i = _i + (u32)1;
             if (c == (u8)'}')
+                {
+                if (_lenient)
+                    o.endNote = _take();
                 break;
+                }
             if (c != (u8)',')
                 {
                 _i = _i - (u32)1;
@@ -1345,6 +1493,13 @@ class JSON
 
     static Object* _objectOf(_JSONNode* node)
         {
+        return JSON._objectOfIn(node, (JSONSource*)0);
+        }
+
+    // The same, and with `src` each Map and Array made is remembered with the
+    // node it came from (its lines and comments).
+    static Object* _objectOfIn(_JSONNode* node, JSONSource* src)
+        {
         if (node.kind == JK_NULL)
             return (Object*)Null.null();
         if (node.kind == JK_TRUE)
@@ -1360,12 +1515,16 @@ class JSON
             {
             Array* a = new Array();
             for (u32 i = (u32)0; i < n; i++)
-                a.add(JSON._objectOf((_JSONNode*)node.items.get(i)));
+                a.add(JSON._objectOfIn((_JSONNode*)node.items.get(i), src));
+            if (src != 0)
+                src._remember((Object*)a, node);
             return (Object*)a;
             }
         Map* m = new Map();
         for (u32 i = (u32)0; i < n; i++)
-            m.set((String*)node.keys.get(i), JSON._objectOf((_JSONNode*)node.items.get(i)));
+            m.set((String*)node.keys.get(i), JSON._objectOfIn((_JSONNode*)node.items.get(i), src));
+        if (src != 0)
+            src._remember((Object*)m, node);
         return (Object*)m;
         }
 
@@ -1405,6 +1564,32 @@ class JSON
 
     static void _write(String* out, Object* v, bool pretty, u32 level) throws
         {
+        JSON._writeIn(out, v, pretty, level, (JSONSource*)0);
+        }
+
+    // A comment kept by a JSONSource, one line of it a line at `level`.
+    static void _note(String* out, String* note, u32 level)
+        {
+        if (note == 0 || note.byteLength() == (u32)0)
+            return;
+        u8* b = note.cString();
+        u32 n = note.byteLength();
+        u32 i = (u32)0;
+        while (i < n)
+            {
+            u32 start = i;
+            while (i < n && b[i] != (u8)'\n')
+                i = i + (u32)1;
+            JSON._newline(out, level);
+            out.appendBytes(&b[start], i - start);
+            i = i + (u32)1;
+            }
+        }
+
+    // _write, with the comments `src` read put back before the items they
+    // went with (pretty only): a Map's by key, an Array's by position.
+    static void _writeIn(String* out, Object* v, bool pretty, u32 level, JSONSource* src) throws
+        {
         if (v == 0 || Null.isNull(v))
             {
             out.appendCString("null");
@@ -1443,11 +1628,15 @@ class JSON
                 {
                 if (i > (u32)0)
                     out.appendByte((u8)',');
+                if (pretty && src != 0)
+                    JSON._note(out, src.commentBefore((Object*)arr, i), level + (u32)1);
                 if (pretty)
                     JSON._newline(out, level + (u32)1);
-                JSON._write(out, arr.get(i), pretty, level + (u32)1);
+                JSON._writeIn(out, arr.get(i), pretty, level + (u32)1, src);
                 }
-            if (pretty && n > (u32)0)
+            String* tail = (pretty && src != 0) ? src.commentAtEnd((Object*)arr) : (String*)0;
+            JSON._note(out, tail, level + (u32)1);
+            if (pretty && (n > (u32)0 || (tail != 0 && tail.byteLength() > (u32)0)))
                 JSON._newline(out, level);
             out.appendByte((u8)']');
             return;
@@ -1466,13 +1655,17 @@ class JSON
                     throw new JSONError(String.withCString("JSON: a String that is not valid UTF-8"));
                 if (i > (u32)0)
                     out.appendByte((u8)',');
+                if (pretty && src != 0)
+                    JSON._note(out, src.commentBeforeKey(map, key), level + (u32)1);
                 if (pretty)
                     JSON._newline(out, level + (u32)1);
                 JSON._appendString(out, key.cString(), key.byteLength());
                 out.appendCString(pretty ? ": " : ":");
-                JSON._write(out, map.get(key), pretty, level + (u32)1);
+                JSON._writeIn(out, map.get(key), pretty, level + (u32)1, src);
                 }
-            if (pretty && n > (u32)0)
+            String* tail = (pretty && src != 0) ? src.commentAtEnd((Object*)map) : (String*)0;
+            JSON._note(out, tail, level + (u32)1);
+            if (pretty && (n > (u32)0 || (tail != 0 && tail.byteLength() > (u32)0)))
                 JSON._newline(out, level);
             out.appendByte((u8)'}');
             return;
@@ -1576,5 +1769,174 @@ class JSON
             i = i + (u32)1;
             }
         return v;
+        }
+    }
+
+// ═════════════════════════════════════════════════════════════════════════════
+// JSONSource — JSON that people and programs edit: comments, lines, round trip.
+// ═════════════════════════════════════════════════════════════════════════════
+//
+//     JSONSource* src = JSONSource.parse(text);       // throws a JSONError ("bad JSON at line 7: ...")
+//     Map* form = (Map*)src.value();
+//     u32 at = src.lineOfKey(form, S("views"));        // where "views" is, for a message that says so
+//     ...change the Maps and Arrays...
+//     String* back = src.stringify(form);              // pretty, with the comments where they were
+//
+// Read as `parse` reads, plus: // and /* */ comments, a comma before ] or },
+// and a key twice in one object is an error (as parseStrict).  Each Map and
+// Array it made keeps its source line, the line of each item (a member: its
+// key's), and the comments before each item and before its close.  Writing
+// is stringifyPretty's form with those comments put back: a Map's by key, so
+// they follow a member that moved; an Array's by position.  Maps and Arrays
+// added after reading have none.  Numbers come back in JSON's shortest form
+// (0.50 is written 0.5).
+
+class JSONSource
+    {
+    Object* _value;
+    Array* _objs;  // each Map and Array made...
+    Array* _nodes; // ...and the node it came from
+
+    static JSONSource* parse(String* text) throws
+        {
+        if (text == 0)
+            throw new JSONError(String.withCString("JSON: no text"));
+        return JSONSource._parseBytes(text.cString(), text.byteLength());
+        }
+
+    static JSONSource* parseData(Data* data) throws
+        {
+        if (data == 0)
+            throw new JSONError(String.withCString("JSON: no data"));
+        return JSONSource._parseBytes(data.bytes(), data.length());
+        }
+
+    static JSONSource* _parseBytes(u8* p, u32 n) throws
+        {
+        _JSONReader* reader = new _JSONReader();
+        reader._lenient = true;
+        _JSONNode* root = reader.parse(p, n);
+        if (root == 0)
+            throw new JSONError(reader._error);
+        JSONSource* src = new JSONSource();
+        src._objs = new Array();
+        src._nodes = new Array();
+        src._value = JSON._objectOfIn(root, src);
+        return src;
+        }
+
+    void _remember(Object* o, _JSONNode* node)
+        {
+        _objs.add(o);
+        _nodes.add((Object*)node);
+        }
+
+    _JSONNode* _nodeOf(Object* o)
+        {
+        if (o == 0)
+            return (_JSONNode*)0;
+        u32 n = _objs.count();
+        for (u32 i = (u32)0; i < n; i++)
+            {
+            if (_objs.get(i) == o)
+                return (_JSONNode*)_nodes.get(i);
+            }
+        return (_JSONNode*)0;
+        }
+
+    // The value read: a Map, Array, String, Number or Null.
+    Object* value(void)
+        {
+        return _value;
+        }
+
+    // Where a Map or Array this source read starts (1-based); 0 for one it did not read.
+    u32 line(Object* container)
+        {
+        _JSONNode* node = _nodeOf(container);
+        return node != 0 ? node.line : (u32)0;
+        }
+
+    // The line of a container's item at `index` as read (a member: its key's); 0 when unknown.
+    u32 lineOf(Object* container, u32 index)
+        {
+        _JSONNode* node = _nodeOf(container);
+        if (node == 0 || index >= node.items.count())
+            return (u32)0;
+        return ((_JSONNode*)node.items.get(index)).line;
+        }
+
+    // The line of a Map's member `key` as read; 0 when unknown.
+    u32 lineOfKey(Map* m, String* key)
+        {
+        _JSONNode* node = _nodeOf((Object*)m);
+        i32 at = JSONSource._keyIndex(node, key);
+        return at >= (i32)0 ? ((_JSONNode*)node.items.get((u32)at)).line : (u32)0;
+        }
+
+    // The comments before a container's item at `index` as read, one comment a line; "" for none.
+    String* commentBefore(Object* container, u32 index)
+        {
+        _JSONNode* node = _nodeOf(container);
+        if (node == 0 || node.notes == 0 || index >= node.notes.count())
+            return String.withCString("");
+        return (String*)node.notes.get(index);
+        }
+
+    // The comments before a Map's member `key` as read; "" for none.
+    String* commentBeforeKey(Map* m, String* key)
+        {
+        _JSONNode* node = _nodeOf((Object*)m);
+        i32 at = JSONSource._keyIndex(node, key);
+        if (at < (i32)0 || node.notes == 0)
+            return String.withCString("");
+        return (String*)node.notes.get((u32)at);
+        }
+
+    // The comments before the whole document; "" for none.
+    String* commentAtStart(void)
+        {
+        _JSONNode* node = _nodeOf(_value);
+        if (node == 0 || node.leadNote == 0)
+            return String.withCString("");
+        return node.leadNote;
+        }
+
+    // The comments after a container's last item, before its close; "" for none.
+    String* commentAtEnd(Object* container)
+        {
+        _JSONNode* node = _nodeOf(container);
+        if (node == 0 || node.endNote == 0)
+            return String.withCString("");
+        return node.endNote;
+        }
+
+    static i32 _keyIndex(_JSONNode* node, String* key)
+        {
+        if (node == 0 || node.keys == 0 || key == 0)
+            return (i32)-1;
+        u32 n = node.keys.count();
+        for (u32 i = (u32)0; i < n; i++)
+            {
+            if (((String*)node.keys.get(i)).equals(key))
+                return (i32)i;
+            }
+        return (i32)-1;
+        }
+
+    // `v` as stringifyPretty writes it, with the comments this source read.
+    String* stringify(Object* v) throws
+        {
+        String* out = String.withCString("");
+        String* lead = self.commentAtStart();
+        if (lead.byteLength() > (u32)0)
+            {
+            JSON._note(out, lead, (u32)0);       // each line after a newline...
+            out = out.substringFromByte((u32)1); // ...so drop the first
+            out.appendByte((u8)'\n');
+            }
+        JSON._writeIn(out, v, true, (u32)0, self);
+        out.appendByte((u8)'\n');
+        return out;
         }
     }

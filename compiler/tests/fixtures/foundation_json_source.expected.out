@@ -1,0 +1,40 @@
+  ok   comments and trailing commas are read
+  ok   the value is the JSON's
+  ok   a container's line
+  ok   a member's line is its key's
+  ok   an element's line
+  ok   the comment before a member
+  ok   the comment before an element
+  ok   no comment reads as empty
+  ok   a comment before a close
+  ok   the comment before the document
+  ok   a line for something it did not read is 0
+// a form
+{
+  /* the views,
+     top to bottom */
+  "views": [
+    {
+      "id": "title",
+      "top": 20,
+      "text": "Pair a device"
+    },
+    // the camera
+    {
+      "id": "scanner",
+      "minHeight": 240
+    }
+  ],
+  "owner": "PairingController",
+  "form": "Pairing2"
+  // trailing
+}
+  ok   what it writes reads back
+  ok   ...with the comments where they were
+  ok   writing what was written changes nothing
+  ok   an error gives its line
+  ok   an unclosed comment is an error
+  ok   a key twice is an error
+  ok   JSON.parse still refuses a comment
+  ok   ...and a trailing comma
+PASS: JSONSource
