@@ -243,6 +243,7 @@ mapped over RAM. The register targets have none of these. By target:
 | Annotation | Applies to | Purpose |
 |---|---|---|
 | `:naked` | **all targets** | no prologue / epilogue at all |
+| `:constantTime` | **all targets** | the optimiser and back ends keep the timing the author wrote (see [Constant time](#constant-time)) |
 | `:hwStack` | xt6502 | return address and saved registers on the hardware stack |
 | `:xtcStack` | xt6502 | return address and saved registers on the xcc software stack |
 | `:irq` | xt6502 | hardware-IRQ handler, ends with `RTI` |
@@ -299,6 +300,65 @@ On the banked `xt` target, `:irq` and `:vbi` handlers are placed in main RAM at 
 ### Shadow-target helpers (xt6502)
 
 - `:needsOS`: wraps the body with ROM enable / disable on shadow targets (no-op elsewhere). Keep `:needsOS` functions small and self-contained. Many calls from one of them into shadow-resident code make the ROM swap fire repeatedly, which erases the speed advantage of shadow RAM.
+
+### Constant time
+
+`:constantTime` is for code whose running time must not depend on secret
+data: comparisons of MACs, key schedules, field arithmetic. Such code is
+written without branches or table lookups on secret values, and
+`:constantTime` makes the compiler keep it that way. Inside a function
+marked `:constantTime`, on every target:
+
+- **No new branches.** A `?:` whose condition and arms are plain values
+  (literals, names, casts, and `+ - * & | ^ << >>`, the comparisons and
+  unary `- ~ !` on them; no call, load, division or overloaded operator) is
+  a select, never a branch: `csel` on arm64, `cmov` on x86-64 (floats
+  included), a mask and `f ^ ((t ^ f) & m)` on m68k and xt6502, `select` on
+  wasm32. The optimiser does not turn a select back into a branch. Mask
+  arithmetic (`(a & m) | (b & ~m)`) is left as written. On xt6502 an
+  integer comparison itself (`m != 0`) is still computed with branches,
+  which `-Wct-audit` lists.
+- **No data-dependent memory accesses the author did not write.** A
+  `switch` is a chain of tests on every target, never a jump table, and no
+  loop is turned into an early-exit one.
+- **Every store is kept**, including the wipe of a key buffer that is about
+  to go out of scope or be freed (what `explicit_bzero` does in C).
+- **Division warns.** `/` or `%` by a value that is not a constant is
+  warned (`ct-division`): it takes data-dependent time on most CPUs.
+- **No `par` blocks.** `--par-style=auto` lifts no loop in the function, and
+  a `par` block written in one is an error: when and where a block's work
+  runs depends on the machine's load and on earlier runs.
+- **Inlining.** A `:constantTime` function is inlined only into another
+  `:constantTime` function, so these rules hold for its code wherever it
+  ends up. A plain function inlined into one keeps the branches it was
+  compiled with; mark helpers `:constantTime` too.
+- **Data-independent timing on arm64.** Where the CPU has FEAT_DIT, the
+  function sets `PSTATE.DIT` on entry and restores it on return. The
+  runtime checks for the feature once at start-up.
+
+A branch the author wrote stays a branch: `if (secret)` in a
+`:constantTime` function is still a branch on a secret. To see what is left
+in the final code, `-Wct-audit` lists each conditional branch and each
+memory access at a computed index in every `:constantTime` function, one
+line each, on every target (see [Warnings](/compiler/usage/cli/#warnings)).
+
+```c
+// All ones when a == b, else 0: no branch on either value.
+u32 ctEq(u32 a, u32 b) :constantTime
+{
+    u32 d = a ^ b;
+    return (u32)0 - (((d | ((u32)0 - d)) >> 31) ^ (u32)1);
+}
+
+// Both arms are values: a select, not a branch.
+u32 ctPick(u32 m, u32 a, u32 b) :constantTime
+{
+    return m != (u32)0 ? a : b;
+}
+```
+
+The wasm32 engine's JIT is outside the compiler's control; the rules decide
+what wasm code it is given.
 
 ## Default calling convention
 

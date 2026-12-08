@@ -382,9 +382,12 @@ program.
 
 Suppress a category with `-Wno-<category>`. All are on by default except `par-auto`, which `-Wpar-auto` turns on: it says which loops `--par-style` made blocks of, why the others stayed loops, and which plain loops run as SIMD lanes on one thread, useful once and noise after.
 
+`ct-audit` is off by default too. `-Wct-audit` lists each conditional branch and each memory access at a computed index left in the final code of every [`:constantTime`](/compiler/language/functions/#constant-time) function, one line each, as `xcc: ct-audit: <function>: <kind>: <instruction>`, for review or for CI to compare. A function's SIMD clones (on x86-64 and win64) are listed under their own names. On arm64 the prologue's test for FEAT_DIT is listed as a branch on the CPU, not on data. On xt6502 every pointer access is `(zp),Y` with Y constant, and on wasm32 every load's address is computed, so neither lists its loads.
+
 | Category | Triggered by |
 |----------|--------------|
 | `class-init` | a bad initialiser on a stack-allocated class |
+| `ct-division` | a `/` or `%` by a value that is not a constant in a [`:constantTime`](/compiler/language/functions/#constant-time) function: most CPUs take data-dependent time to divide |
 | `escape` | a stack address stored into a longer-lived slot (global, heap field, outer scope), which is likely to dangle |
 | `printf-format` | a `printf`-family format string whose arguments are the wrong kind (a `double` for `%d`) or the wrong count |
 | `unguarded-action` | an action used before it was tested since assignment |
