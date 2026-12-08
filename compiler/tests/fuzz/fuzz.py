@@ -1705,7 +1705,14 @@ def run_backend(spec, src, workdir, timeout=20):
         if rr.returncode == -9 and "win64" in name:
             rr = subprocess.run(rargv, capture_output=True, timeout=runTimeout, text=True, cwd=ROOT)
     except subprocess.TimeoutExpired:
-        return ("timeout", "run-timeout (likely infinite loop)")
+        # A run can miss the limit when the host is loaded (a par program's
+        # threads at a load of 40 or more): the campaign reported such runs as
+        # findings that ran clean again at once. One more run with three times
+        # the limit tells the two apart; a real hang times out again.
+        try:
+            rr = subprocess.run(rargv, capture_output=True, timeout=runTimeout * 3, text=True, cwd=ROOT)
+        except subprocess.TimeoutExpired:
+            return ("timeout", "run-timeout (likely infinite loop)")
     # xt6502's exit code is the ACCUMULATOR at the final BRK — sim6502.c calls it
     # "the program's DOS return value". A generated program is `void main(void)`,
     # so A holds whatever the last instruction left there and the rc is noise: two
