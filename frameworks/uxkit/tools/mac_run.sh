@@ -46,8 +46,8 @@ ux_mac_run() {
     if [ ! -f "$_dir/libRuntime.dylib" ]; then
         _rt=$(otool -l "$_bin" 2>/dev/null | awk '/LC_RPATH/ { r = 1 } r && $1 == "path" { print $2; r = 0 }' |
             while read -r _p; do [ -f "$_p/libRuntime.dylib" ] && { echo "$_p/libRuntime.dylib"; break; }; done) || true
-        # (`|| true` and an if, not `[ ] && scp`: a program that needs no runtime library -- xcc 1.1 links
-        # it in -- must not leave a false status for a gate's set -e to end the shell on)
+        # (`|| true` and an if, not `[ ] && scp`: a program that needs no runtime library beside it must
+        # not leave a false status for a gate's set -e to end the shell on)
         if [ -n "$_rt" ]; then
             scp -q "$_rt" "$UX_MAC_GUI_HOST:$_rdir/"
         fi
