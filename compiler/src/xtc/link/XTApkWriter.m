@@ -213,6 +213,19 @@ static void writeEndElem(NSMutableData* out, uint32_t nsIdx, uint32_t nameIdx)
     return c ^ 0xFFFFFFFFu;
     }
 
++ (nullable NSString*)permissionName:(NSString*)name
+    {
+    if (name.length == 0)
+        return nil;
+    NSCharacterSet* ok = [NSCharacterSet characterSetWithCharactersInString:
+                                             @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_."];
+    if ([name rangeOfCharacterFromSet:ok.invertedSet].location != NSNotFound)
+        return nil;
+    if ([name rangeOfString:@"."].location != NSNotFound)
+        return name;
+    return [@"android.permission." stringByAppendingString:name];
+    }
+
 + (nullable NSString*)manifestAttrError:(NSString*)spec
     {
     NSRange eq = [spec rangeOfString:@"="];
@@ -242,6 +255,7 @@ static void writeEndElem(NSMutableData* out, uint32_t nsIdx, uint32_t nameIdx)
                           targetSdk:(int)targetSdk
                             hasCode:(BOOL)hasCode
                              extras:(NSArray<NSString*>*)extras
+                        permissions:(NSArray<NSString*>*)permissions
     {
     // --manifest-attr name=value, checked by manifestAttrError: (a later one
     // wins). `label` replaces the default label, on the activity too, which
@@ -313,6 +327,17 @@ static void writeEndElem(NSMutableData* out, uint32_t nsIdx, uint32_t nameIdx)
     uint32_t aMinSdk = A[@"minSdkVersion"].unsignedIntValue;
     uint32_t aTgtSdk = A[@"targetSdkVersion"].unsignedIntValue;
     uint32_t aExtract = A[@"extractNativeLibs"].unsignedIntValue;
+    // --uses-permission (#1134): interned after everything else, and only when
+    // there is one, so a manifest without stays byte for byte as it was. As
+    // the port.
+    uint32_t sUsesPerm = NO_ENTRY;
+    NSMutableArray<NSNumber*>* sPerms = [NSMutableArray array];
+    if (permissions.count)
+        {
+        sUsesPerm = [p intern:@"uses-permission"];
+        for (NSString* pn in permissions)
+            [sPerms addObject:@([p intern:pn])];
+        }
 
     NSMutableData* body = [NSMutableData data];
 
@@ -339,6 +364,14 @@ static void writeEndElem(NSMutableData* out, uint32_t nsIdx, uint32_t nameIdx)
         writeAttr(a, sNsUri, aTgtSdk, NO_ENTRY, TYPE_INT_DEC, (uint32_t)targetSdk);
         writeStartElem(body, NO_ENTRY, sUsesSdk, a, 2);
         writeEndElem(body, NO_ENTRY, sUsesSdk);
+        // <uses-permission android:name="..."/>, one per --uses-permission.
+        for (NSNumber* sp in sPerms)
+            {
+            NSMutableData* pa = [NSMutableData data];
+            writeAttr(pa, sNsUri, aName, sp.unsignedIntValue, TYPE_STRING, sp.unsignedIntValue);
+            writeStartElem(body, NO_ENTRY, sUsesPerm, pa, 1);
+            writeEndElem(body, NO_ENTRY, sUsesPerm);
+            }
         // <application android:label … hasCode=false extractNativeLibs=true>
         }
         {

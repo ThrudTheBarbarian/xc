@@ -35,7 +35,13 @@ NS_ASSUME_NONNULL_BEGIN
                              minSdk:(int)minSdk
                           targetSdk:(int)targetSdk
                             hasCode:(BOOL)hasCode
-                             extras:(NSArray<NSString*>*)extras;
+                             extras:(NSArray<NSString*>*)extras
+                        permissions:(NSArray<NSString*>*)permissions;
+
+// A --uses-permission name as the manifest writes it: a bare name is one of
+// the platform's (INTERNET is android.permission.INTERNET), a dotted one is
+// used as given. nil when it is no name at all (#1134).
++ (nullable NSString*)permissionName:(NSString*)name;
 
 // `--manifest-attr name=value`: nil when the writer can set it on
 // <application>, else the error to report (the name it does not know, with

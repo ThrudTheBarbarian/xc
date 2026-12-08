@@ -291,11 +291,33 @@ class Crc32
         apkW32(out, nameIdx);
         }
 
+    // A --uses-permission name as the manifest writes it: a bare name is one of
+    // the platform's (INTERNET is android.permission.INTERNET), a dotted one
+    // is used as given. 0 when it is no name at all (#1134).
+    static String* permissionName(String* n)
+        {
+        if (n == (String*)0 || n.byteLength() == (u32)0)
+            return (String*)0;
+        for (u32 i = (u32)0; i < n.byteLength(); i = i + (u32)1)
+            {
+            u8 c = n.byteAt(i);
+            bool ok = (c >= (u8)'a' && c <= (u8)'z') || (c >= (u8)'A' && c <= (u8)'Z') || (c >= (u8)'0' && c <= (u8)'9')
+                      || c == (u8)'_' || c == (u8)'.';
+            if (!ok)
+                return (String*)0;
+            }
+        if (n.byteIndexOf(String.withCString(".")) != String.notFound())
+            return n;
+        String* full = String.withCString("android.permission.");
+        full.append(n);
+        return full;
+        }
+
     // `hasCode` must be true whenever a classes.dex rides: ART SKIPS the dex
     // entirely when the manifest says false, which is indistinguishable from a
     // dex that failed to load (uxkit/031).
     static Data* manifest(String* pkg, String* libName, String* label,
-                           u32 minSdk, u32 targetSdk, bool hasCode, Array* extras)
+                           u32 minSdk, u32 targetSdk, bool hasCode, Array* extras, Array* perms)
         {
         // --manifest-attr name=value, checked by manifestAttrError (a later
         // one wins). `label` replaces the default label, on the activity too,
@@ -370,6 +392,16 @@ class Crc32
         u32 aMinSdk = p.intern(String.withCString("minSdkVersion"));
         u32 aTgtSdk = p.intern(String.withCString("targetSdkVersion"));
         u32 aExtract = p.intern(String.withCString("extractNativeLibs"));
+        // --uses-permission (#1134): interned after everything else, and only
+        // when there is one, so a manifest without stays byte for byte as it was.
+        u32 sUsesPerm = NONE;
+        Array* sPerms = new Array();
+        if (perms.count() > (u32)0)
+            {
+            sUsesPerm = p.intern(String.withCString("uses-permission"));
+            for (u32 i = (u32)0; i < perms.count(); i = i + (u32)1)
+                sPerms.add((Object*)Number.withU32(p.intern((String*)perms.get(i))));
+            }
 
         Data* body = new Data();
         // namespace open
@@ -390,6 +422,16 @@ class Crc32
         attr(a, sNsUri, aTgtSdk, NONE, T_DEC, targetSdk);
         startElem(body, NONE, sUsesSdk, a, (u32)2);
         endElem(body, NONE, sUsesSdk);
+
+        // <uses-permission android:name="..."/>, one per --uses-permission.
+        for (u32 i = (u32)0; i < sPerms.count(); i = i + (u32)1)
+            {
+            u32 sp = ((Number*)sPerms.get(i)).asU32();
+            a = new Data();
+            attr(a, sNsUri, aName, sp, T_STR, sp);
+            startElem(body, NONE, sUsesPerm, a, (u32)1);
+            endElem(body, NONE, sUsesPerm);
+            }
 
         // Every attribute in ascending resource-id order: label, hasCode,
         // extractNativeLibs and the extras. Each row: id, name, raw, type, data.

@@ -136,6 +136,7 @@ class CapOptions
     Array* _withLibs;      // --with-lib <path>, each one given
     String* _libName;      // --lib-name <name>
     Array*  _manifestAttrs; // --manifest-attr name=value, repeatable (bug 616)
+    Array*  _usesPerms;     // --uses-permission <name>, repeatable (#1134)
     String* _withDex;      // --with-dex <path>
     bool    _noSelfHost;   // --no-self-host
     bool    _threadFlag;   // -f[no-]thread-safe-arc was given
@@ -162,6 +163,7 @@ class CapOptions
         _withLibs = new Array();
         _libName = (String*)0;
         _manifestAttrs = new Array();
+        _usesPerms = new Array();
         _withDex = (String*)0;
         _noSelfHost = false;
         _threadFlag = false;
@@ -187,6 +189,7 @@ class CapOptions
     Array* withLibs(void)   { return _withLibs; }
     String* libName(void)   { return _libName; }
     Array* manifestAttrs(void) { return _manifestAttrs; }
+    Array* usesPerms(void) { return _usesPerms; }
     String* withDex(void)   { return _withDex; }
     bool noSelfHost(void)   { return _noSelfHost; }
     bool threadFlag(void)   { return _threadFlag; }
@@ -1928,7 +1931,16 @@ void packageApk(DriverOptions* d, String* name, String* soname, Data* soBytes)
             driverExit((i32)1); return;
         }
     }
-    Data* manifest = ApkXml.manifest(pkg, manifestLib, name, (u32)24, (u32)35, dex != (Data*)0, c.manifestAttrs());
+    Array* perms = new Array();
+    for (u32 k = (u32)0; k < c.usesPerms().count(); k = k + (u32)1) {
+        String* pn = ApkXml.permissionName((String*)c.usesPerms().get(k));
+        if (pn == (String*)0) {
+            Stdio.printf("xcc: error: --uses-permission wants a permission name, not '%s'\n", ((String*)c.usesPerms().get(k)).cString());
+            driverExit((i32)1); return;
+        }
+        perms.add((Object*)pn);
+    }
+    Data* manifest = ApkXml.manifest(pkg, manifestLib, name, (u32)24, (u32)35, dex != (Data*)0, c.manifestAttrs(), perms);
 
     Array* entries = new Array();
     entries.add((Object*)ApkEntry.with(String.withCString("AndroidManifest.xml"), manifest));
@@ -8096,6 +8108,7 @@ void capabilityUsage(void)
     Stdio.printf("  --with-lib <path>          (--emit-apk) Package a prebuilt lib<name>.so too\n");
     Stdio.printf("  --lib-name <name>          (--emit-apk) The library Android loads first\n");
     Stdio.printf("  --manifest-attr <n>=<v>    (--emit-apk) An attribute on <application>; repeatable\n");
+    Stdio.printf("  --uses-permission <name>   (--emit-apk) A <uses-permission>: INTERNET means android.permission.INTERNET; repeatable\n");
     Stdio.printf("  --with-dex <path>          (--emit-apk) Package a classes.dex\n");
 }
 
@@ -8763,6 +8776,9 @@ bool parseCapabilityFlag(DriverOptions* d, u32* ip, u32 argc)
     if (a.equals(String.withCString("--manifest-attr")) && hasVal) {
         c.manifestAttrs().add((Object*)Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
     }
+    if (a.equals(String.withCString("--uses-permission")) && hasVal) {
+        c.usesPerms().add((Object*)Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
+    }
     if (a.equals(String.withCString("--with-dex")) && hasVal) {
         c.setWithDex(Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
     }
@@ -8898,9 +8914,9 @@ void checkCapabilities(DriverOptions* d)
         driverExit((i32)1); return;
     }
     if ((c.withLibs().count() > (u32)0 || c.libName() != (String*)0 || c.withDex() != (String*)0
-         || c.manifestAttrs().count() > (u32)0)
+         || c.manifestAttrs().count() > (u32)0 || c.usesPerms().count() > (u32)0)
         && !(isAndroid(d) && d.emitApk())) {
-        Stdio.printf("xcc: error: --with-lib, --lib-name, --with-dex and --manifest-attr package an APK "
+        Stdio.printf("xcc: error: --with-lib, --lib-name, --with-dex, --manifest-attr and --uses-permission package an APK "
                      "and need -A android --emit-apk\n");
         driverExit((i32)1); return;
     }
@@ -10039,6 +10055,7 @@ String* driverStateDump(DriverOptions* d)
     stateDumpArray(out, "caps._withLibs", c._withLibs);
     stateDumpStr(out, "caps._libName", c._libName);
     stateDumpArray(out, "caps._manifestAttrs", c._manifestAttrs);
+    stateDumpArray(out, "caps._usesPerms", c._usesPerms);
     stateDumpStr(out, "caps._withDex", c._withDex);
     stateDumpBool(out, "caps._noSelfHost", c._noSelfHost);
     stateDumpBool(out, "caps._threadFlag", c._threadFlag);

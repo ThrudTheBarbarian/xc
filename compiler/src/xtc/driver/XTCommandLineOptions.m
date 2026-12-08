@@ -38,6 +38,7 @@
 @property(nonatomic, readwrite) NSArray<NSString*>* withLibs;
 @property(nonatomic, readwrite, nullable) NSString* libName;
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* manifestAttrs;
+@property(nonatomic, readwrite, nullable) NSArray<NSString*>* usesPermissions;
 @property(nonatomic, readwrite) NSArray<NSString*>* neededSonames;
 @property(nonatomic, readwrite) BOOL emitApk;
 @property(nonatomic, readwrite, copy, nullable) NSString* withDex;
@@ -1125,6 +1126,12 @@ static NSString* sExecutablePath = nil;
             NSString* m = [NSString stringWithUTF8String:argv[++i]];
             opts.manifestAttrs = [(opts.manifestAttrs ?: @[]) arrayByAddingObject:m];
             }
+        else if ([arg isEqualToString:@"--uses-permission"] && i + 1 < argc)
+            {
+            // Repeatable: a <uses-permission> for the APK manifest (#1134).
+            NSString* m = [NSString stringWithUTF8String:argv[++i]];
+            opts.usesPermissions = [(opts.usesPermissions ?: @[]) arrayByAddingObject:m];
+            }
         else if ([arg isEqualToString:@"--needed"] && i + 1 < argc)
             {
             // Repeatable: each -needed names one more DT_NEEDED soname.
@@ -1972,6 +1979,9 @@ static NSString* sExecutablePath = nil;
             "                             on the manifest's <application> (label,\n"
             "                             debuggable, enableOnBackInvokedCallback,\n"
             "                             ...); repeatable.\n"
+            "  --uses-permission <name>   -A android --emit-apk: a <uses-permission>\n"
+            "                             in the manifest (INTERNET means\n"
+            "                             android.permission.INTERNET); repeatable.\n"
             "  --emit-iface               Write the module INTERFACE (JSON: classes,\n"
             "                             members, vtable slots, and each class's\n"
             "                             `outlet` fields and `:action` methods) to\n"

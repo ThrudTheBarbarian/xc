@@ -77,6 +77,8 @@ NS_ASSUME_NONNULL_BEGIN
 // <application> (label, debuggable, enableOnBackInvokedCallback, …), checked
 // and written by XTApkWriter (bug 616).
 @property(nonatomic, readonly, nullable) NSArray<NSString*>* manifestAttrs;
+// --uses-permission <name>, repeatable: the APK manifest's <uses-permission>s (#1134).
+@property(nonatomic, readonly, nullable) NSArray<NSString*>* usesPermissions;
 // --needed: extra DT_NEEDED sonames for the emitted android ELF. bionic
 // resolves a library's imports against its own local group plus the global
 // group, and does NOT honour RTLD_GLOBAL promotion of an already-loaded

@@ -2284,10 +2284,20 @@ static int linkAndroidApk(const char *argv0, XTCommandLineOptions *opts,
             return 1;
         }
     }
+    NSMutableArray<NSString *> *perms = [NSMutableArray array];
+    for (NSString *pn in opts.usesPermissions) {
+        NSString *full = [XTApkWriter permissionName:pn];
+        if (!full) {
+            fprintf(stderr, "xcc: error: --uses-permission wants a permission name, not '%s'\n", pn.UTF8String);
+            return 1;
+        }
+        [perms addObject:full];
+    }
     NSData *axml = [XTApkWriter binaryManifestForPackage:pkg libName:manifestLib
                                                    label:base minSdk:24 targetSdk:35
                                                  hasCode:(dexData != nil)
-                                                  extras:opts.manifestAttrs ?: @[]];
+                                                  extras:opts.manifestAttrs ?: @[]
+                                             permissions:perms];
     // The native library is aligned to 4 KB so the loader can map it straight
     // out of the package; the manifest is read, not mapped, so it needs none.
     NSMutableArray<NSDictionary *> *entries = [@[
