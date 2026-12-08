@@ -697,6 +697,7 @@ class ParHead : Object
     u64 triedBits;        // the sizes tried, one bit per power of two (bit b: [2^b, 2^(b+1)))
     u64 fastBits;         // the sizes with a timed run on the CPU's lanes under PAR_LANES_TRY_US, as triedBits (#1103)
     i64 lanesUs[64];      // the fastest such run of each size, us (#1103)
+    u32 lanesRuns;        // such runs counted, so a failed small trial is retried every 64
     bool fullRan;
     u32 smallRuns;
     bool slowOnce;        // the last timed small run took PAR_SMALL_US or more

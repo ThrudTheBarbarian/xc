@@ -912,7 +912,16 @@ class Par
             bucket = bucket + (u32)1;
         if (h.lanesUs[bucket] == (i64)0 || us < h.lanesUs[bucket])
             h.lanesUs[bucket] = us < (i64)1 ? (i64)1 : us;
-        h.fastBits = h.fastBits | ((u64)1 << (u64)bucket);
+        u64 bit = (u64)1 << (u64)bucket;
+        h.fastBits = h.fastBits | bit;
+        // A size still on the lanes after its small trial may try again every
+        // 64 such runs: one trial preempted on a loaded host, or a recheck
+        // that halved the bound, would otherwise leave it on the lanes for
+        // good, each run waking them (the small-loop gate leg took 182 ms
+        // against 14 on one thread).
+        h.lanesRuns = h.lanesRuns + (u32)1;
+        if ((h.lanesRuns & (u32)63) == (u32)0)
+            h.triedBits = h.triedBits & ~bit;
         }
 
     // A run of n items on the CPU took us microseconds, on one thread when
