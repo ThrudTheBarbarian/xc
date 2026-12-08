@@ -148,6 +148,12 @@ They work as the table's
 [`attributedValueForCell`](/compiler/api/uxkit/uxtabledatasource/#attributedvalueforcell)
 do, by item rather than row.
 
+The native `NSOutlineView` on macOS draws them as its table does: a cell with a
+view or styled text is a native cell the toolkit draws into, and items take
+their own heights, including the rows the user reveals by opening an item. The
+tree views on Windows and Linux show each item's plain text at one row height,
+for now.
+
 ## See also
 
 - [Tables, outlines and data sources](/compiler/api/uxkit/guide-tables/): a

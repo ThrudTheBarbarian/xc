@@ -412,25 +412,11 @@ class UXOutlineNode : Object
     void nativeDidExpand(pointer item, i32 on)
         {
         self.setExpanded((Object*)item, on != (i32)0);
-        nodes.removeAll();
-        if (outlineSource != (UXOutlineDataSource*)0)
-            {
-            self.flatten((Object*)0, (i32)0);
-            }
-        // The rows changed under the native tree, so the scroll height must follow, or a scroll
-        // from code after the user opens a group still clamps to the old, shorter list.
-        if (scroll != (UXScrollView*)0)
-            {
-            // (nrows stays until the next reload: the shadow rows are built to it, and code that walks
-            // them must not meet a row that is not there yet)
-            i32 total = (i32)0;
-            for (i32 r = (i32)0; r < (i32)nodes.count(); r = r + (i32)1)
-                {
-                i32 rh = self.heightFor(r);
-                total = total + (rh > (i32)0 ? rh : (i32)1);
-                }
-            scroll.setDocumentHeight(total);
-            }
+        // The rows changed under the native tree: rebuild the shadow rows now (a cell's view and a
+        // row's height are asked of them, and the native tree asks for the new rows straight away),
+        // and the scroll height with them.  The native tree reloads on the next display, open as the
+        // user left it.
+        self.reloadData();
         }
     u8* nativeDragText(pointer item)
         {

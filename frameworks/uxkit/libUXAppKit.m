@@ -4445,6 +4445,52 @@ void ux_ak_set_outline_hooks(void* children, void* child, void* expandable, void
     const char* s = (self.peer && g_ol_value && it) ? g_ol_value(self.peer, it, c) : "";
     return s ? ak_ns(s) : @"";
     }
+/* Cell views (UXOutlineDataSource.viewForItem / attributedValueForItem) and rows of their own heights
+ * (heightOfItem), as the table has them: a cell with a view or styled text is a self-drawn view the
+ * toolkit draws the outline's own cell into, the rest a label; the outline is view-based for that. */
+- (NSView*)outlineView:(NSOutlineView*)ov viewForTableColumn:(NSTableColumn*)col item:(id)item
+    {
+    int c = col.identifier ? [col.identifier intValue] : 0;
+    int row = (int)[ov rowForItem:item];
+    if (self.peer && g_tbl_drawn && row >= 0 && g_tbl_drawn(self.peer, row, c))
+        {
+        UXCellDrawView* d = [ov makeViewWithIdentifier:@"xgdraw" owner:self];
+        if (!d)
+            {
+            d = [[UXCellDrawView alloc] initWithFrame:NSZeroRect];
+            d.identifier = @"xgdraw";
+            }
+        d.peer = self.peer;
+        d.row = row;
+        d.col = c;
+        [d setNeedsDisplay:YES];
+        return d;
+        }
+    NSTableCellView* cv = [ov makeViewWithIdentifier:@"xgolcell" owner:self];
+    if (!cv)
+        {
+        cv = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+        cv.identifier = @"xgolcell";
+        NSTextField* tf = [NSTextField labelWithString:@""];
+        tf.lineBreakMode = NSLineBreakByTruncatingTail;
+        tf.translatesAutoresizingMaskIntoConstraints = NO;
+        [cv addSubview:tf];
+        cv.textField = tf;
+        [NSLayoutConstraint activateConstraints:@[
+            [tf.leadingAnchor constraintEqualToAnchor:cv.leadingAnchor constant:2],
+            [tf.trailingAnchor constraintEqualToAnchor:cv.trailingAnchor constant:-2],
+            [tf.centerYAnchor constraintEqualToAnchor:cv.centerYAnchor],
+        ]];
+        }
+    cv.textField.stringValue = [self outlineView:ov objectValueForTableColumn:col byItem:item];
+    return cv;
+    }
+- (CGFloat)outlineView:(NSOutlineView*)ov heightOfRowByItem:(id)item
+    {
+    int row = (int)[ov rowForItem:item];
+    int h = (self.peer && g_tbl_height && row >= 0) ? g_tbl_height(self.peer, row) : 0;
+    return h > 0 ? (CGFloat)h : [ov rowHeight];
+    }
 // The native control owns the expand/collapse UX; mirror it into the neutral outline so its flattened
 // row list (which native selection is reported against) stays in step.
 - (void)outlineViewItemDidExpand:(NSNotification*)note
@@ -5500,6 +5546,18 @@ void* ux_ak_outline_item_at(int handle, int node, int x, int y)
     }
 /* For tests: what a drag of `item` out of the outline at `node` carries, into buf; 1 if it drags and
    the outline takes such a row as a drop. */
+/* Tests: close, then open, the item at a row in the native outline, as the user's clicks on its
+ * disclosure do. */
+void ux_ak_test_outline_native_expand(int handle, int node, int row)
+    {
+    NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
+    if (![sv isKindOfClass:[NSScrollView class]] || ![[sv documentView] isKindOfClass:[NSOutlineView class]])
+        return;
+    NSOutlineView* ov = (NSOutlineView*)[sv documentView];
+    id item = [ov itemAtRow:row];
+    [ov collapseItem:item]; /* from closed, whatever the native tree had */
+    [ov expandItem:item];
+    }
 int ux_ak_test_outline_drag(int handle, int node, void* item, char* buf, int n)
     {
     if (n > 0)
