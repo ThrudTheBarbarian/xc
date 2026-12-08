@@ -29,6 +29,11 @@ if command -v node >/dev/null 2>&1; then
     out=$(node --require "$here/ux_web_node.js" "$work/load.js")
     printf '%s\n' "$out" | grep -E '^(  FAIL|PASS|FAIL)'
     printf '%s\n' "$out" | grep -q '^PASS' || fail=1
+    # string keys (UXStrings) and form properties (UXFormProperties)
+    "$xcc" -A wasm32 -I "$here" "$here/test_rsc_strings.xc" -o "$work/strings" -q
+    out=$(node --require "$here/ux_web_node.js" "$work/strings.js")
+    printf '%s\n' "$out" | grep -E '^(  FAIL|PASS|FAIL)'
+    printf '%s\n' "$out" | grep -q '^PASS' || fail=1
 fi
 for f in "$here"/tests/uxrsc/*.rsc.json; do
     b=$(basename "$f" .rsc.json)

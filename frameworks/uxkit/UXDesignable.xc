@@ -20,3 +20,12 @@ protocol UXDesignable
     // Bind the named `:action` method to the control's action, inside this call.  false = unknown.
     bool wireAction(u8 * name, UXControl * control);
     }
+
+// A view that takes properties from a JSON form (UXRSC-JSON.md §5): the form's keys a UXKit control
+// has no setter for come here, as text (a string as written, any other value as compact JSON; a
+// string key already looked up).  True when the view took it.  E3SecurityLine takes "style".
+protocol UXFormProperties
+    {
+    bool setFormProperty(u8 * key, u8 * value);
+    }
+

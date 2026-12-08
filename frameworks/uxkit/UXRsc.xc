@@ -43,6 +43,7 @@
 #import "UXMetrics.xc"
 #import "UXTextLayout.xc"
 #import "JSON.xc"
+#import "UXStrings.xc"
 
 // An rsc file instantiates app objects BY CLASS NAME: custom view subclasses (for a named G_USERDEF) and
 // non-view top-level objects (controllers, formatters).  Each MODULE that owns designable classes
@@ -250,6 +251,7 @@ class UXRsc
             {
             return;
             }
+        UXRsc.applyFormProperties(v, doc, formId, logicalId, theme);
         UXSlider* sl = (UXSlider* ?)(Object*)v;
         if (sl != (UXSlider*)0)
             {
@@ -1360,7 +1362,12 @@ class UXRsc
             it.rules = rules;
             Number* hid = (Number* ?)rules.get(String.withCString("hidden"));
             it.hidden = hid != (Number*)0 && hid.asBool();
-            UXRsc.naturalSize(v, o, &it.natW, &it.natH);
+            u8* shown = doc.attrIn(ni.formId, o.logicalId, themeBit, (u8*)"text");
+            if (shown == (u8*)0)
+                {
+                shown = doc.attrIn(ni.formId, o.logicalId, themeBit, (u8*)"title");
+                }
+            UXRsc.naturalSize(v, o, shown != (u8*)0 ? UXRsc.shownText(shown).cString() : UXRsc.textOf(o), &it.natW, &it.natH);
             into.children.add(it);
             placed.add(v);
             made.add(it);
@@ -1371,7 +1378,7 @@ class UXRsc
     // A control's natural size on this platform: its kind's standard height, and the wider of its
     // minimum width and its text (with the control's padding).  A view of no standard kind keeps the
     // size it was compiled at.
-    static void naturalSize(UXView* v, UXRscObject* o, i32* w, i32* h)
+    static void naturalSize(UXView* v, UXRscObject* o, u8* text, i32* w, i32* h)
         {
         i32 kind = (i32)v.kind();
         *w = o.w > (i32)0 ? o.w : (i32)100;
@@ -1380,7 +1387,6 @@ class UXRsc
             {
             return;
             }
-        u8* text = UXRsc.textOf(o);
         i32 tw = text != (u8*)0 && text[0] != (u8)0 ? gDriver.textWidth(text, (i32)13) : (i32)0;
         i32 pad = (i32)0;
         if (kind == (i32)UXKindButton || kind == (i32)UXKindPopup)
@@ -1434,6 +1440,110 @@ class UXRsc
             m = m | (i32)UX_FLEX_HEIGHT;
             }
         return m;
+        }
+    
+    // ---- JSON forms: properties ----------------------------------------------------------------
+    // A form's properties (attributes a JSON form wrote): text-like ones, a literal or a string key
+    // ({ "key": "pairing.title" }, looked up in UXStrings), to the control's own setter; enabled; and
+    // every other one to the view's setFormProperty when it takes them (UXFormProperties).  The
+    // attributes Rocks writes (a slider's range and the like) are applyAttrs' own.
+    static bool ownAttr(String* k)
+        {
+        u8* keys[10];
+        keys[0] = (u8*)"layout"; keys[1] = (u8*)"min"; keys[2] = (u8*)"max"; keys[3] = (u8*)"value"; keys[4] = (u8*)"step";
+        keys[5] = (u8*)"total"; keys[6] = (u8*)"completed"; keys[7] = (u8*)"segments"; keys[8] = (u8*)"selected";
+        keys[9] = (u8*)"autoresize";
+        for (i32 i = (i32)0; i < (i32)10; i = i + (i32)1)
+            {
+            if (k.equals(String.withCString(keys[i])))
+                {
+                return true;
+                }
+            }
+        return false;
+        }
+    // An attribute's text as the string it shows: a { "key": ... } looked up, else the text itself.
+    static String* shownText(u8* raw)
+        {
+        if (raw != (u8*)0 && raw[0] == (u8)123)
+            {
+            Map* m = (Map*)0;
+            try
+                {
+                m = (Map* ?)JSON.parse(String.withCString(raw));
+                }
+            catch (JSONError e)
+                {
+                m = (Map*)0;
+                }
+            String* key = m != (Map*)0 ? (String* ?)m.get(String.withCString("key")) : (String*)0;
+            if (key != (String*)0)
+                {
+                return UXStrings.text(key.cString());
+                }
+            }
+        return String.withCString(raw != (u8*)0 ? raw : (u8*)"");
+        }
+    static void applyFormProperties(UXView* v, UXRscDoc* doc, i32 formId, i32 logicalId, i32 theme)
+        {
+        Array<String>* keys = new Array();
+        for (u32 i = (u32)0; i < doc.attrs.count(); i = i + (u32)1)
+            {
+            UXRscAttr* a = (UXRscAttr* ?)doc.attrs.get(i);
+            if (a.formId != formId || a.logicalId != logicalId)
+                {
+                continue;
+                }
+            String* k = String.withCString(a.key);
+            bool seen = false;
+            for (u32 j = (u32)0; j < keys.count(); j = j + (u32)1)
+                {
+                seen = seen || ((String* ?)keys.get(j)).equals(k);
+                }
+            if (!seen && !UXRsc.ownAttr(k))
+                {
+                keys.add(k);
+                }
+            }
+        UXControl* ctl = (UXControl* ?)(Object*)v;
+        UXTextField* tf = (UXTextField* ?)(Object*)v;
+        UXFormProperties* fp = (UXFormProperties* ?)(Object*)v;
+        for (u32 j = (u32)0; j < keys.count(); j = j + (u32)1)
+            {
+            String* k = (String* ?)keys.get(j);
+            u8* raw = doc.attrIn(formId, logicalId, theme, k.cString());
+            if (raw == (u8*)0)
+                {
+                continue;
+                }
+            bool isText = k.equals(String.withCString("text")) || k.equals(String.withCString("title"));
+            if (isText && tf != (UXTextField*)0)
+                {
+                tf.setText(UXRsc.shownText(raw).cString());
+                continue;
+                }
+            if (isText && ctl != (UXControl*)0)
+                {
+                ctl.setTitle(UXRsc.shownText(raw).cString());
+                continue;
+                }
+            if (k.equals(String.withCString("placeholder")) && tf != (UXTextField*)0)
+                {
+                tf.setPlaceholder(UXRsc.shownText(raw).cString());
+                continue;
+                }
+            if (k.equals(String.withCString("enabled")))
+                {
+                v.setEnabled(!String.withCString(raw).equals(String.withCString("false")));
+                continue;
+                }
+            if (fp != (UXFormProperties*)0)
+                {
+                // a string key reaches the view as its text
+                bool keyed = raw[0] == (u8)123 && String.withCString(raw).contains(String.withCString("\"key\""));
+                fp.setFormProperty(k.cString(), keyed ? UXRsc.shownText(raw).cString() : raw);
+                }
+            }
         }
     }
 
