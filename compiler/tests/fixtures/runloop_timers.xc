@@ -7,7 +7,7 @@
 // once and the page's event loop runs the timers after main returns.
 #use Stdio
 #import "RunLoop.xc"
-#import "Clock.xc"
+#import "MonotonicClock.xc"
 
 u32 gTicks = (u32)0;
 Timer* gEvery = (Timer*)0;
@@ -16,7 +16,7 @@ i64 gStart = (i64)0;
 i32 main(void)
     {
     RunLoop* loop = RunLoop.main();
-    gStart = Clock.monotonicNanos();
+    gStart = MonotonicClock.monotonicNanos();
     loop.post(block void(void) { Stdio.printf("posted 1\n"); });
     loop.post(block void(void) { Stdio.printf("posted 2\n"); });
     loop.after((u32)15, block void(void) { Stdio.printf("after 15\n"); });
@@ -30,7 +30,7 @@ i32 main(void)
             gEvery.cancel();
     });
     loop.after((u32)200, block void(void) {
-        i64 ms = (Clock.monotonicNanos() - gStart) / (i64)1000000;
+        i64 ms = (MonotonicClock.monotonicNanos() - gStart) / (i64)1000000;
         Stdio.printf("ticks %ld, cancelled %d, waited at least 200 ms: %d\n", gTicks, never.isCancelled() ? 1 : 0, ms >= (i64)200 ? 1 : 0);
         RunLoop.main().stop();
     });

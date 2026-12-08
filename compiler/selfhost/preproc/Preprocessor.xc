@@ -2050,6 +2050,26 @@ class IfFrame
                 }
             if (!currentIsLibraryDir)
                 searchPaths.add((Object*)currentDir);
+            // A standard-library file's quoted import (#1155): the library's
+            // directories first, in the include order (the platform's before
+            // generic), so a user's file of the same name on -I never takes
+            // the place of the library's.
+            String* curAbs = Preprocessor.canonPath(Preprocessor.absPath(currentDir));
+            bool inStdlib = false;
+            for (u32 i = (u32)0; i < _stdlibDirs.count() && !inStdlib; i = i + (u32)1)
+                inStdlib = ((String*)_stdlibDirs.get(i)).equals(curAbs);
+            if (inStdlib)
+                for (u32 i = (u32)0; i < _includePaths.count(); i = i + (u32)1)
+                    {
+                    String* dir = (String*)_includePaths.get(i);
+                    String* da = Preprocessor.canonPath(Preprocessor.absPath(dir));
+                    for (u32 k = (u32)0; k < _stdlibDirs.count(); k = k + (u32)1)
+                        if (((String*)_stdlibDirs.get(k)).equals(da))
+                            {
+                            searchPaths.add((Object*)dir);
+                            break;
+                            }
+                    }
             }
         searchPaths.addAll(_includePaths);
 

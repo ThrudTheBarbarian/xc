@@ -1,16 +1,16 @@
 ---
-title: Clock
-description: "The host's monotonic clock in nanoseconds, for measuring intervals: Clock.monotonicNanos(). A complete method reference."
+title: MonotonicClock
+description: "The host's monotonic clock in nanoseconds, for measuring intervals: MonotonicClock.monotonicNanos(). A complete method reference."
 ---
 
-`Clock` reads the host's monotonic clock: the one to measure intervals with.
+`MonotonicClock` reads the host's monotonic clock: the one to measure intervals with.
 
 ```c
-#import "Clock.xc"
+#import "MonotonicClock.xc"
 
-i64 t0 = Clock.monotonicNanos();
+i64 t0 = MonotonicClock.monotonicNanos();
 // … work …
-i64 took = Clock.monotonicNanos() - t0;     // nanoseconds
+i64 took = MonotonicClock.monotonicNanos() - t0;     // nanoseconds
 ```
 
 Its origin is the host's choice (usually its boot), so only the difference
@@ -28,7 +28,7 @@ it. [`RunLoop`](/compiler/api/runloop/)'s timers run on it.
 Importing it on **xt6502**, **m68k** or **arm9** is a compile-time error.
 :::
 
-## Clock
+## MonotonicClock
 
 ### monotonicNanos
 

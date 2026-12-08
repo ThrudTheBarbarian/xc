@@ -44,7 +44,7 @@ returns. If that loop sleeps until it has an event, it installs a
 
 Timers are checked once per jiffy (1/60 s), so a timer can fire up to about
 17 ms late. They use the host's monotonic clock
-([`Clock`](/compiler/api/clock/)), so changing the wall clock does not move
+([`MonotonicClock`](/compiler/api/monotonicclock/)), so changing the wall clock does not move
 them.
 
 :::note[Availability]
@@ -68,7 +68,7 @@ needs no `#if`. What differs:
 - [`setWakeHook`](#setwakehook) does nothing: the host's event loop is the
   only one.
 
-The timers use [`Clock`](/compiler/api/clock/)'s monotonic clock,
+The timers use [`MonotonicClock`](/compiler/api/monotonicclock/)'s monotonic clock,
 `performance.now()` here.
 
 ## RunLoop

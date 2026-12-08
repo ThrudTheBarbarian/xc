@@ -1478,6 +1478,21 @@ static BOOL fileExistsCaseSensitive(NSFileManager* fm, NSString* path)
             }
         if (!currentIsLibraryDir)
             [searchPaths addObject:currentDir];
+        // A standard-library file's quoted import (#1155): the library's
+        // directories first, in the include order (the platform's before
+        // generic), so a user's file of the same name on -I never takes the
+        // place of the library's.
+        NSString* curAbs = currentDir.isAbsolutePath ? currentDir
+            : [[[NSFileManager defaultManager] currentDirectoryPath] stringByAppendingPathComponent:currentDir];
+        curAbs = [curAbs stringByStandardizingPath];
+        if ([_stdlibDirs containsObject:curAbs])
+            for (NSString* dir in _includePaths)
+                {
+                NSString* da = dir.isAbsolutePath ? dir
+                    : [[[NSFileManager defaultManager] currentDirectoryPath] stringByAppendingPathComponent:dir];
+                if ([_stdlibDirs containsObject:[da stringByStandardizingPath]])
+                    [searchPaths addObject:dir];
+                }
         }
     [searchPaths addObjectsFromArray:_includePaths];
 

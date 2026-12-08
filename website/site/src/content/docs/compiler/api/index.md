@@ -45,7 +45,7 @@ support/
     Http.xc  HttpTls.xc      ← HTTP/1.1 client and url.fetch transport; https
     AsyncFiles.xc       ← Files operations on a background thread, in order
     RunLoop.xc          ← hand work to one thread, and timers
-    Clock.xc            ← the monotonic clock
+    MonotonicClock.xc   ← the monotonic clock
   arm64/lib/          ← macOS / Linux on 64-bit ARM
     Stdio.xc  Math.xc  Time.xc  Heap.xc  FILE.xc  Files.xc  Process.xc
     Gfx*.xc  GfxFactory.xc  Platform.xc
@@ -71,7 +71,7 @@ In an **installed** toolchain this tree is `lib/xc/` under the install root
 (`xc\` on Windows); see [Install](/compiler/usage/install/). The paths above
 show a source checkout. Both layouts resolve.
 
-The compiler's `#import` machinery searches the active target's directory first, then `generic/lib/`, so a class with the same name in both wins on the active platform. This is how `Stdio.xc` gets per-platform implementations, and how Foundation ships two builds behind one API: a 32-bit one in `generic/lib/` and a 6502-tuned one in `xt6502/lib/`. Files with no integer width in them (`Object`, `Comparable`, `Error`, `Assert`, `Sort`, the `Foundation` umbrella) exist once and are shared by both. The width-bearing ones (the containers, plus `Hashable` and `Enumerable`) are duplicated. Every target except xt6502 uses the `generic/lib/` Foundation directly. The **threading** classes (`Thread`, `Mutex`, `Cond`, `Sem`, `Atomic`, `ThreadLocal`, `Pool`) also live in `generic/lib/`, but are a hard `#error` on xt6502 and m68k rather than a stub; see [Threading](/compiler/language/threading/). `Coder` and `Codable` are a hard `#error` on xt6502 only.
+The compiler's `#import` machinery searches the active target's directory first, then `generic/lib/`, so a class with the same name in both wins on the active platform. A library file's own `#import "…"` looks in these library directories before any `-I` directory, so a file of yours with a library file's name never takes its place inside the library. This is how `Stdio.xc` gets per-platform implementations, and how Foundation ships two builds behind one API: a 32-bit one in `generic/lib/` and a 6502-tuned one in `xt6502/lib/`. Files with no integer width in them (`Object`, `Comparable`, `Error`, `Assert`, `Sort`, the `Foundation` umbrella) exist once and are shared by both. The width-bearing ones (the containers, plus `Hashable` and `Enumerable`) are duplicated. Every target except xt6502 uses the `generic/lib/` Foundation directly. The **threading** classes (`Thread`, `Mutex`, `Cond`, `Sem`, `Atomic`, `ThreadLocal`, `Pool`) also live in `generic/lib/`, but are a hard `#error` on xt6502 and m68k rather than a stub; see [Threading](/compiler/language/threading/). `Coder` and `Codable` are a hard `#error` on xt6502 only.
 
 `Platform.xc` is different from the rest: the compiler emits an implicit `#import "Platform.xc"` before every compilation. It is where a target's system bindings live, so the user's source stays platform-agnostic. Every shipped copy is currently an empty placeholder.
 
@@ -174,7 +174,7 @@ and every method grouped by task with a jump-list at the top.
 | [`Files`](/compiler/api/files/) | whole-file reads and writes, appends, directories and existence checks |
 | [`AsyncFiles`](/compiler/api/asyncfiles/) | the `Files` operations off the calling thread, run in order, with a completion block |
 | [`RunLoop`](/compiler/api/runloop/) | a queue of blocks run on one thread, posted to from any thread, and timers; on wasm32, timers on the page's event loop |
-| [`Clock`](/compiler/api/clock/) | the host's monotonic clock in nanoseconds |
+| [`MonotonicClock`](/compiler/api/monotonicclock/) | the host's monotonic clock in nanoseconds |
 
 **[6502 (8-bit)](/compiler/api/6502/)**: the utilities the 8-bit target provides in place of an OS: [`Time`](/compiler/api/time/), [`Heap`](/compiler/api/heap/), [`Vbi`](/compiler/api/vbi/), [`System`](/compiler/api/system/). On the native targets these are thin wrappers over the host. On the 6502 they are target-specific implementations.
 

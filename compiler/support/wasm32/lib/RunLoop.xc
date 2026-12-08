@@ -36,13 +36,13 @@
 // host's event loop once the code running now returns (main, or another
 // callback), as Url.fetch's and WebSocket's deliveries do. So run() and
 // runPending() return at once, and stop() cancels every timer and posted
-// block still waiting, which lets Node exit. The clock is Clock.xc's
+// block still waiting, which lets Node exit. The clock is MonotonicClock.xc's
 // (performance.now()).
 
 #import "Foundation.xc"
 #import "Map.xc"
 #import "Number.xc"
-#import "Clock.xc"
+#import "MonotonicClock.xc"
 
 #package browser
 extern void _b_timer_start(u32 token, u32 ms, u32 repeat);
@@ -51,7 +51,7 @@ extern void _b_timer_cancel(u32 token);
 // Microseconds on the monotonic clock, as the native file has it.
 i64 _runloop_now_us(void)
     {
-    return Clock.monotonicNanos() / (i64)1000;
+    return MonotonicClock.monotonicNanos() / (i64)1000;
     }
 
 // The timers the host holds, by token, until they finish or are cancelled.

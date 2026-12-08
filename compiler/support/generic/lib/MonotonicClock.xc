@@ -21,11 +21,11 @@
 // ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
 // FITNESS FOR A PARTICULAR PURPOSE.
 
-// Clock.xc — the host's monotonic clock.
+// MonotonicClock.xc — the host's monotonic clock.
 //
-//     i64 t0 = Clock.monotonicNanos();
+//     i64 t0 = MonotonicClock.monotonicNanos();
 //     … work …
-//     i64 took = Clock.monotonicNanos() - t0;     // nanoseconds
+//     i64 took = MonotonicClock.monotonicNanos() - t0;     // nanoseconds
 //
 // Nanoseconds from an origin the host chooses (usually its boot); only the
 // difference between two readings means anything. Changing the wall clock
@@ -37,7 +37,7 @@
 // the loader's clock_gettime.
 
 #if ARCH_6502 || ARCH_m68k || OS_xtos
-#error "Clock: no monotonic clock on this target (arm64, x86_64, win64, android or wasm32)"
+#error "MonotonicClock: no monotonic clock on this target (arm64, x86_64, win64, android or wasm32)"
 #endif
 
 #if OS_windows
@@ -48,7 +48,7 @@ struct _ClockTimespec { i64 sec; i64 nsec; }
 i32 clock_gettime(i32 clock, pointer ts);
 #endif
 
-class Clock
+class MonotonicClock
     {
     // Nanoseconds on the host's monotonic clock.
     static i64 monotonicNanos(void)

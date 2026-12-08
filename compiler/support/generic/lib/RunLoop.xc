@@ -59,9 +59,9 @@
 #import "Cond.xc"
 #import "Time.xc"
 #import "EventQueue.xc"
-#import "Clock.xc"
+#import "MonotonicClock.xc"
 
-// Microseconds on the host's monotonic clock (Clock.xc).
+// Microseconds on the host's monotonic clock (MonotonicClock.xc).
 #if OS_windows
 pointer LoadLibraryA(u8* name);
 pointer GetProcAddress(pointer module, u8* name);
@@ -70,7 +70,7 @@ typedef u32 _RunLoopTimePeriod_t(u32 ms);
 
 i64 _runloop_now_us(void)
     {
-    return Clock.monotonicNanos() / (i64)1000;
+    return MonotonicClock.monotonicNanos() / (i64)1000;
     }
 
 // A scheduled block. `cancel` stops it; a one-shot timer that has fired is
