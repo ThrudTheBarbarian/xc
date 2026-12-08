@@ -959,6 +959,20 @@ class WasmBuf
         }
 
     // Label depth = distance from the top of the label stack.
+    // A block's type: void, or `block $L (result T)` (clang's code in a C
+    // object has value-typed blocks, #1092; xcc's own are all void).
+    static u32 blockType(Array* toks)
+        {
+        if (toks.count() < (u32)4 || !((String*)toks.get((u32)2)).equals(String.withCString("result")))
+            return (u32)$40;
+        String* t = (String*)toks.get((u32)3);
+        if (t.equals(String.withCString("i32"))) return (u32)$7F;
+        if (t.equals(String.withCString("i64"))) return (u32)$7E;
+        if (t.equals(String.withCString("f32"))) return (u32)$7D;
+        if (t.equals(String.withCString("f64"))) return (u32)$7C;
+        return (u32)$40;
+        }
+
     static i32 depthOf(Array* labels, String* want)
         {
         i32 n = (i32)labels.count();
@@ -1407,14 +1421,14 @@ class WasmBuf
         if (opName.equals(_kBlock) || opName.equals(_kLoop))
             {
             body.p8(opName.equals(_kBlock) ? (u32)$02 : (u32)$03);
-            body.p8((u32)$40); // void block type
+            body.p8(WasmWriter.blockType(toks));
             labels.add(toks.count() > (u32)1 ? toks.get((u32)1) : (Object*)_kEmpty);
             return true;
             }
         if (opName.equals(_kIf))
             {
             body.p8((u32)$04);
-            body.p8((u32)$40);
+            body.p8(WasmWriter.blockType(toks));
             labels.add(toks.count() > (u32)1 ? toks.get((u32)1) : (Object*)_kEmpty);
             return true;
             }
