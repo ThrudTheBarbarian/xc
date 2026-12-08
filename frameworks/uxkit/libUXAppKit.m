@@ -6650,3 +6650,49 @@ void ux_ak_test_notify_open(const char* ident)
     if (g_notify_opened)
         g_notify_opened(ident);
     }
+
+/* ── background refresh (UXBackgroundRefresh): NSBackgroundActivityScheduler ───────────────────────── */
+typedef void (*ux_bg_run_fn)(void* peer);
+static ux_bg_run_fn g_bg_run;
+static NSMutableDictionary* g_bg_sched;  /* identifier -> scheduler */
+static NSMutableDictionary* g_bg_done;   /* peer (as a number) -> the run's completion */
+void ux_ak_set_bg_hook(void* fn) { g_bg_run = (ux_bg_run_fn)fn; }
+int ux_ak_bg_start(const char* ident, int secs, void* peer)
+    {
+    if (!g_bg_sched)
+        {
+        g_bg_sched = [NSMutableDictionary dictionary];
+        g_bg_done = [NSMutableDictionary dictionary];
+        }
+    NSString* key = ak_ns(ident);
+    [g_bg_sched[key] invalidate];
+    NSBackgroundActivityScheduler* s = [[NSBackgroundActivityScheduler alloc] initWithIdentifier:key];
+    s.repeats = YES;
+    s.interval = secs > 0 ? secs : 60;
+    s.tolerance = s.interval / 2;
+    s.qualityOfService = NSQualityOfServiceUtility;
+    NSNumber* pk = @((uintptr_t)peer);
+    [s scheduleWithBlock:^(NSBackgroundActivityCompletionHandler done) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            g_bg_done[pk] = done;
+            if (g_bg_run)
+                g_bg_run(peer);
+        });
+    }];
+    g_bg_sched[key] = s;
+    return 1;
+    }
+void ux_ak_bg_done(void* peer, int ok)
+    {
+    NSNumber* pk = @((uintptr_t)peer);
+    NSBackgroundActivityCompletionHandler done = g_bg_done[pk];
+    [g_bg_done removeObjectForKey:pk];
+    if (done)
+        done(NSBackgroundActivityResultFinished);
+    }
+void ux_ak_bg_stop(const char* ident)
+    {
+    NSString* key = ak_ns(ident);
+    [g_bg_sched[key] invalidate];
+    [g_bg_sched removeObjectForKey:key];
+    }

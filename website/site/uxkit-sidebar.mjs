@@ -20,6 +20,7 @@ export default {
 			collapsed: true,
 			items: [
 				{ label: 'UXAuthSession', slug: 'compiler/api/uxkit/uxauthsession' },
+				{ label: 'UXBackgroundRefresh', slug: 'compiler/api/uxkit/uxbackgroundrefresh' },
 				{ label: 'UXBreadcrumb', slug: 'compiler/api/uxkit/uxbreadcrumb' },
 				{ label: 'UXButton', slug: 'compiler/api/uxkit/uxbutton' },
 				{ label: 'UXCheckbox', slug: 'compiler/api/uxkit/uxcheckbox' },

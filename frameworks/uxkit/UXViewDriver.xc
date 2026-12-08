@@ -329,6 +329,12 @@ protocol UXViewDriver
     optional void notifyRemove(u8* ident);
     optional i32 notifyBadge(i32 n);
 
+    // Background refresh (UXBackgroundRefresh): start runs about every secs under id (1 when the
+    // system took it; the driver calls ux_bg_run(peer) when it runs); done ends one run; stop ends them.
+    optional i32 bgStart(u8* id, i32 secs, pointer peer);
+    optional void bgDone(pointer peer, i32 ok);
+    optional void bgStop(u8* id);
+
     // A native file-open dialog.  hasNativeFileOpen() is true where the OS has one (AppKit NSOpenPanel,
     // GTK, Win32 GetOpenFileName, the phones' document pickers); UXOpenPanel falls back to a
     // toolkit-drawn panel where it is false (GEM).

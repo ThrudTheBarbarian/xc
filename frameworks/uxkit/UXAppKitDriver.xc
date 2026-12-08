@@ -21,7 +21,8 @@
 #import <QuartzCore>
 #import "UXViewDriver.xc"
 #import "UXAuthSession.xc" // ux_auth_finished: the shim ends a sign-in through it
-#import "UXNotifier.xc"    // ux_notify_permission / ux_notify_opened: the shim answers through them
+#import "UXNotifier.xc"
+#import "UXBackgroundRefresh.xc" // ux_bg_run: the shim runs a refresh through it    // ux_notify_permission / ux_notify_opened: the shim answers through them
 #import "UXGeometry.xc"
 #import "UXGraphics.xc"
 #import "UXCocoaGraphics.xc"
@@ -47,6 +48,10 @@ i32 ux_ak_auth_start(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer ses
 void ux_ak_auth_cancel(pointer sess);
 void ux_ak_set_auth_hook(pointer fn);
 void ux_ak_set_notify_hooks(pointer answer, pointer opened);
+void ux_ak_set_bg_hook(pointer fn);
+i32 ux_ak_bg_start(u8* ident, i32 secs, pointer peer);
+void ux_ak_bg_done(pointer peer, i32 ok);
+void ux_ak_bg_stop(u8* ident);
 void ux_ak_notify_boot(void);
 i32 ux_ak_notify_permission(void);
 i32 ux_ak_notify_request(void);
@@ -846,6 +851,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_set_table_cell_hooks((pointer)&xgAKTableCellDrawn, (pointer)&xgAKTableDrawCell, (pointer)&xgAKTableRowHeight);
         ux_ak_set_notify_hooks((pointer)&ux_notify_permission, (pointer)&ux_notify_opened);
         ux_ak_notify_boot();
+        ux_ak_set_bg_hook((pointer)&ux_bg_run);
         ux_ak_set_table_swipe_hooks((pointer)&xgAKSwipeCount, (pointer)&xgAKSwipeTitle, (pointer)&xgAKSwipeColor, (pointer)&xgAKSwipeStyle,
                                     (pointer)&xgAKSwipeChose);
         ux_ak_set_outline_hooks((pointer)&xgAKOutlineChildren, (pointer)&xgAKOutlineChild,
@@ -913,6 +919,19 @@ class UXAppKitDriver : Object<UXViewDriver>
     i32 notifyBadge(i32 n)
         {
         return ux_ak_notify_badge(n);
+        }
+    // background refresh
+    i32 bgStart(u8* id, i32 secs, pointer peer)
+        {
+        return ux_ak_bg_start(id, secs, peer);
+        }
+    void bgDone(pointer peer, i32 ok)
+        {
+        ux_ak_bg_done(peer, ok);
+        }
+    void bgStop(u8* id)
+        {
+        ux_ak_bg_stop(id);
         }
     // a sheet: attached to the parent's title bar (style is the size the app gave; no half height here)
     void windowMakeSheet(i32 handle, i32 parent, i32 style)

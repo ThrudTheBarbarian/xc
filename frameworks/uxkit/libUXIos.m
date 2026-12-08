@@ -4116,3 +4116,98 @@ void ux_ios_test_notify_open(const char* ident)
     if (g_notify_opened)
         g_notify_opened(ident);
     }
+
+/* ── background refresh (UXBackgroundRefresh): BGTaskScheduler ─────────────────────────────────────────
+ * Looked up by name with the framework loaded on first use.  The identifier must be in the app's
+ * Info.plist (BGTaskSchedulerPermittedIdentifiers) and registered while the app launches; each run asks
+ * for the next. */
+#import <BackgroundTasks/BackgroundTasks.h> /* declarations only */
+typedef void (*ux_bg_run_fn)(void* peer);
+static ux_bg_run_fn gBgRun;
+static NSMutableDictionary* gBgTask;   /* peer -> the running BGTask */
+static NSMutableDictionary* gBgEvery;  /* identifier -> seconds */
+static NSMutableSet* gBgRegistered;
+static int gBgLastError; /* the last submit's error: 0 none, else BGTaskSchedulerErrorCode + 1 */
+void ux_ios_set_bg_hook(void* fn) { gBgRun = (ux_bg_run_fn)fn; }
+static id iosBgScheduler(void)
+    {
+    dlopen("/System/Library/Frameworks/BackgroundTasks.framework/BackgroundTasks", RTLD_LAZY);
+    Class c = NSClassFromString(@"BGTaskScheduler");
+    return c ? [c sharedScheduler] : nil;
+    }
+static BOOL iosBgSubmit(NSString* ident)
+    {
+    id s = iosBgScheduler();
+    Class rc = NSClassFromString(@"BGAppRefreshTaskRequest");
+    if (!s || !rc)
+        return NO;
+    BGAppRefreshTaskRequest* r = [[rc alloc] initWithIdentifier:ident];
+    r.earliestBeginDate = [NSDate dateWithTimeIntervalSinceNow:[gBgEvery[ident] doubleValue]];
+    NSError* err = nil;
+    BOOL ok = [s submitTaskRequest:r error:&err];
+    gBgLastError = ok ? 0 : (int)err.code + 1; /* 0 none; else BGTaskSchedulerErrorCode + 1 */
+    return ok;
+    }
+int ux_ios_bg_start(const char* ident, int secs, void* peer)
+    {
+    id s = iosBgScheduler();
+    if (!s)
+        return 0;
+    if (!gBgTask)
+        {
+        gBgTask = [NSMutableDictionary dictionary];
+        gBgEvery = [NSMutableDictionary dictionary];
+        gBgRegistered = [NSMutableSet set];
+        }
+    NSString* key = [NSString stringWithUTF8String:ident];
+    gBgEvery[key] = @(secs > 0 ? secs : 900);
+    if (![gBgRegistered containsObject:key])
+        {
+        NSNumber* pk = @((uintptr_t)peer);
+        BOOL ok = [s registerForTaskWithIdentifier:key usingQueue:nil launchHandler:^(BGTask* t) {
+            iosBgSubmit(key); /* the next one */
+            dispatch_async(dispatch_get_main_queue(), ^{
+                gBgTask[pk] = t;
+                t.expirationHandler = ^{ [t setTaskCompletedWithSuccess:NO]; };
+                if (gBgRun)
+                    gBgRun(peer);
+            });
+        }];
+        if (!ok)
+            return 0;
+        [gBgRegistered addObject:key];
+        }
+    return iosBgSubmit(key) ? 1 : 0;
+    }
+void ux_ios_bg_done(void* peer, int ok)
+    {
+    NSNumber* pk = @((uintptr_t)peer);
+    BGTask* t = gBgTask[pk];
+    [gBgTask removeObjectForKey:pk];
+    [t setTaskCompletedWithSuccess:ok != 0];
+    }
+void ux_ios_bg_stop(const char* ident)
+    {
+    [iosBgScheduler() cancelTaskRequestWithIdentifier:[NSString stringWithUTF8String:ident]];
+    }
+/* Tests: the last submit's error (0 none, 2 unavailable -- as in the simulator, 3 too many, 4 not
+ * permitted by the Info.plist). */
+int ux_ios_test_bg_error(void) { return gBgLastError; }
+/* Tests: whether a refresh request is pending for the identifier. */
+int ux_ios_test_bg_pending(const char* ident)
+    {
+    id s = iosBgScheduler();
+    if (!s)
+        return -1;
+    __block int found = 0;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    NSString* key = [NSString stringWithUTF8String:ident];
+    [s getPendingTaskRequestsWithCompletionHandler:^(NSArray<BGTaskRequest*>* rs) {
+        for (BGTaskRequest* r in rs)
+            if ([r.identifier isEqualToString:key])
+                found = 1;
+        dispatch_semaphore_signal(sem);
+    }];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+    return found;
+    }
