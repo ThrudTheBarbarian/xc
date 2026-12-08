@@ -2224,6 +2224,12 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
                              result:dstIR
                            operands:@[ [XTIROperand useWithValueId:src.valueId] ]];
         }
+    // A pointer becoming a Bool is its truth, `p != null`: a PtrToInt to Bool
+    // keeps the low byte only, so a callback whose receiver's address ends in
+    // a zero byte (most of them on wasm32) read as false on the right of `&&`
+    // (#1123). As the port.
+    if (srcIsPtr && !dstIsPtr && src.type && src.type.kind == XTIRTypeKindPtr && dstIR.kind == XTIRTypeKindBool)
+        return [self emitPointerCompareNull:src predicate:XTIRICmpNE];
     if (srcIsPtr && !dstIsPtr)
         {
         return [self emitInsnOpcode:XTIROpPtrToInt
@@ -19672,6 +19678,15 @@ static NSString* XTIRTypeKindName(XTIRTypeKind k)
     if (lhs.type && XTIRTypeKindIsFloating(lhs.type.kind))
         {
         lhs = [self emitTruthTest:lhs];
+        if (!lhs)
+            return nil;
+        }
+    // A callback is a pair: its truth is its first word's, as `if (cb)` tests
+    // it. A branch on the pair itself tested where the pair is, so an unset
+    // callback on the left was true on wasm32 (#1123). As the port.
+    if (lhs.type && lhs.type.kind == XTIRTypeKindAgg && node.left.resolvedType.boundMethodSignature != nil)
+        {
+        lhs = [self coerceValue:lhs fromType:node.left.resolvedType toType:[XTType boolType] location:node.location];
         if (!lhs)
             return nil;
         }

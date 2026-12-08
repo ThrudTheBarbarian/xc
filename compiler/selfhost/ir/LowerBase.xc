@@ -2255,6 +2255,12 @@ class ClassInfo
             // and the value in hand are both pointers.
             if (bPtr && isPtrIr(v.ty()))
                 return emit(String.withCString("Bitcast"), b, pops);
+            // A pointer becoming a Bool is its truth, `p != null`: a
+            // PtrToInt to Bool keeps the low byte only, so a callback whose
+            // receiver's address ends in a zero byte (most of them on
+            // wasm32) read as false on the right of `&&` (#1123).
+            if (aPtr && isPtrIr(v.ty()) && b.equals(String.withCString("Bool")))
+                return cmpPtrNull(v, String.withCString("NE"));
             if (aPtr)
                 return emit(String.withCString("PtrToInt"), b, pops);
             return emit(String.withCString("IntToPtr"), b, pops);
@@ -2320,6 +2326,11 @@ class ClassInfo
         // lowerCondition).
         if (isFloatIr(l.ty()))
             l = truthTest(l);
+        // A callback is a pair: its truth is its first word's, as `if (cb)`
+        // tests it. A branch on the pair itself tested where the pair is, so
+        // an unset callback on the left was true on wasm32 (#1123).
+        if (isAggIr(l.ty()) && isBoundSig(stripQual(n.kid((u32)0).ty())))
+            l = coerce(l, n.kid((u32)0).ty(), String.withCString("bool"));
 
         String* prefix = blockPrefix();
         String* rn = String.withString(prefix);
