@@ -122,6 +122,7 @@ i32 ux_ios_native_count(void);
 i32 ux_ios_has_control(i32 handle, i32 node);
 void ux_ios_make_button(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title);
 void ux_ios_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
+void ux_ios_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLabel.setWraps / setTextStyle
 void ux_ios_set_control_frame(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_set_control_enabled(i32 handle, i32 node, i32 on);
 void ux_ios_set_control_hidden(i32 handle, i32 node, i32 on);
@@ -1559,6 +1560,11 @@ class UXIosDriver : Object<UXViewDriver>
     // shows.  Each setter leaves a control that already holds the value alone.
     void pushValue(i32 handle, i32 i, i32 kind, pointer peer)
         {
+        UXLabel* lab = (UXLabel* ?)(Object*)peer;
+        if (kind == (i32)UXKindLabel && lab != (UXLabel*)0)
+            {
+            ux_ios_set_label_style(handle, i, lab.wraps ? (i32)1 : (i32)0, lab.textStyle);
+            }
         Object* o = (Object*)peer;
         if (o == (Object*)0)
             {
@@ -1742,6 +1748,11 @@ class UXIosDriver : Object<UXViewDriver>
             else if (n.kind == (i32)UXKindLabel && n.spec != (pointer)0)
                 {
                 ux_ios_make_label(handle, i, ax, ay, aw, ah, (u8*)n.spec);
+                UXLabel* nl = (UXLabel* ?)(Object*)n.peer;
+                if (nl != (UXLabel*)0)
+                    {
+                    ux_ios_set_label_style(handle, i, nl.wraps ? (i32)1 : (i32)0, nl.textStyle);
+                    }
                 }
             else if (n.kind == (i32)UXKindHTMLView)
                 {

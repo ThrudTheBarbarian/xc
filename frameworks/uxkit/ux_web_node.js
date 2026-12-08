@@ -261,7 +261,7 @@ globalThis.xccImports = { env: {
     rec({ op: 'stroke', n, width, join, ndash, phase, pat, a });
   },
   ux_draw_text: (sp, x, y, fam, size, bold, italic, r, g, b, a) => {
-    rec({ op: 'text', x, y, s: cstr(sp), a });
+    rec({ op: 'text', x, y, s: cstr(sp), size, bold, a });
   },
   ux_draw_text_weight: (sp, x, y, fam, size, weight, italic, r, g, b, a) => {
     rec({ op: 'text', x, y, s: cstr(sp), weight, a });
@@ -336,6 +336,22 @@ globalThis.xccImports = { env: {
     if (!s) return 0;
     const name = cstr(namep);
     return s.ops.filter((o) => o.op === name).length;
+  },
+  // The k-th text drawn in window h: its text into out (cap bytes), and x, y, size, bold into at[0..3];
+  // its byte count, or -1 for none.  For a gate that reads what a label drew where.
+  ux_test_text_op: (h, k, out, cap, at) => {
+    const s = wins.get(h);
+    if (!s) return -1;
+    const texts = s.ops.filter((o) => o.op === 'text');
+    if (k < 0 || k >= texts.length) return -1;
+    const o = texts[k];
+    const b = Buffer.from(o.s, 'latin1');
+    const n = Math.min(b.length, cap - 1);
+    const m = U8();
+    m.set(b.subarray(0, n), out >>> 0);
+    m[(out >>> 0) + n] = 0;
+    wi32(at, o.x); wi32(at + 4, o.y); wi32(at + 8, o.size || 0); wi32(at + 12, o.bold || (o.weight >= 600 ? 1 : 0));
+    return n;
   },
   ux_test_presents: (h) => { const s = wins.get(h); return s ? s.presents : 0; },
   ux_test_gl_state: (h, out4) => {

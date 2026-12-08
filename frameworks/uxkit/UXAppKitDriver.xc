@@ -150,6 +150,7 @@ void ux_ak_make_button(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* tit
 void ux_ak_make_check(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title, i32 flags); // flags: bit0=checked, bit1=radio (8 args: bug 017)
 void ux_ak_set_control_check(i32 handle, i32 node, i32 on);
 void ux_ak_set_control_align(i32 handle, i32 node, i32 a); // label/field text alignment
+void ux_ak_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLabel.setWraps / setTextStyle
 i32 ux_ak_control_align(i32 handle, i32 node);             // ...and what it actually is
 void ux_ak_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf, i32 cap, i32 secure);
 void ux_ak_update_field(i32 handle, i32 node);
@@ -1957,7 +1958,22 @@ class UXAppKitDriver : Object<UXViewDriver>
                 i32 w = (i32)0;
                 i32 hh = (i32)0;
                 self.structAbsFrame((pointer)t, i, &ax, &ay, &w, &hh);
-                ux_ak_text((u8*)t.nodes[i].spec, ax + (i32)2, ay + (i32)2, (i32)0, (i32)0, (i32)0, (i32)255, (i32)12);
+                // drawn: the style's size, wrapped to the width when the label wraps
+                UXLabel* dl = (UXLabel* ?)(Object*)t.nodes[i].peer;
+                i32 st = dl != (UXLabel*)0 ? dl.textStyle : (i32)UX_TEXT_BODY;
+                i32 sz = UXLabel.textSize(st, false);
+                u8* txt = (u8*)t.nodes[i].spec;
+                Array<Range>* lines = UXLabel.linesOf(txt, w - (i32)4, sz, dl != (UXLabel*)0 && dl.wraps);
+                i32 ly = ay + (i32)2;
+                for (u32 li = (u32)0; li < lines.count(); li = li + (u32)1)
+                    {
+                    Range* rg = (Range* ?)lines.get(li);
+                    // a line too long for the label ends in "..." (a wrapped line already fits)
+                    u8* piece = UXLabel.fitted(&txt[rg.loc], rg.len, w - (i32)4, sz);
+                    ux_ak_text(piece, ax + (i32)2, ly, (i32)0, (i32)0, (i32)0, (i32)255, sz);
+                    free((pointer)piece);
+                    ly = ly + UXLabel.lineHeight(sz);
+                    }
                 }
             }
         // A CLIPPING view (setClipsOf: a scroll view's viewport, a table's rows) keeps its whole
@@ -2524,6 +2540,12 @@ class UXAppKitDriver : Object<UXViewDriver>
                 if (k == (i32)UXKindLabel || k == (i32)UXKindField)
                     {
                     ux_ak_set_control_align(handle, i, self.alignOf(t.nodes[i].peer));
+                    }
+                // wrapping and text style, every pass for the same reason
+                UXLabel* lab = (UXLabel* ?)(Object*)t.nodes[i].peer;
+                if (k == (i32)UXKindLabel && lab != (UXLabel*)0)
+                    {
+                    ux_ak_set_label_style(handle, i, lab.wraps ? (i32)1 : (i32)0, lab.textStyle);
                     }
                 }
             }

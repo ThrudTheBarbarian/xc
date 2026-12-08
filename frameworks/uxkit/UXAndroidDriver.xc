@@ -108,6 +108,7 @@ i32 ux_and_native_count(void);
 i32 ux_and_has_control(i32 handle, i32 node);
 void ux_and_make_button(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title);
 void ux_and_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
+void ux_and_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLabel.setWraps / setTextStyle
 void ux_and_make_checkbox(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title, i32 on);
 void ux_and_make_radio(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title, i32 on);
 void ux_and_set_checkbox(i32 handle, i32 node, i32 on);
@@ -1624,6 +1625,11 @@ class UXAndroidDriver : Object<UXViewDriver>
                 ux_and_set_control_frame(handle, i, ax, ay, aw, ah);
                 ux_and_set_control_hidden(handle, i, self.effectiveHidden(tree, i));
                 ux_and_set_control_enabled(handle, i, (i32)n.enabled);
+                UXLabel* lab = (UXLabel* ?)(Object*)n.peer;
+                if (n.kind == (i32)UXKindLabel && lab != (UXLabel*)0)
+                    {
+                    ux_and_set_label_style(handle, i, lab.wraps ? (i32)1 : (i32)0, lab.textStyle);
+                    }
                 // the model is the truth for toggles: push it back into the
                 // native on every display (the Win32 BM_SETCHECK discipline)
                 if (n.kind == (i32)UXKindCheckbox)
@@ -1711,6 +1717,11 @@ class UXAndroidDriver : Object<UXViewDriver>
             else if (n.kind == (i32)UXKindLabel && n.spec != (pointer)0)
                 {
                 ux_and_make_label(handle, i, ax, ay, aw, ah, (u8*)n.spec);
+                UXLabel* nl = (UXLabel* ?)(Object*)n.peer;
+                if (nl != (UXLabel*)0)
+                    {
+                    ux_and_set_label_style(handle, i, nl.wraps ? (i32)1 : (i32)0, nl.textStyle);
+                    }
                 }
             else if (n.kind == (i32)UXKindCheckbox)
                 {

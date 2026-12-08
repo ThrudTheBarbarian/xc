@@ -1608,6 +1608,7 @@ void ux_and_test_table_tap(int handle, int node, int row) {
     (*env)->CallVoidMethod(env, t, (*env)->GetMethodID(env, gTableCls, "tap", "(I)V"), row);
     check(env, "table_tap");
 }
+static int gLabelStyleSet[UXA_MAXW][UXA_MAXN]; /* a label's style as last set, + 1 (0 = never): set only on a change */
 void ux_and_make_label(int handle, int node, int x, int y, int w, int h, const char *text) {
     JNIEnv *env = envNow();
     jobject l = (*env)->NewObject(env, gLabelCls, gLabelInit, gActivity);
@@ -1617,6 +1618,48 @@ void ux_and_make_label(int handle, int node, int x, int y, int w, int h, const c
     (*env)->CallVoidMethod(env, l, (*env)->GetMethodID(env, gLabelCls, "setTextColor", "(I)V"), (jint)0xFF1C1B1F);
     place(env, handle, node, l, x, y, w, h);
     check(env, "make_label");
+    if (handle >= 0 && handle < UXA_MAXW && node >= 0 && node < UXA_MAXN) gLabelStyleSet[handle][node] = 0;
+}
+/* A label's wrapping and text style (UXLabel.setWraps / setTextStyle, UX_TEXT_*: 0 body, 1 title,
+ * 2 headline, 3 caption): word-wrapped on as many lines as it needs, or one line ending "..."; the
+ * Material type scale's size (title 22sp, headline 16sp bold, body 14sp, caption 12sp). */
+void ux_and_set_label_style(int handle, int node, int wraps, int style) {
+    if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return;
+    int want = ((wraps ? 1 : 0) << 4 | (style & 15)) + 1;
+    if (gLabelStyleSet[handle][node] == want) return;
+    gLabelStyleSet[handle][node] = want;
+    JNIEnv *env = envNow();
+    jobject l = gCtl[handle][node];
+    if (!(*env)->IsInstanceOf(env, l, gLabelCls)) return;
+    jclass tv = (*env)->FindClass(env, "android/widget/TextView");
+    (*env)->CallVoidMethod(env, l, (*env)->GetMethodID(env, tv, "setSingleLine", "(Z)V"), (jboolean)(wraps ? 0 : 1));
+    if (!wraps) {
+        jclass ta = (*env)->FindClass(env, "android/text/TextUtils$TruncateAt");
+        jobject end = (*env)->GetStaticObjectField(env, ta, (*env)->GetStaticFieldID(env, ta, "END", "Landroid/text/TextUtils$TruncateAt;"));
+        (*env)->CallVoidMethod(env, l, (*env)->GetMethodID(env, tv, "setEllipsize", "(Landroid/text/TextUtils$TruncateAt;)V"), end);
+    }
+    float sp = style == 1 ? 22.0f : style == 2 ? 16.0f : style == 3 ? 12.0f : 14.0f;
+    (*env)->CallVoidMethod(env, l, (*env)->GetMethodID(env, tv, "setTextSize", "(IF)V"), (jint)2 /* COMPLEX_UNIT_SP */, (jfloat)sp);
+    (*env)->CallVoidMethod(env, l, (*env)->GetMethodID(env, tv, "setTypeface", "(Landroid/graphics/Typeface;I)V"), (jobject)NULL,
+                           (jint)(style == 2 ? 1 /* BOLD */ : 0));
+    check(env, "set_label_style");
+}
+/* Read back for a gate: the most lines it shows (1 single-line), and its text size in sp. */
+int ux_and_label_max_lines(int handle, int node) {
+    if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return -1;
+    JNIEnv *env = envNow();
+    jclass tv = (*env)->FindClass(env, "android/widget/TextView");
+    jint n = (*env)->CallIntMethod(env, gCtl[handle][node], (*env)->GetMethodID(env, tv, "getMaxLines", "()I"));
+    check(env, "label_max_lines");
+    return n;
+}
+int ux_and_label_text_sp(int handle, int node) {
+    if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return -1;
+    JNIEnv *env = envNow();
+    jclass tv = (*env)->FindClass(env, "android/widget/TextView");
+    jfloat px = (*env)->CallFloatMethod(env, gCtl[handle][node], (*env)->GetMethodID(env, tv, "getTextSize", "()F"));
+    check(env, "label_text_sp");
+    return (int)(px / gDensity + 0.5f);
 }
 static jobject bridge(JNIEnv *env, int handle, int node) {
     return (*env)->NewObject(env, gBridgeCls, gBridgeInit, (handle << 8) | node);

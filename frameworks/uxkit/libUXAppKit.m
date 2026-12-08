@@ -3771,6 +3771,56 @@ void ux_ak_set_control_align(int handle, int node, int a)
                                   : NSTextAlignmentLeft;
     [(NSTextField*)v setAlignment:na];
     }
+/* A label's wrapping and text style (UXLabel.setWraps / setTextStyle): word-wrapped to its width on
+ * as many lines as it has, or one line cut with "..."; the system's font for the style (UX_TEXT_*: 0
+ * body, 1 title, 2 headline, 3 caption).  Set only when changed: a font set every pass would relayout
+ * the label every pass. */
+void ux_ak_set_label_style(int handle, int node, int wraps, int style)
+    {
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return;
+    NSView* v = g_ctl[handle][node];
+    if (![v isKindOfClass:[NSTextField class]] || [v isKindOfClass:[NSSecureTextField class]])
+        return;
+    NSTextField* tf = (NSTextField*)v;
+    if (tf.isEditable)
+        return;
+    NSLineBreakMode want = wraps ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail;
+    if (tf.lineBreakMode != want)
+        {
+        tf.lineBreakMode = want;
+        tf.maximumNumberOfLines = wraps ? 0 : 1;
+        [tf.cell setWraps:(wraps ? YES : NO)];
+        [tf.cell setScrollable:(wraps ? NO : YES)];
+        tf.preferredMaxLayoutWidth = wraps ? tf.frame.size.width : 0;
+        }
+    NSFontTextStyle ts = style == 1   ? NSFontTextStyleTitle1
+                         : style == 2 ? NSFontTextStyleHeadline
+                         : style == 3 ? NSFontTextStyleCaption1
+                                      : NSFontTextStyleBody;
+    NSFont* f = [NSFont preferredFontForTextStyle:ts options:@{}];
+    if (f && ![tf.font isEqual:f])
+        tf.font = f;
+    }
+// Read them back for a gate: wraps (the line break mode), and the font's point size.
+int ux_ak_label_wraps(int handle, int node)
+    {
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return -1;
+    NSView* v = g_ctl[handle][node];
+    if (![v isKindOfClass:[NSTextField class]])
+        return -1;
+    return ((NSTextField*)v).lineBreakMode == NSLineBreakByWordWrapping ? 1 : 0;
+    }
+int ux_ak_label_font_size(int handle, int node)
+    {
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return -1;
+    NSView* v = g_ctl[handle][node];
+    if (![v isKindOfClass:[NSTextField class]])
+        return -1;
+    return (int)(((NSTextField*)v).font.pointSize + 0.5);
+    }
 // Read it back, so a gate can tell "the flag was set" from "the text moved".
 int ux_ak_control_align(int handle, int node)
     {

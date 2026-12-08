@@ -626,6 +626,39 @@ void ux_ios_make_label(int handle, int node, int x, int y, int w, int h, const c
     [gWin[handle] addSubview:l];
     gCtl[handle][node] = l;
     }
+/* A label's wrapping and text style (UXLabel.setWraps / setTextStyle, UX_TEXT_*: 0 body, 1 title, 2
+ * headline, 3 caption): as many lines as it needs, word-wrapped, or one cut with "..."; the system's
+ * font for title, headline and caption (Dynamic Type's), and body as UXKit labels have always been.
+ * Set only when changed. */
+void ux_ios_set_label_style(int handle, int node, int wraps, int style)
+    {
+    UIView* v = gCtl[handle][node];
+    if (![v isKindOfClass:[UILabel class]])
+        return;
+    UILabel* l = (UILabel*)v;
+    NSInteger lines = wraps ? 0 : 1;
+    if (l.numberOfLines != lines)
+        {
+        l.numberOfLines = lines;
+        l.lineBreakMode = wraps ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail;
+        }
+    UIFont* f = style == 1   ? [UIFont preferredFontForTextStyle:UIFontTextStyleTitle1]
+                : style == 2 ? [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline]
+                : style == 3 ? [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1]
+                             : [UIFont systemFontOfSize:13];
+    if (![l.font isEqual:f])
+        l.font = f;
+    }
+int ux_ios_label_lines(int handle, int node)
+    {
+    UIView* v = gCtl[handle][node];
+    return [v isKindOfClass:[UILabel class]] ? (int)((UILabel*)v).numberOfLines : -1;
+    }
+int ux_ios_label_font_size(int handle, int node)
+    {
+    UIView* v = gCtl[handle][node];
+    return [v isKindOfClass:[UILabel class]] ? (int)(((UILabel*)v).font.pointSize + 0.5) : -1;
+    }
 void ux_ios_set_control_frame(int handle, int node, int x, int y, int w, int h)
     {
     int sn = gInDoc[handle][node] - 1;

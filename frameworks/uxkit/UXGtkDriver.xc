@@ -76,6 +76,7 @@ i32 ux_gtk_open_url(u8* url);
 void ux_gtk_make_outline(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer peer);
 void ux_gtk_outline_reload(i32 handle, i32 node);
 void ux_gtk_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
+void ux_gtk_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLabel.setWraps / setTextStyle
 void ux_gtk_set_control_frame(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_set_control_enabled(i32 handle, i32 node, i32 on);
 void ux_gtk_set_control_hidden(i32 handle, i32 node, i32 on);
@@ -1747,6 +1748,12 @@ class UXGtkDriver : Object<UXViewDriver>
                     {
                     ux_gtk_set_align(handle, i, self.alignOf(n.peer));
                     }
+                // ...and a label's wrapping and text style (set only on a change)
+                UXLabel* lab = (UXLabel* ?)(Object*)n.peer;
+                if ((i32)n.kind == (i32)UXKindLabel && lab != (UXLabel*)0)
+                    {
+                    ux_gtk_set_label_style(handle, i, lab.wraps ? (i32)1 : (i32)0, lab.textStyle);
+                    }
                 continue;
                 }
             if (n.kind == (i32)UXKindButton)
@@ -1758,6 +1765,11 @@ class UXGtkDriver : Object<UXViewDriver>
             else if (n.kind == (i32)UXKindLabel && n.spec != (pointer)0)
                 {
                 ux_gtk_make_label(handle, i, ax, ay, aw, ah, (u8*)n.spec);
+                UXLabel* nl = (UXLabel* ?)(Object*)n.peer;
+                if (nl != (UXLabel*)0)
+                    {
+                    ux_gtk_set_label_style(handle, i, nl.wraps ? (i32)1 : (i32)0, nl.textStyle);
+                    }
                 }
             else if (n.kind == (i32)UXKindHTMLView)
                 {

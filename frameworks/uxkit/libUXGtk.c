@@ -586,6 +586,45 @@ void ux_gtk_raise_shield(int handle)
 /* Text alignment on a label or entry: 0 left, 1 centre, 2 right (UX_ALIGN_*).
  * A column of "Name:" / "Size:" labels only lines its colons up when the text is
  * right aligned in boxes whose right edges agree. */
+/* A label's wrapping and text style (UXLabel.setWraps / setTextStyle, UX_TEXT_*: 0 body, 1 title, 2
+ * headline, 3 caption): word-wrapped to its width, or one line ending in "..."; the style as Pango
+ * attributes relative to the theme's font (title 1.6x, headline bold, caption 0.82x).  Set only on a
+ * change: each set re-measures the label. */
+static int gLabelStyleSet[UXGTK_MAXW][UXGTK_MAXN]; /* as last set, + 1; 0 = never */
+void ux_gtk_set_label_style(int handle, int node, int wraps, int style)
+    {
+    GtkWidget* c = (handle >= 0 && handle < UXGTK_MAXW && node >= 0 && node < UXGTK_MAXN) ? gCtl[handle][node] : NULL;
+    if (!c || !GTK_IS_LABEL(c))
+        return;
+    int want = ((wraps ? 1 : 0) << 4 | (style & 15)) + 1;
+    if (gLabelStyleSet[handle][node] == want)
+        return;
+    gLabelStyleSet[handle][node] = want;
+    GtkLabel* l = GTK_LABEL(c);
+    gtk_label_set_wrap(l, wraps ? TRUE : FALSE);
+    if (wraps)
+        gtk_label_set_wrap_mode(l, PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_ellipsize(l, wraps ? PANGO_ELLIPSIZE_NONE : PANGO_ELLIPSIZE_END);
+    PangoAttrList* attrs = pango_attr_list_new();
+    if (style == 1)
+        pango_attr_list_insert(attrs, pango_attr_scale_new(1.6));
+    else if (style == 3)
+        pango_attr_list_insert(attrs, pango_attr_scale_new(0.82));
+    if (style == 2)
+        pango_attr_list_insert(attrs, pango_attr_weight_new(PANGO_WEIGHT_BOLD));
+    gtk_label_set_attributes(l, attrs);
+    pango_attr_list_unref(attrs);
+    }
+/* Read back for a gate: whether it wraps, and its Pango scale x100 (100 = the theme's size). */
+int ux_gtk_label_wraps(int handle, int node)
+    {
+    GtkWidget* c = (handle >= 0 && handle < UXGTK_MAXW && node >= 0 && node < UXGTK_MAXN) ? gCtl[handle][node] : NULL;
+    return (c && GTK_IS_LABEL(c)) ? (gtk_label_get_wrap(GTK_LABEL(c)) ? 1 : 0) : -1;
+    }
+int ux_gtk_label_style(int handle, int node)
+    {
+    return (handle >= 0 && handle < UXGTK_MAXW && node >= 0 && node < UXGTK_MAXN) ? gLabelStyleSet[handle][node] - 1 : -1;
+    }
 void ux_gtk_set_align(int handle, int node, int a)
     {
     GtkWidget* c = (handle >= 0 && handle < UXGTK_MAXW && node >= 0 && node < UXGTK_MAXN)
@@ -1866,6 +1905,7 @@ void ux_gtk_make_label(int handle, int node, int x, int y, int w, int h, const c
     gtk_label_set_yalign(GTK_LABEL(l), 0.0f); /* the text at the top of its frame, as on every backend */
     gtk_widget_add_css_class(l, "ux-label");
     park(handle, node, l, x, y, w, h);
+    gLabelStyleSet[handle][node] = 0; /* a new label: its style is set fresh */
     }
 
 /* Set while the driver pushes a model's value into a widget: GTK emits toggled, value-changed and

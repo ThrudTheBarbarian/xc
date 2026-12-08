@@ -1446,8 +1446,25 @@ class UXWebDriver : Object<UXViewDriver>
         else if (k == (i32)UXKindLabel && t.nodes[i].spec != (pointer)0)
             {
             self.structAbsFrame((pointer)t, i, &ax, &ay, &w, &hh);
-            ux_draw_text((u8*)t.nodes[i].spec, ax + (i32)2, ay + (i32)2,
-                         (u8*)"", (i32)0, (i32)0, (i32)0, (i32)0, (i32)0, (i32)0, (i32)255);
+            // the style's size and weight, wrapped to the width when the label wraps (UXLabel)
+            UXLabel* dl = (UXLabel* ?)(Object*)t.nodes[i].peer;
+            i32 st = dl != (UXLabel*)0 ? dl.textStyle : (i32)UX_TEXT_BODY;
+            bool device = self.formFactorClass() == (i32)UX_FORM_TABLET || self.formFactorClass() == (i32)UX_FORM_PHONE;
+            i32 sz = st == (i32)UX_TEXT_BODY ? (i32)0 : UXLabel.textSize(st, device); // 0: the page's own body size
+            i32 bold = UXLabel.textWeight(st) >= (i32)UXWEIGHT_SEMIBOLD ? (i32)1 : (i32)0;
+            u8* txt = (u8*)t.nodes[i].spec;
+            i32 lsz = sz > (i32)0 ? sz : UXLabel.textSize((i32)UX_TEXT_BODY, device);
+            Array<Range>* lines = UXLabel.linesOf(txt, w - (i32)4, lsz, dl != (UXLabel*)0 && dl.wraps);
+            i32 ly = ay + (i32)2;
+            for (u32 li = (u32)0; li < lines.count(); li = li + (u32)1)
+                {
+                Range* rg = (Range* ?)lines.get(li);
+                // a line too long for the label ends in "..." (a wrapped line already fits)
+                u8* piece = UXLabel.fitted(&txt[rg.loc], rg.len, w - (i32)4, lsz);
+                ux_draw_text(piece, ax + (i32)2, ly, (u8*)"", sz, bold, (i32)0, (i32)0, (i32)0, (i32)0, (i32)255);
+                free((pointer)piece);
+                ly = ly + UXLabel.lineHeight(lsz);
+                }
             }
         // A clipping node (a scroll view's viewport) confines its SUBTREE — the
         // document is taller than the clip and draws at fixed coordinates, so

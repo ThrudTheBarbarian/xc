@@ -148,11 +148,122 @@ class UXControl : UXView
     // A static text label — no behaviour, just its text.  kind() is Label, which the GEM driver
     // realizes as a native G_STRING and the Win32 driver paints in its Label branch, so the toolkit
     // writes no drawing.  setText before OR after attach both work (spec follows the title).
+    // A label's text style (UXLabel.setTextStyle): each backend maps it to the platform's own (AppKit's
+    // and UIKit's preferred fonts, Android's and GTK's sizes); the drawn backends use textSize / textWeight.
+    #define UX_TEXT_BODY 0
+    #define UX_TEXT_TITLE 1
+    #define UX_TEXT_HEADLINE 2
+    #define UX_TEXT_CAPTION 3
+
     class UXLabel : UXControl
     {
+    // Several lines, broken at words to the label's width (setWraps); one line cut with "..." if not.
+    bool wraps;
+    // UX_TEXT_BODY (the default), _TITLE, _HEADLINE or _CAPTION.
+    i32 textStyle;
+
+    void init(void)
+        {
+        super.init();
+        wraps = false;
+        textStyle = (i32)UX_TEXT_BODY;
+        }
     UXKind kind(void)
         {
         return UXKindLabel;
+        }
+    void setWraps(bool w)
+        {
+        wraps = w;
+        if (owner != (UXViewTree*)0)
+            {
+            self.setNeedsDisplay(); // the next realize pushes it, as alignment
+            }
+        }
+    void setTextStyle(i32 st)
+        {
+        textStyle = st;
+        if (owner != (UXViewTree*)0)
+            {
+            self.setNeedsDisplay();
+            }
+        }
+    // The point size and weight of a style where the backend draws the text itself: the desktop's
+    // sizes (as macOS's text styles), or the device's (as iOS's) on a tablet or phone.
+    static i32 textSize(i32 style, bool device)
+        {
+        if (style == (i32)UX_TEXT_TITLE)
+            {
+            return device ? (i32)28 : (i32)22;
+            }
+        if (style == (i32)UX_TEXT_HEADLINE)
+            {
+            return device ? (i32)17 : (i32)13;
+            }
+        if (style == (i32)UX_TEXT_CAPTION)
+            {
+            return device ? (i32)12 : (i32)10;
+            }
+        return device ? (i32)17 : (i32)13;
+        }
+    static i32 textWeight(i32 style)
+        {
+        return style == (i32)UX_TEXT_HEADLINE ? (i32)UXWEIGHT_SEMIBOLD : (i32)UXWEIGHT_NORMAL;
+        }
+    // A line's height at a size: the size and a little leading.
+    static i32 lineHeight(i32 size)
+        {
+        return size + size / (i32)4 + (i32)2;
+        }
+    // One line of a drawn label as it fits `width` at `size`: the text itself, or as much of it as fits
+    // with "..." after (as the native labels cut).  A new string: the caller frees it.
+    static u8* fitted(u8* text, i32 len, i32 width, i32 size)
+        {
+        u8* out = (u8*)malloc((u32)len + (u32)4);
+        memcpy((pointer)out, (pointer)text, (u32)len);
+        out[len] = (u8)0;
+        if (width <= (i32)0 || gDriver.textWidth(out, size) <= width)
+            {
+            return out;
+            }
+        i32 n = len;
+        while (n > (i32)0)
+            {
+            n = n - (i32)1;
+            while (n > (i32)0 && (out[n] & (u8)$C0) == (u8)$80)
+                {
+                n = n - (i32)1; // not inside a UTF-8 sequence
+                }
+            memcpy((pointer)out, (pointer)text, (u32)n);
+            out[n] = (u8)46;
+            out[n + (i32)1] = (u8)46;
+            out[n + (i32)2] = (u8)46;
+            out[n + (i32)3] = (u8)0;
+            if (gDriver.textWidth(out, size) <= width)
+                {
+                return out;
+                }
+            }
+        return out;
+        }
+    // The lines a drawn backend draws: the whole text as one, or broken at words to `width`.
+    static Array<Range>* linesOf(u8* text, i32 width, i32 size, bool wrap)
+        {
+        if (wrap && width > (i32)0)
+            {
+            return UXTextLayout.wrapFont(text, (i16)width, size);
+            }
+        Array<Range>* one = new Array();
+        Range* r = new Range();
+        r.loc = (i32)0;
+        i32 n = (i32)0;
+        while (text[n] != (u8)0)
+            {
+            n = n + (i32)1;
+            }
+        r.len = n;
+        one.add(r);
+        return one;
         }
 
     void attachTo(UXViewTree* t, UXRect frame)

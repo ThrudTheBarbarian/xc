@@ -6569,7 +6569,38 @@ class UXWin32Driver : Object<UXViewDriver>
             self.structAbsFrame((pointer)t, i, &ax, &ay, &w, &hh);
             SetBkMode(gW32CurHdc, (i32)TRANSPARENT);
             SetTextColor(gW32CurHdc, (u32)0);
-            w32DrawText(gW32CurHdc, ax + (i32)3, ay + gW32LabelDY, (u8*)t.nodes[i].spec);
+            // wrapped to the width when the label wraps; a style other than body in its own size and
+            // weight (UXLabel), body in the control font as before
+            UXLabel* dl = (UXLabel* ?)(Object*)t.nodes[i].peer;
+            i32 st = dl != (UXLabel*)0 ? dl.textStyle : (i32)UX_TEXT_BODY;
+            pointer fnt = (pointer)0;
+            pointer oldFnt = (pointer)0;
+            i32 sz = UXLabel.textSize(st, false);
+            i32 lineH = gW32FontH;
+            if (st != (i32)UX_TEXT_BODY)
+                {
+                fnt = CreateFontA((i32)0 - sz, (i32)0, (i32)0, (i32)0, UXLabel.textWeight(st), (u32)0, (u32)0, (u32)0, (u32)1, (u32)0, (u32)0,
+                                  (u32)0, (u32)0, (u8*)"Segoe UI");
+                oldFnt = SelectObject(gW32CurHdc, fnt);
+                lineH = UXLabel.lineHeight(sz);
+                }
+            u8* txt = (u8*)t.nodes[i].spec;
+            Array<Range>* lines = UXLabel.linesOf(txt, w - (i32)6, st == (i32)UX_TEXT_BODY ? (i32)W32_UI_PX : sz, dl != (UXLabel*)0 && dl.wraps);
+            i32 ly = ay + gW32LabelDY;
+            for (u32 li = (u32)0; li < lines.count(); li = li + (u32)1)
+                {
+                Range* rg = (Range* ?)lines.get(li);
+                // a line too long for the label ends in "..." (a wrapped line already fits)
+                u8* piece = UXLabel.fitted(&txt[rg.loc], rg.len, w - (i32)6, st == (i32)UX_TEXT_BODY ? (i32)W32_UI_PX : sz);
+                w32DrawText(gW32CurHdc, ax + (i32)3, ly, piece);
+                free((pointer)piece);
+                ly = ly + lineH;
+                }
+            if (fnt != (pointer)0)
+                {
+                SelectObject(gW32CurHdc, oldFnt);
+                DeleteObject(fnt);
+                }
             }
         self.drawChildren(t, i);
         }
