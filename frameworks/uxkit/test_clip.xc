@@ -22,7 +22,7 @@ void vsf_color(i32 h, i32 pen);
 void vsf_interior(i32 h, i32 style);
 void vsf_perimeter(i32 h, i32 on);
 void vr_recfl(i32 h, pointer pxy);
-pointer malloc(u32 n);
+pointer malloc(u64 n);
 
 struct os_fbinfo
     {
@@ -64,7 +64,7 @@ void main(void)
     bb.w = (i32)fb.w;
     bb.h = (i32)fb.h;
     bb.stride = (i32)fb.stride;
-    bb.px = (u32*)malloc((u32)((i32)fb.stride * (i32)fb.h * (i32)4));
+    bb.px = (u32*)malloc((u64)((i32)fb.stride * (i32)fb.h * (i32)4));
     if (bb.px == (u32*)0)
         {
         Stdio.printf("no heap surface\n");
