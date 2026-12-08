@@ -307,7 +307,11 @@ class UXOutlineNode : Object
     bool variableHeights(void)
         {
         callback f i16(UXOutlineView * o, Object * item) = &outlineSource.heightOfItem;
-        return outlineSource != (UXOutlineDataSource*)0 && f;
+        if (!f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            return false;
+            }
+        return outlineSource != (UXOutlineDataSource*)0;
         }
     UXView* cellViewFor(i32 r, i32 c, UXView* reuse)
         {
@@ -343,12 +347,20 @@ class UXOutlineNode : Object
     i32 nativeItemIsGroup(pointer item)
         {
         callback f bool(UXOutlineView * o, Object * item) = &outlineSource.isGroupItem;
-        return outlineSource != (UXOutlineDataSource*)0 && f && item != (pointer)0 && f(self, (Object*)item) ? (i32)1 : (i32)0;
+        if (!f || outlineSource == (UXOutlineDataSource*)0 || item == (pointer)0) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            return (i32)0;
+            }
+        return f(self, (Object*)item) ? (i32)1 : (i32)0;
         }
     u8* nativeItemIcon(pointer item)
         {
         callback f u8*(UXOutlineView * o, Object * item) = &outlineSource.iconForItem;
-        return outlineSource != (UXOutlineDataSource*)0 && f && item != (pointer)0 ? f(self, (Object*)item) : (u8*)0;
+        if (!f || outlineSource == (UXOutlineDataSource*)0 || item == (pointer)0) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            return (u8*)0;
+            }
+        return f(self, (Object*)item);
         }
     i32 nativeIsSourceList(void)
         {

@@ -41,7 +41,11 @@ class UXNotifier : Object
     static bool post(u8* ident, u8* title, u8* body)
         {
         callback f i32(u8* id, u8* t, u8* b) = &gDriver.notifyPost;
-        return f && f(ident, title, body) != (i32)0;
+        if (!f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            return false;
+            }
+        return f(ident, title, body) != (i32)0;
         }
     // Take a notification away (the mail was read elsewhere).
     static void remove(u8* ident)
@@ -57,7 +61,11 @@ class UXNotifier : Object
     static bool setBadge(i32 n)
         {
         callback f i32(i32 n) = &gDriver.notifyBadge;
-        return f && f(n) != (i32)0;
+        if (!f)
+            {
+            return false;
+            }
+        return f(n) != (i32)0;
         }
     // Hear the user open a notification (the app comes to the front): its ident.
     static void setOnOpen(callback c void(u8* ident))

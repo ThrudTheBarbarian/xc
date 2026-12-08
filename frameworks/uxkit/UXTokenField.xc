@@ -218,12 +218,15 @@ class UXTokenField : UXView
             }
         u8* v = t.cString();
         callback f u8*(UXTokenField * fld, u8* text) = &delegate.valueForText;
-        if (f && delegate != (UXTokenFieldDelegate*)0) // f first: #1123
+        if (f) // (nested: a callback is never an operand of && here, wasm32 misreads one, #1123)
             {
-            v = f(self, t.cString());
-            if (v == (u8*)0)
+            if (delegate != (UXTokenFieldDelegate*)0)
                 {
-                return false;
+                v = f(self, t.cString());
+                if (v == (u8*)0)
+                    {
+                    return false;
+                    }
                 }
             }
         self.addToken(v);
@@ -433,12 +436,15 @@ class UXTokenField : UXView
     u8* labelOf(UXTokenItem* it)
         {
         callback f u8*(UXTokenField * fld, u8* value) = &delegate.labelForToken;
-        if (f && delegate != (UXTokenFieldDelegate*)0) // f first: #1123
+        if (f) // (nested: a callback is never an operand of && here, wasm32 misreads one, #1123)
             {
-            u8* l = f(self, it.value.cString());
-            if (l != (u8*)0)
+            if (delegate != (UXTokenFieldDelegate*)0)
                 {
-                return l;
+                u8* l = f(self, it.value.cString());
+                if (l != (u8*)0)
+                    {
+                    return l;
+                    }
                 }
             }
         return it.value.cString();
@@ -446,15 +452,22 @@ class UXTokenField : UXView
     i32 styleOf(UXTokenItem* it)
         {
         callback f i32(UXTokenField * fld, u8* value) = &delegate.styleForToken;
-        return f && delegate != (UXTokenFieldDelegate*)0 ? f(self, it.value.cString()) : (i32)0; // f first: #1123
+        if (!f || delegate == (UXTokenFieldDelegate*)0) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            return (i32)0;
+            }
+        return f(self, it.value.cString());
         }
     void changed(void)
         {
         self.relayout();
         callback f void(UXTokenField * fld) = &delegate.tokensDidChange;
-        if (f && delegate != (UXTokenFieldDelegate*)0) // f first: #1123
+        if (f) // (nested: a callback is never an operand of && here, wasm32 misreads one, #1123)
             {
-            f(self);
+            if (delegate != (UXTokenFieldDelegate*)0)
+                {
+                f(self);
+                }
             }
         }
     void setEntry(u8* s)
@@ -472,9 +485,12 @@ class UXTokenField : UXView
         {
         callback f Array<String>*(UXTokenField * fld, u8* p) = &delegate.completionsFor;
         Array<String>* got = (Array<String>*)0;
-        if (f && delegate != (UXTokenFieldDelegate*)0 && UXTokenField.len(prefix) > (i32)0) // f first: #1123
+        if (f) // (nested: a callback is never an operand of && here, wasm32 misreads one, #1123)
             {
-            got = f(self, prefix);
+            if (delegate != (UXTokenFieldDelegate*)0 && UXTokenField.len(prefix) > (i32)0)
+                {
+                got = f(self, prefix);
+                }
             }
         if (got == (Array<String>*)0 || got.count() == (u16)0)
             {

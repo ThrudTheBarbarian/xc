@@ -26,7 +26,7 @@ if [ -x "$CHROME" ]; then
   for mode in "2 --autoplay-policy=no-user-gesture-required" "0 --autoplay-policy=document-user-activation-required"; do
     set -- $mode
     echo "== web-sound: headless Chrome ($2) =="
-    title=$("$CHROME" --headless=new $2 --virtual-time-budget=5000 --dump-dom "http://localhost:$port/web_sound.html?expect=$1&v=$$" 2>/dev/null \
+    title=$("$CHROME" --headless=new --user-data-dir="$work/chrome" $2 --virtual-time-budget=5000 --dump-dom "http://localhost:$port/web_sound.html?expect=$1&v=$$" 2>/dev/null \
             | sed -n 's:.*<title>\(.*\)</title>.*:\1:p')
     echo "$title"
     case "$title" in PASS*) ;; *) echo "== web-sound: FAILED (Chrome) =="; exit 1 ;; esac

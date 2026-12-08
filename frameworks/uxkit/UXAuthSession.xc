@@ -112,10 +112,11 @@ class UXAuthSession : Object
     void cancel(void)
         {
         callback f void(pointer sess) = &gDriver.authCancel;
-        if (f && state == (i32)UX_AUTH_PENDING)
+        if (!f || state != (i32)UX_AUTH_PENDING) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
             {
-            f((pointer)self);
+            return;
             }
+        f((pointer)self);
         }
     // The driver: the session ended with this URL (or 0) and status.
     void finish(u8* url, i32 st)

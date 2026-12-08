@@ -217,7 +217,7 @@ class UXWindow : UXResponder
         self.setTitle(title);
         gDriver.windowSetContent(handle, (pointer)&ux_window_draw, (pointer)self);
         callback mk void(i32 h, i32 p, i32 st) = &gDriver.windowMakeSheet;
-        if (mk && parent != (UXWindow*)0 && parent.handle != (i32)0)
+        if (mk != (callback void(i32 h, i32 p, i32 st))0 && parent != (UXWindow*)0 && parent.handle != (i32)0) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
             {
             mk(handle, parent.handle, style);
             }

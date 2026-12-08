@@ -24,7 +24,8 @@ if [ -x "$CHROME" ]; then
   trap 'kill $SRV 2>/dev/null; rm -rf "$work"' EXIT
   sleep 1
   echo "== web-menu: headless Chrome =="
-  title=$("$CHROME" --headless=new --virtual-time-budget=5000 --dump-dom "http://localhost:$port/web_menu.html?v=$$" 2>/dev/null \
+  # a profile of its own: the default one may be held by a Chrome the user has open
+  title=$("$CHROME" --headless=new --user-data-dir="$work/chrome" --virtual-time-budget=5000 --dump-dom "http://localhost:$port/web_menu.html?v=$$" 2>/dev/null \
           | sed -n 's:.*<title>\(.*\)</title>.*:\1:p')
   echo "$title"
   case "$title" in PASS*) ;; *) echo "== web-menu: FAILED (Chrome) =="; exit 1 ;; esac

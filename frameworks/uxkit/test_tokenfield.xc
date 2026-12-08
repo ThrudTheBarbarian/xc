@@ -86,6 +86,11 @@ class Contacts : Object<UXTokenFieldDelegate>
         changes = changes + (i32)1;
         }
     }
+// A delegate with none of the optional methods: every call to it is a null callback, skipped.
+class Bare : Object<UXTokenFieldDelegate>
+    {
+    }
+Bare* gBare;
 void type(UXTokenField* f, u8* s)
     {
     f.textField().setText(s);
@@ -193,5 +198,12 @@ void main(void)
     ck(db > (i32)235 && dr < (i32)235 && dr > (i32)200, "a chip is drawn: the pale blue fill", (i32)dp);
     ck((cp & (u32)$FFFFFF) != (dp & (u32)$FFFFFF), "a provisional chip has no fill", (i32)cp);
     free((pointer)px);
+    gBare = new Bare();
+    to.setDelegate(gBare);
+    to.removeAllTokens();
+    type(to, (u8*)"xavier@example.org,");
+    type(to, (u8*)"zz");
+    ck(to.tokenCount() == (i32)1 && same(to.tokenAt((i32)0), (u8*)"xavier@example.org") && same(to.labelOf((UXTokenItem* ?)to.tokens.get((u16)0)), (u8*)"xavier@example.org") &&
+       !to.completionsShown(), "a delegate with no optional methods: the text as typed, the value as the label, no completions", to.tokenCount());
     Stdio.printf(gFails == (i32)0 ? "PASS: token field\n" : "FAIL: %d check(s)\n", gFails);
     }

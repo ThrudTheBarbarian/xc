@@ -107,7 +107,11 @@ class UXTextView : UXView
     bool nativeUndoes(void)
         {
         callback f i32(i32 handle, i32 node, i32 what) = &gDriver.textViewUndo;
-        return f && self.isNative(); // f first: #1123
+        if (!f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            return false;
+            }
+        return self.isNative();
         }
 
     // ---- content -----------------------------------------------------------------------------
@@ -201,9 +205,12 @@ class UXTextView : UXView
     void focus(void)
         {
         callback f void(i32 handle, i32 node) = &gDriver.textViewFocus;
-        if (f && self.isNative()) // f first: #1123
+        if (f) // (nested: a callback is never an operand of && here, wasm32 misreads one, #1123)
             {
-            f(nativeWin, nativeNode);
+            if (self.isNative())
+                {
+                f(nativeWin, nativeNode);
+                }
             }
         }
 
@@ -1196,9 +1203,12 @@ class UXTextView : UXView
     void pushTyping(void)
         {
         callback f void(i32 handle, i32 node, i32 flags, i32 colour, i32 size) = &gDriver.textViewSetTyping;
-        if (f && self.isNative()) // f first: #1123
+        if (f) // (nested: a callback is never an operand of && here, wasm32 misreads one, #1123)
             {
-            f(nativeWin, nativeNode, UXTextView.flagsOf(typing), UXTextView.colourOf(typing), (i32)typing.size);
+            if (self.isNative())
+                {
+                f(nativeWin, nativeNode, UXTextView.flagsOf(typing), UXTextView.colourOf(typing), (i32)typing.size);
+                }
             }
         }
 

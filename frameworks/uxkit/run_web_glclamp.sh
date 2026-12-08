@@ -18,7 +18,7 @@ SRV=$!
 trap 'kill $SRV 2>/dev/null; rm -rf "$work"' EXIT
 sleep 1
 echo "== web-glclamp: headless Chrome =="
-title=$("$CHROME" --headless=new --use-angle=swiftshader --enable-unsafe-swiftshader --virtual-time-budget=5000 \
+title=$("$CHROME" --headless=new --user-data-dir="$work/chrome" --use-angle=swiftshader --enable-unsafe-swiftshader --virtual-time-budget=5000 \
         --dump-dom "http://localhost:$port/web_glclamp.html?v=$$" 2>/dev/null | sed -n 's:.*<title>\(.*\)</title>.*:\1:p')
 echo "$title"
 case "$title" in PASS*) echo "== web-glclamp: OK ==" ;; *) echo "== web-glclamp: FAILED =="; exit 1 ;; esac

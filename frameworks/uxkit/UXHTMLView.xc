@@ -83,7 +83,11 @@ class UXHTMLView : UXView
             return UXKindView;
             }
         callback a i32(void) = &gDriver.htmlViewAvailable;
-        if (a && a() == (i32)0)
+        if (!a) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            return UXKindHTMLView; // no availability check: it is there
+            }
+        if (a() == (i32)0)
             {
             return UXKindView;
             }

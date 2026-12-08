@@ -280,9 +280,12 @@ class UXToolbarItem : Object
             }
         it.text = UXStr.dup(v);
         callback f void(i32 handle, i32 node, i32 tag, u8 * text) = &gDriver.toolbarSearchSetText;
-        if (f && searchWin >= (i32)0)
+        if (f) // (nested: a callback is never an operand of && here, wasm32 misreads one, #1123)
             {
-            f(searchWin, searchNode, tag, v);
+            if (searchWin >= (i32)0)
+                {
+                f(searchWin, searchNode, tag, v);
+                }
             }
         }
     // Where the backend has no native search control, each search item hosts a UXTextField; it can
@@ -290,7 +293,11 @@ class UXToolbarItem : Object
     bool searchIsNative(void)
         {
         callback f i32(void) = &gDriver.nativeToolbarSearch;
-        return f && f() != (i32)0;
+        if (!f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            return false;
+            }
+        return f() != (i32)0;
         }
     void ensureSearchFields(void)
         {

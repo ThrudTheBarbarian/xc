@@ -730,7 +730,7 @@ class UXTableColumn : Object
         {
         UXSwipeAction* a = self.swipeActionAt(row, leading, k);
         self.hideSwipeActions();
-        if (a != (UXSwipeAction*)0 && onSwipeAction)
+        if (a != (UXSwipeAction*)0 && onSwipeAction != (callback void(UXTableView * sender, i32 row, i32 tag))0) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
             {
             onSwipeAction(self, row, a.tag);
             }
@@ -890,10 +890,13 @@ class UXTableColumn : Object
         {
         refreshing = on;
         callback f void(i32 handle, i32 node, i32 on) = &gDriver.tableSetRefreshing;
-        if (f && refreshWin >= (i32)0)
+        if (f) // (nested: a callback is never an operand of && here, wasm32 misreads one, #1123)
             {
-            f(refreshWin, refreshNode, on ? (i32)1 : (i32)0);
-            return;
+            if (refreshWin >= (i32)0)
+                {
+                f(refreshWin, refreshNode, on ? (i32)1 : (i32)0);
+                return;
+                }
             }
         if (owner == (UXViewTree*)0)
             {
@@ -948,7 +951,11 @@ class UXTableColumn : Object
     bool refreshIsNative(void)
         {
         callback f i32(void) = &gDriver.tableRefreshNative;
-        return f && f() != (i32)0;
+        if (!f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            return false;
+            }
+        return f() != (i32)0;
         }
 
     // ---- row heights: one for all (rowHeight), or each its own (heightOfRow) -------------------

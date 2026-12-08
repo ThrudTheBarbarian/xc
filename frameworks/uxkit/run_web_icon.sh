@@ -24,7 +24,7 @@ if [ -x "$CHROME" ]; then
   trap 'kill $SRV 2>/dev/null; rm -rf "$work"' EXIT
   sleep 1
   echo "== web-icon: headless Chrome =="
-  title=$("$CHROME" --headless=new --virtual-time-budget=5000 --dump-dom "http://localhost:$port/web_icon.html?v=$$" 2>/dev/null \
+  title=$("$CHROME" --headless=new --user-data-dir="$work/chrome" --virtual-time-budget=5000 --dump-dom "http://localhost:$port/web_icon.html?v=$$" 2>/dev/null \
           | sed -n 's:.*<title>\(.*\)</title>.*:\1:p')
   echo "$title"
   case "$title" in PASS*) ;; *) echo "== web-icon: FAILED (Chrome) =="; exit 1 ;; esac
