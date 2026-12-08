@@ -40,6 +40,7 @@
 #import "UXTextView.xc"         // a UITextView edits it
 #import "UXOutlineView.xc"      // a source list's badges, headings and icons
 #import "UXHTMLView.xc"         // a sandboxed WKWebView shows it
+#import "UXPrint.xc"            // printing, through the same sandboxed web view
 #import "UXMenuEncode.xc"       // the app's menus, handed to the "more" button as one string
 #import "UXApplication.xc"      // gApp: the driver-owned loop starts the delegate, and stop() quits
 #import "UXLibc.xc"
@@ -169,6 +170,9 @@ void ux_ios_textview_set_hooks(pointer changed, pointer selected, pointer undo, 
 void ux_ios_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
 void ux_ios_htmlview_set_hooks(pointer resource, pointer link);
+void ux_ios_print_set_hook(pointer done);
+i32 ux_ios_print_html(i32 job, u8* html, i32 nbytes, u8* title, u8* pdfPath);
+i32 ux_ios_print_image(i32 job, u8* rgba, i32 w, i32 h, u8* title, u8* pdfPath);
 void ux_ios_htmlview_reply(pointer reply, u8 * bytes, i32 n, u8 * mime);
 void ux_ios_textview_set_all(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns);
 void ux_ios_textview_replace(i32 handle, i32 node, i32 start, i32 len, u8* text, i32 nbytes, i32* runs, i32 nruns,
@@ -547,16 +551,21 @@ UXHTMLView* uxIosHtmlViewAt(i32 handle, i32 node)
     }
 void uxIosHtmlResource(i32 handle, i32 node, u8* url, pointer reply)
     {
-    UXHTMLView* v = uxIosHtmlViewAt(handle, node);
-    if (v == (UXHTMLView*)0)
+    // handle 0: a print job's offscreen page (node = the job)
+    UXHTMLView* v = handle != (i32)0 ? uxIosHtmlViewAt(handle, node) : (UXHTMLView*)0;
+    if (v == (UXHTMLView*)0 && handle != (i32)0)
         {
         return;
         }
-    UXHTMLResource* r = v.nativeResource(url);
+    UXHTMLResource* r = handle == (i32)0 ? UXPrint.resource(node, url) : v.nativeResource(url);
     if (r != (UXHTMLResource*)0 && r.bytes != (Data*)0)
         {
         ux_ios_htmlview_reply(reply, r.bytes.bytes(), (i32)r.bytes.length(), r.mimeType);
         }
+    }
+void uxIosPrintDone(i32 job, i32 result)
+    {
+    UXPrint.finished(job, result);
     }
 void uxIosHtmlLink(i32 handle, i32 node, u8* url)
     {
@@ -1517,6 +1526,16 @@ class UXIosDriver : Object<UXViewDriver>
     void textViewSetSensitive(i32 handle, i32 node, i32 on)
         {
         ux_ios_set_sensitive(handle, node, on);
+        }
+    bool printHTML(i32 job, u8* doc, i32 n, u8* title, u8* pdfPath)
+        {
+        ux_ios_print_set_hook((pointer)&uxIosPrintDone);
+        return ux_ios_print_html(job, doc, n, title, pdfPath) != (i32)0;
+        }
+    bool printImage(i32 job, u8* rgba, i32 w, i32 h, u8* title, u8* pdfPath)
+        {
+        ux_ios_print_set_hook((pointer)&uxIosPrintDone);
+        return ux_ios_print_image(job, rgba, w, h, title, pdfPath) != (i32)0;
         }
     void textViewSetLook(i32 handle, i32 node, i32 background, i32 ink, i32 caret, i32 selection, i32 size,
                          i32 monospace)

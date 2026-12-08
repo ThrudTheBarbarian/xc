@@ -4071,6 +4071,127 @@ void ux_ios_set_busy(int on, const char* reason)
 #define UX_WK_CTL(h, n) gCtl[h][n]
 #define UX_WK_MAC 0
 #include "ux_wk_html.h"
+
+/* ── printing (UXPrint) ─────────────────────────────────────────────────────────────────────────────
+ * HTML in an offscreen sandboxed web view (the HTML view's: cid: through the resource hook as handle 0,
+ * node = the job), printed with UIPrintInteractionController and the web view's print formatter; a drawn
+ * view as its picture.  With a PDF path nothing is shown: a print page renderer draws the pages into
+ * a PDF context, written there before the call returns. */
+typedef void (*ux_print_done_fn)(int job, int result);
+static ux_print_done_fn gPrintDone = 0;
+static NSMutableArray* gPrintKeep = nil;
+void ux_ios_print_set_hook(void* done)
+    {
+    gPrintDone = (ux_print_done_fn)done;
+    }
+static int ios_print_pdf(UIPrintFormatter* fmt, const char* path)
+    {
+    UIPrintPageRenderer* r = [UIPrintPageRenderer new];
+    [r addPrintFormatter:fmt startingAtPageAtIndex:0];
+    CGRect paper = CGRectMake(0, 0, 612, 792);
+    CGRect printable = CGRectInset(paper, 36, 36);
+    [r setValue:[NSValue valueWithCGRect:paper] forKey:@"paperRect"];
+    [r setValue:[NSValue valueWithCGRect:printable] forKey:@"printableRect"];
+    NSMutableData* d = [NSMutableData data];
+    UIGraphicsBeginPDFContextToData(d, paper, nil);
+    [r prepareForDrawingPages:NSMakeRange(0, (NSUInteger)[r numberOfPages])];
+    NSInteger n = [r numberOfPages];
+    for (NSInteger i = 0; i < n; i++)
+        {
+        UIGraphicsBeginPDFPage();
+        [r drawPageAtIndex:i inRect:UIGraphicsGetPDFContextBounds()];
+        }
+    UIGraphicsEndPDFContext();
+    return n > 0 && [d writeToFile:[NSString stringWithUTF8String:path] atomically:YES] ? 1 : 0;
+    }
+static void ios_print_show(int job, id item, UIPrintFormatter* fmt, const char* title, id keep)
+    {
+    UIPrintInteractionController* pc = [UIPrintInteractionController sharedPrintController];
+    UIPrintInfo* info = [UIPrintInfo printInfo];
+    info.outputType = UIPrintInfoOutputGeneral;
+    info.jobName = title ? [NSString stringWithUTF8String:title] : @"";
+    pc.printInfo = info;
+    pc.printFormatter = fmt;
+    if (item)
+        pc.printingItem = item;
+    if (!gPrintKeep)
+        gPrintKeep = [NSMutableArray new];
+    if (keep)
+        [gPrintKeep addObject:keep];
+    [pc presentAnimated:YES completionHandler:^(UIPrintInteractionController* c, BOOL completed, NSError* err) {
+      (void)c;
+      if (keep)
+          [gPrintKeep removeObject:keep];
+      if (gPrintDone)
+          gPrintDone(job, err ? -1 : (completed ? 1 : 0));
+    }];
+    }
+int ux_ios_print_html(int job, const char* html, int nbytes, const char* title, const char* pdfPath)
+    {
+    WKWebView* wv = ux_wk_sandboxed(0, job, CGRectMake(0, 0, 612, 792));
+    if (!wv)
+        return 0;
+    NSString* s = [[NSString alloc] initWithBytes:html length:(NSUInteger)(nbytes > 0 ? nbytes : 0) encoding:NSUTF8StringEncoding];
+    [wv loadHTMLString:(s ? s : @"") baseURL:nil];
+    NSDate* limit = [NSDate dateWithTimeIntervalSinceNow:10.0];
+    while ([wv isLoading] && [limit timeIntervalSinceNow] > 0)
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    UIViewPrintFormatter* fmt = [wv viewPrintFormatter];
+    if (pdfPath)
+        {
+        int ok = ios_print_pdf(fmt, pdfPath);
+        if (gPrintDone)
+            gPrintDone(job, ok ? 1 : -1);
+        return ok;
+        }
+    ios_print_show(job, nil, fmt, title, wv);
+    return 1;
+    }
+int ux_ios_print_image(int job, const unsigned char* rgba, int w, int h, const char* title, const char* pdfPath)
+    {
+    if (!rgba || w <= 0 || h <= 0)
+        return 0;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef cg = CGBitmapContextCreate(NULL, (size_t)w, (size_t)h, 8, (size_t)w * 4, cs, kCGImageAlphaPremultipliedLast);
+    memcpy(CGBitmapContextGetData(cg), rgba, (size_t)w * (size_t)h * 4);
+    CGImageRef ci = CGBitmapContextCreateImage(cg);
+    UIImage* img = [UIImage imageWithCGImage:ci];
+    CGImageRelease(ci);
+    CGContextRelease(cg);
+    CGColorSpaceRelease(cs);
+    if (pdfPath)
+        {
+        NSMutableData* d = [NSMutableData data];
+        CGRect paper = CGRectMake(0, 0, 612, 792);
+        UIGraphicsBeginPDFContextToData(d, paper, nil);
+        UIGraphicsBeginPDFPage();
+        CGFloat k = MIN((612 - 72) / (CGFloat)w, (792 - 72) / (CGFloat)h);
+        [img drawInRect:CGRectMake(36, 36, w * k, h * k)];
+        UIGraphicsEndPDFContext();
+        int ok = [d writeToFile:[NSString stringWithUTF8String:pdfPath] atomically:YES] ? 1 : 0;
+        if (gPrintDone)
+            gPrintDone(job, ok ? 1 : -1);
+        return ok;
+        }
+    ios_print_show(job, img, nil, title, nil);
+    return 1;
+    }
+/* For tests: a PDF's page count, and its text into out (PDFKit, loaded by name). */
+int ux_ios_test_pdf_text(const char* path, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    dlopen("/System/Library/Frameworks/PDFKit.framework/PDFKit", RTLD_NOW);
+    Class pdf = NSClassFromString(@"PDFDocument");
+    if (!pdf || !path)
+        return -1;
+    id doc = [[pdf alloc] initWithURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:path]]];
+    if (!doc)
+        return -1;
+    NSString* t = [doc valueForKey:@"string"];
+    snprintf(out, (size_t)cap, "%s", t ? [t UTF8String] : "");
+    return [[doc valueForKey:@"pageCount"] intValue];
+    }
 /* Tests: a source-list row as "group selectable title|badge|image" (or "" for no table). */
 int ux_ios_test_sourcelist_row(int handle, int node, int row, char* out, int cap)
     {
