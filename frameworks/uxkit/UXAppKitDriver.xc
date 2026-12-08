@@ -168,6 +168,7 @@ void ux_ak_set_control_align(i32 handle, i32 node, i32 a); // label/field text a
 void ux_ak_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLabel.setWraps / setTextStyle
 void ux_ak_note_control_frame(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ak_set_control_frame_if_moved(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
+void ux_ak_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLabel.setWraps / setTextStyle
 i32 ux_ak_control_align(i32 handle, i32 node);             // ...and what it actually is
 void ux_ak_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf, i32 cap, i32 secure);
 void ux_ak_update_field(i32 handle, i32 node);
