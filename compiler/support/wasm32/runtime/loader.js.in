@@ -656,11 +656,15 @@
     return b;
   };
   let gpuAdapter = null;
+  // A request that never answers (a headless page, a GPU process that is
+  // gone) must not hold main for good (#1178): after 2 s there is no GPU,
+  // and every block runs on the CPU.
+  const gpuWithin = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), 2000))]);
   const gpuOpen = async () => {
     if (!gpuTried) {
       gpuTried = true;
       try {
-        const a = await navigator.gpu.requestAdapter();
+        const a = await gpuWithin(navigator.gpu.requestAdapter());
         gpuAdapter = a;
         // The adapter's own limits, not WebGPU's defaults: a kernel binds one
         // storage buffer per captured array, and the default allows only 8.
@@ -668,7 +672,8 @@
         if (a)
           for (const l of ["maxStorageBuffersPerShaderStage", "maxStorageBufferBindingSize", "maxBufferSize"])
             want[l] = a.limits[l];
-        gpuDevice = a ? await a.requestDevice({ requiredLimits: want }) : null;
+        gpuDevice = a ? await gpuWithin(a.requestDevice({ requiredLimits: want })) : null;
+        if (!gpuDevice) gpuAdapter = null;
       } catch (e) { gpuDevice = null; }
     }
     return gpuDevice;
@@ -764,8 +769,20 @@
     }
     return 1;
   };
-  imports.xcgpu = { _xc_gpu_run: gpuJspi ? new WebAssembly.Suspending(gpuRun) : () => 0,
-                    _xc_gpu_info: gpuJspi ? new WebAssembly.Suspending(gpuInfo) : () => 0 };
+  // Only main runs under WebAssembly.promising, so only main can suspend. A
+  // `par` block run from anywhere else (a page's event handler, a timer,
+  // a RunLoop callback) gets 0 at once and runs on the CPU (#1178): an
+  // import that suspended there had no promising frame to suspend, and the
+  // page never finished. The flag is down while a run is suspended too, so a
+  // handler that runs meanwhile does not try to suspend a second time.
+  let gpuInMain = false;
+  const gpuGate = (f) => (...a) => {
+    if (!gpuInMain) return 0;
+    gpuInMain = false;
+    return f(...a).finally(() => { gpuInMain = true; });
+  };
+  imports.xcgpu = { _xc_gpu_run: gpuJspi ? new WebAssembly.Suspending(gpuGate(gpuRun)) : () => 0,
+                    _xc_gpu_info: gpuJspi ? new WebAssembly.Suspending(gpuGate(gpuInfo)) : () => 0 };
   // FILES at offsets (FileHandle.xc and Directory.xc, #1042): the browser's
   // Origin Private File System, or node's fs. fsLayer is the file layer, one
   // plain object (other runtimes' file calls can use it too: the WASI shim for
@@ -1402,8 +1419,14 @@
       new DataView(mem8().buffer).setUint32(argvArr + 4 * i, p, true);
     }
   }
-  const rc = usesGpu || usesFsWait ? await WebAssembly.promising(instance.exports.main)(argc, argvArr)
-                     : instance.exports.main(argc, argvArr);
+  let rc = 0;
+  if (usesGpu || usesFsWait) {
+    gpuInMain = true;
+    try { rc = await WebAssembly.promising(instance.exports.main)(argc, argvArr); }
+    finally { gpuInMain = false; }
+  } else {
+    rc = instance.exports.main(argc, argvArr);
+  }
   flush();
   if (isNode) process.exitCode = rc | 0;
   else if (isWorker) self.postMessage({ xccExit: rc | 0 });
