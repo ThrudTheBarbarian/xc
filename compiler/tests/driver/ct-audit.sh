@@ -4,8 +4,10 @@
 # (#1040, rule 7), on every target. A ternary whose arm loads keeps its
 # branch; a plain function is never listed; without the option nothing is
 # printed; both compilers' lists must be the same. Where the target's code
-# shows them (arm64, x86-64, win64; m68k for the index), a pure select leaves
-# nothing and a table lookup by a secret index is a computed-index access.
+# shows them, a pure select leaves nothing but a branch on the CPU (arm64,
+# x86-64, win64, m68k and xt6502, its comparison included, #1151), and a table
+# lookup by a secret index is a computed-index access (arm64, x86-64, win64,
+# m68k).
 # arm9 needs an XTOS loader build in XTC_ARM9_SYSROOT, else it is skipped.
 #
 #   bash tests/driver/ct-audit.sh
@@ -48,14 +50,15 @@ for a in arm64 x86_64 win64 m68k 6502 arm9 wasm32; do
         [ -n "$A9" ] && [ -f "$A9/libc.so" ] || { echo "SKIP ct-audit (arm9): set XTC_ARM9_SYSROOT to an XTOS loader build"; continue; }
         X="-L $A9"
     fi
-    case $a in arm64|x86_64|win64) sel=1 idx=1 ;; m68k) sel=0 idx=1 ;; *) sel=0 idx=0 ;; esac
+    case $a in arm64|x86_64|win64|m68k) sel=1 idx=1 ;; 6502) sel=1 idx=0 ;; *) sel=0 idx=0 ;; esac
     for C in xcc-xc xcc; do
         XC=bin/$PLAT/$C
         [ -x "$XC" ] || continue
         "$XC" -q -O2 -A $a $X -H . -Wct-audit -S -o "$W/$C.$a.s" "$W/au.xc" > "$W/$C.$a.err" 2>&1 \
             || { echo "FAIL ct-audit ($C $a): does not build: $(head -c 200 "$W/$C.$a.err")"; fail=1; continue; }
         list=$(grep "^xcc: ct-audit:" "$W/$C.$a.err")
-        [ $sel = 1 ] && echo "$list" | grep -q "ct-audit: pick:" && { echo "FAIL ct-audit ($C $a): the pure select is listed"; echo "$list" | sed 's/^/    /'; fail=1; }
+        # A branch on the CPU (arm64's FEAT_DIT guard) is not one on data.
+        [ $sel = 1 ] && echo "$list" | grep "ct-audit: pick:" | grep -vq "on the CPU" && { echo "FAIL ct-audit ($C $a): the pure select is listed"; echo "$list" | sed 's/^/    /'; fail=1; }
         echo "$list" | grep -q "ct-audit: guarded: conditional branch" || { echo "FAIL ct-audit ($C $a): the guarded ternary's branch is not listed"; echo "$list" | sed 's/^/    /'; fail=1; }
         [ $idx = 1 ] && ! echo "$list" | grep -q "ct-audit: lookup: memory access at a computed index" && { echo "FAIL ct-audit ($C $a): the table lookup is not listed"; echo "$list" | sed 's/^/    /'; fail=1; }
         echo "$list" | grep -q "plainLookup" && { echo "FAIL ct-audit ($C $a): a plain function is listed"; fail=1; }
@@ -81,7 +84,7 @@ if [ -f $MK ]; then
                 || { echo "FAIL ct-audit ($C $a): ct_mlkem does not build"; fail=1; continue; }
             list=$(grep "^xcc: ct-audit:" "$W/mk.$C.$a.err")
             if grep -q '^decaps\$base:' "$W/mk.$C.$a.s"; then
-                echo "$list" | grep -q 'ct-audit: decaps\$base: ' || { echo "FAIL ct-audit ($C $a): decaps has clones and decaps\$base is not listed"; fail=1; }
+                grep -q 'ct-audit: decaps\$base: ' <<< "$list" || { echo "FAIL ct-audit ($C $a): decaps has clones and decaps\$base is not listed"; fail=1; }
             fi
             if [ -n "$prev" ] && [ "$list" != "$prev" ]; then
                 echo "FAIL ct-audit ($a, ct_mlkem): the two compilers' lists differ"; diff <(echo "$prev") <(echo "$list") | head -5 | sed 's/^/    /'; fail=1

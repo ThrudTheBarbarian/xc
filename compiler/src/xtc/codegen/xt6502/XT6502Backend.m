@@ -2192,6 +2192,49 @@ static NSString *padLeft(NSString *s, NSUInteger width) {
                 default: break;
             }
 
+            // In a `:constantTime` function: no branch, on any byte (#1040
+            // rule 1, #1151). EQ / NE: the bytes of a ^ b OR-ed together in
+            // $BF; CMP #$01 sets C when any differs, and ROL into a cleared A
+            // gives it. The orderings: x >= y is the carry of x - y over the
+            // bytes, low to high (SBC through $BE, as xt's d,SP mode is LDA and
+            // STA only); UGT and ULE swap the operands, ULT and UGT invert, and
+            // a signed compare flips both top bytes' sign bits first. Each
+            // byte load keeps the carry. As the port.
+            if (ctx.fn.constantTime) {
+                XTIROperand *cr = insn.operands[1];
+                if (effPred == XTIRICmpEQ || effPred == XTIRICmpNE) {
+                    [ctx.out appendString:@"    LDA #$00\n    STA $BF\n"];
+                    for (NSUInteger b = 0; b < w; b++) {
+                        [self loadOperandByte:cr byteIndex:b ctx:ctx];
+                        [ctx.out appendString:@"    STA $BE\n"];
+                        [self loadOperandByte:a byteIndex:b ctx:ctx];
+                        [ctx.out appendString:@"    EOR $BE\n    ORA $BF\n    STA $BF\n"];
+                    }
+                    [ctx.out appendString:@"    LDA $BF\n    CMP #$01\n    LDA #$00\n    ROL A\n"];
+                    if (effPred == XTIRICmpEQ)
+                        [ctx.out appendString:@"    EOR #$01\n"];
+                } else {
+                    BOOL swap = effPred == XTIRICmpUGT || effPred == XTIRICmpULE;
+                    XTIROperand *x = swap ? cr : a;
+                    XTIROperand *y = swap ? a : cr;
+                    [ctx.out appendString:@"    SEC\n"];
+                    for (NSUInteger b = 0; b < w; b++) {
+                        BOOL top = b == w - 1;
+                        [self loadOperandByte:y byteIndex:b ctx:ctx];
+                        if (signedCmp && top) [ctx.out appendString:@"    EOR #$80\n"];
+                        [ctx.out appendString:@"    STA $BE\n"];
+                        [self loadOperandByte:x byteIndex:b ctx:ctx];
+                        if (signedCmp && top) [ctx.out appendString:@"    EOR #$80\n"];
+                        [ctx.out appendString:@"    SBC $BE\n"];
+                    }
+                    [ctx.out appendString:@"    LDA #$00\n    ROL A\n"];
+                    if (effPred == XTIRICmpULT || effPred == XTIRICmpUGT)
+                        [ctx.out appendString:@"    EOR #$01\n"];
+                }
+                [self storeAToValueId:insn.result.valueId byteIndex:0 ctx:ctx];
+                break;
+            }
+
             // Multi-byte compare: from high byte to low. Falls
             // through to low-byte CMP if the high bytes are equal.
             // After the final CMP, C = (a >= b) unsigned, Z = (a == b).

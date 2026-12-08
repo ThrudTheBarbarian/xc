@@ -3990,6 +3990,14 @@ class Xt6502
         else if (p.equals(String.withCString("SLE"))) { eff = String.withCString("ULE"); signedCmp = true; }
         else if (p.equals(String.withCString("SGE"))) { eff = String.withCString("UGE"); signedCmp = true; }
 
+        // In a `:constantTime` function: no branch, on any byte (#1040 rule 1,
+        // #1151). The bytes are all read and the result taken from the carry.
+        if (_fn != (IRFunc*)0 && _fn.constantTime()) {
+            emitICmpCt(a, r, w, eff, signedCmp);
+            storeAToValue(n.res(), (u32)0);
+            return;
+        }
+
         u32 label = _labelCounter; _labelCounter = _labelCounter + (u32)1;
         u32 b = w;
         while (b > (u32)0) {
@@ -4060,6 +4068,48 @@ class Xt6502
         _out.appendFormat("    LDA #%s\n", flip.cString());
         _out.appendFormat(".Licmp%lu_store:\n", setLbl);
         storeAToValue(n.res(), (u32)0);
+    }
+
+    // A compare without a branch, its result in A (0 or 1). EQ / NE: the
+    // bytes of a ^ b OR-ed together in $BF; CMP #$01 sets C when any differs,
+    // and ROL into a cleared A gives it. The orderings: x >= y is the carry of
+    // x - y over the bytes, low to high (SBC through $BE, as xt's d,SP mode is
+    // LDA and STA only); UGT and ULE swap the operands, ULT and UGT invert,
+    // and a signed compare flips both top bytes' sign bits first. Each byte
+    // load keeps the carry. As the reference.
+    void emitICmpCt(IROperand* a, IROperand* r, u32 w, String* eff, bool signedCmp)
+    {
+        bool eq = eff.equals(String.withCString("EQ"));
+        if (eq || eff.equals(String.withCString("NE"))) {
+            _out.appendCString("    LDA #$00\n    STA $BF\n");
+            for (u32 b = (u32)0; b < w; b = b + (u32)1) {
+                loadOperandByte(r, b);
+                _out.appendCString("    STA $BE\n");
+                loadOperandByte(a, b);
+                _out.appendCString("    EOR $BE\n    ORA $BF\n    STA $BF\n");
+            }
+            _out.appendCString("    LDA $BF\n    CMP #$01\n    LDA #$00\n    ROL A\n");
+            if (eq) _out.appendCString("    EOR #$01\n");
+            return;
+        }
+        bool swap = eff.equals(String.withCString("UGT")) || eff.equals(String.withCString("ULE"));
+        if (!swap && !eff.equals(String.withCString("ULT")) && !eff.equals(String.withCString("UGE")))
+            { unsupported(String.withCString("ICmp:pred")); return; }
+        IROperand* x = swap ? r : a;
+        IROperand* y = swap ? a : r;
+        _out.appendCString("    SEC\n");
+        for (u32 b = (u32)0; b < w; b = b + (u32)1) {
+            bool top = b == w - (u32)1;
+            loadOperandByte(y, b);
+            if (signedCmp && top) _out.appendCString("    EOR #$80\n");
+            _out.appendCString("    STA $BE\n");
+            loadOperandByte(x, b);
+            if (signedCmp && top) _out.appendCString("    EOR #$80\n");
+            _out.appendCString("    SBC $BE\n");
+        }
+        _out.appendCString("    LDA #$00\n    ROL A\n");
+        if (eff.equals(String.withCString("ULT")) || eff.equals(String.withCString("UGT")))
+            _out.appendCString("    EOR #$01\n");
     }
 
     // ── Width conversions ────────────────────────────────────────────────
