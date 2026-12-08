@@ -107,6 +107,7 @@ void ux_ak_set_item_drop(pointer fn); // a table row dropped on a window: xgAKIt
 void ux_ak_set_item_hover(pointer fn); // a table row dragged over a window: xgAKItemHover
 void ux_ak_set_table_drag_hook(pointer fn);
 void ux_ak_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
+void ux_ak_set_table_acc_hook(pointer fn);
 void ux_ak_set_table_swipe_hooks(pointer count, pointer title, pointer color, pointer style, pointer chose);
 i32 ux_ak_menu_popup(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y);
 void ux_ak_set_outline_drag_hook(pointer fn);
@@ -134,6 +135,7 @@ void ux_ak_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, i
 void ux_ak_window_set_min_size(i32 handle, i32 w, i32 h);
 void ux_ak_acc_control(i32 handle, i32 node, i32 role, u8* label, u8* hint, u8* value, u8* roleDesc);
 void ux_ak_acc_begin(i32 handle);
+void ux_ak_acc_hide(i32 handle, i32 node);
 void ux_ak_acc_element(i32 handle, i32 x, i32 y, i32 w, i32 h, i32 role, u8* label, u8* hint, u8* value, u8* roleDesc);
 void ux_ak_acc_end(i32 handle);
 void ux_ak_acc_announce(i32 handle, u8* text);
@@ -804,6 +806,11 @@ void xgAKTableDrawCell(pointer t, i32 row, i32 col, i32 w, i32 h)
     {
     ((UXTableView*)t).nativeDrawCell(row, col, w, h);
     }
+// What a drawn native cell is read as (its cell view's accessibility words)
+u8* xgAKTableCellAcc(pointer t, i32 row, i32 col)
+    {
+    return ((UXTableView*)t).nativeCellAccessibility(row, col);
+    }
 i32 xgAKTableRowHeight(pointer t, i32 row)
     {
     return ((UXTableView*)t).nativeRowHeight(row);
@@ -856,6 +863,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                               (pointer)&xgAKTableMulti, (pointer)&xgAKTableSelectSet);
         ux_ak_set_table_drag_hook((pointer)&xgAKTableDrags);
         ux_ak_set_table_cell_hooks((pointer)&xgAKTableCellDrawn, (pointer)&xgAKTableDrawCell, (pointer)&xgAKTableRowHeight);
+        ux_ak_set_table_acc_hook((pointer)&xgAKTableCellAcc);
         ux_ak_set_notify_hooks((pointer)&ux_notify_permission, (pointer)&ux_notify_opened);
         ux_ak_notify_boot();
         ux_ak_set_bg_hook((pointer)&ux_bg_run);
@@ -1642,7 +1650,11 @@ class UXAppKitDriver : Object<UXViewDriver>
         for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
             {
             UXAccItem* it = (UXAccItem*)a.get(i);
-            if (it.node >= (i32)0 && ux_ak_has_control(handle, it.node) != (i32)0)
+            if (it.hidden)
+                {
+                ux_ak_acc_hide(handle, it.node);
+                }
+            else if (it.node >= (i32)0 && ux_ak_has_control(handle, it.node) != (i32)0)
                 {
                 ux_ak_acc_control(handle, it.node, it.role, it.label, it.hint, it.value, it.roleDescription);
                 }
@@ -2446,6 +2458,11 @@ class UXAppKitDriver : Object<UXViewDriver>
                     else
                         {
                         ux_ak_make_table(handle, i, ax, ay, w, hh, t.nodes[i].peer);
+                        UXTableView* ntv = (UXTableView* ?)(Object*)t.nodes[i].peer;
+                        if (ntv != (UXTableView*)0)
+                            {
+                            ntv.nativeShown = true; // its cells are read through the NSTableView
+                            }
                         }
                     }
                 else

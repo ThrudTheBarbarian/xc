@@ -1081,6 +1081,26 @@ class UXTableColumn : Object
             }
         return (UXTableCell* ?)rv.subviews.get((u16)c);
         }
+    // Accessibility: a native table (nativeShown, set by the backend that made it) exposes its cells
+    // itself, each read as its cell view's words (or its text): the window does not walk its rows.
+    bool nativeShown;
+    bool accessibilityOwnsChildren(void)
+        {
+        return nativeShown;
+        }
+    u8* nativeCellAccessibility(i32 r, i32 c)
+        {
+        UXTableCell* cell = self.shadowCell(r, c);
+        if (cell == (UXTableCell*)0)
+            {
+            return (u8*)0;
+            }
+        if (cell.custom != (UXView*)0)
+            {
+            return cell.custom.accessibilityText();
+            }
+        return cell.text;
+        }
     // 1 when the cell has a view or styled text, which the native table draws through the toolkit.
     i32 nativeCellIsDrawn(i32 r, i32 c)
         {

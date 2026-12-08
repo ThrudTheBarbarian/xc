@@ -509,6 +509,18 @@ class UXTokenField : UXView
         }
 
     // ---- inside ----------------------------------------------------------------------------
+    // The field's label and hint are its editor's too: the text field is what a screen reader lands on to
+    // type ("To"), and with nothing of its own it read as nothing.
+    void setAccessibilityLabel(u8* s)
+        {
+        super.setAccessibilityLabel(s);
+        entry.setAccessibilityLabel(s);
+        }
+    void setAccessibilityHint(u8* s)
+        {
+        super.setAccessibilityHint(s);
+        entry.setAccessibilityHint(s);
+        }
     // For a screen reader: each chip, read as its label, what its lock or envelope means, and its badge
     // ("dave@example.com, will receive this unencrypted"), as a recipient; then the note.
     void accessibilityItems(Array* out)

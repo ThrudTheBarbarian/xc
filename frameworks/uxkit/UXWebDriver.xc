@@ -320,12 +320,18 @@ class UXWebDriver : Object<UXViewDriver>
         {
         Array* a = (Array*)items;
         u8* j = UXStr.dup((u8*)"[");
+        bool first = true;
         for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
             {
             UXAccItem* it = (UXAccItem*)a.get(i);
+            if (it.hidden)
+                {
+                continue; // nothing is native here: left out is just not listed
+                }
             u8* role = UXWebDriver.ariaRole(it);
             u8* words = it.label != (u8*)0 ? it.label : it.text;
-            u8* e = UXStr.dup(i == (u32)0 ? (u8*)"{" : (u8*)",{");
+            u8* e = UXStr.dup(first ? (u8*)"{" : (u8*)",{");
+            first = false;
             e = UXWebDriver.jnum(e, (u8*)"\"x\":", it.x);
             e = UXWebDriver.jnum(e, (u8*)",\"y\":", it.y);
             e = UXWebDriver.jnum(e, (u8*)",\"w\":", it.w);

@@ -46,6 +46,8 @@ class UXAccItem
     u8* roleDescription; // UX_ROLE_CUSTOM's words ("token"), else 0
     u8* text;            // the view's accessibilityText: a drawn element's words when it has no label
     i32 kind;            // the view's UXKind (a part: 0), for a backend that names roles from it
+    bool hidden;         // a view left out (setAccessibilityHidden, or a label that names a field): a
+                         // native control's node is hidden from the platform's tree, nothing else is made
     bool ownsLabel;      // label was made for the item (a part's words): it goes with the item
     // A part whose words were built for it: the item frees them.
     static UXAccItem* withWords(i32 role, u8* words, i32 x, i32 y, i32 w, i32 h)
@@ -99,6 +101,7 @@ class UXView : UXResponder
     bool accHidden;     // left out of the accessibility tree (decoration)
     bool accLive;       // read out when it appears or its words change (UX_ROLE_ALERT is live too)
     u8* accSpoken;      // the words last read out for it, so a change is told once
+    weak : UXView* accTitledBy; // the label that names it (UXView.setAccessibilityTitledBy), read as its label
 
     void init(void)
         {
@@ -352,6 +355,23 @@ class UXView : UXResponder
     u8* accessibilityText(void)
         {
         return accLabel;
+        }
+    // Named by `label` (a UXLabel before a field): read with the label's words, and the label is no
+    // longer read as a separate element, so the name is not said twice.  The field's own accessibility
+    // label, if it has one, wins.
+    void setAccessibilityTitledBy(UXView* label)
+        {
+        accTitledBy = label;
+        if (label != (UXView*)0)
+            {
+            label.accHidden = true;
+            }
+        }
+    // true where the backend shows the view's children itself (a native table's rows): the window
+    // does not walk them, and the backend exposes them its own way.
+    bool accessibilityOwnsChildren(void)
+        {
+        return false;
         }
     // The parts of a drawn view a screen reader can land on one at a time, in window coordinates
     // (a token field's chips, a drawn table's cells).  None by default.

@@ -521,16 +521,25 @@ class UXWindow : UXResponder
         if (v.isHidden() || v.accHidden)
             {
             self.accForget(v); // shown again later, a live region is read out again
+            if (collect && v.accHidden && !v.isHidden())
+                {
+                // left out of the accessibility tree: a native control of its own must be told
+                UXAccItem* hid = UXAccItem.make((i32)UX_ROLE_AUTO, (u8*)0, (i32)0, (i32)0, (i32)0, (i32)0);
+                hid.node = (i32)v.index;
+                hid.hidden = true;
+                items.add(hid);
+                }
             return;
             }
         i32 vk = (i32)v.kind();
         bool control = vk == (i32)UXKindButton || vk == (i32)UXKindLabel || vk == (i32)UXKindField || vk == (i32)UXKindCheckbox ||
                        vk == (i32)UXKindRadio || vk == (i32)UXKindPopup;
-        if (collect && (v.accLabel != (u8*)0 || v.accRole != (i32)UX_ROLE_AUTO || v.accHint != (u8*)0 || v.accValue != (u8*)0 ||
-                        (accAll && control && v.accessibilityText() != (u8*)0)))
+        u8* titled = v.accTitledBy != (UXView*)0 && v.accLabel == (u8*)0 ? v.accTitledBy.accessibilityText() : (u8*)0;
+        if (collect && (v.accLabel != (u8*)0 || titled != (u8*)0 || v.accRole != (i32)UX_ROLE_AUTO || v.accHint != (u8*)0 ||
+                        v.accValue != (u8*)0 || (accAll && control && v.accessibilityText() != (u8*)0)))
             {
             UXRect f = v.absoluteFrame();
-            UXAccItem* it = UXAccItem.make(v.accRole, v.accLabel, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
+            UXAccItem* it = UXAccItem.make(v.accRole, v.accLabel != (u8*)0 ? v.accLabel : titled, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
             it.node = (i32)v.index;
             it.hint = v.accHint;
             it.value = v.accValue;
@@ -557,6 +566,10 @@ class UXWindow : UXResponder
                     }
                 }
             free((pointer)said);
+            }
+        if (v.accessibilityOwnsChildren())
+            {
+            return;
             }
         for (u32 i = (u32)0; i < v.subviews.count(); i = i + (u32)1)
             {

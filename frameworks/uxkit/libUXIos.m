@@ -625,10 +625,25 @@ void ux_ios_acc_control(int handle, int node, int role, const char* label, const
     if (role != 0)
         v.accessibilityTraits = ios_acc_traits(role);
     }
+// Native controls left out this pass (a label that names a field): not elements and not listed in the
+// container's elements.  One shown again is put back.
+static unsigned char gAccHid[UXIOS_MAXW][UXIOS_MAXN];
+void ux_ios_acc_hide(int handle, int node)
+    {
+    if (handle > 0 && handle < UXIOS_MAXW && node >= 0 && node < UXIOS_MAXN && gCtl[handle][node])
+        {
+        gAccHid[handle][node] = 2;
+        gCtl[handle][node].isAccessibilityElement = NO;
+        }
+    }
 void ux_ios_acc_begin(int handle)
     {
-    if (handle > 0 && handle < UXIOS_MAXW)
-        gAccEls[handle] = [NSMutableArray array];
+    if (handle <= 0 || handle >= UXIOS_MAXW)
+        return;
+    for (int n = 0; n < UXIOS_MAXN; n++)
+        if (gAccHid[handle][n])
+            gAccHid[handle][n] = 1;
+    gAccEls[handle] = [NSMutableArray array];
     }
 void ux_ios_acc_element(int handle, int x, int y, int w, int h, int role, const char* label, const char* hint, const char* value)
     {
@@ -649,8 +664,16 @@ void ux_ios_acc_end(int handle)
         return;
     NSMutableArray* all = [NSMutableArray array];
     for (int n = 0; n < UXIOS_MAXN; n++)
-        if (gCtl[handle][n] && !gCtl[handle][n].hidden)
+        {
+        if (gAccHid[handle][n] == 1)
+            {
+            gAccHid[handle][n] = 0;   /* shown again */
+            if (gCtl[handle][n])
+                gCtl[handle][n].isAccessibilityElement = YES;
+            }
+        if (gCtl[handle][n] && !gCtl[handle][n].hidden && gAccHid[handle][n] != 2)
             [all addObject:gCtl[handle][n]];
+        }
     [all addObjectsFromArray:gAccEls[handle]];
     gWin[handle].accessibilityElements = all;
     }
@@ -662,7 +685,7 @@ void ux_ios_acc_announce(const char* text)
     gAccSaidCount++;
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, gAccLastSaid);
     }
-// For tests: a native control as "traits|label|hint|value"; the drawn elements (how many, the i-th as
+// For tests: a native control as "traits|label|hint|value|element" (element 1 when it is one); the drawn elements (how many, the i-th as
 // "traits|label|value|x,y,w,h"); the announcements so far, the last one's words into out.
 int ux_ios_test_acc_control(int handle, int node, char* out, int cap)
     {
@@ -671,9 +694,16 @@ int ux_ios_test_acc_control(int handle, int node, char* out, int cap)
     if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || !gCtl[handle][node])
         return 0;
     UIView* v = gCtl[handle][node];
-    snprintf(out, (size_t)cap, "%llu|%s|%s|%s", (unsigned long long)v.accessibilityTraits, v.accessibilityLabel.UTF8String ?: "",
-             v.accessibilityHint.UTF8String ?: "", v.accessibilityValue.UTF8String ?: "");
+    snprintf(out, (size_t)cap, "%llu|%s|%s|%s|%d", (unsigned long long)v.accessibilityTraits, v.accessibilityLabel.UTF8String ?: "",
+             v.accessibilityHint.UTF8String ?: "", v.accessibilityValue.UTF8String ?: "", v.isAccessibilityElement ? 1 : 0);
     return 1;
+    }
+// ...whether a native control is listed in the container's accessibility elements (what VoiceOver walks)
+int ux_ios_test_acc_listed(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || !gCtl[handle][node] || !gWin[handle])
+        return -1;
+    return [gWin[handle].accessibilityElements containsObject:gCtl[handle][node]] ? 1 : 0;
     }
 int ux_ios_test_acc_elements(int handle)
     {

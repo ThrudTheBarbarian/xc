@@ -32,6 +32,14 @@
 
 class UXControl : UXView
     {
+    // A label naming `field` (it is read with this label's words; this label is not read on its own).
+    void labelFor(UXView* field)
+        {
+        if (field != (UXView*)0)
+            {
+            field.setAccessibilityTitledBy(self);
+            }
+        }
     // read as its accessibility label, else as its title
     u8* accessibilityText(void)
         {

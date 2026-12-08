@@ -3584,10 +3584,24 @@ void ux_ak_acc_control(int handle, int node, int role, const char* label, const 
     else if (role == 5)
         [v setAccessibilityRoleDescription:@"alert"];
     }
+/* Native controls left out this pass (a label that names a field): not elements, and not listed among
+ * the content view's children.  One shown again is put back. */
+static unsigned char g_accHid[UX_MAXW][UX_MAXN];
+void ux_ak_acc_hide(int handle, int node)
+    {
+    if (handle > 0 && handle < UX_MAXW && node >= 0 && node < UX_MAXN && g_ctl[handle][node])
+        {
+        g_accHid[handle][node] = 2;
+        [g_ctl[handle][node] setAccessibilityElement:NO];
+        }
+    }
 void ux_ak_acc_begin(int handle)
     {
     if (handle <= 0 || handle >= UX_MAXW)
         return;
+    for (int n = 0; n < UX_MAXN; n++)
+        if (g_accHid[handle][n])
+            g_accHid[handle][n] = 1; /* hidden last pass: kept out only if hidden again */
     g_accEls[handle] = [NSMutableArray array];
     }
 void ux_ak_acc_element(int handle, int x, int y, int w, int h, int role, const char* label, const char* hint, const char* value,
@@ -3619,9 +3633,22 @@ void ux_ak_acc_end(int handle)
     if (handle <= 0 || handle >= UX_MAXW || !g_view[handle] || !g_accEls[handle])
         return;
     NSView* host = g_view[handle];
+    NSMutableSet* out = [NSMutableSet set];
+    for (int n = 0; n < UX_MAXN; n++)
+        {
+        if (g_accHid[handle][n] == 2 && g_ctl[handle][n])
+            [out addObject:g_ctl[handle][n]];
+        else if (g_accHid[handle][n] == 1)
+            {
+            g_accHid[handle][n] = 0;   /* shown again */
+            if (g_ctl[handle][n])
+                [g_ctl[handle][n] setAccessibilityElement:YES];
+            }
+        }
     NSMutableArray* kids = [NSMutableArray array];
     for (NSView* sv in [host subviews])
-        [kids addObject:sv];
+        if (![out containsObject:sv])
+            [kids addObject:sv];
     [kids addObjectsFromArray:g_accEls[handle]];
     [host setAccessibilityChildren:kids];
     }
@@ -3636,7 +3663,8 @@ void ux_ak_acc_announce(int handle, const char* text)
                                                 @{ NSAccessibilityAnnouncementKey : g_accLastSaid,
                                                    NSAccessibilityPriorityKey : @(NSAccessibilityPriorityHigh) });
     }
-/* For tests: a native control's accessibility as "role|label|help|value|roleDescription". */
+/* For tests: a native control's accessibility as "role|label|help|value|roleDescription|element",
+ * element 1 when it is an accessibility element, 0 when it is left out. */
 int ux_ak_test_acc_control(int handle, int node, char* out, int cap)
     {
     if (cap > 0)
@@ -3644,10 +3672,18 @@ int ux_ak_test_acc_control(int handle, int node, char* out, int cap)
     if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || !g_ctl[handle][node])
         return 0;
     NSView* v = g_ctl[handle][node];
-    NSString* s = [NSString stringWithFormat:@"%@|%@|%@|%@|%@", [v accessibilityRole] ?: @"", [v accessibilityLabel] ?: @"",
-                                             [v accessibilityHelp] ?: @"", [v accessibilityValue] ?: @"", [v accessibilityRoleDescription] ?: @""];
+    NSString* s = [NSString stringWithFormat:@"%@|%@|%@|%@|%@|%d", [v accessibilityRole] ?: @"", [v accessibilityLabel] ?: @"",
+                                             [v accessibilityHelp] ?: @"", [v accessibilityValue] ?: @"", [v accessibilityRoleDescription] ?: @"",
+                                             [v isAccessibilityElement] ? 1 : 0];
     snprintf(out, (size_t)cap, "%s", [s UTF8String]);
     return 1;
+    }
+/* ...whether a native control is among the content view's accessibility children (what VoiceOver walks) */
+int ux_ak_test_acc_listed(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || !g_ctl[handle][node] || !g_view[handle])
+        return -1;
+    return [[g_view[handle] accessibilityChildren] containsObject:g_ctl[handle][node]] ? 1 : 0;
     }
 /* ...the window's drawn elements, as the content view lists them: how many, and the i-th as
  * "role|label|value|x,y,w,h" (the frame top-down, in the content view). */
@@ -4193,6 +4229,12 @@ typedef int (*ux_tbl_height_fn)(void* peer, int row);
 static ux_tbl_drawn_fn g_tbl_drawn = 0;
 static ux_tbl_drawcell_fn g_tbl_drawcell = 0;
 static ux_tbl_height_fn g_tbl_height = 0;
+typedef const char* (*ux_tbl_acc_fn)(void* peer, int row, int col);
+static ux_tbl_acc_fn g_tbl_acc = 0;
+void ux_ak_set_table_acc_hook(void* fn)
+    {
+    g_tbl_acc = (ux_tbl_acc_fn)fn;
+    }
 void ux_ak_set_table_cell_hooks(void* drawn, void* drawcell, void* height)
     {
     g_tbl_drawn = (ux_tbl_drawn_fn)drawn;
@@ -4303,6 +4345,12 @@ static NSMutableArray* g_sw_last; /* the handlers of the actions built last, in 
         d.peer = self.peer;
         d.row = (int)row;
         d.col = dc;
+        /* read as its cell view's words (UXView accessibility), not as a nameless picture */
+        const char* words = g_tbl_acc ? g_tbl_acc(self.peer, (int)row, dc) : NULL;
+        [d setAccessibilityElement:(words != NULL)];
+        [d setAccessibilityRole:NSAccessibilityStaticTextRole];
+        [d setAccessibilityLabel:(words ? ak_ns(words) : nil)];
+        [d setAccessibilityValue:(words ? ak_ns(words) : nil)];
         [d setNeedsDisplay:YES];
         return d;
         }
@@ -6735,6 +6783,21 @@ int ux_ak_test_table_col_width(int handle, int node, int col)
     if (col < 0 || col >= (int)[[tv tableColumns] count])
         return -1;
     return (int)[[[tv tableColumns] objectAtIndex:(NSUInteger)col] width];
+    }
+/* For tests: what a native table's cell is read as (its accessibility label), "" for none. */
+int ux_ak_test_table_cell_acc(int handle, int node, int row, int col, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
+    if (![sv isKindOfClass:[NSScrollView class]] || ![[sv documentView] isKindOfClass:[NSTableView class]])
+        return 0;
+    NSView* v = [(NSTableView*)[sv documentView] viewAtColumn:col row:row makeIfNecessary:YES];
+    NSString* l = [v accessibilityLabel];
+    if (!l && [v isKindOfClass:[NSTableCellView class]])
+        l = [[(NSTableCellView*)v textField] stringValue];
+    snprintf(out, (size_t)cap, "%s", l ? [l UTF8String] : "");
+    return 1;
     }
 int ux_ak_test_table_row_height(int handle, int node, int row)
     {

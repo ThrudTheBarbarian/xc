@@ -18,6 +18,7 @@ extern i32 ux_ios_test_acc_control(i32 handle, i32 node, u8* out, i32 cap);
 extern i32 ux_ios_test_acc_elements(i32 handle);
 extern i32 ux_ios_test_acc_element(i32 handle, i32 i, u8* out, i32 cap);
 extern i32 ux_ios_test_acc_said(u8* out, i32 cap);
+extern i32 ux_ios_test_acc_listed(i32 handle, i32 node);
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -76,6 +77,10 @@ i32 element(i32 h, u8* words, u8* out)
 UXWindow* gWin;
 UXBanner* gWarn;
 UXButton* gSend;
+UXTokenField* gTo;
+UXLabel* gSubjLabel;
+UXTextField* gSubject;
+UXLabel* gOther;
 void finish(void)
     {
     ux_ios_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
@@ -95,6 +100,14 @@ void check(void)
     Stdio.printf("  (dave: %s)\n", &out[0]);
     ck(di >= (i32)0 && has(&out[0], (u8*)"will receive this unencrypted"), "a token is an element read with its security state");
     ck(element(h, (u8*)"decorative", &out[0]) < (i32)0, "a view hidden from accessibility is left out");
+    ux_ios_test_acc_control(h, (i32)gTo.entry.index, &out[0], (i32)256);
+    Stdio.printf("  (to's editor: %s)\n", &out[0]);
+    ck(has(&out[0], (u8*)"|To|"), "a token field's editor takes the field's label");
+    ux_ios_test_acc_control(h, (i32)gSubject.index, &out[0], (i32)256);
+    ck(has(&out[0], (u8*)"|Subject|"), "a field named by a label reads with the label's words");
+    ck(ux_ios_test_acc_listed(h, (i32)gSubjLabel.index) == (i32)0 && ux_ios_test_acc_listed(h, (i32)gOther.index) == (i32)1 &&
+           ux_ios_test_acc_listed(h, (i32)gSubject.index) == (i32)1,
+       "...and the label is not among the container's elements (a plain label and the field are)");
     ck(element(h, (u8*)"Dave will receive", &out[0]) < (i32)0, "a hidden alert is not there");
     gWarn.setHidden(false);
     gWin.displayAll();
@@ -134,7 +147,17 @@ void testBody(void)
     c.addSubview(gWarn, UXGeom.make((i16)20, (i16)100, (i16)340, (i16)40));
     gWarn.setHidden(true);
     UXTokenField* to = new UXTokenField();
+    gTo = to;
     c.addSubview(to, UXGeom.make((i16)20, (i16)150, (i16)340, (i16)30));
+    gSubjLabel = new UXLabel();
+    gSubjLabel.setTitle((u8*)"Subject");
+    c.addSubview(gSubjLabel, UXGeom.make((i16)20, (i16)270, (i16)70, (i16)30));
+    gSubject = new UXTextField();
+    c.addSubview(gSubject, UXGeom.make((i16)100, (i16)270, (i16)260, (i16)30));
+    gSubjLabel.labelFor(gSubject);
+    gOther = new UXLabel();
+    gOther.setTitle((u8*)"Reference");
+    c.addSubview(gOther, UXGeom.make((i16)20, (i16)310, (i16)200, (i16)30));
     gStates = new States();
     to.setDelegate(gStates);
     Plain* rule = new Plain();
@@ -149,6 +172,7 @@ void testBody(void)
     gWin.tree.finalise();
     to.addToken((u8*)"bob@example.net");
     to.addToken((u8*)"dave@example.com");
+    to.setAccessibilityLabel((u8*)"To");
     gWin.displayAll();
     ux_ios_test_call_later((pointer)&check, (i32)600);
     }

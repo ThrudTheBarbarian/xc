@@ -122,6 +122,7 @@ i32 ux_ios_native_count(void);
 i32 ux_ios_has_control(i32 handle, i32 node);
 void ux_ios_acc_control(i32 handle, i32 node, i32 role, u8* label, u8* hint, u8* value);
 void ux_ios_acc_begin(i32 handle);
+void ux_ios_acc_hide(i32 handle, i32 node);
 void ux_ios_acc_element(i32 handle, i32 x, i32 y, i32 w, i32 h, i32 role, u8* label, u8* hint, u8* value);
 void ux_ios_acc_end(i32 handle);
 void ux_ios_acc_announce(u8* text);
@@ -948,7 +949,11 @@ class UXIosDriver : Object<UXViewDriver>
         for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
             {
             UXAccItem* it = (UXAccItem*)a.get(i);
-            if (it.node >= (i32)0 && ux_ios_has_control(handle, it.node) != (i32)0)
+            if (it.hidden)
+                {
+                ux_ios_acc_hide(handle, it.node);
+                }
+            else if (it.node >= (i32)0 && ux_ios_has_control(handle, it.node) != (i32)0)
                 {
                 ux_ios_acc_control(handle, it.node, it.role, it.label, it.hint, it.value);
                 }

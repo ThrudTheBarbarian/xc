@@ -1647,6 +1647,14 @@ void ux_and_acc_control(int handle, int node, int role, const char *label, const
     if (jh) (*env)->DeleteLocalRef(env, jh);
     check(env, "acc_control");
 }
+void ux_and_acc_hide(int handle, int node) {
+    if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return;
+    JNIEnv *env = envNow();
+    jclass vc = (*env)->FindClass(env, "android/view/View");
+    (*env)->CallVoidMethod(env, gCtl[handle][node], (*env)->GetMethodID(env, vc, "setImportantForAccessibility", "(I)V"),
+                           (jint)2 /* IMPORTANT_FOR_ACCESSIBILITY_NO */);
+    check(env, "acc_hide");
+}
 void ux_and_acc_begin(int handle) {
     (void)handle;
     for (int i = 0; i < gAccN * 4; i++) { free(gAccText[i]); gAccText[i] = NULL; }

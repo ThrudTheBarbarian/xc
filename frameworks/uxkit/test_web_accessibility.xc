@@ -98,6 +98,12 @@ void main(void)
     content.addSubview(rule, UXGeom.make((i16)10, (i16)130, (i16)580, (i16)2));
     rule.setAccessibilityLabel((u8*)"a decorative rule");
     rule.setAccessibilityHidden(true);
+    UXLabel* subjLabel = new UXLabel();
+    subjLabel.setTitle((u8*)"Subject");
+    content.addSubview(subjLabel, UXGeom.make((i16)10, (i16)140, (i16)60, (i16)22));
+    UXTextField* subject = new UXTextField();
+    content.addSubview(subject, UXGeom.make((i16)80, (i16)140, (i16)300, (i16)22));
+    subjLabel.labelFor(subject);
     UXButton* plain = new UXButton();
     plain.setTitle((u8*)"Attach");
     content.addSubview(plain, UXGeom.make((i16)10, (i16)260, (i16)90, (i16)28));
@@ -109,6 +115,7 @@ void main(void)
     win.tree.finalise();
     to.addToken((u8*)"bob@example.net");
     to.addToken((u8*)"dave@example.com");
+    to.setAccessibilityLabel((u8*)"To");
     win.displayAll();
     i32 h = win.handle;
     u8 out[256];
@@ -128,6 +135,9 @@ void main(void)
     i32 bi = element(h, (u8*)"bob@example.net", &out[0]);
     ck(bi >= (i32)0 && has(&out[0], (u8*)"encrypted") && !has(&out[0], (u8*)"unencrypted"), "...and the encrypted one as encrypted");
     ck(element(h, (u8*)"decorative", &out[0]) < (i32)0, "a view hidden from accessibility is left out");
+    ck(element(h, (u8*)"textbox|To|", &out[0]) >= (i32)0, "a token field's editor is a textbox with the field's label");
+    ck(element(h, (u8*)"textbox|Subject|", &out[0]) >= (i32)0, "a field named by a label reads with the label's words");
+    ck(element(h, (u8*)"text|Subject|", &out[0]) < (i32)0, "...and the label is not listed on its own");
     ck(element(h, (u8*)"Dave will receive", &out[0]) < (i32)0, "a hidden alert is not there");
 
     // the warning appears: it is an element, and it is read out once

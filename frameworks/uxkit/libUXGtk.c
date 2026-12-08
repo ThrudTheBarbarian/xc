@@ -1737,6 +1737,11 @@ void ux_gtk_acc_control(int handle, int node, const char* label, const char* hin
     if (value)
         gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT, value, -1);
     }
+void ux_gtk_acc_hide(int handle, int node)
+    {
+    if (handle > 0 && handle < UXGTK_MAXW && node >= 0 && node < UXGTK_MAXN && gCtl[handle][node])
+        gtk_accessible_update_state(GTK_ACCESSIBLE(gCtl[handle][node]), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
+    }
 void ux_gtk_acc_begin(int handle)
     {
     if (handle <= 0 || handle >= UXGTK_MAXW || !gFix[handle])
