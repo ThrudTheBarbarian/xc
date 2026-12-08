@@ -45,8 +45,12 @@ ux_mac_run() {
     # it; the other Mac may not have that xcc, so the runtime goes with the program, as a user ships it.
     if [ ! -f "$_dir/libRuntime.dylib" ]; then
         _rt=$(otool -l "$_bin" 2>/dev/null | awk '/LC_RPATH/ { r = 1 } r && $1 == "path" { print $2; r = 0 }' |
-            while read -r _p; do [ -f "$_p/libRuntime.dylib" ] && { echo "$_p/libRuntime.dylib"; break; }; done)
-        [ -n "$_rt" ] && scp -q "$_rt" "$UX_MAC_GUI_HOST:$_rdir/"
+            while read -r _p; do [ -f "$_p/libRuntime.dylib" ] && { echo "$_p/libRuntime.dylib"; break; }; done) || true
+        # (`|| true` and an if, not `[ ] && scp`: a program that needs no runtime library -- xcc 1.1 links
+        # it in -- must not leave a false status for a gate's set -e to end the shell on)
+        if [ -n "$_rt" ]; then
+            scp -q "$_rt" "$UX_MAC_GUI_HOST:$_rdir/"
+        fi
     fi
     _envs=$( (env | grep '^UX_' | grep -v '^UX_MAC_GUI_HOST=' || true; for _v in $_vars; do echo "$_v"; done) |
         sed -e "s|$_dir|$_rdir|g" -e "s/'/'\\\\''/g" -e "s/^\([^=]*\)=\(.*\)$/\1='\2'/" | tr '\n' ' ')
