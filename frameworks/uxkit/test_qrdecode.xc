@@ -35,6 +35,7 @@ bool sameBytes(Data* d, u8* b, i32 n)
     return true;
     }
 u32 gSeed = (u32)12345;
+bool gChecked = false; // render's ground outside the code's card: a checked pattern (a tiled floor)
 i32 rnd(i32 n)
     {
     gSeed = gSeed * (u32)1103515245 + (u32)12345;
@@ -83,6 +84,10 @@ u8* render(UXQRCode* q, i32 w, i32 h, f64 s, f64 deg, f64 tilt, i32 noise, bool 
                 dk = !dk && u >= (f64)0 && v >= (f64)0 && u < full && v < full;
                 }
             i32 val = dk ? (i32)35 : (i32)225;
+            if (gChecked && (u < (f64)0 || v < (f64)0 || u >= full || v >= full))
+                {
+                val = ((x / (i32)16 + y / (i32)16) % (i32)2) == (i32)0 ? (i32)120 : (i32)140;
+                }
             if (noise > (i32)0)
                 {
                 val = val + rnd((i32)2 * noise + (i32)1) - noise;
@@ -174,6 +179,9 @@ void main(void)
     ck(viaPicture(q, &pay[0], (i32)64, (i32)480, (i32)480, (f64)6, (f64)8, (f64)0.35, (i32)0, false), "in perspective (tilted away)", (i32)35);
     ck(viaPicture(q, &pay[0], (i32)64, (i32)480, (i32)480, (f64)6, (f64)5, (f64)0, (i32)60, false), "with noise", (i32)60);
     ck(viaPicture(q, &pay[0], (i32)64, (i32)400, (i32)400, (f64)7, (f64)0, (f64)0, (i32)0, true), "light on dark", (i32)0);
+    gChecked = true;
+    ck(viaPicture(q, &pay[0], (i32)64, (i32)640, (i32)480, (f64)7, (f64)6, (f64)0, (i32)0, false), "on a checked ground (no false finders)", (i32)0);
+    gChecked = false;
     ck(viaPicture(q, &pay[0], (i32)64, (i32)180, (i32)180, (f64)3, (f64)0, (f64)0, (i32)0, false), "small: 3 px a module", (i32)3);
     ck(viaPicture(qb, &big[0], (i32)1200, (i32)900, (i32)900, (f64)5, (f64)3, (f64)0, (i32)20, false), "the large version in a picture", qb.version);
     u8* blank = (u8*)malloc((u32)(300 * 300));
