@@ -8031,6 +8031,8 @@ void envUsage(void)
     settings.add((Object*)String.withCString("SDKROOT|The Apple SDK whose frameworks' exports a link checks"));
     settings.add((Object*)String.withCString("XTC_MUSL_ROOT|The musl pool a static x86-64 Linux link takes libc from"));
     settings.add((Object*)String.withCString("XTC_WIN64_TOOLCHAIN|The mingw root win64 -l archives come from"));
+    settings.add((Object*)String.withCString("XTC_WASM_CLANG|The clang a C program for wasm32 is compiled with (one with the WebAssembly back end)"));
+    settings.add((Object*)String.withCString("XTC_WASI_SYSROOT|wasi-libc's sysroot, for a C program for wasm32"));
     settings.add((Object*)String.withCString("XCC_DEBUG_DIR|Roots for separate debug files (colon-separated; /usr/lib/debug)"));
     settings.add((Object*)String.withCString("XCC_NO_RUNTIME_LIB|=1: as --no-runtime-lib"));
     settings.add((Object*)String.withCString("XC_PAR_REMOTE|A remote GPU worker: programs carry every GPU kernel form"));
