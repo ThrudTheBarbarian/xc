@@ -1080,6 +1080,208 @@
     _xcfs_list: fsWait(async (p, buf, cap) => fsList(await fsLayer.list(cstr(p)), buf, cap)),
   };
   if (isNode) imports.xcfs._xcfs_list = (p, buf, cap) => fsList(fsLayer.list(cstr(p)), buf, cap);
+  // A C program's files (#1092): the WASI shim's file calls over fsLayer.
+  // One preopened directory, "/", the file layer's root (OPFS in a browser,
+  // the working directory under node), as descriptor 3; each file opened is
+  // a descriptor from 4 with its own position. Opening and the directory
+  // calls wait as xcfs's do (JSPI in a browser). Errors are WASI's errno.
+  const wasiErr = (r) => [0, 44, 20, 10, 51, 2, 28, 29][-r] || 29;   // FILE_ERR_ -> ENOENT EEXIST EBUSY ENOSPC EACCES EINVAL EIO
+  const wasiFd = new Map();        // fd -> { h, pos, append }
+  let wasiNextFd = 4;
+  const wasiPath = (p, n) => "/" + cdec.decode(mem8().subarray(p, p + n));
+  const wasiIov = (iovs, n, f) => {
+    const dv = new DataView(XCC.memory.buffer);
+    let total = 0;
+    for (let i = 0; i < n; i++) {
+      const p = dv.getUint32(iovs + 8 * i, true), len = dv.getUint32(iovs + 8 * i + 4, true);
+      const r = f(mem8().subarray(p, p + len));
+      if (r < 0) return r;
+      total += r;
+      if (r < len) break;
+    }
+    return total;
+  };
+  // A layer call's answer, a number or (a browser's opening and directory
+  // calls) a promise of one: k of it, as a number or a promise.
+  const thenv = (v, k) => (v && typeof v.then === "function") ? v.then(k) : k(v);
+  const wasiPut64 = (at, v) => new DataView(XCC.memory.buffer).setBigUint64(at, BigInt(v), true);
+  const stdioFns = { fd_write: wasiFns.fd_write, fd_read: wasiFns.fd_read, fd_close: wasiFns.fd_close,
+                     fd_seek: wasiFns.fd_seek, fd_tell: wasiFns.fd_tell, fd_sync: wasiFns.fd_sync,
+                     fd_fdstat_get: wasiFns.fd_fdstat_get };
+  Object.assign(wasiFns, {
+    fd_prestat_get(fd, p) {
+      if (fd !== 3) return 8;
+      const dv = new DataView(XCC.memory.buffer);
+      dv.setUint32(p, 0, true); dv.setUint32(p + 4, 1, true);      // a directory, its name one byte long
+      return 0;
+    },
+    fd_prestat_dir_name(fd, p, n) {
+      if (fd !== 3 || n < 1) return 8;
+      mem8()[p] = 47;                                               // "/"
+      return 0;
+    },
+    path_open: fsWait((dirfd, dirflags, path, plen, oflags, rbase, rinh, fdflags, out) => {
+      if (dirfd !== 3) return 8;
+      if (oflags & 2) return 54;                                    // O_DIRECTORY: ENOTDIR (no directory handles)
+      const rb = BigInt(rbase);
+      let flags = 0;
+      if (rb & 2n) flags |= 1;                                      // FD_READ
+      if (rb & 64n) flags |= 2;                                     // FD_WRITE
+      if (flags === 0) flags = 1;
+      if (oflags & 1) flags |= 4;                                   // O_CREAT
+      if (oflags & 4) flags |= 8;                                   // O_EXCL
+      if (oflags & 8) flags |= 16;                                  // O_TRUNC
+      return thenv(fsLayer.open(wasiPath(path, plen), flags), (h) => {
+        if (h < 0) return wasiErr(h);
+        const fd = wasiNextFd++;
+        wasiFd.set(fd, { h, pos: 0, append: (fdflags & 1) !== 0 });
+        new DataView(XCC.memory.buffer).setUint32(out, fd, true);
+        return 0;
+      });
+    }),
+    fd_read(fd, iovs, n, nread) {
+      const f = wasiFd.get(fd);
+      if (!f) return stdioFns.fd_read(fd, iovs, n, nread);
+      let at = f.pos;
+      const r = wasiIov(iovs, n, (v) => { const g = fsLayer.readAt(f.h, v, at); if (g > 0) at += g; return g; });
+      if (r < 0) return wasiErr(r);
+      f.pos += r;
+      new DataView(XCC.memory.buffer).setUint32(nread, r, true);
+      return 0;
+    },
+    fd_write(fd, iovs, n, written) {
+      const f = wasiFd.get(fd);
+      if (!f) return stdioFns.fd_write(fd, iovs, n, written);
+      if (f.append) { const sz = fsLayer.size(f.h); if (sz < 0) return wasiErr(sz); f.pos = sz; }
+      let at = f.pos;
+      const r = wasiIov(iovs, n, (v) => { const w = fsLayer.writeAt(f.h, v, at); if (w > 0) at += w; return w; });
+      if (r < 0) return wasiErr(r);
+      f.pos = at;
+      new DataView(XCC.memory.buffer).setUint32(written, r, true);
+      return 0;
+    },
+    fd_pread(fd, iovs, n, off, nread) {
+      const f = wasiFd.get(fd);
+      if (!f) return 8;
+      let at = Number(off);
+      const r = wasiIov(iovs, n, (v) => { const g = fsLayer.readAt(f.h, v, at); if (g > 0) at += g; return g; });
+      if (r < 0) return wasiErr(r);
+      new DataView(XCC.memory.buffer).setUint32(nread, r, true);
+      return 0;
+    },
+    fd_pwrite(fd, iovs, n, off, written) {
+      const f = wasiFd.get(fd);
+      if (!f) return 8;
+      let at = Number(off);
+      const r = wasiIov(iovs, n, (v) => { const w = fsLayer.writeAt(f.h, v, at); if (w > 0) at += w; return w; });
+      if (r < 0) return wasiErr(r);
+      new DataView(XCC.memory.buffer).setUint32(written, r, true);
+      return 0;
+    },
+    fd_seek(fd, off, whence, out) {
+      const f = wasiFd.get(fd);
+      if (!f) return stdioFns.fd_seek(fd, off, whence, out);
+      let base = 0;
+      if (whence === 1) base = f.pos;
+      else if (whence === 2) { base = fsLayer.size(f.h); if (base < 0) return wasiErr(base); }
+      const np = base + Number(off);
+      if (np < 0) return 28;
+      f.pos = np;
+      wasiPut64(out, np);
+      return 0;
+    },
+    fd_tell(fd, out) {
+      const f = wasiFd.get(fd);
+      if (!f) return stdioFns.fd_tell(fd, out);
+      wasiPut64(out, f.pos);
+      return 0;
+    },
+    fd_close(fd) {
+      const f = wasiFd.get(fd);
+      if (!f) return fd === 3 ? 0 : stdioFns.fd_close(fd);
+      wasiFd.delete(fd);
+      fsLayer.close(f.h);
+      return 0;
+    },
+    fd_sync(fd) {
+      const f = wasiFd.get(fd);
+      if (!f) return stdioFns.fd_sync(fd);
+      const r = fsLayer.sync(f.h);
+      return r < 0 ? wasiErr(r) : 0;
+    },
+    fd_datasync(fd) { return wasiFns.fd_sync(fd); },
+    fd_fdstat_get(fd, p) {
+      const f = wasiFd.get(fd);
+      if (!f && fd !== 3) return stdioFns.fd_fdstat_get(fd, p);
+      const dv = new DataView(XCC.memory.buffer);
+      for (let i = 0; i < 24; i++) dv.setUint8(p + i, 0);
+      dv.setUint8(p, f ? 4 : 3);                                    // a regular file, or the directory
+      if (f && f.append) dv.setUint16(p + 2, 1, true);
+      dv.setBigUint64(p + 8, 0xffffffffffffffffn, true);
+      dv.setBigUint64(p + 16, 0xffffffffffffffffn, true);
+      return 0;
+    },
+    fd_fdstat_set_flags(fd, flags) {
+      const f = wasiFd.get(fd);
+      if (!f) return 8;
+      f.append = (flags & 1) !== 0;
+      return 0;
+    },
+    fd_filestat_get(fd, p) {
+      const f = wasiFd.get(fd);
+      const dv = new DataView(XCC.memory.buffer);
+      for (let i = 0; i < 64; i++) dv.setUint8(p + i, 0);
+      if (!f) { if (fd > 3) return 8; dv.setUint8(p + 16, fd === 3 ? 3 : 2); return 0; }
+      const sz = fsLayer.size(f.h);
+      if (sz < 0) return wasiErr(sz);
+      dv.setUint8(p + 16, 4);
+      dv.setBigUint64(p + 24, 1n, true);
+      dv.setBigUint64(p + 32, BigInt(sz), true);
+      return 0;
+    },
+    fd_filestat_set_size(fd, size) {
+      const f = wasiFd.get(fd);
+      if (!f) return 8;
+      const r = fsLayer.truncate(f.h, Number(size));
+      return r < 0 ? wasiErr(r) : 0;
+    },
+    path_filestat_get: fsWait((dirfd, flags, path, plen, p) => {
+      if (dirfd !== 3) return 8;
+      const name = wasiPath(path, plen);
+      const dv = () => new DataView(XCC.memory.buffer);
+      for (let i = 0; i < 64; i++) dv().setUint8(p + i, 0);
+      return thenv(fsLayer.open(name, 1), (h) => {
+        if (h >= 0) {
+          const sz = fsLayer.size(h);
+          fsLayer.close(h);
+          dv().setUint8(p + 16, 4);
+          dv().setBigUint64(p + 24, 1n, true);
+          dv().setBigUint64(p + 32, BigInt(sz < 0 ? 0 : sz), true);
+          return 0;
+        }
+        return thenv(fsLayer.list(name), (l) => {
+          if (Array.isArray(l)) { dv().setUint8(p + 16, 3); return 0; }
+          return wasiErr(h);
+        });
+      });
+    }),
+    path_unlink_file: fsWait((dirfd, path, plen) => {
+      if (dirfd !== 3) return 8;
+      return thenv(fsLayer.remove(wasiPath(path, plen)), (r) => r < 0 ? wasiErr(r) : 0);
+    }),
+    path_remove_directory: fsWait((dirfd, path, plen) => {
+      if (dirfd !== 3) return 8;
+      return thenv(fsLayer.remove(wasiPath(path, plen)), (r) => r < 0 ? wasiErr(r) : 0);
+    }),
+    path_create_directory: fsWait((dirfd, path, plen) => {
+      if (dirfd !== 3) return 8;
+      return thenv(fsLayer.mkdir(wasiPath(path, plen)), (r) => r < 0 ? wasiErr(r) : 0);
+    }),
+    path_rename: fsWait((fd1, p1, n1, fd2, p2, n2) => {
+      if (fd1 !== 3 || fd2 !== 3) return 8;
+      return thenv(fsLayer.move(wasiPath(p1, n1), wasiPath(p2, n2)), (r) => r < 0 ? wasiErr(r) : 0);
+    }),
+  });
   // The module's memory import, initial pages (a threaded program's shared
   // memory must be at least that), from the import section.
   const memPages = (b) => {
@@ -1332,7 +1534,8 @@
   }, extra.xcplugin || {});
   const instance = await WebAssembly.instantiate(wasmModule, imports);
   const usesGpu = gpuJspi && WebAssembly.Module.imports(wasmModule).some((m) => m.module === "xcgpu");
-  const usesFsWait = !isNode && fsJspi && WebAssembly.Module.imports(wasmModule).some((m) => m.module === "xcfs");
+  const usesFsWait = !isNode && fsJspi && WebAssembly.Module.imports(wasmModule).some((m) => m.module === "xcfs"
+                       || (m.module === "wasi_snapshot_preview1" && m.name === "path_open"));
   // A per-module handle. This used to be ONLY `globalThis.xcc`, so loading a
   // second independent module clobbered the first — and the clobber was not
   // cosmetic: the callbacks below read `XCC.memory`, so module A's

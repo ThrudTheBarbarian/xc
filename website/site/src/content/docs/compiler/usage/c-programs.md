@@ -68,8 +68,12 @@ the module, and `malloc` and `free` use xc's heap, so C and xc share one
 allocator. Standard output and standard error go where xc's output goes (the
 terminal under Node, the console in a page); `main` gets the arguments and the
 environment xc's `Process` sees, and its return, or `exit`, ends the program
-after the `atexit` handlers run. A program has no files, directories or
-sockets on `wasm32`: opening one fails.
+after the `atexit` handlers run. C's files (`fopen`, `open`, `rename`,
+`remove`, `mkdir`) are the files xc's `FileHandle` and `Directory` see: under
+Node, the working directory; in a page, the origin's private file system
+(OPFS), which needs a browser with JSPI and the worker run loop, as
+`FileHandle` does. SQLite keeps a database file there with its default
+settings. There are no sockets.
 
 Other targets do not build C.
 

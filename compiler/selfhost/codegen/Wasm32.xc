@@ -1515,7 +1515,11 @@ class Wasm32
                 String* nm = c.o.symName(s);
                 bool args = nm.equals(String.withCString("__main_argc_argv"));
                 if (!args && !nm.equals(String.withCString("main"))) continue;
-                if (args && isDefined(String.withCString("__main_void"))) {
+                // clang's main(void) becomes __original_main, with a main(argc,
+                // argv) and a __main_void that call it; libc's __main_void
+                // reaches a main(argc, argv): either way __main_void is the
+                // entry when there is one.
+                if (isDefined(String.withCString("__main_void"))) {
                     emitCMainVoid(mod, out);
                     return true;
                 }
