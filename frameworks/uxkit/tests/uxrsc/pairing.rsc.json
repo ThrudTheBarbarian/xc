@@ -1,0 +1,26 @@
+// The pairing screen (e3mail): read the other device's code, or show yours instead.
+{
+  "uxrsc": 1,
+  "forms": [
+    {
+      "form": "Pairing",
+      "owner": "PairingController",
+      "width": 400,
+      "height": 600,
+      "views": [
+        { "id": "title", "class": "UXLabel", "text": "Pair a device", "top": 20, "left": 20, "right": 20 },
+        {
+          "id": "scanner", "class": "UXQRScanner",
+          "below": "title", "gap": "standard", "left": 20, "right": 20,
+          "bottom": { "above": "cancel" }, "minHeight": 240,
+        },
+        { "id": "cancel", "class": "UXButton", "text": "Show my code instead", "bottom": 20, "centreX": true, "action": "showCode" },
+      ],
+      "outlets": { "scanner": "scanner" },
+      "themes": {
+        // full width on a phone
+        "phone": { "cancel": { "left": 0, "right": 0, "centreX": null } },
+      },
+    },
+  ],
+}
