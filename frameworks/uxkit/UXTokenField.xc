@@ -19,19 +19,25 @@
 #define UX_TOKEN_SECURE 1      // a small lock before the label
 #define UX_TOKEN_PROVISIONAL 2 // a dashed outline
 #define UX_TOKEN_INVALID 4     // red
+#define UX_TOKEN_STRUCK 8      // the label struck through (refused)
+#define UX_TOKEN_OPEN_LOCK 16  // an open lock before the label (in the clear)
+#define UX_TOKEN_HELD 32       // an envelope and a clock before the label (held, waiting)
 #define UX_TOKEN_H 22          // a chip's height
 #define UX_TOKEN_LINE 26       // a line of chips
 #define UX_TOKEN_TEXT 13       // the label's size
 #define UX_TOKEN_X 14          // the remove button's width
 #define UX_TOKEN_ROW 22        // a completion's row
+#define UX_TOKEN_BADGE 10      // a badge's size
 
 
 protocol UXTokenFieldDelegate
     {
     // What a token shows: a name for an address.  Without it, the value itself.
     optional u8* labelForToken(UXTokenField * f, u8* value);
-    // UX_TOKEN_SECURE | UX_TOKEN_PROVISIONAL | UX_TOKEN_INVALID, or 0.
+    // UX_TOKEN_SECURE | _PROVISIONAL | _INVALID | _STRUCK | _OPEN_LOCK | _HELD, or 0.
     optional i32 styleForToken(UXTokenField * f, u8* value);
+    // A few words after the label, smaller and dimmer ("group", "S/MIME"); 0 for none.
+    optional u8* badgeForToken(UXTokenField * f, u8* value);
     // Typed text as a token's value (trimmed, completed, checked): the value, or 0 to refuse it and
     // leave the text in the field.  Without it, the text as typed.
     optional u8* valueForText(UXTokenField * f, u8* text);
@@ -118,6 +124,9 @@ class UXTokenField : UXView
     weak : outlet UXTokenFieldDelegate* delegate;
     i32 selected; // the selected token, or -1
     bool muted;   // while the field's text is set from here
+    String* note; // a small label after the chips ("sent separately"), or 0
+    i16 noteX;
+    i16 noteY;
 
     void init(void)
         {
@@ -132,6 +141,9 @@ class UXTokenField : UXView
         delegate = (UXTokenFieldDelegate*)0;
         selected = (i32)-1;
         muted = false;
+        note = (String*)0;
+        noteX = (i16)0;
+        noteY = (i16)0;
         }
     void attachTo(UXViewTree* t, UXRect frame)
         {
@@ -150,6 +162,13 @@ class UXTokenField : UXView
     void setPlaceholder(u8* s)
         {
         entry.setPlaceholder(s);
+        }
+    // A small, dim label after the chips: what is true of all of them (a Bcc line's "sent separately");
+    // 0 takes it off.
+    void setNote(u8* s)
+        {
+        note = s != (u8*)0 && s[0] != (u8)0 ? String.withCString(s) : (String*)0;
+        self.relayout();
         }
     i32 tokenCount(void)
         {
@@ -332,9 +351,19 @@ class UXTokenField : UXView
         {
         u8* lab = self.labelOf(it);
         i32 w = (i32)8 + UXTextLayout.spanWidth(lab, (i32)0, UXTokenField.len(lab), (i32)UX_TOKEN_TEXT) + (i32)4 + (i32)UX_TOKEN_X;
-        if ((self.styleOf(it) & (i32)UX_TOKEN_SECURE) != (i32)0)
+        i32 st = self.styleOf(it);
+        if ((st & ((i32)UX_TOKEN_SECURE | (i32)UX_TOKEN_OPEN_LOCK)) != (i32)0)
             {
             w = w + (i32)12;
+            }
+        if ((st & (i32)UX_TOKEN_HELD) != (i32)0)
+            {
+            w = w + (i32)20;
+            }
+        u8* bd = self.badgeOf(it);
+        if (bd != (u8*)0)
+            {
+            w = w + (i32)5 + UXTextLayout.spanWidth(bd, (i32)0, UXTokenField.len(bd), (i32)UX_TOKEN_BADGE);
             }
         return w;
         }
@@ -362,6 +391,18 @@ class UXTokenField : UXView
             it.w = (i16)w;
             x = x + w + (i32)4;
             }
+        if (note != (String*)0)
+            {
+            i32 nw = UXTextLayout.spanWidth(note.cString(), (i32)0, (i32)note.byteLength(), (i32)UX_TOKEN_BADGE + (i32)1) + (i32)8;
+            if (x + nw > right && x > (i32)4)
+                {
+                x = (i32)4;
+                y = y + (i32)UX_TOKEN_LINE;
+                }
+            noteX = (i16)(x + (i32)2);
+            noteY = (i16)y;
+            x = x + nw;
+            }
         if (right - x < (i32)80 && x > (i32)4)
             {
             x = (i32)4;
@@ -376,6 +417,11 @@ class UXTokenField : UXView
         }
     void drawChips(UXGraphics* g)
         {
+        if (note != (String*)0)
+            {
+            g.drawTextFontRGBA(note.cString(), noteX, (i16)((i32)noteY + (i32)5), (u8*)"", (i32)UX_TOKEN_BADGE + (i32)1, (i32)UXWEIGHT_NORMAL,
+                               true, (i32)120, (i32)120, (i32)125, (i32)255);
+            }
         for (u16 k = (u16)0; k < tokens.count(); k = k + (u16)1)
             {
             UXTokenItem* it = (UXTokenItem* ?)tokens.get(k);
@@ -408,19 +454,49 @@ class UXTokenField : UXView
                 UXPainter.fillRoundRectRGB(g, r, (i32)UX_TOKEN_H / (i32)2, fr, fg, fb);
                 }
             i32 x = (i32)r.x + (i32)8;
-            if ((st & (i32)UX_TOKEN_SECURE) != (i32)0)
+            if ((st & ((i32)UX_TOKEN_SECURE | (i32)UX_TOKEN_OPEN_LOCK)) != (i32)0)
                 {
-                // a lock: the shackle, then the body
+                // a lock: the shackle (lifted and open on one side for an open lock), then the body
+                bool open = (st & (i32)UX_TOKEN_SECURE) == (i32)0;
                 i32 ly = (i32)r.y + (i32)6;
-                g.fillRectRGB(UXGeom.make((i16)(x + (i32)2), (i16)ly, (i16)5, (i16)1), tr, tg, tb);
-                g.fillRectRGB(UXGeom.make((i16)(x + (i32)1), (i16)(ly + (i32)1), (i16)1, (i16)4), tr, tg, tb);
-                g.fillRectRGB(UXGeom.make((i16)(x + (i32)7), (i16)(ly + (i32)1), (i16)1, (i16)4), tr, tg, tb);
+                i32 sy = open ? ly - (i32)2 : ly;
+                g.fillRectRGB(UXGeom.make((i16)(x + (i32)2), (i16)sy, (i16)5, (i16)1), tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i16)(x + (i32)1), (i16)(sy + (i32)1), (i16)1, (i16)(open ? 2 : 4)), tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i16)(x + (i32)7), (i16)(sy + (i32)1), (i16)1, (i16)(open ? 6 : 4)), tr, tg, tb);
                 g.fillRectRGB(UXGeom.make((i16)x, (i16)(ly + (i32)4), (i16)9, (i16)7), tr, tg, tb);
                 x = x + (i32)12;
+                }
+            if ((st & (i32)UX_TOKEN_HELD) != (i32)0)
+                {
+                // an envelope (its outline and flap), then a clock (a ring and two hands)
+                i32 ey = (i32)r.y + (i32)6;
+                g.drawRectRGB(UXGeom.make((i16)x, (i16)ey, (i16)10, (i16)8), (i32)1, tr, tg, tb);
+                for (i32 q = (i32)0; q < (i32)4; q = q + (i32)1)
+                    {
+                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)1 + q), (i16)(ey + (i32)1 + q), (i16)1, (i16)1), tr, tg, tb);
+                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)8 - q), (i16)(ey + (i32)1 + q), (i16)1, (i16)1), tr, tg, tb);
+                    }
+                i32 cx = x + (i32)14;
+                i32 cy = (i32)r.y + (i32)10;
+                g.drawRectRGB(UXGeom.make((i16)(cx - (i32)3), (i16)(cy - (i32)4), (i16)7, (i16)8), (i32)1, tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i16)cx, (i16)(cy - (i32)2), (i16)1, (i16)3), tr, tg, tb);
+                g.fillRectRGB(UXGeom.make((i16)cx, (i16)cy, (i16)2, (i16)1), tr, tg, tb);
+                x = x + (i32)20;
                 }
             u8* lab = self.labelOf(it);
             g.drawTextFontRGBA(lab, (i16)x, (i16)((i32)r.y + (i32)4), (u8*)"", (i32)UX_TOKEN_TEXT, (i32)UXWEIGHT_NORMAL, false, tr, tg,
                                tb, (i32)255);
+            i32 lw = UXTextLayout.spanWidth(lab, (i32)0, UXTokenField.len(lab), (i32)UX_TOKEN_TEXT);
+            if ((st & (i32)UX_TOKEN_STRUCK) != (i32)0)
+                {
+                g.fillRectRGB(UXGeom.make((i16)x, (i16)((i32)r.y + (i32)11), (i16)lw, (i16)1), tr, tg, tb);
+                }
+            u8* bd = self.badgeOf(it);
+            if (bd != (u8*)0)
+                {
+                g.drawTextFontRGBA(bd, (i16)(x + lw + (i32)5), (i16)((i32)r.y + (i32)6), (u8*)"", (i32)UX_TOKEN_BADGE, (i32)UXWEIGHT_NORMAL,
+                                   false, tr, tg, tb, (i32)170);
+                }
             // the remove button: an x
             i32 cx = (i32)r.x + (i32)r.w - (i32)UX_TOKEN_X + (i32)1;
             i32 cy = (i32)r.y + (i32)7;
@@ -448,6 +524,16 @@ class UXTokenField : UXView
                 }
             }
         return it.value.cString();
+        }
+    u8* badgeOf(UXTokenItem* it)
+        {
+        callback f u8*(UXTokenField * fld, u8* value) = &delegate.badgeForToken;
+        if (!f || delegate == (UXTokenFieldDelegate*)0) // (a callback is never an operand of && here, #1123)
+            {
+            return (u8*)0;
+            }
+        u8* b = f(self, it.value.cString());
+        return b != (u8*)0 && b[0] != (u8)0 ? b : (u8*)0;
         }
     i32 styleOf(UXTokenItem* it)
         {

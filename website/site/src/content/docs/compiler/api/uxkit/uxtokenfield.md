@@ -65,12 +65,20 @@ the delegate refuses it, it stays in the field for the user to correct.
 `contentHeight` is the height that the chips and the text field take at the
 field's width. Give the field that height to show every line.
 
+```c
+void setNote(u8* s)
+```
+
+A small, dim label after the chips, saying what is true of all of them: a Bcc
+line's `sent separately`. `0` takes it off.
+
 ## Delegate
 
 ```c
 protocol UXTokenFieldDelegate {
     optional u8*            labelForToken(UXTokenField* f, u8* value);
     optional i32            styleForToken(UXTokenField* f, u8* value);
+    optional u8*            badgeForToken(UXTokenField* f, u8* value);
     optional u8*            valueForText(UXTokenField* f, u8* text);
     optional Array<String>* completionsFor(UXTokenField* f, u8* prefix);
     optional void           tokensDidChange(UXTokenField* f);
@@ -81,6 +89,7 @@ The field holds its delegate weakly. Keep the delegate in a field of your own.
 
 - `labelForToken`: what the chip shows. Without it, or when it returns `0`, the chip shows the value.
 - `styleForToken`: any of the flags below, or `0`.
+- `badgeForToken`: a few words after the label, smaller and dimmer, such as `group` or `S/MIME`; `0` for none.
 - `valueForText`: the typed text as a value. Return it trimmed, completed or corrected, or `0` to refuse it. Without it, the text is taken as typed.
 - `completionsFor`: the completions for what is typed so far, most likely first. Return `0` or an empty array for none. The list shows up to six.
 - `tokensDidChange`: a token was added or removed.
@@ -90,6 +99,23 @@ The field holds its delegate weakly. Keep the delegate in a field of your own.
 | `UX_TOKEN_SECURE` | a small lock before the label, for a recipient who can receive encrypted mail |
 | `UX_TOKEN_PROVISIONAL` | a dashed outline and no fill |
 | `UX_TOKEN_INVALID` | the chip in red |
+| `UX_TOKEN_STRUCK` | the label struck through |
+| `UX_TOKEN_OPEN_LOCK` | an open lock before the label |
+| `UX_TOKEN_HELD` | an envelope and a clock before the label |
+
+The flags combine. A mail client's compose window might use:
+
+| Recipient | Style | Badge |
+|---|---|---|
+| encrypted | `UX_TOKEN_SECURE` | |
+| encrypted through a group | `UX_TOKEN_SECURE` | `group` |
+| encrypted with S/MIME | `UX_TOKEN_SECURE` | `S/MIME` |
+| introduction sent, message held | `UX_TOKEN_HELD` | |
+| in the clear | `UX_TOKEN_OPEN_LOCK \| UX_TOKEN_PROVISIONAL` | |
+| refused by policy | `UX_TOKEN_INVALID \| UX_TOKEN_STRUCK` | |
+
+Put a [`UXBanner`](/compiler/api/uxkit/uxbanner/) above the recipients to say
+what a state means for the whole message.
 
 The completion list is drawn in the window's top view, over what lies under
 the field. On a backend with native controls, a native control under the
