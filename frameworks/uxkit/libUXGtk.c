@@ -3306,6 +3306,13 @@ static void ol_setup(GtkSignalListItemFactory* f, GtkListItem* li, gpointer col)
     GtkWidget* l = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
     gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+    /* a cell that draws itself (viewForItem / attributedValueForItem): a drawing area in the label's
+     * place, whose draw hands its cairo to the toolkit, as the table's cells do */
+    GtkWidget* area = gtk_drawing_area_new();
+    gtk_widget_set_hexpand(area, TRUE);
+    gtk_widget_set_vexpand(area, TRUE);
+    gtk_widget_set_visible(area, FALSE);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), cell_draw_cb, NULL, NULL);
     GtkWidget* cell = l;
     if (GPOINTER_TO_INT(col) == 0)
         {
@@ -3319,17 +3326,28 @@ static void ol_setup(GtkSignalListItemFactory* f, GtkListItem* li, gpointer col)
         gtk_widget_set_hexpand(l, TRUE);
         gtk_box_append(GTK_BOX(box), icon);
         gtk_box_append(GTK_BOX(box), l);
+        gtk_box_append(GTK_BOX(box), area);
         gtk_box_append(GTK_BOX(box), badge);
         GtkWidget* ex = gtk_tree_expander_new();
         gtk_tree_expander_set_child(GTK_TREE_EXPANDER(ex), box);
         g_object_set_data(G_OBJECT(ex), "ux-label", l);
+        g_object_set_data(G_OBJECT(ex), "ux-area", area);
         g_object_set_data(G_OBJECT(ex), "ux-icon", icon);
         g_object_set_data(G_OBJECT(ex), "ux-badge", badge);
         gtk_list_item_set_child(li, ex);
         cell = ex;
         }
     else
-        gtk_list_item_set_child(li, l);
+        {
+        GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_set_hexpand(l, TRUE);
+        gtk_box_append(GTK_BOX(box), l);
+        gtk_box_append(GTK_BOX(box), area);
+        g_object_set_data(G_OBJECT(box), "ux-label", l);
+        g_object_set_data(G_OBJECT(box), "ux-area", area);
+        gtk_list_item_set_child(li, box);
+        cell = box;
+        }
     g_object_set_data(G_OBJECT(cell), "ux-cv", g_object_get_data(G_OBJECT(f), "ux-view"));
     GtkDragSource* ds = gtk_drag_source_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(ds), 0); /* either button */
@@ -3354,7 +3372,7 @@ static void ol_bind(GtkSignalListItemFactory* f, GtkListItem* li, gpointer col)
     void* item = g_object_get_data(o, "ux-item");
     g_object_unref(o);
     GtkWidget* child = gtk_list_item_get_child(li);
-    GtkWidget* label = child;
+    GtkWidget* label = g_object_get_data(G_OBJECT(child), "ux-label");
     g_object_set_data(G_OBJECT(child), "ux-olitem", item);
     if (GPOINTER_TO_INT(col) == 0)
         {
@@ -3390,6 +3408,21 @@ static void ol_bind(GtkSignalListItemFactory* f, GtkListItem* li, gpointer col)
         }
     const char* t = gOlValue ? gOlValue(peer, item, GPOINTER_TO_INT(col)) : "";
     gtk_label_set_text(GTK_LABEL(label), t ? t : "");
+    /* a cell that draws itself, and the row's own height: by the row's place in the flattened list */
+    int pos = (int)gtk_tree_list_row_get_position(row), c = GPOINTER_TO_INT(col);
+    GtkWidget* area = g_object_get_data(G_OBJECT(child), "ux-area");
+    int drawn = peer && gTblDrawn && gTblDrawn(peer, pos, c);
+    gtk_widget_set_visible(label, !drawn);
+    gtk_widget_set_visible(area, drawn);
+    g_object_set_data(G_OBJECT(child), "ux-row", GINT_TO_POINTER(pos));
+    g_object_set_data(G_OBJECT(child), "ux-col", GINT_TO_POINTER(c));
+    g_object_set_data(G_OBJECT(area), "ux-peer", peer);
+    g_object_set_data(G_OBJECT(area), "ux-row", GINT_TO_POINTER(pos));
+    g_object_set_data(G_OBJECT(area), "ux-col", GINT_TO_POINTER(c));
+    int h = (peer && gTblRowH) ? gTblRowH(peer, pos) : 0;
+    gtk_widget_set_size_request(child, -1, h > 0 ? h : -1);
+    if (drawn)
+        gtk_widget_queue_draw(area);
     }
 /* A source list's heading is never selected: the row factory marks its row unselectable. */
 static void ol_row_bind(GtkSignalListItemFactory* f, GObject* r, gpointer cv)
