@@ -4168,7 +4168,8 @@ int ux_ios_bg_start(const char* ident, int secs, void* peer)
             iosBgSubmit(key); /* the next one */
             dispatch_async(dispatch_get_main_queue(), ^{
                 gBgTask[pk] = t;
-                t.expirationHandler = ^{ [t setTaskCompletedWithSuccess:NO]; };
+                __weak BGTask* wt = t; /* the task holds the handler: no cycle back to it */
+                t.expirationHandler = ^{ [wt setTaskCompletedWithSuccess:NO]; };
                 if (gBgRun)
                     gBgRun(peer);
             });
