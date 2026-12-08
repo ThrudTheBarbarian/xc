@@ -1478,10 +1478,13 @@ static BOOL fileExistsCaseSensitive(NSFileManager* fm, NSString* path)
             }
         if (!currentIsLibraryDir)
             [searchPaths addObject:currentDir];
-        // A standard-library file's quoted import (#1155): the library's
-        // directories first, in the include order (the platform's before
-        // generic), so a user's file of the same name on -I never takes the
-        // place of the library's.
+        // A standard-library file's quoted import (#1155): the include
+        // directories inside the toolchain's library tree (the directory
+        // above support/<plat>/lib and support/generic/lib) first, in the
+        // include order, then the rest. A user's directory on -I, outside
+        // that tree, never puts its file of the same name in place of the
+        // library's; inside the tree the order is the include order, as it
+        // was.
         NSString* curAbs = currentDir.isAbsolutePath ? currentDir
             : [[[NSFileManager defaultManager] currentDirectoryPath] stringByAppendingPathComponent:currentDir];
         curAbs = [curAbs stringByStandardizingPath];
@@ -1490,8 +1493,16 @@ static BOOL fileExistsCaseSensitive(NSFileManager* fm, NSString* path)
                 {
                 NSString* da = dir.isAbsolutePath ? dir
                     : [[[NSFileManager defaultManager] currentDirectoryPath] stringByAppendingPathComponent:dir];
-                if ([_stdlibDirs containsObject:[da stringByStandardizingPath]])
-                    [searchPaths addObject:dir];
+                da = [da stringByStandardizingPath];
+                for (NSString* sd in _stdlibDirs)
+                    {
+                    NSString* root = [[sd stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
+                    if ([da isEqualToString:root] || [da hasPrefix:[root stringByAppendingString:@"/"]])
+                        {
+                        [searchPaths addObject:dir];
+                        break;
+                        }
+                    }
                 }
         }
     [searchPaths addObjectsFromArray:_includePaths];

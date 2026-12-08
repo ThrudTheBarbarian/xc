@@ -2050,10 +2050,15 @@ class IfFrame
                 }
             if (!currentIsLibraryDir)
                 searchPaths.add((Object*)currentDir);
-            // A standard-library file's quoted import (#1155): the library's
-            // directories first, in the include order (the platform's before
-            // generic), so a user's file of the same name on -I never takes
-            // the place of the library's.
+            // A standard-library file's quoted import (#1155): the include
+            // directories inside the toolchain's library tree (the directory
+            // above support/<plat>/lib and support/generic/lib) first, in the
+            // include order, then the rest. A user's directory on -I, outside
+            // that tree, never puts its file of the same name in place of
+            // the library's; inside the tree the order is the include
+            // order, as it was (the platform's copy before generic's, and
+            // every library file finding the copy the program's own files
+            // find).
             String* curAbs = Preprocessor.canonPath(Preprocessor.absPath(currentDir));
             bool inStdlib = false;
             for (u32 i = (u32)0; i < _stdlibDirs.count() && !inStdlib; i = i + (u32)1)
@@ -2064,11 +2069,14 @@ class IfFrame
                     String* dir = (String*)_includePaths.get(i);
                     String* da = Preprocessor.canonPath(Preprocessor.absPath(dir));
                     for (u32 k = (u32)0; k < _stdlibDirs.count(); k = k + (u32)1)
-                        if (((String*)_stdlibDirs.get(k)).equals(da))
+                        {
+                        String* root = ((String*)_stdlibDirs.get(k)).deletingLastPathComponent().deletingLastPathComponent();
+                        if (da.equals(root) || da.hasPrefix(root.appending(String.withCString("/"))))
                             {
                             searchPaths.add((Object*)dir);
                             break;
                             }
+                        }
                     }
             }
         searchPaths.addAll(_includePaths);
