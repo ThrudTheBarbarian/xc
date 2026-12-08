@@ -93,12 +93,19 @@ class UXRscInstance : Object
 
     // A JSON form laid out again by its rules, from its views as they are now: after code shows or
     // hides one (a "Manual setup" row) or changes a label's text, call this and the rest close up or
-    // make room.  The root keeps its frame.  Nothing happens for a form without rules.
+    // make room.  The root keeps its frame.  Nothing happens for a form without rules.  The native
+    // controls move on the window's next display: the run loop's, or win.displayAll() where none turns.
     void relayout(void)
         {
         if (doc != (UXRscDoc*)0)
             {
             UXRsc.applyRules(doc, self, themeBit);
+            // the window's next display moves the native controls to the new frames (and shows the ones
+            // shown since); an app with no run loop turning (an offscreen render) calls displayAll itself
+            if (root != (UXView*)0)
+                {
+                root.setNeedsDisplay();
+                }
             }
         }
     UXControl* defaultButton; // a JSON form's button with "default": true: the app gives it to its window
