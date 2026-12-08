@@ -65,6 +65,17 @@ bool dimGrey(u32 p)
     i32 b = (i32)(p & (u32)255);
     return r < (i32)200 && r > (i32)60 && (r - b < (i32)20 && b - r < (i32)20);
     }
+// two colours plainly different (ink against the chip's own fill)
+bool far(u32 a, u32 b)
+    {
+    i32 d = (i32)0;
+    for (u32 sh = (u32)0; sh < (u32)24; sh = sh + (u32)8)
+        {
+        i32 x = (i32)((a >> sh) & (u32)255) - (i32)((b >> sh) & (u32)255);
+        d = d + (x < (i32)0 ? (i32)0 - x : x);
+        }
+    return d > (i32)90;
+    }
 void main(void)
     {
     ux_ak_set_capture((i32)1);
@@ -105,8 +116,8 @@ void main(void)
     ck(to.chipWidth(item(to, 2)) > to.chipWidth(item(to, 1)) && to.chipWidth(item(to, 3)) > to.chipWidth(item(to, 2)),
        "a badge widens its chip (group, then the longer S/MIME)", to.chipWidth(item(to, 3)));
     ck(to.chipWidth(item(to, 4)) == w0 + (i32)20, "the envelope and clock take room too", to.chipWidth(item(to, 4)) - w0);
-    ck(to.chipWidth(item(to, 5)) == w0 + (i32)12 && to.styleOf(item(to, 5)) == ((i32)UX_TOKEN_OPEN_LOCK | (i32)UX_TOKEN_PROVISIONAL),
-       "in the clear: an open lock, a dashed outline", to.styleOf(item(to, 5)));
+    ck(to.chipWidth(item(to, 5)) == w0 + (i32)15 && to.styleOf(item(to, 5)) == ((i32)UX_TOKEN_OPEN_LOCK | (i32)UX_TOKEN_PROVISIONAL),
+       "in the clear: an open lock (its shackle standing out), a dashed outline", to.styleOf(item(to, 5)));
 
     u32* px = (u32*)malloc((u32)(600 * 300 * 4));
     ux_ak_window_snapshot(win.handle, (i32)0, (i32)0, (i32)600, (i32)300, px);
@@ -117,6 +128,18 @@ void main(void)
     i32 sr = (i32)((sp >> (u32)16) & (u32)255);
     i32 sg = (i32)((sp >> (u32)8) & (u32)255);
     ck(sr > (i32)150 && sg < (i32)90, "refused: struck through in red", (i32)(sp & (u32)$FFFFFF));
+    // the open lock looks open: its shackle's top, swung up and right, is ink where a closed lock has none
+    UXTokenItem* openIt = item(to, 5);
+    UXTokenItem* shutIt = item(to, 1);
+    i32 ox = (i32)ta.x + (i32)openIt.x + (i32)17;
+    i32 oy = (i32)ta.y + (i32)openIt.y + (i32)3;
+    i32 cx = (i32)ta.x + (i32)shutIt.x + (i32)17;
+    i32 cy = (i32)ta.y + (i32)shutIt.y + (i32)3;
+    u32 op = px[oy * (i32)600 + ox];
+    u32 obg = px[oy * (i32)600 + (i32)ta.x + (i32)openIt.x + (i32)4];
+    u32 cp = px[cy * (i32)600 + cx];
+    u32 cbg = px[cy * (i32)600 + (i32)ta.x + (i32)shutIt.x + (i32)4];
+    ck(far(op, obg) && !far(cp, cbg), "an open lock's shackle stands open (a closed lock's does not)", (i32)(op & (u32)$FFFFFF));
     // the Bcc note: dim grey text after the chip
     UXRect ba = bcc.chips.absoluteFrame();
     bool noteInk = false;

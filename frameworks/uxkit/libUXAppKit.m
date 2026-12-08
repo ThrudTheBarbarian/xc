@@ -4279,6 +4279,7 @@ int ux_ak_control_frame(int handle, int node, int* x, int* y, int* w, int* h)
         return 0;
     NSRect f = [v frame];
     NSView* host = [v superview];
+    /* y as AppKit counts it, from the bottom-left (the demos and tests read it so) */
     CGFloat top = host ? [host bounds].size.height - f.origin.y - f.size.height : f.origin.y;
     if (x)
         *x = (int)f.origin.x;

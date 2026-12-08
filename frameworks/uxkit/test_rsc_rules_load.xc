@@ -48,7 +48,7 @@ class TestScanner : UXView
     }
 Object* makeScanner(u8* cls)
     {
-    if (String.withCString(cls).equals(String.withCString("UXQRScanner")))
+    if (String.withCString(cls).equals(String.withCString("UXQRScanner")) || String.withCString(cls).equals(String.withCString("TestStrip")))
         {
         return (Object*)new TestScanner();
         }
@@ -151,6 +151,30 @@ void main(void)
     ck(note.wraps && !head.wraps, "\"wrap\" makes the label wrap");
     ck((i32)nf.w == (i32)260 && (i32)nf.h >= lh * (i32)2, "the wrapped label is several lines high at its width");
     ck((i32)sf.y >= (i32)nf.y + (i32)nf.h, "what follows it goes below all its lines");
+    // a self-drawn view hidden in the form, shown from code: relayout gives it its place again
+    UXRscJson* c3 = new UXRscJson();
+    ck(c3.compile(String.withCString("{ \"uxrsc\": 1, \"forms\": [ { \"form\": \"Compose\", \"owner\": \"PairingController\", \"width\": 500, \"height\": 300, \"views\": [\n"
+                                     "  { \"id\": \"to\", \"class\": \"UXTextField\", \"top\": 20, \"left\": 20, \"right\": 20 },\n"
+                                     "  { \"id\": \"strip\", \"class\": \"TestStrip\", \"hidden\": true, \"height\": 46, \"below\": \"to\", \"gap\": \"small\", \"left\": 20, \"right\": 20 },\n"
+                                     "  { \"id\": \"subject\", \"class\": \"UXTextField\", \"below\": \"strip\", \"left\": 20, \"right\": 20 } ] } ] }"),
+                  String.withCString("compose.rsc.json")),
+       "a form with a hidden self-drawn view compiles");
+    Data* b3 = UXRscWriter.write(c3.doc);
+    UXRscInstance* ci = UXRsc.loadDocAs(UXRscReader.read(b3.bytes(), (i32)b3.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE,
+                                        (UXDesignable*)new PairingController(), (UXView*)0);
+    UXView* strip = viewNamed(ci, (u8*)"strip");
+    UXView* subj = viewNamed(ci, (u8*)"subject");
+    UXRect s0 = strip.frame();
+    UXRect j0 = subj.frame();
+    Stdio.printf("  (hidden: strip %d,%d %dx%d hidden %d, subject y %d)\n", (i32)s0.x, (i32)s0.y, (i32)s0.w, (i32)s0.h, strip.isHidden() ? 1 : 0, (i32)j0.y);
+    ck(strip.isHidden(), "the strip loads hidden");
+    strip.setHidden(false);
+    ci.relayout();
+    UXRect s1 = strip.frame();
+    UXRect j1 = subj.frame();
+    Stdio.printf("  (shown: strip %d,%d %dx%d hidden %d, subject y %d)\n", (i32)s1.x, (i32)s1.y, (i32)s1.w, (i32)s1.h, strip.isHidden() ? 1 : 0, (i32)j1.y);
+    ck(!strip.isHidden() && (i32)s1.w == (i32)460 && (i32)s1.h == (i32)46, "shown and relaid out, it has its size");
+    ck((i32)j1.y >= (i32)s1.y + (i32)46, "what follows moves below it");
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: JSON forms laid out at load\n");

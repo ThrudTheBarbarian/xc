@@ -2327,6 +2327,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                         ux_ak_popup_select(handle, i, pv.nativeSelected());
                         gAKPopupSig[handle * (i32)4096 + i] = akPopupSig(pv);
                         gAKCtlPeer[handle * (i32)4096 + i] = t.nodes[i].peer;
+                        ux_ak_note_control_frame(handle, i, ax, ay, w, hh); // made at this frame
                         ux_ak_set_control_autoresize(handle, i, (i32)t.nodes[i].autoresize);
                         }
                     else
@@ -2334,6 +2335,10 @@ class UXAppKitDriver : Object<UXViewDriver>
                         if ((i32)t.nodes[i].autoresize == (i32)0)
                             {
                             ux_ak_set_control_frame(handle, i, ax, ay, w, hh);
+                            }
+                        else
+                            {
+                            ux_ak_set_control_frame_if_moved(handle, i, ax, ay, w, hh); // code moved it (a relayout)
                             }
                         // items added, removed or retitled since: given to the native popup again
                         u32 sig = akPopupSig(pv);
@@ -2365,6 +2370,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                         {
                         ux_ak_make_stepper(handle, i, ax, ay, w, hh, sv.nativeMin(), sv.nativeMax(), sv.nativeStep(), sv.nativeWraps() ? (i32)1 : (i32)0, sv.nativeValue());
                         gAKCtlPeer[handle * (i32)4096 + i] = t.nodes[i].peer;
+                        ux_ak_note_control_frame(handle, i, ax, ay, w, hh); // made at this frame
                         ux_ak_set_control_autoresize(handle, i, (i32)t.nodes[i].autoresize);
                         }
                     else
@@ -2372,6 +2378,10 @@ class UXAppKitDriver : Object<UXViewDriver>
                         if ((i32)t.nodes[i].autoresize == (i32)0)
                             {
                             ux_ak_set_control_frame(handle, i, ax, ay, w, hh);
+                            }
+                        else
+                            {
+                            ux_ak_set_control_frame_if_moved(handle, i, ax, ay, w, hh); // code moved it (a relayout)
                             }
                         ux_ak_set_stepper_value(handle, i, sv.nativeValue());
                         }
@@ -2397,6 +2407,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                             }
                         ux_ak_seg_select(handle, i, gv.nativeSelectedSeg());
                         gAKCtlPeer[handle * (i32)4096 + i] = t.nodes[i].peer;
+                        ux_ak_note_control_frame(handle, i, ax, ay, w, hh); // made at this frame
                         ux_ak_set_control_autoresize(handle, i, (i32)t.nodes[i].autoresize);
                         }
                     else
@@ -2404,6 +2415,10 @@ class UXAppKitDriver : Object<UXViewDriver>
                         if ((i32)t.nodes[i].autoresize == (i32)0)
                             {
                             ux_ak_set_control_frame(handle, i, ax, ay, w, hh);
+                            }
+                        else
+                            {
+                            ux_ak_set_control_frame_if_moved(handle, i, ax, ay, w, hh); // code moved it (a relayout)
                             }
                         ux_ak_seg_select(handle, i, gv.nativeSelectedSeg());
                         }
@@ -2424,11 +2439,16 @@ class UXAppKitDriver : Object<UXViewDriver>
                         {
                         ux_ak_make_progress(handle, i, ax, ay, w, hh);
                         gAKCtlPeer[handle * (i32)4096 + i] = t.nodes[i].peer;
+                        ux_ak_note_control_frame(handle, i, ax, ay, w, hh); // made at this frame
                         ux_ak_set_control_autoresize(handle, i, (i32)t.nodes[i].autoresize);
                         }
                     else if ((i32)t.nodes[i].autoresize == (i32)0)
                         {
                         ux_ak_set_control_frame(handle, i, ax, ay, w, hh);
+                        }
+                    else
+                        {
+                        ux_ak_set_control_frame_if_moved(handle, i, ax, ay, w, hh); // code moved it (a relayout)
                         }
                     ux_ak_set_progress(handle, i, pgv.nativeFractionMille(), pgv.nativeIndeterminate());
                     ux_ak_set_control_hidden(handle, i, self.effectiveHidden(tree, i));
@@ -2484,6 +2504,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                 if (ux_ak_has_control(handle, i) == (i32)0)
                     {
                     ux_ak_make_textview(handle, i, ax, ay, w, hh);
+                    ux_ak_note_control_frame(handle, i, ax, ay, w, hh); // made at this frame
                     ux_ak_set_control_autoresize(handle, i, mask);
                     gAKCtlPeer[handle * (i32)4096 + i] = t.nodes[i].peer;
                     UXTextView* tvp = (UXTextView* ?)(Object*)t.nodes[i].peer;
@@ -2495,6 +2516,11 @@ class UXAppKitDriver : Object<UXViewDriver>
                 else if (mask == (i32)0)
                     {
                     ux_ak_set_control_frame(handle, i, ax, ay, w, hh);
+                    }
+                else
+                    {
+                    // AppKit moves it on a resize; the toolkit only when code moved it (a form's relayout)
+                    ux_ak_set_control_frame_if_moved(handle, i, ax, ay, w, hh);
                     }
                 ux_ak_set_control_hidden(handle, i, self.effectiveHidden(tree, i));
                 }
@@ -2509,6 +2535,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                 if (ux_ak_has_control(handle, i) == (i32)0)
                     {
                     ux_ak_make_htmlview(handle, i, ax, ay, w, hh);
+                    ux_ak_note_control_frame(handle, i, ax, ay, w, hh); // made at this frame
                     ux_ak_set_control_autoresize(handle, i, mask);
                     gAKCtlPeer[handle * (i32)4096 + i] = t.nodes[i].peer;
                     UXHTMLView* hv = (UXHTMLView* ?)(Object*)t.nodes[i].peer;
@@ -2520,6 +2547,11 @@ class UXAppKitDriver : Object<UXViewDriver>
                 else if (mask == (i32)0)
                     {
                     ux_ak_set_control_frame(handle, i, ax, ay, w, hh);
+                    }
+                else
+                    {
+                    // AppKit moves it on a resize; the toolkit only when code moved it (a form's relayout)
+                    ux_ak_set_control_frame_if_moved(handle, i, ax, ay, w, hh);
                     }
                 ux_ak_set_control_hidden(handle, i, self.effectiveHidden(tree, i));
                 }

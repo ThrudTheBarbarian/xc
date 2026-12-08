@@ -379,7 +379,7 @@ class UXTokenField : UXView
         i32 st = self.styleOf(it);
         if ((st & ((i32)UX_TOKEN_SECURE | (i32)UX_TOKEN_OPEN_LOCK)) != (i32)0)
             {
-            w = w + (i32)12;
+            w = w + ((st & (i32)UX_TOKEN_SECURE) == (i32)0 ? (i32)15 : (i32)12); // an open lock's shackle stands out
             }
         if ((st & (i32)UX_TOKEN_HELD) != (i32)0)
             {
@@ -481,15 +481,25 @@ class UXTokenField : UXView
             i32 x = (i32)r.x + (i32)8;
             if ((st & ((i32)UX_TOKEN_SECURE | (i32)UX_TOKEN_OPEN_LOCK)) != (i32)0)
                 {
-                // a lock: the shackle (lifted and open on one side for an open lock), then the body
+                // a lock: the shackle, then the body.  An open lock's shackle is swung up and to the right,
+                // one leg still in the body and the other standing clear of it, as the open-padlock symbol
                 bool open = (st & (i32)UX_TOKEN_SECURE) == (i32)0;
                 i32 ly = (i32)r.y + (i32)6;
-                i32 sy = open ? ly - (i32)2 : ly;
-                g.fillRectRGB(UXGeom.make((i16)(x + (i32)2), (i16)sy, (i16)5, (i16)1), tr, tg, tb);
-                g.fillRectRGB(UXGeom.make((i16)(x + (i32)1), (i16)(sy + (i32)1), (i16)1, (i16)(open ? 2 : 4)), tr, tg, tb);
-                g.fillRectRGB(UXGeom.make((i16)(x + (i32)7), (i16)(sy + (i32)1), (i16)1, (i16)(open ? 6 : 4)), tr, tg, tb);
+                if (open)
+                    {
+                    i32 sy = ly - (i32)3;
+                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)7), (i16)sy, (i16)5, (i16)1), tr, tg, tb);       // the top
+                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)6), (i16)(sy + (i32)1), (i16)1, (i16)6), tr, tg, tb); // into the body
+                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)12), (i16)(sy + (i32)1), (i16)1, (i16)3), tr, tg, tb); // the free leg
+                    }
+                else
+                    {
+                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)2), (i16)ly, (i16)5, (i16)1), tr, tg, tb);
+                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)1), (i16)(ly + (i32)1), (i16)1, (i16)4), tr, tg, tb);
+                    g.fillRectRGB(UXGeom.make((i16)(x + (i32)7), (i16)(ly + (i32)1), (i16)1, (i16)4), tr, tg, tb);
+                    }
                 g.fillRectRGB(UXGeom.make((i16)x, (i16)(ly + (i32)4), (i16)9, (i16)7), tr, tg, tb);
-                x = x + (i32)12;
+                x = x + (i32)(open ? 15 : 12);
                 }
             if ((st & (i32)UX_TOKEN_HELD) != (i32)0)
                 {

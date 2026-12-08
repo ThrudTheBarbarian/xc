@@ -1489,6 +1489,15 @@ class UXRsc
                 shown = doc.attrIn(ni.formId, o.logicalId, themeBit, (u8*)"title");
                 }
             u8* txt = shown != (u8*)0 ? UXRsc.shownText(shown).cString() : UXRsc.textOf(o);
+            // a button's or label's title as it is now: code may have changed it since the load, and
+            // relayout() measures what shows
+            UXControl* tc = (UXControl* ?)(Object*)v;
+            i32 tk = (i32)v.kind();
+            if (tc != (UXControl*)0 && tc.title != (u8*)0 &&
+                (tk == (i32)UXKindButton || tk == (i32)UXKindLabel || tk == (i32)UXKindCheckbox || tk == (i32)UXKindRadio))
+                {
+                txt = tc.title;
+                }
             UXRsc.naturalSize(v, o, txt, &it.natW, &it.natH);
             Number* wrap = (Number* ?)rules.get(String.withCString("wrap"));
             if (wrap != (Number*)0 && wrap.asBool())
