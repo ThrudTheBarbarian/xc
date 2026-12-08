@@ -109,7 +109,7 @@ void main(void)
     // a form with keys and a custom property
     UXRsc.registerViewFactory((pointer)&factory);
     UXRscJson* c = new UXRscJson();
-    ck(c.compile(String.withCString("{ \"uxrsc\": 1, \"forms\": [ { \"form\": \"Setup\", \"width\": 400, \"height\": 300, \"views\": [ { \"id\": \"title\", \"class\": \"UXLabel\", \"text\": { \"key\": \"setup.title\" }, \"top\": 20, \"left\": 20 }, { \"id\": \"addr\", \"class\": \"UXTextField\", \"placeholder\": { \"key\": \"setup.addr\" }, \"below\": \"title\", \"left\": 20, \"right\": 20 }, { \"id\": \"strip\", \"class\": \"E3SecurityLine\", \"style\": \"warning\", \"below\": \"addr\", \"left\": 0, \"right\": 0, \"height\": 4 }, { \"id\": \"go\", \"class\": \"UXButton\", \"text\": { \"key\": \"setup.go\" }, \"bottom\": 20, \"right\": 20 } ] } ] }"),
+    ck(c.compile(String.withCString("{ \"uxrsc\": 1, \"forms\": [ { \"form\": \"Setup\", \"width\": 400, \"height\": 300, \"views\": [ { \"id\": \"title\", \"class\": \"UXLabel\", \"text\": { \"key\": \"setup.title\" }, \"top\": 20, \"left\": 20 }, { \"id\": \"addr\", \"class\": \"UXTextField\", \"placeholder\": { \"key\": \"setup.addr\" }, \"below\": \"title\", \"left\": 20, \"right\": 20 }, { \"id\": \"strip\", \"class\": \"E3SecurityLine\", \"style\": \"warning\", \"below\": \"addr\", \"left\": 0, \"right\": 0, \"height\": 4 }, { \"id\": \"go\", \"class\": \"UXButton\", \"text\": { \"key\": \"setup.go\" }, \"bottom\": 20, \"right\": 20, \"default\": true }, { \"id\": \"pw\", \"class\": \"UXTextField\", \"secure\": true, \"top\": 200, \"left\": 20, \"right\": 20 } ] } ] }"),
                  String.withCString("setup.json")),
        "a form with string keys compiles");
     for (u32 i = (u32)0; i < c.errors.count(); i = i + (u32)1)
@@ -133,6 +133,9 @@ void main(void)
     want = want > minW ? want : minW;
     ck(go != (UXButton*)0 && (i32)go.frame().w == want, "the button is as wide as its looked-up text (or its minimum)");
     ck(strip != (SecurityLine*)0 && is(strip.style, (u8*)"warning"), "the custom view took its style (UXFormProperties)");
+    ck(ni.defaultButton != (UXControl*)0 && ni.defaultButton == (UXControl*)(Object*)go, "\"default\": true: the load hands back the button for the window");
+    UXTextField* pw = (UXTextField* ?)(Object*)viewNamed(ni, (u8*)"pw");
+    ck(pw != (UXTextField*)0 && pw.secure, "\"secure\": true masks a field");
     // a form grid loads as the container, not a placeholder, and lays its rows out at this platform's sizes
     UXStrings.setLanguage((u8*)"en");
     UXRscJson* c2 = new UXRscJson();

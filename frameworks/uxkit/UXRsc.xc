@@ -70,6 +70,8 @@ protocol UXRscAwaking
     }
 
 // One loaded form: its views, its top-level objects, and what happened to its connections.
+UXControl* gUXRscDefault; // the default button the form being loaded named (UXRsc.loadDocAs)
+
 class UXRscInstance : Object
     {
     UXView* root;    // the form's root box, sized to it
@@ -85,6 +87,8 @@ class UXRscInstance : Object
     i32 bound;      // connections made
     i32 skipped;    // in scope, but an end is not in this layout (the layout dropped that control)
     i32 outOfScope; // scoped to other themes
+    UXControl* defaultButton; // a JSON form's button with "default": true: the app gives it to its window
+                              // (win.setDefaultButton(ni.defaultButton)), which presses it on Return
 
     void init(void)
         {
@@ -670,6 +674,7 @@ class UXRsc
             return (UXRscInstance*)0;
             }
         UXRscInstance* ni = new UXRscInstance();
+        gUXRscDefault = (UXControl*)0;
         ni.tree = t;
         ni.formId = formId;
         ni.klass = gotClass;
@@ -707,6 +712,8 @@ class UXRsc
             UXRsc.build(doc, ni, order, treeIndex, t.root.childAt(i), rv, (i32)0, (i32)0);
             }
 
+        ni.defaultButton = gUXRscDefault;
+        gUXRscDefault = (UXControl*)0;
         // a form written in JSON (uxrsc) carries its placement rules: lay it out again by them, with
         // this platform's control sizes and spacing rather than the reference ones it was compiled at
         UXRsc.applyRules(doc, ni, (i32)UXRscConnection.themeBit(gotClass, gotOrient));
@@ -1549,6 +1556,16 @@ class UXRsc
             if (k.equals(String.withCString("enabled")))
                 {
                 v.setEnabled(!String.withCString(raw).equals(String.withCString("false")));
+                continue;
+                }
+            if (k.equals(String.withCString("secure")) && tf != (UXTextField*)0)
+                {
+                tf.setSecure(String.withCString(raw).equals(String.withCString("true")));
+                continue;
+                }
+            if (k.equals(String.withCString("default")) && ctl != (UXControl*)0 && String.withCString(raw).equals(String.withCString("true")))
+                {
+                gUXRscDefault = ctl; // the load hands it back as ni.defaultButton
                 continue;
                 }
             if (fp != (UXFormProperties*)0)
