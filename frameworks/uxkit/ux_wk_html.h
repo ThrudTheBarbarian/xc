@@ -151,11 +151,13 @@ int UX_WK_FN(has_webkit)(void)
     {
     return ak_webkit();
     }
-void UX_WK_FN(make_htmlview)(int handle, int node, int x, int y, int w, int h)
+/* The sandboxed web view itself (the HTML view's, and a print job's offscreen one): page script off, the
+ * content rules, the navigation guard, cid: through the scheme handler, a non-persistent store.  handle
+ * and node are what the resource and link hooks are asked with (a print job: handle 0, node = the job). */
+static WKWebView* ux_wk_sandboxed(int handle, int node, CGRect frame)
     {
-    id content = UX_WK_PARENT(handle);
-    if (!content || node < 0 || node >= UX_WK_MAXN || !ak_webkit())
-        return;
+    if (!ak_webkit())
+        return nil;
     WKContentRuleList* rules = ak_html_rules();
     UXHtmlGuard* guard = [UXHtmlGuard new];
     guard.handle = handle;
@@ -170,15 +172,25 @@ void UX_WK_FN(make_htmlview)(int handle, int node, int x, int y, int w, int h)
         [[cfg preferences] setValue:@NO forKey:@"javaScriptEnabled"];
     if (rules)
         [[cfg userContentController] addContentRuleList:rules];
-    WKWebView* wv = [[NSClassFromString(@"WKWebView") alloc] initWithFrame:CGRectMake(x, y, w, h) configuration:cfg];
+    WKWebView* wv = [[NSClassFromString(@"WKWebView") alloc] initWithFrame:frame configuration:cfg];
     [wv setNavigationDelegate:guard];
     [wv setAllowsBackForwardNavigationGestures:NO];
-#if UX_WK_MAC
-    [wv setAllowsMagnification:YES];
-#endif
     if (!g_html_guards)
         g_html_guards = [NSMutableDictionary new];
     g_html_guards[[NSString stringWithFormat:@"%d/%d", handle, node]] = guard;
+    return wv;
+    }
+void UX_WK_FN(make_htmlview)(int handle, int node, int x, int y, int w, int h)
+    {
+    id content = UX_WK_PARENT(handle);
+    if (!content || node < 0 || node >= UX_WK_MAXN || !ak_webkit())
+        return;
+    WKWebView* wv = ux_wk_sandboxed(handle, node, CGRectMake(x, y, w, h));
+    if (!wv)
+        return;
+#if UX_WK_MAC
+    [wv setAllowsMagnification:YES];
+#endif
     [content addSubview:wv];
     UX_WK_CTL(handle, node) = wv;
     }

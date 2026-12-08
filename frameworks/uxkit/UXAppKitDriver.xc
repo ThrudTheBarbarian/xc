@@ -39,6 +39,7 @@
 #import "UXToolbar.xc"          // realized as a native NSToolbar (window chrome), not a subview
 #import "UXTextView.xc"         // a native NSTextView in an NSScrollView
 #import "UXHTMLView.xc"         // a sandboxed WKWebView
+#import "UXPrint.xc"            // printing, through the same sandboxed web view
 #import "UXLibc.xc"
 
 // The shim (libUXAppKit.m).  Primitive signatures only — no NSRect crosses into xtc.
@@ -119,6 +120,9 @@ void ux_ak_textview_set_hooks(pointer changed, pointer selected);
 void ux_ak_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ak_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
 void ux_ak_htmlview_set_hooks(pointer resource, pointer link);
+void ux_ak_print_set_hook(pointer done);
+i32 ux_ak_print_html(i32 job, u8* html, i32 nbytes, u8* title, u8* pdfPath);
+i32 ux_ak_print_image(i32 job, u8* rgba, i32 w, i32 h, u8* title, u8* pdfPath);
 void ux_ak_htmlview_reply(pointer reply, u8 * bytes, i32 n, u8 * mime);
 i32 ux_ak_has_webkit(void);
 void ux_ak_textview_set_all(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns);
@@ -561,16 +565,21 @@ UXHTMLView* xgAKHtmlViewAt(i32 handle, i32 node)
     }
 void xgAKHtmlResource(i32 handle, i32 node, u8* url, pointer reply)
     {
-    UXHTMLView* v = xgAKHtmlViewAt(handle, node);
-    if (v == (UXHTMLView*)0)
+    // handle 0: a print job's offscreen page (node = the job)
+    UXHTMLView* v = handle != (i32)0 ? xgAKHtmlViewAt(handle, node) : (UXHTMLView*)0;
+    if (v == (UXHTMLView*)0 && handle != (i32)0)
         {
         return;
         }
-    UXHTMLResource* r = v.nativeResource(url);
+    UXHTMLResource* r = handle == (i32)0 ? UXPrint.resource(node, url) : v.nativeResource(url);
     if (r != (UXHTMLResource*)0 && r.bytes != (Data*)0)
         {
         ux_ak_htmlview_reply(reply, r.bytes.bytes(), (i32)r.bytes.length(), r.mimeType);
         }
+    }
+void xgAKPrintDone(i32 job, i32 result)
+    {
+    UXPrint.finished(job, result);
     }
 void xgAKHtmlLink(i32 handle, i32 node, u8* url)
     {
@@ -1672,6 +1681,16 @@ class UXAppKitDriver : Object<UXViewDriver>
     void accAnnounce(i32 handle, u8* text)
         {
         ux_ak_acc_announce(handle, text);
+        }
+    bool printHTML(i32 job, u8* doc, i32 n, u8* title, u8* pdfPath)
+        {
+        ux_ak_print_set_hook((pointer)&xgAKPrintDone);
+        return ux_ak_print_html(job, doc, n, title, pdfPath) != (i32)0;
+        }
+    bool printImage(i32 job, u8* rgba, i32 w, i32 h, u8* title, u8* pdfPath)
+        {
+        ux_ak_print_set_hook((pointer)&xgAKPrintDone);
+        return ux_ak_print_image(job, rgba, w, h, title, pdfPath) != (i32)0;
         }
     void windowSetMinSize(i32 handle, i32 w, i32 h)
         {

@@ -6697,6 +6697,139 @@ void ux_ak_post_mouse(int handle, int kind, int tx, int ty)
 #define UX_WK_MAC 1
 #include "ux_wk_html.h"
 
+/* ── printing (UXPrint) ─────────────────────────────────────────────────────────────────────────────
+ * HTML is laid out in an offscreen sandboxed web view (the HTML view's: nothing loads but cid: and data:,
+ * cid: parts asked of the job's provider through the resource hook as handle 0, node = the job), then
+ * printed with the system's print operation: the standard panel, Save as PDF and all.  A drawn view is
+ * printed as the picture the window shows of it.  With a PDF path nothing is shown: the job is saved
+ * there and finishes before the call returns.  The done hook hears 1 printed, 0 cancelled, -1 failed. */
+typedef void (*ux_print_done_fn)(int job, int result);
+static ux_print_done_fn g_print_done = 0;
+void ux_ak_print_set_hook(void* done)
+    {
+    g_print_done = (ux_print_done_fn)done;
+    }
+@interface UXPrintRunner : NSObject
+@property int job;
+@property int finished;
+@property(strong) id keep;       /* the web view or image view being printed */
+@property(strong) NSWindow* holder;
+- (void)printOperationDidRun:(NSPrintOperation*)op success:(BOOL)ok contextInfo:(void*)ctx;
+@end
+static NSMutableArray* g_printRunners = nil;
+@implementation UXPrintRunner
+- (void)printOperationDidRun:(NSPrintOperation*)op success:(BOOL)ok contextInfo:(void*)ctx
+    {
+    (void)op;
+    (void)ctx;
+    self.finished = 1;
+    if (g_print_done)
+        g_print_done(self.job, ok ? 1 : 0);
+    [self.holder orderOut:nil];
+    [g_printRunners removeObject:self];
+    }
+@end
+static NSPrintInfo* ak_print_info(const char* pdfPath)
+    {
+    NSPrintInfo* pi = [[NSPrintInfo sharedPrintInfo] copy];
+    [pi setHorizontalPagination:NSPrintingPaginationModeFit];
+    [pi setVerticalPagination:NSPrintingPaginationModeAutomatic];
+    [pi setVerticallyCentered:NO];
+    if (pdfPath)
+        {
+        [pi setJobDisposition:NSPrintSaveJob];
+        [[pi dictionary] setObject:[NSURL fileURLWithPath:ak_ns(pdfPath)] forKey:NSPrintJobSavingURL];
+        }
+    return pi;
+    }
+/* Run op: with no PDF path, the panel as a sheet on the front window (or alone); with one, silently,
+ * waiting for it.  The runner reports the outcome. */
+static int ak_print_run(NSPrintOperation* op, UXPrintRunner* r, const char* title, const char* pdfPath)
+    {
+    [op setJobTitle:(title ? ak_ns(title) : @"")];
+    [op setShowsPrintPanel:(pdfPath == NULL)];
+    [op setShowsProgressPanel:(pdfPath == NULL)];
+    if (!g_printRunners)
+        g_printRunners = [NSMutableArray new];
+    [g_printRunners addObject:r];
+    NSWindow* parent = pdfPath ? nil : ([NSApp keyWindow] ?: [NSApp mainWindow]);
+    [op runOperationModalForWindow:(parent ?: r.holder) delegate:r didRunSelector:@selector(printOperationDidRun:success:contextInfo:)
+                       contextInfo:NULL];
+    if (pdfPath)
+        {
+        NSDate* limit = [NSDate dateWithTimeIntervalSinceNow:20.0];
+        while (!r.finished && [limit timeIntervalSinceNow] > 0)
+            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+        }
+    return 1;
+    }
+static UXPrintRunner* ak_print_runner(int job, id view, NSRect frame)
+    {
+    UXPrintRunner* r = [UXPrintRunner new];
+    r.job = job;
+    r.keep = view;
+    r.holder = [[NSWindow alloc] initWithContentRect:NSMakeRect(-20000, -20000, NSWidth(frame), NSHeight(frame))
+                                           styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    [r.holder setReleasedWhenClosed:NO];
+    [[r.holder contentView] addSubview:view];
+    return r;
+    }
+int ux_ak_print_html(int job, const char* html, int nbytes, const char* title, const char* pdfPath)
+    {
+    NSRect page = NSMakeRect(0, 0, 612, 792);
+    WKWebView* wv = ux_wk_sandboxed(0, job, page);
+    if (!wv)
+        return 0;
+    UXPrintRunner* r = ak_print_runner(job, wv, page);
+    NSString* s = [[NSString alloc] initWithBytes:html length:(NSUInteger)(nbytes > 0 ? nbytes : 0) encoding:NSUTF8StringEncoding];
+    [wv loadHTMLString:(s ? s : @"") baseURL:nil];
+    NSDate* limit = [NSDate dateWithTimeIntervalSinceNow:10.0];
+    while ([wv isLoading] && [limit timeIntervalSinceNow] > 0)
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    NSPrintInfo* pi = ak_print_info(pdfPath);
+    NSPrintOperation* op = [wv printOperationWithPrintInfo:pi];
+    if (!op)
+        return 0;
+    [[op view] setFrame:NSMakeRect(0, 0, [pi paperSize].width, [pi paperSize].height)];
+    return ak_print_run(op, r, title, pdfPath);
+    }
+/* A picture (UXPrint.view: the view as the window draws it), w x h RGBA, scaled to fit the page. */
+int ux_ak_print_image(int job, const unsigned char* rgba, int w, int h, const char* title, const char* pdfPath)
+    {
+    if (!rgba || w <= 0 || h <= 0)
+        return 0;
+    NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8
+                                                               samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+                                                                   bytesPerRow:w * 4 bitsPerPixel:32];
+    memcpy([rep bitmapData], rgba, (size_t)w * (size_t)h * 4);
+    NSImage* img = [[NSImage alloc] initWithSize:NSMakeSize(w, h)];
+    [img addRepresentation:rep];
+    NSImageView* iv = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
+    [iv setImage:img];
+    [iv setImageScaling:NSImageScaleProportionallyUpOrDown];
+    UXPrintRunner* r = ak_print_runner(job, iv, NSMakeRect(0, 0, w, h));
+    NSPrintInfo* pi = ak_print_info(pdfPath);
+    [pi setVerticalPagination:NSPrintingPaginationModeFit];
+    NSPrintOperation* op = [NSPrintOperation printOperationWithView:iv printInfo:pi];
+    return ak_print_run(op, r, title, pdfPath);
+    }
+/* For tests: a PDF's page count, and its text into out (PDFKit, loaded by name). */
+int ux_ak_test_pdf_text(const char* path, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    dlopen("/System/Library/Frameworks/PDFKit.framework/PDFKit", RTLD_NOW);
+    Class pdf = NSClassFromString(@"PDFDocument");
+    if (!pdf || !path)
+        return -1;
+    id doc = [[pdf alloc] initWithURL:[NSURL fileURLWithPath:ak_ns(path)]];
+    if (!doc)
+        return -1;
+    NSString* t = [doc performSelector:@selector(string)];
+    snprintf(out, (size_t)cap, "%s", t ? [t UTF8String] : "");
+    return (int)(NSInteger)[doc performSelector:@selector(pageCount)];
+    }
+
 /* For UXWindow.snapshot: each visible WKWebView under root with its own snapshot (WKWebView draws in
  * the web content process, so cacheDisplay/displayRect leave it blank), as {view, image} pairs.  Waits
  * on the run loop for each, up to two seconds; a web view that gives nothing is left out. */

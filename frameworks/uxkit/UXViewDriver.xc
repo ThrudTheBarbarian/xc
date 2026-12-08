@@ -241,6 +241,11 @@ protocol UXViewDriver
     // The smallest a window's content may be made by its user (0 x 0: no limit).  Optional: a
     // backend whose windows are not resized by hand (GEM's, a device's) leaves it out.
     optional void windowSetMinSize(i32 handle, i32 w, i32 h);
+    // Printing (UXPrint): an HTML document (its policy first; cid: parts through UXPrint.resource) or a
+    // picture (w x h RGBA), with the platform's print dialog, or saved to pdfPath (non-0) with none.  The
+    // backend reports the end through UXPrint.finished.  false where it cannot print.
+    optional bool printHTML(i32 job, u8 * doc, i32 n, u8 * title, u8 * pdfPath);
+    optional bool printImage(i32 job, u8 * rgba, i32 w, i32 h, u8 * title, u8 * pdfPath);
     // Accessibility: the window's readable items (an Array of UXAccItem, in tree order) after each
     // display pass -- a native control's node takes its item's label, hint, value and role, and a
     // drawn view or a part of one becomes an element of the platform's tree.  accAnnounce reads words
