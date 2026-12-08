@@ -515,6 +515,7 @@
     }
     if (req && req.kind === 'uxTv') return textView(req.payload);
     if (req && req.kind === 'uxHtml') return htmlView(req.payload);
+    if (req && req.kind === 'uxCamera') return camera(req.payload);
     if (req && req.kind === 'uxNotify') return notify(req.payload);
     if (req && req.kind === 'uxFileSize') return f ? f.bytes.length : -1;
     if (req && req.kind === 'uxFileFill') {
@@ -1128,7 +1129,71 @@
     accLive.textContent = '';                       // the same words twice are read twice
     setTimeout(() => { accLive.textContent = t; }, 30);
   };
-  globalThis.uxPage = { notify, notifyAsk, menu: build, menuState: state, close, openTitle: show, onPick: null,
+  // THE CAMERA (UXCamera): getUserMedia into a <video> the page never shows (UXQRScanner draws the
+  // frames itself), sampled about ten times a second into a canvas at most 640 px a side.  Ring type 27
+  // tells the worker: 1 a frame is ready (the next only after it took that one), 2 the user or a policy
+  // refused, 3 no camera.  The worker pulls a frame ('frame'): its size, then RGBA, into its buffer.
+  let cam = null;
+  const camRing = (a) => { if (globalThis.xccPushEvent) globalThis.xccPushEvent(27, a); };
+  const camSample = () => {
+    const c = cam;
+    if (!c || c.pending || c.video.readyState < 2 || !c.video.videoWidth) return;
+    const vw = c.video.videoWidth, vh = c.video.videoHeight, k = Math.min(1, 640 / Math.max(vw, vh));
+    const w = Math.max(1, Math.round(vw * k)), h = Math.max(1, Math.round(vh * k));
+    if (c.canvas.width !== w || c.canvas.height !== h) { c.canvas.width = w; c.canvas.height = h; }
+    const g = c.canvas.getContext('2d', { willReadFrequently: true });
+    g.drawImage(c.video, 0, 0, w, h);
+    c.img = g.getImageData(0, 0, w, h);
+    c.pending = true;
+    c.samples = (c.samples || 0) + 1;
+    camRing(1);
+  };
+  const camStop = () => {
+    if (!cam) return;
+    clearInterval(cam.timer);
+    if (cam.stream) for (const t of cam.stream.getTracks()) t.stop();
+    cam.video.srcObject = null;
+    cam = null;
+  };
+  const camera = (q) => {
+    if (q.op === 'open') {
+      camStop();
+      const md = typeof navigator !== 'undefined' && navigator.mediaDevices;
+      if (!md || !md.getUserMedia) { camRing(3); return 0; }
+      const video = document.createElement('video');
+      video.muted = true; video.playsInline = true; video.setAttribute('playsinline', '');
+      const c = { video, canvas: document.createElement('canvas'), stream: null, timer: 0, pending: false, img: null };
+      cam = c;
+      md.getUserMedia({ audio: false, video: { facingMode: q.facing ? 'user' : 'environment', width: { ideal: 640 }, height: { ideal: 480 } } })
+        .then((stream) => {
+          if (cam !== c) { for (const t of stream.getTracks()) t.stop(); return; } // closed meanwhile
+          c.stream = stream;
+          video.srcObject = stream;
+          video.play().catch(() => {});
+          c.timer = setInterval(camSample, 100);
+        })
+        .catch((e) => {
+          if (cam !== c) return;
+          cam = null;
+          camRing(e && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? 2 : 3);
+        });
+      return 1;
+    }
+    if (q.op === 'frame') {
+      if (!cam || !cam.img) return 0;
+      const img = cam.img, n = img.width * img.height * 4;
+      cam.pending = false;
+      cam.img = null;
+      if (n > q.cap) return 0;
+      new Int32Array(q.sab, 0, 2).set([img.width, img.height]);
+      new Uint8Array(q.sab, 8, n).set(img.data);
+      return n;
+    }
+    if (q.op === 'close') { camStop(); return 1; }
+    if (q.op === 'info') return cam ? { stream: !!cam.stream, ready: cam.video.readyState, vw: cam.video.videoWidth, vh: cam.video.videoHeight, pending: cam.pending, samples: cam.samples || 0 } : null;
+    return -1;
+  };
+  globalThis.uxPage = { notify, camera, notifyAsk, menu: build, menuState: state, close, openTitle: show, onPick: null,
                         popup, closePopup, onPopupPick: null, alert, onAlert: null, download, openFile, pickColor,
                         textView, htmlView, acc, announce };
   // The worker's posts (the loader forwards them here).
@@ -1160,6 +1225,7 @@
     else if (p && p.uxOpen !== undefined) openFile(p.uxOpen);
     else if (p && p.uxColor !== undefined) pickColor(p.uxColor);
     else if (p && p.uxNotifyAsk !== undefined) notifyAsk();
+    else if (p && p.uxCamera !== undefined) camera(p.uxCamera);
     else if (p && p.uxDownload !== undefined) download(p.uxDownload);
     else if (p && p.uxPopup !== undefined) popup(p.uxPopup);
     else if (p && p.uxMenu !== undefined) build(p.uxMenu);

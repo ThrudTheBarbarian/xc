@@ -128,6 +128,7 @@
     return -1;
   };
   const htmlFrames = new Map(), htmlParts = new Map();
+  let camBuf = null; // the camera's frame buffer (UXCamera)
   const htmlAsk = (q) => {
     if (globalThis.xccRequest && globalThis.xccPost) return globalThis.xccRequest('uxHtml', q);
     if (globalThis.uxPage && globalThis.uxPage.htmlView) return globalThis.uxPage.htmlView(q);
@@ -325,6 +326,30 @@
       const t = ustr(tp);
       if (globalThis.xccPost) globalThis.xccPost({ uxAnnounce: t });
       else if (globalThis.uxPage && globalThis.uxPage.announce) globalThis.uxPage.announce(t);
+    },
+    // THE CAMERA (UXCamera): getUserMedia on the page (ux_web_page.js), sampled into a canvas there;
+    // ring type 27 says a frame is ready (1) or the camera refused (2 denied, 3 none); the frame is
+    // pulled into the caller's buffer as RGBA, its size first in the request's buffer.
+    ux_web_camera_open: (facing) => {
+      if (globalThis.xccPost && globalThis.xccRequest) { globalThis.xccPost({ uxCamera: { op: 'open', facing } }); return 1; }
+      if (globalThis.uxPage && globalThis.uxPage.camera) { globalThis.uxPage.camera({ op: 'open', facing }); return 1; }
+      return 0;
+    },
+    ux_web_camera_frame: (bp, cap, wp, hp) => {
+      if (!camBuf || camBuf.byteLength < cap + 8) camBuf = tvBuf(cap + 8); // one, kept: a frame is ~1 MB
+      const sab = camBuf;
+      const q = { op: 'frame', sab, cap };
+      const n = (globalThis.xccRequest && globalThis.xccPost) ? globalThis.xccRequest('uxCamera', q)
+              : (globalThis.uxPage && globalThis.uxPage.camera) ? globalThis.uxPage.camera(q) : 0;
+      if (!(n > 0)) return 0;
+      const hd = new Int32Array(sab, 0, 2), m = I32();
+      U8().set(new Uint8Array(sab, 8, n), bp >>> 0);
+      m[wp >>> 2] = hd[0]; m[hp >>> 2] = hd[1];
+      return n;
+    },
+    ux_web_camera_close: () => {
+      if (globalThis.xccPost && globalThis.xccRequest) globalThis.xccPost({ uxCamera: { op: 'close' } });
+      else if (globalThis.uxPage && globalThis.uxPage.camera) globalThis.uxPage.camera({ op: 'close' });
     },
     ux_web_has_page: () => (globalThis.xccPost && globalThis.xccRequest) ? 1 : 0,
     ux_web_file_open_show: (pp) => {

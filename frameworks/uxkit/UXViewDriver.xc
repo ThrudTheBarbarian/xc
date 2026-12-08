@@ -352,6 +352,15 @@ protocol UXViewDriver
     optional void notifyRemove(u8* ident);
     optional i32 notifyBadge(i32 n);
 
+    // The camera (UXCamera): open one (facing UX_CAMERA_BACK or _FRONT; 1 when it is starting: the
+    // platform may ask the user first); the driver calls ux_camera_event(UX_CAMERA_FRAME) each time a
+    // new frame is ready, or ux_camera_event(UX_CAMERA_DENIED / _UNAVAILABLE).  cameraFrame copies the
+    // newest frame into buf as RGBA (at most cap bytes; a few hundred pixels a side is plenty), sets
+    // its size, and gives its byte count, 0 for none new.  cameraClose ends it.
+    optional i32 cameraOpen(i32 facing);
+    optional i32 cameraFrame(u8* buf, i32 cap, i32* w, i32* h);
+    optional void cameraClose(void);
+
     // Background refresh (UXBackgroundRefresh): start runs about every secs under id (1 when the
     // system took it; the driver calls ux_bg_run(peer) when it runs); done ends one run; stop ends them.
     optional i32 bgStart(u8* id, i32 secs, pointer peer);

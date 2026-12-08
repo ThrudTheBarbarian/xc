@@ -21,6 +21,7 @@
 #import <Stdio.xc>
 #import "UXViewDriver.xc"
 #import "UXNotifier.xc" // ux_notify_permission / ux_notify_opened: the page answers through them
+#import "UXCamera.xc"   // ux_camera_event: the page's frames and refusals
 #import "UXWeb.h.xc"
 #import "UXCanvasGraphics.xc"
 #import "UXGeometry.xc"
@@ -98,6 +99,9 @@ i32 gWebWinW[UXWEB_MAXW];    // handle -> the width it opened at (a sheet centre
 i32 gWebSheetOf[UXWEB_MAXW]; // a sheet's parent handle (UXWindow.openSheet), or 0
 i32 ux_web_notify(i32 op, i32 n, u8* title, u8* body); // UXNotifier: 0 perm, 1 post, 2 remove, 3 badge
 i32 ux_web_notify_ask(void);
+i32 ux_web_camera_open(i32 facing); // UXCamera: getUserMedia on the page; ring type 27 says what follows
+i32 ux_web_camera_frame(u8* buf, i32 cap, i32* w, i32* h);
+void ux_web_camera_close(void);
 Array<String>* gWebNotifyIds; // the notifications posted, by the number the page knows them by
 i32 gWebWinX[UXWEB_MAXW]; // handle -> its origin on the canvas.  Drawing offsets by it, so a
 i32 gWebWinY[UXWEB_MAXW]; // pointer point (canvas coords) has it subtracted before it reaches a view.
@@ -258,6 +262,19 @@ class UXWebDriver : Object<UXViewDriver>
     i32 notifyBadge(i32 n)
         {
         return ux_web_notify((i32)3, n, (u8*)0, (u8*)0);
+        }
+    // The camera: the page's getUserMedia, sampled into a canvas; ring type 27 for each frame or refusal.
+    i32 cameraOpen(i32 facing)
+        {
+        return ux_web_camera_open(facing);
+        }
+    i32 cameraFrame(u8* buf, i32 cap, i32* w, i32* h)
+        {
+        return ux_web_camera_frame(buf, cap, w, h);
+        }
+    void cameraClose(void)
+        {
+        ux_web_camera_close();
         }
     // no chrome equivalent (as Win32)
     void windowSetSubtitle(i32 handle, u8* s)
@@ -2152,6 +2169,12 @@ class UXWebDriver : Object<UXViewDriver>
             {
             // a print job's frame printed (or could not): a = the job (window 0), b = the result
             UXPrint.finished(r[1] % (i32)4096, r[2]);
+            ev.kind = (u8)UXEventNone;
+            }
+        else if (t == (i32)27)
+            {
+            // the camera: a = UX_CAMERA_FRAME (a frame is ready), _DENIED or _UNAVAILABLE
+            ux_camera_event(r[1]);
             ev.kind = (u8)UXEventNone;
             }
         else if (t == (i32)24)

@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="400" height="300"></canvas>
+<script>
+  // run_web_qrscan.sh's page: the worker run loop with UXQRScanner, a fake camera playing a clip of a
+  // QR code.  ?denied=1 runs it with the camera refused.  The app's output is POSTed back.
+  const denied = /[?&]denied=1/.test(location.search);
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas',
+                           env: denied ? { UX_QR_EXPECT_DENIED: '1' } : {} };
+  const fails = [];
+  const out = [];
+  let reported = false;
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    fetch('/result', { method: 'POST', body: (fails.length ? 'PAGE-FAIL: ' + fails.join('; ') + '\n' : '') + out.join('\n') });
+  };
+  globalThis.addEventListener('error', (e) => { fails.push('page error: ' + e.message + ' at ' + e.lineno); report(); });
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    // after the verdict: the camera must be off (the scanner stops it after one code, or it refused)
+    if (/^(PASS|FAIL)/.test(s)) setTimeout(() => {
+      const info = uxPage.camera({ op: 'info' });
+      if (info !== null) fails.push('the camera is still on: ' + JSON.stringify(info));
+      report();
+    }, 400);
+  };
+  addEventListener('load', () => {
+    const sc = document.createElement('script');
+    sc.src = 'test_web_qrscan.js';
+    document.body.appendChild(sc);
+  });
+  setTimeout(() => { fails.push('timed out, camera ' + JSON.stringify(uxPage.camera({ op: 'info' }))); report(); }, 30000);
+</script>
+<script src="ux_web_page.js"></script>
