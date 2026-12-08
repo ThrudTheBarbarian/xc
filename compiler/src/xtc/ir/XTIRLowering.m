@@ -701,6 +701,29 @@ static NSString* const XTF4LengthMessage =
     @"the length of an f4[] is known here only where 'new f4[n]' gives it a constant: on this target its heap block "
     @"counts bytes, not elements; keep the count beside the array";
 
+// `a.b.c` where every link, c included, is a class instance held by value and
+// a is a name: a pointer to c forwards through the chain to a (#636 stage 4),
+// so a local a moves to the heap as `&a` would move it. As the port's
+// innerInstanceChain.
+static BOOL XTIRInnerInstanceChain(XTASTNode* e)
+    {
+    if (!e || e.nodeKind != XTASTNodeKindMemberAccess)
+        return NO;
+    XTASTNode* cur = e;
+    while (cur && cur.nodeKind == XTASTNodeKindMemberAccess)
+        {
+        XTMemberAccessNode* m = (XTMemberAccessNode*)cur;
+        XTType* t = m.resolvedType;
+        if (m.isArrow || !t || t.kind != XTTypeKindClass || [t isKindOfClass:[XTPointerType class]])
+            return NO;
+        cur = m.base;
+        }
+    if (!cur || cur.nodeKind != XTASTNodeKindIdentifier)
+        return NO;
+    XTType* rt = cur.resolvedType;
+    return rt && rt.kind == XTTypeKindClass && ![rt isKindOfClass:[XTPointerType class]];
+    }
+
 @implementation XTIRLowering
 
 + (void)setItableProtocols:(BOOL)on
@@ -20640,7 +20663,9 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
                 // pre-scan flags it escapesViaPointer (keeping it out of
                 // the call-clobbered shared ZP pinned-local pool).
                 [self.preScanAmpTakenNames addObject:nm];
-                if (cur == u.operand)
+                // `&q` moves q to the heap (#604), and so does `&q.inner`
+                // (#636): a pointer to an instance held inside q counts q.
+                if (cur == u.operand || XTIRInnerInstanceChain(u.operand))
                     [self.preScanAmpWholeNames addObject:nm];
                 }
             }

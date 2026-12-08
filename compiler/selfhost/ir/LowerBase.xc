@@ -14153,6 +14153,23 @@ class ClassInfo
         _blk = exitB;
         }
 
+    // `a.b.c` where every link, c included, is a class instance held by value
+    // and a is a name: a pointer to c forwards through the chain to a (#636
+    // stage 4), so a local a moves to the heap as `&a` would move it.
+    bool innerInstanceChain(Node* e)
+        {
+        if (e == 0 || e.kind() != (u16)nkMember)
+            return false;
+        Node* cur = e;
+        while (cur != 0 && cur.kind() == (u16)nkMember)
+            {
+            if (cur.hasFlag((u32)NF_ARROW) || cur.kidCount() == (u32)0 || valueClassOf(cur.ty()) == 0)
+                return false;
+            cur = cur.kid((u32)0);
+            }
+        return cur != 0 && cur.kind() == (u16)nkIdent && valueClassOf(cur.ty()) != 0;
+        }
+
     // What the instance IS. A dispatching class says so with its vtable
     // pointer, in slot 0; a class with no vtable puts its RTTI id in the same
     // two bytes — which is why a downcast can read one field and know it is
@@ -19291,7 +19308,9 @@ class ClassInfo
                 {
                 addUnique(out, cur.name());
                 _ampTaken.add(cur.name());
-                if (cur == n.kid((u32)0))
+                // `&q` moves q to the heap (#604), and so does `&q.inner`
+                // (#636): a pointer to an instance held inside q counts q.
+                if (cur == n.kid((u32)0) || innerInstanceChain(n.kid((u32)0)))
                     _ampWhole.add(cur.name());
                 }
             }

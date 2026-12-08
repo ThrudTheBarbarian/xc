@@ -1009,9 +1009,10 @@ static NSHashTable* gDualLength;
             XTType* ot = u.operand.resolvedType;
             if (!ot || ot.kind != XTTypeKindClass)
                 continue;
-            // A local moves to the heap (#604); the other forms are refused
-            // where they are stored (checkStackAddressInStrongSlot).
-            if ([self isPromotableAddress:u] || [self isGlobalInstanceAddress:u])
+            // A local moves to the heap (#604), and an instance held inside
+            // another forwards to it (#636); the other forms are refused where
+            // they are stored (checkStackAddressInStrongSlot).
+            if ([self isPromotableAddress:u] || [self isGlobalInstanceAddress:u] || [self isForwardedInnerAddress:u])
                 continue;
             if ([u.operand isKindOfClass:[XTIdentifierNode class]])
                 {
@@ -1094,9 +1095,11 @@ static NSHashTable* gDualLength;
         }
     else if ([operand isKindOfClass:[XTMemberAccessNode class]])
         {
-        msg = [NSString stringWithFormat:@"'&%@' points inside %@, and a pointer into an instance cannot be counted; "
-                                          "copy the member out (%@ c = %@;), or allocate it with new",
-                                         obj, [self stackAddrTextOf:((XTMemberAccessNode*)operand).base], cls, obj];
+        // A member chain that reaches no count (#636 stage 4): say why.
+        NSString* why = [self innerAddressWhy:operand] ?: @"its owner has no count";
+        msg = [NSString stringWithFormat:@"'&%@' cannot be held by a strong pointer: %@; copy the member out (%@ c = %@;), "
+                                          "or allocate it with new",
+                                         obj, why, cls, obj];
         }
     else
         {
@@ -1243,7 +1246,81 @@ static NSHashTable* gDualLength;
         return NO;
     XTType* ot = ((XTUnaryExprNode*)value).operand.resolvedType;
     return ot && ot.kind == XTTypeKindClass && ![ot isKindOfClass:[XTPointerType class]]
-           && ![self isPromotableAddress:value] && ![self isGlobalInstanceAddress:value];
+           && ![self isPromotableAddress:value] && ![self isGlobalInstanceAddress:value]
+           && ![self isForwardedInnerAddress:value];
+    }
+
+/****************************************************************************\
+|* YES when `value` is `&a.b.c` of an instance held by value inside another
+|* (#636 stage 4): its forward header counts the object it is in, so a strong
+|* pointer may hold it when every link is a class instance held by value, from
+|* a root whose count the header reaches: a class pointer (a heap object, self
+|* among them), a global instance, or a local stack instance, which moves to
+|* the heap as `&q` does. A bare ivar inside a method (`&inner`) is self's. A
+|* struct on the way, a by-value parameter, an element of an array or any
+|* other root stays refused (innerAddressWhy: says which). As the port.
+\****************************************************************************/
+- (BOOL)isForwardedInnerAddress:(nullable XTASTNode*)value
+    {
+    if (![value isKindOfClass:[XTUnaryExprNode class]] || ((XTUnaryExprNode*)value).op != XTUnaryOpAddrOf)
+        return NO;
+    XTASTNode* operand = ((XTUnaryExprNode*)value).operand;
+    XTType* ot = operand.resolvedType;
+    if (!ot || ot.kind != XTTypeKindClass || [ot isKindOfClass:[XTPointerType class]])
+        return NO;
+    if ([operand isKindOfClass:[XTIdentifierNode class]])
+        {
+        NSString* n = ((XTIdentifierNode*)operand).identName;
+        XTSymbol* sym = [[self currentScope] lookupSymbol:n];
+        // An ivar: not a local, a parameter or a global.
+        return !(sym && sym.storageClass == XTStorageClassStack) && !(sym && sym == [self.globalScope lookupLocalSymbol:n]);
+        }
+    if (![operand isKindOfClass:[XTMemberAccessNode class]])
+        return NO;
+    return [self innerAddressWhy:operand] == nil;
+    }
+
+// Why `&chain` (a member chain ending in an instance held by value) has no
+// count for a strong pointer to hold, or nil when it has one. As the port.
+- (nullable NSString*)innerAddressWhy:(XTASTNode*)chain
+    {
+    XTASTNode* cur = chain;
+    while ([cur isKindOfClass:[XTMemberAccessNode class]])
+        {
+        XTMemberAccessNode* m = (XTMemberAccessNode*)cur;
+        if (m.isArrow)
+            return @"it is reached through ->, which has no count to forward to";
+        XTType* bt = m.base.resolvedType;
+        if (!bt)
+            return @"its owner's type is unknown";
+        if ([bt isKindOfClass:[XTPointerType class]])
+            {
+            XTType* pt = ((XTPointerType*)bt).pointeeType;
+            if (pt && pt.kind == XTTypeKindClass)
+                return nil;
+            return @"it is inside a struct, which has no count";
+            }
+        if (bt.kind != XTTypeKindClass)
+            return [NSString stringWithFormat:@"it is inside %@, a struct, which has no count (an instance in a struct "
+                                               "cannot be pointed at)",
+                                              [self stackAddrTextOf:m.base]];
+        cur = m.base;
+        }
+    if (!cur)
+        return @"its owner has no count";
+    if ([cur isKindOfClass:[XTSubscriptExprNode class]])
+        return @"it is inside an element of an array, and a pointer into an array cannot be counted yet";
+    if (![cur isKindOfClass:[XTIdentifierNode class]])
+        return @"its owner is a temporary, which has no count";
+    NSString* n = ((XTIdentifierNode*)cur).identName;
+    if ([n isEqualToString:@"self"])
+        return nil;
+    XTSymbol* sym = [[self currentScope] lookupSymbol:n];
+    if (sym && sym.storageClass == XTStorageClassStack && sym.isParameter)
+        return [NSString stringWithFormat:@"it is inside the parameter %@, which holds its instance by value and cannot "
+                                           "move to the heap",
+                                          n];
+    return nil;
     }
 
 /****************************************************************************\

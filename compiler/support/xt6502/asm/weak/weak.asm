@@ -257,6 +257,41 @@ _weak_register:
     ORA _weak_obj+1
     BEQ _wr_done                   ; null object → nothing to track
 
+    ; An instance held inside another (#636) has no weak head of its own:
+    ; its 8 bytes before it are a forward header (the u16 distance back to
+    ; its owner at obj-8, $C000 at obj-2), which a link here would
+    ; overwrite. The chain is its owner's, as on the other targets: walk
+    ; while the count is a forward. The owner is in the same bank.
+_wr_fwd:
+    SEC
+    LDA _weak_obj
+    SBC #$08
+    PHA
+    LDA _weak_obj+1
+    SBC #$00
+    TAX
+    PLA
+    LDY _weak_obj_bank
+    JSR _wk_map                    ; {{zp.tmp}} = obj - 8, in obj's bank
+    LDY #$07
+    LDA ({{zp.tmp}}),Y             ; count hi
+    CMP #$C0
+    BNE _wr_owner
+    DEY
+    LDA ({{zp.tmp}}),Y             ; count lo
+    BNE _wr_owner
+    SEC                            ; obj -= distance
+    LDY #$00
+    LDA _weak_obj
+    SBC ({{zp.tmp}}),Y
+    STA _weak_obj
+    INY
+    LDA _weak_obj+1
+    SBC ({{zp.tmp}}),Y
+    STA _weak_obj+1
+    JMP _wr_fwd
+_wr_owner:
+
     ; pp = &obj.weak_head = obj - 5, in the object's bank.
     SEC
     LDA _weak_obj

@@ -12,9 +12,9 @@
 //   T3  the last release through an inner header frees the owner (its
 //       dealloc runs once)
 //   T4  a weak pointer to an inner instance is zeroed when the owner goes
-//       (weak references do nothing on xt6502: its own expected output)
 //   T6  the runtime's own entry points (_xtc_fwd_init, _xtc_retain_fwd,
-//       _xtc_release_fwd), where the runtime has them
+//       _xtc_release_fwd), where the runtime has them (not xt6502, whose
+//       expected output has no T6)
 #import "Stdio.xc"
 
 #if !ARCH_6502
