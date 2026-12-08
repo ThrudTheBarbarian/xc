@@ -153,7 +153,7 @@ void main(void)
     UXView* l1 = viewNamed(n2, (u8*)"l1");
     UXView* f1 = viewNamed(n2, (u8*)"f1");
     ck(grid != (UXView*)0 && grid.className().equals(String.withCString("UXFormGrid")), "the grid is a UXFormGrid (not a placeholder)");
-    i32 lw = gDriver.textWidth((u8*)"Continue", (i32)13);
+    i32 lw = gDriver.textWidth((u8*)"Continue", (i32)13) + (i32)6; // a label's text and its insets
     ck(l1 != (UXView*)0 && f1 != (UXView*)0 && (i32)l1.frame().w == lw && (i32)f1.frame().x == lw + (i32)12 && (i32)f1.frame().w == (i32)380 - lw - (i32)12,
        "its field starts after the label column (the label's measured text) and the gap, and fills the rest");
     if (gFails == (i32)0)

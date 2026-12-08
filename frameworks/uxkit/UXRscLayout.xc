@@ -19,6 +19,7 @@ class UXRscLayoutItem : Object
     i32 natW;        // the natural size: the platform's for this control (the caller's)
     i32 natH;
     callback heightForWidth i32(UXRscLayoutItem* it, i32 w); // wrapped text: its height at a width; 0 = natH
+    String* text;    // its text, for heightForWidth (the loader sets both for a "wrap" view)
     Array<UXRscLayoutItem>* children;
     // the result, relative to the parent
     i32 x;
@@ -36,6 +37,7 @@ class UXRscLayoutItem : Object
         natW = (i32)0;
         natH = (i32)0;
         heightForWidth = (callback i32(UXRscLayoutItem * it, i32 w))0;
+        text = (String*)0;
         children = new Array();
         x = (i32)0;
         y = (i32)0;

@@ -41,6 +41,9 @@
 #import "UXRscV2.xc"
 #import "UXRscLayout.xc"
 #import "UXLayoutViews.xc"
+#import "UXQRView.xc"
+#import "UXBanner.xc"
+#import "UXTokenField.xc"
 #import "UXMetrics.xc"
 #import "UXTextLayout.xc"
 #import "JSON.xc"
@@ -243,6 +246,23 @@ class UXRsc
         if (UXRscDoc.seq(cls, (u8*)"UXNavigationView"))
             {
             return (Object*)new UXNavigationView();
+            }
+        // UXKit's own views a JSON form names
+        if (UXRscDoc.seq(cls, (u8*)"UXQRView"))
+            {
+            return (Object*)new UXQRView();
+            }
+        if (UXRscDoc.seq(cls, (u8*)"UXBanner"))
+            {
+            return (Object*)new UXBanner();
+            }
+        if (UXRscDoc.seq(cls, (u8*)"UXTokenField"))
+            {
+            return (Object*)new UXTokenField();
+            }
+        if (UXRscDoc.seq(cls, (u8*)"UXHTMLView"))
+            {
+            return (Object*)new UXHTMLView();
             }
         // a JSON form's layout containers
         if (UXRscDoc.seq(cls, (u8*)"UXStack"))
@@ -1388,7 +1408,14 @@ class UXRsc
                 {
                 shown = doc.attrIn(ni.formId, o.logicalId, themeBit, (u8*)"title");
                 }
-            UXRsc.naturalSize(v, o, shown != (u8*)0 ? UXRsc.shownText(shown).cString() : UXRsc.textOf(o), &it.natW, &it.natH);
+            u8* txt = shown != (u8*)0 ? UXRsc.shownText(shown).cString() : UXRsc.textOf(o);
+            UXRsc.naturalSize(v, o, txt, &it.natW, &it.natH);
+            Number* wrap = (Number* ?)rules.get(String.withCString("wrap"));
+            if (wrap != (Number*)0 && wrap.asBool())
+                {
+                it.text = String.withCString(txt != (u8*)0 ? txt : (u8*)"");
+                it.heightForWidth = &uxRscWrapHeight;
+                }
             into.children.add(it);
             placed.add(v);
             made.add(it);
@@ -1417,6 +1444,10 @@ class UXRsc
         else if (kind == (i32)UXKindCheckbox || kind == (i32)UXKindRadio)
             {
             pad = (i32)24;
+            }
+        else if (kind == (i32)UXKindLabel)
+            {
+            pad = (i32)6; // a native label's insets: without them its text is cut to "..."
             }
         i32 minW = kind == (i32)UXKindLabel ? (i32)0 : UXMetrics.minWidth(kind);
         *w = tw + pad > minW ? tw + pad : minW;
@@ -1576,5 +1607,19 @@ class UXRsc
                 }
             }
         }
+    }
+
+// A wrapped view's height at a width: its text broken to the width (as UXTextLayout breaks it, with the
+// driver's glyph metrics), a label's standard line height a line.
+i32 uxRscWrapHeight(UXRscLayoutItem* it, i32 w)
+    {
+    if (it.text == (String*)0 || it.text.byteLength() == (u32)0 || w <= (i32)8)
+        {
+        return (i32)0;
+        }
+    Array<Range>* lines = UXTextLayout.wrapFont(it.text.cString(), (i16)(w - (i32)6), (i32)13);
+    i32 n = (i32)lines.count() > (i32)0 ? (i32)lines.count() : (i32)1;
+    i32 lh = UXMetrics.stdHeightFor((i32)UXKindLabel, gDriver.formFactorClass()) + (i32)1;
+    return n * lh;
     }
 

@@ -11,6 +11,7 @@
 #import "JSON.xc"
 #import "UXRscModel.xc"
 #import "UXRscLayout.xc"
+#import "UXStrings.xc"
 
 class UXRscJson : Object
     {
@@ -140,8 +141,9 @@ class UXRscJson : Object
         Map* k = (Map* ?)t;
         if (k != (Map*)0)
             {
+            // the key's text when a strings table is loaded (uxrsc --strings), else the key's own length
             String* key = (String* ?)k.get(UXRscJson.S((u8*)"key"));
-            return key != (String*)0 ? (i32)key.charCount() : (i32)8;
+            return key != (String*)0 ? (i32)UXStrings.text(key.cString()).charCount() : (i32)8;
             }
         return (i32)8;
         }

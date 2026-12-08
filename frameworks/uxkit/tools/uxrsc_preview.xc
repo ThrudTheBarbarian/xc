@@ -65,7 +65,7 @@ i32 main(i32 argc, u8** argv)
     {
     if (argc < (i32)4)
         {
-        say(String.withCString("usage: uxrsc-preview <form.json> -o <out.png> [--form NAME] [--theme desktop|tablet|phone[-portrait|-landscape]] [--width W] [--height H]"));
+        say(String.withCString("usage: uxrsc-preview <form.json> -o <out.png> [--form NAME] [--theme desktop|tablet|phone[-portrait|-landscape]] [--width W] [--height H] [--strings en.json]"));
         return (i32)2;
         }
     String* inPath = String.withCString(argv[1]);
@@ -77,6 +77,16 @@ i32 main(i32 argc, u8** argv)
     for (i32 i = (i32)2; i + (i32)1 < argc; i = i + (i32)1)
         {
         String* a = String.withCString(argv[i]);
+        if (String.withCString(argv[i]).equals(String.withCString("--strings")))
+            {
+            // the app's strings, so text is measured (and shown) as it reads, not as its key
+            Data* sd = Files.readData(String.withCString(argv[i + (i32)1]));
+            if (sd == (Data*)0 || !UXStrings.loadJSON((u8*)"en", sd))
+                {
+                say(String.withFormat("%s: cannot read it as a strings file", argv[i + (i32)1]));
+                return (i32)2;
+                }
+            }
         if (a.equals(String.withCString("-o")))
             {
             out = String.withCString(argv[i + (i32)1]);

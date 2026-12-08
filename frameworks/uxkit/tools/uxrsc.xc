@@ -22,7 +22,7 @@ void say(String* s)
 i32 usage(void)
     {
     say(String.withCString("usage: uxrsc compile <form.json> -o <form.rsc>"));
-    say(String.withCString("       uxrsc check <form.json> [--widths 320,768,1280]"));
+    say(String.withCString("       uxrsc check <form.json> [--widths 320,768,1280] [--strings en.json]"));
     say(String.withCString("       uxrsc decompile <form.rsc> -o <form.json>"));
     return (i32)2;
     }
@@ -38,6 +38,16 @@ i32 main(i32 argc, u8** argv)
     Array<Number>* widths = new Array();
     for (i32 i = (i32)3; i + (i32)1 < argc; i = i + (i32)1)
         {
+        if (String.withCString(argv[i]).equals(String.withCString("--strings")))
+            {
+            // the app's strings, so text is measured (and shown) as it reads, not as its key
+            Data* sd = Files.readData(String.withCString(argv[i + (i32)1]));
+            if (sd == (Data*)0 || !UXStrings.loadJSON((u8*)"en", sd))
+                {
+                say(String.withFormat("%s: cannot read it as a strings file", argv[i + (i32)1]));
+                return (i32)2;
+                }
+            }
         if (String.withCString(argv[i]).equals(String.withCString("-o")))
             {
             out = String.withCString(argv[i + (i32)1]);
