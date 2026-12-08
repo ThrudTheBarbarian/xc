@@ -1171,6 +1171,146 @@ static int signIfRequested(XTCommandLineOptions *opts, const char *argv0, NSStri
     return 0;
 }
 
+// --uses-permission NAME[=reason] (#1182): the name, and the reason or nil.
+static NSString *permissionBase(NSString *arg) {
+    NSRange r = [arg rangeOfString:@"="];
+    return r.location == NSNotFound ? arg : [arg substringToIndex:r.location];
+}
+static NSString *permissionReason(NSString *arg) {
+    NSRange r = [arg rangeOfString:@"="];
+    return r.location == NSNotFound ? nil : [arg substringFromIndex:r.location + 1];
+}
+
+// The Info.plist usage-description key a permission needs on macOS and iOS,
+// or nil for a name Apple has no key for (INTERNET, an Android-only name).
+static NSString *appleUsageKey(NSString *name) {
+    NSDictionary<NSString *, NSString *> *t = @{
+        @"CAMERA": @"NSCameraUsageDescription",
+        @"MICROPHONE": @"NSMicrophoneUsageDescription",
+        @"LOCATION": @"NSLocationWhenInUseUsageDescription",
+        @"LOCATION_WHEN_IN_USE": @"NSLocationWhenInUseUsageDescription",
+        @"PHOTOS": @"NSPhotoLibraryUsageDescription",
+        @"CONTACTS": @"NSContactsUsageDescription",
+        @"BLUETOOTH": @"NSBluetoothAlwaysUsageDescription",
+        @"LOCAL_NETWORK": @"NSLocalNetworkUsageDescription",
+    };
+    return t[name];
+}
+
+// Merge `from` into `into`: a dict under a key both have merges the same way,
+// an array gains the elements it lacks, any other value is replaced.
+static void mergePlistDict(NSMutableDictionary *into, NSDictionary *from) {
+    for (id key in from) {
+        id v = from[key], have = into[key];
+        if ([have isKindOfClass:[NSDictionary class]] && [v isKindOfClass:[NSDictionary class]]) {
+            NSMutableDictionary *m = [have mutableCopy];
+            mergePlistDict(m, v);
+            into[key] = m;
+        } else if ([have isKindOfClass:[NSArray class]] && [v isKindOfClass:[NSArray class]]) {
+            NSMutableArray *m = [have mutableCopy];
+            for (id e in (NSArray *)v)
+                if ([e isKindOfClass:[NSArray class]] || [e isKindOfClass:[NSDictionary class]]
+                    || ![m containsObject:e]) [m addObject:e];
+            into[key] = m;
+        } else {
+            into[key] = v;
+        }
+    }
+}
+
+// --emit-app (#1182): turn the linked executable at `exePath` into an .app
+// bundle (`-o Name.app` or `-o Name` both give Name.app, executable Name:
+// Contents/MacOS/Name on macOS, at the top on iOS). With --sign (iOS) the
+// bundle is sealed and the executable signed over Info.plist and the seal.
+static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString *exePath) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL ios = opts.applePlatform != nil;
+    BOOL sim = [opts.applePlatform isEqualToString:@"ios-sim"];
+    NSString *app = [exePath.pathExtension isEqualToString:@"app"] ? exePath : [exePath stringByAppendingString:@".app"];
+    NSString *name = app.lastPathComponent.stringByDeletingPathExtension;
+    NSString *bundleId = opts.bundleId ?: [@"org.compile_xc." stringByAppendingString:name];
+    NSMutableDictionary *info = [@{
+        @"CFBundleDevelopmentRegion": @"en", @"CFBundleExecutable": name, @"CFBundleIdentifier": bundleId,
+        @"CFBundleInfoDictionaryVersion": @"6.0", @"CFBundleName": name, @"CFBundlePackageType": @"APPL",
+        @"CFBundleShortVersionString": @"1.0", @"CFBundleVersion": @"1",
+    } mutableCopy];
+    if (ios) {
+        info[@"CFBundleSupportedPlatforms"] = @[sim ? @"iPhoneSimulator" : @"iPhoneOS"];
+        info[@"LSRequiresIPhoneOS"] = @YES;
+        info[@"MinimumOSVersion"] = @"15.0";
+        info[@"UIDeviceFamily"] = @[@1, @2];
+        info[@"UILaunchScreen"] = @{};
+    } else {
+        info[@"LSMinimumSystemVersion"] = @"11.0";
+        info[@"NSHighResolutionCapable"] = @YES;
+    }
+    for (NSString *arg in opts.usesPermissions) {
+        NSString *pn = permissionBase(arg), *why = permissionReason(arg), *key = appleUsageKey(pn);
+        if (!key) continue;
+        if (why.length == 0) {
+            fprintf(stderr, "xcc: error: --uses-permission %s needs a reason on macOS and iOS (%s=\"why the app asks\"): "
+                            "it becomes the %s the system shows\n", pn.UTF8String, pn.UTF8String, key.UTF8String);
+            return 1;
+        }
+        info[key] = why;
+        if ([pn isEqualToString:@"CAMERA"] && !ios) info[@"NSCameraUseContinuityCameraDeviceType"] = @YES;
+    }
+    for (NSString *path in opts.plistMerges) {
+        NSData *d = [NSData dataWithContentsOfFile:path];
+        if (!d) { fprintf(stderr, "xcc: error: --plist-merge: cannot read '%s'\n", path.UTF8String); return 1; }
+        NSPropertyListFormat fmt = 0;
+        id frag = [NSPropertyListSerialization propertyListWithData:d options:0 format:&fmt error:NULL];
+        if (![frag isKindOfClass:[NSDictionary class]] || fmt != NSPropertyListXMLFormat_v1_0) {
+            fprintf(stderr, "xcc: error: --plist-merge: '%s' is not an XML plist whose root is a dict\n", path.UTF8String);
+            return 1;
+        }
+        mergePlistDict(info, frag);
+    }
+    NSData *exe = [NSData dataWithContentsOfFile:exePath];
+    if (!exe) { fprintf(stderr, "xcc: error: cannot read '%s'\n", exePath.UTF8String); return 1; }
+    [fm removeItemAtPath:exePath error:NULL];
+    [fm removeItemAtPath:app error:NULL];
+    NSString *top = ios ? app : [app stringByAppendingPathComponent:@"Contents"];
+    NSString *exeDir = ios ? app : [top stringByAppendingPathComponent:@"MacOS"];
+    [fm createDirectoryAtPath:exeDir withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *exeOut = [exeDir stringByAppendingPathComponent:name];
+    NSString *plistPath = [top stringByAppendingPathComponent:@"Info.plist"];
+    NSData *plist = [NSPropertyListSerialization dataWithPropertyList:info format:NSPropertyListXMLFormat_v1_0
+                                                              options:0 error:NULL];
+    if (!plist || ![plist writeToFile:plistPath atomically:YES]
+        || ![@"APPL????" writeToFile:[top stringByAppendingPathComponent:@"PkgInfo"] atomically:YES
+                            encoding:NSASCIIStringEncoding error:NULL]
+        || ![exe writeToFile:exeOut atomically:YES]) {
+        fprintf(stderr, "xcc: error: cannot write the bundle '%s'\n", app.UTF8String);
+        return 1;
+    }
+    [fm setAttributes:@{NSFilePosixPermissions: @0755} ofItemAtPath:exeOut error:NULL];
+    if (opts.signIdentityPath) {
+        NSString *tool = resolveSiblingTool(argv0, @"xcc-sign");
+        if (!tool) { fprintf(stderr, "xcc: error: --sign needs xcc-sign (not found)\n"); return 1; }
+        int rc = runChild(tool, @[@"--seal-resources", top, @"--resource", @"Info.plist", @"--resource", @"PkgInfo"]);
+        if (rc != 0) { fprintf(stderr, "xcc: error: xcc-sign failed (rc=%d)\n", rc); return rc; }
+        NSMutableArray<NSString *> *args = [@[@"--identity", opts.signIdentityPath, @"--identifier", bundleId,
+            @"--info-plist", plistPath,
+            @"--code-resources", [top stringByAppendingPathComponent:@"_CodeSignature/CodeResources"], exeOut] mutableCopy];
+        if (opts.signEntitlementsPath)
+            [args insertObject:opts.signEntitlementsPath atIndex:2],
+            [args insertObject:@"--entitlements" atIndex:2];
+        rc = runChild(tool, args);
+        if (rc != 0) { fprintf(stderr, "xcc: error: xcc-sign failed (rc=%d)\n", rc); return rc; }
+    }
+    if (!opts.quiet)
+        fprintf(stderr, "xcc: app bundle%s -> '%s'\n", opts.signIdentityPath ? " (developer-signed)" : "", app.UTF8String);
+    return 0;
+}
+
+// The last step of a Mach-O executable: an app bundle (--emit-app) or a
+// developer signature (--sign).
+static int finishMachO(XTCommandLineOptions *opts, const char *argv0, NSString *outPath) {
+    if (opts.emitApp) return emitAppBundle(opts, argv0, outPath);
+    return signIfRequested(opts, argv0, outPath);
+}
+
 // In-house by DEFAULT on x86_64, win64 and arm9 — arm64 has its own
 // useSelfHost below, host-gated because it writes Mach-O. `--no-self-host`
 // forces the external toolchain; `--self-host` is still accepted and is now an
@@ -2286,7 +2426,7 @@ static int linkAndroidApk(const char *argv0, XTCommandLineOptions *opts,
     }
     NSMutableArray<NSString *> *perms = [NSMutableArray array];
     for (NSString *pn in opts.usesPermissions) {
-        NSString *full = [XTApkWriter permissionName:pn];
+        NSString *full = [XTApkWriter permissionName:permissionBase(pn)];
         if (!full) {
             fprintf(stderr, "xcc: error: --uses-permission wants a permission name, not '%s'\n", pn.UTF8String);
             return 1;
@@ -2491,7 +2631,7 @@ static int linkArm64Executable(const char *argv0, XTCommandLineOptions *opts,
         if (rc == 0) {
             if (!opts.quiet)
                 fprintf(stderr, "xcc: arm64 executable (self-hosted, no clang) -> '%s'\n", outPath.UTF8String);
-            return signIfRequested(opts, argv0, outPath);
+            return finishMachO(opts, argv0, outPath);
         }
         if (!clangFallbackAllowed()) return clangFallbackRefused("arm64 in-house link");
         warnToolchainFallback(opts, "this arm64 executable",
@@ -2531,7 +2671,7 @@ static int linkArm64Executable(const char *argv0, XTCommandLineOptions *opts,
     int rc = runChild(@"/usr/bin/env", a);
     if (rc == 0 && !opts.quiet)
         fprintf(stderr, "xcc: arm64 executable -> '%s'\n", outPath.UTF8String);
-    if (rc == 0) return signIfRequested(opts, argv0, outPath);
+    if (rc == 0) return finishMachO(opts, argv0, outPath);
     return rc;
 }
 
@@ -5686,6 +5826,33 @@ int main(int argc, const char *argv[]) {
             NSURL *u = [[NSURL fileURLWithPath:[home stringByAppendingPathComponent:@"3p"]] URLByStandardizingPath];
             printf("%s\n", u.path.UTF8String);
             return 0;
+        }
+
+        // --emit-app (#1182) and the options that only an app package takes.
+        {
+            BOOL appleExe = opts.useArm64Backend && !opts.androidTarget
+                            && [opts.effectiveTarget.exeFormat isEqualToString:@"macho"];
+            if (opts.emitApp && !appleExe) {
+                fprintf(stderr, "xcc: error: --emit-app packages a macOS or iOS app and needs the macOS target, -A ios or -A ios-sim\n");
+                return 1;
+            }
+            if (opts.emitApp && (opts.compileOnly || opts.emitLib)) {
+                fprintf(stderr, "xcc: error: --emit-app packages an executable; it does not combine with -c or --emit-lib\n");
+                return 1;
+            }
+            if (opts.emitApp && !opts.applePlatform && opts.signIdentityPath) {
+                fprintf(stderr, "xcc: error: --emit-app --sign seals iOS app bundles; a macOS bundle is not sealed yet\n");
+                return 1;
+            }
+            if ((opts.plistMerges.count || opts.bundleId) && !opts.emitApp) {
+                fprintf(stderr, "xcc: error: --plist-merge and --bundle-id build an app's Info.plist and need --emit-app\n");
+                return 1;
+            }
+            if (opts.usesPermissions.count && !(opts.androidTarget && opts.emitApk) && !opts.emitApp) {
+                fprintf(stderr, "xcc: error: --uses-permission packages a permission into an app and needs "
+                                "-A android --emit-apk or --emit-app\n");
+                return 1;
+            }
         }
 
         // arm9 links against a device sysroot that lives in ANOTHER repo, so it

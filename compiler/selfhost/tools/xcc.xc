@@ -48,6 +48,8 @@
 #import <PeLink>
 #import <CoffObject>
 #import <CodeSign>
+#import <Plist>          // --emit-app's Info.plist (#1182)
+#import "PlistDefs.xc"
 #import <Iface>
 #import <ElfArm64>
 #import "ElfArm64Defs.xc"
@@ -138,7 +140,9 @@ class CapOptions
     Array* _withLibs;      // --with-lib <path>, each one given
     String* _libName;      // --lib-name <name>
     Array*  _manifestAttrs; // --manifest-attr name=value, repeatable (bug 616)
-    Array*  _usesPerms;     // --uses-permission <name>, repeatable (#1134)
+    Array*  _usesPerms;     // --uses-permission <name>[=<reason>], repeatable (#1134, #1182)
+    Array*  _plistMerges;   // --plist-merge <file>, repeatable (#1182)
+    String* _bundleId;      // --bundle-id <id> (#1182)
     String* _withDex;      // --with-dex <path>
     bool    _noSelfHost;   // --no-self-host
     bool    _threadFlag;   // -f[no-]thread-safe-arc was given
@@ -166,6 +170,8 @@ class CapOptions
         _libName = (String*)0;
         _manifestAttrs = new Array();
         _usesPerms = new Array();
+        _plistMerges = new Array();
+        _bundleId = (String*)0;
         _withDex = (String*)0;
         _noSelfHost = false;
         _threadFlag = false;
@@ -192,6 +198,9 @@ class CapOptions
     String* libName(void)   { return _libName; }
     Array* manifestAttrs(void) { return _manifestAttrs; }
     Array* usesPerms(void) { return _usesPerms; }
+    Array* plistMerges(void) { return _plistMerges; }
+    String* bundleId(void)  { return _bundleId; }
+    void setBundleId(String* b) { _bundleId = b; }
     String* withDex(void)   { return _withDex; }
     bool noSelfHost(void)   { return _noSelfHost; }
     bool threadFlag(void)   { return _threadFlag; }
@@ -267,6 +276,7 @@ class DriverOptions
     String*    _signEntitlements; // --sign-entitlements <plist>
     String*    _irText;         // …one of which is the module's own IR
     bool       _emitApk;     // --emit-apk: package an installable APK
+    bool       _emitApp;     // --emit-app: package a macOS / iOS .app bundle (#1182)
     bool       _quiet;       // -q: errors only
     i32        _unroll;      // -Flu <n>, or -1 for the target's own cap
     String*    _signKey;     // --sign-key: the raw debug key both drivers share
@@ -339,6 +349,7 @@ class DriverOptions
         _lto = false;
         _signIdentity = (String*)0; _signEntitlements = (String*)0;
         _emitApk = false;
+        _emitApp = false;
         _quiet = false;
         _unroll = (i32)-1;
         _signKey = String.withCString("");
@@ -383,6 +394,7 @@ class DriverOptions
     Array* frameworks(void)  { return _frameworks; }
     Array* objectInputs(void) { return _objectInputs; }
     bool emitApk(void)   { return _emitApk; }
+    bool emitApp(void)   { return _emitApp; }
     bool quiet(void)     { return _quiet; }
     i32  unroll(void)    { return _unroll; }
     String* signKey(void) { return _signKey; }
@@ -400,6 +412,7 @@ class DriverOptions
     void setSignEntitlements(String* p) { _signEntitlements = p; }
     void setIrText(String* t) { _irText = t; }
     void setEmitApk(bool b)   { _emitApk = b; }
+    void setEmitApp(bool b)   { _emitApp = b; }
     void setQuiet(bool b)     { _quiet = b; }
     void setUnroll(i32 n)     { _unroll = n; }
     void setSignKey(String* p) { _signKey = p; }
@@ -1935,7 +1948,7 @@ void packageApk(DriverOptions* d, String* name, String* soname, Data* soBytes)
     }
     Array* perms = new Array();
     for (u32 k = (u32)0; k < c.usesPerms().count(); k = k + (u32)1) {
-        String* pn = ApkXml.permissionName((String*)c.usesPerms().get(k));
+        String* pn = ApkXml.permissionName(permissionBase((String*)c.usesPerms().get(k)));
         if (pn == (String*)0) {
             Stdio.printf("xcc: error: --uses-permission wants a permission name, not '%s'\n", ((String*)c.usesPerms().get(k)).cString());
             driverExit((i32)1); return;
@@ -5485,7 +5498,7 @@ void linkObjectsArm64(DriverOptions* d)
         driverExit((i32)1); return;
     }
     Files.setExecutable(d.fe().output());
-    signIfRequested(d, d.fe().output());
+    finishMachO(d, d.fe().output());
     if (!d.quiet())
         Stdio.printf("xcc: arm64 executable (from %lu object%s) -> '%s'\n",
                      d.objectInputs().count(), d.objectInputs().count() == (u32)1 ? "" : "s",
@@ -5680,6 +5693,184 @@ void signIfRequested(DriverOptions* d, String* outPath)
     if (!Files.writeData(outPath, img)) { Stdio.printf("xcc: error: cannot write '%s'\n", outPath.cString()); driverExit((i32)1); return; }
     Files.setExecutable(outPath);
     if (!d.quiet()) Stdio.printf("xcc: developer-signed -> '%s'\n", outPath.cString());
+}
+
+// --uses-permission NAME[=reason] (#1182): the name, and the reason or 0.
+String* permissionBase(String* arg)
+{
+    u32 eq = arg.byteIndexOf(String.withCString("="));
+    if (eq == String.notFound()) return arg;
+    return arg.substringBytes((u32)0, eq);
+}
+String* permissionReason(String* arg)
+{
+    u32 eq = arg.byteIndexOf(String.withCString("="));
+    if (eq == String.notFound()) return (String*)0;
+    return arg.substringFromByte(eq + (u32)1);
+}
+
+// The Info.plist usage-description key a permission name needs on macOS and
+// iOS, or 0 for a name Apple has no key for (INTERNET, an Android-only name),
+// which the app bundle leaves out so one command line serves both platforms.
+String* appleUsageKey(String* name)
+{
+    if (name.equals(String.withCString("CAMERA")))        return String.withCString("NSCameraUsageDescription");
+    if (name.equals(String.withCString("MICROPHONE")))    return String.withCString("NSMicrophoneUsageDescription");
+    if (name.equals(String.withCString("LOCATION"))
+        || name.equals(String.withCString("LOCATION_WHEN_IN_USE")))
+                                                          return String.withCString("NSLocationWhenInUseUsageDescription");
+    if (name.equals(String.withCString("PHOTOS")))        return String.withCString("NSPhotoLibraryUsageDescription");
+    if (name.equals(String.withCString("CONTACTS")))      return String.withCString("NSContactsUsageDescription");
+    if (name.equals(String.withCString("BLUETOOTH")))     return String.withCString("NSBluetoothAlwaysUsageDescription");
+    if (name.equals(String.withCString("LOCAL_NETWORK"))) return String.withCString("NSLocalNetworkUsageDescription");
+    return (String*)0;
+}
+
+// The generated Info.plist of an --emit-app bundle: the bundle's identity,
+// the platform keys, a usage description per --uses-permission, then each
+// --plist-merge file in order. Exits on an error.
+PlistNode* appInfoPlist(DriverOptions* d, String* name, String* bundleId)
+{
+    CapOptions* c = d.caps();
+    PlistNode* root = PlistNode.newDict();
+    root.set(String.withCString("CFBundleDevelopmentRegion"), PlistNode.newString(String.withCString("en")));
+    root.set(String.withCString("CFBundleExecutable"), PlistNode.newString(name));
+    root.set(String.withCString("CFBundleIdentifier"), PlistNode.newString(bundleId));
+    root.set(String.withCString("CFBundleInfoDictionaryVersion"), PlistNode.newString(String.withCString("6.0")));
+    root.set(String.withCString("CFBundleName"), PlistNode.newString(name));
+    root.set(String.withCString("CFBundlePackageType"), PlistNode.newString(String.withCString("APPL")));
+    root.set(String.withCString("CFBundleShortVersionString"), PlistNode.newString(String.withCString("1.0")));
+    root.set(String.withCString("CFBundleVersion"), PlistNode.newString(String.withCString("1")));
+    if (isIos(d)) {
+        PlistNode* plat = PlistNode.newArray();
+        plat.append(PlistNode.newString(String.withCString(isIosSim(d) ? "iPhoneSimulator" : "iPhoneOS")));
+        root.set(String.withCString("CFBundleSupportedPlatforms"), plat);
+        root.set(String.withCString("LSRequiresIPhoneOS"), PlistNode.newBool(true));
+        root.set(String.withCString("MinimumOSVersion"), PlistNode.newString(String.withCString("15.0")));
+        PlistNode* fam = PlistNode.newArray();
+        PlistNode* one = new PlistNode(); one._kind = (u32)PL_INTEGER; one._text = String.withCString("1");
+        PlistNode* two = new PlistNode(); two._kind = (u32)PL_INTEGER; two._text = String.withCString("2");
+        fam.append(one); fam.append(two);
+        root.set(String.withCString("UIDeviceFamily"), fam);
+        root.set(String.withCString("UILaunchScreen"), PlistNode.newDict());
+    } else {
+        root.set(String.withCString("LSMinimumSystemVersion"), PlistNode.newString(String.withCString("11.0")));
+        root.set(String.withCString("NSHighResolutionCapable"), PlistNode.newBool(true));
+    }
+    for (u32 k = (u32)0; k < c.usesPerms().count(); k = k + (u32)1) {
+        String* arg = (String*)c.usesPerms().get(k);
+        String* pn = permissionBase(arg);
+        String* why = permissionReason(arg);
+        String* key = appleUsageKey(pn);
+        if (key == (String*)0) continue;
+        if (why == (String*)0 || why.byteLength() == (u32)0) {
+            Stdio.printf("xcc: error: --uses-permission %s needs a reason on macOS and iOS (%s=\"why the app asks\"): "
+                         "it becomes the %s the system shows\n", pn.cString(), pn.cString(), key.cString());
+            driverExit((i32)1); return (PlistNode*)0;
+        }
+        root.set(key, PlistNode.newString(why));
+        // A Mac app that takes the camera also sees Continuity Camera devices.
+        if (pn.equals(String.withCString("CAMERA")) && !isIos(d))
+            root.set(String.withCString("NSCameraUseContinuityCameraDeviceType"), PlistNode.newBool(true));
+    }
+    for (u32 k = (u32)0; k < c.plistMerges().count(); k = k + (u32)1) {
+        String* path = (String*)c.plistMerges().get(k);
+        Data* bytes = Files.readData(path);
+        if (bytes == (Data*)0) {
+            Stdio.printf("xcc: error: --plist-merge: cannot read '%s'\n", path.cString());
+            driverExit((i32)1); return (PlistNode*)0;
+        }
+        PlistNode* frag = Plist.parse(Bytes.fromData(bytes));
+        if (frag == (PlistNode*)0 || frag.kind() != (u32)PL_DICT) {
+            Stdio.printf("xcc: error: --plist-merge: '%s' is not an XML plist whose root is a dict\n", path.cString());
+            driverExit((i32)1); return (PlistNode*)0;
+        }
+        root.mergeDict(frag);
+    }
+    return root;
+}
+
+// --emit-app (#1182): turn the linked executable at `exePath` into an .app
+// bundle. `-o Name.app` or `-o Name` both give Name.app, with the executable
+// named Name: Contents/MacOS/Name on macOS, Name at the top on iOS. With
+// --sign (iOS) the bundle is sealed (_CodeSignature/CodeResources) and the
+// executable signed over its Info.plist and that seal.
+void emitAppBundle(DriverOptions* d, String* exePath)
+{
+    String* app = exePath;
+    if (!app.hasSuffix(String.withCString(".app"))) { app = String.withString(exePath); app.appendCString(".app"); }
+    String* name = app.lastPathComponent().deletingPathExtension();
+    String* bundleId = d.caps().bundleId();
+    if (bundleId == (String*)0) { bundleId = String.withCString("org.compile_xc."); bundleId.append(name); }
+    PlistNode* info = appInfoPlist(d, name, bundleId);
+    Data* exe = Files.readData(exePath);
+    if (exe == (Data*)0) { Stdio.printf("xcc: error: cannot read '%s'\n", exePath.cString()); driverExit((i32)1); return; }
+    // The link wrote the executable where the bundle goes: replace it with
+    // the directory (an old bundle there is replaced too).
+    if (Files.exists(exePath) && !Directory.remove(exePath)) {
+        Stdio.printf("xcc: error: cannot replace '%s'\n", exePath.cString()); driverExit((i32)1); return;
+    }
+    if (Files.exists(app) && !Directory.remove(app)) {
+        Stdio.printf("xcc: error: cannot replace '%s'\n", app.cString()); driverExit((i32)1); return;
+    }
+    String* top = app;
+    String* exeDir = app;
+    if (!isIos(d)) {
+        top = app.appendingPathComponent(String.withCString("Contents"));
+        exeDir = top.appendingPathComponent(String.withCString("MacOS"));
+    }
+    Files.createDirectory(app);
+    Files.createDirectory(top);
+    Files.createDirectory(exeDir);
+    String* exeOut = exeDir.appendingPathComponent(name);
+    Data* plist = Plist.xml(info);
+    String* plistPath = top.appendingPathComponent(String.withCString("Info.plist"));
+    String* pkgInfoPath = top.appendingPathComponent(String.withCString("PkgInfo"));
+    if (!Files.writeData(plistPath, plist) || !Files.writeText(pkgInfoPath, String.withCString("APPL????"))) {
+        Stdio.printf("xcc: error: cannot write the bundle '%s'\n", app.cString()); driverExit((i32)1); return;
+    }
+    if (d.signIdentity() != (String*)0) {
+        // Seal the bundle's other files, then sign the executable over them.
+        Array* names = new Array();
+        Array* contents = new Array();
+        names.add((Object*)String.withCString("Info.plist")); contents.add((Object*)Bytes.fromData(plist));
+        names.add((Object*)String.withCString("PkgInfo"));    contents.add((Object*)Bytes.fromString(String.withCString("APPL????")));
+        String* cr = CodeRes.build(names, contents);
+        String* csDir = top.appendingPathComponent(String.withCString("_CodeSignature"));
+        Files.createDirectory(csDir);
+        if (!Files.writeText(csDir.appendingPathComponent(String.withCString("CodeResources")), cr)) {
+            Stdio.printf("xcc: error: cannot write the bundle '%s'\n", app.cString()); driverExit((i32)1); return;
+        }
+        String* pem = Files.readText(d.signIdentity());
+        if (pem == (String*)0) { Stdio.printf("xcc: error: --sign: cannot read '%s'\n", d.signIdentity().cString()); driverExit((i32)1); return; }
+        String* pass = Platform.env(String.withCString("XCC_SIGN_PASSPHRASE"));
+        if (pass != 0 && pass.byteLength() == (u32)0) pass = (String*)0;
+        Identity* id = Identity.fromPEM(pem, pass);
+        if (id.why() != (String*)0) { Stdio.printf("xcc: error: --sign: %s\n", id.why().cString()); driverExit((i32)1); return; }
+        Data* ent = id.entitlements();
+        if (d.signEntitlements() != (String*)0) {
+            Data* ed = Files.readData(d.signEntitlements());
+            if (ed == (Data*)0) { Stdio.printf("xcc: error: --sign-entitlements: cannot read '%s'\n", d.signEntitlements().cString()); driverExit((i32)1); return; }
+            ent = Bytes.fromData(ed);
+        }
+        CodeSign* cs = new CodeSign();
+        Data* img = cs.resign(exe, bundleId, id, ent, Bytes.fromData(plist), Bytes.fromString(cr), String.withCString("20260101000000Z"));
+        if (img == (Data*)0) { Stdio.printf("xcc: error: --sign: %s\n", cs.why().cString()); driverExit((i32)1); return; }
+        exe = img;
+    }
+    if (!Files.writeData(exeOut, exe)) {
+        Stdio.printf("xcc: error: cannot write '%s'\n", exeOut.cString()); driverExit((i32)1); return;
+    }
+    Files.setExecutable(exeOut);
+    if (!d.quiet()) Stdio.printf("xcc: app bundle%s -> '%s'\n", d.signIdentity() != (String*)0 ? " (developer-signed)" : "", app.cString());
+}
+
+// The last step of a Mach-O executable: an app bundle (--emit-app) or a
+// developer signature (--sign).
+void finishMachO(DriverOptions* d, String* outPath)
+{
+    if (d.emitApp()) { emitAppBundle(d, outPath); return; }
+    signIfRequested(d, outPath);
 }
 
 // The iOS platform shim (support/ios/runtime, iOS.md stage 4): the
@@ -7366,7 +7557,7 @@ void emitModule(DriverOptions* d, IRModule* mod)
         driverExit((i32)1); return;
     }
     Files.setExecutable(d.fe().output());
-    if (!d.emitLib()) signIfRequested(d, d.fe().output());   // --sign (144): the Mach-O executable
+    if (!d.emitLib()) finishMachO(d, d.fe().output());   // --emit-app / --sign (144): the Mach-O executable
 }
 
 // ── --no-self-host: the vendor toolchains ─────────────────────────────────
@@ -7697,7 +7888,7 @@ bool externalArm64(DriverOptions* d, String* prog)
     if (!keep) External.cleanup();
     if (!d.quiet())
         Stdio.printf("xcc: arm64 executable -> '%s'\n", out.cString());
-    signIfRequested(d, out);
+    finishMachO(d, out);
     return true;
 }
 
@@ -7872,7 +8063,10 @@ void usage(void)
     Stdio.printf("                             statically over musl\n");
     Stdio.printf("  --emit-apk                 (-A android) Package an installable APK\n");
     Stdio.printf("  --sign-key <path>          Signing key for --emit-apk\n");
-    Stdio.printf("  --sign <identity.pem>      Developer-sign the Mach-O (macOS / iOS)\n");
+    Stdio.printf("  --emit-app                 (macOS, -A ios, -A ios-sim) Package an .app bundle\n");
+    Stdio.printf("                             with a generated Info.plist\n");
+    Stdio.printf("  --sign <identity.pem>      Developer-sign the Mach-O (macOS / iOS), or seal\n");
+    Stdio.printf("                             and sign an iOS --emit-app bundle\n");
     Stdio.printf("  --sign-entitlements <path> Entitlements plist to embed with --sign\n");
     Stdio.printf("\n");
     Stdio.printf("Target:\n");
@@ -8157,8 +8351,22 @@ void capabilityUsage(void)
     Stdio.printf("  --with-lib <path>          (--emit-apk) Package a prebuilt lib<name>.so too\n");
     Stdio.printf("  --lib-name <name>          (--emit-apk) The library Android loads first\n");
     Stdio.printf("  --manifest-attr <n>=<v>    (--emit-apk) An attribute on <application>; repeatable\n");
-    Stdio.printf("  --uses-permission <name>   (--emit-apk) A <uses-permission>: INTERNET means android.permission.INTERNET; repeatable\n");
+    Stdio.printf("  --uses-permission <name>[=<reason>]\n");
+    Stdio.printf("                             (--emit-apk, --emit-app) A permission; repeatable.\n");
+    Stdio.printf("                             Android: a <uses-permission> (INTERNET means\n");
+    Stdio.printf("                             android.permission.INTERNET). macOS and iOS: the\n");
+    Stdio.printf("                             usage description, with the reason as its text,\n");
+    Stdio.printf("                             for CAMERA, MICROPHONE, LOCATION (or\n");
+    Stdio.printf("                             LOCATION_WHEN_IN_USE), PHOTOS, CONTACTS,\n");
+    Stdio.printf("                             BLUETOOTH and LOCAL_NETWORK, each of which needs\n");
+    Stdio.printf("                             a reason there; other names are Android-only\n");
     Stdio.printf("  --with-dex <path>          (--emit-apk) Package a classes.dex\n");
+    Stdio.printf("\n");
+    Stdio.printf("App bundle packaging (--emit-app):\n");
+    Stdio.printf("  --bundle-id <id>           CFBundleIdentifier (default org.compile_xc.<name>)\n");
+    Stdio.printf("  --plist-merge <file>       Merge an XML plist into Info.plist; repeatable.\n");
+    Stdio.printf("                             Arrays gain the elements they lack, dicts merge,\n");
+    Stdio.printf("                             other values replace the generated ones\n");
 }
 
 // The warning categories, which must AGREE with the reference's
@@ -8828,6 +9036,12 @@ bool parseCapabilityFlag(DriverOptions* d, u32* ip, u32 argc)
     if (a.equals(String.withCString("--uses-permission")) && hasVal) {
         c.usesPerms().add((Object*)Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
     }
+    if (a.equals(String.withCString("--plist-merge")) && hasVal) {
+        c.plistMerges().add((Object*)Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
+    }
+    if (a.equals(String.withCString("--bundle-id")) && hasVal) {
+        c.setBundleId(Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
+    }
     if (a.equals(String.withCString("--with-dex")) && hasVal) {
         c.setWithDex(Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
     }
@@ -8963,10 +9177,32 @@ void checkCapabilities(DriverOptions* d)
         driverExit((i32)1); return;
     }
     if ((c.withLibs().count() > (u32)0 || c.libName() != (String*)0 || c.withDex() != (String*)0
-         || c.manifestAttrs().count() > (u32)0 || c.usesPerms().count() > (u32)0)
+         || c.manifestAttrs().count() > (u32)0)
         && !(isAndroid(d) && d.emitApk())) {
-        Stdio.printf("xcc: error: --with-lib, --lib-name, --with-dex, --manifest-attr and --uses-permission package an APK "
+        Stdio.printf("xcc: error: --with-lib, --lib-name, --with-dex and --manifest-attr package an APK "
                      "and need -A android --emit-apk\n");
+        driverExit((i32)1); return;
+    }
+    // --emit-app (#1182): an .app bundle around a Mach-O executable.
+    if (d.emitApp() && !(isMacArm64(d) || isIos(d))) {
+        Stdio.printf("xcc: error: --emit-app packages a macOS or iOS app and needs the macOS target, -A ios or -A ios-sim\n");
+        driverExit((i32)1); return;
+    }
+    if (d.emitApp() && (d.compileOnly() || d.emitLib())) {
+        Stdio.printf("xcc: error: --emit-app packages an executable; it does not combine with -c or --emit-lib\n");
+        driverExit((i32)1); return;
+    }
+    if (d.emitApp() && isMacArm64(d) && d.signIdentity() != (String*)0) {
+        Stdio.printf("xcc: error: --emit-app --sign seals iOS app bundles; a macOS bundle is not sealed yet\n");
+        driverExit((i32)1); return;
+    }
+    if ((c.plistMerges().count() > (u32)0 || c.bundleId() != (String*)0) && !d.emitApp()) {
+        Stdio.printf("xcc: error: --plist-merge and --bundle-id build an app's Info.plist and need --emit-app\n");
+        driverExit((i32)1); return;
+    }
+    if (c.usesPerms().count() > (u32)0 && !(isAndroid(d) && d.emitApk()) && !d.emitApp()) {
+        Stdio.printf("xcc: error: --uses-permission packages a permission into an app and needs "
+                     "-A android --emit-apk or --emit-app\n");
         driverExit((i32)1); return;
     }
 }
@@ -9020,6 +9256,7 @@ enum DriverOptionId = {
     doptLibPathJoined,
     doptKeepAsm,
     doptEmitApk,
+    doptEmitApp,
     doptSignKey,
     doptBoundsCheck,
     doptBoundsCheckLight,
@@ -9151,6 +9388,7 @@ Array* driverOptions(void)
     driverOption((u32)doptLibPathJoined, (u32)doptkPrefixLonger, "-L", (u32)2);
     driverOption((u32)doptKeepAsm, (u32)doptkExact, "-S", (u32)0);
     driverOption((u32)doptEmitApk, (u32)doptkExact, "--emit-apk", (u32)0);
+    driverOption((u32)doptEmitApp, (u32)doptkExact, "--emit-app", (u32)0);
     driverOption((u32)doptSignKey, (u32)doptkExactValue, "--sign-key", (u32)0);
     driverOption((u32)doptBoundsCheck, (u32)doptkExact, "-fbounds-check", (u32)0);
     driverOption((u32)doptBoundsCheckLight, (u32)doptkExact, "-fbounds-check=light", (u32)0);
@@ -9361,6 +9599,7 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
     }
     if (id == (u32)doptKeepAsm) { d.setKeepAsm(true); return (u32)1; }
     if (id == (u32)doptEmitApk) { d.setEmitApk(true); return (u32)1; }
+    if (id == (u32)doptEmitApp) { d.setEmitApp(true); return (u32)1; }
     if (id == (u32)doptSignKey) {
         d.setSignKey(Process.argument(i + (u32)1)); return (u32)2;
     }
@@ -10064,6 +10303,7 @@ String* driverStateDump(DriverOptions* d)
     stateDumpStr(out, "d._signEntitlements", d._signEntitlements);
     stateDumpStr(out, "d._irText", d._irText);
     stateDumpBool(out, "d._emitApk", d._emitApk);
+    stateDumpBool(out, "d._emitApp", d._emitApp);
     stateDumpBool(out, "d._quiet", d._quiet);
     stateDumpI32(out, "d._unroll", d._unroll);
     stateDumpStr(out, "d._signKey", d._signKey);

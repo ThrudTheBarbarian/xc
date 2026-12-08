@@ -51,6 +51,93 @@ class PlistNode
                 return (PlistNode*)_values.get(i);
         return (PlistNode*)0;
         }
+
+    // ── building (--emit-app's Info.plist, #1182) ───────────────────────────
+    static PlistNode* newDict(void)
+        {
+        PlistNode* n = new PlistNode();
+        n._kind = (u32)PL_DICT;
+        return n;
+        }
+    static PlistNode* newArray(void)
+        {
+        PlistNode* n = new PlistNode();
+        n._kind = (u32)PL_ARRAY;
+        return n;
+        }
+    static PlistNode* newString(String* t)
+        {
+        PlistNode* n = new PlistNode();
+        n._kind = (u32)PL_STRING;
+        n._text = t;
+        return n;
+        }
+    static PlistNode* newBool(bool b)
+        {
+        PlistNode* n = new PlistNode();
+        n._kind = b ? (u32)PL_TRUE : (u32)PL_FALSE;
+        return n;
+        }
+    // In a dict: `key` takes `v`, replacing what it held.
+    void set(String* key, PlistNode* v)
+        {
+        for (u32 i = (u32)0; i < _keys.count(); i = i + (u32)1)
+            if (((String*)_keys.get(i)).equals(key))
+                {
+                _values.set(i, (Object*)v);
+                return;
+                }
+        _keys.add((Object*)key);
+        _values.add((Object*)v);
+        }
+    // In an array: one more element.
+    void append(PlistNode* v)
+        {
+        _values.add((Object*)v);
+        }
+    // Two scalars of one kind and text (dicts, arrays and data never match).
+    bool sameScalar(PlistNode* o)
+        {
+        if (o._kind != _kind)
+            return false;
+        if (_kind == (u32)PL_TRUE || _kind == (u32)PL_FALSE)
+            return true;
+        if (_kind == (u32)PL_DICT || _kind == (u32)PL_ARRAY || _kind == (u32)PL_DATA)
+            return false;
+        return _text != (String*)0 && o._text != (String*)0 && _text.equals(o._text);
+        }
+    // Merge the dict `from` into this dict: a dict under a key both have is
+    // merged the same way, an array gains the elements it lacks, and any other
+    // value is replaced.
+    void mergeDict(PlistNode* from)
+        {
+        for (u32 i = (u32)0; i < from._keys.count(); i = i + (u32)1)
+            {
+            String* key = (String*)from._keys.get(i);
+            PlistNode* v = (PlistNode*)from._values.get(i);
+            PlistNode* have = get(key);
+            if (have != (PlistNode*)0 && have._kind == (u32)PL_DICT && v._kind == (u32)PL_DICT)
+                {
+                have.mergeDict(v);
+                continue;
+                }
+            if (have != (PlistNode*)0 && have._kind == (u32)PL_ARRAY && v._kind == (u32)PL_ARRAY)
+                {
+                for (u32 j = (u32)0; j < v._values.count(); j = j + (u32)1)
+                    {
+                    PlistNode* e = (PlistNode*)v._values.get(j);
+                    bool dup = false;
+                    for (u32 k = (u32)0; k < have._values.count(); k = k + (u32)1)
+                        if (((PlistNode*)have._values.get(k)).sameScalar(e))
+                            dup = true;
+                    if (!dup)
+                        have._values.add((Object*)e);
+                    }
+                continue;
+                }
+            set(key, v);
+            }
+        }
     }
 
 class Plist

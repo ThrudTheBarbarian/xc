@@ -39,6 +39,9 @@
 @property(nonatomic, readwrite, nullable) NSString* libName;
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* manifestAttrs;
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* usesPermissions;
+@property(nonatomic, readwrite) BOOL emitApp;
+@property(nonatomic, readwrite, nullable) NSArray<NSString*>* plistMerges;
+@property(nonatomic, readwrite, nullable) NSString* bundleId;
 @property(nonatomic, readwrite) NSArray<NSString*>* neededSonames;
 @property(nonatomic, readwrite) BOOL emitApk;
 @property(nonatomic, readwrite, copy, nullable) NSString* withDex;
@@ -1143,6 +1146,20 @@ static NSString* sExecutablePath = nil;
             // A committed classes.dex to ride along in the package (uxkit/031).
             opts.withDex = [NSString stringWithUTF8String:argv[++i]];
             }
+        else if ([arg isEqualToString:@"--emit-app"])
+            {
+            // macOS / ios / ios-sim: package the executable as an .app bundle (#1182).
+            opts.emitApp = YES;
+            }
+        else if ([arg isEqualToString:@"--plist-merge"] && i + 1 < argc)
+            {
+            NSString* m = [NSString stringWithUTF8String:argv[++i]];
+            opts.plistMerges = [(opts.plistMerges ?: @[]) arrayByAddingObject:m];
+            }
+        else if ([arg isEqualToString:@"--bundle-id"] && i + 1 < argc)
+            {
+            opts.bundleId = [NSString stringWithUTF8String:argv[++i]];
+            }
         else if ([arg isEqualToString:@"--emit-apk"])
             {
             // -A android only: package the program as an installable
@@ -1979,9 +1996,22 @@ static NSString* sExecutablePath = nil;
             "                             on the manifest's <application> (label,\n"
             "                             debuggable, enableOnBackInvokedCallback,\n"
             "                             ...); repeatable.\n"
-            "  --uses-permission <name>   -A android --emit-apk: a <uses-permission>\n"
-            "                             in the manifest (INTERNET means\n"
-            "                             android.permission.INTERNET); repeatable.\n"
+            "  --uses-permission <name>[=<reason>]\n"
+            "                             (--emit-apk, --emit-app) A permission; repeatable.\n"
+            "                             Android: a <uses-permission> (INTERNET means\n"
+            "                             android.permission.INTERNET). macOS and iOS: the\n"
+            "                             usage description, with the reason as its text,\n"
+            "                             for CAMERA, MICROPHONE, LOCATION (or\n"
+            "                             LOCATION_WHEN_IN_USE), PHOTOS, CONTACTS,\n"
+            "                             BLUETOOTH and LOCAL_NETWORK, each of which needs\n"
+            "                             a reason there; other names are Android-only.\n"
+            "  --emit-app                 (macOS, -A ios, -A ios-sim) Package an .app bundle\n"
+            "                             with a generated Info.plist.\n"
+            "  --bundle-id <id>           (--emit-app) CFBundleIdentifier (default\n"
+            "                             org.compile_xc.<name>).\n"
+            "  --plist-merge <file>       (--emit-app) Merge an XML plist into Info.plist;\n"
+            "                             repeatable. Arrays gain the elements they lack,\n"
+            "                             dicts merge, other values replace the generated ones.\n"
             "  --emit-iface               Write the module INTERFACE (JSON: classes,\n"
             "                             members, vtable slots, and each class's\n"
             "                             `outlet` fields and `:action` methods) to\n"
@@ -2070,7 +2100,8 @@ static NSString* sExecutablePath = nil;
             "                               6502    banked 6502 (xt6502)\n"
             "                               ios     iOS device / ios-sim simulator\n"
             "  --sign <identity.pem>      Developer-sign the finished Mach-O with an\n"
-            "                             identity bundle (else output is ad-hoc signed).\n"
+            "                             identity bundle (else output is ad-hoc signed),\n"
+            "                             or seal and sign an iOS --emit-app bundle.\n"
             "  --sign-entitlements <p>    Entitlements plist to embed when --sign is used.\n"
             "                             Orthogonal to -m, which picks the platform /\n"
             "                             memory model. A non-.s output path on a native\n"
