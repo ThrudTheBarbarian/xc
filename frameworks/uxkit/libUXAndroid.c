@@ -108,7 +108,7 @@ static int check(JNIEnv *env, const char *what) {
 static jobject gRoot;                     /* global ref */
 static jobject gWinV[UXA_MAXW];           /* global refs, per-window FrameLayout */
 static jobject gCtl[UXA_MAXW][UXA_MAXN];        /* global refs, per-node widget */
-static jobject gAccDraw[UXA_MAXW];        /* global refs, the window's draw view (accessibility items) */
+static jobject gAccDraw[UXA_MAXW];        /* global refs, the window's draw view (its accessibility items; the camera view repaints it) */
 /* Native scroll containers (UXScrollView): a ScrollView over a FrameLayout document whose draw view
  * (a UXDrawView with id (handle << 8) | node) paints the scroll view's document subtree.  docX/docY
  * are the document's place in the window's content, in dp (the toolkit's coordinates, unscrolled:
@@ -411,6 +411,57 @@ void ux_and_notify_remove(const char *ident) {
     (*env)->CallStaticVoidMethod(env, gBridgeCls, m, gActivity, j);
     check(env, "notifyRemove");
     (*env)->DeleteLocalRef(env, j);
+}
+/* the camera (UXCamera): Camera2 in the bridge; each frame or refusal comes back as an event */
+typedef void (*camera_event_fn)(int what);
+static camera_event_fn gCameraEvent;
+void ux_and_set_camera_hook(void *ev) { gCameraEvent = (camera_event_fn)ev; }
+static void n_camera_event(JNIEnv *env, jclass c, jint what) {
+    (void)env; (void)c;
+    if (gCameraEvent) gCameraEvent(what);
+}
+int ux_and_camera_open(int facing) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "cameraOpen", "(Landroid/app/Activity;I)I");
+    if (!check(env, "cameraOpen") || !m) return 0;
+    jint r = (*env)->CallStaticIntMethod(env, gBridgeCls, m, gActivity, (jint)facing);
+    return check(env, "cameraOpen") ? r : 0;
+}
+/* The newest frame as RGBA into buf (at most cap bytes), its size; its byte count, 0 for none new. */
+int ux_and_camera_frame(unsigned char *buf, int cap, int *w, int *h) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "cameraTake", "()[B");
+    if (!check(env, "cameraTake") || !m) return 0;
+    jbyteArray a = (jbyteArray)(*env)->CallStaticObjectMethod(env, gBridgeCls, m);
+    if (!check(env, "cameraTake") || !a) return 0;
+    jsize len = (*env)->GetArrayLength(env, a);
+    int n = 0;
+    if (len > 8) {
+        unsigned char hd[8];
+        (*env)->GetByteArrayRegion(env, a, 0, 8, (jbyte *)hd);
+        int fw = hd[0] | (hd[1] << 8), fh = hd[4] | (hd[5] << 8);
+        if (fw * fh * 4 == len - 8 && len - 8 <= cap) {
+            (*env)->GetByteArrayRegion(env, a, 8, len - 8, (jbyte *)buf);
+            *w = fw; *h = fh;
+            n = len - 8;
+        }
+    }
+    (*env)->DeleteLocalRef(env, a);
+    return n;
+}
+void ux_and_camera_close(void) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "cameraClose", "()V");
+    if (!check(env, "cameraClose") || !m) return;
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m);
+    check(env, "cameraClose");
+}
+int ux_and_test_camera_open(void) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "cameraIsOpen", "()I");
+    if (!check(env, "cameraIsOpen") || !m) return 0;
+    jint r = (*env)->CallStaticIntMethod(env, gBridgeCls, m);
+    return check(env, "cameraIsOpen") ? r : 0;
 }
 /* Tests: a notification showing as "title|body" ("" for none); the user opening one. */
 int ux_and_test_notify_showing(const char *ident, char *out, int cap) {
@@ -1321,6 +1372,7 @@ void ux_and_window_close(int handle) {
 void ux_and_window_invalidate(int handle) {
     JNIEnv *env = envNow();
     if (gWinV[handle]) (*env)->CallVoidMethod(env, gWinV[handle], gInvalidate);
+    if (gAccDraw[handle]) (*env)->CallVoidMethod(env, gAccDraw[handle], gInvalidate);
     for (int n = 1; n < UXA_MAXN; n++) /* the scroll documents are surfaces too */
         if (gScroll[handle][n].draw) (*env)->CallVoidMethod(env, gScroll[handle][n].draw, gInvalidate);
 }
@@ -3820,11 +3872,12 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeSheetDismiss", "(I)V", (void *)n_sheet_dismiss },
         { "nativeNotifyAnswer", "(I)V", (void *)n_notify_answer },
         { "nativeNotifyOpened", "(Ljava/lang/String;)V", (void *)n_notify_opened },
+        { "nativeCameraEvent", "(I)V", (void *)n_camera_event },
     };
     static const JNINativeMethod nr[] = { { "nativeRun", "(I)V", (void *)n_run } };
     static const JNINativeMethod nd[] = { { "nativeDraw", "(ILandroid/graphics/Canvas;II)V", (void *)n_draw },
                                           { "nativeTouch", "(IIFF)V", (void *)n_touch } };
-    (*env)->RegisterNatives(env, gBridgeCls, nb, 9);
+    (*env)->RegisterNatives(env, gBridgeCls, nb, (jint)(sizeof nb / sizeof nb[0]));
     (*env)->RegisterNatives(env, gRunCls, nr, 1);
     (*env)->RegisterNatives(env, gDrawCls, nd, 2);
     static const JNINativeMethod nt[] = {

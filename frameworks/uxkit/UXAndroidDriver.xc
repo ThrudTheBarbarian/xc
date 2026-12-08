@@ -20,6 +20,7 @@
 // SharedPreferences settings, Typeface-styled measurement.
 #import "UXViewDriver.xc"
 #import "UXNotifier.xc" // ux_notify_permission / ux_notify_opened: the shim answers through them
+#import "UXCamera.xc"   // ux_camera_event: the bridge's frames and refusals
 #import "UXGeometry.xc"
 #import "UXGraphics.xc"
 #import "UXAndroidGraphics.xc"
@@ -75,6 +76,10 @@ i32 ux_and_notify_permission(void);
 i32 ux_and_notify_request(void);
 i32 ux_and_notify_post(u8* ident, u8* title, u8* body);
 void ux_and_notify_remove(u8* ident);
+void ux_and_set_camera_hook(pointer ev);
+i32 ux_and_camera_open(i32 facing);
+i32 ux_and_camera_frame(u8* buf, i32 cap, i32* w, i32* h);
+void ux_and_camera_close(void);
 void ux_and_window_make_sheet(i32 handle, i32 parent, i32 style);
 void ux_and_table_attach_refresh(i32 handle, i32 node);
 void ux_and_table_set_refreshing(i32 handle, i32 node, i32 on);
@@ -319,6 +324,16 @@ void xgAndMenuPick(i32 t, i32 j)
 // An outline's rows: depth, disclosure (bit 0 can open, bit 1 open), and an arrow tap.
 // A sheet took its size (what 0), or the user tapped its scrim away (what 1).
 UXEvent* gAndSheetEvent;
+// The camera's frame or refusal, from the bridge on the UI thread but outside the run loop: draw what it
+// changed now (a scanner's preview).
+void xgAndCameraEvent(i32 what)
+    {
+    ux_camera_event(what);
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.displayIfNeeded();
+        }
+    }
 void xgAndSheet(i32 handle, i32 what)
     {
     if (gApp == (UXApplication*)0)
@@ -754,6 +769,7 @@ class UXAndroidDriver : Object<UXViewDriver>
                                          (pointer)&xgAndSwipeStyle, (pointer)&xgAndSwipeChose);
             ux_and_set_sheet_hook((pointer)&xgAndSheet);
             ux_and_set_notify_hooks((pointer)&ux_notify_permission, (pointer)&ux_notify_opened);
+            ux_and_set_camera_hook((pointer)&xgAndCameraEvent);
             ux_and_set_menu_pick((pointer)&xgAndMenuPick);
             }
         return ux_and_boot(screenW, screenH) != (i32)0;
@@ -900,6 +916,19 @@ class UXAndroidDriver : Object<UXViewDriver>
     void notifyRemove(u8* ident)
         {
         ux_and_notify_remove(ident);
+        }
+    // the camera: Camera2 into the bridge, each frame turned upright into RGBA there
+    i32 cameraOpen(i32 facing)
+        {
+        return ux_and_camera_open(facing);
+        }
+    i32 cameraFrame(u8* buf, i32 cap, i32* w, i32* h)
+        {
+        return ux_and_camera_frame(buf, cap, w, h);
+        }
+    void cameraClose(void)
+        {
+        ux_and_camera_close();
         }
     // a sheet: across the bottom of the screen over a scrim, half its height for style 1
     void windowMakeSheet(i32 handle, i32 parent, i32 style)

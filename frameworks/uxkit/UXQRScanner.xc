@@ -24,7 +24,7 @@ UXQRScanner* gScanner; // the one scanning (the camera is one at a time)
 class UXQRScanner : UXView
     {
     UXCamera* cam;
-    u8* shown; // the frame on screen (a copy of the camera's: drawPixels must not see its bytes change)
+    u8* shown; // the frame on screen: a copy of the camera's, in a buffer kept for the view's life
     i32 shownW;
     i32 shownH;
     bool running;
@@ -120,20 +120,20 @@ class UXQRScanner : UXView
             return;
             }
         frames = frames + (i32)1;
-        // on screen: a copy in a new buffer (the old freed after the new is drawn would reuse its
-        // address; a backend that caches by address checks the bytes)
+        // on screen: a copy in the view's own buffer, kept for its life (a backend may draw from the
+        // buffer it was given; it sees new pixels in the same buffer by their bytes)
         i32 n = cam.width * cam.height * (i32)4;
-        u8* next = (u8*)malloc((u32)n);
-        memcpy((pointer)next, (pointer)cam.pixels, (u32)n);
-        u8* old = shown;
-        shown = next;
-        shownW = cam.width;
-        shownH = cam.height;
-        if (old != (u8*)0)
+        if (shown == (u8*)0)
             {
-            free((pointer)old);
+            shown = (u8*)malloc((u32)UX_CAMERA_MAX_BYTES);
             }
-        self.setNeedsDisplay();
+        if (n <= (i32)UX_CAMERA_MAX_BYTES)
+            {
+            memcpy((pointer)shown, (pointer)cam.pixels, (u32)n);
+            shownW = cam.width;
+            shownH = cam.height;
+            self.setNeedsDisplay();
+            }
         Data* d = UXQRDecoder.decodeRGBA(cam.pixels, cam.width, cam.height);
         if (d == (Data*)0)
             {

@@ -302,6 +302,169 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
     // UXWindow.snapshot: the window's FrameLayout and every view on it (the draw view, with the GL frame
     // painted into it, and the native widgets) drawn into a bitmap at the toolkit's scale, one pixel a
     // dp, over the window's white: w * h 0xAARRGGBB ints, top row first, for the region (x, y, w, h).
+    // ---- the camera (UXCamera) ------------------------------------------------------------------
+    // Camera2 into an ImageReader (640x480 YUV), each frame turned upright into RGBA on the camera's
+    // thread; the toolkit hears of it on the main thread (1) and takes it (cameraTake: width and
+    // height, little-endian, then the pixels), the next only after it took that one.  The permission is
+    // asked through a headless fragment, as the notifications' is; 2 refused, 3 no camera.
+    private static native void nativeCameraEvent(int what);
+    static android.hardware.camera2.CameraDevice camDev;
+    static android.hardware.camera2.CameraCaptureSession camSession;
+    static android.media.ImageReader camReader;
+    static android.os.HandlerThread camThread;
+    static android.os.Handler camHandler;
+    static final android.os.Handler camMain = new android.os.Handler(android.os.Looper.getMainLooper());
+    static byte[] camFrame;   // the newest frame, header first
+    static volatile boolean camPending;
+    static int camFacing, camRot, camGen;
+    static void camFail(String why, Throwable e, int gen) {
+        android.util.Log.w("uxkit", "camera: " + why, e);
+        camEvent(3, gen);
+    }
+    static void camEvent(final int what, final int gen) {
+        camMain.post(new Runnable() { public void run() { if (gen == camGen) nativeCameraEvent(what); } });
+    }
+    public static class UXCameraFragment extends android.app.Fragment {
+        @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+            if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) camStart(getActivity());
+            else nativeCameraEvent(2);
+        }
+    }
+    public static int cameraOpen(android.app.Activity a, int facing) {
+        cameraClose();
+        camFacing = facing;
+        if (a.checkSelfPermission("android.permission.CAMERA") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            android.app.FragmentManager fm = a.getFragmentManager();
+            UXCameraFragment f = (UXCameraFragment)fm.findFragmentByTag("ux-camera");
+            if (f == null) {
+                f = new UXCameraFragment();
+                fm.beginTransaction().add(f, "ux-camera").commitNow();
+            }
+            f.requestPermissions(new String[] { "android.permission.CAMERA" }, 0x7a12);
+            return 1;
+        }
+        camStart(a);
+        return 1;
+    }
+    static void camStart(android.app.Activity a) {
+        final int gen = ++camGen;
+        try {
+            android.hardware.camera2.CameraManager cm = (android.hardware.camera2.CameraManager)a.getSystemService(Context.CAMERA_SERVICE);
+            String id = null;
+            int want = camFacing == 1 ? android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT
+                                      : android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK;
+            String[] ids = cm.getCameraIdList();
+            for (String c : ids) {
+                Integer f = cm.getCameraCharacteristics(c).get(android.hardware.camera2.CameraCharacteristics.LENS_FACING);
+                if (f != null && f == want) { id = c; break; }
+            }
+            if (id == null && ids.length > 0) id = ids[0];
+            if (id == null) { camFail("no camera", null, gen); return; }
+            Integer so = cm.getCameraCharacteristics(id).get(android.hardware.camera2.CameraCharacteristics.SENSOR_ORIENTATION);
+            camRot = so != null ? so : 0;
+            camThread = new android.os.HandlerThread("uxkit-camera");
+            camThread.start();
+            camHandler = new android.os.Handler(camThread.getLooper());
+            camReader = android.media.ImageReader.newInstance(640, 480, android.graphics.ImageFormat.YUV_420_888, 2);
+            camReader.setOnImageAvailableListener(new android.media.ImageReader.OnImageAvailableListener() {
+                public void onImageAvailable(android.media.ImageReader r) {
+                    android.media.Image im = r.acquireLatestImage();
+                    if (im == null) return;
+                    if (!camPending && gen == camGen) {
+                        camFrame = camRgba(im, camRot, camFrame);
+                        camPending = true;
+                        camEvent(1, gen);
+                    }
+                    im.close();
+                }
+            }, camHandler);
+            cm.openCamera(id, new android.hardware.camera2.CameraDevice.StateCallback() {
+                @Override public void onOpened(final android.hardware.camera2.CameraDevice d) {
+                    if (gen != camGen) { d.close(); return; }
+                    camDev = d;
+                    try {
+                        d.createCaptureSession(java.util.Arrays.asList(camReader.getSurface()), new android.hardware.camera2.CameraCaptureSession.StateCallback() {
+                            @Override public void onConfigured(android.hardware.camera2.CameraCaptureSession s) {
+                                if (gen != camGen) { s.close(); return; }
+                                camSession = s;
+                                try {
+                                    android.hardware.camera2.CaptureRequest.Builder b = d.createCaptureRequest(android.hardware.camera2.CameraDevice.TEMPLATE_PREVIEW);
+                                    b.addTarget(camReader.getSurface());
+                                    b.set(android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE, android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
+                                    s.setRepeatingRequest(b.build(), null, camHandler);
+                                } catch (Exception e) { camFail("repeating request", e, gen); }
+                            }
+                            @Override public void onConfigureFailed(android.hardware.camera2.CameraCaptureSession s) { camFail("session not configured", null, gen); }
+                        }, camHandler);
+                    } catch (Exception e) { camFail("capture session", e, gen); }
+                }
+                @Override public void onDisconnected(android.hardware.camera2.CameraDevice d) { d.close(); }
+                @Override public void onError(android.hardware.camera2.CameraDevice d, int e) { d.close(); camFail("device error " + e, null, gen); }
+            }, camHandler);
+        } catch (SecurityException e) {
+            android.util.Log.w("uxkit", "camera: refused", e);
+            camEvent(2, gen);
+        } catch (Exception e) {
+            camFail("open", e, gen);
+        }
+    }
+    // YUV_420_888 to RGBA, turned by rot (the sensor's orientation: 90 on most phones) so the picture is
+    // upright on a portrait screen.  Into out when it is the right size.
+    static byte[] camRgba(android.media.Image im, int rot, byte[] out) {
+        int w = im.getWidth(), h = im.getHeight();
+        android.media.Image.Plane[] p = im.getPlanes();
+        java.nio.ByteBuffer yb = p[0].getBuffer(), ub = p[1].getBuffer(), vb = p[2].getBuffer();
+        int yrs = p[0].getRowStride(), yps = p[0].getPixelStride();
+        int urs = p[1].getRowStride(), ups = p[1].getPixelStride();
+        int vrs = p[2].getRowStride(), vps = p[2].getPixelStride();
+        boolean turn = rot == 90 || rot == 270;
+        int ow = turn ? h : w, oh = turn ? w : h;
+        int n = 8 + ow * oh * 4;
+        if (out == null || out.length != n) out = new byte[n];
+        out[0] = (byte)ow; out[1] = (byte)(ow >> 8); out[2] = 0; out[3] = 0;
+        out[4] = (byte)oh; out[5] = (byte)(oh >> 8); out[6] = 0; out[7] = 0;
+        for (int oy = 0; oy < oh; oy++) {
+            for (int ox = 0; ox < ow; ox++) {
+                int sx, sy;
+                if (rot == 90) { sx = oy; sy = h - 1 - ox; }
+                else if (rot == 180) { sx = w - 1 - ox; sy = h - 1 - oy; }
+                else if (rot == 270) { sx = w - 1 - oy; sy = ox; }
+                else { sx = ox; sy = oy; }
+                int Y = yb.get(sy * yrs + sx * yps) & 255;
+                int U = (ub.get((sy >> 1) * urs + (sx >> 1) * ups) & 255) - 128;
+                int V = (vb.get((sy >> 1) * vrs + (sx >> 1) * vps) & 255) - 128;
+                int r = Y + ((V * 359) >> 8), g = Y - ((U * 88 + V * 183) >> 8), b = Y + ((U * 454) >> 8);
+                int o = 8 + (oy * ow + ox) * 4;
+                out[o] = (byte)(r < 0 ? 0 : r > 255 ? 255 : r);
+                out[o + 1] = (byte)(g < 0 ? 0 : g > 255 ? 255 : g);
+                out[o + 2] = (byte)(b < 0 ? 0 : b > 255 ? 255 : b);
+                out[o + 3] = (byte)255;
+            }
+        }
+        return out;
+    }
+    // The newest frame (header, then RGBA), or null when none new; the next can then come.
+    public static byte[] cameraTake() {
+        if (!camPending) return null;
+        byte[] f = camFrame;
+        camFrame = null; // the camera thread makes a new one: this one is the caller's while it copies
+        camPending = false;
+        return f;
+    }
+    public static void cameraClose() {
+        camGen++;
+        camPending = false;
+        try { if (camSession != null) camSession.close(); } catch (Exception e) {}
+        try { if (camDev != null) camDev.close(); } catch (Exception e) {}
+        try { if (camReader != null) camReader.close(); } catch (Exception e) {}
+        if (camThread != null) camThread.quitSafely();
+        camSession = null; camDev = null; camReader = null; camThread = null; camHandler = null;
+    }
+    // A test: whether the camera is open (a session running).
+    public static int cameraIsOpen() {
+        return camSession != null ? 1 : 0;
+    }
+
     // ---- notifications (UXNotifier) ----------------------------------------------------------
     // The permission's answer comes to a headless fragment (the activity is the platform's own); a
     // notification the user opened is one gone while the app was away that the app did not remove and

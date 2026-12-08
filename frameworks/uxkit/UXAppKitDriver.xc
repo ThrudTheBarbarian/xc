@@ -22,6 +22,7 @@
 #import "UXViewDriver.xc"
 #import "UXAuthSession.xc" // ux_auth_finished: the shim ends a sign-in through it
 #import "UXNotifier.xc"
+#import "UXCamera.xc"   // ux_camera_event: the shim's frames and refusals
 #import "UXBackgroundRefresh.xc" // ux_bg_run: the shim runs a refresh through it    // ux_notify_permission / ux_notify_opened: the shim answers through them
 #import "UXGeometry.xc"
 #import "UXGraphics.xc"
@@ -49,6 +50,10 @@ i32 ux_ak_auth_start(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer ses
 void ux_ak_auth_cancel(pointer sess);
 void ux_ak_set_auth_hook(pointer fn);
 void ux_ak_set_notify_hooks(pointer answer, pointer opened);
+void ux_ak_set_camera_hook(pointer fn);
+i32 ux_ak_camera_open(i32 facing);
+i32 ux_ak_camera_frame(u8* buf, i32 cap, i32* w, i32* h);
+void ux_ak_camera_close(void);
 void ux_ak_set_bg_hook(pointer fn);
 i32 ux_ak_bg_start(u8* ident, i32 secs, pointer peer);
 void ux_ak_bg_done(pointer peer, i32 ok);
@@ -900,6 +905,17 @@ i32 ux_posix_delete(u8* path);
 i32 ux_posix_rename(u8* src, u8* dst);
 i32 ux_posix_copy(u8* src, u8* dst);
 
+// The camera's frame or refusal, from the main queue but outside the run loop's own events: draw what
+// it changed now (a scanner's preview).
+void xgAkCameraEvent(i32 what)
+    {
+    ux_camera_event(what);
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.displayIfNeeded();
+        }
+    }
+
 class UXAppKitDriver : Object<UXViewDriver>
     {
     void init(void)
@@ -919,6 +935,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_set_table_cell_hooks((pointer)&xgAKTableCellDrawn, (pointer)&xgAKTableDrawCell, (pointer)&xgAKTableRowHeight);
         ux_ak_set_table_acc_hook((pointer)&xgAKTableCellAcc);
         ux_ak_set_notify_hooks((pointer)&ux_notify_permission, (pointer)&ux_notify_opened);
+        ux_ak_set_camera_hook((pointer)&xgAkCameraEvent);
         ux_ak_notify_boot();
         ux_ak_set_bg_hook((pointer)&ux_bg_run);
         ux_ak_set_table_swipe_hooks((pointer)&xgAKSwipeCount, (pointer)&xgAKSwipeTitle, (pointer)&xgAKSwipeColor, (pointer)&xgAKSwipeStyle,
@@ -985,6 +1002,19 @@ class UXAppKitDriver : Object<UXViewDriver>
     void notifyRemove(u8* ident)
         {
         ux_ak_notify_remove(ident);
+        }
+    // the camera: AVFoundation (ux_av_camera.h), loaded at run time
+    i32 cameraOpen(i32 facing)
+        {
+        return ux_ak_camera_open(facing);
+        }
+    i32 cameraFrame(u8* buf, i32 cap, i32* w, i32* h)
+        {
+        return ux_ak_camera_frame(buf, cap, w, h);
+        }
+    void cameraClose(void)
+        {
+        ux_ak_camera_close();
         }
     i32 notifyBadge(i32 n)
         {

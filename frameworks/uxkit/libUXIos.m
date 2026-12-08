@@ -1644,21 +1644,39 @@ void ux_ios_fill(int x, int y, int w, int h, int r, int g, int b, int a)
     }
 /* drawPixels: a bitmap region drawn into the draw in flight.  As on AppKit, the bitmap is wrapped in
  * a CGImage ONCE, cached by address, size and layout (an atlas is not re-wrapped per icon), and read
- * in place -- so the bytes must not change once drawn.  sRGB, straight alpha, top row first. */
+ * in place; new pixels drawn from the same buffer (a camera preview) are seen by a checksum of 64
+ * sampled bytes, and the entry is wrapped again.  sRGB, straight alpha, top row first. */
 #define IOS_PIXCACHE 8
 static struct
     {
     const void* data;
     int w, h, format;
+    unsigned sum;
     CGImageRef img;
     } gPixCache[IOS_PIXCACHE];
 static int gPixNext = 0;
+static unsigned ios_pixels_sum(const unsigned char* p, size_t n)
+    {
+    unsigned s = 2166136261u ^ (unsigned)n;
+    size_t step = n > 64 ? n / 64 : 1;
+    for (size_t i = 0; i < n; i += step)
+        s = (s ^ p[i]) * 16777619u;
+    if (n > 0)
+        s = (s ^ p[n - 1]) * 16777619u;
+    return s;
+    }
 static CGImageRef ios_pixels_image(const void* data, int w, int h, int format)
     {
+    unsigned sum = ios_pixels_sum((const unsigned char*)data, (size_t)w * h * 4);
     for (int i = 0; i < IOS_PIXCACHE; i++)
         if (gPixCache[i].img && gPixCache[i].data == data && gPixCache[i].w == w && gPixCache[i].h == h
             && gPixCache[i].format == format)
-            return gPixCache[i].img;
+            {
+            if (gPixCache[i].sum == sum)
+                return gPixCache[i].img;
+            CGImageRelease(gPixCache[i].img); /* the same buffer with new pixels: wrapped again below */
+            gPixCache[i].img = NULL;
+            }
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGDataProviderRef dp = CGDataProviderCreateWithData(NULL, data, (size_t)w * h * 4, NULL);
     CGBitmapInfo bi = format == 1 ? (kCGImageAlphaFirst | kCGBitmapByteOrder32Little)
@@ -1676,6 +1694,7 @@ static CGImageRef ios_pixels_image(const void* data, int w, int h, int format)
     gPixCache[k].w = w;
     gPixCache[k].h = h;
     gPixCache[k].format = format;
+    gPixCache[k].sum = sum;
     gPixCache[k].img = img;
     return img;
     }
@@ -4711,4 +4730,28 @@ int ux_ios_test_bg_pending(const char* ident)
     }];
     dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
     return found;
+    }
+
+/* ---- the camera (UXCamera): AVFoundation, in ux_av_camera.h --------------------------------- */
+#include "ux_av_camera.h"
+void ux_ios_set_camera_hook(void* fn)
+    {
+    g_av_cam_event = (ux_av_camera_event_fn)fn;
+    }
+int ux_ios_camera_open(int facing)
+    {
+    return ux_av_camera_open(facing);
+    }
+int ux_ios_camera_frame(unsigned char* buf, int cap, int* w, int* h)
+    {
+    return ux_av_camera_frame(buf, cap, w, h);
+    }
+void ux_ios_camera_close(void)
+    {
+    ux_av_camera_close();
+    }
+/* A test: whether the camera is open. */
+int ux_ios_test_camera_open(void)
+    {
+    return g_av_cam_session != nil;
     }

@@ -2392,22 +2392,42 @@ void ux_ak_fill(int x, int y, int w, int h, int r, int g, int b, int a)
 /* A bitmap region drawn into the current 2-D context: drawPixels.  The bitmap is wrapped in a
  * CGImage ONCE and kept, keyed by its address, size and layout -- the map's atlas is 28 MB and a
  * panel draws ~80 icons from it every frame, so wrapping it per call would be the whole cost.  The
- * CGImage reads the caller's memory directly (no copy), which is why the bytes must not change once
- * drawn.  Eight entries, least recently made replaced: a client draws from a few sheets, not many. */
+ * CGImage reads the caller's memory directly (no copy).  A caller may draw new pixels from the same
+ * buffer (a camera preview), so each entry keeps a checksum of 64 sampled bytes and is wrapped again
+ * when they differ, as the browser's cache does.  Eight entries, least recently made replaced: a
+ * client draws from a few sheets, not many. */
 #define AK_PIXCACHE 8
 static struct
     {
     const void* data;
     int w, h, format;
+    unsigned sum;
     CGImageRef img;
     } g_pixCache[AK_PIXCACHE];
 static int g_pixNext = 0;
+static unsigned ak_pixels_sum(const unsigned char* p, size_t n)
+    {
+    unsigned s = 2166136261u ^ (unsigned)n;
+    size_t step = n > 64 ? n / 64 : 1;
+    for (size_t i = 0; i < n; i += step)
+        s = (s ^ p[i]) * 16777619u;
+    if (n > 0)
+        s = (s ^ p[n - 1]) * 16777619u;
+    return s;
+    }
 static CGImageRef ak_pixels_image(const void* data, int w, int h, int format)
     {
+    unsigned sum = ak_pixels_sum((const unsigned char*)data, (size_t)w * h * 4);
     for (int i = 0; i < AK_PIXCACHE; i++)
         if (g_pixCache[i].img && g_pixCache[i].data == data && g_pixCache[i].w == w
             && g_pixCache[i].h == h && g_pixCache[i].format == format)
-            return g_pixCache[i].img;
+            {
+            if (g_pixCache[i].sum == sum)
+                return g_pixCache[i].img;
+            /* the same buffer with new pixels: let this entry go and wrap it again below */
+            CGImageRelease(g_pixCache[i].img);
+            g_pixCache[i].img = NULL;
+            }
     /* sRGB, the space a PNG and the browser's canvas are in: tagged "device RGB" the pixels are
      * converted through the display's profile and a pure red comes out (244,45,26). */
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -2430,6 +2450,7 @@ static CGImageRef ak_pixels_image(const void* data, int w, int h, int format)
     g_pixCache[k].w = w;
     g_pixCache[k].h = h;
     g_pixCache[k].format = format;
+    g_pixCache[k].sum = sum;
     g_pixCache[k].img = img;
     return img;
     }
@@ -7578,4 +7599,27 @@ static void ak_forget_controls(int handle)
         }
     memset(g_tv_look[handle], 0, sizeof(g_tv_look[handle]));
     memset(g_ctlPushed[handle], 0, sizeof(g_ctlPushed[handle]));
+    }
+/* ---- the camera (UXCamera): AVFoundation, in ux_av_camera.h --------------------------------- */
+#include "ux_av_camera.h"
+void ux_ak_set_camera_hook(void* fn)
+    {
+    g_av_cam_event = (ux_av_camera_event_fn)fn;
+    }
+int ux_ak_camera_open(int facing)
+    {
+    return ux_av_camera_open(facing);
+    }
+int ux_ak_camera_frame(unsigned char* buf, int cap, int* w, int* h)
+    {
+    return ux_av_camera_frame(buf, cap, w, h);
+    }
+void ux_ak_camera_close(void)
+    {
+    ux_av_camera_close();
+    }
+/* A test: whether the camera is open. */
+int ux_ak_test_camera_open(void)
+    {
+    return g_av_cam_session != nil;
     }

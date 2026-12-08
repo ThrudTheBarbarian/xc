@@ -56,9 +56,11 @@ protocol UXGraphics
     void clearRect(UXRect r);
     // A region of a bitmap, scaled into a rect, with an extra overall alpha (255 = as stored).  `data`
     // is w x h pixels in `format` (UXPIX_*); `src` is the region in the bitmap's pixels and `dst` where
-    // it lands, in view coordinates; the scaling is smooth.  The bitmap is NOT copied: a backend may
-    // cache what it builds from `data` by its address, so the bytes must not change once drawn (draw
-    // changed pixels from a new buffer).  The canvas drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh).
+    // it lands, in view coordinates; the scaling is smooth.  The bitmap is NOT copied, and a backend
+    // may keep what it builds from `data` by its address, checked against a sample of the bytes: new
+    // pixels drawn from the same buffer (a camera preview) are seen, so keep one buffer and draw into
+    // it, but do not free a buffer that was drawn while it may still be drawn from.  The canvas
+    // drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh).
     void drawPixels(u8* data, i32 w, i32 h, i32 format, UXRect src, UXRect dst, i32 alpha);
     void drawTheme(u8 * slice, UXRect r);                     // a themed 9-slice (native widget art)
     void drawText(u8 * s, i16 x, i16 y, i32 pen, i32 size);

@@ -1,6 +1,8 @@
 // qr_y4m.xc -- a clip for a fake camera (Chrome's --use-file-for-fake-video-capture): 640x480, a few
 // frames of a QR code holding 64 binary bytes (i*37+11), turned a little and off centre as a hand holds
-// it, in YUV4MPEG2 (4:2:0, grey).  qr_y4m <out.y4m>.
+// it, in YUV4MPEG2 (4:2:0, grey): UX_QR_Y4M=<out.y4m> qr_y4m.  With UX_QR_RAW=<out> instead, the code
+// alone, upright, 12 px a module with its quiet zone, as an 8-byte header (width, height, u32
+// little-endian) and a byte a pixel: a poster for the Android emulator's virtual scene.
 #import <Stdio.xc>
 #import "UXQRCode.xc"
 #import "UXLibc.xc"
@@ -16,6 +18,25 @@ void main(void)
         pay[i] = (u8)((i * (i32)37 + (i32)11) & (i32)255);
         }
     UXQRCode* q = UXQRCode.encode(&pay[0], (i32)64, (i32)UX_QR_Q);
+    String* raw = Platform.env(String.withCString((u8*)"UX_QR_RAW"));
+    if (raw.byteLength() > (u32)0)
+        {
+        i32 side = (q.size + (i32)8) * (i32)12;
+        Data* r = Data.withCapacity((u32)(side * side + (i32)8));
+        u8 hd[8];
+        hd[0] = (u8)(side & (i32)255); hd[1] = (u8)(side >> (i32)8); hd[2] = (u8)0; hd[3] = (u8)0;
+        hd[4] = hd[0]; hd[5] = hd[1]; hd[6] = (u8)0; hd[7] = (u8)0;
+        r.appendBytes(&hd[0], (u32)8);
+        for (i32 y = (i32)0; y < side; y = y + (i32)1)
+            {
+            for (i32 x = (i32)0; x < side; x = x + (i32)1)
+                {
+                r.appendByte(q.dark(x / (i32)12 - (i32)4, y / (i32)12 - (i32)4) ? (u8)0 : (u8)255);
+                }
+            }
+        Files.writeData(raw, r);
+        return;
+        }
     i32 w = (i32)640;
     i32 h = (i32)480;
     Data* d = Data.withCapacity((u32)(w * h * (i32)3 / (i32)2 * (i32)4 + (i32)200));
