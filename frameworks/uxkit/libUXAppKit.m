@@ -6603,6 +6603,8 @@ int ux_ak_notify_request(void)
         return 0;
     [c requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionBadge | UNAuthorizationOptionSound)
                      completionHandler:^(BOOL granted, NSError* err) {
+                         if (err && getenv("UX_NOTIFY_DEBUG"))
+                             fprintf(stderr, "notify request: %s\n", err.description.UTF8String);
                          dispatch_async(dispatch_get_main_queue(), ^{
                              if (g_notify_answer)
                                  g_notify_answer(granted ? 1 : 2);
@@ -6644,6 +6646,25 @@ int ux_ak_test_badge(char* out, int cap)
     NSString* b = [[NSApp dockTile] badgeLabel];
     snprintf(out, (size_t)cap, "%s", b ? b.UTF8String : "");
     return b != nil;
+    }
+/* Tests: whether a notification with this ident is in the notification centre (delivered and not
+ * dismissed): 1 yes, 0 no, -1 no centre. */
+int ux_ak_test_notify_delivered(const char* ident)
+    {
+    id c = ak_notify_center();
+    if (!c)
+        return -1;
+    __block int found = 0;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    NSString* key = [NSString stringWithUTF8String:ident];
+    [c getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification*>* ns) {
+        for (UNNotification* n in ns)
+            if ([n.request.identifier isEqualToString:key])
+                found = 1;
+        dispatch_semaphore_signal(sem);
+    }];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
+    return found;
     }
 void ux_ak_test_notify_open(const char* ident)
     {

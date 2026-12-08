@@ -4111,6 +4111,25 @@ int ux_ios_notify_badge(int n)
     return 1;
     }
 /* Tests: the user opening a notification, as its delegate hears it. */
+/* Tests: whether a notification with this ident is in the notification centre (delivered and not
+ * dismissed): 1 yes, 0 no, -1 no centre. */
+int ux_ios_test_notify_delivered(const char* ident)
+    {
+    id c = ios_notify_center();
+    if (!c)
+        return -1;
+    __block int found = 0;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    NSString* key = [NSString stringWithUTF8String:ident];
+    [c getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification*>* ns) {
+        for (UNNotification* n in ns)
+            if ([n.request.identifier isEqualToString:key])
+                found = 1;
+        dispatch_semaphore_signal(sem);
+    }];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
+    return found;
+    }
 void ux_ios_test_notify_open(const char* ident)
     {
     if (g_notify_opened)
