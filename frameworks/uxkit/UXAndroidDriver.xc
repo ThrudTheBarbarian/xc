@@ -106,6 +106,11 @@ void ux_and_window_invalidate(i32 handle);
 void ux_and_content_geometry(i32 handle, i32* w, i32* h);
 i32 ux_and_native_count(void);
 i32 ux_and_has_control(i32 handle, i32 node);
+void ux_and_acc_control(i32 handle, i32 node, i32 role, u8* label, u8* hint, u8* value);
+void ux_and_acc_begin(i32 handle);
+void ux_and_acc_element(i32 handle, i32 x, i32 y, i32 w, i32 h, i32 role, u8* label, u8* hint, u8* value, u8* roleDesc);
+void ux_and_acc_end(i32 handle);
+void ux_and_acc_announce(i32 handle, u8* text);
 void ux_and_make_button(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title);
 void ux_and_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
 void ux_and_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLabel.setWraps / setTextStyle
@@ -879,6 +884,31 @@ class UXAndroidDriver : Object<UXViewDriver>
         ux_and_window_close(handle);
         }
     // Android windows have no chrome (action bars later)
+    // Accessibility: a native widget's node takes its item; anything else is a virtual view of the
+    // window's draw view.
+    void accSync(i32 handle, pointer items)
+        {
+        Array* a = (Array*)items;
+        ux_and_acc_begin(handle);
+        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+            {
+            UXAccItem* it = (UXAccItem*)a.get(i);
+            if (it.node >= (i32)0 && ux_and_has_control(handle, it.node) != (i32)0)
+                {
+                ux_and_acc_control(handle, it.node, it.role, it.label, it.hint, it.value);
+                }
+            else
+                {
+                ux_and_acc_element(handle, it.x, it.y, it.w, it.h, it.role, it.label != (u8*)0 ? it.label : it.text, it.hint, it.value,
+                                   it.roleDescription);
+                }
+            }
+        ux_and_acc_end(handle);
+        }
+    void accAnnounce(i32 handle, u8* text)
+        {
+        ux_and_acc_announce(handle, text);
+        }
     void windowSetTitle(i32 handle, u8* s)
         {
         }

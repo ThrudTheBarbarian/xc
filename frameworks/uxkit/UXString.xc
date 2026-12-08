@@ -48,6 +48,20 @@ class UXStr
         {
         return UXStr.cat(a, (u8)0, b);
         }
+    // the same bytes (two nulls are the same; a null and a string are not)
+    static bool same(u8* a, u8* b)
+        {
+        if (a == (u8*)0 || b == (u8*)0)
+            {
+            return a == b;
+            }
+        u32 i = (u32)0;
+        while (a[i] != (u8)0 && a[i] == b[i])
+            {
+            i = i + (u32)1;
+            }
+        return a[i] == b[i];
+        }
 
     // A Data's bytes as a C string of its own.  A Data frees its buffer when it goes, so a string
     // built in one and kept (returned, stored in a field, shown in a label) must be copied out.

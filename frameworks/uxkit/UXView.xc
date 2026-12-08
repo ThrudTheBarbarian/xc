@@ -16,6 +16,64 @@
 #import "UXViewTree.xc"
 #import "UXGraphics.xc"
 #import "UXImage.xc"   // UXGLView.snapshot
+#import "UXString.xc"  // UXStr.dup: the accessibility strings are the view's own copies
+
+// ---- accessibility: what a screen reader is told about a view --------------------------------
+// A role says what a view is.  UX_ROLE_AUTO (0): what its kind says (a native button is a button,
+// and a drawn view with a label reads as text).
+#define UX_ROLE_AUTO 0
+#define UX_ROLE_BUTTON 1
+#define UX_ROLE_TEXT 2
+#define UX_ROLE_IMAGE 3
+#define UX_ROLE_HEADING 4
+#define UX_ROLE_ALERT 5   // a warning the user must not miss: read out when it appears or changes
+#define UX_ROLE_GROUP 6
+#define UX_ROLE_CUSTOM 7  // a drawn control of the app's own: its roleDescription says what it is
+
+// One thing a screen reader can land on: a view, or a part of a drawn view (a token, a cell).
+// Frames are in window coordinates, top-down.  node is the view's tree node, or -1 for a part.
+class UXAccItem
+    {
+    i32 node;
+    i32 x;
+    i32 y;
+    i32 w;
+    i32 h;
+    i32 role;
+    u8* label;
+    u8* hint;
+    u8* value;
+    u8* roleDescription; // UX_ROLE_CUSTOM's words ("token"), else 0
+    u8* text;            // the view's accessibilityText: a drawn element's words when it has no label
+    i32 kind;            // the view's UXKind (a part: 0), for a backend that names roles from it
+    bool ownsLabel;      // label was made for the item (a part's words): it goes with the item
+    // A part whose words were built for it: the item frees them.
+    static UXAccItem* withWords(i32 role, u8* words, i32 x, i32 y, i32 w, i32 h)
+        {
+        UXAccItem* it = UXAccItem.make(role, words, x, y, w, h);
+        it.ownsLabel = true;
+        return it;
+        }
+    void dealloc(void)
+        {
+        if (ownsLabel && label != (u8*)0)
+            {
+            free((pointer)label);
+            }
+        }
+    static UXAccItem* make(i32 role, u8* label, i32 x, i32 y, i32 w, i32 h)
+        {
+        UXAccItem* it = new UXAccItem();
+        it.node = (i32)-1;
+        it.role = role;
+        it.label = label;
+        it.x = x;
+        it.y = y;
+        it.w = w;
+        it.h = h;
+        return it;
+        }
+    }
 
 // Raised by setNeedsDisplay, lowered by the run loop after it repaints.
 bool gNeedsDisplay;
@@ -33,6 +91,14 @@ class UXView : UXResponder
     Array* subviews;    // strong: a view owns its children
     i32 autoresizeMask; // springs & struts (UX_ANCHOR_* | UX_FLEX_*); 0 = pinned top-left
     bool ownSurface;    // paints in its own native surface where the backend can make one
+    u8* accLabel;       // accessibility: what it is called (setAccessibilityLabel), 0 = the platform's own
+    u8* accHint;        // ...what using it does
+    u8* accValue;       // ...its value, read after the label
+    u8* accRoleDesc;    // ...UX_ROLE_CUSTOM's description
+    i32 accRole;        // UX_ROLE_*
+    bool accHidden;     // left out of the accessibility tree (decoration)
+    bool accLive;       // read out when it appears or its words change (UX_ROLE_ALERT is live too)
+    u8* accSpoken;      // the words last read out for it, so a change is told once
 
     void init(void)
         {
@@ -237,6 +303,68 @@ class UXView : UXResponder
         {
         owner.setHiddenOf(index, h);
         self.setNeedsDisplay();
+        }
+
+    // ---- accessibility ---------------------------------------------------------------------------
+    // What a screen reader says for the view.  A native control already has its own (a button's
+    // title); these add to it or replace it.  A drawn view is read only when it has a label, a role or
+    // parts (accessibilityItems).  The strings are copied.
+    void setAccessibilityLabel(u8* s)
+        {
+        accLabel = UXView.accCopy(accLabel, s);
+        }
+    void setAccessibilityHint(u8* s)
+        {
+        accHint = UXView.accCopy(accHint, s);
+        }
+    void setAccessibilityValue(u8* s)
+        {
+        accValue = UXView.accCopy(accValue, s);
+        }
+    void setAccessibilityRole(i32 role)
+        {
+        accRole = role;
+        }
+    // UX_ROLE_CUSTOM with the words for it ("security badge")
+    void setAccessibilityRoleDescription(u8* s)
+        {
+        accRoleDesc = UXView.accCopy(accRoleDesc, s);
+        accRole = (i32)UX_ROLE_CUSTOM;
+        }
+    void setAccessibilityHidden(bool h)
+        {
+        accHidden = h;
+        }
+    // A live region: its label and value are read out when it appears and whenever they change.
+    void setAccessibilityLive(bool on)
+        {
+        accLive = on;
+        }
+    bool isAccessibilityLive(void)
+        {
+        return accLive || accRole == (i32)UX_ROLE_ALERT;
+        }
+    u8* accessibilityLabel(void)
+        {
+        return accLabel;
+        }
+    // The words it reads as: its label (a control's title when it has none, UXControl)
+    u8* accessibilityText(void)
+        {
+        return accLabel;
+        }
+    // The parts of a drawn view a screen reader can land on one at a time, in window coordinates
+    // (a token field's chips, a drawn table's cells).  None by default.
+    void accessibilityItems(Array* out)
+        {
+        }
+    static u8* accCopy(u8* old, u8* s)
+        {
+        if (old != (u8*)0)
+            {
+            free((pointer)old);
+            }
+        return s != (u8*)0 ? UXStr.dup(s) : (u8*)0;
         }
 
     bool isEnabled(void)

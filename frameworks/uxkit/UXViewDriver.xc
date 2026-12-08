@@ -241,6 +241,15 @@ protocol UXViewDriver
     // The smallest a window's content may be made by its user (0 x 0: no limit).  Optional: a
     // backend whose windows are not resized by hand (GEM's, a device's) leaves it out.
     optional void windowSetMinSize(i32 handle, i32 w, i32 h);
+    // Accessibility: the window's readable items (an Array of UXAccItem, in tree order) after each
+    // display pass -- a native control's node takes its item's label, hint, value and role, and a
+    // drawn view or a part of one becomes an element of the platform's tree.  accAnnounce reads words
+    // out now (handle 0: whichever window is in front).
+    optional void accSync(i32 handle, pointer items);
+    optional void accAnnounce(i32 handle, u8 * text);
+    // true where nothing is native (the web's canvas): every control is an item, not only those with
+    // accessibility set, so a plain button is still read as one.
+    optional bool accWantsAll(void);
     // Move and resize an open window: (x, y) its top-left on the screen, w x h its CONTENT, as
     // windowCreate takes them.  false where the platform does not let a program place a window.
     optional bool windowSetFrame(i32 handle, i32 x, i32 y, i32 w, i32 h);

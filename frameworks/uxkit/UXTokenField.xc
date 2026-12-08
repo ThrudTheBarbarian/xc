@@ -509,6 +509,47 @@ class UXTokenField : UXView
         }
 
     // ---- inside ----------------------------------------------------------------------------
+    // For a screen reader: each chip, read as its label, what its lock or envelope means, and its badge
+    // ("dave@example.com, will receive this unencrypted"), as a recipient; then the note.
+    void accessibilityItems(Array* out)
+        {
+        UXRect ca = chips.absoluteFrame();
+        for (u32 i = (u32)0; i < tokens.count(); i = i + (u32)1)
+            {
+            UXTokenItem* it = (UXTokenItem*)tokens.get(i);
+            i32 st = self.styleOf(it);
+            u8* words = UXStr.dup(self.labelOf(it));
+            u8* state = (st & (i32)UX_TOKEN_STRUCK) != (i32)0      ? (u8*)"refused by policy"
+                        : (st & (i32)UX_TOKEN_HELD) != (i32)0      ? (u8*)"held until introduced"
+                        : (st & (i32)UX_TOKEN_OPEN_LOCK) != (i32)0 ? (u8*)"will receive this unencrypted"
+                        : (st & (i32)UX_TOKEN_SECURE) != (i32)0    ? (u8*)"encrypted"
+                        : (st & (i32)UX_TOKEN_INVALID) != (i32)0   ? (u8*)"not a valid address"
+                                                                   : (u8*)0;
+            u8* bd = self.badgeOf(it);
+            for (i32 k = (i32)0; k < (i32)2; k = k + (i32)1)
+                {
+                u8* add = k == (i32)0 ? state : bd;
+                if (add != (u8*)0 && add[0] != (u8)0)
+                    {
+                    u8* sep = UXStr.append(words, (u8*)", ");
+                    free((pointer)words);
+                    words = UXStr.append(sep, add);
+                    free((pointer)sep);
+                    }
+                }
+            UXAccItem* ai = UXAccItem.withWords((i32)UX_ROLE_CUSTOM, words, (i32)ca.x + (i32)it.x, (i32)ca.y + (i32)it.y, (i32)it.w,
+                                           (i32)UX_TOKEN_H);
+            ai.roleDescription = (u8*)"recipient";
+            ai.hint = (u8*)"Delete removes it";
+            out.add(ai);
+            }
+        if (note != (String*)0 && note.byteLength() > (u32)0)
+            {
+            out.add(UXAccItem.make((i32)UX_ROLE_TEXT, note.cString(), (i32)ca.x + (i32)noteX, (i32)ca.y + (i32)noteY,
+                                   UXTextLayout.spanWidth(note.cString(), (i32)0, UXTokenField.len(note.cString()), (i32)UX_TOKEN_BADGE),
+                                   (i32)16));
+            }
+        }
     u8* labelOf(UXTokenItem* it)
         {
         callback f u8*(UXTokenField * fld, u8* value) = &delegate.labelForToken;

@@ -1048,9 +1048,55 @@
     if (q.op === 'remove') { clearInterval(h.watch); h.el.remove(); htmls.delete(q.id); return 1; }
     return -1;
   };
+  // ACCESSIBILITY: what the canvas shows, for a screen reader.  Over the canvas, a layer that takes no
+  // pointer input and shows nothing, with an element per readable item at its place (its ARIA role,
+  // label, description and role description); and a live region, read out whenever words are put in it.
+  const accLayers = new Map();   // window -> its layer
+  let accLive = null;
+  const accCanvas = () => document.getElementById('ux-canvas') || document.querySelector('canvas');
+  const acc = (a) => {
+    const cv = accCanvas();
+    if (!cv) return;
+    let layer = accLayers.get(a.win);
+    if (!layer) {
+      layer = document.createElement('div');
+      layer.className = 'ux-a11y';
+      layer.style.cssText = 'position:absolute;pointer-events:none;opacity:0;overflow:hidden;';
+      document.body.appendChild(layer);
+      accLayers.set(a.win, layer);
+    }
+    const r = cv.getBoundingClientRect();
+    layer.style.left = (r.left + window.scrollX + a.ox) + 'px';
+    layer.style.top = (r.top + window.scrollY + a.oy) + 'px';
+    layer.style.width = (r.width - a.ox) + 'px';
+    layer.style.height = (r.height - a.oy) + 'px';
+    layer.textContent = '';
+    for (const it of a.items) {
+      const el = document.createElement('div');
+      el.style.cssText = `position:absolute;left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${it.h}px;`;
+      if (it.role && it.role !== 'text') el.setAttribute('role', it.role);
+      if (it.role === 'heading') el.setAttribute('aria-level', '2');
+      if (it.label) { el.setAttribute('aria-label', it.label); el.textContent = it.label; }
+      if (it.value) el.setAttribute('aria-valuetext', it.value);
+      if (it.desc) el.setAttribute('aria-description', it.desc);
+      if (it.roledesc) el.setAttribute('aria-roledescription', it.roledesc);
+      layer.appendChild(el);
+    }
+  };
+  const announce = (t) => {
+    if (!accLive) {
+      accLive = document.createElement('div');
+      accLive.setAttribute('aria-live', 'assertive');
+      accLive.setAttribute('role', 'status');
+      accLive.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;';
+      document.body.appendChild(accLive);
+    }
+    accLive.textContent = '';                       // the same words twice are read twice
+    setTimeout(() => { accLive.textContent = t; }, 30);
+  };
   globalThis.uxPage = { notify, notifyAsk, menu: build, menuState: state, close, openTitle: show, onPick: null,
                         popup, closePopup, onPopupPick: null, alert, onAlert: null, download, openFile, pickColor,
-                        textView, htmlView };
+                        textView, htmlView, acc, announce };
   // The worker's posts (the loader forwards them here).
   const prev = globalThis.xccOnMessage;
   globalThis.xccOnMessage = (p) => {
@@ -1059,6 +1105,8 @@
     else if (p && p.uxField !== undefined) fieldShow(p.uxField);
     else if (p && p.uxFieldEnd !== undefined) fieldHide(p.uxFieldEnd);
     else if (p && p.uxTitle !== undefined) { document.title = p.uxTitle; }
+    else if (p && p.uxAcc !== undefined) acc(p.uxAcc);
+    else if (p && p.uxAnnounce !== undefined) announce(p.uxAnnounce);
     else if (p && p.uxAppIcon !== undefined) {   // the worker's app icon, as the page's favicon
       const a = p.uxAppIcon, c = document.createElement('canvas');
       c.width = a.w; c.height = a.h;

@@ -107,6 +107,7 @@ static int check(JNIEnv *env, const char *what) {
 static jobject gRoot;                     /* global ref */
 static jobject gWinV[UXA_MAXW];           /* global refs, per-window FrameLayout */
 static jobject gCtl[UXA_MAXW][UXA_MAXN];        /* global refs, per-node widget */
+static jobject gAccDraw[UXA_MAXW];        /* global refs, the window's draw view (accessibility items) */
 /* Native scroll containers (UXScrollView): a ScrollView over a FrameLayout document whose draw view
  * (a UXDrawView with id (handle << 8) | node) paints the scroll view's document subtree.  docX/docY
  * are the document's place in the window's content, in dp (the toolkit's coordinates, unscrolled:
@@ -1220,6 +1221,7 @@ int ux_and_window_create(int x, int y, int w, int h) {
     /* the paint seam: a UXDrawView across the window (id = handle<<8) */
     jobject area = (*env)->NewObject(env, gDrawCls, gDrawInit, gActivity, hh << 8);
     (*env)->CallVoidMethod(env, gWinV[hh], gAddView, area, PX(w), PX(h));
+    gAccDraw[hh] = (*env)->NewGlobalRef(env, area);
     check(env, "window_create");
     gLive++;
     return hh;
@@ -1294,6 +1296,7 @@ void ux_and_window_close(int handle) {
     (*env)->CallVoidMethod(env, gRoot, gRemoveView, gWinV[handle]);
     (*env)->DeleteGlobalRef(env, gWinV[handle]);
     gWinV[handle] = NULL; gContent[handle] = NULL;
+    if (gAccDraw[handle]) { (*env)->DeleteGlobalRef(env, gAccDraw[handle]); gAccDraw[handle] = NULL; }
     for (int n = 0; n < UXA_MAXN; n++) {
         if (gCtl[handle][n]) { (*env)->DeleteGlobalRef(env, gCtl[handle][n]); gCtl[handle][n] = NULL; }
         if (gScroll[handle][n].draw) (*env)->DeleteGlobalRef(env, gScroll[handle][n].draw);
@@ -1623,6 +1626,108 @@ void ux_and_make_label(int handle, int node, int x, int y, int w, int h, const c
 /* A label's wrapping and text style (UXLabel.setWraps / setTextStyle, UX_TEXT_*: 0 body, 1 title,
  * 2 headline, 3 caption): word-wrapped on as many lines as it needs, or one line ending "..."; the
  * Material type scale's size (title 22sp, headline 16sp bold, body 14sp, caption 12sp). */
+/* ── accessibility (UXView.setAccessibility*, UXWindow.syncAccessibility) ─────────────────────────
+ * A native widget takes its item's label (its content description), hint and role (UXBridge
+ * .accControl); the drawn items of a pass go to the window's draw view in one call, as its virtual
+ * views (UXDrawView.accSet).  Frames are dp here, px there. */
+#define UXA_ACC_MAX 256
+static int gAccN;
+static int gAccRect[UXA_ACC_MAX * 5];
+static char *gAccText[UXA_ACC_MAX * 4];
+static char *acc_dup(const char *s) { return s ? strdup(s) : NULL; }
+static jstring acc_js(JNIEnv *env, const char *s) { return s ? (*env)->NewStringUTF(env, s) : NULL; }
+void ux_and_acc_control(int handle, int node, int role, const char *label, const char *hint, const char *value) {
+    (void)value;
+    if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return;
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "accControl", "(Landroid/view/View;Ljava/lang/String;Ljava/lang/String;I)V");
+    jstring jl = acc_js(env, label), jh = acc_js(env, hint);
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, gCtl[handle][node], jl, jh, (jint)role);
+    if (jl) (*env)->DeleteLocalRef(env, jl);
+    if (jh) (*env)->DeleteLocalRef(env, jh);
+    check(env, "acc_control");
+}
+void ux_and_acc_begin(int handle) {
+    (void)handle;
+    for (int i = 0; i < gAccN * 4; i++) { free(gAccText[i]); gAccText[i] = NULL; }
+    gAccN = 0;
+}
+void ux_and_acc_element(int handle, int x, int y, int w, int h, int role, const char *label, const char *hint, const char *value,
+                        const char *roleDesc) {
+    (void)handle;
+    if (gAccN >= UXA_ACC_MAX) return;
+    int *r = &gAccRect[gAccN * 5];
+    r[0] = PX(x); r[1] = PX(y); r[2] = PX(w); r[3] = PX(h); r[4] = role;
+    char **t = &gAccText[gAccN * 4];
+    t[0] = acc_dup(label); t[1] = acc_dup(hint); t[2] = acc_dup(value); t[3] = acc_dup(roleDesc);
+    gAccN++;
+}
+void ux_and_acc_end(int handle) {
+    if (handle < 0 || handle >= UXA_MAXW || !gAccDraw[handle]) return;
+    JNIEnv *env = envNow();
+    jintArray rects = (*env)->NewIntArray(env, gAccN * 5);
+    (*env)->SetIntArrayRegion(env, rects, 0, gAccN * 5, gAccRect);
+    jclass sc = (*env)->FindClass(env, "java/lang/String");
+    jobjectArray texts = (*env)->NewObjectArray(env, gAccN * 4, sc, NULL);
+    for (int i = 0; i < gAccN * 4; i++) {
+        if (!gAccText[i]) continue;
+        jstring s = (*env)->NewStringUTF(env, gAccText[i]);
+        (*env)->SetObjectArrayElement(env, texts, i, s);
+        (*env)->DeleteLocalRef(env, s);
+    }
+    jmethodID m = (*env)->GetMethodID(env, gDrawCls, "accSet", "([I[Ljava/lang/String;)V");
+    (*env)->CallVoidMethod(env, gAccDraw[handle], m, rects, texts);
+    (*env)->DeleteLocalRef(env, rects);
+    (*env)->DeleteLocalRef(env, texts);
+    check(env, "acc_end");
+}
+void ux_and_acc_announce(int handle, const char *text) {
+    if (!text) return;
+    int h = handle;
+    if (h <= 0 || h >= UXA_MAXW || !gAccDraw[h])
+        for (h = 1; h < UXA_MAXW && !gAccDraw[h]; h++) {}
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "accAnnounce", "(Landroid/view/View;Ljava/lang/String;)V");
+    jstring jt = (*env)->NewStringUTF(env, text);
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, h < UXA_MAXW ? gAccDraw[h] : NULL, jt);
+    (*env)->DeleteLocalRef(env, jt);
+    check(env, "acc_announce");
+}
+/* Read-backs for a gate, as the platform builds the nodes a screen reader is given. */
+static int acc_out(JNIEnv *env, jstring s, char *out, int cap) {
+    if (cap > 0) out[0] = 0;
+    if (!s) return 0;
+    const char *c = (*env)->GetStringUTFChars(env, s, NULL);
+    snprintf(out, (size_t)cap, "%s", c);
+    (*env)->ReleaseStringUTFChars(env, s, c);
+    (*env)->DeleteLocalRef(env, s);
+    return 1;
+}
+int ux_and_test_acc_control(int handle, int node, char *out, int cap) {
+    if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) { if (cap > 0) out[0] = 0; return 0; }
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "accDescribe", "(Landroid/view/View;)Ljava/lang/String;");
+    return acc_out(env, (jstring)(*env)->CallStaticObjectMethod(env, gBridgeCls, m, gCtl[handle][node]), out, cap);
+}
+int ux_and_test_acc_count(int handle) {
+    if (handle < 0 || handle >= UXA_MAXW || !gAccDraw[handle]) return -1;
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "accCount", "(Landroid/view/View;)I");
+    return (*env)->CallStaticIntMethod(env, gBridgeCls, m, gAccDraw[handle]);
+}
+int ux_and_test_acc_item(int handle, int k, char *out, int cap) {
+    if (handle < 0 || handle >= UXA_MAXW || !gAccDraw[handle]) { if (cap > 0) out[0] = 0; return 0; }
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "accItem", "(Landroid/view/View;I)Ljava/lang/String;");
+    return acc_out(env, (jstring)(*env)->CallStaticObjectMethod(env, gBridgeCls, m, gAccDraw[handle], (jint)k), out, cap);
+}
+int ux_and_test_acc_said(char *out, int cap) {
+    JNIEnv *env = envNow();
+    jmethodID ml = (*env)->GetStaticMethodID(env, gBridgeCls, "accLast", "()Ljava/lang/String;");
+    acc_out(env, (jstring)(*env)->CallStaticObjectMethod(env, gBridgeCls, ml), out, cap);
+    jmethodID mc = (*env)->GetStaticMethodID(env, gBridgeCls, "accSaid", "()I");
+    return (*env)->CallStaticIntMethod(env, gBridgeCls, mc);
+}
 void ux_and_set_label_style(int handle, int node, int wraps, int style) {
     if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return;
     int want = ((wraps ? 1 : 0) << 4 | (style & 15)) + 1;

@@ -61,6 +61,11 @@ void ux_gtk_content_geometry(i32 handle, i32* w, i32* h);
 i32 ux_gtk_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
 i32 ux_gtk_native_count(void);
 i32 ux_gtk_has_control(i32 handle, i32 node);
+void ux_gtk_acc_control(i32 handle, i32 node, u8* label, u8* hint, u8* value);
+void ux_gtk_acc_begin(i32 handle);
+void ux_gtk_acc_element(i32 handle, i32 x, i32 y, i32 w, i32 h, i32 role, u8* label, u8* hint, u8* value);
+void ux_gtk_acc_end(i32 handle);
+void ux_gtk_acc_announce(i32 handle, u8* text);
 void ux_gtk_make_button(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title);
 // The native table (GtkColumnView), fed by the peer UXTableView through these hooks.
 void ux_gtk_set_table_hooks(pointer rows, pointer cell, pointer cols, pointer title, pointer width, pointer multi, pointer selset);
@@ -1378,6 +1383,30 @@ class UXGtkDriver : Object<UXViewDriver>
     // UIKit autoresizing masks later
     void structSetAutoresize(pointer h, i32 i, i32 mask)
         {
+        }
+    // Accessibility: a native widget's node takes its item; anything else is an invisible accessible
+    // label at its frame.
+    void accSync(i32 handle, pointer items)
+        {
+        Array* a = (Array*)items;
+        ux_gtk_acc_begin(handle);
+        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+            {
+            UXAccItem* it = (UXAccItem*)a.get(i);
+            if (it.node >= (i32)0 && ux_gtk_has_control(handle, it.node) != (i32)0)
+                {
+                ux_gtk_acc_control(handle, it.node, it.label, it.hint, it.value);
+                }
+            else
+                {
+                ux_gtk_acc_element(handle, it.x, it.y, it.w, it.h, it.role, it.label != (u8*)0 ? it.label : it.text, it.hint, it.value);
+                }
+            }
+        ux_gtk_acc_end(handle);
+        }
+    void accAnnounce(i32 handle, u8* text)
+        {
+        ux_gtk_acc_announce(handle, text);
         }
     void windowSetMinSize(i32 handle, i32 w, i32 h)
         {

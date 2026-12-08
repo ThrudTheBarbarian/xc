@@ -476,6 +476,7 @@ class UXWindow : UXResponder
         hasDamage = true;                            // ux_window_draw reads it back
         gDriver.realizeTree(handle, tree.objects()); // sync native control widgets (AppKit) — e.g.
                                                      // a setText from a menu action reaches the field
+        self.syncAccessibility();
         gDriver.windowInvalidateRect(handle, (i32)d.x, (i32)d.y, (i32)d.w, (i32)d.h);
         hasDamage = false;
         }
@@ -486,8 +487,116 @@ class UXWindow : UXResponder
         {
         tree.takeDirty();                            // subsumed by a full repaint
         gDriver.realizeTree(handle, tree.objects()); // sync any native control widgets (AppKit)
+        self.syncAccessibility();
         gDriver.windowInvalidate(handle);
         }
+
+    // ---- accessibility ------------------------------------------------------------------------------
+    bool accAll; // this pass collects every control (UXViewDriver.accWantsAll)
+    // After each display pass: the readable items to the backend, and a live region whose words
+    // changed (or that has just appeared) read out.  Free where the backend has no accessibility.
+    void syncAccessibility(void)
+        {
+        callback sync void(i32 handle, pointer items) = &gDriver.accSync;
+        callback say void(i32 handle, u8* text) = &gDriver.accAnnounce;
+        if ((!sync && !say) || contentView == (UXView*)0 || handle == (i32)0)
+            {
+            return;
+            }
+        Array* items = new Array();
+        callback all bool(void) = &gDriver.accWantsAll;
+        accAll = false;
+        if (all)
+            {
+            accAll = all();
+            }
+        self.accCollect(contentView, items, sync ? true : false);
+        if (sync)
+            {
+            sync(handle, (pointer)items);
+            }
+        }
+    void accCollect(UXView* v, Array* items, bool collect)
+        {
+        if (v.isHidden() || v.accHidden)
+            {
+            self.accForget(v); // shown again later, a live region is read out again
+            return;
+            }
+        i32 vk = (i32)v.kind();
+        bool control = vk == (i32)UXKindButton || vk == (i32)UXKindLabel || vk == (i32)UXKindField || vk == (i32)UXKindCheckbox ||
+                       vk == (i32)UXKindRadio || vk == (i32)UXKindPopup;
+        if (collect && (v.accLabel != (u8*)0 || v.accRole != (i32)UX_ROLE_AUTO || v.accHint != (u8*)0 || v.accValue != (u8*)0 ||
+                        (accAll && control && v.accessibilityText() != (u8*)0)))
+            {
+            UXRect f = v.absoluteFrame();
+            UXAccItem* it = UXAccItem.make(v.accRole, v.accLabel, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
+            it.node = (i32)v.index;
+            it.hint = v.accHint;
+            it.value = v.accValue;
+            it.roleDescription = v.accRoleDesc;
+            it.text = v.accessibilityText();
+            it.kind = vk;
+            items.add(it);
+            }
+        if (collect)
+            {
+            v.accessibilityItems(items);
+            }
+        if (v.isAccessibilityLive())
+            {
+            u8* words = v.accessibilityText();
+            u8* said = UXWindow.accJoin(words, v.accValue);
+            if (said != (u8*)0 && (v.accSpoken == (u8*)0 || !UXStr.same(said, v.accSpoken)))
+                {
+                v.accSpoken = UXView.accCopy(v.accSpoken, said);
+                callback say void(i32 handle, u8* text) = &gDriver.accAnnounce;
+                if (say)
+                    {
+                    say(handle, said);
+                    }
+                }
+            free((pointer)said);
+            }
+        for (u32 i = (u32)0; i < v.subviews.count(); i = i + (u32)1)
+            {
+            self.accCollect((UXView*)v.subviews.get(i), items, collect);
+            }
+        }
+    void accForget(UXView* v)
+        {
+        if (v.accSpoken != (u8*)0)
+            {
+            v.accSpoken = UXView.accCopy(v.accSpoken, (u8*)0);
+            }
+        for (u32 i = (u32)0; i < v.subviews.count(); i = i + (u32)1)
+            {
+            self.accForget((UXView*)v.subviews.get(i));
+            }
+        }
+    // "label, value" (either may be missing): a new string, or 0 for none; the caller frees it
+    static u8* accJoin(u8* a, u8* b)
+        {
+        bool ha = a != (u8*)0 && a[0] != (u8)0;
+        bool hb = b != (u8*)0 && b[0] != (u8)0;
+        if (!ha && !hb)
+            {
+            return (u8*)0;
+            }
+        if (!hb)
+            {
+            return UXStr.dup(a);
+            }
+        if (!ha)
+            {
+            return UXStr.dup(b);
+            }
+        u8* ab = UXStr.append(a, (u8*)", ");
+        u8* out = UXStr.append(ab, b);
+        free((pointer)ab);
+        return out;
+        }
+
 
     // Raise this window to the front and give it focus (a Windows-menu pick).
     void orderFront(void)
@@ -858,5 +967,18 @@ class UXWindow : UXResponder
         gUXPressLive = false;
         gUXDragDX = (i32)0;
         gUXDragDY = (i32)0;
+        }
+    }
+
+// Read words out now, as the platform's screen reader does for an announcement ("Message sent").
+class UXAccessibility
+    {
+    static void announce(u8* text)
+        {
+        callback say void(i32 handle, u8* text) = &gDriver.accAnnounce;
+        if (say && text != (u8*)0)
+            {
+            say((i32)0, text);
+            }
         }
     }

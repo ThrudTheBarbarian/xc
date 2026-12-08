@@ -1705,6 +1705,138 @@ int ux_gtk_has_control(int handle, int node)
     {
     return gCtl[handle][node] != NULL;
     }
+
+/* ── accessibility (UXView.setAccessibility*, UXWindow.syncAccessibility) ─────────────────────────
+ * A native widget takes its item's label and description as accessible properties.  A drawn view or
+ * a part of one is an invisible label (no pointer input) at its frame, made with the item's
+ * accessible role; they are made again on every sync.  Announcements are GTK's own. */
+static GPtrArray* gAccW[UXGTK_MAXW];
+static char* gAccSaid;
+static int gAccSaidN;
+static GtkAccessibleRole gtk_acc_role(int role)
+    {
+    switch (role)
+        {
+        case 1: return GTK_ACCESSIBLE_ROLE_BUTTON;
+        case 3: return GTK_ACCESSIBLE_ROLE_IMG;
+        case 4: return GTK_ACCESSIBLE_ROLE_HEADING;
+        case 5: return GTK_ACCESSIBLE_ROLE_ALERT;
+        case 6: case 7: return GTK_ACCESSIBLE_ROLE_GROUP;
+        default: return GTK_ACCESSIBLE_ROLE_LABEL;
+        }
+    }
+void ux_gtk_acc_control(int handle, int node, const char* label, const char* hint, const char* value)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node])
+        return;
+    GtkAccessible* a = GTK_ACCESSIBLE(gCtl[handle][node]);
+    if (label)
+        gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
+    if (hint)
+        gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, hint, -1);
+    if (value)
+        gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT, value, -1);
+    }
+void ux_gtk_acc_begin(int handle)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || !gFix[handle])
+        return;
+    if (!gAccW[handle])
+        gAccW[handle] = g_ptr_array_new();
+    for (guint i = 0; i < gAccW[handle]->len; i++)
+        gtk_fixed_remove(gFix[handle], GTK_WIDGET(g_ptr_array_index(gAccW[handle], i)));
+    g_ptr_array_set_size(gAccW[handle], 0);
+    }
+void ux_gtk_acc_element(int handle, int x, int y, int w, int h, int role, const char* label, const char* hint, const char* value)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || !gFix[handle] || !gAccW[handle])
+        return;
+    GtkWidget* e = g_object_new(GTK_TYPE_LABEL, "accessible-role", gtk_acc_role(role), NULL);
+    gtk_widget_set_opacity(e, 0.0);
+    gtk_widget_set_can_target(e, FALSE);
+    gtk_widget_set_size_request(e, w > 0 ? w : 1, h > 0 ? h : 1);
+    GtkAccessible* a = GTK_ACCESSIBLE(e);
+    if (label)
+        gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
+    if (hint)
+        gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, hint, -1);
+    if (value)
+        gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT, value, -1);
+    if (role == 4)
+        gtk_accessible_update_property(a, GTK_ACCESSIBLE_PROPERTY_LEVEL, 2, -1);
+    g_object_set_data_full(G_OBJECT(e), "ux-acc-label", g_strdup(label ? label : ""), g_free);
+    g_object_set_data(G_OBJECT(e), "ux-acc-role", GINT_TO_POINTER(role));
+    gtk_fixed_put(gFix[handle], e, x, y);
+    g_ptr_array_add(gAccW[handle], e);
+    }
+void ux_gtk_acc_end(int handle)
+    {
+    (void)handle;
+    }
+void ux_gtk_acc_announce(int handle, const char* text)
+    {
+    if (!text)
+        return;
+    g_free(gAccSaid);
+    gAccSaid = g_strdup(text);
+    gAccSaidN++;
+    int h = handle;
+    if (h <= 0 || h >= UXGTK_MAXW || !gWin[h])
+        for (h = 1; h < UXGTK_MAXW && !gWin[h]; h++) {}
+    if (h < UXGTK_MAXW && gWin[h])
+        gtk_accessible_announce(GTK_ACCESSIBLE(gWin[h]), text, GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
+    }
+/* Read-backs for a gate, checked against the accessible object itself (GTK's test checks): 1 when a
+ * native widget's label (and description, when given) are what is expected. */
+int ux_gtk_test_acc_control(int handle, int node, const char* label, const char* hint)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node])
+        return 0;
+    GtkAccessible* a = GTK_ACCESSIBLE(gCtl[handle][node]);
+    char* e1 = gtk_test_accessible_check_property(a, GTK_ACCESSIBLE_PROPERTY_LABEL, label);
+    char* e2 = hint ? gtk_test_accessible_check_property(a, GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, hint) : NULL;
+    int ok = !e1 && !e2;
+    g_free(e1);
+    g_free(e2);
+    return ok;
+    }
+int ux_gtk_test_acc_count(int handle)
+    {
+    return handle > 0 && handle < UXGTK_MAXW && gAccW[handle] ? (int)gAccW[handle]->len : -1;
+    }
+/* the i-th drawn item as "role|label|x,y,w,h|ok": role the accessible role GTK reports (a heading 'h',
+ * an alert 'a', a label 'l', a button 'b', a group 'g'), ok when its accessible label is its label */
+int ux_gtk_test_acc_item(int handle, int i, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (handle <= 0 || handle >= UXGTK_MAXW || !gAccW[handle] || i < 0 || i >= (int)gAccW[handle]->len)
+        return 0;
+    GtkWidget* e = GTK_WIDGET(g_ptr_array_index(gAccW[handle], (guint)i));
+    GtkAccessibleRole r = gtk_accessible_get_accessible_role(GTK_ACCESSIBLE(e));
+    char rc = r == GTK_ACCESSIBLE_ROLE_HEADING ? 'h' : r == GTK_ACCESSIBLE_ROLE_ALERT ? 'a' : r == GTK_ACCESSIBLE_ROLE_BUTTON ? 'b'
+            : r == GTK_ACCESSIBLE_ROLE_GROUP ? 'g' : r == GTK_ACCESSIBLE_ROLE_LABEL ? 'l' : '?';
+    const char* label = g_object_get_data(G_OBJECT(e), "ux-acc-label");
+    char* err = gtk_test_accessible_check_property(GTK_ACCESSIBLE(e), GTK_ACCESSIBLE_PROPERTY_LABEL, label ? label : "");
+    /* the place the fixed holds it at (its transform: the position call reads 0 before a layout) */
+    float fx = 0, fy = 0;
+    GskTransform* t = gtk_fixed_get_child_transform(gFix[handle], e);
+    if (t)
+        gsk_transform_to_translate(t, &fx, &fy);
+    int w = 0, h = 0;
+    gtk_widget_get_size_request(e, &w, &h);
+    snprintf(out, (size_t)cap, "%c|%s|%d,%d,%d,%d|%s", rc, label ? label : "", (int)fx, (int)fy, w, h, err ? "MISMATCH" : "ok");
+    g_free(err);
+    return 1;
+    }
+int ux_gtk_test_acc_said(char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (gAccSaid)
+        snprintf(out, (size_t)cap, "%s", gAccSaid);
+    return gAccSaidN;
+    }
 void ux_gtk_set_control_frame(int handle, int node, int x, int y, int w, int h)
     {
     GtkWidget* c = gCtl[handle][node];

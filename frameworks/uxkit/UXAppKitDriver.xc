@@ -132,6 +132,11 @@ void ux_ak_textview_set_typing(i32 handle, i32 node, i32 flags, i32 colour, i32 
 void ux_ak_textview_focus(i32 handle, i32 node);
 void ux_ak_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, i32 sel, i32 size, i32 mono);
 void ux_ak_window_set_min_size(i32 handle, i32 w, i32 h);
+void ux_ak_acc_control(i32 handle, i32 node, i32 role, u8* label, u8* hint, u8* value, u8* roleDesc);
+void ux_ak_acc_begin(i32 handle);
+void ux_ak_acc_element(i32 handle, i32 x, i32 y, i32 w, i32 h, i32 role, u8* label, u8* hint, u8* value, u8* roleDesc);
+void ux_ak_acc_end(i32 handle);
+void ux_ak_acc_announce(i32 handle, u8* text);
 i32 ux_ak_window_set_frame(i32 handle, i32 x, i32 y, i32 w, i32 h);     // register the toolkit event forwarder
 void ux_ak_set_turn_hook(pointer fn, i32 ms); // the frame clock: the display link, or a timer for a slow tick
 void ux_ak_set_posted_hook(pointer fn); // posted work: fn runs on the main queue after a wake
@@ -1629,6 +1634,30 @@ class UXAppKitDriver : Object<UXViewDriver>
     // mask measures against the window, not the pane a control sits in -- a table in a right-hand
     // column stretched by the whole window's growth instead of moving with its column.  The
     // resize reflows the tree and realizeTree puts each native control at its new frame.
+    // Accessibility: a native control's node takes its item itself; anything else is an element.
+    void accSync(i32 handle, pointer items)
+        {
+        Array* a = (Array*)items;
+        ux_ak_acc_begin(handle);
+        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+            {
+            UXAccItem* it = (UXAccItem*)a.get(i);
+            if (it.node >= (i32)0 && ux_ak_has_control(handle, it.node) != (i32)0)
+                {
+                ux_ak_acc_control(handle, it.node, it.role, it.label, it.hint, it.value, it.roleDescription);
+                }
+            else
+                {
+                ux_ak_acc_element(handle, it.x, it.y, it.w, it.h, it.role, it.label != (u8*)0 ? it.label : it.text, it.hint, it.value,
+                                  it.roleDescription);
+                }
+            }
+        ux_ak_acc_end(handle);
+        }
+    void accAnnounce(i32 handle, u8* text)
+        {
+        ux_ak_acc_announce(handle, text);
+        }
     void windowSetMinSize(i32 handle, i32 w, i32 h)
         {
         ux_ak_window_set_min_size(handle, w, h);

@@ -120,6 +120,11 @@ void ux_ios_window_invalidate(i32 handle);
 void ux_ios_content_geometry(i32 handle, i32* w, i32* h);
 i32 ux_ios_native_count(void);
 i32 ux_ios_has_control(i32 handle, i32 node);
+void ux_ios_acc_control(i32 handle, i32 node, i32 role, u8* label, u8* hint, u8* value);
+void ux_ios_acc_begin(i32 handle);
+void ux_ios_acc_element(i32 handle, i32 x, i32 y, i32 w, i32 h, i32 role, u8* label, u8* hint, u8* value);
+void ux_ios_acc_end(i32 handle);
+void ux_ios_acc_announce(u8* text);
 void ux_ios_make_button(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title);
 void ux_ios_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
 void ux_ios_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLabel.setWraps / setTextStyle
@@ -935,6 +940,29 @@ class UXIosDriver : Object<UXViewDriver>
         ux_ios_window_make_sheet(handle, parent, style);
         }
     // iOS windows have no chrome title (nav bars later)
+    // Accessibility: a native control's node takes its item; anything else is an element of the window.
+    void accSync(i32 handle, pointer items)
+        {
+        Array* a = (Array*)items;
+        ux_ios_acc_begin(handle);
+        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+            {
+            UXAccItem* it = (UXAccItem*)a.get(i);
+            if (it.node >= (i32)0 && ux_ios_has_control(handle, it.node) != (i32)0)
+                {
+                ux_ios_acc_control(handle, it.node, it.role, it.label, it.hint, it.value);
+                }
+            else
+                {
+                ux_ios_acc_element(handle, it.x, it.y, it.w, it.h, it.role, it.label != (u8*)0 ? it.label : it.text, it.hint, it.value);
+                }
+            }
+        ux_ios_acc_end(handle);
+        }
+    void accAnnounce(i32 handle, u8* text)
+        {
+        ux_ios_acc_announce(text);
+        }
     void windowSetTitle(i32 handle, u8* s)
         {
         }

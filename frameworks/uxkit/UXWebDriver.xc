@@ -311,6 +311,122 @@ class UXWebDriver : Object<UXViewDriver>
         }
     // the window's region of the canvas composed as the page shows it, GL views under the 2-D layer;
     // a repaint still pending for the window is made first, as the next frame would show it
+    // ---- accessibility: an ARIA layer over the canvas (ux_web_page.js), a live region for announcements
+    bool accWantsAll(void)
+        {
+        return true; // nothing is native here: a plain button is read only if it is listed
+        }
+    void accSync(i32 handle, pointer items)
+        {
+        Array* a = (Array*)items;
+        u8* j = UXStr.dup((u8*)"[");
+        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+            {
+            UXAccItem* it = (UXAccItem*)a.get(i);
+            u8* role = UXWebDriver.ariaRole(it);
+            u8* words = it.label != (u8*)0 ? it.label : it.text;
+            u8* e = UXStr.dup(i == (u32)0 ? (u8*)"{" : (u8*)",{");
+            e = UXWebDriver.jnum(e, (u8*)"\"x\":", it.x);
+            e = UXWebDriver.jnum(e, (u8*)",\"y\":", it.y);
+            e = UXWebDriver.jnum(e, (u8*)",\"w\":", it.w);
+            e = UXWebDriver.jnum(e, (u8*)",\"h\":", it.h);
+            e = UXWebDriver.jstr(e, (u8*)",\"role\":", role);
+            e = UXWebDriver.jstr(e, (u8*)",\"label\":", words);
+            e = UXWebDriver.jstr(e, (u8*)",\"desc\":", it.hint);
+            e = UXWebDriver.jstr(e, (u8*)",\"value\":", it.value);
+            e = UXWebDriver.jstr(e, (u8*)",\"roledesc\":", it.role == (i32)UX_ROLE_ALERT && it.roleDescription == (u8*)0 ? (u8*)0 : it.roleDescription);
+            u8* closed = UXStr.append(e, (u8*)"}");
+            free((pointer)e);
+            u8* nj = UXStr.append(j, closed);
+            free((pointer)j);
+            free((pointer)closed);
+            j = nj;
+            }
+        u8* done = UXStr.append(j, (u8*)"]");
+        free((pointer)j);
+        ux_web_acc(handle, gWebWinX[handle], gWebWinY[handle], done);
+        free((pointer)done);
+        }
+    void accAnnounce(i32 handle, u8* text)
+        {
+        ux_web_announce(text);
+        }
+    // The ARIA role for an item: its UX_ROLE_, else what its kind is.
+    static u8* ariaRole(UXAccItem* it)
+        {
+        i32 r = it.role;
+        if (r == (i32)UX_ROLE_BUTTON) { return (u8*)"button"; }
+        if (r == (i32)UX_ROLE_TEXT) { return (u8*)"text"; }
+        if (r == (i32)UX_ROLE_IMAGE) { return (u8*)"img"; }
+        if (r == (i32)UX_ROLE_HEADING) { return (u8*)"heading"; }
+        if (r == (i32)UX_ROLE_ALERT) { return (u8*)"alert"; }
+        if (r == (i32)UX_ROLE_GROUP || r == (i32)UX_ROLE_CUSTOM) { return (u8*)"group"; }
+        i32 k = it.kind;
+        if (k == (i32)UXKindButton) { return (u8*)"button"; }
+        if (k == (i32)UXKindCheckbox) { return (u8*)"checkbox"; }
+        if (k == (i32)UXKindRadio) { return (u8*)"radio"; }
+        if (k == (i32)UXKindField) { return (u8*)"textbox"; }
+        if (k == (i32)UXKindPopup) { return (u8*)"combobox"; }
+        return (u8*)"text";
+        }
+    // e + key + the number (e is freed)
+    static u8* jnum(u8* e, u8* key, i32 v)
+        {
+        u8* n = UXStr.fromInt(v);
+        u8* a = UXStr.append(e, key);
+        u8* b = UXStr.append(a, n);
+        free((pointer)e);
+        free((pointer)a);
+        free((pointer)n);
+        return b;
+        }
+    // e + key + the string as JSON (null for none; quotes, backslashes and controls escaped; e is freed)
+    static u8* jstr(u8* e, u8* key, u8* s)
+        {
+        u8* a = UXStr.append(e, key);
+        free((pointer)e);
+        if (s == (u8*)0)
+            {
+            u8* b = UXStr.append(a, (u8*)"null");
+            free((pointer)a);
+            return b;
+            }
+        i32 n = (i32)0;
+        while (s[n] != (u8)0)
+            {
+            n = n + (i32)1;
+            }
+        u8* q = (u8*)malloc((u32)(n * 6 + 3));
+        i32 o = (i32)0;
+        q[o] = (u8)34;
+        o = o + (i32)1;
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            u8 c = s[i];
+            if (c == (u8)34 || c == (u8)92)
+                {
+                q[o] = (u8)92;
+                q[o + (i32)1] = c;
+                o = o + (i32)2;
+                }
+            else if (c < (u8)32)
+                {
+                q[o] = (u8)32; // a control character reads as a space
+                o = o + (i32)1;
+                }
+            else
+                {
+                q[o] = c;
+                o = o + (i32)1;
+                }
+            }
+        q[o] = (u8)34;
+        q[o + (i32)1] = (u8)0;
+        u8* b = UXStr.append(a, q);
+        free((pointer)a);
+        free((pointer)q);
+        return b;
+        }
     i32 windowSnapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out)
         {
         self.webPresent(handle);

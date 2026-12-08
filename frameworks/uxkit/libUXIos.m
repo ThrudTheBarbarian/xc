@@ -592,6 +592,127 @@ static void wireValue(UIControl* c, int handle, int node)
         forControlEvents:UIControlEventValueChanged];
     }
 
+// ── accessibility (UXView.setAccessibility*, UXWindow.syncAccessibility) ───────────────────────────
+// A native control takes its item's label, hint, value and traits itself; a drawn view or a part of
+// one is a UIAccessibilityElement of the window's container at its frame.  The container's elements:
+// its native controls, then those.
+static NSMutableArray* gAccEls[UXIOS_MAXW];
+static NSString* gAccLastSaid;
+static int gAccSaidCount;
+static UIAccessibilityTraits ios_acc_traits(int role)
+    {
+    switch (role)
+        {
+        case 1: return UIAccessibilityTraitButton;
+        case 2: return UIAccessibilityTraitStaticText;
+        case 3: return UIAccessibilityTraitImage;
+        case 4: return UIAccessibilityTraitHeader;
+        case 5: return UIAccessibilityTraitStaticText | UIAccessibilityTraitUpdatesFrequently;
+        default: return UIAccessibilityTraitNone;
+        }
+    }
+void ux_ios_acc_control(int handle, int node, int role, const char* label, const char* hint, const char* value)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || !gCtl[handle][node])
+        return;
+    UIView* v = gCtl[handle][node];
+    if (label)
+        v.accessibilityLabel = [NSString stringWithUTF8String:label];
+    if (hint)
+        v.accessibilityHint = [NSString stringWithUTF8String:hint];
+    if (value)
+        v.accessibilityValue = [NSString stringWithUTF8String:value];
+    if (role != 0)
+        v.accessibilityTraits = ios_acc_traits(role);
+    }
+void ux_ios_acc_begin(int handle)
+    {
+    if (handle > 0 && handle < UXIOS_MAXW)
+        gAccEls[handle] = [NSMutableArray array];
+    }
+void ux_ios_acc_element(int handle, int x, int y, int w, int h, int role, const char* label, const char* hint, const char* value)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || !gWin[handle] || !gAccEls[handle])
+        return;
+    UIAccessibilityElement* e = [[UIAccessibilityElement alloc] initWithAccessibilityContainer:gWin[handle]];
+    e.accessibilityFrameInContainerSpace = CGRectMake(x, y, w, h);
+    e.isAccessibilityElement = YES;
+    e.accessibilityLabel = label ? [NSString stringWithUTF8String:label] : nil;
+    e.accessibilityHint = hint ? [NSString stringWithUTF8String:hint] : nil;
+    e.accessibilityValue = value ? [NSString stringWithUTF8String:value] : nil;
+    e.accessibilityTraits = ios_acc_traits(role ? role : 2);
+    [gAccEls[handle] addObject:e];
+    }
+void ux_ios_acc_end(int handle)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || !gWin[handle] || !gAccEls[handle])
+        return;
+    NSMutableArray* all = [NSMutableArray array];
+    for (int n = 0; n < UXIOS_MAXN; n++)
+        if (gCtl[handle][n] && !gCtl[handle][n].hidden)
+            [all addObject:gCtl[handle][n]];
+    [all addObjectsFromArray:gAccEls[handle]];
+    gWin[handle].accessibilityElements = all;
+    }
+void ux_ios_acc_announce(const char* text)
+    {
+    if (!text)
+        return;
+    gAccLastSaid = [NSString stringWithUTF8String:text];
+    gAccSaidCount++;
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, gAccLastSaid);
+    }
+// For tests: a native control as "traits|label|hint|value"; the drawn elements (how many, the i-th as
+// "traits|label|value|x,y,w,h"); the announcements so far, the last one's words into out.
+int ux_ios_test_acc_control(int handle, int node, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || !gCtl[handle][node])
+        return 0;
+    UIView* v = gCtl[handle][node];
+    snprintf(out, (size_t)cap, "%llu|%s|%s|%s", (unsigned long long)v.accessibilityTraits, v.accessibilityLabel.UTF8String ?: "",
+             v.accessibilityHint.UTF8String ?: "", v.accessibilityValue.UTF8String ?: "");
+    return 1;
+    }
+int ux_ios_test_acc_elements(int handle)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || !gWin[handle])
+        return -1;
+    int n = 0;
+    for (id k in gWin[handle].accessibilityElements)
+        if ([k isKindOfClass:[UIAccessibilityElement class]])
+            n++;
+    return n;
+    }
+int ux_ios_test_acc_element(int handle, int i, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (handle <= 0 || handle >= UXIOS_MAXW || !gWin[handle])
+        return 0;
+    int n = 0;
+    for (id k in gWin[handle].accessibilityElements)
+        {
+        if (![k isKindOfClass:[UIAccessibilityElement class]] || n++ != i)
+            continue;
+        UIAccessibilityElement* e = k;
+        CGRect f = e.accessibilityFrameInContainerSpace;
+        snprintf(out, (size_t)cap, "%llu|%s|%s|%d,%d,%d,%d", (unsigned long long)e.accessibilityTraits, e.accessibilityLabel.UTF8String ?: "",
+                 e.accessibilityValue.UTF8String ?: "", (int)f.origin.x, (int)f.origin.y, (int)f.size.width, (int)f.size.height);
+        return 1;
+        }
+    return 0;
+    }
+int ux_ios_test_acc_said(char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (gAccLastSaid)
+        snprintf(out, (size_t)cap, "%s", gAccLastSaid.UTF8String);
+    return gAccSaidCount;
+    }
+
 // ── native controls (buttons + labels tonight; the rest follow the mac list) ─
 int ux_ios_has_control(int handle, int node)
     {

@@ -3542,6 +3542,158 @@ static id ak_button_target(void)
     return g_button_target;
     }
 
+/* ── accessibility (UXView.setAccessibility*, UXWindow.syncAccessibility) ───────────────────────────
+ * A native control takes its item's label, help, value and role itself.  A drawn view, or a part of
+ * one, is an NSAccessibilityElement child of the window's content view at its frame; on every sync
+ * the content view's children are its native subviews and these elements. */
+static NSMutableArray* g_accEls[UX_MAXW];  /* the elements being built, then shown */
+static NSString* g_accLastSaid;
+static int g_accSaidCount;
+static NSString* ak_acc_role(int role, int drawnWithLabel)
+    {
+    switch (role)
+        {
+        case 1: return NSAccessibilityButtonRole;
+        case 2: return NSAccessibilityStaticTextRole;
+        case 3: return NSAccessibilityImageRole;
+        case 4: return @"AXHeading";
+        case 5: case 6: case 7: return NSAccessibilityGroupRole;
+        default: return drawnWithLabel ? NSAccessibilityStaticTextRole : nil;
+        }
+    }
+static NSString* ak_acc_str(const char* s)
+    {
+    return s ? ak_ns(s) : nil;
+    }
+void ux_ak_acc_control(int handle, int node, int role, const char* label, const char* hint, const char* value, const char* roleDesc)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || !g_ctl[handle][node])
+        return;
+    NSView* v = g_ctl[handle][node];
+    if (label)
+        [v setAccessibilityLabel:ak_ns(label)];
+    if (hint)
+        [v setAccessibilityHelp:ak_ns(hint)];
+    if (value)
+        [v setAccessibilityValue:ak_ns(value)];
+    NSString* r = ak_acc_role(role, 0);
+    if (r)
+        [v setAccessibilityRole:r];
+    if (roleDesc)
+        [v setAccessibilityRoleDescription:ak_ns(roleDesc)];
+    else if (role == 5)
+        [v setAccessibilityRoleDescription:@"alert"];
+    }
+void ux_ak_acc_begin(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW)
+        return;
+    g_accEls[handle] = [NSMutableArray array];
+    }
+void ux_ak_acc_element(int handle, int x, int y, int w, int h, int role, const char* label, const char* hint, const char* value,
+                       const char* roleDesc)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_view[handle] || !g_accEls[handle])
+        return;
+    NSView* host = g_view[handle];
+    NSAccessibilityElement* e = [[NSAccessibilityElement alloc] init];
+    [e setAccessibilityParent:host];
+    /* the toolkit's frames are top-down; the element's is in the host's own space */
+    CGFloat fy = [host isFlipped] ? y : NSHeight([host bounds]) - y - h;
+    [e setAccessibilityFrameInParentSpace:NSMakeRect(x, fy, w, h)];
+    NSString* r = ak_acc_role(role, label != NULL);
+    [e setAccessibilityRole:(r ? r : NSAccessibilityGroupRole)];
+    [e setAccessibilityLabel:ak_acc_str(label)];
+    [e setAccessibilityHelp:ak_acc_str(hint)];
+    /* static text is read from its value: the label stands in when there is none */
+    [e setAccessibilityValue:(value ? ak_ns(value) : ([r isEqualToString:NSAccessibilityStaticTextRole] || [r isEqualToString:@"AXHeading"] ? ak_acc_str(label) : nil))];
+    if (roleDesc)
+        [e setAccessibilityRoleDescription:ak_ns(roleDesc)];
+    else if (role == 5)
+        [e setAccessibilityRoleDescription:@"alert"];
+    [e setAccessibilityElement:YES];
+    [g_accEls[handle] addObject:e];
+    }
+void ux_ak_acc_end(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_view[handle] || !g_accEls[handle])
+        return;
+    NSView* host = g_view[handle];
+    NSMutableArray* kids = [NSMutableArray array];
+    for (NSView* sv in [host subviews])
+        [kids addObject:sv];
+    [kids addObjectsFromArray:g_accEls[handle]];
+    [host setAccessibilityChildren:kids];
+    }
+void ux_ak_acc_announce(int handle, const char* text)
+    {
+    if (!text)
+        return;
+    g_accLastSaid = ak_ns(text);
+    g_accSaidCount++;
+    id target = (handle > 0 && handle < UX_MAXW && g_win[handle]) ? (id)g_win[handle] : (id)NSApp;
+    NSAccessibilityPostNotificationWithUserInfo(target, NSAccessibilityAnnouncementRequestedNotification,
+                                                @{ NSAccessibilityAnnouncementKey : g_accLastSaid,
+                                                   NSAccessibilityPriorityKey : @(NSAccessibilityPriorityHigh) });
+    }
+/* For tests: a native control's accessibility as "role|label|help|value|roleDescription". */
+int ux_ak_test_acc_control(int handle, int node, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || !g_ctl[handle][node])
+        return 0;
+    NSView* v = g_ctl[handle][node];
+    NSString* s = [NSString stringWithFormat:@"%@|%@|%@|%@|%@", [v accessibilityRole] ?: @"", [v accessibilityLabel] ?: @"",
+                                             [v accessibilityHelp] ?: @"", [v accessibilityValue] ?: @"", [v accessibilityRoleDescription] ?: @""];
+    snprintf(out, (size_t)cap, "%s", [s UTF8String]);
+    return 1;
+    }
+/* ...the window's drawn elements, as the content view lists them: how many, and the i-th as
+ * "role|label|value|x,y,w,h" (the frame top-down, in the content view). */
+int ux_ak_test_acc_elements(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_view[handle])
+        return -1;
+    int n = 0;
+    for (id k in [g_view[handle] accessibilityChildren])
+        if ([k isKindOfClass:[NSAccessibilityElement class]])
+            n++;
+    return n;
+    }
+int ux_ak_test_acc_element(int handle, int i, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (handle <= 0 || handle >= UX_MAXW || !g_view[handle])
+        return 0;
+    NSView* host = g_view[handle];
+    int n = 0;
+    for (id k in [host accessibilityChildren])
+        {
+        if (![k isKindOfClass:[NSAccessibilityElement class]])
+            continue;
+        if (n++ != i)
+            continue;
+        NSAccessibilityElement* e = k;
+        NSRect f = [e accessibilityFrameInParentSpace];
+        CGFloat ty = [host isFlipped] ? f.origin.y : NSHeight([host bounds]) - f.origin.y - f.size.height;
+        NSString* s = [NSString stringWithFormat:@"%@|%@|%@|%d,%d,%d,%d", [e accessibilityRole] ?: @"", [e accessibilityLabel] ?: @"",
+                                                 [e accessibilityValue] ?: @"", (int)f.origin.x, (int)ty, (int)f.size.width, (int)f.size.height];
+        snprintf(out, (size_t)cap, "%s", [s UTF8String]);
+        return 1;
+        }
+    return 0;
+    }
+/* ...and the announcements: how many so far, the last one's words into out. */
+int ux_ak_test_acc_said(char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (g_accLastSaid)
+        snprintf(out, (size_t)cap, "%s", [g_accLastSaid UTF8String]);
+    return g_accSaidCount;
+    }
 int ux_ak_has_control(int handle, int node)
     {
     return (node >= 0 && node < UX_MAXN && g_ctl[handle][node] != nil) ? 1 : 0;

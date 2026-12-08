@@ -314,6 +314,18 @@
       if (globalThis.uxPage && globalThis.uxPage.notifyAsk) { globalThis.uxPage.notifyAsk(); return 1; }
       return 0;
     },
+    // ACCESSIBILITY: the window's items for the page's ARIA layer over the canvas, and words for its
+    // live region (ux_web_page.js draws both; from the worker they go as posts).
+    ux_web_acc: (h, ox, oy, jp) => {
+      const a = { win: h, ox, oy, items: JSON.parse(ustr(jp)) };
+      if (globalThis.xccPost) globalThis.xccPost({ uxAcc: a });
+      else if (globalThis.uxPage && globalThis.uxPage.acc) globalThis.uxPage.acc(a);
+    },
+    ux_web_announce: (tp) => {
+      const t = ustr(tp);
+      if (globalThis.xccPost) globalThis.xccPost({ uxAnnounce: t });
+      else if (globalThis.uxPage && globalThis.uxPage.announce) globalThis.uxPage.announce(t);
+    },
     ux_web_has_page: () => (globalThis.xccPost && globalThis.xccRequest) ? 1 : 0,
     ux_web_file_open_show: (pp) => {
       if (!globalThis.xccPost || !globalThis.xccRequest) return 0;

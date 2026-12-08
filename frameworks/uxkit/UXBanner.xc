@@ -24,6 +24,11 @@ class UXBanner : UXView
         super.init();
         text = String.withCString((u8*)"");
         level = (i32)UX_BANNER_WARNING;
+        accRole = (i32)UX_ROLE_ALERT; // a screen reader reads it out when it appears or changes
+        }
+    u8* accessibilityText(void)
+        {
+        return accLabel != (u8*)0 ? accLabel : text.cString();
         }
     void setText(u8* s)
         {

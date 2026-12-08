@@ -88,6 +88,48 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         sv.addView(doc, new android.widget.FrameLayout.LayoutParams(w, Math.max(docH, h)));
         return sv;
     }
+    // ---- accessibility: a native control's label, hint and role; announcements; read-backs for gates ----
+    static String accLastSaid = "";
+    static int accSaidCount = 0;
+    public static void accControl(View v, String label, String hint, int role) {
+        if (label != null) v.setContentDescription(label);
+        if (android.os.Build.VERSION.SDK_INT >= 28 && role == 4) v.setAccessibilityHeading(true);
+        if (role == 5 && android.os.Build.VERSION.SDK_INT >= 19) v.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
+        final String h = hint;
+        if (h != null) v.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                if (android.os.Build.VERSION.SDK_INT >= 26) info.setHintText(h);
+            }
+        });
+    }
+    public static void accAnnounce(View v, String text) {
+        accLastSaid = text;
+        accSaidCount++;
+        if (v != null) v.announceForAccessibility(text);
+    }
+    public static String accLast() { return accLastSaid; }
+    public static int accSaid() { return accSaidCount; }
+    // "class|description|hint|heading" as the platform builds the node a screen reader is given
+    public static String accDescribe(View v) {
+        android.view.accessibility.AccessibilityNodeInfo i = v.createAccessibilityNodeInfo();
+        return accLine(i);
+    }
+    static String accLine(android.view.accessibility.AccessibilityNodeInfo i) {
+        String hint = android.os.Build.VERSION.SDK_INT >= 26 && i.getHintText() != null ? i.getHintText().toString() : "";
+        boolean heading = android.os.Build.VERSION.SDK_INT >= 28 && i.isHeading();
+        CharSequence d = i.getContentDescription();
+        return i.getClassName() + "|" + (d != null ? d : "") + "|" + hint + "|" + (heading ? "heading" : "");
+    }
+    // ...a drawn item's node, with its bounds in the view (px): "class|description|hint|heading|x,y,w,h"
+    public static String accItem(View dv, int k) {
+        android.view.accessibility.AccessibilityNodeInfo i = dv.getAccessibilityNodeProvider().createAccessibilityNodeInfo(k);
+        if (i == null) return null;
+        android.graphics.Rect r = new android.graphics.Rect();
+        i.getBoundsInParent(r);
+        return accLine(i) + "|" + r.left + "," + r.top + "," + r.width() + "," + r.height();
+    }
+    public static int accCount(View dv) { return ((UXDrawView) dv).accCount(); }
     public static void scrollerReload(View sv, int w, int h, int docH) {
         android.view.ViewGroup doc = (android.view.ViewGroup) ((android.view.ViewGroup) sv).getChildAt(0);
         View draw = doc.getChildAt(0);
@@ -516,6 +558,53 @@ class UXRun implements Runnable {
 class UXDrawView extends View {
     private final int id;
     public UXDrawView(Context c, int id) { super(c); this.id = id; }
+    // ACCESSIBILITY: the drawn items (UXWindow.syncAccessibility) as virtual views a screen reader can
+    // land on.  Per item, rects holds x, y, w, h (px) and the UX_ROLE_, texts the label, hint, value
+    // and role description.
+    int[] accRects = new int[0];
+    String[] accTexts = new String[0];
+    public void accSet(int[] rects, String[] texts) {
+        accRects = rects;
+        accTexts = texts;
+        if (isAttachedToWindow()) sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+    }
+    public int accCount() { return accRects.length / 5; }
+    private final android.view.accessibility.AccessibilityNodeProvider accProvider = new android.view.accessibility.AccessibilityNodeProvider() {
+        @Override public android.view.accessibility.AccessibilityNodeInfo createAccessibilityNodeInfo(int vid) {
+            UXDrawView host = UXDrawView.this;
+            if (vid == View.NO_ID) {
+                android.view.accessibility.AccessibilityNodeInfo info = android.view.accessibility.AccessibilityNodeInfo.obtain(host);
+                host.onInitializeAccessibilityNodeInfo(info);
+                for (int i = 0; i < accCount(); i++) info.addChild(host, i);
+                return info;
+            }
+            if (vid < 0 || vid >= accCount()) return null;
+            android.view.accessibility.AccessibilityNodeInfo info = android.view.accessibility.AccessibilityNodeInfo.obtain(host, vid);
+            info.setParent(host);
+            info.setPackageName(host.getContext().getPackageName());
+            int role = accRects[vid * 5 + 4];
+            info.setClassName(role == 1 ? "android.widget.Button" : role == 3 ? "android.widget.ImageView"
+                              : role == 2 || role == 4 || role == 5 || role == 0 ? "android.widget.TextView" : "android.view.View");
+            String label = accTexts[vid * 4], hint = accTexts[vid * 4 + 1], value = accTexts[vid * 4 + 2], desc = accTexts[vid * 4 + 3];
+            info.setContentDescription(value != null ? (label != null ? label + ", " + value : value) : label);
+            if (android.os.Build.VERSION.SDK_INT >= 26 && hint != null) info.setHintText(hint);
+            if (android.os.Build.VERSION.SDK_INT >= 28 && role == 4) info.setHeading(true);
+            if (desc != null) info.getExtras().putCharSequence("AccessibilityNodeInfo.roleDescription", desc);
+            if (role == 5 && android.os.Build.VERSION.SDK_INT >= 19) info.setLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
+            android.graphics.Rect r = new android.graphics.Rect(accRects[vid * 5], accRects[vid * 5 + 1],
+                                                                accRects[vid * 5] + accRects[vid * 5 + 2], accRects[vid * 5 + 1] + accRects[vid * 5 + 3]);
+            info.setBoundsInParent(r);
+            int[] at = new int[2];
+            host.getLocationOnScreen(at);
+            r.offset(at[0], at[1]);
+            info.setBoundsInScreen(r);
+            info.setVisibleToUser(true);
+            info.setEnabled(true);
+            info.setFocusable(true);
+            return info;
+        }
+    };
+    @Override public android.view.accessibility.AccessibilityNodeProvider getAccessibilityNodeProvider() { return accProvider; }
     private static native void nativeDraw(int id, Canvas canvas, int w, int h);
     private static native void nativeTouch(int id, int action, float x, float y);
     @Override protected void onDraw(Canvas canvas) {

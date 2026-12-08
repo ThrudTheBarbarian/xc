@@ -32,6 +32,11 @@
 
 class UXControl : UXView
     {
+    // read as its accessibility label, else as its title
+    u8* accessibilityText(void)
+        {
+        return accLabel != (u8*)0 ? accLabel : title;
+        }
     callback action void(UXControl* sender);
     u8* title;
     // The control's own copy of the title it was given (setTitle copies, so a title made from a

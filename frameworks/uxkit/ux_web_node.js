@@ -18,6 +18,8 @@ let target = 0;
 let clip = null;                       // {x,y,w,h} or null
 const clipStack = [];                  // the clips under the current one
 const settings = new Map();
+const accItems = new Map();            // window -> the accessibility items it last listed
+const accSaid = [];                    // every announcement, in order
 
 const U8  = () => new Uint8Array(globalThis.xcc.memory.buffer);
 const I32 = () => new Int32Array(globalThis.xcc.memory.buffer);
@@ -352,6 +354,34 @@ globalThis.xccImports = { env: {
     m[(out >>> 0) + n] = 0;
     wi32(at, o.x); wi32(at + 4, o.y); wi32(at + 8, o.size || 0); wi32(at + 12, o.bold || (o.weight >= 600 ? 1 : 0));
     return n;
+  },
+  // ACCESSIBILITY: the page's ARIA layer, recorded (the items each window last listed) and its live
+  // region (every announcement), for the gates.
+  ux_web_acc: (h, ox, oy, jp) => {
+    const m = U8(); let e = jp >>> 0; while (m[e]) e++;
+    accItems.set(h, JSON.parse(Buffer.from(m.subarray(jp >>> 0, e)).toString('utf8')));
+  },
+  ux_web_announce: (tp) => {
+    const m = U8(); let e = tp >>> 0; while (m[e]) e++;
+    accSaid.push(Buffer.from(m.subarray(tp >>> 0, e)).toString('utf8'));
+  },
+  // how many items window h listed, and the k-th as "role|label|desc|x,y,w,h" into out
+  ux_test_acc_count: (h) => (accItems.get(h) || []).length,
+  ux_test_acc_item: (h, k, out, cap) => {
+    const a = accItems.get(h) || [];
+    if (k < 0 || k >= a.length) return -1;
+    const o = a[k];
+    const b = Buffer.from(`${o.role}|${o.label || ''}|${o.desc || ''}|${o.x},${o.y},${o.w},${o.h}`, 'utf8');
+    const n = Math.min(b.length, cap - 1), mm = U8();
+    mm.set(b.subarray(0, n), out >>> 0); mm[(out >>> 0) + n] = 0;
+    return n;
+  },
+  // how many announcements so far, the last one's words into out
+  ux_test_acc_said: (out, cap) => {
+    const t = accSaid.length ? accSaid[accSaid.length - 1] : '';
+    const b = Buffer.from(t, 'utf8'), n = Math.min(b.length, cap - 1), mm = U8();
+    mm.set(b.subarray(0, n), out >>> 0); mm[(out >>> 0) + n] = 0;
+    return accSaid.length;
   },
   ux_test_presents: (h) => { const s = wins.get(h); return s ? s.presents : 0; },
   ux_test_gl_state: (h, out4) => {
