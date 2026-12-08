@@ -3,8 +3,9 @@
 # the object clang compiles from the rest are one module. tests/par/c-wasm32/
 # tables.c calls through a table of static function pointers, reads static
 # and global data from both halves, and returns i64 and floating-point
-# results folded into its exit status, which under Node must be what clang's
-# native build returns. Skipped without a clang that targets wasm32
+# results folded into its exit status; variadic.c calls variadic functions
+# clang compiles with ints, long longs and doubles. Under Node each must
+# return what clang's native build does. Skipped without a clang that targets wasm32
 # ($XTC_WASM_CLANG, LLVM's), wasi-libc's sysroot, or Node.
 #
 #   bash tests/par/c-wasm32.sh

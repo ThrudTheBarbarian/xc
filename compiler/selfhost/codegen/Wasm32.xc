@@ -2954,6 +2954,73 @@ class Wasm32
         return false;
     }
 
+    // The wasm parameters a C function's declared signature takes (an
+    // aggregate result's sret pointer counted).
+    u32 wasmParamCount(IRSymbol* sym)
+    {
+        String* sig = signatureFromShellSig(sym.signature());
+        u32 n = (u32)0;
+        String* key = String.withCString("(param ");
+        u32 at = sig.byteIndexOf(key);
+        while (at != String.notFound()) {
+            n = n + (u32)1;
+            sig = sig.substringFromByte(at + key.byteLength());
+            at = sig.byteIndexOf(key);
+        }
+        return n;
+    }
+
+    // A call to a C variadic function, as clang's wasm32 convention has it
+    // (#1092): the declared parameters as usual, then one i32 more, the
+    // address of the variadic arguments, stored in order in a block on the
+    // shadow stack, each on its own size (a double and an i64 on 8, the
+    // rest, promoted to int, on 4). The block is taken for the call alone.
+    bool emitVariadicCall(IRInsn* insn, IRSymbol* sym, Array* ops, bool sretCall, String* out)
+    {
+        IRValue* res = insn.res();
+        u32 fixed = wasmParamCount(sym) - (sretCall ? (u32)1 : (u32)0);
+        if (fixed + (u32)1 > ops.count()) fixed = ops.count() - (u32)1;
+        Array* offs = new Array();
+        Array* kinds = new Array();
+        u32 size = (u32)0;
+        for (u32 i = (u32)1 + fixed; i < ops.count(); i = i + (u32)1) {
+            String* t = Wasm32.tyOfOp((IROperand*)ops.get(i));
+            if (t == 0) t = String.withCString("I32");
+            if (Wasm32.isAggTy(t)) {
+                Stdio.printf("xcc-cg-wasm32: error: a structure passed to the C variadic function '%s' is not built yet (#1092)\n",
+                             sym.name().cString());
+                _fatalImport = true;
+                return true;
+            }
+            String* vt = Wasm32.valType(t);
+            u32 w = (vt.equals(String.withCString("i64")) || vt.equals(String.withCString("f64"))) ? (u32)8 : (u32)4;
+            size = Wasm32.alignUp(size, w);
+            offs.add((Object*)Number.with(size));
+            kinds.add((Object*)vt);
+            size = size + w;
+        }
+        u32 block = Wasm32.alignUp(size, (u32)16);
+        if (block > (u32)0) {
+            out.appendFormat("    global.get $__sp\n    i32.const %lu\n    i32.sub\n    global.set $__sp\n", block);
+            for (u32 k = (u32)0; k < offs.count(); k = k + (u32)1) {
+                out.appendCString("    global.get $__sp\n");
+                pushOperand((IROperand*)ops.get((u32)1 + fixed + k), out);
+                out.appendFormat("    %s.store offset=%lu\n", ((String*)kinds.get(k)).cString(),
+                                 ((Number*)offs.get(k)).asU32());
+            }
+        }
+        if (sretCall) out.appendFormat("    local.get $v%lu\n", vnum(res.pid()));
+        for (u32 i = (u32)1; i <= fixed; i = i + (u32)1)
+            pushOperand((IROperand*)ops.get(i), out);
+        out.appendCString("    global.get $__sp\n");
+        out.appendFormat("    call $%s\n", sym.name().cString());
+        if (block > (u32)0)
+            out.appendFormat("    global.get $__sp\n    i32.const %lu\n    i32.add\n    global.set $__sp\n", block);
+        if (res != 0 && !sretCall && !Wasm32.memOrVoid(res.ty()))
+            setResult(res, false, out);
+        return true;
+    }
+
     bool emitCalls(IRInsn* insn, u16 op, String* out)
     {
         IRValue* res = insn.res();
@@ -2971,6 +3038,9 @@ class Wasm32
             }
             IROperand* callee = (IROperand*)ops.get((u32)0);
             bool sretCall = res != 0 && Wasm32.isAggTy(res.ty());
+            IRSymbol* csym = symbolNamed(callee.name());
+            if (csym != 0 && csym.variadic() && csym.cabi())
+                return emitVariadicCall(insn, csym, ops, sretCall, out);
             if (sretCall) out.appendFormat("    local.get $v%lu\n", vnum(res.pid()));
             for (u32 i = (u32)1; i < ops.count(); i = i + (u32)1)
                 pushOperand((IROperand*)ops.get(i), out);
