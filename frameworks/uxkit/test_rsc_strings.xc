@@ -156,6 +156,27 @@ void main(void)
     i32 lw = gDriver.textWidth((u8*)"Continue", (i32)13) + (i32)6; // a label's text and its insets
     ck(l1 != (UXView*)0 && f1 != (UXView*)0 && (i32)l1.frame().w == lw && (i32)f1.frame().x == lw + (i32)12 && (i32)f1.frame().w == (i32)380 - lw - (i32)12,
        "its field starts after the label column (the label's measured text) and the gap, and fills the rest");
+    // by name, relayout after code shows a hidden row, and a centred label
+    UXRscJson* c3 = new UXRscJson();
+    ck(c3.compile(String.withCString("{ \"uxrsc\": 1, \"forms\": [ { \"form\": \"First\", \"views\": [ { \"id\": \"x\", \"top\": 0, \"left\": 0 } ], \"themes\": { \"phone\": { \"x\": { \"left\": 4 } } } }, { \"form\": \"Manual\", \"width\": 300, \"height\": 200, \"views\": [ { \"id\": \"a\", \"class\": \"UXLabel\", \"text\": \"Server\", \"top\": 10, \"left\": 10, \"height\": 20 }, { \"id\": \"server\", \"class\": \"UXTextField\", \"below\": \"a\", \"gap\": 8, \"left\": 10, \"right\": 10, \"height\": 24, \"hidden\": true }, { \"id\": \"after\", \"class\": \"UXLabel\", \"text\": \"123 456\", \"below\": \"server\", \"gap\": 8, \"left\": 10, \"right\": 10, \"height\": 20, \"align\": \"centre\" } ] } ] }"),
+                  String.withCString("manual.json")),
+       "two forms compile");
+    Data* b3 = UXRscWriter.write(c3.doc);
+    UXRscInstance* n3 = UXRsc.loadNamed(b3.bytes(), (i32)b3.length(), (u8*)"Manual", (UXDesignable*)new Owner(), (UXView*)0);
+    ck(n3 != (UXRscInstance*)0 && viewNamed(n3, (u8*)"server") != (UXView*)0, "loadNamed: the second form by its name (its formId is not 1)");
+    UXView* server = viewNamed(n3, (u8*)"server");
+    UXView* after = viewNamed(n3, (u8*)"after");
+    ck(server != (UXView*)0 && server.isHidden() && (i32)after.frame().y == (i32)38, "the hidden row is hidden and the next closes up");
+    server.setHidden(false);
+    n3.relayout();
+    ck((i32)server.frame().h == (i32)24 && (i32)after.frame().y == (i32)70, "shown from code, relayout(): the row takes its place, the next moves down");
+    server.setHidden(true);
+    n3.relayout();
+    ck((i32)after.frame().y == (i32)38, "...and hidden again it closes up");
+    UXLabel* al = (UXLabel* ?)(Object*)after;
+    ck(al != (UXLabel*)0 && al.alignment() == (i32)UX_ALIGN_CENTER, "\"align\": \"centre\" centres a label's text");
+    ck(UXRsc.loadNamed(b3.bytes(), (i32)b3.length(), (u8*)"Nope", (UXDesignable*)new Owner(), (UXView*)0) == (UXRscInstance*)0, "no form by that name: 0");
+
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: string keys and form properties\n");

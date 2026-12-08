@@ -375,7 +375,9 @@ class UXRscJson : Object
                     {
                     continue;
                     }
-                if (UXRscJson.isPlacement(key))
+                // "align" is a stack's (across its axis); on anything else it is the text's alignment
+                bool textAlign = key.equals(UXRscJson.S((u8*)"align")) && !cls.equals(UXRscJson.S((u8*)"UXStack"));
+                if (UXRscJson.isPlacement(key) && !textAlign)
                     {
                     rules.set(key, val);
                     continue;

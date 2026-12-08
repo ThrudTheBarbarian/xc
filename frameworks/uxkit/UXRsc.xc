@@ -90,8 +90,21 @@ class UXRscInstance : Object
     i32 bound;      // connections made
     i32 skipped;    // in scope, but an end is not in this layout (the layout dropped that control)
     i32 outOfScope; // scoped to other themes
+
+    // A JSON form laid out again by its rules, from its views as they are now: after code shows or
+    // hides one (a "Manual setup" row) or changes a label's text, call this and the rest close up or
+    // make room.  The root keeps its frame.  Nothing happens for a form without rules.
+    void relayout(void)
+        {
+        if (doc != (UXRscDoc*)0)
+            {
+            UXRsc.applyRules(doc, self, themeBit);
+            }
+        }
     UXControl* defaultButton; // a JSON form's button with "default": true: the app gives it to its window
                               // (win.setDefaultButton(ni.defaultButton)), which presses it on Return
+    UXRscDoc* doc;            // the document it came from, for relayout
+    i32 themeBit;             // the theme it loaded, for relayout
 
     void init(void)
         {
@@ -611,6 +624,39 @@ class UXRsc
     // form's root becomes a subview at the container's origin.  With no container the form gets a
     // view tree of its own (ni.viewTree).  0 if the bytes are not a resource or there is no such
     // form.
+    // A form by its name (its "form" in JSON): the formId of a file's second form is not 1 when the
+    // first has themes, so name it.  0 when no form has the name.
+    static UXRscInstance* loadNamed(u8* bytes, i32 n, u8* name, UXDesignable* owner, UXView* into)
+        {
+        UXRscDoc* doc = UXRscReader.read(bytes, n);
+        return doc != (UXRscDoc*)0 ? UXRsc.loadDocNamed(doc, name, owner, into) : (UXRscInstance*)0;
+        }
+    static UXRscInstance* loadDocNamed(UXRscDoc* doc, u8* name, UXDesignable* owner, UXView* into)
+        {
+        i32 id = UXRsc.formIdNamed(doc, name);
+        return id >= (i32)0 ? UXRsc.loadDoc(doc, id, owner, into) : (UXRscInstance*)0;
+        }
+    static i32 formIdNamed(UXRscDoc* doc, u8* name)
+        {
+        for (i32 i = (i32)0; i < doc.formCount(); i = i + (i32)1)
+            {
+            UXRscForm* f = doc.formAt(i);
+            if (f.name != (u8*)0 && UXRscDoc.seq(f.name, name))
+                {
+                return f.formId;
+                }
+            }
+        // a single-layout tree that is no form's: by its tree name
+        for (i32 i = (i32)0; i < doc.treeCount(); i = i + (i32)1)
+            {
+            UXRscTree* t = doc.treeAt(i);
+            if (doc.formOf(t) == (UXRscForm*)0 && t.name != (u8*)0 && UXRscDoc.seq(t.name, name))
+                {
+                return i;
+                }
+            }
+        return (i32)-1;
+        }
     static UXRscInstance* load(u8* bytes, i32 n, i32 formId, UXDesignable* owner, UXView* into)
         {
         UXRscDoc* doc = UXRscReader.read(bytes, n);
@@ -734,6 +780,9 @@ class UXRsc
 
         ni.defaultButton = gUXRscDefault;
         gUXRscDefault = (UXControl*)0;
+        ni.doc = doc;
+        ni.themeBit = (i32)UXRscConnection.themeBit(gotClass, gotOrient);
+        UXRsc.applyHiddenRules(doc, ni, ni.themeBit); // the form's own hidden views, before laying out
         // a form written in JSON (uxrsc) carries its placement rules: lay it out again by them, with
         // this platform's control sizes and spacing rather than the reference ones it was compiled at
         UXRsc.applyRules(doc, ni, (i32)UXRscConnection.themeBit(gotClass, gotOrient));
@@ -1350,11 +1399,36 @@ class UXRsc
             UXRscLayoutItem* it = (UXRscLayoutItem* ?)made.get(i);
             UXView* v = (UXView* ?)placed.get(i);
             v.setFrame(UXGeom.make((i16)it.x, (i16)it.y, (i16)it.w, (i16)it.h));
-            if (it.hidden)
+            v.setAutoresizeMask(UXRsc.maskFromRules(it.rules));
+            }
+        }
+    // A JSON form's views with "hidden": true are hidden as it loads, so the layout (now and on each
+    // relayout) reads hidden from the views.
+    static void applyHiddenRules(UXRscDoc* doc, UXRscInstance* ni, i32 themeBit)
+        {
+        for (u32 i = (u32)0; i < ni.objs.count(); i = i + (u32)1)
+            {
+            UXRscObject* o = (UXRscObject* ?)ni.objs.get(i);
+            UXView* v = (UXView* ?)ni.views.get(i);
+            u8* lay = doc.attrIn(ni.formId, o.logicalId, themeBit, (u8*)"layout");
+            if (v == (UXView*)0 || lay == (u8*)0)
+                {
+                continue;
+                }
+            Map* rules = (Map*)0;
+            try
+                {
+                rules = (Map* ?)JSON.parse(String.withCString(lay));
+                }
+            catch (JSONError e)
+                {
+                rules = (Map*)0;
+                }
+            Number* hid = rules != (Map*)0 ? (Number* ?)rules.get(String.withCString("hidden")) : (Number*)0;
+            if (hid != (Number*)0 && hid.asBool())
                 {
                 v.setHidden(true);
                 }
-            v.setAutoresizeMask(UXRsc.maskFromRules(it.rules));
             }
         }
     static i32 viewIndex(UXRscInstance* ni, UXRscObject* o)
@@ -1401,8 +1475,7 @@ class UXRsc
             it.id = String.withCString(o.name != (u8*)0 ? o.name : (u8*)"");
             it.cls = String.withCString(v.className().cString());
             it.rules = rules;
-            Number* hid = (Number* ?)rules.get(String.withCString("hidden"));
-            it.hidden = hid != (Number*)0 && hid.asBool();
+            it.hidden = v.isHidden(); // as the view is now (the form's own set at load; code's since)
             u8* shown = doc.attrIn(ni.formId, o.logicalId, themeBit, (u8*)"text");
             if (shown == (u8*)0)
                 {
@@ -1587,6 +1660,13 @@ class UXRsc
             if (k.equals(String.withCString("enabled")))
                 {
                 v.setEnabled(!String.withCString(raw).equals(String.withCString("false")));
+                continue;
+                }
+            if ((k.equals(String.withCString("align")) || k.equals(String.withCString("textAlign"))) && ctl != (UXControl*)0)
+                {
+                String* a = String.withCString(raw);
+                ctl.setAlignment(a.equals(String.withCString("centre")) || a.equals(String.withCString("center")) ? (i32)UX_ALIGN_CENTER
+                                 : (a.equals(String.withCString("right")) ? (i32)UX_ALIGN_RIGHT : (i32)UX_ALIGN_LEFT));
                 continue;
                 }
             if (k.equals(String.withCString("secure")) && tf != (UXTextField*)0)
