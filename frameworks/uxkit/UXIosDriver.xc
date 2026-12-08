@@ -20,6 +20,7 @@
 // the idiom — the first backend that does not say desktop.
 #import "UXViewDriver.xc"
 #import "UXAuthSession.xc" // ux_auth_finished: the shim ends a sign-in through it
+#import "UXNotifier.xc"    // ux_notify_permission / ux_notify_opened: the shim answers through them
 #import "UXGeometry.xc"
 #import "UXGraphics.xc"
 #import "UXIosGraphics.xc"
@@ -63,6 +64,13 @@ void ux_ios_set_sheet_hook(pointer fn);
 i32 ux_ios_auth_start(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess);
 void ux_ios_auth_cancel(pointer sess);
 void ux_ios_set_auth_hook(pointer fn);
+void ux_ios_set_notify_hooks(pointer answer, pointer opened);
+void ux_ios_notify_boot(void);
+i32 ux_ios_notify_permission(void);
+i32 ux_ios_notify_request(void);
+i32 ux_ios_notify_post(u8* ident, u8* title, u8* body);
+void ux_ios_notify_remove(u8* ident);
+i32 ux_ios_notify_badge(i32 n);
 void ux_ios_window_make_sheet(i32 handle, i32 parent, i32 style);
 void ux_ios_table_attach_refresh(i32 handle, i32 node);
 void ux_ios_table_set_refreshing(i32 handle, i32 node, i32 on);
@@ -732,6 +740,8 @@ class UXIosDriver : Object<UXViewDriver>
             ux_ios_set_table_swipe_hooks((pointer)&xgIosSwipeCount, (pointer)&xgIosSwipeTitle, (pointer)&xgIosSwipeColor,
                                          (pointer)&xgIosSwipeStyle, (pointer)&xgIosSwipeChose);
             ux_ios_set_sheet_hook((pointer)&xgIosSheet);
+            ux_ios_set_notify_hooks((pointer)&ux_notify_permission, (pointer)&ux_notify_opened);
+            ux_ios_notify_boot();
             ux_ios_set_toolbar_search_hooks((pointer)&xgIosToolbarSearchChanged, (pointer)&xgIosToolbarSearchSubmitted);
             ux_ios_set_sourcelist_hooks((pointer)&xgIosTableIsSourceList, (pointer)&xgIosTableBadge,
                                         (pointer)&xgIosTableGroup, (pointer)&xgIosTableIcon);
@@ -877,6 +887,27 @@ class UXIosDriver : Object<UXViewDriver>
     void authCancel(pointer sess)
         {
         ux_ios_auth_cancel(sess);
+        }
+    // notifications: the notification centre, and the home-screen icon's badge
+    i32 notifyPermission(void)
+        {
+        return ux_ios_notify_permission();
+        }
+    i32 notifyRequest(void)
+        {
+        return ux_ios_notify_request();
+        }
+    i32 notifyPost(u8* ident, u8* title, u8* body)
+        {
+        return ux_ios_notify_post(ident, title, body);
+        }
+    void notifyRemove(u8* ident)
+        {
+        ux_ios_notify_remove(ident);
+        }
+    i32 notifyBadge(i32 n)
+        {
+        return ux_ios_notify_badge(n);
         }
     // a sheet: a page sheet over what is open, half height first for style 1
     void windowMakeSheet(i32 handle, i32 parent, i32 style)

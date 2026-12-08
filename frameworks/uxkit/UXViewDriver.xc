@@ -320,6 +320,15 @@ protocol UXViewDriver
     optional i32 authStart(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess);
     optional void authCancel(pointer sess);
 
+    // Notifications and the icon badge (UXNotifier): whether the app may notify (UX_NOTIFY_*); ask
+    // (1 when asked: the driver calls ux_notify_permission with the answer); show one now; take one
+    // away; the badge (1 when shown).  The user opening one is ux_notify_opened(ident).
+    optional i32 notifyPermission(void);
+    optional i32 notifyRequest(void);
+    optional i32 notifyPost(u8* ident, u8* title, u8* body);
+    optional void notifyRemove(u8* ident);
+    optional i32 notifyBadge(i32 n);
+
     // A native file-open dialog.  hasNativeFileOpen() is true where the OS has one (AppKit NSOpenPanel,
     // GTK, Win32 GetOpenFileName, the phones' document pickers); UXOpenPanel falls back to a
     // toolkit-drawn panel where it is false (GEM).

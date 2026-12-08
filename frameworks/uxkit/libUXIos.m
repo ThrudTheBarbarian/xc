@@ -3993,3 +3993,126 @@ void ux_ios_test_auth_return(const char* url)
         return;
     g_auth_handler(url ? [NSURL URLWithString:[NSString stringWithUTF8String:url ?: ""]] : nil, url ? nil : [NSError errorWithDomain:@"UXAuth" code:1 userInfo:nil]);
     }
+
+/* ── notifications and the icon badge (UXNotifier) ───────────────────────────────────────────────────
+ * UNUserNotificationCenter, looked up by name with the framework loaded on first use (no app links it). */
+#import <UserNotifications/UserNotifications.h> /* declarations only */
+typedef void (*ux_notify_answer_fn)(int state);
+typedef void (*ux_notify_opened_fn)(const char* ident);
+static ux_notify_answer_fn g_notify_answer;
+static ux_notify_opened_fn g_notify_opened;
+void ux_ios_set_notify_hooks(void* answer, void* opened)
+    {
+    g_notify_answer = (ux_notify_answer_fn)answer;
+    g_notify_opened = (ux_notify_opened_fn)opened;
+    }
+@interface UXNotifyDelegate : NSObject <UNUserNotificationCenterDelegate>
+@end
+@implementation UXNotifyDelegate
+/* shown while the app is in front too: the user still sees new mail arrive */
+- (void)userNotificationCenter:(UNUserNotificationCenter*)c willPresentNotification:(UNNotification*)n
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions))done
+    {
+    done(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList | UNNotificationPresentationOptionSound | UNNotificationPresentationOptionBadge);
+    }
+- (void)userNotificationCenter:(UNUserNotificationCenter*)c didReceiveNotificationResponse:(UNNotificationResponse*)r
+         withCompletionHandler:(void (^)(void))done
+    {
+    NSString* ident = r.notification.request.identifier;
+    if (g_notify_opened && ident)
+        g_notify_opened(ident.UTF8String);
+    done();
+    }
+@end
+static UXNotifyDelegate* g_notify_delegate;
+static id ios_notify_center(void)
+    {
+    if (![[NSBundle mainBundle] bundleIdentifier])
+        return nil;
+    dlopen("/System/Library/Frameworks/UserNotifications.framework/UserNotifications", RTLD_LAZY);
+    Class cls = NSClassFromString(@"UNUserNotificationCenter");
+    id c = cls ? [cls currentNotificationCenter] : nil;
+    if (c && !g_notify_delegate)
+        {
+        g_notify_delegate = [UXNotifyDelegate new];
+        [c setDelegate:g_notify_delegate];
+        }
+    return c;
+    }
+/* 0 not asked, 1 granted, 2 denied, 3 unavailable */
+/* At boot: an app bundle's notification delegate in place before launch ends, so an app started by a
+ * tap on its notification hears which. */
+void ux_ios_notify_boot(void)
+    {
+    (void)ios_notify_center();
+    }
+int ux_ios_notify_permission(void)
+    {
+    id c = ios_notify_center();
+    if (!c)
+        return 3;
+    __block int st = 0;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    [c getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings* s) {
+        st = s.authorizationStatus == UNAuthorizationStatusNotDetermined ? 0
+           : (s.authorizationStatus == UNAuthorizationStatusDenied ? 2 : 1);
+        dispatch_semaphore_signal(sem);
+    }];
+    if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) != 0)
+        return 0;
+    return st;
+    }
+int ux_ios_notify_request(void)
+    {
+    id c = ios_notify_center();
+    if (!c)
+        return 0;
+    [c requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionBadge | UNAuthorizationOptionSound)
+                     completionHandler:^(BOOL granted, NSError* err) {
+                         dispatch_async(dispatch_get_main_queue(), ^{
+                             if (g_notify_answer)
+                                 g_notify_answer(granted ? 1 : 2);
+                         });
+                     }];
+    return 1;
+    }
+int ux_ios_notify_post(const char* ident, const char* title, const char* body)
+    {
+    id c = ios_notify_center();
+    if (!c || ux_ios_notify_permission() != 1)
+        return 0;
+    UNMutableNotificationContent* n = [NSClassFromString(@"UNMutableNotificationContent") new];
+    n.title = [NSString stringWithUTF8String:title ? title : ""];
+    n.body = [NSString stringWithUTF8String:body ? body : ""];
+    n.sound = [NSClassFromString(@"UNNotificationSound") defaultSound];
+    UNNotificationRequest* r = [NSClassFromString(@"UNNotificationRequest") requestWithIdentifier:[NSString stringWithUTF8String:ident] content:n trigger:nil];
+    [c addNotificationRequest:r withCompletionHandler:nil];
+    return 1;
+    }
+void ux_ios_notify_remove(const char* ident)
+    {
+    id c = ios_notify_center();
+    if (!c)
+        return;
+    [c removeDeliveredNotificationsWithIdentifiers:@[ [NSString stringWithUTF8String:ident] ]];
+    [c removePendingNotificationRequestsWithIdentifiers:@[ [NSString stringWithUTF8String:ident] ]];
+    }
+/* The home-screen icon's badge: the number, or none for 0. */
+int ux_ios_notify_badge(int n)
+    {
+    id c = ios_notify_center();
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new" /* guarded by respondsToSelector */
+    if (c && [c respondsToSelector:@selector(setBadgeCount:withCompletionHandler:)])
+        [c setBadgeCount:n withCompletionHandler:nil];
+#pragma clang diagnostic pop
+    else
+        UIApplication.sharedApplication.applicationIconBadgeNumber = n;
+    return 1;
+    }
+/* Tests: the user opening a notification, as its delegate hears it. */
+void ux_ios_test_notify_open(const char* ident)
+    {
+    if (g_notify_opened)
+        g_notify_opened(ident);
+    }

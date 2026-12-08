@@ -21,6 +21,7 @@
 #import <QuartzCore>
 #import "UXViewDriver.xc"
 #import "UXAuthSession.xc" // ux_auth_finished: the shim ends a sign-in through it
+#import "UXNotifier.xc"    // ux_notify_permission / ux_notify_opened: the shim answers through them
 #import "UXGeometry.xc"
 #import "UXGraphics.xc"
 #import "UXCocoaGraphics.xc"
@@ -45,6 +46,13 @@ void ux_ak_window_make_sheet(i32 handle, i32 parent);
 i32 ux_ak_auth_start(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess);
 void ux_ak_auth_cancel(pointer sess);
 void ux_ak_set_auth_hook(pointer fn);
+void ux_ak_set_notify_hooks(pointer answer, pointer opened);
+void ux_ak_notify_boot(void);
+i32 ux_ak_notify_permission(void);
+i32 ux_ak_notify_request(void);
+i32 ux_ak_notify_post(u8* ident, u8* title, u8* body);
+void ux_ak_notify_remove(u8* ident);
+i32 ux_ak_notify_badge(i32 n);
 i32 ux_ak_window_create(i32 x, i32 y, i32 w, i32 h);
 i32 ux_ak_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
 void ux_ak_window_set_content(i32 handle, pointer fn, pointer ud);
@@ -836,6 +844,8 @@ class UXAppKitDriver : Object<UXViewDriver>
                               (pointer)&xgAKTableMulti, (pointer)&xgAKTableSelectSet);
         ux_ak_set_table_drag_hook((pointer)&xgAKTableDrags);
         ux_ak_set_table_cell_hooks((pointer)&xgAKTableCellDrawn, (pointer)&xgAKTableDrawCell, (pointer)&xgAKTableRowHeight);
+        ux_ak_set_notify_hooks((pointer)&ux_notify_permission, (pointer)&ux_notify_opened);
+        ux_ak_notify_boot();
         ux_ak_set_table_swipe_hooks((pointer)&xgAKSwipeCount, (pointer)&xgAKSwipeTitle, (pointer)&xgAKSwipeColor, (pointer)&xgAKSwipeStyle,
                                     (pointer)&xgAKSwipeChose);
         ux_ak_set_outline_hooks((pointer)&xgAKOutlineChildren, (pointer)&xgAKOutlineChild,
@@ -882,6 +892,27 @@ class UXAppKitDriver : Object<UXViewDriver>
     void authCancel(pointer sess)
         {
         ux_ak_auth_cancel(sess);
+        }
+    // notifications: the notification centre (an app bundle's), and the Dock tile's badge
+    i32 notifyPermission(void)
+        {
+        return ux_ak_notify_permission();
+        }
+    i32 notifyRequest(void)
+        {
+        return ux_ak_notify_request();
+        }
+    i32 notifyPost(u8* ident, u8* title, u8* body)
+        {
+        return ux_ak_notify_post(ident, title, body);
+        }
+    void notifyRemove(u8* ident)
+        {
+        ux_ak_notify_remove(ident);
+        }
+    i32 notifyBadge(i32 n)
+        {
+        return ux_ak_notify_badge(n);
         }
     // a sheet: attached to the parent's title bar (style is the size the app gave; no half height here)
     void windowMakeSheet(i32 handle, i32 parent, i32 style)
