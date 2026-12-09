@@ -790,6 +790,7 @@ class UXRsc
         ni.doc = doc;
         ni.themeBit = (i32)UXRscConnection.themeBit(gotClass, gotOrient);
         UXRsc.applyHiddenRules(doc, ni, ni.themeBit); // the form's own hidden views, before laying out
+        UXRsc.applyLabelFor(doc, ni, ni.themeBit);    // labels naming their fields, now that all are made
         // a form written in JSON (uxrsc) carries its placement rules: lay it out again by them, with
         // this platform's control sizes and spacing rather than the reference ones it was compiled at
         UXRsc.applyRules(doc, ni, (i32)UXRscConnection.themeBit(gotClass, gotOrient));
@@ -1411,6 +1412,43 @@ class UXRsc
         }
     // A JSON form's views with "hidden": true are hidden as it loads, so the layout (now and on each
     // relayout) reads hidden from the views.
+    // "accessibilityRole": button, text, image, heading, alert, group, or other words (a custom role
+    // described by them, "security badge").
+    static void applyRole(UXView* v, u8* name)
+        {
+        String* n = String.withCString(name);
+        if (n.equals(String.withCString("button"))) { v.setAccessibilityRole((i32)UX_ROLE_BUTTON); return; }
+        if (n.equals(String.withCString("text"))) { v.setAccessibilityRole((i32)UX_ROLE_TEXT); return; }
+        if (n.equals(String.withCString("image"))) { v.setAccessibilityRole((i32)UX_ROLE_IMAGE); return; }
+        if (n.equals(String.withCString("heading"))) { v.setAccessibilityRole((i32)UX_ROLE_HEADING); return; }
+        if (n.equals(String.withCString("alert"))) { v.setAccessibilityRole((i32)UX_ROLE_ALERT); return; }
+        if (n.equals(String.withCString("group"))) { v.setAccessibilityRole((i32)UX_ROLE_GROUP); return; }
+        v.setAccessibilityRoleDescription(name);
+        }
+    // "labelFor": "id" on a label: the view it names reads with the label's words, and the label is not
+    // read on its own (UXControl.labelFor).  An id the form does not have is left alone.
+    static void applyLabelFor(UXRscDoc* doc, UXRscInstance* ni, i32 themeBit)
+        {
+        for (u32 i = (u32)0; i < ni.objs.count(); i = i + (u32)1)
+            {
+            UXRscObject* o = (UXRscObject* ?)ni.objs.get(i);
+            UXControl* lab = (UXControl* ?)(Object*)ni.views.get(i);
+            u8* target = lab != (UXControl*)0 ? doc.attrIn(ni.formId, o.logicalId, themeBit, (u8*)"labelFor") : (u8*)0;
+            if (target == (u8*)0)
+                {
+                continue;
+                }
+            for (u32 j = (u32)0; j < ni.objs.count(); j = j + (u32)1)
+                {
+                UXRscObject* t = (UXRscObject* ?)ni.objs.get(j);
+                if (t.name != (u8*)0 && String.withCString(t.name).equals(String.withCString(target)))
+                    {
+                    lab.labelFor((UXView* ?)ni.views.get(j));
+                    break;
+                    }
+                }
+            }
+        }
     static void applyHiddenRules(UXRscDoc* doc, UXRscInstance* ni, i32 themeBit)
         {
         for (u32 i = (u32)0; i < ni.objs.count(); i = i + (u32)1)
@@ -1739,6 +1777,51 @@ class UXRsc
                 {
                 gUXRscDefault = ctl; // the load hands it back as ni.defaultButton
                 continue;
+                }
+            // accessibility (UXView): words a screen reader says, a role, left out, read out when shown
+            if (k.equals(String.withCString("accessibilityLabel")))
+                {
+                v.setAccessibilityLabel(UXRsc.shownText(raw).cString());
+                continue;
+                }
+            if (k.equals(String.withCString("accessibilityHint")))
+                {
+                v.setAccessibilityHint(UXRsc.shownText(raw).cString());
+                continue;
+                }
+            if (k.equals(String.withCString("accessibilityRole")))
+                {
+                UXRsc.applyRole(v, UXRsc.shownText(raw).cString());
+                continue;
+                }
+            if (k.equals(String.withCString("accessibilityHidden")))
+                {
+                v.setAccessibilityHidden(String.withCString(raw).equals(String.withCString("true")));
+                continue;
+                }
+            if (k.equals(String.withCString("announce")))
+                {
+                v.setAccessibilityLive(String.withCString(raw).equals(String.withCString("true")));
+                continue;
+                }
+            // text the platform must not learn from (a recovery phrase): UXTextField / UXTextView
+            if (k.equals(String.withCString("sensitive")))
+                {
+                bool on = String.withCString(raw).equals(String.withCString("true"));
+                UXTextView* stv = (UXTextView* ?)(Object*)v;
+                if (tf != (UXTextField*)0)
+                    {
+                    tf.setSensitive(on);
+                    }
+                else if (stv != (UXTextView*)0)
+                    {
+                    stv.setSensitive(on);
+                    }
+                continue;
+                }
+            if (k.equals(String.withCString("labelFor")))
+                {
+                continue; // after every view is made: UXRsc.applyLabelFor
                 }
             if (fp != (UXFormProperties*)0)
                 {

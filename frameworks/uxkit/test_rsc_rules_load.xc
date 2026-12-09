@@ -200,6 +200,35 @@ void main(void)
     ck((i32)wf.w == (i32)432 && (i32)wf.h >= cl * (i32)2, "wrapped text in a column stack gets its lines at the stack's width");
     ck((i32)cf.h >= (i32)wf.y + (i32)wf.h, "...the stack grows to hold them");
     ck((i32)af.y >= (i32)cf.y + (i32)cf.h, "...and what is below the stack goes below all of it");
+    // accessibility, sensitive input and labelFor from the form
+    UXRscJson* c5 = new UXRscJson();
+    ck(c5.compile(String.withCString("{ \"uxrsc\": 1, \"forms\": [ { \"form\": \"Phrase\", \"owner\": \"PairingController\", \"width\": 480, \"height\": 300, \"views\": [\n"
+                                     "  { \"id\": \"head\", \"class\": \"UXLabel\", \"text\": \"Recovery\", \"accessibilityRole\": \"heading\", \"top\": 20, \"left\": 20 },\n"
+                                     "  { \"id\": \"lbl\", \"class\": \"UXLabel\", \"text\": \"Words\", \"labelFor\": \"words\", \"below\": \"head\", \"left\": 20 },\n"
+                                     "  { \"id\": \"words\", \"class\": \"UXTextField\", \"sensitive\": true, \"accessibilityHint\": \"Twelve words, in order\", \"below\": \"lbl\", \"left\": 20, \"right\": 20 },\n"
+                                     "  { \"id\": \"notes\", \"class\": \"UXTextView\", \"sensitive\": true, \"below\": \"words\", \"left\": 20, \"right\": 20, \"height\": 60 },\n"
+                                     "  { \"id\": \"warn\", \"class\": \"UXLabel\", \"text\": \"Never share these words\", \"announce\": true, \"accessibilityLabel\": \"Warning: never share these words\", \"below\": \"notes\", \"left\": 20 },\n"
+                                     "  { \"id\": \"badge\", \"class\": \"UXLabel\", \"text\": \"*\", \"accessibilityRole\": \"security badge\", \"below\": \"warn\", \"left\": 20 },\n"
+                                     "  { \"id\": \"rule\", \"class\": \"UXLabel\", \"text\": \"-\", \"accessibilityHidden\": true, \"below\": \"badge\", \"left\": 20 } ] } ] }"),
+                  String.withCString("phrase.rsc.json")),
+       "a form with accessibility, sensitive and labelFor keys compiles");
+    Data* b5 = UXRscWriter.write(c5.doc);
+    UXRscInstance* pi = UXRsc.loadDocAs(UXRscReader.read(b5.bytes(), (i32)b5.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE,
+                                        (UXDesignable*)new PairingController(), (UXView*)0);
+    UXView* phead = viewNamed(pi, (u8*)"head");
+    UXView* plbl = viewNamed(pi, (u8*)"lbl");
+    UXTextField* pwords = (UXTextField* ?)(Object*)viewNamed(pi, (u8*)"words");
+    UXTextView* pnotes = (UXTextView* ?)(Object*)viewNamed(pi, (u8*)"notes");
+    UXView* pwarn = viewNamed(pi, (u8*)"warn");
+    UXView* pbadge = viewNamed(pi, (u8*)"badge");
+    UXView* prule = viewNamed(pi, (u8*)"rule");
+    ck(phead.accRole == (i32)UX_ROLE_HEADING, "\"accessibilityRole\": \"heading\" makes it a heading");
+    ck(pbadge.accRole == (i32)UX_ROLE_CUSTOM && UXIcon.same(pbadge.accRoleDesc, (u8*)"security badge"), "...other words are a custom role's description");
+    ck(pwords != (UXTextField*)0 && pwords.accTitledBy == plbl && plbl.accHidden, "\"labelFor\" names the field with the label, and leaves the label out");
+    ck(pwords.sensitive && pnotes != (UXTextView*)0 && pnotes.sensitive, "\"sensitive\" reaches a text field and a text view");
+    ck(UXIcon.same(pwords.accHint, (u8*)"Twelve words, in order"), "\"accessibilityHint\" sets the hint");
+    ck(pwarn.isAccessibilityLive() && UXIcon.same(pwarn.accLabel, (u8*)"Warning: never share these words"), "\"announce\" makes it live; \"accessibilityLabel\" sets its words");
+    ck(prule.accHidden, "\"accessibilityHidden\" leaves it out");
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: JSON forms laid out at load\n");
