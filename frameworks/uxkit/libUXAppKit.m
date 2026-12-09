@@ -1956,6 +1956,7 @@ static int g_sheetParent[UX_MAXW];
  * in the parent's content.  AppKit closes it on a click outside or Esc; the delegate then reports the
  * window closed (the hook: a UXEventClose for its handle).  A close from code closes it quietly. */
 static NSPopover* g_pop[UX_MAXW];
+static NSView* g_popContent[UX_MAXW]; /* the window's content, hosted in its popover */
 static int g_popParent[UX_MAXW];
 static NSRect g_popAnchor[UX_MAXW];
 static int g_popEdge[UX_MAXW];
@@ -1999,7 +2000,8 @@ static id ak_pop_delegate(void)
 static BOOL ak_open_popover(int handle)
     {
     int p = g_popParent[handle];
-    if (!p || !g_win[p] || !g_view[p] || !g_win[handle])
+    /* an offscreen render (capture) shows nothing on screen: the content stays in its window */
+    if (g_capture || !p || !g_win[p] || !g_view[p] || !g_win[handle])
         return NO;
     NSView* content = [g_win[handle] contentView];
     NSSize size = [content frame].size;
@@ -2013,6 +2015,7 @@ static BOOL ak_open_popover(int handle)
     [pop setAnimates:NO];
     [pop setDelegate:ak_pop_delegate()];
     g_pop[handle] = pop;
+    g_popContent[handle] = content;
     /* the parent's view is flipped (top-down), so its MaxY edge is the one at the bottom on screen */
     int e = g_popEdge[handle];
     NSRectEdge edge = e == 1 ? NSRectEdgeMinY : e == 2 ? NSRectEdgeMinX : e == 3 ? NSRectEdgeMaxX : NSRectEdgeMaxY;
@@ -2135,6 +2138,7 @@ void ux_ak_window_close(int handle)
         g_pop[handle] = nil; /* closed from code: quietly, no close reported back */
         [p close];
         }
+    g_popContent[handle] = nil;
     g_popParent[handle] = 0;
     int sp = g_sheetParent[handle];
     g_sheetParent[handle] = 0;
@@ -2343,7 +2347,8 @@ int ux_ak_window_snapshot(int handle, int x, int y, int w, int h, uint32_t* out)
     if (handle <= 0 || handle >= UX_MAXW || !g_view[handle] || w <= 0 || h <= 0 || !out)
         return 0;
     NSWindow* win = g_win[handle];
-    NSView* v = win ? [win contentView] : g_view[handle];
+    /* a popover's content is hosted in the popover, not in its window */
+    NSView* v = g_popContent[handle] ? g_popContent[handle] : win ? [win contentView] : g_view[handle];
     if (!v)
         return 0;
     int ok = 0;
@@ -2477,7 +2482,7 @@ void ux_ak_set_scroll(int handle, int x, int y)
 void ux_ak_content_geometry(int handle, int* w, int* h)
     {
     NSWindow* win = g_win[handle];
-    NSRect b = win ? [[win contentView] bounds] : NSZeroRect;
+    NSRect b = g_popContent[handle] ? [g_popContent[handle] bounds] : win ? [[win contentView] bounds] : NSZeroRect;
     if (w)
         *w = (int)b.size.width;
     if (h)
@@ -6014,6 +6019,14 @@ int ux_ak_window_set_frame(int handle, int x, int y, int w, int h)
     if (handle <= 0 || handle >= UX_MAXW || !g_win[handle] || w <= 0 || h <= 0)
         return 0;
     NSWindow* win = g_win[handle];
+    if (g_popContent[handle])
+        {
+        /* a popover: its size (it stays pointing at its anchor; x, y are not its to take) */
+        [g_popContent[handle] setFrameSize:NSMakeSize(w, h)];
+        if (g_pop[handle])
+            [g_pop[handle] setContentSize:NSMakeSize(w, h)];
+        return 1;
+        }
     [win setContentSize:NSMakeSize(w, h)];
     NSScreen* scr = [win screen] ? [win screen] : [NSScreen mainScreen];
     if (scr)

@@ -23,6 +23,13 @@ void ck(bool ok, u8* what)
         gFails = gFails + 1;
         }
     }
+class RedStrip : UXView
+    {
+    void drawRect(UXGraphics* g, UXRect d)
+        {
+        g.fillRectRGB(self.bounds(), (i32)220, (i32)30, (i32)30);
+        }
+    }
 class Starter : Object<UXApplicationDelegate>
     {
     i32 closes;
@@ -40,6 +47,7 @@ class Starter : Object<UXApplicationDelegate>
         UXLabel* words = new UXLabel();
         words.setText((u8*)"Their key has arrived.");
         body.addSubview(words, UXGeom.make((i16)12, (i16)12, (i16)236, (i16)20));
+        body.addSubview(new RedStrip(), UXGeom.make((i16)0, (i16)96, (i16)260, (i16)14));
         UXDisclosure* more = new UXDisclosure();
         more.setTitle((u8*)"Technical summary");
         body.addSubview(more, UXGeom.make((i16)12, (i16)40, (i16)200, (i16)20));
@@ -68,7 +76,15 @@ class Starter : Object<UXApplicationDelegate>
         Stdio.printf("  (popover window top-left %d,%d; anchor %d,%d)\n", px, py, ax, ay);
         ck(py >= ay + (i32)anchor.h - (i32)4 && px < ax + (i32)anchor.w && px + (i32)260 > ax, "...pointing at its anchor from below it");
         UXImage* img = pop.snapshot((UXRect*)0);
-        ck(img != (UXImage*)0 && img.w == (i32)260 && img.h == (i32)110, "its content is the size asked, and draws");
+        u32 px0 = img != (UXImage*)0 ? img.pixelRaw((i32)20, (i32)100) : (u32)0;
+        Stdio.printf("  (snapshot %dx%d; the red strip reads %06x)\n", img != (UXImage*)0 ? img.w : (i32)0, img != (UXImage*)0 ? img.h : (i32)0, (i32)(px0 & (u32)$FFFFFF));
+        ck(img != (UXImage*)0 && img.w == (i32)260 && img.h == (i32)110 && ((px0 >> (u32)16) & (u32)255) > (u32)180 && ((px0 >> (u32)8) & (u32)255) < (u32)90,
+           "its snapshot is its content, at the size asked");
+        // resized live (its disclosure opened, say): the popover and its content take the new size
+        pop.setFrame((i32)0, (i32)0, (i32)260, (i32)160);
+        UXImage* big = pop.snapshot((UXRect*)0);
+        Stdio.printf("  (after setFrame: snapshot %dx%d)\n", big != (UXImage*)0 ? big.w : (i32)0, big != (UXImage*)0 ? big.h : (i32)0);
+        ck(big != (UXImage*)0 && big.w == (i32)260 && big.h == (i32)160 && ux_ak_test_popover_shown(pop.handle) != (i32)0, "setFrame resizes it live, still showing");
         // the user closes it (a click outside, Esc)
         i32 h = pop.handle;
         ux_ak_test_popover_dismiss(h);
