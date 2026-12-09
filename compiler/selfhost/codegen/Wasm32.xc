@@ -418,6 +418,13 @@ class Wasm32
         return String.withCString("    unreachable\n");
     }
 
+    // Whether the vararg pack buffer is per thread: a threaded program that has one.
+    bool threadVaBuf()
+    {
+        return _threaded && _vaBufSize > (u32)0 && _symAddr != (Map*)0
+            && _symAddr.get((Hashable*)String.withCString("__xtc_va_buf")) != (Object*)0;
+    }
+
     bool cWins(String* nm, u32 k)
     {
         Number* w = _cWinner == (Map*)0 ? (Number*)0 : (Number*)_cWinner.get((Hashable*)nm);
@@ -703,6 +710,7 @@ class Wasm32
     // (1 / 0); -1 decides by whether the module spawns a thread.
     bool      _threaded;
     bool      _sinitRun;        // the module calls the loader's _xtc_sinit_run
+    u32       _vaBufSize;       // __xtc_va_buf's size, once placed (0: none)
     u32       _rtWords;
     i32       _arcOverride;
 
@@ -1521,6 +1529,14 @@ class Wasm32
                 out.appendFormat("  (global $__heap (mut i32) (i32.const %lu))\n", _heapBase);
             out.appendCString("  (global $__free (mut i32) (i32.const 0))\n");
         }
+        // The vararg pack buffer is each thread's own (#1246): the main
+        // thread's is the static one, and the loader gives every thread it
+        // starts a buffer of __va_buf_size bytes.
+        if (threadVaBuf()) {
+            out.appendFormat("  (global $__va_buf (export \"__va_buf\") (mut i32) (i32.const %lu))\n",
+                             ((Number*)_symAddr.get((Hashable*)String.withCString("__xtc_va_buf"))).asU32());
+            out.appendFormat("  (global $__va_buf_size (export \"__va_buf_size\") i32 (i32.const %lu))\n", _vaBufSize);
+        }
         if (_fnTableOrder.count() == (u32)0 && _cNeedsTable)
             out.appendCString("  (table 1 funcref)\n");
         if (_fnTableOrder.count() > (u32)0) {
@@ -1741,6 +1757,7 @@ class Wasm32
                 }
                 u32 size = fieldWidth(sym.globalTy());
                 if (size == (u32)0) size = (u32)1;
+                if (sym.name().equals(String.withCString("__xtc_va_buf"))) _vaBufSize = size;
                 _symAddr.set((Hashable*)sym.name(), (Object*)Number.with(_dataEnd));
                 Array* init = sym.bytes();
                 if (init != 0 && init.count() > (u32)0) {
@@ -2566,7 +2583,9 @@ class Wasm32
                 return;
             }
             Number* fnIdx = sym == 0 ? (Number*)0 : (Number*)_fnTableIndex.get((Hashable*)sym.name());
-            if (addr != 0) {
+            if (addr != 0 && threadVaBuf() && sym.name().equals(String.withCString("__xtc_va_buf")))
+                out.appendCString("    global.get $__va_buf ;; &__xtc_va_buf\n");
+            else if (addr != 0) {
                 if (_emitLib)
                     out.appendFormat("    global.get $__memory_base\n"
                                      "    i32.const %lu\n    i32.add ;; &%s\n",
