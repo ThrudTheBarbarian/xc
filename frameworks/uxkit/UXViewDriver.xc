@@ -308,6 +308,12 @@ protocol UXViewDriver
     // Whether the web view can be made on this system (GTK's WebKitGTK is opened at run time); a
     // backend without this has it whenever it has htmlViewLoad.
     optional i32 htmlViewAvailable(void);
+    // Evaluate expr in the view's page through the embedder (page script stays off) once it has loaded,
+    // its result as text into out (cap bytes): 1, or 0 on a timeout or an error (UXHTMLView.evaluate).
+    optional i32 htmlViewEvaluate(i32 handle, i32 node, u8 * expr, u8 * out, i32 cap);
+    // End the app with an exit code (UXApplication.quit), where the platform owns the process's end (iOS,
+    // Android: the driver's loop never returns).  Without it quit stops the loop and run() returns rc.
+    optional void appQuit(i32 rc);
 
     // A native search field in a native toolbar (UXToolbar.addSearchField): the driver makes it from
     // the item (nativeItemType UXTB_SEARCH, its placeholder and width), tells the toolbar where it

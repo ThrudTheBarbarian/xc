@@ -142,6 +142,7 @@ void ux_gtk_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_textview_set_hooks(pointer changed, pointer selected, pointer undo);
 void ux_gtk_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
+i32 ux_gtk_htmlview_eval(i32 handle, i32 node, u8* expr, u8* out, i32 cap);
 void ux_gtk_htmlview_set_hooks(pointer resource, pointer link);
 void ux_gtk_print_set_hook(pointer done);
 i32 ux_gtk_print_html(i32 job, u8* html, i32 nbytes, u8* title, u8* pdfPath);
@@ -1450,6 +1451,10 @@ class UXGtkDriver : Object<UXViewDriver>
         return ux_gtk_menu_popup(handle, titles, flags, n, x, y);
         }
     // ---- the native text view (UXTextView); the undo is the view's own --------------------------
+    i32 htmlViewEvaluate(i32 handle, i32 node, u8* expr, u8* out, i32 cap)
+        {
+        return ux_gtk_htmlview_eval(handle, node, expr, out, cap);
+        }
     void htmlViewLoad(i32 handle, i32 node, u8* html, i32 nbytes)
         {
         ux_gtk_htmlview_load(handle, node, html, nbytes);

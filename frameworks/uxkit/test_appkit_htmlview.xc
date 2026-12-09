@@ -133,6 +133,8 @@ void main(void)
     u8 out[512];
     ck(ux_ak_htmlview_eval(h, n, (u8*)"document.body.innerText", &out[0], (i32)512) != (i32)0 && has(&out[0], (u8*)"Hello & world"),
        "native: the page shows");
+    String* seen = hv.evaluate((u8*)"document.body.innerText");
+    ck(seen != (String*)0 && has(seen.cString(), (u8*)"Hello & world"), "UXHTMLView.evaluate reads the page, as text, with no backend call");
     ux_ak_htmlview_eval(h, n, (u8*)"document.title", &out[0], (i32)512);
     ck(!streq(&out[0], (u8*)"ran"), "native: the page's script does not run");
     ux_ak_htmlview_eval(h, n, (u8*)"String(document.getElementById('logo').naturalWidth)", &out[0], (i32)512);

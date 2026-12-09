@@ -839,6 +839,11 @@ class UXAndroidDriver : Object<UXViewDriver>
     void requestStop(void)
         {
         }
+    // the platform's loop never returns: quit finishes the activity, exiting with rc
+    void appQuit(i32 rc)
+        {
+        ux_and_quit(rc);
+        }
     void setHeadless(bool on)
         {
         }

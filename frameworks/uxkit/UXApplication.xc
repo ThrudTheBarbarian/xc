@@ -61,6 +61,25 @@ class UXApplication : UXResponder
         {
         return gDriver;
         }
+    i32 exitCode; // what run() returns (quit)
+
+    // End the app with an exit code, on every backend: where the platform owns the process's end (iOS,
+    // Android) the driver ends it with rc; elsewhere the loop stops and run() returns rc, which main
+    // returns.  stop() is quit(0).
+    void quit(i32 rc)
+        {
+        exitCode = rc;
+        callback q void(i32 rc) = &gDriver.appQuit;
+        if (gDriver != (UXViewDriver*)0)
+            {
+            if (q)
+                {
+                q(rc);
+                return;
+                }
+            }
+        self.stop();
+        }
 
     void init(void)
         {
@@ -79,6 +98,7 @@ class UXApplication : UXResponder
         turnMs = (i32)0;
         driverCallsTurn = false;
         busyCount = (i32)0;
+        exitCode = (i32)0;
         gUXTrackMouse = &uxTrackMouse;
 #ifdef UX_PLATFORM_DEFAULT
         // A program built with UXPlatform (or UXKit) gets the driver for its target here, so its
@@ -468,7 +488,7 @@ class UXApplication : UXResponder
                 turnFn(); // the app's turn: after the draws, outside them
                 }
             }
-        return (i32)0;
+        return exitCode;
         }
 
     // One repaint per loop iteration, however many views asked for it — and each

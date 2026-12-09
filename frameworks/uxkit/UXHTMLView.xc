@@ -160,6 +160,31 @@ class UXHTMLView : UXView
             }
         }
 
+    // The page's answer to a JavaScript expression, as text (document.body.innerText, say), evaluated
+    // by the app through the platform's web view once the page has loaded; the page's own script stays
+    // off.  nil where the backend has no web view to ask (or it failed).  A program built against the
+    // library (#use <UXKit>) asks here rather than calling a backend's function.
+    String* evaluate(u8* expr)
+        {
+        if (!self.isNative())
+            {
+            return (String*)0;
+            }
+        callback f i32(i32 handle, i32 node, u8 * e, u8 * o, i32 c) = &gDriver.htmlViewEvaluate;
+        if (!f)
+            {
+            return (String*)0;
+            }
+        u8* out = new u8[(i32)65536];
+        String* r = (String*)0;
+        if (f(nativeWin, nativeNode, expr, out, (i32)65536) != (i32)0)
+            {
+            r = String.withCString(out);
+            }
+        delete out;
+        return r;
+        }
+
     // ---- from the backend ------------------------------------------------------------------
     void nativeAttach(i32 handle, i32 node)
         {
