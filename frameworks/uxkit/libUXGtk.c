@@ -26,6 +26,14 @@
 #include <pthread.h>
 #include "ux_posix_fs.h" // listDir / delete / rename / copy for the drawn file panel
 
+/* A size request below -1 (-1 is "natural") trips a GTK assertion: a frame the layout made negative (a
+ * field column narrower than its label) is asked for as 0 instead.  Every call below goes through it. */
+static void uxgtk_size_request(GtkWidget* w, int width, int height)
+    {
+    (gtk_widget_set_size_request)(w, width < -1 ? 0 : width, height < -1 ? 0 : height);
+    }
+#define gtk_widget_set_size_request(w, a, b) uxgtk_size_request((w), (a), (b))
+
 #define UXGTK_MAXW 64
 /* The nodes of one window's tree a native widget can be made for (a designer's window runs to
  * several hundred). */
@@ -3219,6 +3227,14 @@ static GtkColumnView* tbl_view(int handle, int node)
     GtkWidget* sw = gCtl[handle][node];
     return sw ? GTK_COLUMN_VIEW(g_object_get_data(G_OBJECT(sw), "ux-view")) : NULL;
     }
+static void tbl_columns(GtkWidget* cv, void* peer);
+/* For tests: a native table's column count (-1: no table at the node). */
+static GtkColumnView* tbl_view(int handle, int node);
+int ux_gtk_test_table_columns(int handle, int node)
+    {
+    GtkColumnView* cv = tbl_view(handle, node);
+    return cv ? (int)g_list_model_get_n_items(gtk_column_view_get_columns(cv)) : -1;
+    }
 void ux_gtk_table_reload(int handle, int node)
     {
     GtkColumnView* cv = tbl_view(handle, node);
@@ -3226,6 +3242,9 @@ void ux_gtk_table_reload(int handle, int node)
         return;
     void* peer = g_object_get_data(G_OBJECT(cv), "ux-peer");
     GListStore* store = g_object_get_data(G_OBJECT(cv), "ux-store");
+    int want = gTblCols ? gTblCols(peer) : 0;
+    if (want > 0 && (int)g_list_model_get_n_items(gtk_column_view_get_columns(cv)) != want)
+        tbl_columns(GTK_WIDGET(cv), peer);   /* columns added since the view was made */
     int n = gTblRows ? gTblRows(peer) : 0;
     guint have = g_list_model_get_n_items(G_LIST_MODEL(store));
     /* replace every row: a changed count and changed text both rebind */
@@ -3253,6 +3272,36 @@ static void hide_untitled_header(GtkWidget* cv, void* peer, int ncols)
         if (strcmp(gtk_widget_get_css_name(k), "header") == 0)
             gtk_widget_set_visible(k, FALSE);
     }
+/* The view's columns, as the peer has them now (made again when their number changed: a form makes the
+ * table before the app adds its columns, and a view with none shows no row at all). */
+static void tbl_columns(GtkWidget* cv, void* peer)
+    {
+    GListModel* cols = gtk_column_view_get_columns(GTK_COLUMN_VIEW(cv));
+    while (g_list_model_get_n_items(cols) > 0)
+        {
+        GtkColumnViewColumn* old = g_list_model_get_item(cols, 0);
+        gtk_column_view_remove_column(GTK_COLUMN_VIEW(cv), old);
+        g_object_unref(old);
+        }
+    int ncols = gTblCols ? gTblCols(peer) : 1;
+    for (int c = 0; c < ncols; c++)
+        {
+        GtkListItemFactory* f = gtk_signal_list_item_factory_new();
+        g_object_set_data(G_OBJECT(f), "ux-view", cv);
+        g_signal_connect(f, "setup", G_CALLBACK(tbl_setup), NULL);
+        g_signal_connect(f, "bind", G_CALLBACK(tbl_bind), GINT_TO_POINTER(c));
+        GtkColumnViewColumn* col = gtk_column_view_column_new(gTblTitle ? gTblTitle(peer, c) : "", f);
+        int cw = gTblWidth ? gTblWidth(peer, c) : 80;
+        if (cw > 0)
+            gtk_column_view_column_set_fixed_width(col, cw);
+        gtk_column_view_column_set_resizable(col, TRUE);
+        if (c == ncols - 1)
+            gtk_column_view_column_set_expand(col, TRUE);
+        gtk_column_view_append_column(GTK_COLUMN_VIEW(cv), col);
+        g_object_unref(col);
+        }
+    hide_untitled_header(cv, peer, ncols);
+    }
 void ux_gtk_make_table(int handle, int node, int x, int y, int w, int h, void* peer)
     {
     GListStore* store = g_list_store_new(GTK_TYPE_STRING_OBJECT);
@@ -3272,25 +3321,8 @@ void ux_gtk_make_table(int handle, int node, int x, int y, int w, int h, void* p
     g_object_set_data(G_OBJECT(cv), "ux-peer", peer);
     g_object_set_data(G_OBJECT(cv), "ux-handle", GINT_TO_POINTER(handle));
     g_object_set_data(G_OBJECT(cv), "ux-store", store);
-    int ncols = gTblCols ? gTblCols(peer) : 1;
-    for (int c = 0; c < ncols; c++)
-        {
-        GtkListItemFactory* f = gtk_signal_list_item_factory_new();
-        g_object_set_data(G_OBJECT(f), "ux-view", cv);
-        g_signal_connect(f, "setup", G_CALLBACK(tbl_setup), NULL);
-        g_signal_connect(f, "bind", G_CALLBACK(tbl_bind), GINT_TO_POINTER(c));
-        GtkColumnViewColumn* col = gtk_column_view_column_new(gTblTitle ? gTblTitle(peer, c) : "", f);
-        int cw = gTblWidth ? gTblWidth(peer, c) : 80;
-        if (cw > 0)
-            gtk_column_view_column_set_fixed_width(col, cw);
-        gtk_column_view_column_set_resizable(col, TRUE);
-        if (c == ncols - 1)
-            gtk_column_view_column_set_expand(col, TRUE);
-        gtk_column_view_append_column(GTK_COLUMN_VIEW(cv), col);
-        g_object_unref(col);
-        }
+    tbl_columns(cv, peer);
     g_signal_connect(sel, "selection-changed", G_CALLBACK(tbl_sel_changed), cv);
-    hide_untitled_header(cv, peer, ncols);
     GtkWidget* sw = gtk_scrolled_window_new();
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), cv);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
