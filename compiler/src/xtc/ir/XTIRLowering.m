@@ -1660,6 +1660,42 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
                        operands:@[ [XTIROperand useWithValueId:tg.valueId] ]];
     }
 
+// The code address in a `^`'s receiver word: shifted back when the word is a
+// widened function's (bit 0 set), the word itself (an object) when not. As the
+// port's untagWidenedWord.
+- (XTIRValue*)untagWidenedWord:(XTIRValue*)w
+    {
+    XTIRType* it = [self widenedIntType];
+    XTIRType* vp = [XTIRType ptrToType:[XTIRType voidType] window:XTIRWindowUnbanked];
+    XTIRValue* wint = [self emitInsnOpcode:XTIROpPtrToInt
+                                    result:it
+                                  operands:@[ [XTIROperand useWithValueId:w.valueId] ]];
+    XTIRValue* one = [self constOfIR:1 type:it];
+    XTIRValue* bit = [self emitBinOp:XTIROpAnd type:it lhs:wint rhs:one];
+    XTIRValue* none = [self constOfIR:0 type:it];
+    XTIRValue* isW = [self allocateValueOfType:[XTIRType boolType] atSite:self.currentBlock];
+    [self.currentBlock appendInstruction:
+                           [[XTIRInsn alloc] initWithOpcode:XTIROpICmp
+                                                     result:isW
+                                                   operands:@[ [XTIROperand useWithValueId:bit.valueId],
+                                                               [XTIROperand useWithValueId:none.valueId] ]
+                                                  predicate:XTIRICmpNE
+                                                     dbgLoc:nil]];
+    XTIRValue* sh = [self emitBinOp:XTIROpLShr type:it lhs:wint rhs:one];
+    XTIRValue* code = [self emitInsnOpcode:XTIROpIntToPtr
+                                    result:vp
+                                  operands:@[ [XTIROperand useWithValueId:sh.valueId] ]];
+    XTIRValue* sel = [self allocateValueOfType:vp atSite:self.currentBlock];
+    [self.currentBlock appendInstruction:
+                           [[XTIRInsn alloc] initWithOpcode:XTIROpSelect
+                                                     result:sel
+                                                   operands:@[ [XTIROperand useWithValueId:isW.valueId],
+                                                               [XTIROperand useWithValueId:code.valueId],
+                                                               [XTIROperand useWithValueId:w.valueId] ]
+                                                     dbgLoc:nil]];
+    return sel;
+    }
+
 - (nullable NSString*)boundTrampolineForSignature:(XTFunctionType*)sig
     {
     // A `^` is ALWAYS a fixed-arity pair: the trampoline forwards the fixed
@@ -2248,6 +2284,11 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
                                                                       value:0] ]];
         if (recv)
             {
+            // A widened function's word is tagged, (fn << 1) | 1 (#1249):
+            // the code address is that shifted back. A bound method's is its
+            // object, as it was.
+            if ([self tagsWidenedFunctions])
+                recv = [self untagWidenedWord:recv];
             src = recv;
             srcASTType = [XTType pointerType];
             }
