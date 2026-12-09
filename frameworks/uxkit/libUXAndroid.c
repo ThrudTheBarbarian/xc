@@ -1318,13 +1318,14 @@ void ux_and_window_invalidate(int handle) {
 void ux_and_content_geometry(int handle, int *w, int *h) { *w = gWinW[handle]; *h = gWinH[handle]; }
 /* The window's content as it is on screen, region (x, y, w, h) in dp, into out as w * h opaque
  * 0xAARRGGBB words: UXBridge.snapshot draws the window's FrameLayout, every view on it, into a bitmap
- * at one pixel a dp. */
+ * at one pixel a dp, laying it out first at the window's size if it has had no layout pass yet. */
 int ux_and_window_snapshot(int handle, int x, int y, int w, int h, uint32_t *out) {
     if (handle <= 0 || handle >= UXA_MAXW || !gWinV[handle] || w <= 0 || h <= 0 || !out) return 0;
     JNIEnv *env = envNow();
-    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "snapshot", "(Landroid/view/View;IIIIF)[I");
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "snapshot", "(Landroid/view/View;IIIIFII)[I");
     if (!check(env, "snapshot method") || !m) return 0;
-    jintArray px = (jintArray)(*env)->CallStaticObjectMethod(env, gBridgeCls, m, gWinV[handle], x, y, w, h, (jfloat)gDensity);
+    jintArray px = (jintArray)(*env)->CallStaticObjectMethod(env, gBridgeCls, m, gWinV[handle], x, y, w, h, (jfloat)gDensity,
+        (jint)(gWinW[handle] * gDensity + 0.5f), (jint)(gWinH[handle] * gDensity + 0.5f));
     if (!check(env, "snapshot") || !px) return 0;
     (*env)->GetIntArrayRegion(env, px, 0, w * h, (jint *)out);
     (*env)->DeleteLocalRef(env, px);

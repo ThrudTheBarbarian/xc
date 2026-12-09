@@ -197,6 +197,25 @@ i64 nowUs(void)
     return (i64)gDriver.nowMs() * (i64)1000;
     }
 
+// the native button's pixels along its middle row: not the backdrop -- all black, say -- does not count
+i32 buttonDrawn(UXImage* all)
+    {
+    // not the backdrop -- all black, say -- does not count
+    i32 drawn = (i32)0;
+    i32 row = d((i32)36);
+    for (i32 x = d((i32)242); x < d((i32)338); x = x + (i32)1)
+        {
+        u32 v = all.px[row * all.w + x];
+        u32 sum = ((v >> (u32)16) & (u32)255) + ((v >> (u32)8) & (u32)255) + (v & (u32)255);
+        if (!near(all, x, row, (i32)20, (i32)160, (i32)60) && sum > (u32)90)
+            {
+            drawn = drawn + (i32)1;
+            }
+        }
+    Stdio.printf("  (button row: %d of %d pixels drawn)\n", drawn, d((i32)338) - d((i32)242));
+    return drawn;
+    }
+
 void snapChecks(void)
     {
     UXImage* all = gWin.snapshot((UXRect*)0);
@@ -252,19 +271,7 @@ void snapChecks(void)
     ck((u8*)"the 2-D view after the map is in it, over the map", near(all, d((i32)70), d((i32)60), (i32)230, (i32)20, (i32)20));
     // the button: across its frame, pixels that are neither the backdrop nor black (a face where the
     // platform paints one, the title's ink where it does not, as on iOS); a picture that is merely
-    // not the backdrop -- all black, say -- does not count
-    i32 drawn = (i32)0;
-    i32 row = d((i32)36);
-    for (i32 x = d((i32)242); x < d((i32)338); x = x + (i32)1)
-        {
-        u32 v = all.px[row * all.w + x];
-        u32 sum = ((v >> (u32)16) & (u32)255) + ((v >> (u32)8) & (u32)255) + (v & (u32)255);
-        if (!near(all, x, row, (i32)20, (i32)160, (i32)60) && sum > (u32)90)
-            {
-            drawn = drawn + (i32)1;
-            }
-        }
-    Stdio.printf("  (button row: %d of %d pixels drawn)\n", drawn, d((i32)338) - d((i32)242));
+    i32 drawn = buttonDrawn(all);
     ck((u8*)"the native button is in it", drawn > (i32)8);
 
     UXRect r = UXGeom.make(d16((i32)20), d16((i32)20), d16((i32)200), d16((i32)120));
@@ -303,8 +310,13 @@ extern void ux_ios_shell_run(void);
 extern void ux_ios_quit(i32 rc);
 extern void ux_ios_test_watchdog(i32 ms, i32 rc);
 extern void ux_ios_test_call_later(pointer fn, i32 ms);
+UXImage* gEarly;
 void mobileRun(void)
     {
+    // the snapshot taken as the window was built, in the same turn on the UI thread (before any layout
+    // pass): the views laid out for it, not a blank page
+    ck((u8*)"a snapshot taken as the window is built has its views", gEarly != (UXImage*)0 &&
+       near(gEarly, d((i32)10), d((i32)170), (i32)20, (i32)160, (i32)60) && buttonDrawn(gEarly) > (i32)8);
     snapChecks();
     verdict();
     ux_ios_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
@@ -319,6 +331,7 @@ void testBody(void)
     app.running = true;
     gApp = app;
     buildWindow((i32)0, (i32)0);
+    gEarly = gWin.snapshot((UXRect*)0);
     ux_ios_test_call_later((pointer)&mobileRun, (i32)1000);
     }
 void main(void)
@@ -338,8 +351,13 @@ void mobileQuit(void)
     {
     ux_and_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
     }
+UXImage* gEarly;
 void mobileRun(void)
     {
+    // the snapshot taken as the window was built, in the same turn on the UI thread (before any layout
+    // pass): the views laid out for it, not a blank page
+    ck((u8*)"a snapshot taken as the window is built has its views", gEarly != (UXImage*)0 &&
+       near(gEarly, d((i32)10), d((i32)170), (i32)20, (i32)160, (i32)60) && buttonDrawn(gEarly) > (i32)8);
     snapChecks();
     verdict();
     ux_and_test_call_later((pointer)&mobileQuit, (i32)1000);
@@ -354,6 +372,7 @@ void testBody(void)
     app.running = true;
     gApp = app;
     buildWindow((i32)0, (i32)0);
+    gEarly = gWin.snapshot((UXRect*)0);
     ux_and_test_call_later((pointer)&mobileRun, (i32)1500);
     }
 void main(void)

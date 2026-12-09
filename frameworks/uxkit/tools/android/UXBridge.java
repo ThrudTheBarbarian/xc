@@ -441,7 +441,16 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
     }
     // tests: a tap on a sheet's scrim, as the user makes it
     public static void tapScrim(View scrim) { scrim.performClick(); }
-    public static int[] snapshot(View v, int x, int y, int w, int h, float density) {
+    public static int[] snapshot(View v, int x, int y, int w, int h, float density, int ww, int wh) {
+        // A window built and snapshotted in one go on the UI thread (an app's start that never returns
+        // to the loop) has had no layout pass: its views are 0 x 0 and draw nothing.  Lay it out here at
+        // the window's size (ww x wh px); the system's own pass later does the same again.
+        if (v.isLayoutRequested() || v.getWidth() == 0) {
+            int sw = v.getWidth() > 0 ? v.getWidth() : ww, sh = v.getHeight() > 0 ? v.getHeight() : wh;
+            v.measure(View.MeasureSpec.makeMeasureSpec(sw, View.MeasureSpec.EXACTLY),
+                      View.MeasureSpec.makeMeasureSpec(sh, View.MeasureSpec.EXACTLY));
+            v.layout(v.getLeft(), v.getTop(), v.getLeft() + sw, v.getTop() + sh);
+        }
         android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
         c.drawColor(0xFFFFFFFF);
