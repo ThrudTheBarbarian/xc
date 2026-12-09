@@ -20,7 +20,9 @@ cp "$here/ux_web_browser.js" "$here/ux_web_page.js" "$here/tools/web_qrscan.html
 port=8977
 ( cd "$work" && exec python3 "$here/tools/coi_server.py" $port ) >/dev/null 2>&1 &
 SRV=$!
-trap 'kill $SRV 2>/dev/null; pkill -f "user-data-dir=$work/chrome" 2>/dev/null; sleep 1; rm -rf "$work" 2>/dev/null' EXIT
+# (cleanup can find nothing left to stop; the gate's verdict is the OK or FAILED line, not its status)
+cleanup() { kill $SRV 2>/dev/null; pkill -f "user-data-dir=$work/chrome" 2>/dev/null || true; sleep 1; rm -rf "$work" 2>/dev/null || true; }
+trap cleanup EXIT
 sleep 1
 fail=0
 for mode in allowed denied; do
@@ -39,3 +41,4 @@ for mode in allowed denied; do
 done
 [ $fail = 0 ] || { echo "== web-qrscan: FAILED =="; exit 1; }
 echo "== web-qrscan: OK =="
+exit 0
