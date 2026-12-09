@@ -22,6 +22,10 @@
 #define UX_TOKEN_STRUCK 8      // the label struck through (refused)
 #define UX_TOKEN_OPEN_LOCK 16  // an open lock before the label (in the clear)
 #define UX_TOKEN_HELD 32       // an envelope and a clock before the label (held, waiting)
+#define UX_TOKEN_LIGHT_GREEN 64  // a traffic light before the label, green lit ("Safe" to a screen reader)
+#define UX_TOKEN_LIGHT_AMBER 128 // ...amber lit ("Take care")
+#define UX_TOKEN_LIGHT_RED 256   // ...red lit ("Danger"); one light at a time (red wins, then amber)
+#define UX_TOKEN_LIGHTS 448      // any of the three
 #define UX_TOKEN_H 22          // a chip's height
 #define UX_TOKEN_LINE 26       // a line of chips
 #define UX_TOKEN_TEXT 13       // the label's size
@@ -34,7 +38,8 @@ protocol UXTokenFieldDelegate
     {
     // What a token shows: a name for an address.  Without it, the value itself.
     optional u8* labelForToken(UXTokenField * f, u8* value);
-    // UX_TOKEN_SECURE | _PROVISIONAL | _INVALID | _STRUCK | _OPEN_LOCK | _HELD, or 0.
+    // UX_TOKEN_SECURE | _PROVISIONAL | _INVALID | _STRUCK | _OPEN_LOCK | _HELD, and one of
+    // _LIGHT_GREEN / _LIGHT_AMBER / _LIGHT_RED, or 0.
     optional i32 styleForToken(UXTokenField * f, u8* value);
     // A few words after the label, smaller and dimmer ("group", "S/MIME"); 0 for none.
     optional u8* badgeForToken(UXTokenField * f, u8* value);
@@ -372,11 +377,61 @@ class UXTokenField : UXView
         }
 
     // ---- layout and drawing ----------------------------------------------------------------
+    // Which light a style lights: 0 red, 1 amber, 2 green (top to bottom), -1 none.  Red wins, then amber.
+    static i32 lightOf(i32 st)
+        {
+        if ((st & (i32)UX_TOKEN_LIGHT_RED) != (i32)0)
+            {
+            return (i32)0;
+            }
+        if ((st & (i32)UX_TOKEN_LIGHT_AMBER) != (i32)0)
+            {
+            return (i32)1;
+            }
+        if ((st & (i32)UX_TOKEN_LIGHT_GREEN) != (i32)0)
+            {
+            return (i32)2;
+            }
+        return (i32)-1;
+        }
+    // A traffic light at (x, y): a dark housing 6 px wide and 16 tall holding three 4 px lamps, red at the
+    // top, amber, green, the lit one in its colour (brighter in the dark appearance), the others grey.
+    static void drawLight(UXGraphics* g, i32 x, i32 y, i32 lit)
+        {
+        bool dark = uxIsDarkAppearance();
+        UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)x, (i16)(y - (i32)1), (i16)6, (i16)16), (i32)2, (i32)64, (i32)64, (i32)68);
+        for (i32 k = (i32)0; k < (i32)3; k = k + (i32)1)
+            {
+            i32 cr = (i32)201;
+            i32 cg = (i32)201;
+            i32 cb = (i32)201; // #C9C9C9, unlit
+            if (k == lit)
+                {
+                if (k == (i32)0)
+                    {
+                    cr = dark ? (i32)255 : (i32)197; cg = dark ? (i32)90 : (i32)34; cb = dark ? (i32)82 : (i32)31; // #C5221F / #FF5A52
+                    }
+                else if (k == (i32)1)
+                    {
+                    cr = dark ? (i32)255 : (i32)199; cg = dark ? (i32)176 : (i32)119; cb = dark ? (i32)32 : (i32)0; // #C77700 / #FFB020
+                    }
+                else
+                    {
+                    cr = dark ? (i32)52 : (i32)30; cg = dark ? (i32)199 : (i32)142; cb = dark ? (i32)89 : (i32)62; // #1E8E3E / #34C759
+                    }
+                }
+            UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)(x + (i32)1), (i16)(y + k * (i32)5), (i16)4, (i16)4), (i32)2, cr, cg, cb);
+            }
+        }
     i32 chipWidth(UXTokenItem* it)
         {
         u8* lab = self.labelOf(it);
         i32 w = (i32)8 + UXTextLayout.spanWidth(lab, (i32)0, UXTokenField.len(lab), (i32)UX_TOKEN_TEXT) + (i32)4 + (i32)UX_TOKEN_X;
         i32 st = self.styleOf(it);
+        if ((st & (i32)UX_TOKEN_LIGHTS) != (i32)0)
+            {
+            w = w + (i32)8; // the traffic light and a gap
+            }
         if ((st & ((i32)UX_TOKEN_SECURE | (i32)UX_TOKEN_OPEN_LOCK)) != (i32)0)
             {
             w = w + ((st & (i32)UX_TOKEN_SECURE) == (i32)0 ? (i32)15 : (i32)12); // an open lock's shackle stands out
@@ -496,6 +551,11 @@ class UXTokenField : UXView
                 UXPainter.fillRoundRectRGB(g, r, (i32)UX_TOKEN_H / (i32)2, fr, fg, fb);
                 }
             i32 x = (i32)r.x + (i32)8;
+            if ((st & (i32)UX_TOKEN_LIGHTS) != (i32)0)
+                {
+                UXTokenField.drawLight(g, x - (i32)2, (i32)r.y + (i32)4, UXTokenField.lightOf(st));
+                x = x + (i32)8;
+                }
             if ((st & ((i32)UX_TOKEN_SECURE | (i32)UX_TOKEN_OPEN_LOCK)) != (i32)0)
                 {
                 // a lock: the shackle, then the body.  An open lock's shackle is swung up and to the right,
@@ -573,8 +633,9 @@ class UXTokenField : UXView
         super.setAccessibilityHint(s);
         entry.setAccessibilityHint(s);
         }
-    // For a screen reader: each chip, read as its label, what its lock or envelope means, and its badge
-    // ("dave@example.com, will receive this unencrypted"), as a recipient; then the note.
+    // For a screen reader: each chip, read as its light ("Safe", "Take care", "Danger"), its label, what
+    // its lock or envelope means, and its badge ("Safe, dave@example.com, encrypted"), as a recipient;
+    // then the note.
     void accessibilityItems(Array* out)
         {
         UXRect ca = chips.absoluteFrame();
@@ -582,7 +643,19 @@ class UXTokenField : UXView
             {
             UXTokenItem* it = (UXTokenItem*)tokens.get(i);
             i32 st = self.styleOf(it);
-            u8* words = UXStr.dup(self.labelOf(it));
+            // the light first, in words: its colour is never the only sign
+            i32 lit = UXTokenField.lightOf(st);
+            u8* words = (u8*)0;
+            if (lit >= (i32)0)
+                {
+                u8* pre = UXStr.append(lit == (i32)0 ? (u8*)"Danger" : lit == (i32)1 ? (u8*)"Take care" : (u8*)"Safe", (u8*)", ");
+                words = UXStr.append(pre, self.labelOf(it));
+                free((pointer)pre);
+                }
+            else
+                {
+                words = UXStr.dup(self.labelOf(it));
+                }
             u8* state = (st & (i32)UX_TOKEN_STRUCK) != (i32)0      ? (u8*)"refused by policy"
                         : (st & (i32)UX_TOKEN_HELD) != (i32)0      ? (u8*)"held until introduced"
                         : (st & (i32)UX_TOKEN_OPEN_LOCK) != (i32)0 ? (u8*)"will receive this unencrypted"
