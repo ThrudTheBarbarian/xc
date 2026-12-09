@@ -16,8 +16,7 @@ case "$(uname)" in Darwin) ;; *) echo "== appkit-qrscan: skipped (not macOS) =="
 work="${TMPDIR:-/tmp}/uxkit-camera-test"
 rm -rf "$work"; mkdir -p "$work"; trap 'rm -rf "$work"' EXIT
 APP="$work/UXKitCameraTest.app"
-mkdir -p "$APP/Contents/MacOS"
-echo "== appkit-qrscan: building the shim + the test into an app bundle =="
+echo "== appkit-qrscan: building the shim + the test into an app bundle (xcc --emit-app) =="
 # The shim lives OUTSIDE the bundle, in uxkit-test-libs beside it: a change to the shim then leaves the
 # signed bundle as it was, and macOS keeps the person's Allow across shim changes.
 LIBS="$work/uxkit-test-libs"
@@ -25,7 +24,8 @@ mkdir -p "$LIBS"
 cc -fobjc-arc -fno-objc-msgsend-selector-stubs -dynamiclib -install_name @executable_path/../../../uxkit-test-libs/libUXAppKit.dylib \
     "$here/libUXAppKit.m" -framework Cocoa -framework OpenGL -o "$LIBS/libUXAppKit.dylib" 2>/dev/null
 "$xcc" -A arm64 -I "$here" "$here/test_appkit_qrscan.xc" -Xlinker "$LIBS/libUXAppKit.dylib" \
-    -framework Cocoa -framework OpenGL -o "$APP/Contents/MacOS/UXKitCameraTest" -q
+    -framework Cocoa -framework OpenGL --emit-app --bundle-id org.compile-xc.uxkit.camera-test \
+    --uses-permission CAMERA="The UXKit camera test reads QR codes." -o "$work/UXKitCameraTest" -q
 # (the program records the shim by the path it was linked from; the runtime library goes inside the
 # bundle, so the bundle runs on a Mac without this xcc)
 install_name_tool -change "$LIBS/libUXAppKit.dylib" @executable_path/../../../uxkit-test-libs/libUXAppKit.dylib "$APP/Contents/MacOS/UXKitCameraTest"
@@ -35,21 +35,6 @@ if [ -n "$_rt" ]; then
     cp "$_rt" "$APP/Contents/MacOS/"
     install_name_tool -add_rpath @executable_path "$APP/Contents/MacOS/UXKitCameraTest" 2>/dev/null || true
 fi
-cat > "$APP/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleIdentifier</key><string>org.compile-xc.uxkit.camera-test</string>
-  <key>CFBundleExecutable</key><string>UXKitCameraTest</string>
-  <key>CFBundleName</key><string>UXKit Camera Test</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>NSCameraUsageDescription</key><string>The UXKit camera test reads QR codes.</string>
-</dict>
-</plist>
-PLIST
 codesign -s - --force --deep "$APP" >/dev/null 2>&1 || true
 echo "== appkit-qrscan: running (a person allows it the first time) =="
 if [ -z "${UX_MAC_GUI_HOST:-}" ] || [ "$UX_MAC_GUI_HOST" = local ]; then

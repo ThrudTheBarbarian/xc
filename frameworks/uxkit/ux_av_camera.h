@@ -2,7 +2,8 @@
  * each wrap these in their own names.  AVFoundation, CoreMedia and CoreVideo are loaded at run time
  * (dlopen, NSClassFromString, dlsym), so no app's link line changes; the headers are for declarations
  * only.  An app that opens the camera needs NSCameraUsageDescription in its Info.plist: without it the
- * system ends the app at the first access.
+ * system ends the app at the first access.  xcc writes it for an --emit-app bundle given
+ * --uses-permission CAMERA="<the reason shown>".
  *
  * The device's video into an AVCaptureVideoDataOutput (BGRA, 640x480 where the camera takes the preset),
  * each frame scaled to at most 640 px a side and turned into RGBA -- upright for a portrait screen on
