@@ -714,6 +714,32 @@ class ParTiles
         return (u32)16;
         }
 
+    // Whether the block's header line names a buffer of 1- or 2-byte
+    // elements (`buf=<off>:<ivar>:<bytes>`).
+    static bool narrowBuffers(u8* src)
+        {
+        if (src == (u8*)0)
+            return false;
+        for (u32 i = (u32)0; src[i] != (u8)0 && src[i] != (u8)10; i = i + (u32)1)
+            {
+            if (src[i] != (u8)' ' || src[i + (u32)1] != (u8)'b' || src[i + (u32)2] != (u8)'u'
+                || src[i + (u32)3] != (u8)'f' || src[i + (u32)4] != (u8)'=')
+                continue;
+            u32 j = i + (u32)5;
+            u32 colons = (u32)0;
+            while (src[j] != (u8)0 && src[j] != (u8)' ' && src[j] != (u8)10 && colons < (u32)2)
+                {
+                if (src[j] == (u8)':')
+                    colons = colons + (u32)1;
+                j = j + (u32)1;
+                }
+            if (colons == (u32)2 && (src[j] == (u8)'1' || src[j] == (u8)'2')
+                && (src[j + (u32)1] == (u8)' ' || src[j + (u32)1] == (u8)10 || src[j + (u32)1] == (u8)0))
+                return true;
+            }
+        return false;
+        }
+
     static bool runLocked(ParChunk* proto, u8* src, i64 lo, i64 hi, i32 set)
         {
         i64 started = ParDevice.nowUs();
@@ -770,6 +796,21 @@ class ParTiles
             }
         if (ws.count() == (u32)0)
             return false;
+        // Elements narrower than a word (a 1- or 2-byte buffer, `buf=…:1` or
+        // `:2` on the header): a GPU writes one as an atomic update of the
+        // word that holds it, which is atomic among the GPU's own threads but
+        // not against a CPU (or another device) writing the word's other
+        // bytes, so a tile edge inside a word could lose the neighbour's
+        // element (#1071: one bf16 of a transposed weight's copy, now and
+        // then). Such a block runs on one device.
+        if (ws.count() > (u32)1 && ParTiles.narrowBuffers(src))
+            {
+            if (ParDevice.reporting())
+                Log.info("par: %s: it writes elements narrower than a word, so it runs on one device, not as tiles", proto.parName());
+            if (set != (i32)0)
+                ParDevice.setDeclined(proto, set);
+            return false;
+            }
         // `gpus` with one local GPU in it: tiles only add their fixed costs and
         // copies to a block that moves more bytes than it computes, so the
         // single-GPU path runs it in one launch (Pi 5 saxpy: 12 tiles 200 ms,
