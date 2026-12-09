@@ -2212,7 +2212,10 @@ void emitWasm(DriverOptions* d, IRModule* mod)
     if (cobjs.count() > (u32)0) {
         // An xc program with C objects: the sysroot libc.a comes from.
         if (gCPathRoot == (String*)0 && cPathTargetFlags(d, false) == (String*)0) { driverExit((i32)1); return; }
-        if (!wasmTakeCLibrary(be, mod, cobjs)) { driverExit((i32)1); return; }
+        // A library takes only libc members without state of their own
+        // (strlen, memcpy): what has state (stdio, errno, the heap) is the
+        // app's, imported (#1234).
+        if (!wasmTakeCLibrary(be, mod, cobjs, d.emitLib())) { driverExit((i32)1); return; }
     }
     String* wat = be.assembly(mod);
     if (!be.fatalImport())
@@ -7029,7 +7032,21 @@ void wasmObjNames(WasmObj* o, Set* defined, Array* undefined)
     }
 }
 
-bool wasmTakeCLibrary(Wasm32* be, IRModule* mod, Array* cobjs)
+// Whether a libc member keeps state of its own: writable data (.data,
+// .bss). A library must not have its own copy of such a member.
+bool wasmObjHasState(WasmObj* o)
+{
+    for (u32 i = (u32)0; i < o.segs().count(); i = i + (u32)1) {
+        WasmObjSeg* g = (WasmObjSeg*)o.segs().get(i);
+        if (g.name == (String*)0) return true;
+        if (g.name.hasPrefix(String.withCString(".data")) || g.name.hasPrefix(String.withCString(".bss"))
+            || g.name.hasPrefix(String.withCString(".tdata")) || g.name.hasPrefix(String.withCString(".tbss")))
+            return true;
+    }
+    return false;
+}
+
+bool wasmTakeCLibrary(Wasm32* be, IRModule* mod, Array* cobjs, bool library)
 {
     if (gCPathRoot == (String*)0) return true;
     String* lib = String.withFormat("%s/lib/wasm32-wasip1/libc.a", gCPathRoot.cString());
@@ -7064,6 +7081,7 @@ bool wasmTakeCLibrary(Wasm32* be, IRModule* mod, Array* cobjs)
     }
     Array* hn = Wasm32.cHeapNames();
     for (u32 i = (u32)0; i < hn.count(); i = i + (u32)1) defined.add((Hashable*)hn.get(i));
+    // A library has no main and no exit of its own.
     // What xc's half calls and does not define, and what clang's half needs.
     for (u32 i = (u32)0; i < mod.syms().count(); i = i + (u32)1) {
         IRSymbol* s = (IRSymbol*)mod.syms().get(i);
@@ -7074,7 +7092,7 @@ bool wasmTakeCLibrary(Wasm32* be, IRModule* mod, Array* cobjs)
         wasmObjNames((WasmObj*)cobjs.get(ci), defined, want);
     // main's end is exit(main()), as C's start-up code does it (Wasm32's
     // entry): atexit handlers, and stdio flushed.
-    want.add((Object*)String.withCString("exit"));
+    if (!library) want.add((Object*)String.withCString("exit"));
     // main(argc, argv) (__main_argc_argv on wasm32) gets them from libc's
     // __main_void, which asks the host (WASI args_get).
     if (defined.contains((Hashable*)String.withCString("__main_argc_argv")))
@@ -7087,8 +7105,9 @@ bool wasmTakeCLibrary(Wasm32* be, IRModule* mod, Array* cobjs)
         if (defined.contains((Hashable*)nm)) continue;
         Number* at = (Number*)defs.get((Hashable*)nm);
         if (at == (Number*)0 || taken.contains((Hashable*)at)) continue;
-        taken.add((Hashable*)at);
         WasmObj* o = (WasmObj*)objs.get(at.asU32());
+        if (library && wasmObjHasState(o)) continue;
+        taken.add((Hashable*)at);
         wasmObjNames(o, defined, want);
         be.addCObject(o);
     }

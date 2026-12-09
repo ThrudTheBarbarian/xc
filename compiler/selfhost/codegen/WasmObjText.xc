@@ -53,6 +53,15 @@ class WasmObjText
     {
     WasmObj* _o;
     WasmObjResolver* _r;
+    bool _pic;     // a library (--emit-lib): data and table addresses relative to their bases
+
+    // Position-independent text (#1234): a data address is __memory_base
+    // plus its offset, a table slot __table_base plus its index, and a
+    // relocated load or store offset adds __memory_base to its address.
+    void setPic(bool on)
+        {
+        _pic = on;
+        }
     String* _why;
     Map* _names;   // Number(opcode, or 0xFC00 | sub) -> String
     Map* _imms;    // the same key -> Number(WIMM_ kind)
@@ -260,6 +269,9 @@ class WasmObjText
                 nl = nl + (u32)1;
                 }
             }
+        // A relocated store's value, held while its address takes the base.
+        if (_pic)
+            out.appendCString("    (local $pic_i32 i32) (local $pic_i64 i64) (local $pic_f32 f32) (local $pic_f64 f64)\n");
         bool hasResult = t.results.count() > (u32)0;
         Array* labels = new Array();
         while (_pos < f.end && _why == (String*)0)
@@ -410,9 +422,23 @@ class WasmObjText
             if (r != (WasmObjReloc*)0)
                 {
                 if (r.type == (u32)WOBJ_R_MEMORY_ADDR_SLEB || r.type == (u32)WOBJ_R_MEMORY_ADDR_LEB)
+                    {
                     v = (i64)(_r.dataAddr(_o, r.index) + (u32)r.addend);
+                    if (_pic)
+                        {
+                        out.appendFormat("    global.get $__memory_base\n    i32.const %d\n    i32.add\n", (i32)v);
+                        return true;
+                        }
+                    }
                 else if (r.type == (u32)WOBJ_R_TABLE_INDEX_SLEB)
+                    {
                     v = (i64)_r.tableSlot(_o, r.index);
+                    if (_pic)
+                        {
+                        out.appendFormat("    global.get $__table_base\n    i32.const %d\n    i32.add\n", (i32)v);
+                        return true;
+                        }
+                    }
                 else
                     return fail("an i32.const with an unexpected relocation");
                 }
@@ -470,6 +496,18 @@ class WasmObjText
                 if (r.type != (u32)WOBJ_R_MEMORY_ADDR_LEB)
                     return fail("a memory offset with an unexpected relocation");
                 off = _r.dataAddr(_o, r.index) + (u32)r.addend;
+                if (_pic)
+                    {
+                    // The address operand takes the base; a store's value is
+                    // above it on the stack, so it waits in a local.
+                    String* vt = nm.substringBytes((u32)0, (u32)3);
+                    bool store = nm.contains(String.withCString(".store"));
+                    if (store)
+                        out.appendFormat("    local.set $pic_%s\n", vt.cString());
+                    out.appendCString("    global.get $__memory_base\n    i32.add\n");
+                    if (store)
+                        out.appendFormat("    local.get $pic_%s\n", vt.cString());
+                    }
                 }
             if (off != (u32)0)
                 out.appendFormat("    %s offset=%u\n", nm.cString(), off);
