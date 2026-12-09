@@ -385,6 +385,7 @@ class UXTableColumn : Object
     bool nativeSelDirty;           // the MODEL's selection moved (replay, app code): push it to the control
     i16 headerH;                   // its height; rows start below it
     bool showsHeader;              // false: no title strip (a source list)
+    bool alternatingRows;          // stripes on every other row, where the platform draws them (AppKit)
     i16 rowHeight;
     bool rowHeightSet; // the app chose it (setRowHeight): a native table takes it too
     i32 selectedRow;     // the anchor row: -1 = none, else the last row clicked (shift extends from it)
@@ -423,6 +424,7 @@ class UXTableColumn : Object
         nativeSelDirty = false;
         headerH = (i16)20;
         showsHeader = true;
+        alternatingRows = true;
         rowHeight = (i16)16;
         selectedRow = (i32)-1;
         allowsMultiple = false;
@@ -1210,6 +1212,17 @@ class UXTableColumn : Object
             header.setHidden(!on);
             scroll.setHeaderView(header, on ? headerH : (i16)0);
             }
+        }
+    // Stripes on every other row, where the platform draws them (AppKit; on by default, as before).  A
+    // mail client's sidebar and message list want none.
+    void setAlternatingRows(bool on)
+        {
+        alternatingRows = on;
+        self.setNeedsDisplay();
+        }
+    bool nativeAlternatingRows(void)
+        {
+        return alternatingRows;
         }
     bool showsHeaderStrip(void)
         {

@@ -1919,6 +1919,16 @@ class UXRsc
                                        an.equals(String.withCString("onChange")));
                 continue;
                 }
+            // a table's or an outline's stripes: "alternatingRows": false for none
+            if (k.equals(String.withCString("alternatingRows")))
+                {
+                UXTableView* atv = (UXTableView* ?)(Object*)v;
+                if (atv != (UXTableView*)0)
+                    {
+                    atv.setAlternatingRows(!String.withCString(raw).equals(String.withCString("false")));
+                    }
+                continue;
+                }
             // text the platform must not learn from (a recovery phrase): UXTextField / UXTextView
             if (k.equals(String.withCString("sensitive")))
                 {

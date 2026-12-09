@@ -4735,6 +4735,23 @@ static void ak_single_column_fits(NSScrollView* sv, NSTableView* tv)
     [tc setWidth:vw > 20 ? vw - [tv intercellSpacing].width : 20];
     [tv sizeLastColumnToFit];
     }
+/* A table's (or an outline's) stripes on every other row, on or off (UXTableView.setAlternatingRows). */
+void ux_ak_table_set_alternating(int handle, int node, int on)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSScrollView class]])
+        return;
+    id tv = [(NSScrollView*)g_ctl[handle][node] documentView];
+    if ([tv isKindOfClass:[NSTableView class]] && [(NSTableView*)tv usesAlternatingRowBackgroundColors] != (on ? YES : NO))
+        [(NSTableView*)tv setUsesAlternatingRowBackgroundColors:(on ? YES : NO)];
+    }
+/* For tests: whether a table draws stripes (-1: no table there). */
+int ux_ak_test_table_alternating(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSScrollView class]])
+        return -1;
+    id tv = [(NSScrollView*)g_ctl[handle][node] documentView];
+    return [tv isKindOfClass:[NSTableView class]] ? ([(NSTableView*)tv usesAlternatingRowBackgroundColors] ? 1 : 0) : -1;
+    }
 void ux_ak_make_table(int handle, int node, int x, int y, int w, int h, void* peer)
     {
     NSView* content = g_view[handle];

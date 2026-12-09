@@ -191,6 +191,7 @@ void ux_ak_set_control_autoresize(i32 handle, i32 node, i32 mask); // springs & 
 // Native NSTableView (interactive): make one bound to the peer UXTableView, and reload its data.
 // The shim pulls rows/columns/selection through the hooks registered by ux_ak_set_table_hooks.
 void ux_ak_make_table(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer peer);
+void ux_ak_table_set_alternating(i32 handle, i32 node, i32 on);
 void ux_ak_table_reload(i32 handle, i32 node);
 void ux_ak_set_table_hooks(pointer rows, pointer cell, pointer cols, pointer title, pointer width,
                            pointer multi, pointer selectset);
@@ -2633,12 +2634,18 @@ class UXAppKitDriver : Object<UXViewDriver>
                         if (ntv != (UXTableView*)0)
                             {
                             ntv.nativeShown = true; // its cells are read through the NSTableView
+                            ux_ak_table_set_alternating(handle, i, ntv.nativeAlternatingRows() ? (i32)1 : (i32)0);
                             }
                         }
                     }
                 else
                     {
                     ux_ak_set_control_frame(handle, i, ax, ay, w, hh);
+                    UXTableView* stp = (UXTableView* ?)(Object*)t.nodes[i].peer;
+                    if (stp != (UXTableView*)0)
+                        {
+                        ux_ak_table_set_alternating(handle, i, stp.nativeAlternatingRows() ? (i32)1 : (i32)0); // set since it was made
+                        }
                     if (outline != (i32)0)
                         {
                         ux_ak_outline_reload(handle, i);
