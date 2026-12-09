@@ -24,19 +24,31 @@ timeout 1800 "$XC" -q -O2 -A wasm32 -H . -o "$W/sql.wasm" "$W/all.c" > "$W/b" 2>
 timeout 60 node "$W/sql.js" > "$W/wasm.out" 2> "$W/wasm.err"; rc=$?
 [ $rc = 0 ] && cmp -s "$W/native.out" "$W/wasm.out" \
     || { echo "FAIL c-wasm32-sqlite: exit $rc"; diff "$W/native.out" "$W/wasm.out" | head -4; head -3 "$W/wasm.err"; exit 1; }
-# The same module in a page, headless Chrome on a plain local server (not
-# cross-origin isolated), when Chrome is here: the page's output is native's.
+# The same module in a page, on the page's own thread, served without
+# cross-origin isolation (no worker, no shared memory), in headless Chrome
+# with a profile of its own, through the threads harness's server and
+# DevTools client (which waits in real time; a virtual-time budget left a
+# loaded host's page empty): the page's output is native's.
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 command -v google-chrome >/dev/null 2>&1 && CHROME=$(command -v google-chrome)
 if [ -x "$CHROME" ] && command -v python3 >/dev/null 2>&1; then
-    port=$((20000 + $$ % 20000))
-    ( cd "$W" && exec python3 -m http.server $port ) >/dev/null 2>&1 &
-    srv=$!
-    sleep 1
-    "$CHROME" --headless=new --virtual-time-budget=10000 --dump-dom "http://localhost:$port/sql.html" 2>/dev/null \
-        | sed -n '/<pre id="out">/,/<\/pre>/p' | sed -e 's/<pre id="out">//' -e 's/<\/pre>//' | grep . > "$W/page.out"
-    kill $srv; wait $srv 2>/dev/null
-    cmp -s "$W/native.out" "$W/page.out" || { echo "FAIL c-wasm32-sqlite: in Chrome"; diff "$W/native.out" "$W/page.out" | head -4; exit 1; }
+    cat > "$W/page.html" <<HTML
+<!doctype html><html><head><meta charset="utf-8"><title>c-sqlite</title></head><body><pre id="o"></pre>
+<script>
+const put = (s) => { document.getElementById("o").textContent += s + "\\n"; };
+globalThis.xccOut = (s) => put("OUT " + s);
+console.error = (...a) => put("ERR " + a.map(String).join(" "));
+</script><script src="sql.js"></script></body></html>
+HTML
+    port=$((49800 + RANDOM % 600)); prof=$(mktemp -d)
+    python3 tests/wasm32/threads/serve.py $port 0 "$W" & srv=$!
+    "$CHROME" --headless=new --user-data-dir="$prof" --remote-debugging-port=$((port + 1)) about:blank > /dev/null 2>&1 & cpid=$!
+    sleep 3
+    timeout 90 node tests/wasm32/threads/cdp.js "http://127.0.0.1:$port/page.html" 20 $((port + 1)) > "$W/page.raw" 2>&1
+    kill $cpid $srv; wait $cpid $srv 2>/dev/null
+    rm -rf "${prof:?}"
+    grep '^OUT ' "$W/page.raw" | sed 's/^OUT //' > "$W/page.out"
+    cmp -s "$W/native.out" "$W/page.out" || { echo "FAIL c-wasm32-sqlite: in Chrome; the page printed:"; head -20 "$W/page.raw"; exit 1; }
 else
     echo "c-wasm32-sqlite: no Chrome; the page is not run"
 fi
@@ -76,7 +88,7 @@ timeout 1800 "$XC" -q -O2 -A wasm32 -H . -o "$W/fsite/fs.wasm" "$W/fall.c" > "$W
 cmp -s "$W/fnative.out" "$W/fnode.out" || { echo "FAIL c-wasm32-sqlite: file database under Node"; diff "$W/fnative.out" "$W/fnode.out" | head -4; exit 1; }
 if [ -x "$CHROME" ]; then
     opfs_run "$W/fsite" fs.js "$W/fpage.out"
-    cmp -s "$W/fnative.out" "$W/fpage.out" || { echo "FAIL c-wasm32-sqlite: file database in Chrome (OPFS)"; diff "$W/fnative.out" "$W/fpage.out" | head -4; exit 1; }
+    cmp -s "$W/fnative.out" "$W/fpage.out" || { echo "FAIL c-wasm32-sqlite: file database in Chrome (OPFS); the page printed:"; head -20 "$W/fpage.out"; exit 1; }
 fi
 # An xc program calling SQLite (prepare, step, columns) with FTS5, built
 # with sqlite3.c in one command (each half against the native build).
