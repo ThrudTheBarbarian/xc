@@ -193,6 +193,7 @@ void ux_ak_set_outline_expanded_hook(pointer fn);
 void ux_ak_set_field_hooks(pointer changed);
 // The same delegate's controlTextDidEndEditing with a RETURN movement: the field's onSubmit.
 void ux_ak_set_field_submit_hooks(pointer submitted);
+void ux_ak_set_field_end_hooks(pointer ended);
 void ux_ak_set_field_placeholder(i32 handle, i32 node, u8* text); // -> NSTextField placeholderString
 // Native NSScrollView over a generic scroll view: its document view draws the scroll's subtree.
 void ux_ak_make_scroll(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 contentH, pointer sv);
@@ -651,6 +652,23 @@ void xgAKTextViewSelected(i32 handle, i32 node)
 
 // Return in a native NSTextField: the field's onSubmit.  The delegate's buffer sync has already
 // happened (controlTextDidChange fires per keystroke), so this is the announcement and nothing else.
+void xgAKFieldEnded(i32 handle, i32 node, i32 x, i32 y)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096)
+        {
+        return;
+        }
+    UXTextField* f = (UXTextField* ?)(Object*)gAKCtlPeer[handle * (i32)4096 + node];
+    if (f == (UXTextField*)0)
+        {
+        return;
+        }
+    f.fieldDidEndEditingAt(x, y);
+    if (gAKApp != (UXApplication*)0)
+        {
+        gAKApp.displayIfNeeded();
+        }
+    }
 void xgAKFieldSubmitted(i32 handle, i32 node)
     {
     if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096)
@@ -911,6 +929,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_set_outline_expanded_hook((pointer)&xgAKOutlineIsExpanded);
         ux_ak_set_field_hooks((pointer)&xgAKFieldChanged);  // NSTextField edits fire onChange
         ux_ak_set_field_submit_hooks((pointer)&xgAKFieldSubmitted); // ...and Return fires onSubmit
+        ux_ak_set_field_end_hooks((pointer)&xgAKFieldEnded);        // ...and any end of editing onEndEditing
         ux_ak_textview_set_hooks((pointer)&xgAKTextViewChanged, (pointer)&xgAKTextViewSelected);
         ux_ak_htmlview_set_hooks((pointer)&xgAKHtmlResource, (pointer)&xgAKHtmlLink);
         ux_ak_set_scroll_content((pointer)&ux_scroll_draw); // a scroll doc view draws its subtree

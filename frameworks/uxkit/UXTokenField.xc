@@ -137,6 +137,7 @@ class UXTokenField : UXView
         entry = new UXTextField();
         entry.setOnChange(&self.typed);
         entry.setOnSubmit(&self.submitted);
+        entry.setOnEndEditing(&self.left);
         list = (UXTokenCompletions*)0;
         delegate = (UXTokenFieldDelegate*)0;
         selected = (i32)-1;
@@ -299,6 +300,30 @@ class UXTokenField : UXView
             return;
             }
         self.showCompletions(s);
+        }
+    // the focus left the typing (a click in Subject, Tab): what was typed becomes a token, as Mail's and
+    // NSTokenField's do -- an address typed in full and never committed was no recipient at all
+    void left(UXTextField* sender)
+        {
+        if (muted)
+            {
+            return;
+            }
+        // a press on the completion list takes focus from the typing first: that press chooses one
+        if (list != (UXTokenCompletions*)0 && !list.isHidden() && sender.endPressX >= (i32)0)
+            {
+            UXRect la = list.absoluteFrame();
+            if (sender.endPressX >= (i32)la.x && sender.endPressX < (i32)la.x + (i32)la.w && sender.endPressY >= (i32)la.y &&
+                sender.endPressY < (i32)la.y + (i32)la.h)
+                {
+                return;
+                }
+            }
+        self.hideCompletions();
+        if (UXTokenField.len(entry.text()) > (i32)0)
+            {
+            self.commitTyped();
+            }
         }
     void submitted(UXTextField* sender)
         {

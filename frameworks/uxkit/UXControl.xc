@@ -533,6 +533,9 @@ class UXControl : UXView
     bool sensitive;                              // shown, but kept from the platform's text services (setSensitive)
     callback onChange void(UXTextField* sender); // per-keystroke hook; never owns its receiver
     callback onSubmit void(UXTextField* sender); // Return; "the line is done"; never owns its receiver
+    callback onEndEditing void(UXTextField* sender); // the focus left it, any way (a click elsewhere, Tab, Return)
+    i32 endPressX;   // where the press that ended editing was, in the window's content (-1: not a press)
+    i32 endPressY;
 
     void init(void)
         {
@@ -546,6 +549,9 @@ class UXControl : UXView
         secure = false;
         onChange = (callback void(UXTextField * sender))0;
         onSubmit = (callback void(UXTextField * sender))0;
+        onEndEditing = (callback void(UXTextField * sender))0;
+        endPressX = (i32)-1;
+        endPressY = (i32)-1;
         }
 
     void dealloc(void)
@@ -590,6 +596,29 @@ class UXControl : UXView
     void setOnSubmit(callback c void(UXTextField* sender))
         {
         onSubmit = c;
+        }
+    // Editing is over: the focus left the field, however (a click in another field, Tab, Return, the
+    // window going).  A token field turns what was typed into a token here, as the platform's does.
+    void setOnEndEditing(callback c void(UXTextField* sender))
+        {
+        onEndEditing = c;
+        }
+    // the driver: a native field's editing ended (any movement); (x, y) the press that ended it, in the
+    // window's content, or -1 when it was not a press (Tab, Return, the window going)
+    void fieldDidEndEditingAt(i32 x, i32 y)
+        {
+        endPressX = x;
+        endPressY = y;
+        if (onEndEditing)
+            {
+            onEndEditing(self);
+            }
+        endPressX = (i32)-1;
+        endPressY = (i32)-1;
+        }
+    void fieldDidEndEditing(void)
+        {
+        self.fieldDidEndEditingAt((i32)-1, (i32)-1);
         }
 
     // A grey prompt shown while the field is empty.  Set it before OR after attach.
@@ -719,6 +748,7 @@ class UXControl : UXView
         {
         owner.editText(index, (i32)0, &caret, (i32)UXEditEnd);
         self.setNeedsDisplay();
+        self.fieldDidEndEditing(); // the toolkit moving the focus away (a drawn field)
         return true;
         }
 

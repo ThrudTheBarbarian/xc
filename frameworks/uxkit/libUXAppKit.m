@@ -3876,9 +3876,14 @@ void ux_ak_set_field_hooks(void* changed)
 // can lose the focus, so the movement in the notification's userInfo is what says whether the key
 // was Return; anything else (a Tab, a click elsewhere, the window closing) is not a submit.
 static void (*g_field_submit)(int, int) = 0; // -> the neutral field's onSubmit (handle, node)
+static void (*g_field_ended)(int, int, int, int) = 0; // -> the neutral field's onEndEditing (handle, node, press x, y)
 void ux_ak_set_field_submit_hooks(void* submitted)
     {
     g_field_submit = (void (*)(int, int))submitted;
+    }
+void ux_ak_set_field_end_hooks(void* ended)
+    {
+    g_field_ended = (void (*)(int, int, int, int))ended;
     }
 static void ak_field_changed(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id note)
     {
@@ -3908,12 +3913,24 @@ static void ak_field_changed(__unsafe_unretained id self, SEL _cmd, __unsafe_unr
 static void ak_field_end_editing(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id note)
     {
     NSNumber* mv = [(NSNotification*)note userInfo][@"NSTextMovement"];
-    if (!mv || [mv integerValue] != NSTextMovementReturn)
-        return;
     NSTextField* tf = [(NSNotification*)note object];
     int tag = (int)[tf tag], handle = tag / 1000, node = tag % 1000;
-    if (g_field_submit)
+    if (mv && [mv integerValue] == NSTextMovementReturn && g_field_submit)
         g_field_submit(handle, node); // fire the neutral field's onSubmit
+    if (g_field_ended)
+        {
+        /* ...and, for every movement, its onEndEditing, with the press that ended it (if one did) in the
+           window's content: a press on a token field's completion list chooses, it does not commit */
+        int px = -1, py = -1;
+        NSEvent* e = [NSApp currentEvent];
+        if (e && ([e type] == NSEventTypeLeftMouseDown || [e type] == NSEventTypeRightMouseDown) && [e window] == g_win[handle] && g_view[handle])
+            {
+            NSPoint p = [g_view[handle] convertPoint:[e locationInWindow] fromView:nil];
+            px = (int)p.x;
+            py = (int)p.y;
+            }
+        g_field_ended(handle, node, px, py);
+        }
     }
 /* The rigs' editing-end: post the notification the text system posts, carrying the movement it
  * would carry.  This is how the GATE reaches the delegate path at all -- a posted key event is
