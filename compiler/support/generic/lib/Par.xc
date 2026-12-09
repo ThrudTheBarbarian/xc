@@ -13,7 +13,11 @@
 // XC_PAR_PIN=0 leaves them unpinned (ParCpuLanes.pinCpus).
 // Targets without threads (xt6502, m68k, wasm32) run the whole range on the
 // calling thread: a `par` block compiles everywhere and is sequential there.
+// The 6502 and the m68k take only what their serial Par uses: no
+// Foundation, and none of the outlined blocks' classes below (#1048).
+#if !(ARCH_6502 || ARCH_m68k)
 #import "Foundation.xc"
+#endif
 #if !(ARCH_6502 || ARCH_m68k || ARCH_wasm32)
 #import "Thread.xc"
 #import "PlatformCore.xc"
@@ -194,6 +198,7 @@ class ParChunk : Object
         }
     }
 
+#if !(ARCH_6502 || ARCH_m68k)
 // A block the IR outliner made (XC_PAR_PROPOSE=outline; experimental): one
 // class for every such block. Its captured values and its reductions'
 // accumulators are a byte record, and the three pieces that differ per block
@@ -583,6 +588,8 @@ class ParFnChunkBase : ParFnChunk
         }
     }
 
+#endif
+
 // When the warm-up began, and how long the GPU took to open (0 until it
 // is): the run thread keeps the latter in the settings (ParDevice), for the
 // next run to judge what is left of an opening (warmCpuFaster).
@@ -613,6 +620,98 @@ class ParWarmUp
     }
 #endif
 
+#if ARCH_6502 || ARCH_m68k
+// The 6502 and the m68k have no threads and no devices: every block runs on
+// the calling thread, in one run over its range. This is all of Par there,
+// each method as the full one answers on one thread (#1048).
+class Par
+    {
+    static void sync(pointer p)
+        {
+        }
+
+    static i64 spanOf(pointer p, i64 elem, bool simdType)
+        {
+        if (p == (pointer)0)
+            return (i64)0 - (i64)1;
+#if ARCH_6502
+        return (i64)0 - (i64)1;
+#else
+        if (!simdType)
+            return (i64)0 - (i64)1;
+        return (i64)((u8*)p).length * elem;
+#endif
+        }
+
+    static bool kept(u32 n)
+        {
+        return true;
+        }
+
+    static void run(ParChunk* proto, i64 lo, i64 hi)
+        {
+        if (hi <= lo)
+            return;
+        proto.lo = lo;
+        proto.hi = hi;
+        proto.run();
+        }
+
+    static void runInOrder(ParChunk* proto, i64 lo, i64 hi)
+        {
+        for (i64 k = lo; k < hi; k = k + (i64)1)
+            {
+            proto.lo = k;
+            proto.hi = k + (i64)1;
+            proto.run();
+            }
+        proto.lo = lo;
+        proto.hi = hi;
+        }
+
+    static void dispatch(ParChunk* proto, i64 lo, i64 hi)
+        {
+        Par.run(proto, lo, hi);
+        }
+
+    static void runCpu(ParChunk* proto, i64 lo, i64 hi)
+        {
+        Par.run(proto, lo, hi);
+        }
+
+    static void runCpuShared(ParChunk* proto, i64 lo, i64 hi)
+        {
+        Par.run(proto, lo, hi);
+        }
+
+    static void markPure(void)
+        {
+        }
+
+    static void warmUp(void)
+        {
+        }
+
+    static String* gpuIdentity(void)
+        {
+        return String.withCString("");
+        }
+
+    static Array* ranOn(u8* block)
+        {
+        return new Array();
+        }
+
+    static void device(u8* block, u8* choice)
+        {
+        }
+
+    static i32 threads(void)
+        {
+        return (i32)1;
+        }
+    }
+#else
 class Par
     {
     // Bring an array a GPU run kept on the device back to the host now
@@ -1506,6 +1605,7 @@ class Par
         }
 #endif
     }
+#endif
 
 // From C: the hardware a block's last run used, as Par.ranOn gives it, joined
 // with ", " ("cuda:…, cpu"); "" when it has not run. The block is named as
@@ -1513,5 +1613,9 @@ class Par
 // The text stays valid until the next call for the same block.
 u8* xc_par_ran_on(u8* block)
 {
+#if ARCH_6502 || ARCH_m68k
+    return (u8*)"";
+#else
     return ParDevice.ranOnText(block);
+#endif
 }
