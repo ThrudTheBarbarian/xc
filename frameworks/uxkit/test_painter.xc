@@ -40,6 +40,7 @@ void checkTrue(u8* what, bool cond)
 class RecG : Object<UXGraphics>
     {
     i32 polys;
+    i32 tris;     // filled triangles (an icon's arrowhead)
     i32 points;
     i32 minx;
     i32 miny;
@@ -280,6 +281,7 @@ class RecG : Object<UXGraphics>
         }
     void fillTriangle(i16 x0, i16 y0, i16 x1, i16 y1, i16 x2, i16 y2, i32 pen)
         {
+        tris = tris + (i32)1;
         }
     void fillCircle(i16 cx, i16 cy, i16 r, i32 pen)
         {
@@ -593,11 +595,23 @@ void main(void)
     RecG* ig = new RecG();
     ig.lines = (i32)0;
     ig.rects = (i32)0;
-    for (i32 k = (i32)0; k < (i32)25; k = k + (i32)1)
+    for (i32 k = (i32)0; k < (i32)UX_ICON_COUNT; k = k + (i32)1)
         {
         UXIcon.draw((UXGraphics*)ig, UXIcon.nameAt(k), (i32)0, (i32)0, (i32)1);
         }
     check("the icon glyphs draw no lines", ig.lines, (i32)0);
+    // each glyph draws something (the mail ones too)
+    i32 empty = (i32)0;
+    for (i32 k = (i32)0; k < (i32)UX_ICON_COUNT; k = k + (i32)1)
+        {
+        i32 before = ig.rects + ig.polys + ig.tris;
+        UXIcon.draw((UXGraphics*)ig, UXIcon.nameAt(k), (i32)0, (i32)0, (i32)1);
+        if (ig.rects + ig.polys + ig.tris == before)
+            {
+            empty = empty + (i32)1;
+            }
+        }
+    check("every icon glyph draws something", empty, (i32)0);
     checkTrue("...only pixels and bars", ig.rects > (i32)100);
 
     if (gFails == (i32)0)

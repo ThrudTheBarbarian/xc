@@ -3,12 +3,16 @@
 // A toolbar item (and later anything else with an icon) names its icon from this set: "new",
 // "open", "save", "delete", "cut", "copy", "paste", "undo", "redo", "add", "remove", "play",
 // "pause", "stop", "back", "forward", "search", "settings", "info", "share", "print", "refresh",
-// "edit", "close" and "folder".  Each backend shows the platform's own icon for it where the
+// "edit", "close" and "folder"; and for mail, "reply", "replyAll", "forwardMail", "archive", "flag",
+// "compose", "junk", "inbox", "sent", "drafts", "mail", "unread", "getMail", "lock" and "unlock".  On macOS
+// and iOS "sf:<name>" also names any SF Symbol directly (elsewhere it is no icon).  Each backend shows the platform's own icon for it where the
 // platform has one: an SF Symbol on macOS and iOS, a standard toolbar bitmap on Windows, a system
 // drawable on Android.  Where UXKit draws the toolbar itself (GTK, GEM, the web) it draws the glyph
 // here, 16 pixels square, in the ink it is given.  A name not in the set is no icon.
 #import "UXGraphics.xc"
 #import "UXGeometry.xc"
+
+#define UX_ICON_COUNT 40 // the names below
 
 class UXIcon : Object
     {
@@ -29,7 +33,7 @@ class UXIcon : Object
             {
             return (i32)-1;
             }
-        for (i32 k = (i32)0; k < (i32)25; k = k + (i32)1)
+        for (i32 k = (i32)0; k < (i32)UX_ICON_COUNT; k = k + (i32)1)
             {
             if (UXIcon.same(name, UXIcon.nameAt(k)))
                 {
@@ -48,20 +52,28 @@ class UXIcon : Object
     // none) and its Android drawable (android.R.drawable, "" for none).
     static u8* nameAt(i32 k)
         {
-        u8* n[25];
+        u8* n[40];
         n[0] = (u8*)"new"; n[1] = (u8*)"open"; n[2] = (u8*)"save"; n[3] = (u8*)"delete"; n[4] = (u8*)"cut";
         n[5] = (u8*)"copy"; n[6] = (u8*)"paste"; n[7] = (u8*)"undo"; n[8] = (u8*)"redo"; n[9] = (u8*)"add";
         n[10] = (u8*)"remove"; n[11] = (u8*)"play"; n[12] = (u8*)"pause"; n[13] = (u8*)"stop"; n[14] = (u8*)"back";
         n[15] = (u8*)"forward"; n[16] = (u8*)"search"; n[17] = (u8*)"settings"; n[18] = (u8*)"info";
         n[19] = (u8*)"share"; n[20] = (u8*)"print"; n[21] = (u8*)"refresh"; n[22] = (u8*)"edit"; n[23] = (u8*)"close";
         n[24] = (u8*)"folder";
+        n[25] = (u8*)"reply"; n[26] = (u8*)"replyAll"; n[27] = (u8*)"forwardMail"; n[28] = (u8*)"archive"; n[29] = (u8*)"flag";
+        n[30] = (u8*)"compose"; n[31] = (u8*)"junk"; n[32] = (u8*)"inbox"; n[33] = (u8*)"sent"; n[34] = (u8*)"drafts";
+        n[35] = (u8*)"mail"; n[36] = (u8*)"unread"; n[37] = (u8*)"getMail"; n[38] = (u8*)"lock"; n[39] = (u8*)"unlock";
         return n[k];
         }
 
     // The SF Symbol for a name (macOS 11 and iOS 13 on), or "".
     static u8* sfSymbol(u8* name)
         {
-        u8* s[25];
+        // "sf:<symbol>" passes an SF Symbol straight through, on Apple platforms (elsewhere it is no icon)
+        if (name != (u8*)0 && name[0] == (u8)115 && name[1] == (u8)102 && name[2] == (u8)58)
+            {
+            return name + (i32)3;
+            }
+        u8* s[40];
         s[0] = (u8*)"doc.badge.plus"; s[1] = (u8*)"folder"; s[2] = (u8*)"square.and.arrow.down"; s[3] = (u8*)"trash";
         s[4] = (u8*)"scissors"; s[5] = (u8*)"doc.on.doc"; s[6] = (u8*)"doc.on.clipboard"; s[7] = (u8*)"arrow.uturn.backward";
         s[8] = (u8*)"arrow.uturn.forward"; s[9] = (u8*)"plus"; s[10] = (u8*)"minus"; s[11] = (u8*)"play.fill";
@@ -69,6 +81,9 @@ class UXIcon : Object
         s[16] = (u8*)"magnifyingglass"; s[17] = (u8*)"gearshape"; s[18] = (u8*)"info.circle"; s[19] = (u8*)"square.and.arrow.up";
         s[20] = (u8*)"printer"; s[21] = (u8*)"arrow.clockwise"; s[22] = (u8*)"pencil"; s[23] = (u8*)"xmark";
         s[24] = (u8*)"folder";
+        s[25] = (u8*)"arrowshape.turn.up.left"; s[26] = (u8*)"arrowshape.turn.up.left.2"; s[27] = (u8*)"arrowshape.turn.up.right"; s[28] = (u8*)"archivebox"; s[29] = (u8*)"flag";
+        s[30] = (u8*)"square.and.pencil"; s[31] = (u8*)"xmark.bin"; s[32] = (u8*)"tray"; s[33] = (u8*)"paperplane"; s[34] = (u8*)"doc";
+        s[35] = (u8*)"envelope"; s[36] = (u8*)"envelope.badge"; s[37] = (u8*)"envelope.arrow.triangle.branch"; s[38] = (u8*)"lock"; s[39] = (u8*)"lock.open";
         i32 k = UXIcon.indexOf(name);
         return k >= (i32)0 ? s[k] : (u8*)"";
         }
@@ -76,11 +91,14 @@ class UXIcon : Object
     // The Windows common-control standard bitmap (IDB_STD_SMALL_COLOR's STD_* index), or -1.
     static i32 win32Std(u8* name)
         {
-        i32 w[25];
+        i32 w[40];
         w[0] = (i32)6; w[1] = (i32)7; w[2] = (i32)8; w[3] = (i32)5; w[4] = (i32)0; w[5] = (i32)1; w[6] = (i32)2;
         w[7] = (i32)3; w[8] = (i32)4; w[9] = (i32)-1; w[10] = (i32)-1; w[11] = (i32)-1; w[12] = (i32)-1; w[13] = (i32)-1;
         w[14] = (i32)-1; w[15] = (i32)-1; w[16] = (i32)12; w[17] = (i32)10; w[18] = (i32)11; w[19] = (i32)-1;
         w[20] = (i32)14; w[21] = (i32)-1; w[22] = (i32)-1; w[23] = (i32)-1; w[24] = (i32)7;
+        w[25] = (i32)-1; w[26] = (i32)-1; w[27] = (i32)-1; w[28] = (i32)-1; w[29] = (i32)-1;
+        w[30] = (i32)-1; w[31] = (i32)-1; w[32] = (i32)-1; w[33] = (i32)-1; w[34] = (i32)-1;
+        w[35] = (i32)-1; w[36] = (i32)-1; w[37] = (i32)-1; w[38] = (i32)-1; w[39] = (i32)-1;
         i32 k = UXIcon.indexOf(name);
         return k >= (i32)0 ? w[k] : (i32)-1;
         }
@@ -89,7 +107,7 @@ class UXIcon : Object
     // The freedesktop icon name (its symbolic form) a GTK sidebar shows, or "" where there is none.
     static u8* freedesktopIcon(u8* name)
         {
-        u8* a[25];
+        u8* a[40];
         a[0] = (u8*)"document-new-symbolic"; a[1] = (u8*)"document-open-symbolic"; a[2] = (u8*)"document-save-symbolic";
         a[3] = (u8*)"edit-delete-symbolic"; a[4] = (u8*)"edit-cut-symbolic"; a[5] = (u8*)"edit-copy-symbolic";
         a[6] = (u8*)"edit-paste-symbolic"; a[7] = (u8*)"edit-undo-symbolic"; a[8] = (u8*)"edit-redo-symbolic";
@@ -99,12 +117,15 @@ class UXIcon : Object
         a[18] = (u8*)"dialog-information-symbolic"; a[19] = (u8*)"send-to-symbolic"; a[20] = (u8*)"document-print-symbolic";
         a[21] = (u8*)"view-refresh-symbolic"; a[22] = (u8*)"document-edit-symbolic"; a[23] = (u8*)"window-close-symbolic";
         a[24] = (u8*)"folder-symbolic";
+        a[25] = (u8*)"mail-reply-sender-symbolic"; a[26] = (u8*)"mail-reply-all-symbolic"; a[27] = (u8*)"mail-forward-symbolic"; a[28] = (u8*)"folder-symbolic"; a[29] = (u8*)"mail-mark-important-symbolic";
+        a[30] = (u8*)"mail-message-new-symbolic"; a[31] = (u8*)"mail-mark-junk-symbolic"; a[32] = (u8*)"mail-unread-symbolic"; a[33] = (u8*)"mail-send-symbolic"; a[34] = (u8*)"document-edit-symbolic";
+        a[35] = (u8*)"mail-unread-symbolic"; a[36] = (u8*)"mail-unread-symbolic"; a[37] = (u8*)"mail-send-receive-symbolic"; a[38] = (u8*)"changes-prevent-symbolic"; a[39] = (u8*)"changes-allow-symbolic";
         i32 k = UXIcon.indexOf(name);
         return k >= (i32)0 ? a[k] : (u8*)"";
         }
     static u8* androidDrawable(u8* name)
         {
-        u8* a[25];
+        u8* a[40];
         a[0] = (u8*)"ic_menu_add"; a[1] = (u8*)"ic_menu_upload"; a[2] = (u8*)"ic_menu_save"; a[3] = (u8*)"ic_menu_delete";
         a[4] = (u8*)""; a[5] = (u8*)""; a[6] = (u8*)""; a[7] = (u8*)"ic_menu_revert"; a[8] = (u8*)"";
         a[9] = (u8*)"ic_input_add"; a[10] = (u8*)"ic_input_delete"; a[11] = (u8*)"ic_media_play"; a[12] = (u8*)"ic_media_pause";
@@ -112,6 +133,9 @@ class UXIcon : Object
         a[17] = (u8*)"ic_menu_preferences"; a[18] = (u8*)"ic_menu_info_details"; a[19] = (u8*)"ic_menu_share";
         a[20] = (u8*)""; a[21] = (u8*)"ic_menu_rotate"; a[22] = (u8*)"ic_menu_edit"; a[23] = (u8*)"ic_menu_close_clear_cancel";
         a[24] = (u8*)"ic_menu_upload";
+        a[25] = (u8*)""; a[26] = (u8*)""; a[27] = (u8*)"ic_menu_send"; a[28] = (u8*)""; a[29] = (u8*)"";
+        a[30] = (u8*)"ic_menu_edit"; a[31] = (u8*)""; a[32] = (u8*)""; a[33] = (u8*)"ic_menu_send"; a[34] = (u8*)"ic_menu_edit";
+        a[35] = (u8*)"ic_dialog_email"; a[36] = (u8*)"ic_dialog_email"; a[37] = (u8*)"ic_popup_sync"; a[38] = (u8*)"ic_lock_lock"; a[39] = (u8*)"ic_lock_idle_lock";
         i32 k = UXIcon.indexOf(name);
         return k >= (i32)0 ? a[k] : (u8*)"";
         }
@@ -345,7 +369,102 @@ class UXIcon : Object
             UXIcon.ln(g, x + (i32)12, y + (i32)4, x + (i32)14, y + (i32)2, pen);
             UXIcon.ln(g, x + (i32)2, y + (i32)14, x + (i32)4, y + (i32)14, pen);
             }
-        else // close: a cross
+        else if (k == (i32)25 || k == (i32)26) // reply, reply all: an arrow back to the left
+            {
+            UXIcon.ln(g, x + (i32)5, y + (i32)8, x + (i32)13, y + (i32)8, pen);
+            UXIcon.ln(g, x + (i32)13, y + (i32)8, x + (i32)14, y + (i32)12, pen);
+            g.fillTriangle((i16)(x + (i32)1), (i16)(y + (i32)8), (i16)(x + (i32)6), (i16)(y + (i32)4), (i16)(x + (i32)6), (i16)(y + (i32)12), pen);
+            if (k == (i32)26)
+                {
+                UXIcon.ln(g, x + (i32)4, y + (i32)3, x + (i32)0, y + (i32)7, pen);
+                }
+            }
+        else if (k == (i32)27) // forward: an arrow on to the right
+            {
+            UXIcon.ln(g, x + (i32)3, y + (i32)8, x + (i32)11, y + (i32)8, pen);
+            UXIcon.ln(g, x + (i32)3, y + (i32)8, x + (i32)2, y + (i32)12, pen);
+            g.fillTriangle((i16)(x + (i32)15), (i16)(y + (i32)8), (i16)(x + (i32)10), (i16)(y + (i32)4), (i16)(x + (i32)10), (i16)(y + (i32)12), pen);
+            }
+        else if (k == (i32)28) // archive: a box with a lid
+            {
+            UXIcon.box(g, x + (i32)1, y + (i32)2, (i32)14, (i32)4, pen);
+            UXIcon.box(g, x + (i32)2, y + (i32)6, (i32)12, (i32)9, pen);
+            UXIcon.ln(g, x + (i32)6, y + (i32)9, x + (i32)10, y + (i32)9, pen);
+            }
+        else if (k == (i32)29) // flag
+            {
+            UXIcon.ln(g, x + (i32)3, y + (i32)1, x + (i32)3, y + (i32)15, pen);
+            UXIcon.bar(g, x + (i32)4, y + (i32)2, (i32)9, (i32)6, pen);
+            }
+        else if (k == (i32)30) // compose: a square with a pencil across it
+            {
+            UXIcon.box(g, x + (i32)1, y + (i32)3, (i32)11, (i32)12, pen);
+            UXIcon.ln(g, x + (i32)6, y + (i32)10, x + (i32)14, y + (i32)2, pen);
+            UXIcon.ln(g, x + (i32)7, y + (i32)10, x + (i32)15, y + (i32)2, pen);
+            }
+        else if (k == (i32)31) // junk: a bin with a cross
+            {
+            UXIcon.ln(g, x + (i32)1, y + (i32)3, x + (i32)14, y + (i32)3, pen);
+            UXIcon.ln(g, x + (i32)3, y + (i32)4, x + (i32)4, y + (i32)14, pen);
+            UXIcon.ln(g, x + (i32)12, y + (i32)4, x + (i32)11, y + (i32)14, pen);
+            UXIcon.ln(g, x + (i32)4, y + (i32)14, x + (i32)11, y + (i32)14, pen);
+            UXIcon.ln(g, x + (i32)5, y + (i32)6, x + (i32)10, y + (i32)11, pen);
+            UXIcon.ln(g, x + (i32)10, y + (i32)6, x + (i32)5, y + (i32)11, pen);
+            }
+        else if (k == (i32)32) // inbox: a tray
+            {
+            UXIcon.ln(g, x + (i32)1, y + (i32)8, x + (i32)1, y + (i32)14, pen);
+            UXIcon.ln(g, x + (i32)14, y + (i32)8, x + (i32)14, y + (i32)14, pen);
+            UXIcon.ln(g, x + (i32)1, y + (i32)14, x + (i32)14, y + (i32)14, pen);
+            UXIcon.ln(g, x + (i32)1, y + (i32)8, x + (i32)5, y + (i32)8, pen);
+            UXIcon.ln(g, x + (i32)10, y + (i32)8, x + (i32)14, y + (i32)8, pen);
+            UXIcon.ln(g, x + (i32)5, y + (i32)8, x + (i32)6, y + (i32)10, pen);
+            UXIcon.ln(g, x + (i32)6, y + (i32)10, x + (i32)9, y + (i32)10, pen);
+            UXIcon.ln(g, x + (i32)9, y + (i32)10, x + (i32)10, y + (i32)8, pen);
+            UXIcon.ln(g, x + (i32)3, y + (i32)2, x + (i32)1, y + (i32)8, pen);
+            UXIcon.ln(g, x + (i32)12, y + (i32)2, x + (i32)14, y + (i32)8, pen);
+            UXIcon.ln(g, x + (i32)3, y + (i32)2, x + (i32)12, y + (i32)2, pen);
+            }
+        else if (k == (i32)33) // sent: a paper plane
+            {
+            UXIcon.ln(g, x + (i32)1, y + (i32)7, x + (i32)15, y + (i32)1, pen);
+            UXIcon.ln(g, x + (i32)15, y + (i32)1, x + (i32)9, y + (i32)15, pen);
+            UXIcon.ln(g, x + (i32)9, y + (i32)15, x + (i32)7, y + (i32)9, pen);
+            UXIcon.ln(g, x + (i32)7, y + (i32)9, x + (i32)1, y + (i32)7, pen);
+            UXIcon.ln(g, x + (i32)7, y + (i32)9, x + (i32)15, y + (i32)1, pen);
+            }
+        else if (k == (i32)34) // drafts: a page
+            {
+            UXIcon.page(g, x + (i32)3, y + (i32)1, (i32)10, (i32)14, pen);
+            UXIcon.ln(g, x + (i32)5, y + (i32)7, x + (i32)10, y + (i32)7, pen);
+            UXIcon.ln(g, x + (i32)5, y + (i32)10, x + (i32)10, y + (i32)10, pen);
+            }
+        else if (k == (i32)35 || k == (i32)36 || k == (i32)37) // mail, unread, get mail: an envelope
+            {
+            UXIcon.box(g, x + (i32)1, y + (i32)4, (i32)14, (i32)10, pen);
+            UXIcon.ln(g, x + (i32)1, y + (i32)4, x + (i32)8, y + (i32)9, pen);
+            UXIcon.ln(g, x + (i32)8, y + (i32)9, x + (i32)14, y + (i32)4, pen);
+            if (k == (i32)36) // a dot: unread
+                {
+                UXIcon.bar(g, x + (i32)12, y + (i32)1, (i32)3, (i32)3, pen);
+                }
+            if (k == (i32)37) // an arrow down into it: get mail
+                {
+                UXIcon.ln(g, x + (i32)8, y + (i32)0, x + (i32)8, y + (i32)3, pen);
+                }
+            }
+        else if (k == (i32)38 || k == (i32)39) // lock, unlock: a padlock, its shackle open for unlock
+            {
+            i32 lift = k == (i32)39 ? (i32)2 : (i32)0; // unlock: the shackle raised clear of the body
+            UXIcon.bar(g, x + (i32)3, y + (i32)7, (i32)10, (i32)8, pen);
+            y = y - lift;
+            UXIcon.ln(g, x + (i32)5, y + (i32)7, x + (i32)5, y + (i32)4, pen);
+            UXIcon.ln(g, x + (i32)5, y + (i32)4, x + (i32)7, y + (i32)2, pen);
+            UXIcon.ln(g, x + (i32)7, y + (i32)2, x + (i32)9, y + (i32)2, pen);
+            UXIcon.ln(g, x + (i32)9, y + (i32)2, x + (i32)11, y + (i32)4, pen);
+            UXIcon.ln(g, x + (i32)11, y + (i32)4, x + (i32)11, y + (k == (i32)39 ? (i32)4 : (i32)7), pen); // unlock: the right leg stops short, open
+            }
+        else // close (23): a cross
             {
             UXIcon.ln(g, x + (i32)3, y + (i32)3, x + (i32)13, y + (i32)13, pen);
             UXIcon.ln(g, x + (i32)4, y + (i32)3, x + (i32)13, y + (i32)12, pen);

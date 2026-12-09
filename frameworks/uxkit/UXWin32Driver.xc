@@ -5520,8 +5520,8 @@ class UXWin32Driver : Object<UXViewDriver>
             {
             return gW32TbImages;
             }
-        pointer himl = ImageList_Create((i32)16, (i32)16, (u32)ILC_COLOR32, (i32)32, (i32)8);
-        for (i32 k = (i32)0; k < (i32)25; k = k + (i32)1)
+        pointer himl = ImageList_Create((i32)16, (i32)16, (u32)ILC_COLOR32, (i32)UX_ICON_COUNT, (i32)8);
+        for (i32 k = (i32)0; k < (i32)UX_ICON_COUNT; k = k + (i32)1)
             {
             self.w32AddPicture(himl, UXIcon.nameAt(k), (UXImage*)0);
             }

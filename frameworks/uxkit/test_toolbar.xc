@@ -90,6 +90,13 @@ void main(void)
     check("every UXIcon name is known", UXIcon.isKnown((u8*)"delete") && UXIcon.isKnown((u8*)"folder") ? (i32)1 : (i32)0, (i32)1);
     check("...and a stranger is not", UXIcon.isKnown((u8*)"teapot") ? (i32)1 : (i32)0, (i32)0);
     check("delete is the SF Symbol trash", UXIcon.same(UXIcon.sfSymbol((u8*)"delete"), (u8*)"trash") ? (i32)1 : (i32)0, (i32)1);
+    // the mail set, and any SF Symbol by name on Apple platforms
+    check("reply is the SF Symbol arrowshape.turn.up.left", UXIcon.same(UXIcon.sfSymbol((u8*)"reply"), (u8*)"arrowshape.turn.up.left") ? (i32)1 : (i32)0, (i32)1);
+    check("getMail is envelope.arrow.triangle.branch", UXIcon.same(UXIcon.sfSymbol((u8*)"getMail"), (u8*)"envelope.arrow.triangle.branch") ? (i32)1 : (i32)0, (i32)1);
+    check("every mail name is known", UXIcon.isKnown((u8*)"replyAll") && UXIcon.isKnown((u8*)"forwardMail") && UXIcon.isKnown((u8*)"archive") &&
+                                      UXIcon.isKnown((u8*)"compose") && UXIcon.isKnown((u8*)"inbox") && UXIcon.isKnown((u8*)"unlock") ? (i32)1 : (i32)0, (i32)1);
+    check("sf:<name> passes an SF Symbol through", UXIcon.same(UXIcon.sfSymbol((u8*)"sf:tray.full"), (u8*)"tray.full") ? (i32)1 : (i32)0, (i32)1);
+    check("...and is no drawn icon", UXIcon.isKnown((u8*)"sf:tray.full") ? (i32)1 : (i32)0, (i32)0);
     check("new is the Windows STD_FILENEW bitmap", UXIcon.win32Std((u8*)"new"), (i32)6);
     check("play is Android's ic_media_play", UXIcon.same(UXIcon.androidDrawable((u8*)"play"), (u8*)"ic_media_play") ? (i32)1 : (i32)0, (i32)1);
     check("an unknown name has no SF Symbol", UXIcon.sfSymbol((u8*)"teapot")[0] == (u8)0 ? (i32)1 : (i32)0, (i32)1);
