@@ -3988,6 +3988,39 @@ class ClassInfo
             _m.funcs().add(tramps.get(i));
         }
 
+    // A plain function given where a `^` is wanted is WIDENED to { fn, the
+    // signature's trampoline }. Which pairs are widened was told by comparing
+    // the code word with this unit's trampoline, but each unit has its own
+    // copy, so a library took a client's widened function for a receiver and
+    // registered its code address as an object (#1249). On the targets that
+    // link separately built libraries the receiver word carries a tag instead:
+    // (fn << 1) | 1, which no object has (objects are at least 2-aligned) and
+    // which survives any code alignment, arm9's Thumb bit and a wasm table
+    // index; the trampoline shifts it back. xt6502 and m68k (field cap 1 and
+    // 2) link no separate libraries and keep the comparison. As the
+    // reference's tagsWidenedFunctions.
+    bool tagsWidened(void)
+        {
+        return _fieldCap > (u32)2;
+        }
+    String* widenedIntIr(void)
+        {
+        return String.withCString(_ptrW == (u32)8 ? "U64" : "U32");
+        }
+    IRValue* tagWidenedFn(IRValue* fnPtr)
+        {
+        String* it = widenedIntIr();
+        Array* pops = new Array();
+        pops.add((Object*)IROperand.useVal(fnPtr));
+        IRValue* pint = emit(String.withCString("PtrToInt"), it, pops);
+        IRValue* one = constOfIr((i64)1, it);
+        IRValue* sh = emitBin(String.withCString("Shl"), it, pint, one);
+        IRValue* tg = emitBin(String.withCString("Or"), it, sh, one);
+        Array* tops = new Array();
+        tops.add((Object*)IROperand.useVal(tg));
+        return emit(String.withCString("IntToPtr"), ptrTo(String.withCString("Void")), tops);
+        }
+
     String* boundTrampoline(String* boundSpelling)
         {
         String* sig = boundSignatureOf(boundSpelling);
@@ -4041,8 +4074,22 @@ class ClassInfo
         _blk = new IRBlock(String.withCString("bb_entry"));
         _fn.addBlock(_blk);
 
+        IRValue* target = codeP;
+        if (tagsWidened())
+            {
+            // The receiver word is (fn << 1) | 1: shift it back (#1249).
+            String* it = widenedIntIr();
+            Array* pops = new Array();
+            pops.add((Object*)IROperand.useVal(codeP));
+            IRValue* pint = emit(String.withCString("PtrToInt"), it, pops);
+            IRValue* one = constOfIr((i64)1, it);
+            IRValue* sh = emitBin(String.withCString("LShr"), it, pint, one);
+            Array* tops = new Array();
+            tops.add((Object*)IROperand.useVal(sh));
+            target = emit(String.withCString("IntToPtr"), ptrTo(String.withCString("Void")), tops);
+            }
         IRInsn* c = IRInsn.with(String.withCString("CallIndirect"));
-        c.add(IROperand.useVal(codeP));
+        c.add(IROperand.useVal(target));
         for (u32 i = (u32)0; i < args.count(); i = i + (u32)1)
             c.add(IROperand.useVal((IRValue*)args.get(i)));
         c.add(IROperand.useVal(_mem));
@@ -4536,14 +4583,32 @@ class ClassInfo
         r1.add((Object*)IROperand.immI((i32)1, String.withCString("U16")));
         IRValue* code = emit(String.withCString("AggExtract"), ptrT, r1);
 
-        Array* tops = new Array();
-        tops.add((Object*)IROperand.sym(boundTrampoline(stripQual(boundTy))));
-        IRValue* tramp = emit(String.withCString("AddrOf"), ptrT, tops);
+        String* trampName = boundTrampoline(stripQual(boundTy));
         IRInsn* cmp = IRInsn.with(String.withCString("ICmp"));
         cmp.setRes(new IRValue(String.withCString("Bool")));
-        cmp.setPred(String.withCString("EQ"));
-        cmp.add(IROperand.useVal(code));
-        cmp.add(IROperand.useVal(tramp));
+        if (tagsWidened())
+            {
+            // A widened function's receiver word is tagged (#1249).
+            String* it = widenedIntIr();
+            Array* pops = new Array();
+            pops.add((Object*)IROperand.useVal(recv));
+            IRValue* rint = emit(String.withCString("PtrToInt"), it, pops);
+            IRValue* one = constOfIr((i64)1, it);
+            IRValue* bit = emitBin(String.withCString("And"), it, rint, one);
+            IRValue* none = constOfIr((i64)0, it);
+            cmp.setPred(String.withCString("NE"));
+            cmp.add(IROperand.useVal(bit));
+            cmp.add(IROperand.useVal(none));
+            }
+        else
+            {
+            Array* tops = new Array();
+            tops.add((Object*)IROperand.sym(trampName));
+            IRValue* tramp = emit(String.withCString("AddrOf"), ptrT, tops);
+            cmp.setPred(String.withCString("EQ"));
+            cmp.add(IROperand.useVal(code));
+            cmp.add(IROperand.useVal(tramp));
+            }
         _blk.add(cmp);
         Array* zops = new Array();
         zops.add((Object*)IROperand.immI((i32)0, ptrT));
@@ -7769,8 +7834,9 @@ class ClassInfo
         cops.add((Object*)IROperand.sym(tramp));
         IRValue* code = emit(String.withCString("AddrOf"),
                              ptrTo(String.withCString("Void")), cops);
+        IRValue* recvWord = tagsWidened() ? tagWidenedFn(fnPtr) : fnPtr;
         Array* bops = new Array();
-        bops.add((Object*)IROperand.useVal(fnPtr));
+        bops.add((Object*)IROperand.useVal(recvWord));
         bops.add((Object*)IROperand.useVal(code));
         return emit(String.withCString("AggBuild"), irType(boundAst), bops);
         }

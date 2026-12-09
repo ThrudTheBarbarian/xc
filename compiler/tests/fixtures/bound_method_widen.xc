@@ -9,8 +9,11 @@
 //                              function pointer, and widens the same way)
 //
 // A free function has no `self` parameter, so a widened `^` carries
-//   recv = the function pointer,  code = __bm_tramp_<sig>
-// where the trampoline drops the receiver and forwards. One trampoline per
+//   recv = (the function pointer << 1) | 1,  code = __bm_tramp_<sig>
+// where the trampoline shifts the function back, drops the receiver and
+// forwards (#1249: the tag, not the trampoline's address, marks a widened `^`,
+// since every module has its own trampoline; xt6502 and m68k keep the
+// function pointer as is). One trampoline per
 // SIGNATURE (not per callee), which is what lets a RUNTIME function pointer
 // widen too — the callee isn't known at the widening site.
 //

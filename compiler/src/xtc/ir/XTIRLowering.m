@@ -1626,6 +1626,40 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
 |* widened function `recv` is a CODE address, and retaining it would refcount
 |* .text. A `^` never owns its recv.
 \****************************************************************************/
+/****************************************************************************\
+|* A widened function's receiver word (#1249). Which `^` pairs are widened
+|* was told by comparing the code word with this unit's trampoline, but each
+|* unit has its own copy, so a library took a client's widened function for a
+|* receiver and registered its code address as an object. On the targets that
+|* link separately built libraries the receiver word carries a tag instead:
+|* (fn << 1) | 1, which no object has (objects are at least 2-aligned) and
+|* which survives any code alignment, arm9's Thumb bit and a wasm table
+|* index; the trampoline shifts it back. xt6502 and m68k (field cap 1 and 2)
+|* link no separate libraries and keep the comparison. As the port's
+|* tagsWidened.
+\****************************************************************************/
+- (BOOL)tagsWidenedFunctions
+    {
+    return [XTStructType fieldAlignmentCap] > 2;
+    }
+- (XTIRType*)widenedIntType
+    {
+    return [XTPointerType heapPointerWidth] == 8 ? [XTIRType u64Type] : [XTIRType u32Type];
+    }
+- (XTIRValue*)tagWidenedFunction:(XTIRValue*)fnPtr
+    {
+    XTIRType* it = [self widenedIntType];
+    XTIRValue* pint = [self emitInsnOpcode:XTIROpPtrToInt
+                                    result:it
+                                  operands:@[ [XTIROperand useWithValueId:fnPtr.valueId] ]];
+    XTIRValue* one = [self constOfIR:1 type:it];
+    XTIRValue* sh = [self emitBinOp:XTIROpShl type:it lhs:pint rhs:one];
+    XTIRValue* tg = [self emitBinOp:XTIROpOr type:it lhs:sh rhs:one];
+    return [self emitInsnOpcode:XTIROpIntToPtr
+                         result:[XTIRType ptrToType:[XTIRType voidType] window:XTIRWindowUnbanked]
+                       operands:@[ [XTIROperand useWithValueId:tg.valueId] ]];
+    }
+
 - (nullable NSString*)boundTrampolineForSignature:(XTFunctionType*)sig
     {
     // A `^` is ALWAYS a fixed-arity pair: the trampoline forwards the fixed
@@ -1712,7 +1746,21 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     NSMutableArray<XTIRValue*>* fargs = [NSMutableArray array];
     for (NSUInteger i = 1; i + 1 < pvals.count; i++)
         [fargs addObject:pvals[i]];
-    XTIRValue* r = [self emitCallIndirect:pvals.firstObject
+    XTIRValue* target = pvals.firstObject;
+    if ([self tagsWidenedFunctions])
+        {
+        // The receiver word is (fn << 1) | 1: shift it back (#1249).
+        XTIRType* it = [self widenedIntType];
+        XTIRValue* pint = [self emitInsnOpcode:XTIROpPtrToInt
+                                        result:it
+                                      operands:@[ [XTIROperand useWithValueId:target.valueId] ]];
+        XTIRValue* one = [self constOfIR:1 type:it];
+        XTIRValue* sh = [self emitBinOp:XTIROpLShr type:it lhs:pint rhs:one];
+        target = [self emitInsnOpcode:XTIROpIntToPtr
+                               result:ptrT
+                             operands:@[ [XTIROperand useWithValueId:sh.valueId] ]];
+        }
+    XTIRValue* r = [self emitCallIndirect:target
                                 argValues:fargs
                                resultType:retT];
 
@@ -1751,11 +1799,12 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     if (!code)
         return nil;
 
+    XTIRValue* recvWord = [self tagsWidenedFunctions] ? [self tagWidenedFunction:fnPtr] : fnPtr;
     XTIRValue* agg = [self allocateValueOfType:aggT atSite:self.currentBlock];
     [self.currentBlock appendInstruction:
                            [[XTIRInsn alloc] initWithOpcode:XTIROpAggBuild
                                                      result:agg
-                                                   operands:@[ [XTIROperand useWithValueId:fnPtr.valueId],
+                                                   operands:@[ [XTIROperand useWithValueId:recvWord.valueId],
                                                                [XTIROperand useWithValueId:code.valueId] ]
                                                      dbgLoc:nil]];
     return agg;
@@ -3447,20 +3496,38 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
                                       operands:@[ [XTIROperand useWithValueId:fatVal.valueId],
                                                   [XTIROperand immIWithType:[XTIRType u16Type]
                                                                       value:1] ]];
-        XTIRSymbolId tid = [self.module.symbols indexOfObjectIdenticalTo:tsym];
-        XTIRValue* trampAddr = [self emitInsnOpcode:XTIROpAddrOf
-                                             result:ptrT
-                                           operands:@[ [XTIROperand symWithSymbolId:tid] ]];
-        if (code && trampAddr)
+        BOOL tagged = [self tagsWidenedFunctions];
+        XTIRValue* lhs = nil;
+        XTIRValue* rhs = nil;
+        if (tagged)
+            {
+            // A widened function's receiver word is tagged (#1249).
+            XTIRType* it = [self widenedIntType];
+            XTIRValue* rint = [self emitInsnOpcode:XTIROpPtrToInt
+                                            result:it
+                                          operands:@[ [XTIROperand useWithValueId:recv.valueId] ]];
+            XTIRValue* one = [self constOfIR:1 type:it];
+            lhs = [self emitBinOp:XTIROpAnd type:it lhs:rint rhs:one];
+            rhs = [self constOfIR:0 type:it];
+            }
+        else
+            {
+            XTIRSymbolId tid = [self.module.symbols indexOfObjectIdenticalTo:tsym];
+            lhs = code;
+            rhs = [self emitInsnOpcode:XTIROpAddrOf
+                                result:ptrT
+                              operands:@[ [XTIROperand symWithSymbolId:tid] ]];
+            }
+        if (code && lhs && rhs)
             {
             XTIRValue* isTramp = [self allocateValueOfType:[XTIRType boolType]
                                                     atSite:self.currentBlock];
             [self.currentBlock appendInstruction:
                                    [[XTIRInsn alloc] initWithOpcode:XTIROpICmp
                                                              result:isTramp
-                                                           operands:@[ [XTIROperand useWithValueId:code.valueId],
-                                                                       [XTIROperand useWithValueId:trampAddr.valueId] ]
-                                                          predicate:XTIRICmpEQ
+                                                           operands:@[ [XTIROperand useWithValueId:lhs.valueId],
+                                                                       [XTIROperand useWithValueId:rhs.valueId] ]
+                                                          predicate:(tagged ? XTIRICmpNE : XTIRICmpEQ)
                                                              dbgLoc:nil]];
             XTIRValue* nullObj = [self allocateValueOfType:ptrT atSite:self.currentBlock];
             [self.currentBlock appendInstruction:
