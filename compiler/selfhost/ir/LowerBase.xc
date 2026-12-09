@@ -434,6 +434,7 @@ class ClassInfo
     // none of this and links none of the runtime.
     bool _boundsCheck;
     Node* _vtSite;          // the position a vtable check names (#34): set before each dispatch
+    bool _uncheckedFn;      // a function the compiler wrote: no checks (#1077)
     u32 _dispVa;            // a dispatch to a variadic method: where its tail starts (receiver
     bool _dispThrows;       // a dispatch to a `throws` method: check the error channel after it (#1045)
                             // counted), or 0 — set before each dispatch (#664)
@@ -5301,7 +5302,7 @@ class ClassInfo
     // own reads would call them again, without end.
     bool inChecker(void)
         {
-        return _fn != (IRFunc*)0 && IRRuntime.isRuntime(_fn.name());
+        return _uncheckedFn || (_fn != (IRFunc*)0 && IRRuntime.isRuntime(_fn.name()));
         }
 
     // The site string, shared by both checks.
@@ -19847,6 +19848,10 @@ class ClassInfo
         _curClass = info;
         _curMethodName = m.name();
         _curMethodFile = m.file();
+        // A synthesised description() fills an array it sized itself: no user
+        // code, and no line of the user's for a check to name (#1077).
+        if (m.file() != 0 && m.file().equals(String.withCString("<synth-description>")))
+            _uncheckedFn = true;
         if (!m.hasFlag((u32)NF_STATIC))
             {
             IRValue* selfV = new IRValue(info.selfPtr());
@@ -20086,6 +20091,9 @@ class ClassInfo
         {
         _fn = new IRFunc();
         _fn.setName(name);
+        // The conformance helper the compiler injects reads a vtable already
+        // validated (#1077): no user code, so no checks in it.
+        _uncheckedFn = name.equals(String.withCString("_xtc_obj_conforms"));
         clearStaticLocals();
         _fnReturn = ret;
         _fnRetAgg = (String*)0;

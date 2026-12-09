@@ -360,6 +360,7 @@
 // `^` is compared as a pair, so two `^`s naming the same action must share a code
 // word, or `removeAction(&f)` silently misses what `addAction(&f)` stored.
 @property(nonatomic) NSMutableDictionary<NSString*, NSString*>* boundTrampolines;
+@property(nonatomic) BOOL uncheckedFunction; // a function the compiler wrote: no checks (#1077)
 
 // Re-declared pinned scalars: a block-scoped local name that is `&`/asm-
 // named AND declared at more than one distinct type across the function
@@ -1694,6 +1695,13 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
                                                                [XTIROperand useWithValueId:w.valueId] ]
                                                      dbgLoc:nil]];
     return sel;
+    }
+
+// No checks in the runtime's own checkers, nor in a function the compiler
+// wrote (#1077).
+- (BOOL)inUncheckedFunction
+    {
+    return self.uncheckedFunction || XTIRRuntimeIsRuntime(self.currentFunction.name);
     }
 
 - (nullable NSString*)boundTrampolineForSignature:(XTFunctionType*)sig
@@ -4830,7 +4838,7 @@ static BOOL isGridSize(XTASTNode* n);
     {
     // The checks themselves (Checked.xc's _xt_check_*) are not checked: their
     // own reads would call them again, without end.
-    if (!self.boundsCheck || !ptr || !idx || count == 0 || XTIRRuntimeIsRuntime(self.currentFunction.name))
+    if (!self.boundsCheck || !ptr || !idx || count == 0 || [self inUncheckedFunction])
         return;
     NSString* site = [NSString stringWithFormat:@"%@:%lu:%lu",
                                                 loc.filename.lastPathComponent ?: @"?",
@@ -4861,7 +4869,7 @@ static BOOL isGridSize(XTASTNode* n);
                           args:(NSArray<XTIRValue*>*)args
                             at:(XTSourceLocation*)loc
     {
-    if (XTIRRuntimeIsRuntime(self.currentFunction.name))
+    if ([self inUncheckedFunction])
         return;
     NSUInteger rank = [name substringFromIndex:name.length - 1].integerValue;
     NSNumber* slot = ci.ivarFieldIndex[@"_shape"];
@@ -4906,7 +4914,7 @@ static BOOL isGridSize(XTASTNode* n);
                          args:(NSArray<XTIRValue*>*)args
                            at:(XTSourceLocation*)loc
     {
-    if (XTIRRuntimeIsRuntime(self.currentFunction.name))
+    if ([self inUncheckedFunction])
         return;
     NSNumber* slot = ci.ivarFieldIndex[@"_shape"];
     if (!slot)
@@ -4976,7 +4984,7 @@ static BOOL isGridSize(XTASTNode* n);
                         at:(XTSourceLocation*)loc
                      bytes:(uint64_t)accessBytes
     {
-    if (!self.boundsCheck || !ptr || !idx || XTIRRuntimeIsRuntime(self.currentFunction.name))
+    if (!self.boundsCheck || !ptr || !idx || [self inUncheckedFunction])
         return;
     NSString* site = [NSString stringWithFormat:@"%@:%lu:%lu",
                                                 loc.filename.lastPathComponent ?: @"?",
@@ -5024,7 +5032,7 @@ static BOOL isGridSize(XTASTNode* n);
 \****************************************************************************/
 - (void)emitVtblCheck:(XTIRValue*)recv
     {
-    if (!self.boundsCheck || !sCompactObjects || !recv || XTIRRuntimeIsRuntime(self.currentFunction.name))
+    if (!self.boundsCheck || !sCompactObjects || !recv || [self inUncheckedFunction])
         return;
     XTSourceLocation* loc = self.vtblSiteLoc;
     NSString* site = [NSString stringWithFormat:@"%@:%lu:%lu",
@@ -8455,7 +8463,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     // review, 2026-10-21): the pointer must be null or a heap object, and then
     // the object must be of the class, as a downcast from Object is checked.
     // Mirrors the self-hosted lowering.
-    if (self.boundsCheck && !XTIRRuntimeIsRuntime(self.currentFunction.name) && src &&
+    if (self.boundsCheck && ![self inUncheckedFunction] && src &&
         dstType && dstType.kind == XTTypeKindPointer && srcType && srcType.kind == XTTypeKindPointer)
         {
         XTType* dp = [dstType isKindOfClass:[XTPointerType class]] ? ((XTPointerType*)dstType).pointeeType : nil;
@@ -22653,6 +22661,12 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         }
 
     self.currentFunction = fn;
+    // A function the compiler wrote has no user code and no line of the
+    // user's for a check to name (#1077): the conformance helper, which reads
+    // a vtable already validated, and a synthesised description(), which fills
+    // an array it sized itself. As the port's _uncheckedFn.
+    self.uncheckedFunction = [fn.name isEqualToString:@"_xtc_obj_conforms"]
+                             || [body.location.filename isEqualToString:@"<synth-description>"];
     self.locals = [NSMutableDictionary dictionary];
     self.strongLocals = [NSMutableSet set];
     self.strongArrayLocals = [NSMutableDictionary dictionary];

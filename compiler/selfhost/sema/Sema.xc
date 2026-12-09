@@ -8522,6 +8522,9 @@ class Sema
             if (cn != 0 && cn.hasPrefix(String.withCString("Blk$")))
                 {
                 Node* inv = Node.withName((u16)nkMethodCall, String.withCString("invoke"));
+                // Where the call is written: a checked build's vtable check
+                // names this node (#1077).
+                inv.setPos(n.fileId(), n.line(), n.col());
                 inv.add(ck);
                 for (u32 i = (u32)0; i < (u32)n.num(); i = i + (u32)1)
                     inv.add(n.kid(i));
@@ -9199,6 +9202,9 @@ class Sema
         if (cn != 0 && cn.hasPrefix(String.withCString("Blk$")))
             {
             Node* inv = Node.withName((u16)nkMethodCall, String.withCString("invoke"));
+            // The call is where the user wrote it, as for the indirect call
+            // below: a checked build's vtable check names this node (#1077).
+            inv.setPos(n.fileId(), n.line(), n.col());
             inv.add(ma);
             for (u32 i = (u32)0; i < nargs; i = i + (u32)1)
                 inv.add(n.kid(i + (u32)1));
