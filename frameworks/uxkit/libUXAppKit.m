@@ -2009,6 +2009,7 @@ void ux_ak_window_front(int handle)
     [NSApp activateIgnoringOtherApps:YES];
     [win makeKeyAndOrderFront:nil];
     }
+static void ak_forget_controls(int handle);
 void ux_ak_window_close(int handle)
     {
     if (!g_win[handle])
@@ -2027,6 +2028,7 @@ void ux_ak_window_close(int handle)
     g_shield[handle] = nil;
     g_contentFn[handle] = 0;
     g_contentUd[handle] = 0;
+    ak_forget_controls(handle);
     g_native--;
     }
 void ux_ak_window_set_title(int handle, const char* s)
@@ -7345,4 +7347,24 @@ void ux_ak_bg_stop(const char* ident)
     NSString* key = ak_ns(ident);
     [g_bg_sched[key] invalidate];
     [g_bg_sched removeObjectForKey:key];
+    }
+
+/* A closed window's native controls, forgotten: the next window given its handle makes its own.  Left
+ * in place, a control the old window had at a node stood in for the new window's (it was "already
+ * made"), so the new one never showed its view there, while its text and frame went to the old one. */
+static void ak_forget_controls(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW)
+        return;
+    for (int n = 0; n < UX_MAXN; n++)
+        {
+        g_ctl[handle][n] = nil;
+        g_tbl_src[handle][n] = nil;
+        g_ol_src[handle][n] = nil;
+        g_tv[handle][n] = nil;
+        g_field_buf[handle][n] = 0;
+        g_field_cap[handle][n] = 0;
+        g_accHid[handle][n] = 0;
+        }
+    memset(g_tv_look[handle], 0, sizeof(g_tv_look[handle]));
     }
