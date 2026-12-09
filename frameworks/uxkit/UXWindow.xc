@@ -471,7 +471,9 @@ class UXWindow : UXResponder
     // every window on every pass of the run loop, so a clean window must be free.
     void display(void)
         {
-        if (!tree.isDirty())
+        // a closed window (handle 0) has nothing to show: views the app still holds and changes after
+        // closing it (a popover's labels) must not be realized into window 0
+        if (!tree.isDirty() || handle == (i32)0)
             {
             return;
             }
@@ -489,6 +491,10 @@ class UXWindow : UXResponder
     // were not told what changed, so we must assume all of it).
     void displayAll(void)
         {
+        if (handle == (i32)0)
+            {
+            return; // closed: nothing to show (see display)
+            }
         tree.takeDirty();                            // subsumed by a full repaint
         gDriver.realizeTree(handle, tree.objects()); // sync any native control widgets (AppKit)
         self.syncAccessibility();

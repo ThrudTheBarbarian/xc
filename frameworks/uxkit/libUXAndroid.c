@@ -1392,6 +1392,7 @@ int ux_and_has_control(int handle, int node) {
         && gCtl[handle][node] != NULL;
 }
 static void place(JNIEnv *env, int handle, int node, jobject v, int x, int y, int w, int h) {
+    if (handle <= 0 || handle >= UXA_MAXW || !gWinV[handle]) return; /* no window (a closed one): nowhere to put it */
     (*env)->CallVoidMethod(env, gWinV[handle], gAddView, v, PX(w), PX(h));
     (*env)->CallVoidMethod(env, v, gSetTransX, (jfloat)PX(x));
     (*env)->CallVoidMethod(env, v, gSetTransY, (jfloat)PX(y));

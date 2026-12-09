@@ -10,6 +10,7 @@
 
 i32 ux_ak_test_window_sheet_parent(i32 handle);
 i32 ux_ak_test_window_has_sheet(i32 handle);
+i32 ux_ak_quit(void);
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -48,6 +49,7 @@ class Starter : Object<UXApplicationDelegate>
         ck(closes == (i32)1, "closing it tells the app");
         ck(ux_ak_test_window_has_sheet(win.handle) == (i32)0, "the parent has no sheet any more");
         ck(win.isOpen() && app.windows.count() == (u16)1, "the parent stays open, and the app goes on");
+        ck(ux_ak_quit() == (i32)0, "...and closing the sheet did not ask AppKit to quit");
         Stdio.printf(gFails == (i32)0 ? "PASS: sheets (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
         app.stop();
         return (i32)0;

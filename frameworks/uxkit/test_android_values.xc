@@ -78,6 +78,23 @@ void itemsSettled(void)
     ux_and_test_control_size(h, (i32)gTv.index, &tw, &th);
     Stdio.printf("  (text view: native %dx%d)\n", tw, th);
     ck((u8*)"a control made with no size, given one, has it natively", tw == (i32)300 && th == (i32)120);
+    // a window closed while the app still holds its views: changing them (a popover's labels after it
+    // closed) neither shows nor ends the app
+    UXView* c2 = new UXView();
+    UXWindow* w2 = new UXWindow();
+    w2.open((u8*)"Detail", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)200), c2);
+    gApp.addWindow(w2);
+    UXLabel* gone = new UXLabel();
+    c2.addSubview(gone, UXGeom.make((i16)10, (i16)10, (i16)200, (i16)24));
+    w2.displayAll();
+    gApp.closeWindow(w2);
+    UXLabel* late = new UXLabel();
+    late.setText((u8*)"After the close");
+    c2.addSubview(late, UXGeom.make((i16)10, (i16)40, (i16)200, (i16)24));
+    gone.setText((u8*)"Changed after the close");
+    w2.displayAll();
+    w2.display();
+    ck((u8*)"a closed window's views changed afterwards: nothing shows, and the app goes on", !w2.isOpen() && gWin.isOpen());
     Stdio.printf(gFails == (i32)0 ? "PASS: Android's native controls follow their models\n" : "FAIL: %d\n", gFails);
     ux_and_test_call_later((pointer)&finish, (i32)500);
     }

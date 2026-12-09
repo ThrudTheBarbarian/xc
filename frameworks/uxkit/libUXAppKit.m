@@ -2024,6 +2024,9 @@ void ux_ak_window_close(int handle)
     g_sheetParent[handle] = 0;
     if (sp && g_win[sp] && [g_win[handle] sheetParent] == g_win[sp])
         [g_win[sp] endSheet:g_win[handle]];
+    /* the toolkit's own close (a sheet done, a window the app closes): not the user's close box, which
+       the delegate's windowWillClose: takes as the app quitting -- the toolkit decides that itself */
+    [g_win[handle] setDelegate:nil];
     [g_win[handle] close];
     g_win[handle] = nil;
     g_view[handle] = nil;
