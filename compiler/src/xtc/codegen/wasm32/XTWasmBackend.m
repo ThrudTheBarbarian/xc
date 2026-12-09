@@ -58,6 +58,9 @@ static BOOL sLinkLibs = NO;
 // lock, lock depth, then the loader's TLS key counter (32 bytes, exported as
 // __xt_rt).
 static BOOL sThreaded = NO;
+// The module calls the loader's _xtc_sinit_run (thread-safe static
+// initialisers in a program that starts no thread, #1243).
+static BOOL sSinitRun = NO;
 static uint32_t sRtWords = 0;
 static const uint32_t kWasmThreadedMaxPages = 16384;   // 1 GiB: a shared memory needs a maximum
 
@@ -477,6 +480,7 @@ static NSString *watStringLit(NSData *bytes) {
     // ── Data placement: string literals, globals, vtables, constants ───────
     [self placeDataForModule:mod];
     sThreaded = sThreadSafeARC && !sEmitLib && !sLinkLibs;
+    sSinitRun = [mod referencesSymbolNamed:@"_xtc_sinit_run"];
     // Each thread is an instance of ONE module on its shared memory; a wasm
     // library is a module of its own, wired to one instance. A module that
     // starts threads and is, or links, a library would spawn into nothing,
@@ -612,8 +616,9 @@ static NSString *watStringLit(NSData *bytes) {
     // every call_indirect site is checked against.
     if (sFnTableOrder.count) {
         // A threaded app's table is exported too: the loader starts a thread
-        // by calling its bound method through it.
-        if (sLinkLibs || sThreaded)
+        // by calling its bound method through it, and runs a thread-safe
+        // static initialiser through it.
+        if (sLinkLibs || sThreaded || sSinitRun)
             [out appendFormat:@"  (table (export \"__indirect_function_table\") "
                               @"%lu funcref)\n",
                               (unsigned long)(sFnTableOrder.count + 1)];
