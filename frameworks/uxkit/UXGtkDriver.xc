@@ -24,6 +24,7 @@
 #import "UXOutlineView.xc"      // ...and a native tree reads its items from the peer outline
 #import "UXTextView.xc"         // a GtkTextView edits it
 #import "UXHTMLView.xc"         // a sandboxed WebKitGTK view shows it, where WebKitGTK is installed
+#import "UXPrint.xc"            // printing, through the same sandboxed view
 #import "UXApplication.xc"      // gApp: the driver-owned loop starts the delegate, and stop() quits
 #import "UXLibc.xc"
 
@@ -142,6 +143,9 @@ void ux_gtk_textview_set_hooks(pointer changed, pointer selected, pointer undo);
 void ux_gtk_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
 void ux_gtk_htmlview_set_hooks(pointer resource, pointer link);
+void ux_gtk_print_set_hook(pointer done);
+i32 ux_gtk_print_html(i32 job, u8* html, i32 nbytes, u8* title, u8* pdfPath);
+i32 ux_gtk_print_image(i32 job, u8* rgba, i32 w, i32 h, u8* title, u8* pdfPath);
 void ux_gtk_htmlview_reply(pointer reply, u8 * bytes, i32 n, u8 * mime);
 i32 ux_gtk_has_webkit(void);
 void ux_gtk_textview_set_all(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns);
@@ -299,16 +303,21 @@ UXHTMLView* uxGtkHtmlViewAt(i32 handle, i32 node)
     }
 void uxGtkHtmlResource(i32 handle, i32 node, u8* url, pointer reply)
     {
-    UXHTMLView* v = uxGtkHtmlViewAt(handle, node);
-    if (v == (UXHTMLView*)0)
+    // handle 0: a print job's page (node = the job)
+    UXHTMLView* v = handle != (i32)0 ? uxGtkHtmlViewAt(handle, node) : (UXHTMLView*)0;
+    if (v == (UXHTMLView*)0 && handle != (i32)0)
         {
         return;
         }
-    UXHTMLResource* r = v.nativeResource(url);
+    UXHTMLResource* r = handle == (i32)0 ? UXPrint.resource(node, url) : v.nativeResource(url);
     if (r != (UXHTMLResource*)0 && r.bytes != (Data*)0)
         {
         ux_gtk_htmlview_reply(reply, r.bytes.bytes(), (i32)r.bytes.length(), r.mimeType);
         }
+    }
+void uxGtkPrintDone(i32 job, i32 result)
+    {
+    UXPrint.finished(job, result);
     }
 void uxGtkHtmlLink(i32 handle, i32 node, u8* url)
     {
@@ -1478,6 +1487,23 @@ class UXGtkDriver : Object<UXViewDriver>
     void textViewFocus(i32 handle, i32 node)
         {
         ux_gtk_textview_focus(handle, node);
+        }
+    // WebKitGTK lays the page out inside its print operation, where cid: requests may come after it
+    // has printed: the parts go in inlined as data: (UXPrint.inlinedPage).
+    bool printHTML(i32 job, u8* doc, i32 n, u8* title, u8* pdfPath)
+        {
+        ux_gtk_print_set_hook((pointer)&uxGtkPrintDone);
+        Data* page = UXPrint.inlinedPage(job);
+        if (page == (Data*)0)
+            {
+            return false;
+            }
+        return ux_gtk_print_html(job, page.bytes(), (i32)page.length() - (i32)1, title, pdfPath) != (i32)0;
+        }
+    bool printImage(i32 job, u8* rgba, i32 w, i32 h, u8* title, u8* pdfPath)
+        {
+        ux_gtk_print_set_hook((pointer)&uxGtkPrintDone);
+        return ux_gtk_print_image(job, rgba, w, h, title, pdfPath) != (i32)0;
         }
     void textViewSetSensitive(i32 handle, i32 node, i32 on)
         {

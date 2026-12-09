@@ -13,6 +13,7 @@
 #import "UXHTMLView.xc"
 #import "UXView.xc"
 #import "UXImage.xc"
+#import "Base64.xc"
 
 class UXPrintJob : Object
     {
@@ -146,6 +147,64 @@ class UXPrint
                 return;
                 }
             }
+        }
+    // For a backend that cannot answer cid: requests while the page prints (WebKitGTK lays the page out
+    // inside its print operation): the job's page with every cid: part the provider has inlined as a
+    // data: URL, which the page's policy allows.  A part it does not have stays a cid: (and loads nothing).
+    static Data* inlinedPage(i32 job)
+        {
+        UXPrintJob* j = UXPrint.jobOf(job);
+        if (j == (UXPrintJob*)0 || j.page == (UXHTMLView*)0)
+            {
+            return (Data*)0;
+            }
+        u8* doc = j.page.documentBytes();
+        i32 n = j.page.documentLength();
+        Array* parts = j.page.nativeParts(doc);
+        Data* out = Data.withCapacity((u32)n + (u32)1);
+        out.appendBytes(doc, (u32)n);
+        for (u32 k = (u32)0; k < parts.count(); k = k + (u32)1)
+            {
+            UXHTMLResource* r = (UXHTMLResource* ?)parts.get(k);
+            if (r == (UXHTMLResource*)0 || r.url == (String*)0 || r.bytes == (Data*)0)
+                {
+                continue;
+                }
+            String* data = String.withCString((u8*)"data:").appending(String.withCString(r.mimeOrDefault()))
+                               .appending(String.withCString((u8*)";base64,")).appending(Base64.encodeData(r.bytes));
+            out = UXPrint.replaced(out, r.url.cString(), data.cString());
+            }
+        out.appendByte((u8)0);
+        return out;
+        }
+    // d with every occurrence of `from` replaced by `to` (a new Data)
+    static Data* replaced(Data* d, u8* from, u8* to)
+        {
+        i32 fl = UXHTMLView.lenOf(from);
+        i32 tl = UXHTMLView.lenOf(to);
+        u8* b = d.bytes();
+        i32 n = (i32)d.length();
+        Data* out = Data.withCapacity((u32)n);
+        i32 i = (i32)0;
+        while (i < n)
+            {
+            i32 m = (i32)0;
+            while (m < fl && i + m < n && b[i + m] == from[m])
+                {
+                m = m + (i32)1;
+                }
+            if (fl > (i32)0 && m == fl)
+                {
+                out.appendBytes(to, (u32)tl);
+                i = i + fl;
+                }
+            else
+                {
+                out.appendByte(b[i]);
+                i = i + (i32)1;
+                }
+            }
+        return out;
         }
     // For a backend: a cid: part the job's page names (its provider's), and the job's end.
     static UXHTMLResource* resource(i32 job, u8* url)
