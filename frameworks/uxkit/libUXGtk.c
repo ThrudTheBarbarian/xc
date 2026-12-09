@@ -5188,10 +5188,12 @@ static void html_download(void* session, void* download, gpointer data)
     (void)data;
     wk.download_cancel(download);
     }
-void ux_gtk_make_htmlview(int handle, int node, int x, int y, int w, int h)
+/* The sandboxed WebKitGTK view itself (the HTML view's, and a print job's): page script off, the content
+ * filter, the policy guard, cid: through the scheme handler, an ephemeral session. */
+static GtkWidget* html_sandboxed(void)
     {
-    if (handle < 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gFix[handle] || !html_webkit())
-        return;
+    if (!html_webkit())
+        return NULL;
     static int schemed;
     void* filter = html_filter();
     if (!gHtmlSession)
@@ -5216,7 +5218,190 @@ void ux_gtk_make_htmlview(int handle, int node, int x, int y, int w, int h)
         wk.ucm_add_filter(wk.get_ucm(v), filter);
     g_signal_connect(v, "decide-policy", G_CALLBACK(html_decide), NULL);
     g_signal_connect(v, "load-changed", G_CALLBACK(html_load_changed), NULL);
+    return v;
+    }
+void ux_gtk_make_htmlview(int handle, int node, int x, int y, int w, int h)
+    {
+    if (handle < 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gFix[handle])
+        return;
+    GtkWidget* v = html_sandboxed();
+    if (!v)
+        return;
     park(handle, node, v, x, y, w, h);
+    }
+
+/* ── printing (UXPrint) ─────────────────────────────────────────────────────────────────────────────
+ * HTML in a sandboxed view of its own (cid: through the resource hook as handle 0, node = the job),
+ * in a window never shown, printed with WebKit's print operation: its dialog, or with a PDF path the
+ * print-to-file printer writing there, waited for.  The done hook hears 1 printed, 0 cancelled, -1
+ * failed.  A drawn view prints as its picture through GtkPrintOperation. */
+typedef void (*ux_print_done_fn)(int job, int result);
+static ux_print_done_fn gPrintDone;
+void ux_gtk_print_set_hook(void* done)
+    {
+    gPrintDone = (ux_print_done_fn)done;
+    }
+static struct
+    {
+    int state;
+    void* (*op_new)(void*);
+    void (*op_settings)(void*, GtkPrintSettings*);
+    void (*op_print)(void*);
+    int (*op_dialog)(void*, GtkWindow*);
+    } wkp;
+static int print_webkit(void)
+    {
+    if (wkp.state)
+        return wkp.state > 0;
+    wkp.state = -1;
+    if (!html_webkit())
+        return 0;
+    void* h = dlopen("libwebkitgtk-6.0.so.4", RTLD_NOW | RTLD_GLOBAL);
+    if (!h)
+        return 0;
+    *(void**)&wkp.op_new = dlsym(h, "webkit_print_operation_new");
+    *(void**)&wkp.op_settings = dlsym(h, "webkit_print_operation_set_print_settings");
+    *(void**)&wkp.op_print = dlsym(h, "webkit_print_operation_print");
+    *(void**)&wkp.op_dialog = dlsym(h, "webkit_print_operation_run_dialog");
+    if (!wkp.op_new || !wkp.op_settings || !wkp.op_print || !wkp.op_dialog)
+        return 0;
+    wkp.state = 1;
+    return 1;
+    }
+typedef struct
+    {
+    int job;
+    int result;   /* -2 while running */
+    GtkWidget* holder;
+    } ux_print_run;
+static void print_finished(void* op, gpointer ud)
+    {
+    (void)op;
+    ux_print_run* r = (ux_print_run*)ud;
+    if (r->result == -2)
+        r->result = 1;
+    }
+static void print_failed(void* op, GError* e, gpointer ud)
+    {
+    (void)op;
+    (void)e;
+    ((ux_print_run*)ud)->result = -1;
+    }
+static GtkPrintSettings* print_to_pdf(const char* path)
+    {
+    GtkPrintSettings* ps = gtk_print_settings_new();
+    gtk_print_settings_set_printer(ps, "Print to File");
+    gtk_print_settings_set(ps, GTK_PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf");
+    char* uri = g_filename_to_uri(path, NULL, NULL);
+    gtk_print_settings_set(ps, GTK_PRINT_SETTINGS_OUTPUT_URI, uri);
+    g_free(uri);
+    return ps;
+    }
+static void print_wait(ux_print_run* r, int seconds)
+    {
+    gint64 until = g_get_monotonic_time() + (gint64)seconds * 1000000;
+    while (r->result == -2 && g_get_monotonic_time() < until)
+        g_main_context_iteration(NULL, FALSE), g_usleep(2000);
+    }
+static GtkWindow* print_parent(void)
+    {
+    for (int h = 1; h < UXGTK_MAXW; h++)
+        if (gWin[h] && gtk_widget_get_visible(GTK_WIDGET(gWin[h])))
+            return gWin[h];
+    return NULL;
+    }
+int ux_gtk_print_html(int job, const char* html, int nbytes, const char* title, const char* pdfPath)
+    {
+    if (!print_webkit())
+        return 0;
+    GtkWidget* v = html_sandboxed();
+    if (!v)
+        return 0;
+    g_object_set_data(G_OBJECT(v), "ux-handle", GINT_TO_POINTER(0));
+    g_object_set_data(G_OBJECT(v), "ux-node", GINT_TO_POINTER(job));
+    gtk_widget_set_size_request(v, 794, 1123);
+    ux_print_run* r = g_new0(ux_print_run, 1);
+    r->job = job;
+    r->result = -2;
+    /* a window never shown holds it: the print operation lays the page out (its cid: parts are already
+     * inlined as data: by the driver, so nothing has to be asked for while it prints) */
+    r->holder = gtk_window_new();
+    gtk_window_set_child(GTK_WINDOW(r->holder), v);
+    gtk_widget_realize(r->holder);
+    char* s = g_strndup(html ? html : "", (gsize)(nbytes > 0 ? nbytes : 0));
+    wk.load_html(v, s, "about:blank");
+    g_free(s);
+    gint64 until = g_get_monotonic_time() + 10 * 1000000;
+    while (wk.is_loading(v) && g_get_monotonic_time() < until)
+        g_main_context_iteration(NULL, FALSE), g_usleep(2000);
+    void* op = wkp.op_new(v);
+    g_signal_connect(op, "finished", G_CALLBACK(print_finished), r);
+    g_signal_connect(op, "failed", G_CALLBACK(print_failed), r);
+    int ok = 1;
+    if (pdfPath)
+        {
+        GtkPrintSettings* ps = print_to_pdf(pdfPath);
+        wkp.op_settings(op, ps);
+        g_object_unref(ps);
+        wkp.op_print(op);
+        print_wait(r, 20);
+        ok = r->result == 1;
+        }
+    else if (wkp.op_dialog(op, print_parent()) != 0) /* WEBKIT_PRINT_OPERATION_RESPONSE_CANCEL */
+        r->result = 0;
+    else
+        print_wait(r, 600);
+    if (gPrintDone)
+        gPrintDone(job, r->result == -2 ? -1 : r->result);
+    gtk_window_destroy(GTK_WINDOW(r->holder));
+    g_object_unref(op);
+    g_free(r);
+    return ok;
+    }
+/* A picture (UXPrint.view), w x h RGBA, scaled to fit the page, through GtkPrintOperation. */
+typedef struct { GdkTexture* tex; int w, h; } ux_print_pic;
+static void print_pic_page(GtkPrintOperation* op, GtkPrintContext* ctx, int page, gpointer ud)
+    {
+    (void)op;
+    (void)page;
+    ux_print_pic* p = (ux_print_pic*)ud;
+    cairo_t* cr = gtk_print_context_get_cairo_context(ctx);
+    double pw = gtk_print_context_get_width(ctx), ph = gtk_print_context_get_height(ctx);
+    double k = MIN(pw / p->w, ph / p->h);
+    guchar* px = g_malloc((gsize)p->w * (gsize)p->h * 4);
+    gdk_texture_download(p->tex, px, (gsize)p->w * 4);
+    cairo_surface_t* s = cairo_image_surface_create_for_data(px, CAIRO_FORMAT_ARGB32, p->w, p->h, p->w * 4);
+    cairo_scale(cr, k, k);
+    cairo_set_source_surface(cr, s, 0, 0);
+    cairo_paint(cr);
+    cairo_surface_destroy(s);
+    g_free(px);
+    }
+int ux_gtk_print_image(int job, const unsigned char* rgba, int w, int h, const char* title, const char* pdfPath)
+    {
+    if (!rgba || w <= 0 || h <= 0)
+        return 0;
+    GBytes* b = g_bytes_new(rgba, (gsize)w * (gsize)h * 4);
+    ux_print_pic pic = { gdk_memory_texture_new(w, h, GDK_MEMORY_R8G8B8A8, b, (gsize)w * 4), w, h };
+    g_bytes_unref(b);
+    GtkPrintOperation* op = gtk_print_operation_new();
+    gtk_print_operation_set_n_pages(op, 1);
+    gtk_print_operation_set_job_name(op, title ? title : "");
+    g_signal_connect(op, "draw-page", G_CALLBACK(print_pic_page), &pic);
+    GtkPrintOperationResult res;
+    if (pdfPath)
+        {
+        gtk_print_operation_set_export_filename(op, pdfPath);
+        res = gtk_print_operation_run(op, GTK_PRINT_OPERATION_ACTION_EXPORT, NULL, NULL);
+        }
+    else
+        res = gtk_print_operation_run(op, GTK_PRINT_OPERATION_ACTION_PRINT_DIALOG, print_parent(), NULL);
+    int r = res == GTK_PRINT_OPERATION_RESULT_APPLY ? 1 : res == GTK_PRINT_OPERATION_RESULT_CANCEL ? 0 : -1;
+    if (gPrintDone)
+        gPrintDone(job, r);
+    g_object_unref(op);
+    g_object_unref(pic.tex);
+    return pdfPath ? r == 1 : 1;
     }
 void ux_gtk_htmlview_load(int handle, int node, const char* html, int nbytes)
     {
