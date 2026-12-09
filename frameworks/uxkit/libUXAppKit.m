@@ -102,6 +102,13 @@ static BOOL ak_isFlipped(__unsafe_unretained id self, SEL _cmd)
     {
     return YES;
     }
+/* The drawn content is not in the window's key-view loop: Tab moves between the native controls (the
+ * drawn view, the whole window's size, would come first and keep it).  A click still makes it the first
+ * responder, for the drawn controls' keys. */
+static BOOL ak_notKeyView(__unsafe_unretained id self, SEL _cmd)
+    {
+    return NO;
+    }
 static BOOL ak_acceptsFirstResponder(__unsafe_unretained id self, SEL _cmd)
     {
     return YES;
@@ -387,6 +394,7 @@ static Class ak_view_class(void)
                     "v@:{CGRect={CGPoint=dd}{CGSize=dd}}");
     class_addMethod(c, sel_registerName("isFlipped"), (IMP)ak_isFlipped, "B@:");
     class_addMethod(c, sel_registerName("acceptsFirstResponder"), (IMP)ak_acceptsFirstResponder, "B@:");
+    class_addMethod(c, sel_registerName("canBecomeKeyView"), (IMP)ak_notKeyView, "B@:");
     class_addMethod(c, sel_registerName("mouseDown:"), (IMP)ak_mouseDown, "v@:@");
     class_addMethod(c, sel_registerName("keyDown:"), (IMP)ak_keyDown, "v@:@");
     class_addMethod(c, sel_registerName("keyUp:"), (IMP)ak_keyUp, "v@:@");
@@ -1884,6 +1892,10 @@ int ux_ak_window_create(int x, int y, int w, int h)
                     backing:NSBackingStoreBuffered
                       defer:NO];
     [win setReleasedWhenClosed:NO]; // ARC (g_win) owns the lifetime, not the close machinery
+    /* Tab and Shift-Tab move through the window's native controls in reading order (top to bottom, left
+       to right; hidden ones skipped; buttons too when the system's Full Keyboard Access is on): AppKit
+       works the loop out from where they are, again as they move. */
+    [win setAutorecalculatesKeyViewLoop:YES];
     NSView* v = [[ak_view_class() alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
     [v registerForDraggedTypes:@[ NSPasteboardTypeFileURL, AK_ROW_TYPE ]];
     // wrap in a real NSScrollView for native scrolling
@@ -6596,6 +6608,23 @@ static int ak_text_services(NSTextView* tv)
     }
 /* For tests: a native field's text as it shows. */
 /* For tests: a native field made its window's first responder (its field editor takes the keys). */
+/* For tests: Tab (or Shift-Tab) as the focused field's editor takes it, and which native field then
+ * has the focus (its node, -1 for none). */
+int ux_ak_test_tab(int handle, int shift)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return -1;
+    NSResponder* r = [g_win[handle] firstResponder];
+    [r doCommandBySelector:(shift ? @selector(insertBacktab:) : @selector(insertTab:))];
+    for (int n = 0; n < UX_MAXN; n++)
+        {
+        NSView* c = g_ctl[handle][n];
+        if ([c isKindOfClass:[NSTextField class]] && [(NSTextField*)c currentEditor] &&
+            [g_win[handle] firstResponder] == [(NSTextField*)c currentEditor])
+            return n;
+        }
+    return -1;
+    }
 int ux_ak_test_field_focus(int handle, int node)
     {
     if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSTextField class]])
