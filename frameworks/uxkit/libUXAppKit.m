@@ -1847,6 +1847,7 @@ int ux_ak_in_live_resize(int handle)
     return win && [win inLiveResize] ? 1 : 0;
     }
 
+static void ak_default_menu(void);
 void ux_ak_boot(void)
     {
     [NSApplication sharedApplication];
@@ -1858,6 +1859,8 @@ void ux_ak_boot(void)
     [NSApp finishLaunching];
     if (g_interactive)
         [NSApp setDelegate:ak_app_delegate()]; // quit when the last window closes
+    if ([[NSApp mainMenu] numberOfItems] == 0)
+        ak_default_menu(); // until the app sets its own (ux_ak_menu_set_main keeps an Edit menu in it)
     ak_view_class();
     }
 
@@ -3108,9 +3111,60 @@ int ux_ak_test_menu_press(int key, int cmd, int shift)
                                  isARepeat:NO keyCode:0];
     return [[NSApp mainMenu] performKeyEquivalent:e] ? 1 : 0;
     }
+/* The standard Edit menu: its items go down the responder chain (no target), so a text field's field
+ * editor, a text view and anything else that answers cut:/copy:/paste: takes them.  AppKit sends Cmd-X,
+ * C, V, A, Z and Shift-Cmd-Z to a text field only through the main menu's items, so without one a field
+ * cannot paste. */
+static NSMenuItem* ak_edit_menu(void)
+    {
+    NSMenuItem* top = [[NSMenuItem alloc] initWithTitle:@"Edit" action:NULL keyEquivalent:@""];
+    NSMenu* m = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [m addItemWithTitle:@"Undo" action:sel_registerName("undo:") keyEquivalent:@"z"];
+    NSMenuItem* redo = [m addItemWithTitle:@"Redo" action:sel_registerName("redo:") keyEquivalent:@"z"];
+    [redo setKeyEquivalentModifierMask:(NSEventModifierFlagCommand | NSEventModifierFlagShift)];
+    [m addItem:[NSMenuItem separatorItem]];
+    [m addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [m addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [m addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [m addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+    [top setSubmenu:m];
+    return top;
+    }
+/* Whether a menu bar has an Edit menu of its own: one titled so, or any item that pastes. */
+static BOOL ak_has_edit(NSMenu* bar)
+    {
+    for (NSMenuItem* top in [bar itemArray])
+        {
+        if ([[top title] isEqualToString:@"Edit"])
+            return YES;
+        for (NSMenuItem* it in [[top submenu] itemArray])
+            if ([it action] == @selector(paste:))
+                return YES;
+        }
+    return NO;
+    }
+/* The menu bar an app that sets none gets: the application menu (Hide, Quit) and the Edit menu. */
+static void ak_default_menu(void)
+    {
+    NSMenu* bar = [[NSMenu alloc] initWithTitle:@""];
+    NSMenuItem* appItem = [[NSMenuItem alloc] initWithTitle:@"" action:NULL keyEquivalent:@""];
+    NSMenu* app = [[NSMenu alloc] initWithTitle:@""];
+    NSString* name = [[NSProcessInfo processInfo] processName];
+    [app addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
+    [app addItem:[NSMenuItem separatorItem]];
+    [app addItemWithTitle:[@"Quit " stringByAppendingString:name] action:@selector(terminate:) keyEquivalent:@"q"];
+    [appItem setSubmenu:app];
+    [bar addItem:appItem];
+    [bar addItem:ak_edit_menu()];
+    [NSApp setMainMenu:bar];
+    }
 void ux_ak_menu_set_main(void* bar)
     {
-    [NSApp setMainMenu:(__bridge NSMenu*)bar];
+    NSMenu* b = (__bridge NSMenu*)bar;
+    /* an app's own menu bar with no Edit menu gets the standard one, after its first menu */
+    if (b && !ak_has_edit(b))
+        [b insertItem:ak_edit_menu() atIndex:([b numberOfItems] > 0 ? 1 : 0)];
+    [NSApp setMainMenu:b];
     }
 static NSMenuItem* ak_find_tag(NSMenu* bar, int tag)
     {
@@ -6521,6 +6575,69 @@ static int ak_text_services(NSTextView* tv)
     return b;
     }
 /* For tests: a native field's text as it shows. */
+/* For tests: a native field made its window's first responder (its field editor takes the keys). */
+int ux_ak_test_field_focus(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSTextField class]])
+        return 0;
+    NSWindow* w = [g_ctl[handle][node] window];
+    BOOL ok = [w makeFirstResponder:g_ctl[handle][node]];
+    return ok ? 1 : 0;
+    }
+/* For tests: the main menu's item for a key (Cmd, and Shift if asked) found and its action sent as AppKit
+ * would, to the first responder of the key window, or of the window `handle` when none is key (an app
+ * started over ssh is never made active).  1 if an item has the key and something took its action. */
+static NSMenuItem* ak_item_for_key(NSMenu* m, NSString* key, NSEventModifierFlags mods)
+    {
+    for (NSMenuItem* it in [m itemArray])
+        {
+        if ([it submenu])
+            {
+            NSMenuItem* f = ak_item_for_key([it submenu], key, mods);
+            if (f)
+                return f;
+            }
+        else if ([[it keyEquivalent] isEqualToString:key] &&
+                 ([it keyEquivalentModifierMask] & (NSEventModifierFlagCommand | NSEventModifierFlagShift)) == mods)
+            return it;
+        }
+    return nil;
+    }
+int ux_ak_test_menu_send(int handle, int key, int shift)
+    {
+    /* a key press is an event of its own: the run loop turns between them, which closes the undo group
+       the last one opened (an undo inside the same turn finds it still open and undoes nothing) */
+    [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    unichar k = (unichar)((key >= 'A' && key <= 'Z') ? key + 32 : key);
+    NSMenuItem* it = ak_item_for_key([NSApp mainMenu], [NSString stringWithCharacters:&k length:1],
+                                     NSEventModifierFlagCommand | (shift ? NSEventModifierFlagShift : 0));
+    if (!it || ![it action])
+        return 0;
+    id to = [it target];
+    if (!to)
+        {
+        /* the responder chain, as AppKit walks it: the first responder up to the window, then its
+           delegate, then the application */
+        NSWindow* w = [NSApp keyWindow] ? [NSApp keyWindow] : (handle > 0 && handle < UX_MAXW ? g_win[handle] : nil);
+        for (NSResponder* r = [w firstResponder]; r && !to; r = [r nextResponder])
+            if ([r respondsToSelector:[it action]])
+                to = r;
+        if (!to && [[w delegate] respondsToSelector:[it action]])
+            to = [w delegate];
+        if (!to && [NSApp respondsToSelector:[it action]])
+            to = NSApp;
+        if (!to)
+            return 0;
+        }
+    return [NSApp sendAction:[it action] to:to from:it] ? 1 : 0;
+    }
+/* For tests: the general pasteboard's text set. */
+void ux_ak_test_pasteboard_set(const char* s)
+    {
+    NSPasteboard* pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb setString:ak_ns(s) forType:NSPasteboardTypeString];
+    }
 int ux_ak_test_field_text(int handle, int node, char* out, int cap)
     {
     if (cap > 0)
