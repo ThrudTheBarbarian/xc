@@ -85,6 +85,13 @@ with the line's `-I`, `-D`, `-U`, `-O` and C `-std=`:
 xcc -A wasm32 -O2 -DSQLITE_ENABLE_FTS5 -o app app.xc sqlite3.c
 ```
 
+A `wasm32` library (`--emit-lib`) may hold C code too, built the same way
+(`xcc --emit-lib -A wasm32 -o libLib Lib.xc lib.c`). The program and all its
+libraries share one C library: a library copies only the C functions with no
+state of their own (`strlen`, `memcpy`), and calls the program's for the rest
+(stdio, `errno`, `malloc` and `free`), so their output comes out in one stream,
+in order, and memory one allocates another may free.
+
 Other targets do not build C.
 
 ## What xcc compiles

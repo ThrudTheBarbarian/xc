@@ -574,8 +574,11 @@
       const dv = new DataView(XCC.memory.buffer);
       for (let i = 0; i < 24; i++) dv.setUint8(p + i, 0);
       dv.setUint8(p, 2);                               // a character device
-      dv.setBigUint64(p + 8, 0xffffffffffffffffn, true);
-      dv.setBigUint64(p + 16, 0xffffffffffffffffn, true);
+      // ... that is a terminal to C (wasi-libc's isatty: no seek, no tell),
+      // so C's stdout is line-buffered as xc's own output is, and the two
+      // come out in order, line by line.
+      dv.setBigUint64(p + 8, 0xffffffffffffffdbn, true);
+      dv.setBigUint64(p + 16, 0xffffffffffffffdbn, true);
       return 0;
     },
     fd_prestat_get: () => 8,                           // no preopened directories

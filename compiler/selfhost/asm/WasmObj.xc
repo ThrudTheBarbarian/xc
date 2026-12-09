@@ -232,6 +232,32 @@ class WasmObj
         }
 
     // ── the object ───────────────────────────────────────────────────────
+    // A finished module's imports alone (a wasm32 library, #1234): its type
+    // and import sections read, every other section skipped.
+    bool parseImports(Data* d)
+        {
+        _data = d;
+        _p = d.bytes();
+        _n = d.length();
+        if (_n < (u32)8 || _p[0] != (u8)0 || _p[1] != (u8)'a' || _p[2] != (u8)'s' || _p[3] != (u8)'m')
+            return fail("not a wasm module");
+        _pos = (u32)8;
+        while (_pos < _n && _why == (String*)0)
+            {
+            u32 id = u8At();
+            u32 size = uleb();
+            u32 end = _pos + size;
+            if (end > _n)
+                return fail("a section runs past the end");
+            if (id == (u32)1)
+                readTypes();
+            else if (id == (u32)2)
+                readImports();
+            _pos = end;
+            }
+        return _why == (String*)0;
+        }
+
     bool parse(Data* d)
         {
         _data = d;

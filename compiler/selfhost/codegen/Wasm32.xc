@@ -241,6 +241,9 @@ class Wasm32
 
     bool fatalImport(void) { return _fatalImport; }
     Array*    _cObjs;           // Wasm32CObj@: clang's objects of a C program (#1092)
+    Array*    _cImportNames;    // a library's C imports (the app supplies them, #1234)
+    Set*      _cExport;         // C names the app exports for its libraries' C code (#1234)
+    bool      _forceCHeap;      // a library calls malloc and the rest: the app's C heap, exported
     Map*      _cAdapter;        // a name xc defines with another wasm signature than C calls it with -> "__c_<name>"
     Array*    _cAdapterOut;     // the adapters' text, emitted after the C functions
     Map*      _cSynth;          // what wasm-ld would define for C: __stack_low, __heap_base, …
@@ -275,7 +278,8 @@ class Wasm32
     // word below that. 16 is the alignment malloc gives, as wasi-libc's does.
     void emitCHeap(String* out)
     {
-        out.appendCString(
+        String* h = String.withCString("");
+        h.appendCString(
         "  (func $__c_alloc (param $n i32) (param $al i32) (result i32)\n"
         "    (local $raw i32) (local $u i32)\n"
         "    local.get $n\n    i32.const -65536\n    i32.ge_u\n"
@@ -336,6 +340,15 @@ class Wasm32
         "    if\n      i32.const 48\n      return\n    end\n"
         "    local.get $pp\n    local.get $q\n    i32.store\n"
         "    i32.const 0\n  )\n");
+        // The names an app's libraries call, exported (#1234).
+        Array* hn = Wasm32.cHeapNames();
+        for (u32 i = (u32)0; i < hn.count(); i = i + (u32)1) {
+            String* nm = (String*)hn.get(i);
+            if (!cExported(nm)) continue;
+            h = h.replacing(String.withFormat("(func $%s (", nm.cString()),
+                            String.withFormat("(func $%s (export \"%s\") (", nm.cString(), nm.cString()));
+        }
+        out.append(h);
     }
 
     // C code calling a function xc defines with another wasm signature (xc's
@@ -431,6 +444,28 @@ class Wasm32
         return w != (Number*)0 && (w.asU32() & (u32)$7FFFFFFF) == k;
     }
 
+    // An app linking libraries (#1234): a C function a library imports, to
+    // export when the app's C side defines it; the C heap if a library needs it.
+    void addCExport(String* name)
+    {
+        if (_cExport == (Set*)0) _cExport = new Set();
+        _cExport.add((Hashable*)name);
+        Array* hn = Wasm32.cHeapNames();
+        for (u32 i = (u32)0; i < hn.count(); i = i + (u32)1)
+            if (((String*)hn.get(i)).equals(name)) _forceCHeap = true;
+    }
+
+    bool cExported(String* name)
+    {
+        return _cExport != (Set*)0 && _cExport.contains((Hashable*)name);
+    }
+
+    // Whether this module has a C side: C objects, or a C heap libraries use.
+    bool hasCSide(void)
+    {
+        return (_cObjs != (Array*)0 || _forceCHeap) && !_threaded && !_emitLib;
+    }
+
     void cObjFail(String* why)
     {
         Stdio.printf("xcc-cg-wasm32: error: %s\n", why.cString());
@@ -455,7 +490,7 @@ class Wasm32
         _cSynth.set((Hashable*)String.withCString("__dso_handle"), (Object*)Number.with(dataStart));
         _cSynth.set((Hashable*)String.withCString("__wasm_first_page_end"), (Object*)Number.with((u32)$10000));
         // A library's C heap is the app's (its malloc and free, imported).
-        if (_cObjs != (Array*)0 && !_threaded && !_emitLib) {
+        if (hasCSide()) {
             Array* hn = Wasm32.cHeapNames();
             for (u32 i = (u32)0; i < hn.count(); i = i + (u32)1)
                 defineFn((String*)hn.get(i));
@@ -623,6 +658,8 @@ class Wasm32
                 seen = seen + (u32)1;
                 if (isDefined(nm) || _importSigs.get((Hashable*)nm) != (Object*)0) continue;
                 _importNames.add((Object*)nm);
+                if (_cImportNames == (Array*)0) _cImportNames = new Array();
+                _cImportNames.add((Object*)nm);
                 // Its own module and field (wasi-libc's WASI calls, from
                 // wasi_snapshot_preview1, under names of their own).
                 if (!im.module.equals(String.withCString("env")))
@@ -644,7 +681,8 @@ class Wasm32
             tx.setPic(_emitLib);
             for (u32 d = (u32)0; d < o.funcs().count(); d = d + (u32)1) {
                 String* nm = (String*)c.fnName.get(o.importFuncs() + d);
-                String* f = tx.function(d, String.withFormat("$%s", nm.cString()), (string)0);
+                String* f = tx.function(d, String.withFormat("$%s", nm.cString()),
+                                        cExported(nm) ? nm.cString() : (string)0);
                 if (f == (String*)0) {
                     cObjFail(String.withFormat("C function %s: %s", nm.cString(), tx.why().cString()));
                     return;
@@ -654,7 +692,9 @@ class Wasm32
             for (u32 a = (u32)0; a < c.aliasNames.count(); a = a + (u32)1) {
                 u32 fi = ((Number*)c.aliasOf.get(a)).asU32();
                 WasmObjType* t = (WasmObjType*)o.types().get(((WasmObjFunc*)o.funcs().get(fi - o.importFuncs())).type);
-                out.appendFormat("  (func $%s", ((String*)c.aliasNames.get(a)).cString());
+                String* an = (String*)c.aliasNames.get(a);
+                out.appendFormat("  (func $%s", an.cString());
+                if (cExported(an)) out.appendFormat(" (export \"%s\")", an.cString());
                 for (u32 q = (u32)0; q < t.params.count(); q = q + (u32)1)
                     out.appendFormat(" (param $a%u %s)", q, WasmObjText.valName(((Number*)t.params.get(q)).asU32()));
                 for (u32 q = (u32)0; q < t.results.count(); q = q + (u32)1)
@@ -1222,8 +1262,6 @@ class Wasm32
                                   + (_emitLib ? (u32)0 : (u32)1)));
             _fnTableOrder.add((Object*)fn.name());
         }
-        if (_cObjs != (Array*)0 && _linkLibs)
-            cObjFail(String.withCString("C code in a wasm32 program that links libraries is not built yet (#1234)"));
         cObjNames();
         cObjAdapters();
         prescanRuntime(mod);
@@ -1265,7 +1303,7 @@ class Wasm32
             _cSynth.set((Hashable*)String.withCString("__data_end"), (Object*)Number.with(_dataEnd));
         }
         cObjFunctions(fnsOut);
-        if (_cObjs != (Array*)0 && !_threaded && !_emitLib) emitCHeap(fnsOut);
+        if (hasCSide()) emitCHeap(fnsOut);
         for (u32 i = (u32)0; _cAdapterOut != (Array*)0 && i < _cAdapterOut.count(); i = i + (u32)1)
             fnsOut.append((String*)_cAdapterOut.get(i));
         if (_needsItab) emitItabHelper(fnsOut);
@@ -1322,6 +1360,15 @@ class Wasm32
     // ── emit-lib module header (relocatable, dylink-shaped) ──────────────
     void emitLibHeader(String* out)
     {
+        // The C functions this library's C code calls and the app supplies
+        // (its sidecar's cImports, #1234).
+        if (_cImportNames != (Array*)0 && _cImportNames.count() > (u32)0) {
+            out.appendCString("  ;; xtc-lib-cimports");
+            Array* ci = Wasm32.sorted(_cImportNames);
+            for (u32 i = (u32)0; i < ci.count(); i = i + (u32)1)
+                out.appendFormat(" %s", ((String*)ci.get(i)).cString());
+            out.appendCString("\n");
+        }
         out.appendCString("  (import \"env\" \"memory\" (memory 0))\n");
         out.appendCString(
             "  (import \"env\" \"__indirect_function_table\" (table 0 funcref))\n");
@@ -1430,7 +1477,7 @@ class Wasm32
             }
         }
         if (_needsARC) _needsAlloc = true;
-        if (_cObjs != (Array*)0 && !_threaded && !_emitLib) _needsAlloc = true;    // C's allocator (emitCHeap)
+        if (hasCSide()) _needsAlloc = true;    // C's allocator (emitCHeap)
         // An app that links libraries carries the ONE runtime for every
         // module — emit and export the whole family (decision 3).
         if (_linkLibs) {

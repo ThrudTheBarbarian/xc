@@ -2096,9 +2096,26 @@ String* wasmLibSidecar(String* wat, Array* deps)
         tableSize = uintAfter(ln, String.withCString("table="));
         break;
     }
+    // The C functions the library's C code calls, for the app to supply
+    // (#1234): only a library with C code has the key.
+    String* cimp = (String*)0;
+    for (u32 i = (u32)0; i < lines.count(); i = i + (u32)1) {
+        String* ln = ((String*)lines.get(i)).trimmed();
+        if (!ln.hasPrefix(String.withCString(";; xtc-lib-cimports "))) continue;
+        Array* names = ln.substringFromByte((u32)20).splitOnByte((u8)' ');
+        cimp = String.withCString("[");
+        for (u32 k = (u32)0; k < names.count(); k = k + (u32)1)
+            cimp.appendFormat("%s\"%s\"", k == (u32)0 ? "" : ", ", ((String*)names.get(k)).cString());
+        cimp.appendCString("]");
+        break;
+    }
     String* j = new String();
     j.appendFormat("{\"dataSize\": %lu, \"tableSize\": %lu, \"deps\": ", dataSize, tableSize);
     j.append(wasmDepList(deps));
+    if (cimp != (String*)0) {
+        j.appendCString(", \"cImports\": ");
+        j.append(cimp);
+    }
     j.appendCString("}\n");
     return j;
 }
@@ -2213,13 +2230,42 @@ void emitWasm(DriverOptions* d, IRModule* mod)
         be.addCObject(wo);
         cobjs.add((Object*)wo);
     }
-    if (cobjs.count() > (u32)0) {
+    // An app linking libraries (#1234): the C functions its libraries import
+    // (a library takes only libc members without state), which the app takes
+    // and exports, so every module shares one stdout, errno and heap.
+    Array* libWants = new Array();
+    if (!d.emitLib()) {
+        Array* nl = d.fe().neededLibs();
+        for (u32 i = (u32)0; nl != (Array*)0 && i < nl.count(); i = i + (u32)1) {
+            String* lp = (String*)nl.get(i);
+            if (!lp.hasSuffix(String.withCString(".wasm"))) continue;
+            // Its sidecar's cImports: what its C code calls (not the xc
+            // runtime it also imports).
+            String* jp = lp.substringBytes((u32)0, lp.byteLength() - (u32)5).appending(String.withCString(".json"));
+            String* js = Files.readText(jp);
+            if (js == (String*)0) continue;
+            u32 at = js.byteIndexOf(String.withCString("\"cImports\": ["));
+            if (at == String.notFound()) continue;
+            String* rest = js.substringFromByte(at + (u32)13);
+            u32 close = rest.indexOfByte((u8)']');
+            if (close == (u32)$FFFFFFFF) continue;
+            Array* items = rest.substringBytes((u32)0, close).splitOnByte((u8)',');
+            for (u32 k = (u32)0; k < items.count(); k = k + (u32)1) {
+                String* it = ((String*)items.get(k)).trimmed();
+                if (it.byteLength() < (u32)3) continue;
+                String* nm = it.substringBytes((u32)1, it.byteLength() - (u32)2);
+                libWants.add((Object*)nm);
+                be.addCExport(nm);
+            }
+        }
+    }
+    if (cobjs.count() > (u32)0 || libWants.count() > (u32)0) {
         // An xc program with C objects: the sysroot libc.a comes from.
         if (gCPathRoot == (String*)0 && cPathTargetFlags(d, false) == (String*)0) { driverExit((i32)1); return; }
         // A library takes only libc members without state of their own
         // (strlen, memcpy): what has state (stdio, errno, the heap) is the
         // app's, imported (#1234).
-        if (!wasmTakeCLibrary(be, mod, cobjs, d.emitLib())) { driverExit((i32)1); return; }
+        if (!wasmTakeCLibrary(be, mod, cobjs, d.emitLib(), libWants)) { driverExit((i32)1); return; }
     }
     String* wat = be.assembly(mod);
     if (!be.fatalImport())
@@ -7053,10 +7099,15 @@ void wasmObjNames(WasmObj* o, Set* defined, Array* undefined)
     }
 }
 
-// Whether a libc member keeps state of its own: writable data (.data,
-// .bss). A library must not have its own copy of such a member.
+// Whether a libc member keeps state: writable data of its own (.data,
+// .bss), or data it reads from another member (printf's stdout, errno). A
+// library must not have its own copy of such a member; it calls the app's.
 bool wasmObjHasState(WasmObj* o)
 {
+    for (u32 i = (u32)0; i < o.syms().count(); i = i + (u32)1) {
+        WasmObjSym* s = (WasmObjSym*)o.syms().get(i);
+        if (s.kind == (u32)WOBJ_SYM_DATA && !s.defined() && !s.local()) return true;
+    }
     for (u32 i = (u32)0; i < o.segs().count(); i = i + (u32)1) {
         WasmObjSeg* g = (WasmObjSeg*)o.segs().get(i);
         if (g.name == (String*)0) return true;
@@ -7067,7 +7118,7 @@ bool wasmObjHasState(WasmObj* o)
     return false;
 }
 
-bool wasmTakeCLibrary(Wasm32* be, IRModule* mod, Array* cobjs, bool library)
+bool wasmTakeCLibrary(Wasm32* be, IRModule* mod, Array* cobjs, bool library, Array* extraWant)
 {
     if (gCPathRoot == (String*)0) return true;
     String* lib = String.withFormat("%s/lib/wasm32-wasip1/libc.a", gCPathRoot.cString());
@@ -7111,8 +7162,11 @@ bool wasmTakeCLibrary(Wasm32* be, IRModule* mod, Array* cobjs, bool library)
     }
     for (u32 ci = (u32)0; ci < cobjs.count(); ci = ci + (u32)1)
         wasmObjNames((WasmObj*)cobjs.get(ci), defined, want);
+    if (extraWant != (Array*)0) want.addAll(extraWant);
     // main's end is exit(main()), as C's start-up code does it (Wasm32's
-    // entry): atexit handlers, and stdio flushed.
+    // entry): atexit handlers, and stdio flushed. Only for a program with C
+    // code of its own (an xc app that only serves its libraries' C keeps its
+    // own end; its libraries' stdio is flushed through the app's exit too).
     if (!library) want.add((Object*)String.withCString("exit"));
     // main(argc, argv) (__main_argc_argv on wasm32) gets them from libc's
     // __main_void, which asks the host (WASI args_get).

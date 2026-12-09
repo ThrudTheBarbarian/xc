@@ -4,7 +4,8 @@
 # runs under Node. The C code has static data, a table of function pointers
 # (called through the table), a pointer stored in its data (relocated when the
 # library loads), a counter it writes, and a loop clang turns into strlen,
-# which the library takes from wasi-libc (a member without state of its own).
+# which the library takes from wasi-libc (a member without state of its own);
+# then a library whose C uses stdio and the heap, which the app supplies.
 # Skipped without a clang for wasm32, wasi-libc or Node.
 #
 #   XC=bin/osx/xcc-xc bash tests/wasm32/emit-lib-c/run.sh
@@ -26,4 +27,17 @@ cd "$W" || exit 1
 got=$(timeout 30 node app.js 2>&1)
 want="apply 5625 namelen 4 3 third 5 calls 4"
 [ "$got" = "$want" ] || { echo "FAIL emit-lib-c: '$got', want '$want'"; exit 1; }
+# One C library for the app and its libraries: CLib2's C calls malloc,
+# snprintf, printf and free, which an app with no C of its own supplies and
+# exports (app2), or an app with C code of its own (app3, appc.c), so every
+# module has one stdout and one heap and the lines come out in order.
+"$XC" --emit-lib -A wasm32 -O2 -H "$ROOT" -q -o libCLib2 CLib2.xc clib2.c > b3 2>&1 || { echo "FAIL emit-lib-c: libCLib2 does not build"; head -3 b3; exit 1; }
+"$XC" -A wasm32 -O2 -H "$ROOT" -q -L . -o app2 app2.xc > b4 2>&1 || { echo "FAIL emit-lib-c: app2 does not build"; head -3 b4; exit 1; }
+got=$(timeout 30 node app2.js 2>&1 | tr '\n' '|')
+want="app before|lib says v=41|app after 42|lib says v=7|app end 8|"
+[ "$got" = "$want" ] || { echo "FAIL emit-lib-c: app2 '$got', want '$want'"; exit 1; }
+"$XC" -A wasm32 -O2 -H "$ROOT" -q -L . -o app3 app3.xc appc.c > b5 2>&1 || { echo "FAIL emit-lib-c: app3 does not build"; head -3 b5; exit 1; }
+got=$(timeout 30 node app3.js 2>&1 | tr '\n' '|')
+want="app3 before|app C 10|lib says v=10|app3 end 11|"
+[ "$got" = "$want" ] || { echo "FAIL emit-lib-c: app3 '$got', want '$want'"; exit 1; }
 echo "--- emit-lib-c: ok ---"
