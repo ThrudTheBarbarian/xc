@@ -36,7 +36,7 @@ if [ -x "$CHROME" ] && command -v python3 >/dev/null 2>&1; then
     "$CHROME" --headless=new --virtual-time-budget=10000 --dump-dom "http://localhost:$port/sql.html" 2>/dev/null \
         | sed -n '/<pre id="out">/,/<\/pre>/p' | sed -e 's/<pre id="out">//' -e 's/<\/pre>//' | grep . > "$W/page.out"
     kill $srv; wait $srv 2>/dev/null
-    cmp -s "$W/native.out" "$W/page.out" || { echo "FAIL c-wasm32-sqlite: in Chrome"; diff "$W/native.out" "$W/page.out" | head -4; exit 1; }
+    cmp -s "$W/native.out" "$W/page.out" || { echo "FAIL c-wasm32-sqlite: in Chrome; the page printed:"; head -20 "$W/page.out"; exit 1; }
 else
     echo "c-wasm32-sqlite: no Chrome; the page is not run"
 fi
@@ -76,7 +76,7 @@ timeout 1800 "$XC" -q -O2 -A wasm32 -H . -o "$W/fsite/fs.wasm" "$W/fall.c" > "$W
 cmp -s "$W/fnative.out" "$W/fnode.out" || { echo "FAIL c-wasm32-sqlite: file database under Node"; diff "$W/fnative.out" "$W/fnode.out" | head -4; exit 1; }
 if [ -x "$CHROME" ]; then
     opfs_run "$W/fsite" fs.js "$W/fpage.out"
-    cmp -s "$W/fnative.out" "$W/fpage.out" || { echo "FAIL c-wasm32-sqlite: file database in Chrome (OPFS)"; diff "$W/fnative.out" "$W/fpage.out" | head -4; exit 1; }
+    cmp -s "$W/fnative.out" "$W/fpage.out" || { echo "FAIL c-wasm32-sqlite: file database in Chrome (OPFS); the page printed:"; head -20 "$W/fpage.out"; exit 1; }
 fi
 # An xc program calling SQLite (prepare, step, columns) with FTS5, built
 # with sqlite3.c in one command (each half against the native build).
