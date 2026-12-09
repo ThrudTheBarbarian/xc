@@ -263,6 +263,35 @@ void main(void)
     UXRect fcc = viewNamed(fi, (u8*)"cc").frame();
     Stdio.printf("  (form drawn 320 wide, loaded into 390: root %dx%d, cc %d wide)\n", (i32)fr.w, (i32)fr.h, (i32)fcc.w);
     ck((i32)fr.w == (i32)390 && (i32)fr.h == (i32)700 && (i32)fcc.w == (i32)390 - (i32)32, "a JSON form loaded into a view fills it, laid out at its size");
+    // token fields in a form grid (labels above, a phone's layout): the row takes the field's lines, the
+    // rows below and what is under the grid move down
+    UXRscJson* c7 = new UXRscJson();
+    ck(c7.compile(String.withCString("{ \"uxrsc\": 1, \"forms\": [ { \"form\": \"Compose\", \"owner\": \"PairingController\", \"width\": 320, \"height\": 500, \"views\": [\n"
+                                     "  { \"id\": \"fields\", \"class\": \"UXFormGrid\", \"stack\": true, \"top\": 12, \"left\": 16, \"right\": 16, \"views\": [\n"
+                                     "    { \"id\": \"toLabel\", \"class\": \"UXLabel\", \"text\": \"To\" },\n"
+                                     "    { \"id\": \"to\", \"class\": \"UXTokenField\", \"minHeight\": 26 },\n"
+                                     "    { \"id\": \"ccLabel\", \"class\": \"UXLabel\", \"text\": \"Cc\" },\n"
+                                     "    { \"id\": \"cc\", \"class\": \"UXTokenField\", \"minHeight\": 26 } ] },\n"
+                                     "  { \"id\": \"subject\", \"class\": \"UXTextField\", \"below\": \"fields\", \"gap\": \"small\", \"left\": 16, \"right\": 16 } ] } ] }"),
+                  String.withCString("compose2.rsc.json")),
+       "a form grid of token fields compiles");
+    Data* b7 = UXRscWriter.write(c7.doc);
+    UXRscInstance* gi = UXRsc.loadDocAs(UXRscReader.read(b7.bytes(), (i32)b7.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE,
+                                        (UXDesignable*)new PairingController(), (UXView*)0);
+    UXTokenField* gto = (UXTokenField* ?)(Object*)viewNamed(gi, (u8*)"to");
+    UXRect g0 = gto.frame();
+    gto.addToken((u8*)"bob.longname@example.net");
+    gto.addToken((u8*)"dave.otherlongname@example.com");
+    gi.relayout();
+    UXRect g1 = gto.frame();
+    UXRect gcl = viewNamed(gi, (u8*)"ccLabel").frame();
+    UXRect ggr = viewNamed(gi, (u8*)"fields").frame();
+    UXRect gsu = viewNamed(gi, (u8*)"subject").frame();
+    Stdio.printf("  (grid To %d high empty, %d with tokens; Cc label at %d; grid %d high; subject at %d)\n", (i32)g0.h, (i32)g1.h, (i32)gcl.y, (i32)ggr.h,
+                 (i32)gsu.y);
+    ck((i32)g0.h >= (i32)26 && (i32)g1.h >= (i32)g0.h + (i32)UX_TOKEN_LINE, "a token field in a form grid takes the lines its chips need");
+    ck((i32)gcl.y >= (i32)g1.y + (i32)g1.h, "...the next row moves below it");
+    ck((i32)gsu.y >= (i32)ggr.y + (i32)ggr.h && (i32)ggr.h >= (i32)gcl.y + (i32)gcl.h, "...and the grid grows, with what is under it moving down");
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: JSON forms laid out at load\n");

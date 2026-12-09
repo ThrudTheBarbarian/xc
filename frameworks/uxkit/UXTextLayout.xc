@@ -70,6 +70,8 @@ class UXTextRun : Range
 #define UX_TL_SCRATCH 1024
     u8 gTLScratch[UX_TL_SCRATCH];
 
+i32 gTLWeight = (i32)0; // wrapFontWeight's weight while it measures (0: the regular one)
+
 class UXTextLayout
     {
     static i32 slen(u8* s)
@@ -104,6 +106,11 @@ class UXTextLayout
             {
             return n * (i32)8;
             }
+        if (gTLWeight > (i32)0)
+            {
+            // wrapFontWeight: measured at the weight the text is drawn at (semibold is wider)
+            return gDriver.textWidthWeight((u8*)&gTLScratch[(i32)0], (u8*)"", size, gTLWeight, false);
+            }
         return gDriver.textWidth((u8*)&gTLScratch[(i32)0], size);
         }
     // How many characters of text[start..end) fit in `width` — for hard-breaking a word longer than
@@ -126,6 +133,16 @@ class UXTextLayout
     // wrap(), but measuring the font it will be DRAWN in rather than assuming a uniform character
     // width.  Same greedy rule — a word joins the open line if the span still fits, else it starts a
     // new one; an over-long word hard-breaks; newlines always break.
+    // wrapFont measured at a weight (UXWEIGHT_*): text drawn semibold or bold wraps where it would
+    // overrun the width, not where the regular weight would.
+    static Array<Range>* wrapFontWeight(u8* text, i16 width, i32 size, i32 weight)
+        {
+        i32 was = gTLWeight;
+        gTLWeight = weight == (i32)UXWEIGHT_NORMAL ? (i32)0 : weight;
+        Array<Range>* lines = UXTextLayout.wrapFont(text, width, size);
+        gTLWeight = was;
+        return lines;
+        }
     static Array<Range>* wrapFont(u8* text, i16 width, i32 size)
         {
         Array<Range>* lines = new Array();

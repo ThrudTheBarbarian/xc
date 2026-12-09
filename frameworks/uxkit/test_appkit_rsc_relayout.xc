@@ -9,6 +9,7 @@
 #import "UXRscJson.xc"
 #import "UXRscWrite.xc"
 #import "UXTextView.xc"
+#import "UXTextLayout.xc"
 void ux_ak_set_capture(i32 on);
 i32 ux_ak_control_frame(i32 handle, i32 node, i32* x, i32* y, i32* w, i32* h); // y from the bottom-left
 
@@ -124,6 +125,28 @@ void main(void)
     i32 g = (i32)((p >> (u32)8) & (u32)255);
     Stdio.printf("  (snapshot in the strip: %06x)\n", (i32)(p & (u32)$FFFFFF));
     ck(r > (i32)180 && g < (i32)90, "the snapshot shows the strip (red), not a native view over it");
+    // wrapping at a weight: every line of semibold text, measured semibold, fits the width
+    u8* warnText = (u8*)"dave@example.com will receive this unencrypted, and so will everything anyone in this conversation sends them.";
+    Array<Range>* sb = UXTextLayout.wrapFontWeight(warnText, (i16)300, (i32)13, (i32)UXWEIGHT_SEMIBOLD);
+    Array<Range>* rg = UXTextLayout.wrapFont(warnText, (i16)300, (i32)13);
+    bool fit = true;
+    i32 widest = (i32)0;
+    for (u32 i = (u32)0; i < sb.count(); i = i + (u32)1)
+        {
+        Range* r = (Range* ?)sb.get(i);
+        u8 line[256];
+        i32 n = r.len < (i32)255 ? r.len : (i32)255;
+        for (i32 k = (i32)0; k < n; k = k + (i32)1)
+            {
+            line[k] = warnText[r.loc + k];
+            }
+        line[n] = (u8)0;
+        i32 lw = gDriver.textWidthWeight(&line[0], (u8*)"", (i32)13, (i32)UXWEIGHT_SEMIBOLD, false);
+        widest = lw > widest ? lw : widest;
+        fit = fit && lw <= (i32)300;
+        }
+    Stdio.printf("  (semibold: %d line(s), widest %d of 300; regular wrap: %d line(s))\n", (i32)sb.count(), widest, (i32)rg.count());
+    ck(fit, "wrapFontWeight's semibold lines each fit the width, measured semibold");
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: a JSON form relaid out (AppKit)\n");

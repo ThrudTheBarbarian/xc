@@ -675,12 +675,22 @@ class UXRscLayout : Object
                 }
             }
         // wrapped text (or a column stack holding some): its height at the width it got
-        bool wrapped = UXRscLayout.isTrue(UXRscLayout.rule(it, (u8*)"wrap")) || it.view != (Object*)0 ||
+        bool grid = it.cls.equals(String.withCString("UXFormGrid")) && self.gridWraps(it);
+        bool wrapped = UXRscLayout.isTrue(UXRscLayout.rule(it, (u8*)"wrap")) || it.view != (Object*)0 || grid ||
                        (it.cls.equals(String.withCString("UXStack")) && UXRscLayout.wrapsAtWidth(it));
         if (!horiz && !explicit && !(hasN && hasF) && wrapped)
             {
             callback hf i32(UXRscLayoutItem * it, i32 w) = it.heightForWidth;
-            if (hf)
+            if (grid)
+                {
+                // a form grid with a field whose height follows the width: its rows at this width
+                size = self.gridAt(it, it.w, false);
+                if (hasF && !hasN)
+                    {
+                    pos = f - size;
+                    }
+                }
+            else if (hf)
                 {
                 i32 hh = hf(it, it.w);
                 if (hh > (i32)0)
@@ -957,6 +967,41 @@ class UXRscLayout : Object
         }
     void layoutGrid(UXRscLayoutItem* g)
         {
+        self.gridAt(g, g.w, true);
+        }
+    // A field's height at width w: its own height for the width when it follows the width (a token
+    // field's lines, wrapped text), else its fixed or natural one; within its minHeight and maxHeight.
+    i32 fieldHeight(UXRscLayoutItem* f, i32 w)
+        {
+        i32 h = UXRscLayout.wrapsAtWidth(f) ? UXRscLayout.heightAt(f, w) : self.fixedOr(f, (u8*)"height", f.natH);
+        Object* mn = UXRscLayout.rule(f, (u8*)"minHeight");
+        Object* mx = UXRscLayout.rule(f, (u8*)"maxHeight");
+        if (UXRscLayout.isNum(mn) && h < UXRscLayout.num(mn))
+            {
+            h = UXRscLayout.num(mn);
+            }
+        if (UXRscLayout.isNum(mx) && h > UXRscLayout.num(mx))
+            {
+            h = UXRscLayout.num(mx);
+            }
+        return h;
+        }
+    // Whether a grid holds a field whose height follows its width (then the grid's does too).
+    bool gridWraps(UXRscLayoutItem* g)
+        {
+        for (u32 i = (u32)0; i < g.children.count(); i = i + (u32)1)
+            {
+            UXRscLayoutItem* c = (UXRscLayoutItem* ?)g.children.get(i);
+            if (!c.hidden && UXRscLayout.wrapsAtWidth(c))
+                {
+                return true;
+                }
+            }
+        return false;
+        }
+    // The grid's rows at `width`: placed when apply, and their height (with the padding) either way.
+    i32 gridAt(UXRscLayoutItem* g, i32 width, bool apply)
+        {
         Array<UXRscLayoutItem>* labels = new Array();
         Array<UXRscLayoutItem>* fields = new Array();
         self.gridRows(g, labels, fields);
@@ -967,66 +1012,86 @@ class UXRscLayout : Object
         Object* cg = UXRscLayout.rule(g, (u8*)"columnGap");
         i32 colGap = cg == (Object*)0 ? metrics.standard : self.gapOf(g, cg);
         i32 pad = UXRscLayout.num(UXRscLayout.rule(g, (u8*)"padding"));
-        i32 inner = g.w - (i32)2 * pad;
+        i32 inner = width - (i32)2 * pad;
         i32 lw = self.gridLabelWidth(labels, fields);
         i32 y = pad;
+        bool any = false;
         for (u32 i = (u32)0; i < fields.count(); i = i + (u32)1)
             {
             UXRscLayoutItem* l = (UXRscLayoutItem* ?)labels.get(i);
             UXRscLayoutItem* f = (UXRscLayoutItem* ?)fields.get(i);
             if (f.hidden || (l != (UXRscLayoutItem*)0 && l.hidden))
                 {
-                f.x = pad;
-                f.y = y;
-                f.w = (i32)0;
-                f.h = (i32)0;
-                if (l != (UXRscLayoutItem*)0)
+                if (apply)
                     {
-                    l.x = pad;
-                    l.y = y;
-                    l.w = (i32)0;
-                    l.h = (i32)0;
+                    f.x = pad;
+                    f.y = y;
+                    f.w = (i32)0;
+                    f.h = (i32)0;
+                    if (l != (UXRscLayoutItem*)0)
+                        {
+                        l.x = pad;
+                        l.y = y;
+                        l.w = (i32)0;
+                        l.h = (i32)0;
+                        }
                     }
                 continue;
                 }
-            i32 fh = self.fixedOr(f, (u8*)"height", f.natH);
+            any = true;
             if (l == (UXRscLayoutItem*)0)
                 {
-                f.x = pad;
-                f.w = inner;
-                f.y = y;
-                f.h = fh;
-                y = y + fh + gap;
+                i32 fh0 = self.fieldHeight(f, inner);
+                if (apply)
+                    {
+                    f.x = pad;
+                    f.w = inner;
+                    f.y = y;
+                    f.h = fh0;
+                    }
+                y = y + fh0 + gap;
                 continue;
                 }
             i32 lwn = self.fixedOr(l, (u8*)"width", l.natW);
             i32 lh = self.fixedOr(l, (u8*)"height", l.natH);
             if (stack)
                 {
-                l.x = pad;
-                l.w = inner;
-                l.y = y;
-                l.h = lh;
-                f.x = pad;
-                f.w = inner;
-                f.y = y + lh + metrics.small;
-                f.h = fh;
-                y = f.y + fh + gap;
+                i32 fhs = self.fieldHeight(f, inner);
+                i32 fy = y + lh + metrics.small;
+                if (apply)
+                    {
+                    l.x = pad;
+                    l.w = inner;
+                    l.y = y;
+                    l.h = lh;
+                    f.x = pad;
+                    f.w = inner;
+                    f.y = fy;
+                    f.h = fhs;
+                    }
+                y = fy + fhs + gap;
                 continue;
                 }
+            i32 fw = inner - lw - colGap;
+            i32 fh = self.fieldHeight(f, fw);
             i32 rowH = lh > fh ? lh : fh;
-            l.w = lwn;
-            l.x = alignStart ? pad : pad + lw - lwn;
-            l.h = lh;
-            l.y = y + (rowH - lh) / (i32)2;
-            f.x = pad + lw + colGap;
-            f.w = inner - lw - colGap;
-            f.h = fh;
-            f.y = y + (rowH - fh) / (i32)2;
+            if (apply)
+                {
+                l.w = lwn;
+                l.x = alignStart ? pad : pad + lw - lwn;
+                l.h = lh;
+                l.y = y + (rowH - lh) / (i32)2;
+                f.x = pad + lw + colGap;
+                f.w = fw;
+                f.h = fh;
+                f.y = y + (rowH - fh) / (i32)2;
+                }
             y = y + rowH + gap;
             }
+        // the last row's gap is not the grid's
+        return (any ? y - gap : y) + pad;
         }
-    
+
     // ---- the cell grid ---------------------------------------------------------------------------
     // Cells in "columns" equal columns (a theme sets its own: 3 on a desktop, 2 on a phone), filled
     // row by row, or with "order": "column" down each column first (1-4 down the first of a 12-word
