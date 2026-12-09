@@ -277,6 +277,32 @@ i32 w32LabelDY(pointer font)
 pointer gW32EditProc; // the EDIT class's own proc, which w32FieldProc passes everything on to
 // The band above the client, in window coordinates: the client's top inset less its left inset
 // (the border, the same on every side).
+// A report list's last column fills what the others leave of its client width (the list less its border
+// and a vertical scroll bar), as AppKit's last column does: a table whose columns fit shows no horizontal
+// scroll bar.  Called when it is filled and when it moves; at least 40 wide.
+void w32TableFitLast(pointer lv, i32 ncol)
+    {
+    if (lv == (pointer)0 || ncol <= (i32)0)
+        {
+        return;
+        }
+    RECT cr;
+    GetClientRect(lv, (pointer)&cr);
+    i32 others = (i32)0;
+    for (i32 c = (i32)0; c < ncol - (i32)1; c = c + (i32)1)
+        {
+        others = others + (i32)(i64)SendMessageA(lv, (u32)LVM_GETCOLUMNWIDTH, (pointer)c, (pointer)0);
+        }
+    i32 last = (i32)(cr.right - cr.left) - others;
+    if (last < (i32)40)
+        {
+        last = (i32)40;
+        }
+    if ((i32)(i64)SendMessageA(lv, (u32)LVM_GETCOLUMNWIDTH, (pointer)(ncol - (i32)1), (pointer)0) != last)
+        {
+        SendMessageA(lv, (u32)LVM_SETCOLUMNWIDTH, (pointer)(ncol - (i32)1), (pointer)last);
+        }
+    }
 i32 w32FieldBand(pointer hwnd, i32* box)
     {
     RECT wr;
@@ -6128,6 +6154,7 @@ class UXWin32Driver : Object<UXViewDriver>
                         SetWindowLongPtrA(c, (i32)GWLP_USERDATA, (pointer)tv); // WM_NOTIFY maps back to the table
                         t.nodes[i].ctrl = c;
                         self.tableFill(c, tv);
+                        w32TableFitLast(c, tv != (UXTableView*)0 ? tv.numberOfColumns() : (i32)0);
                         }
                     }
                 else
@@ -6150,6 +6177,10 @@ class UXWin32Driver : Object<UXViewDriver>
                         SendMessageA(t.nodes[i].ctrl, (u32)LVM_DELETEALLITEMS, (pointer)0, (pointer)0);
                         self.tableFill(t.nodes[i].ctrl, tv);
                         tv.clearNativeReload();
+                        }
+                    if (tv != (UXTableView*)0 && tv.nativeIsOutline() == (i32)0)
+                        {
+                        w32TableFitLast(t.nodes[i].ctrl, tv.numberOfColumns());
                         }
                     // A selection the MODEL made (replay, app code) goes back into the native list.
                     // Only when the model asked for it: pushing on every realize would fight a user
@@ -6267,6 +6298,11 @@ class UXWin32Driver : Object<UXViewDriver>
             return;
             }
         i32 ncol = tv.numberOfColumns();
+        // a refill (reloadData) starts from no columns: the ones it was filled with before go, or each
+        // reload added another set (and a horizontal scroll bar with them)
+        while (SendMessageA(lv, (u32)LVM_DELETECOLUMN, (pointer)0, (pointer)0) != (pointer)0)
+            {
+            }
         for (i32 c = (i32)0; c < ncol; c = c + (i32)1)
             {
             LVCOLUMN col;
