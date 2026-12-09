@@ -105,3 +105,8 @@ i32 UXK_ABI_SYM(void)
 #import "UXTimer.xc"
 #import "UXToolbar.xc"
 #import "UXViewport.xc"
+// QR: the camera's scanning (UXCamera comes in with it), the decoder it uses, and a code drawn, for a program that names
+// them itself: nothing else in the library imports them
+#import "UXQRScanner.xc"
+#import "UXQRDecoder.xc"
+#import "UXQRView.xc"    // a QR code drawn (a pairing code)
