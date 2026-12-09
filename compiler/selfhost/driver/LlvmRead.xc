@@ -3279,8 +3279,10 @@ class LlvmReader
                 return emit(String.withCString("Const"), t, IROperand.immF(String.withCString("0000000000000000"), t), (IROperand*)0, (IROperand*)0);
             return emit(String.withCString("Const"), t, IROperand.immI((i64)0, t), (IROperand*)0, (IROperand*)0);
             }
-        // A half (`0xH3C00`) or bfloat (`0xR3F80`) constant: its pattern.
-        if ((w.hasPrefix(String.withCString("0xH")) || w.hasPrefix(String.withCString("0xR"))) && w.byteLength() == (u32)7)
+        // A half (`0xH3C00`) or bfloat (`0xR3F80`) constant: its pattern;
+        // LLVM 23 spells it `f0x3C00`.
+        if (((w.hasPrefix(String.withCString("0xH")) || w.hasPrefix(String.withCString("0xR"))) && w.byteLength() == (u32)7)
+            || (w.hasPrefix(String.withCString("f0x")) && w.byteLength() == (u32)7))
             {
             i64 bits = (i64)0;
             for (u32 k = (u32)3; k < (u32)7; k = k + (u32)1)
@@ -3298,6 +3300,12 @@ class LlvmReader
             // that is not a short decimal zero.
             else if (w.hasPrefix(String.withCString("f0x")) && w.byteLength() == (u32)11)
                 hex = LlvmReader.f32BitsAsF64Hex(w.substringFromByte((u32)3));
+            // And a double by its bits too, `f0x43DFFFFFFFFFFFFF` (LLVM 23;
+            // older clangs wrote `0x43DF...`): it went to the decimal
+            // reader and came out another number (SQLite's float formatting
+            // printed 24.75 as 0.0e+399, #1092).
+            else if (w.hasPrefix(String.withCString("f0x")) && w.byteLength() == (u32)19)
+                hex = w.substringFromByte((u32)3);
             else
                 {
                 // The encoder's hex is in memory order (little-endian):
