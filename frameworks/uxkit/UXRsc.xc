@@ -44,6 +44,7 @@
 #import "UXQRView.xc"
 #import "UXBanner.xc"
 #import "UXTokenField.xc"
+#import "UXDisclosure.xc"
 #import "UXMetrics.xc"
 #import "UXTextLayout.xc"
 #import "JSON.xc"
@@ -279,6 +280,10 @@ class UXRsc
         if (UXRscDoc.seq(cls, (u8*)"UXTokenField"))
             {
             return (Object*)new UXTokenField();
+            }
+        if (UXRscDoc.seq(cls, (u8*)"UXDisclosure"))
+            {
+            return (Object*)new UXDisclosure();
             }
         if (UXRscDoc.seq(cls, (u8*)"UXHTMLView"))
             {
@@ -791,6 +796,7 @@ class UXRsc
         ni.themeBit = (i32)UXRscConnection.themeBit(gotClass, gotOrient);
         UXRsc.applyHiddenRules(doc, ni, ni.themeBit); // the form's own hidden views, before laying out
         UXRsc.applyLabelFor(doc, ni, ni.themeBit);    // labels naming their fields, now that all are made
+        UXRsc.applyDisclosures(doc, ni, ni.themeBit); // disclosures and the views they show, before laying out
         // a form written in JSON (uxrsc) carries its placement rules: lay it out again by them, with
         // this platform's control sizes and spacing rather than the reference ones it was compiled at.
         // Loaded into a view that has a size (a phone's window), it fills that view rather than keeping
@@ -1434,6 +1440,61 @@ class UXRsc
         if (n.equals(String.withCString("alert"))) { v.setAccessibilityRole((i32)UX_ROLE_ALERT); return; }
         if (n.equals(String.withCString("group"))) { v.setAccessibilityRole((i32)UX_ROLE_GROUP); return; }
         v.setAccessibilityRoleDescription(name);
+        }
+    // A disclosure's "reveals": the view it shows and hides, or several, by id, separated by commas (a
+    // JSON list of ids works too); "expanded": true starts it open.  ("target" is an action's receiver.)  Its targets start shown or hidden to
+    // match, and a toggle lays the form out again.
+    static void applyDisclosures(UXRscDoc* doc, UXRscInstance* ni, i32 themeBit)
+        {
+        for (u32 i = (u32)0; i < ni.objs.count(); i = i + (u32)1)
+            {
+            UXRscObject* o = (UXRscObject* ?)ni.objs.get(i);
+            UXDisclosure* d = (UXDisclosure* ?)(Object*)ni.views.get(i);
+            if (d == (UXDisclosure*)0)
+                {
+                continue;
+                }
+            u8* ex = doc.attrIn(ni.formId, o.logicalId, themeBit, (u8*)"expanded");
+            d.expanded = ex != (u8*)0 && (UXRscDoc.seq(ex, (u8*)"true") || UXRscDoc.seq(ex, (u8*)"1"));
+            d.setAccessibilityValue(d.expanded ? (u8*)"expanded" : (u8*)"collapsed");
+            u8* tg = doc.attrIn(ni.formId, o.logicalId, themeBit, (u8*)"reveals");
+            if (tg != (u8*)0)
+                {
+                // the ids: anything but letters, digits, '_', '-' and '.' separates them
+                u8 id[128];
+                i32 n = (i32)0;
+                for (i32 k = (i32)0; ; k = k + (i32)1)
+                    {
+                    u8 c = tg[k];
+                    bool part = (c >= (u8)97 && c <= (u8)122) || (c >= (u8)65 && c <= (u8)90) || (c >= (u8)48 && c <= (u8)57) ||
+                                c == (u8)95 || c == (u8)45 || c == (u8)46;
+                    if (part && n < (i32)127)
+                        {
+                        id[n] = c;
+                        n = n + (i32)1;
+                        }
+                    else if (n > (i32)0)
+                        {
+                        id[n] = (u8)0;
+                        for (u32 j = (u32)0; j < ni.objs.count(); j = j + (u32)1)
+                            {
+                            UXRscObject* t = (UXRscObject* ?)ni.objs.get(j);
+                            if (t.name != (u8*)0 && UXRscDoc.seq(t.name, &id[(i32)0]))
+                                {
+                                d.addTarget((UXView* ?)ni.views.get(j));
+                                break;
+                                }
+                            }
+                        n = (i32)0;
+                        }
+                    if (c == (u8)0)
+                        {
+                        break;
+                        }
+                    }
+                }
+            d.onLayout = &ni.relayout;
+            }
         }
     // "labelFor": "id" on a label: the view it names reads with the label's words, and the label is not
     // read on its own (UXControl.labelFor).  An id the form does not have is left alone.

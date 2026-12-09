@@ -170,6 +170,11 @@ class UXRscJson : Object
             *w = tl * (i32)7 + (i32)24;
             *h = (i32)20;
             }
+        else if (cls.equals(UXRscJson.S((u8*)"UXDisclosure")))
+            {
+            *w = tl * (i32)7 + (i32)18;
+            *h = (i32)20;
+            }
         else if (cls.equals(UXRscJson.S((u8*)"UXPopUpButton")))
             {
             *w = (i32)120;

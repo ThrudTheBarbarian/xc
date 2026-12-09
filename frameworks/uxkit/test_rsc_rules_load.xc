@@ -8,6 +8,7 @@
 #import "UXApplication.xc"
 #import "UXWindow.xc"
 #import "UXRsc.xc"
+#import "UXDisclosure.xc"
 #import "UXRscJson.xc"
 #import "UXRscWrite.xc"
 #import "UXTokenField.xc"
@@ -82,6 +83,15 @@ bool frame(UXView* v, i32 x, i32 y, i32 w, i32 h, u8* what)
         }
     return ok;
     }
+i32 gFired = 0;
+class DiscTarget : Object
+    {
+    void toggled(UXControl* c)
+        {
+        gFired = gFired + (i32)1;
+        }
+    }
+DiscTarget* gDisc = new DiscTarget();
 void main(void)
     {
     UXWebDriver* wd = new UXWebDriver();
@@ -292,6 +302,43 @@ void main(void)
     ck((i32)g0.h >= (i32)26 && (i32)g1.h >= (i32)g0.h + (i32)UX_TOKEN_LINE, "a token field in a form grid takes the lines its chips need");
     ck((i32)gcl.y >= (i32)g1.y + (i32)g1.h, "...the next row moves below it");
     ck((i32)gsu.y >= (i32)ggr.y + (i32)ggr.h && (i32)ggr.h >= (i32)gcl.y + (i32)gcl.h, "...and the grid grows, with what is under it moving down");
+    // a disclosure showing and hiding a group: closed, the button below sits under it; a toggle shows the
+    // group, lays the form out again (the button moves down) and fires; toggled again it closes up
+    UXRscJson* c8 = new UXRscJson();
+    ck(c8.compile(String.withCString("{ \"uxrsc\": 1, \"forms\": [ { \"form\": \"Setup\", \"owner\": \"PairingController\", \"width\": 320, \"height\": 400, \"views\": [\n"
+                                     "  { \"id\": \"more\", \"class\": \"UXDisclosure\", \"text\": \"Manual setup\", \"reveals\": \"manual\", \"top\": 12, \"left\": 16 },\n"
+                                     "  { \"id\": \"manual\", \"class\": \"UXStack\", \"axis\": \"column\", \"below\": \"more\", \"gap\": \"small\", \"left\": 16, \"right\": 16, \"views\": [\n"
+                                     "    { \"id\": \"server\", \"class\": \"UXTextField\" },\n"
+                                     "    { \"id\": \"port\", \"class\": \"UXTextField\" } ] },\n"
+                                     "  { \"id\": \"go\", \"class\": \"UXButton\", \"text\": \"Continue\", \"below\": \"manual\", \"gap\": \"standard\", \"left\": 16 },\n"
+                                     "  { \"id\": \"open\", \"class\": \"UXDisclosure\", \"text\": \"Details\", \"reveals\": \"details, note\", \"expanded\": true, \"below\": \"go\", \"left\": 16 },\n"
+                                     "  { \"id\": \"details\", \"class\": \"UXLabel\", \"text\": \"Shown\", \"below\": \"open\", \"left\": 16 },\n"
+                                     "  { \"id\": \"note\", \"class\": \"UXLabel\", \"text\": \"Also shown\", \"below\": \"details\", \"left\": 16 } ] } ] }"),
+                  String.withCString("setup2.rsc.json")),
+       "a form with disclosures compiles");
+    Data* b8 = UXRscWriter.write(c8.doc);
+    UXRscInstance* di = UXRsc.loadDocAs(UXRscReader.read(b8.bytes(), (i32)b8.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE,
+                                        (UXDesignable*)new PairingController(), (UXView*)0);
+    UXDisclosure* more = (UXDisclosure* ?)(Object*)viewNamed(di, (u8*)"more");
+    UXView* manual = viewNamed(di, (u8*)"manual");
+    UXView* go = viewNamed(di, (u8*)"go");
+    ck(more != (UXDisclosure*)0 && String.withCString(more.title).equals(String.withCString("Manual setup")), "a UXDisclosure is made, with its label");
+    i32 goClosed = (i32)go.frame().y;
+    UXRect mf = more.frame();
+    Stdio.printf("  (closed: disclosure %d,%d %dx%d; group hidden %d; Continue at %d)\n", (i32)mf.x, (i32)mf.y, (i32)mf.w, (i32)mf.h, manual.isHidden() ? 1 : 0, goClosed);
+    ck(!more.isExpanded() && manual.isHidden() && goClosed < (i32)mf.y + (i32)mf.h + (i32)30, "closed, its group is hidden and what follows closes up under it");
+    ck(String.withCString(more.accValue).equals(String.withCString("collapsed")), "...and it reads as collapsed");
+    gFired = (i32)0;
+    more.setAction(&gDisc.toggled);
+    more.toggle();
+    i32 goOpen = (i32)go.frame().y;
+    Stdio.printf("  (open: group hidden %d, %d high; Continue at %d; fired %d)\n", manual.isHidden() ? 1 : 0, (i32)manual.frame().h, goOpen, gFired);
+    ck(more.isExpanded() && !manual.isHidden() && goOpen >= goClosed + (i32)manual.frame().h, "a toggle shows its group and lays the form out again: what follows moves down");
+    ck(gFired == (i32)1 && String.withCString(more.accValue).equals(String.withCString("expanded")), "...fires its action, and reads as expanded");
+    more.toggle();
+    ck(manual.isHidden() && (i32)go.frame().y == goClosed, "toggled again, it closes up");
+    UXDisclosure* open = (UXDisclosure* ?)(Object*)viewNamed(di, (u8*)"open");
+    ck(open.isExpanded() && !viewNamed(di, (u8*)"details").isHidden() && !viewNamed(di, (u8*)"note").isHidden(), "\"expanded\": true starts it open, with all its targets shown");
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: JSON forms laid out at load\n");
