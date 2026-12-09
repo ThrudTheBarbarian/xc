@@ -61,6 +61,9 @@ static BOOL sThreaded = NO;
 // The module calls the loader's _xtc_sinit_run (thread-safe static
 // initialisers in a program that starts no thread, #1243).
 static BOOL sSinitRun = NO;
+// __xtc_va_buf's size once placed (0: none): a threaded program gives each
+// thread its own buffer (#1246).
+static uint32_t sVaBufSize = 0;
 static uint32_t sRtWords = 0;
 static const uint32_t kWasmThreadedMaxPages = 16384;   // 1 GiB: a shared memory needs a maximum
 
@@ -208,6 +211,9 @@ static NSString *canonSuffix(XTIRType *t) {
 // Module-level state, rebuilt per assemblyFromModule: call (file statics so
 // the class-method style matches the sibling backends).
 static NSMutableDictionary<NSString *, NSNumber *> *sSymAddr;    // name → linear addr
+static BOOL threadVaBuf(void) {
+    return sThreaded && sVaBufSize > 0 && sSymAddr[@"__xtc_va_buf"] != nil;
+}
 static NSMutableDictionary<NSNumber *, NSNumber *> *sConstAddr;  // constantId → addr
 static uint32_t sDataEnd;
 static NSMutableArray<NSString *> *sDataSegments;
@@ -478,6 +484,7 @@ static NSString *watStringLit(NSData *bytes) {
     }
 
     // ── Data placement: string literals, globals, vtables, constants ───────
+    sVaBufSize = 0;
     [self placeDataForModule:mod];
     sThreaded = sThreadSafeARC && !sEmitLib && !sLinkLibs;
     sSinitRun = [mod referencesSymbolNamed:@"_xtc_sinit_run"];
@@ -611,6 +618,14 @@ static NSString *watStringLit(NSData *bytes) {
         else
             [out appendFormat:@"  (global $__heap (mut i32) (i32.const %u))\n", sHeapBase];
         [out appendString:@"  (global $__free (mut i32) (i32.const 0))\n"];
+    }
+    // The vararg pack buffer is each thread's own (#1246): the main thread's
+    // is the static one, and the loader gives every thread it starts a
+    // buffer of __va_buf_size bytes.
+    if (threadVaBuf()) {
+        [out appendFormat:@"  (global $__va_buf (export \"__va_buf\") (mut i32) (i32.const %u))\n",
+                          [sSymAddr[@"__xtc_va_buf"] unsignedIntValue]];
+        [out appendFormat:@"  (global $__va_buf_size (export \"__va_buf_size\") i32 (i32.const %u))\n", sVaBufSize];
     }
     // The funcref table (index 0 reserved-null) and the declared functypes
     // every call_indirect site is checked against.
@@ -833,6 +848,7 @@ static NSString *wasmExportNameOf(XTIRSymbol *sym, NSString *fallback) {
                 [self todo:@"extern data global (multi-module)"]; continue;
             }
             uint32_t size = (uint32_t)[self wasmFieldWidth:sym.globalType] ?: 1;
+            if ([sym.name isEqualToString:@"__xtc_va_buf"]) sVaBufSize = size;
             sSymAddr[sym.name] = @(sDataEnd);
             NSData *init = sym.initialBytes;
             if (init.length) {
@@ -1444,7 +1460,9 @@ static NSString *wasmExportNameOf(XTIRSymbol *sym, NSString *fallback) {
             // A FUNCTION's "address" is its funcref-table index (§4): data
             // pointers and function pointers live in different index spaces.
             NSNumber *fnIdx = sym ? sFnTableIndex[sym.name] : nil;
-            if (addr) {
+            if (addr && threadVaBuf() && [sym.name isEqualToString:@"__xtc_va_buf"]) {
+                [out appendString:@"    global.get $__va_buf ;; &__xtc_va_buf\n"];
+            } else if (addr) {
                 // A library's data addresses are RELATIVE — rebase off
                 // __memory_base at every constant site (decision 2).
                 if (sEmitLib)
