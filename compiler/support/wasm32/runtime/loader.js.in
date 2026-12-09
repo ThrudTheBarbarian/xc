@@ -601,6 +601,11 @@
     sched_yield: () => 0,
     proc_exit(code) { flush(); errFlush(); wasiExit.code = code | 0; throw wasiExit; },
   };
+  // wasi-libc's threads build (a threaded program's C, #1235) imports
+  // wasi.thread-spawn for pthread_create. xc starts the program's threads
+  // itself, so C's own pthread_create fails (a negative answer, which
+  // pthread_create reports as EAGAIN).
+  imports.wasi = { "thread-spawn": () => -1 };
   imports.wasi_snapshot_preview1 = new Proxy(wasiFns, {
     get(t, name) { return name in t ? t[name] : () => 52; },   // ENOSYS
   });
@@ -1743,8 +1748,11 @@
   // workers, 3 workers starting; then Q_CAP slots of 6 words, {code, recv,
   // handle, sp, low, seq + 1}, the last stored once the rest are written.
   const Q_CAP = 1024, Q_HDR = 8, Q_SLOT = 6;
-  const STACK = 256 * 1024;
+  const STACK_XC = 256 * 1024;
   const newRun = (code, recv) => {
+    // A program with C code (its thread-locals, #1235): C stacks as deep as
+    // the main thread's (1 MiB), as clang's code cannot check its bound.
+    const STACK = XCC.instance.exports.__wasm_init_tls ? 1024 * 1024 : STACK_XC;
     const h = xalloc(16), stack = xalloc(STACK);
     const m = i32v();
     m[h >> 2] = 0; m[(h >> 2) + 1] = stack; m[(h >> 2) + 2] = 0;
@@ -1805,12 +1813,20 @@
       ex.__tid.value = t.handle;
       tls.clear();
       sinitMine.clear();
+      // C's thread-locals (#1235): this thread's own block, from the template.
+      let tlsRaw = 0;
+      if (ex.__wasm_init_tls) {
+        const n = ex.__tls_size.value, al = ex.__tls_align.value || 1;
+        tlsRaw = xalloc(n + al);
+        ex.__wasm_init_tls((tlsRaw + al - 1) & ~(al - 1));
+      }
       // The thread's own vararg pack buffer (#1246).
       const vaBuf = ex.__va_buf ? xalloc(ex.__va_buf_size.value) : 0;
       if (vaBuf) ex.__va_buf.value = vaBuf;
       try { ex.__indirect_function_table.get(t.code)(t.recv); }
       catch (e) { flush(); console.error(e); }
       if (vaBuf) xfree(vaBuf);
+      if (tlsRaw) xfree(tlsRaw);
       flush();
       const m = i32v();
       Atomics.store(m, t.handle >> 2, 1);

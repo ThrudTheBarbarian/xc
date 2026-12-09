@@ -152,6 +152,21 @@ class Wasm32CObj : WasmObjResolver
     // give way), wherever it is; a local one is this object's own.
     Map* adapter;        // a name xc defines with another signature -> the adapter C calls (shared)
     u32 slotBase;        // the table's first slot: 1 in a program (0 is null), 0 in a library
+    Array* tlsOff;       // Number@ by segment: its offset in the TLS block, for a TLS segment
+    Map* tlsAddr;        // a global thread-local's name -> its offset in the TLS block (shared)
+
+    u32 tlsOffset(WasmObj* ob, u32 sym)
+    {
+        WasmObjSym* s = (WasmObjSym*)ob.syms().get(sym);
+        if (s.defined() && tlsOff != (Array*)0 && s.seg < tlsOff.count())
+            return ((Number*)tlsOff.get(s.seg)).asU32() + s.off;
+        Object* a = tlsAddr == (Map*)0 ? (Object*)0 : tlsAddr.get((Hashable*)ob.symName(s));
+        if (a == (Object*)0) {
+            if (err == (String*)0) err = String.withFormat("C code reads the thread-local '%s', which nothing defines", ob.symName(s).cString());
+            return (u32)0;
+        }
+        return ((Number*)a).asU32();
+    }
 
     String* nameOf(WasmObj* ob, WasmObjSym* s)
     {
@@ -201,6 +216,10 @@ class Wasm32CObj : WasmObjResolver
         // C's stack pointer is xc's: one shadow stack.
         if (nm.equals(String.withCString("__stack_pointer")))
             return String.withCString("$__sp");
+        // The thread's TLS block, and the block's size and alignment (#1235).
+        if (nm.equals(String.withCString("__tls_base")) || nm.equals(String.withCString("__tls_size"))
+            || nm.equals(String.withCString("__tls_align")))
+            return String.withFormat("$%s", nm.cString());
         if (err == (String*)0) err = String.withFormat("C code uses the global '%s'", nm.cString());
         return String.withCString("$__sp");
     }
@@ -250,6 +269,11 @@ class Wasm32
     bool      _forceCHeap;      // a library calls malloc and the rest: the app's C heap, exported
     Map*      _cAdapter;        // a name xc defines with another wasm signature than C calls it with -> "__c_<name>"
     Array*    _cAdapterOut;     // the adapters' text, emitted after the C functions
+    u32       _cTlsSize;        // C's thread-locals: the TLS block's size (#1235)
+    u32       _cTlsAlign;
+    u32       _cTlsTemplate;    // where the block's initial image is
+    u32       _cTlsMain;        // the main thread's block
+    Map*      _cTlsAddr;        // a global thread-local's name -> its offset in the block
     Map*      _cSynth;          // what wasm-ld would define for C: __stack_low, __heap_base, …
     Map*      _cWinner;         // a C global name -> the object whose definition the module takes
     Map*      _importField;     // name -> the field it is imported as, where that differs (C's WASI imports)
@@ -464,10 +488,19 @@ class Wasm32
         return _cExport != (Set*)0 && _cExport.contains((Hashable*)name);
     }
 
+    // Whether the module this back end is set to emit starts threads: its C
+    // is then built for wasm32-wasip1-threads and links that libc (#1235).
+    bool startsThreads(IRModule* mod)
+    {
+        bool safeArc = _arcOverride >= (i32)0 ? _arcOverride != (i32)0 : CgCommon.spawnsThreads(mod);
+        return safeArc && !_emitLib && !_linkLibs;
+    }
+
     // Whether this module has a C side: C objects, or a C heap libraries use.
     bool hasCSide(void)
     {
-        return (_cObjs != (Array*)0 || _forceCHeap) && !_threaded && !_emitLib;
+        // A threaded program's too: its heap is xc's thread-safe one (#1235).
+        return (_cObjs != (Array*)0 || _forceCHeap) && !_emitLib;
     }
 
     void cObjFail(String* why)
@@ -572,11 +605,27 @@ class Wasm32
     // its room and writes nothing: linear memory starts zeroed.
     void cObjPlaceData()
     {
+        _cTlsSize = (u32)0;
+        _cTlsAlign = (u32)1;
+        _cTlsAddr = new Map();
         for (u32 ci = (u32)0; _cObjs != (Array*)0 && ci < _cObjs.count(); ci = ci + (u32)1) {
             Wasm32CObj* c = (Wasm32CObj*)_cObjs.get(ci);
             c.segBase = new Array();
+            c.tlsOff = new Array();
+            c.tlsAddr = _cTlsAddr;
             for (u32 i = (u32)0; i < c.o.segs().count(); i = i + (u32)1) {
                 WasmObjSeg* g = (WasmObjSeg*)c.o.segs().get(i);
+                // A TLS segment is placed in the TLS template below.
+                if ((g.flags & (u32)2) != (u32)0) {
+                    u32 al = g.align == (u32)0 ? (u32)1 : g.align;
+                    if (al > _cTlsAlign) _cTlsAlign = al;
+                    _cTlsSize = Wasm32.alignUp(_cTlsSize, al);
+                    c.tlsOff.add((Object*)Number.with(_cTlsSize));
+                    c.segBase.add((Object*)Number.with((u32)0));
+                    _cTlsSize = _cTlsSize + g.len;
+                    continue;
+                }
+                c.tlsOff.add((Object*)Number.with((u32)$FFFFFFFF));
                 _dataEnd = Wasm32.alignUp(_dataEnd, g.align == (u32)0 ? (u32)1 : g.align);
                 c.segBase.add((Object*)Number.with(_dataEnd));
                 _dataEnd = _dataEnd + g.len;
@@ -592,6 +641,27 @@ class Wasm32
                     continue;
                 }
                 _symAddr.set((Hashable*)nm, (Object*)Number.with(((Number*)c.segBase.get(ds.seg)).asU32() + ds.off));
+            }
+        }
+        // C's thread-locals (#1235): the TLS template, each TLS segment at its
+        // offset in it, then the main thread's own block.
+        if (_cTlsSize > (u32)0) {
+            _cTlsTemplate = Wasm32.alignUp(_dataEnd, _cTlsAlign);
+            _dataEnd = _cTlsTemplate + _cTlsSize;
+            _cTlsMain = Wasm32.alignUp(_dataEnd, _cTlsAlign);
+            _dataEnd = _cTlsMain + _cTlsSize;
+            for (u32 ci = (u32)0; _cObjs != (Array*)0 && ci < _cObjs.count(); ci = ci + (u32)1) {
+                Wasm32CObj* c = (Wasm32CObj*)_cObjs.get(ci);
+                for (u32 i = (u32)0; i < c.o.segs().count(); i = i + (u32)1) {
+                    u32 to = ((Number*)c.tlsOff.get(i)).asU32();
+                    if (to != (u32)$FFFFFFFF) c.segBase.set(i, (Object*)Number.with(_cTlsTemplate + to));
+                }
+                for (u32 i = (u32)0; i < c.o.syms().count(); i = i + (u32)1) {
+                    WasmObjSym* ts = (WasmObjSym*)c.o.syms().get(i);
+                    if (ts.kind != (u32)WOBJ_SYM_DATA || !ts.defined() || ts.local()) continue;
+                    if ((ts.flags & (u32)WOBJ_FLAG_TLS) == (u32)0) continue;
+                    _cTlsAddr.set((Hashable*)c.o.symName(ts), (Object*)Number.with(((Number*)c.tlsOff.get(ts.seg)).asU32() + ts.off));
+                }
             }
         }
         for (u32 ci = (u32)0; _cObjs != (Array*)0 && ci < _cObjs.count(); ci = ci + (u32)1) {
@@ -654,7 +724,9 @@ class Wasm32
             u32 seen = (u32)0;
             for (u32 i = (u32)0; i < o.imports().count(); i = i + (u32)1) {
                 WasmObjImport* im = (WasmObjImport*)o.imports().get(i);
-                if (im.kind == (u32)3 && !im.field.equals(String.withCString("__stack_pointer")))
+                if (im.kind == (u32)3 && !im.field.equals(String.withCString("__stack_pointer"))
+                    && !im.field.equals(String.withCString("__tls_base")) && !im.field.equals(String.withCString("__tls_size"))
+                    && !im.field.equals(String.withCString("__tls_align")))
                     cObjFail(String.withFormat("C code imports the global '%s'", im.field.cString()));
                 if (im.kind == (u32)1) _cNeedsTable = true;
                 if (im.kind != (u32)0) continue;
@@ -678,6 +750,14 @@ class Wasm32
     // The globals C objects define, each named for its object.
     void cObjGlobals(String* out)
     {
+        // C's thread-locals (#1235): each instance's own block, and the
+        // function that sets a thread's block up from the template (the
+        // entry for the main thread, the loader for each thread it starts).
+        if (_cTlsSize > (u32)0) {
+            out.appendCString("  (global $__tls_base (export \"__tls_base\") (mut i32) (i32.const 0))\n");
+            out.appendFormat("  (global $__tls_size (export \"__tls_size\") i32 (i32.const %lu))\n", _cTlsSize);
+            out.appendFormat("  (global $__tls_align (export \"__tls_align\") i32 (i32.const %lu))\n", _cTlsAlign);
+        }
         for (u32 ci = (u32)0; _cObjs != (Array*)0 && ci < _cObjs.count(); ci = ci + (u32)1) {
             Wasm32CObj* c = (Wasm32CObj*)_cObjs.get(ci);
             for (u32 i = (u32)0; i < c.o.globals().count(); i = i + (u32)1) {
@@ -689,6 +769,23 @@ class Wasm32
                     out.appendFormat("  (global $wobj%u$g%u %s (%s.const %lld))\n", c.k, i, vt, vt, g.init);
             }
         }
+    }
+
+    // A thread's TLS block from the template (#1235).
+    void emitTlsInit(String* out)
+    {
+        if (_cTlsSize == (u32)0) return;
+        out.appendFormat("  (func $__wasm_init_tls (export \"__wasm_init_tls\") (param $b i32)\n"
+                         "    local.get $b\n    global.set $__tls_base\n"
+                         "    local.get $b\n    i32.const %lu\n    i32.const %lu\n    memory.copy\n  )\n",
+                         _cTlsTemplate, _cTlsSize);
+    }
+
+    // The main thread's TLS block, set up before main runs.
+    void emitMainTls(String* out)
+    {
+        if (_cTlsSize == (u32)0) return;
+        out.appendFormat("    i32.const %lu\n    call $__wasm_init_tls\n", _cTlsMain);
     }
 
     // The C functions, decoded into the module's text.
@@ -1309,8 +1406,6 @@ class Wasm32
         }
         _rtWords = Wasm32.alignUp(_dataEnd, (u32)16);
         _heapBase = Wasm32.alignUp(_threaded ? _rtWords + (u32)32 : _dataEnd, (u32)$10000);
-        if (_cObjs != (Array*)0 && _threaded)
-            cObjFail(String.withCString("C code in a program that starts threads is not built yet on wasm32 (#1092)"));
         collectImports(mod);
         cObjImports();
 
@@ -1323,6 +1418,7 @@ class Wasm32
             _cSynth.set((Hashable*)String.withCString("__data_end"), (Object*)Number.with(_dataEnd));
         }
         cObjFunctions(fnsOut);
+        emitTlsInit(fnsOut);
         if (hasCSide()) emitCHeap(fnsOut);
         for (u32 i = (u32)0; _cAdapterOut != (Array*)0 && i < _cAdapterOut.count(); i = i + (u32)1)
             fnsOut.append((String*)_cAdapterOut.get(i));
@@ -1655,6 +1751,7 @@ class Wasm32
                     out.appendCString("  (func (export \"main\") (param $argc i32) (param $argv i32) (result i32)\n");
                 else
                     out.appendCString("  (func (export \"main\") (result i32)\n");
+                emitMainTls(out);
                 for (u32 m = (u32)0; m < mod.modinits().count(); m = m + (u32)1)
                     out.appendFormat("    call $%s\n", ((String*)mod.modinits().get(m)).cString());
                 if (args) out.appendCString("    local.get $argc\n    local.get $argv\n");
@@ -1673,6 +1770,7 @@ class Wasm32
     void emitCMainVoid(IRModule* mod, String* out)
     {
         out.appendCString("  (func (export \"main\") (result i32)\n");
+        emitMainTls(out);
         for (u32 m = (u32)0; m < mod.modinits().count(); m = m + (u32)1)
             out.appendFormat("    call $%s\n", ((String*)mod.modinits().get(m)).cString());
         out.appendCString("    call $__main_void\n");
@@ -1726,6 +1824,7 @@ class Wasm32
             out.appendCString("  (func (export \"main\") (result i32)\n");
         if (_linkLibs && _fixupAddrs.count() > (u32)0)
             out.appendCString("    call $__xtc_fixup_imports\n");
+        emitMainTls(out);
         for (u32 i = (u32)0; i < mod.modinits().count(); i = i + (u32)1)
             out.appendFormat("    call $%s\n",
                              ((String*)mod.modinits().get(i)).cString());

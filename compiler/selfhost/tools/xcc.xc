@@ -2217,6 +2217,28 @@ void emitWasm(DriverOptions* d, IRModule* mod)
     String* cro = cRestObject();
     if (cro != (String*)0 && Files.exists(cro)) cpaths.add((Object*)cro);
     if (gWasmCObjects != (Array*)0) cpaths.addAll(gWasmCObjects);
+    // The line's other C files (wasmMultiSourceBuild): compiled now, for the
+    // threads build of wasi-libc if this program starts threads (#1235).
+    if (gWasmCSources != (Array*)0 && gWasmCSources.count() > (u32)0) {
+        String* tf = cPathTargetFlags(d, false);
+        if (tf == (String*)0) { driverExit((i32)1); return; }
+        if (be.startsThreads(mod))
+            tf = tf.replacing(String.withCString("wasm32-wasip1 "), String.withCString("wasm32-wasip1-threads "))
+                   .appending(String.withCString(" -matomics -mbulk-memory -pthread"));
+        for (u32 k = (u32)0; k < gWasmCSources.count(); k = k + (u32)1) {
+            String* src = (String*)gWasmCSources.get(k);
+            String* obj = External.tempPath(String.withFormat("xcc-wc%u.o", k).cString());
+            String* cmd = String.withString(CPath.clang());
+            cmd.append(tf);
+            if (gWasmCFlags != (String*)0) cmd.append(gWasmCFlags);
+            cmd.appendFormat(" -Wno-override-module -c -o %s %s", CPath.quoted(obj).cString(), CPath.quoted(src).cString());
+            if (!CPath.shell(cmd)) {
+                Stdio.printf("xcc: error: clang could not compile '%s' for wasm32\n", src.cString());
+                driverExit((i32)1); return;
+            }
+            cpaths.add((Object*)obj);
+        }
+    }
     Array* cobjs = new Array();
     for (u32 ci = (u32)0; ci < cpaths.count(); ci = ci + (u32)1) {
         String* cp = (String*)cpaths.get(ci);
@@ -2265,7 +2287,7 @@ void emitWasm(DriverOptions* d, IRModule* mod)
         // A library takes only libc members without state of their own
         // (strlen, memcpy): what has state (stdio, errno, the heap) is the
         // app's, imported (#1234).
-        if (!wasmTakeCLibrary(be, mod, cobjs, d.emitLib(), libWants)) { driverExit((i32)1); return; }
+        if (!wasmTakeCLibrary(be, mod, cobjs, d.emitLib(), libWants, be.startsThreads(mod))) { driverExit((i32)1); return; }
     }
     String* wat = be.assembly(mod);
     if (!be.fatalImport())
@@ -6374,6 +6396,11 @@ void raiseStackLimit(void)
 Array* gExtraSources;
 // wasm32: the line's other C files, compiled by clang (--wasm-c-object), or 0.
 Array* gWasmCObjects;
+// wasm32: the line's other C files as sources (--wasm-c-source), compiled by
+// the program's own build once it knows whether the program starts threads
+// (#1235), with the line's C flags (--wasm-c-flags); or 0.
+Array* gWasmCSources;
+String* gWasmCFlags;
 
 // A build of several sources for wasm32 (#1092), which has no object writer:
 // one module. The xc file (at most one), or else the first C file, is built
@@ -6405,13 +6432,12 @@ i32 wasmMultiSourceBuild(DriverOptions* d, Array* srcs, Array* flags, String* ou
     if (tf == (String*)0) return (i32)1;
     String* self = Process.argument((u32)0);
     Array* objs = new Array();
+    String* cflags = String.withCString(" -O2");
     for (u32 k = (u32)0; k < srcs.count(); k = k + (u32)1) {
         String* src = (String*)srcs.get(k);
         if (src.equals(primary)) continue;
-        String* obj = External.tempPath(String.withFormat("xcc-wc%u.o", k).cString());
-        String* cmd = String.withString(CPath.clang());
-        cmd.append(tf);
         bool optSet = false;
+        String* cmd = String.withCString("");
         for (u32 q = (u32)0; q < flags.count(); q = q + (u32)1) {
             String* f = (String*)flags.get(q);
             bool take = f.hasPrefix(String.withCString("-I")) || f.hasPrefix(String.withCString("-D"))
@@ -6430,19 +6456,19 @@ i32 wasmMultiSourceBuild(DriverOptions* d, Array* srcs, Array* flags, String* ou
             cmd.appendFormat(" %s", CPath.quoted(f).cString());
         }
         if (!optSet) cmd.appendCString(" -O2");
-        cmd.appendFormat(" -Wno-override-module -c -o %s %s", CPath.quoted(obj).cString(), CPath.quoted(src).cString());
-        if (!CPath.shell(cmd)) {
-            Stdio.printf("xcc: error: clang could not compile '%s' for wasm32\n", src.cString());
-            return (i32)1;
-        }
-        objs.add((Object*)obj);
+        cflags = cmd;
+        objs.add((Object*)src);
     }
     Array* argv = new Array();
     argv.add((Object*)self);
     argv.addAll(flags);
     for (u32 k = (u32)0; k < objs.count(); k = k + (u32)1) {
-        argv.add((Object*)String.withCString("--wasm-c-object"));
+        argv.add((Object*)String.withCString("--wasm-c-source"));
         argv.add(objs.get(k));
+    }
+    if (objs.count() > (u32)0) {
+        argv.add((Object*)String.withCString("--wasm-c-flags"));
+        argv.add((Object*)cflags);
     }
     argv.add((Object*)String.withCString("-o"));
     argv.add((Object*)(out != (String*)0 ? out : String.withCString("a.out")));
@@ -7118,10 +7144,12 @@ bool wasmObjHasState(WasmObj* o)
     return false;
 }
 
-bool wasmTakeCLibrary(Wasm32* be, IRModule* mod, Array* cobjs, bool library, Array* extraWant)
+bool wasmTakeCLibrary(Wasm32* be, IRModule* mod, Array* cobjs, bool library, Array* extraWant, bool threads)
 {
     if (gCPathRoot == (String*)0) return true;
-    String* lib = String.withFormat("%s/lib/wasm32-wasip1/libc.a", gCPathRoot.cString());
+    // A program that starts threads links the threads build (#1235).
+    String* lib = String.withFormat("%s/lib/%s/libc.a", gCPathRoot.cString(),
+                                    threads ? "wasm32-wasip1-threads" : "wasm32-wasip1");
     if (!Files.exists(lib)) return true;
     Array* members = ArArchive.membersOfFile(lib);
     if (members == (Array*)0) {
@@ -9665,7 +9693,9 @@ enum DriverOptionId = {
     doptCPair,
     doptSharedRuntimeObject,
     doptClosedWorld,
-    doptWasmCObject
+    doptWasmCObject,
+    doptWasmCSource,
+    doptWasmCFlags
 };
 
 class DriverOption
@@ -9804,6 +9834,8 @@ Array* driverOptions(void)
     driverOption((u32)doptSharedRuntimeObject, (u32)doptkExact, "--shared-runtime", (u32)0);
     driverOption((u32)doptClosedWorld, (u32)doptkExact, "--closed-world", (u32)0);
     driverOption((u32)doptWasmCObject, (u32)doptkExactValue, "--wasm-c-object", (u32)0);
+    driverOption((u32)doptWasmCSource, (u32)doptkExactValue, "--wasm-c-source", (u32)0);
+    driverOption((u32)doptWasmCFlags, (u32)doptkExactValue, "--wasm-c-flags", (u32)0);
     return gDriverOptions;
 }
 
@@ -10419,6 +10451,15 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
     if (id == (u32)doptWasmCObject) {
         if (gWasmCObjects == (Array*)0) gWasmCObjects = new Array();
         gWasmCObjects.add((Object*)Process.argument(i + (u32)1));
+        return (u32)2;
+    }
+    if (id == (u32)doptWasmCSource) {
+        if (gWasmCSources == (Array*)0) gWasmCSources = new Array();
+        gWasmCSources.add((Object*)Process.argument(i + (u32)1));
+        return (u32)2;
+    }
+    if (id == (u32)doptWasmCFlags) {
+        gWasmCFlags = Process.argument(i + (u32)1);
         return (u32)2;
     }
     return (u32)0;
