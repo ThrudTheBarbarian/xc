@@ -21,7 +21,9 @@ echo "== android-cells: the shim (NDK), then the APK in one xcc line =="
     "$here/libUXAndroid.c" -llog -landroid -o "$work/libUXAndroid.so"
 # --needed binds the app lib's ux_and_* imports against the shim; --lib-name makes the shim the
 # library Android loads first; the bridge dex rides from tools/android/.
-"$xcc" -A android --emit-apk -I "$here" "$here/test_android_cells.xc" \
+# Debuggable, so Android checks every JNI call the shim makes (CheckJNI): a call whose kind does not
+# match its method's return type ends the app here, as it does a client's debuggable build.
+"$xcc" -A android --emit-apk --manifest-attr debuggable=true -I "$here" "$here/test_android_cells.xc" \
     --needed libUXAndroid.so --with-lib "$work/libUXAndroid.so" --lib-name UXAndroid \
     --with-dex "$here/tools/android/classes.dex" -o "$work/uxcells.apk" -q 2>/dev/null
 

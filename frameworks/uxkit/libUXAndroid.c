@@ -2467,7 +2467,10 @@ void ux_and_text_weight(const char *s, int x, int y, const char *family, int siz
         jstring jf = (*env)->NewStringUTF(env, family ? family : "");
         jobject tf = (*env)->CallStaticObjectMethod(env, gTypefaceCls, gTypefaceCreate, jf, (jint)style);
         if (tf) {
-            (*env)->CallVoidMethod(env, gPaint, gPaintSetTypeface, tf);
+            /* setTypeface returns the previous face: called as what it is (a debuggable app's
+               CheckJNI aborts on a CallVoidMethod of it), and the face it hands back let go */
+            jobject old = (*env)->CallObjectMethod(env, gPaint, gPaintSetTypeface, tf);
+            if (old) (*env)->DeleteLocalRef(env, old);
             (*env)->DeleteLocalRef(env, tf);
         }
         (*env)->DeleteLocalRef(env, jf);
