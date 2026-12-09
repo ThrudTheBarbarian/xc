@@ -1337,6 +1337,55 @@ int ux_and_window_snapshot(int handle, int x, int y, int w, int h, uint32_t *out
 int ux_and_native_count(void) { return gLive; }
 
 /* ── native controls (button + label this slice; the set grows) ─────────── */
+/* A label's or button's text (both TextViews), set only when it differs: setText relays the view out. */
+void ux_and_set_control_text(int handle, int node, const char *text) {
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node] || !text) return;
+    JNIEnv *env = envNow();
+    jobject v = gCtl[handle][node];
+    if (!(*env)->IsInstanceOf(env, v, gLabelCls)) return;
+    jclass tvC = gLabelCls;
+    jobject cs = (*env)->CallObjectMethod(env, v, (*env)->GetMethodID(env, tvC, "getText", "()Ljava/lang/CharSequence;"));
+    int same = 0;
+    if (cs) {
+        jclass oC = (*env)->FindClass(env, "java/lang/Object");
+        jstring js = (jstring)(*env)->CallObjectMethod(env, cs, (*env)->GetMethodID(env, oC, "toString", "()Ljava/lang/String;"));
+        if (js) {
+            const char *c = (*env)->GetStringUTFChars(env, js, NULL);
+            same = c && strcmp(c, text) == 0;
+            if (c) (*env)->ReleaseStringUTFChars(env, js, c);
+            (*env)->DeleteLocalRef(env, js);
+        }
+        (*env)->DeleteLocalRef(env, oC);
+        (*env)->DeleteLocalRef(env, cs);
+    }
+    if (!same) {
+        jstring s = (*env)->NewStringUTF(env, text);
+        (*env)->CallVoidMethod(env, v, gLabelSetText, s);
+        (*env)->DeleteLocalRef(env, s);
+    }
+    check(env, "set_control_text");
+}
+/* For tests: a label's or button's text as Android has it (its length; -1: no TextView there). */
+int ux_and_test_control_text(int handle, int node, char *out, int cap) {
+    if (out && cap > 0) out[0] = 0;
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node] || !out || cap <= 0) return -1;
+    JNIEnv *env = envNow();
+    jobject v = gCtl[handle][node];
+    if (!(*env)->IsInstanceOf(env, v, gLabelCls)) return -1;
+    jobject cs = (*env)->CallObjectMethod(env, v, (*env)->GetMethodID(env, gLabelCls, "getText", "()Ljava/lang/CharSequence;"));
+    if (!cs) return 0;
+    jclass oC = (*env)->FindClass(env, "java/lang/Object");
+    jstring js = (jstring)(*env)->CallObjectMethod(env, cs, (*env)->GetMethodID(env, oC, "toString", "()Ljava/lang/String;"));
+    int n = 0;
+    if (js) {
+        const char *c = (*env)->GetStringUTFChars(env, js, NULL);
+        if (c) { snprintf(out, (size_t)cap, "%s", c); n = (int)strlen(out); (*env)->ReleaseStringUTFChars(env, js, c); }
+        (*env)->DeleteLocalRef(env, js);
+    }
+    (*env)->DeleteLocalRef(env, oC);
+    (*env)->DeleteLocalRef(env, cs);
+    return n;
+}
 int ux_and_has_control(int handle, int node) {
     return handle > 0 && handle < UXA_MAXW && node >= 0 && node < UXA_MAXN
         && gCtl[handle][node] != NULL;
@@ -2322,6 +2371,41 @@ void ux_and_set_control_frame(int handle, int node, int x, int y, int w, int h) 
     if (sn >= 0) { x -= gScroll[handle][sn].docX; y -= gScroll[handle][sn].docY; } /* in its document */
     (*env)->CallVoidMethod(env, c, gSetTransX, (jfloat)PX(x));
     (*env)->CallVoidMethod(env, c, gSetTransY, (jfloat)PX(y));
+    /* and its size: a control made at one size (a text view made 0 x 0 before its form was laid out,
+       a button retitled wider) kept that size, as only its position moved.  Set only when it
+       changed, as a new size relays the view out. */
+    jobject lp = (*env)->CallObjectMethod(env, c,
+        (*env)->GetMethodID(env, gViewCls, "getLayoutParams", "()Landroid/view/ViewGroup$LayoutParams;"));
+    if (lp) {
+        jclass lc = (*env)->GetObjectClass(env, lp);
+        jfieldID fw = (*env)->GetFieldID(env, lc, "width", "I");
+        jfieldID fh = (*env)->GetFieldID(env, lc, "height", "I");
+        int pw = PX(w), ph = PX(h);
+        if (pw >= 0 && ph >= 0 && ((*env)->GetIntField(env, lp, fw) != pw || (*env)->GetIntField(env, lp, fh) != ph)) {
+            (*env)->SetIntField(env, lp, fw, pw);
+            (*env)->SetIntField(env, lp, fh, ph);
+            (*env)->CallVoidMethod(env, c, (*env)->GetMethodID(env, gViewCls, "setLayoutParams",
+                                   "(Landroid/view/ViewGroup$LayoutParams;)V"), lp);
+        }
+        (*env)->DeleteLocalRef(env, lc);
+        (*env)->DeleteLocalRef(env, lp);
+    }
+    check(env, "set_control_frame");
+}
+/* For tests: a native control's laid-out size in dp (its layout params; 0: no control there). */
+int ux_and_test_control_size(int handle, int node, int *w, int *h) {
+    *w = 0; *h = 0;
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return 0;
+    JNIEnv *env = envNow();
+    jobject lp = (*env)->CallObjectMethod(env, gCtl[handle][node],
+        (*env)->GetMethodID(env, gViewCls, "getLayoutParams", "()Landroid/view/ViewGroup$LayoutParams;"));
+    if (!lp) return 0;
+    jclass lc = (*env)->GetObjectClass(env, lp);
+    *w = (int)((*env)->GetIntField(env, lp, (*env)->GetFieldID(env, lc, "width", "I")) / gDensity + 0.5f);
+    *h = (int)((*env)->GetIntField(env, lp, (*env)->GetFieldID(env, lc, "height", "I")) / gDensity + 0.5f);
+    (*env)->DeleteLocalRef(env, lc);
+    (*env)->DeleteLocalRef(env, lp);
+    return 1;
 }
 void ux_and_set_control_enabled(int handle, int node, int on) {
     JNIEnv *env = envNow();

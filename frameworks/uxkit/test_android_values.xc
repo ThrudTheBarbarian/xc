@@ -10,6 +10,7 @@
 #import "UXProgressBar.xc"
 #import "Progress.xc"
 #import "UXPopUpButton.xc"
+#import "UXTextView.xc"
 
 extern void ux_and_set_entry(pointer fn);
 extern void ux_and_shell_run(void);
@@ -18,6 +19,8 @@ extern void ux_and_test_watchdog(i32 ms, i32 rc);
 extern void ux_and_test_call_later(pointer fn, i32 ms);
 extern i32 ux_and_test_native_value(i32 handle, i32 node);
 extern i32 ux_and_test_popup_count(i32 handle, i32 node);
+extern i32 ux_and_test_control_text(i32 handle, i32 node, u8* out, i32 cap);
+extern i32 ux_and_test_control_size(i32 handle, i32 node, i32* w, i32* h);
 
 i32 gFails;
 void ck(u8* what, bool ok)
@@ -47,6 +50,9 @@ UXSlider* gSl;
 Progress* gProg;
 UXProgressBar* gPg;
 UXPopUpButton* gPop;
+UXLabel* gLab;
+UXButton* gBtn;
+UXTextView* gTv;
 Target* gT;
 
 void finish(void)
@@ -60,6 +66,18 @@ void itemsSettled(void)
     Stdio.printf("  (native items after replacing them with two: %d, selected %d)\n", n, ux_and_test_native_value(h, (i32)gPop.index));
     ck((u8*)"items replaced after the first display reach the Spinner", n == (i32)2 && ux_and_test_native_value(h, (i32)gPop.index) == (i32)1);
     ck((u8*)"...without a pick reported", gFired == (i32)0);
+    u8 lt[128];
+    u8 bt[128];
+    ux_and_test_control_text(h, (i32)gLab.index, &lt[(i32)0], (i32)128);
+    ux_and_test_control_text(h, (i32)gBtn.index, &bt[(i32)0], (i32)128);
+    Stdio.printf("  (label \"%s\", button \"%s\")\n", &lt[(i32)0], &bt[(i32)0]);
+    ck((u8*)"a label's text set after it was made shows natively", String.withCString(&lt[(i32)0]).equals(String.withCString("The quarterly report")));
+    ck((u8*)"...and a button's new title", String.withCString(&bt[(i32)0]).equals(String.withCString("Send, dave@example.com unencrypted")));
+    i32 tw = (i32)0;
+    i32 th = (i32)0;
+    ux_and_test_control_size(h, (i32)gTv.index, &tw, &th);
+    Stdio.printf("  (text view: native %dx%d)\n", tw, th);
+    ck((u8*)"a control made with no size, given one, has it natively", tw == (i32)300 && th == (i32)120);
     Stdio.printf(gFails == (i32)0 ? "PASS: Android's native controls follow their models\n" : "FAIL: %d\n", gFails);
     ux_and_test_call_later((pointer)&finish, (i32)500);
     }
@@ -71,6 +89,11 @@ void settled(void)
     gPop.addItem((u8*)"Never", (i32)0);
     gPop.addItem((u8*)"Always", (i32)1);
     gPop.selectItem((i32)1);
+    // and a label's and a button's text, set after they were made
+    gLab.setText((u8*)"The quarterly report");
+    gBtn.setTitle((u8*)"Send, dave@example.com unencrypted");
+    // and a text view made with no size, given one (a form laid out after its views were made)
+    gTv.setFrame(UXGeom.make((i16)20, (i16)360, (i16)300, (i16)120));
     gWin.displayAll();
     ux_and_test_call_later((pointer)&itemsSettled, (i32)1200);
     }
@@ -134,6 +157,14 @@ void testBody(void)
     gPop.selectItem((i32)0);
     gPop.setAction(&gT.picked);
     root.addSubview(gPop, UXGeom.make((i16)20, (i16)210, (i16)200, (i16)48));
+    gLab = new UXLabel();
+    gLab.setText((u8*)"Loading...");
+    root.addSubview(gLab, UXGeom.make((i16)20, (i16)270, (i16)300, (i16)24));
+    gBtn = new UXButton();
+    gBtn.setTitle((u8*)"Send");
+    root.addSubview(gBtn, UXGeom.make((i16)20, (i16)300, (i16)300, (i16)48));
+    gTv = new UXTextView();
+    root.addSubview(gTv, UXGeom.make((i16)20, (i16)360, (i16)0, (i16)0));
     gWin.displayAll();
     ux_and_test_call_later((pointer)&start, (i32)1500);
     }

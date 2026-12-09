@@ -116,6 +116,8 @@ void ux_and_acc_announce(i32 handle, u8* text);
 void ux_and_make_button(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title);
 void ux_and_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
 void ux_and_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLabel.setWraps / setTextStyle
+void ux_and_set_control_text(i32 handle, i32 node, u8* text);  // a label's or button's text, as it is now
+i32 ux_and_test_control_text(i32 handle, i32 node, u8* out, i32 cap);
 void ux_and_make_checkbox(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title, i32 on);
 void ux_and_make_radio(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* title, i32 on);
 void ux_and_set_checkbox(i32 handle, i32 node, i32 on);
@@ -1677,6 +1679,13 @@ class UXAndroidDriver : Object<UXViewDriver>
                 if (n.kind == (i32)UXKindField && sfld != (UXTextField*)0)
                     {
                     ux_and_set_sensitive(handle, i, sfld.sensitive ? (i32)1 : (i32)0);
+                    }
+                // a label's or button's text as it is now: setTitle after the control was made reached
+                // only the toolkit's tree, so the screen (and a snapshot) kept the first text
+                UXControl* tctl = (UXControl* ?)(Object*)n.peer;
+                if ((n.kind == (i32)UXKindLabel || n.kind == (i32)UXKindButton) && tctl != (UXControl*)0 && tctl.title != (u8*)0)
+                    {
+                    ux_and_set_control_text(handle, i, tctl.title);
                     }
                 // the model is the truth for toggles: push it back into the
                 // native on every display (the Win32 BM_SETCHECK discipline)
