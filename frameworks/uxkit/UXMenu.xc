@@ -24,6 +24,7 @@ class UXMenuItem : Object
     u8 key;        // the shortcut's key, an uppercase letter or a punctuation mark; 0 = none
     bool keyShift; // the shortcut also needs Shift
     callback action void(UXMenuItem* sender); // a menu never owns its controller
+    u8* role;      // the platform's own item this one is ("quit", "copy"...; "" = none): see setRole
 
     void init(void)
         {
@@ -35,6 +36,20 @@ class UXMenuItem : Object
         key = (u8)0;
         keyShift = false;
         action = (callback void(UXMenuItem * sender))0;
+        role = (u8*)"";
+        }
+
+    // Makes this the platform's own item of a kind, where the platform has one (AppKit): the
+    // application menu's "about", "hide", "hideOthers", "showAll" and "quit"; the Window menu's
+    // "minimize", "zoom" and "front" (Bring All to Front); the Edit menu's "undo", "redo", "cut",
+    // "copy", "paste" and "selectAll", which go to whatever has the focus (a text field, a text view).
+    // There the system carries the item out, and the item's action is not called; an item with no
+    // shortcut gets the standard one (Command-Q for quit, Command-C for copy...).  Elsewhere the item is
+    // an ordinary one and its action fires.  Returns the item.
+    UXMenuItem* setRole(u8* r)
+        {
+        role = r != (u8*)0 ? r : (u8*)"";
+        return self;
         }
 
     // The action this item carries, by name: a menu item loaded from a document holds the name its
@@ -124,11 +139,20 @@ class UXMenuItem : Object
     {
     u8* title;
     Array<UXMenuItem>* items;
+    u8* role; // "windows" or "help" (see setRole); "" = none
 
     void init(void)
         {
         title = "";
         items = new Array();
+        role = (u8*)"";
+        }
+
+    // Makes this menu the platform's Window menu ("windows": AppKit lists the open windows in it)
+    // or its Help menu ("help": AppKit adds the help search).  Elsewhere nothing changes.
+    void setRole(u8* r)
+        {
+        role = r != (u8*)0 ? r : (u8*)"";
         }
 
     // The item carrying action `name`, or 0.
@@ -278,6 +302,28 @@ class UXMenuItem : Object
             }
 
         tree = gDriver.menuBuild((pointer)defs, (i32)n, screenW);
+        // the roles, where the backend has the platform's own items (before the bar is shown: AppKit
+        // adds its standard Edit menu then, unless the app made one)
+        callback role void(pointer menu, i32 titleOrd, i32 itemOrd, u8* role) = &gDriver.menuRole;
+        if (role)
+            {
+            for (u16 i = (u16)0; i < n; i++)
+                {
+                UXMenu* m = (UXMenu* ?)menus.get(i);
+                if (m.role[0] != (u8)0)
+                    {
+                    role(tree, (i32)i, (i32)-1, m.role);
+                    }
+                for (u16 j = (u16)0; j < m.items.count(); j++)
+                    {
+                    UXMenuItem* it = (UXMenuItem* ?)m.items.get(j);
+                    if (it.role[0] != (u8)0 && !it.isSeparator)
+                        {
+                        role(tree, (i32)i, (i32)j, it.role);
+                        }
+                    }
+                }
+            }
         gDriver.menuShow(tree, (i32)1);
         }
 

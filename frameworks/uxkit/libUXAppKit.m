@@ -3306,9 +3306,19 @@ static void ak_default_menu(void)
 void ux_ak_menu_set_main(void* bar)
     {
     NSMenu* b = (__bridge NSMenu*)bar;
-    /* an app's own menu bar with no Edit menu gets the standard one, after its first menu */
+    /* an app's own menu bar with no Edit menu gets the standard one: after its File menu, as a Mac
+     * app's goes, else after its first (the application menu) */
     if (b && !ak_has_edit(b))
-        [b insertItem:ak_edit_menu() atIndex:([b numberOfItems] > 0 ? 1 : 0)];
+        {
+        NSInteger at = [b numberOfItems] > 0 ? 1 : 0;
+        for (NSInteger i = 1; i < [b numberOfItems]; i++)
+            if ([[[b itemAtIndex:i] title] isEqualToString:@"File"])
+                {
+                at = i + 1;
+                break;
+                }
+        [b insertItem:ak_edit_menu() atIndex:at];
+        }
     [NSApp setMainMenu:b];
     }
 static NSMenuItem* ak_find_tag(NSMenu* bar, int tag)
@@ -3324,6 +3334,89 @@ static NSMenuItem* ak_find_tag(NSMenu* bar, int tag)
                 }
         }
     return nil;
+    }
+/* UXMenuItem.setRole / UXMenu.setRole: an item (by tag) made the system's own -- its action the
+ * standard one, sent down the responder chain (or to NSApp), and the standard shortcut when it has
+ * none -- or a menu (tag -1, by its place) made the Window or Help menu. */
+void ux_ak_menu_role(void* bar, int titleOrd, int tag, const char* role)
+    {
+    NSMenu* b = (__bridge NSMenu*)bar;
+    NSString* r = ak_ns(role);
+    if (tag < 0)
+        {
+        if (titleOrd < 0 || titleOrd >= [b numberOfItems])
+            return;
+        NSMenu* sub = [[b itemAtIndex:titleOrd] submenu];
+        if ([r isEqualToString:@"windows"])
+            [NSApp setWindowsMenu:sub];
+        else if ([r isEqualToString:@"help"])
+            [NSApp setHelpMenu:sub];
+        return;
+        }
+    NSMenuItem* it = ak_find_tag(b, tag);
+    if (!it)
+        return;
+    static const struct { const char* role; const char* sel; const char* key; NSEventModifierFlags mods; } roles[] = {
+        { "about", "orderFrontStandardAboutPanel:", "", 0 },
+        { "hide", "hide:", "h", NSEventModifierFlagCommand },
+        { "hideOthers", "hideOtherApplications:", "h", NSEventModifierFlagCommand | NSEventModifierFlagOption },
+        { "showAll", "unhideAllApplications:", "", 0 },
+        { "quit", "terminate:", "q", NSEventModifierFlagCommand },
+        { "minimize", "performMiniaturize:", "m", NSEventModifierFlagCommand },
+        { "zoom", "performZoom:", "", 0 },
+        { "front", "arrangeInFront:", "", 0 },
+        { "undo", "undo:", "z", NSEventModifierFlagCommand },
+        { "redo", "redo:", "z", NSEventModifierFlagCommand | NSEventModifierFlagShift },
+        { "cut", "cut:", "x", NSEventModifierFlagCommand },
+        { "copy", "copy:", "c", NSEventModifierFlagCommand },
+        { "paste", "paste:", "v", NSEventModifierFlagCommand },
+        { "selectAll", "selectAll:", "a", NSEventModifierFlagCommand },
+    };
+    for (size_t i = 0; i < sizeof roles / sizeof roles[0]; i++)
+        {
+        if (![r isEqualToString:@(roles[i].role)])
+            continue;
+        [it setTarget:nil]; /* the responder chain: the focused field, the window, NSApp */
+        [it setAction:sel_registerName(roles[i].sel)];
+        if ([[it keyEquivalent] length] == 0 && roles[i].key[0])
+            {
+            [it setKeyEquivalent:@(roles[i].key)];
+            [it setKeyEquivalentModifierMask:roles[i].mods];
+            }
+        return;
+        }
+    }
+/* For tests: the action of the main menu's item titled `title` ("" when there is none), and where
+ * its top menu is in the bar (-1). */
+int ux_ak_test_menu_action(const char* title, char* out, int cap)
+    {
+    if (out && cap > 0)
+        out[0] = 0;
+    NSString* t = ak_ns(title);
+    NSMenu* bar = [NSApp mainMenu];
+    for (NSInteger i = 0; i < [bar numberOfItems]; i++)
+        for (NSMenuItem* it in [[[bar itemAtIndex:i] submenu] itemArray])
+            if ([[it title] isEqualToString:t])
+                {
+                if (out && cap > 0)
+                    snprintf(out, (size_t)cap, "%s", [it action] ? sel_getName([it action]) : "");
+                return (int)i;
+                }
+    return -1;
+    }
+/* For tests: the main menu's top-level titles, joined with commas. */
+void ux_ak_test_menubar_titles(char* out, int cap)
+    {
+    NSMutableArray* a = [NSMutableArray array];
+    for (NSMenuItem* top in [[NSApp mainMenu] itemArray])
+        [a addObject:[top title]];
+    snprintf(out, (size_t)cap, "%s", [[a componentsJoinedByString:@","] UTF8String]);
+    }
+/* For tests: whether NSApp's Window menu is the menu bar's menu at `titleOrd`. */
+int ux_ak_test_windows_menu(int titleOrd)
+    {
+    NSMenu* bar = [NSApp mainMenu];
+    return titleOrd >= 0 && titleOrd < [bar numberOfItems] && [NSApp windowsMenu] == [[bar itemAtIndex:titleOrd] submenu];
     }
 void ux_ak_menu_check(void* bar, int tag, int on)
     {

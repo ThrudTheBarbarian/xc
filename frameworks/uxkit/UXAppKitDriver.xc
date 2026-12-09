@@ -165,6 +165,7 @@ void ux_ak_menu_add_item(pointer sub, u8* text, i32 tag, i32 checked, i32 disabl
 void ux_ak_menu_set_main(pointer bar);
 void ux_ak_menu_check(pointer bar, i32 tag, i32 on);
 void ux_ak_menu_enable(pointer bar, i32 tag, i32 on);
+void ux_ak_menu_role(pointer bar, i32 titleOrd, i32 tag, u8* role);
 i32 ux_ak_alert(i32 icon, u8* lines, u8* buttons, i32 defaultBtn);
 // Native controls (interactive): real NSButton/NSTextField subviews overlaying the shadow tree.
 i32 ux_ak_has_control(i32 handle, i32 node);
@@ -3024,6 +3025,10 @@ class UXAppKitDriver : Object<UXViewDriver>
     void menuEnable(pointer menu, i32 titleOrd, i32 itemOrd, i32 on)
         {
         ux_ak_menu_enable(menu, self.menuTag(titleOrd, itemOrd), on);
+        }
+    void menuRole(pointer menu, i32 titleOrd, i32 itemOrd, u8* role)
+        {
+        ux_ak_menu_role(menu, titleOrd, itemOrd >= (i32)0 ? self.menuTag(titleOrd, itemOrd) : (i32)-1, role);
         }
 
     i32 alertRun(i32 icon, u8* lines, u8* buttons, i32 defaultBtn)

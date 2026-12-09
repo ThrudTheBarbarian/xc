@@ -241,6 +241,9 @@ protocol UXViewDriver
     // The smallest a window's content may be made by its user (0 x 0: no limit).  Optional: a
     // backend whose windows are not resized by hand (GEM's, a device's) leaves it out.
     optional void windowSetMinSize(i32 handle, i32 w, i32 h);
+    // Makes a built menu bar's item (itemOrd; -1: the menu itself) the platform's own of a kind
+    // (UXMenuItem.setRole, UXMenu.setRole).  Optional: only a backend with such items has it.
+    optional void menuRole(pointer menu, i32 titleOrd, i32 itemOrd, u8 * role);
     // The width a native control of `kind` wants for `text`, as the platform draws it (its own font and
     // insets: iOS's filled button), or 0 to measure it the toolkit's way.
     optional i32 controlNaturalWidth(i32 kind, u8 * text);
