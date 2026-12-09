@@ -2243,6 +2243,16 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
                     }
                 return (pointer)0;
                 }
+            if (note == (i32)EN_KILLFOCUS && w32SearchToolbar(lp) == (UXToolbar*)0) // (a toolbar's search box is not a W32Field)
+                {
+                // editing is over, however the focus left (a click elsewhere, Tab): the field's onEndEditing
+                W32Field* kf = (W32Field*)GetWindowLongPtrA(lp, (i32)GWLP_USERDATA);
+                if (kf != (W32Field*)0 && kf.field != (pointer)0)
+                    {
+                    ((UXTextField*)kf.field).fieldDidEndEditing();
+                    }
+                return (pointer)0;
+                }
             if (note == (i32)EN_CHANGE)
                 {
                 W32Field* f = (W32Field*)GetWindowLongPtrA(lp, (i32)GWLP_USERDATA);

@@ -163,6 +163,7 @@ void ux_ios_toolbar_pixels(i32 handle, i32 node, i32 tag, u32* argb, i32 w, i32 
 void ux_ios_make_popup(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_set_field_hooks(pointer fn);
 void ux_ios_set_field_submit_hooks(pointer fn);
+void ux_ios_set_field_end_hooks(pointer fn);
 void ux_ios_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf, i32 cap, i32 secure);
 // The native text view (UXTextView): a UITextView.
 void ux_ios_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
@@ -665,6 +666,23 @@ void uxIosFieldChanged(i32 handle, i32 node)
     }
 // Return in a native UITextField: the field's onSubmit.  The buffer is already synced (the
 // editing-changed path runs per keystroke), so this announces and nothing else.
+void uxIosFieldEnded(i32 handle, i32 node)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)1024)
+        {
+        return;
+        }
+    UXTextField* f = (UXTextField* ?)(Object*)gIosCtlPeer[handle * (i32)1024 + node];
+    if (f == (UXTextField*)0)
+        {
+        return;
+        }
+    f.fieldDidEndEditing();
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.displayIfNeeded();
+        }
+    }
 void uxIosFieldSubmitted(i32 handle, i32 node)
     {
     if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)1024)
@@ -755,6 +773,7 @@ class UXIosDriver : Object<UXViewDriver>
                                       (pointer)&uxIosTextViewUndo, (pointer)&uxIosTextViewCan);
             ux_ios_htmlview_set_hooks((pointer)&uxIosHtmlResource, (pointer)&uxIosHtmlLink);
             ux_ios_set_field_submit_hooks((pointer)&uxIosFieldSubmitted);
+            ux_ios_set_field_end_hooks((pointer)&uxIosFieldEnded);
             ux_ios_set_nav_popped((pointer)&uxIosNavPopped);
             ux_ios_set_touch((pointer)&uxTouch);
             ux_ios_set_scroll_content((pointer)&ux_scroll_draw); // a scroll document draws its subtree

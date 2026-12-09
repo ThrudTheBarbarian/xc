@@ -24,13 +24,14 @@ import android.widget.SeekBar;
 
 public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeListener,
         AdapterView.OnItemSelectedListener, TextWatcher, TextView.OnEditorActionListener,
-        DialogInterface.OnClickListener, DialogInterface.OnCancelListener {
+        View.OnFocusChangeListener, DialogInterface.OnClickListener, DialogInterface.OnCancelListener {
     private final int id;
     public UXBridge(int id) { this.id = id; }
     private static native void nativeFire(int id);
     private static native void nativeValue(int id, int value);
     private static native void nativeText(int id, String s);
     private static native void nativeSubmit(int id);
+    private static native void nativeEnded(int id);
     private static native void nativeSearchText(int id, int tag, String s);
     private static native void nativeSearchSubmit(int id, int tag);
     private static native void nativeSheetDismiss(int handle);
@@ -70,6 +71,10 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
                     || actionId == EditorInfo.IME_ACTION_SEARCH;
         if (done) { nativeSubmit(id); return true; }
         return false;
+    }
+    // the field gave up the focus, however (another field tapped, the keyboard dismissed): editing is over
+    @Override public void onFocusChange(View v, boolean hasFocus) {
+        if (!hasFocus) nativeEnded(id);
     }
     // AlertDialog buttons (which: -1 positive, -2 negative, -3 neutral) and its
     // cancel (back / outside tap) — the modal alert's whole listener surface

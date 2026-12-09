@@ -466,6 +466,7 @@ i32 CopyFileA(pointer src, pointer dst, i32 failIfExists);
 #define BM_GETCHECK $00F0
 #define DEFAULT_GUI_FONT 17
 #define EN_CHANGE $0300 // HIWORD(wParam) on WM_COMMAND from an EDIT
+#define EN_KILLFOCUS $0200 // ...when the EDIT loses the focus
 // RichEdit (MSFTEDIT_CLASS, "RICHEDIT50W"), for UXTextView.  CHARFORMAT2W (116 bytes) and
 // PARAFORMAT2 (188) are built as bytes at their documented offsets.
 pointer SetFocus(pointer hwnd);

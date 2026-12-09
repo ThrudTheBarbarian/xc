@@ -10,6 +10,7 @@
 #import "UXProgressBar.xc"
 #import "Progress.xc"
 #import "UXPopUpButton.xc"
+#import "UXTokenField.xc"
 #import "UXTextView.xc"
 
 extern void ux_and_set_entry(pointer fn);
@@ -18,6 +19,7 @@ extern void ux_and_quit(i32 rc);
 extern void ux_and_test_watchdog(i32 ms, i32 rc);
 extern void ux_and_test_call_later(pointer fn, i32 ms);
 extern i32 ux_and_test_native_value(i32 handle, i32 node);
+extern i32 ux_and_test_focus(i32 handle, i32 node);
 extern i32 ux_and_test_popup_count(i32 handle, i32 node);
 extern i32 ux_and_test_control_text(i32 handle, i32 node, u8* out, i32 cap);
 extern i32 ux_and_test_control_size(i32 handle, i32 node, i32* w, i32* h);
@@ -50,6 +52,8 @@ UXSlider* gSl;
 Progress* gProg;
 UXProgressBar* gPg;
 UXPopUpButton* gPop;
+UXTokenField* gTo;
+UXTextField* gSubj;
 UXLabel* gLab;
 UXButton* gBtn;
 UXTextView* gTv;
@@ -95,6 +99,12 @@ void itemsSettled(void)
     w2.displayAll();
     w2.display();
     ck((u8*)"a closed window's views changed afterwards: nothing shows, and the app goes on", !w2.isOpen() && gWin.isOpen());
+    // a token field's typed text, the focus then moved to another field: a token
+    i32 f1 = ux_and_test_focus(h, (i32)gTo.entry.index);
+    gTo.setEntry((u8*)"bob@example.net");
+    i32 f2 = ux_and_test_focus(h, (i32)gSubj.index);
+    Stdio.printf("  (focus taken: %d then %d; %d token(s), typed \"%s\")\n", f1, f2, gTo.tokenCount(), gTo.typedText());
+    ck((u8*)"the focus leaving a token field makes what was typed a token", gTo.tokenCount() == (i32)1 && gTo.typedText()[0] == (u8)0);
     Stdio.printf(gFails == (i32)0 ? "PASS: Android's native controls follow their models\n" : "FAIL: %d\n", gFails);
     ux_and_test_call_later((pointer)&finish, (i32)500);
     }
@@ -174,6 +184,10 @@ void testBody(void)
     gPop.selectItem((i32)0);
     gPop.setAction(&gT.picked);
     root.addSubview(gPop, UXGeom.make((i16)20, (i16)210, (i16)200, (i16)48));
+    gTo = new UXTokenField();
+    root.addSubview(gTo, UXGeom.make((i16)20, (i16)500, (i16)300, (i16)40));
+    gSubj = new UXTextField();
+    root.addSubview(gSubj, UXGeom.make((i16)20, (i16)550, (i16)300, (i16)40));
     gLab = new UXLabel();
     gLab.setText((u8*)"Loading...");
     root.addSubview(gLab, UXGeom.make((i16)20, (i16)270, (i16)300, (i16)24));

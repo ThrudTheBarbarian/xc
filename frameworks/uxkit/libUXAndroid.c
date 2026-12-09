@@ -225,6 +225,12 @@ static void n_submit(JNIEnv *env, jclass c, jint id) {
     (void)env; (void)c;
     if (gFieldSubmit) gFieldSubmit(id >> 8, id & 0xFF);
 }
+static ux_fire_fn gFieldEnded;   /* the same field's editing ending, however (onFocusChange) */
+void ux_and_set_field_end_hooks(void *fn) { gFieldEnded = (ux_fire_fn)fn; }
+static void n_ended(JNIEnv *env, jclass c, jint id) {
+    (void)env; (void)c;
+    if (gFieldEnded) gFieldEnded(id >> 8, id & 0xFF);
+}
 static void n_text(JNIEnv *env, jclass c, jint id, jstring s) {
     (void)c;
     int handle = id >> 8, node = id & 0xFF;
@@ -1953,6 +1959,9 @@ void ux_and_make_field(int handle, int node, int x, int y, int w, int h,
     (*env)->CallVoidMethod(env, ed, gEditSetText, (*env)->NewStringUTF(env, buf));
     gFieldMute = 0;
     (*env)->CallVoidMethod(env, ed, gEditWatch, bridge(env, handle, node));
+    /* the focus leaving it ends its editing (the bridge's onFocusChange) */
+    (*env)->CallVoidMethod(env, ed, (*env)->GetMethodID(env, gViewCls, "setOnFocusChangeListener",
+                           "(Landroid/view/View$OnFocusChangeListener;)V"), bridge(env, handle, node));
     /* ONE line, and the keyboard's Return becomes the IME's done action rather than a newline
      * in the buffer -- which is also what makes the editor-action listener below fire. */
     jmethodID single = (*env)->GetMethodID(env, gEditCls, "setSingleLine", "(Z)V");
@@ -1967,6 +1976,16 @@ void ux_and_make_field(int handle, int node, int x, int y, int w, int h,
     if (onAct) (*env)->CallVoidMethod(env, ed, onAct, bridge(env, handle, node));
     place(env, handle, node, ed, x, y, w, h);
     check(env, "make_field");
+}
+/* For tests: a node's view given the focus (1 if it took it). */
+int ux_and_test_focus(int handle, int node) {
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return 0;
+    JNIEnv *env = envNow();
+    jobject v = gCtl[handle][node];
+    (*env)->CallVoidMethod(env, v, (*env)->GetMethodID(env, gViewCls, "setFocusableInTouchMode", "(Z)V"), (jboolean)1);
+    jboolean ok = (*env)->CallBooleanMethod(env, v, (*env)->GetMethodID(env, gViewCls, "requestFocus", "()Z"));
+    check(env, "test_focus");
+    return ok ? 1 : 0;
 }
 void ux_and_update_field(int handle, int node) {
     JNIEnv *env = envNow();
@@ -3795,6 +3814,7 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeValue", "(II)V", (void *)n_value },
         { "nativeText", "(ILjava/lang/String;)V", (void *)n_text },
         { "nativeSubmit", "(I)V", (void *)n_submit },
+        { "nativeEnded", "(I)V", (void *)n_ended },
         { "nativeSearchText", "(IILjava/lang/String;)V", (void *)n_search_text },
         { "nativeSearchSubmit", "(II)V", (void *)n_search_submit },
         { "nativeSheetDismiss", "(I)V", (void *)n_sheet_dismiss },

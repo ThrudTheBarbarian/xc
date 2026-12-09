@@ -1405,6 +1405,13 @@ void ux_ios_set_field_submit_hooks(void* fn)
     {
     gFieldSubmit = (ux_field_fn)fn;
     }
+// ...and its editing ending, however (UIControlEventEditingDidEnd: another field tapped, the keyboard
+// dismissed, Return too): the neutral onEndEditing.
+static ux_field_fn gFieldEnded;
+void ux_ios_set_field_end_hooks(void* fn)
+    {
+    gFieldEnded = (ux_field_fn)fn;
+    }
 static char* gFieldBuf[UXIOS_MAXW * UXIOS_MAXN];
 static int gFieldCap[UXIOS_MAXW * UXIOS_MAXN];
 
@@ -1425,6 +1432,12 @@ static UXFieldTarget* gFieldTarget;
     if (gFieldChanged)
         gFieldChanged(handle, node);
     }
+- (void)ended:(UITextField*)tf
+    {
+    int handle = (int)(tf.tag >> 8), node = (int)(tf.tag & 0xFF);
+    if (gFieldEnded)
+        gFieldEnded(handle, node);
+    }
 - (void)submitted:(UITextField*)tf
     {
     int handle = (int)(tf.tag >> 8), node = (int)(tf.tag & 0xFF);
@@ -1433,6 +1446,13 @@ static UXFieldTarget* gFieldTarget;
         gFieldSubmit(handle, node);
     }
 @end
+/* For tests: a node's control made first responder (1 if it took it). */
+int ux_ios_test_focus(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || !gCtl[handle][node])
+        return 0;
+    return [gCtl[handle][node] becomeFirstResponder] ? 1 : 0;
+    }
 void ux_ios_make_field(int handle, int node, int x, int y, int w, int h,
                        char* buf, int cap, int secure)
     {
@@ -1453,6 +1473,7 @@ void ux_ios_make_field(int handle, int node, int x, int y, int w, int h,
     [tf addTarget:gFieldTarget
                   action:@selector(submitted:)
         forControlEvents:UIControlEventEditingDidEndOnExit];
+    [tf addTarget:gFieldTarget action:@selector(ended:) forControlEvents:UIControlEventEditingDidEnd];
     [gWin[handle] addSubview:tf];
     gCtl[handle][node] = tf;
     }

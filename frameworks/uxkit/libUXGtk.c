@@ -67,6 +67,12 @@ void ux_gtk_set_field_submit_hooks(void* fn)
     {
     gFieldSubmit = (ux_field_fn)fn;
     }
+/* ...and its editing ending, however the focus left (a click elsewhere, Tab): the neutral onEndEditing. */
+static ux_field_fn gFieldEnded;
+void ux_gtk_set_field_end_hooks(void* fn)
+    {
+    gFieldEnded = (ux_field_fn)fn;
+    }
 
 /* ── pointer input ───────────────────────────────────────────────────────────
  * GTK had NO toolkit-level pointer input at all: native widgets fired their own
@@ -2384,6 +2390,23 @@ static void entry_activate_cb(GtkWidget* w, gpointer ud)
     if (gFieldSubmit)
         gFieldSubmit(hOf(w), nOf(w));
     }
+/* The entry (or its inner text) gave up the keyboard focus. */
+static void entry_leave_cb(GtkEventControllerFocus* fc, gpointer ud)
+    {
+    GtkWidget* e = GTK_WIDGET(ud);
+    if (gFieldEnded)
+        gFieldEnded(hOf(e), nOf(e));
+    }
+/* For tests: a node's widget given the keyboard focus (1 if it took it), and the main loop run. */
+int ux_gtk_test_focus(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node])
+        return 0;
+    gboolean ok = gtk_widget_grab_focus(gCtl[handle][node]);
+    for (int i = 0; i < 20; i++)
+        g_main_context_iteration(NULL, FALSE);
+    return ok ? 1 : 0;
+    }
 void ux_gtk_make_field(int handle, int node, int x, int y, int w, int h,
                        char* buf, int cap, int secure)
     {
@@ -2394,6 +2417,9 @@ void ux_gtk_make_field(int handle, int node, int x, int y, int w, int h,
     gFieldCap[handle * UXGTK_MAXN + node] = cap;
     g_signal_connect(e, "changed", G_CALLBACK(entry_cb), NULL);
     g_signal_connect(e, "activate", G_CALLBACK(entry_activate_cb), NULL);
+    GtkEventController* fc = gtk_event_controller_focus_new();
+    g_signal_connect(fc, "leave", G_CALLBACK(entry_leave_cb), e);
+    gtk_widget_add_controller(e, fc);
     park(handle, node, e, x, y, w, h);
     }
 void ux_gtk_update_field(int handle, int node)

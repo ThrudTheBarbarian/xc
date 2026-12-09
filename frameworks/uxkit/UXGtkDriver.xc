@@ -106,6 +106,7 @@ void ux_gtk_set_progress(i32 handle, i32 node, i32 mille, i32 indeterminate);
 void ux_gtk_make_popup(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_set_field_hooks(pointer fn);
 void ux_gtk_set_field_submit_hooks(pointer fn);
+void ux_gtk_set_field_end_hooks(pointer fn);
 void ux_gtk_set_mouse(pointer fn); // register the pointer-event forwarder
 // native scroll containers: a GtkScrolledWindow whose document draws the scroll view's subtree
 void ux_gtk_set_scroll_content(pointer fn);
@@ -406,6 +407,23 @@ void uxGtkFieldChanged(i32 handle, i32 node)
     }
 // Return in a native GtkEntry: the field's onSubmit.  The buffer is already synced (entry_cb runs
 // per keystroke), so this announces and nothing else.
+void uxGtkFieldEnded(i32 handle, i32 node)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096)
+        {
+        return;
+        }
+    UXTextField* f = (UXTextField* ?)(Object*)gGtkCtlPeer[handle * (i32)4096 + node];
+    if (f == (UXTextField*)0)
+        {
+        return;
+        }
+    f.fieldDidEndEditing();
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.displayIfNeeded();
+        }
+    }
 void uxGtkFieldSubmitted(i32 handle, i32 node)
     {
     if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096)
@@ -698,6 +716,7 @@ class UXGtkDriver : Object<UXViewDriver>
             ux_gtk_set_value_changed((pointer)&uxGtkValueChanged);
             ux_gtk_set_field_hooks((pointer)&uxGtkFieldChanged);
             ux_gtk_set_field_submit_hooks((pointer)&uxGtkFieldSubmitted);
+            ux_gtk_set_field_end_hooks((pointer)&uxGtkFieldEnded);
             ux_gtk_textview_set_hooks((pointer)&uxGtkTextViewChanged, (pointer)&uxGtkTextViewSelected,
                                       (pointer)&uxGtkTextViewUndo);
             ux_gtk_htmlview_set_hooks((pointer)&uxGtkHtmlResource, (pointer)&uxGtkHtmlLink);
