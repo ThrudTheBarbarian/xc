@@ -1,0 +1,3 @@
+main 3 errno 103
+threads 5 errno 105, 6 errno 106
+shared 60000 distinct 1

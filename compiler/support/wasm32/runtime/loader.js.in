@@ -1835,8 +1835,11 @@
         ex.__tid.value = t.handle;
         tls.clear();
         sinitMine.clear();
+        const vaBuf = ex.__va_buf ? xalloc(ex.__va_buf_size.value) : 0;
+        if (vaBuf) ex.__va_buf.value = vaBuf;
         try { ex.wasi_thread_start(t.handle, t.recv); }
         catch (e) { flush(); console.error(e); }
+        if (vaBuf) xfree(vaBuf);
         flush();
         xfree(t.handle << 2);
         return;
