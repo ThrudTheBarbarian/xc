@@ -49,6 +49,14 @@ globalThis.xccImports = { env: {
   // ── boot / windows ──
   ux_boot: (pw, ph) => { wi32(pw, 640); wi32(ph, 400); return 1; },
   ux_web_alert_show: () => 0, // the rig answers alerts through _xt_req_block instead
+  // The system's languages: UX_TEST_LANGUAGES when a test sets it, else node's navigator.languages.
+  ux_web_languages: (bp, cap) => {
+    const l = process.env.UX_TEST_LANGUAGES || ((globalThis.navigator && navigator.languages) ? Array.from(navigator.languages).join(',') : '');
+    const b = new TextEncoder().encode(l);
+    if (cap <= 0 || b.length >= cap) return 0;
+    U8().set(b, bp >>> 0); U8()[(bp >>> 0) + b.length] = 0;
+    return b.length;
+  },
   ux_field_overlay_show: () => 0, // no page: the toolkit's own editor
   ux_field_overlay_hide: () => {},
   ux_tv_available: () => 0,       // no page: the text view draws itself

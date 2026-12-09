@@ -335,6 +335,17 @@
       if (globalThis.uxPage && globalThis.uxPage.camera) { globalThis.uxPage.camera({ op: 'open', facing }); return 1; }
       return 0;
     },
+    // THE SYSTEM'S LANGUAGES (UXStrings.preferredLanguages): navigator.languages, which a worker has too.
+    ux_web_languages: (bp, cap) => {
+      const nav = globalThis.navigator;
+      const l = nav ? (nav.languages && nav.languages.length ? Array.from(nav.languages) : (nav.language ? [nav.language] : [])) : [];
+      const b = new TextEncoder().encode(l.join(','));
+      if (cap <= 0 || b.length >= cap) return 0;
+      const m = U8();
+      m.set(b, bp >>> 0);
+      m[(bp >>> 0) + b.length] = 0;
+      return b.length;
+    },
     ux_web_camera_frame: (bp, cap, wp, hp) => {
       if (!camBuf || camBuf.byteLength < cap + 8) camBuf = tvBuf(cap + 8); // one, kept: a frame is ~1 MB
       const sab = camBuf;

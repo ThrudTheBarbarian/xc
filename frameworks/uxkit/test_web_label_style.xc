@@ -37,6 +37,10 @@ void main(void)
         Stdio.printf("FAIL: boot\n");
         return;
         }
+    // the driver reads the page's languages at boot (the run script sets them)
+    Array<String>* langs = UXStrings.preferredLanguages();
+    ck(langs.count() == (u32)2 && ((String*)langs.get(0)).equals(String.withCString("pt-BR")) && ((String*)langs.get(1)).equals(String.withCString("en")),
+       "the page's languages, read at boot");
     gApp = new UXApplication();
     UXWindow* win = new UXWindow();
     win.open((u8*)"Labels", UXGeom.make((i16)0, (i16)0, (i16)360, (i16)300), new UXView());

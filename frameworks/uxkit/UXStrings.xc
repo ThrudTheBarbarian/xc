@@ -7,6 +7,7 @@
 //   String* t = UXStrings.text((u8*)"pairing.title");
 //   String* w = UXStrings.format1((u8*)"recipient.unencrypted", String.withCString("Dave"));
 //   String* n = UXStrings.plural((u8*)"inbox.unread", count);   // { "one": "%d unread", "other": ... }
+//   UXStrings.useSystemLanguage();   // or setLanguage: the user's own choice, from the tables loaded
 //
 // A key the language lacks falls back to English, and a key neither has shows itself, so a missing
 // string is visible rather than blank.  A strings file is JSON (comments allowed): each key maps to
@@ -15,9 +16,23 @@
 // one, %d the count (plural), %% a percent sign.
 #import "Foundation.xc"
 #import "JSON.xc"
+#import "Platform.xc"
 
 Map* gUXStringTables;   // language -> Map of key -> String or Map (plural forms)
 String* gUXStringsLang; // the current language; "en" when unset
+String* gUXSystemLanguages; // the system's preferred languages, comma-separated, where a driver reads
+                            // them at boot (Android: LocaleList; the web: navigator.languages)
+
+#if OS_darwin
+#import <CoreFoundation>
+pointer CFLocaleCopyPreferredLanguages(void);
+i64 CFArrayGetCount(pointer theArray);
+pointer CFArrayGetValueAtIndex(pointer theArray, i64 idx);
+u8 CFStringGetCString(pointer str, u8* buffer, i64 bufferSize, u32 encoding);
+void CFRelease(pointer cf);
+#elif OS_windows
+i32 GetUserPreferredUILanguages(u32 flags, u32* count, u16* buffer, u32* size);
+#endif
 
 class UXStrings : Object
     {
@@ -68,6 +83,213 @@ class UXStrings : Object
     static String* language(void)
         {
         return gUXStringsLang != (String*)0 ? gUXStringsLang : String.withCString("en");
+        }
+
+    // ---- the system's languages -----------------------------------------------------------------
+    // The user's preferred languages, most preferred first, as BCP 47 tags ("en-GB", "de"): NSLocale's
+    // list on macOS and iOS, GetUserPreferredUILanguages on Windows, LocaleList on Android,
+    // navigator.languages on the web, and LANGUAGE then LC_ALL / LC_MESSAGES / LANG elsewhere (GTK).
+    // Never empty: "en" when the system says nothing.
+    static Array<String>* preferredLanguages(void)
+        {
+        Array<String>* out = new Array();
+        bool fromDriver = gUXSystemLanguages != (String*)0;
+        if (fromDriver)
+            {
+            UXStrings.addTags(out, gUXSystemLanguages.cString(), (u8)44);
+            }
+        if (!fromDriver)
+            {
+#if OS_darwin
+            pointer arr = CFLocaleCopyPreferredLanguages();
+            if (arr != (pointer)0)
+                {
+                u8* buf = new u8[(u32)64];
+                i64 n = CFArrayGetCount(arr);
+                for (i64 i = (i64)0; i < n; i = i + (i64)1)
+                    {
+                    if (CFStringGetCString(CFArrayGetValueAtIndex(arr, i), buf, (i64)64, (u32)0x08000100) != (u8)0)
+                        {
+                        UXStrings.addTags(out, buf, (u8)44);
+                        }
+                    }
+                delete buf;
+                CFRelease(arr);
+                }
+#elif OS_windows
+            u32 num = (u32)0;
+            u32 size = (u32)0;
+            if (GetUserPreferredUILanguages((u32)8, &num, (u16*)0, &size) != (i32)0 && size > (u32)0) // MUI_LANGUAGE_NAME
+                {
+                u16* w = new u16[size];
+                if (GetUserPreferredUILanguages((u32)8, &num, w, &size) != (i32)0)
+                    {
+                    // a list of NUL-terminated names; the tags are ASCII
+                    u8* b = new u8[size + (u32)1];
+                    for (u32 i = (u32)0; i < size; i = i + (u32)1)
+                        {
+                        u16 c = w[i];
+                        b[i] = c == (u16)0 ? (u8)44 : (c < (u16)128 ? (u8)c : (u8)63);
+                        }
+                    b[size] = (u8)0;
+                    UXStrings.addTags(out, b, (u8)44);
+                    delete b;
+                    }
+                delete w;
+                }
+#else
+            UXStrings.addTags(out, Platform.env(String.withCString("LANGUAGE")).cString(), (u8)58);
+            String* l = Platform.env(String.withCString("LC_ALL"));
+            if (l.byteLength() == (u32)0)
+                {
+                l = Platform.env(String.withCString("LC_MESSAGES"));
+                }
+            if (l.byteLength() == (u32)0)
+                {
+                l = Platform.env(String.withCString("LANG"));
+                }
+            UXStrings.addTags(out, l.cString(), (u8)58);
+#endif
+            }
+        if (out.count() == (u32)0)
+            {
+            out.add(String.withCString("en"));
+            }
+        return out;
+        }
+    // Adds each name in a list separated by `sep`, as a tag: "de_DE.UTF-8@euro" is "de-DE"; "C",
+    // "POSIX" and repeats are left out.
+    static void addTags(Array<String>* out, u8* list, u8 sep)
+        {
+        if (list == (u8*)0)
+            {
+            return;
+            }
+        u8* t = new u8[(u32)64];
+        i32 i = (i32)0;
+        while (true)
+            {
+            i32 n = (i32)0;
+            bool cut = false; // past a '.' or '@': the codeset or modifier, not part of the tag
+            while (list[i] != (u8)0 && list[i] != sep)
+                {
+                u8 c = list[i];
+                if (c == (u8)46 || c == (u8)64)
+                    {
+                    cut = true;
+                    }
+                if (!cut && n < (i32)63 && c != (u8)32)
+                    {
+                    t[n] = c == (u8)95 ? (u8)45 : c;
+                    n = n + (i32)1;
+                    }
+                i = i + (i32)1;
+                }
+            t[n] = (u8)0;
+            String* tag = String.withCString(t);
+            bool skip = n == (i32)0 || tag.equals(String.withCString("C")) || tag.equals(String.withCString("POSIX"));
+            for (u32 j = (u32)0; !skip && j < out.count(); j = j + (u32)1)
+                {
+                skip = UXStrings.sameTag((String*)out.get(j), tag);
+                }
+            if (!skip)
+                {
+                out.add(tag);
+                }
+            if (list[i] == (u8)0)
+                {
+                break;
+                }
+            i = i + (i32)1;
+            }
+        delete t;
+        }
+    // Tags compared ignoring case, with '_' and '-' the same.
+    static bool sameTag(String* a, String* b)
+        {
+        u8* x = a.cString();
+        u8* y = b.cString();
+        i32 i = (i32)0;
+        while (true)
+            {
+            u8 c = x[i] >= (u8)65 && x[i] <= (u8)90 ? x[i] + (u8)32 : (x[i] == (u8)95 ? (u8)45 : x[i]);
+            u8 d = y[i] >= (u8)65 && y[i] <= (u8)90 ? y[i] + (u8)32 : (y[i] == (u8)95 ? (u8)45 : y[i]);
+            if (c != d)
+                {
+                return false;
+                }
+            if (c == (u8)0)
+                {
+                return true;
+                }
+            i = i + (i32)1;
+            }
+        return false;
+        }
+    // A tag's language alone: "de" for "de-AT".
+    static String* baseOf(String* tag)
+        {
+        u8* x = tag.cString();
+        i32 n = (i32)0;
+        while (x[n] != (u8)0 && x[n] != (u8)45 && x[n] != (u8)95)
+            {
+            n = n + (i32)1;
+            }
+        u8* b = new u8[(u32)(n + (i32)1)];
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            b[i] = x[i];
+            }
+        b[n] = (u8)0;
+        String* r = String.withCString(b);
+        delete b;
+        return r;
+        }
+    // Of the languages loaded, the one that best suits `wanted` (most preferred first): the first
+    // wanted language a table has exactly, or whose base language a table is ("de" for "de-AT"); then
+    // the first one sharing a base language with a table ("de-DE" for "de-AT"); else "en".
+    static String* bestLanguage(Array<String>* wanted)
+        {
+        Array* have = UXStrings.tables().allKeys();
+        for (u32 i = (u32)0; i < wanted.count(); i = i + (u32)1)
+            {
+            String* w = (String*)wanted.get(i);
+            String* wb = UXStrings.baseOf(w);
+            for (u32 j = (u32)0; j < have.count(); j = j + (u32)1)
+                {
+                if (UXStrings.sameTag((String*)have.get(j), w))
+                    {
+                    return (String*)have.get(j);
+                    }
+                }
+            for (u32 j = (u32)0; j < have.count(); j = j + (u32)1)
+                {
+                if (UXStrings.sameTag((String*)have.get(j), wb))
+                    {
+                    return (String*)have.get(j);
+                    }
+                }
+            }
+        for (u32 i = (u32)0; i < wanted.count(); i = i + (u32)1)
+            {
+            String* wb = UXStrings.baseOf((String*)wanted.get(i));
+            for (u32 j = (u32)0; j < have.count(); j = j + (u32)1)
+                {
+                if (UXStrings.sameTag(UXStrings.baseOf((String*)have.get(j)), wb))
+                    {
+                    return (String*)have.get(j);
+                    }
+                }
+            }
+        return String.withCString("en");
+        }
+    // Shows the app in the system's language, as near as the loaded tables come (bestLanguage of
+    // preferredLanguages); returns the language chosen.  Load the tables first.
+    static String* useSystemLanguage(void)
+        {
+        String* l = UXStrings.bestLanguage(UXStrings.preferredLanguages());
+        gUXStringsLang = l;
+        return l;
         }
     // The entry for a key: the current language's, else English's, else 0.
     static Object* entry(u8* key)

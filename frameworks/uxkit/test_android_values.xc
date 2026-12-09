@@ -156,6 +156,10 @@ void testBody(void)
     i32 sw = (i32)0;
     i32 sh = (i32)0;
     gDriver.boot(&sw, &sh);
+    // the driver reads the system's languages at boot (LocaleList)
+    Array<String>* langs = UXStrings.preferredLanguages();
+    Stdio.printf("  (languages: %s)\n", gUXSystemLanguages != (String*)0 ? gUXSystemLanguages.cString() : (u8*)"none");
+    ck("the system's languages, read at boot", gUXSystemLanguages != (String*)0 && langs.count() > (u32)0 && ((String*)langs.get(0)).byteLength() >= (u32)2);
     gWin = new UXWindow();
     UXView* root = new UXView();
     gWin.open((u8*)"values", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), root);

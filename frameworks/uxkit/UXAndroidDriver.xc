@@ -21,6 +21,7 @@
 #import "UXViewDriver.xc"
 #import "UXNotifier.xc" // ux_notify_permission / ux_notify_opened: the shim answers through them
 #import "UXCamera.xc"   // ux_camera_event: the bridge's frames and refusals
+#import "UXStrings.xc"  // gUXSystemLanguages: read at boot
 #import "UXGeometry.xc"
 #import "UXGraphics.xc"
 #import "UXAndroidGraphics.xc"
@@ -46,6 +47,7 @@
 
 // The shim (libUXAndroid.c).  Primitive signatures only — no jobject crosses into xtc.
 i32 ux_and_boot(i32* w, i32* h);
+i32 ux_and_languages(u8* out, i32 cap);
 i32 ux_and_alert(i32 icon, u8* lines, u8* buttons, i32 defBtn);
 i32 ux_and_form_factor(void);
 i32 ux_and_orientation(void); // 1 portrait, 2 landscape
@@ -772,7 +774,15 @@ class UXAndroidDriver : Object<UXViewDriver>
             ux_and_set_camera_hook((pointer)&xgAndCameraEvent);
             ux_and_set_menu_pick((pointer)&xgAndMenuPick);
             }
-        return ux_and_boot(screenW, screenH) != (i32)0;
+        bool ok = ux_and_boot(screenW, screenH) != (i32)0;
+        // the system's preferred languages, for UXStrings.preferredLanguages
+        u8* langs = new u8[(u32)256];
+        if (ux_and_languages(langs, (i32)256) > (i32)0)
+            {
+            gUXSystemLanguages = String.withCString(langs);
+            }
+        delete langs;
+        return ok;
         }
     // phone or tablet, by size
     // ---- GL ------------------------------------------------------------------

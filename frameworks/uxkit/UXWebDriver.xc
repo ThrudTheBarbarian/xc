@@ -22,6 +22,7 @@
 #import "UXViewDriver.xc"
 #import "UXNotifier.xc" // ux_notify_permission / ux_notify_opened: the page answers through them
 #import "UXCamera.xc"   // ux_camera_event: the page's frames and refusals
+#import "UXStrings.xc"  // gUXSystemLanguages: read at boot
 #import "UXWeb.h.xc"
 #import "UXCanvasGraphics.xc"
 #import "UXGeometry.xc"
@@ -101,6 +102,7 @@ i32 ux_web_notify(i32 op, i32 n, u8* title, u8* body); // UXNotifier: 0 perm, 1 
 i32 ux_web_notify_ask(void);
 i32 ux_web_camera_open(i32 facing); // UXCamera: getUserMedia on the page; ring type 27 says what follows
 i32 ux_web_camera_frame(u8* buf, i32 cap, i32* w, i32* h);
+i32 ux_web_languages(u8* buf, i32 cap); // navigator.languages, comma-separated; its length
 void ux_web_camera_close(void);
 Array<String>* gWebNotifyIds; // the notifications posted, by the number the page knows them by
 i32 gWebWinX[UXWEB_MAXW]; // handle -> its origin on the canvas.  Drawing offsets by it, so a
@@ -140,7 +142,15 @@ class UXWebDriver : Object<UXViewDriver>
             gWebDragging = false;
             gWebBooted = (i32)1;
             }
-        return ux_boot(screenW, screenH) != (i32)0;
+        bool ok = ux_boot(screenW, screenH) != (i32)0;
+        // the system's preferred languages (navigator.languages), for UXStrings.preferredLanguages
+        u8* langs = new u8[(u32)256];
+        if (ux_web_languages(langs, (i32)256) > (i32)0)
+            {
+            gUXSystemLanguages = String.withCString(langs);
+            }
+        delete langs;
+        return ok;
         }
 
     i32 windowCreate(i32 x, i32 y, i32 w, i32 h)

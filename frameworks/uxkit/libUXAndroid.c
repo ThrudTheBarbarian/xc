@@ -1424,6 +1424,29 @@ void ux_and_set_control_text(int handle, int node, const char *text) {
     }
     check(env, "set_control_text");
 }
+/* The user's preferred languages, most preferred first, as comma-separated BCP 47 tags
+   (LocaleList.getDefault().toLanguageTags()); its length, 0 when Android says nothing. */
+int ux_and_languages(char *out, int cap) {
+    if (!out || cap <= 0) return 0;
+    out[0] = 0;
+    JNIEnv *env = envNow();
+    jclass ll = (*env)->FindClass(env, "android/os/LocaleList");
+    if (!ll) { (*env)->ExceptionClear(env); return 0; }
+    jobject list = (*env)->CallStaticObjectMethod(env, ll, (*env)->GetStaticMethodID(env, ll, "getDefault", "()Landroid/os/LocaleList;"));
+    int n = 0;
+    if (list) {
+        jstring js = (jstring)(*env)->CallObjectMethod(env, list, (*env)->GetMethodID(env, ll, "toLanguageTags", "()Ljava/lang/String;"));
+        if (js) {
+            const char *c = (*env)->GetStringUTFChars(env, js, NULL);
+            if (c) { snprintf(out, (size_t)cap, "%s", c); n = (int)strlen(out); (*env)->ReleaseStringUTFChars(env, js, c); }
+            (*env)->DeleteLocalRef(env, js);
+        }
+        (*env)->DeleteLocalRef(env, list);
+    }
+    (*env)->DeleteLocalRef(env, ll);
+    check(env, "languages");
+    return n;
+}
 /* For tests: a label's or button's text as Android has it (its length; -1: no TextView there). */
 int ux_and_test_control_text(int handle, int node, char *out, int cap) {
     if (out && cap > 0) out[0] = 0;
