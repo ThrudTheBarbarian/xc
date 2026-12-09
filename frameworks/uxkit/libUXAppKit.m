@@ -3447,6 +3447,22 @@ void ux_ak_popup_add_item(int handle, int node, const char* title)
         [(NSPopUpButton*)c addItemWithTitle:ak_ns((title ? title : ""))];
         }
     }
+void ux_ak_popup_clear(int handle, int node)
+    {
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return;
+    id c = g_ctl[handle][node];
+    if ([c isKindOfClass:[NSPopUpButton class]])
+        [(NSPopUpButton*)c removeAllItems];
+    }
+/* For tests: a native popup's item count (-1: none at the node). */
+int ux_ak_popup_item_count(int handle, int node)
+    {
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return -1;
+    id c = g_ctl[handle][node];
+    return [c isKindOfClass:[NSPopUpButton class]] ? (int)[(NSPopUpButton*)c numberOfItems] : -1;
+    }
 void ux_ak_popup_select(int handle, int node, int i)
     {
     if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)

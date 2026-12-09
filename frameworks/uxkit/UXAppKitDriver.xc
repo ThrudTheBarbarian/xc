@@ -229,6 +229,8 @@ void ux_ak_make_slider(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 lo,
 void ux_ak_set_slider_value(i32 handle, i32 node, i32 val);
 void ux_ak_make_popup(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ak_popup_add_item(i32 handle, i32 node, u8* title);
+void ux_ak_popup_clear(i32 handle, i32 node);
+i32 ux_ak_popup_item_count(i32 handle, i32 node);
 void ux_ak_popup_select(i32 handle, i32 node, i32 i);
 void ux_ak_make_stepper(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 lo, i32 hi, i32 step, i32 wraps, i32 val);
 void ux_ak_set_stepper_value(i32 handle, i32 node, i32 val);
@@ -441,6 +443,24 @@ void xgAKDispatch(i32 kind, i32 x, i32 y, i32 key)
 // A native button/check/radio was clicked: fire its neutral widget's action DIRECTLY (by handle+node),
 // no synthetic-click hit-test.  The widget rides gAKCtlPeer, populated in realizeTree.
 pointer gAKCtlPeer[262144]; // [handle*4096 + node] (UX_MAXN in the shim) -> the control's neutral widget
+u32 gAKPopupSig[262144];    // [handle*4096 + node] -> a native popup's items as last given it (akPopupSig)
+// A popup's items, as one number: they changed when it does (FNV-1a over the count and the titles).
+u32 akPopupSig(UXPopUpButton* pv)
+    {
+    u32 h = (u32)2166136261;
+    i32 n = pv.nativeItemCount();
+    h = (h ^ (u32)n) * (u32)16777619;
+    for (i32 j = (i32)0; j < n; j = j + (i32)1)
+        {
+        u8* t = pv.nativeItemTitle(j);
+        for (i32 k = (i32)0; t != (u8*)0 && t[k] != (u8)0; k = k + (i32)1)
+            {
+            h = (h ^ (u32)t[k]) * (u32)16777619;
+            }
+        h = (h ^ (u32)255) * (u32)16777619;
+        }
+    return h | (u32)1;
+    }
 UXEvent* gAKClickEvent;
 void xgAKFireControl(i32 handle, i32 node)
     {
@@ -2260,7 +2280,8 @@ class UXAppKitDriver : Object<UXViewDriver>
                 }
             else if (k == (i32)UXKindPopup)
                 {
-                // A native NSPopUpButton: build once with its items; selection syncs each display.
+                // A native NSPopUpButton: built with its items; items that change are given again, and the
+                // selection syncs each display.
                 i32 ax = (i32)0;
                 i32 ay = (i32)0;
                 i32 w = (i32)0;
@@ -2277,6 +2298,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                             ux_ak_popup_add_item(handle, i, pv.nativeItemTitle(j));
                             }
                         ux_ak_popup_select(handle, i, pv.nativeSelected());
+                        gAKPopupSig[handle * (i32)4096 + i] = akPopupSig(pv);
                         gAKCtlPeer[handle * (i32)4096 + i] = t.nodes[i].peer;
                         ux_ak_set_control_autoresize(handle, i, (i32)t.nodes[i].autoresize);
                         }
@@ -2285,6 +2307,17 @@ class UXAppKitDriver : Object<UXViewDriver>
                         if ((i32)t.nodes[i].autoresize == (i32)0)
                             {
                             ux_ak_set_control_frame(handle, i, ax, ay, w, hh);
+                            }
+                        // items added, removed or retitled since: given to the native popup again
+                        u32 sig = akPopupSig(pv);
+                        if (sig != gAKPopupSig[handle * (i32)4096 + i])
+                            {
+                            ux_ak_popup_clear(handle, i);
+                            for (i32 j = (i32)0; j < pv.nativeItemCount(); j = j + (i32)1)
+                                {
+                                ux_ak_popup_add_item(handle, i, pv.nativeItemTitle(j));
+                                }
+                            gAKPopupSig[handle * (i32)4096 + i] = sig;
                             }
                         ux_ak_popup_select(handle, i, pv.nativeSelected());
                         }
