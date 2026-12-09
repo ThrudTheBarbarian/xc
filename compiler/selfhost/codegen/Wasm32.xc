@@ -702,6 +702,7 @@ class Wasm32
     // a re-entrant lock, atomic refcounts. -f[no-]thread-safe-arc forces it
     // (1 / 0); -1 decides by whether the module spawns a thread.
     bool      _threaded;
+    bool      _sinitRun;        // the module calls the loader's _xtc_sinit_run
     u32       _rtWords;
     i32       _arcOverride;
 
@@ -1226,6 +1227,10 @@ class Wasm32
         // can share its objects (#303).
         bool safeArc = _arcOverride >= (i32)0 ? _arcOverride != (i32)0 : CgCommon.spawnsThreads(mod);
         _threaded = safeArc && !_emitLib && !_linkLibs;
+        // Thread-safe static initialisers (a program that imports Thread.xc
+        // without starting a thread): the loader's _xtc_sinit_run calls each
+        // class's initialiser through the table.
+        _sinitRun = CgCommon.referencesSymbol(mod, String.withCString("_xtc_sinit_run"));
         // A module that starts threads and is, or links, a library would
         // spawn into nothing (each thread is an instance of one module); as
         // the reference, refused.
@@ -1520,8 +1525,9 @@ class Wasm32
             out.appendCString("  (table 1 funcref)\n");
         if (_fnTableOrder.count() > (u32)0) {
             // A threaded app's table is exported too: the loader starts a
-            // thread by calling its bound method through it.
-            if (_linkLibs || _threaded)
+            // thread by calling its bound method through it, and runs a
+            // thread-safe static initialiser through it.
+            if (_linkLibs || _threaded || _sinitRun)
                 out.appendFormat("  (table (export \"__indirect_function_table\") "
                                  "%lu funcref)\n", _fnTableOrder.count() + (u32)1);
             else
