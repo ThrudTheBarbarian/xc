@@ -1799,9 +1799,12 @@ class UXRsc
                 v.setAccessibilityHidden(String.withCString(raw).equals(String.withCString("true")));
                 continue;
                 }
+            // true, "onAppear" or "onChange": a live view is read out on both
             if (k.equals(String.withCString("announce")))
                 {
-                v.setAccessibilityLive(String.withCString(raw).equals(String.withCString("true")));
+                String* an = String.withCString(raw);
+                v.setAccessibilityLive(an.equals(String.withCString("true")) || an.equals(String.withCString("onAppear")) ||
+                                       an.equals(String.withCString("onChange")));
                 continue;
                 }
             // text the platform must not learn from (a recovery phrase): UXTextField / UXTextView
