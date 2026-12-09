@@ -92,6 +92,8 @@ class UXView : UXResponder
     weak : UXView* superview;
     Array* subviews;    // strong: a view owns its children
     i32 autoresizeMask; // springs & struts (UX_ANCHOR_* | UX_FLEX_*); 0 = pinned top-left
+    callback onResized void(void); // called after the springs pass gives the view a new size (a JSON
+                                   // form's root: its rules lay it out again); 0 = none
     bool ownSurface;    // paints in its own native surface where the backend can make one
     u8* accLabel;       // accessibility: what it is called (setAccessibilityLabel), 0 = the platform's own
     u8* accHint;        // ...what using it does
@@ -111,6 +113,7 @@ class UXView : UXResponder
         superview = (UXView*)0;
         subviews = new Array();
         autoresizeMask = (i32)0;
+        onResized = (callback void())0;
         ownSurface = false;
         }
 
@@ -500,6 +503,12 @@ class UXView : UXResponder
                     c.setFrame(UXGeom.make((i16)nx, (i16)ny, (i16)nw, (i16)nh));
                     }
                 c.resizeSubviews(cOldW, cOldH, nw, nh);
+                // a view that lays itself out by rules (a JSON form's root) does so for its new size,
+                // after the springs, so the rules have the last word
+                if (c.onResized && (nw != cOldW || nh != cOldH) && (i32)c.frame().w == nw && (i32)c.frame().h == nh)
+                    {
+                    c.onResized();
+                    }
                 }
             }
         }

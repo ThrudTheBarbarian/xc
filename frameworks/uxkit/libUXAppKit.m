@@ -7049,6 +7049,21 @@ int ux_ak_test_textview_key(int handle, int node, int key, int shift)
     return [[tv window] performKeyEquivalent:e] ? 1 : 0;
     }
 /* For tests: the whole of window `handle` -- title bar, toolbar and content -- into a PPM. */
+/* For tests: a native control's frame, in its window's content coordinates (top-left origin). */
+int ux_ak_test_control_frame(int handle, int node, int* x, int* y, int* w, int* h)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || !g_ctl[handle][node] || !g_view[handle])
+        return 0;
+    NSView* v = g_ctl[handle][node];
+    NSRect r = [[v superview] convertRect:[v frame] toView:g_view[handle]];
+    if (![g_view[handle] isFlipped])
+        r.origin.y = NSHeight([g_view[handle] bounds]) - NSMaxY(r);
+    *x = (int)NSMinX(r);
+    *y = (int)NSMinY(r);
+    *w = (int)NSWidth(r);
+    *h = (int)NSHeight(r);
+    return 1;
+    }
 int ux_ak_test_frame_dump(int handle, const char* path)
     {
     if (handle < 0 || handle >= UX_MAXW || !g_win[handle])

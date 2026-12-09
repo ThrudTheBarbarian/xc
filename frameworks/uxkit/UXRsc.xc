@@ -94,7 +94,8 @@ class UXRscInstance : Object
 
     // A JSON form laid out again by its rules, from its views as they are now: after code shows or
     // hides one (a "Manual setup" row) or changes a label's text, call this and the rest close up or
-    // make room.  The root keeps its frame.  Nothing happens for a form without rules.  The native
+    // make room.  The root keeps its frame.  A resize that changes the root's size (a form filling its
+    // window) calls it itself.  Nothing happens for a form without rules.  The native
     // controls move on the window's next display: the run loop's, or win.displayAll() where none turns.
     void relayout(void)
         {
@@ -794,19 +795,27 @@ class UXRsc
         gUXRscDefault = (UXControl*)0;
         ni.doc = doc;
         ni.themeBit = (i32)UXRscConnection.themeBit(gotClass, gotOrient);
+        rv.onResized = &ni.relayout; // a resize that changes the root's size lays the form out again
         UXRsc.applyHiddenRules(doc, ni, ni.themeBit); // the form's own hidden views, before laying out
         UXRsc.applyLabelFor(doc, ni, ni.themeBit);    // labels naming their fields, now that all are made
         UXRsc.applyDisclosures(doc, ni, ni.themeBit); // disclosures and the views they show, before laying out
         // a form written in JSON (uxrsc) carries its placement rules: lay it out again by them, with
         // this platform's control sizes and spacing rather than the reference ones it was compiled at.
         // Loaded into a view that has a size (a phone's window), it fills that view rather than keeping
-        // the size it was drawn at; a classic form keeps its own (its views are placed absolutely).
+        // the size it was drawn at, and follows it when that is resized (the window's content view: the
+        // window), laid out again by its rules each time; unless the form gives its own "autoresize".  A
+        // classic form keeps its own size (its views are placed absolutely).
         if (into != (UXView*)0 && UXRsc.hasRules(doc, ni, ni.themeBit))
             {
             UXRect ib = into.frame();
             if ((i32)ib.w > (i32)0 && (i32)ib.h > (i32)0)
                 {
                 rv.setFrame(UXGeom.make((i16)0, (i16)0, ib.w, ib.h));
+                if (doc.attrIn(formId, t.root.logicalId, ni.themeBit, (u8*)"autoresize") == (u8*)0)
+                    {
+                    rv.setAutoresizeMask((i32)(UX_ANCHOR_LEFT | UX_ANCHOR_RIGHT | UX_ANCHOR_TOP | UX_ANCHOR_BOTTOM | UX_FLEX_WIDTH |
+                                               UX_FLEX_HEIGHT));
+                    }
                 }
             }
         UXRsc.applyRules(doc, ni, (i32)UXRscConnection.themeBit(gotClass, gotOrient));
