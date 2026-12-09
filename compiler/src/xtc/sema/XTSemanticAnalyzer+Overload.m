@@ -5128,10 +5128,43 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
 |* 16-bit float; anything else needs a cast. A compound assignment gives the
 |* slot its operation's result. An f64 slot takes a literal from its digits.
 \****************************************************************************/
+/****************************************************************************\
+|* A struct value reaching a class slot, or a class value or pointer reaching
+|* a struct slot (a declaration, an assignment, a return, an argument), is
+|* refused (#1207): a method returning a class compiled `return` of a struct,
+|* and the caller read the struct's bytes as an object and crashed. As the
+|* port's checkStructClass.
+\****************************************************************************/
+- (void)checkStructClass:(XTASTNode*)expr to:(nullable XTType*)type
+    {
+    XTType* from = expr.resolvedType;
+    if (!expr || !type || !from)
+        return;
+    BOOL fromStruct = from.kind == XTTypeKindStruct;
+    BOOL wantStruct = type.kind == XTTypeKindStruct;
+    if (fromStruct == wantStruct)
+        return;
+    XTType* fc = [from isKindOfClass:[XTPointerType class]] ? ((XTPointerType*)from).pointeeType : from;
+    XTType* wc = [type isKindOfClass:[XTPointerType class]] ? ((XTPointerType*)type).pointeeType : type;
+    BOOL fromClass = !fromStruct && fc && fc.kind == XTTypeKindClass;
+    BOOL wantClass = !wantStruct && wc && wc.kind == XTTypeKindClass;
+    if (fromStruct && wantClass)
+        [self.diagnostics emitError:[NSString stringWithFormat:@"'%@' is a struct and does not convert to the class '%@'",
+                                                               from.displayName, type.displayName]
+                                 at:expr.location];
+    else if (fromClass && wantStruct)
+        [self.diagnostics emitError:[NSString stringWithFormat:@"'%@' is a class and does not convert to the struct '%@'",
+                                                               from.displayName, type.displayName]
+                                 at:expr.location];
+    }
+
 - (void)checkPackFlow:(XTASTNode*)expr to:(nullable XTType*)type compound:(BOOL)compound
     {
     if (!compound)
+        {
         [self checkIntToClass:expr to:type];
+        [self checkStructClass:expr to:type];
+        }
     if ([self f64AdoptLiteral:expr to:type])
         return;
     XTType* from = expr.resolvedType;

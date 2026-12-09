@@ -620,10 +620,38 @@ class Sema
                                    e.ty().cString(), want.cString(), want.cString()), e);
         }
 
+    // A struct value reaching a class slot, or a class value or pointer
+    // reaching a struct slot (a declaration, an assignment, a return, an
+    // argument), is refused (#1207): `static Maker frame() { return
+    // Maker.make(...); }` with make returning a struct Pt compiled, and the
+    // caller read the struct's bytes as an object and crashed. As the
+    // reference's checkStructClass:to:.
+    void checkStructClass(Node* e, String* want)
+        {
+        if (e == 0 || want == 0 || e.ty() == 0)
+            return;
+        String* from = e.ty();
+        bool fromStruct = !Types.isPointer(from) && _structs.get((Hashable*)from) != 0;
+        bool wantStruct = !Types.isPointer(want) && _structs.get((Hashable*)want) != 0;
+        if (fromStruct == wantStruct)
+            return;
+        String* fc = classNameOf(from);
+        String* wc = classNameOf(want);
+        bool fromClass = !fromStruct && fc != 0 && (_classes.get((Hashable*)fc) != 0 || _protocols.get((Hashable*)fc) != 0);
+        bool wantClass = !wantStruct && wc != 0 && (_classes.get((Hashable*)wc) != 0 || _protocols.get((Hashable*)wc) != 0);
+        if (fromStruct && wantClass)
+            _errorAt(String.withFormat("'%s' is a struct and does not convert to the class '%s'", from.cString(), want.cString()), e);
+        else if (fromClass && wantStruct)
+            _errorAt(String.withFormat("'%s' is a class and does not convert to the struct '%s'", from.cString(), want.cString()), e);
+        }
+
     void checkPackFlow(Node* e, String* want, bool compound)
         {
         if (!compound)
+            {
             checkIntToClass(e, want);
+            checkStructClass(e, want);
+            }
         if (f64AdoptLiteral(e, want))
             return;
         if (e == 0 || want == 0)
