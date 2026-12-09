@@ -373,6 +373,12 @@ class UXView : UXResponder
         {
         return false;
         }
+    // The height this view wants at width w, when that depends on the width (a token field's lines of
+    // chips, a banner's wrapped words); 0 when it does not (a form then keeps its natural height).
+    i32 preferredHeightFor(i32 w)
+        {
+        return (i32)0;
+        }
     // The parts of a drawn view a screen reader can land on one at a time, in window coordinates
     // (a token field's chips, a drawn table's cells).  None by default.
     void accessibilityItems(Array* out)

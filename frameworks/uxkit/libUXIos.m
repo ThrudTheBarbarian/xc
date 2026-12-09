@@ -748,6 +748,34 @@ int ux_ios_has_control(int handle, int node)
     {
     return gCtl[handle][node] != nil;
     }
+/* The width a native control wants for its text, as UIKit draws it (UXRsc's natural sizes): a button is
+ * the same filled button make_button makes, asked for its intrinsic width.  0 for other kinds. */
+int ux_ios_control_natural_width(int kind, const char* text)
+    {
+    if (kind != 2 /* UXKindButton */ || !text)
+        return 0;
+    UIButton* b = [UIButton buttonWithType:UIButtonTypeSystem];
+    if (@available(iOS 15.0, *))
+        {
+        UIButtonConfiguration* cfg = [UIButtonConfiguration filledButtonConfiguration];
+        cfg.title = [NSString stringWithUTF8String:text];
+        b.configuration = cfg;
+        }
+    [b setTitle:[NSString stringWithUTF8String:text] forState:UIControlStateNormal];
+    CGSize s = [b intrinsicContentSize];
+    return (int)ceil(s.width) + 2;
+    }
+/* For tests: a native button's frame width, and whether its title fits it on one line (the frame at
+ * least the button's intrinsic width): 1 fits, 0 wraps, -1 no button. */
+int ux_ios_test_button_fits(int handle, int node, int* width)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || ![gCtl[handle][node] isKindOfClass:[UIButton class]])
+        return -1;
+    UIButton* b = (UIButton*)gCtl[handle][node];
+    if (width)
+        *width = (int)b.frame.size.width;
+    return b.frame.size.width + 0.5 >= [b intrinsicContentSize].width ? 1 : 0;
+    }
 void ux_ios_make_button(int handle, int node, int x, int y, int w, int h, const char* title)
     {
     UIButton* b = [UIButton buttonWithType:UIButtonTypeSystem];

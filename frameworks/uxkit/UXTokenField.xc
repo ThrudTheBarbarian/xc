@@ -394,10 +394,20 @@ class UXTokenField : UXView
         }
     void relayout(void)
         {
+        self.layoutAt((i32)self.frame().w, true);
+        }
+    // The height its chips, note and text field take at width w (a form lays it out at that height).
+    i32 preferredHeightFor(i32 w)
+        {
+        return self.layoutAt(w, false);
+        }
+    // Chips, the note and the text field placed in width w (when apply), and the height they take.
+    i32 layoutAt(i32 width, bool apply)
+        {
         UXRect b = self.frame();
         i32 x = (i32)4;
         i32 y = (i32)2;
-        i32 right = (i32)b.w - (i32)4;
+        i32 right = width - (i32)4;
         for (u16 k = (u16)0; k < tokens.count(); k = k + (u16)1)
             {
             UXTokenItem* it = (UXTokenItem* ?)tokens.get(k);
@@ -411,9 +421,12 @@ class UXTokenField : UXView
                 x = (i32)4;
                 y = y + (i32)UX_TOKEN_LINE;
                 }
-            it.x = (i16)x;
-            it.y = (i16)y;
-            it.w = (i16)w;
+            if (apply)
+                {
+                it.x = (i16)x;
+                it.y = (i16)y;
+                it.w = (i16)w;
+                }
             x = x + w + (i32)4;
             }
         if (note != (String*)0)
@@ -424,8 +437,11 @@ class UXTokenField : UXView
                 x = (i32)4;
                 y = y + (i32)UX_TOKEN_LINE;
                 }
-            noteX = (i16)(x + (i32)2);
-            noteY = (i16)y;
+            if (apply)
+                {
+                noteX = (i16)(x + (i32)2);
+                noteY = (i16)y;
+                }
             x = x + nw;
             }
         if (right - x < (i32)80 && x > (i32)4)
@@ -433,12 +449,13 @@ class UXTokenField : UXView
             x = (i32)4;
             y = y + (i32)UX_TOKEN_LINE;
             }
-        if (entry.owner != (UXViewTree*)0)
+        if (apply && entry.owner != (UXViewTree*)0)
             {
             entry.setFrame(UXGeom.make((i16)x, (i16)y, (i16)(right - x), (i16)UX_TOKEN_H));
             chips.setFrame(UXGeom.make((i16)0, (i16)0, b.w, b.h));
             chips.setNeedsDisplay();
             }
+        return y + (i32)UX_TOKEN_H + (i32)2;
         }
     void drawChips(UXGraphics* g)
         {

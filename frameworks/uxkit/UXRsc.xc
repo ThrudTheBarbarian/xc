@@ -792,7 +792,17 @@ class UXRsc
         UXRsc.applyHiddenRules(doc, ni, ni.themeBit); // the form's own hidden views, before laying out
         UXRsc.applyLabelFor(doc, ni, ni.themeBit);    // labels naming their fields, now that all are made
         // a form written in JSON (uxrsc) carries its placement rules: lay it out again by them, with
-        // this platform's control sizes and spacing rather than the reference ones it was compiled at
+        // this platform's control sizes and spacing rather than the reference ones it was compiled at.
+        // Loaded into a view that has a size (a phone's window), it fills that view rather than keeping
+        // the size it was drawn at; a classic form keeps its own (its views are placed absolutely).
+        if (into != (UXView*)0 && UXRsc.hasRules(doc, ni, ni.themeBit))
+            {
+            UXRect ib = into.frame();
+            if ((i32)ib.w > (i32)0 && (i32)ib.h > (i32)0)
+                {
+                rv.setFrame(UXGeom.make((i16)0, (i16)0, ib.w, ib.h));
+                }
+            }
         UXRsc.applyRules(doc, ni, (i32)UXRscConnection.themeBit(gotClass, gotOrient));
 
         // top-level objects: the document's, made on every load
@@ -1449,6 +1459,19 @@ class UXRsc
                 }
             }
         }
+    // whether the form carries placement rules (a JSON form)
+    static bool hasRules(UXRscDoc* doc, UXRscInstance* ni, i32 themeBit)
+        {
+        for (u32 i = (u32)0; i < ni.objs.count(); i = i + (u32)1)
+            {
+            UXRscObject* o = (UXRscObject* ?)ni.objs.get(i);
+            if (doc.attrIn(ni.formId, o.logicalId, themeBit, (u8*)"layout") != (u8*)0)
+                {
+                return true;
+                }
+            }
+        return false;
+        }
     static void applyHiddenRules(UXRscDoc* doc, UXRscInstance* ni, i32 themeBit)
         {
         for (u32 i = (u32)0; i < ni.objs.count(); i = i + (u32)1)
@@ -1549,6 +1572,13 @@ class UXRsc
                     it.textStyle = wl.textStyle;
                     }
                 }
+            else if (v.preferredHeightFor((i32)it.natW) > (i32)0)
+                {
+                // a view whose height follows its width (a token field's lines of chips, a banner):
+                // laid out at the height it wants at the width it gets
+                it.view = (Object*)v;
+                it.heightForWidth = &uxRscViewHeight;
+                }
             into.children.add(it);
             placed.add(v);
             made.add(it);
@@ -1608,6 +1638,20 @@ class UXRsc
             }
         i32 minW = kind == (i32)UXKindLabel ? (i32)0 : UXMetrics.minWidth(kind);
         *w = tw + pad > minW ? tw + pad : minW;
+        // the platform's own width for a native control, where it draws it in its own font (iOS's
+        // buttons are 17 pt with their own insets: measured at 13 pt they wrapped mid-word)
+        callback nw i32(i32 kind, u8* text) = &gDriver.controlNaturalWidth;
+        if (nw) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            if (text != (u8*)0 && text[0] != (u8)0 && kind == (i32)UXKindButton)
+                {
+                i32 pw = nw(kind, text);
+                if (pw > (i32)0)
+                    {
+                    *w = pw > minW ? pw : minW;
+                    }
+                }
+            }
         *h = UXMetrics.stdHeight(kind);
         // a label in a style other than body: its text measured at the style's size, a line of it high
         UXLabel* lab = (UXLabel* ?)(Object*)v;
@@ -1834,6 +1878,13 @@ class UXRsc
                 }
             }
         }
+    }
+
+// A view's own height at a width (UXView.preferredHeightFor).
+i32 uxRscViewHeight(UXRscLayoutItem* it, i32 w)
+    {
+    UXView* v = (UXView* ?)it.view;
+    return v != (UXView*)0 ? v.preferredHeightFor(w) : (i32)0;
     }
 
 // A wrapped view's height at a width: its text broken to the width (as UXTextLayout breaks it, with the

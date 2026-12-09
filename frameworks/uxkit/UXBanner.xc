@@ -41,6 +41,10 @@ class UXBanner : UXView
         level = l;
         self.setNeedsDisplay();
         }
+    i32 preferredHeightFor(i32 w)
+        {
+        return self.preferredHeight(w);
+        }
     // The height the strip needs at width w: its text wrapped, with room above and below.
     i32 preferredHeight(i32 w)
         {

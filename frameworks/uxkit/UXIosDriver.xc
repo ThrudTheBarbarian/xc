@@ -189,6 +189,7 @@ void ux_ios_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, 
 void ux_ios_update_field(i32 handle, i32 node);
 void ux_ios_set_sensitive(i32 handle, i32 node, i32 on);
 void ux_ios_set_control_text(i32 handle, i32 node, u8* text);
+i32 ux_ios_control_natural_width(i32 kind, u8* text);
 void ux_ios_popup_add_item(i32 handle, i32 node, u8* title);
 void ux_ios_popup_select(i32 handle, i32 node, i32 i);
 void ux_ios_popup_clear(i32 handle, i32 node);
@@ -1555,6 +1556,10 @@ class UXIosDriver : Object<UXViewDriver>
     void textViewFocus(i32 handle, i32 node)
         {
         ux_ios_textview_focus(handle, node);
+        }
+    i32 controlNaturalWidth(i32 kind, u8* text)
+        {
+        return ux_ios_control_natural_width(kind, text);
         }
     void textViewSetSensitive(i32 handle, i32 node, i32 on)
         {

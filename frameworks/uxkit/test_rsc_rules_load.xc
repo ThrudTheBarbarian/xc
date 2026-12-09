@@ -6,9 +6,11 @@
 #import <Stdio.xc>
 #import "UXWebDriver.xc"
 #import "UXApplication.xc"
+#import "UXWindow.xc"
 #import "UXRsc.xc"
 #import "UXRscJson.xc"
 #import "UXRscWrite.xc"
+#import "UXTokenField.xc"
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -229,6 +231,38 @@ void main(void)
     ck(UXIcon.same(pwords.accHint, (u8*)"Twelve words, in order"), "\"accessibilityHint\" sets the hint");
     ck(pwarn.isAccessibilityLive() && UXIcon.same(pwarn.accLabel, (u8*)"Warning: never share these words"), "\"announce\" makes it live; \"accessibilityLabel\" sets its words");
     ck(prule.accHidden, "\"accessibilityHidden\" leaves it out");
+    // a token field takes the lines its chips need at the width it gets; the field below moves down
+    UXRscJson* c6 = new UXRscJson();
+    ck(c6.compile(String.withCString("{ \"uxrsc\": 1, \"forms\": [ { \"form\": \"Compose\", \"owner\": \"PairingController\", \"width\": 320, \"height\": 400, \"views\": [\n"
+                                     "  { \"id\": \"to\", \"class\": \"UXTokenField\", \"top\": 20, \"left\": 16, \"right\": 16 },\n"
+                                     "  { \"id\": \"cc\", \"class\": \"UXTextField\", \"below\": \"to\", \"gap\": \"small\", \"left\": 16, \"right\": 16 } ] } ] }"),
+                  String.withCString("compose.rsc.json")),
+       "a form with a token field compiles");
+    Data* b6 = UXRscWriter.write(c6.doc);
+    UXRscInstance* ti = UXRsc.loadDocAs(UXRscReader.read(b6.bytes(), (i32)b6.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE,
+                                        (UXDesignable*)new PairingController(), (UXView*)0);
+    UXTokenField* tto = (UXTokenField* ?)(Object*)viewNamed(ti, (u8*)"to");
+    UXView* tcc = viewNamed(ti, (u8*)"cc");
+    UXRect t0 = tto.frame();
+    tto.addToken((u8*)"bob.longname@example.net");
+    tto.addToken((u8*)"dave.otherlongname@example.com");
+    tto.addToken((u8*)"erin@example.org");
+    ti.relayout();
+    UXRect t1 = tto.frame();
+    UXRect c1 = tcc.frame();
+    Stdio.printf("  (token field %d high empty, %d with three tokens at %d wide; cc at y %d)\n", (i32)t0.h, (i32)t1.h, (i32)t1.w, (i32)c1.y);
+    ck((i32)t1.h >= (i32)t0.h + (i32)UX_TOKEN_LINE, "a token field takes the lines its chips need at its width");
+    ck((i32)c1.y >= (i32)t1.y + (i32)t1.h, "...and the field below moves down out of its way");
+    // loaded into a view with a size, a JSON form fills it (a phone's window), not its drawn size
+    UXView* phone = new UXView();
+    UXWindow* pwin = new UXWindow();
+    pwin.open((u8*)"Phone", UXGeom.make((i16)0, (i16)0, (i16)390, (i16)700), phone);
+    UXRscInstance* fi = UXRsc.loadDocAs(UXRscReader.read(b6.bytes(), (i32)b6.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE,
+                                        (UXDesignable*)new PairingController(), phone);
+    UXRect fr = fi.root.frame();
+    UXRect fcc = viewNamed(fi, (u8*)"cc").frame();
+    Stdio.printf("  (form drawn 320 wide, loaded into 390: root %dx%d, cc %d wide)\n", (i32)fr.w, (i32)fr.h, (i32)fcc.w);
+    ck((i32)fr.w == (i32)390 && (i32)fr.h == (i32)700 && (i32)fcc.w == (i32)390 - (i32)32, "a JSON form loaded into a view fills it, laid out at its size");
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: JSON forms laid out at load\n");

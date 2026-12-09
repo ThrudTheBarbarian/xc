@@ -241,6 +241,9 @@ protocol UXViewDriver
     // The smallest a window's content may be made by its user (0 x 0: no limit).  Optional: a
     // backend whose windows are not resized by hand (GEM's, a device's) leaves it out.
     optional void windowSetMinSize(i32 handle, i32 w, i32 h);
+    // The width a native control of `kind` wants for `text`, as the platform draws it (its own font and
+    // insets: iOS's filled button), or 0 to measure it the toolkit's way.
+    optional i32 controlNaturalWidth(i32 kind, u8 * text);
     // Printing (UXPrint): an HTML document (its policy first; cid: parts through UXPrint.resource) or a
     // picture (w x h RGBA), with the platform's print dialog, or saved to pdfPath (non-0) with none.  The
     // backend reports the end through UXPrint.finished.  false where it cannot print.

@@ -21,6 +21,7 @@ class UXRscLayoutItem : Object
     callback heightForWidth i32(UXRscLayoutItem* it, i32 w); // wrapped text: its height at a width; 0 = natH
     String* text;    // its text, for heightForWidth (the loader sets both for a "wrap" view)
     i32 textStyle;   // a label's UX_TEXT_ style, for heightForWidth (0: body)
+    Object* view;    // the view, when heightForWidth asks it (UXView.preferredHeightFor)
     i32 stackGap;    // a column stack's spacing and padding, kept by measure for its heightForWidth
     i32 stackPad;
     Array<UXRscLayoutItem>* children;
@@ -674,7 +675,7 @@ class UXRscLayout : Object
                 }
             }
         // wrapped text (or a column stack holding some): its height at the width it got
-        bool wrapped = UXRscLayout.isTrue(UXRscLayout.rule(it, (u8*)"wrap")) ||
+        bool wrapped = UXRscLayout.isTrue(UXRscLayout.rule(it, (u8*)"wrap")) || it.view != (Object*)0 ||
                        (it.cls.equals(String.withCString("UXStack")) && UXRscLayout.wrapsAtWidth(it));
         if (!horiz && !explicit && !(hasN && hasF) && wrapped)
             {
