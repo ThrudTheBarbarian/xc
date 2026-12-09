@@ -352,10 +352,13 @@
   const tls = new Map();
   const sinitMine = new Set();
   let spawnThread = () => 0;   // set once the module is known
+  let spawnWasi = () => -1;
   Object.assign(base, {
-    _xt_thread_create: (code, recv) => spawnThread(code, recv),
+    _xt_thread_create: (code, recv) => XCC.instance.exports.__xt_c_spawn
+      ? XCC.instance.exports.__xt_c_spawn(code, recv) : spawnThread(code, recv),
     _xt_thread_join: (h) => {
       if (!h) return -1;
+      if (XCC.instance.exports.__xt_c_join) { XCC.instance.exports.__xt_c_join(h); return 0; }
       const m = i32v();
       while (Atomics.load(m, h >> 2) === 0) Atomics.wait(m, h >> 2, 0);
       xfree(m[(h >> 2) + 1]);
@@ -365,6 +368,7 @@
     // Word 2 of the handle: 1 detached, 2 finished. Whichever of the two
     // comes second frees the thread's stack and handle.
     _xt_thread_detach: (h) => {
+      if (h && XCC.instance.exports.__xt_c_detach) { XCC.instance.exports.__xt_c_detach(h); return; }
       if (h && Atomics.exchange(i32v(), (h >> 2) + 2, 1) === 2) { xfree(i32v()[(h >> 2) + 1]); xfree(h); }
     },
     _xt_thread_yield: () => nap(0),
@@ -605,7 +609,10 @@
   // wasi.thread-spawn for pthread_create. xc starts the program's threads
   // itself, so C's own pthread_create fails (a negative answer, which
   // pthread_create reports as EAGAIN).
-  imports.wasi = { "thread-spawn": () => -1 };
+  // In a program with C, xc's threads start through pthread_create too
+  // (__xt_c_spawn); thread-spawn starts an instance that calls libc's
+  // wasi_thread_start(tid, arg).
+  imports.wasi = { "thread-spawn": (arg) => spawnWasi(arg) };
   imports.wasi_snapshot_preview1 = new Proxy(wasiFns, {
     get(t, name) { return name in t ? t[name] : () => 52; },   // ENOSYS
   });
@@ -1802,12 +1809,38 @@
       qPush(poolQ, run);
       return run.handle;
     };
+    // wasi.thread-spawn (#1235): a run with no code, whose argument is libc's
+    // start record. Its id is a word of the heap, held while it runs (libc
+    // wants an id in 1..2^29-1, unique among running threads).
+    spawnWasi = (arg) => {
+      const w = xalloc(4), tid = w >> 2;
+      const run = { code: 0, recv: arg, handle: tid, sp: 0, low: 0 };
+      if (isNode) {
+        new nodeWT.Worker(__filename, { workerData: { xccThread: Object.assign({ module: wasmModule, memory: sharedMemory }, run),
+                                                       env: globalThis.xccEnv || null } });
+        return tid;
+      }
+      qPush(poolQ, run);
+      return tid;
+    };
   }
   if (threadBoot) {
     // This instance is a thread: its own stack and id, then the bound method.
     // A browser's pool worker stays, and runs each thread the queue hands it.
     const ex = instance.exports;
     const runThread = (t) => {
+      if (t.code === 0) {
+        // libc's thread: wasi_thread_start sets its stack and TLS block.
+        ex.__stack_low.value = 0;
+        ex.__tid.value = t.handle;
+        tls.clear();
+        sinitMine.clear();
+        try { ex.wasi_thread_start(t.handle, t.recv); }
+        catch (e) { flush(); console.error(e); }
+        flush();
+        xfree(t.handle << 2);
+        return;
+      }
       ex.__sp.value = t.sp;
       ex.__stack_low.value = t.low;
       ex.__tid.value = t.handle;

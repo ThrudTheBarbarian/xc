@@ -7196,6 +7196,14 @@ bool wasmTakeCLibrary(Wasm32* be, IRModule* mod, Array* cobjs, bool library, Arr
     // code of its own (an xc app that only serves its libraries' C keeps its
     // own end; its libraries' stdio is flushed through the app's exit too).
     if (!library) want.add((Object*)String.withCString("exit"));
+    // A threaded program starts xc's threads through pthread_create, so
+    // wasi-libc sets each thread up (#1235).
+    if (threads) {
+        want.add((Object*)String.withCString("pthread_create"));
+        want.add((Object*)String.withCString("pthread_join"));
+        want.add((Object*)String.withCString("pthread_detach"));
+        want.add((Object*)String.withCString("wasi_thread_start"));
+    }
     // main(argc, argv) (__main_argc_argv on wasm32) gets them from libc's
     // __main_void, which asks the host (WASI args_get).
     if (defined.contains((Hashable*)String.withCString("__main_argc_argv")))

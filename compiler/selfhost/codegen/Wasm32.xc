@@ -466,6 +466,12 @@ class Wasm32
             && _symAddr.get((Hashable*)String.withCString("__xtc_va_buf")) != (Object*)0;
     }
 
+    // Whether the module's C side defines this global name.
+    bool cDefines(String* nm)
+    {
+        return _cWinner != (Map*)0 && _cWinner.get((Hashable*)nm) != (Object*)0;
+    }
+
     bool cWins(String* nm, u32 k)
     {
         Number* w = _cWinner == (Map*)0 ? (Number*)0 : (Number*)_cWinner.get((Hashable*)nm);
@@ -779,6 +785,48 @@ class Wasm32
                          "    local.get $b\n    global.set $__tls_base\n"
                          "    local.get $b\n    i32.const %lu\n    i32.const %lu\n    memory.copy\n  )\n",
                          _cTlsTemplate, _cTlsSize);
+    }
+
+    // A threaded program with C (#1235): xc's threads start through
+    // wasi-libc's pthread_create, so libc sets each one up itself (its
+    // stack, TLS block and pthread identity). A thread's record holds the
+    // bound method, the pthread_t and a marker the loader knows it by.
+    void emitCThreads(String* out)
+    {
+        if (!_threaded || _cObjs == (Array*)0 || !cDefines(String.withCString("pthread_create"))) return;
+        Array* one = new Array();
+        one.add((Object*)String.withCString("I32"));
+        String* ty = indirectTypeFor(one, (String*)0);
+        u32 slot = _fnTableOrder.count() + (u32)1;
+        _fnTableIndex.set((Hashable*)String.withCString("__xt_c_trampoline"), (Object*)Number.with(slot));
+        _fnTableOrder.add((Object*)String.withCString("__xt_c_trampoline"));
+        out.appendFormat(
+        "  (func $__xt_c_trampoline (param $a i32) (result i32)\n"
+        "    local.get $a\n    i32.load offset=4\n    local.get $a\n    i32.load\n"
+        "    call_indirect (type $%s)\n    i32.const 0\n  )\n", ty.cString());
+        out.appendFormat(
+        "  (func $__xt_c_spawn (export \"__xt_c_spawn\") (param $code i32) (param $recv i32) (result i32)\n"
+        "    (local $h i32)\n"
+        "    i32.const 16\n    call $malloc\n    local.tee $h\n    i32.eqz\n"
+        "    if\n      i32.const 0\n      return\n    end\n"
+        "    local.get $h\n    local.get $code\n    i32.store\n"
+        "    local.get $h\n    local.get $recv\n    i32.store offset=4\n"
+        "    local.get $h\n    i32.const 1129599058\n    i32.store offset=12\n"
+        "    local.get $h\n    i32.const 8\n    i32.add\n    i32.const 0\n    i32.const %lu\n    local.get $h\n"
+        "    call $pthread_create\n"
+        "    if\n      local.get $h\n      call $free\n      i32.const 0\n      return\n    end\n"
+        "    local.get $h\n  )\n", slot);
+        // libc's thread entry, which the loader calls in each new thread.
+        out.appendCString("  (func $__xt_wasi_thread_start (export \"wasi_thread_start\") (param $t i32) (param $a i32)\n"
+                          "    local.get $t\n    local.get $a\n    call $wasi_thread_start\n  )\n");
+        out.appendCString(
+        "  (func $__xt_c_join (export \"__xt_c_join\") (param $h i32)\n"
+        "    local.get $h\n    i32.load offset=8\n    i32.const 0\n    call $pthread_join\n    drop\n"
+        "    local.get $h\n    call $free\n  )\n");
+        if (cDefines(String.withCString("pthread_detach")))
+            out.appendCString(
+            "  (func $__xt_c_detach (export \"__xt_c_detach\") (param $h i32)\n"
+            "    local.get $h\n    i32.load offset=8\n    call $pthread_detach\n    drop\n  )\n");
     }
 
     // The main thread's TLS block, set up before main runs.
@@ -1419,6 +1467,7 @@ class Wasm32
         }
         cObjFunctions(fnsOut);
         emitTlsInit(fnsOut);
+        emitCThreads(fnsOut);
         if (hasCSide()) emitCHeap(fnsOut);
         for (u32 i = (u32)0; _cAdapterOut != (Array*)0 && i < _cAdapterOut.count(); i = i + (u32)1)
             fnsOut.append((String*)_cAdapterOut.get(i));
