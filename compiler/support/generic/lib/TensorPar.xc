@@ -7,55 +7,10 @@
 // A write into an f4 destination is a CPU block instead, whose threads cut
 // on bytes. This file holds what those kernels share: the shape checks and
 // the CPU block's run. The compiler imports it, with Par.xc, into a unit
-// that has a tensor expression.
+// that has a tensor expression. On the m68k and the 6502, Par.run runs a
+// kernel's block on the calling thread.
 
-#if ARCH_m68k
-// The par runtime is not built for the Atari, which has no threads: a kernel's
-// block is run on the calling thread, and this is all of ParChunk it uses.
-class ParChunk : Object
-{
-    i64 lo;
-    i64 hi;
-
-    void run(void)
-    {
-    }
-    ParChunk* copyChunk(void)
-    {
-        return (ParChunk*)0;
-    }
-    u8* gpuSource(void)
-    {
-        return "";
-    }
-    u8* parName(void)
-    {
-        return "par";
-    }
-    void merge(ParChunk* other)
-    {
-    }
-}
-// A kernel's par blocks run on the calling thread, and this is all of Par
-// they use.
-class Par : Object
-{
-    static void run(ParChunk* c, i64 lo, i64 hi)
-    {
-        if (hi <= lo)
-            return;
-        c.lo = lo;
-        c.hi = hi;
-        c.run();
-    }
-    static i64 spanOf(pointer p, i64 width, bool simd)
-    {
-        return -1;
-    }
-}
-#else
 #import "Par.xc"
-#endif
 
 // A result dimension `k` of size `n` meets an operand's dimension of size `d`:
 // the size they broadcast to. Each must be the other or 1.
