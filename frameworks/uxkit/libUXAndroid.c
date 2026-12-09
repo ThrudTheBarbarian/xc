@@ -26,6 +26,7 @@
  * Bitmap-backed Canvas and reads pixels — the renderInContext analogue.
  */
 #include <jni.h>
+#include <dirent.h>
 #include <android/log.h>
 #include <android/api-level.h>
 #include <stdint.h>
@@ -3853,11 +3854,64 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
      * ux_and_* imports can bind against it, then load + delegate */
     if (!dlopen("libUXAndroid.so", RTLD_NOW | RTLD_GLOBAL))
         LOG("self-promote failed: %s", dlerror());
-    /* The app lib: libxtapp.so where a script packed it under that name, else the one xcc's
-     * --emit-apk packs, lib<name>.so for the package org.compile_xc.<name> (the -o file's stem). */
-    char appLib[160] = "libxtapp.so";
+    /* The app lib: libxtapp.so where a script packed it under that name; else the one the manifest names
+     * (org.compile_xc.app_lib, which xcc's --emit-apk writes); else whichever library in
+     * the app's own native-library folder has the glue (xcc's --emit-apk packs lib<-o stem>.so, which
+     * need not match the package: --bundle-id net.e3mail.android packs libe3mail.so); else, for an APK
+     * that keeps its libraries inside it, lib<name>.so for the package's last part (org.compile_xc.<name>).
+     * A library is the app's only if it has the glue: a name that happens to be a system library's
+     * (libandroid.so) is passed over. */
+    char appLib[300] = "libxtapp.so";
+    onCreate_fn glue = NULL;
     void *app = dlopen(appLib, RTLD_NOW);
-    if (!app) {
+    if (app) glue = (onCreate_fn)dlsym(app, "ANativeActivity_onCreate");
+    if (!glue) {
+        /* the name xcc's --emit-apk writes: <meta-data android:name="org.compile_xc.app_lib"
+           android:value="<stem>"/> in <application> */
+        jclass ac = (*env)->GetObjectClass(env, activity->clazz);
+        jobject pm = (*env)->CallObjectMethod(env, activity->clazz,
+            (*env)->GetMethodID(env, ac, "getPackageManager", "()Landroid/content/pm/PackageManager;"));
+        jstring pk = (jstring)(*env)->CallObjectMethod(env, activity->clazz,
+            (*env)->GetMethodID(env, ac, "getPackageName", "()Ljava/lang/String;"));
+        jobject ai = pm && pk ? (*env)->CallObjectMethod(env, pm, (*env)->GetMethodID(env, (*env)->GetObjectClass(env, pm),
+            "getApplicationInfo", "(Ljava/lang/String;I)Landroid/content/pm/ApplicationInfo;"), pk, (jint)128) : NULL; /* GET_META_DATA */
+        (*env)->ExceptionClear(env);
+        jobject md = ai ? (*env)->GetObjectField(env, ai, (*env)->GetFieldID(env, (*env)->GetObjectClass(env, ai),
+            "metaData", "Landroid/os/Bundle;")) : NULL;
+        jstring jn = md ? (jstring)(*env)->CallObjectMethod(env, md, (*env)->GetMethodID(env, (*env)->GetObjectClass(env, md),
+            "getString", "(Ljava/lang/String;)Ljava/lang/String;"), (*env)->NewStringUTF(env, "org.compile_xc.app_lib")) : NULL;
+        (*env)->ExceptionClear(env);
+        const char *nm = jn ? (*env)->GetStringUTFChars(env, jn, NULL) : NULL;
+        if (nm && nm[0]) {
+            snprintf(appLib, sizeof appLib, "lib%s.so", nm);
+            app = dlopen(appLib, RTLD_NOW);
+            if (app) glue = (onCreate_fn)dlsym(app, "ANativeActivity_onCreate");
+        }
+        if (nm) (*env)->ReleaseStringUTFChars(env, jn, nm);
+    }
+    if (!glue) {
+        jclass ac = (*env)->GetObjectClass(env, activity->clazz);
+        jobject ai = (*env)->CallObjectMethod(env, activity->clazz,
+            (*env)->GetMethodID(env, ac, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;"));
+        jstring jd = ai ? (jstring)(*env)->GetObjectField(env, ai, (*env)->GetFieldID(env,
+            (*env)->GetObjectClass(env, ai), "nativeLibraryDir", "Ljava/lang/String;")) : NULL;
+        const char *dir = jd ? (*env)->GetStringUTFChars(env, jd, NULL) : NULL;
+        DIR *d = dir ? opendir(dir) : NULL;
+        struct dirent *e;
+        while (d && !glue && (e = readdir(d)) != NULL) {
+            size_t n = strlen(e->d_name);
+            if (n < 7 || strncmp(e->d_name, "lib", 3) != 0 || strcmp(e->d_name + n - 3, ".so") != 0 ||
+                strcmp(e->d_name, "libUXAndroid.so") == 0)
+                continue;
+            snprintf(appLib, sizeof appLib, "%s/%s", dir, e->d_name);
+            app = dlopen(appLib, RTLD_NOW);
+            if (app) glue = (onCreate_fn)dlsym(app, "ANativeActivity_onCreate");
+        }
+        if (d) closedir(d);
+        if (dir) (*env)->ReleaseStringUTFChars(env, jd, dir);
+        (*env)->ExceptionClear(env);
+    }
+    if (!glue) {
         jclass ac = (*env)->GetObjectClass(env, activity->clazz);
         jstring pk = (jstring)(*env)->CallObjectMethod(env, activity->clazz,
             (*env)->GetMethodID(env, ac, "getPackageName", "()Ljava/lang/String;"));
@@ -3866,10 +3920,9 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         snprintf(appLib, sizeof appLib, "lib%s.so", stem ? stem + 1 : (pkg ? pkg : "xtapp"));
         if (pkg) (*env)->ReleaseStringUTFChars(env, pk, pkg);
         app = dlopen(appLib, RTLD_NOW);
+        if (app) glue = (onCreate_fn)dlsym(app, "ANativeActivity_onCreate");
     }
-    if (!app) { LOG("FAIL: dlopen %s: %s", appLib, dlerror()); return; }
-    onCreate_fn glue = (onCreate_fn)dlsym(app, "ANativeActivity_onCreate");
-    if (!glue) { LOG("FAIL: no glue onCreate in %s", appLib); return; }
+    if (!glue) { LOG("FAIL: no app library with the glue (last tried %s: %s)", appLib, app ? "no onCreate" : dlerror()); return; }
     LOG("uxkit: shell up; delegating to the app lib's glue");
     glue(activity, saved, savedSize);     /* the glue spawns xt_main, pipes logcat */
 }
