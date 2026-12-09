@@ -1938,8 +1938,10 @@ void packageApk(DriverOptions* d, String* name, String* soname, Data* soBytes)
     String* manifestLib = name;
     if (c.libName() != (String*)0 && c.libName().byteLength() > (u32)0) manifestLib = c.libName();
 
-    String* pkg = String.withCString("org.compile_xc.");
-    pkg.append(name);
+    // --bundle-id names the package (#1216); checked as a Java package name
+    // when the options were read.
+    String* pkg = c.bundleId();
+    if (pkg == (String*)0) { pkg = String.withCString("org.compile_xc."); pkg.append(name); }
     for (u32 k = (u32)0; k < c.manifestAttrs().count(); k = k + (u32)1) {
         String* err = ApkXml.manifestAttrError((String*)c.manifestAttrs().get(k));
         if (err != (String*)0) {
@@ -5697,6 +5699,28 @@ void signIfRequested(DriverOptions* d, String* outPath)
     if (!d.quiet()) Stdio.printf("xcc: developer-signed -> '%s'\n", outPath.cString());
 }
 
+// An APK's package (--bundle-id with --emit-apk, #1216) is a Java package
+// name: two or more dot-separated parts, each a letter then letters, digits
+// or underscores. The message, or 0 when it is one.
+String* javaPackageError(String* id)
+{
+    Array* parts = id.splitOnByte((u8)'.');
+    bool ok = parts.count() >= (u32)2;
+    for (u32 i = (u32)0; ok && i < parts.count(); i = i + (u32)1) {
+        String* p = (String*)parts.get(i);
+        if (p.byteLength() == (u32)0) { ok = false; break; }
+        for (u32 k = (u32)0; k < p.byteLength(); k = k + (u32)1) {
+            u8 ch = p.byteAt(k);
+            bool letter = (ch >= (u8)'a' && ch <= (u8)'z') || (ch >= (u8)'A' && ch <= (u8)'Z');
+            bool digit = ch >= (u8)'0' && ch <= (u8)'9';
+            if (!(letter || (k > (u32)0 && (digit || ch == (u8)'_')))) { ok = false; break; }
+        }
+    }
+    if (ok) return (String*)0;
+    return String.withFormat("--bundle-id '%s' is not an Android package name: two or more parts separated by dots, "
+                             "each a letter followed by letters, digits or underscores (net.example.app)", id.cString());
+}
+
 // --uses-permission NAME[=reason] (#1182): the name, and the reason or 0.
 String* permissionBase(String* arg)
 {
@@ -8436,7 +8460,8 @@ void capabilityUsage(void)
     Stdio.printf("  --needed <soname>          Add a DT_NEEDED entry; repeatable\n");
     Stdio.printf("  --with-lib <path>          (--emit-apk) Package a prebuilt lib<name>.so too\n");
     Stdio.printf("  --lib-name <name>          (--emit-apk) The library Android loads first\n");
-    Stdio.printf("  --manifest-attr <n>=<v>    (--emit-apk) An attribute on <application>; repeatable\n");
+    Stdio.printf("  --manifest-attr <n>=<v>    (--emit-apk) An attribute on <application>; repeatable.\n");
+    Stdio.printf("                             android:<n>=<v> is the same\n");
     Stdio.printf("  --uses-permission <name>[=<reason>]\n");
     Stdio.printf("                             (--emit-apk, --emit-app) A permission; repeatable.\n");
     Stdio.printf("                             Android: a <uses-permission> (INTERNET means\n");
@@ -8449,7 +8474,8 @@ void capabilityUsage(void)
     Stdio.printf("  --with-dex <path>          (--emit-apk) Package a classes.dex\n");
     Stdio.printf("\n");
     Stdio.printf("App bundle packaging (--emit-app):\n");
-    Stdio.printf("  --bundle-id <id>           CFBundleIdentifier (default org.compile_xc.<name>)\n");
+    Stdio.printf("  --bundle-id <id>           CFBundleIdentifier; with --emit-apk the package\n");
+    Stdio.printf("                             (default org.compile_xc.<name>)\n");
     Stdio.printf("  --plist-merge <file>       Merge an XML plist into Info.plist; repeatable.\n");
     Stdio.printf("                             Arrays gain the elements they lack, dicts merge,\n");
     Stdio.printf("                             other values replace the generated ones\n");
@@ -9117,7 +9143,11 @@ bool parseCapabilityFlag(DriverOptions* d, u32* ip, u32 argc)
         c.setLibName(Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
     }
     if (a.equals(String.withCString("--manifest-attr")) && hasVal) {
-        c.manifestAttrs().add((Object*)Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
+        // android:debuggable=true, as Android's documentation spells it, is
+        // debuggable=true (#1216).
+        String* spec = Process.argument(i + (u32)1);
+        if (spec.hasPrefix(String.withCString("android:"))) spec = spec.substringFromByte((u32)8);
+        c.manifestAttrs().add((Object*)spec); *ip = i + (u32)2; return true;
     }
     if (a.equals(String.withCString("--uses-permission")) && hasVal) {
         c.usesPerms().add((Object*)Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
@@ -9282,9 +9312,17 @@ void checkCapabilities(DriverOptions* d)
         Stdio.printf("xcc: error: --emit-app --sign seals iOS app bundles; a macOS bundle is not sealed yet\n");
         driverExit((i32)1); return;
     }
-    if ((c.plistMerges().count() > (u32)0 || c.bundleId() != (String*)0) && !d.emitApp()) {
-        Stdio.printf("xcc: error: --plist-merge and --bundle-id build an app's Info.plist and need --emit-app\n");
+    if (c.plistMerges().count() > (u32)0 && !d.emitApp()) {
+        Stdio.printf("xcc: error: --plist-merge builds an app's Info.plist and needs --emit-app\n");
         driverExit((i32)1); return;
+    }
+    if (c.bundleId() != (String*)0 && !d.emitApp() && !(isAndroid(d) && d.emitApk())) {
+        Stdio.printf("xcc: error: --bundle-id names an app and needs --emit-app or -A android --emit-apk\n");
+        driverExit((i32)1); return;
+    }
+    if (c.bundleId() != (String*)0 && isAndroid(d) && d.emitApk()) {
+        String* err = javaPackageError(c.bundleId());
+        if (err != (String*)0) { Stdio.printf("xcc: error: %s\n", err.cString()); driverExit((i32)1); return; }
     }
     if (c.usesPerms().count() > (u32)0 && !(isAndroid(d) && d.emitApk()) && !d.emitApp()) {
         Stdio.printf("xcc: error: --uses-permission packages a permission into an app and needs "

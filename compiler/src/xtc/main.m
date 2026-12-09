@@ -2308,7 +2308,7 @@ static int linkAndroidApk(const char *argv0, XTCommandLineOptions *opts,
     // an NDK, and only when the in-house link is refused.
     NSString *base  = [outPath.lastPathComponent stringByDeletingPathExtension];
     NSString *name  = androidSafeName(base);
-    NSString *pkg   = [@"org.compile_xc." stringByAppendingString:name];
+    NSString *pkg   = opts.bundleId ?: [@"org.compile_xc." stringByAppendingString:name];   // --bundle-id (#1216)
     NSString *tmp   = xtcTempDir();
     NSString *stage = [tmp stringByAppendingPathComponent:@"apk"];
     NSString *libDir = [stage stringByAppendingPathComponent:@"lib/arm64-v8a"];
@@ -5844,9 +5844,33 @@ int main(int argc, const char *argv[]) {
                 fprintf(stderr, "xcc: error: --emit-app --sign seals iOS app bundles; a macOS bundle is not sealed yet\n");
                 return 1;
             }
-            if ((opts.plistMerges.count || opts.bundleId) && !opts.emitApp) {
-                fprintf(stderr, "xcc: error: --plist-merge and --bundle-id build an app's Info.plist and need --emit-app\n");
+            if (opts.plistMerges.count && !opts.emitApp) {
+                fprintf(stderr, "xcc: error: --plist-merge builds an app's Info.plist and needs --emit-app\n");
                 return 1;
+            }
+            if (opts.bundleId && !opts.emitApp && !(opts.androidTarget && opts.emitApk)) {
+                fprintf(stderr, "xcc: error: --bundle-id names an app and needs --emit-app or -A android --emit-apk\n");
+                return 1;
+            }
+            if (opts.bundleId && opts.androidTarget && opts.emitApk) {
+                // An APK's package is a Java package name (#1216).
+                NSArray<NSString *> *parts = [opts.bundleId componentsSeparatedByString:@"."];
+                BOOL ok = parts.count >= 2;
+                for (NSString *p in parts) {
+                    if (!ok) break;
+                    if (p.length == 0) { ok = NO; break; }
+                    for (NSUInteger k = 0; k < p.length; k++) {
+                        unichar ch = [p characterAtIndex:k];
+                        BOOL letter = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+                        BOOL digit = ch >= '0' && ch <= '9';
+                        if (!(letter || (k > 0 && (digit || ch == '_')))) { ok = NO; break; }
+                    }
+                }
+                if (!ok) {
+                    fprintf(stderr, "xcc: error: --bundle-id '%s' is not an Android package name: two or more parts separated by dots, "
+                                    "each a letter followed by letters, digits or underscores (net.example.app)\n", opts.bundleId.UTF8String);
+                    return 1;
+                }
             }
             if (opts.usesPermissions.count && !(opts.androidTarget && opts.emitApk) && !opts.emitApp) {
                 fprintf(stderr, "xcc: error: --uses-permission packages a permission into an app and needs "

@@ -1127,6 +1127,10 @@ static NSString* sExecutablePath = nil;
             {
             // Repeatable: name=value for the APK manifest's <application>.
             NSString* m = [NSString stringWithUTF8String:argv[++i]];
+            // android:debuggable=true, as Android's documentation spells it,
+            // is debuggable=true (#1216).
+            if ([m hasPrefix:@"android:"])
+                m = [m substringFromIndex:8];
             opts.manifestAttrs = [(opts.manifestAttrs ?: @[]) arrayByAddingObject:m];
             }
         else if ([arg isEqualToString:@"--uses-permission"] && i + 1 < argc)
@@ -1995,7 +1999,7 @@ static NSString* sExecutablePath = nil;
             "  --manifest-attr <n>=<v>    -A android --emit-apk: set an attribute\n"
             "                             on the manifest's <application> (label,\n"
             "                             debuggable, enableOnBackInvokedCallback,\n"
-            "                             ...); repeatable.\n"
+            "                             ...); repeatable. android:<n>=<v> is the same.\n"
             "  --uses-permission <name>[=<reason>]\n"
             "                             (--emit-apk, --emit-app) A permission; repeatable.\n"
             "                             Android: a <uses-permission> (INTERNET means\n"
@@ -2007,8 +2011,8 @@ static NSString* sExecutablePath = nil;
             "                             a reason there; other names are Android-only.\n"
             "  --emit-app                 (macOS, -A ios, -A ios-sim) Package an .app bundle\n"
             "                             with a generated Info.plist.\n"
-            "  --bundle-id <id>           (--emit-app) CFBundleIdentifier (default\n"
-            "                             org.compile_xc.<name>).\n"
+            "  --bundle-id <id>           (--emit-app, --emit-apk) CFBundleIdentifier, or the\n"
+            "                             APK's package (default org.compile_xc.<name>).\n"
             "  --plist-merge <file>       (--emit-app) Merge an XML plist into Info.plist;\n"
             "                             repeatable. Arrays gain the elements they lack,\n"
             "                             dicts merge, other values replace the generated ones.\n"

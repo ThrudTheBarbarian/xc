@@ -120,8 +120,8 @@ for XCC in $XCCS; do
         -H "$ROOT" -q --emit-app --uses-permission CAMERA -o R.app hello.xc
     refused "--emit-app on x86_64" "needs the macOS target" -H "$ROOT" -q -A x86_64 --emit-app -o R hello.xc
     refused "--emit-app with -c" "does not combine with -c" -H "$ROOT" -q --emit-app -c -o R.o hello.xc
-    refused "--plist-merge without --emit-app" "need --emit-app" -H "$ROOT" -q --plist-merge modes.plist -o R hello.xc
-    refused "--bundle-id without --emit-app" "need --emit-app" -H "$ROOT" -q --bundle-id a.b -o R hello.xc
+    refused "--plist-merge without --emit-app" "needs --emit-app" -H "$ROOT" -q --plist-merge modes.plist -o R hello.xc
+    refused "--bundle-id without --emit-app" "needs --emit-app" -H "$ROOT" -q --bundle-id a.b -o R hello.xc
     refused "--uses-permission on a plain executable" "needs -A android --emit-apk or --emit-app" \
         -H "$ROOT" -q --uses-permission 'CAMERA=x' -o R hello.xc
     refused "a fragment that is not a dict" "root is a dict" \

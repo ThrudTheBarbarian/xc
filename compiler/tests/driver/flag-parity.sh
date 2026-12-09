@@ -826,6 +826,10 @@ same "--plist-merge (no --emit-app, refused)" -q --plist-merge modes.plist -o @O
 same "--uses-permission (app)" -q --emit-app --uses-permission CAMERA=Scans -o @OUT@.app ret.xc
 same "--uses-permission (app, no reason, refused)" -q --emit-app --uses-permission CAMERA -o @OUT@.app ret.xc
 same "--uses-permission (android, with a reason)" -q -A android --emit-apk --uses-permission CAMERA=Scans -o @OUT@.apk ret.xc
+# #1216: --bundle-id names the APK's package; --manifest-attr takes android:<name>.
+same "--bundle-id (android)" -q -A android --emit-apk --bundle-id net.example.ret -o @OUT@.apk ret.xc
+same "--bundle-id (android, not a package name, refused)" -q -A android --emit-apk --bundle-id ret -o @OUT@.apk ret.xc
+same "--manifest-attr android:" -q -A android --emit-apk --manifest-attr android:debuggable=true -o @OUT@.apk ret.xc
 xcconly "--emit-lib (m68k, refused)" 1 "has no shared-library format" -q -A m68k --emit-lib -o @OUT@ ret.xc
 xcconly "--emit-lib (6502, refused)" 1 "has no shared-library format" -q -A 6502 --emit-lib -o @OUT@ ret.xc
 same "--emit-lib (win64)"   -q -A win64 --emit-lib -o @OUT@.dll ret.xc

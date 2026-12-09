@@ -1,0 +1,69 @@
+#!/bin/bash
+# apk-package.sh — an APK's package and manifest attributes (#1216):
+# --bundle-id names the package (default org.compile_xc.<name>), checked as a
+# Java package name, and --manifest-attr takes android:<name>=<value> as
+# Android's documentation writes it, while an attribute name xcc does not know
+# is still refused. The manifest is read back with aapt2 when an Android SDK
+# is installed, else from its string pool. Each compiler in XCCS is checked.
+#
+#   bash tests/driver/apk-package.sh
+set -u
+cd "$(dirname "$0")/../.." || exit 1
+ROOT=$(pwd)
+XC_PLAT=${XC_PLAT:-$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )}
+XCCS=${XCCS:-"$ROOT/bin/$XC_PLAT/xcc $ROOT/bin/$XC_PLAT/xcc-xc"}
+AAPT2=${AAPT2:-$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"/build-tools/*/aapt2 2>/dev/null | tail -1)}
+fail=0
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+cd "$W" || exit 1
+printf 'i32 main(void) { return 0; }\n' > app.xc
+bad() { echo "FAIL [$X]: $*"; fail=1; }
+
+# The manifest as text: aapt2's xmltree, or (no SDK) the UTF-16 strings of
+# the binary XML's string pool, one per line.
+manifest_text() {
+    if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
+        "$AAPT2" dump xmltree --file AndroidManifest.xml "$1" 2>&1
+    else
+        unzip -p "$1" AndroidManifest.xml | python3 -c '
+import re, sys
+d = sys.stdin.buffer.read()
+for m in re.finditer(rb"(?:[\x20-\x7e]\x00){3,}", d):
+    print(m.group(0).decode("utf-16-le"))'
+    fi
+}
+refused() {   # label, needle, args...
+    local label=$1 needle=$2; shift 2
+    if "$XCC" "$@" > out.txt 2>&1; then bad "$label: accepted"; return; fi
+    grep -q -- "$needle" out.txt || bad "$label: no '$needle' in: $(head -c 200 out.txt)"
+}
+
+for XCC in $XCCS; do
+    [ -x "$XCC" ] || { echo "apk-package: $XCC is not built"; exit 2; }
+    X=$(basename "$XCC")
+    rm -f *.apk
+    "$XCC" -H "$ROOT" -q -A android --emit-apk --bundle-id net.example.app \
+        --manifest-attr android:debuggable=true -o app.apk app.xc > out.txt 2>&1 || bad "build: $(head -c 300 out.txt)"
+    m=$(manifest_text app.apk)
+    echo "$m" | grep -q "net.example.app" || bad "the package is not net.example.app: $(echo "$m" | head -5)"
+    echo "$m" | grep -q "debuggable" || bad "android:debuggable is not in the manifest"
+    if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
+        echo "$m" | grep -q 'package="net.example.app"' || bad "aapt2: package: $(echo "$m" | grep -m1 package)"
+        echo "$m" | grep -q 'android:debuggable.*=true\|android:debuggable(0x0101000f)=(type 0x12)0xffffffff' \
+            || bad "aapt2: debuggable: $(echo "$m" | grep -m1 debuggable)"
+    fi
+    "$XCC" -H "$ROOT" -q -A android --emit-apk -o plain.apk app.xc > out.txt 2>&1 || bad "plain build: $(head -c 300 out.txt)"
+    manifest_text plain.apk | grep -q "org.compile_xc.plain" || bad "the default package is not org.compile_xc.plain"
+    refused "a package name with one part" "is not an Android package name" \
+        -H "$ROOT" -q -A android --emit-apk --bundle-id app -o r.apk app.xc
+    refused "a package part starting with a digit" "is not an Android package name" \
+        -H "$ROOT" -q -A android --emit-apk --bundle-id net.9lives -o r.apk app.xc
+    refused "--bundle-id on a plain executable" "needs --emit-app or -A android --emit-apk" \
+        -H "$ROOT" -q --bundle-id net.example.app -o r app.xc
+    refused "an attribute xcc does not know" "has no attribute 'theme'" \
+        -H "$ROOT" -q -A android --emit-apk --manifest-attr android:theme=x -o r.apk app.xc
+    [ "$fail" = 0 ] && echo "apk-package: $X ok"
+done
+[ -n "$AAPT2" ] || echo "note: no aapt2, the manifest was read from its string pool"
+[ "$fail" = 0 ] && echo "apk-package: ok" || echo "apk-package: FAILED"
+exit $fail
