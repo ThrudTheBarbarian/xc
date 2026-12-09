@@ -13166,11 +13166,33 @@ class Sema
                 {
                 Array* group = (Array*)groups.get((Hashable*)mnames.get(j));
                 bool overloaded = group.count() > (u32)1;
+                // Two methods of one class with the same parameter types are
+                // one symbol twice: an error, naming both places (#1250). It
+                // was taken silently (the second won) or reached the IR as a
+                // duplicate symbol. As the reference.
+                Map* seen = new Map();
                 for (u32 t = (u32)0; t < group.count(); t = t + (u32)1)
                     {
                     Node* m = (Node*)group.get(t);
                     if (overloaded)
-                        m.setSym(mangledFor(m));
+                        {
+                        String* sg = mangledFor(m);
+                        Node* first = (Node*)seen.get((Hashable*)sg);
+                        if (first != 0 && i < cn.count())   // classes, not protocols, as the reference
+                            {
+                            String* msg = String.withCString("Redefinition of '");
+                            msg.append(cls.name());
+                            msg.appendCString(".");
+                            msg.append(m.name());
+                            msg.appendCString("' with same parameter types (previously defined at ");
+                            msg.append(first.file() != 0 ? first.file() : String.withCString("(null)"));
+                            msg.appendFormat(":%u)", first.line());
+                            _errorAt(msg, m);
+                            }
+                        else
+                            seen.set((Hashable*)sg, (Object*)m);
+                        m.setSym(sg);
+                        }
                     else
                         m.setSym(m.name());
                     }
