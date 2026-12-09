@@ -151,6 +151,7 @@ class Wasm32CObj : WasmObjResolver
     // A global symbol is the module's one definition of its name (weak ones
     // give way), wherever it is; a local one is this object's own.
     Map* adapter;        // a name xc defines with another signature -> the adapter C calls (shared)
+    u32 slotBase;        // the table's first slot: 1 in a program (0 is null), 0 in a library
 
     String* nameOf(WasmObj* ob, WasmObjSym* s)
     {
@@ -171,7 +172,7 @@ class Wasm32CObj : WasmObjResolver
         String* nm = nameOf(ob, (WasmObjSym*)ob.syms().get(sym));
         Object* n = tableIndex.get((Hashable*)nm);
         if (n == (Object*)0) {
-            n = (Object*)Number.with(tableOrder.count() + (u32)1);
+            n = (Object*)Number.with(tableOrder.count() + slotBase);
             tableIndex.set((Hashable*)nm, n);
             tableOrder.add((Object*)nm);
         }
@@ -348,6 +349,7 @@ class Wasm32
         for (u32 ci = (u32)0; _cObjs != (Array*)0 && ci < _cObjs.count(); ci = ci + (u32)1) {
             Wasm32CObj* c = (Wasm32CObj*)_cObjs.get(ci);
             c.adapter = _cAdapter;
+            c.slotBase = _emitLib ? (u32)0 : (u32)1;
             WasmObj* o = c.o;
             u32 seen = (u32)0;
             for (u32 i = (u32)0; i < o.imports().count(); i = i + (u32)1) {
@@ -452,7 +454,8 @@ class Wasm32
         _cSynth.set((Hashable*)String.withCString("__global_base"), (Object*)Number.with(dataStart));
         _cSynth.set((Hashable*)String.withCString("__dso_handle"), (Object*)Number.with(dataStart));
         _cSynth.set((Hashable*)String.withCString("__wasm_first_page_end"), (Object*)Number.with((u32)$10000));
-        if (_cObjs != (Array*)0 && !_threaded) {
+        // A library's C heap is the app's (its malloc and free, imported).
+        if (_cObjs != (Array*)0 && !_threaded && !_emitLib) {
             Array* hn = Wasm32.cHeapNames();
             for (u32 i = (u32)0; i < hn.count(); i = i + (u32)1)
                 defineFn((String*)hn.get(i));
@@ -559,6 +562,10 @@ class Wasm32
                 WasmObjSeg* g = (WasmObjSeg*)c.o.segs().get(i);
                 if (g.name != (String*)0 && g.name.hasPrefix(String.withCString(".bss")))
                     continue;
+                if (_emitLib) {
+                    cObjPlaceLib(c, g, ((Number*)c.segBase.get(i)).asU32());
+                    continue;
+                }
                 String* seg = String.withFormat("  (data (i32.const %lu) %s) ;; %s\n",
                                                 ((Number*)c.segBase.get(i)).asU32(), tx.dataText(g).cString(),
                                                 g.name == (String*)0 ? "C data" : g.name.cString());
@@ -566,6 +573,36 @@ class Wasm32
             }
             if (c.err != (String*)0) cObjFail(c.err);
         }
+    }
+
+    // A library's C data (#1234): its bytes in the library's one image, each
+    // pointer in it zero there and an entry for __wasm_apply_relocs (an
+    // address relative to __memory_base, or a slot relative to __table_base).
+    void cObjPlaceLib(Wasm32CObj* c, WasmObjSeg* g, u32 base)
+    {
+        Array* bytes = new Array();
+        for (u32 k = (u32)0; k < g.len; k = k + (u32)1)
+            bytes.add((Object*)Number.with((u32)c.o.bytes()[g.start + k]));
+        for (u32 k = (u32)0; k < c.o.dataRelocs().count(); k = k + (u32)1) {
+            WasmObjReloc* rl = (WasmObjReloc*)c.o.dataRelocs().get(k);
+            if (rl.at < g.start || rl.at >= g.start + g.len) continue;
+            u32 at = rl.at - g.start;
+            u32 val = (u32)0;
+            u32 isFn = (u32)0;
+            if (rl.type == (u32)WOBJ_R_MEMORY_ADDR_I32)
+                val = c.dataAddr(c.o, rl.index) + (u32)rl.addend;
+            else if (rl.type == (u32)WOBJ_R_TABLE_INDEX_I32) {
+                val = c.tableSlot(c.o, rl.index);
+                isFn = (u32)1;
+            } else
+                continue;
+            for (u32 q = (u32)0; q < (u32)4; q = q + (u32)1)
+                bytes.set(at + q, (Object*)Number.with((u32)0));
+            _libRelocAddr.add((Object*)Number.with(base + at));
+            _libRelocIsFn.add((Object*)Number.with(isFn));
+            _libRelocVal.add((Object*)Number.with(val));
+        }
+        libPlace(bytes, base);
     }
 
     // A C function nothing in the module defines is imported from "env".
@@ -604,6 +641,7 @@ class Wasm32
             Wasm32CObj* c = (Wasm32CObj*)_cObjs.get(ci);
             WasmObj* o = c.o;
             WasmObjText* tx = new WasmObjText(o, (WasmObjResolver*)c);
+            tx.setPic(_emitLib);
             for (u32 d = (u32)0; d < o.funcs().count(); d = d + (u32)1) {
                 String* nm = (String*)c.fnName.get(o.importFuncs() + d);
                 String* f = tx.function(d, String.withFormat("$%s", nm.cString()), (string)0);
@@ -1184,8 +1222,8 @@ class Wasm32
                                   + (_emitLib ? (u32)0 : (u32)1)));
             _fnTableOrder.add((Object*)fn.name());
         }
-        if (_cObjs != (Array*)0 && (_emitLib || _linkLibs))
-            cObjFail(String.withCString("C code in a wasm32 library, or in a program that links one, is not built yet (#1092)"));
+        if (_cObjs != (Array*)0 && _linkLibs)
+            cObjFail(String.withCString("C code in a wasm32 program that links libraries is not built yet (#1234)"));
         cObjNames();
         cObjAdapters();
         prescanRuntime(mod);
@@ -1227,7 +1265,7 @@ class Wasm32
             _cSynth.set((Hashable*)String.withCString("__data_end"), (Object*)Number.with(_dataEnd));
         }
         cObjFunctions(fnsOut);
-        if (_cObjs != (Array*)0 && !_threaded) emitCHeap(fnsOut);
+        if (_cObjs != (Array*)0 && !_threaded && !_emitLib) emitCHeap(fnsOut);
         for (u32 i = (u32)0; _cAdapterOut != (Array*)0 && i < _cAdapterOut.count(); i = i + (u32)1)
             fnsOut.append((String*)_cAdapterOut.get(i));
         if (_needsItab) emitItabHelper(fnsOut);
@@ -1392,7 +1430,7 @@ class Wasm32
             }
         }
         if (_needsARC) _needsAlloc = true;
-        if (_cObjs != (Array*)0 && !_threaded) _needsAlloc = true;    // C's allocator (emitCHeap)
+        if (_cObjs != (Array*)0 && !_threaded && !_emitLib) _needsAlloc = true;    // C's allocator (emitCHeap)
         // An app that links libraries carries the ONE runtime for every
         // module — emit and export the whole family (decision 3).
         if (_linkLibs) {
@@ -2524,12 +2562,20 @@ class Wasm32
                 addr = (Number*)_symAddr.get((Hashable*)op.name());
                 if (addr == 0 && _cSynth != (Map*)0) addr = (Number*)_cSynth.get((Hashable*)op.name());
                 if (addr != 0) {
-                    out.appendFormat("    i32.const %lu ;; &%s\n", addr.asU32(), op.name().cString());
+                    if (_emitLib)
+                        out.appendFormat("    global.get $__memory_base\n    i32.const %lu\n    i32.add ;; &%s\n",
+                                         addr.asU32(), op.name().cString());
+                    else
+                        out.appendFormat("    i32.const %lu ;; &%s\n", addr.asU32(), op.name().cString());
                     return;
                 }
                 Number* fi = (Number*)_fnTableIndex.get((Hashable*)op.name());
                 if (fi != 0) {
-                    out.appendFormat("    i32.const %lu ;; table:%s\n", fi.asU32(), op.name().cString());
+                    if (_emitLib)
+                        out.appendFormat("    global.get $__table_base\n    i32.const %lu\n    i32.add ;; table:%s\n",
+                                         fi.asU32(), op.name().cString());
+                    else
+                        out.appendFormat("    i32.const %lu ;; table:%s\n", fi.asU32(), op.name().cString());
                     return;
                 }
                 cObjFail(String.withFormat("the address of '%s', which nothing in the program defines", op.name().cString()));
