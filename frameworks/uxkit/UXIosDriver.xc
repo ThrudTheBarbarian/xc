@@ -186,6 +186,7 @@ void ux_ios_textview_focus(i32 handle, i32 node);
 void ux_ios_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, i32 sel, i32 size, i32 mono);
 void ux_ios_update_field(i32 handle, i32 node);
 void ux_ios_set_sensitive(i32 handle, i32 node, i32 on);
+void ux_ios_set_control_text(i32 handle, i32 node, u8* text);
 void ux_ios_popup_add_item(i32 handle, i32 node, u8* title);
 void ux_ios_popup_select(i32 handle, i32 node, i32 i);
 void ux_ios_set_entry(pointer fn);
@@ -1626,6 +1627,13 @@ class UXIosDriver : Object<UXViewDriver>
         if (kind == (i32)UXKindField && sfld != (UXTextField*)0)
             {
             ux_ios_set_sensitive(handle, i, sfld.sensitive ? (i32)1 : (i32)0);
+            }
+        // a label's or button's text as it is now: setTitle after the control was made reached only
+        // the toolkit's tree, so the screen (and a snapshot) kept the first text
+        UXControl* tctl = (UXControl* ?)(Object*)peer;
+        if ((kind == (i32)UXKindLabel || kind == (i32)UXKindButton) && tctl != (UXControl*)0 && tctl.title != (u8*)0)
+            {
+            ux_ios_set_control_text(handle, i, tctl.title);
             }
         Object* o = (Object*)peer;
         if (o == (Object*)0)

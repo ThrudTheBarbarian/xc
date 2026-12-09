@@ -777,6 +777,51 @@ void ux_ios_make_label(int handle, int node, int x, int y, int w, int h, const c
     [gWin[handle] addSubview:l];
     gCtl[handle][node] = l;
     }
+/* A label's or button's text as the toolkit has it now (UXControl.setTitle after the control was made),
+ * set only when it differs. */
+void ux_ios_set_control_text(int handle, int node, const char* text)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || !gCtl[handle][node] || !text)
+        return;
+    NSString* s = [NSString stringWithUTF8String:text];
+    if (!s)
+        return;
+    UIView* v = gCtl[handle][node];
+    if ([v isKindOfClass:[UILabel class]])
+        {
+        UILabel* l = (UILabel*)v;
+        if (![l.text isEqualToString:s])
+            l.text = s;
+        }
+    else if ([v isKindOfClass:[UIButton class]])
+        {
+        UIButton* b = (UIButton*)v;
+        if (@available(iOS 15.0, *))
+            {
+            if (b.configuration && ![b.configuration.title isEqualToString:s])
+                {
+                UIButtonConfiguration* cfg = b.configuration;
+                cfg.title = s;
+                b.configuration = cfg;
+                }
+            }
+        if (![[b titleForState:UIControlStateNormal] isEqualToString:s])
+            [b setTitle:s forState:UIControlStateNormal];
+        }
+    }
+/* For tests: a label's or button's text as UIKit has it. */
+int ux_ios_test_control_text(int handle, int node, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || !gCtl[handle][node])
+        return 0;
+    UIView* v = gCtl[handle][node];
+    NSString* s = [v isKindOfClass:[UILabel class]] ? ((UILabel*)v).text
+                  : [v isKindOfClass:[UIButton class]] ? [(UIButton*)v titleForState:UIControlStateNormal] : nil;
+    snprintf(out, (size_t)cap, "%s", s ? s.UTF8String : "");
+    return 1;
+    }
 /* A label's wrapping and text style (UXLabel.setWraps / setTextStyle, UX_TEXT_*: 0 body, 1 title, 2
  * headline, 3 caption): as many lines as it needs, word-wrapped, or one cut with "..."; the system's
  * font for title, headline and caption (Dynamic Type's), and body as UXKit labels have always been.
