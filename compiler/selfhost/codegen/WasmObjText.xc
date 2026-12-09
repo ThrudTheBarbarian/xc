@@ -39,6 +39,11 @@ class WasmObjResolver
             return (u32)0;
         return ((WasmObjSeg*)o.segs().get(s.seg)).offset + s.off;
         }
+    // A thread-local's offset in the thread's TLS block (#1235).
+    u32 tlsOffset(WasmObj* o, u32 sym)
+        {
+        return (u32)0;
+        }
     String* globalName(WasmObj* o, u32 sym)
         {
         return String.withFormat("$%s", o.symName((WasmObjSym*)o.syms().get(sym)).cString());
@@ -88,7 +93,9 @@ class WasmObjText
             u32 key = b;
             if (b == (u32)$FC)
                 key = (u32)$FC00 | (extra & (u32)$FF);
-            else if (b == (u32)$FD || b == (u32)$FE)
+            else if (b == (u32)$FE)
+                key = (u32)$FE00 | (extra & (u32)$FF);
+            else if (b == (u32)$FD)
                 continue;
             // Two spellings of one opcode: keep the shorter, then the first
             // in order, so the text does not depend on the map's order.
@@ -439,6 +446,8 @@ class WasmObjText
                         return true;
                         }
                     }
+                else if (r.type == (u32)WOBJ_R_MEMORY_ADDR_TLS_SLEB)
+                    v = (i64)(_r.tlsOffset(_o, r.index) + (u32)r.addend);
                 else
                     return fail("an i32.const with an unexpected relocation");
                 }
@@ -472,6 +481,16 @@ class WasmObjText
         u32 key = op;
         if (op == (u32)$FC)
             key = (u32)$FC00 | uleb();
+        else if (op == (u32)$FE)
+            {
+            key = (u32)$FE00 | uleb();
+            if (key == (u32)$FE03)
+                {
+                u8At();     // atomic.fence: its order byte, 0
+                out.appendCString("    atomic.fence\n");
+                return true;
+                }
+            }
         String* nm = (String*)_names.get((Hashable*)Number.withU32(key));
         if (nm == (String*)0)
             return fail(String.withFormat("an instruction the assembler has no name for (0x%x)", key).cString());

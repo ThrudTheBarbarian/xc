@@ -699,6 +699,7 @@ class WasmBuf
         buildOpsI64();
         buildOpsFp();
         buildOpsMvpRest();
+        buildOpsAtomics();
         buildOpsConv();
         buildOpsSimd();
         }
@@ -796,6 +797,79 @@ class WasmBuf
     // rounding, min/max/copysign, the trapping conversions, memory.size and
     // memory.grow (named here for the decoder; written above, with their
     // memory's index).
+    // The threads proposal's atomic instructions (0xFE), each with its
+    // natural alignment: wasi-libc's threads build has all of them (C in a
+    // threaded wasm32 program, #1235).
+    void buildOpsAtomics(void)
+        {
+        op("memory.atomic.notify", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$00 | ((u32)2 << (u32)8));
+        op("memory.atomic.wait32", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$01 | ((u32)2 << (u32)8));
+        op("memory.atomic.wait64", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$02 | ((u32)3 << (u32)8));
+        op("i32.atomic.load", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$10 | ((u32)2 << (u32)8));
+        op("i64.atomic.load", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$11 | ((u32)3 << (u32)8));
+        op("i32.atomic.load8_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$12 | ((u32)0 << (u32)8));
+        op("i32.atomic.load16_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$13 | ((u32)1 << (u32)8));
+        op("i64.atomic.load8_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$14 | ((u32)0 << (u32)8));
+        op("i64.atomic.load16_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$15 | ((u32)1 << (u32)8));
+        op("i64.atomic.load32_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$16 | ((u32)2 << (u32)8));
+        op("i32.atomic.store", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$17 | ((u32)2 << (u32)8));
+        op("i64.atomic.store", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$18 | ((u32)3 << (u32)8));
+        op("i32.atomic.store8", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$19 | ((u32)0 << (u32)8));
+        op("i32.atomic.store16", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$1A | ((u32)1 << (u32)8));
+        op("i64.atomic.store8", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$1B | ((u32)0 << (u32)8));
+        op("i64.atomic.store16", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$1C | ((u32)1 << (u32)8));
+        op("i64.atomic.store32", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$1D | ((u32)2 << (u32)8));
+        op("i32.atomic.rmw.add", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$1E | ((u32)2 << (u32)8));
+        op("i64.atomic.rmw.add", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$1F | ((u32)3 << (u32)8));
+        op("i32.atomic.rmw8.add_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$20 | ((u32)0 << (u32)8));
+        op("i32.atomic.rmw16.add_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$21 | ((u32)1 << (u32)8));
+        op("i64.atomic.rmw8.add_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$22 | ((u32)0 << (u32)8));
+        op("i64.atomic.rmw16.add_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$23 | ((u32)1 << (u32)8));
+        op("i64.atomic.rmw32.add_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$24 | ((u32)2 << (u32)8));
+        op("i32.atomic.rmw.sub", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$25 | ((u32)2 << (u32)8));
+        op("i64.atomic.rmw.sub", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$26 | ((u32)3 << (u32)8));
+        op("i32.atomic.rmw8.sub_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$27 | ((u32)0 << (u32)8));
+        op("i32.atomic.rmw16.sub_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$28 | ((u32)1 << (u32)8));
+        op("i64.atomic.rmw8.sub_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$29 | ((u32)0 << (u32)8));
+        op("i64.atomic.rmw16.sub_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$2A | ((u32)1 << (u32)8));
+        op("i64.atomic.rmw32.sub_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$2B | ((u32)2 << (u32)8));
+        op("i32.atomic.rmw.and", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$2C | ((u32)2 << (u32)8));
+        op("i64.atomic.rmw.and", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$2D | ((u32)3 << (u32)8));
+        op("i32.atomic.rmw8.and_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$2E | ((u32)0 << (u32)8));
+        op("i32.atomic.rmw16.and_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$2F | ((u32)1 << (u32)8));
+        op("i64.atomic.rmw8.and_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$30 | ((u32)0 << (u32)8));
+        op("i64.atomic.rmw16.and_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$31 | ((u32)1 << (u32)8));
+        op("i64.atomic.rmw32.and_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$32 | ((u32)2 << (u32)8));
+        op("i32.atomic.rmw.or", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$33 | ((u32)2 << (u32)8));
+        op("i64.atomic.rmw.or", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$34 | ((u32)3 << (u32)8));
+        op("i32.atomic.rmw8.or_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$35 | ((u32)0 << (u32)8));
+        op("i32.atomic.rmw16.or_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$36 | ((u32)1 << (u32)8));
+        op("i64.atomic.rmw8.or_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$37 | ((u32)0 << (u32)8));
+        op("i64.atomic.rmw16.or_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$38 | ((u32)1 << (u32)8));
+        op("i64.atomic.rmw32.or_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$39 | ((u32)2 << (u32)8));
+        op("i32.atomic.rmw.xor", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$3A | ((u32)2 << (u32)8));
+        op("i64.atomic.rmw.xor", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$3B | ((u32)3 << (u32)8));
+        op("i32.atomic.rmw8.xor_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$3C | ((u32)0 << (u32)8));
+        op("i32.atomic.rmw16.xor_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$3D | ((u32)1 << (u32)8));
+        op("i64.atomic.rmw8.xor_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$3E | ((u32)0 << (u32)8));
+        op("i64.atomic.rmw16.xor_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$3F | ((u32)1 << (u32)8));
+        op("i64.atomic.rmw32.xor_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$40 | ((u32)2 << (u32)8));
+        op("i32.atomic.rmw.xchg", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$41 | ((u32)2 << (u32)8));
+        op("i64.atomic.rmw.xchg", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$42 | ((u32)3 << (u32)8));
+        op("i32.atomic.rmw8.xchg_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$43 | ((u32)0 << (u32)8));
+        op("i32.atomic.rmw16.xchg_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$44 | ((u32)1 << (u32)8));
+        op("i64.atomic.rmw8.xchg_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$45 | ((u32)0 << (u32)8));
+        op("i64.atomic.rmw16.xchg_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$46 | ((u32)1 << (u32)8));
+        op("i64.atomic.rmw32.xchg_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$47 | ((u32)2 << (u32)8));
+        op("i32.atomic.rmw.cmpxchg", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$48 | ((u32)2 << (u32)8));
+        op("i64.atomic.rmw.cmpxchg", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$49 | ((u32)3 << (u32)8));
+        op("i32.atomic.rmw8.cmpxchg_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$4A | ((u32)0 << (u32)8));
+        op("i32.atomic.rmw16.cmpxchg_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$4B | ((u32)1 << (u32)8));
+        op("i64.atomic.rmw8.cmpxchg_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$4C | ((u32)0 << (u32)8));
+        op("i64.atomic.rmw16.cmpxchg_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$4D | ((u32)1 << (u32)8));
+        op("i64.atomic.rmw32.cmpxchg_u", (u32)$FE, (u32)WIMM_MEMPAIR, (u32)$4E | ((u32)2 << (u32)8));
+        }
+
     void buildOpsMvpRest(void)
         {
         op("memory.size", (u32)$3F, (u32)WIMM_NONE, (u32)0);

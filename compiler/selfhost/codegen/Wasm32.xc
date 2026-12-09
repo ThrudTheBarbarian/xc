@@ -193,7 +193,11 @@ class Wasm32CObj : WasmObjResolver
     }
     String* globalName(WasmObj* ob, u32 sym)
     {
-        String* nm = ob.symName((WasmObjSym*)ob.syms().get(sym));
+        WasmObjSym* gs = (WasmObjSym*)ob.syms().get(sym);
+        // A global the object defines: its own, named for this object.
+        if (gs.defined() && gs.index >= ob.importGlobals())
+            return String.withFormat("$wobj%u$g%u", k, gs.index - ob.importGlobals());
+        String* nm = ob.symName(gs);
         // C's stack pointer is xc's: one shadow stack.
         if (nm.equals(String.withCString("__stack_pointer")))
             return String.withCString("$__sp");
@@ -667,6 +671,22 @@ class Wasm32
                 if (!im.field.equals(nm))
                     _importField.set((Hashable*)nm, (Object*)im.field);
                 _importSigs.set((Hashable*)nm, (Object*)tx.signature((WasmObjType*)o.types().get(im.type)).trimmed());
+            }
+        }
+    }
+
+    // The globals C objects define, each named for its object.
+    void cObjGlobals(String* out)
+    {
+        for (u32 ci = (u32)0; _cObjs != (Array*)0 && ci < _cObjs.count(); ci = ci + (u32)1) {
+            Wasm32CObj* c = (Wasm32CObj*)_cObjs.get(ci);
+            for (u32 i = (u32)0; i < c.o.globals().count(); i = i + (u32)1) {
+                WasmObjGlobal* g = (WasmObjGlobal*)c.o.globals().get(i);
+                string vt = WasmObjText.valName(g.type);
+                if (g.mutable)
+                    out.appendFormat("  (global $wobj%u$g%u (mut %s) (%s.const %lld))\n", c.k, i, vt, vt, g.init);
+                else
+                    out.appendFormat("  (global $wobj%u$g%u %s (%s.const %lld))\n", c.k, i, vt, vt, g.init);
             }
         }
     }
@@ -1333,6 +1353,7 @@ class Wasm32
             out.appendFormat("  (import \"env\" \"memory\" (memory %lu %lu shared))\n",
                              _heapBase / (u32)$10000 + (u32)16, (u32)16384);
         emitHeader(out);
+        cObjGlobals(out);
         if (_threaded) {
             // Passive data, copied in once by the first instance.
             String* initFn = String.withCString("  (func $__xt_init_memory (export \"__xt_init_memory\")\n");

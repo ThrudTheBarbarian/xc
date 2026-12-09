@@ -42,6 +42,14 @@ class WasmObjImport
     u32 type;        // a function's type index
     }
 
+// A global the object defines: its value type, mutability and initial value.
+class WasmObjGlobal
+    {
+    u32 type;
+    bool mutable;
+    i64 init;
+    }
+
 // A defined function: its type, and its body's bytes [start, end) in the
 // object, from the first local declaration to the closing `end`.
 class WasmObjFunc
@@ -137,6 +145,27 @@ class WasmObj
     String* why(void) { return _why; }
     Array* types(void) { return _types; }
     Array* imports(void) { return _imports; }
+    Array* _globals;     // WasmObjGlobal@: the object's own globals, after the imported ones
+    Array* globals(void) { if (_globals == (Array*)0) _globals = new Array(); return _globals; }
+
+    // The global section: each global's type, mutability and constant
+    // initial value (wasi-libc's threads build has one, #1235).
+    void readGlobals(void)
+        {
+        u32 c = uleb();
+        for (u32 i = (u32)0; i < c && _why == (String*)0; i = i + (u32)1)
+            {
+            WasmObjGlobal* g = new WasmObjGlobal();
+            g.type = u8At();
+            g.mutable = u8At() != (u32)0;
+            u32 op = u8At();
+            if (op == (u32)$41) g.init = sleb();
+            else if (op == (u32)$42) g.init = sleb();
+            else { fail("a global whose initial value is not a constant"); return; }
+            if (u8At() != (u32)$0B) { fail("a global's initial value runs on"); return; }
+            globals().add((Object*)g);
+            }
+        }
     u32 importFuncs(void) { return _importFuncs; }
     u32 importGlobals(void) { return _importGlobals; }
     Array* funcs(void) { return _funcs; }
@@ -312,7 +341,7 @@ class WasmObj
             else if (id == (u32)9)
                 readElems();
             else if (id == (u32)6)
-                return fail("a global of the object's own");
+                readGlobals();
             _pos = end;
             }
         if (_why != (String*)0)
@@ -544,13 +573,26 @@ class WasmObj
             r.type = u8At();
             r.at = base + uleb();
             r.index = uleb();
-            if (r.type == (u32)WOBJ_R_MEMORY_ADDR_LEB || r.type == (u32)WOBJ_R_MEMORY_ADDR_SLEB
-                || r.type == (u32)WOBJ_R_MEMORY_ADDR_I32 || r.type == (u32)WOBJ_R_FUNCTION_OFFSET_I32
-                || r.type == (u32)WOBJ_R_SECTION_OFFSET_I32)
+            if (WasmObj.hasAddend(r.type))
                 r.addend = sleb();
             _relocAt.set((Hashable*)Number.withU32(r.at), (Object*)r);
             _dataRelocs.add((Object*)r);
             }
+        }
+
+    // Whether a relocation of `type` has an addend (LLVM's relocTypeHasAddend):
+    // the memory addresses, relative and TLS ones included, and the
+    // function and section offsets. A type missing here misreads every entry
+    // after it (a TLS address in wasi-libc's threads build, #1235).
+    static bool hasAddend(u32 type)
+        {
+        return type == (u32)3 || type == (u32)4 || type == (u32)5            // MEMORY_ADDR_LEB, _SLEB, _I32
+            || type == (u32)8 || type == (u32)9                              // FUNCTION_OFFSET_I32, SECTION_OFFSET_I32
+            || type == (u32)11                                               // MEMORY_ADDR_REL_SLEB
+            || type == (u32)14 || type == (u32)15 || type == (u32)16         // MEMORY_ADDR_LEB64, _SLEB64, _I64
+            || type == (u32)17                                               // MEMORY_ADDR_REL_SLEB64
+            || type == (u32)21 || type == (u32)22                            // MEMORY_ADDR_TLS_SLEB, FUNCTION_OFFSET_I64
+            || type == (u32)23 || type == (u32)25;                           // MEMORY_ADDR_LOCREL_I32, MEMORY_ADDR_TLS_SLEB64
         }
 
     // A symbol's name, or for an import named by its import, the import's field.
