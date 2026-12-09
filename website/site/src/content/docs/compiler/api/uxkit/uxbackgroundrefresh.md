@@ -34,13 +34,21 @@ UXBackgroundRefresh.start((u8*)"com.example.mail.fetch", 15 * 60, &self.fetch);
 | Others | not yet: `start` returns `0` |
 
 On iOS the app's `Info.plist` must name the identifier, and list `fetch` as a
-background mode:
+background mode. With `xcc --emit-app`, put the two keys in a fragment and
+merge it into the generated `Info.plist`:
 
 ```xml
-<key>BGTaskSchedulerPermittedIdentifiers</key>
-<array><string>com.example.mail.fetch</string></array>
-<key>UIBackgroundModes</key>
-<array><string>fetch</string></array>
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>BGTaskSchedulerPermittedIdentifiers</key>
+  <array><string>com.example.mail.fetch</string></array>
+  <key>UIBackgroundModes</key>
+  <array><string>fetch</string></array>
+</dict></plist>
+```
+
+```sh
+xcc -A ios app.xc --emit-app --bundle-id com.example.mail --plist-merge fetch.plist -o Mail
 ```
 
 Call `start` while the app launches: iOS only runs a task registered then.

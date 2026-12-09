@@ -14,32 +14,25 @@ echo "== ios-bgrefresh: building the shim + the test for ios-sim =="
 xcrun -sdk iphonesimulator clang -target arm64-apple-ios15.0-simulator -fobjc-arc -fno-objc-msgsend-selector-stubs \
     -c "$here/libUXIos.m" -o "$work/libUXIos.o"
 # One in-house link: the ObjC shell object merges in, the frameworks and
-# libobjc bind through the SDK's .tbd stubs. No clang link, no stopgap —
-# compiler bugs 138/140 (uxkit 027/028/029) closed 2026-09-04.
-"$xcc" -A ios-sim -I "$here" "$here/test_ios_bgrefresh.xc" -Xlinker "$work/libUXIos.o" \
-    -lobjc -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics \
-    -o "$work/UXIosBgRefresh" -q
-
-echo "== ios-bgrefresh: bundling + launching =="
-APP="$work/UXIosBgRefresh.app"; mkdir "$APP"
-cp "$work/UXIosBgRefresh" "$APP/"
-cat > "$APP/Info.plist" <<'PLIST'
+# libobjc bind through the SDK's .tbd stubs.
+# The app bundle is xcc's (--emit-app): its Info.plist generated, the background task's identifier and
+# the fetch mode merged in.
+cat > "$work/bgtask.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>com.compile-xc.ios-bgrefresh</string>
-  <key>CFBundleExecutable</key><string>UXIosBgRefresh</string>
-  <key>CFBundleName</key><string>UXIosBgRefresh</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>UILaunchScreen</key><dict/>
   <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>org.compile-xc.uxkit.test.fetch</string></array>
   <key>UIBackgroundModes</key><array><string>fetch</string></array>
 </dict>
 </plist>
 PLIST
+echo "== ios-bgrefresh: bundling (xcc --emit-app) + launching =="
+"$xcc" -A ios-sim -I "$here" "$here/test_ios_bgrefresh.xc" -Xlinker "$work/libUXIos.o" \
+    -lobjc -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics \
+    --emit-app --bundle-id com.compile-xc.ios-bgrefresh --plist-merge "$work/bgtask.plist" \
+    -o "$work/UXIosBgRefresh" -q
+APP="$work/UXIosBgRefresh.app"
 
 UDID=$(xcrun simctl list devices available | grep -m1 "iPhone 16 Pro (" | grep -oE "[0-9A-F-]{36}")
 [ -n "$UDID" ] || UDID=$(xcrun simctl list devices available | grep -m1 "iPhone" | grep -oE "[0-9A-F-]{36}")

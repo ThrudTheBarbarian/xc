@@ -27,7 +27,7 @@ UXNotifier.setBadge(unread);
 
 | Backend | Notifications | Badge |
 |---|---|---|
-| macOS | the notification centre; the app must be a bundle with an identifier | the Dock tile |
+| macOS | the notification centre; the app must be a bundle with an identifier (`xcc --emit-app --bundle-id <id>`) | the Dock tile |
 | iOS | the notification centre | the home-screen icon |
 | Web | the browser's notifications; the user allows them for the site | an installed web app's badge |
 | Android | the status bar, on a channel named after the app; the app's manifest must declare `POST_NOTIFICATIONS` (`xcc --emit-apk --uses-permission POST_NOTIFICATIONS`) | none: Android shows its own dot |

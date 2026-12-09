@@ -71,22 +71,12 @@ $(BUILD)/web/$(NAME).wasm: $(SRC) index.html
 	rm -f $(@D)/$(NAME).html    # xcc's console page; index.html is the app's
 
 # iOS: an app bundle, which is a folder: the program, an Info.plist and
-# libUXKit.dylib.
+# libUXKit.dylib.  xcc makes the bundle and its Info.plist (--emit-app).
 $(BUILD)/ios/$(NAME).app/$(NAME): $(SRC)
-	@mkdir -p $(@D)
-	$(XCC) -A $(IOS) $(OPT) $(FLAGS) -o $@ $<
+	@mkdir -p $(BUILD)/ios
+	$(XCC) -A $(IOS) $(OPT) $(FLAGS) --emit-app --bundle-id org.compile-xc.$(NAME) \
+	    -o $(BUILD)/ios/$(NAME) $<
 	cp $(UXKIT)/$(IOS)/libUXKit.dylib $(@D)/
-	printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
-	  '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
-	  '<plist version="1.0"><dict>' \
-	  '  <key>CFBundleIdentifier</key><string>org.compile-xc.$(NAME)</string>' \
-	  '  <key>CFBundleExecutable</key><string>$(NAME)</string>' \
-	  '  <key>CFBundleName</key><string>$(NAME)</string>' \
-	  '  <key>CFBundlePackageType</key><string>APPL</string>' \
-	  '  <key>CFBundleShortVersionString</key><string>1.0</string>' \
-	  '  <key>CFBundleVersion</key><string>1</string>' \
-	  '  <key>UILaunchScreen</key><dict/>' \
-	  '</dict></plist>' > $(@D)/Info.plist
 
 # Android: the APK carries UXKit's two libraries and its Java shim; the shim
 # is the activity the system starts, and it loads the program.
