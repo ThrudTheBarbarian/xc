@@ -282,6 +282,22 @@ static uint64_t rawSizeOf(NSData* d)
         }
     BOOL hasInit = ctors.length > 0;
     uint16_t nsect = hasInit ? 3 : 2;
+    // More than 65535 relocations in one section: the count field holds
+    // $FFFF, the section is flagged IMAGE_SCN_LNK_NRELOC_OVFL, and a first
+    // record carries the real count, itself included (#1209).
+    NSMutableData* (^ovfl)(NSMutableData*, uint32_t) = ^NSMutableData*(NSMutableData* rel, uint32_t n) {
+      if (n <= 0xFFFF)
+          return rel;
+      NSMutableData* o = [NSMutableData data];
+      p32(o, n + 1);
+      p32(o, 0);
+      p16(o, 0);
+      [o appendData:rel];
+      return o;
+    };
+    textRel = ovfl(textRel, nTextRel);
+    dataRel = ovfl(dataRel, nDataRel);
+    initRel = ovfl(initRel, nInitRel);
 
     uint64_t off = 20 + nsect * PE_SECT_HDR_SIZE;
     uint64_t textOff = off;
@@ -319,6 +335,11 @@ static uint64_t rawSizeOf(NSData* d)
           p32(out, (uint32_t)(sz ? raw : 0));
           p32(out, (uint32_t)(nrel ? rel : 0));
           p32(out, 0 /*Linenumbers*/);
+          if (nrel > 0xFFFF)
+              {
+              chars |= 0x01000000; // IMAGE_SCN_LNK_NRELOC_OVFL
+              nrel = 0xFFFF;
+              }
           p16(out, (uint16_t)nrel);
           p16(out, 0);
           p32(out, chars);
@@ -459,7 +480,18 @@ static uint64_t rawSizeOf(NSData* d)
             if (digits && strOff + v < d.length)
                 sname = [NSString stringWithUTF8String:(const char*)(b + strOff + v)] ?: sname;
             }
-        [secs addObject:@{@"name" : sname, @"size" : @(r32(s + 16)), @"raw" : @(r32(s + 20)), @"rel" : @(r32(s + 24)), @"nrel" : @(r16(s + 32)), @"chars" : @(r32(s + 36))}];
+        uint32_t relOff = r32(s + 24), nrel = r16(s + 32), chars = r32(s + 36);
+        // IMAGE_SCN_LNK_NRELOC_OVFL: the first record's VirtualAddress is
+        // the real count, that record included (#1209).
+        if ((chars & 0x01000000) && nrel == 0xFFFF && relOff + 10 <= d.length)
+            {
+            uint32_t real = r32(relOff);
+            if (real == 0)
+                return nil;
+            nrel = real - 1;
+            relOff += 10;
+            }
+        [secs addObject:@{@"name" : sname, @"size" : @(r32(s + 16)), @"raw" : @(r32(s + 20)), @"rel" : @(relOff), @"nrel" : @(nrel), @"chars" : @(chars)}];
         }
     // Sections a real toolchain's objects carry that this linker must NOT take.
     // Measured across mingw's libmingwex.a + libmsvcrt.a: every SECREL

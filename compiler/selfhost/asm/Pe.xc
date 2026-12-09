@@ -495,6 +495,16 @@ class Pe
             nsect = nsect + (u32)2;
         if (hasInit)
             nsect = nsect + (u32)1;
+        // More than 65535 relocations in one section (a large program's
+        // .text): the count field holds $FFFF, the section is flagged
+        // IMAGE_SCN_LNK_NRELOC_OVFL, and a first relocation record carries the
+        // real count, itself included (#1209). The count was truncated to 16
+        // bits, and the link left the rest of the references unpatched.
+        textRel = Pe.relOverflow(textRel, nTextRel);
+        dataRel = Pe.relOverflow(dataRel, nDataRel);
+        pRel = Pe.relOverflow(pRel, nPRel);
+        xRel = Pe.relOverflow(xRel, nXRel);
+        initRel = Pe.relOverflow(initRel, nInitRel);
         u32 off = (u32)20 + nsect * (u32)PE_SECT_HDR_SIZE;
         u32 textOff = off;
         off = off + mtext.length();
@@ -605,8 +615,25 @@ class Pe
         into.appendByte((u8)(type & (u32)$FF));
         into.appendByte((u8)((type >> (u32)8) & (u32)$FF));
         }
+    // A section's relocations with the overflow record in front when there
+    // are more than a 16-bit count holds (see sectHdr).
+    static Data* relOverflow(Data* rel, u32 n)
+        {
+        if (n <= (u32)$FFFF)
+            return rel;
+        Data* out = new Data();
+        Pe.rel(out, n + (u32)1, (u32)0, (u32)0);
+        for (u32 i = (u32)0; i < rel.length(); i = i + (u32)1)
+            out.appendByte(rel.byteAt(i));
+        return out;
+        }
     static void sectHdr(Pe* w, String* nm, u32 sz, u32 raw, u32 rl, u32 nrel, u32 chars)
         {
+        if (nrel > (u32)$FFFF)
+            {
+            chars = chars | (u32)$01000000; // IMAGE_SCN_LNK_NRELOC_OVFL
+            nrel = (u32)$FFFF;
+            }
         for (u32 b = (u32)0; b < (u32)8; b = b + (u32)1)
             w.p8(b < nm.byteLength() ? (u32)nm.byteAt(b) : (u32)0);
         w.p32((u32)0);

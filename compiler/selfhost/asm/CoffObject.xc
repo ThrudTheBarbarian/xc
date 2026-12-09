@@ -301,12 +301,24 @@ bool gCoffKeepUnwind;
             {
             u32 s = (u32)20 + i * (u32)COFF_SECT_HDR_SIZE;
             CoffSection* sec = new CoffSection();
+            u32 relOff = CoffObject._rd32(d, s + (u32)24);
+            u32 nrel = CoffObject._rd16(d, s + (u32)32);
+            u32 chars = CoffObject._rd32(d, s + (u32)36);
+            // IMAGE_SCN_LNK_NRELOC_OVFL: more than 65535 relocations. The
+            // count field holds $FFFF and the first record's VirtualAddress
+            // the real count, that record included (#1209).
+            if ((chars & (u32)$01000000) != (u32)0 && nrel == (u32)$FFFF && relOff + (u32)10 <= d.length())
+                {
+                u32 real = CoffObject._rd32(d, relOff);
+                if (real == (u32)0)
+                    return o;
+                nrel = real - (u32)1;
+                relOff = relOff + (u32)10;
+                }
             sec.set(CoffObject._sectionName(d, s, strOff),
                     CoffObject._rd32(d, s + (u32)16),
                     CoffObject._rd32(d, s + (u32)20),
-                    CoffObject._rd32(d, s + (u32)24),
-                    CoffObject._rd16(d, s + (u32)32),
-                    CoffObject._rd32(d, s + (u32)36));
+                    relOff, nrel, chars);
             o._sections.add((Object*)sec);
             }
         if (!o._blobs())
