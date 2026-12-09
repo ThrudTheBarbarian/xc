@@ -76,6 +76,7 @@
               ? canvas.transferControlToOffscreen() : null;
     const url = (document.currentScript && document.currentScript.src) || "__BASE__.js";
     const worker = new Worker(url);
+    let fsPagePort = null;
     // An error inside the worker, on the page's console.
     worker.onerror = (e) => console.error(`xcc: ${e.message || e}`);
     worker.onmessage = (m) => {
@@ -95,6 +96,10 @@
         return;
       }
       if (d.xccPool !== undefined) { startPool(d.xccPool); return; }
+      // The file-system worker's port (#1170): a pool thread's call wakes it
+      // through the page, which never waits.
+      if (d.xccFsPort !== undefined) { fsPagePort = d.xccFsPort; return; }
+      if (d.xccFsWake !== undefined) { if (fsPagePort) fsPagePort.postMessage(0); return; }
       if (d.xccExit) console.warn(`main() returned ${d.xccExit}`);
     };
     // A threaded program's pool (the worker side explains why it is the
@@ -107,7 +112,7 @@
         const w = new Worker(url);
         w.onerror = worker.onerror;
         w.onmessage = worker.onmessage;
-        w.postMessage({ xccThread: { module: p.module, memory: p.memory, queue: p.queue }, env: p.env });
+        w.postMessage({ xccThread: { module: p.module, memory: p.memory, queue: p.queue, fs: p.fs }, env: p.env });
       };
       for (let k = 0; k < p.want; k++) add();
       setInterval(() => {
@@ -173,7 +178,10 @@
   // Read a NUL-terminated string out of linear memory; copy one in.
   const mem8 = () => new Uint8Array(XCC.memory.buffer);
   const cdec = new TextDecoder();
-  const cstr = (p) => { const m = mem8(); let e = p; while (m[e]) e++; return cdec.decode(m.subarray(p, e)); };
+  // A threaded program's memory is shared, which TextDecoder will not read
+  // from: a copy, then.
+  const cdecode = (v) => cdec.decode(typeof SharedArrayBuffer !== "undefined" && v.buffer instanceof SharedArrayBuffer ? v.slice() : v);
+  const cstr = (p) => { const m = mem8(); let e = p; while (m[e]) e++; return cdecode(m.subarray(p, e)); };
   const xccEnvValue = (k) => {
     const e = isNode ? process.env : (globalThis.xccEnv || cfg.env || {});
     const v = e[k];
@@ -298,11 +306,11 @@
     // The environment (Platform.env): Node's, or in a browser the page's
     // globalThis.xccEnv. The value's UTF-8 length, then its bytes.
     _xt_env_len: (p, n) => {
-      const v = xccEnvValue(cdec.decode(mem8().subarray(p, p + n)));
+      const v = xccEnvValue(cdecode(mem8().subarray(p, p + n)));
       return v === undefined ? 0 : new TextEncoder().encode(v).length;
     },
     _xt_env_copy: (p, n, dst) => {
-      const v = xccEnvValue(cdec.decode(mem8().subarray(p, p + n)));
+      const v = xccEnvValue(cdecode(mem8().subarray(p, p + n)));
       if (v !== undefined) mem8().set(new TextEncoder().encode(v), dst);
     },
     // clock 0 is CLOCK_REALTIME (Date.xc: the wall clock, from the page's time origin); any other the
@@ -825,7 +833,7 @@
     }
     let k = gpuKernels.get(src);
     if (k === undefined) {
-      const text = cdec.decode(mem8().subarray(src, src + n));
+      const text = cdecode(mem8().subarray(src, src + n));
       const code = text.slice(text.indexOf("\n") + 1);
       const module = dev.createShaderModule({ code });
       const info = await module.getCompilationInfo();
@@ -943,20 +951,20 @@
         if (flags & 4) f |= fs.constants.O_CREAT;
         if ((flags & 4) && (flags & 8)) f |= fs.constants.O_EXCL;
         if (flags & 16) f |= fs.constants.O_TRUNC;
-        const h = fsNext++;
-        fsHandles.set(h, { path: p, h: fs.openSync(at(p), f, 0o644) });
-        return h;
+        // The handle is the descriptor plus one: descriptors are the
+        // process's, so a program's threads (worker_threads) share them.
+        return fs.openSync(at(p), f, 0o644) + 1;
       }),
-      readAt: (h, view, off) => wrap(() => fs.readSync(fsHandles.get(h).h, view, 0, view.length, off)),
+      readAt: (h, view, off) => wrap(() => fs.readSync(h - 1, view, 0, view.length, off)),
       writeAt: (h, view, off) => wrap(() => {
         let done = 0;
-        while (done < view.length) done += fs.writeSync(fsHandles.get(h).h, view, done, view.length - done, off + done);
+        while (done < view.length) done += fs.writeSync(h - 1, view, done, view.length - done, off + done);
         return done;
       }),
-      size: (h) => wrap(() => fs.fstatSync(fsHandles.get(h).h).size),
-      truncate: (h, n) => wrap(() => { fs.ftruncateSync(fsHandles.get(h).h, n); return 0; }),
-      sync: (h) => wrap(() => { fs.fsyncSync(fsHandles.get(h).h); return 0; }),
-      close: (h) => { const o = fsHandles.get(h); fsHandles.delete(h); if (o) { try { fs.closeSync(o.h); } catch (e) {} } },
+      size: (h) => wrap(() => fs.fstatSync(h - 1).size),
+      truncate: (h, n) => wrap(() => { fs.ftruncateSync(h - 1, n); return 0; }),
+      sync: (h) => wrap(() => { fs.fsyncSync(h - 1); return 0; }),
+      close: (h) => { if (h > 0) { try { fs.closeSync(h - 1); } catch (e) {} } },
       remove: (p) => wrap(() => { const q = at(p); if (fs.lstatSync(q).isDirectory()) fs.rmdirSync(q); else fs.unlinkSync(q); return 0; }),
       move: (a, b) => wrap(() => { fs.renameSync(at(a), at(b)); return 0; }),
       mkdir: (p) => wrap(() => { fs.mkdirSync(at(p), { recursive: true }); return 0; }),
@@ -1066,7 +1074,7 @@
     const dec = new TextDecoder(), enc = new TextEncoder();
     // Copied out: the browser's file calls take no view of shared memory.
     const str = (at, n) => dec.decode(data.slice(at, at + n));
-    fsServe.port.onmessage = async () => {
+    const serveOne = async () => {
       const op = ctl[1], a = ctl[2], b = ctl[3], o = f64[0];
       let r = -FE_OTHER;
       try {
@@ -1101,26 +1109,39 @@
       Atomics.store(ctl, 0, 2);
       Atomics.notify(ctl, 0);
     };
+    fsServe.port.onmessage = serveOne;
+    if (fsServe.pagePort) fsServe.pagePort.onmessage = serveOne;
     fsServe.port.postMessage("ready");
     return;
   }
   // The module's worker side: used where the module runs in a worker with
   // shared memory and no JSPI (or the page asked, xccConfig.fsWorker). The
   // page's own thread cannot wait, and keeps answering FILE_ERR_ACCESS.
-  const fsRemote = isWorker && !threadBoot && typeof SharedArrayBuffer !== "undefined"
-                && globalThis.crossOriginIsolated !== false && (!fsJspi || fsForce);
-  if (fsRemote) {
+  // A thread of a threaded program shares the main instance's blocks (they
+  // come with its boot) and wakes the worker through the page.
+  const fsMain = isWorker && !threadBoot && typeof SharedArrayBuffer !== "undefined"
+              && globalThis.crossOriginIsolated !== false && (!fsJspi || fsForce);
+  const fsRemote = fsMain || !!(isWorker && threadBoot && threadBoot.fs);
+  let fsBlocks = null;
+  // The main instance starts the worker once the module is compiled, and
+  // only for a module that calls the file layer (fsStart, below).
+  const fsStart = async () => {
     const ctlSab = new SharedArrayBuffer(80), dataSab = new SharedArrayBuffer(FS_CHUNK);
-    const ctl = new Int32Array(ctlSab), f64 = new Float64Array(ctlSab, 64, 2), data = new Uint8Array(dataSab);
-    const ch = new MessageChannel();
+    const ch = new MessageChannel(), pch = new MessageChannel();
     const fw = new Worker(self.location.href);
     fw.onerror = (e) => console.error(`xcc: the file-system worker: ${e.message || e}`);
     await new Promise((res) => {
       ch.port2.onmessage = () => res();
-      fw.postMessage({ xccFs: { ctl: ctlSab, data: dataSab, port: ch.port1 } }, [ch.port1]);
+      fw.postMessage({ xccFs: { ctl: ctlSab, data: dataSab, port: ch.port1, pagePort: pch.port1 } }, [ch.port1, pch.port1]);
     });
     ch.port2.onmessage = null;
-    const port = ch.port2;
+    // The page holds the other port, for the program's threads.
+    self.postMessage({ xccFsPort: pch.port2 }, [pch.port2]);
+    fsBlocks = { ctl: ctlSab, data: dataSab };
+    fsLayer = fsRemoteLayer(ctlSab, dataSab, () => ch.port2.postMessage(0));
+  };
+  const fsRemoteLayer = (ctlSab, dataSab, wake) => {
+    const ctl = new Int32Array(ctlSab), f64 = new Float64Array(ctlSab, 64, 2), data = new Uint8Array(dataSab);
     const enc = new TextEncoder(), dec = new TextDecoder();
     // One call: fill (under the lock) puts its paths or data in the data
     // block and answers [a, b], or null when they do not fit; after reads
@@ -1135,7 +1156,7 @@
         }
         ctl[1] = op; ctl[2] = a; ctl[3] = b; f64[0] = o;
         Atomics.store(ctl, 0, 1);
-        port.postMessage(0);
+        wake();
         while (Atomics.load(ctl, 0) === 1) Atomics.wait(ctl, 0, 1);
         const r = f64[1];
         return after ? after(r) : r;
@@ -1151,7 +1172,7 @@
       data.set(b);
       return [b.length];
     };
-    fsLayer = {
+    return {
       open: (p, flags) => call(1, 0, flags, 0, path1(p)),
       readAt: (h, view, off) => {
         let done = 0;
@@ -1188,7 +1209,9 @@
       mkdir: (p) => call(10, 0, 0, 0, path1(p)),
       list: (p) => call(11, 0, 0, 0, path1(p), (r) => r < 0 ? r : JSON.parse(dec.decode(data.slice(0, r)))),
     };
-  }
+  };
+  if (fsRemote && !fsMain)
+    fsLayer = fsRemoteLayer(threadBoot.fs.ctl, threadBoot.fs.data, () => self.postMessage({ xccFsWake: 1 }));
   // The module's side: paths are C strings, views are wasm memory, offsets f64.
   // list writes "<kind byte><name>\0" for each entry at buf, and answers the
   // bytes written (cap too small: -FILE_ERR_INVALID).
@@ -1231,7 +1254,7 @@
   const wasiErr = (r) => [0, 44, 20, 10, 51, 2, 28, 29][-r] || 29;   // FILE_ERR_ -> ENOENT EEXIST EBUSY ENOSPC EACCES EINVAL EIO
   const wasiFd = new Map();        // fd -> { h, pos, append }
   let wasiNextFd = 4;
-  const wasiPath = (p, n) => "/" + cdec.decode(mem8().subarray(p, p + n));
+  const wasiPath = (p, n) => "/" + cdecode(mem8().subarray(p, p + n));
   const wasiIov = (iovs, n, f) => {
     const dv = new DataView(XCC.memory.buffer);
     let total = 0;
@@ -1448,6 +1471,9 @@
     return 32;
   };
   const wasmModule = threadBoot ? threadBoot.module : await WebAssembly.compile(bytes);
+  if (fsMain && WebAssembly.Module.imports(wasmModule).some((m) => m.module === "xcfs"
+                || (m.module === "wasi_snapshot_preview1" && m.name === "path_open")))
+    await fsStart();
   const threaded = WebAssembly.Module.imports(wasmModule).some((i) => i.module === "env" && i.kind === "memory");
   if (threaded && !isNode && !isWorker) {
     // The page: a threaded main must be able to block, so it runs in a Worker,
@@ -1478,7 +1504,7 @@
     let e = p;
     while (m[e]) e++;
     const out = {};
-    for (const d of cdec.decode(m.subarray(p, e)).split(";")) {
+    for (const d of cdecode(m.subarray(p, e)).split(";")) {
       const [name, params] = d.split(":");
       out[name] = params;
     }
@@ -1606,11 +1632,11 @@
   };
   imports.xcplugin = Object.assign({
     _xt_plugin_cache_put: (up, un, p, n) => {
-      const u = cdec.decode(mem8().subarray(up, up + un));
+      const u = cdecode(mem8().subarray(up, up + un));
       cachePut(u, mem8().slice(p, p + n)).catch(() => {});
     },
     _xt_plugin_cache_get: (tok, up, un) => {
-      const u = cdec.decode(mem8().subarray(up, up + un));
+      const u = cdecode(mem8().subarray(up, up + un));
       const ex = XCC.instance.exports;
       cacheGet(u).catch(() => null).then((b) => {
         if (!b) { ex._xt_plugin_cached(tok, 0, 0); return; }
@@ -1621,10 +1647,10 @@
     },
     _xt_plugin_trust_len: () => new TextEncoder().encode(trustRead()).length,
     _xt_plugin_trust_copy: (dst) => mem8().set(new TextEncoder().encode(trustRead()), dst),
-    _xt_plugin_trust_set: (p, n) => trustWrite(cdec.decode(mem8().subarray(p, p + n))),
+    _xt_plugin_trust_set: (p, n) => trustWrite(cdecode(mem8().subarray(p, p + n))),
     // P.bind(t) in this program: t is a plugin's handle (Plugin.table).
     _xt_proto_bind: (p, n, h) => {
-      const ns = cdec.decode(mem8().subarray(p, p + n));
+      const ns = cdecode(mem8().subarray(p, p + n));
       if (!h) { delete protoSlots[ns]; return; }
       const P = plugins[h];
       const shape = P && shapeOf(P.inst, () => P.inst.exports.memory, ns);
@@ -1806,7 +1832,7 @@
       const want = (globalThis.xccConfig && globalThis.xccConfig.threadPool) ||
                    Math.max(4, Math.min(16, navigator.hardwareConcurrency || 4));
       self.postMessage({ xccPool: { module: wasmModule, memory: sharedMemory, queue: poolQ.buffer, want,
-                                    env: globalThis.xccEnv || null } });
+                                    fs: fsBlocks, env: globalThis.xccEnv || null } });
     }
   }
   let dcur = order.length ? instance.exports.__data_end.value : 0;

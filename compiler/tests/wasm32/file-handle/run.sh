@@ -27,6 +27,9 @@ mkdir -p "$L/site" "$L/cwd"
 "$XC" -q -O2 -A wasm32 -H . -o "$L/site/pt.wasm" tests/wasm32/file-handle/page_thread.xc > "$L/b2" 2>&1 || { fail "wasm32: build (page thread)"; head -3 "$L/b2"; }
 "$XC" -q -O2 -A wasm32 -H . -o "$L/site/big.wasm" tests/wasm32/file-handle/big.xc > "$L/b3" 2>&1 || { fail "wasm32: build (big)"; head -3 "$L/b3"; }
 BIG="wrote 3149827, read 3149827, size 3149834, differing 0"
+"$XC" -q -O2 -A wasm32 -H . -o "$L/site/th.wasm" tests/wasm32/file-handle/threads.xc > "$L/b4" 2>&1 || { fail "wasm32: build (threads)"; head -3 "$L/b4"; }
+TH="thread read 9, through main's handle 4; main read back 10: from main!"
+[ "$(cd "$L/cwd" && timeout 30 "$NODE" "$L/site/th.js" 2>&1)" = "$TH" ] && pass "node (threads)" || fail "node (threads)"
 (cd "$L/cwd" && timeout 30 "$NODE" "$L/site/fh.js" > "$L/node.out" 2>&1)
 [ "$(cd "$L/cwd" && timeout 30 "$NODE" "$L/site/big.js" 2>&1)" = "$BIG" ] && pass "node (3 MiB)" || fail "node (3 MiB)"
 diff -q "$L/node.out" "$E" > /dev/null && pass node || { fail node; diff "$L/node.out" "$E" | head -5; }
@@ -45,6 +48,7 @@ HTML
     page worker.html 'globalThis.xccConfig = { runLoop: "worker" };'
     page fsworker.html 'globalThis.xccConfig = { runLoop: "worker", fsWorker: true };'
     page fsbig.html 'globalThis.xccConfig = { runLoop: "worker", fsWorker: true };' big.js
+    page fsth.html 'globalThis.xccConfig = { fsWorker: true };' th.js
     page main.html '' pt.js
     PORT=$((49200 + RANDOM % 300))
     python3 $T/serve.py $PORT 1 "$L/site" & SP=$!
@@ -60,6 +64,9 @@ HTML
     timeout 60 "$NODE" $T/cdp.js "http://127.0.0.1:$PORT/fsbig.html" 10 $DP > "$L/chrome-big" 2>&1
     grep -q "^OUT $BIG\$" "$L/chrome-big" && pass "chrome (file-system worker, 3 MiB in 1 MiB pieces)" \
         || { fail "chrome (file-system worker, 3 MiB)"; head -5 "$L/chrome-big"; }
+    timeout 60 "$NODE" $T/cdp.js "http://127.0.0.1:$PORT/fsth.html" 10 $DP > "$L/chrome-th" 2>&1
+    grep -q "^OUT $TH\$" "$L/chrome-th" && pass "chrome (file-system worker, a program's threads)" \
+        || { fail "chrome (file-system worker, threads)"; head -5 "$L/chrome-th"; }
     timeout 60 "$NODE" $T/cdp.js "http://127.0.0.1:$PORT/main.html" 3 $DP > "$L/chrome-main" 2>&1
     grep -q "^OUT open refused, error 5$" "$L/chrome-main" \
         && pass "chrome (page thread: no OPFS handles, FILE_ERR_ACCESS)" \
