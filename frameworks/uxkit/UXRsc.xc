@@ -1679,6 +1679,13 @@ class UXRsc
         i32 kind = (i32)v.kind();
         *w = o.w > (i32)0 ? o.w : (i32)100;
         *h = o.h > (i32)0 ? o.h : (i32)28;
+        // a disclosure is drawn: its triangle (18) and its label, measured here at the size it draws
+        if ((UXDisclosure* ?)(Object*)v != (UXDisclosure*)0)
+            {
+            *w = (text != (u8*)0 && text[0] != (u8)0 ? gDriver.textWidth(text, (i32)13) : (i32)0) + (i32)22;
+            *h = *h > (i32)20 ? *h : (i32)20;
+            return;
+            }
         if (kind == (i32)UXKindView || kind == (i32)UXKindBox)
             {
             return;
