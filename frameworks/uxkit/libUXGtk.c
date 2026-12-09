@@ -1788,7 +1788,17 @@ void ux_gtk_acc_announce(int handle, const char* text)
     int h = handle;
     if (h <= 0 || h >= UXGTK_MAXW || !gWin[h])
         for (h = 1; h < UXGTK_MAXW && !gWin[h]; h++) {}
-    if (h < UXGTK_MAXW && gWin[h])
+    if (h >= UXGTK_MAXW || !gWin[h])
+        return;
+    /* Only through a context that can announce: GTK calls the context's announce without checking it,
+     * and the contexts other than AT-SPI's (macOS's, the test one) leave it NULL -- a crash, not a no-op.
+     * Elsewhere the words are kept (above) but not spoken. */
+    GtkATContext* ctx = gtk_accessible_get_at_context(GTK_ACCESSIBLE(gWin[h]));
+    if (!ctx)
+        return;
+    int atspi = strcmp(G_OBJECT_TYPE_NAME(ctx), "GtkAtSpiContext") == 0;
+    g_object_unref(ctx);
+    if (atspi)
         gtk_accessible_announce(GTK_ACCESSIBLE(gWin[h]), text, GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
     }
 /* Read-backs for a gate, checked against the accessible object itself (GTK's test checks): 1 when a
