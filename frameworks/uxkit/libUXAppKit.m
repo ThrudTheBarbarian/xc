@@ -7574,6 +7574,8 @@ static void ak_forget_controls(int handle)
         g_field_buf[handle][n] = 0;
         g_field_cap[handle][n] = 0;
         g_accHid[handle][n] = 0;
+        g_ctlPushedSet[handle][n] = 0;
         }
     memset(g_tv_look[handle], 0, sizeof(g_tv_look[handle]));
+    memset(g_ctlPushed[handle], 0, sizeof(g_ctlPushed[handle]));
     }
