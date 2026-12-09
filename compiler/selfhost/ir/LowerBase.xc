@@ -2205,6 +2205,11 @@ class ClassInfo
             eops.add((Object*)IROperand.useVal(v));
             eops.add((Object*)IROperand.immI((i32)0, String.withCString("U16")));
             v = emit(String.withCString("AggExtract"), pv, eops);
+            // A widened function's word is tagged, (fn << 1) | 1 (#1249):
+            // the code address is that shifted back. A bound method's is its
+            // object, as it was.
+            if (tagsWidened())
+                v = untagWidenedWord(v);
             from = String.withCString("pointer");
             }
         // An INTEGER reaching a `^` is the null pair: `a = 0` clears both
@@ -4019,6 +4024,35 @@ class ClassInfo
         Array* tops = new Array();
         tops.add((Object*)IROperand.useVal(tg));
         return emit(String.withCString("IntToPtr"), ptrTo(String.withCString("Void")), tops);
+        }
+
+    // The code address in a `^`'s receiver word: shifted back when the word is
+    // a widened function's (bit 0 set), the word itself (an object) when not.
+    IRValue* untagWidenedWord(IRValue* w)
+        {
+        String* it = widenedIntIr();
+        String* pv = ptrTo(String.withCString("Void"));
+        Array* pops = new Array();
+        pops.add((Object*)IROperand.useVal(w));
+        IRValue* wint = emit(String.withCString("PtrToInt"), it, pops);
+        IRValue* one = constOfIr((i64)1, it);
+        IRValue* bit = emitBin(String.withCString("And"), it, wint, one);
+        IRValue* none = constOfIr((i64)0, it);
+        IRInsn* cmp = IRInsn.with(String.withCString("ICmp"));
+        cmp.setRes(new IRValue(String.withCString("Bool")));
+        cmp.setPred(String.withCString("NE"));
+        cmp.add(IROperand.useVal(bit));
+        cmp.add(IROperand.useVal(none));
+        _blk.add(cmp);
+        IRValue* sh = emitBin(String.withCString("LShr"), it, wint, one);
+        Array* tops = new Array();
+        tops.add((Object*)IROperand.useVal(sh));
+        IRValue* code = emit(String.withCString("IntToPtr"), pv, tops);
+        Array* sops = new Array();
+        sops.add((Object*)IROperand.useVal(cmp.res()));
+        sops.add((Object*)IROperand.useVal(code));
+        sops.add((Object*)IROperand.useVal(w));
+        return emit(String.withCString("Select"), pv, sops);
         }
 
     String* boundTrampoline(String* boundSpelling)
