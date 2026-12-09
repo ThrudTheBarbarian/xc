@@ -1926,6 +1926,31 @@ static NSString* normDwarfSectionName(const char* sect)
                 varargs = YES;
                 }
             }
+        // A function written in assembly has a subprogram DIE with no type
+        // and no parameters, which read as `void f(void)`: arm9's libc has
+        // memcpy, memchr, strcmp and strlen so, and a call with arguments
+        // was refused ("'memcpy' takes 0 arguments; 3 given"). Those take
+        // their C prototypes (string.h), parameter for parameter.
+        if (!die->hasType && ptypes.count == 0 && !varargs)
+            {
+            XTType* vp = XTType.pointerType;
+            XTType* cp = [XTPointerType pointerToType:XTType.u8Type];
+            XTType* sz = _elfClass == 2 || _ptrWidth == 8 ? XTType.u64Type : XTType.u32Type; // size_t
+            NSDictionary<NSString*, NSArray*>* proto = @{
+                @"memcpy" : @[ vp, @[ vp, vp, sz ] ],
+                @"memchr" : @[ vp, @[ vp, XTType.i32Type, sz ] ],
+                @"strcmp" : @[ XTType.i32Type, @[ cp, cp ] ],
+                @"strlen" : @[ sz, @[ cp ] ],
+            };
+            NSArray* p = proto[nm];
+            if (p)
+                {
+                ret = p[0];
+                [ptypes addObjectsFromArray:p[1]];
+                for (NSUInteger i = 0; i < ptypes.count; i++)
+                    [pnames addObject:@""];
+                }
+            }
         XTDwarfFunction* fn = [[XTDwarfFunction alloc] initWithName:nm
                                                          returnType:ret
                                                          paramTypes:ptypes
