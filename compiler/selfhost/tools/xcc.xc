@@ -105,6 +105,12 @@ bool gCSplitPair;
 // C++ files gives it to each of its xc files; by hand, `xcc -c
 // --shared-runtime x.xc` (2026-11-27).
 bool gXcSharedRuntime;
+// --closed-world (internal): -c of the one xc file of a several-source line
+// whose other files are C or C++ (#1118). Nothing else xc is in the link,
+// and C and C++ cannot subclass an xc class, so the object is numbered and
+// optimised as a whole program: a method nothing overrides takes no slot
+// and its calls are direct.
+bool gXcClosedWorld;
 bool gHalfXcArgs;       // the C path: xcc's half has a par block (--xc-* options, #148)
 // -c of a C file: cSplitLink makes one relocatable object, not a program.
 bool gCSplitRelocatable;
@@ -6416,8 +6422,10 @@ i32 multiSourceBuild(DriverOptions* d)
     // A line with C or C++ files: its xc files take the shared runtime too
     // (--shared-runtime), so the program has one runtime.
     bool anyC = false;
+    u32 xcFiles = (u32)0;
     for (u32 k = (u32)0; k < srcs.count(); k = k + (u32)1)
         if (Languages.forFile((String*)srcs.get(k)) != (LanguageRow*)0) anyC = true;
+        else xcFiles = xcFiles + (u32)1;
     for (u32 k = (u32)0; k < srcs.count(); k = k + (u32)1) {
         String* src = (String*)srcs.get(k);
         String* obj = (String*)0;
@@ -6447,6 +6455,10 @@ i32 multiSourceBuild(DriverOptions* d)
         argv.add((Object*)String.withCString("-c"));
         if (anyC && lr == (LanguageRow*)0)
             argv.add((Object*)String.withCString("--shared-runtime"));
+        // The line's only xc file, linked into a program here (not -c): it
+        // keeps the whole-program view (#1118).
+        if (anyC && lr == (LanguageRow*)0 && xcFiles == (u32)1 && !cOnly)
+            argv.add((Object*)String.withCString("--closed-world"));
         // win64 has no relocatable COFF link: a C/C++ file's two objects.
         if (!cOnly && isWin64(d))
             argv.add((Object*)String.withCString("--c-pair"));
@@ -6586,6 +6598,9 @@ void xccMain(void)
     // alike, so either copy serves both. As the reference.
     if (!d.compileOnly() && !d.emitLib() && linkJoinsXcObjects(d))
         d.fe().setLibraryBuild(true);
+    // The one xc file of a line with C or C++ files (#1118): a whole program.
+    if (gXcClosedWorld && d.compileOnly() && !d.emitLib())
+        d.fe().setLibraryBuild(false);
     checkCapabilities(d);
     // `--emit-lib` on a target with no library form is REFUSED, never run
     // down the executable path: a library that is silently not a library is
@@ -9549,6 +9564,7 @@ enum DriverOptionId = {
     doptDumpUsage,
     doptCPair,
     doptSharedRuntimeObject,
+    doptClosedWorld,
     doptWasmCObject
 };
 
@@ -9686,6 +9702,7 @@ Array* driverOptions(void)
     driverOption((u32)doptDumpUsage, (u32)doptkExact, "-du --dump-usage", (u32)0);
     driverOption((u32)doptCPair, (u32)doptkExact, "--c-pair", (u32)0);
     driverOption((u32)doptSharedRuntimeObject, (u32)doptkExact, "--shared-runtime", (u32)0);
+    driverOption((u32)doptClosedWorld, (u32)doptkExact, "--closed-world", (u32)0);
     driverOption((u32)doptWasmCObject, (u32)doptkExactValue, "--wasm-c-object", (u32)0);
     return gDriverOptions;
 }
@@ -10289,6 +10306,10 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
     }
     if (id == (u32)doptCPair) {
         gCSplitPair = true;
+        return (u32)1;
+    }
+    if (id == (u32)doptClosedWorld) {
+        gXcClosedWorld = true;
         return (u32)1;
     }
     if (id == (u32)doptSharedRuntimeObject) {
