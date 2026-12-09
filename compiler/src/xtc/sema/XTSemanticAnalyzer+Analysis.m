@@ -549,7 +549,7 @@
             NSArray<XTMethodDeclNode*>* group = mg[mname];
             if (group.count < 2)
                 continue;
-            NSMutableSet<NSString*>* seen = [NSMutableSet set];
+            NSMutableDictionary<NSString*, XTMethodDeclNode*>* seen = [NSMutableDictionary dictionary];
             for (XTMethodDeclNode* m in group)
                 {
                 NSMutableArray<XTType*>* paramTypes = [NSMutableArray array];
@@ -558,15 +558,20 @@
                 NSString* mangled = [XTLabelGenerator mangleName:m.methodName
                                                       paramTypes:paramTypes
                                                       returnType:m.returnTypes.firstObject];
-                if ([seen containsObject:mangled])
+                XTMethodDeclNode* first = seen[mangled];
+                if (first)
                     {
-                    [self.diagnostics emitError:[NSString stringWithFormat:@"Redefinition of '%@.%@' with same parameter types",
-                                                                           cls.className, m.methodName]
+                    // Both places, as a second class definition says (#1250).
+                    [self.diagnostics emitError:[NSString stringWithFormat:@"Redefinition of '%@.%@' with same parameter types "
+                                                                           @"(previously defined at %@:%lu)",
+                                                                           cls.className, m.methodName,
+                                                                           first.location.filename,
+                                                                           (unsigned long)first.location.line]
                                              at:m.location];
                     }
                 else
                     {
-                    [seen addObject:mangled];
+                    seen[mangled] = m;
                     }
                 m.mangledName = mangled;
                 }
