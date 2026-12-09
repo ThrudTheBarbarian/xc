@@ -161,6 +161,8 @@ void ux_gtk_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, 
 void ux_gtk_update_field(i32 handle, i32 node);
 void ux_gtk_popup_add_item(i32 handle, i32 node, u8* title);
 void ux_gtk_popup_select(i32 handle, i32 node, i32 i);
+void ux_gtk_popup_clear(i32 handle, i32 node);
+i32 ux_gtk_test_popup_count(i32 handle, i32 node);
 void ux_gtk_make_segmented(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 nseg);
 void ux_gtk_seg_set_label(i32 handle, i32 node, i32 seg, u8* label);
 void ux_gtk_seg_select(i32 handle, i32 node, i32 seg);
@@ -223,6 +225,7 @@ GKTree* gGtkDrawTree;
 
 // A native control was tapped: fire its neutral widget's action directly, by
 // (handle, node) — the mac driver's fire-by-peer pattern, verbatim.
+u32 gGtkPopupSig[262144]; // [handle*4096 + node] -> the items last given the native popup (nativeItemsSig)
 pointer gGtkCtlPeer[262144]; // [handle*4096 + node] (UX_MAXN in the shim) -> the control's neutral widget
 UXEvent* gGtkClickEvent;
 // A native value control moved: adopt the number into the peer, fire its
@@ -1629,6 +1632,16 @@ class UXGtkDriver : Object<UXViewDriver>
             UXPopUpButton* pb = (UXPopUpButton* ?)o;
             if (pb != (UXPopUpButton*)0)
                 {
+                // items added, removed or retitled since: given again
+                if (pb.nativeItemsSig() != gGtkPopupSig[handle * (i32)4096 + i])
+                    {
+                    ux_gtk_popup_clear(handle, i);
+                    for (i32 j = (i32)0; j < pb.nativeItemCount(); j = j + (i32)1)
+                        {
+                        ux_gtk_popup_add_item(handle, i, pb.nativeItemTitle(j));
+                        }
+                    gGtkPopupSig[handle * (i32)4096 + i] = pb.nativeItemsSig();
+                    }
                 ux_gtk_popup_select(handle, i, pb.nativeSelected());
                 }
             }
@@ -1954,6 +1967,7 @@ class UXGtkDriver : Object<UXViewDriver>
                         ux_gtk_popup_add_item(handle, i, pv.nativeItemTitle(j));
                         }
                     ux_gtk_popup_select(handle, i, pv.nativeSelected());
+                    gGtkPopupSig[handle * (i32)4096 + i] = pv.nativeItemsSig();
                     gGtkCtlPeer[handle * (i32)4096 + i] = n.peer;
                     }
                 }

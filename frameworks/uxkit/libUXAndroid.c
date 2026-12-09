@@ -69,7 +69,7 @@ static jmethodID gBtnInit, gBtnSetText, gLabelInit, gLabelSetText, gFrameInit,
     gSeekInit, gSeekSetMin, gSeekSetMax, gSeekSetProgress, gSeekListen,
     gProgInit, gProgSetMax, gProgSetProgress, gProgSetIndet,
     gSpinInit, gSpinSetAdapter, gSpinSetSel, gSpinListen,
-    gAdapterInit, gAdapterAdd,
+    gAdapterInit, gAdapterAdd, gAdapterClear, gAdapterCount,
     gEditInit, gEditSetText, gEditGetText, gEditWatch, gEditSetInputType,
     gCanvasDrawRect, gCanvasDrawText, gCanvasDrawPath, gCanvasInitBmp,
     gPaintInit, gPaintSetColor, gPaintSetTextSize, gPaintSetStyle,
@@ -858,6 +858,8 @@ int ux_and_boot(int *w, int *h) {
                                         "(Landroid/widget/AdapterView$OnItemSelectedListener;)V");
     gAdapterInit  = (*env)->GetMethodID(env, gAdapterCls, "<init>", "(Landroid/content/Context;I)V");
     gAdapterAdd   = (*env)->GetMethodID(env, gAdapterCls, "add", "(Ljava/lang/Object;)V");
+    gAdapterClear = (*env)->GetMethodID(env, gAdapterCls, "clear", "()V");
+    gAdapterCount = (*env)->GetMethodID(env, gAdapterCls, "getCount", "()I");
     gEditInit     = (*env)->GetMethodID(env, gEditCls, "<init>", "(Landroid/content/Context;)V");
     gEditSetText  = (*env)->GetMethodID(env, gEditCls, "setText", "(Ljava/lang/CharSequence;)V");
     gEditGetText  = (*env)->GetMethodID(env, gEditCls, "getText", "()Landroid/text/Editable;");
@@ -1858,6 +1860,17 @@ void ux_and_popup_add_item(int handle, int node, const char *title) {
     if (gSpinAdapter[handle][node])
         (*env)->CallVoidMethod(env, gSpinAdapter[handle][node], gAdapterAdd,
                                (*env)->NewStringUTF(env, title));
+}
+void ux_and_popup_clear(int handle, int node) {
+    JNIEnv *env = envNow();
+    if (gSpinAdapter[handle][node])
+        (*env)->CallVoidMethod(env, gSpinAdapter[handle][node], gAdapterClear);
+}
+/* For tests: a native popup's item count (-1: none at the node). */
+int ux_and_test_popup_count(int handle, int node) {
+    JNIEnv *env = envNow();
+    if (!gCtl[handle][node] || !gSpinAdapter[handle][node]) return -1;
+    return (*env)->CallIntMethod(env, gSpinAdapter[handle][node], gAdapterCount);
 }
 void ux_and_popup_select(int handle, int node, int i) {
     JNIEnv *env = envNow();

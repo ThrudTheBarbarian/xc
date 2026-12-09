@@ -88,6 +88,7 @@ struct W32Node
     // ── driver state ────────────────────────────────────────────────────────────
     i32 gW32Native;     // §10 native-object counter (live windows)
 pointer gW32Hwnds[64];
+u32 gW32PopupSig[262144]; // [handle*4096 + node] -> the items last given a native combo box (nativeItemsSig)
 i32 gW32SheetOf[64];    // a sheet's parent handle (UXWindow.openSheet), or 0  // i32 handle -> HWND (handles start at 1)
 // Tests only: a hook for the common dialogs (ChooseColor, ChooseFont, GetOpenFileName,
 // GetSaveFileName).  It sees the real dialog's messages first, so a gate can answer the dialog as a
@@ -5912,6 +5913,10 @@ class UXWin32Driver : Object<UXViewDriver>
                             w32Send(c, (u32)CB_ADDSTRING, (pointer)0, (u8*)pv.nativeItemTitle(j));
                             }
                         SendMessageA(c, (u32)CB_SETCURSEL, (pointer)pv.nativeSelected(), (pointer)0);
+                        if (i < (i32)4096)
+                            {
+                            gW32PopupSig[handle * (i32)4096 + i] = pv.nativeItemsSig();
+                            }
                         SetWindowLongPtrA(c, (i32)GWLP_USERDATA, (pointer)pv); // CBN_SELCHANGE -> the popup
                         t.nodes[i].ctrl = c;
                         w32Place(c, k, ax, ay, w, hh);
@@ -5919,6 +5924,16 @@ class UXWin32Driver : Object<UXViewDriver>
                     else
                         {
                         w32Place(t.nodes[i].ctrl, k, ax, ay, w, hh);
+                        // items added, removed or retitled since: given again
+                        if (i < (i32)4096 && pv.nativeItemsSig() != gW32PopupSig[handle * (i32)4096 + i])
+                            {
+                            SendMessageA(t.nodes[i].ctrl, (u32)CB_RESETCONTENT, (pointer)0, (pointer)0);
+                            for (i32 j = (i32)0; j < pv.nativeItemCount(); j = j + (i32)1)
+                                {
+                                w32Send(t.nodes[i].ctrl, (u32)CB_ADDSTRING, (pointer)0, (u8*)pv.nativeItemTitle(j));
+                                }
+                            gW32PopupSig[handle * (i32)4096 + i] = pv.nativeItemsSig();
+                            }
                         SendMessageA(t.nodes[i].ctrl, (u32)CB_SETCURSEL, (pointer)pv.nativeSelected(), (pointer)0);
                         }
                     }

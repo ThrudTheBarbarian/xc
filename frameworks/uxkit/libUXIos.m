@@ -1484,10 +1484,17 @@ static void popupRebuild(UIButton* b, int handle, int node, int selected)
             a.state = UIMenuElementStateOn;
         [actions addObject:a];
         }
+    /* UIKit throws when a button that selects from its menu is given an empty one: with no items (a
+     * popup cleared before it is filled again) the menu is only a menu */
+    BOOL any = actions.count > 0;
+    if (@available(iOS 15.0, *))
+        if (!any)
+            b.changesSelectionAsPrimaryAction = NO;
     b.menu = [UIMenu menuWithChildren:actions];
     b.showsMenuAsPrimaryAction = YES;
     if (@available(iOS 15.0, *))
-        b.changesSelectionAsPrimaryAction = YES;
+        if (any)
+            b.changesSelectionAsPrimaryAction = YES;
     if (selected >= 0 && selected < (int)items.count)
         [b setTitle:items[selected] forState:UIControlStateNormal];
     }
@@ -1511,6 +1518,17 @@ void ux_ios_popup_add_item(int handle, int node, const char* title)
     {
     [gPopupItems[handle * UXIOS_MAXN + node] addObject:[NSString stringWithUTF8String:title]];
     popupRebuild((UIButton*)gCtl[handle][node], handle, node, -1);
+    }
+void ux_ios_popup_clear(int handle, int node)
+    {
+    [gPopupItems[handle * UXIOS_MAXN + node] removeAllObjects];
+    popupRebuild((UIButton*)gCtl[handle][node], handle, node, -1);
+    }
+/* For tests: a native popup's item count (-1: none at the node). */
+int ux_ios_test_popup_count(int handle, int node)
+    {
+    NSMutableArray* items = gPopupItems[handle * UXIOS_MAXN + node];
+    return gCtl[handle][node] && items ? (int)[items count] : -1;
     }
 void ux_ios_popup_select(int handle, int node, int i)
     {

@@ -15,6 +15,7 @@
 #import "UXPopUpButton.xc"
 #import "UXGeometry.xc"
 extern i32 ux_gtk_test_native_value(i32 handle, i32 node);
+extern i32 ux_gtk_test_popup_count(i32 handle, i32 node);
 void ux_gtk_wait_allocated(i32 handle);
 
 i32 gFails;
@@ -105,5 +106,19 @@ void main(void)
     ck((u8*)"the app selecting an item selects it in the GtkDropDown", ux_gtk_test_native_value(h, (i32)pop.index) == (i32)2);
     ck((u8*)"...and none of those comes back as the user's: no action fired", gFired == (i32)0);
     ck((u8*)"...and the models are as the app left them", cb.isChecked() && sl.nativeValue() == (i32)70 && st.nativeValue() == (i32)4 && pop.nativeSelected() == (i32)2);
+    // the popup's items changed after it was first shown: all four of them in the GtkDropDown, then two
+    pop.addItem((u8*)"Four", (i32)4);
+    win.displayAll();
+    i32 n4 = ux_gtk_test_popup_count(h, (i32)pop.index);
+    pop.removeAllItems();
+    pop.addItem((u8*)"Never", (i32)0);
+    pop.addItem((u8*)"Always", (i32)1);
+    pop.selectItem((i32)1);
+    win.displayAll();
+    i32 n2 = ux_gtk_test_popup_count(h, (i32)pop.index);
+    Stdio.printf("  (native items: %d after adding one, %d after replacing them with two)\n", n4, n2);
+    ck((u8*)"items added, removed after the first display reach the GtkDropDown", n4 == (i32)4 && n2 == (i32)2 &&
+        ux_gtk_test_native_value(h, (i32)pop.index) == (i32)1);
+    ck((u8*)"...still without firing", gFired == (i32)0);
     Stdio.printf(gFails == (i32)0 ? "PASS: GTK's native controls follow their models, without firing\n" : "FAIL: %d\n", gFails);
     }

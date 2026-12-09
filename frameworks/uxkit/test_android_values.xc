@@ -17,6 +17,7 @@ extern void ux_and_quit(i32 rc);
 extern void ux_and_test_watchdog(i32 ms, i32 rc);
 extern void ux_and_test_call_later(pointer fn, i32 ms);
 extern i32 ux_and_test_native_value(i32 handle, i32 node);
+extern i32 ux_and_test_popup_count(i32 handle, i32 node);
 
 i32 gFails;
 void ck(u8* what, bool ok)
@@ -52,11 +53,26 @@ void finish(void)
     {
     ux_and_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
     }
+void itemsSettled(void)
+    {
+    i32 h = gWin.handle;
+    i32 n = ux_and_test_popup_count(h, (i32)gPop.index);
+    Stdio.printf("  (native items after replacing them with two: %d, selected %d)\n", n, ux_and_test_native_value(h, (i32)gPop.index));
+    ck((u8*)"items replaced after the first display reach the Spinner", n == (i32)2 && ux_and_test_native_value(h, (i32)gPop.index) == (i32)1);
+    ck((u8*)"...without a pick reported", gFired == (i32)0);
+    Stdio.printf(gFails == (i32)0 ? "PASS: Android's native controls follow their models\n" : "FAIL: %d\n", gFails);
+    ux_and_test_call_later((pointer)&finish, (i32)500);
+    }
 void settled(void)
     {
     ck((u8*)"...and the new selection is not reported back as a pick", gFired == (i32)0);
-    Stdio.printf(gFails == (i32)0 ? "PASS: Android's native controls follow their models\n" : "FAIL: %d\n", gFails);
-    ux_and_test_call_later((pointer)&finish, (i32)500);
+    // the popup's items changed after it was first shown
+    gPop.removeAllItems();
+    gPop.addItem((u8*)"Never", (i32)0);
+    gPop.addItem((u8*)"Always", (i32)1);
+    gPop.selectItem((i32)1);
+    gWin.displayAll();
+    ux_and_test_call_later((pointer)&itemsSettled, (i32)1200);
     }
 void changed(void)
     {

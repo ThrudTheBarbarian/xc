@@ -189,6 +189,8 @@ void ux_ios_set_sensitive(i32 handle, i32 node, i32 on);
 void ux_ios_set_control_text(i32 handle, i32 node, u8* text);
 void ux_ios_popup_add_item(i32 handle, i32 node, u8* title);
 void ux_ios_popup_select(i32 handle, i32 node, i32 i);
+void ux_ios_popup_clear(i32 handle, i32 node);
+i32 ux_ios_test_popup_count(i32 handle, i32 node);
 void ux_ios_set_entry(pointer fn);
 void ux_ios_set_turn_hook(pointer fn, i32 ms);
 void ux_ios_set_posted_hook(pointer fn);
@@ -475,6 +477,7 @@ void uxIosShellStart(void)
 // is new: its 0/1 lands in the peer UXCheckbox before the fire).
 // the selection each native popup shows, plus one (0: not pushed yet)
 i32 gIosPopupShown[65536];
+u32 gIosPopupSig[65536]; // [handle*1024 + node] -> the items last given the native popup (nativeItemsSig)
 void uxIosValueChanged(i32 handle, i32 node, i32 value)
     {
     if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)1024)
@@ -1691,6 +1694,17 @@ class UXIosDriver : Object<UXViewDriver>
         else if (kind == (i32)UXKindPopup)
             {
             UXPopUpButton* pb = (UXPopUpButton* ?)o;
+            // items added, removed or retitled since: given again (and the selection with them)
+            if (pb != (UXPopUpButton*)0 && pb.nativeItemsSig() != gIosPopupSig[handle * (i32)1024 + i])
+                {
+                ux_ios_popup_clear(handle, i);
+                for (i32 j = (i32)0; j < pb.nativeItemCount(); j = j + (i32)1)
+                    {
+                    ux_ios_popup_add_item(handle, i, pb.nativeItemTitle(j));
+                    }
+                gIosPopupSig[handle * (i32)1024 + i] = pb.nativeItemsSig();
+                gIosPopupShown[handle * (i32)1024 + i] = (i32)0;
+                }
             // only when it moved: selecting rebuilds the button's menu
             if (pb != (UXPopUpButton*)0 && gIosPopupShown[handle * (i32)1024 + i] != pb.nativeSelected() + (i32)1)
                 {
@@ -1970,6 +1984,7 @@ class UXIosDriver : Object<UXViewDriver>
                         ux_ios_popup_add_item(handle, i, pv.nativeItemTitle(j));
                         }
                     ux_ios_popup_select(handle, i, pv.nativeSelected());
+                    gIosPopupSig[handle * (i32)1024 + i] = pv.nativeItemsSig();
                     gIosCtlPeer[handle * (i32)1024 + i] = n.peer;
                     }
                 }

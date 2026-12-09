@@ -2253,7 +2253,25 @@ void ux_gtk_make_popup(int handle, int node, int x, int y, int w, int h)
     }
 void ux_gtk_popup_add_item(int handle, int node, const char* title)
     {
+    gValueMute = 1; /* a drop-down given its first item selects it: not the user's pick */
     gtk_string_list_append(gPopupItems[handle * UXGTK_MAXN + node], title);
+    gValueMute = 0;
+    }
+void ux_gtk_popup_clear(int handle, int node)
+    {
+    GtkStringList* sl = gPopupItems[handle * UXGTK_MAXN + node];
+    if (sl)
+        {
+        gValueMute = 1;
+        gtk_string_list_splice(sl, 0, g_list_model_get_n_items(G_LIST_MODEL(sl)), NULL);
+        gValueMute = 0;
+        }
+    }
+/* For tests: a native popup's item count (-1: none at the node). */
+int ux_gtk_test_popup_count(int handle, int node)
+    {
+    GtkStringList* sl = gPopupItems[handle * UXGTK_MAXN + node];
+    return gCtl[handle][node] && sl ? (int)g_list_model_get_n_items(G_LIST_MODEL(sl)) : -1;
     }
 void ux_gtk_popup_select(int handle, int node, int i)
     {

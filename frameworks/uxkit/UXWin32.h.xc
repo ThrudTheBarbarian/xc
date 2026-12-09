@@ -565,6 +565,8 @@ pointer GetFocus(void);
 // ComboBox (native popup): CBS_DROPDOWNLIST is a non-editable drop-down
 #define CBS_DROPDOWNLIST $0003
 #define CB_ADDSTRING $0143
+#define CB_RESETCONTENT $014B
+#define CB_GETCOUNT $0146
 #define CB_SETCURSEL $014E
 #define CB_GETCURSEL $0147
 #define CB_SETITEMHEIGHT $0153 // wParam -1: the closed selection field

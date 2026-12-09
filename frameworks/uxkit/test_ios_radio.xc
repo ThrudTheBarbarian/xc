@@ -3,7 +3,7 @@
 // checked here are that it is native, shows its selection, that a tap through UIKit's own
 // target-action selects it (the group clearing the other, natively too), and that after a native
 // control exists the app's changes to its model show in it -- a check box, a slider, a stepper and
-// a progress bar.
+// a progress bar; and a popup whose items change gets them in its native menu.
 #import <Stdio.xc>
 #import "UXIosDriver.xc"
 #import "UXApplication.xc"
@@ -13,10 +13,12 @@
 #import "UXSlider.xc"
 #import "UXStepper.xc"
 #import "UXProgressBar.xc"
+#import "UXPopUpButton.xc"
 #import "Progress.xc"
 #import "UXGeometry.xc"
 extern i32 ux_ios_test_radio_state(i32 handle, i32 node);
 extern i32 ux_ios_test_native_value(i32 handle, i32 node);
+extern i32 ux_ios_test_popup_count(i32 handle, i32 node);
 extern void ux_ios_post_click(i32 handle, i32 x, i32 y);
 extern void ux_ios_set_entry(pointer fn);
 extern void ux_ios_shell_run(void);
@@ -54,6 +56,7 @@ UXCheckbox* gCb;
 UXSlider* gSl;
 UXStepper* gSt;
 UXProgressBar* gPg;
+UXPopUpButton* gPop;
 Progress* gProg;
 Target* gT;
 UXRadioGroup* gGrp; // the buttons hold their group weakly
@@ -80,6 +83,17 @@ void after(void)
     ck((u8*)"the app setting the stepper sets the UIStepper", ux_ios_test_native_value(h, (i32)gSt.index) == (i32)4);
     ck((u8*)"progress advancing advances the UIProgressView", ux_ios_test_native_value(h, (i32)gPg.index) == (i32)750);
     ck((u8*)"the app selecting the first radio shows natively", ux_ios_test_radio_state(h, (i32)gA.index) == (i32)1 && ux_ios_test_radio_state(h, (i32)gB.index) == (i32)0);
+    // a popup's items changed after it was first shown: its native menu has the new ones
+    i32 n3 = ux_ios_test_popup_count(h, (i32)gPop.index);
+    gPop.removeAllItems();
+    gPop.addItem((u8*)"Never", (i32)0);
+    gPop.addItem((u8*)"Always", (i32)1);
+    gPop.selectItem((i32)1);
+    gWin.displayAll();
+    i32 n2 = ux_ios_test_popup_count(h, (i32)gPop.index);
+    Stdio.printf("  (popup's native items: %d, then %d)\n", n3, n2);
+    ck((u8*)"a popup's items replaced after the first display reach its native menu", n3 == (i32)3 && n2 == (i32)2);
+    ck((u8*)"...without firing", gFired == (i32)1);
     Stdio.printf(gFails == (i32)0 ? "PASS: iOS radio buttons are native, and native controls follow their models\n" : "FAIL: %d\n", gFails);
     ux_ios_test_call_later((pointer)&finish, (i32)300);
     }
@@ -135,6 +149,13 @@ void testBody(void)
     gPg = new UXProgressBar();
     gPg.setProgress(gProg);
     root.addSubview(gPg, UXGeom.make((i16)20, (i16)250, (i16)240, (i16)20));
+    gPop = new UXPopUpButton();
+    gPop.addItem((u8*)"One", (i32)1);
+    gPop.addItem((u8*)"Two", (i32)2);
+    gPop.addItem((u8*)"Three", (i32)3);
+    gPop.selectItem((i32)0);
+    gPop.setAction(&gT.picked);
+    root.addSubview(gPop, UXGeom.make((i16)20, (i16)290, (i16)200, (i16)32));
     gWin.displayAll();
     ux_ios_test_call_later((pointer)&checks, (i32)800);
     }

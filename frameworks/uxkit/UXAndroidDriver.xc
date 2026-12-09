@@ -130,6 +130,8 @@ void ux_and_set_progress(i32 handle, i32 node, i32 mille, i32 indeterminate);
 void ux_and_make_popup(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_and_popup_add_item(i32 handle, i32 node, u8* title);
 void ux_and_popup_select(i32 handle, i32 node, i32 i);
+void ux_and_popup_clear(i32 handle, i32 node);
+i32 ux_and_test_popup_count(i32 handle, i32 node);
 void ux_and_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf, i32 cap, i32 secure);
 // The native text view (UXTextView): UXTextEdit, a multi-line EditText of spans.
 void ux_and_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
@@ -455,6 +457,7 @@ void xgAndTableSelectSet(pointer tbl, i32* rows, i32 n)
     }
 // the selection each native popup shows, plus one (0: not pushed yet)
 i32 gAndPopupShown[65536];
+u32 gAndPopupSig[65536]; // [handle*1024 + node] -> the items last given the native popup (nativeItemsSig)
 void uxAndValueChanged(i32 handle, i32 node, i32 value)
     {
     if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)1024)
@@ -1724,6 +1727,17 @@ class UXAndroidDriver : Object<UXViewDriver>
                 else if (n.kind == (i32)UXKindPopup)
                     {
                     UXPopUpButton* pup = (UXPopUpButton* ?)(Object*)n.peer;
+                    // items added, removed or retitled since: given again (and the selection with them)
+                    if (pup != (UXPopUpButton*)0 && pup.nativeItemsSig() != gAndPopupSig[handle * (i32)1024 + i])
+                        {
+                        ux_and_popup_clear(handle, i);
+                        for (i32 j = (i32)0; j < pup.nativeItemCount(); j = j + (i32)1)
+                            {
+                            ux_and_popup_add_item(handle, i, pup.nativeItemTitle(j));
+                            }
+                        gAndPopupSig[handle * (i32)1024 + i] = pup.nativeItemsSig();
+                        gAndPopupShown[handle * (i32)1024 + i] = (i32)0;
+                        }
                     // only when it moved: a Spinner reports even a programmatic selection back
                     if (pup != (UXPopUpButton*)0 && gAndPopupShown[handle * (i32)1024 + i] != pup.nativeSelected() + (i32)1)
                         {
@@ -1810,6 +1824,7 @@ class UXAndroidDriver : Object<UXViewDriver>
                         }
                     ux_and_popup_select(handle, i, pv.nativeSelected());
                     gAndPopupShown[handle * (i32)1024 + i] = pv.nativeSelected() + (i32)1;
+                    gAndPopupSig[handle * (i32)1024 + i] = pv.nativeItemsSig();
                     gAndCtlPeer[handle * (i32)1024 + i] = n.peer;
                     }
                 }

@@ -52,6 +52,23 @@ class UXPopUpItem : Object
         {
         return self.titleAt(i);
         }
+    // the items as one number, for a native popup: they changed (added, removed, retitled) when it does
+    u32 nativeItemsSig(void)
+        {
+        u32 h = (u32)2166136261;
+        i32 n = self.count();
+        h = (h ^ (u32)n) * (u32)16777619;
+        for (i32 j = (i32)0; j < n; j = j + (i32)1)
+            {
+            u8* t = self.titleAt(j);
+            for (i32 k = (i32)0; t != (u8*)0 && t[k] != (u8)0; k = k + (i32)1)
+                {
+                h = (h ^ (u32)t[k]) * (u32)16777619;
+                }
+            h = (h ^ (u32)255) * (u32)16777619;
+            }
+        return h | (u32)1;
+        }
     i32 nativeSelected(void)
         {
         return selected;
