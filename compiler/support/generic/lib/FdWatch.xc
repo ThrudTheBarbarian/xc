@@ -361,7 +361,16 @@ class _FdPoller
                     if (_FdPoller._setHas(es, (u64)w._fd))
                         ready = ready | (u32)FD_ERROR;
                     if (ready != (u32)0)
-                        self._fire(w, ready, false);
+                        {
+                        // a socket closed under the watch can wake select as readable (Wine does): no
+                        // longer a socket, it is reported as closed, once, not as ready
+                        i32 type = (i32)0;
+                        i32 tl = (i32)4;
+                        if (getsockopt((u64)w._fd, (i32)0xFFFF, (i32)0x1008, (u8*)&type, &tl) != (i32)0)   // SOL_SOCKET, SO_TYPE
+                            self._fire(w, (u32)FD_ERROR, true);
+                        else
+                            self._fire(w, ready, false);
+                        }
                     }
                 }
 #else

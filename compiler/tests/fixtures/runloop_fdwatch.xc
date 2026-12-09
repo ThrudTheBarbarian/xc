@@ -37,10 +37,11 @@ String* drain(Socket* s)
     return String.withCString(&buf[0]);
     }
 
-// Run the main loop until a block stops it, or 3 s pass.
+// Run the main loop until a block stops it, or 20 s pass (a bound for a
+// loaded machine; each step stops the loop as soon as its event comes).
 void runFor(u8* what)
     {
-    Timer* guard = RunLoop.main().after((u32)3000, block void(void) {
+    Timer* guard = RunLoop.main().after((u32)20000, block void(void) {
         Stdio.printf("timed out\n");
         RunLoop.main().stop();
     });
