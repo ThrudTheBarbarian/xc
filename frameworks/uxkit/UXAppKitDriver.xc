@@ -165,6 +165,8 @@ void ux_ak_menu_add_item(pointer sub, u8* text, i32 tag, i32 checked, i32 disabl
 void ux_ak_menu_set_main(pointer bar);
 void ux_ak_menu_check(pointer bar, i32 tag, i32 on);
 void ux_ak_menu_enable(pointer bar, i32 tag, i32 on);
+void ux_ak_appearance_watch(pointer fn);
+i32 ux_ak_appearance_is_dark(void);
 void ux_ak_menu_role(pointer bar, i32 titleOrd, i32 tag, u8* role);
 i32 ux_ak_alert(i32 icon, u8* lines, u8* buttons, i32 defaultBtn);
 // Native controls (interactive): real NSButton/NSTextField subviews overlaying the shadow tree.
@@ -960,6 +962,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_set_camera_hook((pointer)&xgAkCameraEvent);
         ux_ak_notify_boot();
         ux_ak_set_bg_hook((pointer)&ux_bg_run);
+        ux_ak_appearance_watch((pointer)&uxAppearanceChanged); // light <-> dark: UXApplication.appearanceChanged
         ux_ak_set_table_swipe_hooks((pointer)&xgAKSwipeCount, (pointer)&xgAKSwipeTitle, (pointer)&xgAKSwipeColor, (pointer)&xgAKSwipeStyle,
                                     (pointer)&xgAKSwipeChose);
         ux_ak_set_outline_hooks((pointer)&xgAKOutlineChildren, (pointer)&xgAKOutlineChild,
@@ -1954,6 +1957,10 @@ class UXAppKitDriver : Object<UXViewDriver>
     // Native NSControls exist when the GUI is interactive OR the capture booth
     // asked for them (headless portraits) — ONE predicate for realize + draw,
     // so the two can never disagree about who paints a widget.
+    bool appearanceIsDark(void)
+        {
+        return ux_ak_appearance_is_dark() != (i32)0;
+        }
     i32 nativeUI(void)
         {
         return ux_ak_interactive() != (i32)0 || ux_ak_capture() != (i32)0 ? (i32)1 : (i32)0;

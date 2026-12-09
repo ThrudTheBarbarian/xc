@@ -310,14 +310,14 @@ class UXMenuItem : Object
             for (u16 i = (u16)0; i < n; i++)
                 {
                 UXMenu* m = (UXMenu* ?)menus.get(i);
-                if (m.role[0] != (u8)0)
+                if (m.role[0] != (u8)0 && role)
                     {
                     role(tree, (i32)i, (i32)-1, m.role);
                     }
                 for (u16 j = (u16)0; j < m.items.count(); j++)
                     {
                     UXMenuItem* it = (UXMenuItem* ?)m.items.get(j);
-                    if (it.role[0] != (u8)0 && !it.isSeparator)
+                    if (it.role[0] != (u8)0 && !it.isSeparator && role)
                         {
                         role(tree, (i32)i, (i32)j, it.role);
                         }

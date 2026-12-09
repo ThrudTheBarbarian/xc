@@ -114,7 +114,30 @@ void ux_ios_set_touch(void* fn)
     {
     gTouch = (ux_touch_fn)fn;
     }
+/* The appearance (UXApplication.isDarkAppearance): the window's trait collection; a drawing view hears
+ * when it changes (traitCollectionDidChange:) and tells the neutral layer. */
+static void (*g_appearance_fn)(void) = NULL;
+void ux_ios_appearance_watch(void* fn)
+    {
+    g_appearance_fn = (void (*)(void))fn;
+    }
+int ux_ios_appearance_is_dark(void)
+    {
+    UITraitCollection* t = gWindow ? gWindow.traitCollection : [UIScreen mainScreen].traitCollection;
+    return t.userInterfaceStyle == UIUserInterfaceStyleDark ? 1 : 0;
+    }
+/* For tests: the window's own style (0: the system's, 1: light, 2: dark); the system's is left alone. */
+void ux_ios_test_set_appearance(int mode)
+    {
+    gWindow.overrideUserInterfaceStyle = mode == 2 ? UIUserInterfaceStyleDark : mode == 1 ? UIUserInterfaceStyleLight : UIUserInterfaceStyleUnspecified;
+    }
 @implementation UXDrawView
+- (void)traitCollectionDidChange:(UITraitCollection*)previous
+    {
+    [super traitCollectionDidChange:previous];
+    if (g_appearance_fn && [self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous])
+        g_appearance_fn();
+    }
 - (void)touchPhase:(int)phase touches:(NSSet<UITouch*>*)touches
     {
     UITouch* t = touches.anyObject;

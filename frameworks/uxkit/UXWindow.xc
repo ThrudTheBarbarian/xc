@@ -21,6 +21,9 @@
 // the user resizes a window, for observers that are not the app delegate, which also gets
 // windowDidResize directly.
 #define UXWindowDidResizeNotification (u8*)"UXWindowDidResize"
+// Posted by the application when the system's appearance changes between light and dark; its object is
+// the application, its userInfo { "dark": true/false }.  Every window is redrawn after it.
+#define UXAppearanceDidChangeNotification (u8*)"UXAppearanceDidChange"
 
 // Diagnostics: how many objects the AES VISITED (called us for), vs how many we
 // actually drew.  The gap is the cost of the tree walk itself — GEM's draw_rec

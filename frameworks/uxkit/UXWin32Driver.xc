@@ -2585,6 +2585,12 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
             }
         return (pointer)0;
         }
+    // A system setting changed, told to every top-level window; one of them is the light/dark switch
+    // ("ImmersiveColorSet"), and UXApplication asks again and tells the app only if it changed.
+    if (msg == (u32)WM_SETTINGCHANGE)
+        {
+        uxAppearanceChanged();
+        }
     // NB: no PostQuitMessage on WM_DESTROY — that quit the whole app when ANY window closed (a secondary
     // window like the colour picker would terminate the program).  The app decides when to quit (last
     // window -> UXApplication.closeWindow -> stop), and windowDestroy posts the quit only when none remain.
@@ -3473,6 +3479,20 @@ class UXWin32Driver : Object<UXViewDriver>
         }
 
     // ---- boot ----------------------------------------------------------------
+    // Dark where the user chose dark for apps (Settings > Personalisation > Colours): AppsUseLightTheme
+    // 0 under HKCU's Themes\Personalize.  Light where the value is missing (before Windows 10 1809).
+    bool appearanceIsDark(void)
+        {
+        u32 v = (u32)1;
+        u32 size = (u32)4;
+        pointer hkcu = (pointer)(i64)(i32)$80000001; // HKEY_CURRENT_USER, sign-extended as Windows has it
+        if (RegGetValueA(hkcu, (u8*)"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", (u8*)"AppsUseLightTheme",
+                         (u32)RRF_RT_REG_DWORD, (pointer)0, (pointer)&v, (pointer)&size) != (i32)0)
+            {
+            return false;
+            }
+        return v == (u32)0;
+        }
     bool boot(i32* screenW, i32* screenH)
         {
         gW32Inst = GetModuleHandleA((pointer)0);

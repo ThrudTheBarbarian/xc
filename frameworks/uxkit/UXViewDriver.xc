@@ -241,6 +241,9 @@ protocol UXViewDriver
     // The smallest a window's content may be made by its user (0 x 0: no limit).  Optional: a
     // backend whose windows are not resized by hand (GEM's, a device's) leaves it out.
     optional void windowSetMinSize(i32 handle, i32 w, i32 h);
+    // Whether the system shows apps in its dark appearance.  Optional: a backend with no dark
+    // appearance (GEM) leaves it out and is light.  The driver calls uxAppearanceChanged when it changes.
+    optional bool appearanceIsDark(void);
     // Makes a built menu bar's item (itemOrd; -1: the menu itself) the platform's own of a kind
     // (UXMenuItem.setRole, UXMenu.setRole).  Optional: only a backend with such items has it.
     optional void menuRole(pointer menu, i32 titleOrd, i32 itemOrd, u8 * role);
@@ -840,6 +843,17 @@ protocol UXViewDriver
 // gGraphics/gTheme — the neutral layer reaches it without threading it through every call.
 // GEM is the only backend today, so there is exactly one; a host build sets its own here.
 UXViewDriver* gDriver;
+// The system's appearance (light or dark) changed: a driver calls uxAppearanceChanged from its
+// platform's own signal, and the application (UXApplication.appearanceChanged, which sets the hook)
+// asks the driver again and tells the app.
+callback gUXAppearanceHook void(void);
+void uxAppearanceChanged(void)
+    {
+    if (gUXAppearanceHook)
+        {
+        gUXAppearanceHook();
+        }
+    }
 // Added to every point trackDragStep reports, for the drag in progress: the scroll offset of the
 // natively scrolled document the press landed in (UXWindow.dispatchMouse), so a drag is measured in
 // the same coordinates as its press.  0 outside a drag, and for a press on anything unscrolled.

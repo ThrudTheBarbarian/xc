@@ -7117,6 +7117,41 @@ void ux_ak_wake_posted(void)
     });
     }
 
+/* ── the appearance (UXApplication.isDarkAppearance) ─────────────────────────
+ * NSApp's effectiveAppearance, which follows System Settings (or an appearance the app sets); KVO
+ * tells the neutral layer each time it changes, on the main thread, where AppKit changes it. */
+static void (*g_appearance_fn)(void) = NULL;
+@interface AKAppearanceWatch : NSObject
+@end
+@implementation AKAppearanceWatch
+- (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary*)change context:(void*)context
+    {
+    if (g_appearance_fn)
+        g_appearance_fn();
+    }
+@end
+static AKAppearanceWatch* g_appearance_watch = nil; // ARC-strong, for the app's life
+void ux_ak_appearance_watch(void* fn)
+    {
+    g_appearance_fn = (void (*)(void))fn;
+    if (!g_appearance_watch)
+        {
+        g_appearance_watch = [[AKAppearanceWatch alloc] init];
+        [NSApp addObserver:g_appearance_watch forKeyPath:@"effectiveAppearance" options:0 context:NULL];
+        }
+    }
+int ux_ak_appearance_is_dark(void)
+    {
+    NSAppearanceName n = [[NSApp effectiveAppearance] bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+    return [n isEqualToString:NSAppearanceNameDarkAqua] ? 1 : 0;
+    }
+/* For tests: this app's own appearance (0: the system's, 1: light, 2: dark), as NSApp.appearance sets
+ * it; the system's setting is left alone. */
+void ux_ak_test_set_appearance(int mode)
+    {
+    NSApp.appearance = mode == 0 ? nil : [NSAppearance appearanceNamed:(mode == 2 ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
+    }
+
 /* ── busy (UXApplication.beginBusy) ──────────────────────────────────────────
  * An NSProcessInfo activity while the app works for the user: App Nap leaves it alone however its
  * windows are placed, and the system may still sleep when idle.  Begun on the first beginBusy and

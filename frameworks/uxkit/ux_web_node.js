@@ -49,6 +49,8 @@ globalThis.xccImports = { env: {
   // ── boot / windows ──
   ux_boot: (pw, ph) => { wi32(pw, 640); wi32(ph, 400); return 1; },
   ux_web_alert_show: () => 0, // the rig answers alerts through _xt_req_block instead
+  // The appearance: UX_TEST_DARK=1 for dark (globalThis.uxTestDark, when a test sets it, wins).
+  ux_web_dark: () => (globalThis.uxTestDark !== undefined ? globalThis.uxTestDark : process.env.UX_TEST_DARK === '1' ? 1 : 0),
   // The system's languages: UX_TEST_LANGUAGES when a test sets it, else node's navigator.languages.
   ux_web_languages: (bp, cap) => {
     const l = process.env.UX_TEST_LANGUAGES || ((globalThis.navigator && navigator.languages) ? Array.from(navigator.languages).join(',') : '');

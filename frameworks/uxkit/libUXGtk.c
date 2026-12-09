@@ -163,6 +163,97 @@ static int gNextH = 1, gLive = 0;
 static cairo_t* gCr; /* the cairo of the draw in flight */
 
 /* ── boot / loop ─────────────────────────────────────────────────────────── */
+/* ---- the appearance (UXApplication.isDarkAppearance) ----------------------------------------------
+ * Dark where any of the desktop's signs says so: GTK_THEME naming a dark variant, GtkSettings'
+ * gtk-application-prefer-dark-theme, a theme whose name says dark (Adwaita-dark), or GNOME's
+ * org.gnome.desktop.interface color-scheme 'prefer-dark' (read only where that schema is installed:
+ * g_settings_new aborts on a missing one).  Each is watched, and a change tells the neutral layer. */
+static void (*g_appearance_fn)(void) = NULL;
+static GSettings* g_iface = NULL;
+static int g_iface_tried = 0;
+static int has_dark(const char* s)
+    {
+    if (!s)
+        return 0;
+    for (const char* p = s; *p; p++)
+        if ((p[0] | 32) == 'd' && (p[1] | 32) == 'a' && (p[2] | 32) == 'r' && (p[3] | 32) == 'k')
+            return 1;
+    return 0;
+    }
+static GSettings* gnome_iface(void)
+    {
+    if (!g_iface_tried)
+        {
+        g_iface_tried = 1;
+        GSettingsSchemaSource* src = g_settings_schema_source_get_default();
+        GSettingsSchema* sc = src ? g_settings_schema_source_lookup(src, "org.gnome.desktop.interface", TRUE) : NULL;
+        if (sc)
+            {
+            if (g_settings_schema_has_key(sc, "color-scheme"))
+                g_iface = g_settings_new("org.gnome.desktop.interface");
+            g_settings_schema_unref(sc);
+            }
+        }
+    return g_iface;
+    }
+int ux_gtk_appearance_is_dark(void)
+    {
+    if (has_dark(getenv("GTK_THEME")))
+        return 1;
+    GtkSettings* st = gtk_settings_get_default();
+    if (st)
+        {
+        gboolean prefer = FALSE;
+        char* name = NULL;
+        g_object_get(st, "gtk-application-prefer-dark-theme", &prefer, "gtk-theme-name", &name, NULL);
+        int dark = prefer || has_dark(name);
+        g_free(name);
+        if (dark)
+            return 1;
+        }
+    GSettings* g = gnome_iface();
+    if (g)
+        {
+        char* cs = g_settings_get_string(g, "color-scheme");
+        int dark = cs && strcmp(cs, "prefer-dark") == 0;
+        g_free(cs);
+        if (dark)
+            return 1;
+        }
+    return 0;
+    }
+static void appearance_notify(GObject* o, GParamSpec* p, gpointer d)
+    {
+    if (g_appearance_fn)
+        g_appearance_fn();
+    }
+static void appearance_changed(GSettings* s, const char* key, gpointer d)
+    {
+    if (g_appearance_fn)
+        g_appearance_fn();
+    }
+void ux_gtk_appearance_watch(void* fn)
+    {
+    static int watching = 0;
+    g_appearance_fn = (void (*)(void))fn;
+    if (watching)
+        return;
+    watching = 1;
+    GtkSettings* st = gtk_settings_get_default();
+    if (st)
+        {
+        g_signal_connect(st, "notify::gtk-application-prefer-dark-theme", G_CALLBACK(appearance_notify), NULL);
+        g_signal_connect(st, "notify::gtk-theme-name", G_CALLBACK(appearance_notify), NULL);
+        }
+    GSettings* g = gnome_iface();
+    if (g)
+        g_signal_connect(g, "changed::color-scheme", G_CALLBACK(appearance_changed), NULL);
+    }
+/* For tests: GtkSettings' prefer-dark, as a desktop sets it (this process's settings only). */
+void ux_gtk_test_set_prefer_dark(int on)
+    {
+    g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", on ? TRUE : FALSE, NULL);
+    }
 int ux_gtk_boot(int* w, int* h)
     {
     if (!gtk_init_check())

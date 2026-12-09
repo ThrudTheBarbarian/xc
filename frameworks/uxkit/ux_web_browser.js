@@ -335,6 +335,13 @@
       if (globalThis.uxPage && globalThis.uxPage.camera) { globalThis.uxPage.camera({ op: 'open', facing }); return 1; }
       return 0;
     },
+    // THE APPEARANCE (UXApplication.isDarkAppearance): prefers-color-scheme on the page; in a worker
+    // the page's answer at start (later changes come as ring type 29).
+    ux_web_dark: () => {
+      if (globalThis.matchMedia) return globalThis.matchMedia('(prefers-color-scheme: dark)').matches ? 1 : 0;
+      const wd = globalThis.xccWorkerData;
+      return wd && wd.uxDark ? 1 : 0;
+    },
     // THE SYSTEM'S LANGUAGES (UXStrings.preferredLanguages): navigator.languages, which a worker has too.
     ux_web_languages: (bp, cap) => {
       const nav = globalThis.navigator;

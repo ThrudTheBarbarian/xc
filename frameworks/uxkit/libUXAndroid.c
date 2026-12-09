@@ -3832,6 +3832,40 @@ static jclass loadAppClass(JNIEnv *env, const char *name) {
     return (jclass)(*env)->NewGlobalRef(env, k);
 }
 
+/* ── the appearance (UXApplication.isDarkAppearance) ──────────────────────────
+ * The activity's configuration: night mode (uiMode's UI_MODE_NIGHT_YES).  A change reaches
+ * onConfigurationChanged when the manifest says the activity handles uiMode itself; the glue's own
+ * handler runs first, then the neutral layer is told. */
+static void (*g_appearance_fn)(void) = NULL;
+static void (*g_glueConfigChanged)(ANativeActivity*) = NULL;
+void ux_and_appearance_watch(void *fn) { g_appearance_fn = (void (*)(void))fn; }
+int ux_and_appearance_is_dark(void) {
+    if (!gActivity) return 0;
+    JNIEnv *env = envNow();
+    jclass ctx = (*env)->FindClass(env, "android/content/Context");
+    jclass resC = (*env)->FindClass(env, "android/content/res/Resources");
+    jclass cfgC = (*env)->FindClass(env, "android/content/res/Configuration");
+    int dark = 0;
+    if (ctx && resC && cfgC) {
+        jobject res = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, ctx, "getResources", "()Landroid/content/res/Resources;"));
+        jobject cfg = res ? (*env)->CallObjectMethod(env, res, (*env)->GetMethodID(env, resC, "getConfiguration", "()Landroid/content/res/Configuration;")) : NULL;
+        if (cfg) {
+            jint mode = (*env)->GetIntField(env, cfg, (*env)->GetFieldID(env, cfgC, "uiMode", "I"));
+            dark = (mode & 0x30) == 0x20; /* UI_MODE_NIGHT_MASK, UI_MODE_NIGHT_YES */
+            (*env)->DeleteLocalRef(env, cfg);
+        }
+        if (res) (*env)->DeleteLocalRef(env, res);
+    }
+    if (ctx) (*env)->DeleteLocalRef(env, ctx);
+    if (resC) (*env)->DeleteLocalRef(env, resC);
+    if (cfgC) (*env)->DeleteLocalRef(env, cfgC);
+    check(env, "appearance");
+    return dark;
+}
+static void onConfigChanged(ANativeActivity *activity) {
+    if (g_glueConfigChanged) g_glueConfigChanged(activity);
+    if (g_appearance_fn) g_appearance_fn();
+}
 JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
                                         void *saved, size_t savedSize) {
     JNIEnv *env = activity->env;
@@ -4022,4 +4056,7 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
     if (!glue) { LOG("FAIL: no app library with the glue (last tried %s: %s)", appLib, app ? "no onCreate" : dlerror()); return; }
     LOG("uxkit: shell up; delegating to the app lib's glue");
     glue(activity, saved, savedSize);     /* the glue spawns xt_main, pipes logcat */
+    /* after the glue's callbacks are in: hear configuration changes (night mode) too */
+    g_glueConfigChanged = activity->callbacks->onConfigurationChanged;
+    activity->callbacks->onConfigurationChanged = onConfigChanged;
 }

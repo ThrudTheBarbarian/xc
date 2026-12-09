@@ -699,6 +699,9 @@ u8* xgGtkOutlineDragText(pointer o, pointer item, i32 unused)
     {
     return ((UXOutlineView* ?)(Object*)o).nativeDragText(item);
     }
+void ux_gtk_appearance_watch(pointer fn);
+i32 ux_gtk_appearance_is_dark(void);
+
 class UXGtkDriver : Object<UXViewDriver>
     {
 
@@ -707,6 +710,10 @@ class UXGtkDriver : Object<UXViewDriver>
         }
 
     // ---- boot / windows ------------------------------------------------------
+    bool appearanceIsDark(void)
+        {
+        return ux_gtk_appearance_is_dark() != (i32)0;
+        }
     bool boot(i32* screenW, i32* screenH)
         {
         if (gGtkGfx == (UXCairoGraphics*)0)
@@ -735,7 +742,12 @@ class UXGtkDriver : Object<UXViewDriver>
             ux_gtk_set_drop_hooks((pointer)&xgGtkFileDrop, (pointer)&xgGtkItemDrop, (pointer)&xgGtkItemHover,
                                   (pointer)&xgGtkTableDrags, (pointer)&xgGtkOutlineDragText);
             }
-        return ux_gtk_boot(screenW, screenH) != (i32)0;
+        bool ok = ux_gtk_boot(screenW, screenH) != (i32)0;
+        if (ok)
+            {
+            ux_gtk_appearance_watch((pointer)&uxAppearanceChanged); // light <-> dark (GTK is up now)
+            }
+        return ok;
         }
     // ---- GL ------------------------------------------------------------------
     // A real GtkGLArea surface, made by the shim at realization.  The KIND is a property

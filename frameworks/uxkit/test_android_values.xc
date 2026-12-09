@@ -166,6 +166,7 @@ void testBody(void)
     UXApplication* app = new UXApplication();
     app.running = true;
     gApp = app;
+    Stdio.printf("  (appearance: %s)\n", app.isDarkAppearance() ? (u8*)"dark" : (u8*)"light"); // the system's night mode
     app.addWindow(gWin);
     gT = new Target();
     gCb = new UXCheckbox();

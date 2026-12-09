@@ -275,6 +275,9 @@ pointer GetProcAddress(pointer mod, u8* name);
 // turned into a synthetic click at the control's centre, routed through the neutral hit-test — the
 // same trick the AppKit shim uses — so the toolkit's target/action fires unchanged.
 pointer SendMessageA(pointer hwnd, u32 msg, pointer wp, pointer lp);
+i32 RegGetValueA(pointer hKey, u8* subKey, u8* value, u32 flags, pointer type, pointer data, pointer dataLen); // as ParRemote.xc declares it
+#define WM_SETTINGCHANGE $001A // a system setting changed (lParam: its area's name; "ImmersiveColorSet": light/dark)
+#define RRF_RT_REG_DWORD $0010
 i32 MoveWindow(pointer hwnd, i32 x, i32 y, i32 w, i32 h, i32 repaint);
 i32 GetWindowTextA(pointer hwnd, pointer buf, i32 n); // read an EDIT's text back to the model
 i32 ScreenToClient(pointer hwnd, pointer pt);         // control centre -> parent client coords
