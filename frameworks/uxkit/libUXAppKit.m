@@ -1952,6 +1952,101 @@ void ux_ak_window_topleft(int handle, int* x, int* y)
     }
 /* A sheet: the window opens attached to its parent's title bar, and closes off it. */
 static int g_sheetParent[UX_MAXW];
+/* Popovers (UXWindow.openPopover): the window's content shown in a transient NSPopover pointing at a rect
+ * in the parent's content.  AppKit closes it on a click outside or Esc; the delegate then reports the
+ * window closed (the hook: a UXEventClose for its handle).  A close from code closes it quietly. */
+static NSPopover* g_pop[UX_MAXW];
+static int g_popParent[UX_MAXW];
+static NSRect g_popAnchor[UX_MAXW];
+static int g_popEdge[UX_MAXW];
+static void (*g_popClosed)(int handle);
+static id g_popDelegate;
+void ux_ak_set_popover_hook(void* fn)
+    {
+    g_popClosed = (void (*)(int))fn;
+    }
+void ux_ak_window_make_popover(int handle, int parent, int x, int y, int w, int h, int edge)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || parent <= 0 || parent >= UX_MAXW)
+        return;
+    g_popParent[handle] = parent;
+    g_popAnchor[handle] = NSMakeRect(x, y, w > 0 ? w : 1, h > 0 ? h : 1);
+    g_popEdge[handle] = edge;
+    }
+static void ak_popoverDidClose(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id note)
+    {
+    NSPopover* p = [(NSNotification*)note object];
+    for (int i = 1; i < UX_MAXW; i++)
+        if (g_pop[i] == p)
+            {
+            g_pop[i] = nil; /* the user's close: the toolkit closes the window */
+            if (g_popClosed)
+                g_popClosed(i);
+            return;
+            }
+    }
+static id ak_pop_delegate(void)
+    {
+    if (g_popDelegate)
+        return g_popDelegate;
+    Class c = objc_allocateClassPair([NSObject class], "UXPopoverDelegate", 0);
+    class_addMethod(c, sel_registerName("popoverDidClose:"), (IMP)ak_popoverDidClose, "v@:@");
+    objc_registerClassPair(c);
+    g_popDelegate = [[c alloc] init];
+    return g_popDelegate;
+    }
+/* the window's content into a popover over its parent (from ux_ak_window_open) */
+static BOOL ak_open_popover(int handle)
+    {
+    int p = g_popParent[handle];
+    if (!p || !g_win[p] || !g_view[p] || !g_win[handle])
+        return NO;
+    NSView* content = [g_win[handle] contentView];
+    NSSize size = [content frame].size;
+    [g_win[handle] setContentView:[[NSView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)]];
+    NSViewController* vc = [[NSViewController alloc] init];
+    [vc setView:content];
+    NSPopover* pop = [[NSPopover alloc] init];
+    [pop setContentViewController:vc];
+    [pop setContentSize:size];
+    [pop setBehavior:NSPopoverBehaviorTransient];
+    [pop setAnimates:NO];
+    [pop setDelegate:ak_pop_delegate()];
+    g_pop[handle] = pop;
+    /* the parent's view is flipped (top-down), so its MaxY edge is the one at the bottom on screen */
+    int e = g_popEdge[handle];
+    NSRectEdge edge = e == 1 ? NSRectEdgeMinY : e == 2 ? NSRectEdgeMinX : e == 3 ? NSRectEdgeMaxX : NSRectEdgeMaxY;
+    [pop showRelativeToRect:g_popAnchor[handle] ofView:g_view[p] preferredEdge:edge];
+    [[content window] makeFirstResponder:g_view[handle]];
+    return YES;
+    }
+/* For tests: whether a window's popover shows (0: none), and a close as the user's (outside click, Esc). */
+int ux_ak_test_popover_shown(int handle)
+    {
+    return handle > 0 && handle < UX_MAXW && g_pop[handle] && [g_pop[handle] isShown] ? 1 : 0;
+    }
+void ux_ak_test_popover_dismiss(int handle)
+    {
+    if (handle > 0 && handle < UX_MAXW && g_pop[handle])
+        [g_pop[handle] performClose:nil];
+    }
+/* For tests: the popover's frame on screen and its anchor's, top-down (0 when not shown). */
+int ux_ak_test_popover_frames(int handle, int* px, int* py, int* ax, int* ay)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_pop[handle] || ![g_pop[handle] isShown])
+        return 0;
+    NSWindow* pw = [[[g_pop[handle] contentViewController] view] window];
+    int p = g_popParent[handle];
+    NSRect a = [g_view[p] convertRect:g_popAnchor[handle] toView:nil];
+    a = [g_win[p] convertRectToScreen:a];
+    NSScreen* scr = [g_win[p] screen] ? [g_win[p] screen] : [NSScreen mainScreen];
+    CGFloat top = scr.frame.origin.y + scr.frame.size.height;
+    *px = (int)pw.frame.origin.x;
+    *py = (int)(top - (pw.frame.origin.y + pw.frame.size.height));
+    *ax = (int)a.origin.x;
+    *ay = (int)(top - (a.origin.y + a.size.height));
+    return 1;
+    }
 void ux_ak_window_make_sheet(int handle, int parent)
     {
     if (handle > 0 && handle < UX_MAXW && parent > 0 && parent < UX_MAXW)
@@ -2002,6 +2097,8 @@ void ux_ak_window_open(int handle)
         [win makeFirstResponder:g_view[handle]];
         return;
         }
+    if (g_popParent[handle] && ak_open_popover(handle))
+        return;
     // Honour the requested position instead of centring every window.  Neutral coords are top-left
     // origin (like GEM/Win32); AppKit screen coords are bottom-left, so flip Y against the screen top.
     NSScreen* scr = [win screen] ? [win screen] : [NSScreen mainScreen];
@@ -2032,6 +2129,13 @@ void ux_ak_window_close(int handle)
     /* Before the window goes: a live context needs a drawable to be cleared from,
      * and after this line there is not one. */
     ux_ak_gl_close(handle);
+    if (g_pop[handle])
+        {
+        NSPopover* p = g_pop[handle];
+        g_pop[handle] = nil; /* closed from code: quietly, no close reported back */
+        [p close];
+        }
+    g_popParent[handle] = 0;
     int sp = g_sheetParent[handle];
     g_sheetParent[handle] = 0;
     if (sp && g_win[sp] && [g_win[handle] sheetParent] == g_win[sp])

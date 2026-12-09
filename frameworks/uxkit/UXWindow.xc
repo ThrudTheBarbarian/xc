@@ -109,6 +109,11 @@ void ux_window_draw(i32 handle, i32 wx, i32 wy, i32 ww, i32 wh, pointer ud)
 
 #define UX_SHEET_FULL 0
 #define UX_SHEET_HALF 1
+// the side of its anchor a popover opens on, where it fits (UXWindow.openPopover)
+#define UX_EDGE_BOTTOM 0
+#define UX_EDGE_TOP 1
+#define UX_EDGE_LEFT 2
+#define UX_EDGE_RIGHT 3
 
 class UXWindow : UXResponder
     {
@@ -152,6 +157,7 @@ class UXWindow : UXResponder
     // A sheet: the window it is on (weak: the parent owns its own life), its style, and who hears it close.
     weak : UXWindow* sheetParent;
     i32 sheetStyle;
+    bool isPopover;              // opened by openPopover (a sheet where the driver has no popover)
     callback onSheetClose void(UXWindow* sheet);
 
     void init(void)
@@ -165,6 +171,7 @@ class UXWindow : UXResponder
         resizesContent = true;
         sheetParent = (UXWindow*)0;
         sheetStyle = (i32)0;
+        isPopover = false;
         onSheetClose = (callback void(UXWindow * sheet))0;
         mouseGrab = (UXView*)0;
         damage = UXGeom.zero();
@@ -220,6 +227,42 @@ class UXWindow : UXResponder
         if (mk != (callback void(i32 h, i32 p, i32 st))0 && parent != (UXWindow*)0 && parent.handle != (i32)0) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
             {
             mk(handle, parent.handle, style);
+            }
+        gDriver.windowOpen(handle, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
+        tree.finalise();
+        self.displayAll();
+        }
+    // Open as a popover on parent: a small bubble pointing at `anchor` (a rect in parent's content, the
+    // control or line it explains), holding content (a view tree, a small form), on the side `edge` asks
+    // where it fits (UX_EDGE_BOTTOM, _TOP, _LEFT, _RIGHT).  A click outside it or Esc closes it, as close()
+    // does; setOnSheetClose hears either.  macOS: an NSPopover.  Where a driver has no popover, a sheet
+    // (half height on iOS, which the user swipes away; a sheet from the bottom on Android; an owned window
+    // on Windows and Linux).  f gives its size.
+    void openPopover(UXRect f, UXView* content, UXWindow* parent, UXRect anchor, i32 edge)
+        {
+        sheetParent = parent;
+        sheetStyle = (i32)UX_SHEET_HALF;
+        isPopover = true;
+        contentView = content;
+        content.attachTo(tree, UXGeom.make((i16)0, (i16)0, f.w, f.h));
+        content.setNextResponder(self);
+        prevW = f.w;
+        prevH = f.h;
+        handle = gDriver.windowCreate((i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
+        tree.winHandle = handle;
+        gDriver.windowSetContent(handle, (pointer)&ux_window_draw, (pointer)self);
+        callback pop void(i32 h, i32 p, i32 x, i32 y, i32 w, i32 hh, i32 e) = &gDriver.windowMakePopover;
+        callback mk void(i32 h, i32 p, i32 st) = &gDriver.windowMakeSheet;
+        if (parent != (UXWindow*)0 && parent.handle != (i32)0)
+            {
+            if (pop != (callback void(i32 h, i32 p, i32 x, i32 y, i32 w, i32 hh, i32 e))0)
+                {
+                pop(handle, parent.handle, (i32)anchor.x, (i32)anchor.y, (i32)anchor.w, (i32)anchor.h, edge);
+                }
+            else if (mk != (callback void(i32 h, i32 p, i32 st))0)
+                {
+                mk(handle, parent.handle, (i32)UX_SHEET_HALF);
+                }
             }
         gDriver.windowOpen(handle, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
         tree.finalise();

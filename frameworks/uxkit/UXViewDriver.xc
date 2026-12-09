@@ -339,6 +339,11 @@ protocol UXViewDriver
     // first, a grabber to pull it up), an owned modal window elsewhere.  The user dismissing a sheet
     // (iOS's swipe down) is a UXEventClose for its handle.  Without it a sheet opens as a window.
     optional void windowMakeSheet(i32 handle, i32 parent, i32 style);
+    // A popover (UXWindow.openPopover): called between windowCreate and windowOpen, so the window opens as
+    // a small bubble pointing at (x, y, w, h) in parent's content, on the side `edge` asks (UX_EDGE_*) where
+    // it fits.  It closes on a click outside it or Esc, which is a UXEventClose for its handle.  Without it
+    // a popover opens as a sheet (windowMakeSheet, half height), else as a window.
+    optional void windowMakePopover(i32 handle, i32 parent, i32 x, i32 y, i32 w, i32 h, i32 edge);
 
     // Sign-in through the system browser (UXAuthSession): start one over window handle (url, the
     // callback scheme, no shared cookies when ephemeral), 1 when it started; the driver calls

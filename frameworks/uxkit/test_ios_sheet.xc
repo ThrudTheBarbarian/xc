@@ -50,6 +50,8 @@ UXApplication* gA;
 UXWindow* gWin;
 UXWindow* gHalf;
 UXWindow* gFull;
+UXWindow* gPop;
+void popChecks(void);
 Ctl* gCtl;
 i32 gSh;
 
@@ -66,6 +68,23 @@ void fullChecks(void)
     gA.closeWindow(gFull);
     ck(ux_ios_test_sheet(h, &out[0], (i32)64) == (i32)0 && gCloses == (i32)2, "close() takes it away and tells the app");
     ck(gWin.isOpen() && gA.windows.count() == (u16)1, "the window under it stays");
+    // a popover: iOS's driver has none, so a half-height sheet the user swipes away
+    UXView* body = new UXView();
+    gPop = new UXWindow();
+    gPop.setOnSheetClose(&gCtl.closed);
+    gPop.openPopover(UXGeom.make((i16)0, (i16)0, (i16)260, (i16)110), body, gWin, UXGeom.make((i16)20, (i16)60, (i16)80, (i16)28), (i32)UX_EDGE_BOTTOM);
+    gA.addWindow(gPop);
+    ux_ios_test_call_later((pointer)&popChecks, (i32)1000);
+    }
+void popChecks(void)
+    {
+    u8 out[64];
+    ck(gPop.isPopover && ux_ios_test_sheet(gPop.handle, &out[0], (i32)64) != (i32)0 && startsWith(&out[0], (u8*)"2 medium"),
+       "a popover, where the driver has none, is a half-height sheet");
+    Stdio.printf("  (%s)\n", &out[0]);
+    i32 h = gPop.handle;
+    ux_ios_test_sheet_swipe(h);
+    ck(gCloses == (i32)3 && !gPop.isOpen(), "...the user swipes it away, and the app hears");
     Stdio.printf(gFails == (i32)0 ? "PASS: sheets (iOS)\n" : "FAIL: %d check(s)\n", gFails);
     ux_ios_test_call_later((pointer)&finish, (i32)300);
     }

@@ -46,6 +46,8 @@
 // The shim (libUXAppKit.m).  Primitive signatures only — no NSRect crosses into xtc.
 void ux_ak_boot(void);
 void ux_ak_window_make_sheet(i32 handle, i32 parent);
+void ux_ak_window_make_popover(i32 handle, i32 parent, i32 x, i32 y, i32 w, i32 h, i32 edge);
+void ux_ak_set_popover_hook(pointer fn);
 i32 ux_ak_auth_start(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess);
 void ux_ak_auth_cancel(pointer sess);
 void ux_ak_set_auth_hook(pointer fn);
@@ -345,6 +347,24 @@ void xgAKFileDrop(u8* path, i32 win, i32 x, i32 y)
         {
         gAKApp.deliverFileDrop(path, win, x, y);
         }
+    }
+// A popover the user closed (a click outside it, Esc): its window is closed, as a close box would.
+UXEvent* gAKPopEvent;
+void xgAKPopoverClosed(i32 handle)
+    {
+    if (gApp == (UXApplication*)0)
+        {
+        return;
+        }
+    if (gAKPopEvent == (UXEvent*)0)
+        {
+        gAKPopEvent = new UXEvent();
+        }
+    gAKPopEvent.init();
+    gAKPopEvent.kind = (u8)UXEventClose;
+    gAKPopEvent.handle = handle;
+    gApp.dispatchEvent(gAKPopEvent);
+    gApp.displayIfNeeded();
     }
 void xgAKDispatch(i32 kind, i32 x, i32 y, i32 key)
     {
@@ -1037,6 +1057,13 @@ class UXAppKitDriver : Object<UXViewDriver>
     void windowMakeSheet(i32 handle, i32 parent, i32 style)
         {
         ux_ak_window_make_sheet(handle, parent);
+        }
+    // a popover: an NSPopover pointing at (x, y, w, h) in the parent's content; the user closing it is a
+    // UXEventClose for its handle (xgAKPopoverClosed)
+    void windowMakePopover(i32 handle, i32 parent, i32 x, i32 y, i32 w, i32 h, i32 edge)
+        {
+        ux_ak_set_popover_hook((pointer)&xgAKPopoverClosed);
+        ux_ak_window_make_popover(handle, parent, x, y, w, h, edge);
         }
     void windowOrderFront(i32 handle)
         {
