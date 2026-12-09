@@ -42,18 +42,18 @@ done
 # Files in a page: fileio.c in headless Chrome's worker run loop, on the
 # origin's private file system, when Chrome is here.
 CHROME=${CHROME:-"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}
-# opfs_run <site dir> <program.js> <out file>: the program in headless Chrome,
+# opfs_run <site dir> <program.js> <out file> [config]: the program in headless Chrome,
 # in the worker run loop (the origin's private file system), through the
 # threads harness's server and DevTools client; its standard output to <out>.
 opfs_run() {
-    local site=$1 js=$2 out=$3
+    local site=$1 js=$2 out=$3 conf=${4:-}
     cat > "$site/opfs.html" <<HTML
 <!doctype html><html><head><meta charset="utf-8"><title>c-opfs</title></head><body><pre id="o"></pre>
 <script>
 const put = (s) => { document.getElementById("o").textContent += s + "\\n"; };
 globalThis.xccOut = (s) => put("OUT " + s);
 console.error = (...a) => put("ERR " + a.map(String).join(" "));
-globalThis.xccConfig = { runLoop: "worker" };
+globalThis.xccConfig = { runLoop: "worker"$conf };
 </script><script src="$js"></script></body></html>
 HTML
     local port=$((49200 + RANDOM % 600)) prof
@@ -68,6 +68,9 @@ HTML
 if [ -x "$CHROME" ] && [ -f "$W/fileio.js" ]; then
     opfs_run "$W" fileio.js "$W/fileio.page.out"
     cmp -s "$W/fileio.page.out" "$W/fileio.ref.out" || { echo "FAIL c-wasm32: fileio in Chrome (OPFS)"; diff "$W/fileio.ref.out" "$W/fileio.page.out" | head -4; fail=1; }
+    # Through a file-system worker, as a browser without JSPI runs it (#1170).
+    opfs_run "$W" fileio.js "$W/fileio.fsw.out" ", fsWorker: true"
+    cmp -s "$W/fileio.fsw.out" "$W/fileio.ref.out" || { echo "FAIL c-wasm32: fileio in Chrome through a file-system worker"; diff "$W/fileio.ref.out" "$W/fileio.fsw.out" | head -4; fail=1; }
 else
     echo "c-wasm32: no Chrome; files on OPFS are not run"
 fi

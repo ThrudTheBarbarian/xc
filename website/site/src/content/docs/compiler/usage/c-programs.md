@@ -71,8 +71,9 @@ environment xc's `Process` sees, and its return, or `exit`, ends the program
 after the `atexit` handlers run. C's files (`fopen`, `open`, `rename`,
 `remove`, `mkdir`) are the files xc's `FileHandle` and `Directory` see: under
 Node, the working directory; in a page, the origin's private file system
-(OPFS), which needs a browser with JSPI and the worker run loop, as
-`FileHandle` does. SQLite keeps a database file there with its default
+(OPFS), which needs the worker run loop, as `FileHandle` does (a browser
+without JSPI reaches it through a file-system worker; the page's own thread
+has no files). SQLite keeps a database file there with its default
 settings. There are no sockets.
 
 `wasm32` has no object files, so `-c` is refused there: give xcc all the

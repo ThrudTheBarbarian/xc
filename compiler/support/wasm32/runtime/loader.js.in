@@ -118,6 +118,9 @@
     worker.postMessage({ ring, canvas: off,
                          workerScript: cfg.workerScript || null,
                          workerData: cfg.workerData,
+                         // Files through a file-system worker even where
+                         // JSPI is (the tests; #1170).
+                         fsWorker: !!cfg.fsWorker,
                          // The page's environment (xccEnv / xccConfig.env), so
                          // XC_PAR_REPORT and friends reach the program in the worker.
                          env: globalThis.xccEnv || cfg.env || null },
@@ -132,9 +135,12 @@
 
   // ── Node, plain browser, or the WORKER side: instantiate and run. ──
   let ringI32 = null, reqSeq = 0;
+  let fsServe = null, fsForce = false;
   if (isWorker) {
     const boot = await new Promise((res) => { self.onmessage = (m) => res(m.data); });
     if (boot.xccThread) threadBoot = boot.xccThread;
+    if (boot.xccFs) fsServe = boot.xccFs;       // this worker serves files (#1170)
+    if (boot.fsWorker) fsForce = true;
     if (boot.ring) ringI32 = new Int32Array(boot.ring);
     globalThis.xccCanvas = boot.canvas || null;   // OffscreenCanvas for the driver
     // The page's xccConfig.workerData (any structured-cloneable value), set
@@ -740,14 +746,14 @@
     visiting.pop();
     order.push(d);
   };
-  for (const d of deps) await visit(d, null);
+  if (!fsServe) for (const d of deps) await visit(d, null);
   for (const d of order)
     imports[d] = new Proxy({}, { get: (t, n) => (...a) => depExports[d][n](...a) });
   let bytes;
   if (isNode) {
     const path = require("path").join(__dirname, "__BASE__.wasm");
     bytes = require("fs").readFileSync(path);
-  } else {
+  } else if (!fsServe) {
     bytes = await (await fetch("__BASE__.wasm")).arrayBuffer();
   }
   // `par` blocks on the GPU (ParWebGpu.xc): WebGPU through JSPI. The import
@@ -925,7 +931,7 @@
   const fsHandles = new Map();     // handle -> { path, h (OPFS access handle or node fd), shared }
   const fsShared = new Map();      // path -> { h, refs } (OPFS: one access handle per file)
   let fsNext = 1;
-  const fsLayer = isNode ? (() => {
+  let fsLayer = isNode ? (() => {
     const fs = require("fs"), path = require("path");
     const at = (p) => path.join(process.cwd(), ...fsParts(p));
     const kindOf = (d) => d.isSymbolicLink() ? 3 : d.isDirectory() ? 2 : d.isFile() ? 1 : 0;
@@ -957,7 +963,7 @@
       list: (p) => wrap(() => fs.readdirSync(at(p), { withFileTypes: true }).map((d) => [d.name, kindOf(d)])),
     };
   })() : (() => {
-    const usable = () => isWorker && fsJspi && typeof navigator !== "undefined" && navigator.storage && navigator.storage.getDirectory;
+    const usable = () => isWorker && (fsJspi || fsServe) && typeof navigator !== "undefined" && navigator.storage && navigator.storage.getDirectory;
     // The directory holding path's last part (or the directory itself, whole).
     const dirOf = async (parts, create) => {
       let d = await navigator.storage.getDirectory();
@@ -1046,6 +1052,143 @@
       },
     };
   })();
+  // Without JSPI (#1170): a file-system worker owns the access handles and
+  // runs the layer above; the module's worker calls it synchronously. A call
+  // takes the lock word, puts its request in the control block (op, two
+  // ints, an f64 offset; paths and data in the 1 MiB data block), wakes the
+  // worker with a message and waits on the state word; the answer is an f64.
+  // Control block, i32 words: 0 state (0 idle, 1 asked, 2 answered), 1 op,
+  // 2 and 3 its ints, 7 the lock; f64 at byte 64 the offset, 72 the answer.
+  const FS_CHUNK = 1 << 20;
+  if (fsServe) {
+    const ctl = new Int32Array(fsServe.ctl), f64 = new Float64Array(fsServe.ctl, 64, 2);
+    const data = new Uint8Array(fsServe.data);
+    const dec = new TextDecoder(), enc = new TextEncoder();
+    // Copied out: the browser's file calls take no view of shared memory.
+    const str = (at, n) => dec.decode(data.slice(at, at + n));
+    fsServe.port.onmessage = async () => {
+      const op = ctl[1], a = ctl[2], b = ctl[3], o = f64[0];
+      let r = -FE_OTHER;
+      try {
+        switch (op) {
+          case 1: r = await fsLayer.open(str(0, a), b); break;
+          case 2: {
+            const v = new Uint8Array(a);
+            r = fsLayer.readAt(b, v, o);
+            if (r > 0) data.set(v.subarray(0, r));
+            break;
+          }
+          case 3: r = fsLayer.writeAt(b, data.slice(0, a), o); break;
+          case 4: r = fsLayer.size(b); break;
+          case 5: r = fsLayer.truncate(b, o); break;
+          case 6: r = fsLayer.sync(b); break;
+          case 7: fsLayer.close(b); r = 0; break;
+          case 8: r = await fsLayer.remove(str(0, a)); break;
+          case 9: r = await fsLayer.move(str(0, a), str(a, b)); break;
+          case 10: r = await fsLayer.mkdir(str(0, a)); break;
+          case 11: {
+            const l = await fsLayer.list(str(0, a));
+            if (typeof l === "number") { r = l; break; }
+            const j = enc.encode(JSON.stringify(l));
+            if (j.length > data.length) { r = -FE_INVALID; break; }
+            data.set(j);
+            r = j.length;
+            break;
+          }
+        }
+      } catch (e) { r = -fsErrOf(e); }
+      f64[1] = r;
+      Atomics.store(ctl, 0, 2);
+      Atomics.notify(ctl, 0);
+    };
+    fsServe.port.postMessage("ready");
+    return;
+  }
+  // The module's worker side: used where the module runs in a worker with
+  // shared memory and no JSPI (or the page asked, xccConfig.fsWorker). The
+  // page's own thread cannot wait, and keeps answering FILE_ERR_ACCESS.
+  const fsRemote = isWorker && !threadBoot && typeof SharedArrayBuffer !== "undefined"
+                && globalThis.crossOriginIsolated !== false && (!fsJspi || fsForce);
+  if (fsRemote) {
+    const ctlSab = new SharedArrayBuffer(80), dataSab = new SharedArrayBuffer(FS_CHUNK);
+    const ctl = new Int32Array(ctlSab), f64 = new Float64Array(ctlSab, 64, 2), data = new Uint8Array(dataSab);
+    const ch = new MessageChannel();
+    const fw = new Worker(self.location.href);
+    fw.onerror = (e) => console.error(`xcc: the file-system worker: ${e.message || e}`);
+    await new Promise((res) => {
+      ch.port2.onmessage = () => res();
+      fw.postMessage({ xccFs: { ctl: ctlSab, data: dataSab, port: ch.port1 } }, [ch.port1]);
+    });
+    ch.port2.onmessage = null;
+    const port = ch.port2;
+    const enc = new TextEncoder(), dec = new TextDecoder();
+    // One call: fill (under the lock) puts its paths or data in the data
+    // block and answers [a, b], or null when they do not fit; after reads
+    // the answer's data before the lock is let go.
+    const call = (op, a, b, o, fill, after) => {
+      while (Atomics.compareExchange(ctl, 7, 0, 1) !== 0) Atomics.wait(ctl, 7, 1);
+      try {
+        if (fill) {
+          const ab = fill();
+          if (ab === null) return -FE_INVALID;
+          a = ab[0]; b = ab[1] === undefined ? b : ab[1];
+        }
+        ctl[1] = op; ctl[2] = a; ctl[3] = b; f64[0] = o;
+        Atomics.store(ctl, 0, 1);
+        port.postMessage(0);
+        while (Atomics.load(ctl, 0) === 1) Atomics.wait(ctl, 0, 1);
+        const r = f64[1];
+        return after ? after(r) : r;
+      } finally {
+        Atomics.store(ctl, 0, 0);
+        Atomics.store(ctl, 7, 0);
+        Atomics.notify(ctl, 7, 1);
+      }
+    };
+    const path1 = (p) => () => {
+      const b = enc.encode(p);
+      if (b.length > data.length) return null;
+      data.set(b);
+      return [b.length];
+    };
+    fsLayer = {
+      open: (p, flags) => call(1, 0, flags, 0, path1(p)),
+      readAt: (h, view, off) => {
+        let done = 0;
+        while (done < view.length) {
+          const n = Math.min(FS_CHUNK, view.length - done);
+          const r = call(2, n, h, off + done, null, (r) => { if (r > 0) view.set(data.subarray(0, r), done); return r; });
+          if (r < 0) return done > 0 ? done : r;
+          done += r;
+          if (r < n) break;
+        }
+        return done;
+      },
+      writeAt: (h, view, off) => {
+        let done = 0;
+        while (done < view.length) {
+          const n = Math.min(FS_CHUNK, view.length - done);
+          const r = call(3, 0, h, off + done, () => { data.set(view.subarray(done, done + n)); return [n]; });
+          if (r < 0) return r;
+          done += r;
+        }
+        return done;
+      },
+      size: (h) => call(4, 0, h, 0),
+      truncate: (h, n) => call(5, 0, h, n),
+      sync: (h) => call(6, 0, h, 0),
+      close: (h) => { call(7, 0, h, 0); },
+      remove: (p) => call(8, 0, 0, 0, path1(p)),
+      move: (a, b) => call(9, 0, 0, 0, () => {
+        const x = enc.encode(a), y = enc.encode(b);
+        if (x.length + y.length > data.length) return null;
+        data.set(x); data.set(y, x.length);
+        return [x.length, y.length];
+      }),
+      mkdir: (p) => call(10, 0, 0, 0, path1(p)),
+      list: (p) => call(11, 0, 0, 0, path1(p), (r) => r < 0 ? r : JSON.parse(dec.decode(data.slice(0, r)))),
+    };
+  }
   // The module's side: paths are C strings, views are wasm memory, offsets f64.
   // list writes "<kind byte><name>\0" for each entry at buf, and answers the
   // bytes written (cap too small: -FILE_ERR_INVALID).
@@ -1065,7 +1208,7 @@
   // The calls that may wait (opening, and the directory calls): node's layer
   // answers at once; a browser's answers a promise, which JSPI suspends the
   // module on (without JSPI they answer FILE_ERR_ACCESS).
-  const fsWait = (f) => isNode ? f : fsJspi ? new WebAssembly.Suspending(async (...a) => f(...a)) : () => -FE_ACCESS;
+  const fsWait = (f) => isNode || fsRemote ? f : fsJspi ? new WebAssembly.Suspending(async (...a) => f(...a)) : () => -FE_ACCESS;
   imports.xcfs = {
     _xcfs_open: fsWait((p, flags) => fsLayer.open(cstr(p), flags)),
     _xcfs_read: (h, buf, n, off) => fsLayer.readAt(h, mem8().subarray(buf, buf + n), off),
@@ -1079,7 +1222,7 @@
     _xcfs_mkdir: fsWait((p) => fsLayer.mkdir(cstr(p))),
     _xcfs_list: fsWait(async (p, buf, cap) => fsList(await fsLayer.list(cstr(p)), buf, cap)),
   };
-  if (isNode) imports.xcfs._xcfs_list = (p, buf, cap) => fsList(fsLayer.list(cstr(p)), buf, cap);
+  if (isNode || fsRemote) imports.xcfs._xcfs_list = (p, buf, cap) => fsList(fsLayer.list(cstr(p)), buf, cap);
   // A C program's files (#1092): the WASI shim's file calls over fsLayer.
   // One preopened directory, "/", the file layer's root (OPFS in a browser,
   // the working directory under node), as descriptor 3; each file opened is
@@ -1534,7 +1677,7 @@
   }, extra.xcplugin || {});
   const instance = await WebAssembly.instantiate(wasmModule, imports);
   const usesGpu = gpuJspi && WebAssembly.Module.imports(wasmModule).some((m) => m.module === "xcgpu");
-  const usesFsWait = !isNode && fsJspi && WebAssembly.Module.imports(wasmModule).some((m) => m.module === "xcfs"
+  const usesFsWait = !isNode && fsJspi && !fsRemote && WebAssembly.Module.imports(wasmModule).some((m) => m.module === "xcfs"
                        || (m.module === "wasi_snapshot_preview1" && m.name === "path_open"));
   // A per-module handle. This used to be ONLY `globalThis.xcc`, so loading a
   // second independent module clobbered the first — and the clobber was not
