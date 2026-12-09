@@ -316,7 +316,12 @@ class Crc32
     // `hasCode` must be true whenever a classes.dex rides: ART SKIPS the dex
     // entirely when the manifest says false, which is indistinguishable from a
     // dex that failed to load (uxkit/031).
-    static Data* manifest(String* pkg, String* libName, String* label,
+    // `appLib` is the app's own library (lib<appLib>.so), written always as
+    // <meta-data android:name="org.compile_xc.app_lib"> in <application>
+    // (#1229): android.app.lib_name names what NativeActivity loads first,
+    // which --lib-name makes a shim, and the package's last label need not be
+    // the library's name since --bundle-id.
+    static Data* manifest(String* pkg, String* libName, String* appLib, String* label,
                            u32 minSdk, u32 targetSdk, bool hasCode, Array* extras, Array* perms)
         {
         // --manifest-attr name=value, checked by manifestAttrError (a later
@@ -402,6 +407,8 @@ class Crc32
             for (u32 i = (u32)0; i < perms.count(); i = i + (u32)1)
                 sPerms.add((Object*)Number.withU32(p.intern((String*)perms.get(i))));
             }
+        u32 sAppLibKey = p.intern(String.withCString("org.compile_xc.app_lib"));
+        u32 sAppLib = p.intern(appLib);
 
         Data* body = new Data();
         // namespace open
@@ -467,6 +474,12 @@ class Crc32
                  ((Number*)r.get((u32)3)).asU32(), ((Number*)r.get((u32)4)).asU32());
             }
         startElem(body, NONE, sApp, a, rows.count());
+
+        a = new Data();
+        attr(a, sNsUri, aName, sAppLibKey, T_STR, sAppLibKey);
+        attr(a, sNsUri, aValue, sAppLib, T_STR, sAppLib);
+        startElem(body, NONE, sMeta, a, (u32)2);
+        endElem(body, NONE, sMeta);
 
         a = new Data();
         attr(a, sNsUri, aLabel, sLabel, T_STR, sLabel);

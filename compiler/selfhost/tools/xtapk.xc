@@ -66,7 +66,8 @@ void main(void)
         Array* perms = new Array();
         for (u32 i = (u32)6; i < argc; i = i + (u32)1)
             perms.add((Object*)ApkXml.permissionName(Process.argument(i)));
-        Data* m = ApkXml.manifest(Process.argument((u32)2), Process.argument((u32)3),
+        // The app library is the lib argument: this tool packs one library.
+        Data* m = ApkXml.manifest(Process.argument((u32)2), Process.argument((u32)3), Process.argument((u32)3),
                                    Process.argument((u32)4), (u32)24, (u32)35, hasCode, new Array(), perms);
         writeBytes(out, m);
         return;

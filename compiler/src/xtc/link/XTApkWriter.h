@@ -31,6 +31,7 @@ NS_ASSUME_NONNULL_BEGIN
 // exactly like a dex that failed to load (uxkit/031).
 + (NSData*)binaryManifestForPackage:(NSString*)pkg
                             libName:(NSString*)libName
+                             appLib:(NSString*)appLib
                               label:(NSString*)label
                              minSdk:(int)minSdk
                           targetSdk:(int)targetSdk

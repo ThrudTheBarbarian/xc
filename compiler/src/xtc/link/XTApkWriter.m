@@ -250,6 +250,7 @@ static void writeEndElem(NSMutableData* out, uint32_t nsIdx, uint32_t nameIdx)
 
 + (NSData*)binaryManifestForPackage:(NSString*)pkg
                             libName:(NSString*)libName
+                             appLib:(NSString*)appLib
                               label:(NSString*)label
                              minSdk:(int)minSdk
                           targetSdk:(int)targetSdk
@@ -338,6 +339,13 @@ static void writeEndElem(NSMutableData* out, uint32_t nsIdx, uint32_t nameIdx)
         for (NSString* pn in permissions)
             [sPerms addObject:@([p intern:pn])];
         }
+    // The app's own library (lib<appLib>.so), always, as
+    // <meta-data android:name="org.compile_xc.app_lib"> in <application>
+    // (#1229): android.app.lib_name names what NativeActivity loads first
+    // (a shim with --lib-name), and since --bundle-id the package's last label
+    // need not be the library's name.
+    uint32_t sAppLibKey = [p intern:@"org.compile_xc.app_lib"];
+    uint32_t sAppLib = [p intern:appLib];
 
     NSMutableData* body = [NSMutableData data];
 
@@ -402,6 +410,14 @@ static void writeEndElem(NSMutableData* out, uint32_t nsIdx, uint32_t nameIdx)
             writeAttr(a, sNsUri, [x[1] unsignedIntValue], [x[2] unsignedIntValue],
                       (uint8_t)[x[3] unsignedIntValue], [x[4] unsignedIntValue]);
         writeStartElem(body, NO_ENTRY, sApp, a, (uint16_t)attrs.count);
+        // <meta-data android:name="org.compile_xc.app_lib" android:value=appLib/>
+        }
+        {
+        NSMutableData* a = [NSMutableData data];
+        writeAttr(a, sNsUri, aName, sAppLibKey, TYPE_STRING, sAppLibKey);
+        writeAttr(a, sNsUri, aValue, sAppLib, TYPE_STRING, sAppLib);
+        writeStartElem(body, NO_ENTRY, sMeta, a, 2);
+        writeEndElem(body, NO_ENTRY, sMeta);
         // <activity android:label … name=NativeActivity exported=true>
         }
         {

@@ -1958,7 +1958,7 @@ void packageApk(DriverOptions* d, String* name, String* soname, Data* soBytes)
         }
         perms.add((Object*)pn);
     }
-    Data* manifest = ApkXml.manifest(pkg, manifestLib, name, (u32)24, (u32)35, dex != (Data*)0, c.manifestAttrs(), perms);
+    Data* manifest = ApkXml.manifest(pkg, manifestLib, name, name, (u32)24, (u32)35, dex != (Data*)0, c.manifestAttrs(), perms);
 
     Array* entries = new Array();
     entries.add((Object*)ApkEntry.with(String.withCString("AndroidManifest.xml"), manifest));

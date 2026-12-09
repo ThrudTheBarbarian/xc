@@ -1,7 +1,9 @@
 #!/bin/bash
 # apk-package.sh — an APK's package and manifest attributes (#1216):
 # --bundle-id names the package (default org.compile_xc.<name>), checked as a
-# Java package name, and --manifest-attr takes android:<name>=<value> as
+# Java package name; the app's library is always named in <application> as
+# org.compile_xc.app_lib, beside android.app.lib_name (what NativeActivity
+# loads first, a shim with --lib-name) (#1229); and --manifest-attr takes android:<name>=<value> as
 # Android's documentation writes it, while an attribute name xcc does not know
 # is still refused. The manifest is read back with aapt2 when an Android SDK
 # is installed, else from its string pool. Each compiler in XCCS is checked.
@@ -51,6 +53,18 @@ for XCC in $XCCS; do
         echo "$m" | grep -q 'package="net.example.app"' || bad "aapt2: package: $(echo "$m" | grep -m1 package)"
         echo "$m" | grep -q 'android:debuggable.*=true\|android:debuggable(0x0101000f)=(type 0x12)0xffffffff' \
             || bad "aapt2: debuggable: $(echo "$m" | grep -m1 debuggable)"
+    fi
+    # With a package of its own and a shim loaded first: both keys (#1229).
+    "$XCC" -H "$ROOT" -q -A android --emit-apk --bundle-id net.example.app --lib-name UXAndroid \
+        -o shim.apk app.xc > out.txt 2>&1 || bad "shim build: $(head -c 300 out.txt)"
+    m=$(manifest_text shim.apk)
+    echo "$m" | grep -q "org.compile_xc.app_lib" || bad "no org.compile_xc.app_lib meta-data"
+    echo "$m" | grep -q "UXAndroid" || bad "android.app.lib_name no longer names the --lib-name shim"
+    if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
+        echo "$m" | grep -A1 '"org.compile_xc.app_lib"' | grep -q 'android:value.*="app"' \
+            || bad "aapt2: org.compile_xc.app_lib is not \"app\": $(echo "$m" | grep -A1 app_lib | tail -1)"
+        echo "$m" | grep -A1 '"android.app.lib_name"' | grep -q 'android:value.*="UXAndroid"' \
+            || bad "aapt2: android.app.lib_name is not \"UXAndroid\": $(echo "$m" | grep -A1 lib_name | tail -1)"
     fi
     "$XCC" -H "$ROOT" -q -A android --emit-apk -o plain.apk app.xc > out.txt 2>&1 || bad "plain build: $(head -c 300 out.txt)"
     manifest_text plain.apk | grep -q "org.compile_xc.plain" || bad "the default package is not org.compile_xc.plain"

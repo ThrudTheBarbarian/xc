@@ -2433,7 +2433,7 @@ static int linkAndroidApk(const char *argv0, XTCommandLineOptions *opts,
         }
         [perms addObject:full];
     }
-    NSData *axml = [XTApkWriter binaryManifestForPackage:pkg libName:manifestLib
+    NSData *axml = [XTApkWriter binaryManifestForPackage:pkg libName:manifestLib appLib:name
                                                    label:base minSdk:24 targetSdk:35
                                                  hasCode:(dexData != nil)
                                                   extras:opts.manifestAttrs ?: @[]
