@@ -49,8 +49,6 @@ class UXApplication : UXResponder
     i32 turnMs;
     bool driverCallsTurn;           // true: the driver's own source calls turnFn, the loop does not
     i32 busyCount;                  // beginBusy calls not yet ended
-    bool darkKnown;                 // dark holds the driver's answer (asked once, then on each change)
-    bool dark;
 
     // The running application (set when run() starts) and the driver.  A program built against the
     // installed library (#use <UXKit>) reaches them here: the globals the toolkit keeps them in are
@@ -88,40 +86,22 @@ class UXApplication : UXResponder
     // Android's night mode, Windows' AppsUseLightTheme, GTK's dark theme preference, the web's
     // prefers-color-scheme; false where there is none.  Native controls follow it themselves; a view
     // that draws itself picks its colours from it, and UXAppearanceDidChangeNotification says when to
-    // pick again (every window is redrawn after it).
+    // pick again (every window is redrawn after it).  A view can ask uxIsDarkAppearance() as it draws.
     bool isDarkAppearance(void)
         {
-        if (!darkKnown)
-            {
-            dark = UXApplication.askDark();
-            darkKnown = true;
-            }
-        return dark;
-        }
-    static bool askDark(void)
-        {
-        if (gDriver == (UXViewDriver*)0)
-            {
-            return false;
-            }
-        callback f bool(void) = &gDriver.appearanceIsDark;
-        if (f)
-            {
-            return f();
-            }
-        return false;
+        return uxIsDarkAppearance();
         }
     // The driver's word that the appearance may have changed: asked again, and when it has, the
     // notification is posted and every window redrawn.
     void appearanceChanged(void)
         {
-        bool now = UXApplication.askDark();
-        if (darkKnown && now == dark)
+        bool now = uxAskDarkAppearance();
+        if (gUXDarkKnown && now == gUXDark)
             {
             return;
             }
-        dark = now;
-        darkKnown = true;
+        gUXDark = now;
+        gUXDarkKnown = true;
         Map* info = new Map();
         info.set(String.withCString((u8*)"dark"), Number.withBool(now));
         NotificationCenter.shared().post(String.withCString(UXAppearanceDidChangeNotification), (Object*)self, info);
@@ -153,8 +133,6 @@ class UXApplication : UXResponder
         driverCallsTurn = false;
         busyCount = (i32)0;
         exitCode = (i32)0;
-        darkKnown = false;
-        dark = false;
         gUXAppearanceHook = &self.appearanceChanged;
         gUXTrackMouse = &uxTrackMouse;
 #ifdef UX_PLATFORM_DEFAULT

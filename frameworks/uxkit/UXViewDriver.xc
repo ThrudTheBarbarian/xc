@@ -854,6 +854,32 @@ void uxAppearanceChanged(void)
         gUXAppearanceHook();
         }
     }
+// The appearance as last asked (cheap enough for a drawRect): the driver is asked the first time, and
+// again on each change (UXApplication.appearanceChanged).  false with no driver, or one with no dark.
+bool gUXDarkKnown;
+bool gUXDark;
+bool uxAskDarkAppearance(void)
+    {
+    if (gDriver == (UXViewDriver*)0)
+        {
+        return false;
+        }
+    callback f bool(void) = &gDriver.appearanceIsDark;
+    if (f)
+        {
+        return f();
+        }
+    return false;
+    }
+bool uxIsDarkAppearance(void)
+    {
+    if (!gUXDarkKnown && gDriver != (UXViewDriver*)0)
+        {
+        gUXDark = uxAskDarkAppearance();
+        gUXDarkKnown = true;
+        }
+    return gUXDark;
+    }
 // Added to every point trackDragStep reports, for the drag in progress: the scroll offset of the
 // natively scrolled document the press landed in (UXWindow.dispatchMouse), so a drag is measured in
 // the same coordinates as its press.  0 outside a drag, and for a press on anything unscrolled.
