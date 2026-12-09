@@ -39,7 +39,10 @@
 //
 // Cancel a watch before closing its descriptor: the number can be reused at
 // once by the next socket opened.  A descriptor closed while still watched is
-// reported once, as FD_ERROR, and the watch then cancels itself.
+// reported once, as FD_ERROR, and the watch then cancels itself -- within
+// about half a second: closing a descriptor does not wake a poll() already
+// waiting on it (Linux reports it only when a poll starts), so while there are
+// watches the poller looks again every 500 ms.  With none, it sleeps.
 //
 // Windows: select(), not WSAPoll, which does not report a non-blocking
 // connect that failed (a known Winsock bug); select puts it in the error set,
@@ -324,7 +327,10 @@ class _FdPoller
                     _FdPoller._setAdd(ws, (u64)w._fd);
                 _FdPoller._setAdd(es, (u64)w._fd);
                 }
-            i32 got = select((i32)0, (pointer)rs, (pointer)ws, (pointer)es, (pointer)0);
+            u8 every[16]; // struct timeval: 500 ms while there are watches (a closed socket is seen)
+            *(i32*)&every[0] = (i32)0;
+            *(i32*)&every[4] = (i32)500000;
+            i32 got = select((i32)0, (pointer)rs, (pointer)ws, (pointer)es, n > (u32)0 ? (pointer)&every[0] : (pointer)0);
             if (got < (i32)0)
                 {
                 // a socket closed under a watch makes the whole select fail: find it alone
@@ -376,9 +382,9 @@ class _FdPoller
                 polls[i + (u32)1].revents = (i16)0;
                 }
 #if LIBC_glibc || LIBC_musl
-            i32 got = poll((pointer)polls, (u64)(n + (u32)1), (i32)-1);
+            i32 got = poll((pointer)polls, (u64)(n + (u32)1), n > (u32)0 ? (i32)500 : (i32)-1);
 #else
-            i32 got = poll((pointer)polls, n + (u32)1, (i32)-1);
+            i32 got = poll((pointer)polls, n + (u32)1, n > (u32)0 ? (i32)500 : (i32)-1);
 #endif
             if (got > (i32)0)
                 {

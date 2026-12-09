@@ -106,9 +106,11 @@ i32 main(void)
     gWatch = FdWatch.watch(loop, gPeer.fd(), (u32)FD_READABLE, block void(u32 ready) {
         gCalls = gCalls + (u32)1;
         Stdio.printf("closed under the watch: error %d\n", (ready & (u32)FD_ERROR) != (u32)0 ? 1 : 0);
+        // it is reported within about half a second (the poller looks again every 500 ms); a second
+        // report would come within the next look, which the stop below still waits a little for
+        RunLoop.main().after((u32)700, block void(void) { RunLoop.main().stop(); });
     });
     gPeer.close();
-    loop.after((u32)300, block void(void) { RunLoop.main().stop(); });
     runFor("closed");
     Stdio.printf("closed: calls %d, watch ended %d\n", gCalls, gWatch.isCancelled() ? 1 : 0);
     gClient.close();
