@@ -13,6 +13,7 @@
 i32 ux_ak_test_popover_shown(i32 handle);
 void ux_ak_test_popover_dismiss(i32 handle);
 i32 ux_ak_test_popover_frames(i32 handle, i32* px, i32* py, i32* ax, i32* ay);
+i32 ux_ak_quit(void);
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -90,12 +91,14 @@ class Starter : Object<UXApplicationDelegate>
         ux_ak_test_popover_dismiss(h);
         ck(closes == (i32)1 && !pop.isOpen() && ux_ak_test_popover_shown(h) == (i32)0, "the user closing it closes its window and tells the app");
         ck(win.isOpen() && app.windows.count() == (u16)1, "...and the parent stays open");
+        ck(ux_ak_quit() == (i32)0, "...and the app keeps running (closing its window is not the user's close box)");
         // one closed from code: quietly
         UXWindow* pop2 = self.bubble(app, win, anchor);
         i32 h2 = pop2.handle;
         app.closeWindow(pop2);
         ck(closes == (i32)2 && ux_ak_test_popover_shown(h2) == (i32)0, "one closed from code closes, and tells the app once");
         ck(win.isOpen() && app.windows.count() == (u16)1, "...the parent and the app go on");
+        ck(ux_ak_quit() == (i32)0, "...and AppKit was not asked to quit");
         Stdio.printf(gFails == (i32)0 ? "PASS: popovers (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
         app.stop();
         return (i32)0;
