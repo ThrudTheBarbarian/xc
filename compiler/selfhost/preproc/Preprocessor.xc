@@ -837,6 +837,19 @@ class IfFrame
         return d;
         }
 
+    // Two spellings of one file, after absPath and canonPath (#1241).
+    static bool sameFile(String* a, String* b)
+        {
+        if (a == 0 || b == 0)
+            return false;
+        return Preprocessor.canonPath(Preprocessor.absPath(a)).equals(Preprocessor.canonPath(Preprocessor.absPath(b)));
+        }
+    // An import candidate: it exists, and it is not the importing file.
+    static bool usableCand(String* p, String* importer)
+        {
+        return Files.existsExact(p) && !Preprocessor.sameFile(p, importer);
+        }
+
     static String* canonPath(String* p)
         {
         if (p == 0)
@@ -2108,29 +2121,35 @@ class IfFrame
             else if (renamed != (String*)0 && Files.existsExact(renamed))
                 foundPath = renamed;
             }
+        // A file that imports its own name means something else by it:
+        // `#use <UXKit>` in a UXKit.xc that stands in for the library
+        // (#1241). Importing itself is a no-op, so such a candidate is passed
+        // over (usableCand) and the search goes on, to a later directory or
+        // the library, instead of stopping at it and leaving the library
+        // unread.
         for (u32 i = (u32)0; i < searchPaths.count() && foundPath == 0 && !absolute; i = i + (u32)1)
             {
             String* dir = (String*)searchPaths.get(i);
             String* candidate = dir.appendingPathComponent(target);
-            if (Files.existsExact(candidate))
+            if (Preprocessor.usableCand(candidate, filename))
                 {
                 foundPath = candidate;
                 }
             else if (renamed != (String*)0)
                 {
                 String* rc = dir.appendingPathComponent(renamed);
-                if (Files.existsExact(rc))
+                if (Preprocessor.usableCand(rc, filename))
                     foundPath = rc;
                 }
             if (foundPath == (String*)0 && bareName)
                 {
                 String* withExt = candidate.appendingPathExtension(String.withCString("xc"));
-                if (Files.existsExact(withExt))
+                if (Preprocessor.usableCand(withExt, filename))
                     foundPath = withExt;
                 else
                     {
                     withExt = candidate.appendingPathExtension(String.withCString("xt"));
-                    if (Files.existsExact(withExt))
+                    if (Preprocessor.usableCand(withExt, filename))
                         foundPath = withExt;
                     }
                 }

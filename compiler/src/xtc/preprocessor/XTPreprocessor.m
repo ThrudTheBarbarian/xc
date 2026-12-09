@@ -1543,12 +1543,25 @@ static BOOL fileExistsCaseSensitive(NSFileManager* fm, NSString* path)
         else if (renamed && fileExistsCaseSensitive(fm, renamed))
             foundPath = renamed;
         }
+    // A file that imports its own name means something else by it: `#use
+    // <UXKit>` in a UXKit.xc that stands in for the library (#1241). Importing
+    // itself is a no-op, so such a candidate is passed over and the search
+    // goes on, to a later directory or the library. As the port's sameFile.
+    NSString* (^anchored)(NSString*) = ^NSString*(NSString* p) {
+      NSString* a = p.isAbsolutePath ? p
+                                     : [[[NSFileManager defaultManager] currentDirectoryPath] stringByAppendingPathComponent:p];
+      return [a stringByStandardizingPath];
+    };
+    NSString* selfPath = loc.filename.length ? anchored(loc.filename) : nil;
+    BOOL (^usable)(NSString*) = ^BOOL(NSString* p) {
+      return fileExistsCaseSensitive(fm, p) && !(selfPath && [anchored(p) isEqualToString:selfPath]);
+    };
     for (NSString* dir in searchPaths)
         {
         if (foundPath || absolute)
             break;
         NSString* candidate = [dir stringByAppendingPathComponent:filename];
-        if (fileExistsCaseSensitive(fm, candidate))
+        if (usable(candidate))
             {
             foundPath = candidate;
             break;
@@ -1556,7 +1569,7 @@ static BOOL fileExistsCaseSensitive(NSFileManager* fm, NSString* path)
         if (renamed)
             {
             NSString* rc = [dir stringByAppendingPathComponent:renamed];
-            if (fileExistsCaseSensitive(fm, rc))
+            if (usable(rc))
                 {
                 foundPath = rc;
                 break;
@@ -1565,13 +1578,13 @@ static BOOL fileExistsCaseSensitive(NSFileManager* fm, NSString* path)
         if (bareName)
             {
             NSString* xcCandidate = [candidate stringByAppendingPathExtension:@"xc"];
-            if (fileExistsCaseSensitive(fm, xcCandidate))
+            if (usable(xcCandidate))
                 {
                 foundPath = xcCandidate;
                 break;
                 }
             NSString* xtCandidate = [candidate stringByAppendingPathExtension:@"xt"];
-            if (fileExistsCaseSensitive(fm, xtCandidate))
+            if (usable(xtCandidate))
                 {
                 foundPath = xtCandidate;
                 break;
