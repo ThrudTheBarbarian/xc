@@ -75,6 +75,15 @@ Node, the working directory; in a page, the origin's private file system
 `FileHandle` does. SQLite keeps a database file there with its default
 settings. There are no sockets.
 
+`wasm32` has no object files, so `-c` is refused there: give xcc all the
+program's sources in one command, an xc file (at most one) and any number of C
+files. Each C file other than the program's own is compiled whole by clang,
+with the line's `-I`, `-D`, `-U`, `-O` and C `-std=`:
+
+```sh
+xcc -A wasm32 -O2 -DSQLITE_ENABLE_FTS5 -o app app.xc sqlite3.c
+```
+
 Other targets do not build C.
 
 ## What xcc compiles

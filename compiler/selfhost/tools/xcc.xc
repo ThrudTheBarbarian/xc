@@ -2184,18 +2184,29 @@ void emitWasm(DriverOptions* d, IRModule* mod)
     if (d.tailCalls()) be.setTailCalls(true);
     // -ss: the app's shadow stack (a library runs on the app's).
     if (!d.emitLib()) be.setStackSize(d.stackSize());
-    // A C program: the half clang compiled, taken into the module (#1092).
+    // A C program: the half clang compiled, and the objects of the line's
+    // other C files (multiSourceBuild), taken into the module (#1092).
+    Array* cpaths = new Array();
     String* cro = cRestObject();
-    if (cro != (String*)0 && Files.exists(cro)) {
+    if (cro != (String*)0 && Files.exists(cro)) cpaths.add((Object*)cro);
+    if (gWasmCObjects != (Array*)0) cpaths.addAll(gWasmCObjects);
+    Array* cobjs = new Array();
+    for (u32 ci = (u32)0; ci < cpaths.count(); ci = ci + (u32)1) {
+        String* cp = (String*)cpaths.get(ci);
         WasmObj* wo = new WasmObj();
-        Data* od = Files.readData(cro);
+        Data* od = Files.readData(cp);
         if (od == (Data*)0 || !wo.parse(od)) {
-            Stdio.printf("xcc: error: cannot read clang's object for this C program: %s\n",
+            Stdio.printf("xcc: error: cannot read the C object '%s': %s\n", cp.cString(),
                          od == (Data*)0 ? "unreadable" : wo.why().cString());
             driverExit((i32)1); return;
         }
         be.addCObject(wo);
-        if (!wasmTakeCLibrary(be, mod, wo)) { driverExit((i32)1); return; }
+        cobjs.add((Object*)wo);
+    }
+    if (cobjs.count() > (u32)0) {
+        // An xc program with C objects: the sysroot libc.a comes from.
+        if (gCPathRoot == (String*)0 && cPathTargetFlags(d, false) == (String*)0) { driverExit((i32)1); return; }
+        if (!wasmTakeCLibrary(be, mod, cobjs)) { driverExit((i32)1); return; }
     }
     String* wat = be.assembly(mod);
     if (!be.fatalImport())
@@ -6285,6 +6296,83 @@ void raiseStackLimit(void)
 
 // The source files after the first (`xcc a.cpp b.c c.xc -o prog`), or 0.
 Array* gExtraSources;
+// wasm32: the line's other C files, compiled by clang (--wasm-c-object), or 0.
+Array* gWasmCObjects;
+
+// A build of several sources for wasm32 (#1092), which has no object writer:
+// one module. The xc file (at most one), or else the first C file, is built
+// as the program; each other C file is compiled whole by clang (the line's
+// -I, -D, -U, -O, -g and C -std=) into a wasm object the program's back end
+// takes in (--wasm-c-object), with wasi-libc linked over them all. C++ is
+// not built for wasm32 yet.
+i32 wasmMultiSourceBuild(DriverOptions* d, Array* srcs, Array* flags, String* out)
+{
+    String* primary = (String*)0;
+    for (u32 k = (u32)0; k < srcs.count(); k = k + (u32)1) {
+        String* src = (String*)srcs.get(k);
+        LanguageRow* lr = Languages.forFile(src);
+        if (lr != (LanguageRow*)0 && !lr.name().equals(String.withCString("c"))) {
+            Stdio.printf("xcc: error: '%s': %s is not built for wasm32 yet; C and xc are\n", src.cString(), lr.name().cString());
+            return (i32)1;
+        }
+        if (lr == (LanguageRow*)0) {
+            if (primary != (String*)0 && Languages.forFile(primary) == (LanguageRow*)0) {
+                Stdio.printf("xcc: error: wasm32 builds one xc file with any number of C files; '%s' and '%s' are both xc\n",
+                             primary.cString(), src.cString());
+                return (i32)1;
+            }
+            primary = src;
+        }
+    }
+    if (primary == (String*)0) primary = (String*)srcs.get((u32)0);
+    String* tf = cPathTargetFlags(d, false);
+    if (tf == (String*)0) return (i32)1;
+    String* self = Process.argument((u32)0);
+    Array* objs = new Array();
+    for (u32 k = (u32)0; k < srcs.count(); k = k + (u32)1) {
+        String* src = (String*)srcs.get(k);
+        if (src.equals(primary)) continue;
+        String* obj = External.tempPath(String.withFormat("xcc-wc%u.o", k).cString());
+        String* cmd = String.withString(CPath.clang());
+        cmd.append(tf);
+        bool optSet = false;
+        for (u32 q = (u32)0; q < flags.count(); q = q + (u32)1) {
+            String* f = (String*)flags.get(q);
+            bool take = f.hasPrefix(String.withCString("-I")) || f.hasPrefix(String.withCString("-D"))
+                     || f.hasPrefix(String.withCString("-U")) || f.hasPrefix(String.withCString("-O"))
+                     || f.equals(String.withCString("-g"))
+                     || (f.hasPrefix(String.withCString("-std=")) && !f.contains(String.withCString("++")));
+            // -I dir and -D NAME as two words: the value too.
+            if ((f.equals(String.withCString("-I")) || f.equals(String.withCString("-D")) || f.equals(String.withCString("-U")))
+                && q + (u32)1 < flags.count()) {
+                cmd.appendFormat(" %s %s", f.cString(), CPath.quoted((String*)flags.get(q + (u32)1)).cString());
+                q = q + (u32)1;
+                continue;
+            }
+            if (!take) continue;
+            if (f.hasPrefix(String.withCString("-O"))) optSet = true;
+            cmd.appendFormat(" %s", CPath.quoted(f).cString());
+        }
+        if (!optSet) cmd.appendCString(" -O2");
+        cmd.appendFormat(" -Wno-override-module -c -o %s %s", CPath.quoted(obj).cString(), CPath.quoted(src).cString());
+        if (!CPath.shell(cmd)) {
+            Stdio.printf("xcc: error: clang could not compile '%s' for wasm32\n", src.cString());
+            return (i32)1;
+        }
+        objs.add((Object*)obj);
+    }
+    Array* argv = new Array();
+    argv.add((Object*)self);
+    argv.addAll(flags);
+    for (u32 k = (u32)0; k < objs.count(); k = k + (u32)1) {
+        argv.add((Object*)String.withCString("--wasm-c-object"));
+        argv.add(objs.get(k));
+    }
+    argv.add((Object*)String.withCString("-o"));
+    argv.add((Object*)(out != (String*)0 ? out : String.withCString("a.out")));
+    argv.add((Object*)primary);
+    return External.run(argv);
+}
 
 // A build of several source files: each compiled by this xcc as `-c` would
 // compile it, with the line's other options, into an object (a temporary
@@ -6314,6 +6402,14 @@ i32 multiSourceBuild(DriverOptions* d)
         for (u32 k = (u32)0; k < srcs.count(); k = k + (u32)1)
             if (((String*)srcs.get(k)).equals(a)) isSrc = true;
         if (!isSrc) flags.add((Object*)a);
+    }
+    if (isWasm(d)) {
+        if (cOnly) {
+            Stdio.printf("xcc: error: -c is not built for wasm32, which has no object files: give xcc all "
+                         "the program's sources in one command (xcc -A wasm32 main.xc lib.c -o prog)\n");
+            return (i32)1;
+        }
+        return wasmMultiSourceBuild(d, srcs, flags, out);
     }
     String* self = Process.argument((u32)0);
     Array* objs = new Array();
@@ -6537,6 +6633,12 @@ void xccMain(void)
         && !isWin64(d)
         && !isMacArm64(d)
         && !d.targetRow().exeFormat().equals(String.withCString("elf-pie"))) {
+        // wasm32 builds one module from all its sources at once (#1092).
+        if (isWasm(d)) {
+            Stdio.printf("xcc: error: -c is not built for wasm32, which has no object files: give xcc all "
+                         "the program's sources in one command (xcc -A wasm32 main.xc lib.c -o prog)\n");
+            driverExit((i32)1); return;
+        }
         Stdio.printf("xcc: error: -c is implemented for arm64, ios, ios-sim, x86_64, win64 and arm9 "
                      "in this driver (task #63); '%s' needs its object writer "
                      "ported first.\n", d.arch().cString());
@@ -6912,7 +7014,7 @@ void wasmObjNames(WasmObj* o, Set* defined, Array* undefined)
     }
 }
 
-bool wasmTakeCLibrary(Wasm32* be, IRModule* mod, WasmObj* rest)
+bool wasmTakeCLibrary(Wasm32* be, IRModule* mod, Array* cobjs)
 {
     if (gCPathRoot == (String*)0) return true;
     String* lib = String.withFormat("%s/lib/wasm32-wasip1/libc.a", gCPathRoot.cString());
@@ -6953,7 +7055,8 @@ bool wasmTakeCLibrary(Wasm32* be, IRModule* mod, WasmObj* rest)
         if ((s.kind() == (u8)SYM_FUNCTION && s.cabi()) || (s.kind() == (u8)SYM_DATAGLOBAL && s.isExtern()))
             want.add((Object*)s.name());
     }
-    wasmObjNames(rest, defined, want);
+    for (u32 ci = (u32)0; ci < cobjs.count(); ci = ci + (u32)1)
+        wasmObjNames((WasmObj*)cobjs.get(ci), defined, want);
     // main's end is exit(main()), as C's start-up code does it (Wasm32's
     // entry): atexit handlers, and stdio flushed.
     want.add((Object*)String.withCString("exit"));
@@ -9445,7 +9548,8 @@ enum DriverOptionId = {
     doptDumpPlacement,
     doptDumpUsage,
     doptCPair,
-    doptSharedRuntimeObject
+    doptSharedRuntimeObject,
+    doptWasmCObject
 };
 
 class DriverOption
@@ -9582,6 +9686,7 @@ Array* driverOptions(void)
     driverOption((u32)doptDumpUsage, (u32)doptkExact, "-du --dump-usage", (u32)0);
     driverOption((u32)doptCPair, (u32)doptkExact, "--c-pair", (u32)0);
     driverOption((u32)doptSharedRuntimeObject, (u32)doptkExact, "--shared-runtime", (u32)0);
+    driverOption((u32)doptWasmCObject, (u32)doptkExactValue, "--wasm-c-object", (u32)0);
     return gDriverOptions;
 }
 
@@ -10189,6 +10294,11 @@ u32 applyOption(DriverOptions* d, u32 id, String* a, u32 i, u32 argc)
     if (id == (u32)doptSharedRuntimeObject) {
         gXcSharedRuntime = true;
         return (u32)1;
+    }
+    if (id == (u32)doptWasmCObject) {
+        if (gWasmCObjects == (Array*)0) gWasmCObjects = new Array();
+        gWasmCObjects.add((Object*)Process.argument(i + (u32)1));
+        return (u32)2;
     }
     return (u32)0;
 }

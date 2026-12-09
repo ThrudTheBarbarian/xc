@@ -78,4 +78,15 @@ if [ -x "$CHROME" ]; then
     opfs_run "$W/fsite" fs.js "$W/fpage.out"
     cmp -s "$W/fnative.out" "$W/fpage.out" || { echo "FAIL c-wasm32-sqlite: file database in Chrome (OPFS)"; diff "$W/fnative.out" "$W/fpage.out" | head -4; exit 1; }
 fi
+# An xc program calling SQLite (prepare, step, columns) with FTS5, built
+# with sqlite3.c in one command (each half against the native build).
+F5="-DSQLITE_ENABLE_FTS5 -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION"
+mkdir -p "$W/x"
+"$XC" -q -O2 -H . $F5 -o "$W/x/native" tests/par/c-wasm32-sqlite/xcmain.xc "$W/sqlite3.c" > "$W/x/bn" 2>&1 \
+    || { echo "FAIL c-wasm32-sqlite: xc + sqlite3.c natively"; head -3 "$W/x/bn"; exit 1; }
+"$W/x/native" > "$W/x/native.out"
+timeout 1800 "$XC" -q -O2 -A wasm32 -H . $F5 -o "$W/x/x.wasm" tests/par/c-wasm32-sqlite/xcmain.xc "$W/sqlite3.c" > "$W/x/bw" 2>&1 \
+    || { echo "FAIL c-wasm32-sqlite: xc + sqlite3.c for wasm32"; grep -v warning "$W/x/bw" | head -3; exit 1; }
+( cd "$W/x" && timeout 60 node x.js > x.out 2>&1 )
+cmp -s "$W/x/native.out" "$W/x/x.out" || { echo "FAIL c-wasm32-sqlite: xc + sqlite3.c (FTS5)"; diff "$W/x/native.out" "$W/x/x.out" | head -4; exit 1; }
 echo "--- c-wasm32-sqlite: ok ---"

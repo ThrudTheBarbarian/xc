@@ -389,6 +389,12 @@ class CPath
         return CPath.have(CPath.clang());
         }
 
+    // Runs a shell command; whether it succeeded.
+    static bool shell(String* cmd)
+        {
+        return system(cmd.cString()) == 0;
+        }
+
     // Whether `cc` compiles C for `triple` (has that back end).
     static bool targets(String* cc, String* triple)
         {
