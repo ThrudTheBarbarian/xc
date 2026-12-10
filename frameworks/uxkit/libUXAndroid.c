@@ -1708,12 +1708,44 @@ void ux_and_test_table_pull(int handle, int node) {
     (*env)->CallVoidMethod(env, t, (*env)->GetMethodID(env, gTableCls, "testPull", "()V"));
     check(env, "testPull");
 }
+/* The table's ListView, whose choice mode is the native "multiple" (UXTable.list). */
+static jobject tableList(JNIEnv *env, jobject t) {
+    jfieldID f = (*env)->GetFieldID(env, gTableCls, "list", "Landroid/widget/ListView;");
+    if (!f) { (*env)->ExceptionClear(env); return NULL; }
+    return (*env)->GetObjectField(env, t, f);
+}
 void ux_and_table_reload(int handle, int node) {
     jobject t = tableAt(handle, node);
     if (!t) return;
     JNIEnv *env = envNow();
+    /* allowsMultipleSelection set (or cleared) since the table was made: the list's choice mode */
+    jobject list = tableList(env, t);
+    if (list) {
+        jclass lc = (*env)->GetObjectClass(env, list);
+        jint want = (gTblMulti && gTblMulti(gTblPeer[handle][node]) != 0) ? 2 : 1; /* CHOICE_MODE_MULTIPLE, _SINGLE */
+        jint have = (*env)->CallIntMethod(env, list, (*env)->GetMethodID(env, lc, "getChoiceMode", "()I"));
+        if (have != want)
+            (*env)->CallVoidMethod(env, list, (*env)->GetMethodID(env, lc, "setChoiceMode", "(I)V"), want);
+        (*env)->DeleteLocalRef(env, lc);
+        (*env)->DeleteLocalRef(env, list);
+        check(env, "table_multi");
+    }
     (*env)->CallVoidMethod(env, t, (*env)->GetMethodID(env, gTableCls, "reload", "()V"));
     check(env, "table_reload");
+}
+/* For tests: whether the native table lets several rows be selected (-1: none there). */
+int ux_and_test_table_multi(int handle, int node) {
+    jobject t = tableAt(handle, node);
+    if (!t) return -1;
+    JNIEnv *env = envNow();
+    jobject list = tableList(env, t);
+    if (!list) return -1;
+    jclass lc = (*env)->GetObjectClass(env, list);
+    jint m = (*env)->CallIntMethod(env, list, (*env)->GetMethodID(env, lc, "getChoiceMode", "()I"));
+    (*env)->DeleteLocalRef(env, lc);
+    (*env)->DeleteLocalRef(env, list);
+    check(env, "test_table_multi");
+    return m == 2 ? 1 : 0;
 }
 void ux_and_table_select(int handle, int node, int *rows, int n) {
     jobject t = tableAt(handle, node);

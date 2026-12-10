@@ -3370,6 +3370,43 @@ int ux_gtk_test_table_columns(int handle, int node)
     GtkColumnView* cv = tbl_view(handle, node);
     return cv ? (int)g_list_model_get_n_items(gtk_column_view_get_columns(cv)) : -1;
     }
+/* allowsMultipleSelection set (or cleared) since the view was made: GTK's selection is a model of its
+   own kind, so the same rows go under the other kind (the selection itself starts again empty). */
+static void tbl_sync_multi(GtkColumnView* cv, void* peer)
+    {
+    GtkSelectionModel* cur = gtk_column_view_get_model(cv);
+    if (!cur || !peer)
+        return;
+    int want = gTblMulti ? (gTblMulti(peer) != 0) : 0;
+    int is = GTK_IS_MULTI_SELECTION(cur) ? 1 : 0;
+    if (want == is)
+        return;
+    GListModel* rows = is ? gtk_multi_selection_get_model(GTK_MULTI_SELECTION(cur)) : gtk_single_selection_get_model(GTK_SINGLE_SELECTION(cur));
+    if (!rows)
+        return;
+    g_object_ref(rows);
+    GtkSelectionModel* sel;
+    if (want)
+        sel = GTK_SELECTION_MODEL(gtk_multi_selection_new(rows));
+    else
+        {
+        GtkSingleSelection* ss = gtk_single_selection_new(rows);
+        gtk_single_selection_set_autoselect(ss, FALSE);
+        gtk_single_selection_set_can_unselect(ss, TRUE);
+        sel = GTK_SELECTION_MODEL(ss);
+        }
+    g_signal_connect(sel, "selection-changed", G_CALLBACK(tbl_sel_changed), cv);
+    gTblMute++;
+    gtk_column_view_set_model(cv, sel);
+    gTblMute--;
+    g_object_unref(sel);
+    }
+/* For tests: whether the native view lets several rows be selected (-1: none there). */
+int ux_gtk_test_table_multi(int handle, int node)
+    {
+    GtkColumnView* cv = tbl_view(handle, node);
+    return cv ? (GTK_IS_MULTI_SELECTION(gtk_column_view_get_model(cv)) ? 1 : 0) : -1;
+    }
 void ux_gtk_table_reload(int handle, int node)
     {
     GtkColumnView* cv = tbl_view(handle, node);
@@ -3377,6 +3414,7 @@ void ux_gtk_table_reload(int handle, int node)
         return;
     void* peer = g_object_get_data(G_OBJECT(cv), "ux-peer");
     GListStore* store = g_object_get_data(G_OBJECT(cv), "ux-store");
+    tbl_sync_multi(cv, peer);
     int want = gTblCols ? gTblCols(peer) : 0;
     if (want > 0 && (int)g_list_model_get_n_items(gtk_column_view_get_columns(cv)) != want)
         tbl_columns(GTK_WIDGET(cv), peer);   /* columns added since the view was made */
@@ -3825,6 +3863,7 @@ void ux_gtk_outline_reload(int handle, int node)
         return;
     void* peer = g_object_get_data(G_OBJECT(cv), "ux-peer");
     GListStore* root = g_object_get_data(G_OBJECT(cv), "ux-store");
+    tbl_sync_multi(cv, peer);
     GListStore* fresh = ol_children_store(peer, NULL);
     guint n = g_list_model_get_n_items(G_LIST_MODEL(fresh));
     GObject** items = g_new0(GObject*, n > 0 ? n : 1);

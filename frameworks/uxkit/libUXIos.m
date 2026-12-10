@@ -3182,6 +3182,12 @@ void ux_ios_make_table(int handle, int node, int x, int y, int w, int h, void* p
     [gWin[handle] addSubview:tv];
     gCtl[handle][node] = tv;
     }
+/* For tests: whether the native table lets several rows be selected (-1: none there). */
+int ux_ios_test_table_multi(int handle, int node)
+    {
+    UITableView* tv = (UITableView*)gCtl[handle][node];
+    return [tv isKindOfClass:UITableView.class] ? (tv.allowsMultipleSelection ? 1 : 0) : -1;
+    }
 void ux_ios_table_reload(int handle, int node)
     {
     UITableView* tv = (UITableView*)gCtl[handle][node];
@@ -3189,6 +3195,10 @@ void ux_ios_table_reload(int handle, int node)
         {
         NSArray* keep = tv.indexPathsForSelectedRows;
         UXTableHost* host = (UXTableHost*)tv.dataSource;
+        /* allowsMultipleSelection set (or cleared) since the table was made */
+        BOOL multi = gTblMulti && host.peer ? (gTblMulti(host.peer) != 0) : NO;
+        if (tv.allowsMultipleSelection != multi)
+            tv.allowsMultipleSelection = multi;
         BOOL sl = host.outline && gTblIsSL && gTblIsSL(host.peer);
         tv.rowHeight = sl ? UX_TBL_SL_ROW_H : UX_TBL_ROW_H;
         tv.backgroundColor = sl ? UIColor.secondarySystemBackgroundColor : UIColor.systemBackgroundColor;

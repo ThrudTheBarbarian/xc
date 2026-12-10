@@ -4912,6 +4912,14 @@ int ux_ak_test_table_selected(int handle, int node)
     id tv = [(NSScrollView*)g_ctl[handle][node] documentView];
     return [tv isKindOfClass:[NSTableView class]] ? (int)[(NSTableView*)tv selectedRow] : -2;
     }
+/* For tests: whether the native table or outline lets several rows be selected (-1: none there). */
+int ux_ak_test_table_multi(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSScrollView class]])
+        return -1;
+    id tv = [(NSScrollView*)g_ctl[handle][node] documentView];
+    return [tv isKindOfClass:[NSTableView class]] ? ([(NSTableView*)tv allowsMultipleSelection] ? 1 : 0) : -1;
+    }
 /* For tests: whether a table draws stripes (-1: no table there). */
 int ux_ak_test_table_alternating(int handle, int node)
     {
@@ -4974,6 +4982,9 @@ void ux_ak_table_reload(int handle, int node)
     // then the app adds its one column): the stand-in's 80 px is not the width the app gave.
     UXTableSource* src = g_tbl_src[handle][node];
     void* peer = src ? src.peer : NULL;
+    /* allowsMultipleSelection set (or cleared) since the table was made */
+    if (peer && g_tbl_multi && [tv allowsMultipleSelection] != (g_tbl_multi(peer) ? YES : NO))
+        [tv setAllowsMultipleSelection:(g_tbl_multi(peer) ? YES : NO)];
     int want = (peer && g_tbl_cols) ? g_tbl_cols(peer) : 0;
     if (want > 0 && (want != (int)[[tv tableColumns] count] || src.stubColumn))
         {
@@ -5813,6 +5824,9 @@ void ux_ak_outline_reload(int handle, int node)
     NSOutlineView* ov = (NSOutlineView*)[sv documentView];
     UXOutlineSource* src = g_ol_src[handle][node];
     void* peer = src ? src.peer : NULL;
+    /* allowsMultipleSelection set (or cleared) since the outline was made */
+    if (peer && g_tbl_multi && [ov allowsMultipleSelection] != (g_tbl_multi(peer) ? YES : NO))
+        [ov setAllowsMultipleSelection:(g_tbl_multi(peer) ? YES : NO)];
     /* the source-list look asked for after the outline was made: the sidebar delegate and style */
     if (src && peer && g_ol_is_sl && g_ol_is_sl(peer) && ![src isKindOfClass:[UXSourceListSource class]])
         {

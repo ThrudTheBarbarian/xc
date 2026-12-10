@@ -642,9 +642,14 @@ class UXTableColumn : Object
     // ---- multi-selection ------------------------------------------------------
     // Selection state lives in each row object (OS_SELECTED), so the set is however many rows carry
     // it — no separate list to keep in step.  allowsMultiple only gates how a click builds it.
+    // A native list (AppKit, iOS, Win32, GTK, Android) follows it on the next display, whenever it is set.
     void setAllowsMultipleSelection(bool on)
         {
-        allowsMultiple = on;
+        if (allowsMultiple != on)
+            {
+            allowsMultiple = on;
+            self.setNeedsDisplay();
+            }
         }
     bool allowsMultipleSelection(void)
         {

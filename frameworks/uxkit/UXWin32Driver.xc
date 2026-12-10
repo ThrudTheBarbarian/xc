@@ -3642,6 +3642,21 @@ class UXWin32Driver : Object<UXViewDriver>
         h[0] = cr.bottom - cr.top;
         return true;
         }
+    // For tests: whether the native list at node lets several rows be selected (-1: no list there).
+    i32 testTableMulti(i32 handle, i32 node)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || gW32TreeOf[handle] == (pointer)0)
+            {
+            return (i32)-1;
+            }
+        W32Tree* t = (W32Tree*)gW32TreeOf[handle];
+        if (node < (i32)0 || node >= t.count || t.nodes[node].ctrl == (pointer)0)
+            {
+            return (i32)-1;
+            }
+        pointer c = t.nodes[node].ctrl;
+        return ((u64)GetWindowLongPtrA(c, (i32)GWL_STYLE) & (u64)LVS_SINGLESEL) != (u64)0 ? (i32)0 : (i32)1;
+        }
     // The smallest the window's content may be made by hand (WM_GETMINMAXINFO).
     void windowSetMinSize(i32 handle, i32 w, i32 h)
         {
@@ -6231,6 +6246,15 @@ class UXWin32Driver : Object<UXViewDriver>
                     if (tv != (UXTableView*)0 && tv.nativeIsOutline() == (i32)0)
                         {
                         w32TableFitLast(t.nodes[i].ctrl, tv.numberOfColumns());
+                        // allowsMultipleSelection set (or cleared) since the list was made: LVS_SINGLESEL
+                        // follows it (a list view takes the style change as it stands)
+                        u64 st = (u64)GetWindowLongPtrA(t.nodes[i].ctrl, (i32)GWL_STYLE);
+                        bool single = (st & (u64)LVS_SINGLESEL) != (u64)0;
+                        if (single != (tv.nativeAllowsMultiple() == (i32)0))
+                            {
+                            st = single ? st & ~(u64)LVS_SINGLESEL : st | (u64)LVS_SINGLESEL;
+                            SetWindowLongPtrA(t.nodes[i].ctrl, (i32)GWL_STYLE, (pointer)st);
+                            }
                         }
                     // A selection the MODEL made (replay, app code) goes back into the native list.
                     // Only when the model asked for it: pushing on every realize would fight a user

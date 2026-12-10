@@ -35,6 +35,8 @@ void tTap(i32 h, i32 n, i32 r) { ux_and_test_table_tap(h, n, r); }
 void tWatchdog(void) { ux_and_test_watchdog((i32)20000, (i32)2); }
 void tLater(pointer fn, i32 ms) { ux_and_test_call_later(fn, ms); }
 void tQuit(i32 rc) { ux_and_quit(rc); }
+extern i32 ux_and_test_table_multi(i32 handle, i32 node);
+i32 tMulti(i32 h, i32 n) { return ux_and_test_table_multi(h, n); }
 #else
 extern void ux_ios_set_entry(pointer fn);
 extern void ux_ios_shell_run(void);
@@ -54,6 +56,8 @@ void tTap(i32 h, i32 n, i32 r) { ux_ios_test_table_tap(h, n, r); }
 void tWatchdog(void) { ux_ios_test_watchdog((i32)20000, (i32)2); }
 void tLater(pointer fn, i32 ms) { ux_ios_test_call_later(fn, ms); }
 void tQuit(i32 rc) { ux_ios_quit(rc); }
+extern i32 ux_ios_test_table_multi(i32 handle, i32 node);
+i32 tMulti(i32 h, i32 n) { return ux_ios_test_table_multi(h, n); }
 #endif
 void finish(void)
     {
@@ -110,6 +114,7 @@ class TableRows : Object<UXTableDataSource, UXTableDelegate>
 
 TableRows* gData;
 UXTableView* gTable;
+UXWindow* gTableWin;
 i32 gWinH;
 i32 gNode;
 i32 gChanges;
@@ -123,6 +128,16 @@ void afterRealTap(void)
 void afterLayout(void)
     {
     ck((u8*)"the native list shows its five rows", tShown(gWinH, gNode) == (i32)5);
+    // allowsMultipleSelection set after the list was made reaches it (and is cleared again)
+    i32 m0 = tMulti(gWinH, gNode);
+    gTable.setAllowsMultipleSelection(true);
+    gTableWin.displayAll();
+    i32 m1 = tMulti(gWinH, gNode);
+    gTable.setAllowsMultipleSelection(false);
+    gTableWin.displayAll();
+    i32 m2 = tMulti(gWinH, gNode);
+    Stdio.printf("  (multiple: %d, then %d, then %d)\n", m0, m1, m2);
+    ck((u8*)"setAllowsMultipleSelection after the list was made reaches the native list, both ways", m0 == (i32)0 && m1 == (i32)1 && m2 == (i32)0);
 #if TABLE_ANDROID
     i32 x = (i32)0;
     i32 y = (i32)0;
@@ -182,6 +197,7 @@ void testBody(void)
     win.displayAll();
     ck((u8*)"a reload changes the native row count", tRows(h, n) == (i32)5);
     gTable = table;
+    gTableWin = win;
     gWinH = h;
     gNode = n;
     tLater((pointer)&afterLayout, (i32)800);
