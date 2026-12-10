@@ -49,7 +49,7 @@ class ClickView : UXView
     UXWindow* w2;
 
     // One window: a plain content view with a ClickView filling it.
-    void addClickWindow(UXApplication* app, i32 which, UXGeom frame)
+    void addClickWindow(UXApplication* app, i32 which, UXRect frame)
         {
         UXWindow* w = new UXWindow();
         UXView* content = new UXView();
