@@ -85,16 +85,23 @@ if ! run XC_PAR=gpu $strict XC_PAR_REPORT=1 || ! cmp -s "$WORK/out" "$EXP"; then
     echo "FAIL with XC_PAR=gpu:"; diff "$WORK/out" "$EXP" | head -10 | sed 's/^/    /'
     fail=1
 fi
+# The products of few rows (at most 8) run as the skinny kernel where the
+# GPU's kind has one (Metal so far, #927): two of the blocks here, one of the
+# tensor products below; the rest as tiles.
+skwant=0
+[ -z "$REMOTE" ] && [ "$PLAT" = osx ] && skwant=2
 tiles=$(grep -c 'a matrix product, run as tiles' "$WORK/err")
-if [ "$tiles" -ne "$want" ]; then
-    echo "FAIL: $tiles runs as tiles, not $want"; grep 'par: mm_' "$WORK/err" | grep -v 'run as tiles' | head -5 | sed 's/^/    /'
+skinny=$(grep -c 'a matrix product of few rows, run skinny' "$WORK/err")
+if [ "$tiles" -ne $((want - skwant)) ] || [ "$skinny" -ne "$skwant" ]; then
+    echo "FAIL: $tiles runs as tiles and $skinny skinny, not $((want - skwant)) and $skwant"
+    grep 'par: mm_' "$WORK/err" | grep -vE 'run as tiles|run skinny' | head -5 | sed 's/^/    /'
     fail=1
 fi
 if ! run XC_PAR=gpu XC_PAR_MATMUL=0 XC_PAR_REPORT=1 || ! cmp -s "$WORK/out" "$EXP"; then
     echo "FAIL with XC_PAR_MATMUL=0:"; diff "$WORK/out" "$EXP" | head -10 | sed 's/^/    /'
     fail=1
 fi
-if grep -q 'a matrix product, run as tiles' "$WORK/err"; then
+if grep -qE 'a matrix product(, run as tiles| of few rows, run skinny)' "$WORK/err"; then
     echo "FAIL: XC_PAR_MATMUL=0 still ran tiles"
     fail=1
 fi
@@ -124,9 +131,13 @@ else
             fail=1
         fi
         tiles=$(grep -c 'tensor_matmul_f[0-9]*: a matrix product, run as tiles' "$WORK/err")
+        skinny=$(grep -c 'tensor_matmul_f[0-9]*: a matrix product of few rows, run skinny' "$WORK/err")
+        tsk=0
+        [ -z "$REMOTE" ] && [ "$PLAT" = osx ] && tsk=1
         case $mode in
-        "XC_PAR=gpu") [ "$tiles" -eq "$want" ] || { echo "FAIL: $tiles tensor products ran as tiles, not $want"; fail=1; } ;;
-        *) [ "$tiles" -eq 0 ] || { echo "FAIL: $tiles tensor products ran as tiles with $mode"; fail=1; } ;;
+        "XC_PAR=gpu") [ "$tiles" -eq $((want - tsk)) ] && [ "$skinny" -eq "$tsk" ] \
+                          || { echo "FAIL: $tiles tensor products ran as tiles and $skinny skinny, not $((want - tsk)) and $tsk"; fail=1; } ;;
+        *) [ $((tiles + skinny)) -eq 0 ] || { echo "FAIL: $tiles tensor products ran as tiles and $skinny skinny with $mode"; fail=1; } ;;
         esac
     done
 fi

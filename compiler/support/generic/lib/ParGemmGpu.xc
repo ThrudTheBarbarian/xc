@@ -71,6 +71,13 @@ class ParMMDesc : Object
     // The kernel made for this section, once.
     u8* _kernel;
     bool _tried;
+    // The skinny form (#927): a product of at most PAR_SKINNY_ROWS rows, one
+    // thread an output column; its own kernel text, and its grid.
+    bool _sk;           // this run is skinny (fits)
+    bool _skUsed;       // and runs as such (kernel)
+    bool _skTried;
+    u8* _skKernel;
+    u32 _sgx;
 
     void init(void)
         {
@@ -707,6 +714,13 @@ class ParMMSpirv : Object
         }
     }
 
+// A product of at most this many rows runs as a skinny product, on the CPU
+// (ParGemm.tensorProduct) and on a GPU (ParGemmGpu's skinny kernels).
+#define PAR_SKINNY_ROWS 8
+// The skinny kernels' workgroup: its output columns, and k's rows staged a step.
+#define PAR_SKINNY_COLS 16
+#define PAR_SKINNY_KT 16
+
 class ParGemmGpu
     {
     static Array* _descs;   // of ParMMDesc
@@ -880,6 +894,11 @@ class ParGemmGpu
             return false;
         d._gx = (u32)((w + bm - (i64)1) / bm);
         d._gy = (u32)((r1 - r0 + bm - (i64)1) / bm);
+        // A product of few rows runs skinny where the kind has the kernel
+        // (kernel decides): a workgroup of 256 output columns.
+        d._sk = r1 - r0 <= (i64)PAR_SKINNY_ROWS;
+        d._skUsed = false;
+        d._sgx = (u32)((w + (i64)PAR_SKINNY_COLS - (i64)1) / (i64)PAR_SKINNY_COLS);
         return d._gx <= (u32)65535 && d._gy <= (u32)65535;
         }
 
@@ -917,6 +936,25 @@ class ParGemmGpu
     // none: f64 has no Metal or WebGPU form. l gives the bindings.
     static u8* kernel(ParMMDesc* d, u8* kind, ParLayout* l)
         {
+        // The skinny kernel where this kind has one: it replaces the tiles'
+        // grid with its own.
+        if (d._sk && kind[0] == (u8)'m' && d._esz == (u32)4)
+            {
+            if (!d._skTried)
+                {
+                d._skTried = true;
+                d._skKernel = ParGemmGpu.mslSkinny(d, l).copyCString();
+                if (ParDevice.tracing())
+                    Log.info("par: the skinny matrix kernel (%s):\n%s", kind, d._skKernel);
+                }
+            if (d._skKernel != (u8*)0 && d._sgx <= (u32)65535)
+                {
+                d._skUsed = true;
+                d._gx = d._sgx;
+                d._gy = (u32)1;
+                return d._skKernel;
+                }
+            }
         if (d._tried)
             return d._kernel;
         d._tried = true;
@@ -936,6 +974,13 @@ class ParGemmGpu
     // XC_PAR_REPORT: the block ran as tiles.
     static void report(ParChunk* proto, ParMMDesc* d)
         {
+        if (d._skUsed)
+            {
+            if (ParDevice.reporting())
+                Log.info("par: %s: a matrix product of few rows, run skinny (%u workgroups of %u columns)",
+                         proto.parName(), d._gx, (u32)PAR_SKINNY_COLS);
+            return;
+            }
         if (ParDevice.reporting())
             Log.info("par: %s: a matrix product, run as tiles of %u x %u (%u x %u workgroups)%s", proto.parName(),
                      d.bm(), d.bm(), d._gx, d._gy, d._fast ? ", fused multiply-adds" : "");
@@ -1068,6 +1113,73 @@ class ParGemmGpu
             s.appendCString("    }\n    }\n");
             }
         s.appendCString("}\n");
+        return s;
+        }
+
+    // The skinny kernel (#927), MSL: a product of at most PAR_SKINNY_ROWS rows.
+    // A workgroup of 256 threads computes 256 output columns, a thread one
+    // column for every row in registers. Each step the group stages 16 of
+    // k's rows of B for its columns, and the rows' 16 elements of A, in
+    // workgroup memory, each thread loading 16 elements of B (from whichever
+    // of B's strides is 1, so the loads coalesce): many loads in flight, which
+    // the tiles' 4 x 4 blocks do not have at so few rows. Each element is
+    // the chain in k order from +0.0, as the tiles' (a multiply and an add
+    // each rounded, or one fused multiply-add a step for a block whose goal
+    // is speed); past K the staged elements are +0.0, which leaves a sum as
+    // it is.
+    static String* mslSkinny(ParMMDesc* d, ParLayout* l)
+        {
+        u32 R = (u32)PAR_SKINNY_ROWS;
+        u32 CB = (u32)PAR_SKINNY_COLS;
+        u32 KT = (u32)PAR_SKINNY_KT;
+        String* s = header(d._src);
+        s.appendCString("\n#include <metal_stdlib>\nusing namespace metal;\n");
+        s.appendCString("kernel void par_kernel(constant uchar* args [[buffer(0)]], constant long* span [[buffer(1)]]");
+        for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
+            s.appendFormat(", device float* b%u [[buffer(%u)]]", i, i + (u32)2);
+        s.appendCString(", uint tid [[thread_index_in_threadgroup]], uint2 grp [[threadgroup_position_in_grid]])\n{\n");
+        s.appendFormat("    threadgroup float Bs[%u];\n    threadgroup float As[%u];\n", KT * CB, R * KT);
+        u8* names[12];
+        names[0] = "W"; names[1] = "H"; names[2] = "K"; names[3] = "oA"; names[4] = "yA"; names[5] = "kA";
+        names[6] = "oB"; names[7] = "kB"; names[8] = "xB"; names[9] = "oC"; names[10] = "yC"; names[11] = "xC";
+        for (u32 i = (u32)0; i < (u32)12; i = i + (u32)1)
+            if (i != (u32)1)
+                s.appendFormat("    const uint %s = %@;\n", names[i], mslScalar(d, i));
+        s.appendFormat("    device const float* A = b%d;\n    device const float* B = b%d;\n    device float* C = b%d;\n",
+                       d._ia, d._ib, d._ic);
+        s.appendFormat("    const uint r0 = uint(span[0] / long(W));\n    const uint rows = uint(span[1] / long(W)) - r0;\n"
+                       "    const uint cb = grp.x * %uu;\n    const uint x = cb + tid;\n", CB);
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            s.appendFormat("    float c%u = 0.0f;\n", y);
+        s.appendFormat("    for (uint k0 = 0; k0 < K; k0 += %uu) {\n", KT);
+        // B's tile, KT x CB, 256 threads loading in turn along B's stride-1
+        // direction.
+        s.appendFormat("        for (uint e = tid; e < %uu; e += 256u) {\n"
+                       "            uint kk, xx;\n"
+                       "            if (kB == 1u) { kk = e %% %uu; xx = e / %uu; } else { xx = e %% %uu; kk = e / %uu; }\n"
+                       "            uint gk = k0 + kk, gx = cb + xx;\n"
+                       "            Bs[kk * %uu + xx] = (gk < K && gx < W) ? B[oB + gk * kB + gx * xB] : 0.0f;\n"
+                       "        }\n", KT * CB, KT, KT, CB, CB, CB);
+        s.appendFormat("        for (uint e = tid; e < %uu; e += 256u) {\n"
+                       "            uint y = e / %uu, kk = e %% %uu, gk = k0 + kk;\n"
+                       "            As[e] = (y < rows && gk < K) ? A[oA + (r0 + y) * yA + gk * kA] : 0.0f;\n"
+                       "        }\n", R * KT, KT, KT);
+        s.appendFormat("        threadgroup_barrier(mem_flags::mem_threadgroup);\n"
+                       "        if (tid < %uu) {\n"
+                       "            for (uint kk = 0; kk < %uu; kk++) {\n"
+                       "                float b = Bs[kk * %uu + tid];\n", CB, KT, CB);
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            {
+            if (d._fast)
+                s.appendFormat("                c%u = fma(As[%uu + kk], b, c%u);\n", y, y * KT, y);
+            else
+                s.appendFormat("                { float p = As[%uu + kk] * b; c%u = c%u + p; }\n", y * KT, y, y);
+            }
+        s.appendFormat("            }\n        }\n        threadgroup_barrier(mem_flags::mem_threadgroup);\n    }\n"
+                       "    if (tid < %uu && x < W) {\n", CB);
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            s.appendFormat("        if (%uu < rows) C[oC + (r0 + %uu) * yC + x * xC] = c%u;\n", y, y, y);
+        s.appendCString("    }\n}\n");
         return s;
         }
 
