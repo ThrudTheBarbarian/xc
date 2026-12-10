@@ -2631,6 +2631,13 @@ static BOOL corpusFrontendPass(NSString *rawSource, NSString *xtPath,
 
     XTSemanticAnalyzer *sema = [[XTSemanticAnalyzer alloc] initWithTypeTable:tt
                                                                 diagnostics:diag];
+    // Pointers into a heap array of instances (#636): the driver allows them
+    // on arm64 macOS, whose runtime keeps such arrays in the class-array
+    // arena, and has the lowering tag the element pointers. The lowering's
+    // switches are class-wide, so they are set for every unit, either way.
+    sema.classArrayPointers = arm64Target;
+    [XTIRLowering setClassArrayPointers:arm64Target];
+    [XTIRLowering setTaggedElems:arm64Target];
     // The corpus ships the real free-list heap (xt6502 embeds
     // heap.asm/retain.asm; arm64 malloc/free + dealloc dispatch), so it
     // is a -falloc=heap target — without this the analyzer defaults to
