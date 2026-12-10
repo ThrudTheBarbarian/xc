@@ -5,6 +5,7 @@
 // FLIPPED (see libUXAppKit.m), so y grows down exactly as on GEM/Win32.
 #import "UXGeometry.xc"
 #import "UXGraphics.xc"
+#import "UXViewDriver.xc" // uxIsDarkAppearance: the pens in the dark appearance
 
 // The shim's drawing ops (act on the NSGraphicsContext set by the draw in flight).  The colour is
 // RGBA; alpha is the usual 0..255 straight value.
@@ -60,8 +61,19 @@ class UXCocoaGraphics : Object<UXGraphics>
         }
 
     // A VDI pen index -> RGB (mirror of UXGdiGraphics.penColor).  Enough for the toolkit's palette.
+    // The pens are the system's colours to the views that draw themselves (a field's white, ink's black,
+    // the face's grey, the selection), so in the dark appearance they are the dark ones; a colour given
+    // as RGB stays as given.
     void penRGB(i32 pen, i32* r, i32* g, i32* b)
         {
+        if (uxIsDarkAppearance() && (pen == (i32)0 || pen == (i32)1 || pen == (i32)8 || pen == (i32)9 || pen == (i32)250))
+            {
+            i32 v = pen == (i32)0 ? (i32)30 : pen == (i32)1 ? (i32)229 : pen == (i32)8 ? (i32)58 : (i32)142; // field, ink, face, grey
+            r[0] = pen == (i32)250 ? (i32)0 : v;
+            g[0] = pen == (i32)250 ? (i32)88 : v;
+            b[0] = pen == (i32)250 ? (i32)208 : (pen == (i32)8 ? (i32)60 : v); // selection #0058D0
+            return;
+            }
         // white (VDI pen 0)
         if (pen == (i32)0)
             {

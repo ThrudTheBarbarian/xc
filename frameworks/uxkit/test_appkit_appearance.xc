@@ -7,6 +7,8 @@
 #import "UXWindow.xc"
 void ux_ak_set_capture(i32 on);
 void ux_ak_test_set_appearance(i32 mode);
+i32 ux_ak_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
+#import "UXCocoaGraphics.xc"
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -55,6 +57,32 @@ void main(void)
     ck(wt.heard == before, "setting the same appearance again tells no one");
     ux_ak_test_set_appearance((i32)1);
     ck(!app.isDarkAppearance() && wt.heard == before + (i32)1 && !wt.lastDark, "light: isDarkAppearance is false, and the notification says dark: false");
+    // after the window exists: a capture shows the window's background in the appearance it has now
+    // (it showed the light grey, so native labels' light text sat on light grey)
+    u32* px = (u32*)malloc((u32)(200 * 100 * 4));
+    ux_ak_test_set_appearance((i32)2);
+    w.displayAll();
+    ux_ak_window_snapshot(w.handle, (i32)0, (i32)0, (i32)200, (i32)100, px);
+    u32 face = px[50 * 200 + 100] & (u32)$FFFFFF;
+    Stdio.printf("  (the face captured dark: %06x)\n", (i32)face);
+    ck(((face >> (u32)16) & (u32)255) < (u32)90, "a capture after switching to dark shows the dark window background");
+    ux_ak_test_set_appearance((i32)1);
+    w.displayAll();
+    ux_ak_window_snapshot(w.handle, (i32)0, (i32)0, (i32)200, (i32)100, px);
+    face = px[50 * 200 + 100] & (u32)$FFFFFF;
+    ck(((face >> (u32)16) & (u32)255) > (u32)200, "...and back to light, the light one");
+    // the system pens a drawn view uses follow too: the face (8) is a dark grey, ink (1) light
+    UXCocoaGraphics* cg = new UXCocoaGraphics();
+    i32 r = (i32)0;
+    i32 gg = (i32)0;
+    i32 bb = (i32)0;
+    cg.penRGB((i32)8, &r, &gg, &bb);
+    ck(r == (i32)192, "light: pen 8 is the light face grey");
+    ux_ak_test_set_appearance((i32)2);
+    cg.penRGB((i32)8, &r, &gg, &bb);
+    i32 ir = (i32)0;
+    cg.penRGB((i32)1, &ir, &gg, &bb);
+    ck(r < (i32)80 && ir > (i32)200, "dark: pen 8 a dark grey, pen 1 (ink) light");
     ux_ak_test_set_appearance((i32)0);
     Stdio.printf(gFails == (i32)0 ? "PASS: the appearance (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

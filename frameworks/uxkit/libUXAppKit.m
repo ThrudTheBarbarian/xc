@@ -2369,12 +2369,18 @@ int ux_ak_window_snapshot(int handle, int x, int y, int w, int h, uint32_t* out)
             [rep setSize:NSMakeSize(w, h)];
             [NSGraphicsContext saveGraphicsState];
             [NSGraphicsContext setCurrentContext:gctx];
-            NSColor* bg = win ? [win backgroundColor] : [NSColor windowBackgroundColor];
-            [[bg colorUsingColorSpace:[NSColorSpace deviceRGBColorSpace]] set];
-            NSRectFill(NSMakeRect(0, 0, w, h));
-            /* shift the view so the region lands at the bitmap's origin */
-            CGContextTranslateCTM([gctx CGContext], -(r.origin.x - b.origin.x), -(r.origin.y - b.origin.y));
-            [v displayRectIgnoringOpacity:r inContext:gctx];
+            /* dynamic colours (the window's background, a control's text) resolve against the current
+               drawing appearance, which outside a real draw is not the window's: draw under the window's
+               own, so a capture shows the appearance the window has now (light or dark) */
+            NSAppearance* look = win ? [win effectiveAppearance] : [NSApp effectiveAppearance];
+            [look performAsCurrentDrawingAppearance:^{
+              NSColor* bg = win ? [win backgroundColor] : [NSColor windowBackgroundColor];
+              [[bg colorUsingColorSpace:[NSColorSpace deviceRGBColorSpace]] set];
+              NSRectFill(NSMakeRect(0, 0, w, h));
+              /* shift the view so the region lands at the bitmap's origin */
+              CGContextTranslateCTM([gctx CGContext], -(r.origin.x - b.origin.x), -(r.origin.y - b.origin.y));
+              [v displayRectIgnoringOpacity:r inContext:gctx];
+            }];
             ak_draw_web_snapshots(v, webShots);
             [NSGraphicsContext restoreGraphicsState];
             const unsigned char* p = [rep bitmapData];
@@ -2405,6 +2411,16 @@ int ux_ak_window_icon(int handle, char* out, int cap)
         return 0;
     snprintf(out, (size_t)cap, "%s", [p UTF8String]);
     return 1;
+    }
+
+/* A view drawn into a bitmap under its own appearance: dynamic colours (the window's background, a
+ * label's text) resolve against the current drawing appearance, which outside a real draw is not the
+ * view's, so without this a capture after a switch to dark shows light colours. */
+static void ak_cache_display(NSView* v, NSRect r, NSBitmapImageRep* rep)
+    {
+    [[v effectiveAppearance] performAsCurrentDrawingAppearance:^{
+      [v cacheDisplayInRect:r toBitmapImageRep:rep];
+    }];
     }
 
 void ux_ak_window_invalidate(int handle)
@@ -2445,7 +2461,7 @@ void ux_ak_window_invalidate(int handle)
             }
         if (rep)
             {
-            [v cacheDisplayInRect:b toBitmapImageRep:rep];
+            ak_cache_display(v, b, rep);
             g_lastRep = rep;
             }
         }
@@ -5027,7 +5043,7 @@ void ux_ak_set_outline_hooks(void* children, void* child, void* expandable, void
             NSRect r = [self rectOfRow:row];
             NSDraggingItem* di = [[NSDraggingItem alloc] initWithPasteboardWriter:w];
             NSBitmapImageRep* rep = [self bitmapImageRepForCachingDisplayInRect:r];
-            [self cacheDisplayInRect:r toBitmapImageRep:rep];
+            ak_cache_display(self, r, rep);
             NSImage* im = [[NSImage alloc] initWithSize:r.size];
             [im addRepresentation:rep];
             [di setDraggingFrame:r contents:im];
@@ -5974,7 +5990,7 @@ static NSBitmapImageRep* akPortraitRep(NSView* v, NSRect b)
     NSBitmapImageRep* hi = [v bitmapImageRepForCachingDisplayInRect:b];
     if (!hi)
         return nil;
-    [v cacheDisplayInRect:b toBitmapImageRep:hi];
+    ak_cache_display(v, b, hi);
     if ([hi pixelsWide] == (NSInteger)b.size.width)
         return hi;
     NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
@@ -7074,7 +7090,7 @@ int ux_ak_test_frame_dump(int handle, const char* path)
     NSBitmapImageRep* rep = [frame bitmapImageRepForCachingDisplayInRect:b];
     if (!rep)
         return 0;
-    [frame cacheDisplayInRect:b toBitmapImageRep:rep];
+    ak_cache_display(frame, b, rep);
     return akWriteRepPPM(rep, path);
     }
 /* For tests: a window that is never shown, as handle `handle`, so the native toolbar path

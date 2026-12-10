@@ -120,6 +120,11 @@ void main(void)
     ux_ak_test_set_appearance((i32)2);
     ck(near(lamp(1, 2), (u32)$34C759) && near(lamp(2, 1), (u32)$FFB020) && near(lamp(3, 0), (u32)$FF5A52),
        "dark: green #34C759, amber #FFB020, red #FF5A52", (i32)lamp(1, 2));
+    // the chip itself: a deep tint, not the light one (sampled inside the plain chip, before its label)
+    ux_ak_window_snapshot(gWin.handle, (i32)0, (i32)0, (i32)600, (i32)200, gPx);
+    UXRect ta2 = gTo.chips.absoluteFrame();
+    u32 fill = gPx[((i32)ta2.y + (i32)item(gTo, 0).y + (i32)11) * (i32)600 + (i32)ta2.x + (i32)item(gTo, 0).x + (i32)4] & (u32)$FFFFFF;
+    ck(near(fill, (u32)$263A5C), "dark: the chip is a deep blue (#263A5C)", (i32)fill);
     ux_ak_test_set_appearance((i32)0);
     Stdio.printf(gFails == (i32)0 ? "PASS: traffic lights on token chips\n" : "FAIL: %d check(s)\n", gFails);
     }

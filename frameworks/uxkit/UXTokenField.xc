@@ -94,19 +94,23 @@ class UXTokenCompletions : UXView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        g.fillRectRGB(b, (i32)255, (i32)255, (i32)255);
-        g.drawRectRGB(b, (i32)1, (i32)190, (i32)190, (i32)195);
+        bool dark = uxIsDarkAppearance();
+        i32 bg = dark ? (i32)40 : (i32)255;
+        i32 ln = dark ? (i32)80 : (i32)190;
+        i32 ink = dark ? (i32)229 : (i32)30;
+        g.fillRectRGB(b, bg, bg, bg + (dark ? (i32)2 : (i32)0));
+        g.drawRectRGB(b, (i32)1, ln, ln, ln + (i32)5);
         for (u16 k = (u16)0; k < items.count(); k = k + (u16)1)
             {
             i32 y = (i32)k * (i32)UX_TOKEN_ROW;
             if (k == (u16)0)
                 {
-                g.fillRectRGB(UXGeom.make((i16)1, (i16)(y + (i32)1), (i16)(b.w - (i16)2), (i16)(UX_TOKEN_ROW - 1)), (i32)222, (i32)233,
-                              (i32)252);
+                g.fillRectRGB(UXGeom.make((i16)1, (i16)(y + (i32)1), (i16)(b.w - (i16)2), (i16)(UX_TOKEN_ROW - 1)), dark ? (i32)38 : (i32)222,
+                              dark ? (i32)58 : (i32)233, dark ? (i32)92 : (i32)252);
                 }
             String* s = (String* ?)items.get(k);
             g.drawTextFontRGBA(s.cString(), (i16)8, (i16)(y + (i32)4), (u8*)"", (i32)UX_TOKEN_TEXT, (i32)UXWEIGHT_NORMAL, false,
-                               (i32)30, (i32)30, (i32)35, (i32)255);
+                               ink, ink, ink + (i32)5 > (i32)255 ? (i32)255 : ink + (i32)5, (i32)255);
             }
         }
     void mouseDown(UXEvent* e)
@@ -399,7 +403,8 @@ class UXTokenField : UXView
     static void drawLight(UXGraphics* g, i32 x, i32 y, i32 lit)
         {
         bool dark = uxIsDarkAppearance();
-        UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)x, (i16)(y - (i32)1), (i16)6, (i16)16), (i32)2, (i32)64, (i32)64, (i32)68);
+        i32 hv = dark ? (i32)18 : (i32)64; // the housing: darker than a dark chip, so it still stands out
+        UXPainter.fillRoundRectRGB(g, UXGeom.make((i16)x, (i16)(y - (i32)1), (i16)6, (i16)16), (i32)2, hv, hv, hv + (i32)4);
         for (i32 k = (i32)0; k < (i32)3; k = k + (i32)1)
             {
             i32 cr = (i32)201;
@@ -514,10 +519,12 @@ class UXTokenField : UXView
         }
     void drawChips(UXGraphics* g)
         {
+        bool dark = uxIsDarkAppearance();
         if (note != (String*)0)
             {
+            i32 nc = dark ? (i32)160 : (i32)120;
             g.drawTextFontRGBA(note.cString(), noteX, (i16)((i32)noteY + (i32)5), (u8*)"", (i32)UX_TOKEN_BADGE + (i32)1, (i32)UXWEIGHT_NORMAL,
-                               true, (i32)120, (i32)120, (i32)125, (i32)255);
+                               true, nc, nc, nc + (i32)5, (i32)255);
             }
         for (u16 k = (u16)0; k < tokens.count(); k = k + (u16)1)
             {
@@ -531,6 +538,16 @@ class UXTokenField : UXView
             i32 tr = sel ? (i32)255 : (bad ? (i32)190 : (i32)25);
             i32 tg = sel ? (i32)255 : (bad ? (i32)30 : (i32)80);
             i32 tb = sel ? (i32)255 : (bad ? (i32)30 : (i32)190);
+            if (dark && !sel)
+                {
+                // the dark appearance: a deep tint with light ink (a selected chip is the same in both)
+                fr = bad ? (i32)92 : (i32)38;
+                fg = bad ? (i32)36 : (i32)58;
+                fb = bad ? (i32)34 : (i32)92;
+                tr = bad ? (i32)255 : (i32)160;
+                tg = bad ? (i32)138 : (i32)196;
+                tb = bad ? (i32)128 : (i32)255;
+                }
             UXRect r = UXGeom.make(it.x, it.y, it.w, (i16)UX_TOKEN_H);
             if ((st & (i32)UX_TOKEN_PROVISIONAL) != (i32)0 && !sel)
                 {
