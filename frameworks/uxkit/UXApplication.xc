@@ -49,6 +49,7 @@ class UXApplication : UXResponder
     i32 turnMs;
     bool driverCallsTurn;           // true: the driver's own source calls turnFn, the loop does not
     i32 busyCount;                  // beginBusy calls not yet ended
+    bool quitsWithLastWindow;       // closing the last window ends the app (setQuitsWhenLastWindowCloses)
 
     // The running application (set when run() starts) and the driver.  A program built against the
     // installed library (#use <UXKit>) reaches them here: the globals the toolkit keeps them in are
@@ -134,6 +135,8 @@ class UXApplication : UXResponder
         busyCount = (i32)0;
         exitCode = (i32)0;
         gUXAppearanceHook = &self.appearanceChanged;
+        gUXReopenHook = &self.reopened;
+        quitsWithLastWindow = true;
         gUXTrackMouse = &uxTrackMouse;
 #ifdef UX_PLATFORM_DEFAULT
         // A program built with UXPlatform (or UXKit) gets the driver for its target here, so its
@@ -350,11 +353,29 @@ class UXApplication : UXResponder
             keyWindow = windows.count() > (u16)0 ? (UXWindow * ?) windows.get((u16)0) : (UXWindow*)0;
             }
         w.close(); // destroy the native window (handle -> 0)
-        // last window closed -> quit
-        if (windows.count() == (u16)0)
+        // last window closed -> quit, unless the app stays without windows (a Mac app's way)
+        if (windows.count() == (u16)0 && quitsWithLastWindow)
             {
             self.stop();
             }
+        }
+    // Whether closing the last window ends the app: yes by default (on every platform).  A Mac app
+    // that keeps running with no window open (Mail, until Cmd-Q) says false, and shows a window again
+    // when UXApplicationShouldReopenNotification comes (its Dock icon clicked).  quit() still ends it.
+    void setQuitsWhenLastWindowCloses(bool q)
+        {
+        quitsWithLastWindow = q;
+        }
+    bool quitsWhenLastWindowCloses(void)
+        {
+        return quitsWithLastWindow;
+        }
+    // The driver's word that the app's icon was clicked while it runs: told to the app.
+    void reopened(bool visible)
+        {
+        Map* info = new Map();
+        info.set(String.withCString((u8*)"hasVisibleWindows"), Number.withBool(visible));
+        NotificationCenter.shared().post(String.withCString(UXApplicationShouldReopenNotification), (Object*)self, info);
         }
     // Close a window SAFELY from inside a control's action.  A native button's click is handled inside the
     // backend's window proc (Win32 SENDs WM_COMMAND), so destroying that window there (DestroyWindow) frees

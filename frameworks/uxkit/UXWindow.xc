@@ -24,6 +24,9 @@
 // Posted by the application when the system's appearance changes between light and dark; its object is
 // the application, its userInfo { "dark": true/false }.  Every window is redrawn after it.
 #define UXAppearanceDidChangeNotification (u8*)"UXAppearanceDidChange"
+// Posted by the application when its icon is clicked while it runs (the Dock's, on macOS): userInfo
+// { "hasVisibleWindows": true/false }.  An app whose windows are all closed shows its main one again.
+#define UXApplicationShouldReopenNotification (u8*)"UXApplicationShouldReopen"
 
 // Diagnostics: how many objects the AES VISITED (called us for), vs how many we
 // actually drew.  The gap is the cost of the tree walk itself — GEM's draw_rec

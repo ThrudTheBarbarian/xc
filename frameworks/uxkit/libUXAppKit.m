@@ -1439,6 +1439,24 @@ void ux_ak_gl_close(int handle)
         }
     }
 
+static int ak_handle_of_window(NSWindow* w);
+/* The close box (or Cmd-W): the toolkit closes the window, not AppKit, so the app hears it and quits
+ * only as it chooses (UXApplication.closeWindow: the last window, unless setQuitsWhenLastWindowCloses
+ * says otherwise).  The close is handed over on the next pass of the run loop, outside AppKit's own
+ * close handling, and AppKit is told no. */
+static BOOL ak_windowShouldClose(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id sender)
+    {
+    int handle = ak_handle_of_window((NSWindow*)sender);
+    if (handle <= 0 || !g_dispatch)
+        return YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (g_dispatch)
+          g_dispatch(8, handle, 0, 0); /* UXEventClose, x = the window */
+    });
+    return NO;
+    }
+/* A window AppKit closes past the toolkit (one the toolkit did not make, or a close it did not see):
+ * still the end of the app, as before. */
 static void ak_windowWillClose(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id note)
     {
     g_quit = 1;
@@ -1542,6 +1560,7 @@ static id ak_win_delegate(void)
     Class c = objc_allocateClassPair([NSObject class], "UXWinDelegate", 0);
     class_addMethod(c, sel_registerName("windowWillReturnFieldEditor:toObject:"), (IMP)ak_windowWillReturnFieldEditor, "@@:@@");
     class_addMethod(c, sel_registerName("windowWillClose:"), (IMP)ak_windowWillClose, "v@:@");
+    class_addMethod(c, sel_registerName("windowShouldClose:"), (IMP)ak_windowShouldClose, "B@:@");
     class_addMethod(c, sel_registerName("windowDidResize:"), (IMP)ak_windowDidResize, "v@:@");
     class_addMethod(c, sel_registerName("windowDidEndLiveResize:"), (IMP)ak_windowDidEndLiveResize, "v@:@");
     objc_registerClassPair(c);
@@ -1549,11 +1568,36 @@ static id ak_win_delegate(void)
     return g_winDelegate;
     }
 
-// The NSApplication delegate: quit when the last window closes, the standard macOS behaviour.
+// The NSApplication delegate.  The toolkit decides whether the last window's going ends the app
+// (UXApplication.setQuitsWhenLastWindowCloses), so AppKit never does; a click on the Dock icon is told
+// to the app (UXApplicationShouldReopenNotification), which may show its main window again.
 static id g_appDelegate = 0;
+static void (*g_reopen_fn)(int visible) = NULL;
+void ux_ak_set_reopen_hook(void* fn)
+    {
+    g_reopen_fn = (void (*)(int))fn;
+    }
 static BOOL ak_shouldTerminateAfterLastWindow(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id app)
     {
+    return NO;
+    }
+static BOOL ak_shouldHandleReopen(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id app, BOOL visible)
+    {
+    if (g_reopen_fn)
+        g_reopen_fn(visible ? 1 : 0);
     return YES;
+    }
+/* For tests: the Dock icon clicked, as AppKit asks the delegate. */
+int ux_ak_test_reopen(int visible)
+    {
+    return ak_shouldHandleReopen(nil, NULL, NSApp, visible ? YES : NO) ? 1 : 0;
+    }
+/* For tests: a window's close box, as AppKit asks the delegate (1: AppKit may close it itself). */
+int ux_ak_test_should_close(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return -1;
+    return ak_windowShouldClose(nil, NULL, g_win[handle]) ? 1 : 0;
     }
 static id ak_app_delegate(void)
     {
@@ -1562,6 +1606,7 @@ static id ak_app_delegate(void)
     Class c = objc_allocateClassPair([NSObject class], "UXAppDelegate", 0);
     class_addMethod(c, sel_registerName("applicationShouldTerminateAfterLastWindowClosed:"),
                     (IMP)ak_shouldTerminateAfterLastWindow, "B@:@");
+    class_addMethod(c, sel_registerName("applicationShouldHandleReopen:hasVisibleWindows:"), (IMP)ak_shouldHandleReopen, "B@:@B");
     objc_registerClassPair(c);
     g_appDelegate = [[c alloc] init];
     return g_appDelegate;

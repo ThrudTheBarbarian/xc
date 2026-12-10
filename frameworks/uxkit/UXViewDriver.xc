@@ -854,6 +854,16 @@ void uxAppearanceChanged(void)
         gUXAppearanceHook();
         }
     }
+// The app's icon clicked while it runs (the Dock's, on macOS): a driver calls uxAppReopened, and the
+// application (UXApplication.reopened, which sets the hook) tells the app.
+callback gUXReopenHook void(bool visible);
+void uxAppReopened(i32 visible)
+    {
+    if (gUXReopenHook)
+        {
+        gUXReopenHook(visible != (i32)0);
+        }
+    }
 // The appearance as last asked (cheap enough for a drawRect): the driver is asked the first time, and
 // again on each change (UXApplication.appearanceChanged).  false with no driver, or one with no dark.
 bool gUXDarkKnown;

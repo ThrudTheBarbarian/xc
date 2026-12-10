@@ -166,6 +166,7 @@ void ux_ak_menu_set_main(pointer bar);
 void ux_ak_menu_check(pointer bar, i32 tag, i32 on);
 void ux_ak_menu_enable(pointer bar, i32 tag, i32 on);
 void ux_ak_appearance_watch(pointer fn);
+void ux_ak_set_reopen_hook(pointer fn);
 i32 ux_ak_appearance_is_dark(void);
 void ux_ak_menu_role(pointer bar, i32 titleOrd, i32 tag, u8* role);
 i32 ux_ak_alert(i32 icon, u8* lines, u8* buttons, i32 defaultBtn);
@@ -413,7 +414,7 @@ void xgAKDispatch(i32 kind, i32 x, i32 y, i32 key)
         gAKEvent.b = y;
         }
     // x carried the handle
-    if (kind == (i32)UXEventResize)
+    if (kind == (i32)UXEventResize || kind == (i32)UXEventClose)
         {
         gAKEvent.handle = x;
         }
@@ -462,8 +463,10 @@ void xgAKDispatch(i32 kind, i32 x, i32 y, i32 key)
         }
     gAKApp.dispatchEvent(gAKEvent);
     gAKApp.displayIfNeeded();
-    // close box -> quit
-    if (kind == (i32)UXEventClose)
+    // A close with no window (the demos' unattended end, or a quit) ends the app; a window's close box
+    // closed only that window above (UXApplication.closeWindow), which ends the app itself when it
+    // was the last one and the app quits then.
+    if (kind == (i32)UXEventClose && x == (i32)0)
         {
         gAKApp.stop();
         }
@@ -963,6 +966,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_notify_boot();
         ux_ak_set_bg_hook((pointer)&ux_bg_run);
         ux_ak_appearance_watch((pointer)&uxAppearanceChanged); // light <-> dark: UXApplication.appearanceChanged
+        ux_ak_set_reopen_hook((pointer)&uxAppReopened);          // the Dock icon clicked
         ux_ak_set_table_swipe_hooks((pointer)&xgAKSwipeCount, (pointer)&xgAKSwipeTitle, (pointer)&xgAKSwipeColor, (pointer)&xgAKSwipeStyle,
                                     (pointer)&xgAKSwipeChose);
         ux_ak_set_outline_hooks((pointer)&xgAKOutlineChildren, (pointer)&xgAKOutlineChild,
