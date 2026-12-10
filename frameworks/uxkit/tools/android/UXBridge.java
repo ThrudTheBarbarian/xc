@@ -712,6 +712,164 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
             nativePicked(path);
         }
     }
+
+    // ── printing (UXPrint): a page or a picture, to the system print dialog or straight to a PDF ──
+    private static native void nativePrintDone(int job, int result);
+    static final int PDF_W = 595, PDF_H = 842, PDF_M = 36; // A4 and half-inch margins, in points
+    static final java.util.HashSet<Object> printing = new java.util.HashSet<>(); // alive until their job ends
+    // A print job's end as the print framework has it: handed to the printer (queued, started or done) 1,
+    // cancelled 0, failed -1.  PrintJob has no listener, so it is looked at on the main thread.
+    static void watch(final int job, final android.print.PrintJob pj, final Object keep) {
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        h.postDelayed(new Runnable() { public void run() {
+            int r = pj == null || pj.isFailed() ? -1 : pj.isCancelled() ? 0
+                  : (pj.isQueued() || pj.isStarted() || pj.isCompleted()) ? 1 : 2;
+            if (r == 2) { h.postDelayed(this, 250); return; }
+            printing.remove(keep);
+            if (keep instanceof UXHtmlView) ((UXHtmlView)keep).destroy();
+            nativePrintDone(job, r);
+        }}, 250);
+    }
+    static android.graphics.Bitmap bitmapOf(byte[] rgba, int w, int h) {
+        int[] px = new int[w * h];
+        for (int i = 0; i < w * h; i++)
+            px[i] = ((rgba[i * 4 + 3] & 255) << 24) | ((rgba[i * 4] & 255) << 16) | ((rgba[i * 4 + 1] & 255) << 8) | (rgba[i * 4 + 2] & 255);
+        return android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888);
+    }
+    // the picture inside (left, top, aw, ah), keeping its aspect, at the area's top left
+    static void fitDraw(Canvas c, android.graphics.Bitmap b, float left, float top, float aw, float ah) {
+        float k = Math.min(aw / b.getWidth(), ah / b.getHeight());
+        c.drawBitmap(b, null, new android.graphics.RectF(left, top, left + b.getWidth() * k, top + b.getHeight() * k),
+                     new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+    }
+    static boolean writePdf(android.graphics.pdf.PdfDocument d, String path) {
+        boolean ok;
+        try (java.io.FileOutputStream o = new java.io.FileOutputStream(path)) { d.writeTo(o); ok = true; }
+        catch (Exception e) { ok = false; }
+        d.close();
+        return ok;
+    }
+    static String jobName(String title) { return title == null || title.isEmpty() ? "UXKit" : title; }
+    public static int printImage(android.app.Activity a, int job, byte[] rgba, int w, int h, String title, String pdfPath) {
+        android.graphics.Bitmap b = bitmapOf(rgba, w, h);
+        if (pdfPath != null) {
+            android.graphics.pdf.PdfDocument d = new android.graphics.pdf.PdfDocument();
+            android.graphics.pdf.PdfDocument.Page p = d.startPage(new android.graphics.pdf.PdfDocument.PageInfo.Builder(PDF_W, PDF_H, 1).create());
+            fitDraw(p.getCanvas(), b, PDF_M, PDF_M, PDF_W - 2 * PDF_M, PDF_H - 2 * PDF_M);
+            d.finishPage(p);
+            boolean ok = writePdf(d, pdfPath);
+            nativePrintDone(job, ok ? 1 : -1);
+            return ok ? 1 : 0;
+        }
+        android.print.PrintManager pm = (android.print.PrintManager)a.getSystemService(Context.PRINT_SERVICE);
+        if (pm == null) return 0;
+        UXPrintPicture ad = new UXPrintPicture(a, b, jobName(title));
+        printing.add(ad);
+        watch(job, pm.print(jobName(title), ad, null), ad);
+        return 1;
+    }
+    // A page: a locked-down UXHtmlView of its own, never shown, the width of a page's text area (697 CSS
+    // px is A4 less its margins at 96 per inch), so a phone prints the page's own layout, not its narrow
+    // one.  Loaded, it goes to the print dialog through the WebView's own adapter, or is drawn into a PDF
+    // a page's height at a time.
+    public static int printHtml(final android.app.Activity a, final int job, byte[] html, final String title, final String pdfPath) {
+        final UXHtmlView v = new UXHtmlView(a, -1);
+        printing.add(v);
+        final float dens = a.getResources().getDisplayMetrics().density;
+        final int wpx = Math.round(697 * dens);
+        sizeTo(v, wpx, Math.round(900 * dens));
+        v.onLoaded = new Runnable() { public void run() {
+            if (pdfPath == null) {
+                android.print.PrintManager pm = (android.print.PrintManager)a.getSystemService(Context.PRINT_SERVICE);
+                watch(job, pm != null ? pm.print(jobName(title), v.createPrintDocumentAdapter(jobName(title)), null) : null, v);
+                return;
+            }
+            // (a Handler, not v.postDelayed: a view never attached holds its posts until it is)
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                public void run() { pageToPdf(job, v, wpx, dens, pdfPath); } }, 300);
+        }};
+        v.load(html);
+        return 1;
+    }
+    // For the tests: a PDF's first page rendered small (PdfRenderer), and how many of its pixels are dark
+    // (luma under 128): ink on the page, not a blank one.  -1 when it does not open.
+    public static int testPdfInk(String path) {
+        try (android.os.ParcelFileDescriptor fd = android.os.ParcelFileDescriptor.open(new java.io.File(path),
+                     android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+             android.graphics.pdf.PdfRenderer r = new android.graphics.pdf.PdfRenderer(fd)) {
+            android.graphics.pdf.PdfRenderer.Page p = r.openPage(0);
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(300, 424, android.graphics.Bitmap.Config.ARGB_8888);
+            b.eraseColor(0xFFFFFFFF);
+            p.render(b, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+            p.close();
+            int n = 0;
+            for (int y = 0; y < 424; y++)
+                for (int x = 0; x < 300; x++) {
+                    int c = b.getPixel(x, y);
+                    if ((((c >> 16) & 255) * 3 + ((c >> 8) & 255) * 6 + (c & 255)) / 10 < 128) n++;
+                }
+            b.recycle();
+            return n;
+        } catch (Exception e) { return -1; }
+    }
+    static void sizeTo(android.view.View v, int w, int h) {
+        v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
+        v.layout(0, 0, w, h);
+    }
+    static void pageToPdf(int job, UXHtmlView v, int wpx, float dens, String path) {
+        int hpx = Math.max(1, Math.round(v.getContentHeight() * dens));
+        sizeTo(v, wpx, hpx); // the whole page in view, so drawing it draws all of it
+        float k = (PDF_W - 2 * PDF_M) / (float)wpx; // device pixels to points
+        float pageH = (PDF_H - 2 * PDF_M) / k;
+        int pages = Math.max(1, (int)Math.ceil(hpx / pageH));
+        android.graphics.pdf.PdfDocument d = new android.graphics.pdf.PdfDocument();
+        for (int i = 0; i < pages; i++) {
+            android.graphics.pdf.PdfDocument.Page p = d.startPage(new android.graphics.pdf.PdfDocument.PageInfo.Builder(PDF_W, PDF_H, i + 1).create());
+            Canvas c = p.getCanvas();
+            c.translate(PDF_M, PDF_M);
+            c.clipRect(0, 0, PDF_W - 2 * PDF_M, PDF_H - 2 * PDF_M);
+            c.scale(k, k);
+            c.translate(0, -i * pageH);
+            v.draw(c);
+            d.finishPage(p);
+        }
+        boolean ok = writePdf(d, path);
+        printing.remove(v);
+        v.destroy();
+        nativePrintDone(job, ok ? 1 : -1);
+    }
+}
+
+// A picture as one page to the print framework: fitted to the page's printable area at its top left.
+class UXPrintPicture extends android.print.PrintDocumentAdapter {
+    final Context ctx;
+    final android.graphics.Bitmap b;
+    final String name;
+    android.print.PrintAttributes attrs;
+    UXPrintPicture(Context c, android.graphics.Bitmap b, String name) { ctx = c; this.b = b; this.name = name; }
+    @Override public void onLayout(android.print.PrintAttributes old, android.print.PrintAttributes now,
+            android.os.CancellationSignal cancel, LayoutResultCallback cb, android.os.Bundle extras) {
+        attrs = now;
+        if (cancel.isCanceled()) { cb.onLayoutCancelled(); return; }
+        cb.onLayoutFinished(new android.print.PrintDocumentInfo.Builder(name).setContentType(
+                android.print.PrintDocumentInfo.CONTENT_TYPE_PHOTO).setPageCount(1).build(), true);
+    }
+    @Override public void onWrite(android.print.PageRange[] pages, android.os.ParcelFileDescriptor dest,
+            android.os.CancellationSignal cancel, WriteResultCallback cb) {
+        android.print.pdf.PrintedPdfDocument d = new android.print.pdf.PrintedPdfDocument(ctx, attrs);
+        android.graphics.pdf.PdfDocument.Page p = d.startPage(0);
+        android.graphics.Rect r = p.getInfo().getContentRect();
+        UXBridge.fitDraw(p.getCanvas(), b, r.left, r.top, r.width(), r.height());
+        d.finishPage(p);
+        try (java.io.FileOutputStream o = new java.io.FileOutputStream(dest.getFileDescriptor())) {
+            d.writeTo(o);
+            cb.onWriteFinished(new android.print.PageRange[] { android.print.PageRange.ALL_PAGES });
+        } catch (java.io.IOException e) {
+            cb.onWriteFailed(e.toString());
+        } finally {
+            d.close();
+        }
+    }
 }
 
 // Back (gesture or button) while a navigation stack has something to pop -- registered with the
@@ -1582,6 +1740,7 @@ class UXHtmlView extends android.webkit.WebView {
     final int id;
     final java.util.concurrent.ConcurrentHashMap<String, Object[]> parts = new java.util.concurrent.ConcurrentHashMap<>();
     volatile boolean loaded;
+    Runnable onLoaded; // once, when the page has finished loading (a page being printed)
 
     UXHtmlView(Context c, int id) {
         super(c);
@@ -1634,7 +1793,12 @@ class UXHtmlView extends android.webkit.WebView {
             if (r.isForMainFrame() && r.hasGesture()) nativeHtmlLink(id, u.getBytes(U8));
             return true;
         }
-        @Override public void onPageFinished(android.webkit.WebView v, String url) { loaded = true; }
+        @Override public void onPageFinished(android.webkit.WebView v, String url) {
+            loaded = true;
+            Runnable r = onLoaded;
+            onLoaded = null;
+            if (r != null) r.run();
+        }
     }
 
     // For the tests: whether the page has finished loading; the colour at (x, y) in view pixels; a

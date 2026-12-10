@@ -40,6 +40,7 @@
 #import "UXTextView.xc"    // an EditText of spans edits it
 #import "UXOutlineView.xc"      // a source list's badges, headings and icons
 #import "UXHTMLView.xc"    // a locked-down WebView shows it
+#import "UXPrint.xc"       // printing, through the same locked-down WebView
 #import "UXMenuEncode.xc"  // the app's menus, handed to the overflow button as one string
 #import "UXApplication.xc" // gApp: the driver-owned loop starts the delegate, and stop() quits
 #import "UXLibc.xc"
@@ -155,6 +156,13 @@ void ux_and_htmlview_set_hooks(pointer link);
 void ux_and_htmlview_begin(i32 handle, i32 node);
 void ux_and_htmlview_part(i32 handle, i32 node, u8 * url, u8 * bytes, i32 n, u8 * mime);
 void ux_and_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
+void ux_and_print_set_hook(pointer fn);
+i32 ux_and_print_image(i32 job, u8* rgba, i32 w, i32 h, u8* title, u8* pdfPath);
+i32 ux_and_print_html(i32 job, u8* html, i32 n, u8* title, u8* pdfPath);
+void uxAndPrintDone(i32 job, i32 result)
+    {
+    UXPrint.finished(job, result);
+    }
 void ux_and_textview_set_all(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns);
 void ux_and_textview_replace(i32 handle, i32 node, i32 start, i32 len, u8* text, i32 nbytes, i32* runs, i32 nruns,
                              i32 attrsOnly);
@@ -1504,6 +1512,23 @@ class UXAndroidDriver : Object<UXViewDriver>
     // ---- the native text view (UXTextView); the undo is the view's own --------------------------
     // The WebView's requests come on its own thread, so the page's cid: parts go over first and are
     // served from memory there.
+    // Printing (UXPrint): through Android's print framework (the system print dialog), or straight to a
+    // PDF.  A page prints from a locked-down WebView of its own, its cid: parts inlined as data:.
+    bool printHTML(i32 job, u8* doc, i32 n, u8* title, u8* pdfPath)
+        {
+        ux_and_print_set_hook((pointer)&uxAndPrintDone);
+        Data* page = UXPrint.inlinedPage(job);
+        if (page == (Data*)0)
+            {
+            return false;
+            }
+        return ux_and_print_html(job, page.bytes(), (i32)page.length() - (i32)1, title, pdfPath) != (i32)0;
+        }
+    bool printImage(i32 job, u8* rgba, i32 w, i32 h, u8* title, u8* pdfPath)
+        {
+        ux_and_print_set_hook((pointer)&uxAndPrintDone);
+        return ux_and_print_image(job, rgba, w, h, title, pdfPath) != (i32)0;
+        }
     void htmlViewLoad(i32 handle, i32 node, u8* html, i32 nbytes)
         {
         ux_and_htmlview_begin(handle, node);

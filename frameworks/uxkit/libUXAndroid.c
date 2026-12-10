@@ -384,6 +384,57 @@ static void n_notify_opened(JNIEnv *env, jclass c, jstring ident) {
     if (gNotifyOpened && u) gNotifyOpened(u);
     (*env)->ReleaseStringUTFChars(env, ident, u);
 }
+/* ── printing (UXPrint): UXBridge.printImage / printHtml, the end through nativePrintDone ── */
+typedef void (*ux_print_done_fn)(int job, int result);
+static ux_print_done_fn gPrintDone;
+void ux_and_print_set_hook(void *fn) { gPrintDone = (ux_print_done_fn)fn; }
+static void n_print_done(JNIEnv *env, jclass c, jint job, jint result) {
+    (void)env; (void)c;
+    if (gPrintDone) gPrintDone(job, result);
+}
+/* A picture, w x h RGBA: the print dialog, or the PDF at pdfPath (non-0) with none.  0 where it cannot. */
+int ux_and_print_image(int job, const unsigned char *rgba, int w, int h, const char *title, const char *pdfPath) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "printImage",
+                                            "(Landroid/app/Activity;I[BIILjava/lang/String;Ljava/lang/String;)I");
+    if (!check(env, "printImage") || !m || !rgba || w <= 0 || h <= 0) return 0;
+    jbyteArray px = (*env)->NewByteArray(env, w * h * 4);
+    (*env)->SetByteArrayRegion(env, px, 0, w * h * 4, (const jbyte *)rgba);
+    jstring t = (*env)->NewStringUTF(env, title ? title : ""), p = pdfPath ? (*env)->NewStringUTF(env, pdfPath) : NULL;
+    jint r = (*env)->CallStaticIntMethod(env, gBridgeCls, m, gActivity, (jint)job, px, (jint)w, (jint)h, t, p);
+    if (!check(env, "printImage")) r = 0;
+    (*env)->DeleteLocalRef(env, px);
+    (*env)->DeleteLocalRef(env, t);
+    if (p) (*env)->DeleteLocalRef(env, p);
+    return r;
+}
+/* A page (its cid: parts already data: addresses), the same two ways. */
+int ux_and_print_html(int job, const char *html, int n, const char *title, const char *pdfPath) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "printHtml",
+                                            "(Landroid/app/Activity;I[BLjava/lang/String;Ljava/lang/String;)I");
+    if (!check(env, "printHtml") || !m || !html) return 0;
+    jbyteArray b = (*env)->NewByteArray(env, n > 0 ? n : 0);
+    if (n > 0) (*env)->SetByteArrayRegion(env, b, 0, n, (const jbyte *)html);
+    jstring t = (*env)->NewStringUTF(env, title ? title : ""), p = pdfPath ? (*env)->NewStringUTF(env, pdfPath) : NULL;
+    jint r = (*env)->CallStaticIntMethod(env, gBridgeCls, m, gActivity, (jint)job, b, t, p);
+    if (!check(env, "printHtml")) r = 0;
+    (*env)->DeleteLocalRef(env, b);
+    (*env)->DeleteLocalRef(env, t);
+    if (p) (*env)->DeleteLocalRef(env, p);
+    return r;
+}
+/* For the tests: the dark pixels on a PDF's first page, rendered small (-1: it does not open). */
+int ux_and_test_pdf_ink(const char *path) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "testPdfInk", "(Ljava/lang/String;)I");
+    if (!check(env, "testPdfInk") || !m) return -1;
+    jstring p = (*env)->NewStringUTF(env, path);
+    jint r = (*env)->CallStaticIntMethod(env, gBridgeCls, m, p);
+    if (!check(env, "testPdfInk")) r = -1;
+    (*env)->DeleteLocalRef(env, p);
+    return r;
+}
 static jint notifyCallI(const char *name, const char *sig, const char *a, const char *b, const char *c3) {
     JNIEnv *env = envNow();
     jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, name, sig);
@@ -4166,6 +4217,7 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeNotifyAnswer", "(I)V", (void *)n_notify_answer },
         { "nativeNotifyOpened", "(Ljava/lang/String;)V", (void *)n_notify_opened },
         { "nativeCameraEvent", "(I)V", (void *)n_camera_event },
+        { "nativePrintDone", "(II)V", (void *)n_print_done },
     };
     static const JNINativeMethod nr[] = { { "nativeRun", "(I)V", (void *)n_run } };
     static const JNINativeMethod nd[] = { { "nativeDraw", "(ILandroid/graphics/Canvas;II)V", (void *)n_draw },
