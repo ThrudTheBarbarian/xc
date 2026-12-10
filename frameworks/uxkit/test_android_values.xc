@@ -140,17 +140,19 @@ void itemsSettled(void)
     ux_and_test_screen_changed(ow, oh);
     gDriver.windowContentGeometry(gWin.handle, &nw, &nh);
     ck((u8*)"...and back", nw == ow && nh == oh && gSizeWatch.heard == (i32)2);
+    // the clipboard: ClipboardManager's, both ways (before the night-mode switch below: Android lets an
+    // app read the clipboard only while its window has the focus, which a configuration change takes away
+    // for a moment)
+    UXPasteboard.general().writeText((u8*)"x9-Bridge-Password");
+    u8* clip = gDriver.clipboardText();
+    ck((u8*)"UXPasteboard.general() is Android's clipboard: the text goes there and comes back",
+       clip != (u8*)0 && String.withCString(clip).equals(String.withCString((u8*)"x9-Bridge-Password")));
     // the app's own appearance (UiModeManager on Android 12+): the app is dark, then the system's again
     // (setApplicationNightMode is the app's for good: it is put back to the system's before the end)
     gApp.setAppearance((i32)2);
     bool appDark = gApp.isDarkAppearance();
     gApp.setAppearance((i32)0);
     ck((u8*)"setAppearance(2): the app is dark; setAppearance(0): the system's again", appDark && gApp.appearance() == (i32)0);
-    // the clipboard: ClipboardManager's, both ways
-    UXPasteboard.general().writeText((u8*)"x9-Bridge-Password");
-    u8* clip = gDriver.clipboardText();
-    ck((u8*)"UXPasteboard.general() is Android's clipboard: the text goes there and comes back",
-       clip != (u8*)0 && String.withCString(clip).equals(String.withCString((u8*)"x9-Bridge-Password")));
     // a selectable label and a read-only field, set after they exist
     UXLabel* pwl = new UXLabel();
     pwl.setText((u8*)"x9-Bridge-Password");
