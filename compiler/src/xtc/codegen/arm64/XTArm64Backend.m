@@ -650,6 +650,195 @@ static NSString *xtArm64NeonGemmKernel(BOOL f64, BOOL check) {
     return o;
 }
 
+// The skinny product's kernels (#927): ParSkinny's outputs for m <= 8 rows
+// of x and a row-contiguous weight of f32, bf16 or f16 (`t` 0, 1, 2). The
+// port's neonSkinnyKernel (selfhost/codegen/Arm64.xc) says the interface;
+// the text is the same.
+static int xtSkGp(unsigned i) {
+    if (i == 0) return 4;
+    if (i == 1) return 9;
+    if (i < 4) return (int)(i + 9);
+    if (i < 7) return (int)(i + 11);
+    if (i < 17) return (int)(i + 12);
+    return 30;
+}
+
+static void xtSkWiden(NSMutableString *o, unsigned t, int d, int s, BOOL hi) {
+    if (t == 1)
+        [o appendFormat:@"    shll%s v%d.4s, v%d.%s, #16\n", hi ? "2" : "", d, s, hi ? "8h" : "4h"];
+    else
+        [o appendFormat:@"    fcvtl%s v%d.4s, v%d.%s\n", hi ? "2" : "", d, s, hi ? "8h" : "4h"];
+}
+
+static void xtSkParams(NSMutableString *o) {
+    [o appendString:@"    ldp x1, x2, [x0]\n    ldr x3, [x0, #16]\n    ldp x5, x6, [x0, #32]\n    ldp x7, x8, [x0, #48]\n    mov x10, #0\n"];
+}
+
+static void xtSkRowsMath(NSMutableString *o, unsigned t, unsigned m, unsigned k, BOOL tail) {
+    for (unsigned i = 0; i < m; i++)
+        [o appendFormat:@"    ldr s%d, [x%d], #4\n    dup v%d.4s, v%d.s[0]\n", (int)(28 + i), xtSkGp(16 + i), (int)(28 + i), (int)(28 + i)];
+    for (unsigned g = 0; g < 4; g++) {
+        int src = (int)(4 * g + (tail ? 0 : k % 4));
+        int wf = src;
+        if (t != 0) {
+            wf = (int)(28 + m);
+            xtSkWiden(o, t, wf, src, !tail && k >= 4);
+        }
+        for (unsigned i = 0; i < m; i++) {
+            int a = (int)(16 + i * 4 + g);
+            int pr = (int)(29 + m);
+            [o appendFormat:@"    fmul v%d.4s, v%d.4s, v%d.4s\n    fadd v%d.4s, v%d.4s, v%d.4s\n",
+                            pr, (int)(28 + i), wf, a, a, pr];
+        }
+    }
+}
+
+static void xtSkRows(NSMutableString *o, unsigned t, unsigned m, const char *L, const char *name) {
+    unsigned ks = t == 0 ? 4 : 8;
+    const char *a = t == 0 ? "4s" : "8h";
+    const char *b = t == 0 ? "2d" : "4s";
+    xtSkParams(o);
+    [o appendFormat:@"    lsl x13, x6, #2\n%sb:\n    sub x0, x5, x10\n    cmp x0, #16\n    b.lo %sd\n", L, L];
+    [o appendFormat:@"    madd x%d, x10, x7, x2\n", xtSkGp(0)];
+    for (unsigned r = 1; r < 16; r++)
+        [o appendFormat:@"    add x%d, x%d, x7\n", xtSkGp(r), xtSkGp(r - 1)];
+    [o appendFormat:@"    mov x%d, x1\n", xtSkGp(16)];
+    if (m > 1)
+        [o appendFormat:@"    add x%d, x%d, x13\n", xtSkGp(17), xtSkGp(16)];
+    for (unsigned v = 0; v < m * 4; v++)
+        [o appendFormat:@"    eor v%d.16b, v%d.16b, v%d.16b\n", (int)(16 + v), (int)(16 + v), (int)(16 + v)];
+    [o appendFormat:@"    mov x14, x6\n%sk:\n    cmp x14, #%d\n    b.lo %st\n", L, (int)ks, L];
+    for (unsigned r = 0; r < 16; r++)
+        [o appendFormat:@"    ldr q%d, [x%d], #16\n", (int)r, xtSkGp(r)];
+    for (unsigned g = 0; g < 4; g++) {
+        int r0 = (int)(4 * g);
+        [o appendFormat:@"    trn1 v24.%s, v%d.%s, v%d.%s\n    trn2 v25.%s, v%d.%s, v%d.%s\n", a, r0, a, r0 + 1, a, a, r0, a, r0 + 1, a];
+        [o appendFormat:@"    trn1 v26.%s, v%d.%s, v%d.%s\n    trn2 v27.%s, v%d.%s, v%d.%s\n", a, r0 + 2, a, r0 + 3, a, a, r0 + 2, a, r0 + 3, a];
+        [o appendFormat:@"    trn1 v%d.%s, v24.%s, v26.%s\n    trn1 v%d.%s, v25.%s, v27.%s\n", r0, b, b, b, r0 + 1, b, b, b];
+        [o appendFormat:@"    trn2 v%d.%s, v24.%s, v26.%s\n    trn2 v%d.%s, v25.%s, v27.%s\n", r0 + 2, b, b, b, r0 + 3, b, b, b];
+    }
+    for (unsigned k = 0; k < ks; k++)
+        xtSkRowsMath(o, t, m, k, NO);
+    [o appendFormat:@"    sub x14, x14, #%d\n    b %sk\n%st:\n    cbz x14, %ss\n", (int)ks, L, L, L];
+    for (unsigned g = 0; g < 4; g++) {
+        int r0 = (int)(4 * g);
+        for (unsigned r = 0; r < 4; r++)
+            [o appendFormat:@"    ldr %s%d, [x%d], #%d\n", t == 0 ? "s" : "h", r0 + (int)r,
+                            xtSkGp(4 * g + r), t == 0 ? 4 : 2];
+        [o appendFormat:@"    zip1 v24.%s, v%d.%s, v%d.%s\n    zip1 v25.%s, v%d.%s, v%d.%s\n", a, r0, a, r0 + 1, a, a, r0 + 2, a, r0 + 3, a];
+        [o appendFormat:@"    zip1 v%d.%s, v24.%s, v25.%s\n", r0, b, b, b];
+    }
+    xtSkRowsMath(o, t, m, 0, YES);
+    [o appendFormat:@"    sub x14, x14, #1\n    b %st\n%ss:\n    add x0, x3, x10, lsl #2\n", L, L];
+    for (unsigned i = 0; i < m; i++) {
+        for (unsigned g = 0; g < 4; g++)
+            [o appendFormat:@"    str q%d, [x0, #%d]\n", (int)(16 + i * 4 + g), (int)(16 * g)];
+        if (i + 1 < m)
+            [o appendString:@"    add x0, x0, x8\n"];
+    }
+    [o appendFormat:@"    add x10, x10, #16\n    b %sb\n%sd:\n    mov x0, x10\n    b Lnsk%s_ret\n", L, L, name];
+}
+
+static void xtSkLanesMath(NSMutableString *o, unsigned bo, unsigned av, unsigned kv, unsigned e) {
+    for (unsigned j = 0; j < bo; j++)
+        for (unsigned a = 0; a < av; a++) {
+            int s = (int)(16 + j * av + a);
+            [o appendFormat:@"    fmul v8.4s, v%d.4s, v%d.s[%d]\n    fadd v%d.4s, v%d.4s, v8.4s\n",
+                            (int)(24 + kv * av + a), (int)j, (int)e, s, s];
+        }
+}
+
+static void xtSkLanes(NSMutableString *o, unsigned t, unsigned m, const char *L, const char *name) {
+    unsigned av = m <= 4 ? 1 : 2;
+    unsigned bo = av == 1 ? 8 : 4;
+    int xp = xtSkGp(bo);
+    xtSkParams(o);
+    [o appendFormat:@"%sb:\n    sub x0, x5, x10\n    cmp x0, #%d\n    b.lo %sd\n", L, (int)bo, L];
+    [o appendFormat:@"    madd x%d, x10, x7, x2\n", xtSkGp(0)];
+    for (unsigned j = 1; j < bo; j++)
+        [o appendFormat:@"    add x%d, x%d, x7\n", xtSkGp(j), xtSkGp(j - 1)];
+    [o appendFormat:@"    mov x%d, x1\n", xp];
+    for (unsigned v = 0; v < bo * av; v++)
+        [o appendFormat:@"    eor v%d.16b, v%d.16b, v%d.16b\n", (int)(16 + v), (int)(16 + v), (int)(16 + v)];
+    [o appendFormat:@"    mov x14, x6\n%sk:\n    cmp x14, #4\n    b.lo %st\n", L, L];
+    for (unsigned k = 0; k < 4; k++) {
+        if (av == 1)
+            [o appendFormat:@"    ldr q%d, [x%d], #16\n", (int)(24 + k), xp];
+        else
+            [o appendFormat:@"    ldp q%d, q%d, [x%d], #32\n", (int)(24 + k * 2), (int)(25 + k * 2), xp];
+    }
+    for (unsigned j = 0; j < bo; j++)
+        [o appendFormat:@"    ldr %s%d, [x%d], #%d\n", t == 0 ? "q" : "d", (int)j, xtSkGp(j), t == 0 ? 16 : 8];
+    if (t != 0)
+        for (unsigned j = 0; j < bo; j++)
+            xtSkWiden(o, t, (int)j, (int)j, NO);
+    for (unsigned k = 0; k < 4; k++)
+        xtSkLanesMath(o, bo, av, k, k);
+    [o appendFormat:@"    sub x14, x14, #4\n    b %sk\n%st:\n    cbz x14, %ss\n", L, L, L];
+    if (av == 1)
+        [o appendFormat:@"    ldr q24, [x%d], #16\n", xp];
+    else
+        [o appendFormat:@"    ldp q24, q25, [x%d], #32\n", xp];
+    for (unsigned j = 0; j < bo; j++) {
+        if (t == 0)
+            [o appendFormat:@"    ldr s%d, [x%d], #4\n", (int)j, xtSkGp(j)];
+        else {
+            [o appendFormat:@"    ldr h%d, [x%d], #2\n", (int)j, xtSkGp(j)];
+            xtSkWiden(o, t, (int)j, (int)j, NO);
+        }
+    }
+    xtSkLanesMath(o, bo, av, 0, 0);
+    [o appendFormat:@"    sub x14, x14, #1\n    b %st\n%ss:\n    add x0, x3, x10, lsl #2\n", L, L];
+    for (unsigned q = 0; q < bo / 4; q++)
+        for (unsigned a = 0; a < av; a++) {
+            int s0 = (int)(16 + 4 * q * av + a);
+            int sv = (int)av;
+            int d = (int)(av == 1 ? 4 * q : 4 * a);
+            [o appendFormat:@"    trn1 v24.4s, v%d.4s, v%d.4s\n    trn2 v25.4s, v%d.4s, v%d.4s\n", s0, s0 + sv, s0, s0 + sv];
+            [o appendFormat:@"    trn1 v26.4s, v%d.4s, v%d.4s\n    trn2 v27.4s, v%d.4s, v%d.4s\n", s0 + 2 * sv, s0 + 3 * sv, s0 + 2 * sv, s0 + 3 * sv];
+            [o appendFormat:@"    trn1 v%d.2d, v24.2d, v26.2d\n    trn1 v%d.2d, v25.2d, v27.2d\n", d, d + 1];
+            [o appendFormat:@"    trn2 v%d.2d, v24.2d, v26.2d\n    trn2 v%d.2d, v25.2d, v27.2d\n", d + 2, d + 3];
+        }
+    for (unsigned i = 0; i < m; i++) {
+        for (unsigned q = 0; q < bo / 4; q++)
+            [o appendFormat:@"    str q%d, [x0, #%d]\n", (int)(av == 1 ? 4 * q + i : i), (int)(16 * q)];
+        if (i + 1 < m)
+            [o appendString:@"    add x0, x0, x8\n"];
+    }
+    [o appendFormat:@"    add x10, x10, #%d\n    b %sb\n%sd:\n    mov x0, x10\n    b Lnsk%s_ret\n", (int)bo, L, L, name];
+}
+
+static NSString *xtArm64NeonSkinnyKernel(unsigned t) {
+    const char *name = t == 0 ? "f32" : (t == 1 ? "bf16" : "f16");
+    NSMutableString *o = [NSMutableString string];
+    [o appendFormat:@"\n// NEON skinny kernel (%s)\n    .p2align 2\n___xt_neon_skinny_%s:\n", name, name];
+    [o appendString:@"    stp x29, x30, [sp, #-160]!\n    mov x29, sp\n"
+                     @"    stp x19, x20, [sp, #16]\n    stp x21, x22, [sp, #32]\n"
+                     @"    stp x23, x24, [sp, #48]\n    stp x25, x26, [sp, #64]\n"
+                     @"    stp x27, x28, [sp, #80]\n    stp d8, d9, [sp, #96]\n"
+                     @"    stp d10, d11, [sp, #112]\n    stp d12, d13, [sp, #128]\n"
+                     @"    stp d14, d15, [sp, #144]\n    ldr x9, [x0, #24]\n"];
+    for (unsigned m = 1; m <= 8; m++)
+        [o appendFormat:@"    cmp x9, #%d\n    b.eq Lnsk%s_m%d\n", (int)m, name, (int)m];
+    [o appendFormat:@"    mov x0, #0\n    b Lnsk%s_ret\n", name];
+    for (unsigned m = 1; m <= 8; m++) {
+        char L[32];
+        snprintf(L, sizeof L, "Lnsk%s_%d", name, (int)m);
+        [o appendFormat:@"    .p2align 4\nLnsk%s_m%d:\n", name, (int)m];
+        if (m <= 2)
+            xtSkRows(o, t, m, L, name);
+        else
+            xtSkLanes(o, t, m, L, name);
+    }
+    [o appendFormat:@"Lnsk%s_ret:\n", name];
+    [o appendString:@"    ldp x19, x20, [sp, #16]\n    ldp x21, x22, [sp, #32]\n"
+                     @"    ldp x23, x24, [sp, #48]\n    ldp x25, x26, [sp, #64]\n"
+                     @"    ldp x27, x28, [sp, #80]\n    ldp d8, d9, [sp, #96]\n"
+                     @"    ldp d10, d11, [sp, #112]\n    ldp d12, d13, [sp, #128]\n"
+                     @"    ldp d14, d15, [sp, #144]\n    ldp x29, x30, [sp], #160\n    ret\n"];
+    return o;
+}
+
 // The integer SME matrix kernel (idiom-matmul, u32 and i32 nests):
 //
 //   bool __xt_sme_gemm_<u32|i32>(T* A, T* B, T* C, u64 M | N << 32,
@@ -11195,6 +11384,10 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
         [out appendString:xtArm64MatMulSelect(mmF)];
         [out appendString:xtArm64AmxSelftest()];
     }
+    // The skinny product's kernels (#927), for ParSkinny.
+    if ([mod referencesSymbolNamed:@"__xt_neon_skinny_f32"]) [out appendString:xtArm64NeonSkinnyKernel(0)];
+    if ([mod referencesSymbolNamed:@"__xt_neon_skinny_bf16"]) [out appendString:xtArm64NeonSkinnyKernel(1)];
+    if ([mod referencesSymbolNamed:@"__xt_neon_skinny_f16"]) [out appendString:xtArm64NeonSkinnyKernel(2)];
     // A blocking driver's question (T4a): on a Mac, through the selection.
     if (mmTilesRef)
         [out appendString:xtArm64MatMulTiles(mmSel)];

@@ -372,6 +372,10 @@ class Arm64
             _out.append(mmSelect(mmF));
             _out.append(amxSelftest());
             }
+        // The skinny product's kernels (#927), for ParSkinny.
+        if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_skinny_f32"))) _out.append(neonSkinnyKernel((u32)0));
+        if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_skinny_bf16"))) _out.append(neonSkinnyKernel((u32)1));
+        if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_skinny_f16"))) _out.append(neonSkinnyKernel((u32)2));
         // A blocking driver's question (T4a): on a Mac, through the selection.
         if (mmTilesRef)
             _out.append(mmTiles(mmSel));
@@ -1121,6 +1125,240 @@ class Arm64
             o.append(String.withFormat("    fmul %s3, %s1, %s2\n    fadd %s0, %s0, %s3\n", S, S, S, S, S, S));
         o.append(String.withFormat("    add x6, x6, #1\n    cmp x6, x24\n    b.lo %selk\n", L));
         o.append(String.withFormat("%selst:\n    madd x7, x2, x27, x21\n    str %s0, [x7, x3, lsl #%d]\n    ret\n", L, S, sh));
+        return o;
+    }
+
+    // The skinny product's kernels (#927): ParSkinny's outputs for m <= 8
+    // rows of x and a row-contiguous weight of f32, bf16 or f16 (`t` 0, 1,
+    // 2), widened in the registers. x0 points to eight words: x, w at the
+    // first output's row, c at the first output of row 0, m, the outputs n,
+    // k, the weight's row stride in bytes and c's row stride in bytes (c's
+    // outputs contiguous). Each output is the k-ordered chain from +0.0, a
+    // multiply and an add each rounded, x the multiply's first operand and
+    // the sum the add's: the scalar loop's results, bit for bit. m 1 or 2:
+    // x row-major (m x k); 16 outputs a pass as the lanes of four vectors,
+    // a 4 x 4 block of the weight's rows transposed in the registers. m 3 to
+    // 8: x k-major (k x mp, mp 4 for m <= 4 else 8, the padding zero); the
+    // lanes are x's rows, one vector of sums (two for m > 4) per output, 8
+    // outputs a pass (4 for m > 4), the weight's element taken by lane. The
+    // result is the outputs done (a multiple of the pass); the rest are the
+    // caller's.
+    i32 skGp(u32 i)
+    {
+        if (i == (u32)0)
+            return (i32)4;
+        if (i == (u32)1)
+            return (i32)9;
+        if (i < (u32)4)
+            return (i32)(i + (u32)9);
+        if (i < (u32)7)
+            return (i32)(i + (u32)11);
+        if (i < (u32)17)
+            return (i32)(i + (u32)12);
+        return (i32)30;
+    }
+
+    // The weight's element widened: bf16 by a shift, f16 converted (exact).
+    void skWiden(String* o, u32 t, i32 d, i32 s, bool hi)
+    {
+        if (t == (u32)1)
+            o.append(String.withFormat("    shll%s v%d.4s, v%d.%s, #16\n", hi ? "2" : "", d, s, hi ? "8h" : "4h"));
+        else
+            o.append(String.withFormat("    fcvtl%s v%d.4s, v%d.%s\n", hi ? "2" : "", d, s, hi ? "8h" : "4h"));
+    }
+
+    void skParams(String* o)
+    {
+        o.appendCString("    ldp x1, x2, [x0]\n    ldr x3, [x0, #16]\n    ldp x5, x6, [x0, #32]\n    ldp x7, x8, [x0, #48]\n    mov x10, #0\n");
+    }
+
+    // One rows step at k (tail: the one element in lane 0's register).
+    void skRowsMath(String* o, u32 t, u32 m, u32 k, bool tail)
+    {
+        for (u32 i = (u32)0; i < m; i++)
+            o.append(String.withFormat("    ldr s%d, [x%d], #4\n    dup v%d.4s, v%d.s[0]\n", (i32)((u32)28 + i), skGp((u32)16 + i), (i32)((u32)28 + i), (i32)((u32)28 + i)));
+        for (u32 g = (u32)0; g < (u32)4; g++)
+        {
+            i32 src = (i32)((u32)4 * g + (tail ? (u32)0 : k % (u32)4));
+            i32 wf = src;
+            if (t != (u32)0)
+            {
+                wf = (i32)((u32)28 + m);
+                skWiden(o, t, wf, src, !tail && k >= (u32)4);
+            }
+            for (u32 i = (u32)0; i < m; i++)
+            {
+                i32 a = (i32)((u32)16 + i * (u32)4 + g);
+                i32 pr = (i32)((u32)29 + m);
+                o.append(String.withFormat("    fmul v%d.4s, v%d.4s, v%d.4s\n    fadd v%d.4s, v%d.4s, v%d.4s\n",
+                                           pr, (i32)((u32)28 + i), wf, a, a, pr));
+            }
+        }
+    }
+
+    void skRows(String* o, u32 t, u32 m, u8* L, u8* name)
+    {
+        u32 ks = t == (u32)0 ? (u32)4 : (u32)8;
+        u8* a = t == (u32)0 ? "4s" : "8h";
+        u8* b = t == (u32)0 ? "2d" : "4s";
+        skParams(o);
+        o.append(String.withFormat("    lsl x13, x6, #2\n%sb:\n    sub x0, x5, x10\n    cmp x0, #16\n    b.lo %sd\n", L, L));
+        o.append(String.withFormat("    madd x%d, x10, x7, x2\n", skGp((u32)0)));
+        for (u32 r = (u32)1; r < (u32)16; r++)
+            o.append(String.withFormat("    add x%d, x%d, x7\n", skGp(r), skGp(r - (u32)1)));
+        o.append(String.withFormat("    mov x%d, x1\n", skGp((u32)16)));
+        if (m > (u32)1)
+            o.append(String.withFormat("    add x%d, x%d, x13\n", skGp((u32)17), skGp((u32)16)));
+        for (u32 v = (u32)0; v < m * (u32)4; v++)
+            o.append(String.withFormat("    eor v%d.16b, v%d.16b, v%d.16b\n", (i32)((u32)16 + v), (i32)((u32)16 + v), (i32)((u32)16 + v)));
+        o.append(String.withFormat("    mov x14, x6\n%sk:\n    cmp x14, #%d\n    b.lo %st\n", L, (i32)ks, L));
+        for (u32 r = (u32)0; r < (u32)16; r++)
+            o.append(String.withFormat("    ldr q%d, [x%d], #16\n", (i32)r, skGp(r)));
+        for (u32 g = (u32)0; g < (u32)4; g++)
+        {
+            i32 r0 = (i32)((u32)4 * g);
+            o.append(String.withFormat("    trn1 v24.%s, v%d.%s, v%d.%s\n    trn2 v25.%s, v%d.%s, v%d.%s\n", a, r0, a, r0 + (i32)1, a, a, r0, a, r0 + (i32)1, a));
+            o.append(String.withFormat("    trn1 v26.%s, v%d.%s, v%d.%s\n    trn2 v27.%s, v%d.%s, v%d.%s\n", a, r0 + (i32)2, a, r0 + (i32)3, a, a, r0 + (i32)2, a, r0 + (i32)3, a));
+            o.append(String.withFormat("    trn1 v%d.%s, v24.%s, v26.%s\n    trn1 v%d.%s, v25.%s, v27.%s\n", r0, b, b, b, r0 + (i32)1, b, b, b));
+            o.append(String.withFormat("    trn2 v%d.%s, v24.%s, v26.%s\n    trn2 v%d.%s, v25.%s, v27.%s\n", r0 + (i32)2, b, b, b, r0 + (i32)3, b, b, b));
+        }
+        for (u32 k = (u32)0; k < ks; k++)
+            skRowsMath(o, t, m, k, false);
+        o.append(String.withFormat("    sub x14, x14, #%d\n    b %sk\n%st:\n    cbz x14, %ss\n", (i32)ks, L, L, L));
+        // the tail's element of each row, the four rows of a group zipped
+        // into lanes 0-3 of its first register
+        for (u32 g = (u32)0; g < (u32)4; g++)
+        {
+            i32 r0 = (i32)((u32)4 * g);
+            for (u32 r = (u32)0; r < (u32)4; r++)
+                o.append(String.withFormat("    ldr %s%d, [x%d], #%d\n", t == (u32)0 ? "s" : "h", r0 + (i32)r,
+                                           skGp((u32)4 * g + r), t == (u32)0 ? (i32)4 : (i32)2));
+            o.append(String.withFormat("    zip1 v24.%s, v%d.%s, v%d.%s\n    zip1 v25.%s, v%d.%s, v%d.%s\n", a, r0, a, r0 + (i32)1, a, a, r0 + (i32)2, a, r0 + (i32)3, a));
+            o.append(String.withFormat("    zip1 v%d.%s, v24.%s, v25.%s\n", r0, b, b, b));
+        }
+        skRowsMath(o, t, m, (u32)0, true);
+        o.append(String.withFormat("    sub x14, x14, #1\n    b %st\n%ss:\n    add x0, x3, x10, lsl #2\n", L, L));
+        for (u32 i = (u32)0; i < m; i++)
+        {
+            for (u32 g = (u32)0; g < (u32)4; g++)
+                o.append(String.withFormat("    str q%d, [x0, #%d]\n", (i32)((u32)16 + i * (u32)4 + g), (i32)((u32)16 * g)));
+            if (i + (u32)1 < m)
+                o.appendCString("    add x0, x0, x8\n");
+        }
+        o.append(String.withFormat("    add x10, x10, #16\n    b %sb\n%sd:\n    mov x0, x10\n    b Lnsk%s_ret\n", L, L, name));
+    }
+
+    // One lanes step: x's vectors for k in v24-v31 (kv the first), the
+    // weights' elements in v0-v7 lane e.
+    void skLanesMath(String* o, u32 bo, u32 av, u32 kv, u32 e)
+    {
+        for (u32 j = (u32)0; j < bo; j++)
+            for (u32 a = (u32)0; a < av; a++)
+            {
+                i32 s = (i32)((u32)16 + j * av + a);
+                o.append(String.withFormat("    fmul v8.4s, v%d.4s, v%d.s[%d]\n    fadd v%d.4s, v%d.4s, v8.4s\n",
+                                           (i32)((u32)24 + kv * av + a), (i32)j, (i32)e, s, s));
+            }
+    }
+
+    void skLanes(String* o, u32 t, u32 m, u8* L, u8* name)
+    {
+        u32 av = m <= (u32)4 ? (u32)1 : (u32)2;
+        u32 bo = av == (u32)1 ? (u32)8 : (u32)4;
+        i32 xp = skGp(bo);
+        skParams(o);
+        o.append(String.withFormat("%sb:\n    sub x0, x5, x10\n    cmp x0, #%d\n    b.lo %sd\n", L, (i32)bo, L));
+        o.append(String.withFormat("    madd x%d, x10, x7, x2\n", skGp((u32)0)));
+        for (u32 j = (u32)1; j < bo; j++)
+            o.append(String.withFormat("    add x%d, x%d, x7\n", skGp(j), skGp(j - (u32)1)));
+        o.append(String.withFormat("    mov x%d, x1\n", xp));
+        for (u32 v = (u32)0; v < bo * av; v++)
+            o.append(String.withFormat("    eor v%d.16b, v%d.16b, v%d.16b\n", (i32)((u32)16 + v), (i32)((u32)16 + v), (i32)((u32)16 + v)));
+        o.append(String.withFormat("    mov x14, x6\n%sk:\n    cmp x14, #4\n    b.lo %st\n", L, L));
+        for (u32 k = (u32)0; k < (u32)4; k++)
+        {
+            if (av == (u32)1)
+                o.append(String.withFormat("    ldr q%d, [x%d], #16\n", (i32)((u32)24 + k), xp));
+            else
+                o.append(String.withFormat("    ldp q%d, q%d, [x%d], #32\n", (i32)((u32)24 + k * (u32)2), (i32)((u32)25 + k * (u32)2), xp));
+        }
+        for (u32 j = (u32)0; j < bo; j++)
+            o.append(String.withFormat("    ldr %s%d, [x%d], #%d\n", t == (u32)0 ? "q" : "d", (i32)j, skGp(j), t == (u32)0 ? (i32)16 : (i32)8));
+        if (t != (u32)0)
+            for (u32 j = (u32)0; j < bo; j++)
+                skWiden(o, t, (i32)j, (i32)j, false);
+        for (u32 k = (u32)0; k < (u32)4; k++)
+            skLanesMath(o, bo, av, k, k);
+        o.append(String.withFormat("    sub x14, x14, #4\n    b %sk\n%st:\n    cbz x14, %ss\n", L, L, L));
+        if (av == (u32)1)
+            o.append(String.withFormat("    ldr q24, [x%d], #16\n", xp));
+        else
+            o.append(String.withFormat("    ldp q24, q25, [x%d], #32\n", xp));
+        for (u32 j = (u32)0; j < bo; j++)
+        {
+            if (t == (u32)0)
+                o.append(String.withFormat("    ldr s%d, [x%d], #4\n", (i32)j, skGp(j)));
+            else
+            {
+                o.append(String.withFormat("    ldr h%d, [x%d], #2\n", (i32)j, skGp(j)));
+                skWiden(o, t, (i32)j, (i32)j, false);
+            }
+        }
+        skLanesMath(o, bo, av, (u32)0, (u32)0);
+        o.append(String.withFormat("    sub x14, x14, #1\n    b %st\n%ss:\n    add x0, x3, x10, lsl #2\n", L, L));
+        // back to rows: each 4 x 4 block of sums (4 outputs by 4 rows)
+        // transposed, row i of output group q in v(4q + i) (v(i) for m > 4)
+        for (u32 q = (u32)0; q < bo / (u32)4; q++)
+            for (u32 a = (u32)0; a < av; a++)
+            {
+                i32 s0 = (i32)((u32)16 + (u32)4 * q * av + a);
+                i32 sv = (i32)av;
+                i32 d = (i32)(av == (u32)1 ? (u32)4 * q : (u32)4 * a);
+                o.append(String.withFormat("    trn1 v24.4s, v%d.4s, v%d.4s\n    trn2 v25.4s, v%d.4s, v%d.4s\n", s0, s0 + sv, s0, s0 + sv));
+                o.append(String.withFormat("    trn1 v26.4s, v%d.4s, v%d.4s\n    trn2 v27.4s, v%d.4s, v%d.4s\n", s0 + (i32)2 * sv, s0 + (i32)3 * sv, s0 + (i32)2 * sv, s0 + (i32)3 * sv));
+                o.append(String.withFormat("    trn1 v%d.2d, v24.2d, v26.2d\n    trn1 v%d.2d, v25.2d, v27.2d\n", d, d + (i32)1));
+                o.append(String.withFormat("    trn2 v%d.2d, v24.2d, v26.2d\n    trn2 v%d.2d, v25.2d, v27.2d\n", d + (i32)2, d + (i32)3));
+            }
+        for (u32 i = (u32)0; i < m; i++)
+        {
+            for (u32 q = (u32)0; q < bo / (u32)4; q++)
+                o.append(String.withFormat("    str q%d, [x0, #%d]\n", (i32)(av == (u32)1 ? (u32)4 * q + i : i), (i32)((u32)16 * q)));
+            if (i + (u32)1 < m)
+                o.appendCString("    add x0, x0, x8\n");
+        }
+        o.append(String.withFormat("    add x10, x10, #%d\n    b %sb\n%sd:\n    mov x0, x10\n    b Lnsk%s_ret\n", (i32)bo, L, L, name));
+    }
+
+    String* neonSkinnyKernel(u32 t)
+    {
+        u8* name = t == (u32)0 ? "f32" : (t == (u32)1 ? "bf16" : "f16");
+        String* o = new String();
+        o.append(String.withFormat("\n// NEON skinny kernel (%s)\n    .p2align 2\n___xt_neon_skinny_%s:\n", name, name));
+        o.appendCString("    stp x29, x30, [sp, #-160]!\n    mov x29, sp\n"
+                         "    stp x19, x20, [sp, #16]\n    stp x21, x22, [sp, #32]\n"
+                         "    stp x23, x24, [sp, #48]\n    stp x25, x26, [sp, #64]\n"
+                         "    stp x27, x28, [sp, #80]\n    stp d8, d9, [sp, #96]\n"
+                         "    stp d10, d11, [sp, #112]\n    stp d12, d13, [sp, #128]\n"
+                         "    stp d14, d15, [sp, #144]\n    ldr x9, [x0, #24]\n");
+        for (u32 m = (u32)1; m <= (u32)8; m++)
+            o.append(String.withFormat("    cmp x9, #%d\n    b.eq Lnsk%s_m%d\n", (i32)m, name, (i32)m));
+        o.append(String.withFormat("    mov x0, #0\n    b Lnsk%s_ret\n", name));
+        for (u32 m = (u32)1; m <= (u32)8; m++)
+        {
+            String* ls = String.withFormat("Lnsk%s_%d", name, (i32)m);
+            u8* L = ls.cString();
+            o.append(String.withFormat("    .p2align 4\nLnsk%s_m%d:\n", name, (i32)m));
+            if (m <= (u32)2)
+                skRows(o, t, m, L, name);
+            else
+                skLanes(o, t, m, L, name);
+        }
+        o.append(String.withFormat("Lnsk%s_ret:\n", name));
+        o.appendCString("    ldp x19, x20, [sp, #16]\n    ldp x21, x22, [sp, #32]\n"
+                         "    ldp x23, x24, [sp, #48]\n    ldp x25, x26, [sp, #64]\n"
+                         "    ldp x27, x28, [sp, #80]\n    ldp d8, d9, [sp, #96]\n"
+                         "    ldp d10, d11, [sp, #112]\n    ldp d12, d13, [sp, #128]\n"
+                         "    ldp d14, d15, [sp, #144]\n    ldp x29, x30, [sp], #160\n    ret\n");
         return o;
     }
 
