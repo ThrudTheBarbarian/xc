@@ -617,7 +617,7 @@ void xgGtkTableDrawCell(pointer t, i32 row, i32 col, i32 w, i32 h)
     UXTableView* tv = (UXTableView* ?)(Object*)t;
     if (tv != (UXTableView*)0)
         {
-        tv.nativeDrawCell(row, col, w, h);
+        tv.nativeDrawCellIn(row, col, w, h, tv.isRowSelected(row) ? (i32)1 : (i32)0); // its row as the model has it
         }
     }
 i32 xgGtkTableRowHeight(pointer t, i32 row)

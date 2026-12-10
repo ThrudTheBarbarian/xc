@@ -400,7 +400,8 @@ i32 xgAndTableCellDrawn(pointer tbl, i32 row, i32 col)
     }
 void xgAndTableDrawCell(pointer tbl, i32 row, i32 col, i32 w, i32 h)
     {
-    ((UXTableView* ?)(Object*)tbl).nativeDrawCell(row, col, w, h);
+    UXTableView* dtv = (UXTableView* ?)(Object*)tbl;
+    dtv.nativeDrawCellIn(row, col, w, h, dtv.isRowSelected(row) ? (i32)1 : (i32)0); // its row as the model has it
     }
 i32 xgAndTableRowHeight(pointer tbl, i32 row)
     {

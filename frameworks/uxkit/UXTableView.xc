@@ -193,6 +193,13 @@ class UXTableColumn : Object
 
     // A row.  A G_USERDEF, because the one thing GEM will not draw for us is the selection
     // highlight (no object type honours OS_SELECTED with a background fill).
+// The row a cell's own view (viewForCell) is being drawn in: whether it is selected, and whether the
+// selection is emphasised (the platform's strong highlight: the key window's focused list, where text
+// goes white on the accent colour; otherwise a pale highlight with the usual text).  Set just before the
+// cell is drawn, so a view's drawRect reads it through UXTableView.drawingRowSelected / ...Emphasized.
+bool gUXCellRowSelected;
+bool gUXCellRowEmphasized;
+
     class UXTableRow : UXView
     {
     weak : UXTableView* table; // weak: the table owns the tree that owns us
@@ -219,6 +226,9 @@ class UXTableColumn : Object
             {
             table.drawCount = table.drawCount + (i32)1;
             }
+        // the row's cells (and their own views) are drawn after it: they read its state
+        gUXCellRowSelected = self.isSelected();
+        gUXCellRowEmphasized = false; // the drawn selection is the pale one: text stays as it is
         if (!self.isSelected())
             {
             return;
@@ -1115,6 +1125,25 @@ class UXTableColumn : Object
         return cell != (UXTableCell*)0 && (cell.custom != (UXView*)0 || cell.rich != (AttributedString*)0) ? (i32)1 : (i32)0;
         }
     // Draw the cell's view (or styled text) into the native cell's surface, w x h.
+    // For a cell's own view, in its drawRect: whether the row it is drawn in is selected, and whether
+    // that selection is emphasised (white text on the accent colour) or pale (the usual text).
+    static bool drawingRowSelected(void)
+        {
+        return gUXCellRowSelected;
+        }
+    static bool drawingRowEmphasized(void)
+        {
+        return gUXCellRowEmphasized;
+        }
+    // A native cell drawn with its row's state as the platform has it (state: 1 selected, 2 emphasised).
+    void nativeDrawCellIn(i32 r, i32 c, i32 w, i32 h, i32 state)
+        {
+        gUXCellRowSelected = (state & (i32)1) != (i32)0;
+        gUXCellRowEmphasized = (state & (i32)2) != (i32)0;
+        self.nativeDrawCell(r, c, w, h);
+        gUXCellRowSelected = false;
+        gUXCellRowEmphasized = false;
+        }
     void nativeDrawCell(i32 r, i32 c, i32 w, i32 h)
         {
         UXTableCell* cell = self.shadowCell(r, c);

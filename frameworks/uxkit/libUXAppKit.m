@@ -4681,7 +4681,7 @@ static int g_tbl_reloading = 0; // guard: a reload's selection-restore must not 
    whose drawRect hands its surface to the toolkit, which draws the table's own cell there; and rows
    of their own heights (heightOfRow). */
 typedef int (*ux_tbl_drawn_fn)(void* peer, int row, int col);
-typedef void (*ux_tbl_drawcell_fn)(void* peer, int row, int col, int w, int h);
+typedef void (*ux_tbl_drawcell_fn)(void* peer, int row, int col, int w, int h, int state);
 typedef int (*ux_tbl_height_fn)(void* peer, int row);
 static ux_tbl_drawn_fn g_tbl_drawn = 0;
 static ux_tbl_drawcell_fn g_tbl_drawcell = 0;
@@ -4708,10 +4708,29 @@ void ux_ak_set_table_cell_hooks(void* drawn, void* drawcell, void* height)
     {
     return YES;
     }
+/* The row this cell is drawn in, as AppKit shows it: 1 selected, 2 the strong (emphasised) highlight
+ * of the key window's focused list, where the cell's own text goes white. */
+- (int)rowState
+    {
+    for (NSView* v = [self superview]; v; v = [v superview])
+        if ([v isKindOfClass:[NSTableRowView class]])
+            {
+            NSTableRowView* rv = (NSTableRowView*)v;
+            return ([rv isSelected] ? 1 : 0) | ([rv isSelected] && [rv isEmphasized] ? 2 : 0);
+            }
+    return 0;
+    }
 - (void)drawRect:(NSRect)dirty
     {
     if (self.peer && g_tbl_drawcell)
-        g_tbl_drawcell(self.peer, self.row, self.col, (int)[self bounds].size.width, (int)[self bounds].size.height);
+        g_tbl_drawcell(self.peer, self.row, self.col, (int)[self bounds].size.width, (int)[self bounds].size.height, [self rowState]);
+    }
+/* AppKit tells a row's cell views when the row's selection or its emphasis changes, as it redraws the
+ * row: the cell's own view is drawn again then, in the same pass, so its selected look comes with the
+ * native highlight rather than after the app hears of the selection. */
+- (void)setBackgroundStyle:(NSBackgroundStyle)style
+    {
+    [self setNeedsDisplay:YES];
     }
 @end
 
@@ -4919,6 +4938,27 @@ int ux_ak_test_table_multi(int handle, int node)
         return -1;
     id tv = [(NSScrollView*)g_ctl[handle][node] documentView];
     return [tv isKindOfClass:[NSTableView class]] ? ([(NSTableView*)tv allowsMultipleSelection] ? 1 : 0) : -1;
+    }
+/* For tests: select a row natively (as a click does, so the app hears it), and return the state the
+ * row's drawn cell at col was last drawn with (see UXTableView.drawingRowSelected), -1 for none. */
+int ux_ak_test_select_native(int handle, int node, int row)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSScrollView class]])
+        return -1;
+    NSTableView* tv = (NSTableView*)[(NSScrollView*)g_ctl[handle][node] documentView];
+    [tv selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row] byExtendingSelection:NO];
+    return 1;
+    }
+/* For tests: the native row view's state for row (1 selected, 2 emphasised), as a drawn cell gets it. */
+int ux_ak_test_row_state(int handle, int node, int row)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSScrollView class]])
+        return -1;
+    NSTableView* tv = (NSTableView*)[(NSScrollView*)g_ctl[handle][node] documentView];
+    NSTableRowView* rv = [tv rowViewAtRow:row makeIfNecessary:NO];
+    if (!rv)
+        return -1;
+    return ([rv isSelected] ? 1 : 0) | ([rv isSelected] && [rv isEmphasized] ? 2 : 0);
     }
 /* For tests: whether a table draws stripes (-1: no table there). */
 int ux_ak_test_table_alternating(int handle, int node)

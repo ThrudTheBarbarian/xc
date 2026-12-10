@@ -889,9 +889,9 @@ i32 xgAKTableCellDrawn(pointer t, i32 row, i32 col)
     {
     return ((UXTableView*)t).nativeCellIsDrawn(row, col);
     }
-void xgAKTableDrawCell(pointer t, i32 row, i32 col, i32 w, i32 h)
+void xgAKTableDrawCell(pointer t, i32 row, i32 col, i32 w, i32 h, i32 state)
     {
-    ((UXTableView*)t).nativeDrawCell(row, col, w, h);
+    ((UXTableView*)t).nativeDrawCellIn(row, col, w, h, state); // state: the native row's (1 selected, 2 emphasised)
     }
 // What a drawn native cell is read as (its cell view's accessibility words)
 u8* xgAKTableCellAcc(pointer t, i32 row, i32 col)
