@@ -203,7 +203,8 @@ void main(void)
     bool bar = false;
     for (ry = (i32)100; ry < (i32)200 && !bar; ry = ry + (i32)1)
         {
-        bar = (sp2[ry * (i32)220 + rx] & (u32)$FFFFFF) != bgc && (sp2[ry * (i32)220 + (i32)200] & (u32)$FFFFFF) != bgc;
+        // (one column: a Mac with a mouse shows a scroll bar, which narrows the rows)
+        bar = (sp2[ry * (i32)220 + rx] & (u32)$FFFFFF) != bgc && (sp2[(ry + (i32)8) * (i32)220 + rx] & (u32)$FFFFFF) != bgc;
         }
     ck(bar, "...and the capture draws its highlight");
     // e3mail's reload: reloadData, the same row chosen again; then the same row once more with no reload
