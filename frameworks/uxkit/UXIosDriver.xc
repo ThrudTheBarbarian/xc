@@ -778,6 +778,8 @@ i32 ux_ios_clip_set(u8* s);
 u8* ux_ios_clip_text(void);
 i32 ux_ios_clip_count(void);
 
+void ux_ios_set_label_selectable(i32 handle, i32 node, i32 on);
+void ux_ios_set_field_editable(i32 handle, i32 node, i32 on);
 class UXIosDriver : Object<UXViewDriver>
     {
 
@@ -1720,11 +1722,13 @@ class UXIosDriver : Object<UXViewDriver>
         if (kind == (i32)UXKindLabel && lab != (UXLabel*)0)
             {
             ux_ios_set_label_style(handle, i, lab.wraps ? (i32)1 : (i32)0, lab.textStyle);
+            ux_ios_set_label_selectable(handle, i, lab.nativeSelectable()); // a long-press Copy menu
             }
         UXTextField* sfld = (UXTextField* ?)(Object*)peer;
         if (kind == (i32)UXKindField && sfld != (UXTextField*)0)
             {
             ux_ios_set_sensitive(handle, i, sfld.sensitive ? (i32)1 : (i32)0);
+            ux_ios_set_field_editable(handle, i, sfld.nativeEditable()); // read-only, still selectable
             }
         // a label's or button's text as it is now: setTitle after the control was made reached only
         // the toolkit's tree, so the screen (and a snapshot) kept the first text
@@ -1931,6 +1935,7 @@ class UXIosDriver : Object<UXViewDriver>
                 if (nl != (UXLabel*)0)
                     {
                     ux_ios_set_label_style(handle, i, nl.wraps ? (i32)1 : (i32)0, nl.textStyle);
+                    ux_ios_set_label_selectable(handle, i, nl.nativeSelectable()); // copyable from the start
                     }
                 }
             else if (n.kind == (i32)UXKindHTMLView)
@@ -1962,6 +1967,10 @@ class UXIosDriver : Object<UXViewDriver>
                     gIosCtlPeer[handle * (i32)1024 + i] = n.peer;
                     UXTextField* sf = (UXTextField* ?)(Object*)n.peer;
                     ux_ios_set_sensitive(handle, i, sf != (UXTextField*)0 && sf.sensitive ? (i32)1 : (i32)0);
+                    if (sf != (UXTextField*)0)
+                        {
+                        ux_ios_set_field_editable(handle, i, sf.nativeEditable()); // read-only from the start
+                        }
                     }
                 }
             else if (n.kind == (i32)UXKindCheckbox)

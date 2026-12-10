@@ -845,9 +845,70 @@ void ux_ios_make_button(int handle, int node, int x, int y, int w, int h, const 
     [gWin[handle] addSubview:b];
     gCtl[handle][node] = b;
     }
+/* A label whose text can be copied (UXLabel.setSelectable): iOS has no selection in a label, so a
+ * selectable one offers the platform's long-press Copy menu, which copies its whole text (as Contacts
+ * copies a number).  Unselectable, it is a UILabel like any other. */
+@interface UXCopyLabel : UILabel
+@property(assign, nonatomic) BOOL copyable;
+@property(strong, nonatomic) UILongPressGestureRecognizer* press;
+@end
+@implementation UXCopyLabel
+- (BOOL)canBecomeFirstResponder
+    {
+    return self.copyable;
+    }
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender
+    {
+    return self.copyable && action == @selector(copy:);
+    }
+- (void)copy:(id)sender
+    {
+    [UIPasteboard generalPasteboard].string = self.text ?: @"";
+    }
+- (void)pressed:(UILongPressGestureRecognizer*)g
+    {
+    if (g.state != UIGestureRecognizerStateBegan || !self.copyable)
+        return;
+    [self becomeFirstResponder];
+    UIMenuController* m = [UIMenuController sharedMenuController];
+    [m showMenuFromView:self rect:self.bounds];
+    }
+- (void)setCopyableTo:(BOOL)on
+    {
+    if (self.copyable == on)
+        return;
+    self.copyable = on;
+    self.userInteractionEnabled = on;
+    if (on && !self.press)
+        {
+        self.press = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(pressed:)];
+        [self addGestureRecognizer:self.press];
+        }
+    self.press.enabled = on;
+    }
+@end
+void ux_ios_set_label_selectable(int handle, int node, int on)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN)
+        return;
+    UIView* v = gCtl[handle][node];
+    if ([v isKindOfClass:[UXCopyLabel class]])
+        [(UXCopyLabel*)v setCopyableTo:(on ? YES : NO)];
+    }
+/* For tests: the label's Copy, as its menu item does (1 if it could copy). */
+int ux_ios_test_label_copy(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN)
+        return 0;
+    UIView* v = gCtl[handle][node];
+    if (![v isKindOfClass:[UXCopyLabel class]] || ![(UXCopyLabel*)v canPerformAction:@selector(copy:) withSender:nil])
+        return 0;
+    [(UXCopyLabel*)v copy:nil];
+    return 1;
+    }
 void ux_ios_make_label(int handle, int node, int x, int y, int w, int h, const char* text)
     {
-    UILabel* l = [[UILabel alloc] initWithFrame:CGRectMake(x, y, w, h)];
+    UILabel* l = [[UXCopyLabel alloc] initWithFrame:CGRectMake(x, y, w, h)];
     l.text = [NSString stringWithUTF8String:text];
     l.font = [UIFont systemFontOfSize:13];
     [gWin[handle] addSubview:l];
@@ -1529,6 +1590,57 @@ int ux_ios_test_focus(int handle, int node)
         return 0;
     return [gCtl[handle][node] becomeFirstResponder] ? 1 : 0;
     }
+/* A read-only field (UXTextField.setEditable(false)): a delegate refuses every change while it is, and
+ * an empty input view keeps the keyboard away; the text still selects, and its menu still copies. */
+static unsigned char gFieldReadOnly[UXIOS_MAXW * UXIOS_MAXN];
+@interface UXFieldGuard : NSObject <UITextFieldDelegate>
+@end
+@implementation UXFieldGuard
+- (BOOL)textField:(UITextField*)tf shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString*)s
+    {
+    int k = (int)tf.tag; /* (handle << 8) | node */
+    int h = k >> 8, n = k & 0xFF;
+    return !(h > 0 && h < UXIOS_MAXW && n < UXIOS_MAXN && gFieldReadOnly[h * UXIOS_MAXN + n]);
+    }
+@end
+static UXFieldGuard* gFieldGuard;
+void ux_ios_set_field_editable(int handle, int node, int on)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN)
+        return;
+    UIView* v = gCtl[handle][node];
+    if (![v isKindOfClass:UITextField.class])
+        return;
+    UITextField* tf = (UITextField*)v;
+    unsigned char ro = on ? 0 : 1;
+    if (gFieldReadOnly[handle * UXIOS_MAXN + node] == ro)
+        return;
+    gFieldReadOnly[handle * UXIOS_MAXN + node] = ro;
+    tf.inputView = ro ? [[UIView alloc] initWithFrame:CGRectZero] : nil;
+    if (tf.isFirstResponder)
+        [tf reloadInputViews];
+    }
+/* For tests: 1 selectable (a copyable label, or any field), 2 editable (a field); -1 for neither there.
+ * And whether the field takes a typed change (the delegate's answer). */
+int ux_ios_test_text_flags(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN)
+        return -1;
+    UIView* v = gCtl[handle][node];
+    if ([v isKindOfClass:[UXCopyLabel class]])
+        return ((UXCopyLabel*)v).copyable ? 1 : 0;
+    if ([v isKindOfClass:UITextField.class])
+        return 1 | (gFieldReadOnly[handle * UXIOS_MAXN + node] ? 0 : 2);
+    return -1;
+    }
+int ux_ios_test_field_takes_typing(int handle, int node)
+    {
+    UIView* v = (handle > 0 && handle < UXIOS_MAXW && node >= 0 && node < UXIOS_MAXN) ? gCtl[handle][node] : nil;
+    if (![v isKindOfClass:UITextField.class])
+        return -1;
+    UITextField* tf = (UITextField*)v;
+    return [tf.delegate textField:tf shouldChangeCharactersInRange:NSMakeRange(0, 0) replacementString:@"x"] ? 1 : 0;
+    }
 void ux_ios_make_field(int handle, int node, int x, int y, int w, int h,
                        char* buf, int cap, int secure)
     {
@@ -1550,6 +1662,10 @@ void ux_ios_make_field(int handle, int node, int x, int y, int w, int h,
                   action:@selector(submitted:)
         forControlEvents:UIControlEventEditingDidEndOnExit];
     [tf addTarget:gFieldTarget action:@selector(ended:) forControlEvents:UIControlEventEditingDidEnd];
+    if (!gFieldGuard)
+        gFieldGuard = [UXFieldGuard new];
+    tf.delegate = gFieldGuard; /* refuses changes while read-only */
+    gFieldReadOnly[handle * UXIOS_MAXN + node] = 0;
     [gWin[handle] addSubview:tf];
     gCtl[handle][node] = tf;
     }
