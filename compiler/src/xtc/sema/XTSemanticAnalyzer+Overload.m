@@ -1126,7 +1126,17 @@ static BOOL XTIsClassPointer(XTType* t)
     NSString* obj = [self stackAddrTextOf:operand];
     NSString* cls = operand.resolvedType.displayName ?: ((XTPointerType*)slotType).pointeeType.displayName;
     NSString* msg = nil;
-    if ([operand isKindOfClass:[XTSubscriptExprNode class]])
+    XTType* hbt = [operand isKindOfClass:[XTSubscriptExprNode class]] ? ((XTSubscriptExprNode*)operand).base.resolvedType : nil;
+    if ([hbt isKindOfClass:[XTPointerType class]] && ((XTPointerType*)hbt).pointeeType.kind == XTTypeKindClass)
+        {
+        // A heap array of instances: the arena holds it on arm64 and on x86-64
+        // with glibc (#636 3b), not yet here. As the port.
+        msg = [NSString stringWithFormat:@"'&%@' points inside the array %@, and pointers into an array of instances are not "
+                                          "supported %@ yet; copy the element out (%@ c = %@;), or allocate it with new",
+                                         obj, [self stackAddrTextOf:((XTSubscriptExprNode*)operand).base],
+                                         self.classArrayBounds ? @"with -fbounds-check" : @"on this target", cls, obj];
+        }
+    else if ([operand isKindOfClass:[XTSubscriptExprNode class]])
         {
         msg = [NSString stringWithFormat:@"'&%@' points inside the array %@, and a pointer into an array cannot be "
                                           "counted; copy the element out (%@ c = %@;), or allocate it with new",
@@ -1313,6 +1323,15 @@ static BOOL XTIsClassPointer(XTType* t)
         XTSymbol* sym = [[self currentScope] lookupSymbol:n];
         // An ivar: not a local, a parameter or a global.
         return !(sym && sym.storageClass == XTStorageClassStack) && !(sym && sym == [self.globalScope lookupLocalSymbol:n]);
+        }
+    // `&arr[i]` of a heap array of instances (a class pointer base): its
+    // address carries a tag, and retain finds the array through the arena
+    // (#636 3b). A local or global array of instances stays refused (D3). As
+    // the port.
+    if ([operand isKindOfClass:[XTSubscriptExprNode class]])
+        {
+        XTType* bt = ((XTSubscriptExprNode*)operand).base.resolvedType;
+        return self.classArrayPointers && [bt isKindOfClass:[XTPointerType class]] && ((XTPointerType*)bt).pointeeType.kind == XTTypeKindClass;
         }
     if (![operand isKindOfClass:[XTMemberAccessNode class]])
         return NO;

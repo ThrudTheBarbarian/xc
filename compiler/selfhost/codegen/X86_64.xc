@@ -55,6 +55,7 @@ class X86_64
     // Thread-safe ARC (private:docs/Design/threading.md §4.1): a LOCK-prefixed refcount
     // update, on exactly when the module spawns a thread.
     bool _atomicArc;
+    bool _classArena;   // glibc: arena pointers below 0x70000000 (#636 3b)
     // -fthread-safe-arc / -fno-thread-safe-arc: 1 forces atomic refcounts, 0
     // forces plain ones, -1 (the default) leaves the per-module decision above.
     i32 _arcOverride;
@@ -85,6 +86,14 @@ class X86_64
     void setWin64(bool v)
         {
         _win64 = v;
+        }
+
+    // A glibc (dynamic) program's class arrays come from an arena at
+    // 0x10000000-0x70000000 (#636 3b): the small-pointer test becomes an
+    // arena-or-small test, at no cost, and its stub tells them apart.
+    void setClassArena(bool v)
+        {
+        _classArena = v;
         }
 
     void setThreadSafeArcOverride(i32 mode)
@@ -4275,7 +4284,7 @@ class X86_64
         u32 lbl = _arcLabel;
         _arcLabel = _arcLabel + (u32)1;
         loadZX((IROperand*)n.ops().get((u32)0), (u8)'a');
-        _out.appendFormat("\tcmp\trax, 0x10000\n\tjb\t.L_arc_%lu\n", lbl);
+        arcSmallTest(lbl, false);
         // The increment first, and the flags after it: a result of 1 or less
         // (signed) is a count that was 0 (the object is DESTROYING: its
         // release took it to 0 and dealloc is running, and retaining it would
@@ -4302,6 +4311,38 @@ class X86_64
     // count (0, or the dying range) is left as the inline code always left it.
     // It joins at .L_arc_N; no label goes into the hot path, so the copy
     // propagation reads it as before. rax and rcx only. As the reference.
+    // The test before a retain's or release's count (#636 3b). A pointer
+    // below 0x10000 is a sentinel and is skipped. With the class-array arena
+    // (glibc), the one compare is against the arena's end instead, so an
+    // ordinary object pays nothing: out of line, a sentinel is still skipped,
+    // and an arena pointer (an element of an array of instances, or the array)
+    // goes to the runtime, which counts its array.
+    void arcSmallTest(u32 lbl, bool isRelease)
+        {
+        if (!_classArena)
+            {
+            _out.appendFormat("\tcmp\trax, 0x10000\n\tjb\t.L_arc_%lu\n", lbl);
+            return;
+            }
+        _out.appendFormat("\tcmp\trax, 0x70000000\n\tjb\t.L_arcs_%lu\n", lbl);
+        String* stub = String.withFormat(".L_arcs_%lu:\n\tcmp\trax, 0x10000\n\tjb\t.L_arc_%lu\n", lbl, lbl);
+        if (isRelease)
+            {
+            // A release is a call already (it may dealloc).
+            stub.appendFormat("\tmov\t%s, rax\n", arg0Reg(_win64).cString());
+            String* hot = _out;
+            _out = stub;
+            emitRTCall(String.withCString("_xtc_release_tagged"));
+            _out = hot;
+            }
+        else
+            // A retain is not a call: the trampoline keeps every register.
+            stub.appendCString("\tcall\t_xtc_retain_tagged_regs\n");
+        stub.appendFormat("\tjmp\t.L_arc_%lu\n", lbl);
+        if (_edgeStubs != (String*)0)
+            _edgeStubs.append(stub);
+        }
+
     void arcForward(u32 lbl, bool isRelease)
         {
         String* lk = _atomicArc ? String.withCString("lock ") : String.withCString("");
@@ -4358,7 +4399,7 @@ class X86_64
         u32 lbl = _arcLabel;
         _arcLabel = _arcLabel + (u32)1;
         loadZX((IROperand*)n.ops().get((u32)0), (u8)'a');
-        _out.appendFormat("\tcmp\trax, 0x10000\n\tjb\t.L_arc_%lu\n", lbl);
+        arcSmallTest(lbl, true);
         if (_atomicArc)
             {
             // XADD returns the PREVIOUS value in the source register, so "I

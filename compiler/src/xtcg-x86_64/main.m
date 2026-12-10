@@ -61,6 +61,7 @@ int main(int argc, const char* argv[])
         BOOL quiet = NO;
         // -1 = decide from the module (the default), 0 = off, 1 = on.
         int threadSafeARC = -1;
+        BOOL classArena = NO;   // --class-arena: glibc keeps class arrays in a low arena (#636 3b)
         BOOL dumpOptIR = NO;
 
         for (int i = 1; i < argc; i++)
@@ -123,6 +124,10 @@ int main(int argc, const char* argv[])
                 {
                 [XTIROptDeadFunctionElim setKeepAllFunctions:YES]; // keep it all
                 }
+            else if ([arg isEqualToString:@"--class-arena"])
+            {
+                classArena = YES;
+            }
             else if ([arg isEqualToString:@"--simd-clone-contract"])
             {
                 contractClone = YES;
@@ -270,6 +275,7 @@ int main(int argc, const char* argv[])
         // Thread-safe ARC: the backend decides per module (threading.md §4.1);
         // this only forwards an explicit -f[no-]thread-safe-arc.
         [XTX86_64Backend setThreadSafeARCOverride:threadSafeARC];
+        [XTX86_64Backend setClassArena:classArena];
         [XTX86_64Backend setBuildFma:!simdDispatch && simdLaneBytes >= 32];
         [XTX86_64Backend setBuildAvx512:!simdDispatch && simdLaneBytes >= 64];
         NSString* asmText = [XTX86_64Backend assemblyFromModule:mod];

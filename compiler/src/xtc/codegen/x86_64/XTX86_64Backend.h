@@ -16,6 +16,9 @@ NS_ASSUME_NONNULL_BEGIN
 // Select the Win64 ABI (rcx/rdx/r8/r9 + 32-byte shadow space, PE/COFF) instead
 // of the default System V AMD64. Set once by xtcg-win64 before codegen.
 + (void)setWin64ABI:(BOOL)win64;
+/// glibc keeps class arrays in a low arena (#636 3b): the small-pointer test
+/// before a count becomes an arena-or-small test.
++ (void)setClassArena:(BOOL)on;
 
 // Thread-safe ARC — the refcount update as a LOCK-prefixed read-modify-write
 // (private:docs/Design/threading.md §4.1). Resolved per module inside

@@ -1230,6 +1230,141 @@ static void xt_btab_forget(uint8_t* o){
     uint64_t a=(uint64_t)o,g0,g1;xt_btab_span(o,&g0,&g1);
     for(uint64_t g=g0;g<=g1;g++){uint64_t e=a;__atomic_compare_exchange_n(&t[xt_btab_slot(g)],&e,0,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);}}
 
+/* #636 3b: arrays of class instances. A glibc (dynamic, PIE) program keeps
+   them in an arena at 0x10000000-0x70000000, below where the program, its heap
+   and its libraries load, so the compiled retain/release can tell an arena
+   pointer by its address: the compare against 0x10000 for sentinels becomes a
+   compare against the arena's end, at no cost, and its stub sends an arena
+   pointer here. A page map finds the block holding any address in O(1): a slab
+   page holds blocks of one size class, a larger block spans whole pages, each
+   mapped to its first. The block keeps the usual header, and _xtc_dealloc
+   frees it back here. Other variants have no arena: their class arrays are
+   ordinary blocks, and these entry points just count the pointer given. */
+#ifdef XT_GLIBC
+extern int mprotect(void* addr, uint64_t len, int prot);
+#define XT_ARENA_BASE  ((uint64_t)0x10000000UL)
+#define XT_ARENA_SPAN  ((uint64_t)0x60000000UL)
+#define XT_APAGE       4096UL
+#define XT_ASLAB_MAX   2048UL
+#define XT_NCLASS      8
+#define XT_MAP_SLAB    0x80000000U
+static uint8_t* xt_arena;static uint32_t* xt_amap;static uint64_t xt_atop;
+static void* xt_afree[XT_NCLASS];
+typedef struct xt_run{struct xt_run* next;uint64_t pages;}xt_run;
+static xt_run* xt_aruns;
+static int xt_arena_reserve(void){
+    if(xt_arena)return 1;
+    void* a=mmap((void*)XT_ARENA_BASE,XT_ARENA_SPAN,0,0x4022,-1,0);   /* PROT_NONE, PRIVATE|ANON|NORESERVE */
+    if(a!=(void*)XT_ARENA_BASE){if(a!=(void*)-1)munmap(a,XT_ARENA_SPAN);return 0;}
+    void* m=mmap(0,(XT_ARENA_SPAN/XT_APAGE)*sizeof(uint32_t),3,0x22,-1,0);
+    if(m==(void*)-1){munmap(a,XT_ARENA_SPAN);return 0;}
+    xt_arena=(uint8_t*)a;xt_amap=(uint32_t*)m;return 1;}
+static uint8_t* xt_apages(uint64_t n){
+    for(xt_run**pp=&xt_aruns;*pp;pp=&(*pp)->next){xt_run*r=*pp;
+        if(r->pages>=n){uint8_t*p=(uint8_t*)r;
+            if(r->pages>n){xt_run*rest=(xt_run*)(p+n*XT_APAGE);rest->pages=r->pages-n;rest->next=r->next;*pp=rest;}
+            else *pp=r->next;
+            for(uint64_t i=0;i<n*XT_APAGE;i++)p[i]=0;return p;}}
+    if(xt_atop+n>XT_ARENA_SPAN/XT_APAGE)return 0;
+    uint8_t*p=xt_arena+xt_atop*XT_APAGE;
+    if(mprotect(p,n*XT_APAGE,3))return 0;
+    xt_atop+=n;return p;}
+static int xt_aclass(uint64_t b){int c=0;uint64_t sz=16;while(sz<b){sz<<=1;c++;}return c;}
+static void* xt_arena_alloc(uint64_t b){
+    void* r=0;_xt_rt_lock();
+    if(!xt_arena_reserve())goto out;
+    if(b<=XT_ASLAB_MAX){int c=xt_aclass(b);uint64_t sz=(uint64_t)16<<c;
+        if(!xt_afree[c]){uint8_t*pg=xt_apages(1);if(!pg)goto out;
+            xt_amap[(pg-xt_arena)/XT_APAGE]=XT_MAP_SLAB|(uint32_t)sz;
+            for(uint64_t o=XT_APAGE-sz;;o-=sz){*(void**)(pg+o)=xt_afree[c];xt_afree[c]=pg+o;if(!o)break;}}
+        r=xt_afree[c];xt_afree[c]=*(void**)r;for(uint64_t i=0;i<sz;i++)((uint8_t*)r)[i]=0;}
+    else{uint64_t n=(b+XT_APAGE-1)/XT_APAGE;uint8_t*p=xt_apages(n);if(!p)goto out;
+        uint64_t first=(p-xt_arena)/XT_APAGE;for(uint64_t i=0;i<n;i++)xt_amap[first+i]=(uint32_t)(first+1);r=p;}
+out:_xt_rt_unlock();return r;}
+static uint8_t* xt_arena_owner(const void* p){
+    uint64_t a=(uint64_t)p;
+    if(!xt_arena||a<XT_ARENA_BASE||a>=XT_ARENA_BASE+XT_ARENA_SPAN)return 0;
+    uint64_t pg=(a-XT_ARENA_BASE)/XT_APAGE;uint32_t e=xt_amap[pg];
+    if(!e)return 0;
+    if(e&XT_MAP_SLAB){uint64_t sz=e&~XT_MAP_SLAB,base=XT_ARENA_BASE+pg*XT_APAGE;return (uint8_t*)(base+((a-base)/sz)*sz);}
+    return (uint8_t*)(XT_ARENA_BASE+(uint64_t)(e-1)*XT_APAGE);}
+static void xt_arena_free(void* blk){
+    _xt_rt_lock();
+    uint64_t pg=((uint64_t)blk-XT_ARENA_BASE)/XT_APAGE;uint32_t e=xt_amap[pg];
+    if(e&XT_MAP_SLAB){int c=xt_aclass(e&~XT_MAP_SLAB);*(void**)blk=xt_afree[c];xt_afree[c]=blk;}
+    else{uint64_t n=1;while(pg+n<xt_atop&&xt_amap[pg+n]==e)n++;
+        for(uint64_t i=0;i<n;i++)xt_amap[pg+i]=0;
+        xt_run*r=(xt_run*)blk;r->pages=n;r->next=xt_aruns;xt_aruns=r;}
+    _xt_rt_unlock();}
+void* _xtc_alloc_classarray(uint64_t count,uint64_t stride,void(*dealloc)(void*)){
+    xt_size_check(count,stride);
+    uint64_t b=count*stride;if(b<16)b=16;
+    uint8_t*p=(uint8_t*)xt_arena_alloc(b+XT_HDR);
+    if(!p){static const char msg[]="xcc: cannot reserve the class-array arena\n";write(2,msg,sizeof msg-1);_xt_exit(134);}
+    *(uint32_t*)(p+XT_MAGIC_OFF)=0x58544F42U;*(uint64_t*)(p+XT_STRIDE_OFF)=stride;
+    *(uint64_t*)(p+XT_COUNT_OFF)=count;*(void(**)(void*))(p+XT_DEALLOC_OFF)=dealloc;
+    *(void**)(p+XT_WEAKH_OFF)=0;*(XT_RC_T*)(p+XT_RC_OFF)=1;return p+XT_HDR;}
+static uint8_t* xt_tagged_payload(void* p){uint8_t* b=xt_arena_owner(p);return b?b+XT_HDR:0;}
+#else
+void* _xtc_alloc_classarray(uint64_t count,uint64_t stride,void(*dealloc)(void*)){return _xtc_alloc(count,stride,dealloc);}
+static uint8_t* xt_arena_owner(const void* p){(void)p;return 0;}
+static void xt_arena_free(void* blk){(void)blk;}
+static uint8_t* xt_tagged_payload(void* p){return (uint8_t*)p;}
+#endif
+void _xtc_retain_tagged(void* p){uint8_t* o=xt_tagged_payload(p);if(!o)return;
+    uint32_t* rc=(uint32_t*)(o-XT_RC_BYTES);
+    if(__atomic_load_n(rc,__ATOMIC_RELAXED)==0)return;
+    __atomic_fetch_add(rc,1,__ATOMIC_RELEASE);}
+void _xtc_dealloc(void* o);
+void _xtc_release_tagged(void* p){uint8_t* o=xt_tagged_payload(p);if(!o)return;
+    uint32_t* rc=(uint32_t*)(o-XT_RC_BYTES);
+    if(__atomic_load_n(rc,__ATOMIC_RELAXED)==0)return;
+    if(__atomic_fetch_sub(rc,1,__ATOMIC_ACQ_REL)==1)_xtc_dealloc(o);}
+#ifndef XT_WIN64
+/* The inline retain is not a call: every register may be live across it. Its
+   stub calls here with the pointer in rax, and this keeps every caller-saved
+   register (System V: rax-r11 but rbx/rbp, and xmm0-xmm15) around the C
+   retain. At entry rsp is 8 mod 16; nine pushes make it 0 again. */
+__attribute__((naked)) void _xtc_retain_tagged_regs(void){
+    __asm__ volatile(
+        "push rax\n push rcx\n push rdx\n push rsi\n push rdi\n push r8\n push r9\n push r10\n push r11\n"
+        "sub rsp, 256\n"
+        "movdqu xmmword ptr [rsp+0], xmm0\n"
+        "movdqu xmmword ptr [rsp+16], xmm1\n"
+        "movdqu xmmword ptr [rsp+32], xmm2\n"
+        "movdqu xmmword ptr [rsp+48], xmm3\n"
+        "movdqu xmmword ptr [rsp+64], xmm4\n"
+        "movdqu xmmword ptr [rsp+80], xmm5\n"
+        "movdqu xmmword ptr [rsp+96], xmm6\n"
+        "movdqu xmmword ptr [rsp+112], xmm7\n"
+        "movdqu xmmword ptr [rsp+128], xmm8\n"
+        "movdqu xmmword ptr [rsp+144], xmm9\n"
+        "movdqu xmmword ptr [rsp+160], xmm10\n"
+        "movdqu xmmword ptr [rsp+176], xmm11\n"
+        "movdqu xmmword ptr [rsp+192], xmm12\n"
+        "movdqu xmmword ptr [rsp+208], xmm13\n"
+        "movdqu xmmword ptr [rsp+224], xmm14\n"
+        "movdqu xmmword ptr [rsp+240], xmm15\n"
+        "mov rdi, rax\n call _xtc_retain_tagged\n"
+        "movdqu xmm0, xmmword ptr [rsp+0]\n"
+        "movdqu xmm1, xmmword ptr [rsp+16]\n"
+        "movdqu xmm2, xmmword ptr [rsp+32]\n"
+        "movdqu xmm3, xmmword ptr [rsp+48]\n"
+        "movdqu xmm4, xmmword ptr [rsp+64]\n"
+        "movdqu xmm5, xmmword ptr [rsp+80]\n"
+        "movdqu xmm6, xmmword ptr [rsp+96]\n"
+        "movdqu xmm7, xmmword ptr [rsp+112]\n"
+        "movdqu xmm8, xmmword ptr [rsp+128]\n"
+        "movdqu xmm9, xmmword ptr [rsp+144]\n"
+        "movdqu xmm10, xmmword ptr [rsp+160]\n"
+        "movdqu xmm11, xmmword ptr [rsp+176]\n"
+        "movdqu xmm12, xmmword ptr [rsp+192]\n"
+        "movdqu xmm13, xmmword ptr [rsp+208]\n"
+        "movdqu xmm14, xmmword ptr [rsp+224]\n"
+        "movdqu xmm15, xmmword ptr [rsp+240]\n"
+        "add rsp, 256\n"
+        "pop r11\n pop r10\n pop r9\n pop r8\n pop rdi\n pop rsi\n pop rdx\n pop rcx\n pop rax\n ret\n");}
+#endif
 void _xtc_dealloc(void* o)
     {
     uint32_t m0 = XT_MAGIC_AT(o);
@@ -1285,6 +1420,11 @@ void _xtc_dealloc(void* o)
         *(XT_RC_T*)((uint8_t*)o - XT_RC_BYTES) = XT_RC_DYING;
         for (uint64_t i = 0; i < count; i++)
             d((uint8_t*)o + i * stride);
+        }
+    if (xt_arena_owner(base) == base)   /* a class array (#636 3b) */
+        {
+        xt_arena_free(base);
+        return;
         }
     _xt_free(base);
     }
@@ -1477,6 +1617,8 @@ void _xtc_release_fwd(void* p)
     }
 void _xtc_weak_register(void** slot, void* obj)
     {
+    if (obj && xt_arena_owner(obj) && xt_arena_owner(obj) + XT_HDR != (uint8_t*)obj)
+        obj = xt_tagged_payload(obj);   /* an element of an array of instances: its array's list (#636 3b) */
     if (obj && (uint64_t)obj >= 0x10000 && XT_RC_IS_FWD(*(uint32_t*)((uint8_t*)obj - XT_RC_BYTES)))
         obj = xt_fwd_owner((uint8_t*)obj);   /* an inner instance: its owner's list (#636) */
     _xt_rt_lock();

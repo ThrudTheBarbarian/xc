@@ -86,6 +86,8 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)setVtableAncestry:(BOOL)on;
 /// The target row's compact-objects field (compact-object-header.md).
 + (void)setCompactObjects:(BOOL)on;
++ (void)setTaggedElems:(BOOL)on;
++ (void)setClassArrayPointers:(BOOL)on;
 + (BOOL)vtableAncestry;
 
 @end

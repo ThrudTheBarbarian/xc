@@ -6,6 +6,11 @@
 #include <math.h>
 #include <signal.h>
 #include <sys/mman.h>
+#ifdef __APPLE__
+#define XT_SYM(n) "_" n
+#else
+#define XT_SYM(n) n
+#endif
 /* An allocation too large to satisfy FAILS — it does not quietly become a
    small one. This used to read `if (b < 256 || b > (16UL<<20)) b = 256;`, so a
    request over 16 MB returned a 256-byte block and the caller wrote straight
@@ -299,6 +304,7 @@ static void xt_btab_forget(uint8_t* o){
     uint64_t a=(uint64_t)(uintptr_t)o,g0,g1;xt_btab_span(o,&g0,&g1);
     for(uint64_t g=g0;g<=g1;g++){uint64_t e=a;__atomic_compare_exchange_n(&t[xt_btab_slot(g)],&e,0,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);}}
 unsigned long _xtc_count(void *o){return *(unsigned long*)((uint8_t*)o-XT_HDR+XT_COUNT_OFF);}
+static uint8_t* xt_arena_owner(const void* p);static void xt_arena_free(void* blk);   /* the class-array arena (#636 3b), below */
 void _xtc_dealloc(void *o){
     uint32_t m0=XT_MAGIC_AT(o);
     if(XT_IS_OBJ(m0)){
@@ -320,6 +326,7 @@ void _xtc_dealloc(void *o){
            of _xtc_alloc_line never is): the others skip the lock and search. */
         if(((unsigned long)o&(XT_PAGE-1))==0){_xtc_simd_unwatch(o);xt_simd_unreg((uint8_t*)o);}free(*(void**)(base-8));return;}
     if(d){*(XT_RC_T*)((uint8_t*)o-XT_RC_BYTES)=XT_RC_DYING;for(unsigned long i=0;i<count;i++)d((uint8_t*)o+i*stride);}
+    if(xt_arena_owner(base)==base){xt_arena_free(base);return;}   /* a class array (#636 3b) */
     free(base);}
 #define _XT_WH(o) (*(void***)((uint8_t*)(o)-(XT_HDR-XT_WEAKH_OFF)))
 /* The weak-reference intrusive list (private:docs/Design/weak-refs-intrusive.md) is the
@@ -413,7 +420,124 @@ void _xtc_retain_fwd(void* p){uint32_t* rc=(uint32_t*)(xt_fwd_owner((uint8_t*)p)
 void _xtc_release_fwd(void* p){uint8_t* o=xt_fwd_owner((uint8_t*)p);uint32_t* rc=(uint32_t*)(o-XT_RC_BYTES);
     if(__atomic_load_n(rc,__ATOMIC_RELAXED)==0)return;
     if(__atomic_fetch_sub(rc,1,__ATOMIC_ACQ_REL)==1)_xtc_dealloc(o);}
-void _xtc_weak_register(void **slot,void *obj){if(obj&&(uintptr_t)obj>=0x10000&&XT_RC_IS_FWD(*(uint32_t*)((uint8_t*)obj-XT_RC_BYTES)))obj=xt_fwd_owner((uint8_t*)obj);   /* an inner instance: its owner's list (#636) */
+/* #636 3b: arrays of class instances live in an ARENA, one reserved range, so
+   a pointer into one (&arr[i], i >= 1, which carries bit 63 as a tag) finds
+   its block in O(1) through a page map: a slab page holds blocks of one size
+   class (the block is page + (off / size) * size), and a larger block spans
+   whole pages, each mapped to its first. The block keeps the usual 40-byte
+   header and magic, so everything that reads a header sees an ordinary block;
+   _xtc_dealloc knows an arena block by its address and frees it back here. */
+#define XT_ARENA_BASE  ((uintptr_t)0x300000000000UL)
+#define XT_ARENA_SPAN  ((uintptr_t)1<<40)
+#if defined(__APPLE__) && defined(__aarch64__)
+#define XT_APAGE       16384UL          /* Apple Silicon's page; mprotect wants it */
+#define XT_NORESERVE   0                /* macOS ignores the address hint with it */
+#else
+/* Linux and Android arm64 kernels page at 4, 16 or 64 KB (a Pi 5, Android 15,
+   some servers): 64 KB is a multiple of all three, so the arena's mprotect
+   always covers whole kernel pages. Small arrays share slab pages; only one
+   above XT_ASLAB_MAX rounds up to it. */
+#define XT_APAGE       65536UL
+#define XT_NORESERVE   MAP_NORESERVE
+#endif
+#define XT_ASLAB_MAX   2048UL
+#define XT_NCLASS      8
+#define XT_MAP_SLAB    0x80000000U
+#define XT_TAG         ((uintptr_t)1<<63)
+static uint8_t* xt_arena;static uint32_t* xt_amap;static uintptr_t xt_atop;
+static void* xt_afree[XT_NCLASS];
+typedef struct xt_run{struct xt_run* next;uintptr_t pages;}xt_run;
+static xt_run* xt_aruns;
+static int xt_arena_reserve(void){
+    if(xt_arena)return 1;
+    void* a=mmap((void*)XT_ARENA_BASE,XT_ARENA_SPAN,PROT_NONE,MAP_PRIVATE|MAP_ANON|XT_NORESERVE,-1,0);
+    if(a!=(void*)XT_ARENA_BASE){if(a!=MAP_FAILED)munmap(a,XT_ARENA_SPAN);return 0;}
+    void* m=mmap(0,(XT_ARENA_SPAN/XT_APAGE)*sizeof(uint32_t),PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON|XT_NORESERVE,-1,0);
+    if(m==MAP_FAILED){munmap(a,XT_ARENA_SPAN);return 0;}
+    xt_arena=(uint8_t*)a;xt_amap=(uint32_t*)m;return 1;}
+static uint8_t* xt_apages(uintptr_t n){
+    for(xt_run**pp=&xt_aruns;*pp;pp=&(*pp)->next){xt_run*r=*pp;
+        if(r->pages>=n){uint8_t*p=(uint8_t*)r;
+            if(r->pages>n){xt_run*rest=(xt_run*)(p+n*XT_APAGE);rest->pages=r->pages-n;rest->next=r->next;*pp=rest;}
+            else *pp=r->next;
+            memset(p,0,n*XT_APAGE);return p;}}
+    if(xt_atop+n>XT_ARENA_SPAN/XT_APAGE)return 0;
+    uint8_t*p=xt_arena+xt_atop*XT_APAGE;
+    if(mprotect(p,n*XT_APAGE,PROT_READ|PROT_WRITE))return 0;
+    xt_atop+=n;return p;}
+static int xt_aclass(size_t b){int c=0;size_t sz=16;while(sz<b){sz<<=1;c++;}return c;}
+static void* xt_arena_alloc(size_t b){
+    void* r=0;_xt_rt_lock();
+    if(!xt_arena_reserve())goto out;
+    if(b<=XT_ASLAB_MAX){int c=xt_aclass(b);size_t sz=(size_t)16<<c;
+        if(!xt_afree[c]){uint8_t*pg=xt_apages(1);if(!pg)goto out;
+            xt_amap[(pg-xt_arena)/XT_APAGE]=XT_MAP_SLAB|(uint32_t)sz;
+            for(size_t o=XT_APAGE-sz;;o-=sz){*(void**)(pg+o)=xt_afree[c];xt_afree[c]=pg+o;if(!o)break;}}
+        r=xt_afree[c];xt_afree[c]=*(void**)r;memset(r,0,sz);}
+    else{uintptr_t n=(b+XT_APAGE-1)/XT_APAGE;uint8_t*p=xt_apages(n);if(!p)goto out;
+        uintptr_t first=(p-xt_arena)/XT_APAGE;for(uintptr_t i=0;i<n;i++)xt_amap[first+i]=(uint32_t)(first+1);r=p;}
+out:_xt_rt_unlock();return r;}
+/* The block holding p (tagged or not), or 0. No lock: a block holding p
+   cannot be freed while p is held. */
+static uint8_t* xt_arena_owner(const void* p){
+    uintptr_t a=(uintptr_t)p&~XT_TAG;
+    if(!xt_arena||a<XT_ARENA_BASE||a>=XT_ARENA_BASE+XT_ARENA_SPAN)return 0;
+    uintptr_t pg=(a-XT_ARENA_BASE)/XT_APAGE;uint32_t e=xt_amap[pg];
+    if(!e)return 0;
+    if(e&XT_MAP_SLAB){uintptr_t sz=e&~XT_MAP_SLAB,base=XT_ARENA_BASE+pg*XT_APAGE;return (uint8_t*)(base+((a-base)/sz)*sz);}
+    return (uint8_t*)(XT_ARENA_BASE+(uintptr_t)(e-1)*XT_APAGE);}
+static void xt_arena_free(void* blk){
+    _xt_rt_lock();
+    uintptr_t pg=((uintptr_t)blk-XT_ARENA_BASE)/XT_APAGE;uint32_t e=xt_amap[pg];
+    if(e&XT_MAP_SLAB){int c=xt_aclass(e&~XT_MAP_SLAB);*(void**)blk=xt_afree[c];xt_afree[c]=blk;}
+    else{uintptr_t n=1;while(pg+n<xt_atop&&xt_amap[pg+n]==e)n++;
+        for(uintptr_t i=0;i<n;i++)xt_amap[pg+i]=0;
+        xt_run*r=(xt_run*)blk;r->pages=n;r->next=xt_aruns;xt_aruns=r;}
+    _xt_rt_unlock();}
+/* `new C[n]` of a class: an arena block with the usual header. Without an
+   arena (the range is taken) an element pointer could not find its block, so
+   the program stops rather than miscounting. */
+void *_xtc_alloc_classarray(unsigned long count,unsigned long stride,void(*dealloc)(void*)){
+    xt_size_check(count,stride);
+    unsigned long b=count*stride;if(b<16)b=16;
+    uint8_t*p=(uint8_t*)xt_arena_alloc(b+XT_HDR);
+    if(!p){fprintf(stderr,"xcc: cannot reserve the class-array arena at %#lx\n",(unsigned long)XT_ARENA_BASE);abort();}
+    *(uint32_t*)(p+XT_MAGIC_OFF)=0x58544F42U;*(unsigned long*)(p+XT_STRIDE_OFF)=stride;
+    *(unsigned long*)(p+XT_COUNT_OFF)=count;*(void(**)(void*))(p+XT_DEALLOC_OFF)=dealloc;
+    *(void**)(p+XT_WEAKH_OFF)=0;*(XT_RC_T*)(p+XT_RC_OFF)=1;return p+XT_HDR;}
+/* A tagged pointer (an element of a class array): its block is counted. */
+static uint8_t* xt_tagged_payload(void* p){uint8_t* b=xt_arena_owner(p);return b?b+XT_HDR:0;}
+void _xtc_retain_tagged(void* p){uint8_t* o=xt_tagged_payload(p);if(!o)return;
+    uint32_t* rc=(uint32_t*)(o-XT_RC_BYTES);
+    if(__atomic_load_n(rc,__ATOMIC_RELAXED)==0)return;
+    __atomic_fetch_add(rc,1,__ATOMIC_RELEASE);}
+void _xtc_release_tagged(void* p){uint8_t* o=xt_tagged_payload(p);if(!o)return;
+    uint32_t* rc=(uint32_t*)(o-XT_RC_BYTES);
+    if(__atomic_load_n(rc,__ATOMIC_RELAXED)==0)return;
+    if(__atomic_fetch_sub(rc,1,__ATOMIC_ACQ_REL)==1)_xtc_dealloc(o);}
+#if defined(__aarch64__)
+/* The inline retain is not a call: every register may be live across it. Its
+   cold tagged path (one per site: save x30, bl here, restore x30) comes here
+   with the pointer in x16, and this saves every caller-saved register, the
+   integer ones and the SIMD/FP ones, around the C retain. */
+__attribute__((naked)) void _xtc_retain_tagged_regs(void){
+    __asm__ volatile(
+        "stp x29, x30, [sp, #-96]!\n mov x29, sp\n"
+        "stp x0, x1, [sp, #16]\n stp x2, x3, [sp, #32]\n stp x4, x5, [sp, #48]\n stp x6, x7, [sp, #64]\n stp x8, x9, [sp, #80]\n"
+        "stp x10, x11, [sp, #-96]!\n stp x12, x13, [sp, #16]\n stp x14, x15, [sp, #32]\n stp x16, x17, [sp, #48]\n str x18, [sp, #64]\n"
+        "stp q0, q1, [sp, #-128]!\n stp q2, q3, [sp, #32]\n stp q4, q5, [sp, #64]\n stp q6, q7, [sp, #96]\n"
+        "stp q16, q17, [sp, #-256]!\n stp q18, q19, [sp, #32]\n stp q20, q21, [sp, #64]\n stp q22, q23, [sp, #96]\n"
+        "stp q24, q25, [sp, #128]\n stp q26, q27, [sp, #160]\n stp q28, q29, [sp, #192]\n stp q30, q31, [sp, #224]\n"
+        "mov x0, x16\n bl " XT_SYM("_xtc_retain_tagged") "\n"
+        "ldp q24, q25, [sp, #128]\n ldp q26, q27, [sp, #160]\n ldp q28, q29, [sp, #192]\n ldp q30, q31, [sp, #224]\n"
+        "ldp q18, q19, [sp, #32]\n ldp q20, q21, [sp, #64]\n ldp q22, q23, [sp, #96]\n ldp q16, q17, [sp], #256\n"
+        "ldp q2, q3, [sp, #32]\n ldp q4, q5, [sp, #64]\n ldp q6, q7, [sp, #96]\n ldp q0, q1, [sp], #128\n"
+        "ldp x12, x13, [sp, #16]\n ldp x14, x15, [sp, #32]\n ldp x16, x17, [sp, #48]\n ldr x18, [sp, #64]\n ldp x10, x11, [sp], #96\n"
+        "ldp x0, x1, [sp, #16]\n ldp x2, x3, [sp, #32]\n ldp x4, x5, [sp, #48]\n ldp x6, x7, [sp, #64]\n ldp x8, x9, [sp, #80]\n"
+        "ldp x29, x30, [sp], #96\n ret\n");}
+#endif
+void _xtc_weak_register(void **slot,void *obj){if(obj&&((uintptr_t)obj&XT_TAG))obj=xt_tagged_payload(obj);   /* an element of a class array: its block's list (#636 3b) */
+    if(obj&&(uintptr_t)obj>=0x10000&&XT_RC_IS_FWD(*(uint32_t*)((uint8_t*)obj-XT_RC_BYTES)))obj=xt_fwd_owner((uint8_t*)obj);   /* an inner instance: its owner's list (#636) */
     _xt_rt_lock();xt_weak_unreg(slot);void ***hd=obj?xt_weak_head(obj,1):0;if(!hd){_xt_rt_unlock();return;}void **nx=*hd;slot[-2]=(void*)hd;slot[-1]=(void*)nx;if(nx)nx[-2]=(void*)&slot[-1];*hd=slot;_xt_rt_unlock();}
 void *_xtc_weak_load(void **slot){return *slot;}
 /* Zero every weak slot naming obj. An instance's entry is found once and

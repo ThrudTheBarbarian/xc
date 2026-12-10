@@ -2368,6 +2368,18 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     // one ABI, so a bodyless `...` prototype reaches EITHER — fixing the
     // cross-unit variadic call that arrived empty (c2xc 33).
     sema.nativeVarargs = dispatchRow.nativeVarargs;
+    // `&arr[i]` on an array of instances needs the class-array arena (#636
+    // 3b): the rows whose runtime has it (arm64 macOS, Android and Linux;
+    // x86-64 Linux with glibc), not under -fbounds-check yet. As the port's
+    // classArrayPointersOf.
+    {
+    XTTarget* cr = [_options effectiveTarget];
+    BOOL cap = !_options.boundsCheck && cr
+               && [@[ @"arm64-macos", @"arm64-android", @"arm64-linux", @"x86_64-linux" ] containsObject:cr.name];
+    sema.classArrayPointers = cap;
+    sema.classArrayBounds = _options.boundsCheck;
+    [XTIRLowering setClassArrayPointers:cap];
+    }
     sema.cPackCarrier = dispatchRow.cPackCarrier ?: @"";
     [XTIRLowering setItableProtocols:itableDispatch];
     // The race-free static-init once rides the SAME switch as atomic ARC: both
@@ -2432,6 +2444,9 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     // The 8-byte instance header and the vtable's dealloc word, where the
     // target row says its runtime has them (compact-object-header.md).
     [XTIRLowering setCompactObjects:[_options effectiveTarget].compactObjects];
+    // An element of an array of instances carries a tag where the hardware
+    // ignores a pointer's top byte (#636 3b): arm64. As the port.
+    [XTIRLowering setTaggedElems:!_options.boundsCheck && [[_options effectiveTarget].cpu isEqualToString:@"arm64"]];
     sema.importedProtocolSlots = impProtoSlots.count ? impProtoSlots : nil;
     sema.importedMethodSlots = impMethodSlots.count ? impMethodSlots : nil;
     sema.tensorKernelsGiven = _tensorKernels;

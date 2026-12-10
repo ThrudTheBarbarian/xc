@@ -709,6 +709,9 @@ class ClassInfo
     Map* _parOnStack;  // function names being scanned
     String* _parScatter; // the first unprovable write of the block being checked
     Set* _parFreshNow;   // the block's fields holding tensors each a storage of its own (Node.parFresh)
+    bool _tagElem;       // lowerAddrOf: tag the class element elementAddr computes (#636 3b)
+    bool _taggedElems;   // the target tags array elements (arm64, TBI; #636 3b)
+    bool _classArrayPointers; // the target keeps class arrays in the arena (#636 3b)
     Array* _parGuardList; // the run's checks parDependence collects ("slot:m:d0:k"), or 0
     Map* _parGuards;      // block class -> its guard list, for the header's guard= words
     Map* _parRowsK;       // block class -> its rows' length K, where every row buffer has one (#16)
@@ -1036,6 +1039,16 @@ class ClassInfo
         }
     // The target row's compact-objects field: `new C` gets the 8-byte
     // instance header and every vtable a dealloc word (as the reference).
+    void setClassArrayPointers(bool v)
+        {
+        _classArrayPointers = v;
+        }
+
+    void setTaggedElems(bool v)
+        {
+        _taggedElems = v;
+        }
+
     void setCompactObjects(bool v)
         {
         _compactObjects = v;
@@ -3121,7 +3134,13 @@ class ClassInfo
         if (target.kind() == (u16)nkMember)
             return memberAddr(target);
         if (target.kind() == (u16)nkSubscript)
-            return elementAddr(target);
+            {
+            // `&arr[i]` of an array of instances: tagged (#636 3b).
+            _tagElem = true;
+            IRValue* ea = elementAddr(target);
+            _tagElem = false;
+            return ea;
+            }
         // `&*e` cancels — the address IS the very pointer `e` was about to
         // dereference. The cast form `&(*(T*)p)` (bug 18) otherwise reached
         // the catch-all below with no location.
@@ -4366,6 +4385,43 @@ class ClassInfo
         return emit(String.withCString("Const"), irTy, ops);
         }
 
+    // p with bit 63 clear, as a pointer of type pty (#636 3b).
+    IRValue* untagElement(IRValue* p, String* pty)
+        {
+        String* u64t = String.withCString("U64");
+        Array* po = new Array();
+        po.add((Object*)IROperand.useVal(p));
+        IRValue* pi = emit(String.withCString("PtrToInt"), u64t, po);
+        IRValue* l = emitBin(String.withCString("Shl"), u64t, pi, constOfIr((i64)1, u64t));
+        IRValue* r = emitBin(String.withCString("LShr"), u64t, l, constOfIr((i64)1, u64t));
+        Array* io = new Array();
+        io.add((Object*)IROperand.useVal(r));
+        return emit(String.withCString("IntToPtr"), pty, io);
+        }
+
+    // ea | (zext(idx != 0) << 63), as a pointer of type pty (#636 3b).
+    IRValue* tagElement(IRValue* ea, IRValue* idx, String* pty)
+        {
+        String* u64t = String.withCString("U64");
+        IRInsn* c = IRInsn.with(String.withCString("ICmp"));
+        c.setRes(new IRValue(String.withCString("Bool")));
+        c.setPred(String.withCString("NE"));
+        c.add(IROperand.useVal(idx));
+        c.add(IROperand.useVal(constOfIr((i64)0, idx.ty())));
+        _blk.add(c);
+        Array* zo = new Array();
+        zo.add((Object*)IROperand.useVal(c.res()));
+        IRValue* z = emit(String.withCString("ZExt"), u64t, zo);
+        IRValue* sh = emitBin(String.withCString("Shl"), u64t, z, constOfIr((i64)63, u64t));
+        Array* po = new Array();
+        po.add((Object*)IROperand.useVal(ea));
+        IRValue* pi = emit(String.withCString("PtrToInt"), u64t, po);
+        IRValue* o = emitBin(String.withCString("Or"), u64t, pi, sh);
+        Array* io = new Array();
+        io.add((Object*)IROperand.useVal(o));
+        return emit(String.withCString("IntToPtr"), pty, io);
+        }
+
     // An f4 element write: a read-modify-write of its byte, the other nibble
     // kept. Not atomic: two threads writing the two halves of one byte race,
     // which par's even split rules out and Fp4.xc's f4StoreAtomic serves.
@@ -5473,6 +5529,12 @@ class ClassInfo
         ops.add((Object*)IROperand.useVal(base));
         ops.add((Object*)IROperand.useVal(idx));
         IRValue* ea = emit(String.withCString("ElementAddr"), pty, ops);
+        // `&arr[i]` of an array of instances (#636 3b): element i >= 1 is
+        // inside the array's block, so its address carries bit 63, and a
+        // retain or release finds the array through the arena. Element 0 is
+        // the block itself and stays plain: ptr | (zext(i != 0) << 63).
+        if (_tagElem && instElem && _taggedElems)
+            ea = tagElement(ea, idx, pty);
         // The PAYLOAD, past the links — every load and store of the element is
         // unchanged and only the layout knows.
         if (!weakElem)
@@ -5607,6 +5669,14 @@ class ClassInfo
             // nothing: the widths agree, but what the bits are said to point
             // at does not, and the IR records that the program asked.
             String* st = n.kid((u32)0).ty();
+            // A class pointer cast to anything but a class pointer (a raw
+            // pointer, an integer, a pointer to numbers) leaves the tag of an
+            // array element behind (#636 3b): C, the kernel and %p see the
+            // address. (v << 1) >> 1, so no 64-bit constant.
+            // A protocol pointer is a reference as a class pointer is: it keeps
+            // the tag, and gives it up where it becomes raw.
+            if (_taggedElems && isAnyClassPointer(st) && !isAnyClassPointer(n.name()))
+                v = untagElement(v, irType(st));
             // `(T@ ?)obj` — a FAILABLE downcast. It is not a reinterpretation:
             // the answer is the value when the object really is a T, and null
             // when it is not, so the test has to run at run time and the two
@@ -14135,7 +14205,9 @@ class ClassInfo
             }
         else
             {
-            call.add(IROperand.sym(runtimeHelper(String.withCString("_xtc_alloc"))));
+            // An array of instances comes from the class-array arena, so a
+            // pointer to one of its elements finds it (#636 3b).
+            call.add(IROperand.sym(runtimeHelper(String.withCString(hasCount && _classArrayPointers ? "_xtc_alloc_classarray" : "_xtc_alloc"))));
             call.add(IROperand.useVal(count));
             call.add(IROperand.useVal(stride));
             call.add(IROperand.useVal(deallocPtr));

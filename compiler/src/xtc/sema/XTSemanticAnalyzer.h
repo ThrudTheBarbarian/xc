@@ -66,6 +66,10 @@ NS_ASSUME_NONNULL_BEGIN
 // through the shared pack buffer every other target uses. Decides whether the
 // `...` forwarding form can work at all. private:docs/bugs/047.
 @property(nonatomic) BOOL nativeVarargs;
+/// The target keeps arrays of instances in the class-array arena, so
+/// `&arr[i]` can be held (#636 3b); classArrayBounds: -fbounds-check is why not.
+@property(nonatomic) BOOL classArrayPointers;
+@property(nonatomic) BOOL classArrayBounds;
 // How C passes a _Float16 or __bf16 on the target (XTTarget.cPackCarrier):
 // "F32", "U32", or "" where its C has neither type.
 @property(nonatomic, copy) NSString* cPackCarrier;

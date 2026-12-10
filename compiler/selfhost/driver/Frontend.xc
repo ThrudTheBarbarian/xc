@@ -1171,6 +1171,11 @@ class FeOptions
         // pointerWidthOf() the lowering is handed below, so the two halves
         // cannot disagree about the address space they are compiling for.
         sema.setPointerWidth(pointerWidthOf(o));
+        // `&arr[i]` on an array of instances needs the class-array arena
+        // (#636 3b): arm64, and x86-64 with glibc (the dynamic default). Not
+        // under -fbounds-check yet.
+        sema.setClassArrayPointers(classArrayPointersOf(o));
+        sema.setClassArrayBounds(o.boundsCheck());
         sema.setCountWidth(countWidthOf(o));
         // A LIBRARY build numbers every instance method a slot, because the
         // overrides live in a client that does not exist yet. The interface
@@ -1484,6 +1489,10 @@ class FeOptions
         // The 8-byte instance header and the vtable's dealloc word, where the
         // target row says its runtime has them (compact-object-header.md).
         lower.setCompactObjects(o.targetRow() != (TargetRow*)0 && o.targetRow().compactObjects());
+        // An element of an array of instances carries a tag where the
+        // hardware ignores a pointer's top byte (#636 3b): arm64.
+        lower.setTaggedElems(classArrayPointersOf(o) && o.targetRow().cpu().equals(String.withCString("arm64")));
+        lower.setClassArrayPointers(classArrayPointersOf(o));
         lower.setVtableItable(carriesItable(o));
         // Where a program-global protocol slot cannot be handed out, dispatch
         // goes through the itable (bugs 201, 266).
@@ -2441,6 +2450,20 @@ TargetRow* layoutRow(FeOptions* o)
         driverExit((i32)2);
         }
     return r;
+    }
+
+// Does the target keep arrays of instances in the class-array arena, so
+// `&arr[i]` can be held (#636 3b)? The rows whose runtime has it: arm64
+// macOS, Android and Linux (tagged pointers), and x86-64 Linux with glibc (a
+// low arena). Not yet iOS, -static musl, win64 or the 32-bit targets, and not
+// under -fbounds-check, whose block lookup does not know the arena yet.
+bool classArrayPointersOf(FeOptions* o)
+    {
+    if (o.boundsCheck() || o.targetRow() == (TargetRow*)0)
+        return false;
+    String* n = o.targetRow().name();
+    return n.equals(String.withCString("arm64-macos")) || n.equals(String.withCString("arm64-android"))
+           || n.equals(String.withCString("arm64-linux")) || n.equals(String.withCString("x86_64-linux"));
     }
 
 u32 pointerWidthOf(FeOptions* o)

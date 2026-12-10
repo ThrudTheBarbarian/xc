@@ -108,6 +108,7 @@ static NSMutableString* sEdgeStubs = nil;
 // PE/COFF object format (no ELF `.type … @function`). Same x86-64 ISA otherwise.
 // Set once by xtcg-win64 before codegen; SysV paths are left byte-for-byte intact.
 static BOOL sWin64 = NO;
+static BOOL sClassArena = NO;   // glibc: arena pointers below 0x70000000 (#636 3b)
 // The stack canary: whether the function being emitted keeps one at [rbp-8],
 // its name (for the check's labels), and the module's label count from 1.
 static BOOL sCanary = NO;
@@ -219,6 +220,40 @@ static int64_t XTX86AsmClobberMask(XTIRFunction* fn)
     }
 
 
+
+// A glibc (dynamic) program's class arrays come from an arena at
+// 0x10000000-0x70000000 (#636 3b): the small-pointer test becomes an
+// arena-or-small test, at no cost, and its stub tells them apart. As the port.
++ (void)setClassArena:(BOOL)on
+    {
+    sClassArena = on;
+    }
+
+// The test before a retain's or release's count (#636 3b), as the port's
+// arcSmallTest: below 0x10000 is a sentinel and is skipped; with the arena the
+// one compare is against the arena's end, and out of line a sentinel is still
+// skipped and an arena pointer goes to the runtime.
++ (void)arcSmallTest:(NSUInteger)n release:(BOOL)release into:(NSMutableString*)out
+    {
+    if (!sClassArena)
+        {
+        [out appendFormat:@"\tcmp\trax, 0x10000\n\tjb\t.L_arc_%lu\n", (unsigned long)n];
+        return;
+        }
+    [out appendFormat:@"\tcmp\trax, 0x70000000\n\tjb\t.L_arcs_%lu\n", (unsigned long)n];
+    NSMutableString* stub = [NSMutableString stringWithFormat:@".L_arcs_%lu:\n\tcmp\trax, 0x10000\n\tjb\t.L_arc_%lu\n",
+                                                              (unsigned long)n, (unsigned long)n];
+    if (release)
+        {
+        [stub appendFormat:@"\tmov\t%@, rax\n", [self arg0Reg64]];
+        [self emitRTCall:@"_xtc_release_tagged" into:stub];
+        }
+    else
+        [stub appendString:@"\tcall\t_xtc_retain_tagged_regs\n"];
+    [stub appendFormat:@"\tjmp\t.L_arc_%lu\n", (unsigned long)n];
+    if (sEdgeStubs)
+        [sEdgeStubs appendString:stub];
+    }
 
 + (void)setWin64ABI:(BOOL)win64
     {
@@ -5304,7 +5339,7 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
             return;
         NSUInteger n = sArcLabel++;
         [self loadZX:ops[0] into:'a' fn:fn slot:slot out:out];
-        [out appendFormat:@"\tcmp\trax, 0x10000\n\tjb\t.L_arc_%lu\n", (unsigned long)n];
+        [self arcSmallTest:n release:NO into:out];
         // Zero means "already dying" — see the arm64 back end. Retaining an
         // object whose dealloc is running relaunches dealloc (bug 038).
         // The increment first, and the flags after it: a result of 1 or less
@@ -5329,7 +5364,7 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
             return;
         NSUInteger n = sArcLabel++;
         [self loadZX:ops[0] into:'a' fn:fn slot:slot out:out];
-        [out appendFormat:@"\tcmp\trax, 0x10000\n\tjb\t.L_arc_%lu\n", (unsigned long)n];
+        [self arcSmallTest:n release:YES into:out];
         if (sX86ThreadSafeARC)
             {
             // XADD returns the PREVIOUS value in the source register, so

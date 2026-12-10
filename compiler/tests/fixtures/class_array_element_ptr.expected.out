@@ -1,0 +1,5 @@
+element 0 is the array 1, element 3 at 1
+show 30
+array dropped: freed 0, keep.v 30, again.v 30
+one left: freed 0, again.v 31
+none left: freed 5

@@ -557,6 +557,11 @@ static BOOL sVtableAncestry = YES;
 // header (_xtc_alloc_object) and every vtable a fourth header word, the
 // class's dealloc (private:docs/Design/compact-object-header.md).
 static BOOL sCompactObjects = NO;
+// The target tags an element of an array of instances (arm64, TBI; #636 3b),
+// and `&arr[i]` asks emitSubscriptAddress for the tagged form. As the port.
+static BOOL sTaggedElems = NO;
+static BOOL sClassArrayPointers = NO;   // the target keeps class arrays in the arena (#636 3b)
+static BOOL sTagElemNext = NO;
 
 /****************************************************************************\
 |* How many HEADER words sit in front of a vtable's method slots.
@@ -796,6 +801,14 @@ static void setDbgLocFromNode(XTASTNode* node)
 + (void)setCompactObjects:(BOOL)on
     {
     sCompactObjects = on;
+    }
++ (void)setTaggedElems:(BOOL)on
+    {
+    sTaggedElems = on;
+    }
++ (void)setClassArrayPointers:(BOOL)on
+    {
+    sClassArrayPointers = on;
     }
 + (BOOL)vtableAncestry
     {
@@ -6287,9 +6300,13 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             XTIRType* resIR = [self irTypeForASTType:node.resolvedType at:node.location];
             if (!resIR)
                 return nil;
-            return [self emitSubscriptAddress:sub.base
-                                        index:sub.index
-                                     location:sub.location];
+            // `&arr[i]` of an array of instances: tagged (#636 3b).
+            sTagElemNext = YES;
+            XTIRValue* ea = [self emitSubscriptAddress:sub.base
+                                                 index:sub.index
+                                              location:sub.location];
+            sTagElemNext = NO;
+            return ea;
             }
         // `&*e` — address-of-dereference cancels: the address IS the very
         // pointer `e` was about to dereference. The cast form `&(*(T*)p)`
@@ -8249,6 +8266,16 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     XTIRType* dstIR = [self irTypeForASTType:dstType at:node.location];
     if (!dstIR)
         return nil;
+    // A class pointer cast to anything but a class pointer leaves the tag of
+    // an array element behind (#636 3b): C, the kernel and %p see the address.
+    // As the port.
+    if (sTaggedElems && [srcType isKindOfClass:[XTPointerType class]] && ((XTPointerType*)srcType).pointeeType.kind == XTTypeKindClass
+        && !([dstType isKindOfClass:[XTPointerType class]] && ((XTPointerType*)dstType).pointeeType.kind == XTTypeKindClass))
+        {
+        XTIRType* sIR = [self irTypeForASTType:srcType at:node.location];
+        if (sIR)
+            src = [self untagElement:src type:sIR];
+        }
 
     // Cast TO a bound method (`^`). This function's own conversions are all
     // scalar — ZExt / IntToPtr / Bitcast — and a `^` is a two-field aggregate,
@@ -12100,7 +12127,9 @@ static NSString* _Nullable primElemNameForType(XTType* t)
                                      operands:@[ [XTIROperand useWithValueId:[self emitU16Const:0].valueId] ]];
             }
         allocArgs = @[ countVal, strideVal, deallocPtr ];
-        helperName = @"_xtc_alloc";
+        // An array of instances comes from the class-array arena, so a pointer
+        // to one of its elements finds it (#636 3b). As the port.
+        helperName = node.countExpr && sClassArrayPointers ? @"_xtc_alloc_classarray" : @"_xtc_alloc";
         // One instance on a compact-objects target: the 8-byte header, its
         // dealloc read from the vtable (the class has one: needsVtable).
         if (sCompactObjects && !node.countExpr && ci.needsVtable)
@@ -12388,6 +12417,38 @@ static NSString* _Nullable primElemNameForType(XTType* t)
     return [self lowerExpression:base];
     }
 
+// ea | (zext(idx != 0) << 63), as a pointer of type pty (#636 3b). As the
+// port's tagElement, in its order.
+- (XTIRValue*)tagElement:(XTIRValue*)ea index:(XTIRValue*)idx type:(XTIRType*)pty
+    {
+    XTIRType* u64t = [XTIRType u64Type];
+    XTIRValue* c0 = [self constOfIR:0 type:idx.type];
+    XTIRValue* nz = [self allocateValueOfType:[XTIRType boolType] atSite:self.currentBlock];
+    [self.currentBlock appendInstruction:[[XTIRInsn alloc] initWithOpcode:XTIROpICmp
+                                                                   result:nz
+                                                                 operands:@[ [XTIROperand useWithValueId:idx.valueId],
+                                                                             [XTIROperand useWithValueId:c0.valueId] ]
+                                                                predicate:XTIRICmpNE
+                                                                   dbgLoc:nil]];
+    XTIRValue* z = [self emitInsnOpcode:XTIROpZExt result:u64t operands:@[ [XTIROperand useWithValueId:nz.valueId] ]];
+    XTIRValue* c63 = [self constOfIR:63 type:u64t];
+    XTIRValue* sh = [self emitBinOp:XTIROpShl type:u64t lhs:z rhs:c63];
+    XTIRValue* pi = [self emitInsnOpcode:XTIROpPtrToInt result:u64t operands:@[ [XTIROperand useWithValueId:ea.valueId] ]];
+    XTIRValue* o = [self emitBinOp:XTIROpOr type:u64t lhs:pi rhs:sh];
+    return [self emitInsnOpcode:XTIROpIntToPtr result:pty operands:@[ [XTIROperand useWithValueId:o.valueId] ]];
+    }
+
+// p with bit 63 clear, as a pointer of type pty (#636 3b). As the port's
+// untagElement, in its order.
+- (XTIRValue*)untagElement:(XTIRValue*)p type:(XTIRType*)pty
+    {
+    XTIRType* u64t = [XTIRType u64Type];
+    XTIRValue* pi = [self emitInsnOpcode:XTIROpPtrToInt result:u64t operands:@[ [XTIROperand useWithValueId:p.valueId] ]];
+    XTIRValue* l = [self emitBinOp:XTIROpShl type:u64t lhs:pi rhs:[self constOfIR:1 type:u64t]];
+    XTIRValue* r = [self emitBinOp:XTIROpLShr type:u64t lhs:l rhs:[self constOfIR:1 type:u64t]];
+    return [self emitInsnOpcode:XTIROpIntToPtr result:pty operands:@[ [XTIROperand useWithValueId:r.valueId] ]];
+    }
+
 - (nullable XTIRValue*)emitSubscriptAddress:(XTASTNode*)base
                                       index:(XTASTNode*)idx
                                    location:(XTSourceLocation*)loc
@@ -12479,6 +12540,11 @@ static NSString* _Nullable primElemNameForType(XTType* t)
                                         result:resultPtrIR
                                       operands:@[ [XTIROperand useWithValueId:basePtr.valueId],
                                                   [XTIROperand useWithValueId:idxVal.valueId] ]];
+    // `&arr[i]` of an array of instances (#636 3b): element i >= 1 carries bit
+    // 63; element 0 is the block itself. As the port.
+    if (elemAddr && sTagElemNext && sTaggedElems && !weakElemAST && elemT && elemT.kind == XTTypeKindClass
+        && ![elemT isKindOfClass:[XTPointerType class]])
+        elemAddr = [self tagElement:elemAddr index:idxVal type:resultPtrIR];
     if (!elemAddr || !weakElemAST)
         return elemAddr;
     // Past the two link words, onto the payload — so every caller's load/store

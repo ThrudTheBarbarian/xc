@@ -7803,7 +7803,8 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             // with the function name, as the block labels do.
             NSString *fnl = [ctx.fn.name stringByReplacingOccurrencesOfString:@"$" withString:@"_"];
             NSUInteger lbl = ctx.labelCounter++;
-            [ctx.out appendFormat:@"    cbz x16, .L%@_retain_done_%lu\n", fnl, (unsigned long)lbl];
+            // Null is one of the small values below: the < 0x10000 test is the
+            // null test too.
             // Skip small pointer values (< 64 KB): `(pointer)0`/`(pointer)1`
             // Map/Set sentinels and any non-heap address are not refcounted
             // objects, so touching `[ptr-1]` would fault / corrupt unrelated
@@ -7811,6 +7812,14 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             // 64 KB on the host, so this never skips a live object.
             [ctx.out appendString:@"    cmp x16, #0x10000\n"];
             [ctx.out appendFormat:@"    b.lo .L%@_retain_done_%lu\n", fnl, (unsigned long)lbl];
+            // Bit 63 marks an element of an array of instances (#636 3b): out
+            // of line, the runtime finds its array through the arena and counts
+            // that. A retain is not a call, so _xtc_retain_tagged_regs keeps
+            // every register; only x30 is saved here, for a leaf function. As
+            // the port.
+            [ctx.out appendFormat:@"    tbnz x16, #63, .L%@_retain_tag_%lu\n", fnl, (unsigned long)lbl];
+            [ctx.coldStubs appendFormat:@".L%@_retain_tag_%lu:\n    str x30, [sp, #-16]!\n    bl __xtc_retain_tagged_regs\n    ldr x30, [sp], #16\n    b .L%@_retain_done_%lu\n",
+                                        fnl, (unsigned long)lbl, fnl, (unsigned long)lbl];
             // A refcount of ZERO means the object is being DESTROYED: the release
             // that took it to 0 is running dealloc right now. Retaining it here
             // would let the matching release take it back to 0 and dispatch dealloc
@@ -7879,11 +7888,17 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             [self materialiseOperand:insn.operands[0] intoReg:@"x0" ctx:ctx];
             NSString *fnl = [ctx.fn.name stringByReplacingOccurrencesOfString:@"$" withString:@"_"];
             NSUInteger lbl = ctx.labelCounter++;
-            [ctx.out appendFormat:@"    cbz x0, .L%@_release_done_%lu\n", fnl, (unsigned long)lbl];
             // Skip small pointer values (< 64 KB) (see Retain): sentinels
-            // and non-heap addresses are not refcounted heap objects.
+            // and non-heap addresses are not refcounted heap objects. Null is
+            // one of them.
             [ctx.out appendString:@"    cmp x0, #0x10000\n"];
             [ctx.out appendFormat:@"    b.lo .L%@_release_done_%lu\n", fnl, (unsigned long)lbl];
+            // Bit 63 marks an element of an array of instances (#636 3b): out
+            // of line, the runtime releases its array. A release is a call
+            // already (it may dealloc), so the pointer goes in x0. As the port.
+            [ctx.out appendFormat:@"    tbnz x0, #63, .L%@_release_tag_%lu\n", fnl, (unsigned long)lbl];
+            [ctx.coldStubs appendFormat:@".L%@_release_tag_%lu:\n    bl __xtc_release_tagged\n    b .L%@_release_done_%lu\n",
+                                        fnl, (unsigned long)lbl, fnl, (unsigned long)lbl];
             // A forwarding count (#636): out of line, the object becomes its
             // owner and the test runs again, so the owner is released. The
             // plain path reads the count anyway; the atomic one reads it first
@@ -8956,6 +8971,10 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
     *reg = [[head substringFromIndex:spc.location + 1]
             stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
     NSString *tail = [s substringFromIndex:sp.location];  // ", [sp...]"
+    // A write-back form, `[sp, #-16]!` or `[sp], #16`, is a push or a pop,
+    // never a frame slot: scored as one, a push nothing reloads by its offset
+    // was deleted as a dead store. As the port.
+    if ([tail hasSuffix:@"!"] || [tail rangeOfString:@"], #"].location != NSNotFound) return NO;
     NSRange hash = [tail rangeOfString:@"#"];
     if (hash.location == NSNotFound) {                    // bare "[sp]"
         if ([tail hasSuffix:@"[sp]"]) { *off = @"0"; return YES; }

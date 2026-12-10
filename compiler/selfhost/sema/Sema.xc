@@ -114,6 +114,8 @@ class Sema
     Array* _scopes;           // of Map@ (name -> type spelling); innermost last
     Map* _globals;            // file-scope variables
     Map* _structs;            // struct name -> StructDecl node
+    bool _classArrayPointers; // the target keeps class arrays in the arena (#636 3b)
+    bool _classArrayBounds;   // ... but -fbounds-check cannot follow them yet
     Node* _curMethod;         // the declaration whose body is being walked
     Node* _curClass;          // the class whose body is being walked, or 0
     u32 _fnScopeAt;           // the index in _scopes of that callable's own scope
@@ -312,6 +314,17 @@ class Sema
         {
         _cntW = w;
         }
+    // Does the target keep arrays of instances in the class-array arena,
+    // so `&arr[i]` can be held (#636 3b)?
+    void setClassArrayPointers(bool v)
+        {
+        _classArrayPointers = v;
+        }
+    void setClassArrayBounds(bool v)
+        {
+        _classArrayBounds = v;
+        }
+
     void setPointerWidth(u32 w)
         {
         _ptrW = w;
@@ -3038,6 +3051,14 @@ class Sema
             return false;
         if (cur.kind() == (u16)nkIdent)
             return cur.name() != 0 && nameKindOf(cur.name()) == (u32)2;
+        // `&arr[i]` of a heap array of instances (a class pointer base): its
+        // address carries a tag, and retain finds the array through the arena
+        // (#636 3b). A local or global array of instances stays refused (D3).
+        if (cur.kind() == (u16)nkSubscript && cur.kidCount() > (u32)0)
+            {
+            String* bt = cur.kid((u32)0).ty();
+            return _classArrayPointers && bt != 0 && Types.isPointer(bt) && _classes.get((Hashable*)classNameOf(bt)) != 0;
+            }
         if (cur.kind() != (u16)nkMember)
             return false;
         return innerAddrWhy(cur) == (String*)0;
@@ -3148,6 +3169,22 @@ class Sema
         String* cls = operand.ty();
         String* m = String.withCString("'&");
         m.append(obj);
+        String* hbt = operand.kind() == (u16)nkSubscript && operand.kidCount() > (u32)0 ? operand.kid((u32)0).ty() : (String*)0;
+        if (hbt != 0 && Types.isPointer(hbt) && _classes.get((Hashable*)classNameOf(hbt)) != 0)
+            {
+            // A heap array of instances: the arena holds it on arm64 and on
+            // x86-64 with glibc (#636 3b), not yet here.
+            m.appendCString("' points inside the array ");
+            m.append(stackAddrText(operand.kid((u32)0)));
+            m.appendCString(_classArrayBounds ? ", and pointers into an array of instances are not supported with -fbounds-check yet; copy the element out ("
+                                              : ", and pointers into an array of instances are not supported on this target yet; copy the element out (");
+            m.append(cls);
+            m.appendCString(" c = ");
+            m.append(obj);
+            m.appendCString(";), or allocate it with new");
+            _errorAt(m, at);
+            return;
+            }
         if (operand.kind() == (u16)nkSubscript && operand.kidCount() > (u32)0)
             {
             m.appendCString("' points inside the array ");

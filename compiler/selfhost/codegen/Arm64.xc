@@ -2752,13 +2752,28 @@ class Arm64
         materialise((IROperand*)n.ops().get((u32)0), String.withCString("x16"));
         u32 lbl = _labelCounter;          // shared with the rcas retry label
         String* done = localLabel(String.withCString("retain_done"));
-        _out.appendFormat("    cbz x16, %s\n", done.cString());
+        // Null is one of them: the < 0x10000 test is the null test too.
         // Skip small pointer values (< 64 KB): the Map/Set (pointer)0 and
         // (pointer)1 sentinels and any non-heap address are not refcounted
         // objects, and touching [ptr-2] would corrupt unrelated memory. A real
         // heap object sits far above 64 KB on this host.
         _out.appendCString("    cmp x16, #0x10000\n");
         _out.appendFormat("    b.lo %s\n", done.cString());
+        // Bit 63 marks an element of an array of instances (#636 3b): out of
+        // line, the runtime finds its array through the arena and counts
+        // that. A retain is not a call, so _xtc_retain_tagged_regs keeps
+        // every register; only x30 is saved here, for a leaf function.
+        String* tag = labelFor(String.withCString("retain_tag"), lbl);
+        _out.appendFormat("    tbnz x16, #63, %s\n", tag.cString());
+        {
+            String* hot = _out;
+            _out = String.withCString("");
+            _out.appendFormat("%s:\n", tag.cString());
+            _out.appendCString("    str x30, [sp, #-16]!\n    bl __xtc_retain_tagged_regs\n    ldr x30, [sp], #16\n");
+            _out.appendFormat("    b %s\n", done.cString());
+            _coldStubs.append(_out);
+            _out = hot;
+        }
         // A refcount of ZERO means the object is being DESTROYED: the release
         // that took it to 0 is running dealloc right now. Retaining it here would
         // let the matching release take it back to 0 and dispatch dealloc AGAIN,
@@ -2827,9 +2842,20 @@ class Arm64
         materialise((IROperand*)n.ops().get((u32)0), String.withCString("x0"));
         u32 lbl = _labelCounter;          // shared with the rcas retry label
         String* done = localLabel(String.withCString("release_done"));
-        _out.appendFormat("    cbz x0, %s\n", done.cString());
         _out.appendCString("    cmp x0, #0x10000\n");
         _out.appendFormat("    b.lo %s\n", done.cString());
+        // Bit 63 marks an element of an array of instances (#636 3b): out of
+        // line, the runtime releases its array. A release is a call already
+        // (it may dealloc), so the pointer goes in x0 as for _xtc_dealloc.
+        String* rtag = labelFor(String.withCString("release_tag"), lbl);
+        _out.appendFormat("    tbnz x0, #63, %s\n", rtag.cString());
+        {
+            String* hot = _out;
+            _out = String.withCString("");
+            _out.appendFormat("%s:\n    bl __xtc_release_tagged\n    b %s\n", rtag.cString(), done.cString());
+            _coldStubs.append(_out);
+            _out = hot;
+        }
         // A forwarding count (#636): out of line, the object becomes its
         // owner and the test runs again, so the owner is released. The plain
         // path reads the count anyway; the atomic one reads it first here.
@@ -7058,6 +7084,11 @@ class Arm64
         u32 spc = head.indexOfByte((u8)' ');
         if (spc == (u32)$FFFF_FFFF) return (Array*)0;
         String* tail = t.substringFromByte(sp);
+        // A write-back form, `[sp, #-16]!` or `[sp], #16`, is a push or a
+        // pop, never a frame slot: scored as one, a push nothing reloads by
+        // its offset was deleted as a dead store (#636 3b's retain stub).
+        if (tail.hasSuffix(String.withCString("!")) || tail.byteIndexOf(String.withCString("], #")) != (u32)$FFFF_FFFF)
+            return (Array*)0;
         u32 hash = tail.indexOfByte((u8)'#');
         String* off = (String*)0;
         if (hash == (u32)$FFFF_FFFF) {

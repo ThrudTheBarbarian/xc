@@ -3559,65 +3559,594 @@ _xtc_block_find:                        # @_xtc_block_find
 .Lfunc_end60:
 	.size	_xtc_block_find, .Lfunc_end60-_xtc_block_find
                                         # -- End function
-	.globl	_xtc_dealloc                    # -- Begin function _xtc_dealloc
+	.globl	_xtc_alloc_classarray           # -- Begin function _xtc_alloc_classarray
 	.p2align	4, 0x90
-	.type	_xtc_dealloc,@function
-_xtc_dealloc:                           # @_xtc_dealloc
+	.type	_xtc_alloc_classarray,@function
+_xtc_alloc_classarray:                  # @_xtc_alloc_classarray
 # %bb.0:
+	push	rbp
 	push	r15
 	push	r14
 	push	r13
 	push	r12
 	push	rbx
+	sub	rsp, 56
+	mov	r14, rdx
+	mov	rbx, rsi
+	mov	r15, rdi
+	test	rsi, rsi
+	je	.LBB61_3
+# %bb.1:
+	mov	rax, -1048577
+	xor	edx, edx
+	div	rbx
+	cmp	rax, r15
+	jae	.LBB61_3
+# %bb.2:
+	lea	rsi, [rip + xt_size_check.msg]
+	mov	edx, 38
+	mov	edi, 2
+	call	write@PLT
+	mov	edi, 134
+	call	_xt_exit@PLT
+.LBB61_3:
+	mov	rax, rbx
+	imul	rax, r15
+	cmp	rax, 17
+	mov	esi, 16
+	cmovae	rsi, rax
+	mov	r13, qword ptr [rip + _xt_threads_active@GOTPCREL]
+	cmp	dword ptr [r13], 0
+	je	.LBB61_6
+	.p2align	4, 0x90
+.LBB61_4:                               # =>This Loop Header: Depth=1
+                                        #     Child Loop BB61_5 Depth 2
+	mov	eax, 1
+	xchg	dword ptr [rip + xt_rt_spin], eax
+	test	eax, eax
+	je	.LBB61_6
+.LBB61_5:                               #   Parent Loop BB61_4 Depth=1
+                                        # =>  This Inner Loop Header: Depth=2
+	mov	eax, dword ptr [rip + xt_rt_spin]
+	test	eax, eax
+	jne	.LBB61_5
+	jmp	.LBB61_4
+.LBB61_6:
+	cmp	qword ptr [rip + xt_arena], 0
+	je	.LBB61_21
+.LBB61_7:
+	lea	rax, [rsi + 40]
+	cmp	rax, 2048
+	mov	qword ptr [rsp + 16], rbx       # 8-byte Spill
+	ja	.LBB61_25
+# %bb.8:
+	xor	ecx, ecx
+	cmp	rax, 17
+	jb	.LBB61_11
+# %bb.9:
+	xor	ecx, ecx
+	mov	edx, 16
+	.p2align	4, 0x90
+.LBB61_10:                              # =>This Inner Loop Header: Depth=1
+	add	rdx, rdx
+	inc	ecx
+	cmp	rdx, rax
+	jb	.LBB61_10
+.LBB61_11:
+	mov	r13d, 16
+	shl	r13, cl
+	movsxd	rbx, ecx
+	lea	r12, [rip + xt_afree]
+	cmp	qword ptr [r12 + 8*rbx], 0
+	je	.LBB61_12
+.LBB61_64:
+	mov	rcx, r12
+	mov	r12, qword ptr [r12 + 8*rbx]
+	mov	rax, qword ptr [r12]
+	mov	qword ptr [rcx + 8*rbx], rax
+	xor	ebp, ebp
+	cmp	ebx, 59
+	ja	.LBB61_68
+# %bb.65:
+	cmp	r13, 1
+	adc	r13, 0
+	xor	ebp, ebp
+	mov	rdi, r12
+	xor	esi, esi
+	mov	rdx, r13
+	call	memset@PLT
+	jmp	.LBB61_68
+.LBB61_21:
+	mov	rbp, rsi
+	xor	r12d, r12d
+	mov	edi, 268435456
+	mov	esi, 1610612736
+	xor	edx, edx
+	mov	ecx, 16418
+	mov	r8d, -1
+	xor	r9d, r9d
+	call	mmap@PLT
+	cmp	rax, -1
+	je	.LBB61_69
+# %bb.22:
+	cmp	rax, 268435456
+	jne	.LBB61_44
+# %bb.23:
+	mov	esi, 1572864
+	xor	edi, edi
+	mov	edx, 3
+	mov	ecx, 34
+	mov	r8d, -1
+	xor	r9d, r9d
+	call	mmap@PLT
+	cmp	rax, -1
+	je	.LBB61_51
+# %bb.24:
+	mov	qword ptr [rip + xt_arena], 268435456
+	mov	qword ptr [rip + xt_amap], rax
+	mov	rsi, rbp
+	jmp	.LBB61_7
+.LBB61_25:
+	mov	qword ptr [rsp + 24], r15       # 8-byte Spill
+	mov	qword ptr [rsp + 8], r14        # 8-byte Spill
+	add	rsi, 4135
+	mov	r14, rsi
+	shr	r14, 12
+	mov	rbp, qword ptr [rip + xt_aruns]
+	test	rbp, rbp
+	sete	r15b
+	mov	qword ptr [rsp + 32], rsi       # 8-byte Spill
+	je	.LBB61_36
+# %bb.26:
+	mov	rax, rsi
+	and	rax, -4096
+	cmp	rax, 1
+	mov	qword ptr [rsp + 48], rax       # 8-byte Spill
+	adc	rax, 0
+	mov	qword ptr [rsp + 40], rax       # 8-byte Spill
+	lea	r13, [rip + xt_aruns]
+	xor	r15d, r15d
+                                        # implicit-def: $r12
+	.p2align	4, 0x90
+.LBB61_27:                              # =>This Inner Loop Header: Depth=1
+	mov	rbx, qword ptr [rbp + 8]
+	mov	rcx, rbx
+	sub	rcx, r14
+	jb	.LBB61_34
+# %bb.28:                               #   in Loop: Header=BB61_27 Depth=1
+	jbe	.LBB61_30
+# %bb.29:                               #   in Loop: Header=BB61_27 Depth=1
+	mov	rdx, qword ptr [rsp + 48]       # 8-byte Reload
+	lea	rax, [rdx + rbp]
+	mov	qword ptr [rbp + rdx + 8], rcx
+	mov	rcx, qword ptr [rbp]
+	mov	qword ptr [rbp + rdx], rcx
+	jmp	.LBB61_31
+	.p2align	4, 0x90
+.LBB61_30:                              #   in Loop: Header=BB61_27 Depth=1
+	mov	rax, qword ptr [rbp]
+.LBB61_31:                              #   in Loop: Header=BB61_27 Depth=1
+	mov	qword ptr [r13], rax
+	cmp	rsi, 4096
+	jb	.LBB61_33
+# %bb.32:                               #   in Loop: Header=BB61_27 Depth=1
+	mov	rdi, rbp
+	xor	esi, esi
+	mov	rdx, qword ptr [rsp + 40]       # 8-byte Reload
+	call	memset@PLT
+	mov	rsi, qword ptr [rsp + 32]       # 8-byte Reload
+.LBB61_33:                              #   in Loop: Header=BB61_27 Depth=1
+	mov	r12, rbp
+.LBB61_34:                              #   in Loop: Header=BB61_27 Depth=1
+	cmp	rbx, r14
+	jae	.LBB61_37
+# %bb.35:                               #   in Loop: Header=BB61_27 Depth=1
+	mov	r13, qword ptr [r13]
+	mov	rbp, qword ptr [r13]
+	test	rbp, rbp
+	sete	r15b
+	jne	.LBB61_27
+	jmp	.LBB61_37
+.LBB61_12:
+	mov	qword ptr [rsp + 24], r15       # 8-byte Spill
+	mov	qword ptr [rsp + 8], r14        # 8-byte Spill
+	mov	rbp, qword ptr [rip + xt_aruns]
+	test	rbp, rbp
+	sete	r15b
+	je	.LBB61_47
+# %bb.13:
+	lea	r12, [rip + xt_aruns]
+	xor	r15d, r15d
+                                        # implicit-def: $rdi
+	.p2align	4, 0x90
+.LBB61_14:                              # =>This Inner Loop Header: Depth=1
+	mov	r14, qword ptr [rbp + 8]
+	test	r14, r14
+	je	.LBB61_19
+# %bb.15:                               #   in Loop: Header=BB61_14 Depth=1
+	cmp	r14, 1
+	jne	.LBB61_17
+# %bb.16:                               #   in Loop: Header=BB61_14 Depth=1
+	mov	rax, qword ptr [rbp]
+	jmp	.LBB61_18
+	.p2align	4, 0x90
+.LBB61_17:                              #   in Loop: Header=BB61_14 Depth=1
+	lea	rax, [rbp + 4096]
+	lea	rcx, [r14 - 1]
+	mov	qword ptr [rbp + 4104], rcx
+	mov	rcx, qword ptr [rbp]
+	mov	qword ptr [rbp + 4096], rcx
+.LBB61_18:                              #   in Loop: Header=BB61_14 Depth=1
+	mov	qword ptr [r12], rax
+	mov	edx, 4096
+	mov	rdi, rbp
+	xor	esi, esi
+	call	memset@PLT
+	mov	rdi, rbp
+.LBB61_19:                              #   in Loop: Header=BB61_14 Depth=1
+	test	r14, r14
+	jne	.LBB61_48
+# %bb.20:                               #   in Loop: Header=BB61_14 Depth=1
+	mov	r12, qword ptr [r12]
+	mov	rbp, qword ptr [r12]
+	test	rbp, rbp
+	sete	r15b
+	jne	.LBB61_14
+	jmp	.LBB61_48
+.LBB61_36:
+                                        # implicit-def: $r12
+.LBB61_37:
+	test	r15b, 1
+	mov	r15, qword ptr [rsp + 24]       # 8-byte Reload
+	mov	rbx, qword ptr [rsp + 16]       # 8-byte Reload
+	mov	r13, qword ptr [rip + _xt_threads_active@GOTPCREL]
+	je	.LBB61_40
+# %bb.38:
+	mov	r12, qword ptr [rip + xt_atop]
+	lea	rax, [r12 + r14]
+	cmp	rax, 393216
+	jbe	.LBB61_45
+# %bb.39:
+	xor	r12d, r12d
+.LBB61_40:
+	test	r12, r12
+	je	.LBB61_55
+.LBB61_41:
+	cmp	rsi, 4096
+	jb	.LBB61_56
+# %bb.42:
+	mov	rax, r12
+	sub	rax, qword ptr [rip + xt_arena]
+	shr	rax, 12
+	lea	ecx, [rax + 1]
+	shl	rax, 2
+	add	rax, qword ptr [rip + xt_amap]
+	xor	edx, edx
+	.p2align	4, 0x90
+.LBB61_43:                              # =>This Inner Loop Header: Depth=1
+	mov	dword ptr [rax + 4*rdx], ecx
+	inc	rdx
+	cmp	r14, rdx
+	jne	.LBB61_43
+	jmp	.LBB61_56
+.LBB61_44:
+	mov	esi, 1610612736
+	mov	rdi, rax
+	jmp	.LBB61_52
+.LBB61_45:
+	shl	r12, 12
+	add	r12, qword ptr [rip + xt_arena]
+	and	rsi, -4096
+	mov	rdi, r12
+	mov	edx, 3
+	call	mprotect@PLT
+	test	eax, eax
+	je	.LBB61_53
+# %bb.46:
+	xor	r12d, r12d
+	jmp	.LBB61_54
+.LBB61_47:
+                                        # implicit-def: $rdi
+.LBB61_48:
+	test	r15b, 1
+	mov	r14, qword ptr [rsp + 8]        # 8-byte Reload
+	mov	r15, qword ptr [rsp + 24]       # 8-byte Reload
+	lea	r12, [rip + xt_afree]
+	je	.LBB61_60
+# %bb.49:
+	mov	rbp, qword ptr [rip + xt_atop]
+	lea	rax, [rbp - 393216]
+	cmp	rax, -393217
+	jb	.LBB61_50
+# %bb.57:
+	shl	rbp, 12
+	add	rbp, qword ptr [rip + xt_arena]
+	mov	esi, 4096
+	mov	rdi, rbp
+	mov	edx, 3
+	call	mprotect@PLT
+	test	eax, eax
+	je	.LBB61_59
+.LBB61_50:
+	xor	edi, edi
+.LBB61_60:
+	test	rdi, rdi
+	je	.LBB61_66
+.LBB61_61:
+	mov	eax, r13d
+	or	eax, -2147483648
+	mov	rcx, qword ptr [rip + xt_amap]
+	mov	rdx, rdi
+	sub	rdx, qword ptr [rip + xt_arena]
+	shr	rdx, 12
+	mov	dword ptr [rcx + 4*rdx], eax
+	mov	rax, rdi
+	sub	rax, r13
+	mov	ecx, 4096
+	.p2align	4, 0x90
+.LBB61_62:                              # =>This Inner Loop Header: Depth=1
+	lea	rdx, [rax + rcx]
+	mov	rsi, qword ptr [r12 + 8*rbx]
+	mov	qword ptr [rax + rcx], rsi
+	mov	qword ptr [r12 + 8*rbx], rdx
+	sub	rcx, r13
+	jne	.LBB61_62
+# %bb.63:
+	xor	ebp, ebp
+	test	rdi, rdi
+	jne	.LBB61_64
+	jmp	.LBB61_67
+.LBB61_51:
+	mov	edi, 268435456
+	mov	esi, 1610612736
+.LBB61_52:
+	call	munmap@PLT
+	xor	r12d, r12d
+	jmp	.LBB61_69
+.LBB61_53:
+	add	qword ptr [rip + xt_atop], r14
+.LBB61_54:
+	mov	rsi, qword ptr [rsp + 32]       # 8-byte Reload
+	test	r12, r12
+	jne	.LBB61_41
+.LBB61_55:
+	xor	r12d, r12d
+.LBB61_56:
+	mov	r14, qword ptr [rsp + 8]        # 8-byte Reload
+	jmp	.LBB61_69
+.LBB61_59:
+	inc	qword ptr [rip + xt_atop]
+	mov	rdi, rbp
+	test	rdi, rdi
+	jne	.LBB61_61
+.LBB61_66:
+	mov	ebp, 2
+	test	rdi, rdi
+	jne	.LBB61_64
+.LBB61_67:
+	xor	r12d, r12d
+.LBB61_68:
+	mov	rbx, qword ptr [rsp + 16]       # 8-byte Reload
+	test	bpl, 1
+	mov	r13, qword ptr [rip + _xt_threads_active@GOTPCREL]
+	jne	.LBB61_74
+.LBB61_69:
+	cmp	dword ptr [r13], 0
+	je	.LBB61_71
+# %bb.70:
+	mov	dword ptr [rip + xt_rt_spin], 0
+.LBB61_71:
+	test	r12, r12
+	jne	.LBB61_73
+.LBB61_72:
+	lea	rsi, [rip + _xtc_alloc_classarray.msg]
+	mov	edx, 42
+	mov	edi, 2
+	call	write@PLT
+	mov	edi, 134
+	call	_xt_exit@PLT
+.LBB61_73:
+	movabs	rax, 5776887618
+	mov	qword ptr [r12 + 32], rax
+	mov	qword ptr [r12], rbx
+	mov	qword ptr [r12 + 8], r15
+	mov	qword ptr [r12 + 16], r14
+	mov	qword ptr [r12 + 24], 0
+	add	r12, 40
+	mov	rax, r12
+	add	rsp, 56
+	pop	rbx
+	pop	r12
+	pop	r13
+	pop	r14
+	pop	r15
+	pop	rbp
+	ret
+.LBB61_74:
+                                        # implicit-def: $r12
+	test	r12, r12
+	jne	.LBB61_73
+	jmp	.LBB61_72
+.Lfunc_end61:
+	.size	_xtc_alloc_classarray, .Lfunc_end61-_xtc_alloc_classarray
+                                        # -- End function
+	.globl	_xtc_retain_tagged              # -- Begin function _xtc_retain_tagged
+	.p2align	4, 0x90
+	.type	_xtc_retain_tagged,@function
+_xtc_retain_tagged:                     # @_xtc_retain_tagged
+# %bb.0:
+	xor	ecx, ecx
+	cmp	rdi, 1879048191
+	ja	.LBB62_8
+# %bb.1:
+	cmp	rdi, 268435456
+	jb	.LBB62_8
+# %bb.2:
+	cmp	qword ptr [rip + xt_arena], 0
+	je	.LBB62_8
+# %bb.3:
+	lea	rax, [rdi - 268435456]
+	mov	rcx, qword ptr [rip + xt_amap]
+	shr	rax, 12
+	mov	ecx, dword ptr [rcx + 4*rax]
+	test	rcx, rcx
+	je	.LBB62_4
+# %bb.5:
+	test	ecx, ecx
+	js	.LBB62_6
+# %bb.7:
+	dec	ecx
+	shl	rcx, 12
+	add	rcx, 268435456
+	test	rcx, rcx
+	jne	.LBB62_9
+	jmp	.LBB62_11
+.LBB62_4:
+	xor	ecx, ecx
+.LBB62_8:
+	test	rcx, rcx
+	je	.LBB62_11
+.LBB62_9:
+	mov	eax, dword ptr [rcx + 36]
+	test	eax, eax
+	je	.LBB62_11
+# %bb.10:
+	lock		inc	dword ptr [rcx + 36]
+.LBB62_11:
+	ret
+.LBB62_6:
+	and	ecx, 2147483647
+	mov	eax, edi
+	and	eax, 4095
+	xor	edx, edx
+	div	rcx
+	sub	rdi, rdx
+	mov	rcx, rdi
+	test	rcx, rcx
+	jne	.LBB62_9
+	jmp	.LBB62_11
+.Lfunc_end62:
+	.size	_xtc_retain_tagged, .Lfunc_end62-_xtc_retain_tagged
+                                        # -- End function
+	.globl	_xtc_release_tagged             # -- Begin function _xtc_release_tagged
+	.p2align	4, 0x90
+	.type	_xtc_release_tagged,@function
+_xtc_release_tagged:                    # @_xtc_release_tagged
+# %bb.0:
+	xor	ecx, ecx
+	cmp	rdi, 1879048191
+	ja	.LBB63_8
+# %bb.1:
+	cmp	rdi, 268435456
+	jb	.LBB63_8
+# %bb.2:
+	cmp	qword ptr [rip + xt_arena], 0
+	je	.LBB63_8
+# %bb.3:
+	lea	rax, [rdi - 268435456]
+	mov	rcx, qword ptr [rip + xt_amap]
+	shr	rax, 12
+	mov	ecx, dword ptr [rcx + 4*rax]
+	test	rcx, rcx
+	je	.LBB63_4
+# %bb.5:
+	test	ecx, ecx
+	js	.LBB63_6
+# %bb.7:
+	dec	ecx
+	shl	rcx, 12
+	add	rcx, 268435456
+	jmp	.LBB63_8
+.LBB63_4:
+	xor	ecx, ecx
+	jmp	.LBB63_8
+.LBB63_6:
+	and	ecx, 2147483647
+	mov	eax, edi
+	and	eax, 4095
+	xor	edx, edx
+	div	rcx
+	sub	rdi, rdx
+	mov	rcx, rdi
+.LBB63_8:
+	lea	rdi, [rcx + 40]
+	test	rcx, rcx
+	cmove	rdi, rcx
+	je	.LBB63_11
+# %bb.9:
+	mov	eax, dword ptr [rdi - 4]
+	test	eax, eax
+	je	.LBB63_11
+# %bb.10:
+	lea	rax, [rdi - 4]
+	lock		dec	dword ptr [rax]
+	je	_xtc_dealloc@PLT                # TAILCALL
+.LBB63_11:
+	ret
+.Lfunc_end63:
+	.size	_xtc_release_tagged, .Lfunc_end63-_xtc_release_tagged
+                                        # -- End function
+	.globl	_xtc_dealloc                    # -- Begin function _xtc_dealloc
+	.p2align	4, 0x90
+	.type	_xtc_dealloc,@function
+_xtc_dealloc:                           # @_xtc_dealloc
+# %bb.0:
+	push	rbp
+	push	r15
+	push	r14
+	push	r13
+	push	r12
+	push	rbx
+	push	rax
 	mov	rbx, rdi
 	mov	eax, dword ptr [rdi - 8]
 	mov	ecx, eax
 	and	ecx, -2
 	cmp	ecx, 1481920334
-	jne	.LBB61_9
+	jne	.LBB64_9
 # %bb.1:
 	cmp	eax, 1481920335
-	jne	.LBB61_3
+	jne	.LBB64_3
 # %bb.2:
 	mov	rdi, rbx
 	call	_xtc_weak_zero_for@PLT
-.LBB61_3:
+.LBB64_3:
 	mov	rax, qword ptr [rbx]
 	mov	rax, qword ptr [rax + 24]
 	test	rax, rax
-	je	.LBB61_5
+	je	.LBB64_5
 # %bb.4:
 	mov	dword ptr [rbx - 4], -2147483648
 	mov	rdi, rbx
 	call	rax
-.LBB61_5:
+.LBB64_5:
 	mov	rax, qword ptr [rbx - 16]
 	add	rbx, -16
 	cmp	rax, 64
-	jae	.LBB61_40
+	jae	.LBB64_47
 # %bb.6:
 	mov	rcx, qword ptr [rip + _xt_threads_active@GOTPCREL]
 	cmp	dword ptr [rcx], 0
-	je	.LBB61_24
+	je	.LBB64_24
 	.p2align	4, 0x90
-.LBB61_7:                               # =>This Loop Header: Depth=1
-                                        #     Child Loop BB61_8 Depth 2
+.LBB64_7:                               # =>This Loop Header: Depth=1
+                                        #     Child Loop BB64_8 Depth 2
 	mov	edx, 1
 	xchg	dword ptr [rip + xt_alloc_spin], edx
 	test	edx, edx
-	je	.LBB61_24
-.LBB61_8:                               #   Parent Loop BB61_7 Depth=1
+	je	.LBB64_24
+.LBB64_8:                               #   Parent Loop BB64_7 Depth=1
                                         # =>  This Inner Loop Header: Depth=2
 	mov	edx, dword ptr [rip + xt_alloc_spin]
 	test	edx, edx
-	jne	.LBB61_8
-	jmp	.LBB61_7
-.LBB61_9:
+	jne	.LBB64_8
+	jmp	.LBB64_7
+.LBB64_9:
 	mov	rdi, rbx
 	call	_xtc_weak_zero_for@PLT
 	mov	rcx, qword ptr [rip + xt_btab]
 	test	rcx, rcx
-	je	.LBB61_13
+	je	.LBB64_13
 # %bb.10:
 	mov	rsi, qword ptr [rbx - 40]
 	imul	rsi, qword ptr [rbx - 32]
@@ -3633,7 +4162,7 @@ _xtc_dealloc:                           # @_xtc_dealloc
 	cmp	rax, 4096
 	setb	dil
 	test	sil, dil
-	jne	.LBB61_13
+	jne	.LBB64_13
 # %bb.11:
 	cmp	rax, 4095
 	mov	esi, 4095
@@ -3643,58 +4172,58 @@ _xtc_dealloc:                           # @_xtc_dealloc
 	imul	rdx, rdi
 	xor	r8d, r8d
 	.p2align	4, 0x90
-.LBB61_12:                              # =>This Inner Loop Header: Depth=1
+.LBB64_12:                              # =>This Inner Loop Header: Depth=1
 	mov	r9, rdx
 	shr	r9, 48
 	mov	rax, rbx
 	lock		cmpxchg	qword ptr [rcx + 8*r9], r8
 	add	rdx, rdi
 	inc	rsi
-	jne	.LBB61_12
-.LBB61_13:
-	mov	r15, qword ptr [rbx - 24]
+	jne	.LBB64_12
+.LBB64_13:
+	mov	r12, qword ptr [rbx - 24]
 	cmp	dword ptr [rbx - 8], 1481920323
-	jne	.LBB61_29
+	jne	.LBB64_28
 # %bb.14:
-	test	r15, r15
-	je	.LBB61_16
+	test	r12, r12
+	je	.LBB64_16
 # %bb.15:
 	mov	rdi, rbx
-	call	r15
-.LBB61_16:
+	call	r12
+.LBB64_16:
 	mov	rax, rbx
 	shl	rax, 50
-	jne	.LBB61_50
+	jne	.LBB64_57
 # %bb.17:
 	mov	rdi, rbx
 	call	_xtc_simd_unwatch@PLT
 	mov	rax, qword ptr [rip + _xt_threads_active@GOTPCREL]
 	cmp	dword ptr [rax], 0
-	jne	.LBB61_19
-	jmp	.LBB61_20
+	jne	.LBB64_19
+	jmp	.LBB64_20
 	.p2align	4, 0x90
-.LBB61_18:                              #   Parent Loop BB61_19 Depth=1
+.LBB64_18:                              #   Parent Loop BB64_19 Depth=1
                                         # =>  This Inner Loop Header: Depth=2
 	mov	ecx, dword ptr [rip + xt_rt_spin]
 	test	ecx, ecx
-	jne	.LBB61_18
-.LBB61_19:                              # =>This Loop Header: Depth=1
-                                        #     Child Loop BB61_18 Depth 2
+	jne	.LBB64_18
+.LBB64_19:                              # =>This Loop Header: Depth=1
+                                        #     Child Loop BB64_18 Depth 2
 	mov	ecx, 1
 	xchg	dword ptr [rip + xt_rt_spin], ecx
 	test	ecx, ecx
-	jne	.LBB61_18
-.LBB61_20:
+	jne	.LBB64_18
+.LBB64_20:
 	mov	rcx, qword ptr [rip + xt_simd_n]
 	test	rcx, rcx
-	je	.LBB61_42
+	je	.LBB64_49
 # %bb.21:
 	mov	rsi, qword ptr [rip + xt_simd_tab]
 	xor	edx, edx
 	movabs	rdi, 2305843009213693950
 	mov	r8, rcx
 	.p2align	4, 0x90
-.LBB61_22:                              # =>This Inner Loop Header: Depth=1
+.LBB64_22:                              # =>This Inner Loop Header: Depth=1
 	lea	r9, [r8 + rdx]
 	mov	r10, r9
 	shr	r10
@@ -3704,101 +4233,189 @@ _xtc_dealloc:                           # @_xtc_dealloc
 	cmova	r8, r10
 	cmovbe	rdx, r9
 	cmp	rdx, r8
-	jb	.LBB61_22
+	jb	.LBB64_22
 # %bb.23:
 	test	rdx, rdx
-	jne	.LBB61_43
-	jmp	.LBB61_48
-.LBB61_29:
-	test	r15, r15
-	je	.LBB61_33
-# %bb.30:
-	mov	r12, qword ptr [rbx - 40]
-	mov	r13, qword ptr [rbx - 32]
+	jne	.LBB64_50
+	jmp	.LBB64_55
+.LBB64_28:
+	lea	r15, [rbx - 40]
+	test	r12, r12
+	je	.LBB64_32
+# %bb.29:
+	mov	r13, qword ptr [rbx - 40]
+	mov	rbp, qword ptr [rbx - 32]
 	mov	dword ptr [rbx - 4], -2147483648
-	test	r13, r13
-	je	.LBB61_33
-# %bb.31:
+	test	rbp, rbp
+	je	.LBB64_32
+# %bb.30:
 	mov	r14, rbx
 	.p2align	4, 0x90
-.LBB61_32:                              # =>This Inner Loop Header: Depth=1
+.LBB64_31:                              # =>This Inner Loop Header: Depth=1
 	mov	rdi, r14
-	call	r15
-	add	r14, r12
-	dec	r13
-	jne	.LBB61_32
-.LBB61_33:
+	call	r12
+	add	r14, r13
+	dec	rbp
+	jne	.LBB64_31
+.LBB64_32:
+	xor	ecx, ecx
+	cmp	r15, 1879048191
+	ja	.LBB64_39
+# %bb.33:
+	cmp	r15, 268435456
+	jb	.LBB64_39
+# %bb.34:
+	cmp	qword ptr [rip + xt_arena], 0
+	je	.LBB64_39
+# %bb.35:
+	lea	rax, [r15 - 268435456]
+	mov	rcx, qword ptr [rip + xt_amap]
+	shr	rax, 12
+	mov	ecx, dword ptr [rcx + 4*rax]
+	test	rcx, rcx
+	je	.LBB64_38
+# %bb.36:
+	test	ecx, ecx
+	js	.LBB64_66
+# %bb.37:
+	dec	ecx
+	shl	rcx, 12
+	add	rcx, 268435456
+	cmp	rcx, r15
+	jne	.LBB64_40
+.LBB64_67:
+	mov	r14, qword ptr [rip + _xt_threads_active@GOTPCREL]
+	cmp	dword ptr [r14], 0
+	jne	.LBB64_69
+	jmp	.LBB64_70
+	.p2align	4, 0x90
+.LBB64_68:                              #   Parent Loop BB64_69 Depth=1
+                                        # =>  This Inner Loop Header: Depth=2
+	mov	eax, dword ptr [rip + xt_rt_spin]
+	test	eax, eax
+	jne	.LBB64_68
+.LBB64_69:                              # =>This Loop Header: Depth=1
+                                        #     Child Loop BB64_68 Depth 2
+	mov	eax, 1
+	xchg	dword ptr [rip + xt_rt_spin], eax
+	test	eax, eax
+	jne	.LBB64_68
+.LBB64_70:
+	lea	rdx, [r15 - 268435456]
+	shr	rdx, 12
+	mov	rcx, qword ptr [rip + xt_amap]
+	mov	eax, dword ptr [rcx + 4*rdx]
+	test	eax, eax
+	js	.LBB64_79
+# %bb.71:
+	lea	rdi, [rcx + 4*rdx]
+	mov	rcx, qword ptr [rip + xt_atop]
+	lea	rsi, [rdx + 1]
+	mov	r12d, 1
+	cmp	rsi, rcx
+	jae	.LBB64_76
+# %bb.72:
+	sub	rcx, rdx
+	.p2align	4, 0x90
+.LBB64_73:                              # =>This Inner Loop Header: Depth=1
+	cmp	dword ptr [rdi + 4*r12], eax
+	jne	.LBB64_76
+# %bb.74:                               #   in Loop: Header=BB64_73 Depth=1
+	inc	r12
+	cmp	rcx, r12
+	jne	.LBB64_73
+# %bb.75:
+	mov	r12, rcx
+.LBB64_76:
+	test	r12, r12
+	je	.LBB64_78
+# %bb.77:
+	lea	rdx, [4*r12]
+	xor	esi, esi
+	call	memset@PLT
+.LBB64_78:
+	mov	qword ptr [rbx - 32], r12
+	lea	rax, [rip + xt_aruns]
+	jmp	.LBB64_84
+.LBB64_38:
+	xor	ecx, ecx
+.LBB64_39:
+	cmp	rcx, r15
+	je	.LBB64_67
+.LBB64_40:
 	mov	rax, qword ptr [rbx - 48]
 	add	rbx, -48
 	cmp	rax, 64
-	jae	.LBB61_40
-# %bb.34:
+	jae	.LBB64_47
+# %bb.41:
 	mov	rcx, qword ptr [rip + _xt_threads_active@GOTPCREL]
 	cmp	dword ptr [rcx], 0
-	je	.LBB61_24
+	je	.LBB64_24
 	.p2align	4, 0x90
-.LBB61_35:                              # =>This Loop Header: Depth=1
-                                        #     Child Loop BB61_36 Depth 2
+.LBB64_42:                              # =>This Loop Header: Depth=1
+                                        #     Child Loop BB64_43 Depth 2
 	mov	edx, 1
 	xchg	dword ptr [rip + xt_alloc_spin], edx
 	test	edx, edx
-	je	.LBB61_24
-.LBB61_36:                              #   Parent Loop BB61_35 Depth=1
+	je	.LBB64_24
+.LBB64_43:                              #   Parent Loop BB64_42 Depth=1
                                         # =>  This Inner Loop Header: Depth=2
 	mov	edx, dword ptr [rip + xt_alloc_spin]
 	test	edx, edx
-	jne	.LBB61_36
-	jmp	.LBB61_35
-.LBB61_24:
+	jne	.LBB64_43
+	jmp	.LBB64_42
+.LBB64_24:
 	lea	rdx, [rip + xt_cache_n]
 	mov	esi, dword ptr [rdx + 4*rax]
 	cmp	esi, 64
-	jb	.LBB61_25
-# %bb.38:
+	jb	.LBB64_25
+# %bb.45:
 	cmp	dword ptr [rcx], 0
-	je	.LBB61_40
-# %bb.39:
+	je	.LBB64_47
+# %bb.46:
 	mov	dword ptr [rip + xt_alloc_spin], 0
-.LBB61_40:
+.LBB64_47:
 	mov	rdi, rbx
-.LBB61_41:
+.LBB64_48:
+	add	rsp, 8
 	pop	rbx
 	pop	r12
 	pop	r13
 	pop	r14
 	pop	r15
+	pop	rbp
 	jmp	free@PLT                        # TAILCALL
-.LBB61_25:
+.LBB64_25:
 	lea	rdi, [rip + xt_cache]
 	mov	r8, qword ptr [rdi + 8*rax]
 	mov	qword ptr [rbx], r8
 	mov	qword ptr [rdi + 8*rax], rbx
-.LBB61_26:
+.LBB64_26:
 	inc	esi
 	mov	dword ptr [rdx + 4*rax], esi
 	cmp	dword ptr [rcx], 0
-	je	.LBB61_28
+	je	.LBB64_86
 # %bb.27:
 	mov	dword ptr [rip + xt_alloc_spin], 0
-	jmp	.LBB61_28
-.LBB61_42:
+	jmp	.LBB64_86
+.LBB64_49:
 	xor	edx, edx
 	test	rdx, rdx
-	je	.LBB61_48
-.LBB61_43:
+	je	.LBB64_55
+.LBB64_50:
 	mov	rsi, qword ptr [rip + xt_simd_tab]
 	mov	r8, rdx
 	shl	r8, 4
 	cmp	qword ptr [rsi + r8 - 16], rbx
-	jne	.LBB61_48
-# %bb.44:
+	jne	.LBB64_55
+# %bb.51:
 	cmp	rdx, rcx
-	jae	.LBB61_47
-# %bb.45:
+	jae	.LBB64_54
+# %bb.52:
 	mov	rdi, qword ptr [rip + xt_simd_flag]
 	add	rsi, r8
 	.p2align	4, 0x90
-.LBB61_46:                              # =>This Inner Loop Header: Depth=1
+.LBB64_53:                              # =>This Inner Loop Header: Depth=1
 	movups	xmm0, xmmword ptr [rsi]
 	movups	xmmword ptr [rsi - 16], xmm0
 	movzx	r8d, byte ptr [rdi + rdx]
@@ -3806,67 +4423,175 @@ _xtc_dealloc:                           # @_xtc_dealloc
 	inc	rdx
 	add	rsi, 16
 	cmp	rcx, rdx
-	jne	.LBB61_46
-.LBB61_47:
+	jne	.LBB64_53
+.LBB64_54:
 	dec	rcx
 	mov	qword ptr [rip + xt_simd_n], rcx
-.LBB61_48:
+.LBB64_55:
 	cmp	dword ptr [rax], 0
-	je	.LBB61_50
-# %bb.49:
+	je	.LBB64_57
+# %bb.56:
 	mov	dword ptr [rip + xt_rt_spin], 0
-.LBB61_50:
+.LBB64_57:
 	mov	rdi, qword ptr [rbx - 48]
 	test	rdi, rdi
-	je	.LBB61_28
-# %bb.51:
+	je	.LBB64_86
+# %bb.58:
 	mov	rax, qword ptr [rdi - 8]
 	add	rdi, -8
 	cmp	rax, 64
-	jae	.LBB61_41
-# %bb.52:
+	jae	.LBB64_48
+# %bb.59:
 	mov	rcx, qword ptr [rip + _xt_threads_active@GOTPCREL]
 	cmp	dword ptr [rcx], 0
-	je	.LBB61_55
+	je	.LBB64_62
 	.p2align	4, 0x90
-.LBB61_53:                              # =>This Loop Header: Depth=1
-                                        #     Child Loop BB61_54 Depth 2
+.LBB64_60:                              # =>This Loop Header: Depth=1
+                                        #     Child Loop BB64_61 Depth 2
 	mov	edx, 1
 	xchg	dword ptr [rip + xt_alloc_spin], edx
 	test	edx, edx
-	je	.LBB61_55
-.LBB61_54:                              #   Parent Loop BB61_53 Depth=1
+	je	.LBB64_62
+.LBB64_61:                              #   Parent Loop BB64_60 Depth=1
                                         # =>  This Inner Loop Header: Depth=2
 	mov	edx, dword ptr [rip + xt_alloc_spin]
 	test	edx, edx
-	jne	.LBB61_54
-	jmp	.LBB61_53
-.LBB61_28:
+	jne	.LBB64_61
+	jmp	.LBB64_60
+.LBB64_62:
+	lea	rdx, [rip + xt_cache_n]
+	mov	esi, dword ptr [rdx + 4*rax]
+	cmp	esi, 64
+	jb	.LBB64_65
+# %bb.63:
+	cmp	dword ptr [rcx], 0
+	je	.LBB64_48
+# %bb.64:
+	mov	dword ptr [rip + xt_alloc_spin], 0
+	jmp	.LBB64_48
+.LBB64_65:
+	lea	r8, [rip + xt_cache]
+	mov	r9, qword ptr [r8 + 8*rax]
+	mov	qword ptr [rdi], r9
+	mov	qword ptr [r8 + 8*rax], rdi
+	jmp	.LBB64_26
+.LBB64_79:
+	and	eax, 2147483647
+	cmp	eax, 17
+	jb	.LBB64_82
+# %bb.80:
+	mov	edx, 16
+	xor	ecx, ecx
+	.p2align	4, 0x90
+.LBB64_81:                              # =>This Inner Loop Header: Depth=1
+	add	rdx, rdx
+	inc	rcx
+	cmp	rdx, rax
+	jb	.LBB64_81
+	jmp	.LBB64_83
+.LBB64_66:
+	and	ecx, 2147483647
+	mov	eax, r15d
+	and	eax, 4095
+	xor	edx, edx
+	div	rcx
+	mov	rcx, r15
+	sub	rcx, rdx
+	cmp	rcx, r15
+	jne	.LBB64_40
+	jmp	.LBB64_67
+.LBB64_82:
+	xor	ecx, ecx
+.LBB64_83:
+	lea	rax, [rip + xt_afree]
+	lea	rax, [rax + 8*rcx]
+.LBB64_84:
+	mov	rcx, qword ptr [rax]
+	mov	qword ptr [r15], rcx
+	mov	qword ptr [rax], r15
+	cmp	dword ptr [r14], 0
+	je	.LBB64_86
+# %bb.85:
+	mov	dword ptr [rip + xt_rt_spin], 0
+.LBB64_86:
+	add	rsp, 8
 	pop	rbx
 	pop	r12
 	pop	r13
 	pop	r14
 	pop	r15
+	pop	rbp
 	ret
-.LBB61_55:
-	lea	rdx, [rip + xt_cache_n]
-	mov	esi, dword ptr [rdx + 4*rax]
-	cmp	esi, 64
-	jb	.LBB61_58
-# %bb.56:
-	cmp	dword ptr [rcx], 0
-	je	.LBB61_41
-# %bb.57:
-	mov	dword ptr [rip + xt_alloc_spin], 0
-	jmp	.LBB61_41
-.LBB61_58:
-	lea	r8, [rip + xt_cache]
-	mov	r9, qword ptr [r8 + 8*rax]
-	mov	qword ptr [rdi], r9
-	mov	qword ptr [r8 + 8*rax], rdi
-	jmp	.LBB61_26
-.Lfunc_end61:
-	.size	_xtc_dealloc, .Lfunc_end61-_xtc_dealloc
+.Lfunc_end64:
+	.size	_xtc_dealloc, .Lfunc_end64-_xtc_dealloc
+                                        # -- End function
+	.globl	_xtc_retain_tagged_regs         # -- Begin function _xtc_retain_tagged_regs
+	.p2align	4, 0x90
+	.type	_xtc_retain_tagged_regs,@function
+_xtc_retain_tagged_regs:                # @_xtc_retain_tagged_regs
+# %bb.0:
+	#APP
+
+	push	rax
+	push	rcx
+	push	rdx
+	push	rsi
+	push	rdi
+	push	r8
+	push	r9
+	push	r10
+	push	r11
+	sub	rsp, 256
+	movdqu	xmmword ptr [rsp], xmm0
+	movdqu	xmmword ptr [rsp + 16], xmm1
+	movdqu	xmmword ptr [rsp + 32], xmm2
+	movdqu	xmmword ptr [rsp + 48], xmm3
+	movdqu	xmmword ptr [rsp + 64], xmm4
+	movdqu	xmmword ptr [rsp + 80], xmm5
+	movdqu	xmmword ptr [rsp + 96], xmm6
+	movdqu	xmmword ptr [rsp + 112], xmm7
+	movdqu	xmmword ptr [rsp + 128], xmm8
+	movdqu	xmmword ptr [rsp + 144], xmm9
+	movdqu	xmmword ptr [rsp + 160], xmm10
+	movdqu	xmmword ptr [rsp + 176], xmm11
+	movdqu	xmmword ptr [rsp + 192], xmm12
+	movdqu	xmmword ptr [rsp + 208], xmm13
+	movdqu	xmmword ptr [rsp + 224], xmm14
+	movdqu	xmmword ptr [rsp + 240], xmm15
+	mov	rdi, rax
+	call	_xtc_retain_tagged
+	movdqu	xmm0, xmmword ptr [rsp]
+	movdqu	xmm1, xmmword ptr [rsp + 16]
+	movdqu	xmm2, xmmword ptr [rsp + 32]
+	movdqu	xmm3, xmmword ptr [rsp + 48]
+	movdqu	xmm4, xmmword ptr [rsp + 64]
+	movdqu	xmm5, xmmword ptr [rsp + 80]
+	movdqu	xmm6, xmmword ptr [rsp + 96]
+	movdqu	xmm7, xmmword ptr [rsp + 112]
+	movdqu	xmm8, xmmword ptr [rsp + 128]
+	movdqu	xmm9, xmmword ptr [rsp + 144]
+	movdqu	xmm10, xmmword ptr [rsp + 160]
+	movdqu	xmm11, xmmword ptr [rsp + 176]
+	movdqu	xmm12, xmmword ptr [rsp + 192]
+	movdqu	xmm13, xmmword ptr [rsp + 208]
+	movdqu	xmm14, xmmword ptr [rsp + 224]
+	movdqu	xmm15, xmmword ptr [rsp + 240]
+	add	rsp, 256
+	pop	r11
+	pop	r10
+	pop	r9
+	pop	r8
+	pop	rdi
+	pop	rsi
+	pop	rdx
+	pop	rcx
+	pop	rax
+	ret
+
+
+	#NO_APP
+.Lfunc_end65:
+	.size	_xtc_retain_tagged_regs, .Lfunc_end65-_xtc_retain_tagged_regs
                                         # -- End function
 	.globl	_xtc_weak_zero_for              # -- Begin function _xtc_weak_zero_for
 	.p2align	4, 0x90
@@ -3874,36 +4599,36 @@ _xtc_dealloc:                           # @_xtc_dealloc
 _xtc_weak_zero_for:                     # @_xtc_weak_zero_for
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB62_27
+	je	.LBB66_27
 # %bb.1:
 	mov	rax, qword ptr [rip + _xt_threads_active@GOTPCREL]
 	cmp	dword ptr [rax], 0
-	je	.LBB62_4
+	je	.LBB66_4
 	.p2align	4, 0x90
-.LBB62_2:                               # =>This Loop Header: Depth=1
-                                        #     Child Loop BB62_3 Depth 2
+.LBB66_2:                               # =>This Loop Header: Depth=1
+                                        #     Child Loop BB66_3 Depth 2
 	mov	ecx, 1
 	xchg	dword ptr [rip + xt_rt_spin], ecx
 	test	ecx, ecx
-	je	.LBB62_4
-.LBB62_3:                               #   Parent Loop BB62_2 Depth=1
+	je	.LBB66_4
+.LBB66_3:                               #   Parent Loop BB66_2 Depth=1
                                         # =>  This Inner Loop Header: Depth=2
 	mov	ecx, dword ptr [rip + xt_rt_spin]
 	test	ecx, ecx
-	jne	.LBB62_3
-	jmp	.LBB62_2
-.LBB62_4:
+	jne	.LBB66_3
+	jmp	.LBB66_2
+.LBB66_4:
 	mov	edx, dword ptr [rdi - 8]
 	mov	cl, 1
 	cmp	edx, 1481920322
-	je	.LBB62_14
+	je	.LBB66_14
 # %bb.5:
 	cmp	edx, 1481920335
-	jne	.LBB62_19
+	jne	.LBB66_19
 # %bb.6:
 	mov	rdx, qword ptr [rip + xt_wtab_cap]
 	test	rdx, rdx
-	je	.LBB62_16
+	je	.LBB66_16
 # %bb.7:
 	mov	rsi, rdi
 	shr	rsi, 3
@@ -3919,44 +4644,44 @@ _xtc_weak_zero_for:                     # @_xtc_weak_zero_for
 	and	rsi, rdx
 	mov	r9, qword ptr [rip + xt_wtab]
                                         # implicit-def: $r8
-	jmp	.LBB62_10
+	jmp	.LBB66_10
 	.p2align	4, 0x90
-.LBB62_8:                               #   in Loop: Header=BB62_10 Depth=1
+.LBB66_8:                               #   in Loop: Header=BB66_10 Depth=1
 	add	r11, r9
 	xor	r10d, r10d
 	mov	r8, r11
-.LBB62_9:                               #   in Loop: Header=BB62_10 Depth=1
+.LBB66_9:                               #   in Loop: Header=BB66_10 Depth=1
 	test	r10b, r10b
-	je	.LBB62_17
-.LBB62_10:                              # =>This Inner Loop Header: Depth=1
+	je	.LBB66_17
+.LBB66_10:                              # =>This Inner Loop Header: Depth=1
 	mov	r11, rsi
 	shl	r11, 4
 	mov	r10, qword ptr [r9 + r11]
 	cmp	r10, rdi
-	je	.LBB62_8
-# %bb.11:                               #   in Loop: Header=BB62_10 Depth=1
+	je	.LBB66_8
+# %bb.11:                               #   in Loop: Header=BB66_10 Depth=1
 	test	r10, r10
-	je	.LBB62_13
-# %bb.12:                               #   in Loop: Header=BB62_10 Depth=1
+	je	.LBB66_13
+# %bb.12:                               #   in Loop: Header=BB66_10 Depth=1
 	inc	rsi
 	and	rsi, rdx
 	mov	r10b, 1
-	jmp	.LBB62_9
+	jmp	.LBB66_9
 	.p2align	4, 0x90
-.LBB62_13:                              #   in Loop: Header=BB62_10 Depth=1
+.LBB66_13:                              #   in Loop: Header=BB66_10 Depth=1
 	xor	r8d, r8d
 	xor	r10d, r10d
-	jmp	.LBB62_9
-.LBB62_14:
+	jmp	.LBB66_9
+.LBB66_14:
 	add	rdi, -16
 	test	rdi, rdi
-	jne	.LBB62_20
-	jmp	.LBB62_25
-.LBB62_16:
+	jne	.LBB66_20
+	jmp	.LBB66_25
+.LBB66_16:
 	xor	r8d, r8d
-.LBB62_17:
+.LBB66_17:
 	test	r8, r8
-	je	.LBB62_19
+	je	.LBB66_19
 # %bb.18:
 	mov	rdi, qword ptr [r8 + 8]
 	mov	qword ptr [r8], 1
@@ -3964,43 +4689,43 @@ _xtc_weak_zero_for:                     # @_xtc_weak_zero_for
 	dec	qword ptr [rip + xt_wtab_n]
 	xor	ecx, ecx
 	test	rdi, rdi
-	jne	.LBB62_20
-	jmp	.LBB62_25
-.LBB62_19:
+	jne	.LBB66_20
+	jmp	.LBB66_25
+.LBB66_19:
 	xor	edi, edi
 	test	rdi, rdi
-	je	.LBB62_25
-.LBB62_20:
+	je	.LBB66_25
+.LBB66_20:
 	mov	rdx, qword ptr [rdi]
 	test	rdx, rdx
-	je	.LBB62_23
+	je	.LBB66_23
 # %bb.21:
 	xorps	xmm0, xmm0
 	.p2align	4, 0x90
-.LBB62_22:                              # =>This Inner Loop Header: Depth=1
+.LBB66_22:                              # =>This Inner Loop Header: Depth=1
 	mov	rsi, qword ptr [rdx - 8]
 	movups	xmmword ptr [rdx - 16], xmm0
 	mov	qword ptr [rdx], 0
 	mov	rdx, rsi
 	test	rsi, rsi
-	jne	.LBB62_22
-.LBB62_23:
+	jne	.LBB66_22
+.LBB66_23:
 	mov	qword ptr [rdi], 0
 	test	cl, cl
-	jne	.LBB62_25
+	jne	.LBB66_25
 # %bb.24:
 	mov	rcx, qword ptr [rip + xt_wcell_free]
 	mov	qword ptr [rdi], rcx
 	mov	qword ptr [rip + xt_wcell_free], rdi
-.LBB62_25:
+.LBB66_25:
 	cmp	dword ptr [rax], 0
-	je	.LBB62_27
+	je	.LBB66_27
 # %bb.26:
 	mov	dword ptr [rip + xt_rt_spin], 0
-.LBB62_27:
+.LBB66_27:
 	ret
-.Lfunc_end62:
-	.size	_xtc_weak_zero_for, .Lfunc_end62-_xtc_weak_zero_for
+.Lfunc_end66:
+	.size	_xtc_weak_zero_for, .Lfunc_end66-_xtc_weak_zero_for
                                         # -- End function
 	.globl	_xtc_weak_unregister            # -- Begin function _xtc_weak_unregister
 	.p2align	4, 0x90
@@ -4009,47 +4734,47 @@ _xtc_weak_unregister:                   # @_xtc_weak_unregister
 # %bb.0:
 	mov	rax, qword ptr [rip + _xt_threads_active@GOTPCREL]
 	cmp	dword ptr [rax], 0
-	je	.LBB63_3
+	je	.LBB67_3
 	.p2align	4, 0x90
-.LBB63_1:                               # =>This Loop Header: Depth=1
-                                        #     Child Loop BB63_2 Depth 2
+.LBB67_1:                               # =>This Loop Header: Depth=1
+                                        #     Child Loop BB67_2 Depth 2
 	mov	ecx, 1
 	xchg	dword ptr [rip + xt_rt_spin], ecx
 	test	ecx, ecx
-	je	.LBB63_3
-.LBB63_2:                               #   Parent Loop BB63_1 Depth=1
+	je	.LBB67_3
+.LBB67_2:                               #   Parent Loop BB67_1 Depth=1
                                         # =>  This Inner Loop Header: Depth=2
 	mov	ecx, dword ptr [rip + xt_rt_spin]
 	test	ecx, ecx
-	jne	.LBB63_2
-	jmp	.LBB63_1
-.LBB63_3:
+	jne	.LBB67_2
+	jmp	.LBB67_1
+.LBB67_3:
 	mov	rcx, qword ptr [rdi - 16]
 	test	rcx, rcx
-	je	.LBB63_8
+	je	.LBB67_8
 # %bb.4:
 	lea	rdx, [rdi - 16]
 	cmp	qword ptr [rcx], rdi
-	jne	.LBB63_7
+	jne	.LBB67_7
 # %bb.5:
 	mov	rsi, qword ptr [rdi - 8]
 	mov	qword ptr [rcx], rsi
 	test	rsi, rsi
-	je	.LBB63_7
+	je	.LBB67_7
 # %bb.6:
 	mov	qword ptr [rsi - 16], rcx
-.LBB63_7:
+.LBB67_7:
 	xorps	xmm0, xmm0
 	movups	xmmword ptr [rdx], xmm0
-.LBB63_8:
+.LBB67_8:
 	cmp	dword ptr [rax], 0
-	je	.LBB63_10
+	je	.LBB67_10
 # %bb.9:
 	mov	dword ptr [rip + xt_rt_spin], 0
-.LBB63_10:
+.LBB67_10:
 	ret
-.Lfunc_end63:
-	.size	_xtc_weak_unregister, .Lfunc_end63-_xtc_weak_unregister
+.Lfunc_end67:
+	.size	_xtc_weak_unregister, .Lfunc_end67-_xtc_weak_unregister
                                         # -- End function
 	.globl	_xtc_fwd_init                   # -- Begin function _xtc_fwd_init
 	.p2align	4, 0x90
@@ -4061,8 +4786,8 @@ _xtc_fwd_init:                          # @_xtc_fwd_init
 	mov	dword ptr [rdi - 8], eax
 	mov	dword ptr [rdi - 4], -1073692672
 	ret
-.Lfunc_end64:
-	.size	_xtc_fwd_init, .Lfunc_end64-_xtc_fwd_init
+.Lfunc_end68:
+	.size	_xtc_fwd_init, .Lfunc_end68-_xtc_fwd_init
                                         # -- End function
 	.globl	_xtc_fwd_init_n                 # -- Begin function _xtc_fwd_init_n
 	.p2align	4, 0x90
@@ -4070,23 +4795,23 @@ _xtc_fwd_init:                          # @_xtc_fwd_init
 _xtc_fwd_init_n:                        # @_xtc_fwd_init_n
 # %bb.0:
 	test	rsi, rsi
-	je	.LBB65_3
+	je	.LBB69_3
 # %bb.1:
 	mov	eax, edi
 	sub	eax, ecx
 	xor	ecx, ecx
 	.p2align	4, 0x90
-.LBB65_2:                               # =>This Inner Loop Header: Depth=1
+.LBB69_2:                               # =>This Inner Loop Header: Depth=1
 	lea	r8d, [rax + rcx]
 	mov	dword ptr [rdi + rcx - 8], r8d
 	mov	dword ptr [rdi + rcx - 4], -1073692672
 	add	rcx, rdx
 	dec	rsi
-	jne	.LBB65_2
-.LBB65_3:
+	jne	.LBB69_2
+.LBB69_3:
 	ret
-.Lfunc_end65:
-	.size	_xtc_fwd_init_n, .Lfunc_end65-_xtc_fwd_init_n
+.Lfunc_end69:
+	.size	_xtc_fwd_init_n, .Lfunc_end69-_xtc_fwd_init_n
                                         # -- End function
 	.globl	_xtc_retain_fwd                 # -- Begin function _xtc_retain_fwd
 	.p2align	4, 0x90
@@ -4096,37 +4821,37 @@ _xtc_retain_fwd:                        # @_xtc_retain_fwd
 	mov	eax, 256
                                         # implicit-def: $rcx
 	.p2align	4, 0x90
-.LBB66_2:                               # =>This Inner Loop Header: Depth=1
+.LBB70_2:                               # =>This Inner Loop Header: Depth=1
 	mov	edx, dword ptr [rdi - 4]
 	cmp	edx, -1073741824
-	jb	.LBB66_3
-# %bb.4:                                #   in Loop: Header=BB66_2 Depth=1
+	jb	.LBB70_3
+# %bb.4:                                #   in Loop: Header=BB70_2 Depth=1
 	mov	esi, dword ptr [rdi - 8]
 	sub	rdi, rsi
 	cmp	edx, -1073741825
-	ja	.LBB66_1
-	jmp	.LBB66_6
+	ja	.LBB70_1
+	jmp	.LBB70_6
 	.p2align	4, 0x90
-.LBB66_3:                               #   in Loop: Header=BB66_2 Depth=1
+.LBB70_3:                               #   in Loop: Header=BB70_2 Depth=1
 	mov	rcx, rdi
 	cmp	edx, -1073741825
-	jbe	.LBB66_6
-.LBB66_1:                               #   in Loop: Header=BB66_2 Depth=1
+	jbe	.LBB70_6
+.LBB70_1:                               #   in Loop: Header=BB70_2 Depth=1
 	dec	eax
-	jne	.LBB66_2
-	jmp	.LBB66_7
-.LBB66_6:
+	jne	.LBB70_2
+	jmp	.LBB70_7
+.LBB70_6:
 	mov	rdi, rcx
-.LBB66_7:
+.LBB70_7:
 	mov	eax, dword ptr [rdi - 4]
 	test	eax, eax
-	je	.LBB66_9
+	je	.LBB70_9
 # %bb.8:
 	lock		inc	dword ptr [rdi - 4]
-.LBB66_9:
+.LBB70_9:
 	ret
-.Lfunc_end66:
-	.size	_xtc_retain_fwd, .Lfunc_end66-_xtc_retain_fwd
+.Lfunc_end70:
+	.size	_xtc_retain_fwd, .Lfunc_end70-_xtc_retain_fwd
                                         # -- End function
 	.globl	_xtc_release_fwd                # -- Begin function _xtc_release_fwd
 	.p2align	4, 0x90
@@ -4136,39 +4861,39 @@ _xtc_release_fwd:                       # @_xtc_release_fwd
 	mov	eax, 256
                                         # implicit-def: $rcx
 	.p2align	4, 0x90
-.LBB67_2:                               # =>This Inner Loop Header: Depth=1
+.LBB71_2:                               # =>This Inner Loop Header: Depth=1
 	mov	edx, dword ptr [rdi - 4]
 	cmp	edx, -1073741824
-	jb	.LBB67_3
-# %bb.4:                                #   in Loop: Header=BB67_2 Depth=1
+	jb	.LBB71_3
+# %bb.4:                                #   in Loop: Header=BB71_2 Depth=1
 	mov	esi, dword ptr [rdi - 8]
 	sub	rdi, rsi
 	cmp	edx, -1073741825
-	ja	.LBB67_1
-	jmp	.LBB67_6
+	ja	.LBB71_1
+	jmp	.LBB71_6
 	.p2align	4, 0x90
-.LBB67_3:                               #   in Loop: Header=BB67_2 Depth=1
+.LBB71_3:                               #   in Loop: Header=BB71_2 Depth=1
 	mov	rcx, rdi
 	cmp	edx, -1073741825
-	jbe	.LBB67_6
-.LBB67_1:                               #   in Loop: Header=BB67_2 Depth=1
+	jbe	.LBB71_6
+.LBB71_1:                               #   in Loop: Header=BB71_2 Depth=1
 	dec	eax
-	jne	.LBB67_2
-	jmp	.LBB67_7
-.LBB67_6:
+	jne	.LBB71_2
+	jmp	.LBB71_7
+.LBB71_6:
 	mov	rdi, rcx
-.LBB67_7:
+.LBB71_7:
 	mov	eax, dword ptr [rdi - 4]
 	test	eax, eax
-	je	.LBB67_9
+	je	.LBB71_9
 # %bb.8:
 	lea	rax, [rdi - 4]
 	lock		dec	dword ptr [rax]
 	je	_xtc_dealloc@PLT                # TAILCALL
-.LBB67_9:
+.LBB71_9:
 	ret
-.Lfunc_end67:
-	.size	_xtc_release_fwd, .Lfunc_end67-_xtc_release_fwd
+.Lfunc_end71:
+	.size	_xtc_release_fwd, .Lfunc_end71-_xtc_release_fwd
                                         # -- End function
 	.globl	_xtc_weak_register              # -- Begin function _xtc_weak_register
 	.p2align	4, 0x90
@@ -4180,94 +4905,183 @@ _xtc_weak_register:                     # @_xtc_weak_register
 	push	r12
 	push	rbx
 	push	rax
-	cmp	rsi, 65536
-	jb	.LBB68_8
+	test	rsi, rsi
+	je	.LBB72_10
 # %bb.1:
-	cmp	dword ptr [rsi - 4], -1073741824
-	jb	.LBB68_8
+	cmp	rsi, 1879048191
+	ja	.LBB72_20
 # %bb.2:
+	cmp	rsi, 268435456
+	jb	.LBB72_20
+# %bb.3:
+	cmp	qword ptr [rip + xt_arena], 0
+	je	.LBB72_20
+# %bb.4:
+	lea	rcx, [rsi - 268435456]
+	shr	rcx, 12
+	mov	rax, qword ptr [rip + xt_amap]
+	mov	r8d, dword ptr [rax + 4*rcx]
+	test	r8, r8
+	je	.LBB72_20
+# %bb.5:
+	test	r8d, r8d
+	jns	.LBB72_7
+# %bb.6:
+	and	r8d, 2147483647
+	mov	eax, esi
+	and	eax, 4095
+	xor	edx, edx
+	div	r8
+	cmp	rdx, rsi
+	je	.LBB72_20
+.LBB72_7:
+	mov	rax, qword ptr [rip + xt_amap]
+	mov	r8d, dword ptr [rax + 4*rcx]
+	test	r8, r8
+	je	.LBB72_11
+# %bb.8:
+	test	r8d, r8d
+	js	.LBB72_12
+# %bb.9:
+	dec	r8d
+	shl	r8, 12
+	add	r8, 268435456
+	jmp	.LBB72_13
+.LBB72_10:
+	xor	esi, esi
+	jmp	.LBB72_20
+.LBB72_11:
+	xor	r8d, r8d
+	jmp	.LBB72_13
+.LBB72_12:
+	and	r8d, 2147483647
+	mov	eax, esi
+	and	eax, 4095
+	xor	edx, edx
+	div	r8
+	mov	r8, rsi
+	sub	r8, rdx
+.LBB72_13:
+	add	r8, 40
+	cmp	r8, rsi
+	je	.LBB72_20
+# %bb.14:
+	mov	rax, qword ptr [rip + xt_amap]
+	mov	ecx, dword ptr [rax + 4*rcx]
+	test	rcx, rcx
+	je	.LBB72_17
+# %bb.15:
+	test	ecx, ecx
+	js	.LBB72_18
+# %bb.16:
+	dec	ecx
+	shl	rcx, 12
+	add	rcx, 268435456
+	jmp	.LBB72_19
+.LBB72_17:
+	xor	ecx, ecx
+	jmp	.LBB72_19
+.LBB72_18:
+	and	ecx, 2147483647
+	mov	eax, esi
+	and	eax, 4095
+	xor	edx, edx
+	div	rcx
+	sub	rsi, rdx
+	mov	rcx, rsi
+.LBB72_19:
+	lea	rsi, [rcx + 40]
+	test	rcx, rcx
+	cmove	rsi, rcx
+.LBB72_20:
+	cmp	rsi, 65536
+	jb	.LBB72_28
+# %bb.21:
+	cmp	dword ptr [rsi - 4], -1073741824
+	jb	.LBB72_28
+# %bb.22:
 	mov	eax, 256
                                         # implicit-def: $rcx
-	jmp	.LBB68_3
+	jmp	.LBB72_23
 	.p2align	4, 0x90
-.LBB68_5:                               #   in Loop: Header=BB68_3 Depth=1
+.LBB72_25:                              #   in Loop: Header=BB72_23 Depth=1
 	mov	rcx, rsi
 	cmp	edx, -1073741825
-	jbe	.LBB68_7
-.LBB68_6:                               #   in Loop: Header=BB68_3 Depth=1
+	jbe	.LBB72_27
+.LBB72_26:                              #   in Loop: Header=BB72_23 Depth=1
 	dec	eax
-	je	.LBB68_8
-.LBB68_3:                               # =>This Inner Loop Header: Depth=1
+	je	.LBB72_28
+.LBB72_23:                              # =>This Inner Loop Header: Depth=1
 	mov	edx, dword ptr [rsi - 4]
 	cmp	edx, -1073741824
-	jb	.LBB68_5
-# %bb.4:                                #   in Loop: Header=BB68_3 Depth=1
+	jb	.LBB72_25
+# %bb.24:                               #   in Loop: Header=BB72_23 Depth=1
 	mov	r8d, dword ptr [rsi - 8]
 	sub	rsi, r8
 	cmp	edx, -1073741825
-	ja	.LBB68_6
-.LBB68_7:
+	ja	.LBB72_26
+.LBB72_27:
 	mov	rsi, rcx
-.LBB68_8:
+.LBB72_28:
 	mov	r14, qword ptr [rip + _xt_threads_active@GOTPCREL]
 	cmp	dword ptr [r14], 0
-	je	.LBB68_11
+	je	.LBB72_31
 	.p2align	4, 0x90
-.LBB68_9:                               # =>This Loop Header: Depth=1
-                                        #     Child Loop BB68_10 Depth 2
+.LBB72_29:                              # =>This Loop Header: Depth=1
+                                        #     Child Loop BB72_30 Depth 2
 	mov	eax, 1
 	xchg	dword ptr [rip + xt_rt_spin], eax
 	test	eax, eax
-	je	.LBB68_11
-.LBB68_10:                              #   Parent Loop BB68_9 Depth=1
+	je	.LBB72_31
+.LBB72_30:                              #   Parent Loop BB72_29 Depth=1
                                         # =>  This Inner Loop Header: Depth=2
 	mov	eax, dword ptr [rip + xt_rt_spin]
 	test	eax, eax
-	jne	.LBB68_10
-	jmp	.LBB68_9
-.LBB68_11:
+	jne	.LBB72_30
+	jmp	.LBB72_29
+.LBB72_31:
 	mov	rax, qword ptr [rdi - 16]
 	test	rax, rax
-	je	.LBB68_16
-# %bb.12:
+	je	.LBB72_36
+# %bb.32:
 	lea	rcx, [rdi - 16]
 	cmp	qword ptr [rax], rdi
-	jne	.LBB68_15
-# %bb.13:
+	jne	.LBB72_35
+# %bb.33:
 	mov	rdx, qword ptr [rdi - 8]
 	mov	qword ptr [rax], rdx
 	test	rdx, rdx
-	je	.LBB68_15
-# %bb.14:
+	je	.LBB72_35
+# %bb.34:
 	mov	qword ptr [rdx - 16], rax
-.LBB68_15:
+.LBB72_35:
 	xorps	xmm0, xmm0
 	movups	xmmword ptr [rcx], xmm0
-.LBB68_16:
+.LBB72_36:
 	test	rsi, rsi
-	je	.LBB68_19
-# %bb.17:
+	je	.LBB72_39
+# %bb.37:
 	mov	eax, dword ptr [rsi - 8]
 	cmp	eax, 1481920322
-	jne	.LBB68_20
-# %bb.18:
+	jne	.LBB72_40
+# %bb.38:
 	add	rsi, -16
 	test	rsi, rsi
-	jne	.LBB68_43
-	jmp	.LBB68_46
-.LBB68_20:
+	jne	.LBB72_63
+	jmp	.LBB72_66
+.LBB72_40:
 	mov	ecx, eax
 	and	ecx, -2
 	cmp	ecx, 1481920334
-	jne	.LBB68_19
-# %bb.21:
+	jne	.LBB72_39
+# %bb.41:
 	cmp	eax, 1481920335
-	jne	.LBB68_31
-# %bb.22:
+	jne	.LBB72_51
+# %bb.42:
 	mov	rax, qword ptr [rip + xt_wtab_cap]
 	test	rax, rax
-	je	.LBB68_34
-# %bb.23:
+	je	.LBB72_54
+# %bb.43:
 	mov	rcx, rsi
 	shr	rcx, 3
 	mov	rdx, rsi
@@ -4282,106 +5096,106 @@ _xtc_weak_register:                     # @_xtc_weak_register
 	and	rcx, rax
 	mov	r8, qword ptr [rip + xt_wtab]
                                         # implicit-def: $rdx
-	jmp	.LBB68_26
+	jmp	.LBB72_46
 	.p2align	4, 0x90
-.LBB68_24:                              #   in Loop: Header=BB68_26 Depth=1
+.LBB72_44:                              #   in Loop: Header=BB72_46 Depth=1
 	add	r10, r8
 	xor	r9d, r9d
 	mov	rdx, r10
-.LBB68_25:                              #   in Loop: Header=BB68_26 Depth=1
+.LBB72_45:                              #   in Loop: Header=BB72_46 Depth=1
 	test	r9b, r9b
-	je	.LBB68_32
-.LBB68_26:                              # =>This Inner Loop Header: Depth=1
+	je	.LBB72_52
+.LBB72_46:                              # =>This Inner Loop Header: Depth=1
 	mov	r10, rcx
 	shl	r10, 4
 	mov	r9, qword ptr [r8 + r10]
 	cmp	r9, rsi
-	je	.LBB68_24
-# %bb.27:                               #   in Loop: Header=BB68_26 Depth=1
+	je	.LBB72_44
+# %bb.47:                               #   in Loop: Header=BB72_46 Depth=1
 	test	r9, r9
-	je	.LBB68_29
-# %bb.28:                               #   in Loop: Header=BB68_26 Depth=1
+	je	.LBB72_49
+# %bb.48:                               #   in Loop: Header=BB72_46 Depth=1
 	inc	rcx
 	and	rcx, rax
 	mov	r9b, 1
-	jmp	.LBB68_25
+	jmp	.LBB72_45
 	.p2align	4, 0x90
-.LBB68_29:                              #   in Loop: Header=BB68_26 Depth=1
+.LBB72_49:                              #   in Loop: Header=BB72_46 Depth=1
 	xor	edx, edx
 	xor	r9d, r9d
-	jmp	.LBB68_25
-.LBB68_19:
+	jmp	.LBB72_45
+.LBB72_39:
 	xor	esi, esi
 	test	rsi, rsi
-	je	.LBB68_46
-.LBB68_43:
+	je	.LBB72_66
+.LBB72_63:
 	mov	rax, qword ptr [rsi]
 	mov	qword ptr [rdi - 16], rsi
 	mov	qword ptr [rdi - 8], rax
 	test	rax, rax
-	je	.LBB68_45
-# %bb.44:
+	je	.LBB72_65
+# %bb.64:
 	lea	rcx, [rdi - 8]
 	mov	qword ptr [rax - 16], rcx
-.LBB68_45:
+.LBB72_65:
 	mov	qword ptr [rsi], rdi
-.LBB68_46:
+.LBB72_66:
 	cmp	dword ptr [r14], 0
-	je	.LBB68_48
-# %bb.47:
+	je	.LBB72_68
+# %bb.67:
 	mov	dword ptr [rip + xt_rt_spin], 0
-.LBB68_48:
+.LBB72_68:
 	add	rsp, 8
 	pop	rbx
 	pop	r12
 	pop	r14
 	pop	r15
 	ret
-.LBB68_31:
+.LBB72_51:
 	xor	edx, edx
-.LBB68_32:
+.LBB72_52:
 	test	rdx, rdx
-	je	.LBB68_35
-.LBB68_33:
+	je	.LBB72_55
+.LBB72_53:
 	mov	rsi, qword ptr [rdx + 8]
 	test	rsi, rsi
-	jne	.LBB68_43
-	jmp	.LBB68_46
-.LBB68_34:
+	jne	.LBB72_63
+	jmp	.LBB72_66
+.LBB72_54:
 	xor	edx, edx
 	test	rdx, rdx
-	jne	.LBB68_33
-.LBB68_35:
+	jne	.LBB72_53
+.LBB72_55:
 	mov	r15, rdi
 	cmp	qword ptr [rip + xt_wcell_free], 0
-	jne	.LBB68_42
-# %bb.36:
+	jne	.LBB72_62
+# %bb.56:
 	mov	rbx, rsi
 	mov	edi, 1
 	mov	esi, 4104
 	call	calloc@PLT
 	test	rax, rax
-	je	.LBB68_38
-# %bb.37:
+	je	.LBB72_58
+# %bb.57:
 	mov	qword ptr [rax], 64
 	add	rax, 8
-	jmp	.LBB68_39
-.LBB68_38:
+	jmp	.LBB72_59
+.LBB72_58:
 	xor	eax, eax
-.LBB68_39:
+.LBB72_59:
 	lea	rcx, [rax + 8]
 	mov	edx, 511
 	mov	rsi, rbx
 	.p2align	4, 0x90
-.LBB68_40:                              # =>This Inner Loop Header: Depth=1
+.LBB72_60:                              # =>This Inner Loop Header: Depth=1
 	mov	qword ptr [rcx - 8], rcx
 	add	rcx, 8
 	dec	rdx
-	jne	.LBB68_40
-# %bb.41:
+	jne	.LBB72_60
+# %bb.61:
 	mov	qword ptr [rax + 4088], 0
 	mov	qword ptr [rip + xt_wcell_free], rax
-.LBB68_42:
+.LBB72_62:
 	mov	rbx, qword ptr [rip + xt_wcell_free]
 	mov	rax, qword ptr [rbx]
 	mov	qword ptr [rip + xt_wcell_free], rax
@@ -4394,10 +5208,10 @@ _xtc_weak_register:                     # @_xtc_weak_register
 	mov	dword ptr [r12 - 8], 1481920335
 	mov	rdi, r15
 	test	rsi, rsi
-	jne	.LBB68_43
-	jmp	.LBB68_46
-.Lfunc_end68:
-	.size	_xtc_weak_register, .Lfunc_end68-_xtc_weak_register
+	jne	.LBB72_63
+	jmp	.LBB72_66
+.Lfunc_end72:
+	.size	_xtc_weak_register, .Lfunc_end72-_xtc_weak_register
                                         # -- End function
 	.globl	_xtc_weak_load                  # -- Begin function _xtc_weak_load
 	.p2align	4, 0x90
@@ -4406,8 +5220,8 @@ _xtc_weak_load:                         # @_xtc_weak_load
 # %bb.0:
 	mov	rax, qword ptr [rdi]
 	ret
-.Lfunc_end69:
-	.size	_xtc_weak_load, .Lfunc_end69-_xtc_weak_load
+.Lfunc_end73:
+	.size	_xtc_weak_load, .Lfunc_end73-_xtc_weak_load
                                         # -- End function
 	.globl	srandom                         # -- Begin function srandom
 	.p2align	4, 0x90
@@ -4419,8 +5233,8 @@ srandom:                                # @srandom
 	adc	edi, 0
 	mov	qword ptr [rip + xt_rand_state], rdi
 	ret
-.Lfunc_end70:
-	.size	srandom, .Lfunc_end70-srandom
+.Lfunc_end74:
+	.size	srandom, .Lfunc_end74-srandom
                                         # -- End function
 	.globl	random                          # -- Begin function random
 	.p2align	4, 0x90
@@ -4441,8 +5255,8 @@ random:                                 # @random
 	shr	rax, 17
 	and	eax, 2147483647
 	ret
-.Lfunc_end71:
-	.size	random, .Lfunc_end71-random
+.Lfunc_end75:
+	.size	random, .Lfunc_end75-random
                                         # -- End function
 	.globl	_xt_srand                       # -- Begin function _xt_srand
 	.p2align	4, 0x90
@@ -4454,8 +5268,8 @@ _xt_srand:                              # @_xt_srand
 	adc	edi, 0
 	mov	qword ptr [rip + xt_rand_state], rdi
 	ret
-.Lfunc_end72:
-	.size	_xt_srand, .Lfunc_end72-_xt_srand
+.Lfunc_end76:
+	.size	_xt_srand, .Lfunc_end76-_xt_srand
                                         # -- End function
 	.globl	_xt_rand_u32                    # -- Begin function _xt_rand_u32
 	.p2align	4, 0x90
@@ -4489,14 +5303,14 @@ _xt_rand_u32:                           # @_xt_rand_u32
 	xor	eax, ecx
                                         # kill: def $eax killed $eax killed $rax
 	ret
-.Lfunc_end73:
-	.size	_xt_rand_u32, .Lfunc_end73-_xt_rand_u32
+.Lfunc_end77:
+	.size	_xt_rand_u32, .Lfunc_end77-_xt_rand_u32
                                         # -- End function
 	.section	.rodata.cst4,"aM",@progbits,4
 	.p2align	2, 0x0                          # -- Begin function _xt_rand_f
-.LCPI74_0:
+.LCPI78_0:
 	.long	0x30000000                      # float 4.65661287E-10
-.LCPI74_1:
+.LCPI78_1:
 	.long	0x3f000000                      # float 0.5
 	.text
 	.globl	_xt_rand_f
@@ -4518,19 +5332,19 @@ _xt_rand_f:                             # @_xt_rand_f
 	shr	rcx, 17
 	and	ecx, 2147483647
 	cvtsi2ss	xmm0, ecx
-	mulss	xmm0, dword ptr [rip + .LCPI74_0]
-	movss	xmm1, dword ptr [rip + .LCPI74_1] # xmm1 = [5.0E-1,0.0E+0,0.0E+0,0.0E+0]
+	mulss	xmm0, dword ptr [rip + .LCPI78_0]
+	movss	xmm1, dword ptr [rip + .LCPI78_1] # xmm1 = [5.0E-1,0.0E+0,0.0E+0,0.0E+0]
 	mulss	xmm0, xmm1
 	addss	xmm0, xmm1
 	ret
-.Lfunc_end74:
-	.size	_xt_rand_f, .Lfunc_end74-_xt_rand_f
+.Lfunc_end78:
+	.size	_xt_rand_f, .Lfunc_end78-_xt_rand_f
                                         # -- End function
 	.section	.rodata.cst8,"aM",@progbits,8
 	.p2align	3, 0x0                          # -- Begin function _xt_rand_d
-.LCPI75_0:
+.LCPI79_0:
 	.quad	0x3e00000000000000              # double 4.6566128730773926E-10
-.LCPI75_1:
+.LCPI79_1:
 	.quad	0x3fe0000000000000              # double 0.5
 	.text
 	.globl	_xt_rand_d
@@ -4552,17 +5366,17 @@ _xt_rand_d:                             # @_xt_rand_d
 	shr	rcx, 17
 	and	ecx, 2147483647
 	cvtsi2sd	xmm0, ecx
-	mulsd	xmm0, qword ptr [rip + .LCPI75_0]
-	movsd	xmm1, qword ptr [rip + .LCPI75_1] # xmm1 = [5.0E-1,0.0E+0]
+	mulsd	xmm0, qword ptr [rip + .LCPI79_0]
+	movsd	xmm1, qword ptr [rip + .LCPI79_1] # xmm1 = [5.0E-1,0.0E+0]
 	mulsd	xmm0, xmm1
 	addsd	xmm0, xmm1
 	ret
-.Lfunc_end75:
-	.size	_xt_rand_d, .Lfunc_end75-_xt_rand_d
+.Lfunc_end79:
+	.size	_xt_rand_d, .Lfunc_end79-_xt_rand_d
                                         # -- End function
 	.section	.rodata.cst8,"aM",@progbits,8
 	.p2align	3, 0x0                          # -- Begin function _xt_clk_reset
-.LCPI76_0:
+.LCPI80_0:
 	.quad	0x3e112e0be826d695              # double 1.0000000000000001E-9
 	.text
 	.globl	_xt_clk_reset
@@ -4576,19 +5390,19 @@ _xt_clk_reset:                          # @_xt_clk_reset
 	call	clock_gettime@PLT
 	cvtsi2sd	xmm0, qword ptr [rsp]
 	cvtsi2sd	xmm1, qword ptr [rsp + 8]
-	mulsd	xmm1, qword ptr [rip + .LCPI76_0]
+	mulsd	xmm1, qword ptr [rip + .LCPI80_0]
 	addsd	xmm1, xmm0
 	movsd	qword ptr [rip + xt_clk_origin], xmm1
 	add	rsp, 24
 	ret
-.Lfunc_end76:
-	.size	_xt_clk_reset, .Lfunc_end76-_xt_clk_reset
+.Lfunc_end80:
+	.size	_xt_clk_reset, .Lfunc_end80-_xt_clk_reset
                                         # -- End function
 	.section	.rodata.cst8,"aM",@progbits,8
 	.p2align	3, 0x0                          # -- Begin function _xt_clk_ticks
-.LCPI77_0:
+.LCPI81_0:
 	.quad	0x3e112e0be826d695              # double 1.0000000000000001E-9
-.LCPI77_1:
+.LCPI81_1:
 	.quad	0x412e848000000000              # double 1.0E+6
 	.text
 	.globl	_xt_clk_ticks
@@ -4602,24 +5416,24 @@ _xt_clk_ticks:                          # @_xt_clk_ticks
 	call	clock_gettime@PLT
 	cvtsi2sd	xmm0, qword ptr [rsp]
 	cvtsi2sd	xmm1, qword ptr [rsp + 8]
-	mulsd	xmm1, qword ptr [rip + .LCPI77_0]
+	mulsd	xmm1, qword ptr [rip + .LCPI81_0]
 	addsd	xmm1, xmm0
 	subsd	xmm1, qword ptr [rip + xt_clk_origin]
-	mulsd	xmm1, qword ptr [rip + .LCPI77_1]
+	mulsd	xmm1, qword ptr [rip + .LCPI81_1]
 	cvttsd2si	rax, xmm1
                                         # kill: def $eax killed $eax killed $rax
 	add	rsp, 24
 	ret
-.Lfunc_end77:
-	.size	_xt_clk_ticks, .Lfunc_end77-_xt_clk_ticks
+.Lfunc_end81:
+	.size	_xt_clk_ticks, .Lfunc_end81-_xt_clk_ticks
                                         # -- End function
 	.section	.rodata.cst8,"aM",@progbits,8
 	.p2align	3, 0x0                          # -- Begin function _xt_clk_delay
-.LCPI78_0:
+.LCPI82_0:
 	.quad	0x404e000000000000              # double 60
-.LCPI78_1:
+.LCPI82_1:
 	.quad	0x41cdcd6500000000              # double 1.0E+9
-.LCPI78_2:
+.LCPI82_2:
 	.quad	0x43e0000000000000              # double 9.2233720368547758E+18
 	.text
 	.globl	_xt_clk_delay
@@ -4630,12 +5444,12 @@ _xt_clk_delay:                          # @_xt_clk_delay
 	sub	rsp, 24
 	mov	eax, edi
 	cvtsi2sd	xmm0, rax
-	divsd	xmm0, qword ptr [rip + .LCPI78_0]
-	mulsd	xmm0, qword ptr [rip + .LCPI78_1]
+	divsd	xmm0, qword ptr [rip + .LCPI82_0]
+	mulsd	xmm0, qword ptr [rip + .LCPI82_1]
 	cvttsd2si	rax, xmm0
 	mov	rcx, rax
 	sar	rcx, 63
-	subsd	xmm0, qword ptr [rip + .LCPI78_2]
+	subsd	xmm0, qword ptr [rip + .LCPI82_2]
 	cvttsd2si	rsi, xmm0
 	and	rsi, rcx
 	or	rsi, rax
@@ -4653,8 +5467,8 @@ _xt_clk_delay:                          # @_xt_clk_delay
 	call	nanosleep@PLT
 	add	rsp, 24
 	ret
-.Lfunc_end78:
-	.size	_xt_clk_delay, .Lfunc_end78-_xt_clk_delay
+.Lfunc_end82:
+	.size	_xt_clk_delay, .Lfunc_end82-_xt_clk_delay
                                         # -- End function
 	.globl	_xtc_bank                       # -- Begin function _xtc_bank
 	.p2align	4, 0x90
@@ -4662,11 +5476,11 @@ _xt_clk_delay:                          # @_xt_clk_delay
 _xtc_bank:                              # @_xtc_bank
 # %bb.0:
 	cmp	dil, 1
-	jbe	.LBB79_2
+	jbe	.LBB83_2
 # %bb.1:
 	xor	eax, eax
 	ret
-.LBB79_2:
+.LBB83_2:
 	push	rbx
 	movzx	eax, dil
 	shl	eax, 11
@@ -4675,27 +5489,27 @@ _xtc_bank:                              # @_xtc_bank
 	movzx	eax, sil
 	lea	rbx, [rcx + 8*rax]
 	cmp	qword ptr [rcx + 8*rax], 0
-	jne	.LBB79_7
+	jne	.LBB83_7
 # %bb.3:
 	mov	edi, 1
 	mov	esi, 12296
 	call	calloc@PLT
 	test	rax, rax
-	je	.LBB79_4
+	je	.LBB83_4
 # %bb.5:
 	mov	qword ptr [rax], 64
 	add	rax, 8
-	jmp	.LBB79_6
-.LBB79_4:
+	jmp	.LBB83_6
+.LBB83_4:
 	xor	eax, eax
-.LBB79_6:
+.LBB83_6:
 	mov	qword ptr [rbx], rax
-.LBB79_7:
+.LBB83_7:
 	mov	rax, qword ptr [rbx]
 	pop	rbx
 	ret
-.Lfunc_end79:
-	.size	_xtc_bank, .Lfunc_end79-_xtc_bank
+.Lfunc_end83:
+	.size	_xtc_bank, .Lfunc_end83-_xtc_bank
                                         # -- End function
 	.globl	_xt_threads_multi               # -- Begin function _xt_threads_multi
 	.p2align	4, 0x90
@@ -4705,8 +5519,8 @@ _xt_threads_multi:                      # @_xt_threads_multi
 	mov	rax, qword ptr [rip + _xt_threads_active@GOTPCREL]
 	mov	eax, dword ptr [rax]
 	ret
-.Lfunc_end80:
-	.size	_xt_threads_multi, .Lfunc_end80-_xt_threads_multi
+.Lfunc_end84:
+	.size	_xt_threads_multi, .Lfunc_end84-_xt_threads_multi
                                         # -- End function
 	.globl	_xt_thread_create               # -- Begin function _xt_thread_create
 	.p2align	4, 0x90
@@ -4719,7 +5533,7 @@ _xt_thread_create:                      # @_xt_thread_create
 	push	rbx
 	push	rax
 	test	rdi, rdi
-	je	.LBB81_4
+	je	.LBB85_4
 # %bb.1:
 	mov	r15, rsi
 	mov	r12, rdi
@@ -4736,7 +5550,7 @@ _xt_thread_create:                      # @_xt_thread_create
 	test	rbx, rbx
 	sete	cl
 	or	cl, al
-	jne	.LBB81_3
+	jne	.LBB85_3
 # %bb.2:
 	mov	qword ptr [r14], r12
 	mov	qword ptr [r14 + 8], r15
@@ -4746,15 +5560,15 @@ _xt_thread_create:                      # @_xt_thread_create
 	mov	rcx, r14
 	call	pthread_create@PLT
 	test	eax, eax
-	je	.LBB81_5
-.LBB81_3:
+	je	.LBB85_5
+.LBB85_3:
 	mov	rdi, r14
 	call	free@PLT
 	mov	rdi, rbx
 	call	free@PLT
-.LBB81_4:
+.LBB85_4:
 	xor	ebx, ebx
-.LBB81_5:
+.LBB85_5:
 	mov	rax, rbx
 	add	rsp, 8
 	pop	rbx
@@ -4762,8 +5576,8 @@ _xt_thread_create:                      # @_xt_thread_create
 	pop	r14
 	pop	r15
 	ret
-.Lfunc_end81:
-	.size	_xt_thread_create, .Lfunc_end81-_xt_thread_create
+.Lfunc_end85:
+	.size	_xt_thread_create, .Lfunc_end85-_xt_thread_create
                                         # -- End function
 	.p2align	4, 0x90                         # -- Begin function xt_gthread_entry
 	.type	xt_gthread_entry,@function
@@ -4776,18 +5590,18 @@ xt_gthread_entry:                       # @xt_gthread_entry
 	mov	rbx, qword ptr [rdi + 8]
 	call	free@PLT
 	test	r14, r14
-	je	.LBB82_2
+	je	.LBB86_2
 # %bb.1:
 	mov	rdi, rbx
 	call	r14
-.LBB82_2:
+.LBB86_2:
 	xor	eax, eax
 	add	rsp, 8
 	pop	rbx
 	pop	r14
 	ret
-.Lfunc_end82:
-	.size	xt_gthread_entry, .Lfunc_end82-xt_gthread_entry
+.Lfunc_end86:
+	.size	xt_gthread_entry, .Lfunc_end86-xt_gthread_entry
                                         # -- End function
 	.globl	_xt_thread_join                 # -- Begin function _xt_thread_join
 	.p2align	4, 0x90
@@ -4795,7 +5609,7 @@ xt_gthread_entry:                       # @xt_gthread_entry
 _xt_thread_join:                        # @_xt_thread_join
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB83_1
+	je	.LBB87_1
 # %bb.2:
 	push	rbp
 	push	rbx
@@ -4816,11 +5630,11 @@ _xt_thread_join:                        # @_xt_thread_join
 	pop	rbx
 	pop	rbp
 	ret
-.LBB83_1:
+.LBB87_1:
 	mov	eax, -1
 	ret
-.Lfunc_end83:
-	.size	_xt_thread_join, .Lfunc_end83-_xt_thread_join
+.Lfunc_end87:
+	.size	_xt_thread_join, .Lfunc_end87-_xt_thread_join
                                         # -- End function
 	.globl	_xt_thread_detach               # -- Begin function _xt_thread_detach
 	.p2align	4, 0x90
@@ -4828,7 +5642,7 @@ _xt_thread_join:                        # @_xt_thread_join
 _xt_thread_detach:                      # @_xt_thread_detach
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB84_1
+	je	.LBB88_1
 # %bb.2:
 	push	rbx
 	mov	rax, qword ptr [rdi]
@@ -4838,10 +5652,10 @@ _xt_thread_detach:                      # @_xt_thread_detach
 	mov	rdi, rbx
 	pop	rbx
 	jmp	free@PLT                        # TAILCALL
-.LBB84_1:
+.LBB88_1:
 	ret
-.Lfunc_end84:
-	.size	_xt_thread_detach, .Lfunc_end84-_xt_thread_detach
+.Lfunc_end88:
+	.size	_xt_thread_detach, .Lfunc_end88-_xt_thread_detach
                                         # -- End function
 	.globl	_xt_thread_yield                # -- Begin function _xt_thread_yield
 	.p2align	4, 0x90
@@ -4849,8 +5663,8 @@ _xt_thread_detach:                      # @_xt_thread_detach
 _xt_thread_yield:                       # @_xt_thread_yield
 # %bb.0:
 	jmp	sched_yield@PLT                 # TAILCALL
-.Lfunc_end85:
-	.size	_xt_thread_yield, .Lfunc_end85-_xt_thread_yield
+.Lfunc_end89:
+	.size	_xt_thread_yield, .Lfunc_end89-_xt_thread_yield
                                         # -- End function
 	.globl	_xt_thread_sleep_ms             # -- Begin function _xt_thread_sleep_ms
 	.p2align	4, 0x90
@@ -4876,8 +5690,8 @@ _xt_thread_sleep_ms:                    # @_xt_thread_sleep_ms
 	call	nanosleep@PLT
 	add	rsp, 24
 	ret
-.Lfunc_end86:
-	.size	_xt_thread_sleep_ms, .Lfunc_end86-_xt_thread_sleep_ms
+.Lfunc_end90:
+	.size	_xt_thread_sleep_ms, .Lfunc_end90-_xt_thread_sleep_ms
                                         # -- End function
 	.globl	_xt_thread_self_id              # -- Begin function _xt_thread_self_id
 	.p2align	4, 0x90
@@ -4893,8 +5707,8 @@ _xt_thread_self_id:                     # @_xt_thread_self_id
                                         # kill: def $eax killed $eax killed $rax
 	pop	rcx
 	ret
-.Lfunc_end87:
-	.size	_xt_thread_self_id, .Lfunc_end87-_xt_thread_self_id
+.Lfunc_end91:
+	.size	_xt_thread_self_id, .Lfunc_end91-_xt_thread_self_id
                                         # -- End function
 	.globl	_xt_thread_cpu_count            # -- Begin function _xt_thread_cpu_count
 	.p2align	4, 0x90
@@ -4910,8 +5724,8 @@ _xt_thread_cpu_count:                   # @_xt_thread_cpu_count
                                         # kill: def $eax killed $eax killed $rax
 	pop	rcx
 	ret
-.Lfunc_end88:
-	.size	_xt_thread_cpu_count, .Lfunc_end88-_xt_thread_cpu_count
+.Lfunc_end92:
+	.size	_xt_thread_cpu_count, .Lfunc_end92-_xt_thread_cpu_count
                                         # -- End function
 	.globl	_xt_mutex_new                   # -- Begin function _xt_mutex_new
 	.p2align	4, 0x90
@@ -4922,27 +5736,27 @@ _xt_mutex_new:                          # @_xt_mutex_new
 	mov	edi, 40
 	call	malloc@PLT
 	test	rax, rax
-	je	.LBB89_4
+	je	.LBB93_4
 # %bb.1:
 	mov	rbx, rax
 	mov	rdi, rax
 	xor	esi, esi
 	call	pthread_mutex_init@PLT
 	test	eax, eax
-	je	.LBB89_2
+	je	.LBB93_2
 # %bb.3:
 	mov	rdi, rbx
 	call	free@PLT
 	xor	eax, eax
-.LBB89_4:
+.LBB93_4:
 	pop	rbx
 	ret
-.LBB89_2:
+.LBB93_2:
 	mov	rax, rbx
 	pop	rbx
 	ret
-.Lfunc_end89:
-	.size	_xt_mutex_new, .Lfunc_end89-_xt_mutex_new
+.Lfunc_end93:
+	.size	_xt_mutex_new, .Lfunc_end93-_xt_mutex_new
                                         # -- End function
 	.globl	_xt_mutex_free                  # -- Begin function _xt_mutex_free
 	.p2align	4, 0x90
@@ -4950,7 +5764,7 @@ _xt_mutex_new:                          # @_xt_mutex_new
 _xt_mutex_free:                         # @_xt_mutex_free
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB90_1
+	je	.LBB94_1
 # %bb.2:
 	push	rbx
 	mov	rbx, rdi
@@ -4958,10 +5772,10 @@ _xt_mutex_free:                         # @_xt_mutex_free
 	mov	rdi, rbx
 	pop	rbx
 	jmp	free@PLT                        # TAILCALL
-.LBB90_1:
+.LBB94_1:
 	ret
-.Lfunc_end90:
-	.size	_xt_mutex_free, .Lfunc_end90-_xt_mutex_free
+.Lfunc_end94:
+	.size	_xt_mutex_free, .Lfunc_end94-_xt_mutex_free
                                         # -- End function
 	.globl	_xt_mutex_lock                  # -- Begin function _xt_mutex_lock
 	.p2align	4, 0x90
@@ -4972,8 +5786,8 @@ _xt_mutex_lock:                         # @_xt_mutex_lock
 	jne	pthread_mutex_lock@PLT          # TAILCALL
 # %bb.1:
 	ret
-.Lfunc_end91:
-	.size	_xt_mutex_lock, .Lfunc_end91-_xt_mutex_lock
+.Lfunc_end95:
+	.size	_xt_mutex_lock, .Lfunc_end95-_xt_mutex_lock
                                         # -- End function
 	.globl	_xt_mutex_unlock                # -- Begin function _xt_mutex_unlock
 	.p2align	4, 0x90
@@ -4984,8 +5798,8 @@ _xt_mutex_unlock:                       # @_xt_mutex_unlock
 	jne	pthread_mutex_unlock@PLT        # TAILCALL
 # %bb.1:
 	ret
-.Lfunc_end92:
-	.size	_xt_mutex_unlock, .Lfunc_end92-_xt_mutex_unlock
+.Lfunc_end96:
+	.size	_xt_mutex_unlock, .Lfunc_end96-_xt_mutex_unlock
                                         # -- End function
 	.globl	_xt_mutex_trylock               # -- Begin function _xt_mutex_trylock
 	.p2align	4, 0x90
@@ -4993,7 +5807,7 @@ _xt_mutex_unlock:                       # @_xt_mutex_unlock
 _xt_mutex_trylock:                      # @_xt_mutex_trylock
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB93_1
+	je	.LBB97_1
 # %bb.2:
 	push	rax
 	call	pthread_mutex_trylock@PLT
@@ -5003,11 +5817,11 @@ _xt_mutex_trylock:                      # @_xt_mutex_trylock
 	sete	al
 	add	rsp, 8
 	ret
-.LBB93_1:
+.LBB97_1:
 	xor	eax, eax
 	ret
-.Lfunc_end93:
-	.size	_xt_mutex_trylock, .Lfunc_end93-_xt_mutex_trylock
+.Lfunc_end97:
+	.size	_xt_mutex_trylock, .Lfunc_end97-_xt_mutex_trylock
                                         # -- End function
 	.globl	_xt_cond_new                    # -- Begin function _xt_cond_new
 	.p2align	4, 0x90
@@ -5018,27 +5832,27 @@ _xt_cond_new:                           # @_xt_cond_new
 	mov	edi, 48
 	call	malloc@PLT
 	test	rax, rax
-	je	.LBB94_4
+	je	.LBB98_4
 # %bb.1:
 	mov	rbx, rax
 	mov	rdi, rax
 	xor	esi, esi
 	call	pthread_cond_init@PLT
 	test	eax, eax
-	je	.LBB94_2
+	je	.LBB98_2
 # %bb.3:
 	mov	rdi, rbx
 	call	free@PLT
 	xor	eax, eax
-.LBB94_4:
+.LBB98_4:
 	pop	rbx
 	ret
-.LBB94_2:
+.LBB98_2:
 	mov	rax, rbx
 	pop	rbx
 	ret
-.Lfunc_end94:
-	.size	_xt_cond_new, .Lfunc_end94-_xt_cond_new
+.Lfunc_end98:
+	.size	_xt_cond_new, .Lfunc_end98-_xt_cond_new
                                         # -- End function
 	.globl	_xt_cond_free                   # -- Begin function _xt_cond_free
 	.p2align	4, 0x90
@@ -5046,7 +5860,7 @@ _xt_cond_new:                           # @_xt_cond_new
 _xt_cond_free:                          # @_xt_cond_free
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB95_1
+	je	.LBB99_1
 # %bb.2:
 	push	rbx
 	mov	rbx, rdi
@@ -5054,10 +5868,10 @@ _xt_cond_free:                          # @_xt_cond_free
 	mov	rdi, rbx
 	pop	rbx
 	jmp	free@PLT                        # TAILCALL
-.LBB95_1:
+.LBB99_1:
 	ret
-.Lfunc_end95:
-	.size	_xt_cond_free, .Lfunc_end95-_xt_cond_free
+.Lfunc_end99:
+	.size	_xt_cond_free, .Lfunc_end99-_xt_cond_free
                                         # -- End function
 	.globl	_xt_cond_wait                   # -- Begin function _xt_cond_wait
 	.p2align	4, 0x90
@@ -5072,8 +5886,8 @@ _xt_cond_wait:                          # @_xt_cond_wait
 	je	pthread_cond_wait@PLT           # TAILCALL
 # %bb.1:
 	ret
-.Lfunc_end96:
-	.size	_xt_cond_wait, .Lfunc_end96-_xt_cond_wait
+.Lfunc_end100:
+	.size	_xt_cond_wait, .Lfunc_end100-_xt_cond_wait
                                         # -- End function
 	.globl	_xt_cond_signal                 # -- Begin function _xt_cond_signal
 	.p2align	4, 0x90
@@ -5084,8 +5898,8 @@ _xt_cond_signal:                        # @_xt_cond_signal
 	jne	pthread_cond_signal@PLT         # TAILCALL
 # %bb.1:
 	ret
-.Lfunc_end97:
-	.size	_xt_cond_signal, .Lfunc_end97-_xt_cond_signal
+.Lfunc_end101:
+	.size	_xt_cond_signal, .Lfunc_end101-_xt_cond_signal
                                         # -- End function
 	.globl	_xt_cond_broadcast              # -- Begin function _xt_cond_broadcast
 	.p2align	4, 0x90
@@ -5096,8 +5910,8 @@ _xt_cond_broadcast:                     # @_xt_cond_broadcast
 	jne	pthread_cond_broadcast@PLT      # TAILCALL
 # %bb.1:
 	ret
-.Lfunc_end98:
-	.size	_xt_cond_broadcast, .Lfunc_end98-_xt_cond_broadcast
+.Lfunc_end102:
+	.size	_xt_cond_broadcast, .Lfunc_end102-_xt_cond_broadcast
                                         # -- End function
 	.globl	_xt_sem_new                     # -- Begin function _xt_sem_new
 	.p2align	4, 0x90
@@ -5112,7 +5926,7 @@ _xt_sem_new:                            # @_xt_sem_new
 	call	malloc@PLT
 	xor	ebx, ebx
 	test	rax, rax
-	je	.LBB99_2
+	je	.LBB103_2
 # %bb.1:
 	mov	rdi, rax
 	xor	esi, esi
@@ -5126,14 +5940,14 @@ _xt_sem_new:                            # @_xt_sem_new
 	cmovg	ebx, ebp
 	mov	dword ptr [r14 + 88], ebx
 	mov	rbx, r14
-.LBB99_2:
+.LBB103_2:
 	mov	rax, rbx
 	pop	rbx
 	pop	r14
 	pop	rbp
 	ret
-.Lfunc_end99:
-	.size	_xt_sem_new, .Lfunc_end99-_xt_sem_new
+.Lfunc_end103:
+	.size	_xt_sem_new, .Lfunc_end103-_xt_sem_new
                                         # -- End function
 	.globl	_xt_sem_free                    # -- Begin function _xt_sem_free
 	.p2align	4, 0x90
@@ -5141,7 +5955,7 @@ _xt_sem_new:                            # @_xt_sem_new
 _xt_sem_free:                           # @_xt_sem_free
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB100_1
+	je	.LBB104_1
 # %bb.2:
 	push	rbx
 	lea	rax, [rdi + 40]
@@ -5153,10 +5967,10 @@ _xt_sem_free:                           # @_xt_sem_free
 	mov	rdi, rbx
 	pop	rbx
 	jmp	free@PLT                        # TAILCALL
-.LBB100_1:
+.LBB104_1:
 	ret
-.Lfunc_end100:
-	.size	_xt_sem_free, .Lfunc_end100-_xt_sem_free
+.Lfunc_end104:
+	.size	_xt_sem_free, .Lfunc_end104-_xt_sem_free
                                         # -- End function
 	.globl	_xt_sem_wait                    # -- Begin function _xt_sem_wait
 	.p2align	4, 0x90
@@ -5164,7 +5978,7 @@ _xt_sem_free:                           # @_xt_sem_free
 _xt_sem_wait:                           # @_xt_sem_wait
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB101_5
+	je	.LBB105_5
 # %bb.1:
 	push	r14
 	push	rbx
@@ -5173,18 +5987,18 @@ _xt_sem_wait:                           # @_xt_sem_wait
 	call	pthread_mutex_lock@PLT
 	mov	eax, dword ptr [rbx + 88]
 	test	eax, eax
-	jg	.LBB101_4
+	jg	.LBB105_4
 # %bb.2:
 	lea	r14, [rbx + 40]
 	.p2align	4, 0x90
-.LBB101_3:                              # =>This Inner Loop Header: Depth=1
+.LBB105_3:                              # =>This Inner Loop Header: Depth=1
 	mov	rdi, r14
 	mov	rsi, rbx
 	call	pthread_cond_wait@PLT
 	mov	eax, dword ptr [rbx + 88]
 	test	eax, eax
-	jle	.LBB101_3
-.LBB101_4:
+	jle	.LBB105_3
+.LBB105_4:
 	dec	eax
 	mov	dword ptr [rbx + 88], eax
 	mov	rdi, rbx
@@ -5192,10 +6006,10 @@ _xt_sem_wait:                           # @_xt_sem_wait
 	pop	rbx
 	pop	r14
 	jmp	pthread_mutex_unlock@PLT        # TAILCALL
-.LBB101_5:
+.LBB105_5:
 	ret
-.Lfunc_end101:
-	.size	_xt_sem_wait, .Lfunc_end101-_xt_sem_wait
+.Lfunc_end105:
+	.size	_xt_sem_wait, .Lfunc_end105-_xt_sem_wait
                                         # -- End function
 	.globl	_xt_sem_trywait                 # -- Begin function _xt_sem_trywait
 	.p2align	4, 0x90
@@ -5206,34 +6020,34 @@ _xt_sem_trywait:                        # @_xt_sem_trywait
 	push	rbx
 	push	rax
 	test	rdi, rdi
-	je	.LBB102_1
+	je	.LBB106_1
 # %bb.2:
 	mov	rbx, rdi
 	call	pthread_mutex_lock@PLT
 	mov	eax, dword ptr [rbx + 88]
 	test	eax, eax
-	jle	.LBB102_3
+	jle	.LBB106_3
 # %bb.4:
 	dec	eax
 	mov	dword ptr [rbx + 88], eax
 	mov	ebp, 1
-	jmp	.LBB102_5
-.LBB102_1:
+	jmp	.LBB106_5
+.LBB106_1:
 	xor	ebp, ebp
-	jmp	.LBB102_6
-.LBB102_3:
+	jmp	.LBB106_6
+.LBB106_3:
 	xor	ebp, ebp
-.LBB102_5:
+.LBB106_5:
 	mov	rdi, rbx
 	call	pthread_mutex_unlock@PLT
-.LBB102_6:
+.LBB106_6:
 	mov	eax, ebp
 	add	rsp, 8
 	pop	rbx
 	pop	rbp
 	ret
-.Lfunc_end102:
-	.size	_xt_sem_trywait, .Lfunc_end102-_xt_sem_trywait
+.Lfunc_end106:
+	.size	_xt_sem_trywait, .Lfunc_end106-_xt_sem_trywait
                                         # -- End function
 	.globl	_xt_sem_post                    # -- Begin function _xt_sem_post
 	.p2align	4, 0x90
@@ -5241,7 +6055,7 @@ _xt_sem_trywait:                        # @_xt_sem_trywait
 _xt_sem_post:                           # @_xt_sem_post
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB103_1
+	je	.LBB107_1
 # %bb.2:
 	push	rbx
 	mov	rbx, rdi
@@ -5252,10 +6066,10 @@ _xt_sem_post:                           # @_xt_sem_post
 	mov	rdi, rbx
 	pop	rbx
 	jmp	pthread_mutex_unlock@PLT        # TAILCALL
-.LBB103_1:
+.LBB107_1:
 	ret
-.Lfunc_end103:
-	.size	_xt_sem_post, .Lfunc_end103-_xt_sem_post
+.Lfunc_end107:
+	.size	_xt_sem_post, .Lfunc_end107-_xt_sem_post
                                         # -- End function
 	.globl	_xt_tls_new                     # -- Begin function _xt_tls_new
 	.p2align	4, 0x90
@@ -5275,8 +6089,8 @@ _xt_tls_new:                            # @_xt_tls_new
 	add	rsp, 16
 	pop	rbx
 	ret
-.Lfunc_end104:
-	.size	_xt_tls_new, .Lfunc_end104-_xt_tls_new
+.Lfunc_end108:
+	.size	_xt_tls_new, .Lfunc_end108-_xt_tls_new
                                         # -- End function
 	.globl	_xt_tls_set                     # -- Begin function _xt_tls_set
 	.p2align	4, 0x90
@@ -5287,8 +6101,8 @@ _xt_tls_set:                            # @_xt_tls_set
 	jne	pthread_setspecific@PLT         # TAILCALL
 # %bb.1:
 	ret
-.Lfunc_end105:
-	.size	_xt_tls_set, .Lfunc_end105-_xt_tls_set
+.Lfunc_end109:
+	.size	_xt_tls_set, .Lfunc_end109-_xt_tls_set
                                         # -- End function
 	.globl	_xt_tls_get                     # -- Begin function _xt_tls_get
 	.p2align	4, 0x90
@@ -5300,8 +6114,8 @@ _xt_tls_get:                            # @_xt_tls_get
 # %bb.1:
 	xor	eax, eax
 	ret
-.Lfunc_end106:
-	.size	_xt_tls_get, .Lfunc_end106-_xt_tls_get
+.Lfunc_end110:
+	.size	_xt_tls_get, .Lfunc_end110-_xt_tls_get
                                         # -- End function
 	.globl	_xt_atomic_load_i32             # -- Begin function _xt_atomic_load_i32
 	.p2align	4, 0x90
@@ -5309,15 +6123,15 @@ _xt_tls_get:                            # @_xt_tls_get
 _xt_atomic_load_i32:                    # @_xt_atomic_load_i32
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB107_1
+	je	.LBB111_1
 # %bb.2:
 	mov	eax, dword ptr [rdi]
 	ret
-.LBB107_1:
+.LBB111_1:
 	xor	eax, eax
 	ret
-.Lfunc_end107:
-	.size	_xt_atomic_load_i32, .Lfunc_end107-_xt_atomic_load_i32
+.Lfunc_end111:
+	.size	_xt_atomic_load_i32, .Lfunc_end111-_xt_atomic_load_i32
                                         # -- End function
 	.globl	_xt_atomic_store_i32            # -- Begin function _xt_atomic_store_i32
 	.p2align	4, 0x90
@@ -5325,13 +6139,13 @@ _xt_atomic_load_i32:                    # @_xt_atomic_load_i32
 _xt_atomic_store_i32:                   # @_xt_atomic_store_i32
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB108_2
+	je	.LBB112_2
 # %bb.1:
 	xchg	dword ptr [rdi], esi
-.LBB108_2:
+.LBB112_2:
 	ret
-.Lfunc_end108:
-	.size	_xt_atomic_store_i32, .Lfunc_end108-_xt_atomic_store_i32
+.Lfunc_end112:
+	.size	_xt_atomic_store_i32, .Lfunc_end112-_xt_atomic_store_i32
                                         # -- End function
 	.globl	_xt_atomic_add_i32              # -- Begin function _xt_atomic_add_i32
 	.p2align	4, 0x90
@@ -5339,17 +6153,17 @@ _xt_atomic_store_i32:                   # @_xt_atomic_store_i32
 _xt_atomic_add_i32:                     # @_xt_atomic_add_i32
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB109_1
+	je	.LBB113_1
 # %bb.2:
 	mov	eax, esi
 	lock		xadd	dword ptr [rdi], eax
 	add	eax, esi
 	ret
-.LBB109_1:
+.LBB113_1:
 	xor	eax, eax
 	ret
-.Lfunc_end109:
-	.size	_xt_atomic_add_i32, .Lfunc_end109-_xt_atomic_add_i32
+.Lfunc_end113:
+	.size	_xt_atomic_add_i32, .Lfunc_end113-_xt_atomic_add_i32
                                         # -- End function
 	.globl	_xt_atomic_xchg_i32             # -- Begin function _xt_atomic_xchg_i32
 	.p2align	4, 0x90
@@ -5357,16 +6171,16 @@ _xt_atomic_add_i32:                     # @_xt_atomic_add_i32
 _xt_atomic_xchg_i32:                    # @_xt_atomic_xchg_i32
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB110_1
+	je	.LBB114_1
 # %bb.2:
 	mov	eax, esi
 	xchg	dword ptr [rdi], eax
 	ret
-.LBB110_1:
+.LBB114_1:
 	xor	eax, eax
 	ret
-.Lfunc_end110:
-	.size	_xt_atomic_xchg_i32, .Lfunc_end110-_xt_atomic_xchg_i32
+.Lfunc_end114:
+	.size	_xt_atomic_xchg_i32, .Lfunc_end114-_xt_atomic_xchg_i32
                                         # -- End function
 	.globl	_xt_atomic_cas_i32              # -- Begin function _xt_atomic_cas_i32
 	.p2align	4, 0x90
@@ -5374,18 +6188,18 @@ _xt_atomic_xchg_i32:                    # @_xt_atomic_xchg_i32
 _xt_atomic_cas_i32:                     # @_xt_atomic_cas_i32
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB111_1
+	je	.LBB115_1
 # %bb.2:
 	mov	eax, esi
 	lock		cmpxchg	dword ptr [rdi], edx
 	mov	eax, 0
 	sete	al
 	ret
-.LBB111_1:
+.LBB115_1:
 	xor	eax, eax
 	ret
-.Lfunc_end111:
-	.size	_xt_atomic_cas_i32, .Lfunc_end111-_xt_atomic_cas_i32
+.Lfunc_end115:
+	.size	_xt_atomic_cas_i32, .Lfunc_end115-_xt_atomic_cas_i32
                                         # -- End function
 	.globl	_xt_atomic_load_ptr             # -- Begin function _xt_atomic_load_ptr
 	.p2align	4, 0x90
@@ -5393,15 +6207,15 @@ _xt_atomic_cas_i32:                     # @_xt_atomic_cas_i32
 _xt_atomic_load_ptr:                    # @_xt_atomic_load_ptr
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB112_1
+	je	.LBB116_1
 # %bb.2:
 	mov	rax, qword ptr [rdi]
 	ret
-.LBB112_1:
+.LBB116_1:
 	xor	eax, eax
 	ret
-.Lfunc_end112:
-	.size	_xt_atomic_load_ptr, .Lfunc_end112-_xt_atomic_load_ptr
+.Lfunc_end116:
+	.size	_xt_atomic_load_ptr, .Lfunc_end116-_xt_atomic_load_ptr
                                         # -- End function
 	.globl	_xt_atomic_store_ptr            # -- Begin function _xt_atomic_store_ptr
 	.p2align	4, 0x90
@@ -5409,13 +6223,13 @@ _xt_atomic_load_ptr:                    # @_xt_atomic_load_ptr
 _xt_atomic_store_ptr:                   # @_xt_atomic_store_ptr
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB113_2
+	je	.LBB117_2
 # %bb.1:
 	xchg	qword ptr [rdi], rsi
-.LBB113_2:
+.LBB117_2:
 	ret
-.Lfunc_end113:
-	.size	_xt_atomic_store_ptr, .Lfunc_end113-_xt_atomic_store_ptr
+.Lfunc_end117:
+	.size	_xt_atomic_store_ptr, .Lfunc_end117-_xt_atomic_store_ptr
                                         # -- End function
 	.globl	_xt_atomic_cas_ptr              # -- Begin function _xt_atomic_cas_ptr
 	.p2align	4, 0x90
@@ -5423,18 +6237,18 @@ _xt_atomic_store_ptr:                   # @_xt_atomic_store_ptr
 _xt_atomic_cas_ptr:                     # @_xt_atomic_cas_ptr
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB114_1
+	je	.LBB118_1
 # %bb.2:
 	mov	rax, rsi
 	lock		cmpxchg	qword ptr [rdi], rdx
 	mov	eax, 0
 	sete	al
 	ret
-.LBB114_1:
+.LBB118_1:
 	xor	eax, eax
 	ret
-.Lfunc_end114:
-	.size	_xt_atomic_cas_ptr, .Lfunc_end114-_xt_atomic_cas_ptr
+.Lfunc_end118:
+	.size	_xt_atomic_cas_ptr, .Lfunc_end118-_xt_atomic_cas_ptr
                                         # -- End function
 	.globl	_xt_simd_select                 # -- Begin function _xt_simd_select
 	.p2align	4, 0x90
@@ -5459,7 +6273,7 @@ _xt_simd_select:                        # @_xt_simd_select
 	xor	r15d, r15d
 	not	ecx
 	test	ecx, 402657280
-	jne	.LBB115_4
+	jne	.LBB119_4
 # %bb.1:
 	xor	r15d, r15d
 	xor	ecx, ecx
@@ -5473,7 +6287,7 @@ _xt_simd_select:                        # @_xt_simd_select
 	mov	esi, eax
 	not	esi
 	test	sil, 6
-	jne	.LBB115_4
+	jne	.LBB119_4
 # %bb.2:
 	xor	r15d, r15d
 	mov	eax, 7
@@ -5485,7 +6299,7 @@ _xt_simd_select:                        # @_xt_simd_select
 
 	#NO_APP
 	test	bl, 32
-	je	.LBB115_4
+	je	.LBB119_4
 # %bb.3:
 	not	ebx
 	and	ebx, -1073545216
@@ -5494,114 +6308,114 @@ _xt_simd_select:                        # @_xt_simd_select
 	or	esi, ebx
 	sete	r15b
 	inc	r15d
-.LBB115_4:
+.LBB119_4:
 	lea	rdi, [rip + .L.str]
 	call	getenv@PLT
 	test	rax, rax
-	je	.LBB115_27
+	je	.LBB119_27
 # %bb.5:
 	movzx	ecx, byte ptr [rax]
 	test	cl, cl
-	je	.LBB115_6
+	je	.LBB119_6
 # %bb.7:
 	lea	rsi, [rax + 1]
 	lea	rdx, [rip + .L.str.1]
 	mov	edi, ecx
 	.p2align	4, 0x90
-.LBB115_8:                              # =>This Inner Loop Header: Depth=1
+.LBB119_8:                              # =>This Inner Loop Header: Depth=1
 	cmp	dil, byte ptr [rdx]
-	jne	.LBB115_10
-# %bb.9:                                #   in Loop: Header=BB115_8 Depth=1
+	jne	.LBB119_10
+# %bb.9:                                #   in Loop: Header=BB119_8 Depth=1
 	inc	rdx
 	movzx	edi, byte ptr [rsi]
 	inc	rsi
 	test	dil, dil
-	jne	.LBB115_8
-	jmp	.LBB115_10
-.LBB115_6:
+	jne	.LBB119_8
+	jmp	.LBB119_10
+.LBB119_6:
 	lea	rdx, [rip + .L.str.1]
 	mov	edi, ecx
-.LBB115_10:
+.LBB119_10:
 	xor	esi, esi
 	cmp	dil, byte ptr [rdx]
 	cmovne	esi, r15d
-	je	.LBB115_28
+	je	.LBB119_28
 # %bb.11:
 	test	cl, cl
-	je	.LBB115_12
+	je	.LBB119_12
 # %bb.13:
 	lea	rdi, [rax + 1]
 	lea	rdx, [rip + .L.str.2]
 	mov	esi, ecx
 	.p2align	4, 0x90
-.LBB115_14:                             # =>This Inner Loop Header: Depth=1
+.LBB119_14:                             # =>This Inner Loop Header: Depth=1
 	cmp	sil, byte ptr [rdx]
-	jne	.LBB115_16
-# %bb.15:                               #   in Loop: Header=BB115_14 Depth=1
+	jne	.LBB119_16
+# %bb.15:                               #   in Loop: Header=BB119_14 Depth=1
 	inc	rdx
 	movzx	esi, byte ptr [rdi]
 	inc	rdi
 	test	sil, sil
-	jne	.LBB115_14
-.LBB115_16:
+	jne	.LBB119_14
+.LBB119_16:
 	cmp	sil, byte ptr [rdx]
-	jne	.LBB115_19
-.LBB115_17:
+	jne	.LBB119_19
+.LBB119_17:
 	mov	esi, 1
 	test	r15d, r15d
-	jne	.LBB115_28
+	jne	.LBB119_28
 # %bb.18:
 	lea	rsi, [rip + xt_simd_pick.msg]
 	mov	edx, 66
 	mov	edi, 2
 	call	write@PLT
 	xor	esi, esi
-	jmp	.LBB115_28
-.LBB115_12:
+	jmp	.LBB119_28
+.LBB119_12:
 	lea	rdx, [rip + .L.str.2]
 	mov	esi, ecx
 	cmp	sil, byte ptr [rdx]
-	je	.LBB115_17
-.LBB115_19:
+	je	.LBB119_17
+.LBB119_19:
 	test	cl, cl
-	je	.LBB115_20
+	je	.LBB119_20
 # %bb.21:
 	inc	rax
 	lea	rdx, [rip + .L.str.3]
 	.p2align	4, 0x90
-.LBB115_22:                             # =>This Inner Loop Header: Depth=1
+.LBB119_22:                             # =>This Inner Loop Header: Depth=1
 	cmp	cl, byte ptr [rdx]
-	jne	.LBB115_24
-# %bb.23:                               #   in Loop: Header=BB115_22 Depth=1
+	jne	.LBB119_24
+# %bb.23:                               #   in Loop: Header=BB119_22 Depth=1
 	inc	rdx
 	movzx	ecx, byte ptr [rax]
 	inc	rax
 	test	cl, cl
-	jne	.LBB115_22
-	jmp	.LBB115_24
-.LBB115_20:
+	jne	.LBB119_22
+	jmp	.LBB119_24
+.LBB119_20:
 	lea	rdx, [rip + .L.str.3]
-.LBB115_24:
+.LBB119_24:
 	cmp	r15d, 1
-	ja	.LBB115_27
+	ja	.LBB119_27
 # %bb.25:
 	cmp	cl, byte ptr [rdx]
-	jne	.LBB115_27
+	jne	.LBB119_27
 # %bb.26:
 	lea	rsi, [rip + xt_simd_pick.msg.4]
 	mov	edx, 82
 	mov	edi, 2
 	call	write@PLT
-.LBB115_27:
+.LBB119_27:
 	mov	esi, r15d
-.LBB115_28:
+.LBB119_28:
 	xor	eax, eax
 	test	esi, esi
 	setne	al
 	mov	rcx, qword ptr [rip + _xt_simd_level@GOTPCREL]
 	mov	dword ptr [rcx], eax
 	test	ebp, ebp
-	je	.LBB115_31
+	je	.LBB119_31
 # %bb.29:
 	cmp	esi, 1
 	mov	eax, 1
@@ -5610,7 +6424,7 @@ _xt_simd_select:                        # @_xt_simd_select
 	lea	rcx, [rcx + 2*rcx]
 	xor	edx, edx
 	.p2align	4, 0x90
-.LBB115_30:                             # =>This Inner Loop Header: Depth=1
+.LBB119_30:                             # =>This Inner Loop Header: Depth=1
 	mov	esi, edx
 	mov	rsi, qword ptr [r14 + 8*rsi]
 	lea	edi, [rax + rdx]
@@ -5618,16 +6432,16 @@ _xt_simd_select:                        # @_xt_simd_select
 	mov	qword ptr [rsi], rdi
 	add	rdx, 3
 	cmp	rcx, rdx
-	jne	.LBB115_30
-.LBB115_31:
+	jne	.LBB119_30
+.LBB119_31:
 	add	rsp, 8
 	pop	rbx
 	pop	r14
 	pop	r15
 	pop	rbp
 	ret
-.Lfunc_end115:
-	.size	_xt_simd_select, .Lfunc_end115-_xt_simd_select
+.Lfunc_end119:
+	.size	_xt_simd_select, .Lfunc_end119-_xt_simd_select
                                         # -- End function
 	.globl	_xt_simd_select4                # -- Begin function _xt_simd_select4
 	.p2align	4, 0x90
@@ -5652,7 +6466,7 @@ _xt_simd_select4:                       # @_xt_simd_select4
 	xor	r15d, r15d
 	not	ecx
 	test	ecx, 402657280
-	jne	.LBB116_4
+	jne	.LBB120_4
 # %bb.1:
 	xor	r15d, r15d
 	xor	ecx, ecx
@@ -5666,7 +6480,7 @@ _xt_simd_select4:                       # @_xt_simd_select4
 	mov	esi, eax
 	not	esi
 	test	sil, 6
-	jne	.LBB116_4
+	jne	.LBB120_4
 # %bb.2:
 	xor	r15d, r15d
 	mov	eax, 7
@@ -5678,7 +6492,7 @@ _xt_simd_select4:                       # @_xt_simd_select4
 
 	#NO_APP
 	test	bl, 32
-	je	.LBB116_4
+	je	.LBB120_4
 # %bb.3:
 	not	ebx
 	and	ebx, -1073545216
@@ -5687,111 +6501,111 @@ _xt_simd_select4:                       # @_xt_simd_select4
 	or	esi, ebx
 	sete	r15b
 	inc	r15d
-.LBB116_4:
+.LBB120_4:
 	lea	rdi, [rip + .L.str]
 	call	getenv@PLT
 	test	rax, rax
-	je	.LBB116_27
+	je	.LBB120_27
 # %bb.5:
 	movzx	ecx, byte ptr [rax]
 	test	cl, cl
-	je	.LBB116_6
+	je	.LBB120_6
 # %bb.7:
 	lea	rsi, [rax + 1]
 	lea	rdx, [rip + .L.str.1]
 	mov	edi, ecx
 	.p2align	4, 0x90
-.LBB116_8:                              # =>This Inner Loop Header: Depth=1
+.LBB120_8:                              # =>This Inner Loop Header: Depth=1
 	cmp	dil, byte ptr [rdx]
-	jne	.LBB116_10
-# %bb.9:                                #   in Loop: Header=BB116_8 Depth=1
+	jne	.LBB120_10
+# %bb.9:                                #   in Loop: Header=BB120_8 Depth=1
 	inc	rdx
 	movzx	edi, byte ptr [rsi]
 	inc	rsi
 	test	dil, dil
-	jne	.LBB116_8
-	jmp	.LBB116_10
-.LBB116_6:
+	jne	.LBB120_8
+	jmp	.LBB120_10
+.LBB120_6:
 	lea	rdx, [rip + .L.str.1]
 	mov	edi, ecx
-.LBB116_10:
+.LBB120_10:
 	xor	esi, esi
 	cmp	dil, byte ptr [rdx]
 	cmovne	esi, r15d
-	je	.LBB116_28
+	je	.LBB120_28
 # %bb.11:
 	test	cl, cl
-	je	.LBB116_12
+	je	.LBB120_12
 # %bb.13:
 	lea	rdi, [rax + 1]
 	lea	rdx, [rip + .L.str.2]
 	mov	esi, ecx
 	.p2align	4, 0x90
-.LBB116_14:                             # =>This Inner Loop Header: Depth=1
+.LBB120_14:                             # =>This Inner Loop Header: Depth=1
 	cmp	sil, byte ptr [rdx]
-	jne	.LBB116_16
-# %bb.15:                               #   in Loop: Header=BB116_14 Depth=1
+	jne	.LBB120_16
+# %bb.15:                               #   in Loop: Header=BB120_14 Depth=1
 	inc	rdx
 	movzx	esi, byte ptr [rdi]
 	inc	rdi
 	test	sil, sil
-	jne	.LBB116_14
-.LBB116_16:
+	jne	.LBB120_14
+.LBB120_16:
 	cmp	sil, byte ptr [rdx]
-	jne	.LBB116_19
-.LBB116_17:
+	jne	.LBB120_19
+.LBB120_17:
 	mov	esi, 1
 	test	r15d, r15d
-	jne	.LBB116_28
+	jne	.LBB120_28
 # %bb.18:
 	lea	rsi, [rip + xt_simd_pick.msg]
 	mov	edx, 66
 	mov	edi, 2
 	call	write@PLT
 	xor	esi, esi
-	jmp	.LBB116_28
-.LBB116_12:
+	jmp	.LBB120_28
+.LBB120_12:
 	lea	rdx, [rip + .L.str.2]
 	mov	esi, ecx
 	cmp	sil, byte ptr [rdx]
-	je	.LBB116_17
-.LBB116_19:
+	je	.LBB120_17
+.LBB120_19:
 	test	cl, cl
-	je	.LBB116_20
+	je	.LBB120_20
 # %bb.21:
 	inc	rax
 	lea	rdx, [rip + .L.str.3]
 	.p2align	4, 0x90
-.LBB116_22:                             # =>This Inner Loop Header: Depth=1
+.LBB120_22:                             # =>This Inner Loop Header: Depth=1
 	cmp	cl, byte ptr [rdx]
-	jne	.LBB116_24
-# %bb.23:                               #   in Loop: Header=BB116_22 Depth=1
+	jne	.LBB120_24
+# %bb.23:                               #   in Loop: Header=BB120_22 Depth=1
 	inc	rdx
 	movzx	ecx, byte ptr [rax]
 	inc	rax
 	test	cl, cl
-	jne	.LBB116_22
-	jmp	.LBB116_24
-.LBB116_20:
+	jne	.LBB120_22
+	jmp	.LBB120_24
+.LBB120_20:
 	lea	rdx, [rip + .L.str.3]
-.LBB116_24:
+.LBB120_24:
 	cmp	r15d, 1
-	ja	.LBB116_27
+	ja	.LBB120_27
 # %bb.25:
 	cmp	cl, byte ptr [rdx]
-	jne	.LBB116_27
+	jne	.LBB120_27
 # %bb.26:
 	lea	rsi, [rip + xt_simd_pick.msg.4]
 	mov	edx, 82
 	mov	edi, 2
 	call	write@PLT
-.LBB116_27:
+.LBB120_27:
 	mov	esi, r15d
-.LBB116_28:
+.LBB120_28:
 	mov	rax, qword ptr [rip + _xt_simd_level@GOTPCREL]
 	mov	dword ptr [rax], esi
 	test	ebp, ebp
-	je	.LBB116_31
+	je	.LBB120_31
 # %bb.29:
 	mov	eax, ebp
 	mov	ecx, esi
@@ -5799,7 +6613,7 @@ _xt_simd_select4:                       # @_xt_simd_select4
 	shl	rax, 2
 	xor	edx, edx
 	.p2align	4, 0x90
-.LBB116_30:                             # =>This Inner Loop Header: Depth=1
+.LBB120_30:                             # =>This Inner Loop Header: Depth=1
 	mov	esi, edx
 	mov	rsi, qword ptr [r14 + 8*rsi]
 	lea	edi, [rcx + rdx]
@@ -5807,16 +6621,16 @@ _xt_simd_select4:                       # @_xt_simd_select4
 	mov	qword ptr [rsi], rdi
 	add	rdx, 4
 	cmp	rax, rdx
-	jne	.LBB116_30
-.LBB116_31:
+	jne	.LBB120_30
+.LBB120_31:
 	add	rsp, 8
 	pop	rbx
 	pop	r14
 	pop	r15
 	pop	rbp
 	ret
-.Lfunc_end116:
-	.size	_xt_simd_select4, .Lfunc_end116-_xt_simd_select4
+.Lfunc_end120:
+	.size	_xt_simd_select4, .Lfunc_end120-_xt_simd_select4
                                         # -- End function
 	.globl	_xtc_sinit_run                  # -- Begin function _xtc_sinit_run
 	.p2align	4, 0x90
@@ -5824,7 +6638,7 @@ _xt_simd_select4:                       # @_xt_simd_select4
 _xtc_sinit_run:                         # @_xtc_sinit_run
 # %bb.0:
 	test	rdi, rdi
-	je	.LBB117_36
+	je	.LBB121_36
 # %bb.1:
 	push	rbp
 	push	r15
@@ -5839,55 +6653,55 @@ _xtc_sinit_run:                         # @_xtc_sinit_run
 	mov	r12, qword ptr [rip + _xt_threads_active@GOTPCREL]
 	lea	r13, [rip + xt_sinit_flag]
 	lea	rbp, [rip + xt_sinit_owner]
-	jmp	.LBB117_2
+	jmp	.LBB121_2
 	.p2align	4, 0x90
-.LBB117_14:                             #   in Loop: Header=BB117_2 Depth=1
+.LBB121_14:                             #   in Loop: Header=BB121_2 Depth=1
 	call	sched_yield@PLT
 	xor	eax, eax
-.LBB117_21:                             #   in Loop: Header=BB117_2 Depth=1
+.LBB121_21:                             #   in Loop: Header=BB121_2 Depth=1
 	test	eax, eax
-	jne	.LBB117_22
-.LBB117_2:                              # =>This Loop Header: Depth=1
-                                        #     Child Loop BB117_3 Depth 2
-                                        #       Child Loop BB117_4 Depth 3
-                                        #     Child Loop BB117_9 Depth 2
+	jne	.LBB121_22
+.LBB121_2:                              # =>This Loop Header: Depth=1
+                                        #     Child Loop BB121_3 Depth 2
+                                        #       Child Loop BB121_4 Depth 3
+                                        #     Child Loop BB121_9 Depth 2
 	cmp	dword ptr [r12], 0
-	je	.LBB117_5
+	je	.LBB121_5
 	.p2align	4, 0x90
-.LBB117_3:                              #   Parent Loop BB117_2 Depth=1
+.LBB121_3:                              #   Parent Loop BB121_2 Depth=1
                                         # =>  This Loop Header: Depth=2
-                                        #       Child Loop BB117_4 Depth 3
+                                        #       Child Loop BB121_4 Depth 3
 	mov	eax, 1
 	xchg	dword ptr [rip + xt_rt_spin], eax
 	test	eax, eax
-	je	.LBB117_5
-.LBB117_4:                              #   Parent Loop BB117_2 Depth=1
-                                        #     Parent Loop BB117_3 Depth=2
+	je	.LBB121_5
+.LBB121_4:                              #   Parent Loop BB121_2 Depth=1
+                                        #     Parent Loop BB121_3 Depth=2
                                         # =>    This Inner Loop Header: Depth=3
 	mov	eax, dword ptr [rip + xt_rt_spin]
 	test	eax, eax
-	jne	.LBB117_4
-	jmp	.LBB117_3
+	jne	.LBB121_4
+	jmp	.LBB121_3
 	.p2align	4, 0x90
-.LBB117_5:                              #   in Loop: Header=BB117_2 Depth=1
+.LBB121_5:                              #   in Loop: Header=BB121_2 Depth=1
 	movzx	eax, byte ptr [rbx]
 	test	eax, eax
-	je	.LBB117_15
-# %bb.6:                                #   in Loop: Header=BB117_2 Depth=1
+	je	.LBB121_15
+# %bb.6:                                #   in Loop: Header=BB121_2 Depth=1
 	cmp	eax, 2
-	jne	.LBB117_7
-.LBB117_18:                             #   in Loop: Header=BB117_2 Depth=1
+	jne	.LBB121_7
+.LBB121_18:                             #   in Loop: Header=BB121_2 Depth=1
 	mov	eax, 1
 	cmp	dword ptr [r12], 0
-	jne	.LBB117_20
-	jmp	.LBB117_21
+	jne	.LBB121_20
+	jmp	.LBB121_21
 	.p2align	4, 0x90
-.LBB117_15:                             #   in Loop: Header=BB117_2 Depth=1
+.LBB121_15:                             #   in Loop: Header=BB121_2 Depth=1
 	mov	byte ptr [rbx], 1
 	movsxd	rax, dword ptr [rip + xt_sinit_n]
 	cmp	rax, 31
-	jg	.LBB117_17
-# %bb.16:                               #   in Loop: Header=BB117_2 Depth=1
+	jg	.LBB121_17
+# %bb.16:                               #   in Loop: Header=BB121_2 Depth=1
 	mov	qword ptr [r13 + 8*rax], rbx
 	call	pthread_self@PLT
 	mov	rcx, rax
@@ -5898,20 +6712,20 @@ _xtc_sinit_run:                         # @_xtc_sinit_run
 	mov	dword ptr [rbp + 4*rax], ecx
 	inc	eax
 	mov	dword ptr [rip + xt_sinit_n], eax
-.LBB117_17:                             #   in Loop: Header=BB117_2 Depth=1
+.LBB121_17:                             #   in Loop: Header=BB121_2 Depth=1
 	mov	eax, 2
 	cmp	dword ptr [r12], 0
-	je	.LBB117_21
-.LBB117_20:                             #   in Loop: Header=BB117_2 Depth=1
+	je	.LBB121_21
+.LBB121_20:                             #   in Loop: Header=BB121_2 Depth=1
 	mov	dword ptr [rip + xt_rt_spin], 0
-	jmp	.LBB117_21
+	jmp	.LBB121_21
 	.p2align	4, 0x90
-.LBB117_7:                              #   in Loop: Header=BB117_2 Depth=1
+.LBB121_7:                              #   in Loop: Header=BB121_2 Depth=1
 	call	pthread_self@PLT
 	movsxd	rcx, dword ptr [rip + xt_sinit_n]
 	test	rcx, rcx
-	jle	.LBB117_12
-# %bb.8:                                #   in Loop: Header=BB117_2 Depth=1
+	jle	.LBB121_12
+# %bb.8:                                #   in Loop: Header=BB121_2 Depth=1
 	mov	rdx, rax
 	shr	rdx, 4
 	shr	rax, 32
@@ -5919,76 +6733,76 @@ _xtc_sinit_run:                         # @_xtc_sinit_run
 	shl	rcx, 3
 	xor	eax, eax
 	mov	rsi, rbp
-	jmp	.LBB117_9
+	jmp	.LBB121_9
 	.p2align	4, 0x90
-.LBB117_11:                             #   in Loop: Header=BB117_9 Depth=2
+.LBB121_11:                             #   in Loop: Header=BB121_9 Depth=2
 	add	rsi, 4
 	add	rax, 8
 	cmp	rcx, rax
-	je	.LBB117_12
-.LBB117_9:                              #   Parent Loop BB117_2 Depth=1
+	je	.LBB121_12
+.LBB121_9:                              #   Parent Loop BB121_2 Depth=1
                                         # =>  This Inner Loop Header: Depth=2
 	cmp	qword ptr [rax + r13], rbx
-	jne	.LBB117_11
-# %bb.10:                               #   in Loop: Header=BB117_9 Depth=2
+	jne	.LBB121_11
+# %bb.10:                               #   in Loop: Header=BB121_9 Depth=2
 	cmp	dword ptr [rsi], edx
-	jne	.LBB117_11
-	jmp	.LBB117_18
+	jne	.LBB121_11
+	jmp	.LBB121_18
 	.p2align	4, 0x90
-.LBB117_12:                             #   in Loop: Header=BB117_2 Depth=1
+.LBB121_12:                             #   in Loop: Header=BB121_2 Depth=1
 	cmp	dword ptr [r12], 0
-	je	.LBB117_14
-# %bb.13:                               #   in Loop: Header=BB117_2 Depth=1
+	je	.LBB121_14
+# %bb.13:                               #   in Loop: Header=BB121_2 Depth=1
 	mov	dword ptr [rip + xt_rt_spin], 0
-	jmp	.LBB117_14
-.LBB117_22:
+	jmp	.LBB121_14
+.LBB121_22:
 	cmp	eax, 1
-	je	.LBB117_35
+	je	.LBB121_35
 # %bb.23:
 	test	r14, r14
-	je	.LBB117_25
+	je	.LBB121_25
 # %bb.24:
 	mov	rdi, r15
 	call	r14
-.LBB117_25:
+.LBB121_25:
 	cmp	dword ptr [r12], 0
-	je	.LBB117_28
+	je	.LBB121_28
 	.p2align	4, 0x90
-.LBB117_26:                             # =>This Loop Header: Depth=1
-                                        #     Child Loop BB117_27 Depth 2
+.LBB121_26:                             # =>This Loop Header: Depth=1
+                                        #     Child Loop BB121_27 Depth 2
 	mov	eax, 1
 	xchg	dword ptr [rip + xt_rt_spin], eax
 	test	eax, eax
-	je	.LBB117_28
-.LBB117_27:                             #   Parent Loop BB117_26 Depth=1
+	je	.LBB121_28
+.LBB121_27:                             #   Parent Loop BB121_26 Depth=1
                                         # =>  This Inner Loop Header: Depth=2
 	mov	eax, dword ptr [rip + xt_rt_spin]
 	test	eax, eax
-	jne	.LBB117_27
-	jmp	.LBB117_26
-.LBB117_28:
+	jne	.LBB121_27
+	jmp	.LBB121_26
+.LBB121_28:
 	mov	byte ptr [rbx], 2
 	movsxd	rax, dword ptr [rip + xt_sinit_n]
 	test	rax, rax
-	jle	.LBB117_33
+	jle	.LBB121_33
 # %bb.29:
 	lea	rdx, [4*rax]
 	xor	ecx, ecx
 	.p2align	4, 0x90
-.LBB117_31:                             # =>This Inner Loop Header: Depth=1
+.LBB121_31:                             # =>This Inner Loop Header: Depth=1
 	cmp	qword ptr [r13], rbx
-	je	.LBB117_32
-# %bb.30:                               #   in Loop: Header=BB117_31 Depth=1
+	je	.LBB121_32
+# %bb.30:                               #   in Loop: Header=BB121_31 Depth=1
 	add	rcx, 4
 	add	r13, 8
 	cmp	rdx, rcx
-	jne	.LBB117_31
-.LBB117_33:
+	jne	.LBB121_31
+.LBB121_33:
 	cmp	dword ptr [r12], 0
-	je	.LBB117_35
-.LBB117_34:
+	je	.LBB121_35
+.LBB121_34:
 	mov	dword ptr [rip + xt_rt_spin], 0
-.LBB117_35:
+.LBB121_35:
 	add	rsp, 8
 	pop	rbx
 	pop	r12
@@ -5996,9 +6810,9 @@ _xtc_sinit_run:                         # @_xtc_sinit_run
 	pop	r14
 	pop	r15
 	pop	rbp
-.LBB117_36:
+.LBB121_36:
 	ret
-.LBB117_32:
+.LBB121_32:
 	lea	edx, [rax - 1]
 	mov	dword ptr [rip + xt_sinit_n], edx
 	lea	rdx, [rip + xt_sinit_flag]
@@ -6008,10 +6822,10 @@ _xtc_sinit_run:                         # @_xtc_sinit_run
 	mov	eax, dword ptr [rdx + 4*rax - 4]
 	mov	dword ptr [rcx + rdx], eax
 	cmp	dword ptr [r12], 0
-	jne	.LBB117_34
-	jmp	.LBB117_35
-.Lfunc_end117:
-	.size	_xtc_sinit_run, .Lfunc_end117-_xtc_sinit_run
+	jne	.LBB121_34
+	jmp	.LBB121_35
+.Lfunc_end121:
+	.size	_xtc_sinit_run, .Lfunc_end121-_xtc_sinit_run
                                         # -- End function
 	.globl	_xt_thread_exiting              # -- Begin function _xt_thread_exiting
 	.p2align	4, 0x90
@@ -6019,8 +6833,8 @@ _xtc_sinit_run:                         # @_xtc_sinit_run
 _xt_thread_exiting:                     # @_xt_thread_exiting
 # %bb.0:
 	ret
-.Lfunc_end118:
-	.size	_xt_thread_exiting, .Lfunc_end118-_xt_thread_exiting
+.Lfunc_end122:
+	.size	_xt_thread_exiting, .Lfunc_end122-_xt_thread_exiting
                                         # -- End function
 	.globl	_xt_div_zero                    # -- Begin function _xt_div_zero
 	.p2align	4, 0x90
@@ -6033,10 +6847,10 @@ _xt_div_zero:                           # @_xt_div_zero
 	mov	rbx, rdi
 	mov	r14, -1
 	.p2align	4, 0x90
-.LBB119_1:                              # =>This Inner Loop Header: Depth=1
+.LBB123_1:                              # =>This Inner Loop Header: Depth=1
 	cmp	byte ptr [rbx + r14 + 1], 0
 	lea	r14, [r14 + 1]
-	jne	.LBB119_1
+	jne	.LBB123_1
 # %bb.2:
 	lea	rsi, [rip + _xt_div_zero.head]
 	mov	edx, 5
@@ -6055,8 +6869,8 @@ _xt_div_zero:                           # @_xt_div_zero
 	pop	rbx
 	pop	r14
 	jmp	_xt_exit@PLT                    # TAILCALL
-.Lfunc_end119:
-	.size	_xt_div_zero, .Lfunc_end119-_xt_div_zero
+.Lfunc_end123:
+	.size	_xt_div_zero, .Lfunc_end123-_xt_div_zero
                                         # -- End function
 	.p2align	4, 0x90                         # -- Begin function xt_simd_fault
 	.type	xt_simd_fault,@function
@@ -6069,31 +6883,31 @@ xt_simd_fault:                          # @xt_simd_fault
 	mov	rax, qword ptr [rsi + 16]
 	mov	r14, qword ptr [rip + _xt_threads_active@GOTPCREL]
 	cmp	dword ptr [r14], 0
-	je	.LBB120_3
+	je	.LBB124_3
 	.p2align	4, 0x90
-.LBB120_1:                              # =>This Loop Header: Depth=1
-                                        #     Child Loop BB120_2 Depth 2
+.LBB124_1:                              # =>This Loop Header: Depth=1
+                                        #     Child Loop BB124_2 Depth 2
 	mov	ecx, 1
 	xchg	dword ptr [rip + xt_rt_spin], ecx
 	test	ecx, ecx
-	je	.LBB120_3
-.LBB120_2:                              #   Parent Loop BB120_1 Depth=1
+	je	.LBB124_3
+.LBB124_2:                              #   Parent Loop BB124_1 Depth=1
                                         # =>  This Inner Loop Header: Depth=2
 	mov	ecx, dword ptr [rip + xt_rt_spin]
 	test	ecx, ecx
-	jne	.LBB120_2
-	jmp	.LBB120_1
-.LBB120_3:
+	jne	.LBB124_2
+	jmp	.LBB124_1
+.LBB124_3:
 	mov	rdx, qword ptr [rip + xt_simd_n]
 	xor	r15d, r15d
 	test	rdx, rdx
-	je	.LBB120_4
+	je	.LBB124_4
 # %bb.5:
 	mov	rsi, qword ptr [rip + xt_simd_tab]
 	xor	ecx, ecx
 	movabs	rdi, 2305843009213693950
 	.p2align	4, 0x90
-.LBB120_6:                              # =>This Inner Loop Header: Depth=1
+.LBB124_6:                              # =>This Inner Loop Header: Depth=1
 	lea	r8, [rdx + rcx]
 	mov	r9, r8
 	shr	r9
@@ -6103,30 +6917,30 @@ xt_simd_fault:                          # @xt_simd_fault
 	cmova	rdx, r9
 	cmovbe	rcx, r8
 	cmp	rcx, rdx
-	jb	.LBB120_6
+	jb	.LBB124_6
 # %bb.7:
 	test	rcx, rcx
-	jne	.LBB120_8
-	jmp	.LBB120_14
-.LBB120_4:
+	jne	.LBB124_8
+	jmp	.LBB124_14
+.LBB124_4:
 	xor	ecx, ecx
 	test	rcx, rcx
-	je	.LBB120_14
-.LBB120_8:
+	je	.LBB124_14
+.LBB124_8:
 	mov	rdx, qword ptr [rip + xt_simd_tab]
 	lea	rsi, [2*rcx - 2]
 	cmp	qword ptr [rdx + 8*rsi + 8], rax
-	jbe	.LBB120_9
+	jbe	.LBB124_9
 # %bb.10:
 	lea	rax, [rcx - 1]
 	mov	rdi, qword ptr [rip + xt_simd_flag]
 	movzx	r8d, byte ptr [rdi + rax]
 	test	r8b, 2
-	jne	.LBB120_11
+	jne	.LBB124_11
 # %bb.12:
 	mov	r15d, 1
 	test	r8b, 1
-	je	.LBB120_14
+	je	.LBB124_14
 # %bb.13:
 	lea	rcx, [2*rcx - 1]
 	and	r8b, -4
@@ -6138,42 +6952,42 @@ xt_simd_fault:                          # @xt_simd_fault
 	and	rsi, -16384
 	mov	edx, 3
 	call	mprotect@PLT
-.LBB120_14:
+.LBB124_14:
 	xor	esi, esi
 	cmp	dword ptr [r14], 0
-	jne	.LBB120_16
-	jmp	.LBB120_17
-.LBB120_9:
+	jne	.LBB124_16
+	jmp	.LBB124_17
+.LBB124_9:
 	xor	esi, esi
 	xor	r15d, r15d
 	cmp	dword ptr [r14], 0
-	je	.LBB120_17
-.LBB120_16:
+	je	.LBB124_17
+.LBB124_16:
 	mov	dword ptr [rip + xt_rt_spin], 0
-.LBB120_17:
+.LBB124_17:
 	test	rsi, rsi
-	je	.LBB120_21
+	je	.LBB124_21
 # %bb.18:
 	mov	rax, qword ptr [rip + xt_simd_hook_code]
 	test	rax, rax
-	je	.LBB120_20
+	je	.LBB124_20
 # %bb.19:
 	mov	rdi, qword ptr [rip + xt_simd_hook_recv]
 	xor	edx, edx
 	call	rax
 	test	eax, eax
-	jne	.LBB120_21
-.LBB120_20:
+	jne	.LBB124_21
+.LBB124_20:
 	xor	r15d, r15d
-.LBB120_21:
+.LBB124_21:
 	test	r15d, r15d
-	je	.LBB120_23
+	je	.LBB124_23
 # %bb.22:
 	pop	rbx
 	pop	r14
 	pop	r15
 	ret
-.LBB120_23:
+.LBB124_23:
 	movsxd	rsi, ebx
 	xor	eax, eax
 	cmp	esi, 11
@@ -6189,14 +7003,14 @@ xt_simd_fault:                          # @xt_simd_fault
 	pop	r14
 	pop	r15
 	jmp	syscall@PLT                     # TAILCALL
-.LBB120_11:
+.LBB124_11:
 	mov	rsi, qword ptr [rdx + 8*rsi]
 	mov	r15d, 1
 	cmp	dword ptr [r14], 0
-	jne	.LBB120_16
-	jmp	.LBB120_17
-.Lfunc_end120:
-	.size	xt_simd_fault, .Lfunc_end120-xt_simd_fault
+	jne	.LBB124_16
+	jmp	.LBB124_17
+.Lfunc_end124:
+	.size	xt_simd_fault, .Lfunc_end124-xt_simd_fault
                                         # -- End function
 	.p2align	4, 0x90                         # -- Begin function xt_wtab_put
 	.type	xt_wtab_put,@function
@@ -6213,7 +7027,7 @@ xt_wtab_put:                            # @xt_wtab_put
 	lea	rax, [2*rax + 2]
 	mov	r12, qword ptr [rip + xt_wtab_cap]
 	cmp	rax, r12
-	jbe	.LBB121_19
+	jbe	.LBB125_19
 # %bb.1:
 	mov	r15, qword ptr [rip + xt_wtab]
 	lea	rcx, [r12 + r12]
@@ -6223,11 +7037,11 @@ xt_wtab_put:                            # @xt_wtab_put
 	mov	rcx, qword ptr [rip + xt_wtab_n]
 	add	rcx, rcx
 	.p2align	4, 0x90
-.LBB121_2:                              # =>This Inner Loop Header: Depth=1
+.LBB125_2:                              # =>This Inner Loop Header: Depth=1
 	mov	rdi, rax
 	add	rax, rax
 	cmp	rcx, rdi
-	jae	.LBB121_2
+	jae	.LBB125_2
 # %bb.3:
 	mov	qword ptr [rip + xt_wtab_cap], rdi
 	shl	rdi, 4
@@ -6236,62 +7050,62 @@ xt_wtab_put:                            # @xt_wtab_put
 	mov	qword ptr [rip + xt_wtab_n], 0
 	mov	qword ptr [rip + xt_wtab_used], 0
 	test	r12, r12
-	je	.LBB121_8
+	je	.LBB125_8
 # %bb.4:
 	lea	r13, [r15 + 8]
-	jmp	.LBB121_5
+	jmp	.LBB125_5
 	.p2align	4, 0x90
-.LBB121_7:                              #   in Loop: Header=BB121_5 Depth=1
+.LBB125_7:                              #   in Loop: Header=BB125_5 Depth=1
 	add	r13, 16
 	dec	r12
-	je	.LBB121_8
-.LBB121_5:                              # =>This Inner Loop Header: Depth=1
+	je	.LBB125_8
+.LBB125_5:                              # =>This Inner Loop Header: Depth=1
 	mov	rdi, qword ptr [r13 - 8]
 	cmp	rdi, 2
-	jb	.LBB121_7
-# %bb.6:                                #   in Loop: Header=BB121_5 Depth=1
+	jb	.LBB125_7
+# %bb.6:                                #   in Loop: Header=BB125_5 Depth=1
 	mov	rsi, qword ptr [r13]
 	call	xt_wtab_put
-	jmp	.LBB121_7
-.LBB121_8:
+	jmp	.LBB125_7
+.LBB125_8:
 	test	r15, r15
-	je	.LBB121_19
+	je	.LBB125_19
 # %bb.9:
 	mov	rax, qword ptr [r15 - 8]
 	add	r15, -8
 	cmp	rax, 64
-	jae	.LBB121_10
+	jae	.LBB125_10
 # %bb.11:
 	mov	rcx, qword ptr [rip + _xt_threads_active@GOTPCREL]
 	cmp	dword ptr [rcx], 0
-	je	.LBB121_14
+	je	.LBB125_14
 	.p2align	4, 0x90
-.LBB121_12:                             # =>This Loop Header: Depth=1
-                                        #     Child Loop BB121_13 Depth 2
+.LBB125_12:                             # =>This Loop Header: Depth=1
+                                        #     Child Loop BB125_13 Depth 2
 	mov	edx, 1
 	xchg	dword ptr [rip + xt_alloc_spin], edx
 	test	edx, edx
-	je	.LBB121_14
-.LBB121_13:                             #   Parent Loop BB121_12 Depth=1
+	je	.LBB125_14
+.LBB125_13:                             #   Parent Loop BB125_12 Depth=1
                                         # =>  This Inner Loop Header: Depth=2
 	mov	edx, dword ptr [rip + xt_alloc_spin]
 	test	edx, edx
-	jne	.LBB121_13
-	jmp	.LBB121_12
-.LBB121_14:
+	jne	.LBB125_13
+	jmp	.LBB125_12
+.LBB125_14:
 	lea	rdx, [rip + xt_cache_n]
 	mov	esi, dword ptr [rdx + 4*rax]
 	cmp	esi, 64
-	jb	.LBB121_17
+	jb	.LBB125_17
 # %bb.15:
 	cmp	dword ptr [rcx], 0
-	je	.LBB121_10
+	je	.LBB125_10
 # %bb.16:
 	mov	dword ptr [rip + xt_alloc_spin], 0
-.LBB121_10:
+.LBB125_10:
 	mov	rdi, r15
 	call	free@PLT
-.LBB121_19:
+.LBB125_19:
 	mov	rax, r14
 	shr	rax, 3
 	mov	rcx, r14
@@ -6306,21 +7120,21 @@ xt_wtab_put:                            # @xt_wtab_put
 	dec	rsi
 	mov	rax, qword ptr [rip + xt_wtab]
 	.p2align	4, 0x90
-.LBB121_20:                             # =>This Inner Loop Header: Depth=1
+.LBB125_20:                             # =>This Inner Loop Header: Depth=1
 	and	rcx, rsi
 	mov	rdx, rcx
 	shl	rdx, 4
 	mov	rdi, qword ptr [rax + rdx]
 	inc	rcx
 	cmp	rdi, 1
-	ja	.LBB121_20
+	ja	.LBB125_20
 # %bb.21:
 	lea	rcx, [rax + rdx]
 	test	rdi, rdi
-	jne	.LBB121_23
+	jne	.LBB125_23
 # %bb.22:
 	inc	qword ptr [rip + xt_wtab_used]
-.LBB121_23:
+.LBB125_23:
 	mov	qword ptr [rcx], r14
 	mov	qword ptr [rax + rdx + 8], rbx
 	inc	qword ptr [rip + xt_wtab_n]
@@ -6330,7 +7144,7 @@ xt_wtab_put:                            # @xt_wtab_put
 	pop	r14
 	pop	r15
 	ret
-.LBB121_17:
+.LBB125_17:
 	lea	rdi, [rip + xt_cache]
 	mov	r8, qword ptr [rdi + 8*rax]
 	mov	qword ptr [r15], r8
@@ -6338,12 +7152,12 @@ xt_wtab_put:                            # @xt_wtab_put
 	inc	esi
 	mov	dword ptr [rdx + 4*rax], esi
 	cmp	dword ptr [rcx], 0
-	je	.LBB121_19
+	je	.LBB125_19
 # %bb.18:
 	mov	dword ptr [rip + xt_alloc_spin], 0
-	jmp	.LBB121_19
-.Lfunc_end121:
-	.size	xt_wtab_put, .Lfunc_end121-xt_wtab_put
+	jmp	.LBB125_19
+.Lfunc_end125:
+	.size	xt_wtab_put, .Lfunc_end125-xt_wtab_put
                                         # -- End function
 	.type	xt_empty,@object                # @xt_empty
 	.section	.rodata,"a",@progbits
@@ -6388,6 +7202,12 @@ __xt_stack_fail.msg:
 	.type	xt_btab,@object                 # @xt_btab
 	.local	xt_btab
 	.comm	xt_btab,8,8
+	.type	_xtc_alloc_classarray.msg,@object # @_xtc_alloc_classarray.msg
+	.p2align	4, 0x0
+_xtc_alloc_classarray.msg:
+	.asciz	"xcc: cannot reserve the class-array arena\n"
+	.size	_xtc_alloc_classarray.msg, 43
+
 	.type	xt_wtab_n,@object               # @xt_wtab_n
 	.local	xt_wtab_n
 	.comm	xt_wtab_n,8,8
@@ -6465,6 +7285,21 @@ xt_size_check.msg:
 	.type	xt_simd_old,@object             # @xt_simd_old
 	.local	xt_simd_old
 	.comm	xt_simd_old,64,16
+	.type	xt_afree,@object                # @xt_afree
+	.local	xt_afree
+	.comm	xt_afree,64,16
+	.type	xt_amap,@object                 # @xt_amap
+	.local	xt_amap
+	.comm	xt_amap,8,8
+	.type	xt_arena,@object                # @xt_arena
+	.local	xt_arena
+	.comm	xt_arena,8,8
+	.type	xt_aruns,@object                # @xt_aruns
+	.local	xt_aruns
+	.comm	xt_aruns,8,8
+	.type	xt_atop,@object                 # @xt_atop
+	.local	xt_atop
+	.comm	xt_atop,8,8
 	.type	xt_wcell_free,@object           # @xt_wcell_free
 	.local	xt_wcell_free
 	.comm	xt_wcell_free,8,8
@@ -6523,6 +7358,7 @@ xt_simd_pick.msg.4:
 	.addrsig_sym xt_empty
 	.addrsig_sym __xt_stack_fail.msg
 	.addrsig_sym xt_btab
+	.addrsig_sym _xtc_alloc_classarray.msg
 	.addrsig_sym xt_rt_spin
 	.addrsig_sym xt_alloc_spin
 	.addrsig_sym _xt_div_zero.head

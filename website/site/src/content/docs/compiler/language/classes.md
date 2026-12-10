@@ -140,12 +140,22 @@ last reference to it or to any part goes. This works at any depth
 Each instance held by value inside a class takes 8 bytes more than the
 instance itself: the header that points it at its owner.
 
+An element of an array of instances made with `new` can be held the same way
+on arm64 and on x86-64 Linux: `Cell* c = &cells[3];` keeps the whole array
+alive, and its elements' `dealloc()` runs when the last reference to the array
+or to any element goes. Element 0's address is the array's own. A cast of the
+reference to a raw pointer or an integer gives the element's plain address.
+This is not available yet on the other targets, with `-static` on x86-64
+Linux, or under `-fbounds-check`. There `&cells[i]` is refused with a message
+that says so.
+
 A strong pointer cannot hold the address of:
 
 - an instance inside a `struct` (`&s.part`): a struct has no count;
 - an instance inside a by-value parameter (`&param.part`): the parameter
   cannot move to the heap;
-- an element of an array of instances (`&arr[i]`).
+- an element of a local or global array of instances (`&arr[i]`), or of a
+  heap array where that is not available yet (above).
 
 Copy the member or the element out (`Part c = s.part;`), copy the parameter
 into a local, or allocate the instance with `new`.
