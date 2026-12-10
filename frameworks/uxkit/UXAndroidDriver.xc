@@ -48,6 +48,7 @@
 // The shim (libUXAndroid.c).  Primitive signatures only — no jobject crosses into xtc.
 i32 ux_and_boot(i32* w, i32* h);
 void ux_and_appearance_watch(pointer fn);
+void ux_and_set_app_appearance(i32 mode);
 i32 ux_and_appearance_is_dark(void);
 i32 ux_and_languages(u8* out, i32 cap);
 i32 ux_and_alert(i32 icon, u8* lines, u8* buttons, i32 defBtn);
@@ -747,6 +748,10 @@ class UXAndroidDriver : Object<UXViewDriver>
     bool appearanceIsDark(void)
         {
         return ux_and_appearance_is_dark() != (i32)0;
+        }
+    void appearanceSet(i32 mode)
+        {
+        ux_and_set_app_appearance(mode);
         }
     bool boot(i32* screenW, i32* screenH)
         {

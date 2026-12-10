@@ -92,6 +92,31 @@ class UXApplication : UXResponder
         {
         return uxIsDarkAppearance();
         }
+    // The app's own appearance, as a Settings choice sets it: 0 the system's (the default), 1 light,
+    // 2 dark.  The native controls and window frames follow where the platform lets them (AppKit,
+    // iOS, GTK, Android 12 on, Win32's title bars), uxIsDarkAppearance answers it, and
+    // UXAppearanceDidChangeNotification is posted if the look changes.
+    void setAppearance(i32 mode)
+        {
+        if (mode < (i32)0 || mode > (i32)2)
+            {
+            mode = (i32)0;
+            }
+        gUXAppearanceMode = mode;
+        callback f void(i32 mode) = &gDriver.appearanceSet;
+        if (gDriver != (UXViewDriver*)0)
+            {
+            if (f)
+                {
+                f(mode);
+                }
+            }
+        self.appearanceChanged();
+        }
+    i32 appearance(void)
+        {
+        return gUXAppearanceMode;
+        }
     // The driver's word that the appearance may have changed: asked again, and when it has, the
     // notification is posted and every window redrawn.
     void appearanceChanged(void)

@@ -7308,11 +7308,16 @@ int ux_ak_appearance_is_dark(void)
     NSAppearanceName n = [[NSApp effectiveAppearance] bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
     return [n isEqualToString:NSAppearanceNameDarkAqua] ? 1 : 0;
     }
-/* For tests: this app's own appearance (0: the system's, 1: light, 2: dark), as NSApp.appearance sets
- * it; the system's setting is left alone. */
-void ux_ak_test_set_appearance(int mode)
+/* The app's own appearance (UXApplication.setAppearance: 0 the system's, 1 light, 2 dark), as
+ * NSApp.appearance; the system's setting is left alone.  KVO then tells the neutral layer. */
+void ux_ak_set_app_appearance(int mode)
     {
     NSApp.appearance = mode == 0 ? nil : [NSAppearance appearanceNamed:(mode == 2 ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
+    }
+/* For tests: the same, without the neutral layer's choice. */
+void ux_ak_test_set_appearance(int mode)
+    {
+    ux_ak_set_app_appearance(mode);
     }
 
 /* ── busy (UXApplication.beginBusy) ──────────────────────────────────────────

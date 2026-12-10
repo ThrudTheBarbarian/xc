@@ -249,6 +249,18 @@ void ux_gtk_appearance_watch(void* fn)
     if (g)
         g_signal_connect(g, "changed::color-scheme", G_CALLBACK(appearance_changed), NULL);
     }
+/* The app's own appearance (UXApplication.setAppearance): GtkSettings' prefer-dark for this process
+   (0 back to the desktop's own). */
+void ux_gtk_set_app_appearance(int mode)
+    {
+    GtkSettings* st = gtk_settings_get_default();
+    if (!st)
+        return;
+    if (mode == 0)
+        gtk_settings_reset_property(st, "gtk-application-prefer-dark-theme");
+    else
+        g_object_set(st, "gtk-application-prefer-dark-theme", mode == 2 ? TRUE : FALSE, NULL);
+    }
 /* For tests: GtkSettings' prefer-dark, as a desktop sets it (this process's settings only). */
 void ux_gtk_test_set_prefer_dark(int on)
     {

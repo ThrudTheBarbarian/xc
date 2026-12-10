@@ -11,6 +11,7 @@ extern void ux_ios_quit(i32 rc);
 extern void ux_ios_test_watchdog(i32 ms, i32 rc);
 extern void ux_ios_test_call_later(pointer fn, i32 ms);
 extern void ux_ios_test_set_appearance(i32 mode);
+extern i32 ux_ios_appearance_is_dark(void);
 
 i32 gFails = 0;
 UXWindow* gWin;
@@ -34,10 +35,19 @@ class Watcher : Object
         }
     }
 Watcher* gW;
+void afterSetDark(void);
 void afterLight(void)
     {
     ck((u8*)"light: isDarkAppearance is false", !gApp.isDarkAppearance());
     ck((u8*)"...and the notification said dark: false", gW.heard == (i32)2 && !gW.lastDark);
+    // the app's own choice (setAppearance): the window's style follows it
+    gApp.setAppearance((i32)2);
+    ux_ios_test_call_later((pointer)&afterSetDark, (i32)600);
+    }
+void afterSetDark(void)
+    {
+    ck((u8*)"setAppearance(2): the app is dark, and so is the window's own style", gApp.isDarkAppearance() && ux_ios_appearance_is_dark() != (i32)0);
+    gApp.setAppearance((i32)0);
     ux_ios_test_set_appearance((i32)0);
     Stdio.printf(gFails == (i32)0 ? "PASS: the appearance (iOS)\n" : "FAIL: %d\n", gFails);
     ux_ios_quit(gFails == (i32)0 ? (i32)0 : (i32)1);

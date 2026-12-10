@@ -70,6 +70,11 @@ void main(void)
     setLight((u32)1);
     SendMessageA(gW32Hwnds[w.handle], (u32)WM_SETTINGCHANGE, (pointer)0, (pointer)"ImmersiveColorSet");
     ck(!app.isDarkAppearance() && wt.heard == (i32)2 && !wt.lastDark, "back to 1: light again");
+    // the app's own choice: dark with the system light (setLight(1) above), and back
+    app.setAppearance((i32)2);
+    ck(app.isDarkAppearance() && wt.heard == (i32)3 && wt.lastDark, "setAppearance(2) with the system light: the app is dark, and told");
+    app.setAppearance((i32)0);
+    ck(!app.isDarkAppearance() && wt.heard == (i32)4, "setAppearance(0): the system's light again");
     if (had)
         {
         setLight(was);

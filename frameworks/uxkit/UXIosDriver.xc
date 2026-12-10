@@ -770,6 +770,7 @@ class UXIosFileSink : UXFileSink
     }
 
 void ux_ios_appearance_watch(pointer fn);
+void ux_ios_set_app_appearance(i32 mode);
 i32 ux_ios_appearance_is_dark(void);
 
 class UXIosDriver : Object<UXViewDriver>
@@ -783,6 +784,10 @@ class UXIosDriver : Object<UXViewDriver>
     bool appearanceIsDark(void)
         {
         return ux_ios_appearance_is_dark() != (i32)0;
+        }
+    void appearanceSet(i32 mode)
+        {
+        ux_ios_set_app_appearance(mode);
         }
     bool boot(i32* screenW, i32* screenH)
         {

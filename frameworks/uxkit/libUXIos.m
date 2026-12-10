@@ -126,6 +126,11 @@ int ux_ios_appearance_is_dark(void)
     UITraitCollection* t = gWindow ? gWindow.traitCollection : [UIScreen mainScreen].traitCollection;
     return t.userInterfaceStyle == UIUserInterfaceStyleDark ? 1 : 0;
     }
+/* The app's own appearance (UXApplication.setAppearance): the window's style, as for a test. */
+void ux_ios_set_app_appearance(int mode)
+    {
+    gWindow.overrideUserInterfaceStyle = mode == 2 ? UIUserInterfaceStyleDark : mode == 1 ? UIUserInterfaceStyleLight : UIUserInterfaceStyleUnspecified;
+    }
 /* For tests: the window's own style (0: the system's, 1: light, 2: dark); the system's is left alone. */
 void ux_ios_test_set_appearance(int mode)
     {

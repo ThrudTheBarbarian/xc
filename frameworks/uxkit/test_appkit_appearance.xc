@@ -7,6 +7,7 @@
 #import "UXWindow.xc"
 void ux_ak_set_capture(i32 on);
 void ux_ak_test_set_appearance(i32 mode);
+i32 ux_ak_appearance_is_dark(void);
 i32 ux_ak_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
 #import "UXCocoaGraphics.xc"
 
@@ -84,5 +85,16 @@ void main(void)
     cg.penRGB((i32)1, &ir, &gg, &bb);
     ck(r < (i32)80 && ir > (i32)200, "dark: pen 8 a dark grey, pen 1 (ink) light");
     ux_ak_test_set_appearance((i32)0);
+    // the app's own choice (a Settings pane): its drawn views and AppKit's controls follow, and it is told
+    ux_ak_test_set_appearance((i32)0);
+    app.setAppearance((i32)0);
+    i32 heard0 = wt.heard;
+    bool sysDark = app.isDarkAppearance();
+    app.setAppearance(sysDark ? (i32)1 : (i32)2);
+    ck(app.appearance() == (sysDark ? (i32)1 : (i32)2) && app.isDarkAppearance() == !sysDark && (ux_ak_appearance_is_dark() != (i32)0) == !sysDark,
+       "setAppearance: the app shows the other look, and AppKit's own appearance follows");
+    ck(wt.heard == heard0 + (i32)1 && wt.lastDark == !sysDark, "...and the change is told");
+    app.setAppearance((i32)0);
+    ck(app.appearance() == (i32)0 && app.isDarkAppearance() == sysDark && wt.heard == heard0 + (i32)2, "setAppearance(0): back to the system's, and told");
     Stdio.printf(gFails == (i32)0 ? "PASS: the appearance (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

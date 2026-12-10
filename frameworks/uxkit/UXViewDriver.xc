@@ -244,6 +244,10 @@ protocol UXViewDriver
     // Whether the system shows apps in its dark appearance.  Optional: a backend with no dark
     // appearance (GEM) leaves it out and is light.  The driver calls uxAppearanceChanged when it changes.
     optional bool appearanceIsDark(void);
+    // The app's own appearance (UXApplication.setAppearance): 0 the system's, 1 light, 2 dark, so the
+    // native controls and the windows' frames follow it.  Optional: a backend without it still has
+    // the app's drawn views follow (uxIsDarkAppearance answers the app's choice).
+    optional void appearanceSet(i32 mode);
     // Makes a built menu bar's item (itemOrd; -1: the menu itself) the platform's own of a kind
     // (UXMenuItem.setRole, UXMenu.setRole).  Optional: only a backend with such items has it.
     optional void menuRole(pointer menu, i32 titleOrd, i32 itemOrd, u8 * role);
@@ -871,8 +875,13 @@ void uxAppReopened(i32 visible)
 // again on each change (UXApplication.appearanceChanged).  false with no driver, or one with no dark.
 bool gUXDarkKnown;
 bool gUXDark;
+i32 gUXAppearanceMode; // the app's own choice (UXApplication.setAppearance): 0 the system's, 1 light, 2 dark
 bool uxAskDarkAppearance(void)
     {
+    if (gUXAppearanceMode == (i32)1 || gUXAppearanceMode == (i32)2)
+        {
+        return gUXAppearanceMode == (i32)2;
+        }
     if (gDriver == (UXViewDriver*)0)
         {
         return false;

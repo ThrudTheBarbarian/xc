@@ -166,6 +166,7 @@ void ux_ak_menu_set_main(pointer bar);
 void ux_ak_menu_check(pointer bar, i32 tag, i32 on);
 void ux_ak_menu_enable(pointer bar, i32 tag, i32 on);
 void ux_ak_appearance_watch(pointer fn);
+void ux_ak_set_app_appearance(i32 mode);
 void ux_ak_set_reopen_hook(pointer fn);
 i32 ux_ak_appearance_is_dark(void);
 void ux_ak_menu_role(pointer bar, i32 titleOrd, i32 tag, u8* role);
@@ -1969,6 +1970,10 @@ class UXAppKitDriver : Object<UXViewDriver>
     bool appearanceIsDark(void)
         {
         return ux_ak_appearance_is_dark() != (i32)0;
+        }
+    void appearanceSet(i32 mode)
+        {
+        ux_ak_set_app_appearance(mode);
         }
     i32 nativeUI(void)
         {

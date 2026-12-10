@@ -138,6 +138,12 @@ void itemsSettled(void)
     ux_and_test_screen_changed(ow, oh);
     gDriver.windowContentGeometry(gWin.handle, &nw, &nh);
     ck((u8*)"...and back", nw == ow && nh == oh && gSizeWatch.heard == (i32)2);
+    // the app's own appearance (UiModeManager on Android 12+): the app is dark, then the system's again
+    // (setApplicationNightMode is the app's for good: it is put back to the system's before the end)
+    gApp.setAppearance((i32)2);
+    bool appDark = gApp.isDarkAppearance();
+    gApp.setAppearance((i32)0);
+    ck((u8*)"setAppearance(2): the app is dark; setAppearance(0): the system's again", appDark && gApp.appearance() == (i32)0);
     Stdio.printf(gFails == (i32)0 ? "PASS: Android's native controls follow their models\n" : "FAIL: %d\n", gFails);
     ux_and_test_call_later((pointer)&finish, (i32)500);
     }

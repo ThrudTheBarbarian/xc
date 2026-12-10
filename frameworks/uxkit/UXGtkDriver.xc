@@ -700,6 +700,7 @@ u8* xgGtkOutlineDragText(pointer o, pointer item, i32 unused)
     return ((UXOutlineView* ?)(Object*)o).nativeDragText(item);
     }
 void ux_gtk_appearance_watch(pointer fn);
+void ux_gtk_set_app_appearance(i32 mode);
 i32 ux_gtk_appearance_is_dark(void);
 
 class UXGtkDriver : Object<UXViewDriver>
@@ -713,6 +714,10 @@ class UXGtkDriver : Object<UXViewDriver>
     bool appearanceIsDark(void)
         {
         return ux_gtk_appearance_is_dark() != (i32)0;
+        }
+    void appearanceSet(i32 mode)
+        {
+        ux_gtk_set_app_appearance(mode);
         }
     bool boot(i32* screenW, i32* screenH)
         {

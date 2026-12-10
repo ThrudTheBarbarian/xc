@@ -3946,6 +3946,25 @@ int ux_and_appearance_is_dark(void) {
     check(env, "appearance");
     return dark;
 }
+/* The app's own appearance (UXApplication.setAppearance): UiModeManager.setApplicationNightMode,
+   Android 12 (API 31) on: MODE_NIGHT_AUTO 0, _NO 1, _YES 2, the same numbers.  Android then changes
+   the configuration (onConfigurationChanged).  Earlier Androids keep the system's look natively. */
+void ux_and_set_app_appearance(int mode) {
+    if (!gActivity || apiLevel() < 31) return;
+    JNIEnv *env = envNow();
+    jclass ctx = (*env)->FindClass(env, "android/content/Context");
+    jstring svc = (*env)->NewStringUTF(env, "uimode");
+    jobject um = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, ctx, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;"), svc);
+    if (um) {
+        jclass umc = (*env)->GetObjectClass(env, um);
+        (*env)->CallVoidMethod(env, um, (*env)->GetMethodID(env, umc, "setApplicationNightMode", "(I)V"), (jint)mode);
+        (*env)->DeleteLocalRef(env, umc);
+        (*env)->DeleteLocalRef(env, um);
+    }
+    (*env)->DeleteLocalRef(env, svc);
+    (*env)->DeleteLocalRef(env, ctx);
+    check(env, "set_app_appearance");
+}
 static void onConfigChanged(ANativeActivity *activity) {
     if (g_glueConfigChanged) g_glueConfigChanged(activity);
     /* a rotation (or any size change) reaches here, not a new activity, once the manifest lists it:

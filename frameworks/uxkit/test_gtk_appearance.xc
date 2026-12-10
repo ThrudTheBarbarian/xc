@@ -6,6 +6,7 @@
 #import "UXApplication.xc"
 #import "UXWindow.xc"
 void ux_gtk_test_set_prefer_dark(i32 on);
+i32 ux_gtk_appearance_is_dark(void);
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -58,5 +59,11 @@ void main(void)
         {
         Stdio.printf("  (the desktop is dark already: the switch is not tested here)\n");
         }
+    // the app's own choice: GTK's prefer-dark follows it, and back to the desktop's
+    bool sysDark = app.isDarkAppearance();
+    app.setAppearance(sysDark ? (i32)1 : (i32)2);
+    ck(app.isDarkAppearance() == !sysDark && (sysDark || ux_gtk_appearance_is_dark() != (i32)0), "setAppearance: the app shows the other look, and GTK's own setting follows");
+    app.setAppearance((i32)0);
+    ck(app.isDarkAppearance() == sysDark && ux_gtk_appearance_is_dark() == (sysDark ? (i32)1 : (i32)0), "setAppearance(0): the desktop's own again");
     Stdio.printf(gFails == (i32)0 ? "PASS: the appearance (GTK)\n" : "FAIL: %d check(s)\n", gFails);
     }
