@@ -2388,6 +2388,17 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
             XTType* lt0 = lt;
             lt = [XTType arithmeticDecay:lt other:rt];
             rt = [XTType arithmeticDecay:rt other:lt0];
+            // `cs + i` on a class pointer is `&cs[i]`, a pointer into an array
+            // of instances, with no count of its own (#1266): refused as
+            // `&cs[i]` is. A difference of two class pointers is a count, not a
+            // pointer, and stays. As the port.
+            BOOL lc = [lt isKindOfClass:[XTPointerType class]] && ((XTPointerType*)lt).pointeeType.kind == XTTypeKindClass
+                      && ![((XTPointerType*)lt).pointeeType isKindOfClass:[XTPointerType class]];
+            BOOL rc = [rt isKindOfClass:[XTPointerType class]] && ((XTPointerType*)rt).pointeeType.kind == XTTypeKindClass
+                      && ![((XTPointerType*)rt).pointeeType isKindOfClass:[XTPointerType class]];
+            if ((lc && rt.isInteger) || (node.op == XTBinaryOpAdd && rc && lt.isInteger))
+                [self.diagnostics emitError:@"pointer arithmetic on a class pointer points inside an array of instances, and a pointer into an array cannot be counted; index the array instead and copy the element out (C c = a[i];), or allocate it with new"
+                                         at:node.location];
             }
         if (node.op == XTBinaryOpSub && lt && rt && lt.kind == XTTypeKindPointer && rt.kind == XTTypeKindPointer)
             {

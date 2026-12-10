@@ -7952,6 +7952,14 @@ class Sema
             String* lt0 = lt;
             lt = Types.arithmeticDecay(lt, rt);
             rt = Types.arithmeticDecay(rt, lt0);
+            // `cs + i` on a class pointer is `&cs[i]`, a pointer into an array
+            // of instances, with no count of its own (#1266): refused as
+            // `&cs[i]` is. A difference of two class pointers is a count, not
+            // a pointer, and stays.
+            bool lc = Types.isPointer(lt) && !Types.isPointer(pointeeOf(lt)) && _classes.get((Hashable*)classNameOf(lt)) != 0;
+            bool rc = Types.isPointer(rt) && !Types.isPointer(pointeeOf(rt)) && _classes.get((Hashable*)classNameOf(rt)) != 0;
+            if ((lc && Types.isInteger(rt)) || (_isOp(n.op(), "+") && rc && Types.isInteger(lt)))
+                _errorAt(String.withCString("pointer arithmetic on a class pointer points inside an array of instances, and a pointer into an array cannot be counted; index the array instead and copy the element out (C c = a[i];), or allocate it with new"), n);
             }
         String* r = Types.widen(lt, rt);
         if (_isOp(n.op(), "-") && Types.isPointer(lt) && Types.isPointer(rt))
