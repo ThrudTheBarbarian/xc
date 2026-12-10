@@ -2876,6 +2876,12 @@ class Sema
                 }
             if (pt == 0 || !Types.isPointer(pt))
                 continue;
+            // Class-pointer arithmetic into a strong class parameter (#1266).
+            if (_classes.get((Hashable*)classNameOf(pt)) != 0 && isClassPtrArith(a))
+                {
+                _errorAt(String.withCString("the result of class-pointer arithmetic may be compared, subtracted or cast, but not stored in a strong or weak pointer: it points inside an array of instances or past an instance, which has no count; index the array and copy the element out (C c = a[i];), or allocate it with new"), call);
+                continue;
+                }
             // An instance passed where a reference is expected (#892): a
             // class or a protocol parameter.
             if (a.kind() != (u16)nkUnary || !_isOp(a.op(), "&"))
@@ -3086,6 +3092,24 @@ class Sema
         return (String*)0;
         }
 
+    // `p + i` / `p - i` / `i + p` with p a class pointer (#1266): C pointer
+    // arithmetic, which a class without operators keeps (#943), giving a
+    // pointer inside an array of instances or past an instance. It has no
+    // count, so it may be compared, subtracted or cast, but not held by a
+    // strong or weak pointer. A class's own operator is a call, not this.
+    bool isClassPtrArith(Node* v)
+        {
+        if (v == 0 || v.kind() != (u16)nkBinary || v.hasFlag((u32)NF_OPCALL) || v.kidCount() < (u32)2)
+            return false;
+        if (!_isOp(v.op(), "+") && !_isOp(v.op(), "-"))
+            return false;
+        String* lt = v.kid((u32)0).ty();
+        String* rt = v.kid((u32)1).ty();
+        bool lc = lt != 0 && Types.isPointer(lt) && !Types.isPointer(pointeeOf(lt)) && _classes.get((Hashable*)classNameOf(lt)) != 0;
+        bool rc = rt != 0 && Types.isPointer(rt) && !Types.isPointer(pointeeOf(rt)) && _classes.get((Hashable*)classNameOf(rt)) != 0;
+        return (lc && rt != 0 && Types.isInteger(rt)) || (_isOp(v.op(), "+") && rc && lt != 0 && Types.isInteger(lt));
+        }
+
     // `&x` of an instance held by value, stored where a strong class pointer
     // would retain it: the store checkStackAddrStrong refuses.
     bool isStackAddrStrong(String* slot, Node* value)
@@ -3111,6 +3135,12 @@ class Sema
     // argument form is checkStackStrongArgs.
     void checkStackAddrStrong(String* slot, Node* value, Node* at)
         {
+        // Class-pointer arithmetic into a strong or weak class pointer (#1266).
+        if (slot != 0 && Types.isPointer(slot) && _classes.get((Hashable*)classNameOf(slot)) != 0 && isClassPtrArith(value))
+            {
+            _errorAt(String.withCString("the result of class-pointer arithmetic may be compared, subtracted or cast, but not stored in a strong or weak pointer: it points inside an array of instances or past an instance, which has no count; index the array and copy the element out (C c = a[i];), or allocate it with new"), at);
+            return;
+            }
         if (!isStackAddrStrong(slot, value))
             return;
         Node* operand = value.kid((u32)0);
@@ -7952,14 +7982,6 @@ class Sema
             String* lt0 = lt;
             lt = Types.arithmeticDecay(lt, rt);
             rt = Types.arithmeticDecay(rt, lt0);
-            // `cs + i` on a class pointer is `&cs[i]`, a pointer into an array
-            // of instances, with no count of its own (#1266): refused as
-            // `&cs[i]` is. A difference of two class pointers is a count, not
-            // a pointer, and stays.
-            bool lc = Types.isPointer(lt) && !Types.isPointer(pointeeOf(lt)) && _classes.get((Hashable*)classNameOf(lt)) != 0;
-            bool rc = Types.isPointer(rt) && !Types.isPointer(pointeeOf(rt)) && _classes.get((Hashable*)classNameOf(rt)) != 0;
-            if ((lc && Types.isInteger(rt)) || (_isOp(n.op(), "+") && rc && Types.isInteger(lt)))
-                _errorAt(String.withCString("pointer arithmetic on a class pointer points inside an array of instances, and a pointer into an array cannot be counted; index the array instead and copy the element out (C c = a[i];), or allocate it with new"), n);
             }
         String* r = Types.widen(lt, rt);
         if (_isOp(n.op(), "-") && Types.isPointer(lt) && Types.isPointer(rt))

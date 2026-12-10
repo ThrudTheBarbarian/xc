@@ -200,7 +200,10 @@ object, as any method call does.
 
 Defining an operator is a choice per class and per operator. A class that
 defines no operator keeps C's meaning for every operator on its pointers:
-`p + 1` steps one instance and `p < q` compares addresses. A class that defines
+`p + 1` steps one instance and `p < q` compares addresses. The result of
+class-pointer arithmetic may be compared, subtracted or cast, but not stored in
+a strong pointer: it points inside an array of instances, or past an instance,
+and has no count of its own. A class that defines
 `+`, or inherits it, gives up the built-in `+` for its pointers. An unmatched
 `+` on it is then an error, never a pointer step:
 

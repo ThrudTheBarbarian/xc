@@ -1,6 +1,7 @@
-// Pointer arithmetic on a class pointer is a pointer into an array of
-// instances, as `&cs[1]` is, with no count of its own (#1266).
-// xtc: error "pointer arithmetic on a class pointer points inside an array of instances, and a pointer into an array cannot be counted; index the array instead and copy the element out (C c = a[i];), or allocate it with new"
+// The result of pointer arithmetic on a class pointer is a pointer into an
+// array of instances, as `&cs[1]` is, with no count of its own: it may be
+// compared, subtracted or cast, but not held by a strong pointer (#1266).
+// xtc: error "the result of class-pointer arithmetic may be compared, subtracted or cast, but not stored in a strong or weak pointer: it points inside an array of instances or past an instance, which has no count; index the array and copy the element out (C c = a[i];), or allocate it with new"
 class Cell : Object { u32 v; }
 i32 main(void)
     {

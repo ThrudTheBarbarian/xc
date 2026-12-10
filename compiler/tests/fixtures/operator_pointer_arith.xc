@@ -2,7 +2,8 @@
 // keeps C pointer arithmetic on its pointers: `p + 3` and `q - 3` step by
 // instances, `q - p` is their distance, `p < q` compares addresses. A class that defines
 // `+` loses only `+`: its pointers still compare with `<` and subtract with
-// `-` as addresses.
+// `-` as addresses. The result of the arithmetic is used as an expression:
+// it has no count, so it is never stored in a strong pointer (#1266).
 #import <Stdio.xc>
 
 class Plain
@@ -20,11 +21,9 @@ class Adds
 i32 main(void)
     {
     Plain* p = new Plain();
-    Plain* q = p + 3;
-    Stdio.printf("plain apart %d\n", q - p > 0 ? 1 : 0);
-    Stdio.printf("plain less %d %d\n", p < q ? 1 : 0, q < p ? 1 : 0);
-    Plain* back = q - 3;
-    Stdio.printf("plain back %d\n", back == p ? 1 : 0);
+    Stdio.printf("plain apart %d\n", (p + 3) - p > 0 ? 1 : 0);
+    Stdio.printf("plain less %d %d\n", p < p + 3 ? 1 : 0, p + 3 < p ? 1 : 0);
+    Stdio.printf("plain back %d\n", (p + 3) - 3 == p ? 1 : 0);
 
     Adds* x = new Adds();
     x.v = 7;

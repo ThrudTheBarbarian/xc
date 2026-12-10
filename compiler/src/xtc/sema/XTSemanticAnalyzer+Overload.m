@@ -993,6 +993,13 @@ static NSHashTable* gDualLength;
         XTType* pointee = ((XTPointerType*)pt).pointeeType;
         if (!pointee || pointee.kind != XTTypeKindClass)
             continue;
+        // Class-pointer arithmetic into a strong class parameter (#1266).
+        if ([self isClassPointerArithmetic:arg])
+            {
+            [self.diagnostics emitError:@"the result of class-pointer arithmetic may be compared, subtracted or cast, but not stored in a strong or weak pointer: it points inside an array of instances or past an instance, which has no count; index the array and copy the element out (C c = a[i];), or allocate it with new"
+                                     at:loc];
+            continue;
+            }
         NSString* instName = nil;
         if ([arg isKindOfClass:[XTUnaryExprNode class]])
             {
@@ -1077,10 +1084,42 @@ static NSHashTable* gDualLength;
 |* @param slotType  The type of the slot that takes the value.
 |* @param value     The value stored.
 \****************************************************************************/
+// `p + i` / `p - i` / `i + p` with p a class pointer (#1266): C pointer
+// arithmetic, which a class without operators keeps (#943), giving a pointer
+// inside an array of instances or past an instance. It has no count, so it may
+// be compared, subtracted or cast, but not held by a strong or weak pointer. A
+// class's own operator is a call, not this. As the port.
+static BOOL XTIsClassPointer(XTType* t)
+    {
+    if (![t isKindOfClass:[XTPointerType class]])
+        return NO;
+    XTType* p = ((XTPointerType*)t).pointeeType;
+    return p && p.kind == XTTypeKindClass && ![p isKindOfClass:[XTPointerType class]];
+    }
+
+- (BOOL)isClassPointerArithmetic:(nullable XTASTNode*)v
+    {
+    if (![v isKindOfClass:[XTBinaryExprNode class]])
+        return NO;
+    XTBinaryExprNode* b = (XTBinaryExprNode*)v;
+    if (b.operatorCall || (b.op != XTBinaryOpAdd && b.op != XTBinaryOpSub))
+        return NO;
+    XTType* lt = b.left.resolvedType;
+    XTType* rt = b.right.resolvedType;
+    return (XTIsClassPointer(lt) && rt.isInteger) || (b.op == XTBinaryOpAdd && XTIsClassPointer(rt) && lt.isInteger);
+    }
+
 - (void)checkStackAddressInStrongSlot:(nullable XTType*)slotType
                                 value:(nullable XTASTNode*)value
                              location:(XTSourceLocation*)loc
     {
+    // Class-pointer arithmetic into a strong or weak class pointer (#1266).
+    if (XTIsClassPointer(slotType) && [self isClassPointerArithmetic:value])
+        {
+        [self.diagnostics emitError:@"the result of class-pointer arithmetic may be compared, subtracted or cast, but not stored in a strong or weak pointer: it points inside an array of instances or past an instance, which has no count; index the array and copy the element out (C c = a[i];), or allocate it with new"
+                                 at:loc];
+        return;
+        }
     if (![self isStackAddress:value inStrongSlot:slotType])
         return;
     XTASTNode* operand = ((XTUnaryExprNode*)value).operand;
