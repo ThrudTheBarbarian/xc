@@ -662,6 +662,13 @@ void _xt_set_args(int argc,char **argv){xt_argc_v=argc;xt_argv_v=argv;}
 int32_t _xt_argc(void){return (int32_t)xt_argc_v;}
 const char *_xt_argv(int32_t i){static const char*empty="";if(i<0||i>=xt_argc_v||!xt_argv_v)return empty;return xt_argv_v[i];}
 void _xt_exit(int32_t code){fflush(NULL);_exit((int)code);}
+/* exit waits for the GPU warm-up (#1283): par opens the GPU on a thread of its
+   own (#230), and exit() must not run the atexit handlers while that thread is
+   inside the driver (Mesa's Vulkan frees its process name in one). Par marks
+   the opening; the start code waits after main returns, bounded at 5 s. */
+static int32_t xt_warm_busy;
+void _xtc_warm_busy(int32_t on){__atomic_store_n(&xt_warm_busy,on,__ATOMIC_SEQ_CST);}
+void _xtc_exit_wait(void){for(int i=0;i<5000&&__atomic_load_n(&xt_warm_busy,__ATOMIC_SEQ_CST);i++)usleep(1000);}
 
 // Case-sensitive existence test. macOS filesystems are case-PRESERVING but
 // case-insensitive, so a plain fopen("Sort.xc") happily opens a file actually

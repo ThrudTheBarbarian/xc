@@ -65,5 +65,10 @@ xtc_glibc_main:
     ldp x0, x1, [sp, #16]               // reloaded: no callee keeps x0-x2
     ldr x2, [sp, #32]
     bl main
+    // libc's exit() runs next: wait for a GPU opening on another thread
+    // first (#1283). argc's slot is free now.
+    str w0, [sp, #16]
+    bl _xtc_exit_wait
+    ldr w0, [sp, #16]
     ldp x29, x30, [sp], #48
     ret

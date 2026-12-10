@@ -101,6 +101,11 @@ _xt_glibc_main:				# (argc, argv, envp), called by glibc
 	mov	rsi, r13
 	mov	rdx, r14
 	call	main
+	# glibc's exit() runs next: wait for a GPU opening on another thread
+	# first (#1283). r12 is ours to use (pushed above).
+	mov	r12d, eax
+	call	_xtc_exit_wait
+	mov	eax, r12d
 	pop	r15
 	pop	r14
 	pop	r13

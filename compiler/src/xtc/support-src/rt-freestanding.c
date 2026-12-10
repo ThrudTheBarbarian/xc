@@ -172,7 +172,9 @@ long _sys_mkdir(const char* path, long mode)      { return xt_sys_ret(mkdir(path
 long _sys_chmod(const char* path, long mode)      { return xt_sys_ret(chmod(path, (uint32_t)mode)); }
 // exit, not _exit: a C library in the same process (GTK, libGL) may have
 // buffered stdio or atexit work that a raw exit_group would drop.
-void _sys_exit(long code)                         { exit((int)code); }
+// It waits for a GPU opening on another thread first (#1283).
+void _xtc_exit_wait(void);
+void _sys_exit(long code)                         { _xtc_exit_wait(); exit((int)code); }
 
 // PlatformCore's environment read (sys-linux.s defines it on musl).
 static const char xt_empty[1] = {0};
@@ -2801,6 +2803,26 @@ void* _xt_tls_get(uint32_t key)
     return xt_tcb()->slots[key];
     }
 #endif // XT_WIN64
+
+// ── exit waits for the GPU warm-up (#1283) ──
+// par opens the GPU on a thread of its own while main goes on (#230). exit()
+// must not run the atexit handlers while that thread is inside the driver:
+// Mesa's Vulkan driver frees its cached process name in one, and the
+// instance creation then compares against NULL. Par marks the opening with
+// _xtc_warm_busy, and the paths that run exit() (main's return in the start
+// code, _sys_exit) first call _xtc_exit_wait. The wait is bounded: a driver
+// that never returns does not hold the process forever.
+void _xt_thread_sleep_ms(uint32_t ms);
+static int32_t xt_warm_busy;
+void _xtc_warm_busy(int32_t on)
+    {
+    __atomic_store_n(&xt_warm_busy, on, __ATOMIC_SEQ_CST);
+    }
+void _xtc_exit_wait(void)
+    {
+    for (int i = 0; i < 5000 && __atomic_load_n(&xt_warm_busy, __ATOMIC_SEQ_CST); i++)
+        _xt_thread_sleep_ms(1);
+    }
 
 // ── atomics (shared) ──
 // Sequentially consistent, matching the macOS runtime. These are the `Atomic`
