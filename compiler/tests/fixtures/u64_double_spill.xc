@@ -1,3 +1,4 @@
+//xtc-na: xt6502, m68k — its arrays are larger than either machine's memory
 // u64_double_spill.xc — a u64 converted to double after a par reduction in a
 // loop, where the value lives in a frame slot (2026-10-25, reported by the
 // Astronomancy stream): arm64 loaded the slot into a 32-bit scratch and
