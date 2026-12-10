@@ -436,11 +436,15 @@ void _xtc_release_fwd(void* p){uint8_t* o=xt_fwd_owner((uint8_t*)p);uint32_t* rc
    whole pages, each mapped to its first. The block keeps the usual 40-byte
    header and magic, so everything that reads a header sees an ordinary block;
    _xtc_dealloc knows an arena block by its address and frees it back here. */
-#define XT_ARENA_BASE  ((uintptr_t)0x300000000000UL)
-#define XT_ARENA_SPAN  ((uintptr_t)1<<40)
+/* Where the arena lies is the kernel's choice: an element pointer is known by
+   its tag, not its address, so nothing in compiled code depends on it. It is
+   as large as the process may reserve, from 1 TB down to 1 GB: an iOS app has
+   far less address space than a Mac one. */
+#define XT_ARENA_BASE  ((uintptr_t)xt_arena)
+#define XT_ARENA_SPAN  xt_aspan
 #if defined(__APPLE__) && defined(__aarch64__)
 #define XT_APAGE       16384UL          /* Apple Silicon's page; mprotect wants it */
-#define XT_NORESERVE   0                /* macOS ignores the address hint with it */
+#define XT_NORESERVE   0
 #else
 /* Linux and Android arm64 kernels page at 4, 16 or 64 KB (a Pi 5, Android 15,
    some servers): 64 KB is a multiple of all three, so the arena's mprotect
@@ -453,17 +457,20 @@ void _xtc_release_fwd(void* p){uint8_t* o=xt_fwd_owner((uint8_t*)p);uint32_t* rc
 #define XT_NCLASS      8
 #define XT_MAP_SLAB    0x80000000U
 #define XT_TAG         ((uintptr_t)1<<63)
-static uint8_t* xt_arena;static uint32_t* xt_amap;static uintptr_t xt_atop;
+static uint8_t* xt_arena;static uint32_t* xt_amap;static uintptr_t xt_atop;static uintptr_t xt_aspan;
 static void* xt_afree[XT_NCLASS];
 typedef struct xt_run{struct xt_run* next;uintptr_t pages;}xt_run;
 static xt_run* xt_aruns;
 static int xt_arena_reserve(void){
     if(xt_arena)return 1;
-    void* a=mmap((void*)XT_ARENA_BASE,XT_ARENA_SPAN,PROT_NONE,MAP_PRIVATE|MAP_ANON|XT_NORESERVE,-1,0);
-    if(a!=(void*)XT_ARENA_BASE){if(a!=MAP_FAILED)munmap(a,XT_ARENA_SPAN);return 0;}
-    void* m=mmap(0,(XT_ARENA_SPAN/XT_APAGE)*sizeof(uint32_t),PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON|XT_NORESERVE,-1,0);
-    if(m==MAP_FAILED){munmap(a,XT_ARENA_SPAN);return 0;}
-    xt_arena=(uint8_t*)a;xt_amap=(uint32_t*)m;return 1;}
+    for(uintptr_t span=(uintptr_t)1<<40;span>=(uintptr_t)1<<30;span>>=1){
+        void* a=mmap(0,span,PROT_NONE,MAP_PRIVATE|MAP_ANON|XT_NORESERVE,-1,0);
+        if(a==MAP_FAILED)continue;
+        void* m=mmap(0,(span/XT_APAGE)*sizeof(uint32_t),PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON|XT_NORESERVE,-1,0);
+        if(m==MAP_FAILED){munmap(a,span);continue;}
+        /* The span and the map before the base: a lookup tests the base first. */
+        xt_aspan=span;xt_amap=(uint32_t*)m;__atomic_store_n(&xt_arena,(uint8_t*)a,__ATOMIC_RELEASE);return 1;}
+    return 0;}
 static uint8_t* xt_apages(uintptr_t n){
     for(xt_run**pp=&xt_aruns;*pp;pp=&(*pp)->next){xt_run*r=*pp;
         if(r->pages>=n){uint8_t*p=(uint8_t*)r;
@@ -510,7 +517,7 @@ void *_xtc_alloc_classarray(unsigned long count,unsigned long stride,void(*deall
     xt_size_check(count,stride);
     unsigned long b=count*stride;if(b<16)b=16;
     uint8_t*p=(uint8_t*)xt_arena_alloc(b+XT_HDR);
-    if(!p){fprintf(stderr,"xcc: cannot reserve the class-array arena at %#lx\n",(unsigned long)XT_ARENA_BASE);abort();}
+    if(!p){fprintf(stderr,"xcc: cannot reserve the class-array arena (1 GB of address space)\n");abort();}
     *(uint32_t*)(p+XT_MAGIC_OFF)=0x58544F42U;*(unsigned long*)(p+XT_STRIDE_OFF)=stride;
     *(unsigned long*)(p+XT_COUNT_OFF)=count;*(void(**)(void*))(p+XT_DEALLOC_OFF)=dealloc;
     *(void**)(p+XT_WEAKH_OFF)=0;*(XT_RC_T*)(p+XT_RC_OFF)=1;return p+XT_HDR;}
