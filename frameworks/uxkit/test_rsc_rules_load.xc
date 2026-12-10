@@ -59,15 +59,7 @@ Object* makeScanner(u8* cls)
     }
 UXView* viewNamed(UXRscInstance* ni, u8* name)
     {
-    for (u32 i = (u32)0; i < ni.objs.count(); i = i + (u32)1)
-        {
-        UXRscObject* o = (UXRscObject* ?)ni.objs.get(i);
-        if (o.name != (u8*)0 && String.withCString(o.name).equals(String.withCString(name)))
-            {
-            return (UXView* ?)ni.views.get(i);
-            }
-        }
-    return (UXView*)0;
+    return ni.viewNamed(name); // UXRscInstance's own lookup
     }
 bool frame(UXView* v, i32 x, i32 y, i32 w, i32 h, u8* what)
     {
@@ -203,6 +195,8 @@ void main(void)
     UXView* col = viewNamed(si, (u8*)"col");
     UXView* why = viewNamed(si, (u8*)"why");
     UXView* after = viewNamed(si, (u8*)"after");
+    ck((UXButton* ?)(Object*)si.viewNamed((u8*)"go") != (UXButton*)0, "viewNamed: a control inside a stack, by its id");
+    ck(si.viewNamed((u8*)"no-such-id") == (UXView*)0 && si.viewNamed((u8*)0) == (UXView*)0, "viewNamed: an id the form does not have is nil");
     UXRect cf = col.frame();
     UXRect wf = why.frame();
     UXRect af = after.frame();

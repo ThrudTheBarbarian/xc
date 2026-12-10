@@ -138,6 +138,25 @@ class UXRscInstance : Object
         return (UXView*)0;
         }
     // The view for a logical control, or 0 when this layout omits it.
+    // The view a JSON form names by its "id" (any view in the form, inside stacks too), or nil when the
+    // form has none: settings search pointing at the control a hit lives in, code reaching a row.
+    UXView* viewNamed(u8* id)
+        {
+        if (id == (u8*)0)
+            {
+            return (UXView*)0;
+            }
+        String* want = String.withCString(id);
+        for (u32 i = (u32)0; i < objs.count(); i = i + (u32)1)
+            {
+            UXRscObject* o = (UXRscObject* ?)objs.get(i);
+            if (o != (UXRscObject*)0 && o.name != (u8*)0 && String.withCString(o.name).equals(want))
+                {
+                return (UXView* ?)views.get(i);
+                }
+            }
+        return (UXView*)0;
+        }
     UXView* viewForLogical(i32 logicalId)
         {
         if (logicalId == (i32)0)
