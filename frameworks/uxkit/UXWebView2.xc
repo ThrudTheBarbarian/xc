@@ -29,6 +29,7 @@ typedef i32 W2FnPP(pointer obj, pointer a, pointer b);
 typedef i32 W2FnI(pointer obj, i32 a);
 typedef i32 W2FnPIPPP(pointer obj, pointer a, i32 b, pointer c, pointer d, pointer e);
 typedef i32 W2FnPI(pointer obj, pointer a, i32 b);
+typedef i32 W2FnPPP(pointer obj, pointer a, pointer b, pointer c);
 
 #define W2_MAXV 32
 #define W2_WS_CLIPCHILDREN $02000000
@@ -42,18 +43,28 @@ typedef i32 W2FnPI(pointer obj, pointer a, i32 b);
 #define W2_NAV_DONE 4
 #define W2_NEW_WINDOW 5
 #define W2_SCRIPT_DONE 6
+#define W2_PDF_DONE 7   // PrintToPdf completed
+#define W2_PRINT_DONE 8 // Print completed
+#define W2_KINDS 9
 
 // IIDs, as their 16 bytes: IUnknown, then each handler's (WebView2.h).
 u8 gW2IidUnknown[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46};
-u8 gW2Iids[112] = {
+u8 gW2Iids[144] = {
     0x89, 0x33, 0x8a, 0x4e, 0xd8, 0xc9, 0xd2, 0x4b, 0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d, // env completed
     0xf3, 0x19, 0x48, 0x6c, 0xb7, 0xc9, 0x60, 0x42, 0x81, 0x27, 0xc9, 0xf5, 0xbd, 0xe7, 0xf6, 0x8c, // controller completed
     0x4c, 0xb7, 0x00, 0xab, 0x8b, 0x15, 0x46, 0x46, 0x80, 0xe7, 0xe7, 0x63, 0x41, 0xd2, 0x5d, 0x71, // web resource requested
     0x29, 0xe4, 0xdb, 0x9a, 0x6b, 0xf3, 0x2b, 0x43, 0x9d, 0xdc, 0xf8, 0x88, 0x1b, 0xd7, 0x6e, 0xe3, // navigation starting
     0xbf, 0x35, 0xa3, 0xd3, 0x3d, 0x1c, 0x98, 0x4f, 0x93, 0xab, 0x00, 0x6e, 0x05, 0x33, 0xfe, 0x1c, // navigation completed
     0xfe, 0x85, 0xc1, 0xd4, 0x1e, 0xc8, 0x89, 0x49, 0x97, 0xbd, 0x2d, 0x7f, 0xa7, 0xab, 0x56, 0x51, // new window requested
-    0x72, 0x11, 0x51, 0x49, 0xb4, 0xcc, 0xca, 0x4b, 0x99, 0x23, 0x13, 0x71, 0x12, 0xf4, 0xc4, 0xcc  // execute script completed
+    0x72, 0x11, 0x51, 0x49, 0xb4, 0xcc, 0xca, 0x4b, 0x99, 0x23, 0x13, 0x71, 0x12, 0xf4, 0xc4, 0xcc, // execute script completed
+    0x04, 0xef, 0xf1, 0xcc, 0x8e, 0xfd, 0x5f, 0x4d, 0xb2, 0xde, 0x09, 0x83, 0xe4, 0x1b, 0x8c, 0x36, // print to PDF completed
+    0x75, 0x00, 0xd8, 0x8f, 0x08, 0xed, 0xdb, 0x42, 0x85, 0x70, 0xf5, 0xd1, 0x49, 0x77, 0x46, 0x1e  // print completed
 };
+// The interfaces printing asks the view, the environment and the settings for (WebView2.h).
+u8 gW2IidView7[16] = {0x83, 0x4d, 0xc2, 0x79, 0xa3, 0x09, 0xae, 0x45, 0x94, 0x18, 0x48, 0x7f, 0x32, 0xa5, 0x87, 0x40};
+u8 gW2IidView16[16] = {0xc9, 0x4d, 0xb3, 0x0e, 0x91, 0x9f, 0xe1, 0x41, 0x86, 0x39, 0x95, 0xcd, 0x59, 0x43, 0x90, 0x6b};
+u8 gW2IidEnv6[16] = {0x62, 0xe3, 0x9e, 0xe5, 0xbd, 0xac, 0x57, 0x48, 0x9a, 0x8e, 0xd3, 0x64, 0x4d, 0x94, 0x59, 0xa9};
+u8 gW2IidSettings2[16] = {0x1f, 0x0e, 0x7f, 0xca, 0x84, 0x34, 0xd1, 0x41, 0x8c, 0x1a, 0x65, 0xcd, 0x44, 0xa6, 0x3f, 0x8d};
 
 // The per-view state, by slot: the view's id (handle * 4096 + node, or -1), its controller and
 // CoreWebView2, the page waiting for the controller, whether the page has loaded, whether the next
@@ -72,13 +83,16 @@ pointer gW2Host[W2_MAXV];
 pointer gW2Env;
 i32 gW2EnvState; // 0 not started, 1 starting, 2 ready, -1 failed
 i32 gW2Inited;
-pointer gW2Vtbl[28]; // seven vtables of four slots
+pointer gW2Vtbl[36]; // a vtable of four slots per handler kind
 pointer gW2LinkHook; // void (i32 handle, i32 node, u8* url)
 // the last script result, for the tests
 u8* gW2ScriptOut;
 i32 gW2ScriptDone;
 
 typedef void W2LinkFn(i32 handle, i32 node, u8* url);
+void w2StartPrint(i32 slot);
+i32 w2PdfDone(pointer self_, i32 hr, i32 ok);
+i32 w2PrintDone(pointer self_, i32 hr, i32 status);
 
 // ---- strings ------------------------------------------------------------------------------------
 u16* w2Wide(u8* s)
@@ -420,6 +434,10 @@ i32 w2NavDone(pointer self_, pointer sender, pointer args)
     if (gW2Expect[slot] == (i32)0 && nid == gW2NavId[slot])
         {
         gW2Loaded[slot] = (i32)1;
+        if (gW2PrintJob[slot] != (i32)0)
+            {
+            w2StartPrint(slot);
+            }
         }
     return (i32)0;
     }
@@ -452,6 +470,131 @@ i32 w2ScriptDone(pointer self_, i32 hr, pointer json)
     return (i32)0;
     }
 
+void w2Remove(i32 id);
+void w2Make(i32 id, pointer host, i32 w, i32 h);
+void w2Load(i32 id, u8* html);
+i32 w2Available(void);
+// ---- printing a page --------------------------------------------------------------------------
+// A page printed (UXPrint.html) loads in a view of its own over a hidden window, under the same lock
+// as any other; once it has loaded it goes to a PDF file (ICoreWebView2_7's PrintToPdf) or to the
+// printer the print dialog chose (ICoreWebView2_16's Print, with the dialog's copies).  The job's end
+// goes to the driver's hook, and the view and its window go once the completion handler has returned.
+i32 gW2PrintJob[W2_MAXV];       // the UXPrint job a print view serves (0: not a print view)
+u16* gW2PrintPdf[W2_MAXV];      // the PDF's path, or 0 for the printer
+u16* gW2PrintName[W2_MAXV];     // the printer's name
+i32 gW2PrintCopies[W2_MAXV];
+i32 gW2PrintGone[W2_MAXV];      // finished: tear down from the timer
+pointer gW2PrintHook;           // void (i32 job, i32 result)
+typedef void W2PrintFn(i32 job, i32 result);
+pointer w2QueryI(pointer obj, u8* iid)
+    {
+    pointer out = (pointer)0;
+    if (obj == (pointer)0 || w2CallPP(obj, (i32)0, (pointer)iid, (pointer)&out) < (i32)0)
+        {
+        return (pointer)0;
+        }
+    return out;
+    }
+void w2PrintTeardown(pointer hwnd, u32 msg, pointer idEvent, u32 time)
+    {
+    KillTimer((pointer)0, idEvent);
+    for (i32 i = (i32)0; i < (i32)W2_MAXV; i = i + (i32)1)
+        {
+        if (gW2PrintGone[i] != (i32)0)
+            {
+            gW2PrintGone[i] = (i32)0;
+            pointer host = gW2Host[i];
+            w2Remove(gW2Id[i]);
+            if (host != (pointer)0)
+                {
+                DestroyWindow(host);
+                }
+            }
+        }
+    }
+void w2PrintFinish(i32 slot, i32 result)
+    {
+    i32 job = gW2PrintJob[slot];
+    if (job == (i32)0)
+        {
+        return;
+        }
+    gW2PrintJob[slot] = (i32)0;
+    if (gW2PrintPdf[slot] != (u16*)0)
+        {
+        free((pointer)gW2PrintPdf[slot]);
+        gW2PrintPdf[slot] = (u16*)0;
+        }
+    if (gW2PrintName[slot] != (u16*)0)
+        {
+        free((pointer)gW2PrintName[slot]);
+        gW2PrintName[slot] = (u16*)0;
+        }
+    gW2PrintGone[slot] = (i32)1;
+    SetTimer((pointer)0, (pointer)0, (u32)0, (pointer)&w2PrintTeardown);
+    if (gW2PrintHook != (pointer)0)
+        {
+        W2PrintFn* f = (W2PrintFn*)gW2PrintHook;
+        f(job, result);
+        }
+    }
+void w2StartPrint(i32 slot)
+    {
+    i32 hr = (i32)-1;
+    if (gW2PrintPdf[slot] != (u16*)0)
+        {
+        pointer v7 = w2QueryI(gW2View[slot], &gW2IidView7[0]);
+        if (v7 != (pointer)0)
+            {
+            pointer hd = w2Handler((i32)W2_PDF_DONE, slot);
+            W2FnPPP* f = (W2FnPPP*)w2Slot(v7, (i32)80); // PrintToPdf(path, settings, handler)
+            hr = f(v7, (pointer)gW2PrintPdf[slot], (pointer)0, hd);
+            w2ReleaseH(hd);
+            w2Release(v7);
+            }
+        }
+    else
+        {
+        pointer v16 = w2QueryI(gW2View[slot], &gW2IidView16[0]);
+        pointer env6 = w2QueryI(gW2Env, &gW2IidEnv6[0]);
+        pointer settings = (pointer)0;
+        if (v16 != (pointer)0 && env6 != (pointer)0 && w2CallP(env6, (i32)14, (pointer)&settings) >= (i32)0) // CreatePrintSettings
+            {
+            pointer s2 = w2QueryI(settings, &gW2IidSettings2[0]);
+            if (s2 != (pointer)0)
+                {
+                if (gW2PrintName[slot] != (u16*)0)
+                    {
+                    w2CallP(s2, (i32)44, (pointer)gW2PrintName[slot]); // put_PrinterName
+                    }
+                w2CallI(s2, (i32)34, gW2PrintCopies[slot] > (i32)0 ? gW2PrintCopies[slot] : (i32)1); // put_Copies
+                pointer hd = w2Handler((i32)W2_PRINT_DONE, slot);
+                hr = w2CallPP(v16, (i32)113, settings, hd); // Print(settings, handler)
+                w2ReleaseH(hd);
+                w2Release(s2);
+                }
+            w2Release(settings);
+            }
+        w2Release(env6);
+        w2Release(v16);
+        }
+    if (hr < (i32)0)
+        {
+        w2PrintFinish(slot, (i32)-1);
+        }
+    }
+i32 w2PdfDone(pointer self_, i32 hr, i32 ok)
+    {
+    w2PrintFinish(w2SlotOf(self_), hr >= (i32)0 && ok != (i32)0 ? (i32)1 : (i32)-1);
+    return (i32)0;
+    }
+// status: 0 succeeded, 1 the printer is not available, 2 another error
+i32 w2PrintDone(pointer self_, i32 hr, i32 status)
+    {
+    w2PrintFinish(w2SlotOf(self_), hr >= (i32)0 && status == (i32)0 ? (i32)1 : (i32)-1);
+    return (i32)0;
+    }
+
 void w2Init(void)
     {
     if (gW2Inited != (i32)0)
@@ -463,7 +606,7 @@ void w2Init(void)
         {
         gW2Id[i] = (i32)-1;
         }
-    for (i32 k = (i32)0; k < (i32)7; k = k + (i32)1)
+    for (i32 k = (i32)0; k < (i32)W2_KINDS; k = k + (i32)1)
         {
         gW2Vtbl[k * (i32)4] = (pointer)&w2QI;
         gW2Vtbl[k * (i32)4 + (i32)1] = (pointer)&w2AddRef;
@@ -476,6 +619,8 @@ void w2Init(void)
     gW2Vtbl[(i32)W2_NAV_DONE * (i32)4 + (i32)3] = (pointer)&w2NavDone;
     gW2Vtbl[(i32)W2_NEW_WINDOW * (i32)4 + (i32)3] = (pointer)&w2NewWindow;
     gW2Vtbl[(i32)W2_SCRIPT_DONE * (i32)4 + (i32)3] = (pointer)&w2ScriptDone;
+    gW2Vtbl[(i32)W2_PDF_DONE * (i32)4 + (i32)3] = (pointer)&w2PdfDone;
+    gW2Vtbl[(i32)W2_PRINT_DONE * (i32)4 + (i32)3] = (pointer)&w2PrintDone;
     }
 
 // ---- the loader ---------------------------------------------------------------------------------
@@ -621,6 +766,44 @@ void w2Remove(i32 id)
     gW2Live[slot] = (i32)0;
     gW2Id[slot] = (i32)-1;
     gW2Host[slot] = (pointer)0;
+    }
+
+// Print html (already with its parts as data: addresses) as job: to the PDF at pdfPath, or (pdfPath 0)
+// to the printer named, copies times.  false when no view slot or runtime is free; else the end goes to
+// the print hook.
+bool w2Print(i32 job, u8* html, u8* pdfPath, u8* printer, i32 copies, pointer hook)
+    {
+    if (w2Available() == (i32)0)
+        {
+        return false;
+        }
+    w2Init();
+    i32 id = (i32)$40000000 + job; // above any view's handle * 4096 + node
+    if (w2SlotFor((i32)-1) < (i32)0)
+        {
+        return false;
+        }
+    // a hidden window to hold it: a page the size of a printed one, never shown
+    pointer host = CreateWindowExA((u32)0, (pointer)"STATIC", (pointer)"", (u32)$80000000, (i32)0, (i32)0, (i32)794, (i32)1123,
+                                   (pointer)0, (pointer)0, GetModuleHandleA((pointer)0), (pointer)0); // WS_POPUP
+    if (host == (pointer)0)
+        {
+        return false;
+        }
+    gW2PrintHook = hook;
+    w2Make(id, host, (i32)794, (i32)1123);
+    i32 slot = w2SlotFor(id);
+    if (slot < (i32)0)
+        {
+        DestroyWindow(host);
+        return false;
+        }
+    gW2PrintJob[slot] = job;
+    gW2PrintPdf[slot] = pdfPath != (u8*)0 ? w2Wide(pdfPath) : (u16*)0;
+    gW2PrintName[slot] = printer != (u8*)0 ? w2Wide(printer) : (u16*)0;
+    gW2PrintCopies[slot] = copies;
+    w2Load(id, html);
+    return true;
     }
 
 // ---- for the tests --------------------------------------------------------------------------------

@@ -2995,6 +2995,96 @@ i32 w32PrintWithDialog(u8* rgba, i32 w, i32 h, u8* title)
     return r;
     }
 
+// The print dialog for a page (UXPrint.html), which WebView2 then prints: the printer chosen (its name
+// into name, up to 256 bytes) and the copies.  1 chosen, 0 cancelled, -1 no dialog (no printer).
+i32 w32PrintAsk(u8* name, i32* copies)
+    {
+    name[0] = (u8)0;
+    copies[0] = (i32)1;
+    if (gW32TestPrinter != (u8*)0) // a gate: the printer named, no dialog
+        {
+        i32 k = (i32)0;
+        while (k < (i32)255 && gW32TestPrinter[k] != (u8)0)
+            {
+            name[k] = gW32TestPrinter[k];
+            k = k + (i32)1;
+            }
+        name[k] = (u8)0;
+        return (i32)1;
+        }
+    u8 pd[120]; // PRINTDLGA, 64-bit layout
+    for (i32 i = (i32)0; i < (i32)120; i = i + (i32)1)
+        {
+        pd[i] = (u8)0;
+        }
+    *(u32*)&pd[0] = (u32)120;
+    w32PutPtr(&pd[0], (i32)8, gW32Hwnds[(i32)1]);
+    u32 flags = (u32)$0004 | (u32)$0008 | (u32)$00040000; // NOSELECTION, NOPAGENUMS, the copies in the DEVMODE
+    if (gW32TestDialogHook != (pointer)0)
+        {
+        flags = flags | (u32)$1000; // PD_ENABLEPRINTHOOK
+        w32PutPtr(&pd[0], (i32)72, gW32TestDialogHook);
+        }
+    *(u32*)&pd[40] = flags;
+    *(u16*)&pd[48] = (u16)1;
+    *(u16*)&pd[50] = (u16)1;
+    *(u16*)&pd[52] = (u16)1;
+    i32 r = (i32)1;
+    if (gW32PrintDlg((pointer)&pd[0]) == (i32)0)
+        {
+        u32 err = gW32CommDlgErr != (W32CommDlgErrFn*)0 ? gW32CommDlgErr() : (u32)0;
+        r = err == (u32)0 ? (i32)0 : (i32)-1;
+        }
+    pointer dm = *(pointer*)&pd[16];
+    pointer dn = *(pointer*)&pd[24];
+    if (r == (i32)1 && dn != (pointer)0)
+        {
+        u8* names = (u8*)GlobalLock(dn); // DEVNAMES: offsets (in characters) to the driver, device, port
+        if (names != (u8*)0)
+            {
+            u8* dev = names + (i32)*(u16*)(names + (i32)2);
+            i32 k = (i32)0;
+            while (k < (i32)255 && dev[k] != (u8)0)
+                {
+                name[k] = dev[k];
+                k = k + (i32)1;
+                }
+            name[k] = (u8)0;
+            GlobalUnlock(dn);
+            }
+        }
+    if (r == (i32)1 && dm != (pointer)0)
+        {
+        u8* mode = (u8*)GlobalLock(dm); // DEVMODEA: dmCopies at 54
+        if (mode != (u8*)0)
+            {
+            i32 c = (i32)*(i16*)(mode + (i32)54);
+            copies[0] = c > (i32)0 ? c : (i32)1;
+            GlobalUnlock(dm);
+            }
+        }
+    if (gW32GlobalFree != (W32GlobalFreeFn*)0)
+        {
+        if (dm != (pointer)0)
+            {
+            gW32GlobalFree(dm);
+            }
+        if (dn != (pointer)0)
+            {
+            gW32GlobalFree(dn);
+            }
+        }
+    if (r == (i32)1 && name[0] == (u8)0)
+        {
+        r = (i32)-1;
+        }
+    return r;
+    }
+void uxW32PrintDone(i32 job, i32 result)
+    {
+    UXPrint.finished(job, result);
+    }
+
 // The window snapshot's GDI and user32 calls, by name like StretchDIBits.
 pointer gW32CreateDIBSection;
 pointer gW32BitBlt;
@@ -3760,6 +3850,45 @@ class UXWin32Driver : Object<UXViewDriver>
     void appearanceSet(i32 mode)
         {
         w32DarkFrames();
+        }
+    // Printing a page (UXPrint.html) through WebView2, under the same lock as UXHTMLView: to a PDF
+    // with no dialog (PrintToPdf), or the print dialog then the printer chosen.  false with no WebView2.
+    bool printHTML(i32 job, u8* doc, i32 n, u8* title, u8* pdfPath)
+        {
+        UXPrintJob* j = UXPrint.jobOf(job);
+        if (j == (UXPrintJob*)0 || j.page == (UXHTMLView*)0 || w2Available() == (i32)0)
+            {
+            return false;
+            }
+        u8* text = (u8*)malloc((u32)(n + (i32)1));
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            text[i] = doc[i];
+            }
+        text[n] = (u8)0;
+        Data* page = j.page.withDataParts(UXHTMLView.withoutRefresh(text).bytes());
+        free((pointer)text);
+        if (pdfPath != (u8*)0)
+            {
+            return w2Print(job, page.bytes(), pdfPath, (u8*)0, (i32)1, (pointer)&uxW32PrintDone);
+            }
+        if (!w32PrintLoad())
+            {
+            return false;
+            }
+        u8 name[256];
+        i32 copies = (i32)1;
+        i32 asked = w32PrintAsk(&name[0], &copies);
+        if (asked != (i32)1)
+            {
+            UXPrint.finished(job, asked);
+            return true;
+            }
+        if (!w2Print(job, page.bytes(), (u8*)0, &name[0], copies, (pointer)&uxW32PrintDone))
+            {
+            UXPrint.finished(job, (i32)-1);
+            }
+        return true;
         }
     // Printing a picture (UXPrint.view): the print dialog and GDI, or the toolkit's own PDF with none.
     bool printImage(i32 job, u8* rgba, i32 w, i32 h, u8* title, u8* pdfPath)
