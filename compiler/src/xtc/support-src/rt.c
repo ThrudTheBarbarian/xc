@@ -137,6 +137,11 @@ void *_xtc_new_string(unsigned long n){return _xtc_alloc(n,8,0);}
 void _xt_rt_lock(void); void _xt_rt_unlock(void);
 static uint8_t **xt_simd_tab; static unsigned char *xt_simd_flag; static unsigned long xt_simd_n, xt_simd_cap;
 #define XT_SIMD_WATCHED 1
+/* Called when a registered page-aligned block is freed, with its payload and
+   its length, before it leaves the registry and outside the runtime lock: a
+   device runtime that keeps a buffer over the block's pages (Metal's no-copy
+   buffer) drops it there, as such a buffer must not outlive its pages. */
+void (*_xtc_simd_free_hook)(void *payload,unsigned long bytes)=0;
 #define XT_SIMD_ONDEV 2
 /* The first entry whose payload is above p. */
 static unsigned long xt_simd_find(const uint8_t *p){unsigned long lo=0,hi=xt_simd_n;while(lo<hi){unsigned long m=(lo+hi)/2;if(xt_simd_tab[2*m]<=p)lo=m+1;else hi=m;}return lo;}
@@ -324,7 +329,9 @@ void _xtc_dealloc(void *o){
     if(*(uint32_t*)(base+XT_MAGIC_OFF)==XT_MAGIC_ALIGNED){if(d)d(o);
         /* Only a block on a page can be in the registry (a cache-line block
            of _xtc_alloc_line never is): the others skip the lock and search. */
-        if(((unsigned long)o&(XT_PAGE-1))==0){_xtc_simd_unwatch(o);xt_simd_unreg((uint8_t*)o);}free(*(void**)(base-8));return;}
+        if(((unsigned long)o&(XT_PAGE-1))==0){_xtc_simd_unwatch(o);
+            if(_xtc_simd_free_hook){long s=_xtc_simd_span(o);if(s>0)_xtc_simd_free_hook(o,(unsigned long)s);}
+            xt_simd_unreg((uint8_t*)o);}free(*(void**)(base-8));return;}
     if(d){*(XT_RC_T*)((uint8_t*)o-XT_RC_BYTES)=XT_RC_DYING;for(unsigned long i=0;i<count;i++)d((uint8_t*)o+i*stride);}
     if(xt_arena_owner(base)==base){xt_arena_free(base);return;}   /* a class array (#636 3b) */
     free(base);}
@@ -735,3 +742,7 @@ void _xt_simd_select(void **table, uint32_t n){
 // An integer divide or remainder by zero in an xc program (the compiler tests
 // the divisor before the instruction): the site, then exit status 70.
 void _xt_div_zero(const char *site){fflush(NULL);fprintf(stderr,"xcc: %s: integer division by zero\n",site);_exit(70);}
+
+/* The free hook's setter (see _xtc_simd_free_hook), for a runtime written in
+   xc. At the end of the file, so adding it renumbers none of the code above. */
+void _xtc_simd_set_free_hook(void (*f)(void *payload,unsigned long bytes)){_xtc_simd_free_hook=f;}

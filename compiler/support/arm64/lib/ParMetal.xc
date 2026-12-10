@@ -67,6 +67,23 @@ typedef double parMsgD_t(pointer obj, pointer sel);
 pointer gMtlSend;
 pointer gMtlDev;
 pointer gMtlQueue;
+// The no-copy buffers kept over page-aligned heap blocks (#927): wrapping a
+// block afresh for each dispatch made the GPU map its pages again every time
+// (0.5 us a 16 KB page: 1.3 ms of GPU time for a 64 MB weight). A buffer is
+// kept per (block, length) until the block is freed: the runtime calls
+// parMetalFreed first (_xtc_simd_free_hook), which drops every buffer over
+// the freed range, as a no-copy buffer must not outlive its pages.
+pointer gMtlShBase[16];
+u64 gMtlShLen[16];
+pointer gMtlShBuf[16];
+u32 gMtlShNext;
+i32 gMtlShLock;
+bool gMtlShHooked;
+void _xtc_simd_set_free_hook(pointer f);
+void parMetalFreed(pointer p, u64 bytes)
+    {
+    ParMetal.dropShared(p, bytes);
+    }
 
 class ParMetal
     {
@@ -134,6 +151,83 @@ class ParMetal
         return base != (pointer)0 && (((u64)host - (u64)base) & (u64)255) == (u64)0;
         }
 
+    // The kept buffers' lock: held only to read or change the table, never
+    // while calling into the runtime.
+    static void shLock(void)
+        {
+        while (_xt_atomic_cas_i32((pointer)&gMtlShLock, (i32)0, (i32)1) == (i32)0)
+            {
+            }
+        }
+
+    static void shUnlock(void)
+        {
+        _xt_atomic_store_i32((pointer)&gMtlShLock, (i32)0);
+        }
+
+    // A block is being freed (parMetalFreed): every kept buffer over
+    // [p, p + bytes) goes, released once the table is let go.
+    static void dropShared(pointer p, u64 bytes)
+        {
+        pointer drop[16];
+        u32 nd = (u32)0;
+        u64 lo = (u64)p;
+        u64 hi = lo + bytes;
+        shLock();
+        for (u32 q = (u32)0; q < (u32)16; q = q + (u32)1)
+            {
+            u64 b = (u64)gMtlShBase[q];
+            if (gMtlShBuf[q] != (pointer)0 && b < hi && lo < b + gMtlShLen[q])
+                {
+                drop[nd] = gMtlShBuf[q];
+                nd = nd + (u32)1;
+                gMtlShBuf[q] = (pointer)0;
+                gMtlShBase[q] = (pointer)0;
+                gMtlShLen[q] = (u64)0;
+                }
+            }
+        shUnlock();
+        for (u32 q = (u32)0; q < nd; q = q + (u32)1)
+            ((parMsg0_t*)_send)(drop[q], sel("release"));
+        }
+
+    // The block's no-copy buffer: the kept one, retained for the caller, or
+    // a new one, kept (the table holds a retain of its own).
+    static pointer sharedBuffer(pointer base, u64 pages)
+        {
+        if (!gMtlShHooked)
+            {
+            gMtlShHooked = true;
+            _xtc_simd_set_free_hook((pointer)&parMetalFreed);
+            }
+        pointer b = (pointer)0;
+        shLock();
+        for (u32 q = (u32)0; q < (u32)16 && b == (pointer)0; q = q + (u32)1)
+            if (gMtlShBuf[q] != (pointer)0 && gMtlShBase[q] == base && gMtlShLen[q] == pages)
+                b = ((parMsg0_t*)_send)(gMtlShBuf[q], sel("retain"));
+        shUnlock();
+        if (b != (pointer)0)
+            return b;
+        b = ((parMsgNoCopy_t*)_send)(_dev, sel("newBufferWithBytesNoCopy:length:options:deallocator:"),
+                                     base, pages, (u64)0, (pointer)0);
+        if (b == (pointer)0)
+            return b;
+        // Between the wrap above and the table taking it, a free of the
+        // block would be a use after free in the program itself (it is
+        // being dispatched), so the gap needs no care of its own.
+        pointer keep = ((parMsg0_t*)_send)(b, sel("retain"));
+        shLock();
+        pointer old = gMtlShBuf[gMtlShNext];
+        gMtlShBuf[gMtlShNext] = keep;
+        gMtlShBase[gMtlShNext] = base;
+        gMtlShLen[gMtlShNext] = pages;
+        gMtlShNext = (gMtlShNext + (u32)1) % (u32)16;
+        shUnlock();
+        if (old != (pointer)0)
+            ((parMsg0_t*)_send)(old, sel("release"));
+        return b;
+        }
+
     static pointer bufferFor(pointer host, u64 len, bool* shared, u64* offset)
         {
         *shared = false;
@@ -143,8 +237,7 @@ class ParMetal
             {
             u64 off = (u64)host - (u64)base;
             u64 pages = ((off + len + (u64)16383) / (u64)16384) * (u64)16384;
-            pointer b = ((parMsgNoCopy_t*)_send)(_dev, sel("newBufferWithBytesNoCopy:length:options:deallocator:"),
-                                                 base, pages, (u64)0, (pointer)0);
+            pointer b = ParMetal.sharedBuffer(base, pages);
             if (b != (pointer)0)
                 {
                 *shared = true;

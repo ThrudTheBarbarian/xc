@@ -1814,13 +1814,13 @@ _xtc_dealloc:                           // @_xtc_dealloc
 .Lrt_BB44_3:
 	ldr	x8, [x19]
 	ldr	x8, [x8, #24]
-	cbz	x8, .Lrt_BB44_43
+	cbz	x8, .Lrt_BB44_36
 // %bb.4:
 	mov	w9, #-2147483648                // =0x80000000
 	mov	x0, x19
 	stur	w9, [x19, #-4]
 	blr	x8
-	b	.Lrt_BB44_43
+	b	.Lrt_BB44_36
 .Lrt_BB44_5:
 	mov	x0, x19
 	bl	_xtc_weak_zero_for
@@ -1837,17 +1837,17 @@ _xtc_dealloc:                           // @_xtc_dealloc
 	lsr	x9, x19, #16
 	lsr	x10, x10, #16
 	subs	x10, x10, x9
-	b.hs	.Lrt_BB44_35
+	b.hs	.Lrt_BB44_28
 // %bb.7:
 	cmp	x10, #1, lsl #12                // =4096
-	b.hs	.Lrt_BB44_35
+	b.hs	.Lrt_BB44_28
 .Lrt_BB44_8:
 	mov	x20, x19
 	ldr	x23, [x20, #-40]!
 	ldr	w8, [x20, #32]
 	ldr	x22, [x20, #16]
 	cmp	w8, w21
-	b.ne	.Lrt_BB44_26
+	b.ne	.Lrt_BB44_19
 // %bb.9:
 	cbz	x22, .Lrt_BB44_11
 // %bb.10:
@@ -1855,89 +1855,58 @@ _xtc_dealloc:                           // @_xtc_dealloc
 	blr	x22
 .Lrt_BB44_11:
 	tst	x19, #0x3fff
-	b.ne	.Lrt_BB44_25
+	b.ne	.Lrt_BB44_74
 // %bb.12:
 	mov	x0, x19
 	bl	_xtc_simd_unwatch
-	adrp	x20, _xt_threads_active
-	ldr	w8, [x20, :lo12:_xt_threads_active]
-	cbz	w8, .Lrt_BB44_14
+	adrp	x23, _xtc_simd_free_hook
+	adrp	x21, xt_simd_n
+	adrp	x22, xt_simd_tab
+	ldr	x8, [x23, :lo12:_xtc_simd_free_hook]
+	cbz	x8, .Lrt_BB44_60
 // %bb.13:
+	adrp	x24, _xt_threads_active
+	ldr	w8, [x24, :lo12:_xt_threads_active]
+	cbz	w8, .Lrt_BB44_15
+// %bb.14:
 	adrp	x0, xt_rt_mtx
 	add	x0, x0, :lo12:xt_rt_mtx
 	bl	pthread_mutex_lock
-.Lrt_BB44_14:
-	adrp	x8, xt_simd_n
-	adrp	x11, xt_simd_tab
-	mov	x10, xzr
-	ldr	x9, [x8, :lo12:xt_simd_n]
-	cbz	x9, .Lrt_BB44_17
-// %bb.15:
-	ldr	x12, [x11, :lo12:xt_simd_tab]
-	mov	x13, x9
-.Lrt_BB44_16:                              // =>This Inner Loop Header: Depth=1
-	add	x14, x13, x10
-	and	x15, x14, #0x1ffffffffffffffe
-	lsr	x14, x14, #1
-	ldr	x15, [x12, x15, lsl #3]
-	cmp	x15, x19
-	csel	x13, x14, x13, hi
-	csinc	x10, x10, x14, hi
-	cmp	x10, x13
-	b.lo	.Lrt_BB44_16
-.Lrt_BB44_17:
-	cbz	x10, .Lrt_BB44_23
-// %bb.18:
-	ldr	x11, [x11, :lo12:xt_simd_tab]
-	add	x11, x11, x10, lsl #4
-	ldur	x12, [x11, #-16]
+.Lrt_BB44_15:
+	ldr	x8, [x21, :lo12:xt_simd_n]
+	cbz	x8, .Lrt_BB44_53
+// %bb.16:
+	ldr	x10, [x22, :lo12:xt_simd_tab]
+	mov	x9, xzr
+.Lrt_BB44_17:                              // =>This Inner Loop Header: Depth=1
+	add	x11, x8, x9
+	and	x12, x11, #0x1ffffffffffffffe
+	lsr	x11, x11, #1
+	ldr	x12, [x10, x12, lsl #3]
 	cmp	x12, x19
-	b.ne	.Lrt_BB44_23
-// %bb.19:
-	subs	x12, x9, x10
-	b.ls	.Lrt_BB44_22
+	csel	x8, x11, x8, hi
+	csinc	x9, x9, x11, hi
+	cmp	x9, x8
+	b.lo	.Lrt_BB44_17
+// %bb.18:
+	cbnz	x9, .Lrt_BB44_54
+	b	.Lrt_BB44_55
+.Lrt_BB44_19:
+	cbz	x22, .Lrt_BB44_23
 // %bb.20:
-	adrp	x13, xt_simd_flag
-	ldr	x13, [x13, :lo12:xt_simd_flag]
-	add	x10, x13, x10
-.Lrt_BB44_21:                              // =>This Inner Loop Header: Depth=1
-	ldp	x13, x14, [x11]
-	subs	x12, x12, #1
-	stp	x13, x14, [x11, #-16]
-	add	x11, x11, #16
-	ldrb	w13, [x10]
-	sturb	w13, [x10, #-1]
-	add	x10, x10, #1
-	b.ne	.Lrt_BB44_21
-.Lrt_BB44_22:
-	sub	x9, x9, #1
-	str	x9, [x8, :lo12:xt_simd_n]
-.Lrt_BB44_23:
-	ldr	w8, [x20, :lo12:_xt_threads_active]
-	cbz	w8, .Lrt_BB44_25
-// %bb.24:
-	adrp	x0, xt_rt_mtx
-	add	x0, x0, :lo12:xt_rt_mtx
-	bl	pthread_mutex_unlock
-.Lrt_BB44_25:
-	ldur	x0, [x19, #-48]
-	b	.Lrt_BB44_44
-.Lrt_BB44_26:
-	cbz	x22, .Lrt_BB44_30
-// %bb.27:
 	ldr	x24, [x20, #8]
 	mov	w8, #-2147483648                // =0x80000000
 	stur	w8, [x19, #-4]
-	cbz	x24, .Lrt_BB44_30
-// %bb.28:
+	cbz	x24, .Lrt_BB44_23
+// %bb.21:
 	mov	x21, x19
-.Lrt_BB44_29:                              // =>This Inner Loop Header: Depth=1
+.Lrt_BB44_22:                              // =>This Inner Loop Header: Depth=1
 	mov	x0, x21
 	blr	x22
 	subs	x24, x24, #1
 	add	x21, x21, x23
-	b.ne	.Lrt_BB44_29
-.Lrt_BB44_30:
+	b.ne	.Lrt_BB44_22
+.Lrt_BB44_23:
 	mov	x9, #227598906949632            // =0xcf0000000000
 	and	x8, x20, #0x7fffffffffffffff
 	mov	x10, #-1099511627776            // =0xffffff0000000000
@@ -1945,12 +1914,12 @@ _xtc_dealloc:                           // @_xtc_dealloc
 	add	x9, x8, x9
 	cmp	x9, x10
 	mov	x9, xzr
-	b.lo	.Lrt_BB44_42
-// %bb.31:
+	b.lo	.Lrt_BB44_35
+// %bb.24:
 	adrp	x10, xt_arena
 	ldr	x10, [x10, :lo12:xt_arena]
-	cbz	x10, .Lrt_BB44_42
-// %bb.32:
+	cbz	x10, .Lrt_BB44_35
+// %bb.25:
 	mov	x9, #228698418577408            // =0xd00000000000
 	adrp	x11, xt_amap
 	movk	x9, #65535, lsl #48
@@ -1959,17 +1928,17 @@ _xtc_dealloc:                           // @_xtc_dealloc
 	lsr	x12, x10, #14
 	and	x12, x12, #0x3fffffffffffc
 	ldr	w11, [x11, x12]
-	cbz	w11, .Lrt_BB44_41
-// %bb.33:
-	tbnz	w11, #31, .Lrt_BB44_45
-// %bb.34:
+	cbz	w11, .Lrt_BB44_34
+// %bb.26:
+	tbnz	w11, #31, .Lrt_BB44_37
+// %bb.27:
 	sub	w8, w11, #1
 	mov	x9, #52776558133248             // =0x300000000000
 	add	x9, x9, x8, lsl #16
 	cmp	x9, x20
-	b.ne	.Lrt_BB44_43
-	b	.Lrt_BB44_46
-.Lrt_BB44_35:
+	b.ne	.Lrt_BB44_36
+	b	.Lrt_BB44_38
+.Lrt_BB44_28:
 	cmp	x10, #4095
 	mov	w11, #4095                      // =0xfff
 	csel	x10, x10, x11, lo
@@ -1978,41 +1947,36 @@ _xtc_dealloc:                           // @_xtc_dealloc
 	add	x10, x10, x9
 	movk	x11, #31161, lsl #32
 	movk	x11, #40503, lsl #48
-	b	.Lrt_BB44_38
-.Lrt_BB44_36:                              //   in Loop: Header=BB44_38 Depth=1
+	b	.Lrt_BB44_31
+.Lrt_BB44_29:                              //   in Loop: Header=BB44_31 Depth=1
 	clrex
-.Lrt_BB44_37:                              //   in Loop: Header=BB44_38 Depth=1
+.Lrt_BB44_30:                              //   in Loop: Header=BB44_31 Depth=1
 	cmp	x9, x10
 	add	x9, x9, #1
 	b.eq	.Lrt_BB44_8
-.Lrt_BB44_38:                              // =>This Loop Header: Depth=1
-                                        //     Child Loop BB44_39 Depth 2
+.Lrt_BB44_31:                              // =>This Loop Header: Depth=1
+                                        //     Child Loop BB44_32 Depth 2
 	mul	x12, x9, x11
 	lsr	x12, x12, #48
 	add	x12, x8, x12, lsl #3
-.Lrt_BB44_39:                              //   Parent Loop BB44_38 Depth=1
+.Lrt_BB44_32:                              //   Parent Loop BB44_31 Depth=1
                                         // =>  This Inner Loop Header: Depth=2
 	ldaxr	x13, [x12]
 	cmp	x13, x19
-	b.ne	.Lrt_BB44_36
-// %bb.40:                              //   in Loop: Header=BB44_39 Depth=2
+	b.ne	.Lrt_BB44_29
+// %bb.33:                              //   in Loop: Header=BB44_32 Depth=2
 	stlxr	w13, xzr, [x12]
-	cbnz	w13, .Lrt_BB44_39
-	b	.Lrt_BB44_37
-.Lrt_BB44_41:
+	cbnz	w13, .Lrt_BB44_32
+	b	.Lrt_BB44_30
+.Lrt_BB44_34:
 	mov	x9, xzr
-.Lrt_BB44_42:
+.Lrt_BB44_35:
 	cmp	x9, x20
-	b.eq	.Lrt_BB44_46
-.Lrt_BB44_43:
+	b.eq	.Lrt_BB44_38
+.Lrt_BB44_36:
 	mov	x0, x20
-.Lrt_BB44_44:
-	ldp	x20, x19, [sp, #48]             // 16-byte Folded Reload
-	ldp	x22, x21, [sp, #32]             // 16-byte Folded Reload
-	ldp	x24, x23, [sp, #16]             // 16-byte Folded Reload
-	ldr	x30, [sp], #64                  // 8-byte Folded Reload
-	b	free
-.Lrt_BB44_45:
+	b	.Lrt_BB44_75
+.Lrt_BB44_37:
 	and	x10, x10, #0xffffffffffff0000
 	add	x9, x8, x9
 	and	x11, x11, #0x7fffffff
@@ -2022,16 +1986,16 @@ _xtc_dealloc:                           // @_xtc_dealloc
 	madd	x9, x10, x11, x9
 	add	x9, x8, x9
 	cmp	x9, x20
-	b.ne	.Lrt_BB44_43
-.Lrt_BB44_46:
+	b.ne	.Lrt_BB44_36
+.Lrt_BB44_38:
 	adrp	x21, _xt_threads_active
 	ldr	w8, [x21, :lo12:_xt_threads_active]
-	cbz	w8, .Lrt_BB44_48
-// %bb.47:
+	cbz	w8, .Lrt_BB44_40
+// %bb.39:
 	adrp	x0, xt_rt_mtx
 	add	x0, x0, :lo12:xt_rt_mtx
 	bl	pthread_mutex_lock
-.Lrt_BB44_48:
+.Lrt_BB44_40:
 	mov	x8, #228698418577408            // =0xd00000000000
 	adrp	x10, xt_amap
 	movk	x8, #65535, lsl #48
@@ -2040,66 +2004,163 @@ _xtc_dealloc:                           // @_xtc_dealloc
 	ldr	x8, [x10, :lo12:xt_amap]
 	add	x0, x8, x9, lsl #2
 	ldr	w8, [x0]
-	tbnz	w8, #31, .Lrt_BB44_54
-// %bb.49:
+	tbnz	w8, #31, .Lrt_BB44_46
+// %bb.41:
 	adrp	x10, xt_atop
 	add	x11, x9, #1
 	ldr	x10, [x10, :lo12:xt_atop]
 	cmp	x11, x10
-	b.hs	.Lrt_BB44_57
-// %bb.50:
+	b.hs	.Lrt_BB44_49
+// %bb.42:
 	sub	x9, x10, x9
 	mov	w22, #1                         // =0x1
-.Lrt_BB44_51:                              // =>This Inner Loop Header: Depth=1
+.Lrt_BB44_43:                              // =>This Inner Loop Header: Depth=1
 	ldr	w10, [x0, x22, lsl #2]
 	cmp	w10, w8
-	b.ne	.Lrt_BB44_58
-// %bb.52:                              //   in Loop: Header=BB44_51 Depth=1
+	b.ne	.Lrt_BB44_50
+// %bb.44:                              //   in Loop: Header=BB44_43 Depth=1
 	add	x22, x22, #1
 	cmp	x9, x22
-	b.ne	.Lrt_BB44_51
-// %bb.53:
+	b.ne	.Lrt_BB44_43
+// %bb.45:
 	mov	x22, x9
-	b	.Lrt_BB44_58
-.Lrt_BB44_54:
+	b	.Lrt_BB44_50
+.Lrt_BB44_46:
 	and	x8, x8, #0x7fffffff
 	cmp	w8, #17
-	b.lo	.Lrt_BB44_61
-// %bb.55:
+	b.lo	.Lrt_BB44_76
+// %bb.47:
 	mov	x9, xzr
 	mov	w10, #16                        // =0x10
-.Lrt_BB44_56:                              // =>This Inner Loop Header: Depth=1
+.Lrt_BB44_48:                              // =>This Inner Loop Header: Depth=1
 	lsl	x10, x10, #1
 	add	x9, x9, #1
 	cmp	x10, x8
-	b.lo	.Lrt_BB44_56
-	b	.Lrt_BB44_62
-.Lrt_BB44_57:
+	b.lo	.Lrt_BB44_48
+	b	.Lrt_BB44_77
+.Lrt_BB44_49:
 	mov	w22, #1                         // =0x1
-.Lrt_BB44_58:
-	cbz	x22, .Lrt_BB44_60
-// %bb.59:
+.Lrt_BB44_50:
+	cbz	x22, .Lrt_BB44_52
+// %bb.51:
 	lsl	x2, x22, #2
 	mov	w1, wzr
 	bl	memset
-.Lrt_BB44_60:
+.Lrt_BB44_52:
 	adrp	x8, xt_aruns
 	add	x8, x8, :lo12:xt_aruns
 	stur	x22, [x19, #-32]
-	b	.Lrt_BB44_63
-.Lrt_BB44_61:
+	b	.Lrt_BB44_78
+.Lrt_BB44_53:
 	mov	x9, xzr
+	cbz	x9, .Lrt_BB44_55
+.Lrt_BB44_54:
+	ldr	x8, [x22, :lo12:xt_simd_tab]
+	add	x8, x8, x9, lsl #4
+	ldur	x8, [x8, #-8]
+	subs	x20, x8, x19
+	b.hi	.Lrt_BB44_56
+.Lrt_BB44_55:
+	mov	x20, #-1                        // =0xffffffffffffffff
+.Lrt_BB44_56:
+	ldr	w8, [x24, :lo12:_xt_threads_active]
+	cbz	w8, .Lrt_BB44_58
+// %bb.57:
+	adrp	x0, xt_rt_mtx
+	add	x0, x0, :lo12:xt_rt_mtx
+	bl	pthread_mutex_unlock
+.Lrt_BB44_58:
+	cmp	x20, #1
+	b.lt	.Lrt_BB44_60
+// %bb.59:
+	ldr	x8, [x23, :lo12:_xtc_simd_free_hook]
+	mov	x0, x19
+	mov	x1, x20
+	blr	x8
+.Lrt_BB44_60:
+	adrp	x20, _xt_threads_active
+	ldr	w8, [x20, :lo12:_xt_threads_active]
+	cbz	w8, .Lrt_BB44_62
+// %bb.61:
+	adrp	x0, xt_rt_mtx
+	add	x0, x0, :lo12:xt_rt_mtx
+	bl	pthread_mutex_lock
 .Lrt_BB44_62:
+	ldr	x8, [x21, :lo12:xt_simd_n]
+	cbz	x8, .Lrt_BB44_66
+// %bb.63:
+	ldr	x10, [x22, :lo12:xt_simd_tab]
+	mov	x9, xzr
+	mov	x11, x8
+.Lrt_BB44_64:                              // =>This Inner Loop Header: Depth=1
+	add	x12, x11, x9
+	and	x13, x12, #0x1ffffffffffffffe
+	lsr	x12, x12, #1
+	ldr	x13, [x10, x13, lsl #3]
+	cmp	x13, x19
+	csel	x11, x12, x11, hi
+	csinc	x9, x9, x12, hi
+	cmp	x9, x11
+	b.lo	.Lrt_BB44_64
+// %bb.65:
+	cbnz	x9, .Lrt_BB44_67
+	b	.Lrt_BB44_72
+.Lrt_BB44_66:
+	mov	x9, xzr
+	cbz	x9, .Lrt_BB44_72
+.Lrt_BB44_67:
+	ldr	x10, [x22, :lo12:xt_simd_tab]
+	add	x10, x10, x9, lsl #4
+	ldur	x11, [x10, #-16]
+	cmp	x11, x19
+	b.ne	.Lrt_BB44_72
+// %bb.68:
+	subs	x11, x8, x9
+	b.ls	.Lrt_BB44_71
+// %bb.69:
+	adrp	x12, xt_simd_flag
+	ldr	x12, [x12, :lo12:xt_simd_flag]
+	add	x9, x12, x9
+.Lrt_BB44_70:                              // =>This Inner Loop Header: Depth=1
+	ldp	x12, x13, [x10]
+	subs	x11, x11, #1
+	stp	x12, x13, [x10, #-16]
+	add	x10, x10, #16
+	ldrb	w12, [x9]
+	sturb	w12, [x9, #-1]
+	add	x9, x9, #1
+	b.ne	.Lrt_BB44_70
+.Lrt_BB44_71:
+	sub	x8, x8, #1
+	str	x8, [x21, :lo12:xt_simd_n]
+.Lrt_BB44_72:
+	ldr	w8, [x20, :lo12:_xt_threads_active]
+	cbz	w8, .Lrt_BB44_74
+// %bb.73:
+	adrp	x0, xt_rt_mtx
+	add	x0, x0, :lo12:xt_rt_mtx
+	bl	pthread_mutex_unlock
+.Lrt_BB44_74:
+	ldur	x0, [x19, #-48]
+.Lrt_BB44_75:
+	ldp	x20, x19, [sp, #48]             // 16-byte Folded Reload
+	ldp	x22, x21, [sp, #32]             // 16-byte Folded Reload
+	ldp	x24, x23, [sp, #16]             // 16-byte Folded Reload
+	ldr	x30, [sp], #64                  // 8-byte Folded Reload
+	b	free
+.Lrt_BB44_76:
+	mov	x9, xzr
+.Lrt_BB44_77:
 	adrp	x8, xt_afree
 	add	x8, x8, :lo12:xt_afree
 	add	x8, x8, x9, lsl #3
-.Lrt_BB44_63:
+.Lrt_BB44_78:
 	ldr	x9, [x8]
 	ldr	w10, [x21, :lo12:_xt_threads_active]
 	str	x9, [x20]
 	str	x20, [x8]
-	cbz	w10, .Lrt_BB44_65
-// %bb.64:
+	cbz	w10, .Lrt_BB44_80
+// %bb.79:
 	ldp	x20, x19, [sp, #48]             // 16-byte Folded Reload
 	adrp	x0, xt_rt_mtx
 	add	x0, x0, :lo12:xt_rt_mtx
@@ -2107,7 +2168,7 @@ _xtc_dealloc:                           // @_xtc_dealloc
 	ldp	x24, x23, [sp, #16]             // 16-byte Folded Reload
 	ldr	x30, [sp], #64                  // 8-byte Folded Reload
 	b	pthread_mutex_unlock
-.Lrt_BB44_65:
+.Lrt_BB44_80:
 	ldp	x20, x19, [sp, #48]             // 16-byte Folded Reload
 	ldp	x22, x21, [sp, #32]             // 16-byte Folded Reload
 	ldp	x24, x23, [sp, #16]             // 16-byte Folded Reload
@@ -5229,6 +5290,17 @@ _xt_div_zero:                           // @_xt_div_zero
 .Lrt_func_end141:
 	.size	_xt_div_zero, .Lrt_func_end141-_xt_div_zero
                                         // -- End function
+	.globl	_xtc_simd_set_free_hook         // -- Begin function _xtc_simd_set_free_hook
+	.p2align	2
+	.type	_xtc_simd_set_free_hook,@function
+_xtc_simd_set_free_hook:                // @_xtc_simd_set_free_hook
+// %bb.0:
+	adrp	x8, _xtc_simd_free_hook
+	str	x0, [x8, :lo12:_xtc_simd_free_hook]
+	ret
+.Lrt_func_end142:
+	.size	_xtc_simd_set_free_hook, .Lrt_func_end142-_xtc_simd_set_free_hook
+                                        // -- End function
 	.p2align	2                               // -- Begin function xt_simd_fault
 	.type	xt_simd_fault,@function
 xt_simd_fault:                          // @xt_simd_fault
@@ -5240,20 +5312,20 @@ xt_simd_fault:                          // @xt_simd_fault
 	ldr	w8, [x21, :lo12:_xt_threads_active]
 	ldr	x20, [x1, #16]
 	mov	w19, w0
-	cbz	w8, .Lrt_BB142_2
+	cbz	w8, .Lrt_BB143_2
 // %bb.1:
 	adrp	x0, xt_rt_mtx
 	add	x0, x0, :lo12:xt_rt_mtx
 	bl	pthread_mutex_lock
-.Lrt_BB142_2:
+.Lrt_BB143_2:
 	adrp	x8, xt_simd_n
 	ldr	x9, [x8, :lo12:xt_simd_n]
 	adrp	x8, xt_simd_tab
-	cbz	x9, .Lrt_BB142_6
+	cbz	x9, .Lrt_BB143_6
 // %bb.3:
 	ldr	x11, [x8, :lo12:xt_simd_tab]
 	mov	x10, xzr
-.Lrt_BB142_4:                              // =>This Inner Loop Header: Depth=1
+.Lrt_BB143_4:                              // =>This Inner Loop Header: Depth=1
 	add	x12, x9, x10
 	and	x13, x12, #0x1ffffffffffffffe
 	lsr	x12, x12, #1
@@ -5262,28 +5334,28 @@ xt_simd_fault:                          // @xt_simd_fault
 	csel	x9, x12, x9, hi
 	csinc	x10, x10, x12, hi
 	cmp	x10, x9
-	b.lo	.Lrt_BB142_4
+	b.lo	.Lrt_BB143_4
 // %bb.5:
-	cbnz	x10, .Lrt_BB142_7
-	b	.Lrt_BB142_12
-.Lrt_BB142_6:
+	cbnz	x10, .Lrt_BB143_7
+	b	.Lrt_BB143_12
+.Lrt_BB143_6:
 	mov	x10, xzr
-	cbz	x10, .Lrt_BB142_12
-.Lrt_BB142_7:
+	cbz	x10, .Lrt_BB143_12
+.Lrt_BB143_7:
 	ldr	x8, [x8, :lo12:xt_simd_tab]
 	sub	x9, x10, #1
 	add	x10, x8, x9, lsl #4
 	ldr	x10, [x10, #8]
 	cmp	x20, x10
-	b.hs	.Lrt_BB142_12
+	b.hs	.Lrt_BB143_12
 // %bb.8:
 	adrp	x11, xt_simd_flag
 	ldr	x12, [x11, :lo12:xt_simd_flag]
 	lsl	x11, x9, #1
 	ldrb	w13, [x12, x9]
-	tbnz	w13, #1, .Lrt_BB142_21
+	tbnz	w13, #1, .Lrt_BB143_21
 // %bb.9:
-	tbz	w13, #0, .Lrt_BB142_11
+	tbz	w13, #0, .Lrt_BB143_11
 // %bb.10:
 	and	w13, w13, #0xfc
 	strb	w13, [x12, x9]
@@ -5294,41 +5366,41 @@ xt_simd_fault:                          // @xt_simd_fault
 	add	x8, x8, x9
 	and	x1, x8, #0xffffffffffffc000
 	bl	mprotect
-.Lrt_BB142_11:
+.Lrt_BB143_11:
 	mov	x20, xzr
-	b	.Lrt_BB142_22
-.Lrt_BB142_12:
+	b	.Lrt_BB143_22
+.Lrt_BB143_12:
 	mov	x20, xzr
 	mov	w22, wzr
 	ldr	w8, [x21, :lo12:_xt_threads_active]
-	cbz	w8, .Lrt_BB142_14
-.Lrt_BB142_13:
+	cbz	w8, .Lrt_BB143_14
+.Lrt_BB143_13:
 	adrp	x0, xt_rt_mtx
 	add	x0, x0, :lo12:xt_rt_mtx
 	bl	pthread_mutex_unlock
-.Lrt_BB142_14:
-	cbz	x20, .Lrt_BB142_18
+.Lrt_BB143_14:
+	cbz	x20, .Lrt_BB143_18
 // %bb.15:
 	adrp	x8, xt_simd_hook_code
 	ldr	x8, [x8, :lo12:xt_simd_hook_code]
-	cbz	x8, .Lrt_BB142_17
+	cbz	x8, .Lrt_BB143_17
 // %bb.16:
 	adrp	x9, xt_simd_hook_recv
 	mov	x1, x20
 	mov	w2, wzr
 	ldr	x0, [x9, :lo12:xt_simd_hook_recv]
 	blr	x8
-	cbnz	w0, .Lrt_BB142_18
-.Lrt_BB142_17:
+	cbnz	w0, .Lrt_BB143_18
+.Lrt_BB143_17:
 	mov	w22, wzr
-.Lrt_BB142_18:
-	cbz	w22, .Lrt_BB142_20
+.Lrt_BB143_18:
+	cbz	w22, .Lrt_BB143_20
 // %bb.19:
 	ldp	x20, x19, [sp, #32]             // 16-byte Folded Reload
 	ldp	x22, x21, [sp, #16]             // 16-byte Folded Reload
 	ldr	x30, [sp], #48                  // 8-byte Folded Reload
 	ret
-.Lrt_BB142_20:
+.Lrt_BB143_20:
 	cmp	w19, #11
 	mov	w0, w19
 	adrp	x9, xt_simd_old
@@ -5340,15 +5412,15 @@ xt_simd_fault:                          // @xt_simd_fault
 	mov	x2, xzr
 	ldr	x30, [sp], #48                  // 8-byte Folded Reload
 	b	sigaction
-.Lrt_BB142_21:
+.Lrt_BB143_21:
 	ldr	x20, [x8, x11, lsl #3]
-.Lrt_BB142_22:
+.Lrt_BB143_22:
 	mov	w22, #1                         // =0x1
 	ldr	w8, [x21, :lo12:_xt_threads_active]
-	cbnz	w8, .Lrt_BB142_13
-	b	.Lrt_BB142_14
-.Lrt_func_end142:
-	.size	xt_simd_fault, .Lrt_func_end142-xt_simd_fault
+	cbnz	w8, .Lrt_BB143_13
+	b	.Lrt_BB143_14
+.Lrt_func_end143:
+	.size	xt_simd_fault, .Lrt_func_end143-xt_simd_fault
                                         // -- End function
 	.p2align	2                               // -- Begin function xt_wtab_put
 	.type	xt_wtab_put,@function
@@ -5370,7 +5442,7 @@ xt_wtab_put:                            // @xt_wtab_put
 	adrp	x23, xt_wtab_n
 	add	x8, x8, #2
 	cmp	x8, x26
-	b.ls	.Lrt_BB143_10
+	b.ls	.Lrt_BB144_10
 // %bb.1:
 	ldr	x8, [x23, :lo12:xt_wtab_n]
 	lsl	x9, x26, #1
@@ -5379,40 +5451,40 @@ xt_wtab_put:                            // @xt_wtab_put
 	mov	w10, #64                        // =0x40
 	lsl	x8, x8, #1
 	csel	x9, x10, x9, eq
-.Lrt_BB143_2:                              // =>This Inner Loop Header: Depth=1
+.Lrt_BB144_2:                              // =>This Inner Loop Header: Depth=1
 	mov	x0, x9
 	lsl	x9, x9, #1
 	cmp	x8, x0
-	b.hs	.Lrt_BB143_2
+	b.hs	.Lrt_BB144_2
 // %bb.3:
 	mov	w1, #16                         // =0x10
 	str	x0, [x24, :lo12:xt_wtab_cap]
 	bl	calloc
 	str	x0, [x25, :lo12:xt_wtab]
-	cbz	x0, .Lrt_BB143_15
+	cbz	x0, .Lrt_BB144_15
 // %bb.4:
 	str	xzr, [x23, :lo12:xt_wtab_n]
 	str	xzr, [x22, :lo12:xt_wtab_used]
-	cbz	x26, .Lrt_BB143_9
+	cbz	x26, .Lrt_BB144_9
 // %bb.5:
 	add	x27, x21, #8
-	b	.Lrt_BB143_7
-.Lrt_BB143_6:                              //   in Loop: Header=BB143_7 Depth=1
+	b	.Lrt_BB144_7
+.Lrt_BB144_6:                              //   in Loop: Header=BB144_7 Depth=1
 	subs	x26, x26, #1
 	add	x27, x27, #16
-	b.eq	.Lrt_BB143_9
-.Lrt_BB143_7:                              // =>This Inner Loop Header: Depth=1
+	b.eq	.Lrt_BB144_9
+.Lrt_BB144_7:                              // =>This Inner Loop Header: Depth=1
 	ldur	x0, [x27, #-8]
 	cmp	x0, #2
-	b.lo	.Lrt_BB143_6
-// %bb.8:                               //   in Loop: Header=BB143_7 Depth=1
+	b.lo	.Lrt_BB144_6
+// %bb.8:                               //   in Loop: Header=BB144_7 Depth=1
 	ldr	x1, [x27]
 	bl	xt_wtab_put
-	b	.Lrt_BB143_6
-.Lrt_BB143_9:
+	b	.Lrt_BB144_6
+.Lrt_BB144_9:
 	mov	x0, x21
 	bl	free
-.Lrt_BB143_10:
+.Lrt_BB144_10:
 	lsr	x8, x20, #3
 	mov	w9, #54459                      // =0xd4bb
 	movk	w9, #60762, lsl #16
@@ -5422,20 +5494,20 @@ xt_wtab_put:                            // @xt_wtab_put
 	sub	x10, x9, #1
 	eor	x11, x8, x8, lsr #11
 	ldr	x8, [x25, :lo12:xt_wtab]
-.Lrt_BB143_11:                             // =>This Inner Loop Header: Depth=1
+.Lrt_BB144_11:                             // =>This Inner Loop Header: Depth=1
 	and	x9, x11, x10
 	lsl	x11, x9, #4
 	ldr	x12, [x8, x11]
 	add	x11, x9, #1
 	cmp	x12, #1
-	b.hi	.Lrt_BB143_11
+	b.hi	.Lrt_BB144_11
 // %bb.12:
-	cbnz	x12, .Lrt_BB143_14
+	cbnz	x12, .Lrt_BB144_14
 // %bb.13:
 	ldr	x10, [x22, :lo12:xt_wtab_used]
 	add	x10, x10, #1
 	str	x10, [x22, :lo12:xt_wtab_used]
-.Lrt_BB143_14:
+.Lrt_BB144_14:
 	add	x8, x8, x9, lsl #4
 	ldr	x9, [x23, :lo12:xt_wtab_n]
 	ldp	x22, x21, [sp, #48]             // 16-byte Folded Reload
@@ -5447,7 +5519,7 @@ xt_wtab_put:                            // @xt_wtab_put
 	ldp	x26, x25, [sp, #16]             // 16-byte Folded Reload
 	ldp	x30, x27, [sp], #80             // 16-byte Folded Reload
 	ret
-.Lrt_BB143_15:
+.Lrt_BB144_15:
 	adrp	x8, :got:stderr
 	adrp	x0, .Lrt_.str.14
 	add	x0, x0, :lo12:.Lrt_.str.14
@@ -5457,8 +5529,8 @@ xt_wtab_put:                            // @xt_wtab_put
 	ldr	x3, [x8]
 	bl	fwrite
 	bl	abort
-.Lrt_func_end143:
-	.size	xt_wtab_put, .Lrt_func_end143-xt_wtab_put
+.Lrt_func_end144:
+	.size	xt_wtab_put, .Lrt_func_end144-xt_wtab_put
                                         // -- End function
 	.type	.Lrt_.str,@object                  // @.str
 	.section	.rodata.str1.1,"aMS",@progbits,1
@@ -5470,6 +5542,14 @@ xt_wtab_put:                            // @xt_wtab_put
 .Lrt_.str.1:
 	.asciz	"xcc: out of memory allocating %lu bytes\n"
 	.size	.Lrt_.str.1, 41
+
+	.type	_xtc_simd_free_hook,@object     // @_xtc_simd_free_hook
+	.bss
+	.globl	_xtc_simd_free_hook
+	.p2align	3, 0x0
+_xtc_simd_free_hook:
+	.xword	0
+	.size	_xtc_simd_free_hook, 8
 
 	.type	xt_simd_tab,@object             // @xt_simd_tab
 	.local	xt_simd_tab
@@ -5487,6 +5567,7 @@ xt_wtab_put:                            // @xt_wtab_put
 	.local	xt_btab
 	.comm	xt_btab,8,8
 	.type	.Lrt_.str.2,@object                // @.str.2
+	.section	.rodata.str1.1,"aMS",@progbits,1
 .Lrt_.str.2:
 	.asciz	"xcc: cannot reserve the class-array arena at %#lx\n"
 	.size	.Lrt_.str.2, 51

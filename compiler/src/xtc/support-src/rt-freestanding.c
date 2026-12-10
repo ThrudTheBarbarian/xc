@@ -740,6 +740,11 @@ static inline __attribute__((always_inline)) void xt_simd_reg(uint8_t* payload, 
     xt_simd_n++;
     _xt_rt_unlock();
     }
+/* Called when a registered page-aligned block is freed, with its payload and
+   its length, before it leaves the registry and outside the runtime lock: a
+   device runtime that keeps a buffer over the block's pages drops it there. */
+void (*_xtc_simd_free_hook)(void* payload, unsigned long bytes) = 0;
+int64_t _xtc_simd_span(void* p);
 static void xt_simd_unreg(uint8_t* payload)
     {
     _xt_rt_lock();
@@ -1401,6 +1406,12 @@ void _xtc_dealloc(void* o)
         if (((uint64_t)o & (XT_PAGE - 1)) == 0)
             {
             _xtc_simd_unwatch(o);
+            if (_xtc_simd_free_hook)
+                {
+                int64_t s = _xtc_simd_span(o);
+                if (s > 0)
+                    _xtc_simd_free_hook(o, (unsigned long)s);
+                }
             xt_simd_unreg((uint8_t*)o);
             }
 #ifdef XT_WIN64
@@ -3014,4 +3025,11 @@ void _xt_div_zero(const char* site)
     write(2, site, n);
     write(2, tail, sizeof tail - 1);
     _xt_exit(70);
+    }
+
+/* The free hook's setter (see _xtc_simd_free_hook), for a runtime written in
+   xc. At the end of the file, so adding it renumbers none of the code above. */
+void _xtc_simd_set_free_hook(void (*f)(void* payload, unsigned long bytes))
+    {
+    _xtc_simd_free_hook = f;
     }
