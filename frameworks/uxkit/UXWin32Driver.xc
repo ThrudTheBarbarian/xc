@@ -2590,11 +2590,74 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
     if (msg == (u32)WM_SETTINGCHANGE)
         {
         uxAppearanceChanged();
+        w32DarkFrames(); // the frames follow the system's (unless the app chose its own)
         }
     // NB: no PostQuitMessage on WM_DESTROY — that quit the whole app when ANY window closed (a secondary
     // window like the colour picker would terminate the program).  The app decides when to quit (last
     // window -> UXApplication.closeWindow -> stop), and windowDestroy posts the quit only when none remain.
     return DefWindowProcA(hwnd, msg, wp, lp);
+    }
+
+// ── the dark title bar ──────────────────────────────────────────────────────
+// A window's frame (title bar, borders) is dark when the app is: DWM's immersive dark mode attribute,
+// 20 from Windows 10 20H1 and 19 before it.  dwmapi is loaded by name, so an executable still starts
+// where it is missing (Wine without it, older Windows), and a frame there stays light.
+typedef i32 W32DwmSetWindowAttributeFn(pointer hwnd, u32 attr, pointer value, u32 size);
+W32DwmSetWindowAttributeFn* gW32DwmSet;
+bool gW32DwmTried;
+i32 gW32DarkFrame[64]; // per window: -1 not set, else the value DWM took (0 light, 1 dark)
+i32 gW32DarkFrameHr[64]; // per window: what DWM answered last (0 = S_OK)
+void w32DarkFrame(i32 handle, pointer hwnd, bool dark)
+    {
+    if (!gW32DwmTried)
+        {
+        gW32DwmTried = true;
+        pointer m = LoadLibraryA("dwmapi.dll");
+        gW32DwmSet = m != (pointer)0 ? (W32DwmSetWindowAttributeFn*)GetProcAddress(m, (u8*)"DwmSetWindowAttribute")
+                                     : (W32DwmSetWindowAttributeFn*)0;
+        }
+    if (hwnd == (pointer)0 || handle <= (i32)0 || handle >= (i32)64)
+        {
+        return;
+        }
+    gW32DarkFrame[handle] = (i32)-1;
+    if (gW32DwmSet == (W32DwmSetWindowAttributeFn*)0)
+        {
+        gW32DarkFrameHr[handle] = (i32)-1;
+        return;
+        }
+    i32 v = dark ? (i32)1 : (i32)0;
+    i32 hr = gW32DwmSet(hwnd, (u32)20, (pointer)&v, (u32)4); // DWMWA_USE_IMMERSIVE_DARK_MODE
+    if (hr != (i32)0)
+        {
+        hr = gW32DwmSet(hwnd, (u32)19, (pointer)&v, (u32)4); // its number before 20H1
+        }
+    gW32DarkFrameHr[handle] = hr;
+    if (hr == (i32)0)
+        {
+        gW32DarkFrame[handle] = v;
+        }
+    }
+// Every open window's frame, to the app's appearance as it is now.
+void w32DarkFrames(void)
+    {
+    bool dark = uxAskDarkAppearance();
+    for (i32 i = (i32)1; i < gW32NextHandle && i < (i32)64; i = i + (i32)1)
+        {
+        if (gW32Hwnds[i] != (pointer)0)
+            {
+            w32DarkFrame(i, gW32Hwnds[i], dark);
+            }
+        }
+    }
+// For tests: the value a window's frame took (-1 none) and what DWM answered.
+i32 ux_w32_test_dark_frame(i32 handle)
+    {
+    return handle > (i32)0 && handle < (i32)64 ? gW32DarkFrame[handle] : (i32)-1;
+    }
+i32 ux_w32_test_dark_frame_hr(i32 handle)
+    {
+    return handle > (i32)0 && handle < (i32)64 ? gW32DarkFrameHr[handle] : (i32)-1;
     }
 
 // ── the input shield (UXKindShield) ─────────────────────────────────────────
@@ -3494,6 +3557,11 @@ class UXWin32Driver : Object<UXViewDriver>
             }
         return v == (u32)0;
         }
+    // The app's own appearance (UXApplication.setAppearance): the windows' frames follow it.
+    void appearanceSet(i32 mode)
+        {
+        w32DarkFrames();
+        }
     bool boot(i32* screenW, i32* screenH)
         {
         gW32Inst = GetModuleHandleA((pointer)0);
@@ -3935,6 +4003,7 @@ class UXWin32Driver : Object<UXViewDriver>
         gW32MinW[handle] = (i32)0;
         gW32MinH[handle] = (i32)0;
         w32_app_icon_apply(hwnd); // an app icon set before this window opened
+        w32DarkFrame(handle, hwnd, uxAskDarkAppearance()); // a dark app's window opens with a dark frame
         gW32WinH[handle] = h;
         gW32ScrollY[handle] = (i32)0;
         gW32ScrollMax[handle] = (i32)0;
