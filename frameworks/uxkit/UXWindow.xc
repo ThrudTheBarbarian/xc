@@ -465,6 +465,24 @@ class UXWindow : UXResponder
     // Move and resize the window: (x, y) its top-left on the screen, w x h its content, as open()
     // takes them.  The content is laid out again for the new size.  false where the platform places
     // windows itself (iOS, Android, the web page); GTK 4 resizes but leaves the place to the desktop.
+    // setFrame, the window sliding to its new frame where the platform animates a resize (AppKit: a
+    // settings window growing to a taller pane, as Mail's does); elsewhere it is setFrame.  The content
+    // is laid out for the new size at once, so the new pane is in place as the window grows.
+    bool setFrameAnimated(i32 x, i32 y, i32 w, i32 h)
+        {
+        callback f bool(i32 handle, i32 x, i32 y, i32 w, i32 h) = &gDriver.windowSetFrameAnimated;
+        if (!f || handle == (i32)0)
+            {
+            return self.setFrame(x, y, w, h);
+            }
+        if (!f(handle, x, y, w, h))
+            {
+            return false;
+            }
+        self.layoutFor((i32)0, (i32)0, w, h);
+        self.displayAll();
+        return true;
+        }
     bool setFrame(i32 x, i32 y, i32 w, i32 h)
         {
         callback f bool(i32 handle, i32 x, i32 y, i32 w, i32 h) = &gDriver.windowSetFrame;

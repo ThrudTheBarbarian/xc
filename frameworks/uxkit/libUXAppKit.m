@@ -3235,6 +3235,15 @@ int ux_ak_test_drop_file(int handle, const char* path, int x, int y)
 /* For tests: a left button release posted to the event queue after ms, as the system would post the
  * user's, so a drag being followed (ux_ak_drag_next) ends.  The block runs on the main queue, which
  * the tracking run loop mode serves. */
+/* For tests: fn called after ms on the main queue, inside whatever loop is running ([NSApp run]). */
+void ux_ak_test_after(int ms, void* fn)
+    {
+    void (*f)(void) = (void (*)(void))fn;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      if (f)
+          f();
+    });
+    }
 void ux_ak_test_release_after(int handle, int ms)
     {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
@@ -6411,6 +6420,26 @@ int ux_ak_test_hit(int handle, int x, int y)
     return -1;
     }
 
+/* Move and resize as ux_ak_window_set_frame does, animated (a settings window growing or shrinking to a
+ * pane, as Mail's does): the frame AppKit gets is the one whose content is w x h with its top-left at
+ * (x, y), and it slides there. */
+int ux_ak_window_set_frame(int handle, int x, int y, int w, int h);
+int ux_ak_window_set_frame_animated(int handle, int x, int y, int w, int h)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle] || w <= 0 || h <= 0)
+        return 0;
+    if (g_popContent[handle])
+        return ux_ak_window_set_frame(handle, x, y, w, h); /* a popover: just its size */
+    NSWindow* win = g_win[handle];
+    NSRect content = [win contentRectForFrameRect:[win frame]];
+    NSRect want = [win frameRectForContentRect:NSMakeRect(content.origin.x, content.origin.y, w, h)];
+    want.origin.x = x;
+    want.origin.y = ak_primary_top() - y - want.size.height;
+    [win setFrame:want display:YES animate:YES];
+    g_winReqX[handle] = x;
+    g_winReqY[handle] = y;
+    return 1;
+    }
 /* Where an open window is, in the neutral desktop coordinates open and set_frame take: (x, y) its
  * frame's top-left, y down from the primary screen's top; w x h its content.  0 for none. */
 int ux_ak_window_get_frame(int handle, int* x, int* y, int* w, int* h)

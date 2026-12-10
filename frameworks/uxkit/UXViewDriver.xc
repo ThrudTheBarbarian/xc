@@ -271,6 +271,9 @@ protocol UXViewDriver
     // Move and resize an open window: (x, y) its top-left on the screen, w x h its CONTENT, as
     // windowCreate takes them.  false where the platform does not let a program place a window.
     optional bool windowSetFrame(i32 handle, i32 x, i32 y, i32 w, i32 h);
+    // The same, the window sliding to it where the platform animates a resize (AppKit).  Optional: without
+    // it UXWindow.setFrameAnimated is setFrame.
+    optional bool windowSetFrameAnimated(i32 handle, i32 x, i32 y, i32 w, i32 h);
     // Where an open window is, as windowSetFrame takes it: (x, y) its top-left on the screen, w x h its
     // content.  false where the platform does not say (a device's one window, GTK under Wayland).
     optional bool windowGetFrame(i32 handle, i32* x, i32* y, i32* w, i32* h);

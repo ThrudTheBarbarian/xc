@@ -947,6 +947,7 @@ void xgAkCameraEvent(i32 what)
     }
 
 i32 ux_ak_window_get_frame(i32 handle, i32* x, i32* y, i32* w, i32* h);
+i32 ux_ak_window_set_frame_animated(i32 handle, i32 x, i32 y, i32 w, i32 h);
 class UXAppKitDriver : Object<UXViewDriver>
     {
     void init(void)
@@ -1812,6 +1813,10 @@ class UXAppKitDriver : Object<UXViewDriver>
     bool windowSetFrame(i32 handle, i32 x, i32 y, i32 w, i32 h)
         {
         return ux_ak_window_set_frame(handle, x, y, w, h) != (i32)0;
+        }
+    bool windowSetFrameAnimated(i32 handle, i32 x, i32 y, i32 w, i32 h)
+        {
+        return ux_ak_window_set_frame_animated(handle, x, y, w, h) != (i32)0;
         }
     bool windowGetFrame(i32 handle, i32* x, i32* y, i32* w, i32* h)
         {
