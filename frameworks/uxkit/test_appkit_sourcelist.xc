@@ -10,6 +10,8 @@
 
 i32 ux_ak_test_sourcelist_row(i32 handle, i32 node, i32 row, u8* out, i32 cap);
 void ux_ak_set_capture(i32 on);
+i32 ux_ak_test_table_selected(i32 handle, i32 node);
+void ux_ak_run_for(i32 ms);
 void ux_ak_test_set_appearance(i32 mode);
 i32 ux_ak_test_table_alternating(i32 handle, i32 node);
 i32 ux_ak_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
@@ -151,5 +153,19 @@ void main(void)
     Stdio.printf("  (dark: the Inbox label's brightest ink %d)\n", brightest);
     ck(brightest > (i32)200, "dark: an unselected row's label is near-white, not a dim grey");
     ux_ak_test_set_appearance((i32)0);
+    // a row selected by the app (selectRow after reloadData), not clicked: the native outline shows it,
+    // as the sidebar's highlight behind the row
+    u32* sp = (u32*)malloc((u32)(220 * 200 * 4));
+    ux_ak_window_snapshot(h, (i32)0, (i32)0, (i32)220, (i32)200, sp);
+    u32 before = sp[36 * (i32)220 + (i32)150] & (u32)$FFFFFF; // Inbox's row, right of its label
+    ov.selectRow((i32)1);
+    win.displayAll();
+    ux_ak_run_for((i32)50);
+    Stdio.printf("  (native selected row: %d)\n", ux_ak_test_table_selected(h, n));
+    ck(ov.selectedRow == (i32)1 && ux_ak_test_table_selected(h, n) == (i32)1, "selectRow from code reaches the native outline");
+    ux_ak_window_snapshot(h, (i32)0, (i32)0, (i32)220, (i32)200, sp);
+    u32 after = sp[36 * (i32)220 + (i32)150] & (u32)$FFFFFF;
+    Stdio.printf("  (Inbox's row behind: %06x before, %06x selected)\n", (i32)before, (i32)after);
+    ck(after != before, "...and its highlight is drawn behind the row");
     Stdio.printf(gFails == (i32)0 ? "PASS: source list (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

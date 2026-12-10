@@ -432,6 +432,36 @@ class UXWindow : UXResponder
     //
     // Sent ONLY on change: apps report their size from inside the draw callback, and an
     // unconditional send would put a wire message on every single paint.
+    // Where the window is on the screen, as open() and setFrame take it: (x, y) its top-left, w x h its
+    // content.  On macOS y counts down from the top of the screen with the menu bar, across every
+    // display.  false where the platform does not say (iOS, Android, GTK).
+    bool screenFrame(i32* x, i32* y, i32* w, i32* h)
+        {
+        callback f bool(i32 handle, i32* x, i32* y, i32* w, i32* h) = &gDriver.windowGetFrame;
+        if (!f || handle == (i32)0)
+            {
+            return false;
+            }
+        return f(handle, x, y, w, h);
+        }
+    // Open w x h over `parent`: centred across it and a third of the way down (on its display, so a
+    // compose window follows its mail window to a second screen).  Where the parent's place is not
+    // known (or there is no parent), at (80, 80) as before.
+    void openOver(u8* title, i32 w, i32 h, UXView* content, UXWindow* parent)
+        {
+        i32 x = (i32)80;
+        i32 y = (i32)80;
+        i32 px = (i32)0;
+        i32 py = (i32)0;
+        i32 pw = (i32)0;
+        i32 ph = (i32)0;
+        if (parent != (UXWindow*)0 && parent.handle != (i32)0 && parent.screenFrame(&px, &py, &pw, &ph))
+            {
+            x = px + (pw - w) / (i32)2;
+            y = py + (ph > h ? (ph - h) / (i32)3 : (i32)0);
+            }
+        self.open(title, UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h), content);
+        }
     // Move and resize the window: (x, y) its top-left on the screen, w x h its content, as open()
     // takes them.  The content is laid out again for the new size.  false where the platform places
     // windows itself (iOS, Android, the web page); GTK 4 resizes but leaves the place to the desktop.

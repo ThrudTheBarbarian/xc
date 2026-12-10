@@ -943,6 +943,7 @@ void xgAkCameraEvent(i32 what)
         }
     }
 
+i32 ux_ak_window_get_frame(i32 handle, i32* x, i32* y, i32* w, i32* h);
 class UXAppKitDriver : Object<UXViewDriver>
     {
     void init(void)
@@ -1809,6 +1810,10 @@ class UXAppKitDriver : Object<UXViewDriver>
         {
         return ux_ak_window_set_frame(handle, x, y, w, h) != (i32)0;
         }
+    bool windowGetFrame(i32 handle, i32* x, i32* y, i32* w, i32* h)
+        {
+        return ux_ak_window_get_frame(handle, x, y, w, h) != (i32)0;
+        }
     // a clear child window over the content
     void windowLine(i32 handle, i32 on, i32 x0, i32 y0, i32 x1, i32 y1, i32 hx, i32 hy, i32 hw, i32 hh)
         {
@@ -2638,6 +2643,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                     if (outline != (i32)0)
                         {
                         ux_ak_make_outline(handle, i, ax, ay, w, hh, t.nodes[i].peer);
+                        self.pushSelection(handle, i, (UXTableView* ?)(Object*)t.nodes[i].peer); // made before it was shown
                         }
                     else
                         {
@@ -2647,6 +2653,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                             {
                             ntv.nativeShown = true; // its cells are read through the NSTableView
                             ux_ak_table_set_alternating(handle, i, ntv.nativeAlternatingRows() ? (i32)1 : (i32)0);
+                            self.pushSelection(handle, i, ntv); // a selection made before it was shown
                             }
                         }
                     }
@@ -2665,17 +2672,11 @@ class UXAppKitDriver : Object<UXViewDriver>
                     else
                         {
                         ux_ak_table_reload(handle, i);
-                        // A selection the MODEL made (a replay, or app code) has to be sent the other
-                        // way: the NSTableView is the visible truth and never reads the model back.
-                        UXTableView* tvp = (UXTableView* ?)(Object*)t.nodes[i].peer;
-                        if (tvp != (UXTableView*)0 && tvp.nativeSelectionNeedsPush())
-                            {
-                            i32 rows[256];
-                            i32 n = tvp.selectedRowList(&rows[(i32)0], (i32)256);
-                            ux_ak_table_select(handle, i, &rows[(i32)0], n);
-                            tvp.clearNativeSelectionPush();
-                            }
                         }
+                    // A selection the MODEL made (a replay, or app code: selectRow after reloadData) has to
+                    // be sent the other way, to a table and an outline (a source list) alike: the native
+                    // view is the visible truth and never reads the model back.
+                    self.pushSelection(handle, i, (UXTableView* ?)(Object*)t.nodes[i].peer);
                     }
                 ux_ak_set_control_hidden(handle, i, self.effectiveHidden(tree, i));
                 }
@@ -2968,6 +2969,18 @@ class UXAppKitDriver : Object<UXViewDriver>
         }
 
     // ---- menus (NSMenu, built from the neutral UXMenuDef — same walk as UXWin32Driver) ---------
+    // The model's selection into the native table or outline, when the model changed it (not a click).
+    void pushSelection(i32 handle, i32 node, UXTableView* tv)
+        {
+        if (tv == (UXTableView*)0 || !tv.nativeSelectionNeedsPush())
+            {
+            return;
+            }
+        i32 rows[256];
+        i32 n = tv.selectedRowList(&rows[(i32)0], (i32)256);
+        ux_ak_table_select(handle, node, &rows[(i32)0], n);
+        tv.clearNativeSelectionPush();
+        }
     i32 menuTag(i32 titleOrd, i32 itemOrd)
         {
         return titleOrd * (i32)256 + itemOrd;

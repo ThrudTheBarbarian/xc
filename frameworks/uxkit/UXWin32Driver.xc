@@ -3622,6 +3622,26 @@ class UXWin32Driver : Object<UXViewDriver>
         SetWindowPos(gW32Hwnds[handle], (pointer)0, x, y, rc.right - rc.left, rc.bottom - rc.top, (u32)(SWP_NOZORDER | SWP_NOACTIVATE));
         return true;
         }
+    // Where an open window is: its outer top-left on the screen (as windowSetFrame places it) and its
+    // client size.
+    bool windowGetFrame(i32 handle, i32* x, i32* y, i32* w, i32* h)
+        {
+        if (handle <= (i32)0 || handle >= gW32NextHandle || gW32Hwnds[handle] == (pointer)0)
+            {
+            return false;
+            }
+        RECT wr;
+        RECT cr;
+        if (GetWindowRect(gW32Hwnds[handle], (pointer)&wr) == (i32)0 || GetClientRect(gW32Hwnds[handle], (pointer)&cr) == (i32)0)
+            {
+            return false;
+            }
+        x[0] = wr.left;
+        y[0] = wr.top;
+        w[0] = cr.right - cr.left;
+        h[0] = cr.bottom - cr.top;
+        return true;
+        }
     // The smallest the window's content may be made by hand (WM_GETMINMAXINFO).
     void windowSetMinSize(i32 handle, i32 w, i32 h)
         {

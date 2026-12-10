@@ -1918,6 +1918,13 @@ void ux_ak_boot(void)
     }
 
 // ---- windows --------------------------------------------------------------------------------
+/* The primary screen's top, in AppKit's bottom-left screen coordinates: the neutral y of 0 (a window's
+ * place is given top-down across the whole desktop, from the screen with the menu bar). */
+static CGFloat ak_primary_top(void)
+    {
+    NSScreen* s = [[NSScreen screens] firstObject];
+    return s ? NSMaxY([s frame]) : 0;
+    }
 int ux_ak_window_create(int x, int y, int w, int h)
     {
     int handle = 0;
@@ -2148,13 +2155,9 @@ void ux_ak_window_open(int handle)
     if (g_popParent[handle] && ak_open_popover(handle))
         return;
     // Honour the requested position instead of centring every window.  Neutral coords are top-left
-    // origin (like GEM/Win32); AppKit screen coords are bottom-left, so flip Y against the screen top.
-    NSScreen* scr = [win screen] ? [win screen] : [NSScreen mainScreen];
-    if (scr)
-        {
-        CGFloat top = scr.frame.origin.y + scr.frame.size.height;
-        [win setFrameTopLeftPoint:NSMakePoint(g_winReqX[handle], top - g_winReqY[handle])];
-        }
+    // origin (like GEM/Win32) on the whole desktop: x as AppKit's, y down from the primary screen's top
+    // (AppKit's are bottom-left), so a window can be put on any display.
+    [win setFrameTopLeftPoint:NSMakePoint(g_winReqX[handle], ak_primary_top() - g_winReqY[handle])];
     [win makeKeyAndOrderFront:nil];
     [win makeFirstResponder:g_view[handle]];
     }
@@ -4901,6 +4904,14 @@ void ux_ak_table_set_alternating(int handle, int node, int on)
     if ([tv isKindOfClass:[NSTableView class]] && [(NSTableView*)tv usesAlternatingRowBackgroundColors] != (on ? YES : NO))
         [(NSTableView*)tv setUsesAlternatingRowBackgroundColors:(on ? YES : NO)];
     }
+/* For tests: the row the native table or outline shows selected (-1: none, -2: no table there). */
+int ux_ak_test_table_selected(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSScrollView class]])
+        return -2;
+    id tv = [(NSScrollView*)g_ctl[handle][node] documentView];
+    return [tv isKindOfClass:[NSTableView class]] ? (int)[(NSTableView*)tv selectedRow] : -2;
+    }
 /* For tests: whether a table draws stripes (-1: no table there). */
 int ux_ak_test_table_alternating(int handle, int node)
     {
@@ -6250,6 +6261,21 @@ int ux_ak_test_hit(int handle, int x, int y)
     return -1;
     }
 
+/* Where an open window is, in the neutral desktop coordinates open and set_frame take: (x, y) its
+ * frame's top-left, y down from the primary screen's top; w x h its content.  0 for none. */
+int ux_ak_window_get_frame(int handle, int* x, int* y, int* w, int* h)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return 0;
+    NSWindow* win = g_win[handle];
+    NSRect f = [win frame];
+    NSRect c = [win contentRectForFrameRect:f];
+    *x = (int)NSMinX(f);
+    *y = (int)(ak_primary_top() - NSMaxY(f));
+    *w = (int)NSWidth(c);
+    *h = (int)NSHeight(c);
+    return 1;
+    }
 /* The smallest the window's content may be dragged to. */
 /* Move and resize: (x, y) the top-left in neutral (top-down) screen coords, w x h the content. */
 int ux_ak_window_set_frame(int handle, int x, int y, int w, int h)
@@ -6266,12 +6292,7 @@ int ux_ak_window_set_frame(int handle, int x, int y, int w, int h)
         return 1;
         }
     [win setContentSize:NSMakeSize(w, h)];
-    NSScreen* scr = [win screen] ? [win screen] : [NSScreen mainScreen];
-    if (scr)
-        {
-        CGFloat top = scr.frame.origin.y + scr.frame.size.height;
-        [win setFrameTopLeftPoint:NSMakePoint(x, top - y)];
-        }
+    [win setFrameTopLeftPoint:NSMakePoint(x, ak_primary_top() - y)];
     g_winReqX[handle] = x;
     g_winReqY[handle] = y;
     return 1;
