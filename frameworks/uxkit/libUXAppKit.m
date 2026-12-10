@@ -4850,6 +4850,9 @@ void ux_ak_table_set_alternating(int handle, int node, int on)
     if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSScrollView class]])
         return;
     id tv = [(NSScrollView*)g_ctl[handle][node] documentView];
+    /* a sidebar (source list) never stripes, as the platform's never do */
+    if ([tv isKindOfClass:[NSTableView class]] && [(NSTableView*)tv selectionHighlightStyle] == NSTableViewSelectionHighlightStyleSourceList)
+        on = 0;
     if ([tv isKindOfClass:[NSTableView class]] && [(NSTableView*)tv usesAlternatingRowBackgroundColors] != (on ? YES : NO))
         [(NSTableView*)tv setUsesAlternatingRowBackgroundColors:(on ? YES : NO)];
     }
@@ -5269,6 +5272,69 @@ void ux_ak_set_sourcelist_hooks(void* isSourceList, void* badge, void* group, vo
     g_ol_group = (ux_ol_flag_fn)group;
     g_ol_icon = (ux_ol_str_fn)icon;
     }
+/* A sidebar row's label and icon: on screen they draw under the sidebar's vibrant appearance and the
+ * window server blends them over its material; a capture has no compositing, and the blend drawn
+ * into a bitmap comes out dim (dark grey text on a dark sidebar).  In a capture they draw under the
+ * plain appearance of the same kind instead (dark for vibrant dark, light for vibrant light). */
+static void ak_draw_plain(NSView* v, void (^draw)(void))
+    {
+    NSAppearanceName n = [[v effectiveAppearance] bestMatchFromAppearancesWithNames:@[
+        NSAppearanceNameVibrantDark, NSAppearanceNameVibrantLight, NSAppearanceNameDarkAqua, NSAppearanceNameAqua ]];
+    BOOL vibrant = [n isEqualToString:NSAppearanceNameVibrantDark] || [n isEqualToString:NSAppearanceNameVibrantLight];
+    if (!g_capture || !vibrant)
+        {
+        draw();
+        return;
+        }
+    NSAppearance* plain = [NSAppearance appearanceNamed:([n isEqualToString:NSAppearanceNameVibrantDark] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
+    [plain performAsCurrentDrawingAppearance:draw];
+    }
+@interface UXSLLabel : NSTextField
+@end
+@implementation UXSLLabel
+- (void)drawRect:(NSRect)r
+    {
+    NSAppearanceName n = [[self effectiveAppearance] bestMatchFromAppearancesWithNames:@[
+        NSAppearanceNameVibrantDark, NSAppearanceNameVibrantLight, NSAppearanceNameDarkAqua, NSAppearanceNameAqua ]];
+    BOOL vibrant = [n isEqualToString:NSAppearanceNameVibrantDark] || [n isEqualToString:NSAppearanceNameVibrantLight];
+    if (!g_capture || !vibrant)
+        {
+        [super drawRect:r];
+        return;
+        }
+    /* the cell draws by the view's own (vibrant) appearance whatever is current: draw the words here,
+       in the text colour as the plain appearance of the same kind has it */
+    NSAppearance* plain = [NSAppearance appearanceNamed:([n isEqualToString:NSAppearanceNameVibrantDark] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
+    __block NSColor* ink = nil;
+    [plain performAsCurrentDrawingAppearance:^{
+      ink = [[self textColor] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+    }];
+    NSMutableParagraphStyle* ps = [[NSMutableParagraphStyle alloc] init];
+    [ps setLineBreakMode:NSLineBreakByTruncatingTail];
+    [ps setAlignment:[self alignment]];
+    NSDictionary* at = @{ NSFontAttributeName : [self font] ?: [NSFont systemFontOfSize:13],
+                          NSForegroundColorAttributeName : ink ?: [NSColor labelColor],
+                          NSParagraphStyleAttributeName : ps };
+    NSRect tr = [[self cell] titleRectForBounds:[self bounds]];
+    [[self stringValue] drawWithRect:tr options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine attributes:at];
+    }
+- (BOOL)allowsVibrancy
+    {
+    return g_capture ? NO : [super allowsVibrancy];
+    }
+@end
+@interface UXSLImage : NSImageView
+@end
+@implementation UXSLImage
+- (void)drawRect:(NSRect)r
+    {
+    ak_draw_plain(self, ^{ [super drawRect:r]; });
+    }
+- (BOOL)allowsVibrancy
+    {
+    return g_capture ? NO : [super allowsVibrancy];
+    }
+@end
 @interface UXSourceListSource : UXOutlineSource
 @end
 @implementation UXSourceListSource
@@ -5297,14 +5363,14 @@ void ux_ak_set_sourcelist_hooks(void* isSourceList, void* badge, void* group, vo
         {
         v = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, col.width, [ov rowHeight])];
         [v setIdentifier:ident];
-        NSTextField* tf = [NSTextField labelWithString:@""];
+        NSTextField* tf = [UXSLLabel labelWithString:@""];
         [tf setLineBreakMode:NSLineBreakByTruncatingTail];
         [tf setTranslatesAutoresizingMaskIntoConstraints:NO];
         [v addSubview:tf];
         [v setTextField:tf];
         if (!group)
             {
-            NSImageView* iv = [[NSImageView alloc] initWithFrame:NSZeroRect];
+            NSImageView* iv = [[UXSLImage alloc] initWithFrame:NSZeroRect];
             [iv setTranslatesAutoresizingMaskIntoConstraints:NO];
             [v addSubview:iv];
             [v setImageView:iv];
@@ -5362,6 +5428,7 @@ static void ak_outline_sidebar(NSScrollView* sv, NSOutlineView* ov)
     if (@available(macOS 11.0, *))
         [ov setStyle:NSTableViewStyleSourceList];
     [ov setSelectionHighlightStyle:NSTableViewSelectionHighlightStyleSourceList];
+    [ov setUsesAlternatingRowBackgroundColors:NO]; /* a sidebar never stripes */
     [ov setHeaderView:nil];
     [ov setRowHeight:24];
     [ov setIndentationPerLevel:12];

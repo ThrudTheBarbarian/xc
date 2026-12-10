@@ -24,6 +24,7 @@ bool same(u8* a, u8* b)
     {
     return String.withCString(a).equals(String.withCString(b));
     }
+bool gKeyFound; // d@'s style arrives after it is laid out, as a key lookup's answer does
 class Lights : Object<UXTokenFieldDelegate>
     {
     i32 styleForToken(UXTokenField* f, u8* v)
@@ -33,6 +34,7 @@ class Lights : Object<UXTokenFieldDelegate>
         if (same(v, (u8*)"r@example.org")) { return (i32)UX_TOKEN_LIGHT_RED; }
         if (same(v, (u8*)"s@example.org")) { return (i32)UX_TOKEN_LIGHT_GREEN | (i32)UX_TOKEN_SECURE; }
         if (same(v, (u8*)"x@example.org")) { return (i32)UX_TOKEN_LIGHT_GREEN | (i32)UX_TOKEN_LIGHT_RED; }
+        if (same(v, (u8*)"d@example.org")) { return gKeyFound ? (i32)UX_TOKEN_LIGHT_AMBER | (i32)UX_TOKEN_OPEN_LOCK | (i32)UX_TOKEN_PROVISIONAL : (i32)0; }
         return (i32)0;
         }
     u8* labelForToken(UXTokenField* f, u8* v)
@@ -116,6 +118,21 @@ void main(void)
     ck(same(ag.label, (u8*)"Safe, Name") && same(ar.label, (u8*)"Danger, Name") && same(((UXAccItem* ?)acc.get((u32)2)).label, (u8*)"Take care, Name"),
        "read first as Safe, Take care, Danger", (i32)0);
     ck(same(as.label, (u8*)"Safe, Name, encrypted") && same(ap.label, (u8*)"Name"), "...before the lock's words; a chip with no light as before", (i32)0);
+    // a chip whose style arrives after it was laid out (a light and an open lock, found later): the next
+    // draw lays it out again, so its x does not land on its label
+    gTo.addToken((u8*)"d@example.org");
+    gWin.displayAll();
+    i32 before = (i32)item(gTo, 6).w;
+    gKeyFound = true;
+    gWin.displayAll();
+    ux_ak_window_snapshot(gWin.handle, (i32)0, (i32)0, (i32)600, (i32)200, gPx);
+    ck((i32)item(gTo, 6).w == gTo.chipWidth(item(gTo, 6)) && (i32)item(gTo, 6).w == before + (i32)23,
+       "a style that comes later: the chip is laid out again, wide enough for its light and open lock", (i32)item(gTo, 6).w - before);
+    gKeyFound = false;
+    gTo.stylesChanged();
+    ck((i32)item(gTo, 6).w == before, "...and stylesChanged() lays it out at once", (i32)item(gTo, 6).w);
+    gKeyFound = true;
+    gTo.stylesChanged();
     // the dark appearance: brighter lit colours
     ux_ak_test_set_appearance((i32)2);
     ck(near(lamp(1, 2), (u32)$34C759) && near(lamp(2, 1), (u32)$FFB020) && near(lamp(3, 0), (u32)$FF5A52),

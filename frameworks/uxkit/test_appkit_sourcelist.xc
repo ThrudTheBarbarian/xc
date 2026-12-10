@@ -10,6 +10,9 @@
 
 i32 ux_ak_test_sourcelist_row(i32 handle, i32 node, i32 row, u8* out, i32 cap);
 void ux_ak_set_capture(i32 on);
+void ux_ak_test_set_appearance(i32 mode);
+i32 ux_ak_test_table_alternating(i32 handle, i32 node);
+i32 ux_ak_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -129,5 +132,24 @@ void main(void)
     ux_ak_test_sourcelist_row(h, n, (i32)3, &out[0], (i32)256);
     Stdio.printf("  (row 3: %s)\n", &out[0]);
     ck(UXIcon.same(&out[0], (u8*)"sourcelist 0 1 Drafts||0"), "Drafts: no symbol, no badge");
+    // a sidebar never stripes, whatever alternatingRows says (it is on by default)
+    ck(ux_ak_test_table_alternating(h, n) == (i32)0, "a source list draws no stripes");
+    // dark: the rows' labels are light (a capture drew the sidebar's vibrant text as a dim blend)
+    ux_ak_test_set_appearance((i32)2);
+    win.displayAll();
+    u32* px = (u32*)malloc((u32)(220 * 200 * 4));
+    ux_ak_window_snapshot(h, (i32)0, (i32)0, (i32)220, (i32)200, px);
+    i32 brightest = (i32)0;
+    for (i32 y = (i32)26; y < (i32)46; y = y + (i32)1)
+        {
+        for (i32 x = (i32)40; x < (i32)110; x = x + (i32)1)
+            {
+            i32 v = (i32)((px[y * (i32)220 + x] >> (u32)8) & (u32)255);
+            brightest = v > brightest ? v : brightest;
+            }
+        }
+    Stdio.printf("  (dark: the Inbox label's brightest ink %d)\n", brightest);
+    ck(brightest > (i32)200, "dark: an unselected row's label is near-white, not a dim grey");
+    ux_ak_test_set_appearance((i32)0);
     Stdio.printf(gFails == (i32)0 ? "PASS: source list (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

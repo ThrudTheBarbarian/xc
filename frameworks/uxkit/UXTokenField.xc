@@ -517,8 +517,40 @@ class UXTokenField : UXView
             }
         return y + (i32)UX_TOKEN_H + (i32)2;
         }
+    // The delegate's styles (or labels, badges) changed for chips already shown: lay them out again, so
+    // each is as wide as what it now shows, and redraw.  A draw notices a chip whose width no longer
+    // fits and does this itself, but a field that is not drawn until later can be told at once.
+    void stylesChanged(void)
+        {
+        self.relayout();
+        chips.setNeedsDisplay();
+        }
+    // Whether some chip's width no longer fits what it shows (its style or label changed since the
+    // layout: a key found after the address was typed, say).
+    bool chipsStale(void)
+        {
+        i32 most = (i32)self.frame().w - (i32)8; // as layoutAt narrows a chip wider than the field
+        for (u16 k = (u16)0; k < tokens.count(); k = k + (u16)1)
+            {
+            UXTokenItem* it = (UXTokenItem* ?)tokens.get(k);
+            i32 w = self.chipWidth(it);
+            if (w > most)
+                {
+                w = most;
+                }
+            if (w != (i32)it.w)
+                {
+                return true;
+                }
+            }
+        return false;
+        }
     void drawChips(UXGraphics* g)
         {
+        if (self.chipsStale())
+            {
+            self.relayout(); // before drawing, so the chips are drawn where and as wide as they now are
+            }
         bool dark = uxIsDarkAppearance();
         if (note != (String*)0)
             {
