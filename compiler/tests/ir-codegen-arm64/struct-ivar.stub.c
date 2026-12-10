@@ -28,6 +28,25 @@ void _xtc_dealloc(void* obj)
     free((uint8_t*)obj - 4);
     }
 
+// Pointers into an array of instances (#636): every retain and release site
+// names the tagged entry points, so they are here to link; no program in this
+// suite makes an element pointer, so they are never reached.
+void* _xtc_alloc_classarray(unsigned long count, unsigned long stride, void (*dealloc)(void*))
+    {
+    return _xtc_alloc(count, stride, dealloc);
+    }
+
+void _xtc_retain_tagged_regs(void)
+    {
+    abort();
+    }
+
+void _xtc_release_tagged(void* p)
+    {
+    (void)p;
+    abort();
+    }
+
 int main(void)
     {
     printf("%u\n", (unsigned)si());

@@ -6,7 +6,8 @@
 # and refcount), every vtable carries the class's dealloc as a fourth header
 # word, and weak-list heads of instances live in a side table
 # (private:docs/Design/compact-object-header.md). Checked: the row says so,
-# `new C` takes the new allocator and `new C[n]` keeps _xtc_alloc, a vtable's
+# `new C` takes the new allocator and `new C[n]` keeps the 40-byte header
+# (_xtc_alloc, or _xtc_alloc_classarray where the row has the arena), a vtable's
 # word 3 is the class's $dealloc (or 0 when it has none), the two compilers
 # write the same assembly, and tests/fixtures/compact_object.xc (deallocs,
 # subclass chaining, weak zeroing, the side table under 5000 objects, an
@@ -31,7 +32,9 @@ done
     && { echo "FAIL compact-object: wasm32 says compact-objects"; fail=1; }
 "$XC" -q -O0 --emit-ir -o "$W/p0" "$F" 2> "$W/ir" > /dev/null
 grep -q 'Call @_xtc_alloc_object, \[' "$W/ir" || { echo "FAIL compact-object: new C does not call _xtc_alloc_object"; fail=1; }
-grep -q 'Call @_xtc_alloc, \[' "$W/ir" || { echo "FAIL compact-object: new C[n] no longer calls _xtc_alloc"; fail=1; }
+# An array of class keeps the 40-byte header: _xtc_alloc, or the class-array
+# arena's allocator where the host row has one (#636), never one call per element.
+grep -qE 'Call @_xtc_alloc(_classarray)?, \[' "$W/ir" || { echo "FAIL compact-object: new C[n] no longer calls _xtc_alloc or _xtc_alloc_classarray"; fail=1; }
 for s in r x; do
     c=$REF; [ $s = x ] && c=$XC
     # The assembly checks read arm64 (Mach-O) spelling, so they build for it on any host.
