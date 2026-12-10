@@ -416,6 +416,7 @@ class X86Mn
     Array* _sehCur;     // the function between .seh_proc and .seh_endproc
     Map* _evex;     // EVEX forms: mnemonic -> packed form/map/pp/W/opcode/N
     Map* _evexX;    // the shifts whose count is an xmm register
+    Map* _evexS;    // scalar and 128-bit forms an xmm16-31 operand selects (#24)
 
     u32 _insnBase;      // offset in .text of the instruction being encoded
     i32 _ripDispOffset; // -1 when this instruction has no rip operand
@@ -637,10 +638,12 @@ class X86Mn
             return n;
             }
         // rN / rNd / rNw / rNb, and xmmN.
+        // xmm16-31 exist only in the EVEX encoding (#24): a scalar or 128-bit
+        // instruction naming one is encoded as EVEX, any other refuses it.
         if (s.hasPrefix(String.withCString("xmm")))
             {
             i32 v = smallNumber(s, (u32)3);
-            if (v < (i32)0 || v > (i32)15)
+            if (v < (i32)0 || v > (i32)31)
                 return (i32)-1;
             _regSize = (u32)16;
             return v;
@@ -2333,7 +2336,7 @@ class X86Mn
         u32 n = t.byteLength();
         for (u32 i = (u32)0; i + (u32)4 < n; i = i + (u32)1)
             {
-            if (t.byteAt(i) != (u8)'z' || t.byteAt(i + (u32)1) != (u8)'m' || t.byteAt(i + (u32)2) != (u8)'m')
+            if ((t.byteAt(i) != (u8)'z' && t.byteAt(i) != (u8)'x') || t.byteAt(i + (u32)1) != (u8)'m' || t.byteAt(i + (u32)2) != (u8)'m')
                 continue;
             if (i > (u32)0 && X86Asm.identByte(t.byteAt(i - (u32)1)))
                 continue;
@@ -2532,6 +2535,60 @@ class X86Mn
         evAdd(x, String.withCString("vpsrlq"), (u32)11, (u32)1, (u32)1, (u32)1, (u32)$D3, (u32)16);
         evAdd(x, String.withCString("vpsllq"), (u32)11, (u32)1, (u32)1, (u32)1, (u32)$F3, (u32)16);
         _evexX = x;
+        // The scalar forms an xmm16-31 operand selects (#24): float constants
+        // an AVX-512 function keeps there are read in place. N is the disp8
+        // scale, the element's size.
+        Map* sc = new Map();
+        u32 ssN = (u32)4;
+        u32 sdN = (u32)8;
+        evAdd(sc, String.withCString("vaddss"), (u32)1, (u32)1, (u32)2, (u32)0, (u32)$58, ssN);
+        evAdd(sc, String.withCString("vaddsd"), (u32)1, (u32)1, (u32)3, (u32)1, (u32)$58, sdN);
+        evAdd(sc, String.withCString("vsubss"), (u32)1, (u32)1, (u32)2, (u32)0, (u32)$5C, ssN);
+        evAdd(sc, String.withCString("vsubsd"), (u32)1, (u32)1, (u32)3, (u32)1, (u32)$5C, sdN);
+        evAdd(sc, String.withCString("vmulss"), (u32)1, (u32)1, (u32)2, (u32)0, (u32)$59, ssN);
+        evAdd(sc, String.withCString("vmulsd"), (u32)1, (u32)1, (u32)3, (u32)1, (u32)$59, sdN);
+        evAdd(sc, String.withCString("vdivss"), (u32)1, (u32)1, (u32)2, (u32)0, (u32)$5E, ssN);
+        evAdd(sc, String.withCString("vdivsd"), (u32)1, (u32)1, (u32)3, (u32)1, (u32)$5E, sdN);
+        evAdd(sc, String.withCString("vminss"), (u32)1, (u32)1, (u32)2, (u32)0, (u32)$5D, ssN);
+        evAdd(sc, String.withCString("vminsd"), (u32)1, (u32)1, (u32)3, (u32)1, (u32)$5D, sdN);
+        evAdd(sc, String.withCString("vmaxss"), (u32)1, (u32)1, (u32)2, (u32)0, (u32)$5F, ssN);
+        evAdd(sc, String.withCString("vmaxsd"), (u32)1, (u32)1, (u32)3, (u32)1, (u32)$5F, sdN);
+        evAdd(sc, String.withCString("vsqrtss"), (u32)1, (u32)1, (u32)2, (u32)0, (u32)$51, ssN);
+        evAdd(sc, String.withCString("vsqrtsd"), (u32)1, (u32)1, (u32)3, (u32)1, (u32)$51, sdN);
+        evAdd(sc, String.withCString("vfmadd132ss"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$99, ssN);
+        evAdd(sc, String.withCString("vfmadd213ss"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$A9, ssN);
+        evAdd(sc, String.withCString("vfmadd231ss"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$B9, ssN);
+        evAdd(sc, String.withCString("vfmadd132sd"), (u32)1, (u32)2, (u32)1, (u32)1, (u32)$99, sdN);
+        evAdd(sc, String.withCString("vfmadd213sd"), (u32)1, (u32)2, (u32)1, (u32)1, (u32)$A9, sdN);
+        evAdd(sc, String.withCString("vfmadd231sd"), (u32)1, (u32)2, (u32)1, (u32)1, (u32)$B9, sdN);
+        evAdd(sc, String.withCString("vfmsub132ss"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$9B, ssN);
+        evAdd(sc, String.withCString("vfmsub213ss"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$AB, ssN);
+        evAdd(sc, String.withCString("vfmsub231ss"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$BB, ssN);
+        evAdd(sc, String.withCString("vfmsub132sd"), (u32)1, (u32)2, (u32)1, (u32)1, (u32)$9B, sdN);
+        evAdd(sc, String.withCString("vfmsub213sd"), (u32)1, (u32)2, (u32)1, (u32)1, (u32)$AB, sdN);
+        evAdd(sc, String.withCString("vfmsub231sd"), (u32)1, (u32)2, (u32)1, (u32)1, (u32)$BB, sdN);
+        evAdd(sc, String.withCString("vfnmadd132ss"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$9D, ssN);
+        evAdd(sc, String.withCString("vfnmadd213ss"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$AD, ssN);
+        evAdd(sc, String.withCString("vfnmadd231ss"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$BD, ssN);
+        evAdd(sc, String.withCString("vfnmadd132sd"), (u32)1, (u32)2, (u32)1, (u32)1, (u32)$9D, sdN);
+        evAdd(sc, String.withCString("vfnmadd213sd"), (u32)1, (u32)2, (u32)1, (u32)1, (u32)$AD, sdN);
+        evAdd(sc, String.withCString("vfnmadd231sd"), (u32)1, (u32)2, (u32)1, (u32)1, (u32)$BD, sdN);
+        evAdd(sc, String.withCString("vfnmsub132ss"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$9F, ssN);
+        evAdd(sc, String.withCString("vfnmsub213ss"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$AF, ssN);
+        evAdd(sc, String.withCString("vfnmsub231ss"), (u32)1, (u32)2, (u32)1, (u32)0, (u32)$BF, ssN);
+        evAdd(sc, String.withCString("vfnmsub132sd"), (u32)1, (u32)2, (u32)1, (u32)1, (u32)$9F, sdN);
+        evAdd(sc, String.withCString("vfnmsub213sd"), (u32)1, (u32)2, (u32)1, (u32)1, (u32)$AF, sdN);
+        evAdd(sc, String.withCString("vfnmsub231sd"), (u32)1, (u32)2, (u32)1, (u32)1, (u32)$BF, sdN);
+        evAdd(sc, String.withCString("vmovss"), (u32)2, (u32)1, (u32)2, (u32)0, (u32)$10, ssN);
+        evAdd(sc, String.withCString("vmovsd"), (u32)2, (u32)1, (u32)3, (u32)1, (u32)$10, sdN);
+        evAdd(sc, String.withCString("vmovaps"), (u32)2, (u32)1, (u32)0, (u32)0, (u32)$28, (u32)16);
+        evAdd(sc, String.withCString("vmovapd"), (u32)2, (u32)1, (u32)1, (u32)1, (u32)$28, (u32)16);
+        evAdd(sc, String.withCString("vucomiss"), (u32)12, (u32)1, (u32)0, (u32)0, (u32)$2E, ssN);
+        evAdd(sc, String.withCString("vucomisd"), (u32)12, (u32)1, (u32)1, (u32)1, (u32)$2E, sdN);
+        evAdd(sc, String.withCString("vcomiss"), (u32)12, (u32)1, (u32)0, (u32)0, (u32)$2F, ssN);
+        evAdd(sc, String.withCString("vcomisd"), (u32)12, (u32)1, (u32)1, (u32)1, (u32)$2F, sdN);
+        evAdd(sc, String.withCString("vmovd"), (u32)12, (u32)1, (u32)1, (u32)0, (u32)$6E, ssN);
+        _evexS = sc;
         }
 
     // ── EVEX.512: AVX-512 forms (F, DQ, BW, VL) ──
@@ -2550,22 +2607,42 @@ class X86Mn
     //  12 unary                 reg = dst, r/m = src
     bool encEvex(String* mn, XOperand* a, XOperand* b)
         {
+        // A zmm operand, or an xmm16-31 one (#24): only EVEX encodes either.
         bool zmm = false;
+        bool hix = false;
         for (u32 i = (u32)0; i < _ops.count(); i = i + (u32)1)
             {
             XOperand* o = (XOperand*)_ops.get(i);
             if (o.kind() == (u32)OP_REG && o.size() == (u32)64)
                 zmm = true;
+            if (o.kind() == (u32)OP_REG && o.size() == (u32)16 && o.reg() >= (u32)16)
+                hix = true;
             }
-        if (!zmm)
+        if (!zmm && !hix)
             return false;
         if (_evex == (Map*)0)
             evexTables();
         u32 n0 = _ops.count();
-        Number* ent = (Number*)_evex.get((Hashable*)mn);
-        if (ent != (Number*)0 && (ent.asU32() >> (u32)28) == (u32)7 && n0 == (u32)3
-            && ((XOperand*)_ops.get((u32)2)).kind() != (u32)OP_IMM)
-            ent = (Number*)_evexX.get((Hashable*)mn);
+        // Without a zmm operand: the scalar forms first, then a packed one at
+        // 128 bits (L'L 0, disp8 scaled by 16, not 64).
+        Number* ent = (Number*)0;
+        bool scalar = false;
+        if (!zmm)
+            {
+            ent = (Number*)_evexS.get((Hashable*)mn);
+            // vmovd: only the move into the xmm register is a form-12 one.
+            if (ent != (Number*)0 && mn.equals(String.withCString("vmovd")) && (a.kind() != (u32)OP_REG || a.size() != (u32)16))
+                ent = (Number*)0;
+            scalar = ent != (Number*)0;
+            }
+        if (!scalar)
+            {
+            ent = (Number*)_evex.get((Hashable*)mn);
+            if (ent != (Number*)0 && (ent.asU32() >> (u32)28) == (u32)7 && n0 == (u32)3
+                && ((XOperand*)_ops.get((u32)2)).kind() != (u32)OP_IMM)
+                ent = (Number*)_evexX.get((Hashable*)mn);
+            }
+        u32 ll = zmm ? (u32)2 : (u32)0;
         _hit = true;
         if (ent == (Number*)0)
             {
@@ -2582,13 +2659,15 @@ class X86Mn
         u32 w = (v >> (u32)16) & (u32)$0F;
         u32 op = (v >> (u32)8) & (u32)$FF;
         u32 n = v & (u32)$FF;
+        if (!zmm && !scalar && n == (u32)64)
+            n = (u32)16;
         XOperand* c = n0 > (u32)2 ? (XOperand*)_ops.get((u32)2) : (XOperand*)0;
         XOperand* dd = n0 > (u32)3 ? (XOperand*)_ops.get((u32)3) : (XOperand*)0;
         if (form == (u32)1 || form == (u32)11)
             {
             if (n0 == (u32)3 && a.kind() == (u32)OP_REG && b.kind() == (u32)OP_REG && c.kind() != (u32)OP_IMM)
                 {
-                eEvex(map, pp, w, a.reg(), (i32)b.reg(), c, (u32)2);
+                eEvex(map, pp, w, a.reg(), (i32)b.reg(), c, ll);
                 e8(op);
                 eModRMN(a.reg(), c, n);
                 return true;
@@ -2604,7 +2683,7 @@ class X86Mn
                 if (regop.kind() == (u32)OP_REG)
                     {
                     u32 sop = op == (u32)$6F ? (u32)$7F : op + (u32)1;
-                    eEvex(map, pp, w, regop.reg(), (i32)-1, rmop, (u32)2);
+                    eEvex(map, pp, w, regop.reg(), (i32)-1, rmop, ll);
                     e8(store ? sop : op);
                     eModRMN(regop.reg(), rmop, n);
                     return true;
@@ -2615,7 +2694,7 @@ class X86Mn
             {
             if (n0 == (u32)2 && a.kind() == (u32)OP_REG)
                 {
-                eEvex(map, pp, w, a.reg(), (i32)-1, b, (u32)2);
+                eEvex(map, pp, w, a.reg(), (i32)-1, b, ll);
                 e8(op);
                 eModRMN(a.reg(), b, n);
                 return true;
@@ -2625,7 +2704,7 @@ class X86Mn
             {
             if (n0 == (u32)3 && a.size() == (u32)XK_SIZE && b.kind() == (u32)OP_REG && c.kind() != (u32)OP_IMM)
                 {
-                eEvex(map, pp, w, a.reg(), (i32)b.reg(), c, (u32)2);
+                eEvex(map, pp, w, a.reg(), (i32)b.reg(), c, ll);
                 e8(op);
                 eModRMN(a.reg(), c, n);
                 return true;
@@ -2635,7 +2714,7 @@ class X86Mn
             {
             if (n0 == (u32)4 && a.size() == (u32)XK_SIZE && b.kind() == (u32)OP_REG && dd.kind() == (u32)OP_IMM)
                 {
-                eEvex(map, pp, w, a.reg(), (i32)b.reg(), c, (u32)2);
+                eEvex(map, pp, w, a.reg(), (i32)b.reg(), c, ll);
                 e8(op);
                 eModRMN(a.reg(), c, n);
                 e8((u32)dd.imm());
@@ -2646,7 +2725,7 @@ class X86Mn
             {
             if (n0 == (u32)2 && a.kind() == (u32)OP_REG && b.size() == (u32)XK_SIZE)
                 {
-                eEvex(map, pp, w, a.reg(), (i32)-1, b, (u32)2);
+                eEvex(map, pp, w, a.reg(), (i32)-1, b, ll);
                 e8(op);
                 eModRM(a.reg(), b);
                 return true;
@@ -2656,7 +2735,7 @@ class X86Mn
             {
             if (n0 == (u32)3 && a.kind() == (u32)OP_REG && c.kind() == (u32)OP_IMM)
                 {
-                eEvex(map, pp, w, n, (i32)a.reg(), b, (u32)2);
+                eEvex(map, pp, w, n, (i32)a.reg(), b, ll);
                 e8(op);
                 eModRMN(n, b, (u32)64);
                 e8((u32)c.imm());
@@ -2667,7 +2746,7 @@ class X86Mn
             {
             if (n0 == (u32)3 && b.kind() == (u32)OP_REG && c.kind() == (u32)OP_IMM)
                 {
-                eEvex(map, pp, w, b.reg(), (i32)-1, a, (u32)2);
+                eEvex(map, pp, w, b.reg(), (i32)-1, a, ll);
                 e8(op);
                 eModRMN(b.reg(), a, n);
                 e8((u32)c.imm());
@@ -2678,7 +2757,7 @@ class X86Mn
             {
             if (n0 == (u32)3 && a.kind() == (u32)OP_REG && c.kind() == (u32)OP_IMM)
                 {
-                eEvex(map, pp, w, a.reg(), (i32)-1, b, (u32)2);
+                eEvex(map, pp, w, a.reg(), (i32)-1, b, ll);
                 e8(op);
                 eModRMN(a.reg(), b, n);
                 e8((u32)c.imm());
@@ -2689,7 +2768,7 @@ class X86Mn
             {
             if (n0 == (u32)4 && a.kind() == (u32)OP_REG && b.kind() == (u32)OP_REG && dd.kind() == (u32)OP_IMM)
                 {
-                eEvex(map, pp, w, a.reg(), (i32)b.reg(), c, (u32)2);
+                eEvex(map, pp, w, a.reg(), (i32)b.reg(), c, ll);
                 e8(op);
                 eModRMN(a.reg(), c, n);
                 e8((u32)dd.imm());

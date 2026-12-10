@@ -62,7 +62,9 @@ static BOOL parseReg(NSString *s, int *num, int *size, BOOL *needRex) {
             m[[NSString stringWithFormat:@"r%dw", i]] = @[@(i), @2, @0];
             m[[NSString stringWithFormat:@"r%db", i]] = @[@(i), @1, @0];
         }
-        for (int i=0;i<16;i++) m[[NSString stringWithFormat:@"xmm%d", i]] = @[@(i), @16, @0];
+        // xmm16-31 exist only in the EVEX encoding (#24): a scalar or 128-bit
+        // instruction naming one is encoded as EVEX, any other refuses it.
+        for (int i=0;i<32;i++) m[[NSString stringWithFormat:@"xmm%d", i]] = @[@(i), @16, @0];
         // ymm: the same 16 registers at 32 bytes. A ymm operand is what sets
         // VEX.L; nothing else distinguishes the encodings.
         for (int i=0;i<16;i++) m[[NSString stringWithFormat:@"ymm%d", i]] = @[@(i), @32, @0];
@@ -381,7 +383,7 @@ static void emitEvex(NSMutableData *d, int map, int pp, int W, int reg, int vreg
 // A register number 16-31 (zmm16-31) in the text of an instruction.
 static BOOL namesHighZmm(NSString *s) {
     static NSRegularExpression *re = nil;
-    if (!re) re = [NSRegularExpression regularExpressionWithPattern:@"\\bzmm(1[6-9]|2[0-9]|3[01])\\b"
+    if (!re) re = [NSRegularExpression regularExpressionWithPattern:@"\\b[xz]mm(1[6-9]|2[0-9]|3[01])\\b"
                                                               options:NSRegularExpressionCaseInsensitive error:NULL];
     return [re firstMatchInString:s options:0 range:NSMakeRange(0, s.length)] != nil;
 }
@@ -1023,10 +1025,13 @@ static BOOL namesHighZmm(NSString *s) {
     //  11 shift by xmm count     as 1, the count an xmm (N 16)
     //  12 unary                  reg = dst, r/m = src
     {
-        BOOL zmm = NO;
-        for (NSUInteger i = 0; i < opCount; i++)
+        // A zmm operand, or an xmm16-31 one (#24): only EVEX encodes either.
+        BOOL zmm = NO, hix = NO;
+        for (NSUInteger i = 0; i < opCount; i++) {
             if (opv[i].kind == OpReg && opv[i].size == 64) zmm = YES;
-        if (zmm) {
+            if (opv[i].kind == OpReg && opv[i].size == 16 && opv[i].reg >= 16) hix = YES;
+        }
+        if (zmm || hix) {
             static NSDictionary *E; static dispatch_once_t eonce;
             dispatch_once(&eonce, ^{
                 E = @{
@@ -1130,20 +1135,66 @@ static BOOL namesHighZmm(NSString *s) {
                        @"vpsrad":@[@11,@1,@1,@0,@0xE2,@16], @"vpslld":@[@11,@1,@1,@0,@0xF2,@16],
                        @"vpsrlq":@[@11,@1,@1,@1,@0xD3,@16], @"vpsllq":@[@11,@1,@1,@1,@0xF3,@16]};
             });
-            NSArray *e = E[mn];
-            if (e && [e[0] intValue] == 7 && opCount == 3 && opv[2].kind != OpImm) e = EX[mn];
+            // The scalar forms an xmm16-31 operand selects (#24): float constants
+            // an AVX-512 function keeps there are read in place. N is the disp8
+            // scale, the element's size. As the port's _evexS.
+            static NSDictionary *ES; static dispatch_once_t esonce;
+            dispatch_once(&esonce, ^{
+                ES = @{
+                @"vaddss":@[@1,@1,@2,@0,@0x58,@4], @"vaddsd":@[@1,@1,@3,@1,@0x58,@8],
+                @"vsubss":@[@1,@1,@2,@0,@0x5C,@4], @"vsubsd":@[@1,@1,@3,@1,@0x5C,@8],
+                @"vmulss":@[@1,@1,@2,@0,@0x59,@4], @"vmulsd":@[@1,@1,@3,@1,@0x59,@8],
+                @"vdivss":@[@1,@1,@2,@0,@0x5E,@4], @"vdivsd":@[@1,@1,@3,@1,@0x5E,@8],
+                @"vminss":@[@1,@1,@2,@0,@0x5D,@4], @"vminsd":@[@1,@1,@3,@1,@0x5D,@8],
+                @"vmaxss":@[@1,@1,@2,@0,@0x5F,@4], @"vmaxsd":@[@1,@1,@3,@1,@0x5F,@8],
+                @"vsqrtss":@[@1,@1,@2,@0,@0x51,@4], @"vsqrtsd":@[@1,@1,@3,@1,@0x51,@8],
+                @"vfmadd132ss":@[@1,@2,@1,@0,@0x99,@4], @"vfmadd213ss":@[@1,@2,@1,@0,@0xA9,@4],
+                @"vfmadd231ss":@[@1,@2,@1,@0,@0xB9,@4], @"vfmadd132sd":@[@1,@2,@1,@1,@0x99,@8],
+                @"vfmadd213sd":@[@1,@2,@1,@1,@0xA9,@8], @"vfmadd231sd":@[@1,@2,@1,@1,@0xB9,@8],
+                @"vfmsub132ss":@[@1,@2,@1,@0,@0x9B,@4], @"vfmsub213ss":@[@1,@2,@1,@0,@0xAB,@4],
+                @"vfmsub231ss":@[@1,@2,@1,@0,@0xBB,@4], @"vfmsub132sd":@[@1,@2,@1,@1,@0x9B,@8],
+                @"vfmsub213sd":@[@1,@2,@1,@1,@0xAB,@8], @"vfmsub231sd":@[@1,@2,@1,@1,@0xBB,@8],
+                @"vfnmadd132ss":@[@1,@2,@1,@0,@0x9D,@4], @"vfnmadd213ss":@[@1,@2,@1,@0,@0xAD,@4],
+                @"vfnmadd231ss":@[@1,@2,@1,@0,@0xBD,@4], @"vfnmadd132sd":@[@1,@2,@1,@1,@0x9D,@8],
+                @"vfnmadd213sd":@[@1,@2,@1,@1,@0xAD,@8], @"vfnmadd231sd":@[@1,@2,@1,@1,@0xBD,@8],
+                @"vfnmsub132ss":@[@1,@2,@1,@0,@0x9F,@4], @"vfnmsub213ss":@[@1,@2,@1,@0,@0xAF,@4],
+                @"vfnmsub231ss":@[@1,@2,@1,@0,@0xBF,@4], @"vfnmsub132sd":@[@1,@2,@1,@1,@0x9F,@8],
+                @"vfnmsub213sd":@[@1,@2,@1,@1,@0xAF,@8], @"vfnmsub231sd":@[@1,@2,@1,@1,@0xBF,@8],
+                @"vmovss":@[@2,@1,@2,@0,@0x10,@4], @"vmovsd":@[@2,@1,@3,@1,@0x10,@8],
+                @"vmovaps":@[@2,@1,@0,@0,@0x28,@16], @"vmovapd":@[@2,@1,@1,@1,@0x28,@16],
+                @"vucomiss":@[@12,@1,@0,@0,@0x2E,@4], @"vucomisd":@[@12,@1,@1,@1,@0x2E,@8],
+                @"vcomiss":@[@12,@1,@0,@0,@0x2F,@4], @"vcomisd":@[@12,@1,@1,@1,@0x2F,@8],
+                @"vmovd":@[@12,@1,@1,@0,@0x6E,@4],
+                };
+            });
+            // Without a zmm operand: the scalar forms first, then a packed one at
+            // 128 bits (L'L 0, disp8 scaled by 16, not 64).
+            NSArray *e = nil;
+            BOOL scalar = NO;
+            if (!zmm) {
+                e = ES[mn];
+                // vmovd: only the move into the xmm register is a form-12 one.
+                if (e && [mn isEqualToString:@"vmovd"] && (a->kind != OpReg || a->size != 16)) e = nil;
+                scalar = e != nil;
+            }
+            if (!scalar) {
+                e = E[mn];
+                if (e && [e[0] intValue] == 7 && opCount == 3 && opv[2].kind != OpImm) e = EX[mn];
+            }
+            int LL = zmm ? 2 : 0;
             if (!e) {
                 if (error) *error = xerr(@"x86-64: no EVEX (zmm) form of '%@'", mn);
                 CLEANUP(); return nil;
             }
             int form = [e[0] intValue], map = [e[1] intValue], pp = [e[2] intValue];
             int W = [e[3] intValue], op = [e[4] intValue], N = [e[5] intValue];
+            if (!zmm && !scalar && N == 64) N = 16;
             XOperand *c = opCount > 2 ? &opv[2] : NULL;
             XOperand *dd = opCount > 3 ? &opv[3] : NULL;
             switch (form) {
             case 1: case 11:
                 if (opCount != 3 || a->kind != OpReg || b->kind != OpReg || c->kind == OpImm) break;
-                emitEvex(out, map, pp, W, a->reg, b->reg, c, 2); emit8(out, (uint8_t)op);
+                emitEvex(out, map, pp, W, a->reg, b->reg, c, LL); emit8(out, (uint8_t)op);
                 emitModRMN(out, a->reg, c, N); CLEANUP(); return out;
             case 2: {
                 if (opCount != 2) break;
@@ -1151,41 +1202,41 @@ static BOOL namesHighZmm(NSString *s) {
                 XOperand *regop = store ? b : a, *rmop = store ? a : b;
                 if (regop->kind != OpReg) break;
                 int sop = op == 0x6F ? 0x7F : op + 1;   // 6F/7F, 10/11, 28/29
-                emitEvex(out, map, pp, W, regop->reg, -1, rmop, 2);
+                emitEvex(out, map, pp, W, regop->reg, -1, rmop, LL);
                 emit8(out, (uint8_t)(store ? sop : op));
                 emitModRMN(out, regop->reg, rmop, N); CLEANUP(); return out;
             }
             case 3: case 12:
                 if (opCount != 2 || a->kind != OpReg) break;
-                emitEvex(out, map, pp, W, a->reg, -1, b, 2); emit8(out, (uint8_t)op);
+                emitEvex(out, map, pp, W, a->reg, -1, b, LL); emit8(out, (uint8_t)op);
                 emitModRMN(out, a->reg, b, N); CLEANUP(); return out;
             case 4:
                 if (opCount != 3 || a->size != XK_SIZE || b->kind != OpReg || c->kind == OpImm) break;
-                emitEvex(out, map, pp, W, a->reg, b->reg, c, 2); emit8(out, (uint8_t)op);
+                emitEvex(out, map, pp, W, a->reg, b->reg, c, LL); emit8(out, (uint8_t)op);
                 emitModRMN(out, a->reg, c, N); CLEANUP(); return out;
             case 5:
                 if (opCount != 4 || a->size != XK_SIZE || b->kind != OpReg || dd->kind != OpImm) break;
-                emitEvex(out, map, pp, W, a->reg, b->reg, c, 2); emit8(out, (uint8_t)op);
+                emitEvex(out, map, pp, W, a->reg, b->reg, c, LL); emit8(out, (uint8_t)op);
                 emitModRMN(out, a->reg, c, N); emit8(out, (uint8_t)dd->imm); CLEANUP(); return out;
             case 6:
                 if (opCount != 2 || a->kind != OpReg || b->size != XK_SIZE) break;
-                emitEvex(out, map, pp, W, a->reg, -1, b, 2); emit8(out, (uint8_t)op);
+                emitEvex(out, map, pp, W, a->reg, -1, b, LL); emit8(out, (uint8_t)op);
                 emitModRM(out, a->reg, b); CLEANUP(); return out;
             case 7:
                 if (opCount != 3 || a->kind != OpReg || c->kind != OpImm) break;
-                emitEvex(out, map, pp, W, N, a->reg, b, 2); emit8(out, (uint8_t)op);
+                emitEvex(out, map, pp, W, N, a->reg, b, LL); emit8(out, (uint8_t)op);
                 emitModRMN(out, N, b, 64); emit8(out, (uint8_t)c->imm); CLEANUP(); return out;
             case 8:
                 if (opCount != 3 || b->kind != OpReg || c->kind != OpImm) break;
-                emitEvex(out, map, pp, W, b->reg, -1, a, 2); emit8(out, (uint8_t)op);
+                emitEvex(out, map, pp, W, b->reg, -1, a, LL); emit8(out, (uint8_t)op);
                 emitModRMN(out, b->reg, a, N); emit8(out, (uint8_t)c->imm); CLEANUP(); return out;
             case 9:
                 if (opCount != 3 || a->kind != OpReg || c->kind != OpImm) break;
-                emitEvex(out, map, pp, W, a->reg, -1, b, 2); emit8(out, (uint8_t)op);
+                emitEvex(out, map, pp, W, a->reg, -1, b, LL); emit8(out, (uint8_t)op);
                 emitModRMN(out, a->reg, b, N); emit8(out, (uint8_t)c->imm); CLEANUP(); return out;
             case 10:
                 if (opCount != 4 || a->kind != OpReg || b->kind != OpReg || dd->kind != OpImm) break;
-                emitEvex(out, map, pp, W, a->reg, b->reg, c, 2); emit8(out, (uint8_t)op);
+                emitEvex(out, map, pp, W, a->reg, b->reg, c, LL); emit8(out, (uint8_t)op);
                 emitModRMN(out, a->reg, c, N); emit8(out, (uint8_t)dd->imm); CLEANUP(); return out;
             }
             if (error) *error = xerr(@"x86-64: '%@' with these operands has no EVEX (zmm) form", mn);
