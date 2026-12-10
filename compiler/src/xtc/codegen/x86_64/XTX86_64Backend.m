@@ -6704,6 +6704,20 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
     case XTIROpBitcast:
         if (res && ops.count >= 1)
             {
+            // A 32- or 64-bit integer from one GPR home to another is one
+            // move, not through eax (#1292); the 32-bit move zero-extends, as
+            // the store through eax did. As the port's emitPlainCast.
+            NSString* dh = sHome[@(res.valueId)];
+            NSString* sh = ops[0].kind == XTIROperandKindUse ? sHome[@(ops[0].valueId)] : nil;
+            NSUInteger gw = [self widthOf:res];
+            if (dh && sh && ![self isXmmHome:dh] && ![self isXmmHome:sh] && gw >= 4 &&
+                !(res.type && [self isFloatKind:res.type.kind]))
+                {
+                NSUInteger vw = gw >= 8 ? 8 : 4;
+                if (!(vw == 8 && [dh isEqualToString:sh]))
+                    [out appendFormat:@"\tmov\t%@, %@\n", [self regView:dh width:vw], [self regView:sh width:vw]];
+                return;
+                }
             [self load:ops[0] into:'a' fn:fn slot:slot out:out];
             [self store:'a' into:res slot:slot out:out];
             }

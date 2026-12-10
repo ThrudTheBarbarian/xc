@@ -9534,7 +9534,24 @@ class X86_64
         {
         if (n.res() == (IRValue*)0 || n.ops().count() < (u32)1)
             return;
-        load((IROperand*)n.ops().get((u32)0), (u8)'a');
+        // A 32- or 64-bit integer from one GPR home to another is one move,
+        // not through eax: a ternary's arm whose value is a Trunc or Bitcast
+        // of a loaded field reached its join as `mov rax, rdi; mov edi, eax;
+        // mov eax, edi; mov ebx, eax` (#1292). The 32-bit move zero-extends,
+        // as the store through eax did.
+        IROperand* src = (IROperand*)n.ops().get((u32)0);
+        String* dh = homeOf(n.res());
+        String* sh = (src.kind() == (u8)OPK_USE && src.val() != (IRValue*)0) ? homeOf(src.val()) : (String*)0;
+        u32 gw = widthOfValue(n.res());
+        if (dh != (String*)0 && sh != (String*)0 && !isXmmHome(dh) && !isXmmHome(sh)
+            && gw >= (u32)4 && !CgCommon.isFloatTy(n.res().ty()))
+            {
+            u32 vw = gw >= (u32)8 ? (u32)8 : (u32)4;
+            if (!(vw == (u32)8 && dh.equals(sh)))
+                _out.appendFormat("\tmov\t%s, %s\n", regView(dh, vw).cString(), regView(sh, vw).cString());
+            return;
+            }
+        load(src, (u8)'a');
         store((u8)'a', n.res());
         }
 

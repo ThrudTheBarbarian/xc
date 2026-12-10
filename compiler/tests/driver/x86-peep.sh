@@ -77,6 +77,18 @@ if [ -f "$SRC" ]; then
 else
     echo "x86-peep: no benchmark/par/perlin.xc, the code shapes skipped"
 fi
+# A ternary arm that is a cast of a loaded value reaches the join home to home
+# too (#1292): ternary_cast_join.xc has no `mov eax, X; mov Y, eax; jmp`.
+"$XC" -q --par-style=cpu -A x86_64 -O2 -H . -S -o "$W/tj.s" tests/fixtures/ternary_cast_join.xc || { echo "FAIL: no assembly for ternary_cast_join"; fail=1; }
+bad=$(awk '{ gsub(/^[ \t]+/, ""); l[NR] = $0 }
+    END { for (i = 1; i + 2 <= NR; i++)
+            if (l[i] ~ /^mov\t(eax|rax), (e[a-z]+|r[0-9]+d?|r[a-z]+)$/ && l[i] !~ /, (eax|rax)$/ &&
+                l[i+1] ~ /^mov\t(e[a-z]+|r[0-9]+d?|r[a-z]+), (eax|rax)$/ && l[i+2] ~ /^jmp\t/) {
+                split(l[i], a, /[\t ,]+/); split(l[i+1], b, /[\t ,]+/)
+                if (a[3] != b[2]) n++
+            }
+          print n + 0 }' "$W/tj.s")
+[ "$bad" = 0 ] || { echo "FAIL: $bad join copies through eax in ternary_cast_join"; fail=1; }
 # A signed index known non-negative (`t[h & 255]`, `t[(h & 255) + 1]`) is
 # its own 64-bit register: index_nonneg.xc's main (lookups inlined) had 7
 # movsxd and has 4, the top-bit mask and the negative index among them.
