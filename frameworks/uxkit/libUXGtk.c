@@ -163,6 +163,62 @@ static int gNextH = 1, gLive = 0;
 static cairo_t* gCr; /* the cairo of the draw in flight */
 
 /* ── boot / loop ─────────────────────────────────────────────────────────── */
+/* ---- the clipboard (UXPasteboard.general) ----------------------------------------------------------
+   The display's GdkClipboard, its text.  A clipboard another app holds is read asynchronously in GTK 4:
+   the main context is turned until the text comes (or a second goes by).  The change count is the
+   clipboard's "changed" signals, so another app's copy moves it too. */
+static int g_clip_count = 0;
+static int g_clip_watching = 0;
+static char* g_clip_text = NULL;
+static int g_clip_done = 0;
+static void clip_changed(GdkClipboard* cb, gpointer d)
+    {
+    g_clip_count++;
+    }
+static GdkClipboard* clip_board(void)
+    {
+    GdkDisplay* dpy = gdk_display_get_default();
+    GdkClipboard* cb = dpy ? gdk_display_get_clipboard(dpy) : NULL;
+    if (cb && !g_clip_watching)
+        {
+        g_clip_watching = 1;
+        g_signal_connect(cb, "changed", G_CALLBACK(clip_changed), NULL);
+        }
+    return cb;
+    }
+int ux_gtk_clip_set(const char* s)
+    {
+    GdkClipboard* cb = clip_board();
+    if (!cb)
+        return 0;
+    gdk_clipboard_set_text(cb, s ? s : "");
+    return 1;
+    }
+static void clip_read_done(GObject* src, GAsyncResult* res, gpointer d)
+    {
+    char* t = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(src), res, NULL);
+    free(g_clip_text);
+    g_clip_text = t ? strdup(t) : NULL;
+    g_free(t);
+    g_clip_done = 1;
+    }
+const char* ux_gtk_clip_text(void)
+    {
+    GdkClipboard* cb = clip_board();
+    if (!cb)
+        return NULL;
+    g_clip_done = 0;
+    gdk_clipboard_read_text_async(cb, NULL, clip_read_done, NULL);
+    gint64 until = g_get_monotonic_time() + G_USEC_PER_SEC;
+    while (!g_clip_done && g_get_monotonic_time() < until)
+        g_main_context_iteration(NULL, FALSE);
+    return g_clip_done ? g_clip_text : NULL;
+    }
+int ux_gtk_clip_count(void)
+    {
+    clip_board();
+    return g_clip_count;
+    }
 /* ---- the appearance (UXApplication.isDarkAppearance) ----------------------------------------------
  * Dark where any of the desktop's signs says so: GTK_THEME naming a dark variant, GtkSettings'
  * gtk-application-prefer-dark-theme, a theme whose name says dark (Adwaita-dark), or GNOME's

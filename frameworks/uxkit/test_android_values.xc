@@ -12,6 +12,7 @@
 #import "UXPopUpButton.xc"
 #import "UXTokenField.xc"
 #import "UXTextView.xc"
+#import "UXPasteboard.xc"
 
 extern void ux_and_set_entry(pointer fn);
 extern void ux_and_shell_run(void);
@@ -144,6 +145,11 @@ void itemsSettled(void)
     bool appDark = gApp.isDarkAppearance();
     gApp.setAppearance((i32)0);
     ck((u8*)"setAppearance(2): the app is dark; setAppearance(0): the system's again", appDark && gApp.appearance() == (i32)0);
+    // the clipboard: ClipboardManager's, both ways
+    UXPasteboard.general().writeText((u8*)"x9-Bridge-Password");
+    u8* clip = gDriver.clipboardText();
+    ck((u8*)"UXPasteboard.general() is Android's clipboard: the text goes there and comes back",
+       clip != (u8*)0 && String.withCString(clip).equals(String.withCString((u8*)"x9-Bridge-Password")));
     Stdio.printf(gFails == (i32)0 ? "PASS: Android's native controls follow their models\n" : "FAIL: %d\n", gFails);
     ux_and_test_call_later((pointer)&finish, (i32)500);
     }

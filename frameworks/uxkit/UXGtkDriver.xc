@@ -703,6 +703,10 @@ void ux_gtk_appearance_watch(pointer fn);
 void ux_gtk_set_app_appearance(i32 mode);
 i32 ux_gtk_appearance_is_dark(void);
 
+i32 ux_gtk_clip_set(u8* s);
+u8* ux_gtk_clip_text(void);
+i32 ux_gtk_clip_count(void);
+
 class UXGtkDriver : Object<UXViewDriver>
     {
 
@@ -711,6 +715,19 @@ class UXGtkDriver : Object<UXViewDriver>
         }
 
     // ---- boot / windows ------------------------------------------------------
+    // the system clipboard's plain text (UXPasteboard.general)
+    bool clipboardSetText(u8* s)
+        {
+        return ux_gtk_clip_set(s) != (i32)0;
+        }
+    u8* clipboardText(void)
+        {
+        return ux_gtk_clip_text();
+        }
+    i32 clipboardChangeCount(void)
+        {
+        return ux_gtk_clip_count();
+        }
     bool appearanceIsDark(void)
         {
         return ux_gtk_appearance_is_dark() != (i32)0;

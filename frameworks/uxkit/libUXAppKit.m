@@ -7485,6 +7485,29 @@ void ux_ak_test_set_appearance(int mode)
     ux_ak_set_app_appearance(mode);
     }
 
+/* ── the clipboard (UXPasteboard.general) ────────────────────────────────────
+ * NSPasteboard's general pasteboard, its plain text: a copy reaches other apps, a paste reads theirs. */
+static char* g_clip_text = NULL;
+int ux_ak_clip_set(const char* s)
+    {
+    NSPasteboard* pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    return [pb setString:ak_ns(s ? s : "") forType:NSPasteboardTypeString] ? 1 : 0;
+    }
+const char* ux_ak_clip_text(void)
+    {
+    NSString* t = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+    if (!t)
+        return NULL;
+    free(g_clip_text);
+    g_clip_text = strdup([t UTF8String] ?: "");
+    return g_clip_text;
+    }
+int ux_ak_clip_count(void)
+    {
+    return (int)[[NSPasteboard generalPasteboard] changeCount];
+    }
+
 /* ── busy (UXApplication.beginBusy) ──────────────────────────────────────────
  * An NSProcessInfo activity while the app works for the user: App Nap leaves it alone however its
  * windows are placed, and the system may still sleep when idle.  Begun on the first beginBusy and

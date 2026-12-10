@@ -114,6 +114,26 @@ void ux_ios_set_touch(void* fn)
     {
     gTouch = (ux_touch_fn)fn;
     }
+/* The clipboard (UXPasteboard.general): UIPasteboard's general pasteboard, its plain text. */
+static char* gClipText = NULL;
+int ux_ios_clip_set(const char* s)
+    {
+    [UIPasteboard generalPasteboard].string = [NSString stringWithUTF8String:(s ? s : "")] ?: @"";
+    return 1;
+    }
+const char* ux_ios_clip_text(void)
+    {
+    NSString* t = [UIPasteboard generalPasteboard].string;
+    if (!t)
+        return NULL;
+    free(gClipText);
+    gClipText = strdup([t UTF8String] ?: "");
+    return gClipText;
+    }
+int ux_ios_clip_count(void)
+    {
+    return (int)[UIPasteboard generalPasteboard].changeCount;
+    }
 /* The appearance (UXApplication.isDarkAppearance): the window's trait collection; a drawing view hears
  * when it changes (traitCollectionDidChange:) and tells the neutral layer. */
 static void (*g_appearance_fn)(void) = NULL;

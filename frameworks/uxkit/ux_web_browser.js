@@ -335,6 +335,17 @@
       if (globalThis.uxPage && globalThis.uxPage.camera) { globalThis.uxPage.camera({ op: 'open', facing }); return 1; }
       return 0;
     },
+    // THE CLIPBOARD (UXPasteboard.general): the page's navigator.clipboard (a worker has none: the page
+    // writes it).  The browser reads the clipboard only asynchronously, with leave, so a paste reads the
+    // app's own pasteboard; a copy reaches other apps.
+    ux_web_clip_set: (p) => {
+      const t = cstr(p);
+      try {
+        if (globalThis.navigator && navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(t).catch(() => {}); return 1; }
+        if (globalThis.xccPost) { globalThis.xccPost({ uxClip: t }); return 1; }
+      } catch (e) {}
+      return 0;
+    },
     // THE APPEARANCE (UXApplication.isDarkAppearance): prefers-color-scheme on the page; in a worker
     // the page's answer at start (later changes come as ring type 29).
     ux_web_dark: () => {

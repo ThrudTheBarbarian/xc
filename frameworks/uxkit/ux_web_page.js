@@ -1221,6 +1221,9 @@
       link.type = 'image/png';
       link.href = c.toDataURL('image/png');
     }
+    else if (p && p.uxClip !== undefined) {      // the worker's copy: a worker has no clipboard, the page does
+      try { if (navigator.clipboard) navigator.clipboard.writeText(String(p.uxClip)).catch(() => {}); } catch (e) {}
+    }
     else if (p && p.uxSetting !== undefined) {   // the worker's settings, persisted here (no localStorage there)
       try {
         if (p.uxSetting.v === null) localStorage.removeItem('uxkit:' + p.uxSetting.k);

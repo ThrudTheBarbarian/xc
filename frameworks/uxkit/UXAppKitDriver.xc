@@ -948,6 +948,9 @@ void xgAkCameraEvent(i32 what)
 
 i32 ux_ak_window_get_frame(i32 handle, i32* x, i32* y, i32* w, i32* h);
 i32 ux_ak_window_set_frame_animated(i32 handle, i32 x, i32 y, i32 w, i32 h);
+i32 ux_ak_clip_set(u8* s);
+u8* ux_ak_clip_text(void);
+i32 ux_ak_clip_count(void);
 class UXAppKitDriver : Object<UXViewDriver>
     {
     void init(void)
@@ -1977,6 +1980,19 @@ class UXAppKitDriver : Object<UXViewDriver>
     bool appearanceIsDark(void)
         {
         return ux_ak_appearance_is_dark() != (i32)0;
+        }
+    // the system clipboard's plain text (UXPasteboard.general)
+    bool clipboardSetText(u8* s)
+        {
+        return ux_ak_clip_set(s) != (i32)0;
+        }
+    u8* clipboardText(void)
+        {
+        return ux_ak_clip_text();
+        }
+    i32 clipboardChangeCount(void)
+        {
+        return ux_ak_clip_count();
         }
     void appearanceSet(i32 mode)
         {

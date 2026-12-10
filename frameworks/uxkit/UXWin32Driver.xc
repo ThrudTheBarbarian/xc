@@ -3472,6 +3472,7 @@ bool w32NamedKey(u32 vk)
     return (vk >= (u32)$21 && vk <= (u32)$28) || vk == (u32)$2E;
     }
 
+u8* gW32ClipText; // the clipboard's text as last read (UTF-8)
 class UXWin32Driver : Object<UXViewDriver>
     {
     void init(void)
@@ -3607,6 +3608,78 @@ class UXWin32Driver : Object<UXViewDriver>
         return true;
         }
     // Move and resize: the outer rectangle that gives a w x h client area at (x, y).
+    // ---- the system clipboard's text (UXPasteboard.general) ---------------------------------------
+    // Set: UTF-16 in a moveable block, owned by one of the app's windows (Windows wants an owner to take
+    // the data).  Read: the clipboard's Unicode text, as UTF-8 kept until the next read.
+    bool clipboardSetText(u8* s)
+        {
+        pointer owner = (pointer)0;
+        for (i32 i = (i32)1; i < gW32NextHandle && i < (i32)64; i = i + (i32)1)
+            {
+            if (gW32Hwnds[i] != (pointer)0)
+                {
+                owner = gW32Hwnds[i];
+                break;
+                }
+            }
+        if (owner == (pointer)0)
+            {
+            return false;
+            }
+        u8* src = s != (u8*)0 ? s : (u8*)"";
+        i32 n = MultiByteToWideChar((u32)CP_UTF8, (u32)0, (pointer)src, (i32)-1, (pointer)0, (i32)0);
+        if (n <= (i32)0)
+            {
+            return false;
+            }
+        pointer mem = GlobalAlloc((u32)GMEM_MOVEABLE, (u64)n * (u64)2);
+        if (mem == (pointer)0)
+            {
+            return false;
+            }
+        pointer w = GlobalLock(mem);
+        MultiByteToWideChar((u32)CP_UTF8, (u32)0, (pointer)src, (i32)-1, w, n);
+        GlobalUnlock(mem);
+        if (OpenClipboard(owner) == (i32)0)
+            {
+            return false;
+            }
+        EmptyClipboard();
+        bool ok = SetClipboardData((u32)CF_UNICODETEXT, mem) != (pointer)0;
+        CloseClipboard();
+        return ok;
+        }
+    u8* clipboardText(void)
+        {
+        if (IsClipboardFormatAvailable((u32)CF_UNICODETEXT) == (i32)0 || OpenClipboard((pointer)0) == (i32)0)
+            {
+            return (u8*)0;
+            }
+        u8* out = (u8*)0;
+        pointer mem = GetClipboardData((u32)CF_UNICODETEXT);
+        pointer w = mem != (pointer)0 ? GlobalLock(mem) : (pointer)0;
+        if (w != (pointer)0)
+            {
+            i32 n = WideCharToMultiByte((u32)CP_UTF8, (u32)0, w, (i32)-1, (pointer)0, (i32)0, (pointer)0, (pointer)0);
+            if (n > (i32)0)
+                {
+                if (gW32ClipText != (u8*)0)
+                    {
+                    free((pointer)gW32ClipText);
+                    }
+                gW32ClipText = (u8*)malloc((u32)n);
+                WideCharToMultiByte((u32)CP_UTF8, (u32)0, w, (i32)-1, (pointer)gW32ClipText, n, (pointer)0, (pointer)0);
+                out = gW32ClipText;
+                }
+            GlobalUnlock(mem);
+            }
+        CloseClipboard();
+        return out;
+        }
+    i32 clipboardChangeCount(void)
+        {
+        return (i32)GetClipboardSequenceNumber();
+        }
     bool windowSetFrame(i32 handle, i32 x, i32 y, i32 w, i32 h)
         {
         if (handle <= (i32)0 || handle >= gW32NextHandle || gW32Hwnds[handle] == (pointer)0 || w <= (i32)0 || h <= (i32)0)

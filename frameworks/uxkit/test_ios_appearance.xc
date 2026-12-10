@@ -5,6 +5,7 @@
 #import "UXIosDriver.xc"
 #import "UXApplication.xc"
 #import "UXWindow.xc"
+#import "UXPasteboard.xc"
 extern void ux_ios_set_entry(pointer fn);
 extern void ux_ios_shell_run(void);
 extern void ux_ios_quit(i32 rc);
@@ -79,6 +80,11 @@ void testBody(void)
     gWin.open((u8*)"look", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), new UXView());
     app.addWindow(gWin);
     gWin.displayAll();
+    // the clipboard: UIPasteboard's, both ways
+    UXPasteboard.general().writeText((u8*)"x9-Bridge-Password");
+    u8* back = gDriver.clipboardText();
+    ck((u8*)"UXPasteboard.general() is UIPasteboard's: the text goes there and comes back",
+       back != (u8*)0 && String.withCString(back).equals(String.withCString((u8*)"x9-Bridge-Password")));
     ux_ios_test_set_appearance((i32)1);
     gW = new Watcher();
     Stdio.printf("  (start: %s)\n", app.isDarkAppearance() ? (u8*)"dark" : (u8*)"light");

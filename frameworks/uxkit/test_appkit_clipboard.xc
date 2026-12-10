@@ -1,0 +1,52 @@
+// test_appkit_clipboard.xc — UXPasteboard.general() is the system clipboard on AppKit
+// (run_appkit_clipboard.sh): its text reaches NSPasteboard for other apps, text another app copied is
+// read back, and the change count is NSPasteboard's.  What the clipboard held is put back after.
+#import <Stdio.xc>
+#import "UXAppKitDriver.xc"
+#import "UXApplication.xc"
+#import "UXPasteboard.xc"
+void ux_ak_set_capture(i32 on);
+u8* ux_ak_clip_text(void);
+void ux_ak_test_pasteboard_set(u8* s);
+
+i32 gFails = 0;
+void ck(bool ok, u8* what)
+    {
+    Stdio.printf("  %s %s\n", ok ? (u8*)"ok  " : (u8*)"FAIL", what);
+    if (!ok)
+        {
+        gFails = gFails + 1;
+        }
+    }
+bool same(u8* a, u8* b)
+    {
+    return a != (u8*)0 && b != (u8*)0 && String.withCString(a).equals(String.withCString(b));
+    }
+void main(void)
+    {
+    ux_ak_set_capture((i32)1);
+    UXAppKitDriver* d = new UXAppKitDriver();
+    gDriver = d;
+    i32 sw = (i32)0;
+    i32 sh = (i32)0;
+    d.boot(&sw, &sh);
+    // what the clipboard held, to put back
+    u8* was = ux_ak_clip_text();
+    String* keep = was != (u8*)0 ? String.withCString(was) : (String*)0;
+    UXPasteboard* pb = UXPasteboard.general();
+    i32 c0 = pb.currentChangeCount();
+    pb.writeText((u8*)"x9-Bridge-Password");
+    ck(same(ux_ak_clip_text(), (u8*)"x9-Bridge-Password"), "writeText puts the text on NSPasteboard, for other apps");
+    ck(pb.currentChangeCount() != c0, "...and NSPasteboard's change count moves");
+    // another app copies
+    i32 c1 = pb.currentChangeCount();
+    ux_ak_test_pasteboard_set((u8*)"copied in Mail");
+    ck(same(pb.text(), (u8*)"copied in Mail") && pb.hasType((u8*)"public.utf8-plain-text"), "text another app copied is read back");
+    ck(pb.currentChangeCount() != c1, "...and its copy moves the change count too");
+    // a pasteboard of one's own (a drag's) stays apart from the clipboard
+    UXPasteboard* drag = new UXPasteboard();
+    drag.writeText((u8*)"dragged");
+    ck(same(ux_ak_clip_text(), (u8*)"copied in Mail") && same(drag.text(), (u8*)"dragged"), "a drag's own pasteboard does not touch the clipboard");
+    ux_ak_test_pasteboard_set(keep != (String*)0 ? keep.cString() : (u8*)"");
+    Stdio.printf(gFails == (i32)0 ? "PASS: the clipboard (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
+    }

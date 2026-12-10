@@ -147,6 +147,19 @@ struct SHFILEINFOW
 // Unicode windows and keep that text as it is; w32Create, w32SetText and w32GetText do the converting.
 #define CP_UTF8 65001
 i32 MultiByteToWideChar(u32 cp, u32 flags, pointer mb, i32 cb, pointer wc, i32 cch);
+// the clipboard (UXPasteboard.general): its Unicode text
+i32 OpenClipboard(pointer hwnd);
+i32 CloseClipboard();
+i32 EmptyClipboard();
+pointer SetClipboardData(u32 format, pointer mem);
+pointer GetClipboardData(u32 format);
+i32 IsClipboardFormatAvailable(u32 format);
+u32 GetClipboardSequenceNumber();
+pointer GlobalAlloc(u32 flags, u64 bytes);
+pointer GlobalLock(pointer mem);
+i32 GlobalUnlock(pointer mem);
+#define CF_UNICODETEXT 13
+#define GMEM_MOVEABLE 2
 pointer CreateWindowExW(u32 ex, pointer cls, pointer name, u32 style,
                         i32 x, i32 y, i32 w, i32 h, pointer par, pointer menu, pointer inst, pointer p);
 pointer SendMessageW(pointer hwnd, u32 msg, pointer wp, pointer lp);

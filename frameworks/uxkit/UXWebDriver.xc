@@ -103,6 +103,7 @@ i32 ux_web_notify_ask(void);
 i32 ux_web_camera_open(i32 facing); // UXCamera: getUserMedia on the page; ring type 27 says what follows
 i32 ux_web_camera_frame(u8* buf, i32 cap, i32* w, i32* h);
 i32 ux_web_languages(u8* buf, i32 cap); // navigator.languages, comma-separated; its length
+i32 ux_web_clip_set(u8* s);              // the page's navigator.clipboard.writeText (UXPasteboard.general)
 i32 ux_web_dark(void);                  // prefers-color-scheme: dark (1), as the page has it
 void ux_web_camera_close(void);
 Array<String>* gWebNotifyIds; // the notifications posted, by the number the page knows them by
@@ -135,6 +136,12 @@ class UXWebDriver : Object<UXViewDriver>
         {
         }
 
+    // a copy reaches other apps through the page's clipboard; the browser has no synchronous read, so
+    // there is no clipboardText here and a paste reads the app's own pasteboard
+    bool clipboardSetText(u8* s)
+        {
+        return ux_web_clip_set(s) != (i32)0;
+        }
     bool appearanceIsDark(void)
         {
         return (gWebDarkKnown ? gWebDark : ux_web_dark()) != (i32)0;

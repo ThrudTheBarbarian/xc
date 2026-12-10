@@ -271,6 +271,12 @@ protocol UXViewDriver
     // Move and resize an open window: (x, y) its top-left on the screen, w x h its CONTENT, as
     // windowCreate takes them.  false where the platform does not let a program place a window.
     optional bool windowSetFrame(i32 handle, i32 x, i32 y, i32 w, i32 h);
+    // The system clipboard's plain text (UXPasteboard.general): put text on it, read it (the driver's own
+    // copy, valid until the next call; 0 for none), and its change count, which another app's copy also
+    // moves.  Optional: without them the general pasteboard is the app's own.
+    optional bool clipboardSetText(u8 * s);
+    optional u8* clipboardText(void);
+    optional i32 clipboardChangeCount(void);
     // The same, the window sliding to it where the platform animates a resize (AppKit).  Optional: without
     // it UXWindow.setFrameAnimated is setFrame.
     optional bool windowSetFrameAnimated(i32 handle, i32 x, i32 y, i32 w, i32 h);

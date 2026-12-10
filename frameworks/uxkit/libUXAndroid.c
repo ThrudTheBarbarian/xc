@@ -3916,6 +3916,81 @@ static jclass loadAppClass(JNIEnv *env, const char *name) {
     return (jclass)(*env)->NewGlobalRef(env, k);
 }
 
+/* ── the clipboard (UXPasteboard.general) ─────────────────────────────────────
+ * ClipboardManager's primary clip, as plain text.  Android has no change count: it moves with each
+ * copy made here and each time the text read back differs from the last. */
+static char *g_clip_text = NULL;
+static int g_clip_count = 0;
+static jobject clipManager(JNIEnv *env) {
+    if (!gActivity) return NULL;
+    jclass ctx = (*env)->FindClass(env, "android/content/Context");
+    jstring svc = (*env)->NewStringUTF(env, "clipboard");
+    jobject cm = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, ctx, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;"), svc);
+    (*env)->DeleteLocalRef(env, svc);
+    (*env)->DeleteLocalRef(env, ctx);
+    return cm;
+}
+int ux_and_clip_set(const char *s) {
+    JNIEnv *env = envNow();
+    jobject cm = clipManager(env);
+    if (!cm) return 0;
+    jclass cd = (*env)->FindClass(env, "android/content/ClipData");
+    jstring label = (*env)->NewStringUTF(env, "text");
+    jstring text = (*env)->NewStringUTF(env, s ? s : "");
+    jobject clip = (*env)->CallStaticObjectMethod(env, cd, (*env)->GetStaticMethodID(env, cd, "newPlainText",
+        "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;"), label, text);
+    jclass cmc = (*env)->GetObjectClass(env, cm);
+    if (clip) (*env)->CallVoidMethod(env, cm, (*env)->GetMethodID(env, cmc, "setPrimaryClip", "(Landroid/content/ClipData;)V"), clip);
+    free(g_clip_text);
+    g_clip_text = strdup(s ? s : "");
+    g_clip_count++;
+    (*env)->DeleteLocalRef(env, cmc);
+    if (clip) (*env)->DeleteLocalRef(env, clip);
+    (*env)->DeleteLocalRef(env, text);
+    (*env)->DeleteLocalRef(env, label);
+    (*env)->DeleteLocalRef(env, cd);
+    (*env)->DeleteLocalRef(env, cm);
+    return check(env, "clip_set");
+}
+const char *ux_and_clip_text(void) {
+    JNIEnv *env = envNow();
+    jobject cm = clipManager(env);
+    if (!cm) return NULL;
+    jclass cmc = (*env)->GetObjectClass(env, cm);
+    jobject clip = (*env)->CallObjectMethod(env, cm, (*env)->GetMethodID(env, cmc, "getPrimaryClip", "()Landroid/content/ClipData;"));
+    const char *out = NULL;
+    if (clip) {
+        jclass cd = (*env)->GetObjectClass(env, clip);
+        jint n = (*env)->CallIntMethod(env, clip, (*env)->GetMethodID(env, cd, "getItemCount", "()I"));
+        if (n > 0) {
+            jobject item = (*env)->CallObjectMethod(env, clip, (*env)->GetMethodID(env, cd, "getItemAt", "(I)Landroid/content/ClipData$Item;"), 0);
+            jclass ic = (*env)->GetObjectClass(env, item);
+            jobject cs = (*env)->CallObjectMethod(env, item, (*env)->GetMethodID(env, ic, "coerceToText", "(Landroid/content/Context;)Ljava/lang/CharSequence;"), gActivity);
+            if (cs) {
+                jclass oc = (*env)->FindClass(env, "java/lang/Object");
+                jstring js = (jstring)(*env)->CallObjectMethod(env, cs, (*env)->GetMethodID(env, oc, "toString", "()Ljava/lang/String;"));
+                const char *c = js ? (*env)->GetStringUTFChars(env, js, NULL) : NULL;
+                if (c) {
+                    if (!g_clip_text || strcmp(g_clip_text, c) != 0) { free(g_clip_text); g_clip_text = strdup(c); g_clip_count++; }
+                    out = g_clip_text;
+                    (*env)->ReleaseStringUTFChars(env, js, c);
+                }
+                if (js) (*env)->DeleteLocalRef(env, js);
+                (*env)->DeleteLocalRef(env, oc);
+                (*env)->DeleteLocalRef(env, cs);
+            }
+            (*env)->DeleteLocalRef(env, ic);
+            (*env)->DeleteLocalRef(env, item);
+        }
+        (*env)->DeleteLocalRef(env, cd);
+        (*env)->DeleteLocalRef(env, clip);
+    }
+    (*env)->DeleteLocalRef(env, cmc);
+    (*env)->DeleteLocalRef(env, cm);
+    check(env, "clip_text");
+    return out;
+}
+int ux_and_clip_count(void) { return g_clip_count; }
 /* ── the appearance (UXApplication.isDarkAppearance) ──────────────────────────
  * The activity's configuration: night mode (uiMode's UI_MODE_NIGHT_YES).  A change reaches
  * onConfigurationChanged when the manifest says the activity handles uiMode itself; the glue's own
