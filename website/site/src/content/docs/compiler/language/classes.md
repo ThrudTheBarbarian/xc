@@ -147,8 +147,7 @@ reference to the array or to any element goes. Element 0's address is the
 array's own. A cast of the reference to a raw pointer or an integer gives the
 element's plain address. Under `-fbounds-check`, a subscript of such a
 reference is checked against the whole array. This is not available yet on
-the other targets, or with `-static` on x86-64 Linux. There `&cells[i]` is
-refused with a message that says so.
+the other targets. There `&cells[i]` is refused with a message that says so.
 
 A strong pointer cannot hold the address of:
 

@@ -1247,10 +1247,24 @@ static void xt_btab_forget(uint8_t* o){
    pointer here. A page map finds the block holding any address in O(1): a slab
    page holds blocks of one size class, a larger block spans whole pages, each
    mapped to its first. The block keeps the usual header, and _xtc_dealloc
-   frees it back here. Other variants have no arena: their class arrays are
-   ordinary blocks, and these entry points just count the pointer given. */
+   frees it back here. A static (musl) image is linked above the arena, so its
+   brk heap grows past it (Elf64Defs.xc's ELF_VBASE). win64 has no arena yet:
+   its class arrays are ordinary blocks, and these entry points just count the
+   pointer given. */
+#ifndef XT_WIN64
 #ifdef XT_GLIBC
-extern int mprotect(void* addr, uint64_t len, int prot);
+static void* xt_asys_map(void* a, uint64_t n, long prot, long fl) { return mmap(a, n, (int)prot, (int)fl, -1, 0); }
+static void xt_asys_unmap(void* a, uint64_t n) { munmap(a, n); }
+#else
+extern long _sys_munmap(void* addr, uint64_t len);
+/* The raw syscall answers -errno on failure; mmap's MAP_FAILED is -1. */
+static void* xt_asys_map(void* a, uint64_t n, long prot, long fl)
+    {
+    long r = _sys_mmap(a, n, prot, fl, -1, 0);
+    return (r < 0 && r > -4096) ? (void*)-1 : (void*)r;
+    }
+static void xt_asys_unmap(void* a, uint64_t n) { _sys_munmap(a, n); }
+#endif
 #define XT_ARENA_BASE  ((uint64_t)0x10000000UL)
 #define XT_ARENA_SPAN  ((uint64_t)0x60000000UL)
 #define XT_APAGE       4096UL
@@ -1263,10 +1277,10 @@ typedef struct xt_run{struct xt_run* next;uint64_t pages;}xt_run;
 static xt_run* xt_aruns;
 static int xt_arena_reserve(void){
     if(xt_arena)return 1;
-    void* a=mmap((void*)XT_ARENA_BASE,XT_ARENA_SPAN,0,0x4022,-1,0);   /* PROT_NONE, PRIVATE|ANON|NORESERVE */
-    if(a!=(void*)XT_ARENA_BASE){if(a!=(void*)-1)munmap(a,XT_ARENA_SPAN);return 0;}
-    void* m=mmap(0,(XT_ARENA_SPAN/XT_APAGE)*sizeof(uint32_t),3,0x22,-1,0);
-    if(m==(void*)-1){munmap(a,XT_ARENA_SPAN);return 0;}
+    void* a=xt_asys_map((void*)XT_ARENA_BASE,XT_ARENA_SPAN,0,0x4022);   /* PROT_NONE, PRIVATE|ANON|NORESERVE */
+    if(a!=(void*)XT_ARENA_BASE){if(a!=(void*)-1)xt_asys_unmap(a,XT_ARENA_SPAN);return 0;}
+    void* m=xt_asys_map(0,(XT_ARENA_SPAN/XT_APAGE)*sizeof(uint32_t),3,0x22);
+    if(m==(void*)-1){xt_asys_unmap(a,XT_ARENA_SPAN);return 0;}
     xt_arena=(uint8_t*)a;xt_amap=(uint32_t*)m;return 1;}
 static uint8_t* xt_apages(uint64_t n){
     for(xt_run**pp=&xt_aruns;*pp;pp=&(*pp)->next){xt_run*r=*pp;
@@ -1276,7 +1290,7 @@ static uint8_t* xt_apages(uint64_t n){
             for(uint64_t i=0;i<n*XT_APAGE;i++)p[i]=0;return p;}}
     if(xt_atop+n>XT_ARENA_SPAN/XT_APAGE)return 0;
     uint8_t*p=xt_arena+xt_atop*XT_APAGE;
-    if(mprotect(p,n*XT_APAGE,3))return 0;
+    if(xt_sys_mprotect(p,n*XT_APAGE,3))return 0;
     xt_atop+=n;return p;}
 static int xt_aclass(uint64_t b){int c=0;uint64_t sz=16;while(sz<b){sz<<=1;c++;}return c;}
 static void* xt_arena_alloc(uint64_t b){

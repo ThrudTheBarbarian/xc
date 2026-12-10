@@ -5662,9 +5662,9 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
         }
     if (opts.threadSafeARC == 1)      [cgArgs addObject:@"--thread-safe-arc"];
     else if (opts.threadSafeARC == 0) [cgArgs addObject:@"--no-thread-safe-arc"];
-    // The class-array arena (#636 3b) sits low in a glibc (dynamic, PIE)
-    // program; a static one's heap may reach there. As the port.
-    if (opts.useX86_64Backend && !opts.staticLink) [cgArgs addObject:@"--class-arena"];
+    // The class-array arena (#636 3b) sits low: a glibc program is PIE, and
+    // a static one is linked above it (ELF_VBASE). As the port.
+    if (opts.useX86_64Backend) [cgArgs addObject:@"--class-arena"];
     // Every arm9 output is position-independent, so `-S` shows the PIC asm the
     // link would assemble, as the shipped driver's does.
     if (opts.useArm9Backend) [cgArgs addObject:@"--pic"];

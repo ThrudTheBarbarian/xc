@@ -3389,9 +3389,9 @@ void emitX86_64(DriverOptions* d, IRModule* mod)
 
     X86_64* be = new X86_64();
     be.setThreadSafeArcOverride(d.fe().threadSafeArc());
-    // The class-array arena (#636 3b) sits low in a glibc (dynamic, PIE)
-    // program; a static one's heap may reach there.
-    be.setClassArena(!d.caps().staticLink());
+    // The class-array arena (#636 3b) sits low: a glibc program is PIE, and
+    // a static one is linked above it (ELF_VBASE).
+    be.setClassArena(true);
     be.setBuildFma(!px.simdDispatch() && px.vectorLaneBytes() >= (u32)32);
     be.setBuildAvx512(!px.simdDispatch() && px.vectorLaneBytes() >= (u32)64);
     String* prog = be.assembly(mod);

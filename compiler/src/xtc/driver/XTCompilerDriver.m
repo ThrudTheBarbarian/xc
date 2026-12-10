@@ -2370,10 +2370,11 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     sema.nativeVarargs = dispatchRow.nativeVarargs;
     // `&arr[i]` on an array of instances needs the class-array arena (#636
     // 3b): the rows whose runtime has it (arm64 macOS, iOS, Android and
-    // Linux; x86-64 Linux with glibc). As the port's classArrayPointersOf.
+    // Linux; x86-64 Linux, glibc or -static musl). As the port's
+    // classArrayPointersOf.
     {
     XTTarget* cr = [_options effectiveTarget];
-    BOOL cap = cr && [@[ @"arm64-macos", @"arm64-ios", @"arm64-ios-sim", @"arm64-android", @"arm64-linux", @"x86_64-linux" ] containsObject:cr.name];
+    BOOL cap = cr && [@[ @"arm64-macos", @"arm64-ios", @"arm64-ios-sim", @"arm64-android", @"arm64-linux", @"x86_64-linux", @"x86_64-linux-musl" ] containsObject:cr.name];
     sema.classArrayPointers = cap;
     [XTIRLowering setClassArrayPointers:cap];
     }

@@ -2453,8 +2453,8 @@ TargetRow* layoutRow(FeOptions* o)
 
 // Does the target keep arrays of instances in the class-array arena, so
 // `&arr[i]` can be held (#636 3b)? The rows whose runtime has it: arm64
-// macOS, iOS, Android and Linux (tagged pointers), and x86-64 Linux with
-// glibc (a low arena). Not yet -static musl, win64 or the 32-bit targets. A
+// macOS, iOS, Android and Linux (tagged pointers), and x86-64 Linux, glibc or
+// -static musl (a low arena). Not yet win64 or the 32-bit targets. A
 // checked build's checks find an element's array through the arena too.
 bool classArrayPointersOf(FeOptions* o)
     {
@@ -2463,7 +2463,8 @@ bool classArrayPointersOf(FeOptions* o)
     String* n = o.targetRow().name();
     return n.equals(String.withCString("arm64-macos")) || n.equals(String.withCString("arm64-ios"))
            || n.equals(String.withCString("arm64-ios-sim")) || n.equals(String.withCString("arm64-android"))
-           || n.equals(String.withCString("arm64-linux")) || n.equals(String.withCString("x86_64-linux"));
+           || n.equals(String.withCString("arm64-linux")) || n.equals(String.withCString("x86_64-linux"))
+           || n.equals(String.withCString("x86_64-linux-musl"));
     }
 
 u32 pointerWidthOf(FeOptions* o)

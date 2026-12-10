@@ -1,7 +1,11 @@
 // Elf64Defs.xc — the constants of Elf64.xc.xc, apart from its code so a file
 // compiled against its interface (the split build) can still see them.
 #define ELF_PAGE $1000
-#define ELF_VBASE $400000
+// A static executable's load base: above the class-array arena
+// (0x10000000-0x70000000, #636), so the brk heap that follows the image never
+// grows into it, and below 2 GB, where the small code model's sign-extended
+// 32-bit addresses reach.
+#define ELF_VBASE $71000000
 #define EHDR_SZ 64
 #define PHDR_SZ 56
 #define SHDR_SZ 64

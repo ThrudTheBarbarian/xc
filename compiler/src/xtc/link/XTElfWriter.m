@@ -19,7 +19,11 @@ enum
     };
 
 #define ELF_PAGE 0x1000ull
-#define ELF_VBASE 0x400000ull // classic x86-64 static-exec load base
+// A static executable's load base: above the class-array arena
+// (0x10000000-0x70000000, #636), so the brk heap that follows the image never
+// grows into it, and below 2 GB, where the small code model's sign-extended
+// 32-bit addresses reach. As the port.
+#define ELF_VBASE 0x71000000ull
 #define EHDR_SZ 64
 #define PHDR_SZ 56
 
