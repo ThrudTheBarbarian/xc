@@ -7815,10 +7815,11 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             // Bit 63 marks an element of an array of instances (#636 3b): out
             // of line, the runtime finds its array through the arena and counts
             // that. A retain is not a call, so _xtc_retain_tagged_regs keeps
-            // every register; only x30 is saved here, for a leaf function. As
-            // the port.
+            // every register but x0, which carries the pointer, and x30: both
+            // are saved here. Not x16: a call into the runtime dylib goes
+            // through a stub, which may use x16 and x17. As the port.
             [ctx.out appendFormat:@"    tbnz x16, #63, .L%@_retain_tag_%lu\n", fnl, (unsigned long)lbl];
-            [ctx.coldStubs appendFormat:@".L%@_retain_tag_%lu:\n    str x30, [sp, #-16]!\n    bl __xtc_retain_tagged_regs\n    ldr x30, [sp], #16\n    b .L%@_retain_done_%lu\n",
+            [ctx.coldStubs appendFormat:@".L%@_retain_tag_%lu:\n    str x0, [sp, #-16]!\n    str x30, [sp, #-16]!\n    mov x0, x16\n    bl __xtc_retain_tagged_regs\n    ldr x30, [sp], #16\n    ldr x0, [sp], #16\n    b .L%@_retain_done_%lu\n",
                                         fnl, (unsigned long)lbl, fnl, (unsigned long)lbl];
             // A refcount of ZERO means the object is being DESTROYED: the release
             // that took it to 0 is running dealloc right now. Retaining it here

@@ -517,9 +517,11 @@ void _xtc_release_tagged(void* p){uint8_t* o=xt_tagged_payload(p);if(!o)return;
     if(__atomic_fetch_sub(rc,1,__ATOMIC_ACQ_REL)==1)_xtc_dealloc(o);}
 #if defined(__aarch64__)
 /* The inline retain is not a call: every register may be live across it. Its
-   cold tagged path (one per site: save x30, bl here, restore x30) comes here
-   with the pointer in x16, and this saves every caller-saved register, the
-   integer ones and the SIMD/FP ones, around the C retain. */
+   cold tagged path (one per site) saves x0 and x30, moves the pointer into x0
+   and comes here; this saves every other caller-saved register, the integer
+   ones and the SIMD/FP ones, around the C retain. The pointer travels in x0,
+   not x16: with the runtime in a dylib the call goes through a stub, and a
+   stub may use x16 and x17 (#636 3b). The retain's own x15-x17 are scratch. */
 __attribute__((naked)) void _xtc_retain_tagged_regs(void){
     __asm__ volatile(
         "stp x29, x30, [sp, #-96]!\n mov x29, sp\n"
@@ -528,7 +530,7 @@ __attribute__((naked)) void _xtc_retain_tagged_regs(void){
         "stp q0, q1, [sp, #-128]!\n stp q2, q3, [sp, #32]\n stp q4, q5, [sp, #64]\n stp q6, q7, [sp, #96]\n"
         "stp q16, q17, [sp, #-256]!\n stp q18, q19, [sp, #32]\n stp q20, q21, [sp, #64]\n stp q22, q23, [sp, #96]\n"
         "stp q24, q25, [sp, #128]\n stp q26, q27, [sp, #160]\n stp q28, q29, [sp, #192]\n stp q30, q31, [sp, #224]\n"
-        "mov x0, x16\n bl " XT_SYM("_xtc_retain_tagged") "\n"
+        "bl " XT_SYM("_xtc_retain_tagged") "\n"
         "ldp q24, q25, [sp, #128]\n ldp q26, q27, [sp, #160]\n ldp q28, q29, [sp, #192]\n ldp q30, q31, [sp, #224]\n"
         "ldp q18, q19, [sp, #32]\n ldp q20, q21, [sp, #64]\n ldp q22, q23, [sp, #96]\n ldp q16, q17, [sp], #256\n"
         "ldp q2, q3, [sp, #32]\n ldp q4, q5, [sp, #64]\n ldp q6, q7, [sp, #96]\n ldp q0, q1, [sp], #128\n"

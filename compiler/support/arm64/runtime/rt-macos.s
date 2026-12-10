@@ -3215,7 +3215,6 @@ __xtc_retain_tagged_regs:               ; @_xtc_retain_tagged_regs
 	stp	q26, q27, [sp, #160]
 	stp	q28, q29, [sp, #192]
 	stp	q30, q31, [sp, #224]
-	mov	x0, x16
 	bl	__xtc_retain_tagged
 	ldp	q24, q25, [sp, #128]
 	ldp	q26, q27, [sp, #160]

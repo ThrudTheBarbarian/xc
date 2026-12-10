@@ -2762,14 +2762,18 @@ class Arm64
         // Bit 63 marks an element of an array of instances (#636 3b): out of
         // line, the runtime finds its array through the arena and counts
         // that. A retain is not a call, so _xtc_retain_tagged_regs keeps
-        // every register; only x30 is saved here, for a leaf function.
+        // every register but x0, which carries the pointer, and x30: both are
+        // saved here. Not x16: a call into the runtime dylib goes through a
+        // stub, which may use x16 and x17.
         String* tag = labelFor(String.withCString("retain_tag"), lbl);
         _out.appendFormat("    tbnz x16, #63, %s\n", tag.cString());
         {
             String* hot = _out;
             _out = String.withCString("");
             _out.appendFormat("%s:\n", tag.cString());
-            _out.appendCString("    str x30, [sp, #-16]!\n    bl __xtc_retain_tagged_regs\n    ldr x30, [sp], #16\n");
+            // Two pushes, not an stp: the spill peephole treats an stp other
+            // than the frame's as a sign of aliased spill memory.
+            _out.appendCString("    str x0, [sp, #-16]!\n    str x30, [sp, #-16]!\n    mov x0, x16\n    bl __xtc_retain_tagged_regs\n    ldr x30, [sp], #16\n    ldr x0, [sp], #16\n");
             _out.appendFormat("    b %s\n", done.cString());
             _coldStubs.append(_out);
             _out = hot;
