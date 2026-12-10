@@ -5961,8 +5961,21 @@ void ux_ak_outline_reload(int handle, int node)
         g_ol_src[handle][node] = sl;
         ak_outline_sidebar(sv, ov);
         }
+    /* reloadData clears the selection, and the driver reloads on every display (an app that redraws
+       every second while it syncs): keep the rows selected, under the guard, so the empty selection in
+       between is neither seen nor read back into the model as the user's */
+    NSIndexSet* keep = [[ov selectedRowIndexes] copy];
+    g_tbl_reloading = 1;
     [ov reloadData];
     ak_outline_expand_model(ov, peer);
+    NSMutableIndexSet* back = [NSMutableIndexSet indexSet];
+    [keep enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL* stop) {
+      if ((NSInteger)idx < [ov numberOfRows])
+          [back addIndex:idx];
+    }];
+    if ([back count])
+        [ov selectRowIndexes:back byExtendingSelection:NO];
+    g_tbl_reloading = 0;
     }
 
 // ---- native NSScrollView (a generic scroller over a peer UXScrollView) ------------------------

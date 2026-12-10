@@ -216,5 +216,15 @@ void main(void)
     win2.displayAll();
     ux_ak_run_for((i32)50);
     ck(ux_ak_test_table_selected(h2, (i32)ov2.index) == (i32)5 && ov2.selectedRow == (i32)5, "...and chosen once more, unchanged: still shown");
+    // an app that redraws often (every second while it syncs): display after display, nothing changed
+    for (i32 k = (i32)0; k < (i32)4; k = k + (i32)1)
+        {
+        win2.displayAll();
+        ux_ak_run_for((i32)20);
+        }
+    Stdio.printf("  (after four more displays: the model's row %d, the native outline's %d)\n", ov2.selectedRow,
+                 ux_ak_test_table_selected(h2, (i32)ov2.index));
+    ck(ux_ak_test_table_selected(h2, (i32)ov2.index) == (i32)5 && ov2.selectedRow == (i32)5,
+       "redrawn again and again: the selection stays, native and in the model");
     Stdio.printf(gFails == (i32)0 ? "PASS: source list (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }
