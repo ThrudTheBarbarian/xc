@@ -788,7 +788,18 @@ class UXWindow : UXResponder
         firstResponder = r;
         if (r != (UXResponder*)0)
             {
-            return r.becomeFirstResponder();
+            bool took = r.becomeFirstResponder();
+            // a drawn view that took the keyboard: the platform's own focus follows (AppKit's Tab loop)
+            UXView* fv = (UXView* ?)(Object*)r;
+            if (took && fv != (UXView*)0 && fv.owner == tree && handle != (i32)0 && gDriver != (UXViewDriver*)0)
+                {
+                callback f void(i32 handle, i32 node) = &gDriver.viewTookFocus;
+                if (f)
+                    {
+                    f(handle, (i32)fv.index);
+                    }
+                }
+            return took;
             }
         return true;
         }

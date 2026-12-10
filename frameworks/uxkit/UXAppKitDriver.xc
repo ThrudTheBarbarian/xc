@@ -953,6 +953,27 @@ u8* ux_ak_clip_text(void);
 i32 ux_ak_clip_count(void);
 void ux_ak_set_label_selectable(i32 handle, i32 node, i32 on);
 void ux_ak_set_field_editable(i32 handle, i32 node, i32 on);
+void ux_ak_set_focus_hook(pointer fn);
+void ux_ak_focus_proxy(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 hidden);
+void ux_ak_focus_view(i32 handle, i32 node);
+// AppKit's Tab reached a drawn view's focus proxy: the view becomes the window's first responder.
+void xgAKViewFocus(i32 handle, i32 node)
+    {
+    if (gApp == (UXApplication*)0)
+        {
+        return;
+        }
+    UXWindow* w = gApp.windowWithHandle(handle);
+    if (w == (UXWindow*)0 || node < (i32)0 || node >= (i32)w.tree.length())
+        {
+        return;
+        }
+    UXView* v = (UXView* ?)w.tree.viewAt((u16)node);
+    if (v != (UXView*)0 && v.acceptsFirstResponder())
+        {
+        w.makeFirstResponder(v);
+        }
+    }
 class UXAppKitDriver : Object<UXViewDriver>
     {
     void init(void)
@@ -977,6 +998,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_set_bg_hook((pointer)&ux_bg_run);
         ux_ak_appearance_watch((pointer)&uxAppearanceChanged); // light <-> dark: UXApplication.appearanceChanged
         ux_ak_set_reopen_hook((pointer)&uxAppReopened);          // the Dock icon clicked
+        ux_ak_set_focus_hook((pointer)&xgAKViewFocus);             // Tab onto a drawn view
         ux_ak_set_table_swipe_hooks((pointer)&xgAKSwipeCount, (pointer)&xgAKSwipeTitle, (pointer)&xgAKSwipeColor, (pointer)&xgAKSwipeStyle,
                                     (pointer)&xgAKSwipeChose);
         ux_ak_set_outline_hooks((pointer)&xgAKOutlineChildren, (pointer)&xgAKOutlineChild,
@@ -1819,6 +1841,10 @@ class UXAppKitDriver : Object<UXViewDriver>
         {
         return ux_ak_window_set_frame(handle, x, y, w, h) != (i32)0;
         }
+    void viewTookFocus(i32 handle, i32 node)
+        {
+        ux_ak_focus_view(handle, node);
+        }
     bool windowSetFrameAnimated(i32 handle, i32 x, i32 y, i32 w, i32 h)
         {
         return ux_ak_window_set_frame_animated(handle, x, y, w, h) != (i32)0;
@@ -2316,9 +2342,24 @@ class UXAppKitDriver : Object<UXViewDriver>
             }
         AKTree* t = (AKTree*)tree;
         t.win = handle; // so a later tree-only op can still find its controls
+        UXWindow* kw = gApp != (UXApplication*)0 ? gApp.windowWithHandle(handle) : (UXWindow*)0;
         for (i32 i = (i32)0; i < t.count; i = i + (i32)1)
             {
             i32 k = (i32)t.nodes[i].kind;
+            // a drawn view that takes the keyboard joins AppKit's Tab loop through a focus proxy
+            if (k == (i32)UXKindView && kw != (UXWindow*)0 && i < (i32)kw.tree.length())
+                {
+                UXView* fv = (UXView* ?)kw.tree.viewAt((u16)i);
+                if (fv != (UXView*)0 && fv.acceptsFirstResponder())
+                    {
+                    i32 fx = (i32)0;
+                    i32 fy = (i32)0;
+                    i32 fw = (i32)0;
+                    i32 fh = (i32)0;
+                    self.structAbsFrame(tree, i, &fx, &fy, &fw, &fh);
+                    ux_ak_focus_proxy(handle, i, fx, fy, fw, fh, self.effectiveHidden(tree, i));
+                    }
+                }
             if (k == (i32)UXKindShield)
                 {
                 // A bare native view above everything, so a press on a design

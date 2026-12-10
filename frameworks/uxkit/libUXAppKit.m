@@ -385,6 +385,123 @@ void ux_ak_set_file_drop(void* fn)
     g_fileDrop = (ux_file_drop_fn)fn;
     }
 
+/* ── drawn views in the key-view loop ──────────────────────────────────────────
+ * A view the toolkit draws that takes the keyboard (UXView.acceptsFirstResponder) has no NSView of its
+ * own, so AppKit's Tab loop -- worked out from where the native controls are -- passed it by.  Each such
+ * view gets an invisible focus proxy over its frame: AppKit puts the proxy in the loop by position, a
+ * Tab onto it makes the view the toolkit's first responder (and draws the system's focus ring round
+ * it), the keys it takes go to the toolkit as the content view's do, and Tab moves on through the loop.
+ * Clicks pass through it to the content view underneath. */
+static void (*g_focus_fn)(int handle, int node) = NULL;
+static void ak_keyDown(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id ev);
+static void ak_keyUp(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id ev);
+@interface AKFocusProxy : NSView
+@property(assign, nonatomic) int handle;
+@property(assign, nonatomic) int node;
+@end
+@implementation AKFocusProxy
+- (BOOL)isFlipped
+    {
+    return YES;
+    }
+- (BOOL)acceptsFirstResponder
+    {
+    return YES;
+    }
+- (BOOL)canBecomeKeyView
+    {
+    return ![self isHiddenOrHasHiddenAncestor];
+    }
+- (BOOL)becomeFirstResponder
+    {
+    if (g_focus_fn)
+        g_focus_fn(self.handle, self.node);
+    [self setKeyboardFocusRingNeedsDisplayInRect:[self bounds]];
+    return YES;
+    }
+- (BOOL)resignFirstResponder
+    {
+    [self setKeyboardFocusRingNeedsDisplayInRect:[self bounds]];
+    return YES;
+    }
+- (NSView*)hitTest:(NSPoint)p
+    {
+    return nil; /* a click is the content view's */
+    }
+- (void)drawFocusRingMask
+    {
+    NSRectFill([self bounds]);
+    }
+- (NSRect)focusRingMaskBounds
+    {
+    return [self bounds];
+    }
+- (void)keyDown:(NSEvent*)ev
+    {
+    unsigned short code = [ev keyCode];
+    if (code == 48) /* Tab: on through AppKit's loop, Shift for back */
+        {
+        if ([ev modifierFlags] & NSEventModifierFlagShift)
+            [[self window] selectPreviousKeyView:self];
+        else
+            [[self window] selectNextKeyView:self];
+        return;
+        }
+    ak_keyDown(self, _cmd, ev);
+    }
+- (void)keyUp:(NSEvent*)ev
+    {
+    ak_keyUp(self, _cmd, ev);
+    }
+@end
+static AKFocusProxy* g_proxy[UX_MAXW][UX_MAXN];
+void ux_ak_set_focus_hook(void* fn)
+    {
+    g_focus_fn = (void (*)(int, int))fn;
+    }
+/* A drawn view's proxy, at its frame (made the first time), shown or hidden as the view is. */
+void ux_ak_focus_proxy(int handle, int node, int x, int y, int w, int h, int hidden)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || !g_view[handle])
+        return;
+    AKFocusProxy* p = g_proxy[handle][node];
+    if (!p)
+        {
+        p = [[AKFocusProxy alloc] initWithFrame:NSMakeRect(x, y, w, h)];
+        p.handle = handle;
+        p.node = node;
+        [p setFocusRingType:NSFocusRingTypeDefault];
+        [g_view[handle] addSubview:p];
+        g_proxy[handle][node] = p;
+        }
+    else if (!NSEqualRects([p frame], NSMakeRect(x, y, w, h)))
+        [p setFrame:NSMakeRect(x, y, w, h)];
+    if ([p isHidden] != (hidden ? YES : NO))
+        [p setHidden:(hidden ? YES : NO)];
+    }
+/* The toolkit made the view its first responder (a click on it): AppKit's focus follows, so the next
+ * Tab goes on from there. */
+void ux_ak_focus_view(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || !g_win[handle])
+        return;
+    AKFocusProxy* p = g_proxy[handle][node];
+    if (p && [g_win[handle] firstResponder] != p)
+        [g_win[handle] makeFirstResponder:p];
+    }
+/* The proxies of a window whose tree is gone (a closed window), dropped. */
+void ux_ak_focus_proxies_drop(int handle);
+void ux_ak_focus_proxies_drop(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW)
+        return;
+    for (int n = 0; n < UX_MAXN; n++)
+        if (g_proxy[handle][n])
+            {
+            [g_proxy[handle][n] removeFromSuperview];
+            g_proxy[handle][n] = nil;
+            }
+    }
 static Class ak_view_class(void)
     {
     if (g_drawViewClass)
@@ -2177,6 +2294,7 @@ void ux_ak_window_close(int handle)
     {
     if (!g_win[handle])
         return;
+    ux_ak_focus_proxies_drop(handle); /* its drawn views' focus proxies go with it */
     /* Before the window goes: a live context needs a drawable to be cleared from,
      * and after this line there is not one. */
     ux_ak_gl_close(handle);
@@ -7240,6 +7358,39 @@ static int ak_text_services(NSTextView* tv)
     }
 /* For tests: a native field's text as it shows. */
 /* For tests: a native field made its window's first responder (its field editor takes the keys). */
+/* For tests: which node has AppKit's focus -- a native field (its editor) or a drawn view's proxy; -1
+ * for neither. */
+int ux_ak_test_focus_node(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return -1;
+    NSResponder* r = [g_win[handle] firstResponder];
+    if ([r isKindOfClass:[AKFocusProxy class]])
+        return ((AKFocusProxy*)r).node;
+    for (int n = 0; n < UX_MAXN; n++)
+        {
+        NSView* c = g_ctl[handle][n];
+        if ([c isKindOfClass:[NSTextField class]] && [(NSTextField*)c currentEditor] && r == [(NSTextField*)c currentEditor])
+            return n;
+        }
+    return -1;
+    }
+/* For tests: Tab or Shift-Tab from whatever has the focus, as AppKit moves it. */
+void ux_ak_test_key_tab(int handle, int shift)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return;
+    NSResponder* r = [g_win[handle] firstResponder];
+    if ([r isKindOfClass:[AKFocusProxy class]])
+        {
+        if (shift)
+            [g_win[handle] selectPreviousKeyView:r];
+        else
+            [g_win[handle] selectNextKeyView:r];
+        return;
+        }
+    [r doCommandBySelector:(shift ? @selector(insertBacktab:) : @selector(insertTab:))];
+    }
 /* For tests: Tab (or Shift-Tab) as the focused field's editor takes it, and which native field then
  * has the focus (its node, -1 for none). */
 int ux_ak_test_tab(int handle, int shift)
