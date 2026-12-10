@@ -152,7 +152,9 @@ static inline __attribute__((always_inline)) void xt_simd_reg(uint8_t *payload,u
         for(unsigned long k=0;k<2*xt_simd_n;k++)t[k]=xt_simd_tab[k];for(unsigned long k=0;k<xt_simd_n;k++)g[k]=xt_simd_flag[k];free(xt_simd_tab);free(xt_simd_flag);xt_simd_tab=t;xt_simd_flag=g;xt_simd_cap=c;}
     unsigned long i=xt_simd_find(payload);for(unsigned long k=xt_simd_n;k>i;k--){xt_simd_tab[2*k]=xt_simd_tab[2*k-2];xt_simd_tab[2*k+1]=xt_simd_tab[2*k-1];xt_simd_flag[k]=xt_simd_flag[k-1];}
     xt_simd_tab[2*i]=payload;xt_simd_tab[2*i+1]=payload+bytes;xt_simd_flag[i]=0;xt_simd_n++;_xt_rt_unlock();}
-static void xt_simd_unreg(uint8_t *payload){_xt_rt_lock();unsigned long i=xt_simd_find(payload);
+/* Always inlined, as xt_simd_reg: a second caller (_xtc_simd_unregister)
+   must not change the free path's code. */
+static inline __attribute__((always_inline)) void xt_simd_unreg(uint8_t *payload){_xt_rt_lock();unsigned long i=xt_simd_find(payload);
     if(i>0&&xt_simd_tab[2*(i-1)]==payload){i--;for(unsigned long k=i;k+1<xt_simd_n;k++){xt_simd_tab[2*k]=xt_simd_tab[2*k+2];xt_simd_tab[2*k+1]=xt_simd_tab[2*k+3];xt_simd_flag[k]=xt_simd_flag[k+1];}xt_simd_n--;}
     _xt_rt_unlock();}
 /* A global array the compiler gave pages of its own (its gpu-globals pass:
@@ -756,3 +758,11 @@ void _xt_div_zero(const char *site){fflush(NULL);fprintf(stderr,"xcc: %s: intege
 /* The free hook's setter (see _xtc_simd_free_hook), for a runtime written in
    xc. At the end of the file, so adding it renumbers none of the code above. */
 void _xtc_simd_set_free_hook(void (*f)(void *payload,unsigned long bytes)){_xtc_simd_free_hook=f;}
+
+/* A range registered with _xtc_simd_register that is going without the
+   aligned free (a mapped file at its unmap): it leaves the registry as a
+   freed block does, the write watch lifted and the free hook called first
+   (outside the runtime lock), so a device buffer over it goes too. */
+void _xtc_simd_unregister(void *p){if(!p)return;_xtc_simd_unwatch(p);
+    if(_xtc_simd_free_hook){long s=_xtc_simd_span(p);if(s>0)_xtc_simd_free_hook(p,(unsigned long)s);}
+    xt_simd_unreg((uint8_t*)p);}

@@ -112,6 +112,12 @@ i32 close(i32 fd);
 i64 lseek(i32 fd, i64 offset, i32 whence);
 pointer mmap(pointer addr, u64 len, i32 prot, i32 flags, i32 fd, i64 off);
 i32 munmap(pointer addr, u64 len);
+#if OS_macos
+// A mapped file in the par registry, so a GPU can bind its tensors where
+// they lie (#927): see _TensorFile.open.
+void _xtc_simd_register(pointer p, u64 bytes);
+void _xtc_simd_unregister(pointer p);
+#endif
 #endif
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -445,6 +451,15 @@ class _TensorFile
             if (p == (pointer)0 || (i64)(u64)p == -1)
                 throw new TensorError(Tensor._openMessage(path, "cannot be mapped", gguf));
             f.base = (u8*)p;
+#if OS_macos
+            // In the par registry, as a page-aligned heap block is, so a GPU
+            // binds the file's tensors where they lie (Metal: a no-copy
+            // buffer, dropped through the free hook at the unmap). macOS
+            // only, until CUDA and Vulkan take the free hook too (#927): CUDA
+            // pins a registered block and unpins it through the block's own
+            // free, which a mapping does not have.
+            _xtc_simd_register(p, (f.fileSize + (u64)4095) / (u64)4096 * (u64)4096);
+#endif
             }
         else
             close(fd);
@@ -506,6 +521,11 @@ class _TensorFile
 #if OS_windows
         UnmapViewOfFile((pointer)base);
 #elif OS_unix
+#if OS_macos
+        // Out of the par registry first: a device buffer over the mapping
+        // goes (the free hook), then the pages.
+        _xtc_simd_unregister((pointer)base);
+#endif
         munmap((pointer)base, fileSize);
 #endif
         }

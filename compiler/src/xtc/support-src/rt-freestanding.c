@@ -747,7 +747,9 @@ static inline __attribute__((always_inline)) void xt_simd_reg(uint8_t* payload, 
    device runtime that keeps a buffer over the block's pages drops it there. */
 void (*_xtc_simd_free_hook)(void* payload, unsigned long bytes) = 0;
 int64_t _xtc_simd_span(void* p);
-static void xt_simd_unreg(uint8_t* payload)
+// Always inlined: a second caller (_xtc_simd_unregister) must not change
+// the free path's code.
+static inline __attribute__((always_inline)) void xt_simd_unreg(uint8_t* payload)
     {
     _xt_rt_lock();
     uint64_t i = xt_simd_find(payload);
@@ -3058,4 +3060,22 @@ void _xt_div_zero(const char* site)
 void _xtc_simd_set_free_hook(void (*f)(void* payload, unsigned long bytes))
     {
     _xtc_simd_free_hook = f;
+    }
+
+/* A range registered with _xtc_simd_register that is going without the
+   aligned free (a mapped file at its unmap): it leaves the registry as a
+   freed block does, the write watch lifted and the free hook called first
+   (outside the runtime lock), so a device buffer over it goes too. */
+void _xtc_simd_unregister(void* p)
+    {
+    if (!p)
+        return;
+    _xtc_simd_unwatch(p);
+    if (_xtc_simd_free_hook)
+        {
+        int64_t s = _xtc_simd_span(p);
+        if (s > 0)
+            _xtc_simd_free_hook(p, (unsigned long)s);
+        }
+    xt_simd_unreg((uint8_t*)p);
     }

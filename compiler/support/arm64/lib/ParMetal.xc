@@ -138,17 +138,22 @@ class ParMetal
         }
 
     // A captured array's device buffer. A pointer into a page-aligned heap
-    // block (ParDevice.simdBase: a `simd:` array, or any numeric array of
-    // 64 KB and more) has its block wrapped where it lies
-    // (newBufferWithBytesNoCopy: the unified memory the CPU already holds),
-    // bound at the pointer's offset into it, and *shared says so, so its
-    // result is not copied back either; anything else is copied in as
-    // before. An offset that is not a multiple of 256 bytes — finer than any
-    // GPU's buffer-offset rule — is copied too.
+    // block or a mapped file (ParDevice.simdBase: a `simd:` array, any
+    // numeric array of 64 KB and more, a loaded tensor) has its block
+    // wrapped where it lies (newBufferWithBytesNoCopy: the unified memory the
+    // CPU already holds), bound at the pointer's offset into it, and *shared
+    // says so, so its result is not copied back either; anything else is
+    // copied in as before. Metal wants a `device` buffer's offset aligned to
+    // the type the kernel reads through it: every kernel here reads its
+    // arrays as scalars, of at most 8 bytes (long and ulong for i64 and u64;
+    // Metal has no f64), and an array of 8-byte elements is 8-aligned in its
+    // block, so an offset that is a multiple of 4 is bound in place, and any
+    // other is copied. A kernel that reads an array as a vector (float4)
+    // needs 16 and must say so.
     static bool isShared(pointer host)
         {
         pointer base = ParDevice.simdBase(host);
-        return base != (pointer)0 && (((u64)host - (u64)base) & (u64)255) == (u64)0;
+        return base != (pointer)0 && (((u64)host - (u64)base) & (u64)3) == (u64)0;
         }
 
     // The kept buffers' lock: held only to read or change the table, never
