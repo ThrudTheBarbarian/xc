@@ -53,7 +53,13 @@ for XCC in $XCCS; do
         echo "$m" | grep -q 'package="net.example.app"' || bad "aapt2: package: $(echo "$m" | grep -m1 package)"
         echo "$m" | grep -q 'android:debuggable.*=true\|android:debuggable(0x0101000f)=(type 0x12)0xffffffff' \
             || bad "aapt2: debuggable: $(echo "$m" | grep -m1 debuggable)"
+        # The activity keeps running through a rotation, a resize, a keyboard
+        # and a dark-mode switch (#1264): orientation|screenSize|screenLayout|
+        # smallestScreenSize|keyboardHidden|uiMode.
+        echo "$m" | grep -qi 'android:configChanges(0x0101001f)=\(([^)]*)\)\?0x0*fa0' \
+            || bad "aapt2: activity configChanges: $(echo "$m" | grep -m1 configChanges)"
     fi
+    echo "$m" | grep -q "configChanges" || bad "android:configChanges is not in the manifest"
     # With a package of its own and a shim loaded first: both keys (#1229).
     "$XCC" -H "$ROOT" -q -A android --emit-apk --bundle-id net.example.app --lib-name UXAndroid \
         -o shim.apk app.xc > out.txt 2>&1 || bad "shim build: $(head -c 300 out.txt)"

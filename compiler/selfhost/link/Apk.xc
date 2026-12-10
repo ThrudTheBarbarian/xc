@@ -139,6 +139,7 @@ class Crc32
         a.add((Object*)String.withCString("name"));
         a.add((Object*)String.withCString("hasCode"));
         a.add((Object*)String.withCString("exported"));
+        a.add((Object*)String.withCString("configChanges"));
         a.add((Object*)String.withCString("value"));
         a.add((Object*)String.withCString("minSdkVersion"));
         a.add((Object*)String.withCString("targetSdkVersion"));
@@ -152,6 +153,7 @@ class Crc32
         a.add((Object*)Number.withU32((u32)$01010003)); // name
         a.add((Object*)Number.withU32((u32)$0101000C)); // hasCode
         a.add((Object*)Number.withU32((u32)$01010010)); // exported
+        a.add((Object*)Number.withU32((u32)$0101001F)); // configChanges
         a.add((Object*)Number.withU32((u32)$01010024)); // value
         a.add((Object*)Number.withU32((u32)$0101020C)); // minSdkVersion
         a.add((Object*)Number.withU32((u32)$01010270)); // targetSdkVersion
@@ -393,6 +395,7 @@ class Crc32
         u32 aName = p.intern(String.withCString("name"));
         u32 aHasCode = p.intern(String.withCString("hasCode"));
         u32 aExported = p.intern(String.withCString("exported"));
+        u32 aConfigChanges = p.intern(String.withCString("configChanges"));
         u32 aValue = p.intern(String.withCString("value"));
         u32 aMinSdk = p.intern(String.withCString("minSdkVersion"));
         u32 aTgtSdk = p.intern(String.withCString("targetSdkVersion"));
@@ -485,7 +488,14 @@ class Crc32
         attr(a, sNsUri, aLabel, sLabel, T_STR, sLabel);
         attr(a, sNsUri, aName, sNative, T_STR, sNative);
         attr(a, sNsUri, aExported, NONE, T_BOOL, (u32)$FFFFFFFF);
-        startElem(body, NONE, sActivity, a, (u32)3);
+        // configChanges (#1264): a rotation, a screen-size or layout change, a
+        // hardware keyboard and a dark-mode switch reach the running program
+        // (onConfigurationChanged) instead of recreating the NativeActivity,
+        // which would restart it. orientation (0x80) | screenSize (0x400) |
+        // screenLayout (0x100) | smallestScreenSize (0x800) | keyboardHidden
+        // (0x20) | uiMode (0x200), a hex integer as aapt2 writes it.
+        attr(a, sNsUri, aConfigChanges, NONE, (u32)$11, (u32)$FA0);
+        startElem(body, NONE, sActivity, a, (u32)4);
 
         a = new Data();
         attr(a, sNsUri, aName, sLibName, T_STR, sLibName);

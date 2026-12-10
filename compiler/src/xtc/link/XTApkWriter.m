@@ -35,8 +35,13 @@ enum
     {
     TYPE_STRING = 0x03,
     TYPE_INT_DEC = 0x10,
+    TYPE_INT_HEX = 0x11,
     TYPE_INT_BOOLEAN = 0x12
     };
+// <activity android:configChanges> (#1264): orientation 0x80 | screenSize
+// 0x400 | screenLayout 0x100 | smallestScreenSize 0x800 | keyboardHidden 0x20
+// | uiMode 0x200.
+#define kActivityConfigChanges 0xFA0u
 
 #define ANDROID_NS @"http://schemas.android.com/apk/res/android"
 #define NO_ENTRY 0xFFFFFFFFu
@@ -47,12 +52,12 @@ enum
 // attribute silently binds to the wrong framework attribute.
 static NSArray<NSString*>* attrNames(void)
     {
-    return @[ @"label", @"name", @"hasCode", @"exported", @"value",
+    return @[ @"label", @"name", @"hasCode", @"exported", @"configChanges", @"value",
               @"minSdkVersion", @"targetSdkVersion", @"extractNativeLibs" ];
     }
 static NSArray<NSNumber*>* attrIds(void)
     {
-    return @[ @0x01010001, @0x01010003, @0x0101000c, @0x01010010, @0x01010024,
+    return @[ @0x01010001, @0x01010003, @0x0101000c, @0x01010010, @0x0101001f, @0x01010024,
               @0x0101020c, @0x01010270, @0x010104ea ];
     }
 
@@ -324,6 +329,7 @@ static void writeEndElem(NSMutableData* out, uint32_t nsIdx, uint32_t nameIdx)
     uint32_t aName = A[@"name"].unsignedIntValue;
     uint32_t aHasCode = A[@"hasCode"].unsignedIntValue;
     uint32_t aExported = A[@"exported"].unsignedIntValue;
+    uint32_t aConfigChanges = A[@"configChanges"].unsignedIntValue;
     uint32_t aValue = A[@"value"].unsignedIntValue;
     uint32_t aMinSdk = A[@"minSdkVersion"].unsignedIntValue;
     uint32_t aTgtSdk = A[@"targetSdkVersion"].unsignedIntValue;
@@ -425,7 +431,13 @@ static void writeEndElem(NSMutableData* out, uint32_t nsIdx, uint32_t nameIdx)
         writeAttr(a, sNsUri, aLabel, sLabel, TYPE_STRING, sLabel);
         writeAttr(a, sNsUri, aName, sNative, TYPE_STRING, sNative);
         writeAttr(a, sNsUri, aExported, NO_ENTRY, TYPE_INT_BOOLEAN, 0xFFFFFFFFu);
-        writeStartElem(body, NO_ENTRY, sActivity, a, 3);
+        // configChanges (#1264): a rotation, a screen-size or layout change, a
+        // hardware keyboard and a dark-mode switch reach the running program
+        // (onConfigurationChanged) instead of recreating the NativeActivity,
+        // which would restart it. orientation|screenSize|screenLayout|
+        // smallestScreenSize|keyboardHidden|uiMode, as aapt2 writes it.
+        writeAttr(a, sNsUri, aConfigChanges, NO_ENTRY, TYPE_INT_HEX, kActivityConfigChanges);
+        writeStartElem(body, NO_ENTRY, sActivity, a, 4);
         // <meta-data android:name="android.app.lib_name" android:value=lib/>
         }
         {
