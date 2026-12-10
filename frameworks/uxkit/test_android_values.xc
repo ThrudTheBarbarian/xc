@@ -18,6 +18,22 @@ extern void ux_and_shell_run(void);
 extern void ux_and_quit(i32 rc);
 extern void ux_and_test_watchdog(i32 ms, i32 rc);
 extern void ux_and_test_call_later(pointer fn, i32 ms);
+extern void ux_and_test_screen_changed(i32 w, i32 h);
+class SizeWatch : Object
+    {
+    i32 w;
+    i32 h;
+    i32 heard;
+    void resized(Notification* n)
+        {
+        heard = heard + (i32)1;
+        Number* nw = n.userInfo != (Map*)0 ? (Number* ?)n.userInfo.get(String.withCString((u8*)"width")) : (Number*)0;
+        Number* nh = n.userInfo != (Map*)0 ? (Number* ?)n.userInfo.get(String.withCString((u8*)"height")) : (Number*)0;
+        w = nw != (Number*)0 ? (i32)nw.asI64() : (i32)-1;
+        h = nh != (Number*)0 ? (i32)nh.asI64() : (i32)-1;
+        }
+    }
+SizeWatch* gSizeWatch;
 extern i32 ux_and_test_native_value(i32 handle, i32 node);
 extern i32 ux_and_test_focus(i32 handle, i32 node);
 extern i32 ux_and_test_popup_count(i32 handle, i32 node);
@@ -105,6 +121,23 @@ void itemsSettled(void)
     i32 f2 = ux_and_test_focus(h, (i32)gSubj.index);
     Stdio.printf("  (focus taken: %d then %d; %d token(s), typed \"%s\")\n", f1, f2, gTo.tokenCount(), gTo.typedText());
     ck((u8*)"the focus leaving a token field makes what was typed a token", gTo.tokenCount() == (i32)1 && gTo.typedText()[0] == (u8)0);
+    // a rotation without a restart (the manifest lists it as handled): the full-screen window follows the
+    // new screen, and the app hears a resize with its new size
+    i32 ow = (i32)0;
+    i32 oh = (i32)0;
+    gDriver.windowContentGeometry(gWin.handle, &ow, &oh);
+    gSizeWatch = new SizeWatch();
+    NotificationCenter.shared().addObserver((Object*)gSizeWatch, &gSizeWatch.resized, String.withCString(UXWindowDidResizeNotification), (Object*)0);
+    ux_and_test_screen_changed(oh, ow);
+    i32 nw = (i32)0;
+    i32 nh = (i32)0;
+    gDriver.windowContentGeometry(gWin.handle, &nw, &nh);
+    Stdio.printf("  (rotated: %d x %d -> %d x %d; told %d x %d)\n", ow, oh, nw, nh, gSizeWatch.w, gSizeWatch.h);
+    ck((u8*)"a rotation without a restart: the full-screen window takes the new size, and the app is told it",
+       nw == oh && nh == ow && gSizeWatch.heard == (i32)1 && gSizeWatch.w == oh && gSizeWatch.h == ow);
+    ux_and_test_screen_changed(ow, oh);
+    gDriver.windowContentGeometry(gWin.handle, &nw, &nh);
+    ck((u8*)"...and back", nw == ow && nh == oh && gSizeWatch.heard == (i32)2);
     Stdio.printf(gFails == (i32)0 ? "PASS: Android's native controls follow their models\n" : "FAIL: %d\n", gFails);
     ux_and_test_call_later((pointer)&finish, (i32)500);
     }

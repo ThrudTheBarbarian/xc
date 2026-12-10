@@ -1025,6 +1025,35 @@ int ux_and_boot(int *w, int *h) {
     *w = gScreenW; *h = gScreenH;
     return check(env, "metrics");
 }
+/* The usable screen now (after a rotation, say), in neutral units: as boot measures it. */
+static void screenNow(JNIEnv *env, int *w, int *h) {
+    jclass ctxCls = (*env)->GetObjectClass(env, gActivity);
+    jobject res = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, ctxCls, "getResources", "()Landroid/content/res/Resources;"));
+    jclass resCls = (*env)->GetObjectClass(env, res);
+    jobject dm = (*env)->CallObjectMethod(env, res, (*env)->GetMethodID(env, resCls, "getDisplayMetrics", "()Landroid/util/DisplayMetrics;"));
+    jclass dmCls = (*env)->GetObjectClass(env, dm);
+    queryInsets(env);
+    *w = (int)(((*env)->GetIntField(env, dm, (*env)->GetFieldID(env, dmCls, "widthPixels", "I")) - gInsetL - gInsetR) / gDensity);
+    *h = (int)(((*env)->GetIntField(env, dm, (*env)->GetFieldID(env, dmCls, "heightPixels", "I")) - gInsetT - gInsetB) / gDensity);
+    (*env)->DeleteLocalRef(env, dm);
+    (*env)->DeleteLocalRef(env, res);
+    check(env, "screen now");
+}
+/* A view's layout size, in pixels. */
+static void resizeView(JNIEnv *env, jobject v, int pw, int ph) {
+    if (!v) return;
+    jclass vc = (*env)->GetObjectClass(env, v);
+    jobject lp = (*env)->CallObjectMethod(env, v, (*env)->GetMethodID(env, vc, "getLayoutParams", "()Landroid/view/ViewGroup$LayoutParams;"));
+    if (!lp) return;
+    jclass lc = (*env)->GetObjectClass(env, lp);
+    (*env)->SetIntField(env, lp, (*env)->GetFieldID(env, lc, "width", "I"), pw);
+    (*env)->SetIntField(env, lp, (*env)->GetFieldID(env, lc, "height", "I"), ph);
+    (*env)->CallVoidMethod(env, v, (*env)->GetMethodID(env, vc, "setLayoutParams", "(Landroid/view/ViewGroup$LayoutParams;)V"), lp);
+    (*env)->DeleteLocalRef(env, lp);
+    check(env, "resize view");
+}
+static void screenChanged(JNIEnv *env, int nw, int nh);
+
 int ux_and_form_factor(void) {
     /* the platform's own idiom: smallest width in dp, tablet at 600 */
     int sw = gScreenW < gScreenH ? gScreenW : gScreenH;
@@ -1320,6 +1349,29 @@ void ux_and_test_sheet_tap_scrim(int handle) {
     (*env)->CallStaticVoidMethod(env, gBridgeCls, m, gSheetScrim[handle]);
     check(env, "tapScrim");
 }
+/* The usable screen changed size (a rotation, a fold, multi-window) without the activity being made
+ * again (the manifest says it handles those itself): each window that filled the old screen fills
+ * the new one, and the app is told as for a sheet (UXEventResize: it lays its views out again). */
+static void screenChanged(JNIEnv *env, int nw, int nh) {
+    int ow = gScreenW, oh = gScreenH;
+    if (nw <= 0 || nh <= 0 || (nw == ow && nh == oh)) return;
+    gScreenW = nw;
+    gScreenH = nh;
+    /* the insets move with a rotation (the cutout to a side): the root's padding follows them (the
+       sizes above are already less the insets: screenNow measures them so) */
+    if (gInsetsKnown && gRoot)
+        (*env)->CallVoidMethod(env, gRoot, (*env)->GetMethodID(env, gViewCls, "setPadding", "(IIII)V"), gInsetL, gInsetT, gInsetR, gInsetB);
+    for (int h = 1; h < gNextH && h < UXA_MAXW; h++) {
+        if (!gWinV[h] || gSheetStyle[h] || gWinW[h] != ow || gWinH[h] != oh) continue;
+        resizeView(env, gWinV[h], PX(nw), PX(nh));
+        resizeView(env, gAccDraw[h], PX(nw), PX(nh));
+        gWinW[h] = nw;
+        gWinH[h] = nh;
+        if (gSheetFn) gSheetFn(h, 0);
+    }
+}
+/* For tests: the screen as if it were now w x h (a rotation without the metrics changing). */
+void ux_and_test_screen_changed(int w, int h) { screenChanged(envNow(), w, h); }
 void ux_and_window_open(int handle, int x, int y, int w, int h) {
     JNIEnv *env = envNow();
     if (gSheetStyle[handle] && !gSheetScrim[handle]) {
@@ -3864,6 +3916,14 @@ int ux_and_appearance_is_dark(void) {
 }
 static void onConfigChanged(ANativeActivity *activity) {
     if (g_glueConfigChanged) g_glueConfigChanged(activity);
+    /* a rotation (or any size change) reaches here, not a new activity, once the manifest lists it:
+     * the windows follow the new screen */
+    if (gRootAttached) {
+        JNIEnv *env = envNow();
+        int w = 0, h = 0;
+        screenNow(env, &w, &h);
+        screenChanged(env, w, h);
+    }
     if (g_appearance_fn) g_appearance_fn();
 }
 JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
