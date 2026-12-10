@@ -9,7 +9,6 @@ class A : Object
     }
 i32 main(void)
     {
-    A* a = new A();
-    Stdio.printf("%d\n", a.f((i32)1));
+    Stdio.printf("unreached\n");
     return 0;
     }
