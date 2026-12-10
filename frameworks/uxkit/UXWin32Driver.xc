@@ -31,6 +31,8 @@
 #import "UXGeometry.xc"
 #import "UXEvent.xc"
 #import "UXLibc.xc"
+#import "UXPDF.xc"   // UXPrint.viewToPDF: the toolkit writes the PDF (no printer needed)
+#import "UXPrint.xc" // a print job reports its end
 
 // The draw-seam callbacks, as callable function-pointer types (xtc can call these directly).
 typedef void UXContentFn(i32 handle, i32 wx, i32 wy, i32 ww, i32 wh, pointer ud);
@@ -2796,6 +2798,203 @@ struct W32BmiHeader
     u32 biClrImportant;
     }
 
+// ── printing a picture (UXPrint.view) ───────────────────────────────────────
+// The print dialog (PrintDlg) gives a printer's device context, and the picture goes onto one page
+// through GDI: scaled to fit the printable area, keeping its aspect, at its top left, as GTK and AppKit
+// place it.  The calls are loaded by name (the toolchain's import map has neither the print dialog nor
+// the document calls).  Saved to a PDF with no dialog, the toolkit writes the file itself (UXPDF):
+// Windows saves a PDF only through a printer, which may not be installed.
+typedef i32 W32PrintDlgFn(pointer pd);
+typedef u32 W32CommDlgErrFn();
+typedef pointer W32CreateDCFn(u8* driver, u8* device, pointer port, pointer devmode);
+typedef i32 W32StartDocFn(pointer hdc, pointer docinfo);
+typedef i32 W32HdcFn(pointer hdc);
+typedef i32 W32DevCapsFn(pointer hdc, i32 index);
+typedef i32 W32StretchModeFn(pointer hdc, i32 mode);
+typedef pointer W32GlobalFreeFn(pointer h);
+W32PrintDlgFn* gW32PrintDlg;
+W32CommDlgErrFn* gW32CommDlgErr;
+W32CreateDCFn* gW32CreateDC;
+W32StartDocFn* gW32StartDoc;
+W32HdcFn* gW32StartPage;
+W32HdcFn* gW32EndPage;
+W32HdcFn* gW32EndDoc;
+W32HdcFn* gW32AbortDoc;
+W32DevCapsFn* gW32DevCaps;
+W32StretchModeFn* gW32StretchMode;
+W32StretchDIBitsFn* gW32PrintBlit;
+W32GlobalFreeFn* gW32GlobalFree;
+bool gW32PrintLoaded;
+// Tests only: print to this printer, into this file, with no dialog (both 0 in an app).
+u8* gW32TestPrinter;
+u8* gW32TestPrintOutput;
+bool w32PrintLoad()
+    {
+    if (!gW32PrintLoaded)
+        {
+        gW32PrintLoaded = true;
+        pointer cd = LoadLibraryA("comdlg32.dll");
+        pointer gdi = LoadLibraryA("gdi32.dll");
+        pointer k32 = LoadLibraryA("kernel32.dll");
+        if (cd != (pointer)0)
+            {
+            gW32PrintDlg = (W32PrintDlgFn*)GetProcAddress(cd, (u8*)"PrintDlgA");
+            gW32CommDlgErr = (W32CommDlgErrFn*)GetProcAddress(cd, (u8*)"CommDlgExtendedError");
+            }
+        if (gdi != (pointer)0)
+            {
+            gW32CreateDC = (W32CreateDCFn*)GetProcAddress(gdi, (u8*)"CreateDCA");
+            gW32StartDoc = (W32StartDocFn*)GetProcAddress(gdi, (u8*)"StartDocA");
+            gW32StartPage = (W32HdcFn*)GetProcAddress(gdi, (u8*)"StartPage");
+            gW32EndPage = (W32HdcFn*)GetProcAddress(gdi, (u8*)"EndPage");
+            gW32EndDoc = (W32HdcFn*)GetProcAddress(gdi, (u8*)"EndDoc");
+            gW32AbortDoc = (W32HdcFn*)GetProcAddress(gdi, (u8*)"AbortDoc");
+            gW32DevCaps = (W32DevCapsFn*)GetProcAddress(gdi, (u8*)"GetDeviceCaps");
+            gW32StretchMode = (W32StretchModeFn*)GetProcAddress(gdi, (u8*)"SetStretchBltMode");
+            gW32PrintBlit = (W32StretchDIBitsFn*)GetProcAddress(gdi, (u8*)"StretchDIBits");
+            }
+        if (k32 != (pointer)0)
+            {
+            gW32GlobalFree = (W32GlobalFreeFn*)GetProcAddress(k32, (u8*)"GlobalFree");
+            }
+        }
+    return gW32PrintDlg != (W32PrintDlgFn*)0 && gW32CreateDC != (W32CreateDCFn*)0 && gW32StartDoc != (W32StartDocFn*)0
+           && gW32StartPage != (W32HdcFn*)0 && gW32EndPage != (W32HdcFn*)0 && gW32EndDoc != (W32HdcFn*)0
+           && gW32AbortDoc != (W32HdcFn*)0 && gW32DevCaps != (W32DevCapsFn*)0 && gW32StretchMode != (W32StretchModeFn*)0
+           && gW32PrintBlit != (W32StretchDIBitsFn*)0;
+    }
+void w32PutPtr(u8* b, i32 off, pointer v)
+    {
+    *(pointer*)(b + off) = v;
+    }
+// One page holding the picture, on a printer's device context: 1 printed, -1 failed.  output (non-0)
+// sends the job to that file (DOCINFO's lpszOutput), as a test does with a PDF printer.
+i32 w32PrintPicture(pointer hdc, u8* rgba, i32 w, i32 h, u8* title, u8* output)
+    {
+    u8 di[40]; // DOCINFOA, 64-bit layout
+    for (i32 i = (i32)0; i < (i32)40; i = i + (i32)1)
+        {
+        di[i] = (u8)0;
+        }
+    *(i32*)&di[0] = (i32)40;
+    w32PutPtr(&di[0], (i32)8, (pointer)(title != (u8*)0 ? title : (u8*)"UXKit"));
+    w32PutPtr(&di[0], (i32)16, (pointer)output);
+    if (gW32StartDoc(hdc, (pointer)&di[0]) <= (i32)0)
+        {
+        return (i32)-1;
+        }
+    if (gW32StartPage(hdc) <= (i32)0)
+        {
+        gW32AbortDoc(hdc);
+        return (i32)-1;
+        }
+    i32 pw = gW32DevCaps(hdc, (i32)8);  // HORZRES: the printable width, in device pixels
+    i32 ph = gW32DevCaps(hdc, (i32)10); // VERTRES
+    i32 dw = pw;
+    i32 dh = (i32)((i64)h * (i64)pw / (i64)w);
+    if (dh > ph)
+        {
+        dh = ph;
+        dw = (i32)((i64)w * (i64)ph / (i64)h);
+        }
+    // a top-down 32-bit DIB, B G R x, composited onto white (paper has no alpha)
+    u32 n = (u32)w * (u32)h;
+    u8* bgra = new u8[n * (u32)4];
+    for (u32 i = (u32)0; i < n; i = i + (u32)1)
+        {
+        u32 a = (u32)rgba[i * (u32)4 + (u32)3];
+        for (u32 c = (u32)0; c < (u32)3; c = c + (u32)1)
+            {
+            u32 v = (u32)rgba[i * (u32)4 + c];
+            bgra[i * (u32)4 + (u32)2 - c] = (u8)((v * a + (u32)255 * ((u32)255 - a) + (u32)127) / (u32)255);
+            }
+        bgra[i * (u32)4 + (u32)3] = (u8)0;
+        }
+    W32BmiHeader bmi;
+    u8* z = (u8*)&bmi;
+    for (i32 i = (i32)0; i < (i32)40; i = i + (i32)1)
+        {
+        z[i] = (u8)0;
+        }
+    bmi.biSize = (u32)40;
+    bmi.biWidth = w;
+    bmi.biHeight = (i32)0 - h;
+    bmi.biPlanes = (u16)1;
+    bmi.biBitCount = (u16)32;
+    gW32StretchMode(hdc, (i32)4); // HALFTONE: a scaled picture, not dropped pixels
+    i32 lines = gW32PrintBlit(hdc, (i32)0, (i32)0, dw, dh, (i32)0, (i32)0, w, h, (pointer)bgra, (pointer)&bmi, (u32)0,
+                              (u32)$00CC0020); // DIB_RGB_COLORS, SRCCOPY
+    _coder_free((pointer)bgra);
+    if (lines <= (i32)0 || gW32EndPage(hdc) <= (i32)0)
+        {
+        gW32AbortDoc(hdc);
+        return (i32)-1;
+        }
+    return gW32EndDoc(hdc) > (i32)0 ? (i32)1 : (i32)-1;
+    }
+// The print dialog, then the picture on the printer chosen: 1 printed, 0 cancelled, -1 failed.
+i32 w32PrintWithDialog(u8* rgba, i32 w, i32 h, u8* title)
+    {
+    if (gW32TestPrinter != (u8*)0) // a gate: straight to the printer named, no dialog
+        {
+        pointer tdc = gW32CreateDC((u8*)"WINSPOOL", gW32TestPrinter, (pointer)0, (pointer)0);
+        if (tdc == (pointer)0)
+            {
+            return (i32)-1;
+            }
+        i32 tr = w32PrintPicture(tdc, rgba, w, h, title, gW32TestPrintOutput);
+        DeleteDC(tdc);
+        return tr;
+        }
+    u8 pd[120]; // PRINTDLGA, 64-bit layout
+    for (i32 i = (i32)0; i < (i32)120; i = i + (i32)1)
+        {
+        pd[i] = (u8)0;
+        }
+    *(u32*)&pd[0] = (u32)120;
+    w32PutPtr(&pd[0], (i32)8, gW32Hwnds[(i32)1]);
+    u32 flags = (u32)$0100 | (u32)$0004 | (u32)$0008 | (u32)$00040000; // RETURNDC, NOSELECTION, NOPAGENUMS, the copies the driver makes
+    if (gW32TestDialogHook != (pointer)0)
+        {
+        flags = flags | (u32)$1000; // PD_ENABLEPRINTHOOK
+        w32PutPtr(&pd[0], (i32)72, gW32TestDialogHook);
+        }
+    *(u32*)&pd[40] = flags;
+    *(u16*)&pd[48] = (u16)1; // nMinPage
+    *(u16*)&pd[50] = (u16)1; // nMaxPage
+    *(u16*)&pd[52] = (u16)1; // nCopies
+    i32 r = (i32)0;
+    if (gW32PrintDlg((pointer)&pd[0]) == (i32)0)
+        {
+        // cancelled, or no dialog at all (no printer installed): CommDlgExtendedError tells them apart
+        u32 err = gW32CommDlgErr != (W32CommDlgErrFn*)0 ? gW32CommDlgErr() : (u32)0;
+        r = err == (u32)0 ? (i32)0 : (i32)-1;
+        }
+    else
+        {
+        pointer hdc = *(pointer*)&pd[32];
+        r = hdc != (pointer)0 ? w32PrintPicture(hdc, rgba, w, h, title, (u8*)0) : (i32)-1;
+        if (hdc != (pointer)0)
+            {
+            DeleteDC(hdc);
+            }
+        }
+    if (gW32GlobalFree != (W32GlobalFreeFn*)0)
+        {
+        pointer dm = *(pointer*)&pd[16];
+        pointer dn = *(pointer*)&pd[24];
+        if (dm != (pointer)0)
+            {
+            gW32GlobalFree(dm);
+            }
+        if (dn != (pointer)0)
+            {
+            gW32GlobalFree(dn);
+            }
+        }
+    return r;
+    }
+
 // The window snapshot's GDI and user32 calls, by name like StretchDIBits.
 pointer gW32CreateDIBSection;
 pointer gW32BitBlt;
@@ -3561,6 +3760,26 @@ class UXWin32Driver : Object<UXViewDriver>
     void appearanceSet(i32 mode)
         {
         w32DarkFrames();
+        }
+    // Printing a picture (UXPrint.view): the print dialog and GDI, or the toolkit's own PDF with none.
+    bool printImage(i32 job, u8* rgba, i32 w, i32 h, u8* title, u8* pdfPath)
+        {
+        if (rgba == (u8*)0 || w <= (i32)0 || h <= (i32)0)
+            {
+            return false;
+            }
+        if (pdfPath != (u8*)0)
+            {
+            bool ok = UXPDF.writeImage(rgba, w, h, title, pdfPath);
+            UXPrint.finished(job, ok ? (i32)1 : (i32)-1);
+            return ok;
+            }
+        if (!w32PrintLoad())
+            {
+            return false;
+            }
+        UXPrint.finished(job, w32PrintWithDialog(rgba, w, h, title));
+        return true;
         }
     bool boot(i32* screenW, i32* screenH)
         {
