@@ -39,6 +39,12 @@ i32 sysctlbyname(u8* name, pointer oldp, u64* oldlenp, pointer newp, u64 newlen)
 // end's, private:docs/Design/neon-matmul.md): t 0 for f32, 1 for f64; MR in
 // bits 0-15, NR in 16-31, tile rows in 32-47, tile columns in 48-63.
 u64 __xt_mm_tiles(u32 t);
+// The skinny product's kernels (the arm64 back end's, #927), f32, bf16 and
+// f16 weights: ParSkinny's whole passes of outputs, the outputs done.
+struct _XtSkinnyArgs { pointer x; pointer w; pointer c; i64 m; i64 n; i64 kk; i64 jw; i64 yc; }
+i64 __xt_neon_skinny_f32(_XtSkinnyArgs* a);
+i64 __xt_neon_skinny_bf16(_XtSkinnyArgs* a);
+i64 __xt_neon_skinny_f16(_XtSkinnyArgs* a);
 #endif
 #if ARCH_x86_64 && OS_linux
 i32 open(u8* path, i32 flags, ...);   // variadic, as C declares it (FileHandle passes a mode)
@@ -482,9 +488,12 @@ class ParGemm : ParChunk
                 else
                     *(u32*)((u8*)g._x + to) = *(u32*)((u8*)x + at);
                 }
-        // Runs of outputs: row-contiguous in blocks of 8 outputs, column-
-        // contiguous in blocks of 256; four runs a thread, or one when small.
+        // Runs of outputs: row-contiguous in blocks of 8 outputs (64 with
+        // the kernel), column-contiguous in blocks of 256; four runs a
+        // thread, or one when small.
         g._jb = kw == (i64)1 ? (i64)8 : (i64)256;
+        if (kw == (i64)1 && esz == (u32)4 && g.useKernel())
+            g._jb = (i64)64;
         i64 blocks = (n + g._jb - (i64)1) / g._jb;
         i64 want = (i64)4 * (i64)Par.threads();
         if (m * n * kk < (i64)65536)
@@ -502,8 +511,7 @@ class ParGemm : ParChunk
             }
         else
             Par.runCpu((ParChunk*)g, (i64)0, g._items);
-        free(g._x);
-        g._x = (pointer)0;
+        g.release();
         return true;
         }
 
@@ -557,10 +565,11 @@ class ParGemm : ParChunk
         for (i64 i = (i64)0; i < m; i = i + (i64)1)
             for (i64 k = (i64)0; k < kk; k = k + (i64)1)
                 *(u32*)((u8*)g._x + (u64)(i * kk + k) * (u64)4) = *(u32*)((u8*)x + (u64)(ox + i * yx + k * kx) * (u64)4);
-        // One work item a block of 8 outputs, on the CPU's threads directly
-        // (as the tensor operations run theirs): Par.run's choice of device
-        // cost a third of the time of a decode step's product.
-        g._jb = (i64)8;
+        // One work item a block of 8 outputs (64 with the kernel), on the
+        // CPU's threads directly (as the tensor operations run theirs):
+        // Par.run's choice of device cost a third of the time of a decode
+        // step's product.
+        g._jb = !g._lanes && g.useKernel() ? (i64)64 : (i64)8;
         g._blocks = (n + g._jb - (i64)1) / g._jb;
         g._items = m * n * kk < (i64)65536 ? (i64)1 : g._blocks;
         if (g._items <= (i64)1)
@@ -572,8 +581,7 @@ class ParGemm : ParChunk
             }
         else
             Par.runCpuShared((ParChunk*)g, (i64)0, g._items);
-        free(g._x);
-        g._x = (pointer)0;
+        g.release();
         }
 
 #if PAR_MATMUL
@@ -833,6 +841,181 @@ class ParSkinny : ParChunk
     i64 _jb;        // outputs a block
     i64 _blocks;
     i64 _items;
+    bool _kern;     // the back end's kernel runs the row-contiguous passes
+    pointer _xk;    // x for the kernel at m > 2: k-major, k x mp (4 or 8)
+
+    // Whether this product's row-contiguous passes run in the back end's
+    // kernel (#927): an arm64 kernel for f32 elements (the weight f32, bf16
+    // or f16), c's outputs contiguous, the kernel's self-test passed. x is
+    // copied k-major for it when m > 2 (the lanes are x's rows, padded to 4
+    // or 8 with +0.0).
+    bool useKernel(void)
+        {
+#if ARCH_arm64
+        if (_esz != (u32)4 || _jc != (i64)1 || _m > (i64)8 || !ParSkinny.kernelOk(_wt))
+            return false;
+        // f32 weights at m 1: the loops already read the weight at the
+        // memory's rate, a little faster than the kernel's transposes
+        if (_wt == (u32)0 && _m == (i64)1)
+            return false;
+        if (_m > (i64)2)
+            {
+            i64 mp = _m <= (i64)4 ? (i64)4 : (i64)8;
+            _xk = malloc((u64)(mp * (_kk > (i64)0 ? _kk : (i64)1)) * (u64)4);
+            if (_xk == (pointer)0)
+                return false;
+            f32* xs = (f32*)_x;
+            f32* xk = (f32*)_xk;
+            for (i64 k = (i64)0; k < _kk; k = k + (i64)1)
+                for (i64 i = (i64)0; i < mp; i = i + (i64)1)
+                    xk[k * mp + i] = i < _m ? xs[i * _kk + k] : 0.0;
+            }
+        _kern = true;
+        return true;
+#else
+        return false;
+#endif
+        }
+
+    void release(void)
+        {
+        free(_x);
+        _x = (pointer)0;
+        if (_xk != (pointer)0)
+            free(_xk);
+        _xk = (pointer)0;
+        }
+
+    // The kernel's passes over outputs [j0, j1): the outputs done.
+    i64 kernel(i64 j0, i64 j1)
+        {
+#if ARCH_arm64
+        u64 es = _wt == (u32)0 ? (u64)4 : (u64)2;
+        _XtSkinnyArgs q;
+        q.x = _m > (i64)2 ? _xk : _x;
+        q.w = (pointer)((u8*)_w + (u64)(_ow + j0 * _jw) * es);
+        q.c = (pointer)((u8*)_c + (u64)(_oc + j0) * (u64)4);
+        q.m = _m;
+        q.n = j1 - j0;
+        q.kk = _kk;
+        q.jw = _jw * (i64)es;
+        q.yc = _yc * (i64)4;
+        if (_wt == (u32)1)
+            return __xt_neon_skinny_bf16(&q);
+        if (_wt == (u32)2)
+            return __xt_neon_skinny_f16(&q);
+        return __xt_neon_skinny_f32(&q);
+#else
+        return (i64)0;
+#endif
+        }
+
+    // The kernel's self-test, once a weight type (0 untried, 1 passed, 2
+    // failed): every m from 1 to 8 with tails of outputs and of k, against
+    // the loops, bit for bit. A failure keeps the loops for the process.
+    static i32 _ok0;
+    static i32 _ok1;
+    static i32 _ok2;
+    static bool kernelOk(u32 wt)
+        {
+        i32 st = wt == (u32)0 ? _ok0 : (wt == (u32)1 ? _ok1 : _ok2);
+        if (st == (i32)0)
+            {
+            st = ParSkinny.selfTest(wt) ? (i32)1 : (i32)2;
+            if (wt == (u32)0)
+                _ok0 = st;
+            else if (wt == (u32)1)
+                _ok1 = st;
+            else
+                _ok2 = st;
+            }
+        return st == (i32)1;
+        }
+
+    static bool selfTest(u32 wt)
+        {
+        i64 n = (i64)21;
+        i64 kk = (i64)13;
+        u64 es = wt == (u32)0 ? (u64)4 : (u64)2;
+        pointer x = malloc((u64)(8 * kk) * (u64)4);
+        pointer w = malloc((u64)(n * kk) * es);
+        pointer c0 = malloc((u64)(8 * n) * (u64)4);
+        pointer c1 = malloc((u64)(8 * n) * (u64)4);
+        if (x == (pointer)0 || w == (pointer)0 || c0 == (pointer)0 || c1 == (pointer)0)
+            return false;
+        // Values of mixed sign and exponent, so a sum in another order or
+        // fused rounds differently.
+        u32 r = (u32)2463534242;
+        for (i64 i = (i64)0; i < (i64)8 * kk; i = i + (i64)1)
+            {
+            r = r ^ (r << (u32)13); r = r ^ (r >> (u32)17); r = r ^ (r << (u32)5);
+            ((u32*)x)[i] = (r & (u32)0x807fffff) | (((r >> (u32)8) % (u32)12 + (u32)121) << (u32)23);
+            }
+        for (i64 i = (i64)0; i < n * kk; i = i + (i64)1)
+            {
+            r = r ^ (r << (u32)13); r = r ^ (r >> (u32)17); r = r ^ (r << (u32)5);
+            u32 f = (r & (u32)0x807fffff) | (((r >> (u32)8) % (u32)12 + (u32)121) << (u32)23);
+            if (wt == (u32)0)
+                ((u32*)w)[i] = f;
+            else if (wt == (u32)1)
+                ((u16*)w)[i] = (u16)(f >> (u32)16);
+            else
+                ((u16*)w)[i] = (u16)((r & (u32)0x83ff) | (((r >> (u32)10) % (u32)10 + (u32)10) << (u32)10));
+            }
+        bool ok = true;
+        for (i64 m = (i64)1; m <= (i64)8 && ok; m = m + (i64)1)
+            {
+            for (u32 pass = (u32)0; pass < (u32)2; pass = pass + (u32)1)
+                {
+                ParSkinny* g = new ParSkinny();
+                g._esz = (u32)4;
+                g._wt = wt;
+                g._w = w;
+                g._jw = kk;
+                g._kw = (i64)1;
+                g._c = pass == (u32)0 ? c0 : c1;
+                g._yc = n;
+                g._jc = (i64)1;
+                g._m = m;
+                g._n = n;
+                g._kk = kk;
+                g._x = malloc((u64)(m * kk) * (u64)4);
+                if (g._x == (pointer)0)
+                    return false;
+                memcpy(g._x, x, (u64)(m * kk) * (u64)4);
+                g._jb = n;
+                g._blocks = (i64)1;
+                g._items = (i64)1;
+                g.lo = (i64)0;
+                g.hi = (i64)1;
+                if (pass == (u32)1)
+                    {
+                    // the kernel's x, as useKernel copies it
+                    i64 mp = m <= (i64)4 ? (i64)4 : (i64)8;
+                    if (m > (i64)2)
+                        {
+                        g._xk = malloc((u64)(mp * kk) * (u64)4);
+                        if (g._xk == (pointer)0)
+                            return false;
+                        for (i64 k = (i64)0; k < kk; k = k + (i64)1)
+                            for (i64 i = (i64)0; i < mp; i = i + (i64)1)
+                                ((f32*)g._xk)[k * mp + i] = i < m ? ((f32*)x)[i * kk + k] : 0.0;
+                        }
+                    g._kern = true;
+                    }
+                g.run();
+                g.release();
+                }
+            for (i64 i = (i64)0; i < m * n; i = i + (i64)1)
+                if (((u32*)c0)[i] != ((u32*)c1)[i])
+                    ok = false;
+            }
+        free(x);
+        free(w);
+        free(c0);
+        free(c1);
+        return ok;
+        }
 
     void run(void)
         {
@@ -853,14 +1036,18 @@ class ParSkinny : ParChunk
                 }
             else if (_kw == (i64)1)
                 {
+                // the kernel's passes first, the loops for the rest
+                i64 jk = _kern ? j0 + kernel(j0, j1) : j0;
+                if (jk >= j1)
+                    continue;
                 if (_wt == (u32)1)
-                    rowsBf(j0, j1);
+                    rowsBf(jk, j1);
                 else if (_wt == (u32)2)
-                    rowsH(j0, j1);
+                    rowsH(jk, j1);
                 else if (_esz == (u32)4)
-                    rows32(j0, j1);
+                    rows32(jk, j1);
                 else
-                    rows64(j0, j1);
+                    rows64(jk, j1);
                 }
             else if (_esz == (u32)4)
                 cols32(j0, j1);
@@ -1272,7 +1459,7 @@ class ParSkinny : ParChunk
         ParSkinny* g = new ParSkinny();
         g._esz = _esz; g._wt = _wt; g._lanes = _lanes; g._x = _x; g._w = _w; g._ow = _ow; g._jw = _jw; g._kw = _kw;
         g._c = _c; g._oc = _oc; g._yc = _yc; g._jc = _jc; g._m = _m; g._n = _n; g._kk = _kk;
-        g._jb = _jb; g._blocks = _blocks; g._items = _items;
+        g._jb = _jb; g._blocks = _blocks; g._items = _items; g._kern = _kern; g._xk = _xk;
         return (ParChunk*)g;
         }
 
