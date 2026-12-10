@@ -815,7 +815,7 @@ same "--uses-permission (not a name, refused)" -q -A android --emit-apk --uses-p
 same "--emit-lib (android)" -q -A android --emit-lib -o @OUT@.so ret.xc
 # --emit-app (#1182): an .app bundle on macOS and iOS; tests/driver/emit-app.sh
 # reads the Info.plist back.
-cover --emit-app --bundle-id --plist-merge
+cover --emit-app --bundle-id --plist-merge --provisioning-profile
 printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>UIBackgroundModes</key><array><string>fetch</string></array></dict></plist>\n' > modes.plist
 same "--emit-app (macOS)"   -q --emit-app -o @OUT@.app ret.xc
 same "--emit-app (ios-sim)" -q -A ios-sim --emit-app -o @OUT@.app ret.xc
@@ -823,6 +823,9 @@ same "--emit-app (x86_64, refused)" -q -A x86_64 --emit-app -o @OUT@ ret.xc
 same "--bundle-id"          -q --emit-app --bundle-id org.example.ret -o @OUT@.app ret.xc
 same "--plist-merge"        -q --emit-app --plist-merge modes.plist -o @OUT@.app ret.xc
 same "--plist-merge (no --emit-app, refused)" -q --plist-merge modes.plist -o @OUT@ ret.xc
+printf 'profile\n' > prof.bin
+same "--provisioning-profile"  -q -A ios-sim --emit-app --provisioning-profile prof.bin -o @OUT@.app ret.xc
+same "--provisioning-profile (no --emit-app, refused)" -q --provisioning-profile prof.bin -o @OUT@ ret.xc
 same "--uses-permission (app)" -q --emit-app --uses-permission CAMERA=Scans -o @OUT@.app ret.xc
 same "--uses-permission (app, no reason, refused)" -q --emit-app --uses-permission CAMERA -o @OUT@.app ret.xc
 same "--uses-permission (android, with a reason)" -q -A android --emit-apk --uses-permission CAMERA=Scans -o @OUT@.apk ret.xc

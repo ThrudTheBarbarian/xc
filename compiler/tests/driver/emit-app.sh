@@ -126,32 +126,50 @@ for XCC in $XCCS; do
         -H "$ROOT" -q --uses-permission 'CAMERA=x' -o R hello.xc
     refused "a fragment that is not a dict" "root is a dict" \
         -H "$ROOT" -q --emit-app --plist-merge notdict.plist -o R.app hello.xc
-    refused "--sign on a macOS bundle" "a macOS bundle is not sealed yet" \
-        -H "$ROOT" -q --emit-app --sign none.pem -o R.app hello.xc
-    # ── --sign on ios-sim: sealed, and signed over the seal ─────────────
-    # A self-signed identity (trust is not checked, only that codesign reads
-    # the signature, its identifier and the sealed resources).
+    refused "--provisioning-profile without --emit-app" "needs --emit-app" \
+        -H "$ROOT" -q --provisioning-profile profile.bin -o R hello.xc
+    # ── --sign: sealed, and signed over the seal (#1185 adds macOS and a
+    # provisioning profile). A self-signed identity: trust is not checked,
+    # only that codesign reads the signature and that the seal is the one
+    # codesign itself writes for the same bundle (an ad-hoc `codesign -s -` of
+    # a copy rewrites _CodeSignature/CodeResources from the bundle's files and
+    # the platform's rules; ours must match it byte for byte).
     if [ ! -s self.pem ]; then
         "$XCC" -H "$ROOT" --par-style=cpu -q -O2 -o mkident "$ROOT/selfhost/tools/mkident.xc" \
             -I "$ROOT/selfhost/asm" -I "$ROOT/selfhost/defs" -I "$ROOT/selfhost/link" > out.txt 2>&1 \
             && ./mkident self.pem "emit-app self-signed" > /dev/null 2>&1 || bad "mkident: $(head -c 200 out.txt)"
     fi
-    rm -rf Signed.app
-    "$XCC" -H "$ROOT" -q -A ios-sim --emit-app --sign self.pem -o Signed.app hello.xc > out.txt 2>&1 \
-        || bad "ios-sim --sign: $(head -c 300 out.txt)"
-    [ -s Signed.app/_CodeSignature/CodeResources ] || bad "no _CodeSignature/CodeResources"
-    codesign -dvvv Signed.app > cs.txt 2>&1 || bad "codesign -dvvv: $(head -c 300 cs.txt)"
-    grep -q "^Identifier=org.compile_xc.Signed$" cs.txt || bad "signature identifier: $(grep Identifier cs.txt)"
-    grep -q "^Sealed Resources version=2" cs.txt || bad "no sealed resources: $(head -c 300 cs.txt)"
-    # The signature binds Info.plist (special slot -1) and the seal (-3). With
-    # a self-signed identity codesign -d prints "Info.plist=not bound" because
-    # the signature does not validate, so the hashes are compared directly.
-    codesign -d --verbose=6 Signed.app > slots.txt 2>&1
-    h1=$(sed -n 's/^ *-1=//p' slots.txt); h3=$(sed -n 's/^ *-3=//p' slots.txt)
-    [ -n "$h1" ] && [ "$h1" = "$(shasum -a 256 Signed.app/Info.plist | cut -c1-64)" ] \
-        || bad "the signature does not cover Info.plist (slot -1 '$h1')"
-    [ -n "$h3" ] && [ "$h3" = "$(shasum -a 256 Signed.app/_CodeSignature/CodeResources | cut -c1-64)" ] \
-        || bad "the signature does not cover CodeResources (slot -3 '$h3')"
+    printf 'a stand-in provisioning profile\n' > profile.bin
+    for case in "ios-sim:" "ios-sim:prof" "macos:" "macos:prof"; do
+        plat=${case%%:*}; withProf=${case#*:}
+        rm -rf Signed.app Apple.app
+        args=(-H "$ROOT" -q --emit-app --sign self.pem -o Signed.app)
+        [ "$plat" = ios-sim ] && args+=(-A ios-sim)
+        [ -n "$withProf" ] && args+=(--provisioning-profile profile.bin)
+        "$XCC" "${args[@]}" hello.xc > out.txt 2>&1 || { bad "$case --sign: $(head -c 300 out.txt)"; continue; }
+        if [ "$plat" = ios-sim ]; then top=Signed.app; pn=embedded.mobileprovision; else top=Signed.app/Contents; pn=embedded.provisionprofile; fi
+        cr=$top/_CodeSignature/CodeResources
+        [ -s "$cr" ] || { bad "$case: no $cr"; continue; }
+        if [ -n "$withProf" ]; then
+            cmp -s profile.bin "$top/$pn" || bad "$case: no $top/$pn"
+            grep -q "<key>$pn</key>" "$cr" || bad "$case: the seal does not list $pn"
+        fi
+        codesign -dvvv Signed.app > cs.txt 2>&1 || bad "$case: codesign -dvvv: $(head -c 300 cs.txt)"
+        grep -q "^Identifier=org.compile_xc.Signed$" cs.txt || bad "$case: signature identifier: $(grep Identifier cs.txt)"
+        grep -q "^Sealed Resources version=2" cs.txt || bad "$case: no sealed resources: $(head -c 300 cs.txt)"
+        # Slots -1 (Info.plist) and -3 (the seal) hold their SHA-256: codesign -d
+        # prints "Info.plist=not bound" for a signature it cannot validate.
+        codesign -d --verbose=6 Signed.app > slots.txt 2>&1
+        h1=$(sed -n 's/^ *-1=//p' slots.txt); h3=$(sed -n 's/^ *-3=//p' slots.txt)
+        [ -n "$h1" ] && [ "$h1" = "$(shasum -a 256 $top/Info.plist | cut -c1-64)" ] \
+            || bad "$case: the signature does not cover Info.plist (slot -1 '$h1')"
+        [ -n "$h3" ] && [ "$h3" = "$(shasum -a 256 $cr | cut -c1-64)" ] \
+            || bad "$case: the signature does not cover CodeResources (slot -3 '$h3')"
+        cp -R Signed.app Apple.app
+        codesign -s - --force Apple.app > /dev/null 2>&1 || { bad "$case: codesign could not re-sign a copy"; continue; }
+        cmp -s "$cr" "${cr/Signed.app/Apple.app}" || bad "$case: the seal differs from codesign's: $(diff "$cr" "${cr/Signed.app/Apple.app}" | head -6 | tr '\n' ' ')"
+        codesign --verify --deep --strict Apple.app > /dev/null 2>&1 || bad "$case: codesign --verify --deep fails on the re-signed copy"
+    done
     # ── Android takes the name and drops the reason ──────────────────────
     "$XCC" -H "$ROOT" -q -A android --emit-apk --uses-permission 'CAMERA=Reads the pairing code' \
         -o cam.apk hello.xc > out.txt 2>&1 || bad "android with a reason: $(head -c 300 out.txt)"

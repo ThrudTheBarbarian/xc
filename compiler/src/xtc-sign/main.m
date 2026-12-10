@@ -33,7 +33,7 @@ static void usage(void)
     fprintf(stderr,
             "usage: xcc-sign --identity <identity.pem> [--entitlements <ent.plist>]\n"
             "                [--identifier <id>] [--info-plist <p>] [--code-resources <p>] <macho> [<out>]\n"
-            "       xcc-sign --seal-resources <app.dir> --resource <rel>...\n"
+            "       xcc-sign --seal-resources <app.dir> [--macos] --resource <rel>...\n"
             "       xcc-sign --export-identity <name> -o <identity.pem>\n"
             "                [--keychain <path>] [--profile <mobileprovision>]  (macOS)\n"
             "       xcc-sign --fetch-identity -o <identity.pem> --passphrase <p>\n"
@@ -128,6 +128,7 @@ int main(int argc, const char* argv[])
         NSString *ascIssuer = nil, *ascKeyId = nil, *ascKey = nil, *profileName = nil;
         NSString* revokeId = nil;
         NSString* sealBundle = nil;
+        BOOL sealMac = NO;
         NSString *infoPlistPath = nil, *codeResourcesPath = nil;
         NSMutableArray<NSString*>* sealResources = [NSMutableArray array];
         BOOL fetch = NO, listCerts = NO;
@@ -168,6 +169,8 @@ int main(int argc, const char* argv[])
                 sealBundle = @(argv[++i]);
             else if ([a isEqualToString:@"--resource"] && i + 1 < argc)
                 [sealResources addObject:@(argv[++i])];
+            else if ([a isEqualToString:@"--macos"])
+                sealMac = YES; // a macOS bundle's Contents/ (#1185)
             else if ([a isEqualToString:@"--info-plist"] && i + 1 < argc)
                 infoPlistPath = @(argv[++i]);
             else if ([a isEqualToString:@"--code-resources"] && i + 1 < argc)
@@ -205,6 +208,7 @@ int main(int argc, const char* argv[])
             NSString* err = nil;
             NSData* cr = [XTCodeResources codeResourcesForBundle:sealBundle
                                                        resources:sealResources
+                                                           macOS:sealMac
                                                            error:&err];
             if (!cr)
                 {

@@ -1285,10 +1285,29 @@ static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString
         return 1;
     }
     [fm setAttributes:@{NSFilePosixPermissions: @0755} ofItemAtPath:exeOut error:NULL];
+    // --provisioning-profile (#1185): embedded.mobileprovision at an iOS
+    // bundle's top, embedded.provisionprofile in a macOS bundle's Contents/,
+    // and sealed with the rest.
+    NSString *profName = ios ? @"embedded.mobileprovision" : @"embedded.provisionprofile";
+    if (opts.provisioningProfile) {
+        NSData *prof = [NSData dataWithContentsOfFile:opts.provisioningProfile];
+        if (!prof) {
+            fprintf(stderr, "xcc: error: --provisioning-profile: cannot read '%s'\n", opts.provisioningProfile.UTF8String);
+            return 1;
+        }
+        if (![prof writeToFile:[top stringByAppendingPathComponent:profName] atomically:YES]) {
+            fprintf(stderr, "xcc: error: cannot write the bundle '%s'\n", app.UTF8String);
+            return 1;
+        }
+    }
     if (opts.signIdentityPath) {
         NSString *tool = resolveSiblingTool(argv0, @"xcc-sign");
         if (!tool) { fprintf(stderr, "xcc: error: --sign needs xcc-sign (not found)\n"); return 1; }
-        int rc = runChild(tool, @[@"--seal-resources", top, @"--resource", @"Info.plist", @"--resource", @"PkgInfo"]);
+        // A macOS bundle is sealed from Contents/ with the Mac rule set.
+        NSMutableArray<NSString *> *seal = [@[@"--seal-resources", top, @"--resource", @"Info.plist", @"--resource", @"PkgInfo"] mutableCopy];
+        if (!ios) [seal addObject:@"--macos"];
+        if (opts.provisioningProfile) [seal addObjectsFromArray:@[@"--resource", profName]];
+        int rc = runChild(tool, seal);
         if (rc != 0) { fprintf(stderr, "xcc: error: xcc-sign failed (rc=%d)\n", rc); return rc; }
         NSMutableArray<NSString *> *args = [@[@"--identity", opts.signIdentityPath, @"--identifier", bundleId,
             @"--info-plist", plistPath,
@@ -5840,8 +5859,8 @@ int main(int argc, const char *argv[]) {
                 fprintf(stderr, "xcc: error: --emit-app packages an executable; it does not combine with -c or --emit-lib\n");
                 return 1;
             }
-            if (opts.emitApp && !opts.applePlatform && opts.signIdentityPath) {
-                fprintf(stderr, "xcc: error: --emit-app --sign seals iOS app bundles; a macOS bundle is not sealed yet\n");
+            if (opts.provisioningProfile && !opts.emitApp) {
+                fprintf(stderr, "xcc: error: --provisioning-profile goes into an app bundle and needs --emit-app\n");
                 return 1;
             }
             if (opts.plistMerges.count && !opts.emitApp) {

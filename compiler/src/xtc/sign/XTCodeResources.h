@@ -25,6 +25,12 @@ NS_ASSUME_NONNULL_BEGIN
 // `files2` carries SHA-256 of every sealed file NOT matched by an omit rule
 // (Info.plist, PkgInfo, *.DS_Store). Returns nil and sets `*err` on a read
 // failure.
+// The same for a macOS bundle (#1185): resources relative to Contents/, the
+// Mac app rule set, and a v1 `files` of Resources/ and version.plist only.
++ (nullable NSData*)codeResourcesForBundle:(NSString*)bundleDir
+                                 resources:(NSArray<NSString*>*)resources
+                                     macOS:(BOOL)mac
+                                     error:(NSString* _Nullable* _Nullable)err;
 + (nullable NSData*)codeResourcesForBundle:(NSString*)bundleDir
                                  resources:(NSArray<NSString*>*)resources
                                      error:(NSString* _Nullable* _Nullable)err;

@@ -31,7 +31,7 @@ void usage(void)
     Stdio.error(String.withCString(
         "usage: xcc-sign --identity <identity.pem> [--entitlements <ent.plist>]\n"
         "                [--identifier <id>] [--info-plist <p>] [--code-resources <p>] <macho> [<out>]\n"
-        "       xcc-sign --seal-resources <app.dir> --resource <rel>...\n"
+        "       xcc-sign --seal-resources <app.dir> [--macos] --resource <rel>...\n"
         "       xcc-sign --export-identity <name> -o <identity.pem>\n"
         "                [--keychain <path>] [--profile <mobileprovision>]  (macOS)\n"
         "       xcc-sign --fetch-identity -o <identity.pem> --passphrase <p>\n"
@@ -89,6 +89,7 @@ void main(void)
     String* profileName = (String*)0;
     String* revokeId = (String*)0;
     String* sealBundle = (String*)0;
+    bool sealMac = false;
     String* infoPlistPath = (String*)0;
     String* codeResourcesPath = (String*)0;
     Array* sealResources = new Array();
@@ -138,6 +139,11 @@ void main(void)
             oPath = v;
         else if (more && a.equals(String.withCString("--seal-resources")))
             sealBundle = v;
+        else if (a.equals(String.withCString("--macos")))
+            {
+            sealMac = true; // a macOS bundle's Contents/ (#1185)
+            continue;
+            }
         else if (more && a.equals(String.withCString("--resource")))
             sealResources.add((Object*)v);
         else if (more && a.equals(String.withCString("--info-plist")))
@@ -194,7 +200,7 @@ void main(void)
                 }
             contents.add((Object*)Bytes.fromData(d));
             }
-        String* cr = CodeRes.build(sealResources, contents);
+        String* cr = CodeRes.buildFor(sealResources, contents, sealMac);
         String* csDir = joinPath(sealBundle, String.withCString("_CodeSignature"));
         Files.createDirectory(csDir);
         String* crPath = joinPath(csDir, String.withCString("CodeResources"));

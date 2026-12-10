@@ -1072,13 +1072,38 @@ class Bytes
         }
     static String* build(Array* names, Array* contents)
         {
+        return CodeRes.buildFor(names, contents, false);
+        }
+    // A macOS bundle's seal (#1185): its resources are relative to Contents/,
+    // the v1 `files` takes only Resources/ and version.plist, and the rules
+    // are the ones codesign writes for a Mac app, verbatim (an ad-hoc
+    // `codesign -s -` of a bundle with no resources, captured as the golden).
+    // An empty dict is written `<dict/>`, as CoreFoundation does.
+    static bool inMacFiles(String* n)
+        {
+        return n.hasPrefix(String.withCString("Resources/")) || n.equals(String.withCString("version.plist"));
+        }
+    static String* buildFor(Array* names, Array* contents, bool mac)
+        {
         Array* idx = CodeRes.sortedIndex(names);
         String* out = String.withCString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n");
-        out.appendCString("\t<key>files</key>\n\t<dict>\n");
+        u32 n1 = (u32)0;
+        u32 n2 = (u32)0;
+        for (u32 t = (u32)0; t < idx.count(); t = t + (u32)1)
+            {
+            String* nm = (String*)names.get(((Number*)idx.get(t)).asU32());
+            if (!mac || CodeRes.inMacFiles(nm))
+                n1 = n1 + (u32)1;
+            if (!CodeRes.omit2(nm))
+                n2 = n2 + (u32)1;
+            }
+        out.appendCString(n1 == (u32)0 ? "\t<key>files</key>\n\t<dict/>\n" : "\t<key>files</key>\n\t<dict>\n");
         for (u32 t = (u32)0; t < idx.count(); t = t + (u32)1)
             {
             u32 i = ((Number*)idx.get(t)).asU32();
             String* nm = (String*)names.get(i);
+            if (mac && !CodeRes.inMacFiles(nm))
+                continue;
             Data* by = (Data*)contents.get(i);
             String* h = Pem.base64Encode(Sha1.digest(by));
             out.appendCString("\t\t<key>");
@@ -1087,7 +1112,9 @@ class Bytes
             out.append(h);
             out.appendCString("\n\t\t</data>\n");
             }
-        out.appendCString("\t</dict>\n\t<key>files2</key>\n\t<dict>\n");
+        if (n1 > (u32)0)
+            out.appendCString("\t</dict>\n");
+        out.appendCString(n2 == (u32)0 ? "\t<key>files2</key>\n\t<dict/>\n" : "\t<key>files2</key>\n\t<dict>\n");
         for (u32 t = (u32)0; t < idx.count(); t = t + (u32)1)
             {
             u32 i = ((Number*)idx.get(t)).asU32();
@@ -1102,7 +1129,15 @@ class Bytes
             out.append(h);
             out.appendCString("\n\t\t\t</data>\n\t\t</dict>\n");
             }
-        out.appendCString("\t</dict>\n");
+        if (n2 > (u32)0)
+            out.appendCString("\t</dict>\n");
+        if (mac)
+            {
+            out.appendCString("\t<key>rules</key>\n\t<dict>\n\t\t<key>^Resources/</key>\n\t\t<true/>\n\t\t<key>^Resources/.*\\.lproj/</key>\n\t\t<dict>\n\t\t\t<key>optional</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>1000</real>\n\t\t</dict>\n\t\t<key>^Resources/.*\\.lproj/locversion.plist$</key>\n\t\t<dict>\n\t\t\t<key>omit</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>1100</real>\n\t\t</dict>\n\t\t<key>^Resources/Base\\.lproj/</key>\n\t\t<dict>\n\t\t\t<key>weight</key>\n\t\t\t<real>1010</real>\n\t\t</dict>\n\t\t<key>^version.plist$</key>\n\t\t<true/>\n\t</dict>\n");
+            out.appendCString("\t<key>rules2</key>\n\t<dict>\n\t\t<key>.*\\.dSYM($|/)</key>\n\t\t<dict>\n\t\t\t<key>weight</key>\n\t\t\t<real>11</real>\n\t\t</dict>\n\t\t<key>^(.*/)?\\.DS_Store$</key>\n\t\t<dict>\n\t\t\t<key>omit</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>2000</real>\n\t\t</dict>\n\t\t<key>^(Frameworks|SharedFrameworks|PlugIns|Plug-ins|XPCServices|Helpers|MacOS|Library/(Automator|Spotlight|LoginItems))/</key>\n\t\t<dict>\n\t\t\t<key>nested</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>10</real>\n\t\t</dict>\n\t\t<key>^.*</key>\n\t\t<true/>\n\t\t<key>^Info\\.plist$</key>\n\t\t<dict>\n\t\t\t<key>omit</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>20</real>\n\t\t</dict>\n\t\t<key>^PkgInfo$</key>\n\t\t<dict>\n\t\t\t<key>omit</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>20</real>\n\t\t</dict>\n\t\t<key>^Resources/</key>\n\t\t<dict>\n\t\t\t<key>weight</key>\n\t\t\t<real>20</real>\n\t\t</dict>\n\t\t<key>^Resources/.*\\.lproj/</key>\n\t\t<dict>\n\t\t\t<key>optional</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>1000</real>\n\t\t</dict>\n\t\t<key>^Resources/.*\\.lproj/locversion.plist$</key>\n\t\t<dict>\n\t\t\t<key>omit</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>1100</real>\n\t\t</dict>\n\t\t<key>^Resources/Base\\.lproj/</key>\n\t\t<dict>\n\t\t\t<key>weight</key>\n\t\t\t<real>1010</real>\n\t\t</dict>\n\t\t<key>^[^/]+$</key>\n\t\t<dict>\n\t\t\t<key>nested</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>10</real>\n\t\t</dict>\n\t\t<key>^embedded\\.provisionprofile$</key>\n\t\t<dict>\n\t\t\t<key>weight</key>\n\t\t\t<real>20</real>\n\t\t</dict>\n\t\t<key>^version\\.plist$</key>\n\t\t<dict>\n\t\t\t<key>weight</key>\n\t\t\t<real>20</real>\n\t\t</dict>\n\t</dict>\n");
+            out.appendCString("</dict>\n</plist>\n");
+            return out;
+            }
         out.appendCString("\t<key>rules</key>\n\t<dict>\n\t\t<key>^.*</key>\n\t\t<true/>\n\t\t<key>^.*\\.lproj/</key>\n\t\t<dict>\n\t\t\t<key>optional</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>1000</real>\n\t\t</dict>\n\t\t<key>^.*\\.lproj/locversion.plist$</key>\n\t\t<dict>\n\t\t\t<key>omit</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>1100</real>\n\t\t</dict>\n\t\t<key>^Base\\.lproj/</key>\n\t\t<dict>\n\t\t\t<key>weight</key>\n\t\t\t<real>1010</real>\n\t\t</dict>\n\t\t<key>^version.plist$</key>\n\t\t<true/>\n\t</dict>\n\t<key>rules2</key>\n\t<dict>\n\t\t<key>.*\\.dSYM($|/)</key>\n\t\t<dict>\n\t\t\t<key>weight</key>\n\t\t\t<real>11</real>\n\t\t</dict>\n\t\t<key>^(.*/)?\\.DS_Store$</key>\n\t\t<dict>\n\t\t\t<key>omit</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>2000</real>\n\t\t</dict>\n\t\t<key>^.*</key>\n\t\t<true/>\n\t\t<key>^.*\\.lproj/</key>\n\t\t<dict>\n\t\t\t<key>optional</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>1000</real>\n\t\t</dict>\n\t\t<key>^.*\\.lproj/locversion.plist$</key>\n\t\t<dict>\n\t\t\t<key>omit</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>1100</real>\n\t\t</dict>\n\t\t<key>^Base\\.lproj/</key>\n\t\t<dict>\n\t\t\t<key>weight</key>\n\t\t\t<real>1010</real>\n\t\t</dict>\n\t\t<key>^Info\\.plist$</key>\n\t\t<dict>\n\t\t\t<key>omit</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>20</real>\n\t\t</dict>\n\t\t<key>^PkgInfo$</key>\n\t\t<dict>\n\t\t\t<key>omit</key>\n\t\t\t<true/>\n\t\t\t<key>weight</key>\n\t\t\t<real>20</real>\n\t\t</dict>\n\t\t<key>^embedded\\.provisionprofile$</key>\n\t\t<dict>\n\t\t\t<key>weight</key>\n\t\t\t<real>20</real>\n\t\t</dict>\n\t\t<key>^version\\.plist$</key>\n\t\t<dict>\n\t\t\t<key>weight</key>\n\t\t\t<real>20</real>\n\t\t</dict>\n\t</dict>\n");
         out.appendCString("</dict>\n</plist>\n");
         return out;

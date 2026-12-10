@@ -42,6 +42,7 @@
 @property(nonatomic, readwrite) BOOL emitApp;
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* plistMerges;
 @property(nonatomic, readwrite, nullable) NSString* bundleId;
+@property(nonatomic, readwrite, nullable) NSString* provisioningProfile;
 @property(nonatomic, readwrite) NSArray<NSString*>* neededSonames;
 @property(nonatomic, readwrite) BOOL emitApk;
 @property(nonatomic, readwrite, copy, nullable) NSString* withDex;
@@ -1160,6 +1161,10 @@ static NSString* sExecutablePath = nil;
             NSString* m = [NSString stringWithUTF8String:argv[++i]];
             opts.plistMerges = [(opts.plistMerges ?: @[]) arrayByAddingObject:m];
             }
+        else if ([arg isEqualToString:@"--provisioning-profile"] && i + 1 < argc)
+            {
+            opts.provisioningProfile = [NSString stringWithUTF8String:argv[++i]];
+            }
         else if ([arg isEqualToString:@"--bundle-id"] && i + 1 < argc)
             {
             opts.bundleId = [NSString stringWithUTF8String:argv[++i]];
@@ -2013,6 +2018,10 @@ static NSString* sExecutablePath = nil;
             "                             with a generated Info.plist.\n"
             "  --bundle-id <id>           (--emit-app, --emit-apk) CFBundleIdentifier, or the\n"
             "                             APK's package (default org.compile_xc.<name>).\n"
+            "  --provisioning-profile <file>\n"
+            "                             (--emit-app) Put this profile in the bundle (an\n"
+            "                             iOS device install needs one), sealed with it\n"
+            "                             under --sign.\n"
             "  --plist-merge <file>       (--emit-app) Merge an XML plist into Info.plist;\n"
             "                             repeatable. Arrays gain the elements they lack,\n"
             "                             dicts merge, other values replace the generated ones.\n"
@@ -2105,7 +2114,7 @@ static NSString* sExecutablePath = nil;
             "                               ios     iOS device / ios-sim simulator\n"
             "  --sign <identity.pem>      Developer-sign the finished Mach-O with an\n"
             "                             identity bundle (else output is ad-hoc signed),\n"
-            "                             or seal and sign an iOS --emit-app bundle.\n"
+            "                             or seal and sign an --emit-app bundle.\n"
             "  --sign-entitlements <p>    Entitlements plist to embed when --sign is used.\n"
             "                             Orthogonal to -m, which picks the platform /\n"
             "                             memory model. A non-.s output path on a native\n"

@@ -86,6 +86,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) BOOL emitApp;
 @property(nonatomic, readonly, nullable) NSArray<NSString*>* plistMerges;
 @property(nonatomic, readonly, nullable) NSString* bundleId;
+// --provisioning-profile <file> (#1185): embedded in an --emit-app bundle.
+@property(nonatomic, readonly, nullable) NSString* provisioningProfile;
 // --needed: extra DT_NEEDED sonames for the emitted android ELF. bionic
 // resolves a library's imports against its own local group plus the global
 // group, and does NOT honour RTLD_GLOBAL promotion of an already-loaded

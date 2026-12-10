@@ -48,8 +48,51 @@ static NSDictionary* defaultRules2(void)
     };
     }
 
+// A macOS bundle's rules (#1185): what codesign writes for a Mac app,
+// verbatim (an ad-hoc `codesign -s -` of a bundle with no resources). Its
+// resources are relative to Contents/, and the v1 `files` takes only
+// Resources/ and version.plist.
+static NSDictionary* macRules(void)
+    {
+    return @{
+        @"^Resources/" : @YES,
+        @"^Resources/.*\\.lproj/" : @{@"optional" : @YES, @"weight" : @1000.0},
+        @"^Resources/.*\\.lproj/locversion.plist$" : @{@"omit" : @YES, @"weight" : @1100.0},
+        @"^Resources/Base\\.lproj/" : @{@"weight" : @1010.0},
+        @"^version.plist$" : @YES,
+    };
+    }
+
+static NSDictionary* macRules2(void)
+    {
+    return @{
+        @".*\\.dSYM($|/)" : @{@"weight" : @11.0},
+        @"^(.*/)?\\.DS_Store$" : @{@"omit" : @YES, @"weight" : @2000.0},
+        @"^(Frameworks|SharedFrameworks|PlugIns|Plug-ins|XPCServices|Helpers|MacOS|Library/(Automator|Spotlight|LoginItems))/" :
+            @{@"nested" : @YES, @"weight" : @10.0},
+        @"^.*" : @YES,
+        @"^Info\\.plist$" : @{@"omit" : @YES, @"weight" : @20.0},
+        @"^PkgInfo$" : @{@"omit" : @YES, @"weight" : @20.0},
+        @"^Resources/" : @{@"weight" : @20.0},
+        @"^Resources/.*\\.lproj/" : @{@"optional" : @YES, @"weight" : @1000.0},
+        @"^Resources/.*\\.lproj/locversion.plist$" : @{@"omit" : @YES, @"weight" : @1100.0},
+        @"^Resources/Base\\.lproj/" : @{@"weight" : @1010.0},
+        @"^[^/]+$" : @{@"nested" : @YES, @"weight" : @10.0},
+        @"^embedded\\.provisionprofile$" : @{@"weight" : @20.0},
+        @"^version\\.plist$" : @{@"weight" : @20.0},
+    };
+    }
+
 + (nullable NSData*)codeResourcesForBundle:(NSString*)bundleDir
                                  resources:(NSArray<NSString*>*)resources
+                                     error:(NSString* _Nullable* _Nullable)err
+    {
+    return [self codeResourcesForBundle:bundleDir resources:resources macOS:NO error:err];
+    }
+
++ (nullable NSData*)codeResourcesForBundle:(NSString*)bundleDir
+                                 resources:(NSArray<NSString*>*)resources
+                                     macOS:(BOOL)mac
                                      error:(NSString* _Nullable* _Nullable)err
     {
     NSMutableDictionary* files = [NSMutableDictionary dictionary];
@@ -65,7 +108,8 @@ static NSDictionary* defaultRules2(void)
                 *err = [NSString stringWithFormat:@"cannot read resource '%@'", path];
             return nil;
             }
-        files[rel] = [XTCrypto sha1:data]; // v1: SHA-1 of every file
+        if (!mac || [rel hasPrefix:@"Resources/"] || [rel isEqualToString:@"version.plist"])
+            files[rel] = [XTCrypto sha1:data]; // v1: SHA-1 (every file; on macOS Resources/ only)
         if (!omittedFromFiles2(rel))
             files2[rel] = @{@"hash2" : [XTCrypto sha256:data]}; // v2: SHA-256
         }
@@ -73,8 +117,8 @@ static NSDictionary* defaultRules2(void)
     NSDictionary* top = @{
         @"files" : files,
         @"files2" : files2,
-        @"rules" : defaultRules(),
-        @"rules2" : defaultRules2(),
+        @"rules" : mac ? macRules() : defaultRules(),
+        @"rules2" : mac ? macRules2() : defaultRules2(),
     };
 
     NSError* e = nil;

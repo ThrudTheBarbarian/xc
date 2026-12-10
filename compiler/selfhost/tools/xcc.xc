@@ -149,6 +149,7 @@ class CapOptions
     Array*  _manifestAttrs; // --manifest-attr name=value, repeatable (bug 616)
     Array*  _usesPerms;     // --uses-permission <name>[=<reason>], repeatable (#1134, #1182)
     Array*  _plistMerges;   // --plist-merge <file>, repeatable (#1182)
+    String* _provProfile;   // --provisioning-profile <file> (#1185)
     String* _bundleId;      // --bundle-id <id> (#1182)
     String* _withDex;      // --with-dex <path>
     bool    _noSelfHost;   // --no-self-host
@@ -178,6 +179,7 @@ class CapOptions
         _manifestAttrs = new Array();
         _usesPerms = new Array();
         _plistMerges = new Array();
+        _provProfile = (String*)0;
         _bundleId = (String*)0;
         _withDex = (String*)0;
         _noSelfHost = false;
@@ -206,6 +208,8 @@ class CapOptions
     Array* manifestAttrs(void) { return _manifestAttrs; }
     Array* usesPerms(void) { return _usesPerms; }
     Array* plistMerges(void) { return _plistMerges; }
+    String* provisioningProfile(void) { return _provProfile; }
+    void setProvisioningProfile(String* p) { _provProfile = p; }
     String* bundleId(void)  { return _bundleId; }
     void setBundleId(String* b) { _bundleId = b; }
     String* withDex(void)   { return _withDex; }
@@ -5875,13 +5879,30 @@ void emitAppBundle(DriverOptions* d, String* exePath)
     if (!Files.writeData(plistPath, plist) || !Files.writeText(pkgInfoPath, String.withCString("APPL????"))) {
         Stdio.printf("xcc: error: cannot write the bundle '%s'\n", app.cString()); driverExit((i32)1); return;
     }
+    // --provisioning-profile (#1185): embedded.mobileprovision at an iOS
+    // bundle's top, embedded.provisionprofile in a macOS bundle's Contents/,
+    // where the system looks, and sealed with the rest.
+    String* profName = String.withCString(isIos(d) ? "embedded.mobileprovision" : "embedded.provisionprofile");
+    Data* prof = (Data*)0;
+    if (d.caps().provisioningProfile() != (String*)0) {
+        prof = Files.readData(d.caps().provisioningProfile());
+        if (prof == (Data*)0) {
+            Stdio.printf("xcc: error: --provisioning-profile: cannot read '%s'\n", d.caps().provisioningProfile().cString());
+            driverExit((i32)1); return;
+        }
+        if (!Files.writeData(top.appendingPathComponent(profName), prof)) {
+            Stdio.printf("xcc: error: cannot write the bundle '%s'\n", app.cString()); driverExit((i32)1); return;
+        }
+    }
     if (d.signIdentity() != (String*)0) {
         // Seal the bundle's other files, then sign the executable over them.
+        // A macOS bundle is sealed from Contents/ with the Mac rule set.
         Array* names = new Array();
         Array* contents = new Array();
         names.add((Object*)String.withCString("Info.plist")); contents.add((Object*)Bytes.fromData(plist));
         names.add((Object*)String.withCString("PkgInfo"));    contents.add((Object*)Bytes.fromString(String.withCString("APPL????")));
-        String* cr = CodeRes.build(names, contents);
+        if (prof != (Data*)0) { names.add((Object*)profName); contents.add((Object*)Bytes.fromData(prof)); }
+        String* cr = CodeRes.buildFor(names, contents, !isIos(d));
         String* csDir = top.appendingPathComponent(String.withCString("_CodeSignature"));
         Files.createDirectory(csDir);
         if (!Files.writeText(csDir.appendingPathComponent(String.withCString("CodeResources")), cr)) {
@@ -8313,7 +8334,7 @@ void usage(void)
     Stdio.printf("  --emit-app                 (macOS, -A ios, -A ios-sim) Package an .app bundle\n");
     Stdio.printf("                             with a generated Info.plist\n");
     Stdio.printf("  --sign <identity.pem>      Developer-sign the Mach-O (macOS / iOS), or seal\n");
-    Stdio.printf("                             and sign an iOS --emit-app bundle\n");
+    Stdio.printf("                             and sign an --emit-app bundle\n");
     Stdio.printf("  --sign-entitlements <path> Entitlements plist to embed with --sign\n");
     Stdio.printf("\n");
     Stdio.printf("Target:\n");
@@ -8613,6 +8634,9 @@ void capabilityUsage(void)
     Stdio.printf("App bundle packaging (--emit-app):\n");
     Stdio.printf("  --bundle-id <id>           CFBundleIdentifier; with --emit-apk the package\n");
     Stdio.printf("                             (default org.compile_xc.<name>)\n");
+    Stdio.printf("  --provisioning-profile <file>\n");
+    Stdio.printf("                             Put this profile in the bundle (an iOS device\n");
+    Stdio.printf("                             install needs one), sealed with it under --sign\n");
     Stdio.printf("  --plist-merge <file>       Merge an XML plist into Info.plist; repeatable.\n");
     Stdio.printf("                             Arrays gain the elements they lack, dicts merge,\n");
     Stdio.printf("                             other values replace the generated ones\n");
@@ -9289,6 +9313,9 @@ bool parseCapabilityFlag(DriverOptions* d, u32* ip, u32 argc)
     if (a.equals(String.withCString("--uses-permission")) && hasVal) {
         c.usesPerms().add((Object*)Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
     }
+    if (a.equals(String.withCString("--provisioning-profile")) && hasVal) {
+        c.setProvisioningProfile(Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
+    }
     if (a.equals(String.withCString("--plist-merge")) && hasVal) {
         c.plistMerges().add((Object*)Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
     }
@@ -9445,8 +9472,8 @@ void checkCapabilities(DriverOptions* d)
         Stdio.printf("xcc: error: --emit-app packages an executable; it does not combine with -c or --emit-lib\n");
         driverExit((i32)1); return;
     }
-    if (d.emitApp() && isMacArm64(d) && d.signIdentity() != (String*)0) {
-        Stdio.printf("xcc: error: --emit-app --sign seals iOS app bundles; a macOS bundle is not sealed yet\n");
+    if (c.provisioningProfile() != (String*)0 && !d.emitApp()) {
+        Stdio.printf("xcc: error: --provisioning-profile goes into an app bundle and needs --emit-app\n");
         driverExit((i32)1); return;
     }
     if (c.plistMerges().count() > (u32)0 && !d.emitApp()) {
