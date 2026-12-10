@@ -5007,7 +5007,9 @@ void ux_ak_make_table(int handle, int node, int x, int y, int w, int h, void* pe
     [content addSubview:sv];
     g_ctl[handle][node] = sv;      // the scroll view is the positioned/hidden widget
     g_tbl_src[handle][node] = src; // keep the datasource alive
+    g_tbl_reloading = 1; /* as for an outline: being made is not the user's deselection */
     [tv reloadData];
+    g_tbl_reloading = 0;
     }
 void ux_ak_table_reload(int handle, int node)
     {
@@ -5851,8 +5853,12 @@ void ux_ak_make_outline(int handle, int node, int x, int y, int w, int h, void* 
     [content addSubview:sv];
     g_ctl[handle][node] = sv;
     g_ol_src[handle][node] = src;
+    /* filled under the reload guard: an outline made empty reports "nothing selected", which must not
+       read back as the user's click and clear a selection the app has made (it is pushed in next) */
+    g_tbl_reloading = 1;
     [ov reloadData];
     ak_outline_expand_model(ov, peer);
+    g_tbl_reloading = 0;
     }
 void ux_ak_outline_reload(int handle, int node)
     {

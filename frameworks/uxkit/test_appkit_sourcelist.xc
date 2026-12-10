@@ -167,5 +167,54 @@ void main(void)
     u32 after = sp[36 * (i32)220 + (i32)150] & (u32)$FFFFFF;
     Stdio.printf("  (Inbox's row behind: %06x before, %06x selected)\n", (i32)before, (i32)after);
     ck(after != before, "...and its highlight is drawn behind the row");
+    // two accounts, each a heading with its mailboxes, and a mailbox of the second chosen from code before
+    // the window is first shown (e3mail's sidebar)
+    Sidebar* sb2 = new Sidebar();
+    Box* home = box((u8*)"Home", (u8*)0, (u8*)0, true);
+    home.kids.add(box((u8*)"Inbox", (u8*)"3", (u8*)"tray", false));
+    home.kids.add(box((u8*)"Sent", (u8*)0, (u8*)"paperplane", false));
+    home.kids.add(box((u8*)"Trash", (u8*)0, (u8*)"trash", false));
+    Box* work = box((u8*)"Work", (u8*)0, (u8*)0, true);
+    work.kids.add(box((u8*)"Inbox", (u8*)"7", (u8*)"tray", false));
+    work.kids.add(box((u8*)"Sent", (u8*)0, (u8*)"paperplane", false));
+    sb2.root.kids.add(home);
+    sb2.root.kids.add(work);
+    UXOutlineView* ov2 = new UXOutlineView();
+    UXWindow* win2 = new UXWindow();
+    win2.open((u8*)"Two accounts", UXGeom.make((i16)300, (i16)40, (i16)220, (i16)260), ov2);
+    ov2.addColumn((u8*)"", (i16)220);
+    ov2.setOutlineSource(sb2);
+    ov2.setSourceList(true);
+    ov2.reloadData();
+    ov2.setExpanded(home, true);
+    ov2.setExpanded(work, true);
+    ov2.reloadData();
+    ov2.selectRow((i32)5); // Work's Inbox: Home, Inbox, Sent, Trash, Work, [Inbox]
+    win2.displayAll();
+    ux_ak_run_for((i32)50);
+    i32 h2 = win2.handle;
+    Stdio.printf("  (two accounts: the model's row %d, the native outline's %d)\n", ov2.selectedRow, ux_ak_test_table_selected(h2, (i32)ov2.index));
+    ck(ux_ak_test_table_selected(h2, (i32)ov2.index) == (i32)5, "two accounts, chosen before the first display: the native outline shows it");
+    u32* sp2 = (u32*)malloc((u32)(220 * 260 * 4));
+    ux_ak_window_snapshot(h2, (i32)0, (i32)0, (i32)220, (i32)260, sp2);
+    i32 ry = (i32)0;
+    i32 rx = (i32)150;
+    u32 bgc = sp2[250 * (i32)220 + rx] & (u32)$FFFFFF;
+    bool bar = false;
+    for (ry = (i32)100; ry < (i32)200 && !bar; ry = ry + (i32)1)
+        {
+        bar = (sp2[ry * (i32)220 + rx] & (u32)$FFFFFF) != bgc && (sp2[ry * (i32)220 + (i32)200] & (u32)$FFFFFF) != bgc;
+        }
+    ck(bar, "...and the capture draws its highlight");
+    // e3mail's reload: reloadData, the same row chosen again; then the same row once more with no reload
+    ov2.reloadData();
+    ov2.selectRow((i32)5);
+    win2.displayAll();
+    ux_ak_run_for((i32)50);
+    ck(ux_ak_test_table_selected(h2, (i32)ov2.index) == (i32)5, "reloaded and chosen again: still shown");
+    ov2.selectRow((i32)5);
+    win2.displayAll();
+    ux_ak_run_for((i32)50);
+    ck(ux_ak_test_table_selected(h2, (i32)ov2.index) == (i32)5 && ov2.selectedRow == (i32)5, "...and chosen once more, unchanged: still shown");
     Stdio.printf(gFails == (i32)0 ? "PASS: source list (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

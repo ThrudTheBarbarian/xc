@@ -423,6 +423,12 @@ class UXOutlineNode : Object
     // list matches the native visible order (native selection is reported by row, mapped through it).
     void nativeDidExpand(pointer item, i32 on)
         {
+        // the native tree opening what the model already has open (as it is made, it opens the model's
+        // open items) changes nothing: re-flattening then would throw away a selection the app made
+        if (self.isExpanded((Object*)item) == (on != (i32)0))
+            {
+            return;
+            }
         self.setExpanded((Object*)item, on != (i32)0);
         // The rows changed under the native tree: rebuild the shadow rows now (a cell's view and a
         // row's height are asked of them, and the native tree asks for the new rows straight away),

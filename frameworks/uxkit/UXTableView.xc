@@ -1424,9 +1424,12 @@ bool gUXCellRowEmphasized;
     // Replace the whole selection with row r (a plain click, and the single-select path).
     void selectRow(i32 r)
         {
-        // no change
+        // no change in the model; the native list is told again all the same (it may not have the row
+        // yet, or have dropped it), on the next display
         if (self.selectedCount() == (i32)1 && r >= (i32)0 && self.isRowSelected(r))
             {
+            nativeSelDirty = true;
+            self.setNeedsDisplay();
             return;
             }
         self.deselectAllRows();
