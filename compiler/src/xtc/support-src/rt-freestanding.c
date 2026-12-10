@@ -1312,11 +1312,15 @@ void* _xtc_alloc_classarray(uint64_t count,uint64_t stride,void(*dealloc)(void*)
     *(uint64_t*)(p+XT_COUNT_OFF)=count;*(void(**)(void*))(p+XT_DEALLOC_OFF)=dealloc;
     *(void**)(p+XT_WEAKH_OFF)=0;*(XT_RC_T*)(p+XT_RC_OFF)=1;return p+XT_HDR;}
 static uint8_t* xt_tagged_payload(void* p){uint8_t* b=xt_arena_owner(p);return b?b+XT_HDR:0;}
+/* The start of the class array that p points into, or 0: for a checked
+   build's checks (#636 3b). */
+void* _xtc_classarray_block(void* p){return xt_tagged_payload(p);}
 #else
 void* _xtc_alloc_classarray(uint64_t count,uint64_t stride,void(*dealloc)(void*)){return _xtc_alloc(count,stride,dealloc);}
 static uint8_t* xt_arena_owner(const void* p){(void)p;return 0;}
 static void xt_arena_free(void* blk){(void)blk;}
 static uint8_t* xt_tagged_payload(void* p){return (uint8_t*)p;}
+void* _xtc_classarray_block(void* p){(void)p;return 0;}
 #endif
 void _xtc_retain_tagged(void* p){uint8_t* o=xt_tagged_payload(p);if(!o)return;
     uint32_t* rc=(uint32_t*)(o-XT_RC_BYTES);

@@ -1175,7 +1175,6 @@ class FeOptions
         // (#636 3b): arm64, and x86-64 with glibc (the dynamic default). Not
         // under -fbounds-check yet.
         sema.setClassArrayPointers(classArrayPointersOf(o));
-        sema.setClassArrayBounds(o.boundsCheck());
         sema.setCountWidth(countWidthOf(o));
         // A LIBRARY build numbers every instance method a slot, because the
         // overrides live in a client that does not exist yet. The interface
@@ -2455,11 +2454,11 @@ TargetRow* layoutRow(FeOptions* o)
 // Does the target keep arrays of instances in the class-array arena, so
 // `&arr[i]` can be held (#636 3b)? The rows whose runtime has it: arm64
 // macOS, Android and Linux (tagged pointers), and x86-64 Linux with glibc (a
-// low arena). Not yet iOS, -static musl, win64 or the 32-bit targets, and not
-// under -fbounds-check, whose block lookup does not know the arena yet.
+// low arena). Not yet iOS, -static musl, win64 or the 32-bit targets. A
+// checked build's checks find an element's array through the arena too.
 bool classArrayPointersOf(FeOptions* o)
     {
-    if (o.boundsCheck() || o.targetRow() == (TargetRow*)0)
+    if (o.targetRow() == (TargetRow*)0)
         return false;
     String* n = o.targetRow().name();
     return n.equals(String.withCString("arm64-macos")) || n.equals(String.withCString("arm64-android"))

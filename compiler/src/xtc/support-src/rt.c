@@ -514,6 +514,9 @@ void *_xtc_alloc_classarray(unsigned long count,unsigned long stride,void(*deall
     *(void**)(p+XT_WEAKH_OFF)=0;*(XT_RC_T*)(p+XT_RC_OFF)=1;return p+XT_HDR;}
 /* A tagged pointer (an element of a class array): its block is counted. */
 static uint8_t* xt_tagged_payload(void* p){uint8_t* b=xt_arena_owner(p);return b?b+XT_HDR:0;}
+/* The start of the class array that p (an element pointer, tagged or not)
+   points into, or 0: for a checked build's checks (#636 3b). */
+void* _xtc_classarray_block(void* p){return xt_tagged_payload(p);}
 void _xtc_retain_tagged(void* p){uint8_t* o=xt_tagged_payload(p);if(!o)return;
     uint32_t* rc=(uint32_t*)(o-XT_RC_BYTES);
     if(__atomic_load_n(rc,__ATOMIC_RELAXED)==0)return;

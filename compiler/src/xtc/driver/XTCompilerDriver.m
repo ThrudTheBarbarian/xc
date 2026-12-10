@@ -2370,14 +2370,11 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     sema.nativeVarargs = dispatchRow.nativeVarargs;
     // `&arr[i]` on an array of instances needs the class-array arena (#636
     // 3b): the rows whose runtime has it (arm64 macOS, Android and Linux;
-    // x86-64 Linux with glibc), not under -fbounds-check yet. As the port's
-    // classArrayPointersOf.
+    // x86-64 Linux with glibc). As the port's classArrayPointersOf.
     {
     XTTarget* cr = [_options effectiveTarget];
-    BOOL cap = !_options.boundsCheck && cr
-               && [@[ @"arm64-macos", @"arm64-android", @"arm64-linux", @"x86_64-linux" ] containsObject:cr.name];
+    BOOL cap = cr && [@[ @"arm64-macos", @"arm64-android", @"arm64-linux", @"x86_64-linux" ] containsObject:cr.name];
     sema.classArrayPointers = cap;
-    sema.classArrayBounds = _options.boundsCheck;
     [XTIRLowering setClassArrayPointers:cap];
     }
     sema.cPackCarrier = dispatchRow.cPackCarrier ?: @"";
@@ -2446,7 +2443,7 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     [XTIRLowering setCompactObjects:[_options effectiveTarget].compactObjects];
     // An element of an array of instances carries a tag where the hardware
     // ignores a pointer's top byte (#636 3b): arm64. As the port.
-    [XTIRLowering setTaggedElems:!_options.boundsCheck && [[_options effectiveTarget].cpu isEqualToString:@"arm64"]];
+    [XTIRLowering setTaggedElems:[@[ @"arm64-macos", @"arm64-android", @"arm64-linux" ] containsObject:[_options effectiveTarget].name]];
     sema.importedProtocolSlots = impProtoSlots.count ? impProtoSlots : nil;
     sema.importedMethodSlots = impMethodSlots.count ? impMethodSlots : nil;
     sema.tensorKernelsGiven = _tensorKernels;

@@ -395,8 +395,14 @@ void _xt_check_bounds_n(void *ptr, unsigned long index, unsigned long count,
  * itself is then checked as a downcast from Object is. Anything else (a C
  * string, a stack address, freed memory) stops the program here, rather than
  * at the wrong vtable later. */
+/* The class array an element pointer points into (rt.c, #636 3b), or 0. */
+void *_xtc_classarray_block(void *p);
+
 void _xt_check_object(void *ptr, const char *site){
     if (!ptr) return;
+    /* An element of a heap array of instances: it has no header of its own,
+       and its array is found through the arena. */
+    if (_xtc_classarray_block(ptr)) return;
     unsigned char *h = (unsigned char *)ptr - 40;   /* XT_HDR; magic +32, stride +0, count +8 — see rt.c */
     unsigned int m = *(unsigned int *)(h + 32);
     /* A class instance (8-byte header, magic XTON, or XTOO once a weak
@@ -443,6 +449,10 @@ static int xt_is_block(void *ptr, unsigned char *h){
 
 void _xt_check_bounds(void *ptr, unsigned long index, const char *site, unsigned long size){
     if (!ptr) { XT_MS_CAPTURE(); _xt_trap_bounds(site, ptr, index, size); return; }
+    /* An element pointer into a heap array of instances (#636 3b): checked
+       from its array's start, found through the arena, with the tag gone. */
+    unsigned char *ca = (unsigned char *)_xtc_classarray_block(ptr);
+    if (ca) ptr = (void *)((uintptr_t)ptr & ~((uintptr_t)1 << 63));
     unsigned char *h = (unsigned char *)ptr - 40;   /* XT_HDR; magic +32, stride +0, count +8 — see rt.c */
     /* A block of 64 KB and more is page-aligned and carries the second magic
      * (rt.c's XT_MAGIC_ALIGNED), with the same header: it used to be skipped,
@@ -462,7 +472,7 @@ void _xt_check_bounds(void *ptr, unsigned long index, const char *site, unsigned
     /* Not a block's start: a pointer into the middle of a block a check has
      * seen is checked there, as an index from the block's start in its own
      * elements. Anything else (the stack, a global, memory C made) is not. */
-    unsigned char *s = (unsigned char *)_xtc_block_find(ptr);
+    unsigned char *s = ca ? ca : (unsigned char *)_xtc_block_find(ptr);
     if (!s) return;
     h = s - 40;
     if (!xt_is_block(s, h)) return;

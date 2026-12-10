@@ -141,13 +141,14 @@ Each instance held by value inside a class takes 8 bytes more than the
 instance itself: the header that points it at its owner.
 
 An element of an array of instances made with `new` can be held the same way
-on arm64 and on x86-64 Linux: `Cell* c = &cells[3];` keeps the whole array
-alive, and its elements' `dealloc()` runs when the last reference to the array
-or to any element goes. Element 0's address is the array's own. A cast of the
-reference to a raw pointer or an integer gives the element's plain address.
-This is not available yet on the other targets, with `-static` on x86-64
-Linux, or under `-fbounds-check`. There `&cells[i]` is refused with a message
-that says so.
+on arm64 macOS, Linux and Android, and on x86-64 Linux: `Cell* c = &cells[3];`
+keeps the whole array alive, and its elements' `dealloc()` runs when the last
+reference to the array or to any element goes. Element 0's address is the
+array's own. A cast of the reference to a raw pointer or an integer gives the
+element's plain address. Under `-fbounds-check`, a subscript of such a
+reference is checked against the whole array. This is not available yet on
+the other targets, or with `-static` on x86-64 Linux. There `&cells[i]` is
+refused with a message that says so.
 
 A strong pointer cannot hold the address of:
 

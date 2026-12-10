@@ -115,7 +115,6 @@ class Sema
     Map* _globals;            // file-scope variables
     Map* _structs;            // struct name -> StructDecl node
     bool _classArrayPointers; // the target keeps class arrays in the arena (#636 3b)
-    bool _classArrayBounds;   // ... but -fbounds-check cannot follow them yet
     Node* _curMethod;         // the declaration whose body is being walked
     Node* _curClass;          // the class whose body is being walked, or 0
     u32 _fnScopeAt;           // the index in _scopes of that callable's own scope
@@ -320,10 +319,7 @@ class Sema
         {
         _classArrayPointers = v;
         }
-    void setClassArrayBounds(bool v)
-        {
-        _classArrayBounds = v;
-        }
+
 
     void setPointerWidth(u32 w)
         {
@@ -3176,8 +3172,7 @@ class Sema
             // x86-64 with glibc (#636 3b), not yet here.
             m.appendCString("' points inside the array ");
             m.append(stackAddrText(operand.kid((u32)0)));
-            m.appendCString(_classArrayBounds ? ", and pointers into an array of instances are not supported with -fbounds-check yet; copy the element out ("
-                                              : ", and pointers into an array of instances are not supported on this target yet; copy the element out (");
+            m.appendCString(", and pointers into an array of instances are not supported on this target yet; copy the element out (");
             m.append(cls);
             m.appendCString(" c = ");
             m.append(obj);

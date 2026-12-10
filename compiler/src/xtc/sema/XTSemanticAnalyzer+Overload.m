@@ -1132,9 +1132,8 @@ static BOOL XTIsClassPointer(XTType* t)
         // A heap array of instances: the arena holds it on arm64 and on x86-64
         // with glibc (#636 3b), not yet here. As the port.
         msg = [NSString stringWithFormat:@"'&%@' points inside the array %@, and pointers into an array of instances are not "
-                                          "supported %@ yet; copy the element out (%@ c = %@;), or allocate it with new",
-                                         obj, [self stackAddrTextOf:((XTSubscriptExprNode*)operand).base],
-                                         self.classArrayBounds ? @"with -fbounds-check" : @"on this target", cls, obj];
+                                          "supported on this target yet; copy the element out (%@ c = %@;), or allocate it with new",
+                                         obj, [self stackAddrTextOf:((XTSubscriptExprNode*)operand).base], cls, obj];
         }
     else if ([operand isKindOfClass:[XTSubscriptExprNode class]])
         {

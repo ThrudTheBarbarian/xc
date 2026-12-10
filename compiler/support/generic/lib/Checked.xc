@@ -114,6 +114,13 @@ void _xt_check_cast_trap(u8* site)
     _xt_check_abort();
 }
 
+#if (ARCH_arm64 && !OS_ios) || (ARCH_x86_64 && !OS_windows)
+// The start of the class array an element pointer points into, or null
+// (rt.c, rt-freestanding.c; #636 3b). Only the runtimes with the arena.
+pointer _xtc_classarray_block(pointer p);
+#define XT_CHECK_CLASSARRAY 1
+#endif
+
 // A raw pointer cast to a class: it must be null or a heap object, whose
 // header carries the object magic; the class itself is then checked as a
 // downcast from Object is.
@@ -129,7 +136,14 @@ void _xt_check_object(pointer ptr, u8* site)
         if ((m | (u32)1) != (u32)XT_CHECK_MAGIC_OBJW)
             {
             if (m != (u32)XT_CHECK_MAGIC)
-                _xt_check_cast_trap(site);
+                {
+#if XT_CHECK_CLASSARRAY
+                // An element of a heap array of instances has no header of
+                // its own; its array is found through the arena.
+                if (_xtc_classarray_block(ptr) == (pointer)0)
+#endif
+                    _xt_check_cast_trap(site);
+                }
             }
         }
 }
@@ -152,7 +166,17 @@ pointer _xtc_block_find(pointer p);
 // checked.
 void _xt_check_interior(pointer ptr, u64 index, u8* site, u64 size)
 {
+#if XT_CHECK_CLASSARRAY
+    // An element pointer into a heap array of instances (#636 3b): its array
+    // comes from the arena, and the tag (arm64) goes.
+    u8* s = (u8*)_xtc_classarray_block(ptr);
+    if (s != (u8*)0)
+        ptr = (pointer)((u64)ptr & (u64)$7FFF_FFFF_FFFF_FFFF);
+    else
+        s = (u8*)_xtc_block_find(ptr);
+#else
     u8* s = (u8*)_xtc_block_find(ptr);
+#endif
     if (s == (u8*)0)
         return;
     u8* h = s - 40;
