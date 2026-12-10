@@ -59,6 +59,8 @@
 
 #import "String.xc"
 #import "Array.xc"
+#import "Map.xc"
+#import "Number.xc"
 #import "Platform.xc"
 #import "SettingsStore.xc"
 
@@ -74,6 +76,7 @@ class Settings
     {
     Array* _keys;    // String*, in insertion order
     Array* _values;  // String*, parallel to _keys
+    Map* _index;     // String* key -> Number* its position in _keys (#1284)
     String* _path;   // the backing file, or 0 for memory-only
     String* _domain; // the platform store's name for these values, or 0
 
@@ -81,6 +84,7 @@ class Settings
         {
         _keys = new Array();
         _values = new Array();
+        _index = new Map();
         _path = (String*)0;
         _domain = (String*)0;
         }
@@ -137,6 +141,7 @@ class Settings
             Settings* s = new Settings();
             s._domain = String.withString(name);
             SettingsStore.load(s._domain, s._keys, s._values);
+            s._reindex();
             return s;
             }
         String* home = Platform.home();
@@ -256,8 +261,10 @@ class Settings
             _values.set((u32)at, (Object*)v);
             return;
             }
-        _keys.add((Object*)String.withString(key));
+        String* k = String.withString(key);
+        _keys.add((Object*)k);
         _values.add((Object*)v);
+        _index.set((Hashable*)k, (Object*)Number.withU32(_keys.count() - (u32)1));
         }
 
     since("0.64") void setInt(String* key, i32 value)
@@ -277,12 +284,17 @@ class Settings
             return;
         _keys.removeAt((u32)at);
         _values.removeAt((u32)at);
+        // The keys after it moved down one.
+        _index.remove((Hashable*)key);
+        for (u32 i = (u32)at; i < _keys.count(); i = i + (u32)1)
+            _index.set((Hashable*)_keys.get(i), (Object*)Number.withU32(i));
         }
 
     since("0.64") void removeAll(void)
         {
         _keys.removeAll();
         _values.removeAll();
+        _index.removeAll();
         }
 
     // ── persistence ──────────────────────────────────────────────────────
@@ -313,6 +325,7 @@ class Settings
         {
         _keys.removeAll();
         _values.removeAll();
+        _index.removeAll();
         if (text == 0)
             return;
         Array* lines = text.splitOnByte((u8)'\n');
@@ -373,7 +386,11 @@ class Settings
     since("0.64") bool reload(void)
         {
         if (_domain != 0)
-            return SettingsStore.load(_domain, _keys, _values);
+            {
+            bool ok = SettingsStore.load(_domain, _keys, _values);
+            _reindex();
+            return ok;
+            }
         if (_path == 0)
             return false;
 #if ARCH_6502
@@ -384,6 +401,7 @@ class Settings
             {
             _keys.removeAll();
             _values.removeAll();
+            _index.removeAll();
             return true;
             }
         loadText(text);
@@ -393,15 +411,21 @@ class Settings
 
     // ── internals ────────────────────────────────────────────────────────
 
+    // The index again, after the platform store filled the arrays itself.
+    void _reindex(void)
+        {
+        _index.removeAll();
+        for (u32 i = (u32)0; i < _keys.count(); i = i + (u32)1)
+            _index.set((Hashable*)_keys.get(i), (Object*)Number.withU32(i));
+        }
+
     i32 _indexOf(String* key)
         {
+        // A map from each key to its position: a store of n keys loads in
+        // O(n), not the O(n^2) a search per line cost (#1284).
         if (key == 0)
             return (i32)-1;
-        for (u32 i = (u32)0; i < _keys.count(); i = i + (u32)1)
-            {
-            if (((String*)_keys.get(i)).equals(key))
-                return (i32)i;
-            }
-        return (i32)-1;
+        Object* at = _index.get((Hashable*)key);
+        return at == (Object*)0 ? (i32)-1 : (i32)((Number*)at).asU32();
         }
     }

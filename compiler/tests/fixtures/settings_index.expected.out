@@ -1,0 +1,13 @@
+[a b c d]
+[a b c d]
+b=20 
+[a c d]
+a=1 b=- c=3 d=4 
+[a c d e]
+c=30 d=4 e=5 
+[a c d]
+after removeAll 0 a=- 
+a=again 
+[x y]
+x=3 y=2 a=- 
+big 4000 keys, 0 wrong, first par.k0 last par.k3999
