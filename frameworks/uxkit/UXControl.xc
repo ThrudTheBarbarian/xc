@@ -174,12 +174,33 @@ class UXControl : UXView
     bool wraps;
     // UX_TEXT_BODY (the default), _TITLE, _HEADLINE or _CAPTION.
     i32 textStyle;
+    bool selectable; // its text can be selected and copied (setSelectable)
 
     void init(void)
         {
         super.init();
         wraps = false;
         textStyle = (i32)UX_TEXT_BODY;
+        selectable = false;
+        }
+    // The label's text can be selected and copied (a generated password the user copies elsewhere): an
+    // NSTextField made selectable on AppKit, a selectable GtkLabel, an Android TextView whose text is
+    // selectable.  Where the label is drawn, nothing changes.
+    void setSelectable(bool on)
+        {
+        selectable = on;
+        if (owner != (UXViewTree*)0)
+            {
+            self.setNeedsDisplay(); // the next realize pushes it
+            }
+        }
+    bool isSelectable(void)
+        {
+        return selectable;
+        }
+    i32 nativeSelectable(void)
+        {
+        return selectable ? (i32)1 : (i32)0;
         }
     UXKind kind(void)
         {
@@ -536,6 +557,7 @@ class UXControl : UXView
     callback onEndEditing void(UXTextField* sender); // the focus left it, any way (a click elsewhere, Tab, Return)
     i32 endPressX;   // where the press that ended editing was, in the window's content (-1: not a press)
     i32 endPressY;
+    bool editable;   // false: read-only, its text still selected and copied (setEditable)
 
     void init(void)
         {
@@ -552,6 +574,26 @@ class UXControl : UXView
         onEndEditing = (callback void(UXTextField * sender))0;
         endPressX = (i32)-1;
         endPressY = (i32)-1;
+        editable = true;
+        }
+    // false: the field is read-only -- its text can still be selected and copied, but not changed by
+    // the user (the app's setText still sets it).  Native fields follow on the next display, whenever it
+    // is set: AppKit, GTK, Win32 (a read-only edit), Android; a drawn field ignores typing.
+    void setEditable(bool on)
+        {
+        editable = on;
+        if (owner != (UXViewTree*)0)
+            {
+            self.setNeedsDisplay();
+            }
+        }
+    bool isEditable(void)
+        {
+        return editable;
+        }
+    i32 nativeEditable(void)
+        {
+        return editable ? (i32)1 : (i32)0;
         }
 
     void dealloc(void)
@@ -769,6 +811,12 @@ class UXControl : UXView
         if (onSubmit != (callback void(UXTextField * sender))0 && (e.key == (u16)13 || e.key == (u16)10))
             {
             self.fieldDidSubmit();
+            return;
+            }
+        // read-only: what would change the text (a character, Backspace, Delete) is swallowed; the keys
+        // that move the caret still do
+        if (!editable && (e.key == (u16)8 || e.key == (u16)127 || (e.key >= (u16)32 && e.key < (u16)0xF700)))
+            {
             return;
             }
         i32 used = owner.editText(index, (i32)e.key, &caret, (i32)UXEditKey);

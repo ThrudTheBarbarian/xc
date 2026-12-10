@@ -1033,3 +1033,5 @@ void DragAcceptFiles(pointer hwnd, i32 accept);
 u32 DragQueryFileA(pointer hdrop, u32 i, pointer buf, u32 n);
 i32 DragQueryPoint(pointer hdrop, pointer pt);
 void DragFinish(pointer hdrop);
+
+#define EM_SETREADONLY $00CF // an EDIT read-only (wParam 1) or not (0)

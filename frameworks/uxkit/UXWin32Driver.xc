@@ -6386,6 +6386,16 @@ class UXWin32Driver : Object<UXViewDriver>
                     {
                     self.pushAlign(t.nodes[i].ctrl, k, self.alignOf(t.nodes[i].peer));
                     }
+                // a read-only field (UXTextField.setEditable(false)): its text still selects and copies
+                UXTextField* rof = (UXTextField* ?)(Object*)t.nodes[i].peer;
+                if (k == (i32)UXKindField && rof != (UXTextField*)0)
+                    {
+                    bool ro = ((u64)GetWindowLongPtrA(t.nodes[i].ctrl, (i32)GWL_STYLE) & (u64)ES_READONLY) != (u64)0;
+                    if (ro != !rof.isEditable())
+                        {
+                        SendMessageA(t.nodes[i].ctrl, (u32)EM_SETREADONLY, (pointer)(rof.isEditable() ? 0 : 1), (pointer)0);
+                        }
+                    }
                 }
             }
         // Controls created THIS pass went in above the shield, so put it back on

@@ -951,6 +951,8 @@ i32 ux_ak_window_set_frame_animated(i32 handle, i32 x, i32 y, i32 w, i32 h);
 i32 ux_ak_clip_set(u8* s);
 u8* ux_ak_clip_text(void);
 i32 ux_ak_clip_count(void);
+void ux_ak_set_label_selectable(i32 handle, i32 node, i32 on);
+void ux_ak_set_field_editable(i32 handle, i32 node, i32 on);
 class UXAppKitDriver : Object<UXViewDriver>
     {
     void init(void)
@@ -2831,6 +2833,12 @@ class UXAppKitDriver : Object<UXViewDriver>
                 if (k == (i32)UXKindLabel && lab != (UXLabel*)0)
                     {
                     ux_ak_set_label_style(handle, i, lab.wraps ? (i32)1 : (i32)0, lab.textStyle);
+                    ux_ak_set_label_selectable(handle, i, lab.nativeSelectable()); // selectable and copyable text
+                    }
+                UXTextField* edf = (UXTextField* ?)(Object*)t.nodes[i].peer;
+                if (k == (i32)UXKindField && edf != (UXTextField*)0)
+                    {
+                    ux_ak_set_field_editable(handle, i, edf.nativeEditable()); // read-only, still selectable
                     }
                 }
             }

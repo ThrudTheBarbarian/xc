@@ -47,6 +47,8 @@
 
 // The shim (libUXAndroid.c).  Primitive signatures only — no jobject crosses into xtc.
 i32 ux_and_boot(i32* w, i32* h);
+void ux_and_set_label_selectable(i32 handle, i32 node, i32 on);
+void ux_and_set_field_editable(i32 handle, i32 node, i32 on);
 void ux_and_appearance_watch(pointer fn);
 void ux_and_set_app_appearance(i32 mode);
 i32 ux_and_appearance_is_dark(void);
@@ -1767,6 +1769,12 @@ class UXAndroidDriver : Object<UXViewDriver>
                 if (n.kind == (i32)UXKindLabel && lab != (UXLabel*)0)
                     {
                     ux_and_set_label_style(handle, i, lab.wraps ? (i32)1 : (i32)0, lab.textStyle);
+                    ux_and_set_label_selectable(handle, i, lab.nativeSelectable());
+                    }
+                UXTextField* edf = (UXTextField* ?)(Object*)n.peer;
+                if (n.kind == (i32)UXKindField && edf != (UXTextField*)0)
+                    {
+                    ux_and_set_field_editable(handle, i, edf.nativeEditable());
                     }
                 UXTextField* sfld = (UXTextField* ?)(Object*)n.peer;
                 if (n.kind == (i32)UXKindField && sfld != (UXTextField*)0)
@@ -1882,6 +1890,7 @@ class UXAndroidDriver : Object<UXViewDriver>
                 if (nl != (UXLabel*)0)
                     {
                     ux_and_set_label_style(handle, i, nl.wraps ? (i32)1 : (i32)0, nl.textStyle);
+                    ux_and_set_label_selectable(handle, i, nl.nativeSelectable());
                     }
                 }
             else if (n.kind == (i32)UXKindCheckbox)
@@ -2010,6 +2019,10 @@ class UXAndroidDriver : Object<UXViewDriver>
                     gAndCtlPeer[handle * (i32)1024 + i] = n.peer;
                     UXTextField* sf = (UXTextField* ?)(Object*)n.peer;
                     ux_and_set_sensitive(handle, i, sf != (UXTextField*)0 && sf.sensitive ? (i32)1 : (i32)0);
+                    if (sf != (UXTextField*)0)
+                        {
+                        ux_and_set_field_editable(handle, i, sf.nativeEditable());
+                        }
                     }
                 }
             // apply the node's INITIAL state to a control created THIS pass —

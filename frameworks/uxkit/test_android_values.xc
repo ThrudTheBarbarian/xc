@@ -19,6 +19,7 @@ extern void ux_and_shell_run(void);
 extern void ux_and_quit(i32 rc);
 extern void ux_and_test_watchdog(i32 ms, i32 rc);
 extern void ux_and_test_call_later(pointer fn, i32 ms);
+extern i32 ux_and_test_text_flags(i32 handle, i32 node);
 extern void ux_and_test_screen_changed(i32 w, i32 h);
 class SizeWatch : Object
     {
@@ -150,6 +151,26 @@ void itemsSettled(void)
     u8* clip = gDriver.clipboardText();
     ck((u8*)"UXPasteboard.general() is Android's clipboard: the text goes there and comes back",
        clip != (u8*)0 && String.withCString(clip).equals(String.withCString((u8*)"x9-Bridge-Password")));
+    // a selectable label and a read-only field, set after they exist
+    UXLabel* pwl = new UXLabel();
+    pwl.setText((u8*)"x9-Bridge-Password");
+    gWin.contentView.addSubview(pwl, UXGeom.make((i16)10, (i16)300, (i16)280, (i16)24));
+    UXTextField* rof = new UXTextField();
+    gWin.contentView.addSubview(rof, UXGeom.make((i16)10, (i16)330, (i16)280, (i16)40));
+    gWin.displayAll();
+    i32 roL0 = ux_and_test_text_flags(gWin.handle, (i32)pwl.index);
+    i32 roF0 = ux_and_test_text_flags(gWin.handle, (i32)rof.index);
+    pwl.setSelectable(true);
+    rof.setEditable(false);
+    gWin.displayAll();
+    i32 roL1 = ux_and_test_text_flags(gWin.handle, (i32)pwl.index);
+    i32 roF1 = ux_and_test_text_flags(gWin.handle, (i32)rof.index);
+    rof.setEditable(true);
+    gWin.displayAll();
+    i32 roF2 = ux_and_test_text_flags(gWin.handle, (i32)rof.index);
+    Stdio.printf("  (label %d -> %d; field %d -> %d -> %d)\n", roL0, roL1, roF0, roF1, roF2);
+    ck((u8*)"setSelectable(true): the label's text selects; setEditable(false): the field is read-only, then editable again",
+       roL0 == (i32)0 && roL1 == (i32)1 && (roF0 & (i32)2) != (i32)0 && roF1 == (i32)1 && (roF2 & (i32)2) != (i32)0);
     Stdio.printf(gFails == (i32)0 ? "PASS: Android's native controls follow their models\n" : "FAIL: %d\n", gFails);
     ux_and_test_call_later((pointer)&finish, (i32)500);
     }

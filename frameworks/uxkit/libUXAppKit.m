@@ -4423,6 +4423,35 @@ void ux_ak_set_control_align(int handle, int node, int a)
  * as many lines as it has, or one line cut with "..."; the system's font for the style (UX_TEXT_*: 0
  * body, 1 title, 2 headline, 3 caption).  Set only when changed: a font set every pass would relayout
  * the label every pass. */
+/* A label's text selectable (UXLabel.setSelectable), and a field read-only (UXTextField.setEditable):
+ * pushed on every display, as the style is. */
+void ux_ak_set_label_selectable(int handle, int node, int on)
+    {
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSTextField class]])
+        return;
+    NSTextField* tf = (NSTextField*)g_ctl[handle][node];
+    if ([tf isSelectable] != (on ? YES : NO))
+        [tf setSelectable:(on ? YES : NO)];
+    }
+void ux_ak_set_field_editable(int handle, int node, int on)
+    {
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSTextField class]])
+        return;
+    NSTextField* tf = (NSTextField*)g_ctl[handle][node];
+    if ([tf isEditable] != (on ? YES : NO))
+        {
+        [tf setEditable:(on ? YES : NO)];
+        [tf setSelectable:YES]; /* read-only still selects and copies */
+        }
+    }
+/* For tests: a label's or field's native flags: 1 selectable, 2 editable (-1 for no text field there). */
+int ux_ak_test_text_flags(int handle, int node)
+    {
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSTextField class]])
+        return -1;
+    NSTextField* tf = (NSTextField*)g_ctl[handle][node];
+    return ([tf isSelectable] ? 1 : 0) | ([tf isEditable] ? 2 : 0);
+    }
 void ux_ak_set_label_style(int handle, int node, int wraps, int style)
     {
     if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)

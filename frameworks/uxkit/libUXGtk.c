@@ -764,6 +764,29 @@ void ux_gtk_raise_shield(int handle)
  * attributes relative to the theme's font (title 1.6x, headline bold, caption 0.82x).  Set only on a
  * change: each set re-measures the label. */
 static int gLabelStyleSet[UXGTK_MAXW][UXGTK_MAXN]; /* as last set, + 1; 0 = never */
+/* A label's text selectable (UXLabel.setSelectable), a field read-only (UXTextField.setEditable). */
+void ux_gtk_set_label_selectable(int handle, int node, int on)
+    {
+    GtkWidget* c = (handle >= 0 && handle < UXGTK_MAXW && node >= 0 && node < UXGTK_MAXN) ? gCtl[handle][node] : NULL;
+    if (c && GTK_IS_LABEL(c) && (gtk_label_get_selectable(GTK_LABEL(c)) ? 1 : 0) != (on ? 1 : 0))
+        gtk_label_set_selectable(GTK_LABEL(c), on ? TRUE : FALSE);
+    }
+void ux_gtk_set_field_editable(int handle, int node, int on)
+    {
+    GtkWidget* c = (handle >= 0 && handle < UXGTK_MAXW && node >= 0 && node < UXGTK_MAXN) ? gCtl[handle][node] : NULL;
+    if (c && GTK_IS_EDITABLE(c) && (gtk_editable_get_editable(GTK_EDITABLE(c)) ? 1 : 0) != (on ? 1 : 0))
+        gtk_editable_set_editable(GTK_EDITABLE(c), on ? TRUE : FALSE);
+    }
+/* For tests: 1 selectable (a label), 2 editable (a field); -1 for neither there. */
+int ux_gtk_test_text_flags(int handle, int node)
+    {
+    GtkWidget* c = (handle >= 0 && handle < UXGTK_MAXW && node >= 0 && node < UXGTK_MAXN) ? gCtl[handle][node] : NULL;
+    if (c && GTK_IS_LABEL(c))
+        return gtk_label_get_selectable(GTK_LABEL(c)) ? 1 : 0;
+    if (c && GTK_IS_EDITABLE(c))
+        return 1 | (gtk_editable_get_editable(GTK_EDITABLE(c)) ? 2 : 0);
+    return -1;
+    }
 void ux_gtk_set_label_style(int handle, int node, int wraps, int style)
     {
     GtkWidget* c = (handle >= 0 && handle < UXGTK_MAXW && node >= 0 && node < UXGTK_MAXN) ? gCtl[handle][node] : NULL;

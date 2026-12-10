@@ -707,6 +707,8 @@ i32 ux_gtk_clip_set(u8* s);
 u8* ux_gtk_clip_text(void);
 i32 ux_gtk_clip_count(void);
 
+void ux_gtk_set_label_selectable(i32 handle, i32 node, i32 on);
+void ux_gtk_set_field_editable(i32 handle, i32 node, i32 on);
 class UXGtkDriver : Object<UXViewDriver>
     {
 
@@ -1901,6 +1903,12 @@ class UXGtkDriver : Object<UXViewDriver>
                 if ((i32)n.kind == (i32)UXKindLabel && lab != (UXLabel*)0)
                     {
                     ux_gtk_set_label_style(handle, i, lab.wraps ? (i32)1 : (i32)0, lab.textStyle);
+                    ux_gtk_set_label_selectable(handle, i, lab.nativeSelectable());
+                    }
+                UXTextField* edf = (UXTextField* ?)(Object*)n.peer;
+                if ((i32)n.kind == (i32)UXKindField && edf != (UXTextField*)0)
+                    {
+                    ux_gtk_set_field_editable(handle, i, edf.nativeEditable());
                     }
                 continue;
                 }
@@ -1917,6 +1925,7 @@ class UXGtkDriver : Object<UXViewDriver>
                 if (nl != (UXLabel*)0)
                     {
                     ux_gtk_set_label_style(handle, i, nl.wraps ? (i32)1 : (i32)0, nl.textStyle);
+                    ux_gtk_set_label_selectable(handle, i, nl.nativeSelectable());
                     }
                 }
             else if (n.kind == (i32)UXKindHTMLView)
@@ -1948,6 +1957,10 @@ class UXGtkDriver : Object<UXViewDriver>
                     gGtkCtlPeer[handle * (i32)4096 + i] = n.peer;
                     UXTextField* sf = (UXTextField* ?)(Object*)n.peer;
                     ux_gtk_set_sensitive(handle, i, sf != (UXTextField*)0 && sf.sensitive ? (i32)1 : (i32)0);
+                    if (sf != (UXTextField*)0)
+                        {
+                        ux_gtk_set_field_editable(handle, i, sf.nativeEditable());
+                        }
                     }
                 }
             else if (n.kind == (i32)UXKindCheckbox || n.kind == (i32)UXKindRadio)

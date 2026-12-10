@@ -1955,6 +1955,56 @@ int ux_and_test_acc_said(char *out, int cap) {
     jmethodID mc = (*env)->GetStaticMethodID(env, gBridgeCls, "accSaid", "()I");
     return (*env)->CallStaticIntMethod(env, gBridgeCls, mc);
 }
+/* A label's text selectable (UXLabel.setSelectable): TextView.setTextIsSelectable.  A field read-only
+   (UXTextField.setEditable(false)): its key listener taken away (and kept, to give back), so it selects
+   and copies but takes no typing. */
+static jobject gFieldKeys[UXA_MAXW][UXA_MAXN]; /* a read-only field's own key listener, global refs */
+void ux_and_set_label_selectable(int handle, int node, int on) {
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return;
+    JNIEnv *env = envNow();
+    jobject v = gCtl[handle][node];
+    if (!(*env)->IsInstanceOf(env, v, gLabelCls)) return;
+    jboolean is = (*env)->CallBooleanMethod(env, v, (*env)->GetMethodID(env, gLabelCls, "isTextSelectable", "()Z"));
+    if ((is ? 1 : 0) != (on ? 1 : 0))
+        (*env)->CallVoidMethod(env, v, (*env)->GetMethodID(env, gLabelCls, "setTextIsSelectable", "(Z)V"), (jboolean)(on ? 1 : 0));
+    check(env, "label_selectable");
+}
+void ux_and_set_field_editable(int handle, int node, int on) {
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return;
+    JNIEnv *env = envNow();
+    jobject v = gCtl[handle][node];
+    if (!(*env)->IsInstanceOf(env, v, gEditCls)) return;
+    jmethodID getK = (*env)->GetMethodID(env, gLabelCls, "getKeyListener", "()Landroid/text/method/KeyListener;");
+    jmethodID setK = (*env)->GetMethodID(env, gLabelCls, "setKeyListener", "(Landroid/text/method/KeyListener;)V");
+    if (!on && !gFieldKeys[handle][node]) {
+        jobject k = (*env)->CallObjectMethod(env, v, getK);
+        if (k) { gFieldKeys[handle][node] = (*env)->NewGlobalRef(env, k); (*env)->DeleteLocalRef(env, k); }
+        (*env)->CallVoidMethod(env, v, setK, (jobject)NULL);
+        (*env)->CallVoidMethod(env, v, (*env)->GetMethodID(env, gLabelCls, "setTextIsSelectable", "(Z)V"), (jboolean)1);
+    } else if (on && gFieldKeys[handle][node]) {
+        (*env)->CallVoidMethod(env, v, setK, gFieldKeys[handle][node]);
+        (*env)->DeleteGlobalRef(env, gFieldKeys[handle][node]);
+        gFieldKeys[handle][node] = NULL;
+    }
+    check(env, "field_editable");
+}
+/* For tests: 1 selectable, 2 editable (a field with its key listener); -1 for no text view there. */
+int ux_and_test_text_flags(int handle, int node) {
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return -1;
+    JNIEnv *env = envNow();
+    jobject v = gCtl[handle][node];
+    if (!(*env)->IsInstanceOf(env, v, gLabelCls)) return -1;
+    int sel = (*env)->CallBooleanMethod(env, v, (*env)->GetMethodID(env, gLabelCls, "isTextSelectable", "()Z")) ? 1 : 0;
+    int ed = 0;
+    if ((*env)->IsInstanceOf(env, v, gEditCls)) {
+        jobject k = (*env)->CallObjectMethod(env, v, (*env)->GetMethodID(env, gLabelCls, "getKeyListener", "()Landroid/text/method/KeyListener;"));
+        ed = k ? 2 : 0;
+        if (k) (*env)->DeleteLocalRef(env, k);
+        sel = 1; /* a field selects either way */
+    }
+    check(env, "test_text_flags");
+    return sel | ed;
+}
 void ux_and_set_label_style(int handle, int node, int wraps, int style) {
     if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return;
     int want = ((wraps ? 1 : 0) << 4 | (style & 15)) + 1;
