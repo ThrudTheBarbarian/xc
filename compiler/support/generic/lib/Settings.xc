@@ -426,6 +426,8 @@ class Settings
         if (key == 0)
             return (i32)-1;
         Object* at = _index.get((Hashable*)key);
-        return at == (Object*)0 ? (i32)-1 : (i32)((Number*)at).asU32();
+        if (at == (Object*)0)
+            return (i32)-1;
+        return (i32)((Number*)at).asU32();
         }
     }
