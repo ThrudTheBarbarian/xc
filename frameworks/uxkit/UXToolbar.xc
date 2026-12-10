@@ -67,6 +67,8 @@ class UXToolbarItem : Object
     callback onSearchSubmit void(UXToolbar* sender, i32 tag); // Return in a search field
     i32 searchWin;  // where the driver's native toolbar lives, for setSearchText
     i32 searchNode;
+    bool selectable;      // the items are tabs: one is selected, and stays so (setSelectable)
+    bool preferenceStyle; // a settings window's row of panes: icons over labels, centred (setPreferenceStyle)
 
     void init(void)
         {
@@ -81,6 +83,52 @@ class UXToolbarItem : Object
         onSearchSubmit = (callback void(UXToolbar * sender, i32 tag))0;
         searchWin = (i32)-1;
         searchNode = (i32)-1;
+        selectable = false;
+        preferenceStyle = false;
+        }
+    // The items act as tabs (a settings window's panes): the one clicked is selected and shown so, and
+    // the toolbar's action fires with it as before.  On AppKit the native toolbar draws the selection.
+    void setSelectable(bool on)
+        {
+        selectable = on;
+        self.setNeedsDisplay();
+        }
+    // A settings window's toolbar: icons over labels, centred, the platform's own preference look (on
+    // AppKit NSWindowToolbarStylePreference; set it before the window is first shown).
+    void setPreferenceStyle(bool on)
+        {
+        preferenceStyle = on;
+        self.setNeedsDisplay();
+        }
+    // Select the item with this tag (a selectable toolbar's pane), without firing the action.
+    void setSelectedItem(i32 tag)
+        {
+        for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
+            {
+            if (self.itemAt(i).tag == tag)
+                {
+                selectedIndex = i;
+                self.setNeedsDisplay();
+                return;
+                }
+            }
+        }
+    // The selected item's tag, or -1.
+    i32 selectedItem(void)
+        {
+        return selectedIndex >= (i32)0 && selectedIndex < self.count() ? self.itemAt(selectedIndex).tag : (i32)-1;
+        }
+    i32 nativeSelectable(void)
+        {
+        return selectable ? (i32)1 : (i32)0;
+        }
+    i32 nativePreference(void)
+        {
+        return preferenceStyle ? (i32)1 : (i32)0;
+        }
+    i32 nativeSelectedTag(void)
+        {
+        return selectable ? self.selectedItem() : (i32)-1;
         }
     // native NSToolbar (window chrome); drawRect is the GEM/Win32 fallback
     UXKind kind(void)

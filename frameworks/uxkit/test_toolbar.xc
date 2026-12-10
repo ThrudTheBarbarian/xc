@@ -87,6 +87,17 @@ void main(void)
     ic.setItemIcon((i32)1, (u8*)"new");
     check("an item takes an icon name", UXIcon.same(ic.nativeItemIcon((i32)0), (u8*)"new") ? (i32)1 : (i32)0, (i32)1);
     check("...and one given none has none", ic.nativeItemIcon((i32)1)[0] == (u8)0 ? (i32)1 : (i32)0, (i32)1);
+    // a pane toolbar: setSelectedItem by tag, selectedItem back
+    UXToolbar* panes = new UXToolbar();
+    panes.addItem((u8*)"general", (u8*)"General", (i32)11, (i16)64);
+    panes.addItem((u8*)"accounts", (u8*)"Accounts", (i32)12, (i16)64);
+    panes.setSelectable(true);
+    check("nothing selected at first", panes.selectedItem(), (i32)-1);
+    panes.setSelectedItem((i32)12);
+    check("setSelectedItem(12): Accounts is selected", panes.selectedItem(), (i32)12);
+    check("...the second item", panes.selection(), (i32)1);
+    panes.setSelectedItem((i32)99);
+    check("an unknown tag leaves it", panes.selectedItem(), (i32)12);
     check("every UXIcon name is known", UXIcon.isKnown((u8*)"delete") && UXIcon.isKnown((u8*)"folder") ? (i32)1 : (i32)0, (i32)1);
     check("...and a stranger is not", UXIcon.isKnown((u8*)"teapot") ? (i32)1 : (i32)0, (i32)0);
     check("delete is the SF Symbol trash", UXIcon.same(UXIcon.sfSymbol((u8*)"delete"), (u8*)"trash") ? (i32)1 : (i32)0, (i32)1);

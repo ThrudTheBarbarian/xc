@@ -5586,11 +5586,23 @@ void ux_ak_set_toolbar_search_hooks(void* changed, void* submitted)
 @property(strong, nonatomic) NSMutableDictionary* tagmap; // ident -> NSNumber
 @property(strong, nonatomic) NSMutableDictionary* icons;  // ident -> NSImage (an SF Symbol or the app's)
 @property(strong, nonatomic) NSMutableDictionary* widths; // a search item's ident -> NSNumber
+@property(assign, nonatomic) BOOL selectable;             // the items are tabs (UXToolbar.setSelectable)
 @end
 @implementation UXToolbarDelegate
 - (NSArray*)toolbarDefaultItemIdentifiers:(NSToolbar*)tb
     {
     return self.order;
+    }
+/* A selectable toolbar's items are its panes: every plain item can be the selected one. */
+- (NSArray*)toolbarSelectableItemIdentifiers:(NSToolbar*)tb
+    {
+    if (!self.selectable)
+        return @[];
+    NSMutableArray* a = [NSMutableArray array];
+    for (NSString* ident in self.order)
+        if (self.tagmap[ident] && ![ident hasPrefix:@"xgtbs_"])
+            [a addObject:ident];
+    return a;
     }
 - (NSArray*)toolbarAllowedItemIdentifiers:(NSToolbar*)tb
     {
@@ -5684,6 +5696,7 @@ void ux_ak_set_toolbar_search_hooks(void* changed, void* submitted)
     }
 @end
 static id g_tb_delegate[UX_MAXW];        // keep each window's delegate alive
+static int g_tb_build_selectable, g_tb_build_preference;
 static NSMutableArray* g_tb_build_order; // scratch during begin/add/install
 static NSMutableDictionary *g_tb_build_labels, *g_tb_build_tags, *g_tb_build_icons, *g_tb_build_widths;
 
@@ -5696,6 +5709,63 @@ void ux_ak_toolbar_begin(int handle, int node)
     g_tb_build_tags = [NSMutableDictionary dictionary];
     g_tb_build_icons = [NSMutableDictionary dictionary];
     g_tb_build_widths = [NSMutableDictionary dictionary];
+    g_tb_build_selectable = 0;
+    g_tb_build_preference = 0;
+    }
+/* While the toolbar is built: its items are tabs (selectable), and it is a settings window's (preference). */
+void ux_ak_toolbar_options(int selectable, int preference)
+    {
+    g_tb_build_selectable = selectable;
+    g_tb_build_preference = preference;
+    }
+/* A selectable toolbar's selected item, by tag (none for -1), as the model has it. */
+void ux_ak_toolbar_select(int handle, int tag)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return;
+    UXToolbarDelegate* d = g_tb_delegate[handle];
+    NSToolbar* tb = [g_win[handle] toolbar];
+    if (!d || !tb || !d.selectable)
+        return;
+    NSString* want = nil;
+    for (NSString* ident in d.tagmap)
+        if ([d.tagmap[ident] intValue] == tag && ![ident hasPrefix:@"xgtbs_"])
+            want = ident;
+    if (want ? ![want isEqualToString:[tb selectedItemIdentifier] ?: @""] : [tb selectedItemIdentifier] != nil)
+        [tb setSelectedItemIdentifier:want];
+    }
+/* For tests: a click on the native toolbar's item with this tag, as AppKit delivers one (a selectable
+   toolbar selects it first). */
+int ux_ak_test_toolbar_click(int handle, int tag)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return 0;
+    UXToolbarDelegate* d = g_tb_delegate[handle];
+    NSToolbar* tb = [g_win[handle] toolbar];
+    if (!d || !tb)
+        return 0;
+    for (NSToolbarItem* it in [tb items])
+        if ([it tag] == tag && d.tagmap[[it itemIdentifier]])
+            {
+            if (d.selectable)
+                [tb setSelectedItemIdentifier:[it itemIdentifier]];
+            [d xgToolbarClicked:it];
+            return 1;
+            }
+    return 0;
+    }
+/* For tests: the native toolbar's selected item's tag (-1 none), and whether it has the preference style
+   (in *pref). */
+int ux_ak_test_toolbar_selected(int handle, int* pref)
+    {
+    *pref = 0;
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle] || ![g_win[handle] toolbar])
+        return -2;
+    if (@available(macOS 11.0, *))
+        *pref = [g_win[handle] toolbarStyle] == NSWindowToolbarStylePreference ? 1 : 0;
+    UXToolbarDelegate* d = g_tb_delegate[handle];
+    NSString* sel = [[g_win[handle] toolbar] selectedItemIdentifier];
+    return sel && d.tagmap[sel] ? [d.tagmap[sel] intValue] : -1;
     }
 /* A search item, while the toolbar is built: its prompt and its field's width. */
 void ux_ak_toolbar_add_search(int handle, int node, int tag, const char* prompt, int width)
@@ -5782,10 +5852,17 @@ void ux_ak_toolbar_install(int handle, int node)
     d.tagmap = g_tb_build_tags;
     d.icons = g_tb_build_icons;
     d.widths = g_tb_build_widths;
+    d.selectable = g_tb_build_selectable ? YES : NO;
     NSToolbar* tb = [[NSToolbar alloc] initWithIdentifier:[NSString stringWithFormat:@"ux_%d_%d", handle, node]];
     [tb setDelegate:d];
-    [tb setAllowsUserCustomization:YES]; // right-click -> Customize Toolbar + icon/text modes
+    /* a settings window's panes are not the user's to rearrange; a working toolbar is */
+    [tb setAllowsUserCustomization:(g_tb_build_preference ? NO : YES)]; // right-click -> Customize Toolbar + icon/text modes
     [tb setDisplayMode:NSToolbarDisplayModeIconAndLabel];
+    if (g_tb_build_preference)
+        {
+        if (@available(macOS 11.0, *))
+            [win setToolbarStyle:NSWindowToolbarStylePreference];
+        }
     [win setToolbar:tb];
     g_tb_delegate[handle] = d; // retain past this call
     }

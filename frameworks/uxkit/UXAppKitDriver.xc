@@ -262,6 +262,8 @@ void ux_ak_toolbar_add(i32 handle, i32 node, i32 tag, u8* label, i32 type);
 void ux_ak_toolbar_symbol(i32 tag, u8* sym);
 void ux_ak_toolbar_pixels(i32 tag, u32* argb, i32 w, i32 h);
 void ux_ak_toolbar_install(i32 handle, i32 node);
+void ux_ak_toolbar_options(i32 selectable, i32 preference);
+void ux_ak_toolbar_select(i32 handle, i32 tag);
 void ux_ak_toolbar_add_search(i32 handle, i32 node, i32 tag, u8* prompt, i32 width);
 void ux_ak_toolbar_search_set(i32 handle, i32 node, i32 tag, u8* text);
 void ux_ak_set_toolbar_search_hooks(pointer changed, pointer submitted);
@@ -2568,9 +2570,15 @@ class UXAppKitDriver : Object<UXViewDriver>
                             ux_ak_toolbar_symbol(tv.nativeItemTag(j), UXIcon.sfSymbol(tv.nativeItemIcon(j)));
                             }
                         }
+                    ux_ak_toolbar_options(tv.nativeSelectable(), tv.nativePreference());
                     ux_ak_toolbar_install(handle, i);
                     tv.nativeAttachSearch(handle, i);
                     gAKCtlPeer[handle * (i32)4096 + i] = t.nodes[i].peer; // realized-flag + click-routing peer
+                    }
+                // a selectable toolbar's selection, as the model has it (setSelectedItem, or a click)
+                if (tv != (UXToolbar*)0 && tv.nativeSelectable() != (i32)0)
+                    {
+                    ux_ak_toolbar_select(handle, tv.nativeSelectedTag());
                     }
                 }
             else if (k == (i32)UXKindTextView)
