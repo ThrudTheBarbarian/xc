@@ -1500,6 +1500,7 @@ class UXTextEdit extends EditText implements TextWatcher {
     private static native void nativeTvChanged(int id);
     private static native void nativeTvSelected(int id);
     private static native void nativeTvUndo(int id, int redo);
+    private static native int nativeTvEdge(int id, int edge);
     static final java.nio.charset.Charset U8 = java.nio.charset.StandardCharsets.UTF_8;
     static final int SPAN = android.text.Spanned.SPAN_EXCLUSIVE_INCLUSIVE;
     final int id;
@@ -1718,7 +1719,48 @@ class UXTextEdit extends EditText implements TextWatcher {
             nativeTvUndo(id, (code == KeyEvent.KEYCODE_Y || ev.isShiftPressed()) ? 1 : 0);
             return true;
         }
+        if (ev.getMetaState() == 0 && tookEdge(code)) return true; // the toolkit moved on: the key is used
         return super.onKeyDown(code, ev);
+    }
+    // The caret trying to leave the text (UXTextView's edges: 1 up on the first line, 2 down on the last,
+    // 3 left at the start, 4 right at the end, 5 Backspace at the start, 6 Delete at the end; nothing
+    // selected), or 0.
+    int edgeFor(int code) {
+        int s = getSelectionStart(), e = getSelectionEnd(), n = length();
+        if (s != e || s < 0) return 0;
+        android.text.Layout l = getLayout();
+        int line = l != null ? l.getLineForOffset(s) : 0, last = l != null ? l.getLineCount() - 1 : 0;
+        if (code == KeyEvent.KEYCODE_DPAD_LEFT && s == 0) return 3;
+        if (code == KeyEvent.KEYCODE_DPAD_RIGHT && s >= n) return 4;
+        if (code == KeyEvent.KEYCODE_DEL && s == 0) return 5;
+        if (code == KeyEvent.KEYCODE_FORWARD_DEL && s >= n) return 6;
+        if (code == KeyEvent.KEYCODE_DPAD_UP && line == 0) return 1;
+        if (code == KeyEvent.KEYCODE_DPAD_DOWN && line >= last) return 2;
+        return 0;
+    }
+    boolean tookEdge(int code) {
+        int edge = edgeFor(code);
+        return edge != 0 && nativeTvEdge(id, edge) != 0;
+    }
+    // The soft keyboard's Backspace and Delete come through the input connection: as text deleted round
+    // the caret, or (with nothing there to delete) as a key event.  At the text's edge they are the
+    // toolkit's first.
+    @Override public android.view.inputmethod.InputConnection onCreateInputConnection(android.view.inputmethod.EditorInfo attrs) {
+        android.view.inputmethod.InputConnection ic = super.onCreateInputConnection(attrs);
+        if (ic == null) return null;
+        return new android.view.inputmethod.InputConnectionWrapper(ic, true) {
+            @Override public boolean deleteSurroundingText(int before, int after) {
+                if (before > 0 && after == 0 && tookEdge(KeyEvent.KEYCODE_DEL)) return true;
+                if (before == 0 && after > 0 && tookEdge(KeyEvent.KEYCODE_FORWARD_DEL)) return true;
+                return super.deleteSurroundingText(before, after);
+            }
+            @Override public boolean sendKeyEvent(KeyEvent ev) {
+                if (ev.getAction() == KeyEvent.ACTION_DOWN && ev.getMetaState() == 0
+                    && (ev.getKeyCode() == KeyEvent.KEYCODE_DEL || ev.getKeyCode() == KeyEvent.KEYCODE_FORWARD_DEL)
+                    && tookEdge(ev.getKeyCode())) return true;
+                return super.sendKeyEvent(ev);
+            }
+        };
     }
     // the rigs': text typed at the caret, as the keyboard commits it
     // Read-only (UXTextView.setEditable(false)): no key listener, so no keyboard and no input connection,
@@ -1759,6 +1801,19 @@ class UXTextEdit extends EditText implements TextWatcher {
         if (ic != null) ic.commitText(new String(text, U8), 1);
     }
     int testEditable() { return getKeyListener() != null ? 1 : 0; }
+    // For tests: a key as it reaches the view -- an arrow or Delete as a hardware key press (down, then
+    // up), Backspace as the soft keyboard sends it (text deleted before the caret, through the input
+    // connection).
+    void testKey(int code) {
+        if (code == KeyEvent.KEYCODE_DEL) {
+            android.view.inputmethod.InputConnection ic = onCreateInputConnection(new android.view.inputmethod.EditorInfo());
+            if (ic != null) ic.deleteSurroundingText(1, 0);
+            return;
+        }
+        long t = android.os.SystemClock.uptimeMillis();
+        dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0));
+        dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0));
+    }
 }
 
 // The sandboxed HTML view (UXHTMLView): a WebView with JavaScript off, network loads blocked, no file

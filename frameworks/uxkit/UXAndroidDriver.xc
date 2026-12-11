@@ -151,6 +151,7 @@ void ux_and_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf
 // The native text view (UXTextView): UXTextEdit, a multi-line EditText of spans.
 void ux_and_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_and_textview_set_hooks(pointer changed, pointer selected, pointer undo);
+void ux_and_textview_set_edge_hook(pointer fn);
 void ux_and_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_and_htmlview_set_hooks(pointer link);
 void ux_and_htmlview_begin(i32 handle, i32 node);
@@ -584,6 +585,17 @@ UXTextView* uxAndTextViewAt(i32 handle, i32 node)
         }
     return (UXTextView* ?)(Object*)gAndCtlPeer[handle * (i32)1024 + node];
     }
+// The native view's caret tried to leave it: the toolkit's to take (a document's next block).
+i32 uxAndTextViewEdge(i32 handle, i32 node, i32 edge)
+    {
+    UXTextView* tv = uxAndTextViewAt(handle, node);
+    i32 took = tv != (UXTextView*)0 && tv.nativeEdge(edge) ? (i32)1 : (i32)0;
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.displayIfNeeded();
+        }
+    return took;
+    }
 void uxAndTextViewChanged(i32 handle, i32 node)
     {
     UXTextView* tv = uxAndTextViewAt(handle, node);
@@ -794,6 +806,7 @@ class UXAndroidDriver : Object<UXViewDriver>
             ux_and_set_field_hooks((pointer)&uxAndFieldChanged);
             ux_and_textview_set_hooks((pointer)&uxAndTextViewChanged, (pointer)&uxAndTextViewSelected,
                                       (pointer)&uxAndTextViewUndo);
+            ux_and_textview_set_edge_hook((pointer)&uxAndTextViewEdge);
             ux_and_htmlview_set_hooks((pointer)&uxAndHtmlLink);
             ux_and_set_field_submit_hooks((pointer)&uxAndFieldSubmitted);
             ux_and_set_field_end_hooks((pointer)&uxAndFieldEnded);

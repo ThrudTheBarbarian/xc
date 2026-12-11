@@ -3785,9 +3785,13 @@ typedef void (*ux_tv_fn)(int handle, int node);
 typedef void (*ux_tv_undo_fn)(int handle, int node, int redo);
 static ux_tv_fn gTvChanged, gTvSelected;
 static ux_tv_undo_fn gTvUndo;
+/* the caret trying to leave the text (UXTextView's edges): the toolkit answers whether it took it */
+typedef int (*ux_tv_edge_fn)(int handle, int node, int edge);
+static ux_tv_edge_fn gTvEdge;
+void ux_and_textview_set_edge_hook(void *fn) { gTvEdge = (ux_tv_edge_fn)fn; }
 static jclass gTextEditCls;
 static jmethodID gTvInit, gTvSetAll, gTvReplace, gTvBytes, gTvRuns, gTvSel, gTvSetSel, gTvTyping, gTvType, gTvFocus;
-static jmethodID gTvReadOnly, gTvHeight, gTvEditable;
+static jmethodID gTvReadOnly, gTvHeight, gTvEditable, gTvKey;
 static jobject gTv[UXA_MAXW][UXA_MAXN];
 void ux_and_textview_set_hooks(void *changed, void *selected, void *undo) {
     gTvChanged = (ux_tv_fn)changed;
@@ -3797,13 +3801,15 @@ void ux_and_textview_set_hooks(void *changed, void *selected, void *undo) {
 static void n_tv_changed(JNIEnv *env, jclass c, jint id) { (void)env; (void)c; if (gTvChanged) gTvChanged(id / 4096, id % 4096); }
 static void n_tv_selected(JNIEnv *env, jclass c, jint id) { (void)env; (void)c; if (gTvSelected) gTvSelected(id / 4096, id % 4096); }
 static void n_tv_undo(JNIEnv *env, jclass c, jint id, jint redo) { (void)env; (void)c; if (gTvUndo) gTvUndo(id / 4096, id % 4096, redo); }
+static jint n_tv_edge(JNIEnv *env, jclass c, jint id, jint edge) { (void)env; (void)c; return gTvEdge ? gTvEdge(id / 4096, id % 4096, edge) : 0; }
 static void tvClassReady(JNIEnv *env) {
     static const JNINativeMethod nt[] = {
         { "nativeTvChanged", "(I)V", (void *)n_tv_changed },
         { "nativeTvSelected", "(I)V", (void *)n_tv_selected },
         { "nativeTvUndo", "(II)V", (void *)n_tv_undo },
+        { "nativeTvEdge", "(II)I", (void *)n_tv_edge },
     };
-    (*env)->RegisterNatives(env, gTextEditCls, nt, 3);
+    (*env)->RegisterNatives(env, gTextEditCls, nt, (jint)(sizeof nt / sizeof nt[0]));
     gTvInit = (*env)->GetMethodID(env, gTextEditCls, "<init>", "(Landroid/content/Context;I)V");
     gTvSetAll = (*env)->GetMethodID(env, gTextEditCls, "setAll", "([B[I)V");
     gTvReplace = (*env)->GetMethodID(env, gTextEditCls, "replace", "(II[B[IZ)V");
@@ -3817,6 +3823,7 @@ static void tvClassReady(JNIEnv *env) {
     gTvReadOnly = (*env)->GetMethodID(env, gTextEditCls, "setReadOnly", "(Z)V");
     gTvHeight = (*env)->GetMethodID(env, gTextEditCls, "contentHeight", "(I)I");
     gTvEditable = (*env)->GetMethodID(env, gTextEditCls, "testEditable", "()I");
+    gTvKey = (*env)->GetMethodID(env, gTextEditCls, "testKey", "(I)V");
     check(env, "UXTextEdit");
 }
 static jobject tvAt(int handle, int node) {
@@ -4018,6 +4025,15 @@ void ux_and_textview_set_look(int handle, int node, int bg, int ink, int caret, 
     check(env, "textview_set_look");
 }
 /* the rigs': text typed at the caret, as the keyboard commits it (the view reports the change) */
+/* For tests: a key as it reaches the view (an Android key code: an arrow or Delete as a hardware key, DEL
+ * as the soft keyboard's Backspace). */
+void ux_and_test_textview_key(int handle, int node, int code) {
+    JNIEnv *env = envNow();
+    jobject ed = tvAt(handle, node);
+    if (!ed || !gTvKey) return;
+    (*env)->CallVoidMethod(env, ed, gTvKey, (jint)code);
+    check(env, "test_textview_key");
+}
 void ux_and_test_textview_type(int handle, int node, const char *text) {
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);

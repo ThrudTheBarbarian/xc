@@ -173,6 +173,7 @@ void ux_ios_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf
 // The native text view (UXTextView): a UITextView.
 void ux_ios_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_textview_set_hooks(pointer changed, pointer selected, pointer undo, pointer can);
+void ux_ios_textview_set_edge_hook(pointer fn);
 void ux_ios_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
 i32 ux_ios_htmlview_eval(i32 handle, i32 node, u8* expr, u8* out, i32 cap);
@@ -604,6 +605,17 @@ UXTextView* uxIosTextViewAt(i32 handle, i32 node)
         }
     return (UXTextView* ?)(Object*)gIosCtlPeer[handle * (i32)1024 + node];
     }
+// The native view's caret tried to leave it: the toolkit's to take (a document's next block).
+i32 uxIosTextViewEdge(i32 handle, i32 node, i32 edge)
+    {
+    UXTextView* tv = uxIosTextViewAt(handle, node);
+    i32 took = tv != (UXTextView*)0 && tv.nativeEdge(edge) ? (i32)1 : (i32)0;
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.displayIfNeeded();
+        }
+    return took;
+    }
 void uxIosTextViewChanged(i32 handle, i32 node)
     {
     UXTextView* tv = uxIosTextViewAt(handle, node);
@@ -823,6 +835,7 @@ class UXIosDriver : Object<UXViewDriver>
             ux_ios_set_field_hooks((pointer)&uxIosFieldChanged);
             ux_ios_textview_set_hooks((pointer)&uxIosTextViewChanged, (pointer)&uxIosTextViewSelected,
                                       (pointer)&uxIosTextViewUndo, (pointer)&uxIosTextViewCan);
+            ux_ios_textview_set_edge_hook((pointer)&uxIosTextViewEdge);
             ux_ios_htmlview_set_hooks((pointer)&uxIosHtmlResource, (pointer)&uxIosHtmlLink);
             ux_ios_set_field_submit_hooks((pointer)&uxIosFieldSubmitted);
             ux_ios_set_field_end_hooks((pointer)&uxIosFieldEnded);
