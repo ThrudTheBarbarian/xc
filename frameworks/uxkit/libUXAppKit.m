@@ -7542,6 +7542,9 @@ int ux_ak_textview_content_height(int handle, int node)
     NSTextView* tv = ak_tv(handle, node);
     if (!tv || ![tv layoutManager] || ![tv textContainer])
         return 0;
+    NSScrollView* sv = [tv enclosingScrollView]; // the width it has now, not after the next run-loop turn
+    if (sv && fabs([tv frame].size.width - [sv contentSize].width) > 0.5)
+        [tv setFrameSize:NSMakeSize([sv contentSize].width, [tv frame].size.height)];
     [[tv layoutManager] ensureLayoutForTextContainer:[tv textContainer]];
     NSRect used = [[tv layoutManager] usedRectForTextContainer:[tv textContainer]];
     return (int)ceil(used.size.height + [tv textContainerInset].height * 2);
