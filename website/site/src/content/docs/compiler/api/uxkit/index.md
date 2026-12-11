@@ -65,8 +65,13 @@ a platform. The platforms are grouped by realm:
 ## Text & content
 
 - [`UXDate`](/compiler/api/uxkit/uxdate/)
+- [`UXDoc`](/compiler/api/uxkit/uxdoc/)
+- [`UXDocPart`](/compiler/api/uxkit/uxdocpart/)
+- [`UXDocPrint`](/compiler/api/uxkit/uxdocprint/)
+- [`UXDocView`](/compiler/api/uxkit/uxdocview/)
 - [`UXFont`](/compiler/api/uxkit/uxfont/)
 - [`UXMarkdown`](/compiler/api/uxkit/uxmarkdown/)
+- [`UXPartKind`](/compiler/api/uxkit/uxpartkind/)
 - [`UXText`](/compiler/api/uxkit/uxtext/)
 - [`UXTextLayout`](/compiler/api/uxkit/uxtextlayout/)
 

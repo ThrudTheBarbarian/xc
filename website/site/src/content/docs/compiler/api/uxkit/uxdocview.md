@@ -1,0 +1,307 @@
+---
+title: UXDocView
+description: "A document of rich text with live parts, shown or edited: native text blocks, each part its kind's view, one undo history and a selection across blocks."
+---
+
+`UXDocView` shows a [`UXDoc`](/compiler/api/uxkit/uxdoc/), a document of rich
+text with live parts in it, and edits it. Each text block is a native text view
+as tall as its text. Each part is the view its
+[kind](/compiler/api/uxkit/uxpartkind/) makes, in its box. Each image is drawn
+to fit. The blocks stand one under another at the view's width, and the view is
+as tall as they are, so it goes in a scroll view and the document scrolls as a
+whole.
+
+```c
+#import "UXDocView.xc"
+```
+
+The same view is the reader and the editor: `setDoc(doc, false)` shows a
+message, `setDoc(doc, true)` composes one. A part whose type no kind knows shows
+the picture it was sent with. A part made with a newer major version than its
+kind reads shows its picture with a line under it (see
+[`docUnreadablePartNote`](#delegate)).
+
+It runs on macOS, iOS, Android, Linux (GTK), Windows and the web, with each
+platform's own text view for the text blocks.
+
+## Overview
+
+```c
+UXParts.add((UXPartKind*)new CellsKind());          // once, at start
+
+UXDocView* dv = new UXDocView();
+dv.delegate = (UXDocViewDelegate*)self;             // docDidChange: save the draft
+scroller.setDocumentView(dv);
+dv.setDoc(UXDoc.fromHTML(html, store), true);       // compose
+
+// Insert > Spreadsheet
+dv.insertPartAtCaret((u8*)"application/vnd.e3.cells");
+
+// Send
+UXDoc* d = dv.doc();                                // the text as the views hold it
+d.preparePreviews();                                // each part's picture, from its view
+String* body = d.toHTML();
+Array<UXDocMimePart>* parts = d.mimeParts();
+```
+
+### Editing
+
+Being edited, the document always has a text block first and last, so there is
+somewhere to type before and after every part. A part goes in at the caret
+([`insertPartAtCaret`](#insertpartatcaret)): the text block splits there and the
+part stands between the halves. Removing a part
+([`removeBlock`](#removeblock)) joins the text either side. A part moves up or
+down a block at a time ([`moveBlock`](#moveblock)).
+
+### The caret and the keys
+
+The caret moves across the blocks. An arrow, Backspace or Delete at a text
+block's edge goes on to the block beside it: into the text there, or selecting
+the part there, which shows a ring round it. With a part selected:
+
+| Key | Does |
+|---|---|
+| Backspace, Delete | Remove the part; the text either side joins, with the caret at the join |
+| Arrows | Go on to the block beside it |
+| Return, Tab | Enter the part, when its view takes the keyboard |
+| Escape | Go to the text after it |
+
+A part's view takes the keyboard when it accepts first responder:
+
+| Key | Does |
+|---|---|
+| Control-Tab in a text block | The next part's view takes the keyboard |
+| Shift-Control-Tab in a text block | The previous part's view takes the keyboard |
+| Tab in the part | The part's own, when its view's [`takesTabKey`](/compiler/api/uxkit/uxresponder/#takestabkey) is true |
+| Control-Tab or Escape in the part | Out to the text after it |
+| Shift-Control-Tab in the part | Out to the text before it |
+
+A part that is selected or takes the keyboard is read out once: its view's
+accessibility label, else the part's name, and its value. In a browser,
+Control-Tab usually switches tabs and never reaches the page; an arrow at the
+text's edge selects the part, and Tab or Return enters it.
+
+### A selection across blocks
+
+Shift with an arrow at a text block's edge carries the selection on into the
+block beside it, and [`selectAll`](#selectall) selects the whole document. Each
+text block shows its share selected, and each part in the selection has its
+ring. While the selection spans blocks:
+
+| Key | Does |
+|---|---|
+| Shift with an arrow | Moves its moving end: a character at a time in text, a whole part at a time |
+| An arrow, Escape | Collapses it |
+| Backspace, Delete | Take it out; the text before and after it joins (one undo step) |
+| Typing | Replaces it |
+| Command-C, Command-X | Copy (cut) its text, each part as its words |
+| Command-V | Replaces it with the clipboard's text |
+
+Away from Apple's platforms, the shortcuts use Control in place of Command.
+
+### Undo
+
+Being edited, the document keeps one undo history. Its text blocks record their
+typing in it a run at a time, and its own changes (a part inserted, moved or
+removed, with the text that splits or joins round it) record the document as it
+was. Command-Z in any of its text blocks or on a selected part, and
+[`undo`](#undo), take back the latest change, whichever it was. A removed part
+comes back as it was: the same part, its source, its picture and its live view.
+
+## Topics
+
+[setDoc](#setdoc) · [doc](#doc) · [viewOfBlock](#viewofblock) · [contentHeight](#contentheight) · [relayout](#relayout) · [insertPartAtCaret](#insertpartatcaret) · [removeBlock](#removeblock) · [moveBlock](#moveblock) · [caretBlock](#caretblock) · [selectPart](#selectpart) · [selectAll](#selectall) · [isSpanning](#isspanning) · [undo](#undo) · [redo](#redo) · [canUndo](#canundo) · [canRedo](#canredo) · [partWantsHeight](#partwantsheight) · [partDidChange](#partdidchange) · [delegate](#delegate)
+
+### setDoc
+
+```c
+void setDoc(UXDoc* doc, bool editable)
+```
+
+Shows `doc`: the reader (`editable` false) or compose (true). Each part's live
+view is made now by its kind, an editor when `editable` is true. The layout
+follows at the view's width. Setting a document clears the undo history.
+
+### doc
+
+```c
+UXDoc* doc(void)
+```
+
+The document, its text blocks as their views hold them now. Call it before
+[`toHTML`](/compiler/api/uxkit/uxdoc/#tohtml) to write what the user typed.
+
+### viewOfBlock
+
+```c
+UXView* viewOfBlock(u32 i)
+```
+
+The view of block `i`: a `UXTextView` for a text block, the part's view (or its
+picture) for a part, a picture for an image. Null when there is no block `i`.
+
+### contentHeight
+
+```c
+i32 contentHeight(void)
+```
+
+The height the blocks take, gaps included, at the view's width. The view takes
+this height itself; the delegate hears it change through
+[`docHeightDidChange`](#delegate).
+
+### relayout
+
+```c
+void relayout(void)
+```
+
+Lays the blocks out again at the view's width: a text block as tall as its
+text, a part's live view at the document's width (as tall as it asked, else as
+tall as its kind says at that width, else its box's shape), a picture or image
+to fit the width. The view calls it when its width or a block's height changes.
+
+### insertPartAtCaret
+
+```c
+UXDocPart* insertPartAtCaret(u8* type)
+```
+
+A new part of a registered kind at the caret, its source the kind's new one.
+The text block splits at the caret, the part stands between the halves, and
+typing goes on in the half after it. The part is as wide as the view (at most
+480) and as tall as its kind says. Returns the new part, or null when no kind
+has the type. One undo step.
+
+### removeBlock
+
+```c
+void removeBlock(u32 i)
+```
+
+Takes out the part or image at block `i`; the text either side joins into one
+block. One undo step.
+
+### moveBlock
+
+```c
+u32 moveBlock(u32 i, i32 delta)
+```
+
+Moves the part or image at block `i` past its neighbour, up (`delta` -1) or down
+(+1): past the next part, or into the text beside it, which then joins with the
+text the part leaves. Returns its new index, or `i` when it cannot move. One
+undo step.
+
+### caretBlock
+
+```c
+i32 caretBlock(void)
+```
+
+The text block the caret is in, the last one the user was in, or -1 when there
+is none.
+
+### selectPart
+
+```c
+void selectPart(i32 j)
+```
+
+Selects the part at block `j`, with a ring round it, or none (-1).
+`dv.selectedPart` is the selected part's block, or -1; `dv.focusedPart` is the
+block whose part's view has the keyboard, or -1.
+
+### selectAll
+
+```c
+void selectAll(void)
+```
+
+Selects the whole document, as a selection across blocks.
+
+### isSpanning
+
+```c
+bool isSpanning(void)
+```
+
+Whether a selection spans more than one block.
+
+### undo
+
+```c
+void undo(void)
+```
+
+Takes back the latest change: a run of typing in a text block, or one of the
+document's own changes.
+
+### redo
+
+```c
+void redo(void)
+```
+
+Puts back the change undo took back.
+
+### canUndo
+
+```c
+bool canUndo(void)
+```
+
+Whether there is a change to take back. Use it to enable an Undo menu item.
+
+### canRedo
+
+```c
+bool canRedo(void)
+```
+
+Whether there is a change to put back.
+
+### partWantsHeight
+
+```c
+static bool partWantsHeight(UXView* partView, i32 height)
+```
+
+A part's view asks for another height, such as a spreadsheet that gained a
+chart. Its box takes the height, the text after it moves down and the document
+grows. The view calls it with itself and need not know its document: the
+document is found from its superviews. Returns false when the view is in no
+document. The height stands when the document lays out again.
+
+### partDidChange
+
+```c
+static bool partDidChange(UXView* partView)
+```
+
+A part's view says its content changed, such as a cell edited or a molecule
+turned. Call it from the view, or from anywhere inside it. The delegate hears
+[`docPartDidChange`](#delegate) and then `docDidChange`, as for an edit to the
+text. Returns false when the view is in no document.
+
+### delegate
+
+```c
+weak : UXDocViewDelegate* delegate;
+
+protocol UXDocViewDelegate
+    {
+    optional void docDidChange(UXDocView* v);
+    optional void docPartDidChange(UXDocView* v, UXDocPart* p);
+    optional void docHeightDidChange(UXDocView* v, i32 height);
+    optional u8* docUnreadablePartNote(UXDocView* v, UXDocPart* p);
+    }
+```
+
+`docDidChange` is told of every change to the document: typing, a part inserted,
+moved or removed, an undo, and a part's own change. `docPartDidChange` comes
+first when a part's view called [`partDidChange`](#partdidchange).
+`docHeightDidChange` is told the document's new height. `docUnreadablePartNote`
+gives the line shown under a part this application has a kind for but cannot
+read, such as one made with a newer major version; without it, the line is
+"Made with a newer version". The delegate is held weakly.

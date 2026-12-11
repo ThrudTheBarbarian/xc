@@ -1,0 +1,173 @@
+---
+title: UXDoc
+description: "A document of rich text with live parts, read from and written to HTML that every mail app can show."
+---
+
+`UXDoc` is a document of rich text with live parts in it: a spreadsheet, a
+diagram, a rotating molecule. The text is HTML where HTML can say it, and a part
+is a region the application fills with a view of its own, as a page's `<video>`
+is a region a player fills. [`UXDocView`](/compiler/api/uxkit/uxdocview/) shows
+and edits one.
+
+```c
+#import "UXParts.xc"
+```
+
+## The HTML
+
+In the HTML, a part is an image with two more attributes:
+
+```html
+<img src="cid:p1.preview@e3" width="480" height="240" alt="Spreadsheet"
+     data-e3-part="cid:p1@e3" data-e3-type="application/vnd.e3.cells; version=1.2">
+```
+
+Any other mail app shows the picture the part had when the message was sent. An
+application with a [kind](/compiler/api/uxkit/uxpartkind/) registered for the
+type puts the live view in the same box, made from the part's source: the MIME
+part that `data-e3-part` names. An image is used because it is the one form of
+embedding every mail app keeps.
+
+Every part type carries a version, `major.minor`, as a parameter of its type, in
+`data-e3-type` and in the Content-Type of its source part. A minor version only
+adds things: a reader ignores what it does not know and keeps it when it edits.
+A major version is a new format. A part its kind cannot read is shown as its
+picture, and its source goes out as it came. Written back, a part keeps its
+version, raised to its kind's when its kind has it in hand (the same major, a
+higher minor).
+
+## Overview
+
+```c
+UXParts.add((UXPartKind*)new CellsKind());           // once, at start
+
+UXDoc* d = UXDoc.fromHTML(html, store);               // a message's text/html, its parts from store
+// d.blockAt(i): text, parts (d.blockAt(i).part.view is the live view) and images
+
+d.preparePreviews();                                  // before sending: each part's picture
+String* out = d.toHTML();
+Array<UXDocMimePart>* ps = d.mimeParts();
+String* plain = d.plainText();
+```
+
+`store` answers `cid:` requests as an HTML view's delegate does
+([`UXHTMLViewDelegate`](/compiler/api/uxkit/uxhtmlview/#delegate)): it returns
+each part's source and picture from the message.
+
+A document is a list of blocks. Each block is text (`UX_DOC_TEXT`, its `text` an
+`AttributedString`), a part (`UX_DOC_PART`, its `part` a
+[`UXDocPart`](/compiler/api/uxkit/uxdocpart/)) or an image (`UX_DOC_IMAGE`, its
+`part` holding the image's bytes and media type).
+
+## Topics
+
+[fromHTML](#fromhtml) · [toHTML](#tohtml) · [mimeParts](#mimeparts) · [plainText](#plaintext) · [preparePreviews](#preparepreviews) · [makeViews](#makeviews) · [insertPart](#insertpart) · [addText](#addtext) · [count](#count) · [blockAt](#blockat) · [UXDocMimePart](#uxdocmimepart)
+
+### fromHTML
+
+```c
+static UXDoc* fromHTML(u8* html, UXHTMLViewDelegate* provider)
+```
+
+A message's HTML as a document: the text between the images as text blocks,
+each part image a part, each other `cid:` image an image. The provider is asked
+for each part's source and picture and each image's bytes. Remote images are
+dropped, because nothing is fetched. A null `html` is an empty document.
+
+### toHTML
+
+```c
+String* toHTML(void)
+```
+
+The document as HTML: each text block as
+[`UXHTMLText`](/compiler/api/uxkit/uxhtmltext/) writes it, each part and image
+as its `<img>`. A part's image is given its picture's own aspect, narrowed to
+the part's box when it is wider, so other mail apps do not stretch it.
+
+### mimeParts
+
+```c
+Array<UXDocMimePart>* mimeParts(void)
+```
+
+The MIME parts the HTML names: each part's source, with its type and version,
+each part's picture (`image/png`) and each image. They go in the message beside
+the HTML, each under its content id.
+
+### plainText
+
+```c
+String* plainText(void)
+```
+
+The document as words, for the message's `text/plain` alternative: the text,
+and each part as its words (its kind's `partText`, else its source when that is
+text, else its name in brackets).
+
+### preparePreviews
+
+```c
+void preparePreviews(void)
+```
+
+Makes each part's picture from its live view: its kind's `partPreview`, else
+the view as its window shows it. A part without a live view keeps the picture it
+came with. Call it before `toHTML` and `mimeParts` when sending.
+
+### makeViews
+
+```c
+void makeViews(bool editable)
+```
+
+Makes each part's live view through its kind, an editor when `editable` is
+true, where a kind knows the type and reads the version. A received part's box
+grows to the height its kind asks for at the box's width when that is taller.
+[`UXDocView.setDoc`](/compiler/api/uxkit/uxdocview/#setdoc) calls it.
+
+### insertPart
+
+```c
+UXDocPart* insertPart(u8* type, u32 at, i32 w)
+```
+
+A new part of a registered kind at block index `at` (`count()` puts it at the
+end), `w` wide, its source the kind's new one and its height what the kind
+asks for at that width. It gets a fresh content id. Null when no kind has the
+type. In an editor, use
+[`UXDocView.insertPartAtCaret`](/compiler/api/uxkit/uxdocview/#insertpartatcaret).
+
+### addText
+
+```c
+void addText(AttributedString* as)
+```
+
+Adds a text block at the end.
+
+### count
+
+```c
+u32 count(void)
+```
+
+The number of blocks.
+
+### blockAt
+
+```c
+UXDocBlock* blockAt(u32 i)
+```
+
+Block `i`: its `kind` (`UX_DOC_TEXT`, `UX_DOC_PART` or `UX_DOC_IMAGE`), its
+`text` for a text block, its `part` for a part or image.
+
+### UXDocMimePart
+
+```c
+static UXDocMimePart* make(String* cid, String* type, Data* bytes)
+```
+
+One MIME part of a message: its content id (without `cid:`), its media type and
+its bytes, as `cid`, `type` and `bytes`.

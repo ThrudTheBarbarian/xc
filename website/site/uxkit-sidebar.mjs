@@ -81,8 +81,13 @@ export default {
 			collapsed: true,
 			items: [
 				{ label: 'UXDate', slug: 'compiler/api/uxkit/uxdate' },
+				{ label: 'UXDoc', slug: 'compiler/api/uxkit/uxdoc' },
+				{ label: 'UXDocPart', slug: 'compiler/api/uxkit/uxdocpart' },
+				{ label: 'UXDocPrint', slug: 'compiler/api/uxkit/uxdocprint' },
+				{ label: 'UXDocView', slug: 'compiler/api/uxkit/uxdocview' },
 				{ label: 'UXFont', slug: 'compiler/api/uxkit/uxfont' },
 				{ label: 'UXMarkdown', slug: 'compiler/api/uxkit/uxmarkdown' },
+				{ label: 'UXPartKind', slug: 'compiler/api/uxkit/uxpartkind' },
 				{ label: 'UXText', slug: 'compiler/api/uxkit/uxtext' },
 				{ label: 'UXTextLayout', slug: 'compiler/api/uxkit/uxtextlayout' },
 				{ label: 'UXTextStyle', slug: 'compiler/api/uxkit/uxtextstyle' },

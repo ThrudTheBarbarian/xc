@@ -56,7 +56,7 @@ tree.
 
 ## Topics
 
-[setNextResponder](#setnextresponder) · [mouseDown](#mousedown) · [mouseUp](#mouseup) · [mouseDragged](#mousedragged) · [scrollWheel](#scrollwheel) · [magnify](#magnify) · [holdDelay](#holddelay) · [mouseHeld](#mouseheld) · [mouseMoved](#mousemoved) · [rightMouseDown](#rightmousedown) · [otherMouseDown](#othermousedown) · [keyDown](#keydown) · [keyUp](#keyup) · [acceptsFirstResponder](#acceptsfirstresponder) · [becomeFirstResponder](#becomefirstresponder) · [resignFirstResponder](#resignfirstresponder)
+[setNextResponder](#setnextresponder) · [mouseDown](#mousedown) · [mouseUp](#mouseup) · [mouseDragged](#mousedragged) · [scrollWheel](#scrollwheel) · [magnify](#magnify) · [holdDelay](#holddelay) · [mouseHeld](#mouseheld) · [mouseMoved](#mousemoved) · [rightMouseDown](#rightmousedown) · [otherMouseDown](#othermousedown) · [keyDown](#keydown) · [keyUp](#keyup) · [acceptsFirstResponder](#acceptsfirstresponder) · [takesTabKey](#takestabkey) · [becomeFirstResponder](#becomefirstresponder) · [resignFirstResponder](#resignfirstresponder)
 
 ### setNextResponder
 
@@ -220,6 +220,17 @@ bool acceptsFirstResponder(void)      // default false
 Whether the view can take the keyboard. Return true to accept;
 [`UXTextField`](/compiler/api/uxkit/uxtextfield/) does. The default is false, so
 a plain view does not take focus when clicked.
+
+### takesTabKey
+
+```c
+bool takesTabKey(void)                // default false
+```
+
+Whether the view, having the keyboard, takes Tab itself, as a spreadsheet moves
+to the next cell, rather than the window moving on to the next control. Return
+true and Tab reaches the view's `keyDown`. Control-Tab still moves on, and in a
+[`UXDocView`](/compiler/api/uxkit/uxdocview/) it leaves the part.
 
 ### becomeFirstResponder
 
