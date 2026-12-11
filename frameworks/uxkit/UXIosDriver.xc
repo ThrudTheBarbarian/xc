@@ -174,6 +174,8 @@ void ux_ios_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf
 void ux_ios_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_textview_set_hooks(pointer changed, pointer selected, pointer undo, pointer can);
 void ux_ios_textview_set_edge_hook(pointer fn);
+void ux_ios_set_key_hook(pointer fn);
+void ux_ios_view_took_focus(i32 handle);
 void ux_ios_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
 i32 ux_ios_htmlview_eval(i32 handle, i32 node, u8* expr, u8* out, i32 cap);
@@ -605,6 +607,30 @@ UXTextView* uxIosTextViewAt(i32 handle, i32 node)
         }
     return (UXTextView* ?)(Object*)gIosCtlPeer[handle * (i32)1024 + node];
     }
+// A hardware key on the drawn content (a drawn view holds the keyboard): to its window, as a key down.
+UXEvent* gIosKeyEvent;
+i32 uxIosKey(i32 handle, i32 key, i32 mods)
+    {
+    UXWindow* w = gApp != (UXApplication*)0 ? gApp.windowWithHandle(handle) : (UXWindow*)0;
+    if (w == (UXWindow*)0)
+        {
+        return (i32)0;
+        }
+    if (gIosKeyEvent == (UXEvent*)0)
+        {
+        gIosKeyEvent = new UXEvent();
+        }
+    gIosKeyEvent.init();
+    gIosKeyEvent.kind = (u8)UXEventKeyDown;
+    gIosKeyEvent.key = (u16)key;
+    gIosKeyEvent.modifiers = (u16)mods;
+    gIosKeyEvent.handle = handle;
+    gUXModifiers = (u16)mods;
+    gApp.keyWindow = w;
+    gApp.dispatchEvent(gIosKeyEvent);
+    gApp.displayIfNeeded();
+    return (i32)1;
+    }
 // The native view's caret tried to leave it: the toolkit's to take (a document's next block).
 i32 uxIosTextViewEdge(i32 handle, i32 node, i32 edge)
     {
@@ -836,6 +862,7 @@ class UXIosDriver : Object<UXViewDriver>
             ux_ios_textview_set_hooks((pointer)&uxIosTextViewChanged, (pointer)&uxIosTextViewSelected,
                                       (pointer)&uxIosTextViewUndo, (pointer)&uxIosTextViewCan);
             ux_ios_textview_set_edge_hook((pointer)&uxIosTextViewEdge);
+            ux_ios_set_key_hook((pointer)&uxIosKey);
             ux_ios_htmlview_set_hooks((pointer)&uxIosHtmlResource, (pointer)&uxIosHtmlLink);
             ux_ios_set_field_submit_hooks((pointer)&uxIosFieldSubmitted);
             ux_ios_set_field_end_hooks((pointer)&uxIosFieldEnded);
@@ -1634,6 +1661,12 @@ class UXIosDriver : Object<UXViewDriver>
     void textViewFocus(i32 handle, i32 node)
         {
         ux_ios_textview_focus(handle, node);
+        }
+    // A view the toolkit draws took the keyboard (a document's selected part): the drawn content holds
+    // the native focus, so the hardware keys come to the toolkit.
+    void viewTookFocus(i32 handle, i32 node)
+        {
+        ux_ios_view_took_focus(handle);
         }
     void textViewSetEditable(i32 handle, i32 node, i32 on)
         {

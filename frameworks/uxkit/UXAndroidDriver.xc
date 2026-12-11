@@ -152,6 +152,8 @@ void ux_and_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf
 void ux_and_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_and_textview_set_hooks(pointer changed, pointer selected, pointer undo);
 void ux_and_textview_set_edge_hook(pointer fn);
+void ux_and_set_key_hook(pointer fn);
+void ux_and_view_took_focus(i32 handle);
 void ux_and_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_and_htmlview_set_hooks(pointer link);
 void ux_and_htmlview_begin(i32 handle, i32 node);
@@ -585,6 +587,30 @@ UXTextView* uxAndTextViewAt(i32 handle, i32 node)
         }
     return (UXTextView* ?)(Object*)gAndCtlPeer[handle * (i32)1024 + node];
     }
+// A hardware key on the drawn content (a drawn view holds the keyboard): to its window, as a key down.
+UXEvent* gAndKeyEvent;
+i32 uxAndKey(i32 handle, i32 key, i32 mods)
+    {
+    UXWindow* w = gApp != (UXApplication*)0 ? gApp.windowWithHandle(handle) : (UXWindow*)0;
+    if (w == (UXWindow*)0)
+        {
+        return (i32)0;
+        }
+    if (gAndKeyEvent == (UXEvent*)0)
+        {
+        gAndKeyEvent = new UXEvent();
+        }
+    gAndKeyEvent.init();
+    gAndKeyEvent.kind = (u8)UXEventKeyDown;
+    gAndKeyEvent.key = (u16)key;
+    gAndKeyEvent.modifiers = (u16)mods;
+    gAndKeyEvent.handle = handle;
+    gUXModifiers = (u16)mods;
+    gApp.keyWindow = w;
+    gApp.dispatchEvent(gAndKeyEvent);
+    gApp.displayIfNeeded();
+    return (i32)1;
+    }
 // The native view's caret tried to leave it: the toolkit's to take (a document's next block).
 i32 uxAndTextViewEdge(i32 handle, i32 node, i32 edge)
     {
@@ -807,6 +833,7 @@ class UXAndroidDriver : Object<UXViewDriver>
             ux_and_textview_set_hooks((pointer)&uxAndTextViewChanged, (pointer)&uxAndTextViewSelected,
                                       (pointer)&uxAndTextViewUndo);
             ux_and_textview_set_edge_hook((pointer)&uxAndTextViewEdge);
+            ux_and_set_key_hook((pointer)&uxAndKey);
             ux_and_htmlview_set_hooks((pointer)&uxAndHtmlLink);
             ux_and_set_field_submit_hooks((pointer)&uxAndFieldSubmitted);
             ux_and_set_field_end_hooks((pointer)&uxAndFieldEnded);
@@ -1616,6 +1643,12 @@ class UXAndroidDriver : Object<UXViewDriver>
     void textViewFocus(i32 handle, i32 node)
         {
         ux_and_textview_focus(handle, node);
+        }
+    // A view the toolkit draws took the keyboard (a document's selected part): the drawn content takes
+    // the focus (the soft keyboard goes), so the hardware keys come to the toolkit.
+    void viewTookFocus(i32 handle, i32 node)
+        {
+        ux_and_view_took_focus(handle);
         }
     void textViewSetEditable(i32 handle, i32 node, i32 on)
         {

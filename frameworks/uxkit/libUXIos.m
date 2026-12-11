@@ -105,7 +105,39 @@ void ux_ios_quit(int rc)
 // ── the draw view ───────────────────────────────────────────────────────────
 @interface UXDrawView : UIView
 @property(nonatomic) int handle;
+- (BOOL)uxKeyHID:(long)code characters:(NSString*)chars modifiers:(long)mods;
 @end
+/* Hardware keys on the drawn content (a view the toolkit draws holds the keyboard, UXViewDriver's
+ * viewTookFocus): the toolkit's key code (UXEvent's: 0x4800 up, 0x0E08 Backspace, a character...) and
+ * modifiers, to its key window.  1 if the key meant something to the toolkit. */
+typedef int (*ux_key_fn)(int handle, int key, int mods);
+static ux_key_fn gKey;
+void ux_ios_set_key_hook(void* fn)
+    {
+    gKey = (ux_key_fn)fn;
+    }
+static int ios_ux_key(long hid, NSString* chars)
+    {
+    switch (hid)
+        {
+        case 0x52: return 0x4800; /* up */
+        case 0x51: return 0x5000; /* down */
+        case 0x50: return 0x4B00; /* left */
+        case 0x4F: return 0x4D00; /* right */
+        case 0x4A: return 0x4700; /* home */
+        case 0x4D: return 0x4F00; /* end */
+        case 0x4B: return 0x4900; /* page up */
+        case 0x4E: return 0x5100; /* page down */
+        case 0x2A: return 0x0E08; /* backspace */
+        case 0x4C: return 0x537F; /* forward delete */
+        case 0x29: return 0x011B; /* escape */
+        case 0x28: case 0x58: return 0x0D; /* return, keypad enter */
+        case 0x2B: return 0x09;   /* tab */
+        default: break;
+        }
+    int c = chars.length > 0 ? (int)[chars characterAtIndex:0] : 0;
+    return c > 0 && c < 0xF700 ? c : 0;
+    }
 // Touches on the drawn content -> UXKit's mouse events (UXTouch.xc): phase 0 down, 1 move, 2 up,
 // 3 cancelled; x/y in the window's content coordinates.  Native controls on top take their own.
 typedef void (*ux_touch_fn)(void*, int, int, int);
@@ -157,6 +189,37 @@ void ux_ios_test_set_appearance(int mode)
     gWindow.overrideUserInterfaceStyle = mode == 2 ? UIUserInterfaceStyleDark : mode == 1 ? UIUserInterfaceStyleLight : UIUserInterfaceStyleUnspecified;
     }
 @implementation UXDrawView
+- (BOOL)canBecomeFirstResponder
+    {
+    return YES; /* the keyboard while a view the toolkit draws holds it */
+    }
+- (BOOL)uxKeyHID:(long)code characters:(NSString*)chars modifiers:(long)mods
+    {
+    int k = ios_ux_key(code, chars);
+    if (!k || !gKey)
+        return NO;
+    int m = 0;
+    if (@available(iOS 13.4, *))
+        {
+        if (mods & UIKeyModifierShift) m |= 0x03;
+        if (mods & UIKeyModifierControl) m |= 0x04;
+        if (mods & UIKeyModifierAlternate) m |= 0x08;
+        if (mods & UIKeyModifierCommand) m |= 0x10;
+        }
+    return gKey(self.handle, k, m) != 0;
+    }
+- (void)pressesBegan:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event
+    {
+    BOOL took = NO;
+    if (@available(iOS 13.4, *))
+        {
+        for (UIPress* p in presses)
+            if (p.key && [self uxKeyHID:(long)p.key.keyCode characters:p.key.characters modifiers:(long)p.key.modifierFlags])
+                took = YES;
+        }
+    if (!took)
+        [super pressesBegan:presses withEvent:event];
+    }
 - (void)traitCollectionDidChange:(UITraitCollection*)previous
     {
     [super traitCollectionDidChange:previous];
@@ -4356,6 +4419,44 @@ void ux_ios_textview_focus(int handle, int node)
     UITextView* tv = ios_tv(handle, node);
     if (tv)
         [tv becomeFirstResponder];
+    }
+/* A view the toolkit draws took the keyboard: the window's drawn content becomes first responder (the
+ * text view that had it lets go, and the on-screen keyboard goes), so hardware keys reach the toolkit. */
+void ux_ios_view_took_focus(int handle)
+    {
+    if (handle >= 0 && handle < UXIOS_MAXW && gDraw[handle])
+        [gDraw[handle] becomeFirstResponder];
+    }
+/* the rigs': a hardware key press as UIKit routes it, to whichever view is first responder -- the
+ * drawn content (its key to the toolkit) or a text view (its edges, then its own caret move) */
+void ux_ios_test_press(int handle, int code)
+    {
+    if (handle < 0 || handle >= UXIOS_MAXW)
+        return;
+    if (gDraw[handle] && gDraw[handle].isFirstResponder)
+        {
+        [(UXDrawView*)gDraw[handle] uxKeyHID:code characters:@"" modifiers:0];
+        return;
+        }
+    for (int n = 0; n < UXIOS_MAXN; n++)
+        if (gTv[handle][n] && gTv[handle][n].isFirstResponder)
+            {
+            void ux_ios_test_textview_key(int, int, int);
+            ux_ios_test_textview_key(handle, n, code);
+            return;
+            }
+    }
+/* the rigs': whether the window's drawn content holds the keyboard (2), a text view does (1), or neither */
+int ux_ios_test_keyboard_holder(int handle)
+    {
+    if (handle < 0 || handle >= UXIOS_MAXW)
+        return 0;
+    if (gDraw[handle] && gDraw[handle].isFirstResponder)
+        return 2;
+    for (int n = 0; n < UXIOS_MAXN; n++)
+        if (gTv[handle][n] && gTv[handle][n].isFirstResponder)
+            return 1;
+    return 0;
     }
 /* the rigs': an edge key as a hardware key press reaches the view (its HID usage: 0x52 up, 0x51 down,
  * 0x50 left, 0x4F right, 0x4C forward delete), or Backspace as the keyboard sends it (deleteBackward);

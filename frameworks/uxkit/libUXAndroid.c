@@ -697,6 +697,56 @@ static ux_touch_fn gTouch;
 #define UXA_SHIELD 0xFF
 static int gShieldX[UXA_MAXW], gShieldY[UXA_MAXW], gShieldNode[UXA_MAXW];
 void ux_and_set_touch(void *fn) { gTouch = (ux_touch_fn)fn; }
+/* Hardware keys on the drawn content (a view the toolkit draws holds the keyboard): the toolkit's key
+ * code (UXEvent's) and modifiers, to the window; 1 if it meant something there. */
+typedef int (*ux_key_fn)(int handle, int key, int mods);
+static ux_key_fn gKey;
+void ux_and_set_key_hook(void *fn) { gKey = (ux_key_fn)fn; }
+static jint n_draw_key(JNIEnv *env, jclass c, jint id, jint code, jint meta, jint uni) {
+    (void)env; (void)c;
+    int k = 0;
+    switch (code) {
+    case 19: k = 0x4800; break;   /* DPAD_UP */
+    case 20: k = 0x5000; break;   /* DPAD_DOWN */
+    case 21: k = 0x4B00; break;   /* DPAD_LEFT */
+    case 22: k = 0x4D00; break;   /* DPAD_RIGHT */
+    case 122: k = 0x4700; break;  /* MOVE_HOME */
+    case 123: k = 0x4F00; break;  /* MOVE_END */
+    case 92: k = 0x4900; break;   /* PAGE_UP */
+    case 93: k = 0x5100; break;   /* PAGE_DOWN */
+    case 67: k = 0x0E08; break;   /* DEL: Backspace */
+    case 112: k = 0x537F; break;  /* FORWARD_DEL */
+    case 111: k = 0x011B; break;  /* ESCAPE */
+    case 66: case 160: k = 0x0D; break; /* ENTER, NUMPAD_ENTER */
+    case 61: k = 0x09; break;     /* TAB */
+    default: k = uni > 0 && uni < 0xF700 ? uni : 0; break;
+    }
+    int m = 0;
+    if (meta & 0x1) m |= 0x03;     /* META_SHIFT_ON */
+    if (meta & 0x1000) m |= 0x04;  /* META_CTRL_ON */
+    if (meta & 0x2) m |= 0x08;     /* META_ALT_ON */
+    if (meta & 0x10000) m |= 0x10; /* META_META_ON */
+    return k && gKey ? gKey(id >> 8, k, m) : 0;
+}
+/* A view the toolkit draws took the keyboard: the window's drawn content takes the focus. */
+void ux_and_view_took_focus(int handle) {
+    JNIEnv *env = envNow();
+    if (handle < 0 || handle >= UXA_MAXW || !gAccDraw[handle]) return;
+    (*env)->CallVoidMethod(env, gAccDraw[handle], (*env)->GetMethodID(env, gDrawCls, "takeFocus", "()V"));
+    check(env, "view_took_focus");
+}
+/* For tests: whether the drawn content holds the focus; a hardware key as Android routes it. */
+int ux_and_test_draw_focused(int handle) {
+    JNIEnv *env = envNow();
+    if (handle < 0 || handle >= UXA_MAXW || !gAccDraw[handle]) return -1;
+    return (*env)->CallIntMethod(env, gAccDraw[handle], (*env)->GetMethodID(env, gDrawCls, "testFocused", "()I"));
+}
+void ux_and_test_press(int handle, int code) {
+    JNIEnv *env = envNow();
+    if (handle < 0 || handle >= UXA_MAXW || !gAccDraw[handle]) return;
+    (*env)->CallVoidMethod(env, gAccDraw[handle], (*env)->GetMethodID(env, gDrawCls, "testPress", "(I)V"), (jint)code);
+    check(env, "test_press");
+}
 static void n_touch(JNIEnv *env, jclass c, jint id, jint action, jfloat x, jfloat y) {
     (void)c;
     int handle = id >> 8;
@@ -4262,10 +4312,11 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
     };
     static const JNINativeMethod nr[] = { { "nativeRun", "(I)V", (void *)n_run } };
     static const JNINativeMethod nd[] = { { "nativeDraw", "(ILandroid/graphics/Canvas;II)V", (void *)n_draw },
-                                          { "nativeTouch", "(IIFF)V", (void *)n_touch } };
+                                          { "nativeTouch", "(IIFF)V", (void *)n_touch },
+                                          { "nativeKey", "(IIII)I", (void *)n_draw_key } };
     (*env)->RegisterNatives(env, gBridgeCls, nb, (jint)(sizeof nb / sizeof nb[0]));
     (*env)->RegisterNatives(env, gRunCls, nr, 1);
-    (*env)->RegisterNatives(env, gDrawCls, nd, 2);
+    (*env)->RegisterNatives(env, gDrawCls, nd, (jint)(sizeof nd / sizeof nd[0]));
     static const JNINativeMethod nt[] = {
         { "nativeRows", "(I)I", (void *)n_tbl_rows },
         { "nativeCell", "(III)Ljava/lang/String;", (void *)n_tbl_cell },
