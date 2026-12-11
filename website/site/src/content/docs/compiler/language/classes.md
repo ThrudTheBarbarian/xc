@@ -141,7 +141,7 @@ Each instance held by value inside a class takes 8 bytes more than the
 instance itself: the header that points it at its owner.
 
 An element of an array of instances made with `new` can be held the same way
-on arm64 macOS, iOS, Linux and Android, on x86-64 Linux and Windows, on wasm32 and on arm9: `Cell* c = &cells[3];`
+on arm64 macOS, iOS, Linux and Android, on x86-64 Linux and Windows, on wasm32, on arm9 and on m68k: `Cell* c = &cells[3];`
 keeps the whole array alive, and its elements' `dealloc()` runs when the last
 reference to the array or to any element goes. Element 0's address is the
 array's own. A cast of the reference to a raw pointer or an integer gives the
@@ -149,8 +149,11 @@ element's plain address. Under `-fbounds-check`, a subscript of such a
 reference is checked against the whole array. These arrays come from a
 reserved region of memory; one too large for what is left of it is made as
 an ordinary array and works as any other, but taking `&cells[i]` of it stops
-the program with a message saying so. This is not available yet on
-m68k and xt6502. There `&cells[i]` is refused with a message that says so.
+the program with a message saying so. On arm9 and m68k only a program that
+takes `&cells[i]` somewhere uses that region and its test in retain and
+release; any other program's arrays and counting are unchanged. This is not
+available yet on xt6502. There `&cells[i]` is refused with a message that says
+so.
 
 A strong pointer cannot hold the address of:
 

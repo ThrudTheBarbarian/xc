@@ -34,6 +34,7 @@ static BOOL gPic;       // -mpic: GOT/a5 model for base-68000 >32KB programs
 static NSUInteger gStackReserve; // -ss: the stack _start reserves, bytes (0 = 64 KB)
 static BOOL gStackCheck;         // -fbounds-check: every prologue checks its frame fits
 static BOOL gHasMain;            // this module defines main (its _start keeps the limits)
+static BOOL gClassArena;         // the program makes arrays in the class-array arena (#636)
 
 // Register homing (set per function). A homed value lives in a data register
 // and is single-written there (its frame slot is NOT mirrored — the direct-slot
@@ -200,6 +201,10 @@ static NSString* m68kSym(NSString* name)
     {
     gLabelSeq = 0;
     gHardFloat = hardFloat;
+    // ClassArena.xc is in only for a program that takes `&arr[i]` of a heap
+    // array of instances (#636): only then do retain and release test for the
+    // arena's range. As the port.
+    gClassArena = [mod referencesSymbolNamed:@"_xtc_alloc_classarray"];
     // GOT/a5 model only matters on the 68000 (68020+ has 32-bit PC-relative,
     // which is zero-relocation PIC and has no size limit).
     gPic = pic && cpu < 68020;
@@ -1017,6 +1022,24 @@ static NSString* m68kSym(NSString* name)
                   // ENSMEM (-39). As the port.
                   ".xa_fail:\n\tlea\t.xa_oom,a0\n\tmove.l\ta0,-(sp)\n\tmove.w\t#9,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n\tmove.w\t#$FFD9,-(sp)\n\tmove.w\t#$4C,-(sp)\n\ttrap\t#1\n.xa_oom:\n\t.dc.b\t$78,$63,$63,$3A,$20,$6F,$75,$74,$20,$6F,$66,$20\n\t.dc.b\t$6D,$65,$6D,$6F,$72,$79,$0D,$0A,$00\n\t.even\n\n"];
         }
+    // The class-array arena's side of the runtime (#636). As the port's
+    // emitClassArenaHelpers: __xtc_ca_owner keeps every register but a0.
+    if (gClassArena)
+        [out appendString:@"; runtime: the class-array arena (#636). An element of an array in\n; ClassArena.xc has no count of its own: retain and release count its array.\n"
+                           "\t.globl\t__xtc_ca_owner\n__xtc_ca_owner:\n\tmove.l\td0,-(sp)\n\tmove.l\td1,-(sp)\n\tmove.l\td2,-(sp)\n"
+                           "\tmove.l\td3,-(sp)\n\tmove.l\td4,-(sp)\n\tmove.l\ta1,-(sp)\n\tmove.l\ta0,-(sp)\n"
+                           "\tjsr\t_xtc_classarray_block\n\tmove.l\t(sp)+,a0\n\ttst.l\td0\n\tbeq.s\t.xco_x\n\tmove.l\td0,a0\n.xco_x:\n"
+                           "\tmove.l\t(sp)+,a1\n\tmove.l\t(sp)+,d4\n\tmove.l\t(sp)+,d3\n\tmove.l\t(sp)+,d2\n"
+                           "\tmove.l\t(sp)+,d1\n\tmove.l\t(sp)+,d0\n\trts\n"
+                           "\t.globl\t__xtc_retain_ca\n__xtc_retain_ca:\n\tjsr\t__xtc_ca_owner\n.xrc_g:\n\tmove.w\t-2(a0),d1\n\tbeq.s\t.xrc_x\n"
+                           "\tcmp.w\t#$BFFF,d1\n\tbcc.s\t.xrc_c\n\taddq.w\t#1,d1\n\tmove.w\td1,-2(a0)\n\trts\n"
+                           ".xrc_c:\n\tcmp.w\t#$C000,d1\n\tbne.s\t.xrc_x\n\tsuba.l\t-8(a0),a0\n\tbra.s\t.xrc_g\n.xrc_x:\n\trts\n"
+                           "\t.globl\t__xtc_release_ca\n__xtc_release_ca:\n\tjsr\t__xtc_ca_owner\n.xrq_g:\n\tmove.w\t-2(a0),d1\n"
+                           "\tcmp.w\t#$BFFF,d1\n\tbcc.s\t.xrq_c\n\tsubq.w\t#1,d1\n\tmove.w\td1,-2(a0)\n\tbne.s\t.xrq_x\n"
+                           "\tmove.l\ta0,-(sp)\n\tjsr\t_xtc_dealloc\n\taddq.l\t#4,sp\n\trts\n"
+                           ".xrq_c:\n\tcmp.w\t#$C000,d1\n\tbne.s\t.xrq_x\n\tsuba.l\t-8(a0),a0\n\tbra.s\t.xrq_g\n.xrq_x:\n\trts\n"
+                           "\t.globl\t__xtc_ca_malloc\n__xtc_ca_malloc:\n\tmove.l\ta2,-(sp)\n\tmove.l\t8(sp),-(sp)\n\tmove.w\t#$48,-(sp)\n"
+                           "\ttrap\t#1\n\taddq.l\t#6,sp\n\tmove.l\t(sp)+,a2\n\ttst.l\td0\n\tbgt.s\t.xcm_x\n\tmoveq\t#0,d0\n.xcm_x:\n\trts\n\n"];
     BOOL usesWeak = used(@"__xtc_weak_register") || used(@"__xtc_weak_unregister");
     // Forward headers (#636), before _xtc_dealloc so a release through one
     // brings it in; the walk too for a weak registration. As the port.
@@ -1047,8 +1070,16 @@ static NSString* m68kSym(NSString* name)
                   "\tmove.l\t-8(a6),-(sp)\n\tmove.l\t8(a6),a0\n\tmove.l\t-10(a0),a1\n\tjsr\t(a1)\n\taddq.l\t#4,sp\n" // dealloc(eltptr)
                   "\tmove.w\t-4(a6),d0\n\text.l\td0\n\tadd.l\td0,-8(a6)\n"                                           // eltptr += elemSize
                   "\tsubq.w\t#1,-2(a6)\n\tbra.s\t.xd_loop\n"
-                  ".xd_free:\n\tmove.l\t8(a6),d0\n\tsub.l\t#14,d0\n" // base = obj-14
-                  "\tmove.l\td0,-(sp)\n\tmove.w\t#$49,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n\tunlk\ta6\n\trts\n\n"];
+                  ".xd_free:\n\tmove.l\t8(a6),d0\n\tsub.l\t#14,d0\n"]; // base = obj-14
+        // An array in the class-array arena (#636) goes back to it, not to
+        // GEMDOS. As the port.
+        if (gClassArena)
+            [out appendString:@"\tmove.l\td0,-(sp)\n\tjsr\t_xtc_classarray_free\n\taddq.l\t#4,sp\n\ttst.b\td0\n\tbne.s\t.xd_out\n"
+                               "\tmove.l\t8(a6),d0\n\tsub.l\t#14,d0\n"];
+        [out appendString:@"\tmove.l\td0,-(sp)\n\tmove.w\t#$49,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n"];
+        if (gClassArena)
+            [out appendString:@".xd_out:\n"];
+        [out appendString:@"\tunlk\ta6\n\trts\n\n"];
         }
 
     // bank(type, idx) -> _xtc_bank: the Atari ST has flat memory and no
@@ -1108,7 +1139,12 @@ static NSString* m68kSym(NSString* name)
                   "\t.globl\t__xtc_weak_register\n__xtc_weak_register:\n"                  // d0 = slot, d1 = obj
                   "\tmove.l\td1,-(sp)\n\tjsr\t__xtc_weak_unregister\n\tmove.l\t(sp)+,d1\n" // drop any prior link
                   "\ttst.l\td1\n\tbeq.s\t.wkr_x\n"                                         // null obj -> nothing to track
-                  "\tmove.l\td1,a0\n\tjsr\t__xtc_fwd_walk\n\tmove.l\ta0,d1\n"                // an inner instance: its owner (#636)
+                  "\tmove.l\td1,a0\n"];
+        // An element of an array in the class-array arena registers on its
+        // array's (#636), found first: an element has no header. As the port.
+        if (gClassArena)
+            [out appendString:@"\tjsr\t__xtc_ca_owner\n"];
+        [out appendString:@"\tjsr\t__xtc_fwd_walk\n\tmove.l\ta0,d1\n"                // an inner instance: its owner (#636)
                   "\tmove.l\td0,a0\n"                                                      // a0 = slot
                   "\tmove.l\td1,a1\n\tlea\t-6(a1),a1\n"                                    // a1 = &obj.weak_head
                   "\tmove.l\t(a1),d1\n"                                                    // d1 = nx = *head
@@ -3962,6 +3998,10 @@ static NSString* m68kRefusePredicate(int p, NSString* dflt)
         [self loadOperand:insn.operands[0] intoReg:@"a0" slots:slots into:out];
         [out appendString:@"\tmove.l\ta0,d0\n\tcmp.l\t#$10000,d0\n"];
         [out appendFormat:@"\tbcs\t.Lrt%d\n", n];
+        // A pointer inside the class-array arena's range (#636) goes out of
+        // line to count its array. As the port.
+        if (gClassArena)
+            [out appendFormat:@"\tsub.l\t_xtc_ca_lo,d0\n\tcmp.l\t_xtc_ca_span,d0\n\tbcc.s\t.Lrtg%d\n\tjsr\t__xtc_retain_ca\n\tbra\t.Lrt%d\n", n, n];
         // Zero means "already dying" — see the arm64 back end. Retaining an
         // object whose dealloc is running relaunches dealloc (bug 038).
         // A count of exactly $C000 forwards to an owner (#636), the distance
@@ -3986,6 +4026,9 @@ static NSString* m68kRefusePredicate(int p, NSString* dflt)
         [self loadOperand:insn.operands[0] intoReg:@"a0" slots:slots into:out];
         [out appendString:@"\tmove.l\ta0,d0\n\tcmp.l\t#$10000,d0\n"];
         [out appendFormat:@"\tbcs\t.Lrl%d\n", n];
+        // The class-array arena's range (#636), as retain. As the port.
+        if (gClassArena)
+            [out appendFormat:@"\tsub.l\t_xtc_ca_lo,d0\n\tcmp.l\t_xtc_ca_span,d0\n\tbcc.s\t.Lrlg%d\n\tjsr\t__xtc_release_ca\n\tbra\t.Lrl%d\n", n, n];
         // A saturated count ($FFFF) is left alone: once retain stopped
         // counting, the true number of references is unknown, so the object
         // is leaked rather than freed while it may still be in use (bug 261).

@@ -48,6 +48,7 @@
     NSSet<NSString*>* _seenLibs;       // every library the preprocessor saw imported (#786), or nil
     BOOL _parAutoImport;               // --par-style=auto wraps a loop in a program without Par.xc: import it
     BOOL _tensorImport;                // the unit uses a tensor type: TensorStorage.xc is imported
+    BOOL _classArenaImport;            // m68k: the unit takes `&arr[i]`, so ClassArena.xc is imported (#636)
     BOOL _parMatmul;                   // a grid block may be a matrix product: PAR_MATMUL is 1
     NSArray<NSString*>* _tensorKernels;  // the kernels of its tensor expressions (signatures), sema's ask
     NSArray<NSString*>* _stdlibDirs;   // the preprocessor's standard-library directories
@@ -1379,6 +1380,7 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     _atFmtUsed = NO;
     _packRoutines = 0;
     _tensorImport = NO;
+    _classArenaImport = NO;
     _tensorKernels = nil;
     _parMatmul = NO;
     return [self frontendPassForFile:inputFile];
@@ -1506,7 +1508,7 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
         pp.tailImport = [XTPreprocessor packTailImport:_packRoutines];
     // The class-array arena of the rows whose retain and release are runtime
     // calls (#636). As the port.
-    if ([_options.effectiveTarget.name isEqualToString:@"wasm32-web"])
+    if (_classArenaImport)
         pp.autoImport = pp.autoImport.length ? [pp.autoImport stringByAppendingString:@";ClassArena.xc"] : @"ClassArena.xc";
     // Checked subscripts take their checks from Checked.xc: everywhere under
     // -fbounds-check=light, and under -fbounds-check wherever the row has no
@@ -2379,7 +2381,8 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     {
     XTTarget* cr = [_options effectiveTarget];
     BOOL cap = cr && [@[ @"arm64-macos", @"arm64-ios", @"arm64-ios-sim", @"arm64-android", @"arm64-linux", @"x86_64-linux", @"x86_64-linux-musl", @"x86_64-windows", @"wasm32-web" ] containsObject:cr.name]
-               || ([cr.name isEqualToString:@"armv7-xtos"] && !_options.noClassArena);
+               || ([cr.name isEqualToString:@"armv7-xtos"] && !_options.noClassArena)
+               || [cr.name isEqualToString:@"m68k-tos"] || [cr.name isEqualToString:@"m68030-tos"];
     sema.classArrayPointers = cap;
     [XTIRLowering setClassArrayPointers:cap];
     }
@@ -2457,6 +2460,12 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     // On a row whose arena costs its retain and release (#636: arm9), a unit
     // takes the arena only where it may be pointed into: it takes `&arr[i]`,
     // or it is part of a bigger image (no main, -c, a library). As the port.
+    // On the ST, whose programs are whole, exactly when ClassArena.xc is in.
+    // ...and wasm32, which imports ClassArena.xc on the same rule (#1341).
+    BOOL atari = [[_options effectiveTarget].name isEqualToString:@"m68k-tos"] || [[_options effectiveTarget].name isEqualToString:@"m68030-tos"]
+                 || [[_options effectiveTarget].name isEqualToString:@"wasm32-web"];
+    if (sema.classArrayPointers && atari)
+        [XTIRLowering setClassArrayPointers:_classArenaImport];
     if (sema.classArrayPointers && [[_options effectiveTarget].name isEqualToString:@"armv7-xtos"])
         {
         BOOL hasMain = NO;
@@ -2479,8 +2488,13 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     // Tensor expressions: sema read each as a tree; the parse writes their
     // kernels in the next pass.
     NSArray<NSString*>* wantKernels = [XTCompilerDriver tensorKernels:_tensorKernels with:[sema tensorKernelRequests]];
-    if (wantNames || wantAt || wantPack || wantKernels)
+    // The ST's class-array arena (#636): a program that takes `&arr[i]` of a
+    // heap array of instances imports ClassArena.xc, so one without is
+    // unchanged. As the port.
+    BOOL wantArena = atari && sema.takesClassElemAddr && !_classArenaImport;
+    if (wantNames || wantAt || wantPack || wantKernels || wantArena)
         {
+        _classArenaImport = _classArenaImport || wantArena;
         _classNamesUsed = _classNamesUsed || wantNames;
         _atFmtUsed = _atFmtUsed || wantAt;
         _packRoutines = _packRoutines | wantPack;
