@@ -1,4 +1,4 @@
-//xtc-na: arm9,m68k,xt6502,wasm32,win64 — pointers into a heap array of instances are arm64 and x86-64 Linux only so far
+//xtc-na: arm9,m68k,xt6502 — pointers into a heap array of instances are not on the 32-bit native targets yet
 // class_array_element_ptr.xc — a strong pointer to an element of a heap
 // array of instances keeps the whole array alive (#636): the runtime finds
 // the array from the element's address, and counts that. Element 0 is the

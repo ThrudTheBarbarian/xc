@@ -256,6 +256,7 @@ static NSMutableArray<NSString *> *sFnTableOrder;
 static NSMutableDictionary<NSString *, NSString *> *sIndirectTypes;
 static BOOL sNeedsARC, sNeedsAlloc, sNeedsHeapInfo;
 static BOOL sNeedsFwd;   // the program calls the forward-header runtime (#636)
+static BOOL sNeedsCa;    // the program holds the class-array arena (ClassArena.xc, #636)
 // ── emit-lib state ─────────────────────────────────────────────────────────
 // The single relative data image (segment offset = global.get $__memory_base;
 // every sSymAddr/sConstAddr value is an offset INTO it), the reloc word list
@@ -369,6 +370,7 @@ static NSString *watStringLit(NSData *bytes) {
     sNewSuffixes = [NSMutableSet set];
     sNeedsARC = sNeedsAlloc = sNeedsHeapInfo = NO;
     sNeedsFwd = NO;
+    sNeedsCa = NO;
     sLibImage = sEmitLib ? [NSMutableData data] : nil;
     sLibRelocs = sEmitLib ? [NSMutableArray array] : nil;
     sAddrGetters = sEmitLib ? [NSMutableArray array] : nil;
@@ -428,6 +430,9 @@ static NSString *watStringLit(NSData *bytes) {
         }
     }
     if (needsCount) [sNewSuffixes addObject:@"__count__"];   // marker, emitted below
+    // The class-array arena (#636), where the program kept it. As the port.
+    for (XTIRFunction *fn in mod.functions)
+        if ([fn.name isEqualToString:@"_xtc_classarray_block"]) sNeedsCa = YES;
     sNeedsWeakReg = sNeedsWeakUnreg = NO;
     sNeedsItab = NO;
     for (XTIRFunction *fn in mod.functions) {
@@ -2554,13 +2559,24 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     return sNeedsFwd ? @"    local.get $p\n    call $_xtc_fwd_owner\n    local.set $p\n" : @"";
 }
 
+// An element of an array of instances counts its array (#636): the arena says
+// which, or 0 for any other pointer. As the port.
++ (NSString *)caLocal {
+    return sNeedsCa ? @"    (local $ca i32)\n" : @"";
+}
++ (NSString *)caWalk:(NSString *)v {
+    return sNeedsCa ? [NSString stringWithFormat:@"    local.get $%@\n    call $_xtc_classarray_block\n    local.tee $ca\n"
+                                                  "    if\n      local.get $ca\n      local.set $%@\n    end\n", v, v] : @"";
+}
+
 + (NSString *)atomicRetain {
     return [NSString stringWithFormat:@""
     "\n  (func $__xtc_retain (param $p i32)\n"
     "    (local $rc i32)\n"
+    "%@"
     "    local.get $p\n    global.get $__heap_base\n    i32.lt_u\n"
     "    if\n      return\n    end\n"
-    "%@"
+    "%@%@"
     "    loop $again\n"
     "      local.get $p\n      i32.const 4\n      i32.sub\n      i32.atomic.load\n"
     "      local.tee $rc\n      i32.eqz\n"
@@ -2568,16 +2584,17 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     "      local.get $p\n      i32.const 4\n      i32.sub\n"
     "      local.get $rc\n      local.get $rc\n      i32.const 1\n      i32.add\n"
     "      i32.atomic.rmw.cmpxchg\n      local.get $rc\n      i32.ne\n      br_if $again\n"
-    "    end\n  )\n", [self fwdWalk]];
+    "    end\n  )\n", [self caLocal], [self caWalk:@"p"], [self fwdWalk]];
 }
 
 + (NSString *)atomicRelease {
     return [NSString stringWithFormat:@""
     "\n  (func $__xtc_release (param $p i32)\n"
     "    (local $rc i32)\n"
+    "%@"
     "    local.get $p\n    global.get $__heap_base\n    i32.lt_u\n"
     "    if\n      return\n    end\n"
-    "%@"
+    "%@%@"
     "    loop $again\n"
     "      local.get $p\n      i32.const 4\n      i32.sub\n      i32.atomic.load\n"
     "      local.tee $rc\n      i32.eqz\n"
@@ -2587,7 +2604,7 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     "      i32.atomic.rmw.cmpxchg\n      local.get $rc\n      i32.ne\n      br_if $again\n"
     "    end\n"
     "    local.get $rc\n    i32.const 1\n    i32.eq\n"
-    "    if\n      local.get $p\n      call $_xtc_dealloc\n    end\n  )\n", [self fwdWalk]];
+    "    if\n      local.get $p\n      call $_xtc_dealloc\n    end\n  )\n", [self caLocal], [self caWalk:@"p"], [self fwdWalk]];
 }
 
 + (void)emitRuntimeInto:(NSMutableString *)out {
@@ -2753,6 +2770,7 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
         "    local.set $sum\n"
         "    local.get $cur\n    i32.load offset=4\n    local.set $cur\n"
         "    br $walk\n    end\n    end\n"
+        "%@"
         "    local.get $sum\n  )\n"
         "  (func $_xtc_heap_largest%@ (result i32)\n"
         "    (local $cur i32) (local $max i32)\n"
@@ -2765,9 +2783,12 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
         "    if\n      local.get $cur\n      i32.load\n      local.set $max\n    end\n"
         "    local.get $cur\n    i32.load offset=4\n    local.set $cur\n"
         "    br $walk\n    end\n    end\n"
+        "%@"
         "    local.get $max\n  )\n",
         X(@"_xtc_heap_total_bytes"),
-        X(@"_xtc_heap_free_bytes"), X(@"_xtc_heap_largest")];
+        // An arena holding no array could be given back (#636): free. As the port.
+        X(@"_xtc_heap_free_bytes"), sNeedsCa ? @"    local.get $sum\n    i32.const 0\n    call $_xtc_ca_idle_bytes\n    i32.add\n    local.set $sum\n" : @"",
+        X(@"_xtc_heap_largest"), sNeedsCa ? @"    i32.const 1\n    call $_xtc_ca_idle_bytes\n    local.tee $cur\n    local.get $max\n    i32.gt_u\n    if\n      local.get $cur\n      local.set $max\n    end\n" : @""];
     }
 
     // Forward headers (#636): an instance held inside another, or an element
@@ -2813,22 +2834,24 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     [out appendFormat:@""
     "  (func $__xtc_retain%@ (param $p i32)\n"
     "    (local $rc i32)\n"
+    "%@"
     "    local.get $p\n    global.get $__heap_base\n    i32.lt_u\n"
     "    if\n      return\n    end\n"                                  // null / data / stack
-    "%@"                                                                // an inner instance: its owner (#636)
+    "%@%@"                                                              // an element: its array; an inner instance: its owner (#636)
     "    local.get $p\n    i32.const 4\n    i32.sub\n    i32.load\n"
     "    local.tee $rc\n    i32.eqz\n"
     "    if\n      return\n    end\n"                                  // 0 = dying (bug 038)
     "    local.get $p\n    i32.const 4\n    i32.sub\n"
     "    local.get $rc\n    i32.const 1\n    i32.add\n    i32.store\n  )\n",
-    X(@"__xtc_retain"), [self fwdWalk]];
+    X(@"__xtc_retain"), [self caLocal], [self caWalk:@"p"], [self fwdWalk]];
 
     [out appendFormat:@""
     "  (func $__xtc_release%@ (param $p i32)\n"
     "    (local $rc i32)\n"
+    "%@"
     "    local.get $p\n    global.get $__heap_base\n    i32.lt_u\n"
     "    if\n      return\n    end\n"
-    "%@"
+    "%@%@"
     "    local.get $p\n    i32.const 4\n    i32.sub\n    i32.load\n"
     "    local.tee $rc\n    i32.eqz\n"
     "    if\n      return\n    end\n"
@@ -2837,7 +2860,7 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     "    local.get $rc\n    i32.const 1\n    i32.eq\n"
     "    if\n"
     "      local.get $p\n      call $_xtc_dealloc\n"
-    "    end\n  )\n", X(@"__xtc_release"), [self fwdWalk]];
+    "    end\n  )\n", X(@"__xtc_release"), [self caLocal], [self caWalk:@"p"], [self fwdWalk]];
 
     // Weak references — the intrusive chain (weak-refs-intrusive.md): the
     // head lives in the header (base+28 = payload−12), a slot's two hidden
@@ -2864,9 +2887,10 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     [out appendFormat:@""
     "  (func $_xtc_weak_register%@ (param $s i32) (param $o i32)\n"
     "    (local $nx i32)\n"
+    "%@"
     "    local.get $s\n    call $_xtc_weak_unregister\n"
     "    local.get $o\n    i32.eqz\n    if\n      return\n    end\n"
-    "%@"
+    "%@%@"
     "    local.get $o\n    global.get $__heap_base\n    i32.lt_u\n    if\n      return\n    end\n"
     "    local.get $o\n    i32.const 40\n    i32.sub\n    i32.load\n"
     "    i32.const 1481920322\n    i32.ne\n    if\n      return\n    end\n"
@@ -2880,8 +2904,10 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     "      local.get $s\n      i32.const 4\n      i32.sub\n      i32.store\n"
     "    end\n"
     "    local.get $o\n    i32.const 12\n    i32.sub\n    local.get $s\n    i32.store\n  )\n",
-    X(@"_xtc_weak_register"),
-    // An inner instance (#636) registers on its owner's list.
+    X(@"_xtc_weak_register"), [self caLocal],
+    // An element (#636) registers on its array's list, and an inner instance
+    // on its owner's.
+    [self caWalk:@"o"],
     sNeedsFwd ? @"    local.get $o\n    call $_xtc_fwd_owner\n    local.set $o\n" : @""];
     [out appendString:@""
     "  (func $_xtc_weak_load (param $s i32) (result i32)\n"
@@ -2925,8 +2951,11 @@ static NSString *opPrefix(XTIRType *t) { return wasmValType(t); }
     "      local.get $q\n      local.get $stride\n      i32.add\n      local.set $q\n"
     "      local.get $i\n      i32.const 1\n      i32.add\n      local.set $i\n"
     "      br $each\n      end\n      end\n"
-    "    end\n"
-    "    local.get $base\n    call $_xtc_free\n  )\n", X(@"_xtc_dealloc"), deallocTy];
+    "    end\n", X(@"_xtc_dealloc"), deallocTy];
+    // An arena block goes back to the arena (#636). As the port.
+    if (sNeedsCa)
+        [out appendString:@"    local.get $base\n    call $_xtc_classarray_free\n    if\n      return\n    end\n"];
+    [out appendString:@"    local.get $base\n    call $_xtc_free\n  )\n"];
 
     // Primitive-array allocators — _xtc_new_<T>(n) → _xtc_alloc(n, width, 0) —
     // and the per-CLASS allocators: _xtc_new_<C>(count, stride) →

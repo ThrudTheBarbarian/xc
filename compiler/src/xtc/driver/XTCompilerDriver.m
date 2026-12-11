@@ -1504,6 +1504,10 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
         pp.autoImport = [pp.autoImport stringByAppendingString:@";TensorPar.xc"];
     if (_packRoutines)
         pp.tailImport = [XTPreprocessor packTailImport:_packRoutines];
+    // The class-array arena of the rows whose retain and release are runtime
+    // calls (#636). As the port.
+    if ([_options.effectiveTarget.name isEqualToString:@"wasm32-web"])
+        pp.autoImport = pp.autoImport.length ? [pp.autoImport stringByAppendingString:@";ClassArena.xc"] : @"ClassArena.xc";
     // Checked subscripts take their checks from Checked.xc: everywhere under
     // -fbounds-check=light, and under -fbounds-check wherever the row has no
     // checked runtime (macOS and iOS link rt-checked's backtracing reporter).
@@ -2374,7 +2378,7 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     // classArrayPointersOf.
     {
     XTTarget* cr = [_options effectiveTarget];
-    BOOL cap = cr && [@[ @"arm64-macos", @"arm64-ios", @"arm64-ios-sim", @"arm64-android", @"arm64-linux", @"x86_64-linux", @"x86_64-linux-musl", @"x86_64-windows" ] containsObject:cr.name];
+    BOOL cap = cr && [@[ @"arm64-macos", @"arm64-ios", @"arm64-ios-sim", @"arm64-android", @"arm64-linux", @"x86_64-linux", @"x86_64-linux-musl", @"x86_64-windows", @"wasm32-web" ] containsObject:cr.name];
     sema.classArrayPointers = cap;
     [XTIRLowering setClassArrayPointers:cap];
     }

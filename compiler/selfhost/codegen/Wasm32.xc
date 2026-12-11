@@ -881,6 +881,7 @@ class Wasm32
     bool      _needsAlloc;
     bool      _needsHeapInfo;
     bool      _needsFwd;      // the program calls the forward-header runtime (#636)
+    bool      _needsCa;       // the program holds the class-array arena (ClassArena.xc, #636)
     Array*    _newSuffixes;     // String@, deduped
     u32       _optLevel;        // 0 = dispatch loop; 1+ = structured CFG
     bool      _tailCalls;       // -x-wasm32,return-call
@@ -1394,6 +1395,7 @@ class Wasm32
         _needsAlloc = false;
         _needsHeapInfo = false;
         _needsFwd = false;
+        _needsCa = false;
         _libImage = new Array();
         _libRelocAddr = new Array();
         _libRelocIsFn = new Array();
@@ -1623,6 +1625,13 @@ class Wasm32
             }
         }
         if (needsCount) addSuffix(String.withCString("__count__"));
+        // The class-array arena (#636), where the program kept it (a program
+        // with no array of instances lets it go): retain, release and weak
+        // references of an element go to its array, and dealloc frees an
+        // arena block back to it.
+        for (u32 i = (u32)0; i < mod.funcs().count(); i = i + (u32)1)
+            if (((IRFunc*)mod.funcs().get(i)).name().equals(String.withCString("_xtc_classarray_block")))
+                _needsCa = true;
         _needsWeakReg = false;
         _needsWeakUnreg = false;
         _needsItab = false;
@@ -4518,14 +4527,29 @@ class Wasm32
         return String.withCString("    local.get $p\n    call $_xtc_fwd_owner\n    local.set $p\n");
     }
 
+    // An element of an array of instances counts its array (#636): the arena
+    // says which, or 0 for any other pointer.
+    String* caLocal(void)
+    {
+        if (!_needsCa) return String.withCString("");
+        return String.withCString("    (local $ca i32)\n");
+    }
+    String* caWalk(String* v)
+    {
+        if (!_needsCa) return String.withCString("");
+        return String.withFormat("    local.get $%s\n    call $_xtc_classarray_block\n    local.tee $ca\n"
+                                 "    if\n      local.get $ca\n      local.set $%s\n    end\n", v.cString(), v.cString());
+    }
+
     String* atomicRetain(void)
     {
         return String.withFormat(""
             "\n  (func $__xtc_retain (param $p i32)\n"
             "    (local $rc i32)\n"
+            "%s"
             "    local.get $p\n    global.get $__heap_base\n    i32.lt_u\n"
             "    if\n      return\n    end\n"
-            "%s"
+            "%s%s"
             "    loop $again\n"
             "      local.get $p\n      i32.const 4\n      i32.sub\n      i32.atomic.load\n"
             "      local.tee $rc\n      i32.eqz\n"
@@ -4534,7 +4558,7 @@ class Wasm32
             "      local.get $rc\n      local.get $rc\n      i32.const 1\n      i32.add\n"
             "      i32.atomic.rmw.cmpxchg\n      local.get $rc\n      i32.ne\n      br_if $again\n"
             "    end\n  )\n",
-            fwdWalk().cString());
+            caLocal().cString(), caWalk(String.withCString("p")).cString(), fwdWalk().cString());
     }
 
     String* atomicRelease(void)
@@ -4542,9 +4566,10 @@ class Wasm32
         return String.withFormat(""
             "\n  (func $__xtc_release (param $p i32)\n"
             "    (local $rc i32)\n"
+            "%s"
             "    local.get $p\n    global.get $__heap_base\n    i32.lt_u\n"
             "    if\n      return\n    end\n"
-            "%s"
+            "%s%s"
             "    loop $again\n"
             "      local.get $p\n      i32.const 4\n      i32.sub\n      i32.atomic.load\n"
             "      local.tee $rc\n      i32.eqz\n"
@@ -4555,7 +4580,7 @@ class Wasm32
             "    end\n"
             "    local.get $rc\n    i32.const 1\n    i32.eq\n"
             "    if\n      local.get $p\n      call $_xtc_dealloc\n    end\n  )\n",
-            fwdWalk().cString());
+            caLocal().cString(), caWalk(String.withCString("p")).cString(), fwdWalk().cString());
     }
 
     void emitRuntime(String* out)
@@ -4707,6 +4732,7 @@ class Wasm32
             "    local.set $sum\n"
             "    local.get $cur\n    i32.load offset=4\n    local.set $cur\n"
             "    br $walk\n    end\n    end\n"
+            "%s"
             "    local.get $sum\n  )\n"
             "  (func $_xtc_heap_largest%s (result i32)\n"
             "    (local $cur i32) (local $max i32)\n"
@@ -4719,10 +4745,14 @@ class Wasm32
             "    if\n      local.get $cur\n      i32.load\n      local.set $max\n    end\n"
             "    local.get $cur\n    i32.load offset=4\n    local.set $cur\n"
             "    br $walk\n    end\n    end\n"
+            "%s"
             "    local.get $max\n  )\n",
             rtExp(String.withCString("_xtc_heap_total_bytes")).cString(),
             rtExp(String.withCString("_xtc_heap_free_bytes")).cString(),
-            rtExp(String.withCString("_xtc_heap_largest")).cString());
+            // An arena holding no array could be given back (#636): free.
+            _needsCa ? "    local.get $sum\n    i32.const 0\n    call $_xtc_ca_idle_bytes\n    i32.add\n    local.set $sum\n" : "",
+            rtExp(String.withCString("_xtc_heap_largest")).cString(),
+            _needsCa ? "    i32.const 1\n    call $_xtc_ca_idle_bytes\n    local.tee $cur\n    local.get $max\n    i32.gt_u\n    if\n      local.get $cur\n      local.set $max\n    end\n" : "");
         }
 
         // Forward headers (#636): an instance held inside another, or an
@@ -4772,22 +4802,24 @@ class Wasm32
         out.appendFormat(
         "  (func $__xtc_retain%s (param $p i32)\n"
         "    (local $rc i32)\n"
+        "%s"
         "    local.get $p\n    global.get $__heap_base\n    i32.lt_u\n"
         "    if\n      return\n    end\n"
-        "%s"
+        "%s%s"
         "    local.get $p\n    i32.const 4\n    i32.sub\n    i32.load\n"
         "    local.tee $rc\n    i32.eqz\n"
         "    if\n      return\n    end\n"
         "    local.get $p\n    i32.const 4\n    i32.sub\n"
         "    local.get $rc\n    i32.const 1\n    i32.add\n    i32.store\n  )\n",
-        rtExp(String.withCString("__xtc_retain")).cString(), fwdWalk().cString());
+        rtExp(String.withCString("__xtc_retain")).cString(), caLocal().cString(), caWalk(String.withCString("p")).cString(), fwdWalk().cString());
 
         out.appendFormat(
         "  (func $__xtc_release%s (param $p i32)\n"
         "    (local $rc i32)\n"
+        "%s"
         "    local.get $p\n    global.get $__heap_base\n    i32.lt_u\n"
         "    if\n      return\n    end\n"
-        "%s"
+        "%s%s"
         "    local.get $p\n    i32.const 4\n    i32.sub\n    i32.load\n"
         "    local.tee $rc\n    i32.eqz\n"
         "    if\n      return\n    end\n"
@@ -4797,7 +4829,7 @@ class Wasm32
         "    if\n"
         "      local.get $p\n      call $_xtc_dealloc\n"
         "    end\n  )\n",
-        rtExp(String.withCString("__xtc_release")).cString(), fwdWalk().cString());
+        rtExp(String.withCString("__xtc_release")).cString(), caLocal().cString(), caWalk(String.withCString("p")).cString(), fwdWalk().cString());
 
         out.appendFormat(
         "  (func $_xtc_weak_unregister%s (param $s i32)\n"
@@ -4816,9 +4848,10 @@ class Wasm32
         out.appendFormat(
         "  (func $_xtc_weak_register%s (param $s i32) (param $o i32)\n"
         "    (local $nx i32)\n"
+        "%s"
         "    local.get $s\n    call $_xtc_weak_unregister\n"
         "    local.get $o\n    i32.eqz\n    if\n      return\n    end\n"
-        "%s"
+        "%s%s"
         "    local.get $o\n    global.get $__heap_base\n    i32.lt_u\n    if\n      return\n    end\n"
         "    local.get $o\n    i32.const 40\n    i32.sub\n    i32.load\n"
         "    i32.const 1481920322\n    i32.ne\n    if\n      return\n    end\n"
@@ -4832,8 +4865,10 @@ class Wasm32
         "      local.get $s\n      i32.const 4\n      i32.sub\n      i32.store\n"
         "    end\n"
         "    local.get $o\n    i32.const 12\n    i32.sub\n    local.get $s\n    i32.store\n  )\n",
-        rtExp(String.withCString("_xtc_weak_register")).cString(),
-        // An inner instance (#636) registers on its owner's list.
+        rtExp(String.withCString("_xtc_weak_register")).cString(), caLocal().cString(),
+        // An element (#636) registers on its array's list, and an inner
+        // instance on its owner's.
+        caWalk(String.withCString("o")).cString(),
         _needsFwd ? "    local.get $o\n    call $_xtc_fwd_owner\n    local.set $o\n" : "");
         out.appendCString(
         "  (func $_xtc_weak_load (param $s i32) (result i32)\n"
@@ -4876,7 +4911,11 @@ class Wasm32
         "      local.get $q\n      local.get $stride\n      i32.add\n      local.set $q\n"
         "      local.get $i\n      i32.const 1\n      i32.add\n      local.set $i\n"
         "      br $each\n      end\n      end\n"
-        "    end\n"
+        "    end\n");
+        // An arena block goes back to the arena (#636).
+        if (_needsCa)
+            out.appendCString("    local.get $base\n    call $_xtc_classarray_free\n    if\n      return\n    end\n");
+        out.appendCString(
         "    local.get $base\n    call $_xtc_free\n  )\n");
 
         if (hasSuffix(String.withCString("__count__"))) {

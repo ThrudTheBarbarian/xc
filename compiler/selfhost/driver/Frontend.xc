@@ -2454,7 +2454,8 @@ TargetRow* layoutRow(FeOptions* o)
 // Does the target keep arrays of instances in the class-array arena, so
 // `&arr[i]` can be held (#636 3b)? The rows whose runtime has it: arm64
 // macOS, iOS, Android and Linux (tagged pointers), and x86-64 Linux, glibc or
-// -static musl, and Windows (a low arena). Not yet the 32-bit targets. A
+// -static musl, and Windows (a low arena), and wasm32 (ClassArena.xc). Not
+// yet arm9, m68k or xt6502. A
 // checked build's checks find an element's array through the arena too.
 bool classArrayPointersOf(FeOptions* o)
     {
@@ -2464,7 +2465,8 @@ bool classArrayPointersOf(FeOptions* o)
     return n.equals(String.withCString("arm64-macos")) || n.equals(String.withCString("arm64-ios"))
            || n.equals(String.withCString("arm64-ios-sim")) || n.equals(String.withCString("arm64-android"))
            || n.equals(String.withCString("arm64-linux")) || n.equals(String.withCString("x86_64-linux"))
-           || n.equals(String.withCString("x86_64-linux-musl")) || n.equals(String.withCString("x86_64-windows"));
+           || n.equals(String.withCString("x86_64-linux-musl")) || n.equals(String.withCString("x86_64-windows"))
+           || n.equals(String.withCString("wasm32-web"));
     }
 
 u32 pointerWidthOf(FeOptions* o)
@@ -2990,6 +2992,10 @@ Preprocessor* buildPP(FeOptions* o)
         pp.addAutoImport(String.withCString("TensorPar.xc"));
     if (o.packRoutines() != (u32)0)
         pp.setTailImport(Preprocessor.packTailImport(o.packRoutines()));
+    // The class-array arena of the rows whose retain and release are runtime
+    // calls (#636): an element of an array of instances finds its array there.
+    if (o.targetRow() != (TargetRow*)0 && o.targetRow().name().equals(String.withCString("wasm32-web")))
+        pp.addAutoImport(String.withCString("ClassArena.xc"));
     // Checked subscripts take their checks from Checked.xc: everywhere under
     // -fbounds-check=light, and under -fbounds-check wherever the row has no
     // checked runtime (macOS and iOS link rt-checked's backtracing reporter).
