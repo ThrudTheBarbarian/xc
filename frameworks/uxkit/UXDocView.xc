@@ -1,0 +1,241 @@
+// UXDocView.xc — a document of rich text with live parts (UXDoc), shown and edited: each text block a
+// native text view sized to its text, each part its kind's view in its box, each image drawn to fit.
+// The blocks stand one under another at the view's width, and the view is as tall as they are, so it
+// goes in a scroll view (or a window that scrolls) and the document scrolls as a whole.
+//
+//     UXDocView* dv = new UXDocView();
+//     scroller.setDocumentView(dv);            // or any parent, at the reader's width
+//     dv.setDoc(UXDoc.fromHTML(html, store), false);  // the reader; true: compose
+//     ... dv.doc() is the document, its text as the views hold it (call before toHTML) ...
+//
+// A part whose type no kind knows shows the picture it was sent with.  Editing (setDoc(..., true))
+// lets the text blocks be typed in; inserting, moving and removing parts at the caret come with it.
+#import "UXParts.xc"
+#import "UXTextView.xc"
+#import "UXPng.xc"
+#import "UXJpeg.xc"
+
+#define UX_DOC_GAP 8 // between blocks
+
+// What a document view tells its app: the document changed (typing, a part edited), or its height did.
+protocol UXDocViewDelegate
+    {
+    optional void docDidChange(UXDocView* v);
+    optional void docHeightDidChange(UXDocView* v, i32 height);
+    }
+
+// A picture, drawn to fit its box keeping its aspect (an image block, or a part shown as its picture).
+class UXDocPicture : UXView
+    {
+    UXImage* image;
+    void drawRect(UXGraphics* g, UXRect d)
+        {
+        if (image == (UXImage*)0 || image.w <= (i32)0 || image.h <= (i32)0)
+            {
+            g.fillRectRGB(self.bounds(), (i32)238, (i32)238, (i32)238);
+            return;
+            }
+        UXRect b = self.bounds();
+        i32 w = (i32)b.w;
+        i32 h = image.h * w / image.w;
+        if (h > (i32)b.h)
+            {
+            h = (i32)b.h;
+            w = image.w * h / image.h;
+            }
+        g.drawPixels((u8*)image.px, image.w, image.h, (i32)UXPIX_ARGB32, UXGeom.make((i16)0, (i16)0, (i16)image.w, (i16)image.h),
+                     UXGeom.make(b.x, b.y, (i16)w, (i16)h), (i32)255);
+        }
+    static UXImage* decode(Data* d, String* type)
+        {
+        if (d == (Data*)0 || d.length() < (u32)8)
+            {
+            return (UXImage*)0;
+            }
+        u8* b = d.bytes();
+        if (b[0] == (u8)$FF && b[1] == (u8)$D8) // JPEG's start of image
+            {
+            return UXJpeg.decode(b, (i32)d.length());
+            }
+        return UXPng.decode(b, (i32)d.length());
+        }
+    }
+
+class UXDocView : UXView<UXTextViewDelegate>
+    {
+    UXDoc* document;
+    bool editing;
+    Array<UXView>* blockViews;     // one per block, in order
+    weak : UXDocViewDelegate* delegate;
+    i32 laidHeight;
+    i32 laidWidth;
+    void init(void)
+        {
+        super.init();
+        blockViews = new Array();
+        laidHeight = (i32)0;
+        laidWidth = (i32)0;
+        }
+
+    // Show doc: the reader (editable false) or compose (true).  The views are made now; the layout
+    // follows at the view's width.
+    void setDoc(UXDoc* doc, bool editable)
+        {
+        for (u32 i = (u32)0; i < blockViews.count(); i = i + (u32)1)
+            {
+            ((UXView*)blockViews.get(i)).removeFromSuperview();
+            }
+        blockViews = new Array();
+        document = doc;
+        editing = editable;
+        if (doc == (UXDoc*)0)
+            {
+            self.relayout();
+            return;
+            }
+        doc.makeViews(editable);
+        for (u32 i = (u32)0; i < doc.count(); i = i + (u32)1)
+            {
+            self.addBlockView(doc.blockAt(i), (u32)blockViews.count());
+            }
+        self.relayout();
+        }
+    void addBlockView(UXDocBlock* b, u32 at)
+        {
+        UXView* v = (UXView*)0;
+        UXRect f = UXGeom.make((i16)0, (i16)0, (i16)(laidWidth > (i32)0 ? laidWidth : (i32)self.frame().w), (i16)40);
+        if (b.kind == (i32)UX_DOC_TEXT)
+            {
+            UXTextView* tv = new UXTextView();
+            tv.setAttributedText(b.text);
+            tv.setEditable(editing);
+            tv.delegate = (UXTextViewDelegate*)self;
+            v = tv;
+            }
+        else if (b.kind == (i32)UX_DOC_PART && b.part.view != (UXView*)0)
+            {
+            v = b.part.view;
+            }
+        else
+            {
+            UXDocPicture* pic = new UXDocPicture();
+            pic.image = UXDocPicture.decode(b.kind == (i32)UX_DOC_PART ? b.part.preview : b.part.source, b.part.type);
+            v = pic;
+            }
+        if (at >= blockViews.count())
+            {
+            blockViews.add(v);
+            }
+        else
+            {
+            blockViews.insert(at, v);
+            }
+        self.addSubview(v, f);
+        }
+    // The document, its text blocks as their views hold them now.
+    UXDoc* doc(void)
+        {
+        if (document == (UXDoc*)0)
+            {
+            return (UXDoc*)0;
+            }
+        for (u32 i = (u32)0; i < document.count() && i < blockViews.count(); i = i + (u32)1)
+            {
+            UXDocBlock* b = document.blockAt(i);
+            if (b.kind == (i32)UX_DOC_TEXT)
+                {
+                b.text = ((UXTextView*)blockViews.get(i)).attributedText();
+                }
+            }
+        return document;
+        }
+    UXView* viewOfBlock(u32 i)
+        {
+        return i < blockViews.count() ? (UXView*)blockViews.get(i) : (UXView*)0;
+        }
+
+    // ---- layout ----------------------------------------------------------------------------------
+    // The blocks one under another at the view's width: a text block as tall as its text, a part in its
+    // box (narrowed to the width, its height kept in proportion), an image to fit the width.  The view
+    // then takes the height they add up to.
+    void relayout(void)
+        {
+        i32 w = (i32)self.frame().w;
+        laidWidth = w;
+        i32 y = (i32)0;
+        for (u32 i = (u32)0; document != (UXDoc*)0 && i < blockViews.count(); i = i + (u32)1)
+            {
+            UXDocBlock* b = document.blockAt(i);
+            UXView* v = (UXView*)blockViews.get(i);
+            i32 bw = w;
+            i32 bh = (i32)40;
+            if (b.kind == (i32)UX_DOC_TEXT)
+                {
+                UXTextView* tv = (UXTextView*)v;
+                if ((i32)tv.frame().w != w)
+                    {
+                    tv.setFrame(UXGeom.make((i16)0, (i16)y, (i16)w, tv.frame().h)); // its width first, then measure
+                    }
+                bh = tv.contentHeight();
+                bh = bh < (i32)20 ? (i32)20 : bh;
+                }
+            else
+                {
+                i32 pw = b.part.width > (i32)0 ? b.part.width : w;
+                i32 ph = b.part.height;
+                if (ph <= (i32)0)
+                    {
+                    UXDocPicture* pic = (UXDocPicture* ?)v;
+                    ph = pic != (UXDocPicture*)0 && pic.image != (UXImage*)0 && pic.image.w > (i32)0 ? pic.image.h * pw / pic.image.w : pw * (i32)2 / (i32)3;
+                    }
+                if (pw > w)
+                    {
+                    ph = ph * w / pw;
+                    pw = w;
+                    }
+                bw = pw;
+                bh = ph;
+                }
+            v.setFrame(UXGeom.make((i16)0, (i16)y, (i16)bw, (i16)bh));
+            y = y + bh + (i32)UX_DOC_GAP;
+            }
+        if (y > (i32)0)
+            {
+            y = y - (i32)UX_DOC_GAP;
+            }
+        if (y != laidHeight)
+            {
+            laidHeight = y;
+            UXRect f = self.frame();
+            self.setFrame(UXGeom.make(f.x, f.y, f.w, (i16)y));
+            if (delegate != (UXDocViewDelegate*)0)
+                {
+                callback hf void(UXDocView* v, i32 height) = &delegate.docHeightDidChange;
+                if (hf)
+                    {
+                    hf(self, y);
+                    }
+                }
+            }
+        self.setNeedsDisplay();
+        }
+    i32 contentHeight(void)
+        {
+        return laidHeight;
+        }
+
+    // ---- editing ---------------------------------------------------------------------------------
+    // A text block changed: it may have grown or shrunk, and the app hears the document changed.
+    void textDidChange(UXTextView* tv)
+        {
+        self.relayout();
+        if (delegate != (UXDocViewDelegate*)0)
+            {
+            callback f void(UXDocView* v) = &delegate.docDidChange;
+            if (f)
+                {
+                f(self);
+                }
+            }
+        }
+    }
