@@ -247,6 +247,12 @@ int main(int argc, const char* argv[])
             fputs([XTIRPrinter stringFromModule:mod].UTF8String, stderr);
 
         [XTX86_64Backend setWin64ABI:YES];
+
+        // The class-array arena (#636): the start code reserves it below
+
+        // 0x70000000, so the small-pointer compare covers it. As the port.
+
+        [XTX86_64Backend setClassArena:YES];
         // Thread-safe ARC: the backend decides per module (threading.md §4.1);
         // this only forwards an explicit -f[no-]thread-safe-arc.
         [XTX86_64Backend setThreadSafeARCOverride:threadSafeARC];

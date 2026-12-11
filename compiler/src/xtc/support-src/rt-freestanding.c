@@ -1248,13 +1248,49 @@ static void xt_btab_forget(uint8_t* o){
    page holds blocks of one size class, a larger block spans whole pages, each
    mapped to its first. The block keeps the usual header, and _xtc_dealloc
    frees it back here. A static (musl) image is linked above the arena, so its
-   brk heap grows past it (Elf64Defs.xc's ELF_VBASE). win64 has no arena yet:
-   its class arrays are ordinary blocks, and these entry points just count the
-   pointer given. */
-#ifndef XT_WIN64
-#ifdef XT_GLIBC
+   brk heap grows past it (Elf64Defs.xc's ELF_VBASE); win64 reserves it at
+   start-up, before the other allocators run. */
+#ifdef XT_WIN64
+/* Reserve (prot 0) or reserve and commit (prot 3); NULL becomes MAP_FAILED. */
+extern int VirtualFree(void* addr, uint64_t size, uint32_t type);
+extern uint64_t VirtualQuery(const void* addr, void* info, uint64_t len);
+static void* xt_asys_map(void* a, uint64_t n, long prot, long fl)
+    {
+    (void)fl;
+    void* r = VirtualAlloc(a, n, prot ? 0x3000u : 0x2000u, prot ? 4u : 1u);   /* MEM_(COMMIT|)RESERVE, PAGE_READWRITE : PAGE_NOACCESS */
+    return r ? r : (void*)-1;
+    }
+static void xt_asys_unmap(void* a, uint64_t n) { (void)n; VirtualFree(a, 0, 0x8000u); }   /* MEM_RELEASE */
+static int xt_acommit(void* p, uint64_t n) { return VirtualAlloc(p, n, 0x1000u, 4u) ? 0 : -1; }   /* MEM_COMMIT */
+/* The largest free stretch of [lo, hi), at the 64 KB allocation granularity:
+   the loader, the process heap or a DLL may already sit in part of it. */
+static int xt_win_window(uint64_t lo, uint64_t hi, uint64_t* base, uint64_t* span)
+    {
+    uint64_t best = 0, bestAt = 0;
+    for (uint64_t a = lo; a < hi; )
+        {
+        uint64_t mbi[6];   /* MEMORY_BASIC_INFORMATION: base, allocBase, protect+partition, size, state+protect, type */
+        if (VirtualQuery((void*)a, mbi, sizeof mbi) == 0) break;
+        uint64_t rb = mbi[0], rs = mbi[3];
+        uint32_t state = (uint32_t)mbi[4];
+        if (rs == 0) break;
+        if (state == 0x10000u)   /* MEM_FREE */
+            {
+            uint64_t s = rb < lo ? lo : rb, e = rb + rs > hi ? hi : rb + rs;
+            s = (s + 0xFFFFu) & ~(uint64_t)0xFFFFu;
+            e &= ~(uint64_t)0xFFFFu;
+            if (e > s && e - s > best) { best = e - s; bestAt = s; }
+            }
+        a = rb + rs;
+        }
+    if (best < ((uint64_t)16 << 20)) return 0;   /* under 16 MB: no arena */
+    *base = bestAt; *span = best;
+    return 1;
+    }
+#elif defined(XT_GLIBC)
 static void* xt_asys_map(void* a, uint64_t n, long prot, long fl) { return mmap(a, n, (int)prot, (int)fl, -1, 0); }
 static void xt_asys_unmap(void* a, uint64_t n) { munmap(a, n); }
+static int xt_acommit(void* p, uint64_t n) { return (int)xt_sys_mprotect(p, n, 3); }
 #else
 extern long _sys_munmap(void* addr, uint64_t len);
 /* The raw syscall answers -errno on failure; mmap's MAP_FAILED is -1. */
@@ -1264,24 +1300,45 @@ static void* xt_asys_map(void* a, uint64_t n, long prot, long fl)
     return (r < 0 && r > -4096) ? (void*)-1 : (void*)r;
     }
 static void xt_asys_unmap(void* a, uint64_t n) { _sys_munmap(a, n); }
+static int xt_acommit(void* p, uint64_t n) { return (int)xt_sys_mprotect(p, n, 3); }
 #endif
-#define XT_ARENA_BASE  ((uint64_t)0x10000000UL)
-#define XT_ARENA_SPAN  ((uint64_t)0x60000000UL)
+/* The arena lies inside [0x10000000, 0x70000000): the back end's one compare
+   sends every pointer below 0x70000000 here. Linux takes the whole range
+   (nothing else is there: the program is PIE, or a static one is linked
+   above it); Windows takes the largest free stretch of it. */
+#define XT_ARENA_LO    ((uint64_t)0x10000000UL)
+#define XT_ARENA_HI    ((uint64_t)0x70000000UL)
+#define XT_ARENA_BASE  ((uint64_t)xt_arena)
+#define XT_ARENA_SPAN  xt_aspan
 #define XT_APAGE       4096UL
 #define XT_ASLAB_MAX   2048UL
 #define XT_NCLASS      8
 #define XT_MAP_SLAB    0x80000000U
-static uint8_t* xt_arena;static uint32_t* xt_amap;static uint64_t xt_atop;
+static uint8_t* xt_arena;static uint32_t* xt_amap;static uint64_t xt_atop;static uint64_t xt_aspan;
 static void* xt_afree[XT_NCLASS];
 typedef struct xt_run{struct xt_run* next;uint64_t pages;}xt_run;
 static xt_run* xt_aruns;
 static int xt_arena_reserve(void){
     if(xt_arena)return 1;
-    void* a=xt_asys_map((void*)XT_ARENA_BASE,XT_ARENA_SPAN,0,0x4022);   /* PROT_NONE, PRIVATE|ANON|NORESERVE */
-    if(a!=(void*)XT_ARENA_BASE){if(a!=(void*)-1)xt_asys_unmap(a,XT_ARENA_SPAN);return 0;}
-    void* m=xt_asys_map(0,(XT_ARENA_SPAN/XT_APAGE)*sizeof(uint32_t),3,0x22);
-    if(m==(void*)-1){xt_asys_unmap(a,XT_ARENA_SPAN);return 0;}
-    xt_arena=(uint8_t*)a;xt_amap=(uint32_t*)m;return 1;}
+    uint64_t base=XT_ARENA_LO,span=XT_ARENA_HI-XT_ARENA_LO;
+    void* a=xt_asys_map((void*)base,span,0,0x4022);   /* PROT_NONE, PRIVATE|ANON|NORESERVE */
+    if(a!=(void*)base){
+        if(a!=(void*)-1)xt_asys_unmap(a,span);
+#ifdef XT_WIN64
+        if(!xt_win_window(XT_ARENA_LO,XT_ARENA_HI,&base,&span))return 0;
+        a=xt_asys_map((void*)base,span,0,0);
+        if(a!=(void*)base){if(a!=(void*)-1)xt_asys_unmap(a,span);return 0;}
+#else
+        return 0;
+#endif
+        }
+    void* m=xt_asys_map(0,(span/XT_APAGE)*sizeof(uint32_t),3,0x22);
+    if(m==(void*)-1){xt_asys_unmap(a,span);return 0;}
+    /* The span and the map before the base: a lookup tests the base first. */
+    xt_aspan=span;xt_amap=(uint32_t*)m;__atomic_store_n(&xt_arena,(uint8_t*)a,__ATOMIC_RELEASE);return 1;}
+/* Reserved at start-up where other allocators could take the range first
+   (win64's start code calls this); elsewhere at the first class array. */
+void _xtc_arena_init(void){_xt_rt_lock();xt_arena_reserve();_xt_rt_unlock();}
 static uint8_t* xt_apages(uint64_t n){
     for(xt_run**pp=&xt_aruns;*pp;pp=&(*pp)->next){xt_run*r=*pp;
         if(r->pages>=n){uint8_t*p=(uint8_t*)r;
@@ -1290,7 +1347,7 @@ static uint8_t* xt_apages(uint64_t n){
             for(uint64_t i=0;i<n*XT_APAGE;i++)p[i]=0;return p;}}
     if(xt_atop+n>XT_ARENA_SPAN/XT_APAGE)return 0;
     uint8_t*p=xt_arena+xt_atop*XT_APAGE;
-    if(xt_sys_mprotect(p,n*XT_APAGE,3))return 0;
+    if(xt_acommit(p,n*XT_APAGE))return 0;
     xt_atop+=n;return p;}
 static int xt_aclass(uint64_t b){int c=0;uint64_t sz=16;while(sz<b){sz<<=1;c++;}return c;}
 static void* xt_arena_alloc(uint64_t b){
@@ -1331,27 +1388,29 @@ static uint8_t* xt_tagged_payload(void* p){uint8_t* b=xt_arena_owner(p);return b
 /* The start of the class array that p points into, or 0: for a checked
    build's checks (#636 3b). */
 void* _xtc_classarray_block(void* p){return xt_tagged_payload(p);}
-#else
-void* _xtc_alloc_classarray(uint64_t count,uint64_t stride,void(*dealloc)(void*)){return _xtc_alloc(count,stride,dealloc);}
-static uint8_t* xt_arena_owner(const void* p){(void)p;return 0;}
-static void xt_arena_free(void* blk){(void)blk;}
-static uint8_t* xt_tagged_payload(void* p){return (uint8_t*)p;}
-void* _xtc_classarray_block(void* p){(void)p;return 0;}
-#endif
-void _xtc_retain_tagged(void* p){uint8_t* o=xt_tagged_payload(p);if(!o)return;
+/* x86 knows an arena pointer by its address alone (below 0x70000000), so an
+   ordinary object that some other allocator put there comes here too: it is
+   counted as the inline code would, forward headers and all. */
+void _xtc_retain_fwd(void* p);void _xtc_release_fwd(void* p);
+void _xtc_retain_tagged(void* p){uint8_t* o=xt_tagged_payload(p);if(!o){_xtc_retain_fwd(p);return;}
     uint32_t* rc=(uint32_t*)(o-XT_RC_BYTES);
     if(__atomic_load_n(rc,__ATOMIC_RELAXED)==0)return;
     __atomic_fetch_add(rc,1,__ATOMIC_RELEASE);}
 void _xtc_dealloc(void* o);
-void _xtc_release_tagged(void* p){uint8_t* o=xt_tagged_payload(p);if(!o)return;
+void _xtc_release_tagged(void* p){uint8_t* o=xt_tagged_payload(p);if(!o){_xtc_release_fwd(p);return;}
     uint32_t* rc=(uint32_t*)(o-XT_RC_BYTES);
     if(__atomic_load_n(rc,__ATOMIC_RELAXED)==0)return;
     if(__atomic_fetch_sub(rc,1,__ATOMIC_ACQ_REL)==1)_xtc_dealloc(o);}
-#ifndef XT_WIN64
 /* The inline retain is not a call: every register may be live across it. Its
    stub calls here with the pointer in rax, and this keeps every caller-saved
-   register (System V: rax-r11 but rbx/rbp, and xmm0-xmm15) around the C
-   retain. At entry rsp is 8 mod 16; nine pushes make it 0 again. */
+   register (System V: rax-r11 but rbx/rbp, and xmm0-xmm15; win64's are a
+   subset) around the C retain. At entry rsp is 8 mod 16; nine pushes make it 0
+   again. win64 passes the pointer in rcx, under 32 bytes of shadow space. */
+#ifdef XT_WIN64
+#define XT_RTR_CALL "sub rsp, 32\n mov rcx, rax\n call _xtc_retain_tagged\n add rsp, 32\n"
+#else
+#define XT_RTR_CALL "mov rdi, rax\n call _xtc_retain_tagged\n"
+#endif
 __attribute__((naked)) void _xtc_retain_tagged_regs(void){
     __asm__ volatile(
         "push rax\n push rcx\n push rdx\n push rsi\n push rdi\n push r8\n push r9\n push r10\n push r11\n"
@@ -1372,7 +1431,7 @@ __attribute__((naked)) void _xtc_retain_tagged_regs(void){
         "movdqu xmmword ptr [rsp+208], xmm13\n"
         "movdqu xmmword ptr [rsp+224], xmm14\n"
         "movdqu xmmword ptr [rsp+240], xmm15\n"
-        "mov rdi, rax\n call _xtc_retain_tagged\n"
+        XT_RTR_CALL
         "movdqu xmm0, xmmword ptr [rsp+0]\n"
         "movdqu xmm1, xmmword ptr [rsp+16]\n"
         "movdqu xmm2, xmmword ptr [rsp+32]\n"
@@ -1391,7 +1450,6 @@ __attribute__((naked)) void _xtc_retain_tagged_regs(void){
         "movdqu xmm15, xmmword ptr [rsp+240]\n"
         "add rsp, 256\n"
         "pop r11\n pop r10\n pop r9\n pop r8\n pop rdi\n pop rsi\n pop rdx\n pop rcx\n pop rax\n ret\n");}
-#endif
 void _xtc_dealloc(void* o)
     {
     uint32_t m0 = XT_MAGIC_AT(o);

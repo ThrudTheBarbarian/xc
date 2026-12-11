@@ -2950,6 +2950,9 @@ void emitWin64(DriverOptions* d, IRModule* mod)
     X86_64* be = new X86_64();
     be.setWin64(true);
     be.setThreadSafeArcOverride(d.fe().threadSafeArc());
+    // The class-array arena (#636): the start code reserves it below
+    // 0x70000000, so the small-pointer compare covers it as on Linux.
+    be.setClassArena(true);
     be.setBuildFma(!pw.simdDispatch() && pw.vectorLaneBytes() >= (u32)32);
     be.setBuildAvx512(!pw.simdDispatch() && pw.vectorLaneBytes() >= (u32)64);
     String* prog = be.assembly(mod);

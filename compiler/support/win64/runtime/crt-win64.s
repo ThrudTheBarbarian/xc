@@ -44,6 +44,9 @@ _start:
 	sub	rsp, 40
 	# The stack canary's guard word, before any code with a canary runs.
 	call	_xt_stack_guard_init
+	# The class-array arena (#636), reserved before anything else allocates:
+	# it must lie below 0x70000000, where the loader's heaps may also land.
+	call	_xtc_arena_init
 	# Load-time constructors: the program's table between __xt_ctors_start
 	# and __xt_ctors_end in .data, walked before main. The link appends each
 	# object's .CRT$XCU entries to it, after the program's own, in link order.

@@ -114,7 +114,7 @@ void _xt_check_cast_trap(u8* site)
     _xt_check_abort();
 }
 
-#if ARCH_arm64 || (ARCH_x86_64 && !OS_windows)
+#if ARCH_arm64 || ARCH_x86_64
 // The start of the class array an element pointer points into, or null
 // (rt.c, rt-freestanding.c; #636 3b). Only the runtimes with the arena.
 pointer _xtc_classarray_block(pointer p);
