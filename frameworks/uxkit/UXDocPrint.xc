@@ -12,8 +12,10 @@
 #import "UXPrint.xc"
 #import "UXString.xc"
 
-// The style the printed page starts with: the system's interface font, as a reader shows a message on
-// the screen, not the print engine's default serif.
+// The style the printed page starts with: a sans-serif face like the reader's, not the print engine's
+// default serif.  Named fonts, not the system font: WebKit sets -apple-system and system-ui in Times
+// when it prints to a PDF (the system font is not embedded), so the page names faces that print as
+// themselves.
 u8* gUXDocPrintStyle;
 
 // The document's MIME parts, answered to the print job's cid: requests.
@@ -52,13 +54,14 @@ class UXDocPrint
         {
         return UXDocPrint.printTo(d, title, done, (u8*)0);
         }
-    // The CSS the printed page starts with.  By default the system's interface font at 14px, as a
-    // reader shows the message; an app that shows its messages in another font sets that here.
+    // The CSS the printed page starts with.  By default 14px Helvetica Neue (Segoe UI, Roboto or Noto
+    // Sans where it is missing); an app that shows its messages in another font sets that here, by
+    // name: the system font (-apple-system, system-ui) prints in Times.
     static u8* style(void)
         {
         if (gUXDocPrintStyle == (u8*)0)
             {
-            return (u8*)"html{font:14px -apple-system,system-ui,'Segoe UI',Roboto,'Noto Sans',sans-serif}";
+            return (u8*)"html{font:14px 'Helvetica Neue',Helvetica,'Segoe UI',Roboto,'Noto Sans',Arial,sans-serif}";
             }
         return gUXDocPrintStyle;
         }

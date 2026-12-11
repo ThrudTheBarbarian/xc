@@ -451,7 +451,7 @@ void main(void)
     u8 pfont[128];
     ux_ak_test_pdf_font(ppath, &pfont[0], (i32)128);
     Stdio.printf("  (printed in: %s)\n", &pfont[0]);
-    ck(pfont[0] != (u8)0 && !has(&pfont[0], (u8*)"Times"), "...in the system's font, not the print default (Times)");
+    ck(pfont[0] != (u8)0 && !has(&pfont[0], (u8*)"Times"), "...in a sans-serif face, not the print default (Times)");
     UXDocPart* pp = dv.doc().blockAt((u32)1).part;
     UXImage* ppic = pp.preview != (Data*)0 ? UXPng.decode(pp.preview.bytes(), (i32)pp.preview.length()) : (UXImage*)0;
     ck(ppic != (UXImage*)0 && (ppic.px[(ppic.h / (i32)2) * ppic.w + ppic.w / (i32)2] & (u32)$FFFFFF) == (u32)$FF8000,
