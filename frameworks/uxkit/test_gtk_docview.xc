@@ -210,8 +210,8 @@ void main(void)
     ck(k0.isNative() && k2.isNative(), "the text blocks are GtkTextViews");
     UXRect f0 = k0.frame();
     UXRect f1 = dv.viewOfBlock((u32)1).frame();
-    ck((i32)f0.h == k0.contentHeight() && (i32)f1.y == (i32)f0.y + (i32)f0.h + (i32)UX_DOC_GAP && (i32)f1.w == (i32)300,
-       "the blocks stand one under another, the text as tall as its text");
+    ck((i32)f0.h == k0.contentHeight() && (i32)f1.y == (i32)f0.y + (i32)f0.h + (i32)UX_DOC_GAP && (i32)f1.w == (i32)dv.frame().w,
+       "the blocks stand one under another, the text as tall as its text, the live part the document's width");
     k0.focusAt(true);
     settle();
     ux_gtk_test_textview_edge_key(win.handle, (i32)k0.index, (i32)K_UP);
