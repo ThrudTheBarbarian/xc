@@ -6,10 +6,18 @@
 // general pasteboard is the clipboard; a fresh one is what a drag session carries.  Data is string-
 // typed for now (text, serialized/url payloads); raw bytes are a later addition.
 #import "Array.xc"
+#import "UXString.xc" // UXStr.keep: the strings it is given are its own copies
 #import "UXViewDriver.xc" // the system clipboard, through the driver
 
 class UXPasteboardEntry : Object
     {
+    u8* ownType; // the copy of type this object keeps (freed with it)
+    u8* ownData; // the copy of data this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownType);
+        UXStr.drop(ownData);
+        }
     u8* type;
     u8* data;
     void init(void)
@@ -94,17 +102,23 @@ class UXPasteboard
         return (UXPasteboardEntry*)0;
         }
 
-    // Write (or overwrite) the payload for a type.  Bumps the change count.
+    // Write (or overwrite) the payload for a type: the pasteboard keeps its own copy.  Bumps the
+    // change count.
     void setString(u8* s, u8* type)
         {
         UXPasteboardEntry* e = self.entryForType(type);
         if (e == (UXPasteboardEntry*)0)
             {
             e = new UXPasteboardEntry();
-            e.type = type;
+            e.ownType = UXStr.keep(type);
+            e.type = e.ownType;
             entries.add(e);
             }
-        e.data = s;
+        // a write replaces the type's string: what stringForType returned is good until then
+        u8* old = e.ownData;
+        e.ownData = UXStr.keep(s);
+        e.data = e.ownData;
+        UXStr.drop(old);
         changeCount = changeCount + (i32)1;
         // the general pasteboard's text goes to the system clipboard, for other apps
         if (isGeneral && UXPasteboard.isPlainText(type) && gDriver != (UXViewDriver*)0)

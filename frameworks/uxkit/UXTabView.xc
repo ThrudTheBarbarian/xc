@@ -6,12 +6,18 @@
 // applying the visibility (setHidden on the content views) needs a live window, so it runs in
 // layoutTabs() when the view tree exists.
 #import "UXView.xc"
+#import "UXString.xc" // UXStr.keep: the strings it is given are its own copies
 #import "UXControl.xc"
 #import "UXSegmentedControl.xc"
 #import "UXGeometry.xc"
 
 class UXTab : Object
     {
+    u8* ownLabel; // the copy of label this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownLabel);
+        }
     u8* label;
     UXView* content;
     void init(void)
@@ -39,7 +45,8 @@ class UXTab : Object
     void addTab(u8* label, UXView* content)
         {
         UXTab* t = new UXTab();
-        t.label = label;
+        t.ownLabel = UXStr.keep(label);
+        t.label = t.ownLabel;
         t.content = content;
         tabs.add(t);
         if (owner != (UXViewTree*)0) // already in a tree: bring the content in now

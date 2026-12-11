@@ -27,6 +27,11 @@
 // A resource the delegate supplies for a cid: (or other) reference: its bytes and their media type.
 class UXHTMLResource : Object
     {
+    u8* ownMimeType; // the copy of mimeType this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownMimeType);
+        }
     Data* bytes;
     u8* mimeType; // e.g. "image/png"; null is application/octet-stream
     String* url;  // set by nativeParts: the reference it answers
@@ -44,7 +49,8 @@ class UXHTMLResource : Object
         {
         UXHTMLResource* r = new UXHTMLResource();
         r.bytes = d;
-        r.mimeType = mime;
+        r.ownMimeType = UXStr.keep(mime);
+        r.mimeType = r.ownMimeType;
         return r;
         }
     }

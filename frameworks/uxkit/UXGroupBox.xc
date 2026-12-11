@@ -4,11 +4,17 @@
 // title breaking the top edge, and the grouped controls sit on top of it as
 // siblings on the canvas — the box neither contains nor lays out anything.
 #import "UXView.xc"
+#import "UXString.xc" // UXStr.keep: the strings it is given are its own copies
 #import "UXGraphics.xc"
 #import "UXGeometry.xc"
 
 class UXGroupBox : UXView
     {
+    u8* ownTitle; // the copy of title this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownTitle);
+        }
     u8* title;
     void init(void)
         {
@@ -21,7 +27,11 @@ class UXGroupBox : UXView
         }
     void setTitle(u8* t)
         {
-        title = t;
+        // only drawRect reads it, so the previous copy can go
+        u8* old = ownTitle;
+        ownTitle = UXStr.keep(t);
+        title = ownTitle;
+        UXStr.drop(old);
         }
     void drawRect(UXGraphics* g, UXRect dirty)
         {

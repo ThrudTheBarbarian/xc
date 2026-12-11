@@ -94,6 +94,20 @@ class UXStr
         {
         return UXStr.cat(s, (u8)0, (u8*)"");
         }
+    // What a class keeps when it is handed a u8*: its own copy, nil for nil.  The caller's string may
+    // be a temporary (a String's cString, a stack buffer, an array that changes).
+    static u8* keep(u8* s)
+        {
+        return s != (u8*)0 ? UXStr.dup(s) : (u8*)0;
+        }
+    // Free a copy keep made; nil is fine.
+    static void drop(u8* s)
+        {
+        if (s != (u8*)0)
+            {
+            free((pointer)s);
+            }
+        }
 
     // The inverse of fromInt: leading blanks and one sign, then digits, stopping at the first thing
     // that is not one.  Not a validator — a settings value that is not a number reads as 0.

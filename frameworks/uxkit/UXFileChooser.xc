@@ -11,6 +11,11 @@
 
 class UXFileEntry : Object
     {
+    u8* ownName; // the copy of name this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownName);
+        }
     u8* name;
     bool isDir;
     void init(void)
@@ -21,7 +26,8 @@ class UXFileEntry : Object
     static UXFileEntry* make(u8* name, bool isDir)
         {
         UXFileEntry* e = new UXFileEntry();
-        e.name = name;
+        e.ownName = UXStr.keep(name);
+        e.name = e.ownName;
         e.isDir = isDir;
         return e;
         }
@@ -29,6 +35,13 @@ class UXFileEntry : Object
 
     class UXFileChooser
     {
+    u8* ownPrompt; // the copy of prompt this object keeps (freed with it)
+    u8* ownSaveName; // the copy of saveName this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownPrompt);
+        UXStr.drop(ownSaveName);
+        }
     String* dir;
     Array<UXFileEntry>* entries;    // of UXFileEntry — the current directory's listing (set by the backend)
     Array<UXFileEntry>* extensions; // of UXFileEntry (name = the allowed extension); empty = accept all files
@@ -73,7 +86,9 @@ class UXFileEntry : Object
     // the customisable button/title string
     void setPrompt(u8* p)
         {
-        prompt = p;
+        // the previous copy is not freed: a panel showing it may still hold it as its title
+        ownPrompt = UXStr.keep(p);
+        prompt = ownPrompt;
         }
     u8* promptString(void)
         {
@@ -81,7 +96,9 @@ class UXFileEntry : Object
         }
     void setSaveName(u8* n)
         {
-        saveName = n;
+        // the previous copy is not freed: a panel may still hold it in its name field
+        ownSaveName = UXStr.keep(n);
+        saveName = ownSaveName;
         }
 
     static bool streq(u8* a, u8* b)

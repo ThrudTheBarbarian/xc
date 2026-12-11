@@ -24,6 +24,17 @@
 
 class UXToolbarItem : Object
     {
+    u8* ownIdent; // the copy of ident this object keeps (freed with it)
+    u8* ownLabel; // the copy of label this object keeps (freed with it)
+    u8* ownIcon; // the copy of icon this object keeps (freed with it)
+    u8* ownPlaceholder; // the copy of placeholder this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownIdent);
+        UXStr.drop(ownLabel);
+        UXStr.drop(ownIcon);
+        UXStr.drop(ownPlaceholder);
+        }
     i32 type;
     u8* ident;
     u8* label;
@@ -239,8 +250,10 @@ class UXToolbarItem : Object
         {
         UXToolbarItem* it = new UXToolbarItem();
         it.type = (i32)UXTB_ITEM;
-        it.ident = ident;
-        it.label = label;
+        it.ownIdent = UXStr.keep(ident);
+        it.ident = it.ownIdent;
+        it.ownLabel = UXStr.keep(label);
+        it.label = it.ownLabel;
         it.tag = tag;
         it.natWidth = width;
         items.add(it);
@@ -253,7 +266,9 @@ class UXToolbarItem : Object
             {
             if (self.itemAt(i).tag == tag)
                 {
-                self.itemAt(i).icon = name;
+                UXToolbarItem* ti = self.itemAt(i);
+                ti.ownIcon = UXStr.keep(name); // the previous copy is not freed: a native item may hold it
+                ti.icon = ti.ownIcon;
                 }
             }
         self.setNeedsDisplay();
@@ -277,8 +292,10 @@ class UXToolbarItem : Object
         {
         UXToolbarItem* it = new UXToolbarItem();
         it.type = (i32)UXTB_SEARCH;
-        it.ident = ident;
-        it.placeholder = placeholder != (u8*)0 ? placeholder : (u8*)"";
+        it.ownIdent = UXStr.keep(ident);
+        it.ident = it.ownIdent;
+        it.ownPlaceholder = UXStr.keep(placeholder);
+        it.placeholder = placeholder != (u8*)0 ? it.ownPlaceholder : (u8*)"";
         it.tag = tag;
         it.natWidth = width;
         items.add(it);

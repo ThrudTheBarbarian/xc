@@ -33,6 +33,7 @@
 // datasource owns.  Nothing is copied.
 
 #import "AttributedString.xc"
+#import "UXString.xc" // UXStr.keep: the strings it is given are its own copies
 #import "UXRichText.xc"
 #import "UXGem.xc"
 #import "UXView.xc"
@@ -69,6 +70,11 @@ protocol UXTableDataSource
 // is destructive (it removes the row: iOS lets a full swipe take it, and draws it red by default).
 class UXSwipeAction : Object
     {
+    u8* ownTitle; // the copy of title this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownTitle);
+        }
     u8* title;
     i32 rgb;
     i32 tag;
@@ -76,7 +82,8 @@ class UXSwipeAction : Object
     static UXSwipeAction* make(u8* title, i32 rgb, i32 tag)
         {
         UXSwipeAction* a = new UXSwipeAction();
-        a.title = title;
+        a.ownTitle = UXStr.keep(title);
+        a.title = a.ownTitle;
         a.rgb = rgb;
         a.tag = tag;
         a.destructive = false;
@@ -99,6 +106,11 @@ protocol UXTableDelegate
 // A column: a title and a width.  Nothing else — the table lays cells out from these.
 class UXTableColumn : Object
     {
+    u8* ownTitle; // the copy of title this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownTitle);
+        }
     u8* title;
     i16 width;
     void init(void)
@@ -707,7 +719,8 @@ bool gUXCellRowEmphasized;
     void addColumn(u8* title, i16 width)
         {
         UXTableColumn* c = new UXTableColumn();
-        c.title = title;
+        c.ownTitle = UXStr.keep(title);
+        c.title = c.ownTitle;
         c.width = width;
         columns.add(c);
         }

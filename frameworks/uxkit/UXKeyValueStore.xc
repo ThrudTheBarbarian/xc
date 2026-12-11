@@ -28,6 +28,13 @@
 
 class UXKVEntry : Object
     {
+    u8* ownKey; // the copy of key this object keeps (freed with it)
+    u8* ownStr; // the copy of str this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownKey);
+        UXStr.drop(ownStr);
+        }
     u8* key;
     i32 type;
     u8* str;
@@ -47,6 +54,11 @@ u8 gUXKVBuf[1024];                       // one scratch buffer for a settingGet 
 
 class UXKeyValueStore
     {
+    u8* ownDomain; // the copy of domain this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownDomain);
+        }
     Array<UXKVEntry>* entries; // explicitly-set values (and values read back from the persistent store)
     Array* registered;         // fallback domain (registerDefaults)
     u8* domain;                // 0 = the shared domain
@@ -86,7 +98,8 @@ class UXKeyValueStore
                 }
             }
         UXKeyValueStore* s = new UXKeyValueStore();
-        s.domain = d;
+        s.ownDomain = UXStr.keep(d);
+        s.domain = s.ownDomain;
         gUXDomainStores.add(s);
         return s;
         }
@@ -131,7 +144,8 @@ class UXKeyValueStore
         if (e == (UXKVEntry*)0)
             {
             e = new UXKVEntry();
-            e.key = key;
+            e.ownKey = UXStr.keep(key);
+            e.key = e.ownKey;
             entries.add(e);
             }
         return e;
@@ -154,8 +168,10 @@ class UXKeyValueStore
             }
         u8* v = UXStr.dup(&gUXKVBuf[(i32)0]);
         UXKVEntry* e = new UXKVEntry();
-        e.key = key;
+        e.ownKey = UXStr.keep(key);
+        e.key = e.ownKey;
         e.type = (i32)UXKV_STRING;
+        e.ownStr = v; // fetched into its own copy above
         e.str = v;
         e.num = UXStr.toInt(v);
         entries.add(e);
@@ -208,7 +224,8 @@ class UXKeyValueStore
         {
         UXKVEntry* e = self.upsert(key);
         e.type = (i32)UXKV_STRING;
-        e.str = v;
+        e.ownStr = UXStr.keep(v); // the previous copy is not freed: a caller may still hold it
+        e.str = e.ownStr;
         e.num = UXStr.toInt(v);
         self.store(key, v);
         }
@@ -293,7 +310,8 @@ class UXKeyValueStore
         if (e == (UXKVEntry*)0)
             {
             e = new UXKVEntry();
-            e.key = key;
+            e.ownKey = UXStr.keep(key);
+            e.key = e.ownKey;
             registered.add(e);
             }
         return e;
@@ -302,7 +320,8 @@ class UXKeyValueStore
         {
         UXKVEntry* e = self.upsertRegistered(key);
         e.type = (i32)UXKV_STRING;
-        e.str = v;
+        e.ownStr = UXStr.keep(v); // the previous copy is not freed: a caller may still hold it
+        e.str = e.ownStr;
         }
     void registerInt(u8* key, i32 v)
         {

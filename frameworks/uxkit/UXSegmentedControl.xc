@@ -5,6 +5,7 @@
 // geometry and unit-tested without a window; drawing + the absolute->local click ride the UXControl
 // seam.
 #import "UXView.xc"
+#import "UXString.xc" // UXStr.keep: the strings it is given are its own copies
 #import "UXControl.xc"
 #import "UXGraphics.xc"
 #import "UXGeometry.xc"
@@ -12,6 +13,11 @@
 
 class UXSegment : Object
     {
+    u8* ownLabel; // the copy of label this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownLabel);
+        }
     u8* label;
     i32 tag;
     bool selected;
@@ -79,7 +85,8 @@ class UXSegment : Object
     void addSegment(u8* label, i32 tag)
         {
         UXSegment* s = new UXSegment();
-        s.label = label;
+        s.ownLabel = UXStr.keep(label);
+        s.label = s.ownLabel;
         s.tag = tag;
         segments.add(s);
         }

@@ -952,7 +952,7 @@ class UXTextView : UXView
                 if (selLen > (i32)0)
                     {
                     String* piece = model.substring(Range.make(selStart, selLen)).text();
-                    UXPasteboard.general().writeText(UXStr.dup(piece.cString()));
+                    UXPasteboard.general().writeText(piece.cString()); // the pasteboard keeps a copy
                     if (letter == (i32)'x')
                         {
                         self.removeRange(selStart, selStart + selLen);

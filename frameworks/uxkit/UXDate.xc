@@ -142,6 +142,11 @@ void xgTzInit(void)
 // for us.  Anything more than that wants a real tz implementation, not a bigger table.
 class UXTimeZone : Object
     {
+    u8* ownName; // the copy of name this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownName);
+        }
     u8* name;
     i32 offsetMinutes; // add to UTC to get local time; negative west of Greenwich
     void init(void)
@@ -152,7 +157,8 @@ class UXTimeZone : Object
     static UXTimeZone* make(u8* nm, i32 mins)
         {
         UXTimeZone* z = new UXTimeZone();
-        z.name = nm;
+        z.ownName = UXStr.keep(nm);
+        z.name = z.ownName;
         z.offsetMinutes = mins;
         return z;
         }
@@ -531,6 +537,11 @@ class UXTimeZone : Object
 
     class UXDateFormatter
     {
+    u8* ownPattern; // the copy of pattern this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownPattern);
+        }
     u8* pattern;
     void init(void)
         {
@@ -539,12 +550,16 @@ class UXTimeZone : Object
         }
     void setPattern(u8* p)
         {
-        pattern = p;
+        // only format() reads it, so the previous copy can go
+        u8* old = ownPattern;
+        ownPattern = UXStr.keep(p);
+        pattern = ownPattern;
+        UXStr.drop(old);
         }
     static UXDateFormatter* withPattern(u8* p)
         {
         UXDateFormatter* f = new UXDateFormatter();
-        f.pattern = p;
+        f.setPattern(p);
         return f;
         }
 

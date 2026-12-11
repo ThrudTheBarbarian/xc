@@ -5,6 +5,7 @@
 // rectangle, the total content height for scrolling) and hit-testing are pure geometry, so they are
 // unit-tested without a window.  Multi-selection reuses IndexSet.  Drawing rides the UXControl seam.
 #import "UXView.xc"
+#import "UXString.xc" // UXStr.keep: the strings it is given are its own copies
 #import "UXControl.xc"
 #import "UXGraphics.xc"
 #import "UXGeometry.xc"
@@ -14,6 +15,11 @@
 
 class UXCollectionItem : Object
     {
+    u8* ownLabel; // the copy of label this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownLabel);
+        }
     Object* obj;
     u8* label;
     i16 x;
@@ -66,7 +72,8 @@ class UXCollectionItem : Object
         {
         UXCollectionItem* it = new UXCollectionItem();
         it.obj = obj;
-        it.label = label;
+        it.ownLabel = UXStr.keep(label);
+        it.label = it.ownLabel;
         items.add(it);
         }
     void clear(void)

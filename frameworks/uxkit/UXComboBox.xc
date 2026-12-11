@@ -4,6 +4,7 @@
 // completion fills in the first match.  The text + suggestions + prefix-completion is the pure testable
 // model; drawing the field + running the drop-down ride the backend.
 #import "UXView.xc"
+#import "UXString.xc" // UXStr.keep: the strings it is given are its own copies
 #import "UXControl.xc"
 #import "UXGraphics.xc"
 #import "UXGeometry.xc"
@@ -11,6 +12,11 @@
 
 class UXComboItem : Object
     {
+    u8* ownS; // the copy of s this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownS);
+        }
     u8* s;
     void init(void)
         {
@@ -20,6 +26,11 @@ class UXComboItem : Object
 
     class UXComboBox : UXControl
     {
+    u8* ownText; // the copy of text this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownText);
+        }
     Array<UXComboItem>* items;
     u8* textVal;
     void init(void)
@@ -36,7 +47,8 @@ class UXComboItem : Object
     void addItem(u8* s)
         {
         UXComboItem* it = new UXComboItem();
-        it.s = s;
+        it.ownS = UXStr.keep(s);
+        it.s = it.ownS;
         items.add(it);
         }
     void removeAllItems(void)
@@ -52,7 +64,12 @@ class UXComboItem : Object
         }
     void setText(u8* s)
         {
-        textVal = s;
+        // the combo box draws itself and no driver holds the text, so the previous copy can go: what
+        // text() returned is good until the next setText
+        u8* old = ownText;
+        ownText = UXStr.keep(s);
+        textVal = ownText;
+        UXStr.drop(old);
         }
     u8* text(void)
         {

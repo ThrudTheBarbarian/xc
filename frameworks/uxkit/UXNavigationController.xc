@@ -18,12 +18,18 @@
 // it); formDidHide fires for a form leaving the top (covered by a push, or
 // popped off).  The delegate is weak, as delegates are.
 #import "UXView.xc"
+#import "UXString.xc" // UXStr.keep: the strings it is given are its own copies
 #import "UXControl.xc"
 #import "UXGeometry.xc"
 #import "UXMetrics.xc"
 
 class UXNavItem : Object
     {
+    u8* ownTitle; // the copy of title this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownTitle);
+        }
     u8* title;
     UXView* content;
     void init(void)
@@ -176,7 +182,8 @@ class UXNavigationController : UXView
             self.notifyHide(self.contentAt(d - (i32)1), d);
             }
         UXNavItem* it = new UXNavItem();
-        it.title = title;
+        it.ownTitle = UXStr.keep(title);
+        it.title = it.ownTitle;
         it.content = content;
         stack.add(it);
         self.notifyShow(content, d + (i32)1);

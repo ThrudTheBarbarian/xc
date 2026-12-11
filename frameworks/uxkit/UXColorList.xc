@@ -4,10 +4,16 @@
 // hardcoding VDI pens — swap the theme and the whole UI restyles.  defaultTheme() ships the standard
 // semantic set; an app can override any entry or build its own list.  Composes with UXColor.
 #import "Array.xc"
+#import "UXString.xc" // UXStr.keep: the strings it is given are its own copies
 #import "UXColor.xc"
 
 class UXColorEntry : Object
     {
+    u8* ownName; // the copy of name this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownName);
+        }
     u8* name;
     UXColor* color;
     void init(void)
@@ -56,7 +62,8 @@ class UXColorList
                 }
             }
         UXColorEntry* e = new UXColorEntry();
-        e.name = name;
+        e.ownName = UXStr.keep(name);
+        e.name = e.ownName;
         e.color = color;
         entries.add(e);
         }

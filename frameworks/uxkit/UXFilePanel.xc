@@ -31,6 +31,11 @@ Array<UXFileRow>* gFileRecents; // UXFileRow (name = full path), most-recent fir
 
 class UXFileRow : Object
     {
+    u8* ownName; // the copy of name this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownName);
+        }
     u8* name;
     bool isDir;
     u32 size;
@@ -45,7 +50,8 @@ class UXFileRow : Object
     static UXFileRow* make(u8* n, bool d, u32 sz)
         {
         UXFileRow* r = new UXFileRow();
-        r.name = n;
+        r.ownName = UXStr.keep(n);
+        r.name = r.ownName;
         r.isDir = d;
         r.size = sz;
         return r;
@@ -692,6 +698,7 @@ class UXFileRow : Object
                 }
             nm[len] = (u8)0;
             UXFileRow* r = UXFileRow.make(nm, t == (u8)100, sz);
+            free((pointer)nm); // the row has its own copy
             if (r.isDir)
                 {
                 allDirs.add(r);
@@ -707,7 +714,7 @@ class UXFileRow : Object
             }
         free((pointer)buf); // the listing buffer, no longer needed
         // ".." at the top (unless we are at the root) — going up lives in the list, the natural place for it.
-        dotRow = self.slen(curDir) > (i32)1 ? UXFileRow.make(self.dup((u8*)".."), true, (u32)0) : (UXFileRow*)0;
+        dotRow = self.slen(curDir) > (i32)1 ? UXFileRow.make((u8*)"..", true, (u32)0) : (UXFileRow*)0;
         if (pathLabel != (UXLabel*)0)
             {
             pathLabel.setText(curDir);
@@ -813,7 +820,7 @@ class UXFileRow : Object
             }
         // Rebuild with the new entry first (Array has no insertAt): stash, clear, re-add.
         Array<UXFileRow>* keep = new Array();
-        keep.add(UXFileRow.make(self.dup(path), false, (u32)0));
+        keep.add(UXFileRow.make(path, false, (u32)0));
         for (u16 i = (u16)0; i < gFileRecents.count() && keep.count() < (u16)FP_RECMAX; i = i + (u16)1)
             {
             keep.add(gFileRecents.get(i));

@@ -5,6 +5,7 @@
 // testable model; drawing the closed button + running the menu ride the backend.  The space-efficient
 // single-choice control for a form or toolbar.
 #import "UXView.xc"
+#import "UXString.xc" // UXStr.keep: the strings it is given are its own copies
 #import "UXControl.xc"
 #import "UXGraphics.xc"
 #import "UXGeometry.xc"
@@ -12,6 +13,11 @@
 
 class UXPopUpItem : Object
     {
+    u8* ownTitle; // the copy of title this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownTitle);
+        }
     u8* title;
     i32 tag;
     void init(void)
@@ -81,7 +87,8 @@ class UXPopUpItem : Object
     void addItem(u8* title, i32 tag)
         {
         UXPopUpItem* it = new UXPopUpItem();
-        it.title = title;
+        it.ownTitle = UXStr.keep(title);
+        it.title = it.ownTitle;
         it.tag = tag;
         items.add(it);
         // first item selected by default

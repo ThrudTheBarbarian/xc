@@ -10,6 +10,7 @@
 // testable without a window; drawing and the absolute->local click conversion ride on the usual
 // UXControl seam.  Text widths are ESTIMATED (charWidth) — a real backend can refine with metrics.
 #import "UXView.xc"
+#import "UXString.xc" // UXStr.keep: the strings it is given are its own copies
 #import "UXControl.xc"
 #import "UXGraphics.xc"
 #import "UXGeometry.xc"
@@ -18,6 +19,11 @@
 
 class UXBreadcrumbSegment : Object
     {
+    u8* ownTitle; // the copy of title this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownTitle);
+        }
     u8* title;
     i32 tag; // app payload (e.g. a node id) reported back on click
     i16 x;
@@ -35,6 +41,11 @@ class UXBreadcrumbSegment : Object
 
     class UXBreadcrumb : UXControl
     {
+    u8* ownSeparator; // the copy of separator this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownSeparator);
+        }
     Array<UXBreadcrumbSegment>* segments;
     i16 charWidth; // per-character width estimate
     i16 segPad;    // horizontal padding inside a segment
@@ -71,7 +82,8 @@ class UXBreadcrumbSegment : Object
     void addSegment(u8* title, i32 tag)
         {
         UXBreadcrumbSegment* s = new UXBreadcrumbSegment();
-        s.title = title;
+        s.ownTitle = UXStr.keep(title);
+        s.title = s.ownTitle;
         s.tag = tag;
         segments.add(s);
         }
@@ -101,7 +113,11 @@ class UXBreadcrumbSegment : Object
         }
     void setSeparator(u8* s)
         {
-        separator = s;
+        // only drawRect reads it, so the previous copy can go
+        u8* old = ownSeparator;
+        ownSeparator = UXStr.keep(s);
+        separator = ownSeparator;
+        UXStr.drop(old);
         }
     void setCharWidth(i16 w)
         {

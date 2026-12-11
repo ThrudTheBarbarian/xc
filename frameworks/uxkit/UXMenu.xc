@@ -11,11 +11,21 @@
 // call.  Same bargain as UXButton (no drawing) and UXTextField (no text editing).
 
 #import "UXControl.xc"
+#import "UXString.xc" // UXStr.keep: the strings it is given are its own copies
 #import "UXViewDriver.xc"
 #import "Array.xc"
 
 class UXMenuItem : Object
     {
+    u8* ownTitle; // the copy of title this object keeps (freed with it)
+    u8* ownName; // the copy of name this object keeps (freed with it)
+    u8* ownRole; // the copy of role this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownTitle);
+        UXStr.drop(ownName);
+        UXStr.drop(ownRole);
+        }
     u8* title;
     u8* name;      // the action this item carries, by name (the loader's; "" = none)
     bool isSeparator;
@@ -48,7 +58,8 @@ class UXMenuItem : Object
     // an ordinary one and its action fires.  Returns the item.
     UXMenuItem* setRole(u8* r)
         {
-        role = r != (u8*)0 ? r : (u8*)"";
+        ownRole = UXStr.keep(r); // the previous copy is not freed: a menu built from it may hold it
+        role = r != (u8*)0 ? ownRole : (u8*)"";
         return self;
         }
 
@@ -56,7 +67,8 @@ class UXMenuItem : Object
     // controller wires (a menu item is not a control, so the wiring is the controller's own).
     void setName(u8* n)
         {
-        name = n != (u8*)0 ? n : (u8*)"";
+        ownName = UXStr.keep(n); // the previous copy is not freed: a caller may still hold actionName()
+        name = n != (u8*)0 ? ownName : (u8*)"";
         }
     u8* actionName(void)
         {
@@ -137,6 +149,13 @@ class UXMenuItem : Object
 
     class UXMenu : Object
     {
+    u8* ownTitle; // the copy of title this object keeps (freed with it)
+    u8* ownRole; // the copy of role this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownTitle);
+        UXStr.drop(ownRole);
+        }
     u8* title;
     Array<UXMenuItem>* items;
     u8* role; // "windows" or "help" (see setRole); "" = none
@@ -152,7 +171,8 @@ class UXMenuItem : Object
     // or its Help menu ("help": AppKit adds the help search).  Elsewhere nothing changes.
     void setRole(u8* r)
         {
-        role = r != (u8*)0 ? r : (u8*)"";
+        ownRole = UXStr.keep(r); // the previous copy is not freed: a menu built from it may hold it
+        role = r != (u8*)0 ? ownRole : (u8*)"";
         }
 
     // The item carrying action `name`, or 0.
@@ -189,7 +209,8 @@ class UXMenuItem : Object
     UXMenuItem* addItem(u8* t, callback a void(UXMenuItem* sender))
         {
         UXMenuItem* it = new UXMenuItem();
-        it.title = t;
+        it.ownTitle = UXStr.keep(t);
+        it.title = it.ownTitle;
         it.setAction(a);
         items.add(it);
         return it;
@@ -250,7 +271,8 @@ class UXMenuItem : Object
     UXMenu* addMenu(u8* title)
         {
         UXMenu* m = new UXMenu();
-        m.title = title;
+        m.ownTitle = UXStr.keep(title);
+        m.title = m.ownTitle;
         menus.add(m);
         return m;
         }

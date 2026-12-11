@@ -4,9 +4,15 @@
 // toggling a trait) the way NSFont vends variants.  This is the value a font chooser edits and text
 // drawing carries; the actual glyph rendering + the list of available families are backend business.
 #import "Array.xc"
+#import "UXString.xc" // UXStr.keep: the strings it is given are its own copies
 
 class UXFont
     {
+    u8* ownFamily; // the copy of family this object keeps (freed with it)
+    void dealloc(void)
+        {
+        UXStr.drop(ownFamily);
+        }
     u8* family;
     i16 size;
     bool bold;
@@ -22,7 +28,8 @@ class UXFont
     static UXFont* make(u8* family, i16 size)
         {
         UXFont* f = new UXFont();
-        f.family = family;
+        f.ownFamily = UXStr.keep(family);
+        f.family = f.ownFamily;
         f.size = size;
         return f;
         }
@@ -47,7 +54,9 @@ class UXFont
     UXFont* withFamily(u8* fam)
         {
         UXFont* f = self.dup();
-        f.family = fam;
+        UXStr.drop(f.ownFamily); // f is new: nothing else holds its copy yet
+        f.ownFamily = UXStr.keep(fam);
+        f.family = f.ownFamily;
         return f;
         }
     UXFont* bolded(void)
