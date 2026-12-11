@@ -5759,11 +5759,14 @@ int ux_gtk_htmlview_eval(int handle, int node, const char* expr, char* out, int 
     if (handle < 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node] || wk.state <= 0)
         return 0;
     void* v = gCtl[handle][node];
+    // the page first (up to 10 s), then the script its own 10 s: a slow load must not leave the
+    // evaluation no time at all
     gint64 end = g_get_monotonic_time() + 10 * G_USEC_PER_SEC;
     while ((wk.is_loading(v) || !g_object_get_data(G_OBJECT(v), "ux-loaded")) && g_get_monotonic_time() < end)
         g_main_context_iteration(NULL, FALSE), g_usleep(2000);
     html_eval_wait w = { 0, out, cap };
     wk.eval(v, expr, -1, NULL, NULL, NULL, html_evaluated, &w);
+    end = g_get_monotonic_time() + 10 * G_USEC_PER_SEC;
     while (!w.done && g_get_monotonic_time() < end)
         g_main_context_iteration(NULL, FALSE), g_usleep(2000);
     return w.done == 1;

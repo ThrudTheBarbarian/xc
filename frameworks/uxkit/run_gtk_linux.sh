@@ -31,7 +31,11 @@ rdir=$(ssh "$host" 'mktemp -d')
 scp -q "$work/gtk_real" "$work/lib/libUXGtk.so" $rt ${UX_LINUX_FILES:-} "$host:$rdir/"
 
 echo "== gtk-linux: running under Xvfb =="
-out=$(ssh "$host" "cd $rdir && ${UX_LINUX_SETUP:-true} && LD_LIBRARY_PATH=$rdir xvfb-run -a ./gtk_real 2>&1 | grep -v Warning") || true
+# A session bus of its own inside the X server, as a desktop session has: over ssh the login's bus has
+# no graphical session behind it, so the desktop portal WebKit's sandboxed web process asks for times
+# out in D-Bus activation (twice, 25 s each), and a web view's first page took 50 s to start.
+bus=$(ssh "$host" 'command -v dbus-run-session >/dev/null && echo "dbus-run-session --"')
+out=$(ssh "$host" "cd $rdir && ${UX_LINUX_SETUP:-true} && LD_LIBRARY_PATH=$rdir xvfb-run -a $bus ./gtk_real 2>&1 | grep -v Warning") || true
 ssh "$host" "rm -rf $rdir"
 echo "$out"
 echo "$out" | grep -q "^PASS\|^SKIP" || { echo "== gtk-linux: FAILED =="; exit 1; }
