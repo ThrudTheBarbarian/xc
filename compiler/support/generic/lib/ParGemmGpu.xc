@@ -984,10 +984,8 @@ class ParGemmGpu
                 return d._skKernel;
                 }
             }
-        // CUDA's skinny kernel: the row form only (B contiguous along k), for
-        // an f32 B until a 16-bit weight reaches CUDA (ParMatVecChunk's PTX
-        // section) to test its widening.
-        if (d._sk && d._skRow && d.plainB() && kind[0] == (u8)'p' && d._esz == (u32)4)
+        // CUDA's skinny kernel: the row form only (B contiguous along k).
+        if (d._sk && d._skRow && kind[0] == (u8)'p' && d._esz == (u32)4)
             {
             if (!d._skPtxTried)
                 {

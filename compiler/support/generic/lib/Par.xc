@@ -190,6 +190,16 @@ class ParChunk : Object
         {
         return false;
         }
+    // A hand-made block that runs its CPU share [lo, hi) itself, spread over
+    // the threads its own way, and says true; Par.runCpu asks it before it
+    // splits a run over more than one thread.
+    // ParMatVecChunk on x86-64: its work items are its kernel's blocks of 64
+    // outputs, where the block's own items (single outputs, shared out
+    // equally) cut across them, some 9% slower.
+    bool runCpuSelf(i64 lo, i64 hi)
+        {
+        return false;
+        }
     // What a thread runs: a bound method that is never overridden, so the
     // binding is unambiguous, and whose call to run() dispatches to the block.
     void go(void)
@@ -1557,6 +1567,10 @@ class Par
             proto.run();
             return;
             }
+        // After the clamp, so a learned one-thread choice or XC_PAR_THREADS=1
+        // still holds: the block's own run() then, on this thread.
+        if (proto.runCpuSelf(lo, hi))
+            return;
 #if !ARCH_wasm32
         // The lanes made once for the process, unless they are taken: a
         // thread spawned per run cost a third of a small block's time. A run
