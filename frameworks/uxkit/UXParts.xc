@@ -898,6 +898,17 @@ class UXDoc : Object
             if (k != (UXPartKind*)0 && b.part.readable()) // never a view of a source it cannot read
                 {
                 b.part.view = k.makePartView(b.part.source, editable);
+                // the live view's box: as tall as its kind says at the box's width, if that is taller
+                // than the picture's (a received part's box is its picture's; the view may show more)
+                callback ph i32(Data* src, i32 width) = &k.partHeight;
+                if (ph && b.part.width > (i32)0)
+                    {
+                    i32 want = ph(b.part.source, b.part.width);
+                    if (want > b.part.height)
+                        {
+                        b.part.height = want;
+                        }
+                    }
                 }
             }
         }
