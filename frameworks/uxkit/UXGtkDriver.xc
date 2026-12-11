@@ -141,6 +141,7 @@ void ux_gtk_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf
 // The native text view (UXTextView): a GtkTextView in a GtkScrolledWindow.
 void ux_gtk_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_textview_set_hooks(pointer changed, pointer selected, pointer undo);
+void ux_gtk_textview_set_edge_hook(pointer fn);
 void ux_gtk_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
 i32 ux_gtk_htmlview_eval(i32 handle, i32 node, u8* expr, u8* out, i32 cap);
@@ -369,6 +370,17 @@ void uxGtkTextViewSelected(i32 handle, i32 node)
         {
         gApp.displayIfNeeded();
         }
+    }
+// The native view's caret tried to leave the text (UX_TV_EDGE_*): 1 if the toolkit took it.
+i32 uxGtkTextViewEdge(i32 handle, i32 node, i32 edge)
+    {
+    UXTextView* tv = uxGtkTextViewAt(handle, node);
+    i32 took = tv != (UXTextView*)0 && tv.nativeEdge(edge) ? (i32)1 : (i32)0;
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.displayIfNeeded();
+        }
+    return took;
     }
 void uxGtkTextViewUndo(i32 handle, i32 node, i32 redo)
     {
@@ -752,6 +764,7 @@ class UXGtkDriver : Object<UXViewDriver>
             ux_gtk_set_field_end_hooks((pointer)&uxGtkFieldEnded);
             ux_gtk_textview_set_hooks((pointer)&uxGtkTextViewChanged, (pointer)&uxGtkTextViewSelected,
                                       (pointer)&uxGtkTextViewUndo);
+            ux_gtk_textview_set_edge_hook((pointer)&uxGtkTextViewEdge);
             ux_gtk_htmlview_set_hooks((pointer)&uxGtkHtmlResource, (pointer)&uxGtkHtmlLink);
             ux_gtk_set_mouse((pointer)&uxGtkDispatch);
             ux_gtk_set_scroll_content((pointer)&ux_scroll_draw); // a scroll document draws its subtree

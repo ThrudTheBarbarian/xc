@@ -12,6 +12,12 @@
 #import "UXDocView.xc"
 
 i32 gFails = 0;
+UXEvent* keyEv(u16 k)
+    {
+    UXEvent* e = new UXEvent();
+    e.key = k;
+    return e;
+    }
 void ck(bool ok, u8* what)
     {
     Stdio.printf("  %s %s\n", ok ? (u8*)"ok  " : (u8*)"FAIL", what);
@@ -111,9 +117,35 @@ class Hears : Object<UXDocViewDelegate>
         heights = heights + (i32)1;
         }
     }
+// a real key at a text block's RichEdit: WM_KEYDOWN posted to it and the message loop turned, as a key
+// press goes (the driver may hand it to the toolkit); a key the loop turns into a toolkit event (a part
+// selected, the window having the focus) is dispatched to the window as the run loop does
+UXWin32Driver* gDrv;
+UXWindow* gWinT;
+void realKey(pointer hwnd, u32 vk)
+    {
+    PostMessageA(hwnd, (u32)WM_KEYDOWN, (pointer)(i64)vk, (pointer)0);
+    PostMessageA(hwnd, (u32)$0101, (pointer)(i64)vk, (pointer)0);
+    MSG pm;
+    for (i32 k = (i32)0; k < (i32)200 && PeekMessageA((pointer)&pm, (pointer)0, (u32)0, (u32)0, (u32)0) != (i32)0; k = k + (i32)1) // until the queue is empty
+        {
+        UXEvent* e = new UXEvent();
+        gDrv.nextEvent((i32)0, e); // a message is waiting: GetMessage returns it at once (MsgWait would not wake for one already peeked)
+        if (e.kind == (u8)UXEventKeyDown)
+            {
+            gWinT.dispatchKey(e);
+            }
+        }
+    }
+pointer richOf(UXTextView* tv)
+    {
+    W32TextView* r = W32TextView.at(tv.nativeWin, tv.nativeNode);
+    return r != (W32TextView*)0 ? r.hwnd : (pointer)0;
+    }
 void main(void)
     {
     UXWin32Driver* d = new UXWin32Driver();
+    gDrv = d;
     gDriver = d;
     i32 sw = (i32)0;
     i32 sh = (i32)0;
@@ -243,5 +275,36 @@ void main(void)
     dv.insertPartAtCaret((u8*)"application/vnd.e3.note");
     ck(dv.doc().count() == (u32)3 && dv.doc().blockAt((u32)2).kind == (i32)UX_DOC_TEXT && dv.blockViews.count() == (u32)3,
        "...and a part put in it has text to type before and after it");
+    // the caret across blocks, with real keys at the RichEdits
+    gWinT = win;
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hi Bob,</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    UXTextView* k0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    UXTextView* k2 = (UXTextView*)dv.viewOfBlock((u32)2);
+    k0.focusAt(true);
+    realKey(richOf(k0), (u32)$26); // VK_UP
+    ck(dv.selectedPart == (i32)-1, "up from the first block's first line: nowhere to go, the RichEdit keeps it");
+    realKey(richOf(k0), (u32)$28); // VK_DOWN
+    ck(dv.selectedPart == (i32)1 && win.firstResponder == (UXResponder*)dv, "down from the last line: the part below is selected");
+    realKey(gW32Hwnds[win.handle], (u32)$28); // the window has the keyboard now
+    ck(dv.selectedPart == (i32)-1 && win.firstResponder == (UXResponder*)k2 && k2.selectedRange().loc == (i32)0, "down again (a real key, at the window): into the text below, at its start");
+    realKey(richOf(k2), (u32)$25); // VK_LEFT
+    ck(dv.selectedPart == (i32)1, "left at its start: the part above is selected");
+    realKey(gW32Hwnds[win.handle], (u32)$26);
+    ck(dv.selectedPart == (i32)-1 && win.firstResponder == (UXResponder*)k0 && k0.selectedRange().loc == k0.length(), "up from the part: the text above, at its end");
+    k2.focusAt(false);
+    realKey(richOf(k2), (u32)$08); // VK_BACK
+    ck(dv.selectedPart == (i32)1, "Backspace at the start of the text below a part selects the part");
+    win.dispatchKey(keyEv((u16)UX_KEY_BACKSPACE));
+    win.displayAll();
+    UXDoc* kd = dv.doc();
+    UXTextView* kj = (UXTextView*)dv.viewOfBlock((u32)0);
+    ck(kd.count() == (u32)1 && kd.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,\nAlice")), "...and Backspace again removes it, the text either side joined");
+    ck(win.firstResponder == (UXResponder*)kj && kj.selectedRange().loc == (i32)7, "...with the caret where the two met");
+    kj.setSelectedRange(Range.make((i32)3, (i32)0));
+    realKey(richOf(kj), (u32)$25);
+    ck(kj.selectedRange().loc == (i32)2 && dv.selectedPart == (i32)-1, "left in the middle of the text: the RichEdit moves its caret, the document does nothing");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (Win32)\n" : "FAIL: %d check(s)\n", gFails);
     }

@@ -1245,6 +1245,51 @@ class W32TextView : Object
         return r;
         }
 
+    // The edge (UX_TV_EDGE_*) the key vk would take the caret over, or 0: up on the first display
+    // line, down on the last, left or Backspace at the start, right or Delete at the end, with nothing
+    // selected.
+    i32 edgeOf(u32 vk)
+        {
+        i32 cr[2];
+        SendMessageA(hwnd, (u32)EM_EXGETSEL, (pointer)0, (pointer)&cr[0]);
+        if (cr[0] != cr[1])
+            {
+            return (i32)0;
+            }
+        u32 gl[2];
+        gl[0] = (u32)10; // GTL_NUMCHARS | GTL_PRECISE
+        gl[1] = (u32)1200;
+        i32 n = (i32)(i64)SendMessageA(hwnd, (u32)$045F, (pointer)&gl[0], (pointer)0); // EM_GETTEXTLENGTHEX
+        i32 at = cr[0];
+        if (vk == (u32)$25)
+            {
+            return at == (i32)0 ? (i32)3 : (i32)0; // VK_LEFT
+            }
+        if (vk == (u32)$27)
+            {
+            return at >= n ? (i32)4 : (i32)0; // VK_RIGHT
+            }
+        if (vk == (u32)$08)
+            {
+            return at == (i32)0 ? (i32)5 : (i32)0; // VK_BACK
+            }
+        if (vk == (u32)$2E)
+            {
+            return at >= n ? (i32)6 : (i32)0; // VK_DELETE
+            }
+        i32 line = (i32)(i64)SendMessageA(hwnd, (u32)$0436, (pointer)0, (pointer)(i64)at); // EM_EXLINEFROMCHAR
+        if (vk == (u32)$26)
+            {
+            return line == (i32)0 ? (i32)1 : (i32)0; // VK_UP
+            }
+        if (vk == (u32)$28)
+            {
+            i32 lines = (i32)(i64)SendMessageA(hwnd, (u32)$00BA, (pointer)0, (pointer)0); // EM_GETLINECOUNT
+            return line >= lines - (i32)1 ? (i32)2 : (i32)0; // VK_DOWN
+            }
+        return (i32)0;
+        }
+
     void zero(u8* p, i32 n)
         {
         for (i32 k = (i32)0; k < n; k = k + (i32)1)
@@ -6363,6 +6408,15 @@ class UXWin32Driver : Object<UXViewDriver>
             r.setTyping(flags, colour, size);
             }
         }
+    // A view the toolkit draws took the keyboard (a document's part selected): the window takes the
+    // focus from any native control in it, so the keys come to the toolkit.
+    void viewTookFocus(i32 handle, i32 node)
+        {
+        if (handle > (i32)0 && handle < (i32)64 && gW32Hwnds[handle] != (pointer)0)
+            {
+            SetFocus(gW32Hwnds[handle]);
+            }
+        }
     void textViewFocus(i32 handle, i32 node)
         {
         W32TextView* r = W32TextView.at(handle, node);
@@ -7951,6 +8005,23 @@ class UXWin32Driver : Object<UXViewDriver>
             W32TextView* ktv = W32TextView.of(msg.hwnd);
             if (ktv != (W32TextView*)0)
                 {
+                // the caret trying to leave the text, with no modifier: the toolkit's if it takes it (a
+                // document moving to the block beside it), and then not the RichEdit's
+                u32 vk = (u32)msg.wParam;
+                if (msg.message == (u32)WM_KEYDOWN && ktv.tv != (UXTextView*)0 && (i32)GetKeyState((i32)$10) >= (i32)0 &&
+                    (i32)GetKeyState((i32)$11) >= (i32)0 && (i32)GetKeyState((i32)$12) >= (i32)0 &&
+                    (vk == (u32)$08 || vk == (u32)$2E || (vk >= (u32)$25 && vk <= (u32)$28)))
+                    {
+                    i32 edge = ktv.edgeOf(vk);
+                    if (edge != (i32)0 && ktv.tv.nativeEdge(edge))
+                        {
+                        if (gApp != (UXApplication*)0)
+                            {
+                            gApp.displayIfNeeded();
+                            }
+                        return; // consumed: not the RichEdit's (and no WM_CHAR made of it)
+                        }
+                    }
                 if (msg.message == (u32)WM_KEYDOWN && (i32)GetKeyState((i32)$11) < (i32)0 &&
                     ((u32)msg.wParam == (u32)$5A || (u32)msg.wParam == (u32)$59))
                     {

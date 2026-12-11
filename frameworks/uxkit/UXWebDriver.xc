@@ -1271,15 +1271,54 @@ class UXWebDriver : Object<UXViewDriver>
     // Each UXKindTextView node gets an editor over its rect once there is a page to put it on, and
     // the editor follows the node's frame and visibility on every pass.  Without a page (the Node
     // rig) the view stays the toolkit's own, drawn on the canvas.
+    // whether node i is still in the tree: its parents reach the root (a removed view's node is unlinked)
+    bool attached(WebTree* t, i32 i)
+        {
+        i32 p = i;
+        for (i32 guard = (i32)0; p >= (i32)0 && guard < t.count; guard = guard + (i32)1)
+            {
+            if (p == (i32)0)
+                {
+                return true;
+                }
+            p = (i32)t.nodes[p].parent;
+            }
+        return false;
+        }
     void realizeTextViews(i32 handle, WebTree* t)
         {
         if (ux_tv_available() == (i32)0)
             {
             return;
             }
+        // an editor whose view has left the tree (a document's text block removed) goes from the page
+        if (gWebTextViews != (Array*)0)
+            {
+            Array* keep = new Array();
+            for (u32 k = (u32)0; k < gWebTextViews.count(); k = k + (u32)1)
+                {
+                UXTextView* old = (UXTextView* ?)gWebTextViews.get(k);
+                if (old == (UXTextView*)0)
+                    {
+                    continue;
+                    }
+                bool here = old.nativeWin != handle
+                            || (old.nativeNode >= (i32)0 && old.nativeNode < t.count && (Object*)t.nodes[old.nativeNode].peer == (Object*)old
+                                && self.attached(t, old.nativeNode));
+                if (here)
+                    {
+                    keep.add(old);
+                    }
+                else
+                    {
+                    ux_tv_remove(handle, old.nativeNode);
+                    }
+                }
+            gWebTextViews = keep;
+            }
         for (i32 i = (i32)0; i < t.count; i = i + (i32)1)
             {
-            if (t.nodes[i].kind != (i32)UXKindTextView)
+            if (t.nodes[i].kind != (i32)UXKindTextView || !self.attached(t, i))
                 {
                 continue;
                 }
@@ -1310,6 +1349,17 @@ class UXWebDriver : Object<UXViewDriver>
                     }
                 gWebTextViews.add(tv);
                 tv.nativeAttach(handle, i);
+                // its caret's edges reported when its delegate takes them (a document's text block)
+                bool edges = false;
+                if (tv.delegate != (UXTextViewDelegate*)0)
+                    {
+                    callback ef bool(UXTextView * v, i32 e) = &tv.delegate.textViewEdge;
+                    if (ef)
+                        {
+                        edges = true;
+                        }
+                    }
+                ux_tv_set_edges(handle, i, edges ? (i32)1 : (i32)0);
                 }
             else
                 {
@@ -2195,6 +2245,16 @@ class UXWebDriver : Object<UXViewDriver>
             else if (gWebNotifyIds != (Array<String>*)0 && r[1] >= (i32)0 && r[1] < (i32)gWebNotifyIds.count())
                 {
                 ux_notify_opened(((String* ?)gWebNotifyIds.get((u16)r[1])).cString());
+                }
+            ev.kind = (u8)UXEventNone;
+            }
+        else if (t == (i32)30)
+            {
+            // a text view's caret tried to leave its text: a = window * 4096 + node, b = UX_TV_EDGE_*
+            UXTextView* etv = self.textViewWithId(r[1]);
+            if (etv != (UXTextView*)0)
+                {
+                etv.nativeEdge(r[2]);
                 }
             ev.kind = (u8)UXEventNone;
             }

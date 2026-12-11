@@ -4906,6 +4906,52 @@ static void tv_mark_set(GtkTextBuffer* b, GtkTextIter* loc, GtkTextMark* mark, g
     if (gTvSelected)
         gTvSelected(h, n);
     }
+/* The caret trying to leave the text: an arrow at the text's edge (up on its first display line, down
+ * on its last, left at its start, right at its end), Backspace at its start, Delete at its end, with
+ * nothing selected.  The toolkit answers whether it took it (a document moving to the block beside
+ * it); if it did, the view does nothing with the key. */
+typedef int (*ux_tv_edge_fn)(int handle, int node, int edge);
+static ux_tv_edge_fn gTvEdge;
+void ux_gtk_textview_set_edge_hook(void* fn)
+    {
+    gTvEdge = (ux_tv_edge_fn)fn;
+    }
+static int tv_line_y(GtkTextView* tv, const GtkTextIter* it)
+    {
+    int y = 0, h = 0;
+    gtk_text_view_get_line_yrange(tv, it, &y, &h);
+    GdkRectangle r;
+    gtk_text_view_get_iter_location(tv, it, &r); /* the display line within a wrapped paragraph */
+    return r.y;
+    }
+static int tv_edge_of(GtkTextView* tv, guint keyval)
+    {
+    GtkTextBuffer* b = gtk_text_view_get_buffer(tv);
+    GtkTextIter s, e;
+    if (gtk_text_buffer_get_selection_bounds(b, &s, &e))
+        return 0; /* something selected */
+    GtkTextIter at, first, last;
+    gtk_text_buffer_get_iter_at_mark(b, &at, gtk_text_buffer_get_insert(b));
+    gtk_text_buffer_get_start_iter(b, &first);
+    gtk_text_buffer_get_end_iter(b, &last);
+    switch (keyval)
+        {
+        case GDK_KEY_Left: case GDK_KEY_KP_Left:
+            return gtk_text_iter_is_start(&at) ? 3 : 0;
+        case GDK_KEY_Right: case GDK_KEY_KP_Right:
+            return gtk_text_iter_is_end(&at) ? 4 : 0;
+        case GDK_KEY_BackSpace:
+            return gtk_text_iter_is_start(&at) ? 5 : 0;
+        case GDK_KEY_Delete: case GDK_KEY_KP_Delete:
+            return gtk_text_iter_is_end(&at) ? 6 : 0;
+        case GDK_KEY_Up: case GDK_KEY_KP_Up:
+            return tv_line_y(tv, &at) == tv_line_y(tv, &first) ? 1 : 0;
+        case GDK_KEY_Down: case GDK_KEY_KP_Down:
+            return tv_line_y(tv, &at) == tv_line_y(tv, &last) ? 2 : 0;
+        default:
+            return 0;
+        }
+    }
 /* Control-Z, Shift-Control-Z and Control-Y go to the toolkit's undo; the view's other editing keys
  * (cut, copy, paste, select all) are its own.  Taken in the capture phase, before the window's
  * menu shortcuts. */
@@ -4915,6 +4961,12 @@ static gboolean tv_key(GtkEventControllerKey* k, guint keyval, guint code, GdkMo
     (void)code;
     GtkTextView* tv = GTK_TEXT_VIEW(ud);
     GdkModifierType m = mods & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_ALT_MASK | GDK_META_MASK);
+    if (m == 0 && gTvEdge)
+        {
+        int edge = tv_edge_of(tv, keyval);
+        if (edge && gTvEdge(hOf(GTK_WIDGET(tv)), nOf(GTK_WIDGET(tv)), edge))
+            return TRUE;
+        }
     if (!(m & (GDK_CONTROL_MASK | GDK_META_MASK)) || (m & GDK_ALT_MASK))
         return FALSE;
     guint key = gdk_keyval_to_lower(keyval);
@@ -4938,6 +4990,37 @@ static gboolean tv_key(GtkEventControllerKey* k, guint keyval, guint code, GdkMo
     else
         return FALSE;
     return TRUE;
+    }
+/* For tests: an edge key as a real one goes, through the view's key controller first (the toolkit may
+ * take it), then, not taken, to the view's own binding for it (move-cursor, backspace, delete). */
+void ux_gtk_test_textview_edge_key(int handle, int node, int keyval)
+    {
+    GtkTextView* tv = tv_at(handle, node);
+    if (!tv)
+        return;
+    if (tv_key(NULL, (guint)keyval, 0, 0, tv))
+        return;
+    switch (keyval)
+        {
+        case GDK_KEY_Up:
+            g_signal_emit_by_name(tv, "move-cursor", GTK_MOVEMENT_DISPLAY_LINES, -1, FALSE);
+            break;
+        case GDK_KEY_Down:
+            g_signal_emit_by_name(tv, "move-cursor", GTK_MOVEMENT_DISPLAY_LINES, 1, FALSE);
+            break;
+        case GDK_KEY_Left:
+            g_signal_emit_by_name(tv, "move-cursor", GTK_MOVEMENT_VISUAL_POSITIONS, -1, FALSE);
+            break;
+        case GDK_KEY_Right:
+            g_signal_emit_by_name(tv, "move-cursor", GTK_MOVEMENT_VISUAL_POSITIONS, 1, FALSE);
+            break;
+        case GDK_KEY_BackSpace:
+            g_signal_emit_by_name(tv, "backspace");
+            break;
+        case GDK_KEY_Delete:
+            g_signal_emit_by_name(tv, "delete-from-cursor", GTK_DELETE_CHARS, 1);
+            break;
+        }
     }
 void ux_gtk_make_textview(int handle, int node, int x, int y, int w, int h)
     {

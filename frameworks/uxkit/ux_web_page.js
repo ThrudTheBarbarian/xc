@@ -821,6 +821,32 @@
     }
   };
   const tvPush = (type, id, a) => { if (globalThis.xccPushEvent) globalThis.xccPushEvent(type, id, a || 0); };
+  // Which edge (UX_TV_EDGE_*) an arrow, Backspace or Delete would take the caret over, or 0: up on the
+  // first line, down on the last, left or Backspace at the start, right or Delete at the end, with
+  // nothing selected.  Lines are told apart by the caret's rectangle against the text's first and last.
+  const tvEdge = (t, key) => {
+    const sel = document.getSelection();
+    if (!sel || sel.rangeCount === 0 || !sel.isCollapsed || !t.el.contains(sel.anchorNode)) return 0;
+    const at = sel.getRangeAt(0);
+    const before = document.createRange(); before.setStart(t.el, 0); before.setEnd(at.startContainer, at.startOffset);
+    const after = document.createRange(); after.setStart(at.startContainer, at.startOffset); after.setEnd(t.el, t.el.childNodes.length);
+    const atStart = before.toString().length === 0, atEnd = after.toString().replace(/\n$/, '').length === 0;
+    if (key === 'ArrowLeft') return atStart ? 3 : 0;
+    if (key === 'ArrowRight') return atEnd ? 4 : 0;
+    if (key === 'Backspace') return atStart ? 5 : 0;
+    if (key === 'Delete') return atEnd ? 6 : 0;
+    if (key !== 'ArrowUp' && key !== 'ArrowDown') return 0;
+    if (atStart && key === 'ArrowUp') return 1;
+    if (atEnd && key === 'ArrowDown') return 2;
+    const rects = at.getClientRects();
+    const caret = rects.length ? rects[0] : null;
+    const all = document.createRange(); all.selectNodeContents(t.el);
+    const lines = all.getClientRects();
+    if (!caret || lines.length === 0) return 0;
+    const lh = parseFloat(getComputedStyle(t.el).lineHeight) || caret.height || 16;
+    if (key === 'ArrowUp') return caret.top - lines[0].top < lh * 0.5 ? 1 : 0;
+    return lines[lines.length - 1].bottom - caret.bottom < lh * 0.5 ? 2 : 0;
+  };
   const tvMake = (q) => {
     if (tvs.has(q.id)) return;
     const el = document.createElement('div');
@@ -865,6 +891,11 @@
     });
     el.addEventListener('keydown', (e) => {
       const mod = isMac ? e.metaKey : e.ctrlKey;
+      // the caret trying to leave the text: the toolkit's (a document moves to the block beside it)
+      if (t.edges && !mod && !e.altKey && !e.shiftKey && !t.composing) {
+        const edge = tvEdge(t, e.key);
+        if (edge) { e.preventDefault(); e.stopPropagation(); tvPush(30, q.id, edge); return; }
+      }
       if (mod && !e.altKey && (e.key === 'z' || e.key === 'Z' || (!isMac && (e.key === 'y' || e.key === 'Y')))) {
         e.preventDefault();
         tvPush(19, q.id, (e.shiftKey || e.key === 'y' || e.key === 'Y') ? 1 : 0);
@@ -944,6 +975,7 @@
     // write the DOM).  Its text's height: the content's box (a range over it) and the padding, which a
     // fixed-size editor's scrollHeight would not give when the text is shorter than the box.
     if (q.op === 'editable') { t.el.contentEditable = q.on ? 'true' : 'false'; t.el.style.userSelect = 'text'; return 1; }
+    if (q.op === 'edges') { t.edges = !!q.on; return 1; }
     if (q.op === 'height') {
       // at the width asked for (the view's, which its frame message may not have brought yet): the
       // editor takes it while it is measured, and its own back

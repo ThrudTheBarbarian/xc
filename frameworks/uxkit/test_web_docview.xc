@@ -1,0 +1,200 @@
+// test_web_docview.xc — the caret across a document's blocks in a real browser (run_web_textview_doc.sh with
+// TEST=test_web_docview; tools/web_docview.html plays the user with real key events on the editors): up
+// with nowhere to go stays; down from the last line selects the part below, and down again goes into the
+// text below; left at its start selects the part, up from it goes to the text above; Backspace at the
+// start of the text below selects the part and Backspace again removes it, the text joined and the caret
+// where they met; a key away from an edge is the editor's own.
+#import <Stdio.xc>
+#import "UXWebDriver.xc"
+#import "UXApplication.xc"
+#import "UXWindow.xc"
+#import "UXDocView.xc"
+UXApplication* gTheApp;
+UXWindow* gWin;
+i32 gFails = 0;
+void ck(bool ok, u8* what)
+    {
+    Stdio.printf("  %s %s\n", ok ? (u8*)"ok  " : (u8*)"FAIL", what);
+    if (!ok)
+        {
+        gFails = gFails + 1;
+        }
+    }
+UXEvent* keyEv(u16 k)
+    {
+    UXEvent* e = new UXEvent();
+    e.key = k;
+    return e;
+    }
+bool has(u8* s, u8* sub)
+    {
+    for (i32 i = (i32)0; s[i] != (u8)0; i = i + (i32)1)
+        {
+        i32 j = (i32)0;
+        while (sub[j] != (u8)0 && s[i + j] == sub[j])
+            {
+            j = j + (i32)1;
+            }
+        if (sub[j] == (u8)0)
+            {
+            return true;
+            }
+        }
+    return false;
+    }
+UXImage* swatch(i32 w, i32 h, u32 argb)
+    {
+    UXImage* im = UXImage.make(w, h);
+    for (i32 i = (i32)0; i < w * h; i = i + (i32)1)
+        {
+        im.px[i] = argb;
+        }
+    return im;
+    }
+class Store : Object<UXHTMLViewDelegate>
+    {
+    UXHTMLResource* htmlViewResource(UXHTMLView* v, u8* url)
+        {
+        UXHTMLResource* r = new UXHTMLResource();
+        r.mimeType = (u8*)"image/png";
+        if (has(url, (u8*)"cid:n1@x"))
+            {
+            r.bytes = Data.withBytes((u8*)"a note", (u32)6);
+            r.mimeType = (u8*)"application/vnd.e3.note";
+            }
+        else if (has(url, (u8*)"cid:u1@x"))
+            {
+            r.bytes = Data.withBytes((u8*)"??", (u32)2);
+            }
+        else if (has(url, (u8*)"cid:u1.pic@x"))
+            {
+            r.bytes = UXPngEncode.encode(swatch((i32)50, (i32)25, (u32)$FF00AA00));
+            }
+        else if (has(url, (u8*)"cid:img@x"))
+            {
+            r.bytes = UXPngEncode.encode(swatch((i32)100, (i32)50, (u32)$FF0000FF));
+            }
+        else
+            {
+            return (UXHTMLResource*)0;
+            }
+        return r;
+        }
+    }
+// a part kind drawn as a solid orange box
+class NoteView : UXView
+    {
+    void drawRect(UXGraphics* g, UXRect d)
+        {
+        g.fillRectRGB(self.bounds(), (i32)255, (i32)128, (i32)0);
+        }
+    }
+class NoteKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.e3.note";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Note";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        return new NoteView();
+        }
+    }
+// the document, with each edge report driving the test's next step
+class Doc : UXDocView
+    {
+    i32 step;
+    bool textViewEdge(UXTextView* tv, i32 edge)
+        {
+        bool took = super.textViewEdge(tv, edge);
+        Stdio.printf("EDGE %d at step %d: took %d, part %d\n", edge, step, took ? (i32)1 : (i32)0, selectedPart);
+        UXTextView* k0 = (UXTextView*)self.viewOfBlock((u32)0);
+        if (step == (i32)1)
+            {
+            ck(edge == (i32)UX_TV_EDGE_UP && !took && selectedPart == (i32)-1, "up from the first block's first line: nowhere to go");
+            step = (i32)2;
+            Stdio.printf("STEP down0\n");
+            }
+        else if (step == (i32)2)
+            {
+            ck(edge == (i32)UX_TV_EDGE_DOWN && selectedPart == (i32)1 && gWin.firstResponder == (UXResponder*)self, "down from the last line: the part below is selected");
+            gWin.dispatchKey(keyEv((u16)UX_KEY_DOWN));
+            UXTextView* k2 = (UXTextView*)self.viewOfBlock((u32)2);
+            ck(selectedPart == (i32)-1 && gWin.firstResponder == (UXResponder*)k2 && k2.selectedRange().loc == (i32)0, "down again: into the text below, at its start");
+            step = (i32)3;
+            Stdio.printf("STEP left2\n");
+            }
+        else if (step == (i32)3)
+            {
+            ck(edge == (i32)UX_TV_EDGE_LEFT && selectedPart == (i32)1, "left at its start: the part above is selected");
+            gWin.dispatchKey(keyEv((u16)UX_KEY_UP));
+            ck(selectedPart == (i32)-1 && gWin.firstResponder == (UXResponder*)k0 && k0.selectedRange().loc == k0.length(), "up from the part: the text above, at its end");
+            step = (i32)4;
+            Stdio.printf("STEP back2\n");
+            }
+        else if (step == (i32)4)
+            {
+            ck(edge == (i32)UX_TV_EDGE_BACKSPACE && selectedPart == (i32)1, "Backspace at the start of the text below a part selects the part");
+            gWin.dispatchKey(keyEv((u16)UX_KEY_BACKSPACE));
+            gWin.displayAll();
+            UXDoc* d = self.doc();
+            UXTextView* kj = (UXTextView*)self.viewOfBlock((u32)0);
+            ck(d.count() == (u32)1 && d.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,\nAlice")), "...and Backspace again removes it, the text either side joined");
+            ck(gWin.firstResponder == (UXResponder*)kj && kj.selectedRange().loc == (i32)7, "...with the caret where the two met");
+            step = (i32)5;
+            Stdio.printf("STEP mid\n");
+            }
+        else if (step == (i32)5)
+            {
+            // the page pressed left in the middle (no edge, nothing reported), then down on the last line
+            ck(edge == (i32)UX_TV_EDGE_DOWN && !took, "down on the last line of the last block: nowhere to go");
+            step = (i32)6;
+            Stdio.printf(gFails == (i32)0 ? "PASS: the caret across a document's blocks (web)\n" : "FAIL: %d check(s)\n", gFails);
+            gTheApp.stop();
+            }
+        return took;
+        }
+    }
+class Starter : Object<UXApplicationDelegate>
+    {
+    i32 applicationDidStart(UXApplication* a)
+        {
+        return (i32)0;
+        }
+    }
+void main(void)
+    {
+    UXWebDriver* wd = new UXWebDriver();
+    gDriver = wd;
+    i32 sw = (i32)0;
+    i32 sh = (i32)0;
+    gDriver.boot(&sw, &sh);
+    UXApplication* app = new UXApplication();
+    gApp = app;
+    gTheApp = app;
+    UXParts.add((UXPartKind*)new NoteKind());
+    UXWindow* win = new UXWindow();
+    gWin = win;
+    win.open((u8*)"Doc", UXGeom.make((i16)0, (i16)0, (i16)500, (i16)500), new UXView());
+    app.addWindow(win);
+    Doc* dv = new Doc();
+    win.contentView.addSubview(dv, UXGeom.make((i16)10, (i16)10, (i16)480, (i16)100));
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hi Bob,</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    UXTextView* k0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    ck(k0.isNative(), "the text blocks are editors on the page");
+    dv.step = (i32)1;
+    Stdio.printf("STEP up0\n");
+    app.setDelegate(new Starter());
+    app.run(); // until the last step stops it
+    if (dv.step != (i32)6)
+        {
+        Stdio.printf("FAIL: stopped at step %d\n", dv.step);
+        }
+    }
