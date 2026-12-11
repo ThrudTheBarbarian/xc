@@ -1531,6 +1531,15 @@ class UXWebDriver : Object<UXViewDriver>
             }
         gWebTextViews = keep;
         }
+    // A view the toolkit draws took the keyboard (UXWindow.makeFirstResponder; a document's part
+    // selected): the focus leaves the editors for the canvas, so the keys come to the toolkit.
+    void viewTookFocus(i32 handle, i32 node)
+        {
+        if (ux_tv_available() != (i32)0)
+            {
+            ux_tv_focus_drawn(handle);
+            }
+        }
     void textViewSetAll(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns)
         {
         ux_tv_set_all(handle, node, text, nbytes, runs, nruns);

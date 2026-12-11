@@ -928,6 +928,14 @@
   // The worker's text-view requests (and, on a plain page, the browser shim's direct calls).
   const textView = (q) => {
     if (q.op === 'make') { tvMake(q); tvFrame(q); return 1; }
+    if (q.op === 'drawnFocus') {
+      // the keyboard to a view the toolkit draws: off any editor, onto the canvas (focusable from code)
+      const ae = document.activeElement;
+      if (ae && ae.classList && ae.classList.contains('ux-textview')) ae.blur();
+      const c = document.getElementById('ux-canvas') || document.getElementById('xcc-canvas') || document.querySelector('canvas');
+      if (c) { if (!c.hasAttribute('tabindex')) c.tabIndex = -1; c.focus({ preventScroll: true }); }
+      return 1;
+    }
     if (q.op === 'frame') { tvFrame(q); return 1; }
     const t = tvs.get(q.id);
     if (!t) return -1;

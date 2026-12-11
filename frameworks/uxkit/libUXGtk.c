@@ -4991,6 +4991,38 @@ static gboolean tv_key(GtkEventControllerKey* k, guint keyval, guint code, GdkMo
         return FALSE;
     return TRUE;
     }
+/* A view the toolkit draws took the keyboard (a document's part selected): no native widget keeps the
+ * focus, so the keys go to the window's key controller and on to the toolkit.  A text view taking the
+ * keyboard again (ux_gtk_textview_focus) grabs it back. */
+void ux_gtk_focus_drawn(int handle)
+    {
+    if (handle < 0 || handle >= UXGTK_MAXW || !gWin[handle])
+        return;
+    gtk_root_set_focus(GTK_ROOT(gWin[handle]), NULL);
+    }
+/* For tests: whether a native text view has the window's focus. */
+int ux_gtk_test_focus_is_textview(int handle)
+    {
+    if (handle < 0 || handle >= UXGTK_MAXW || !gWin[handle])
+        return -1;
+    GtkWidget* f = gtk_root_get_focus(GTK_ROOT(gWin[handle]));
+    return f && GTK_IS_TEXT_VIEW(f) ? 1 : 0;
+    }
+void ux_gtk_test_textview_edge_key(int handle, int node, int keyval);
+/* For tests: a key as GTK delivers a real one: to the focused text view (its controller, then its own
+ * binding), or, no text view focused, to the window's key controller, which gives it to the toolkit. */
+void ux_gtk_test_window_key(int handle, int keyval)
+    {
+    if (handle < 0 || handle >= UXGTK_MAXW || !gWin[handle])
+        return;
+    GtkWidget* f = gtk_root_get_focus(GTK_ROOT(gWin[handle]));
+    if (f && GTK_IS_TEXT_VIEW(f))
+        {
+        ux_gtk_test_textview_edge_key(hOf(f), nOf(f), keyval);
+        return;
+        }
+    key_pressed_cb(NULL, (guint)keyval, 0, 0, GINT_TO_POINTER(handle));
+    }
 /* For tests: an edge key as a real one goes, through the view's key controller first (the toolkit may
  * take it), then, not taken, to the view's own binding for it (move-cursor, backspace, delete). */
 void ux_gtk_test_textview_edge_key(int handle, int node, int keyval)

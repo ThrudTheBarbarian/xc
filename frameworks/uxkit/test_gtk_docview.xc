@@ -11,6 +11,8 @@
 #import "UXDocView.xc"
 extern void ux_gtk_pump();
 extern void ux_gtk_test_textview_edge_key(i32 handle, i32 node, i32 keyval);
+extern void ux_gtk_test_window_key(i32 handle, i32 keyval);
+extern i32 ux_gtk_test_focus_is_textview(i32 handle);
 i32 usleep(u32 us);
 void settle(void)
     {
@@ -170,19 +172,21 @@ void main(void)
     ck(dv.selectedPart == (i32)-1, "up from the first block's first line: nowhere to go, the text view keeps it");
     ux_gtk_test_textview_edge_key(win.handle, (i32)k0.index, (i32)K_DOWN);
     ck(dv.selectedPart == (i32)1 && win.firstResponder == (UXResponder*)dv, "down from the last line: the part below is selected");
-    win.dispatchKey(keyEv((u16)UX_KEY_DOWN));
+    ck(ux_gtk_test_focus_is_textview(win.handle) == (i32)0, "...and the native focus leaves the text view, so real keys come to the toolkit");
+    ux_gtk_test_window_key(win.handle, (i32)K_DOWN);
     settle();
-    ck(dv.selectedPart == (i32)-1 && win.firstResponder == (UXResponder*)k2 && k2.selectedRange().loc == (i32)0, "down again: into the text below, at its start");
+    ck(dv.selectedPart == (i32)-1 && win.firstResponder == (UXResponder*)k2 && k2.selectedRange().loc == (i32)0, "down again (a real key): into the text below, at its start");
+    ck(ux_gtk_test_focus_is_textview(win.handle) == (i32)1, "...which has the native focus again");
     ux_gtk_test_textview_edge_key(win.handle, (i32)k2.index, (i32)K_LEFT);
     ck(dv.selectedPart == (i32)1, "left at its start: the part above is selected");
-    win.dispatchKey(keyEv((u16)UX_KEY_UP));
+    ux_gtk_test_window_key(win.handle, (i32)K_UP);
     settle();
     ck(dv.selectedPart == (i32)-1 && win.firstResponder == (UXResponder*)k0 && k0.selectedRange().loc == k0.length(), "up from the part: the text above, at its end");
     k2.focusAt(false);
     settle();
     ux_gtk_test_textview_edge_key(win.handle, (i32)k2.index, (i32)K_BACKSPACE);
     ck(dv.selectedPart == (i32)1, "Backspace at the start of the text below a part selects the part");
-    win.dispatchKey(keyEv((u16)UX_KEY_BACKSPACE));
+    ux_gtk_test_window_key(win.handle, (i32)K_BACKSPACE); // a real Backspace: to the toolkit, not the text view
     win.displayAll();
     settle();
     UXDoc* kd = dv.doc();
