@@ -543,6 +543,247 @@ class ParMMSpirv : Object
         placeLabel(merge);
         }
 
+    // A loop over v from init while v < limit, stepping by step: emits the
+    // header and the test and leaves the body open; genLoopEnd closes it.
+    u32 genLoopStart(u32 v, u32 init, u32 limit, u32* hdr, u32* cont, u32* merge)
+        {
+        u32 header = fresh();
+        *hdr = header;
+        u32 body = fresh();
+        *cont = fresh();
+        *merge = fresh();
+        store(v, init);
+        branch(header);
+        placeLabel(header);
+        u32 cur = load(_u32, v);
+        u32 go = ult(cur, limit);
+        op3(_fn, (u32)246, *merge, *cont, (u32)0);
+        op3(_fn, (u32)250, go, body, *merge);
+        placeLabel(body);
+        return cur;
+        }
+
+    void genLoopEnd(u32 v, u32 cur, u32 step, u32 header, u32 cont, u32 merge)
+        {
+        branch(cont);
+        placeLabel(cont);
+        store(v, iadd(cur, step));
+        branch(header);
+        placeLabel(merge);
+        }
+
+    // ParMatVecChunk's own Vulkan kernel (ParGemm.xc), the module after its
+    // SPIR-V section's header: the generated ABI's 32-bit span form (the
+    // object at binding 0, its arrays x, the weight and out at 1 to 3, the
+    // span pushed, each invocation items [span0 + id * per, + per) below
+    // span1). Each item is out's element (y, x) = (i / n, i % n): the
+    // k-ordered chain from +0.0 of x's row times the weight's row, or in
+    // skinnyW's speed order (lanes) lane l the chain over k = l, l + 64, ...
+    // below K, each lane's sum added in lane order; each multiply and add
+    // rounded (NoContraction). A 16-bit weight (wt 1 bf16, 2 f16) is read
+    // as uint words and widened, as the skinny kernels. The offsets are the
+    // object's 64-bit fields, read at their low words.
+    static ParWords* matVecModule(u32 wt, bool lanes, u32 on, u32 ok, u32 oyx, u32 ojw, u32 oyc, u32 ojc)
+        {
+        ParMMSpirv* m = new ParMMSpirv();
+        ParMMDesc* d = new ParMMDesc();
+        d._bt = wt;
+        d._esz = (u32)4;
+        return m.buildMatVec(d, lanes, on, ok, oyx, ojw, oyc, ojc);
+        }
+
+    ParWords* buildMatVec(ParMMDesc* d, bool lanes, u32 on, u32 ok, u32 oyx, u32 ojw, u32 oyc, u32 ojc)
+        {
+        _d = d;
+        u32 voidT = fresh();
+        op1(_glob, (u32)19, voidT);
+        u32 fnT = fresh();
+        op2(_glob, (u32)33, fnT, voidT);
+        _bool = fresh();
+        op1(_glob, (u32)20, _bool);
+        _u32 = fresh();
+        op3(_glob, (u32)21, _u32, (u32)32, (u32)0);
+        _flt = fresh();
+        op2(_glob, (u32)22, _flt, (u32)32);
+        u32 v3 = fresh();
+        op3(_glob, (u32)23, v3, _u32, (u32)3);
+        u32 v2 = fresh();
+        op3(_glob, (u32)23, v2, _flt, (u32)2);
+        _fltZero = fresh();
+        op3(_glob, (u32)43, _flt, _fltZero, (u32)0);
+        u32 rtU = fresh();
+        op2(_glob, (u32)29, rtU, _u32);
+        op3(_deco, (u32)71, rtU, (u32)6, (u32)4);
+        u32 sU = fresh();
+        op2(_glob, (u32)30, sU, rtU);
+        op2(_deco, (u32)71, sU, (u32)2);
+        op4(_deco, (u32)72, sU, (u32)0, (u32)35, (u32)0);
+        u32 pSU = fresh();
+        op3(_glob, (u32)32, pSU, (u32)12, sU);
+        _pSbU32 = fresh();
+        op3(_glob, (u32)32, _pSbU32, (u32)12, _u32);
+        _args = fresh();
+        op3(_glob, (u32)59, pSU, _args, (u32)12);
+        op3(_deco, (u32)71, _args, (u32)34, (u32)0);
+        op3(_deco, (u32)71, _args, (u32)33, (u32)0);
+        op2(_deco, (u32)71, _args, (u32)24);
+        u32 pcArr = fresh();
+        op3(_glob, (u32)28, pcArr, _u32, k((u32)8));
+        op3(_deco, (u32)71, pcArr, (u32)6, (u32)4);
+        u32 sPc = fresh();
+        op2(_glob, (u32)30, sPc, pcArr);
+        op2(_deco, (u32)71, sPc, (u32)2);
+        op4(_deco, (u32)72, sPc, (u32)0, (u32)35, (u32)0);
+        u32 pPc = fresh();
+        op3(_glob, (u32)32, pPc, (u32)9, sPc);
+        _pPcU32 = fresh();
+        op3(_glob, (u32)32, _pPcU32, (u32)9, _u32);
+        _pc = fresh();
+        op3(_glob, (u32)59, pPc, _pc, (u32)9);
+        u32 rtF = fresh();
+        op2(_glob, (u32)29, rtF, _flt);
+        op3(_deco, (u32)71, rtF, (u32)6, (u32)4);
+        u32 sF = fresh();
+        op2(_glob, (u32)30, sF, rtF);
+        op2(_deco, (u32)71, sF, (u32)2);
+        op4(_deco, (u32)72, sF, (u32)0, (u32)35, (u32)0);
+        u32 pSF = fresh();
+        op3(_glob, (u32)32, pSF, (u32)12, sF);
+        _pSbF = fresh();
+        op3(_glob, (u32)32, _pSbF, (u32)12, _flt);
+        u32 bufX = fresh();
+        op3(_glob, (u32)59, pSF, bufX, (u32)12);
+        op3(_deco, (u32)71, bufX, (u32)34, (u32)0);
+        op3(_deco, (u32)71, bufX, (u32)33, (u32)1);
+        u32 bufW = fresh();
+        op3(_glob, (u32)59, d._bt != (u32)0 ? pSU : pSF, bufW, (u32)12);
+        op3(_deco, (u32)71, bufW, (u32)34, (u32)0);
+        op3(_deco, (u32)71, bufW, (u32)33, (u32)2);
+        u32 bufC = fresh();
+        op3(_glob, (u32)59, pSF, bufC, (u32)12);
+        op3(_deco, (u32)71, bufC, (u32)34, (u32)0);
+        op3(_deco, (u32)71, bufC, (u32)33, (u32)3);
+        u32 pInV3 = fresh();
+        op3(_glob, (u32)32, pInV3, (u32)1, v3);
+        u32 gidV = fresh();
+        op3(_glob, (u32)59, pInV3, gidV, (u32)1);
+        op3(_deco, (u32)71, gidV, (u32)11, (u32)28);
+        u32 pFnF = fresh();
+        op3(_glob, (u32)32, pFnF, (u32)7, _flt);
+        u32 pFnU32 = fresh();
+        op3(_glob, (u32)32, pFnU32, (u32)7, _u32);
+
+        u32 mainId = fresh();
+        u32 entry = fresh();
+        u32 vi = fnVar(pFnU32, (u32)0);
+        u32 vk = fnVar(pFnU32, (u32)0);
+        u32 vl = fnVar(pFnU32, (u32)0);
+        u32 vs = fnVar(pFnF, _fltZero);
+        u32 vg = fnVar(pFnF, _fltZero);
+        u32 n = load(_u32, elem(_pSbU32, _args, k(on / (u32)4)));
+        _K = load(_u32, elem(_pSbU32, _args, k(ok / (u32)4)));
+        u32 yx = load(_u32, elem(_pSbU32, _args, k(oyx / (u32)4)));
+        u32 jw = load(_u32, elem(_pSbU32, _args, k(ojw / (u32)4)));
+        u32 yc = load(_u32, elem(_pSbU32, _args, k(oyc / (u32)4)));
+        u32 jc = load(_u32, elem(_pSbU32, _args, k(ojc / (u32)4)));
+        u32 gv = load(v3, gidV);
+        u32 gid = fresh();
+        op4(_fn, (u32)81, _u32, gid, gv, (u32)0);
+        u32 slo = load(_u32, elem(_pPcU32, _pc, k((u32)0)));
+        u32 shi = load(_u32, elem(_pPcU32, _pc, k((u32)2)));
+        u32 per = load(_u32, elem(_pPcU32, _pc, k((u32)4)));
+        u32 lo = iadd(slo, imul(gid, per));
+        // An operand is emitted before the instruction that takes it.
+        u32 lp = iadd(lo, per);
+        u32 end = fresh();
+        op(_fn, (u32)12, (u32)6);
+        _fn.add(_u32);
+        _fn.add(end);
+        _fn.add(_glsl);
+        _fn.add((u32)38);                       // UMin
+        _fn.add(lp);
+        _fn.add(shi);
+        u32 hi1 = (u32)0;
+        u32 ci1 = (u32)0;
+        u32 mi1 = (u32)0;
+        u32 i = genLoopStart(vi, lo, end, &hi1, &ci1, &mi1);
+        u32 y = udiv(i, n);
+        u32 x = umod(i, n);
+        u32 ra = imul(y, yx);
+        u32 rb = imul(x, jw);
+        store(vs, _fltZero);
+        if (lanes)
+            {
+            u32 hl = (u32)0;
+            u32 cl = (u32)0;
+            u32 ml = (u32)0;
+            u32 l = genLoopStart(vl, k((u32)0), k((u32)64), &hl, &cl, &ml);
+            store(vg, _fltZero);
+            u32 hk = (u32)0;
+            u32 ck = (u32)0;
+            u32 mk = (u32)0;
+            u32 kk = genLoopStart(vk, l, _K, &hk, &ck, &mk);
+            store(vg, rowMac(load(_flt, vg), load(_flt, elem(_pSbF, bufX, iadd(ra, kk))), rowB(bufW, iadd(rb, kk), v2)));
+            genLoopEnd(vk, kk, k((u32)64), hk, ck, mk);
+            u32 sm = bin((u32)129, _flt, load(_flt, vs), load(_flt, vg));
+            op2(_deco, (u32)71, sm, (u32)42);
+            store(vs, sm);
+            genLoopEnd(vl, l, k((u32)1), hl, cl, ml);
+            }
+        else
+            {
+            u32 hk = (u32)0;
+            u32 ck = (u32)0;
+            u32 mk = (u32)0;
+            u32 kk = genLoopStart(vk, k((u32)0), _K, &hk, &ck, &mk);
+            store(vs, rowMac(load(_flt, vs), load(_flt, elem(_pSbF, bufX, iadd(ra, kk))), rowB(bufW, iadd(rb, kk), v2)));
+            genLoopEnd(vk, kk, k((u32)1), hk, ck, mk);
+            }
+        store(elem(_pSbF, bufC, iadd(imul(y, yc), imul(x, jc))), load(_flt, vs));
+        genLoopEnd(vi, i, k((u32)1), hi1, ci1, mi1);
+        op(_fn, (u32)253, (u32)0);
+        op(_fn, (u32)56, (u32)0);
+
+        ParWords* out = new ParWords();
+        out.add((u32)0x07230203);
+        out.add((u32)0x00010600);
+        out.add((u32)0);
+        out.add(_id);
+        out.add((u32)0);
+        op1(out, (u32)17, (u32)1);                  // Shader
+        op(out, (u32)11, (u32)5);                   // GLSL.std.450
+        out.add(_glsl);
+        out.add((u32)0x4C534C47);
+        out.add((u32)0x6474732E);
+        out.add((u32)0x3035342E);
+        out.add((u32)0);
+        op2(out, (u32)14, (u32)0, (u32)1);          // Logical GLSL450
+        op(out, (u32)15, (u32)10);                  // GLCompute main, its interface
+        out.add((u32)5);
+        out.add(mainId);
+        out.add((u32)0x6E69616D);
+        out.add((u32)0);
+        out.add(gidV);
+        out.add(_args);
+        out.add(_pc);
+        out.add(bufX);
+        out.add(bufW);
+        out.add(bufC);
+        op(out, (u32)16, (u32)5);                   // LocalSize 256 1 1
+        out.add(mainId);
+        out.add((u32)17);
+        out.add((u32)256);
+        out.add((u32)1);
+        out.add((u32)1);
+        out.addAll(_deco);
+        out.addAll(_glob);
+        op4(out, (u32)54, voidT, mainId, (u32)0, fnT);
+        op1(out, (u32)248, entry);
+        out.addAll(_vars);
+        out.addAll(_fn);
+        return out;
+        }
+
     ParWords* buildRows(ParMMDesc* d, ParLayout* l)
         {
         _d = d;
@@ -1374,10 +1615,8 @@ class ParGemmGpu
                 return d._skPtx;
                 }
             }
-        // Vulkan's: the row form only, as CUDA's; for an f32 B until a 16-bit
-        // weight reaches Vulkan (ParMatVecChunk has no SPIR-V section yet) to
-        // test its widening.
-        if (d._sk && d._skRow && d.plainB() && kind[0] == (u8)'s' && d._esz == (u32)4)
+        // Vulkan's: the row form only, as CUDA's.
+        if (d._sk && d._skRow && kind[0] == (u8)'s' && d._esz == (u32)4)
             {
             if (!d._skSpvTried)
                 {

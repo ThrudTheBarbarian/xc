@@ -1497,7 +1497,9 @@ class ParSkinny : ParChunk
 // for at most PAR_SKINNY_ROWS rows the runtime runs that kernel (Metal,
 // CUDA); each section's kernel after its header (MSL, PTX) is the plain
 // per-element fallback, which a GPU without the skinny kernel compiled in
-// runs. Vulkan and WebGPU have no section, so it stays on the CPU there.
+// runs. Vulkan's section (SPIR-V, after the text ones) is there where its
+// runtime is. WebGPU has none: wasm32's Par has no ParGemm, so decode there
+// runs as plain loops (Inference).
 // Each element is the
 // k-ordered chain from +0.0 with its multiply and add each rounded, as
 // skinnyW's accuracy order; a run in skinnyW's speed order (64 lanes) has no
@@ -1652,11 +1654,11 @@ class ParMatVecChunk : ParChunk
         // formats: a call takes at most 16 arguments (#1315).
         String* hd = String.withFormat(" size=%lu lo=%lu hi=%lu buf=%lu:0:4 buf=%lu:1:%u buf=%lu:2:4 ops=2 loop",
                                        size, olo, ohi, ox, ow, wsz, oc);
-        hd.appendFormat(" mm=4,%lu,%lu,%lu,@%lu.8,@%lu.8,@%lu.8,0,@%lu.8,1,0,1,@%lu.8,0,@%lu.8,@%lu.8%s\n",
+        hd.appendFormat(" mm=4,%lu,%lu,%lu,@%lu.8,@%lu.8,@%lu.8,0,@%lu.8,1,0,1,@%lu.8,0,@%lu.8,@%lu.8%s",
                         ox, ow, oc, on, om, ok, oyx, ojw, oyc, ojc, bt.cString());
         String* s = String.withCString("// xcpar msl");
         s.append(hd);
-        s.appendCString("#include <metal_stdlib>\nusing namespace metal;\n");
+        s.appendCString("\n#include <metal_stdlib>\nusing namespace metal;\n");
         s.appendFormat("kernel void par_kernel(constant uchar* args [[buffer(0)]], constant long* span [[buffer(1)]],"
                        " device const float* xs [[buffer(2)]], device const %s* w [[buffer(3)]], device float* c [[buffer(4)]],"
                        " uint tid [[thread_position_in_grid]])\n{\n", wty);
@@ -1681,12 +1683,37 @@ class ParMatVecChunk : ParChunk
         String* p = String.withCString("// xcpar ptx");
         p.append(hd);
         p.append(ParMatVecChunk.ptxKernel(_wt, lanes, on, ok, oyx, ojw, oyc, ojc));
-        // The sections, each ended by a NUL, the next on a 4-byte boundary.
+        // Vulkan's section, where its runtime is: the header line in the
+        // 32-bit span form (wg=256), then the module's words. Its module
+        // writer (ParMMSpirv) is in a unit that may have a matrix product
+        // (the driver's PAR_MATMUL) and in libRuntime; elsewhere the chunk
+        // has no Vulkan section, and Vulkan leaves it to the CPU.
+        String* v = (String*)0;
+        u32* vwords = (u32*)0;
+        u32 vn = (u32)0;
+#if (ARCH_x86_64 || OS_linux || OS_android) && PAR_MATMUL
+        ParWords* vw = ParMMSpirv.matVecModule(_wt, lanes, (u32)on, (u32)ok, (u32)oyx, (u32)ojw, (u32)oyc, (u32)ojc);
+        vwords = vw._w;
+        vn = vw._n;
+        v = String.withCString("// xcpar");
+        v.append(hd);
+        v.appendFormat(" span=32 wg=256 spirv=%u", vn);
+#endif
+        // The sections, each ended by a NUL, the next on a 4-byte boundary;
+        // SPIR-V's words after its header's NUL, from the next boundary.
         u32 ms = s.byteLength();
         u32 ps = p.byteLength();
         u32 at = (ms + (u32)4) & ~(u32)3;
-        u8* src = new u8[at + ps + (u32)4];
-        for (u32 i = (u32)0; i < at + ps + (u32)4; i = i + (u32)1)
+        u32 vat = (at + ps + (u32)4) & ~(u32)3;
+        u32 total = vat;
+        u32 wat = vat;
+        if (v != (String*)0)
+            {
+            wat = vat + ((v.byteLength() + (u32)4) & ~(u32)3);
+            total = wat + vn * (u32)4;
+            }
+        u8* src = new u8[total + (u32)4];
+        for (u32 i = (u32)0; i < total + (u32)4; i = i + (u32)1)
             src[i] = (u8)0;
         u8* mb = s.cString();
         for (u32 i = (u32)0; i < ms; i = i + (u32)1)
@@ -1694,6 +1721,15 @@ class ParMatVecChunk : ParChunk
         u8* pb = p.cString();
         for (u32 i = (u32)0; i < ps; i = i + (u32)1)
             src[at + i] = pb[i];
+        if (v != (String*)0)
+            {
+            u8* vb = v.cString();
+            for (u32 i = (u32)0; i < v.byteLength(); i = i + (u32)1)
+                src[vat + i] = vb[i];
+            u32* words = (u32*)(src + wat);
+            for (u32 i = (u32)0; i < vn; i = i + (u32)1)
+                words[i] = vwords[i];
+            }
         gParMatVecSrc[slot] = src;
         return gParMatVecSrc[slot];
         }
