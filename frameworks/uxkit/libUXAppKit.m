@@ -398,6 +398,7 @@ static void ak_keyUp(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained 
 @interface AKFocusProxy : NSView
 @property(assign, nonatomic) int handle;
 @property(assign, nonatomic) int node;
+@property(assign, nonatomic) BOOL takesTab; /* its view handles Tab itself (a part in a document) */
 @end
 @implementation AKFocusProxy
 - (BOOL)isFlipped
@@ -439,7 +440,9 @@ static void ak_keyUp(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained 
 - (void)keyDown:(NSEvent*)ev
     {
     unsigned short code = [ev keyCode];
-    if (code == 48) /* Tab: on through AppKit's loop, Shift for back */
+    /* Tab: on through AppKit's loop (Shift for back) -- unless the view takes Tab itself, or Control is
+     * held (a document's way out of a part): then the toolkit's */
+    if (code == 48 && !self.takesTab && !([ev modifierFlags] & NSEventModifierFlagControl))
         {
         if ([ev modifierFlags] & NSEventModifierFlagShift)
             [[self window] selectPreviousKeyView:self];
@@ -460,6 +463,11 @@ void ux_ak_set_focus_hook(void* fn)
     g_focus_fn = (void (*)(int, int))fn;
     }
 /* A drawn view's proxy, at its frame (made the first time), shown or hidden as the view is. */
+void ux_ak_focus_proxy_tab(int handle, int node, int takesTab)
+    {
+    if (handle > 0 && handle < UX_MAXW && node >= 0 && node < UX_MAXN && g_proxy[handle][node])
+        g_proxy[handle][node].takesTab = takesTab ? YES : NO;
+    }
 void ux_ak_focus_proxy(int handle, int node, int x, int y, int w, int h, int hidden)
     {
     if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || !g_view[handle])
@@ -6963,6 +6971,9 @@ static void ak_tv_did_select(__unsafe_unretained id self, SEL _cmd, __unsafe_unr
  * block beside it); if not, the text view does what it would. */
 typedef int (*ux_tv_edge_fn)(int handle, int node, int edge);
 static ux_tv_edge_fn g_tv_edge = 0;
+/* The modifiers of the key a text view is interpreting now: Control-Tab and Shift-Control-Tab both come
+ * to its delegate as selectNextKeyView:, and only the key says which way. */
+static NSEventModifierFlags g_tv_key_mods = 0;
 void ux_ak_textview_set_edge_hook(void* fn)
     {
     g_tv_edge = (ux_tv_edge_fn)fn;
@@ -7000,6 +7011,10 @@ static BOOL ak_tv_do_command(__unsafe_unretained id self, SEL _cmd, __unsafe_unr
         edge = 1;
     else if (cmd == @selector(moveDown:) && ak_tv_line_of(tv, at) == ak_tv_line_of(tv, n))
         edge = 2;
+    else if (cmd == @selector(selectNextKeyView:)) /* Control-Tab out of the text: a document's next part */
+        edge = (g_tv_key_mods & NSEventModifierFlagShift) ? 16 : 15;
+    else if (cmd == @selector(selectPreviousKeyView:))
+        edge = 16;
     if (!edge)
         return NO;
     int tag = ak_tv_tag(tv);
@@ -7189,6 +7204,13 @@ static BOOL ak_tv_key_equivalent(__unsafe_unretained id self, SEL _cmd, __unsafe
         return NO;
     return YES;
     }
+static void ak_tv_keydown(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained NSEvent* ev)
+    {
+    g_tv_key_mods = [ev modifierFlags];
+    void (*super_keydown)(id, SEL, NSEvent*) = (void (*)(id, SEL, NSEvent*))class_getMethodImplementation([NSTextView class], @selector(keyDown:));
+    super_keydown(self, _cmd, ev);
+    g_tv_key_mods = 0;
+    }
 static Class ak_tv_class(void)
     {
     static Class c = 0;
@@ -7196,6 +7218,7 @@ static Class ak_tv_class(void)
         return c;
     c = objc_allocateClassPair([NSTextView class], "UXNativeTextView", 0);
     class_addMethod(c, sel_registerName("performKeyEquivalent:"), (IMP)ak_tv_key_equivalent, "c@:@");
+    class_addMethod(c, sel_registerName("keyDown:"), (IMP)ak_tv_keydown, "v@:@");
     objc_registerClassPair(c);
     return c;
     }
@@ -7700,6 +7723,23 @@ int ux_ak_test_textview_menu_undo(int handle, int node, int redo)
     else
         [um undo];
     return 1;
+    }
+/* For tests: a key as the window delivers it to its first responder (a text view interprets it into its
+ * commands, a focus proxy hands it on): keyCode, the character, and 1 Shift, 2 Control, 4 Command. */
+void ux_ak_test_responder_key(int handle, int keyCode, int ch, int mods)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return;
+    NSWindow* w = g_win[handle];
+    unichar c = (unichar)ch;
+    NSEventModifierFlags f = ((mods & 1) ? NSEventModifierFlagShift : 0) | ((mods & 2) ? NSEventModifierFlagControl : 0)
+                             | ((mods & 4) ? NSEventModifierFlagCommand : 0);
+    NSEvent* e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:f
+                                 timestamp:0 windowNumber:[w windowNumber] context:nil
+                                characters:[NSString stringWithCharacters:&c length:1]
+               charactersIgnoringModifiers:[NSString stringWithCharacters:&c length:1]
+                                 isARepeat:NO keyCode:(unsigned short)keyCode];
+    [[w firstResponder] keyDown:e];
     }
 /* For tests: whether the native view takes the user's edits. */
 int ux_ak_test_textview_editable(int handle, int node)

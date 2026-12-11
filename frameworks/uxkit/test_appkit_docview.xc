@@ -18,6 +18,7 @@ extern i32 ux_ak_test_textview_editable(i32 handle, i32 node);
 extern void ux_ak_test_textview_command(i32 handle, i32 node, u8* sel);
 extern i32 ux_ak_test_focus_node(i32 handle);
 extern i32 ux_ak_test_acc_said(u8* out, i32 cap);
+extern void ux_ak_test_responder_key(i32 handle, i32 keyCode, i32 ch, i32 mods);
 extern i32 ux_ak_test_pdf_text(u8* path, u8* out, i32 cap);
 u8* getenv(u8* name);
 extern i32 ux_ak_test_textview_menu_undo(i32 handle, i32 node, i32 redo);
@@ -133,6 +134,43 @@ class TallKind : Object<UXPartKind>
     i32 partHeight(Data* source, i32 width)
         {
         return width / (i32)2 + (i32)30;
+// a part that takes the keyboard and Tab itself (a sheet): counts its Tabs, passes other keys on
+class GridView : UXView
+    {
+    i32 tabs;
+    bool acceptsFirstResponder(void)
+        {
+        return true;
+        }
+    bool takesTabKey(void)
+        {
+        return true;
+        }
+    void keyDown(UXEvent* e)
+        {
+        if ((e.key & (u16)UX_KEY_ASCII) == (u16)UX_KEY_TAB && ((u16)e.modifiers & (u16)UX_MOD_CTRL) == (u16)0)
+            {
+            tabs = tabs + (i32)1;
+            return;
+            }
+        super.keyDown(e);
+        }
+    }
+class GridKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.e3.grid";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Grid";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        GridView* g = new GridView();
+        g.setAccessibilityLabel((u8*)"Grid, 2 rows");
+        return g;
         }
     }
 class Hears : Object<UXDocViewDelegate>
@@ -165,6 +203,7 @@ void main(void)
     gApp = app;
     UXParts.add((UXPartKind*)new NoteKind());
     UXParts.add((UXPartKind*)new TallKind());
+    UXParts.add((UXPartKind*)new GridKind());
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
     win.open((u8*)"Reader", UXGeom.make((i16)0, (i16)0, (i16)500, (i16)700), content);
@@ -425,5 +464,31 @@ void main(void)
     UXRect tf = dv.viewOfBlock((u32)1).frame();
     Stdio.printf("  (reopened part: %dx%d)\n", (i32)tf.w, (i32)tf.h);
     ck((i32)tf.w == (i32)480 && (i32)tf.h == (i32)270, "a reopened draft's part with a small picture: its live view at the document's width, its kind's height");
+    // into a part and out again with Control-Tab; Tab is the part's own
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Before</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Grid\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.grid\"><p>After</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    GridView* grid = (GridView* ?)dv.viewOfBlock((u32)1);
+    UXTextView* g0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    UXTextView* g2 = (UXTextView*)dv.viewOfBlock((u32)2);
+    g0.focusAt(true);
+    u8 gsaid[256];
+    i32 gs0 = ux_ak_test_acc_said(&gsaid[0], (i32)256);
+    ux_ak_test_responder_key(win.handle, (i32)48, (i32)9, (i32)2); // Control-Tab, as AppKit delivers it
+    ck(grid != (GridView*)0 && win.firstResponder == (UXResponder*)grid && ux_ak_test_focus_node(win.handle) == (i32)grid.index,
+       "Control-Tab from the text: the part's view has the keyboard (AppKit's focus too)");
+    ck(ux_ak_test_acc_said(&gsaid[0], (i32)256) == gs0 + (i32)1 && has(&gsaid[0], (u8*)"Grid, 2 rows"), "...and it is read out");
+    ux_ak_test_responder_key(win.handle, (i32)48, (i32)9, (i32)0); // Tab
+    ck(grid.tabs == (i32)1 && win.firstResponder == (UXResponder*)grid, "Tab in the part is the part's own");
+    ux_ak_test_responder_key(win.handle, (i32)48, (i32)9, (i32)2); // Control-Tab
+    ck(win.firstResponder == (UXResponder*)g2, "Control-Tab in the part: out to the text after it");
+    ux_ak_test_responder_key(win.handle, (i32)48, (i32)9, (i32)3); // Shift-Control-Tab
+    ck(win.firstResponder == (UXResponder*)grid, "Shift-Control-Tab from the text after it: back into the part");
+    ux_ak_test_responder_key(win.handle, (i32)53, (i32)27, (i32)0); // Escape
+    ck(win.firstResponder == (UXResponder*)g2, "Escape in the part: out to the text after it");
+    dv.goTo((i32)1, false);
+    win.dispatchKey(keyEv((u16)13));
+    ck(win.firstResponder == (UXResponder*)grid, "a selected part: Return takes it into the part");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

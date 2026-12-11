@@ -18,6 +18,11 @@
 // a part selected, Backspace and Delete remove it, the arrows go on to the block beside it, and Return
 // or Escape go to the text after it.
 //
+// Into a part and out again: Control-Tab from a text block gives the next part's view the keyboard
+// (Shift-Control-Tab the previous one's), and reads it out; a selected part takes it with Tab or Return.
+// In the part, Tab is the part's own; Control-Tab or Escape leave it for the text after it, Shift-
+// Control-Tab for the text before it.
+//
 // Being edited, the document keeps one undo history (undo(), redo(); Command-Z in any of its text
 // blocks or on a selected part): its text blocks record their typing in it a run at a time, and its own
 // changes -- a part inserted, moved or removed, with the text that splits or joins round it -- record the
@@ -108,6 +113,7 @@ class UXDocView : UXView<UXTextViewDelegate>
     i32 laidWidth;
     u32 focusText;     // the text block the user was last in (the caret's), for inserting at the caret
     i32 selectedPart;  // the block whose part is selected (a ring round it), or -1
+    i32 focusedPart;   // the block whose part's view has the keyboard (Control-Tab into it), or -1
     UndoManager* history; // being edited: the one undo history of its text and its own changes
     void init(void)
         {
@@ -116,6 +122,7 @@ class UXDocView : UXView<UXTextViewDelegate>
         laidHeight = (i32)0;
         laidWidth = (i32)0;
         selectedPart = (i32)-1;
+        focusedPart = (i32)-1;
         }
 
     // Show doc: the reader (editable false) or compose (true).  The views are made now; the layout
@@ -507,6 +514,18 @@ class UXDocView : UXView<UXTextViewDelegate>
             {
             return false;
             }
+        if (edge == (i32)UX_TV_EDGE_NEXT_PART || edge == (i32)UX_TV_EDGE_PREVIOUS_PART)
+            {
+            bool backward = edge == (i32)UX_TV_EDGE_PREVIOUS_PART;
+            for (i32 k = backward ? i - (i32)1 : i + (i32)1; k >= (i32)0 && k < (i32)document.count(); k = backward ? k - (i32)1 : k + (i32)1)
+                {
+                if (document.blockAt((u32)k).kind != (i32)UX_DOC_TEXT)
+                    {
+                    return self.enterPart(k);
+                    }
+                }
+            return false; // no part that way: the window moves on as it would
+            }
         bool back = edge == (i32)UX_TV_EDGE_UP || edge == (i32)UX_TV_EDGE_LEFT || edge == (i32)UX_TV_EDGE_BACKSPACE;
         return self.goTo(back ? i - (i32)1 : i + (i32)1, back);
         }
@@ -572,6 +591,43 @@ class UXDocView : UXView<UXTextViewDelegate>
                 }
             }
         }
+    // The part at block j takes the keyboard: its view, when it takes it (a sheet), else the part is
+    // selected.  Read out either way.
+    bool enterPart(i32 j)
+        {
+        if (document == (UXDoc*)0 || j < (i32)0 || j >= (i32)document.count() || document.blockAt((u32)j).kind == (i32)UX_DOC_TEXT)
+            {
+            return false;
+            }
+        UXView* v = (UXView*)blockViews.get((u32)j);
+        if (!v.acceptsFirstResponder())
+            {
+            return self.goTo(j, false);
+            }
+        selectedPart = (i32)-1;
+        focusedPart = j;
+        UXWindow* w = self.window();
+        if (w != (UXWindow*)0)
+            {
+            w.makeFirstResponder((UXResponder*)v);
+            }
+        self.setNeedsDisplay();
+        self.announcePart(j);
+        return true;
+        }
+    // Out of the part at block j, to the nearest text block after it (before it, backward).
+    void leavePart(i32 j, bool backward)
+        {
+        for (i32 k = backward ? j - (i32)1 : j + (i32)1; k >= (i32)0 && k < (i32)document.count(); k = backward ? k - (i32)1 : k + (i32)1)
+            {
+            if (document.blockAt((u32)k).kind == (i32)UX_DOC_TEXT)
+                {
+                self.goTo(k, backward);
+                return;
+                }
+            }
+        self.goTo(j, false); // no text that way: the part stays, selected
+        }
     // The part at block j read out once: its view's accessibility label (else the part's name) and value.
     void announcePart(i32 j)
         {
@@ -595,6 +651,21 @@ class UXDocView : UXView<UXTextViewDelegate>
     // go on, Return or Escape go to the text after it.
     void keyDown(UXEvent* e)
         {
+        if (focusedPart >= (i32)0 && selectedPart < (i32)0)
+            {
+            // a key the part's view did not take: Control-Tab or Escape leave for the text after it,
+            // Shift-Control-Tab for the text before it
+            u16 fk = e.key & (u16)UX_KEY_ASCII;
+            bool ctrl = ((u16)e.modifiers & (u16)UX_MOD_CTRL) != (u16)0;
+            bool shiftHeld = ((u16)e.modifiers & (u16)UX_MOD_SHIFT) != (u16)0;
+            if ((fk == (u16)UX_KEY_TAB && ctrl) || e.key == (u16)UX_KEY_ESCAPE)
+                {
+                i32 from = focusedPart;
+                focusedPart = (i32)-1;
+                self.leavePart(from, shiftHeld && fk == (u16)UX_KEY_TAB);
+                return;
+                }
+            }
         i32 j = selectedPart;
         if (j < (i32)0 || document == (UXDoc*)0 || j >= (i32)document.count())
             {
@@ -645,6 +716,13 @@ class UXDocView : UXView<UXTextViewDelegate>
         if (k == (u16)UX_KEY_UP || k == (u16)UX_KEY_LEFT)
             {
             self.goTo(j - (i32)1, true);
+            return;
+            }
+        // Tab or Return on a selected part: into it, when its view takes the keyboard
+        if ((ascii == (u16)UX_KEY_TAB && ((u16)e.modifiers & (u16)UX_MOD_CTRL) == (u16)0 || ascii == (u16)13)
+            && ((UXView*)blockViews.get((u32)j)).acceptsFirstResponder())
+            {
+            self.enterPart(j);
             return;
             }
         if (k == (u16)UX_KEY_DOWN || k == (u16)UX_KEY_RIGHT || ascii == (u16)13 || k == (u16)UX_KEY_ESCAPE)
