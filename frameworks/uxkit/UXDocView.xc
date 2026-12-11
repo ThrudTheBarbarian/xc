@@ -9,7 +9,9 @@
 //     ... dv.doc() is the document, its text as the views hold it (call before toHTML) ...
 //
 // A part whose type no kind knows shows the picture it was sent with.  Editing (setDoc(..., true))
-// lets the text blocks be typed in; inserting, moving and removing parts at the caret come with it.
+// lets the text blocks be typed in, and parts be inserted at the caret (the text block splits round
+// it), removed (the text either side joins up) and moved up or down; a document being edited always
+// has a text block first and last, so there is somewhere to type before and after every part.
 #import "UXParts.xc"
 #import "UXTextView.xc"
 #import "UXPng.xc"
@@ -69,6 +71,7 @@ class UXDocView : UXView<UXTextViewDelegate>
     weak : UXDocViewDelegate* delegate;
     i32 laidHeight;
     i32 laidWidth;
+    u32 focusText;     // the text block the user was last in (the caret's), for inserting at the caret
     void init(void)
         {
         super.init();
@@ -93,7 +96,12 @@ class UXDocView : UXView<UXTextViewDelegate>
             self.relayout();
             return;
             }
+        if (editable)
+            {
+            self.ensureTextEnds(false); // the views follow, all of them
+            }
         doc.makeViews(editable);
+        focusText = (u32)0;
         for (u32 i = (u32)0; i < doc.count(); i = i + (u32)1)
             {
             self.addBlockView(doc.blockAt(i), (u32)blockViews.count());
@@ -228,13 +236,211 @@ class UXDocView : UXView<UXTextViewDelegate>
     // A text block changed: it may have grown or shrunk, and the app hears the document changed.
     void textDidChange(UXTextView* tv)
         {
+        self.noteFocus(tv);
         self.relayout();
+        self.fireChange();
+        }
+    void selectionDidChange(UXTextView* tv)
+        {
+        self.noteFocus(tv);
+        }
+    void noteFocus(UXTextView* tv)
+        {
+        for (u32 i = (u32)0; i < blockViews.count(); i = i + (u32)1)
+            {
+            if ((UXView*)blockViews.get(i) == (UXView*)tv)
+                {
+                focusText = i;
+                return;
+                }
+            }
+        }
+    void fireChange(void)
+        {
         if (delegate != (UXDocViewDelegate*)0)
             {
             callback f void(UXDocView* v) = &delegate.docDidChange;
             if (f)
                 {
                 f(self);
+                }
+            }
+        }
+    // The text block the caret is in (the last one the user was in), or -1 when there is none.
+    i32 caretBlock(void)
+        {
+        if (document == (UXDoc*)0 || focusText >= document.count() || document.blockAt(focusText).kind != (i32)UX_DOC_TEXT)
+            {
+            for (u32 i = (u32)0; document != (UXDoc*)0 && i < document.count(); i = i + (u32)1)
+                {
+                if (document.blockAt(i).kind == (i32)UX_DOC_TEXT)
+                    {
+                    focusText = i;
+                    return (i32)i;
+                    }
+                }
+            return (i32)-1;
+            }
+        return (i32)focusText;
+        }
+    // A new part of a registered kind at the caret: the text block splits there, the part stands
+    // between its halves, and the caret's half after it is where typing goes on.  The part is as wide
+    // as the view (at most 480), as tall as its kind says.  nil when no kind has the type.
+    UXDocPart* insertPartAtCaret(u8* type)
+        {
+        if (document == (UXDoc*)0 || UXParts.kindFor(type) == (UXPartKind*)0)
+            {
+            return (UXDocPart*)0;
+            }
+        self.doc(); // the text blocks as their views hold them
+        i32 tb = self.caretBlock();
+        u32 at = document.count();
+        if (tb >= (i32)0)
+            {
+            UXTextView* tv = (UXTextView*)blockViews.get((u32)tb);
+            AttributedString* all = document.blockAt((u32)tb).text;
+            i32 caret = tv.selectedRange().loc;
+            caret = caret < (i32)0 ? (i32)0 : caret > all.length() ? all.length() : caret;
+            AttributedString* before = all.substring(Range.make((i32)0, caret));
+            AttributedString* after = all.substring(Range.make(caret, all.length() - caret));
+            document.blockAt((u32)tb).text = before;
+            tv.setAttributedText(before);
+            UXDocBlock* rest = new UXDocBlock();
+            rest.kind = (i32)UX_DOC_TEXT;
+            rest.text = after;
+            document.blocks.insert((u32)tb + (u32)1, rest);
+            self.addBlockView(rest, (u32)tb + (u32)1);
+            at = (u32)tb + (u32)1;
+            }
+        i32 w = laidWidth > (i32)0 ? laidWidth : (i32)self.frame().w;
+        UXDocPart* p = document.insertPart(type, at, w < (i32)480 ? w : (i32)480);
+        document.makeViews(editing);
+        self.addBlockView(document.blockAt(at), at);
+        focusText = at + (u32)1;
+        self.ensureTextEnds(true);
+        self.relayout();
+        self.fireChange();
+        return p;
+        }
+    // The part (or image) at block i taken out; the text either side joins into one block.
+    void removeBlock(u32 i)
+        {
+        if (document == (UXDoc*)0 || i >= document.count() || document.blockAt(i).kind == (i32)UX_DOC_TEXT)
+            {
+            return;
+            }
+        self.doc();
+        self.dropBlock(i);
+        self.joinTexts();
+        if (editing)
+            {
+            self.ensureTextEnds(true);
+            }
+        self.relayout();
+        self.fireChange();
+        }
+    // The part (or image) at block i moved past its neighbour up (delta -1) or down (+1): past the next
+    // part, or into the text beside it, which then joins with the text the part leaves.  The text it
+    // moves into is not split: a part moves a block at a time.  Its new index, or i when it cannot move.
+    u32 moveBlock(u32 i, i32 delta)
+        {
+        if (document == (UXDoc*)0 || i >= document.count() || document.blockAt(i).kind == (i32)UX_DOC_TEXT)
+            {
+            return i;
+            }
+        i32 j = (i32)i + (delta < (i32)0 ? (i32)-1 : (i32)1);
+        if (j < (i32)0 || j >= (i32)document.count())
+            {
+            return i;
+            }
+        self.doc();
+        UXDocBlock* moving = document.blockAt(i);
+        UXDocBlock* other = document.blockAt((u32)j);
+        document.blocks.set(i, other);
+        document.blocks.set((u32)j, moving);
+        UXView* mv = (UXView*)blockViews.get(i);
+        UXView* ov = (UXView*)blockViews.get((u32)j);
+        blockViews.set(i, ov);
+        blockViews.set((u32)j, mv);
+        self.joinTexts();
+        if (editing)
+            {
+            self.ensureTextEnds(true);
+            }
+        u32 now = (u32)0;
+        for (u32 k = (u32)0; k < document.count(); k = k + (u32)1)
+            {
+            if (document.blockAt(k) == moving)
+                {
+                now = k;
+                }
+            }
+        self.relayout();
+        self.fireChange();
+        return now;
+        }
+    // block i and its view taken out
+    void dropBlock(u32 i)
+        {
+        ((UXView*)blockViews.get(i)).removeFromSuperview();
+        blockViews.removeAt(i);
+        document.blocks.removeAt(i);
+        if (focusText >= i && focusText > (u32)0)
+            {
+            focusText = focusText - (u32)1;
+            }
+        }
+    // Text blocks next to each other made one (the second's text after the first's, on a new line).
+    void joinTexts(void)
+        {
+        u32 i = (u32)0;
+        while (i + (u32)1 < document.count())
+            {
+            UXDocBlock* a = document.blockAt(i);
+            UXDocBlock* b = document.blockAt(i + (u32)1);
+            if (a.kind == (i32)UX_DOC_TEXT && b.kind == (i32)UX_DOC_TEXT)
+                {
+                AttributedString* joined = a.text.copy();
+                if (joined.length() > (i32)0 && b.text.length() > (i32)0)
+                    {
+                    joined.appendString(String.withCString((u8*)"\n"));
+                    }
+                joined.append(b.text);
+                a.text = joined;
+                if (i < blockViews.count())
+                    {
+                    ((UXTextView*)blockViews.get(i)).setAttributedText(joined);
+                    }
+                self.dropBlock(i + (u32)1);
+                continue;
+                }
+            i = i + (u32)1;
+            }
+        }
+    // Editing: a text block first and last, so there is somewhere to type before the first part and
+    // after the last.
+    void ensureTextEnds(bool makeViews)
+        {
+        if (document.count() == (u32)0 || document.blockAt((u32)0).kind != (i32)UX_DOC_TEXT)
+            {
+            UXDocBlock* t = new UXDocBlock();
+            t.kind = (i32)UX_DOC_TEXT;
+            t.text = AttributedString.withString(String.withCString((u8*)""));
+            document.blocks.insert((u32)0, t);
+            if (makeViews)
+                {
+                self.addBlockView(t, (u32)0);
+                }
+            }
+        if (document.blockAt(document.count() - (u32)1).kind != (i32)UX_DOC_TEXT)
+            {
+            UXDocBlock* t = new UXDocBlock();
+            t.kind = (i32)UX_DOC_TEXT;
+            t.text = AttributedString.withString(String.withCString((u8*)""));
+            document.blocks.add(t);
+            if (makeViews)
+                {
+                self.addBlockView(t, document.count() - (u32)1);
                 }
             }
         }

@@ -209,5 +209,45 @@ void main(void)
                  pic != (UXImage*)0 ? pic.px[(pic.h / (i32)2) * pic.w + pic.w / (i32)2] : (u32)0);
     ck(pic != (UXImage*)0 && pic.w >= (i32)300 && (pic.px[(pic.h / (i32)2) * pic.w + pic.w / (i32)2] & (u32)$FFFFFF) == (u32)$FF8000,
        "before sending, a part's picture is taken from the window (its kind draws orange)");
+    // editing: a part inserted at the caret, moved, removed
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hi Bob,</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    dv.relayout();
+    UXTextView* e0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    e0.setSelectedRange(Range.make((i32)3, (i32)0));
+    dv.noteFocus(e0);
+    UXDocPart* np2 = dv.insertPartAtCaret((u8*)"application/vnd.e3.note");
+    win.tree.finalise();
+    win.displayAll();
+    dv.relayout();
+    UXDoc* ed = dv.doc();
+    ck(np2 != (UXDocPart*)0 && ed.count() == (u32)5 && ed.blockAt((u32)1).part == np2 && ed.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi "))
+       && ed.blockAt((u32)2).text.text().equals(String.withCString((u8*)"Bob,")),
+       "a part inserted at the caret splits the text round it");
+    ck((NoteView* ?)dv.viewOfBlock((u32)1) != (NoteView*)0 && (i32)dv.viewOfBlock((u32)2).frame().y > (i32)dv.viewOfBlock((u32)1).frame().y,
+       "...its kind's view stands between the halves");
+    u32 at = dv.moveBlock((u32)1, (i32)1);
+    ed = dv.doc();
+    ck(at == (u32)1 && ed.count() == (u32)4 && ed.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi \nBob,")) && ed.blockAt((u32)1).part == np2,
+       "moved down past the text, the text it leaves joins up");
+    at = dv.moveBlock(at, (i32)1);
+    ed = dv.doc();
+    ck(at == (u32)2 && ed.blockAt((u32)2).part == np2 && ed.blockAt((u32)1).kind == (i32)UX_DOC_PART, "moved down again, past the other part");
+    dv.removeBlock((u32)2);
+    dv.removeBlock((u32)1);
+    win.tree.finalise();
+    win.displayAll();
+    dv.relayout();
+    ed = dv.doc();
+    ck(ed.count() == (u32)1 && ed.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi \nBob,\nAlice")) && dv.blockViews.count() == (u32)1,
+       "both parts removed: the text is one block again");
+    ck(!has(ed.toHTML().cString(), (u8*)"<img") && ed.mimeParts().count() == (u32)0, "...and the document has no parts left");
+    dv.setDoc(new UXDoc(), true);
+    ck(dv.doc().count() == (u32)1 && dv.doc().blockAt((u32)0).kind == (i32)UX_DOC_TEXT, "an empty document being edited has a text block to type in");
+    dv.insertPartAtCaret((u8*)"application/vnd.e3.note");
+    ck(dv.doc().count() == (u32)3 && dv.doc().blockAt((u32)2).kind == (i32)UX_DOC_TEXT && dv.blockViews.count() == (u32)3,
+       "...and a part put in it has text to type before and after it");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }
