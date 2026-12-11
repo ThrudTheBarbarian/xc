@@ -5758,6 +5758,30 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
         if (s) [renameArm9MainSymbol(s) writeToFile:cgOut atomically:YES
                                             encoding:NSUTF8StringEncoding error:NULL];
     }
+    // -S on a native row: the libraries and frameworks the module imports go
+    // at the head of the assembly, one `xcc-needs:` line each in the target's
+    // comment syntax, so building that .s again (which has no front end) still
+    // links them. As the port (#1356).
+    if (cgOut && !tmpAsm && needsLines.count && !opts.emitLib && !opts.compileOnly
+        && (opts.useArm64Backend || opts.useX86_64Backend || opts.useWin64Backend)
+        && [@[@"s", @"asm"] containsObject:outExt ?: @""]) {
+        NSString *s = [NSString stringWithContentsOfFile:cgOut encoding:NSUTF8StringEncoding error:NULL];
+        if (s) {
+            NSString *lead = (opts.useX86_64Backend || opts.useWin64Backend) ? @"# xcc-needs: " : @"// xcc-needs: ";
+            NSMutableString *head = [NSMutableString string];
+            // Not the shared runtime: the link adds that itself, for the .s
+            // as for the source. By its name, as the port.
+            for (NSString *l in needsLines) {
+                NSString *lb = l.lastPathComponent;
+                if ([lb hasPrefix:@"libRuntime."] || [lb hasPrefix:@"libRuntimeSupport."]) continue;
+                [head appendFormat:@"%@%@\n", lead, l];
+            }
+            if (head.length) {
+                [head appendString:s];
+                [head writeToFile:cgOut atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+            }
+        }
+    }
     if (arm64Exe || arm9Pic || x86Exe || win64Exe || wasm32Mod) {
         // --emit-apk is an Android-only packaging step. Silently producing a
         // plain executable for it would look like it worked.
