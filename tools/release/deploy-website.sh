@@ -70,20 +70,26 @@ echo "== build =="
 ( cd "$SITE" && npm run build )
 
 # The live demos: a tutorial's program built for the web, beside its page in
-# public/demo/<name>/ (which holds only the page). UXKit is compiled in from
-# the repository, so the demo is the published source, built by the xcc on
-# PATH (or XCC in build.env).
+# public/demo/<name>/ (which holds only the page), by the xcc on PATH (or XCC in
+# build.env). The program is the published source, a client of the installed
+# UXKit (#use <UXKit>): UXKit's module and its page scripts are copied from the
+# tree that xcc links against, so they match it.
 XCC=${XCC:-xcc}
 command -v "$XCC" >/dev/null 2>&1 || {
   echo "deploy: no xcc on PATH; set XCC in build.env (see build.env.template)"
   exit 1
 }
 echo "== build the live demos with $("$XCC" --version | head -1) =="
+# The installed UXKit, in the order xcc looks: XCC_3P, its own tree, /opt/xcc/3p.
+UXW=""
+for t in ${XCC_3P:+"$XCC_3P"} "$("$XCC" --print-3p-dir 2>/dev/null)" /opt/xcc/3p; do
+  [ -n "$t" ] && [ -f "$t/uxkit/wasm32/libUXKit.wasm" ] && { UXW="$t/uxkit/wasm32"; break; }
+done
+[ -n "$UXW" ] || { echo "deploy: no installed UXKit for wasm32 (run frameworks/uxkit/install.sh wasm32)"; exit 1; }
 D="$SITE/dist/demo/mandelbrot"
-"$XCC" -A wasm32 -O3 -q -I "$ROOT/frameworks/uxkit" -o "$D/mandelbrot.wasm" \
-  "$SITE/examples/uxkit/mandelbrot.xc"
+"$XCC" -A wasm32 -O3 -q -o "$D/mandelbrot.wasm" "$SITE/examples/uxkit/mandelbrot.xc"
 rm -f "$D/mandelbrot.html"    # xcc's console page; index.html is the demo's
-cp "$ROOT/frameworks/uxkit/ux_web_page.js" "$ROOT/frameworks/uxkit/ux_web_browser.js" "$D/"
+cp "$UXW/libUXKit.wasm" "$UXW/libUXKit.json" "$UXW/ux_web_page.js" "$UXW/ux_web_browser.js" "$D/"
 
 if [ -n "${FEEDBACK_RECIPIENT:-}" ]; then
   printf "<?php\nconst RECIPIENT = '%s';\n" "$FEEDBACK_RECIPIENT" > "$SITE/dist/feedback/config.php"

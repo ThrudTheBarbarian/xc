@@ -7,17 +7,7 @@
 // breadcrumb above remembers every step, so you can click back to one.
 #import <Stdio.xc>
 #import "Par.xc"
-#import "UXLibc.xc"
-#import "UXPlatform.xc"
-#import "UXApplication.xc"
-#import "UXWindow.xc"
-#import "UXView.xc"
-#import "UXControl.xc"
-#import "UXBreadcrumb.xc"
-#import "UXGraphics.xc"
-#import "UXGeometry.xc"
-#import "UXViewDriver.xc" // UX_ANCHOR_*, UX_FLEX_*
-#import "Array.xc"
+#use <UXKit>
 
 #define MAXW 4096 // the largest picture we compute; room for a 4K window.  The
 #define MAXH 2304 // buffer is fixed, so a window bigger than it is the one size
@@ -246,22 +236,24 @@ class FractalView : UXView
         dy1 = dy0;
         dragging = true;
         self.setNeedsDisplay();
-        if (gApp != (UXApplication*)0)
+        UXApplication* app = UXApplication.shared();
+        UXViewDriver* driver = UXApplication.currentDriver();
+        if (app != (UXApplication*)0)
             {
-            gApp.displayIfNeeded(); // show the first point before the drag begins
+            app.displayIfNeeded(); // show the first point before the drag begins
             }
-        if (gDriver != (UXViewDriver*)0 && gDriver.dragTrackingIsModal())
+        if (driver != (UXViewDriver*)0 && driver.dragTrackingIsModal())
             {
             i32 x = e.x;
             i32 y = e.y;
-            while (gDriver.trackDragStep(&x, &y) != 0)
+            while (driver.trackDragStep(&x, &y) != 0)
                 {
                 dx1 = x - self.absoluteFrame().x;
                 dy1 = y - self.absoluteFrame().y;
                 self.setNeedsDisplay();
-                if (gApp != (UXApplication*)0)
+                if (app != (UXApplication*)0)
                     {
-                    gApp.displayIfNeeded(); // make the band follow the pointer
+                    app.displayIfNeeded(); // make the band follow the pointer
                     }
                 }
             self.endDrag();

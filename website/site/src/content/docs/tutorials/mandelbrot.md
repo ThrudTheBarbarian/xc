@@ -60,17 +60,7 @@ else if ('serviceWorker' in navigator && !sessionStorage.getItem('coi-tutorial')
 ```c
 #import <Stdio.xc>
 #import "Par.xc"
-#import "UXLibc.xc"
-#import "UXPlatform.xc"
-#import "UXApplication.xc"
-#import "UXWindow.xc"
-#import "UXView.xc"
-#import "UXControl.xc"
-#import "UXBreadcrumb.xc"
-#import "UXGraphics.xc"
-#import "UXGeometry.xc"
-#import "UXViewDriver.xc" // UX_ANCHOR_*, UX_FLEX_*
-#import "Array.xc"
+#use <UXKit>
 
 #define MAXW 4096 // the largest picture we compute; room for a 4K window.  The
 #define MAXH 2304 // buffer is fixed, so a window bigger than it is the one size
@@ -359,22 +349,24 @@ target stays visible.
         dy1 = dy0;
         dragging = true;
         self.setNeedsDisplay();
-        if (gApp != (UXApplication*)0)
+        UXApplication* app = UXApplication.shared();
+        UXViewDriver* driver = UXApplication.currentDriver();
+        if (app != (UXApplication*)0)
             {
-            gApp.displayIfNeeded(); // show the first point before the drag begins
+            app.displayIfNeeded(); // show the first point before the drag begins
             }
-        if (gDriver != (UXViewDriver*)0 && gDriver.dragTrackingIsModal())
+        if (driver != (UXViewDriver*)0 && driver.dragTrackingIsModal())
             {
             i32 x = e.x;
             i32 y = e.y;
-            while (gDriver.trackDragStep(&x, &y) != 0)
+            while (driver.trackDragStep(&x, &y) != 0)
                 {
                 dx1 = x - self.absoluteFrame().x;
                 dy1 = y - self.absoluteFrame().y;
                 self.setNeedsDisplay();
-                if (gApp != (UXApplication*)0)
+                if (app != (UXApplication*)0)
                     {
-                    gApp.displayIfNeeded(); // make the band follow the pointer
+                    app.displayIfNeeded(); // make the band follow the pointer
                     }
                 }
             self.endDrag();
@@ -441,8 +433,9 @@ target stays visible.
 The press and the drag are both in `mouseDown`. A desktop backend has no
 asynchronous drag: the platform owns the run loop while the button is held, so
 the view loops the driver's `trackDragStep` until the release, moving the
-rectangle and repainting each step with `gApp.displayIfNeeded` because the run
-loop is parked inside that loop. A touch backend has no such loop: there
+rectangle and repainting each step with the application's `displayIfNeeded`
+because the run loop is parked inside that loop. `UXApplication.shared()` and
+`UXApplication.currentDriver()` give the running application and its driver. A touch backend has no such loop: there
 `mouseDown` returns, the drag arrives as `mouseDragged`, and `mouseUp` ends it.
 Both paths end at `endDrag`.
 
@@ -614,15 +607,10 @@ resizes both.
 
 ## Build and run
 
-The `doc-examples` gate builds it on macOS against the AppKit shim:
+`#use <UXKit>` links the installed UXKit, so one line builds it:
 
 ```
-cc -fobjc-arc -fno-objc-msgsend-selector-stubs -dynamiclib \
-   -install_name "$PWD/libUXAppKit.dylib" frameworks/uxkit/libUXAppKit.m \
-   -framework Cocoa -framework OpenGL -o libUXAppKit.dylib
-xcc -A arm64 -I frameworks/uxkit website/site/examples/uxkit/mandelbrot.xc \
-   -Xlinker "$PWD/libUXAppKit.dylib" -framework Cocoa -framework OpenGL \
-   -o mandelbrot
+xcc website/site/examples/uxkit/mandelbrot.xc -o mandelbrot
 ```
 
 Run it and drag a rectangle; the breadcrumb fills as you go. The GPU is used
@@ -634,12 +622,12 @@ comparison.
 For the web, the build is the one in [Hello UX](/tutorials/hello-ux/):
 
 ```
-xcc -A wasm32 -O3 -I frameworks/uxkit website/site/examples/uxkit/mandelbrot.xc \
-   -o mandelbrot.wasm
+xcc -A wasm32 -O3 website/site/examples/uxkit/mandelbrot.xc -o mandelbrot.wasm
 ```
 
-with UXKit's `ux_web_page.js` and `ux_web_browser.js` beside the output and a
-page that loads them, served with the two cross-origin isolation headers. The
+with the installed UXKit's `wasm32` files beside the output (`libUXKit.wasm`,
+`libUXKit.json`, `ux_web_page.js` and `ux_web_browser.js`) and a page that
+loads them, served with the two cross-origin isolation headers. The
 page the demo above runs in is `website/site/public/demo/mandelbrot/index.html`;
 it shows the window's content, 720 by 520, out of the canvas that is the
 program's screen, and gives the program `XC_PAR_REPORT` through
