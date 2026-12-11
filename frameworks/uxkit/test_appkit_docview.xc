@@ -17,6 +17,7 @@ extern void ux_ak_test_runloop();
 extern i32 ux_ak_test_textview_editable(i32 handle, i32 node);
 extern void ux_ak_test_textview_command(i32 handle, i32 node, u8* sel);
 extern i32 ux_ak_test_focus_node(i32 handle);
+extern i32 ux_ak_test_acc_said(u8* out, i32 cap);
 extern i32 ux_ak_test_pdf_text(u8* path, u8* out, i32 cap);
 u8* getenv(u8* name);
 extern i32 ux_ak_test_textview_menu_undo(i32 handle, i32 node, i32 redo);
@@ -375,5 +376,22 @@ void main(void)
        "...the part's picture made from its live view before printing (its kind draws orange)");
     ck(gUXDocPrintRes != (UXDocResources*)0 && gUXDocPrintRes.htmlViewResource((UXHTMLView*)0, (u8*)"cid:n1.pic@x") != (UXHTMLResource*)0,
        "...and served to the print job from the document's own parts");
+    // a part selected is read out: its view's label and value
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Text</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>More</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    UXView* av = dv.viewOfBlock((u32)1);
+    av.setAccessibilityLabel((u8*)"Spreadsheet, 4 rows, 3 columns");
+    av.setAccessibilityValue((u8*)"selected B4, 1810");
+    u8 said[256];
+    i32 said0 = ux_ak_test_acc_said(&said[0], (i32)256);
+    UXTextView* a0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    a0.focusAt(true);
+    ux_ak_test_textview_command(win.handle, (i32)a0.index, (u8*)"moveDown:");
+    i32 said1 = ux_ak_test_acc_said(&said[0], (i32)256);
+    Stdio.printf("  (said: %s)\n", &said[0]);
+    ck(dv.selectedPart == (i32)1 && said1 == said0 + (i32)1 && has(&said[0], (u8*)"Spreadsheet, 4 rows, 3 columns, selected B4, 1810"),
+       "a part selected is read out once: its label and value");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

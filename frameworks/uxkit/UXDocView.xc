@@ -544,7 +544,24 @@ class UXDocView : UXView<UXTextViewDelegate>
             {
             selectedPart = j;
             self.setNeedsDisplay();
+            if (j >= (i32)0)
+                {
+                self.announcePart(j); // a screen reader would otherwise land on it in silence
+                }
             }
+        }
+    // The part at block j read out once: its view's accessibility label (else the part's name) and value.
+    void announcePart(i32 j)
+        {
+        if (document == (UXDoc*)0 || j < (i32)0 || j >= (i32)blockViews.count() || document.blockAt((u32)j).kind == (i32)UX_DOC_TEXT)
+            {
+            return;
+            }
+        UXView* v = (UXView*)blockViews.get((u32)j);
+        UXDocPart* p = document.blockAt((u32)j).part;
+        u8* label = v.accLabel != (u8*)0 ? v.accLabel : (p.name != (String*)0 ? p.name.cString() : (u8*)"");
+        String* words = v.accValue != (u8*)0 ? String.withFormat("%s, %s", label, v.accValue) : String.withCString(label);
+        UXAccessibility.announce(words.cString());
         }
     // Being edited, the view takes the keyboard (a part selected has it): fixed for the document, as a
     // backend sets a drawn view's place in its Tab loop up when it realizes the tree (AppKit).
