@@ -7162,6 +7162,9 @@ void ux_ak_textview_replace(int handle, int node, int start, int len, const char
     if (attrsOnly && [rep length] != r.length)
         return;
     g_tv_quiet++;
+    BOOL wasEditable = [tv isEditable]; // read-only refuses the user's edits, not the app's own
+    if (!wasEditable)
+        [tv setEditable:YES];
     if ([tv shouldChangeTextInRange:r replacementString:(attrsOnly ? nil : [rep string])])
         {
         NSTextStorage* ts = [tv textStorage];
@@ -7180,6 +7183,8 @@ void ux_ak_textview_replace(int handle, int node, int start, int len, const char
         [ts endEditing];
         [tv didChangeText];
         }
+    if (!wasEditable)
+        [tv setEditable:NO];
     g_tv_quiet--;
     }
 // The content's size: its UTF-8 bytes and its style runs.
@@ -7520,6 +7525,32 @@ void ux_ak_textview_set_look(int handle, int node, int bg, int ink, int caret, i
         lm.uxSel = sel;
     [tv setNeedsDisplay:YES];
     [tv setTypingAttributes:ak_tv_attrs(0, 0, 0, lk)];
+    }
+/* Editable or not (read-only: it still selects and copies), and the height of its laid-out text at its
+ * width, the container's insets included. */
+void ux_ak_textview_set_editable(int handle, int node, int on)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (tv)
+        {
+        [tv setEditable:(on != 0)];
+        [tv setSelectable:YES];
+        }
+    }
+int ux_ak_textview_content_height(int handle, int node)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv || ![tv layoutManager] || ![tv textContainer])
+        return 0;
+    [[tv layoutManager] ensureLayoutForTextContainer:[tv textContainer]];
+    NSRect used = [[tv layoutManager] usedRectForTextContainer:[tv textContainer]];
+    return (int)ceil(used.size.height + [tv textContainerInset].height * 2);
+    }
+/* For tests: whether the native view takes the user's edits. */
+int ux_ak_test_textview_editable(int handle, int node)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    return tv ? ([tv isEditable] ? 1 : 0) + ([tv isSelectable] ? 2 : 0) : -1;
     }
 void ux_ak_textview_focus(int handle, int node)
     {
