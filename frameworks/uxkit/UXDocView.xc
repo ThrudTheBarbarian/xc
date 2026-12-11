@@ -17,11 +17,18 @@
 // block beside it -- into the text block there, or selecting the part there (a ring round it).  With
 // a part selected, Backspace and Delete remove it, the arrows go on to the block beside it, and Return
 // or Escape go to the text after it.
+//
+// Being edited, the document keeps one undo history (undo(), redo(); Command-Z in any of its text
+// blocks or on a selected part): its text blocks record their typing in it a run at a time, and its own
+// changes -- a part inserted, moved or removed, with the text that splits or joins round it -- record the
+// document as it was.  So one Undo takes back the latest change, whichever it was, and a removed part
+// comes back as it was: the same part, its source and picture, its live view.
 #import "UXParts.xc"
 #import "UXTextView.xc"
 #import "UXPng.xc"
 #import "UXJpeg.xc"
 #import "UXApplication.xc" // the window a block's keyboard focus goes to
+#import "UndoManager.xc"
 
 #define UX_DOC_GAP 8 // between blocks
 
@@ -80,6 +87,17 @@ class UXDocPicture : UXView
         }
     }
 
+// The document as it was before one of its own changes: its blocks and their views, and each text
+// block's text then (an undo step of the document's history).
+class UXDocState : Object
+    {
+    Array* blocks;
+    Array* views;
+    Array* texts; // per block: its text, or an empty one for a part
+    i32 focus;
+    i32 caret;
+    }
+
 class UXDocView : UXView<UXTextViewDelegate>
     {
     UXDoc* document;
@@ -90,6 +108,7 @@ class UXDocView : UXView<UXTextViewDelegate>
     i32 laidWidth;
     u32 focusText;     // the text block the user was last in (the caret's), for inserting at the caret
     i32 selectedPart;  // the block whose part is selected (a ring round it), or -1
+    UndoManager* history; // being edited: the one undo history of its text and its own changes
     void init(void)
         {
         super.init();
@@ -111,6 +130,7 @@ class UXDocView : UXView<UXTextViewDelegate>
         document = doc;
         editing = editable;
         selectedPart = (i32)-1;
+        history = editable ? new UndoManager() : (UndoManager*)0;
         if (doc == (UXDoc*)0)
             {
             self.relayout();
@@ -138,6 +158,10 @@ class UXDocView : UXView<UXTextViewDelegate>
             tv.setAttributedText(b.text);
             tv.setEditable(editing);
             tv.delegate = (UXTextViewDelegate*)self;
+            if (history != (UndoManager*)0)
+                {
+                tv.setUndoManager(history); // its typing goes in the document's one history
+                }
             v = tv;
             }
         else if (b.kind == (i32)UX_DOC_PART && b.part.view != (UXView*)0)
@@ -277,6 +301,118 @@ class UXDocView : UXView<UXTextViewDelegate>
         return laidHeight;
         }
 
+    // ---- undo ------------------------------------------------------------------------------------
+    // The latest change taken back (typing in a text block, or one of the document's own), and put back.
+    void undo(void)
+        {
+        if (history != (UndoManager*)0 && history.canUndo())
+            {
+            self.endTypingRuns();
+            history.undo();
+            }
+        }
+    void redo(void)
+        {
+        if (history != (UndoManager*)0 && history.canRedo())
+            {
+            self.endTypingRuns();
+            history.redo();
+            }
+        }
+    bool canUndo(void)
+        {
+        return history != (UndoManager*)0 && history.canUndo();
+        }
+    bool canRedo(void)
+        {
+        return history != (UndoManager*)0 && history.canRedo();
+        }
+    void endTypingRuns(void)
+        {
+        for (u32 i = (u32)0; document != (UXDoc*)0 && i < blockViews.count() && i < document.count(); i = i + (u32)1)
+            {
+            if (document.blockAt(i).kind == (i32)UX_DOC_TEXT)
+                {
+                ((UXTextView*)blockViews.get(i)).endTypingRun();
+                }
+            }
+        }
+    UXDocState* capture(void)
+        {
+        self.doc();
+        UXDocState* s = new UXDocState();
+        s.blocks = new Array();
+        s.views = new Array();
+        s.texts = new Array();
+        for (u32 i = (u32)0; i < document.count(); i = i + (u32)1)
+            {
+            UXDocBlock* b = document.blockAt(i);
+            s.blocks.add(b);
+            s.views.add(blockViews.get(i));
+            s.texts.add(b.kind == (i32)UX_DOC_TEXT ? (Object*)b.text.copy() : (Object*)AttributedString.withString(String.withCString((u8*)"")));
+            }
+        s.focus = (i32)focusText;
+        s.caret = (i32)0;
+        if (focusText < document.count() && document.blockAt(focusText).kind == (i32)UX_DOC_TEXT)
+            {
+            s.caret = ((UXTextView*)blockViews.get(focusText)).selectedRange().loc;
+            }
+        return s;
+        }
+    // Before one of the document's own changes: the document as it is, to record once the change is made.
+    UXDocState* beginChange(void)
+        {
+        self.endTypingRuns();
+        return history != (UndoManager*)0 ? self.capture() : (UXDocState*)0;
+        }
+    void endChange(UXDocState* before)
+        {
+        if (history != (UndoManager*)0 && before != (UXDocState*)0)
+            {
+            history.registerUndo(&self.restoreState, (Object*)before);
+            }
+        }
+    // An undo (or redo) step of the document's own: back to the state it recorded, the state now
+    // recorded for the step back.  The blocks' views are the same views, so the typing steps recorded
+    // in them still find them.
+    void restoreState(Object* arg)
+        {
+        UXDocState* s = (UXDocState* ?)arg;
+        if (s == (UXDocState*)0 || history == (UndoManager*)0)
+            {
+            return;
+            }
+        history.registerUndo(&self.restoreState, (Object*)self.capture());
+        for (u32 i = (u32)0; i < blockViews.count(); i = i + (u32)1)
+            {
+            ((UXView*)blockViews.get(i)).removeFromSuperview();
+            }
+        document.blocks = new Array();
+        blockViews = new Array();
+        i32 w = laidWidth > (i32)0 ? laidWidth : (i32)self.frame().w;
+        for (u32 i = (u32)0; i < s.blocks.count(); i = i + (u32)1)
+            {
+            UXDocBlock* b = (UXDocBlock*)s.blocks.get(i);
+            UXView* v = (UXView*)s.views.get(i);
+            document.blocks.add(b);
+            blockViews.add(v);
+            if (b.kind == (i32)UX_DOC_TEXT)
+                {
+                b.text = ((AttributedString*)s.texts.get(i)).copy();
+                ((UXTextView*)v).setAttributedText(b.text); // the shared history is not cleared
+                }
+            self.addSubview(v, UXGeom.make((i16)0, (i16)0, (i16)w, (i16)40));
+            }
+        selectedPart = (i32)-1;
+        self.relayout();
+        if (s.focus >= (i32)0 && s.focus < (i32)document.count() && document.blockAt((u32)s.focus).kind == (i32)UX_DOC_TEXT)
+            {
+            self.goTo(s.focus, true);
+            ((UXTextView*)blockViews.get((u32)s.focus)).setSelectedRange(Range.make(s.caret, (i32)0));
+            }
+        self.fireChange();
+        }
+
     // ---- editing ---------------------------------------------------------------------------------
     // A text block changed: it may have grown or shrunk, and the app hears the document changed.
     void textDidChange(UXTextView* tv)
@@ -386,6 +522,27 @@ class UXDocView : UXView<UXTextViewDelegate>
             }
         u16 k = e.key;
         u16 ascii = k & (u16)UX_KEY_ASCII;
+        if (((u16)e.modifiers & gUXCommandModifier) != (u16)0)
+            {
+            u16 letter = ascii >= (u16)1 && ascii <= (u16)26 ? ascii + (u16)96 : (ascii >= (u16)65 && ascii <= (u16)90 ? ascii + (u16)32 : ascii);
+            if (letter == (u16)122) // z
+                {
+                if (((u16)e.modifiers & (u16)UX_MOD_SHIFT) != (u16)0)
+                    {
+                    self.redo();
+                    }
+                else
+                    {
+                    self.undo();
+                    }
+                return;
+                }
+            if (letter == (u16)121) // y
+                {
+                self.redo();
+                return;
+                }
+            }
         if (editing && (k == (u16)UX_KEY_BACKSPACE || k == (u16)UX_KEY_DELETE || ascii == (u16)8 || ascii == (u16)127))
             {
             // the text before it ends where the caret goes, once the two sides have joined
@@ -475,6 +632,7 @@ class UXDocView : UXView<UXTextViewDelegate>
             {
             return (UXDocPart*)0;
             }
+        UXDocState* before = self.beginChange();
         self.doc(); // the text blocks as their views hold them
         i32 tb = self.caretBlock();
         u32 at = document.count();
@@ -501,6 +659,7 @@ class UXDocView : UXView<UXTextViewDelegate>
         self.addBlockView(document.blockAt(at), at);
         focusText = at + (u32)1;
         self.ensureTextEnds(true);
+        self.endChange(before);
         self.relayout();
         self.fireChange();
         return p;
@@ -512,13 +671,14 @@ class UXDocView : UXView<UXTextViewDelegate>
             {
             return;
             }
-        self.doc();
+        UXDocState* before = self.beginChange();
         self.dropBlock(i);
         self.joinTexts();
         if (editing)
             {
             self.ensureTextEnds(true);
             }
+        self.endChange(before);
         self.relayout();
         self.fireChange();
         }
@@ -536,7 +696,7 @@ class UXDocView : UXView<UXTextViewDelegate>
             {
             return i;
             }
-        self.doc();
+        UXDocState* before = self.beginChange();
         UXDocBlock* moving = document.blockAt(i);
         UXDocBlock* other = document.blockAt((u32)j);
         document.blocks.set(i, other);
@@ -558,6 +718,7 @@ class UXDocView : UXView<UXTextViewDelegate>
                 now = k;
                 }
             }
+        self.endChange(before);
         self.relayout();
         self.fireChange();
         return now;

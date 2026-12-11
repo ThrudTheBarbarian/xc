@@ -15,6 +15,7 @@ extern void ux_ak_test_runloop();
 extern i32 ux_ak_test_textview_editable(i32 handle, i32 node);
 extern void ux_ak_test_textview_command(i32 handle, i32 node, u8* sel);
 extern i32 ux_ak_test_focus_node(i32 handle);
+extern i32 ux_ak_test_textview_menu_undo(i32 handle, i32 node, i32 redo);
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -298,5 +299,47 @@ void main(void)
        "a part of a newer major version: shown as its picture, no view made of it");
     ck(fut != (UXDocPicture*)0 && fut.note != (u8*)0 && has(fut.note, (u8*)"newer e3mail") && (i32)fut.frame().h == (i32)100 + (i32)UX_DOC_NOTE_H,
        "...with the app's line under it, its box taller by the line");
+    // undo: typing and the document's own changes in one history
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hi Bob,</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    UXDocPart* u1 = dv.doc().blockAt((u32)1).part;
+    UXView* u1view = u1.view;
+    UXTextView* u0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    UXTextView* u2 = (UXTextView*)dv.viewOfBlock((u32)2);
+    u2.focusAt(true);
+    ux_ak_test_textview_type(win.handle, (i32)u2.index, (u8*)" Smith");
+    ux_ak_test_runloop();
+    ck(u2.text().equals(String.withCString((u8*)"Alice Smith")) && dv.canUndo(), "undo: typing goes into the document's history");
+    u2.focusAt(false);
+    ux_ak_test_textview_command(win.handle, (i32)u2.index, (u8*)"deleteBackward:");
+    win.dispatchKey(keyEv((u16)UX_KEY_BACKSPACE));
+    win.displayAll();
+    ck(dv.doc().count() == (u32)1 && dv.doc().blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,\nAlice Smith")), "...a part removed with Backspace, the text joined");
+    UXTextView* uj = (UXTextView*)dv.viewOfBlock((u32)0);
+    ck(ux_ak_test_textview_menu_undo(win.handle, (i32)uj.index, (i32)0) == (i32)1, "Undo from the Edit menu (the first responder's undo manager) is enabled and taken");
+    win.displayAll();
+    UXDoc* ud = dv.doc();
+    ck(ud.count() == (u32)3 && ud.blockAt((u32)1).part == u1 && dv.viewOfBlock((u32)1) == u1view && (NoteView* ?)u1view != (NoteView*)0,
+       "...the part comes back: the same part, its live view");
+    ck(ud.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,")) && ud.blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice Smith")),
+       "...and the text either side as it was");
+    UXTextView* ut = (UXTextView*)dv.viewOfBlock((u32)2);
+    ck(ux_ak_test_textview_menu_undo(win.handle, (i32)ut.index, (i32)0) == (i32)1 && dv.doc().blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice")),
+       "Undo again: the typing before it is taken back");
+    ck(ux_ak_test_textview_menu_undo(win.handle, (i32)ut.index, (i32)1) == (i32)1 && dv.doc().blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice Smith")),
+       "Redo: the typing again");
+    ck(ux_ak_test_textview_menu_undo(win.handle, (i32)ut.index, (i32)1) == (i32)1 && dv.doc().count() == (u32)1, "Redo again: the part removed again");
+    dv.undo();
+    win.displayAll();
+    UXTextView* ui = (UXTextView*)dv.viewOfBlock((u32)0);
+    ui.setSelectedRange(Range.make((i32)2, (i32)0));
+    dv.noteFocus(ui);
+    dv.insertPartAtCaret((u8*)"application/vnd.e3.note");
+    ck(dv.doc().count() == (u32)5, "a part inserted at the caret (five blocks)");
+    dv.undo();
+    win.displayAll();
+    ck(dv.doc().count() == (u32)3 && dv.doc().blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,")), "...undone: the text whole again, three blocks");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }
