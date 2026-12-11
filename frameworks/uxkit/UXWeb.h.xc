@@ -72,6 +72,9 @@ extern i32 ux_tv_set_editable(i32 win, i32 node, i32 on);
 // Whether the editor reports its caret's edges (UX_TV_EDGE_*, event 30) and leaves an edge key to the
 // toolkit: on for a view whose delegate takes them (a document's text block).
 extern i32 ux_tv_set_edges(i32 win, i32 node, i32 on);
+// A view the toolkit draws took the keyboard (a document's part selected): the focus leaves any editor
+// for the drawn canvas, so the keys come to the toolkit, not the editor.
+extern i32 ux_tv_focus_drawn(i32 win);
 extern i32 ux_tv_content_height(i32 win, i32 node, i32 width);
 // The HTML view (UXHTMLView) as a sandboxed <iframe> on the page: ux_web_page.js.  The page's cid:
 // parts are staged with ux_html_part before ux_html_load; a link the user clicks comes back through
