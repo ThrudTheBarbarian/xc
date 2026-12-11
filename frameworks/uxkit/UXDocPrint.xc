@@ -10,6 +10,11 @@
 // nothing is fetched.
 #import "UXParts.xc"
 #import "UXPrint.xc"
+#import "UXString.xc"
+
+// The style the printed page starts with: the system's interface font, as a reader shows a message on
+// the screen, not the print engine's default serif.
+u8* gUXDocPrintStyle;
 
 // The document's MIME parts, answered to the print job's cid: requests.
 class UXDocResources : Object<UXHTMLViewDelegate>
@@ -47,6 +52,26 @@ class UXDocPrint
         {
         return UXDocPrint.printTo(d, title, done, (u8*)0);
         }
+    // The CSS the printed page starts with.  By default the system's interface font at 14px, as a
+    // reader shows the message; an app that shows its messages in another font sets that here.
+    static u8* style(void)
+        {
+        if (gUXDocPrintStyle == (u8*)0)
+            {
+            return (u8*)"html{font:14px -apple-system,system-ui,'Segoe UI',Roboto,'Noto Sans',sans-serif}";
+            }
+        return gUXDocPrintStyle;
+        }
+    // Copied; nil puts the default back.
+    static void setStyle(u8* css)
+        {
+        u8* old = gUXDocPrintStyle;
+        gUXDocPrintStyle = css != (u8*)0 ? UXStr.dup(css) : (u8*)0;
+        if (old != (u8*)0)
+            {
+            free((pointer)old);
+            }
+        }
     // The document saved as a PDF at `path`, with no dialog.
     static bool toPDF(UXDoc* d, u8* path)
         {
@@ -61,7 +86,11 @@ class UXDocPrint
         d.preparePreviews();
         gUXDocPrintRes = new UXDocResources();
         gUXDocPrintRes.parts = d.mimeParts();
-        String* html = d.toHTML();
+        String* html = String.withCString((u8*)"<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>");
+        html.append(String.withCString(UXDocPrint.style()));
+        html.append(String.withCString((u8*)"</style></head><body>"));
+        html.append(d.toHTML());
+        html.append(String.withCString((u8*)"</body></html>"));
         if (path != (u8*)0)
             {
             return UXPrint.htmlTo(html.cString(), title, (UXHTMLViewDelegate*)gUXDocPrintRes, done, path);

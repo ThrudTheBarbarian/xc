@@ -8118,6 +8118,26 @@ int ux_ak_test_pdf_text(const char* path, char* out, int cap)
     return (int)(NSInteger)[doc performSelector:@selector(pageCount)];
     }
 
+/* For tests: the name of the font the first page's first character is set in. */
+int ux_ak_test_pdf_font(const char* path, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    dlopen("/System/Library/Frameworks/PDFKit.framework/PDFKit", RTLD_NOW);
+    Class pdf = NSClassFromString(@"PDFDocument");
+    if (!pdf || !path)
+        return 0;
+    id doc = [[pdf alloc] initWithURL:[NSURL fileURLWithPath:ak_ns(path)]];
+    if (!doc || (NSInteger)[doc performSelector:@selector(pageCount)] < 1)
+        return 0;
+    id page = [doc performSelector:@selector(pageAtIndex:) withObject:(id)0];
+    NSAttributedString* as = page ? [page performSelector:@selector(attributedString)] : nil;
+    if (!as || [as length] == 0)
+        return 0;
+    NSFont* f = [as attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+    snprintf(out, (size_t)cap, "%s", f ? [[f fontName] UTF8String] : "");
+    return f ? 1 : 0;
+    }
 /* For UXWindow.snapshot: each visible WKWebView under root with its own snapshot (WKWebView draws in
  * the web content process, so cacheDisplay/displayRect leave it blank), as {view, image} pairs.  Waits
  * on the run loop for each, up to two seconds; a web view that gives nothing is left out. */

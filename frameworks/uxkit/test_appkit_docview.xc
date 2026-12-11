@@ -18,6 +18,7 @@ extern i32 ux_ak_test_textview_editable(i32 handle, i32 node);
 extern void ux_ak_test_textview_command(i32 handle, i32 node, u8* sel);
 extern i32 ux_ak_test_focus_node(i32 handle);
 extern i32 ux_ak_test_acc_said(u8* out, i32 cap);
+extern i32 ux_ak_test_pdf_font(u8* path, u8* out, i32 cap);
 extern void ux_ak_test_responder_key(i32 handle, i32 keyCode, i32 ch, i32 mods);
 extern i32 ux_ak_test_pdf_text(u8* path, u8* out, i32 cap);
 u8* getenv(u8* name);
@@ -442,6 +443,10 @@ void main(void)
     i32 ppages = ux_ak_test_pdf_text(ppath, &ptext[0], (i32)2048);
     Stdio.printf("  (printed %d: %d page(s), text: %s)\n", printed ? (i32)1 : (i32)0, ppages, &ptext[0]);
     ck(printed && ppages >= (i32)1 && has(&ptext[0], (u8*)"Print me") && has(&ptext[0], (u8*)"The end"), "a document prints to a PDF, with its text");
+    u8 pfont[128];
+    ux_ak_test_pdf_font(ppath, &pfont[0], (i32)128);
+    Stdio.printf("  (printed in: %s)\n", &pfont[0]);
+    ck(pfont[0] != (u8)0 && !has(&pfont[0], (u8*)"Times"), "...in the system's font, not the print default (Times)");
     UXDocPart* pp = dv.doc().blockAt((u32)1).part;
     UXImage* ppic = pp.preview != (Data*)0 ? UXPng.decode(pp.preview.bytes(), (i32)pp.preview.length()) : (UXImage*)0;
     ck(ppic != (UXImage*)0 && (ppic.px[(ppic.h / (i32)2) * ppic.w + ppic.w / (i32)2] & (u32)$FFFFFF) == (u32)$FF8000,
