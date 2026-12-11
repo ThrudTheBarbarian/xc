@@ -457,6 +457,18 @@ void _xtc_release_fwd(void* p){uint8_t* o=xt_fwd_owner((uint8_t*)p);uint32_t* rc
 #define XT_NCLASS      8
 #define XT_MAP_SLAB    0x80000000U
 #define XT_TAG         ((uintptr_t)1<<63)
+/* Android and arm64 Linux use no tag. Android's allocator already tags every
+   heap pointer in its top byte (0xB4: bit 63 set), and arm64 Linux does with
+   memory tagging switched on, so bit 63 could not tell an element from an
+   ordinary object there. The arena lies below 4 GB instead, where nothing
+   else these PIE images allocate does: compiled code sends any pointer below
+   4 GB here (null, small values, the arena) and keeps every heap object
+   inline, and an element pointer is its plain address. */
+#if defined(__aarch64__) && !defined(__APPLE__)
+#define XT_LOW_ARENA 1
+#else
+#define XT_LOW_ARENA 0
+#endif
 static uint8_t* xt_arena;static uint32_t* xt_amap;static uintptr_t xt_atop;static uintptr_t xt_aspan;
 static void* xt_afree[XT_NCLASS];
 typedef struct xt_run{struct xt_run* next;uintptr_t pages;}xt_run;
@@ -468,9 +480,20 @@ static int xt_arena_reserve(void){
     const char* lim=getenv("XC_CLASS_ARENA_LIMIT");
     uintptr_t cap=lim?(uintptr_t)strtoull(lim,0,10):0;
     cap=(cap+XT_APAGE-1)&~(uintptr_t)(XT_APAGE-1);
+#if XT_LOW_ARENA
+    /* Below 4 GB: up to 2 GB, at one of three hints, kept only where it landed
+       wholly under 4 GB. */
+    static const uintptr_t xt_hints[3]={0x10000000UL,0x40000000UL,0x80000000UL};
+    for(uintptr_t span=cap?cap:(uintptr_t)1<<31;span>=(cap?cap:(uintptr_t)1<<26);span>>=1)
+      for(int h=0;h<3;h++){
+        void* a=mmap((void*)xt_hints[h],span,PROT_NONE,MAP_PRIVATE|MAP_ANON|XT_NORESERVE,-1,0);
+        if(a==MAP_FAILED)continue;
+        if((uintptr_t)a<0x10000UL||(uintptr_t)a+span>((uintptr_t)1<<32)){munmap(a,span);continue;}
+#else
     for(uintptr_t span=cap?cap:(uintptr_t)1<<40;span>=(cap?cap:(uintptr_t)1<<30);span>>=1){
         void* a=mmap(0,span,PROT_NONE,MAP_PRIVATE|MAP_ANON|XT_NORESERVE,-1,0);
         if(a==MAP_FAILED)continue;
+#endif
         void* m=mmap(0,(span/XT_APAGE)*sizeof(uint32_t),PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON|XT_NORESERVE,-1,0);
         if(m==MAP_FAILED){munmap(a,span);continue;}
         /* The span and the map before the base: a lookup tests the base first. */
@@ -538,11 +561,26 @@ static uint8_t* xt_tagged_payload(void* p){uint8_t* b=xt_arena_owner(p);return b
 /* The start of the class array that p (an element pointer, tagged or not)
    points into, or 0: for a checked build's checks (#636 3b). */
 void* _xtc_classarray_block(void* p){return xt_tagged_payload(p);}
-void _xtc_retain_tagged(void* p){uint8_t* o=xt_tagged_payload(p);if(!o)return;
+/* Without the tag (XT_LOW_ARENA) these are reached by every pointer below
+   4 GB: a small value is left alone, and an object outside the arena is
+   counted as the inline code would count it (its forward walk included). */
+void _xtc_retain_tagged(void* p){
+#if XT_LOW_ARENA
+    if((uintptr_t)p<0x10000UL)return;
+    uint8_t* o=xt_tagged_payload(p);if(!o){_xtc_retain_fwd(p);return;}
+#else
+    uint8_t* o=xt_tagged_payload(p);if(!o)return;
+#endif
     uint32_t* rc=(uint32_t*)(o-XT_RC_BYTES);
     if(__atomic_load_n(rc,__ATOMIC_RELAXED)==0)return;
     __atomic_fetch_add(rc,1,__ATOMIC_RELEASE);}
-void _xtc_release_tagged(void* p){uint8_t* o=xt_tagged_payload(p);if(!o)return;
+void _xtc_release_tagged(void* p){
+#if XT_LOW_ARENA
+    if((uintptr_t)p<0x10000UL)return;
+    uint8_t* o=xt_tagged_payload(p);if(!o){_xtc_release_fwd(p);return;}
+#else
+    uint8_t* o=xt_tagged_payload(p);if(!o)return;
+#endif
     uint32_t* rc=(uint32_t*)(o-XT_RC_BYTES);
     if(__atomic_load_n(rc,__ATOMIC_RELAXED)==0)return;
     if(__atomic_fetch_sub(rc,1,__ATOMIC_ACQ_REL)==1)_xtc_dealloc(o);}
@@ -569,7 +607,12 @@ __attribute__((naked)) void _xtc_retain_tagged_regs(void){
         "ldp x0, x1, [sp, #16]\n ldp x2, x3, [sp, #32]\n ldp x4, x5, [sp, #48]\n ldp x6, x7, [sp, #64]\n ldp x8, x9, [sp, #80]\n"
         "ldp x29, x30, [sp], #96\n ret\n");}
 #endif
-void _xtc_weak_register(void **slot,void *obj){if(obj&&((uintptr_t)obj&XT_TAG))obj=xt_tagged_payload(obj);   /* an element of a class array: its block's list (#636 3b) */
+void _xtc_weak_register(void **slot,void *obj){
+#if XT_LOW_ARENA
+    if(obj&&xt_arena_owner(obj))obj=xt_tagged_payload(obj);   /* an element of a class array, known by address: its block's list (#636 3b) */
+#else
+    if(obj&&((uintptr_t)obj&XT_TAG))obj=xt_tagged_payload(obj);   /* an element of a class array: its block's list (#636 3b) */
+#endif
     if(obj&&(uintptr_t)obj>=0x10000&&XT_RC_IS_FWD(*(uint32_t*)((uint8_t*)obj-XT_RC_BYTES)))obj=xt_fwd_owner((uint8_t*)obj);   /* an inner instance: its owner's list (#636) */
     _xt_rt_lock();xt_weak_unreg(slot);void ***hd=obj?xt_weak_head(obj,1):0;if(!hd){_xt_rt_unlock();return;}void **nx=*hd;slot[-2]=(void*)hd;slot[-1]=(void*)nx;if(nx)nx[-2]=(void*)&slot[-1];*hd=slot;_xt_rt_unlock();}
 void *_xtc_weak_load(void **slot){return *slot;}

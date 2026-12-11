@@ -7999,6 +7999,12 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             // objects, so touching `[ptr-1]` would fault / corrupt unrelated
             // memory. A real heap object (malloc/`_xtc_new`) is far above
             // 64 KB on the host, so this never skips a live object.
+            // Android and arm64 Linux (aapcs64): no tag, an arena below 4 GB,
+            // and any pointer below 4 GB out of line. As the port.
+            if (sArm64Aapcs64Abi)
+                [ctx.out appendFormat:@"    mov x17, #4294967296\n    cmp x16, x17\n    b.lo .L%@_retain_tag_%lu\n", fnl, (unsigned long)lbl];
+            else
+            {
             [ctx.out appendString:@"    cmp x16, #0x10000\n"];
             [ctx.out appendFormat:@"    b.lo .L%@_retain_done_%lu\n", fnl, (unsigned long)lbl];
             // Bit 63 marks an element of an array of instances (#636 3b): out
@@ -8008,6 +8014,7 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             // are saved here. Not x16: a call into the runtime dylib goes
             // through a stub, which may use x16 and x17. As the port.
             [ctx.out appendFormat:@"    tbnz x16, #63, .L%@_retain_tag_%lu\n", fnl, (unsigned long)lbl];
+            }
             [ctx.coldStubs appendFormat:@".L%@_retain_tag_%lu:\n    str x0, [sp, #-16]!\n    str x30, [sp, #-16]!\n    mov x0, x16\n    bl __xtc_retain_tagged_regs\n    ldr x30, [sp], #16\n    ldr x0, [sp], #16\n    b .L%@_retain_done_%lu\n",
                                         fnl, (unsigned long)lbl, fnl, (unsigned long)lbl];
             // A refcount of ZERO means the object is being DESTROYED: the release
@@ -8081,12 +8088,17 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
             // Skip small pointer values (< 64 KB) (see Retain): sentinels
             // and non-heap addresses are not refcounted heap objects. Null is
             // one of them.
+            if (sArm64Aapcs64Abi)
+                [ctx.out appendFormat:@"    mov x17, #4294967296\n    cmp x0, x17\n    b.lo .L%@_release_tag_%lu\n", fnl, (unsigned long)lbl];
+            else
+            {
             [ctx.out appendString:@"    cmp x0, #0x10000\n"];
             [ctx.out appendFormat:@"    b.lo .L%@_release_done_%lu\n", fnl, (unsigned long)lbl];
             // Bit 63 marks an element of an array of instances (#636 3b): out
             // of line, the runtime releases its array. A release is a call
             // already (it may dealloc), so the pointer goes in x0. As the port.
             [ctx.out appendFormat:@"    tbnz x0, #63, .L%@_release_tag_%lu\n", fnl, (unsigned long)lbl];
+            }
             [ctx.coldStubs appendFormat:@".L%@_release_tag_%lu:\n    bl __xtc_release_tagged\n    b .L%@_release_done_%lu\n",
                                         fnl, (unsigned long)lbl, fnl, (unsigned long)lbl];
             // A forwarding count (#636): out of line, the object becomes its

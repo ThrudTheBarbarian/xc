@@ -2453,7 +2453,10 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     [XTIRLowering setCompactObjects:[_options effectiveTarget].compactObjects];
     // An element of an array of instances carries a tag where the hardware
     // ignores a pointer's top byte (#636 3b): arm64. As the port.
-    [XTIRLowering setTaggedElems:[@[ @"arm64-macos", @"arm64-ios", @"arm64-ios-sim", @"arm64-android", @"arm64-linux" ] containsObject:[_options effectiveTarget].name]];
+    // Apple's arm64 rows only: Android and arm64 Linux tag heap pointers in
+    // the top byte themselves, so there the arena lies below 4 GB and an
+    // element pointer is its plain address. As the port.
+    [XTIRLowering setTaggedElems:[@[ @"arm64-macos", @"arm64-ios", @"arm64-ios-sim" ] containsObject:[_options effectiveTarget].name]];
     sema.importedProtocolSlots = impProtoSlots.count ? impProtoSlots : nil;
     sema.importedMethodSlots = impMethodSlots.count ? impMethodSlots : nil;
     sema.tensorKernelsGiven = _tensorKernels;

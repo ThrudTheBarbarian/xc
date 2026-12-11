@@ -1516,7 +1516,12 @@ class FeOptions
         lower.setCompactObjects(o.targetRow() != (TargetRow*)0 && o.targetRow().compactObjects());
         // An element of an array of instances carries a tag where the
         // hardware ignores a pointer's top byte (#636 3b): arm64.
-        lower.setTaggedElems(classArrayPointersOf(o) && o.targetRow().cpu().equals(String.withCString("arm64")));
+        // Element pointers carry bit 63 on Apple's arm64 rows only. Android
+        // tags every heap pointer in its top byte (bit 63 set), and so does
+        // arm64 Linux with memory tagging, so there the arena lies below 4 GB
+        // and an element pointer is its plain address (the aapcs64 rows).
+        lower.setTaggedElems(classArrayPointersOf(o) && o.targetRow().cpu().equals(String.withCString("arm64"))
+                             && !o.targetRow().abi().equals(String.withCString("aapcs64")));
         // On a row whose arena costs its retain and release (#636: arm9), a
         // unit takes the arena only where it may be pointed into: it takes
         // `&arr[i]`, or it is part of a bigger image (no main, -c, a library).

@@ -2995,16 +2995,33 @@ class Arm64
         // (pointer)1 sentinels and any non-heap address are not refcounted
         // objects, and touching [ptr-2] would corrupt unrelated memory. A real
         // heap object sits far above 64 KB on this host.
-        _out.appendCString("    cmp x16, #0x10000\n");
-        _out.appendFormat("    b.lo %s\n", done.cString());
         // Bit 63 marks an element of an array of instances (#636 3b): out of
         // line, the runtime finds its array through the arena and counts
         // that. A retain is not a call, so _xtc_retain_tagged_regs keeps
         // every register but x0, which carries the pointer, and x30: both are
         // saved here. Not x16: a call into the runtime dylib goes through a
         // stub, which may use x16 and x17.
+        // Android and arm64 Linux (aapcs64) have no tag: their allocators set
+        // the top byte of every heap pointer themselves. Their arena lies below
+        // 4 GB, where nothing else these PIE images allocate does, so any
+        // pointer below 4 GB (null, a small value, an element) goes out of line
+        // and every heap object stays here. The pointer stays operand 0 of a
+        // compare: as a source operand (`lsr x17, x16, #32`), the copy
+        // peephole substituted the register it was moved from and, taking the
+        // branch for the end of x16's life, deleted the move the code after
+        // the branch reads.
         String* tag = labelFor(String.withCString("retain_tag"), lbl);
-        _out.appendFormat("    tbnz x16, #63, %s\n", tag.cString());
+        if (_aapcs64Abi)
+            {
+            _out.appendCString("    mov x17, #4294967296\n    cmp x16, x17\n");
+            _out.appendFormat("    b.lo %s\n", tag.cString());
+            }
+        else
+            {
+            _out.appendCString("    cmp x16, #0x10000\n");
+            _out.appendFormat("    b.lo %s\n", done.cString());
+            _out.appendFormat("    tbnz x16, #63, %s\n", tag.cString());
+            }
         {
             String* hot = _out;
             _out = String.withCString("");
@@ -3084,13 +3101,22 @@ class Arm64
         materialise((IROperand*)n.ops().get((u32)0), String.withCString("x0"));
         u32 lbl = _labelCounter;          // shared with the rcas retry label
         String* done = localLabel(String.withCString("release_done"));
-        _out.appendCString("    cmp x0, #0x10000\n");
-        _out.appendFormat("    b.lo %s\n", done.cString());
         // Bit 63 marks an element of an array of instances (#636 3b): out of
         // line, the runtime releases its array. A release is a call already
         // (it may dealloc), so the pointer goes in x0 as for _xtc_dealloc.
+        // Android and arm64 Linux: any pointer below 4 GB, as emitRetain.
         String* rtag = labelFor(String.withCString("release_tag"), lbl);
-        _out.appendFormat("    tbnz x0, #63, %s\n", rtag.cString());
+        if (_aapcs64Abi)
+            {
+            _out.appendCString("    mov x17, #4294967296\n    cmp x0, x17\n");
+            _out.appendFormat("    b.lo %s\n", rtag.cString());
+            }
+        else
+            {
+            _out.appendCString("    cmp x0, #0x10000\n");
+            _out.appendFormat("    b.lo %s\n", done.cString());
+            _out.appendFormat("    tbnz x0, #63, %s\n", rtag.cString());
+            }
         {
             String* hot = _out;
             _out = String.withCString("");
