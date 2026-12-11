@@ -67,10 +67,6 @@ class UXSound
     // starting `at` seconds into the sound.  WebAudio's note(kind, hz, secs, vol, slideTo).
     UXSound* note(i32 kind, double hz, double secs, double vol, double slideTo, double at)
         {
-        if (count >= (i32)8)
-            {
-            return self;
-            }
         UXSoundPart* p = new UXSoundPart();
         p.kind = kind;
         p.hz = hz;
@@ -87,10 +83,6 @@ class UXSound
     // distant explosion is made of.
     UXSound* boom(double vol, double at)
         {
-        if (count >= (i32)8)
-            {
-            return self;
-            }
         UXSoundPart* p = new UXSoundPart();
         p.kind = (i32)UXSND_NOISE;
         p.hz = 900.0;

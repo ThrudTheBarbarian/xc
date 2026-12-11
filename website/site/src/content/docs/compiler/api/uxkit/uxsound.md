@@ -69,7 +69,7 @@ Adds a note: the waveform (`UXSND_SINE`, `UXSND_TRIANGLE`, `UXSND_SQUARE` or
 `UXSND_SAWTOOTH`), its starting frequency in hertz, its length in seconds, its
 peak volume from 0 to 1, the frequency it slides to (`0` for none), and when it
 starts, in seconds from the start of the sound. Returns the sound, so notes can
-be chained. A sound holds up to eight parts.
+be chained. A sound holds as many parts as you add.
 
 ### boom
 

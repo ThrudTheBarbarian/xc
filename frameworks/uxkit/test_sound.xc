@@ -107,6 +107,19 @@ void main(void)
     // 0.52 s is a hair under 22932 samples in floating point, so allow the one frame
     i32 bf = then.frameCount() - ms((i32)520);
     ck(bf >= (i32)0 && bf <= (i32)1, "...and so does the second (the boom's 0.5 s + 20 ms)", then.frameCount());
+    // More than eight voices: a chime of four arpeggiated chords, twelve notes in one sound.  Every
+    // note is kept and plays, the last one included (once dropped silently past the eighth).
+    UXSound* chime = new UXSound();
+    for (i32 n = (i32)0; n < (i32)12; n = n + (i32)1)
+        {
+        chime.note((i32)UXSND_SINE, 660.0 + 40.0 * (double)n, 0.12, 0.05, 0.0, 0.2 * (double)n);
+        }
+    ck(chime.count == (i32)12, "twelve notes in one sound: all twelve kept", chime.count);
+    i16* cp = chime.samples();
+    i32 lastPeak = peak(cp, ms((i32)2210), ms((i32)2290));
+    ck(lastPeak > (i32)500, "...and the twelfth plays, 2.2 s in", lastPeak);
+    chime.boom(0.1, 0.0);
+    ck(chime.count == (i32)13, "...and a boom past the eighth part is kept too", chime.count);
     if (gFails == 0)
         {
         Stdio.printf("PASS: UXSound -- pitch, slide, envelope, a second note at its offset, and the boom\n");
