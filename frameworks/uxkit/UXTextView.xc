@@ -64,6 +64,12 @@ protocol UXTextViewDelegate
 // previous) part.
 #define UX_TV_EDGE_NEXT_PART 15
 #define UX_TV_EDGE_PREVIOUS_PART 16
+// Shift with an arrow at the text's edge (the selection's moving end at the first line, the last line,
+// the start or the end): a document extends the selection into the block beside it.
+#define UX_TV_EDGE_EXTEND_UP 11
+#define UX_TV_EDGE_EXTEND_DOWN 12
+#define UX_TV_EDGE_EXTEND_LEFT 13
+#define UX_TV_EDGE_EXTEND_RIGHT 14
 
 class UXTextView : UXView
     {

@@ -6995,10 +6995,27 @@ static NSUInteger ak_tv_line_of(NSTextView* tv, NSUInteger charIndex)
 static BOOL ak_tv_do_command(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id tvObj, SEL cmd)
     {
     NSTextView* tv = (NSTextView*)tvObj;
-    if (!g_tv_edge || [tv selectedRange].length != 0)
+    if (!g_tv_edge)
         return NO;
     NSUInteger at = [tv selectedRange].location, n = [[tv textStorage] length];
+    NSUInteger end = at + [tv selectedRange].length;
     int edge = 0;
+    /* Shift with an arrow, the selection's moving end at the text's edge: extend into the next block */
+    if (cmd == @selector(moveLeftAndModifySelection:) && at == 0)
+        edge = 13;
+    else if (cmd == @selector(moveRightAndModifySelection:) && end >= n)
+        edge = 14;
+    else if (cmd == @selector(moveUpAndModifySelection:) && ak_tv_line_of(tv, at) == ak_tv_line_of(tv, 0))
+        edge = 11;
+    else if (cmd == @selector(moveDownAndModifySelection:) && ak_tv_line_of(tv, end) == ak_tv_line_of(tv, n))
+        edge = 12;
+    if (edge)
+        {
+        int tg = ak_tv_tag(tv);
+        return g_tv_edge(tg / 1000, tg % 1000, edge) ? YES : NO;
+        }
+    if ([tv selectedRange].length != 0)
+        return NO;
     if (cmd == @selector(moveLeft:) && at == 0)
         edge = 3;
     else if (cmd == @selector(moveRight:) && at >= n)

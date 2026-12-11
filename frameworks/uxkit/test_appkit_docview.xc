@@ -38,6 +38,13 @@ UXEvent* keyEv(u16 k)
     e.key = k;
     return e;
     }
+UXEvent* keyMod(u16 k, u16 mods)
+    {
+    UXEvent* e = new UXEvent();
+    e.key = k;
+    e.modifiers = mods;
+    return e;
+    }
 bool has(u8* s, u8* sub)
     {
     for (i32 i = (i32)0; s[i] != (u8)0; i = i + (i32)1)
@@ -492,5 +499,44 @@ void main(void)
     dv.goTo((i32)1, false);
     win.dispatchKey(keyEv((u16)13));
     ck(win.firstResponder == (UXResponder*)grid, "a selected part: Return takes it into the part");
+    // a selection across blocks
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hello world</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice Smith</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    UXTextView* s0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    UXTextView* s2 = (UXTextView*)dv.viewOfBlock((u32)2);
+    s0.focusAt(false);
+    s0.setSelectedRange(Range.make((i32)6, (i32)5)); // "world"
+    ux_ak_test_textview_command(win.handle, (i32)s0.index, (u8*)"moveRightAndModifySelection:");
+    win.displayAll();
+    ck(dv.isSpanning() && win.firstResponder == (UXResponder*)dv && dv.spanHasPart((i32)1), "Shift-Right at the selection's end: it goes on over the part, the document has the keyboard");
+    // one step into the text below (the break between blocks, as between paragraphs), five over "Alice"
+    for (i32 r = (i32)0; r < (i32)6; r = r + (i32)1)
+        {
+        win.dispatchKey(keyMod((u16)UX_KEY_RIGHT, (u16)UX_MOD_SHIFT));
+        }
+    win.displayAll();
+    ck(s0.selectedRange().loc == (i32)6 && s0.selectedRange().len == (i32)5 && s2.selectedRange().loc == (i32)0 && s2.selectedRange().len == (i32)5,
+       "...Shift-Right on into the text below: each block shows its share selected");
+    win.dispatchKey(keyMod((u16)99, gUXCommandModifier));
+    u8* cp = UXPasteboard.general().text();
+    Stdio.printf("  (copied: '%s')\n", cp != (u8*)0 ? cp : (u8*)"-");
+    ck(cp != (u8*)0 && has(cp, (u8*)"world") && has(cp, (u8*)"a note") && has(cp, (u8*)"Alice") && !has(cp, (u8*)"Smith"),
+       "Command-C copies the span: the text and the part as words");
+    win.dispatchKey(keyEv((u16)UX_KEY_BACKSPACE));
+    win.displayAll();
+    UXDoc* sd = dv.doc();
+    ck(!dv.isSpanning() && sd.count() == (u32)1 && sd.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hello  Smith")),
+       "Backspace takes the span out: the text either side joined, the part gone");
+    UXTextView* sj = (UXTextView*)dv.viewOfBlock((u32)0);
+    ck(win.firstResponder == (UXResponder*)sj && sj.selectedRange().loc == (i32)6, "...the caret at the join");
+    dv.undo();
+    win.displayAll();
+    ck(dv.doc().count() == (u32)3 && dv.doc().blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice Smith")), "Undo: the span comes back, part and all");
+    dv.selectAll();
+    win.dispatchKey(keyEv((u16)88)); // X
+    win.displayAll();
+    ck(dv.doc().count() == (u32)1 && dv.doc().blockAt((u32)0).text.text().equals(String.withCString((u8*)"X")), "Select All, then typing: the whole document replaced by what is typed");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

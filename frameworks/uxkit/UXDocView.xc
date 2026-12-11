@@ -34,6 +34,7 @@
 #import "UXJpeg.xc"
 #import "UXApplication.xc" // the window a block's keyboard focus goes to
 #import "UndoManager.xc"
+#import "UXPasteboard.xc"
 
 #define UX_DOC_GAP 8 // between blocks
 
@@ -115,6 +116,14 @@ class UXDocView : UXView<UXTextViewDelegate>
     i32 selectedPart;  // the block whose part is selected (a ring round it), or -1
     i32 focusedPart;   // the block whose part's view has the keyboard (Control-Tab into it), or -1
     UndoManager* history; // being edited: the one undo history of its text and its own changes
+    // A selection across blocks (Shift with an arrow at a text block's edge, or selectAll): from the
+    // anchor to the head, each a block and an offset in it (in a text block, a byte offset; in a part,
+    // 0 before it and 1 after it).  While it is on, the document has the keyboard.
+    bool spanning;
+    i32 anchorBlock;
+    i32 anchorOff;
+    i32 headBlock;
+    i32 headOff;
     void init(void)
         {
         super.init();
@@ -137,6 +146,7 @@ class UXDocView : UXView<UXTextViewDelegate>
         document = doc;
         editing = editable;
         selectedPart = (i32)-1;
+        spanning = false;
         history = editable ? new UndoManager() : (UndoManager*)0;
         if (doc == (UXDoc*)0)
             {
@@ -526,8 +536,354 @@ class UXDocView : UXView<UXTextViewDelegate>
                 }
             return false; // no part that way: the window moves on as it would
             }
+        if (edge >= (i32)UX_TV_EDGE_EXTEND_UP && edge <= (i32)UX_TV_EDGE_EXTEND_RIGHT)
+            {
+            bool backward = edge == (i32)UX_TV_EDGE_EXTEND_UP || edge == (i32)UX_TV_EDGE_EXTEND_LEFT;
+            return self.extendFrom(i, tv, backward);
+            }
         bool back = edge == (i32)UX_TV_EDGE_UP || edge == (i32)UX_TV_EDGE_LEFT || edge == (i32)UX_TV_EDGE_BACKSPACE;
         return self.goTo(back ? i - (i32)1 : i + (i32)1, back);
+        }
+
+    // ---- selection across blocks -----------------------------------------------------------------
+    // A text block's selection reached its edge with Shift held: it goes on into the block beside it,
+    // the anchor where the block's selection began, the head past the edge.  false at the document's end.
+    bool extendFrom(i32 i, UXTextView* tv, bool backward)
+        {
+        i32 j = backward ? i - (i32)1 : i + (i32)1;
+        if (document == (UXDoc*)0 || j < (i32)0 || j >= (i32)document.count())
+            {
+            return false;
+            }
+        Range* r = tv.selectedRange();
+        anchorBlock = i;
+        anchorOff = backward ? r.loc + r.len : r.loc;
+        headBlock = j;
+        headOff = backward ? self.endOf(j) : (i32)0;
+        if (!backward && document.blockAt((u32)j).kind != (i32)UX_DOC_TEXT)
+            {
+            headOff = (i32)1; // past the part: it is in the selection
+            }
+        self.beginSpanning();
+        return true;
+        }
+    // The whole document selected.
+    void selectAll(void)
+        {
+        if (document == (UXDoc*)0 || document.count() == (u32)0)
+            {
+            return;
+            }
+        anchorBlock = (i32)0;
+        anchorOff = (i32)0;
+        headBlock = (i32)document.count() - (i32)1;
+        headOff = self.endOf(headBlock);
+        self.beginSpanning();
+        }
+    bool isSpanning(void)
+        {
+        return spanning;
+        }
+    void beginSpanning(void)
+        {
+        spanning = true;
+        selectedPart = (i32)-1;
+        UXWindow* w = self.window();
+        if (w != (UXWindow*)0)
+            {
+            w.makeFirstResponder((UXResponder*)self); // the document has the keyboard while it spans
+            }
+        self.showSpan();
+        }
+    // a block's end: a text block's length, 1 for a part (after it)
+    i32 endOf(i32 k)
+        {
+        UXDocBlock* b = document.blockAt((u32)k);
+        return b.kind == (i32)UX_DOC_TEXT ? b.text.length() : (i32)1;
+        }
+    // the span's two ends in document order
+    void spanEnds(i32* sb, i32* so, i32* eb, i32* eo)
+        {
+        bool anchorFirst = anchorBlock < headBlock || (anchorBlock == headBlock && anchorOff <= headOff);
+        sb[0] = anchorFirst ? anchorBlock : headBlock;
+        so[0] = anchorFirst ? anchorOff : headOff;
+        eb[0] = anchorFirst ? headBlock : anchorBlock;
+        eo[0] = anchorFirst ? headOff : anchorOff;
+        }
+    // Whether block k's part is inside the span (drawn with its ring).
+    bool spanHasPart(i32 k)
+        {
+        if (!spanning)
+            {
+            return false;
+            }
+        i32 sb = (i32)0;
+        i32 so = (i32)0;
+        i32 eb = (i32)0;
+        i32 eo = (i32)0;
+        self.spanEnds(&sb, &so, &eb, &eo);
+        bool afterStart = k > sb || (k == sb && so == (i32)0);
+        bool beforeEnd = k < eb || (k == eb && eo == (i32)1);
+        return afterStart && beforeEnd;
+        }
+    // Each text block shows its share of the span selected; each part in it has its ring.
+    void showSpan(void)
+        {
+        i32 sb = (i32)0;
+        i32 so = (i32)0;
+        i32 eb = (i32)0;
+        i32 eo = (i32)0;
+        self.spanEnds(&sb, &so, &eb, &eo);
+        for (i32 k = sb; k <= eb && k < (i32)document.count(); k = k + (i32)1)
+            {
+            UXDocBlock* b = document.blockAt((u32)k);
+            if (b.kind != (i32)UX_DOC_TEXT)
+                {
+                continue;
+                }
+            i32 a = k == sb ? so : (i32)0;
+            i32 z = k == eb ? eo : b.text.length();
+            ((UXTextView*)blockViews.get((u32)k)).setSelectedRange(Range.make(a, z > a ? z - a : (i32)0));
+            }
+        self.setNeedsDisplay();
+        }
+    // The head moved by one step (a character in text, a whole part), backward or forward.
+    void moveHead(bool backward, bool byBlock)
+        {
+        UXDocBlock* b = document.blockAt((u32)headBlock);
+        if (b.kind == (i32)UX_DOC_TEXT && !byBlock)
+            {
+            UXTextView* tv = (UXTextView*)blockViews.get((u32)headBlock);
+            if (backward && headOff > (i32)0)
+                {
+                headOff = tv.prevChar(headOff);
+                self.showSpan();
+                return;
+                }
+            if (!backward && headOff < b.text.length())
+                {
+                headOff = tv.nextChar(headOff);
+                self.showSpan();
+                return;
+                }
+            }
+        else if (b.kind != (i32)UX_DOC_TEXT && !byBlock)
+            {
+            if (backward && headOff == (i32)1)
+                {
+                headOff = (i32)0;
+                self.showSpan();
+                return;
+                }
+            if (!backward && headOff == (i32)0)
+                {
+                headOff = (i32)1;
+                self.showSpan();
+                return;
+                }
+            }
+        i32 j = backward ? headBlock - (i32)1 : headBlock + (i32)1;
+        if (j < (i32)0 || j >= (i32)document.count())
+            {
+            return;
+            }
+        headBlock = j;
+        headOff = backward ? self.endOf(j) : (i32)0;
+        self.showSpan();
+        }
+    // The span's text and parts as words (a part as its kind's words, its source when that is text,
+    // else its name), for the clipboard.
+    String* spanText(void)
+        {
+        i32 sb = (i32)0;
+        i32 so = (i32)0;
+        i32 eb = (i32)0;
+        i32 eo = (i32)0;
+        self.spanEnds(&sb, &so, &eb, &eo);
+        UXDoc* slice = new UXDoc();
+        for (i32 k = sb; k <= eb; k = k + (i32)1)
+            {
+            UXDocBlock* b = document.blockAt((u32)k);
+            if (b.kind == (i32)UX_DOC_TEXT)
+                {
+                i32 a = k == sb ? so : (i32)0;
+                i32 z = k == eb ? eo : b.text.length();
+                slice.addText(b.text.substring(Range.make(a, z > a ? z - a : (i32)0)));
+                }
+            else if (self.spanHasPart(k))
+                {
+                slice.blocks.add(b);
+                }
+            }
+        return slice.plainText();
+        }
+    // The span taken out: the text before it and after it join in one block, the blocks between go;
+    // the caret at the join.  One undo step.
+    void deleteSpan(void)
+        {
+        i32 sb = (i32)0;
+        i32 so = (i32)0;
+        i32 eb = (i32)0;
+        i32 eo = (i32)0;
+        self.spanEnds(&sb, &so, &eb, &eo);
+        spanning = false;
+        UXDocState* before = self.beginChange();
+        self.doc();
+        UXDocBlock* first = document.blockAt((u32)sb);
+        UXDocBlock* last = document.blockAt((u32)eb);
+        AttributedString* prefix = first.kind == (i32)UX_DOC_TEXT ? first.text.substring(Range.make((i32)0, so))
+                                   : AttributedString.withString(String.withCString((u8*)""));
+        AttributedString* suffix = last.kind == (i32)UX_DOC_TEXT ? last.text.substring(Range.make(eo, last.text.length() - eo))
+                                   : AttributedString.withString(String.withCString((u8*)""));
+        // a part at either end stays when the span stops before it (start after it, end before it)
+        i32 from = sb;
+        i32 to = eb;
+        if (first.kind != (i32)UX_DOC_TEXT && so == (i32)1)
+            {
+            from = sb + (i32)1;
+            }
+        if (last.kind != (i32)UX_DOC_TEXT && eo == (i32)0)
+            {
+            to = eb - (i32)1;
+            }
+        for (i32 k = to; k >= from; k = k - (i32)1)
+            {
+            self.dropBlock((u32)k);
+            }
+        prefix.append(suffix);
+        UXDocBlock* joined = new UXDocBlock();
+        joined.kind = (i32)UX_DOC_TEXT;
+        joined.text = prefix;
+        document.blocks.insert((u32)from, joined);
+        self.addBlockView(joined, (u32)from);
+        i32 caretAt = first.kind == (i32)UX_DOC_TEXT ? so : (i32)0;
+        // text either side of the new block joins it (a part that stayed keeps them apart)
+        i32 at = from;
+        if (at > (i32)0 && document.blockAt((u32)(at - (i32)1)).kind == (i32)UX_DOC_TEXT)
+            {
+            caretAt = caretAt + document.blockAt((u32)(at - (i32)1)).text.length() + (i32)1;
+            at = at - (i32)1;
+            }
+        self.joinTexts();
+        self.ensureTextEnds(true);
+        self.endChange(before);
+        self.relayout();
+        self.goTo(at, false);
+        ((UXTextView*)blockViews.get((u32)at)).setSelectedRange(Range.make(caretAt, (i32)0));
+        self.fireChange();
+        }
+    // The span collapsed to its head (or its start or end), the keyboard back in the text there.
+    void collapseSpan(bool toEnd)
+        {
+        i32 sb = (i32)0;
+        i32 so = (i32)0;
+        i32 eb = (i32)0;
+        i32 eo = (i32)0;
+        self.spanEnds(&sb, &so, &eb, &eo);
+        spanning = false;
+        i32 k = toEnd ? eb : sb;
+        i32 off = toEnd ? eo : so;
+        if (document.blockAt((u32)k).kind != (i32)UX_DOC_TEXT)
+            {
+            self.goTo(k, false); // a part at the end: selected
+            self.setNeedsDisplay();
+            return;
+            }
+        self.goTo(k, false);
+        ((UXTextView*)blockViews.get((u32)k)).setSelectedRange(Range.make(off, (i32)0));
+        self.setNeedsDisplay();
+        }
+    // Keys while the selection spans blocks.
+    void spanKey(UXEvent* e)
+        {
+        u16 k = e.key;
+        u16 ascii = k & (u16)UX_KEY_ASCII;
+        bool shift = ((u16)e.modifiers & (u16)UX_MOD_SHIFT) != (u16)0;
+        bool cmd = ((u16)e.modifiers & gUXCommandModifier) != (u16)0;
+        u16 letter = ascii >= (u16)1 && ascii <= (u16)26 ? ascii + (u16)96 : (ascii >= (u16)65 && ascii <= (u16)90 ? ascii + (u16)32 : ascii);
+        if (cmd)
+            {
+            if (letter == (u16)99 || letter == (u16)120) // c, x
+                {
+                UXPasteboard.general().writeText(self.spanText().cString());
+                if (letter == (u16)120 && editing)
+                    {
+                    self.deleteSpan();
+                    }
+                return;
+                }
+            if (letter == (u16)118 && editing) // v
+                {
+                u8* t = UXPasteboard.general().text();
+                self.deleteSpan();
+                self.typeAtCaret(t);
+                return;
+                }
+            if (letter == (u16)97) // a
+                {
+                self.selectAll();
+                return;
+                }
+            if (letter == (u16)122) // z
+                {
+                spanning = false;
+                if (shift)
+                    {
+                    self.redo();
+                    }
+                else
+                    {
+                    self.undo();
+                    }
+                return;
+                }
+            return;
+            }
+        if (shift && (k == (u16)UX_KEY_LEFT || k == (u16)UX_KEY_RIGHT || k == (u16)UX_KEY_UP || k == (u16)UX_KEY_DOWN))
+            {
+            self.moveHead(k == (u16)UX_KEY_LEFT || k == (u16)UX_KEY_UP, k == (u16)UX_KEY_UP || k == (u16)UX_KEY_DOWN);
+            return;
+            }
+        if (k == (u16)UX_KEY_LEFT || k == (u16)UX_KEY_UP || k == (u16)UX_KEY_ESCAPE)
+            {
+            self.collapseSpan(false);
+            return;
+            }
+        if (k == (u16)UX_KEY_RIGHT || k == (u16)UX_KEY_DOWN)
+            {
+            self.collapseSpan(true);
+            return;
+            }
+        if (!editing)
+            {
+            return;
+            }
+        if (k == (u16)UX_KEY_BACKSPACE || k == (u16)UX_KEY_DELETE || ascii == (u16)8 || ascii == (u16)127)
+            {
+            self.deleteSpan();
+            return;
+            }
+        if (ascii >= (u16)32 && ascii < (u16)127 || ascii == (u16)13)
+            {
+            u8 one[2];
+            one[0] = ascii == (u16)13 ? (u8)10 : (u8)ascii;
+            one[1] = (u8)0;
+            self.deleteSpan();
+            self.typeAtCaret(&one[0]);
+            }
+        }
+    // Text put in at the caret of the text block the keyboard is in.
+    void typeAtCaret(u8* t)
+        {
+        if (t == (u8*)0 || t[0] == (u8)0)
+            {
+            return;
+            }
+        i32 k = self.caretBlock();
+        if (k >= (i32)0)
+            {
+            ((UXTextView*)blockViews.get((u32)k)).insertText(String.withCString(t));
+            }
         }
     i32 indexOfView(UXView* v)
         {
@@ -666,6 +1022,11 @@ class UXDocView : UXView<UXTextViewDelegate>
                 return;
                 }
             }
+        if (spanning)
+            {
+            self.spanKey(e);
+            return;
+            }
         i32 j = selectedPart;
         if (j < (i32)0 || document == (UXDoc*)0 || j >= (i32)document.count())
             {
@@ -735,13 +1096,20 @@ class UXDocView : UXView<UXTextViewDelegate>
     // The selected part's ring, in the gap round it.
     void drawRect(UXGraphics* g, UXRect d)
         {
-        if (selectedPart < (i32)0 || selectedPart >= (i32)blockViews.count())
+        for (u32 k = (u32)0; k < blockViews.count(); k = k + (u32)1)
             {
-            return;
+            if ((i32)k != selectedPart && !self.spanHasPart((i32)k))
+                {
+                continue;
+                }
+            if (document == (UXDoc*)0 || k >= document.count() || document.blockAt(k).kind == (i32)UX_DOC_TEXT)
+                {
+                continue;
+                }
+            UXRect f = ((UXView*)blockViews.get(k)).frame();
+            g.drawRectRGB(UXGeom.make((i16)((i32)f.x - (i32)3), (i16)((i32)f.y - (i32)3), (i16)((i32)f.w + (i32)6), (i16)((i32)f.h + (i32)6)), (i32)3,
+                          (i32)10, (i32)132, (i32)255);
             }
-        UXRect f = ((UXView*)blockViews.get((u32)selectedPart)).frame();
-        g.drawRectRGB(UXGeom.make((i16)((i32)f.x - (i32)3), (i16)((i32)f.y - (i32)3), (i16)((i32)f.w + (i32)6), (i16)((i32)f.h + (i32)6)), (i32)3,
-                      (i32)10, (i32)132, (i32)255);
         }
     void noteFocus(UXTextView* tv)
         {
