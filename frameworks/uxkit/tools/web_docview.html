@@ -90,6 +90,29 @@
     },
     gesc: () => steps.partKey('Escape'),
     gret: () => steps.partKey('Enter'),
+    // a selection across blocks: Shift-Right on the first editor, at its selection's end
+    shiftR0: () => {
+      const el = eds()[0];
+      el.focus();
+      const e = new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true });
+      el.dispatchEvent(e);
+      want(e.defaultPrevented, 'Shift-Right at the edge was not kept from the editor');
+    },
+    // six more where the focus is now (the document has the keyboard)
+    shiftR6: () => {
+      for (let i = 0; i < 6; i++) {
+        const ae = document.activeElement;
+        want(!(ae && ae.classList && ae.classList.contains('ux-textview')), 'while the selection spans blocks, an editor has the focus');
+        (ae || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true }));
+        (ae || document.body).dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true }));
+      }
+      if (globalThis.CSS && CSS.highlights) want(CSS.highlights.get('ux-tv-sel') && CSS.highlights.get('ux-tv-sel').size >= 1,
+        'the editors\' shares of the selection are not painted');
+    },
+    typeX: () => {
+      const ae = document.activeElement;
+      (ae || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'X', shiftKey: true, bubbles: true, cancelable: true }));
+    },
     partdown: () => steps.partKey('ArrowDown'),
     partup: () => steps.partKey('ArrowUp'),
     partback: () => steps.partKey('Backspace'),

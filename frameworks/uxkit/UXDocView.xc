@@ -588,11 +588,7 @@ class UXDocView : UXView<UXTextViewDelegate>
         {
         spanning = true;
         selectedPart = (i32)-1;
-        UXWindow* w = self.window();
-        if (w != (UXWindow*)0)
-            {
-            w.makeFirstResponder((UXResponder*)self); // the document has the keyboard while it spans
-            }
+        self.takeKeyboard(); // the document has the keyboard while it spans
         self.showSpan();
         }
     // a block's end: a text block's length, 1 for a part (after it)
@@ -919,12 +915,24 @@ class UXDocView : UXView<UXTextViewDelegate>
             return true;
             }
         self.selectPart(j);
-        UXWindow* w = self.window();
-        if (w != (UXWindow*)0)
-            {
-            w.makeFirstResponder((UXResponder*)self);
-            }
+        self.takeKeyboard();
         return true;
+        }
+    // The document takes the keyboard (a part selected, a selection across blocks): the window's first
+    // responder, and the platform's own focus with it.  Already first responder (the user went into a
+    // text block, which moves only the platform's focus), it takes it again, so the platform's follows.
+    void takeKeyboard(void)
+        {
+        UXWindow* w = self.window();
+        if (w == (UXWindow*)0)
+            {
+            return;
+            }
+        if (w.firstResponder == (UXResponder*)self)
+            {
+            w.makeFirstResponder((UXResponder*)0);
+            }
+        w.makeFirstResponder((UXResponder*)self);
         }
     UXWindow* window(void)
         {

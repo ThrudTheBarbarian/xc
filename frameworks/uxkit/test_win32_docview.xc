@@ -196,6 +196,21 @@ void ctrlKey(pointer hwnd, u32 vk, bool shift)
     realKey(hwnd, vk);
     SetKeyboardState((pointer)&was[0]);
     }
+// a real key with Shift held, the same way
+void shiftKey(pointer hwnd, u32 vk)
+    {
+    u8 ks[256];
+    u8 was[256];
+    GetKeyboardState((pointer)&ks[0]);
+    for (i32 i = (i32)0; i < (i32)256; i = i + (i32)1)
+        {
+        was[i] = ks[i];
+        }
+    ks[$10] = (u8)$80; // VK_SHIFT
+    SetKeyboardState((pointer)&ks[0]);
+    realKey(hwnd, vk);
+    SetKeyboardState((pointer)&was[0]);
+    }
 // real typing at a RichEdit: a WM_CHAR a character, the loop turned (its change report reaches the toolkit)
 void realType(pointer hwnd, u8* text)
     {
@@ -443,5 +458,44 @@ void main(void)
     dv.goTo((i32)1, false);
     realKey(gW32Hwnds[win.handle], (u32)$0D); // Return
     ck(win.firstResponder == (UXResponder*)grid, "a selected part: Return takes it into the part");
+    // a selection across blocks, with real keys
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hello world</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice Smith</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    UXTextView* s0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    UXTextView* s2 = (UXTextView*)dv.viewOfBlock((u32)2);
+    s0.focusAt(false);
+    s0.setSelectedRange(Range.make((i32)6, (i32)5)); // "world"
+    shiftKey(richOf(s0), (u32)$27); // Shift-Right at the selection's end, at the RichEdit
+    win.displayAll();
+    ck(dv.isSpanning() && dv.spanHasPart((i32)1) && win.firstResponder == (UXResponder*)dv,
+       "Shift-Right at the selection's end: it goes on over the part, the document has the keyboard");
+    for (i32 r = (i32)0; r < (i32)6; r = r + (i32)1) // one step into the text below, five over "Alice"
+        {
+        shiftKey(gW32Hwnds[win.handle], (u32)$27);
+        }
+    win.displayAll();
+    ck(s0.selectedRange().loc == (i32)6 && s0.selectedRange().len == (i32)5 && s2.selectedRange().loc == (i32)0 && s2.selectedRange().len == (i32)5,
+       "...Shift-Right on into the text below (real keys at the window): each block shows its share selected");
+    ctrlKey(gW32Hwnds[win.handle], (u32)$43, false); // Control-C
+    u8* cp = UXPasteboard.general().text();
+    Stdio.printf("  (copied: '%s')\n", cp != (u8*)0 ? cp : (u8*)"-");
+    ck(cp != (u8*)0 && has(cp, (u8*)"world") && has(cp, (u8*)"a note") && has(cp, (u8*)"Alice") && !has(cp, (u8*)"Smith"),
+       "Control-C copies the span: the text and the part as words");
+    realKey(gW32Hwnds[win.handle], (u32)$08); // Backspace
+    win.displayAll();
+    UXDoc* sd = dv.doc();
+    ck(!dv.isSpanning() && sd.count() == (u32)1 && sd.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hello  Smith")),
+       "Backspace takes the span out: the text either side joined, the part gone");
+    UXTextView* sj = (UXTextView*)dv.viewOfBlock((u32)0);
+    ck(win.firstResponder == (UXResponder*)sj && sj.selectedRange().loc == (i32)6, "...the caret at the join");
+    dv.undo();
+    win.displayAll();
+    ck(dv.doc().count() == (u32)3 && dv.doc().blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice Smith")), "Undo: the span comes back, part and all");
+    dv.selectAll();
+    shiftKey(gW32Hwnds[win.handle], (u32)$58); // X, typed with Shift
+    win.displayAll();
+    ck(dv.doc().count() == (u32)1 && dv.doc().blockAt((u32)0).text.text().equals(String.withCString((u8*)"X")), "Select All, then typing: the whole document replaced by what is typed");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (Win32)\n" : "FAIL: %d check(s)\n", gFails);
     }

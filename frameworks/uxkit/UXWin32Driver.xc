@@ -1290,6 +1290,38 @@ class W32TextView : Object
         return (i32)0;
         }
 
+    // Shift with the arrow vk, the selection's moving end at the text's edge (UXTextView's extend edges:
+    // 11 up on the first line, 12 down on the last, 13 left at the start, 14 right at the end), or 0.
+    i32 extendOf(u32 vk)
+        {
+        i32 cr[2];
+        SendMessageA(hwnd, (u32)EM_EXGETSEL, (pointer)0, (pointer)&cr[0]);
+        u32 gl[2];
+        gl[0] = (u32)10; // GTL_NUMCHARS | GTL_PRECISE
+        gl[1] = (u32)1200;
+        i32 n = (i32)(i64)SendMessageA(hwnd, (u32)$045F, (pointer)&gl[0], (pointer)0); // EM_GETTEXTLENGTHEX
+        i32 a = cr[0] < cr[1] ? cr[0] : cr[1];
+        i32 z = cr[0] < cr[1] ? cr[1] : cr[0];
+        if (vk == (u32)$25)
+            {
+            return a == (i32)0 ? (i32)13 : (i32)0; // VK_LEFT
+            }
+        if (vk == (u32)$27)
+            {
+            return z >= n ? (i32)14 : (i32)0; // VK_RIGHT
+            }
+        if (vk == (u32)$26)
+            {
+            return (i32)(i64)SendMessageA(hwnd, (u32)$0436, (pointer)0, (pointer)(i64)a) == (i32)0 ? (i32)11 : (i32)0; // VK_UP
+            }
+        if (vk == (u32)$28)
+            {
+            i32 lines = (i32)(i64)SendMessageA(hwnd, (u32)$00BA, (pointer)0, (pointer)0); // EM_GETLINECOUNT
+            return (i32)(i64)SendMessageA(hwnd, (u32)$0436, (pointer)0, (pointer)(i64)z) >= lines - (i32)1 ? (i32)12 : (i32)0; // VK_DOWN
+            }
+        return (i32)0;
+        }
+
     void zero(u8* p, i32 n)
         {
         for (i32 k = (i32)0; k < n; k = k + (i32)1)
@@ -8043,6 +8075,20 @@ class UXWin32Driver : Object<UXViewDriver>
                         gApp.displayIfNeeded();
                         }
                     return;
+                    }
+                // Shift with an arrow at the edge: the selection goes on into the next block
+                if (msg.message == (u32)WM_KEYDOWN && ktv.tv != (UXTextView*)0 && (i32)GetKeyState((i32)$10) < (i32)0 &&
+                    (i32)GetKeyState((i32)$11) >= (i32)0 && (i32)GetKeyState((i32)$12) >= (i32)0 && vk >= (u32)$25 && vk <= (u32)$28)
+                    {
+                    i32 xe = ktv.extendOf(vk);
+                    if (xe != (i32)0 && ktv.tv.nativeEdge(xe))
+                        {
+                        if (gApp != (UXApplication*)0)
+                            {
+                            gApp.displayIfNeeded();
+                            }
+                        return; // consumed: the RichEdit does not extend its own
+                        }
                     }
                 if (msg.message == (u32)WM_KEYDOWN && (i32)GetKeyState((i32)$11) < (i32)0 &&
                     ((u32)msg.wParam == (u32)$5A || (u32)msg.wParam == (u32)$59))

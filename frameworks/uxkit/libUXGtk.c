@@ -4982,6 +4982,29 @@ static int tv_edge_of(GtkTextView* tv, guint keyval)
             return 0;
         }
     }
+/* Shift with an arrow, the selection's moving end at the text's edge (left at its start, right at its end,
+ * up on its first display line, down on its last): UXTextView's extend edges 11..14, or 0. */
+static int tv_extend_of(GtkTextView* tv, guint keyval)
+    {
+    GtkTextBuffer* b = gtk_text_view_get_buffer(tv);
+    GtkTextIter s, e, first, last;
+    gtk_text_buffer_get_selection_bounds(b, &s, &e); /* s .. e in order, the caret both when nothing is selected */
+    gtk_text_buffer_get_start_iter(b, &first);
+    gtk_text_buffer_get_end_iter(b, &last);
+    switch (keyval)
+        {
+        case GDK_KEY_Left: case GDK_KEY_KP_Left:
+            return gtk_text_iter_is_start(&s) ? 13 : 0;
+        case GDK_KEY_Right: case GDK_KEY_KP_Right:
+            return gtk_text_iter_is_end(&e) ? 14 : 0;
+        case GDK_KEY_Up: case GDK_KEY_KP_Up:
+            return tv_line_y(tv, &s) == tv_line_y(tv, &first) ? 11 : 0;
+        case GDK_KEY_Down: case GDK_KEY_KP_Down:
+            return tv_line_y(tv, &e) == tv_line_y(tv, &last) ? 12 : 0;
+        default:
+            return 0;
+        }
+    }
 /* Control-Z, Shift-Control-Z and Control-Y go to the toolkit's undo; the view's other editing keys
  * (cut, copy, paste, select all) are its own.  Taken in the capture phase, before the window's
  * menu shortcuts. */
@@ -5000,6 +5023,12 @@ static gboolean tv_key(GtkEventControllerKey* k, guint keyval, guint code, GdkMo
     if (m == 0 && gTvEdge)
         {
         int edge = tv_edge_of(tv, keyval);
+        if (edge && gTvEdge(hOf(GTK_WIDGET(tv)), nOf(GTK_WIDGET(tv)), edge))
+            return TRUE;
+        }
+    if (m == GDK_SHIFT_MASK && gTvEdge)
+        {
+        int edge = tv_extend_of(tv, keyval); /* the selection goes on into the next block */
         if (edge && gTvEdge(hOf(GTK_WIDGET(tv)), nOf(GTK_WIDGET(tv)), edge))
             return TRUE;
         }
@@ -5071,7 +5100,33 @@ void ux_gtk_textview_set_native_undo(int handle, int node, int on)
     gTvToolkitUndo[handle][node] = on ? 0 : 1;
     GtkTextView* tv = tv_at(handle, node);
     if (tv && !on)
-        gtk_text_buffer_set_enable_undo(gtk_text_view_get_buffer(tv), FALSE);
+        {
+        GtkTextBuffer* b = gtk_text_view_get_buffer(tv);
+        gtk_text_buffer_set_enable_undo(b, FALSE);
+        /* A document's text view: the document shows one selection across several of them at once.  A
+         * buffer that selects takes the primary selection, and the one that had it deselects, so these
+         * buffers stay out of the primary selection (the clipboard keeps working). */
+        gtk_text_buffer_remove_selection_clipboard(b, gdk_display_get_primary_clipboard(gtk_widget_get_display(GTK_WIDGET(tv))));
+        }
+    }
+/* For tests: a key with Shift as GTK delivers a real one: to the focused text view (its controller, then
+ * its own binding, extending its selection), or, no text view focused, to the window's key controller. */
+void ux_gtk_test_window_key_shift(int handle, int keyval)
+    {
+    if (handle < 0 || handle >= UXGTK_MAXW || !gWin[handle])
+        return;
+    GtkWidget* f = gtk_root_get_focus(GTK_ROOT(gWin[handle]));
+    if (f && GTK_IS_TEXT_VIEW(f))
+        {
+        GtkTextView* tv = GTK_TEXT_VIEW(f);
+        if (tv_key(NULL, (guint)keyval, 0, GDK_SHIFT_MASK, tv))
+            return;
+        int dir = keyval == GDK_KEY_Left || keyval == GDK_KEY_Up ? -1 : 1;
+        g_signal_emit_by_name(tv, "move-cursor", (keyval == GDK_KEY_Up || keyval == GDK_KEY_Down) ? GTK_MOVEMENT_DISPLAY_LINES
+                              : GTK_MOVEMENT_VISUAL_POSITIONS, dir, TRUE);
+        return;
+        }
+    key_pressed_cb(NULL, (guint)keyval, 0, GDK_SHIFT_MASK, GINT_TO_POINTER(handle));
     }
 /* For tests: a key with Control (and Shift) to the window's key controller, as GTK delivers one when no
  * native widget has the focus (a document's part selected). */

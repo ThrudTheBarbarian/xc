@@ -146,6 +146,7 @@ class GridKind : Object<UXPartKind>
 class Doc : UXDocView
     {
     i32 step;
+    i32 shifts;       // Shift-Right presses counted in the selection steps
     UXDocPart* part;  // the part as first made, to see the same one come back
     UXView* partView;
     // each change the document makes (an undo or redo among them) drives the undo steps
@@ -195,7 +196,15 @@ class Doc : UXDocView
         {
         bool took = super.textViewEdge(tv, edge);
         Stdio.printf("EDGE %d at step %d: took %d, part %d\n", edge, step, took ? (i32)1 : (i32)0, selectedPart);
-        if (step == (i32)13)
+        if (step == (i32)19)
+            {
+            ck(edge == (i32)UX_TV_EDGE_EXTEND_RIGHT && took && self.isSpanning() && self.spanHasPart((i32)1),
+               "Shift-Right at the selection's end (a real key on the editor): it goes on over the part");
+            step = (i32)20;
+            shifts = (i32)0;
+            Stdio.printf("STEP shiftR6\n"); // six more where the focus now is: one into the text below, five over "Alice"
+            }
+        else if (step == (i32)13)
             {
             ck(edge == (i32)UX_TV_EDGE_NEXT_PART && took && self.grid() != (GridView*)0 && gWin.firstResponder == (UXResponder*)self.grid(),
                "Control-Tab from the text: the part's view has the keyboard");
@@ -267,7 +276,52 @@ class Doc : UXDocView
         else if (step == (i32)17 && (e.key & (u16)UX_KEY_ASCII) == (u16)13)
             {
             ck(gWin.firstResponder == (UXResponder*)self.grid(), "a selected part: Return takes it into the part");
-            step = (i32)18;
+            // on to a selection across blocks
+            step = (i32)19;
+            self.setDoc(UXDoc.fromHTML((u8*)"<p>Hello world</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice Smith</p>",
+                                       (UXHTMLViewDelegate*)new Store()), true);
+            gWin.tree.finalise();
+            gWin.displayAll();
+            UXTextView* s0 = (UXTextView*)self.viewOfBlock((u32)0);
+            s0.focusAt(false);
+            s0.setSelectedRange(Range.make((i32)6, (i32)5)); // "world"
+            Stdio.printf("STEP shiftR0\n"); // the page presses Shift-Right on the editor, at that selection's end
+            }
+        else if (step == (i32)20 && e.key == (u16)UX_KEY_RIGHT)
+            {
+            shifts = shifts + (i32)1;
+            if (shifts == (i32)6)
+                {
+                UXTextView* s0 = (UXTextView*)self.viewOfBlock((u32)0);
+                UXTextView* s2 = (UXTextView*)self.viewOfBlock((u32)2);
+                ck(s0.selectedRange().loc == (i32)6 && s0.selectedRange().len == (i32)5 && s2.selectedRange().loc == (i32)0 && s2.selectedRange().len == (i32)5,
+                   "...Shift-Right on into the text below (real keys where the focus is): each block shows its share selected");
+                // (no clipboard check here: the web's clipboard is written, and a page cannot read it back)
+                step = (i32)21;
+                Stdio.printf("STEP partback\n"); // Backspace where the focus is
+                }
+            }
+        else if (step == (i32)21 && e.key == (u16)UX_KEY_BACKSPACE)
+            {
+            gWin.displayAll();
+            UXDoc* sd = self.doc();
+            ck(!self.isSpanning() && sd.count() == (u32)1 && sd.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hello  Smith")),
+               "Backspace takes the span out: the text either side joined, the part gone");
+            UXTextView* sj = (UXTextView*)self.viewOfBlock((u32)0);
+            ck(gWin.firstResponder == (UXResponder*)sj && sj.selectedRange().loc == (i32)6, "...the caret at the join");
+            self.undo();
+            gWin.displayAll();
+            ck(self.doc().count() == (u32)3 && self.doc().blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice Smith")), "Undo: the span comes back, part and all");
+            self.selectAll();
+            step = (i32)22;
+            Stdio.printf("STEP typeX\n");
+            }
+        else if (step == (i32)22 && (e.key & (u16)UX_KEY_ASCII) == (u16)88)
+            {
+            gWin.displayAll();
+            ck(self.doc().count() == (u32)1 && self.doc().blockAt((u32)0).text.text().equals(String.withCString((u8*)"X")),
+               "Select All, then typing (a real key): the whole document replaced by what is typed");
+            step = (i32)23;
             Stdio.printf(gFails == (i32)0 ? "PASS: the caret across a document's blocks (web)\n" : "FAIL: %d check(s)\n", gFails);
             gTheApp.stop();
             }
@@ -333,7 +387,7 @@ void main(void)
     Stdio.printf("STEP up0\n");
     app.setDelegate(new Starter());
     app.run(); // until the last step stops it
-    if (dv.step != (i32)18)
+    if (dv.step != (i32)23)
         {
         Stdio.printf("FAIL: stopped at step %d\n", dv.step);
         }

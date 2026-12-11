@@ -94,6 +94,7 @@ class UXTextView : UXView
     bool baseMono;
     bool sensitive; // kept from the platform's text services, and no undo of it (setSensitive)
     bool readOnly;  // shown and selectable, not edited by the user (setEditable(false))
+    bool wantsFocus; // focus() before the native view was made: it takes the keyboard once it is
     weak : UXTextViewDelegate* delegate;
 
     void init(void)
@@ -118,6 +119,7 @@ class UXTextView : UXView
         baseMono = false;
         readOnly = false;
         sharedUndo = false;
+        wantsFocus = false;
         }
 
     UXKind kind(void)
@@ -277,7 +279,12 @@ class UXTextView : UXView
             {
             if (self.isNative())
                 {
+                wantsFocus = false;
                 f(nativeWin, nativeNode);
+                }
+            else
+                {
+                wantsFocus = true; // made a moment ago (a document's new block): when its native view is
                 }
             }
         }
@@ -602,6 +609,10 @@ class UXTextView : UXView
         self.pushAll();
         self.pushSelection();
         self.pushTyping();
+        if (wantsFocus)
+            {
+            self.focus();
+            }
         if (delegate != (UXTextViewDelegate*)0)
             {
             callback f void(UXTextView * tv) = &delegate.textViewDidBecomeNative;

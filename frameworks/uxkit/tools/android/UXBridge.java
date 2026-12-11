@@ -1782,7 +1782,26 @@ class UXTextEdit extends EditText implements TextWatcher {
     @Override public boolean onKeyDown(int code, KeyEvent ev) {
         if (tookUndoKey(code, ev) || tookPartKey(code, ev)) return true;
         if (ev.getMetaState() == 0 && tookEdge(code)) return true; // the toolkit moved on: the key is used
+        if (ev.isShiftPressed() && !ev.isCtrlPressed() && !ev.isAltPressed() && !ev.isMetaPressed() && tookExtend(code))
+            return true; // the selection went on into the next block: the view does not extend its own
         return super.onKeyDown(code, ev);
+    }
+    // Shift with an arrow, the selection's moving end at the text's edge (UXTextView's extend edges: 11 up
+    // on the first line, 12 down on the last, 13 left at the start, 14 right at the end), or 0.
+    int extendFor(int code) {
+        int s = getSelectionStart(), e = getSelectionEnd(), n = length();
+        if (s < 0) return 0;
+        int a = Math.min(s, e), z = Math.max(s, e);
+        android.text.Layout l = getLayout();
+        if (code == KeyEvent.KEYCODE_DPAD_LEFT && a == 0) return 13;
+        if (code == KeyEvent.KEYCODE_DPAD_RIGHT && z >= n) return 14;
+        if (code == KeyEvent.KEYCODE_DPAD_UP && (l == null || l.getLineForOffset(a) == 0)) return 11;
+        if (code == KeyEvent.KEYCODE_DPAD_DOWN && (l == null || l.getLineForOffset(z) >= l.getLineCount() - 1)) return 12;
+        return 0;
+    }
+    boolean tookExtend(int code) {
+        int edge = extendFor(code);
+        return edge != 0 && nativeTvEdge(id, edge) != 0;
     }
     // The caret trying to leave the text (UXTextView's edges: 1 up on the first line, 2 down on the last,
     // 3 left at the start, 4 right at the end, 5 Backspace at the start, 6 Delete at the end; nothing

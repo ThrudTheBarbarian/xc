@@ -823,6 +823,9 @@
     r.setStart(n0, o0); r.setEnd(n1, o1);
     if (document.activeElement === t.el || !document.activeElement || document.activeElement === document.body) {
       sel.removeAllRanges(); sel.addRange(r);
+      tvPaint(t, null);
+    } else {
+      tvPaint(t, r); // not the document's selection to hold: painted
     }
   };
   const tvPush = (type, id, a) => { if (globalThis.xccPushEvent) globalThis.xccPushEvent(type, id, a || 0); };
@@ -851,6 +854,46 @@
     const lh = parseFloat(getComputedStyle(t.el).lineHeight) || caret.height || 16;
     if (key === 'ArrowUp') return caret.top - lines[0].top < lh * 0.5 ? 1 : 0;
     return lines[lines.length - 1].bottom - caret.bottom < lh * 0.5 ? 2 : 0;
+  };
+  // Shift with an arrow, the selection's moving end at the text's edge (UX_TV_EDGE_EXTEND_*): up 11 on the
+  // first line, down 12 on the last, left 13 at the start, right 14 at the end, whatever is selected.
+  const tvExtend = (t, key) => {
+    const sel = document.getSelection();
+    if (!sel || sel.rangeCount === 0 || !t.el.contains(sel.anchorNode)) return 0;
+    const at = sel.getRangeAt(0);
+    const before = document.createRange(); before.setStart(t.el, 0); before.setEnd(at.startContainer, at.startOffset);
+    const after = document.createRange(); after.setStart(at.endContainer, at.endOffset); after.setEnd(t.el, t.el.childNodes.length);
+    const atStart = before.toString().length === 0, atEnd = after.toString().replace(/\n$/, '').length === 0;
+    if (key === 'ArrowLeft') return atStart ? 13 : 0;
+    if (key === 'ArrowRight') return atEnd ? 14 : 0;
+    if (key !== 'ArrowUp' && key !== 'ArrowDown') return 0;
+    if (key === 'ArrowUp' && atStart) return 11;
+    if (key === 'ArrowDown' && atEnd) return 12;
+    const all = document.createRange(); all.selectNodeContents(t.el);
+    const lines = all.getClientRects();
+    const lh = parseFloat(getComputedStyle(t.el).lineHeight) || 16;
+    const end = document.createRange();
+    if (key === 'ArrowUp') { end.setStart(at.startContainer, at.startOffset); end.collapse(true); }
+    else { end.setStart(at.endContainer, at.endOffset); end.collapse(true); }
+    const rs = end.getClientRects();
+    const c = rs.length ? rs[0] : null;
+    if (!c || lines.length === 0) return 0;
+    if (key === 'ArrowUp') return c.top - lines[0].top < lh * 0.5 ? 11 : 0;
+    return lines[lines.length - 1].bottom - c.bottom < lh * 0.5 ? 12 : 0;
+  };
+  // A selection the page cannot hold in the document's one selection (an editor without the focus, its
+  // share of a document's selection across blocks) is painted with the CSS Custom Highlight API instead.
+  const tvHl = (globalThis.CSS && CSS.highlights && globalThis.Highlight) ? new Highlight() : null;
+  if (tvHl) {
+    CSS.highlights.set('ux-tv-sel', tvHl);
+    const st = document.createElement('style');
+    st.textContent = '::highlight(ux-tv-sel) { background-color: #b4d5fe; color: inherit; }';
+    document.head.appendChild(st);
+  }
+  const tvPaint = (t, r) => {
+    if (!tvHl) return;
+    if (t.hl) { tvHl.delete(t.hl); t.hl = null; }
+    if (r && !r.collapsed) { t.hl = r; tvHl.add(r); }
   };
   const tvMake = (q) => {
     if (tvs.has(q.id)) return;
@@ -906,6 +949,11 @@
       if (t.edges && e.key === 'Tab' && e.ctrlKey && !e.altKey && !e.metaKey && !t.composing) {
         e.preventDefault(); e.stopPropagation(); tvPush(30, q.id, e.shiftKey ? 16 : 15); return;
       }
+      // Shift with an arrow at the edge: the selection goes on into the next block
+      if (t.edges && !mod && !e.altKey && e.shiftKey && !t.composing) {
+        const edge = tvExtend(t, e.key);
+        if (edge) { e.preventDefault(); e.stopPropagation(); tvPush(30, q.id, edge); return; }
+      }
       if (mod && !e.altKey && (e.key === 'z' || e.key === 'Z' || (!isMac && (e.key === 'y' || e.key === 'Y')))) {
         e.preventDefault();
         tvPush(19, q.id, (e.shiftKey || e.key === 'y' || e.key === 'Y') ? 1 : 0);
@@ -949,7 +997,7 @@
     if (q.op === 'frame') { tvFrame(q); return 1; }
     const t = tvs.get(q.id);
     if (!t) return -1;
-    if (q.op === 'set') { tvRender(t.el, dec.decode(q.text), q.runs); t.typing = null; tvSetSel(t, 0, 0); return 1; }
+    if (q.op === 'set') { tvPaint(t, null); tvRender(t.el, dec.decode(q.text), q.runs); t.typing = null; tvSetSel(t, 0, 0); return 1; }
     if (q.op === 'replace') {
       const cur = tvRead(t.el);
       const bytes = enc.encode(cur.text);
@@ -985,7 +1033,7 @@
     if (q.op === 'sel') { const s = tvSel(t); const w = new Int32Array(q.sab); w[0] = s[0]; w[1] = s[1]; return 1; }
     if (q.op === 'setsel') { tvSetSel(t, q.start, q.len); return 1; }
     if (q.op === 'typing') { t.typing = { f: q.flags, c: q.colour, z: q.size }; return 1; }
-    if (q.op === 'focus') { t.el.focus(); tvSetSel(t, t.lastSel[0], t.lastSel[1]); return 1; }
+    if (q.op === 'focus') { t.el.focus(); tvPaint(t, null); tvSetSel(t, t.lastSel[0], t.lastSel[1]); return 1; }
     if (q.op === 'remove') { t.el.remove(); if (t.sheet) t.sheet.remove(); tvs.delete(q.id); return 1; }
     // Sensitive text: no spellcheck, correction, capitals, completion or writing suggestions.
     if (q.op === 'sensitive') { uxQuiet(t.el, !!q.on); return 1; }
