@@ -5106,6 +5106,34 @@ void ux_gtk_textview_set_typing(int handle, int node, int flags, int colour, int
     gTvTyping[handle][node][2] = colour;
     gTvTyping[handle][node][3] = size;
     }
+/* Editable or not (read-only: no caret, still selects and copies; the app's own buffer changes still go
+ * in, as only the interactive inserts ask the view), and the height of its laid-out text at its width,
+ * its margins included. */
+void ux_gtk_textview_set_editable(int handle, int node, int on)
+    {
+    GtkTextView* tv = tv_at(handle, node);
+    if (!tv)
+        return;
+    gtk_text_view_set_editable(tv, on != 0);
+    gtk_text_view_set_cursor_visible(tv, on != 0);
+    }
+int ux_gtk_textview_content_height(int handle, int node)
+    {
+    GtkTextView* tv = tv_at(handle, node);
+    if (!tv)
+        return 0;
+    GtkTextIter end;
+    gtk_text_buffer_get_end_iter(gtk_text_view_get_buffer(tv), &end);
+    int y = 0, h = 0;
+    gtk_text_view_get_line_yrange(tv, &end, &y, &h);
+    return y + h + gtk_text_view_get_top_margin(tv) + gtk_text_view_get_bottom_margin(tv);
+    }
+/* For tests: 1 editable, plus 2 when the caret shows. */
+int ux_gtk_test_textview_editable(int handle, int node)
+    {
+    GtkTextView* tv = tv_at(handle, node);
+    return tv ? (gtk_text_view_get_editable(tv) ? 1 : 0) + (gtk_text_view_get_cursor_visible(tv) ? 2 : 0) : -1;
+    }
 void ux_gtk_textview_focus(int handle, int node)
     {
     GtkTextView* tv = tv_at(handle, node);
@@ -5234,7 +5262,7 @@ void ux_gtk_test_textview_type(int handle, int node, const char* text)
     {
     GtkTextView* tv = tv_at(handle, node);
     if (tv)
-        gtk_text_buffer_insert_interactive_at_cursor(gtk_text_view_get_buffer(tv), text, -1, TRUE);
+        gtk_text_buffer_insert_interactive_at_cursor(gtk_text_view_get_buffer(tv), text, -1, gtk_text_view_get_editable(tv));
     }
 /* ...and an editing key: Control (and Shift) with key, through the view's own key handler */
 int ux_gtk_test_textview_key(int handle, int node, int key, int shift)
