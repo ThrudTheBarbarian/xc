@@ -66,6 +66,7 @@ globalThis.xccImports = { env: {
   ux_tv_available: () => 0,       // no page: the text view draws itself
   ux_tv_set_sensitive: () => 0,
   ux_tv_set_editable: () => 0,
+  ux_tv_set_edges: () => 0,
   ux_tv_content_height: () => 0,   // ...and no page's text services to keep it from
   ux_html_print_make: () => 0,    // ...and no page to print through
   // A GL entry point as the web delivers it: a host import (see UXWeb.h.xc).  The

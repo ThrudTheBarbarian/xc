@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="300" height="300"></canvas>
+<script>
+  // run_web_textview_doc.sh TEST=test_web_docview's page: plays the user's keys across a document's blocks.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const fails = [];
+  const want = (ok, what) => { if (!ok) fails.push(what); };
+  const out = [];
+  let reported = false;
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    fetch('/result', { method: 'POST', body: (fails.length ? 'PAGE-FAIL: ' + fails.join('; ') + '\n' : '') + out.join('\n') });
+  };
+  const ed = () => document.querySelector('.ux-textview');
+  const firstText = (el) => document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+  const lastText = (el) => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n = null, t; while ((t = w.nextNode())) n = t; return n; };
+  const select = (node, a, b) => {
+    const r = document.createRange();
+    r.setStart(node, a); r.setEnd(node, b);
+    const s = document.getSelection(); s.removeAllRanges(); s.addRange(r);
+  };
+  const eds = () => document.querySelectorAll('.ux-textview');
+  // a real key on an editor, at a caret; then whether the page's handler kept it from the editor
+  const press = (el, key) => {
+    el.focus();
+    const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    el.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  const caret = (el, atEnd) => { const n = atEnd ? lastText(el) : firstText(el); select(n, atEnd ? n.length : 0, atEnd ? n.length : 0); };
+  const steps = {
+    up0: () => { const el = eds()[0]; caret(el, false); press(el, 'ArrowUp'); },
+    down0: () => { const el = eds()[0]; caret(el, true); press(el, 'ArrowDown'); },
+    left2: () => { const el = eds()[1]; caret(el, false); press(el, 'ArrowLeft'); },
+    back2: () => { const el = eds()[1]; caret(el, false); press(el, 'Backspace'); },
+    mid: () => {
+      const el = eds()[0];
+      want(eds().length === 1, 'the removed text block\'s editor is still on the page');
+      select(firstText(el), 3, 3);
+      want(!press(el, 'ArrowLeft'), 'a key away from an edge was kept from the editor');
+      caret(el, true);
+      press(el, 'ArrowDown');
+    },
+  };
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    const m = /^STEP (\S+)/.exec(s);
+    if (m && steps[m[1]]) setTimeout(steps[m[1]], 30);
+    if (/^(PASS|FAIL)/.test(s)) setTimeout(report, 300);
+  };
+  setTimeout(() => { fails.push('timed out'); report(); }, 15000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_web_docview.js"></script>
