@@ -90,9 +90,11 @@ UXDate.currentDate();        // now, in UTC
 UXDate.currentDateLocal();   // now, in the host's zone
 ```
 
-Both go through the driver seam, so a backend with no clock still returns a
-date instead of failing. For anything you will compare or store, prefer UTC and
-convert for display.
+`currentDate` reads Foundation's [`Date`](/compiler/api/date/), so it needs no
+driver and works in a program without a UI. On XTOS, which has no `Date`, it
+asks the driver, and with no driver it returns the epoch instead of failing.
+`currentDateLocal` asks the driver for the host's offset, and is UTC without
+one. For anything you will compare or store, prefer UTC and convert for display.
 
 :::note[Fixed dates make testable code]
 Everything except `currentDate` is pure. Code that takes a `UXDate*` instead of
@@ -102,7 +104,7 @@ the [example](#example) prints the same output on every run.
 
 ## Topics
 
-[make](#make) · [makeTime](#maketime) · [makeMicro](#makemicro) · [currentDate](#currentdate) · [currentDateLocal](#currentdatelocal) · [fromEpochSeconds](#fromepochseconds) · [epochSeconds](#epochseconds) · [setZone](#setzone) · [inZone](#inzone) · [isSameInstant](#issameinstant) · [dayNumber](#daynumber) · [fromDayNumber](#fromdaynumber) · [weekday](#weekday) · [addingDays](#addingdays) · [addingWeeks](#addingweeks) · [addingMonths](#addingmonths) · [addingYears](#addingyears) · [addingHours](#addinghours) · [addingMinutes](#addingminutes) · [addingSeconds](#addingseconds) · [addingMicroseconds](#addingmicroseconds) · [daysUntil](#daysuntil) · [daysInMonth](#daysinmonth) · [isLeapYear](#isleapyear)
+[make](#make) · [makeTime](#maketime) · [makeMicro](#makemicro) · [currentDate](#currentdate) · [currentDateLocal](#currentdatelocal) · [fromEpochSeconds](#fromepochseconds) · [epochSeconds](#epochseconds) · [toDate](#todate) · [fromDate](#fromdate) · [setZone](#setzone) · [inZone](#inzone) · [isSameInstant](#issameinstant) · [dayNumber](#daynumber) · [fromDayNumber](#fromdaynumber) · [weekday](#weekday) · [addingDays](#addingdays) · [addingWeeks](#addingweeks) · [addingMonths](#addingmonths) · [addingYears](#addingyears) · [addingHours](#addinghours) · [addingMinutes](#addingminutes) · [addingSeconds](#addingseconds) · [addingMicroseconds](#addingmicroseconds) · [daysUntil](#daysuntil) · [daysInMonth](#daysinmonth) · [isLeapYear](#isleapyear)
 
 ### make
 
@@ -134,7 +136,7 @@ things that happened in the same second.
 static UXDate* currentDate(void)
 ```
 
-Now, in UTC, read through the driver.
+Now, in UTC, from Foundation's `Date` (from the driver on XTOS).
 
 ### currentDateLocal
 
@@ -148,24 +150,36 @@ Now, in the host's zone, with the host's DST rules already applied. See
 ### fromEpochSeconds
 
 ```c
-static UXDate* fromEpochSeconds(i32 secs, i32 us)
+static UXDate* fromEpochSeconds(i64 secs, i32 us)
 ```
 
-From a Unix timestamp.
-
-:::caution[`i32` seconds run out in 2038]
-A signed 32-bit second count overflows on 19 January 2038. The component fields
-have no such limit (`year` is an `i32`), so dates far outside that range work
-as long as you do not route them through epoch seconds.
-:::
+From a Unix timestamp and microseconds, in UTC. The count is 64-bit, so 2038
+is no limit, and a negative count is a date before 1970.
 
 ### epochSeconds
 
 ```c
-i32 epochSeconds(void)
+i64 epochSeconds(void)
 ```
 
 The instant as a Unix timestamp, zone taken into account.
+
+### toDate
+
+```c
+Date* toDate(void)
+```
+
+The same instant as a Foundation [`Date`](/compiler/api/date/), for RFC 3339 and
+RFC 5322 text or for code that works in `Date`s. Not on XTOS.
+
+### fromDate
+
+```c
+static UXDate* fromDate(Date* d)
+```
+
+A Foundation `Date`'s instant, in UTC. Not on XTOS.
 
 ### setZone
 

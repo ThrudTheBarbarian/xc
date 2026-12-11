@@ -108,10 +108,6 @@ void testCarries(void)
     check("base year unchanged", base.year, (i32)2024);
     check("base day unchanged", base.day, (i32)31);
     check("base micro unchanged", base.micro, (i32)900000);
-
-    // currentDate with no driver answers the epoch rather than inventing a time.
-    UXDate* nod = UXDate.currentDate();
-    check("no driver -> epoch year", nod.year, (i32)1970);
     }
 
 // Zones.  The distinction that matters: setZone RELABELS, inZone CONVERTS.
@@ -156,7 +152,7 @@ void testZones(void)
     relabelled.setZone(cet);
     check("setZone keeps the clock face", relabelled.hour, (i32)12);
     check("...so it is NOT the same instant", relabelled.isSameInstant(utcNoon) ? (i32)1 : (i32)0, (i32)0);
-    check("...it is an hour earlier", utcNoon.epochSeconds() - relabelled.epochSeconds(), (i32)3600);
+    check("...it is an hour earlier", (i32)(utcNoon.epochSeconds() - relabelled.epochSeconds()), (i32)3600);
 
     // A round trip returns the original clock face.
     check("UTC -> CET -> UTC hour", inCet.inZone(UXTimeZone.utc()).hour, (i32)12);
@@ -170,6 +166,32 @@ void testZones(void)
     checkStr("PST prints -08:00", UXTimeZone.named((u8*)"PST").offsetString(), (u8*)"-08:00");
     }
 
+// The epoch is 64-bit: 2038 is not a limit, and dates before 1970 floor onto the right day.  Now
+// comes from Foundation's Date with no driver, and a UXDate goes to a Date and back as the same instant.
+void testEpoch64(void)
+    {
+    UXDate* after = UXDate.makeTime((i32)2038, (i32)1, (i32)19, (i32)3, (i32)14, (i32)8); // one second past i32
+    check("2038-01-19T03:14:08Z is past i32", after.epochSeconds() == (i64)2147483648 ? (i32)1 : (i32)0, (i32)1);
+    UXDate* far = UXDate.fromEpochSeconds((i64)4102444800, (i32)0);
+    checkStr("4102444800 is 2100-01-01", UXDateFormatter.withPattern((u8*)"yyyy-MM-dd HH:mm").format(far), (u8*)"2100-01-01 00:00");
+    UXDate* back = UXDate.fromEpochSeconds(after.epochSeconds(), (i32)0);
+    check("...and back: the same instant", back.isSameInstant(after) ? (i32)1 : (i32)0, (i32)1);
+    check("...the same second", back.second, (i32)8);
+    UXDate* before = UXDate.fromEpochSeconds((i64)-1, (i32)0);
+    checkStr("-1 is 1969-12-31 23:59:59", UXDateFormatter.withPattern((u8*)"yyyy-MM-dd HH:mm:ss").format(before), (u8*)"1969-12-31 23:59:59");
+    check("adding seconds near i32's end carries", after.addingSeconds((i32)2147483647).year, (i32)2106);
+    UXDate* now = UXDate.currentDate();
+#if UX_DATE_FOUNDATION
+    check("now, with no driver, is after 2026", now.year >= (i32)2026 ? (i32)1 : (i32)0, (i32)1);
+    Date* d = after.inZone(UXTimeZone.named((u8*)"JST")).toDate();
+    check("to a Foundation Date: the instant, whatever the zone", d.epochSeconds() == (i64)2147483648 ? (i32)1 : (i32)0, (i32)1);
+    UXDate* fromD = UXDate.fromDate(Date.withEpoch((i64)2147483648, (i32)250000000));
+    check("from a Foundation Date: the instant", fromD.isSameInstant(after) ? (i32)1 : (i32)0, (i32)1);
+    check("...and the microseconds", fromD.micro, (i32)250000);
+#else
+    check("no clock but the driver's, and no driver: the epoch", now.year, (i32)1970);
+#endif
+    }
 void main(void)
     {
     gFails = (i32)0;
@@ -215,6 +237,7 @@ void main(void)
     testArithmetic();
     testZones();
     testCarries();
+    testEpoch64();
 
     if (gFails == (i32)0)
         {

@@ -7,7 +7,13 @@
 // "EEE d MMM yyyy", HH:mm:ss, …).
 #import "Array.xc"
 #import "UXViewDriver.xc"
-#import "UXString.xc" // UXStr — offsetString builds "+05:30"      // gDriver.nowUTC — currentDate reads the wall clock through the seam
+#import "UXString.xc" // UXStr — offsetString builds "+05:30"
+// Foundation's Date reads the wall clock with no driver; the targets it has no clock for (XTOS, the
+// 6502 and m68k) ask the driver instead (gDriver.nowUTC).
+#if !(ARCH_6502 || ARCH_m68k || OS_xtos)
+#import "Date.xc"
+#define UX_DATE_FOUNDATION 1
+#endif
 
 u8* gUXMonthFull[12];
 u8* gUXMonthAbbr[12];
@@ -283,9 +289,10 @@ class UXTimeZone : Object
         return dt;
         }
 
-    // NOW, from the driver's wall clock.  The model stays pure arithmetic everywhere else; this is
-    // the one place it asks the outside world what time it is, and with no driver it answers the
-    // epoch rather than pretending.
+    // NOW: from Foundation's Date where there is one (no driver needed), else the driver's wall
+    // clock.  The model stays pure arithmetic everywhere else; this is the one place it asks the
+    // outside world what time it is, and with no clock to ask it answers the epoch rather than
+    // pretending.
     // Now, in the host's own zone — the offset the system says is in force, DST already applied.
     static UXDate* currentDateLocal(void)
         {
@@ -293,6 +300,10 @@ class UXTimeZone : Object
         }
     static UXDate* currentDate(void)
         {
+#if UX_DATE_FOUNDATION
+        Date* n = Date.now();
+        return UXDate.fromEpochSeconds(n.epochSeconds(), n.nanoseconds() / (i32)1000);
+#endif
         if (gDriver == (UXViewDriver*)0)
             {
             return new UXDate();
@@ -313,16 +324,17 @@ class UXTimeZone : Object
         }
     // UTC seconds since 1970 -> civil date.  Floor division, so dates before 1970 land on the right
     // day rather than truncating towards zero into the day after.
-    static UXDate* fromEpochSeconds(i32 secs, i32 us)
+    // 64-bit, so 2038 is not a limit.
+    static UXDate* fromEpochSeconds(i64 secs, i32 us)
         {
-        i32 days = secs / (i32)86400;
-        i32 rem = secs % (i32)86400;
+        i64 days = secs / (i64)86400;
+        i32 rem = (i32)(secs % (i64)86400);
         if (rem < (i32)0)
             {
             rem = rem + (i32)86400;
-            days = days - (i32)1;
+            days = days - (i64)1;
             }
-        UXDate* d = UXDate.fromDayNumber(days);
+        UXDate* d = UXDate.fromDayNumber((i32)days);
         d.hour = rem / (i32)3600;
         d.minute = (rem % (i32)3600) / (i32)60;
         d.second = rem % (i32)60;
@@ -332,10 +344,26 @@ class UXTimeZone : Object
     // The INSTANT this date names, in UTC seconds since 1970.  The components are local to `zone`,
     // so the offset comes back off — two dates an hour apart in different zones can be the same
     // instant, and comparing them any other way is the classic timezone bug.
-    i32 epochSeconds(void)
+    i64 epochSeconds(void)
         {
-        return self.dayNumber() * (i32)86400 + hour * (i32)3600 + minute * (i32)60 + second - self.zoneOffsetMinutes() * (i32)60;
+        return (i64)self.dayNumber() * (i64)86400 + (i64)(hour * (i32)3600 + minute * (i32)60 + second - self.zoneOffsetMinutes() * (i32)60);
         }
+#if UX_DATE_FOUNDATION
+    // The same instant as a Foundation Date, and back (in UTC): for RFC 3339 and RFC 5322 text,
+    // and for code that works in Dates.
+    Date* toDate(void)
+        {
+        return Date.withEpoch(self.epochSeconds(), micro * (i32)1000);
+        }
+    static UXDate* fromDate(Date* d)
+        {
+        if (d == (Date*)0)
+            {
+            return new UXDate();
+            }
+        return UXDate.fromEpochSeconds(d.epochSeconds(), d.nanoseconds() / (i32)1000);
+        }
+#endif
     // The SAME instant, expressed in another zone: 17:00 UTC is 18:00 CET, not a different time.
     UXDate* inZone(UXTimeZone* tz)
         {
@@ -343,7 +371,7 @@ class UXTimeZone : Object
             {
             return self.inZone(UXTimeZone.utc());
             }
-        UXDate* r = UXDate.fromEpochSeconds(self.epochSeconds() + tz.offsetMinutes * (i32)60, micro);
+        UXDate* r = UXDate.fromEpochSeconds(self.epochSeconds() + (i64)(tz.offsetMinutes * (i32)60), micro);
         r.zone = tz;
         return r;
         }
@@ -450,15 +478,15 @@ class UXTimeZone : Object
     // through the day number, so the civil-calendar rules stay in one place.
     UXDate* addingSeconds(i32 n)
         {
-        i32 secOfDay = hour * (i32)3600 + minute * (i32)60 + second + n;
-        i32 dayShift = secOfDay / (i32)86400;
-        i32 rem = secOfDay % (i32)86400;
+        i64 secOfDay = (i64)(hour * (i32)3600 + minute * (i32)60 + second) + (i64)n; // no overflow near i32's ends
+        i64 dayShift = secOfDay / (i64)86400;
+        i32 rem = (i32)(secOfDay % (i64)86400);
         if (rem < (i32)0)
             {
             rem = rem + (i32)86400;
-            dayShift = dayShift - (i32)1;
+            dayShift = dayShift - (i64)1;
             }
-        UXDate* r = UXDate.fromDayNumber(self.dayNumber() + dayShift);
+        UXDate* r = UXDate.fromDayNumber(self.dayNumber() + (i32)dayShift);
         r.hour = rem / (i32)3600;
         r.minute = (rem % (i32)3600) / (i32)60;
         r.second = rem % (i32)60;

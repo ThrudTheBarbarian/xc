@@ -1,8 +1,8 @@
-// test_win32_date.xc — UXDate.currentDate against a real driver clock.
+// test_win32_date.xc — UXDate.currentDate against the real wall clock, with a driver running.
 //
 // test_date covers the arithmetic, which is pure integer maths and needs no backend.  This covers
-// the one place UXDate reaches outside itself: the driver's wall clock (nowUTC), delivered as UTC
-// civil components.  Win32 under Wine because it runs headlessly; the seam is the same on all three.
+// the one place UXDate reaches outside itself: the wall clock, which comes from Foundation's Date
+// (the driver's nowUTC only on targets with no Date: XTOS).  Win32 under Wine, as it runs headlessly.
 #import <Stdio.xc>
 #import "UXWin32Driver.xc"
 #import "UXDate.xc"
@@ -55,7 +55,7 @@ void main(void)
     check("day fits the month", now.day <= UXDate.daysInMonth(now.year, now.month) ? (i32)1 : (i32)0, (i32)1);
 
     // The clock MOVES, and forwards: two reads a moment apart must not go backwards.
-    i32 first = now.epochSeconds();
+    i64 first = now.epochSeconds();
     for (i32 spin = (i32)0; spin < (i32)2000000; spin = spin + (i32)1)
         {
         }
@@ -80,7 +80,7 @@ void main(void)
 
     if (gFails == (i32)0)
         {
-        Stdio.printf("PASS: currentDate reads the driver clock\n");
+        Stdio.printf("PASS: currentDate reads the wall clock\n");
         }
     else
         {

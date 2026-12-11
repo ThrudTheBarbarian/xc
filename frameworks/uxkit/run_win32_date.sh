@@ -1,7 +1,7 @@
 #!/bin/sh
-# make win32-date — UXDate.currentDate against a real driver clock, under Wine.
-# test_date covers the arithmetic (pure integer maths, no backend); this covers the seam: the
-# driver's wall clock, delivered as UTC civil components.  Skips when wine is absent.
+# make win32-date — UXDate.currentDate against the real wall clock, under Wine, with a driver running.
+# test_date covers the arithmetic (pure integer maths, no backend); this covers the clock, which comes
+# from Foundation's Date.  Skips when wine is absent.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 xcc=${XCC:-xcc}
@@ -12,7 +12,7 @@ echo "== win32-date: compiling for win64 =="
 echo "== win32-date: launching under Wine =="
 got=$(cd "$work" && WINEDEBUG=-all WINEDLLOVERRIDES="winedbg.exe=d;" timeout 45 wine test_win32_date.exe 2>/dev/null)
 printf '%s\n' "$got"
-if printf '%s\n' "$got" | grep -q '^PASS: currentDate reads the driver clock$'; then
+if printf '%s\n' "$got" | grep -q '^PASS: currentDate reads the wall clock$'; then
     echo "== win32-date (Wine): PASS — the wall clock reaches UXDate =="
 else
     echo "== win32-date (Wine): FAIL =="; exit 1
