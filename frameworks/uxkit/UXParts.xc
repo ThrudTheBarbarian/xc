@@ -712,9 +712,26 @@ class UXDoc : Object
             o.add((u8*)"<div><img src=\"cid:");
             UXDoc.escapeInto(o, b.kind == (i32)UX_DOC_PART ? p.previewCid().cString() : p.cid.cString());
             o.add((u8*)"\"");
-            if (p.width > (i32)0 && p.height > (i32)0)
+            // the picture's own aspect, so other mail apps do not stretch it: its size, made narrower to fit
+            // the part's box when it is wider (a picture cropped to what the part shows is smaller than
+            // the box the live view takes)
+            i32 iw = p.width;
+            i32 ih = p.height;
+            i32 pw = (i32)0;
+            i32 ph = (i32)0;
+            if (b.kind == (i32)UX_DOC_PART && UXDoc.pngSize(p.preview, &pw, &ph))
                 {
-                o.add(String.withFormat(" width=\"%d\" height=\"%d\"", p.width, p.height).cString());
+                iw = pw;
+                ih = ph;
+                if (p.width > (i32)0 && iw > p.width)
+                    {
+                    ih = (i32)((i64)ih * (i64)p.width / (i64)iw);
+                    iw = p.width;
+                    }
+                }
+            if (iw > (i32)0 && ih > (i32)0)
+                {
+                o.add(String.withFormat(" width=\"%d\" height=\"%d\"", iw, ih).cString());
                 }
             o.add((u8*)" alt=\"");
             UXDoc.escapeInto(o, p.name != (String*)0 ? p.name.cString() : (u8*)"");
@@ -792,6 +809,22 @@ class UXDoc : Object
             o.add(words.cString());
             }
         return o.asString();
+        }
+    // A PNG's size from its header (IHDR, right after the signature), or false when it is not a PNG.
+    static bool pngSize(Data* d, i32* w, i32* h)
+        {
+        if (d == (Data*)0 || d.length() < (u32)24)
+            {
+            return false;
+            }
+        u8* b = d.bytes();
+        if (b[0] != (u8)$89 || b[1] != (u8)80 || b[2] != (u8)78 || b[3] != (u8)71 || b[12] != (u8)73 || b[13] != (u8)72 || b[14] != (u8)68 || b[15] != (u8)82)
+            {
+            return false;
+            }
+        w[0] = ((i32)b[16] << (i32)24) | ((i32)b[17] << (i32)16) | ((i32)b[18] << (i32)8) | (i32)b[19];
+        h[0] = ((i32)b[20] << (i32)24) | ((i32)b[21] << (i32)16) | ((i32)b[22] << (i32)8) | (i32)b[23];
+        return w[0] > (i32)0 && h[0] > (i32)0;
         }
     // valid UTF-8 with no control characters but tab and line breaks
     static bool isText(Data* d)

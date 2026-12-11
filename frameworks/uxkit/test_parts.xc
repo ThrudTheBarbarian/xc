@@ -136,8 +136,8 @@ void main(void)
 
     String* out = d.toHTML();
     Stdio.printf("  (written: %s)\n", out.cString());
-    ck(has(out.cString(), (u8*)"<img src=\"cid:q4.pic@x\" width=\"480\" height=\"240\" alt=\"Q4 &amp; more\" data-e3-part=\"cid:q4@x\" data-e3-type=\"application/vnd.e3.cells; version=1.0\">"),
-       "written back: the part is an image any mail app shows, with its content id and type");
+    ck(has(out.cString(), (u8*)"<img src=\"cid:q4.pic@x\" width=\"2\" height=\"2\" alt=\"Q4 &amp; more\" data-e3-part=\"cid:q4@x\" data-e3-type=\"application/vnd.e3.cells; version=1.0\">"),
+       "written back: the part is an image any mail app shows (its picture's own size), with its content id and type");
     ck(has(out.cString(), (u8*)"<img src=\"cid:logo@x\""), "...and the plain image as itself");
     UXDoc* again = UXDoc.fromHTML(out.cString(), (UXHTMLViewDelegate*)store);
     ck(again.count() == d.count() && again.toHTML().equals(out), "...which reads back to the same document");
@@ -163,6 +163,16 @@ void main(void)
     UXImage* pic = np.preview != (Data*)0 ? UXPng.decode(np.preview.bytes(), (i32)np.preview.length()) : (UXImage*)0;
     ck(pic != (UXImage*)0 && pic.w == (i32)4 && pic.px[0] == (u32)$FF3366CC, "before sending: the part's picture from its live view");
     ck(has(d.plainText().cString(), (u8*)"edited words") && has(d.toHTML().cString(), np.cid.cString()), "...and its source as the editor has it");
+    // the picture's own aspect in the HTML: a 300x130 picture in a 470x240 box is written 300x130; a
+    // picture wider than its box is narrowed to the box, its aspect kept
+    UXDoc* ad = new UXDoc();
+    UXDocPart* ap = ad.insertPart((u8*)"application/vnd.e3.note", (u32)0, (i32)470);
+    ap.height = (i32)240;
+    ap.preview = UXPngEncode.encode(UXImage.make((i32)300, (i32)130));
+    ck(has(ad.toHTML().cString(), (u8*)"width=\"300\" height=\"130\""), "a picture smaller than its box: the img has the picture's size");
+    ap.preview = UXPngEncode.encode(UXImage.make((i32)940, (i32)200));
+    ck(has(ad.toHTML().cString(), (u8*)"width=\"470\" height=\"100\""), "...wider than its box: narrowed to the box, its aspect kept");
+    ck(ap.width == (i32)470 && ap.height == (i32)240, "...and the part keeps its box for its live view");
     // versions
     ck(UXParts.baseType((u8*)" Application/vnd.e3.note ; version=1.3").equals(String.withCString((u8*)"application/vnd.e3.note"))
        && UXParts.param((u8*)"application/vnd.e3.note; version=\"1.3\"", (u8*)"version").equals(String.withCString((u8*)"1.3")),
