@@ -104,6 +104,43 @@ class NoteKind : Object<UXPartKind>
         return new NoteView();
         }
     }
+// a part that takes the keyboard and Tab itself (a sheet): counts its Tabs, passes other keys on
+class GridView : UXView
+    {
+    i32 tabs;
+    bool acceptsFirstResponder(void)
+        {
+        return true;
+        }
+    bool takesTabKey(void)
+        {
+        return true;
+        }
+    void keyDown(UXEvent* e)
+        {
+        if ((e.key & (u16)UX_KEY_ASCII) == (u16)UX_KEY_TAB && ((u16)e.modifiers & (u16)UX_MOD_CTRL) == (u16)0)
+            {
+            tabs = tabs + (i32)1;
+            return;
+            }
+        super.keyDown(e);
+        }
+    }
+class GridKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.e3.grid";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Grid";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        return new GridView();
+        }
+    }
 class Hears : Object<UXDocViewDelegate>
     {
     i32 changes;
@@ -190,6 +227,7 @@ void main(void)
     app.setDriver((UXViewDriver*)d);
     gApp = app;
     UXParts.add((UXPartKind*)new NoteKind());
+    UXParts.add((UXPartKind*)new GridKind());
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
     win.open((u8*)"Reader", UXGeom.make((i16)0, (i16)0, (i16)500, (i16)700), content);
@@ -383,5 +421,27 @@ void main(void)
     ctrlKey(gW32Hwnds[win.handle], (u32)$5A, true);
     win.displayAll();
     ck(dv.doc().count() == (u32)1, "Shift-Control-Z on a selected part (a real key at the window): the removal redone");
+    // into a part and out again with Control-Tab; Tab is the part's own
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Before</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Grid\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.grid\"><p>After</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    GridView* grid = (GridView* ?)dv.viewOfBlock((u32)1);
+    UXTextView* g0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    UXTextView* g2 = (UXTextView*)dv.viewOfBlock((u32)2);
+    g0.focusAt(true);
+    ctrlKey(richOf(g0), (u32)$09, false); // Control-Tab at the RichEdit
+    ck(grid != (GridView*)0 && win.firstResponder == (UXResponder*)grid, "Control-Tab from the text: the part's view has the keyboard");
+    realKey(gW32Hwnds[win.handle], (u32)$09); // Tab, the window having the keyboard
+    ck(grid.tabs == (i32)1 && win.firstResponder == (UXResponder*)grid, "Tab in the part is the part's own");
+    ctrlKey(gW32Hwnds[win.handle], (u32)$09, false);
+    ck(win.firstResponder == (UXResponder*)g2, "Control-Tab in the part: out to the text after it");
+    ctrlKey(richOf(g2), (u32)$09, true); // Shift-Control-Tab
+    ck(win.firstResponder == (UXResponder*)grid, "Shift-Control-Tab from the text after it: back into the part");
+    realKey(gW32Hwnds[win.handle], (u32)$1B); // Escape
+    ck(win.firstResponder == (UXResponder*)g2, "Escape in the part: out to the text after it");
+    dv.goTo((i32)1, false);
+    realKey(gW32Hwnds[win.handle], (u32)$0D); // Return
+    ck(win.firstResponder == (UXResponder*)grid, "a selected part: Return takes it into the part");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (Win32)\n" : "FAIL: %d check(s)\n", gFails);
     }

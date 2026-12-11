@@ -7899,6 +7899,16 @@ class UXWin32Driver : Object<UXViewDriver>
             }
         // the keys that type no character (the arrows, Home, End, the page keys, Delete), which
         // never become WM_CHAR, and every key's release
+        // Control-Tab, which types no character: the toolkit's Tab with Control held (a document's way
+        // out of a part); plain and Shift-Tab come as WM_CHAR
+        if (msg.message == (u32)WM_KEYDOWN && onWindow != (i32)0 && (u32)msg.wParam == (u32)$09 && (i32)GetKeyState((i32)$11) < (i32)0)
+            {
+            ev.kind = (u8)UXEventKeyDown;
+            ev.key = (u16)UX_KEY_TAB;
+            gUXModifiers = w32Mods();
+            ev.modifiers = gUXModifiers;
+            return;
+            }
         if (msg.message == (u32)WM_KEYDOWN && onWindow != (i32)0 && w32NamedKey((u32)msg.wParam))
             {
             ev.kind = (u8)UXEventKeyDown;
@@ -8021,6 +8031,18 @@ class UXWin32Driver : Object<UXViewDriver>
                             }
                         return; // consumed: not the RichEdit's (and no WM_CHAR made of it)
                         }
+                    }
+                // Control-Tab (Shift-Control-Tab): out of the text to a document's next (previous)
+                // part, if the toolkit takes it, wherever the caret is; else the RichEdit's
+                if (msg.message == (u32)WM_KEYDOWN && ktv.tv != (UXTextView*)0 && vk == (u32)$09 &&
+                    (i32)GetKeyState((i32)$11) < (i32)0 && (i32)GetKeyState((i32)$12) >= (i32)0 &&
+                    ktv.tv.nativeEdge((i32)GetKeyState((i32)$10) < (i32)0 ? (i32)16 : (i32)15))
+                    {
+                    if (gApp != (UXApplication*)0)
+                        {
+                        gApp.displayIfNeeded();
+                        }
+                    return;
                     }
                 if (msg.message == (u32)WM_KEYDOWN && (i32)GetKeyState((i32)$11) < (i32)0 &&
                     ((u32)msg.wParam == (u32)$5A || (u32)msg.wParam == (u32)$59))
