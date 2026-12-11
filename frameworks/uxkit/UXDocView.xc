@@ -42,6 +42,8 @@
 protocol UXDocViewDelegate
     {
     optional void docDidChange(UXDocView* v);
+    // A part's view said its content changed (UXDocView.partDidChange): docDidChange follows.
+    optional void docPartDidChange(UXDocView* v, UXDocPart* p);
     optional void docHeightDidChange(UXDocView* v, i32 height);
     // The line under a part this app has a kind for but cannot read (a newer major version): shown as
     // its picture, with these words under it; without it, "Made with a newer version".
@@ -343,6 +345,48 @@ class UXDocView : UXView<UXTextViewDelegate>
     // A part's view wants another height (a sheet that gained a chart): its box takes it and the
     // document lays out again.  The view need not know its document: it calls this with itself, and
     // the document it stands in is found from its superviews.  false when the view is no part of one.
+    // A part's view, from anywhere inside it: its content changed (a cell edited, a molecule turned), so
+    // the document is not what was saved.  The delegate hears docPartDidChange then docDidChange, as for
+    // an edit to the text.  False when the view is in no document.
+    static bool partDidChange(UXView* partView)
+        {
+        UXView* up = partView != (UXView*)0 ? partView.superview : (UXView*)0;
+        while (up != (UXView*)0)
+            {
+            UXDocView* dv = (UXDocView* ?)up;
+            if (dv != (UXDocView*)0)
+                {
+                return dv.partChanged(partView);
+                }
+            up = up.superview;
+            }
+        return false;
+        }
+    bool partChanged(UXView* v)
+        {
+        if (document == (UXDoc*)0)
+            {
+            return false;
+            }
+        for (u32 i = (u32)0; i < document.count(); i = i + (u32)1)
+            {
+            UXDocBlock* b = document.blockAt(i);
+            if (b.kind == (i32)UX_DOC_PART && b.part.view == v)
+                {
+                if (delegate != (UXDocViewDelegate*)0)
+                    {
+                    callback f void(UXDocView* d, UXDocPart* p) = &delegate.docPartDidChange;
+                    if (f)
+                        {
+                        f(self, b.part);
+                        }
+                    }
+                self.fireChange();
+                return true;
+                }
+            }
+        return false;
+        }
     static bool partWantsHeight(UXView* partView, i32 height)
         {
         UXView* up = partView != (UXView*)0 ? partView.superview : (UXView*)0;

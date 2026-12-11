@@ -195,6 +195,11 @@ class Hears : Object<UXDocViewDelegate>
         {
         changes = changes + (i32)1;
         }
+    i32 partChanges;
+    void docPartDidChange(UXDocView* v, UXDocPart* p)
+        {
+        partChanges = partChanges + (i32)1;
+        }
     void docHeightDidChange(UXDocView* v, i32 h)
         {
         heights = heights + (i32)1;
@@ -543,5 +548,15 @@ void main(void)
     win.dispatchKey(keyEv((u16)88)); // X
     win.displayAll();
     ck(dv.doc().count() == (u32)1 && dv.doc().blockAt((u32)0).text.text().equals(String.withCString((u8*)"X")), "Select All, then typing: the whole document replaced by what is typed");
+    // a part's view says its content changed: the delegate hears it, as for an edit to the text
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Text</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\">",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    i32 pc0 = hears.partChanges;
+    i32 dc0 = hears.changes;
+    ck(UXDocView.partDidChange(dv.viewOfBlock((u32)1)) && hears.partChanges == pc0 + (i32)1 && hears.changes == dc0 + (i32)1,
+       "a part's view says it changed: docPartDidChange, then docDidChange");
+    ck(!UXDocView.partDidChange(new UXView()), "...and a view in no document is told no");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }
