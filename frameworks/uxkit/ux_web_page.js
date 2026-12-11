@@ -843,7 +843,7 @@
         return;
       }
       // a style chosen at an empty selection: what is typed next is a span of that style
-      if (t.typing && e.inputType === 'insertText' && !e.isComposing && e.data) {
+      if (t.typing && e.inputType === 'insertText' && !e.isComposing && e.data && t.el.isContentEditable) { // not into a read-only one
         e.preventDefault();
         const sel = document.getSelection();
         const r = sel.getRangeAt(0);
@@ -940,6 +940,18 @@
     if (q.op === 'remove') { t.el.remove(); if (t.sheet) t.sheet.remove(); tvs.delete(q.id); return 1; }
     // Sensitive text: no spellcheck, correction, capitals, completion or writing suggestions.
     if (q.op === 'sensitive') { uxQuiet(t.el, !!q.on); return 1; }
+    // Read-only: not contenteditable, its text still selects; the app's own changes still go in (they
+    // write the DOM).  Its text's height: the content's box (a range over it) and the padding, which a
+    // fixed-size editor's scrollHeight would not give when the text is shorter than the box.
+    if (q.op === 'editable') { t.el.contentEditable = q.on ? 'true' : 'false'; t.el.style.userSelect = 'text'; return 1; }
+    if (q.op === 'height') {
+      const r = document.createRange();
+      r.selectNodeContents(t.el);
+      const cs = getComputedStyle(t.el);
+      const box = r.getBoundingClientRect();
+      const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2 || 16;
+      return Math.ceil(Math.max(box.height, line) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom));
+    }
     if (q.op === 'look') {
       // colours are 0x01RRGGBB, 0 for the page's own; text with no colour or size of its own
       // inherits these from the editor, so reading the spans back is not affected

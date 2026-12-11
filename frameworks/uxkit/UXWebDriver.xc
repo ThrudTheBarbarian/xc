@@ -1514,6 +1514,14 @@ class UXWebDriver : Object<UXViewDriver>
         {
         ux_tv_focus(handle, node);
         }
+    void textViewSetEditable(i32 handle, i32 node, i32 on)
+        {
+        ux_tv_set_editable(handle, node, on);
+        }
+    i32 textViewContentHeight(i32 handle, i32 node)
+        {
+        return ux_tv_content_height(handle, node);
+        }
     void textViewSetLook(i32 handle, i32 node, i32 background, i32 ink, i32 caret, i32 selection, i32 size,
                          i32 monospace)
         {

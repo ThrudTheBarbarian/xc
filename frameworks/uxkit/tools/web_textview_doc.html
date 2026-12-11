@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="300" height="300"></canvas>
+<script>
+  // run_web_textview_doc.sh's page: plays the user against a read-only, then editable, text view.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const fails = [];
+  const want = (ok, what) => { if (!ok) fails.push(what); };
+  const out = [];
+  let reported = false;
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    fetch('/result', { method: 'POST', body: (fails.length ? 'PAGE-FAIL: ' + fails.join('; ') + '\n' : '') + out.join('\n') });
+  };
+  const ed = () => document.querySelector('.ux-textview');
+  const firstText = (el) => document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+  const lastText = (el) => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n = null, t; while ((t = w.nextNode())) n = t; return n; };
+  const select = (node, a, b) => {
+    const r = document.createRange();
+    r.setStart(node, a); r.setEnd(node, b);
+    const s = document.getSelection(); s.removeAllRanges(); s.addRange(r);
+  };
+  const steps = {
+    readonly: () => setTimeout(() => {
+      const el = ed();
+      want(el && el.contentEditable === 'false', 'the read-only editor is still contenteditable');
+      want(el && getComputedStyle(el).userSelect !== 'none', 'the read-only editor does not select');
+      const t = firstText(el);
+      select(t, 0, 0);
+      el.focus();
+      document.execCommand('insertText', false, 'XX');          // as typing does: refused, not editable
+      el.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'XX', bubbles: true, cancelable: true }));
+      want(el.textContent === 'Read me.', 'typing went into the read-only editor: ' + JSON.stringify(el.textContent));
+      // a moment later, as a person would, the user clicks into the text, then selects "Read"
+      setTimeout(() => select(firstText(el), 1, 1), 150);
+      setTimeout(() => select(firstText(el), 0, 4), 300);
+    }, 50),
+    editable: () => setTimeout(() => {
+      const el = ed();
+      want(el.contentEditable === 'true', 'the editor is not editable again');
+      el.focus();
+      const t = lastText(el);                                    // the caret at the end, the user types "!"
+      select(t, t.length, t.length);
+      document.execCommand('insertText', false, '!');
+    }, 50),
+  };
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    const m = /^STEP (\S+)/.exec(s);
+    if (m && steps[m[1]]) setTimeout(steps[m[1]], 30);
+    if (/^(PASS|FAIL)/.test(s)) setTimeout(report, 300);
+  };
+  setTimeout(() => { fails.push('timed out'); report(); }, 15000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_web_textview_doc.js"></script>
