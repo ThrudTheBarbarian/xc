@@ -9,6 +9,7 @@
 // they take no space, and a rule naming one resolves through it.
 #import "Foundation.xc"
 #import "UXLibc.xc"
+#import "UXStackArrange.xc"
 
 class UXRscLayoutItem : Object
     {
@@ -775,7 +776,8 @@ class UXRscLayout : Object
         }
     // Children end to end along the axis (hidden ones take nothing), across by `align`, the slack
     // along by `distribute`: natural (left at the end), equal (every child the same), fill (the
-    // children with "grow": true share it, or the last child takes it).
+    // children with "grow": true share it, or the last child takes it), spaced (equal gaps, the last
+    // child at the end).  The arithmetic is UXStackArrange's, as a UXStack built in code uses.
     void layoutStack(UXRscLayoutItem* st)
         {
         bool row = self.stackIsRow(st);
@@ -783,7 +785,6 @@ class UXRscLayout : Object
         i32 pad = UXRscLayout.num(UXRscLayout.rule(st, (u8*)"padding"));
         String* align = UXRscLayout.str(UXRscLayout.rule(st, (u8*)"align"));
         String* dist = UXRscLayout.str(UXRscLayout.rule(st, (u8*)"distribute"));
-        i32 along = (row ? st.w : st.h) - (i32)2 * pad;
         i32 across = (row ? st.h : st.w) - (i32)2 * pad;
         Array<UXRscLayoutItem>* shown = new Array();
         for (u32 i = (u32)0; i < st.children.count(); i = i + (u32)1)
@@ -802,87 +803,65 @@ class UXRscLayout : Object
             {
             return;
             }
-        i32 room = along - gap * (n - (i32)1);
-        i32 sizes[256];
-        i32 used = (i32)0;
-        i32 growers = (i32)0;
-        for (i32 i = (i32)0; i < n && i < (i32)256; i = i + (i32)1)
+        if (n > (i32)256)
             {
-            UXRscLayoutItem* c = (UXRscLayoutItem* ?)shown.get((u32)i);
-            sizes[i] = row ? self.fixedOr(c, (u8*)"width", c.natW) : self.fixedOr(c, (u8*)"height", c.natH);
-            if (!row && UXRscLayout.wrapsAtWidth(c))
-                {
-                // wrapped text in a column: its height at the width the column gives it
-                bool fillAcross = align == (String*)0 || align.equals(String.withCString("fill"));
-                sizes[i] = UXRscLayout.heightAt(c, fillAcross ? across : self.fixedOr(c, (u8*)"width", c.natW));
-                }
-            used = used + sizes[i];
-            if (UXRscLayout.isTrue(UXRscLayout.rule(c, (u8*)"grow")))
-                {
-                growers = growers + (i32)1;
-                }
+            n = (i32)256;
             }
-        bool equal = dist != (String*)0 && dist.equals(String.withCString("equal"));
-        bool fill = dist != (String*)0 && dist.equals(String.withCString("fill"));
-        if (equal)
-            {
-            for (i32 i = (i32)0; i < n; i = i + (i32)1)
-                {
-                sizes[i] = room / n;
-                }
-            }
-        else if (fill && room > used)
-            {
-            i32 slack = room - used;
-            if (growers == (i32)0)
-                {
-                sizes[n - (i32)1] = sizes[n - (i32)1] + slack;
-                }
-            else
-                {
-                i32 each = slack / growers;
-                for (i32 i = (i32)0; i < n; i = i + (i32)1)
-                    {
-                    if (UXRscLayout.isTrue(UXRscLayout.rule((UXRscLayoutItem* ?)shown.get((u32)i), (u8*)"grow")))
-                        {
-                        sizes[i] = sizes[i] + each;
-                        }
-                    }
-                }
-            }
-        i32 at = pad;
+        i32 mainSz[256];
+        i32 crossSz[256];
+        i32 grows[256];
+        i32 fx[256];
+        i32 fy[256];
+        i32 fw[256];
+        i32 fh[256];
+        bool fillAcross = align == (String*)0 || align.equals(String.withCString("fill"));
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
             UXRscLayoutItem* c = (UXRscLayoutItem* ?)shown.get((u32)i);
-            i32 cross = row ? self.fixedOr(c, (u8*)"height", c.natH) : self.fixedOr(c, (u8*)"width", c.natW);
-            i32 off = pad;
-            if (align == (String*)0 || align.equals(String.withCString("fill")))
+            mainSz[i] = row ? self.fixedOr(c, (u8*)"width", c.natW) : self.fixedOr(c, (u8*)"height", c.natH);
+            if (!row && UXRscLayout.wrapsAtWidth(c))
                 {
-                cross = across;
+                // wrapped text in a column: its height at the width the column gives it
+                mainSz[i] = UXRscLayout.heightAt(c, fillAcross ? across : self.fixedOr(c, (u8*)"width", c.natW));
                 }
-            else if (align.equals(String.withCString("centre")))
-                {
-                off = pad + (across - cross) / (i32)2;
-                }
-            else if (align.equals(String.withCString("end")))
-                {
-                off = pad + across - cross;
-                }
-            if (row)
-                {
-                c.x = at;
-                c.w = sizes[i];
-                c.y = off;
-                c.h = cross;
-                }
-            else
-                {
-                c.y = at;
-                c.h = sizes[i];
-                c.x = off;
-                c.w = cross;
-                }
-            at = at + sizes[i] + gap;
+            crossSz[i] = row ? self.fixedOr(c, (u8*)"height", c.natH) : self.fixedOr(c, (u8*)"width", c.natW);
+            grows[i] = UXRscLayout.isTrue(UXRscLayout.rule(c, (u8*)"grow")) ? (i32)1 : (i32)0;
+            }
+        i32 al = (i32)UX_STACK_ALIGN_START;
+        if (fillAcross)
+            {
+            al = (i32)UX_STACK_ALIGN_FILL;
+            }
+        else if (align.equals(String.withCString("centre")))
+            {
+            al = (i32)UX_STACK_ALIGN_CENTRE;
+            }
+        else if (align.equals(String.withCString("end")))
+            {
+            al = (i32)UX_STACK_ALIGN_END;
+            }
+        i32 di = (i32)UX_STACK_DIST_NATURAL;
+        if (dist != (String*)0 && dist.equals(String.withCString("equal")))
+            {
+            di = (i32)UX_STACK_DIST_EQUAL;
+            }
+        else if (dist != (String*)0 && dist.equals(String.withCString("fill")))
+            {
+            di = (i32)UX_STACK_DIST_FILL;
+            }
+        else if (dist != (String*)0 && dist.equals(String.withCString("spaced")))
+            {
+            di = (i32)UX_STACK_DIST_SPACED;
+            }
+        UXStackArrange.arrange(row, gap, pad, pad, pad, pad, al, di, st.w, st.h, n,
+                               &mainSz[0], &crossSz[0], &grows[0], &fx[0], &fy[0], &fw[0], &fh[0]);
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            UXRscLayoutItem* c = (UXRscLayoutItem* ?)shown.get((u32)i);
+            c.x = fx[i];
+            c.y = fy[i];
+            c.w = fw[i];
+            c.h = fh[i];
             }
         }
     

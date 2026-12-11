@@ -307,8 +307,18 @@ class UXView : UXResponder
         }
     void setHidden(bool h)
         {
+        bool was = owner.hiddenOf(index);
         owner.setHiddenOf(index, h);
         self.setNeedsDisplay();
+        if (was != h && superview != (UXView*)0)
+            {
+            superview.subviewDidChangeHidden(self);
+            }
+        }
+    // One of this view's subviews was hidden or shown.  A container that lays its subviews out (a
+    // stack, where a hidden view takes no room) lays them out again.
+    void subviewDidChangeHidden(UXView* v)
+        {
         }
 
     // ---- accessibility ---------------------------------------------------------------------------
