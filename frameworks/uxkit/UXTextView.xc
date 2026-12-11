@@ -62,6 +62,7 @@ class UXTextView : UXView
     i32 baseSize;
     bool baseMono;
     bool sensitive; // kept from the platform's text services, and no undo of it (setSensitive)
+    bool readOnly;  // shown and selectable, not edited by the user (setEditable(false))
     weak : UXTextViewDelegate* delegate;
 
     void init(void)
@@ -84,6 +85,7 @@ class UXTextView : UXView
         selectionColor = (i32)-1;
         baseSize = (i32)0;
         baseMono = false;
+        readOnly = false;
         }
 
     UXKind kind(void)
@@ -456,6 +458,49 @@ class UXTextView : UXView
     // Empty the view and zero the text it holds now, with no undo of it.  Copies made while it was
     // edited were freed, not zeroed (each edit makes a new string): set it sensitive before use so the
     // platform keeps none of its own, and wipe straight after.
+    // Whether the user may edit it.  Not editable, its text still selects and copies (a message being
+    // read, a part's caption); the app's own changes (setAttributedText, insertText) still go in.
+    void setEditable(bool on)
+        {
+        readOnly = !on;
+        self.pushEditable();
+        }
+    bool isEditable(void)
+        {
+        return !readOnly;
+        }
+    void pushEditable(void)
+        {
+        callback f void(i32 handle, i32 node, i32 on) = &gDriver.textViewSetEditable;
+        if (f)
+            {
+            if (self.isNative())
+                {
+                f(nativeWin, nativeNode, readOnly ? (i32)0 : (i32)1);
+                }
+            }
+        }
+    // The height its text takes at its present width, in points, insets included: a document that lays
+    // text views out one after another sizes each to this, so the document scrolls rather than each view.
+    // The native view's own layout where the backend has one; else the drawn layout's lines.
+    i32 contentHeight(void)
+        {
+        callback f i32(i32 handle, i32 node) = &gDriver.textViewContentHeight;
+        if (f)
+            {
+            if (self.isNative())
+                {
+                return f(nativeWin, nativeNode);
+                }
+            }
+        Array<Range>* lines = self.drawnLines();
+        i32 hgt = (i32)UX_TV_PAD * (i32)2;
+        for (u16 k = (u16)0; k < lines.count(); k = k + (u16)1)
+            {
+            hgt = hgt + self.lineHeightOf((Range* ?)lines.get(k));
+            }
+        return hgt;
+        }
     void wipe(void)
         {
         String* t = model._text; // its own string (text() hands out a copy)
@@ -485,6 +530,7 @@ class UXTextView : UXView
         nativeWin = handle;
         nativeNode = node;
         self.pushSensitive();
+        self.pushEditable();
         self.pushLook();
         self.pushAll();
         self.pushSelection();
@@ -674,6 +720,10 @@ class UXTextView : UXView
     // Text typed at the selection, in the typing style; a run of it is one undo step.
     void typeText(String* text)
         {
+        if (readOnly)
+            {
+            return; // the drawn view's typing: not while it is read-only
+            }
         if (!typingRun)
             {
             self.snapshot();
@@ -692,7 +742,7 @@ class UXTextView : UXView
     // Bytes [s, e) removed, as one undo step of their own.
     void removeRange(i32 s, i32 e)
         {
-        if (e <= s)
+        if (e <= s || readOnly)
             {
             return;
             }
@@ -751,7 +801,7 @@ class UXTextView : UXView
         i32 letter = ascii >= (i32)1 && ascii <= (i32)26 ? ascii + (i32)96 : (ascii >= (i32)65 && ascii <= (i32)90 ? ascii + (i32)32 : ascii);
         if (ctrl)
             {
-            if (letter == (i32)'z' || letter == (i32)'y')
+            if ((letter == (i32)'z' || letter == (i32)'y') && !readOnly)
                 {
                 if (letter == (i32)'y' || shift)
                     {

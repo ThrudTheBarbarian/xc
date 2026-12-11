@@ -321,6 +321,10 @@ protocol UXViewDriver
     optional i32 textViewUndo(i32 handle, i32 node, i32 what);
     optional void textViewSetTyping(i32 handle, i32 node, i32 flags, i32 colour, i32 size);
     optional void textViewFocus(i32 handle, i32 node);
+    // Whether the user may edit the native text view (it still selects and copies when not), and the
+    // height its laid-out text takes at its width, insets included (UXTextView.setEditable, contentHeight).
+    optional void textViewSetEditable(i32 handle, i32 node, i32 on);
+    optional i32 textViewContentHeight(i32 handle, i32 node);
     // The view's look: background, ink (the colour of text with no colour of its own), caret and
     // selection, each 0x01RRGGBB or 0 for the platform's; the default size (0: the platform's) and
     // whether the default face is monospace.  Text with no size or colour of its own is drawn in
