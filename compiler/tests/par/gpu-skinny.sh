@@ -4,9 +4,11 @@
 # n with tails (1, 17, 1000, 4099; 5, 300, 2051), a [k, n] weight and a
 # transposed [n, k] one. Where the GPU has no skinny kernel yet (only Metal
 # has one), the bits must match as well, from the tiles. A transposed [n, k]
-# weight takes the kernel's row form (a thread a row of B). fused.xc: a par
-# block of goal speed with a transposed weight, under XC_PAR=gpu, must give
-# the fused chain bit for bit. Skipped without a GPU.
+# weight takes the kernel's row form (a thread a row of B; Metal and CUDA).
+# fused.xc: a par block of goal speed with a transposed weight, under
+# XC_PAR=gpu, must give the fused chain bit for bit wherever it ran skinny
+# (elsewhere the tiles' fma may be unfused: a Pi's V3D). Skipped without a
+# GPU.
 #
 #   bash tests/par/gpu-skinny.sh
 set -u
@@ -26,12 +28,12 @@ cmp -s "$W/cpu" "$W/gpu" || { echo "FAIL gpu-skinny: the GPU's bits differ from 
 if [ "$PLAT" = osx ]; then
     grep -q 'run skinny' "$W/gpu.all" || { echo "FAIL gpu-skinny: no product ran skinny on Metal"; exit 1; }
 fi
-# Metal only: the skinny kernel is Metal's (a Pi's V3D computes Fma unfused).
 nf=0
-if [ "$PLAT" = osx ]; then
 timeout 900 "$XC" -q -O2 -H . -o "$W/f" tests/par/gpu-skinny/fused.xc > "$W/fb" 2>&1 \
     || { echo "FAIL gpu-skinny: fused.xc does not build"; head -3 "$W/fb"; exit 1; }
-XC_PAR=gpu timeout 600 "$W/f" > "$W/fused" 2>&1
+XC_PAR=gpu XC_PAR_REPORT=1 timeout 600 "$W/f" > "$W/fused.all" 2>&1
+grep -v '^par: ' "$W/fused.all" > "$W/fused"
+if grep -q 'run skinny' "$W/fused.all"; then
 if grep -q ' differ' "$W/fused" && ! grep ' differ' "$W/fused" | grep -qv ': 0 differ'; then :; else
     echo "FAIL gpu-skinny: a speed block's GPU result is not the fused chain"; grep -v ': 0 differ' "$W/fused" | head -6; exit 1
 fi

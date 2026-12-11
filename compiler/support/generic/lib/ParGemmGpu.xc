@@ -80,6 +80,8 @@ class ParMMDesc : Object
     u8* _skKernel;
     u32 _sgx;
     bool _skRow;        // the skinny run's row form: B's k stride is 1
+    bool _skPtxTried;
+    u8* _skPtx;         // the row form in PTX (CUDA), made once
 
     void init(void)
         {
@@ -982,6 +984,26 @@ class ParGemmGpu
                 return d._skKernel;
                 }
             }
+        // CUDA's skinny kernel: the row form only (B contiguous along k), for
+        // an f32 B until a 16-bit weight reaches CUDA (ParMatVecChunk's PTX
+        // section) to test its widening.
+        if (d._sk && d._skRow && d.plainB() && kind[0] == (u8)'p' && d._esz == (u32)4)
+            {
+            if (!d._skPtxTried)
+                {
+                d._skPtxTried = true;
+                d._skPtx = ParGemmGpu.ptxSkinnyRows(d, l).copyCString();
+                if (ParDevice.tracing())
+                    Log.info("par: the skinny matrix kernel (%s):\n%s", kind, d._skPtx);
+                }
+            if (d._skPtx != (u8*)0 && d._sgx <= (u32)65535)
+                {
+                d._skUsed = true;
+                d._gx = d._sgx;
+                d._gy = (u32)1;
+                return d._skPtx;
+                }
+            }
         // Only the skinny kernel widens B: the tiles refuse another B type.
         if (!d.plainB())
             return (u8*)0;
@@ -1286,6 +1308,106 @@ class ParGemmGpu
         }
 
     // ---- PTX -------------------------------------------------------------
+
+    // The skinny kernel's row form in PTX (CUDA), as mslSkinnyRows: for B
+    // contiguous along k, each of a block's 256 threads owns a column and
+    // reads its row of B, A's rows shared through the cache; one loop for one
+    // row, one for up to PAR_SKINNY_ROWS (a row past `rows` reads the last
+    // real row and is not stored). Scalar loads: a vector load would need
+    // 16-byte alignment the bindings do not promise. Each element is the
+    // k-ordered chain from +0.0: mul.rn and add.rn (rounded each, never
+    // contracted), or fma.rn for a block whose goal is speed. bf16 widens by
+    // the 16-bit shift, f16 by cvt.f32.f16 (exact). fits() refused offsets
+    // that reach 2^31, so the 32-bit indices cannot wrap.
+    static String* ptxSkinnyRows(ParMMDesc* d, ParLayout* l)
+        {
+        bool byval = ParGemmGpu.hasWord(d._src, " byval");
+        u32 R = (u32)PAR_SKINNY_ROWS;
+        u32 bsz = d.bsz();
+        String* s = header(d._src);
+        s.appendCString("\n.version 7.0\n.target sm_52\n.address_size 64\n.visible .entry par_kernel(");
+        if (byval)
+            s.appendFormat(".param .align 8 .b8 args[%ld], .param .align 8 .b8 span[24]", l.size);
+        else
+            s.appendCString(".param .u64 args, .param .u64 span");
+        for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
+            s.appendFormat(", .param .u64 buf_%u", i);
+        s.appendCString(")\n{\n");
+        s.appendCString(".reg .f32 %c<8>, %fa, %fb, %fp;\n.reg .b16 %h;\n"
+                        ".reg .b32 %K, %W, %oA, %yA, %kA, %oB, %kB, %xB, %oC, %yC, %xC;\n"
+                        ".reg .b32 %r0, %r1, %rows, %rl, %x, %bb, %k, %i, %u, %ar<8>;\n"
+                        ".reg .pred %p, %q;\n"
+                        ".reg .b64 %lo, %hi, %W64, %pA, %pB, %pC, %ad, %off, %ap, %sp;\n");
+        if (!byval)
+            s.appendCString("ld.param.u64 %ap, [args];\ncvta.to.global.u64 %ap, %ap;\nld.param.u64 %sp, [span];\ncvta.to.global.u64 %sp, %sp;\n");
+        u8* regs[12];
+        regs[0] = "%W"; regs[1] = "%u"; regs[2] = "%K"; regs[3] = "%oA"; regs[4] = "%yA"; regs[5] = "%kA";
+        regs[6] = "%oB"; regs[7] = "%kB"; regs[8] = "%xB"; regs[9] = "%oC"; regs[10] = "%yC"; regs[11] = "%xC";
+        for (u32 i = (u32)0; i < (u32)12; i = i + (u32)1)
+            {
+            if (i == (u32)1)
+                continue;
+            if (d._kind[i] == (u32)0)
+                s.appendFormat("mov.u32 %s, %u;\n", regs[i], d._val[i]);
+            else if (byval && d._w[i] == (u32)4)
+                s.appendFormat("ld.param.u32 %s, [args+%u];\n", regs[i], d._off[i]);
+            else if (byval)
+                s.appendFormat("ld.param.u64 %%off, [args+%u];\ncvt.u32.u64 %s, %%off;\n", d._off[i], regs[i]);
+            else if (d._w[i] == (u32)4)
+                s.appendFormat("ld.global.u32 %s, [%%ap+%u];\n", regs[i], d._off[i]);
+            else
+                s.appendFormat("ld.global.u64 %%off, [%%ap+%u];\ncvt.u32.u64 %s, %%off;\n", d._off[i], regs[i]);
+            }
+        s.appendFormat("ld.param.u64 %%pA, [buf_%d];\nld.param.u64 %%pB, [buf_%d];\nld.param.u64 %%pC, [buf_%d];\n",
+                       d._ia, d._ib, d._ic);
+        s.appendCString("cvta.to.global.u64 %pA, %pA;\ncvta.to.global.u64 %pB, %pB;\ncvta.to.global.u64 %pC, %pC;\n");
+        if (byval)
+            s.appendCString("ld.param.u64 %lo, [span];\nld.param.u64 %hi, [span+8];\n");
+        else
+            s.appendCString("ld.global.u64 %lo, [%sp];\nld.global.u64 %hi, [%sp+8];\n");
+        s.appendCString("cvt.u64.u32 %W64, %W;\ndiv.u64 %lo, %lo, %W64;\ndiv.u64 %hi, %hi, %W64;\n"
+                        "cvt.u32.u64 %r0, %lo;\ncvt.u32.u64 %r1, %hi;\nsub.u32 %rows, %r1, %r0;\nsub.u32 %rl, %rows, 1;\n"
+                        "mov.u32 %x, %ctaid.x;\nmov.u32 %u, %tid.x;\nmad.lo.u32 %x, %x, 256, %u;\n"
+                        "setp.ge.u32 %p, %x, %W;\n@%p bra DONE;\nmad.lo.u32 %bb, %x, %xB, %oB;\n");
+        // B's element at index %i into %fb.
+        String* ldb = new String();
+        ldb.appendFormat("mul.wide.u32 %%ad, %%i, %u;\nadd.u64 %%ad, %%ad, %%pB;\n", bsz);
+        if (d._bt == (u32)1)
+            ldb.appendCString("ld.global.b16 %h, [%ad];\ncvt.u32.u16 %u, %h;\nshl.b32 %u, %u, 16;\nmov.b32 %fb, %u;\n");
+        else if (d._bt == (u32)2)
+            ldb.appendCString("ld.global.b16 %h, [%ad];\ncvt.f32.f16 %fb, %h;\n");
+        else
+            ldb.appendCString("ld.global.f32 %fb, [%ad];\n");
+        // One step of row y's chain: A at %ar<y> + k * kA.
+        u8* mac = d._fast ? "fma.rn.f32 %%c%u, %%fa, %%fb, %%c%u;\n" : "mul.rn.f32 %%fp, %%fa, %%fb;\nadd.rn.f32 %%c%u, %%c%u, %%fp;\n";
+        // One row.
+        s.appendCString("setp.ne.u32 %p, %rows, 1;\n@%p bra MANY;\n"
+                        "mad.lo.u32 %ar0, %r0, %yA, %oA;\nmov.f32 %c0, 0f00000000;\nmov.u32 %k, 0;\n"
+                        "ONE:\nsetp.ge.u32 %q, %k, %K;\n@%q bra ONEEND;\nadd.u32 %i, %bb, %k;\n");
+        s.append(ldb);
+        s.appendCString("mad.lo.u32 %i, %k, %kA, %ar0;\nmul.wide.u32 %ad, %i, 4;\nadd.u64 %ad, %ad, %pA;\nld.global.f32 %fa, [%ad];\n");
+        s.appendFormat(mac, (u32)0, (u32)0);
+        s.appendCString("add.u32 %k, %k, 1;\nbra ONE;\nONEEND:\n"
+                        "mad.lo.u32 %i, %r0, %yC, %oC;\nmad.lo.u32 %i, %x, %xC, %i;\nmul.wide.u32 %ad, %i, 4;\nadd.u64 %ad, %ad, %pC;\n"
+                        "st.global.f32 [%ad], %c0;\nbra DONE;\nMANY:\n");
+        // Up to R rows.
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            s.appendFormat("min.u32 %%u, %%rl, %u;\nadd.u32 %%u, %%u, %%r0;\nmad.lo.u32 %%ar%u, %%u, %%yA, %%oA;\nmov.f32 %%c%u, 0f00000000;\n",
+                           y, y, y);
+        s.appendCString("mov.u32 %k, 0;\nLOOP:\nsetp.ge.u32 %q, %k, %K;\n@%q bra LEND;\nadd.u32 %i, %bb, %k;\n");
+        s.append(ldb);
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            {
+            s.appendFormat("mad.lo.u32 %%i, %%k, %%kA, %%ar%u;\nmul.wide.u32 %%ad, %%i, 4;\nadd.u64 %%ad, %%ad, %%pA;\nld.global.f32 %%fa, [%%ad];\n", y);
+            s.appendFormat(mac, y, y);
+            }
+        s.appendCString("add.u32 %k, %k, 1;\nbra LOOP;\nLEND:\n");
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            s.appendFormat("setp.lt.u32 %%p, %u, %%rows;\nadd.u32 %%u, %%r0, %u;\nmad.lo.u32 %%i, %%u, %%yC, %%oC;\nmad.lo.u32 %%i, %%x, %%xC, %%i;\n"
+                           "mul.wide.u32 %%ad, %%i, 4;\nadd.u64 %%ad, %%ad, %%pC;\n@%%p st.global.f32 [%%ad], %%c%u;\n", y, y, y);
+        s.appendCString("DONE:\nret;\n}\n");
+        return s;
+        }
 
     static u32 log2(u32 v)
         {
