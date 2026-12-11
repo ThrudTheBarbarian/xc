@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import "XTIROpcode.h"
 @class XTIRFunction;
 
 NS_ASSUME_NONNULL_BEGIN
@@ -32,6 +33,9 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface XTHomingAllocator : NSObject
+/// An opcode that emits a call (a value live across it cannot sit in a
+/// caller-saved register). The x86-64 back end's homeHighConstants reads it.
++ (BOOL)isCallOpcode:(XTIROpcode)op;
 /****************************************************************************\
 |* @param fn        the function to allocate over.
 |* @param gpCallee  GP callee-saved pool, priority order.

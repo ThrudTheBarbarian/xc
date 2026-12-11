@@ -201,6 +201,12 @@ class BitSet
         {
         return _home;
         }
+    // A back end that gives a value a register of its own after the run
+    // (x86-64's float constants in xmm16-31, #24).
+    void setHome(u32 vid, String* reg)
+        {
+        _home.set((Hashable*)Number.with(vid), (Object*)reg);
+        }
 
     // The callee-saved registers this function actually homed a value in, in
     // the order the pool offered them. A back end reserves one frame slot per

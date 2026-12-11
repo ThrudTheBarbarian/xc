@@ -163,6 +163,91 @@ static int64_t XTX86AsmClobberMask(XTIRFunction* fn)
 
 @implementation XTX86_64Backend
 
+// AVX-512 code has 32 vector registers, and the homing pool offers xmm2-15 at
+// most. A float constant left in a slot is read from memory by every use:
+// perlin's fade multiply-adds read one from [rbp-320] in the octave loop
+// (#24). Such a constant whose every use is a scalar add, subtract, multiply
+// or divide, forms EVEX encodes with xmm16-31, gets one of those registers to
+// itself for the whole function, in print order, past the ones its vectors
+// use. Only in a function with no call, since xmm16-31 are caller-saved on
+// every ABI; only f32 (an f64 needs vmovq). As the port's homeHighConstants.
++ (NSDictionary<NSNumber*, NSString*>*)homeHighConstants:(XTIRFunction*)fn
+                                                    homes:(NSDictionary<NSNumber*, NSString*>*)homes
+    {
+    if (!sAvx512Ok)
+        return homes;
+    NSMutableSet<NSNumber*>* bad = [NSMutableSet set];
+    NSMutableSet<NSNumber*>* used = [NSMutableSet set];
+    NSMutableDictionary<NSNumber*, XTIRInsn*>* def = [NSMutableDictionary dictionary];
+    void (^mark)(XTIRInsn*, BOOL) = ^(XTIRInsn* n, BOOL ok) {
+        for (XTIROperand* o in n.operands)
+            {
+            if (o.kind != XTIROperandKindUse)
+                continue;
+            [used addObject:@(o.valueId)];
+            if (!ok)
+                [bad addObject:@(o.valueId)];
+            }
+    };
+    for (XTIRBlock* bb in fn.blocks)
+        {
+        for (XTIRInsn* p in bb.phiNodes)
+            {
+            if (p.result)
+                def[@(p.result.valueId)] = p;
+            mark(p, NO);
+            }
+        for (XTIRInsn* n in bb.instructions)
+            {
+            if ([XTHomingAllocator isCallOpcode:n.opcode])
+                return homes;
+            if (n.result)
+                def[@(n.result.valueId)] = n;
+            BOOL ok = n.opcode == XTIROpFAdd || n.opcode == XTIROpFSub || n.opcode == XTIROpFMul || n.opcode == XTIROpFDiv;
+            mark(n, ok);
+            }
+        if (bb.terminator)
+            {
+            if ([XTHomingAllocator isCallOpcode:bb.terminator.opcode])
+                return homes;
+            mark(bb.terminator, NO);
+            }
+        }
+    // The high registers this function's vectors already use.
+    uint32_t taken = 0;
+    for (NSString* r in sVec.allValues)
+        {
+        if (r.length != 5)
+            continue;
+        unsigned k = (unsigned)([r characterAtIndex:3] - '0') * 10 + (unsigned)([r characterAtIndex:4] - '0');
+        if (k >= 16 && k <= 31)
+            taken |= 1u << (k - 16);
+        }
+    NSMutableDictionary<NSNumber*, NSString*>* out = nil;
+    unsigned next = 0;
+    for (XTIRValue* v in [fn valuesInPrintOrder])
+        {
+        if (next >= 16)
+            break;
+        if (!v || v.type.kind != XTIRTypeKindF32 || homes[@(v.valueId)] || out[@(v.valueId)])
+            continue;
+        if ([bad containsObject:@(v.valueId)] || ![used containsObject:@(v.valueId)])
+            continue;
+        XTIRInsn* d = def[@(v.valueId)];
+        if (!d || d.opcode != XTIROpConst || d.operands.count < 1 || d.operands[0].kind != XTIROperandKindImmF)
+            continue;
+        while (next < 16 && (taken & (1u << next)))
+            next++;
+        if (next >= 16)
+            break;
+        if (!out)
+            out = [homes mutableCopy] ?: [NSMutableDictionary dictionary];
+        out[@(v.valueId)] = [NSString stringWithFormat:@"xmm%u", 16 + next];
+        next++;
+        }
+    return out ?: homes;
+    }
+
 // The out-of-line half of a retain or release (#636), after the function's last
 // block, where the inline half's flags sent it. rax is the object and its count
 // has had the operation applied. A count from 0xC0000000 up forwards to an
@@ -4223,6 +4308,7 @@ static void vecSlotMove(XTIRFunction* fn, XTIRValueId vid, NSString* reg, BOOL l
         // nothing reads an argument register after the seeding starts.
         sHome = hr.homeReg;
         usedSaves = hr.usedCalleeSaved;
+        sHome = [self homeHighConstants:fn homes:sHome];
         }
 
     // One 8-byte slot per non-memory value, addressed [rbp-off]. In PRINT

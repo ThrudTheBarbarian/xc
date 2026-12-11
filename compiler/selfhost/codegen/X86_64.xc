@@ -665,6 +665,7 @@ class X86_64
         assignVectorRegs(fn);
         computeFoldsAndFusion(fn); // both feed the allocator's exclusion set
         assignHomes(fn);
+        homeHighConstants(fn);
         // The callee-save area sits past the value slots, then Win64's hidden
         // result pointer; the frame rounds to 16 so rsp stays aligned at a call.
         u32 cur = _frame;
@@ -1424,6 +1425,93 @@ class X86_64
             return (IRInsn*)0;
         Object* o = _defOf.get((Hashable*)v);
         return o == (Object*)0 ? (IRInsn*)0 : (IRInsn*)o;
+        }
+
+    // AVX-512 code has 32 vector registers, and the homing pool offers xmm2-15
+    // at most. A float constant left in a slot is read from memory by every
+    // use: perlin's fade multiply-adds read one from [rbp-320] in the octave
+    // loop (#24). Such a constant whose every use is a scalar add, subtract,
+    // multiply or divide, forms EVEX encodes with xmm16-31, gets one of those
+    // registers to itself for the whole function, in print order, past the
+    // ones its vectors use. Only in a function with no call, since xmm16-31
+    // are caller-saved on every ABI; only f32 (an f64 needs vmovq). As the
+    // reference's homeHighConstants.
+    void homeHighConstants(IRFunc* fn)
+        {
+        if (!_avx512Ok || _homing == (Homing*)0)
+            return;
+        Map* bad = new Map();
+        Map* used = new Map();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.phis().count(); i = i + (u32)1)
+                hcMark((IRInsn*)bb.phis().get(i), bad, used, false);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* n = (IRInsn*)bb.insns().get(i);
+                if (IROp.has(n.opc(), OPF_CLOBBERS))
+                    return;
+                bool ok = n.isOp(opFAdd) || n.isOp(opFSub) || n.isOp(opFMul) || n.isOp(opFDiv);
+                hcMark(n, bad, used, ok);
+                }
+            if (bb.term() != (IRInsn*)0)
+                {
+                if (IROp.has(bb.term().opc(), OPF_CLOBBERS))
+                    return;
+                hcMark(bb.term(), bad, used, false);
+                }
+            }
+        // The high registers this function's vectors already use.
+        u32 taken = (u32)0;
+        if (_vec != (Map*)0)
+            {
+            Array* vr = _vec.allValues();
+            for (u32 i = (u32)0; i < vr.count(); i = i + (u32)1)
+                {
+                String* r = (String*)vr.get(i);
+                if (r.byteLength() != (u32)5)
+                    continue;
+                u32 k = (u32)(r.byteAt((u32)3) - (u8)'0') * (u32)10 + (u32)(r.byteAt((u32)4) - (u8)'0');
+                if (k >= (u32)16 && k <= (u32)31)
+                    taken = taken | ((u32)1 << (k - (u32)16));
+                }
+            }
+        u32 next = (u32)0;
+        Array* order = fn.valuesInPrintOrder();
+        for (u32 i = (u32)0; i < order.count() && next < (u32)16; i = i + (u32)1)
+            {
+            IRValue* v = (IRValue*)order.get(i);
+            if (v == (IRValue*)0 || !IRType.is(v.ty(), tyF32) || homeOf(v) != (String*)0)
+                continue;
+            if (bad.get((Hashable*)v) != (Object*)0 || used.get((Hashable*)v) == (Object*)0)
+                continue;
+            IRInsn* d = (IRInsn*)_defOf.get((Hashable*)v);
+            if (d == (IRInsn*)0 || !d.isOp(opConst) || d.ops().count() < (u32)1
+                || ((IROperand*)d.ops().get((u32)0)).kind() != (u8)OPK_IMMF)
+                continue;
+            while (next < (u32)16 && (taken & ((u32)1 << next)) != (u32)0)
+                next = next + (u32)1;
+            if (next >= (u32)16)
+                break;
+            _homing.setHome(v.pid(), String.withFormat("xmm%lu", (u32)16 + next));
+            next = next + (u32)1;
+            }
+        }
+
+    // The values an instruction reads: each is marked used, and bad unless
+    // the instruction is one that may read it from xmm16-31.
+    static void hcMark(IRInsn* n, Map* bad, Map* used, bool ok)
+        {
+        for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+            {
+            IROperand* o = (IROperand*)n.ops().get(k);
+            if (o.kind() != (u8)OPK_USE || o.val() == (IRValue*)0)
+                continue;
+            used.set((Hashable*)o.val(), (Object*)o.val());
+            if (!ok)
+                bad.set((Hashable*)o.val(), (Object*)o.val());
+            }
         }
 
     void buildDefOf(IRFunc* fn)
