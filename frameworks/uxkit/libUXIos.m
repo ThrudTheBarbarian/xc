@@ -4262,7 +4262,7 @@ void ux_ios_textview_set_look(int handle, int node, int bg, int ink, int caret, 
     tv.tintColor = tint ? ios_rgb(tint) : nil;
     tv.typingAttributes = ios_tv_attrs(0, 0, 0, lk);
     }
-/* Editable or not (read-only: it still selects and copies), and the height of its laid-out text at its
+/* Editable or not (read-only: it still selects and copies), and the height of its laid-out text at a
  * width, the container's insets included.  The app's own changes (set_all, replace) write the text storage
  * directly, so read-only does not refuse them. */
 void ux_ios_textview_set_editable(int handle, int node, int on)
@@ -4274,12 +4274,14 @@ void ux_ios_textview_set_editable(int handle, int node, int on)
         tv.selectable = YES;
         }
     }
-int ux_ios_textview_content_height(int handle, int node)
+int ux_ios_textview_content_height(int handle, int node, int width)
     {
     UITextView* tv = ios_tv(handle, node);
     if (!tv)
         return 0;
-    CGFloat w = tv.bounds.size.width;
+    /* at the width asked for, which the toolkit may not have given the view yet: sizeThatFits measures at
+     * any width without changing the view's own */
+    CGFloat w = width > 0 ? (CGFloat)width : tv.bounds.size.width;
     if (w <= 0)
         return 0;
     return (int)ceil([tv sizeThatFits:CGSizeMake(w, CGFLOAT_MAX)].height);
