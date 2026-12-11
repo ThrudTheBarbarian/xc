@@ -341,5 +341,17 @@ void main(void)
     dv.undo();
     win.displayAll();
     ck(dv.doc().count() == (u32)3 && dv.doc().blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,")), "...undone: the text whole again, three blocks");
+    // a part's view asks for another height (a sheet that gained a chart)
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>A</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>B</p>",
+                             (UXHTMLViewDelegate*)new Store()), false);
+    win.tree.finalise();
+    win.displayAll();
+    UXView* hv = dv.viewOfBlock((u32)1);
+    i32 hy = (i32)dv.viewOfBlock((u32)2).frame().y;
+    i32 hdoc = (i32)dv.frame().h;
+    ck(UXDocView.partWantsHeight(hv, (i32)200), "a part's view asks for a new height, its document found from its superviews");
+    ck((i32)hv.frame().h == (i32)200 && (i32)dv.viewOfBlock((u32)2).frame().y == hy + (i32)80 && (i32)dv.frame().h == hdoc + (i32)80 && dv.doc().blockAt((u32)1).part.height == (i32)200,
+       "...its box takes it, the text after it moves down, the document grows");
+    ck(!UXDocView.partWantsHeight(new UXView(), (i32)50), "...and a view in no document is told no");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

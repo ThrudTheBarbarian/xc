@@ -301,6 +301,48 @@ class UXDocView : UXView<UXTextViewDelegate>
         return laidHeight;
         }
 
+    // ---- a part's own height ----------------------------------------------------------------------
+    // A part's view wants another height (a sheet that gained a chart): its box takes it and the
+    // document lays out again.  The view need not know its document: it calls this with itself, and
+    // the document it stands in is found from its superviews.  false when the view is no part of one.
+    static bool partWantsHeight(UXView* partView, i32 height)
+        {
+        UXView* up = partView != (UXView*)0 ? partView.superview : (UXView*)0;
+        while (up != (UXView*)0)
+            {
+            UXDocView* dv = (UXDocView* ?)up;
+            if (dv != (UXDocView*)0)
+                {
+                return dv.setPartHeight(partView, height);
+                }
+            up = up.superview;
+            }
+        return false;
+        }
+    // The part whose view is v takes height h, and the document lays out again.
+    bool setPartHeight(UXView* v, i32 h)
+        {
+        if (document == (UXDoc*)0 || h <= (i32)0)
+            {
+            return false;
+            }
+        for (u32 i = (u32)0; i < document.count(); i = i + (u32)1)
+            {
+            UXDocBlock* b = document.blockAt(i);
+            if (b.kind == (i32)UX_DOC_PART && b.part.view == v)
+                {
+                if (b.part.height != h)
+                    {
+                    b.part.height = h;
+                    self.relayout();
+                    self.fireChange();
+                    }
+                return true;
+                }
+            }
+        return false;
+        }
+
     // ---- undo ------------------------------------------------------------------------------------
     // The latest change taken back (typing in a text block, or one of the document's own), and put back.
     void undo(void)
