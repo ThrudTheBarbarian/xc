@@ -66,9 +66,27 @@ static NSArray<NSString *> *globlNames(NSString *text) {
 // The scratch directory is this process's alone (its name is unique), so it
 // goes when the process does. Left behind, every run's stayed: 21 GB of them
 // on a Linux gate host, whose /tmp is a RAM disk.
+// -v keeps it, with everything in it, and says where.
+static BOOL xtcKeepTempDir = NO;
 static void xtcRemoveTempDir(void) {
-    if (xtcTempDirPath)
-        [[NSFileManager defaultManager] removeItemAtPath:xtcTempDirPath error:NULL];
+    if (!xtcTempDirPath)
+        return;
+    if (xtcKeepTempDir) {
+        fprintf(stderr, "xcc: temporary files kept in '%s'\n", xtcTempDirPath.UTF8String);
+        return;
+    }
+    [[NSFileManager defaultManager] removeItemAtPath:xtcTempDirPath error:NULL];
+}
+
+// Where scratch directories go: $TMPDIR when it is set, as the port's
+// External.tempDir has it, else the system's. NSTemporaryDirectory alone
+// ignores $TMPDIR on macOS (it answers the per-user directory), so a test
+// giving a run a private $TMPDIR could not see what it left.
+static NSString *xtcTempRoot(void) {
+    const char *t = getenv("TMPDIR");
+    if (t && t[0])
+        return [NSString stringWithUTF8String:t];
+    return NSTemporaryDirectory();
 }
 
 static NSString *xtcTempDir(void) {
@@ -78,7 +96,7 @@ static NSString *xtcTempDir(void) {
         // globallyUniqueString is portable (macOS / GNUstep / Windows) and
         // already carries the pid plus a unique counter — no arc4random (absent
         // on Windows) needed.
-        NSString *t = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        NSString *t = [xtcTempRoot() stringByAppendingPathComponent:
             [@"xtc-" stringByAppendingString:
                 [[NSProcessInfo processInfo] globallyUniqueString]]];
         [[NSFileManager defaultManager] createDirectoryAtPath:t
@@ -4523,7 +4541,7 @@ static int linkWasm32Module(const char *argv0, XTCommandLineOptions *opts,
         // a custom section (the ELF `.xtc.iface` analogue) by the ln tool.
         [args addObject:@"--emit-lib"];
         if (ifaceJson.length) {
-            ifaceTmp = [NSTemporaryDirectory() stringByAppendingPathComponent:
+            ifaceTmp = [xtcTempDir() stringByAppendingPathComponent:
                 [NSString stringWithFormat:@"xtc-iface-%d.json", getpid()]];
             [ifaceJson writeToFile:ifaceTmp atomically:YES
                           encoding:NSUTF8StringEncoding error:NULL];
@@ -5262,7 +5280,11 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
     }
 
     NSString *base = [input.lastPathComponent stringByDeletingPathExtension];
-    NSString *irPath = [NSTemporaryDirectory()
+    // In this run's scratch directory, with its sidecars (.needs, .iface,
+    // .origins): they all go when the run ends, however it ends. Beside it in
+    // $TMPDIR, the sidecars were never removed and the early returns kept the
+    // .ir too (some 465,000 files on one machine).
+    NSString *irPath = [xtcTempDir()
         stringByAppendingPathComponent:
             [NSString stringWithFormat:@"xtc-%@-%d.ir", base, getpid()]];
 
@@ -5556,7 +5578,7 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
     NSString *cgOut = opts.outputPath;
     NSString *tmpAsm = nil;
     if (arm64Exe || arm9Pic || x86Exe || win64Exe || wasm32Mod) {
-        tmpAsm = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        tmpAsm = [xtcTempDir() stringByAppendingPathComponent:
             [NSString stringWithFormat:@"xtc-%@-%d.%@", base, getpid(),
                                        wasm32Mod ? @"wat" : @"s"]];
         cgOut = tmpAsm;
@@ -5834,6 +5856,7 @@ int main(int argc, const char *argv[]) {
 
         XTCommandLineOptions *opts = [XTCommandLineOptions parseArgc:argc argv:argv];
         if (!opts) return 1;
+        xtcKeepTempDir = opts.verbose;
 
         // --print-target: the row the command line names, and nothing else.
         // Without -A it is the host's default target, as the port reports it.
