@@ -8816,15 +8816,18 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
                   slot:(NSDictionary<NSNumber*, NSNumber*>*)slot
                    out:(NSMutableString*)out
     {
+    // Two selects on one condition: each path writes its pair once (#24).
+    // As the port's emitSelectPair.
     NSString* d1 = sHome[@(a.result.valueId)];
     NSString* d2 = sHome[@(b.result.valueId)];
-    [self loadF:a.operands[2] into:d1 fn:fn slot:slot out:out];
-    [self loadF:b.operands[2] into:d2 fn:fn slot:slot out:out];
     NSUInteger lbl = sArcLabel++;
     [self emitSelBranch:a label:lbl fn:fn slot:slot out:out];
     [self loadF:a.operands[1] into:d1 fn:fn slot:slot out:out];
     [self loadF:b.operands[1] into:d2 fn:fn slot:slot out:out];
-    [out appendFormat:@".L_fsel_%lu:\n", (unsigned long)lbl];
+    [out appendFormat:@"\tjmp\t.L_fsel_%lu_j\n.L_fsel_%lu:\n", (unsigned long)lbl, (unsigned long)lbl];
+    [self loadF:a.operands[2] into:d1 fn:fn slot:slot out:out];
+    [self loadF:b.operands[2] into:d2 fn:fn slot:slot out:out];
+    [out appendFormat:@".L_fsel_%lu_j:\n", (unsigned long)lbl];
     [self storeF:d1 into:a.result slot:slot out:out];
     [self storeF:d2 into:b.result slot:slot out:out];
     }

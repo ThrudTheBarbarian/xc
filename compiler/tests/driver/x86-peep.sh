@@ -72,6 +72,18 @@ if [ -f "$SRC" ]; then
                 }
               print n + 0 }' "$S")
     [ "$bad" = 0 ] || { echo "FAIL: $bad back-edge copies through eax"; fail=1; }
+    # Two selects on one condition write their pair once on each path (#24):
+    # no pair of moves before the branch that the same two destinations
+    # take again after it.
+    bad=$(awk '{ gsub(/^[ \t]+/, ""); l[NR] = $0 }
+        END { for (i = 1; i + 5 <= NR; i++)
+                if (l[i] ~ /^v?movaps\t/ && l[i+1] ~ /^v?movaps\t/ && l[i+2] ~ /^test\t/ && l[i+3] ~ /^j[a-z]+\t\.L_fsel_/ &&
+                    l[i+4] ~ /^v?movaps\t/ && l[i+5] ~ /^v?movaps\t/) {
+                    split(l[i], a, /[\t ,]+/); split(l[i+1], b, /[\t ,]+/); split(l[i+4], c, /[\t ,]+/); split(l[i+5], d, /[\t ,]+/)
+                    if (a[2] == c[2] && b[2] == d[2]) n++
+                }
+              print n + 0 }' "$S")
+    [ "$bad" = 0 ] || { echo "FAIL: $bad select pairs write their destinations twice"; fail=1; }
     grep -qE '^[[:space:]]*vcvttss2si[[:space:]]+rax, xmm([1-9]|1[0-5])$' "$W/body.s" \
         || { echo "FAIL: no float conversion reads its own register"; fail=1; }
 else

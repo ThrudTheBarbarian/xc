@@ -10546,18 +10546,23 @@ class X86_64
         return true;
         }
 
+    // Two selects on one condition: each path writes its pair once (#24).
+    // Loading the false values, then branching past the true values written
+    // over them, made one path two moves and the other four; perlin's u/v
+    // swap is this pair, 16 times in its octave loop (0.65% on Zen 5).
     void emitSelectPair(IRInsn* a, IRInsn* b)
         {
         String* d1 = homeOf(a.res());
         String* d2 = homeOf(b.res());
-        loadF((IROperand*)a.ops().get((u32)2), d1);
-        loadF((IROperand*)b.ops().get((u32)2), d2);
         u32 lbl = _arcLabel;
         _arcLabel = _arcLabel + (u32)1;
         emitSelBranch(a, lbl);
         loadF((IROperand*)a.ops().get((u32)1), d1);
         loadF((IROperand*)b.ops().get((u32)1), d2);
-        _out.appendFormat(".L_fsel_%lu:\n", lbl);
+        _out.appendFormat("\tjmp\t.L_fsel_%lu_j\n.L_fsel_%lu:\n", lbl, lbl);
+        loadF((IROperand*)a.ops().get((u32)2), d1);
+        loadF((IROperand*)b.ops().get((u32)2), d2);
+        _out.appendFormat(".L_fsel_%lu_j:\n", lbl);
         storeF(d1, a.res());
         storeF(d2, b.res());
         }
