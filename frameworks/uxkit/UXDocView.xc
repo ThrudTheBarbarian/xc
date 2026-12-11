@@ -251,6 +251,27 @@ class UXDocView : UXView<UXTextViewDelegate>
                 bh = tv.contentHeight();
                 bh = bh < (i32)20 ? (i32)20 : bh;
                 }
+            else if (b.kind == (i32)UX_DOC_PART && b.part.view != (UXView*)0 && v == b.part.view)
+                {
+                // a live view: the document's width (a received part's box is its picture's, often cropped
+                // smaller than the view wants), as tall as it asked to be, else as its kind says at that
+                // width, else its box's shape at that width
+                bw = w;
+                bh = b.part.width > (i32)0 ? b.part.height * w / b.part.width : w * (i32)2 / (i32)3;
+                UXPartKind* lk = b.part.kind();
+                if (b.part.heightAsked)
+                    {
+                    bh = b.part.height;
+                    }
+                else if (lk != (UXPartKind*)0)
+                    {
+                    callback lph i32(Data* src, i32 width) = &lk.partHeight;
+                    if (lph)
+                        {
+                        bh = lph(b.part.source, w);
+                        }
+                    }
+                }
             else
                 {
                 i32 pw = b.part.width > (i32)0 ? b.part.width : w;
@@ -331,6 +352,7 @@ class UXDocView : UXView<UXTextViewDelegate>
             UXDocBlock* b = document.blockAt(i);
             if (b.kind == (i32)UX_DOC_PART && b.part.view == v)
                 {
+                b.part.heightAsked = true;
                 if (b.part.height != h)
                     {
                     b.part.height = h;

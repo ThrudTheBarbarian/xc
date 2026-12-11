@@ -221,7 +221,8 @@ void main(void)
     UXTextView* t0 = (UXTextView*)dv.viewOfBlock((u32)0);
     ck(t0.isNative() && (i32)t0.frame().h == t0.contentHeight() && (i32)t0.frame().w == (i32)480, "a text block is native, the view's width and its text's height");
     UXRect pf = dv.viewOfBlock((u32)1).frame();
-    ck((NoteView* ?)dv.viewOfBlock((u32)1) != (NoteView*)0 && (i32)pf.w == (i32)300 && (i32)pf.h == (i32)120, "a part its kind knows: the kind's view in its box");
+    ck((NoteView* ?)dv.viewOfBlock((u32)1) != (NoteView*)0 && (i32)pf.w == (i32)480 && (i32)pf.h == (i32)192,
+       "a part its kind knows: the kind's view, the document's width, its box's shape kept");
     UXDocPicture* up = (UXDocPicture* ?)dv.viewOfBlock((u32)3);
     ck(up != (UXDocPicture*)0 && up.image != (UXImage*)0 && up.image.w == (i32)50, "a part no kind knows: the picture it was sent with");
     UXDocPicture* im = (UXDocPicture* ?)dv.viewOfBlock((u32)5);

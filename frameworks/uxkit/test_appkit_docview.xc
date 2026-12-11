@@ -115,6 +115,26 @@ class NoteKind : Object<UXPartKind>
         return new NoteView();
         }
     }
+// a kind that says how tall it is at a width (a sheet: a formula bar over its grid)
+class TallKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.e3.tall";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Tall";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        return new NoteView();
+        }
+    i32 partHeight(Data* source, i32 width)
+        {
+        return width / (i32)2 + (i32)30;
+        }
+    }
 class Hears : Object<UXDocViewDelegate>
     {
     i32 changes;
@@ -144,6 +164,7 @@ void main(void)
     app.setDriver((UXViewDriver*)d);
     gApp = app;
     UXParts.add((UXPartKind*)new NoteKind());
+    UXParts.add((UXPartKind*)new TallKind());
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
     win.open((u8*)"Reader", UXGeom.make((i16)0, (i16)0, (i16)500, (i16)700), content);
@@ -175,7 +196,8 @@ void main(void)
     UXTextView* t0 = (UXTextView*)dv.viewOfBlock((u32)0);
     ck(t0.isNative() && (i32)t0.frame().h == t0.contentHeight() && (i32)t0.frame().w == (i32)480, "a text block is native, the view's width and its text's height");
     UXRect pf = dv.viewOfBlock((u32)1).frame();
-    ck((NoteView* ?)dv.viewOfBlock((u32)1) != (NoteView*)0 && (i32)pf.w == (i32)300 && (i32)pf.h == (i32)120, "a part its kind knows: the kind's view in its box");
+    ck((NoteView* ?)dv.viewOfBlock((u32)1) != (NoteView*)0 && (i32)pf.w == (i32)480 && (i32)pf.h == (i32)192,
+       "a part its kind knows: the kind's view, the document's width, its box's shape kept");
     UXDocPicture* up = (UXDocPicture* ?)dv.viewOfBlock((u32)3);
     ck(up != (UXDocPicture*)0 && up.image != (UXImage*)0 && up.image.w == (i32)50, "a part no kind knows: the picture it was sent with");
     UXDocPicture* im = (UXDocPicture* ?)dv.viewOfBlock((u32)5);
@@ -355,7 +377,9 @@ void main(void)
     i32 hy = (i32)dv.viewOfBlock((u32)2).frame().y;
     i32 hdoc = (i32)dv.frame().h;
     ck(UXDocView.partWantsHeight(hv, (i32)200), "a part's view asks for a new height, its document found from its superviews");
-    ck((i32)hv.frame().h == (i32)200 && (i32)dv.viewOfBlock((u32)2).frame().y == hy + (i32)80 && (i32)dv.frame().h == hdoc + (i32)80 && dv.doc().blockAt((u32)1).part.height == (i32)200,
+    i32 hwas = (i32)192; // the document's width, its box's shape (300x120 at 480)
+    ck((i32)hv.frame().h == (i32)200 && (i32)dv.viewOfBlock((u32)2).frame().y == hy + (i32)200 - hwas && (i32)dv.frame().h == hdoc + (i32)200 - hwas
+       && dv.doc().blockAt((u32)1).part.height == (i32)200,
        "...its box takes it, the text after it moves down, the document grows");
     ck(!UXDocView.partWantsHeight(new UXView(), (i32)50), "...and a view in no document is told no");
     // printing a document: its text, each part as its picture (made from its view first), to a PDF
@@ -393,5 +417,13 @@ void main(void)
     Stdio.printf("  (said: %s)\n", &said[0]);
     ck(dv.selectedPart == (i32)1 && said1 == said0 + (i32)1 && has(&said[0], (u8*)"Spreadsheet, 4 rows, 3 columns, selected B4, 1810"),
        "a part selected is read out once: its label and value");
+    // a reopened draft: the part's picture is cropped small, its live view takes the document's width
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Draft</p><img src=\"cid:n1.pic@x\" width=\"200\" height=\"50\" alt=\"Tall\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.tall\">",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    UXRect tf = dv.viewOfBlock((u32)1).frame();
+    Stdio.printf("  (reopened part: %dx%d)\n", (i32)tf.w, (i32)tf.h);
+    ck((i32)tf.w == (i32)480 && (i32)tf.h == (i32)270, "a reopened draft's part with a small picture: its live view at the document's width, its kind's height");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

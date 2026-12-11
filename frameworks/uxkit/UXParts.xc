@@ -221,6 +221,7 @@ class UXDocPart : Object
     String* previewId; // its picture's content id as the message gave it (nil: made from cid)
     i32 width;
     i32 height;
+    bool heightAsked; // its live view asked for this height (UXDocView.partWantsHeight): it stands
     UXView* view;    // made by its kind (UXDoc.makeViews), nil until then or when no kind knows the type
     // the picture's content id: the message's, else the part's with ".preview" before its "@"
     String* previewCid(void)

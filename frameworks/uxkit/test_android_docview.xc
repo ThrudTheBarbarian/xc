@@ -205,7 +205,8 @@ void reader(void)
     ck(t0.isNative() && (i32)t0.frame().w == (i32)dv.frame().w && ((i32)t0.frame().h == ch || ((i32)t0.frame().h == (i32)20 && ch < (i32)20)),
        "a text block is native, the view's width and its text's height");
     UXRect pf = dv.viewOfBlock((u32)1).frame();
-    ck((NoteView* ?)dv.viewOfBlock((u32)1) != (NoteView*)0 && (i32)pf.w == (i32)300 && (i32)pf.h == (i32)120, "a part its kind knows: the kind's view in its box");
+    ck((NoteView* ?)dv.viewOfBlock((u32)1) != (NoteView*)0 && (i32)pf.w == (i32)dv.frame().w && (i32)pf.h == (i32)120 * (i32)dv.frame().w / (i32)300,
+       "a part its kind knows: the kind's view, the document's width, its box's shape kept");
     UXDocPicture* up = (UXDocPicture* ?)dv.viewOfBlock((u32)3);
     ck(up != (UXDocPicture*)0 && up.image != (UXImage*)0 && up.image.w == (i32)50, "a part no kind knows: the picture it was sent with");
     ck(ux_and_test_textview_editable(win.handle, (i32)t0.index) == (i32)0, "the reader's text is read-only");
