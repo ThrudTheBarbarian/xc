@@ -45,11 +45,11 @@
 //
 // ── Two things the caller owns ──────────────────────────────────────────
 //
-//  1. **The receiver's lifetime.** A `^` never retains its receiver (it cannot:
-//     for a widened free function that word is a code address). So the object
-//     whose method runs must outlive the thread — keep the `Worker*` in scope,
-//     or hold it in a field alongside the `Thread*`. This is the same contract
-//     as any stored `^`, not a threading special case.
+//  1. **The receiver's lifetime is handled.** A `^` never retains its
+//     receiver, but `spawn` does: it retains an object receiver (bit 0 of the
+//     receiver word clear; a widened free function's word is (fn << 1) | 1)
+//     and the Thread itself for the thread's run, and the thread releases both
+//     when the body returns. The caller may drop its `Worker*` at once.
 //
 //  2. **Joining or detaching.** A Thread that is neither joined nor detached
 //     leaks its OS handle. `dealloc` detaches as a backstop so a dropped Thread
@@ -115,6 +115,7 @@ class Thread
     {
     pointer _handle;           // opaque OS handle; 0 once joined/detached
     callback _body void(void); // kept reachable for the lifetime of the thread
+    pointer _keep;             // the body's receiver, retained while it runs
 
     void init(void)
         {
@@ -128,8 +129,40 @@ class Thread
         {
         Thread* t = new Thread();
         t._body = body;
-        t._handle = _xt_thread_create((pointer)body.code, (pointer)body.recv);
+        // The thread holds the receiver and the Thread until runBody returns,
+        // so neither is freed under it (#1318).
+        pointer r = (pointer)body.recv;
+        if (r != (pointer)0 && ((u64)r & (u64)1) == (u64)0)
+            {
+            t._keep = r;
+            __arc_retain(r);
+            }
+        __arc_retain((pointer)t);
+        callback entry void(void) = &t.runBody;
+        t._handle = _xt_thread_create((pointer)entry.code, (pointer)entry.recv);
+        if (t._handle == (pointer)0)
+            {
+            t.dropKeep();
+            __arc_release((pointer)t);
+            }
         return t;
+        }
+
+    // The new thread's first frame: the body, then the references spawn took.
+    // The Thread's own reference goes last, and nothing of it is touched after.
+    void runBody(void)
+        {
+        if (_body)
+            _body();
+        dropKeep();
+        __arc_release((pointer)self);
+        }
+
+    void dropKeep(void)
+        {
+        pointer r = _keep;
+        _keep = (pointer)0;
+        __arc_release(r);
         }
 
     // Did the thread actually start?

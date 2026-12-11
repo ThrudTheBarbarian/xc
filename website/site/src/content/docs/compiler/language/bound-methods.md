@@ -125,7 +125,10 @@ A stored callback holds its receiver **without retaining it**, and the receiver
 word **auto-zeroes** when the referent dies. A view holding an action that points
 back at its controller is therefore not a retain cycle. A fired control whose
 controller has gone does nothing instead of calling into freed memory, because
-the null guard catches it.
+the null guard catches it. The guard covers the start of a call: a method that is
+already running when its receiver's last reference goes keeps using it, so hold
+the receiver for as long as the method runs. `Thread.spawn` does this for a
+thread's body.
 
 ```c
 class Button : Object

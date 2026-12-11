@@ -58,6 +58,10 @@ Thread* ta = Thread.spawn(&a.run);
 ta.join();
 ```
 
+`spawn` keeps the body's object alive while the thread runs, and lets it go when
+the body returns, so the caller may drop its own reference straight away. A
+stored callback does not keep its object alive, but a running thread's does.
+
 | Method | Effect |
 |---|---|
 | `Thread.spawn(&obj.body)` | Start a thread running `body`. Returns a `Thread*`. |
