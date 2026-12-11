@@ -67,11 +67,12 @@ void main(void)
     i32 wide = tv.contentHeight();
     tv.setFrame(UXGeom.make((i16)10, (i16)10, (i16)120, (i16)300));
     win.displayAll();
+    i32 narrow = tv.contentHeight(); // straight away: no frame has applied the new width yet
     settle();
-    settle();
-    i32 narrow = tv.contentHeight();
-    Stdio.printf("  (wrapped: wide %d, narrow %d)\n", wide, narrow);
-    ck(narrow > wide, "narrower, the text wraps to more lines and grows taller");
+    i32 later = tv.contentHeight();
+    Stdio.printf("  (wrapped: wide %d, narrow %d at once, %d after its frames)\n", wide, narrow, later);
+    ck(later == narrow, "...the same height the view settles to");
+    ck(narrow > wide, "narrower, the text wraps to more lines and grows taller, at once");
 
     tv.setText(String.withCString((u8*)"Read me."));
     tv.setEditable(false);

@@ -1518,9 +1518,9 @@ class UXWebDriver : Object<UXViewDriver>
         {
         ux_tv_set_editable(handle, node, on);
         }
-    i32 textViewContentHeight(i32 handle, i32 node)
+    i32 textViewContentHeight(i32 handle, i32 node, i32 width)
         {
-        return ux_tv_content_height(handle, node);
+        return ux_tv_content_height(handle, node, width);
         }
     void textViewSetLook(i32 handle, i32 node, i32 background, i32 ink, i32 caret, i32 selection, i32 size,
                          i32 monospace)

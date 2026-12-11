@@ -945,12 +945,18 @@
     // fixed-size editor's scrollHeight would not give when the text is shorter than the box.
     if (q.op === 'editable') { t.el.contentEditable = q.on ? 'true' : 'false'; t.el.style.userSelect = 'text'; return 1; }
     if (q.op === 'height') {
+      // at the width asked for (the view's, which its frame message may not have brought yet): the
+      // editor takes it while it is measured, and its own back
+      const st = t.el.style, was = st.width;
+      if (q.w > 0) st.width = q.w + 'px'; // border-box, as the frame sets it
       const r = document.createRange();
       r.selectNodeContents(t.el);
       const cs = getComputedStyle(t.el);
       const box = r.getBoundingClientRect();
       const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2 || 16;
-      return Math.ceil(Math.max(box.height, line) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom));
+      const h = Math.ceil(Math.max(box.height, line) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom));
+      if (q.w > 0) st.width = was;
+      return h;
     }
     if (q.op === 'look') {
       // colours are 0x01RRGGBB, 0 for the page's own; text with no colour or size of its own
