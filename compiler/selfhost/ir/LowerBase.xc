@@ -7442,7 +7442,7 @@ class ClassInfo
                     body = true;
             selfWrapper = !body || (_curMethodFile != 0 && fd.file() != 0 && fd.file().equals(_curMethodFile));
             }
-        if (_curClass != 0 && _self != 0 && !selfWrapper && methodDeclFor(_curClass, n) != 0)
+        if (_curClass != 0 && _self != 0 && !selfWrapper && methodDeclFor(_curClass, n) != 0 && !inheritedLosesToFree(n))
             {
             Node* decl = methodDeclFor(_curClass, n);
             // A static method has no instance, so an instance method reached
@@ -11175,7 +11175,7 @@ class ClassInfo
         // A sibling method through the implicit self, when no free function
         // of the name returns several values (the reference's order).
         if ((d == 0 || !isMultiReturn(((Node*)d).op())) && _curClass != 0 && _self != 0
-            && methodDeclFor(_curClass, src) != 0)
+            && methodDeclFor(_curClass, src) != 0 && !inheritedLosesToFree(src))
             {
             _tupleWanted = true;
             _tupleParts = (Array*)0;
@@ -15775,6 +15775,31 @@ class ClassInfo
     // `print(i16)` became a `print(string)` and the argument was reinterpreted
     // as a pointer. So the mangled name is the answer, and the by-name walk is
     // only the fallback for a call the analyser left unstamped.
+    // In a class the compiler made from a function's code (a par block's,
+    // NF_PARBLOCK, or a block literal's, BlkImpl$n), a bare call naming a
+    // method the class only inherits means the free function of that name
+    // when there is one: the code was written outside any class. As sema's
+    // inheritedLosesToFree (#1359); the class's own methods still win.
+    bool inheritedLosesToFree(Node* call)
+        {
+        if (_curClass == 0 || call.name() == 0 || _funcGroups == (Map*)0 || _funcGroups.get((Hashable*)call.name()) == 0)
+            return false;
+        Node* cd = _curClass.decl();
+        if (cd == 0)
+            return false;
+        bool synth = cd.hasFlag((u32)NF_PARBLOCK)
+                     || (cd.name() != 0 && cd.name().hasPrefix(String.withCString("BlkImpl$")));
+        if (!synth)
+            return false;
+        Node* decl = methodDeclFor(_curClass, call);
+        if (decl == 0)
+            return false;
+        for (u32 k = (u32)0; k < cd.kidCount(); k = k + (u32)1)
+            if (cd.kid(k) == decl)
+                return false;
+        return true;
+        }
+
     Node* methodDeclFor(ClassInfo* ci, Node* call)
         {
         String* mangled = call.sym();

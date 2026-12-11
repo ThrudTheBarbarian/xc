@@ -8514,6 +8514,8 @@ class Sema
             // itself, and captures the call straight back into the class.
             if (m != 0 && wrapsFree(n.name()))
                 m = (Node*)0;
+            if (m != 0 && inheritedLosesToFree(mOwner, n.name()))
+                m = (Node*)0;
             if (m != 0)
                 {
                 // A single candidate is taken without scoring, so its count
@@ -11087,13 +11089,35 @@ class Sema
         if (wrapsFree(name))
             return false;
         for (Node* c = _curClass; c != 0; c = parentOf(c))
+            {
+            if (inheritedLosesToFree(c, name))
+                break;
             for (u32 k = (u32)0; k < c.kidCount(); k = k + (u32)1)
                 {
                 Node* m = c.kid(k);
                 if (m.kind() == (u16)nkMethodDecl && m.name() != 0 && m.name().equals(name))
                     return true;
                 }
+            }
         return false;
+        }
+
+    // A class the compiler made from a function's code: a par block's
+    // (ParImpl$n, NF_PARBLOCK) or a block literal's (BlkImpl$n). Its body is
+    // the code of the function it was written in.
+    bool synthBody(Node* c)
+        {
+        return c != 0 && (c.hasFlag((u32)NF_PARBLOCK) || (c.name() != 0 && c.name().hasPrefix(String.withCString("BlkImpl$"))));
+        }
+
+    // In such a class, a bare call reaches the free function of its name
+    // before a method the class only inherits (ParChunk's, a block base's,
+    // Object's `hash`): the code was written outside any class, where the
+    // name meant the free function (#1359). The class's own methods still
+    // come first.
+    bool inheritedLosesToFree(Node* owner, String* name)
+        {
+        return owner != _curClass && synthBody(_curClass) && name != 0 && _functions.get((Hashable*)name) != 0;
         }
 
     // The arguments a call supplies. A method call's first child is its

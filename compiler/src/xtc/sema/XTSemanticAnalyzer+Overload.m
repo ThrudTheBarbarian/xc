@@ -658,10 +658,22 @@ static NSHashTable* gDualLength;
                 return NO;
             }
         }
-    for (XTClassDeclNode* c = self.currentClassNode; c != nil; c = c.parentClass)
+    // A class made from a function's code (a par block's, ParImpl$n, or a
+    // block literal's, BlkImpl$n): its body was written outside any class,
+    // so a name the class only inherits (ParChunk's, a block base's,
+    // Object's `hash`) does not shadow a free function of that name. The
+    // class's own methods still do. As the port (#1359).
+    XTClassDeclNode* here = self.currentClassNode;
+    BOOL synth = here && (here.isParBlock || [here.className hasPrefix:@"BlkImpl$"]);
+    BOOL freeExists = synth && [[self currentScope] lookupFunctionCandidates:name].count > 0;
+    for (XTClassDeclNode* c = here; c != nil; c = c.parentClass)
+        {
+        if (freeExists && c != here)
+            break;
         for (XTMethodDeclNode* m in c.methods)
             if ([m.methodName isEqualToString:name])
                 return YES;
+        }
     return NO;
     }
 
