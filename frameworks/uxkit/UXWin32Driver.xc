@@ -31,6 +31,7 @@
 #import "UXGeometry.xc"
 #import "UXEvent.xc"
 #import "UXLibc.xc"
+#import "UXWin32Acc.xc" // accessibility: MSAA annotations, the client object, UIA announcements
 #import "UXPDF.xc"   // UXPrint.viewToPDF: the toolkit writes the PDF (no printer needed)
 #import "UXPrint.xc" // a print job reports its end
 
@@ -2102,8 +2103,31 @@ void w32SearchChanged(pointer edit)
     free((pointer)u);
     }
 
+// Accessibility: where a window's content is scrolled to, for the elements' screen frames.
+void w32AccOrigin(i32 handle, i32* dx, i32* dy)
+    {
+    dx[0] = handle > (i32)0 && handle < (i32)64 ? gW32ScrollX[handle] : (i32)0;
+    dy[0] = handle > (i32)0 && handle < (i32)64 ? gW32ScrollY[handle] : (i32)0;
+    }
 pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
     {
+    // WM_GETOBJECT: a screen reader asks for the window's client object -- one with the drawn views
+    // as its elements, once the window has had an accessibility pass
+    if (msg == (u32)$003D)
+        {
+        for (i32 ah = (i32)1; ah < (i32)64; ah = ah + (i32)1)
+            {
+            if (gW32Hwnds[ah] == hwnd)
+                {
+                pointer acc = wa_getObject(ah, hwnd, wp, lp);
+                if (acc != (pointer)0)
+                    {
+                    return acc;
+                    }
+                break;
+                }
+            }
+        }
     // WM_PRINTCLIENT (anything printing the window into a DC): the same paint, into that DC
     if (msg == (u32)$0318)
         {
@@ -5811,6 +5835,51 @@ class UXWin32Driver : Object<UXViewDriver>
         {
         }
     // the neutral layer lays Win32 out
+    // Accessibility: a native control's window takes its item's words and role as annotations (hidden
+    // ones are annotated invisible); anything drawn becomes an element of the window's client object.
+    void accSync(i32 handle, pointer items)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || gW32Hwnds[handle] == (pointer)0)
+            {
+            return;
+            }
+        Array* a = (Array*)items;
+        W32Tree* t = (W32Tree*)gW32TreeOf[handle];
+        wa_setOrigin((pointer)&w32AccOrigin);
+        wa_begin(handle, gW32Hwnds[handle]);
+        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+            {
+            UXAccItem* it = (UXAccItem*)a.get(i);
+            pointer c = t != (W32Tree*)0 && it.node >= (i32)0 && it.node < t.count ? t.nodes[it.node].ctrl : (pointer)0;
+            if (c != (pointer)0)
+                {
+                wa_control(c, it.hidden, it.role, it.label, it.hint, it.value, it.roleDescription);
+                }
+            else if (!it.hidden)
+                {
+                wa_element(handle, it.x, it.y, it.w, it.h, it.role, it.label != (u8*)0 ? it.label : it.text, it.hint, it.value,
+                           it.roleDescription);
+                }
+            }
+        wa_end(handle);
+        }
+    void accAnnounce(i32 handle, u8* text)
+        {
+        i32 h = handle;
+        if (h <= (i32)0 || h >= (i32)64 || gW32Hwnds[h] == (pointer)0) // 0: the window in front
+            {
+            pointer fg = GetForegroundWindow();
+            h = (i32)0;
+            for (i32 k = (i32)1; k < (i32)64; k = k + (i32)1)
+                {
+                if (gW32Hwnds[k] != (pointer)0 && (h == (i32)0 || gW32Hwnds[k] == fg))
+                    {
+                    h = k;
+                    }
+                }
+            }
+        wa_announce(h, h > (i32)0 ? gW32Hwnds[h] : (pointer)0, text);
+        }
     bool driverAutoresizes(void)
         {
         return false;
