@@ -9,12 +9,16 @@
 #import "UXApplication.xc"
 #import "UXWindow.xc"
 #import "UXDocView.xc"
+#import "UXDocPrint.xc"
+#import "Files.xc"
 void ux_ak_set_capture(i32 on);
 extern void ux_ak_test_textview_type(i32 handle, i32 node, u8* text);
 extern void ux_ak_test_runloop();
 extern i32 ux_ak_test_textview_editable(i32 handle, i32 node);
 extern void ux_ak_test_textview_command(i32 handle, i32 node, u8* sel);
 extern i32 ux_ak_test_focus_node(i32 handle);
+extern i32 ux_ak_test_pdf_text(u8* path, u8* out, i32 cap);
+u8* getenv(u8* name);
 extern i32 ux_ak_test_textview_menu_undo(i32 handle, i32 node, i32 redo);
 
 i32 gFails = 0;
@@ -353,5 +357,23 @@ void main(void)
     ck((i32)hv.frame().h == (i32)200 && (i32)dv.viewOfBlock((u32)2).frame().y == hy + (i32)80 && (i32)dv.frame().h == hdoc + (i32)80 && dv.doc().blockAt((u32)1).part.height == (i32)200,
        "...its box takes it, the text after it moves down, the document grows");
     ck(!UXDocView.partWantsHeight(new UXView(), (i32)50), "...and a view in no document is told no");
+    // printing a document: its text, each part as its picture (made from its view first), to a PDF
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Print me</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>The end</p>",
+                             (UXHTMLViewDelegate*)new Store()), false);
+    win.tree.finalise();
+    win.displayAll();
+    u8* pdir = getenv((u8*)"UX_PRINT_DIR");
+    u8* ppath = UXStr.append(pdir != (u8*)0 ? pdir : (u8*)"/tmp", (u8*)"/uxdocprint.pdf");
+    bool printed = UXDocPrint.toPDF(dv.doc(), ppath);
+    u8 ptext[2048];
+    i32 ppages = ux_ak_test_pdf_text(ppath, &ptext[0], (i32)2048);
+    Stdio.printf("  (printed %d: %d page(s), text: %s)\n", printed ? (i32)1 : (i32)0, ppages, &ptext[0]);
+    ck(printed && ppages >= (i32)1 && has(&ptext[0], (u8*)"Print me") && has(&ptext[0], (u8*)"The end"), "a document prints to a PDF, with its text");
+    UXDocPart* pp = dv.doc().blockAt((u32)1).part;
+    UXImage* ppic = pp.preview != (Data*)0 ? UXPng.decode(pp.preview.bytes(), (i32)pp.preview.length()) : (UXImage*)0;
+    ck(ppic != (UXImage*)0 && (ppic.px[(ppic.h / (i32)2) * ppic.w + ppic.w / (i32)2] & (u32)$FFFFFF) == (u32)$FF8000,
+       "...the part's picture made from its live view before printing (its kind draws orange)");
+    ck(gUXDocPrintRes != (UXDocResources*)0 && gUXDocPrintRes.htmlViewResource((UXHTMLView*)0, (u8*)"cid:n1.pic@x") != (UXHTMLResource*)0,
+       "...and served to the print job from the document's own parts");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }
