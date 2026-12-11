@@ -53,19 +53,32 @@ i32 main(void)
     }
 XC
 for mode in -fbounds-check -fbounds-check=light; do
+    # Each mode builds to its own names: on macOS a binary rewritten in place at
+    # the path that just ran can be killed on its next launch (SIGKILL, no
+    # output), which read as a check that lost its report.
+    m=${mode#-fbounds-check}; m=${m#=}; m=${m:-full}
     progs=forged0
     [ "$mode" = -fbounds-check ] && progs="forged0 forged1"
     for p in $progs; do
-        if "$XCC" -q -H . $mode -o "$W/$p" "$W/$p.xc" > "$W/b" 2>&1; then
-            out=$("$W/$p" 2>&1)
+        if "$XCC" -q -H . $mode -o "$W/$p-$m" "$W/$p.xc" > "$W/b" 2>&1; then
+            out=$("$W/$p-$m" 2>&1)
             [ "$out" = 3 ] || { echo "FAIL bounds-forged $mode $p: an in-range read from a stack array stopped the program:"; echo "$out" | head -4; fail=1; }
         else
             echo "FAIL bounds-forged $mode $p: does not build"; head -3 "$W/b"; fail=1
         fi
     done
-    if "$XCC" -q -H . $mode -o "$W/real" "$W/real.xc" > "$W/b" 2>&1; then
-        "$W/real" > "$W/o" 2>&1 && { echo "FAIL bounds-forged $mode: reading b[4] of a 4-element block did not stop"; fail=1; }
-        grep -q 'out-of-bounds\|bounds' "$W/o" || { echo "FAIL bounds-forged $mode: no bounds report for b[4]"; head -3 "$W/o"; fail=1; }
+    if "$XCC" -q -H . $mode -o "$W/real-$m" "$W/real.xc" > "$W/b" 2>&1; then
+        # A failed check writes its report straight to stderr and exits with
+        # 134, so any other status means the program died before the check:
+        # say which, with what it printed.
+        "$W/real-$m" > "$W/o" 2>&1; rc=$?
+        if [ $rc -eq 0 ]; then
+            echo "FAIL bounds-forged $mode: reading b[4] of a 4-element block did not stop"; fail=1
+        elif [ $rc -ne 134 ]; then
+            echo "FAIL bounds-forged $mode: reading b[4] ended with status $rc, not the check's 134:"; head -3 "$W/o"; fail=1
+        elif ! grep -q 'out-of-bounds\|bounds' "$W/o"; then
+            echo "FAIL bounds-forged $mode: status 134 but no bounds report for b[4]:"; head -3 "$W/o"; fail=1
+        fi
     else
         echo "FAIL bounds-forged $mode: the heap case does not build"; fail=1
     fi
