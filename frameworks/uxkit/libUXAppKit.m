@@ -7537,14 +7537,21 @@ void ux_ak_textview_set_editable(int handle, int node, int on)
         [tv setSelectable:YES];
         }
     }
-int ux_ak_textview_content_height(int handle, int node)
+int ux_ak_textview_content_height(int handle, int node, int width)
     {
     NSTextView* tv = ak_tv(handle, node);
     if (!tv || ![tv layoutManager] || ![tv textContainer])
         return 0;
-    NSScrollView* sv = [tv enclosingScrollView]; // the width it has now, not after the next run-loop turn
-    if (sv && fabs([tv frame].size.width - [sv contentSize].width) > 0.5)
-        [tv setFrameSize:NSMakeSize([sv contentSize].width, [tv frame].size.height)];
+    /* at the width asked for: the text view's own width is the scroll view's content width, the frame
+     * less any scroller and border, which is the asked width less what the scroll view takes now */
+    NSScrollView* sv = [tv enclosingScrollView];
+    CGFloat w = width > 0 ? (CGFloat)width : [tv frame].size.width;
+    if (sv)
+        w -= [sv frame].size.width - [sv contentSize].width;
+    if (w < 1)
+        w = 1;
+    if (fabs([tv frame].size.width - w) > 0.5)
+        [tv setFrameSize:NSMakeSize(w, [tv frame].size.height)];
     [[tv layoutManager] ensureLayoutForTextContainer:[tv textContainer]];
     NSRect used = [[tv layoutManager] usedRectForTextContainer:[tv textContainer]];
     return (int)ceil(used.size.height + [tv textContainerInset].height * 2);

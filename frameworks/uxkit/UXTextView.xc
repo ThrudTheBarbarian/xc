@@ -480,17 +480,18 @@ class UXTextView : UXView
                 }
             }
         }
-    // The height its text takes at its present width, in points, insets included: a document that lays
+    // The height its text takes at its present width (its frame's, even before the platform has it), in
+    // points, insets included: a document that lays
     // text views out one after another sizes each to this, so the document scrolls rather than each view.
     // The native view's own layout where the backend has one; else the drawn layout's lines.
     i32 contentHeight(void)
         {
-        callback f i32(i32 handle, i32 node) = &gDriver.textViewContentHeight;
+        callback f i32(i32 handle, i32 node, i32 width) = &gDriver.textViewContentHeight;
         if (f)
             {
             if (self.isNative())
                 {
-                return f(nativeWin, nativeNode);
+                return f(nativeWin, nativeNode, (i32)self.frame().w); // its width now, pushed or not
                 }
             }
         Array<Range>* lines = self.drawnLines();
