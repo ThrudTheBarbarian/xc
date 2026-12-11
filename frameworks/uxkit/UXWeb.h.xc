@@ -69,7 +69,7 @@ extern i32 ux_tv_set_look(i32 win, i32 node, i32 bg, i32 ink, i32 caret, i32 sel
 extern i32 ux_tv_set_sensitive(i32 win, i32 node, i32 on);
 // Read-only (still selectable), and the height its text takes at its width (UXTextView.setEditable, contentHeight).
 extern i32 ux_tv_set_editable(i32 win, i32 node, i32 on);
-extern i32 ux_tv_content_height(i32 win, i32 node);
+extern i32 ux_tv_content_height(i32 win, i32 node, i32 width);
 // The HTML view (UXHTMLView) as a sandboxed <iframe> on the page: ux_web_page.js.  The page's cid:
 // parts are staged with ux_html_part before ux_html_load; a link the user clicks comes back through
 // the ring (type 24) and its address with ux_html_link.

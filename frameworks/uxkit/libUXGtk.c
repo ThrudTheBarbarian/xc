@@ -5117,11 +5117,29 @@ void ux_gtk_textview_set_editable(int handle, int node, int on)
     gtk_text_view_set_editable(tv, on != 0);
     gtk_text_view_set_cursor_visible(tv, on != 0);
     }
-int ux_gtk_textview_content_height(int handle, int node)
+int ux_gtk_textview_content_height(int handle, int node, int width)
     {
     GtkTextView* tv = tv_at(handle, node);
     if (!tv)
         return 0;
+    /* at the width asked for, which GTK applies only on its next frame: the text view's own width is
+     * the asked one less what its scrolled window takes around it now */
+    GtkWidget* sw = gtk_widget_get_ancestor(GTK_WIDGET(tv), GTK_TYPE_SCROLLED_WINDOW);
+    int w = width > 0 ? width : gtk_widget_get_width(GTK_WIDGET(tv));
+    if (sw && width > 0)
+        w -= gtk_widget_get_width(sw) - gtk_widget_get_width(GTK_WIDGET(tv));
+    if (w < 1)
+        w = 1;
+    /* GtkTextView's measure answers from its present layout whatever width it is given, so the view
+     * is given the width at once (the frame's own allocation, next, is the same width) and its
+     * layout's end read: the last line's y range, and the margins */
+    GtkAllocation al;
+    gtk_widget_get_allocation(GTK_WIDGET(tv), &al);
+    if (al.width != w && gtk_widget_get_realized(GTK_WIDGET(tv)))
+        {
+        al.width = w;
+        gtk_widget_size_allocate(GTK_WIDGET(tv), &al, -1);
+        }
     GtkTextIter end;
     gtk_text_buffer_get_end_iter(gtk_text_view_get_buffer(tv), &end);
     int y = 0, h = 0;
