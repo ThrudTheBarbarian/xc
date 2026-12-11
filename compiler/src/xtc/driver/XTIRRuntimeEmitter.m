@@ -28,6 +28,67 @@ static BOOL sQuitLoop = NO;
 // generic/, ...), not to the home above it — the two are the same thing in a
 // source tree and different in an install, which is the whole reason the
 // support root is resolved once and passed in.
+// Whether the module calls the class-array banks' allocator (#636, ca.asm).
+static BOOL usesClassArrayBanks(XTIRModule* mod)
+{
+    for (XTIRSymbol* sym in mod.symbols)
+        if (sym.kind == XTIRSymbolKindRuntimeHelper && [sym.name hasPrefix:@"_xtc_alloc_classarray"])
+            return YES;
+    return NO;
+}
+
+// The class-array banks' hooks in heap.asm, retain.asm and weak.asm (#636,
+// ca.asm): their code in a program that takes `&arr[i]` of a heap array of
+// instances, otherwise nothing at all, lines and all. As the port's
+// Runtime6502.caHooks.
+static NSString* caHooks(NSString* src, XTIRModule* mod)
+{
+    BOOL on = usesClassArrayBanks(mod);
+    NSString* kind = on ? @"    LDY _heap_bank_cur             ; the bank's kind (#636)\n"
+                          @"    LDA _ca_bank,Y\n"
+                          @"    CMP _heap_want_ca\n"
+                          @"    BEQ _hak_ok\n"
+                          @"    SEC                            ; the other kind: only if empty\n"
+                          @"    LDA _hp_win_end_lo\n"
+                          @"    SBC _hp_win_lo_lo\n"
+                          @"    STA _ca_t\n"
+                          @"    LDA _hp_win_end_hi\n"
+                          @"    SBC _hp_win_lo_hi\n"
+                          @"    ORA #$80\n"
+                          @"    LDY #$01\n"
+                          @"    CMP ({{zp.hp}}),Y\n"
+                          @"    BNE _hak_skip\n"
+                          @"    DEY\n"
+                          @"    LDA _ca_t\n"
+                          @"    CMP ({{zp.hp}}),Y\n"
+                          @"    BNE _hak_skip\n"
+                          @"    LDY _heap_bank_cur\n"
+                          @"    LDA _heap_want_ca\n"
+                          @"    STA _ca_bank,Y\n"
+                          @"    JMP _hak_ok\n"
+                          @"_hak_skip:\n"
+                          @"    JMP _ha_next_bank\n"
+                          @"_hak_ok:\n"
+                       : @"";
+    NSString* clear = on ? @"    LDA #$00                       ; the request and the cache (#636)\n    STA _heap_want_ca\n    STA _ca_e\n    STA _ca_e+5\n" : @"";
+    NSString* ownR = on ? @"    LDA _ca_bank,Y                 ; into a class array: its array (#636)\n    BEQ _orc_n\n    JSR _ca_owner\n    LDY _obj_bank\n_orc_n:\n" : @"";
+    NSString* ownD = on ? @"    LDA _ca_bank,Y                 ; into a class array: its array (#636)\n    BEQ _odc_n\n    JSR _ca_owner\n    LDY _obj_bank\n_odc_n:\n" : @"";
+    NSString* ownW = on ? @"    LDY _weak_obj_bank             ; an element: its array's chain (#636)\n"
+                          @"    LDA _ca_bank,Y\n"
+                          @"    BEQ _wrc_n\n"
+                          @"    LDA _weak_obj\n    STA _obj_ptr\n    LDA _weak_obj+1\n    STA _obj_ptr+1\n    STY _obj_bank\n"
+                          @"    JSR _ca_owner\n"
+                          @"    LDA _obj_ptr\n    STA _weak_obj\n    LDA _obj_ptr+1\n    STA _weak_obj+1\n"
+                          @"_wrc_n:\n"
+                       : @"";
+    src = [src stringByReplacingOccurrencesOfString:@"    {{heap.caKind}}\n" withString:kind];
+    src = [src stringByReplacingOccurrencesOfString:@"    {{heap.caClear}}\n" withString:clear];
+    src = [src stringByReplacingOccurrencesOfString:@"    {{heap.caOwnerR}}\n" withString:ownR];
+    src = [src stringByReplacingOccurrencesOfString:@"    {{heap.caOwnerD}}\n" withString:ownD];
+    src = [src stringByReplacingOccurrencesOfString:@"    {{weak.caOwner}}\n" withString:ownW];
+    return src;
+}
+
 + (NSString*)readTemplateAtPath:(NSString*)relPath
     {
     NSFileManager* fm = [NSFileManager defaultManager];
@@ -155,6 +216,9 @@ static BOOL sQuitLoop = NO;
     // A primitive or struct array carries a zero descriptor too, so releasing
     // one through __xtc_release frees it without dispatching anything.
     BOOL usesAlloc = NO;
+    // An array of instances in a program that takes `&arr[i]` comes from the
+    // class-array banks (#636, ca.asm). As the port.
+    BOOL usesCa = usesClassArrayBanks(mod);
     BOOL needNoDesc = NO;
     NSMutableString* stubs = [NSMutableString string];
     for (XTIRSymbol* sym in mod.symbols)
@@ -212,7 +276,9 @@ static BOOL sQuitLoop = NO;
             }
         }
     [out appendString:stubs];
-    if (usesAlloc)
+    if (usesCa)
+        [out appendString:@"__xtc_alloc_classarray:\n    LDA #$01\n    STA _heap_want_ca\n"];
+    if (usesAlloc || usesCa)
         {
         [out appendString:@"__xtc_alloc:\n"
                           @"    LDA +9,SP\n"
@@ -234,7 +300,7 @@ static BOOL sQuitLoop = NO;
                           @"    STY _xa_args+1\n"
                           @"    STY _xa_args+2\n"];
         }
-    if (usesAlloc || stubs.length)
+    if (usesAlloc || usesCa || stubs.length)
         {
         // size = count * stride + 7, by shift-and-add (the count in $90/$91 is
         // the multiplier, the stride in _tmp the multiplicand, the sum in $98).
@@ -387,7 +453,10 @@ static BOOL sQuitLoop = NO;
     BOOL (^refs)(NSString*) = ^BOOL(NSString* s) {
       return [generatedAsm rangeOfString:s].location != NSNotFound;
     };
-    BOOL usesARC = refs(@"JSR __xtc_retain") || refs(@"JSR __xtc_release") || refs(@"JSR __xtc_dealloc") || refs(@"JSR _obj_");
+    // The class-array banks (#636) stand on retain.asm's _obj_ptr/_obj_bank
+    // and its hooks. As the port.
+    BOOL usesARC = refs(@"JSR __xtc_retain") || refs(@"JSR __xtc_release") || refs(@"JSR __xtc_dealloc") || refs(@"JSR _obj_")
+                   || usesClassArrayBanks(mod);
     BOOL hasNewSymbol = NO;
     for (XTIRSymbol* s in mod.symbols)
         if (s.kind == XTIRSymbolKindRuntimeHelper && [s.name hasPrefix:@"_xtc_new_"])
@@ -433,7 +502,7 @@ static BOOL sQuitLoop = NO;
         }
     if (usesHeap)
         {
-        NSString* heapSrc = [self readTemplateAtPath:@"xt6502/asm/heap/heap.asm"];
+        NSString* heapSrc = caHooks([self readTemplateAtPath:@"xt6502/asm/heap/heap.asm"], mod);
         heapSrc = [heapSrc stringByReplacingOccurrencesOfString:@"{{zp.hp}}"
                                                      withString:[NSString stringWithFormat:@"$%02X", zpHp]];
         heapSrc = [heapSrc stringByReplacingOccurrencesOfString:@"{{zp.tmp}}"
@@ -452,8 +521,17 @@ static BOOL sQuitLoop = NO;
                                                                              : @"; (driver: no weak side-table)"];
         retainSrc = [retainSrc stringByReplacingOccurrencesOfString:@"{{heap.objBankStash}}"
                                                          withString:@"STY _obj_bank"];
+        retainSrc = caHooks(retainSrc, mod);
         [out appendString:retainSrc];
         [out appendString:@"\n"];
+        if (usesClassArrayBanks(mod))
+            {
+            NSString* caSrc = [self readTemplateAtPath:@"xt6502/asm/heap/ca.asm"];
+            caSrc = [caSrc stringByReplacingOccurrencesOfString:@"{{zp.tmp}}"
+                                                     withString:[NSString stringWithFormat:@"$%02X", zpTmp]];
+            [out appendString:caSrc];
+            [out appendString:@"\n"];
+            }
         }
 
         // ── NaN-aware float compare, linked only when referenced ─────────
@@ -658,6 +736,7 @@ static BOOL sQuitLoop = NO;
         NSString* weakSrc = [self readTemplateAtPath:@"xt6502/asm/weak/weak.asm"];
         weakSrc = [weakSrc stringByReplacingOccurrencesOfString:@"{{zp.tmp}}"
                                                      withString:[NSString stringWithFormat:@"$%02X", zpTmp]];
+        weakSrc = caHooks(weakSrc, mod);
         [out appendString:weakSrc];
         [out appendString:
                  @"__xtc_weak_register:\n"

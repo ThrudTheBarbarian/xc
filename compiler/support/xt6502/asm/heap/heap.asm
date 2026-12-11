@@ -289,6 +289,7 @@ _ha_bank_loop:
     STA {{zp.hp}}
     LDA _hp_win_lo_hi
     STA {{zp.hp}}+1
+    {{heap.caKind}}
 
 _ha_loop:
     ; Bounds check: walker >= window end → exhausted this bank.
@@ -407,6 +408,7 @@ _ha_ret:
     LDA {{zp.hp}}+1
     ADC #$00
     STA _heap_ret_hi
+    {{heap.caClear}}
     ; Restore the caller's bank so the allocator is transparent to
     ; whichever bank state the caller was running under. The
     ; allocated payload's bank id is returned in Y so the caller
@@ -445,6 +447,7 @@ _ha_next_bank:
 _ha_oom:
     ; Every bank exhausted. Restore the caller's bank before
     ; returning A=X=Y=0.
+    {{heap.caClear}}
     JSR _heap_restore_caller_bank
     LDA #$00
     TAX

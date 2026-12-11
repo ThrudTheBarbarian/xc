@@ -256,6 +256,7 @@ _weak_register:
     LDA _weak_obj
     ORA _weak_obj+1
     BEQ _wr_done                   ; null object → nothing to track
+    {{weak.caOwner}}
 
     ; An instance held inside another (#636) has no weak head of its own:
     ; its 8 bytes before it are a forward header (the u16 distance back to

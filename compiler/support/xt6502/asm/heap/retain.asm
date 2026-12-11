@@ -46,6 +46,7 @@ _obj_retain:
     ORA _obj_ptr+1
     BEQ _or_done                   ; null → no bank change needed
     STY _obj_bank
+    {{heap.caOwnerR}}
 
     TYA
     JSR _heap_select_bank          ; switch to object's bank
@@ -162,6 +163,7 @@ _obj_decref:
     {{heap.objBankStash}}          ; save bank (banked) or zero it (flat)
     ORA _obj_ptr+1
     BEQ _od_restore_cc             ; null → carry clear, no action
+    {{heap.caOwnerD}}
 
     TYA
     JSR _heap_select_bank          ; switch to object's bank

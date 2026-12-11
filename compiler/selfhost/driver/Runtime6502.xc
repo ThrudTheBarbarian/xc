@@ -196,6 +196,58 @@ class Runtime6502
     // `quitLoop` is `-Q loop`: the startup's `RTS` back to the loader, after
     // `JSR _xt_main`, becomes a jump to itself, so the machine spins once main
     // returns. `-Q rts`, the default, leaves the harness as it is.
+    // The class-array banks' hooks in heap.asm, retain.asm and weak.asm
+    // (#636, ca.asm): their code in a program that takes `&arr[i]` of a heap
+    // array of instances, and otherwise nothing at all, lines and all, so
+    // every other program's runtime is as it was.
+    static String* caHooks(String* src, IRModule* mod)
+    {
+        bool on = moduleHasRuntimeSymbolPrefixed(mod, "_xtc_alloc_classarray");
+        String* kind = String.withCString(on ?
+            "    LDY _heap_bank_cur             ; the bank's kind (#636)\n"
+            "    LDA _ca_bank,Y\n"
+            "    CMP _heap_want_ca\n"
+            "    BEQ _hak_ok\n"
+            "    SEC                            ; the other kind: only if empty\n"
+            "    LDA _hp_win_end_lo\n"
+            "    SBC _hp_win_lo_lo\n"
+            "    STA _ca_t\n"
+            "    LDA _hp_win_end_hi\n"
+            "    SBC _hp_win_lo_hi\n"
+            "    ORA #$80\n"
+            "    LDY #$01\n"
+            "    CMP ({{zp.hp}}),Y\n"
+            "    BNE _hak_skip\n"
+            "    DEY\n"
+            "    LDA _ca_t\n"
+            "    CMP ({{zp.hp}}),Y\n"
+            "    BNE _hak_skip\n"
+            "    LDY _heap_bank_cur\n"
+            "    LDA _heap_want_ca\n"
+            "    STA _ca_bank,Y\n"
+            "    JMP _hak_ok\n"
+            "_hak_skip:\n"
+            "    JMP _ha_next_bank\n"
+            "_hak_ok:\n" : "");
+        String* clear = String.withCString(on ? "    LDA #$00                       ; the request and the cache (#636)\n    STA _heap_want_ca\n    STA _ca_e\n    STA _ca_e+5\n" : "");
+        String* ownR = String.withCString(on ? "    LDA _ca_bank,Y                 ; into a class array: its array (#636)\n    BEQ _orc_n\n    JSR _ca_owner\n    LDY _obj_bank\n_orc_n:\n" : "");
+        String* ownD = String.withCString(on ? "    LDA _ca_bank,Y                 ; into a class array: its array (#636)\n    BEQ _odc_n\n    JSR _ca_owner\n    LDY _obj_bank\n_odc_n:\n" : "");
+        String* ownW = String.withCString(on ?
+            "    LDY _weak_obj_bank             ; an element: its array's chain (#636)\n"
+            "    LDA _ca_bank,Y\n"
+            "    BEQ _wrc_n\n"
+            "    LDA _weak_obj\n    STA _obj_ptr\n    LDA _weak_obj+1\n    STA _obj_ptr+1\n    STY _obj_bank\n"
+            "    JSR _ca_owner\n"
+            "    LDA _obj_ptr\n    STA _weak_obj\n    LDA _obj_ptr+1\n    STA _weak_obj+1\n"
+            "_wrc_n:\n" : "");
+        src = src.replacing(String.withCString("    {{heap.caKind}}\n"), kind);
+        src = src.replacing(String.withCString("    {{heap.caClear}}\n"), clear);
+        src = src.replacing(String.withCString("    {{heap.caOwnerR}}\n"), ownR);
+        src = src.replacing(String.withCString("    {{heap.caOwnerD}}\n"), ownD);
+        src = src.replacing(String.withCString("    {{weak.caOwner}}\n"), ownW);
+        return src;
+    }
+
     static String* wrapQuit(String* generatedAsm, IRModule* mod, Layout* layout,
                             String* root, String* harnessRel, bool quitLoop)
     {
@@ -252,6 +304,10 @@ class Runtime6502
         // A primitive or struct array carries a zero descriptor too, so
         // releasing one through __xtc_release frees it without dispatching.
         bool usesAlloc = false;
+        // An array of instances in a program that takes `&arr[i]` comes from
+        // the class-array banks (#636, ca.asm): its allocator asks heap.asm
+        // for one, then is __xtc_alloc's.
+        bool usesCa = moduleHasRuntimeSymbolPrefixed(mod, "_xtc_alloc_classarray");
         bool needNoDesc = false;
         String* stubs = String.withCString("");
         for (u32 i = (u32)0; i < mod.syms().count(); i = i + (u32)1) {
@@ -283,7 +339,9 @@ class Runtime6502
             }
         }
         out.append(stubs);
-        if (usesAlloc) {
+        if (usesCa)
+            out.appendCString("__xtc_alloc_classarray:\n    LDA #$01\n    STA _heap_want_ca\n");
+        if (usesAlloc || usesCa) {
             out.appendCString(
                 "__xtc_alloc:\n"
                 "    LDA +9,SP\n    STA _xa_args\n"
@@ -297,7 +355,7 @@ class Runtime6502
             out.appendCString(
                 "__xa_nodesc:\n"
                 "    LDY #$00\n    STY _xa_args\n    STY _xa_args+1\n    STY _xa_args+2\n");
-        if (usesAlloc || stubs.byteLength() != (u32)0) {
+        if (usesAlloc || usesCa || stubs.byteLength() != (u32)0) {
             // size = count * stride + 7, by shift-and-add (the count in
             // $90/$91 is the multiplier, the stride in _tmp the multiplicand,
             // the sum in $98).
@@ -398,7 +456,10 @@ class Runtime6502
         bool usesARC = contains(generatedAsm, "JSR __xtc_retain")
                     || contains(generatedAsm, "JSR __xtc_release")
                     || contains(generatedAsm, "JSR __xtc_dealloc")
-                    || contains(generatedAsm, "JSR _obj_");
+                    || contains(generatedAsm, "JSR _obj_")
+                    // The class-array banks (#636) stand on retain.asm's
+                    // _obj_ptr/_obj_bank and its hooks.
+                    || moduleHasRuntimeSymbolPrefixed(mod, "_xtc_alloc_classarray");
         bool hasNewSymbol = moduleHasRuntimeSymbolPrefixed(mod, "_xtc_new_");
         bool usesHeap = usesARC || hasNewSymbol
                      || contains(generatedAsm, "JSR _heap_alloc")
@@ -428,6 +489,7 @@ class Runtime6502
         }
         if (usesHeap) {
             String* heapSrc = readTemplate(root, String.withCString("xt6502/asm/heap/heap.asm"));
+            heapSrc = Runtime6502.caHooks(heapSrc, mod);
             String* hpS = String.withCString("$"); hpS.append(hex2(zpHp));
             String* tmpS = String.withCString("$"); tmpS.append(hex2(zpTmp));
             heapSrc = heapSrc.replacing(String.withCString("{{zp.hp}}"), hpS);
@@ -445,8 +507,15 @@ class Runtime6502
                          : String.withCString("; (driver: no weak side-table)"));
             retainSrc = retainSrc.replacing(String.withCString("{{heap.objBankStash}}"),
                                             String.withCString("STY _obj_bank"));
+            retainSrc = Runtime6502.caHooks(retainSrc, mod);
             out.append(retainSrc);
             out.appendCString("\n");
+            if (moduleHasRuntimeSymbolPrefixed(mod, "_xtc_alloc_classarray")) {
+                String* caSrc = readTemplate(root, String.withCString("xt6502/asm/heap/ca.asm"));
+                caSrc = caSrc.replacing(String.withCString("{{zp.tmp}}"), tmpS);
+                out.append(caSrc);
+                out.appendCString("\n");
+            }
         }
 
         // ── the 64-bit pack, linked only when referenced ─────────────────
@@ -549,6 +618,7 @@ class Runtime6502
             String* weakSrc = readTemplate(root, String.withCString("xt6502/asm/weak/weak.asm"));
             String* tmpS = String.withCString("$"); tmpS.append(hex2(zpTmp));
             weakSrc = weakSrc.replacing(String.withCString("{{zp.tmp}}"), tmpS);
+            weakSrc = Runtime6502.caHooks(weakSrc, mod);
             out.append(weakSrc);
             out.appendCString(
                 "__xtc_weak_register:\n"
