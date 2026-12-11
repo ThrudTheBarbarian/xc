@@ -7005,6 +7005,53 @@ static BOOL ak_tv_do_command(__unsafe_unretained id self, SEL _cmd, __unsafe_unr
     int tag = ak_tv_tag(tv);
     return g_tv_edge(tag / 1000, tag % 1000, edge) ? YES : NO;
     }
+/* A text view whose undo is the toolkit's (a document's shared history): its undo manager -- the one the
+ * Edit menu and Command-Z reach through the first responder, and ask before enabling their items -- hands
+ * undo, redo and the two questions to the toolkit.  What the text view records in it (its typing, grouped
+ * and coalesced as it does in any undo manager) is kept to one level and never used: the toolkit records
+ * the typing itself.  The view's undo stays allowed: a text view that does not allow undo reports no undo
+ * manager, and the menu would never reach this one. */
+@interface AKToolkitUndo : NSUndoManager
+@property(assign, nonatomic) int handle;
+@property(assign, nonatomic) int node;
+@end
+@implementation AKToolkitUndo
+- (BOOL)canUndo
+    {
+    return g_tv_edge && g_tv_edge(self.handle, self.node, 9) ? YES : NO;
+    }
+- (BOOL)canRedo
+    {
+    return g_tv_edge && g_tv_edge(self.handle, self.node, 10) ? YES : NO;
+    }
+- (void)undo
+    {
+    if (g_tv_edge)
+        g_tv_edge(self.handle, self.node, 7);
+    }
+- (void)redo
+    {
+    if (g_tv_edge)
+        g_tv_edge(self.handle, self.node, 8);
+    }
+- (NSString*)undoMenuItemTitle
+    {
+    return @"Undo";
+    }
+- (NSString*)redoMenuItemTitle
+    {
+    return @"Redo";
+    }
+@end
+static AKToolkitUndo* g_tv_undo[UX_MAXW][UX_MAXN];
+static id ak_tv_undo_manager(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id tvObj)
+    {
+    int tag = ak_tv_tag((NSTextView*)tvObj);
+    int h = tag / 1000, n = tag % 1000;
+    if (h > 0 && h < UX_MAXW && n >= 0 && n < UX_MAXN && g_tv_undo[h][n])
+        return g_tv_undo[h][n];
+    return [[(NSTextView*)tvObj window] undoManager];
+    }
 static id ak_tv_delegate(void)
     {
     if (g_tv_delegate)
@@ -7013,6 +7060,7 @@ static id ak_tv_delegate(void)
     class_addMethod(c, sel_registerName("textDidChange:"), (IMP)ak_tv_did_change, "v@:@");
     class_addMethod(c, sel_registerName("textViewDidChangeSelection:"), (IMP)ak_tv_did_select, "v@:@");
     class_addMethod(c, sel_registerName("textView:doCommandBySelector:"), (IMP)ak_tv_do_command, "B@:@:");
+    class_addMethod(c, sel_registerName("undoManagerForTextView:"), (IMP)ak_tv_undo_manager, "@@:@");
     objc_registerClassPair(c);
     g_tv_delegate = [[c alloc] init];
     return g_tv_delegate;
@@ -7614,6 +7662,44 @@ void ux_ak_test_textview_command(int handle, int node, const char* sel)
     SEL s = sel_registerName(sel);
     if (![(id)[tv delegate] textView:tv doCommandBySelector:s])
         [tv doCommandBySelector:s];
+    }
+/* The native view's own undo on, or off with the toolkit's in its place (see AKToolkitUndo). */
+void ux_ak_textview_set_native_undo(int handle, int node, int on)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv || handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return;
+    if (on)
+        {
+        g_tv_undo[handle][node] = nil;
+        return;
+        }
+    if (!g_tv_undo[handle][node])
+        {
+        AKToolkitUndo* u = [[AKToolkitUndo alloc] init];
+        u.handle = handle;
+        u.node = node;
+        [u setLevelsOfUndo:1]; /* what the text view records here is never used: keep at most one level */
+        g_tv_undo[handle][node] = u;
+        }
+    [[[tv window] undoManager] removeAllActionsWithTarget:[tv textStorage]];
+    [tv setAllowsUndo:YES]; /* so it reports its undo manager, now the toolkit's */
+    }
+/* For tests: the Edit menu's Undo (redo: Redo) as AppKit sends it, to the first responder's undo manager,
+ * if that manager says it can.  1 if it could. */
+int ux_ak_test_textview_menu_undo(int handle, int node, int redo)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    NSUndoManager* um = tv ? [tv undoManager] : nil;
+    if (!um)
+        return 0;
+    if (redo ? ![um canRedo] : ![um canUndo])
+        return 0;
+    if (redo)
+        [um redo];
+    else
+        [um undo];
+    return 1;
     }
 /* For tests: whether the native view takes the user's edits. */
 int ux_ak_test_textview_editable(int handle, int node)

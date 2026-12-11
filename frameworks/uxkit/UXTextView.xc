@@ -54,6 +54,12 @@ protocol UXTextViewDelegate
 #define UX_TV_EDGE_RIGHT 4
 #define UX_TV_EDGE_BACKSPACE 5
 #define UX_TV_EDGE_DELETE 6
+// Not edges but commands the same report carries, from a view whose undo is the toolkit's
+// (setUndoManager): undo, redo, and the questions a menu asks before it enables them.
+#define UX_TV_EDGE_UNDO 7
+#define UX_TV_EDGE_REDO 8
+#define UX_TV_EDGE_CAN_UNDO 9
+#define UX_TV_EDGE_CAN_REDO 10
 
 class UXTextView : UXView
     {
@@ -63,6 +69,7 @@ class UXTextView : UXView
     i32 nativeWin; // the window and node of the native view, -1 until the backend makes it
     i32 nativeNode;
     UndoManager* undoer; // the model's own undo, used while there is no native view
+    bool sharedUndo;     // undoer is a document's, shared with its other views (setUndoManager)
     UXTextStyle* typing; // the style typing gets at an empty selection
     bool typingRun;      // the user's edits since the last other change are one undo step
     i32 caret;           // the drawn view's caret and the selection's anchor (the end that stays)
@@ -100,6 +107,7 @@ class UXTextView : UXView
         baseSize = (i32)0;
         baseMono = false;
         readOnly = false;
+        sharedUndo = false;
         }
 
     UXKind kind(void)
@@ -120,9 +128,39 @@ class UXTextView : UXView
         return nativeWin >= (i32)0;
         }
 
+    // Undo kept in um, shared with other views (a document's text blocks and its own changes, so one
+    // Undo takes back the latest of them, whichever it was): the native view's own undo is turned off,
+    // its typing is recorded here a run at a time, and its undo keys and menu come to the toolkit.
+    void setUndoManager(UndoManager* um)
+        {
+        undoer = um;
+        sharedUndo = true;
+        self.pushNativeUndo();
+        }
+    void pushNativeUndo(void)
+        {
+        callback f void(i32 handle, i32 node, i32 on) = &gDriver.textViewSetNativeUndo;
+        if (f)
+            {
+            if (self.isNative())
+                {
+                f(nativeWin, nativeNode, sharedUndo ? (i32)0 : (i32)1);
+                }
+            }
+        }
+    // A run of typing ends here: the next keystroke starts a new undo step (a document's change in
+    // between must not be folded into the run before it).
+    void endTypingRun(void)
+        {
+        typingRun = false;
+        }
     // Whether the native view keeps the undo (or this view does).
     bool nativeUndoes(void)
         {
+        if (sharedUndo)
+            {
+            return false;
+            }
         callback f i32(i32 handle, i32 node, i32 what) = &gDriver.textViewUndo;
         if (!f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
             {
@@ -139,7 +177,10 @@ class UXTextView : UXView
         model = as != (AttributedString*)0 ? as.copy() : AttributedString.withString(String.withCString((u8*)""));
         selStart = (i32)0;
         selLen = (i32)0;
-        undoer.removeAllActions();
+        if (!sharedUndo)
+            {
+            undoer.removeAllActions(); // a shared history is the document's: not this view's to clear
+            }
         if (self.isNative())
             {
             self.pushAll();
@@ -546,6 +587,7 @@ class UXTextView : UXView
         nativeNode = node;
         self.pushSensitive();
         self.pushEditable();
+        self.pushNativeUndo();
         self.pushLook();
         self.pushAll();
         self.pushSelection();
@@ -575,6 +617,26 @@ class UXTextView : UXView
     // The native view's caret tried to leave the text (UX_TV_EDGE_*): the delegate's to take.
     bool nativeEdge(i32 edge)
         {
+        if (edge >= (i32)UX_TV_EDGE_UNDO) // the undo commands of a view whose undo is the toolkit's
+            {
+            if (edge == (i32)UX_TV_EDGE_CAN_UNDO)
+                {
+                return self.canUndo();
+                }
+            if (edge == (i32)UX_TV_EDGE_CAN_REDO)
+                {
+                return self.canRedo();
+                }
+            if (edge == (i32)UX_TV_EDGE_UNDO)
+                {
+                self.undo();
+                }
+            else
+                {
+                self.redo();
+                }
+            return true;
+            }
         if (delegate != (UXTextViewDelegate*)0)
             {
             callback f bool(UXTextView * tv, i32 e) = &delegate.textViewEdge;
