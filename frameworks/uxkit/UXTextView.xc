@@ -39,6 +39,9 @@ protocol UXTextViewDelegate
     {
     optional void textDidChange(UXTextView * tv);
     optional void selectionDidChange(UXTextView * tv);
+    // The backend made its native view (at the window's display): its text now measures as the
+    // platform lays it out (contentHeight), which a document laying text views out waits for.
+    optional void textViewDidBecomeNative(UXTextView * tv);
     }
 
 class UXTextView : UXView
@@ -536,6 +539,14 @@ class UXTextView : UXView
         self.pushAll();
         self.pushSelection();
         self.pushTyping();
+        if (delegate != (UXTextViewDelegate*)0)
+            {
+            callback f void(UXTextView * tv) = &delegate.textViewDidBecomeNative;
+            if (f)
+                {
+                f(self);
+                }
+            }
         }
 
     // The user changed the text in the native view.

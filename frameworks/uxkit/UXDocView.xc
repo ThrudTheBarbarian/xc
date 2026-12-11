@@ -244,6 +244,11 @@ class UXDocView : UXView<UXTextViewDelegate>
         {
         self.noteFocus(tv);
         }
+    // A text block's native view was made: lay out again with the platform's measure of its text.
+    void textViewDidBecomeNative(UXTextView* tv)
+        {
+        self.relayout();
+        }
     void noteFocus(UXTextView* tv)
         {
         for (u32 i = (u32)0; i < blockViews.count(); i = i + (u32)1)

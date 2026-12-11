@@ -142,9 +142,7 @@ void main(void)
     UXDoc* doc = UXDoc.fromHTML(html, (UXHTMLViewDelegate*)new Store());
     dv.setDoc(doc, false);
     win.tree.finalise();
-    win.displayAll();
-    dv.relayout(); // the text views measure once they are native
-    win.displayAll();
+    win.displayAll(); // the text views become native and the view lays out again with their measure
     ck(doc.count() == (u32)7 && dv.blockViews.count() == (u32)7, "seven blocks: text, a part, text, a part, text, an image, text");
     i32 y = (i32)0;
     bool stacked = true;

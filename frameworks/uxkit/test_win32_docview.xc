@@ -1,0 +1,247 @@
+// test_win32_docview.xc — a document of rich text with live parts shown on Win32 (UXDocView,
+// run_win32_docview.sh): the reader lays text, a part its kind knows, a part no kind knows (its picture)
+// and an image one under another, each text block as tall as its text, the view as tall as them all,
+// and again narrower; the reader's text is read-only.  Composing, typing into a text block grows it
+// and the view, the app hears it, the document comes back with the typed text, and before sending a
+// part's picture is taken from the window.
+#import <Stdio.xc>
+#import "UXWin32Driver.xc"
+#import "UXWin32.h.xc"
+#import "UXApplication.xc"
+#import "UXWindow.xc"
+#import "UXDocView.xc"
+
+i32 gFails = 0;
+void ck(bool ok, u8* what)
+    {
+    Stdio.printf("  %s %s\n", ok ? (u8*)"ok  " : (u8*)"FAIL", what);
+    if (!ok)
+        {
+        gFails = gFails + 1;
+        }
+    }
+bool has(u8* s, u8* sub)
+    {
+    for (i32 i = (i32)0; s[i] != (u8)0; i = i + (i32)1)
+        {
+        i32 j = (i32)0;
+        while (sub[j] != (u8)0 && s[i + j] == sub[j])
+            {
+            j = j + (i32)1;
+            }
+        if (sub[j] == (u8)0)
+            {
+            return true;
+            }
+        }
+    return false;
+    }
+UXImage* swatch(i32 w, i32 h, u32 argb)
+    {
+    UXImage* im = UXImage.make(w, h);
+    for (i32 i = (i32)0; i < w * h; i = i + (i32)1)
+        {
+        im.px[i] = argb;
+        }
+    return im;
+    }
+class Store : Object<UXHTMLViewDelegate>
+    {
+    UXHTMLResource* htmlViewResource(UXHTMLView* v, u8* url)
+        {
+        UXHTMLResource* r = new UXHTMLResource();
+        r.mimeType = (u8*)"image/png";
+        if (has(url, (u8*)"cid:n1@x"))
+            {
+            r.bytes = Data.withBytes((u8*)"a note", (u32)6);
+            r.mimeType = (u8*)"application/vnd.e3.note";
+            }
+        else if (has(url, (u8*)"cid:u1@x"))
+            {
+            r.bytes = Data.withBytes((u8*)"??", (u32)2);
+            }
+        else if (has(url, (u8*)"cid:u1.pic@x"))
+            {
+            r.bytes = UXPngEncode.encode(swatch((i32)50, (i32)25, (u32)$FF00AA00));
+            }
+        else if (has(url, (u8*)"cid:img@x"))
+            {
+            r.bytes = UXPngEncode.encode(swatch((i32)100, (i32)50, (u32)$FF0000FF));
+            }
+        else
+            {
+            return (UXHTMLResource*)0;
+            }
+        return r;
+        }
+    }
+// a part kind drawn as a solid orange box
+class NoteView : UXView
+    {
+    void drawRect(UXGraphics* g, UXRect d)
+        {
+        g.fillRectRGB(self.bounds(), (i32)255, (i32)128, (i32)0);
+        }
+    }
+class NoteKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.e3.note";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Note";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        return new NoteView();
+        }
+    }
+class Hears : Object<UXDocViewDelegate>
+    {
+    i32 changes;
+    i32 heights;
+    void docDidChange(UXDocView* v)
+        {
+        changes = changes + (i32)1;
+        }
+    void docHeightDidChange(UXDocView* v, i32 h)
+        {
+        heights = heights + (i32)1;
+        }
+    }
+void main(void)
+    {
+    UXWin32Driver* d = new UXWin32Driver();
+    gDriver = d;
+    i32 sw = (i32)0;
+    i32 sh = (i32)0;
+    d.boot(&sw, &sh);
+    UXApplication* app = new UXApplication();
+    app.setDriver((UXViewDriver*)d);
+    gApp = app;
+    UXParts.add((UXPartKind*)new NoteKind());
+    UXView* content = new UXView();
+    UXWindow* win = new UXWindow();
+    win.open((u8*)"Reader", UXGeom.make((i16)0, (i16)0, (i16)500, (i16)700), content);
+    app.addWindow(win);
+    UXDocView* dv = new UXDocView();
+    content.addSubview(dv, UXGeom.make((i16)10, (i16)10, (i16)480, (i16)100));
+    Hears* hears = new Hears();
+    dv.delegate = (UXDocViewDelegate*)hears;
+    u8* html = (u8*)"<p>Dear Bob,</p><p>The figures follow.</p>"
+                     "<img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\">"
+                     "<p>A part this app does not know, shown as the picture it was sent with:</p>"
+                     "<img src=\"cid:u1.pic@x\" width=\"200\" height=\"100\" alt=\"Molecule\" data-e3-part=\"cid:u1@x\" data-e3-type=\"application/vnd.e3.unknown\">"
+                     "<p>and a picture:</p><img src=\"cid:img@x\"><p>Alice</p>";
+    UXDoc* doc = UXDoc.fromHTML(html, (UXHTMLViewDelegate*)new Store());
+    dv.setDoc(doc, false);
+    win.tree.finalise();
+    win.displayAll(); // the text views become native and the view lays out again with their measure
+    ck(doc.count() == (u32)7 && dv.blockViews.count() == (u32)7, "seven blocks: text, a part, text, a part, text, an image, text");
+    i32 y = (i32)0;
+    bool stacked = true;
+    for (u32 i = (u32)0; i < dv.blockViews.count(); i = i + (u32)1)
+        {
+        UXRect f = dv.viewOfBlock(i).frame();
+        Stdio.printf("    block %u: %d,%d %dx%d\n", i, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
+        stacked = stacked && (i32)f.y == y;
+        y = (i32)f.y + (i32)f.h + (i32)UX_DOC_GAP;
+        }
+    ck(stacked, "the blocks stand one under another");
+    UXTextView* t0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    ck(t0.isNative() && (i32)t0.frame().h == t0.contentHeight() && (i32)t0.frame().w == (i32)480, "a text block is native, the view's width and its text's height");
+    UXRect pf = dv.viewOfBlock((u32)1).frame();
+    ck((NoteView* ?)dv.viewOfBlock((u32)1) != (NoteView*)0 && (i32)pf.w == (i32)300 && (i32)pf.h == (i32)120, "a part its kind knows: the kind's view in its box");
+    UXDocPicture* up = (UXDocPicture* ?)dv.viewOfBlock((u32)3);
+    ck(up != (UXDocPicture*)0 && up.image != (UXImage*)0 && up.image.w == (i32)50, "a part no kind knows: the picture it was sent with");
+    UXDocPicture* im = (UXDocPicture* ?)dv.viewOfBlock((u32)5);
+    ck(im != (UXDocPicture*)0 && im.image != (UXImage*)0 && (i32)im.frame().w == (i32)480 && (i32)im.frame().h == (i32)240, "an image fits the width, keeping its aspect");
+    UXRect last = dv.viewOfBlock((u32)6).frame();
+    ck((i32)dv.frame().h == (i32)last.y + (i32)last.h && dv.contentHeight() == (i32)dv.frame().h, "the view is as tall as its blocks");
+    ck(!t0.isEditable(), "the reader's text is read-only");
+    i32 tall = (i32)dv.frame().h;
+    i32 line2 = (i32)dv.viewOfBlock((u32)2).frame().h;
+    dv.setFrame(UXGeom.make((i16)10, (i16)10, (i16)160, dv.frame().h));
+    dv.relayout();
+    win.displayAll();
+    dv.relayout();
+    UXRect last2 = dv.viewOfBlock((u32)6).frame();
+    Stdio.printf("  (height at 480: %d, at 160: %d; a sentence's block %d, then %d)\n", tall, (i32)dv.frame().h, line2,
+                 (i32)dv.viewOfBlock((u32)2).frame().h);
+    ck((i32)dv.viewOfBlock((u32)2).frame().h > line2 && (i32)dv.viewOfBlock((u32)1).frame().w == (i32)160 && (i32)dv.viewOfBlock((u32)1).frame().h == (i32)64
+       && (i32)dv.frame().h == (i32)last2.y + (i32)last2.h,
+       "narrower: the text wraps taller, the part narrows in proportion");
+
+    // composing
+    dv.setFrame(UXGeom.make((i16)10, (i16)10, (i16)480, dv.frame().h));
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hi Bob,</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    dv.relayout();
+    win.displayAll();
+    UXTextView* c0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    ck(c0.isEditable(), "composing, the text is editable");
+    i32 before = (i32)dv.frame().h;
+    i32 heard = hears.changes;
+    c0.setSelectedRange(Range.make(c0.length(), (i32)0));
+    c0.insertText(String.withCString((u8*)"\nhere are the figures\nfor the quarter"));
+    win.displayAll();
+    dv.textDidChange(c0); // as the native view's edit report does
+    Stdio.printf("  (composing: %d before, %d after)\n", before, (i32)dv.frame().h);
+    ck((i32)dv.frame().h > before && (i32)dv.viewOfBlock((u32)1).frame().y > (i32)c0.frame().y + (i32)c0.frame().h - (i32)1,
+       "lines added grow the block and the view, and the part moves down");
+    ck(hears.changes > heard && hears.heights > (i32)0, "...and the app hears the document change and its height");
+    UXDoc* out = dv.doc();
+    ck(has(out.toHTML().cString(), (u8*)"for the quarter"), "the document comes back with the added text");
+    out.preparePreviews();
+    UXDocPart* np = out.blockAt((u32)1).part;
+    UXImage* pic = np.preview != (Data*)0 ? UXPng.decode(np.preview.bytes(), (i32)np.preview.length()) : (UXImage*)0;
+    Stdio.printf("  (picture: %dx%d, centre %x)\n", pic != (UXImage*)0 ? pic.w : (i32)0, pic != (UXImage*)0 ? pic.h : (i32)0,
+                 pic != (UXImage*)0 ? pic.px[(pic.h / (i32)2) * pic.w + pic.w / (i32)2] : (u32)0);
+    ck(pic != (UXImage*)0 && pic.w >= (i32)300 && (pic.px[(pic.h / (i32)2) * pic.w + pic.w / (i32)2] & (u32)$FFFFFF) == (u32)$FF8000,
+       "before sending, a part's picture is taken from the window (its kind draws orange)");
+    // editing: a part inserted at the caret, moved, removed
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hi Bob,</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    dv.relayout();
+    UXTextView* e0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    e0.setSelectedRange(Range.make((i32)3, (i32)0));
+    dv.noteFocus(e0);
+    UXDocPart* np2 = dv.insertPartAtCaret((u8*)"application/vnd.e3.note");
+    win.tree.finalise();
+    win.displayAll();
+    dv.relayout();
+    UXDoc* ed = dv.doc();
+    ck(np2 != (UXDocPart*)0 && ed.count() == (u32)5 && ed.blockAt((u32)1).part == np2 && ed.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi "))
+       && ed.blockAt((u32)2).text.text().equals(String.withCString((u8*)"Bob,")),
+       "a part inserted at the caret splits the text round it");
+    ck((NoteView* ?)dv.viewOfBlock((u32)1) != (NoteView*)0 && (i32)dv.viewOfBlock((u32)2).frame().y > (i32)dv.viewOfBlock((u32)1).frame().y,
+       "...its kind's view stands between the halves");
+    u32 at = dv.moveBlock((u32)1, (i32)1);
+    ed = dv.doc();
+    ck(at == (u32)1 && ed.count() == (u32)4 && ed.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi \nBob,")) && ed.blockAt((u32)1).part == np2,
+       "moved down past the text, the text it leaves joins up");
+    at = dv.moveBlock(at, (i32)1);
+    ed = dv.doc();
+    ck(at == (u32)2 && ed.blockAt((u32)2).part == np2 && ed.blockAt((u32)1).kind == (i32)UX_DOC_PART, "moved down again, past the other part");
+    dv.removeBlock((u32)2);
+    dv.removeBlock((u32)1);
+    win.tree.finalise();
+    win.displayAll();
+    dv.relayout();
+    ed = dv.doc();
+    ck(ed.count() == (u32)1 && ed.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi \nBob,\nAlice")) && dv.blockViews.count() == (u32)1,
+       "both parts removed: the text is one block again");
+    ck(!has(ed.toHTML().cString(), (u8*)"<img") && ed.mimeParts().count() == (u32)0, "...and the document has no parts left");
+    dv.setDoc(new UXDoc(), true);
+    ck(dv.doc().count() == (u32)1 && dv.doc().blockAt((u32)0).kind == (i32)UX_DOC_TEXT, "an empty document being edited has a text block to type in");
+    dv.insertPartAtCaret((u8*)"application/vnd.e3.note");
+    ck(dv.doc().count() == (u32)3 && dv.doc().blockAt((u32)2).kind == (i32)UX_DOC_TEXT && dv.blockViews.count() == (u32)3,
+       "...and a part put in it has text to type before and after it");
+    Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (Win32)\n" : "FAIL: %d check(s)\n", gFails);
+    }
