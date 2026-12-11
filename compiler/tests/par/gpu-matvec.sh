@@ -2,11 +2,10 @@
 # gpu-matvec.sh — Inference.linear (decode's products) through Par.run as a
 # ParMatVecChunk (#927): with f32, bf16 and f16 weights, m = 1..8 and k and n
 # with tails, the GPU gives the CPU's bits. Where the program links the
-# prebuilt libRuntime (the matrix kernels compiled in), Metal and CUDA run
+# prebuilt libRuntime (the matrix kernels compiled in), Metal, CUDA and Vulkan run
 # them as ParGemmGpu's skinny kernel, its 16-bit weights widened in the
-# kernel; otherwise the chunk's own per-element kernel (MSL or PTX), as
-# exact. Elsewhere (Vulkan, WebGPU) the chunk has no form and stays on the
-# CPU. Both drivers. Skipped without a GPU.
+# kernel; otherwise the chunk's own per-element kernel (MSL, PTX or
+# SPIR-V), as exact. Both drivers. Skipped without a GPU.
 #
 #   bash tests/par/gpu-matvec.sh
 set -u
@@ -28,7 +27,7 @@ for XC in $XCS; do
     grep -v '^par: ' "$W/all.$C" > "$W/gpu.$C"
     cmp -s "$W/cpu.$C" "$W/gpu.$C" || { echo "FAIL gpu-matvec ($C): the GPU's bits differ from the CPU's"; diff "$W/cpu.$C" "$W/gpu.$C" | head -6; fail=1; continue; }
     sk=$(grep -c 'run skinny' "$W/all.$C")
-    if strings -n 8 "$W/m.$C" | grep -q 'libRuntime' && grep -qE 'opened (metal|cuda):' "$W/all.$C"; then
+    if strings -n 8 "$W/m.$C" | grep -q 'libRuntime' && grep -qE 'opened (metal|cuda|vulkan):' "$W/all.$C"; then
         [ "$sk" -gt 0 ] || { echo "FAIL gpu-matvec ($C): libRuntime linked, but no product ran skinny"; fail=1; continue; }
     fi
     echo "gpu-matvec ($C): ok ($sk skinny runs)"
