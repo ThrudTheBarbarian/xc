@@ -4,27 +4,33 @@
 // count of its own: retain and release of a pointer to one find its array
 // here, and count that.
 //
-// The arena is one slice of the ordinary heap, taken the first time a program
-// makes an array of instances, so a program that makes none pays nothing.
-// Small arrays share slab pages of one size class; a larger one takes a run
-// of whole pages. A page map gives, for any address in the slice, the block
-// that covers it, in constant time and without a lock. Each block keeps the
-// usual 40-byte header, so everything that reads a header sees an ordinary
+// The arena is a few slices of the ordinary heap: the first is taken the
+// first time a program makes an array of instances, so a program that makes
+// none pays nothing, and another is taken whenever an array does not fit
+// (4 MB at least, or the array's own size), so the arena has no limit of its
+// own. Small arrays share slab pages of one size class; a larger one takes a
+// run of whole pages. Each slice's page map gives, for any address in it, the
+// block that covers it, in constant time and without a lock. Each block keeps
+// the usual 40-byte header, so everything that reads a header sees an ordinary
 // array.
 //
-// The 64-bit runtimes (rt.c, rt-freestanding.c) hold the same design in C.
+// The 64-bit runtimes (rt.c, rt-freestanding.c) hold the same design in C,
+// over one reserved range.
 
 #if ARCH_wasm32
-pointer _xtc_alloc(u32 count, u32 stride, pointer dealloc);
+// As every other declaration of it on wasm32 (UXLibc.xc): the dealloc is a
+// function-table index, so a u32. One program may import both, and a C
+// function has one signature.
+pointer _xtc_alloc(u32 count, u32 stride, u32 dealloc);
 i32 _xt_atomic_cas_i32(pointer slot, i32 expected, i32 desired);
 void _xt_atomic_store_i32(pointer slot, i32 v);
 void _putc(u8 c);
 void _xt_exit(i32 code);
 
 #define XT_CA_PAGE      4096
-#define XT_CA_PAGES     1024          // 4 MB
+#define XT_CA_PAGES     1024          // a slice's least size: 4 MB
+#define XT_CA_SLICES    16
 #define XT_CA_SLAB_MAX  2048
-#define XT_CA_CLASSES   8             // 16, 32, ... 2048
 #define XT_CA_MAP_SLAB  $80000000
 #define XT_CA_HDR       40
 #define XT_CA_MAGIC     $58544F42     // an array block, as _xtc_alloc writes it
@@ -33,18 +39,20 @@ pointer _xtc_classarray_block(pointer p);
 bool _xtc_classarray_free(pointer blk);
 u32 _xtc_ca_idle_bytes(u32 largest);
 
-u32 gCaLo;          // the slice: [gCaLo, gCaHi), 0 and 0 before the first array
-u32 gCaHi;
-u32* gCaMap;        // one word a page: 0 free, MAP_SLAB|size, or first page + 1
-u32 gCaTop;         // pages handed out from the slice so far
-u32 gCaFree[8];     // each size class's free blocks, linked through their first word
-u32 gCaRuns;        // free runs of pages: [next, pages] at their start
+// The slices: [gCaLo[s], gCaLo[s] + gCaSpan[s]), each with its own page map.
+u32 gCaLo[16];
+u32 gCaSpan[16];
+u32* gCaMap[16];      // one word a page: 0 free, MAP_SLAB|size, or first page + 1
+u32 gCaTop[16];       // pages handed out from the slice so far
+u32 gCaTotal[16];     // the heap blocks the slice and its map took, header and all
+u32 gCaSliceT[16];    // the slice's block alone
+u32 gCaN;             // slices taken
+u32 gCaFree[8];       // each size class's free blocks, linked through their first word
+u32 gCaRuns;          // free runs of pages: [next, pages] at their start
 i32 gCaLock;
-u32 gCaLive;        // arrays in the arena now
-u32 gCaSliceTotal;  // the heap blocks the slice and the map took, header and all
-u32 gCaMapTotal;
-// The runtime's retain, release, weak references and dealloc call the lookup
-// and the free; nothing in the program does, so the allocator holds their
+u32 gCaLive;          // arrays in the arena now
+// The runtime's retain, release, weak references, dealloc and heap figures
+// call these; nothing in the program does, so the allocator holds their
 // addresses here, keeping them exactly as long as it is kept.
 pointer gCaKeep[3];
 
@@ -72,29 +80,44 @@ void _xtc_ca_zero(u32 p, u32 n)
         }
 }
 
-// The slice and its map, once.
-bool _xtc_ca_reserve(void)
+// The slice holding address a, or XT_CA_SLICES for none.
+u32 _xtc_ca_slice(u32 a)
 {
-    if (gCaLo != (u32)0)
-        return true;
-    pointer m = _xtc_alloc((u32)XT_CA_PAGES, (u32)4, (pointer)0);
+    for (u32 s = (u32)0; s < gCaN; s = s + (u32)1)
+        if (a - gCaLo[s] < gCaSpan[s])
+            return s;
+    return (u32)XT_CA_SLICES;
+}
+
+// A new slice of at least `pages` pages (XT_CA_PAGES at least), or
+// XT_CA_SLICES when there is no room for one.
+u32 _xtc_ca_grow(u32 pages)
+{
+    if (gCaN >= (u32)XT_CA_SLICES)
+        return (u32)XT_CA_SLICES;
+    if (pages < (u32)XT_CA_PAGES)
+        pages = (u32)XT_CA_PAGES;
+    pointer m = _xtc_alloc(pages, (u32)4, (u32)0);
     if (m == (pointer)0)
-        return false;
+        return (u32)XT_CA_SLICES;
     // One page more than the slice, to start it on a page boundary.
-    pointer s = _xtc_alloc((u32)1, (u32)(XT_CA_PAGES * XT_CA_PAGE + XT_CA_PAGE), (pointer)0);
-    if (s == (pointer)0)
-        return false;
+    pointer sl = _xtc_alloc((u32)1, pages * (u32)XT_CA_PAGE + (u32)XT_CA_PAGE, (u32)0);
+    if (sl == (pointer)0)
+        return (u32)XT_CA_SLICES;
+    u32 s = gCaN;
     // The masks are written out at 32 bits: `~` of a narrow literal is narrow.
-    u32 lo = ((u32)s + (u32)(XT_CA_PAGE - 1)) & (u32)$FFFFF000;
-    gCaMap = (u32*)m;
+    gCaLo[s] = ((u32)sl + (u32)(XT_CA_PAGE - 1)) & (u32)$FFFFF000;
+    gCaSpan[s] = pages * (u32)XT_CA_PAGE;
+    gCaMap[s] = (u32*)m;
+    gCaTop[s] = (u32)0;
+    // The headers' size words: what the heap figures count back as free.
+    gCaSliceT[s] = *(u32*)(pointer)((u32)sl - (u32)8);
+    gCaTotal[s] = *(u32*)(pointer)((u32)m - (u32)8) + gCaSliceT[s];
     gCaKeep[0] = (pointer)&_xtc_classarray_block;
     gCaKeep[1] = (pointer)&_xtc_classarray_free;
     gCaKeep[2] = (pointer)&_xtc_ca_idle_bytes;
-    gCaMapTotal = *(u32*)(pointer)((u32)m - (u32)8);     // the header's size word
-    gCaSliceTotal = *(u32*)(pointer)((u32)s - (u32)8);
-    gCaHi = lo + (u32)(XT_CA_PAGES * XT_CA_PAGE);
-    gCaLo = lo;
-    return true;
+    gCaN = s + (u32)1;
+    return s;
 }
 
 u32 _xtc_ca_class(u32 size)
@@ -109,7 +132,8 @@ u32 _xtc_ca_class(u32 size)
     return c;
 }
 
-// n whole pages: a free run first, else fresh pages from the slice.
+// n whole pages: a free run first, else fresh pages from a slice with room,
+// else a new slice; 0 when the heap has no room for one.
 u32 _xtc_ca_pages(u32 n)
 {
     u32 prev = (u32)0;
@@ -137,11 +161,18 @@ u32 _xtc_ca_pages(u32 n)
         prev = r;
         r = next;
         }
-    if (gCaTop + n > (u32)XT_CA_PAGES)
+    for (u32 s = (u32)0; s < gCaN; s = s + (u32)1)
+        if (gCaTop[s] + n <= gCaSpan[s] / (u32)XT_CA_PAGE)
+            {
+            u32 p = gCaLo[s] + gCaTop[s] * (u32)XT_CA_PAGE;
+            gCaTop[s] = gCaTop[s] + n;
+            return p;
+            }
+    u32 g = _xtc_ca_grow(n);
+    if (g == (u32)XT_CA_SLICES)
         return (u32)0;
-    u32 p = gCaLo + gCaTop * (u32)XT_CA_PAGE;
-    gCaTop = gCaTop + n;
-    return p;
+    gCaTop[g] = n;
+    return gCaLo[g];
 }
 
 // count elements of stride bytes, with the 40-byte header, in the arena.
@@ -153,60 +184,54 @@ pointer _xtc_alloc_classarray(u32 count, u32 stride, pointer dealloc)
     u32 need = b + (u32)XT_CA_HDR;
     u32 r = (u32)0;
     _xtc_ca_lock();
-    if (_xtc_ca_reserve())
+    if (need <= (u32)XT_CA_SLAB_MAX)
         {
-        if (need <= (u32)XT_CA_SLAB_MAX)
+        u32 c = _xtc_ca_class(need);
+        u32 sz = (u32)16 << c;
+        r = gCaFree[c];
+        if (r != (u32)0)
             {
-            u32 c = _xtc_ca_class(need);
-            u32 sz = (u32)16 << c;
-            r = gCaFree[c];
-            if (r != (u32)0)
-                {
-                gCaFree[c] = *(u32*)(pointer)r;
-                _xtc_ca_zero(r, sz);
-                }
-            else
-                {
-                u32 pg = _xtc_ca_pages((u32)1);
-                if (pg != (u32)0)
-                    {
-                    gCaMap[(pg - gCaLo) / (u32)XT_CA_PAGE] = (u32)XT_CA_MAP_SLAB | sz;
-                    // The page's other blocks go on the free list.
-                    u32 q = pg + sz;
-                    while (q + sz <= pg + (u32)XT_CA_PAGE)
-                        {
-                        *(u32*)(pointer)q = gCaFree[c];
-                        gCaFree[c] = q;
-                        q = q + sz;
-                        }
-                    r = pg;
-                    }
-                }
+            gCaFree[c] = *(u32*)(pointer)r;
+            _xtc_ca_zero(r, sz);
             }
         else
             {
-            u32 n = (need + (u32)(XT_CA_PAGE - 1)) / (u32)XT_CA_PAGE;
-            r = _xtc_ca_pages(n);
-            if (r != (u32)0)
+            u32 pg = _xtc_ca_pages((u32)1);
+            if (pg != (u32)0)
                 {
-                u32 first = (r - gCaLo) / (u32)XT_CA_PAGE;
-                for (u32 i = (u32)0; i < n; i = i + (u32)1)
-                    gCaMap[first + i] = first + (u32)1;
+                u32 s = _xtc_ca_slice(pg);
+                gCaMap[s][(pg - gCaLo[s]) / (u32)XT_CA_PAGE] = (u32)XT_CA_MAP_SLAB | sz;
+                // The page's other blocks go on the free list.
+                u32 q = pg + sz;
+                while (q + sz <= pg + (u32)XT_CA_PAGE)
+                    {
+                    *(u32*)(pointer)q = gCaFree[c];
+                    gCaFree[c] = q;
+                    q = q + sz;
+                    }
+                r = pg;
                 }
+            }
+        }
+    else
+        {
+        u32 n = (need + (u32)(XT_CA_PAGE - 1)) / (u32)XT_CA_PAGE;
+        r = _xtc_ca_pages(n);
+        if (r != (u32)0)
+            {
+            u32 s = _xtc_ca_slice(r);
+            u32 first = (r - gCaLo[s]) / (u32)XT_CA_PAGE;
+            for (u32 i = (u32)0; i < n; i = i + (u32)1)
+                gCaMap[s][first + i] = first + (u32)1;
             }
         }
     if (r != (u32)0)
         gCaLive = gCaLive + (u32)1;
     _xtc_ca_unlock();
+    // No room for another slice: an ordinary array, which works as any does;
+    // only a pointer to one of its elements is refused (_xtc_ca_elem_check).
     if (r == (u32)0)
-        {
-        // An ordinary array would not do: a pointer to one of its elements
-        // could not find it, and would count the wrong word.
-        u8* m = "xcc: the class-array arena is full (4 MB of arrays of instances)\n";
-        for (u32 i = (u32)0; m[i] != (u8)0; i = i + (u32)1)
-            _putc(m[i]);
-        _xt_exit((i32)134);
-        }
+        return _xtc_alloc(count, stride, (u32)dealloc);
     *(u32*)(pointer)r = (u32)XT_CA_MAGIC;
     *(u32*)(pointer)(r + (u32)4) = stride;
     *(u32*)(pointer)(r + (u32)12) = count;
@@ -222,33 +247,47 @@ pointer _xtc_alloc_classarray(u32 count, u32 stride, pointer dealloc)
 pointer _xtc_classarray_block(pointer p)
 {
     u32 a = (u32)p;
-    if (a - gCaLo >= gCaHi - gCaLo)
+    u32 s = _xtc_ca_slice(a);
+    if (s == (u32)XT_CA_SLICES)
         return (pointer)0;
-    u32 pg = (a - gCaLo) / (u32)XT_CA_PAGE;
-    u32 e = gCaMap[pg];
+    u32 pg = (a - gCaLo[s]) / (u32)XT_CA_PAGE;
+    u32 e = gCaMap[s][pg];
     if (e == (u32)0)
         return (pointer)0;
     u32 blk;
     if ((e & (u32)XT_CA_MAP_SLAB) != (u32)0)
         {
         u32 sz = e & (u32)$7FFFFFFF;
-        u32 base = gCaLo + pg * (u32)XT_CA_PAGE;
+        u32 base = gCaLo[s] + pg * (u32)XT_CA_PAGE;
         blk = base + ((a - base) / sz) * sz;
         }
     else
-        blk = gCaLo + (e - (u32)1) * (u32)XT_CA_PAGE;
+        blk = gCaLo[s] + (e - (u32)1) * (u32)XT_CA_PAGE;
     return (pointer)(blk + (u32)XT_CA_HDR);
+}
+
+// Before `&arr[i]` of an array of instances: the array must be in the arena,
+// or a pointer to its element would count the wrong word.
+void _xtc_ca_elem_check(pointer arr)
+{
+    if (arr == (pointer)0 || _xtc_classarray_block(arr) != (pointer)0)
+        return;
+    u8* m = "xcc: a pointer into this array of instances is not supported: the array is larger than the class-array arena\n";
+    for (u32 i = (u32)0; m[i] != (u8)0; i = i + (u32)1)
+        _putc(m[i]);
+    _xt_exit((i32)134);
 }
 
 // Frees blk (a block's header) back to the arena, and says whether it was one.
 bool _xtc_classarray_free(pointer blk)
 {
     u32 b = (u32)blk;
-    if (b - gCaLo >= gCaHi - gCaLo)
+    u32 s = _xtc_ca_slice(b);
+    if (s == (u32)XT_CA_SLICES)
         return false;
     _xtc_ca_lock();
-    u32 pg = (b - gCaLo) / (u32)XT_CA_PAGE;
-    u32 e = gCaMap[pg];
+    u32 pg = (b - gCaLo[s]) / (u32)XT_CA_PAGE;
+    u32 e = gCaMap[s][pg];
     if ((e & (u32)XT_CA_MAP_SLAB) != (u32)0)
         {
         u32 c = _xtc_ca_class(e & (u32)$7FFFFFFF);
@@ -258,10 +297,10 @@ bool _xtc_classarray_free(pointer blk)
     else
         {
         u32 n = (u32)1;
-        while (pg + n < gCaTop && gCaMap[pg + n] == e)
+        while (pg + n < gCaTop[s] && gCaMap[s][pg + n] == e)
             n = n + (u32)1;
         for (u32 i = (u32)0; i < n; i = i + (u32)1)
-            gCaMap[pg + i] = (u32)0;
+            gCaMap[s][pg + i] = (u32)0;
         *(u32*)(pointer)b = gCaRuns;
         *(u32*)(pointer)(b + (u32)4) = n;
         gCaRuns = b;
@@ -272,14 +311,20 @@ bool _xtc_classarray_free(pointer blk)
 }
 
 // The heap's free-space figures (Heap.size, Heap.largest): an arena holding no
-// array could be given back, so its two blocks count as free. largest asks for
-// the larger block alone.
+// array could be given back, so its blocks count as free. largest asks for the
+// largest block alone.
 u32 _xtc_ca_idle_bytes(u32 largest)
 {
-    if (gCaLo == (u32)0 || gCaLive != (u32)0)
+    if (gCaN == (u32)0 || gCaLive != (u32)0)
         return (u32)0;
-    if (largest != (u32)0)
-        return gCaSliceTotal;
-    return gCaSliceTotal + gCaMapTotal;
+    u32 sum = (u32)0;
+    u32 big = (u32)0;
+    for (u32 s = (u32)0; s < gCaN; s = s + (u32)1)
+        {
+        sum = sum + gCaTotal[s];
+        if (gCaSliceT[s] > big)
+            big = gCaSliceT[s];
+        }
+    return largest != (u32)0 ? big : sum;
 }
 #endif
