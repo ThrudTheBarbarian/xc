@@ -353,6 +353,82 @@ class UXRsc
     // ---- attributes: the settings a control has no OBJECT field for -----------------------------
     // Apply a control's attributes to the view made for it: the theme's own values where it varies
     // them, else the shared ones.  Lists are written "One|Two|Three".
+    // A stack's arrangement, in the words a JSON form's stack uses: axis (row, column), spacing,
+    // padding (every side) or insets ("top,left,bottom,right"), align (fill, start, centre, end) and
+    // distribute (natural, equal, fill, spaced).  Its children are arranged in the document's order
+    // as they load; a child with the attribute grow takes the room left over (distribute fill).
+    static void applyStack(UXStack* sk, UXRscDoc* doc, i32 formId, i32 logicalId, i32 theme)
+        {
+        u8* axis = doc.attrIn(formId, logicalId, theme, (u8*)"axis");
+        sk.axis = axis != (u8*)0 && UXRscDoc.seq(axis, (u8*)"row") ? (i32)UX_STACK_ROW : (i32)UX_STACK_COLUMN;
+        sk.spacing = UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"spacing", (i32)8);
+        i32 pad = UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"padding", (i32)0);
+        i32 ins[4];
+        for (i32 i = (i32)0; i < (i32)4; i = i + (i32)1)
+            {
+            ins[i] = pad;
+            }
+        u8* insets = doc.attrIn(formId, logicalId, theme, (u8*)"insets");
+        if (insets != (u8*)0)
+            {
+            // four numbers, comma-separated: top, left, bottom, right
+            i32 k = (i32)0;
+            i32 at = (i32)0;
+            while (k < (i32)4 && insets[at] != (u8)0)
+                {
+                i32 v = (i32)0;
+                bool neg = insets[at] == (u8)45; // '-'
+                if (neg)
+                    {
+                    at = at + (i32)1;
+                    }
+                while (insets[at] >= (u8)48 && insets[at] <= (u8)57)
+                    {
+                    v = v * (i32)10 + (i32)(insets[at] - (u8)48);
+                    at = at + (i32)1;
+                    }
+                ins[k] = neg ? -v : v;
+                k = k + (i32)1;
+                while (insets[at] != (u8)0 && (insets[at] < (u8)48 || insets[at] > (u8)57) && insets[at] != (u8)45)
+                    {
+                    at = at + (i32)1;
+                    }
+                }
+            }
+        sk.insetTop = ins[0];
+        sk.insetLeft = ins[1];
+        sk.insetBottom = ins[2];
+        sk.insetRight = ins[3];
+        u8* al = doc.attrIn(formId, logicalId, theme, (u8*)"align");
+        sk.alignment = (i32)UX_STACK_ALIGN_FILL;
+        if (al != (u8*)0 && UXRscDoc.seq(al, (u8*)"start"))
+            {
+            sk.alignment = (i32)UX_STACK_ALIGN_START;
+            }
+        else if (al != (u8*)0 && UXRscDoc.seq(al, (u8*)"centre"))
+            {
+            sk.alignment = (i32)UX_STACK_ALIGN_CENTRE;
+            }
+        else if (al != (u8*)0 && UXRscDoc.seq(al, (u8*)"end"))
+            {
+            sk.alignment = (i32)UX_STACK_ALIGN_END;
+            }
+        u8* di = doc.attrIn(formId, logicalId, theme, (u8*)"distribute");
+        sk.distribution = (i32)UX_STACK_DIST_NATURAL;
+        if (di != (u8*)0 && UXRscDoc.seq(di, (u8*)"equal"))
+            {
+            sk.distribution = (i32)UX_STACK_DIST_EQUAL;
+            }
+        else if (di != (u8*)0 && UXRscDoc.seq(di, (u8*)"fill"))
+            {
+            sk.distribution = (i32)UX_STACK_DIST_FILL;
+            }
+        else if (di != (u8*)0 && UXRscDoc.seq(di, (u8*)"spaced"))
+            {
+            sk.distribution = (i32)UX_STACK_DIST_SPACED;
+            }
+        sk.relayout();
+        }
     static void applyAttrs(UXView* v, UXRscDoc* doc, i32 formId, i32 logicalId, i32 theme)
         {
         if (v == (UXView*)0 || doc == (UXRscDoc*)0 || logicalId == (i32)0 || doc.attrs.count() == (u32)0)
@@ -360,6 +436,12 @@ class UXRsc
             return;
             }
         UXRsc.applyFormProperties(v, doc, formId, logicalId, theme);
+        UXStack* sk = (UXStack* ?)(Object*)v;
+        if (sk != (UXStack*)0)
+            {
+            UXRsc.applyStack(sk, doc, formId, logicalId, theme);
+            return;
+            }
         UXSlider* sl = (UXSlider* ?)(Object*)v;
         if (sl != (UXSlider*)0)
             {
@@ -1006,7 +1088,19 @@ class UXRsc
             i32 cdx = (i32)0;
             i32 cdy = (i32)0;
             UXView* inner = UXRsc.childParent(v, doc, ni.formId, bit, c, &cdx, &cdy);
+            u32 made = ni.views.count();
             UXRsc.build(doc, ni, order, treeIndex, c, inner, cdx, cdy);
+            // a stack arranges its children in the document's order, each at its designed size
+            UXStack* sk = (UXStack* ?)(Object*)v;
+            if (sk != (UXStack*)0 && made < ni.views.count())
+                {
+                UXView* cv = (UXView* ?)ni.views.get(made);
+                sk.adoptArrangedSubview(cv);
+                if (UXRsc.attrInt(doc, ni.formId, c.logicalId, bit, (u8*)"grow", (i32)0) != (i32)0)
+                    {
+                    sk.setGrows(cv, true);
+                    }
+                }
             i32 bottom = (i32)c.y + (i32)c.h;
             if (bottom > extent)
                 {
