@@ -1144,6 +1144,19 @@ class Inference
                     }
                 op[r * orow + o * ocol] = s;
                 }
+#elif OS_macos
+        // Through Par.run (ParGemm.matVec), so the GPU may take it (#927):
+        // Metal has the skinny kernel for its few rows.
+        i64 m = (i64)xs.shape(0);
+        i64 kk = (i64)xs.shape(1);
+        i64 yx = (i64)xs.stride(0);
+        i64 yc = (i64)out.stride(0);
+        i64 jc = (i64)out.stride(1);
+        i64 wsz = wt == (u32)0 ? (i64)4 : (i64)2;
+        ParGemm.matVec(wt, (pointer)xs.data(), yx, ((m - (i64)1) * yx + kk) * (i64)4,
+                       w, (i64)wr, (((i64)n - (i64)1) * (i64)wr + kk) * wsz,
+                       (pointer)out.data(), yc, jc, ((m - (i64)1) * yc + ((i64)n - (i64)1) * jc + (i64)1) * (i64)4,
+                       m, (i64)n, kk, speed ? (u32)1 : (u32)0);
 #else
         ParGemm.skinnyW(wt, (pointer)xs.data(), (i64)0, (i64)xs.stride(0), (i64)1, w, (i64)0, (i64)wr, (i64)1,
                         (pointer)out.data(), (i64)0, (i64)out.stride(0), (i64)out.stride(1),

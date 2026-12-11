@@ -52,6 +52,7 @@ class ParMMDesc : Object
     {
     u8* _src;           // the section the description was read from
     u32 _esz;           // 4 or 8
+    u32 _bt;            // B's element (,bt=): 0 A's, 1 bf16, 2 f16, widened exactly to A's
     u32 _fa;            // byte offsets of A's, B's and C's pointers in the object
     u32 _fb;
     u32 _fc;
@@ -99,6 +100,11 @@ class ParMMDesc : Object
         }
 
     u32 bm(void)  { return (u32)16 * _t; }          // the tile's rows and columns
+    // B's elements are A's type: what every kernel but the skinny one reads.
+    // A reader that cannot widen B must refuse a description where this is
+    // false, not read B at A's width.
+    bool plainB(void) { return _bt == (u32)0; }
+    u32 bsz(void) { return _bt == (u32)0 ? _esz : (u32)2; }
     u32 ap(void)  { return (u32)16 * _t + (u32)4; } // a row of the A tile, padded
     u32 la(void)  { return _t * _bk / (u32)16; }    // elements of A (and of B) a thread loads a step
     u32 rs(void)  { return (u32)256 / _bk; }        // rows between a thread's A loads
@@ -716,7 +722,9 @@ class ParMMSpirv : Object
 
 // A product of at most this many rows runs as a skinny product, on the CPU
 // (ParGemm.tensorProduct) and on a GPU (ParGemmGpu's skinny kernels).
+#ifndef PAR_SKINNY_ROWS
 #define PAR_SKINNY_ROWS 8
+#endif
 // The skinny kernels' workgroup: its output columns, and k's rows staged a step.
 #define PAR_SKINNY_COLS 16
 #define PAR_SKINNY_KT 16
@@ -827,6 +835,20 @@ class ParGemmGpu
                 at = at + (u32)1;
                 }
             }
+        // `,bt=bf16` or `,bt=f16`: B's elements are that type (A's f32). An
+        // unknown word makes no description: a newer header is never half read.
+        if (src[at] == (u8)',' && src[at + (u32)1] == (u8)'b' && src[at + (u32)2] == (u8)'t' && src[at + (u32)3] == (u8)'=')
+            {
+            at = at + (u32)4;
+            if (src[at] == (u8)'b' && src[at + (u32)1] == (u8)'f' && src[at + (u32)2] == (u8)'1' && src[at + (u32)3] == (u8)'6')
+                d._bt = (u32)1;
+            else if (src[at] == (u8)'f' && src[at + (u32)1] == (u8)'1' && src[at + (u32)2] == (u8)'6')
+                d._bt = (u32)2;
+            else
+                return (ParMMDesc*)0;
+            if (d._esz != (u32)4)
+                return (ParMMDesc*)0;
+            }
         return d;
         }
 
@@ -888,7 +910,7 @@ class ParGemmGpu
         if (v[3] + padR * v[4] + padK * v[5] >= lim || v[6] + padK * v[7] + padW * v[8] >= lim
             || v[9] + padR * v[10] + padW * v[11] >= lim || padK >= lim)
             return false;
-        if (kk > (i64)0 && ((lastA + (i64)1) * esz > l.bufLen[d._ia] || (lastB + (i64)1) * esz > l.bufLen[d._ib]))
+        if (kk > (i64)0 && ((lastA + (i64)1) * esz > l.bufLen[d._ia] || (lastB + (i64)1) * (i64)d.bsz() > l.bufLen[d._ib]))
             return false;
         if ((lastC + (i64)1) * esz > l.bufLen[d._ic])
             return false;
@@ -955,6 +977,9 @@ class ParGemmGpu
                 return d._skKernel;
                 }
             }
+        // Only the skinny kernel widens B: the tiles refuse another B type.
+        if (!d.plainB())
+            return (u8*)0;
         if (d._tried)
             return d._kernel;
         d._tried = true;
@@ -1135,8 +1160,11 @@ class ParGemmGpu
         String* s = header(d._src);
         s.appendCString("\n#include <metal_stdlib>\nusing namespace metal;\n");
         s.appendCString("kernel void par_kernel(constant uchar* args [[buffer(0)]], constant long* span [[buffer(1)]]");
+        // B's binding at its own type (,bt=): bf16 as ushort, widened by the
+        // 16-bit shift; f16 as half, converted exactly.
+        u8* btype = d._bt == (u32)1 ? "ushort" : d._bt == (u32)2 ? "half" : "float";
         for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
-            s.appendFormat(", device float* b%u [[buffer(%u)]]", i, i + (u32)2);
+            s.appendFormat(", device %s* b%u [[buffer(%u)]]", (i32)i == d._ib ? btype : "float", i, i + (u32)2);
         s.appendCString(", uint tid [[thread_index_in_threadgroup]], uint2 grp [[threadgroup_position_in_grid]])\n{\n");
         s.appendFormat("    threadgroup float Bs[%u];\n    threadgroup float As[%u];\n", KT * CB, R * KT);
         u8* names[12];
@@ -1145,10 +1173,11 @@ class ParGemmGpu
         for (u32 i = (u32)0; i < (u32)12; i = i + (u32)1)
             if (i != (u32)1)
                 s.appendFormat("    const uint %s = %@;\n", names[i], mslScalar(d, i));
-        s.appendFormat("    device const float* A = b%d;\n    device const float* B = b%d;\n    device float* C = b%d;\n",
-                       d._ia, d._ib, d._ic);
+        s.appendFormat("    device const float* A = b%d;\n    device const %s* B = b%d;\n    device float* C = b%d;\n",
+                       d._ia, btype, d._ib, d._ic);
         s.appendFormat("    const uint r0 = uint(span[0] / long(W));\n    const uint rows = uint(span[1] / long(W)) - r0;\n"
                        "    const uint cb = grp.x * %uu;\n    const uint x = cb + tid;\n", CB);
+        u8* wid = d._bt == (u32)1 ? "as_type<float>(uint(B[%s]) << 16)" : d._bt == (u32)2 ? "float(B[%s])" : "B[%s]";
         for (u32 y = (u32)0; y < R; y = y + (u32)1)
             s.appendFormat("    float c%u = 0.0f;\n", y);
         s.appendFormat("    for (uint k0 = 0; k0 < K; k0 += %uu) {\n", KT);
@@ -1158,8 +1187,8 @@ class ParGemmGpu
                        "            uint kk, xx;\n"
                        "            if (kB == 1u) { kk = e %% %uu; xx = e / %uu; } else { xx = e %% %uu; kk = e / %uu; }\n"
                        "            uint gk = k0 + kk, gx = cb + xx;\n"
-                       "            Bs[kk * %uu + xx] = (gk < K && gx < W) ? B[oB + gk * kB + gx * xB] : 0.0f;\n"
-                       "        }\n", KT * CB, KT, KT, CB, CB, CB);
+                       "            Bs[kk * %uu + xx] = (gk < K && gx < W) ? %@ : 0.0f;\n"
+                       "        }\n", KT * CB, KT, KT, CB, CB, CB, String.withFormat(wid, "oB + gk * kB + gx * xB"));
         s.appendFormat("        for (uint e = tid; e < %uu; e += 256u) {\n"
                        "            uint y = e / %uu, kk = e %% %uu, gk = k0 + kk;\n"
                        "            As[e] = (y < rows && gk < K) ? A[oA + (r0 + y) * yA + gk * kA] : 0.0f;\n"

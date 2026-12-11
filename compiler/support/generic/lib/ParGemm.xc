@@ -25,6 +25,11 @@
 // of the kernel. The sizes below were measured (private:docs/Design/
 // xc-tensor-framework.md, step T4a).
 #import "Foundation.xc"
+// A product of at most this many rows is skinny, on the CPU and on a GPU
+// (ParGemmGpu.xc defines it too; whichever comes first).
+#ifndef PAR_SKINNY_ROWS
+#define PAR_SKINNY_ROWS 8
+#endif
 
 // A matrix kernel's signature (the comment at the top).
 typedef bool ParGemmKernel(pointer a, pointer b, pointer c, u64 mn, u32 kk, u32 lda, u32 ldb, u32 ldc);
@@ -644,7 +649,8 @@ class ParGemm : ParChunk
         if (f == (pointer)0)
             return false;
         ParMMDesc* d = ParGemmGpu.descOf(proto.gpuSource());
-        if (d == (ParMMDesc*)0)
+        // The tile functions read B at A's type: another B runs as the block.
+        if (d == (ParMMDesc*)0 || !d.plainB())
             return false;
         u8* obj = proto.objBytes();
         i64 v[12];
@@ -1470,5 +1476,179 @@ class ParSkinny : ParChunk
     u8* parName(void)
         {
         return "matmul";
+        }
+    }
+
+// ═════════════════════════════════════════════════════════════════════════════
+// ParMatVecChunk — decode's skinny product as a block of its own (#927):
+// out[i, j] = the sum over k of x[i, k] * w[j, k], x f32 [m, k], the weight
+// [n, k] row-contiguous in f32, bf16 or f16, out f32 [m, n]; the work items
+// are out's elements, row-major. It runs through Par.run, so the device
+// chooser, its learning and residency decide CPU or GPU as for any block.
+// On the CPU it is ParGemm.skinnyW. On a GPU its header's ` mm=` word (with
+// ,bt= for a 16-bit weight) is ParGemmGpu's skinny kernel's description, so
+// for at most PAR_SKINNY_ROWS rows the runtime runs that kernel; the kernel
+// after the header is the plain per-element fallback. Each element is the
+// k-ordered chain from +0.0 with its multiply and add each rounded, as
+// skinnyW's accuracy order; a run in skinnyW's speed order (64 lanes) has no
+// GPU form yet and stays on the CPU. Its own ivars after lo and hi, in
+// binding order: the three arrays (0 x, 1 the weight, 2 out), then the
+// scalars the header names.
+// ═════════════════════════════════════════════════════════════════════════════
+
+// The header and kernel, and the names, per weight type (and row class: one
+// row, up to PAR_SKINNY_ROWS, more, which has no GPU form and so learns
+// apart): one text each, so every product of a kind is one block to the
+// chooser and its learning. Filled on first use without a lock: two threads
+// that race build the same text, and either copy serves (the loser's is
+// only not freed).
+u8* gParMatVecSrc[3];
+u8* gParMatVecName[9];
+
+class ParMatVecChunk : ParChunk
+    {
+    pointer _x;
+    pointer _w;
+    pointer _c;
+    i64 _n;
+    i64 _m;
+    i64 _k;
+    i64 _yx;
+    i64 _jw;
+    i64 _yc;
+    i64 _jc;
+    i64 _xlen;
+    i64 _wlen;
+    i64 _clen;
+    u32 _wt;
+    u32 _how;
+    i64 _end;
+
+    // Outputs [lo, hi) on the CPU: whole rows in one pass of skinnyW (the
+    // weight read once for every row), a row's part alone.
+    void run(void)
+        {
+        if (hi <= lo || _n <= (i64)0)
+            return;
+        if (lo % _n == (i64)0 && hi % _n == (i64)0)
+            {
+            i64 r0 = lo / _n;
+            ParGemm.skinnyW(_wt, _x, r0 * _yx, _yx, (i64)1, _w, (i64)0, _jw, (i64)1, _c, r0 * _yc, _yc, _jc,
+                            hi / _n - r0, _n, _k, _how);
+            return;
+            }
+        for (i64 r = lo / _n; r * _n < hi; r = r + (i64)1)
+            {
+            i64 j0 = lo > r * _n ? lo - r * _n : (i64)0;
+            i64 j1 = hi < (r + (i64)1) * _n ? hi - r * _n : _n;
+            ParGemm.skinnyW(_wt, _x, r * _yx, _yx, (i64)1, _w, j0 * _jw, _jw, (i64)1, _c, r * _yc + j0 * _jc, _yc, _jc,
+                            (i64)1, j1 - j0, _k, _how);
+            }
+        }
+
+    ParChunk* copyChunk(void)
+        {
+        ParMatVecChunk* c = new ParMatVecChunk();
+        c._x = _x; c._w = _w; c._c = _c;
+        c._n = _n; c._m = _m; c._k = _k;
+        c._yx = _yx; c._jw = _jw; c._yc = _yc; c._jc = _jc;
+        c._xlen = _xlen; c._wlen = _wlen; c._clen = _clen;
+        c._wt = _wt; c._how = _how;
+        return (ParChunk*)c;
+        }
+
+    void merge(ParChunk* other)
+        {
+        }
+
+    i64 gpuLength(i32 k)
+        {
+        return k == (i32)0 ? _xlen : k == (i32)1 ? _wlen : k == (i32)2 ? _clen : (i64)0 - (i64)1;
+        }
+
+    bool gpuReadsOnly(i32 k)
+        {
+        return k == (i32)0 || k == (i32)1;
+        }
+
+    u8* parName(void)
+        {
+        u32 rc = _m == (i64)1 ? (u32)0 : _m <= (i64)PAR_SKINNY_ROWS ? (u32)1 : (u32)2;
+        u32 at = _wt * (u32)3 + rc;
+        if (gParMatVecName[at] == (u8*)0)
+            {
+            u8* t = _wt == (u32)1 ? "bf16" : _wt == (u32)2 ? "f16" : "f32";
+            u8* r = rc == (u32)0 ? "m1" : rc == (u32)1 ? "m8" : "rows";
+            gParMatVecName[at] = String.withFormat("skinny matvec %s %s", r, t).copyCString();
+            }
+        return gParMatVecName[at];
+        }
+
+    // The header and the fallback kernel; "" where no GPU form fits: more
+    // rows than the skinny kernel takes, or skinnyW's speed order.
+    u8* gpuSource(void)
+        {
+        if (_m > (i64)PAR_SKINNY_ROWS || (_how & (u32)1) != (u32)0 || _wt > (u32)2)
+            return "";
+        if (gParMatVecSrc[_wt] != (u8*)0)
+            return gParMatVecSrc[_wt];
+        u64 base = (u64)(pointer)self;
+        u64 ox = (u64)(pointer)&_x - base;
+        u64 ow = (u64)(pointer)&_w - base;
+        u64 oc = (u64)(pointer)&_c - base;
+        u64 on = (u64)(pointer)&_n - base;
+        u64 om = (u64)(pointer)&_m - base;
+        u64 ok = (u64)(pointer)&_k - base;
+        u64 oyx = (u64)(pointer)&_yx - base;
+        u64 ojw = (u64)(pointer)&_jw - base;
+        u64 oyc = (u64)(pointer)&_yc - base;
+        u64 ojc = (u64)(pointer)&_jc - base;
+        u64 size = (u64)(pointer)&_end - base + (u64)8;
+        u64 olo = (u64)(pointer)&lo - base;
+        u64 ohi = (u64)(pointer)&hi - base;
+        u8* bt = _wt == (u32)1 ? ",bt=bf16" : _wt == (u32)2 ? ",bt=f16" : "";
+        u32 wsz = _wt == (u32)0 ? (u32)4 : (u32)2;
+        u8* wty = _wt == (u32)1 ? "ushort" : _wt == (u32)2 ? "half" : "float";
+        u8* wid = _wt == (u32)1 ? "as_type<float>(uint(w[jw * x + k]) << 16)" : _wt == (u32)2 ? "float(w[jw * x + k])" : "w[jw * x + k]";
+        // Two formats: a call takes at most 16 arguments (its pack buffer).
+        String* s = String.withFormat("// xcpar msl size=%lu lo=%lu hi=%lu buf=%lu:0:4 buf=%lu:1:%u buf=%lu:2:4 ops=2 loop",
+                                      size, olo, ohi, ox, ow, wsz, oc);
+        s.appendFormat(" mm=4,%lu,%lu,%lu,@%lu.8,@%lu.8,@%lu.8,0,@%lu.8,1,0,1,@%lu.8,0,@%lu.8,@%lu.8%s\n",
+                       ox, ow, oc, on, om, ok, oyx, ojw, oyc, ojc, bt);
+        s.appendCString("#include <metal_stdlib>\nusing namespace metal;\n");
+        s.appendFormat("kernel void par_kernel(constant uchar* args [[buffer(0)]], constant long* span [[buffer(1)]],"
+                       " device const float* xs [[buffer(2)]], device const %s* w [[buffer(3)]], device float* c [[buffer(4)]],"
+                       " uint tid [[thread_position_in_grid]])\n{\n", wty);
+        s.appendFormat("    const long n = *(constant long*)(args + %lu), kk = *(constant long*)(args + %lu);\n"
+                       "    const long yx = *(constant long*)(args + %lu), jw = *(constant long*)(args + %lu);\n"
+                       "    const long yc = *(constant long*)(args + %lu), jc = *(constant long*)(args + %lu);\n",
+                       on, ok, oyx, ojw, oyc, ojc);
+        s.appendFormat("    long lo = span[0] + long(tid) * span[2];\n    long hi = min(lo + span[2], span[1]);\n"
+                       "    for (long i = lo; i < hi; i++) {\n"
+                       "        long y = i / n, x = i %% n;\n        float s = 0.0f;\n"
+                       "        for (long k = 0; k < kk; k++) { float p = xs[yx * y + k] * %s; s = s + p; }\n"
+                       "        c[yc * y + jc * x] = s;\n    }\n}\n", wid);
+        gParMatVecSrc[_wt] = s.copyCString();
+        return gParMatVecSrc[_wt];
+        }
+    }
+
+class ParGemm (MatVec)
+    {
+    // Decode's product (Inference.linear) through Par.run as a ParMatVecChunk,
+    // so a GPU may take it: x f32 [m, k] with row stride yx, the weight
+    // (wt 0 f32, 1 bf16, 2 f16) [n, k] row-contiguous with row stride jw,
+    // out f32 [m, n] with strides yc and jc; `how` bit 0 skinnyW's speed
+    // order. The byte lengths are the arrays' own, for the GPU's bindings.
+    static void matVec(u32 wt, pointer x, i64 yx, i64 xlen, pointer w, i64 jw, i64 wlen,
+                       pointer c, i64 yc, i64 jc, i64 clen, i64 m, i64 n, i64 kk, u32 how)
+        {
+        ParMatVecChunk* g = new ParMatVecChunk();
+        g._x = x; g._w = w; g._c = c;
+        g._n = n; g._m = m; g._k = kk;
+        g._yx = yx; g._jw = jw; g._yc = yc; g._jc = jc;
+        g._xlen = xlen; g._wlen = wlen; g._clen = clen;
+        g._wt = wt; g._how = how;
+        Par.run((ParChunk*)g, (i64)0, m * n);
         }
     }
