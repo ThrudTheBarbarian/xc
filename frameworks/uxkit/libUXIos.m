@@ -4446,6 +4446,32 @@ void ux_ios_test_press(int handle, int code)
             return;
             }
     }
+/* the rigs': a key with Command (and Shift) as a hardware keyboard sends it to the drawn content while it
+ * holds the keyboard -- Command-Z on a selected part */
+void ux_ios_test_press_command(int handle, int code, const char* chars, int shift)
+    {
+    if (handle < 0 || handle >= UXIOS_MAXW || !gDraw[handle] || !gDraw[handle].isFirstResponder)
+        return;
+    long mods = 0;
+    if (@available(iOS 13.4, *))
+        mods = UIKeyModifierCommand | (shift ? UIKeyModifierShift : 0);
+    [(UXDrawView*)gDraw[handle] uxKeyHID:code characters:[NSString stringWithUTF8String:chars] modifiers:mods];
+    }
+/* the rigs': Undo (redo: Redo) as UIKit sends it -- a Command-Z, a shake, the three-finger swipe -- to the
+ * text view's undo manager, if that manager says it can.  1 if it could. */
+int ux_ios_test_textview_undo_manager(int handle, int node, int redo)
+    {
+    if (handle < 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || !gTv[handle][node])
+        return 0;
+    NSUndoManager* um = gTv[handle][node].undoManager;
+    if (!um || (redo ? ![um canRedo] : ![um canUndo]))
+        return 0;
+    if (redo)
+        [um redo];
+    else
+        [um undo];
+    return 1;
+    }
 /* the rigs': whether the window's drawn content holds the keyboard (2), a text view does (1), or neither */
 int ux_ios_test_keyboard_holder(int handle)
     {

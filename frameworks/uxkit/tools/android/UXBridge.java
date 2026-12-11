@@ -913,6 +913,17 @@ class UXDrawView extends View {
     // For tests: whether it holds the focus, and a hardware key as Android routes it, to the view that
     // has the focus in its window (this one, or a text view), down then up.
     public int testFocused() { return isFocused() ? 1 : 0; }
+    // ...and with modifiers (KeyEvent META_* bits), a Control key offered as a shortcut first, as Android
+    // offers it, then pressed.
+    public void testPressMeta(int code, int meta) {
+        View f = getRootView().findFocus();
+        if (f == null) return;
+        long t = android.os.SystemClock.uptimeMillis();
+        KeyEvent down = new KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0, meta);
+        if (down.isCtrlPressed() && f.dispatchKeyShortcutEvent(down)) return;
+        f.dispatchKeyEvent(down);
+        f.dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0, meta));
+    }
     public void testPress(int code) {
         View f = getRootView().findFocus();
         if (f == null) return;
@@ -1741,11 +1752,29 @@ class UXTextEdit extends EditText implements TextWatcher {
         insAt = -1;
         nativeTvChanged(id);
     }
-    @Override public boolean onKeyDown(int code, KeyEvent ev) {
+    // Control-Z, Shift-Control-Z and Control-Y: the toolkit's undo.  Android offers a Control key as a
+    // shortcut first (where TextView's own editor would undo), and the key press after that.
+    boolean tookUndoKey(int code, KeyEvent ev) {
         if (ev.isCtrlPressed() && (code == KeyEvent.KEYCODE_Z || code == KeyEvent.KEYCODE_Y)) {
             nativeTvUndo(id, (code == KeyEvent.KEYCODE_Y || ev.isShiftPressed()) ? 1 : 0);
             return true;
         }
+        return false;
+    }
+    @Override public boolean onKeyShortcut(int code, KeyEvent ev) {
+        if (tookUndoKey(code, ev)) return true;
+        return super.onKeyShortcut(code, ev);
+    }
+    // the text menu's Undo and Redo, where a version has them: the toolkit's too
+    @Override public boolean onTextContextMenuItem(int item) {
+        if (item == android.R.id.undo || item == android.R.id.redo) {
+            nativeTvUndo(id, item == android.R.id.redo ? 1 : 0);
+            return true;
+        }
+        return super.onTextContextMenuItem(item);
+    }
+    @Override public boolean onKeyDown(int code, KeyEvent ev) {
+        if (tookUndoKey(code, ev)) return true;
         if (ev.getMetaState() == 0 && tookEdge(code)) return true; // the toolkit moved on: the key is used
         return super.onKeyDown(code, ev);
     }
