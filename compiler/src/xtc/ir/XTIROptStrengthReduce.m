@@ -348,6 +348,140 @@ static BOOL recipBits(uint64_t bits, BOOL f32, uint64_t* out)
     };
 
     BOOL changed = [self runFloatOnFunction:fn defOf:defOf];
+
+    // h * (2^j +- 1) + y, on a recurrence through h: the product read only by
+    // an integer add becomes (y - h) + (h << j) for 2^j - 1, or (y + h) +
+    // (h << j) for 2^j + 1, the same bits in wrapping arithmetic, so the chain
+    // through h is two single-cycle operations where it was a multiply and an
+    // add (a hash's h = h * 31 + c, #1321). The chain through y grows by one,
+    // so only where h is carried around a loop through this add and y is not.
+    {
+    NSMutableDictionary<NSNumber*, NSNumber*>* useCount = [NSMutableDictionary dictionary];
+    void (^note)(NSArray<XTIROperand*>*) = ^(NSArray<XTIROperand*>* ops) {
+      for (XTIROperand* o in ops)
+          if (o.kind == XTIROperandKindUse && o.valueId != 0)
+              useCount[@(o.valueId)] = @(useCount[@(o.valueId)].unsignedIntegerValue + 1);
+    };
+    for (XTIRBlock* bb in fn.blocks)
+        {
+        for (XTIRInsn* phi in bb.phiNodes)
+            note(phi.operands);
+        for (XTIRInsn* insn in bb.instructions)
+            note(insn.operands);
+        if (bb.terminator)
+            note(bb.terminator.operands);
+        }
+    // Does `from` depend on `target`: a walk back over the definitions, the
+    // operands of each in order, last pushed first, through phis; at most 64
+    // definitions are read, and past that the answer is no. As the port.
+    BOOL (^reaches)(XTIRValueId, XTIRValueId) = ^BOOL(XTIRValueId from, XTIRValueId target) {
+      NSMutableSet<NSNumber*>* seen = [NSMutableSet set];
+      NSMutableArray<NSNumber*>* st = [NSMutableArray arrayWithObject:@(from)];
+      NSUInteger budget = 64;
+      while (st.count > 0)
+          {
+          XTIRValueId v = (XTIRValueId)st.lastObject.unsignedLongLongValue;
+          [st removeLastObject];
+          if (v == target)
+              return YES;
+          if ([seen containsObject:@(v)])
+              continue;
+          [seen addObject:@(v)];
+          if (budget == 0)
+              return NO;
+          budget--;
+          XTIRInsn* d = defOf[@(v)];
+          if (!d)
+              continue;
+          for (XTIROperand* o in d.operands)
+              if (o.kind == XTIROperandKindUse && o.valueId != 0)
+                  [st addObject:@(o.valueId)];
+          }
+      return NO;
+    };
+    for (XTIRBlock* bb in fn.blocks)
+        {
+        for (NSUInteger i = 0; i < bb.instructions.count; i++)
+            {
+            XTIRInsn* n = bb.instructions[i];
+            if (n.opcode != XTIROpAdd || n.operands.count != 2 || !n.result || n.predicate || n.memoryResult)
+                continue;
+            XTIRType* ty = n.result.type;
+            if (!ty || !XTIRTypeKindIsInteger(ty.kind))
+                continue;
+            NSUInteger wb = ty.byteWidth * 8;
+            for (NSUInteger side = 0; side < 2; side++)
+                {
+                XTIROperand* p = n.operands[side];
+                XTIROperand* o = n.operands[1 - side];
+                if (p.kind != XTIROperandKindUse || p.valueId == 0)
+                    continue;
+                if (o.kind == XTIROperandKindUse && o.valueId == p.valueId)
+                    continue;
+                XTIRInsn* d = defOf[@(p.valueId)];
+                if (!d || d.opcode != XTIROpMul || d.operands.count != 2 || d.predicate || d.memoryResult
+                    || !d.result || d.result.type.kind != ty.kind)
+                    continue;
+                if (useCount[@(p.valueId)].unsignedIntegerValue != 1)
+                    continue;
+                int64_t c = 0;
+                XTIROperand* h = nil;
+                if (resolveConst(d.operands[1], &c))
+                    h = d.operands[0];
+                else if (resolveConst(d.operands[0], &c))
+                    h = d.operands[1];
+                if (!h || h.kind != XTIROperandKindUse || h.valueId == 0 || c <= 2)
+                    continue;
+                BOOL plus = YES;
+                int j = log2IfPow2(c - 1);
+                if (j < 1)
+                    {
+                    plus = NO;
+                    j = log2IfPow2((int64_t)((uint64_t)c + 1));
+                    }
+                if (j < 1 || (NSUInteger)j >= wb)
+                    continue;
+                if (!reaches(h.valueId, n.result.valueId))
+                    continue;
+                if (o.kind == XTIROperandKindUse && o.valueId != 0 && reaches(o.valueId, n.result.valueId))
+                    continue;
+                XTIRValue* t = [[XTIRValue alloc] initWithValueId:[fn allocateValueId]
+                                                             type:ty
+                                                          defSite:[[XTIRDefSite alloc] initWithBlock:bb insnIndex:i]];
+                [fn registerValue:t];
+                XTIRInsn* ti = [[XTIRInsn alloc] initWithOpcode:(plus ? XTIROpAdd : XTIROpSub)
+                                                         result:t
+                                                       operands:@[ o, h ]
+                                                         dbgLoc:n.dbgLoc];
+                XTIRInsn* si = [[XTIRInsn alloc] initWithOpcode:XTIROpShl
+                                                         result:d.result
+                                                       operands:@[ h, [XTIROperand immIWithType:[XTIRType u8Type] value:j] ]
+                                                         dbgLoc:d.dbgLoc];
+                for (XTIRBlock* db in fn.blocks)
+                    {
+                    NSUInteger at = [db.instructions indexOfObjectIdenticalTo:d];
+                    if (at != NSNotFound)
+                        {
+                        db.instructions[at] = si;
+                        break;
+                        }
+                    }
+                XTIRInsn* ni = [[XTIRInsn alloc] initWithOpcode:XTIROpAdd
+                                                         result:n.result
+                                                       operands:@[ [XTIROperand useWithValueId:t.valueId], p ]
+                                                         dbgLoc:n.dbgLoc];
+                bb.instructions[i] = ni;
+                [bb.instructions insertObject:ti atIndex:i];
+                i++;
+                defOf[@(t.valueId)] = ti;
+                defOf[@(p.valueId)] = si;
+                defOf[@(n.result.valueId)] = ni;
+                changed = YES;
+                break;
+                }
+            }
+        }
+    }
     for (XTIRBlock* bb in fn.blocks)
         {
         for (NSUInteger i = 0; i < bb.instructions.count; i++)

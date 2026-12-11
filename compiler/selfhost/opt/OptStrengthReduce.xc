@@ -30,6 +30,8 @@
         {
         Map* defOf = self.defMap(fn);
         bool changed = srFloat(fn, defOf);
+        if (srMulAdd(fn, defOf))
+            changed = true;
         for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
             {
             IRBlock* bb = (IRBlock*)fn.blocks().get(b);
@@ -158,6 +160,154 @@
             return false;
         bb.insns().set(i, (Object*)repl);
         return true;
+        }
+
+    // ── h * (2^j ± 1) + y, on a recurrence through h ─────────────────────
+    //
+    // The product read only by an integer add becomes (y - h) + (h << j) for
+    // 2^j - 1, or (y + h) + (h << j) for 2^j + 1: the same bits in wrapping
+    // arithmetic. The chain through h is then two single-cycle operations
+    // where it was a multiply and an add: a hash's h = h * 31 + c (#1321). The
+    // chain through y grows by one, so it is done only where h is carried
+    // around a loop through this add and y is not (srReaches).
+    final bool srMulAdd(IRFunc* fn, Map* defOf)
+        {
+        bool changed = false;
+        Map* uses = new Map();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            for (u32 k = (u32)0; k < bb.phis().count(); k = k + (u32)1)
+                srfNote(uses, (IRInsn*)bb.phis().get(k));
+            for (u32 k = (u32)0; k < bb.insns().count(); k = k + (u32)1)
+                srfNote(uses, (IRInsn*)bb.insns().get(k));
+            if (bb.term() != (IRInsn*)0)
+                srfNote(uses, bb.term());
+            }
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* n = (IRInsn*)bb.insns().get(i);
+                if (!n.isOp(opAdd) || n.ops().count() != (u32)2 || n.res() == (IRValue*)0
+                    || n.pred() != (String*)0 || n.memRes() != (IRValue*)0)
+                    continue;
+                String* ty = n.res().ty();
+                if (!IRType.isInt(ty))
+                    continue;
+                u32 wb = srWidth(ty) * (u32)8;
+                for (u32 side = (u32)0; side < (u32)2; side = side + (u32)1)
+                    {
+                    IROperand* p = (IROperand*)n.ops().get(side);
+                    IROperand* o = (IROperand*)n.ops().get((u32)1 - side);
+                    if (p.kind() != (u8)OPK_USE || p.val() == (IRValue*)0)
+                        continue;
+                    if (o.kind() == (u8)OPK_USE && o.val() == p.val())
+                        continue;
+                    IRInsn* d = (IRInsn*)defOf.get((Hashable*)p.val());
+                    if (d == (IRInsn*)0 || !d.isOp(opMul) || d.ops().count() != (u32)2 || d.pred() != (String*)0
+                        || d.memRes() != (IRValue*)0 || d.res() == (IRValue*)0 || !d.res().ty().equals(ty))
+                        continue;
+                    Array* du = (Array*)uses.get((Hashable*)p.val());
+                    if (du == (Array*)0 || du.count() != (u32)1)
+                        continue;
+                    i64 c = (i64)0;
+                    bool cu = false;
+                    IROperand* h = (IROperand*)0;
+                    if (srConst(defOf, (IROperand*)d.ops().get((u32)1), &c, &cu))
+                        h = (IROperand*)d.ops().get((u32)0);
+                    else if (srConst(defOf, (IROperand*)d.ops().get((u32)0), &c, &cu))
+                        h = (IROperand*)d.ops().get((u32)1);
+                    if (h == (IROperand*)0 || h.kind() != (u8)OPK_USE || h.val() == (IRValue*)0 || c <= (i64)2)
+                        continue;
+                    bool plus = true;
+                    i32 j = srLog2Pow2(c - (i64)1);
+                    if (j < (i32)1)
+                        {
+                        plus = false;
+                        j = srLog2Pow2(c + (i64)1);
+                        }
+                    if (j < (i32)1 || (u32)j >= wb)
+                        continue;
+                    if (!srReaches(defOf, h.val(), n.res()))
+                        continue;
+                    if (o.kind() == (u8)OPK_USE && o.val() != (IRValue*)0 && srReaches(defOf, o.val(), n.res()))
+                        continue;
+                    IRValue* t = new IRValue(ty);
+                    IRInsn* ti = IRInsn.with(String.withCString(plus ? "Add" : "Sub"));
+                    ti.copyDbg(n);
+                    ti.setRes(t);
+                    ti.add(o);
+                    ti.add(h);
+                    IRInsn* si = srBinImm(d, String.withCString("Shl"), h, (i64)j, false, String.withCString("U8"));
+                    srReplace(fn, d, si);
+                    IRInsn* ni = IRInsn.with(String.withCString("Add"));
+                    ni.copyDbg(n);
+                    ni.setRes(n.res());
+                    ni.add(IROperand.useVal(t));
+                    ni.add(p);
+                    bb.insns().set(i, (Object*)ni);
+                    bb.insns().insert(i, (Object*)ti);
+                    i = i + (u32)1;
+                    defOf.set((Hashable*)t, (Object*)ti);
+                    defOf.set((Hashable*)p.val(), (Object*)si);
+                    defOf.set((Hashable*)n.res(), (Object*)ni);
+                    changed = true;
+                    side = (u32)2;
+                    }
+                }
+            }
+        return changed;
+        }
+
+    // Does `from` depend on `target`: a walk back over the definitions, the
+    // operands of each in order, last pushed first, through phis; at most 64
+    // definitions are read, and past that the answer is no.
+    final bool srReaches(Map* defOf, IRValue* from, IRValue* target)
+        {
+        Map* seen = new Map();
+        Array* st = new Array();
+        st.add((Object*)from);
+        u32 budget = (u32)64;
+        while (st.count() > (u32)0)
+            {
+            IRValue* v = (IRValue*)st.get(st.count() - (u32)1);
+            st.removeAt(st.count() - (u32)1);
+            if (v == target)
+                return true;
+            if (seen.get((Hashable*)v) != (Object*)0)
+                continue;
+            seen.set((Hashable*)v, (Object*)v);
+            if (budget == (u32)0)
+                return false;
+            budget = budget - (u32)1;
+            IRInsn* d = (IRInsn*)defOf.get((Hashable*)v);
+            if (d == (IRInsn*)0)
+                continue;
+            for (u32 k = (u32)0; k < d.ops().count(); k = k + (u32)1)
+                {
+                IROperand* o = (IROperand*)d.ops().get(k);
+                if (o.kind() == (u8)OPK_USE && o.val() != (IRValue*)0)
+                    st.add((Object*)o.val());
+                }
+            }
+        return false;
+        }
+
+    // Put `r` where `n` stands in fn.
+    final void srReplace(IRFunc* fn, IRInsn* n, IRInsn* r)
+        {
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                if ((IRInsn*)bb.insns().get(i) == n)
+                    {
+                    bb.insns().set(i, (Object*)r);
+                    return;
+                    }
+            }
         }
 
     // ── the float rewrites, all exact ──────────────────────────────────────
