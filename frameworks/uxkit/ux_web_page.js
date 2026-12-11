@@ -138,7 +138,12 @@
       if (milli !== 0) ring(23, x, y, Math.max(-500, Math.min(500, milli)));
     } else ring(22, x, y, Math.round(dy), Math.round(dx));
   }, { capture: true, passive: false });
-  globalThis.addEventListener('keydown', (e) => { sendMods(e); ring(21, keyOf(e), 1); });
+  globalThis.addEventListener('keydown', (e) => {
+    // Tab while the canvas has the keyboard (a view the toolkit draws): the toolkit's, not the page's
+    // focus chain (a part in a document may take Tab; Control-Tab leaves it)
+    if (e.key === 'Tab' && document.activeElement === theCanvas()) e.preventDefault();
+    sendMods(e); ring(21, keyOf(e), 1);
+  });
   globalThis.addEventListener('keyup', (e) => { sendMods(e); ring(21, keyOf(e), 0); });
   const keyLabel = (it) => isMac ? (it.shift ? '\u21e7' : '') + '\u2318' + it.key
                                  : 'Ctrl+' + (it.shift ? 'Shift+' : '') + it.key;
@@ -895,6 +900,11 @@
       if (t.edges && !mod && !e.altKey && !e.shiftKey && !t.composing) {
         const edge = tvEdge(t, e.key);
         if (edge) { e.preventDefault(); e.stopPropagation(); tvPush(30, q.id, edge); return; }
+      }
+      // Control-Tab (Shift-Control-Tab), where the browser lets the page have it: out of the text to a
+      // document's next (previous) part
+      if (t.edges && e.key === 'Tab' && e.ctrlKey && !e.altKey && !e.metaKey && !t.composing) {
+        e.preventDefault(); e.stopPropagation(); tvPush(30, q.id, e.shiftKey ? 16 : 15); return;
       }
       if (mod && !e.altKey && (e.key === 'z' || e.key === 'Z' || (!isMac && (e.key === 'y' || e.key === 'Y')))) {
         e.preventDefault();

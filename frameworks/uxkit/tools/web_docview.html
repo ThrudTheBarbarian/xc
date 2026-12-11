@@ -65,6 +65,31 @@
       const e = new KeyboardEvent('keydown', { key: 'Z', metaKey: true, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
       (ae || document.body).dispatchEvent(e);
     },
+    // into a part and out again: Control-Tab where the browser lets the page have it
+    ctab0: () => {
+      const el = eds()[0];
+      el.focus();
+      caret(el, true);
+      const e = new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true, cancelable: true });
+      el.dispatchEvent(e);
+      want(e.defaultPrevented, 'Control-Tab was not kept from the editor');
+    },
+    gtab: () => {
+      const c = document.getElementById('ux-canvas');
+      want(document.activeElement === c, 'in the part, the canvas does not have the focus');
+      const t = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      c.dispatchEvent(t);
+      want(t.defaultPrevented, 'Tab on the canvas went to the page\'s focus chain');
+      c.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true, cancelable: true }));
+    },
+    sctab2: () => {
+      const el = eds()[1];
+      el.focus();
+      caret(el, false);
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    },
+    gesc: () => steps.partKey('Escape'),
+    gret: () => steps.partKey('Enter'),
     partdown: () => steps.partKey('ArrowDown'),
     partup: () => steps.partKey('ArrowUp'),
     partback: () => steps.partKey('Backspace'),
@@ -83,7 +108,7 @@
     if (m && steps[m[1]]) setTimeout(steps[m[1]], 30);
     if (/^(PASS|FAIL)/.test(s)) setTimeout(report, 300);
   };
-  setTimeout(() => { fails.push('timed out'); report(); }, 15000);
+  setTimeout(() => { fails.push('timed out'); report(); }, 25000);
 </script>
 <script src="ux_web_page.js"></script>
 <script src="test_web_docview.js"></script>

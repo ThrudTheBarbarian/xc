@@ -3966,6 +3966,7 @@ void ux_ios_textview_set_edge_hook(void* fn)
 @interface UXNativeTextView : UITextView
 @property (nonatomic, strong) UXTvUndo* uxUndo;
 - (BOOL)uxEdgeForKey:(long)code;
+- (BOOL)uxPartKey:(long)code modifiers:(long)mods;
 @end
 @implementation UXNativeTextView
 - (NSUndoManager*)undoManager { return self.uxUndo; }
@@ -4001,6 +4002,18 @@ void ux_ios_textview_set_edge_hook(void* fn)
         edge = 2;
     return edge ? [self uxReport:edge] : NO;
     }
+/* Control-Tab (Shift-Control-Tab): out of the text to a document's next (previous) part, if the toolkit
+ * takes it; wherever the caret is. */
+- (BOOL)uxPartKey:(long)code modifiers:(long)mods
+    {
+    if (@available(iOS 13.4, *))
+        {
+        if (code != 0x2B || !(mods & UIKeyModifierControl) || (mods & (UIKeyModifierCommand | UIKeyModifierAlternate)))
+            return NO;
+        return [self uxReport:(mods & UIKeyModifierShift) ? 16 : 15];
+        }
+    return NO;
+    }
 - (void)pressesBegan:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event
     {
     if (@available(iOS 13.4, *))
@@ -4008,6 +4021,8 @@ void ux_ios_textview_set_edge_hook(void* fn)
         UIPress* p = presses.anyObject;
         if (presses.count == 1 && p.key && p.key.modifierFlags == 0 && [self uxEdgeForKey:(long)p.key.keyCode])
             return; // the toolkit took it: the text view does not move or delete
+        if (presses.count == 1 && p.key && [self uxPartKey:(long)p.key.keyCode modifiers:(long)p.key.modifierFlags])
+            return;
         }
     [super pressesBegan:presses withEvent:event];
     }
@@ -4456,6 +4471,27 @@ void ux_ios_test_press_command(int handle, int code, const char* chars, int shif
     if (@available(iOS 13.4, *))
         mods = UIKeyModifierCommand | (shift ? UIKeyModifierShift : 0);
     [(UXDrawView*)gDraw[handle] uxKeyHID:code characters:[NSString stringWithUTF8String:chars] modifiers:mods];
+    }
+/* the rigs': a hardware key with modifiers (1 Shift, 2 Control), as UIKit routes it to the first
+ * responder: the drawn content's key to the toolkit, or a text view's Control-Tab */
+void ux_ios_test_press_mods(int handle, int code, int mods)
+    {
+    if (handle < 0 || handle >= UXIOS_MAXW)
+        return;
+    long m = 0;
+    if (@available(iOS 13.4, *))
+        m = ((mods & 1) ? UIKeyModifierShift : 0) | ((mods & 2) ? UIKeyModifierControl : 0);
+    if (gDraw[handle] && gDraw[handle].isFirstResponder)
+        {
+        [(UXDrawView*)gDraw[handle] uxKeyHID:code characters:@"" modifiers:m];
+        return;
+        }
+    for (int n = 0; n < UXIOS_MAXN; n++)
+        if (gTv[handle][n] && gTv[handle][n].isFirstResponder && [gTv[handle][n] isKindOfClass:[UXNativeTextView class]])
+            {
+            [(UXNativeTextView*)gTv[handle][n] uxPartKey:code modifiers:m];
+            return;
+            }
     }
 /* the rigs': Undo (redo: Redo) as UIKit sends it -- a Command-Z, a shake, the three-finger swipe -- to the
  * text view's undo manager, if that manager says it can.  1 if it could. */

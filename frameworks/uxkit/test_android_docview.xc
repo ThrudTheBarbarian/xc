@@ -116,8 +116,80 @@ class NoteKind : Object<UXPartKind>
         return nv;
         }
     }
+// a part that takes the keyboard and Tab itself (a sheet): counts its Tabs, passes other keys on
+class GridView : UXView
+    {
+    i32 tabs;
+    bool acceptsFirstResponder(void)
+        {
+        return true;
+        }
+    bool takesTabKey(void)
+        {
+        return true;
+        }
+    void keyDown(UXEvent* e)
+        {
+        if ((e.key & (u16)UX_KEY_ASCII) == (u16)UX_KEY_TAB && ((u16)e.modifiers & (u16)UX_MOD_CTRL) == (u16)0)
+            {
+            tabs = tabs + (i32)1;
+            return;
+            }
+        super.keyDown(e);
+        }
+    }
+class GridKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.e3.grid";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Grid";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        return new GridView();
+        }
+    }
 UXWindow* gWin;
 UXDocView* gDv;
+// the window's first responder is the view v (by its node: == between a field and an array's element
+// is not yet to be trusted on Android, see the undo check)
+bool holds(UXWindow* w, UXView* v)
+    {
+    UXView* r = (UXView* ?)w.firstResponder;
+    return r != (UXView*)0 && v != (UXView*)0 && r.index == v.index;
+    }
+void partKeys(void)
+    {
+    UXWindow* win = gWin;
+    UXDocView* dv = gDv;
+    i32 h = win.handle;
+    i32 ctrl = (i32)$3000; // META_CTRL_ON | META_CTRL_LEFT_ON
+    i32 shift = (i32)$41;  // META_SHIFT_ON | META_SHIFT_LEFT_ON
+    GridView* grid = (GridView* ?)dv.viewOfBlock((u32)1);
+    UXTextView* g0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    UXTextView* g2 = (UXTextView*)dv.viewOfBlock((u32)2);
+    g0.focusAt(true);
+    ux_and_test_press_meta(h, (i32)61, ctrl); // Control-Tab (KEYCODE_TAB), a hardware key at the EditText
+    ck(grid != (GridView*)0 && holds(win, (UXView*)grid) && ux_and_test_draw_focused(h) == (i32)1,
+       "Control-Tab from the text: the part's view has the keyboard (the drawn content's)");
+    ux_and_test_press(h, (i32)61); // Tab
+    ck(grid.tabs == (i32)1 && holds(win, (UXView*)grid), "Tab in the part is the part's own");
+    ux_and_test_press_meta(h, (i32)61, ctrl);
+    ck(holds(win, (UXView*)g2) && ux_and_test_draw_focused(h) == (i32)0, "Control-Tab in the part: out to the text after it");
+    ux_and_test_press_meta(h, (i32)61, ctrl | shift); // Shift-Control-Tab
+    ck(holds(win, (UXView*)grid), "Shift-Control-Tab from the text after it: back into the part");
+    ux_and_test_press(h, (i32)111); // ESCAPE
+    ck(holds(win, (UXView*)g2), "Escape in the part: out to the text after it");
+    dv.goTo((i32)1, false);
+    ux_and_test_press(h, (i32)66); // ENTER
+    ck(holds(win, (UXView*)grid), "a selected part: Return takes it into the part");
+    Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (Android)\n" : "FAIL: %d check(s)\n", gFails);
+    ux_and_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
+    }
 void caret(void)
     {
     UXWindow* win = gWin;
@@ -182,8 +254,12 @@ void caret(void)
     dv.goTo((i32)1, false);
     ux_and_test_press_meta(h, (i32)53, ctrl); // KEYCODE_Y
     ck(u2.text().equals(String.withCString((u8*)"Alice Smith")), "...and Control-Y redoes");
-    Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (Android)\n" : "FAIL: %d check(s)\n", gFails);
-    ux_and_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
+    // into a part and out again with Control-Tab; Tab is the part's own
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Before</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Grid\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.grid\"><p>After</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    ux_and_test_call_later((pointer)&partKeys, (i32)500);
     }
 void reader(void)
     {
@@ -225,6 +301,7 @@ void testBody(void)
     app.running = true;
     gApp = app;
     UXParts.add((UXPartKind*)new NoteKind());
+    UXParts.add((UXPartKind*)new GridKind());
     UXView* content = new UXView();
     gWin = new UXWindow();
     gWin.open((u8*)"Doc", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);

@@ -614,7 +614,8 @@ static int key_code(guint kv)
         case GDK_KEY_BackSpace: return 0x0E08;
         case GDK_KEY_Escape: return 0x011B;
         /* Tab and Return stay GTK's: its own focus chain and default widget handle them, and the
-         * toolkit acting on them too would move the focus twice */
+         * toolkit acting on them too would move the focus twice (while a drawn view has the keyboard
+         * they are the toolkit's: drawn_tab_cb) */
         case GDK_KEY_Return: case GDK_KEY_KP_Enter: case GDK_KEY_Tab: case GDK_KEY_ISO_Left_Tab: return 0;
         default: break;
         }
@@ -628,6 +629,31 @@ static gboolean key_pressed_cb(GtkEventControllerKey* k, guint kv, guint code, G
     if (c && gMouse)
         gMouse(4, 0, 0, GPOINTER_TO_INT(ud), c); /* 4 == UXEventKeyDown */
     return FALSE;
+    }
+/* Tab and Return while a view the toolkit draws has the keyboard (ux_gtk_focus_drawn, no native widget
+ * focused since): the toolkit's, before the window's own focus chain sees them (a part in a document
+ * may take Tab, Control-Tab leaves it; Return enters a selected part) */
+static unsigned char gDrawnFocus[UXGTK_MAXW];
+static gboolean drawn_tab_cb(GtkEventControllerKey* k, guint kv, guint code, GdkModifierType m, gpointer ud)
+    {
+    (void)k;
+    (void)code;
+    int h = GPOINTER_TO_INT(ud);
+    if (h < 0 || h >= UXGTK_MAXW || !gWin[h] || !gDrawnFocus[h])
+        return FALSE;
+    if (gtk_root_get_focus(GTK_ROOT(gWin[h])))
+        {
+        gDrawnFocus[h] = 0; /* a native widget has it again */
+        return FALSE;
+        }
+    int c = kv == GDK_KEY_Tab || kv == GDK_KEY_ISO_Left_Tab || kv == GDK_KEY_KP_Tab ? 0x09
+          : kv == GDK_KEY_Return || kv == GDK_KEY_KP_Enter ? 0x0D : 0;
+    if (!c)
+        return FALSE;
+    gMods = mods_of(m);
+    if (gMouse)
+        gMouse(4, 0, 0, h, c); /* 4 == UXEventKeyDown */
+    return TRUE;
     }
 static void key_released_cb(GtkEventControllerKey* k, guint kv, guint code, GdkModifierType m, gpointer ud)
     {
@@ -1789,6 +1815,10 @@ int ux_gtk_window_create(int x, int y, int w, int h)
     g_signal_connect(kc, "key-pressed", G_CALLBACK(key_pressed_cb), GINT_TO_POINTER(hh));
     g_signal_connect(kc, "key-released", G_CALLBACK(key_released_cb), GINT_TO_POINTER(hh));
     gtk_widget_add_controller(GTK_WIDGET(win), kc);
+    GtkEventController* tc = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(tc, GTK_PHASE_CAPTURE);
+    g_signal_connect(tc, "key-pressed", G_CALLBACK(drawn_tab_cb), GINT_TO_POINTER(hh));
+    gtk_widget_add_controller(GTK_WIDGET(win), tc);
     gLive++;
     menu_attach(hh); /* a menu bar installed before this window opened */
     return hh;
@@ -4961,6 +4991,12 @@ static gboolean tv_key(GtkEventControllerKey* k, guint keyval, guint code, GdkMo
     (void)code;
     GtkTextView* tv = GTK_TEXT_VIEW(ud);
     GdkModifierType m = mods & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_ALT_MASK | GDK_META_MASK);
+    /* Control-Tab (Shift-Control-Tab): out of the text to a document's next (previous) part, if the
+     * toolkit takes it; wherever the caret is */
+    if ((keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab || keyval == GDK_KEY_KP_Tab) && gTvEdge &&
+        (m & ~GDK_SHIFT_MASK) == GDK_CONTROL_MASK &&
+        gTvEdge(hOf(GTK_WIDGET(tv)), nOf(GTK_WIDGET(tv)), (m & GDK_SHIFT_MASK) || keyval == GDK_KEY_ISO_Left_Tab ? 16 : 15))
+        return TRUE;
     if (m == 0 && gTvEdge)
         {
         int edge = tv_edge_of(tv, keyval);
@@ -4999,6 +5035,7 @@ void ux_gtk_focus_drawn(int handle)
     if (handle < 0 || handle >= UXGTK_MAXW || !gWin[handle])
         return;
     gtk_root_set_focus(GTK_ROOT(gWin[handle]), NULL);
+    gDrawnFocus[handle] = 1;
     }
 /* For tests: whether a native text view has the window's focus. */
 int ux_gtk_test_focus_is_textview(int handle)
@@ -5043,6 +5080,22 @@ void ux_gtk_test_window_key_mods(int handle, int keyval, int shift)
     if (handle < 0 || handle >= UXGTK_MAXW || !gWin[handle])
         return;
     key_pressed_cb(NULL, (guint)keyval, 0, GDK_CONTROL_MASK | (shift ? GDK_SHIFT_MASK : 0), GINT_TO_POINTER(handle));
+    }
+/* For tests: a key with modifiers (1 Shift, 2 Control) as GTK delivers a real one: to the focused text
+ * view's controller, or, no native widget focused, to the window's Tab capture, then its key controller. */
+void ux_gtk_test_key_mods(int handle, int keyval, int mods)
+    {
+    if (handle < 0 || handle >= UXGTK_MAXW || !gWin[handle])
+        return;
+    GdkModifierType m = ((mods & 1) ? GDK_SHIFT_MASK : 0) | ((mods & 2) ? GDK_CONTROL_MASK : 0);
+    GtkWidget* f = gtk_root_get_focus(GTK_ROOT(gWin[handle]));
+    if (f && GTK_IS_TEXT_VIEW(f))
+        {
+        tv_key(NULL, (guint)keyval, 0, m, f);
+        return;
+        }
+    if (!drawn_tab_cb(NULL, (guint)keyval, 0, m, GINT_TO_POINTER(handle)))
+        key_pressed_cb(NULL, (guint)keyval, 0, m, GINT_TO_POINTER(handle));
     }
 /* For tests: an edge key as a real one goes, through the view's key controller first (the toolkit may
  * take it), then, not taken, to the view's own binding for it (move-cursor, backspace, delete). */

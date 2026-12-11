@@ -1761,8 +1761,14 @@ class UXTextEdit extends EditText implements TextWatcher {
         }
         return false;
     }
+    // Control-Tab (Shift-Control-Tab): out of the text to a document's next (previous) part, if the
+    // toolkit takes it; wherever the caret is.
+    boolean tookPartKey(int code, KeyEvent ev) {
+        if (code != KeyEvent.KEYCODE_TAB || !ev.isCtrlPressed() || ev.isAltPressed() || ev.isMetaPressed()) return false;
+        return nativeTvEdge(id, ev.isShiftPressed() ? 16 : 15) != 0;
+    }
     @Override public boolean onKeyShortcut(int code, KeyEvent ev) {
-        if (tookUndoKey(code, ev)) return true;
+        if (tookUndoKey(code, ev) || tookPartKey(code, ev)) return true;
         return super.onKeyShortcut(code, ev);
     }
     // the text menu's Undo and Redo, where a version has them: the toolkit's too
@@ -1774,7 +1780,7 @@ class UXTextEdit extends EditText implements TextWatcher {
         return super.onTextContextMenuItem(item);
     }
     @Override public boolean onKeyDown(int code, KeyEvent ev) {
-        if (tookUndoKey(code, ev)) return true;
+        if (tookUndoKey(code, ev) || tookPartKey(code, ev)) return true;
         if (ev.getMetaState() == 0 && tookEdge(code)) return true; // the toolkit moved on: the key is used
         return super.onKeyDown(code, ev);
     }

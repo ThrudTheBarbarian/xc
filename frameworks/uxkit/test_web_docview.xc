@@ -105,6 +105,43 @@ class NoteKind : Object<UXPartKind>
         return new NoteView();
         }
     }
+// a part that takes the keyboard and Tab itself (a sheet): counts its Tabs, passes other keys on
+class GridView : UXView
+    {
+    i32 tabs;
+    bool acceptsFirstResponder(void)
+        {
+        return true;
+        }
+    bool takesTabKey(void)
+        {
+        return true;
+        }
+    void keyDown(UXEvent* e)
+        {
+        if ((e.key & (u16)UX_KEY_ASCII) == (u16)UX_KEY_TAB && ((u16)e.modifiers & (u16)UX_MOD_CTRL) == (u16)0)
+            {
+            tabs = tabs + (i32)1;
+            return;
+            }
+        super.keyDown(e);
+        }
+    }
+class GridKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.e3.grid";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Grid";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        return new GridView();
+        }
+    }
 // the document, with each edge report and each key it takes driving the test's next step
 class Doc : UXDocView
     {
@@ -141,16 +178,38 @@ class Doc : UXDocView
         else if (step == (i32)12)
             {
             ck(self.doc().count() == (u32)1, "Shift with the command key and Z on a selected part (a real key where the focus is): the removal redone");
+            // into a part and out again with Control-Tab; Tab is the part's own
             step = (i32)13;
-            Stdio.printf(gFails == (i32)0 ? "PASS: the caret across a document's blocks (web)\n" : "FAIL: %d check(s)\n", gFails);
-            gTheApp.stop();
+            self.setDoc(UXDoc.fromHTML((u8*)"<p>Before</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Grid\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.grid\"><p>After</p>",
+                                       (UXHTMLViewDelegate*)new Store()), true);
+            gWin.tree.finalise();
+            gWin.displayAll();
+            Stdio.printf("STEP ctab0\n"); // the page presses Control-Tab in the first editor
             }
+        }
+    GridView* grid(void)
+        {
+        return (GridView* ?)self.viewOfBlock((u32)1);
         }
     bool textViewEdge(UXTextView* tv, i32 edge)
         {
         bool took = super.textViewEdge(tv, edge);
         Stdio.printf("EDGE %d at step %d: took %d, part %d\n", edge, step, took ? (i32)1 : (i32)0, selectedPart);
-        if (step == (i32)1)
+        if (step == (i32)13)
+            {
+            ck(edge == (i32)UX_TV_EDGE_NEXT_PART && took && self.grid() != (GridView*)0 && gWin.firstResponder == (UXResponder*)self.grid(),
+               "Control-Tab from the text: the part's view has the keyboard");
+            step = (i32)14;
+            Stdio.printf("STEP gtab\n"); // the page checks the canvas has the focus, presses Tab then Control-Tab there
+            }
+        else if (step == (i32)15)
+            {
+            ck(edge == (i32)UX_TV_EDGE_PREVIOUS_PART && took && gWin.firstResponder == (UXResponder*)self.grid(),
+               "Shift-Control-Tab from the text after it: back into the part");
+            step = (i32)16;
+            Stdio.printf("STEP gesc\n");
+            }
+        else if (step == (i32)1)
             {
             ck(edge == (i32)UX_TV_EDGE_UP && !took && selectedPart == (i32)-1, "up from the first block's first line: nowhere to go");
             step = (i32)2;
@@ -189,7 +248,30 @@ class Doc : UXDocView
         super.keyDown(e);
         Stdio.printf("KEY %x at step %d: part %d\n", (u32)e.key, step, selectedPart);
         UXTextView* k0 = (UXTextView*)self.viewOfBlock((u32)0);
-        if (step == (i32)3 && e.key == (u16)UX_KEY_DOWN)
+        bool ctrl = ((u16)e.modifiers & (u16)UX_MOD_CTRL) != (u16)0;
+        if (step == (i32)14 && (e.key & (u16)UX_KEY_ASCII) == (u16)UX_KEY_TAB && ctrl)
+            {
+            // the Tab before it stayed in the part; this one climbed to the document
+            ck(self.grid().tabs == (i32)1, "Tab in the part is the part's own");
+            ck(gWin.firstResponder == (UXResponder*)self.viewOfBlock((u32)2), "Control-Tab in the part: out to the text after it");
+            step = (i32)15;
+            Stdio.printf("STEP sctab2\n");
+            }
+        else if (step == (i32)16 && e.key == (u16)UX_KEY_ESCAPE)
+            {
+            ck(gWin.firstResponder == (UXResponder*)self.viewOfBlock((u32)2), "Escape in the part: out to the text after it");
+            step = (i32)17;
+            self.goTo((i32)1, false);
+            Stdio.printf("STEP gret\n");
+            }
+        else if (step == (i32)17 && (e.key & (u16)UX_KEY_ASCII) == (u16)13)
+            {
+            ck(gWin.firstResponder == (UXResponder*)self.grid(), "a selected part: Return takes it into the part");
+            step = (i32)18;
+            Stdio.printf(gFails == (i32)0 ? "PASS: the caret across a document's blocks (web)\n" : "FAIL: %d check(s)\n", gFails);
+            gTheApp.stop();
+            }
+        else if (step == (i32)3 && e.key == (u16)UX_KEY_DOWN)
             {
             UXTextView* k2 = (UXTextView*)self.viewOfBlock((u32)2);
             ck(selectedPart == (i32)-1 && gWin.firstResponder == (UXResponder*)k2 && k2.selectedRange().loc == (i32)0, "down again (a real key): into the text below, at its start");
@@ -232,6 +314,7 @@ void main(void)
     gApp = app;
     gTheApp = app;
     UXParts.add((UXPartKind*)new NoteKind());
+    UXParts.add((UXPartKind*)new GridKind());
     UXWindow* win = new UXWindow();
     gWin = win;
     win.open((u8*)"Doc", UXGeom.make((i16)0, (i16)0, (i16)500, (i16)500), new UXView());
@@ -250,7 +333,7 @@ void main(void)
     Stdio.printf("STEP up0\n");
     app.setDelegate(new Starter());
     app.run(); // until the last step stops it
-    if (dv.step != (i32)13)
+    if (dv.step != (i32)18)
         {
         Stdio.printf("FAIL: stopped at step %d\n", dv.step);
         }
