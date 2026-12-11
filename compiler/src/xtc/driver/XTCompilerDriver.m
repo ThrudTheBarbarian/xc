@@ -2382,7 +2382,8 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     XTTarget* cr = [_options effectiveTarget];
     BOOL cap = cr && [@[ @"arm64-macos", @"arm64-ios", @"arm64-ios-sim", @"arm64-android", @"arm64-linux", @"x86_64-linux", @"x86_64-linux-musl", @"x86_64-windows", @"wasm32-web" ] containsObject:cr.name]
                || ([cr.name isEqualToString:@"armv7-xtos"] && !_options.noClassArena)
-               || [cr.name isEqualToString:@"m68k-tos"] || [cr.name isEqualToString:@"m68030-tos"];
+               || [cr.name isEqualToString:@"m68k-tos"] || [cr.name isEqualToString:@"m68030-tos"]
+               || [cr.name isEqualToString:@"6502-xt"];
     sema.classArrayPointers = cap;
     [XTIRLowering setClassArrayPointers:cap];
     }
@@ -2466,6 +2467,10 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
                  || [[_options effectiveTarget].name isEqualToString:@"wasm32-web"];
     if (sema.classArrayPointers && atari)
         [XTIRLowering setClassArrayPointers:_classArenaImport];
+    // xt6502, whole too: its class-array banks (ca.asm) are linked by
+    // reference, so a program that takes `&arr[i]` uses them. As the port.
+    if (sema.classArrayPointers && [[_options effectiveTarget].name isEqualToString:@"6502-xt"])
+        [XTIRLowering setClassArrayPointers:sema.takesClassElemAddr];
     if (sema.classArrayPointers && [[_options effectiveTarget].name isEqualToString:@"armv7-xtos"])
         {
         BOOL hasMain = NO;

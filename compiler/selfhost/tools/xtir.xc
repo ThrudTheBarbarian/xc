@@ -218,6 +218,10 @@ void main(void)
         // sema picks the ptrdiff type while lowering builds the value: if they
         // disagree the cast is selected from one width and applied to the other.
         sema.setPointerWidth((u32)3);
+        // xt6502 keeps arrays of instances in its class-array banks (#636), as
+        // the drivers set it up: `&arr[i]` is allowed, and a unit that takes
+        // one makes its arrays there.
+        sema.setClassArrayPointers(true);
         sema.setTensorKernelsGiven(kernels);
         sema.analyse(program);
         if (raw)
@@ -249,6 +253,7 @@ void main(void)
         }
     Lower* lower = Lower.make();
     lower.setPointerWidth((u32)3);
+    lower.setClassArrayPointers(sema.takesClassElemAddr());
     lower.setVtable(sema.vtable());
     IRModule* mod = lower.run(program, moduleNameOf(input));
     if (mod == 0 || lower.failed())

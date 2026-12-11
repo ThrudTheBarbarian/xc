@@ -1523,6 +1523,8 @@ class FeOptions
         // On the ST, whose programs are whole, exactly when ClassArena.xc is in.
         lower.setClassArrayPointers(classArrayPointersOf(o)
                                     && (isAtariRow(o) ? o.classArenaImport()
+                                        // xt6502, whole too: its runtime is linked by reference.
+                                        : isXt6502Row(o) ? sema.takesClassElemAddr()
                                         : (!arenaOnDemand(o) || sema.takesClassElemAddr() || !definesMainIn(program)
                                            || o.compileOnly() || o.emitLib())));
         lower.setVtableItable(carriesItable(o));
@@ -2525,7 +2527,16 @@ bool classArrayPointersOf(FeOptions* o)
            // link (--no-self-host) builds a runtime without one.
            || (n.equals(String.withCString("armv7-xtos")) && !o.noClassArena())
            // The Atari ST: ClassArena.xc, imported once sema finds `&arr[i]`.
-           || isAtariRow(o);
+           || isAtariRow(o)
+           // xt6502: the class-array banks of its heap runtime (ca.asm).
+           || n.equals(String.withCString("6502-xt"));
+    }
+
+// The xt6502 row, whose class-array arena is its heap runtime's class-array
+// banks (#636, ca.asm), used by a program that takes `&arr[i]`.
+bool isXt6502Row(FeOptions* o)
+    {
+    return o.targetRow() != (TargetRow*)0 && o.targetRow().name().equals(String.withCString("6502-xt"));
     }
 
 // The rows whose class-array arena is ClassArena.xc, imported into a program
