@@ -1152,6 +1152,7 @@ pointer UXScroll32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
 // the view keeps one that covers its styles as well (as on GTK and the web).
 Array* gW32TextViews;
 pointer gW32RichLib;
+typedef i32 W32CapsFn(pointer hdc, i32 index);
 class W32TextView : Object
     {
     pointer hwnd;
@@ -1162,6 +1163,7 @@ class W32TextView : Object
     bool userMoved; // the next selection change is the user's (a click, a drag, a moving key)
     i32 defHeight;  // the default font's height, in twips
     u16 defFace[32];
+    bool readOnly;  // the user's edits refused (EM_SETREADONLY); the toolkit's own still go in
     i32 lookInk;    // the look: the ink (0x01RRGGBB or 0), the default size (0: the font's), monospace
     i32 lookSize;
     bool lookMono;
@@ -1494,9 +1496,83 @@ class W32TextView : Object
         }
 
     // ---- the seam ----
+    // Read-only: the RichEdit refuses the user's typing and pasting, and still selects and copies.
+    void setReadOnly(bool on)
+        {
+        readOnly = on;
+        SendMessageA(hwnd, (u32)EM_SETREADONLY, (pointer)(i64)(on ? (i32)1 : (i32)0), (pointer)0);
+        }
+    // the toolkit's own change goes in while read-only: the flag off around it
+    void ownChange(bool begin)
+        {
+        if (readOnly)
+            {
+            SendMessageA(hwnd, (u32)EM_SETREADONLY, (pointer)(i64)(begin ? (i32)0 : (i32)1), (pointer)0);
+            }
+        }
+    // The height the window needs to show all its text at its width: the text's (EM_FORMATRANGE, measured
+    // without drawing, to the bottom of the last line) plus what the window takes round its formatting
+    // rectangle (border and margins).
+    i32 contentHeight()
+        {
+        RECT cr;
+        GetClientRect(hwnd, (pointer)&cr);
+        RECT wr;
+        GetWindowRect(hwnd, (pointer)&wr);
+        RECT fr;
+        SendMessageA(hwnd, (u32)$00B2, (pointer)0, (pointer)&fr); // EM_GETRECT: the formatting rectangle
+        pointer dc = GetDC(hwnd);
+        W32CapsFn* caps = (W32CapsFn*)GetProcAddress(LoadLibraryA("gdi32.dll"), (u8*)"GetDeviceCaps");
+        i32 dpi = caps != (W32CapsFn*)0 ? caps(dc, (i32)90) : (i32)96; // LOGPIXELSY
+        if (dpi <= (i32)0)
+            {
+            dpi = (i32)96;
+            }
+        u8 fmt[56]; // FORMATRANGE, 64-bit layout: hdc, hdcTarget, rc, rcPage, chrg
+        for (i32 i = (i32)0; i < (i32)56; i = i + (i32)1)
+            {
+            fmt[i] = (u8)0;
+            }
+        *(pointer*)&fmt[0] = dc;
+        *(pointer*)&fmt[8] = dc;
+        i32 wTw = (fr.right - fr.left) * (i32)1440 / dpi; // twips
+        *(i32*)&fmt[16] = (i32)0;
+        *(i32*)&fmt[20] = (i32)0;
+        *(i32*)&fmt[24] = wTw;
+        *(i32*)&fmt[28] = (i32)$3FFFFFFF; // bottomless
+        *(i32*)&fmt[40] = wTw;
+        *(i32*)&fmt[44] = (i32)$3FFFFFFF;
+        *(i32*)&fmt[48] = (i32)0;  // chrg: all of it
+        *(i32*)&fmt[52] = (i32)-1;
+        SendMessageA(hwnd, (u32)$0439, (pointer)0, (pointer)&fmt[0]); // EM_FORMATRANGE, measuring only
+        i32 textTw = *(i32*)&fmt[28];
+        SendMessageA(hwnd, (u32)$0439, (pointer)0, (pointer)0);       // free the RichEdit's cache
+        ReleaseDC(hwnd, dc);
+        i32 text = (textTw * dpi + (i32)1439) / (i32)1440;
+        if (textTw <= (i32)0 || textTw >= (i32)$3FFFFFFF)
+            {
+            // no measurement (Wine's RichEdit does not measure a range): from the characters' places, the
+            // first line's top to the last line's, and a line more
+            i32 n = (i32)SendMessageA(hwnd, (u32)$000E, (pointer)0, (pointer)0); // WM_GETTEXTLENGTH
+            POINT p0;
+            POINT pn;
+            SendMessageA(hwnd, (u32)$00D6, (pointer)&p0, (pointer)(i64)0); // EM_POSFROMCHAR
+            SendMessageA(hwnd, (u32)$00D6, (pointer)&pn, (pointer)(i64)n);
+            i32 lines = (i32)SendMessageA(hwnd, (u32)$00BA, (pointer)0, (pointer)0); // EM_GETLINECOUNT
+            i32 lineH = lines > (i32)1 && pn.y > p0.y ? (pn.y - p0.y) / (lines - (i32)1) : (defHeight * dpi * (i32)5 / (i32)4 + (i32)1439) / (i32)1440;
+            if (lineH <= (i32)0)
+                {
+                lineH = (i32)16;
+                }
+            text = pn.y - p0.y + lineH;
+            }
+        i32 around = (wr.bottom - wr.top) - (fr.bottom - fr.top);
+        return text + around;
+        }
     void setAll(u8* text, i32 nb, i32* runs, i32 nruns)
         {
         quiet = quiet + (i32)1;
+        self.ownChange(true);
         SendMessageA(hwnd, (u32)WM_SETREDRAW, (pointer)0, (pointer)0);
         i32 n = (i32)0;
         u16* w = W32TextView.wideOf(text, nb, &n);
@@ -1512,11 +1588,13 @@ class W32TextView : Object
         self.select((i32)0, (i32)0);
         SendMessageA(hwnd, (u32)WM_SETREDRAW, (pointer)1, (pointer)0);
         InvalidateRect(hwnd, (pointer)0, (i32)1);
+        self.ownChange(false);
         quiet = quiet - (i32)1;
         }
     void replace(i32 start, i32 len, u8* text, i32 nb, i32* runs, i32 nruns, i32 attrsOnly)
         {
         quiet = quiet + (i32)1;
+        self.ownChange(true);
         SendMessageA(hwnd, (u32)WM_SETREDRAW, (pointer)0, (pointer)0);
         i32 s0 = (i32)0;
         i32 s1 = (i32)0;
@@ -1544,6 +1622,7 @@ class W32TextView : Object
         self.select(s0, s1);
         SendMessageA(hwnd, (u32)WM_SETREDRAW, (pointer)1, (pointer)0);
         InvalidateRect(hwnd, (pointer)0, (i32)1);
+        self.ownChange(false);
         quiet = quiet - (i32)1;
         }
     // the content's UTF-8 and its runs, merged; with runs 0 only counts.  Returns the run count.
@@ -6217,6 +6296,19 @@ class UXWin32Driver : Object<UXViewDriver>
             {
             r.replace(start, len, text, nbytes, runs, nruns, attrsOnly);
             }
+        }
+    void textViewSetEditable(i32 handle, i32 node, i32 on)
+        {
+        W32TextView* r = W32TextView.at(handle, node);
+        if (r != (W32TextView*)0)
+            {
+            r.setReadOnly(on == (i32)0);
+            }
+        }
+    i32 textViewContentHeight(i32 handle, i32 node)
+        {
+        W32TextView* r = W32TextView.at(handle, node);
+        return r != (W32TextView*)0 ? r.contentHeight() : (i32)0;
         }
     void textViewSize(i32 handle, i32 node, i32* nbytes, i32* nruns)
         {

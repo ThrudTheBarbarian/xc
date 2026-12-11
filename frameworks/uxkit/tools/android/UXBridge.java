@@ -1721,11 +1721,35 @@ class UXTextEdit extends EditText implements TextWatcher {
         return super.onKeyDown(code, ev);
     }
     // the rigs': text typed at the caret, as the keyboard commits it
-    void testType(byte[] text) {
-        Editable e = getText();
-        int a = Math.max(0, getSelectionStart()), b = Math.max(0, getSelectionEnd());
-        e.replace(Math.min(a, b), Math.max(a, b), new String(text, U8));
+    // Read-only (UXTextView.setEditable(false)): no key listener, so no keyboard and no input connection,
+    // and the user's edits are refused; the text still selects (EditText's movement method stays) and the
+    // toolkit's own changes (setAll, replace) still go in, as they edit the Editable directly.
+    android.text.method.KeyListener savedKeys;
+    void setReadOnly(boolean ro) {
+        if (ro) {
+            if (getKeyListener() != null) savedKeys = getKeyListener();
+            setKeyListener(null);
+        } else if (savedKeys != null) {
+            setKeyListener(savedKeys);
+            savedKeys = null;
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+            setCursorVisible(true);
+        }
     }
+    // The height its laid-out text takes at its width, padding included (pixels).
+    int contentHeight() {
+        android.text.Layout l = getLayout();
+        if (l == null) return 0;
+        return l.getHeight() + getCompoundPaddingTop() + getCompoundPaddingBottom();
+    }
+    // For tests: typing as the keyboard does it, through the input connection the view offers (none
+    // while it is read-only).
+    void testType(byte[] text) {
+        android.view.inputmethod.InputConnection ic = onCreateInputConnection(new android.view.inputmethod.EditorInfo());
+        if (ic != null) ic.commitText(new String(text, U8), 1);
+    }
+    int testEditable() { return getKeyListener() != null ? 1 : 0; }
 }
 
 // The sandboxed HTML view (UXHTMLView): a WebView with JavaScript off, network loads blocked, no file
