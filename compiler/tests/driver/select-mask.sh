@@ -38,13 +38,15 @@ for m in 4 1 2; do
     n=$(grep -cE "^[[:space:]]*test[[:space:]]+[a-z0-9]+, $m\$" "$S")
     [ "$n" -ge 2 ] || { echo "FAIL: 'test reg, $m' $n times, want 2 or more"; fail=1; }
 done
-# Two selects on one condition share the branch: a `test r, 4`, its jump,
-# then both true values moved before the label (2026-10-25: perlin 97.0 ->
-# 94.8 ms).
+# Two selects on one condition share the branch: one `test r, 4` and its
+# jump, then each path writes the pair once, the first jumping to the join
+# (2026-10-25: perlin 97.0 -> 94.8 ms; #24: no pair written twice).
 pairs=$(awk '{ gsub(/^[ \t]+/, ""); l[NR] = $0 }
-    END { for (i = 1; i + 4 <= NR; i++)
-            if (l[i] ~ /^test\t[a-z0-9]+, 4$/ && l[i+1] ~ /^j[a-z]+\t\.L_fsel_/ &&
-                l[i+2] ~ /^movaps\t/ && l[i+3] ~ /^movaps\t/ && l[i+4] ~ /^\.L_fsel_[0-9]+:$/) n++
+    END { for (i = 1; i + 8 <= NR; i++)
+            if (l[i] ~ /^test\t[a-z0-9]+, 4$/ && l[i+1] ~ /^j[a-z]+\t\.L_fsel_[0-9]+$/ &&
+                l[i+2] ~ /^v?movaps\t/ && l[i+3] ~ /^v?movaps\t/ && l[i+4] ~ /^jmp\t\.L_fsel_[0-9]+_j$/ &&
+                l[i+5] ~ /^\.L_fsel_[0-9]+:$/ && l[i+6] ~ /^v?movaps\t/ && l[i+7] ~ /^v?movaps\t/ &&
+                l[i+8] ~ /^\.L_fsel_[0-9]+_j:$/) n++
           print n + 0 }' "$S")
 [ "$pairs" -ge 1 ] || { echo "FAIL: no two selects share a branch in float_select_homes"; fail=1; }
 # A true value used only by its select is computed after the branch (the
