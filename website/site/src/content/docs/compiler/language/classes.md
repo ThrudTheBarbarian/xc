@@ -146,7 +146,10 @@ keeps the whole array alive, and its elements' `dealloc()` runs when the last
 reference to the array or to any element goes. Element 0's address is the
 array's own. A cast of the reference to a raw pointer or an integer gives the
 element's plain address. Under `-fbounds-check`, a subscript of such a
-reference is checked against the whole array. This is not available yet on
+reference is checked against the whole array. These arrays come from a
+reserved region of memory; one too large for what is left of it is made as
+an ordinary array and works as any other, but taking `&cells[i]` of it stops
+the program with a message saying so. This is not available yet on
 the 32-bit targets. There `&cells[i]` is refused with a message that says so.
 
 A strong pointer cannot hold the address of:

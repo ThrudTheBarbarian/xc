@@ -463,7 +463,12 @@ typedef struct xt_run{struct xt_run* next;uintptr_t pages;}xt_run;
 static xt_run* xt_aruns;
 static int xt_arena_reserve(void){
     if(xt_arena)return 1;
-    for(uintptr_t span=(uintptr_t)1<<40;span>=(uintptr_t)1<<30;span>>=1){
+    /* XC_CLASS_ARENA_LIMIT (bytes): a smaller arena, for the tests of an array
+       larger than it (tests/driver/class-array-past-arena.sh). */
+    const char* lim=getenv("XC_CLASS_ARENA_LIMIT");
+    uintptr_t cap=lim?(uintptr_t)strtoull(lim,0,10):0;
+    cap=(cap+XT_APAGE-1)&~(uintptr_t)(XT_APAGE-1);
+    for(uintptr_t span=cap?cap:(uintptr_t)1<<40;span>=(cap?cap:(uintptr_t)1<<30);span>>=1){
         void* a=mmap(0,span,PROT_NONE,MAP_PRIVATE|MAP_ANON|XT_NORESERVE,-1,0);
         if(a==MAP_FAILED)continue;
         void* m=mmap(0,(span/XT_APAGE)*sizeof(uint32_t),PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON|XT_NORESERVE,-1,0);
@@ -510,17 +515,24 @@ static void xt_arena_free(void* blk){
         for(uintptr_t i=0;i<n;i++)xt_amap[pg+i]=0;
         xt_run*r=(xt_run*)blk;r->pages=n;r->next=xt_aruns;xt_aruns=r;}
     _xt_rt_unlock();}
-/* `new C[n]` of a class: an arena block with the usual header. Without an
-   arena (the range is taken) an element pointer could not find its block, so
-   the program stops rather than miscounting. */
+/* `new C[n]` of a class: an arena block with the usual header. An array the
+   arena cannot hold (larger than what is left of it, or no arena at all) is an
+   ordinary block: it works as any array does, and only a pointer to one of
+   its elements is refused, by _xtc_ca_elem_check. */
 void *_xtc_alloc_classarray(unsigned long count,unsigned long stride,void(*dealloc)(void*)){
     xt_size_check(count,stride);
     unsigned long b=count*stride;if(b<16)b=16;
     uint8_t*p=(uint8_t*)xt_arena_alloc(b+XT_HDR);
-    if(!p){fprintf(stderr,"xcc: cannot reserve the class-array arena (1 GB of address space)\n");abort();}
+    if(!p)return _xtc_alloc(count,stride,dealloc);
     *(uint32_t*)(p+XT_MAGIC_OFF)=0x58544F42U;*(unsigned long*)(p+XT_STRIDE_OFF)=stride;
     *(unsigned long*)(p+XT_COUNT_OFF)=count;*(void(**)(void*))(p+XT_DEALLOC_OFF)=dealloc;
     *(void**)(p+XT_WEAKH_OFF)=0;*(XT_RC_T*)(p+XT_RC_OFF)=1;return p+XT_HDR;}
+/* Before `&arr[i]` of an array of instances: the array must be in the arena,
+   or a pointer to its element would count the wrong word. */
+void _xtc_ca_elem_check(void* arr){
+    if(!arr||xt_arena_owner(arr))return;
+    fprintf(stderr,"xcc: a pointer into this array of instances is not supported: the array is larger than the class-array arena\n");
+    abort();}
 /* A tagged pointer (an element of a class array): its block is counted. */
 static uint8_t* xt_tagged_payload(void* p){uint8_t* b=xt_arena_owner(p);return b?b+XT_HDR:0;}
 /* The start of the class array that p (an element pointer, tagged or not)

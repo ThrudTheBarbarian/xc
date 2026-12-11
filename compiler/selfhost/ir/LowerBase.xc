@@ -5304,6 +5304,20 @@ class ClassInfo
         return emit(sgn ? String.withCString("SExt") : String.withCString("ZExt"), String.withCString("U64"), xo);
         }
 
+    // `_xtc_ca_elem_check(arr)` before `&arr[i]` of an array of instances (#636).
+    void emitArenaElemCheck(IRValue* arr)
+        {
+        IRInsn* c = IRInsn.with(String.withCString("Call"));
+        c.add(IROperand.sym(runtimeHelper(String.withCString("_xtc_ca_elem_check"))));
+        c.add(IROperand.useVal(arr));
+        c.add(IROperand.useVal(_mem));
+        IRValue* nm = new IRValue(String.withCString("Mem"));
+        c.setMemRes(nm);
+        c.setCc(String.withCString("CallConv::Standard"));
+        _blk.add(c);
+        _mem = nm;
+        }
+
     // `_xt_check_object(p, "file:line:col")`: p is null or a heap object
     // (its header's magic), before a raw pointer is cast to a class.
     void emitObjectCheck(IRValue* p, Node* at)
@@ -5525,6 +5539,12 @@ class ClassInfo
         // its byte's.
         if (isName(stripQual(n.ty()), "f4"))
             return f4ElementAddr(base, idx, pty);
+        // `&arr[i]` of an array of instances (#636): the array must be in the
+        // class-array arena, which an array too large for it is not. The
+        // runtime says so and stops, rather than let the pointer count the
+        // wrong word.
+        if (_tagElem && instElem && _classArrayPointers)
+            emitArenaElemCheck(base);
         Array* ops = new Array();
         ops.add((Object*)IROperand.useVal(base));
         ops.add((Object*)IROperand.useVal(idx));

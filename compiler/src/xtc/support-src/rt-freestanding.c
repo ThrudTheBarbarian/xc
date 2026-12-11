@@ -1318,14 +1318,24 @@ static uint8_t* xt_arena;static uint32_t* xt_amap;static uint64_t xt_atop;static
 static void* xt_afree[XT_NCLASS];
 typedef struct xt_run{struct xt_run* next;uint64_t pages;}xt_run;
 static xt_run* xt_aruns;
+static const char* xt_env(const char* name);
+/* XC_CLASS_ARENA_LIMIT (bytes): a smaller arena, for the tests of an array
+   larger than it (tests/driver/class-array-past-arena.sh); 0 when unset. */
+static uint64_t xt_arena_cap(void){
+    const char* s=xt_env("XC_CLASS_ARENA_LIMIT");uint64_t v=0;
+    if(s)for(;*s>='0'&&*s<='9';s++)v=v*10+(uint64_t)(*s-'0');
+    return (v+XT_APAGE-1)&~(uint64_t)(XT_APAGE-1);}
 static int xt_arena_reserve(void){
     if(xt_arena)return 1;
     uint64_t base=XT_ARENA_LO,span=XT_ARENA_HI-XT_ARENA_LO;
+    uint64_t cap=xt_arena_cap();
+    if(cap&&cap<span)span=cap;
     void* a=xt_asys_map((void*)base,span,0,0x4022);   /* PROT_NONE, PRIVATE|ANON|NORESERVE */
     if(a!=(void*)base){
         if(a!=(void*)-1)xt_asys_unmap(a,span);
 #ifdef XT_WIN64
         if(!xt_win_window(XT_ARENA_LO,XT_ARENA_HI,&base,&span))return 0;
+        if(cap&&cap<span)span=cap;
         a=xt_asys_map((void*)base,span,0,0);
         if(a!=(void*)base){if(a!=(void*)-1)xt_asys_unmap(a,span);return 0;}
 #else
@@ -1380,7 +1390,10 @@ void* _xtc_alloc_classarray(uint64_t count,uint64_t stride,void(*dealloc)(void*)
     xt_size_check(count,stride);
     uint64_t b=count*stride;if(b<16)b=16;
     uint8_t*p=(uint8_t*)xt_arena_alloc(b+XT_HDR);
-    if(!p){static const char msg[]="xcc: cannot reserve the class-array arena\n";write(2,msg,sizeof msg-1);_xt_exit(134);}
+    /* An array the arena cannot hold is an ordinary block: it works as any
+       array does, and only a pointer to one of its elements is refused
+       (_xtc_ca_elem_check). */
+    if(!p)return _xtc_alloc(count,stride,dealloc);
     *(uint32_t*)(p+XT_MAGIC_OFF)=0x58544F42U;*(uint64_t*)(p+XT_STRIDE_OFF)=stride;
     *(uint64_t*)(p+XT_COUNT_OFF)=count;*(void(**)(void*))(p+XT_DEALLOC_OFF)=dealloc;
     *(void**)(p+XT_WEAKH_OFF)=0;*(XT_RC_T*)(p+XT_RC_OFF)=1;return p+XT_HDR;}
@@ -1388,6 +1401,12 @@ static uint8_t* xt_tagged_payload(void* p){uint8_t* b=xt_arena_owner(p);return b
 /* The start of the class array that p points into, or 0: for a checked
    build's checks (#636 3b). */
 void* _xtc_classarray_block(void* p){return xt_tagged_payload(p);}
+/* Before `&arr[i]` of an array of instances: the array must be in the arena,
+   or a pointer to its element would count the wrong word. */
+void _xtc_ca_elem_check(void* arr){
+    if(!arr||xt_arena_owner(arr))return;
+    static const char msg[]="xcc: a pointer into this array of instances is not supported: the array is larger than the class-array arena\n";
+    write(2,msg,sizeof msg-1);_xt_exit(134);}
 /* x86 knows an arena pointer by its address alone (below 0x70000000), so an
    ordinary object that some other allocator put there comes here too: it is
    counted as the inline code would, forward headers and all. */

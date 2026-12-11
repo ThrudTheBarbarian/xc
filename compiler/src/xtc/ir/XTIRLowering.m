@@ -12536,6 +12536,14 @@ static NSString* _Nullable primElemNameForType(XTType* t)
                                                                    : nil;
     if (elemT.isF4)
         return [self f4ElementAddress:basePtr index:idxVal type:resultPtrIR];
+    // `&arr[i]` of an array of instances (#636): the array must be in the
+    // class-array arena, which one too large for it is not. As the port.
+    if (sTagElemNext && sClassArrayPointers && !weakElemAST && elemT && elemT.kind == XTTypeKindClass
+        && ![elemT isKindOfClass:[XTPointerType class]])
+        [self emitCall:[self runtimeHelperSymbolNamed:@"_xtc_ca_elem_check"]
+              callConv:[XTIRCallConv standard]
+             argValues:@[ basePtr ]
+            resultType:nil];
     XTIRValue* elemAddr = [self emitInsnOpcode:XTIROpElementAddr
                                         result:resultPtrIR
                                       operands:@[ [XTIROperand useWithValueId:basePtr.valueId],
