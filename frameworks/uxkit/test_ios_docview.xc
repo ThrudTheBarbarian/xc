@@ -1,0 +1,205 @@
+// test_ios_docview.xc — a document of rich text with live parts on iOS (UXDocView, run_ios_docview.sh):
+// the blocks stand one under another, a text block native at the view's width and its text's height,
+// a part its kind knows in its box, a part no kind knows as its picture, the reader's text read-only.
+// Composing, the caret crosses the blocks as the UITextView reports its edges (a hardware key press,
+// the keyboard's Backspace): down onto a part and into the text below, left onto it, up into the text
+// above; Backspace at a text's start selects the part before it and Backspace again removes it, the
+// caret where the two sides met.
+#import <Stdio.xc>
+#import "UXIosDriver.xc"
+#import "UXApplication.xc"
+#import "UXWindow.xc"
+#import "UXDocView.xc"
+extern i32 ux_ios_test_textview_editable(i32 handle, i32 node);
+extern void ux_ios_test_textview_key(i32 handle, i32 node, i32 code);
+extern void ux_ios_set_entry(pointer fn);
+extern void ux_ios_shell_run(void);
+extern void ux_ios_quit(i32 rc);
+extern void ux_ios_test_watchdog(i32 ms, i32 rc);
+extern void ux_ios_test_call_later(pointer fn, i32 ms);
+
+i32 gFails = 0;
+void ck(bool ok, u8* what)
+    {
+    Stdio.printf("  %s %s\n", ok ? (u8*)"ok  " : (u8*)"FAIL", what);
+    if (!ok)
+        {
+        gFails = gFails + 1;
+        }
+    }
+UXEvent* keyEv(u16 k)
+    {
+    UXEvent* e = new UXEvent();
+    e.key = k;
+    return e;
+    }
+bool has(u8* s, u8* sub)
+    {
+    for (i32 i = (i32)0; s[i] != (u8)0; i = i + (i32)1)
+        {
+        i32 j = (i32)0;
+        while (sub[j] != (u8)0 && s[i + j] == sub[j])
+            {
+            j = j + (i32)1;
+            }
+        if (sub[j] == (u8)0)
+            {
+            return true;
+            }
+        }
+    return false;
+    }
+UXImage* swatch(i32 w, i32 h, u32 argb)
+    {
+    UXImage* im = UXImage.make(w, h);
+    for (i32 i = (i32)0; i < w * h; i = i + (i32)1)
+        {
+        im.px[i] = argb;
+        }
+    return im;
+    }
+class Store : Object<UXHTMLViewDelegate>
+    {
+    UXHTMLResource* htmlViewResource(UXHTMLView* v, u8* url)
+        {
+        UXHTMLResource* r = new UXHTMLResource();
+        r.mimeType = (u8*)"image/png";
+        if (has(url, (u8*)"cid:n1@x"))
+            {
+            r.bytes = Data.withBytes((u8*)"a note", (u32)6);
+            r.mimeType = (u8*)"application/vnd.e3.note";
+            }
+        else if (has(url, (u8*)"cid:u1@x"))
+            {
+            r.bytes = Data.withBytes((u8*)"??", (u32)2);
+            }
+        else if (has(url, (u8*)"cid:u1.pic@x"))
+            {
+            r.bytes = UXPngEncode.encode(swatch((i32)50, (i32)25, (u32)$FF00AA00));
+            }
+        else
+            {
+            return (UXHTMLResource*)0;
+            }
+        return r;
+        }
+    }
+class NoteView : UXView
+    {
+    void drawRect(UXGraphics* g, UXRect d)
+        {
+        g.fillRectRGB(self.bounds(), (i32)255, (i32)128, (i32)0);
+        }
+    }
+class NoteKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.e3.note";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Note";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        return new NoteView();
+        }
+    }
+UXWindow* gWin;
+UXDocView* gDv;
+void caret(void)
+    {
+    UXWindow* win = gWin;
+    UXDocView* dv = gDv;
+    UXTextView* k0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    UXTextView* k2 = (UXTextView*)dv.viewOfBlock((u32)2);
+    i32 h = win.handle;
+    ck(k0.isNative() && ux_ios_test_textview_editable(h, (i32)k0.index) == (i32)3, "composing, the text is a UITextView, editable");
+    k0.focusAt(true);
+    ux_ios_test_textview_key(h, (i32)k0.index, (i32)$52); // up
+    ck(dv.selectedPart == (i32)-1, "up from the first block's first line: nowhere to go, the text view keeps it");
+    ux_ios_test_textview_key(h, (i32)k0.index, (i32)$51); // down
+    ck(dv.selectedPart == (i32)1 && win.firstResponder == (UXResponder*)dv, "down from the last line: the part below is selected");
+    win.dispatchKey(keyEv((u16)UX_KEY_DOWN));
+    ck(dv.selectedPart == (i32)-1 && win.firstResponder == (UXResponder*)k2 && k2.selectedRange().loc == (i32)0, "down again: into the text below, at its start");
+    ux_ios_test_textview_key(h, (i32)k2.index, (i32)$50); // left
+    ck(dv.selectedPart == (i32)1, "left at its start: the part above is selected");
+    win.dispatchKey(keyEv((u16)UX_KEY_UP));
+    ck(dv.selectedPart == (i32)-1 && win.firstResponder == (UXResponder*)k0 && k0.selectedRange().loc == k0.length(), "up from the part: the text above, at its end");
+    ux_ios_test_textview_key(h, (i32)k0.index, (i32)$50); // left, not at the start: the view moves the caret
+    ck(dv.selectedPart == (i32)-1 && k0.selectedRange().loc == k0.length() - (i32)1, "left inside the text: the text view moves its caret, no edge");
+    k2.focusAt(false);
+    ux_ios_test_textview_key(h, (i32)k2.index, (i32)$2A); // the keyboard's Backspace at the start
+    ck(dv.selectedPart == (i32)1, "the keyboard's Backspace at the start of the text below a part selects the part");
+    win.dispatchKey(keyEv((u16)UX_KEY_BACKSPACE));
+    win.displayAll();
+    UXDoc* kd = dv.doc();
+    UXTextView* kj = (UXTextView*)dv.viewOfBlock((u32)0);
+    ck(kd.count() == (u32)1 && kd.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,\nAlice")), "...and Backspace again removes it, the text either side joined");
+    ck(win.firstResponder == (UXResponder*)kj && kj.selectedRange().loc == (i32)7, "...with the caret where the two met");
+    Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (iOS)\n" : "FAIL: %d check(s)\n", gFails);
+    ux_ios_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
+    }
+void reader(void)
+    {
+    UXWindow* win = gWin;
+    UXDocView* dv = gDv;
+    ck(dv.blockViews.count() == (u32)5, "five blocks: text, a part, text, a part, text");
+    i32 y = (i32)0;
+    bool stacked = true;
+    for (u32 i = (u32)0; i < dv.blockViews.count(); i = i + (u32)1)
+        {
+        UXRect f = dv.viewOfBlock(i).frame();
+        Stdio.printf("    block %u: %d,%d %dx%d\n", i, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
+        stacked = stacked && (i32)f.y == y;
+        y = (i32)f.y + (i32)f.h + (i32)UX_DOC_GAP;
+        }
+    ck(stacked, "the blocks stand one under another");
+    UXTextView* t0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    i32 ch = t0.contentHeight();
+    ck(t0.isNative() && (i32)t0.frame().w == (i32)dv.frame().w && ((i32)t0.frame().h == ch || ((i32)t0.frame().h == (i32)20 && ch < (i32)20)),
+       "a text block is native, the view's width and its text's height");
+    UXRect pf = dv.viewOfBlock((u32)1).frame();
+    ck((NoteView* ?)dv.viewOfBlock((u32)1) != (NoteView*)0 && (i32)pf.w == (i32)300 && (i32)pf.h == (i32)120, "a part its kind knows: the kind's view in its box");
+    UXDocPicture* up = (UXDocPicture* ?)dv.viewOfBlock((u32)3);
+    ck(up != (UXDocPicture*)0 && up.image != (UXImage*)0 && up.image.w == (i32)50, "a part no kind knows: the picture it was sent with");
+    ck(ux_ios_test_textview_editable(win.handle, (i32)t0.index) == (i32)2, "the reader's text is read-only, still selectable");
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hi Bob,</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    ux_ios_test_call_later((pointer)&caret, (i32)500);
+    }
+void testBody(void)
+    {
+    ux_ios_test_watchdog((i32)40000, (i32)2);
+    i32 sw = (i32)0;
+    i32 sh = (i32)0;
+    gDriver.boot(&sw, &sh);
+    UXApplication* app = new UXApplication();
+    app.running = true;
+    gApp = app;
+    UXParts.add((UXPartKind*)new NoteKind());
+    UXView* content = new UXView();
+    gWin = new UXWindow();
+    gWin.open((u8*)"Doc", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);
+    app.addWindow(gWin);
+    gDv = new UXDocView();
+    content.addSubview(gDv, UXGeom.make((i16)10, (i16)60, (i16)340, (i16)100));
+    u8* html = (u8*)"<p>Dear Bob,</p><p>The figures follow.</p>"
+                     "<img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\">"
+                     "<p>A part this app does not know:</p>"
+                     "<img src=\"cid:u1.pic@x\" width=\"200\" height=\"100\" alt=\"Molecule\" data-e3-part=\"cid:u1@x\" data-e3-type=\"application/vnd.e3.unknown\">"
+                     "<p>Alice</p>";
+    gDv.setDoc(UXDoc.fromHTML(html, (UXHTMLViewDelegate*)new Store()), false);
+    gWin.tree.finalise();
+    gWin.displayAll();
+    ux_ios_test_call_later((pointer)&reader, (i32)800);
+    }
+void main(void)
+    {
+    gDriver = new UXIosDriver();
+    ux_ios_set_entry((pointer)&testBody);
+    ux_ios_shell_run();
+    }

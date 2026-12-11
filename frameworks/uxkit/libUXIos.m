@@ -3891,11 +3891,70 @@ void ux_ios_textview_set_hooks(void* changed, void* selected, void* undo, void* 
 - (void)undo { if (gTvUndo) gTvUndo(self.uxHandle, self.uxNode, 0); }
 - (void)redo { if (gTvUndo) gTvUndo(self.uxHandle, self.uxNode, 1); }
 @end
+/* The caret trying to leave the text: an arrow at the text's edge, Backspace at its start, Delete at its
+ * end, nothing selected.  The toolkit answers whether it took the move (a document going to the block
+ * beside it); if it did, the text view does nothing with the key. */
+typedef int (*ux_tv_edge_fn)(int handle, int node, int edge);
+static ux_tv_edge_fn gTvEdge;
+void ux_ios_textview_set_edge_hook(void* fn)
+    {
+    gTvEdge = (ux_tv_edge_fn)fn;
+    }
 @interface UXNativeTextView : UITextView
 @property (nonatomic, strong) UXTvUndo* uxUndo;
+- (BOOL)uxEdgeForKey:(long)code;
 @end
 @implementation UXNativeTextView
 - (NSUndoManager*)undoManager { return self.uxUndo; }
+/* the caret's line, as the y of its rectangle (a line's rectangles share it) */
+- (CGFloat)uxLineYAt:(UITextPosition*)p
+    {
+    return CGRectGetMidY([self caretRectForPosition:p]);
+    }
+- (BOOL)uxReport:(int)edge
+    {
+    return gTvEdge && gTvEdge((int)(self.tag / 4096), (int)(self.tag % 4096), edge) != 0;
+    }
+/* A hardware key's HID usage: is it an edge here, and did the toolkit take it? */
+- (BOOL)uxEdgeForKey:(long)code
+    {
+    NSRange sel = self.selectedRange;
+    if (sel.length != 0 || !gTvEdge)
+        return NO;
+    NSUInteger n = self.textStorage.length;
+    UITextPosition* caret = [self positionFromPosition:self.beginningOfDocument offset:(NSInteger)sel.location];
+    int edge = 0;
+    if (code == 0x50 && sel.location == 0) // left arrow
+        edge = 3;
+    else if (code == 0x4F && sel.location >= n) // right arrow
+        edge = 4;
+    else if (code == 0x2A && sel.location == 0) // backspace
+        edge = 5;
+    else if (code == 0x4C && sel.location >= n) // forward delete
+        edge = 6;
+    else if (code == 0x52 && caret && fabs([self uxLineYAt:caret] - [self uxLineYAt:self.beginningOfDocument]) < 1.0) // up arrow
+        edge = 1;
+    else if (code == 0x51 && caret && fabs([self uxLineYAt:caret] - [self uxLineYAt:self.endOfDocument]) < 1.0) // down arrow
+        edge = 2;
+    return edge ? [self uxReport:edge] : NO;
+    }
+- (void)pressesBegan:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event
+    {
+    if (@available(iOS 13.4, *))
+        {
+        UIPress* p = presses.anyObject;
+        if (presses.count == 1 && p.key && p.key.modifierFlags == 0 && [self uxEdgeForKey:(long)p.key.keyCode])
+            return; // the toolkit took it: the text view does not move or delete
+        }
+    [super pressesBegan:presses withEvent:event];
+    }
+/* the on-screen keyboard's Backspace (and a hardware one the press did not catch) */
+- (void)deleteBackward
+    {
+    if (self.selectedRange.length == 0 && self.selectedRange.location == 0 && [self uxReport:5])
+        return;
+    [super deleteBackward];
+    }
 @end
 @interface UXTvDelegate : NSObject <UITextViewDelegate>
 @end
@@ -4297,6 +4356,29 @@ void ux_ios_textview_focus(int handle, int node)
     UITextView* tv = ios_tv(handle, node);
     if (tv)
         [tv becomeFirstResponder];
+    }
+/* the rigs': an edge key as a hardware key press reaches the view (its HID usage: 0x52 up, 0x51 down,
+ * 0x50 left, 0x4F right, 0x4C forward delete), or Backspace as the keyboard sends it (deleteBackward);
+ * a key the toolkit did not take goes on to the view as UIKit would move the caret or delete. */
+void ux_ios_test_textview_key(int handle, int node, int code)
+    {
+    UITextView* tv = ios_tv(handle, node);
+    if (![tv isKindOfClass:[UXNativeTextView class]])
+        return;
+    UXNativeTextView* t = (UXNativeTextView*)tv;
+    if (code == 0x2A)
+        {
+        [t deleteBackward];
+        return;
+        }
+    if ([t uxEdgeForKey:code])
+        return;
+    NSRange s = t.selectedRange;
+    NSUInteger n = t.textStorage.length;
+    if (code == 0x50 && s.location > 0)
+        t.selectedRange = NSMakeRange(s.location - 1, 0);
+    else if (code == 0x4F && s.location < n)
+        t.selectedRange = NSMakeRange(s.location + 1, 0);
     }
 /* the rigs': text inserted at the selection as the keyboard inserts it (the view reports it) */
 void ux_ios_test_textview_type(int handle, int node, const char* text)
