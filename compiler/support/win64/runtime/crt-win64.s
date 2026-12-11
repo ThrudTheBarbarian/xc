@@ -69,11 +69,15 @@ _start:
 	mov	rdx, rax
 	mov	ecx, edi
 	call	main
+	# Before exit runs the atexit handlers, wait for a GPU opening on another
+	# thread (#1283, #1376). rdi is callee-saved: it carries main's status.
+	mov	edi, eax
+	call	_xtc_exit_wait
 	# main's return value is the exit status, arg0 in ecx under the Microsoft
 	# ABI. ucrt's exit, not kernel32's ExitProcess (#151): it runs what
 	# atexit registered (C handlers, C++ static destructors) and flushes the
 	# C library's streams, then ends the process.
-	mov	ecx, eax
+	mov	ecx, edi
 	call	exit
 	hlt				# unreachable; faults loudly if exit returns
 

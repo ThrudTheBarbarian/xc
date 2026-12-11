@@ -40,6 +40,12 @@
 i32 _xt_argc(void);
 u8* _xt_argv(i32 index);
 void _xt_exit(i32 code);
+#if OS_windows
+// The runtime's wait for a GPU opening on another thread (#1376): on Windows
+// _exit ends the process through the DLLs' detach, which can hang while the
+// warm-up thread is inside the driver.
+void _xtc_exit_wait(void);
+#endif
 
 class Process
     {
@@ -78,6 +84,9 @@ class Process
     // releases and defer blocks — it is `_exit`, not a return from main.
     static void exit(i32 code)
         {
+#if OS_windows
+        _xtc_exit_wait();
+#endif
         _xt_exit(code);
         }
     }

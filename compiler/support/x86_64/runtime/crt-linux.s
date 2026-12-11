@@ -203,7 +203,9 @@ _start:
 	mov	rsi, r13
 	mov	rdx, r14
 	call	main			#   so that main sees rsp%16 == 8 on entry
-	mov	edi, eax		# main's return value becomes the exit status
+	mov	r12d, eax		# wait for a GPU opening on another thread
+	call	_xtc_exit_wait		#   before exit runs the atexit handlers
+	mov	edi, r12d		#   (#1283, #1376); main's value is the status
 	call	exit			# the LIBC exit, not a raw exit_group: musl's
 					#   exit(3) runs atexit handlers and then
 					#   __stdio_exit, the only thing that flushes

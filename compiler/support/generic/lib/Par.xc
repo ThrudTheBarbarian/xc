@@ -608,11 +608,10 @@ i64 gParWarmOpenUs;
 #if (ARCH_arm64 && !OS_ios) || ARCH_x86_64
 // The background opening of the GPU (#230): 0 none, 1 opening, 2 open.
 i32 gParWarmState;
-#if !OS_windows
 // Marks the opening for the runtime, whose exit paths wait while it lasts: an
-// exit() inside the driver's set-up crashes Mesa's Vulkan (#1283).
+// exit() inside the driver's set-up crashes Mesa's Vulkan (#1283), and
+// Windows the same way (#1376).
 void _xtc_warm_busy(i32 on);
-#endif
 class ParWarmUp
     {
     void run(void)
@@ -631,9 +630,7 @@ class ParWarmUp
             ParMetal.warmDispatch();
 #endif
         _xt_atomic_store_i32((pointer)&gParWarmState, (i32)2);
-#if !OS_windows
         _xtc_warm_busy((i32)0);
-#endif
         }
     }
 #endif
@@ -1342,9 +1339,7 @@ class Par
         if (!ParDevice.warmUpWanted())
             return;
         _xt_atomic_store_i32((pointer)&gParWarmState, (i32)1);
-#if !OS_windows
         _xtc_warm_busy((i32)1);
-#endif
         gParWarmStart = ParDevice.nowUs();
         ParWarmUp* w = new ParWarmUp();
         Thread.spawn(&w.run);
