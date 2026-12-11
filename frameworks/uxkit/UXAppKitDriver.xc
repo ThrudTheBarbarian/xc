@@ -969,6 +969,7 @@ void ux_ak_set_label_selectable(i32 handle, i32 node, i32 on);
 void ux_ak_set_field_editable(i32 handle, i32 node, i32 on);
 void ux_ak_set_focus_hook(pointer fn);
 void ux_ak_focus_proxy(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 hidden);
+void ux_ak_focus_proxy_tab(i32 handle, i32 node, i32 takesTab);
 void ux_ak_focus_view(i32 handle, i32 node);
 // AppKit's Tab reached a drawn view's focus proxy: the view becomes the window's first responder.
 void xgAKViewFocus(i32 handle, i32 node)
@@ -2385,6 +2386,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                     i32 fh = (i32)0;
                     self.structAbsFrame(tree, i, &fx, &fy, &fw, &fh);
                     ux_ak_focus_proxy(handle, i, fx, fy, fw, fh, self.effectiveHidden(tree, i));
+                    ux_ak_focus_proxy_tab(handle, i, fv.takesTabKey() ? (i32)1 : (i32)0);
                     }
                 }
             if (k == (i32)UXKindShield)

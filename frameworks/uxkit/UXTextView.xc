@@ -60,6 +60,10 @@ protocol UXTextViewDelegate
 #define UX_TV_EDGE_REDO 8
 #define UX_TV_EDGE_CAN_UNDO 9
 #define UX_TV_EDGE_CAN_REDO 10
+// Control-Tab (and Shift-Control-Tab) out of the text: a document takes the keyboard into its next (or
+// previous) part.
+#define UX_TV_EDGE_NEXT_PART 15
+#define UX_TV_EDGE_PREVIOUS_PART 16
 
 class UXTextView : UXView
     {
@@ -617,7 +621,7 @@ class UXTextView : UXView
     // The native view's caret tried to leave the text (UX_TV_EDGE_*): the delegate's to take.
     bool nativeEdge(i32 edge)
         {
-        if (edge >= (i32)UX_TV_EDGE_UNDO) // the undo commands of a view whose undo is the toolkit's
+        if (edge >= (i32)UX_TV_EDGE_UNDO && edge <= (i32)UX_TV_EDGE_CAN_REDO) // the undo commands of a view whose undo is the toolkit's
             {
             if (edge == (i32)UX_TV_EDGE_CAN_UNDO)
                 {

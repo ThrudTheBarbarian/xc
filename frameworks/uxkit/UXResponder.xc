@@ -117,6 +117,12 @@ class UXResponder
         {
         return false;
         }
+    // Having the keyboard, do I take Tab myself (a spreadsheet moving to the next cell), rather than
+    // the window moving on to the next control?  Control-Tab still moves on.
+    bool takesTabKey(void)
+        {
+        return false;
+        }
 
     // Told that I now have / no longer have the keyboard.  Returning false REFUSES —
     // which is how a text field with invalid contents can decline to give up focus.
