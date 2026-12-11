@@ -93,6 +93,8 @@ class ParMMDesc : Object
     u8* _skPtx;         // the row form in PTX (CUDA), made once
     bool _skSpvTried;
     u8* _skSpv;         // the row form in SPIR-V (Vulkan), made once
+    bool _skWgslTried;
+    u8* _skWgsl;        // the row form in WGSL (WebGPU), made once
 
     void init(void)
         {
@@ -1336,6 +1338,24 @@ class ParGemmGpu
                 return d._skSpv;
                 }
             }
+        // WebGPU's: the row form only, for an f32 B (as Vulkan's).
+        if (d._sk && d._skRow && d.plainB() && kind[0] == (u8)'w' && d._esz == (u32)4)
+            {
+            if (!d._skWgslTried)
+                {
+                d._skWgslTried = true;
+                d._skWgsl = ParGemmGpu.wgslSkinnyRows(d, l).copyCString();
+                if (ParDevice.tracing())
+                    Log.info("par: the skinny matrix kernel (%s):\n%s", kind, d._skWgsl);
+                }
+            if (d._skWgsl != (u8*)0 && d._sgx <= (u32)65535 * (u32)65535)
+                {
+                d._skUsed = true;
+                d._gx = d._sgx;
+                d._gy = (u32)1;
+                return d._skWgsl;
+                }
+            }
         // Only the skinny kernel widens B: the tiles refuse another B type.
         if (!d.plainB())
             return (u8*)0;
@@ -1996,6 +2016,64 @@ class ParGemmGpu
                                ParGemmGpu.lane(j), d._ic, i * t + j);
             s.appendCString("    }\n  }\n");
             }
+        s.appendCString("}\n");
+        return s;
+        }
+
+    // The skinny kernel's row form in WGSL (WebGPU), as mslSkinnyRows: for B
+    // contiguous along k, each of a workgroup's 256 invocations owns a column
+    // and reads its row of B, A's rows shared through the cache; one loop for
+    // one row, one for up to PAR_SKINNY_ROWS (a row past `rows` reads the
+    // last real row and is not stored). The workgroups come in rows of 65535
+    // (the loader), numbered as the tiles'. Each element is the k-ordered
+    // chain from +0.0: under accuracy each product and each running sum
+    // passes through an XOR with z, a 0 the compiler cannot see is 0, as the
+    // tiles' (a browser may fuse or regroup); fma for a block whose goal is
+    // speed.
+    static String* wgslSkinnyRows(ParMMDesc* d, ParLayout* l)
+        {
+        u32 R = (u32)PAR_SKINNY_ROWS;
+        String* s = header(d._src);
+        s.appendCString("\n@group(0) @binding(0) var<storage, read> args: array<u32>;\n"
+                        "@group(0) @binding(1) var<storage, read> span: array<vec2<u32>, 3>;\n");
+        for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
+            s.appendFormat("@group(0) @binding(%u) var<storage, read_write> b%u: array<f32>;\n", i + (u32)2, i);
+        s.appendCString("@compute @workgroup_size(256)\n"
+                        "fn main(@builtin(local_invocation_index) tid: u32, @builtin(workgroup_id) wid: vec3<u32>) {\n");
+        u8* names[12];
+        names[0] = "W"; names[1] = "H"; names[2] = "K"; names[3] = "oA"; names[4] = "yA"; names[5] = "kA";
+        names[6] = "oB"; names[7] = "kB"; names[8] = "xB"; names[9] = "oC"; names[10] = "yC"; names[11] = "xC";
+        for (u32 i = (u32)0; i < (u32)12; i = i + (u32)1)
+            if (i != (u32)1)
+                s.appendFormat("  let %s = %@;\n", names[i], wgslScalar(d, i));
+        s.appendCString("  let x = (wid.x + wid.y * 65535u) * 256u + tid;\n  if (x >= W) { return; }\n"
+                        "  let r0 = span[0].x / W;\n  let rows = span[1].x / W - r0;\n  let bb = oB + x * xB;\n");
+        if (!d._fast)
+            s.appendCString("  let z = select(0u, 1u, K == 4294967295u);\n");
+        // One row.
+        s.appendFormat("  if (rows == 1u) {\n    let a0 = oA + r0 * yA;\n    var c0 = 0.0f;\n"
+                       "    for (var k = 0u; k < K; k = k + 1u) {\n      let a = b%d[a0 + k * kA];\n      let b = b%d[bb + k];\n      ",
+                       d._ia, d._ib);
+        if (d._fast)
+            s.appendCString("c0 = fma(a, b, c0);\n");
+        else
+            s.appendCString("{ let p = bitcast<f32>(bitcast<u32>(a * b) ^ z); c0 = bitcast<f32>(bitcast<u32>(c0 + p) ^ z); }\n");
+        s.appendFormat("    }\n    b%d[oC + r0 * yC + x * xC] = c0;\n    return;\n  }\n  let rl = rows - 1u;\n", d._ic);
+        // Up to R rows.
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            s.appendFormat("  let a%u = oA + (r0 + min(%uu, rl)) * yA;\n  var c%u = 0.0f;\n", y, y, y);
+        s.appendFormat("  for (var k = 0u; k < K; k = k + 1u) {\n    let b = b%d[bb + k];\n", d._ib);
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            {
+            s.appendFormat("    { let a = b%d[a%u + k * kA]; ", d._ia, y);
+            if (d._fast)
+                s.appendFormat("c%u = fma(a, b, c%u); }\n", y, y);
+            else
+                s.appendFormat("let p = bitcast<f32>(bitcast<u32>(a * b) ^ z); c%u = bitcast<f32>(bitcast<u32>(c%u + p) ^ z); }\n", y, y);
+            }
+        s.appendCString("  }\n");
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            s.appendFormat("  if (%uu < rows) { b%d[oC + (r0 + %uu) * yC + x * xC] = c%u; }\n", y, d._ic, y, y);
         s.appendCString("}\n");
         return s;
         }
