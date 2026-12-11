@@ -142,6 +142,7 @@ void ux_gtk_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf
 void ux_gtk_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_textview_set_hooks(pointer changed, pointer selected, pointer undo);
 void ux_gtk_textview_set_edge_hook(pointer fn);
+void ux_gtk_focus_drawn(i32 handle);
 void ux_gtk_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
 i32 ux_gtk_htmlview_eval(i32 handle, i32 node, u8* expr, u8* out, i32 cap);
@@ -1561,6 +1562,12 @@ class UXGtkDriver : Object<UXViewDriver>
     void textViewSetTyping(i32 handle, i32 node, i32 flags, i32 colour, i32 size)
         {
         ux_gtk_textview_set_typing(handle, node, flags, colour, size);
+        }
+    // A view the toolkit draws took the keyboard (UXWindow.makeFirstResponder; a document's part
+    // selected): no native widget keeps the focus, so the keys come to the toolkit.
+    void viewTookFocus(i32 handle, i32 node)
+        {
+        ux_gtk_focus_drawn(handle);
         }
     void textViewFocus(i32 handle, i32 node)
         {

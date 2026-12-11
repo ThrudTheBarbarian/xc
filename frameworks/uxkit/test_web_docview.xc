@@ -3,7 +3,8 @@
 // with nowhere to go stays; down from the last line selects the part below, and down again goes into the
 // text below; left at its start selects the part, up from it goes to the text above; Backspace at the
 // start of the text below selects the part and Backspace again removes it, the text joined and the caret
-// where they met; a key away from an edge is the editor's own.
+// where they met; a key away from an edge is the editor's own.  With a part selected the focus has left
+// the editors, and the page's real keys (at whatever has the focus) come to the toolkit.
 #import <Stdio.xc>
 #import "UXWebDriver.xc"
 #import "UXApplication.xc"
@@ -104,7 +105,7 @@ class NoteKind : Object<UXPartKind>
         return new NoteView();
         }
     }
-// the document, with each edge report driving the test's next step
+// the document, with each edge report and each key it takes driving the test's next step
 class Doc : UXDocView
     {
     i32 step;
@@ -112,7 +113,6 @@ class Doc : UXDocView
         {
         bool took = super.textViewEdge(tv, edge);
         Stdio.printf("EDGE %d at step %d: took %d, part %d\n", edge, step, took ? (i32)1 : (i32)0, selectedPart);
-        UXTextView* k0 = (UXTextView*)self.viewOfBlock((u32)0);
         if (step == (i32)1)
             {
             ck(edge == (i32)UX_TV_EDGE_UP && !took && selectedPart == (i32)-1, "up from the first block's first line: nowhere to go");
@@ -122,41 +122,60 @@ class Doc : UXDocView
         else if (step == (i32)2)
             {
             ck(edge == (i32)UX_TV_EDGE_DOWN && selectedPart == (i32)1 && gWin.firstResponder == (UXResponder*)self, "down from the last line: the part below is selected");
-            gWin.dispatchKey(keyEv((u16)UX_KEY_DOWN));
-            UXTextView* k2 = (UXTextView*)self.viewOfBlock((u32)2);
-            ck(selectedPart == (i32)-1 && gWin.firstResponder == (UXResponder*)k2 && k2.selectedRange().loc == (i32)0, "down again: into the text below, at its start");
             step = (i32)3;
-            Stdio.printf("STEP left2\n");
-            }
-        else if (step == (i32)3)
-            {
-            ck(edge == (i32)UX_TV_EDGE_LEFT && selectedPart == (i32)1, "left at its start: the part above is selected");
-            gWin.dispatchKey(keyEv((u16)UX_KEY_UP));
-            ck(selectedPart == (i32)-1 && gWin.firstResponder == (UXResponder*)k0 && k0.selectedRange().loc == k0.length(), "up from the part: the text above, at its end");
-            step = (i32)4;
-            Stdio.printf("STEP back2\n");
+            Stdio.printf("STEP partdown\n"); // the page checks the focus left the editor and presses Down where it is
             }
         else if (step == (i32)4)
             {
-            ck(edge == (i32)UX_TV_EDGE_BACKSPACE && selectedPart == (i32)1, "Backspace at the start of the text below a part selects the part");
-            gWin.dispatchKey(keyEv((u16)UX_KEY_BACKSPACE));
-            gWin.displayAll();
-            UXDoc* d = self.doc();
-            UXTextView* kj = (UXTextView*)self.viewOfBlock((u32)0);
-            ck(d.count() == (u32)1 && d.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,\nAlice")), "...and Backspace again removes it, the text either side joined");
-            ck(gWin.firstResponder == (UXResponder*)kj && kj.selectedRange().loc == (i32)7, "...with the caret where the two met");
+            ck(edge == (i32)UX_TV_EDGE_LEFT && selectedPart == (i32)1, "left at its start: the part above is selected");
             step = (i32)5;
-            Stdio.printf("STEP mid\n");
+            Stdio.printf("STEP partup\n");
             }
-        else if (step == (i32)5)
+        else if (step == (i32)6)
+            {
+            ck(edge == (i32)UX_TV_EDGE_BACKSPACE && selectedPart == (i32)1, "Backspace at the start of the text below a part selects the part");
+            step = (i32)7;
+            Stdio.printf("STEP partback\n");
+            }
+        else if (step == (i32)8)
             {
             // the page pressed left in the middle (no edge, nothing reported), then down on the last line
             ck(edge == (i32)UX_TV_EDGE_DOWN && !took, "down on the last line of the last block: nowhere to go");
-            step = (i32)6;
+            step = (i32)9;
             Stdio.printf(gFails == (i32)0 ? "PASS: the caret across a document's blocks (web)\n" : "FAIL: %d check(s)\n", gFails);
             gTheApp.stop();
             }
         return took;
+        }
+    // a real key pressed with a part selected: the page's, at whatever has the focus, come to the toolkit
+    void keyDown(UXEvent* e)
+        {
+        super.keyDown(e);
+        Stdio.printf("KEY %x at step %d: part %d\n", (u32)e.key, step, selectedPart);
+        UXTextView* k0 = (UXTextView*)self.viewOfBlock((u32)0);
+        if (step == (i32)3 && e.key == (u16)UX_KEY_DOWN)
+            {
+            UXTextView* k2 = (UXTextView*)self.viewOfBlock((u32)2);
+            ck(selectedPart == (i32)-1 && gWin.firstResponder == (UXResponder*)k2 && k2.selectedRange().loc == (i32)0, "down again (a real key): into the text below, at its start");
+            step = (i32)4;
+            Stdio.printf("STEP left2\n");
+            }
+        else if (step == (i32)5 && e.key == (u16)UX_KEY_UP)
+            {
+            ck(selectedPart == (i32)-1 && gWin.firstResponder == (UXResponder*)k0 && k0.selectedRange().loc == k0.length(), "up from the part (a real key): the text above, at its end");
+            step = (i32)6;
+            Stdio.printf("STEP back2\n");
+            }
+        else if (step == (i32)7 && e.key == (u16)UX_KEY_BACKSPACE)
+            {
+            gWin.displayAll();
+            UXDoc* d = self.doc();
+            UXTextView* kj = (UXTextView*)self.viewOfBlock((u32)0);
+            ck(d.count() == (u32)1 && d.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,\nAlice")), "...and a real Backspace removes it, the text either side joined");
+            ck(gWin.firstResponder == (UXResponder*)kj && kj.selectedRange().loc == (i32)7, "...with the caret where the two met");
+            step = (i32)8;
+            Stdio.printf("STEP mid\n");
+            }
         }
     }
 class Starter : Object<UXApplicationDelegate>
@@ -193,7 +212,7 @@ void main(void)
     Stdio.printf("STEP up0\n");
     app.setDelegate(new Starter());
     app.run(); // until the last step stops it
-    if (dv.step != (i32)6)
+    if (dv.step != (i32)9)
         {
         Stdio.printf("FAIL: stopped at step %d\n", dv.step);
         }

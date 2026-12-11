@@ -36,6 +36,16 @@
     down0: () => { const el = eds()[0]; caret(el, true); press(el, 'ArrowDown'); },
     left2: () => { const el = eds()[1]; caret(el, false); press(el, 'ArrowLeft'); },
     back2: () => { const el = eds()[1]; caret(el, false); press(el, 'Backspace'); },
+    // a part selected: the focus is off the editors, and a real key goes where the focus is
+    partKey: (key) => {
+      const ae = document.activeElement;
+      want(!(ae && ae.classList && ae.classList.contains('ux-textview')), 'with a part selected, an editor still has the focus');
+      const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      (ae || document.body).dispatchEvent(e);
+    },
+    partdown: () => steps.partKey('ArrowDown'),
+    partup: () => steps.partKey('ArrowUp'),
+    partback: () => steps.partKey('Backspace'),
     mid: () => {
       const el = eds()[0];
       want(eds().length === 1, 'the removed text block\'s editor is still on the page');
