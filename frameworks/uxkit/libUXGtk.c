@@ -5023,6 +5023,27 @@ void ux_gtk_test_window_key(int handle, int keyval)
         }
     key_pressed_cb(NULL, (guint)keyval, 0, 0, GINT_TO_POINTER(handle));
     }
+/* A text view whose undo is a document's shared history (on 0): the buffer's own undo stays off, even
+ * when the view stops being sensitive, so its context menu offers no undo of its own.  Its undo keys
+ * already go to the toolkit (tv_key). */
+static int gTvToolkitUndo[UXGTK_MAXW][UXGTK_MAXN];
+void ux_gtk_textview_set_native_undo(int handle, int node, int on)
+    {
+    if (handle < 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN)
+        return;
+    gTvToolkitUndo[handle][node] = on ? 0 : 1;
+    GtkTextView* tv = tv_at(handle, node);
+    if (tv && !on)
+        gtk_text_buffer_set_enable_undo(gtk_text_view_get_buffer(tv), FALSE);
+    }
+/* For tests: a key with Control (and Shift) to the window's key controller, as GTK delivers one when no
+ * native widget has the focus (a document's part selected). */
+void ux_gtk_test_window_key_mods(int handle, int keyval, int shift)
+    {
+    if (handle < 0 || handle >= UXGTK_MAXW || !gWin[handle])
+        return;
+    key_pressed_cb(NULL, (guint)keyval, 0, GDK_CONTROL_MASK | (shift ? GDK_SHIFT_MASK : 0), GINT_TO_POINTER(handle));
+    }
 /* For tests: an edge key as a real one goes, through the view's key controller first (the toolkit may
  * take it), then, not taken, to the view's own binding for it (move-cursor, backspace, delete). */
 void ux_gtk_test_textview_edge_key(int handle, int node, int keyval)
@@ -5295,7 +5316,7 @@ void ux_gtk_set_sensitive(int handle, int node, int on)
         {
         gtk_text_view_set_input_hints(tv, on ? quiet : GTK_INPUT_HINT_NONE);
         gtk_text_view_set_input_purpose(tv, on ? GTK_INPUT_PURPOSE_PASSWORD : GTK_INPUT_PURPOSE_FREE_FORM);
-        gtk_text_buffer_set_enable_undo(gtk_text_view_get_buffer(tv), !on);
+        gtk_text_buffer_set_enable_undo(gtk_text_view_get_buffer(tv), !on && !gTvToolkitUndo[handle][node]);
         }
     else if (gCtl[handle][node] && GTK_IS_ENTRY(gCtl[handle][node]))
         {

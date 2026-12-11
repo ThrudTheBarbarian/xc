@@ -137,6 +137,42 @@ void realKey(pointer hwnd, u32 vk)
             }
         }
     }
+i32 GetKeyboardState(pointer state);
+i32 SetKeyboardState(pointer state);
+// a real key with Control (and Shift) held: the thread's key state set, as a real press of them sets it
+// (the driver reads it with GetKeyState), the key posted, then the state put back
+void ctrlKey(pointer hwnd, u32 vk, bool shift)
+    {
+    u8 ks[256];
+    u8 was[256];
+    GetKeyboardState((pointer)&ks[0]);
+    for (i32 i = (i32)0; i < (i32)256; i = i + (i32)1)
+        {
+        was[i] = ks[i];
+        }
+    ks[$11] = (u8)$80; // VK_CONTROL
+    if (shift)
+        {
+        ks[$10] = (u8)$80; // VK_SHIFT
+        }
+    SetKeyboardState((pointer)&ks[0]);
+    realKey(hwnd, vk);
+    SetKeyboardState((pointer)&was[0]);
+    }
+// real typing at a RichEdit: a WM_CHAR a character, the loop turned (its change report reaches the toolkit)
+void realType(pointer hwnd, u8* text)
+    {
+    for (i32 i = (i32)0; text[i] != (u8)0; i = i + (i32)1)
+        {
+        PostMessageA(hwnd, (u32)$0102, (pointer)(i64)text[i], (pointer)0); // WM_CHAR
+        }
+    MSG pm;
+    for (i32 k = (i32)0; k < (i32)400 && PeekMessageA((pointer)&pm, (pointer)0, (u32)0, (u32)0, (u32)0) != (i32)0; k = k + (i32)1)
+        {
+        UXEvent* e = new UXEvent();
+        gDrv.nextEvent((i32)0, e);
+        }
+    }
 pointer richOf(UXTextView* tv)
     {
     W32TextView* r = W32TextView.at(tv.nativeWin, tv.nativeNode);
@@ -306,5 +342,45 @@ void main(void)
     kj.setSelectedRange(Range.make((i32)3, (i32)0));
     realKey(richOf(kj), (u32)$25);
     ck(kj.selectedRange().loc == (i32)2 && dv.selectedPart == (i32)-1, "left in the middle of the text: the RichEdit moves its caret, the document does nothing");
+    // undo: typing and the document's own changes in one history, with real keys
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hi Bob,</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    UXDocPart* u1 = dv.doc().blockAt((u32)1).part;
+    UXView* u1view = u1.view;
+    UXTextView* u2 = (UXTextView*)dv.viewOfBlock((u32)2);
+    u2.focusAt(true);
+    realType(richOf(u2), (u8*)" Smith");
+    ck(u2.text().equals(String.withCString((u8*)"Alice Smith")) && dv.canUndo(), "undo: typing goes into the document's history");
+    u2.focusAt(false);
+    realKey(richOf(u2), (u32)$08);
+    realKey(gW32Hwnds[win.handle], (u32)$08); // the window has the keyboard: a real Backspace on the part
+    win.displayAll();
+    ck(dv.doc().count() == (u32)1 && dv.doc().blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,\nAlice Smith")), "...a part removed with real Backspaces, the text joined");
+    UXTextView* uj = (UXTextView*)dv.viewOfBlock((u32)0);
+    uj.focusAt(true);
+    ctrlKey(richOf(uj), (u32)$5A, false); // Control-Z
+    win.displayAll();
+    UXDoc* ud = dv.doc();
+    ck(ud.count() == (u32)3 && ud.blockAt((u32)1).part == u1 && dv.viewOfBlock((u32)1) == u1view,
+       "Control-Z at the RichEdit: the part comes back, the same part and its live view");
+    ck(ud.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,")) && ud.blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice Smith")),
+       "...and the text either side as it was");
+    UXTextView* ut = (UXTextView*)dv.viewOfBlock((u32)2);
+    ck(ut.isNative() && richOf(ut) != (pointer)0, "...its text blocks have RichEdits again");
+    ctrlKey(richOf(ut), (u32)$5A, false);
+    ck(dv.doc().blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice")), "Control-Z again: the typing before it is taken back");
+    ctrlKey(richOf(ut), (u32)$5A, true);
+    ck(dv.doc().blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice Smith")), "Shift-Control-Z: the typing again");
+    ctrlKey(richOf(ut), (u32)$59, false); // Control-Y
+    win.displayAll();
+    ck(dv.doc().count() == (u32)1, "Control-Y: the part removed again");
+    dv.undo();
+    win.displayAll();
+    dv.goTo((i32)1, false); // the part selected: the window has the keyboard
+    ctrlKey(gW32Hwnds[win.handle], (u32)$5A, true);
+    win.displayAll();
+    ck(dv.doc().count() == (u32)1, "Shift-Control-Z on a selected part (a real key at the window): the removal redone");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (Win32)\n" : "FAIL: %d check(s)\n", gFails);
     }

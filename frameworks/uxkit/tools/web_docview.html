@@ -43,6 +43,28 @@
       const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
       (ae || document.body).dispatchEvent(e);
     },
+    // undo as the browser delivers it: the command key (Meta on a Mac, Control elsewhere: both set, the
+    // page takes its own) with Z on an editor, and the Edit menu's redo as a historyRedo input
+    undo0: () => {
+      const el = eds()[0];
+      el.focus();
+      const e = new KeyboardEvent('keydown', { key: 'z', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true });
+      el.dispatchEvent(e);
+      want(e.defaultPrevented, 'the undo key was not kept from the editor');
+    },
+    histredo: () => {
+      const el = eds()[0];
+      el.focus();
+      const e = new InputEvent('beforeinput', { inputType: 'historyRedo', bubbles: true, cancelable: true });
+      el.dispatchEvent(e);
+      want(e.defaultPrevented, 'the browser\'s redo was not kept from the editor');
+    },
+    partredo: () => {
+      const ae = document.activeElement;
+      want(!(ae && ae.classList && ae.classList.contains('ux-textview')), 'with a part selected, an editor still has the focus');
+      const e = new KeyboardEvent('keydown', { key: 'Z', metaKey: true, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
+      (ae || document.body).dispatchEvent(e);
+    },
     partdown: () => steps.partKey('ArrowDown'),
     partup: () => steps.partKey('ArrowUp'),
     partback: () => steps.partKey('Backspace'),
