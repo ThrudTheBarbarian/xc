@@ -3901,6 +3901,12 @@ void ux_ios_textview_set_hooks(void* changed, void* selected, void* undo, void* 
 @end
 static UXTvDelegate* gTvDelegate;
 @implementation UXTvDelegate
+/* The user's edits (the keyboard, paste, dictation) ask first: read-only refuses them.  The app's own
+ * changes write the text storage and do not come here. */
+- (BOOL)textView:(UITextView*)tv shouldChangeTextInRange:(NSRange)range replacementText:(NSString*)text
+    {
+    return tv.isEditable;
+    }
 - (void)textViewDidChange:(UITextView*)tv
     {
     if (!gTvQuiet && gTvChanged)
@@ -4256,6 +4262,34 @@ void ux_ios_textview_set_look(int handle, int node, int bg, int ink, int caret, 
     tv.tintColor = tint ? ios_rgb(tint) : nil;
     tv.typingAttributes = ios_tv_attrs(0, 0, 0, lk);
     }
+/* Editable or not (read-only: it still selects and copies), and the height of its laid-out text at its
+ * width, the container's insets included.  The app's own changes (set_all, replace) write the text storage
+ * directly, so read-only does not refuse them. */
+void ux_ios_textview_set_editable(int handle, int node, int on)
+    {
+    UITextView* tv = ios_tv(handle, node);
+    if (tv)
+        {
+        tv.editable = (on != 0);
+        tv.selectable = YES;
+        }
+    }
+int ux_ios_textview_content_height(int handle, int node)
+    {
+    UITextView* tv = ios_tv(handle, node);
+    if (!tv)
+        return 0;
+    CGFloat w = tv.bounds.size.width;
+    if (w <= 0)
+        return 0;
+    return (int)ceil([tv sizeThatFits:CGSizeMake(w, CGFLOAT_MAX)].height);
+    }
+/* For tests: 1 if the native view takes the user's edits, plus 2 if it selects; -1 for no view. */
+int ux_ios_test_textview_editable(int handle, int node)
+    {
+    UITextView* tv = ios_tv(handle, node);
+    return tv ? (tv.editable ? 1 : 0) + (tv.selectable ? 2 : 0) : -1;
+    }
 void ux_ios_textview_focus(int handle, int node)
     {
     UITextView* tv = ios_tv(handle, node);
@@ -4266,8 +4300,14 @@ void ux_ios_textview_focus(int handle, int node)
 void ux_ios_test_textview_type(int handle, int node, const char* text)
     {
     UITextView* tv = ios_tv(handle, node);
-    if (tv)
-        [tv insertText:[NSString stringWithUTF8String:text]];
+    if (!tv)
+        return;
+    NSString* t = [NSString stringWithUTF8String:text];
+    // the keyboard asks the delegate before it inserts
+    if ([tv.delegate respondsToSelector:@selector(textView:shouldChangeTextInRange:replacementText:)] &&
+        ![tv.delegate textView:tv shouldChangeTextInRange:tv.selectedRange replacementText:t])
+        return;
+    [tv insertText:t];
     }
 /* ...and the undo the system's gestures and keys reach: the text view's undo manager */
 int ux_ios_test_textview_undo(int handle, int node, int redo)
