@@ -42,6 +42,7 @@ class M68k
     u32 _stackReserve; // -ss: the stack _start keeps, in bytes (0 = 64 KB)
     bool _stackCheck;  // -fbounds-check: every prologue checks its frame fits
     bool _hasMain;     // this module defines main (its _start keeps the limits)
+    bool _classArena;  // the program makes arrays in the class-array arena (#636)
     u32 _labelSeq;   // unique local labels, reset per MODULE
     bool _failed;
     String* _why;
@@ -246,6 +247,10 @@ class M68k
         _m = m;
         _out = new String();
         _labelSeq = (u32)0;
+        // ClassArena.xc is in only for a program that takes `&arr[i]` of a heap
+        // array of instances (#636), and then its arrays are made there: only
+        // then do retain and release test for the arena's range.
+        _classArena = CgCommon.referencesSymbol(m, String.withCString("_xtc_alloc_classarray"));
         // The GOT/a5 model only matters on the 68000: the 68020 and up have
         // 32-bit PC-relative addressing, which is zero-relocation PIC with no
         // size limit.
@@ -1716,6 +1721,12 @@ class M68k
         loadOperand((IROperand*)n.ops().get((u32)0), String.withCString("a0"));
         _out.appendCString("\tmove.l\ta0,d0\n\tcmp.l\t#$10000,d0\n");
         _out.appendFormat("\tbcs\t.Lrt%lu\n", lbl);
+        // A pointer inside the class-array arena's range (#636), an element of
+        // an array there, goes out of line to count its array. One subtract
+        // and one compare: d0 is free from here on.
+        if (_classArena)
+            _out.appendFormat("\tsub.l\t_xtc_ca_lo,d0\n\tcmp.l\t_xtc_ca_span,d0\n\tbcc.s\t.Lrtg%lu\n\tjsr\t__xtc_retain_ca\n\tbra\t.Lrt%lu\n",
+                              lbl, lbl);
         // A refcount of ZERO means the object is being DESTROYED: the release
         // that took it to 0 is running dealloc right now. Retaining it here would
         // let the matching release take it back to 0 and dispatch dealloc AGAIN,
@@ -1753,6 +1764,10 @@ class M68k
         loadOperand((IROperand*)n.ops().get((u32)0), String.withCString("a0"));
         _out.appendCString("\tmove.l\ta0,d0\n\tcmp.l\t#$10000,d0\n");
         _out.appendFormat("\tbcs\t.Lrl%lu\n", lbl);
+        // The class-array arena's range (#636), as emitRetain.
+        if (_classArena)
+            _out.appendFormat("\tsub.l\t_xtc_ca_lo,d0\n\tcmp.l\t_xtc_ca_span,d0\n\tbcc.s\t.Lrlg%lu\n\tjsr\t__xtc_release_ca\n\tbra\t.Lrl%lu\n",
+                              lbl, lbl);
         // A saturated count ($FFFF) is left alone: once retain stopped
         // counting, the true number of references is unknown, so the object is
         // leaked rather than freed while it may still be in use (bug 261).
@@ -4137,6 +4152,33 @@ class M68k
     Map* _jsrSeen;
     u32 _jsrScanned;
     String* _jsrFor;   // the _out the set was read from
+    // The class-array arena's side of the runtime (#636), for a program whose
+    // arrays of instances are in ClassArena.xc. __xtc_ca_owner turns a0, a
+    // pointer into an array there, into the array (a0 unchanged for any other
+    // object), keeping every other register: the inline retain and release it
+    // serves keep values in d3/d4 across them. __xtc_retain_ca and
+    // __xtc_release_ca then count as the inline code does. __xtc_ca_malloc is
+    // GEMDOS Malloc answering 0 when there is no room (a2 kept: GEMDOS may
+    // change it), where _xtc_alloc stops the program.
+    void emitClassArenaHelpers(void)
+        {
+        _out.appendCString("; runtime: the class-array arena (#636). An element of an array in\n; ClassArena.xc has no count of its own: retain and release count its array.\n");
+        _out.appendCString("\t.globl\t__xtc_ca_owner\n__xtc_ca_owner:\n\tmove.l\td0,-(sp)\n\tmove.l\td1,-(sp)\n\tmove.l\td2,-(sp)\n");
+        _out.appendCString("\tmove.l\td3,-(sp)\n\tmove.l\td4,-(sp)\n\tmove.l\ta1,-(sp)\n\tmove.l\ta0,-(sp)\n");
+        _out.appendCString("\tjsr\t_xtc_classarray_block\n\tmove.l\t(sp)+,a0\n\ttst.l\td0\n\tbeq.s\t.xco_x\n\tmove.l\td0,a0\n.xco_x:\n");
+        _out.appendCString("\tmove.l\t(sp)+,a1\n\tmove.l\t(sp)+,d4\n\tmove.l\t(sp)+,d3\n\tmove.l\t(sp)+,d2\n");
+        _out.appendCString("\tmove.l\t(sp)+,d1\n\tmove.l\t(sp)+,d0\n\trts\n");
+        _out.appendCString("\t.globl\t__xtc_retain_ca\n__xtc_retain_ca:\n\tjsr\t__xtc_ca_owner\n.xrc_g:\n\tmove.w\t-2(a0),d1\n\tbeq.s\t.xrc_x\n");
+        _out.appendCString("\tcmp.w\t#$BFFF,d1\n\tbcc.s\t.xrc_c\n\taddq.w\t#1,d1\n\tmove.w\td1,-2(a0)\n\trts\n");
+        _out.appendCString(".xrc_c:\n\tcmp.w\t#$C000,d1\n\tbne.s\t.xrc_x\n\tsuba.l\t-8(a0),a0\n\tbra.s\t.xrc_g\n.xrc_x:\n\trts\n");
+        _out.appendCString("\t.globl\t__xtc_release_ca\n__xtc_release_ca:\n\tjsr\t__xtc_ca_owner\n.xrq_g:\n\tmove.w\t-2(a0),d1\n");
+        _out.appendCString("\tcmp.w\t#$BFFF,d1\n\tbcc.s\t.xrq_c\n\tsubq.w\t#1,d1\n\tmove.w\td1,-2(a0)\n\tbne.s\t.xrq_x\n");
+        _out.appendCString("\tmove.l\ta0,-(sp)\n\tjsr\t_xtc_dealloc\n\taddq.l\t#4,sp\n\trts\n");
+        _out.appendCString(".xrq_c:\n\tcmp.w\t#$C000,d1\n\tbne.s\t.xrq_x\n\tsuba.l\t-8(a0),a0\n\tbra.s\t.xrq_g\n.xrq_x:\n\trts\n");
+        _out.appendCString("\t.globl\t__xtc_ca_malloc\n__xtc_ca_malloc:\n\tmove.l\ta2,-(sp)\n\tmove.l\t8(sp),-(sp)\n\tmove.w\t#$48,-(sp)\n");
+        _out.appendCString("\ttrap\t#1\n\taddq.l\t#6,sp\n\tmove.l\t(sp)+,a2\n\ttst.l\td0\n\tbgt.s\t.xcm_x\n\tmoveq\t#0,d0\n.xcm_x:\n\trts\n\n");
+        }
+
     bool usesHelper(String* name)
         {
         if (_jsrSeen == (Map*)0 || _jsrFor != _out || _jsrScanned > _out.byteLength())
@@ -4606,6 +4648,8 @@ class M68k
             _out.appendCString(".xa_done:\n\trts\n");
             _out.appendCString(".xa_fail:\n\tlea\t.xa_oom,a0\n\tmove.l\ta0,-(sp)\n\tmove.w\t#9,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n\tmove.w\t#$FFD9,-(sp)\n\tmove.w\t#$4C,-(sp)\n\ttrap\t#1\n.xa_oom:\n\t.dc.b\t$78,$63,$63,$3A,$20,$6F,$75,$74,$20,$6F,$66,$20\n\t.dc.b\t$6D,$65,$6D,$6F,$72,$79,$0D,$0A,$00\n\t.even\n\n");
             }
+        if (_classArena)
+            emitClassArenaHelpers();
         bool usesWeak = usesHelper(String.withCString("__xtc_weak_register")) || usesHelper(String.withCString("__xtc_weak_unregister"));
         // Forward headers (#636), before _xtc_dealloc so a release through one
         // brings it in; the walk too for a weak registration. As the reference.
@@ -4632,7 +4676,15 @@ class M68k
             _out.appendCString("\tbeq.s\t.xd_free\n\tmove.l\t-8(a6),-(sp)\n\tmove.l\t8(a6),a0\n\tmove.l\t-10(a0),a1\n");
             _out.appendCString("\tjsr\t(a1)\n\taddq.l\t#4,sp\n\tmove.w\t-4(a6),d0\n\text.l\td0\n\tadd.l\td0,-8(a6)\n");
             _out.appendCString("\tsubq.w\t#1,-2(a6)\n\tbra.s\t.xd_loop\n.xd_free:\n\tmove.l\t8(a6),d0\n\tsub.l\t#14,d0\n");
-            _out.appendCString("\tmove.l\td0,-(sp)\n\tmove.w\t#$49,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n\tunlk\ta6\n\trts\n");
+            // An array in the class-array arena (#636) goes back to it, not
+            // to GEMDOS.
+            if (_classArena)
+                _out.appendCString("\tmove.l\td0,-(sp)\n\tjsr\t_xtc_classarray_free\n\taddq.l\t#4,sp\n\ttst.b\td0\n\tbne.s\t.xd_out\n"
+                                   "\tmove.l\t8(a6),d0\n\tsub.l\t#14,d0\n");
+            _out.appendCString("\tmove.l\td0,-(sp)\n\tmove.w\t#$49,-(sp)\n\ttrap\t#1\n\taddq.l\t#6,sp\n");
+            if (_classArena)
+                _out.appendCString(".xd_out:\n");
+            _out.appendCString("\tunlk\ta6\n\trts\n");
             _out.appendCString("\n");
             }
         if (usesHelper(String.withCString("_xtc_bank")))
@@ -4665,7 +4717,12 @@ class M68k
             _out.appendCString("\tclr.l\t-4(a0)\n.wku_x:\n\trts\n\t.globl\t__xtc_weak_register\n__xtc_weak_register:\n");
             _out.appendCString("\tmove.l\td1,-(sp)\n\tjsr\t__xtc_weak_unregister\n\tmove.l\t(sp)+,d1\n\ttst.l\td1\n");
             // An inner instance (#636) registers on its owner's list.
-            _out.appendCString("\tbeq.s\t.wkr_x\n\tmove.l\td1,a0\n\tjsr\t__xtc_fwd_walk\n\tmove.l\ta0,d1\n");
+            // An element of an array in the class-array arena registers on
+            // its array's (#636), found first: an element has no header.
+            _out.appendCString("\tbeq.s\t.wkr_x\n\tmove.l\td1,a0\n");
+            if (_classArena)
+                _out.appendCString("\tjsr\t__xtc_ca_owner\n");
+            _out.appendCString("\tjsr\t__xtc_fwd_walk\n\tmove.l\ta0,d1\n");
             _out.appendCString("\tmove.l\td0,a0\n\tmove.l\td1,a1\n\tlea\t-6(a1),a1\n\tmove.l\t(a1),d1\n");
             _out.appendCString("\tmove.l\ta1,-8(a0)\n\tmove.l\td1,-4(a0)\n\tmove.l\ta0,(a1)\n\ttst.l\td1\n");
             _out.appendCString("\tbeq.s\t.wkr_x\n\tmove.l\td1,a1\n\tmove.l\ta0,d1\n\tsubq.l\t#4,d1\n\tmove.l\td1,-8(a1)\n");

@@ -1,4 +1,4 @@
-//xtc-na: m68k,xt6502 — pointers into a heap array of instances are not on these targets yet
+//xtc-na: xt6502 — pointers into a heap array of instances are not on this target yet
 // class_array_element_ptr.xc — a strong pointer to an element of a heap
 // array of instances keeps the whole array alive (#636): the runtime finds
 // the array from the element's address, and counts that. Element 0 is the

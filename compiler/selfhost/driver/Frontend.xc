@@ -78,6 +78,7 @@ class FeOptions
     u32 _parDeviceDefault; // --par-style's device for a block with no :device: 1 the CPU, 2 the GPU, 0 the run's choice
     bool _parAutoImport; // --par-style=auto wraps a loop in a program without Par.xc: import it
     bool _tensorImport;  // the unit uses a tensor type: TensorStorage.xc is imported
+    bool _classArenaImport; // m68k: the unit takes `&arr[i]`, so ClassArena.xc is imported (#636)
     bool _parMatmul;     // a grid block may be a matrix product: PAR_MATMUL is 1
     Array* _tensorKernels; // the kernels of its tensor expressions (signatures), sema's ask
     // Sema found a call to Object.className() or Object.newInstanceOfClass():
@@ -166,6 +167,7 @@ class FeOptions
         _parDeviceDefault = (u32)0;
         _parAutoImport = false;
         _tensorImport = false;
+        _classArenaImport = false;
         _parMatmul = false;
         _tensorKernels = (Array*)0;
         _classNames = false;
@@ -562,6 +564,14 @@ class FeOptions
     void setTensorImport(bool b)
         {
         _tensorImport = b;
+        }
+    bool classArenaImport(void)
+        {
+        return _classArenaImport;
+        }
+    void setClassArenaImport(bool b)
+        {
+        _classArenaImport = b;
         }
     Array* tensorKernels(void)
         {
@@ -1303,8 +1313,14 @@ class FeOptions
         // Tensor expressions: sema read each as a tree; the parse writes their
         // kernels in the next pass.
         Array* wantKernels = Sema.tensorKernelsJoin(o.tensorKernels(), sema.tensorKernelRequests());
-        if (wantNames || wantAt || wantPack != 0 || wantKernels != (Array*)0)
+        // The ST's class-array arena (#636): a program that takes `&arr[i]` of
+        // a heap array of instances imports ClassArena.xc, so one without is
+        // unchanged.
+        bool wantArena = isAtariRow(o) && sema.takesClassElemAddr() && !o.classArenaImport();
+        if (wantNames || wantAt || wantPack != 0 || wantKernels != (Array*)0 || wantArena)
             {
+            if (wantArena)
+                o.setClassArenaImport(true);
             if (wantNames)
                 o.setClassNames(true);
             if (wantAt)
@@ -1504,9 +1520,11 @@ class FeOptions
         // On a row whose arena costs its retain and release (#636: arm9), a
         // unit takes the arena only where it may be pointed into: it takes
         // `&arr[i]`, or it is part of a bigger image (no main, -c, a library).
+        // On the ST, whose programs are whole, exactly when ClassArena.xc is in.
         lower.setClassArrayPointers(classArrayPointersOf(o)
-                                    && (!arenaOnDemand(o) || sema.takesClassElemAddr() || !definesMainIn(program)
-                                        || o.compileOnly() || o.emitLib()));
+                                    && (isAtariRow(o) ? o.classArenaImport()
+                                        : (!arenaOnDemand(o) || sema.takesClassElemAddr() || !definesMainIn(program)
+                                           || o.compileOnly() || o.emitLib())));
         lower.setVtableItable(carriesItable(o));
         // Where a program-global protocol slot cannot be handed out, dispatch
         // goes through the itable (bugs 201, 266).
@@ -2505,7 +2523,22 @@ bool classArrayPointersOf(FeOptions* o)
            || n.equals(String.withCString("wasm32-web"))
            // arm9's arena is in rtgen-arm9.s, which the in-house link takes; a gcc
            // link (--no-self-host) builds a runtime without one.
-           || (n.equals(String.withCString("armv7-xtos")) && !o.noClassArena());
+           || (n.equals(String.withCString("armv7-xtos")) && !o.noClassArena())
+           // The Atari ST: ClassArena.xc, imported once sema finds `&arr[i]`.
+           || isAtariRow(o);
+    }
+
+// The rows whose class-array arena is ClassArena.xc, imported into a program
+// that takes `&arr[i]` of a heap array of instances (#636): the Atari ST, and
+// wasm32, where a program without it once took the arena all the same and
+// with it the cost and the risk of a path it never needed (#1341).
+bool isAtariRow(FeOptions* o)
+    {
+    if (o.targetRow() == (TargetRow*)0)
+        return false;
+    String* n = o.targetRow().name();
+    return n.equals(String.withCString("m68k-tos")) || n.equals(String.withCString("m68030-tos"))
+           || n.equals(String.withCString("wasm32-web"));
     }
 
 u32 pointerWidthOf(FeOptions* o)
@@ -3033,7 +3066,7 @@ Preprocessor* buildPP(FeOptions* o)
         pp.setTailImport(Preprocessor.packTailImport(o.packRoutines()));
     // The class-array arena of the rows whose retain and release are runtime
     // calls (#636): an element of an array of instances finds its array there.
-    if (o.targetRow() != (TargetRow*)0 && o.targetRow().name().equals(String.withCString("wasm32-web")))
+    if (o.classArenaImport())
         pp.addAutoImport(String.withCString("ClassArena.xc"));
     // Checked subscripts take their checks from Checked.xc: everywhere under
     // -fbounds-check=light, and under -fbounds-check wherever the row has no
