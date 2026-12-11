@@ -13,6 +13,8 @@ void ux_ak_set_capture(i32 on);
 extern void ux_ak_test_textview_type(i32 handle, i32 node, u8* text);
 extern void ux_ak_test_runloop();
 extern i32 ux_ak_test_textview_editable(i32 handle, i32 node);
+extern void ux_ak_test_textview_command(i32 handle, i32 node, u8* sel);
+extern i32 ux_ak_test_focus_node(i32 handle);
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -22,6 +24,12 @@ void ck(bool ok, u8* what)
         {
         gFails = gFails + 1;
         }
+    }
+UXEvent* keyEv(u16 k)
+    {
+    UXEvent* e = new UXEvent();
+    e.key = k;
+    return e;
     }
 bool has(u8* s, u8* sub)
     {
@@ -247,5 +255,34 @@ void main(void)
     dv.insertPartAtCaret((u8*)"application/vnd.e3.note");
     ck(dv.doc().count() == (u32)3 && dv.doc().blockAt((u32)2).kind == (i32)UX_DOC_TEXT && dv.blockViews.count() == (u32)3,
        "...and a part put in it has text to type before and after it");
+    // the caret across blocks
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hi Bob,</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    UXTextView* k0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    UXTextView* k2 = (UXTextView*)dv.viewOfBlock((u32)2);
+    k0.focusAt(true);
+    ux_ak_test_textview_command(win.handle, (i32)k0.index, (u8*)"moveUp:");
+    ck(dv.selectedPart == (i32)-1, "up from the first block's first line: nowhere to go, the text view keeps it");
+    ux_ak_test_textview_command(win.handle, (i32)k0.index, (u8*)"moveDown:");
+    win.displayAll();
+    ck(dv.selectedPart == (i32)1 && win.firstResponder == (UXResponder*)dv, "down from the last line: the part below is selected, and the view has the keyboard");
+    Stdio.printf("  (AppKit's focus: node %d; the document view is %d)\n", ux_ak_test_focus_node(win.handle), (i32)dv.index);
+    ck(ux_ak_test_focus_node(win.handle) == (i32)dv.index, "...AppKit's own focus too (the drawn view's focus proxy), so real keys reach it");
+    win.dispatchKey(keyEv((u16)UX_KEY_DOWN));
+    ck(dv.selectedPart == (i32)-1 && win.firstResponder == (UXResponder*)k2 && k2.selectedRange().loc == (i32)0, "down again: into the text below, at its start");
+    ux_ak_test_textview_command(win.handle, (i32)k2.index, (u8*)"moveLeft:");
+    ck(dv.selectedPart == (i32)1, "left at its start: the part above is selected");
+    win.dispatchKey(keyEv((u16)UX_KEY_UP));
+    ck(dv.selectedPart == (i32)-1 && win.firstResponder == (UXResponder*)k0 && k0.selectedRange().loc == k0.length(), "up from the part: the text above, at its end");
+    ux_ak_test_textview_command(win.handle, (i32)k2.index, (u8*)"deleteBackward:");
+    ck(dv.selectedPart == (i32)1, "Backspace at the start of the text below a part selects the part");
+    win.dispatchKey(keyEv((u16)UX_KEY_BACKSPACE));
+    win.displayAll();
+    UXDoc* kd = dv.doc();
+    UXTextView* kj = (UXTextView*)dv.viewOfBlock((u32)0);
+    ck(kd.count() == (u32)1 && kd.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,\nAlice")), "...and Backspace again removes it, the text either side joined");
+    ck(win.firstResponder == (UXResponder*)kj && kj.selectedRange().loc == (i32)7, "...with the caret where the two met");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

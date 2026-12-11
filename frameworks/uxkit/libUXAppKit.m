@@ -6958,6 +6958,53 @@ static void ak_tv_did_select(__unsafe_unretained id self, SEL _cmd, __unsafe_unr
     if (!g_tv_quiet && g_tv_selected)
         g_tv_selected(tag / 1000, tag % 1000);
     }
+/* The caret trying to leave the text: an arrow at the text's edge, Backspace at its start, Delete at its
+ * end, with nothing selected.  The toolkit answers whether it took the move (a document moving to the
+ * block beside it); if not, the text view does what it would. */
+typedef int (*ux_tv_edge_fn)(int handle, int node, int edge);
+static ux_tv_edge_fn g_tv_edge = 0;
+void ux_ak_textview_set_edge_hook(void* fn)
+    {
+    g_tv_edge = (ux_tv_edge_fn)fn;
+    }
+static NSUInteger ak_tv_line_of(NSTextView* tv, NSUInteger charIndex)
+    {
+    NSLayoutManager* lm = [tv layoutManager];
+    NSUInteger n = [[tv textStorage] length];
+    if (n == 0)
+        return 0;
+    NSUInteger ci = charIndex >= n ? n - 1 : charIndex;
+    NSUInteger gi = [lm glyphIndexForCharacterAtIndex:ci];
+    NSRect r = [lm lineFragmentRectForGlyphAtIndex:gi effectiveRange:NULL];
+    /* past a final line break the caret is on a line of its own, below the last fragment */
+    if (charIndex >= n && [[[tv textStorage] string] characterAtIndex:n - 1] == '\n')
+        return (NSUInteger)(r.origin.y + r.size.height) + 1;
+    return (NSUInteger)r.origin.y;
+    }
+static BOOL ak_tv_do_command(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id tvObj, SEL cmd)
+    {
+    NSTextView* tv = (NSTextView*)tvObj;
+    if (!g_tv_edge || [tv selectedRange].length != 0)
+        return NO;
+    NSUInteger at = [tv selectedRange].location, n = [[tv textStorage] length];
+    int edge = 0;
+    if (cmd == @selector(moveLeft:) && at == 0)
+        edge = 3;
+    else if (cmd == @selector(moveRight:) && at >= n)
+        edge = 4;
+    else if (cmd == @selector(deleteBackward:) && at == 0)
+        edge = 5;
+    else if (cmd == @selector(deleteForward:) && at >= n)
+        edge = 6;
+    else if (cmd == @selector(moveUp:) && ak_tv_line_of(tv, at) == ak_tv_line_of(tv, 0))
+        edge = 1;
+    else if (cmd == @selector(moveDown:) && ak_tv_line_of(tv, at) == ak_tv_line_of(tv, n))
+        edge = 2;
+    if (!edge)
+        return NO;
+    int tag = ak_tv_tag(tv);
+    return g_tv_edge(tag / 1000, tag % 1000, edge) ? YES : NO;
+    }
 static id ak_tv_delegate(void)
     {
     if (g_tv_delegate)
@@ -6965,6 +7012,7 @@ static id ak_tv_delegate(void)
     Class c = objc_allocateClassPair([NSObject class], "UXTextViewDelegate", 0);
     class_addMethod(c, sel_registerName("textDidChange:"), (IMP)ak_tv_did_change, "v@:@");
     class_addMethod(c, sel_registerName("textViewDidChangeSelection:"), (IMP)ak_tv_did_select, "v@:@");
+    class_addMethod(c, sel_registerName("textView:doCommandBySelector:"), (IMP)ak_tv_do_command, "B@:@:");
     objc_registerClassPair(c);
     g_tv_delegate = [[c alloc] init];
     return g_tv_delegate;
@@ -7555,6 +7603,17 @@ int ux_ak_textview_content_height(int handle, int node, int width)
     [[tv layoutManager] ensureLayoutForTextContainer:[tv textContainer]];
     NSRect used = [[tv layoutManager] usedRectForTextContainer:[tv textContainer]];
     return (int)ceil(used.size.height + [tv textContainerInset].height * 2);
+    }
+/* For tests: a command as the text view's key bindings send it (moveUp:, deleteBackward:, ...): to its
+ * delegate first, as a key press does, then to the view if the delegate did not take it. */
+void ux_ak_test_textview_command(int handle, int node, const char* sel)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv)
+        return;
+    SEL s = sel_registerName(sel);
+    if (![(id)[tv delegate] textView:tv doCommandBySelector:s])
+        [tv doCommandBySelector:s];
     }
 /* For tests: whether the native view takes the user's edits. */
 int ux_ak_test_textview_editable(int handle, int node)

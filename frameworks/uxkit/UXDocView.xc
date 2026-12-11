@@ -12,10 +12,16 @@
 // lets the text blocks be typed in, and parts be inserted at the caret (the text block splits round
 // it), removed (the text either side joins up) and moved up or down; a document being edited always
 // has a text block first and last, so there is somewhere to type before and after every part.
+//
+// The caret moves across the blocks: an arrow, Backspace or Delete at a text block's edge goes to the
+// block beside it -- into the text block there, or selecting the part there (a ring round it).  With
+// a part selected, Backspace and Delete remove it, the arrows go on to the block beside it, and Return
+// or Escape go to the text after it.
 #import "UXParts.xc"
 #import "UXTextView.xc"
 #import "UXPng.xc"
 #import "UXJpeg.xc"
+#import "UXApplication.xc" // the window a block's keyboard focus goes to
 
 #define UX_DOC_GAP 8 // between blocks
 
@@ -72,12 +78,14 @@ class UXDocView : UXView<UXTextViewDelegate>
     i32 laidHeight;
     i32 laidWidth;
     u32 focusText;     // the text block the user was last in (the caret's), for inserting at the caret
+    i32 selectedPart;  // the block whose part is selected (a ring round it), or -1
     void init(void)
         {
         super.init();
         blockViews = new Array();
         laidHeight = (i32)0;
         laidWidth = (i32)0;
+        selectedPart = (i32)-1;
         }
 
     // Show doc: the reader (editable false) or compose (true).  The views are made now; the layout
@@ -91,6 +99,7 @@ class UXDocView : UXView<UXTextViewDelegate>
         blockViews = new Array();
         document = doc;
         editing = editable;
+        selectedPart = (i32)-1;
         if (doc == (UXDoc*)0)
             {
             self.relayout();
@@ -248,6 +257,139 @@ class UXDocView : UXView<UXTextViewDelegate>
     void textViewDidBecomeNative(UXTextView* tv)
         {
         self.relayout();
+        }
+    // A text block's caret tried to leave it: on to the block before (up, left, Backspace) or after it
+    // (down, right, Delete).  false at the document's first or last block, where the text view stays.
+    bool textViewEdge(UXTextView* tv, i32 edge)
+        {
+        if (!editing && edge >= (i32)UX_TV_EDGE_BACKSPACE)
+            {
+            return false;
+            }
+        i32 i = self.indexOfView((UXView*)tv);
+        if (i < (i32)0)
+            {
+            return false;
+            }
+        bool back = edge == (i32)UX_TV_EDGE_UP || edge == (i32)UX_TV_EDGE_LEFT || edge == (i32)UX_TV_EDGE_BACKSPACE;
+        return self.goTo(back ? i - (i32)1 : i + (i32)1, back);
+        }
+    i32 indexOfView(UXView* v)
+        {
+        for (u32 k = (u32)0; k < blockViews.count(); k = k + (u32)1)
+            {
+            if ((UXView*)blockViews.get(k) == v)
+                {
+                return (i32)k;
+                }
+            }
+        return (i32)-1;
+        }
+    // The keyboard to block j: a text block takes it with the caret at its end (fromAfter: coming from
+    // the block after it) or start; a part is selected.  false when there is no block j.
+    bool goTo(i32 j, bool fromAfter)
+        {
+        if (document == (UXDoc*)0 || j < (i32)0 || j >= (i32)document.count())
+            {
+            return false;
+            }
+        UXDocBlock* b = document.blockAt((u32)j);
+        if (b.kind == (i32)UX_DOC_TEXT)
+            {
+            self.selectPart((i32)-1);
+            UXTextView* tv = (UXTextView*)blockViews.get((u32)j);
+            UXWindow* w = self.window();
+            if (w != (UXWindow*)0)
+                {
+                w.makeFirstResponder((UXResponder*)tv);
+                }
+            tv.focusAt(fromAfter);
+            focusText = (u32)j;
+            return true;
+            }
+        self.selectPart(j);
+        UXWindow* w = self.window();
+        if (w != (UXWindow*)0)
+            {
+            w.makeFirstResponder((UXResponder*)self);
+            }
+        return true;
+        }
+    UXWindow* window(void)
+        {
+        if (owner == (UXViewTree*)0 || owner.winHandle == (i32)0 || gApp == (UXApplication*)0)
+            {
+            return (UXWindow*)0;
+            }
+        return gApp.windowWithHandle(owner.winHandle);
+        }
+    // The part at block j selected (a ring round it), or none (-1).
+    void selectPart(i32 j)
+        {
+        if (selectedPart != j)
+            {
+            selectedPart = j;
+            self.setNeedsDisplay();
+            }
+        }
+    // Being edited, the view takes the keyboard (a part selected has it): fixed for the document, as a
+    // backend sets a drawn view's place in its Tab loop up when it realizes the tree (AppKit).
+    bool acceptsFirstResponder(void)
+        {
+        return editing;
+        }
+    // Keys with a part selected: Backspace or Delete remove it (the caret then at the join), the arrows
+    // go on, Return or Escape go to the text after it.
+    void keyDown(UXEvent* e)
+        {
+        i32 j = selectedPart;
+        if (j < (i32)0 || document == (UXDoc*)0 || j >= (i32)document.count())
+            {
+            super.keyDown(e);
+            return;
+            }
+        u16 k = e.key;
+        u16 ascii = k & (u16)UX_KEY_ASCII;
+        if (editing && (k == (u16)UX_KEY_BACKSPACE || k == (u16)UX_KEY_DELETE || ascii == (u16)8 || ascii == (u16)127))
+            {
+            // the text before it ends where the caret goes, once the two sides have joined
+            i32 joinAt = j > (i32)0 && document.blockAt((u32)(j - (i32)1)).kind == (i32)UX_DOC_TEXT ? document.blockAt((u32)(j - (i32)1)).text.length() : (i32)-1;
+            selectedPart = (i32)-1;
+            self.removeBlock((u32)j);
+            i32 to = joinAt >= (i32)0 ? j - (i32)1 : j;
+            if (to >= (i32)0 && to < (i32)document.count() && document.blockAt((u32)to).kind == (i32)UX_DOC_TEXT)
+                {
+                self.goTo(to, true);
+                UXTextView* tv = (UXTextView*)blockViews.get((u32)to);
+                if (joinAt >= (i32)0)
+                    {
+                    tv.setSelectedRange(Range.make(joinAt, (i32)0));
+                    }
+                }
+            return;
+            }
+        if (k == (u16)UX_KEY_UP || k == (u16)UX_KEY_LEFT)
+            {
+            self.goTo(j - (i32)1, true);
+            return;
+            }
+        if (k == (u16)UX_KEY_DOWN || k == (u16)UX_KEY_RIGHT || ascii == (u16)13 || k == (u16)UX_KEY_ESCAPE)
+            {
+            self.goTo(j + (i32)1, false);
+            return;
+            }
+        super.keyDown(e);
+        }
+    // The selected part's ring, in the gap round it.
+    void drawRect(UXGraphics* g, UXRect d)
+        {
+        if (selectedPart < (i32)0 || selectedPart >= (i32)blockViews.count())
+            {
+            return;
+            }
+        UXRect f = ((UXView*)blockViews.get((u32)selectedPart)).frame();
+        g.drawRectRGB(UXGeom.make((i16)((i32)f.x - (i32)3), (i16)((i32)f.y - (i32)3), (i16)((i32)f.w + (i32)6), (i16)((i32)f.h + (i32)6)), (i32)3,
+                      (i32)10, (i32)132, (i32)255);
         }
     void noteFocus(UXTextView* tv)
         {

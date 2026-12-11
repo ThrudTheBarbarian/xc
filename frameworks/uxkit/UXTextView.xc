@@ -42,7 +42,18 @@ protocol UXTextViewDelegate
     // The backend made its native view (at the window's display): its text now measures as the
     // platform lays it out (contentHeight), which a document laying text views out waits for.
     optional void textViewDidBecomeNative(UXTextView * tv);
+    // The caret tried to leave the text: an arrow at its edge (UX_TV_EDGE_UP on its first line, DOWN on
+    // its last, LEFT at its start, RIGHT at its end), Backspace at its start or Delete at its end, with
+    // nothing selected.  true if the delegate took it (a document moved to the block beside it).
+    optional bool textViewEdge(UXTextView * tv, i32 edge);
     }
+
+#define UX_TV_EDGE_UP 1
+#define UX_TV_EDGE_DOWN 2
+#define UX_TV_EDGE_LEFT 3
+#define UX_TV_EDGE_RIGHT 4
+#define UX_TV_EDGE_BACKSPACE 5
+#define UX_TV_EDGE_DELETE 6
 
 class UXTextView : UXView
     {
@@ -559,6 +570,28 @@ class UXTextView : UXView
             }
         self.pull();
         self.fireChange();
+        }
+
+    // The native view's caret tried to leave the text (UX_TV_EDGE_*): the delegate's to take.
+    bool nativeEdge(i32 edge)
+        {
+        if (delegate != (UXTextViewDelegate*)0)
+            {
+            callback f bool(UXTextView * tv, i32 e) = &delegate.textViewEdge;
+            if (f)
+                {
+                return f(self, edge);
+                }
+            }
+        return false;
+        }
+    // The caret at the start (or the end) of the text, and the keyboard here: where a document puts the
+    // user coming into the block from the one before it (or after it).
+    void focusAt(bool atEnd)
+        {
+        i32 at = atEnd ? self.length() : (i32)0;
+        self.setSelectedRange(Range.make(at, (i32)0));
+        self.focus();
         }
 
     // The user moved the caret or the selection in the native view.

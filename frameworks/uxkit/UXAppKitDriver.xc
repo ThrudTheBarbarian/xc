@@ -124,6 +124,7 @@ void ux_ak_window_line(i32 handle, i32 on, i32 x0, i32 y0, i32 x1, i32 y1, i32 h
 // The native text view (UXTextView): an NSTextView in an NSScrollView.
 void ux_ak_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ak_textview_set_hooks(pointer changed, pointer selected);
+void ux_ak_textview_set_edge_hook(pointer fn);
 void ux_ak_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ak_htmlview_load(i32 handle, i32 node, u8 * html, i32 nbytes);
 i32 ux_ak_htmlview_eval(i32 handle, i32 node, u8* expr, u8* out, i32 cap);
@@ -678,6 +679,16 @@ void xgAKTextViewChanged(i32 handle, i32 node)
         gAKApp.displayIfNeeded();
         }
     }
+i32 xgAKTextViewEdge(i32 handle, i32 node, i32 edge)
+    {
+    UXTextView* tv = xgAKTextViewAt(handle, node);
+    i32 took = tv != (UXTextView*)0 && tv.nativeEdge(edge) ? (i32)1 : (i32)0;
+    if (gAKApp != (UXApplication*)0)
+        {
+        gAKApp.displayIfNeeded();
+        }
+    return took;
+    }
 void xgAKTextViewSelected(i32 handle, i32 node)
     {
     UXTextView* tv = xgAKTextViewAt(handle, node);
@@ -1015,6 +1026,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_set_field_submit_hooks((pointer)&xgAKFieldSubmitted); // ...and Return fires onSubmit
         ux_ak_set_field_end_hooks((pointer)&xgAKFieldEnded);        // ...and any end of editing onEndEditing
         ux_ak_textview_set_hooks((pointer)&xgAKTextViewChanged, (pointer)&xgAKTextViewSelected);
+        ux_ak_textview_set_edge_hook((pointer)&xgAKTextViewEdge);
         ux_ak_htmlview_set_hooks((pointer)&xgAKHtmlResource, (pointer)&xgAKHtmlLink);
         ux_ak_set_scroll_content((pointer)&ux_scroll_draw); // a scroll doc view draws its subtree
         screenW[0] = (i32)1440;
