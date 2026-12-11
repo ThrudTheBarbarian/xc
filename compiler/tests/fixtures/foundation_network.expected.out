@@ -1,0 +1,7 @@
+  ok   before start: unknown, which reads as satisfied
+  ok   started: the first path is posted on the main loop
+  ok   ...with the path in its userInfo, and current() is that path
+  ok   ...a coherent path: interfaces only when satisfied, and some when it is
+  ok   a second start posts nothing more
+  ok   stopped
+PASS: NetworkMonitor
