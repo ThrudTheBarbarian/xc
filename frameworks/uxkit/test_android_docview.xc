@@ -182,6 +182,46 @@ void caret(void)
     dv.goTo((i32)1, false);
     ux_and_test_press_meta(h, (i32)53, ctrl); // KEYCODE_Y
     ck(u2.text().equals(String.withCString((u8*)"Alice Smith")), "...and Control-Y redoes");
+    // a selection across blocks, with keys as a hardware keyboard sends them to the focused view
+    i32 shiftMeta = (i32)$41; // META_SHIFT_ON | META_SHIFT_LEFT_ON
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hello world</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice Smith</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    UXTextView* s0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    UXTextView* s2 = (UXTextView*)dv.viewOfBlock((u32)2);
+    s0.focusAt(false);
+    s0.setSelectedRange(Range.make((i32)6, (i32)5)); // "world"
+    ux_and_test_press_meta(h, (i32)22, shiftMeta); // Shift-Right (DPAD_RIGHT) at the selection's end, to the text view
+    win.displayAll();
+    ck(dv.isSpanning() && dv.spanHasPart((i32)1) && ux_and_test_draw_focused(h) == (i32)1,
+       "Shift-Right at the selection's end: it goes on over the part, the drawn content has the keyboard");
+    for (i32 r = (i32)0; r < (i32)6; r = r + (i32)1) // one step into the text below, five over "Alice"
+        {
+        ux_and_test_press_meta(h, (i32)22, shiftMeta);
+        }
+    win.displayAll();
+    ck(s0.selectedRange().loc == (i32)6 && s0.selectedRange().len == (i32)5 && s2.selectedRange().loc == (i32)0 && s2.selectedRange().len == (i32)5,
+       "...Shift-Right on into the text below: each block shows its share selected");
+    ux_and_test_press_meta(h, (i32)31, ctrl); // Control-C (KEYCODE_C)
+    u8* cp = UXPasteboard.general().text();
+    Stdio.printf("  (copied: '%s')\n", cp != (u8*)0 ? cp : (u8*)"-");
+    ck(cp != (u8*)0 && has(cp, (u8*)"world") && has(cp, (u8*)"a note") && has(cp, (u8*)"Alice") && !has(cp, (u8*)"Smith"),
+       "Control-C copies the span: the text and the part as words");
+    ux_and_test_press(h, (i32)67); // Backspace (KEYCODE_DEL)
+    win.displayAll();
+    UXDoc* sd = dv.doc();
+    ck(!dv.isSpanning() && sd.count() == (u32)1 && sd.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hello  Smith")),
+       "Backspace takes the span out: the text either side joined, the part gone");
+    UXTextView* sj = (UXTextView*)dv.viewOfBlock((u32)0);
+    ck(sj.selectedRange().loc == (i32)6 && ux_and_test_draw_focused(h) == (i32)0, "...the caret at the join, the text view has the keyboard again");
+    dv.undo();
+    win.displayAll();
+    ck(dv.doc().count() == (u32)3 && dv.doc().blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice Smith")), "Undo: the span comes back, part and all");
+    dv.selectAll();
+    ux_and_test_press_meta(h, (i32)52, shiftMeta); // X, typed with Shift (KEYCODE_X)
+    win.displayAll();
+    ck(dv.doc().count() == (u32)1 && dv.doc().blockAt((u32)0).text.text().equals(String.withCString((u8*)"X")), "Select All, then typing: the whole document replaced by what is typed");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (Android)\n" : "FAIL: %d check(s)\n", gFails);
     ux_and_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
     }

@@ -3966,6 +3966,7 @@ void ux_ios_textview_set_edge_hook(void* fn)
 @interface UXNativeTextView : UITextView
 @property (nonatomic, strong) UXTvUndo* uxUndo;
 - (BOOL)uxEdgeForKey:(long)code;
+- (BOOL)uxExtendForKey:(long)code;
 @end
 @implementation UXNativeTextView
 - (NSUndoManager*)undoManager { return self.uxUndo; }
@@ -4001,6 +4002,29 @@ void ux_ios_textview_set_edge_hook(void* fn)
         edge = 2;
     return edge ? [self uxReport:edge] : NO;
     }
+/* Shift with an arrow, the selection's moving end at the text's edge (left at its start, right at its end,
+ * up on its first line, down on its last): did the toolkit take it on into the next block? */
+- (BOOL)uxExtendForKey:(long)code
+    {
+    if (!gTvEdge)
+        return NO;
+    NSRange sel = self.selectedRange;
+    NSUInteger n = self.textStorage.length, end = sel.location + sel.length;
+    int edge = 0;
+    if (code == 0x50 && sel.location == 0)
+        edge = 13;
+    else if (code == 0x4F && end >= n)
+        edge = 14;
+    else if (code == 0x52 || code == 0x51)
+        {
+        UITextPosition* p = [self positionFromPosition:self.beginningOfDocument offset:(NSInteger)(code == 0x52 ? sel.location : end)];
+        if (code == 0x52 && p && fabs([self uxLineYAt:p] - [self uxLineYAt:self.beginningOfDocument]) < 1.0)
+            edge = 11;
+        else if (code == 0x51 && p && fabs([self uxLineYAt:p] - [self uxLineYAt:self.endOfDocument]) < 1.0)
+            edge = 12;
+        }
+    return edge ? [self uxReport:edge] : NO;
+    }
 - (void)pressesBegan:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event
     {
     if (@available(iOS 13.4, *))
@@ -4008,6 +4032,8 @@ void ux_ios_textview_set_edge_hook(void* fn)
         UIPress* p = presses.anyObject;
         if (presses.count == 1 && p.key && p.key.modifierFlags == 0 && [self uxEdgeForKey:(long)p.key.keyCode])
             return; // the toolkit took it: the text view does not move or delete
+        if (presses.count == 1 && p.key && p.key.modifierFlags == UIKeyModifierShift && [self uxExtendForKey:(long)p.key.keyCode])
+            return; // the selection goes on into the next block: the text view does not extend its own
         }
     [super pressesBegan:presses withEvent:event];
     }
@@ -4445,6 +4471,39 @@ void ux_ios_test_press(int handle, int code)
             ux_ios_test_textview_key(handle, n, code);
             return;
             }
+    }
+/* the rigs': Shift with a key, as a hardware keyboard sends it to whichever view is first responder -- a
+ * text view (its extend edge first, then its own selection) or the drawn content (to the toolkit) */
+void ux_ios_test_press_shift(int handle, int code)
+    {
+    if (handle < 0 || handle >= UXIOS_MAXW)
+        return;
+    long mods = 0;
+    if (@available(iOS 13.4, *))
+        mods = UIKeyModifierShift;
+    if (gDraw[handle] && gDraw[handle].isFirstResponder)
+        {
+        [(UXDrawView*)gDraw[handle] uxKeyHID:code characters:@"" modifiers:mods];
+        return;
+        }
+    for (int n = 0; n < UXIOS_MAXN; n++)
+        if (gTv[handle][n] && gTv[handle][n].isFirstResponder && [gTv[handle][n] isKindOfClass:[UXNativeTextView class]])
+            {
+            UXNativeTextView* t = (UXNativeTextView*)gTv[handle][n];
+            if ([t uxExtendForKey:code])
+                return;
+            NSRange s = t.selectedRange;
+            if (code == 0x4F && s.location + s.length < t.textStorage.length)
+                t.selectedRange = NSMakeRange(s.location, s.length + 1);
+            return;
+            }
+    }
+/* the rigs': a character key (no modifiers) as a hardware keyboard sends it to the drawn content */
+void ux_ios_test_press_chars(int handle, int code, const char* chars)
+    {
+    if (handle < 0 || handle >= UXIOS_MAXW || !gDraw[handle] || !gDraw[handle].isFirstResponder)
+        return;
+    [(UXDrawView*)gDraw[handle] uxKeyHID:code characters:[NSString stringWithUTF8String:chars] modifiers:0];
     }
 /* the rigs': a key with Command (and Shift) as a hardware keyboard sends it to the drawn content while it
  * holds the keyboard -- Command-Z on a selected part */
