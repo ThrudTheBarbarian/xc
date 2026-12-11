@@ -1,5 +1,6 @@
 // test_win32_textview_doc.xc — a text view laid out in a document, on Win32 (run_win32_textview_doc.sh):
-// its content height follows its text (a line more, a taller height; narrower, more lines) so a
+// its content height follows its text (a line more, a taller height; narrower, more lines -- asked
+// straight after the frame changes, before any display pass) so a
 // document can size it to fit; read-only (setEditable(false)) the RichEdit refuses the user's typing
 // (WM_CHAR, as a key press makes it) while the app's own insertText goes in; editable again, typing goes in.
 #import <Stdio.xc>
@@ -53,8 +54,7 @@ void main(void)
     ck(h3 > h1 + (i32)20 && h3 < h1 * (i32)4, "three lines take about two lines more");
     tv.setText(String.withCString((u8*)"A long sentence that wraps once the view is narrow enough to need more than one line for it."));
     i32 wide = tv.contentHeight();
-    tv.setFrame(UXGeom.make((i16)10, (i16)10, (i16)120, (i16)300));
-    win.displayAll();
+    tv.setFrame(UXGeom.make((i16)10, (i16)10, (i16)120, (i16)300)); // measured at once: no display pass between
     i32 narrow = tv.contentHeight();
     Stdio.printf("  (wrapped: wide %d, narrow %d)\n", wide, narrow);
     ck(narrow > wide, "narrower, the text wraps to more lines and grows taller");

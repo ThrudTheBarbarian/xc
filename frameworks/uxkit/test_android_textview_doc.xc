@@ -56,9 +56,6 @@ void step4(void)
     }
 void step3(void)
     {
-    i32 narrow = gTv.contentHeight();
-    Stdio.printf("  (wrapped: wide %d, narrow %d)\n", gWide, narrow);
-    ck(narrow > gWide, "narrower, the text wraps to more lines and grows taller");
     gTv.setText(String.withCString((u8*)"Read me."));
     gTv.setEditable(false);
     ux_and_test_call_later((pointer)&step4, (i32)500);
@@ -75,9 +72,11 @@ void step2(void)
 void step2b(void)
     {
     gWide = gTv.contentHeight();
-    gTv.setFrame(UXGeom.make((i16)10, (i16)10, (i16)120, (i16)300));
-    gWin.displayAll();
-    ux_and_test_call_later((pointer)&step3, (i32)700);
+    gTv.setFrame(UXGeom.make((i16)10, (i16)10, (i16)120, (i16)300)); // measured at once: no display pass between
+    i32 narrow = gTv.contentHeight();
+    Stdio.printf("  (wrapped: wide %d, narrow %d)\n", gWide, narrow);
+    ck(narrow > gWide, "narrower, the text wraps to more lines and grows taller (asked straight after the frame changes)");
+    ux_and_test_call_later((pointer)&step3, (i32)300);
     }
 void step1(void)
     {

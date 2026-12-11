@@ -1737,10 +1737,19 @@ class UXTextEdit extends EditText implements TextWatcher {
             setCursorVisible(true);
         }
     }
-    // The height its laid-out text takes at its width, padding included (pixels).
-    int contentHeight() {
-        android.text.Layout l = getLayout();
-        if (l == null) return 0;
+    // The height its text takes laid out at width px (its own width when 0), padding included (pixels):
+    // a layout of its own text, paint and spacing at that width, so the answer does not wait for the
+    // view to be given the width and laid out.
+    int contentHeight(int width) {
+        int w = width > 0 ? width : getWidth();
+        int inner = Math.max(1, w - getCompoundPaddingLeft() - getCompoundPaddingRight());
+        CharSequence t = getText();
+        android.text.StaticLayout l = android.text.StaticLayout.Builder.obtain(t, 0, t.length(), getPaint(), inner)
+                .setLineSpacing(getLineSpacingExtra(), getLineSpacingMultiplier())
+                .setIncludePad(getIncludeFontPadding())
+                .setBreakStrategy(getBreakStrategy())
+                .setHyphenationFrequency(getHyphenationFrequency())
+                .build();
         return l.getHeight() + getCompoundPaddingTop() + getCompoundPaddingBottom();
     }
     // For tests: typing as the keyboard does it, through the input connection the view offers (none
