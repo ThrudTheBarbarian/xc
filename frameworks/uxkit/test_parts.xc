@@ -173,6 +173,14 @@ void main(void)
     ap.preview = UXPngEncode.encode(UXImage.make((i32)940, (i32)200));
     ck(has(ad.toHTML().cString(), (u8*)"width=\"470\" height=\"100\""), "...wider than its box: narrowed to the box, its aspect kept");
     ck(ap.width == (i32)470 && ap.height == (i32)240, "...and the part keeps its box for its live view");
+    // received, a part's box is its picture's; a live view of it is as tall as its kind says, if taller
+    UXDoc* rd = UXDoc.fromHTML((u8*)"<img src=\"cid:r1.p@x\" width=\"300\" height=\"60\" data-e3-part=\"cid:r1@x\" data-e3-type=\"application/vnd.e3.note\">"
+                                     "<img src=\"cid:r2.p@x\" width=\"300\" height=\"120\" data-e3-part=\"cid:r2@x\" data-e3-type=\"application/vnd.e3.note\">"
+                                     "<img src=\"cid:r3.p@x\" width=\"300\" height=\"60\" data-e3-part=\"cid:r3@x\" data-e3-type=\"application/vnd.e3.unknown\">",
+                               (UXHTMLViewDelegate*)store);
+    rd.makeViews(false);
+    ck(rd.blockAt((u32)0).part.height == (i32)90 && rd.blockAt((u32)1).part.height == (i32)120 && rd.blockAt((u32)2).part.height == (i32)60,
+       "a live view's box: its kind's height when taller than the picture's, else the picture's; no kind: the picture's");
     // versions
     ck(UXParts.baseType((u8*)" Application/vnd.e3.note ; version=1.3").equals(String.withCString((u8*)"application/vnd.e3.note"))
        && UXParts.param((u8*)"application/vnd.e3.note; version=\"1.3\"", (u8*)"version").equals(String.withCString((u8*)"1.3")),
