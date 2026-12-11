@@ -3815,7 +3815,7 @@ static void tvClassReady(JNIEnv *env) {
     gTvType = (*env)->GetMethodID(env, gTextEditCls, "testType", "([B)V");
     gTvFocus = (*env)->GetMethodID(env, gTextEditCls, "requestFocus", "()Z");
     gTvReadOnly = (*env)->GetMethodID(env, gTextEditCls, "setReadOnly", "(Z)V");
-    gTvHeight = (*env)->GetMethodID(env, gTextEditCls, "contentHeight", "()I");
+    gTvHeight = (*env)->GetMethodID(env, gTextEditCls, "contentHeight", "(I)I");
     gTvEditable = (*env)->GetMethodID(env, gTextEditCls, "testEditable", "()I");
     check(env, "UXTextEdit");
 }
@@ -3919,11 +3919,11 @@ void ux_and_textview_set_editable(int handle, int node, int on) {
     (*env)->CallVoidMethod(env, ed, gTvReadOnly, (jboolean)(on ? JNI_FALSE : JNI_TRUE));
     check(env, "textview_set_editable");
 }
-int ux_and_textview_content_height(int handle, int node) {
+int ux_and_textview_content_height(int handle, int node, int width) {
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);
     if (!ed || !gTvHeight) return 0;
-    jint px = (*env)->CallIntMethod(env, ed, gTvHeight);
+    jint px = (*env)->CallIntMethod(env, ed, gTvHeight, (jint)(width > 0 ? PX(width) : 0));
     if (!check(env, "textview_content_height")) return 0;
     return (int)(px / gDensity + 0.5f);
 }

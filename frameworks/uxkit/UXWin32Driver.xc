@@ -1510,11 +1510,18 @@ class W32TextView : Object
             SendMessageA(hwnd, (u32)EM_SETREADONLY, (pointer)(i64)(begin ? (i32)0 : (i32)1), (pointer)0);
             }
         }
-    // The height the window needs to show all its text at its width: the text's (EM_FORMATRANGE, measured
-    // without drawing, to the bottom of the last line) plus what the window takes round its formatting
-    // rectangle (border and margins).
-    i32 contentHeight()
+    // The height the window needs to show all its text at width w (its own width when w is 0): the text's
+    // (EM_FORMATRANGE, measured without drawing, to the bottom of the last line) plus what the window
+    // takes round its formatting rectangle (border and margins).  The window takes that width first (the
+    // frame the toolkit is about to give it), so the measurement and the fallback both lay out at it.
+    i32 contentHeight(i32 w)
         {
+        RECT cw;
+        GetWindowRect(hwnd, (pointer)&cw);
+        if (w > (i32)0 && w != cw.right - cw.left)
+            {
+            SetWindowPos(hwnd, (pointer)0, (i32)0, (i32)0, w, cw.bottom - cw.top, (u32)$0016); // NOMOVE, NOZORDER, NOACTIVATE
+            }
         RECT cr;
         GetClientRect(hwnd, (pointer)&cr);
         RECT wr;
@@ -6305,10 +6312,10 @@ class UXWin32Driver : Object<UXViewDriver>
             r.setReadOnly(on == (i32)0);
             }
         }
-    i32 textViewContentHeight(i32 handle, i32 node)
+    i32 textViewContentHeight(i32 handle, i32 node, i32 width)
         {
         W32TextView* r = W32TextView.at(handle, node);
-        return r != (W32TextView*)0 ? r.contentHeight() : (i32)0;
+        return r != (W32TextView*)0 ? r.contentHeight(width) : (i32)0;
         }
     void textViewSize(i32 handle, i32 node, i32* nbytes, i32* nruns)
         {

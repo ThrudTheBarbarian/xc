@@ -753,7 +753,7 @@ u8* ux_and_clip_text(void);
 i32 ux_and_clip_count(void);
 
 void ux_and_textview_set_editable(i32 handle, i32 node, i32 on);
-i32 ux_and_textview_content_height(i32 handle, i32 node);
+i32 ux_and_textview_content_height(i32 handle, i32 node, i32 width);
 class UXAndroidDriver : Object<UXViewDriver>
     {
 
@@ -1608,9 +1608,9 @@ class UXAndroidDriver : Object<UXViewDriver>
         {
         ux_and_textview_set_editable(handle, node, on);
         }
-    i32 textViewContentHeight(i32 handle, i32 node)
+    i32 textViewContentHeight(i32 handle, i32 node, i32 width)
         {
-        return ux_and_textview_content_height(handle, node);
+        return ux_and_textview_content_height(handle, node, width);
         }
     void textViewSetSensitive(i32 handle, i32 node, i32 on)
         {
