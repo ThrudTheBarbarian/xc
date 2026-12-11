@@ -893,6 +893,33 @@ class UXRun implements Runnable {
 class UXDrawView extends View {
     private final int id;
     public UXDrawView(Context c, int id) { super(c); this.id = id; }
+    // Hardware keys while a view the toolkit draws holds the keyboard (UXViewDriver's viewTookFocus): to
+    // the toolkit, as its key code; true if it meant something there.
+    private static native int nativeKey(int id, int code, int meta, int unicode);
+    @Override public boolean onKeyDown(int code, KeyEvent ev) {
+        if (nativeKey(id, code, ev.getMetaState(), ev.getUnicodeChar()) != 0) return true;
+        return super.onKeyDown(code, ev);
+    }
+    // The keyboard to the drawn content: it takes the focus from the text view that had it, and the soft
+    // keyboard goes (the drawn content takes no typing of its own).
+    public void takeFocus() {
+        setFocusable(true);
+        setFocusableInTouchMode(true);
+        requestFocus();
+        android.view.inputmethod.InputMethodManager imm =
+            (android.view.inputmethod.InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(getWindowToken(), 0);
+    }
+    // For tests: whether it holds the focus, and a hardware key as Android routes it, to the view that
+    // has the focus in its window (this one, or a text view), down then up.
+    public int testFocused() { return isFocused() ? 1 : 0; }
+    public void testPress(int code) {
+        View f = getRootView().findFocus();
+        if (f == null) return;
+        long t = android.os.SystemClock.uptimeMillis();
+        f.dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0));
+        f.dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0));
+    }
     // ACCESSIBILITY: the drawn items (UXWindow.syncAccessibility) as virtual views a screen reader can
     // land on.  Per item, rects holds x, y, w, h (px) and the UX_ROLE_, texts the label, hint, value
     // and role description.

@@ -13,6 +13,8 @@
 #import "UXDocView.xc"
 extern i32 ux_and_test_textview_editable(i32 handle, i32 node);
 extern void ux_and_test_textview_key(i32 handle, i32 node, i32 code);
+extern void ux_and_test_press(i32 handle, i32 code);
+extern i32 ux_and_test_draw_focused(i32 handle);
 extern void ux_and_set_entry(pointer fn);
 extern void ux_and_shell_run(void);
 extern void ux_and_quit(i32 rc);
@@ -122,22 +124,25 @@ void caret(void)
     ck(dv.selectedPart == (i32)-1, "up from the first block's first line: nowhere to go, the text view keeps it");
     ux_and_test_textview_key(h, (i32)k0.index, (i32)20); // DPAD_DOWN
     ck(dv.selectedPart == (i32)1 && win.firstResponder == (UXResponder*)dv, "down from the last line: the part below is selected");
-    win.dispatchKey(keyEv((u16)UX_KEY_DOWN));
+    ck(ux_and_test_draw_focused(h) == (i32)1, "...and the native focus moved off the text view to the drawn content");
+    ux_and_test_press(h, (i32)20); // a real key now reaches the drawn content, and the toolkit
+    ck(ux_and_test_draw_focused(h) == (i32)0, "down again, a real key: the native focus is back in a text view");
     ck(dv.selectedPart == (i32)-1 && win.firstResponder == (UXResponder*)k2 && k2.selectedRange().loc == (i32)0, "down again: into the text below, at its start");
     ux_and_test_textview_key(h, (i32)k2.index, (i32)21); // DPAD_LEFT
     ck(dv.selectedPart == (i32)1, "left at its start: the part above is selected");
-    win.dispatchKey(keyEv((u16)UX_KEY_UP));
+    ux_and_test_press(h, (i32)19); // up, a real key on the drawn content
     ck(dv.selectedPart == (i32)-1 && win.firstResponder == (UXResponder*)k0 && k0.selectedRange().loc == k0.length(), "up from the part: the text above, at its end");
     ux_and_test_textview_key(h, (i32)k0.index, (i32)21); // DPAD_LEFT, not at the start: the view moves the caret
     ck(dv.selectedPart == (i32)-1 && k0.selectedRange().loc == k0.length() - (i32)1, "left inside the text: the text view moves its caret, no edge");
     k2.focusAt(false);
     ux_and_test_textview_key(h, (i32)k2.index, (i32)67); // the soft keyboard's Backspace at the start (DEL)
     ck(dv.selectedPart == (i32)1, "the soft keyboard's Backspace at the start of the text below a part selects the part");
-    win.dispatchKey(keyEv((u16)UX_KEY_BACKSPACE));
+    ck(ux_and_test_draw_focused(h) == (i32)1, "...the native focus on the drawn content");
+    ux_and_test_press(h, (i32)67); // Backspace, a real key on the drawn content
     win.displayAll();
     UXDoc* kd = dv.doc();
     UXTextView* kj = (UXTextView*)dv.viewOfBlock((u32)0);
-    ck(kd.count() == (u32)1 && kd.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,\nAlice")), "...and Backspace again removes it, the text either side joined");
+    ck(kd.count() == (u32)1 && kd.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,\nAlice")), "...and a real Backspace again removes it, the text either side joined");
     ck(win.firstResponder == (UXResponder*)kj && kj.selectedRange().loc == (i32)7, "...with the caret where the two met");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (Android)\n" : "FAIL: %d check(s)\n", gFails);
     ux_and_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
