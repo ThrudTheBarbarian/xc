@@ -37,6 +37,71 @@
             simpStrictFn((IRFunc*)m.funcs().get(f));
             simpMaskFn((IRFunc*)m.funcs().get(f));
             simpBalanceFn((IRFunc*)m.funcs().get(f));
+            simpDoubleFn((IRFunc*)m.funcs().get(f));
+            }
+        }
+
+    // `x * 2.0` is `x + x`: the same value for every float (NaN, infinities
+    // and -0 alike, rounding at most once either way), and an add is the
+    // shorter latency (2 cycles against 3 on a Cortex-A76 and on Zen 5).
+    // perlin doubles x and y each octave on that chain: 294.4 -> 293.2 ms on
+    // one Raspberry Pi 5 core (#22). A product whose one use is an FAdd or
+    // FSub stays a product, since the back ends may fuse that pair into a
+    // multiply-add under :goal(speed).
+    final void simpDoubleFn(IRFunc* fn)
+        {
+        Map* defOf = self.defMapAll(fn);
+        Map* repl = new Map();
+        Map* uses = self.useCounts(fn);
+        Map* user = new Map();
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* n = (IRInsn*)bb.insns().get(i);
+                for (u32 k = (u32)0; k < n.ops().count(); k = k + (u32)1)
+                    {
+                    IROperand* o = (IROperand*)n.ops().get(k);
+                    if (o.kind() == (u8)OPK_USE && o.val() != (IRValue*)0)
+                        user.set((Hashable*)o.val(), (Object*)n);
+                    }
+                }
+            }
+        for (u32 b = (u32)0; b < fn.blocks().count(); b = b + (u32)1)
+            {
+            IRBlock* bb = (IRBlock*)fn.blocks().get(b);
+            for (u32 i = (u32)0; i < bb.insns().count(); i = i + (u32)1)
+                {
+                IRInsn* n = (IRInsn*)bb.insns().get(i);
+                if (!n.isOp(opFMul) || n.res() == (IRValue*)0 || n.ops().count() != (u32)2)
+                    continue;
+                String* t = n.res().ty();
+                if (t == (String*)0 || (!IRType.is(t, tyF32) && !IRType.is(t, tyF64)))
+                    continue;
+                IROperand* o0 = (IROperand*)n.ops().get((u32)0);
+                IROperand* o1 = (IROperand*)n.ops().get((u32)1);
+                double c = (double)0;
+                IROperand* x = (IROperand*)0;
+                if (simpFConst(o1, defOf, repl, &c) && c == (double)2)
+                    x = o0;
+                else if (simpFConst(o0, defOf, repl, &c) && c == (double)2)
+                    x = o1;
+                if (x == (IROperand*)0 || x.kind() != (u8)OPK_USE || x.val() == (IRValue*)0)
+                    continue;
+                if (countOf(uses, n.res()) == (u32)1)
+                    {
+                    IRInsn* u = (IRInsn*)user.get((Hashable*)n.res());
+                    if (u != (IRInsn*)0 && (u.isOp(opFAdd) || u.isOp(opFSub)))
+                        continue;
+                    }
+                IRInsn* a = IRInsn.with(String.withCString("FAdd"));
+                a.copyDbg(n);
+                a.setRes(n.res());
+                a.add(IROperand.useVal(x.val()));
+                a.add(IROperand.useVal(x.val()));
+                bb.insns().set(i, (Object*)a);
+                }
             }
         }
 

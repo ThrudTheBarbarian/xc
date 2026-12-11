@@ -55,8 +55,81 @@ static int64_t simpWrap(int64_t v, XTIRType* t)
         [self strictFunction:fn];
         [self maskFunction:fn];
         [self balanceFunction:fn];
+        [self doubleFunction:fn];
         }
     return YES;
+    }
+
+// `x * 2.0` is `x + x`: the same value for every float (NaN, infinities and
+// -0 alike), and an add is the shorter latency (#22). A product whose one use
+// is an FAdd or FSub stays a product, since the back ends may fuse that pair
+// into a multiply-add under :goal(speed). As the port's simpDoubleFn.
+static BOOL simpFConst(XTIROperand* o, NSDictionary<NSNumber*, XTIRInsn*>* defOf,
+                       NSDictionary<NSNumber*, NSNumber*>* repl, double* out);
+
+- (void)doubleFunction:(XTIRFunction*)fn
+    {
+    NSMutableDictionary<NSNumber*, XTIRInsn*>* defOf = [NSMutableDictionary dictionary];
+    NSCountedSet<NSNumber*>* uses = [NSCountedSet set];
+    NSMutableDictionary<NSNumber*, XTIRInsn*>* user = [NSMutableDictionary dictionary];
+    for (XTIRBlock* bb in fn.blocks)
+        {
+        for (XTIRInsn* p in bb.phiNodes)
+            {
+            if (p.result)
+                defOf[@(p.result.valueId)] = p;
+            for (XTIROperand* o in p.operands)
+                if (o.kind == XTIROperandKindUse)
+                    [uses addObject:@(o.valueId)];
+            }
+        for (XTIRInsn* i in bb.instructions)
+            {
+            if (i.result)
+                defOf[@(i.result.valueId)] = i;
+            for (XTIROperand* o in i.operands)
+                if (o.kind == XTIROperandKindUse)
+                    {
+                    [uses addObject:@(o.valueId)];
+                    user[@(o.valueId)] = i;
+                    }
+            }
+        if (bb.terminator)
+            for (XTIROperand* o in bb.terminator.operands)
+                if (o.kind == XTIROperandKindUse)
+                    [uses addObject:@(o.valueId)];
+        }
+    NSDictionary<NSNumber*, NSNumber*>* repl = @{};
+    for (XTIRBlock* bb in fn.blocks)
+        {
+        for (NSUInteger i = 0; i < bb.instructions.count; i++)
+            {
+            XTIRInsn* n = bb.instructions[i];
+            if (n.opcode != XTIROpFMul || !n.result || n.operands.count != 2)
+                continue;
+            XTIRType* t = n.result.type;
+            if (!t || (t.kind != XTIRTypeKindF32 && t.kind != XTIRTypeKindF64))
+                continue;
+            double c = 0;
+            XTIROperand* x = nil;
+            if (simpFConst(n.operands[1], defOf, repl, &c) && c == 2.0)
+                x = n.operands[0];
+            else if (simpFConst(n.operands[0], defOf, repl, &c) && c == 2.0)
+                x = n.operands[1];
+            if (!x || x.kind != XTIROperandKindUse)
+                continue;
+            if ([uses countForObject:@(n.result.valueId)] == 1)
+                {
+                XTIRInsn* u = user[@(n.result.valueId)];
+                if (u && (u.opcode == XTIROpFAdd || u.opcode == XTIROpFSub))
+                    continue;
+                }
+            bb.instructions[i] = [[XTIRInsn alloc] initWithOpcode:XTIROpFAdd
+                                                           result:n.result
+                                                         operands:@[ [XTIROperand useWithValueId:x.valueId],
+                                                                     [XTIROperand useWithValueId:x.valueId] ]
+                                                           dbgLoc:n.dbgLoc];
+            }
+        }
     }
 
 // `x <= K` for a constant K becomes `x < K + 1` where K + 1 fits (8 to 32
