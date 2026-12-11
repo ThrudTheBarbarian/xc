@@ -238,10 +238,16 @@
         // shape first and never gets here. private:docs/bugs/243.
         i64 stepK = (i64)0;
         bool stepConst = self.vecConstWide(stepOp, defOf, &stepK);
+        // Nor may it be defined in the header: the iv itself (`s = s + s`) or
+        // another of its phis changes every trip, and taken as invariant the
+        // unrolled group stepped by 4 * s, so a doubling loop ran 5 * s where it
+        // should have run 16 * s (the class-array arena's size class, #1341).
         if (stepOp.kind() == (u8)OPK_USE && !stepConst)
             {
+            if (stepOp.val() == iv)
+                return (VTCand*)0;
             Object* sb = defBlk.get((Hashable*)stepOp.val());
-            if (sb != (Object*)0 && (IRBlock*)sb == B)
+            if (sb != (Object*)0 && ((IRBlock*)sb == B || (IRBlock*)sb == H))
                 return (VTCand*)0;
             }
         // The guard's bound must not live in the body either — the cloned guards

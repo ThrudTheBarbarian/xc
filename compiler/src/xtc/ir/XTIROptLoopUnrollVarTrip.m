@@ -401,7 +401,10 @@ static XTIRInsn* buildLike(XTIRInsn* insn, XTIRValue* _Nullable result,
         // since each copy just re-materialises the same constant.
         int64_t stepK = 0;
         BOOL stepConst = resolveConstInt(stepOp, defOf, &stepK);
-        if (stepOp.kind == XTIROperandKindUse && defBlk[@(stepOp.valueId)] == B && !stepConst)
+        // Nor may it be defined in the header: the iv itself (`s = s + s`) or
+        // another of its phis changes every trip (#1341). As the port.
+        if (stepOp.kind == XTIROperandKindUse && !stepConst
+            && (stepOp.valueId == ivId || defBlk[@(stepOp.valueId)] == B || defBlk[@(stepOp.valueId)] == H))
             continue;
 
         // The guard bound must not be defined in the body either (the cloned
