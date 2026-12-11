@@ -1340,14 +1340,24 @@ class UXWebDriver : Object<UXViewDriver>
                     hidden = (i32)1;
                     }
                 }
-            if (!tv.isNative())
+            // not native yet, or re-attached at another node (a document's undo putting a text block
+            // back): its old editor went with its old node, so it gets one here
+            if (!tv.isNative() || tv.nativeWin != handle || tv.nativeNode != i)
                 {
                 ux_tv_make(handle, i, ax, ay, w, hh, hidden);
                 if (gWebTextViews == (Array*)0)
                     {
                     gWebTextViews = new Array();
                     }
-                gWebTextViews.add(tv);
+                bool listed = false;
+                for (u32 k = (u32)0; k < gWebTextViews.count(); k = k + (u32)1)
+                    {
+                    listed = listed || (UXTextView* ?)gWebTextViews.get(k) == tv;
+                    }
+                if (!listed)
+                    {
+                    gWebTextViews.add(tv); // once: a re-attached view is already listed
+                    }
                 tv.nativeAttach(handle, i);
                 // its caret's edges reported when its delegate takes them (a document's text block)
                 bool edges = false;

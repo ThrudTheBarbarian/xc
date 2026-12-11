@@ -109,6 +109,43 @@ class NoteKind : Object<UXPartKind>
 class Doc : UXDocView
     {
     i32 step;
+    UXDocPart* part;  // the part as first made, to see the same one come back
+    UXView* partView;
+    // each change the document makes (an undo or redo among them) drives the undo steps
+    void fireChange(void)
+        {
+        super.fireChange();
+        if (step == (i32)9)
+            {
+            UXDoc* d = self.doc();
+            ck(d.count() == (u32)3 && d.blockAt((u32)1).part == part && self.viewOfBlock((u32)1) == partView,
+               "the command key with Z on an editor: the removed part comes back, the same part and its view");
+            ck(d.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,")) && d.blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice")),
+               "...and the text either side as it was");
+            step = (i32)10;
+            Stdio.printf("STEP histredo\n");
+            }
+        else if (step == (i32)10)
+            {
+            ck(self.doc().count() == (u32)1, "the browser's redo (a historyRedo input): the part removed again");
+            step = (i32)11;
+            Stdio.printf("STEP undo0\n");
+            }
+        else if (step == (i32)11)
+            {
+            ck(self.doc().count() == (u32)3, "undone again: the part back");
+            step = (i32)12;
+            self.goTo((i32)1, false); // the part selected: the focus leaves the editors
+            Stdio.printf("STEP partredo\n");
+            }
+        else if (step == (i32)12)
+            {
+            ck(self.doc().count() == (u32)1, "Shift with the command key and Z on a selected part (a real key where the focus is): the removal redone");
+            step = (i32)13;
+            Stdio.printf(gFails == (i32)0 ? "PASS: the caret across a document's blocks (web)\n" : "FAIL: %d check(s)\n", gFails);
+            gTheApp.stop();
+            }
+        }
     bool textViewEdge(UXTextView* tv, i32 edge)
         {
         bool took = super.textViewEdge(tv, edge);
@@ -142,8 +179,7 @@ class Doc : UXDocView
             // the page pressed left in the middle (no edge, nothing reported), then down on the last line
             ck(edge == (i32)UX_TV_EDGE_DOWN && !took, "down on the last line of the last block: nowhere to go");
             step = (i32)9;
-            Stdio.printf(gFails == (i32)0 ? "PASS: the caret across a document's blocks (web)\n" : "FAIL: %d check(s)\n", gFails);
-            gTheApp.stop();
+            Stdio.printf("STEP undo0\n"); // on to undo: the removal taken back
             }
         return took;
         }
@@ -208,11 +244,13 @@ void main(void)
     win.displayAll();
     UXTextView* k0 = (UXTextView*)dv.viewOfBlock((u32)0);
     ck(k0.isNative(), "the text blocks are editors on the page");
+    dv.part = dv.doc().blockAt((u32)1).part;
+    dv.partView = dv.part.view;
     dv.step = (i32)1;
     Stdio.printf("STEP up0\n");
     app.setDelegate(new Starter());
     app.run(); // until the last step stops it
-    if (dv.step != (i32)9)
+    if (dv.step != (i32)13)
         {
         Stdio.printf("FAIL: stopped at step %d\n", dv.step);
         }

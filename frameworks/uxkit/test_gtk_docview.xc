@@ -13,6 +13,9 @@ extern void ux_gtk_pump();
 extern void ux_gtk_test_textview_edge_key(i32 handle, i32 node, i32 keyval);
 extern void ux_gtk_test_window_key(i32 handle, i32 keyval);
 extern i32 ux_gtk_test_focus_is_textview(i32 handle);
+extern void ux_gtk_test_textview_type(i32 handle, i32 node, u8* text);
+extern i32 ux_gtk_test_textview_key(i32 handle, i32 node, i32 key, i32 shift);
+extern void ux_gtk_test_window_key_mods(i32 handle, i32 keyval, i32 shift);
 i32 usleep(u32 us);
 void settle(void)
     {
@@ -199,5 +202,69 @@ void main(void)
     ux_gtk_test_textview_edge_key(win.handle, (i32)kj.index, (i32)K_LEFT);
     settle();
     ck(kj.selectedRange().loc == (i32)2 && dv.selectedPart == (i32)-1, "left in the middle of the text: the view moves its caret, the document does nothing");
+    // undo: typing and the document's own changes in one history, through the keys GTK delivers
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hi Bob,</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    settle();
+    UXDocPart* u1 = dv.doc().blockAt((u32)1).part;
+    UXView* u1view = u1.view;
+    UXTextView* u2 = (UXTextView*)dv.viewOfBlock((u32)2);
+    u2.focusAt(true);
+    settle();
+    ux_gtk_test_textview_type(win.handle, (i32)u2.index, (u8*)" Smith");
+    settle();
+    ck(u2.text().equals(String.withCString((u8*)"Alice Smith")) && dv.canUndo(), "undo: typing goes into the document's history");
+    u2.focusAt(false);
+    settle();
+    ux_gtk_test_textview_edge_key(win.handle, (i32)u2.index, (i32)K_BACKSPACE);
+    ux_gtk_test_window_key(win.handle, (i32)K_BACKSPACE);
+    win.displayAll();
+    settle();
+    ck(dv.doc().count() == (u32)1 && dv.doc().blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,\nAlice Smith")), "...a part removed with Backspace, the text joined");
+    UXTextView* uj = (UXTextView*)dv.viewOfBlock((u32)0);
+    ux_gtk_test_textview_key(win.handle, (i32)uj.index, (i32)'z', (i32)0);
+    win.displayAll();
+    settle();
+    UXDoc* ud = dv.doc();
+    ck(ud.count() == (u32)3 && ud.blockAt((u32)1).part == u1 && dv.viewOfBlock((u32)1) == u1view,
+       "Control-Z in the text: the part comes back, the same part and its live view");
+    ck(ud.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,")) && ud.blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice Smith")),
+       "...and the text either side as it was");
+    UXTextView* ut = (UXTextView*)dv.viewOfBlock((u32)2);
+    ux_gtk_test_textview_key(win.handle, (i32)ut.index, (i32)'z', (i32)0);
+    settle();
+    ck(dv.doc().blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice")), "Control-Z again: the typing before it is taken back");
+    ux_gtk_test_textview_key(win.handle, (i32)ut.index, (i32)'z', (i32)1);
+    settle();
+    ck(dv.doc().blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice Smith")), "Shift-Control-Z: the typing again");
+    ux_gtk_test_textview_key(win.handle, (i32)ut.index, (i32)'y', (i32)0);
+    win.displayAll();
+    settle();
+    ck(dv.doc().count() == (u32)1, "Control-Y: the part removed again");
+    dv.undo();
+    win.displayAll();
+    settle();
+    ck(dv.doc().count() == (u32)3, "undone again: three blocks");
+    dv.goTo((i32)1, false); // the part selected: the native focus leaves the text views
+    settle();
+    ux_gtk_test_window_key(win.handle, (i32)K_BACKSPACE);
+    win.displayAll();
+    settle();
+    ck(dv.doc().count() == (u32)1, "a selected part removed with a real Backspace");
+    dv.goTo((i32)0, true);
+    settle();
+    dv.selectPart((i32)-1);
+    ux_gtk_test_textview_key(win.handle, (i32)((UXTextView*)dv.viewOfBlock((u32)0)).index, (i32)'z', (i32)0);
+    win.displayAll();
+    settle();
+    ck(dv.doc().count() == (u32)3, "...and Control-Z brings it back");
+    dv.goTo((i32)1, false);
+    settle();
+    ux_gtk_test_window_key_mods(win.handle, (i32)'z', (i32)1);
+    win.displayAll();
+    settle();
+    ck(dv.doc().count() == (u32)1, "Shift-Control-Z on a selected part (the window's keys): the removal redone");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (GTK)\n" : "FAIL: %d check(s)\n", gFails);
     }
