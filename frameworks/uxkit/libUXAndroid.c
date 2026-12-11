@@ -3787,6 +3787,7 @@ static ux_tv_fn gTvChanged, gTvSelected;
 static ux_tv_undo_fn gTvUndo;
 static jclass gTextEditCls;
 static jmethodID gTvInit, gTvSetAll, gTvReplace, gTvBytes, gTvRuns, gTvSel, gTvSetSel, gTvTyping, gTvType, gTvFocus;
+static jmethodID gTvReadOnly, gTvHeight, gTvEditable;
 static jobject gTv[UXA_MAXW][UXA_MAXN];
 void ux_and_textview_set_hooks(void *changed, void *selected, void *undo) {
     gTvChanged = (ux_tv_fn)changed;
@@ -3813,6 +3814,9 @@ static void tvClassReady(JNIEnv *env) {
     gTvTyping = (*env)->GetMethodID(env, gTextEditCls, "setTyping", "(III)V");
     gTvType = (*env)->GetMethodID(env, gTextEditCls, "testType", "([B)V");
     gTvFocus = (*env)->GetMethodID(env, gTextEditCls, "requestFocus", "()Z");
+    gTvReadOnly = (*env)->GetMethodID(env, gTextEditCls, "setReadOnly", "(Z)V");
+    gTvHeight = (*env)->GetMethodID(env, gTextEditCls, "contentHeight", "()I");
+    gTvEditable = (*env)->GetMethodID(env, gTextEditCls, "testEditable", "()I");
     check(env, "UXTextEdit");
 }
 static jobject tvAt(int handle, int node) {
@@ -3906,6 +3910,27 @@ void ux_and_textview_set_typing(int handle, int node, int flags, int colour, int
     jobject ed = tvAt(handle, node);
     if (!ed) return;
     (*env)->CallVoidMethod(env, ed, gTvTyping, flags, colour, size);
+}
+/* Editable or not (read-only still selects), and its laid-out text's height in toolkit units. */
+void ux_and_textview_set_editable(int handle, int node, int on) {
+    JNIEnv *env = envNow();
+    jobject ed = tvAt(handle, node);
+    if (!ed || !gTvReadOnly) return;
+    (*env)->CallVoidMethod(env, ed, gTvReadOnly, (jboolean)(on ? JNI_FALSE : JNI_TRUE));
+    check(env, "textview_set_editable");
+}
+int ux_and_textview_content_height(int handle, int node) {
+    JNIEnv *env = envNow();
+    jobject ed = tvAt(handle, node);
+    if (!ed || !gTvHeight) return 0;
+    jint px = (*env)->CallIntMethod(env, ed, gTvHeight);
+    if (!check(env, "textview_content_height")) return 0;
+    return (int)(px / gDensity + 0.5f);
+}
+int ux_and_test_textview_editable(int handle, int node) {
+    JNIEnv *env = envNow();
+    jobject ed = tvAt(handle, node);
+    return ed && gTvEditable ? (*env)->CallIntMethod(env, ed, gTvEditable) : -1;
 }
 void ux_and_textview_focus(int handle, int node) {
     JNIEnv *env = envNow();
