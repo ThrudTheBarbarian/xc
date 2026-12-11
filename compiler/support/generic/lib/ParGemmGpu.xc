@@ -48,6 +48,15 @@
 
 // The scalars of the header word, in its order.
 // 0 W, 1 H, 2 K, 3 oA, 4 yA, 5 kA, 6 oB, 7 kB, 8 xB, 9 oC, 10 yC, 11 xC
+// A product of at most this many rows runs as a skinny product, on the CPU
+// (ParGemm.tensorProduct) and on a GPU (ParGemmGpu's skinny kernels).
+#ifndef PAR_SKINNY_ROWS
+#define PAR_SKINNY_ROWS 8
+#endif
+// The skinny kernels' workgroup: its output columns, and k's rows staged a step.
+#define PAR_SKINNY_COLS 16
+#define PAR_SKINNY_KT 16
+
 class ParMMDesc : Object
     {
     u8* _src;           // the section the description was read from
@@ -82,6 +91,8 @@ class ParMMDesc : Object
     bool _skRow;        // the skinny run's row form: B's k stride is 1
     bool _skPtxTried;
     u8* _skPtx;         // the row form in PTX (CUDA), made once
+    bool _skSpvTried;
+    u8* _skSpv;         // the row form in SPIR-V (Vulkan), made once
 
     void init(void)
         {
@@ -421,6 +432,320 @@ class ParMMSpirv : Object
         return out;
         }
 
+    // The skinny kernel's row form as a SPIR-V section (as module): for B
+    // contiguous along k, each of a workgroup's 256 invocations owns a column
+    // and reads its row of B, A's rows shared through the cache; one loop for
+    // one row, one for up to PAR_SKINNY_ROWS (a row past `rows` reads the
+    // last real row and is not stored). A 16-bit B is bound as uint words and
+    // widened from its half: bf16 by the 16-bit shift, f16 by UnpackHalf2x16
+    // (exact), so no 16-bit storage capability is needed (the runtime rounds
+    // every buffer up to whole words). Each element is the k-ordered chain
+    // from +0.0: OpFMul and OpFAdd marked NoContraction, or Fma for a block
+    // whose goal is speed. fits() refused offsets that reach 2^31.
+    static u8* skinnyModule(ParMMDesc* d, ParLayout* l)
+        {
+        ParMMSpirv* m = new ParMMSpirv();
+        ParWords* w = m.buildRows(d, l);
+        String* h = ParGemmGpu.header(d._src);
+        h.appendFormat(" spirv=%u", w._n);
+        u32 hl = h.byteLength();
+        u32 at = (hl + (u32)4) & ~(u32)3;
+        u8* out = new u8[at + w._n * (u32)4];
+        for (u32 i = (u32)0; i < at; i = i + (u32)1)
+            out[i] = i < hl ? h.byteAt(i) : (u8)0;
+        u32* words = (u32*)(out + at);
+        for (u32 i = (u32)0; i < w._n; i = i + (u32)1)
+            words[i] = w._w[i];
+        return out;
+        }
+
+    // B's element at index i, as a float (its own type widened).
+    u32 rowB(u32 bufB, u32 i, u32 v2)
+        {
+        if (_d._bt == (u32)0)
+            return load(_flt, elem(_pSbF, bufB, i));
+        u32 w = load(_u32, elem(_pSbU32, bufB, udiv(i, k((u32)2))));
+        u32 h = bin((u32)199, _u32, bin((u32)194, _u32, w, imul(umod(i, k((u32)2)), k((u32)16))), k((u32)0xFFFF));
+        if (_d._bt == (u32)1)
+            {
+            u32 r = fresh();
+            op3(_fn, (u32)124, _flt, r, bin((u32)196, _u32, h, k((u32)16)));
+            return r;
+            }
+        u32 u = fresh();
+        op(_fn, (u32)12, (u32)5);
+        _fn.add(v2);
+        _fn.add(u);
+        _fn.add(_glsl);
+        _fn.add((u32)62);                       // UnpackHalf2x16
+        _fn.add(h);
+        u32 r = fresh();
+        op4(_fn, (u32)81, _flt, r, u, (u32)0);
+        return r;
+        }
+
+    // c + a * b in the block's order: rounded each, or one fused step.
+    u32 rowMac(u32 c, u32 a, u32 b)
+        {
+        if (_d._fast)
+            {
+            u32 r = fresh();
+            op(_fn, (u32)12, (u32)7);
+            _fn.add(_flt);
+            _fn.add(r);
+            _fn.add(_glsl);
+            _fn.add((u32)50);                   // Fma
+            _fn.add(a);
+            _fn.add(b);
+            _fn.add(c);
+            return r;
+            }
+        u32 p = bin((u32)133, _flt, a, b);
+        op2(_deco, (u32)71, p, (u32)42);
+        u32 sm = bin((u32)129, _flt, c, p);
+        op2(_deco, (u32)71, sm, (u32)42);
+        return sm;
+        }
+
+    // A loop over k from 0 while k < K, k in vk: emits the header and the
+    // test, and leaves the body open; rowLoopEnd closes it.
+    u32 rowLoopStart(u32 vk, u32* hdr, u32* cont, u32* merge)
+        {
+        u32 header = fresh();
+        *hdr = header;
+        u32 body = fresh();
+        *cont = fresh();
+        *merge = fresh();
+        store(vk, k((u32)0));
+        branch(header);
+        placeLabel(header);
+        u32 kv = load(_u32, vk);
+        u32 go = ult(kv, _K);
+        op3(_fn, (u32)246, *merge, *cont, (u32)0);
+        op3(_fn, (u32)250, go, body, *merge);
+        placeLabel(body);
+        return kv;
+        }
+
+    void rowLoopEnd(u32 vk, u32 kv, u32 header, u32 cont, u32 merge)
+        {
+        branch(cont);
+        placeLabel(cont);
+        store(vk, iadd(kv, k((u32)1)));
+        branch(header);
+        placeLabel(merge);
+        }
+
+    ParWords* buildRows(ParMMDesc* d, ParLayout* l)
+        {
+        _d = d;
+        u32 R = (u32)PAR_SKINNY_ROWS;
+        u32 voidT = fresh();
+        op1(_glob, (u32)19, voidT);
+        u32 fnT = fresh();
+        op2(_glob, (u32)33, fnT, voidT);
+        _bool = fresh();
+        op1(_glob, (u32)20, _bool);
+        _u32 = fresh();
+        op3(_glob, (u32)21, _u32, (u32)32, (u32)0);
+        _flt = fresh();
+        op2(_glob, (u32)22, _flt, (u32)32);
+        u32 v3 = fresh();
+        op3(_glob, (u32)23, v3, _u32, (u32)3);
+        u32 v2 = fresh();
+        op3(_glob, (u32)23, v2, _flt, (u32)2);
+        _fltZero = fresh();
+        op3(_glob, (u32)43, _flt, _fltZero, (u32)0);
+        // The block object, and a 16-bit B: struct { uint w[]; }.
+        u32 rtU = fresh();
+        op2(_glob, (u32)29, rtU, _u32);
+        op3(_deco, (u32)71, rtU, (u32)6, (u32)4);
+        u32 sU = fresh();
+        op2(_glob, (u32)30, sU, rtU);
+        op2(_deco, (u32)71, sU, (u32)2);
+        op4(_deco, (u32)72, sU, (u32)0, (u32)35, (u32)0);
+        u32 pSU = fresh();
+        op3(_glob, (u32)32, pSU, (u32)12, sU);
+        _pSbU32 = fresh();
+        op3(_glob, (u32)32, _pSbU32, (u32)12, _u32);
+        _args = fresh();
+        op3(_glob, (u32)59, pSU, _args, (u32)12);
+        op3(_deco, (u32)71, _args, (u32)34, (u32)0);
+        op3(_deco, (u32)71, _args, (u32)33, (u32)0);
+        op2(_deco, (u32)71, _args, (u32)24);
+        // The span: struct { uint w[8]; }, pushed.
+        u32 pcArr = fresh();
+        op3(_glob, (u32)28, pcArr, _u32, k((u32)8));
+        op3(_deco, (u32)71, pcArr, (u32)6, (u32)4);
+        u32 sPc = fresh();
+        op2(_glob, (u32)30, sPc, pcArr);
+        op2(_deco, (u32)71, sPc, (u32)2);
+        op4(_deco, (u32)72, sPc, (u32)0, (u32)35, (u32)0);
+        u32 pPc = fresh();
+        op3(_glob, (u32)32, pPc, (u32)9, sPc);
+        _pPcU32 = fresh();
+        op3(_glob, (u32)32, _pPcU32, (u32)9, _u32);
+        _pc = fresh();
+        op3(_glob, (u32)59, pPc, _pc, (u32)9);
+        // The f32 arrays: struct { float e[]; }.
+        u32 rtF = fresh();
+        op2(_glob, (u32)29, rtF, _flt);
+        op3(_deco, (u32)71, rtF, (u32)6, (u32)4);
+        u32 sF = fresh();
+        op2(_glob, (u32)30, sF, rtF);
+        op2(_deco, (u32)71, sF, (u32)2);
+        op4(_deco, (u32)72, sF, (u32)0, (u32)35, (u32)0);
+        u32 pSF = fresh();
+        op3(_glob, (u32)32, pSF, (u32)12, sF);
+        _pSbF = fresh();
+        op3(_glob, (u32)32, _pSbF, (u32)12, _flt);
+        ParWords* iface = new ParWords();
+        for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
+            {
+            _bufVar[i] = (u32)0;
+            if (i != (u32)d._ia && i != (u32)d._ib && i != (u32)d._ic)
+                continue;
+            _bufVar[i] = fresh();
+            op3(_glob, (u32)59, i == (u32)d._ib && d._bt != (u32)0 ? pSU : pSF, _bufVar[i], (u32)12);
+            op3(_deco, (u32)71, _bufVar[i], (u32)34, (u32)0);
+            op3(_deco, (u32)71, _bufVar[i], (u32)33, i + (u32)1);
+            iface.add(_bufVar[i]);
+            }
+        u32 pInU = fresh();
+        op3(_glob, (u32)32, pInU, (u32)1, _u32);
+        u32 pInV3 = fresh();
+        op3(_glob, (u32)32, pInV3, (u32)1, v3);
+        u32 lid = fresh();
+        op3(_glob, (u32)59, pInU, lid, (u32)1);
+        op3(_deco, (u32)71, lid, (u32)11, (u32)29);
+        u32 wid = fresh();
+        op3(_glob, (u32)59, pInV3, wid, (u32)1);
+        op3(_deco, (u32)71, wid, (u32)11, (u32)26);
+        u32 pFnF = fresh();
+        op3(_glob, (u32)32, pFnF, (u32)7, _flt);
+        u32 pFnU32 = fresh();
+        op3(_glob, (u32)32, pFnU32, (u32)7, _u32);
+
+        // The function.
+        u32 mainId = fresh();
+        u32 entry = fresh();
+        u32 vc[8];
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            vc[y] = fnVar(pFnF, _fltZero);
+        u32 vk = fnVar(pFnU32, (u32)0);
+        for (u32 i = (u32)0; i < (u32)12; i = i + (u32)1)
+            _sc[i] = i == (u32)1 ? (u32)0 : scalar(i);
+        _W = _sc[0];
+        _K = _sc[2];
+        u32 bufA = _bufVar[(u32)d._ia];
+        u32 bufB = _bufVar[(u32)d._ib];
+        u32 bufC = _bufVar[(u32)d._ic];
+        u32 tid = load(_u32, lid);
+        u32 wv = load(v3, wid);
+        u32 gx = fresh();
+        op4(_fn, (u32)81, _u32, gx, wv, (u32)0);
+        u32 lo = load(_u32, elem(_pPcU32, _pc, k((u32)0)));
+        u32 hi = load(_u32, elem(_pPcU32, _pc, k((u32)2)));
+        u32 r0 = udiv(lo, _W);
+        u32 rows = bin((u32)130, _u32, udiv(hi, _W), r0);
+        u32 rl = bin((u32)130, _u32, rows, k((u32)1));
+        u32 x = iadd(imul(gx, k((u32)256)), tid);
+        u32 mIn = ifThen(ult(x, _W));
+        u32 bb = iadd(_sc[6], imul(x, _sc[8]));
+        // One row.
+        u32 one = bin((u32)170, _bool, rows, k((u32)1));
+        u32 m1 = ifThen(one);
+        u32 a0 = iadd(_sc[3], imul(r0, _sc[4]));
+        store(vc[0], _fltZero);
+        u32 h1 = (u32)0;
+        u32 c1 = (u32)0;
+        u32 e1 = (u32)0;
+        u32 kv1 = rowLoopStart(vk, &h1, &c1, &e1);
+        u32 b1 = rowB(bufB, iadd(bb, kv1), v2);
+        u32 a1 = load(_flt, elem(_pSbF, bufA, iadd(a0, imul(kv1, _sc[5]))));
+        store(vc[0], rowMac(load(_flt, vc[0]), a1, b1));
+        rowLoopEnd(vk, kv1, h1, c1, e1);
+        u32 ci1 = iadd(iadd(_sc[9], imul(r0, _sc[10])), imul(x, _sc[11]));
+        store(elem(_pSbF, bufC, ci1), load(_flt, vc[0]));
+        endIf(m1);
+        // Up to R rows.
+        u32 m2 = ifThen(bin((u32)171, _bool, rows, k((u32)1)));
+        u32 ay[8];
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            {
+            u32 yy = fresh();
+            op(_fn, (u32)12, (u32)6);
+            _fn.add(_u32);
+            _fn.add(yy);
+            _fn.add(_glsl);
+            _fn.add((u32)38);                   // UMin
+            _fn.add(k(y));
+            _fn.add(rl);
+            ay[y] = iadd(_sc[3], imul(iadd(r0, yy), _sc[4]));
+            store(vc[y], _fltZero);
+            }
+        u32 h2 = (u32)0;
+        u32 c2 = (u32)0;
+        u32 e2 = (u32)0;
+        u32 kv2 = rowLoopStart(vk, &h2, &c2, &e2);
+        u32 b2 = rowB(bufB, iadd(bb, kv2), v2);
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            {
+            u32 a2 = load(_flt, elem(_pSbF, bufA, iadd(ay[y], imul(kv2, _sc[5]))));
+            store(vc[y], rowMac(load(_flt, vc[y]), a2, b2));
+            }
+        rowLoopEnd(vk, kv2, h2, c2, e2);
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            {
+            u32 my = ifThen(ult(k(y), rows));
+            u32 ci = iadd(iadd(_sc[9], imul(iadd(r0, k(y)), _sc[10])), imul(x, _sc[11]));
+            store(elem(_pSbF, bufC, ci), load(_flt, vc[y]));
+            endIf(my);
+            }
+        endIf(m2);
+        endIf(mIn);
+        op(_fn, (u32)253, (u32)0);
+        op(_fn, (u32)56, (u32)0);
+
+        ParWords* out = new ParWords();
+        out.add((u32)0x07230203);
+        out.add((u32)0x00010600);
+        out.add((u32)0);
+        out.add(_id);
+        out.add((u32)0);
+        op1(out, (u32)17, (u32)1);                  // Shader
+        op(out, (u32)11, (u32)5);                   // GLSL.std.450
+        out.add(_glsl);
+        out.add((u32)0x4C534C47);
+        out.add((u32)0x6474732E);
+        out.add((u32)0x3035342E);
+        out.add((u32)0);
+        op2(out, (u32)14, (u32)0, (u32)1);          // Logical GLSL450
+        op(out, (u32)15, (u32)8 + iface._n);        // GLCompute main, its interface
+        out.add((u32)5);
+        out.add(mainId);
+        out.add((u32)0x6E69616D);
+        out.add((u32)0);
+        out.add(lid);
+        out.add(wid);
+        out.add(_args);
+        out.add(_pc);
+        out.addAll(iface);
+        op(out, (u32)16, (u32)5);                   // LocalSize 256 1 1
+        out.add(mainId);
+        out.add((u32)17);
+        out.add((u32)256);
+        out.add((u32)1);
+        out.add((u32)1);
+        out.addAll(_deco);
+        out.addAll(_glob);
+        op4(out, (u32)54, voidT, mainId, (u32)0, fnT);
+        op1(out, (u32)248, entry);
+        out.addAll(_vars);
+        out.addAll(_fn);
+        return out;
+        }
+
     ParWords* build(ParMMDesc* d, ParLayout* l)
         {
         _d = d;
@@ -723,15 +1048,6 @@ class ParMMSpirv : Object
         }
     }
 
-// A product of at most this many rows runs as a skinny product, on the CPU
-// (ParGemm.tensorProduct) and on a GPU (ParGemmGpu's skinny kernels).
-#ifndef PAR_SKINNY_ROWS
-#define PAR_SKINNY_ROWS 8
-#endif
-// The skinny kernels' workgroup: its output columns, and k's rows staged a step.
-#define PAR_SKINNY_COLS 16
-#define PAR_SKINNY_KT 16
-
 class ParGemmGpu
     {
     static Array* _descs;   // of ParMMDesc
@@ -1000,6 +1316,24 @@ class ParGemmGpu
                 d._gx = d._sgx;
                 d._gy = (u32)1;
                 return d._skPtx;
+                }
+            }
+        // Vulkan's: the row form only, as CUDA's; for an f32 B until a 16-bit
+        // weight reaches Vulkan (ParMatVecChunk has no SPIR-V section yet) to
+        // test its widening.
+        if (d._sk && d._skRow && d.plainB() && kind[0] == (u8)'s' && d._esz == (u32)4)
+            {
+            if (!d._skSpvTried)
+                {
+                d._skSpvTried = true;
+                d._skSpv = ParMMSpirv.skinnyModule(d, l);
+                }
+            if (d._skSpv != (u8*)0 && d._sgx <= (u32)65535)
+                {
+                d._skUsed = true;
+                d._gx = d._sgx;
+                d._gy = (u32)1;
+                return d._skSpv;
                 }
             }
         // Only the skinny kernel widens B: the tiles refuse another B type.
