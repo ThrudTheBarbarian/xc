@@ -134,6 +134,8 @@ class TallKind : Object<UXPartKind>
     i32 partHeight(Data* source, i32 width)
         {
         return width / (i32)2 + (i32)30;
+        }
+    }
 // a part that takes the keyboard and Tab itself (a sheet): counts its Tabs, passes other keys on
 class GridView : UXView
     {
