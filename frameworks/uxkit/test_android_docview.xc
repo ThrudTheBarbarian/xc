@@ -15,6 +15,8 @@ extern i32 ux_and_test_textview_editable(i32 handle, i32 node);
 extern void ux_and_test_textview_key(i32 handle, i32 node, i32 code);
 extern void ux_and_test_press(i32 handle, i32 code);
 extern i32 ux_and_test_draw_focused(i32 handle);
+extern void ux_and_test_press_meta(i32 handle, i32 code, i32 meta);
+extern void ux_and_test_textview_type(i32 handle, i32 node, u8* text);
 extern void ux_and_set_entry(pointer fn);
 extern void ux_and_shell_run(void);
 extern void ux_and_quit(i32 rc);
@@ -89,11 +91,13 @@ class Store : Object<UXHTMLViewDelegate>
     }
 class NoteView : UXView
     {
+    i32 serial;
     void drawRect(UXGraphics* g, UXRect d)
         {
         g.fillRectRGB(self.bounds(), (i32)255, (i32)128, (i32)0);
         }
     }
+i32 gMade;
 class NoteKind : Object<UXPartKind>
     {
     u8* partType(void)
@@ -106,7 +110,10 @@ class NoteKind : Object<UXPartKind>
         }
     UXView* makePartView(Data* source, bool editable)
         {
-        return new NoteView();
+        gMade = gMade + (i32)1;
+        NoteView* nv = new NoteView();
+        nv.serial = gMade;
+        return nv;
         }
     }
 UXWindow* gWin;
@@ -118,6 +125,8 @@ void caret(void)
     UXTextView* k0 = (UXTextView*)dv.viewOfBlock((u32)0);
     UXTextView* k2 = (UXTextView*)dv.viewOfBlock((u32)2);
     i32 h = win.handle;
+    UXDocPart* u1 = dv.doc().blockAt((u32)1).part;
+    UXView* u1view = u1.view;
     ck(k0.isNative() && ux_and_test_textview_editable(h, (i32)k0.index) == (i32)1, "composing, the text is an EditText, editable");
     k0.focusAt(true);
     ux_and_test_textview_key(h, (i32)k0.index, (i32)19); // DPAD_UP
@@ -144,6 +153,35 @@ void caret(void)
     UXTextView* kj = (UXTextView*)dv.viewOfBlock((u32)0);
     ck(kd.count() == (u32)1 && kd.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,\nAlice")), "...and a real Backspace again removes it, the text either side joined");
     ck(win.firstResponder == (UXResponder*)kj && kj.selectedRange().loc == (i32)7, "...with the caret where the two met");
+    // undo: the document's one history, Control-Z as Android delivers it (a shortcut first, then a key)
+    i32 ctrl = (i32)$3000;  // META_CTRL_ON | META_CTRL_LEFT_ON
+    i32 shift = (i32)$41;   // META_SHIFT_ON | META_SHIFT_LEFT_ON
+    ux_and_test_press_meta(h, (i32)54, ctrl); // KEYCODE_Z
+    win.displayAll();
+    UXDoc* ud = dv.doc();
+    // (the same view: compared by its serial, as == between the part's view field and the document's
+    // array of views says false on Android for the one object -- a compiler matter, reported)
+    NoteView* back = (NoteView* ?)dv.viewOfBlock((u32)1);
+    NoteView* had = (NoteView* ?)u1view;
+    ck(ud.count() == (u32)3 && ud.blockAt((u32)1).part == u1 && back != (NoteView*)0 && had != (NoteView*)0 && back.serial == had.serial,
+       "Control-Z: the removed part comes back, the same part and its live view");
+    ck(ud.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,")) && ud.blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice")),
+       "...and the text either side as it was");
+    UXTextView* u2 = (UXTextView*)dv.viewOfBlock((u32)2);
+    u2.focusAt(true);
+    ux_and_test_textview_type(h, (i32)u2.index, (u8*)" Smith");
+    ck(u2.text().equals(String.withCString((u8*)"Alice Smith")), "typing goes in");
+    ux_and_test_press_meta(h, (i32)54, ctrl);
+    ck(u2.text().equals(String.withCString((u8*)"Alice")), "Control-Z takes the typing back");
+    ux_and_test_press_meta(h, (i32)54, ctrl | shift);
+    ck(u2.text().equals(String.withCString((u8*)"Alice Smith")), "Shift-Control-Z puts it back");
+    dv.goTo((i32)1, false);
+    ck(dv.selectedPart == (i32)1 && ux_and_test_draw_focused(h) == (i32)1, "a part selected, the drawn content has the keyboard");
+    ux_and_test_press_meta(h, (i32)54, ctrl);
+    ck(u2.text().equals(String.withCString((u8*)"Alice")), "Control-Z on the selected part undoes too (the typing)");
+    dv.goTo((i32)1, false);
+    ux_and_test_press_meta(h, (i32)53, ctrl); // KEYCODE_Y
+    ck(u2.text().equals(String.withCString((u8*)"Alice Smith")), "...and Control-Y redoes");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (Android)\n" : "FAIL: %d check(s)\n", gFails);
     ux_and_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
     }

@@ -721,6 +721,8 @@ static jint n_draw_key(JNIEnv *env, jclass c, jint id, jint code, jint meta, jin
     case 61: k = 0x09; break;     /* TAB */
     default: k = uni > 0 && uni < 0xF700 ? uni : 0; break;
     }
+    if (!k && code >= 29 && code <= 54) /* a letter with Control held has no character: the letter itself */
+        k = 'a' + (code - 29);
     int m = 0;
     if (meta & 0x1) m |= 0x03;     /* META_SHIFT_ON */
     if (meta & 0x1000) m |= 0x04;  /* META_CTRL_ON */
@@ -740,6 +742,12 @@ int ux_and_test_draw_focused(int handle) {
     JNIEnv *env = envNow();
     if (handle < 0 || handle >= UXA_MAXW || !gAccDraw[handle]) return -1;
     return (*env)->CallIntMethod(env, gAccDraw[handle], (*env)->GetMethodID(env, gDrawCls, "testFocused", "()I"));
+}
+void ux_and_test_press_meta(int handle, int code, int meta) {
+    JNIEnv *env = envNow();
+    if (handle < 0 || handle >= UXA_MAXW || !gAccDraw[handle]) return;
+    (*env)->CallVoidMethod(env, gAccDraw[handle], (*env)->GetMethodID(env, gDrawCls, "testPressMeta", "(II)V"), (jint)code, (jint)meta);
+    check(env, "test_press_meta");
 }
 void ux_and_test_press(int handle, int code) {
     JNIEnv *env = envNow();

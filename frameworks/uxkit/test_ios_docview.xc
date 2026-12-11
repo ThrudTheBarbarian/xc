@@ -14,6 +14,9 @@ extern i32 ux_ios_test_textview_editable(i32 handle, i32 node);
 extern void ux_ios_test_textview_key(i32 handle, i32 node, i32 code);
 extern void ux_ios_test_press(i32 handle, i32 code);
 extern i32 ux_ios_test_keyboard_holder(i32 handle);
+extern void ux_ios_test_textview_type(i32 handle, i32 node, u8* text);
+extern i32 ux_ios_test_textview_undo_manager(i32 handle, i32 node, i32 redo);
+extern void ux_ios_test_press_command(i32 handle, i32 code, u8* chars, i32 shift);
 extern void ux_ios_set_entry(pointer fn);
 extern void ux_ios_shell_run(void);
 extern void ux_ios_quit(i32 rc);
@@ -117,6 +120,8 @@ void caret(void)
     UXTextView* k0 = (UXTextView*)dv.viewOfBlock((u32)0);
     UXTextView* k2 = (UXTextView*)dv.viewOfBlock((u32)2);
     i32 h = win.handle;
+    UXDocPart* u1 = dv.doc().blockAt((u32)1).part;
+    UXView* u1view = u1.view;
     ck(k0.isNative() && ux_ios_test_textview_editable(h, (i32)k0.index) == (i32)3, "composing, the text is a UITextView, editable");
     k0.focusAt(true);
     ux_ios_test_textview_key(h, (i32)k0.index, (i32)$52); // up
@@ -143,6 +148,26 @@ void caret(void)
     UXTextView* kj = (UXTextView*)dv.viewOfBlock((u32)0);
     ck(kd.count() == (u32)1 && kd.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,\nAlice")), "...and a real Backspace again removes it, the text either side joined");
     ck(win.firstResponder == (UXResponder*)kj && kj.selectedRange().loc == (i32)7, "...with the caret where the two met");
+    // undo: the document's one history, through the text view's undo manager as UIKit sends it
+    ck(ux_ios_test_textview_undo_manager(h, (i32)kj.index, (i32)0) == (i32)1, "Undo (the text view's undo manager: Command-Z, a shake, a swipe) is enabled and taken");
+    win.displayAll();
+    UXDoc* ud = dv.doc();
+    ck(ud.count() == (u32)3 && ud.blockAt((u32)1).part == u1 && dv.viewOfBlock((u32)1) == u1view, "...the removed part comes back: the same part, its live view");
+    ck(ud.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,")) && ud.blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice")),
+       "...and the text either side as it was");
+    UXTextView* u2 = (UXTextView*)dv.viewOfBlock((u32)2);
+    u2.focusAt(true);
+    ux_ios_test_textview_type(h, (i32)u2.index, (u8*)" Smith");
+    ck(u2.text().equals(String.withCString((u8*)"Alice Smith")), "typing goes in");
+    ck(ux_ios_test_textview_undo_manager(h, (i32)u2.index, (i32)0) == (i32)1 && u2.text().equals(String.withCString((u8*)"Alice")), "Undo takes the typing back");
+    ck(ux_ios_test_textview_undo_manager(h, (i32)u2.index, (i32)1) == (i32)1 && u2.text().equals(String.withCString((u8*)"Alice Smith")), "Redo puts it back");
+    dv.goTo((i32)1, false);
+    ck(dv.selectedPart == (i32)1 && ux_ios_test_keyboard_holder(h) == (i32)2, "a part selected, the drawn content has the keyboard");
+    ux_ios_test_press_command(h, (i32)$1D, (u8*)"z", (i32)0);
+    ck(u2.text().equals(String.withCString((u8*)"Alice")), "Command-Z on the selected part undoes too (the typing)");
+    dv.goTo((i32)1, false);
+    ux_ios_test_press_command(h, (i32)$1D, (u8*)"z", (i32)1);
+    ck(u2.text().equals(String.withCString((u8*)"Alice Smith")), "...and Shift-Command-Z redoes");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (iOS)\n" : "FAIL: %d check(s)\n", gFails);
     ux_ios_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
     }
