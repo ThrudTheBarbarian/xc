@@ -103,6 +103,10 @@ class NoteKind : Object<UXPartKind>
         {
         return (i32)90;
         }
+    u8* partVersion(void)
+        {
+        return (u8*)"1.2";
+        }
     }
 
 void main(void)
@@ -132,7 +136,7 @@ void main(void)
 
     String* out = d.toHTML();
     Stdio.printf("  (written: %s)\n", out.cString());
-    ck(has(out.cString(), (u8*)"<img src=\"cid:q4.pic@x\" width=\"480\" height=\"240\" alt=\"Q4 &amp; more\" data-e3-part=\"cid:q4@x\" data-e3-type=\"application/vnd.e3.cells\">"),
+    ck(has(out.cString(), (u8*)"<img src=\"cid:q4.pic@x\" width=\"480\" height=\"240\" alt=\"Q4 &amp; more\" data-e3-part=\"cid:q4@x\" data-e3-type=\"application/vnd.e3.cells; version=1.0\">"),
        "written back: the part is an image any mail app shows, with its content id and type");
     ck(has(out.cString(), (u8*)"<img src=\"cid:logo@x\""), "...and the plain image as itself");
     UXDoc* again = UXDoc.fromHTML(out.cString(), (UXHTMLViewDelegate*)store);
@@ -159,5 +163,42 @@ void main(void)
     UXImage* pic = np.preview != (Data*)0 ? UXPng.decode(np.preview.bytes(), (i32)np.preview.length()) : (UXImage*)0;
     ck(pic != (UXImage*)0 && pic.w == (i32)4 && pic.px[0] == (u32)$FF3366CC, "before sending: the part's picture from its live view");
     ck(has(d.plainText().cString(), (u8*)"edited words") && has(d.toHTML().cString(), np.cid.cString()), "...and its source as the editor has it");
+    // versions
+    ck(UXParts.baseType((u8*)" Application/vnd.e3.note ; version=1.3").equals(String.withCString((u8*)"application/vnd.e3.note"))
+       && UXParts.param((u8*)"application/vnd.e3.note; version=\"1.3\"", (u8*)"version").equals(String.withCString((u8*)"1.3")),
+       "versions: a type's base and its version parameter (quoted or not)");
+    ck(UXParts.kindFor((u8*)"application/vnd.e3.note; version=7.1") != (UXPartKind*)0, "a kind is found by its base type, whatever the version");
+    ck(np.version.equals(String.withCString((u8*)"1.2")) && has(d.toHTML().cString(), (u8*)"data-e3-type=\"application/vnd.e3.note; version=1.2\""),
+       "a new part has its kind's version, written in its type");
+    u8* vh = (u8*)"<img src=\"cid:a.p@x\" data-e3-part=\"cid:a@x\" data-e3-type=\"application/vnd.e3.note; version=1.3\">"
+                   "<img src=\"cid:b.p@x\" data-e3-part=\"cid:b@x\" data-e3-type=\"application/vnd.e3.note; version=1.0\">"
+                   "<img src=\"cid:c.p@x\" data-e3-part=\"cid:c@x\" data-e3-type=\"application/vnd.e3.note; version=2.0\">"
+                   "<img src=\"cid:d.p@x\" data-e3-part=\"cid:d@x\" data-e3-type=\"application/vnd.e3.note\">";
+    UXDoc* vd = UXDoc.fromHTML(vh, (UXHTMLViewDelegate*)store);
+    vd.makeViews(true);
+    UXDocPart* va = vd.blockAt((u32)0).part;
+    UXDocPart* vb = vd.blockAt((u32)1).part;
+    UXDocPart* vc = vd.blockAt((u32)2).part;
+    UXDocPart* vdd = vd.blockAt((u32)3).part;
+    ck(va.type.equals(String.withCString((u8*)"application/vnd.e3.note")) && va.version.equals(String.withCString((u8*)"1.3")) && vdd.version.equals(String.withCString((u8*)"1.0")),
+       "read: the base type and the version (none written: 1.0)");
+    ck(va.readable() && vb.readable() && !vc.readable(), "the kind (1.2) reads 1.3 and 1.0, the same major, not 2.0");
+    ck(va.view != (UXView*)0 && vc.view == (UXView*)0, "...so a view is made of the 1.3 part, never of the 2.0 one");
+    String* vo = vd.toHTML();
+    Stdio.printf("  (written: %s)\n", vo.cString());
+    ck(has(vo.cString(), (u8*)"version=1.3") && has(vo.cString(), (u8*)"cid:b@x\" data-e3-type=\"application/vnd.e3.note; version=1.2"),
+       "written: a newer minor keeps its version, an older one is raised to the kind's");
+    ck(has(vo.cString(), (u8*)"version=2.0"), "...and the part it cannot read keeps its own");
+    Array<UXDocMimePart>* vm = vd.mimeParts();
+    UXDocMimePart* cm = (UXDocMimePart*)0;
+    for (u32 k = (u32)0; k < vm.count(); k = k + (u32)1)
+        {
+        if (((UXDocMimePart*)vm.get(k)).cid.equals(String.withCString((u8*)"c@x")))
+            {
+            cm = (UXDocMimePart*)vm.get(k);
+            }
+        }
+    ck(cm != (UXDocMimePart*)0 && cm.type.equals(String.withCString((u8*)"application/vnd.e3.note; version=2.0")) && cm.bytes == vc.source,
+       "its MIME part: the same versioned type, and the source as it came");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts\n" : "FAIL: %d check(s)\n", gFails);
     }

@@ -30,12 +30,18 @@ protocol UXDocViewDelegate
     {
     optional void docDidChange(UXDocView* v);
     optional void docHeightDidChange(UXDocView* v, i32 height);
+    // The line under a part this app has a kind for but cannot read (a newer major version): shown as
+    // its picture, with these words under it; without it, "Made with a newer version".
+    optional u8* docUnreadablePartNote(UXDocView* v, UXDocPart* p);
     }
+
+#define UX_DOC_NOTE_H 20 // the line under a part shown as its picture because it cannot be read
 
 // A picture, drawn to fit its box keeping its aspect (an image block, or a part shown as its picture).
 class UXDocPicture : UXView
     {
     UXImage* image;
+    u8* note; // a line under the picture (a part this app cannot read), or 0
     void drawRect(UXGraphics* g, UXRect d)
         {
         if (image == (UXImage*)0 || image.w <= (i32)0 || image.h <= (i32)0)
@@ -44,6 +50,11 @@ class UXDocPicture : UXView
             return;
             }
         UXRect b = self.bounds();
+        if (note != (u8*)0)
+            {
+            g.drawTextRGBA(note, b.x, (i16)((i32)b.y + (i32)b.h - (i32)UX_DOC_NOTE_H + (i32)4), (i32)110, (i32)110, (i32)110, (i32)255, (i32)12);
+            b = UXGeom.make(b.x, b.y, b.w, (i16)((i32)b.h - (i32)UX_DOC_NOTE_H));
+            }
         i32 w = (i32)b.w;
         i32 h = image.h * w / image.w;
         if (h > (i32)b.h)
@@ -137,6 +148,10 @@ class UXDocView : UXView<UXTextViewDelegate>
             {
             UXDocPicture* pic = new UXDocPicture();
             pic.image = UXDocPicture.decode(b.kind == (i32)UX_DOC_PART ? b.part.preview : b.part.source, b.part.type);
+            if (b.kind == (i32)UX_DOC_PART && b.part.kind() != (UXPartKind*)0 && !b.part.readable())
+                {
+                pic.note = self.unreadableNote(b.part); // a kind here, but not for this version
+                }
             v = pic;
             }
         if (at >= blockViews.count())
@@ -148,6 +163,22 @@ class UXDocView : UXView<UXTextViewDelegate>
             blockViews.insert(at, v);
             }
         self.addSubview(v, f);
+        }
+    u8* unreadableNote(UXDocPart* p)
+        {
+        if (delegate != (UXDocViewDelegate*)0)
+            {
+            callback f u8*(UXDocView* v, UXDocPart* part) = &delegate.docUnreadablePartNote;
+            if (f)
+                {
+                u8* w = f(self, p);
+                if (w != (u8*)0)
+                    {
+                    return w;
+                    }
+                }
+            }
+        return (u8*)"Made with a newer version";
         }
     // The document, its text blocks as their views hold them now.
     UXDoc* doc(void)
@@ -212,6 +243,11 @@ class UXDocView : UXView<UXTextViewDelegate>
                     }
                 bw = pw;
                 bh = ph;
+                UXDocPicture* np = (UXDocPicture* ?)v;
+                if (np != (UXDocPicture*)0 && np.note != (u8*)0)
+                    {
+                    bh = bh + (i32)UX_DOC_NOTE_H;
+                    }
                 }
             v.setFrame(UXGeom.make((i16)0, (i16)y, (i16)bw, (i16)bh));
             y = y + bh + (i32)UX_DOC_GAP;

@@ -113,6 +113,10 @@ class Hears : Object<UXDocViewDelegate>
     {
     i32 changes;
     i32 heights;
+    u8* docUnreadablePartNote(UXDocView* v, UXDocPart* p)
+        {
+        return (u8*)"Made with a newer e3mail";
+        }
     void docDidChange(UXDocView* v)
         {
         changes = changes + (i32)1;
@@ -284,5 +288,15 @@ void main(void)
     UXTextView* kj = (UXTextView*)dv.viewOfBlock((u32)0);
     ck(kd.count() == (u32)1 && kd.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,\nAlice")), "...and Backspace again removes it, the text either side joined");
     ck(win.firstResponder == (UXResponder*)kj && kj.selectedRange().loc == (i32)7, "...with the caret where the two met");
+    // a part of a version the kind cannot read: its picture, the app's note under it, no view of it
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>From the future:</p><img src=\"cid:u1.pic@x\" width=\"200\" height=\"100\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note; version=2.0\">",
+                             (UXHTMLViewDelegate*)new Store()), false);
+    win.tree.finalise();
+    win.displayAll();
+    UXDocPicture* fut = (UXDocPicture* ?)dv.viewOfBlock((u32)1);
+    ck(fut != (UXDocPicture*)0 && fut.image != (UXImage*)0 && dv.doc().blockAt((u32)1).part.view == (UXView*)0,
+       "a part of a newer major version: shown as its picture, no view made of it");
+    ck(fut != (UXDocPicture*)0 && fut.note != (u8*)0 && has(fut.note, (u8*)"newer e3mail") && (i32)fut.frame().h == (i32)100 + (i32)UX_DOC_NOTE_H,
+       "...with the app's line under it, its box taller by the line");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

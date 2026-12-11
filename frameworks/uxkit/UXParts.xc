@@ -18,6 +18,14 @@
 //     d.preparePreviews();                                          // before sending: each part's picture
 //     String* out = d.toHTML();  Array<UXDocMimePart>* ps = d.mimeParts();  String* plain = d.plainText();
 //
+// Every part type carries a version, "major.minor", as a parameter of its type:
+// data-e3-type="application/vnd.e3.sheet; version=1.2", and the same Content-Type on its source part.
+// A minor version only adds things (a reader ignores what it does not know, and keeps it when it edits);
+// a major version is a new format.  A kind says the version it writes (partVersion) and whether it
+// reads a version (partReads; by default, the same major).  A part its kind cannot read is shown as its
+// picture and never made a view of; its source goes out as it came.  Written back, a part keeps its
+// version, raised to its kind's when the kind has it in hand (same major, a higher minor).
+//
 // A part's source is whatever its kind keeps (a fence's text, a spreadsheet's file); UXKit only carries
 // it.  The provider answers cid: references the same way an HTML view's does (UXHTMLViewDelegate).
 #import "UXHTMLView.xc"
@@ -44,6 +52,10 @@ protocol UXPartKind
     optional String* partText(Data* source);
     // The size a new part takes at a given width; without it, the width by two thirds of it.
     optional i32 partHeight(Data* source, i32 width);
+    // The version this kind writes, "major.minor"; without it, "1.0".
+    optional u8* partVersion(void);
+    // Whether this kind reads a part of version v; without it, when v's major is partVersion's.
+    optional bool partReads(u8* v);
     }
 
 Array<Object>* gUXPartKinds = (Array<Object>*)0;
@@ -65,16 +77,122 @@ class UXParts
             {
             return (UXPartKind*)0;
             }
-        String* want = String.withCString(type);
+        String* want = UXParts.baseType(type); // its parameters (a version) are not part of the match
         for (u32 i = (u32)0; i < gUXPartKinds.count(); i = i + (u32)1)
             {
             UXPartKind* k = (UXPartKind* ?)gUXPartKinds.get(i);
-            if (k != (UXPartKind*)0 && String.withCString(k.partType()).equals(want))
+            if (k != (UXPartKind*)0 && UXParts.baseType(k.partType()).equals(want))
                 {
                 return k;
                 }
             }
         return (UXPartKind*)0;
+        }
+    // "application/vnd.e3.sheet; version=1.2" -> "application/vnd.e3.sheet" (lower case, trimmed)
+    static String* baseType(u8* t)
+        {
+        i32 n = (i32)0;
+        while (t[n] != (u8)0 && t[n] != (u8)59)
+            {
+            n = n + (i32)1;
+            }
+        while (n > (i32)0 && (t[n - (i32)1] == (u8)32 || t[n - (i32)1] == (u8)9))
+            {
+            n = n - (i32)1;
+            }
+        i32 s = (i32)0;
+        while (s < n && (t[s] == (u8)32 || t[s] == (u8)9))
+            {
+            s = s + (i32)1;
+            }
+        u8* b = (u8*)malloc((u32)(n - s + (i32)1));
+        for (i32 k = s; k < n; k = k + (i32)1)
+            {
+            b[k - s] = t[k] >= (u8)65 && t[k] <= (u8)90 ? t[k] + (u8)32 : t[k];
+            }
+        b[n - s] = (u8)0;
+        String* r = String.withCString(b);
+        free((pointer)b);
+        return r;
+        }
+    // A parameter's value in a type ("version" in "...; version=1.2"), unquoted, or nil.
+    static String* param(u8* t, u8* name)
+        {
+        i32 nl = UXHTMLText.len(name);
+        i32 i = (i32)0;
+        while (t[i] != (u8)0)
+            {
+            if (t[i] == (u8)59)
+                {
+                i32 k = i + (i32)1;
+                while (t[k] == (u8)32 || t[k] == (u8)9)
+                    {
+                    k = k + (i32)1;
+                    }
+                i32 m = (i32)0;
+                while (m < nl && (t[k + m] == name[m] || (t[k + m] >= (u8)65 && t[k + m] <= (u8)90 && t[k + m] + (u8)32 == name[m])))
+                    {
+                    m = m + (i32)1;
+                    }
+                if (m == nl && t[k + m] == (u8)61)
+                    {
+                    i32 v = k + m + (i32)1;
+                    bool q = t[v] == (u8)34;
+                    if (q)
+                        {
+                        v = v + (i32)1;
+                        }
+                    i32 e = v;
+                    while (t[e] != (u8)0 && t[e] != (u8)59 && (q ? t[e] != (u8)34 : t[e] != (u8)32))
+                        {
+                        e = e + (i32)1;
+                        }
+                    return String.withBytes(t + v, (u32)(e - v));
+                    }
+                }
+            i = i + (i32)1;
+            }
+        return (String*)0;
+        }
+    // "1.2" -> 1 and 2 (a missing minor is 0)
+    static i32 major(u8* v)
+        {
+        i32 n = (i32)0;
+        for (i32 k = (i32)0; v[k] >= (u8)48 && v[k] <= (u8)57; k = k + (i32)1)
+            {
+            n = n * (i32)10 + (i32)(v[k] - (u8)48);
+            }
+        return n;
+        }
+    static i32 minor(u8* v)
+        {
+        i32 k = (i32)0;
+        while (v[k] != (u8)0 && v[k] != (u8)46)
+            {
+            k = k + (i32)1;
+            }
+        if (v[k] != (u8)46)
+            {
+            return (i32)0;
+            }
+        return UXParts.major(v + k + (i32)1);
+        }
+    // The version a kind writes ("1.0" when it does not say).
+    static String* versionOf(UXPartKind* k)
+        {
+        callback f u8*(void) = &k.partVersion;
+        u8* v = f ? f() : (u8*)0;
+        return String.withCString(v != (u8*)0 ? v : (u8*)"1.0");
+        }
+    // Whether a kind reads version v: its partReads, else the same major as the version it writes.
+    static bool kindReads(UXPartKind* k, u8* v)
+        {
+        callback f bool(u8* ver) = &k.partReads;
+        if (f)
+            {
+            return f(v);
+            }
+        return UXParts.major(v) == UXParts.major(UXParts.versionOf(k).cString());
         }
     static u32 count(void)
         {
@@ -91,7 +209,8 @@ class UXParts
 class UXDocPart : Object
     {
     String* cid;     // "p1.3f2a@e3" (no "cid:")
-    String* type;    // "application/vnd.e3.cells"
+    String* type;    // "application/vnd.e3.cells" (its base type: no parameters)
+    String* version; // "1.2": what it was sent as, or its kind's for a new part
     String* name;    // the alt text: the kind's name, or what the message said
     Data* source;
     Data* preview;   // PNG
@@ -124,6 +243,38 @@ class UXDocPart : Object
     UXPartKind* kind(void)
         {
         return UXParts.kindFor(type.cString());
+        }
+    // Whether a kind here reads it (so a view may be made of it).
+    bool readable(void)
+        {
+        UXPartKind* k = self.kind();
+        return k != (UXPartKind*)0 && UXParts.kindReads(k, self.versionText());
+        }
+    u8* versionText(void)
+        {
+        return version != (String*)0 ? version.cString() : (u8*)"1.0";
+        }
+    // The version it is written as: its own, raised to its kind's when the kind has it in hand (it read
+    // it, the same major, a higher minor).
+    String* writtenVersion(void)
+        {
+        UXPartKind* k = self.kind();
+        String* v = String.withCString(self.versionText());
+        if (k == (UXPartKind*)0 || view == (UXView*)0 || !self.readable())
+            {
+            return v;
+            }
+        String* kv = UXParts.versionOf(k);
+        if (UXParts.major(kv.cString()) == UXParts.major(v.cString()) && UXParts.minor(kv.cString()) > UXParts.minor(v.cString()))
+            {
+            return kv;
+            }
+        return v;
+        }
+    // Its type as written, with its version: "application/vnd.e3.sheet; version=1.2".
+    String* fullType(void)
+        {
+        return String.withFormat("%s; version=%s", type.cString(), self.writtenVersion().cString());
         }
     // the source as it is now: an editor's, else the one it came with
     Data* currentSource(void)
@@ -212,7 +363,8 @@ class UXDoc : Object
             }
         UXDocPart* p = new UXDocPart();
         p.cid = self.newCid();
-        p.type = String.withCString(type);
+        p.type = UXParts.baseType(type);
+        p.version = UXParts.versionOf(k);
         p.name = String.withCString(k.partName());
         callback ns Data*(void) = &k.newPartSource;
         p.source = ns ? ns() : Data.withCapacity((u32)0);
@@ -291,7 +443,9 @@ class UXDoc : Object
                         b.kind = (i32)UX_DOC_PART;
                         p.cid = String.withCString(part.cString() + (i32)4);
                         String* t = UXDoc.attr(html, i, e, (u8*)"data-e3-type");
-                        p.type = t != (String*)0 ? t : String.withCString((u8*)"application/octet-stream");
+                        p.type = UXParts.baseType(t != (String*)0 ? t.cString() : (u8*)"application/octet-stream");
+                        String* ver = t != (String*)0 ? UXParts.param(t.cString(), (u8*)"version") : (String*)0;
+                        p.version = ver != (String*)0 ? ver : String.withCString((u8*)"1.0");
                         UXHTMLResource* s = UXDoc.ask(provider, part.cString());
                         p.source = s != (UXHTMLResource*)0 ? s.bytes : Data.withCapacity((u32)0);
                         p.preview = pic != (UXHTMLResource*)0 ? pic.bytes : (Data*)0;
@@ -566,7 +720,7 @@ class UXDoc : Object
                 o.add((u8*)" data-e3-part=\"cid:");
                 UXDoc.escapeInto(o, p.cid.cString());
                 o.add((u8*)"\" data-e3-type=\"");
-                UXDoc.escapeInto(o, p.type.cString());
+                UXDoc.escapeInto(o, p.fullType().cString());
                 o.add((u8*)"\"");
                 }
             o.add((u8*)"></div>");
@@ -582,7 +736,7 @@ class UXDoc : Object
             UXDocBlock* b = self.blockAt(i);
             if (b.kind == (i32)UX_DOC_PART)
                 {
-                out.add(UXDocMimePart.make(b.part.cid, b.part.type, b.part.currentSource()));
+                out.add(UXDocMimePart.make(b.part.cid, b.part.fullType(), b.part.currentSource()));
                 if (b.part.preview != (Data*)0)
                     {
                     out.add(UXDocMimePart.make(b.part.previewCid(), String.withCString((u8*)"image/png"), b.part.preview));
@@ -704,7 +858,7 @@ class UXDoc : Object
                 continue;
                 }
             UXPartKind* k = b.part.kind();
-            if (k != (UXPartKind*)0)
+            if (k != (UXPartKind*)0 && b.part.readable()) // never a view of a source it cannot read
                 {
                 b.part.view = k.makePartView(b.part.source, editable);
                 }
