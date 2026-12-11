@@ -86,12 +86,12 @@ if ! run XC_PAR=gpu $strict XC_PAR_REPORT=1 || ! cmp -s "$WORK/out" "$EXP"; then
     fail=1
 fi
 # The products of few rows (at most 8) run as the skinny kernel where the
-# GPU's kind has one (#927): two of the blocks here on Metal and on CUDA (its
-# row form, for B contiguous along k, takes both), one of the tensor products
-# below on Metal; the rest as tiles.
+# GPU's kind has one (#927): two of the blocks here on Metal, CUDA and Vulkan
+# (the row form, for B contiguous along k, takes both), one of the tensor
+# products below on Metal; the rest as tiles.
 skwant=0
 [ -z "$REMOTE" ] && [ "$PLAT" = osx ] && skwant=2
-[ -n "$REMOTE" ] && [ "${GPU:-cuda}" = cuda ] && skwant=2
+[ -n "$REMOTE" ] && skwant=2
 tiles=$(grep -c 'a matrix product, run as tiles' "$WORK/err")
 skinny=$(grep -c 'a matrix product of few rows, run skinny' "$WORK/err")
 if [ "$tiles" -ne $((want - skwant)) ] || [ "$skinny" -ne "$skwant" ]; then
