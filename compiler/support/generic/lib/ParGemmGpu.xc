@@ -79,6 +79,7 @@ class ParMMDesc : Object
     bool _skTried;
     u8* _skKernel;
     u32 _sgx;
+    bool _skRow;        // the skinny run's row form: B's k stride is 1
 
     void init(void)
         {
@@ -920,7 +921,11 @@ class ParGemmGpu
         // (kernel decides): a workgroup of 256 output columns.
         d._sk = r1 - r0 <= (i64)PAR_SKINNY_ROWS;
         d._skUsed = false;
-        d._sgx = (u32)((w + (i64)PAR_SKINNY_COLS - (i64)1) / (i64)PAR_SKINNY_COLS);
+        // B contiguous along k (decode's weight, [n, k] row-major): the
+        // kernel's row form, a thread a column, so 256 columns a workgroup.
+        d._skRow = v[7] == (i64)1;
+        i64 cols = d._skRow ? (i64)256 : (i64)PAR_SKINNY_COLS;
+        d._sgx = (u32)((w + cols - (i64)1) / cols);
         return d._gx <= (u32)65535 && d._gy <= (u32)65535;
         }
 
@@ -1002,8 +1007,8 @@ class ParGemmGpu
         if (d._skUsed)
             {
             if (ParDevice.reporting())
-                Log.info("par: %s: a matrix product of few rows, run skinny (%u workgroups of %u columns)",
-                         proto.parName(), d._gx, (u32)PAR_SKINNY_COLS);
+                Log.info("par: %s: a matrix product of few rows, run skinny (%u workgroups of %u columns%s)",
+                         proto.parName(), d._gx, d._skRow ? (u32)256 : (u32)PAR_SKINNY_COLS, d._skRow ? ", by rows of B" : "");
             return;
             }
         if (ParDevice.reporting())
@@ -1178,6 +1183,7 @@ class ParGemmGpu
         s.appendFormat("    const uint r0 = uint(span[0] / long(W));\n    const uint rows = uint(span[1] / long(W)) - r0;\n"
                        "    const uint cb = grp.x * %uu;\n    const uint x = cb + tid;\n", CB);
         u8* wid = d._bt == (u32)1 ? "as_type<float>(uint(B[%s]) << 16)" : d._bt == (u32)2 ? "float(B[%s])" : "B[%s]";
+        ParGemmGpu.mslSkinnyRows(s, d, wid);
         for (u32 y = (u32)0; y < R; y = y + (u32)1)
             s.appendFormat("    float c%u = 0.0f;\n", y);
         s.appendFormat("    for (uint k0 = 0; k0 < K; k0 += %uu) {\n", KT);
@@ -1210,6 +1216,73 @@ class ParGemmGpu
             s.appendFormat("        if (%uu < rows) C[oC + (r0 + %uu) * yC + x * xC] = c%u;\n", y, y, y);
         s.appendCString("    }\n}\n");
         return s;
+        }
+
+    // The skinny kernel's row form, for B contiguous along k (kB 1: decode's
+    // weight, [n, k] row-major), where staging would load a few bytes a
+    // column: each of the group's 256 threads owns a column and reads its
+    // row of B itself, four elements a load (packed: element alignment is
+    // enough), with each row of A it needs four at a time too, A's rows
+    // shared by every thread through the cache. One loop for one row (decode
+    // proper), one for up to PAR_SKINNY_ROWS, where a row past `rows` reads
+    // the last real row and is not stored. Each element is the same k-ordered
+    // chain from +0.0 as the staged form's. fits() sized the grid for it,
+    // and refused a product whose element offsets reach 2^31, so the uint
+    // indices here cannot wrap.
+    static void mslSkinnyRows(String* s, ParMMDesc* d, u8* wid)
+        {
+        u32 R = (u32)PAR_SKINNY_ROWS;
+        u8* pk = d._bt == (u32)1 ? "packed_ushort4" : d._bt == (u32)2 ? "packed_half4" : "packed_float4";
+        u8* w4 = d._bt == (u32)1 ? "float4(as_type<float>(uint(q.x) << 16), as_type<float>(uint(q.y) << 16), as_type<float>(uint(q.z) << 16), as_type<float>(uint(q.w) << 16))"
+                 : d._bt == (u32)2 ? "float4(q)" : "float4(q)";
+        s.appendCString("    if (kB == 1u) {\n"
+                        "        const uint x = grp.x * 256u + tid;\n"
+                        "        if (x >= W) return;\n"
+                        "        const uint bx = oB + x * xB;\n"
+                        "        const uint K4 = kA == 1u ? K & ~3u : 0u;\n");
+        // One row.
+        s.appendCString("        if (rows == 1u) {\n"
+                        "            const uint a0 = oA + r0 * yA;\n"
+                        "            float c = 0.0f;\n"
+                        "            uint k = 0;\n"
+                        "            for (; k < K4; k += 4u) {\n");
+        s.appendFormat("                %s q = *(device const %s*)(B + bx + k);\n"
+                       "                float4 b = %s;\n"
+                       "                float4 a = float4(*(device const packed_float4*)(A + a0 + k));\n", pk, pk, w4);
+        if (d._fast)
+            s.appendCString("                c = fma(a.x, b.x, c); c = fma(a.y, b.y, c); c = fma(a.z, b.z, c); c = fma(a.w, b.w, c);\n");
+        else
+            s.appendCString("                { float p = a.x * b.x; c = c + p; } { float p = a.y * b.y; c = c + p; }\n"
+                            "                { float p = a.z * b.z; c = c + p; } { float p = a.w * b.w; c = c + p; }\n");
+        s.appendFormat("            }\n            for (; k < K; k++) {\n"
+                       "                float b = %@;\n                float a = A[a0 + k * kA];\n", String.withFormat(wid, "bx + k"));
+        s.appendCString(d._fast ? "                c = fma(a, b, c);\n" : "                float p = a * b; c = c + p;\n");
+        s.appendCString("            }\n            C[oC + r0 * yC + x * xC] = c;\n            return;\n        }\n");
+        // Up to R rows.
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            s.appendFormat("        const uint a%u = oA + (r0 + min(%uu, rows - 1u)) * yA;\n        float c%u = 0.0f;\n", y, y, y);
+        s.appendFormat("        uint k = 0;\n        for (; k < K4; k += 4u) {\n"
+                       "            %s q = *(device const %s*)(B + bx + k);\n            float4 b = %s;\n", pk, pk, w4);
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            {
+            s.appendFormat("            { float4 a = float4(*(device const packed_float4*)(A + a%u + k));\n", y);
+            if (d._fast)
+                s.appendFormat("              c%u = fma(a.x, b.x, c%u); c%u = fma(a.y, b.y, c%u); c%u = fma(a.z, b.z, c%u); c%u = fma(a.w, b.w, c%u); }\n",
+                               y, y, y, y, y, y, y, y);
+            else
+                s.appendFormat("              { float p = a.x * b.x; c%u = c%u + p; } { float p = a.y * b.y; c%u = c%u + p; }\n"
+                               "              { float p = a.z * b.z; c%u = c%u + p; } { float p = a.w * b.w; c%u = c%u + p; } }\n",
+                               y, y, y, y, y, y, y, y);
+            }
+        s.appendFormat("        }\n        for (; k < K; k++) {\n            float b = %@;\n", String.withFormat(wid, "bx + k"));
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            s.appendFormat(d._fast ? "            c%u = fma(A[a%u + k * kA], b, c%u);\n"
+                                   : "            { float p = A[a%u + k * kA] * b; c%u = c%u + p; }\n",
+                           y, y, y);
+        s.appendCString("        }\n");
+        for (u32 y = (u32)0; y < R; y = y + (u32)1)
+            s.appendFormat("        if (%uu < rows) C[oC + (r0 + %uu) * yC + x * xC] = c%u;\n", y, y, y);
+        s.appendCString("        return;\n    }\n");
         }
 
     // ---- PTX -------------------------------------------------------------
