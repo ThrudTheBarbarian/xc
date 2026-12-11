@@ -34,6 +34,10 @@
 #import "UXPngEncode.xc"
 
 // What a kind of part is: its MIME type, its name, and how to make its view from its source.
+//
+// The u8* a kind returns (partType, partName, partVersion) must outlive the call: a literal, or a
+// String the kind keeps in a field.  The cString() of a String made in the method is freed with it
+// when the method returns, and the caller is left holding a dangling pointer.
 protocol UXPartKind
     {
     // "application/vnd.e3.cells"
