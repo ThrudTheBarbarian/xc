@@ -35,9 +35,6 @@ void finish(void)
     UXTextView* tv = gTv;
     i32 h = gWin.handle;
     i32 n = (i32)tv.index;
-    i32 narrow = tv.contentHeight();
-    Stdio.printf("  (wrapped: wide %d, narrow %d)\n", gWide, narrow);
-    ck(narrow > gWide, "narrower, the text wraps to more lines and grows taller");
 
     tv.setText(String.withCString((u8*)"Read me."));
     tv.setEditable(false);
@@ -58,9 +55,14 @@ void finish(void)
     Stdio.printf(gFails == (i32)0 ? "PASS: a text view in a document (iOS)\n" : "FAIL: %d check(s)\n", gFails);
     ux_ios_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
     }
+// narrower, measured straight after setFrame: no display pass or run-loop turn has given the
+// UITextView its new width yet, so the height must be the one at the width asked for
 void narrowed(void)
     {
     gTv.setFrame(UXGeom.make((i16)10, (i16)40, (i16)120, (i16)300));
+    i32 narrow = gTv.contentHeight();
+    Stdio.printf("  (wrapped: wide %d, narrow %d, straight after setFrame)\n", gWide, narrow);
+    ck(narrow > gWide * (i32)3 / (i32)2, "narrower, measured straight after setFrame: the text wraps to more lines and grows taller");
     gWin.displayAll();
     ux_ios_test_call_later((pointer)&finish, (i32)300);
     }
