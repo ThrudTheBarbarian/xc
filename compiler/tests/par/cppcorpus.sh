@@ -3,7 +3,10 @@
 # the language broadly (templates, multiple and virtual inheritance, lambdas,
 # the containers, RAII and moves, operator overloading, exceptions, numeric
 # kernels, struct layout, iterators, globals, strings, the parallel
-# algorithms), each with loops for xcc to take. Each is built by clang++ -O2
+# algorithms; ranges and concepts, coroutines, threads and atomics,
+# iostreams, RTTI through virtual bases, __int128 and bitfields, std::format
+# and smaller library pieces), most with loops for xcc to take. Each is
+# built by clang++ -O2
 # alone and by xcc, plain and with --par-style=auto (run on the CPU and the
 # GPU); every xcc build must give clang++'s output. macOS (libc++) and Linux
 # (libstdc++). Skipped where there is no clang++. Self-hosted compiler only.
