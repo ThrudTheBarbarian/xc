@@ -69,6 +69,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// The target keeps arrays of instances in the class-array arena, so
 /// `&arr[i]` can be held (#636 3b).
 @property(nonatomic) BOOL classArrayPointers;
+/// The unit takes `&arr[i]` of a heap array of instances anywhere (#636): a
+/// target whose arena costs its retain and release makes one only then.
+@property(nonatomic) BOOL takesClassElemAddr;
 // How C passes a _Float16 or __bf16 on the target (XTTarget.cPackCarrier):
 // "F32", "U32", or "" where its C has neither type.
 @property(nonatomic, copy) NSString* cPackCarrier;

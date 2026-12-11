@@ -2589,6 +2589,7 @@ static const NSUInteger kArm9VaForwardWords = 16;
             NSUInteger n = sArcLabel++;
             [self loadOperand:ops[0] into:@"r0" slot:slot out:out];
             [out appendFormat:@"\tcmp\tr0, #0x10000\n\tblo\t.L_arc_%lu\n", (unsigned long)n];
+            [self arenaTestDone:n label:(sArm9ClassArena ? sArcLabel++ : 0) release:NO out:out];
             // Zero means "already dying" — see the arm64 back end. Retaining
             // an object whose dealloc is running relaunches dealloc (bug 038).
             // A count of exactly 0xC000 forwards to an owner (#636), the
@@ -2640,6 +2641,7 @@ static const NSUInteger kArm9VaForwardWords = 16;
             NSUInteger n = sArcLabel++;
             [self loadOperand:ops[0] into:@"r0" slot:slot out:out];
             [out appendFormat:@"\tcmp\tr0, #0x10000\n\tblo\t.L_arc_%lu\n", (unsigned long)n];
+            [self arenaTestDone:n label:(sArm9ClassArena ? sArcLabel++ : 0) release:YES out:out];
             // A forwarding count (#636): r0 becomes the owner and the test
             // runs again, so the owner is released. As the port.
             [out appendFormat:@".L_arc_%lug:\n\tldrh\tr1, [r0, #-2]\n\tcmp\tr1, #0xC000\n\tldreq\tr1, [r0, #-8]\n\tsubeq\tr0, r0, r1\n\tbeq\t.L_arc_%lug\n",
@@ -3871,6 +3873,12 @@ typedef NS_ENUM(NSUInteger, XTArm9PhiKind) {
                              out:out];
         else // fallthrough safety
             [self emitFrameReturnNativeVa:nativeVa frame:frame out:out];
+        // The block's arena calls (#636), after its terminator. As the port.
+        if (sArm9CaStubs.length)
+            {
+            [out appendString:sArm9CaStubs];
+            [sArm9CaStubs setString:@""];
+            }
         // PIC: flush the literal pool after each block so a `ldr rX, =sym` early
         // in a large (>4 KB) function still reaches its pool. Safe because every
         // block ends in a non-fall-through terminator (`b` or `pop {pc}`), so the
@@ -3979,6 +3987,10 @@ typedef NS_ENUM(NSUInteger, XTArm9PhiKind) {
 // Thread-safe ARC (private:docs/Design/threading.md §4.1) — see the header for why
 // ldrex/strex rather than a critical section.
 static BOOL sArm9ThreadSafeARC = NO;
+// Retain and release test for the class-array arena (#636), and their
+// out-of-line calls, emitted after the block. As the port.
+static BOOL sArm9ClassArena;
+static NSMutableString* sArm9CaStubs;
 static NSInteger sArm9ThreadSafeARCOverride = -1;
 
 + (void)setThreadSafeARCOverride:(NSInteger)mode
@@ -4161,6 +4173,19 @@ static NSInteger sArm9ThreadSafeARCOverride = -1;
     return [out componentsJoinedByString:@"\n"];
     }
 
+// A pointer inside the class-array arena (#636): out of line, the runtime
+// counts the array. As the port's arenaTest.
++ (void)arenaTestDone:(NSUInteger)done label:(NSUInteger)ca release:(BOOL)release out:(NSMutableString*)out
+    {
+    if (!sArm9ClassArena)
+        return;
+    [out appendString:@"\tldr\tr1, =_xtc_ca_rangep\n\tldr\tr1, [r1]\n\tldr\tr2, [r1, #4]\n\tldr\tr1, [r1]\n"
+                       "\tsub\tr1, r0, r1\n\tcmp\tr1, r2\n"];
+    [out appendFormat:@"\tblo\t.L_arc_%lu\n", (unsigned long)ca];
+    [sArm9CaStubs appendFormat:@".L_arc_%lu:\n\tpush\t{r12, lr}\n\tbl\t%@\n\tpop\t{r12, lr}\n\tb\t.L_arc_%lu\n",
+                               (unsigned long)ca, release ? @"_xtc_release_ca" : @"_xtc_retain_ca", (unsigned long)done];
+    }
+
 + (NSString*)assemblyFromModule:(XTIRModule*)mod
     {
     // Atomic reference counts, as x86-64's (the security review, #303): on
@@ -4174,6 +4199,11 @@ static NSInteger sArm9ThreadSafeARCOverride = -1;
                              ? (sArm9ThreadSafeARCOverride != 0)
                              : ([mod referencesSymbolNamed:@"_xt_thread_create"] || !arcHasMain
                                 || [mod referencesSymbolNamed:@"Plugin$load"]);
+    // The class-array arena test (#636): when the program makes arrays of
+    // instances, or the module has no main (a library or an object). The
+    // port's CgCommon.classArena.
+    sArm9ClassArena = !arcHasMain || [mod referencesSymbolNamed:@"_xtc_alloc_classarray"];
+    sArm9CaStubs = [NSMutableString string];
     NSMutableString* out = [NSMutableString string];
     BOOL needsItable = NO;
     for (XTIRFunction* f in mod.functions)

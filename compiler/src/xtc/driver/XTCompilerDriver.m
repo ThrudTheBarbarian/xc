@@ -2378,7 +2378,8 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     // classArrayPointersOf.
     {
     XTTarget* cr = [_options effectiveTarget];
-    BOOL cap = cr && [@[ @"arm64-macos", @"arm64-ios", @"arm64-ios-sim", @"arm64-android", @"arm64-linux", @"x86_64-linux", @"x86_64-linux-musl", @"x86_64-windows", @"wasm32-web" ] containsObject:cr.name];
+    BOOL cap = cr && [@[ @"arm64-macos", @"arm64-ios", @"arm64-ios-sim", @"arm64-android", @"arm64-linux", @"x86_64-linux", @"x86_64-linux-musl", @"x86_64-windows", @"wasm32-web" ] containsObject:cr.name]
+               || ([cr.name isEqualToString:@"armv7-xtos"] && !_options.noClassArena);
     sema.classArrayPointers = cap;
     [XTIRLowering setClassArrayPointers:cap];
     }
@@ -2453,6 +2454,18 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     sema.importedMethodSlots = impMethodSlots.count ? impMethodSlots : nil;
     sema.tensorKernelsGiven = _tensorKernels;
     [sema analyzeProgram:ast];
+    // On a row whose arena costs its retain and release (#636: arm9), a unit
+    // takes the arena only where it may be pointed into: it takes `&arr[i]`,
+    // or it is part of a bigger image (no main, -c, a library). As the port.
+    if (sema.classArrayPointers && [[_options effectiveTarget].name isEqualToString:@"armv7-xtos"])
+        {
+        BOOL hasMain = NO;
+        for (XTASTNode* d in ast.declarations)
+            if ([d isKindOfClass:[XTFunctionDeclNode class]] && ((XTFunctionDeclNode*)d).body
+                && [((XTFunctionDeclNode*)d).funcName isEqualToString:@"main"])
+                hasMain = YES;
+        [XTIRLowering setClassArrayPointers:(sema.takesClassElemAddr || !hasMain || _options.compileOnly || _options.emitLib)];
+        }
     // The class-name table and HAS_ATFMT are decided by the program: sema saw
     // a call resolve to Object.className() or Object.newInstanceOfClass(), or
     // a format holding `%@`. This pass was built without them, so start again

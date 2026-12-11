@@ -314,6 +314,13 @@ class External
         if (asmText == (String*)0) return s;
         if (asmText.contains(String.withCString("_xtc_count")))
             s.appendCString("uint32_t _xtc_count(void*o){return *(uint32_t*)((uint8_t*)o-16);}\n");
+        // A module with no main tests for the class-array arena (#636); this
+        // runtime has none, so the range is empty and the test never sends
+        // anything to the calls.
+        if (asmText.contains(String.withCString("_xtc_ca_rangep"))) {
+            s.appendCString("static uint32_t xt_ca_none[2];\n__attribute__((visibility(\"hidden\"))) uint32_t* _xtc_ca_rangep = xt_ca_none;\n");
+            s.appendCString("void _xtc_retain_ca(void*p){(void)p;abort();}\nvoid _xtc_release_ca(void*p){(void)p;abort();}\n");
+        }
         Array* sufs = suffixesAfter(asmText, "_xtc_new_", true);
         for (u32 i = (u32)0; i < sufs.count(); i = i + (u32)1) {
             String* suf = (String*)sufs.get(i);

@@ -432,6 +432,11 @@ static NSString *arm9StubSource(NSString *asmText, BOOL forLibrary) {
         [s appendString:
             @"uint32_t _xtc_count(void*o){return *(uint32_t*)((uint8_t*)o-16);}\n"];
     }
+    // The class-array arena's range, empty here (#636). As the port.
+    if ([asmText containsString:@"_xtc_ca_rangep"]) {
+        [s appendString:@"static uint32_t xt_ca_none[2];\n__attribute__((visibility(\"hidden\"))) uint32_t* _xtc_ca_rangep = xt_ca_none;\n"];
+        [s appendString:@"void _xtc_retain_ca(void*p){(void)p;abort();}\nvoid _xtc_release_ca(void*p){(void)p;abort();}\n"];
+    }
     NSRegularExpression *re = [NSRegularExpression
         regularExpressionWithPattern:@"\\b_xtc_new_([A-Za-z_][A-Za-z0-9_]*)" options:0 error:NULL];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
@@ -5363,6 +5368,8 @@ static int dispatchIRPipeline(const char *argv0, XTCommandLineOptions *opts) {
     // back end and silently misses the front end, so -fno-thread-safe-arc still
     // emitted the once, and the fixture meant to prove the fix passed with the
     // fix turned off.
+    // arm9 linked by gcc: its generated runtime has no class-array arena (#636).
+    if (opts.noSelfHost)               [feArgs addObject:@"-fno-class-arena"];
     if (opts.threadSafeARC == 1)      [feArgs addObject:@"-fthread-safe-arc"];
     else if (opts.threadSafeARC == 0) [feArgs addObject:@"-fno-thread-safe-arc"];
     if (opts.parKernelsAll)           [feArgs addObject:@"-fpar-kernels=all"];

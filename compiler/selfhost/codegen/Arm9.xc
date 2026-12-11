@@ -42,6 +42,8 @@ class Arm9
     // in-process thread syscalls yet (threading Phase 3). The codegen is here
     // so that when the kernel work lands, the refcount is already correct.
     bool _atomicArc;
+    bool    _classArena;   // retain and release test for the class-array arena (#636)
+    String* _caStubs;      // their out-of-line calls, emitted after the block
     // -fthread-safe-arc / -fno-thread-safe-arc: 1 forces atomic refcounts, 0
     // forces plain ones, -1 (the default) leaves the per-module decision above.
     i32 _arcOverride;
@@ -381,6 +383,8 @@ class Arm9
         {
         _m = mod;
         _atomicArc = _arcOverride >= (i32)0 ? _arcOverride != (i32)0 : CgCommon.arcAtomic(mod, false);
+        _classArena = CgCommon.classArena(mod);
+        _caStubs = String.withCString("");
         _out = String.withCString("");
         // A `.file` naming the MODULE, not the temp `.s`: without one gas falls
         // back to whatever temporary object name it was handed, which is random
@@ -685,6 +689,13 @@ class Arm9
                 emitTerminator(blk.term(), blk);
             else
                 emitFrameReturn();
+            // The block's arena calls (#636), after its terminator: never
+            // fallen into, and within reach of their branches.
+            if (_caStubs.byteLength() > (u32)0)
+                {
+                _out.append(_caStubs);
+                _caStubs = String.withCString("");
+                }
             // Every block ends in a non-fall-through terminator, so an inline
             // pool here is branched over rather than executed.
             _out.appendCString("\t.ltorg\n");
@@ -3415,6 +3426,7 @@ class Arm9
         String* lbl = arcLabel();
         _out.appendCString("\tcmp\tr0, #0x10000\n");
         _out.appendFormat("\tblo\t%s\n", lbl.cString());
+        arenaTest(lbl, false);
         // A refcount of ZERO means the object is being DESTROYED: the release
         // that took it to 0 is running dealloc right now. Retaining it here would
         // let the matching release take it back to 0 and dispatch dealloc AGAIN,
@@ -3467,6 +3479,7 @@ class Arm9
         String* lbl = arcLabel();
         _out.appendCString("\tcmp\tr0, #0x10000\n");
         _out.appendFormat("\tblo\t%s\n", lbl.cString());
+        arenaTest(lbl, true);
         // A forwarding count (#636): r0 becomes the owner and the test runs
         // again, so the owner is released. As the reference.
         _out.appendFormat("%sg:\n\tldrh\tr1, [r0, #-2]\n\tcmp\tr1, #0xC000\n\tldreq\tr1, [r0, #-8]\n\tsubeq\tr0, r0, r1\n\tbeq\t%sg\n",
@@ -3505,6 +3518,24 @@ class Arm9
 
     // ELF `.L` labels are file-scoped, so the counter is module-wide rather
     // than per function.
+    // A pointer inside the class-array arena (#636) is an element of an array
+    // of instances, or an array: out of line, the runtime counts the array.
+    // The arena's range is the pair (low end, span) _xtc_ca_rangep points to,
+    // empty before the first array; loaded through the pointer, its two words
+    // are always one pair. r1 and r2 are the retain's scratch already. The
+    // call keeps r12 with lr, for the stack's 8-byte alignment.
+    void arenaTest(String* done, bool isRelease)
+        {
+        if (!_classArena)
+            return;
+        String* ca = arcLabel();
+        _out.appendCString("\tldr\tr1, =_xtc_ca_rangep\n\tldr\tr1, [r1]\n\tldr\tr2, [r1, #4]\n\tldr\tr1, [r1]\n"
+                           "\tsub\tr1, r0, r1\n\tcmp\tr1, r2\n");
+        _out.appendFormat("\tblo\t%s\n", ca.cString());
+        _caStubs.appendFormat("%s:\n\tpush\t{r12, lr}\n\tbl\t%s\n\tpop\t{r12, lr}\n\tb\t%s\n",
+                              ca.cString(), isRelease ? "_xtc_release_ca" : "_xtc_retain_ca", done.cString());
+        }
+
     String* arcLabel(void)
         {
         String* s = String.withCString(".L_arc_");

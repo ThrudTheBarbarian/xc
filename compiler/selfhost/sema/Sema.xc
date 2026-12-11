@@ -115,6 +115,7 @@ class Sema
     Map* _globals;            // file-scope variables
     Map* _structs;            // struct name -> StructDecl node
     bool _classArrayPointers; // the target keeps class arrays in the arena (#636 3b)
+    bool _takesClassElemAddr; // the unit takes `&arr[i]` of a heap array of instances (#636)
     Node* _curMethod;         // the declaration whose body is being walked
     Node* _curClass;          // the class whose body is being walked, or 0
     u32 _fnScopeAt;           // the index in _scopes of that callable's own scope
@@ -318,6 +319,13 @@ class Sema
     void setClassArrayPointers(bool v)
         {
         _classArrayPointers = v;
+        }
+    // Whether the unit takes `&arr[i]` of a heap array of instances anywhere
+    // (#636): a target whose arena costs its retain and release (arm9, m68k)
+    // makes one only where something may point into an array.
+    bool takesClassElemAddr(void)
+        {
+        return _takesClassElemAddr;
         }
 
 
@@ -4586,6 +4594,13 @@ class Sema
         if (k == (u16)nkUnary)
             {
             typeUnary(n);
+            if (_isOp(n.op(), "&") && n.kidCount() > (u32)0 && n.kid((u32)0).kind() == (u16)nkSubscript
+                && n.kid((u32)0).kidCount() > (u32)0)
+                {
+                String* bt = n.kid((u32)0).kid((u32)0).ty();
+                if (bt != 0 && Types.isPointer(bt) && _classes.get((Hashable*)classNameOf(bt)) != 0)
+                    _takesClassElemAddr = true;
+                }
             return;
             }
         if (k == (u16)nkPostfix)

@@ -48,6 +48,7 @@
 @property(nonatomic, readwrite, copy, nullable) NSString* withDex;
 @property(nonatomic, readwrite) BOOL selfHost;
 @property(nonatomic, readwrite) BOOL noSelfHost;
+@property(nonatomic, readwrite) BOOL noClassArena;
 @property(nonatomic, readwrite, nullable) XTTarget* targetRow;
 @property(nonatomic, readwrite) BOOL printTarget;
 @property(nonatomic, readwrite) BOOL print3pDir;
@@ -1184,6 +1185,11 @@ static NSString* sExecutablePath = nil;
             {
             opts.noSelfHost = YES;
             opts.selfHost = NO; // force the clang path
+            opts.noClassArena = YES;
+            }
+        else if ([arg isEqualToString:@"-fno-class-arena"])
+            {
+            opts.noClassArena = YES;   // from the driver: arm9 is linked by gcc (#636)
             }
         else if ([arg isEqualToString:@"-V"] || [arg isEqualToString:@"--verbose"])
             {

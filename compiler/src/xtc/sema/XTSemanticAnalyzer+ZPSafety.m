@@ -2896,6 +2896,13 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
         return;
         }
     [self analyzeNode:node.operand];
+    // `&arr[i]` of a heap array of instances (#636). As the port.
+    if (node.op == XTUnaryOpAddrOf && [node.operand isKindOfClass:[XTSubscriptExprNode class]])
+        {
+        XTType* bt = ((XTSubscriptExprNode*)node.operand).base.resolvedType;
+        if ([bt isKindOfClass:[XTPointerType class]] && ((XTPointerType*)bt).pointeeType.kind == XTTypeKindClass)
+            self.takesClassElemAddr = YES;
+        }
     XTType* ot = node.operand.resolvedType;
     if ([self tensorExprUnary:node])
         return;

@@ -1,4 +1,4 @@
-//xtc-na: arm9,m68k,xt6502 — pointers into a heap array of instances are not on these targets yet
+//xtc-na: arm9,m68k,xt6502 — wasm32 grows past its 4 MB slice here; arm9 (1 MB slices, a small heap under XTOS) takes class_array_past_slice
 // class_array_past_arena.xc — arrays of instances past a small class-array
 // arena (#636): more than wasm32's first 4 MB slice, in several arrays and one
 // that alone is bigger than a slice. Each element pointer holds its array, and

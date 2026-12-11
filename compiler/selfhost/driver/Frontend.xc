@@ -72,6 +72,7 @@ class FeOptions
     bool _boundsReport; // -fbounds-check: the debug build (frames kept, a symbolised backtrace)
     bool _debugInfo;   // -g: source locations on the IR, for the line tables
     i32 _threadSafeArc; // -f[no-]thread-safe-arc: 1 on, 0 off, -1 decide per module
+    bool _noClassArena; // arm9 linked by gcc (--no-self-host): its generated runtime has no class-array arena (#636)
     bool _parKernelsAll; // -fpar-kernels=all: every GPU kernel form in every par block
     bool _parAuto;       // --par-style auto|threads|gpu (the default auto): a plain range loop becomes a par block where its shape allows
     u32 _parDeviceDefault; // --par-style's device for a block with no :device: 1 the CPU, 2 the GPU, 0 the run's choice
@@ -232,6 +233,15 @@ class FeOptions
         {
         _debugInfo = b;
         }
+    bool noClassArena(void)
+        {
+        return _noClassArena;
+        }
+    void setNoClassArena(bool v)
+        {
+        _noClassArena = v;
+        }
+
     i32 threadSafeArc(void)
         {
         return _threadSafeArc;
@@ -1491,7 +1501,12 @@ class FeOptions
         // An element of an array of instances carries a tag where the
         // hardware ignores a pointer's top byte (#636 3b): arm64.
         lower.setTaggedElems(classArrayPointersOf(o) && o.targetRow().cpu().equals(String.withCString("arm64")));
-        lower.setClassArrayPointers(classArrayPointersOf(o));
+        // On a row whose arena costs its retain and release (#636: arm9), a
+        // unit takes the arena only where it may be pointed into: it takes
+        // `&arr[i]`, or it is part of a bigger image (no main, -c, a library).
+        lower.setClassArrayPointers(classArrayPointersOf(o)
+                                    && (!arenaOnDemand(o) || sema.takesClassElemAddr() || !definesMainIn(program)
+                                        || o.compileOnly() || o.emitLib()));
         lower.setVtableItable(carriesItable(o));
         // Where a program-global protocol slot cannot be handed out, dispatch
         // goes through the itable (bugs 201, 266).
@@ -2454,9 +2469,30 @@ TargetRow* layoutRow(FeOptions* o)
 // Does the target keep arrays of instances in the class-array arena, so
 // `&arr[i]` can be held (#636 3b)? The rows whose runtime has it: arm64
 // macOS, iOS, Android and Linux (tagged pointers), and x86-64 Linux, glibc or
-// -static musl, and Windows (a low arena), and wasm32 (ClassArena.xc). Not
-// yet arm9, m68k or xt6502. A
+// -static musl, and Windows (a low arena), wasm32 (ClassArena.xc), and arm9
+// (its runtime's arena, tested by retain and release). Not yet m68k or
+// xt6502. A
 // checked build's checks find an element's array through the arena too.
+// The rows whose arena costs their retain and release, so a program takes it
+// only where it may be pointed into (#636): arm9.
+bool arenaOnDemand(FeOptions* o)
+    {
+    return o.targetRow() != (TargetRow*)0 && o.targetRow().name().equals(String.withCString("armv7-xtos"));
+    }
+
+// Whether the program defines main (with a body).
+bool definesMainIn(Node* program)
+    {
+    for (u32 i = (u32)0; i < program.kidCount(); i = i + (u32)1)
+        {
+        Node* d = program.kid(i);
+        if (d.kind() == (u16)nkFunctionDecl && d.name() != (String*)0
+            && d.name().equals(String.withCString("main")) && IfaceWrite.hasBody(d))
+            return true;
+        }
+    return false;
+    }
+
 bool classArrayPointersOf(FeOptions* o)
     {
     if (o.targetRow() == (TargetRow*)0)
@@ -2466,7 +2502,10 @@ bool classArrayPointersOf(FeOptions* o)
            || n.equals(String.withCString("arm64-ios-sim")) || n.equals(String.withCString("arm64-android"))
            || n.equals(String.withCString("arm64-linux")) || n.equals(String.withCString("x86_64-linux"))
            || n.equals(String.withCString("x86_64-linux-musl")) || n.equals(String.withCString("x86_64-windows"))
-           || n.equals(String.withCString("wasm32-web"));
+           || n.equals(String.withCString("wasm32-web"))
+           // arm9's arena is in rtgen-arm9.s, which the in-house link takes; a gcc
+           // link (--no-self-host) builds a runtime without one.
+           || (n.equals(String.withCString("armv7-xtos")) && !o.noClassArena());
     }
 
 u32 pointerWidthOf(FeOptions* o)

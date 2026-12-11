@@ -9422,10 +9422,10 @@ bool parseCapabilityFlag(DriverOptions* d, u32* ip, u32 argc)
         c.setWithDex(Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
     }
     if (a.equals(String.withCString("--no-self-host"))) {
-        c.setNoSelfHost(true); *ip = i + (u32)1; return true;
+        c.setNoSelfHost(true); d.fe().setNoClassArena(true); *ip = i + (u32)1; return true;
     }
     if (a.equals(String.withCString("--self-host"))) {
-        c.setNoSelfHost(false); *ip = i + (u32)1; return true;
+        c.setNoSelfHost(false); d.fe().setNoClassArena(false); *ip = i + (u32)1; return true;
     }
     return false;
 }

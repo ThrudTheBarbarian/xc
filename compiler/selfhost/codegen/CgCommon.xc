@@ -256,6 +256,20 @@ class CgCommon
         return false;
     }
 
+    // Whether retain and release test for the class-array arena (#636) on a
+    // target that has no other way to know an element pointer (arm9, m68k):
+    // when the program makes arrays of instances, or the module has no main (a
+    // library or an object, which a program's element pointers may reach).
+    // A program without arrays of instances keeps its retain and release.
+    static bool classArena(IRModule* m)
+    {
+        bool hasMain = false;
+        for (u32 f = (u32)0; f < m.funcs().count() && !hasMain; f = f + (u32)1)
+            hasMain = ((IRFunc*)m.funcs().get(f)).name().equals(String.withCString("main"));
+        if (!hasMain) return true;
+        return referencesSymbol(m, String.withCString("_xtc_alloc_classarray"));
+    }
+
     static bool spawnsThreads(IRModule* m)
     {
         return referencesSymbol(m, String.withCString("_xt_thread_create"));

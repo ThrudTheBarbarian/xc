@@ -95,6 +95,7 @@ NS_ASSUME_NONNULL_BEGIN
 // loaded first. This is what retires the post-link addneeded.py.
 @property(nonatomic, readonly) NSArray<NSString*>* neededSonames;
 @property(nonatomic, readonly) BOOL selfHost;                // --self-host: arm64 exe via the in-house assembler+linker+signer (no clang)
+@property(nonatomic, readonly) BOOL noClassArena;            // -fno-class-arena: arm9 linked by gcc, whose runtime has no class-array arena (#636)
 @property(nonatomic, readonly) BOOL noSelfHost;              // --no-self-host: force the clang path even if --self-host (or a future default-on) is set
 @property(nonatomic, readonly) BOOL verbose;                 // -V / --verbose: print resolved xtc home + include search paths to stderr
 @property(nonatomic, readonly, nullable) NSString* xtcHome;  // -H / --xtc-home
