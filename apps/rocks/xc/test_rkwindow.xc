@@ -120,11 +120,11 @@ void main(void)
     check("a right-anchored control follows the far edge", (i32)far.x, (i32)50);
 
     Stdio.printf("-- the library\n");
-    check("every item is listed", c.library.count(), (i32)29);
+    check("every item is listed", c.library.count(), (i32)34);
     checkTrue("a Group Box is offered", c.library.named((u8*)"Group Box") != (RKLibraryItem*)0);
     c.librarySearch.setText((u8*)"FIELD");
     c.onLibrarySearch(c.librarySearch);
-    check("a filter narrows it, ignoring case", c.library.count(), (i32)1);
+    check("a filter narrows it, ignoring case (Text, Search and Duration Field)", c.library.count(), (i32)3);
     checkTrue("to the text field", streq(c.library.itemAt((i32)0).name, (u8*)"Text Field"));
     c.librarySearch.setText((u8*)"");
     c.onLibrarySearch(c.librarySearch);
