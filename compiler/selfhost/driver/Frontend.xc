@@ -1447,6 +1447,10 @@ class FeOptions
             break;
             }
         Set* stdBound = stdStateNames(program, boundFiles);
+        // …and the error in flight (#1438): a throw in the library sets it,
+        // and the client's call tests it after the call.
+        if (boundFiles.count() > (u32)0)
+            stdBound.add((Hashable*)String.withCString("__xtc_inflight_err"));
         Set* stdExport = new Set();
         String* stdState = (String*)0;
         if (o.emitLib())
@@ -1482,6 +1486,7 @@ class FeOptions
                         ownFiles.add((Hashable*)sp.get(j));
                 }
             stdExport = stdStateNames(program, ownFiles);
+            stdExport.add((Hashable*)String.withCString("__xtc_inflight_err"));
             }
         // Where each definition came from, for the link's clash check (#663).
         if (o.emitIface())

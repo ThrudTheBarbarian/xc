@@ -244,6 +244,10 @@ static NSSet<NSString*>* stdStateNamesIn(XTProgramNode* ast, NSSet<NSString*>* f
         break;
         }
     NSSet<NSString*>* boundNames = bound.count ? stdStateNamesIn(ast, bound) : [NSSet set];
+    // …and the error in flight (#1438): a throw in the library sets it, and
+    // the client's call tests it after the call.
+    if (bound.count)
+        boundNames = [boundNames setByAddingObject:@"__xtc_inflight_err"];
     // The library side: every other standard-library file it was built with.
     NSSet<NSString*>* exportNames = [NSSet set];
     if (libraryBuild)
@@ -265,7 +269,7 @@ static NSSet<NSString*>* stdStateNamesIn(XTProgramNode* ast, NSSet<NSString*>* f
         // that library too and binds to it (importsWithStateOwners). Without
         // this such a client kept its own copy. As the port.
         _stdStateHash = bound.count ? [@"@" stringByAppendingString:boundLib ?: @""] : stdStateHashOf(names, dirs);
-        exportNames = stdStateNamesIn(ast, own);
+        exportNames = [stdStateNamesIn(ast, own) setByAddingObject:@"__xtc_inflight_err"];
         }
     for (XTIRSymbol* sym in mod.symbols)
         {
@@ -1743,6 +1747,17 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
                                                  @"passed variadic arguments the old way (this one reads v3) — "
                                                  @"rebuild the library with this compiler",
                                                  p, (long)(v < 1 ? 1 : v)];
+                [_diagnostics emitError:why
+                                     at:[XTSourceLocation locationWithFilename:@"<import>" line:0 column:0]];
+                continue;
+                }
+            // A v3 interface from an xcc that did not record `throws` (#1438):
+            // its throwing functions would be called as plain ones.
+            if (![hdr[@"throwsKnown"] boolValue])
+                {
+                NSString* why = [NSString stringWithFormat:@"'%@' carries an interface from an xcc that did not "
+                                                           @"record which functions throw (#1438) — rebuild the "
+                                                           @"library with this compiler", p];
                 [_diagnostics emitError:why
                                      at:[XTSourceLocation locationWithFilename:@"<import>" line:0 column:0]];
                 continue;

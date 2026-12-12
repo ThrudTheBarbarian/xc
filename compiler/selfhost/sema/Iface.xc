@@ -869,6 +869,9 @@ class JsonVal
         i64 v = ver == 0 ? (i64)0 : ver.asNum();
         if (v != (i64)3)
             return v < (i64)1 ? (i64)1 : v;
+        // a v3 from before `throws` was recorded (#1438)
+        if (!root.memberBool((u8*)"throwsKnown"))
+            return (i64)3;
         return (i64)-1;
         }
 
@@ -998,6 +1001,15 @@ class JsonVal
             Process.exit((i32)1);
             return (IfaceImport*)0;
             }
+        // A v3 interface from an xcc that did not record `throws` (#1438): its
+        // throwing functions would be called as plain ones, so it is refused.
+        if (!root.memberBool((u8*)"throwsKnown"))
+            {
+            Stdio.printf("xcc: error: '%s' carries an interface from an xcc that did not record which "
+                         "functions throw (#1438) — rebuild the library with this compiler\n", path.cString());
+            Process.exit((i32)1);
+            return (IfaceImport*)0;
+            }
         IfaceImport* im = new IfaceImport();
         im._text = text;
         // Types first: a class field, a method signature or a function may name
@@ -1039,6 +1051,8 @@ class JsonVal
         // Returns its class by value: the library decided it from the body.
         if (m.memberBool((u8*)"byValue"))
             md.addFlag((u32)NF_BYVALUE);
+        if (m.memberBool((u8*)"throws"))
+            md.addFlag((u32)NF_THROWS);
         // `:operator(pattern)`: "<shape> <names…>".
         String* opPat = m.memberStr((u8*)"operator");
         if (opPat != 0 && opPat.byteLength() > (u32)0)
@@ -1252,6 +1266,8 @@ class JsonVal
                 fd.addFlag((u32)NF_EXTERN);
             if (f.memberBool((u8*)"byValue"))
                 fd.addFlag((u32)NF_BYVALUE);
+            if (f.memberBool((u8*)"throws"))
+                fd.addFlag((u32)NF_THROWS);
             fd.addFlag((u32)NF_EXTERNAL);
             JsonVal* ps = f.member((u8*)"params");
             if (ps != 0)

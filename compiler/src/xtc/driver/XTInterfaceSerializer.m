@@ -140,6 +140,8 @@ static void appendCanonicalJSON(NSMutableString *out, id v) {
     if (m.isFinal) d[@"final"] = @YES;
     // A method that returns its class by value says so, as a function does.
     if (m.byValueReturn) d[@"byValue"] = @YES;
+    // `throws`: a client passes the hidden error slot and tests it (#1438).
+    if (m.throwsError) d[@"throws"] = @YES;
     // `:operator(pattern)`, as "<shape> <names…>", so a client of a library
     // class resolves its operators (and gives up pointer arithmetic for them)
     // as the library itself does. Written only when set.
@@ -401,6 +403,9 @@ static void appendCanonicalJSON(NSMutableString *out, id v) {
             // sees no body. Written only when set.
             if (f.byValueReturn)
                 fj[@"byValue"] = @YES;
+            // `throws`: a client passes the hidden error slot and tests it (#1438).
+            if (f.throwsError)
+                fj[@"throws"] = @YES;
             [functions addObject:fj];
         } else if ([d isKindOfClass:[XTVariableDeclNode class]]) {
             XTVariableDeclNode *v = (XTVariableDeclNode *)d;
@@ -530,6 +535,9 @@ static void appendCanonicalJSON(NSMutableString *out, id v) {
                             // misparse. Bump on any change a strict reader of
                             // the previous format would misread.
                             @"ifaceVersion": @3,
+                            // This v3 interface records `throws` (#1438); a
+                            // reader refuses a v3 without it.
+                            @"throwsKnown": @YES,
                             @"classes":   classes,
                             @"protocols": protocols,
                             @"enums":     enums,

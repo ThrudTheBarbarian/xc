@@ -371,6 +371,9 @@ class IfaceWrite
         // A method that returns its class by value says so, as a function does.
         if (m.hasFlag((u32)NF_BYVALUE))
             IfaceWrite.kb(out, "byValue", true, true);
+        // `throws`: a client passes the hidden error slot and tests it (#1438).
+        if (m.hasFlag((u32)NF_THROWS))
+            IfaceWrite.kb(out, "throws", true, true);
         // `:operator(pattern)`, as "<shape> <names…>", so a client of a library
         // class resolves its operators as the library itself does. Written only
         // when set.
@@ -742,7 +745,10 @@ class IfaceWrite
         IfaceWrite.indexNames(program);
         String* out = new String();
         out.appendCString("{\n");
-        out.appendCString("\"ifaceVersion\": 3, \"version\": 1,\n");
+        // `throwsKnown` (#1438): this v3 interface records `throws`. One from
+        // an xcc before that left it out, and its clients called a throwing
+        // function as a plain one, so a reader refuses a v3 without it.
+        out.appendCString("\"ifaceVersion\": 3, \"throwsKnown\": true, \"version\": 1,\n");
 
         // The names actually exported, collected as they are written: the slot
         // maps below are pruned to them, so the two can never disagree about
@@ -840,6 +846,9 @@ class IfaceWrite
             // sees no body. Written only when set.
             if (d.hasFlag((u32)NF_BYVALUE))
                 IfaceWrite.kb(out, "byValue", true, true);
+            // `throws`: a client passes the hidden error slot and tests it (#1438).
+            if (d.hasFlag((u32)NF_THROWS))
+                IfaceWrite.kb(out, "throws", true, true);
             IfaceWrite.kb(out, "varargs", d.hasFlag((u32)NF_VARARGS), true);
             IfaceWrite.params(out, d);
             IfaceWrite.returnsList(out, d);

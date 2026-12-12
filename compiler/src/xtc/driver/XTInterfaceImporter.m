@@ -529,6 +529,7 @@ static NSUInteger sUnderPointer = 0;
     md.isOptional = [m[@"optional"] boolValue];
     // Returns its class by value: the library decided it from the body.
     md.byValueReturn = [m[@"byValue"] boolValue];
+    md.throwsError = [m[@"throws"] boolValue];
     // §4.3b: a chain-dispatched method stays marked, so a client subclass
     // trying to override it is refused rather than silently mis-slotted.
     md.isChainMethod = [m[@"chain"] boolValue];
@@ -741,6 +742,7 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
         proto.isExtern = [f[@"extern"] boolValue];
         proto.isInterfaceImport = YES;
         proto.byValueReturn = [f[@"byValue"] boolValue];
+        proto.throwsError = [f[@"throws"] boolValue];
         [decls addObject:proto];
         }
     // GLOBALS ARE DELIBERATELY NOT IMPORTED. XTVariableDeclNode has no "external"

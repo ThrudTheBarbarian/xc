@@ -1364,6 +1364,9 @@ static BOOL fileExistsCaseSensitive(NSFileManager* fm, NSString* path)
     NSInteger v = [hdr isKindOfClass:[NSDictionary class]] ? [hdr[@"ifaceVersion"] integerValue] : 0;
     if (v != 3)
         return v < 1 ? 1 : v;
+    // a v3 from before `throws` was recorded (#1438)
+    if (![hdr[@"throwsKnown"] boolValue])
+        return 3;
     return -1;
     }
 
