@@ -99,7 +99,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (XTASTNode*)unboxCollectionElement:(XTASTNode*)e;
 - (void)checkVarargForwardAt:(nullable XTSourceLocation*)loc;
 - (void)checkCovariantReturnOpportunities;
-- (void)notePackingVariadicCall:(NSString*)callee at:(nullable XTSourceLocation*)loc;
 - (id)tiebreakOverloadCandidates:(NSArray*)candidates
                returnTypeOfBlock:(XTType* (^)(id))returnTypeOf;
 - (nullable XTType*)parameterHintForBareCall:(XTCallExprNode*)node argument:(NSUInteger)idx;

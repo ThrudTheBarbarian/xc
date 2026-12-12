@@ -1204,7 +1204,6 @@ class FeOptions
         sema.setMigrateBase(migrateBaseOf(o.migrate()));
         // arm64 and arm9 pass variadic arguments by the C ABI; every other
         // target shares one pack buffer, which sema guards (bug 273).
-        sema.setNativeVarargs(layoutRow(o).nativeVarargs());
         sema.setCPackCarrier(layoutRow(o).cPackCarrier());
         sema.setCloakedTransitiveWarns(o.warningSuppressed(String.withCString("cloaked-transitive")));
         // Adopt each imported module's vtable numbering — its vtables are emitted,
@@ -1448,12 +1447,6 @@ class FeOptions
             break;
             }
         Set* stdBound = stdStateNames(program, boundFiles);
-        // …and the vararg marshalling area (x86-64 and win64 pass a printf's
-        // arguments through it): a client bound to a library calls the
-        // library's String code through the shared vtable, which reads the
-        // library's buffer, so the client must fill that one.
-        if (boundFiles.count() > (u32)0)
-            stdBound.add((Hashable*)String.withCString("__xtc_va_buf"));
         Set* stdExport = new Set();
         String* stdState = (String*)0;
         if (o.emitLib())
@@ -1489,7 +1482,6 @@ class FeOptions
                         ownFiles.add((Hashable*)sp.get(j));
                 }
             stdExport = stdStateNames(program, ownFiles);
-            stdExport.add((Hashable*)String.withCString("__xtc_va_buf"));
             }
         // Where each definition came from, for the link's clash check (#663).
         if (o.emitIface())

@@ -674,11 +674,10 @@
 
     final void runPasses(IRModule* m)
         {
-        // VaArgExpand is MANDATORY at every level — the backend has no case for
-        // the abstract VaStart/VaArg — but a native-varargs target has already
-        // passed its tail in registers and there is nothing to expand.
-        if (!_profile.nativeVarargs())
-            self.vaArgExpand(m);
+        // VaArgExpand is MANDATORY at every level and on every target: the xc
+        // variadics read their tail through the pack pointer (#1315), and only
+        // a C-convention variadic is left to a back end with a native va_list.
+        self.vaArgExpand(m);
         if (stopHere(String.withCString("vaarg-expand")))
             return;
         self.gpuGlobals(m);
