@@ -13,7 +13,8 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface XTIRLayout : NSObject <NSCopying>
-@property(nonatomic, readonly) uint32_t size;
+@property(nonatomic, readonly) uint64_t size64;  // the whole size: a global array may pass 4 GB (#646)
+- (uint32_t)size;                                  // in 32 bits, for 32-bit-addressed layouts
 @property(nonatomic, readonly) uint8_t alignment;
 
 /****************************************************************************\
@@ -27,17 +28,18 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSArray<XTIRLayoutField*>* fields;
 @property(nonatomic, readonly) BOOL isArray;
 @property(nonatomic, readonly, nullable) XTIRType* elementType;  // array form only
-@property(nonatomic, readonly) uint32_t elementCount;            // array form only
+@property(nonatomic, readonly) uint64_t elementCount64;          // array form only
+- (uint32_t)elementCount;                                         // in 32 bits
 @property(nonatomic, readonly) uint32_t elementStride;           // array form only
 @property(nonatomic, readonly) NSUInteger fieldCount;
 - (nullable XTIRType*)fieldTypeAt:(NSUInteger)idx;
 - (uint32_t)fieldOffsetAt:(NSUInteger)idx;
 
-- (instancetype)initWithSize:(uint32_t)size
+- (instancetype)initWithSize:(uint64_t)size
                    alignment:(uint8_t)alignment
                       fields:(NSArray<XTIRLayoutField*>*)fields;
 - (instancetype)initArrayOf:(XTIRType*)elementType
-                      count:(uint32_t)count
+                      count:(uint64_t)count
                      stride:(uint32_t)stride
                   alignment:(uint8_t)alignment;
 

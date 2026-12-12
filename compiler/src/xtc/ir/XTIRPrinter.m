@@ -1088,13 +1088,13 @@ static NSString* dbgSuffix(XTIRInsn* insn)
     for (NSUInteger i = 0; i < mod.layoutTable.count; i++)
         {
         XTIRLayout* layout = mod.layoutTable[i];
-        [out appendFormat:@"  layout %lu: size=%u align=%u",
-                          (unsigned long)i, (unsigned)layout.size, (unsigned)layout.alignment];
+        [out appendFormat:@"  layout %lu: size=%llu align=%u",
+                          (unsigned long)i, (unsigned long long)layout.size64, (unsigned)layout.alignment];
         if (layout.isArray)
             {
             // `array=(TYPE x N)`: the stride is size / N.
-            [out appendFormat:@" array=(%@ x %u)",
-                              [self stringFromType:layout.elementType module:mod], (unsigned)layout.elementCount];
+            [out appendFormat:@" array=(%@ x %llu)",
+                              [self stringFromType:layout.elementType module:mod], (unsigned long long)layout.elementCount64];
             }
         else if (layout.fields.count > 0)
             {
