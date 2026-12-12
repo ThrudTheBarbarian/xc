@@ -2725,7 +2725,7 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
         if (frame[@"auto"])
             [tagText appendString:@"auto;"];
         // …and `scan;` for a pass of a rewritten :scan (#144): par-check
-        // takes its chunks as apart, and it stays on the CPU.
+        // takes its chunks as apart.
         if (frame[@"scanpass"])
             [tagText appendString:@"scan;"];
         // An array reduction is `a<field>=<op>:<elements>;`: the Metal

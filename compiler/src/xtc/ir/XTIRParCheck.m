@@ -3254,15 +3254,14 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
         // arrayStore:, ptxArrayStore:, spvArrayStore: and wgArrayStore:, #143).
         // Mirrored in the port.
         BOOL arrRed = !serialBlock && !lost && arrFields.count > 0;
-        BOOL scanPass = !serialBlock && !lost && !arrRed && [self isScanBlock:module number:[fcls substringFromIndex:8]];
-        if (scanPass)
-            mslWhy = ptxWhy = wgslWhy = spvWhy = @"it is a pass of a :scan block, which has no GPU version yet";
+        // A pass of a :scan block has its kernels like any block (#273): its
+        // chunks own disjoint slices or items. Mirrored in the port.
         // A block writing f4 array elements whose writes could not be placed
         // (`pairs=2`, it runs on one thread) has no form: a kernel's threads
         // would rewrite bytes they share. Any other f4 block has: its threads
         // own whole bytes (the runtime gives each an even number of items,
         // the first on the block's parity: `pairs=<p>`).
-        BOOL f4Pass = !serialBlock && !lost && !arrRed && !scanPass && gParPairs[fcls].integerValue == 2;
+        BOOL f4Pass = !serialBlock && !lost && !arrRed && gParPairs[fcls].integerValue == 2;
         if (f4Pass)
             mslWhy = ptxWhy = wgslWhy = spvWhy = XTParSmallFloatWhy;
         // A block that uses a tensor its kernel could not take as buffers and
@@ -3270,7 +3269,7 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
         // nor one that writes f4 tensor elements: a view's elements need not
         // pair up into the bytes one thread owns.
         BOOL tensorF4 = touches && XTParWritesF4Tensor(module, f);
-        BOOL tensorPass = !serialBlock && !lost && !arrRed && !scanPass && !f4Pass && touches && (!tensorK || tensorF4);
+        BOOL tensorPass = !serialBlock && !lost && !arrRed && !f4Pass && touches && (!tensorK || tensorF4);
         if (tensorPass)
             mslWhy = ptxWhy = wgslWhy = spvWhy = tensorF4
                 ? @"it writes f4 tensor elements, two to a byte, which its GPU threads cannot keep to whole bytes"
@@ -3280,12 +3279,12 @@ static void narrowSubstAll(XTIRFunction* g, XTIRValueId from, XTIRValueId to)
         // versions of those differ from the CPU's library, and accuracy means
         // the CPU's answer, bit for bit.
         BOOL tensorKernel = [classDecls[fcls].parFreshTensors containsObject:@"*"];
-        NSString* transc = tensorKernel && !speedGoal && !serialBlock && !lost && !arrRed && !scanPass && !f4Pass && !tensorPass
+        NSString* transc = tensorKernel && !speedGoal && !serialBlock && !lost && !arrRed && !f4Pass && !tensorPass
                                ? XTParTranscendentalIn(module, f) : nil;
         if (transc)
             mslWhy = ptxWhy = wgslWhy = spvWhy = [NSString stringWithFormat:@"it calls %@, whose GPU versions differ from the "
                                                                             @"CPU's, and its goal is accuracy", transc];
-        BOOL noForms = serialBlock || lost || scanPass || f4Pass || tensorPass || transc;
+        BOOL noForms = serialBlock || lost || f4Pass || tensorPass || transc;
         NSString* msl = gEmitsMetal && !noForms ? metalOf(&mslWhy) : nil;
         NSString* ptx = gEmitsPTX && !noForms ? ptxOf(&ptxWhy) : nil;
         NSString* wgsl = gEmitsWGSL && !noForms ? wgslOf(&wgslWhy) : nil;

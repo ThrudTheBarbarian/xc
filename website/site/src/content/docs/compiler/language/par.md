@@ -211,18 +211,20 @@ for `+`; `if (e < low) low = e;` for `min` and `if (e > high) high = e;` for
 use. The block's body is the one loop, and the loop has no `break`,
 `return` or `goto`.
 
-The loop runs as two blocks on the CPU's threads. The range is split into
-256 slices. The first block runs each slice in order, with its own running
-value starting at the operator's identity, and stores those values. The
-slices' totals are then combined in order, and the second block combines
-each slice's starting offset into its elements. The body runs once per
-element. Integer results match the sequential loop exactly. A `float` or
-`double` scan takes `+` only. Under `:goal(speed)`, the default, it runs as
-blocks, and like a floating-point reduction it can differ from the
-sequential loop in its last bits. Under `:goal(accuracy)` the loop runs
-sequentially. A scan has no GPU version yet. A range of fewer than 65536
-elements runs as the loop, sequentially, since waking the threads would
-cost more than the work.
+The loop runs as two blocks, on the CPU's threads or the GPU like any
+other block. The range is split into slices of 256 elements. The first
+block runs each slice in order, with its own running value starting at the
+operator's identity, and stores those values. The slices' totals are then
+combined in order, and the second block combines each slice's starting
+offset into its elements. The body runs once per element. Integer results
+match the sequential loop exactly, on every device. A `float` or `double`
+scan takes `+` only. Under `:goal(speed)`, the default, it runs as blocks,
+and like a floating-point reduction it can differ from the sequential loop
+in its last bits. Under `:goal(accuracy)` the loop runs sequentially. The
+blocks can go to the GPU when the loop's range starts at a constant, such
+as `0..n`; a range that starts at a variable runs on the CPU's threads. A
+range of fewer than 65536 elements runs as the loop, sequentially, since
+waking the threads would cost more than the work.
 
 A scan with nothing else in its loop is limited by memory bandwidth, and it
 gains most when the loop also does work around the running total.

@@ -6161,21 +6161,20 @@ class ParMMScan
         // reference.
         bool arrRed = !serialBlock && lost == (String*)0 && _mArrRed.count() > (u32)0;
         String* arrWhy = arrRed ? String.withCString("it has an array reduction (:reduce(op a[])), which has no GPU version yet") : (String*)0;
-        bool scanPass = !serialBlock && lost == (String*)0 && !arrRed && parIsScanBlock(fcls.substringBytes((u32)8, fcls.byteLength() - (u32)8));
-        if (scanPass)
-            lostWhy = String.withCString("it is a pass of a :scan block, which has no GPU version yet");
+        // A pass of a :scan block has its kernels like any block (#273): its
+        // chunks own disjoint slices or items. As the reference.
         // A block writing f4 array elements whose writes could not be placed
         // (`pairs=2`, it runs on one thread) has no form: a kernel's threads
         // would rewrite bytes they share. Any other f4 block has: its threads
         // own whole bytes. As the reference.
         Object* fp4 = _parPairs != (Map*)0 ? _parPairs.get((Hashable*)fcls) : (Object*)0;
-        if (!serialBlock && lost == (String*)0 && !arrRed && !scanPass && fp4 != (Object*)0 && ((Number*)fp4).asU32() == (u32)2)
+        if (!serialBlock && lost == (String*)0 && !arrRed && fp4 != (Object*)0 && ((Number*)fp4).asU32() == (u32)2)
             lostWhy = String.withCString("it writes f4 array elements, two to a byte, at places its work items cannot keep to whole bytes");
         // A block that uses a tensor its kernel could not take as buffers
         // and scalars has no form, nor one that writes f4 tensor elements.
         // As the reference.
         bool tensorF4 = touches && parWritesF4Tensor(f);
-        if (lostWhy == (String*)0 && !serialBlock && lost == (String*)0 && !arrRed && !scanPass && touches && (!tensorK || tensorF4))
+        if (lostWhy == (String*)0 && !serialBlock && lost == (String*)0 && !arrRed && touches && (!tensorK || tensorF4))
             lostWhy = String.withCString(tensorF4
                 ? "it writes f4 tensor elements, two to a byte, which its GPU threads cannot keep to whole bytes"
                 : "it uses a tensor other than by its elements (passed to a call, or its shape read), which GPU kernels do not take");
@@ -6184,7 +6183,7 @@ class ParMMScan
         // explains).
         Set* tfr = Node.parFresh(fcls);
         bool tensorKernel = tfr != (Set*)0 && tfr.contains((Hashable*)String.withCString("*"));
-        if (lostWhy == (String*)0 && !serialBlock && lost == (String*)0 && !arrRed && !scanPass && tensorKernel && !speedGoal)
+        if (lostWhy == (String*)0 && !serialBlock && lost == (String*)0 && !arrRed && tensorKernel && !speedGoal)
             {
             String* tn = parTranscendentalIn(f);
             if (tn != (String*)0)

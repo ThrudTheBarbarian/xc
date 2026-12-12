@@ -11272,7 +11272,7 @@ class Parser
     // (parScanExpand). In the body acc may only be updated and stored, the
     // output arrays used nowhere else (scBodyOk). The two made blocks carry
     // `:__scanpass`: their chunks own disjoint slices, so par-check takes
-    // them as they are, and they stay on the CPU. A float scan under the
+    // them as they are, and they run on any device. A float scan under the
     // accuracy goal stays a serial loop. Mirrored in the reference.
     u16 scT(u32 i)
     {
@@ -11282,6 +11282,16 @@ class Parser
     String* scV(u32 i)
     {
         return ((Token*)_tokens.get(i)).value();
+    }
+    // A scan's start, when it is a non-negative integer literal (through
+    // casts): its value; else -1 (#273).
+    static i64 scStartLiteral(Node* e)
+    {
+        while (e != (Node*)0 && e.kind() == (u16)nkCast && e.kidCount() > (u32)0)
+            e = e.kid(e.kidCount() - (u32)1);
+        if (e != (Node*)0 && e.kind() == (u16)nkInt && e.num() >= (i64)0)
+            return e.num();
+        return (i64)0 - (i64)1;
     }
     // The token that closes the bracket opened at i, or 0.
     u32 scClose(u32 i)
@@ -11764,26 +11774,38 @@ class Parser
         src.appendFormat("u64 __xs_n%u = __xs_e%u > __xs_a%u ? (u64)(__xs_e%u - __xs_a%u) : (u64)0;\n", n, n, n, n, n);
         // Short ranges run as the loop (waking the threads costs more).
         src.appendFormat("if (__xs_n%u < (u64)65536) { for (%s %s in __xs_a%u..__xs_e%u) { __XC_SCAN_PLAIN__ } } else {\n", n, T, iv.cString(), n, n);
-        src.appendFormat("%s __xs_t%u[256];\n", A, n);
-        String* lohi = new String();
-        lohi.appendFormat("%s __xs_lo = __xs_a%u + (%s)(__xs_n%u * (u64)__xs_c / (u64)256); ", T, n, T, n);
-        lohi.appendFormat("%s __xs_hi = __xs_a%u + (%s)(__xs_n%u * (u64)(__xs_c + (u32)1) / (u64)256);\n", T, n, T, n);
-        src.appendFormat("par %s :device(cpu) :__scanpass %s{ for (u32 __xs_c in 0..256) {\n", name != (String*)0 ? name.cString() : "", goal.cString());
-        src.append(lohi);
+        // Slices of 256 items (#273): pass 1 is a thread a slice, scanning it
+        // from the identity and keeping its total; the host turns the totals
+        // into offsets; pass 2 combines each slice's items with its offset.
+        // Each item is start + 256 * slice + j, j counting to 256, so where the
+        // start is a literal an array's footprint is known and a GPU can size
+        // it; any other start is a captured value, and the passes stay on the
+        // CPU.
+        i64 lit = Parser.scStartLiteral((Node*)pfwGet(s, "A"));
+        String* first = new String();
+        if (lit >= (i64)0)
+            first.appendFormat("(%s)%ld", T, lit);
+        else
+            first.appendFormat("__xs_a%u", n);
+        src.appendFormat("u32 __xs_k%u = (u32)((__xs_n%u + (u64)255) / (u64)256);\n", n, n);
+        src.appendFormat("simd: %s* __xs_t%u = new %s[__xs_k%u];\n", A, n, A, n);
+        String* item = new String();
+        item.appendFormat("for (u32 __xs_j in 0..(u32)256) { %s %s = %s + (%s)(__xs_c * (u32)256 + __xs_j); if (%s < __xs_e%u) {", T, iv.cString(), first.cString(), T, iv.cString(), n);
+        src.appendFormat("par %s :__scanpass %s{ for (u32 __xs_c in 0..__xs_k%u) {\n", name != (String*)0 ? name.cString() : "", goal.cString(), n);
         src.appendFormat("%s __xs_s = %s;\n", A, Parser.scIdentity(op, aty).cString());
-        src.appendFormat("for (%s %s in __xs_lo..__xs_hi) { __XC_SCAN_BODY__ }\n", T, iv.cString());
+        src.append(item);
+        src.appendCString(" __XC_SCAN_BODY__ } }\n");
         src.appendFormat("__xs_t%u[__xs_c] = __xs_s; } }\n", n);
         src.appendFormat("%s __xs_r%u = %s;\n", A, n, acc.cString());
         String* rn = new String();
         rn.appendFormat("__xs_r%u", n);
-        src.appendFormat("for (u32 __xs_c in 0..256) { %s __xs_v = __xs_t%u[__xs_c]; __xs_t%u[__xs_c] = __xs_r%u; %s }\n",
-                         A, n, n, n, Parser.scCombine(op, rn, String.withCString("__xs_v")).cString());
+        src.appendFormat("for (u32 __xs_c in 0..__xs_k%u) { %s __xs_v = __xs_t%u[__xs_c]; __xs_t%u[__xs_c] = __xs_r%u; %s }\n",
+                         n, A, n, n, n, Parser.scCombine(op, rn, String.withCString("__xs_v")).cString());
         String* name2 = new String();
         if (name != (String*)0) { name2.append(name); name2.appendCString("_offsets"); }
-        src.appendFormat("par %s :device(cpu) :__scanpass %s{ for (u32 __xs_c in 0..256) {\n", name2.cString(), goal.cString());
-        src.append(lohi);
+        src.appendFormat("par %s :__scanpass %s{ for (u32 __xs_c in 0..__xs_k%u) {\n", name2.cString(), goal.cString(), n);
         src.appendFormat("%s __xs_o = __xs_t%u[__xs_c];\n", A, n);
-        src.appendFormat("for (%s %s in __xs_lo..__xs_hi) {", T, iv.cString());
+        src.append(item);
         for (u32 j = 0; j < outs.count(); j++) {
             u8* X = ((String*)outs.get(j)).cString();
             if (Parser._same(op, "min") || Parser._same(op, "max"))
@@ -11791,7 +11813,8 @@ class Parser
             else
                 src.appendFormat(" %s[%s] = (%s)(__xs_o %s (%s)%s[%s]);", X, iv.cString(), A, op.cString(), A, X, iv.cString());
         }
-        src.appendCString(" } } }\n");
+        src.appendCString(" } } } }\n");
+        src.appendFormat("delete __xs_t%u;\n", n);
         src.appendFormat("%s = __xs_r%u; } }\n", acc.cString(), n);
         // Lexed, every token at the `par`.
         Lexer* lx = Lexer.with(src, String.withCString("<scan>"));
@@ -15332,7 +15355,7 @@ class Parser
             if (frame.get((Hashable*)String.withCString("auto")) != 0)
                 tag.appendCString("auto;");
             // …and `scan;` for a pass of a rewritten :scan (#144): par-check
-            // takes its chunks as apart, and it stays on the CPU.
+            // takes its chunks as apart.
             if (frame.get((Hashable*)String.withCString("scanpass")) != 0)
                 tag.appendCString("scan;");
             // An array reduction is `a<field>=<op>:<elements>;`: the Metal

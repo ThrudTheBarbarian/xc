@@ -6169,6 +6169,17 @@ static int64_t parAutoConst(XTASTNode* e)
                                at:loc];
     }
 
+// A scan's start, when it is a non-negative integer literal (through casts):
+// its value; else -1 (#273). As the port.
+static int64_t scStartLiteral(XTASTNode* _Nullable e)
+    {
+    while ([e isKindOfClass:[XTCastExprNode class]])
+        e = ((XTCastExprNode*)e).operand;
+    if ([e isKindOfClass:[XTLiteralIntNode class]] && ((XTLiteralIntNode*)e).intValue >= 0)
+        return ((XTLiteralIntNode*)e).intValue;
+    return -1;
+    }
+
 /****************************************************************************\
 |* :scan (#144): `par [name] :scan(op acc) [:goal(…)] { for (T i in a..b) {
 |* … } }`, a running total. The tokens are rewritten, before parsing, into
@@ -6182,7 +6193,7 @@ static int64_t parAutoConst(XTASTNode* e)
 |* e, acc++, and `if (e < acc) acc = e;` / `if (e > acc) acc = e;` for min
 |* and max) and stored (a[i] = acc;), the output arrays used nowhere else.
 |* The generated blocks carry `:__scanpass` (chunks own disjoint slices: no
-|* dependence test, CPU only). A float scan under the accuracy goal stays a
+|* dependence test; any device, #273). A float scan under the accuracy goal stays a
 |* serial loop. YES when it rewrote. Mirrored in the port.
 \****************************************************************************/
 - (NSUInteger)scClose:(NSUInteger)i
@@ -6657,24 +6668,32 @@ static NSString* scCombine(NSString* op, NSString* r, NSString* v)
     // Short ranges run as the loop (waking the threads costs more).
     [src appendFormat:@"if (__xs_n%lu < (u64)65536) { for (%@ %@ in __xs_a%lu..__xs_e%lu) { __XC_SCAN_PLAIN__ } } else {\n", (unsigned long)n, T, iv,
                       (unsigned long)n, (unsigned long)n];
-    [src appendFormat:@"%@ __xs_t%lu[256];\n", A, (unsigned long)n];
-    NSString* lohi = [NSString stringWithFormat:@"%@ __xs_lo = __xs_a%lu + (%@)(__xs_n%lu * (u64)__xs_c / (u64)256); "
-                                                 "%@ __xs_hi = __xs_a%lu + (%@)(__xs_n%lu * (u64)(__xs_c + (u32)1) / (u64)256);\n",
-                                                T, (unsigned long)n, T, (unsigned long)n, T, (unsigned long)n, T, (unsigned long)n];
-    [src appendFormat:@"par %@ :device(cpu) :__scanpass %@{ for (u32 __xs_c in 0..256) {\n", name ?: @"", goal];
-    [src appendString:lohi];
+    // Slices of 256 items (#273): pass 1 is a thread a slice, scanning it
+    // from the identity and keeping its total; the host turns the totals into
+    // offsets; pass 2 combines each slice's items with its offset. Each item
+    // is start + 256 * slice + j, j counting to 256, so where the start is a
+    // literal an array's footprint is known and a GPU can size it; any other
+    // start is a captured value, and the passes stay on the CPU. As the port.
+    int64_t lit = scStartLiteral(s[@"A"]);
+    NSString* first = lit >= 0 ? [NSString stringWithFormat:@"(%@)%lld", T, (long long)lit]
+                               : [NSString stringWithFormat:@"__xs_a%lu", (unsigned long)n];
+    [src appendFormat:@"u32 __xs_k%lu = (u32)((__xs_n%lu + (u64)255) / (u64)256);\n", (unsigned long)n, (unsigned long)n];
+    [src appendFormat:@"simd: %@* __xs_t%lu = new %@[__xs_k%lu];\n", A, (unsigned long)n, A, (unsigned long)n];
+    NSString* item = [NSString stringWithFormat:@"for (u32 __xs_j in 0..(u32)256) { %@ %@ = %@ + (%@)(__xs_c * (u32)256 + __xs_j); if (%@ < __xs_e%lu) {",
+                                                T, iv, first, T, iv, (unsigned long)n];
+    [src appendFormat:@"par %@ :__scanpass %@{ for (u32 __xs_c in 0..__xs_k%lu) {\n", name ?: @"", goal, (unsigned long)n];
     [src appendFormat:@"%@ __xs_s = %@;\n", A, scIdentity(op, A)];
-    [src appendFormat:@"for (%@ %@ in __xs_lo..__xs_hi) { __XC_SCAN_BODY__ }\n", T, iv];
+    [src appendString:item];
+    [src appendString:@" __XC_SCAN_BODY__ } }\n"];
     [src appendFormat:@"__xs_t%lu[__xs_c] = __xs_s; } }\n", (unsigned long)n];
     [src appendFormat:@"%@ __xs_r%lu = %@;\n", A, (unsigned long)n, acc];
     NSString* rn = [NSString stringWithFormat:@"__xs_r%lu", (unsigned long)n];
-    [src appendFormat:@"for (u32 __xs_c in 0..256) { %@ __xs_v = __xs_t%lu[__xs_c]; __xs_t%lu[__xs_c] = __xs_r%lu; %@ }\n", A, (unsigned long)n,
-                      (unsigned long)n, (unsigned long)n, scCombine(op, rn, @"__xs_v")];
+    [src appendFormat:@"for (u32 __xs_c in 0..__xs_k%lu) { %@ __xs_v = __xs_t%lu[__xs_c]; __xs_t%lu[__xs_c] = __xs_r%lu; %@ }\n", (unsigned long)n, A,
+                      (unsigned long)n, (unsigned long)n, (unsigned long)n, scCombine(op, rn, @"__xs_v")];
     NSString* name2 = name ? [name stringByAppendingString:@"_offsets"] : @"";
-    [src appendFormat:@"par %@ :device(cpu) :__scanpass %@{ for (u32 __xs_c in 0..256) {\n", name2, goal];
-    [src appendString:lohi];
+    [src appendFormat:@"par %@ :__scanpass %@{ for (u32 __xs_c in 0..__xs_k%lu) {\n", name2, goal, (unsigned long)n];
     [src appendFormat:@"%@ __xs_o = __xs_t%lu[__xs_c];\n", A, (unsigned long)n];
-    [src appendFormat:@"for (%@ %@ in __xs_lo..__xs_hi) {", T, iv];
+    [src appendString:item];
     for (NSString* X in outs)
         {
         if (mm)
@@ -6682,7 +6701,8 @@ static NSString* scCombine(NSString* op, NSString* r, NSString* v)
         else
             [src appendFormat:@" %@[%@] = (%@)(__xs_o %@ (%@)%@[%@]);", X, iv, A, op, A, X, iv];
         }
-    [src appendString:@" } } }\n"];
+    [src appendString:@" } } } }\n"];
+    [src appendFormat:@"delete __xs_t%lu;\n", (unsigned long)n];
     [src appendFormat:@"%@ = __xs_r%lu; } }\n", acc, (unsigned long)n];
     // Lexed, every token at the `par`.
     XTLexer* lexer = [[XTLexer alloc] initWithSource:src filename:@"<scan>" diagnostics:_diagnostics];

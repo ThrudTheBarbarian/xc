@@ -119,12 +119,23 @@ else
     echo "  FAIL: float: build"; sed 's/^/    /' "$W/flt.err" | head -5; fail=1
 fi
 
-# The passes run as blocks, on the CPU, and say nothing.
-if XC_PAR_REPORT=1 "$W/add_long" 2>&1 | grep -q "add_long: 256 items on the CPU" \
-   && XC_PAR_REPORT=1 "$W/add_long" 2>&1 | grep -q "add_long_offsets: 256 items on the CPU"; then
-    echo "  ok: both passes run as blocks on the CPU"
+# The passes run as blocks, on any device, and say nothing: each over slices
+# of 256 items, 11719 of them for 3000017 (#273).
+if XC_PAR_REPORT=1 "$W/add_long" 2>&1 | grep -q "add_long: 11719 items" \
+   && XC_PAR_REPORT=1 "$W/add_long" 2>&1 | grep -q "add_long_offsets: 11719 items"; then
+    echo "  ok: both passes run as blocks"
 else
     echo "  FAIL: the passes did not run as blocks"; XC_PAR_REPORT=1 "$W/add_long" 2>&1 | sed 's/^/    /' | head -6; fail=1
+fi
+# On a GPU (#273): both passes run there, and the answer is the same.
+gpu=$(XC_PAR=gpu XC_PAR_REPORT=1 "$W/add_long" 2>&1)
+if echo "$gpu" | grep -q "items on the GPU"; then
+    if echo "$gpu" | grep -q "^bad=0 same=1" && echo "$gpu" | grep -q "add_long: 11719 items on the GPU" \
+       && echo "$gpu" | grep -q "add_long_offsets: 11719 items on the GPU"; then
+        echo "  ok: both passes run on the GPU, right"
+    else
+        echo "  FAIL: on the GPU"; echo "$gpu" | grep -E "add_long|bad=" | sed 's/^/    /' | head -6; fail=1
+    fi
 fi
 if grep -q "warning" "$W/add_long.err"; then echo "  FAIL: a :scan warned"; sed 's/^/    /' "$W/add_long.err" | head -3; fail=1; fi
 
@@ -170,7 +181,9 @@ i32 main(void)
 XC
 if "$XC" -q -O2 -o "$W/auto" "$W/auto.xc" 2> "$W/auto.err"; then
     got=$(XC_PAR_REPORT=1 "$W/auto" 2>&1)
-    blocks=$(echo "$got" | grep -c "256 items on the CPU")
+    # Each lifted running total's two passes, over 3907 slices of 256 items
+    # (both named by the loop's file and line).
+    blocks=$(echo "$got" | grep -cE "xc:[0-9]+: 3907 items on the")
     if echo "$got" | grep -q "^bad=0 same=1" && [ "$blocks" = 4 ]; then
         echo "  ok: --par-style=auto lifts the two running totals, keeps the short and the other-use loops"
     else
