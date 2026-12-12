@@ -2,8 +2,9 @@
 //
 // Regression: the driver used to PostQuitMessage on every window's WM_DESTROY, so closing any secondary
 // window (e.g. the colour picker via its Select button) posted WM_QUIT and terminated the program.  The
-// app owns the quit decision (UXApplication.closeWindow quits only when the last window goes); the driver
-// posts WM_QUIT only when no windows remain.  Headless-deterministic; skips cleanly when wine is absent.
+// app owns the quit decision (UXApplication.closeWindow stops the app only when the last window goes,
+// unless it said setQuitsWhenLastWindowCloses(false)); the driver never posts WM_QUIT for a window.
+// Headless-deterministic; skips cleanly when wine is absent.
 #import <Stdio.xc>
 #import "UXWin32Driver.xc"
 #import "UXApplication.xc"
@@ -98,8 +99,9 @@ void main(void)
     Stdio.printf("secondary-close quit=%d\n", sawQuit(app)); // want 0 — app survives
     Stdio.printf("secondary-open=%d main-open=%d\n", sec.isOpen() ? (i32)1 : (i32)0, mainw.isOpen() ? (i32)1 : (i32)0);
 
-    // Close the LAST window — THIS must post WM_QUIT so the app can exit.
+    // Close the LAST window: the app stops (its own decision, the default), with no WM_QUIT from the driver.
     app.closeWindow(mainw);
-    Stdio.printf("last-close quit=%d\n", sawQuit(app)); // want 1 — app exits
+    i32 q = sawQuit(app);
+    Stdio.printf("last-close stopped=%d quit=%d\n", app.isRunning() ? (i32)0 : (i32)1, q); // want 1, 0
     Stdio.printf("done\n");
     }

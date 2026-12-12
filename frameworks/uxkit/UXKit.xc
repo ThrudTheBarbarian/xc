@@ -100,6 +100,7 @@ i32 UXK_ABI_SYM(void)
 #import "UXSlider.xc"
 #import "UXSound.xc"
 #import "UXSplitView.xc"
+#import "UXStatusItem.xc" // the menu-bar extra (macOS) and the tray icon (Windows)
 #import "UXStepper.xc"
 #import "UXTabView.xc"
 #import "UXNavigationController.xc"
@@ -107,6 +108,7 @@ i32 UXK_ABI_SYM(void)
 #import "UXTextLayout.xc"
 #import "UXTimer.xc"
 #import "UXToolbar.xc"
+#import "UXLoginItem.xc" // opening at login
 #import "UXViewport.xc"
 // QR: the camera's scanning (UXCamera comes in with it), the decoder it uses, and a code drawn, for a program that names
 // them itself: nothing else in the library imports them

@@ -9087,3 +9087,201 @@ int ux_ak_test_camera_open(void)
     {
     return g_av_cam_session != nil;
     }
+
+/* ---- status items (UXStatusItem): NSStatusItem in the menu bar ------------------------------------
+ * An item's button sends its action on a left or right mouse-up; the toolkit is told which
+ * (ux_status_clicked through the hook) and shows the menu itself, at the button, when it wants one. */
+#define UX_AK_MAX_STATUS 16
+static NSStatusItem* g_status[UX_AK_MAX_STATUS];
+static int g_statusTemplate[UX_AK_MAX_STATUS];
+static void (*g_statusHook)(int id, int button) = 0;
+void ux_ak_set_status_hook(void* fn)
+    {
+    g_statusHook = (void (*)(int, int))fn;
+    }
+@interface UXStatusTarget : NSObject
+@property(assign, nonatomic) int ident;
+- (void)clicked:(id)sender;
+@end
+@implementation UXStatusTarget
+- (void)clicked:(id)sender
+    {
+    NSEvent* e = [NSApp currentEvent];
+    int secondary = e && ([e type] == NSEventTypeRightMouseUp || ([e modifierFlags] & NSEventModifierFlagControl)) ? 1 : 0;
+    if (g_statusHook)
+        g_statusHook(self.ident, secondary);
+    }
+@end
+static UXStatusTarget* g_statusTarget[UX_AK_MAX_STATUS];
+static NSStatusItem* ak_status(int id)
+    {
+    return id > 0 && id < UX_AK_MAX_STATUS ? g_status[id] : nil;
+    }
+int ux_ak_status_create(void)
+    {
+    for (int i = 1; i < UX_AK_MAX_STATUS; i++)
+        {
+        if (g_status[i])
+            continue;
+        NSStatusItem* s = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
+        if (!s)
+            return 0;
+        UXStatusTarget* t = [UXStatusTarget new];
+        t.ident = i;
+        NSStatusBarButton* b = [s button];
+        [b setTarget:t];
+        [b setAction:@selector(clicked:)];
+        [b sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
+        [b setImagePosition:NSImageLeft];
+        g_status[i] = s;
+        g_statusTarget[i] = t;
+        g_statusTemplate[i] = 0;
+        return i;
+        }
+    return 0;
+    }
+/* w*h 0xAARRGGBB pixels; shown at up to 18 points high (the menu bar's), keeping the aspect */
+void ux_ak_status_image(int id, const uint32_t* px, int w, int h, int tmpl)
+    {
+    NSStatusItem* s = ak_status(id);
+    if (!s || !px || w <= 0 || h <= 0)
+        return;
+    NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8
+                                                               samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+                                                                  bitmapFormat:NSBitmapFormatAlphaNonpremultiplied bytesPerRow:w * 4 bitsPerPixel:32];
+    unsigned char* d = [rep bitmapData];
+    for (int k = 0; k < w * h; k++)
+        {
+        uint32_t p = px[k];
+        d[k * 4] = (unsigned char)(p >> 16);
+        d[k * 4 + 1] = (unsigned char)(p >> 8);
+        d[k * 4 + 2] = (unsigned char)p;
+        d[k * 4 + 3] = (unsigned char)(p >> 24);
+        }
+    CGFloat ph = h > 18 ? 18 : h;
+    NSImage* im = [[NSImage alloc] initWithSize:NSMakeSize(w * ph / h, ph)];
+    [im addRepresentation:rep];
+    [im setTemplate:tmpl ? YES : NO];
+    [[s button] setImage:im];
+    g_statusTemplate[id] = tmpl ? 1 : 0;
+    }
+void ux_ak_status_title(int id, const char* t)
+    {
+    NSStatusItem* s = ak_status(id);
+    if (s)
+        [[s button] setTitle:ak_ns(t ? t : "")];
+    }
+void ux_ak_status_tooltip(int id, const char* t)
+    {
+    NSStatusItem* s = ak_status(id);
+    if (s)
+        [[s button] setToolTip:(t && *t) ? ak_ns(t) : nil];
+    }
+void ux_ak_status_acc_label(int id, const char* t)
+    {
+    NSStatusItem* s = ak_status(id);
+    if (s)
+        [[s button] setAccessibilityLabel:(t && *t) ? ak_ns(t) : nil];
+    }
+void ux_ak_status_visible(int id, int on)
+    {
+    NSStatusItem* s = ak_status(id);
+    if (s)
+        [s setVisible:on ? YES : NO];
+    }
+void ux_ak_status_remove(int id)
+    {
+    NSStatusItem* s = ak_status(id);
+    if (!s)
+        return;
+    [[NSStatusBar systemStatusBar] removeStatusItem:s];
+    g_status[id] = nil;
+    g_statusTarget[id] = nil;
+    }
+/* The menu under the item's button; the pick, or -1.  ux_ak_test_menu_pick answers it in tests. */
+int ux_ak_status_menu(int id, const char** titles, const int* flags, int n)
+    {
+    NSStatusItem* s = ak_status(id);
+    if (!s || n <= 0)
+        return -1;
+    if (g_menuTestPick != -2)
+        {
+        int at = 0;
+        g_menuTestTitles[0] = 0;
+        for (int i = 0; i < n && at < (int)sizeof(g_menuTestTitles) - 2; i++)
+            at += snprintf(g_menuTestTitles + at, sizeof(g_menuTestTitles) - (size_t)at, "%s%s", i ? "|" : "",
+                           (flags[i] & 1) ? "-" : titles[i]);
+        int p = g_menuTestPick;
+        g_menuTestPick = -2;
+        return p;
+        }
+    NSMenu* m = [[NSMenu alloc] initWithTitle:@""];
+    [m setAutoenablesItems:NO];
+    UXPopTarget* t = [[UXPopTarget alloc] init];
+    t.picked = -1;
+    for (int i = 0; i < n; i++)
+        {
+        if (flags[i] & 1)
+            {
+            [m addItem:[NSMenuItem separatorItem]];
+            continue;
+            }
+        NSMenuItem* it = [[NSMenuItem alloc] initWithTitle:ak_ns(titles[i]) action:@selector(pick:) keyEquivalent:@""];
+        [it setTarget:t];
+        [it setTag:i];
+        [it setEnabled:(flags[i] & 2) ? NO : YES];
+        [m addItem:it];
+        }
+    NSStatusBarButton* b = [s button];
+    [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, [b bounds].size.height + 5) inView:b];
+    return t.picked;
+    }
+/* For tests: the item clicked (0 primary, 1 secondary), as its button's action tells the toolkit. */
+void ux_ak_test_status_click(int id, int button)
+    {
+    if (g_statusHook && ak_status(id))
+        g_statusHook(id, button);
+    }
+/* For tests: what the item shows, "visible|title|tooltip|label|WxH|template". 0 when there is none. */
+int ux_ak_test_status_info(int id, char* out, int cap)
+    {
+    NSStatusItem* s = ak_status(id);
+    if (!s || cap <= 0)
+        return 0;
+    NSStatusBarButton* b = [s button];
+    NSImage* im = [b image];
+    snprintf(out, (size_t)cap, "%d|%s|%s|%s|%dx%d|%d", [s isVisible] ? 1 : 0, [[b title] UTF8String] ?: "",
+             [[b toolTip] UTF8String] ?: "", [[b accessibilityLabel] UTF8String] ?: "", im ? (int)[im size].width : 0,
+             im ? (int)[im size].height : 0, im && [im isTemplate] ? 1 : 0);
+    return 1;
+    }
+
+/* ---- opening at login (UXLoginItem): SMAppService, macOS 13 and later ------------------------------
+ * The main app's own service, so it needs an app bundle: a program run on its own reports -1. */
+static id ak_login_service(void)
+    {
+    if (![[NSBundle mainBundle] bundleIdentifier])
+        return nil;
+    dlopen("/System/Library/Frameworks/ServiceManagement.framework/ServiceManagement", RTLD_NOW);
+    Class c = NSClassFromString(@"SMAppService");
+    if (!c)
+        return nil;
+    return ((id (*)(id, SEL))objc_msgSend)(c, sel_registerName("mainAppService"));
+    }
+int ux_ak_login_state(void)
+    {
+    id svc = ak_login_service();
+    if (!svc)
+        return -1;
+    long st = ((long (*)(id, SEL))objc_msgSend)(svc, sel_registerName("status"));
+    return st == 1 ? 1 : 0; /* SMAppServiceStatusEnabled */
+    }
+int ux_ak_login_set(int on)
+    {
+    id svc = ak_login_service();
+    if (!svc)
+        return 0;
+    NSError* err = nil;
+    BOOL ok = ((BOOL (*)(id, SEL, NSError**))objc_msgSend)(svc, sel_registerName(on ? "registerAndReturnError:" : "unregisterAndReturnError:"), &err);
+    return ok ? 1 : 0;
+    }

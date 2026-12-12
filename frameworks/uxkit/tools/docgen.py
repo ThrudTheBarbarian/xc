@@ -27,7 +27,7 @@ GROUPS = {
     "Application & windows": ["UXApplication", "UXWindow", "UXMenu", "UXMenuBar", "UXAlert",
         "UXEvent", "UXEventRecorder", "UXTimer",
         "UXDragSession", "UXPasteboard", "UXOpenPanel", "UXFilePanel",
-        "UXFileChooser", "UXKeyValueStore"],
+        "UXFileChooser", "UXKeyValueStore", "UXStatusItem", "UXLoginItem"],
     "Text & content": ["UXString", "UXText", "UXTextLayout", "UXFont", "UXMarkdown", "UXDate",
         "UXDoc", "UXDocPart", "UXDocView", "UXDocPrint", "UXPartKind"],
     "Geometry & drawing": ["UXGeom", "UXRect", "UXPoint", "UXSize", "UXGraphics",

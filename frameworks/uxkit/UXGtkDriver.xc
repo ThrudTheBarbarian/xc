@@ -8,6 +8,10 @@
 // FALSE — GTK's main context pumps under the neutral blocking loop
 // (gtk-loop milestone wires the queue; the gate drives directly).
 #import "UXViewDriver.xc"
+#import "Bundle.xc"     // the program's own path, for the login entry
+#import "Directory.xc"  // removing the login entry
+#import "Files.xc"
+#import <PlatformCore.xc>
 #import "UXAuthLoopback.xc" // sign-in: the loopback redirect
 #import "UXGeometry.xc"
 #import "UXGraphics.xc"
@@ -757,6 +761,91 @@ class UXGtkDriver : Object<UXViewDriver>
 
     void init(void)
         {
+        }
+
+    // ---- opening at login: an XDG autostart entry, $XDG_CONFIG_HOME/autostart/<ident>.desktop ----------
+    // (~/.config when XDG_CONFIG_HOME is not set), starting the program with --login.
+    String* gtkAutostartDir(void)
+        {
+        String* cfg = Platform.env(String.withCString((u8*)"XDG_CONFIG_HOME"));
+        if (cfg == (String*)0 || cfg.byteLength() == (u32)0)
+            {
+            String* home = Platform.env(String.withCString((u8*)"HOME"));
+            if (home == (String*)0 || home.byteLength() == (u32)0)
+                {
+                return (String*)0;
+                }
+            cfg = home.appending(String.withCString((u8*)"/.config"));
+            }
+        return cfg.appending(String.withCString((u8*)"/autostart"));
+        }
+    String* gtkAutostartFile(u8* ident)
+        {
+        String* dir = self.gtkAutostartDir();
+        if (dir == (String*)0)
+            {
+            return (String*)0;
+            }
+        return dir.appending(String.withCString((u8*)"/")).appending(String.withCString(ident)).appending(String.withCString((u8*)".desktop"));
+        }
+    i32 loginItemState(u8* ident)
+        {
+        String* f = self.gtkAutostartFile(ident);
+        if (f == (String*)0)
+            {
+            return (i32)-1;
+            }
+        return Files.exists(f) ? (i32)1 : (i32)0;
+        }
+    i32 loginItemSet(u8* ident, i32 on)
+        {
+        String* f = self.gtkAutostartFile(ident);
+        if (f == (String*)0)
+            {
+            return (i32)0;
+            }
+        if (on == (i32)0)
+            {
+            if (Files.exists(f))
+                {
+                Directory.remove(f);
+                }
+            return Files.exists(f) ? (i32)0 : (i32)1;
+            }
+        String* exe = Bundle.executablePath();
+        if (exe == (String*)0)
+            {
+            return (i32)0;
+            }
+        String* dir = self.gtkAutostartDir();
+        String* parent = Bundle.directoryOf(dir);
+        if (parent != (String*)0 && !Files.exists(parent))
+            {
+            Files.createDirectory(parent);
+            }
+        if (!Files.exists(dir))
+            {
+            Files.createDirectory(dir);
+            }
+        // the Exec key's quoting (Desktop Entry spec): the path in double quotes, with \ " ` $ escaped
+        String* q = String.withCString((u8*)"\"");
+        for (u32 i = (u32)0; i < exe.byteLength(); i = i + (u32)1)
+            {
+            u8 c = exe.byteAt(i);
+            if (c == (u8)'\\' || c == (u8)'"' || c == (u8)'`' || c == (u8)'$')
+                {
+                q = q.appending(String.withCString((u8*)"\\"));
+                }
+            u8 one[2];
+            one[0] = c;
+            one[1] = (u8)0;
+            q = q.appending(String.withCString(&one[0]));
+            }
+        q = q.appending(String.withCString((u8*)"\" --login"));
+        String* text = String.withCString((u8*)"[Desktop Entry]\nType=Application\nName=").appending(String.withCString(ident))
+                           .appending(String.withCString((u8*)"\nExec=")).appending(q)
+                           .appending(String.withCString((u8*)"\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n"));
+        return Files.writeText(f, text) ? (i32)1 : (i32)0;
         }
 
     // ---- boot / windows ------------------------------------------------------

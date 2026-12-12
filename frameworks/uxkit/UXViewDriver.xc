@@ -405,6 +405,27 @@ protocol UXViewDriver
     optional i32 notifyCategory(u8* ident, u8* spec);
     optional i32 notifyPostCategory(u8* ident, u8* title, u8* body, u8* category);
 
+    // A status item (UXStatusItem): a menu-bar extra on macOS, a tray icon on Windows.  Create one (an id
+    // above 0, or 0 where there are none); its picture (w*h 0xAARRGGBB pixels; template: drawn in the
+    // menu bar's own colour, as a macOS template image); the words beside it (a count); its tooltip;
+    // its accessibility label; shown or hidden; removed.  A click on it is ux_status_clicked(id, button),
+    // 0 for the primary button and 1 for the secondary.  statusItemMenu shows a menu at the item and
+    // returns the pick, or -1.
+    optional i32 statusItemCreate(void);
+    optional void statusItemImage(i32 id, u32* px, i32 w, i32 h, i32 template);
+    optional void statusItemTitle(i32 id, u8* title);
+    optional void statusItemToolTip(i32 id, u8* tip);
+    optional void statusItemAccessibilityLabel(i32 id, u8* label);
+    optional void statusItemVisible(i32 id, i32 on);
+    optional void statusItemRemove(i32 id);
+    optional i32 statusItemMenu(i32 id, pointer titles, pointer flags, i32 n);
+
+    // Opening at login (UXLoginItem), under the app's identifier: 1 on, 0 off, -1 where this platform
+    // or this build cannot (an unbundled macOS program); set it (1 when done).  A login launch carries
+    // the argument --login.
+    optional i32 loginItemState(u8* ident);
+    optional i32 loginItemSet(u8* ident, i32 on);
+
     // The camera (UXCamera): open one (facing UX_CAMERA_BACK or _FRONT; 1 when it is starting: the
     // platform may ask the user first); the driver calls ux_camera_event(UX_CAMERA_FRAME) each time a
     // new frame is ready, or ux_camera_event(UX_CAMERA_DENIED / _UNAVAILABLE).  cameraFrame copies the
@@ -901,6 +922,16 @@ void uxAppReopened(i32 visible)
     if (gUXReopenHook)
         {
         gUXReopenHook(visible != (i32)0);
+        }
+    }
+// A status item clicked (UXStatusItem): the driver calls ux_status_clicked with the item's id and the
+// button (0 primary, 1 secondary), and the status items (which set the hook) handle it.
+callback gUXStatusClickHook void(i32 id, i32 button);
+void ux_status_clicked(i32 id, i32 button)
+    {
+    if (gUXStatusClickHook)
+        {
+        gUXStatusClickHook(id, button);
         }
     }
 // The appearance as last asked (cheap enough for a drawRect): the driver is asked the first time, and

@@ -178,6 +178,18 @@ void ux_ak_menu_enable(pointer bar, i32 tag, i32 on);
 void ux_ak_appearance_watch(pointer fn);
 void ux_ak_set_app_appearance(i32 mode);
 void ux_ak_set_reopen_hook(pointer fn);
+// status items (UXStatusItem) and opening at login (UXLoginItem)
+void ux_ak_set_status_hook(pointer fn);
+i32 ux_ak_status_create();
+void ux_ak_status_image(i32 id, u32* px, i32 w, i32 h, i32 tmpl);
+void ux_ak_status_title(i32 id, u8* t);
+void ux_ak_status_tooltip(i32 id, u8* t);
+void ux_ak_status_acc_label(i32 id, u8* t);
+void ux_ak_status_visible(i32 id, i32 on);
+void ux_ak_status_remove(i32 id);
+i32 ux_ak_status_menu(i32 id, pointer titles, pointer flags, i32 n);
+i32 ux_ak_login_state();
+i32 ux_ak_login_set(i32 on);
 i32 ux_ak_appearance_is_dark(void);
 void ux_ak_menu_role(pointer bar, i32 titleOrd, i32 tag, u8* role);
 i32 ux_ak_alert(i32 icon, u8* lines, u8* buttons, i32 defaultBtn);
@@ -1051,6 +1063,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_set_bg_hook((pointer)&ux_bg_run);
         ux_ak_appearance_watch((pointer)&uxAppearanceChanged); // light <-> dark: UXApplication.appearanceChanged
         ux_ak_set_reopen_hook((pointer)&uxAppReopened);          // the Dock icon clicked
+        ux_ak_set_status_hook((pointer)&ux_status_clicked);      // a status item clicked
         ux_ak_set_focus_hook((pointer)&xgAKViewFocus);             // Tab onto a drawn view
         ux_ak_set_table_swipe_hooks((pointer)&xgAKSwipeCount, (pointer)&xgAKSwipeTitle, (pointer)&xgAKSwipeColor, (pointer)&xgAKSwipeStyle,
                                     (pointer)&xgAKSwipeChose);
@@ -1102,6 +1115,48 @@ class UXAppKitDriver : Object<UXViewDriver>
     void authCancel(pointer sess)
         {
         ux_ak_auth_cancel(sess);
+        }
+    // status items: NSStatusItem in the menu bar
+    i32 statusItemCreate(void)
+        {
+        return ux_ak_status_create();
+        }
+    void statusItemImage(i32 id, u32* px, i32 w, i32 h, i32 template)
+        {
+        ux_ak_status_image(id, px, w, h, template);
+        }
+    void statusItemTitle(i32 id, u8* title)
+        {
+        ux_ak_status_title(id, title);
+        }
+    void statusItemToolTip(i32 id, u8* tip)
+        {
+        ux_ak_status_tooltip(id, tip);
+        }
+    void statusItemAccessibilityLabel(i32 id, u8* label)
+        {
+        ux_ak_status_acc_label(id, label);
+        }
+    void statusItemVisible(i32 id, i32 on)
+        {
+        ux_ak_status_visible(id, on);
+        }
+    void statusItemRemove(i32 id)
+        {
+        ux_ak_status_remove(id);
+        }
+    i32 statusItemMenu(i32 id, pointer titles, pointer flags, i32 n)
+        {
+        return ux_ak_status_menu(id, titles, flags, n);
+        }
+    // opening at login: SMAppService (an app bundle's; the identifier is the bundle's own)
+    i32 loginItemState(u8* ident)
+        {
+        return ux_ak_login_state();
+        }
+    i32 loginItemSet(u8* ident, i32 on)
+        {
+        return ux_ak_login_set(on);
         }
     // notifications: the notification centre (an app bundle's), and the Dock tile's badge
     i32 notifyPermission(void)

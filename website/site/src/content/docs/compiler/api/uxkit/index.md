@@ -60,11 +60,13 @@ a platform. The platforms are grouped by realm:
 - [`UXFileChooser`](/compiler/api/uxkit/uxfilechooser/)
 - [`UXFilePanel`](/compiler/api/uxkit/uxfilepanel/)
 - [`UXKeyValueStore`](/compiler/api/uxkit/uxkeyvaluestore/)
+- [`UXLoginItem`](/compiler/api/uxkit/uxloginitem/)
 - [`UXMenu`](/compiler/api/uxkit/uxmenu/)
 - [`UXMenuBar`](/compiler/api/uxkit/uxmenubar/)
 - [`UXOpenPanel`](/compiler/api/uxkit/uxopenpanel/)
 - [`UXSavePanel`](/compiler/api/uxkit/uxsavepanel/)
 - [`UXPasteboard`](/compiler/api/uxkit/uxpasteboard/)
+- [`UXStatusItem`](/compiler/api/uxkit/uxstatusitem/)
 - [`UXTimer`](/compiler/api/uxkit/uxtimer/)
 - [`UXWindow`](/compiler/api/uxkit/uxwindow/)
 

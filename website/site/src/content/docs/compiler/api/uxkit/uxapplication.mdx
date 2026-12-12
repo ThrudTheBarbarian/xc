@@ -53,7 +53,22 @@ each window repaints only the union of the rects its views marked.
 **Closing windows is deferred.** An action that closes its own window would
 tear down the view whose event is still on the stack. Control actions
 therefore use [`closeWindowLater`](#closewindowlater), and the loop drains the
-list once no window code is running. Closing the last window ends the run.
+list once no window code is running. Closing the last window ends the run,
+unless the app said [`setQuitsWhenLastWindowCloses(false)`](#setquitswhenlastwindowcloses).
+
+**Running with no window open.** A mail client keeps working after its last
+window closes: syncing, notifying, running its timers. Say
+[`setQuitsWhenLastWindowCloses(false)`](#setquitswhenlastwindowcloses), and the
+loop goes on with no window on macOS, Windows and Linux. `RunLoop.main()`'s
+timers fire, work posted to it runs, sockets watched with `FdWatch` are read,
+and notifications are shown. To get a window back, observe
+`UXApplicationShouldReopenNotification` and open one when it comes. It comes
+when the Dock icon is clicked on macOS, and when a
+[`UXStatusItem`](/compiler/api/uxkit/uxstatusitem/) with neither a menu nor an
+`onClick` is clicked on macOS and Windows. Its `userInfo` holds
+`hasVisibleWindows`. To start at login with no window, see
+[`UXLoginItem`](/compiler/api/uxkit/uxloginitem/). [`stop`](#stop) still
+ends the app.
 
 **Resizes reach you after the toolkit is done.** When the optional
 `windowDidResize` fires, the native frame has finished its drag, the tree has
@@ -71,7 +86,7 @@ and the repaint has happened. Implement it only if you lay out views by hand.
 **The running application** · [shared](#shared--currentdriver) · [currentDriver](#shared--currentdriver)
 **Configuring** · [setDriver](#setdriver) · [setHeadless](#setheadless) · [setDelegate](#setdelegate) · [setMenuBar](#setmenubar) · [setIcon](#seticon--seticonpixels) · [setIconPixels](#seticon--seticonpixels)
 **The loop** · [run](#run) · [stop](#stop) · [isRunning](#isrunning) · [pump](#pump)
-**Windows** · [addWindow](#addwindow) · [closeWindow](#closewindow) · [closeWindowLater](#closewindowlater)
+**Windows** · [addWindow](#addwindow) · [closeWindow](#closewindow) · [closeWindowLater](#closewindowlater) · [setQuitsWhenLastWindowCloses](#setquitswhenlastwindowcloses)
 **Files dropped on a window** · [setFileDropHandler](#setfiledrophandler) · [deliverFileDrop](#deliverfiledrop) · [setItemDropHandler](#setitemdrophandler) · [deliverItemDrop](#deliveritemdrop) · [setItemHoverHandler](#setitemhoverhandler) · [deliverItemHover](#deliveritemhover)
 **Screen** · [screenWidth](#screenwidth--screenheight) · [screenHeight](#screenwidth--screenheight)
 **Painting** · [displayIfNeeded](#displayifneeded)
@@ -311,7 +326,21 @@ void closeWindow(UXWindow* w)
 
 Closes the window immediately. This is safe only when no code belonging to `w`
 is on the stack. Key status moves to the first remaining window, and closing
-the last one stops the run.
+the last one stops the run, unless the app said
+[`setQuitsWhenLastWindowCloses(false)`](#setquitswhenlastwindowcloses).
+
+### setQuitsWhenLastWindowCloses
+
+```c
+void setQuitsWhenLastWindowCloses(bool q)
+bool quitsWhenLastWindowCloses(void)
+```
+
+Whether closing the last window ends the app: `true` by default, on every
+platform. With `false`, the app goes on with no window open until it calls
+[`stop`](#stop), and opens a window again when
+`UXApplicationShouldReopenNotification` comes (see
+[Running with no window open](#overview)).
 
 ### closeWindowLater
 

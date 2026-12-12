@@ -699,6 +699,186 @@ pointer UXPosted32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
     return DefWindowProcA(hwnd, msg, wp, lp);
     }
 
+// ---- the tray (UXStatusItem): Shell_NotifyIconA on a hidden top-level window ----------------------
+// Each icon's mouse messages come to the window as UX_W32_WM_TRAY (wp: the icon's id, lp: the mouse
+// message); a left button up is the primary click, a right button up the secondary.  The menu is
+// TrackPopupMenu with that window in front, as Windows asks for a tray menu.
+#define UX_W32_WM_TRAY $8002 // WM_APP + 2
+#define UX_W32_MAX_TRAY 16
+// NOTIFYICONDATAA as 64-bit Windows lays it out (528 bytes), the padding written in
+struct W32NotifyIconData
+    {
+    u32 cbSize;
+    u32 _p0;
+    pointer hWnd;
+    u32 uID;
+    u32 uFlags;
+    u32 uCallbackMessage;
+    u32 _p1;
+    pointer hIcon;
+    u8 szTip[128];
+    u32 dwState;
+    u32 dwStateMask;
+    u8 szInfo[256];
+    u32 uVersion;
+    u8 szInfoTitle[64];
+    u32 dwInfoFlags;
+    u32 guid0;
+    u32 guid1;
+    u32 guid2;
+    u32 guid3;
+    pointer hBalloonIcon;
+    }
+typedef i32 W32ShellNotifyIconFn(u32 msg, pointer data);
+pointer gW32TrayWin;
+pointer gW32TrayIcon[16];
+u8* gW32TrayTip[16];
+u8* gW32TrayBadge[16];
+u8* gW32TrayLabel[16];
+bool gW32TrayUsed[16];
+bool gW32TrayAdded[16];
+bool gW32TrayHidden[16];
+i32 gW32TrayLastOk = (i32)-1;   // the last Shell_NotifyIconA's answer (1 done, 0 refused): for tests
+u8 gW32TrayLastTip[128];         // the tooltip it was given last: for tests
+pointer UXTray32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
+    {
+    if (msg == (u32)UX_W32_WM_TRAY)
+        {
+        u32 m = (u32)(i64)lp & (u32)$FFFF;
+        i32 id = (i32)(i64)wp;
+        if (m == (u32)WM_LBUTTONUP)
+            {
+            ux_status_clicked(id, (i32)0);
+            }
+        else if (m == (u32)WM_RBUTTONUP)
+            {
+            ux_status_clicked(id, (i32)1);
+            }
+        return (pointer)0;
+        }
+    return DefWindowProcA(hwnd, msg, wp, lp);
+    }
+pointer w32TrayWindow()
+    {
+    if (gW32TrayWin == (pointer)0)
+        {
+        WNDCLASSA tc;
+        tc.style = (u32)0;
+        tc._p0 = (u32)0;
+        tc.lpfnWndProc = &UXTray32Proc;
+        tc.cbClsExtra = (i32)0;
+        tc.cbWndExtra = (i32)0;
+        tc.hInstance = gW32Inst;
+        tc.hIcon = (pointer)0;
+        tc.hCursor = (pointer)0;
+        tc.hbrBackground = (pointer)0;
+        tc.lpszMenuName = (pointer)0;
+        tc.lpszClassName = (pointer) "UXTray32";
+        RegisterClassA((pointer)&tc);
+        // top-level and never shown: a tray menu needs a window that can come to the front
+        gW32TrayWin = w32Create((u32)0, (pointer) "UXTray32", (pointer) "", (u32)0, (i32)0, (i32)0, (i32)0, (i32)0,
+                                (pointer)0, (pointer)0, gW32Inst, (pointer)0);
+        }
+    return gW32TrayWin;
+    }
+// Tell the shell about icon id: msg is NIM_ADD (0), NIM_MODIFY (1) or NIM_DELETE (2).  The tooltip is the
+// tooltip, else the accessibility label, then the badge in brackets.
+bool w32TrayNotify(i32 id, u32 msg)
+    {
+    W32ShellNotifyIconFn* f = (W32ShellNotifyIconFn*)GetProcAddress(LoadLibraryA("shell32.dll"), (u8*)"Shell_NotifyIconA");
+    if (f == (W32ShellNotifyIconFn*)0)
+        {
+        gW32TrayLastOk = (i32)0;
+        return false;
+        }
+    W32NotifyIconData d;
+    u8* raw = (u8*)&d;
+    for (i32 k = (i32)0; k < (i32)528; k = k + (i32)1)
+        {
+        raw[k] = (u8)0;
+        }
+    d.cbSize = (u32)528;
+    d.hWnd = w32TrayWindow();
+    d.uID = (u32)id;
+    d.uFlags = (u32)$1 | (u32)$4 | (u32)$8 | (u32)$80; // NIF_MESSAGE | NIF_TIP | NIF_STATE | NIF_SHOWTIP
+    d.uCallbackMessage = (u32)UX_W32_WM_TRAY;
+    if (gW32TrayIcon[id] != (pointer)0)
+        {
+        d.uFlags = d.uFlags | (u32)$2; // NIF_ICON
+        d.hIcon = gW32TrayIcon[id];
+        }
+    d.dwState = gW32TrayHidden[id] ? (u32)1 : (u32)0; // NIS_HIDDEN
+    d.dwStateMask = (u32)1;
+    u8* base = gW32TrayTip[id] != (u8*)0 && gW32TrayTip[id][0] != (u8)0 ? gW32TrayTip[id] : gW32TrayLabel[id];
+    i32 at = (i32)0;
+    for (i32 k = (i32)0; base != (u8*)0 && base[k] != (u8)0 && at < (i32)120; k = k + (i32)1)
+        {
+        d.szTip[at] = base[k];
+        at = at + (i32)1;
+        }
+    u8* b = gW32TrayBadge[id];
+    if (b != (u8*)0 && b[0] != (u8)0 && at < (i32)120)
+        {
+        if (at > (i32)0)
+            {
+            d.szTip[at] = (u8)' ';
+            at = at + (i32)1;
+            }
+        d.szTip[at] = (u8)'(';
+        at = at + (i32)1;
+        for (i32 k = (i32)0; b[k] != (u8)0 && at < (i32)125; k = k + (i32)1)
+            {
+            d.szTip[at] = b[k];
+            at = at + (i32)1;
+            }
+        d.szTip[at] = (u8)')';
+        at = at + (i32)1;
+        }
+    d.szTip[at] = (u8)0;
+    for (i32 k = (i32)0; k <= at; k = k + (i32)1)
+        {
+        gW32TrayLastTip[k] = d.szTip[k];
+        }
+    i32 r = f(msg, (pointer)&d);
+    gW32TrayLastOk = r != (i32)0 ? (i32)1 : (i32)0;
+    return r != (i32)0;
+    }
+// The running program's path, for the login entry ("<path>" --login).
+typedef u32 W32GetModuleFileNameFn(pointer module, u8* buf, u32 size);
+u8* w32ExePath(void)
+    {
+    W32GetModuleFileNameFn* f = (W32GetModuleFileNameFn*)GetProcAddress(LoadLibraryA("kernel32.dll"), (u8*)"GetModuleFileNameA");
+    u8* buf = (u8*)malloc((u32)1024);
+    buf[0] = (u8)0;
+    if (f != (W32GetModuleFileNameFn*)0)
+        {
+        u32 n = f((pointer)0, buf, (u32)1023);
+        buf[n < (u32)1023 ? n : (u32)1023] = (u8)0;
+        }
+    return buf;
+    }
+// The user's Run key, through advapi32 (looked up: the settings store declares its own).
+typedef i32 W32RegOpenKeyFn(pointer key, u8* sub, u32 opts, u32 sam, pointer out);
+typedef i32 W32RegQueryValueFn(pointer key, u8* name, pointer reserved, pointer type, pointer data, pointer len);
+typedef i32 W32RegSetValueFn(pointer key, u8* name, u32 reserved, u32 type, u8* data, u32 len);
+typedef i32 W32RegDeleteValueFn(pointer key, u8* name);
+typedef i32 W32RegCloseKeyFn(pointer key);
+pointer w32Advapi(u8* name)
+    {
+    return GetProcAddress(LoadLibraryA("advapi32.dll"), name);
+    }
+pointer w32RunKey(u32 sam)
+    {
+    W32RegOpenKeyFn* open = (W32RegOpenKeyFn*)w32Advapi((u8*)"RegOpenKeyExA");
+    pointer h = (pointer)0;
+    if (open == (W32RegOpenKeyFn*)0 ||
+        open((pointer)(i64)(i32)$80000001, (u8*)"Software\\Microsoft\\Windows\\CurrentVersion\\Run", (u32)0, sam, (pointer)&h) != (i32)0)
+        {
+        return (pointer)0;
+        }
+    return h;
+    }
+
 // The line window's paint: the colour key everywhere (so the layer is clear), then the S-curve, a
 // frame round the target and a dot at the pointer.
 pointer UXLine32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
@@ -4678,6 +4858,198 @@ class UXWin32Driver : Object<UXViewDriver>
         DestroyMenu(m);
         return r - (i32)1;
         }
+    // ---- status items: tray icons (Shell_NotifyIconA) -------------------------------------------------
+    i32 statusItemCreate(void)
+        {
+        for (i32 i = (i32)1; i < (i32)UX_W32_MAX_TRAY; i = i + (i32)1)
+            {
+            if (!gW32TrayUsed[i])
+                {
+                gW32TrayUsed[i] = true;
+                gW32TrayHidden[i] = false;
+                gW32TrayAdded[i] = w32TrayNotify(i, (u32)0); // NIM_ADD
+                return i;
+                }
+            }
+        return (i32)0;
+        }
+    void w32TrayUpdate(i32 id)
+        {
+        if (id <= (i32)0 || id >= (i32)UX_W32_MAX_TRAY || !gW32TrayUsed[id])
+            {
+            return;
+            }
+        if (gW32TrayAdded[id])
+            {
+            w32TrayNotify(id, (u32)1); // NIM_MODIFY
+            }
+        else
+            {
+            gW32TrayAdded[id] = w32TrayNotify(id, (u32)0);
+            }
+        }
+    void statusItemImage(i32 id, u32* px, i32 w, i32 h, i32 template)
+        {
+        if (id <= (i32)0 || id >= (i32)UX_W32_MAX_TRAY || !gW32TrayUsed[id])
+            {
+            return;
+            }
+        pointer old = gW32TrayIcon[id];
+        gW32TrayIcon[id] = w32_app_icon_make((u8*)px, w, h, (i32)1); // 0xAARRGGBB words: B, G, R, A bytes
+        self.w32TrayUpdate(id);
+        if (old != (pointer)0)
+            {
+            w32DestroyIcon(old);
+            }
+        }
+    void statusItemTitle(i32 id, u8* title)
+        {
+        if (id > (i32)0 && id < (i32)UX_W32_MAX_TRAY)
+            {
+            UXStr.drop(gW32TrayBadge[id]);
+            gW32TrayBadge[id] = UXStr.keep(title);
+            self.w32TrayUpdate(id);
+            }
+        }
+    void statusItemToolTip(i32 id, u8* tip)
+        {
+        if (id > (i32)0 && id < (i32)UX_W32_MAX_TRAY)
+            {
+            UXStr.drop(gW32TrayTip[id]);
+            gW32TrayTip[id] = UXStr.keep(tip);
+            self.w32TrayUpdate(id);
+            }
+        }
+    void statusItemAccessibilityLabel(i32 id, u8* label)
+        {
+        if (id > (i32)0 && id < (i32)UX_W32_MAX_TRAY)
+            {
+            UXStr.drop(gW32TrayLabel[id]);
+            gW32TrayLabel[id] = UXStr.keep(label);
+            self.w32TrayUpdate(id);
+            }
+        }
+    void statusItemVisible(i32 id, i32 on)
+        {
+        if (id > (i32)0 && id < (i32)UX_W32_MAX_TRAY)
+            {
+            gW32TrayHidden[id] = on == (i32)0;
+            self.w32TrayUpdate(id);
+            }
+        }
+    void statusItemRemove(i32 id)
+        {
+        if (id <= (i32)0 || id >= (i32)UX_W32_MAX_TRAY || !gW32TrayUsed[id])
+            {
+            return;
+            }
+        if (gW32TrayAdded[id])
+            {
+            w32TrayNotify(id, (u32)2); // NIM_DELETE
+            }
+        if (gW32TrayIcon[id] != (pointer)0)
+            {
+            w32DestroyIcon(gW32TrayIcon[id]);
+            }
+        gW32TrayIcon[id] = (pointer)0;
+        gW32TrayUsed[id] = false;
+        gW32TrayAdded[id] = false;
+        }
+    // The tray menu: at the pointer, with the tray window in front (else it does not close on a click
+    // elsewhere), and a message after it (else it may not show the second time).
+    i32 statusItemMenu(i32 id, pointer titles, pointer flags, i32 n)
+        {
+        if (gW32MenuTestPick != (i32)-2)
+            {
+            return self.menuPopUp((i32)0, titles, flags, n, (i32)0, (i32)0); // a test's answer, as for a context menu
+            }
+        pointer tw = w32TrayWindow();
+        if (tw == (pointer)0 || n <= (i32)0)
+            {
+            return (i32)-1;
+            }
+        u8** ts = (u8**)titles;
+        i32* fs = (i32*)flags;
+        pointer m = CreatePopupMenu();
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            if ((fs[i] & (i32)1) != (i32)0)
+                {
+                AppendMenuA(m, (u32)MF_SEPARATOR, (pointer)0, (pointer)0);
+                }
+            else
+                {
+                u32 fl = (u32)MF_STRING | ((fs[i] & (i32)2) != (i32)0 ? (u32)MF_GRAYED : (u32)0);
+                w32AppendMenu(m, fl, (pointer)(i + (i32)1), (u8*)ts[i]);
+                }
+            }
+        POINT p;
+        p.x = (i32)0;
+        p.y = (i32)0;
+        GetCursorPos((pointer)&p);
+        SetForegroundWindow(tw);
+        i32 r = TrackPopupMenu(m, (u32)(TPM_RETURNCMD | TPM_NONOTIFY), p.x, p.y, (i32)0, tw, (pointer)0);
+        PostMessageA(tw, (u32)0, (pointer)0, (pointer)0); // WM_NULL
+        DestroyMenu(m);
+        return r - (i32)1;
+        }
+    // ---- opening at login: the user's Run key, "<program>" --login ---------------------------------------
+    i32 loginItemState(u8* ident)
+        {
+        pointer h = w32RunKey((u32)$20019); // KEY_READ
+        if (h == (pointer)0)
+            {
+            return (i32)0;
+            }
+        W32RegQueryValueFn* q = (W32RegQueryValueFn*)w32Advapi((u8*)"RegQueryValueExA");
+        W32RegCloseKeyFn* c = (W32RegCloseKeyFn*)w32Advapi((u8*)"RegCloseKey");
+        bool there = q != (W32RegQueryValueFn*)0 && q(h, ident, (pointer)0, (pointer)0, (pointer)0, (pointer)0) == (i32)0;
+        if (c != (W32RegCloseKeyFn*)0)
+            {
+            c(h);
+            }
+        return there ? (i32)1 : (i32)0;
+        }
+    i32 loginItemSet(u8* ident, i32 on)
+        {
+        pointer h = w32RunKey((u32)$20006); // KEY_WRITE
+        if (h == (pointer)0)
+            {
+            return (i32)0;
+            }
+        i32 r = (i32)-1;
+        if (on != (i32)0)
+            {
+            W32RegSetValueFn* set = (W32RegSetValueFn*)w32Advapi((u8*)"RegSetValueExA");
+            u8* exe = w32ExePath();
+            u8* cmd = UXStr.append(UXStr.append(UXStr.append((u8*)"\"", exe), (u8*)"\""), (u8*)" --login");
+            u32 len = (u32)0;
+            while (cmd[len] != (u8)0)
+                {
+                len = len + (u32)1;
+                }
+            if (set != (W32RegSetValueFn*)0)
+                {
+                r = set(h, ident, (u32)0, (u32)1, cmd, len + (u32)1); // REG_SZ, with its NUL
+                }
+            free((pointer)exe);
+            }
+        else
+            {
+            W32RegDeleteValueFn* del = (W32RegDeleteValueFn*)w32Advapi((u8*)"RegDeleteValueA");
+            r = del != (W32RegDeleteValueFn*)0 ? del(h, ident) : (i32)-1;
+            if (r == (i32)2)
+                {
+                r = (i32)0; // ERROR_FILE_NOT_FOUND: it was not there
+                }
+            }
+        W32RegCloseKeyFn* c = (W32RegCloseKeyFn*)w32Advapi((u8*)"RegCloseKey");
+        if (c != (W32RegCloseKeyFn*)0)
+            {
+            c(h);
+            }
+        return r == (i32)0 ? (i32)1 : (i32)0;
+        }
     i32 windowCreate(i32 x, i32 y, i32 w, i32 h)
         {
         // The neutral w,h is the CONTENT size; grow it to the outer window size so the client area
@@ -4775,20 +5147,8 @@ class UXWin32Driver : Object<UXViewDriver>
         w32ScrollerDropWindow(handle); // BEFORE the destroy: its children die with it
         DestroyWindow(gW32Hwnds[handle]);
         gW32Hwnds[handle] = (pointer)0;
-        // Only when the LAST window is gone do we break the GetMessage loop (WM_QUIT) so the app exits.
-        // Closing a secondary window (the picker) leaves others open and must NOT quit.
-        i32 live = (i32)0;
-        for (i32 i = (i32)1; i < gW32NextHandle; i = i + (i32)1)
-            {
-            if (gW32Hwnds[i] != (pointer)0)
-                {
-                live = live + (i32)1;
-                }
-            }
-        if (live == (i32)0)
-            {
-            PostQuitMessage((i32)0);
-            }
+        // No WM_QUIT here, even for the last window: whether the app ends with it is the app's choice
+        // (UXApplication.setQuitsWhenLastWindowCloses), and its stop() wakes the loop (requestStop).
         gW32Native = gW32Native - (i32)1;
         }
     // Windows has one title, so UXKit's title, subtitle and modified flag are COMPOSED into it the
@@ -8710,8 +9070,14 @@ class UXWin32Driver : Object<UXViewDriver>
     void appAttached(pointer app)
         {
         }
+    // The app's stop(): wake a loop blocked in GetMessageA, which then sees the app not running.  A
+    // harmless message, not WM_QUIT, which would stay queued and end the next run at once.
     void requestStop(void)
         {
+        if (gW32PostedWin != (pointer)0)
+            {
+            PostMessageA(gW32PostedWin, (u32)0, (pointer)0, (pointer)0); // WM_NULL
+            }
         }
     void setHeadless(bool on)
         {
