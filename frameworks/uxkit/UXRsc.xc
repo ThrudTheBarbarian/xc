@@ -1023,16 +1023,9 @@ class UXRsc
             UXView* inner = UXRsc.childParent(v, doc, ni.formId, bit, c, &cdx, &cdy);
             u32 made = ni.views.count();
             UXRsc.build(doc, ni, order, treeIndex, c, inner, cdx, cdy);
-            // a stack arranges its children in the document's order, each at its designed size
-            UXStack* sk = (UXStack* ?)(Object*)v;
-            if (sk != (UXStack*)0 && made < ni.views.count())
+            if (made < ni.views.count())
                 {
-                UXView* cv = (UXView* ?)ni.views.get(made);
-                sk.adoptArrangedSubview(cv);
-                if (UXRsc.attrInt(doc, ni.formId, c.logicalId, bit, (u8*)"grow", (i32)0) != (i32)0)
-                    {
-                    sk.setGrows(cv, true);
-                    }
+                UXRsc.arrangeChild(v, (UXView* ?)ni.views.get(made), doc, ni.formId, c.logicalId, bit);
                 }
             i32 bottom = (i32)c.y + (i32)c.h;
             if (bottom > extent)
@@ -1048,6 +1041,23 @@ class UXRsc
     // navigation view to its (horizontal) pane; every other view holds them itself.
     // A child's frame is relative to the container, so when it goes into a sub-view whose origin is not
     // the container's, (dx, dy) is that origin, to subtract.
+    // A stack arranges its children in the document's order, each at its designed size; a child with
+    // the attribute grow takes the room left over.  The loader and an editor's canvas both call this
+    // with each child's view just made.  False when v is not a stack.
+    static bool arrangeChild(UXView* v, UXView* cv, UXRscDoc* doc, i32 formId, i32 logicalId, i32 theme)
+        {
+        UXStack* sk = (UXStack* ?)(Object*)v;
+        if (sk == (UXStack*)0 || cv == (UXView*)0)
+            {
+            return false;
+            }
+        sk.adoptArrangedSubview(cv);
+        if (doc != (UXRscDoc*)0 && UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"grow", (i32)0) != (i32)0)
+            {
+            sk.setGrows(cv, true);
+            }
+        return true;
+        }
     static UXView* childParent(UXView* v, UXRscDoc* doc, i32 formId, i32 theme, UXRscObject* child,
                                i32* dx, i32* dy)
         {

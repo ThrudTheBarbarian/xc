@@ -346,6 +346,11 @@ class RKRow : Object
                 {
                 keys.add(RKChoice.of((u8*)"slot"));
                 }
+            // A control inside a stack may take the room the others leave (grow=1).
+            if (pcls != (u8*)0 && UXRscDoc.seq(pcls, (u8*)"UXStack"))
+                {
+                keys.add(RKChoice.of((u8*)"grow"));
+                }
             for (u32 k = (u32)0; k < keys.count(); k = k + (u32)1)
                 {
                 u8* key = ((RKChoice* ?)keys.get(k)).s;
@@ -461,6 +466,15 @@ class RKRow : Object
         else if (UXRscDoc.seq(cls, (u8*)"UXNavigationView"))
             {
             ks.add(RKChoice.of((u8*)"panes"));
+            }
+        else if (UXRscDoc.seq(cls, (u8*)"UXStack"))
+            {
+            ks.add(RKChoice.of((u8*)"axis"));       // row or column
+            ks.add(RKChoice.of((u8*)"spacing"));
+            ks.add(RKChoice.of((u8*)"padding"));    // every side, or insets for each
+            ks.add(RKChoice.of((u8*)"insets"));     // top,left,bottom,right
+            ks.add(RKChoice.of((u8*)"align"));      // fill, start, centre, end
+            ks.add(RKChoice.of((u8*)"distribute")); // natural, equal, fill, spaced
             }
         return ks;
         }
