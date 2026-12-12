@@ -103,6 +103,76 @@ void press(UXTokenField* f, i32 x, i32 y)
     f.chips.mouseDown(e);
     }
 
+extern i32 ux_test_popup(i32 what);
+extern void ux_test_popup_done(i32 token);
+// A delegate that activates tokens and gives them a menu ("Security…", "Remove"), as a compose window's
+UXTokenField* gActsField;
+class Acts : Object<UXTokenFieldDelegate>
+    {
+    i32 activated;
+    i32 lastActivated;
+    u8* did;
+    i32 didToken;
+    UXMenu* menu;
+    void tokenActivated(UXTokenField* f, i32 i)
+        {
+        activated = activated + (i32)1;
+        lastActivated = i;
+        }
+    UXMenu* menuForToken(UXTokenField* f, i32 i)
+        {
+        if (i == (i32)2)
+            {
+            return (UXMenu*)0; // the third token has no menu
+            }
+        menu = new UXMenu();
+        menu.addItem((u8*)"Security...", &self.security);
+        menu.addItem((u8*)"Remove", &self.remove);
+        return menu;
+        }
+    void security(UXMenuItem* m)
+        {
+        did = (u8*)"security";
+        didToken = gActsField.lastMenuToken;
+        }
+    void remove(UXMenuItem* m)
+        {
+        did = (u8*)"remove";
+        didToken = gActsField.lastMenuToken;
+        }
+    }
+// A press, a secondary press and a key through the window, as the pointer and the keyboard send them
+void winPress(UXWindow* w, UXTokenField* f, i32 k)
+    {
+    UXTokenItem* it = (UXTokenItem* ?)f.tokens.get((u16)k);
+    UXRect a = f.chips.absoluteFrame();
+    UXEvent* e = new UXEvent();
+    e.kind = (u8)UXEventMouseDown;
+    e.handle = w.handle;
+    e.x = (i16)((i32)a.x + (i32)it.x + (i32)10);
+    e.y = (i16)((i32)a.y + (i32)it.y + (i32)8);
+    w.dispatchMouse(e);
+    }
+void winRightPress(UXWindow* w, UXTokenField* f, i32 k)
+    {
+    UXTokenItem* it = (UXTokenItem* ?)f.tokens.get((u16)k);
+    UXRect a = f.chips.absoluteFrame();
+    UXEvent* e = new UXEvent();
+    e.kind = (u8)UXEventRightMouseDown;
+    e.handle = w.handle;
+    e.x = (i16)((i32)a.x + (i32)it.x + (i32)10);
+    e.y = (i16)((i32)a.y + (i32)it.y + (i32)8);
+    w.dispatchRightMouse(e);
+    }
+void winKey(UXWindow* w, u16 key, u16 mods)
+    {
+    UXEvent* e = new UXEvent();
+    e.kind = (u8)UXEventKeyDown;
+    e.handle = w.handle;
+    e.key = key;
+    e.modifiers = mods;
+    w.dispatchKey(e);
+    }
 void main(void)
     {
     UXWebDriver* d = new UXWebDriver();
@@ -189,5 +259,56 @@ void main(void)
     ck(to.tokenCount() == (i32)1 && same(to.tokenAt((i32)0), (u8*)"xavier@example.org") && same(to.labelOf((UXTokenItem* ?)to.tokens.get((u16)0)), (u8*)"xavier@example.org") &&
        !to.completionsShown(), "a delegate with no optional methods: the text as typed, the value as the label, no completions", to.tokenCount());
     win.displayAll();
+    // ---- activating a token, and its context menu ----
+    Acts* acts = new Acts();
+    gActsField = to;
+    to.textField().setText((u8*)""); // nothing typed left over: it would become a token as the chips take the keyboard
+    to.removeAllTokens();
+    to.setDelegate(acts);
+    to.addToken((u8*)"bob@example.com");
+    to.addToken((u8*)"alice@example.com");
+    to.addToken((u8*)"carol@example.org");
+    win.displayAll();
+    winPress(win, to, (i32)1);
+    ck(acts.activated == (i32)1 && acts.lastActivated == (i32)1 && to.selectedToken() == (i32)1,
+       "with tokenActivated, a click on a chip selects and activates it", acts.activated);
+    winPress(win, to, (i32)1);
+    ck(acts.activated == (i32)1 && to.selectedToken() == (i32)1, "...a double-click activates it once", acts.activated);
+    winKey(win, (u16)$0D, (u16)0);
+    winKey(win, (u16)$20, (u16)0);
+    ck(acts.activated == (i32)3, "Return, then Space, on the selected chip activate it", acts.activated);
+    winKey(win, (u16)UX_KEY_LEFT, (u16)0);
+    ck(to.selectedToken() == (i32)0, "Left moves to the chip before", to.selectedToken());
+    winKey(win, (u16)UX_KEY_ESCAPE, (u16)0);
+    ck(to.selectedToken() == (i32)-1, "Escape goes back to the text", to.selectedToken());
+    ck(to.entryKey(to.textField(), (i32)UX_FIELD_KEY_BACKSPACE_AT_START) && to.selectedToken() == (i32)2,
+       "Backspace at the text's start selects the last chip", to.selectedToken());
+    i32 tok = ux_test_popup((i32)-1);
+    winRightPress(win, to, (i32)0);
+    i32 tok2 = ux_test_popup((i32)-1);
+    if (tok2 == (i32)-100)
+        {
+        Stdio.printf("  (not the node rig: the menu checks are skipped)\n");
+        }
+    else
+        {
+        ck(tok2 != tok && ux_test_popup((i32)-2) == (i32)2 && to.selectedToken() == (i32)0,
+           "a secondary click on a chip hands the page its menu (two items), the chip selected", ux_test_popup((i32)-2));
+        UXWebDriver* wd = (UXWebDriver*)gDriver;
+        i32 r[8];
+        UXEvent* ev = new UXEvent();
+        r[0] = (i32)10;
+        r[1] = tok2;
+        r[2] = (i32)0;
+        wd.decodeRing(&r[(i32)0], ev);
+        ck(same(acts.did, (u8*)"security") && acts.didToken == (i32)0, "...its pick fires for that token (lastMenuToken)", acts.didToken);
+        to.selectToken((i32)1);
+        winKey(win, (u16)UX_KEY_F10, (u16)UX_MOD_SHIFT);
+        i32 tok3 = ux_test_popup((i32)-1);
+        r[1] = tok3;
+        r[2] = (i32)1;
+        wd.decodeRing(&r[(i32)0], ev);
+        ck(tok3 != tok2 && same(acts.did, (u8*)"remove") && acts.didToken == (i32)1, "Shift-F10: the selected chip's menu", acts.didToken);
+        }
     Stdio.printf(gFails == (i32)0 ? "PASS: token field (web)\n" : "FAIL: %d check(s)\n", gFails);
     }

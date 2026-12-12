@@ -4154,13 +4154,66 @@ void ux_ak_acc_begin(int handle)
             g_accHid[handle][n] = 1; /* hidden last pass: kept out only if hidden again */
     g_accEls[handle] = [NSMutableArray array];
     }
+/* A drawn part of the app's own (a token, a shape): a screen reader's "press" is a click at its centre
+ * and its "show menu" a secondary click there, through the same dispatch as the pointer's, so the
+ * view acts on them as it would on the pointer. */
+@interface AKPartElement : NSAccessibilityElement
+@property(assign, nonatomic) int handle;
+@property(assign, nonatomic) int cx;
+@property(assign, nonatomic) int cy;
+@end
+@implementation AKPartElement
+- (BOOL)accessibilityPerformPress
+    {
+    if (!g_dispatch)
+        return NO;
+    g_evMods = 0;
+    g_dispatch(1, self.cx, self.cy, self.handle);
+    return YES;
+    }
+- (BOOL)accessibilityPerformShowMenu
+    {
+    if (!g_dispatch)
+        return NO;
+    g_evMods = 0;
+    g_dispatch(16, self.cx, self.cy, self.handle); // 16 = UXEventRightMouseDown
+    return YES;
+    }
+@end
+/* For tests: a screen reader's press (show 0) or show-menu (show 1) on the drawn part containing
+ * (x, y) in window content; 0 when there is none. */
+int ux_ak_test_acc_part_action(int handle, int x, int y, int show)
+    {
+    if (handle <= 0 || handle >= UX_MAXW)
+        return 0;
+    NSArray* kids = g_accEls[handle]; /* the elements the last pass made */
+    for (id k in kids)
+        {
+        if (![k isKindOfClass:[AKPartElement class]])
+            continue;
+        AKPartElement* p = (AKPartElement*)k;
+        if (abs(p.cx - x) <= 2 && abs(p.cy - y) <= 2)
+            return (show ? [p accessibilityPerformShowMenu] : [p accessibilityPerformPress]) ? 1 : 0;
+        }
+    return 0;
+    }
 void ux_ak_acc_element(int handle, int x, int y, int w, int h, int role, const char* label, const char* hint, const char* value,
                        const char* roleDesc)
     {
     if (handle <= 0 || handle >= UX_MAXW || !g_view[handle] || !g_accEls[handle])
         return;
     NSView* host = g_view[handle];
-    NSAccessibilityElement* e = [[NSAccessibilityElement alloc] init];
+    NSAccessibilityElement* e;
+    if (role == 7) /* UX_ROLE_CUSTOM: a drawn part, pressed and given a menu as the pointer would */
+        {
+        AKPartElement* pe = [[AKPartElement alloc] init];
+        pe.handle = handle;
+        pe.cx = x + w / 2;
+        pe.cy = y + h / 2;
+        e = pe;
+        }
+    else
+        e = [[NSAccessibilityElement alloc] init];
     [e setAccessibilityParent:host];
     /* the toolkit's frames are top-down; the element's is in the host's own space */
     CGFloat fy = [host isFlipped] ? y : NSHeight([host bounds]) - y - h;

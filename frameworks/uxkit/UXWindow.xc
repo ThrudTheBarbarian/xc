@@ -16,6 +16,11 @@
 #import "UXEvent.xc"
 #import "UXViewDriver.xc"
 #import "UXImage.xc"     // snapshot's picture
+#if !(ARCH_6502 || ARCH_m68k || ARCH_wasm32 || ARCH_armv7)
+#define UX_WINDOW_HOLD 1
+#import "RunLoop.xc" // a long press on a touch backend: a timer on the main loop
+#endif
+#define UX_TOUCH_HOLD_SLOP 10 // how far a finger may wander and still be holding, in pixels
 
 // Posted (object = the UXWindow; userInfo "width" and "height", Numbers, the new content size) when
 // the user resizes a window, for observers that are not the app delegate, which also gets
@@ -140,6 +145,11 @@ class UXWindow : UXResponder
     // The offset the grabbed press was taken with (hitScrolled): its drags and release get it too.
     i32 grabDX;
     i32 grabDY;
+    // A long press on a touch backend (the desktops follow a held press in trackMouse): the press
+    // being timed, where it went down, and a serial a move or the release bumps to call it off.
+    i32 holdSerial;
+    i32 holdX;
+    i32 holdY;
 
     // The damage rect for the repaint currently in flight, if WE started it.  The
     // AES's content callback is handed the WORK AREA, not the damage — so the window
@@ -984,6 +994,45 @@ class UXWindow : UXResponder
         gUXPressLive = false;
         gUXDragDX = (i32)0;
         gUXDragDY = (i32)0;
+        self.timeHold(v, e);
+        }
+    // A touch backend delivers a press's moves and release as events, so a long press is timed here:
+    // a view that asks for one (holdDelay) gets mouseHeld once the finger has stayed within a few
+    // pixels for that long, still down.  The desktops time it in trackMouse.
+    void timeHold(UXView* v, UXEvent* e)
+        {
+        holdSerial = holdSerial + (i32)1;
+#if UX_WINDOW_HOLD
+        if (gDriver == (UXViewDriver*)0 || gDriver.dragTrackingIsModal() || mouseGrab != v)
+            {
+            return;
+            }
+        i32 delay = v.holdDelay();
+        if (delay <= (i32)0)
+            {
+            return;
+            }
+        holdX = (i32)e.x;
+        holdY = (i32)e.y;
+        i32 serial = holdSerial;
+        i32 handle = e.handle;
+        UXWindow* me = self;
+        RunLoop.main().after((u32)delay, block void(void) { me.holdFired(serial, handle); });
+#endif
+        }
+    void holdFired(i32 serial, i32 handle)
+        {
+        if (serial != holdSerial || mouseGrab == (UXView*)0)
+            {
+            return; // it moved, or it was let go
+            }
+        holdSerial = holdSerial + (i32)1; // once a press
+        UXEvent* h = new UXEvent();
+        h.kind = (u8)UXEventMouseDragged;
+        h.handle = handle;
+        h.x = (i16)holdX;
+        h.y = (i16)holdY;
+        mouseGrab.mouseHeld(h);
         }
 
     // A held press moving, and its release (touch backends): to the view that took the press, not
@@ -994,6 +1043,12 @@ class UXWindow : UXResponder
             {
             e.x = (i16)((i32)e.x + grabDX);
             e.y = (i16)((i32)e.y + grabDY);
+            i32 dx = (i32)e.x - holdX;
+            i32 dy = (i32)e.y - holdY;
+            if (dx > (i32)UX_TOUCH_HOLD_SLOP || -dx > (i32)UX_TOUCH_HOLD_SLOP || dy > (i32)UX_TOUCH_HOLD_SLOP || -dy > (i32)UX_TOUCH_HOLD_SLOP)
+                {
+                holdSerial = holdSerial + (i32)1; // it moved: not a long press
+                }
             mouseGrab.mouseDragged(e);
             }
         }
@@ -1001,6 +1056,7 @@ class UXWindow : UXResponder
         {
         UXView* g = mouseGrab;
         mouseGrab = (UXView*)0;
+        holdSerial = holdSerial + (i32)1; // let go: no long press
         if (g != (UXView*)0)
             {
             e.x = (i16)((i32)e.x + grabDX);

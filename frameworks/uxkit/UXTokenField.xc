@@ -15,6 +15,8 @@
 #import "UXTextLayout.xc"
 #import "UXEvent.xc"
 #import "UXDesignable.xc" // the `outlet` field below auto-conforms to it
+#import "UXMenu.xc"        // a token's context menu
+#import "UXApplication.xc" // gApp: the window a chip takes the keyboard in
 
 #define UX_TOKEN_SECURE 1      // a small lock before the label
 #define UX_TOKEN_PROVISIONAL 2 // a dashed outline
@@ -50,6 +52,15 @@ protocol UXTokenFieldDelegate
     optional Array<String>* completionsFor(UXTokenField * f, u8* prefix);
     // The tokens changed: one added or removed, by the user or the app.
     optional void tokensDidChange(UXTokenField * f);
+    // Token i was activated: a click or tap on its chip, or Return or Space with it selected (a
+    // double-click counts once).  With this, a click selects the chip and activates it each time;
+    // without it, a click selects the chip and a second click lets it go.
+    optional void tokenActivated(UXTokenField * f, i32 i);
+    // Token i's context menu: shown at the pointer on a secondary click (a long press on iOS and
+    // Android), or for the selected token from the keyboard (the menu key, Shift-F10) or a screen
+    // reader's "show menu".  The chip is selected first.  0 for none.  lastMenuToken says which token
+    // an item's action is for.
+    optional UXMenu* menuForToken(UXTokenField * f, i32 i);
     }
 
 class UXTokenItem : Object
@@ -64,6 +75,8 @@ class UXTokenItem : Object
 class UXTokenChips : UXView
     {
     weak : UXTokenField* field;
+    i32 downX; // where a touch went down: one that wanders off is not a tap
+    i32 downY;
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         if (field != (UXTokenField*)0)
@@ -71,13 +84,72 @@ class UXTokenChips : UXView
             field.drawChips(g);
             }
         }
+    // A press: on the desktops it acts at once (the release is the driver's); on a touch backend the
+    // tap acts on the release, so a long press can show the menu instead.
     void mouseDown(UXEvent* e)
         {
         if (field != (UXTokenField*)0)
             {
             UXRect a = self.absoluteFrame();
-            field.pressAt((i32)e.x - (i32)a.x, (i32)e.y - (i32)a.y);
+            bool touch = gDriver != (UXViewDriver*)0 && !gDriver.dragTrackingIsModal();
+            downX = (i32)e.x;
+            downY = (i32)e.y;
+            field.pressAt((i32)e.x - (i32)a.x, (i32)e.y - (i32)a.y, !touch);
             }
+        }
+    void mouseDragged(UXEvent* e)
+        {
+        i32 dx = (i32)e.x - downX;
+        i32 dy = (i32)e.y - downY;
+        if (field != (UXTokenField*)0 && (dx > (i32)10 || -dx > (i32)10 || dy > (i32)10 || -dy > (i32)10))
+            {
+            field.pressedToken = (i32)-1; // it moved: not a tap
+            }
+        }
+    void mouseUp(UXEvent* e)
+        {
+        if (field != (UXTokenField*)0)
+            {
+            field.releasePress();
+            }
+        }
+    void rightMouseDown(UXEvent* e)
+        {
+        if (field != (UXTokenField*)0)
+            {
+            UXRect a = self.absoluteFrame();
+            if (field.showTokenMenuAt((i32)e.x - (i32)a.x, (i32)e.y - (i32)a.y, (i32)e.x, (i32)e.y))
+                {
+                return;
+                }
+            }
+        super.rightMouseDown(e);
+        }
+    // A long press (touch backends) shows the token's menu, where it has one.
+    i32 holdDelay(void)
+        {
+        return field != (UXTokenField*)0 && field.hasTokenMenus() ? (i32)500 : (i32)0;
+        }
+    void mouseHeld(UXEvent* e)
+        {
+        if (field != (UXTokenField*)0)
+            {
+            UXRect a = self.absoluteFrame();
+            field.showTokenMenuAt((i32)e.x - (i32)a.x, (i32)e.y - (i32)a.y, (i32)e.x, (i32)e.y);
+            }
+        }
+    // The keyboard comes here while a chip is selected (it goes back to the text when none is).
+    bool acceptsFirstResponder(void)
+        {
+        return field != (UXTokenField*)0 && field.selectedToken() >= (i32)0;
+        }
+    void keyDown(UXEvent* e)
+        {
+        if (field != (UXTokenField*)0 && field.chipKey(e))
+            {
+            return;
+            }
+        super.keyDown(e);
         }
     }
 
@@ -132,6 +204,10 @@ class UXTokenField : UXView
     UXTokenCompletions* list;
     weak : outlet UXTokenFieldDelegate* delegate;
     i32 selected; // the selected token, or -1
+    i32 lastMenuToken;  // the token whose context menu was shown last (-1 none): for an item's action
+    i32 pressedToken;   // a tap on a touch backend, acted on at the release (-1 none)
+    i32 activatedToken; // the token a click activated last, and when: a double-click acts once
+    i32 activatedAt;
     bool muted;   // while the field's text is set from here
     String* note; // a small label after the chips ("sent separately"), or 0
     i16 noteX;
@@ -150,6 +226,11 @@ class UXTokenField : UXView
         list = (UXTokenCompletions*)0;
         delegate = (UXTokenFieldDelegate*)0;
         selected = (i32)-1;
+        lastMenuToken = (i32)-1;
+        pressedToken = (i32)-1;
+        activatedToken = (i32)-1;
+        activatedAt = (i32)0;
+        entry.setOnKey(&self.entryKey);
         muted = false;
         note = (String*)0;
         noteX = (i16)0;
@@ -357,27 +438,259 @@ class UXTokenField : UXView
         }
 
     // ---- presses on the chips --------------------------------------------------------------
-    void pressAt(i32 x, i32 y)
+    // The token whose chip is at (x, y) in the chips' space, or -1; *onX: on its × (remove).
+    i32 tokenAtPoint(i32 x, i32 y, bool* onX)
         {
         for (u16 k = (u16)0; k < tokens.count(); k = k + (u16)1)
             {
             UXTokenItem* it = (UXTokenItem* ?)tokens.get(k);
             if (x >= (i32)it.x && x < (i32)it.x + (i32)it.w && y >= (i32)it.y && y < (i32)it.y + (i32)UX_TOKEN_H)
                 {
-                if (x >= (i32)it.x + (i32)it.w - (i32)UX_TOKEN_X - (i32)2)
+                if (onX != (bool*)0)
                     {
-                    self.removeTokenAt((i32)k);
+                    *onX = x >= (i32)it.x + (i32)it.w - (i32)UX_TOKEN_X - (i32)2;
                     }
-                else
-                    {
-                    selected = selected == (i32)k ? (i32)-1 : (i32)k;
-                    chips.setNeedsDisplay();
-                    }
-                return;
+                return (i32)k;
                 }
             }
-        selected = (i32)-1;
+        return (i32)-1;
+        }
+    void pressAt(i32 x, i32 y)
+        {
+        self.pressAt(x, y, true);
+        }
+    // A press on the chips: the × removes its token; a chip is selected (the keyboard goes to the
+    // chips) and, with tokenActivated, activated -- now, or at the release (act false: a touch, which
+    // may yet be a long press).  Without tokenActivated a second press on the selected chip lets it go.
+    void pressAt(i32 x, i32 y, bool act)
+        {
+        pressedToken = (i32)-1;
+        bool onX = false;
+        i32 k = self.tokenAtPoint(x, y, &onX);
+        if (k < (i32)0)
+            {
+            self.selectToken((i32)-1);
+            return;
+            }
+        if (onX)
+            {
+            self.removeTokenAt(k);
+            return;
+            }
+        if (!self.activates())
+            {
+            self.selectToken(selected == k ? (i32)-1 : k);
+            return;
+            }
+        self.selectToken(k);
+        if (act)
+            {
+            self.activateFromPress(k);
+            }
+        else
+            {
+            pressedToken = k;
+            }
+        }
+    // The release of a touch's press: activate the token it went down on (unless a long press took it).
+    void releasePress(void)
+        {
+        i32 k = pressedToken;
+        pressedToken = (i32)-1;
+        if (k >= (i32)0 && k < (i32)tokens.count())
+            {
+            self.activateFromPress(k);
+            }
+        }
+    // A press activates once: the second press of a double-click on the same token does not again.
+    void activateFromPress(i32 k)
+        {
+        i32 now = gDriver != (UXViewDriver*)0 ? gDriver.nowMs() : (i32)0;
+        if (k == activatedToken && now - activatedAt >= (i32)0 && now - activatedAt < (i32)500)
+            {
+            return;
+            }
+        activatedToken = k;
+        activatedAt = now;
+        self.activateToken(k);
+        }
+    bool activates(void)
+        {
+        if (delegate == (UXTokenFieldDelegate*)0)
+            {
+            return false;
+            }
+        callback f void(UXTokenField * f, i32 i) = &delegate.tokenActivated;
+        if (f)
+            {
+            return true;
+            }
+        return false;
+        }
+    // Token i activated, as a click or Return does: the delegate's tokenActivated.
+    void activateToken(i32 i)
+        {
+        if (i < (i32)0 || i >= (i32)tokens.count() || delegate == (UXTokenFieldDelegate*)0)
+            {
+            return;
+            }
+        callback f void(UXTokenField * f, i32 i) = &delegate.tokenActivated;
+        if (f)
+            {
+            f(self, i);
+            }
+        }
+    // Select token i (-1: none).  A chip selected takes the keyboard; none selected gives it back to
+    // the text.
+    void selectToken(i32 i)
+        {
+        selected = i >= (i32)0 && i < (i32)tokens.count() ? i : (i32)-1;
         chips.setNeedsDisplay();
+        UXWindow* w = self.window();
+        if (w == (UXWindow*)0)
+            {
+            return;
+            }
+        if (selected >= (i32)0)
+            {
+            if (w.firstResponder != (UXResponder*)chips)
+                {
+                w.makeFirstResponder((UXResponder*)chips);
+                }
+            }
+        else if (w.firstResponder == (UXResponder*)chips)
+            {
+            w.makeFirstResponder((UXResponder*)entry);
+            }
+        }
+    UXWindow* window(void)
+        {
+        if (owner == (UXViewTree*)0 || owner.winHandle == (i32)0 || gApp == (UXApplication*)0)
+            {
+            return (UXWindow*)0;
+            }
+        return gApp.windowWithHandle(owner.winHandle);
+        }
+
+    // ---- context menus ---------------------------------------------------------------------
+    UXMenu* tokenMenu(i32 i)
+        {
+        if (delegate == (UXTokenFieldDelegate*)0 || i < (i32)0 || i >= (i32)tokens.count())
+            {
+            return (UXMenu*)0;
+            }
+        callback f UXMenu*(UXTokenField * f, i32 i) = &delegate.menuForToken;
+        if (!f)
+            {
+            return (UXMenu*)0;
+            }
+        return f(self, i);
+        }
+    bool hasTokenMenus(void)
+        {
+        if (delegate == (UXTokenFieldDelegate*)0)
+            {
+            return false;
+            }
+        callback f UXMenu*(UXTokenField * f, i32 i) = &delegate.menuForToken;
+        if (f)
+            {
+            return true;
+            }
+        return false;
+        }
+    // Token i's context menu at (wx, wy) in the window's content: the chip selected first.  True when
+    // the token had a menu (whether or not an item was picked).
+    bool showTokenMenu(i32 i, i32 wx, i32 wy)
+        {
+        UXMenu* m = self.tokenMenu(i);
+        if (m == (UXMenu*)0 || owner == (UXViewTree*)0)
+            {
+            return false;
+            }
+        pressedToken = (i32)-1; // a long press is not a tap
+        self.selectToken(i);
+        lastMenuToken = i;
+        m.popUp(owner.winHandle, wx, wy);
+        return true;
+        }
+    // The menu of the token at (x, y) in the chips' space, shown at (wx, wy) in the window.
+    bool showTokenMenuAt(i32 x, i32 y, i32 wx, i32 wy)
+        {
+        i32 k = self.tokenAtPoint(x, y, (bool*)0);
+        return k >= (i32)0 && self.showTokenMenu(k, wx, wy);
+        }
+    // The selected token's menu, from the keyboard or a screen reader: shown at the chip's start.
+    bool showMenuForSelection(void)
+        {
+        if (selected < (i32)0 || selected >= (i32)tokens.count())
+            {
+            return false;
+            }
+        UXTokenItem* it = (UXTokenItem* ?)tokens.get((u16)selected);
+        UXRect ca = chips.absoluteFrame();
+        return self.showTokenMenu(selected, (i32)ca.x + (i32)it.x + (i32)8, (i32)ca.y + (i32)it.y + (i32)UX_TOKEN_H / (i32)2);
+        }
+
+    // ---- the keyboard ----------------------------------------------------------------------
+    // The text field's Backspace at its start selects the last token (as Mail does): the chips take the
+    // keyboard from there.
+    bool entryKey(UXTextField* sender, i32 key)
+        {
+        if (key == (i32)UX_FIELD_KEY_BACKSPACE_AT_START && tokens.count() > (u16)0)
+            {
+            self.selectToken((i32)tokens.count() - (i32)1);
+            return true;
+            }
+        return false;
+        }
+    // A key while a chip is selected: Left and Right move along the chips (Right past the last goes
+    // back to the text), Return or Space activates, Backspace or Delete removes it, Escape goes back to
+    // the text, and the menu key or Shift-F10 shows its menu.  True when it was taken.
+    bool chipKey(UXEvent* e)
+        {
+        if (selected < (i32)0)
+            {
+            return false;
+            }
+        u16 code = e.key;
+        u16 ch = code & (u16)UX_KEY_ASCII;
+        bool shift = ((u16)e.modifiers & (u16)UX_MOD_SHIFT) != (u16)0;
+        if (code == (u16)UX_KEY_MENU || (code == (u16)UX_KEY_F10 && shift))
+            {
+            return self.showMenuForSelection();
+            }
+        if (code == (u16)UX_KEY_LEFT)
+            {
+            if (selected > (i32)0)
+                {
+                self.selectToken(selected - (i32)1);
+                }
+            return true;
+            }
+        if (code == (u16)UX_KEY_RIGHT)
+            {
+            self.selectToken(selected + (i32)1 < (i32)tokens.count() ? selected + (i32)1 : (i32)-1);
+            return true;
+            }
+        if (code == (u16)UX_KEY_ESCAPE)
+            {
+            self.selectToken((i32)-1);
+            return true;
+            }
+        if (code == (u16)UX_KEY_BACKSPACE || code == (u16)UX_KEY_DELETE)
+            {
+            i32 k = selected;
+            self.removeTokenAt(k);
+            self.selectToken(k > (i32)0 ? k - (i32)1 : (tokens.count() > (u16)0 ? (i32)0 : (i32)-1));
+            return true;
+            }
+        if (ch == (u16)$0D || ch == (u16)$20)
+            {
+            self.activateToken(selected);
+            return true;
+            }
+        return false;
         }
 
     // ---- layout and drawing ----------------------------------------------------------------

@@ -43,11 +43,40 @@ u8*  tokenAt(i32 i)          // the value
 void addToken(u8* value)
 void removeTokenAt(i32 i)
 void removeAllTokens(void)
-i32  selectedToken(void)     // the chip pressed last, or -1
+i32  selectedToken(void)     // the selected chip, or -1
+void selectToken(i32 i)      // -1: none
+i32  lastMenuToken           // the token whose menu was shown last, or -1
 ```
 
 The value passed to `addToken` is copied. Each change, by the user or the
 application, is announced to the delegate's `tokensDidChange`.
+
+## Chips: clicks, menus and keys
+
+A click on a chip selects it. With the delegate's `tokenActivated`, the click
+also activates the token, every time; a double-click activates it once.
+Without `tokenActivated`, a second click on the selected chip lets it go. A
+click on a chip's × removes it. On iOS and Android the tap acts when the finger
+lifts, so a long press can show the menu instead, and a touch that moves off
+the chip before lifting does nothing.
+
+With the delegate's `menuForToken`, a secondary click on a chip shows its menu
+at the pointer; on iOS and Android a long press does. The chip is selected
+first. In an item's action, `lastMenuToken` says which token the menu was for.
+
+While a chip is selected, the keyboard goes to the chips:
+
+| Key | Does |
+|---|---|
+| Backspace at the start of the typed text | selects the last chip |
+| Left, Right | the chip before or after; Right past the last goes back to the text |
+| Return, Space | activates the selected token |
+| Backspace, Delete | removes the selected token |
+| Escape | goes back to the text |
+| the menu key, Shift-F10 | the selected token's menu |
+
+On macOS, a chip's accessibility element answers VoiceOver's press with a
+click, and its "show menu" with the chip's menu.
 
 ## Typing
 
@@ -82,6 +111,8 @@ protocol UXTokenFieldDelegate {
     optional u8*            valueForText(UXTokenField* f, u8* text);
     optional Array<String>* completionsFor(UXTokenField* f, u8* prefix);
     optional void           tokensDidChange(UXTokenField* f);
+    optional void           tokenActivated(UXTokenField* f, i32 i);
+    optional UXMenu*        menuForToken(UXTokenField* f, i32 i);
 }
 ```
 
@@ -93,6 +124,8 @@ The field holds its delegate weakly. Keep the delegate in a field of your own.
 - `valueForText`: the typed text as a value. Return it trimmed, completed or corrected, or `0` to refuse it. Without it, the text is taken as typed.
 - `completionsFor`: the completions for what is typed so far, most likely first. Return `0` or an empty array for none. The list shows up to six.
 - `tokensDidChange`: a token was added or removed.
+- `tokenActivated`: token `i` was activated: a click or tap on its chip, or Return or Space with it selected. A compose window opens the recipient's details from it.
+- `menuForToken`: token `i`'s context menu, or `0` for none. See [Chips: clicks, menus and keys](#chips-clicks-menus-and-keys).
 
 | Style | Shows |
 |---|---|
