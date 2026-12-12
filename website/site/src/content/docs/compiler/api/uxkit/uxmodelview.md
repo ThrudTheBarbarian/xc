@@ -13,6 +13,11 @@ same picture.
 #import "UXModelView.xc"
 ```
 
+A program that uses it links its platform's GL library, as any program that uses
+[`UXGL`](/compiler/api/uxkit/uxgl/) does: `-framework OpenGL` on macOS,
+`-framework OpenGLES` on iOS, `--needed libGLESv3.so` on Android, and `-lGL` on
+Linux. Windows and the web need nothing more.
+
 ## Overview
 
 ```c
