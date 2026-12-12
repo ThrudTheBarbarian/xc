@@ -50,6 +50,9 @@ NS_ASSUME_NONNULL_BEGIN
 |* `Ptr(Agg(self))` sees the completed layout. Not for general mutation.
 \****************************************************************************/
 - (void)fillWithSize:(uint32_t)size fields:(NSArray<XTIRLayoutField*>*)fields;
+/// As fillWithSize:fields:, also setting the alignment (the IR reader, which
+/// fills each table slot from its `layout N: size= align=` line).
+- (void)fillWithSize:(uint32_t)size alignment:(uint8_t)alignment fields:(NSArray<XTIRLayoutField*>*)fields;
 @end
 
 NS_ASSUME_NONNULL_END

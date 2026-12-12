@@ -1720,7 +1720,7 @@ static NSUInteger gPendingVa;
                                : nil;
         if (slot && !isArray && slot.fieldCount == 0 && slot.size == 0)
             {
-            [slot fillWithSize:size fields:fields];
+            [slot fillWithSize:size alignment:align fields:fields];
             }
         else
             {
