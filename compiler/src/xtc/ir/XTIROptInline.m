@@ -348,6 +348,26 @@ static NSSet<NSValue*>* XTIRCyclicBlocks(XTIRFunction* fn)
     NSUInteger nUser = nParams - 1;
     if (insn.operands.count != 1 + nUser + 1)
         return nil;
+    // Each argument must be of its parameter's kind and width: the body is
+    // spliced with the argument in the parameter's place, so a narrower one
+    // would narrow every use (#1339). As the port.
+    for (NSUInteger k = 0; k < nUser; k++)
+        {
+        XTIROperand* ao = insn.operands[1 + k];
+        if (ao.kind != XTIROperandKindUse)
+            continue;
+        XTIRValue* av = [caller valueForId:ao.valueId];
+        XTIRType* at = av.type;
+        XTIRType* pt = callee.paramTypes[k];
+        if (!at || !pt)
+            continue;
+        BOOL aP = at.kind == XTIRTypeKindPtr, pP = pt.kind == XTIRTypeKindPtr;
+        BOOL aF = at.kind == XTIRTypeKindF32 || at.kind == XTIRTypeKindF64;
+        BOOL pF = pt.kind == XTIRTypeKindF32 || pt.kind == XTIRTypeKindF64;
+        if (aP != pP || aF != pF
+            || (XTIRTypeKindIsInteger(at.kind) && XTIRTypeKindIsInteger(pt.kind) && at.byteWidth != pt.byteWidth))
+            return nil;
+        }
     // Don't inline a callee that takes an aggregate-by-value parameter. Such a
     // param is only ever read via AddrOf(param); after inlining that becomes
     // AddrOf of the caller's *loaded* Agg temp (Load result), which is not

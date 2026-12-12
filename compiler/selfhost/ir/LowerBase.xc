@@ -7873,8 +7873,22 @@ class ClassInfo
         if (v == 0 || srcAst == 0 || dstAst == 0)
             return v;
         String* dstIr = irType(dstAst);
-        if (IRType.is(dstIr, tyVoid) || isPtrIr(dstIr))
+        if (IRType.is(dstIr, tyVoid))
             return v;
+        // A pointer parameter given an integer (`nil`, `0`) gets a pointer, as
+        // an initialiser, a store and a return do. Passed as the integer, an
+        // inlined callee that stored the parameter stored the integer's width:
+        // one byte of a pointer, the rest of the old one left behind (#1339).
+        if (isPtrIr(dstIr))
+            {
+            if (IRType.isInt(v.ty()))
+                {
+                Array* pops = new Array();
+                pops.add((Object*)IROperand.useVal(v));
+                return emit(String.withCString("IntToPtr"), dstIr, pops);
+                }
+            return v;
+            }
         // A small float argument: to a parameter of its IR type it is that
         // pack (sema refuses anything else without a cast); to any other,
         // converted.
