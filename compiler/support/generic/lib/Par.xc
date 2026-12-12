@@ -776,10 +776,11 @@ class Par
         }
 
     // The block about to run is a link of a chain (#862): the next statement
-    // is another block, and the host does nothing between them. Nothing uses
-    // it yet; the GPU runtimes will run such a block without waiting for it.
+    // is another block, and the host does nothing between them, so a GPU run
+    // of it need not be waited for (ParDevice.deferLink).
     static void chainNext(void)
         {
+        ParDevice.chainNext();
         }
 
     // Whether the block --par-style made of a loop (ParImpl$<n>) runs as a
@@ -988,6 +989,9 @@ class Par
         i64 t0 = timed ? ParDevice.nowUs() : (i64)0;
         // An array kept on a device (#15) faults back as it does in any CPU
         // run of the block.
+        // The links of a chain before it end first (#862): their blocks were
+        // not parked, so no fault would end them.
+        ParDevice.linkSeal();
         bool res = gParResEver;
         if (res)
             ParDevice.dispatchBegins(proto);
@@ -1131,6 +1135,8 @@ class Par
         // Every way into a run passes here: none may ask for the GPU while
         // it is still opening in the background (#230).
         i32 warm = Par.warmGate(proto, lo, hi);
+        // Whether this run is a link of a chain (#862), taken once.
+        ParDevice.chainTake();
         ParHead* h = Par.headOf(proto);
         // A block --par-style=auto made from a plain loop that par-check could not
         // prove independent, or that a GPU could not run: its kernel is the
@@ -1180,6 +1186,7 @@ class Par
         i32 pairs = h.pairs;
         if (pairs == (i32)2)
             {
+            ParDevice.linkSeal();
             proto.lo = lo;
             proto.hi = hi;
             proto.run();
@@ -1365,6 +1372,7 @@ class Par
 #if !ARCH_wasm32
         if (choice >= (i32)3)
             {
+            ParDevice.linkSeal();
             if (ParTiles.run(proto, proto.gpuSource(), lo, hi, choice))
                 return;
             choice = (i32)2;
@@ -1433,6 +1441,8 @@ class Par
             // No GPU took it: auto's measuring moves on to the CPU.
             ParDevice.gpuDeclined(proto);
             }
+        // The CPU reads the blocks itself: the links before it end first.
+        ParDevice.linkSeal();
         i64 t0 = ParDevice.nowUs();
         gParRanOne = false;
         Par.runCpu(proto, lo, hi);

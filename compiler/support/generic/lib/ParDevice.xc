@@ -605,6 +605,14 @@ u32 gParDefHostN;
 i32 gParDefOn;                         // 0 not read yet, 1 on, 2 off (XC_PAR_DEFER=0)
 i32 gParDefLock;
 Object* gParDefExit;                   // the drain at exit, once
+// Chains (#862). A link is a run Par.chainNext said is followed at once by
+// another block: it is not waited for and its blocks are not parked (the
+// host does nothing before the next run). The blocks are listed here until a
+// run that is not a link parks them or a drain ends the runs.
+pointer gParLinkHost[PAR_DEFER_HOSTS];
+u32 gParLinkN;
+u32 gParChainTid;                      // the thread whose next run is a link, + 1
+bool gParRunLink;                      // the run under way is a link
 #if ARCH_arm64 && !OS_linux && !OS_android
 void _xtc_on_exit_drain(pointer code, pointer recv);
 #endif
@@ -2780,16 +2788,31 @@ class ParDevice
     // (#15's rule for what may be parked) that is not resident, and parks.
     // Each block is parked once however many pending runs use it. On false
     // nothing is parked and the run waits, as before.
-    static bool deferBegin(ParChunk* proto, pointer* hosts, u32 n)
+    // The blocks it parks are its own and those of the links before it
+    // (#862): a chain's end parks every block of the chain, or, when one of
+    // them cannot be parked, the run waits.
+    static bool deferBegin(ParChunk* proto, pointer* own, u32 nown)
         {
 #if ARCH_arm64 && !OS_linux && !OS_android
         if (!deferOn() || gParMeasuring[slot(proto.parName())])
             return false;
+        if (gParDefN == (u32)PAR_DEFER_DEPTH)
+            deferDrain();
+        pointer hosts[PAR_DEFER_HOSTS + 32];
+        u32 n = (u32)0;
+        for (u32 k = (u32)0; k < nown && n < (u32)(PAR_DEFER_HOSTS + 32); k = k + (u32)1)
+            {
+            hosts[n] = own[k];
+            n = n + (u32)1;
+            }
+        for (u32 k = (u32)0; k < gParLinkN && n < (u32)(PAR_DEFER_HOSTS + 32); k = k + (u32)1)
+            {
+            hosts[n] = gParLinkHost[k];
+            n = n + (u32)1;
+            }
         for (u32 k = (u32)0; k < n; k = k + (u32)1)
             if (!simdBlock(hosts[k]) || resident(hosts[k]))
                 return false;
-        if (gParDefN == (u32)PAR_DEFER_DEPTH)
-            deferDrain();
         deferTake();
         u32 from = gParDefHostN;
         bool ok = true;
@@ -2817,6 +2840,8 @@ class ParDevice
                 _xtc_simd_unpark(gParDefHost[gParDefHostN]);
                 }
             }
+        if (ok)
+            gParLinkN = (u32)0;
         deferGive();
         if (ok)
             {
@@ -2831,6 +2856,90 @@ class ParDevice
 #else
         return false;
 #endif
+        }
+
+    // A link of a chain (#862): the run may be committed and not waited for,
+    // with its blocks left as they are (the compiler has seen that the host
+    // does nothing before the next run); they are listed for the run that
+    // ends the chain. False when deferring is off, auto is measuring the
+    // block, or the list is full: then the run waits, as before.
+    static bool deferLink(ParChunk* proto, pointer* hosts, u32 n)
+        {
+#if ARCH_arm64 && !OS_linux && !OS_android
+        if (!deferOn() || gParMeasuring[slot(proto.parName())])
+            return false;
+        // No run is committed over blocks a pending run has parked (#1322's
+        // rule): they end first, and this link starts with nothing parked.
+        if (gParDefN == (u32)PAR_DEFER_DEPTH || gParDefHostN != (u32)0)
+            deferDrain();
+        deferTake();
+        u32 from = gParLinkN;
+        bool ok = true;
+        for (u32 k = (u32)0; k < n && ok; k = k + (u32)1)
+            {
+            bool have = false;
+            for (u32 i = (u32)0; i < gParLinkN && !have; i = i + (u32)1)
+                have = gParLinkHost[i] == hosts[k];
+            if (have)
+                continue;
+            if (gParLinkN == (u32)PAR_DEFER_HOSTS)
+                ok = false;
+            else
+                {
+                gParLinkHost[gParLinkN] = hosts[k];
+                gParLinkN = gParLinkN + (u32)1;
+                }
+            }
+        if (!ok)
+            gParLinkN = from;
+        deferGive();
+        if (ok)
+            deferHookExit();
+        return ok;
+#else
+        return false;
+#endif
+        }
+
+    // Par.chainNext: this thread's next run is a link.
+    static void chainNext(void)
+        {
+#if ARCH_arm64 && !OS_linux && !OS_android
+        gParChainTid = _xt_thread_self_id() + (u32)1;
+#endif
+        }
+
+    // At the start of a run (Par._runOwned): whether it is a link. The mark
+    // is this thread's, and taken once.
+    static void chainTake(void)
+        {
+#if ARCH_arm64 && !OS_linux && !OS_android
+        u32 me = _xt_thread_self_id() + (u32)1;
+        gParRunLink = gParChainTid == me;
+        if (gParRunLink)
+            gParChainTid = (u32)0;
+#endif
+        }
+
+    static bool runIsLink(void)
+        {
+        return gParRunLink;
+        }
+
+    // Whether links' blocks are pending, unparked, and no pending run has
+    // parked any: a run that waits may then be committed before they end.
+    static bool linkPending(void)
+        {
+        return gParLinkN != (u32)0 && gParDefHostN == (u32)0;
+        }
+
+    // Before a run that reads the host's blocks itself (the CPU, the small
+    // path, tiles): the links before it end first, since their blocks were
+    // not parked and no fault would end them.
+    static void linkSeal(void)
+        {
+        if (gParLinkN != (u32)0)
+            deferDrain();
         }
 
     // The run deferBegin admitted, committed: pending until a drain.
@@ -2855,7 +2964,7 @@ class ParDevice
     static void deferDrain(void)
         {
 #if ARCH_arm64 || ARCH_x86_64 || OS_windows
-        if (gParDefN == (u32)0 && gParDefHostN == (u32)0)
+        if (gParDefN == (u32)0 && gParDefHostN == (u32)0 && gParLinkN == (u32)0)
             return;
         Object* ents[PAR_DEFER_DEPTH];
         pointer hosts[PAR_DEFER_HOSTS];
@@ -2868,6 +2977,7 @@ class ParDevice
             hosts[i] = gParDefHost[i];
         gParDefN = (u32)0;
         gParDefHostN = (u32)0;
+        gParLinkN = (u32)0;
         deferGive();
         for (u32 i = (u32)0; i < ne; i = i + (u32)1)
             ((ParDeferred*)ents[i]).finish();

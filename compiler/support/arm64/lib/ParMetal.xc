@@ -522,25 +522,42 @@ class ParMetal
         // in place may return once committed; its arrays are parked until the
         // pending runs are drained. Any other run drains them first, so the
         // pending runs end, and report, in order.
-        bool deferRun = nred == (u32)0 && narr == (u32)0;
+        //
+        // A link of a chain (#862) defers without parking (deferLink). A run
+        // that waits, every array of which the GPU shares in place, waits for
+        // its own command buffer only and ends the pending runs after it: they
+        // were committed to the same queue before it, so they are done.
+        bool shared = narr == (u32)0;
         pointer dhosts[32];
         u32 ndh = (u32)0;
-        for (u32 i = (u32)0; i < nbuf && deferRun; i = i + (u32)1)
+        for (u32 i = (u32)0; i < nbuf && shared && ndh < (u32)32; i = i + (u32)1)
             {
-            deferRun = bufShared[i];
+            shared = bufShared[i];
             dhosts[ndh] = *(pointer*)(obj + l.bufOff[i]);
             ndh = ndh + (u32)1;
             }
-        for (u32 i = (u32)0; i < nglob && deferRun; i = i + (u32)1)
+        for (u32 i = (u32)0; i < nglob && shared && ndh < (u32)32; i = i + (u32)1)
             {
-            deferRun = globShared[i];
+            shared = globShared[i];
             dhosts[ndh] = l.globPtr[i];
             ndh = ndh + (u32)1;
             }
-        if (deferRun)
+        if (ndh < nbuf + nglob)
+            shared = false;
+        bool deferRun = shared && nred == (u32)0;
+        bool link = deferRun && ParDevice.runIsLink();
+        if (link)
+            deferRun = ParDevice.deferLink(proto, &dhosts[0], ndh);
+        else if (deferRun)
             deferRun = ParDevice.deferBegin(proto, &dhosts[0], ndh);
+        bool drainAfter = false;
         if (!deferRun)
-            ParDevice.deferDrain();
+            {
+            if (shared && ParDevice.linkPending())
+                drainAfter = true;
+            else
+                ParDevice.deferDrain();
+            }
 
         pointer cb = send0(_queue, sel("commandBuffer"));
         pointer enc = send0(cb, sel("computeCommandEncoder"));
@@ -649,11 +666,15 @@ class ParMetal
             e.started = started;
             ParDevice.deferAdd(e);
             if (ParDevice.reporting())
-                Log.info("par: %s: committed, not waited for (#1322)", proto.parName());
+                Log.info(link ? "par: %s: committed, not waited for (a link of a chain, #862)" : "par: %s: committed, not waited for (#1322)", proto.parName());
             return true;
             }
         send0(cb, sel("commit"));
         send0(cb, sel("waitUntilCompleted"));
+        // The runs before it, a chain's links among them, are done: they end
+        // now, in order, before this run reports anything.
+        if (drainAfter)
+            ParDevice.deferDrain();
         // An item divided by zero: the program stops, as on the CPU.
         if (flagB != (pointer)0)
             {
