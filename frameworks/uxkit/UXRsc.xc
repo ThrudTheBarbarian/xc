@@ -20,6 +20,7 @@
 #import "UXSlider.xc"
 #import "UXStepper.xc"
 #import "UXProgressBar.xc"
+#import "UXStatusLine.xc"
 #import "UXSegmentedControl.xc"
 #import "UXComboBox.xc"
 #import "UXTextView.xc"
@@ -240,6 +241,10 @@ class UXRsc
             {
             return (Object*)new UXProgressBar();
             }
+        if (UXRscDoc.seq(cls, (u8*)"UXStatusLine"))
+            {
+            return (Object*)new UXStatusLine();
+            }
         if (UXRscDoc.seq(cls, (u8*)"UXSegmentedControl"))
             {
             return (Object*)new UXSegmentedControl();
@@ -357,6 +362,23 @@ class UXRsc
             pr.setTotalUnitCount((i64)UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"total", (i32)100));
             pr.setCompletedUnitCount((i64)UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"completed", (i32)0));
             pb.setProgress(pr);
+            return;
+            }
+        // a status line: its message, and a bar when the document gives it a total (0: indeterminate)
+        UXStatusLine* sl2 = (UXStatusLine* ?)(Object*)v;
+        if (sl2 != (UXStatusLine*)0)
+            {
+            u8* msg = doc.attrIn(formId, logicalId, theme, (u8*)"text");
+            if (msg != (u8*)0)
+                {
+                sl2.setText(msg);
+                }
+            sl2.setBarWidth(UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"barWidth", (i32)160));
+            i32 total = UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"total", (i32)-1);
+            if (total >= (i32)0)
+                {
+                sl2.setProgress((i64)UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"completed", (i32)0), (i64)total);
+                }
             return;
             }
         UXSegmentedControl* sg = (UXSegmentedControl* ?)(Object*)v;

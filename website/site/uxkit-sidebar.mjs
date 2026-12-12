@@ -45,6 +45,7 @@ export default {
 				{ label: 'UXSegmentedControl', slug: 'compiler/api/uxkit/uxsegmentedcontrol' },
 				{ label: 'UXSlider', slug: 'compiler/api/uxkit/uxslider' },
 				{ label: 'UXSplitView', slug: 'compiler/api/uxkit/uxsplitview' },
+				{ label: 'UXStatusLine', slug: 'compiler/api/uxkit/uxstatusline' },
 				{ label: 'UXStepper', slug: 'compiler/api/uxkit/uxstepper' },
 				{ label: 'UXTabView', slug: 'compiler/api/uxkit/uxtabview' },
 				{ label: 'UXTableView', slug: 'compiler/api/uxkit/uxtableview' },
