@@ -586,9 +586,9 @@ class X86_64
         // The skinny product's kernels (#927), for ParSkinny, dispatched as
         // the matrix kernels' `_auto` is: the base tier does no outputs (the
         // loops do them all).
-        for (u32 t = (u32)0; t < (u32)3; t = t + (u32)1)
+        for (u32 t = (u32)0; t < (u32)4; t = t + (u32)1)
             {
-            String* nm = String.withFormat("__xt_x86_skinny_%s", t == (u32)0 ? "f32" : (t == (u32)1 ? "bf16" : "f16"));
+            String* nm = String.withFormat("__xt_x86_skinny%s", t == (u32)0 ? "_f32" : (t == (u32)1 ? "_bf16" : (t == (u32)2 ? "_f16" : "c_f32")));
             if (!CgCommon.referencesSymbol(m, nm))
                 continue;
             _out.appendFormat("\t.text\n%s:\n\tjmp\tqword ptr [rip + __simd_%s]\n", nm.cString(), nm.cString());
@@ -4511,7 +4511,7 @@ class X86_64
         u8* W = v512 ? "zmmword" : "ymmword";
         u8* HW = v512 ? "ymmword" : "xmmword";
         i32 vl = v512 ? (i32)16 : (i32)8;
-        i32 es = t == (u32)0 ? (i32)4 : (i32)2;
+        i32 es = t == (u32)0 || t == (u32)3 ? (i32)4 : (i32)2;
         o.appendCString("\tpush\trbx\n\tpush\trbp\n\tpush\tr12\n\tpush\tr13\n\tpush\tr14\n\tpush\tr15\n\tsub\trsp, 360\n"
                         "\tmov\tr8, [rdi]\n\tmov\tr9, [rdi+8]\n\tmov\tr10, [rdi+16]\n\tmov\tr11, [rdi+24]\n\tmov\trsi, [rdi+32]\n"
                         "\tmov\trax, [rdi+40]\n\tmov\t[rsp+352], rax\n\tmov\trcx, [rdi+48]\n\tmov\tr12, [rdi+56]\n"
@@ -4524,7 +4524,9 @@ class X86_64
             String* B = String.withFormat("%s_m%d", l, m);
             u8* b = B.cString();
             o.appendFormat("%s:\n", b);
-            if (v512 || m <= (i32)4)
+            if (t == (u32)3)
+                xsColsPass(o, (u32)m, b, R, W, v512);
+            else if (v512 || m <= (i32)4)
                 xsRowsPass(o, t, (u32)m, b, R, W, HW, vl, es);
             else
                 xsLanesPass(o, t, (u32)m, b, es);
@@ -4618,6 +4620,62 @@ class X86_64
                 o.appendCString("\tadd\tr15, r12\n");
             }
         o.appendFormat("\tadd\trax, %d\n\tjmp\t%sb\n%sd:\n", vl, b, b);
+        }
+
+    // A column-contiguous f32 weight (`t` 3, __xt_x86_skinnyc_f32): w[k][j]
+    // at w + k * (the args' seventh word, the row stride in bytes) + j, x as
+    // for the rows. The lanes are outputs: for each k in order a run of
+    // outputs (4 vectors, 2 or 1 by m) is multiplied by x's element
+    // broadcast, x the multiply's first operand and the sum the add's. k
+    // goes in blocks of 4 rows, each block over every run, the sums kept in
+    // c between blocks: each of the block's rows is then read straight along
+    // (rows a multiple of 4 KB apart share an L1 set: 4 a thread keep the
+    // core's two threads within its ways).
+    static void xsColsPass(String* o, u32 m, u8* b, u8* R, u8* W, bool v512)
+        {
+        u32 vv = v512 ? (m <= (u32)7 ? (u32)4 : (u32)2) : (m <= (u32)3 ? (u32)4 : (m <= (u32)6 ? (u32)2 : (u32)1));
+        i32 vb = v512 ? (i32)64 : (i32)32;
+        i32 run = (i32)vv * vb / (i32)4;
+        i32 bc = v512 ? (i32)30 : (i32)14;
+        i32 pr = bc + (i32)1;
+        // k in blocks of 4 rows (r13 the block's first k, r14 its rows), every
+        // run of the outputs a block, the sums kept in c between blocks
+        o.appendFormat("\txor\tr13d, r13d\n%skb:\n\tmov\tr14, [rsp+352]\n\tsub\tr14, r13\n\tcmp\tr14, 4\n\tjbe\t%skc\n\tmov\tr14, 4\n%skc:\n\txor\teax, eax\n", b, b, b);
+        o.appendFormat("%sb:\n\tmov\tr11, rsi\n\tsub\tr11, rax\n\tcmp\tr11, %d\n\tjb\t%sbe\n\tmov\trbx, r13\n\timul\trbx, rcx\n\tadd\trbx, r9\n\tlea\trbx, [rbx + rax*4]\n", b, run, b);
+        if (m == (u32)1)
+            o.appendCString("\tlea\trdi, [r8 + r13*4]\n");
+        else
+            o.appendCString("\tmov\trdi, r13\n\tshl\trdi, 5\n\tadd\trdi, r8\n");
+        o.appendFormat("\tlea\tr15, [r10 + rax*4]\n\ttest\tr13, r13\n\tjnz\t%sl\n", b);
+        for (u32 a = (u32)0; a < m * vv; a = a + (u32)1)
+            o.appendFormat("\tvxorps\t%s%d, %s%d, %s%d\n", R, (i32)a, R, (i32)a, R, (i32)a);
+        o.appendFormat("\tjmp\t%sz\n%sl:\n", b, b);
+        for (u32 i = (u32)0; i < m; i = i + (u32)1)
+            {
+            for (u32 v = (u32)0; v < vv; v = v + (u32)1)
+                o.appendFormat("\tvmovups\t%s%d, %s ptr [r15 + %d]\n", R, (i32)(i * vv + v), W, (i32)v * vb);
+            if (i + (u32)1 < m)
+                o.appendCString("\tadd\tr15, r12\n");
+            }
+        o.appendFormat("%sz:\n\tmov\tr11, r14\n%sk:\n\ttest\tr11, r11\n\tjz\t%ss\n", b, b, b);
+        for (u32 i = (u32)0; i < m; i = i + (u32)1)
+            {
+            o.appendFormat("\tvbroadcastss\t%s%d, dword ptr [rdi + %d]\n", R, bc, (i32)i * (i32)4);
+            for (u32 v = (u32)0; v < vv; v = v + (u32)1)
+                {
+                i32 a = (i32)(i * vv + v);
+                o.appendFormat("\tvmulps\t%s%d, %s%d, %s ptr [rbx + %d]\n\tvaddps\t%s%d, %s%d, %s%d\n", R, pr, R, bc, W, (i32)v * vb, R, a, R, a, R, pr);
+                }
+            }
+        o.appendFormat("\tadd\trbx, rcx\n\tadd\trdi, %d\n\tdec\tr11\n\tjmp\t%sk\n%ss:\n\tlea\tr15, [r10 + rax*4]\n", m == (u32)1 ? (i32)4 : (i32)32, b, b);
+        for (u32 i = (u32)0; i < m; i = i + (u32)1)
+            {
+            for (u32 v = (u32)0; v < vv; v = v + (u32)1)
+                o.appendFormat("\tvmovups\t%s ptr [r15 + %d], %s%d\n", W, (i32)v * vb, R, (i32)(i * vv + v));
+            if (i + (u32)1 < m)
+                o.appendCString("\tadd\tr15, r12\n");
+            }
+        o.appendFormat("\tadd\trax, %d\n\tjmp\t%sb\n%sbe:\n\tadd\tr13, r14\n\tcmp\tr13, [rsp+352]\n\tjb\t%skb\n", run, b, b, b);
         }
 
     // avx2, m 5 to 8: x's rows are the lanes (x k-major, 8 a k), one ymm of
