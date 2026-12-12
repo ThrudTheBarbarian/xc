@@ -590,6 +590,24 @@ u32 gParResBlock[PAR_RES];     // the block (ParDevice.slot) whose run left entr
 bool gParPure;
 u8 gParResLearn[64];           // per block: 0 not known yet, 1 kept, 2 copied back
 bool gParResTouched[64];       // the host touched the block's resident output since its last run
+
+// Deferred GPU completion (#1322): a GPU run whose every array the GPU shares
+// in place commits and returns without waiting, so a chain of GPU blocks runs
+// back to back. Its arrays' pages are parked until it is done: the host's
+// next touch, Par.sync, a run that cannot defer, the depth below, or the
+// process's end waits for the pending runs (deferDrain), in commit order.
+#define PAR_DEFER_DEPTH 3
+#define PAR_DEFER_HOSTS 48
+Object* gParDefEnt[PAR_DEFER_DEPTH];   // the pending runs (ParDeferred), oldest first
+u32 gParDefN;
+pointer gParDefHost[PAR_DEFER_HOSTS];  // the blocks parked for them
+u32 gParDefHostN;
+i32 gParDefOn;                         // 0 not read yet, 1 on, 2 off (XC_PAR_DEFER=0)
+i32 gParDefLock;
+Object* gParDefExit;                   // the drain at exit, once
+#if ARCH_arm64 && !OS_linux && !OS_android
+void _xtc_on_exit_drain(pointer code, pointer recv);
+#endif
 i32 gParResActive;             // par dispatches running, any thread: their faults are the runtime's
 // A block's generation (ParDevice.generation): the watch is one flag per block,
 // and a second device re-watching after its own upload would make the first
@@ -625,6 +643,15 @@ void parDeviceBlockFreed(pointer payload)
         if (h != (parFreeHook_t*)0)
             h(payload);
     }
+}
+
+// A block parked for a pending GPU run is being freed (#1322): the pending
+// runs end first, so the GPU is done with it and its pages are accessible
+// again before the allocator touches them.
+void parDeferFreed(pointer payload)
+{
+    if (ParDevice.deferHolds(payload))
+        ParDevice.deferDrain();
 }
 
 // What a block's header line says, read once per block (Par.headOf) rather
@@ -2386,10 +2413,14 @@ class ParDevice
 
     // drop hears when the block at base goes, if it is a heap block of its
     // own pages: a global with pages of its own has no header (the bytes
-    // before it are the previous global's) and is never freed.
+    // before it are the previous global's) and is never freed. Those bytes
+    // are not read when they fall in another block: a heap block's header
+    // never does, and that block may be parked (no access).
     static void onFree(pointer base, parFreeHook_t* drop)
         {
-        if (base == (pointer)0 || *(u32*)(pointer)((u8*)base - (u64)8) != (u32)$58544F43)
+        if (base == (pointer)0 || simdBase((pointer)((u8*)base - (u64)8)) != (pointer)0)
+            return;
+        if (*(u32*)(pointer)((u8*)base - (u64)8) != (u32)$58544F43)
             return;
         u32 at = (u32)PAR_DEV_FREE_HOOKS;
         for (u32 i = (u32)0; i < (u32)PAR_DEV_FREE_HOOKS; i = i + (u32)1)
@@ -2699,6 +2730,179 @@ class ParDevice
                 gParResBlock[i] = b;
         }
 
+    // ── deferred GPU completion (#1322) ──
+    // Whether runs may defer: on unless XC_PAR_DEFER=0, and only where the
+    // process's end can drain them (the runtime's exit hook).
+    static bool deferOn(void)
+        {
+#if ARCH_arm64 && !OS_linux && !OS_android
+        if (gParDefOn == (i32)0)
+            gParDefOn = Platform.env(String.withCString("XC_PAR_DEFER")).equals(String.withCString("0")) ? (i32)2 : (i32)1;
+        return gParDefOn == (i32)1;
+#else
+        return false;
+#endif
+        }
+
+    // Nothing defers where there is no page parking (and no threads): the
+    // lock and the drain are empty there.
+    static void deferTake(void)
+        {
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
+        // The compare-and-swap answers non-zero when it swapped.
+        while (_xt_atomic_cas_i32((pointer)&gParDefLock, (i32)0, (i32)1) == (i32)0)
+            _xt_thread_yield();
+#endif
+        }
+
+    static void deferGive(void)
+        {
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
+        _xt_atomic_store_i32((pointer)&gParDefLock, (i32)0);
+#endif
+        }
+
+    // Whether host is parked for a pending run.
+    static bool deferHolds(pointer host)
+        {
+        if (gParDefHostN == (u32)0 || host == (pointer)0)
+            return false;
+        deferTake();
+        bool held = false;
+        for (u32 i = (u32)0; i < gParDefHostN && !held; i = i + (u32)1)
+            held = gParDefHost[i] == host;
+        deferGive();
+        return held;
+        }
+
+    // A run of proto over these n blocks may defer: deferring is on, auto is
+    // not measuring the block, and every block is a page-aligned heap block
+    // (#15's rule for what may be parked) that is not resident, and parks.
+    // Each block is parked once however many pending runs use it. On false
+    // nothing is parked and the run waits, as before.
+    static bool deferBegin(ParChunk* proto, pointer* hosts, u32 n)
+        {
+#if ARCH_arm64 && !OS_linux && !OS_android
+        if (!deferOn() || gParMeasuring[slot(proto.parName())])
+            return false;
+        for (u32 k = (u32)0; k < n; k = k + (u32)1)
+            if (!simdBlock(hosts[k]) || resident(hosts[k]))
+                return false;
+        if (gParDefN == (u32)PAR_DEFER_DEPTH)
+            deferDrain();
+        deferTake();
+        u32 from = gParDefHostN;
+        bool ok = true;
+        for (u32 k = (u32)0; k < n && ok; k = k + (u32)1)
+            {
+            bool have = false;
+            for (u32 i = (u32)0; i < gParDefHostN && !have; i = i + (u32)1)
+                have = gParDefHost[i] == hosts[k];
+            if (have)
+                continue;
+            if (gParDefHostN == (u32)PAR_DEFER_HOSTS || _xtc_simd_park(hosts[k]) == (i32)0)
+                ok = false;
+            else
+                {
+                gParDefHost[gParDefHostN] = hosts[k];
+                gParDefHostN = gParDefHostN + (u32)1;
+                }
+            }
+        if (!ok)
+            {
+            // Those this call parked go back; the pending runs' stay.
+            while (gParDefHostN > from)
+                {
+                gParDefHostN = gParDefHostN - (u32)1;
+                _xtc_simd_unpark(gParDefHost[gParDefHostN]);
+                }
+            }
+        deferGive();
+        if (ok)
+            {
+            // Outside the lock: nothing that may fault runs while it is held
+            // (the fault hook takes it).
+            for (u32 k = (u32)0; k < n; k = k + (u32)1)
+                onFree(hosts[k], &parDeferFreed);
+            hookFetch();
+            deferHookExit();
+            }
+        return ok;
+#else
+        return false;
+#endif
+        }
+
+    // The run deferBegin admitted, committed: pending until a drain.
+    // Nothing is released while the lock is held: a release can free a
+    // block, whose free hook (parDeferFreed) takes the lock. A slot's old
+    // value is held in a local over the store; locals are released at scope
+    // exit, after deferGive.
+    static void deferAdd(ParDeferred* e)
+        {
+        deferTake();
+        Object* _old = gParDefEnt[gParDefN];
+        gParDefEnt[gParDefN] = (Object*)e;
+        gParDefN = gParDefN + (u32)1;
+        deferGive();
+        }
+
+    // Every pending run ends, oldest first (each finishes what its run's end
+    // did: the error flag, the releases, the timing), then the blocks they
+    // parked are unparked. The table is emptied before any finishes, so a
+    // finish that ends the process (a divide by zero: status 70, the exit
+    // drain) finds nothing left to drain.
+    static void deferDrain(void)
+        {
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
+        if (gParDefN == (u32)0 && gParDefHostN == (u32)0)
+            return;
+        Object* ents[PAR_DEFER_DEPTH];
+        pointer hosts[PAR_DEFER_HOSTS];
+        deferTake();
+        u32 ne = gParDefN;
+        u32 nh = gParDefHostN;
+        for (u32 i = (u32)0; i < ne; i = i + (u32)1)
+            ents[i] = gParDefEnt[i];
+        for (u32 i = (u32)0; i < nh; i = i + (u32)1)
+            hosts[i] = gParDefHost[i];
+        gParDefN = (u32)0;
+        gParDefHostN = (u32)0;
+        deferGive();
+        for (u32 i = (u32)0; i < ne; i = i + (u32)1)
+            ((ParDeferred*)ents[i]).finish();
+        for (u32 i = (u32)0; i < nh; i = i + (u32)1)
+            _xtc_simd_unpark(hosts[i]);
+        // The finished runs leave their slots (they hold the blocks' owners
+        // alive), unless a later run has taken the slot already; each is
+        // let go outside the lock (deferAdd).
+        for (u32 i = (u32)0; i < ne; i = i + (u32)1)
+            {
+            deferTake();
+            Object* _old = (Object*)0;
+            if (gParDefEnt[i] == ents[i] && i >= gParDefN)
+                {
+                _old = gParDefEnt[i];
+                gParDefEnt[i] = (Object*)0;
+                }
+            deferGive();
+            }
+#endif
+        }
+
+    // The drain at the process's end, set once.
+    static void deferHookExit(void)
+        {
+#if ARCH_arm64 && !OS_linux && !OS_android
+        if (gParDefExit != (Object*)0)
+            return;
+        ParDeferExit* e = new ParDeferExit();
+        gParDefExit = (Object*)e;
+        callback cb void(void) = &e.drain;
+        _xtc_on_exit_drain((pointer)cb.code, (pointer)cb.recv);
+#endif
+        }
+
     // Copy a resident block back to the host and unpark it: the fault hook
     // (fromFault), Par.sync, or a run that needs it on the host. True when it
     // was resident and is now back. A fault on the thread inside its own
@@ -2710,6 +2914,13 @@ class ParDevice
 #if !(ARCH_arm64 || ARCH_x86_64 || OS_windows)
         return false;
 #else
+        // A block parked for a pending GPU run (#1322): the pending runs end,
+        // and the access is retried on its pages, accessible again.
+        if (ParDevice.deferHolds(host))
+            {
+            ParDevice.deferDrain();
+            return true;
+            }
         // A fault on a block no longer kept: the fault handler saw it parked,
         // and another thread (CPU lanes reading it together) has fetched it
         // since; the access is retried. A false answer there would hand the
@@ -4359,6 +4570,23 @@ class ParDevice
 // The receiver of the fault hook for resident blocks (#15): the runtime calls
 // fetch(base, 0) on a host access to a parked block, and the access runs
 // again when it answers 1.
+// A device's pending run (#1322): finish waits for it and does what the end
+// of its run did.
+class ParDeferred
+    {
+    void finish(void)
+        {
+        }
+    }
+
+class ParDeferExit
+    {
+    void drain(void)
+        {
+        ParDevice.deferDrain();
+        }
+    }
+
 class ParResidentFetch
     {
     i32 fetch(pointer base, i32 why)
