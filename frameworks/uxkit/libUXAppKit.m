@@ -6954,8 +6954,17 @@ static int ak_tv_tag(NSTextView* tv)
     {
     return [[tv identifier] intValue];
     }
+/* A text view's placeholder: kept on the view, drawn by its drawRect: while its text is empty. */
+static char g_ak_tv_placeholder_key;
+static NSString* ak_tv_placeholder(id tv)
+    {
+    return tv ? objc_getAssociatedObject(tv, &g_ak_tv_placeholder_key) : nil;
+    }
 static void ak_tv_did_change(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id note)
     {
+    NSTextView* changed = (NSTextView*)[(NSNotification*)note object];
+    if ([ak_tv_placeholder(changed) length] > 0)
+        [changed setNeedsDisplay:YES]; /* the placeholder comes or goes with the whole text, not one glyph */
     int tag = ak_tv_tag([(NSNotification*)note object]);
     if (!g_tv_quiet && g_tv_changed)
         g_tv_changed(tag / 1000, tag % 1000);
@@ -7228,6 +7237,20 @@ static void ak_tv_keydown(__unsafe_unretained id self, SEL _cmd, __unsafe_unreta
     super_keydown(self, _cmd, ev);
     g_tv_key_mods = 0;
     }
+static void ak_tv_draw(__unsafe_unretained id self, SEL _cmd, NSRect dirty)
+    {
+    void (*super_draw)(id, SEL, NSRect) = (void (*)(id, SEL, NSRect))class_getMethodImplementation([NSTextView class], @selector(drawRect:));
+    super_draw(self, _cmd, dirty);
+    NSTextView* tv = (NSTextView*)self;
+    NSString* ph = ak_tv_placeholder(tv);
+    if ([ph length] == 0 || [[tv string] length] != 0)
+        return;
+    NSFont* f = [tv font] ?: [NSFont systemFontOfSize:0];
+    NSDictionary* a = @{ NSFontAttributeName : f, NSForegroundColorAttributeName : [NSColor placeholderTextColor] };
+    NSPoint o = [tv textContainerOrigin];
+    CGFloat pad = [[tv textContainer] lineFragmentPadding];
+    [ph drawAtPoint:NSMakePoint(o.x + pad, o.y) withAttributes:a];
+    }
 static Class ak_tv_class(void)
     {
     static Class c = 0;
@@ -7236,6 +7259,7 @@ static Class ak_tv_class(void)
     c = objc_allocateClassPair([NSTextView class], "UXNativeTextView", 0);
     class_addMethod(c, sel_registerName("performKeyEquivalent:"), (IMP)ak_tv_key_equivalent, "c@:@");
     class_addMethod(c, sel_registerName("keyDown:"), (IMP)ak_tv_keydown, "v@:@");
+    class_addMethod(c, sel_registerName("drawRect:"), (IMP)ak_tv_draw, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}");
     objc_registerClassPair(c);
     return c;
     }
@@ -7664,6 +7688,24 @@ void ux_ak_textview_set_look(int handle, int node, int bg, int ink, int caret, i
     }
 /* Editable or not (read-only: it still selects and copies), and the height of its laid-out text at its
  * width, the container's insets included. */
+void ux_ak_textview_set_placeholder(int handle, int node, const char* text)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv)
+        return;
+    NSString* s = (text && text[0]) ? ak_ns(text) : nil;
+    objc_setAssociatedObject(tv, &g_ak_tv_placeholder_key, s, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [tv setNeedsDisplay:YES];
+    }
+/* For tests: a text view's placeholder into out; 1 while it shows (the text empty), else 0. */
+int ux_ak_test_textview_placeholder(int handle, int node, char* out, int cap)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    NSString* ph = ak_tv_placeholder(tv);
+    if (cap > 0)
+        snprintf(out, (size_t)cap, "%s", ph ? [ph UTF8String] : "");
+    return ([ph length] > 0 && [[tv string] length] == 0) ? 1 : 0;
+    }
 void ux_ak_textview_set_editable(int handle, int node, int on)
     {
     NSTextView* tv = ak_tv(handle, node);

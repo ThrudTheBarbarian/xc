@@ -10,6 +10,7 @@
 #import "UXGeometry.xc"
 
 extern void ux_ak_test_textview_type(i32 handle, i32 node, u8* text);
+extern i32 ux_ak_test_textview_placeholder(i32 handle, i32 node, u8* out, i32 cap);
 extern void ux_ak_test_runloop();
 extern i32 ux_ak_test_textview_key(i32 handle, i32 node, i32 key, i32 shift);
 
@@ -201,6 +202,33 @@ void main(void)
     tv.setAttributedText(as);
     ck(textIs(tv, (u8*)"plain bold") && boldAt(tv, (i32)6) && !boldAt(tv, (i32)0),
        "native: setAttributedText round-trips its runs");
+
+    // ---- a placeholder while the text is empty, and the counts ----
+    u8 phbuf[32];
+    phbuf[0] = (u8)'A'; phbuf[1] = (u8)'d'; phbuf[2] = (u8)'d'; phbuf[3] = (u8)' '; phbuf[4] = (u8)'a'; phbuf[5] = (u8)' ';
+    phbuf[6] = (u8)'n'; phbuf[7] = (u8)'o'; phbuf[8] = (u8)'t'; phbuf[9] = (u8)'e'; phbuf[10] = (u8)0;
+    tv.setText(String.withCString((u8*)""));
+    tv.setPlaceholder(&phbuf[0]);
+    phbuf[0] = (u8)'X';
+    u8 ph[64];
+    i32 shows = ux_ak_test_textview_placeholder(win.handle, (i32)tv.index, &ph[0], (i32)64);
+    ck(streq(tv.placeholderText(), (u8*)"Add a note") && streq(&ph[0], (u8*)"Add a note") && shows == (i32)1 && tv.showsPlaceholder(),
+       "placeholder: copied, given to the NSTextView, shown while the text is empty");
+    UXLabel* count = new UXLabel();
+    tv.setCountLabel(count, true);
+    ck(tv.wordCount() == (i32)0 && streq(count.title, (u8*)"0 words"), "the count label: 0 words while empty");
+    ux_ak_test_textview_type(win.handle, (i32)tv.index, (u8*)"Bob kept  the keys");
+    ck(ux_ak_test_textview_placeholder(win.handle, (i32)tv.index, &ph[0], (i32)64) == (i32)0 && !tv.showsPlaceholder(),
+       "...typing hides it");
+    ck(tv.wordCount() == (i32)4 && tv.characterCount() == (i32)18 && streq(count.title, (u8*)"4 words"),
+       "4 words, 18 characters, and the count label follows the typing");
+    tv.setText(String.withCString((u8*)""));
+    ck(ux_ak_test_textview_placeholder(win.handle, (i32)tv.index, &ph[0], (i32)64) == (i32)1, "emptied, it shows again");
+    tv.setPlaceholder((u8*)0);
+    ck(tv.placeholderText() == (u8*)0 && ux_ak_test_textview_placeholder(win.handle, (i32)tv.index, &ph[0], (i32)64) == (i32)0,
+       "nil takes it away");
+    ck(UXTextView.wordsIn((u8*)" one\ttwo\nthree  ") == (i32)3 && UXTextView.charactersIn((u8*)"caf\u00e9") == (i32)4,
+       "words split at spaces, tabs and line breaks; a UTF-8 sequence is one character");
 
     if (gFails == (i32)0)
         {

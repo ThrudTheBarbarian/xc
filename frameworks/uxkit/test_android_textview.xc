@@ -11,6 +11,7 @@
 #import "UXGeometry.xc"
 
 extern void ux_and_test_textview_type(i32 handle, i32 node, u8* text);
+extern i32 ux_and_test_textview_placeholder(i32 handle, i32 node, u8* out, i32 cap);
 extern void ux_and_set_entry(pointer fn);
 extern void ux_and_shell_run(void);
 extern void ux_and_quit(i32 rc);
@@ -181,6 +182,18 @@ void nativeChecks(void)
     tv.setAttributedText(as);
     ck(textIs(tv, (u8*)"plain bold") && boldAt(tv, (i32)6) && !boldAt(tv, (i32)0),
        "native: setAttributedText round-trips its runs");
+
+    // A placeholder while the text is empty (the EditText's hint), and the counts.
+    tv.setText(String.withCString((u8*)""));
+    tv.setPlaceholder((u8*)"Add a note");
+    u8 ph[64];
+    ck(ux_and_test_textview_placeholder(win.handle, (i32)tv.index, &ph[0], (i32)64) == (i32)1 && streq(&ph[0], (u8*)"Add a note"),
+       "placeholder: the EditText's hint, shown while it is empty");
+    UXLabel* count = new UXLabel();
+    tv.setCountLabel(count, true);
+    ux_and_test_textview_type(win.handle, (i32)tv.index, (u8*)"Bob kept the keys");
+    ck(ux_and_test_textview_placeholder(win.handle, (i32)tv.index, &ph[0], (i32)64) == (i32)0 && !tv.showsPlaceholder(), "...typing hides it");
+    ck(tv.wordCount() == (i32)4 && streq(count.title, (u8*)"4 words"), "4 words, and the count label follows the typing");
 
     Stdio.printf(gFails == (i32)0 ? "PASS: UXTextView on Android\n" : "FAIL: %d check(s)\n", gFails);
     ux_and_test_call_later((pointer)&finish, (i32)300);

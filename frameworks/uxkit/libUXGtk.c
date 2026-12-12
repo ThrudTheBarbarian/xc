@@ -5353,6 +5353,46 @@ void ux_gtk_textview_set_typing(int handle, int node, int flags, int colour, int
 /* Editable or not (read-only: no caret, still selects and copies; the app's own buffer changes still go
  * in, as only the interactive inserts ask the view), and the height of its laid-out text at its width,
  * its margins included. */
+/* A text view's placeholder: a dimmed label overlaid at the top of its text, shown while the buffer
+ * is empty (tv_ph_sync, on every change, which runs even while a change is the toolkit's own). */
+static void tv_ph_sync(GtkTextBuffer* b, gpointer ud)
+    {
+    GtkWidget* label = g_object_get_data(G_OBJECT(ud), "ux-placeholder");
+    if (label)
+        {
+        const char* t = gtk_label_get_text(GTK_LABEL(label));
+        gtk_widget_set_visible(label, t && t[0] && gtk_text_buffer_get_char_count(b) == 0);
+        }
+    }
+void ux_gtk_textview_set_placeholder(int handle, int node, const char* text)
+    {
+    GtkTextView* tv = tv_at(handle, node);
+    if (!tv)
+        return;
+    GtkWidget* label = g_object_get_data(G_OBJECT(tv), "ux-placeholder");
+    if (!label)
+        {
+        if (!text || !text[0])
+            return;
+        label = gtk_label_new("");
+        gtk_widget_add_css_class(label, "dim-label");
+        gtk_widget_set_can_target(label, FALSE); /* clicks reach the text */
+        gtk_text_view_add_overlay(tv, label, 0, 0);
+        g_object_set_data(G_OBJECT(tv), "ux-placeholder", label);
+        g_signal_connect(gtk_text_view_get_buffer(tv), "changed", G_CALLBACK(tv_ph_sync), tv);
+        }
+    gtk_label_set_text(GTK_LABEL(label), text ? text : "");
+    tv_ph_sync(gtk_text_view_get_buffer(tv), tv);
+    }
+/* For tests: a text view's placeholder into out; 1 while it shows (the text empty), else 0. */
+int ux_gtk_test_textview_placeholder(int handle, int node, char* out, int cap)
+    {
+    GtkTextView* tv = tv_at(handle, node);
+    GtkWidget* label = tv ? g_object_get_data(G_OBJECT(tv), "ux-placeholder") : NULL;
+    if (cap > 0)
+        snprintf(out, (size_t)cap, "%s", label ? gtk_label_get_text(GTK_LABEL(label)) : "");
+    return label && gtk_widget_get_visible(label) ? 1 : 0;
+    }
 void ux_gtk_textview_set_editable(int handle, int node, int on)
     {
     GtkTextView* tv = tv_at(handle, node);

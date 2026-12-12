@@ -24,6 +24,8 @@
 #import "Range.xc"
 #import "UXHTMLText.xc" // the content as HTML, and HTML as content
 #import "Map.xc"
+#import "UXString.xc" // UXStr.dup: the placeholder is the view's own copy
+#import "UXControl.xc" // UXLabel, for a count label
 #import "Number.xc"
 #import "UXPasteboard.xc"
 #import "UXString.xc"
@@ -96,6 +98,17 @@ class UXTextView : UXView
     bool readOnly;  // shown and selectable, not edited by the user (setEditable(false))
     bool wantsFocus; // focus() before the native view was made: it takes the keyboard once it is
     weak : UXTextViewDelegate* delegate;
+    u8* placeholder;          // shown, dimmed, while the text is empty (the view's own copy), or 0
+    weak : UXLabel* countLabel; // kept showing the count ("12 words"), or 0
+    bool countsWords;           // what countLabel shows: words, else characters
+
+    void dealloc(void)
+        {
+        if (placeholder != (u8*)0)
+            {
+            free((pointer)placeholder);
+            }
+        }
 
     void init(void)
         {
@@ -541,6 +554,111 @@ class UXTextView : UXView
         {
         return !readOnly;
         }
+    // ---- placeholder and counts --------------------------------------------------------------
+    // Words shown, dimmed, while the text is empty ("Add a note"): the platform's own placeholder
+    // where it has one, else drawn.  Copied; nil or "" takes it away.
+    void setPlaceholder(u8* s)
+        {
+        u8* old = placeholder;
+        placeholder = s != (u8*)0 && s[0] != (u8)0 ? UXStr.dup(s) : (u8*)0;
+        self.pushPlaceholder();
+        if (old != (u8*)0)
+            {
+            free((pointer)old);
+            }
+        self.setNeedsDisplay();
+        }
+    u8* placeholderText(void)
+        {
+        return placeholder;
+        }
+    // Whether the placeholder shows now: there is one and the text is empty.
+    bool showsPlaceholder(void)
+        {
+        return placeholder != (u8*)0 && model.length() == (i32)0;
+        }
+    void pushPlaceholder(void)
+        {
+        callback f void(i32 handle, i32 node, u8* text) = &gDriver.textViewSetPlaceholder;
+        if (f)
+            {
+            if (self.isNative())
+                {
+                f(nativeWin, nativeNode, placeholder != (u8*)0 ? placeholder : (u8*)"");
+                }
+            }
+        }
+    // The words in the text: runs of characters between spaces, tabs and line breaks.
+    static i32 wordsIn(u8* s)
+        {
+        if (s == (u8*)0)
+            {
+            return (i32)0;
+            }
+        i32 n = (i32)0;
+        bool inWord = false;
+        for (i32 i = (i32)0; s[i] != (u8)0; i = i + (i32)1)
+            {
+            u8 c = s[i];
+            bool space = c == (u8)32 || c == (u8)9 || c == (u8)10 || c == (u8)13 || c == (u8)12 || c == (u8)11;
+            if (!space && !inWord)
+                {
+                n = n + (i32)1;
+                }
+            inWord = !space;
+            }
+        return n;
+        }
+    // The characters in the text (each UTF-8 sequence is one).
+    static i32 charactersIn(u8* s)
+        {
+        if (s == (u8*)0)
+            {
+            return (i32)0;
+            }
+        i32 n = (i32)0;
+        for (i32 i = (i32)0; s[i] != (u8)0; i = i + (i32)1)
+            {
+            if ((s[i] & (u8)$C0) != (u8)$80)
+                {
+                n = n + (i32)1;
+                }
+            }
+        return n;
+        }
+    i32 wordCount(void)
+        {
+        String* t = model.text();
+        return UXTextView.wordsIn(t.cString());
+        }
+    i32 characterCount(void)
+        {
+        String* t = model.text();
+        return UXTextView.charactersIn(t.cString());
+        }
+    // A label the view keeps showing its count in, as the text changes: "12 words" (words true) or
+    // "80 characters"; 0 stops it.  The app places the label where it likes.
+    void setCountLabel(UXLabel* l, bool words)
+        {
+        countLabel = l;
+        countsWords = words;
+        self.showCount();
+        }
+    void showCount(void)
+        {
+        if (countLabel == (UXLabel*)0)
+            {
+            return;
+            }
+        i32 n = countsWords ? self.wordCount() : self.characterCount();
+        u8* num = UXStr.fromInt(n);
+        u8* unit = countsWords ? (n == (i32)1 ? (u8*)" word" : (u8*)" words") : (n == (i32)1 ? (u8*)" character" : (u8*)" characters");
+        u8* words = UXStr.append(num, unit);
+        countLabel.setText(words);
+        free((pointer)words);
+        free((pointer)num);
+        }
+
     void pushEditable(void)
         {
         callback f void(i32 handle, i32 node, i32 on) = &gDriver.textViewSetEditable;
@@ -604,6 +722,7 @@ class UXTextView : UXView
         nativeNode = node;
         self.pushSensitive();
         self.pushEditable();
+        self.pushPlaceholder();
         self.pushNativeUndo();
         self.pushLook();
         self.pushAll();
@@ -1112,6 +1231,15 @@ class UXTextView : UXView
         String* textStr = model.text(); // held while its bytes are read
         u8* text = textStr.cString();
         Array<Range>* lines = self.drawnLines();
+        // the placeholder, dimmed, while the text is empty
+        if (self.showsPlaceholder())
+            {
+            i32 psz = self.size0();
+            Range* first = lines.count() > (u16)0 ? (Range* ?)lines.get((u16)0) : (Range*)0;
+            i32 plh = first != (Range*)0 ? self.lineHeightOf(first) : psz + (i32)6;
+            g.drawTextFontRGBA(placeholder, (i16)UX_TV_PAD, (i16)((i32)UX_TV_PAD - scrollY + plh - psz - (i32)3), baseMono ? (u8*)"monospace" : (u8*)"",
+                               psz, (i32)UXWEIGHT_NORMAL, false, (i32)140, (i32)140, (i32)140, (i32)255);
+            }
         i32 measure = (i32)b.w - (i32)UX_TV_PAD * (i32)2;
         i32 y = (i32)UX_TV_PAD - scrollY;
         for (u16 k = (u16)0; k < lines.count(); k = k + (u16)1)
@@ -1534,6 +1662,7 @@ class UXTextView : UXView
     void fireChange(void)
         {
         self.setNeedsDisplay();
+        self.showCount();
         if (delegate != (UXTextViewDelegate*)0)
             {
             callback f void(UXTextView * tv) = &delegate.textDidChange;

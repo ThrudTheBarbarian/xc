@@ -144,6 +144,7 @@ void ux_ak_textview_set_selection(i32 handle, i32 node, i32 start, i32 len);
 i32 ux_ak_textview_undo(i32 handle, i32 node, i32 what);
 void ux_ak_textview_set_typing(i32 handle, i32 node, i32 flags, i32 colour, i32 size);
 void ux_ak_textview_set_editable(i32 handle, i32 node, i32 on);
+void ux_ak_textview_set_placeholder(i32 handle, i32 node, u8* text);
 void ux_ak_textview_set_native_undo(i32 handle, i32 node, i32 on);
 i32 ux_ak_textview_content_height(i32 handle, i32 node, i32 width);
 void ux_ak_textview_focus(i32 handle, i32 node);
@@ -1951,6 +1952,10 @@ class UXAppKitDriver : Object<UXViewDriver>
     void textViewSetEditable(i32 handle, i32 node, i32 on)
         {
         ux_ak_textview_set_editable(handle, node, on);
+        }
+    void textViewSetPlaceholder(i32 handle, i32 node, u8* text)
+        {
+        ux_ak_textview_set_placeholder(handle, node, text);
         }
     void textViewSetNativeUndo(i32 handle, i32 node, i32 on)
         {

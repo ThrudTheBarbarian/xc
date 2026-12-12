@@ -658,7 +658,21 @@
     if (i > 0 && i < t.length) { const c = t.charCodeAt(i); if (c >= 0xdc00 && c < 0xe000) i--; }
     return u8len(t.slice(0, i));
   };
+  // A text view's placeholder: its words in data-placeholder, shown by a ::before rule while the
+  // editor has no text (the ux-tv-empty class, kept by phSync after each render and each input).
+  const phCss = () => {
+    if (document.getElementById('ux-tv-placeholder')) return;
+    const s = document.createElement('style');
+    s.id = 'ux-tv-placeholder';
+    s.textContent = '.ux-textview.ux-tv-empty::before { content: attr(data-placeholder); position: absolute; left: 6px; top: 4px; ' +
+      'color: #8e8e93; pointer-events: none; }';
+    document.head.appendChild(s);
+  };
+  const phSync = (el) => {
+    el.classList.toggle('ux-tv-empty', !!el.dataset.placeholder && el.textContent.length === 0);
+  };
   const tvRender = (el, text, runs) => {
+    queueMicrotask(() => phSync(el)); // once this render has written the editor
     // paragraphs of [text, f, c, z] pieces
     const paras = [[]];
     let aligns = [0];
@@ -909,7 +923,7 @@
     tvRender(el, '', []);
     el.addEventListener('compositionstart', () => { t.composing = true; });
     el.addEventListener('compositionend', () => { t.composing = false; tvPush(17, q.id); });
-    el.addEventListener('input', (e) => { if (!e.isComposing && !t.composing) { t.typed = true; tvPush(17, q.id); } });
+    el.addEventListener('input', (e) => { phSync(el); if (!e.isComposing && !t.composing) { t.typed = true; tvPush(17, q.id); } });
     el.addEventListener('beforeinput', (e) => {
       if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
         e.preventDefault();
@@ -1041,6 +1055,12 @@
     // write the DOM).  Its text's height: the content's box (a range over it) and the padding, which a
     // fixed-size editor's scrollHeight would not give when the text is shorter than the box.
     if (q.op === 'editable') { t.el.contentEditable = q.on ? 'true' : 'false'; t.el.style.userSelect = 'text'; return 1; }
+    if (q.op === 'placeholder') {
+      phCss();
+      if (q.text) t.el.dataset.placeholder = q.text; else delete t.el.dataset.placeholder;
+      phSync(t.el);
+      return 1;
+    }
     if (q.op === 'edges') { t.edges = !!q.on; return 1; }
     if (q.op === 'height') {
       // at the width asked for (the view's, which its frame message may not have brought yet): the

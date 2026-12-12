@@ -488,6 +488,8 @@
     ux_tv_set_sensitive: (win, node, on) => tvAsk({ op: 'sensitive', id: win * 4096 + node, on }),
     // Editable or not (still selectable), and the height its text takes at its width (padding included).
     ux_tv_set_editable: (win, node, on) => tvAsk({ op: 'editable', id: win * 4096 + node, on }),
+    // The words shown, dimmed, while the editor is empty ("" for none).
+    ux_tv_set_placeholder: (win, node, p) => tvAsk({ op: 'placeholder', id: win * 4096 + node, text: cstr(p) }),
     ux_tv_set_edges: (win, node, on) => tvAsk({ op: 'edges', id: win * 4096 + node, on }),
     ux_tv_focus_drawn: (win) => tvAsk({ op: 'drawnFocus', id: win * 4096 }),
     ux_tv_content_height: (win, node, w) => tvAsk({ op: 'height', id: win * 4096 + node, w }),

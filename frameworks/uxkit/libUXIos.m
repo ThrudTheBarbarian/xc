@@ -3965,12 +3965,42 @@ void ux_ios_textview_set_edge_hook(void* fn)
     }
 @interface UXNativeTextView : UITextView
 @property (nonatomic, strong) UXTvUndo* uxUndo;
+@property (nonatomic, strong) UILabel* uxPlaceholder; /* shown while the text is empty */
+- (void)uxSyncPlaceholder;
 - (BOOL)uxEdgeForKey:(long)code;
 - (BOOL)uxPartKey:(long)code modifiers:(long)mods;
 - (BOOL)uxExtendForKey:(long)code;
 @end
 @implementation UXNativeTextView
 - (NSUndoManager*)undoManager { return self.uxUndo; }
+/* The placeholder: shown while the text is empty, at the text's own inset. */
+- (void)uxSyncPlaceholder
+    {
+    if (self.uxPlaceholder)
+        self.uxPlaceholder.hidden = self.text.length > 0 || self.uxPlaceholder.text.length == 0;
+    }
+- (void)layoutSubviews
+    {
+    [super layoutSubviews];
+    if (self.uxPlaceholder)
+        {
+        UIEdgeInsets in = self.textContainerInset;
+        CGFloat pad = self.textContainer.lineFragmentPadding;
+        CGFloat w = self.bounds.size.width - in.left - in.right - pad * 2;
+        CGSize s = [self.uxPlaceholder sizeThatFits:CGSizeMake(w > 0 ? w : 0, CGFLOAT_MAX)];
+        self.uxPlaceholder.frame = CGRectMake(in.left + pad, in.top, w > 0 ? w : 0, s.height);
+        }
+    }
+- (void)setText:(NSString*)t
+    {
+    [super setText:t];
+    [self uxSyncPlaceholder];
+    }
+- (void)setAttributedText:(NSAttributedString*)t
+    {
+    [super setAttributedText:t];
+    [self uxSyncPlaceholder];
+    }
 /* the caret's line, as the y of its rectangle (a line's rectangles share it) */
 - (CGFloat)uxLineYAt:(UITextPosition*)p
     {
@@ -4072,6 +4102,8 @@ static UXTvDelegate* gTvDelegate;
     }
 - (void)textViewDidChange:(UITextView*)tv
     {
+    if ([tv isKindOfClass:[UXNativeTextView class]])
+        [(UXNativeTextView*)tv uxSyncPlaceholder];
     if (!gTvQuiet && gTvChanged)
         gTvChanged((int)(tv.tag / 4096), (int)(tv.tag % 4096));
     }
@@ -4428,6 +4460,37 @@ void ux_ios_textview_set_look(int handle, int node, int bg, int ink, int caret, 
 /* Editable or not (read-only: it still selects and copies), and the height of its laid-out text at a
  * width, the container's insets included.  The app's own changes (set_all, replace) write the text storage
  * directly, so read-only does not refuse them. */
+void ux_ios_textview_set_placeholder(int handle, int node, const char* text)
+    {
+    UITextView* tv = ios_tv(handle, node);
+    if (![tv isKindOfClass:[UXNativeTextView class]])
+        return;
+    UXNativeTextView* ntv = (UXNativeTextView*)tv;
+    if (!ntv.uxPlaceholder)
+        {
+        if (!text || !text[0])
+            return;
+        UILabel* l = [[UILabel alloc] initWithFrame:CGRectZero];
+        l.textColor = [UIColor placeholderTextColor];
+        l.numberOfLines = 0;
+        l.userInteractionEnabled = NO;
+        ntv.uxPlaceholder = l;
+        [ntv addSubview:l];
+        }
+    ntv.uxPlaceholder.font = ntv.font ?: [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    ntv.uxPlaceholder.text = text ? [NSString stringWithUTF8String:text] : @"";
+    [ntv uxSyncPlaceholder];
+    [ntv setNeedsLayout];
+    }
+/* For tests: a text view's placeholder into out; 1 while it shows (the text empty), else 0. */
+int ux_ios_test_textview_placeholder(int handle, int node, char* out, int cap)
+    {
+    UITextView* tv = ios_tv(handle, node);
+    UILabel* l = [tv isKindOfClass:[UXNativeTextView class]] ? ((UXNativeTextView*)tv).uxPlaceholder : nil;
+    if (cap > 0)
+        snprintf(out, (size_t)cap, "%s", l.text ? [l.text UTF8String] : "");
+    return l && !l.hidden ? 1 : 0;
+    }
 void ux_ios_textview_set_editable(int handle, int node, int on)
     {
     UITextView* tv = ios_tv(handle, node);

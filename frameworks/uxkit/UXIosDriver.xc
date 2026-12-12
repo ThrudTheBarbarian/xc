@@ -194,6 +194,7 @@ void ux_ios_textview_set_selection(i32 handle, i32 node, i32 start, i32 len);
 void ux_ios_textview_set_typing(i32 handle, i32 node, i32 flags, i32 colour, i32 size);
 void ux_ios_textview_focus(i32 handle, i32 node);
 void ux_ios_textview_set_editable(i32 handle, i32 node, i32 on);
+void ux_ios_textview_set_placeholder(i32 handle, i32 node, u8* text);
 i32 ux_ios_textview_content_height(i32 handle, i32 node, i32 width);
 void ux_ios_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, i32 sel, i32 size, i32 mono);
 void ux_ios_update_field(i32 handle, i32 node);
@@ -1671,6 +1672,10 @@ class UXIosDriver : Object<UXViewDriver>
     void textViewSetEditable(i32 handle, i32 node, i32 on)
         {
         ux_ios_textview_set_editable(handle, node, on);
+        }
+    void textViewSetPlaceholder(i32 handle, i32 node, u8* text)
+        {
+        ux_ios_textview_set_placeholder(handle, node, text);
         }
     i32 textViewContentHeight(i32 handle, i32 node, i32 width)
         {

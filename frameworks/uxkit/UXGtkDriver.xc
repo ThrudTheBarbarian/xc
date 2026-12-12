@@ -162,6 +162,7 @@ void ux_gtk_textview_set_selection(i32 handle, i32 node, i32 start, i32 len);
 void ux_gtk_textview_set_typing(i32 handle, i32 node, i32 flags, i32 colour, i32 size);
 void ux_gtk_textview_focus(i32 handle, i32 node);
 void ux_gtk_textview_set_editable(i32 handle, i32 node, i32 on);
+void ux_gtk_textview_set_placeholder(i32 handle, i32 node, u8* text);
 void ux_gtk_textview_set_native_undo(i32 handle, i32 node, i32 on);
 i32 ux_gtk_textview_content_height(i32 handle, i32 node, i32 width);
 void ux_gtk_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, i32 sel, i32 size, i32 mono);
@@ -1577,6 +1578,10 @@ class UXGtkDriver : Object<UXViewDriver>
     void textViewSetEditable(i32 handle, i32 node, i32 on)
         {
         ux_gtk_textview_set_editable(handle, node, on);
+        }
+    void textViewSetPlaceholder(i32 handle, i32 node, u8* text)
+        {
+        ux_gtk_textview_set_placeholder(handle, node, text);
         }
     void textViewSetNativeUndo(i32 handle, i32 node, i32 on)
         {

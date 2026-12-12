@@ -325,6 +325,9 @@ protocol UXViewDriver
     // height its laid-out text takes at a width (the view's own: the toolkit may not have pushed it to
     // the platform yet), insets included (UXTextView.setEditable, contentHeight).
     optional void textViewSetEditable(i32 handle, i32 node, i32 on);
+    // A text view's placeholder ("" for none): shown, dimmed, while its text is empty.  The backend
+    // keeps its own copy.
+    optional void textViewSetPlaceholder(i32 handle, i32 node, u8* text);
     // The native view's own undo on (1) or off (0): off, its undo keys and menu (and the menu's
     // enabling) go to the toolkit as the edge report's UX_TV_EDGE_UNDO .. UX_TV_EDGE_CAN_REDO.
     optional void textViewSetNativeUndo(i32 handle, i32 node, i32 on);

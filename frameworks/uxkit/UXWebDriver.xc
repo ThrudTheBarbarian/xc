@@ -1587,6 +1587,10 @@ class UXWebDriver : Object<UXViewDriver>
         {
         ux_tv_set_editable(handle, node, on);
         }
+    void textViewSetPlaceholder(i32 handle, i32 node, u8* text)
+        {
+        ux_tv_set_placeholder(handle, node, text);
+        }
     i32 textViewContentHeight(i32 handle, i32 node, i32 width)
         {
         return ux_tv_content_height(handle, node, width);

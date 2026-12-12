@@ -235,6 +235,31 @@ void main(void)
     ck(textIs(tv, (u8*)"plain bold") && boldAt(tv, (i32)6) && !boldAt(tv, (i32)0),
        "native: setAttributedText round-trips its runs");
 
+    // ---- a placeholder while the text is empty, painted over the RichEdit, and the counts ----
+    tv.setText(String.withCString((u8*)""));
+    tv.setPlaceholder((u8*)"Add a note");
+    W32TextView* pr = W32TextView.at(win.handle, (i32)tv.index);
+    ck(pr != (W32TextView*)0 && streq(pr.placeholder, (u8*)"Add a note") && tv.showsPlaceholder(),
+       "placeholder: copied and given to the RichEdit");
+    i32 painted0 = pr != (W32TextView*)0 ? pr.phPaints : (i32)0;
+    if (pr != (W32TextView*)0)
+        {
+        InvalidateRect(pr.hwnd, (pointer)0, (i32)1);
+        UpdateWindow(pr.hwnd);
+        }
+    ck(pr != (W32TextView*)0 && pr.phPaints > painted0, "...painted over the empty RichEdit");
+    UXLabel* count = new UXLabel();
+    tv.setCountLabel(count, true);
+    w32Type(win.handle, (i32)tv.index, (u8*)"Bob kept the keys");
+    i32 painted1 = pr != (W32TextView*)0 ? pr.phPaints : (i32)0;
+    if (pr != (W32TextView*)0)
+        {
+        InvalidateRect(pr.hwnd, (pointer)0, (i32)1);
+        UpdateWindow(pr.hwnd);
+        }
+    ck(pr != (W32TextView*)0 && pr.phPaints == painted1 && !tv.showsPlaceholder(), "typing: it is no longer painted");
+    ck(tv.wordCount() == (i32)4 && streq(count.title, (u8*)"4 words"), "4 words, and the count label follows the typing");
+
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: UXTextView on Win32\n");

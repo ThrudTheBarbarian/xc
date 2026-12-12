@@ -1152,6 +1152,7 @@ pointer UXScroll32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
 // the view keeps one that covers its styles as well (as on GTK and the web).
 Array* gW32TextViews;
 pointer gW32RichLib;
+pointer gW32RichProc; // the RICHEDIT50W class's own proc, which w32RichProc passes everything on to
 typedef i32 W32CapsFn(pointer hdc, i32 index);
 class W32TextView : Object
     {
@@ -1167,6 +1168,8 @@ class W32TextView : Object
     i32 lookInk;    // the look: the ink (0x01RRGGBB or 0), the default size (0: the font's), monospace
     i32 lookSize;
     bool lookMono;
+    u8* placeholder; // shown, dimmed, while the text is empty (this object's own copy), or 0
+    i32 phPaints;    // times the placeholder was painted (for tests)
 
     static W32TextView* of(pointer h)
         {
@@ -1224,6 +1227,11 @@ class W32TextView : Object
         r.lookInk = (i32)0;
         r.lookSize = (i32)0;
         r.lookMono = false;
+        pointer prevProc = SetWindowLongPtrA(c, (i32)GWLP_WNDPROC, (pointer)&w32RichProc); // to paint the placeholder
+        if (gW32RichProc == (pointer)0)
+            {
+            gW32RichProc = prevProc;
+            }
         SendMessageA(c, (u32)WM_SETFONT, gW32Font, (pointer)1);
         SendMessageA(c, (u32)EM_SETUNDOLIMIT, (pointer)0, (pointer)0);
         SendMessageA(c, (u32)EM_SETEVENTMASK, (pointer)0, (pointer)((u32)ENM_CHANGE | (u32)ENM_SELCHANGE));
@@ -1574,6 +1582,36 @@ class W32TextView : Object
 
     // ---- the seam ----
     // Read-only: the RichEdit refuses the user's typing and pasting, and still selects and copies.
+    // The placeholder ("" or nil: none); repainted at once.
+    void setPlaceholder(u8* s)
+        {
+        u8* old = placeholder;
+        placeholder = s != (u8*)0 && s[0] != (u8)0 ? UXStr.dup(s) : (u8*)0;
+        if (old != (u8*)0)
+            {
+            free((pointer)old);
+            }
+        InvalidateRect(hwnd, (pointer)0, (i32)1);
+        }
+    // After the RichEdit has painted: the placeholder, grey, at its formatting rectangle, while the text
+    // is empty.
+    void paintPlaceholder(void)
+        {
+        if (placeholder == (u8*)0 || GetWindowTextLengthW(hwnd) != (i32)0)
+            {
+            return;
+            }
+        pointer dc = GetDC(hwnd);
+        RECT fr;
+        SendMessageA(hwnd, (u32)$00B2, (pointer)0, (pointer)&fr); // EM_GETRECT
+        pointer oldFont = SelectObject(dc, gW32Font);
+        SetBkMode(dc, (i32)1); // TRANSPARENT
+        SetTextColor(dc, (u32)$8E8E8E);
+        w32DrawText(dc, fr.left, fr.top, placeholder);
+        SelectObject(dc, oldFont);
+        ReleaseDC(hwnd, dc);
+        phPaints = phPaints + (i32)1;
+        }
     void setReadOnly(bool on)
         {
         readOnly = on;
@@ -1913,6 +1951,20 @@ class W32TextView : Object
             gApp.displayIfNeeded();
             }
         }
+    }
+// A text view's RichEdit: its own proc, and after a paint the placeholder while the text is empty.
+pointer w32RichProc(pointer hwnd, u32 msg, pointer wp, pointer lp)
+    {
+    pointer res = CallWindowProcA(gW32RichProc, hwnd, msg, wp, lp);
+    if (msg == (u32)WM_PAINT)
+        {
+        W32TextView* r = W32TextView.of(hwnd);
+        if (r != (W32TextView*)0)
+            {
+            r.paintPlaceholder();
+            }
+        }
+    return res;
     }
 
 // ---- the source-list look on a SysTreeView32 (UXOutlineView.setSourceList) --------------------------
@@ -2429,6 +2481,10 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
                 if (note == (i32)EN_CHANGE)
                     {
                     rtv.changed();
+                    if (rtv.placeholder != (u8*)0)
+                        {
+                        InvalidateRect(lp, (pointer)0, (i32)1); // the placeholder comes or goes with the whole text
+                        }
                     }
                 return (pointer)0;
                 }
@@ -6379,6 +6435,14 @@ class UXWin32Driver : Object<UXViewDriver>
         if (r != (W32TextView*)0)
             {
             r.replace(start, len, text, nbytes, runs, nruns, attrsOnly);
+            }
+        }
+    void textViewSetPlaceholder(i32 handle, i32 node, u8* text)
+        {
+        W32TextView* r = W32TextView.at(handle, node);
+        if (r != (W32TextView*)0)
+            {
+            r.setPlaceholder(text);
             }
         }
     void textViewSetEditable(i32 handle, i32 node, i32 on)

@@ -34,6 +34,10 @@
            sv.getAttribute('autocapitalize') === 'off' && sv.getAttribute('autocomplete') === 'off' &&
            sv.getAttribute('writingsuggestions') === 'false', 'the sensitive text view keeps the browser\'s text services');
       want(el.spellcheck === true && !el.getAttribute('writingsuggestions'), 'the plain text view lost its spellcheck');
+      // the empty one shows its placeholder; the one with text does not
+      want(sv && sv.dataset.placeholder === 'Add a note' && sv.classList.contains('ux-tv-empty') &&
+           getComputedStyle(sv, '::before').content.includes('Add a note'), 'the empty text view does not show its placeholder');
+      want(el && !el.classList.contains('ux-tv-empty'), 'the text view with text shows a placeholder');
       want(el, 'no editor on the page');
       if (!el) return report();
       want(el.textContent === 'hello world', 'editor text: ' + JSON.stringify(el.textContent));

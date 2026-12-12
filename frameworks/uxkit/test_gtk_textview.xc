@@ -10,6 +10,7 @@
 #import "UXGeometry.xc"
 
 extern void ux_gtk_test_textview_type(i32 handle, i32 node, u8* text);
+extern i32 ux_gtk_test_textview_placeholder(i32 handle, i32 node, u8* out, i32 cap);
 extern i32 ux_gtk_test_textview_key(i32 handle, i32 node, i32 key, i32 shift);
 
 i32 gFails = 0;
@@ -211,6 +212,20 @@ void main(void)
     tv.setAttributedText(as);
     ck(textIs(tv, (u8*)"plain bold") && boldAt(tv, (i32)6) && !boldAt(tv, (i32)0),
        "native: setAttributedText round-trips its runs");
+
+    // ---- a placeholder while the text is empty, and the counts ----
+    tv.setText(String.withCString((u8*)""));
+    tv.setPlaceholder((u8*)"Add a note");
+    u8 ph[64];
+    ck(ux_gtk_test_textview_placeholder(win.handle, (i32)tv.index, &ph[0], (i32)64) == (i32)1 && streq(&ph[0], (u8*)"Add a note"),
+       "placeholder: a dimmed label over the empty GtkTextView");
+    UXLabel* count = new UXLabel();
+    tv.setCountLabel(count, true);
+    ux_gtk_test_textview_type(win.handle, (i32)tv.index, (u8*)"Bob kept the keys");
+    ck(ux_gtk_test_textview_placeholder(win.handle, (i32)tv.index, &ph[0], (i32)64) == (i32)0 && !tv.showsPlaceholder(), "...typing hides it");
+    ck(tv.wordCount() == (i32)4 && streq(count.title, (u8*)"4 words"), "4 words, and the count label follows the typing");
+    tv.setText(String.withCString((u8*)""));
+    ck(ux_gtk_test_textview_placeholder(win.handle, (i32)tv.index, &ph[0], (i32)64) == (i32)1, "emptied by the app, it shows again");
 
     if (gFails == (i32)0)
         {

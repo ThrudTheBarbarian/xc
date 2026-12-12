@@ -58,7 +58,7 @@ for (u32 k = 0; k < as.runCount(); k = k + 1)
 
 ## Topics
 
-[setAttributedText](#setattributedtext) · [setText](#settext) · [attributedText](#attributedtext) · [text](#text) · [htmlText](#htmltext--sethtmltext) · [setHTMLText](#htmltext--sethtmltext) · [length](#length) · [selectedRange](#selectedrange) · [setSelectedRange](#setselectedrange) · [focus](#focus) · [insertText](#inserttext) · [toggleBold](#togglebold--toggleitalic--toggleunderline) · [toggleItalic](#togglebold--toggleitalic--toggleunderline) · [toggleUnderline](#togglebold--toggleitalic--toggleunderline) · [setColor](#setcolor) · [setFontSize](#setfontsize) · [setAlignment](#setalignment) · [selectionStyle](#selectionstyle) · [setBackgroundColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setInk](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setCaretColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setSelectionColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setDefaultFontSize](#setdefaultfontsize) · [setMonospace](#setmonospace) · [undo](#undo--redo) · [redo](#undo--redo) · [canUndo](#canundo--canredo) · [canRedo](#canundo--canredo) · [delegate](#delegate)
+[setAttributedText](#setattributedtext) · [setText](#settext) · [attributedText](#attributedtext) · [text](#text) · [htmlText](#htmltext--sethtmltext) · [setHTMLText](#htmltext--sethtmltext) · [length](#length) · [selectedRange](#selectedrange) · [setSelectedRange](#setselectedrange) · [focus](#focus) · [insertText](#inserttext) · [toggleBold](#togglebold--toggleitalic--toggleunderline) · [toggleItalic](#togglebold--toggleitalic--toggleunderline) · [toggleUnderline](#togglebold--toggleitalic--toggleunderline) · [setColor](#setcolor) · [setFontSize](#setfontsize) · [setAlignment](#setalignment) · [selectionStyle](#selectionstyle) · [setBackgroundColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setInk](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setCaretColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setSelectionColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setDefaultFontSize](#setdefaultfontsize) · [setMonospace](#setmonospace) · [setPlaceholder](#setplaceholder) · [showsPlaceholder](#showsplaceholder) · [wordCount](#wordcount--charactercount) · [characterCount](#wordcount--charactercount) · [setCountLabel](#setcountlabel) · [undo](#undo--redo) · [redo](#undo--redo) · [canUndo](#canundo--canredo) · [canRedo](#canundo--canredo) · [delegate](#delegate)
 
 ### setAttributedText
 
@@ -227,6 +227,45 @@ void setMonospace(bool on)
 
 Whether text with no face of its own is monospace. Such text does not read
 back as having the `monospace` attribute.
+
+### setPlaceholder
+
+```c
+void setPlaceholder(u8* s)
+```
+
+Words shown, dimmed, while the text is empty, such as "Add a note". The view
+keeps its own copy; nil or `""` takes the placeholder away. It is the platform's
+own where there is one (Android's hint), a dimmed label or drawn text over the
+native view elsewhere (AppKit, iOS, GTK, the web, Win32), and drawn by the view
+on backends without a native text view. `placeholderText()` returns it.
+
+### showsPlaceholder
+
+```c
+bool showsPlaceholder(void)
+```
+
+Whether the placeholder shows now: there is one and the text is empty.
+
+### wordCount / characterCount
+
+```c
+i32 wordCount(void)
+i32 characterCount(void)
+```
+
+The words in the text (runs of characters between spaces, tabs and line breaks)
+and its characters (each UTF-8 sequence counts once).
+
+### setCountLabel
+
+```c
+void setCountLabel(UXLabel* l, bool words)
+```
+
+A label the view keeps showing its count in as the text changes: "12 words" when
+`words` is true, else "80 characters". The app places the label; 0 stops it.
 
 ### undo / redo
 

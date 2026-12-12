@@ -69,6 +69,7 @@ extern i32 ux_tv_set_look(i32 win, i32 node, i32 bg, i32 ink, i32 caret, i32 sel
 extern i32 ux_tv_set_sensitive(i32 win, i32 node, i32 on);
 // Read-only (still selectable), and the height its text takes at its width (UXTextView.setEditable, contentHeight).
 extern i32 ux_tv_set_editable(i32 win, i32 node, i32 on);
+extern i32 ux_tv_set_placeholder(i32 win, i32 node, u8* text);
 // Whether the editor reports its caret's edges (UX_TV_EDGE_*, event 30) and leaves an edge key to the
 // toolkit: on for a view whose delegate takes them (a document's text block).
 extern i32 ux_tv_set_edges(i32 win, i32 node, i32 on);

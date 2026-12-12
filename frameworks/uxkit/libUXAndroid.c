@@ -3992,6 +3992,47 @@ int ux_and_textview_content_height(int handle, int node, int width) {
     if (!check(env, "textview_content_height")) return 0;
     return (int)(px / gDensity + 0.5f);
 }
+/* A text view's placeholder: EditText's own hint, shown while its text is empty. */
+void ux_and_textview_set_placeholder(int handle, int node, const char* text) {
+    JNIEnv *env = envNow();
+    jobject ed = tvAt(handle, node);
+    if (!ed) return;
+    jclass c = (*env)->GetObjectClass(env, ed);
+    jmethodID m = (*env)->GetMethodID(env, c, "setHint", "(Ljava/lang/CharSequence;)V");
+    jstring s = (text && text[0]) ? (*env)->NewStringUTF(env, text) : NULL;
+    if (m) (*env)->CallVoidMethod(env, ed, m, s);
+    if (s) (*env)->DeleteLocalRef(env, s);
+    (*env)->DeleteLocalRef(env, c);
+    check(env, "textview_set_placeholder");
+}
+/* For tests: the hint into out; 1 while it shows (a hint, and the text empty), else 0. */
+int ux_and_test_textview_placeholder(int handle, int node, char* out, int cap) {
+    JNIEnv *env = envNow();
+    jobject ed = tvAt(handle, node);
+    if (cap > 0) out[0] = 0;
+    if (!ed) return 0;
+    jclass c = (*env)->GetObjectClass(env, ed);
+    jmethodID gh = (*env)->GetMethodID(env, c, "getHint", "()Ljava/lang/CharSequence;");
+    jmethodID gt = (*env)->GetMethodID(env, c, "length", "()I");
+    jclass cs = (*env)->FindClass(env, "java/lang/Object");
+    jmethodID ts = (*env)->GetMethodID(env, cs, "toString", "()Ljava/lang/String;");
+    jobject h = gh ? (*env)->CallObjectMethod(env, ed, gh) : NULL;
+    int shows = 0;
+    if (h) {
+        jstring hs = (jstring)(*env)->CallObjectMethod(env, h, ts);
+        const char* u = hs ? (*env)->GetStringUTFChars(env, hs, NULL) : NULL;
+        if (u && cap > 0) snprintf(out, (size_t)cap, "%s", u);
+        if (u) (*env)->ReleaseStringUTFChars(env, hs, u);
+        int len = gt ? (*env)->CallIntMethod(env, ed, gt) : 1;
+        shows = (u && out[0] && len == 0) ? 1 : 0;
+        if (hs) (*env)->DeleteLocalRef(env, hs);
+        (*env)->DeleteLocalRef(env, h);
+    }
+    (*env)->DeleteLocalRef(env, cs);
+    (*env)->DeleteLocalRef(env, c);
+    check(env, "test_textview_placeholder");
+    return shows;
+}
 int ux_and_test_textview_editable(int handle, int node) {
     JNIEnv *env = envNow();
     jobject ed = tvAt(handle, node);

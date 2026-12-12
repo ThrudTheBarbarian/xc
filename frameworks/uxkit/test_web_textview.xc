@@ -118,6 +118,7 @@ void main(void)
     UXTextView* words = new UXTextView();
     win.contentView.addSubview(words, UXGeom.make((i16)10, (i16)160, (i16)280, (i16)80));
     words.setSensitive(true);
+    words.setPlaceholder((u8*)"Add a note"); // the page checks it shows while the view is empty
     win.tree.finalise();
     win.displayAll();
     ck(tv.isNative(), "the page made an editor");
