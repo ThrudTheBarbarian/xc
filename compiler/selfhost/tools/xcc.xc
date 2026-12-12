@@ -1234,9 +1234,12 @@ String* resolveLinkInput(DriverOptions* d, String* arg)
                        ? String.withCString("aarch64-linux-gnu") : String.withCString("x86_64-linux-gnu");
         // A cross build's sysroot first (its usr/lib and lib copied from a
         // machine of the target), then this machine's own.
-        if (gCPathRoot != (String*)0) {
-            fdirs.add((Object*)String.withFormat("%s/usr/lib/%s", gCPathRoot.cString(), triple.cString()));
-            fdirs.add((Object*)String.withFormat("%s/lib/%s", gCPathRoot.cString(), triple.cString()));
+        // An object link compiles no C: the row's own sysroot, when it is
+        // installed (crossLibRoot, #1386).
+        String* sysroot = gCPathRoot != (String*)0 ? gCPathRoot : crossLibRoot(d);
+        if (sysroot != (String*)0) {
+            fdirs.add((Object*)String.withFormat("%s/usr/lib/%s", sysroot.cString(), triple.cString()));
+            fdirs.add((Object*)String.withFormat("%s/lib/%s", sysroot.cString(), triple.cString()));
         }
         fdirs.add((Object*)String.withCString("/usr/lib/").appending(triple));
         fdirs.add((Object*)String.withCString("/lib/").appending(triple));
@@ -2527,6 +2530,46 @@ String* muslLibDir(FeOptions* o)
 // whose library directories the link searches for a -l:<file> too.
 String* gCPathRoot;
 
+// The sysroot of a cross link's target, for its library directories: the
+// row's C++ root (whose lib has libstdc++), else its C root, as
+// cPathTargetFlags picks them (each overridden by its variable), when it is
+// there. 0 on the target's own host, or with no root installed: a link of
+// xc objects alone needs none, so this says nothing (#1386).
+String* crossLibRoot(DriverOptions* d)
+{
+    TargetRow* row = d.targetRow();
+    if (row == (TargetRow*)0 || cPathTargetFlagsHost(d))
+        return (String*)0;
+    for (u32 pass = (u32)0; pass < (u32)2; pass = pass + (u32)1) {
+        String* root = pass == (u32)0 ? row.cxxRoot() : row.cRoot();
+        String* var = pass == (u32)0 ? row.cxxRootVar() : row.cRootVar();
+        if (var != (String*)0) {
+            String* env = Platform.env(var);
+            if (env != 0 && env.byteLength() > (u32)0) root = env;
+        }
+        if (root != (String*)0 && root.byteLength() > (u32)0 && Files.exists(root))
+            return root;
+    }
+    return (String*)0;
+}
+
+// Whether the target is this machine's own (cPathTargetFlags' first test).
+bool cPathTargetFlagsHost(DriverOptions* d)
+{
+#if OS_windows
+    String* host = String.withCString("win64");
+#elif ARCH_x86_64
+    String* host = String.withCString("x86_64");
+#elif ARCH_armv7
+    String* host = String.withCString("arm9");
+#elif OS_linux
+    String* host = String.withCString("arm64-linux");
+#else
+    String* host = String.withCString("arm64");
+#endif
+    return d.arch().equals(host);
+}
+
 String* cPathTargetFlags(DriverOptions* d, bool cxx)
 {
 #if OS_windows
@@ -3625,10 +3668,13 @@ void linkX86_64Glibc(DriverOptions* d, String* prog)
     Array* dirs = new Array();
     for (u32 i = (u32)0; i < d.fe().libs().count(); i = i + (u32)1) dirs.add(d.fe().libs().get(i));
     for (u32 i = (u32)0; i < d.ldDirs().count(); i = i + (u32)1) dirs.add(d.ldDirs().get(i));
-    // A C/C++ cross build's sysroot (cPathTargetFlags) before this machine's.
-    if (gCPathRoot != (String*)0) {
-        dirs.add((Object*)String.withFormat("%s/usr/lib/x86_64-linux-gnu", gCPathRoot.cString()));
-        dirs.add((Object*)String.withFormat("%s/lib/x86_64-linux-gnu", gCPathRoot.cString()));
+    // A C/C++ cross build's sysroot (cPathTargetFlags) before this machine's;
+    // an object link compiles no C, so the row's own when it is installed
+    // (#1386): its C++ objects ask for the libstdc++ there.
+    String* sysroot = gCPathRoot != (String*)0 ? gCPathRoot : crossLibRoot(d);
+    if (sysroot != (String*)0) {
+        dirs.add((Object*)String.withFormat("%s/usr/lib/x86_64-linux-gnu", sysroot.cString()));
+        dirs.add((Object*)String.withFormat("%s/lib/x86_64-linux-gnu", sysroot.cString()));
     }
     dirs.add((Object*)String.withCString("/usr/lib/x86_64-linux-gnu"));
     dirs.add((Object*)String.withCString("/lib/x86_64-linux-gnu"));
