@@ -1117,6 +1117,7 @@ static BOOL namesHighZmm(NSString *s) {
                 @"vpternlogd":@[@10,@3,@1,@0,@0x25,@64], @"vpternlogq":@[@10,@3,@1,@1,@0x25,@64],
                 @"vpermi2d":@[@1,@2,@1,@0,@0x76,@64], // VMulHi's merge: idx/dst, table 1, table 2
                 @"vinserti64x4":@[@10,@3,@1,@1,@0x3A,@32], @"vinsertf64x4":@[@10,@3,@1,@1,@0x1A,@32],
+                @"vshuff32x4":@[@10,@3,@1,@0,@0x23,@64],
                 // 12: unary
                 @"vpabsb":@[@12,@2,@1,@0,@0x1C,@64], @"vpabsw":@[@12,@2,@1,@0,@0x1D,@64],
                 @"vpabsd":@[@12,@2,@1,@0,@0x1E,@64], @"vpabsq":@[@12,@2,@1,@1,@0x1F,@64],
@@ -1125,6 +1126,8 @@ static BOOL namesHighZmm(NSString *s) {
                 @"vcvtps2dq":@[@12,@1,@1,@0,@0x5B,@64],
                 @"vcvtps2pd":@[@12,@1,@0,@0,@0x5A,@32], @"vcvtpd2ps":@[@12,@1,@1,@1,@0x5A,@64],
                 @"vcvttpd2dq":@[@12,@1,@1,@1,@0xE6,@64], @"vcvtdq2pd":@[@12,@1,@2,@0,@0xE6,@32],
+                // widening loads (half-width source): the skinny kernels' bf16 and f16
+                @"vpmovzxwd":@[@3,@2,@1,@0,@0x33,@32], @"vcvtph2ps":@[@3,@2,@1,@0,@0x13,@32],
                 };
             });
             // A shift whose count is an xmm register, not an immediate: form 11.
@@ -1402,9 +1405,10 @@ static BOOL namesHighZmm(NSString *s) {
             emit8(out, (uint8_t)opv[2].imm);
             CLEANUP(); return out;
         }
-        if ([mn isEqualToString:@"vpblendd"] && opCount == 4 && a && b && opv[2].kind != OpImm && opv[3].kind == OpImm) {
-            // VEX.NDS.66.0F3A.W0 02 /r ib (AVX2), VMulHi's AVX2 merge. Map
-            // 0F3A needs the three-byte prefix. As the port.
+        if (([mn isEqualToString:@"vpblendd"] || [mn isEqualToString:@"vperm2f128"]) && opCount == 4 && a && b && opv[2].kind != OpImm && opv[3].kind == OpImm) {
+            // VEX.NDS.66.0F3A.W0 02 /r ib (AVX2), VMulHi's AVX2 merge; vperm2f128
+            // (06) the same, the skinny kernels' transpose. Map 0F3A needs the
+            // three-byte prefix. As the port.
             XOperand *s2 = &opv[2];
             int L = (a->size == 32 || b->size == 32) ? 0x04 : 0;
             int rr = a->reg, vvvv = (~b->reg) & 0x0F;
@@ -1414,7 +1418,7 @@ static BOOL namesHighZmm(NSString *s) {
             emit8(out, 0xC4);
             emit8(out, (uint8_t)(((rr & 8) ? 0 : 0x80) | ((xx & 8) ? 0 : 0x40) | ((bb & 8) ? 0 : 0x20) | 3));
             emit8(out, (uint8_t)((vvvv << 3) | L | 1));
-            emit8(out, 0x02);
+            emit8(out, [mn isEqualToString:@"vperm2f128"] ? 0x06 : 0x02);
             emitModRM(out, rr, s2);
             emit8(out, (uint8_t)opv[3].imm);
             CLEANUP(); return out;
