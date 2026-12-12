@@ -98,6 +98,8 @@ i32 UXK_ABI_SYM(void)
 #import "UXShapePath.xc"
 #import "UXSlider.xc"
 #import "UXSound.xc"
+#import "UXGraphLayout.xc"
+#import "UXSequenceLayout.xc"
 #import "UXSplitView.xc"
 #import "UXStepper.xc"
 #import "UXTabView.xc"
