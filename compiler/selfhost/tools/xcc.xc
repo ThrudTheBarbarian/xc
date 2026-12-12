@@ -5489,6 +5489,10 @@ Array* objectDepLibs(DriverOptions* d)
 // guard through the GOT. An xc object reads the runtime directly, so its link
 // keeps a runtime of its own even where the target has a libRuntime.
 bool gObjWantRuntime;
+// An object link whose plain xc object has no IR to recompile from (#1385):
+// the program keeps a runtime of its own, and the objects' requests for the
+// shared one are let go.
+bool gOwnRuntimeOnly;
 
 bool addObjectDepLibs(DriverOptions* d)
 {
@@ -5509,6 +5513,7 @@ bool addObjectDepLibs(DriverOptions* d)
             // libRuntime, or the libRuntimeSupport a C or C++ object took (#278):
             // either way the program's runtime is the library's.
             if (nm.equals(String.withCString("Runtime")) || nm.equals(String.withCString("RuntimeSupport"))) {
+                if (gOwnRuntimeOnly) continue;
                 wantRt = true; gObjWantRuntime = true;
                 if (nm.equals(String.withCString("RuntimeSupport"))) gObjWantRuntimeSupport = true;
                 continue;
@@ -5603,7 +5608,7 @@ void addObjectLinkerOptions(DriverOptions* d)
                 // program's took (#278), imported, its directory a runpath.
                 String* rname = ((String*)g.get((u32)0)).substringFromByte((u32)2);
                 String* root = supportRoot(d.fe());
-                if (root == (String*)0 || d.targetRow() == (TargetRow*)0) continue;
+                if (gOwnRuntimeOnly || root == (String*)0 || d.targetRow() == (TargetRow*)0) continue;
                 Array* exts = d.targetRow().libExts();
                 for (u32 e = (u32)0; exts != (Array*)0 && e < exts.count(); e = e + (u32)1) {
                     String* lp = String.withFormat("%s/runtime-lib/%s/lib%s.%s", root.cString(),
@@ -6344,6 +6349,115 @@ void addLanguageLibs(DriverOptions* d, LanguageRow* lang)
     }
 }
 
+// Whether an object is one xcc compiled from xc (-c leaves its interface
+// beside it; a C or C++ object has none).
+bool isXcObject(String* op)
+{
+    String* side = stripExtension(op);
+    side.appendCString(".xtc.iface");
+    return Files.exists(side);
+}
+
+// Whether an object asks its link for the shared runtime: a C or C++ object
+// (its xcc half), or an xc object compiled with --shared-runtime. Mach-O
+// says so in LC_LINKER_OPTION (-lRuntime), ELF in .deplibs and COFF in its
+// default libraries (Runtime), and libRuntimeSupport (#278) the same way.
+bool objectWantsSharedRuntime(DriverOptions* d, String* op)
+{
+    if (isMacArm64(d) || isIos(d)) {
+        MachOObject* o = MachOObject.atPath(op);
+        if (o == (MachOObject*)0 || o.linkerOpts() == (Array*)0) return false;
+        for (u32 k = (u32)0; k < o.linkerOpts().count(); k = k + (u32)1) {
+            Array* g = (Array*)o.linkerOpts().get(k);
+            if (g.count() != (u32)1) continue;
+            String* a = (String*)g.get((u32)0);
+            if (a.equals(String.withCString("-lRuntime")) || a.equals(String.withCString("-lRuntimeSupport"))) return true;
+        }
+        return false;
+    }
+    Data* od = Files.readData(op);
+    if (od == (Data*)0) return false;
+    Array* dl = isWin64(d) ? CoffObject.defaultLibsOf(od) : ElfObject.parse(od).depLibs();
+    for (u32 k = (u32)0; dl != (Array*)0 && k < dl.count(); k = k + (u32)1) {
+        String* nm = (String*)dl.get(k);
+        if (nm.equals(String.withCString("Runtime")) || nm.equals(String.withCString("RuntimeSupport"))) return true;
+    }
+    return false;
+}
+
+// An object link that mixes objects sharing libRuntime (C/C++ ones) with an
+// xc object compiled by plain -c, which reads the runtime in its own image
+// and so cannot share it (#1385). Each such xc object is compiled again from
+// the IR -c left beside it, with --shared-runtime, into a temporary object
+// that takes its place (its .xtc.needs and .xtc.origins beside it, as the
+// IR's compile writes none). Without the IR (stripped), the program keeps a
+// runtime of its own instead of sharing libRuntime, said once. False when a
+// recompile failed.
+bool shareRuntimeInMixedLink(DriverOptions* d)
+{
+    Array* ins = d.objectInputs();
+    bool shared = false;
+    Array* plain = new Array();
+    for (u32 i = (u32)0; i < ins.count(); i = i + (u32)1) {
+        String* op = (String*)ins.get(i);
+        if (!op.hasSuffix(String.withCString(".o")) && !op.hasSuffix(String.withCString(".obj"))) continue;
+        if (objectWantsSharedRuntime(d, op)) shared = true;
+        else if (isXcObject(op)) plain.add((Object*)Number.withU32(i));
+    }
+    if (!shared || plain.count() == (u32)0) return true;
+    // The line's options, for the recompile: everything but its objects,
+    // archives and -o <program>.
+    Array* flags = new Array();
+    u32 argc = Process.argumentCount();
+    for (u32 i = (u32)1; i < argc; i = i + (u32)1) {
+        String* a = Process.argument(i);
+        if (a.equals(String.withCString("-o"))) { i = i + (u32)1; continue; }
+        bool isIn = false;
+        for (u32 k = (u32)0; k < ins.count(); k = k + (u32)1)
+            if (((String*)ins.get(k)).equals(a)) isIn = true;
+        if (!isIn) flags.add((Object*)a);
+    }
+    String* self = Process.argument((u32)0);
+    bool noIr = false;
+    for (u32 q = (u32)0; q < plain.count(); q = q + (u32)1) {
+        u32 i = ((Number*)plain.get(q)).asU32();
+        String* op = (String*)ins.get(i);
+        String* base = stripExtension(op);
+        String* ir = String.withString(base); ir.appendCString(".xtc.ir");
+        if (!Files.exists(ir)) { noIr = true; continue; }
+        String* tmp = External.tempPath(String.withFormat("xcc-shared%u.o", i).cString());
+        Array* argv = new Array();
+        argv.add((Object*)self);
+        argv.addAll(flags);
+        argv.add((Object*)String.withCString("-c"));
+        argv.add((Object*)String.withCString("--shared-runtime"));
+        argv.add((Object*)String.withCString("-o"));
+        argv.add((Object*)tmp);
+        argv.add((Object*)ir);
+        if (External.run(argv) != (i32)0) {
+            Stdio.printf("xcc: error: '%s' could not be compiled again from '%s' to share the runtime with the C/C++ objects\n",
+                         op.cString(), ir.cString());
+            return false;
+        }
+        String* tbase = stripExtension(tmp);
+        u8* sides[2];
+        sides[0] = ".xtc.needs"; sides[1] = ".xtc.origins";
+        for (u32 k = (u32)0; k < (u32)2; k = k + (u32)1) {
+            String* from = String.withString(base); from.appendCString(sides[k]);
+            String* t = Files.readText(from);
+            String* to = String.withString(tbase); to.appendCString(sides[k]);
+            if (t != (String*)0) Files.writeText(to, t);
+        }
+        ins.set(i, (Object*)tmp);
+    }
+    if (noIr) {
+        gOwnRuntimeOnly = true;
+        Stdio.printf("xcc: note: an xc object compiled by plain `xcc -c` has no IR beside it to compile again "
+                     "with the shared runtime, so this program keeps a runtime of its own instead of libRuntime\n");
+    }
+    return true;
+}
+
 void linkObjects(DriverOptions* d)
 {
     noteLinkFlags(d);
@@ -6364,6 +6478,7 @@ void linkObjects(DriverOptions* d)
         Stdio.printf("xcc: error: an object link needs -o <program>\n");
         driverExit((i32)1); return;
     }
+    if (!shareRuntimeInMixedLink(d)) { driverExit((i32)1); return; }
     if (d.lto()) {
         // Link-time recompile: every object's carried IR (`<obj>.xtc.ir`,
         // written by -c) merged into one module and compiled as if the
