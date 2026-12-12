@@ -36,8 +36,8 @@ same thing and either can be used anywhere. Binary uses `%`.
 
 ### Float literals
 
-A decimal literal with a `.` and digits after it is a floating point literal,
-an `f32` unless its context makes it an `f64` (below):
+A decimal literal with a `.` and digits after it is a floating point literal.
+Its precision comes from its context (below):
 
 ```c
 float f = 0.5;
@@ -63,20 +63,26 @@ point number even without a decimal point:
 `f` and `d` are C's (and Java's) spellings, so a table of constants ported from
 either compiles unchanged.
 
-A literal with no suffix takes its type from its context. In an `f64`
-context it is rounded once from its digits to `f64`, so `f64 d = 0.1;` holds
-the `f64` nearest 0.1 (`%.17g` prints `0.10000000000000001`) and `f64 e = 1.0e39;`
-is finite. An `f64` context is a declaration, assignment, return or argument
-of type `f64` (a variadic argument is promoted to `f64`), an initialiser of an
-`f64` element or field, a cast to `f64`, an operand of an operator whose other
-operand is an `f64`, as in `d * 0.1` or `d < 0.1`, and an arm of `? :` whose
-other arm is an `f64`. The literal must stand alone, or be negated: in
-`f64 x = 0.1 + 0.2;` the sum is an `f32` sum, widened.
+A literal with no suffix takes the precision of the expression it is in, and
+is rounded once from its digits to that precision:
 
-Anywhere else, in an `f32` context or one with no type of its own such as
-`auto x = 0.1;`, a literal with no suffix is an `f32`. An `f` suffix makes an
-`f32` in every context, so `f64 d = 0.1f;` is the `f32` value 0.1 widened, and
-a `d` suffix makes an `f64` in every context. A small float type takes a
+- **`f64`** where the result is an `f64`: a declaration, assignment, return or
+  argument of type `f64`, an initialiser of an `f64` element or field, a cast to
+  `f64`, an operand of an operator whose other operand is an `f64` (`d * 0.1`,
+  `d < 0.1`), and an arm of `? :` whose other arm is an `f64`.
+- **`f32`** in an `f32` context: the same places, with `f32` for `f64`.
+- **`f64`** where nothing gives it a type: literals alone as a variadic
+  argument, or as the initialiser of an `auto` variable. This is C's rule.
+
+An expression made only of literals takes its context as a whole, and is
+folded in that precision. So `f64 d = 0.1;` holds the `f64` nearest 0.1
+(`%.17g` prints `0.10000000000000001`), `f64 s = 0.1 + 0.2;` holds
+`0.30000000000000004`, `f32 f = 0.1 + 0.2;` adds in `f32`, and `f64 e = 1.0e39;`
+is finite. The result is the same at every optimisation level. A part made only
+of integer literals keeps its integer arithmetic: `(1 / 2) * 0.5` is `0.0`.
+
+An `f` suffix makes an `f32` in every context, so `f64 d = 0.1f;` is the `f32`
+value 0.1 widened, and a `d` suffix makes an `f64` in every context. A small float type takes a
 literal from its digits too (see
 [Small floats](/compiler/language/types/#small-floats-f16-bf16-and-f8)).
 

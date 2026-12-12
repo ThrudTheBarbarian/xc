@@ -7,9 +7,10 @@
 // comparisons with an f64 operand, the conditional operator, a cast, a par
 // block, a tensor<f64> expression, and global, static local and static ivar
 // initialisers, folded at compile time. Negated literals and exponents too.
-// A variadic argument is promoted to double, so it takes the double too. An
-// f32 or untyped context keeps the literal an f32, as does an `f` suffix; `d`
-// is a double anywhere. Each value is printed as its bits, the same on every
+// A variadic argument is promoted to double, so it takes the double too, and
+// so does an `auto` initialiser, which has no type of its own (#1340). An f32
+// context keeps the literal an f32, as does an `f` suffix; `d` is a double
+// anywhere. Each value is printed as its bits, the same on every
 // target.
 //xtc-na: xt6502, m68k — no par runtime or tensors there
 //xtc-warn: the GPU holds arrays of float and integers
