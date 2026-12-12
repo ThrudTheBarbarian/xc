@@ -1730,6 +1730,114 @@ class LlvmReader
         if (t.equals(String.withCString("void"))) return String.withCString("Void");
         return (String*)0;
         }
+    // An integer type of an odd width (i2 to i63 other than i8, i16 and
+    // i32): its bit count, else 0. clang's passes make them (a coroutine's
+    // state index is an i2). Such a value is held in the next standard width
+    // (narrowIr) with its upper bits clear, so a load masks, a store stores
+    // the masked value, and an equality or unsigned compare of two of them
+    // is the wide compare. Anything that would need the value to wrap or be
+    // signed at its width (arithmetic, a signed compare, a sign extension)
+    // still finds no IR type (irOf), and the function stays clang's.
+    static i64 narrowBits(String* t)
+        {
+        if (t == (String*)0 || t.byteLength() < (u32)2 || t.byteLength() > (u32)3 || t.byteAt((u32)0) != (u8)'i')
+            return (i64)0;
+        i64 n = (i64)0;
+        for (u32 k = (u32)1; k < t.byteLength(); k = k + (u32)1)
+            {
+            u8 c = t.byteAt(k);
+            if (c < (u8)'0' || c > (u8)'9')
+                return (i64)0;
+            n = n * (i64)10 + (i64)(c - (u8)'0');
+            }
+        if (n < (i64)2 || n > (i64)63 || n == (i64)8 || n == (i64)16 || n == (i64)32)
+            return (i64)0;
+        return n;
+        }
+    static String* narrowIr(String* t)
+        {
+        i64 n = narrowBits(t);
+        if (n == (i64)0)
+            return (String*)0;
+        if (n < (i64)8) return String.withCString("I8");
+        if (n < (i64)16) return String.withCString("I16");
+        if (n < (i64)32) return String.withCString("I32");
+        return String.withCString("I64");
+        }
+    // The destination type of the cast on this line, read ahead (the word
+    // after its last " to "), or 0.
+    String* castDest(void)
+        {
+        u32 at = String.notFound();
+        u32 k = _p;
+        while (k + (u32)4 <= _s.byteLength())
+            {
+            if (_s.byteAt(k) == (u8)' ' && _s.byteAt(k + (u32)1) == (u8)'t' && _s.byteAt(k + (u32)2) == (u8)'o'
+                && _s.byteAt(k + (u32)3) == (u8)' ')
+                at = k + (u32)4;
+            k = k + (u32)1;
+            }
+        if (at == String.notFound())
+            return (String*)0;
+        u32 e = at;
+        while (e < _s.byteLength() && _s.byteAt(e) != (u8)',' && _s.byteAt(e) != (u8)' ')
+            e = e + (u32)1;
+        return _s.substringBytes(at, e - at);
+        }
+
+    // A cast with an odd-width integer on either side (narrowBits), its
+    // source type slt read already (snb its width, or 0).
+    void readNarrowCast(String* res, String* cast, String* slt, i64 snb)
+        {
+        String* sir = snb != (i64)0 ? narrowIr(slt) : irOf(slt);
+        if (sir == (String*)0)
+            {
+            fail("a cast not read");
+            return;
+            }
+        skipAttrs();
+        IRValue* a = operand(sir);
+        if (a == (IRValue*)0 || !eat("to"))
+            {
+            fail("a cast not read");
+            return;
+            }
+        String* dlt = llType();
+        i64 dnb = irOf(dlt) == (String*)0 ? narrowBits(dlt) : (i64)0;
+        String* dir = dnb != (i64)0 ? narrowIr(dlt) : irOf(dlt);
+        if (dir == (String*)0)
+            {
+            fail("a cast not read");
+            return;
+            }
+        if (cast.equals(String.withCString("Trunc")) && dnb != (i64)0)
+            {
+            IRValue* v = a;
+            if (widthOf(sir) > widthOf(dir))
+                v = emit(String.withCString("Trunc"), dir, IROperand.useVal(a), (IROperand*)0, (IROperand*)0);
+            define(res, String.withCString("And"), dir, IROperand.useVal(v),
+                   IROperand.immI(((i64)1 << dnb) - (i64)1, dir), (IROperand*)0, (String*)0);
+            return;
+            }
+        if (cast.equals(String.withCString("ZExt")) && snb != (i64)0 && dnb == (i64)0)
+            {
+            IRValue* v = a;
+            if (widthOf(dir) > widthOf(sir))
+                v = emit(String.withCString("ZExt"), dir, IROperand.useVal(a), (IROperand*)0, (IROperand*)0);
+            define(res, String.withCString("And"), dir, IROperand.useVal(v),
+                   IROperand.immI(((i64)1 << snb) - (i64)1, dir), (IROperand*)0, (String*)0);
+            return;
+            }
+        fail("a cast not read");
+        }
+
+    // v with only its low n bits kept.
+    IRValue* narrowMask(IRValue* v, String* wide, i64 n)
+        {
+        return emit(String.withCString("And"), wide, IROperand.useVal(v),
+                    IROperand.immI(((i64)1 << n) - (i64)1, wide), (IROperand*)0);
+        }
+
     u32 widthOf(String* irT)
         {
         if (irT.hasPrefix(String.withCString("Agg(")))
@@ -2583,7 +2691,11 @@ class LlvmReader
                         }
                     _p = bsave;
                     }
-                if (pt == (String*)0 || irOf(pt) == (String*)0)
+                // An odd-width integer parameter is read only when the caller
+                // zero-extends it (`zeroext`): it then arrives masked, as the
+                // reader holds such values (narrowBits).
+                bool narrowP = pt != (String*)0 && irOf(pt) == (String*)0 && narrowBits(pt) != (i64)0;
+                if (pt == (String*)0 || (irOf(pt) == (String*)0 && !narrowP))
                     {
                     fail("a parameter of a type not read");
                     noteUnread(name);
@@ -2592,6 +2704,14 @@ class LlvmReader
                     return;
                     }
                 skipAttrs();
+                if (narrowP && !_sawZext)
+                    {
+                    fail("an odd-width parameter not zero-extended");
+                    noteUnread(name);
+                    if (_split)
+                        _bad = false;
+                    return;
+                    }
                 // The hidden result pointer (a C++ std::string returned, a
                 // large struct): the first parameter, arriving where the
                 // ABI puts it (x8 on arm64), and returned (rax on x86-64,
@@ -2607,7 +2727,7 @@ class LlvmReader
                     return;
                     }
                 String* pn = word();
-                String* ut = _sawZext ? unsignedOf(irOf(pt)) : irOf(pt);
+                String* ut = narrowP ? narrowIr(pt) : _sawZext ? unsignedOf(irOf(pt)) : irOf(pt);
                 bool halfP = LlvmReader.isHalfTy(pt);
                 if (halfP)
                     ut = String.withCString("F32");
@@ -2629,7 +2749,7 @@ class LlvmReader
                     if (_fn.ret().equals(String.withCString("Void")))
                         _fn.setRet(ut);
                     }
-                if (!halfP && !ut.equals(irOf(pt)))
+                if (!halfP && !narrowP && !ut.equals(irOf(pt)))
                     {
                     // Narrowed to the signed type before the first instruction.
                     _zxParams.add((Object*)pn);
@@ -3659,12 +3779,34 @@ class LlvmReader
             // A volatile read stays one, exactly as written (#901): the msvc
             // form above is one too.
             bool vol = atom || eat("volatile");
-            String* t = irOf(llType());
+            String* lt = llType();
+            String* t = irOf(lt);
+            // An odd-width integer: loaded wide, then masked to its width.
+            i64 nb = t == (String*)0 ? narrowBits(lt) : (i64)0;
+            if (nb != (i64)0)
+                t = narrowIr(lt);
             eat(",");
             IRValue* addr = typedOperand();
             if (t == (String*)0 || addr == (IRValue*)0)
                 {
                 fail("a load not read");
+                return;
+                }
+            if (nb != (i64)0)
+                {
+                addr = asPtrTo(addr, t);
+                IRInsn* nld = IRInsn.with(String.withCString(vol ? "LoadVolatile" : "Load"));
+                IRValue* raw = new IRValue(t);
+                raw.setTy(t);
+                IRValue* nmo = new IRValue(String.withCString("Mem"));
+                nld.setRes(raw);
+                nld.setMemRes(nmo);
+                nld.add(IROperand.useVal(addr));
+                nld.add(IROperand.useVal(_mem));
+                _blk.add(nld);
+                _mem = nmo;
+                define(res, String.withCString("And"), t, IROperand.useVal(raw),
+                       IROperand.immI(((i64)1 << nb) - (i64)1, t), (IROperand*)0, (String*)0);
                 return;
                 }
             addr = asPtrTo(addr, t);
@@ -3705,7 +3847,26 @@ class LlvmReader
                 return;
                 }
             bool vol = atom || eat("volatile");
-            IRValue* v = typedOperand();
+            String* vt = llType();
+            String* vir = irOf(vt);
+            i64 nb = vir == (String*)0 ? narrowBits(vt) : (i64)0;
+            IRValue* v = (IRValue*)0;
+            if (vir != (String*)0)
+                {
+                skipAttrs();
+                v = operand(vir);
+                }
+            else if (nb != (i64)0)
+                {
+                // An odd-width integer: stored as its masked wide value.
+                vir = narrowIr(vt);
+                skipAttrs();
+                v = operand(vir);
+                if (v != (IRValue*)0)
+                    v = narrowMask(v, vir, nb);
+                }
+            else
+                fail("an operand of a type not read");
             eat(",");
             IRValue* addr = typedOperand();
             if (v == (IRValue*)0 || addr == (IRValue*)0)
@@ -3878,6 +4039,13 @@ class LlvmReader
             String* pred = word().uppercased();
             String* clt = llType();
             String* t = irOf(clt);
+            // Odd-width integers, held masked: equality and the unsigned
+            // orders are the wide compare's; a signed one is clang's.
+            if (t == (String*)0 && narrowBits(clt) != (i64)0 && op.equals(String.withCString("icmp"))
+                && (pred.equals(String.withCString("EQ")) || pred.equals(String.withCString("NE"))
+                    || pred.equals(String.withCString("ULT")) || pred.equals(String.withCString("ULE"))
+                    || pred.equals(String.withCString("UGT")) || pred.equals(String.withCString("UGE"))))
+                t = narrowIr(clt);
             IRValue* a = operand(t);
             eat(",");
             IRValue* b = operand(t);
@@ -3885,6 +4053,13 @@ class LlvmReader
                 {
                 fail("a compare not read");
                 return;
+                }
+            // Both sides masked, so a constant written negative (`i2 -1`)
+            // is the value a masked load gives (3), not its wide pattern.
+            if (irOf(clt) == (String*)0 && narrowBits(clt) != (i64)0)
+                {
+                a = narrowMask(a, t, narrowBits(clt));
+                b = narrowMask(b, t, narrowBits(clt));
                 }
             // half / bfloat: compared as the f32s that hold them exactly.
             if (LlvmReader.isHalfTy(clt))
@@ -3953,6 +4128,16 @@ class LlvmReader
             eat("nuw");
             eat("nsw");
             String* slt = llType();
+            // To or from an odd-width integer (held masked): a truncation to
+            // one is a mask in its wide type, a zero extension of one is the
+            // wide value's, and a truncation between two is the narrower
+            // mask. A sign extension or a truncation to i1 stays clang's.
+            i64 snb = irOf(slt) == (String*)0 ? narrowBits(slt) : (i64)0;
+            if (snb != (i64)0 || narrowBits(castDest()) != (i64)0)
+                {
+                readNarrowCast(res, cast, slt, snb);
+                return;
+                }
             IRValue* a = (IRValue*)0;
             if (irOf(slt) == (String*)0)
                 fail("an operand of a type not read");
