@@ -9,6 +9,7 @@
 
 i32 ux_ak_test_toolbar_search(i32 handle, i32 tag, u8* out, i32 cap);
 void ux_ak_test_toolbar_search_type(i32 handle, i32 tag, u8* text, i32 submit);
+void ux_ak_test_responder_key(i32 handle, i32 keyCode, i32 ch, i32 mods);
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -65,6 +66,12 @@ class Starter : Object<UXApplicationDelegate>
         ck(UXIcon.same(tb.searchText((i32)7), (u8*)"invoice march"), "  and searchText has it");
         ux_ak_test_toolbar_search_type(h, (i32)7, (u8*)"", (i32)1);
         ck(submits == (i32)1 && lastTag == (i32)7, "Return reaches setOnSearchSubmit with the tag");
+        // the keyboard put in the search item from code (Command-F, "/"): its text selected, typing replaces it
+        ck(tb.focusSearchField((i32)7) && tb.searchFieldHasFocus((i32)7), "focusSearchField: the search item's field has the keyboard");
+        i32 ch0 = changes;
+        ux_ak_test_responder_key(h, (i32)7, (i32)120, (i32)0); // x, typed
+        Stdio.printf("  (after typing: \"%s\")\n", tb.searchText((i32)7));
+        ck(changes > ch0 && UXIcon.same(tb.searchText((i32)7), (u8*)"x"), "  a key typed replaces its text and reaches setOnSearchChange");
         Stdio.printf(gFails == (i32)0 ? "PASS: toolbar search (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
         app.stop();
         return (i32)0;

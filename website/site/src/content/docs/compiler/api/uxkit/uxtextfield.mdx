@@ -56,6 +56,15 @@ UXTextField* pw = new UXTextField();
 pw.setSecure(true);
 ```
 
+To give a field the keyboard from code, make it its window's first responder.
+Where the field is the platform's own control, that control takes the keyboard
+as well, unless it has it already:
+
+```c
+win.makeFirstResponder(searchField);
+searchField.setSelection(0, 1000); // all of it, so typing replaces it
+```
+
 ## Conforms to
 
 - Inherits [`UXControl`](/compiler/api/uxkit/uxcontrol/): geometry,

@@ -285,6 +285,9 @@ protocol UXViewDriver
     // A view the toolkit draws took the keyboard (UXWindow.makeFirstResponder): a backend whose native
     // Tab loop it joins (AppKit) moves the native focus to it, so Tab goes on from there.
     optional void viewTookFocus(i32 handle, i32 node);
+    // A native text field made the toolkit's first responder from code (makeFirstResponder): give the
+    // platform's own field the keyboard too, unless it has it already (a click into it got there first).
+    optional void fieldFocus(pointer ed, i32 handle, i32 node);
     // The system clipboard's plain text (UXPasteboard.general): put text on it, read it (the driver's own
     // copy, valid until the next call; 0 for none), and its change count, which another app's copy also
     // moves.  Optional: without them the general pasteboard is the app's own.
@@ -377,6 +380,10 @@ protocol UXViewDriver
     // lives (nativeAttachSearch) and reports edits (nativeSearchChanged / nativeSearchSubmitted).  This
     // sets its text from the app.  A backend without it gets a UXTextField hosted in the toolbar.
     optional void toolbarSearchSetText(i32 handle, i32 node, i32 tag, u8 * text);
+    // Give the native toolbar search control with this tag the keyboard, its text selected (so typing
+    // replaces it), its window brought to the front: 1 if there is one.  Whether it has the keyboard now.
+    optional i32 toolbarSearchFocus(i32 handle, i32 node, i32 tag);
+    optional i32 toolbarSearchHasFocus(i32 handle, i32 node, i32 tag);
     // Whether this backend makes the toolbar's search fields itself (1), as it does when its toolbar is
     // native; absent or 0: the toolbar hosts a UXTextField.
     optional i32 nativeToolbarSearch(void);

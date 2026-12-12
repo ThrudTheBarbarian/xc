@@ -88,6 +88,12 @@ class Delegate : Object<UXApplicationDelegate>
         ck(UXIcon.same(tb.searchText((i32)7), (u8*)"march"), "  and searchText has it");
         SendMessageA(e, (u32)WM_KEYDOWN, (pointer)$0D, (pointer)0);
         ck(submits == (i32)1 && lastTag == (i32)7, "Return reaches setOnSearchSubmit with the tag");
+        // the keyboard put in the search EDIT from code (Ctrl-F, "/"): its text selected, typing replaces it
+        ck(tb.focusSearchField((i32)7) && GetFocus() == e && tb.searchFieldHasFocus((i32)7), "focusSearchField: the EDIT has the keyboard");
+        i32 ch0 = changes;
+        SendMessageW(e, (u32)$0102, (pointer)(i64)120, (pointer)0); // WM_CHAR x, as typing delivers it
+        Stdio.printf("  (after typing: \"%s\")\n", tb.searchText((i32)7));
+        ck(changes > ch0 && UXIcon.same(tb.searchText((i32)7), (u8*)"x"), "  a key typed replaces its text and reaches setOnSearchChange");
         Stdio.printf(gFails == (i32)0 ? "PASS: toolbar search (Win32)\n" : "FAIL: %d check(s)\n", gFails);
         PostQuitMessage((i32)0);
         return (i32)0;

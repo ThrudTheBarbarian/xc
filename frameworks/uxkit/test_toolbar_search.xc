@@ -6,6 +6,9 @@
 #import "UXApplication.xc"
 #import "UXWindow.xc"
 #import "UXToolbar.xc"
+extern void ux_ak_set_capture(i32 on);
+extern i32 ux_ak_test_focus_node(i32 handle);
+extern void ux_ak_test_responder_key(i32 handle, i32 keyCode, i32 ch, i32 mods);
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -42,6 +45,7 @@ class Watch : Object
 
 void main(void)
     {
+    ux_ak_set_capture((i32)1); // headless: the toolbar hosts its search field, as a drawn toolbar does
     UXAppKitDriver* d = new UXAppKitDriver();
     gDriver = d;
     i32 sw = (i32)0;
@@ -51,9 +55,13 @@ void main(void)
         Stdio.printf("FAIL: boot\n");
         return;
         }
+    UXApplication* app = new UXApplication();
+    app.setDriver((UXViewDriver*)d);
+    gApp = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
     win.open((u8*)"Mail", UXGeom.make((i16)40, (i16)40, (i16)400, (i16)200), content);
+    app.addWindow(win);
     UXToolbar* tb = new UXToolbar();
     content.addSubview(tb, UXGeom.make((i16)0, (i16)0, (i16)400, (i16)36));
     tb.addItem((u8*)"compose", (u8*)"New", (i32)1, (i16)60);
@@ -79,6 +87,18 @@ void main(void)
     ck(UXIcon.same(tb.searchText((i32)7), (u8*)"invoice march"), "  and searchText has the new text");
     it.field.fieldDidSubmit();
     ck(w.submits == (i32)1 && w.lastTag == (i32)7, "Return reaches setOnSearchSubmit with the tag");
+    // the keyboard put in the search field from code (Command-F, "/"): its text selected, typing replaces it
+    win.displayAll(); // the field's text pushed to the native field, as any display does
+    ck(!tb.searchFieldHasFocus((i32)7), "before: the search field does not have the keyboard");
+    ck(tb.focusSearchField((i32)7) && tb.searchFieldHasFocus((i32)7), "focusSearchField: the search field has the keyboard");
+    ck(win.firstResponder == (UXResponder*)it.field && ux_ak_test_focus_node(win.handle) == (i32)it.field.index,
+       "  the window's first responder, and AppKit's focus, are the field");
+    ck(it.field.selectionStart() == (i32)0 && it.field.selectionLength() == (i32)13, "  its text all selected");
+    i32 ch0 = w.changes;
+    ux_ak_test_responder_key(win.handle, (i32)7, (i32)120, (i32)0); // x, typed
+    Stdio.printf("  (after typing: \"%s\")\n", tb.searchText((i32)7));
+    ck(w.changes > ch0 && UXIcon.same(tb.searchText((i32)7), (u8*)"x"), "  a key typed replaces it and reaches setOnSearchChange");
+    ck(!tb.focusSearchField((i32)99), "no search field with that tag: false");
     // a toolbar too narrow for its fixed items (no flexible space to give): the field overflows, hidden
     UXToolbar* tb2 = new UXToolbar();
     content.addSubview(tb2, UXGeom.make((i16)0, (i16)40, (i16)200, (i16)36));

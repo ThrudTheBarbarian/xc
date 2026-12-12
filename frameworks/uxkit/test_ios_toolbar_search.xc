@@ -9,6 +9,7 @@
 
 extern i32 ux_ios_test_toolbar_search(i32 handle, i32 tag, u8* out, i32 cap);
 extern void ux_ios_test_toolbar_search_type(i32 handle, i32 tag, u8* text, i32 submit);
+extern void ux_ios_test_toolbar_search_insert(i32 handle, i32 tag, u8* text);
 extern void ux_ios_set_entry(pointer fn);
 extern void ux_ios_shell_run(void);
 extern void ux_ios_quit(i32 rc);
@@ -66,6 +67,12 @@ void nativeChecks(void)
     ck(UXIcon.same(gTb.searchText((i32)7), (u8*)"march"), "  and searchText has it");
     ux_ios_test_toolbar_search_type(h, (i32)7, (u8*)"", (i32)1);
     ck(gW.submits == (i32)1 && gW.lastTag == (i32)7, "the Search key reaches setOnSearchSubmit with the tag");
+    // the keyboard put in the search bar from code: its text selected, typing replaces it
+    ck(gTb.focusSearchField((i32)7) && gTb.searchFieldHasFocus((i32)7), "focusSearchField: the search bar has the keyboard");
+    i32 ch0 = gW.changes;
+    ux_ios_test_toolbar_search_insert(h, (i32)7, (u8*)"x"); // typed, through the text field's own input
+    Stdio.printf("  (after typing: \"%s\")\n", gTb.searchText((i32)7));
+    ck(gW.changes > ch0 && UXIcon.same(gTb.searchText((i32)7), (u8*)"x"), "  a key typed replaces its text and reaches setOnSearchChange");
     Stdio.printf(gFails == (i32)0 ? "PASS: toolbar search (iOS)\n" : "FAIL: %d check(s)\n", gFails);
     ux_ios_test_call_later((pointer)&finish, (i32)300);
     }

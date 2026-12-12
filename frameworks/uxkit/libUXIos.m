@@ -1534,6 +1534,40 @@ void ux_ios_toolbar_search_set(int handle, int node, int tag, const char* text)
     UISearchBar* sb = gTbSearchBars[[NSString stringWithFormat:@"%d/%d", handle, tag]];
     sb.text = @(text ? text : "");
     }
+/* The keyboard in a toolbar search bar (the soft keyboard up), its text selected so typing replaces it. */
+int ux_ios_toolbar_search_focus(int handle, int node, int tag)
+    {
+    (void)node;
+    UISearchBar* sb = gTbSearchBars[[NSString stringWithFormat:@"%d/%d", handle, tag]];
+    if (!sb)
+        return 0;
+    [sb becomeFirstResponder];
+    if (@available(iOS 13.0, *))
+        [sb.searchTextField selectAll:nil];
+    return 1;
+    }
+/* tests: text typed into the search bar's own field, through its text input (the selection replaced) */
+void ux_ios_test_toolbar_search_insert(int handle, int tag, const char* text)
+    {
+    UISearchBar* sb = gTbSearchBars[[NSString stringWithFormat:@"%d/%d", handle, tag]];
+    if (!sb)
+        return;
+    if (@available(iOS 13.0, *))
+        {
+        [sb.searchTextField insertText:@(text ? text : "")];
+        [sb.searchTextField sendActionsForControlEvents:UIControlEventEditingChanged];
+        }
+    }
+int ux_ios_toolbar_search_has_focus(int handle, int node, int tag)
+    {
+    (void)node;
+    UISearchBar* sb = gTbSearchBars[[NSString stringWithFormat:@"%d/%d", handle, tag]];
+    if (!sb)
+        return 0;
+    if (@available(iOS 13.0, *))
+        return sb.searchTextField.isFirstResponder ? 1 : 0;
+    return sb.isFirstResponder ? 1 : 0;
+    }
 /* tests: a search bar as "class|placeholder|text", and the user typing into it or pressing Search */
 int ux_ios_test_toolbar_search(int handle, int tag, char* out, int cap)
     {
@@ -1793,6 +1827,16 @@ int ux_ios_test_field_left(int handle, int node)
     return 1;
     }
 /* For tests: a node's control made first responder (1 if it took it). */
+/* A native field made the toolkit's first responder from code: UIKit's first responder too (the keyboard
+ * up), unless it is already. */
+void ux_ios_field_focus(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || !gCtl[handle][node])
+        return;
+    UIView* v = gCtl[handle][node];
+    if ([v isKindOfClass:UITextField.class] && !v.isFirstResponder)
+        [v becomeFirstResponder];
+    }
 int ux_ios_test_focus(int handle, int node)
     {
     if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || !gCtl[handle][node])

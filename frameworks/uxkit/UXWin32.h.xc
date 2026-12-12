@@ -329,6 +329,7 @@ i32 CreateDirectoryA(pointer path, pointer sec);                 // make it on f
 i32 SetWindowPos(pointer hwnd, pointer after, i32 x, i32 y, i32 w, i32 h, u32 flags);
 i32 BringWindowToTop(pointer hwnd);
 i32 SetForegroundWindow(pointer hwnd);
+pointer GetAncestor(pointer hwnd, u32 flags); // GA_ROOT (2): the top-level window
 
 // ---- the common file-open dialog (comdlg32) --------------------------------------------------
 // OPENFILENAMEA, hand-padded to the Win64 C layout (xtc packs, so pointer-alignment gaps are explicit).

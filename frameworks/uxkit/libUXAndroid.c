@@ -2609,6 +2609,18 @@ void ux_and_make_field(int handle, int node, int x, int y, int w, int h,
     check(env, "make_field");
 }
 /* For tests: a node's view given the focus (1 if it took it). */
+/* A native EditText made the toolkit's first responder from code: the platform's focus too, unless it has it. */
+void ux_and_field_focus(int handle, int node) {
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return;
+    JNIEnv *env = envNow();
+    jobject v = gCtl[handle][node];
+    jboolean has = (*env)->CallBooleanMethod(env, v, (*env)->GetMethodID(env, gViewCls, "isFocused", "()Z"));
+    if (!has) {
+        (*env)->CallVoidMethod(env, v, (*env)->GetMethodID(env, gViewCls, "setFocusableInTouchMode", "(Z)V"), (jboolean)1);
+        (*env)->CallBooleanMethod(env, v, (*env)->GetMethodID(env, gViewCls, "requestFocus", "()Z"));
+    }
+    check(env, "field_focus");
+}
 int ux_and_test_focus(int handle, int node) {
     if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return 0;
     JNIEnv *env = envNow();
@@ -2818,6 +2830,30 @@ void ux_and_toolbar_search_set(int handle, int node, int tag, const char *text) 
     (*env)->CallStaticVoidMethod(env, gBridgeCls, m, (handle << 8) | node, tag, s);
     (*env)->DeleteLocalRef(env, s);
     check(env, "toolbar search set");
+}
+/* The keyboard in a toolbar SearchView (opened if iconified), its query selected so typing replaces it. */
+int ux_and_toolbar_search_focus(int handle, int node, int tag) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarSearchFocus", "(II)Z");
+    jboolean r = (*env)->CallStaticBooleanMethod(env, gBridgeCls, m, (handle << 8) | node, tag);
+    if (!check(env, "toolbar search focus")) return 0;
+    return r ? 1 : 0;
+}
+int ux_and_toolbar_search_has_focus(int handle, int node, int tag) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarSearchHasFocus", "(II)Z");
+    jboolean r = (*env)->CallStaticBooleanMethod(env, gBridgeCls, m, (handle << 8) | node, tag);
+    if (!check(env, "toolbar search has focus")) return 0;
+    return r ? 1 : 0;
+}
+/* For the tests: text typed into the search field, replacing its selection as a key does. */
+void ux_and_test_toolbar_search_insert(int handle, int node, int tag, const char *text) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarSearchInsert", "(IILjava/lang/String;)V");
+    jstring s = (*env)->NewStringUTF(env, text ? text : "");
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, (handle << 8) | node, tag, s);
+    (*env)->DeleteLocalRef(env, s);
+    check(env, "toolbar search insert");
 }
 /* For the tests: a search field as "SearchView|hint|query", and the user typing or pressing Return. */
 int ux_and_test_toolbar_search(int handle, int node, int tag, char *out, int cap) {

@@ -162,6 +162,7 @@ void ux_and_textview_set_hooks(pointer changed, pointer selected, pointer undo);
 void ux_and_textview_set_edge_hook(pointer fn);
 void ux_and_set_key_hook(pointer fn);
 void ux_and_view_took_focus(i32 handle);
+void ux_and_field_focus(i32 handle, i32 node);
 void ux_and_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_and_htmlview_set_hooks(pointer link);
 void ux_and_htmlview_begin(i32 handle, i32 node);
@@ -194,6 +195,8 @@ void ux_and_make_toolbar(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_and_toolbar_add(i32 handle, i32 node, i32 type, u8* label, i32 tag);
 void ux_and_toolbar_add_search(i32 handle, i32 node, i32 tag, u8* hint, i32 width);
 void ux_and_toolbar_search_set(i32 handle, i32 node, i32 tag, u8* text);
+i32 ux_and_toolbar_search_focus(i32 handle, i32 node, i32 tag);
+i32 ux_and_toolbar_search_has_focus(i32 handle, i32 node, i32 tag);
 void ux_and_set_toolbar_search_hooks(pointer changed, pointer submitted);
 void ux_and_toolbar_icon(i32 handle, i32 node, i32 tag, u8* drawable);
 void ux_and_toolbar_pixels(i32 handle, i32 node, i32 tag, u32* argb, i32 w, i32 h);
@@ -1684,6 +1687,14 @@ class UXAndroidDriver : Object<UXViewDriver>
         {
         ux_and_toolbar_search_set(handle, node, tag, text);
         }
+    i32 toolbarSearchFocus(i32 handle, i32 node, i32 tag)
+        {
+        return ux_and_toolbar_search_focus(handle, node, tag);
+        }
+    i32 toolbarSearchHasFocus(i32 handle, i32 node, i32 tag)
+        {
+        return ux_and_toolbar_search_has_focus(handle, node, tag);
+        }
     void textViewSetAll(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns)
         {
         ux_and_textview_set_all(handle, node, text, nbytes, runs, nruns);
@@ -1722,6 +1733,10 @@ class UXAndroidDriver : Object<UXViewDriver>
     void viewTookFocus(i32 handle, i32 node)
         {
         ux_and_view_took_focus(handle);
+        }
+    void fieldFocus(pointer ed, i32 handle, i32 node)
+        {
+        ux_and_field_focus(handle, node);
         }
     void textViewSetEditable(i32 handle, i32 node, i32 on)
         {

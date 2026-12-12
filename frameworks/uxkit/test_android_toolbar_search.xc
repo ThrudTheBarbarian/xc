@@ -9,6 +9,7 @@
 
 extern i32 ux_and_test_toolbar_search(i32 handle, i32 node, i32 tag, u8* out, i32 cap);
 extern void ux_and_test_toolbar_search_type(i32 handle, i32 node, i32 tag, u8* text, i32 submit);
+extern void ux_and_test_toolbar_search_insert(i32 handle, i32 node, i32 tag, u8* text);
 extern void ux_and_set_entry(pointer fn);
 extern void ux_and_shell_run(void);
 extern void ux_and_quit(i32 rc);
@@ -66,6 +67,12 @@ void nativeChecks(void)
     ck(UXIcon.same(gTb.searchText((i32)7), (u8*)"march"), "  and searchText has it");
     ux_and_test_toolbar_search_type(h, (i32)gTb.index, (i32)7, (u8*)"", (i32)1);
     ck(gW.submits == (i32)1 && gW.lastTag == (i32)7, "Return reaches setOnSearchSubmit with the tag");
+    // the keyboard put in the search field from code: opened, its query selected, typing replaces it
+    ck(gTb.focusSearchField((i32)7) && gTb.searchFieldHasFocus((i32)7), "focusSearchField: the SearchView has the keyboard");
+    i32 ch0 = gW.changes;
+    ux_and_test_toolbar_search_insert(h, (i32)gTb.index, (i32)7, (u8*)"x"); // typed: the selection replaced
+    Stdio.printf("  (after typing: \"%s\")\n", gTb.searchText((i32)7));
+    ck(gW.changes > ch0 && UXIcon.same(gTb.searchText((i32)7), (u8*)"x"), "  a key typed replaces its query and reaches setOnSearchChange");
     Stdio.printf(gFails == (i32)0 ? "PASS: toolbar search (Android)\n" : "FAIL: %d check(s)\n", gFails);
     ux_and_test_call_later((pointer)&finish, (i32)300);
     }

@@ -6867,6 +6867,42 @@ class UXWin32Driver : Object<UXViewDriver>
         gW32SearchQuiet = gW32SearchQuiet - (i32)1;
         w32WideDone(tw, &tbuf[0]);
         }
+    // The EDIT of the toolbar search item with this tag, or null.
+    pointer w32SearchEdit(i32 handle, i32 node, i32 tag)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || gW32TreeOf[handle] == (pointer)0)
+            {
+            return (pointer)0;
+            }
+        W32Tree* t = (W32Tree*)gW32TreeOf[handle];
+        if (node < (i32)0 || node >= t.count || t.nodes[node].ctrl == (pointer)0)
+            {
+            return (pointer)0;
+            }
+        return GetDlgItem(t.nodes[node].ctrl, (i32)W32_SEARCH_ID + tag);
+        }
+    // The keyboard in the search EDIT, its window in front, its text selected so typing replaces it.
+    i32 toolbarSearchFocus(i32 handle, i32 node, i32 tag)
+        {
+        pointer e = self.w32SearchEdit(handle, node, tag);
+        if (e == (pointer)0)
+            {
+            return (i32)0;
+            }
+        pointer top = GetAncestor(e, (u32)2); // GA_ROOT
+        if (top != (pointer)0)
+            {
+            SetForegroundWindow(top);
+            }
+        SetFocus(e);
+        SendMessageW(e, (u32)$00B1, (pointer)(i64)0, (pointer)(i64)-1); // EM_SETSEL 0, -1: all of it
+        return (i32)1;
+        }
+    i32 toolbarSearchHasFocus(i32 handle, i32 node, i32 tag)
+        {
+        pointer e = self.w32SearchEdit(handle, node, tag);
+        return e != (pointer)0 && GetFocus() == e ? (i32)1 : (i32)0;
+        }
 
     // ---- native ToolbarWindow32 (UXToolbar button row + UXSegmentedControl check-group) ----------
     // A ToolbarWindow32 normally snaps to the top of its parent; the CCS_NORESIZE|NOPARENTALIGN|NODIVIDER
@@ -7127,6 +7163,14 @@ class UXWin32Driver : Object<UXViewDriver>
         }
     // A view the toolkit draws took the keyboard (a document's part selected): the window takes the
     // focus from any native control in it, so the keys come to the toolkit.
+    void fieldFocus(pointer ed, i32 handle, i32 node)
+        {
+        W32Field* f = (W32Field*)ed;
+        if (f != (W32Field*)0 && f.ctl != (pointer)0 && GetFocus() != f.ctl)
+            {
+            SetFocus(f.ctl);
+            }
+        }
     void viewTookFocus(i32 handle, i32 node)
         {
         if (handle > (i32)0 && handle < (i32)64 && gW32Hwnds[handle] != (pointer)0)

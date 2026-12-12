@@ -2803,6 +2803,14 @@ static void entry_leave_cb(GtkEventControllerFocus* fc, gpointer ud)
         gFieldEnded(hOf(e), nOf(e));
     }
 /* For tests: a node's widget given the keyboard focus (1 if it took it), and the main loop run. */
+/* A native entry made the toolkit's first responder from code: GTK's focus too, unless it has it. */
+void ux_gtk_field_focus(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node])
+        return;
+    if (!gtk_widget_has_focus(gCtl[handle][node]) && !gtk_widget_is_focus(gCtl[handle][node]))
+        gtk_widget_grab_focus(gCtl[handle][node]);
+    }
 int ux_gtk_test_focus(int handle, int node)
     {
     if (handle <= 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node])

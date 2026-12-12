@@ -1006,6 +1006,15 @@ class UXControl : UXView
     bool becomeFirstResponder(void)
         {
         owner.editText(index, (i32)0, &caret, (i32)UXEditBegin);
+        // where the field is the platform's own, the keyboard goes to it too (a no-op when it has it)
+        callback f void(pointer ed, i32 handle, i32 node) = &gDriver.fieldFocus;
+        if (f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            if (owner.winHandle != (i32)0)
+                {
+                f(editor, owner.winHandle, (i32)index);
+                }
+            }
         self.setNeedsDisplay();
         return true;
         }

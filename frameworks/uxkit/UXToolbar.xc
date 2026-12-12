@@ -15,6 +15,7 @@
 #import "UXImage.xc"
 #import "UXString.xc"
 #import "UXViewDriver.xc"
+#import "UXApplication.xc" // gApp: the window a hosted search field takes the keyboard in
 
 #define UXTB_ITEM 0
 #define UXTB_SPACE 1 // a fixed gap
@@ -352,6 +353,74 @@ class UXToolbarItem : Object
                 f(searchWin, searchNode, tag, v);
                 }
             }
+        }
+    // Put the keyboard in the search field with this tag, its text selected so typing replaces it, as
+    // Command-F and "/" do in a mail app: the platform's own search control where the toolbar has one,
+    // else the field the toolbar hosts.  True if a field took the keyboard.
+    bool focusSearchField(i32 tag)
+        {
+        UXToolbarItem* it = self.searchItem(tag);
+        if (it == (UXToolbarItem*)0)
+            {
+            return false;
+            }
+        if (it.field != (UXTextField*)0)
+            {
+            UXWindow* w = self.window();
+            if (w == (UXWindow*)0 || it.field.isHidden())
+                {
+                return false;
+                }
+            if (!w.isVisible())
+                {
+                w.show();
+                }
+            w.makeFirstResponder((UXResponder*)it.field);
+            it.field.setSelection((i32)0, (i32)$7FFFFFFF);
+            return w.firstResponder == (UXResponder*)it.field;
+            }
+        callback f i32(i32 handle, i32 node, i32 tag) = &gDriver.toolbarSearchFocus;
+        if (!f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            return false;
+            }
+        if (searchWin < (i32)0)
+            {
+            return false;
+            }
+        return f(searchWin, searchNode, tag) != (i32)0;
+        }
+    // Whether the search field with this tag has the keyboard.
+    bool searchFieldHasFocus(i32 tag)
+        {
+        UXToolbarItem* it = self.searchItem(tag);
+        if (it == (UXToolbarItem*)0)
+            {
+            return false;
+            }
+        if (it.field != (UXTextField*)0)
+            {
+            UXWindow* w = self.window();
+            return w != (UXWindow*)0 && w.firstResponder == (UXResponder*)it.field;
+            }
+        callback f i32(i32 handle, i32 node, i32 tag) = &gDriver.toolbarSearchHasFocus;
+        if (!f) // (as above)
+            {
+            return false;
+            }
+        if (searchWin < (i32)0)
+            {
+            return false;
+            }
+        return f(searchWin, searchNode, tag) != (i32)0;
+        }
+    UXWindow* window(void)
+        {
+        if (owner == (UXViewTree*)0 || owner.winHandle == (i32)0 || gApp == (UXApplication*)0)
+            {
+            return (UXWindow*)0;
+            }
+        return gApp.windowWithHandle(owner.winHandle);
         }
     // Where the backend has no native search control, each search item hosts a UXTextField; it can
     // only be added once the toolbar is in a tree.

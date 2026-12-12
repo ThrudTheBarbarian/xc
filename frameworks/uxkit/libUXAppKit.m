@@ -6586,6 +6586,50 @@ void ux_ak_toolbar_search_set(int handle, int node, int tag, const char* text)
     NSSearchField* sf = g_tb_search_fields[[NSString stringWithFormat:@"%d/%d", handle, tag]];
     [sf setStringValue:ak_ns(text ? text : "")];
     }
+/* A native text field made the toolkit's first responder from code: AppKit's first responder too, unless
+ * its field editor already is (a click into it got there first, and moving it again would select all). */
+void ux_ak_field_focus(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return;
+    NSTextField* tf = (NSTextField*)g_ctl[handle][node];
+    if (![tf isKindOfClass:[NSTextField class]])
+        return;
+    NSWindow* w = [tf window] ?: g_win[handle];
+    if (!w || ([tf currentEditor] && [w firstResponder] == [tf currentEditor]))
+        return;
+    [w makeFirstResponder:tf];
+    }
+/* The keyboard in a toolbar search field, as Command-F does: its window made key, the search item's
+ * own interaction begun (macOS 11, which expands a collapsed field), else the field made first
+ * responder; its text selected, so typing replaces it. */
+int ux_ak_toolbar_search_focus(int handle, int node, int tag)
+    {
+    (void)node;
+    NSSearchField* sf = g_tb_search_fields[[NSString stringWithFormat:@"%d/%d", handle, tag]];
+    if (!sf)
+        return 0;
+    NSWindow* w = [sf window] ?: g_win[handle];
+    if (w && ![w isKeyWindow])
+        [w makeKeyAndOrderFront:nil];
+    if (@available(macOS 11.0, *))
+        {
+        for (NSToolbarItem* it in [[w toolbar] items])
+            if ([it isKindOfClass:[NSSearchToolbarItem class]] && [(NSSearchToolbarItem*)it searchField] == sf)
+                [(NSSearchToolbarItem*)it beginSearchInteraction];
+        }
+    if (!w || [w firstResponder] != [sf currentEditor] || ![sf currentEditor])
+        [w makeFirstResponder:sf];
+    [sf selectText:nil];
+    return 1;
+    }
+int ux_ak_toolbar_search_has_focus(int handle, int node, int tag)
+    {
+    (void)node;
+    NSSearchField* sf = g_tb_search_fields[[NSString stringWithFormat:@"%d/%d", handle, tag]];
+    NSText* ed = sf ? [sf currentEditor] : nil;
+    return ed && [[sf window] firstResponder] == ed ? 1 : 0;
+    }
 void ux_ak_toolbar_add(int handle, int node, int tag, const char* label, int type)
     {
     (void)handle;

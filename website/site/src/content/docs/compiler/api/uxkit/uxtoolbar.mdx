@@ -48,7 +48,7 @@ void onTool(UXControl* sender) {
 ## Topics
 
 **Items** · [addItem](#additem) · [setItemIcon](#setitemicon) · [setItemImage](#setitemimage) · [addSpace](#addspace) · [addFlexibleSpace](#addflexiblespace) · [addSeparator](#addseparator) · [count](#count)
-**Search** · [addSearchField](#addsearchfield) · [searchText](#searchtext--setsearchtext) · [setSearchText](#searchtext--setsearchtext) · [setOnSearchChange](#setonsearchchange--setonsearchsubmit) · [setOnSearchSubmit](#setonsearchchange--setonsearchsubmit)
+**Search** · [addSearchField](#addsearchfield) · [searchText](#searchtext--setsearchtext) · [setSearchText](#searchtext--setsearchtext) · [setOnSearchChange](#setonsearchchange--setonsearchsubmit) · [setOnSearchSubmit](#setonsearchchange--setonsearchsubmit) · [focusSearchField](#focussearchfield--searchfieldhasfocus) · [searchFieldHasFocus](#focussearchfield--searchfieldhasfocus)
 **Selection** · [selection](#selection)
 **Overflow** · [overflow](#overflow)
 **Geometry** · [layout](#layout)
@@ -146,6 +146,31 @@ void setOnSearchSubmit(callback c void(UXToolbar* sender, i32 tag))
 
 Called with the field's tag on each edit the user makes, and when the user
 presses Return in it. Like every callback, these never own their receiver.
+
+### focusSearchField / searchFieldHasFocus
+
+```c
+bool focusSearchField(i32 tag)
+bool searchFieldHasFocus(i32 tag)
+```
+
+Puts the keyboard in the search field with this tag from code, as ⌘F and "/" do in a mail app, with
+its text selected so that typing replaces it. Where the toolbar has the platform's own search control
+(an `NSSearchToolbarItem` on macOS, the toolbar's search box on Windows, a `UISearchBar` on iOS, a
+`SearchView` on Android) that control takes the keyboard, and its window comes to the front; an
+Android `SearchView` that is collapsed opens. Elsewhere the field the toolbar hosts becomes the
+window's first responder. It returns false when there is no search field with that tag, or it is
+hidden because the toolbar overflows.
+
+`searchFieldHasFocus` says whether that field has the keyboard now.
+
+```c
+// the palette's "Search Mail", or "/" in the message list
+void searchMail(void)
+    {
+    toolbar.focusSearchField(SEARCH_TAG);
+    }
+```
 
 ### count
 

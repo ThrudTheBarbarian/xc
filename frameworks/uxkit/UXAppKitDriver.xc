@@ -296,6 +296,8 @@ void ux_ak_toolbar_options(i32 selectable, i32 preference);
 void ux_ak_toolbar_select(i32 handle, i32 tag);
 void ux_ak_toolbar_add_search(i32 handle, i32 node, i32 tag, u8* prompt, i32 width);
 void ux_ak_toolbar_search_set(i32 handle, i32 node, i32 tag, u8* text);
+i32 ux_ak_toolbar_search_focus(i32 handle, i32 node, i32 tag);
+i32 ux_ak_toolbar_search_has_focus(i32 handle, i32 node, i32 tag);
 void ux_ak_set_toolbar_search_hooks(pointer changed, pointer submitted);
 // GL (UXKindGLView).  The surface is placed during realization, like every other native
 // thing here; the context is made on request, so a GL view that never asks for one costs
@@ -1039,6 +1041,7 @@ void ux_ak_set_edit_hook(pointer fn);
 void ux_ak_focus_proxy(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 hidden);
 void ux_ak_focus_proxy_tab(i32 handle, i32 node, i32 takesTab);
 void ux_ak_focus_view(i32 handle, i32 node);
+void ux_ak_field_focus(i32 handle, i32 node);
 // AppKit's Tab reached a drawn view's focus proxy: the view becomes the window's first responder.
 // An Edit role from the menu or its key while a drawn view has the keyboard: the window's responder
 // chain (perform != 0), or whether it would take it (perform == 0).  1 if taken.
@@ -2008,6 +2011,10 @@ class UXAppKitDriver : Object<UXViewDriver>
         {
         ux_ak_focus_view(handle, node);
         }
+    void fieldFocus(pointer ed, i32 handle, i32 node)
+        {
+        ux_ak_field_focus(handle, node);
+        }
     bool windowSetFrameAnimated(i32 handle, i32 x, i32 y, i32 w, i32 h)
         {
         return ux_ak_window_set_frame_animated(handle, x, y, w, h) != (i32)0;
@@ -2057,6 +2064,14 @@ class UXAppKitDriver : Object<UXViewDriver>
     void toolbarSearchSetText(i32 handle, i32 node, i32 tag, u8* text)
         {
         ux_ak_toolbar_search_set(handle, node, tag, text);
+        }
+    i32 toolbarSearchFocus(i32 handle, i32 node, i32 tag)
+        {
+        return ux_ak_toolbar_search_focus(handle, node, tag);
+        }
+    i32 toolbarSearchHasFocus(i32 handle, i32 node, i32 tag)
+        {
+        return ux_ak_toolbar_search_has_focus(handle, node, tag);
         }
     void textViewSetAll(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns)
         {

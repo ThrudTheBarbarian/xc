@@ -235,6 +235,40 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         sv.setQuery(text, false);
         searchQuiet--;
     }
+    // The keyboard in the search field: opened if iconified, focused, its query selected so typing replaces it.
+    static android.widget.EditText searchText(android.widget.SearchView sv) {
+        int id = sv.getContext().getResources().getIdentifier("android:id/search_src_text", null, null);
+        View v = id != 0 ? sv.findViewById(id) : null;
+        return v instanceof android.widget.EditText ? (android.widget.EditText) v : null;
+    }
+    public static boolean toolbarSearchFocus(int id, int tag) {
+        android.widget.SearchView sv = searches.get(id + "/" + tag);
+        if (sv == null) return false;
+        sv.setIconified(false);
+        android.widget.EditText et = searchText(sv);
+        if (et != null) {
+            et.requestFocus();
+            et.selectAll();
+        } else {
+            sv.requestFocus();
+        }
+        return true;
+    }
+    // tests: typed text replacing the search field's selection, as a key does
+    public static void toolbarSearchInsert(int id, int tag, String text) {
+        android.widget.SearchView sv = searches.get(id + "/" + tag);
+        android.widget.EditText et = sv != null ? searchText(sv) : null;
+        if (et == null) return;
+        int a = Math.max(0, Math.min(et.getSelectionStart(), et.getSelectionEnd()));
+        int b = Math.max(et.getSelectionStart(), et.getSelectionEnd());
+        et.getText().replace(a, Math.max(a, b), text);
+    }
+    public static boolean toolbarSearchHasFocus(int id, int tag) {
+        android.widget.SearchView sv = searches.get(id + "/" + tag);
+        if (sv == null) return false;
+        android.widget.EditText et = searchText(sv);
+        return et != null ? et.hasFocus() : sv.hasFocus();
+    }
     // tests: a search field as "SearchView|hint|query", and the user typing (or pressing Return)
     public static String toolbarSearchInfo(int id, int tag) {
         android.widget.SearchView sv = searches.get(id + "/" + tag);
