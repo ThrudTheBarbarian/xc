@@ -72,6 +72,8 @@ a platform. The platforms are grouped by realm:
 
 ## Text & content
 
+- [`UXChessBoardView`](/compiler/api/uxkit/uxchessboardview/)
+- [`UXChessPosition`](/compiler/api/uxkit/uxchessposition/)
 - [`UXDate`](/compiler/api/uxkit/uxdate/)
 - [`UXDoc`](/compiler/api/uxkit/uxdoc/)
 - [`UXDocPart`](/compiler/api/uxkit/uxdocpart/)
@@ -80,6 +82,8 @@ a platform. The platforms are grouped by realm:
 - [`UXFont`](/compiler/api/uxkit/uxfont/)
 - [`UXMarkdown`](/compiler/api/uxkit/uxmarkdown/)
 - [`UXPartKind`](/compiler/api/uxkit/uxpartkind/)
+- [`UXScore`](/compiler/api/uxkit/uxscore/)
+- [`UXStaffView`](/compiler/api/uxkit/uxstaffview/)
 - [`UXText`](/compiler/api/uxkit/uxtext/)
 - [`UXTextLayout`](/compiler/api/uxkit/uxtextlayout/)
 
@@ -98,6 +102,7 @@ a platform. The platforms are grouped by realm:
 - [`UXPng`](/compiler/api/uxkit/uxpng/)
 - [`UXShapePath`](/compiler/api/uxkit/uxshapepath/)
 - [`UXSound`](/compiler/api/uxkit/uxsound/)
+- [`UXVecCanvas`](/compiler/api/uxkit/uxveccanvas/)
 - [`UXViewport`](/compiler/api/uxkit/uxviewport/)
 
 ## Rsc files & the designer
