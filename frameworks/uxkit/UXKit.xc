@@ -105,6 +105,8 @@ i32 UXK_ABI_SYM(void)
 #import "UXSound.xc"
 #import "UXGraphLayout.xc"
 #import "UXSequenceLayout.xc"
+#import "UXDiagram.xc"
+#import "UXDiagramView.xc"
 #import "UXSplitView.xc"
 #import "UXStatusItem.xc" // the menu-bar extra (macOS) and the tray icon (Windows)
 #import "UXStepper.xc"
