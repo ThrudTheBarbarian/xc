@@ -130,8 +130,8 @@ class RKCanvas : Object
             UXView* inner = UXRsc.childParent(v, doc, formId, theme, c, &cdx, &cdy);
             i32 made = (i32)views.count();
             n = n + self.realizeInto(c, inner, cdx, cdy);
-            // a stack arranges its children as the loader does; the object takes the frame it is
-            // shown at, so its selection handles sit on it and the document says where it is
+            // a stack arranges its children as the loader does (the selection frame follows the view);
+            // each object keeps its designed size, which is the stack's preferred size for it
             UXView* cv = made < (i32)views.count() ? (UXView* ?)views.get((u16)made) : (UXView*)0;
             if (UXRsc.arrangeChild(v, cv, doc, formId, c.logicalId, theme))
                 {
@@ -144,23 +144,6 @@ class RKCanvas : Object
                 }
             }
         UXRsc.containerFilled(v, extent);
-        UXStack* sk = (UXStack* ?)(Object*)v;
-        if (sk != (UXStack*)0)
-            {
-            for (i32 i = (i32)0; i < o.childCount(); i = i + (i32)1)
-                {
-                UXRscObject* c = o.childAt(i);
-                UXView* cv = self.viewFor(c);
-                if (cv != (UXView*)0)
-                    {
-                    UXRect f = cv.frame();
-                    c.x = (i32)f.x; // a child's place is in its container's coordinates
-                    c.y = (i32)f.y;
-                    c.w = (i32)f.w;
-                    c.h = (i32)f.h;
-                    }
-                }
-            }
         return n;
         }
 

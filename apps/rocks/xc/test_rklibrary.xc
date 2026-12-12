@@ -164,6 +164,11 @@ void main(void)
               nvw != (UXNavigationView*)0 && lbw4 != (UXView*)0 && lbw4.superview == nvw.paneAt((i32)1));
     // a stack: two labels dropped in it are arranged, live as its attributes change
     UXRscObject* sko = place(c, (u8*)"Stack", (i32)20, (i32)1400);
+    if (sko != (UXRscObject*)0)
+        {
+        sko.w = (i32)400; // room for two labels side by side and some over, for distribute fill
+        c.rebuildShownPane();
+        }
     UXRscObject* ska = place(c, (u8*)"Label", (i32)40, (i32)1410);
     UXRscObject* skb = place(c, (u8*)"Label", (i32)40, (i32)1480);
     UXStack* skw = (UXStack* ?)(Object*)c.canvasMap.viewFor(sko);
@@ -176,8 +181,8 @@ void main(void)
               skav != (UXView*)0 && skw != (UXStack*)0 && (i32)skav.frame().y == (i32)0 && (i32)skav.frame().w == (i32)skw.frame().w);
     checkTrue("the second under it, the spacing between",
               skav != (UXView*)0 && skbv != (UXView*)0 && (i32)skbv.frame().y == (i32)skav.frame().h + (i32)8);
-    checkTrue("the objects take the frames they are shown at (the selection handles sit on them)",
-              skbv != (UXView*)0 && skb.y == (i32)skbv.frame().y && skb.w == (i32)skbv.frame().w);
+    checkTrue("each object keeps its designed size, stretched to the column only on the canvas",
+              skbv != (UXView*)0 && skb.w < (i32)skbv.frame().w);
     c.selectObject(sko);
     setAttr(c, (u8*)"axis", (u8*)"row");
     setAttr(c, (u8*)"spacing", (u8*)"10");
