@@ -83,6 +83,8 @@ a platform. The platforms are grouped by realm:
 
 - [`UXAnimation`](/compiler/api/uxkit/uxanimation/)
 - [`UXColor`](/compiler/api/uxkit/uxcolor/)
+- [`UXDiagram`](/compiler/api/uxkit/uxdiagram/)
+- [`UXDiagramView`](/compiler/api/uxkit/uxdiagramview/)
 - [`UXFileIO`](/compiler/api/uxkit/uxfileio/)
 - [`UXGeom`](/compiler/api/uxkit/uxgeom/)
 - [`UXGradient`](/compiler/api/uxkit/uxgradient/)

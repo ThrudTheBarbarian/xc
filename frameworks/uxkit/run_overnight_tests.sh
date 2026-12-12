@@ -14,7 +14,7 @@ xcc=${XCC:-xcc}
 command -v "$xcc" >/dev/null 2>&1 || { echo "== $ARCH: no compiler ('$xcc'); set XCC or put xcc on PATH =="; exit 2; }
 WORK="$(mktemp -d)"
 TESTS="test_curves test_painter test_color \
-test_date test_graphlayout test_copied_strings test_eventrecorder test_breadcrumb test_collectionview test_toolbar \
+test_date test_graphlayout test_diagram test_copied_strings test_eventrecorder test_breadcrumb test_collectionview test_toolbar \
 test_font test_pasteboard test_dragsession \
 test_keyvaluestore test_rscv2 test_rscdoc test_menukeys test_input test_filechooser test_textlayout test_gradient test_text test_timer test_shapepath test_viewport test_animation test_image test_png test_png_encode test_jpeg test_movie test_sound test_slider test_segmented test_tabview test_markdown test_textview test_colorlist test_stepper test_progressbar test_popupbutton test_datepicker test_combobox test_colorpanel test_nav test_glseam test_fileio"
 # win64 binaries run under wine; native archs run directly. (arm9 has no host runner — build-only.)

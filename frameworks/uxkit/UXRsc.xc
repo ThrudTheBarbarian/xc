@@ -27,6 +27,7 @@
 #import "UXTextView.xc"
 #import "UXDatePicker.xc"
 #import "UXRuleEditor.xc"
+#import "UXDiagramView.xc"
 #import "UXBreadcrumb.xc"
 #import "UXTableView.xc"
 #import "UXScrollView.xc"
@@ -266,6 +267,10 @@ class UXRsc
         if (UXRscDoc.seq(cls, (u8*)"UXDatePicker"))
             {
             return (Object*)new UXDatePicker();
+            }
+        if (UXRscDoc.seq(cls, (u8*)"UXDiagramView"))
+            {
+            return (Object*)new UXDiagramView(); // the owner gives it its diagram in code
             }
         if (UXRscDoc.seq(cls, (u8*)"UXRuleEditor"))
             {
