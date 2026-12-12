@@ -162,6 +162,44 @@ void main(void)
     check("a control in its second pane nests", nvo != (UXRscObject*)0 ? nvo.childCount() : (i32)0, (i32)1);
     checkTrue("and the canvas puts it in pane 1",
               nvw != (UXNavigationView*)0 && lbw4 != (UXView*)0 && lbw4.superview == nvw.paneAt((i32)1));
+    // a stack: two labels dropped in it are arranged, live as its attributes change
+    UXRscObject* sko = place(c, (u8*)"Stack", (i32)20, (i32)1400);
+    if (sko != (UXRscObject*)0)
+        {
+        sko.w = (i32)400; // room for two labels side by side and some over, for distribute fill
+        c.rebuildShownPane();
+        }
+    UXRscObject* ska = place(c, (u8*)"Label", (i32)40, (i32)1410);
+    UXRscObject* skb = place(c, (u8*)"Label", (i32)40, (i32)1480);
+    UXStack* skw = (UXStack* ?)(Object*)c.canvasMap.viewFor(sko);
+    checkTrue("a UXStack", skw != (UXStack*)0);
+    check("two controls dropped in it nest", sko != (UXRscObject*)0 ? sko.childCount() : (i32)0, (i32)2);
+    check("and it arranges both", skw != (UXStack*)0 ? skw.arrangedCount() : (i32)0, (i32)2);
+    UXView* skav = c.canvasMap.viewFor(ska);
+    UXView* skbv = c.canvasMap.viewFor(skb);
+    checkTrue("a column: the first at the top, the full width",
+              skav != (UXView*)0 && skw != (UXStack*)0 && (i32)skav.frame().y == (i32)0 && (i32)skav.frame().w == (i32)skw.frame().w);
+    checkTrue("the second under it, the spacing between",
+              skav != (UXView*)0 && skbv != (UXView*)0 && (i32)skbv.frame().y == (i32)skav.frame().h + (i32)8);
+    checkTrue("each object keeps its designed size, stretched to the column only on the canvas",
+              skbv != (UXView*)0 && skb.w < (i32)skbv.frame().w);
+    c.selectObject(sko);
+    setAttr(c, (u8*)"axis", (u8*)"row");
+    setAttr(c, (u8*)"spacing", (u8*)"10");
+    skw = (UXStack* ?)(Object*)c.canvasMap.viewFor(sko);
+    skav = c.canvasMap.viewFor(ska);
+    skbv = c.canvasMap.viewFor(skb);
+    checkTrue("axis row: side by side, 10 apart, on the canvas at once",
+              skav != (UXView*)0 && skbv != (UXView*)0 && (i32)skbv.frame().y == (i32)0 &&
+              (i32)skbv.frame().x == (i32)skav.frame().w + (i32)10);
+    c.selectObject(skb);
+    setAttr(c, (u8*)"grow", (u8*)"1");
+    c.selectObject(sko);
+    setAttr(c, (u8*)"distribute", (u8*)"fill");
+    skw = (UXStack* ?)(Object*)c.canvasMap.viewFor(sko);
+    skbv = c.canvasMap.viewFor(skb);
+    checkTrue("distribute fill: the control that grows takes the rest of the row",
+              skw != (UXStack*)0 && skbv != (UXView*)0 && (i32)skbv.frame().x + (i32)skbv.frame().w == (i32)skw.frame().w);
     checkTrue("a table view is designable", (UXDesignable* ?)(Object*)tblw != (UXDesignable*)0);
     checkTrue("its datasource is an outlet",
               (UXDesignable* ?)(Object*)tblw != (UXDesignable*)0 &&
@@ -214,6 +252,12 @@ void main(void)
     check("with its two panes", nvl != (UXNavigationView*)0 ? nvl.count() : (i32)0, (i32)2);
     check("and the control in its second pane",
           nvl != (UXNavigationView*)0 ? (i32)nvl.paneAt((i32)1).subviews.count() : (i32)0, (i32)1);
+    UXStack* skl = (UXStack* ?)(Object*)loadedFor(ni, bt.root.childAt((i32)10));
+    checkTrue("the stack loads as one", skl != (UXStack*)0);
+    check("with both controls arranged", skl != (UXStack*)0 ? skl.arrangedCount() : (i32)0, (i32)2);
+    UXView* skl1 = skl != (UXStack*)0 && skl.arrangedCount() == (i32)2 ? skl.arrangedAt((i32)1) : (UXView*)0;
+    checkTrue("in a row, the second growing to the end, as designed",
+              skl1 != (UXView*)0 && (i32)skl1.frame().y == (i32)0 && (i32)skl1.frame().x + (i32)skl1.frame().w == (i32)skl.frame().w);
     checkTrue("a bad date is no date", UXRsc.dateFrom((u8*)"2026-13-01") == (UXDate*)0 && UXRsc.dateFrom((u8*)"soon") == (UXDate*)0);
 
     win.close();

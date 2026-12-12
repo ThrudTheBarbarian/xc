@@ -128,7 +128,15 @@ class RKCanvas : Object
             i32 cdx = (i32)0;
             i32 cdy = (i32)0;
             UXView* inner = UXRsc.childParent(v, doc, formId, theme, c, &cdx, &cdy);
+            i32 made = (i32)views.count();
             n = n + self.realizeInto(c, inner, cdx, cdy);
+            // a stack arranges its children as the loader does (the selection frame follows the view);
+            // each object keeps its designed size, which is the stack's preferred size for it
+            UXView* cv = made < (i32)views.count() ? (UXView* ?)views.get((u16)made) : (UXView*)0;
+            if (UXRsc.arrangeChild(v, cv, doc, formId, c.logicalId, theme))
+                {
+                ((UXStack* ?)(Object*)v).relayout();
+                }
             i32 bottom = c.y + c.h;
             if (bottom > extent)
                 {
