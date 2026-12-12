@@ -48,6 +48,8 @@ export default {
 				{ label: 'UXModelView', slug: 'compiler/api/uxkit/uxmodelview' },
 				{ label: 'UXScrollView', slug: 'compiler/api/uxkit/uxscrollview' },
 				{ label: 'UXSearchField', slug: 'compiler/api/uxkit/uxsearchfield' },
+				{ label: 'UXMap', slug: 'compiler/api/uxkit/uxmap' },
+				{ label: 'UXMapView', slug: 'compiler/api/uxkit/uxmapview' },
 				{ label: 'UXSegmentedControl', slug: 'compiler/api/uxkit/uxsegmentedcontrol' },
 				{ label: 'UXSlider', slug: 'compiler/api/uxkit/uxslider' },
 				{ label: 'UXSplitView', slug: 'compiler/api/uxkit/uxsplitview' },

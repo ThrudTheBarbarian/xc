@@ -75,6 +75,7 @@ i32 UXK_ABI_SYM(void)
 #import "UXMesh.xc"
 #import "UXModelRender.xc"
 #import "UXModelView.xc"
+#import "UXMapView.xc"
 #import "UXSearchField.xc"
 #import "UXDragSession.xc"
 #import "UXEventRecorder.xc"
