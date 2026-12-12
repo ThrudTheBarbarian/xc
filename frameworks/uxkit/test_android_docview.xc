@@ -155,12 +155,10 @@ class GridKind : Object<UXPartKind>
     }
 UXWindow* gWin;
 UXDocView* gDv;
-// the window's first responder is the view v (by its node: == between a field and an array's element
-// is not yet to be trusted on Android, see the undo check)
+// the window's first responder is the view v
 bool holds(UXWindow* w, UXView* v)
     {
-    UXView* r = (UXView* ?)w.firstResponder;
-    return r != (UXView*)0 && v != (UXView*)0 && r.index == v.index;
+    return v != (UXView*)0 && w.firstResponder == (UXResponder*)v;
     }
 void partKeys(void)
     {
@@ -271,11 +269,9 @@ void caret(void)
     ux_and_test_press_meta(h, (i32)54, ctrl); // KEYCODE_Z
     win.displayAll();
     UXDoc* ud = dv.doc();
-    // (the same view: compared by its serial, as == between the part's view field and the document's
-    // array of views says false on Android for the one object -- a compiler matter, reported)
     NoteView* back = (NoteView* ?)dv.viewOfBlock((u32)1);
     NoteView* had = (NoteView* ?)u1view;
-    ck(ud.count() == (u32)3 && ud.blockAt((u32)1).part == u1 && back != (NoteView*)0 && had != (NoteView*)0 && back.serial == had.serial,
+    ck(ud.count() == (u32)3 && ud.blockAt((u32)1).part == u1 && back != (NoteView*)0 && back == had,
        "Control-Z: the removed part comes back, the same part and its live view");
     ck(ud.blockAt((u32)0).text.text().equals(String.withCString((u8*)"Hi Bob,")) && ud.blockAt((u32)2).text.text().equals(String.withCString((u8*)"Alice")),
        "...and the text either side as it was");
