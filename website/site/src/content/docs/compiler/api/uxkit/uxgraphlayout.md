@@ -37,7 +37,7 @@ The layout runs in phases:
 | Cycles | A depth-first search reverses each back edge. The edge is marked `reversed`, and its routes still run from its source to its target. |
 | Ranks | Each node goes on the rank after its longest path from a source; then a node with more edges below it than above moves down as far as its successors allow, so edges stay short. With edge labels, ranks are doubled and each label sits on the rank between. |
 | Long edges | An edge that crosses ranks gets an invisible dummy node on each rank between, which keeps room for it. |
-| Order | A depth-first start, then sweeps that sort each rank by the mean position of each node's neighbours, with neighbouring nodes swapped where that removes crossings. The order with the fewest crossings is kept. A cluster's members stay side by side in every rank. |
+| Order | A depth-first start, then sweeps that sort each rank by the mean position of each node's neighbours, with neighbouring nodes swapped where that removes crossings. The order with the fewest crossings is kept. A cluster's members stay together in every rank, inside their parent cluster's, and sibling clusters keep one order in every rank. |
 | Positions | Each rank is fitted to its neighbours' positions: the closest positions that keep every pair apart. Sweeps run down, up and both ways; dummies weigh more, so long edges run straight. |
 | Routes | Ports spread along the side of a node that faces the next rank. Each edge gets a polyline through its dummies, an orthogonal path, and a smooth curve. |
 
@@ -50,7 +50,7 @@ runs top-down with each node's sides swapped, then turns the result.
 
 ## Topics
 
-[addNode](#addnode) · [addEdge](#addedge) · [setEdgeLabel](#setedgelabel) · [addCluster](#addcluster) · [setCluster](#setcluster) · [layout](#layout) · [node](#node) · [edge](#edge) · [cluster](#cluster) · [nodeCount / edgeCount / clusterCount](#nodecount--edgecount--clustercount) · [Options](#options) · [Results](#results) · [UXGraphNode](#uxgraphnode) · [UXGraphEdge](#uxgraphedge) · [UXGraphCluster](#uxgraphcluster) · [UXGraphInts](#uxgraphints)
+[addNode](#addnode) · [addEdge](#addedge) · [setEdgeLabel](#setedgelabel) · [addCluster](#addcluster) · [setCluster](#setcluster) · [setClusterParent](#setclusterparent) · [setClusterLabel](#setclusterlabel) · [setEdgeClusterEnds](#setedgeclusterends) · [layout](#layout) · [node](#node) · [edge](#edge) · [cluster](#cluster) · [nodeCount / edgeCount / clusterCount](#nodecount--edgecount--clustercount) · [Options](#options) · [Results](#results) · [UXGraphNode](#uxgraphnode) · [UXGraphEdge](#uxgraphedge) · [UXGraphCluster](#uxgraphcluster) · [UXGraphInts](#uxgraphints)
 
 ### addNode
 
@@ -93,8 +93,45 @@ Adds a group and returns its index.
 void setCluster(i32 node, i32 cluster)
 ```
 
-Puts a node in a group. A group's members stay side by side in every rank, and
-the group's box is their bounds plus `clusterPad`.
+Puts a node in a group. A group is a compound node:
+
+- It spans the ranks from its first member's to its last member's, and in each of
+  those ranks its members stand together, with nothing else between them.
+- Its box holds its members and every group inside it, plus `clusterPad` all round
+  and the room its label asks for. It overlaps no other node and no other group's
+  box, except the groups it is inside or that are inside it.
+- Ranks are spaced further apart where a box starts or ends, to make room for the
+  padding and labels.
+
+### setClusterParent
+
+```c
+void setClusterParent(i32 c, i32 parent)
+```
+
+Puts group `c` inside group `parent` (-1: at the top). Groups nest to any depth;
+a parent chain that loops is cut where it loops.
+
+### setClusterLabel
+
+```c
+void setClusterLabel(i32 c, i32 w, i32 h)
+```
+
+Makes room for a label of `w` × `h` at the box's top-left, inside its padding;
+the box's `labelX` and `labelY` say where. Top-down, the box is at least wide
+enough for the label; left to right, its height is made room for.
+
+### setEdgeClusterEnds
+
+```c
+void setEdgeClusterEnds(i32 e, i32 fromCluster, i32 toCluster)
+```
+
+Makes an edge start or end on a group's box rather than on its node: lay the
+edge out between nodes as usual (each end's node inside the group named for that
+end), and its `points` and `ortho` routes stop where they first cross the box,
+with `curve` rebuilt through what remains. -1 leaves that end on its node.
 
 ### layout
 
@@ -172,6 +209,7 @@ Fields to set before `layout`:
 | `ortho` | Horizontal and vertical segments only |
 | `curve` | A cubic Bézier spline: p0, c1, c2, p1, c1, c2, p2, … (3k+1 points) |
 | `labelX`, `labelY` | The label's top-left, when it has one |
+| `fromCluster`, `toCluster` | The groups whose boxes it starts and ends on, or -1 |
 
 Each route is a [`UXGraphInts`](#uxgraphints) of x, y pairs, from the source to
 the target.
@@ -181,7 +219,10 @@ the target.
 | Field | Meaning |
 |---|---|
 | `ident` | Your identifier |
-| `x`, `y`, `w`, `h` | Its box around its members |
+| `parent` | The group it is inside, or -1 |
+| `labelW`, `labelH` | The room its label asks for |
+| `x`, `y`, `w`, `h` | Its box around its members and the groups inside it |
+| `labelX`, `labelY` | Its label's top-left, inside the box |
 
 ### UXGraphInts
 
