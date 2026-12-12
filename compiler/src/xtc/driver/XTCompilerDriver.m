@@ -244,10 +244,6 @@ static NSSet<NSString*>* stdStateNamesIn(XTProgramNode* ast, NSSet<NSString*>* f
         break;
         }
     NSSet<NSString*>* boundNames = bound.count ? stdStateNamesIn(ast, bound) : [NSSet set];
-    // …and the vararg marshalling area: a bound client calls the library's
-    // String code through the shared vtable, which reads the library's buffer.
-    if (bound.count)
-        boundNames = [boundNames setByAddingObject:@"__xtc_va_buf"];
     // The library side: every other standard-library file it was built with.
     NSSet<NSString*>* exportNames = [NSSet set];
     if (libraryBuild)
@@ -269,7 +265,7 @@ static NSSet<NSString*>* stdStateNamesIn(XTProgramNode* ast, NSSet<NSString*>* f
         // that library too and binds to it (importsWithStateOwners). Without
         // this such a client kept its own copy. As the port.
         _stdStateHash = bound.count ? [@"@" stringByAppendingString:boundLib ?: @""] : stdStateHashOf(names, dirs);
-        exportNames = [stdStateNamesIn(ast, own) setByAddingObject:@"__xtc_va_buf"];
+        exportNames = stdStateNamesIn(ast, own);
         }
     for (XTIRSymbol* sym in mod.symbols)
         {
@@ -1731,21 +1727,21 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
                              error:NULL];
             NSInteger v = [hdr[@"ifaceVersion"] integerValue]; // absent -> 0
             // v2 since the compact object header (a fourth vtable header
-            // word, an 8-byte instance header): on a compact-objects target a
-            // library built by an earlier xcc dispatches one word off, so it is
-            // refused too. The other targets' layout did not change: v1 is
-            // still theirs.
-            BOOL compact = [_options effectiveTarget].compactObjects;
-            if (v > 2 || (compact && v < 2))
+            // word, an 8-byte instance header), v3 since an xc variadic takes
+            // its tail through a pointer to its caller's pack area (#1315), on
+            // every target. A library built by an earlier xcc would pass or
+            // read its variadic arguments the old way, so it is refused; a
+            // newer format is refused too. As the port.
+            if (v != 3)
                 {
-                NSString* why = v > 2
+                NSString* why = v > 3
                     ? [NSString stringWithFormat:@"'%@' carries interface format v%ld, serialised by a newer "
-                                                 @"xcc than this one (reads v2) — upgrade the compiler or "
+                                                 @"xcc than this one (reads v3) — upgrade the compiler or "
                                                  @"rebuild the library with this one",
                                                  p, (long)v]
-                    : [NSString stringWithFormat:@"'%@' carries interface format v%ld, from an xcc before the "
-                                                 @"compact object header (this one reads v2) — rebuild the "
-                                                 @"library with this compiler",
+                    : [NSString stringWithFormat:@"'%@' carries interface format v%ld, from an xcc that "
+                                                 @"passed variadic arguments the old way (this one reads v3) — "
+                                                 @"rebuild the library with this compiler",
                                                  p, (long)(v < 1 ? 1 : v)];
                 [_diagnostics emitError:why
                                      at:[XTSourceLocation locationWithFilename:@"<import>" line:0 column:0]];
@@ -2368,12 +2364,6 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     XTTarget* dispatchRow = [_options effectiveTarget];
     BOOL itableDispatch = dispatchRow.itableAlways || (dispatchRow.itables && multiModule);
     sema.itableProtocols = itableDispatch;
-    // Native AAPCS varargs — a variadic's args ride the C ABI (arm9: regs+stack;
-    // arm64: all on the stack, Apple's rule), NOT the $04B0 pack buffer. Unifying
-    // arm64 onto it (bug 179) lets a cross-unit xc variadic and a C native share
-    // one ABI, so a bodyless `...` prototype reaches EITHER — fixing the
-    // cross-unit variadic call that arrived empty (c2xc 33).
-    sema.nativeVarargs = dispatchRow.nativeVarargs;
     // `&arr[i]` on an array of instances needs the class-array arena (#636
     // 3b): the rows whose runtime has it (arm64 macOS, iOS, Android and
     // Linux; x86-64 Linux, glibc or -static musl, and Windows). As the port's

@@ -62,10 +62,6 @@ NS_ASSUME_NONNULL_BEGIN
 |* which is still part of a final link — must not be.
 \****************************************************************************/
 @property(nonatomic) BOOL emittingLibrary;
-// YES when the target passes varargs in registers (AAPCS — arm9) rather than
-// through the shared pack buffer every other target uses. Decides whether the
-// `...` forwarding form can work at all. private:docs/bugs/047.
-@property(nonatomic) BOOL nativeVarargs;
 /// The target keeps arrays of instances in the class-array arena, so
 /// `&arr[i]` can be held (#636 3b).
 @property(nonatomic) BOOL classArrayPointers;

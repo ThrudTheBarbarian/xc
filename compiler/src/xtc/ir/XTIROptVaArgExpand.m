@@ -11,7 +11,7 @@
 #import "XTIRLayout.h"
 #import "XTIROptTargetProfile.h"
 
-// Fixed slot stride in __xtc_va_buf (matches XTIRLowering's packVarargsFrom).
+// Fixed slot stride in a pack area (matches XTIRLowering's packIntoFrame).
 static const NSUInteger kSlot = 8;
 
 @implementation XTIROptVaArgExpand
@@ -21,7 +21,7 @@ static const NSUInteger kSlot = 8;
     XTIRBlock* _bb;
     NSMutableArray<XTIRInsn*>* _out;                   // block being rebuilt
     NSMutableDictionary<NSNumber*, NSNumber*>* _remap; // old valueId → new
-    XTIRSymbolId _bufSid;
+    XTIRValueId _pack;                                 // the pack pointer parameter
     }
 
 - (NSString*)passName
@@ -37,31 +37,26 @@ static const NSUInteger kSlot = 8;
              errors:(NSMutableArray<NSString*>* _Nullable* _Nullable)outErrors
     {
     (void)outErrors;
-    // Native-varargs targets (arm9) lower VaStart/VaArg in the backend to an
-    // AAPCS va_list — leave the ops untouched for it.
-    if (self.profile.usesNativeVarargs)
-        return YES;
+    // Every target, for the xc variadics, which read their tail through the
+    // pack pointer (#1315); a C-convention one is left to a back end with a
+    // native va_list (arm64, arm9). As the port.
     _mod = mod;
     for (XTIRFunction* fn in mod.functions)
         [self runOnFunction:fn];
     return YES;
     }
 
-// Find-or-create the shared 128-byte pack buffer (mirrors XTIRLowering).
-- (XTIRSymbolId)varargBuffer
+// An xc variadic reads its tail through the pack pointer its caller passed,
+// its last parameter before Mem (#1315). A C-convention variadic (an exported
+// definition) is left to a target that has a native va_list. As the port's
+// packedFn.
+- (BOOL)packedFn:(XTIRFunction*)fn
     {
-    XTIRSymbol* existing = [_mod symbolForName:@"__xtc_va_buf"];
-    if (existing)
-        return [_mod.symbols indexOfObjectIdenticalTo:existing];
-    XTIRLayout* l = [[XTIRLayout alloc] initWithSize:128 alignment:1 fields:@[]];
-    [_mod addLayout:l];
-    XTIRSymbol* sym = [XTIRSymbol dataGlobalWithName:@"__xtc_va_buf"
-                                                type:[XTIRType aggWithLayout:l]
-                                            volatile:NO
-                                             escapes:YES
-                                           taskLocal:NO];
-    sym.attributes = @{@"cloaked" : @NO, @"banked" : @NO};
-    return [_mod addSymbol:sym];
+    XTIRSymbol* s = [_mod symbolForName:fn.name];
+    if (!s || ![s.attributes[@"variadic"] boolValue] || [s.attributes[@"cabi"] boolValue] ||
+        [s.attributes[@"exported"] boolValue])
+        return NO;
+    return fn.paramTypes.count >= 2;
     }
 
 - (void)runOnFunction:(XTIRFunction*)fn
@@ -74,11 +69,11 @@ static const NSUInteger kSlot = 8;
                 has = YES;
                 break;
                 }
-    if (!has)
+    if (!has || ![self packedFn:fn])
         return;
 
     _fn = fn;
-    _bufSid = [self varargBuffer];
+    _pack = (XTIRValueId)(fn.paramTypes.count - 2);
     _remap = [NSMutableDictionary dictionary];
 
     // 1. Expand each op in place, allocating fresh boundary values and recording
@@ -127,35 +122,24 @@ static XTIROperand* U(XTIRValue* v)
     [_out addObject:insn];
     }
 
-- (XTIRValue*)constU8:(NSUInteger)val
-    {
-    XTIRType* u8 = [XTIRType u8Type];
-    XTIRValue* c = [self fresh:u8];
-    [self push:XTIROpConst
-          result:c
-        operands:@[ [XTIROperand immIWithType:u8 value:(int64_t)val] ]
-          memOut:nil];
-    return c;
-    }
-
-// VaStart cursorAddr, memIn  →  Store(cursorAddr, 0:u8, memIn) → memResult
+// VaStart cursorAddr, memIn  →  Store(cursorAddr, pack, memIn) → memResult:
+// the cursor holds a pointer to the next argument in the caller's pack area.
 - (void)expandVaStart:(XTIRInsn*)va
     {
     XTIROperand* cursorAddr = va.operands[0];
     XTIROperand* memIn = va.operands[1];
-    XTIRValue* zero = [self constU8:0];
     XTIRType* memTy = [XTIRType memoryType];
     XTIRValue* newMem = [self fresh:memTy];
     [self push:XTIROpStore
           result:nil
-        operands:@[ cursorAddr, U(zero), memIn ]
+        operands:@[ cursorAddr, [XTIROperand useWithValueId:_pack], memIn ]
           memOut:newMem];
     if (va.memoryResult)
         _remap[@(va.memoryResult.valueId)] = @(newMem.valueId);
     }
 
-// VaArg cursorAddr, memIn  →  read __xtc_va_buf[cursor] at the result type,
-// advance the cursor. Reproduces XTIRLowering's old inline expansion exactly.
+// VaArg cursorAddr, memIn  →  p = Load(cursorAddr); the argument read at p at
+// the result type; Store(cursorAddr, p + the slot's stride). As the port.
 - (void)expandVaArg:(XTIRInsn*)va
     {
     XTIROperand* cursorAddr = va.operands[0];
@@ -166,21 +150,10 @@ static XTIROperand* U(XTIRValue* v)
     XTIRType* u8Ptr = [XTIRType ptrToType:u8 window:XTIRWindowUnbanked];
     XTIRType* memTy = [XTIRType memoryType];
 
-    // bufPtr = AddrOf(__xtc_va_buf)
-    XTIRValue* bufPtr = [self fresh:u8Ptr];
-    [self push:XTIROpAddrOf
-          result:bufPtr
-        operands:@[ [XTIROperand symWithSymbolId:_bufSid] ]
-          memOut:nil];
-    // cursor = Load(cursorAddr) : u8   (memIn → m1)
-    XTIRValue* cursor = [self fresh:u8];
-    XTIRValue* m1 = [self fresh:memTy];
-    [self push:XTIROpLoad result:cursor operands:@[ cursorAddr, memIn ] memOut:m1];
-    // idx = ZExt(cursor) : u16 ; slotPtr = ElementAddr(bufPtr, idx)
-    XTIRValue* idx = [self fresh:u16];
-    [self push:XTIROpZExt result:idx operands:@[ U(cursor) ] memOut:nil];
+    // slotPtr = Load(cursorAddr) : Ptr(U8)   (memIn → m1)
     XTIRValue* slotPtr = [self fresh:u8Ptr];
-    [self push:XTIROpElementAddr result:slotPtr operands:@[ U(bufPtr), U(idx) ] memOut:nil];
+    XTIRValue* m1 = [self fresh:memTy];
+    [self push:XTIROpLoad result:slotPtr operands:@[ cursorAddr, memIn ] memOut:m1];
 
     NSUInteger advance = kSlot;
     XTIRValue* lastMem = m1;
@@ -212,6 +185,17 @@ static XTIROperand* U(XTIRValue* v)
         newResult = [self fresh:resT];
         [self push:XTIROpTrunc result:newResult operands:@[ U(wv) ] memOut:nil];
         }
+    else if (resT.kind == XTIRTypeKindF32)
+        {
+        // The packer promoted a float to double, as C does: read the double
+        // and narrow it. As the port.
+        XTIRValue* dv = [self fresh:[XTIRType f64Type]];
+        XTIRValue* m3 = [self fresh:memTy];
+        [self push:XTIROpLoad result:dv operands:@[ U(slotPtr), U(m1) ] memOut:m3];
+        lastMem = m3;
+        newResult = [self fresh:resT];
+        [self push:XTIROpFpTrunc result:newResult operands:@[ U(dv) ] memOut:nil];
+        }
     else
         {
         XTIRValue* m2 = [self fresh:memTy];
@@ -220,10 +204,14 @@ static XTIROperand* U(XTIRValue* v)
         lastMem = m2;
         }
 
-    // cursor += advance ; Store(cursorAddr, next) → memResult
-    XTIRValue* delta = [self constU8:advance];
-    XTIRValue* next = [self fresh:u8];
-    [self push:XTIROpAdd result:next operands:@[ U(cursor), U(delta) ] memOut:nil];
+    // next = ElementAddr(slotPtr, advance:u16) ; Store(cursorAddr, next) → memResult
+    XTIRValue* delta = [self fresh:u16];
+    [self push:XTIROpConst
+          result:delta
+        operands:@[ [XTIROperand immIWithType:u16 value:(int64_t)advance] ]
+          memOut:nil];
+    XTIRValue* next = [self fresh:u8Ptr];
+    [self push:XTIROpElementAddr result:next operands:@[ U(slotPtr), U(delta) ] memOut:nil];
     XTIRValue* newMem = [self fresh:memTy];
     [self push:XTIROpStore result:nil operands:@[ cursorAddr, U(next), U(lastMem) ] memOut:newMem];
 

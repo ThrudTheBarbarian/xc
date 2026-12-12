@@ -472,6 +472,9 @@ class ClassInfo
     IRFunc* _fn;
     IRBlock* _blk;
     IRValue* _mem;
+    IRValue* _vaPtr;    // an xc variadic's pack pointer, its last parameter (#1315)
+    IRPinned* _vaArea;  // this function's pack area for the calls it makes, or 0
+    u32 _vaAreaSize;
     Map* _locals;     // name -> IRValue@, the SSA value each name holds
     Map* _localTypes; // name -> its AST type spelling
     Map* _globals;    // name -> its AST type spelling
@@ -2196,7 +2199,10 @@ class ClassInfo
         // local, an ivar — which is what lets a free function and a bound
         // method share one type with no second ABI.
         if (isBoundSig(stripQual(to)) && isFnPointer(from))
+            {
+            refuseVariadicWiden(v, from);
             return widenToBound(v, to);
+            }
         // `(callback SIG)(p)` where p is a raw CODE address — a function pointer
         // received from C (signal()'s old handler, dlsym). Build a REAL
         // {recv=p, code=trampoline} pair, using the DESTINATION signature's
@@ -7477,6 +7483,14 @@ class ClassInfo
                 args.set(i, (Object*)coerceArg((IRValue*)args.get(i),
                                                n.kid(i).ty(), want));
                 }
+            // A variadic sibling takes its tail the way any variadic call
+            // does: packed, and the pack pointer after the fixed arguments
+            // (#1315). Passed positionally it was read from nowhere.
+            if (decl.hasFlag((u32)NF_VARARGS))
+                {
+                promotePackVarargs(args, n, 0, fixedParamCount(decl));
+                args = packVarargs(args, fixedParamCount(decl), decl, n.hasFlag((u32)NF_VAFWD));
+                }
             String* ret = n.ty();
             bool hasRes = ret != 0 && !isName(stripQual(ret), "void");
             // A sibling STATIC method takes no receiver — not even the class's
@@ -7577,7 +7591,7 @@ class ClassInfo
         if (decl.hasFlag((u32)NF_VARARGS))
             {
             promotePackVarargs(cargs, n, 0, fixedParamCount(decl));
-            cargs = packVarargs(cargs, fixedParamCount(decl), decl);
+            cargs = packVarargs(cargs, fixedParamCount(decl), decl, n.hasFlag((u32)NF_VAFWD));
             }
         String* callee = decl.sym() == 0 ? n.name() : decl.sym();
         IRInsn* call = IRInsn.with(placedCallOp(decl));
@@ -7667,14 +7681,25 @@ class ClassInfo
             }
         IRInsn* c = IRInsn.with(String.withCString("CallIndirect"));
         c.add(IROperand.useVal(fv));
+        Array* iargs = new Array();
         for (u32 i = (u32)0; i < (u32)n.num(); i = i + (u32)1)
             {
             IRValue* a = lowerExpr(n.kid(i));
             if (_failed)
                 return (IRValue*)0;
             a = coerceIndirectArg(n, i, a);
-            c.add(IROperand.useVal(a));
+            iargs.add((Object*)a);
             }
+        // A variadic function-pointer type is an xc variadic's: its tail is
+        // packed and the pack pointer passed after the fixed arguments (#1315).
+        if (n.calleeTy() != (String*)0)
+            {
+            Array* ptys = sigParamTypes(sigParamList(n.calleeTy()));
+            if (ptys.count() > (u32)0 && isName((String*)ptys.get(ptys.count() - (u32)1), "..."))
+                iargs = packIntoFrame(iargs, ptys.count() - (u32)1, n.hasFlag((u32)NF_VAFWD));
+            }
+        for (u32 i = (u32)0; i < iargs.count(); i = i + (u32)1)
+            c.add(IROperand.useVal((IRValue*)iargs.get(i)));
         c.add(IROperand.useVal(_mem));
         String* ret = n.ty();
         IRValue* res = (IRValue*)0;
@@ -7893,7 +7918,10 @@ class ClassInfo
         if (IRType.isAgg(dstIr))
             {
             if (isBoundSig(stripQual(dstAst)) && isFnPointer(srcAst))
+                {
+                refuseVariadicWiden(v, srcAst);
                 return widenToBound(v, dstAst);
+                }
             return v;
             }
         // Crossing between the integer and float domains is a CONVERSION,
@@ -7952,8 +7980,172 @@ class ClassInfo
         return false;
         }
 
+    // A `^` passes only the fixed arguments, and an xc variadic needs its pack
+    // pointer too: a function named by `&f` widens through its adapter
+    // (widenToBound), but a variadic function POINTER could hold any of them,
+    // so it cannot widen (#1315).
+    void refuseVariadicWiden(IRValue* v, String* fromAst)
+        {
+        if (fromAst == (String*)0)
+            return;
+        Array* ptys = sigParamTypes(sigParamList(stripQual(fromAst)));
+        if (ptys.count() == (u32)0 || !isName((String*)ptys.get(ptys.count() - (u32)1), "..."))
+            return;
+        if (addrOfLeaves(v, new Array(), (u32)0))
+            return;
+        giveUp(String.withCString("a variadic function pointer cannot become a callback: name the function with `&`"));
+        }
+
+    // The instruction in the current function that defines `v`, or 0.
+    IRInsn* definerOf(IRValue* v)
+        {
+        if (_fn == (IRFunc*)0 || v == (IRValue*)0)
+            return (IRInsn*)0;
+        Array* bs = _fn.blocks();
+        for (u32 b = (u32)0; b <= bs.count(); b = b + (u32)1)
+            {
+            IRBlock* blk = b < bs.count() ? (IRBlock*)bs.get(b) : _blk;
+            if (blk == (IRBlock*)0 || (b == bs.count() && bs.contains((Object*)blk)))
+                continue;
+            for (u32 i = (u32)0; i < blk.insns().count(); i = i + (u32)1)
+                if (((IRInsn*)blk.insns().get(i)).res() == v)
+                    return (IRInsn*)blk.insns().get(i);
+            for (u32 i = (u32)0; i < blk.phis().count(); i = i + (u32)1)
+                if (((IRInsn*)blk.phis().get(i)).res() == v)
+                    return (IRInsn*)blk.phis().get(i);
+            }
+        return (IRInsn*)0;
+        }
+
+    // The `&f` instructions `v` comes from: its own AddrOf, or the AddrOf on
+    // every arm of the Phis it joins (a `c ? &f : &g`). False when some path
+    // brings a value that is not `&f`.
+    bool addrOfLeaves(IRValue* v, Array* out, u32 depth)
+        {
+        IRInsn* d = definerOf(v);
+        if (d == (IRInsn*)0 || depth > (u32)8)
+            return false;
+        if (d.isOp(opAddrOf))
+            {
+            if (d.ops().count() < (u32)1 || ((IROperand*)d.ops().get((u32)0)).kind() != (u8)OPK_SYM)
+                return false;
+            out.add((Object*)d);
+            return true;
+            }
+        if (!d.isOp(opPhi))
+            return false;
+        bool any = false;
+        for (u32 i = (u32)0; i < d.ops().count(); i = i + (u32)1)
+            {
+            IROperand* o = (IROperand*)d.ops().get(i);
+            if (o.kind() != (u8)OPK_USE)
+                continue;
+            if (!addrOfLeaves(o.val(), out, depth + (u32)1))
+                return false;
+            any = true;
+            }
+        return any;
+        }
+
+    // The declaration of function symbol `name`, or 0.
+    Node* funcDeclOf(String* name)
+        {
+        Object* fdecl = _funcsBySym.get((Hashable*)name);
+        if (fdecl == (Object*)0)
+            {
+            // An unmangled function is filed by its name alone.
+            Array* grp = (Array*)_funcGroups.get((Hashable*)name);
+            if (grp != (Array*)0 && grp.count() > (u32)0)
+                fdecl = grp.get(grp.count() - (u32)1);   // the last: a prototype then its definition
+            }
+        return (Node*)fdecl;
+        }
+
+    // `name$va0`: an xc variadic's fixed-signature adapter, which calls it
+    // with no tail (a null pack pointer). Made once.
+    String* vaAdapter(String* name, Node* d)
+        {
+        String* an = String.withString(name);
+        an.appendCString("$va0");
+        if (symbolExists(an))
+            return an;
+        String* sig = signatureWithPack(d, false);
+        _m.addSym(IRSymbol.func(an, sig, false, false));
+        IRFunc* saveFn = _fn;
+        IRBlock* saveBlk = _blk;
+        IRValue* saveMem = _mem;
+        _fn = new IRFunc();
+        _fn.setName(an);
+        String* ret = irReturnOf(d);
+        _fn.setRet(ret);
+        IRInsn* c = IRInsn.with(String.withCString("Call"));
+        c.add(IROperand.sym(name));
+        for (u32 i = (u32)0; i < d.kidCount(); i = i + (u32)1)
+            {
+            Node* p = d.kid(i);
+            if (p.kind() != (u16)nkParam)
+                continue;
+            IRValue* v = new IRValue(irType(p.op()));
+            _fn.addParam(v);
+            c.add(IROperand.useVal(v));
+            }
+        _mem = new IRValue(String.withCString("Mem"));
+        _fn.addParam(_mem);
+        _blk = new IRBlock(String.withCString("bb_entry"));
+        _fn.addBlock(_blk);
+        c.add(IROperand.useVal(nullPtrOf(ptrTo(String.withCString("U8")))));
+        c.add(IROperand.useVal(_mem));
+        IRValue* r = (IRValue*)0;
+        if (!isName(ret, "Void"))
+            {
+            r = new IRValue(ret);
+            c.setRes(r);
+            }
+        IRValue* nm = new IRValue(String.withCString("Mem"));
+        c.setMemRes(nm);
+        c.setCc(String.withCString("CallConv::Standard"));
+        _blk.add(c);
+        _mem = nm;
+        IRInsn* rt = IRInsn.with(String.withCString("Return"));
+        if (r != (IRValue*)0)
+            rt.add(IROperand.useVal(r));
+        rt.add(IROperand.useVal(_mem));
+        _blk.setTerm(rt);
+        _pendingFns.add((Object*)_fn);
+        _fn = saveFn;
+        _blk = saveBlk;
+        _mem = saveMem;
+        return an;
+        }
+
     IRValue* widenToBound(IRValue* fnPtr, String* boundAst)
         {
+        // A `^` passes only the fixed arguments; an xc variadic named here
+        // also takes its pack pointer, so the pair carries its adapter, which
+        // passes none (#1315). `&f` twice is the one adapter, so the two pairs
+        // still compare equal.
+        Array* leaves = new Array();
+        if (addrOfLeaves(fnPtr, leaves, (u32)0))
+            {
+            for (u32 i = (u32)0; i < leaves.count(); i = i + (u32)1)
+                {
+                IRInsn* a = (IRInsn*)leaves.get(i);
+                String* named = ((IROperand*)a.ops().get((u32)0)).name();
+                Node* fdecl = funcDeclOf(named);
+                if (fdecl == (Node*)0 || !packedVa(fdecl))
+                    continue;
+                IROperand* adapter = IROperand.sym(vaAdapter(named, fdecl));
+                if (a.res() == fnPtr)
+                    {
+                    // `&f` itself: a fresh AddrOf, as `&f` may be used again.
+                    Array* aops = new Array();
+                    aops.add((Object*)adapter);
+                    fnPtr = emit(String.withCString("AddrOf"), fnPtr.ty(), aops);
+                    }
+                else
+                    a.ops().set((u32)0, (Object*)adapter);   // an arm of `c ? &f : &g`, used only there
+                }
+            }
         String* tramp = boundTrampoline(stripQual(boundAst));
         Array* cops = new Array();
         cops.add((Object*)IROperand.sym(tramp));
@@ -7964,6 +8156,18 @@ class ClassInfo
         bops.add((Object*)IROperand.useVal(recvWord));
         bops.add((Object*)IROperand.useVal(code));
         return emit(String.withCString("AggBuild"), irType(boundAst), bops);
+        }
+
+    // An xc variadic: its tail arrives as a pointer to a pack area in the
+    // caller's own frame, sized for the call, passed as one hidden parameter
+    // after the fixed ones (#1315, #1317). One global buffer held 16 slots and
+    // was shared by every thread. A C callee (NF_CABI: declared, not defined)
+    // and an exported definition, which C may call, keep the C convention.
+    bool packedVa(Node* d)
+        {
+        if (d == (Node*)0 || !d.hasFlag((u32)NF_VARARGS) || d.hasFlag((u32)NF_CABI))
+            return false;
+        return !(d.hasFlag((u32)NF_EXTERN) && fnBodyOf(d) != (Node*)0);
         }
 
     u32 fixedParamCount(Node* decl)
@@ -14682,25 +14886,55 @@ class ClassInfo
         return result;
         }
 
-    // `decl` is the callee: a C import promotes and passes its tail per the C
-    // ABI wherever it is called, whatever the target's own convention is.
-    Array* packVarargs(Array* args, u32 fixedCount, Node* decl)
+    // `decl` is the callee. A C callee promotes and passes its tail per the C
+    // ABI wherever it is called. An xc variadic (packedVa) gets its tail packed
+    // into an area of THIS function's frame, sized for the call, and the
+    // area's address as one argument after the fixed ones (#1315, #1317); a
+    // forwarded `...` (`fwd`) passes this function's own pack pointer on, and
+    // a call with no tail passes none. An exported xc variadic keeps the C
+    // convention, where the target has one.
+    Array* packVarargs(Array* args, u32 fixedCount, Node* decl, bool fwd)
         {
-        if (args.count() <= fixedCount)
-            return args;
-        // A C import promotes and passes per the C ABI wherever it is called;
-        // a native-va_list target does the same for everything.
-        if (_nativeVarargs || (decl != 0 && decl.hasFlag((u32)NF_CABI)))
-            return cVarargPromote(args, fixedCount);
         String* u8Ptr = ptrTo(String.withCString("U8"));
-        String* bufSym = varargBuffer();
-        u32 byteOff = (u32)0;
+        if (!packedVa(decl))
+            {
+            // A packed function's tail is in its caller's frame, not on its
+            // own stack: nothing a C variadic could take.
+            if (fwd && _vaPtr != (IRValue*)0)
+                {
+                giveUp(String.withCString("a forwarded `...` cannot reach a C variadic function"));
+                return args;
+                }
+            if (args.count() <= fixedCount)
+                return args;
+            if (_nativeVarargs || (decl != 0 && decl.hasFlag((u32)NF_CABI)))
+                return cVarargPromote(args, fixedCount);
+            giveUp(String.withCString("an exported variadic function takes the C convention, which this target does not have"));
+            return args;
+            }
+        return packIntoFrame(args, fixedCount, fwd);
+        }
+
+    // The packing itself, for a callee known to be an xc variadic: the fixed
+    // arguments, then the pack pointer. A call through a variadic function
+    // pointer comes here directly: it has a type, not a declaration.
+    Array* packIntoFrame(Array* args, u32 fixedCount, bool fwd)
+        {
+        String* u8Ptr = ptrTo(String.withCString("U8"));
+        Array* fixed = new Array();
+        for (u32 i = (u32)0; i < fixedCount && i < args.count(); i = i + (u32)1)
+            fixed.add(args.get(i));
+        if (args.count() <= fixedCount)
+            {
+            fixed.add((Object*)(fwd && _vaPtr != (IRValue*)0 ? _vaPtr : nullPtrOf(u8Ptr)));
+            return fixed;
+            }
+        // The tail's values, widened first, and the bytes they take: a struct
+        // by value its own size, everything else one 8-byte slot.
+        Array* tail = new Array();
+        u32 total = (u32)0;
         for (u32 i = fixedCount; i < args.count(); i = i + (u32)1)
             {
-            Array* bops = new Array();
-            bops.add((Object*)IROperand.sym(bufSym));
-            IRValue* bufPtr = emit(String.withCString("AddrOf"), u8Ptr, bops);
-            IRValue* slot = byteSlotAddr(bufPtr, byteOff, u8Ptr);
             IRValue* v = (IRValue*)args.get(i);
             String* vt = v.ty();
             // C's default promotion: an integer narrower than `int` widens to
@@ -14723,17 +14957,48 @@ class ClassInfo
                 v = emit(String.withCString(sgn ? "SExt" : "ZExt"), wide, wops);
                 vt = wide;
                 }
-            storeThrough(slot, v, false); // the buffer owns nothing
-            // A struct by value copies sizeof(T) bytes, so the cursor moves by
-            // exactly that; everything else keeps the fixed slot stride.
-            if (IRType.isAgg(vt) && irWidth(vt) > 0)
-                byteOff = byteOff + irWidth(vt);
-            else
-                byteOff = byteOff + (u32)8;
+            // A float is promoted to double, as C does, so the callee reads it
+            // the same way whether the caller wrote 2.5, 2.5f or a float
+            // variable: va_arg(ap, float) reads a double and narrows it.
+            if (IRType.is(vt, tyF32))
+                {
+                Array* fops = new Array();
+                fops.add((Object*)IROperand.useVal(v));
+                v = emit(String.withCString("FpExt"), String.withCString("F64"), fops);
+                vt = String.withCString("F64");
+                }
+            tail.add((Object*)v);
+            total = total + (IRType.isAgg(vt) && irWidth(vt) > (u32)0 ? irWidth(vt) : (u32)8);
             }
-        Array* fixed = new Array();
-        for (u32 i = (u32)0; i < fixedCount; i = i + (u32)1)
-            fixed.add(args.get(i));
+        // One area per function, reused by every call it fits; a larger call
+        // makes a larger one.
+        if (_vaArea == (IRPinned*)0 || _vaAreaSize < total)
+            {
+            u32 size = (total + (u32)7) & ~(u32)7;
+            IRLayout* L = IRLayout.with(size, (u32)8);
+            u32 id = _m.addLayout(L);
+            String* agg = String.withCString("Agg(");
+            agg.appendFormat("%ld", (i32)id);
+            agg.appendCString(")");
+            u32 off = _fn.pinnedSize();
+            IRPinned* p = IRPinned.with(new IRValue(agg), agg, off, true);
+            _fn.addPinned(p);
+            _fn.setPinnedSize(off + size);
+            _vaArea = p;
+            _vaAreaSize = size;
+            }
+        Array* cops = new Array();
+        cops.add((Object*)IROperand.useVal(pinAddr(_vaArea)));
+        IRValue* area = emit(String.withCString("Bitcast"), u8Ptr, cops);
+        u32 byteOff = (u32)0;
+        for (u32 i = (u32)0; i < tail.count(); i = i + (u32)1)
+            {
+            IRValue* v = (IRValue*)tail.get(i);
+            IRValue* slot = byteSlotAddr(area, byteOff, u8Ptr);
+            storeThrough(slot, v, false); // the area owns nothing
+            byteOff = byteOff + (IRType.isAgg(v.ty()) && irWidth(v.ty()) > (u32)0 ? irWidth(v.ty()) : (u32)8);
+            }
+        fixed.add((Object*)area);
         return fixed;
         }
 
@@ -14775,19 +15040,6 @@ class ClassInfo
         return out;
         }
 
-    String* varargBuffer(void)
-        {
-        String* name = String.withCString("__xtc_va_buf");
-        if (symbolExists(name))
-            return name;
-        IRLayout* L = IRLayout.with((u32)128, (u32)1);
-        u32 id = _m.addLayout(L);
-        String* agg = String.withCString("Agg(");
-        agg.appendFormat("%ld", (i32)id);
-        agg.appendCString(")");
-        _m.addSym(IRSymbol.dataGlobal(name, agg));
-        return name;
-        }
 
     // An element COUNT's IR type — the allocation header's count width, not
     // u16. See setCountWidth. Two spellings because the Const operand takes
@@ -15036,12 +15288,12 @@ class ClassInfo
             u32 vaTail = (u32)0;
             if (vreq != (Node*)0)
                 {
-                vaTail = (u32)1 + fixedParamCount(vreq);
+                vaTail = packedVa(vreq) ? (u32)0 : (u32)1 + fixedParamCount(vreq);
                 rewriteEnumPercentE(pargs, n, (u32)1, fixedParamCount(vreq));
                 if (_failed)
                     return (IRValue*)0;
                 promotePackVarargs(pargs, n, 1, fixedParamCount(vreq));
-                pargs = packVarargs(pargs, fixedParamCount(vreq), vreq);
+                pargs = packVarargs(pargs, fixedParamCount(vreq), vreq, n.hasFlag((u32)NF_VAFWD));
                 }
             // Widen each argument to the REQUIREMENT's declared parameter
             // type. The dispatch pushes arguments at their own IR width, so a
@@ -15146,7 +15398,7 @@ class ClassInfo
             if (_failed)
                 return (IRValue*)0;
             promotePackVarargs(args, n, 1, fixedParamCount(decl));
-            args = packVarargs(args, fixedParamCount(decl), decl);
+            args = packVarargs(args, fixedParamCount(decl), decl, n.hasFlag((u32)NF_VAFWD));
             }
         String* retTy = n.ty();
         // Typed collection: sema resolved this call to the ELEMENT type, but the
@@ -15203,7 +15455,9 @@ class ClassInfo
                                   (u32)catSlotFor(ci, n), args, retTy);
         else if (vs >= (i32)0)
             {
-            _dispVa = (decl != 0 && decl.hasFlag((u32)NF_VARARGS)) ? (u32)1 + fixedParamCount(decl) : (u32)0;
+            // A packed callee takes its tail as one fixed argument (#1315): no
+            // variadic convention on the dispatch.
+            _dispVa = (decl != 0 && decl.hasFlag((u32)NF_VARARGS) && !packedVa(decl)) ? (u32)1 + fixedParamCount(decl) : (u32)0;
             res = emitDispatch(recvVal, (u32)vs, args, retTy);
             }
         else
@@ -15268,7 +15522,7 @@ class ClassInfo
             if (_failed)
                 return (IRValue*)0;
             promotePackVarargs(args, n, 0, fixedParamCount(decl));
-            args = packVarargs(args, fixedParamCount(decl), decl);
+            args = packVarargs(args, fixedParamCount(decl), decl, n.hasFlag((u32)NF_VAFWD));
             }
         String* ret = n.ty();
         bool hasRes = ret != 0 && !isName(stripQual(ret), "void");
@@ -15368,7 +15622,7 @@ class ClassInfo
             if (decl.hasFlag((u32)NF_VARARGS))
                 {
                 promotePackVarargs(args, n, 1, fixedParamCount(decl));
-                args = packVarargs(args, fixedParamCount(decl), decl);
+                args = packVarargs(args, fixedParamCount(decl), decl, n.hasFlag((u32)NF_VAFWD));
                 }
             }
         String* retTy = n.ty();
@@ -18973,6 +19227,12 @@ class ClassInfo
             s.append(irType(p.op()));
             n = n + (u32)1;
             }
+        if (packedVa(m))
+            {
+            if (n > (u32)0)
+                s.appendCString(", ");
+            s.append(ptrTo(String.withCString("U8")));
+            }
         s.appendCString(") -> ");
         s.append(ret);
         return s;
@@ -19303,6 +19563,11 @@ class ClassInfo
                     if (isWeakSlot(dAst))
                         dIr = weakSlotAgg(dIr);
                     }
+                // A va cursor holds a pointer to the next argument in its
+                // caller's pack area, whatever the name was declared as (#1315):
+                // a byte offset capped the tail at 255 bytes.
+                if (_vaCursors.has(name))
+                    dIr = ptrTo(String.withCString("U8"));
                 IRPinned* p = IRPinned.with(new IRValue(dIr), dIr, off, esc);
                 dbgNamePin(p, name);
                 _fn.addPinned(p);
@@ -19821,6 +20086,11 @@ class ClassInfo
 
     String* signatureOf(Node* d)
         {
+        return signatureWithPack(d, packedVa(d));
+        }
+
+    String* signatureWithPack(Node* d, bool pack)
+        {
         // The RETURN type is resolved BEFORE the parameters, and the order is
         // load-bearing: resolving a type is what REGISTERS its layout, so it
         // decides the layout table's NUMBERING. Params-first put `_Bigint` at
@@ -19843,6 +20113,12 @@ class ClassInfo
                 s.appendCString(", ");
             s.append(cp ? cPackIrType(p.op()) : irType(p.op()));
             n = n + (u32)1;
+            }
+        if (pack)
+            {
+            if (n > (u32)0)
+                s.appendCString(", ");
+            s.append(ptrTo(String.withCString("U8")));
             }
         s.appendCString(") -> ");
         s.append(ret);
@@ -19978,6 +20254,14 @@ class ClassInfo
             _localTypes.set((Hashable*)String.withCString("self"), (Object*)info.name());
             }
         bindParams(m, (Array*)_methodParIr.get((Hashable*)methodSymbolName(cls, m)));
+        _vaPtr = (IRValue*)0;
+        _vaArea = (IRPinned*)0;
+        _vaAreaSize = (u32)0;
+        if (packedVa(m))
+            {
+            _vaPtr = new IRValue(ptrTo(String.withCString("U8")));
+            _fn.addParam(_vaPtr);
+            }
         _mem = new IRValue(String.withCString("Mem"));
         _fn.addParam(_mem);
         preScanPinned(body);
@@ -20208,6 +20492,11 @@ class ClassInfo
         {
         _fn = new IRFunc();
         _fn.setName(name);
+        // Every function starts with no pack pointer and no pack area of its
+        // own (#1315); lowerFunction/lowerMethod give an xc variadic its pointer.
+        _vaPtr = (IRValue*)0;
+        _vaArea = (IRPinned*)0;
+        _vaAreaSize = (u32)0;
         // The conformance helper the compiler injects reads a vtable already
         // validated (#1077): no user code, so no checks in it.
         _uncheckedFn = name.equals(String.withCString("_xtc_obj_conforms"));
@@ -20372,6 +20661,18 @@ class ClassInfo
             _fn.setRet(_cPackCarrier);
             }
         bindParams(d);
+        // An exported variadic may be called from C, so it keeps the C
+        // convention, and only a target with a native va_list has one (#1315).
+        if (d.hasFlag((u32)NF_VARARGS) && d.hasFlag((u32)NF_EXTERN) && !_nativeVarargs)
+            errorAtNode(String.withCString("an exported variadic function takes the C convention, which this target does not have"), d);
+        _vaPtr = (IRValue*)0;
+        _vaArea = (IRPinned*)0;
+        _vaAreaSize = (u32)0;
+        if (packedVa(d))
+            {
+            _vaPtr = new IRValue(ptrTo(String.withCString("U8")));
+            _fn.addParam(_vaPtr);
+            }
         _mem = new IRValue(String.withCString("Mem"));
         _fn.addParam(_mem);
         // Each carried pack arrives as C's carrier, and the U16 the body knows
