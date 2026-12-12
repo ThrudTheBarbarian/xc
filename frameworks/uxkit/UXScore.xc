@@ -218,7 +218,7 @@ class UXScore : Object
     u8* tempo;    // Q as written
     Array* events; // the first voice's
     Array* voices; // UXScoreVoice
-    UXScoreVoice* cur;
+    weak : UXScoreVoice* cur; // the voice being read into; the score owns it in voices
     Array* order;     // %%score: the voices' ids in staff order (String), or empty
     Array* braceFrom; // %%score { a b }: each braced group's first and last ids (String)
     Array* braceTo;
@@ -948,8 +948,8 @@ class UXScore : Object
 // The reader's state across a tune's lines.
 class UXScoreReader : Object
     {
-    UXScore* score;
-    UXScoreVoice* voice;        // where what is read goes: home, or its & overlay until the bar line
+    weak : UXScore* score;       // the score that owns this reader's voice
+    weak : UXScoreVoice* voice;        // where what is read goes: home, or its & overlay until the bar line
     weak : UXScoreVoice* home;  // this reader's voice
     UXScoreEvent* homeLast;     // home's last note, kept while an overlay is read
     bool gap;
