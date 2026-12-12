@@ -14957,6 +14957,16 @@ class ClassInfo
                 v = emit(String.withCString(sgn ? "SExt" : "ZExt"), wide, wops);
                 vt = wide;
                 }
+            // A float is promoted to double, as C does, so the callee reads it
+            // the same way whether the caller wrote 2.5, 2.5f or a float
+            // variable: va_arg(ap, float) reads a double and narrows it.
+            if (IRType.is(vt, tyF32))
+                {
+                Array* fops = new Array();
+                fops.add((Object*)IROperand.useVal(v));
+                v = emit(String.withCString("FpExt"), String.withCString("F64"), fops);
+                vt = String.withCString("F64");
+                }
             tail.add((Object*)v);
             total = total + (IRType.isAgg(vt) && irWidth(vt) > (u32)0 ? irWidth(vt) : (u32)8);
             }

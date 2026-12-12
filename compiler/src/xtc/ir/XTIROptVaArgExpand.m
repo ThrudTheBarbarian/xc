@@ -185,6 +185,17 @@ static XTIROperand* U(XTIRValue* v)
         newResult = [self fresh:resT];
         [self push:XTIROpTrunc result:newResult operands:@[ U(wv) ] memOut:nil];
         }
+    else if (resT.kind == XTIRTypeKindF32)
+        {
+        // The packer promoted a float to double, as C does: read the double
+        // and narrow it. As the port.
+        XTIRValue* dv = [self fresh:[XTIRType f64Type]];
+        XTIRValue* m3 = [self fresh:memTy];
+        [self push:XTIROpLoad result:dv operands:@[ U(slotPtr), U(m1) ] memOut:m3];
+        lastMem = m3;
+        newResult = [self fresh:resT];
+        [self push:XTIROpFpTrunc result:newResult operands:@[ U(dv) ] memOut:nil];
+        }
     else
         {
         XTIRValue* m2 = [self fresh:memTy];

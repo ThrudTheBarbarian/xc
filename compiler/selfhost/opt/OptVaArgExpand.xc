@@ -134,6 +134,26 @@
             push(out, tr);
             return r;
             }
+        if (IRType.is(resT, tyF32))
+            {
+            // The packer promoted a float to double, as C does: read the
+            // double and narrow it.
+            IRValue* dv = new IRValue(String.withCString("F64"));
+            IRValue* m3 = new IRValue(String.withCString("Mem"));
+            IRInsn* l3 = IRInsn.with(String.withCString("Load"));
+            l3.setRes(dv);
+            l3.setMemRes(m3);
+            l3.add(IROperand.useVal(slotPtr));
+            l3.add(IROperand.useVal(m1));
+            push(out, l3);
+            _vaMem = m3;
+            IRValue* fr = new IRValue(resT);
+            IRInsn* nt = IRInsn.with(String.withCString("FpTrunc"));
+            nt.setRes(fr);
+            nt.add(IROperand.useVal(dv));
+            push(out, nt);
+            return fr;
+            }
         IRValue* m2 = new IRValue(String.withCString("Mem"));
         IRValue* r = new IRValue(resT);
         IRInsn* l2 = IRInsn.with(String.withCString("Load"));
