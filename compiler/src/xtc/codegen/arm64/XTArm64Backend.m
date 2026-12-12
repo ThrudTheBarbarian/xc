@@ -839,6 +839,82 @@ static NSString *xtArm64NeonSkinnyKernel(unsigned t) {
     return o;
 }
 
+// The skinny product's kernel for a column-contiguous f32 weight (#927). The
+// port's neonSkinnyColKernel says the interface; the text is the same.
+static void xtSkCols(NSMutableString *o, unsigned m, const char *L) {
+    unsigned vv = m <= 2 ? 8 : (m <= 6 ? 4 : 2);
+    int wb = (int)(m * vv), bc = wb + (int)vv, pr = bc + 1, vx = pr + 1, run = (int)(vv * 4);
+    xtSkParams(o);
+    [o appendFormat:@"    mov x15, #0\n%skb:\n    sub x16, x6, x15\n    cmp x16, #8\n    b.ls %skc\n    mov x16, #8\n%skc:\n    mov x10, #0\n", L, L, L];
+    [o appendFormat:@"%sb:\n    sub x0, x5, x10\n    cmp x0, #%d\n    b.lo %sbe\n    madd x11, x15, x7, x2\n    add x11, x11, x10, lsl #2\n", L, run, L];
+    if (m <= 2)
+        [o appendString:@"    add x12, x1, x15, lsl #2\n"];
+    else
+        [o appendFormat:@"    add x12, x1, x15, lsl #%d\n", m <= 4 ? 4 : 5];
+    if (m == 2)
+        [o appendString:@"    add x13, x12, x6, lsl #2\n"];
+    [o appendFormat:@"    add x0, x3, x10, lsl #2\n    cbnz x15, %sl\n", L];
+    for (unsigned v = 0; v < m * vv; v++)
+        [o appendFormat:@"    eor v%d.16b, v%d.16b, v%d.16b\n", (int)v, (int)v, (int)v];
+    [o appendFormat:@"    b %sz\n%sl:\n", L, L];
+    for (unsigned i = 0; i < m; i++) {
+        for (unsigned v = 0; v < vv; v++)
+            [o appendFormat:@"    ldr q%d, [x0, #%d]\n", (int)(i * vv + v), (int)(16 * v)];
+        if (i + 1 < m)
+            [o appendString:@"    add x0, x0, x8\n"];
+    }
+    [o appendFormat:@"%sz:\n    mov x14, x16\n%sk:\n    cbz x14, %ss\n", L, L, L];
+    for (unsigned v = 0; v < vv; v++) {
+        if (v == 0)
+            [o appendFormat:@"    ldr q%d, [x11]\n", wb];
+        else
+            [o appendFormat:@"    ldr q%d, [x11, #%d]\n", wb + (int)v, (int)(16 * v)];
+    }
+    [o appendString:@"    add x11, x11, x7\n"];
+    if (m > 4)
+        [o appendFormat:@"    ldp q%d, q%d, [x12], #32\n", vx, vx + 1];
+    else if (m > 2)
+        [o appendFormat:@"    ldr q%d, [x12], #16\n", vx];
+    for (unsigned i = 0; i < m; i++) {
+        if (m <= 2)
+            [o appendFormat:@"    ldr s%d, [x%d], #4\n    dup v%d.4s, v%d.s[0]\n", bc, i == 0 ? 12 : 13, bc, bc];
+        else
+            [o appendFormat:@"    dup v%d.4s, v%d.s[%d]\n", bc, vx + (int)(i / 4), (int)(i % 4)];
+        for (unsigned v = 0; v < vv; v++) {
+            int a = (int)(i * vv + v);
+            [o appendFormat:@"    fmul v%d.4s, v%d.4s, v%d.4s\n    fadd v%d.4s, v%d.4s, v%d.4s\n", pr, bc, wb + (int)v, a, a, pr];
+        }
+    }
+    [o appendFormat:@"    sub x14, x14, #1\n    b %sk\n%ss:\n    add x0, x3, x10, lsl #2\n", L, L];
+    for (unsigned i = 0; i < m; i++) {
+        for (unsigned v = 0; v < vv; v++)
+            [o appendFormat:@"    str q%d, [x0, #%d]\n", (int)(i * vv + v), (int)(16 * v)];
+        if (i + 1 < m)
+            [o appendString:@"    add x0, x0, x8\n"];
+    }
+    [o appendFormat:@"    add x10, x10, #%d\n    b %sb\n%sbe:\n    add x15, x15, x16\n    cmp x15, x6\n    b.lo %skb\n    mov x0, x10\n    b Lnskc_ret\n", run, L, L, L];
+}
+
+static NSString *xtArm64NeonSkinnyColKernel(void) {
+    NSMutableString *o = [NSMutableString string];
+    [o appendString:@"\n// NEON skinny kernel (column-contiguous f32)\n    .p2align 2\n___xt_neon_skinnyc_f32:\n"];
+    [o appendString:@"    stp x29, x30, [sp, #-80]!\n    mov x29, sp\n"
+                     @"    stp d8, d9, [sp, #16]\n    stp d10, d11, [sp, #32]\n"
+                     @"    stp d12, d13, [sp, #48]\n    stp d14, d15, [sp, #64]\n    ldr x9, [x0, #24]\n"];
+    for (unsigned m = 1; m <= 8; m++)
+        [o appendFormat:@"    cmp x9, #%d\n    b.eq Lnskc_m%d\n", (int)m, (int)m];
+    [o appendString:@"    mov x0, #0\n    b Lnskc_ret\n"];
+    for (unsigned m = 1; m <= 8; m++) {
+        char L[32];
+        snprintf(L, sizeof L, "Lnskc_%d", (int)m);
+        [o appendFormat:@"    .p2align 4\nLnskc_m%d:\n", (int)m];
+        xtSkCols(o, m, L);
+    }
+    [o appendString:@"Lnskc_ret:\n    ldp d8, d9, [sp, #16]\n    ldp d10, d11, [sp, #32]\n"
+                     @"    ldp d12, d13, [sp, #48]\n    ldp d14, d15, [sp, #64]\n    ldp x29, x30, [sp], #80\n    ret\n"];
+    return o;
+}
+
 // The integer SME matrix kernel (idiom-matmul, u32 and i32 nests):
 //
 //   bool __xt_sme_gemm_<u32|i32>(T* A, T* B, T* C, u64 M | N << 32,
@@ -11400,6 +11476,7 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
     if ([mod referencesSymbolNamed:@"__xt_neon_skinny_f32"]) [out appendString:xtArm64NeonSkinnyKernel(0)];
     if ([mod referencesSymbolNamed:@"__xt_neon_skinny_bf16"]) [out appendString:xtArm64NeonSkinnyKernel(1)];
     if ([mod referencesSymbolNamed:@"__xt_neon_skinny_f16"]) [out appendString:xtArm64NeonSkinnyKernel(2)];
+    if ([mod referencesSymbolNamed:@"__xt_neon_skinnyc_f32"]) [out appendString:xtArm64NeonSkinnyColKernel()];
     // A blocking driver's question (T4a): on a Mac, through the selection.
     if (mmTilesRef)
         [out appendString:xtArm64MatMulTiles(mmSel)];
