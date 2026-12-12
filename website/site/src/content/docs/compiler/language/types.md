@@ -49,10 +49,11 @@ interfaces and the debugger show these types as `float` and `double`.
 `f32` and `f64` are built-in type names, not keywords, so a variable, parameter
 or field may still be called `f32` or `f64`.
 
-A float literal without a suffix is an `f64` where the context is an `f64`,
-rounded once from its digits: `f64 d = 0.1;`, `d * 0.1` and `(f64)0.1` all use
-the `f64` nearest 0.1. In an `f32` context, or one with no type such as
-`auto x = 0.1;`, it is an `f32`. The `f` and `d` suffixes fix the type
+A float literal without a suffix takes the precision of its context, rounded
+once from its digits: `f64 d = 0.1;`, `d * 0.1` and `(f64)0.1` all use the
+`f64` nearest 0.1, and `f64 s = 0.1 + 0.2;` adds in `f64`. In an `f32` context
+it is an `f32`. With no type of its own, as in `auto x = 0.1;` or a variadic
+argument, it is an `f64`, as in C. The `f` and `d` suffixes fix the type
 everywhere. [Float literals](/compiler/language/lexical/#float-literals) lists
 the contexts.
 
