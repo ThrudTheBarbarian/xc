@@ -208,6 +208,19 @@ void main(void)
               (UXDesignable* ?)(Object*)tblw != (UXDesignable*)0 &&
               !((UXDesignable* ?)(Object*)tblw).setOutlet((u8*)"dataSource", (Object*)new UXLabel()));
 
+    // today's controls, each placed on the form as its own class
+    UXRscObject* sfo = place(c, (u8*)"Search Field", (i32)20, (i32)1700);
+    UXRscObject* slo = place(c, (u8*)"Status Line", (i32)20, (i32)1760);
+    UXRscObject* dfo = place(c, (u8*)"Duration Field", (i32)20, (i32)1820);
+    UXRscObject* fbo = place(c, (u8*)"Format Bar", (i32)20, (i32)1880);
+    UXRscObject* reo = place(c, (u8*)"Rule Editor", (i32)20, (i32)1940);
+    checkTrue("a search field, a status line, a duration field, a format bar and a rule editor on the canvas",
+              (UXSearchField* ?)(Object*)c.canvasMap.viewFor(sfo) != (UXSearchField*)0 &&
+              (UXStatusLine* ?)(Object*)c.canvasMap.viewFor(slo) != (UXStatusLine*)0 &&
+              (UXDurationField* ?)(Object*)c.canvasMap.viewFor(dfo) != (UXDurationField*)0 &&
+              (UXFormatBar* ?)(Object*)c.canvasMap.viewFor(fbo) != (UXFormatBar*)0 &&
+              (UXRuleEditor* ?)(Object*)c.canvasMap.viewFor(reo) != (UXRuleEditor*)0);
+
     Stdio.printf("-- saved and loaded\n");
     Data* b = UXRscWriter.write(c.doc);
     UXRscDoc* back = UXRscReader.read(b.bytes(), b.length());
@@ -258,6 +271,13 @@ void main(void)
     UXView* skl1 = skl != (UXStack*)0 && skl.arrangedCount() == (i32)2 ? skl.arrangedAt((i32)1) : (UXView*)0;
     checkTrue("in a row, the second growing to the end, as designed",
               skl1 != (UXView*)0 && (i32)skl1.frame().y == (i32)0 && (i32)skl1.frame().x + (i32)skl1.frame().w == (i32)skl.frame().w);
+    checkTrue("the search field loads as one", (UXSearchField* ?)(Object*)loadedFor(ni, bt.root.childAt((i32)11)) != (UXSearchField*)0);
+    UXStatusLine* sll = (UXStatusLine* ?)(Object*)loadedFor(ni, bt.root.childAt((i32)12));
+    checkTrue("the status line loads as one", sll != (UXStatusLine*)0);
+    UXDurationField* dfl = (UXDurationField* ?)(Object*)loadedFor(ni, bt.root.childAt((i32)13));
+    checkTrue("the duration field loads as one, at 6 months", dfl != (UXDurationField*)0 && dfl.countValue() == (i32)6);
+    checkTrue("the format bar loads as one", (UXFormatBar* ?)(Object*)loadedFor(ni, bt.root.childAt((i32)14)) != (UXFormatBar*)0);
+    checkTrue("the rule editor loads as one", (UXRuleEditor* ?)(Object*)loadedFor(ni, bt.root.childAt((i32)15)) != (UXRuleEditor*)0);
     checkTrue("a bad date is no date", UXRsc.dateFrom((u8*)"2026-13-01") == (UXDate*)0 && UXRsc.dateFrom((u8*)"soon") == (UXDate*)0);
 
     win.close();
