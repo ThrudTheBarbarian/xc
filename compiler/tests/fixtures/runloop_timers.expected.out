@@ -1,8 +1,8 @@
 posted 1
 posted 2
-after 15
+due at 10
+due at 80
 tick 1
-after 60
 tick 2
 tick 3
-ticks 3, cancelled 1, waited at least 200 ms: 1
+ticks 3, cancelled 1, waited at least 120 ms: 1

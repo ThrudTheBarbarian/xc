@@ -80,6 +80,7 @@ class Timer
     RunLoop* _loop;
     block _fire void(void);
     i64 _due;          // _runloop_now_us() when it next fires
+    i64 _firedDue;     // the _due it fired at (orders a wake's due timers)
     i64 _periodUs;     // 0: once
     bool _cancelled;
 
@@ -276,6 +277,7 @@ class RunLoop
             i64 next = (i64)-1;
             bool fired = false;
             Array* keep = new Array();
+            Array* due = new Array();
             for (u32 i = (u32)0; i < _timers.count(); i = i + (u32)1)
                 {
                 Timer* t = (Timer*)_timers.get(i);
@@ -283,10 +285,13 @@ class RunLoop
                     continue;
                 if (now >= t._due)
                     {
-                    _RunLoopItem* it = new _RunLoopItem();
-                    it.timer = t;
-                    _queue.add((Object*)it);
-                    _posted.signal();
+                    // Queued below in due order: a late wake finds several
+                    // due, and the earliest must run first (#1409).
+                    t._firedDue = t._due;
+                    u32 at = due.count();
+                    while (at > (u32)0 && ((Timer*)due.get(at - (u32)1))._firedDue > t._due)
+                        at = at - (u32)1;
+                    due.insert(at, (Object*)t);
                     fired = true;
                     if (t._periodUs == (i64)0)
                         continue;
@@ -301,6 +306,13 @@ class RunLoop
                     next = t._due;
                 }
             _timers = keep;
+            for (u32 i = (u32)0; i < due.count(); i = i + (u32)1)
+                {
+                _RunLoopItem* it = new _RunLoopItem();
+                it.timer = (Timer*)due.get(i);
+                _queue.add((Object*)it);
+                _posted.signal();
+                }
             _lock.unlock();
             if (fired)
                 _wakeOwner();
