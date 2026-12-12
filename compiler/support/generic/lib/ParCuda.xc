@@ -1621,7 +1621,12 @@ class ParCuda
             pointer h = *(pointer*)(obj + l.bufOff[i]);
             if (l.bufOut[i] != (i64)0 && (ParDevice.residentIn(owner(), nd) != h || ParDevice.residentBytes(h) != l.bufLen[i]))
                 ParDevice.fetchResident(h, false);
-            dev[nd] = uploadKeeping(nd, l.bufOut[i] != (i64)0 ? (pointer)0 : h, l.bufLen[i],
+            // Kept in this slot at this size, it is named, as the tiled path
+            // names it: uploadKeeping then finds it there, where for no array
+            // it would set the kept copy aside with the registry still naming
+            // it, and a block that copies back (learned residency) would have
+            // that older copy fetched over its result.
+            dev[nd] = uploadKeeping(nd, l.bufOut[i] != (i64)0 && ParDevice.residentIn(owner(), nd) != h ? (pointer)0 : h, l.bufLen[i],
                                     l.bufIn[i] != (i64)0);
             nd = nd + (u32)1;
             }

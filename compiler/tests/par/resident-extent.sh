@@ -2,8 +2,10 @@
 # resident-extent.sh — CUDA array residency (#15) when runs cover different
 # extents of one array (#1423): a block writes all of an array, which stays
 # on the GPU, then a block writes half of it (half-write.xc) or reads and
-# writes half of it in place (half-inout.xc); and a generated chain of
-# half- and whole-array blocks (copyback.xc). Built here for x86_64 with the
+# writes half of it in place (half-inout.xc); a block that learns to copy
+# back overwriting an array another block keeps (learned.xc, each run with
+# no learned settings); and a generated chain of half- and whole-array
+# blocks (copyback.xc). Built here for x86_64 with the
 # runtime compiled in, run on the Linux CUDA host over ssh: each program's
 # output under XC_PAR=gpu must be its output under XC_PAR=cpu, in each of
 # three runs. Skipped when no host is named or it has no NVIDIA card.
@@ -25,15 +27,15 @@ W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 R="resident-extent.$$"
 ssh $SSHO "$LG" "rm -rf $R; mkdir -p $R" || { echo "FAIL resident-extent: cannot reach $LG"; exit 1; }
 fail=0
-for p in half-write half-inout copyback; do
+for p in half-write half-inout learned copyback; do
     timeout 900 "$XC" -q -A x86_64 -dynamic --no-runtime-lib -H . -O2 -o "$W/$p" "tests/par/resident-extent/$p.xc" > "$W/$p.b" 2>&1 \
         || { echo "FAIL resident-extent: $p.xc does not build"; head -3 "$W/$p.b"; fail=1; continue; }
     scp $SSHO -q "$W/$p" "$LG:$R/$p" || { echo "FAIL resident-extent: copy of $p to $LG"; fail=1; continue; }
     out=$(ssh $SSHO "$LG" "cd $R && XC_PAR=cpu timeout 120 ./$p > $p.cpu 2>&1;
         XC_PAR=gpu XC_PAR_REPORT=1 timeout 120 ./$p > $p.rep 2>&1;
         grep -q 'par: CUDA device' $p.rep || { echo nocuda; exit 0; }
-        bad=0; for r in 1 2 3; do XC_PAR=gpu timeout 120 ./$p > $p.gpu 2>&1; cmp -s $p.gpu $p.cpu || bad=\$((bad + 1)); done
-        echo \$bad")
+        bad=0; for r in 1 2 3; do rm -f \$HOME/.config/$p.conf; XC_PAR=gpu timeout 120 ./$p > $p.gpu 2>&1; cmp -s $p.gpu $p.cpu || bad=\$((bad + 1)); done
+        rm -f \$HOME/.config/$p.conf; echo \$bad")
     case "$out" in
         nocuda) echo "FAIL resident-extent: $p did not find the CUDA device on $LG"; fail=1 ;;
         0) ;;
