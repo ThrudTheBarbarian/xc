@@ -10,7 +10,8 @@ _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 xcc=${XCC:-xcc}
-host=${NETFLIP_HOST:-${UX_PI_HOST:-loki}}
+host=${NETFLIP_HOST:-${UX_PI_HOST:-}}
+[ -n "$host" ] || { echo "== network-flip: skipped (set NETFLIP_HOST or UX_PI_HOST) =="; exit 0; }
 ssh -o ConnectTimeout=8 -o BatchMode=yes "$host" 'unshare -rn true' >/dev/null 2>&1 || { echo "== network-flip: skipped (no network namespace on $host) =="; exit 0; }
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 "$xcc" -A arm64-linux -H "$here/../.." -o "$work/network_flip" "$here/network_flip.xc" -q

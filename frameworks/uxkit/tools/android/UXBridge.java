@@ -713,6 +713,55 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         }
     }
 
+    // ── the network (NetworkMonitor, through the driver): the default network as ConnectivityManager has it ──
+    // Each path goes to nativeNetPath(satisfied, expensive, constrained, interfaces, first), from the
+    // callback's own thread (NetworkMonitor posts it to the main loop).  Interfaces are NET_* bits: 1
+    // Wi-Fi, 2 cellular, 4 wired (Ethernet), 8 anything else.  Satisfied is the internet capability;
+    // expensive is a metered network; constrained is Data Saver on a metered one.  Needs
+    // ACCESS_NETWORK_STATE (--uses-permission ACCESS_NETWORK_STATE): without it, 0 and nothing is watched.
+    private static native void nativeNetPath(int satisfied, int expensive, int constrained, int interfaces, int first);
+    static android.net.ConnectivityManager.NetworkCallback netCb;
+    static boolean netFirst;
+    static synchronized int netFirstNow() { int f = netFirst ? 1 : 0; netFirst = false; return f; }
+    static void netReport(android.net.ConnectivityManager cm, android.net.NetworkCapabilities nc) {
+        if (nc == null || !nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            nativeNetPath(0, 0, 0, 0, netFirstNow());
+            return;
+        }
+        int ifs = 0;
+        if (nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) ifs |= 1;
+        if (nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)) ifs |= 2;
+        if (nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) ifs |= 4;
+        if (ifs == 0) ifs = 8;
+        boolean metered = !nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+        boolean saver = metered && cm.getRestrictBackgroundStatus()
+                                   == android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED;
+        nativeNetPath(1, metered ? 1 : 0, saver ? 1 : 0, ifs, netFirstNow());
+    }
+    static int netWatch(android.app.Activity a, int on) {
+        final android.net.ConnectivityManager cm =
+            (android.net.ConnectivityManager)a.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return 0;
+        if (on == 0) {
+            if (netCb != null) {
+                try { cm.unregisterNetworkCallback(netCb); } catch (RuntimeException e) { }
+                netCb = null;
+            }
+            return 1;
+        }
+        if (netCb != null) return 1;
+        netFirst = true;
+        android.net.ConnectivityManager.NetworkCallback cb = new android.net.ConnectivityManager.NetworkCallback() {
+            @Override public void onCapabilitiesChanged(android.net.Network n, android.net.NetworkCapabilities nc) { netReport(cm, nc); }
+            @Override public void onLost(android.net.Network n) { nativeNetPath(0, 0, 0, 0, netFirstNow()); }
+        };
+        try { cm.registerDefaultNetworkCallback(cb); } catch (RuntimeException e) { return 0; }
+        netCb = cb;
+        // No default network: no callback comes until there is one, so the first path is "none" now.
+        if (cm.getActiveNetwork() == null) nativeNetPath(0, 0, 0, 0, netFirstNow());
+        return 1;
+    }
+
     // ── printing (UXPrint): a page or a picture, to the system print dialog or straight to a PDF ──
     private static native void nativePrintDone(int job, int result);
     static final int PDF_W = 595, PDF_H = 842, PDF_M = 36; // A4 and half-inch margins, in points
