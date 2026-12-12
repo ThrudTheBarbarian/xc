@@ -61,6 +61,8 @@ typedef i32 cuStreamSynchronize_t(pointer stream);
 typedef i32 cuEventCreate_t(pointer* event, u32 flags);
 typedef i32 cuEventRecord_t(pointer event, pointer stream);
 typedef i32 cuEventSynchronize_t(pointer event);
+typedef i32 cuEventElapsedTime_t(f32* ms, pointer start, pointer end);
+typedef i32 cuEventDestroy_t(pointer event);
 typedef i32 cuMemHostAlloc_t(pointer* host, u64 bytes, u32 flags);
 typedef i32 cuMemFreeHost_t(pointer host);
 typedef i32 cuMemcpyHtoDAsync_t(u64 dst, pointer src, u64 n, pointer stream);
@@ -154,6 +156,13 @@ cuEventCreate_t* gCu_eventCreate;
 cuEventQuery_t* gCu_eventQuery;
 cuEventRecord_t* gCu_eventRecord;
 cuEventSynchronize_t* gCu_eventSync;
+cuEventElapsedTime_t* gCu_eventElapsed;
+cuEventDestroy_t* gCu_eventDestroy;
+// The divide-by-zero flag words of the deferred runs (#1322), pinned so each
+// comes back on the stream after its kernel: one per pending run and one
+// more, taken in turn (PAR_DEFER_DEPTH pending at most).
+u32* gParCuDeferFlags;
+u32 gParCuDeferFlagAt;
 cuMemFree_t* gCu_free;
 cuModuleGetFunction_t* gCu_getFunction;
 cuDeviceGetName_t* gCu_getName;
@@ -305,6 +314,8 @@ class ParCuda
         _ctxSetCurrent = (cuCtxSetCurrent_t*)parCuSym(lib, "cuCtxSetCurrent");
         gCu_memGetInfo = (cuMemGetInfo_t*)parCuSym(lib, "cuMemGetInfo_v2");
         _eventQuery = (cuEventQuery_t*)parCuSym(lib, "cuEventQuery");
+        gCu_eventElapsed = (cuEventElapsedTime_t*)parCuSym(lib, "cuEventElapsedTime");
+        gCu_eventDestroy = (cuEventDestroy_t*)parCuSym(lib, "cuEventDestroy_v2");
         // Without the whole set the runtime stays single shot; the driver's
         // API has had all of them since CUDA 4, so this is defensive.
         _tiles = _attr != (cuDeviceGetAttribute_t*)0 && _streamCreate != (cuStreamCreate_t*)0 &&
@@ -539,6 +550,11 @@ class ParCuda
     // remembered, and not sent again while it has not changed.
     static u64 uploadKeeping(u32 k, pointer host, i64 bytes, bool readOnly)
         {
+        // A block parked for a pending deferred run (#1322) is not read while
+        // the GPU may still write it, and not through a fault inside the
+        // driver's copy: the pending runs end first.
+        if (host != (pointer)0 && ParDevice.deferHolds(host))
+            ParDevice.deferDrain();
         // Resident blocks (#15): this slot's own resident copy is current;
         // another block resident in this slot, or this block resident in
         // another, comes back first.
@@ -761,6 +777,9 @@ class ParCuda
     // Copy slot k's resident block back into host (ParCudaResident).
     static bool fetchSlot(u32 k, pointer host, i64 bytes)
         {
+        // The host wants what a run wrote: a pending deferred run (#1322)
+        // ends, and reports, first (its copy is ordered before this one).
+        ParDevice.deferDrain();
         if (_ctxSetCurrent != (cuCtxSetCurrent_t*)0)
             _ctxSetCurrent(_ctx);
         if (k >= (u32)PAR_CU_RES_PARK)
@@ -774,6 +793,13 @@ class ParCuda
 
     static bool pinned(pointer host, i64 bytes)
         {
+        return pinnedFrom(host, bytes, (i64)1 << (i64)20);
+        }
+
+    // pinned, for a copy of at least floor bytes: a smaller one goes through
+    // the driver's staging, which is about as fast as registering first.
+    static bool pinnedFrom(pointer host, i64 bytes, i64 floor)
+        {
         if (host == (pointer)0 || bytes <= (i64)0)
             return false;
         gParCuRegClock = gParCuRegClock + (i64)1;
@@ -785,7 +811,7 @@ class ParCuda
                 gParCuRegUsed[i] = gParCuRegClock;
                 return true;
                 }
-        if (bytes < ((i64)1 << (i64)20) || _hostRegister == (cuMemHostRegister_t*)0 ||
+        if (bytes < floor || _hostRegister == (cuMemHostRegister_t*)0 ||
             _hostUnregister == (cuMemHostUnregister_t*)0)
             return false;
         // A page-aligned heap block is registered whole, from its start, and
@@ -806,7 +832,7 @@ class ParCuda
         // pages the CPU cannot touch (#15).
         i32 slot = (i32)-1;
         for (u32 i = (u32)0; i < (u32)PAR_CU_REG; i = i + (u32)1)
-            if (!ParDevice.resident(gParCuRegHost[i])
+            if (!ParDevice.resident(gParCuRegHost[i]) && !ParDevice.deferHolds(gParCuRegHost[i])
                 && (slot < (i32)0 || gParCuRegHost[i] == (pointer)0 || gParCuRegUsed[i] < gParCuRegUsed[(u32)slot]))
                 slot = (i32)i;
         if (slot < (i32)0)
@@ -830,6 +856,10 @@ class ParCuda
     // registration goes with it.
     static void unpin(pointer payload)
         {
+        // A pending deferred run may still copy into it (#1322): that run
+        // ends before the registration goes.
+        if (ParDevice.deferHolds(payload))
+            ParDevice.deferDrain();
         // A resident block going: nothing to copy back (#15), but its pages
         // are made accessible again for the allocator.
         for (u32 k = (u32)0; k < (u32)52; k = k + (u32)1)
@@ -1387,6 +1417,95 @@ class ParCuda
         return true;
         }
 
+    // Whether this run may defer (#1322): deferring is on, and the driver
+    // gives events with times and copies queued on the stream. Linux only
+    // for now: on Windows a parked block comes back through its second view
+    // (#798), and that path is not yet tested with copies left queued.
+    static bool deferReady(void)
+        {
+#if OS_windows
+        return false;
+#else
+        return ParDevice.deferOn() && _toHostAsync != (cuMemcpyDtoHAsync_t*)0 && _eventCreate != (cuEventCreate_t*)0 &&
+               _eventRecord != (cuEventRecord_t*)0 && _eventSync != (cuEventSynchronize_t*)0 &&
+               gCu_eventElapsed != (cuEventElapsedTime_t*)0 && gCu_eventDestroy != (cuEventDestroy_t*)0 &&
+               _hostAlloc != (cuMemHostAlloc_t*)0;
+#endif
+        }
+
+    // An event recorded on the default stream (where the single-shot run
+    // queues everything), or none.
+    static pointer recordEvent(void)
+        {
+        pointer ev = (pointer)0;
+        if (_eventCreate(&ev, (u32)0) != (i32)0)
+            return (pointer)0;
+        if (_eventRecord(ev, (pointer)0) != (i32)0)
+            {
+            gCu_eventDestroy(ev);
+            return (pointer)0;
+            }
+        return ev;
+        }
+
+    // The launched run, deferred (#1322): every array it writes that is not
+    // kept on the GPU (#15 decides those as before) comes back by a copy
+    // queued on the stream after the kernel, straight into the host's block
+    // (registered, so the copy is a DMA into pages the CPU cannot touch while
+    // parked, as a resident block's fetch is), and the run returns. The
+    // default stream orders those copies before anything a later run queues,
+    // so a slot the next run takes is not overwritten first. The arrays the
+    // run only reads went up before the kernel was queued (a copy from the
+    // host returns once its bytes are taken), so the host may change them at
+    // once and they are not parked. False, with nothing queued or parked,
+    // when deferring is refused (ParDevice.deferBegin); the run then ends as
+    // before.
+    static bool deferQueue(ParChunk* proto, ParLayout* l, pointer* outs, u64* outDev, i64* outLen, u32 n,
+                           u64 dzDev, pointer ev0, i64 started)
+        {
+        if (dzDev != (u64)0 && gParCuDeferFlags == (u32*)0)
+            {
+            pointer f = (pointer)0;
+            if (_hostAlloc(&f, (u64)64, (u32)0) != (i32)0)
+                return false;
+            gParCuDeferFlags = (u32*)f;
+            }
+        if (!ParDevice.deferBegin(proto, outs, n))
+            return false;
+        bool queued = true;
+        for (u32 i = (u32)0; i < n && queued; i = i + (u32)1)
+            queued = _toHostAsync(outs[i], outDev[i], (u64)outLen[i], (pointer)0) == (i32)0;
+        u32* flag = (u32*)0;
+        if (queued && dzDev != (u64)0)
+            {
+            flag = &gParCuDeferFlags[gParCuDeferFlagAt];
+            gParCuDeferFlagAt = (gParCuDeferFlagAt + (u32)1) % (u32)(PAR_DEFER_DEPTH + 1);
+            *flag = (u32)0;
+            queued = _toHostAsync((pointer)flag, dzDev, (u64)4, (pointer)0) == (i32)0;
+            }
+        pointer ev1 = queued ? recordEvent() : (pointer)0;
+        ParCudaDeferred* e = new ParCudaDeferred();
+        e.ctx = _ctx;
+        e.ev0 = ev0;
+        e.ev1 = ev1;
+        e.flag = flag;
+        e.l = l;
+        e.proto = proto;
+        e.started = started;
+        // Its blocks are parked now: it is pending even when a copy could not
+        // be queued, so the drain unparks them and says the run failed.
+        ParDevice.deferAdd(e);
+        if (ParDevice.reporting())
+            Log.info("par: %s: committed, not waited for (#1322)", proto.parName());
+        return true;
+        }
+
+    // pinned at any size: a deferred run's copy back must be a DMA.
+    static bool pinnedAny(pointer h, i64 bytes)
+        {
+        return pinnedFrom(h, bytes, (i64)1);
+        }
+
     // Run [lo, hi) of the block on the GPU. False when the block cannot go
     // there (no kernel, a buffer of unknown size, no device): the caller then
     // runs it on the CPU, which gives the same answer.
@@ -1448,8 +1567,14 @@ class ParCuda
 #endif
         // Kept on the GPU between runs (#15), an array has no copies for tiles
         // to overlap: the single-shot path, which keeps it.
-        if (!tiled && tileable(l) && ParDevice.tilesWanted() && runTiled(proto, fn, l, lo, hi, started))
-            return true;
+        if (!tiled && tileable(l) && ParDevice.tilesWanted())
+            {
+            // It reads and writes the hosts itself, outside the slots: the
+            // pending deferred runs (#1322) end first.
+            ParDevice.deferDrain();
+            if (runTiled(proto, fn, l, lo, hi, started))
+                return true;
+            }
 
         // The kernel's parameters, in its order: args, span, buffers,
         // globals, reductions, array reductions' arrays. Each is a device
@@ -1535,6 +1660,12 @@ class ParCuda
             }
         i64 gpuStart = ParDevice.nowUs();
         i64 gpuUs = (i64)-1;
+        // Deferred completion (#1322): a run with nothing to fold on the host
+        // (no reduction, no array reduction) may return once its kernel and
+        // its copies back are queued. Its GPU time is its events'.
+        pointer ev0 = (pointer)0;
+        if (ok && l.nred == (u32)0 && l.narr == (u32)0 && deferReady())
+            ev0 = recordEvent();
         if (ok)
             {
             u32 group = (u32)256;
@@ -1557,6 +1688,13 @@ class ParCuda
         // synchronise stays, so the run is still known to have finished.
         u8* parts[16];
         u32 nparts = (u32)0;
+        // The written arrays a deferring run copies back later (#1322).
+        pointer outs[32];
+        u64 outDev[32];
+        i64 outLen[32];
+        u32 outAt[32];
+        u32 nouts = (u32)0;
+        bool canDefer = ev0 != (pointer)0;
         if (ok)
             {
             u32 copies = (u32)0;
@@ -1608,6 +1746,19 @@ class ParCuda
                             continue;
                             }
                         }
+                    // Possibly deferred (#1322): decided once every array is
+                    // seen, below.
+                    if (ev0 != (pointer)0 && nouts < (u32)32)
+                        {
+                        canDefer = canDefer && pinnedAny(h, l.bufLen[i]);
+                        outs[nouts] = h;
+                        outDev[nouts] = dev[at];
+                        outLen[nouts] = l.bufLen[i];
+                        outAt[nouts] = at;
+                        nouts = nouts + (u32)1;
+                        at = at + (u32)1;
+                        continue;
+                        }
                     ok = _toHost(h, dev[at], (u64)l.bufLen[i]) == (i32)0;
                     // The slot's copy and the host agree again.
                     if (ok && gParCuUpHost[at] == h)
@@ -1626,6 +1777,17 @@ class ParCuda
                     pointer h = l.globPtr[i];
                     ParDevice.wrote(h);
                     pinned(h, l.globLen[i]);
+                    if (ev0 != (pointer)0 && nouts < (u32)32)
+                        {
+                        canDefer = canDefer && !ParDevice.resident(h) && pinnedAny(h, l.globLen[i]);
+                        outs[nouts] = h;
+                        outDev[nouts] = dev[at];
+                        outLen[nouts] = l.globLen[i];
+                        outAt[nouts] = at;
+                        nouts = nouts + (u32)1;
+                        at = at + (u32)1;
+                        continue;
+                        }
                     ok = _toHost(h, dev[at], (u64)l.globLen[i]) == (i32)0;
                     if (ok && gParCuUpHost[at] == h)
                         gParCuUpGen[at] = ParDevice.generation(h);
@@ -1655,6 +1817,27 @@ class ParCuda
                 copies = copies + (u32)1;
                 at = at + (u32)1;
                 }
+            // Deferred (#1322): the copies back, the error flag's and the end
+            // event are queued and the run returns. Otherwise the pending
+            // runs end, and report, before this one, and its copies are made.
+            if (ok && ev0 != (pointer)0)
+                {
+                if (canDefer && deferQueue(proto, l, &outs[0], &outDev[0], &outLen[0], nouts,
+                                           l.dz != (i64)0 ? dev[at] : (u64)0, ev0, started))
+                    return true;
+                gCu_eventDestroy(ev0);
+                ev0 = (pointer)0;
+                ParDevice.deferDrain();
+                for (u32 i = (u32)0; i < nouts && ok; i = i + (u32)1)
+                    {
+                    ok = _toHost(outs[i], outDev[i], (u64)outLen[i]) == (i32)0;
+                    if (ok && gParCuUpHost[outAt[i]] == outs[i])
+                        gParCuUpGen[outAt[i]] = ParDevice.generation(outs[i]);
+                    copies = copies + (u32)1;
+                    }
+                }
+            else if (ok)
+                ParDevice.deferDrain();
             // An item divided by zero: the program stops, as on the CPU.
             if (ok && l.dz != (i64)0)
                 {
@@ -1679,6 +1862,8 @@ class ParCuda
             if (!arrDone[i])
                 l.arrDrop(i, *(pointer*)(obj + l.arrOff[i]), arrWide[i]);
         // The device memory stays for the next run (gParCuDev).
+        if (ev0 != (pointer)0)
+            gCu_eventDestroy(ev0);
         if (!ok)
             {
             // The run itself is right (the CPU does the work); saying so is
@@ -2428,4 +2613,46 @@ class ParCudaResident : ParResidentOwner
 void parCudaUnpin(pointer payload)
     {
     ParCuda.unpin(payload);
+    }
+
+// A deferred CUDA run (#1322): what the end of ParCuda.runOne does, done when
+// the pending runs are drained. Its copies back were queued after its kernel
+// and land in the parked blocks; finish waits for the last of them (the end
+// event), says the run failed if the driver does, reads the divide-by-zero
+// flag (a divide stops the program, status 70, naming the block, now rather
+// than at the run), and times the run by its events.
+class ParCudaDeferred : ParDeferred
+    {
+    pointer ctx;
+    pointer ev0;
+    pointer ev1;
+    u32* flag;
+    ParLayout* l;
+    ParChunk* proto;
+    i64 started;
+
+    void finish(void)
+        {
+        if (gCu_ctxSetCurrent != (cuCtxSetCurrent_t*)0)
+            gCu_ctxSetCurrent(ctx);
+        bool ok = ev1 != (pointer)0 && gCu_eventSync(ev1) == (i32)0;
+        i64 gpuUs = (i64)-1;
+        if (ok)
+            {
+            f32 ms = (f32)0;
+            if (gCu_eventElapsed(&ms, ev0, ev1) == (i32)0)
+                gpuUs = (i64)((f64)ms * 1000.0);
+            }
+        gCu_eventDestroy(ev0);
+        if (ev1 != (pointer)0)
+            gCu_eventDestroy(ev1);
+        if (!ok)
+            {
+            Log.error("par: the GPU run of %s failed", proto.parName());
+            return;
+            }
+        if (flag != (u32*)0 && *flag != (u32)0)
+            ParDevice.divZero(l, *flag);
+        ParDevice.ranOnGpu(proto, l, gpuUs, gpuUs);
+        }
     }

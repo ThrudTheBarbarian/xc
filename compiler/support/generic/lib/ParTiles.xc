@@ -441,6 +441,9 @@ class ParTiles
     // when no worker holds the block, before anything ran.
     static bool run(ParChunk* proto, u8* src, i64 lo, i64 hi, i32 set)
         {
+        // The workers read and write the hosts from their own threads: a
+        // pending deferred run (#1322) ends, and reports, first.
+        ParDevice.deferDrain();
         ParTiles.ready();
         if (_workers.count() == (u32)0)
             return false;
