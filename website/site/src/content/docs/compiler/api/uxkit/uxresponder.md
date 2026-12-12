@@ -56,7 +56,7 @@ tree.
 
 ## Topics
 
-[setNextResponder](#setnextresponder) · [mouseDown](#mousedown) · [mouseUp](#mouseup) · [mouseDragged](#mousedragged) · [scrollWheel](#scrollwheel) · [magnify](#magnify) · [holdDelay](#holddelay) · [mouseHeld](#mouseheld) · [mouseMoved](#mousemoved) · [rightMouseDown](#rightmousedown) · [otherMouseDown](#othermousedown) · [keyDown](#keydown) · [keyUp](#keyup) · [acceptsFirstResponder](#acceptsfirstresponder) · [takesTabKey](#takestabkey) · [becomeFirstResponder](#becomefirstresponder) · [resignFirstResponder](#resignfirstresponder)
+[setNextResponder](#setnextresponder) · [mouseDown](#mousedown) · [mouseUp](#mouseup) · [mouseDragged](#mousedragged) · [scrollWheel](#scrollwheel) · [magnify](#magnify) · [holdDelay](#holddelay) · [mouseHeld](#mouseheld) · [mouseMoved](#mousemoved) · [rightMouseDown](#rightmousedown) · [otherMouseDown](#othermousedown) · [keyDown](#keydown) · [keyUp](#keyup) · [acceptsFirstResponder](#acceptsfirstresponder) · [takesTabKey](#takestabkey) · [becomeFirstResponder](#becomefirstresponder) · [resignFirstResponder](#resignfirstresponder) · [performEditRole](#performeditrole) · [validateEditRole](#validateeditrole) · [editStateChanged](#editstatechanged)
 
 ### setNextResponder
 
@@ -255,6 +255,59 @@ bool resignFirstResponder(void) {
     return self.isValid();      // refuse to leave a bad value
 }
 ```
+
+### performEditRole
+
+```c
+bool performEditRole(u8* role)        // default false
+```
+
+An Edit menu command while this responder has the keyboard, or is on the
+chain above the one that has: `"copy"`, `"cut"`, `"paste"`, `"selectAll"`,
+`"delete"`, `"undo"` or `"redo"`. Return true when it was carried out.
+
+The command goes to the window's first responder, then up the chain (the
+superviews, the window, the application) until one returns true. It arrives
+from the menu item with that role (see `UXMenuItem.setRole`) or from its
+shortcut: Command on macOS and iOS, Control elsewhere. A shortcut that nothing
+takes goes on as an ordinary key, so a view sees it either as a role or as a
+key, never both. A native text field or text view carries out its own copy and
+paste.
+
+```c
+bool performEditRole(u8* role) {
+    if (UXStr.same(role, "copy")) { self.copySelection(); return true; }
+    if (UXStr.same(role, "paste")) { self.pasteHere(); return true; }
+    return false;                  // the chain goes on up
+}
+```
+
+### validateEditRole
+
+```c
+bool validateEditRole(u8* role)       // default false
+```
+
+Whether this responder would take the command now. The menu's item for the
+role is enabled when one on the chain says yes: Copy with something selected,
+Paste with something to paste. The items are asked again whenever the
+keyboard moves, and when a responder calls `editStateChanged`.
+
+### editStateChanged
+
+```c
+void editStateChanged(void)
+```
+
+Tells the menus that what this responder would take has changed (a selection
+made or cleared, something copied), so the Edit items are enabled again as
+`validateEditRole` now says.
+
+The menu bar's Edit items follow these calls on every backend. An item with an
+action of its own keeps its own enabled state. With no responder taking it, an
+item chosen from the menu goes to the focused native text control: on macOS
+through the system, on Windows and GTK through the control's own copy and
+paste. On the web a page's text field copies only through its own keys.
 
 ## A note on `self.`
 

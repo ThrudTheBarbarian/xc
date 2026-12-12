@@ -171,6 +171,33 @@ static int gNextH = 1, gLive = 0;
 static cairo_t* gCr; /* the cairo of the draw in flight */
 
 /* ── boot / loop ─────────────────────────────────────────────────────────── */
+/* ---- the Edit menu's roles for a native text widget --------------------------------------------------
+   For a menu item nothing in the toolkit took: the focused GtkText, GtkEntry or GtkTextView in the
+   active window carries the role out through its own actions (clipboard.copy, selection.select-all,
+   text.undo...).  validate != 0 only asks whether one has the focus.  1 if so. */
+int ux_gtk_edit_role_native(const char* role, int validate)
+    {
+    GListModel* tops = gtk_window_get_toplevels();
+    GtkWidget* focus = NULL;
+    for (guint i = 0; i < g_list_model_get_n_items(tops) && !focus; i++)
+        {
+        GtkWindow* w = GTK_WINDOW(g_list_model_get_item(tops, i));
+        if (gtk_window_is_active(w))
+            focus = gtk_root_get_focus(GTK_ROOT(w));
+        g_object_unref(w);
+        }
+    /* a GtkEntry's focus is its GtkText child */
+    if (!focus || !role || !(GTK_IS_TEXT(focus) || GTK_IS_TEXT_VIEW(focus)))
+        return 0;
+    if (validate)
+        return 1;
+    const char* act = strcmp(role, "copy") == 0 ? "clipboard.copy" : strcmp(role, "cut") == 0 ? "clipboard.cut"
+                    : strcmp(role, "paste") == 0 ? "clipboard.paste" : strcmp(role, "selectAll") == 0 ? "selection.select-all"
+                    : strcmp(role, "delete") == 0 ? "selection.delete" : strcmp(role, "undo") == 0 ? "text.undo"
+                    : strcmp(role, "redo") == 0 ? "text.redo" : NULL;
+    return act ? (gtk_widget_activate_action(focus, act, NULL) ? 1 : 0) : 0;
+    }
+
 /* ---- the clipboard (UXPasteboard.general) ----------------------------------------------------------
    The display's GdkClipboard, its text.  A clipboard another app holds is read asynchronously in GTK 4:
    the main context is turned until the text comes (or a second goes by).  The change count is the

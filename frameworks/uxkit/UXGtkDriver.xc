@@ -35,6 +35,7 @@
 // The shim (libUXIos.m).  Primitive signatures only — no CGRect crosses into xtc.
 i32 ux_gtk_boot(i32* w, i32* h);
 void ux_gtk_pump(void);
+i32 ux_gtk_edit_role_native(u8* role, i32 validate);
 void ux_gtk_wait_event(void);
 void ux_gtk_wait_event_ms(i32 ms);
 void ux_gtk_set_posted_hook(pointer fn);
@@ -850,6 +851,16 @@ class UXGtkDriver : Object<UXViewDriver>
         }
 
     // ---- boot / windows ------------------------------------------------------
+    // An Edit role carried out by the focused native text widget, for a menu item nothing in the toolkit
+    // took (its own clipboard, select-all and undo actions); and whether one has the focus.
+    i32 editRoleNative(u8* role)
+        {
+        return ux_gtk_edit_role_native(role, (i32)0);
+        }
+    i32 editRoleNativeValid(u8* role)
+        {
+        return ux_gtk_edit_role_native(role, (i32)1);
+        }
     // the system clipboard's plain text (UXPasteboard.general)
     bool clipboardSetText(u8* s)
         {

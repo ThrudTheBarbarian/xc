@@ -512,6 +512,190 @@ void ux_ak_focus_proxies_drop(int handle)
             g_proxy[handle][n] = nil;
             }
     }
+/* ── the Edit menu for drawn views ─────────────────────────────────────────────
+ * The Edit menu's items have no target, so they go to AppKit's first responder.  When a drawn view has
+ * the keyboard that is its focus proxy, or the content view: those answer cut:, copy:, paste:,
+ * selectAll:, delete:, undo: and redo: by offering the role to the toolkit's responder chain (the
+ * focused view up through the window and the application).  Untaken, undo and redo go on up AppKit's
+ * chain (the window's undo manager, which the toolkit's own undo works through); copy, cut, paste and
+ * Select All reach the view as the key they are, as they would with no menu.  Command-C, X, V and A
+ * typed with a drawn view focused are offered the same way before the menu sees them (views get key
+ * equivalents first), so the view never gets one twice. */
+static int (*g_edit_fn)(int handle, const char* role, int perform) = NULL;
+static const char* ak_edit_role_of(SEL a)
+    {
+    if (a == @selector(copy:)) return "copy";
+    if (a == @selector(cut:)) return "cut";
+    if (a == @selector(paste:)) return "paste";
+    if (a == @selector(selectAll:)) return "selectAll";
+    if (a == @selector(delete:)) return "delete";
+    if (a == sel_registerName("undo:")) return "undo";
+    if (a == sel_registerName("redo:")) return "redo";
+    return NULL;
+    }
+static int ak_edit_handle(id self)
+    {
+    if ([self isKindOfClass:[AKFocusProxy class]])
+        return ((AKFocusProxy*)self).handle;
+    return ak_win_of((NSView*)self);
+    }
+static BOOL ak_edit_is_undo(const char* role)
+    {
+    return role && (strcmp(role, "undo") == 0 || strcmp(role, "redo") == 0);
+    }
+/* The role's key, as the view would have had it with no menu: Command and the letter. */
+static void ak_edit_as_key(id self, const char* role)
+    {
+    unichar ch = strcmp(role, "copy") == 0 ? 'c' : strcmp(role, "cut") == 0 ? 'x' : strcmp(role, "paste") == 0 ? 'v' : strcmp(role, "selectAll") == 0 ? 'a' : 0;
+    if (!ch)
+        return;
+    NSWindow* w = [(NSView*)self window];
+    NSString* c = [NSString stringWithCharacters:&ch length:1];
+    unsigned short code = ch == 'c' ? 8 : ch == 'x' ? 7 : ch == 'v' ? 9 : 0;
+    NSEvent* e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand
+                                 timestamp:0 windowNumber:[w windowNumber] context:nil characters:c charactersIgnoringModifiers:c
+                                 isARepeat:NO keyCode:code];
+    ak_keyDown(self, @selector(keyDown:), e);
+    }
+static void ak_edit_action(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id sender)
+    {
+    const char* role = ak_edit_role_of(_cmd);
+    if (!role)
+        return;
+    if (g_edit_fn && g_edit_fn(ak_edit_handle(self), role, 1))
+        return;
+    if (ak_edit_is_undo(role))
+        {
+        [[(NSResponder*)self nextResponder] tryToPerform:_cmd with:sender];
+        return;
+        }
+    ak_edit_as_key(self, role);
+    }
+static BOOL ak_edit_validate(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id item)
+    {
+    SEL a = [item action];
+    const char* role = ak_edit_role_of(a);
+    if (!role)
+        return YES;
+    if (g_edit_fn && g_edit_fn(ak_edit_handle(self), role, 0))
+        return YES;
+    if (ak_edit_is_undo(role))
+        {
+        /* the next responder that does undo (the window, through its undo manager) decides */
+        for (NSResponder* r = [(NSResponder*)self nextResponder]; r; r = [r nextResponder])
+            if ([r respondsToSelector:a])
+                return [r respondsToSelector:@selector(validateMenuItem:)] ? [(id)r validateMenuItem:item] : YES;
+        }
+    return NO;
+    }
+static BOOL ak_edit_key_equivalent(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained NSEvent* ev)
+    {
+    BOOL (*up)(id, SEL, NSEvent*) = (BOOL (*)(id, SEL, NSEvent*))class_getMethodImplementation([NSView class], _cmd);
+    NSView* v = (NSView*)self;
+    NSEventModifierFlags f = [ev modifierFlags] & NSEventModifierFlagDeviceIndependentFlagsMask;
+    if ([[v window] firstResponder] != v || !(f & NSEventModifierFlagCommand) ||
+        (f & (NSEventModifierFlagControl | NSEventModifierFlagOption)))
+        return up(self, _cmd, ev);
+    NSString* k = [[ev charactersIgnoringModifiers] lowercaseString];
+    const char* role = NULL;
+    BOOL shift = (f & NSEventModifierFlagShift) != 0;
+    if ([k isEqualToString:@"c"] && !shift) role = "copy";
+    else if ([k isEqualToString:@"x"] && !shift) role = "cut";
+    else if ([k isEqualToString:@"v"] && !shift) role = "paste";
+    else if ([k isEqualToString:@"a"] && !shift) role = "selectAll";
+    else if ([k isEqualToString:@"z"]) role = shift ? "redo" : "undo";
+    if (!role)
+        return up(self, _cmd, ev);
+    if (g_edit_fn && g_edit_fn(ak_edit_handle(self), role, 1))
+        return YES;
+    if (ak_edit_is_undo(role))
+        return up(self, _cmd, ev); /* on to the menu: the window's undo */
+    ak_keyDown(self, @selector(keyDown:), ev); /* the view's own key, once */
+    return YES;
+    }
+static Class ak_view_class(void);
+void ux_ak_set_edit_hook(void* fn)
+    {
+    g_edit_fn = (int (*)(int, const char*, int))fn;
+    Class cs[2] = { [AKFocusProxy class], ak_view_class() };
+    const char* acts[7] = { "cut:", "copy:", "paste:", "selectAll:", "delete:", "undo:", "redo:" };
+    for (int i = 0; i < 2; i++)
+        {
+        for (int j = 0; j < 7; j++)
+            class_addMethod(cs[i], sel_registerName(acts[j]), (IMP)ak_edit_action, "v@:@");
+        class_addMethod(cs[i], @selector(validateMenuItem:), (IMP)ak_edit_validate, "c@:@");
+        class_addMethod(cs[i], @selector(performKeyEquivalent:), (IMP)ak_edit_key_equivalent, "c@:@");
+        }
+    }
+/* For tests: the main menu item titled `title`, validated as AppKit would before showing it (1 enabled). */
+int ux_ak_test_menu_validate(const char* title)
+    {
+    NSString* t = ak_ns(title);
+    NSMenu* bar = [NSApp mainMenu];
+    for (NSInteger i = 0; i < [bar numberOfItems]; i++)
+        {
+        NSMenu* m = [[bar itemAtIndex:i] submenu];
+        for (NSMenuItem* it in [m itemArray])
+            if ([[it title] isEqualToString:t])
+                {
+                [m update];
+                return [it isEnabled] ? 1 : 0;
+                }
+        }
+    return -1;
+    }
+/* For tests: Command (and Shift) with a key, as NSApp offers a key equivalent: to the window's views
+ * first, then the main menu.  1 if one took it. */
+int ux_ak_test_window_key_equivalent(int handle, const char* key, int shift)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle] || !key)
+        return 0;
+    NSString* k = ak_ns(key);
+    NSEventModifierFlags f = NSEventModifierFlagCommand | (shift ? NSEventModifierFlagShift : 0);
+    NSEvent* e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:f timestamp:0
+                              windowNumber:[g_win[handle] windowNumber] context:nil characters:k charactersIgnoringModifiers:k
+                                 isARepeat:NO keyCode:0];
+    if ([g_win[handle] performKeyEquivalent:e])
+        return 1;
+    return [[NSApp mainMenu] performKeyEquivalent:e] ? 1 : 0;
+    }
+/* For tests: the main menu's item titled `title` chosen, as a click on it would with window `handle` key
+ * (1 if it was found).  A window in capture mode is never key, so the action is sent where AppKit would
+ * send it for a key window: the first responder up its chain that answers it. */
+int ux_ak_test_menu_choose_in(int handle, const char* title)
+    {
+    NSString* t = ak_ns(title);
+    NSMenu* bar = [NSApp mainMenu];
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return 0;
+    for (NSInteger i = 0; i < [bar numberOfItems]; i++)
+        for (NSMenuItem* it in [[[bar itemAtIndex:i] submenu] itemArray])
+            if ([[it title] isEqualToString:t])
+                {
+                id tgt = [it target];
+                for (NSResponder* r = [g_win[handle] firstResponder]; !tgt && r; r = [r nextResponder])
+                    if ([r respondsToSelector:[it action]])
+                        tgt = r;
+                return tgt ? ([NSApp sendAction:[it action] to:tgt from:it] ? 1 : 0) : 0;
+                }
+    return 0;
+    }
+int ux_ak_test_menu_choose(const char* title)
+    {
+    NSString* t = ak_ns(title);
+    NSMenu* bar = [NSApp mainMenu];
+    for (NSInteger i = 0; i < [bar numberOfItems]; i++)
+        {
+        NSMenu* m = [[bar itemAtIndex:i] submenu];
+        for (NSInteger j = 0; j < [m numberOfItems]; j++)
+            if ([[[m itemAtIndex:j] title] isEqualToString:t])
+                {
+                [m performActionForItemAtIndex:j];
+                return 1;
+                }
+        }
+    return 0;
+    }
 static Class ak_view_class(void)
     {
     if (g_drawViewClass)

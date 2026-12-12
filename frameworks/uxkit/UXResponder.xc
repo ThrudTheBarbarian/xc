@@ -18,6 +18,43 @@
 
 #import "UXEvent.xc"
 
+// The Edit menu's commands go to the responder that has the keyboard and up the chain from it: its
+// role names ("copy", "cut", "paste", "selectAll", "delete", "undo", "redo").
+bool uxIsEditRole(u8* r)
+    {
+    if (r == (u8*)0 || r[0] == (u8)0)
+        {
+        return false;
+        }
+    u8* names[7];
+    names[0] = (u8*)"copy";
+    names[1] = (u8*)"cut";
+    names[2] = (u8*)"paste";
+    names[3] = (u8*)"selectAll";
+    names[4] = (u8*)"delete";
+    names[5] = (u8*)"undo";
+    names[6] = (u8*)"redo";
+    for (i32 k = (i32)0; k < (i32)7; k = k + (i32)1)
+        {
+        u8* n = names[k];
+        i32 i = (i32)0;
+        while (n[i] != (u8)0 && r[i] == n[i])
+            {
+            i = i + (i32)1;
+            }
+        if (n[i] == (u8)0 && r[i] == (u8)0)
+            {
+            return true;
+            }
+        }
+    return false;
+    }
+// Set by UXApplication: an Edit role offered to the key window's responder chain (perform, or only ask
+// whether it would be taken), and told when what has the keyboard changes (the Edit items revalidate).
+callback gUXEditRoleFn bool(u8* role, bool perform);
+callback gUXEditStateFn void(void);
+
+
 class UXResponder
     {
     weak : UXResponder* nextResponder; // weak: a responder never owns the next one
@@ -111,6 +148,47 @@ class UXResponder
             nextResponder.otherMouseDown(e);
             }
         }
+    // ---- the Edit menu -------------------------------------------------------
+    // An Edit menu command ("copy", "cut", "paste", "selectAll", "delete", "undo", "redo") while this
+    // responder has the keyboard, or is on the chain above the one that has: true when it carried it
+    // out.  The command goes to the first responder, then up the chain (the superviews, the window, the
+    // application) until one takes it.  A native text field or text view carries its own out.
+    bool performEditRole(u8* role)
+        {
+        return false;
+        }
+    // Whether this responder would take the command now (the menu item is enabled when one on the
+    // chain says yes): Copy with something selected, Paste with something to paste.
+    bool validateEditRole(u8* role)
+        {
+        return false;
+        }
+    // Tells the menus that what this responder would take has changed (a selection made or cleared,
+    // something copied): the Edit items revalidate.  Changing what has the keyboard does this already.
+    void editStateChanged(void)
+        {
+        if (gUXEditStateFn)
+            {
+            gUXEditStateFn();
+            }
+        }
+    // The chain from r up, asked in turn: the first that takes (or would take) the role.
+    static bool editRoleFrom(UXResponder* r, u8* role, bool perform)
+        {
+        UXResponder* at = r;
+        i32 guard = (i32)0;
+        while (at != (UXResponder*)0 && guard < (i32)4096)
+            {
+            if (perform ? at.performEditRole(role) : at.validateEditRole(role))
+                {
+                return true;
+                }
+            at = at.nextResponder;
+            guard = guard + (i32)1;
+            }
+        return false;
+        }
+
     // ---- first responder ---------------------------------------------------
     // Can I take the keyboard?  A view says yes by overriding this (UXTextField does).
     bool acceptsFirstResponder(void)

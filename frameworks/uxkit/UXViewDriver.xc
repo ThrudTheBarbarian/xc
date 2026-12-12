@@ -254,6 +254,11 @@ protocol UXViewDriver
     // Makes a built menu bar's item (itemOrd; -1: the menu itself) the platform's own of a kind
     // (UXMenuItem.setRole, UXMenu.setRole).  Optional: only a backend with such items has it.
     optional void menuRole(pointer menu, i32 titleOrd, i32 itemOrd, u8 * role);
+    // An Edit role ("copy", "paste"...) carried out by the native control that has the focus (a text
+    // field's own copy), for a menu item nothing in the toolkit took: 1 if one did.
+    optional i32 editRoleNative(u8 * role);
+    // Whether the native control with the focus would take an Edit role (a text field: copy, paste...).
+    optional i32 editRoleNativeValid(u8 * role);
     // The width a native control of `kind` wants for `text`, as the platform draws it (its own font and
     // insets: iOS's filled button), or 0 to measure it the toolkit's way.
     optional i32 controlNaturalWidth(i32 kind, u8 * text);

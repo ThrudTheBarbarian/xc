@@ -1018,10 +1018,26 @@ i32 ux_ak_clip_count(void);
 void ux_ak_set_label_selectable(i32 handle, i32 node, i32 on);
 void ux_ak_set_field_editable(i32 handle, i32 node, i32 on);
 void ux_ak_set_focus_hook(pointer fn);
+void ux_ak_set_edit_hook(pointer fn);
 void ux_ak_focus_proxy(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 hidden);
 void ux_ak_focus_proxy_tab(i32 handle, i32 node, i32 takesTab);
 void ux_ak_focus_view(i32 handle, i32 node);
 // AppKit's Tab reached a drawn view's focus proxy: the view becomes the window's first responder.
+// An Edit role from the menu or its key while a drawn view has the keyboard: the window's responder
+// chain (perform != 0), or whether it would take it (perform == 0).  1 if taken.
+i32 xgAKEditRole(i32 handle, u8* role, i32 perform)
+    {
+    if (gApp == (UXApplication*)0)
+        {
+        return (i32)0;
+        }
+    UXWindow* w = gApp.windowWithHandle(handle);
+    if (w == (UXWindow*)0)
+        {
+        return (i32)0;
+        }
+    return w.editRole(role, perform != (i32)0) ? (i32)1 : (i32)0;
+    }
 void xgAKViewFocus(i32 handle, i32 node)
     {
     if (gApp == (UXApplication*)0)
@@ -1066,6 +1082,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_set_reopen_hook((pointer)&uxAppReopened);          // the Dock icon clicked
         ux_ak_set_status_hook((pointer)&ux_status_clicked);      // a status item clicked
         ux_ak_set_focus_hook((pointer)&xgAKViewFocus);             // Tab onto a drawn view
+        ux_ak_set_edit_hook((pointer)&xgAKEditRole);               // the Edit menu to a drawn view
         ux_ak_set_table_swipe_hooks((pointer)&xgAKSwipeCount, (pointer)&xgAKSwipeTitle, (pointer)&xgAKSwipeColor, (pointer)&xgAKSwipeStyle,
                                     (pointer)&xgAKSwipeChose);
         ux_ak_set_table_menu_hooks((pointer)&xgAKTableMenu, (pointer)&xgAKTableMenuKey);

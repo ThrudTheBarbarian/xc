@@ -89,8 +89,27 @@ class UXMenuItem : Object
         {
         action = a;
         }
+    // An Edit item ("copy", "paste"...) goes first to whatever has the keyboard (performEditRole, up
+    // the responder chain); its own action only if none takes it, and else to a native field's own copy
+    // or paste where the backend can do that (editRoleNative).
     void fire(void)
         {
+        if (uxIsEditRole(role))
+            {
+            if (gUXEditRoleFn && gUXEditRoleFn(role, true))
+                {
+                return;
+                }
+            if (!action && gDriver != (UXViewDriver*)0)
+                {
+                callback n i32(u8* r) = &gDriver.editRoleNative;
+                if (n)
+                    {
+                    n(role);
+                    }
+                return;
+                }
+            }
         if (action)
             {
             action(self);
@@ -454,6 +473,21 @@ void uxMenuPicked(i32 pick)
             for (u16 i = (u16)0; i < mn.items.count(); i++)
                 {
                 UXMenuItem* it = (UXMenuItem* ?)mn.items.get(i);
+                if (it.key != (u8)0 && it.key == c && it.keyShift == shift && !it.isSeparator && uxIsEditRole(it.role))
+                    {
+                    // an Edit shortcut: to whatever has the keyboard; untaken, the key goes on to it as a
+                    // key (a native field copies, a view's keyDown sees it), never to both
+                    if (gUXEditRoleFn && gUXEditRoleFn(it.role, true))
+                        {
+                        return true;
+                        }
+                    if (it.action && it.enabled)
+                        {
+                        it.action(it);
+                        return true;
+                        }
+                    return false;
+                    }
                 if (it.key != (u8)0 && it.key == c && it.keyShift == shift && it.enabled && !it.isSeparator)
                     {
                     it.fire();
@@ -462,6 +496,33 @@ void uxMenuPicked(i32 pick)
                 }
             }
         return false;
+        }
+
+    // The Edit items (an Edit role and no action of their own) enabled as the key window's chain says
+    // (validateEditRole): called whenever what has the keyboard changes.  A backend whose native menus
+    // validate their own (AppKit) skips it.
+    void validateEditItems(void)
+        {
+        if (!gUXEditRoleFn)
+            {
+            return;
+            }
+        for (u16 m = (u16)0; m < menus.count(); m++)
+            {
+            UXMenu* mn = (UXMenu* ?)menus.get(m);
+            for (u16 i = (u16)0; i < mn.items.count(); i++)
+                {
+                UXMenuItem* it = (UXMenuItem* ?)mn.items.get(i);
+                if (!it.isSeparator && uxIsEditRole(it.role) && !it.action)
+                    {
+                    bool on = gUXEditRoleFn(it.role, false);
+                    if (on != it.enabled)
+                        {
+                        self.setEnabled(m, i, on);
+                        }
+                    }
+                }
+            }
         }
 
     // Reflect model state back into the live menu.  GEM redraws.

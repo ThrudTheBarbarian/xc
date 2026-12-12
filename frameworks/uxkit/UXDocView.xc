@@ -850,6 +850,51 @@ class UXDocView : UXView<UXTextViewDelegate>
         ((UXTextView*)blockViews.get((u32)k)).setSelectedRange(Range.make(off, (i32)0));
         self.setNeedsDisplay();
         }
+    // The Edit menu while the document has the keyboard itself (a selection across blocks, or a part
+    // selected): copy and cut the selection's text, paste over it, delete it, select everything.  A text
+    // block with the keyboard keeps its own (its native copy and Select All).
+    bool validateEditRole(u8* role)
+        {
+        if (spanning)
+            {
+            if (UXStr.same(role, (u8*)"copy") || UXStr.same(role, (u8*)"selectAll"))
+                {
+                return true;
+                }
+            return editing && (UXStr.same(role, (u8*)"cut") || UXStr.same(role, (u8*)"paste") || UXStr.same(role, (u8*)"delete"));
+            }
+        return selectedPart >= (i32)0 && UXStr.same(role, (u8*)"selectAll");
+        }
+    bool performEditRole(u8* role)
+        {
+        if (!self.validateEditRole(role))
+            {
+            return false;
+            }
+        if (UXStr.same(role, (u8*)"selectAll"))
+            {
+            self.selectAll();
+            return true;
+            }
+        if (UXStr.same(role, (u8*)"copy") || UXStr.same(role, (u8*)"cut"))
+            {
+            UXPasteboard.general().writeText(self.spanText().cString());
+            if (UXStr.same(role, (u8*)"cut"))
+                {
+                self.deleteSpan();
+                }
+            return true;
+            }
+        if (UXStr.same(role, (u8*)"paste"))
+            {
+            u8* t = UXPasteboard.general().text();
+            self.deleteSpan();
+            self.typeAtCaret(t);
+            return true;
+            }
+        self.deleteSpan(); // delete
+        return true;
+        }
     // Keys while the selection spans blocks.
     void spanKey(UXEvent* e)
         {

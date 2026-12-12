@@ -161,6 +161,8 @@ class UXApplication : UXResponder
         exitCode = (i32)0;
         gUXAppearanceHook = &self.appearanceChanged;
         gUXReopenHook = &self.reopened;
+        gUXEditRoleFn = &self.editRole;
+        gUXEditStateFn = &self.editStateChanged;
         quitsWithLastWindow = true;
         gUXTrackMouse = &uxTrackMouse;
 #ifdef UX_PLATFORM_DEFAULT
@@ -225,6 +227,7 @@ class UXApplication : UXResponder
         {
         menuBar = mb;
         mb.install(screenW);
+        self.editStateChanged();
         }
 
     void setDelegate(UXApplicationDelegate* d)
@@ -287,6 +290,37 @@ class UXApplication : UXResponder
             return false;
             }
         return gDriver.boot(&screenW, &screenH); // the driver owns its graphics + theme
+        }
+
+    // ---- the Edit menu ---------------------------------------------------------
+    // An Edit role ("copy", "paste"...) offered to the key window's responder chain, which ends at the
+    // application: perform it, or only ask whether it would be taken.  Asked only, an untaken role is
+    // still enabled when the native control with the focus would take it (a text field's own copy).
+    bool editRole(u8* role, bool perform)
+        {
+        bool took = keyWindow != (UXWindow*)0 ? keyWindow.editRole(role, perform) : UXResponder.editRoleFrom((UXResponder*)self, role, perform);
+        if (took || perform || gDriver == (UXViewDriver*)0)
+            {
+            return took;
+            }
+        callback n i32(u8* r) = &gDriver.editRoleNativeValid;
+        return n ? n(role) != (i32)0 : false;
+        }
+    // What has the keyboard changed: the menu bar's Edit items revalidate.
+    void editStateChanged(void)
+        {
+        if (menuBar != (UXMenuBar*)0)
+            {
+            menuBar.validateEditItems();
+            }
+        }
+    void setKeyWindow(UXWindow* w)
+        {
+        if (keyWindow != w)
+            {
+            keyWindow = w;
+            self.editStateChanged();
+            }
         }
 
     void addWindow(UXWindow* w)
@@ -631,7 +665,7 @@ class UXApplication : UXResponder
             UXWindow* w = ev.handle != (i32)0 ? self.windowWithHandle(ev.handle) : self.windowAt((i32)ev.x, (i32)ev.y);
             if (w != (UXWindow*)0)
                 {
-                keyWindow = w; // clicking a window gives it the keyboard
+                self.setKeyWindow(w); // clicking a window gives it the keyboard
                 w.dispatchMouse(ev);
                 }
             }
@@ -667,7 +701,7 @@ class UXApplication : UXResponder
             UXWindow* w = ev.handle != (i32)0 ? self.windowWithHandle(ev.handle) : self.windowAt((i32)ev.x, (i32)ev.y);
             if (w != (UXWindow*)0)
                 {
-                keyWindow = w;
+                self.setKeyWindow(w);
                 w.dispatchRightMouse(ev);
                 }
             }
@@ -676,7 +710,7 @@ class UXApplication : UXResponder
             UXWindow* w = ev.handle != (i32)0 ? self.windowWithHandle(ev.handle) : self.windowAt((i32)ev.x, (i32)ev.y);
             if (w != (UXWindow*)0)
                 {
-                keyWindow = w;
+                self.setKeyWindow(w);
                 w.dispatchOtherMouse(ev);
                 }
             }

@@ -8437,6 +8437,57 @@ class UXWin32Driver : Object<UXViewDriver>
                    ? (i32)1
                    : (i32)0;
         }
+    // Is the focused control a native text control (an EDIT, or a RichEdit text view)?
+    pointer editFocus(void)
+        {
+        pointer f = GetFocus();
+        if (f == (pointer)0)
+            {
+            return (pointer)0;
+            }
+        if (self.isEditClass(f) != (i32)0)
+            {
+            return f;
+            }
+        u8 cn[16];
+        if (GetClassNameA(f, (pointer)&cn[0], (i32)16) > (i32)0 && (cn[0] == (u8)'R' || cn[0] == (u8)'r') && (cn[1] == (u8)'I' || cn[1] == (u8)'i')
+            && (cn[2] == (u8)'C' || cn[2] == (u8)'c') && (cn[3] == (u8)'H' || cn[3] == (u8)'h'))
+            {
+            return f;
+            }
+        return (pointer)0;
+        }
+    // An Edit role carried out by the focused native text control, for a menu item nothing in the
+    // toolkit took (the control's own copy, cut, paste, select all, delete, undo and redo).
+    i32 editRoleNative(u8* role)
+        {
+        pointer f = self.editFocus();
+        if (f == (pointer)0)
+            {
+            return (i32)0;
+            }
+        u32 msg = (u32)0;
+        pointer wp = (pointer)0;
+        pointer lp = (pointer)0;
+        if (UXIcon.same(role, (u8*)"copy")) { msg = (u32)$0301; }
+        else if (UXIcon.same(role, (u8*)"cut")) { msg = (u32)$0300; }
+        else if (UXIcon.same(role, (u8*)"paste")) { msg = (u32)$0302; }
+        else if (UXIcon.same(role, (u8*)"delete")) { msg = (u32)$0303; }
+        else if (UXIcon.same(role, (u8*)"undo")) { msg = (u32)$0304; }
+        else if (UXIcon.same(role, (u8*)"redo")) { msg = (u32)$0454; } // EM_REDO (a RichEdit; an EDIT ignores it)
+        else if (UXIcon.same(role, (u8*)"selectAll")) { msg = (u32)$00B1; lp = (pointer)(i64)-1; } // EM_SETSEL 0, -1
+        if (msg == (u32)0)
+            {
+            return (i32)0;
+            }
+        SendMessageA(f, msg, wp, lp);
+        return (i32)1;
+        }
+    // Whether the focused native text control would take an Edit role: any, while one has the focus.
+    i32 editRoleNativeValid(u8* role)
+        {
+        return self.editFocus() != (pointer)0 ? (i32)1 : (i32)0;
+        }
     i32 handleOf(pointer hwnd)
         {
         for (i32 i = (i32)1; i < gW32NextHandle; i = i + (i32)1)

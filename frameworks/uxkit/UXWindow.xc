@@ -865,6 +865,10 @@ class UXWindow : UXResponder
                 }
             }
         firstResponder = r;
+        if (gUXEditStateFn)
+            {
+            gUXEditStateFn(); // the Edit items follow what has the keyboard
+            }
         if (r != (UXResponder*)0)
             {
             bool took = r.becomeFirstResponder();
@@ -881,6 +885,13 @@ class UXWindow : UXResponder
             return took;
             }
         return true;
+        }
+
+    // An Edit menu command offered to this window's chain: its first responder up, then the window and
+    // the application (perform it, or only ask whether it would be taken).
+    bool editRole(u8* role, bool perform)
+        {
+        return UXResponder.editRoleFrom(firstResponder != (UXResponder*)0 ? firstResponder : (UXResponder*)self, role, perform);
         }
 
     // ---- keyboard navigation (§5) --------------------------------------------
