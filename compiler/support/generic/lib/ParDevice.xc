@@ -2649,6 +2649,15 @@ class ParDevice
     // Keep host (bytes long) resident in owner's slot: parked, so the next
     // host access fetches it. False when it cannot be parked (or no entry is
     // free): the caller then copies it back as usual.
+    // The size a resident block was kept at, or -1 when it is not kept.
+    static i64 residentBytes(pointer host)
+        {
+        for (u32 i = (u32)0; i < (u32)PAR_RES; i = i + (u32)1)
+            if (gParResHost[i] == host)
+                return gParResBytes[i];
+        return (i64)-1;
+        }
+
     static bool keepResident(pointer host, Object* owner, u32 slot, i64 bytes, ParChunk* proto)
         {
 #if !(ARCH_arm64 || ARCH_x86_64 || OS_windows)
@@ -2664,7 +2673,14 @@ class ParDevice
             gParResSlowMs = ms;
             }
         resLock();
+        // A block kept again takes its own entry: the copy the old entry
+        // named is older than this run's, and two entries for one block
+        // were moved together and fetched once, so the second outlived
+        // the copy it named.
         u32 at = (u32)PAR_RES;
+        for (u32 i = (u32)0; i < (u32)PAR_RES && at == (u32)PAR_RES; i = i + (u32)1)
+            if (gParResHost[i] == host)
+                at = i;
         for (u32 i = (u32)0; i < (u32)PAR_RES && at == (u32)PAR_RES; i = i + (u32)1)
             if (gParResHost[i] == (pointer)0)
                 at = i;
@@ -2684,6 +2700,8 @@ class ParDevice
             gParResBytes[at] = bytes;
             gParResBlock[at] = ParDevice.slot(proto.parName());
             }
+        else if (at != (u32)PAR_RES && gParResHost[at] == host)
+            gParResHost[at] = (pointer)0;
         resUnlock();
         return kept;
 #endif

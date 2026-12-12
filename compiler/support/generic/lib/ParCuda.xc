@@ -545,7 +545,11 @@ class ParCuda
         pointer res = ParDevice.residentIn(owner(), k);
         if (res != (pointer)0 && res != host && !ParCuda.parkResident(k, res))
             ParDevice.fetchResident(res, false);
-        if (host != (pointer)0 && res != host)
+        // This block resident in this slot at another size (a run over part
+        // of it after a run over all of it) comes back too: the slot's copy
+        // is the only current one, and the upload below reads the host's
+        // pages, which a DMA reads whatever their protection.
+        if (host != (pointer)0 && (res != host || ParDevice.residentBytes(host) != bytes))
             ParDevice.fetchResident(host, false);
         if (host != (pointer)0 && res == host && gParCuUpLen[k] == bytes)
             {
@@ -974,7 +978,7 @@ class ParCuda
             // One kept in another slot comes back too, written whole or not:
             // the copy there would be fetched over this run's results later,
             // and what the run does not write is only there.
-            if (!resOut[nd] || ParDevice.residentIn(owner(), nd) != h)
+            if (!resOut[nd] || ParDevice.residentIn(owner(), nd) != h || ParDevice.residentBytes(h) != l.bufLen[i])
                 ParDevice.fetchResident(h, false);
             asWhole[nd] = resOut[nd] || (l.bufFp[i] != (i64)0 && l.bufIn[i] != (i64)0 && wholeAgain(nd, h, l.bufLen[i], &budget));
             // Written whole and not read, it is not sent, unless its slot
@@ -1479,9 +1483,11 @@ class ParCuda
             // An array written whole is not sent, but a copy of it kept in
             // another slot comes back first: fetched later, it would land
             // over this run's results, and what lies past the run's writes
-            // is only there (#15).
+            // is only there (#15). So does one kept in this slot at another
+            // length: a run that writes part of an array the slot keeps
+            // whole would otherwise replace the only copy of the rest.
             pointer h = *(pointer*)(obj + l.bufOff[i]);
-            if (l.bufOut[i] != (i64)0 && ParDevice.residentIn(owner(), nd) != h)
+            if (l.bufOut[i] != (i64)0 && (ParDevice.residentIn(owner(), nd) != h || ParDevice.residentBytes(h) != l.bufLen[i]))
                 ParDevice.fetchResident(h, false);
             dev[nd] = uploadKeeping(nd, l.bufOut[i] != (i64)0 ? (pointer)0 : h, l.bufLen[i],
                                     l.bufIn[i] != (i64)0);
