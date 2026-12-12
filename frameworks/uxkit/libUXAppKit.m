@@ -5115,6 +5115,23 @@ int ux_ak_control_check(int handle, int node)
 // a gate must be able to tell "the shadow tree was updated" from "the control
 // moved".  Returns 0 when there is no control.  Coordinates are the shim's
 // own (top-left origin), matching what set_control_frame was handed.
+/* For tests: a native control's frame as it is on screen, in the window content view's coordinates
+ * (top-left origin), whatever view it lives in now (a scroll document, scrolled or not).  0 = none. */
+int ux_ak_test_control_window_frame(int handle, int node, int* x, int* y, int* w, int* h)
+    {
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return 0;
+    NSView* v = g_ctl[handle][node];
+    NSView* content = g_view[handle];
+    if (!v || !content || ![v superview])
+        return 0;
+    NSRect r = [content convertRect:[v frame] fromView:[v superview]];
+    *x = (int)r.origin.x;
+    *y = [content isFlipped] ? (int)r.origin.y : (int)([content bounds].size.height - r.origin.y - r.size.height);
+    *w = (int)r.size.width;
+    *h = (int)r.size.height;
+    return 1;
+    }
 int ux_ak_control_frame(int handle, int node, int* x, int* y, int* w, int* h)
     {
     if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
@@ -6743,7 +6760,18 @@ void ux_ak_reparent_to_scroll(int handle, int node, int scrollNode, int ax, int 
         }
     if (setFrame)
         {
+        /* ax,ay is the control's place in the toolkit's tree, which never includes the native
+         * scroll; converting it through the document as it is scrolled now would pin the control
+         * to the screen.  So take the scroll back out: the frame is where the control sits in the
+         * document, scrolled or not, and the document carries it with the scroll. */
         NSPoint p = [content convertPoint:NSMakePoint(ax, ay) toView:doc];
+        NSClipView* clip = [sv contentView];
+        NSRect cb = [clip bounds];
+        p.x -= cb.origin.x;
+        if ([doc isFlipped])
+            p.y -= cb.origin.y;
+        else
+            p.y += (NSHeight([doc frame]) - NSHeight(cb)) - cb.origin.y; /* scrolled to the top: no change */
         [ctl setFrame:NSMakeRect(p.x, p.y, aw, ah)];
         }
     }
