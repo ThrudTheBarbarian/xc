@@ -44,12 +44,21 @@ i32 sysctlbyname(u8* name, pointer oldp, u64* oldlenp, pointer newp, u64 newlen)
 // end's, private:docs/Design/neon-matmul.md): t 0 for f32, 1 for f64; MR in
 // bits 0-15, NR in 16-31, tile rows in 32-47, tile columns in 48-63.
 u64 __xt_mm_tiles(u32 t);
-// The skinny product's kernels (the arm64 back end's, #927), f32, bf16 and
-// f16 weights: ParSkinny's whole passes of outputs, the outputs done.
+#endif
+#if ARCH_arm64 || ARCH_x86_64
+// The skinny product's kernels (the back end's, #927), f32, bf16 and f16
+// weights: ParSkinny's whole passes of outputs, the outputs done.
 struct _XtSkinnyArgs { pointer x; pointer w; pointer c; i64 m; i64 n; i64 kk; i64 jw; i64 yc; }
+#endif
+#if ARCH_arm64
 i64 __xt_neon_skinny_f32(_XtSkinnyArgs* a);
 i64 __xt_neon_skinny_bf16(_XtSkinnyArgs* a);
 i64 __xt_neon_skinny_f16(_XtSkinnyArgs* a);
+#endif
+#if ARCH_x86_64
+i64 __xt_x86_skinny_f32(_XtSkinnyArgs* a);
+i64 __xt_x86_skinny_bf16(_XtSkinnyArgs* a);
+i64 __xt_x86_skinny_f16(_XtSkinnyArgs* a);
 #endif
 #if ARCH_x86_64 && OS_linux
 i32 open(u8* path, i32 flags, ...);   // variadic, as C declares it (FileHandle passes a mode)
@@ -857,36 +866,66 @@ class ParSkinny : ParChunk
     pointer _xk;    // x for the kernel at m > 2: k-major, k x mp (4 or 8)
 
     // Whether this product's row-contiguous passes run in the back end's
-    // kernel (#927): an arm64 kernel for f32 elements (the weight f32, bf16
-    // or f16), c's outputs contiguous, the kernel's self-test passed. x is
-    // copied k-major for it when m > 2 (the lanes are x's rows, padded to 4
-    // or 8 with +0.0).
+    // kernel (#927): an arm64 or x86-64 kernel for f32 elements (the weight
+    // f32, bf16 or f16), c's outputs contiguous, the kernel's self-test
+    // passed. x is copied k-major for it as kernelX says.
     bool useKernel(void)
         {
-#if ARCH_arm64
+#if ARCH_arm64 || ARCH_x86_64
         if (_esz != (u32)4 || _jc != (i64)1 || _m > (i64)8 || !ParSkinny.kernelOk(_wt))
             return false;
+#if ARCH_arm64
         // f32 weights at m 1: the loops already read the weight at the
         // memory's rate, a little faster than the kernel's transposes
         if (_wt == (u32)0 && _m == (i64)1)
             return false;
-        if (_m > (i64)2)
+#else
+        // f32 weights at m 1 and 2: on all cores the loops already read the
+        // weight at the memory's rate, and the kernel's eight or sixteen row
+        // streams a thread read it no faster (a little slower at m 2 on a
+        // Ryzen 9 9955HX)
+        if (_wt == (u32)0 && _m <= (i64)2)
+            return false;
+#endif
+        if (ParSkinny.kernelLanes(_m) > (i64)0)
             {
-            i64 mp = _m <= (i64)4 ? (i64)4 : (i64)8;
-            _xk = malloc((u64)(mp * (_kk > (i64)0 ? _kk : (i64)1)) * (u64)4);
+            _xk = ParSkinny.kernelX(_x, _m, _kk);
             if (_xk == (pointer)0)
                 return false;
-            f32* xs = (f32*)_x;
-            f32* xk = (f32*)_xk;
-            for (i64 k = (i64)0; k < _kk; k = k + (i64)1)
-                for (i64 i = (i64)0; i < mp; i = i + (i64)1)
-                    xk[k * mp + i] = i < _m ? xs[i * _kk + k] : 0.0;
             }
         _kern = true;
         return true;
 #else
         return false;
 #endif
+        }
+
+    // The kernel's x at m rows: 0 for x as it is (row-major), else the lanes
+    // of a k-major copy (k x lanes, the padding +0.0). arm64 takes it for m >
+    // 2 (4 lanes to m 4, else 8), x86-64 for m > 1 (8).
+    static i64 kernelLanes(i64 m)
+        {
+#if ARCH_arm64
+        if (m <= (i64)2)
+            return (i64)0;
+        return m <= (i64)4 ? (i64)4 : (i64)8;
+#else
+        return m <= (i64)1 ? (i64)0 : (i64)8;
+#endif
+        }
+
+    static pointer kernelX(pointer x, i64 m, i64 kk)
+        {
+        i64 mp = ParSkinny.kernelLanes(m);
+        pointer xk = malloc((u64)(mp * (kk > (i64)0 ? kk : (i64)1)) * (u64)4);
+        if (xk == (pointer)0)
+            return xk;
+        f32* xs = (f32*)x;
+        f32* xd = (f32*)xk;
+        for (i64 k = (i64)0; k < kk; k = k + (i64)1)
+            for (i64 i = (i64)0; i < mp; i = i + (i64)1)
+                xd[k * mp + i] = i < m ? xs[i * kk + k] : 0.0;
+        return xk;
         }
 
     void release(void)
@@ -901,10 +940,10 @@ class ParSkinny : ParChunk
     // The kernel's passes over outputs [j0, j1): the outputs done.
     i64 kernel(i64 j0, i64 j1)
         {
-#if ARCH_arm64
+#if ARCH_arm64 || ARCH_x86_64
         u64 es = _wt == (u32)0 ? (u64)4 : (u64)2;
         _XtSkinnyArgs q;
-        q.x = _m > (i64)2 ? _xk : _x;
+        q.x = _xk != (pointer)0 ? _xk : _x;
         q.w = (pointer)((u8*)_w + (u64)(_ow + j0 * _jw) * es);
         q.c = (pointer)((u8*)_c + (u64)(_oc + j0) * (u64)4);
         q.m = _m;
@@ -912,11 +951,19 @@ class ParSkinny : ParChunk
         q.kk = _kk;
         q.jw = _jw * (i64)es;
         q.yc = _yc * (i64)4;
+#if ARCH_arm64
         if (_wt == (u32)1)
             return __xt_neon_skinny_bf16(&q);
         if (_wt == (u32)2)
             return __xt_neon_skinny_f16(&q);
         return __xt_neon_skinny_f32(&q);
+#else
+        if (_wt == (u32)1)
+            return __xt_x86_skinny_bf16(&q);
+        if (_wt == (u32)2)
+            return __xt_x86_skinny_f16(&q);
+        return __xt_x86_skinny_f32(&q);
+#endif
 #else
         return (i64)0;
 #endif
@@ -1003,15 +1050,11 @@ class ParSkinny : ParChunk
                 if (pass == (u32)1)
                     {
                     // the kernel's x, as useKernel copies it
-                    i64 mp = m <= (i64)4 ? (i64)4 : (i64)8;
-                    if (m > (i64)2)
+                    if (ParSkinny.kernelLanes(m) > (i64)0)
                         {
-                        g._xk = malloc((u64)(mp * kk) * (u64)4);
+                        g._xk = ParSkinny.kernelX(x, m, kk);
                         if (g._xk == (pointer)0)
                             return false;
-                        for (i64 k = (i64)0; k < kk; k = k + (i64)1)
-                            for (i64 i = (i64)0; i < mp; i = i + (i64)1)
-                                ((f32*)g._xk)[k * mp + i] = i < m ? ((f32*)x)[i * kk + k] : 0.0;
                         }
                     g._kern = true;
                     }
