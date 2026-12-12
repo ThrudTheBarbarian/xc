@@ -678,6 +678,20 @@ static void key_released_cb(GtkEventControllerKey* k, guint kv, guint code, GdkM
  * for as long as the user holds the mouse down.  The release is itself an
  * event, so the wait always ends. */
 int ux_gtk_drag_next(int* x, int* y);
+/* Test: a click's release waiting to be delivered (ux_gtk_test_click_at).  A press a view follows as a
+ * drag (trackMouse) loops here until the button comes up; a real release reaches that loop from GTK,
+ * so the test's is handed to it the same way, from inside the loop. */
+static int gTestRelease, gTestRelHandle;
+static double gTestRelX, gTestRelY;
+void ux_gtk_input(int handle, int what, int button, double x, double y, int px);
+static void test_release_now(void)
+    {
+    if (gTestRelease)
+        {
+        gTestRelease = 0;
+        ux_gtk_input(gTestRelHandle, 2, 1, gTestRelX, gTestRelY, 0);
+        }
+    }
 static int gDragTimedOut;
 static gboolean drag_timeout_cb(gpointer ud)
     {
@@ -687,6 +701,7 @@ static gboolean drag_timeout_cb(gpointer ud)
 /* ux_gtk_drag_next that gives up after ms with the button still held (2, x/y untouched). */
 int ux_gtk_drag_next_within(int* x, int* y, int ms)
     {
+    test_release_now();
     if (!gBtnDown)
         return 0;
     gDragTimedOut = 0;
@@ -703,6 +718,7 @@ int ux_gtk_drag_next_within(int* x, int* y, int ms)
     }
 int ux_gtk_drag_next(int* x, int* y)
     {
+    test_release_now();
     if (!gBtnDown)
         return 0;
     /* Wait for a move that has not been reported yet -- then CONSUME the flag,
@@ -2299,8 +2315,14 @@ void ux_gtk_test_click_at(int handle, int x, int y)
     double tx = x, ty = y;
     if (scroll_doc_point(handle, wp.x, wp.y, &tx, &ty) < 0)
         return; /* on the container's own scrollbar */
+    /* the release is pending before the press: a view that follows the press as a drag gets it
+     * inside its drag loop, as a real one arrives; any other gets it straight after the press */
+    gTestRelease = 1;
+    gTestRelHandle = handle;
+    gTestRelX = tx;
+    gTestRelY = ty;
     ux_gtk_input(handle, 1, 1, tx, ty, 0);
-    ux_gtk_input(handle, 2, 1, tx, ty, 0);
+    test_release_now();
     }
 /* Test: a scroll container's document (its drawing area), to read back what it painted. */
 int ux_gtk_test_scroll_native(int handle, int node)
