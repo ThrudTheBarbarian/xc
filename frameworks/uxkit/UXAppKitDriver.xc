@@ -75,6 +75,7 @@ i32 ux_ak_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
 void ux_ak_window_set_content(i32 handle, pointer fn, pointer ud);
 void ux_ak_window_open(i32 handle);
 void ux_ak_window_front(i32 handle);
+void ux_ak_window_set_visible(i32 handle, i32 on);
 i32 ux_ak_open_panel(u8* prompt, u8* startDir, u8* out, i32 outCap);
 i32 ux_ak_save_panel(u8* prompt, u8* startDir, u8* defaultName, u8* out, i32 outCap);
 i32 ux_ak_color_panel(i32 r, i32 g, i32 b, i32* outR, i32* outG, i32* outB);
@@ -1232,6 +1233,10 @@ class UXAppKitDriver : Object<UXViewDriver>
     void windowOrderFront(i32 handle)
         {
         ux_ak_window_front(handle);
+        }
+    void windowSetVisible(i32 handle, bool on)
+        {
+        ux_ak_window_set_visible(handle, on ? (i32)1 : (i32)0);
         }
     bool hasNativeFileOpen(void)
         {

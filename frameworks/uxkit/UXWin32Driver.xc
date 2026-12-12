@@ -5485,6 +5485,19 @@ class UXWin32Driver : Object<UXViewDriver>
         BringWindowToTop(gW32Hwnds[handle]);
         SetForegroundWindow(gW32Hwnds[handle]);
         }
+    // UXWindow.hide/show: SW_HIDE keeps the window and its child controls; SW_SHOW maps it again where it was.
+    void windowSetVisible(i32 handle, bool on)
+        {
+        if (handle <= (i32)0 || gW32Hwnds[handle] == (pointer)0)
+            {
+            return;
+            }
+        ShowWindow(gW32Hwnds[handle], on ? (i32)SW_SHOW : (i32)SW_HIDE);
+        if (on)
+            {
+            SetForegroundWindow(gW32Hwnds[handle]);
+            }
+        }
     // The common file dialogs, GetOpenFileName and GetSaveFileName.  (They were once thought to hang
     // under Wine; as with ChooseColor, what hung was a test with nothing to answer the modal dialog.)
     bool hasNativeFileOpen(void)

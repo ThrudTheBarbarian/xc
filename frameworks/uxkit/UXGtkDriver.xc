@@ -60,6 +60,7 @@ void ux_gtk_window_set_content(i32 handle, pointer fn, pointer ud);
 void ux_gtk_window_open(i32 handle, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_window_set_title(i32 handle, u8* s);
 void ux_gtk_window_front(i32 handle);
+void ux_gtk_window_set_visible(i32 handle, i32 on);
 void ux_gtk_window_close(i32 handle);
 void ux_gtk_window_invalidate(i32 handle);
 void ux_gtk_content_geometry(i32 handle, i32* w, i32* h);
@@ -1144,6 +1145,10 @@ class UXGtkDriver : Object<UXViewDriver>
     void windowOrderFront(i32 handle)
         {
         ux_gtk_window_front(handle);
+        }
+    void windowSetVisible(i32 handle, bool on)
+        {
+        ux_gtk_window_set_visible(handle, on ? (i32)1 : (i32)0);
         }
     // UIScrollView milestone
     void windowContentSize(i32 handle, i32 w, i32 h)

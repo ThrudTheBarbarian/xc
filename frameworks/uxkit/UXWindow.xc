@@ -175,6 +175,10 @@ class UXWindow : UXResponder
     i32 sheetStyle;
     bool isPopover;              // opened by openPopover (a sheet where the driver has no popover)
     callback onSheetClose void(UXWindow* sheet);
+    // Closing by its user (the close box, Cmd-W): asked first, when set; false keeps the window open.
+    callback onShouldClose bool(UXWindow* w);
+    bool hidesOnClose;           // the user's close hides the window instead (setHidesOnClose)
+    bool hiddenByApp;            // hide() ran and show() has not
 
     void init(void)
         {
@@ -736,10 +740,75 @@ class UXWindow : UXResponder
             gDriver.windowOrderFront(handle);
             }
         }
-    // false once close() ran (native window destroyed)
+    // false once close() ran (native window destroyed).  A hidden window is still open.
     bool isOpen(void)
         {
         return handle != (i32)0;
+        }
+
+    // ---- hiding --------------------------------------------------------------
+    // A window that hides when its user closes it keeps everything it holds: its views, their state
+    // and the first responder.  The app shows it again with show() (from the Dock, a status item or
+    // a menu) and closes it for good with close().  An app that keeps running with no window open
+    // (UXApplication.setQuitsWhenLastWindowCloses(false)) hides its main window this way.
+    void setHidesOnClose(bool on)
+        {
+        hidesOnClose = on;
+        }
+    bool hidesWhenClosed(void)
+        {
+        return hidesOnClose;
+        }
+    // Off the screen, with everything kept.  A hidden window still counts as open: hiding never ends
+    // the app.  On iOS and Android, where a window is the app's screen, it only records the state.
+    void hide(void)
+        {
+        if (handle == (i32)0 || hiddenByApp)
+            {
+            return;
+            }
+        hiddenByApp = true;
+        callback f void(i32 h, bool on) = &gDriver.windowSetVisible;
+        if (f)
+            {
+            f(handle, false);
+            }
+        }
+    // Back where it was, at its size, with its views and first responder, in front and key.
+    void show(void)
+        {
+        if (handle == (i32)0)
+            {
+            return;
+            }
+        bool was = hiddenByApp;
+        hiddenByApp = false;
+        callback f void(i32 h, bool on) = &gDriver.windowSetVisible;
+        if (was && f)
+            {
+            f(handle, true);
+            }
+        gDriver.windowOrderFront(handle);
+        self.displayAll();
+        }
+    bool isVisible(void)
+        {
+        return handle != (i32)0 && !hiddenByApp;
+        }
+    // The user asked to close it (the close box, Cmd-W): ask onShouldClose, then hide or close.
+    // Returns true when the window was closed for good.
+    bool userClose(void)
+        {
+        if (onShouldClose && !onShouldClose(self))
+            {
+            return false;
+            }
+        if (hidesOnClose)
+            {
+            self.hide();
+            return false;
+            }
+        return true;
         }
 
     // ---- teardown ------------------------------------------------------------

@@ -2289,6 +2289,31 @@ void ux_ak_window_open(int handle)
     [win makeFirstResponder:g_view[handle]];
     }
 // Raise an already-open window to the front and make it key (a Windows-menu pick).
+/* UXWindow.hide/show: off the screen and back, keeping the window and all it holds.  Recorded too, so
+ * a test in capture mode (where no window is ever on the screen) can read what the app asked for. */
+static unsigned char g_winHidden[UX_MAXW];
+void ux_ak_window_set_visible(int handle, int on)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return;
+    g_winHidden[handle] = on ? 0 : 1;
+    if (!g_interactive)
+        return;
+    if (on)
+        [g_win[handle] makeKeyAndOrderFront:nil];
+    else
+        [g_win[handle] orderOut:nil];
+    }
+/* For tests: 1 when the window is on the screen (in capture mode: not hidden by the app), 0 when not,
+ * -1 when there is no such window. */
+int ux_ak_test_window_visible(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return -1;
+    if (!g_interactive)
+        return g_winHidden[handle] ? 0 : 1;
+    return [g_win[handle] isVisible] ? 1 : 0;
+    }
 void ux_ak_window_front(int handle)
     {
     if (!g_interactive)

@@ -58,6 +58,7 @@ closes as a backstop. From a control's action, prefer
 ## Topics
 
 **Opening** · [open](#open) · [openWithTree](#openwithtree) · [openSheet](#opensheet) · [setOnSheetClose](#setonsheetclose--issheet) · [isSheet](#setonsheetclose--issheet) · [close](#close) · [isOpen](#isopen)
+**Hiding** · [setHidesOnClose](#sethidesonclose) · [onShouldClose](#onshouldclose) · [hide](#hide--show--isvisible) · [show](#hide--show--isvisible) · [isVisible](#hide--show--isvisible)
 **Chrome** · [setTitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setSubtitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setModified](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setInfo](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setIcon](#settitle--setsubtitle--setmodified--setinfo--seticon) · [orderFront](#orderfront) · [setMinimumSize](#setminimumsize) · [toolbarInChrome](#toolbarinchrome) · [showLine](#showline--hideline) · [hideLine](#showline--hideline)
 **Scrolling** · [setContentSize](#setcontentsize) · [scrollTo](#scrollto--scrollx--scrolly) · [scrollX](#scrollto--scrollx--scrolly) · [scrollY](#scrollto--scrollx--scrolly)
 **Painting** · [display](#display) · [displayAll](#displayall) · [snapshot](#snapshot)
@@ -146,7 +147,60 @@ bool isOpen(void)
 ```
 
 True while a native window exists. The window object may outlive its native
-window; the handle shows which state it is in.
+window; the handle shows which state it is in. A hidden window is still open.
+
+### setHidesOnClose
+
+```c
+void setHidesOnClose(bool on)
+bool hidesWhenClosed(void)
+```
+
+With `true`, the user's close (the close box, and Cmd-W where the app's menu
+has a Close item) hides the window instead of closing it. The window keeps
+its views, their state and its first responder, and [`isOpen`](#isopen) stays
+true. An app that keeps running with no window open hides its main window this
+way, then shows it again when it is asked to (see
+[`UXApplication`](/compiler/api/uxkit/uxapplication/)).
+
+```c
+app.setQuitsWhenLastWindowCloses(false);
+mainWindow.setHidesOnClose(true);
+// on UXApplicationShouldReopenNotification, and "Open" in the status item's menu:
+mainWindow.show();
+// Quit in the app menu ends it: app.quit(0)
+```
+
+[`close`](#close) from code still closes the window for good.
+
+### onShouldClose
+
+```c
+callback onShouldClose bool(UXWindow* w);
+```
+
+Asked when the user closes the window, before it closes or hides. Return
+`false` to keep it, for example while a draft is saved; the app may hide it
+itself. Not asked for [`close`](#close) from code.
+
+### hide / show / isVisible
+
+```c
+void hide(void)
+void show(void)
+bool isVisible(void)
+```
+
+`hide` takes the window off the screen and keeps it, with everything it holds.
+`show` puts it back where it was, at its size, with its views and first
+responder, in front and key. `isVisible` is true while the window is open and
+not hidden. A hidden window still counts as one of the app's windows, so hiding
+never ends the app, even when it [quits with its last
+window](/compiler/api/uxkit/uxapplication/#setquitswhenlastwindowcloses).
+
+On macOS, Windows and Linux the native window is ordered out (or unmapped) and
+back. On iOS and Android, where a window is the app's screen, and on the web,
+`hide` and `show` record the state and leave the window on the screen.
 
 ### setTitle / setSubtitle / setModified / setInfo / setIcon
 

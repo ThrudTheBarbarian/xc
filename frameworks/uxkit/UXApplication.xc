@@ -384,6 +384,19 @@ class UXApplication : UXResponder
             self.stop();
             }
         }
+    // The first window on the screen (not hidden), or nil.
+    UXWindow* firstVisibleWindow(void)
+        {
+        for (u16 i = (u16)0; i < windows.count(); i = i + (u16)1)
+            {
+            UXWindow* wi = (UXWindow* ?)windows.get(i);
+            if (wi != (UXWindow*)0 && wi.isVisible())
+                {
+                return wi;
+                }
+            }
+        return (UXWindow*)0;
+        }
     // Whether closing the last window ends the app: yes by default (on every platform).  A Mac app
     // that keeps running with no window open (Mail, until Cmd-Q) says false, and shows a window again
     // when UXApplicationShouldReopenNotification comes (its Dock icon clicked).  quit() still ends it.
@@ -696,11 +709,20 @@ class UXApplication : UXResponder
             }
         else if (k == (u8)UXEventClose)
             {
-            // Close only the window whose close box was hit; quit only when the LAST window goes.
+            // Close only the window whose close box was hit; quit only when the LAST window goes.  The
+            // window may refuse (onShouldClose) or hide instead (setHidesOnClose); a hidden window stays
+            // in the list, so hiding never ends the app.
             UXWindow* w = self.windowWithHandle(ev.handle);
             if (w != (UXWindow*)0)
                 {
-                self.closeWindow(w);
+                if (w.userClose())
+                    {
+                    self.closeWindow(w);
+                    }
+                else if (!w.isVisible() && keyWindow == w)
+                    {
+                    keyWindow = self.firstVisibleWindow();
+                    }
                 }
             // untagged close (no handle) -> treat as app quit
             else

@@ -1799,6 +1799,23 @@ static void win_drop_target(GtkFixed* fix, int handle)
     g_signal_connect(dt, "drop", G_CALLBACK(win_drop), GINT_TO_POINTER(handle));
     gtk_widget_add_controller(GTK_WIDGET(fix), GTK_EVENT_CONTROLLER(dt));
     }
+/* The close box: the toolkit closes the window, not GTK, so the app hears it (UXEventClose, 8) and
+ * may hide the window or refuse instead.  Handed over on the next pass of the main loop, outside GTK's
+ * own signal, and GTK is told the close is handled. */
+static gboolean close_later(gpointer ud)
+    {
+    if (gMouse)
+        gMouse(8, 0, 0, GPOINTER_TO_INT(ud), 0);
+    return G_SOURCE_REMOVE;
+    }
+static gboolean close_request_cb(GtkWindow* w, gpointer ud)
+    {
+    (void)w;
+    if (!gMouse)
+        return FALSE; /* no toolkit listening: GTK closes it */
+    g_idle_add(close_later, ud);
+    return TRUE;
+    }
 int ux_gtk_window_create(int x, int y, int w, int h)
     {
     if (gNextH >= UXGTK_MAXW)
@@ -1817,6 +1834,7 @@ int ux_gtk_window_create(int x, int y, int w, int h)
     gWin[hh] = win;
     gFix[hh] = fix;
     gArea[hh] = area;
+    g_signal_connect(win, "close-request", G_CALLBACK(close_request_cb), GINT_TO_POINTER(hh));
     GtkEventController* ec = gtk_event_controller_legacy_new();
     g_signal_connect(ec, "event", G_CALLBACK(event_cb), GINT_TO_POINTER(hh));
     gtk_widget_add_controller(GTK_WIDGET(win), ec);
@@ -1870,6 +1888,31 @@ void ux_gtk_window_set_title(int handle, const char* s)
 void ux_gtk_window_front(int handle)
     {
     gtk_window_present(gWin[handle]);
+    }
+/* UXWindow.hide/show: unmapped and mapped again, keeping the window and its widgets. */
+void ux_gtk_window_set_visible(int handle, int on)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || !gWin[handle])
+        return;
+    gtk_widget_set_visible(GTK_WIDGET(gWin[handle]), on ? TRUE : FALSE);
+    if (on)
+        gtk_window_present(gWin[handle]);
+    ux_gtk_pump();
+    }
+/* For tests: 1 when the window is mapped, 0 when not, -1 when there is no such window. */
+int ux_gtk_test_window_visible(int handle)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || !gWin[handle])
+        return -1;
+    return gtk_widget_get_visible(GTK_WIDGET(gWin[handle])) ? 1 : 0;
+    }
+/* For tests: the close box pressed, as GTK asks the window. */
+void ux_gtk_test_close_request(int handle)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || !gWin[handle])
+        return;
+    gboolean handled = FALSE;
+    g_signal_emit_by_name(gWin[handle], "close-request", &handled);
     }
 void ux_gtk_window_close(int handle)
     {

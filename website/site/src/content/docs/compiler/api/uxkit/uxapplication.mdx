@@ -66,7 +66,13 @@ and notifications are shown. To get a window back, observe
 when the Dock icon is clicked on macOS, and when a
 [`UXStatusItem`](/compiler/api/uxkit/uxstatusitem/) with neither a menu nor an
 `onClick` is clicked on macOS and Windows. Its `userInfo` holds
-`hasVisibleWindows`. To start at login with no window, see
+`hasVisibleWindows`. A main window that holds a lot (a mailbox, an editor's
+documents) can be kept instead of reopened: give it
+[`setHidesOnClose(true)`](/compiler/api/uxkit/uxwindow/#sethidesonclose), and
+its close box hides it, and call its
+[`show`](/compiler/api/uxkit/uxwindow/#hide--show--isvisible) when the
+notification comes. A hidden window counts as open, so hiding never ends the
+app. To start at login with no window, see
 [`UXLoginItem`](/compiler/api/uxkit/uxloginitem/). [`stop`](#stop) still
 ends the app.
 

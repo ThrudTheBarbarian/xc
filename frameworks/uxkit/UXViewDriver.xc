@@ -241,6 +241,9 @@ protocol UXViewDriver
     // The smallest a window's content may be made by its user (0 x 0: no limit).  Optional: a
     // backend whose windows are not resized by hand (GEM's, a device's) leaves it out.
     optional void windowSetMinSize(i32 handle, i32 w, i32 h);
+    // Take a window off the screen, keeping it and all it holds, or put it back (UXWindow.hide/show).
+    // Optional: a backend whose window is the app's whole screen (iOS, Android, GEM) leaves it out.
+    optional void windowSetVisible(i32 handle, bool on);
     // Whether the system shows apps in its dark appearance.  Optional: a backend with no dark
     // appearance (GEM) leaves it out and is light.  The driver calls uxAppearanceChanged when it changes.
     optional bool appearanceIsDark(void);
