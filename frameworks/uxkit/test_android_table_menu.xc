@@ -17,6 +17,7 @@ extern void ux_and_test_call_later(pointer fn, i32 ms);
 extern void ux_and_test_popup_pick(i32 i);
 extern i32 ux_and_test_popup_titles(u8* out, i32 cap);
 extern i32 ux_and_test_table_long_press(i32 handle, i32 node, i32 row);
+extern i32 ux_and_test_table_cell(i32 handle, i32 node, i32 row, i32 col, u8* out, i32 cap);
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -140,6 +141,11 @@ void nativeChecks(void)
 void outlineChecks(void)
     {
     i32 h = gWin.handle;
+    // the account was opened (setExpanded) before the outline's list existed: its folders show under it
+    u8 cell[64];
+    ux_and_test_table_cell(h, (i32)gOv.index, (i32)1, (i32)0, &cell[0], (i32)64);
+    ck(gOv.rowCount() == (i32)3 && same(&cell[0], (u8*)"Inbox"),
+       "an outline item opened before its list existed shows open: its children are rows, natively too");
     ux_and_test_popup_pick((i32)0);
     gDid = (u8*)0;
     gMenuItem = (Folder*)0;
