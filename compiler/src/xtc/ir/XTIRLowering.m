@@ -13089,6 +13089,18 @@ static const NSUInteger kVarargSlotBytes = 8;
                 v = cv;
             vt = v.type;
             }
+        // A float is promoted to double, as C does, so the callee reads it the
+        // same way whether the caller wrote 2.5, 2.5f or a float variable:
+        // va_arg(ap, float) reads a double and narrows it. As the port.
+        if (vt && vt.kind == XTIRTypeKindF32)
+            {
+            XTIRValue* dv = [self emitInsnOpcode:XTIROpFpExt
+                                          result:[XTIRType f64Type]
+                                        operands:@[ [XTIROperand useWithValueId:v.valueId] ]];
+            if (dv)
+                v = dv;
+            vt = v.type;
+            }
         [tail addObject:v];
         total += (vt && vt.kind == XTIRTypeKindAgg && vt.byteWidth > 0) ? vt.byteWidth : kVarargSlotBytes;
         }
