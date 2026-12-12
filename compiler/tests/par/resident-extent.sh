@@ -5,10 +5,12 @@
 # writes half of it in place (half-inout.xc); a block that learns to copy
 # back overwriting an array another block keeps (learned.xc, each run with
 # no learned settings); and a generated chain of half- and whole-array
-# blocks (copyback.xc). Built here for x86_64 with the
-# runtime compiled in, run on the Linux CUDA host over ssh: each program's
-# output under XC_PAR=gpu must be its output under XC_PAR=cpu, in each of
-# three runs. Skipped when no host is named or it has no NVIDIA card.
+# blocks (copyback.xc). Built here for x86_64 twice, with the runtime
+# compiled in and against this tree's shared libRuntime (what a program
+# links by default, copied to the host with it), and run on the Linux CUDA
+# host over ssh: each program's output under XC_PAR=gpu must be its output
+# under XC_PAR=cpu, in each of three runs. Skipped when no host is named or
+# it has no NVIDIA card; the shared leg when the runtime library is not built.
 #
 #   XTC_LINUX_CUDA_HOST=<host> bash tests/par/resident-extent.sh
 set -u
@@ -27,21 +29,32 @@ W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 R="resident-extent.$$"
 ssh $SSHO "$LG" "rm -rf $R; mkdir -p $R" || { echo "FAIL resident-extent: cannot reach $LG"; exit 1; }
 fail=0
-for p in half-write half-inout learned copyback; do
-    timeout 900 "$XC" -q -A x86_64 -dynamic --no-runtime-lib -H . -O2 -o "$W/$p" "tests/par/resident-extent/$p.xc" > "$W/$p.b" 2>&1 \
-        || { echo "FAIL resident-extent: $p.xc does not build"; head -3 "$W/$p.b"; fail=1; continue; }
+LIB=support/runtime-lib/x86_64-linux
+legs="static"
+if [ -f "$LIB/libRuntime.so" ]; then
+    scp $SSHO -q "$LIB"/*.so "$LG:$R/" && legs="static shared"
+else
+    echo "resident-extent: no $LIB/libRuntime.so here, the shared leg skipped"
+fi
+for leg in $legs; do
+for q in half-write half-inout learned copyback; do
+    p="$q-$leg"
+    lf="--no-runtime-lib"; [ $leg = shared ] && lf=""
+    timeout 900 "$XC" -q -A x86_64 -dynamic $lf -H . -O2 -o "$W/$p" "tests/par/resident-extent/$q.xc" > "$W/$p.b" 2>&1 \
+        || { echo "FAIL resident-extent: $q.xc does not build ($leg)"; head -3 "$W/$p.b"; fail=1; continue; }
     scp $SSHO -q "$W/$p" "$LG:$R/$p" || { echo "FAIL resident-extent: copy of $p to $LG"; fail=1; continue; }
-    out=$(ssh $SSHO "$LG" "cd $R && XC_PAR=cpu timeout 120 ./$p > $p.cpu 2>&1;
+    out=$(ssh $SSHO "$LG" "cd $R && export LD_LIBRARY_PATH=\$PWD && XC_PAR=cpu timeout 120 ./$p > $p.cpu 2>&1;
         XC_PAR=gpu XC_PAR_REPORT=1 timeout 120 ./$p > $p.rep 2>&1;
         grep -q 'par: CUDA device' $p.rep || { echo nocuda; exit 0; }
         bad=0; for r in 1 2 3; do rm -f \$HOME/.config/$p.conf; XC_PAR=gpu timeout 120 ./$p > $p.gpu 2>&1; cmp -s $p.gpu $p.cpu || bad=\$((bad + 1)); done
         rm -f \$HOME/.config/$p.conf; echo \$bad")
     case "$out" in
-        nocuda) echo "FAIL resident-extent: $p did not find the CUDA device on $LG"; fail=1 ;;
+        nocuda) echo "FAIL resident-extent: $p did not find the CUDA device on $LG ($leg)"; fail=1 ;;
         0) ;;
-        *) echo "FAIL resident-extent: $p.xc differs from the CPU in $out of 3 CUDA runs ($LG)"; fail=1 ;;
+        *) echo "FAIL resident-extent: $q.xc ($leg runtime) differs from the CPU in $out of 3 CUDA runs ($LG)"; fail=1 ;;
     esac
 done
+done
 ssh $SSHO "$LG" "rm -rf $R"
-[ $fail -eq 0 ] && echo "--- resident-extent: pass ($LG) ---"
+[ $fail -eq 0 ] && echo "--- resident-extent: pass ($legs; $LG) ---"
 exit $fail
