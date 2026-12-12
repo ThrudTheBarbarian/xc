@@ -2966,6 +2966,13 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
     if (cond.op == XTBinaryOpLe)
         hi = [[XTBinaryExprNode alloc] initWithOp:XTBinaryOpAdd left:cast(i64T, hi)
                                             right:[[XTLiteralIntNode alloc] initWithValue:1 location:loc] location:loc];
+    // A link of a chain (#862): the run is told the next statement is a
+    // block, so it need not wait for this one or set its arrays aside.
+    if (frame[@"chain"])
+        [site addObject:stmt([[XTMethodCallExprNode alloc] initWithReceiver:ident(@"Par")
+                                                                 methodName:@"chainNext"
+                                                                  arguments:@[]
+                                                                   location:loc])];
     if (!tensorGuard)
         {
         XTASTNode* run = [[XTMethodCallExprNode alloc] initWithReceiver:ident(@"Par")

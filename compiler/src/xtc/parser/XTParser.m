@@ -7759,6 +7759,9 @@ static NSString* scCombine(NSString* op, NSString* r, NSString* v)
         return nil;
     if (a[@"scanned"])
         return a[@"node"];
+    // Not fused, a block followed at once by another is a chain (#862).
+    if (self.parNoFuse && !self.parNoChain && !a[@"nofuse"] && [self parNextIsBlock])
+        a[@"chain"] = @YES;
     // The blocks after it, while each fuses with what is built so far.
     if (!self.parNoFuse)
         {
@@ -7788,6 +7791,8 @@ static NSString* scCombine(NSString* op, NSString* r, NSString* v)
     NSMutableDictionary* frame = a[@"frame"];
     XTSourceLocation* loc = a[@"loc"];
     NSArray* head = a[@"head"];
+    if (a[@"chain"])
+        frame[@"chain"] = @YES;
     NSMutableArray* savedNoted = self.pfwNoted;
     self.pfwNoted = [NSMutableArray array];
     XTASTNode* out = [self parDesugarBody:body frame:frame name:name reductions:reductions at:loc];
@@ -7814,17 +7819,23 @@ static NSString* scCombine(NSString* op, NSString* r, NSString* v)
     return [NSString stringWithFormat:@"%@:%lu", loc.filename.lastPathComponent ?: @"?", (unsigned long)loc.line];
     }
 
+// Whether the next statement is a par block.
+- (BOOL)parNextIsBlock
+    {
+    XTToken* t1 = [self peekToken:1];
+    XTToken* t2 = [self peekToken:2];
+    return [self check:XTTokenIdentifier] && [[self currentToken].value isEqualToString:@"par"] &&
+           (t1.type == XTTokenLBrace || t1.type == XTTokenColon ||
+            (t1.type == XTTokenIdentifier && (t2.type == XTTokenLBrace || t2.type == XTTokenColon)));
+    }
+
 // Reads the next statement as a par block and fuses it into a when it may;
 // else puts the parse back. Whether it fused.
 - (BOOL)parFuseNext:(NSMutableDictionary*)a
     {
     if (a[@"nofuse"])
         return NO;
-    XTToken* t1 = [self peekToken:1];
-    XTToken* t2 = [self peekToken:2];
-    if (!([self check:XTTokenIdentifier] && [[self currentToken].value isEqualToString:@"par"] &&
-          (t1.type == XTTokenLBrace || t1.type == XTTokenColon ||
-           (t1.type == XTTokenIdentifier && (t2.type == XTTokenLBrace || t2.type == XTTokenColon)))))
+    if (![self parNextIsBlock])
         return NO;
     NSDictionary* mark = [self parAutoMark];
     NSString* first = [self parFuseLabel:a];
@@ -7848,6 +7859,10 @@ static NSString* scCombine(NSString* op, NSString* r, NSString* v)
         return YES;
         }
     [self parAutoRollback:mark];
+    // Blocks that run apart with nothing between them are a chain (#862):
+    // the first one's run is told that the next statement is a block.
+    if (second && why.length > 0 && !self.parNoChain)
+        a[@"chain"] = @YES;
     if (second && why.length > 0)
         [_diagnostics emitWarning:[NSString stringWithFormat:@"the 'par' blocks '%@' and '%@' run apart: %@", first, second, why]
                          category:XTWarnParAuto

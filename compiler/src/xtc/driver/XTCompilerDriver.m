@@ -1409,6 +1409,7 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
 #endif
     parser.parDeviceDefault = _options.parDeviceDefault;
     parser.parNoFuse = _options.noParFuse;
+    parser.parNoChain = _options.noParChain;
     parser.webModules = _options.useWasm32Backend;
     parser.goalDefault = _goalDirective ? _goalDirective : _options.goalDefault;
     parser.libraryFiles = _libraryFiles;
@@ -1778,6 +1779,7 @@ static NSString* libraryAbiId(NSString* output)
 #endif
     parser.parDeviceDefault = _options.parDeviceDefault;
     parser.parNoFuse = _options.noParFuse;
+    parser.parNoChain = _options.noParChain;
     parser.webModules = _options.useWasm32Backend;
     parser.goalDefault = _goalDirective ? _goalDirective : _options.goalDefault;
     parser.libraryFiles = _libraryFiles;
@@ -2758,6 +2760,7 @@ static NSString* libraryAbiId(NSString* output)
 #endif
     parser.parDeviceDefault = _options.parDeviceDefault;
     parser.parNoFuse = _options.noParFuse;
+    parser.parNoChain = _options.noParChain;
     // XC_PAR_AUTO_TRACE=1: a line on stderr for each loop --par-style=auto
     // looks at, what it decided and why. Mirrored in the port.
     const char* trace = getenv("XC_PAR_AUTO_TRACE");

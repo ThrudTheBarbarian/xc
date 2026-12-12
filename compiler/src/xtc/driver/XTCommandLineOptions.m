@@ -87,6 +87,7 @@
 @property(nonatomic, readwrite) NSInteger threadSafeARC;
 @property(nonatomic, readwrite) BOOL parKernelsAll;
 @property(nonatomic, readwrite) BOOL noParFuse;
+@property(nonatomic, readwrite) BOOL noParChain;
 @property(nonatomic, readwrite) BOOL parAuto;
 @property(nonatomic, readwrite) NSInteger parDeviceDefault;
 @property(nonatomic, readwrite) NSUInteger goalDefault;
@@ -1345,6 +1346,10 @@ static NSString* sExecutablePath = nil;
             {
             opts.noParFuse = YES;
             }
+        else if ([arg isEqualToString:@"-fno-par-chain"])
+            {
+            opts.noParChain = YES;
+            }
         else if ([arg hasPrefix:@"--par-style="])
             {
             // auto: loops become par blocks, each choosing its devices at run
@@ -1931,6 +1936,7 @@ static NSString* sExecutablePath = nil;
             "                             the program spawns a thread.\n"
             "  -fno-thread-safe-arc       Force plain, non-atomic ARC refcounts.\n"
             "  -fno-par-fuse              Run adjacent par blocks as separate blocks\n"
+            "  -fno-par-chain             Wait for each par block before the next starts\n"
             "  -fpar-kernels=all          Every par block carries every GPU kernel\n"
             "                             form, for workers on other machines (xcd);\n"
             "                             on by itself where XC_PAR_REMOTE is set.\n"

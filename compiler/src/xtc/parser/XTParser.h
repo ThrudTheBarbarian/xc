@@ -52,6 +52,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) NSUInteger goalNow;
 // -fno-par-fuse: adjacent par blocks stay apart (#147).
 @property(nonatomic) BOOL parNoFuse;
+// -fno-par-chain: adjacent par blocks are not run as a chain (#862).
+@property(nonatomic) BOOL parNoChain;
 // --par-style's device for a par block with no :device (1 cpu, 2 gpu), or 0.
 @property(nonatomic) NSInteger parDeviceDefault;
 // The files --par-style=auto leaves alone: the standard library's and the

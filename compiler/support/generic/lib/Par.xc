@@ -692,6 +692,12 @@ class Par
 #endif
         }
 
+    // The next statement is another block (#862); a serial run has nothing
+    // to overlap.
+    static void chainNext(void)
+        {
+        }
+
     static bool kept(u32 n)
         {
         return true;
@@ -817,6 +823,13 @@ class Par
         return (i64)((u8*)p).length * elem;
 #endif
 #endif
+        }
+
+    // The block about to run is a link of a chain (#862): the next statement
+    // is another block, and the host does nothing between them. Nothing uses
+    // it yet; the GPU runtimes will run such a block without waiting for it.
+    static void chainNext(void)
+        {
         }
 
     // Whether the block --par-style made of a loop (ParImpl$<n>) runs as a
