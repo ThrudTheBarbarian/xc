@@ -34,7 +34,7 @@ GROUPS = {
         "UXChessPosition", "UXChessBoardView"],
     "Geometry & drawing": ["UXGeom", "UXRect", "UXPoint", "UXSize", "UXGraphics",
         "UXPainter", "UXShapePath", "UXColor", "UXGradient", "UXIcon", "UXImage", "UXAnimation",
-        "UXViewport", "UXVecCanvas"],
+        "UXViewport", "UXVecCanvas", "UXGraphLayout", "UXSequenceLayout"],
     "Rsc files & the designer": ["UXRsc", "UXRscV2", "UXDesignable"],
     "Drivers & backends": ["UXViewDriver", "UXGemDriver", "UXWin32Driver", "UXAppKitDriver",
         "UXWebDriver", "UXIosDriver", "UXGemGraphics", "UXGdiGraphics", "UXCocoaGraphics",
