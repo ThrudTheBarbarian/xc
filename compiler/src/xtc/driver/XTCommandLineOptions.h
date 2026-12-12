@@ -255,6 +255,11 @@ NS_ASSUME_NONNULL_BEGIN
 |* comparison.
 \****************************************************************************/
 @property(nonatomic, readonly) BOOL noParFuse;
+/****************************************************************************\
+|* `-fno-par-chain`: each par block's run is waited for before the next
+|* starts (#862).
+\****************************************************************************/
+@property(nonatomic, readonly) BOOL noParChain;
 // --par-style=auto — an outermost `for (T i in a..b)` loop in plain code becomes a
 // `par` block when its shape allows; one par-check cannot prove independent,
 // or a GPU cannot run, is demoted to a serial run (warning par-auto).

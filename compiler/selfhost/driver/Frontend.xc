@@ -68,6 +68,7 @@ class FeOptions
     bool _verbose;
     bool _boundsCheck; // subscripts checked: -fbounds-check or -fbounds-check=light
     bool _noParFuse;   // -fno-par-fuse: adjacent par blocks are never fused (#147)
+    bool _noParChain;  // -fno-par-chain: adjacent par blocks are not run as a chain (#862)
     bool _pureProgram; // the driver links an executable of xc alone (#15: residency learned by default)
     bool _boundsReport; // -fbounds-check: the debug build (frames kept, a symbolised backtrace)
     bool _debugInfo;   // -g: source locations on the IR, for the line tables
@@ -485,6 +486,14 @@ class FeOptions
         {
         _noParFuse = b;
         }
+    bool noParChain(void)
+        {
+        return _noParChain;
+        }
+    void setNoParChain(bool b)
+        {
+        _noParChain = b;
+        }
     void setBoundsCheck(bool b)
         {
         _boundsCheck = b;
@@ -828,6 +837,7 @@ class FeOptions
         parser.setParAuto(o.parAuto() && layoutRow(o).threads());
         parser.setParDeviceDefault(o.parDeviceDefault());
         parser.setParNoFuse(o.noParFuse());
+        parser.setParNoChain(o.noParChain());
         // XC_PAR_AUTO_TRACE=1: a line on stderr for each loop --par-style=auto
         // looks at, what it decided and why. As the reference.
         String* trace = Platform.env(String.withCString("XC_PAR_AUTO_TRACE"));

@@ -71,6 +71,7 @@ class Parser
     bool    _parAuto;       // --par-style=auto: a plain loop becomes a par block where its shape allows
     u32     _parAutoCounter; // lifted loops so far
     bool    _parNoFuse;      // -fno-par-fuse: adjacent par blocks stay apart (#147)
+    bool    _parNoChain;     // -fno-par-chain: adjacent par blocks are not a chain (#862)
     u32     _fnTok;          // where the function or method being parsed opens its body (#147)
     bool    _ctBody;         // parsing a :constantTime function's body: nothing is lifted to a par block (#1040)
     String* _parAutoFused;   // a lifted loop fused with the loops after it: the block's name (#147)
@@ -1341,6 +1342,7 @@ class Parser
     void setGoalDefault(u32 g) { _goalDefault = g; }
     void setParDeviceDefault(u32 d) { _parDeviceDefault = d; }
     void setParNoFuse(bool b) { _parNoFuse = b; }
+    void setParNoChain(bool b) { _parNoChain = b; }
     void setLibraryFiles(Set* files) { _libFiles = files; }
 
     void _error(String* msg)
@@ -12170,6 +12172,10 @@ class Parser
         if (a == (Map*)0) return (Node*)0;
         if (a.get((Hashable*)String.withCString("scanned")) != (Object*)0)
             return (Node*)a.get((Hashable*)String.withCString("node"));
+        // Not fused, a block followed at once by another is a chain (#862).
+        if (_parNoFuse && !_parNoChain && a.get((Hashable*)String.withCString("nofuse")) == (Object*)0
+            && parNextIsBlock())
+            a.set((Hashable*)String.withCString("chain"), (Object*)Number.with((u32)1));
         // The blocks after it, while each fuses with what is built so far.
         if (!_parNoFuse) {
             while (parFuseNext(a)) { }
@@ -12197,6 +12203,8 @@ class Parser
         Token* parAt = (Token*)a.get((Hashable*)String.withCString("parAt"));
         Array* head = (Array*)a.get((Hashable*)String.withCString("head"));
         _parTok = parAt;
+        if (a.get((Hashable*)String.withCString("chain")) != (Object*)0)
+            frame.set((Hashable*)String.withCString("chain"), (Object*)Number.with((u32)1));
         Array* reds = new Array();
         for (u32 i = (u32)0; i < p.kidCount(); i = i + (u32)1) reds.add((Object*)p.kid(i));
         // Everything the desugaring builds is at the `par`, as the
@@ -12220,16 +12228,22 @@ class Parser
     // each iteration, each in its own scope. Decided here, from the trees,
     // before any device is chosen. As the reference.
 
+    // Whether the next statement is a par block.
+    bool parNextIsBlock(void)
+    {
+        return check((u16)tokIdentifier) && cur().value().equals(String.withCString("par"))
+               && (checkAt((u32)1, (u16)tokLBrace) || checkAt((u32)1, (u16)tokColon)
+                   || (checkAt((u32)1, (u16)tokIdentifier)
+                       && (checkAt((u32)2, (u16)tokLBrace) || checkAt((u32)2, (u16)tokColon))));
+    }
+
     // Reads the next statement as a par block and fuses it into a (parParts'
     // map) when it may; else puts the parse back. True when it fused.
     bool parFuseNext(Map* a)
     {
         if (a.get((Hashable*)String.withCString("nofuse")) != (Object*)0)
             return false;
-        if (!(check((u16)tokIdentifier) && cur().value().equals(String.withCString("par"))
-              && (checkAt((u32)1, (u16)tokLBrace) || checkAt((u32)1, (u16)tokColon)
-                  || (checkAt((u32)1, (u16)tokIdentifier)
-                      && (checkAt((u32)2, (u16)tokLBrace) || checkAt((u32)2, (u16)tokColon))))))
+        if (!parNextIsBlock())
             return false;
         Map* mark = parAutoMark();
         Token* parTok = _parTok;
@@ -12260,6 +12274,10 @@ class Parser
         }
         parAutoRollback(mark);
         _parTok = parTok;
+        // Blocks that run apart with nothing between them are a chain (#862):
+        // the first one's run is told that the next statement is a block.
+        if (second != (String*)0 && why.byteLength() > (u32)0 && !_parNoChain)
+            a.set((Hashable*)String.withCString("chain"), (Object*)Number.with((u32)1));
         if (second != (String*)0 && why.byteLength() > (u32)0) {
             String* w = String.withCString("the 'par' blocks '");
             w.append(first);
@@ -15509,6 +15527,14 @@ class Parser
         }
         Node* hi = cond.kid((u32)1);
         if (Parser._same(cond.op(), "<=")) hi = parBin("+", parCast(String.withCString("i64"), hi), parInt((i64)1));
+        // A link of a chain (#862): the run is told the next statement is a
+        // block, so it need not wait for this one or set its arrays aside.
+        if (frame.get((Hashable*)String.withCString("chain")) != (Object*)0) {
+            Node* link = mkNamed((u16)nkMethodCall, String.withCString("chainNext"));
+            link.add(parIdent(String.withCString("Par")));
+            link.setNum((i64)0);
+            site.add(parStmt(link));
+        }
         if (_parTensorGuard == (Node*)0) {
             Node* call = mkNamed((u16)nkMethodCall, String.withCString("run"));
             call.add(parIdent(String.withCString("Par")));
