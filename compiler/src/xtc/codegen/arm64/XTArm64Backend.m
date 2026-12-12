@@ -10167,6 +10167,62 @@ static BOOL arm64NamesFrameReg(NSString *t) {
     return [lines componentsJoinedByString:@"\n"];
 }
 
+// `reg` (x16 or w16 and so on) or the other width of the same register.
+static BOOL mentionsEitherWidth(NSString *line, NSString *reg) {
+    if (lineMentionsReg(line, reg)) return YES;
+    if (reg.length < 2) return NO;
+    unichar c = [reg characterAtIndex:0];
+    if (c != 'x' && c != 'w') return NO;
+    NSString *other = [(c == 'x' ? @"w" : @"x") stringByAppendingString:[reg substringFromIndex:1]];
+    return lineMentionsReg(line, other);
+}
+
+// Whether `dst` is dead from line `start` on. A conditional branch does not
+// end its life (#1350): it is live if the branch reads it, or if either path
+// reads it before writing it, the fall-through scanned on and the taken path
+// from its label (a few branches deep). An unconditional transfer, a label or
+// a directive ends the scan dead. As the port's scratchDeadFrom.
++ (BOOL)scratchDeadFrom:(NSArray<NSString *> *)lines start:(NSUInteger)start reg:(NSString *)dst depth:(NSUInteger)depth {
+    for (NSUInteger j = start; j < lines.count; j++) {
+        NSString *t = [lines[j] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if (t.length == 0) continue;
+        if ([t hasSuffix:@":"]) return YES;                // block boundary: scratch dead-out
+        NSString *jm = nil; NSArray *jo = [self parseAsmLine:lines[j] mnem:&jm];
+        if (!jo) return YES;
+        BOOL cond = [jm hasPrefix:@"b."] || [@[@"cbz", @"cbnz", @"tbz", @"tbnz"] containsObject:jm];
+        if (cond) {
+            if (mentionsEitherWidth(lines[j], dst)) return NO;
+            if (depth < 4 && jo.count > 0) {
+                NSString *want = [[jo.lastObject stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]
+                                  stringByAppendingString:@":"];
+                for (NSUInteger k = 0; k < lines.count; k++) {
+                    NSString *lk = [lines[k] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                    if ([lk isEqualToString:want]) {
+                        if (![self scratchDeadFrom:lines start:k + 1 reg:dst depth:depth + 1]) return NO;
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if (!mnemWritesReg0(jm)) {                          // branch/ret/store/cmp
+            if ([@[@"b", @"bl", @"br", @"blr", @"ret"] containsObject:jm]) return YES;   // dead-out
+            if (mentionsEitherWidth(lines[j], dst)) return NO;
+            continue;
+        }
+        if (mentionsEitherWidth(lines[j], dst)) {
+            // pure overwrite of dst (def, no read) → dead; else live. Writing
+            // either width replaces the whole register, except for the
+            // instructions that keep part of their destination.
+            for (NSUInteger k = 1; k < jo.count; k++)
+                if (mentionsEitherWidth(jo[k], dst)) return NO;
+            if ([@[@"movk", @"bfi", @"bfxil", @"bfm"] containsObject:jm]) return NO;
+            return mentionsEitherWidth(jo[0], dst);
+        }
+    }
+    return YES;
+}
+
 + (NSString *)peepholeCopyProp:(NSString *)text {
     NSMutableArray<NSString *> *lines = [[text componentsSeparatedByString:@"\n"] mutableCopy];
     BOOL again = YES;
@@ -10231,31 +10287,8 @@ static BOOL arm64NamesFrameReg(NSString *t) {
             // dst must be dead after the consumer.
             BOOL dstWrittenByCons = mnemWritesReg0(cm) && [co[0] isEqualToString:dst];
             BOOL dead = dstWrittenByCons;
-            if (!dead) {
-                dead = YES;
-                for (NSUInteger j = i + 2; j < lines.count; j++) {
-                    NSString *t = [lines[j] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-                    if (t.length == 0) continue;
-                    if ([t hasSuffix:@":"]) break;                 // block boundary: scratch dead-out
-                    NSString *jm = nil; NSArray *jo = [self parseAsmLine:lines[j] mnem:&jm];
-                    if (!jo) break;
-                    if (!mnemWritesReg0(jm)) {                      // branch/ret/store/cmp
-                        if ([@[@"b", @"bl", @"br", @"blr", @"ret", @"cbz", @"cbnz",
-                               @"tbz", @"tbnz"] containsObject:jm]) break;   // dead-out
-                        if (lineMentionsReg(lines[j], dst)) { dead = NO; break; }
-                        continue;
-                    }
-                    if (lineMentionsReg(lines[j], dst)) {
-                        // pure overwrite of dst (def, no read) → dead; else live.
-                        BOOL readsToo = NO;
-                        for (NSUInteger k = 1; k < jo.count; k++)
-                            if (lineMentionsReg(jo[k], dst)) { readsToo = YES; break; }
-                        if ([jo[0] isEqualToString:dst] && !readsToo) dead = YES;
-                        else dead = NO;
-                        break;
-                    }
-                }
-            }
+            if (!dead)
+                dead = [self scratchDeadFrom:lines start:i + 2 reg:dst depth:0];
             if (!dead) continue;
             // Apply: rebuild the consumer, drop the move.
             NSString *lead = [lines[i + 1] substringToIndex:
