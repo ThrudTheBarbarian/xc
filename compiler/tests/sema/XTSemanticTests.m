@@ -64,13 +64,21 @@ int runSemanticTests(void) {
         ASSERT_TRUE(vd.declaredType.isPointerLike, "auto infers pointer for string");
     }
 
-    // Test 5: Auto from float literal
+    // Test 5: Auto from float literal: an unsuffixed literal is a double with
+    // no typed context, as in C (#1340); the f suffix keeps it a float.
     {
         XTDiagnosticEngine *diag; XTProgramNode *ast;
         analyzeSource(@"auto x = 4.5;", &diag, &ast);
         ASSERT_TRUE(!diag.hasFatalError, "auto float inference no error");
         XTVariableDeclNode *vd = (XTVariableDeclNode *)ast.declarations[0];
-        ASSERT_TRUE(vd.declaredType.kind == XTTypeKindFloat, "auto infers float for 4.5");
+        ASSERT_TRUE(vd.declaredType.kind == XTTypeKindDouble, "auto infers double for 4.5");
+    }
+    {
+        XTDiagnosticEngine *diag; XTProgramNode *ast;
+        analyzeSource(@"auto x = 4.5f;", &diag, &ast);
+        ASSERT_TRUE(!diag.hasFatalError, "auto float-suffix inference no error");
+        XTVariableDeclNode *vd = (XTVariableDeclNode *)ast.declarations[0];
+        ASSERT_TRUE(vd.declaredType.kind == XTTypeKindFloat, "auto infers float for 4.5f");
     }
 
     // Test 6: Auto from bool literal

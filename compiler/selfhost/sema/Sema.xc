@@ -8975,6 +8975,18 @@ class Sema
                 continue;
                 }
             u32 r = Overload.rank(scoreTy(a), p.op(), isLit, a.num());
+            // A float literal without the `f` suffix (or an expression of
+            // them) is a double until a context says otherwise, so a double
+            // parameter matches it exactly and a float one at a cost: with
+            // both overloads, `atan(1.0)` takes the double one (#1340).
+            if (literalTree(a) == (u8)2)
+                {
+                String* pc = Overload._unqualify(p.op());
+                if (Overload._is(pc, "double"))
+                    r = (u32)0;
+                else if (Overload._is(pc, "float"))
+                    r = (u32)1;
+                }
             // BOXING is the last resort, below every direct conversion: a
             // primitive can box into a Foundation wrapper (rank 8) and a
             // class pointer can unbox into a primitive (rank 9), so an

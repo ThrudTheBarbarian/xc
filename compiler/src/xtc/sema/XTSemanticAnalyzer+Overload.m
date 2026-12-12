@@ -79,6 +79,21 @@ static NSHashTable* gDualLength;
 |* `litFits` is YES when the argument is an integer literal whose value
 |* fits the paramType — that promotes the pair to rank 1.
 \****************************************************************************/
+// A float literal without the `f` suffix (or an expression of them) is a
+// double until a context says otherwise, so a double parameter matches it
+// exactly and a float one at a cost: with both overloads, `atan(1.0)` takes
+// the double one (#1340). Any other argument keeps its rank.
+- (NSInteger)unsuffixedLiteral:(XTASTNode*)arg rank:(NSInteger)r to:(XTType*)paramType
+    {
+    if ([self literalTree:arg] != 2)
+        return r;
+    if (paramType.kind == XTTypeKindDouble)
+        return 0;
+    if (paramType.kind == XTTypeKindFloat)
+        return 1;
+    return r;
+    }
+
 - (NSInteger)conversionRankFrom:(XTType*)argType
                              to:(XTType*)paramType
                        isIntLit:(BOOL)isIntLit
@@ -925,7 +940,7 @@ static NSHashTable* gDualLength;
                 return NSIntegerMax;
             continue;
             }
-        NSInteger r = [self conversionRankFrom:at to:pt isIntLit:isLit litValue:lv];
+        NSInteger r = [self unsuffixedLiteral:arg rank:[self conversionRankFrom:at to:pt isIntLit:isLit litValue:lv] to:pt];
         if (r == NSIntegerMax)
             return NSIntegerMax;
         if (r > worst)
@@ -1644,7 +1659,7 @@ static NSInteger xtIntWidth(XTType* t)
                 continue;
                 }
             int64_t lv = isLit ? ((XTLiteralIntNode*)arg).intValue : 0;
-            NSInteger r = [self conversionRankFrom:arg.resolvedType to:pt[i] isIntLit:isLit litValue:lv];
+            NSInteger r = [self unsuffixedLiteral:arg rank:[self conversionRankFrom:arg.resolvedType to:pt[i] isIntLit:isLit litValue:lv] to:pt[i]];
             NSInteger aw = xtIntWidth(arg.resolvedType), pw = xtIntWidth(pt[i]);
             NSInteger dist = (!isLit && aw && pw && pw > aw) ? pw - aw : 0;
             [k addObject:@(r * 16 + dist)];
