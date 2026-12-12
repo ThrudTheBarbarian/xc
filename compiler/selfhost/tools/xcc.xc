@@ -94,6 +94,9 @@
 // A C program's own output while xcc's part is compiled to an object (the
 // C path): set, the object is linked with clang's into it (cSplitLink).
 String* gCSplitOut;
+// The text of an assembly input (a .s), or nil: then the target paths skip
+// the optimiser and the code generator (#1356).
+String* gAsmInput;
 // --c-pair (internal: a several-source build on win64, whose COFF link has no
 // relocatable form): -c of a C/C++ file writes its two objects, xcc's at the
 // output and clang's beside it (<name>.rest.o), for the one link to take both.
@@ -2933,39 +2936,44 @@ String* ctAuditX86(String* t)
 
 void emitWin64(DriverOptions* d, IRModule* mod)
 {
-    OptProfile* pw = OptProfile.forTarget(String.withCString("win64"));
-    Opt.setUnrollOverride(pw, d.unroll());
-    applyOptFlags(d, pw);
-    Opt* prof = Opt.atLevel(d.opt(), pw);
-    // An OBJECT's functions are all potentially called from ANOTHER object, so
-    // cross-function DCE must not read "nothing here calls it" as dead.
-    if (d.emitLib() || (d.compileOnly() && gCSplitOut == (String*)0)) prof.setKeepAllFunctions(true);
-    else if (linkJoinsObjects(d)) prof.setKeepClassRoot(true);
-    prof.run(mod);
-    dumpOptIR(d, mod);
+    // Assembly as the input (a .s, #1356): no optimiser and no code generator,
+    // the text is the program, assembled and linked as below.
+    String* prog = gAsmInput;
+    if (prog == (String*)0) {
+        OptProfile* pw = OptProfile.forTarget(String.withCString("win64"));
+        Opt.setUnrollOverride(pw, d.unroll());
+        applyOptFlags(d, pw);
+        Opt* prof = Opt.atLevel(d.opt(), pw);
+        // An OBJECT's functions are all potentially called from ANOTHER object, so
+        // cross-function DCE must not read "nothing here calls it" as dead.
+        if (d.emitLib() || (d.compileOnly() && gCSplitOut == (String*)0)) prof.setKeepAllFunctions(true);
+        else if (linkJoinsObjects(d)) prof.setKeepClassRoot(true);
+        prof.run(mod);
+        dumpOptIR(d, mod);
 
-    for (u32 f = (u32)0; f < mod.funcs().count(); f = f + (u32)1)
-        ((IRFunc*)mod.funcs().get(f)).numberFreshValues();
+        for (u32 f = (u32)0; f < mod.funcs().count(); f = f + (u32)1)
+            ((IRFunc*)mod.funcs().get(f)).numberFreshValues();
 
-    X86_64* be = new X86_64();
-    be.setWin64(true);
-    be.setThreadSafeArcOverride(d.fe().threadSafeArc());
-    // The class-array arena (#636): the start code reserves it below
-    // 0x70000000, so the small-pointer compare covers it as on Linux.
-    be.setClassArena(true);
-    be.setBuildFma(!pw.simdDispatch() && pw.vectorLaneBytes() >= (u32)32);
-    be.setBuildAvx512(!pw.simdDispatch() && pw.vectorLaneBytes() >= (u32)64);
-    String* prog = be.assembly(mod);
-    if (!be.failed())
-        ctAudit(d, mod, prog, "win64");
-    if (be.failed()) {
-        String* list = String.withCString("");
-        for (u32 k = (u32)0; k < be.missing().count(); k = k + (u32)1) {
-            if (k > (u32)0) list.appendCString(" ");
-            list.append((String*)be.missing().get(k));
+        X86_64* be = new X86_64();
+        be.setWin64(true);
+        be.setThreadSafeArcOverride(d.fe().threadSafeArc());
+        // The class-array arena (#636): the start code reserves it below
+        // 0x70000000, so the small-pointer compare covers it as on Linux.
+        be.setClassArena(true);
+        be.setBuildFma(!pw.simdDispatch() && pw.vectorLaneBytes() >= (u32)32);
+        be.setBuildAvx512(!pw.simdDispatch() && pw.vectorLaneBytes() >= (u32)64);
+        prog = be.assembly(mod);
+        if (!be.failed())
+            ctAudit(d, mod, prog, "win64");
+        if (be.failed()) {
+            String* list = String.withCString("");
+            for (u32 k = (u32)0; k < be.missing().count(); k = k + (u32)1) {
+                if (k > (u32)0) list.appendCString(" ");
+                list.append((String*)be.missing().get(k));
+            }
+            Stdio.printf("xcc: %s: unsupported: %s\n", d.fe().input().cString(), list.cString());
+            driverExit((i32)3); return;
         }
-        Stdio.printf("xcc: %s: unsupported: %s\n", d.fe().input().cString(), list.cString());
-        driverExit((i32)3); return;
     }
     if (d.keepAsm()) {
         if (!writeAsmOut(d, prog)) {
@@ -3374,40 +3382,45 @@ String* stripExtension(String* p)
 
 void emitX86_64(DriverOptions* d, IRModule* mod)
 {
-    OptProfile* px = OptProfile.forTarget(String.withCString("x86_64"));
-    Opt.setUnrollOverride(px, d.unroll());
-    applyOptFlags(d, px);
-    Opt* prof = Opt.atLevel(d.opt(), px);
-    // A LIBRARY keeps every function it defines — the client is what calls
-    // them, and dead-function elimination cannot see the client.
-    // An OBJECT's functions are all potentially called from ANOTHER object, so
-    // cross-function DCE must not read "nothing here calls it" as dead.
-    if (d.emitLib() || (d.compileOnly() && gCSplitOut == (String*)0)) prof.setKeepAllFunctions(true);
-    else if (linkJoinsObjects(d)) prof.setKeepClassRoot(true);
-    prof.run(mod);
-    dumpOptIR(d, mod);
+    // Assembly as the input (a .s, #1356): no optimiser and no code generator,
+    // the text is the program, assembled and linked as below.
+    String* prog = gAsmInput;
+    if (prog == (String*)0) {
+        OptProfile* px = OptProfile.forTarget(String.withCString("x86_64"));
+        Opt.setUnrollOverride(px, d.unroll());
+        applyOptFlags(d, px);
+        Opt* prof = Opt.atLevel(d.opt(), px);
+        // A LIBRARY keeps every function it defines — the client is what calls
+        // them, and dead-function elimination cannot see the client.
+        // An OBJECT's functions are all potentially called from ANOTHER object, so
+        // cross-function DCE must not read "nothing here calls it" as dead.
+        if (d.emitLib() || (d.compileOnly() && gCSplitOut == (String*)0)) prof.setKeepAllFunctions(true);
+        else if (linkJoinsObjects(d)) prof.setKeepClassRoot(true);
+        prof.run(mod);
+        dumpOptIR(d, mod);
 
-    for (u32 f = (u32)0; f < mod.funcs().count(); f = f + (u32)1)
-        ((IRFunc*)mod.funcs().get(f)).numberFreshValues();
+        for (u32 f = (u32)0; f < mod.funcs().count(); f = f + (u32)1)
+            ((IRFunc*)mod.funcs().get(f)).numberFreshValues();
 
-    X86_64* be = new X86_64();
-    be.setThreadSafeArcOverride(d.fe().threadSafeArc());
-    // The class-array arena (#636 3b) sits low: a glibc program is PIE, and
-    // a static one is linked above it (ELF_VBASE).
-    be.setClassArena(true);
-    be.setBuildFma(!px.simdDispatch() && px.vectorLaneBytes() >= (u32)32);
-    be.setBuildAvx512(!px.simdDispatch() && px.vectorLaneBytes() >= (u32)64);
-    String* prog = be.assembly(mod);
-    if (!be.failed())
-        ctAudit(d, mod, prog, "x86_64");
-    if (be.failed()) {
-        String* list = String.withCString("");
-        for (u32 k = (u32)0; k < be.missing().count(); k = k + (u32)1) {
-            if (k > (u32)0) list.appendCString(" ");
-            list.append((String*)be.missing().get(k));
+        X86_64* be = new X86_64();
+        be.setThreadSafeArcOverride(d.fe().threadSafeArc());
+        // The class-array arena (#636 3b) sits low: a glibc program is PIE, and
+        // a static one is linked above it (ELF_VBASE).
+        be.setClassArena(true);
+        be.setBuildFma(!px.simdDispatch() && px.vectorLaneBytes() >= (u32)32);
+        be.setBuildAvx512(!px.simdDispatch() && px.vectorLaneBytes() >= (u32)64);
+        prog = be.assembly(mod);
+        if (!be.failed())
+            ctAudit(d, mod, prog, "x86_64");
+        if (be.failed()) {
+            String* list = String.withCString("");
+            for (u32 k = (u32)0; k < be.missing().count(); k = k + (u32)1) {
+                if (k > (u32)0) list.appendCString(" ");
+                list.append((String*)be.missing().get(k));
+            }
+            Stdio.printf("xcc: %s: unsupported: %s\n", d.fe().input().cString(), list.cString());
+            driverExit((i32)3); return;
         }
-        Stdio.printf("xcc: %s: unsupported: %s\n", d.fe().input().cString(), list.cString());
-        driverExit((i32)3); return;
     }
     if (d.keepAsm()) {
         if (!writeAsmOut(d, prog)) {
@@ -6996,6 +7009,26 @@ void xccMain(void)
         if (!gCSplitRelocatable && !d.keepAsm() && gLangLinker == (String*)0)
             addLanguageLibs(d, lang);
         }
+    else if (d.fe().input().hasSuffix(String.withCString(".s")))
+        {
+        // Assembly, as -S writes it (#1356): no front end and no code
+        // generator; the target's own path assembles the text with the
+        // in-house assembler and links it, as it would its own output.
+        String* text = Files.readText(d.fe().input());
+        if (text == (String*)0)
+            {
+            Stdio.printf("xcc: error: cannot read '%s'\n", d.fe().input().cString());
+            driverExit((i32)1); return;
+            }
+        // What the module imported: the `xcc-needs:` lines -S wrote at its head.
+        Array* libs = asmNeeds(text);
+        if (libs.count() > (u32)0)
+            d.fe().setNeededLibs(libs);
+        emitModule(d, new IRModule());
+        if (d.bundleDir() != (String*)0)
+            makeBundle(d);
+        return;
+        }
     else if (d.fe().input().hasSuffix(String.withCString(".ir")))
         {
         // IR text, as --emit-ir writes it: parsed, then optimised and compiled
@@ -7478,6 +7511,12 @@ void emitModule(DriverOptions* d, IRModule* mod)
                      d.arch().cString());
         driverExit((i32)1); return;
     }
+    // Assembly input goes to the in-house assemblers of the native rows only.
+    if (gAsmInput != (String*)0 && (isXt6502(d) || isArm9(d) || isM68k(d) || isWasm(d))) {
+        Stdio.printf("xcc: error: an assembly input (.s) is assembled for arm64, x86-64 and win64 targets, not '%s'\n",
+                     d.arch().cString());
+        driverExit((i32)1); return;
+    }
     if (isXt6502(d)) { emitXt6502(d, mod); return; }
     if (isX86_64(d)) { emitX86_64(d, mod); return; }
     if (isWin64(d)) { emitWin64(d, mod); return; }
@@ -7485,55 +7524,59 @@ void emitModule(DriverOptions* d, IRModule* mod)
     if (isM68k(d))   { emitM68k(d, mod);   return; }
     if (isWasm(d))   { emitWasm(d, mod);   return; }
 
-    OptProfile* prof = OptProfile.forTarget(backendTargetOf(d));
-    if (d.targetRow().rotateChain()) prof.setLoopRotateChain(true);
-    // FEAT_FP16 arithmetic on a row with LSE (the ARMv8.1+ cores: Apple's), as
-    // xcc-cg-arm64 decides from --no-lse-atomics, unless a level is named.
-    // With none, an executable built in one invocation is `auto`: float
-    // dispatch, ARMv8.0 code plus `$fp16` clones picked at load (-O2+; below
-    // it nothing is cloned and the row's level holds). As the reference's
-    // driver forwards it and xcc-cg-arm64 reads it.
-    String* fsimd = d.caps().simd();
-    if (fsimd == (String*)0 && (!d.compileOnly() || gCSplitOut != (String*)0) && !d.emitLib())
-        fsimd = String.withCString("auto");
-    bool fAuto = fsimd != (String*)0 && fsimd.equals(String.withCString("auto"));
-    bool f16Dispatch = fAuto && d.opt() >= (u32)2;
-    if (fsimd == (String*)0 || (fAuto && !f16Dispatch))
-        prof.setPackF16Arith(d.targetRow().lseAtomics());
-    else
-        prof.setPackF16Arith(fsimd.equals(String.withCString("fp16")));
-    prof.setSimdF16Clone(f16Dispatch);
-    Opt.setUnrollOverride(prof, d.unroll());
-    applyOptFlags(d, prof);
-    Opt* opt = Opt.atLevel(d.opt(), prof);
-    // A LIBRARY's public surface is every function it defines: nothing in the
-    // module calls them, the CLIENT does, and dead-function elimination cannot
-    // see the client. Wired into the wasm path first and missing here, which
-    // cost a library its `Adder$init` — a constructor no internal code calls —
-    // and the app that called it died at LOAD naming libSystem.
-    // An OBJECT's functions are all potentially called from ANOTHER object,
-    // for the same reason.
-    if (d.emitLib() || (d.compileOnly() && gCSplitOut == (String*)0)) opt.setKeepAllFunctions(true);
-    else if (linkJoinsObjects(d)) opt.setKeepClassRoot(true);
-    opt.run(mod);
-    dumpOptIR(d, mod);
+    // Assembly as the input (a .s, #1356): no optimiser and no code generator,
+    // the text is the program, assembled and linked as below.
+    String* prog = gAsmInput;
+    if (prog == (String*)0) {
+        OptProfile* prof = OptProfile.forTarget(backendTargetOf(d));
+        if (d.targetRow().rotateChain()) prof.setLoopRotateChain(true);
+        // FEAT_FP16 arithmetic on a row with LSE (the ARMv8.1+ cores: Apple's), as
+        // xcc-cg-arm64 decides from --no-lse-atomics, unless a level is named.
+        // With none, an executable built in one invocation is `auto`: float
+        // dispatch, ARMv8.0 code plus `$fp16` clones picked at load (-O2+; below
+        // it nothing is cloned and the row's level holds). As the reference's
+        // driver forwards it and xcc-cg-arm64 reads it.
+        String* fsimd = d.caps().simd();
+        if (fsimd == (String*)0 && (!d.compileOnly() || gCSplitOut != (String*)0) && !d.emitLib())
+            fsimd = String.withCString("auto");
+        bool fAuto = fsimd != (String*)0 && fsimd.equals(String.withCString("auto"));
+        bool f16Dispatch = fAuto && d.opt() >= (u32)2;
+        if (fsimd == (String*)0 || (fAuto && !f16Dispatch))
+            prof.setPackF16Arith(d.targetRow().lseAtomics());
+        else
+            prof.setPackF16Arith(fsimd.equals(String.withCString("fp16")));
+        prof.setSimdF16Clone(f16Dispatch);
+        Opt.setUnrollOverride(prof, d.unroll());
+        applyOptFlags(d, prof);
+        Opt* opt = Opt.atLevel(d.opt(), prof);
+        // A LIBRARY's public surface is every function it defines: nothing in the
+        // module calls them, the CLIENT does, and dead-function elimination cannot
+        // see the client. Wired into the wasm path first and missing here, which
+        // cost a library its `Adder$init` — a constructor no internal code calls —
+        // and the app that called it died at LOAD naming libSystem.
+        // An OBJECT's functions are all potentially called from ANOTHER object,
+        // for the same reason.
+        if (d.emitLib() || (d.compileOnly() && gCSplitOut == (String*)0)) opt.setKeepAllFunctions(true);
+        else if (linkJoinsObjects(d)) opt.setKeepClassRoot(true);
+        opt.run(mod);
+        dumpOptIR(d, mod);
 
-    Arm64* be = new Arm64();
-    // The row's calling convention and atomics (the reference says why).
-    be.setAapcs64Abi(d.targetRow().abi().equals(String.withCString("aapcs64")));
-    be.setLseAtomics(d.targetRow().lseAtomics());
-    be.setLoopAlign(d.targetRow().loopAlign());
-    be.setMatMulSelect(d.targetRow().matmul() != (String*)0 && d.targetRow().matmul().equals(String.withCString("sme")));
-    be.setThreadSafeArcOverride(d.fe().threadSafeArc());
-    String* prog = be.assembly(mod);
-    if (!be.failed())
-        ctAudit(d, mod, prog, "arm64");
-    if (be.failed()) {
-        Stdio.printf("xcc: %s: unsupported: %s\n", d.fe().input().cString(),
-                     be.why() == 0 ? "?" : be.why().cString());
-        driverExit((i32)3); return;
+        Arm64* be = new Arm64();
+        // The row's calling convention and atomics (the reference says why).
+        be.setAapcs64Abi(d.targetRow().abi().equals(String.withCString("aapcs64")));
+        be.setLseAtomics(d.targetRow().lseAtomics());
+        be.setLoopAlign(d.targetRow().loopAlign());
+        be.setMatMulSelect(d.targetRow().matmul() != (String*)0 && d.targetRow().matmul().equals(String.withCString("sme")));
+        be.setThreadSafeArcOverride(d.fe().threadSafeArc());
+        prog = be.assembly(mod);
+        if (!be.failed())
+            ctAudit(d, mod, prog, "arm64");
+        if (be.failed()) {
+            Stdio.printf("xcc: %s: unsupported: %s\n", d.fe().input().cString(),
+                         be.why() == 0 ? "?" : be.why().cString());
+            driverExit((i32)3); return;
+        }
     }
-
     if (d.keepAsm()) {
         if (!writeAsmOut(d, prog)) {
             Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
@@ -9017,7 +9060,74 @@ bool writeAsmOut(DriverOptions* d, String* text)
         Stdio.printf("%s", text.cString());
         return true;
     }
-    return Files.writeText(d.fe().output(), text);
+    return Files.writeText(d.fe().output(), asmWithNeeds(d, text));
+}
+
+// The assembly with the libraries and frameworks the module imports at its
+// head, one `xcc-needs:` line each in the target's comment syntax: building
+// that .s again has no front end to learn them from, so the .s carries them
+// itself (#1356; asmNeeds reads them back). Native rows only, for a .s or
+// .asm output.
+String* asmWithNeeds(DriverOptions* d, String* text)
+{
+    String* lo = d.fe().output().lowercased();
+    if (!lo.hasSuffix(String.withCString(".s")) && !lo.hasSuffix(String.withCString(".asm")))
+        return text;
+    // A program's assembly: a library's or an object's has its own way to
+    // carry what it imports (the interface, the .xtc.needs sidecar).
+    if (d.emitLib() || d.compileOnly())
+        return text;
+    bool x86 = isX86_64(d) || isWin64(d);
+    if (!x86 && (isXt6502(d) || isArm9(d) || isM68k(d) || isWasm(d)))
+        return text;
+    // Every entry, as the build from source has them when its link starts
+    // (the archives a back end adds, win64's, included): the .s build runs
+    // no back end to add them.
+    Array* lines = d.fe().neededLibs();
+    if (lines == (Array*)0 || lines.count() == (u32)0)
+        return text;
+    String* out = new String();
+    // Not the shared runtime: the link adds that itself (resolveRuntimeLib),
+    // for the .s as for the source. By its name, since the list may spell
+    // its path otherwise than runtimeLibFile does.
+    u32 n = (u32)0;
+    for (u32 i = (u32)0; i < lines.count(); i = i + (u32)1) {
+        String* l = (String*)lines.get(i);
+        String* lb = l.lastPathComponent();
+        if (lb.hasPrefix(String.withCString("libRuntime.")) || lb.hasPrefix(String.withCString("libRuntimeSupport.")))
+            continue;
+        out.appendCString(x86 ? "# xcc-needs: " : "// xcc-needs: ");
+        out.append(l);
+        out.appendCString("\n");
+        n = n + (u32)1;
+    }
+    if (n == (u32)0)
+        return text;
+    out.append(text);
+    return out;
+}
+
+// The `xcc-needs:` lines at the head of an assembly input (asmWithNeeds),
+// as needed libraries; the text after them becomes gAsmInput.
+Array* asmNeeds(String* text)
+{
+    Array* libs = new Array();
+    Array* lines = text.splitOnByte((u8)10);
+    u32 at = (u32)0;
+    u32 k = (u32)0;
+    while (k < lines.count()) {
+        String* t = ((String*)lines.get(k)).trimmed();
+        String* body = (String*)0;
+        if (t.hasPrefix(String.withCString("// xcc-needs:"))) body = t.substringFromByte((u32)13);
+        else if (t.hasPrefix(String.withCString("# xcc-needs:"))) body = t.substringFromByte((u32)12);
+        if (body == (String*)0) break;
+        body = body.trimmed();
+        if (body.byteLength() > (u32)0) libs.add((Object*)body);
+        at = at + ((String*)lines.get(k)).byteLength() + (u32)1;
+        k = k + (u32)1;
+    }
+    gAsmInput = at < text.byteLength() ? text.substringFromByte(at) : String.withCString("");
+    return libs;
 }
 
 // The IR after the optimiser, when --emit-ir-opt asked for it.
