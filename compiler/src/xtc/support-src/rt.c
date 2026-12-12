@@ -728,14 +728,21 @@ void __xt_stack_fail(void){fprintf(stderr,"xcc: stack smashing detected (a local
 void _xt_set_args(int argc,char **argv){xt_argc_v=argc;xt_argv_v=argv;}
 int32_t _xt_argc(void){return (int32_t)xt_argc_v;}
 const char *_xt_argv(int32_t i){static const char*empty="";if(i<0||i>=xt_argc_v||!xt_argv_v)return empty;return xt_argv_v[i];}
-void _xt_exit(int32_t code){fflush(NULL);_exit((int)code);}
+/* A drain at exit (#1322): par's deferred GPU runs finish, and an error one
+   of them raised (a divide by zero in a GPU block) is reported, before the
+   process ends, however it ends. Cleared before it runs: the drain may itself
+   end the process (status 70), and that exit must not drain again. */
+static void *xt_exit_drain_code,*xt_exit_drain_recv;
+void _xtc_on_exit_drain(void *code,void *recv){xt_exit_drain_recv=recv;xt_exit_drain_code=code;}
+static void xt_exit_drain(void){void*c=xt_exit_drain_code;if(!c)return;xt_exit_drain_code=0;((void(*)(void*))c)(xt_exit_drain_recv);}
+void _xt_exit(int32_t code){xt_exit_drain();fflush(NULL);_exit((int)code);}
 /* exit waits for the GPU warm-up (#1283): par opens the GPU on a thread of its
    own (#230), and exit() must not run the atexit handlers while that thread is
    inside the driver (Mesa's Vulkan frees its process name in one). Par marks
    the opening; the start code waits after main returns, bounded at 5 s. */
 static int32_t xt_warm_busy;
 void _xtc_warm_busy(int32_t on){__atomic_store_n(&xt_warm_busy,on,__ATOMIC_SEQ_CST);}
-void _xtc_exit_wait(void){for(int i=0;i<5000&&__atomic_load_n(&xt_warm_busy,__ATOMIC_SEQ_CST);i++)usleep(1000);}
+void _xtc_exit_wait(void){xt_exit_drain();for(int i=0;i<5000&&__atomic_load_n(&xt_warm_busy,__ATOMIC_SEQ_CST);i++)usleep(1000);}
 
 // Case-sensitive existence test. macOS filesystems are case-PRESERVING but
 // case-insensitive, so a plain fopen("Sort.xc") happily opens a file actually

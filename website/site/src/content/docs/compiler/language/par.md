@@ -916,6 +916,25 @@ every run under the same names. A C program built with `--par-style=auto` asks w
 (`"cuda:…, cpu"`, or `""` before the block has run); declare it as
 `const char *xc_par_ran_on(const char *block);`.
 
+#### GPU runs the host doesn't wait for
+
+On Apple silicon, a block that runs on the GPU and shares every array it uses
+with the program in place returns as soon as its work is handed to the GPU,
+without waiting for it to finish. A chain of such blocks (each reading what
+the one before wrote) then runs back to back on the GPU, with no pause between
+them for the program to wake and hand over the next. The program waits only
+when it comes back to one of those arrays: the first read or write of one,
+`Par.sync` on it, a block that runs on the CPU or reduces into a value, or the
+program's end. Until then the arrays can't be touched, and the first touch
+waits for the GPU. Nothing in the program's code changes, and its results are
+the same.
+
+A run-time error in a GPU block (an integer divided by zero) is reported when
+the program next waits for the GPU, which may be after some of the program's
+own output has been printed. The message still names the block's line, and the
+program still ends with status 70. `XC_PAR_DEFER=0` makes every GPU run wait
+for its own end, as on other GPUs.
+
 #### Arrays kept on the GPU between runs
 
 On a discrete CUDA card, a block's output can stay on the card after a run

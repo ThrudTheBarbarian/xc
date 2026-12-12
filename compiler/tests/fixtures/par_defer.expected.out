@@ -1,0 +1,5 @@
+read: 0 bad
+write: 0 bad
+sync: 0 bad
+reduce: right
+end

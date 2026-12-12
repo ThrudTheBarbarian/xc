@@ -507,6 +507,31 @@ class ParMetal
             return ParDevice.cpu("Metal could not make one of its buffers");
             }
 
+        // Deferred completion (#1322): a run with nothing to fold on the host
+        // (no reduction, no array reduction) whose every array the GPU shares
+        // in place may return once committed; its arrays are parked until the
+        // pending runs are drained. Any other run drains them first, so the
+        // pending runs end, and report, in order.
+        bool deferRun = nred == (u32)0 && narr == (u32)0;
+        pointer dhosts[32];
+        u32 ndh = (u32)0;
+        for (u32 i = (u32)0; i < nbuf && deferRun; i = i + (u32)1)
+            {
+            deferRun = bufShared[i];
+            dhosts[ndh] = *(pointer*)(obj + l.bufOff[i]);
+            ndh = ndh + (u32)1;
+            }
+        for (u32 i = (u32)0; i < nglob && deferRun; i = i + (u32)1)
+            {
+            deferRun = globShared[i];
+            dhosts[ndh] = l.globPtr[i];
+            ndh = ndh + (u32)1;
+            }
+        if (deferRun)
+            deferRun = ParDevice.deferBegin(proto, &dhosts[0], ndh);
+        if (!deferRun)
+            ParDevice.deferDrain();
+
         pointer cb = send0(_queue, sel("commandBuffer"));
         pointer enc = send0(cb, sel("computeCommandEncoder"));
         ((parMsgP_t*)_send)(enc, sel("setComputePipelineState:"), pso);
@@ -593,6 +618,30 @@ class ParMetal
                 }
             }
         send0(enc, sel("endEncoding"));
+        if (deferRun)
+            {
+            // Kept past the run: retained, released by finish.
+            send0(cb, sel("retain"));
+            send0(cb, sel("commit"));
+            ParMetalDeferred* e = new ParMetalDeferred();
+            e.cb = cb;
+            e.flagB = flagB;
+            e.args = args;
+            e.spanB = spanB;
+            e.nbuf = nbuf;
+            for (u32 i = (u32)0; i < nbuf; i = i + (u32)1)
+                e.bufs[i] = bufs[i];
+            e.nglob = nglob;
+            for (u32 i = (u32)0; i < nglob; i = i + (u32)1)
+                e.globs[i] = globs[i];
+            e.l = l;
+            e.proto = proto;
+            e.started = started;
+            ParDevice.deferAdd(e);
+            if (ParDevice.reporting())
+                Log.info("par: %s: committed, not waited for (#1322)", proto.parName());
+            return true;
+            }
         send0(cb, sel("commit"));
         send0(cb, sel("waitUntilCompleted"));
         // An item divided by zero: the program stops, as on the CPU.
@@ -996,5 +1045,52 @@ class ParMetalWorker : ParWorker
             send0(_cb[_oldest], ParMetal.sel("waitUntilCompleted"));
             complete(_oldest);
             }
+        }
+    }
+
+// A deferred Metal run (#1322): what the end of ParMetal.run does, done when
+// the pending runs are drained. Every array of it was shared in place, so
+// nothing is copied back: the error flag is read (a divide by zero stops the
+// program, status 70, naming the block, now rather than at the run), the
+// buffers are released, and the run is timed by the GPU's own clock.
+class ParMetalDeferred : ParDeferred
+    {
+    pointer cb;
+    pointer flagB;
+    pointer args;
+    pointer spanB;
+    pointer bufs[16];
+    u32 nbuf;
+    pointer globs[16];
+    u32 nglob;
+    ParLayout* l;
+    ParChunk* proto;
+    i64 started;
+
+    void finish(void)
+        {
+        parMsg0_t* send0 = (parMsg0_t*)gMtlSend;
+        send0(cb, ParMetal.sel("waitUntilCompleted"));
+        // MTLCommandBufferStatus 5: an error.
+        if (((parMsgU_t*)gMtlSend)(cb, ParMetal.sel("status")) == (u64)5)
+            Log.error("par: the GPU run of %s failed", proto.parName());
+        if (flagB != (pointer)0)
+            {
+            u32 hit = *(u32*)send0(flagB, ParMetal.sel("contents"));
+            send0(flagB, ParMetal.sel("release"));
+            if (hit != (u32)0)
+                ParDevice.divZero(l, hit);
+            }
+        for (u32 i = (u32)0; i < nbuf; i = i + (u32)1)
+            send0(bufs[i], ParMetal.sel("release"));
+        for (u32 i = (u32)0; i < nglob; i = i + (u32)1)
+            send0(globs[i], ParMetal.sel("release"));
+        send0(args, ParMetal.sel("release"));
+        send0(spanB, ParMetal.sel("release"));
+        double t0 = ((parMsgD_t*)gMtlSend)(cb, ParMetal.sel("GPUStartTime"));
+        double t1 = ((parMsgD_t*)gMtlSend)(cb, ParMetal.sel("GPUEndTime"));
+        i64 gpuUs = (i64)((t1 - t0) * 1000000.0);
+        send0(cb, ParMetal.sel("release"));
+        ParDevice.ranOnGpu(proto, l, gpuUs, gpuUs);
         }
     }
