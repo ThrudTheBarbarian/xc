@@ -204,6 +204,7 @@ void ux_and_set_value_changed(pointer fn);
 void ux_and_set_field_hooks(pointer fn);
 void ux_and_set_field_submit_hooks(pointer fn);
 void ux_and_set_field_end_hooks(pointer fn);
+void ux_and_set_field_key_hooks(pointer fn);
 void ux_and_set_entry(pointer fn);
 void ux_and_set_turn_hook(pointer fn, i32 ms);
 void ux_and_set_posted_hook(pointer fn);
@@ -724,6 +725,24 @@ void uxAndFieldEnded(i32 handle, i32 node)
         gApp.displayIfNeeded();
         }
     }
+// Up, Down, Escape or Backspace at the start in an EditText: the field's owner first (UXTextField.setOnKey)
+i32 uxAndFieldKey(i32 handle, i32 node, i32 key)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)1024)
+        {
+        return (i32)0;
+        }
+    UXTextField* f = (UXTextField* ?)(Object*)gAndCtlPeer[handle * (i32)1024 + node];
+    if (f == (UXTextField*)0 || !f.fieldKey(key))
+        {
+        return (i32)0;
+        }
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.displayIfNeeded();
+        }
+    return (i32)1;
+    }
 void uxAndFieldSubmitted(i32 handle, i32 node)
     {
     if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)1024)
@@ -864,6 +883,7 @@ class UXAndroidDriver : Object<UXViewDriver>
             ux_and_htmlview_set_hooks((pointer)&uxAndHtmlLink);
             ux_and_set_field_submit_hooks((pointer)&uxAndFieldSubmitted);
             ux_and_set_field_end_hooks((pointer)&uxAndFieldEnded);
+            ux_and_set_field_key_hooks((pointer)&uxAndFieldKey);
             ux_and_set_nav_popped((pointer)&uxAndNavPopped);
             ux_and_set_touch((pointer)&uxTouch);
             ux_and_set_scroll_content((pointer)&ux_scroll_draw); // a scroll document draws its subtree

@@ -67,6 +67,14 @@ void ux_gtk_set_field_submit_hooks(void* fn)
     {
     gFieldSubmit = (ux_field_fn)fn;
     }
+/* Up, Down, Escape and Backspace at the start, offered to the neutral field first (UXTextField.setOnKey):
+ * nonzero when its owner took the key. */
+typedef int (*ux_field_key_fn)(int, int, int);
+static ux_field_key_fn gFieldKey;
+void ux_gtk_set_field_key_hooks(void* fn)
+    {
+    gFieldKey = (ux_field_key_fn)fn;
+    }
 /* ...and its editing ending, however the focus left (a click elsewhere, Tab): the neutral onEndEditing. */
 static ux_field_fn gFieldEnded;
 void ux_gtk_set_field_end_hooks(void* fn)
@@ -2621,6 +2629,35 @@ int ux_gtk_test_focus(int handle, int node)
         g_main_context_iteration(NULL, FALSE);
     return ok ? 1 : 0;
     }
+/* A key at the entry, before GtkEntry acts on it: Up, Down, Escape, and Backspace with the caret at the
+ * start and nothing selected go to the field's owner first. */
+static gboolean entry_key_cb(GtkEventControllerKey* k, guint kv, guint code, GdkModifierType mods, gpointer ud)
+    {
+    (void)k; (void)code; (void)mods;
+    GtkWidget* e = GTK_WIDGET(ud);
+    int fk = 0;
+    if (kv == GDK_KEY_Up || kv == GDK_KEY_KP_Up)
+        fk = 1;
+    else if (kv == GDK_KEY_Down || kv == GDK_KEY_KP_Down)
+        fk = 2;
+    else if (kv == GDK_KEY_Escape)
+        fk = 3;
+    else if (kv == GDK_KEY_BackSpace)
+        {
+        int a = 0, b = 0;
+        gboolean sel = gtk_editable_get_selection_bounds(GTK_EDITABLE(e), &a, &b);
+        if (!sel && gtk_editable_get_position(GTK_EDITABLE(e)) == 0)
+            fk = 4;
+        }
+    return fk && gFieldKey && gFieldKey(hOf(e), nOf(e), fk) ? TRUE : FALSE;
+    }
+/* For tests: a key at the field at node as GTK delivers it (keyval); 1 if the field's owner took it. */
+int ux_gtk_test_field_key(int handle, int node, int kv)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node])
+        return 0;
+    return entry_key_cb(NULL, (guint)kv, 0, 0, gCtl[handle][node]) ? 1 : 0;
+    }
 void ux_gtk_make_field(int handle, int node, int x, int y, int w, int h,
                        char* buf, int cap, int secure)
     {
@@ -2634,6 +2671,10 @@ void ux_gtk_make_field(int handle, int node, int x, int y, int w, int h,
     GtkEventController* fc = gtk_event_controller_focus_new();
     g_signal_connect(fc, "leave", G_CALLBACK(entry_leave_cb), e);
     gtk_widget_add_controller(e, fc);
+    GtkEventController* kc = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(kc, GTK_PHASE_CAPTURE); // before the entry's own text widget
+    g_signal_connect(kc, "key-pressed", G_CALLBACK(entry_key_cb), e);
+    gtk_widget_add_controller(e, kc);
     park(handle, node, e, x, y, w, h);
     }
 void ux_gtk_update_field(int handle, int node)

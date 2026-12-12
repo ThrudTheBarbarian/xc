@@ -24,7 +24,8 @@ import android.widget.SeekBar;
 
 public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeListener,
         AdapterView.OnItemSelectedListener, TextWatcher, TextView.OnEditorActionListener,
-        View.OnFocusChangeListener, DialogInterface.OnClickListener, DialogInterface.OnCancelListener {
+        View.OnFocusChangeListener, DialogInterface.OnClickListener, DialogInterface.OnCancelListener,
+        View.OnKeyListener {
     private final int id;
     public UXBridge(int id) { this.id = id; }
     private static native void nativeFire(int id);
@@ -32,6 +33,7 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
     private static native void nativeText(int id, String s);
     private static native void nativeSubmit(int id);
     private static native void nativeEnded(int id);
+    private static native boolean nativeKey(int id, int key);
     private static native void nativeSearchText(int id, int tag, String s);
     private static native void nativeSearchSubmit(int id, int tag);
     private static native void nativeSheetDismiss(int handle);
@@ -71,6 +73,19 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
                     || actionId == EditorInfo.IME_ACTION_SEARCH;
         if (done) { nativeSubmit(id); return true; }
         return false;
+    }
+    // Up, Down, Escape and Backspace at the start reach the field's owner first (UXTextField.setOnKey): a
+    // hardware keyboard's keys, and the soft keyboard's Backspace in an empty field, which IMEs send
+    // as a key event because there is nothing for them to delete
+    @Override public boolean onKey(View v, int code, KeyEvent ev) {
+        if (ev.getAction() != KeyEvent.ACTION_DOWN) return false;
+        int k = code == KeyEvent.KEYCODE_DPAD_UP ? 1 : code == KeyEvent.KEYCODE_DPAD_DOWN ? 2
+              : code == KeyEvent.KEYCODE_ESCAPE ? 3 : 0;
+        if (code == KeyEvent.KEYCODE_DEL && v instanceof TextView) {
+            TextView t = (TextView)v;
+            if (t.getSelectionStart() == 0 && t.getSelectionEnd() == 0) k = 4;
+        }
+        return k != 0 && nativeKey(id, k);
     }
     // the field gave up the focus, however (another field tapped, the keyboard dismissed): editing is over
     @Override public void onFocusChange(View v, boolean hasFocus) {

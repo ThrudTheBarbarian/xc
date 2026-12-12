@@ -872,8 +872,10 @@ class UXWebDriver : Object<UXViewDriver>
         i32 ah = (i32)0;
         self.structAbsFrame((pointer)t, obj, &ax, &ay, &aw, &ah);
         gWebFieldToken = gWebFieldToken + (i32)1;
-        // secure: 1 masked, 2 sensitive (the page's input then takes no spellcheck, correction or completion)
-        if (ux_field_overlay_show(t.win, gWebFieldToken, ax, ay, aw, ah, f.buf, f.secure | (f.sensitive != (i32)0 ? (i32)2 : (i32)0), f.cap) != (i32)0)
+        // secure: 1 masked, 2 sensitive (the page's input then takes no spellcheck, correction or completion),
+        // 4 its owner hears Up, Down, Escape and Backspace at the start (UXTextField.setOnKey)
+        if (ux_field_overlay_show(t.win, gWebFieldToken, ax, ay, aw, ah, f.buf,
+                                  f.secure | (f.sensitive != (i32)0 ? (i32)2 : (i32)0) | (tf.wantsKeys() ? (i32)4 : (i32)0), f.cap) != (i32)0)
             {
             gWebField = tf;
             }
@@ -2355,6 +2357,15 @@ class UXWebDriver : Object<UXViewDriver>
                     {
                     hv.nativeLinkActivated(&url[0]);
                     }
+                }
+            ev.kind = (u8)UXEventNone;
+            }
+        else if (t == (i32)40)
+            {
+            // Up, Down, Escape or Backspace at the start in the page's <input>: a = token, b = UX_FIELD_KEY_*
+            if (r[1] == gWebFieldToken && gWebField != (UXTextField*)0)
+                {
+                gWebField.fieldKey(r[2]);
                 }
             ev.kind = (u8)UXEventNone;
             }

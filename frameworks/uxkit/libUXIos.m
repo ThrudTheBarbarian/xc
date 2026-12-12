@@ -1616,6 +1616,63 @@ void ux_ios_set_field_end_hooks(void* fn)
     }
 static char* gFieldBuf[UXIOS_MAXW * UXIOS_MAXN];
 static int gFieldCap[UXIOS_MAXW * UXIOS_MAXN];
+// Up, Down, Escape (a hardware keyboard) and Backspace at the start (either keyboard), offered to the
+// neutral field first (UXTextField.setOnKey): nonzero when its owner took the key.
+typedef int (*ux_field_key_fn)(int handle, int node, int key);
+static ux_field_key_fn gFieldKey;
+void ux_ios_set_field_key_hooks(void* fn)
+    {
+    gFieldKey = (ux_field_key_fn)fn;
+    }
+@interface UXNativeField : UITextField
+- (BOOL)uxFieldKey:(int)k;
+@end
+@implementation UXNativeField
+- (BOOL)uxFieldKey:(int)k
+    {
+    return gFieldKey && gFieldKey((int)(self.tag >> 8), (int)(self.tag & 0xFF), k) ? YES : NO;
+    }
+- (void)deleteBackward
+    {
+    UITextRange* r = self.selectedTextRange;
+    if (r && r.isEmpty && [self offsetFromPosition:self.beginningOfDocument toPosition:r.start] == 0 && [self uxFieldKey:4])
+        return; // the owner took it (a token removed): the field does nothing
+    [super deleteBackward];
+    }
+- (void)pressesBegan:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event
+    {
+    if (@available(iOS 13.4, *))
+        {
+        UIPress* p = presses.anyObject;
+        if (presses.count == 1 && p.key && (p.key.modifierFlags & (UIKeyModifierCommand | UIKeyModifierControl | UIKeyModifierAlternate)) == 0)
+            {
+            long c = (long)p.key.keyCode;
+            int k = c == 0x52 ? 1 : c == 0x51 ? 2 : c == 0x29 ? 3 : 0; // Up, Down, Escape
+            if (k && [self uxFieldKey:k])
+                return;
+            }
+        }
+    [super pressesBegan:presses withEvent:event];
+    }
+@end
+// For tests: a key at the field at node as the field takes it (1 Up, 2 Down, 3 Escape by its handler; 4
+// Backspace through deleteBackward); 1 when the owner took it.
+int ux_ios_test_field_key(int handle, int node, int k)
+    {
+    UIView* v = gCtl[handle][node];
+    if (![v isKindOfClass:UXNativeField.class])
+        return 0;
+    UXNativeField* f = (UXNativeField*)v;
+    if (k == 4)
+        {
+        NSString* before = f.text ?: @"";
+        UITextRange* r = f.selectedTextRange;
+        BOOL atStart = r && r.isEmpty && [f offsetFromPosition:f.beginningOfDocument toPosition:r.start] == 0;
+        [f deleteBackward];
+        return atStart && [f.text ?: @"" isEqualToString:before] ? 1 : 0;
+        }
+    return [f uxFieldKey:k] ? 1 : 0;
+    }
 
 @interface UXFieldTarget : NSObject
 @end
@@ -1709,7 +1766,7 @@ int ux_ios_test_field_takes_typing(int handle, int node)
 void ux_ios_make_field(int handle, int node, int x, int y, int w, int h,
                        char* buf, int cap, int secure)
     {
-    UITextField* tf = [[UITextField alloc] initWithFrame:CGRectMake(x, y, w, h)];
+    UITextField* tf = [[UXNativeField alloc] initWithFrame:CGRectMake(x, y, w, h)];
     tf.borderStyle = UITextBorderStyleRoundedRect;
     tf.font = [UIFont systemFontOfSize:14];
     tf.secureTextEntry = secure != 0;

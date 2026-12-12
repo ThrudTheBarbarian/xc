@@ -108,6 +108,7 @@ void ux_gtk_make_popup(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_set_field_hooks(pointer fn);
 void ux_gtk_set_field_submit_hooks(pointer fn);
 void ux_gtk_set_field_end_hooks(pointer fn);
+void ux_gtk_set_field_key_hooks(pointer fn);
 void ux_gtk_set_mouse(pointer fn); // register the pointer-event forwarder
 // native scroll containers: a GtkScrolledWindow whose document draws the scroll view's subtree
 void ux_gtk_set_scroll_content(pointer fn);
@@ -442,6 +443,24 @@ void uxGtkFieldEnded(i32 handle, i32 node)
         gApp.displayIfNeeded();
         }
     }
+// Up, Down, Escape or Backspace at the start in a GtkEntry: the field's owner first (UXTextField.setOnKey)
+i32 uxGtkFieldKey(i32 handle, i32 node, i32 key)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096)
+        {
+        return (i32)0;
+        }
+    UXTextField* f = (UXTextField* ?)(Object*)gGtkCtlPeer[handle * (i32)4096 + node];
+    if (f == (UXTextField*)0 || !f.fieldKey(key))
+        {
+        return (i32)0;
+        }
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.displayIfNeeded();
+        }
+    return (i32)1;
+    }
 void uxGtkFieldSubmitted(i32 handle, i32 node)
     {
     if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096)
@@ -772,6 +791,7 @@ class UXGtkDriver : Object<UXViewDriver>
             ux_gtk_set_field_hooks((pointer)&uxGtkFieldChanged);
             ux_gtk_set_field_submit_hooks((pointer)&uxGtkFieldSubmitted);
             ux_gtk_set_field_end_hooks((pointer)&uxGtkFieldEnded);
+            ux_gtk_set_field_key_hooks((pointer)&uxGtkFieldKey);
             ux_gtk_textview_set_hooks((pointer)&uxGtkTextViewChanged, (pointer)&uxGtkTextViewSelected,
                                       (pointer)&uxGtkTextViewUndo);
             ux_gtk_textview_set_edge_hook((pointer)&uxGtkTextViewEdge);

@@ -47,6 +47,7 @@
 #import "UXQRView.xc"
 #import "UXBanner.xc"
 #import "UXTokenField.xc"
+#import "UXSearchField.xc"
 #import "UXDisclosure.xc"
 #import "UXMetrics.xc"
 #import "UXTextLayout.xc"
@@ -311,6 +312,10 @@ class UXRsc
         if (UXRscDoc.seq(cls, (u8*)"UXBanner"))
             {
             return (Object*)new UXBanner();
+            }
+        if (UXRscDoc.seq(cls, (u8*)"UXSearchField"))
+            {
+            return (Object*)new UXSearchField(); // scopes from the form ("scopes"), or the owner's code
             }
         if (UXRscDoc.seq(cls, (u8*)"UXTokenField"))
             {
@@ -1867,6 +1872,44 @@ class UXRsc
         return false;
         }
     // An attribute's text as the string it shows: a { "key": ... } looked up, else the text itself.
+    // "id=Name|id=Name": a search field's scopes, in order (a part without "=" is its own name)
+    static void searchScopes(UXSearchField* f, u8* raw)
+        {
+        String* all = String.withCString(raw);
+        u8* s = all.cString();
+        i32 i = (i32)0;
+        while (s[i] != (u8)0)
+            {
+            i32 a = i;
+            while (s[i] != (u8)0 && s[i] != (u8)124)
+                {
+                i = i + (i32)1;
+                }
+            String* part = UXSearchField.trimmedSlice(s, a, i);
+            u8* p = part.cString();
+            i32 eq = (i32)0;
+            while (p[eq] != (u8)0 && p[eq] != (u8)61)
+                {
+                eq = eq + (i32)1;
+                }
+            if (p[0] != (u8)0)
+                {
+                if (p[eq] == (u8)61)
+                    {
+                    f.addScope(UXSearchField.trimmedSlice(p, (i32)0, eq).cString(),
+                               UXSearchField.trimmedSlice(p, eq + (i32)1, UXSearchField.len(p)).cString());
+                    }
+                else
+                    {
+                    f.addScope(p, p);
+                    }
+                }
+            if (s[i] == (u8)124)
+                {
+                i = i + (i32)1;
+                }
+            }
+        }
     static String* shownText(u8* raw)
         {
         if (raw != (u8*)0 && raw[0] == (u8)123)
@@ -1934,6 +1977,18 @@ class UXRsc
             if (k.equals(String.withCString("placeholder")) && tf != (UXTextField*)0)
                 {
                 tf.setPlaceholder(UXRsc.shownText(raw).cString());
+                continue;
+                }
+            // a search field: its placeholder, and its scopes as "id=Name|id=Name" (the owner may add them in code)
+            UXSearchField* sfd = (UXSearchField* ?)v;
+            if (sfd != (UXSearchField*)0 && k.equals(String.withCString("placeholder")))
+                {
+                sfd.setPlaceholder(UXRsc.shownText(raw).cString());
+                continue;
+                }
+            if (sfd != (UXSearchField*)0 && k.equals(String.withCString("scopes")))
+                {
+                UXRsc.searchScopes(sfd, raw);
                 continue;
                 }
             if (k.equals(String.withCString("enabled")))

@@ -8248,6 +8248,31 @@ class UXWin32Driver : Object<UXViewDriver>
                     }
                 }
             }
+        // Up, Down, Escape and Backspace at the start in a native EDIT child: the field's owner first
+        // (UXTextField.setOnKey), so a search field moves through its suggestions or removes a token
+        if (msg.message == (u32)WM_KEYDOWN && onWindow == (i32)0 && self.isEditClass(msg.hwnd) != (i32)0 &&
+            ((u32)msg.wParam == (u32)$26 || (u32)msg.wParam == (u32)$28 || (u32)msg.wParam == (u32)$1B || (u32)msg.wParam == (u32)$08))
+            {
+            W32Field* kf = (W32Field*)GetWindowLongPtrA(msg.hwnd, (i32)GWLP_USERDATA);
+            if (kf != (W32Field*)0 && kf.field != (pointer)0 && ((UXTextField*)kf.field).wantsKeys())
+                {
+                u32 vk2 = (u32)msg.wParam;
+                i32 fk = vk2 == (u32)$26 ? (i32)1 : vk2 == (u32)$28 ? (i32)2 : vk2 == (u32)$1B ? (i32)3 : (i32)0;
+                if (vk2 == (u32)$08)
+                    {
+                    i32 sel = (i32)(i64)SendMessageA(msg.hwnd, (u32)$00B0, (pointer)0, (pointer)0); // EM_GETSEL: start | end << 16
+                    fk = sel == (i32)0 ? (i32)4 : (i32)0;
+                    }
+                if (fk != (i32)0 && ((UXTextField*)kf.field).fieldKey(fk))
+                    {
+                    if (gApp != (UXApplication*)0)
+                        {
+                        gApp.displayIfNeeded();
+                        }
+                    return; // consumed: the owner took it
+                    }
+                }
+            }
         // Return aimed at a native EDIT child: a single-line EDIT DISCARDS the key (and beeps),
         // so the field's onSubmit would never fire from a real keystroke -- only from the
         // synthetic WM_CHAR path above.  The class name is checked before the userdata is read as a

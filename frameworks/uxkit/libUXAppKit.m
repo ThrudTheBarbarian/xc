@@ -4321,6 +4321,46 @@ void ux_ak_set_field_end_hooks(void* ended)
     {
     g_field_ended = (void (*)(int, int, int, int))ended;
     }
+/* Up, Down, Escape and Backspace at the start, offered to the neutral field before the text system acts
+ * on them (UXTextField.setOnKey): 1 when its owner took the key. */
+static int (*g_field_key)(int, int, int) = 0; // (handle, node, UX_FIELD_KEY_*)
+void ux_ak_set_field_key_hooks(void* key)
+    {
+    g_field_key = (int (*)(int, int, int))key;
+    }
+static BOOL ak_field_command(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained NSControl* c,
+                             __unsafe_unretained NSTextView* tv, SEL cmd)
+    {
+    if (!g_field_key)
+        return NO;
+    int k = 0;
+    if (cmd == @selector(moveUp:))
+        k = 1;
+    else if (cmd == @selector(moveDown:))
+        k = 2;
+    else if (cmd == @selector(cancelOperation:))
+        k = 3;
+    else if (cmd == @selector(deleteBackward:) && [tv selectedRange].location == 0 && [tv selectedRange].length == 0)
+        k = 4;
+    if (!k)
+        return NO;
+    int tag = (int)[c tag];
+    return g_field_key(tag / 1000, tag % 1000, k) ? YES : NO;
+    }
+/* For tests: a command as the field's editor sends it (moveDown:, cancelOperation:, deleteBackward:),
+ * offered to the field's delegate first, as a key does; 1 when the delegate took it. */
+int ux_ak_test_field_command(int handle, int node, const char* sel)
+    {
+    if (node < 0 || node >= UX_MAXN)
+        return 0;
+    NSTextField* tf = (NSTextField*)g_ctl[handle][node];
+    if (!tf || !sel)
+        return 0;
+    NSTextView* ed = (NSTextView*)[[tf window] fieldEditor:YES forObject:tf];
+    if (!ed)
+        ed = [[NSTextView alloc] init];
+    return [(id)[tf delegate] control:tf textView:ed doCommandBySelector:sel_registerName(sel)] ? 1 : 0;
+    }
 static void ak_field_changed(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id note)
     {
     NSTextField* tf = [(NSNotification*)note object];
@@ -4392,6 +4432,7 @@ static id ak_field_delegate(void)
     Class c = objc_allocateClassPair([NSObject class], "UXFieldDelegate", 0);
     class_addMethod(c, sel_registerName("controlTextDidChange:"), (IMP)ak_field_changed, "v@:@");
     class_addMethod(c, sel_registerName("controlTextDidEndEditing:"), (IMP)ak_field_end_editing, "v@:@");
+    class_addMethod(c, sel_registerName("control:textView:doCommandBySelector:"), (IMP)ak_field_command, "c@:@@:");
     objc_registerClassPair(c);
     g_field_delegate = [[c alloc] init];
     return g_field_delegate;

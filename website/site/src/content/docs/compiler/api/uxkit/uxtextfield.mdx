@@ -64,7 +64,7 @@ pw.setSecure(true);
 ## Topics
 
 **Text** · [text](#text) · [setText](#settext)
-**Change reporting** · [setOnChange](#setonchange) · [fieldDidChange](#fielddidchange) · [setOnSubmit](#setonsubmit) · [fieldDidSubmit](#fielddidsubmit)
+**Change reporting** · [setOnChange](#setonchange) · [fieldDidChange](#fielddidchange) · [setOnSubmit](#setonsubmit) · [fieldDidSubmit](#fielddidsubmit) · [setOnKey](#setonkey) · [fieldKey](#fieldkey)
 **Treatment** · [setPlaceholder](#setplaceholder) · [setSecure](#setsecure) · [setValidation](#setvalidation)
 
 ### text
@@ -136,6 +136,36 @@ directly where the toolkit's own editor is what sees the key.
 It is deliberately **not** an event-tap kind: the keystroke that caused it is
 already on the tap as `UXEventKeyDown`, so a recording holds everything a
 replay needs. A submit is a callback, like a button's action.
+
+### setOnKey
+
+```c
+void setOnKey(callback c bool(UXTextField* sender, i32 key))
+```
+
+Hands the field's owner four keys before the field acts on them:
+`UX_FIELD_KEY_UP`, `UX_FIELD_KEY_DOWN`, `UX_FIELD_KEY_ESCAPE`, and
+`UX_FIELD_KEY_BACKSPACE_AT_START` (Backspace with the caret at the start and
+nothing selected). The callback returns `true` when it took the key, and the
+field then does nothing with it. A search field moves through its suggestions
+with Up and Down this way, and removes a token with Backspace at the start.
+
+The keys come from the platform's own field: the `NSTextField` field editor's
+commands, a key controller on the `GtkEntry`, the `UITextField`'s own handlers
+(a hardware keyboard's keys, and Backspace from either keyboard), the
+`EditText`'s key listener, and the Win32 `EDIT`'s key messages. On the web the
+page's `<input>` cannot wait for the answer, so while a handler is set it keeps
+Up and Down from moving the caret; Escape and Backspace at the start do nothing
+there anyway. A field with no handler is unchanged.
+
+### fieldKey
+
+```c
+bool fieldKey(i32 key)
+```
+
+The backends' entry for `setOnKey`: one of the four keys reached the native
+field. Returns `true` when the owner took it.
 
 ### setPlaceholder
 

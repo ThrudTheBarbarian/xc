@@ -543,6 +543,12 @@ class UXControl : UXView
     // re-implementing something GEM already does, that is a bug in Xtg.
     // Fired on every edit (per keystroke), weak like `action` so the field never owns its
     // controller.  The buffer is already truthful when this fires — read sender.text().
+// The keys a single-line field hands its owner before it acts on them itself (UXTextField.setOnKey):
+// what a search or token field needs from the platform's own field, which keeps them otherwise.
+#define UX_FIELD_KEY_UP 1
+#define UX_FIELD_KEY_DOWN 2
+#define UX_FIELD_KEY_ESCAPE 3
+#define UX_FIELD_KEY_BACKSPACE_AT_START 4 // Backspace with the caret at the start and nothing selected
     class UXTextField : UXControl
     {
     u8* buf; // the text; the driver's editor points at it
@@ -555,6 +561,7 @@ class UXControl : UXView
     callback onChange void(UXTextField* sender); // per-keystroke hook; never owns its receiver
     callback onSubmit void(UXTextField* sender); // Return; "the line is done"; never owns its receiver
     callback onEndEditing void(UXTextField* sender); // the focus left it, any way (a click elsewhere, Tab, Return)
+    callback onKey bool(UXTextField* sender, i32 key); // UX_FIELD_KEY_*: true when the owner took it
     i32 endPressX;   // where the press that ended editing was, in the window's content (-1: not a press)
     i32 endPressY;
     bool editable;   // false: read-only, its text still selected and copied (setEditable)
@@ -572,6 +579,7 @@ class UXControl : UXView
         onChange = (callback void(UXTextField * sender))0;
         onSubmit = (callback void(UXTextField * sender))0;
         onEndEditing = (callback void(UXTextField * sender))0;
+        onKey = (callback bool(UXTextField * sender, i32 key))0;
         endPressX = (i32)-1;
         endPressY = (i32)-1;
         editable = true;
@@ -644,6 +652,28 @@ class UXControl : UXView
     void setOnEndEditing(callback c void(UXTextField* sender))
         {
         onEndEditing = c;
+        }
+    // Up, Down, Escape and Backspace at the start (UX_FIELD_KEY_*), before the field acts on them: c
+    // returns true when it took the key (moved through a list of suggestions, closed it, removed a
+    // token), and the field then does nothing with it.  On the web the page's own field cannot wait for
+    // the answer: it keeps Up and Down from moving the caret while a handler is set, and Escape and
+    // Backspace at the start do nothing there anyway.
+    void setOnKey(callback c bool(UXTextField* sender, i32 key))
+        {
+        onKey = c;
+        }
+    bool wantsKeys(void)
+        {
+        return onKey != (callback bool(UXTextField * sender, i32 key))0;
+        }
+    // the driver: one of those keys reached the native field; true when the owner took it
+    bool fieldKey(i32 key)
+        {
+        if (!onKey)
+            {
+            return false;
+            }
+        return onKey(self, key);
         }
     // the driver: a native field's editing ended (any movement); (x, y) the press that ended it, in the
     // window's content, or -1 when it was not a press (Tab, Return, the window going)
@@ -812,6 +842,33 @@ class UXControl : UXView
             {
             self.fieldDidSubmit();
             return;
+            }
+        // the keys the owner may take first (a drawn field: GEM, headless, the synthetic paths)
+        if (onKey)
+            {
+            i32 fk = (i32)0;
+            u16 sc = e.key & (u16)UX_KEY_SCAN;
+            u16 ac = e.key & (u16)UX_KEY_ASCII;
+            if (sc == (u16)UX_KEY_UP)
+                {
+                fk = (i32)UX_FIELD_KEY_UP;
+                }
+            else if (sc == (u16)UX_KEY_DOWN)
+                {
+                fk = (i32)UX_FIELD_KEY_DOWN;
+                }
+            else if (ac == (u16)27)
+                {
+                fk = (i32)UX_FIELD_KEY_ESCAPE;
+                }
+            else if (ac == (u16)8 && caret == (i32)0)
+                {
+                fk = (i32)UX_FIELD_KEY_BACKSPACE_AT_START;
+                }
+            if (fk != (i32)0 && self.fieldKey(fk))
+                {
+                return;
+                }
             }
         // read-only: what would change the text (a character, Backspace, Delete) is swallowed; the keys
         // that move the caret still do

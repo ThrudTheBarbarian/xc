@@ -34,6 +34,7 @@ a platform. The platforms are grouped by realm:
 - [`UXRule`](/compiler/api/uxkit/uxrule/)
 - [`UXRuleEditor`](/compiler/api/uxkit/uxruleeditor/)
 - [`UXScrollView`](/compiler/api/uxkit/uxscrollview/)
+- [`UXSearchField`](/compiler/api/uxkit/uxsearchfield/)
 - [`UXSegmentedControl`](/compiler/api/uxkit/uxsegmentedcontrol/)
 - [`UXSlider`](/compiler/api/uxkit/uxslider/)
 - [`UXSplitView`](/compiler/api/uxkit/uxsplitview/)

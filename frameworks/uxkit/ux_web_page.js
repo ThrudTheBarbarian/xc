@@ -613,12 +613,24 @@
     field = { el, token: f.token, cap: f.cap || 256 };
     el.addEventListener('input', (e) => { if (!e.isComposing) fieldSend(); });
     el.addEventListener('compositionend', () => fieldSend());
+    const keys = (f.secure & 4) !== 0; // its owner hears Up, Down, Escape and Backspace at the start
     el.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
         fieldSend();
         if (globalThis.xccPushEvent) globalThis.xccPushEvent(14, field.token);
+        return;
       }
+      if (!keys || e.isComposing || !globalThis.xccPushEvent) return;
+      // the worker cannot answer in time to keep a key from the input, so Up and Down (which would only
+      // move the caret to an end) are always kept from it; Escape and Backspace at the start do nothing
+      // in an <input> anyway
+      const k = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? 2 : e.key === 'Escape' ? 3
+              : (e.key === 'Backspace' && el.selectionStart === 0 && el.selectionEnd === 0) ? 4 : 0;
+      if (!k) return;
+      if (k <= 2) e.preventDefault();
+      fieldSend();
+      globalThis.xccPushEvent(40, field.token, k);
     });
     document.body.appendChild(el);
     el.focus();

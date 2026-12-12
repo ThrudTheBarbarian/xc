@@ -225,6 +225,15 @@ static void n_submit(JNIEnv *env, jclass c, jint id) {
     (void)env; (void)c;
     if (gFieldSubmit) gFieldSubmit(id >> 8, id & 0xFF);
 }
+/* Up, Down, Escape and Backspace at the start (the bridge's onKey), offered to the neutral field first
+ * (UXTextField.setOnKey): nonzero when its owner took the key. */
+typedef int (*ux_field_key_fn)(int handle, int node, int key);
+static ux_field_key_fn gFieldKey;
+void ux_and_set_field_key_hooks(void *fn) { gFieldKey = (ux_field_key_fn)fn; }
+static jboolean n_key(JNIEnv *env, jclass c, jint id, jint key) {
+    (void)env; (void)c;
+    return gFieldKey && gFieldKey(id >> 8, id & 0xFF, key) ? JNI_TRUE : JNI_FALSE;
+}
 static ux_fire_fn gFieldEnded;   /* the same field's editing ending, however (onFocusChange) */
 void ux_and_set_field_end_hooks(void *fn) { gFieldEnded = (ux_fire_fn)fn; }
 static void n_ended(JNIEnv *env, jclass c, jint id) {
@@ -2428,6 +2437,9 @@ void ux_and_make_field(int handle, int node, int x, int y, int w, int h,
     jmethodID onAct = (*env)->GetMethodID(env, gEditCls, "setOnEditorActionListener",
                                           "(Landroid/widget/TextView$OnEditorActionListener;)V");
     if (onAct) (*env)->CallVoidMethod(env, ed, onAct, bridge(env, handle, node));
+    /* Up, Down, Escape and Backspace at the start: the field's owner first (the bridge's onKey) */
+    (*env)->CallVoidMethod(env, ed, (*env)->GetMethodID(env, gViewCls, "setOnKeyListener",
+                           "(Landroid/view/View$OnKeyListener;)V"), bridge(env, handle, node));
     place(env, handle, node, ed, x, y, w, h);
     check(env, "make_field");
 }
@@ -4487,6 +4499,7 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeText", "(ILjava/lang/String;)V", (void *)n_text },
         { "nativeSubmit", "(I)V", (void *)n_submit },
         { "nativeEnded", "(I)V", (void *)n_ended },
+        { "nativeKey", "(II)Z", (void *)n_key },
         { "nativeSearchText", "(IILjava/lang/String;)V", (void *)n_search_text },
         { "nativeSearchSubmit", "(II)V", (void *)n_search_submit },
         { "nativeSheetDismiss", "(I)V", (void *)n_sheet_dismiss },
