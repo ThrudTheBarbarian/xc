@@ -789,6 +789,13 @@ protocol UXViewDriver
     // Sensitive text (UXTextField/UXTextView.setSensitive): shown, but the platform does not spellcheck,
     // correct, complete, predict, learn from or offer writing tools for it, and keeps no undo of it.
     optional void fieldEditorSetSensitive(pointer ed, i32 on);
+    // A native field's selection (UXTextField.selectionStart and selectionLength), in code points of its
+    // UTF-8 text: 1 with start and length filled in while the platform's field holds one, else 0 (UXKit
+    // then keeps it).  Set: 1 when the platform's field took it.  Replace: type text over the selection
+    // natively (undoable where the platform allows), its change notice firing once; 0 when it cannot.
+    optional i32 fieldGetSelection(pointer ed, i32 handle, i32 node, i32* start, i32* length);
+    optional i32 fieldSetSelection(pointer ed, i32 handle, i32 node, i32 start, i32 length);
+    optional i32 fieldReplaceSelection(pointer ed, i32 handle, i32 node, u8* text);
     optional void textViewSetSensitive(i32 handle, i32 node, i32 on);
     void fieldEditorFree(pointer ed);
 

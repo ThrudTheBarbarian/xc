@@ -205,6 +205,9 @@ void ux_and_set_field_hooks(pointer fn);
 void ux_and_set_field_submit_hooks(pointer fn);
 void ux_and_set_field_end_hooks(pointer fn);
 void ux_and_set_field_key_hooks(pointer fn);
+i32 ux_and_field_get_selection(i32 handle, i32 node, i32* start, i32* length);
+i32 ux_and_field_set_selection(i32 handle, i32 node, i32 start, i32 length);
+i32 ux_and_field_replace_selection(i32 handle, i32 node, u8* text);
 void ux_and_set_entry(pointer fn);
 void ux_and_set_turn_hook(pointer fn, i32 ms);
 void ux_and_set_posted_hook(pointer fn);
@@ -754,7 +757,7 @@ void uxAndFieldSubmitted(i32 handle, i32 node)
         {
         return;
         }
-    f.fieldDidSubmit();
+    f.fieldReturnPressed();
     if (gApp != (UXApplication*)0)
         {
         gApp.displayIfNeeded();
@@ -2329,6 +2332,19 @@ class UXAndroidDriver : Object<UXViewDriver>
     void fieldEditorSetValid(pointer ed, u8* valid)
         {
         ((ANField*)ed).valid = valid;
+        }
+    // the EditText's selection (code points)
+    i32 fieldGetSelection(pointer ed, i32 handle, i32 node, i32* start, i32* length)
+        {
+        return ux_and_field_get_selection(handle, node, start, length);
+        }
+    i32 fieldSetSelection(pointer ed, i32 handle, i32 node, i32 start, i32 length)
+        {
+        return ux_and_field_set_selection(handle, node, start, length);
+        }
+    i32 fieldReplaceSelection(pointer ed, i32 handle, i32 node, u8* text)
+        {
+        return ux_and_field_replace_selection(handle, node, text);
         }
     void fieldEditorSetPlaceholder(pointer ed, u8* s)
         {

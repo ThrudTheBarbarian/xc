@@ -525,6 +525,7 @@
       return enc.length;
     }
     if (req && req.kind === 'uxTv') return textView(req.payload);
+    if (req && req.kind === 'uxField') return fieldAnswer(req.payload);
     if (req && req.kind === 'uxHtml') return htmlView(req.payload);
     if (req && req.kind === 'uxCamera') return camera(req.payload);
     if (req && req.kind === 'uxNotify') return notify(req.payload);
@@ -584,6 +585,30 @@
     }
     fieldPicks.push(field.el.value);
   };
+  // The worker's questions about the <input> (UXTextField.selectionStart, setSelection, replaceSelection),
+  // in code points: a JavaScript string counts UTF-16 units.  -1 when this field has no input here.
+  const fieldCp = (t, u) => Array.from(t.slice(0, u)).length;
+  const fieldU16 = (t, cp) => Array.from(t).slice(0, Math.max(0, cp)).join('').length;
+  const fieldAnswer = (q) => {
+    if (!field || field.token !== q.token) return -1;
+    const el = field.el, t = el.value;
+    if (q.op === 'sel') {
+      const a = fieldCp(t, el.selectionStart || 0), b = fieldCp(t, el.selectionEnd || 0);
+      const w = new Int32Array(q.sab); w[0] = a; w[1] = b - a;
+      return 1;
+    }
+    if (q.op === 'setsel') { el.setSelectionRange(fieldU16(t, q.start), fieldU16(t, q.start + q.len)); return 1; }
+    if (q.op === 'replace') {
+      // as typing does, so the browser's own undo has it, where the input has the focus; the input's
+      // 'input' event then sends the text once
+      if (document.activeElement === el && document.execCommand && document.execCommand('insertText', false, q.text)) return 1;
+      el.setRangeText(q.text, el.selectionStart || 0, el.selectionEnd || 0, 'end');
+      fieldSend();
+      return 1;
+    }
+    return -1;
+  };
+  globalThis.uxFieldAnswer = fieldAnswer; // for a test on the page
   const fieldHide = (token) => {
     if (field && (token === undefined || token === field.token)) { field.el.remove(); field = null; }
   };
@@ -613,7 +638,7 @@
     field = { el, token: f.token, cap: f.cap || 256 };
     el.addEventListener('input', (e) => { if (!e.isComposing) fieldSend(); });
     el.addEventListener('compositionend', () => fieldSend());
-    const keys = (f.secure & 4) !== 0; // its owner hears Up, Down, Escape and Backspace at the start
+    const keys = (f.secure & 4) !== 0; // its owner hears Up, Down, Escape, Backspace at the start and Tab
     el.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
@@ -626,9 +651,11 @@
       // move the caret to an end) are always kept from it; Escape and Backspace at the start do nothing
       // in an <input> anyway
       const k = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? 2 : e.key === 'Escape' ? 3
-              : (e.key === 'Backspace' && el.selectionStart === 0 && el.selectionEnd === 0) ? 4 : 0;
+              : (e.key === 'Backspace' && el.selectionStart === 0 && el.selectionEnd === 0) ? 4
+              : e.key === 'Tab' ? (e.shiftKey ? 6 : 5) : 0;
       if (!k) return;
-      if (k <= 2) e.preventDefault();
+      // Tab too is kept from the page: the worker moves the focus itself when the owner does not take it
+      if (k <= 2 || k >= 5) e.preventDefault();
       fieldSend();
       globalThis.xccPushEvent(40, field.token, k);
     });

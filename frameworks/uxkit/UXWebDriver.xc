@@ -880,6 +880,27 @@ class UXWebDriver : Object<UXViewDriver>
             gWebField = tf;
             }
         }
+    // The selection of the field the page's <input> is over (code points); 0 for any other field
+    bool webFieldIs(i32 handle, i32 node)
+        {
+        if (gWebField == (UXTextField*)0 || gWebField.owner == (UXViewTree*)0)
+            {
+            return false;
+            }
+        return gWebField.owner.winHandle == handle && (i32)gWebField.index == node;
+        }
+    i32 fieldGetSelection(pointer ed, i32 handle, i32 node, i32* start, i32* length)
+        {
+        return self.webFieldIs(handle, node) ? ux_field_selection(gWebFieldToken, start, length) : (i32)0;
+        }
+    i32 fieldSetSelection(pointer ed, i32 handle, i32 node, i32 start, i32 length)
+        {
+        return self.webFieldIs(handle, node) ? ux_field_set_selection(gWebFieldToken, start, length) : (i32)0;
+        }
+    i32 fieldReplaceSelection(pointer ed, i32 handle, i32 node, u8* text)
+        {
+        return self.webFieldIs(handle, node) ? ux_field_replace_selection(gWebFieldToken, text) : (i32)0;
+        }
     // The page's <input> changed: its whole text, as UTF-8 in 20-byte pieces (four bytes to an int).
     void fieldTextBegin(i32 token, i32 len)
         {
@@ -2365,7 +2386,11 @@ class UXWebDriver : Object<UXViewDriver>
             // Up, Down, Escape or Backspace at the start in the page's <input>: a = token, b = UX_FIELD_KEY_*
             if (r[1] == gWebFieldToken && gWebField != (UXTextField*)0)
                 {
-                gWebField.fieldKey(r[2]);
+                // Tab and Shift-Tab were kept from the page: the owner did not take one, so the focus moves
+                if (!gWebField.fieldKey(r[2]) && (r[2] == (i32)UX_FIELD_KEY_TAB || r[2] == (i32)UX_FIELD_KEY_BACKTAB))
+                    {
+                    gWebField.fieldTabDeclined(r[2] == (i32)UX_FIELD_KEY_TAB);
+                    }
                 }
             ev.kind = (u8)UXEventNone;
             }
@@ -2374,7 +2399,7 @@ class UXWebDriver : Object<UXViewDriver>
             // Return in the page's <input>: a = token
             if (r[1] == gWebFieldToken && gWebField != (UXTextField*)0)
                 {
-                gWebField.fieldDidSubmit();
+                gWebField.fieldReturnPressed();
                 }
             ev.kind = (u8)UXEventNone;
             }

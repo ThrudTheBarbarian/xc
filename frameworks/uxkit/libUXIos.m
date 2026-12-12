@@ -1648,6 +1648,8 @@ void ux_ios_set_field_key_hooks(void* fn)
             {
             long c = (long)p.key.keyCode;
             int k = c == 0x52 ? 1 : c == 0x51 ? 2 : c == 0x29 ? 3 : 0; // Up, Down, Escape
+            if (c == 0x2B) // Tab, and Shift-Tab: before the focus moves
+                k = (p.key.modifierFlags & UIKeyModifierShift) ? 6 : 5;
             if (k && [self uxFieldKey:k])
                 return;
             }
@@ -1677,9 +1679,12 @@ int ux_ios_test_field_key(int handle, int node, int k)
 @interface UXFieldTarget : NSObject
 @end
 static UXFieldTarget* gFieldTarget;
+static int gFieldQuiet; // a replace in progress: its one change is announced after
 @implementation UXFieldTarget
 - (void)edited:(UITextField*)tf
     {
+    if (gFieldQuiet)
+        return;
     int handle = (int)(tf.tag >> 8), node = (int)(tf.tag & 0xFF);
     char* buf = gFieldBuf[handle * UXIOS_MAXN + node];
     int cap = gFieldCap[handle * UXIOS_MAXN + node];
@@ -1705,6 +1710,88 @@ static UXFieldTarget* gFieldTarget;
         gFieldSubmit(handle, node);
     }
 @end
+/* A field's selection (UXTextField.selectionStart) in code points, while it is first responder (a
+ * UITextField has no selected range otherwise): its positions count UTF-16 units. */
+static UXNativeField* ios_field_editing(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN)
+        return nil;
+    UIView* v = gCtl[handle][node];
+    if (![v isKindOfClass:UXNativeField.class] || !v.isFirstResponder)
+        return nil;
+    return (UXNativeField*)v;
+    }
+static NSInteger ios_field_cp_of(NSString* s, NSInteger u)
+    {
+    NSInteger n = 0, len = (NSInteger)s.length;
+    for (NSInteger i = 0; i < u && i < len; i++)
+        {
+        unichar c = [s characterAtIndex:(NSUInteger)i];
+        if (c < 0xDC00 || c >= 0xE000)
+            n++;
+        }
+    return n;
+    }
+static NSInteger ios_field_u16_of(NSString* s, NSInteger cp)
+    {
+    NSInteger i = 0, n = 0, len = (NSInteger)s.length;
+    while (i < len && n < cp)
+        {
+        unichar c = [s characterAtIndex:(NSUInteger)i];
+        i += (c >= 0xD800 && c < 0xDC00) ? 2 : 1;
+        n++;
+        }
+    return i > len ? len : i;
+    }
+int ux_ios_field_get_selection(int handle, int node, int* start, int* length)
+    {
+    UXNativeField* f = ios_field_editing(handle, node);
+    UITextRange* r = f ? f.selectedTextRange : nil;
+    if (!r)
+        return 0;
+    NSString* s = f.text ?: @"";
+    NSInteger a = ios_field_cp_of(s, [f offsetFromPosition:f.beginningOfDocument toPosition:r.start]);
+    *start = (int)a;
+    *length = (int)(ios_field_cp_of(s, [f offsetFromPosition:f.beginningOfDocument toPosition:r.end]) - a);
+    return 1;
+    }
+int ux_ios_field_set_selection(int handle, int node, int start, int length)
+    {
+    UXNativeField* f = ios_field_editing(handle, node);
+    if (!f)
+        return 0;
+    NSString* s = f.text ?: @"";
+    UITextPosition* a = [f positionFromPosition:f.beginningOfDocument offset:ios_field_u16_of(s, start)];
+    UITextPosition* b = [f positionFromPosition:f.beginningOfDocument offset:ios_field_u16_of(s, start + length)];
+    if (!a || !b)
+        return 0;
+    f.selectedTextRange = [f textRangeFromPosition:a toPosition:b];
+    return 1;
+    }
+/* Typed over the selection through the field's own text input (undoable), its change announced once. */
+int ux_ios_field_replace_selection(int handle, int node, const char* text)
+    {
+    UXNativeField* f = ios_field_editing(handle, node);
+    UITextRange* r = f ? f.selectedTextRange : nil;
+    if (!r)
+        return 0;
+    gFieldQuiet = 1;
+    [f replaceRange:r withText:[NSString stringWithUTF8String:(text ? text : "")] ?: @""];
+    gFieldQuiet = 0;
+    [gFieldTarget edited:f];
+    return 1;
+    }
+/* For tests: the caret one character left, where the Left key puts it. */
+int ux_ios_test_field_left(int handle, int node)
+    {
+    UXNativeField* f = ios_field_editing(handle, node);
+    UITextRange* r = f ? f.selectedTextRange : nil;
+    if (!r)
+        return 0;
+    UITextPosition* p = [f positionFromPosition:r.start offset:-1] ?: f.beginningOfDocument;
+    f.selectedTextRange = [f textRangeFromPosition:p toPosition:p];
+    return 1;
+    }
 /* For tests: a node's control made first responder (1 if it took it). */
 int ux_ios_test_focus(int handle, int node)
     {

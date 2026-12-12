@@ -400,7 +400,7 @@ pointer w32FieldProc(pointer hwnd, u32 msg, pointer wp, pointer lp)
     {
     if (msg == (u32)WM_NCCALCSIZE)
         {
-        pointer res = CallWindowProcA(gW32EditProc, hwnd, msg, wp, lp);
+        pointer res = CallWindowProcW(gW32EditProc, hwnd, msg, wp, lp);
         RECT* r = (RECT*)lp; // the client rect, wParam TRUE or not
         i32 pad = (r.bottom - r.top - gW32FontH) / (i32)2;
         if (pad > (i32)0)
@@ -412,7 +412,7 @@ pointer w32FieldProc(pointer hwnd, u32 msg, pointer wp, pointer lp)
         }
     if (msg == (u32)WM_NCPAINT)
         {
-        pointer res = CallWindowProcA(gW32EditProc, hwnd, msg, wp, lp);
+        pointer res = CallWindowProcW(gW32EditProc, hwnd, msg, wp, lp);
         pointer wdc = GetWindowDC(hwnd);
         w32FieldBands(hwnd, wdc);
         ReleaseDC(hwnd, wdc);
@@ -420,7 +420,7 @@ pointer w32FieldProc(pointer hwnd, u32 msg, pointer wp, pointer lp)
         }
     if (msg == (u32)WM_PRINT)
         {
-        pointer res = CallWindowProcA(gW32EditProc, hwnd, msg, wp, lp);
+        pointer res = CallWindowProcW(gW32EditProc, hwnd, msg, wp, lp);
         if (((u32)(u64)lp & (u32)PRF_NONCLIENT) != (u32)0)
             {
             w32FieldBands(hwnd, wp);
@@ -429,7 +429,7 @@ pointer w32FieldProc(pointer hwnd, u32 msg, pointer wp, pointer lp)
         }
     if (msg == (u32)WM_NCHITTEST)
         {
-        pointer res = CallWindowProcA(gW32EditProc, hwnd, msg, wp, lp);
+        pointer res = CallWindowProcW(gW32EditProc, hwnd, msg, wp, lp);
         if ((i64)res != (i64)HTCLIENT)
             {
             RECT wr;
@@ -443,12 +443,14 @@ pointer w32FieldProc(pointer hwnd, u32 msg, pointer wp, pointer lp)
             }
         return res;
         }
-    return CallWindowProcA(gW32EditProc, hwnd, msg, wp, lp);
+    return CallWindowProcW(gW32EditProc, hwnd, msg, wp, lp);
     }
 // Subclass a new field's EDIT and have it work out its client again.
 void w32FieldSubclass(pointer c)
     {
-    pointer prev = SetWindowLongPtrA(c, (i32)GWLP_WNDPROC, (pointer)&w32FieldProc);
+    // the wide form, so the EDIT stays a Unicode window: subclassed with the ANSI call, every message to it
+    // went through the ANSI code page, and text outside it (an emoji) came back as "?"
+    pointer prev = SetWindowLongPtrW(c, (i32)GWLP_WNDPROC, (pointer)&w32FieldProc);
     gW32EditProc = prev;
     SetWindowPos(c, (pointer)0, (i32)0, (i32)0, (i32)0, (i32)0,
                  (u32)SWP_NOMOVE | (u32)SWP_NOSIZE | (u32)SWP_NOZORDER | (u32)SWP_NOACTIVATE | (u32)SWP_FRAMECHANGED);
@@ -8206,6 +8208,76 @@ class UXWin32Driver : Object<UXViewDriver>
     // shown, that is ES_PASSWORD's job, not the scope's) and no undo (an EDIT keeps one level: emptied on
     // every change; the text view's RichEdit has none, its undo being the toolkit's).  Windows attaches
     // no spell checker to these controls unless asked.
+    // The selection of a field's EDIT in code points: the EDIT counts UTF-16 units, so positions go
+    // through its own wide text (a surrogate pair is one code point).
+    static i32 w32FieldCp(pointer hwnd, i32 unit, bool toCp)
+        {
+        i32 n = GetWindowTextLengthW(hwnd);
+        u16* w = (u16*)malloc((u32)(n + (i32)1) * (u32)2);
+        n = GetWindowTextW(hwnd, (pointer)w, n + (i32)1);
+        i32 r = (i32)0;
+        if (toCp)
+            {
+            for (i32 i = (i32)0; i < unit && i < n; i = i + (i32)1)
+                {
+                if (w[i] < (u16)$DC00 || w[i] >= (u16)$E000)
+                    {
+                    r = r + (i32)1; // a low surrogate ends a character already counted
+                    }
+                }
+            }
+        else
+            {
+            i32 cp = (i32)0;
+            i32 i = (i32)0;
+            while (i < n && cp < unit)
+                {
+                i = i + ((w[i] >= (u16)$D800 && w[i] < (u16)$DC00) ? (i32)2 : (i32)1);
+                cp = cp + (i32)1;
+                }
+            r = i > n ? n : i;
+            }
+        free((pointer)w);
+        return r;
+        }
+    i32 fieldGetSelection(pointer ed, i32 handle, i32 node, i32* start, i32* length)
+        {
+        W32Field* f = (W32Field*)ed;
+        if (f == (W32Field*)0 || f.ctl == (pointer)0)
+            {
+            return (i32)0;
+            }
+        u32 a = (u32)0;
+        u32 b = (u32)0;
+        SendMessageW(f.ctl, (u32)$00B0, (pointer)&a, (pointer)&b); // EM_GETSEL
+        i32 s0 = UXWin32Driver.w32FieldCp(f.ctl, (i32)a, true);
+        *start = s0;
+        *length = UXWin32Driver.w32FieldCp(f.ctl, (i32)b, true) - s0;
+        return (i32)1;
+        }
+    i32 fieldSetSelection(pointer ed, i32 handle, i32 node, i32 start, i32 length)
+        {
+        W32Field* f = (W32Field*)ed;
+        if (f == (W32Field*)0 || f.ctl == (pointer)0)
+            {
+            return (i32)0;
+            }
+        i32 a = UXWin32Driver.w32FieldCp(f.ctl, start, false);
+        i32 b = UXWin32Driver.w32FieldCp(f.ctl, start + length, false);
+        SendMessageW(f.ctl, (u32)$00B1, (pointer)(i64)a, (pointer)(i64)b); // EM_SETSEL
+        return (i32)1;
+        }
+    // EM_REPLACESEL, undoable: the EDIT sends one EN_CHANGE, which syncs the buffer and fires onChange
+    i32 fieldReplaceSelection(pointer ed, i32 handle, i32 node, u8* text)
+        {
+        W32Field* f = (W32Field*)ed;
+        if (f == (W32Field*)0 || f.ctl == (pointer)0)
+            {
+            return (i32)0;
+            }
+        w32Send(f.ctl, (u32)$00C2, (pointer)1, text); // EM_REPLACESEL, can undo
+        return (i32)1;
+        }
     void fieldEditorSetSensitive(pointer ed, i32 on)
         {
         W32Field* f = (W32Field*)ed;
@@ -8747,13 +8819,18 @@ class UXWin32Driver : Object<UXViewDriver>
         // Up, Down, Escape and Backspace at the start in a native EDIT child: the field's owner first
         // (UXTextField.setOnKey), so a search field moves through its suggestions or removes a token
         if (msg.message == (u32)WM_KEYDOWN && onWindow == (i32)0 && self.isEditClass(msg.hwnd) != (i32)0 &&
-            ((u32)msg.wParam == (u32)$26 || (u32)msg.wParam == (u32)$28 || (u32)msg.wParam == (u32)$1B || (u32)msg.wParam == (u32)$08))
+            ((u32)msg.wParam == (u32)$26 || (u32)msg.wParam == (u32)$28 || (u32)msg.wParam == (u32)$1B || (u32)msg.wParam == (u32)$08 ||
+             (u32)msg.wParam == (u32)$09))
             {
             W32Field* kf = (W32Field*)GetWindowLongPtrA(msg.hwnd, (i32)GWLP_USERDATA);
             if (kf != (W32Field*)0 && kf.field != (pointer)0 && ((UXTextField*)kf.field).wantsKeys())
                 {
                 u32 vk2 = (u32)msg.wParam;
                 i32 fk = vk2 == (u32)$26 ? (i32)1 : vk2 == (u32)$28 ? (i32)2 : vk2 == (u32)$1B ? (i32)3 : (i32)0;
+                if (vk2 == (u32)$09)
+                    {
+                    fk = (i32)GetKeyState((i32)$10) < (i32)0 ? (i32)6 : (i32)5; // Shift-Tab, Tab
+                    }
                 if (vk2 == (u32)$08)
                     {
                     i32 sel = (i32)(i64)SendMessageA(msg.hwnd, (u32)$00B0, (pointer)0, (pointer)0); // EM_GETSEL: start | end << 16
@@ -8769,6 +8846,22 @@ class UXWin32Driver : Object<UXViewDriver>
                     }
                 }
             }
+        // Tab and Shift-Tab in a field's EDIT, not taken by its owner: the focus moves on, as Tab does on
+        // the other backends (a single-line EDIT outside a dialog does nothing with it)
+        if (msg.message == (u32)WM_KEYDOWN && onWindow == (i32)0 && (u32)msg.wParam == (u32)$09 && self.isEditClass(msg.hwnd) != (i32)0 &&
+            (i32)GetKeyState((i32)$11) >= (i32)0 && (i32)GetKeyState((i32)$12) >= (i32)0)
+            {
+            W32Field* tf2 = (W32Field*)GetWindowLongPtrA(msg.hwnd, (i32)GWLP_USERDATA);
+            if (tf2 != (W32Field*)0 && tf2.field != (pointer)0 && w32SearchToolbar(msg.hwnd) == (UXToolbar*)0)
+                {
+                ((UXTextField*)tf2.field).fieldTabDeclined((i32)GetKeyState((i32)$10) >= (i32)0);
+                if (gApp != (UXApplication*)0)
+                    {
+                    gApp.displayIfNeeded();
+                    }
+                return;
+                }
+            }
         // Return aimed at a native EDIT child: a single-line EDIT DISCARDS the key (and beeps),
         // so the field's onSubmit would never fire from a real keystroke -- only from the
         // synthetic WM_CHAR path above.  The class name is checked before the userdata is read as a
@@ -8780,7 +8873,7 @@ class UXWin32Driver : Object<UXViewDriver>
             W32Field* wf = (W32Field*)GetWindowLongPtrA(msg.hwnd, (i32)GWLP_USERDATA);
             if (wf != (W32Field*)0 && wf.field != (pointer)0)
                 {
-                ((UXTextField*)wf.field).fieldDidSubmit();
+                ((UXTextField*)wf.field).fieldReturnPressed();
                 if (gApp != (UXApplication*)0)
                     {
                     gApp.displayIfNeeded(); // a submit may change what the app draws

@@ -98,6 +98,8 @@ i32 UpdateWindow(pointer hwnd);
 #define GWLP_WNDPROC (-4)
 #define GWL_EXSTYLE (-20)
 pointer CallWindowProcA(pointer prev, pointer hwnd, u32 msg, pointer wp, pointer lp);
+pointer SetWindowLongPtrW(pointer hwnd, i32 idx, pointer v);
+pointer CallWindowProcW(pointer prev, pointer hwnd, u32 msg, pointer wp, pointer lp);  // the wide forms: a subclassed EDIT stays a Unicode window
 #define WM_NCCALCSIZE $0083
 #define WM_NCHITTEST $0084
 #define HTCLIENT 1

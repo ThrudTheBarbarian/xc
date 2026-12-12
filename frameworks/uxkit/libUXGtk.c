@@ -2725,7 +2725,7 @@ int ux_gtk_test_focus(int handle, int node)
  * start and nothing selected go to the field's owner first. */
 static gboolean entry_key_cb(GtkEventControllerKey* k, guint kv, guint code, GdkModifierType mods, gpointer ud)
     {
-    (void)k; (void)code; (void)mods;
+    (void)k; (void)code;
     GtkWidget* e = GTK_WIDGET(ud);
     int fk = 0;
     if (kv == GDK_KEY_Up || kv == GDK_KEY_KP_Up)
@@ -2734,6 +2734,10 @@ static gboolean entry_key_cb(GtkEventControllerKey* k, guint kv, guint code, Gdk
         fk = 2;
     else if (kv == GDK_KEY_Escape)
         fk = 3;
+    else if (kv == GDK_KEY_ISO_Left_Tab || (kv == GDK_KEY_Tab && (mods & GDK_SHIFT_MASK)))
+        fk = 6; /* Shift-Tab, before the focus moves back */
+    else if (kv == GDK_KEY_Tab || kv == GDK_KEY_KP_Tab)
+        fk = 5; /* Tab, before the focus moves on */
     else if (kv == GDK_KEY_BackSpace)
         {
         int a = 0, b = 0;
@@ -2749,6 +2753,64 @@ int ux_gtk_test_field_key(int handle, int node, int kv)
     if (handle <= 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node])
         return 0;
     return entry_key_cb(NULL, (guint)kv, 0, 0, gCtl[handle][node]) ? 1 : 0;
+    }
+/* A field's selection (UXTextField.selectionStart): GtkEditable counts characters, which are code
+ * points, so its positions are already in UXKit's units.  It holds a selection whether or not it has the
+ * keyboard. */
+static GtkEditable* field_editable(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node])
+        return NULL;
+    return GTK_IS_EDITABLE(gCtl[handle][node]) ? GTK_EDITABLE(gCtl[handle][node]) : NULL;
+    }
+int ux_gtk_field_get_selection(int handle, int node, int* start, int* length)
+    {
+    GtkEditable* e = field_editable(handle, node);
+    if (!e)
+        return 0;
+    int a = 0, b = 0;
+    if (!gtk_editable_get_selection_bounds(e, &a, &b))
+        a = b = gtk_editable_get_position(e);
+    *start = a < b ? a : b;
+    *length = a < b ? b - a : a - b;
+    return 1;
+    }
+int ux_gtk_field_set_selection(int handle, int node, int start, int length)
+    {
+    GtkEditable* e = field_editable(handle, node);
+    if (!e)
+        return 0;
+    if (length > 0)
+        gtk_editable_select_region(e, start, start + length);
+    else
+        gtk_editable_set_position(e, start);
+    return 1;
+    }
+/* Typed over the selection: a delete and an insert, which GTK reports as two changes, so the change
+ * handler is held for both and run once after. */
+int ux_gtk_field_replace_selection(int handle, int node, const char* text)
+    {
+    GtkEditable* e = field_editable(handle, node);
+    if (!e)
+        return 0;
+    g_signal_handlers_block_by_func(e, G_CALLBACK(entry_cb), NULL);
+    gtk_editable_delete_selection(e);
+    int pos = gtk_editable_get_position(e);
+    gtk_editable_insert_text(e, text ? text : "", -1, &pos);
+    gtk_editable_set_position(e, pos);
+    g_signal_handlers_unblock_by_func(e, G_CALLBACK(entry_cb), NULL);
+    entry_cb(e, NULL);
+    return 1;
+    }
+/* For tests: the caret moved one character left, as the Left key moves it. */
+int ux_gtk_test_field_left(int handle, int node)
+    {
+    GtkEditable* e = field_editable(handle, node);
+    if (!e)
+        return 0;
+    int p = gtk_editable_get_position(e);
+    gtk_editable_set_position(e, p > 0 ? p - 1 : 0);
+    return 1;
     }
 void ux_gtk_make_field(int handle, int node, int x, int y, int w, int h,
                        char* buf, int cap, int secure)

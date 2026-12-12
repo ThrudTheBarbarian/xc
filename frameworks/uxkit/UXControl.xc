@@ -549,11 +549,16 @@ class UXControl : UXView
 #define UX_FIELD_KEY_DOWN 2
 #define UX_FIELD_KEY_ESCAPE 3
 #define UX_FIELD_KEY_BACKSPACE_AT_START 4 // Backspace with the caret at the start and nothing selected
+#define UX_FIELD_KEY_TAB 5                // Tab, before it moves the focus on
+#define UX_FIELD_KEY_BACKTAB 6            // Shift-Tab, before it moves the focus back
+#define UX_FIELD_KEY_RETURN 7             // Return, before the field's onSubmit
     class UXTextField : UXControl
     {
     u8* buf; // the text; the driver's editor points at it
     u16 cap;
     i32 caret;                                   // the edit engine carries the caret in and out through this
+    i32 selLen;                                  // the selection's length after the caret, in code points, where
+                                                 // UXKit keeps it (a drawn field; a native one without the keyboard)
     pointer editor;                              // the backend field-editor bound to buf (GEM: a TEDINFO)
     u8* place;                                   // placeholder prompt shown while empty (AppKit/Win32; GEM ignores it)
     bool secure;                                 // mask input as a password (AppKit/Win32; GEM shows plain text)
@@ -653,7 +658,8 @@ class UXControl : UXView
         {
         onEndEditing = c;
         }
-    // Up, Down, Escape and Backspace at the start (UX_FIELD_KEY_*), before the field acts on them: c
+    // Up, Down, Escape, Backspace at the start, Tab, Shift-Tab and Return (UX_FIELD_KEY_*), before the
+    // field acts on them -- Tab before it moves the focus, Return before onSubmit: c
     // returns true when it took the key (moved through a list of suggestions, closed it, removed a
     // token), and the field then does nothing with it.  On the web the page's own field cannot wait for
     // the answer: it keeps Up and Down from moving the caret while a handler is set, and Escape and
@@ -666,6 +672,165 @@ class UXControl : UXView
         {
         return onKey != (callback bool(UXTextField * sender, i32 key))0;
         }
+    // ---- the selection, in code points ------------------------------------------------------------
+    // Positions count code points (characters as Unicode numbers them) in the field's UTF-8 text: "é" is
+    // one, an emoji is one, whatever the platform's own field counts in (UTF-16 units on AppKit, iOS,
+    // Android and the web).  A native field answers while it holds a selection (always on Win32, GTK and
+    // Android; while it has the keyboard on AppKit, iOS and the web); otherwise UXKit keeps it.
+    static i32 cpCount(u8* s, i32 bytes)
+        {
+        i32 n = (i32)0;
+        for (i32 i = (i32)0; i < bytes && s[i] != (u8)0; i = i + (i32)1)
+            {
+            if ((s[i] & (u8)$C0) != (u8)$80)
+                {
+                n = n + (i32)1;
+                }
+            }
+        return n;
+        }
+    static i32 cpToByte(u8* s, i32 cp)
+        {
+        i32 i = (i32)0;
+        i32 n = (i32)0;
+        while (s[i] != (u8)0)
+            {
+            if ((s[i] & (u8)$C0) != (u8)$80)
+                {
+                if (n == cp)
+                    {
+                    return i;
+                    }
+                n = n + (i32)1;
+                }
+            i = i + (i32)1;
+            }
+        return i;
+        }
+    i32 byteLength(void)
+        {
+        i32 n = (i32)0;
+        while (buf[n] != (u8)0)
+            {
+            n = n + (i32)1;
+            }
+        return n;
+        }
+    // the native field's selection, when it holds one: true, and start and length in code points
+    bool nativeSelection(i32* start, i32* length)
+        {
+        callback f i32(pointer ed, i32 handle, i32 node, i32* s, i32* l) = &gDriver.fieldGetSelection;
+        if (!f || owner == (UXViewTree*)0)
+            {
+            return false;
+            }
+        if (owner.winHandle == (i32)0)
+            {
+            return false;
+            }
+        return f(editor, owner.winHandle, (i32)index, start, length) != (i32)0;
+        }
+    // Where the caret is (the selection's start) and how much is selected, in code points.
+    i32 selectionStart(void)
+        {
+        i32 s = (i32)0;
+        i32 l = (i32)0;
+        if (self.nativeSelection(&s, &l))
+            {
+            return s;
+            }
+        i32 b = caret < (i32)0 ? (i32)0 : caret;
+        i32 n = self.byteLength();
+        return UXTextField.cpCount(buf, b > n ? n : b);
+        }
+    i32 selectionLength(void)
+        {
+        i32 s = (i32)0;
+        i32 l = (i32)0;
+        if (self.nativeSelection(&s, &l))
+            {
+            return l;
+            }
+        return selLen;
+        }
+    // Put the caret at start (length 0) or select length characters from it, e.g. "range" in
+    // "=SUM(range)" to be typed over.  Clamped to the text.
+    void setSelection(i32 start, i32 length)
+        {
+        i32 total = UXTextField.cpCount(buf, self.byteLength());
+        i32 s = start < (i32)0 ? (i32)0 : (start > total ? total : start);
+        i32 l = length < (i32)0 ? (i32)0 : (s + length > total ? total - s : length);
+        caret = UXTextField.cpToByte(buf, s);
+        selLen = l;
+        callback f i32(pointer ed, i32 handle, i32 node, i32 s, i32 l) = &gDriver.fieldSetSelection;
+        if (f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            if (owner != (UXViewTree*)0)
+                {
+                if (owner.winHandle != (i32)0)
+                    {
+                    f(editor, owner.winHandle, (i32)index, s, l);
+                    }
+                }
+            }
+        self.setNeedsDisplay();
+        }
+    // Type text over the selection (or at the caret), as the user would: the platform's own edit where
+    // it has the selection (undoable there), the field's onChange once, and the caret after what went in.
+    void replaceSelection(u8* text)
+        {
+        u8* t = text != (u8*)0 ? text : (u8*)"";
+        callback f i32(pointer ed, i32 handle, i32 node, u8* text) = &gDriver.fieldReplaceSelection;
+        if (f)
+            {
+            if (owner != (UXViewTree*)0)
+                {
+                if (owner.winHandle != (i32)0)
+                    {
+                    if (f(editor, owner.winHandle, (i32)index, t) != (i32)0)
+                        {
+                        return; // the platform's change notice synced the text and fired onChange
+                        }
+                    }
+                }
+            }
+        // UXKit's own: splice the text, as much of it as fits, at the selection
+        i32 n = self.byteLength();
+        i32 sb = caret < (i32)0 ? (i32)0 : (caret > n ? n : caret);
+        i32 eb = UXTextField.cpToByte(buf, UXTextField.cpCount(buf, sb) + selLen);
+        i32 tn = (i32)0;
+        while (t[tn] != (u8)0)
+            {
+            tn = tn + (i32)1;
+            }
+        i32 room = (i32)cap - (i32)1 - (n - (eb - sb));
+        if (tn > room)
+            {
+            tn = room < (i32)0 ? (i32)0 : room;
+            while (tn > (i32)0 && (t[tn] & (u8)$C0) == (u8)$80)
+                {
+                tn = tn - (i32)1; // not through the middle of a character
+                }
+            }
+        u8* tail = UXStr.dup(buf + eb);
+        for (i32 i = (i32)0; i < tn; i = i + (i32)1)
+            {
+            buf[sb + i] = t[i];
+            }
+        i32 j = (i32)0;
+        while (tail[j] != (u8)0)
+            {
+            buf[sb + tn + j] = tail[j];
+            j = j + (i32)1;
+            }
+        buf[sb + tn + j] = (u8)0;
+        free((pointer)tail);
+        caret = sb + tn;
+        selLen = (i32)0;
+        self.setNeedsDisplay();
+        self.fieldDidChange();
+        }
+
     // the driver: one of those keys reached the native field; true when the owner took it
     bool fieldKey(i32 key)
         {
@@ -674,6 +839,16 @@ class UXControl : UXView
             return false;
             }
         return onKey(self, key);
+        }
+    // the driver: Tab or Shift-Tab reached a field that could not wait for the owner's answer (the web)
+    // and the owner did not take it: move the focus on as Tab does
+    void fieldTabDeclined(bool forward)
+        {
+        UXEvent* e = new UXEvent();
+        e.kind = (u8)UXEventKeyDown;
+        e.key = (u16)UX_KEY_TAB;
+        e.modifiers = forward ? (u16)0 : (u16)UX_MOD_SHIFT;
+        super.keyDown(e); // up the chain to the window, which moves the focus
         }
     // the driver: a native field's editing ended (any movement); (x, y) the press that ended it, in the
     // window's content, or -1 when it was not a press (Tab, Return, the window going)
@@ -786,6 +961,17 @@ class UXControl : UXView
             }
         }
 
+    // The driver: Return reached a native field that reports it as "submit" (GTK's activate, iOS's
+    // end-on-exit, Android's IME action, Win32, the web): the owner's onKey first, then onSubmit.
+    void fieldReturnPressed(void)
+        {
+        if (self.fieldKey((i32)UX_FIELD_KEY_RETURN))
+            {
+            return;
+            }
+        self.fieldDidSubmit();
+        }
+
     // A per-input-position validation string — '9' digits, 'A' upper+space, 'a' letters,
     // 'X' anything...  the edit engine enforces it on every keystroke, for free.
     void setValidation(u8* v)
@@ -807,6 +993,7 @@ class UXControl : UXView
             }
         buf[i] = (u8)0;
         caret = (i32)i;
+        selLen = (i32)0;
         self.setNeedsDisplay();
         }
 
@@ -838,7 +1025,15 @@ class UXControl : UXView
         // other field keeps the old behaviour of passing the key up the chain (a window that binds
         // Return itself still gets it).  Both CR and LF, because the backends disagree on which one
         // a Return key is: GEM and Win32 arrive as 13, some keymaps as 10.
-        if (onSubmit != (callback void(UXTextField * sender))0 && (e.key == (u16)13 || e.key == (u16)10))
+        bool isReturn = e.key == (u16)13 || e.key == (u16)10;
+        if (isReturn && onKey)
+            {
+            if (self.fieldKey((i32)UX_FIELD_KEY_RETURN))
+                {
+                return;
+                }
+            }
+        if (onSubmit != (callback void(UXTextField * sender))0 && isReturn)
             {
             self.fieldDidSubmit();
             return;
@@ -861,9 +1056,13 @@ class UXControl : UXView
                 {
                 fk = (i32)UX_FIELD_KEY_ESCAPE;
                 }
-            else if (ac == (u16)8 && caret == (i32)0)
+            else if (ac == (u16)8 && caret == (i32)0 && selLen == (i32)0)
                 {
                 fk = (i32)UX_FIELD_KEY_BACKSPACE_AT_START;
+                }
+            else if (ac == (u16)UX_KEY_TAB)
+                {
+                fk = (e.modifiers & (u16)UX_MOD_SHIFT) != (u16)0 ? (i32)UX_FIELD_KEY_BACKTAB : (i32)UX_FIELD_KEY_TAB;
                 }
             if (fk != (i32)0 && self.fieldKey(fk))
                 {
@@ -879,6 +1078,7 @@ class UXControl : UXView
         i32 used = owner.editText(index, (i32)e.key, &caret, (i32)UXEditKey);
         if (used != (i32)0)
             {
+            selLen = (i32)0;
             self.setNeedsDisplay(); // objc_edit redrew the field; we still owe the
             self.fieldDidChange();  // GEM path: the neutral keyDown IS the edit engine
             return;                 // window a damage rect for the composite

@@ -63,6 +63,9 @@ globalThis.xccImports = { env: {
   },
   ux_field_overlay_show: () => 0, // no page: the toolkit's own editor
   ux_field_overlay_hide: () => {},
+  ux_field_selection: () => 0,    // no page: the toolkit keeps the field's selection
+  ux_field_set_selection: () => 0,
+  ux_field_replace_selection: () => 0,
   ux_tv_available: () => 0,       // no page: the text view draws itself
   ux_tv_set_sensitive: () => 0,
   ux_tv_set_editable: () => 0,

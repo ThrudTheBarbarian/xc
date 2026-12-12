@@ -127,6 +127,12 @@
     if (globalThis.uxPage && globalThis.uxPage.textView) return globalThis.uxPage.textView(q);
     return -1;
   };
+  // the page's <input> over a text field, asked for its selection and edits (ux_web_page.js 'uxField')
+  const fieldAsk = (q) => {
+    if (globalThis.xccRequest && globalThis.xccPost) return globalThis.xccRequest('uxField', q);
+    if (globalThis.uxPage && globalThis.uxPage.field) return globalThis.uxPage.field(q);
+    return -1;
+  };
   const htmlFrames = new Map(), htmlParts = new Map();
   let camBuf = null; // the camera's frame buffer (UXCamera)
   const htmlAsk = (q) => {
@@ -431,6 +437,20 @@
       return 1;
     },
     ux_field_overlay_hide: (token) => { if (globalThis.xccPost) globalThis.xccPost({ uxFieldEnd: token }); },
+    // The <input>'s selection in code points (UXTextField.selectionStart), set, and typed over: 1 when the
+    // page's input for this token answered, 0 when there is none yet (UXKit keeps the selection then).
+    ux_field_selection: (token, ps, pl) => {
+      const sab = tvBuf(8);
+      if (fieldAsk({ op: 'sel', token, sab }) <= 0) return 0;
+      const w = new Int32Array(sab), m = I32();
+      m[ps >>> 2] = w[0]; m[pl >>> 2] = w[1];
+      return 1;
+    },
+    ux_field_set_selection: (token, start, len) => fieldAsk({ op: 'setsel', token, start, len }) > 0 ? 1 : 0,
+    ux_field_replace_selection: (token, tp) => {
+      const m = U8(); let e = tp >>> 0; while (m[e]) e++;
+      return fieldAsk({ op: 'replace', token, text: new TextDecoder().decode(m.slice(tp >>> 0, e)) }) > 0 ? 1 : 0;
+    },
     // THE TEXT VIEW (UXTextView): a contenteditable on the page (ux_web_page.js), asked for its
     // content, selection and edits through xccRequest('uxTv'); on a plain page, called directly.
     // id is the window handle * 4096 + the node.  Text is UTF-8, runs are five ints each.

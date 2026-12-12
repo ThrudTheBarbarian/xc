@@ -64,7 +64,8 @@ pw.setSecure(true);
 ## Topics
 
 **Text** · [text](#text) · [setText](#settext)
-**Change reporting** · [setOnChange](#setonchange) · [fieldDidChange](#fielddidchange) · [setOnSubmit](#setonsubmit) · [fieldDidSubmit](#fielddidsubmit) · [setOnKey](#setonkey) · [fieldKey](#fieldkey)
+**Caret and selection** · [selectionStart](#selectionstart) · [selectionLength](#selectionlength) · [setSelection](#setselection) · [replaceSelection](#replaceselection)
+**Change reporting** · [setOnChange](#setonchange) · [fieldDidChange](#fielddidchange) · [setOnSubmit](#setonsubmit) · [fieldDidSubmit](#fielddidsubmit) · [setOnKey](#setonkey) · [fieldKey](#fieldkey) · [fieldReturnPressed](#fieldreturnpressed) · [fieldTabDeclined](#fieldtabdeclined)
 **Treatment** · [setPlaceholder](#setplaceholder) · [setSecure](#setsecure) · [setValidation](#setvalidation)
 
 ### text
@@ -84,6 +85,66 @@ void setText(u8* s)
 Replaces the content (clamped to capacity), places the caret at the end, and
 marks the field dirty. It does **not** fire the change hook, since the code
 that sets the text already knows about the change.
+
+### selectionStart
+
+```c
+i32 selectionStart(void)
+```
+
+Where the caret is, or where the selection starts, in characters from the
+start of the text. Positions count Unicode code points of the field's UTF-8
+text: "é" is one, and an emoji is one, whatever the platform's own field counts
+in.
+
+The answer comes from the platform's field while it holds a selection, so it
+follows the user's caret as it moves. The `EDIT` on Win32, the `GtkEntry` and
+the `EditText` hold one whether or not they have the keyboard; the `NSTextField`
+field editor, the `UITextField` and the web page's `<input>` hold one only while
+the field has the keyboard. Otherwise UXKit keeps the selection, as the field
+itself does where it is drawn.
+
+### selectionLength
+
+```c
+i32 selectionLength(void)
+```
+
+How many characters are selected after `selectionStart`; 0 for a bare caret.
+
+### setSelection
+
+```c
+void setSelection(i32 start, i32 length)
+```
+
+Puts the caret at `start` (with a `length` of 0) or selects `length` characters
+from it, natively where the platform's field holds the selection. Both are
+clamped to the text. A formula editor selects the placeholder in
+`=SUM(range)` this way, so the next keystroke or reference replaces it:
+
+```c
+field.setText((u8*)"=SUM(range)");
+field.setSelection(5, 5); // "range"
+```
+
+### replaceSelection
+
+```c
+void replaceSelection(u8* text)
+```
+
+Types `text` over the selection, or at the caret when nothing is selected, and
+leaves the caret after what went in. Where the platform's field holds the
+selection it does the edit, as typing would, so the platform's own undo has it
+where it keeps one: the field editor's `insertText:` on AppKit, `EM_REPLACESEL`
+on Win32, the `UITextField`'s own text input, `Editable.replace` on
+Android, and the browser's own insert on the web. `onChange` fires once either
+way. A spreadsheet inserts a clicked cell's reference at the caret this way:
+
+```c
+formula.replaceSelection((u8*)"B4");
+```
 
 ### setOnChange
 
@@ -143,20 +204,34 @@ replay needs. A submit is a callback, like a button's action.
 void setOnKey(callback c bool(UXTextField* sender, i32 key))
 ```
 
-Hands the field's owner four keys before the field acts on them:
-`UX_FIELD_KEY_UP`, `UX_FIELD_KEY_DOWN`, `UX_FIELD_KEY_ESCAPE`, and
-`UX_FIELD_KEY_BACKSPACE_AT_START` (Backspace with the caret at the start and
-nothing selected). The callback returns `true` when it took the key, and the
-field then does nothing with it. A search field moves through its suggestions
-with Up and Down this way, and removes a token with Backspace at the start.
+Hands the field's owner these keys before the field acts on them:
+
+| Key | What the field does with it otherwise |
+|---|---|
+| `UX_FIELD_KEY_UP`, `UX_FIELD_KEY_DOWN` | Moves the caret to an end |
+| `UX_FIELD_KEY_ESCAPE` | Nothing |
+| `UX_FIELD_KEY_BACKSPACE_AT_START` | Nothing (Backspace with the caret at the start and nothing selected) |
+| `UX_FIELD_KEY_TAB`, `UX_FIELD_KEY_BACKTAB` | Moves the focus to the next or previous view |
+| `UX_FIELD_KEY_RETURN` | Calls `onSubmit` |
+
+The callback returns `true` when it took the key, and the field then does
+nothing with it. A search field moves through its suggestions with Up and Down
+this way, and removes a token with Backspace at the start. A formula editor
+accepts a function suggestion with Tab, and Tab moves the focus on as usual
+whenever the callback returns `false`.
 
 The keys come from the platform's own field: the `NSTextField` field editor's
 commands, a key controller on the `GtkEntry`, the `UITextField`'s own handlers
 (a hardware keyboard's keys, and Backspace from either keyboard), the
-`EditText`'s key listener, and the Win32 `EDIT`'s key messages. On the web the
-page's `<input>` cannot wait for the answer, so while a handler is set it keeps
-Up and Down from moving the caret; Escape and Backspace at the start do nothing
-there anyway. A field with no handler is unchanged.
+`EditText`'s key listener, and the Win32 `EDIT`'s key messages. Return comes
+from the way each platform reports it (GTK's `activate`, the `UITextField`'s
+end-on-exit, Android's editor action, the field editor's command). On the web
+the page's `<input>` cannot wait for the answer, so while a handler is set it
+keeps Up, Down, Tab and Shift-Tab from the page, and UXKit moves the focus
+itself when the owner does not take Tab; Escape and Backspace at the start do
+nothing there anyway. A field with no handler is unchanged, except on Win32:
+Tab in a field there moves the focus to the next view, which an `EDIT` outside
+a dialog does not do by itself.
 
 ### fieldKey
 
@@ -164,8 +239,28 @@ there anyway. A field with no handler is unchanged.
 bool fieldKey(i32 key)
 ```
 
-The backends' entry for `setOnKey`: one of the four keys reached the native
-field. Returns `true` when the owner took it.
+The backends' entry for `setOnKey`: one of the keys reached the native field.
+Returns `true` when the owner took it.
+
+### fieldReturnPressed
+
+```c
+void fieldReturnPressed(void)
+```
+
+The backends' entry for Return where the platform reports it as a submit:
+asks `setOnKey`'s callback with `UX_FIELD_KEY_RETURN` first, then calls
+`onSubmit` if it was not taken.
+
+### fieldTabDeclined
+
+```c
+void fieldTabDeclined(bool forward)
+```
+
+The backends' entry for Tab where the platform's field cannot wait for the
+owner's answer (the web) or does not move the focus itself (Win32): moves the
+focus to the next view, or the previous one when `forward` is `false`.
 
 ### setPlaceholder
 

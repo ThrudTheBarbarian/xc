@@ -235,6 +235,9 @@ void ux_ak_set_field_hooks(pointer changed);
 void ux_ak_set_field_submit_hooks(pointer submitted);
 void ux_ak_set_field_end_hooks(pointer ended);
 void ux_ak_set_field_key_hooks(pointer key);
+i32 ux_ak_field_get_selection(i32 handle, i32 node, i32* start, i32* length);
+i32 ux_ak_field_set_selection(i32 handle, i32 node, i32 start, i32 length);
+i32 ux_ak_field_replace_selection(i32 handle, i32 node, u8* text);
 void ux_ak_set_field_placeholder(i32 handle, i32 node, u8* text); // -> NSTextField placeholderString
 // Native NSScrollView over a generic scroll view: its document view draws the scroll's subtree.
 void ux_ak_make_scroll(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 contentH, pointer sv);
@@ -3120,6 +3123,19 @@ class UXAppKitDriver : Object<UXViewDriver>
     void fieldEditorSetSecure(pointer ed, i32 on)
         {
         ((AKField*)ed).secure = on;
+        }
+    // the field editor's selection while the field is being edited (code points)
+    i32 fieldGetSelection(pointer ed, i32 handle, i32 node, i32* start, i32* length)
+        {
+        return ux_ak_field_get_selection(handle, node, start, length);
+        }
+    i32 fieldSetSelection(pointer ed, i32 handle, i32 node, i32 start, i32 length)
+        {
+        return ux_ak_field_set_selection(handle, node, start, length);
+        }
+    i32 fieldReplaceSelection(pointer ed, i32 handle, i32 node, u8* text)
+        {
+        return ux_ak_field_replace_selection(handle, node, text);
         }
     void fieldEditorSetSensitive(pointer ed, i32 on)
         {

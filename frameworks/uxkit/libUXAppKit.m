@@ -4604,10 +4604,92 @@ static BOOL ak_field_command(__unsafe_unretained id self, SEL _cmd, __unsafe_unr
         k = 3;
     else if (cmd == @selector(deleteBackward:) && [tv selectedRange].location == 0 && [tv selectedRange].length == 0)
         k = 4;
+    else if (cmd == @selector(insertTab:))
+        k = 5;
+    else if (cmd == @selector(insertBacktab:))
+        k = 6;
+    else if (cmd == @selector(insertNewline:))
+        k = 7;
     if (!k)
         return NO;
     int tag = (int)[c tag];
     return g_field_key(tag / 1000, tag % 1000, k) ? YES : NO;
+    }
+/* A field's selection in code points (UXTextField.selectionStart), while it is being edited: the field
+ * editor's range counts UTF-16 units, so a surrogate pair is one code point.  0 when the field is not
+ * being edited (UXKit keeps the selection then). */
+static NSUInteger ak_field_cp_of(NSString* s, NSUInteger u)
+    {
+    NSUInteger n = 0, len = [s length];
+    for (NSUInteger i = 0; i < u && i < len; i++)
+        {
+        unichar c = [s characterAtIndex:i];
+        if (c < 0xDC00 || c >= 0xE000)
+            n++;
+        }
+    return n;
+    }
+static NSUInteger ak_field_u16_of(NSString* s, NSUInteger cp)
+    {
+    NSUInteger i = 0, n = 0, len = [s length];
+    while (i < len && n < cp)
+        {
+        unichar c = [s characterAtIndex:i];
+        i += (c >= 0xD800 && c < 0xDC00) ? 2 : 1;
+        n++;
+        }
+    return i > len ? len : i;
+    }
+static NSTextView* ak_field_editing(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return nil;
+    NSTextField* tf = (NSTextField*)g_ctl[handle][node];
+    if (![tf isKindOfClass:[NSTextField class]])
+        return nil;
+    NSText* ed = [tf currentEditor];
+    return [ed isKindOfClass:[NSTextView class]] ? (NSTextView*)ed : nil;
+    }
+int ux_ak_field_get_selection(int handle, int node, int* start, int* length)
+    {
+    NSTextView* ed = ak_field_editing(handle, node);
+    if (!ed)
+        return 0;
+    NSRange r = [ed selectedRange];
+    NSString* s = [ed string];
+    NSUInteger a = ak_field_cp_of(s, r.location);
+    *start = (int)a;
+    *length = (int)(ak_field_cp_of(s, r.location + r.length) - a);
+    return 1;
+    }
+int ux_ak_field_set_selection(int handle, int node, int start, int length)
+    {
+    NSTextView* ed = ak_field_editing(handle, node);
+    if (!ed)
+        return 0;
+    NSString* s = [ed string];
+    NSUInteger a = ak_field_u16_of(s, (NSUInteger)start), b = ak_field_u16_of(s, (NSUInteger)(start + length));
+    [ed setSelectedRange:NSMakeRange(a, b - a)];
+    return 1;
+    }
+/* Typed over the selection as the user types: undoable, and the field's one change notice follows. */
+int ux_ak_field_replace_selection(int handle, int node, const char* text)
+    {
+    NSTextView* ed = ak_field_editing(handle, node);
+    if (!ed)
+        return 0;
+    [ed insertText:ak_ns(text ? text : "") replacementRange:[ed selectedRange]];
+    return 1;
+    }
+/* For tests: a command performed by the field's editor as a key does (moveLeft:, moveRight:), the user's
+ * caret moving; 1 when the field is being edited. */
+int ux_ak_test_field_editor_command(int handle, int node, const char* sel)
+    {
+    NSTextView* ed = ak_field_editing(handle, node);
+    if (!ed || !sel)
+        return 0;
+    [ed doCommandBySelector:sel_registerName(sel)];
+    return 1;
     }
 /* For tests: a command as the field's editor sends it (moveDown:, cancelOperation:, deleteBackward:),
  * offered to the field's delegate first, as a key does; 1 when the delegate took it. */

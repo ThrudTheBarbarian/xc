@@ -2242,6 +2242,85 @@ void ux_and_set_field_editable(int handle, int node, int on) {
     }
     check(env, "field_editable");
 }
+/* A field's selection (UXTextField.selectionStart) in code points: an EditText counts UTF-16 units, so
+ * positions go through its text's code points.  It holds a selection whether or not it has the focus. */
+static jobject and_field(JNIEnv *env, int handle, int node) {
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return NULL;
+    jobject v = gCtl[handle][node];
+    return (*env)->IsInstanceOf(env, v, gEditCls) ? v : NULL;
+}
+static jstring and_field_text(JNIEnv *env, jobject v) {
+    jobject cs = (*env)->CallObjectMethod(env, v, (*env)->GetMethodID(env, gLabelCls, "getText", "()Ljava/lang/CharSequence;"));
+    jclass oc = (*env)->FindClass(env, "java/lang/Object");
+    jstring s = (jstring)(*env)->CallObjectMethod(env, cs, (*env)->GetMethodID(env, oc, "toString", "()Ljava/lang/String;"));
+    (*env)->DeleteLocalRef(env, cs);
+    (*env)->DeleteLocalRef(env, oc);
+    return s;
+}
+static jint and_cp_of(JNIEnv *env, jstring s, jint u) {
+    jclass sc = (*env)->FindClass(env, "java/lang/String");
+    jint len = (*env)->CallIntMethod(env, s, (*env)->GetMethodID(env, sc, "length", "()I"));
+    jint r = (*env)->CallIntMethod(env, s, (*env)->GetMethodID(env, sc, "codePointCount", "(II)I"), 0, u < 0 ? 0 : (u > len ? len : u));
+    (*env)->DeleteLocalRef(env, sc);
+    return r;
+}
+static jint and_u16_of(JNIEnv *env, jstring s, jint cp) {
+    jclass sc = (*env)->FindClass(env, "java/lang/String");
+    jint len = (*env)->CallIntMethod(env, s, (*env)->GetMethodID(env, sc, "length", "()I"));
+    jint total = (*env)->CallIntMethod(env, s, (*env)->GetMethodID(env, sc, "codePointCount", "(II)I"), 0, len);
+    jint r = cp >= total ? len : (*env)->CallIntMethod(env, s, (*env)->GetMethodID(env, sc, "offsetByCodePoints", "(II)I"), 0, cp < 0 ? 0 : cp);
+    (*env)->DeleteLocalRef(env, sc);
+    return r;
+}
+int ux_and_field_get_selection(int handle, int node, int *start, int *length) {
+    JNIEnv *env = envNow();
+    jobject v = and_field(env, handle, node);
+    if (!v) return 0;
+    jint a = (*env)->CallIntMethod(env, v, (*env)->GetMethodID(env, gLabelCls, "getSelectionStart", "()I"));
+    jint b = (*env)->CallIntMethod(env, v, (*env)->GetMethodID(env, gLabelCls, "getSelectionEnd", "()I"));
+    if (a < 0) a = b = 0;
+    if (b < a) { jint t = a; a = b; b = t; }
+    jstring s = and_field_text(env, v);
+    jint ca = and_cp_of(env, s, a);
+    *start = (int)ca;
+    *length = (int)(and_cp_of(env, s, b) - ca);
+    (*env)->DeleteLocalRef(env, s);
+    return check(env, "field_get_selection") ? 1 : 0;
+}
+int ux_and_field_set_selection(int handle, int node, int start, int length) {
+    JNIEnv *env = envNow();
+    jobject v = and_field(env, handle, node);
+    if (!v) return 0;
+    jstring s = and_field_text(env, v);
+    jint a = and_u16_of(env, s, start), b = and_u16_of(env, s, start + length);
+    (*env)->DeleteLocalRef(env, s);
+    (*env)->CallVoidMethod(env, v, (*env)->GetMethodID(env, gEditCls, "setSelection", "(II)V"), a, b);
+    return check(env, "field_set_selection") ? 1 : 0;
+}
+/* Typed over the selection: Editable.replace, which the field's TextWatcher hears once (the buffer
+ * synced and onChange fired there), and the caret after what went in. */
+int ux_and_field_replace_selection(int handle, int node, const char *text) {
+    JNIEnv *env = envNow();
+    jobject v = and_field(env, handle, node);
+    if (!v) return 0;
+    jint a = (*env)->CallIntMethod(env, v, (*env)->GetMethodID(env, gLabelCls, "getSelectionStart", "()I"));
+    jint b = (*env)->CallIntMethod(env, v, (*env)->GetMethodID(env, gLabelCls, "getSelectionEnd", "()I"));
+    if (a < 0) { jstring s = and_field_text(env, v); jclass sc = (*env)->FindClass(env, "java/lang/String");
+                 a = b = (*env)->CallIntMethod(env, s, (*env)->GetMethodID(env, sc, "length", "()I"));
+                 (*env)->DeleteLocalRef(env, sc); (*env)->DeleteLocalRef(env, s); }
+    if (b < a) { jint t = a; a = b; b = t; }
+    jobject ed = (*env)->CallObjectMethod(env, v, (*env)->GetMethodID(env, gEditCls, "getText", "()Landroid/text/Editable;"));
+    jstring t = (*env)->NewStringUTF(env, text ? text : "");
+    jclass ec = (*env)->FindClass(env, "android/text/Editable");
+    jobject r = (*env)->CallObjectMethod(env, ed, (*env)->GetMethodID(env, ec, "replace", "(IILjava/lang/CharSequence;)Landroid/text/Editable;"), a, b, t);
+    jint tl = (*env)->GetStringLength(env, t);
+    (*env)->CallVoidMethod(env, v, (*env)->GetMethodID(env, gEditCls, "setSelection", "(I)V"), a + tl);
+    if (r) (*env)->DeleteLocalRef(env, r);
+    (*env)->DeleteLocalRef(env, ec);
+    (*env)->DeleteLocalRef(env, t);
+    (*env)->DeleteLocalRef(env, ed);
+    return check(env, "field_replace_selection") ? 1 : 0;
+}
 /* For tests: 1 selectable, 2 editable (a field with its key listener); -1 for no text view there. */
 int ux_and_test_text_flags(int handle, int node) {
     if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return -1;
@@ -2452,6 +2531,42 @@ int ux_and_test_focus(int handle, int node) {
     jboolean ok = (*env)->CallBooleanMethod(env, v, (*env)->GetMethodID(env, gViewCls, "requestFocus", "()Z"));
     check(env, "test_focus");
     return ok ? 1 : 0;
+}
+/* For tests: a key pressed and released at the field's own EditText (not wherever the focus is), as a
+ * hardware keyboard's key reaches it; the selection's start after, in code points (-1 for no field). */
+int ux_and_test_field_key(int handle, int node, int code) {
+    JNIEnv *env = envNow();
+    jobject v = and_field(env, handle, node);
+    if (!v) return -1;
+    /* a test body runs straight through on the UI thread, so the field may not have been laid out yet,
+     * and an EditText moves its caret by its layout: lay it out where it is first, as a frame would */
+    jobject lay = (*env)->CallObjectMethod(env, v, (*env)->GetMethodID(env, gLabelCls, "getLayout", "()Landroid/text/Layout;"));
+    if (!lay) {
+        jint l = (*env)->CallIntMethod(env, v, (*env)->GetMethodID(env, gViewCls, "getLeft", "()I"));
+        jint t = (*env)->CallIntMethod(env, v, (*env)->GetMethodID(env, gViewCls, "getTop", "()I"));
+        jint w = (*env)->CallIntMethod(env, v, (*env)->GetMethodID(env, gViewCls, "getWidth", "()I"));
+        jint h = (*env)->CallIntMethod(env, v, (*env)->GetMethodID(env, gViewCls, "getHeight", "()I"));
+        if (w <= 0) w = 600;
+        if (h <= 0) h = 120;
+        jint exactly = 0x40000000; /* View.MeasureSpec.EXACTLY */
+        (*env)->CallVoidMethod(env, v, (*env)->GetMethodID(env, gViewCls, "measure", "(II)V"), exactly | w, exactly | h);
+        (*env)->CallVoidMethod(env, v, (*env)->GetMethodID(env, gViewCls, "layout", "(IIII)V"), l, t, l + w, t + h);
+    } else {
+        (*env)->DeleteLocalRef(env, lay);
+    }
+    jclass kc = (*env)->FindClass(env, "android/view/KeyEvent");
+    jmethodID mk = (*env)->GetMethodID(env, kc, "<init>", "(II)V");
+    jmethodID disp = (*env)->GetMethodID(env, gViewCls, "dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z");
+    jobject down = (*env)->NewObject(env, kc, mk, (jint)0, (jint)code);
+    jobject up = (*env)->NewObject(env, kc, mk, (jint)1, (jint)code);
+    (*env)->CallBooleanMethod(env, v, disp, down);
+    (*env)->CallBooleanMethod(env, v, disp, up);
+    (*env)->DeleteLocalRef(env, down);
+    (*env)->DeleteLocalRef(env, up);
+    (*env)->DeleteLocalRef(env, kc);
+    check(env, "test_field_key");
+    int s = 0, l = 0;
+    return ux_and_field_get_selection(handle, node, &s, &l) ? s : -1;
 }
 void ux_and_update_field(int handle, int node) {
     JNIEnv *env = envNow();

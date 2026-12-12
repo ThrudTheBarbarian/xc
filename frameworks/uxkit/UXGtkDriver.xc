@@ -115,6 +115,9 @@ void ux_gtk_set_field_hooks(pointer fn);
 void ux_gtk_set_field_submit_hooks(pointer fn);
 void ux_gtk_set_field_end_hooks(pointer fn);
 void ux_gtk_set_field_key_hooks(pointer fn);
+i32 ux_gtk_field_get_selection(i32 handle, i32 node, i32* start, i32* length);
+i32 ux_gtk_field_set_selection(i32 handle, i32 node, i32 start, i32 length);
+i32 ux_gtk_field_replace_selection(i32 handle, i32 node, u8* text);
 void ux_gtk_set_mouse(pointer fn); // register the pointer-event forwarder
 // native scroll containers: a GtkScrolledWindow whose document draws the scroll view's subtree
 void ux_gtk_set_scroll_content(pointer fn);
@@ -478,7 +481,7 @@ void uxGtkFieldSubmitted(i32 handle, i32 node)
         {
         return;
         }
-    f.fieldDidSubmit();
+    f.fieldReturnPressed();
     if (gApp != (UXApplication*)0)
         {
         gApp.displayIfNeeded();
@@ -2388,6 +2391,19 @@ class UXGtkDriver : Object<UXViewDriver>
     void fieldEditorSetValid(pointer ed, u8* valid)
         {
         ((GKField*)ed).valid = valid;
+        }
+    // the GtkEntry's selection (characters, which are code points)
+    i32 fieldGetSelection(pointer ed, i32 handle, i32 node, i32* start, i32* length)
+        {
+        return ux_gtk_field_get_selection(handle, node, start, length);
+        }
+    i32 fieldSetSelection(pointer ed, i32 handle, i32 node, i32 start, i32 length)
+        {
+        return ux_gtk_field_set_selection(handle, node, start, length);
+        }
+    i32 fieldReplaceSelection(pointer ed, i32 handle, i32 node, u8* text)
+        {
+        return ux_gtk_field_replace_selection(handle, node, text);
         }
     void fieldEditorSetPlaceholder(pointer ed, u8* s)
         {

@@ -74,13 +74,14 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         if (done) { nativeSubmit(id); return true; }
         return false;
     }
-    // Up, Down, Escape and Backspace at the start reach the field's owner first (UXTextField.setOnKey): a
+    // Up, Down, Escape, Backspace at the start, Tab and Shift-Tab reach the field's owner first (UXTextField.setOnKey): a
     // hardware keyboard's keys, and the soft keyboard's Backspace in an empty field, which IMEs send
     // as a key event because there is nothing for them to delete
     @Override public boolean onKey(View v, int code, KeyEvent ev) {
         if (ev.getAction() != KeyEvent.ACTION_DOWN) return false;
         int k = code == KeyEvent.KEYCODE_DPAD_UP ? 1 : code == KeyEvent.KEYCODE_DPAD_DOWN ? 2
               : code == KeyEvent.KEYCODE_ESCAPE ? 3 : 0;
+        if (code == KeyEvent.KEYCODE_TAB) k = ev.isShiftPressed() ? 6 : 5; // before the focus moves
         if (code == KeyEvent.KEYCODE_DEL && v instanceof TextView) {
             TextView t = (TextView)v;
             if (t.getSelectionStart() == 0 && t.getSelectionEnd() == 0) k = 4;
