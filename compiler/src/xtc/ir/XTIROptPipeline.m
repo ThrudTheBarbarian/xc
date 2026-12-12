@@ -70,12 +70,13 @@
     // The matrix driver stays for idiom-matmul, which runs after the
     // dead-function passes (-O2, a row with a matrix kernel).
     [XTIROptDeadFunctionElim setKeepMatMulDriver:(level >= 2 && profile.matMulPrefix != nil)];
-    // Default lowering for the abstract VaStart/VaArg ops → the __xtc_va_buf
-    // pack buffer. Runs UNCONDITIONALLY (even at -O0): the backend has no case
-    // for the abstract ops, so they must be gone. (A native-varargs backend
-    // intercepts them before this; until then every target uses the buffer.)
+    // Lowering for the abstract VaStart/VaArg ops of an xc variadic, which
+    // reads its tail through its caller's pack pointer (#1315). Runs
+    // UNCONDITIONALLY (even at -O0) on every target: the backend has no case
+    // for the abstract ops, so they must be gone. Only a C-convention variadic
+    // is left to a back end with a native va_list.
     XTIROptVaArgExpand* vaExpand = [[XTIROptVaArgExpand alloc] init];
-    vaExpand.profile = profile; // skips native-varargs targets (arm9)
+    vaExpand.profile = profile;
     [p addPass:vaExpand];
     // Pages of their own for the numeric global arrays a GPU may share
     // (gpu-globals); at every level, as the layout must not depend on -O.
@@ -416,7 +417,7 @@
     {
     // NOTE: do NOT early-return at -O0. Passes with minOptLevel 0 are MANDATORY
     // LOWERING, not optimisations — chiefly VaArgExpand, which turns the abstract
-    // VaStart/VaArg ops into __xtc_va_buf reads the backend can lower. Skipping it
+    // VaStart/VaArg ops into pack-area reads the backend can lower. Skipping it
     // at -O0 left every variadic callee (printf, …) reading unlowered ops → args
     // arrived as 0 (bug 014). The per-pass `minOptLevel > _level` filter below
     // still keeps the real optimisations (minOptLevel ≥ 1) off at -O0.

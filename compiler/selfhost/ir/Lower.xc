@@ -192,7 +192,11 @@
             // ONCE here so both consumers (the symbol's cabi attribute and
             // packVarargs' native-promote split) agree. Mirrors the
             // original's XTFnIsCABI.
-            if (d.hasFlag((u32)NF_VARARGS))
+            // An xc library's own variadic, imported from its interface
+            // (NF_EXTERNAL, not declared `extern` there), has no body here but
+            // takes its tail through a pack pointer like any xc variadic
+            // (#1315): it is no C callee.
+            if (d.hasFlag((u32)NF_VARARGS) && !(d.hasFlag((u32)NF_EXTERNAL) && !d.hasFlag((u32)NF_EXTERN)))
                 {
                 bool hasBody = false;
                 for (u32 b = (u32)0; b < d.kidCount(); b = b + (u32)1)

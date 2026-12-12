@@ -98,6 +98,12 @@ typedef NS_ENUM(NSInteger, XTStackConvention) {
 \****************************************************************************/
 @property(nonatomic, copy, nullable) NSString* importPackage;
 /****************************************************************************\
+|* Read from a library's interface: an xc function whose body is in the
+|* library. Unless it was declared `extern` there, it is no C callee, even
+|* with no body here (#1315). As the port's NF_EXTERNAL.
+\****************************************************************************/
+@property(nonatomic) BOOL isInterfaceImport;
+/****************************************************************************\
 |* The class every `return` in this method actually yields, when they agree —
 |* used to suggest a covariant return where the declared type is the inherited
 |* one. `@"?"` once two returns disagree, nil when nothing was observed.

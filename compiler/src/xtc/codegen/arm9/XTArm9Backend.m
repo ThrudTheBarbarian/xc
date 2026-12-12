@@ -769,6 +769,21 @@ static BOOL arm9EncodableImm(uint32_t v)
                   out:out];
     }
 
+// An xc variadic: its tail arrives through a pack pointer, its last parameter,
+// so a call to it is an ordinary fixed-argument call (#1315). As the port.
+static BOOL arm9PackedSym(XTIRSymbol* s)
+    {
+    return s && s.attributes[@"variadic"].boolValue && !s.attributes[@"cabi"].boolValue &&
+           !s.attributes[@"exported"].boolValue;
+    }
+
+// Only a C-convention variadic relays its incoming tail: an xc variadic
+// forwards by passing its pack pointer on, an ordinary argument (#1315).
+static BOOL arm9IsVaForward(XTIRSymbol* s)
+    {
+    return s.attributes[@"vaforward"].boolValue && !arm9PackedSym(s);
+    }
+
 // The index at which `callee`'s variadic tail starts, or NSNotFound when it is
 // not an xtc variadic. C-ABI callees (libc printf) are excluded: they follow
 // plain AAPCS and must not get the 8-aligned tail.
@@ -779,7 +794,7 @@ static BOOL arm9EncodableImm(uint32_t v)
     XTIRSymbol* sym = [mod symbolForName:callee];
     if (!sym.attributes[@"variadic"].boolValue)
         return NSNotFound;
-    if (sym.attributes[@"cabi"].boolValue)
+    if (sym.attributes[@"cabi"].boolValue || arm9PackedSym(sym))
         return NSNotFound;
     if (!sym.function)
         return NSNotFound;
@@ -2178,7 +2193,7 @@ static const NSUInteger kArm9VaForwardWords = 16;
         // function's own incoming tail into the callee's slots. Sema
         // guarantees such a function reads no varargs of its own, so its
         // homed r0-r3 block is untouched and IS the tail. private:docs/bugs/047.
-        if (!indirect && [mod symbolForName:fn.name].attributes[@"vaforward"].boolValue && [mod symbolForName:callee].attributes[@"variadic"].boolValue)
+        if (!indirect && arm9IsVaForward([mod symbolForName:fn.name]) && [mod symbolForName:callee].attributes[@"variadic"].boolValue)
             {
             NSArray<NSArray<NSNumber*>*>* alocs =
                 [self classifyArgTypes:argTypes
@@ -2234,7 +2249,7 @@ static const NSUInteger kArm9VaForwardWords = 16;
         // where it starts (#664), as a direct call's callee does.
         NSUInteger dvaAt = in.callConv.vaStart ? in.callConv.vaStart : NSNotFound;
         [self marshalArgs:args types:argTypes sret:sret result:res varargAt:dvaAt slot:slot out:out];
-        if ([mod symbolForName:fn.name].attributes[@"vaforward"].boolValue)
+        if (arm9IsVaForward([mod symbolForName:fn.name]))
             [self emitDispatchRelayTypes:argTypes sret:sret varargAt:dvaAt vaListOff:vaListOff out:out];
         // Receiver landed in r0 (or r1 when sret took r0). Load vtable → fn ptr.
         NSString* recvReg = sret ? @"r1" : @"r0";
@@ -2280,7 +2295,7 @@ static const NSUInteger kArm9VaForwardWords = 16;
         // where it starts (#664), as a direct call's callee does.
         NSUInteger dvaAt = in.callConv.vaStart ? in.callConv.vaStart : NSNotFound;
         [self marshalArgs:args types:argTypes sret:sret result:res varargAt:dvaAt slot:slot out:out];
-        if ([mod symbolForName:fn.name].attributes[@"vaforward"].boolValue)
+        if (arm9IsVaForward([mod symbolForName:fn.name]))
             [self emitDispatchRelayTypes:argTypes sret:sret varargAt:dvaAt vaListOff:vaListOff out:out];
         NSString* recvReg = sret ? @"r1" : @"r0";
         [self emitItableLookup:recvReg protoId:(uint32_t)ops[1].intValue out:out];
@@ -3634,7 +3649,7 @@ typedef NS_ENUM(NSUInteger, XTArm9PhiKind) {
     // needs its incoming r0-r3 homed contiguously with its stack args, because
     // that block IS the tail it relays. private:docs/bugs/047.
     XTIRSymbol* ownSym = [mod symbolForName:fn.name];
-    BOOL vaForward = ownSym.attributes[@"vaforward"].boolValue;
+    BOOL vaForward = arm9IsVaForward(ownSym);
     if (vaForward)
         nativeVa = YES;
     for (XTIRBlock* b in fn.blocks)

@@ -1,22 +1,22 @@
 module "va-arg" {
-  symbol sum: function (U8) -> U16
+  symbol sum: function (U8, Ptr(U8, unbanked)) -> U16
     attributes: { banked: false, cabi: false, cloaked: false, variadic: true }
-  function sum(%0: U8, %1: Mem) -> (U16, Mem) {
-    frame: { pinned: [(%2:U8 @0 esc)], size: 1 }
+  function sum(%0: U8, %1: Ptr(U8, unbanked), %2: Mem) -> (U16, Mem) {
+    frame: { pinned: [(%3:Ptr(U8, unbanked) @0 esc)], size: 0 }
     bb_entry:
       preds: -
-      %3:Ptr(U8, unbanked) = AddrOf %2
-      %4:U8 = Const #0:U8
-      %5 = Store %3, %4, %1
-      %6:Ptr(U8, unbanked) = AddrOf %2
-      %7 = VaStart %6, %5
-      %8:Ptr(U8, unbanked) = AddrOf %2
-      %9:U16, %10 = VaArg %8, %7
-      %11:Ptr(U8, unbanked) = AddrOf %2
-      %12:U16, %13 = VaArg %11, %10
-      %14:U16 = ZExt %0
-      %15:U16 = Add %14, %9
-      %16:U16 = Add %15, %12
-      Return %16, %13
+      %4:Ptr(Ptr(U8, unbanked), unbanked) = AddrOf %3
+      %5:Ptr(U8, unbanked) = Const #0:Ptr(U8, unbanked)
+      %6 = Store %4, %5, %2
+      %7:Ptr(Ptr(U8, unbanked), unbanked) = AddrOf %3
+      %8 = VaStart %7, %6
+      %9:Ptr(Ptr(U8, unbanked), unbanked) = AddrOf %3
+      %10:U16, %11 = VaArg %9, %8
+      %12:Ptr(Ptr(U8, unbanked), unbanked) = AddrOf %3
+      %13:U16, %14 = VaArg %12, %11
+      %15:U16 = ZExt %0
+      %16:U16 = Add %15, %10
+      %17:U16 = Add %16, %13
+      Return %17, %14
   }
 }

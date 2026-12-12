@@ -6818,17 +6818,26 @@ class Arm64
     // this function's own incoming tail (with no shared buffer, by copying it).
     bool vaForwardRelay(IRInsn* n)
     {
+        // Only between C-convention variadics: an xc variadic forwards by
+        // passing its pack pointer on, an ordinary argument (#1315).
         IRSymbol* own = symbolNamed(_fn.name());
-        if (own == (IRSymbol*)0 || !own.vaforward()) return false;
+        if (own == (IRSymbol*)0 || !own.vaforward() || packedSym(own)) return false;
         if (n.isOp(opVTblDispatch)) {
             IRSymbol* m = virtualCallee(n);
-            return m != (IRSymbol*)0 && m.variadic();
+            return m != (IRSymbol*)0 && m.variadic() && !packedSym(m);
         }
         if (!isDirectCallOp(n.opc()) || n.ops().count() < 2) return false;
         IROperand* callee = (IROperand*)n.ops().get((u32)0);
         if (callee.kind() != (u8)OPK_SYM) return false;
         IRSymbol* cs = symbolNamed(callee.name());
-        return cs != (IRSymbol*)0 && cs.variadic();
+        return cs != (IRSymbol*)0 && cs.variadic() && !packedSym(cs);
+    }
+
+    // An xc variadic: its tail arrives through a pack pointer, its last
+    // parameter, so a call to it is an ordinary fixed-argument call (#1315).
+    static bool packedSym(IRSymbol* s)
+    {
+        return s.variadic() && !s.cabi() && !s.attr(String.withCString("exported"));
     }
 
     // The method a VTblDispatch reaches through its receiver's STATIC class,

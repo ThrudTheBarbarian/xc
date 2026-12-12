@@ -20,20 +20,33 @@
     // the time it runs whatever the level. (arm9 passes its tail in registers
     // and lowers the ops itself, which is why the profile turns this off.)
     //
-    // `VaStart` zeroes the cursor; `VaArg` reads `__xtc_va_buf[cursor]` at the
-    // result type and advances. The expansion is the lowering's old inline one,
-    // instruction for instruction.
+    // `VaStart` points the cursor at the caller's pack area (the pack pointer,
+    // the function's last parameter before Mem); `VaArg` reads the argument
+    // there at the result type and advances the cursor past it (#1315). It runs
+    // on every target, for the xc variadics; a C-convention one is left to the
+    // back ends that have a native va_list (arm64, arm9).
     final void vaArgExpand(IRModule* m)
         {
         for (u32 f = (u32)0; f < m.funcs().count(); f = f + (u32)1)
             vaInFunc(m, (IRFunc*)m.funcs().get(f));
         }
 
+    // An xc variadic reads its tail through the pack pointer its caller passed,
+    // its last parameter before Mem (#1315). A C-convention variadic (an
+    // exported definition) is left to a target that has a native va_list.
+    final bool packedFn(IRModule* m, IRFunc* fn)
+        {
+        IRSymbol* s = symNamed(m, fn.name());
+        if (s == (IRSymbol*)0 || !s.variadic() || s.cabi() || s.attr(String.withCString("exported")))
+            return false;
+        return fn.params().count() >= (u32)2;
+        }
+
     final void vaInFunc(IRModule* m, IRFunc* fn)
         {
-        if (!hasVaOps(fn))
+        if (!hasVaOps(fn) || !packedFn(m, fn))
             return;
-        String* buf = vaBuffer(m);
+        IRValue* pack = (IRValue*)fn.params().get(fn.params().count() - (u32)2);
         // old value -> its replacement; the originals leave the IR, so every
         // remaining use of one is rewritten in a second walk.
         Map* remap = new Map();
@@ -45,9 +58,9 @@
                 {
                 IRInsn* n = (IRInsn*)bb.insns().get(i);
                 if (n.isOp(opVaStart))
-                    expandVaStart(n, out, remap);
+                    expandVaStart(n, out, remap, pack);
                 else if (n.isOp(opVaArg))
-                    expandVaArg(m, n, out, remap, buf);
+                    expandVaArg(m, n, out, remap);
                 else
                     out.add((Object*)n);
                 }
@@ -69,22 +82,6 @@
                 }
             }
         return false;
-        }
-
-    // The shared 128-byte pack buffer — found or made, exactly as the lowering
-    // makes it, because a second one would be a second buffer.
-    final String* vaBuffer(IRModule* m)
-        {
-        String* name = String.withCString("__xtc_va_buf");
-        if (symNamed(m, name) != 0)
-            return name;
-        IRLayout* l = IRLayout.with((u32)128, (u32)1);
-        u32 id = m.addLayout(l);
-        String* ty = String.withCString("Agg(");
-        ty.appendFormat("%ld", (i32)id);
-        ty.appendCString(")");
-        m.addSym(IRSymbol.dataGlobal(name, ty));
-        return name;
         }
 
     final void push(Array* out, IRInsn* n)
@@ -149,82 +146,59 @@
         return r;
         }
 
-    final IRValue* emitConstU8(Array* out, u32 v)
-        {
-        IRValue* c = new IRValue(String.withCString("U8"));
-        IRInsn* n = IRInsn.with(String.withCString("Const"));
-        n.setRes(c);
-        n.add(IROperand.immU(v, String.withCString("U8")));
-        push(out, n);
-        return c;
-        }
-
-    // VaStart cursorAddr, memIn → Store(cursorAddr, 0:u8, memIn)
-    final void expandVaStart(IRInsn* va, Array* out, Map* remap)
+    // VaStart cursorAddr, memIn → Store(cursorAddr, pack, memIn): the cursor
+    // holds a pointer to the next argument in the caller's pack area.
+    final void expandVaStart(IRInsn* va, Array* out, Map* remap, IRValue* pack)
         {
         IROperand* cursorAddr = (IROperand*)va.ops().get((u32)0);
         IROperand* memIn = (IROperand*)va.ops().get((u32)1);
-        IRValue* zero = emitConstU8(out, (u32)0);
         IRValue* newMem = new IRValue(String.withCString("Mem"));
         IRInsn* st = IRInsn.with(String.withCString("Store"));
         st.setMemRes(newMem);
         st.add(cursorAddr);
-        st.add(IROperand.useVal(zero));
+        st.add(IROperand.useVal(pack));
         st.add(memIn);
         push(out, st);
         if (va.memRes() != 0)
             remap.set((Hashable*)va.memRes(), (Object*)newMem);
         }
 
-    final void expandVaArg(IRModule* m, IRInsn* va, Array* out, Map* remap, String* buf)
+    // VaArg cursorAddr, memIn → p = Load(cursorAddr); the argument read at p;
+    // Store(cursorAddr, p + the slot's stride).
+    final void expandVaArg(IRModule* m, IRInsn* va, Array* out, Map* remap)
         {
         IROperand* cursorAddr = (IROperand*)va.ops().get((u32)0);
         IROperand* memIn = (IROperand*)va.ops().get((u32)1);
         String* resT = va.res().ty();
         String* u8Ptr = String.withCString("Ptr(U8, unbanked)");
 
-        IRValue* bufPtr = new IRValue(u8Ptr);
-        IRInsn* ad = IRInsn.with(String.withCString("AddrOf"));
-        ad.setRes(bufPtr);
-        ad.add(IROperand.sym(buf));
-        push(out, ad);
-
-        IRValue* cursor = new IRValue(String.withCString("U8"));
+        IRValue* slotPtr = new IRValue(u8Ptr);
         IRValue* m1 = new IRValue(String.withCString("Mem"));
         IRInsn* ld = IRInsn.with(String.withCString("Load"));
-        ld.setRes(cursor);
+        ld.setRes(slotPtr);
         ld.setMemRes(m1);
         ld.add(cursorAddr);
         ld.add(memIn);
         push(out, ld);
 
-        IRValue* idx = new IRValue(String.withCString("U16"));
-        IRInsn* zx = IRInsn.with(String.withCString("ZExt"));
-        zx.setRes(idx);
-        zx.add(IROperand.useVal(cursor));
-        push(out, zx);
-
-        IRValue* slotPtr = new IRValue(u8Ptr);
-        IRInsn* ea = IRInsn.with(String.withCString("ElementAddr"));
-        ea.setRes(slotPtr);
-        ea.add(IROperand.useVal(bufPtr));
-        ea.add(IROperand.useVal(idx));
-        push(out, ea);
-
         // The packer's fixed slot stride, unless the value IS the struct in the
-        // buffer — then the pointer is handed back and the cursor steps over the
-        // struct itself. `_vaAdvance` / `_vaMem` are how the shape below reports
-        // back: the three cases differ in all three of result, memory and stride.
+        // pack area — then the pointer is handed back and the cursor steps over
+        // the struct itself. `_vaAdvance` / `_vaMem` are how the shape below
+        // reports back: the three cases differ in result, memory and stride.
         _vaAdvance = (u32)8;
         _vaMem = m1;
         IRValue* newResult = readVaSlot(m, out, resT, slotPtr, m1);
-        IRValue* delta = emitConstU8(out, _vaAdvance);
-        IRValue* next = new IRValue(String.withCString("U8"));
-        IRInsn* ad2 = IRInsn.with(String.withCString("Add"));
-        ad2.setRes(next);
-        ad2.add(IROperand.useVal(cursor));
-        ad2.add(IROperand.useVal(delta));
-        push(out, ad2);
+        IRValue* delta = new IRValue(String.withCString("U16"));
+        IRInsn* dk = IRInsn.with(String.withCString("Const"));
+        dk.setRes(delta);
+        dk.add(IROperand.immU(_vaAdvance, String.withCString("U16")));
+        push(out, dk);
+        IRValue* next = new IRValue(u8Ptr);
+        IRInsn* ea = IRInsn.with(String.withCString("ElementAddr"));
+        ea.setRes(next);
+        ea.add(IROperand.useVal(slotPtr));
+        ea.add(IROperand.useVal(delta));
+        push(out, ea);
 
         IRValue* newMem = new IRValue(String.withCString("Mem"));
         IRInsn* st = IRInsn.with(String.withCString("Store"));

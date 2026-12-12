@@ -529,7 +529,7 @@ static void appendCanonicalJSON(NSMutableString *out, id v) {
                             // interface must be a clear diagnostic, not a
                             // misparse. Bump on any change a strict reader of
                             // the previous format would misread.
-                            @"ifaceVersion": @2,
+                            @"ifaceVersion": @3,
                             @"classes":   classes,
                             @"protocols": protocols,
                             @"enums":     enums,

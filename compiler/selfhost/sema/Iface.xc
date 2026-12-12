@@ -867,7 +867,7 @@ class JsonVal
             return (i64)-1;
         JsonVal* ver = root.member((u8*)"ifaceVersion");
         i64 v = ver == 0 ? (i64)0 : ver.asNum();
-        if (v > (i64)2 || (gIfaceNeedsV2 && v < (i64)2))
+        if (v != (i64)3)
             return v < (i64)1 ? (i64)1 : v;
         return (i64)-1;
         }
@@ -978,21 +978,23 @@ class JsonVal
         if (root == 0 || root.kind() != (u8)5)
             return (IfaceImport*)0;
         // The interface format version: v2 since the compact object header
-        // (a fourth vtable header word, an 8-byte instance header), so a
-        // library built by an earlier xcc dispatches one word off and is
+        // (a fourth vtable header word, an 8-byte instance header), v3 since
+        // an xc variadic takes its tail through a pointer to its caller's pack
+        // area (#1315), on every target. A library built by an earlier xcc
+        // would pass or read its variadic arguments the old way and is
         // refused; a newer format is refused too. As the reference.
         JsonVal* ver = root.member((u8*)"ifaceVersion");
         i64 v = ver == 0 ? (i64)0 : ver.asNum();
-        if (v > (i64)2 || (gIfaceNeedsV2 && v < (i64)2))
+        if (v != (i64)3)
             {
-            if (v > (i64)2)
+            if (v > (i64)3)
                 Stdio.printf("xcc: error: '%s' carries interface format v%lld, serialised by a newer "
-                             "xcc than this one (reads v2) — upgrade the compiler or rebuild the "
+                             "xcc than this one (reads v3) — upgrade the compiler or rebuild the "
                              "library with this one\n", path.cString(), v);
             else
-                Stdio.printf("xcc: error: '%s' carries interface format v%lld, from an xcc before the "
-                             "compact object header (this one reads v2) — rebuild the library with "
-                             "this compiler\n", path.cString(), v < (i64)1 ? (i64)1 : v);
+                Stdio.printf("xcc: error: '%s' carries interface format v%lld, from an xcc that "
+                             "passed variadic arguments the old way (this one reads v3) — rebuild "
+                             "the library with this compiler\n", path.cString(), v < (i64)1 ? (i64)1 : v);
             Process.exit((i32)1);
             return (IfaceImport*)0;
             }

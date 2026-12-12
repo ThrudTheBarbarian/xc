@@ -116,6 +116,12 @@
 @property(nonatomic) XTDiagnosticEngine* diag;
 @property(nonatomic) BOOL aborted;       // per-function abort flag
 @property(nonatomic) BOOL nativeVarargs; // AAPCS va_list target (arm9)
+// An xc variadic's pack pointer, its last parameter before Mem (#1315), or nil.
+@property(nonatomic, nullable) XTIRValue* vaPtr;
+// This function's pack area for the variadic calls it makes, and its size.
+@property(nonatomic, nullable) XTIRPinnedLocal* vaArea;
+@property(nonatomic, weak, nullable) XTIRFunction* vaAreaFn;
+@property(nonatomic) NSUInteger vaAreaSize;
 @property(nonatomic) BOOL currentFnCPackRet; // returns a pack as C's carrier
 @property(nonatomic) BOOL tupleWanted;   // lowerTupleAssignStmt: this method call returns several values
 
@@ -614,7 +620,23 @@ static NSUInteger XTVtblDeallocIndex(void)
 // An xtc-BODIED variadic keeps the pack-buffer convention untouched.
 static BOOL XTFnIsCABI(XTFunctionDeclNode* fn)
     {
+    // An xc library's own variadic, read from its interface and not declared
+    // `extern` there, takes a pack pointer like any xc variadic (#1315). As
+    // the port.
+    if (fn.isInterfaceImport && !fn.isExtern)
+        return fn.isCImport;
     return fn.isCImport || (fn.isVarArgs && fn.body == nil);
+    }
+
+// An xc variadic: its tail arrives as a pointer to a pack area in the caller's
+// own frame, sized for the call, passed as one hidden parameter after the fixed
+// ones (#1315, #1317). One global buffer held 16 slots and was shared by every
+// thread. A C callee (XTFnIsCABI) and an exported definition, which C may
+// call, keep the C convention. As the port's packedVa; every variadic method
+// is one.
+static BOOL XTFnPacksVarargs(XTFunctionDeclNode* fn)
+    {
+    return fn.isVarArgs && !XTFnIsCABI(fn) && !(fn.isExtern && fn.body != nil);
     }
 
 // f16 and bf16 across the C ABI (the two packs C has; every other pack, f8
@@ -1835,11 +1857,179 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     return tname;
     }
 
+// The instruction in the current function that defines value `vid`, its
+// block in `outBlock`, or nil. As the port's definerOf.
+- (nullable XTIRInsn*)definerOfValue:(XTIRValueId)vid block:(XTIRBlock* _Nullable* _Nullable)outBlock
+    {
+    XTIRFunction* fn = self.currentFunction;
+    if (!fn)
+        return nil;
+    NSMutableArray<XTIRBlock*>* blocks = [fn.blocks mutableCopy] ?: [NSMutableArray array];
+    if (self.currentBlock && [blocks indexOfObjectIdenticalTo:self.currentBlock] == NSNotFound)
+        [blocks addObject:self.currentBlock];
+    for (XTIRBlock* b in blocks)
+        {
+        for (XTIRInsn* in in b.instructions)
+            if (in.result && in.result.valueId == vid)
+                {
+                if (outBlock)
+                    *outBlock = b;
+                return in;
+                }
+        for (XTIRInsn* in in b.phiNodes)
+            if (in.result && in.result.valueId == vid)
+                {
+                if (outBlock)
+                    *outBlock = b;
+                return in;
+                }
+        }
+    return nil;
+    }
+
+// The `&f` instructions value `vid` comes from: its own AddrOf, or the AddrOf
+// on every arm of the Phis it joins (a `c ? &f : &g`). NO when some path brings
+// a value that is not `&f`. As the port's addrOfLeaves.
+- (BOOL)addrOfLeavesOf:(XTIRValueId)vid into:(NSMutableArray<XTIRInsn*>*)out depth:(NSUInteger)depth
+    {
+    XTIRInsn* d = [self definerOfValue:vid block:NULL];
+    if (!d || depth > 8)
+        return NO;
+    if (d.opcode == XTIROpAddrOf)
+        {
+        if (d.operands.count < 1 || d.operands[0].kind != XTIROperandKindSym)
+            return NO;
+        [out addObject:d];
+        return YES;
+        }
+    if (d.opcode != XTIROpPhi)
+        return NO;
+    BOOL any = NO;
+    for (XTIROperand* o in d.operands)
+        {
+        if (o.kind != XTIROperandKindUse)
+            continue;
+        if (![self addrOfLeavesOf:o.valueId into:out depth:depth + 1])
+            return NO;
+        any = YES;
+        }
+    return any;
+    }
+
+// `name$va0`: an xc variadic's fixed-signature adapter, which calls it with no
+// tail (a null pack pointer). Made once. As the port's vaAdapter.
+- (XTIRSymbolId)vaAdapterFor:(XTIRSymbol*)target
+    {
+    NSString* an = [target.name stringByAppendingString:@"$va0"];
+    XTIRSymbol* have = [self.module symbolForName:an];
+    if (have)
+        return [self.module.symbols indexOfObjectIdenticalTo:have];
+    XTIRFunction* tfn = target.function;
+    NSMutableArray<XTIRType*>* pts = [tfn.paramTypes mutableCopy];
+    [pts removeObjectAtIndex:pts.count - 2];   // the pack pointer
+    XTIRBlock* entry = [[XTIRBlock alloc] init];
+    entry.name = @"bb_entry";
+    XTIRFunction* af = [[XTIRFunction alloc] initWithName:an
+                                               returnType:tfn.returnType
+                                               paramTypes:pts
+                                               entryBlock:entry];
+    XTIRSymbol* asym = [XTIRSymbol functionWithName:an function:af type:nil];
+    asym.attributes = [@{@"cloaked" : @NO, @"banked" : @NO, @"variadic" : @NO, @"cabi" : @NO} mutableCopy];
+    XTIRSymbolId aid = [self.module addSymbol:asym];
+    [self.module addFunction:af];
+
+    XTIRFunction* savedFn = self.currentFunction;
+    XTIRBlock* savedBlk = self.currentBlock;
+    XTIRValue* savedMem = self.memToken;
+    self.currentFunction = af;
+    self.currentBlock = entry;
+    XTIRDefSite* pd = [XTIRDefSite parameterDef];
+    NSMutableArray<XTIRValue*>* pvals = [NSMutableArray array];
+    for (NSUInteger i = 0; i < pts.count; i++)
+        {
+        XTIRValue* v = [[XTIRValue alloc] initWithValueId:[af allocateValueId] type:pts[i] defSite:pd];
+        [af registerValue:v];
+        [pvals addObject:v];
+        }
+    self.memToken = pvals.lastObject;
+    NSMutableArray<XTIRValue*>* cargs = [[pvals subarrayWithRange:NSMakeRange(0, pvals.count - 1)] mutableCopy];
+    [cargs addObject:[self nullPointerOfType:[XTIRType ptrToType:[XTIRType u8Type] window:XTIRWindowUnbanked]]];
+    XTIRType* retT = tfn.returnType.kind == XTIRTypeKindVoid ? nil : tfn.returnType;
+    XTIRValue* r = [self emitCall:[self.module.symbols indexOfObjectIdenticalTo:target]
+                         callConv:[XTIRCallConv standard]
+                        argValues:cargs
+                       resultType:retT];
+    NSMutableArray<XTIROperand*>* rops = [NSMutableArray array];
+    if (r)
+        [rops addObject:[XTIROperand useWithValueId:r.valueId]];
+    [rops addObject:[XTIROperand useWithValueId:self.memToken.valueId]];
+    [self emitTerminator:XTIROpReturn operands:rops];
+    self.currentFunction = savedFn;
+    self.currentBlock = savedBlk;
+    self.memToken = savedMem;
+    return aid;
+    }
+
 // Build the widened `^`: { recv: fnPtr, code: tramp }.
 - (nullable XTIRValue*)widenFunctionPointer:(XTIRValue*)fnPtr
                                   signature:(XTFunctionType*)sig
                                   toAggType:(XTIRType*)aggT
     {
+    return [self widenFunctionPointer:fnPtr signature:sig toAggType:aggT refuseVariadic:YES];
+    }
+
+// `refuseVariadic`: `sig` is the SOURCE's, a function pointer's. A `^` passes
+// only the fixed arguments, and an xc variadic needs its pack pointer too: a
+// function named by `&f` widens through its adapter, but a variadic function
+// POINTER could hold any of them, so it cannot widen (#1315). As the port's
+// refuseVariadicWiden.
+- (nullable XTIRValue*)widenFunctionPointer:(XTIRValue*)fnPtr
+                                  signature:(XTFunctionType*)sig
+                                  toAggType:(XTIRType*)aggT
+                             refuseVariadic:(BOOL)refuse
+    {
+    NSMutableArray<XTIRInsn*>* leaves = [NSMutableArray array];
+    BOOL named = [self addrOfLeavesOf:fnPtr.valueId into:leaves depth:0];
+    if (refuse && sig.isVarArgs && !named)
+        {
+        [self softFailLoweringAt:nil
+                     withMessage:@"a variadic function pointer cannot become a callback: name the function with `&`"];
+        return nil;
+        }
+    // A `^` passes only the fixed arguments; an xc variadic named here also
+    // takes its pack pointer, so the pair carries its adapter, which passes
+    // none (#1315). `&f` twice is the one adapter, so the two pairs still
+    // compare equal. As the port's widenToBound.
+    if (named)
+        {
+        for (XTIRInsn* a in leaves)
+            {
+            XTIRSymbol* fs = [self.module symbolForId:a.operands[0].symbolId];
+            XTFunctionDeclNode* fd = fs.name ? (self.rbvFuncsBySym[fs.name] ?: self.rbvFuncsByName[fs.name]) : nil;
+            if (!fd || !XTFnPacksVarargs(fd) || !fs.function)
+                continue;
+            XTIRSymbolId aid = [self vaAdapterFor:fs];
+            if (a.result.valueId == fnPtr.valueId)
+                {
+                // `&f` itself: a fresh AddrOf, as `&f` may be used again.
+                fnPtr = [self emitInsnOpcode:XTIROpAddrOf
+                                      result:fnPtr.type
+                                    operands:@[ [XTIROperand symWithSymbolId:aid] ]];
+                }
+            else
+                {
+                // An arm of `c ? &f : &g`, used only there.
+                XTIRBlock* ab = nil;
+                [self definerOfValue:a.result.valueId block:&ab];
+                NSUInteger at = ab ? [ab.instructions indexOfObjectIdenticalTo:a] : NSNotFound;
+                if (at != NSNotFound)
+                    ab.instructions[at] = [[XTIRInsn alloc] initWithOpcode:XTIROpAddrOf
+                                                                    result:a.result
+                                                                  operands:@[ [XTIROperand symWithSymbolId:aid] ]
+                                                                    dbgLoc:a.dbgLoc];
+                }
+            }
+        }
     NSString* tname = [self boundTrampolineForSignature:sig];
     if (!tname || !aggT)
         return nil;
@@ -2252,7 +2442,8 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
             // linux` / `make win64` while `make` stayed green.
             XTIRValue* w = [self widenFunctionPointer:src
                                             signature:(XTFunctionType*)dstASTType.boundMethodSignature
-                                            toAggType:aggT];
+                                            toAggType:aggT
+                                       refuseVariadic:NO];
             if (w)
                 return w;
             }
@@ -11437,15 +11628,18 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         NSArray<XTIRValue*>* passArgs = args;
         if (sym.attributes[@"variadic"].boolValue && sym.function)
             {
-            NSInteger fc = (NSInteger)sym.function.paramTypes.count - 2; // drop self + Mem
-            NSUInteger fcu = fc > 0 ? (NSUInteger)fc : 0;
-            // C-ABI import (printf) OR a native-AAPCS-va_list target (arm9, where
-            // every variadic callee reads AAPCS regs/stack, not __xtc_va_buf) →
-            // promote + pass natively; otherwise pack the buffer.
+            NSUInteger fcu = [self fixedVarargCountOf:sym hidden:1]; // drop self (+ Mem, pack)
+            // An xc variadic packs its tail into this frame (#1315); a C-ABI
+            // import (printf) promotes and passes it natively.
             [self promotePackVarargs:args asts:node.arguments from:fcu];
-            passArgs = (sym.attributes[@"cabi"].boolValue || self.nativeVarargs)
-                           ? [self cVarargPromote:args fixedCount:fcu]
-                           : [self packVarargsFrom:args fixedCount:fcu];
+            passArgs = [self passVarargs:args
+                              fixedCount:fcu
+                                  packed:[self symPacksVarargs:sym]
+                                    cabi:sym.attributes[@"cabi"].boolValue
+                                forwards:node.forwardsVarargs
+                                      at:node.location];
+            if (!passArgs)
+                return nil;
             }
 
         NSMutableArray<XTIRValue*>* callArgs = [NSMutableArray array];
@@ -11541,12 +11735,20 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             if (vreq)
                 {
                 NSUInteger fcu = vreq.parameters.count;
-                vaTail = 1 + fcu;
+                // A method is an xc variadic: its tail is packed and travels as
+                // one fixed argument, so no variadic convention on the dispatch
+                // (#1315).
                 if (fcu > 0)
                     [self rewriteEnumPercentEInArgs:args astArgs:node.arguments fmtIdx:fcu - 1];
                 [self promotePackVarargs:args asts:node.arguments from:fcu];
-                NSArray<XTIRValue*>* packed = self.nativeVarargs ? [self cVarargPromote:args fixedCount:fcu]
-                                                                 : [self packVarargsFrom:args fixedCount:fcu];
+                NSArray<XTIRValue*>* packed = [self passVarargs:args
+                                                     fixedCount:fcu
+                                                         packed:vreq.isVarArgs
+                                                           cabi:NO
+                                                       forwards:node.forwardsVarargs
+                                                             at:node.location];
+                if (!packed)
+                    return nil;
                 args = [packed mutableCopy];
                 }
             [self coerceArgs:args toProtocolMethodOf:node];
@@ -11732,10 +11934,8 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     NSArray<XTIRValue*>* passArgs = args;
     if (sym.attributes[@"variadic"].boolValue && sym.function)
         {
-        NSInteger fc = (NSInteger)sym.function.paramTypes.count - 1; // drop Memory
-        if (!isStaticCall)
-            fc -= 1; // drop self
-        NSUInteger fcu = fc > 0 ? (NSUInteger)fc : 0;
+        // Drop Memory, self (an instance call) and a packed callee's pack pointer.
+        NSUInteger fcu = [self fixedVarargCountOf:sym hidden:(isStaticCall ? 0 : 1)];
         // `%e` enum-name rewrite — targets xtc-authored variadic callees (which
         // only understand %s); it must NOT touch a C-ABI import (printf), where
         // %e is scientific notation. It runs BEFORE the tail is passed because it
@@ -11750,28 +11950,20 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         // node.arguments 1:1, so that index also indexes args / astArgs.
         if (!sym.attributes[@"cabi"].boolValue)
             {
-            NSUInteger fmtArgIdx = sym.function.paramTypes.count >= 2
-                                       ? sym.function.paramTypes.count - 2
-                                       : 0;
-            if (!isStaticCall && fmtArgIdx > 0)
-                fmtArgIdx -= 1;
+            NSUInteger fmtArgIdx = fcu > 0 ? fcu - 1 : 0;
             [self rewriteEnumPercentEInArgs:args
                                     astArgs:node.arguments
                                      fmtIdx:fmtArgIdx];
             }
         [self promotePackVarargs:args asts:node.arguments from:fcu];
-        if (sym.attributes[@"cabi"].boolValue || self.nativeVarargs)
-            {
-            // C-ABI import (printf), or a native-AAPCS-va_list target (arm9):
-            // C default-promote the tail and pass it per the C ABI so the callee
-            // reads it from its register save area (and can forward a real
-            // va_list to libc vprintf).
-            passArgs = [self cVarargPromote:args fixedCount:fcu];
-            }
-        else
-            {
-            passArgs = [self packVarargsFrom:args fixedCount:fcu];
-            }
+        passArgs = [self passVarargs:args
+                          fixedCount:fcu
+                              packed:[self symPacksVarargs:sym]
+                                cabi:sym.attributes[@"cabi"].boolValue
+                            forwards:node.forwardsVarargs
+                                  at:node.location];
+        if (!passArgs)
+            return nil;
         }
     // Virtual dispatch (task #110): a method with a vtable slot on a
     // vtable-bearing receiver dispatches through the object's vtable so a
@@ -11812,8 +12004,11 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         self.vtblSiteLoc = node.location;
         self.dispatchThrows = sym.attributes[@"throws"].boolValue;
         // A variadic method: its tail starts after self and the fixed
-        // parameters (paramTypes ends with the Memory token) (#664).
-        self.dispatchVaStart = (sym.attributes[@"variadic"].boolValue && sym.function && sym.function.paramTypes.count > 1)
+        // parameters (paramTypes ends with the Memory token) (#664). A packed
+        // callee takes its tail as one fixed argument (#1315): no variadic
+        // convention on the dispatch.
+        self.dispatchVaStart = (sym.attributes[@"variadic"].boolValue && sym.function && sym.function.paramTypes.count > 1 &&
+                                ![self symPacksVarargs:sym])
                                    ? sym.function.paramTypes.count - 1 : 0;
         return [self retypeErasedResult:[self emitVTblDispatch:recvVal
                                                           slot:vslot.unsignedIntegerValue
@@ -12768,42 +12963,10 @@ static NSString* _Nullable primElemNameForType(XTType* t)
 // "current value" (a stub returning Const #0:T for now —
 // real buffer reads are a follow-up task) and advances the
 // cursor by sizeof(T). va_end is a no-op.
-// Lazily create (and cache) the shared variadic-argument buffer
-// `__xtc_va_buf`: one 8-byte slot per passed vararg (8 covers the
-// widest scalar / a host pointer, so the layout is arch-neutral — the
-// per-value Store/Load widths differ by backend but pack and read agree
-// within a backend). 16 slots is plenty for any corpus printf.
-- (XTIRSymbolId)varargBufferSymbol
-    {
-    static NSString* const kName = @"__xtc_va_buf";
-    XTIRSymbol* existing = [self.module symbolForName:kName];
-    if (existing)
-        {
-        return [self.module.symbols indexOfObjectIdenticalTo:existing];
-        }
-    XTIRLayout* bufLayout = [[XTIRLayout alloc] initWithSize:128
-                                                   alignment:1
-                                                      fields:@[]];
-    [self.module addLayout:bufLayout];
-    XTIRType* bufTy = [XTIRType aggWithLayout:bufLayout];
-    XTIRSymbol* sym = [XTIRSymbol dataGlobalWithName:kName
-                                                type:bufTy
-                                            volatile:NO
-                                             escapes:YES
-                                           taskLocal:NO];
-    sym.attributes = @{@"cloaked" : @NO, @"banked" : @NO};
-    return [self.module addSymbol:sym];
-    }
-
-// Stride per vararg slot in `__xtc_va_buf` (bytes). Fixed so the
-// arch-neutral cursor arithmetic matches on both backends.
+// Stride per vararg slot in a pack area (bytes). Fixed so the arch-neutral
+// cursor arithmetic matches on every backend.
 static const NSUInteger kVarargSlotBytes = 8;
 
-// Pack a call's variadic arguments (everything past the callee's fixed
-// params) into `__xtc_va_buf`, one per 8-byte slot, so the callee's
-// `va_arg_<T>` reads them back. Returns the fixed-arg prefix (the args
-// actually passed in registers / on the stack). `args` is the full
-// lowered argument list; `fixedCount` is the number of declared params.
 // A 16-bit float in a variadic call's tail is passed as a double, as a float
 // is (printf's %f reads one). `args` and `asts` correspond one to one.
 - (void)promotePackVarargs:(NSMutableArray<XTIRValue*>*)args
@@ -12818,56 +12981,101 @@ static const NSUInteger kVarargSlotBytes = 8;
         }
     }
 
-- (NSArray<XTIRValue*>*)packVarargsFrom:(NSArray<XTIRValue*>*)args
-                             fixedCount:(NSUInteger)fixedCount
+// A callee symbol that is an xc variadic (XTFnPacksVarargs): its last
+// parameter before Mem is the pack pointer. As the back ends' packedSym.
+- (BOOL)symPacksVarargs:(nullable XTIRSymbol*)sym
     {
+    return sym && sym.attributes[@"variadic"].boolValue && !sym.attributes[@"cabi"].boolValue &&
+           !sym.attributes[@"exported"].boolValue;
+    }
+
+// A variadic callee's fixed parameter count from its IR signature: less Mem,
+// the receiver (`hidden`) and a packed callee's pack pointer.
+- (NSUInteger)fixedVarargCountOf:(XTIRSymbol*)sym hidden:(NSUInteger)hidden
+    {
+    NSInteger fc = (NSInteger)sym.function.paramTypes.count - 1 - (NSInteger)hidden -
+                   ([self symPacksVarargs:sym] ? 1 : 0);
+    return fc > 0 ? (NSUInteger)fc : 0;
+    }
+
+// `packed` says the callee is an xc variadic. A C callee promotes and passes
+// its tail per the C ABI wherever it is called. An xc variadic gets its tail
+// packed into an area of THIS function's frame, sized for the call, and the
+// area's address as one argument after the fixed ones (#1315, #1317); a
+// forwarded `...` (`fwd`) passes this function's own pack pointer on, and a
+// call with no tail passes none. An exported xc variadic keeps the C
+// convention, where the target has one. nil when the call cannot be made (the
+// function is abandoned). As the port's packVarargs.
+- (nullable NSArray<XTIRValue*>*)passVarargs:(NSArray<XTIRValue*>*)args
+                                  fixedCount:(NSUInteger)fixedCount
+                                      packed:(BOOL)packed
+                                        cabi:(BOOL)cabi
+                                    forwards:(BOOL)fwd
+                                          at:(nullable XTSourceLocation*)loc
+    {
+    if (!packed)
+        {
+        // A packed function's tail is in its caller's frame, not on its own
+        // stack: nothing a C variadic could take.
+        if (fwd && self.vaPtr)
+            {
+            [self softFailLoweringAt:loc withMessage:@"a forwarded `...` cannot reach a C variadic function"];
+            return nil;
+            }
+        if (args.count <= fixedCount)
+            return args;
+        if (self.nativeVarargs || cabi)
+            return [self cVarargPromote:args fixedCount:fixedCount];
+        [self softFailLoweringAt:loc
+                     withMessage:@"an exported variadic function takes the C convention, which this target does not have"];
+        return nil;
+        }
+    return [self packIntoFrame:args fixedCount:fixedCount forwards:fwd];
+    }
+
+// A null pointer of type `t`, as the port's nullPtrOf.
+- (XTIRValue*)nullPointerOfType:(XTIRType*)t
+    {
+    XTIRValue* z = [self emitInsnOpcode:XTIROpConst
+                                 result:[XTIRType u16Type]
+                               operands:@[ [XTIROperand immIWithType:[XTIRType u16Type] value:0] ]];
+    return [self emitInsnOpcode:XTIROpIntToPtr
+                         result:t
+                       operands:@[ [XTIROperand useWithValueId:z.valueId] ]];
+    }
+
+// The packing itself, for a callee known to be an xc variadic: the fixed
+// arguments, then the pack pointer. A call through a variadic function pointer
+// comes here directly: it has a type, not a declaration. As the port.
+- (NSArray<XTIRValue*>*)packIntoFrame:(NSArray<XTIRValue*>*)args
+                           fixedCount:(NSUInteger)fixedCount
+                             forwards:(BOOL)fwd
+    {
+    XTIRType* u8Ptr = [XTIRType ptrToType:[XTIRType u8Type] window:XTIRWindowUnbanked];
+    NSMutableArray<XTIRValue*>* fixed =
+        [[args subarrayWithRange:NSMakeRange(0, MIN(fixedCount, args.count))] mutableCopy];
     if (args.count <= fixedCount)
-        return args;
-    XTIRSymbolId bufSid = [self varargBufferSymbol];
-    XTIRType* u8 = [XTIRType u8Type];
-    XTIRType* u8Ptr = [XTIRType ptrToType:u8 window:XTIRWindowUnbanked];
-    NSUInteger byteOff = 0;
+        {
+        [fixed addObject:(fwd && self.vaPtr) ? self.vaPtr : [self nullPointerOfType:u8Ptr]];
+        return fixed;
+        }
+    // The tail's values, widened first, and the bytes they take: a struct by
+    // value its own size, everything else one 8-byte slot.
+    //
+    // C's default promotion, to `int` itself: the callee reads every integer
+    // conversion (`%d`, `%u`, `%x`, `%c`) as exactly an int — 16 bits on the
+    // banked 6502, 32 elsewhere. Widening only to 16 bits left a u16's upper
+    // half to whatever an earlier call had put in the slot, which a format the
+    // caller could not check (a forwarded `...`) read. Bool counts as narrow
+    // here though XTIRTypeKindIsInteger says otherwise: `printf("%d", a == b)`
+    // read a neighbouring stale byte.
+    NSUInteger intW = [XTPointerType heapPointerWidth] == 3 ? 2 : 4;
+    NSMutableArray<XTIRValue*>* tail = [NSMutableArray array];
+    NSUInteger total = 0;
     for (NSUInteger i = fixedCount; i < args.count; i++)
         {
-        XTIRValue* bufPtr = [self emitInsnOpcode:XTIROpAddrOf
-                                          result:u8Ptr
-                                        operands:@[ [XTIROperand symWithSymbolId:bufSid] ]];
-        XTIRValue* idx = [self allocateValueOfType:[XTIRType u16Type] atSite:self.currentBlock];
-        [self.currentBlock appendInstruction:
-                               [[XTIRInsn alloc] initWithOpcode:XTIROpConst
-                                                         result:idx
-                                                       operands:@[ [XTIROperand immIWithType:[XTIRType u16Type]
-                                                                                       value:(int64_t)byteOff] ]
-                                                         dbgLoc:nil]];
-        XTIRValue* slotPtr = [self emitInsnOpcode:XTIROpElementAddr
-                                           result:u8Ptr
-                                         operands:@[ [XTIROperand useWithValueId:bufPtr.valueId],
-                                                     [XTIROperand useWithValueId:idx.valueId] ]];
-        // Default-argument promotion: a u8/i8/bool vararg stored at its native
-        // 1-byte width leaves the slot's high byte holding stale buffer
-        // data, which va_arg_u16 / va_arg_i16 (the `%u` / `%d` read width)
-        // then picks up. Widen narrow integers to 2 bytes before the store
-        // — u8 → u16 (ZExt), i8 → i16 (SExt) — so the read width's bytes
-        // are well-defined. va_arg_u8 / `%c` still reads the correct low
-        // byte. Wider integers, float/double and pointers store unchanged.
-        //
-        // Bool counts as narrow here even though XTIRTypeKindIsInteger says
-        // otherwise: it is a 1-byte value and needs the same widening.
-        // Without it `printf("%d", a == b)` read the neighbouring stale byte
-        // — 0xBE01 on a little-endian target whose slot still held 0xBEEF,
-        // and a plain 256 on big-endian m68k, where the live byte IS the
-        // high half of the 16 bits `%d` reads.
-        //
-        // C's default promotion, to `int` itself: the callee reads every
-        // integer conversion (`%d`, `%u`, `%x`, `%c`) as exactly an int — 16
-        // bits on the banked 6502, 32 elsewhere. Widening only to 16 bits left
-        // a u16's upper half to whatever an earlier call had put in the slot,
-        // which a format the caller could not check (a forwarded `...`) read.
-        XTIRValue* toStore = args[i];
-        XTIRType* vt = toStore.type;
-        // The target's pointer width, from its row (3 only on the 6502): a
-        // `u8*` is two bytes there when it is unbanked, so its size cannot say.
-        NSUInteger intW = [XTPointerType heapPointerWidth] == 3 ? 2 : 4;
+        XTIRValue* v = args[i];
+        XTIRType* vt = v.type;
         BOOL narrowInt = vt && vt.byteWidth < intW && (XTIRTypeKindIsInteger(vt.kind) || vt.kind == XTIRTypeKindBool);
         if (narrowInt)
             {
@@ -12876,29 +13084,63 @@ static const NSUInteger kVarargSlotBytes = 8;
                                            : (sgn ? [XTIRType i32Type] : [XTIRType u32Type]);
             XTIRValue* cv = [self emitInsnOpcode:(sgn ? XTIROpSExt : XTIROpZExt)
                                           result:promoted
-                                        operands:@[ [XTIROperand useWithValueId:toStore.valueId] ]];
+                                        operands:@[ [XTIROperand useWithValueId:v.valueId] ]];
             if (cv)
-                toStore = cv;
-            vt = toStore.type;
+                v = cv;
+            vt = v.type;
             }
-        [self emitStore:slotPtr value:toStore consumesOwnership:NO];
-        // Struct-by-value vararg: the loaded Agg value carries sizeof(T)
-        // bytes — Store of an Agg copies them all (backend uses the value's
-        // byteWidth). The cursor must advance by exactly sizeof(T), not the
-        // fixed 8-byte slot, so that va_arg(ap, T@) in the callee both
-        // points at the right bytes AND can read a following scalar from
-        // its own kVarargSlotBytes-aligned position. Scalars / pointers
-        // stay on the fixed 8-byte stride for cross-fixture compatibility.
-        if (vt && vt.kind == XTIRTypeKindAgg && vt.byteWidth > 0)
-            {
-            byteOff += vt.byteWidth;
-            }
-        else
-            {
-            byteOff += kVarargSlotBytes;
-            }
+        [tail addObject:v];
+        total += (vt && vt.kind == XTIRTypeKindAgg && vt.byteWidth > 0) ? vt.byteWidth : kVarargSlotBytes;
         }
-    return [args subarrayWithRange:NSMakeRange(0, fixedCount)];
+    // One area per function, reused by every call it fits; a larger call makes
+    // a larger one.
+    XTIRFunction* fn = self.currentFunction;
+    if (!self.vaArea || self.vaAreaFn != fn || self.vaAreaSize < total)
+        {
+        NSUInteger size = (total + 7) & ~(NSUInteger)7;
+        XTIRLayout* L = [[XTIRLayout alloc] initWithSize:size alignment:8 fields:@[]];
+        [self.module addLayout:L];
+        XTIRType* aggTy = [XTIRType aggWithLayout:L];
+        // Unpadded: the frame size is the sum of its pinned locals (§12.11),
+        // and a back end places each slot from its type, not its offset.
+        uint32_t off = fn.frameInfo.pinnedLocalSize;
+        XTIRValueId vid = [fn allocateValueId];
+        XTIRPinnedLocal* pl = [[XTIRPinnedLocal alloc]
+            initWithName:[NSString stringWithFormat:@"__vapack%llu", (unsigned long long)vid]
+                    type:aggTy
+              byteOffset:off
+                 valueId:vid];
+        pl.escapesViaPointer = YES;
+        XTIRValue* pv = [[XTIRValue alloc] initWithValueId:vid type:aggTy defSite:[XTIRDefSite parameterDef]];
+        [fn registerValue:pv];
+        fn.frameInfo.pinnedLocals = [(fn.frameInfo.pinnedLocals ?: @[]) arrayByAddingObject:pl];
+        fn.frameInfo.pinnedLocalSize = off + (uint32_t)size;
+        self.vaArea = pl;
+        self.vaAreaFn = fn;
+        self.vaAreaSize = size;
+        }
+    XTIRValue* base = [self emitInsnOpcode:XTIROpAddrOf
+                                    result:[XTIRType ptrToType:self.vaArea.type window:XTIRWindowUnbanked]
+                                  operands:@[ [XTIROperand useWithValueId:self.vaArea.valueId] ]];
+    XTIRValue* area = [self emitInsnOpcode:XTIROpBitcast
+                                    result:u8Ptr
+                                  operands:@[ [XTIROperand useWithValueId:base.valueId] ]];
+    NSUInteger byteOff = 0;
+    for (XTIRValue* v in tail)
+        {
+        XTIRValue* idx = [self emitInsnOpcode:XTIROpConst
+                                       result:[XTIRType u16Type]
+                                     operands:@[ [XTIROperand immIWithType:[XTIRType u16Type]
+                                                                     value:(int64_t)byteOff] ]];
+        XTIRValue* slot = [self emitInsnOpcode:XTIROpElementAddr
+                                        result:u8Ptr
+                                      operands:@[ [XTIROperand useWithValueId:area.valueId],
+                                                  [XTIROperand useWithValueId:idx.valueId] ]];
+        [self emitStore:slot value:v consumesOwnership:NO]; // the area owns nothing
+        byteOff += (v.type.kind == XTIRTypeKindAgg && v.type.byteWidth > 0) ? v.type.byteWidth : kVarargSlotBytes;
+        }
+    [fixed addObject:area];
+    return fixed;
     }
 
 // Memory-backed va_* cursor access. The cursor is a pinned local (a
@@ -13050,11 +13292,8 @@ static const NSUInteger kVarargSlotBytes = 8;
         return nil;
         }
 
-    // va_arg_<T> — return a zero of the resolved type, advance
-    // the cursor by sizeof(T). The lookup table for T → width is
-    // by suffix; pointer-typed variants are always 2 bytes
-    // (assumed unbanked for now).
-    NSUInteger advanceBy = 0;
+    // va_arg_<T> — the abstract VaArg op, read at the resolved type. The
+    // table names the intrinsics there are.
     NSDictionary<NSString*, NSNumber*>* widthBySuffix = @{
         @"va_arg_u8" : @1,
         @"va_arg_i8" : @1,
@@ -13080,29 +13319,19 @@ static const NSUInteger kVarargSlotBytes = 8;
         }
     (void)w;
     BOOL isStructPtr = [intrinsic isEqualToString:@"va_arg_struct_ptr"];
-    advanceBy = kVarargSlotBytes; // one fixed-size slot per vararg
 
-    // Read the next vararg from `__xtc_va_buf[cursor]`, where cursor is
-    // the running byte offset (slots are kVarargSlotBytes apart, matching
-    // packVarargsFrom:). Loading the result type's width from the slot
-    // recovers exactly what the caller stored. If there's no cursor
-    // (sema enforces va_start, so defensive only), fall back to zero.
-    //
-    // STRUCT-BY-VALUE varargs are the exception: the caller copied the
-    // struct's raw bytes into the slot at sizeof(T), and the callee
-    // wants a typed pointer INTO the buffer (not a load of the slot's
-    // bytes-as-a-pointer). Return slotPtr directly, then advance the
-    // cursor by exactly sizeof(T) so a following slot lands at the
-    // right offset.
+    // The next vararg is read from the caller's pack area, where the cursor
+    // points (XTIROptVaArgExpand, #1315). If there's no cursor (sema enforces
+    // va_start, so defensive only), fall back to zero.
     XTIRType* resultIR = [self irTypeForASTType:node.resolvedType at:node.location];
     if (!resultIR)
         return nil;
 
     // Native path: emit an abstract VaArg op carrying the cursor slot + the
-    // result type. A per-target lowering expands it — XTIROptVaArgExpand for the
-    // default pack-buffer path, or the arm9/arm64 backend's native AAPCS read.
-    // Requires the pinned cursor (the normal case — va_start pins it); the buffer
-    // expansion below is the defensive no-pin fallback.
+    // result type. A per-target lowering expands it — XTIROptVaArgExpand for an
+    // xc variadic, or the arm9/arm64 backend's native AAPCS read for a C-
+    // convention one. Requires the pinned cursor (the normal case — va_start
+    // pins it).
     if (cursorPin)
         {
         XTIRType* ptrTy = [XTIRType ptrToType:cursorPin.type window:XTIRWindowUnbanked];
@@ -13127,58 +13356,8 @@ static const NSUInteger kVarargSlotBytes = 8;
                            operands:@[ [XTIROperand useWithValueId:raw.valueId] ]];
         }
 
+    // No pinned cursor (sema always pins one): a zero of the type.
     XTIRValue* resultVal = nil;
-    XTIRValue* cur = cursorName ? self.locals[cursorName] : nil;
-    if (cur)
-        {
-        XTIRType* u8t = [XTIRType u8Type];
-        XTIRType* u8Ptr = [XTIRType ptrToType:u8t window:XTIRWindowUnbanked];
-        XTIRSymbolId bufSid = [self varargBufferSymbol];
-        XTIRValue* bufPtr = [self emitInsnOpcode:XTIROpAddrOf
-                                          result:u8Ptr
-                                        operands:@[ [XTIROperand symWithSymbolId:bufSid] ]];
-        XTIRValue* idx = [self coerceValue:cur
-                                  fromType:[XTType u8Type]
-                                    toType:[XTType u16Type]
-                                  location:node.location];
-        XTIRValue* slotPtr = [self emitInsnOpcode:XTIROpElementAddr
-                                           result:u8Ptr
-                                         operands:@[ [XTIROperand useWithValueId:bufPtr.valueId],
-                                                     [XTIROperand useWithValueId:idx.valueId] ]];
-        if (isStructPtr)
-            {
-            // Hand back a Ptr(T) into the buffer. Cast the u8@ slot
-            // address to T@ via Bitcast (same bytes, different pointee
-            // type) so `(@sp).field` derefs through the right layout.
-            resultVal = [self emitInsnOpcode:XTIROpBitcast
-                                      result:resultIR
-                                    operands:@[ [XTIROperand useWithValueId:slotPtr.valueId] ]];
-            // Cursor stride = sizeof(T). Pointee's layout.size is the
-            // struct width the packer used.
-            XTIRType* pointee = resultIR.pointeeType;
-            if (pointee && pointee.byteWidth > 0)
-                {
-                advanceBy = pointee.byteWidth;
-                }
-            }
-        else if (XTIRTypeKindIsInteger(resultIR.kind) && resultIR.byteWidth < 2)
-            {
-            // The packer widens a narrow (u8/i8) vararg to 2 bytes (ZExt/SExt)
-            // so the slot's bytes are well-defined. Read at that widened width
-            // and truncate — endian-agnostic. A direct 1-byte load would pick
-            // the high (zero) byte on a big-endian target (m68k).
-            BOOL sgn = XTIRTypeKindIsSigned(resultIR.kind);
-            XTIRType* wide = sgn ? [XTIRType i16Type] : [XTIRType u16Type];
-            XTIRValue* wv = [self emitLoad:slotPtr pointeeType:wide];
-            resultVal = [self emitInsnOpcode:XTIROpTrunc
-                                      result:resultIR
-                                    operands:@[ [XTIROperand useWithValueId:wv.valueId] ]];
-            }
-        else
-            {
-            resultVal = [self emitLoad:slotPtr pointeeType:resultIR];
-            }
-        }
     if (!resultVal)
         {
         if (resultIR.kind == XTIRTypeKindPtr)
@@ -13202,32 +13381,6 @@ static const NSUInteger kVarargSlotBytes = 8;
                                                              result:resultVal
                                                            operands:@[ [XTIROperand immIWithType:resultIR value:0] ]
                                                              dbgLoc:nil]];
-            }
-        }
-
-    // Advance the cursor by one slot: cursor = cursor + kVarargSlotBytes.
-    // The cursor is a u8 (the buffer is small). Reuse the value just read
-    // (`cur`) so the add chains off the live offset, then write the new
-    // offset back — to the pinned slot (Store) or the SSA binding.
-    if (cur)
-        {
-        XTIRType* u8 = [XTIRType u8Type];
-        XTIRValue* delta = [self allocateValueOfType:u8 atSite:self.currentBlock];
-        XTIRInsn* dz = [[XTIRInsn alloc] initWithOpcode:XTIROpConst
-                                                 result:delta
-                                               operands:@[ [XTIROperand immIWithType:u8 value:(int64_t)advanceBy] ]
-                                                 dbgLoc:nil];
-        [self.currentBlock appendInstruction:dz];
-        XTIRValue* next = [self emitInsnOpcode:XTIROpAdd
-                                        result:u8
-                                      operands:@[ [XTIROperand useWithValueId:cur.valueId],
-                                                  [XTIROperand useWithValueId:delta.valueId] ]];
-        if (next)
-            {
-            if (cursorPin)
-                [self storeVarargCursor:next into:cursorPin];
-            else if (cursorName)
-                self.locals[cursorName] = next;
             }
         }
 
@@ -13368,6 +13521,12 @@ static const NSUInteger kVarargSlotBytes = 8;
                 return nil;
             [iargs addObject:av];
             }
+        // A variadic function-pointer type is an xc variadic's: its tail is
+        // packed and the pack pointer passed after the fixed arguments (#1315).
+        if (node.calleeSignature.isVarArgs)
+            iargs = [[self packIntoFrame:iargs
+                              fixedCount:node.calleeSignature.paramTypes.count
+                                forwards:node.forwardsVarargs] mutableCopy];
         XTIRType* iResult = nil;
         if (node.resolvedType && !node.resolvedType.isVoid)
             {
@@ -13475,6 +13634,29 @@ static const NSUInteger kVarargSlotBytes = 8;
                     if (cv)
                         margs[pIdx] = cv;
                     }
+                }
+            // A variadic sibling takes its tail the way any variadic call does:
+            // packed, and the pack pointer after the fixed arguments (#1315).
+            // Passed positionally it was read from nowhere. As the port.
+            if (msym.attributes[@"variadic"].boolValue && msym.function)
+                {
+                NSUInteger selfOff = isStatic ? 0 : 1;
+                NSUInteger fcu = [self fixedVarargCountOf:msym hidden:selfOff];
+                NSMutableArray<XTIRValue*>* rest =
+                    [[margs subarrayWithRange:NSMakeRange(selfOff, margs.count - selfOff)] mutableCopy];
+                [self promotePackVarargs:rest asts:node.arguments from:fcu];
+                NSArray<XTIRValue*>* packed = [self passVarargs:rest
+                                                     fixedCount:fcu
+                                                         packed:[self symPacksVarargs:msym]
+                                                           cabi:msym.attributes[@"cabi"].boolValue
+                                                       forwards:node.forwardsVarargs
+                                                             at:node.location];
+                if (!packed)
+                    return nil;
+                NSMutableArray<XTIRValue*>* rebuilt =
+                    [[margs subarrayWithRange:NSMakeRange(0, selfOff)] mutableCopy];
+                [rebuilt addObjectsFromArray:packed];
+                margs = rebuilt;
                 }
             XTIRType* mResult = nil;
             // `(a, b) = sibling()` or `return sibling();`: typed with the
@@ -13617,14 +13799,16 @@ static const NSUInteger kVarargSlotBytes = 8;
             NSArray<XTIRValue*>* upassArgs = uargs;
             if (usym.attributes[@"variadic"].boolValue && usym.function)
                 {
-                NSInteger fc = (NSInteger)usym.function.paramTypes.count - 1;
-                if (!useStatic)
-                    fc -= 1; // drop self for instance method
-                NSUInteger fcu = fc > 0 ? (NSUInteger)fc : 0;
+                NSUInteger fcu = [self fixedVarargCountOf:usym hidden:(useStatic ? 0 : 1)];
                 [self promotePackVarargs:uargs asts:node.arguments from:fcu];
-                upassArgs = (usym.attributes[@"cabi"].boolValue || self.nativeVarargs)
-                                ? [self cVarargPromote:uargs fixedCount:fcu]
-                                : [self packVarargsFrom:uargs fixedCount:fcu];
+                upassArgs = [self passVarargs:uargs
+                                   fixedCount:fcu
+                                       packed:[self symPacksVarargs:usym]
+                                         cabi:usym.attributes[@"cabi"].boolValue
+                                     forwards:node.forwardsVarargs
+                                           at:node.location];
+                if (!upassArgs)
+                    return nil;
                 }
             NSMutableArray<XTIRValue*>* ucallArgs = [NSMutableArray array];
             if (!useStatic && self.currentSelf)
@@ -13819,12 +14003,16 @@ static const NSUInteger kVarargSlotBytes = 8;
     NSArray<XTIRValue*>* callArgs = args;
     if (sym.attributes[@"variadic"].boolValue && sym.function)
         {
-        NSInteger fc = (NSInteger)sym.function.paramTypes.count - 1;
-        NSUInteger fcu = fc > 0 ? (NSUInteger)fc : 0;
+        NSUInteger fcu = [self fixedVarargCountOf:sym hidden:0];
         [self promotePackVarargs:args asts:node.arguments from:fcu];
-        callArgs = (sym.attributes[@"cabi"].boolValue || self.nativeVarargs) // C import (printf) or native-va_list target (arm9)
-                       ? [self cVarargPromote:args fixedCount:fcu]
-                       : [self packVarargsFrom:args fixedCount:fcu];
+        callArgs = [self passVarargs:args
+                          fixedCount:fcu
+                              packed:[self symPacksVarargs:sym]
+                                cabi:sym.attributes[@"cabi"].boolValue
+                            forwards:node.forwardsVarargs
+                                  at:node.location];
+        if (!callArgs)
+            return nil;
         }
     // A pack to a C-ABI callee goes as C's carrier (XTFnPassesCPack).
     BOOL cpkRet = sym.attributes[@"half_ret"].boolValue;
@@ -21437,6 +21625,11 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             {
             irTy = [self weakSlotAggFor:irTy];
             }
+        // A va cursor holds a pointer to the next argument in its caller's pack
+        // area, whatever the name was declared as (#1315): a byte offset capped
+        // the tail at 255 bytes. As the port.
+        if ([self.preScanVarargCursorNames containsObject:name])
+            irTy = [XTIRType ptrToType:[XTIRType u8Type] window:XTIRWindowUnbanked];
         XTIRValueId vid = [fn allocateValueId];
         XTIRPinnedLocal* pl = [[XTIRPinnedLocal alloc]
             initWithName:name
@@ -21977,6 +22170,8 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
                 return YES;
             [paramTypes addObject:t];
             }
+        if (XTFnPacksVarargs(fnDecl))
+            [paramTypes addObject:[XTIRType ptrToType:[XTIRType u8Type] window:XTIRWindowUnbanked]];   // the pack pointer (#1315)
         [paramTypes addObject:[XTIRType memoryType]];
 
         XTIRBlock* entry = [[XTIRBlock alloc] init];
@@ -22044,6 +22239,10 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             return YES;
         [paramTypes addObject:t];
         }
+    // An xc variadic's tail arrives through a pointer to its caller's pack
+    // area, one hidden parameter after the fixed ones (#1315).
+    if (XTFnPacksVarargs(fnDecl))
+        [paramTypes addObject:[XTIRType ptrToType:[XTIRType u8Type] window:XTIRWindowUnbanked]];
     [paramTypes addObject:[XTIRType memoryType]];
 
     XTIRBlock* entry = [[XTIRBlock alloc] init];
@@ -22787,6 +22986,12 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     self.arrayLocalNames = [NSMutableSet set];
     self.arrayLocalElementType = [NSMutableDictionary dictionary];
     self.aborted = NO;
+    // Every function starts with no pack pointer and no pack area of its own
+    // (#1315); an xc variadic's pointer is its last parameter before Mem.
+    self.vaPtr = nil;
+    self.vaArea = nil;
+    self.vaAreaFn = nil;
+    self.vaAreaSize = 0;
 
     XTIRDefSite* paramDef = [XTIRDefSite parameterDef];
     XTIRValue* selfValue = nil;
@@ -22832,6 +23037,8 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             }
         }
     self.currentSelf = selfValue;
+    if (fn.paramTypes.count >= 2 && [self symPacksVarargs:[self.module symbolForName:fn.name]])
+        self.vaPtr = [fn valueForId:(XTIRValueId)(fn.paramTypes.count - 2)];
 
     // Each pack C's carrier brings (XTFnPassesCPack): the U16 the body knows
     // is made from it first, so the pre-scan below pins that value.
@@ -23360,6 +23567,11 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     self.currentFnThrows = fnDecl.throwsError;
     self.currentFnMultiReturn = fnDecl.returnTypes.count > 1;
     self.currentFnReturnAST = fnDecl.returnTypes.firstObject;
+    // An exported variadic may be called from C, so it keeps the C convention,
+    // and only a target with a native va_list has one (#1315). As the port.
+    if (fnDecl.isVarArgs && fnDecl.isExtern && !self.nativeVarargs)
+        [self.diag emitError:@"an exported variadic function takes the C convention, which this target does not have"
+                          at:fnDecl.location];
     [self _lowerCallable:fn
               paramNames:paramNames
                     body:fnDecl.body
@@ -24025,6 +24237,8 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
                 }
             if (!signatureOK)
                 continue;
+            if (m.isVarArgs)
+                [paramTypes addObject:[XTIRType ptrToType:[XTIRType u8Type] window:XTIRWindowUnbanked]];   // the pack pointer (#1315)
             [paramTypes addObject:[XTIRType memoryType]];
 
             NSString* mangled = m.mangledName ?: m.methodName;
@@ -24072,6 +24286,10 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             }
         if (!signatureOK)
             continue;
+        // A variadic method's tail arrives through a pointer to its caller's
+        // pack area, one hidden parameter after the fixed ones (#1315).
+        if (m.isVarArgs)
+            [paramTypes addObject:[XTIRType ptrToType:[XTIRType u8Type] window:XTIRWindowUnbanked]];
         [paramTypes addObject:[XTIRType memoryType]];
 
         NSString* mangled = m.mangledName ?: m.methodName;

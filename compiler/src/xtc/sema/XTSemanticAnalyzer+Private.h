@@ -91,9 +91,6 @@
 // call that PACKS its own arguments anywhere in the same function destroys it.
 // Both facts are recorded as they are seen, because either order is wrong, and
 // the pair is validated the moment the second one appears.
-@property(nonatomic) BOOL fnForwardsVarargs;
-@property(nonatomic, copy, nullable) NSString* fnPackingCallee;
-@property(nonatomic, strong, nullable) XTSourceLocation* fnPackingCallLoc;
 // Classes written with a type argument somewhere in this unit — `Array<String>`
 // records "Array". The covariant-return suggestion is gated on this, because it
 // is where an inherited `Object*` actually causes harm; without the gate it
@@ -188,22 +185,8 @@
 // chain error when the transitive closure put the decl's label into
 // `_stackUsingFunctions`.
 @property(nonatomic) NSMutableArray<NSDictionary*>* cloakedDecls;
-// Variadic-reentrance analysis state. `_variadicLabels` holds every
-// variadic function's call-graph label for O(1) membership tests;
-// `_variadicDecls` parallels `_cloakedDecls` with {label, name,
-// location} tuples for the post-analysis chain emitter. The shared
-// varargs-pack buffer at $04B0 cannot hold two live va_lists at
-// once — sema walks each variadic's transitive callees and flags
-// any variadic→variadic edge (including self-recursion).
-@property(nonatomic) NSMutableSet<NSString*>* variadicLabels;
-@property(nonatomic) NSMutableArray<NSDictionary*>* variadicDecls;
-// Subset of `_variadicLabels` — variadic functions whose body actually
-// calls `va_start` (and therefore reads its own va_list). Pure-forwarder
-// variadics like Stdio.printfAt — declared variadic so callers can pack
-// through them into slot 0, but never touching va_arg_* themselves —
-// are safe to call another variadic because the pack buffer they pass
-// through is never read after the inner call's re-packing. The
-// reentrance check only fires for variadics in this set.
+// Variadic functions whose body calls `va_start` (reads its own tail): a
+// `...` forward from one of them is refused (checkVarargForwardAt:).
 @property(nonatomic) NSMutableSet<NSString*>* variadicFunctionsUsingVaList;
 
 // Static-frame allocation analysis (13a — detection only; slot

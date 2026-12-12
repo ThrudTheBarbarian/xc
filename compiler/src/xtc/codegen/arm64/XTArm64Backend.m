@@ -2070,20 +2070,31 @@ static BOOL arm64IsDirectCallOpcode(XTIROpcode op) {
 // is capped — 16 words / 128 bytes, exactly as the pack-buffer targets cap it.
 static const NSUInteger kArm64VaForwardWords = 16;
 
+// An xc variadic: its tail arrives through a pack pointer, its last parameter,
+// so a call to it is an ordinary fixed-argument call (#1315). As the port.
+static BOOL arm64PackedSym(XTIRSymbol *s) {
+    return s && s.attributes[@"variadic"].boolValue && !s.attributes[@"cabi"].boolValue &&
+           !s.attributes[@"exported"].boolValue;
+}
+
 // YES if this is a DIRECT call, inside a `vaforward` function, to a variadic
 // callee — i.e. a `void say(fmt, ...) { fmt2(fmt, ...); }` forward. Such a call
 // re-passes this function's own incoming variadic tail; with no shared buffer
 // on arm64 that means copying the tail into the callee's outgoing slots.
+// Only between C-convention variadics: an xc variadic forwards by passing its
+// pack pointer on, an ordinary argument (#1315).
 + (BOOL)arm64VaForwardRelayForInsn:(XTIRInsn *)insn ctx:(XTArm64FnCtx *)ctx {
     XTIRSymbol *own = [ctx.module symbolForName:ctx.fn.name];
-    if (!own.attributes[@"vaforward"].boolValue) return NO;
-    if (insn.opcode == XTIROpVTblDispatch)
-        return [self arm64VirtualCalleeForInsn:insn ctx:ctx].attributes[@"variadic"].boolValue;
+    if (!own.attributes[@"vaforward"].boolValue || arm64PackedSym(own)) return NO;
+    if (insn.opcode == XTIROpVTblDispatch) {
+        XTIRSymbol *m = [self arm64VirtualCalleeForInsn:insn ctx:ctx];
+        return m.attributes[@"variadic"].boolValue && !arm64PackedSym(m);
+    }
     if (!arm64IsDirectCallOpcode(insn.opcode) || insn.operands.count < 2) return NO;
     XTIROperand *callee = insn.operands[0];
     if (callee.kind != XTIROperandKindSym) return NO;
     XTIRSymbol *cs = [ctx.module symbolForId:callee.symbolId];
-    return cs.attributes[@"variadic"].boolValue;
+    return cs.attributes[@"variadic"].boolValue && !arm64PackedSym(cs);
 }
 
 // The method a VTblDispatch reaches through its receiver's STATIC class, or

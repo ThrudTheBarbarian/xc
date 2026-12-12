@@ -1,11 +1,8 @@
-//xtc-flags: target=arm64
-//xtc-na: x86_64,win64 — x86-64 passes variadic arguments through the shared buffer, so this is refused there (variadic_reentrance_refused.xc)
 // A variadic that reads its arguments and calls another variadic while it
-// does, on a target that passes variadic arguments by the C ABI.
-//
-// arm64 and arm9 have no shared pack buffer, so nothing can be overwritten
-// and the program is valid. It used to be refused there by the check that
-// guards the buffer on the other targets (variadic_reentrance_refused.xc).
+// does. Each variadic call packs its tail in an area of its caller's frame
+// (#1315), so the inner call overwrites nothing and the program is valid on
+// every target. It used to be refused where one shared buffer carried every
+// call's arguments.
 #import "Foundation.xc"
 #import "Stdio.xc"
 

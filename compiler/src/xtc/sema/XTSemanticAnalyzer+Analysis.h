@@ -67,9 +67,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)validateCloakedDecls;
 - (NSArray<NSString*>*)shortestChainFrom:(NSString*)start
                                  maxHops:(NSUInteger)cap;
-- (void)validateVariadicNonReentrance;
-- (NSArray<NSString*>*)shortestVariadicPathFrom:(NSString*)start
-                                        maxHops:(NSUInteger)cap;
 - (void)computeStaticFrameEligibility;
 - (void)resolveClassHierarchy;
 - (BOOL)class:(XTClassDeclNode*)sub inheritsFromOrEquals:(XTClassDeclNode*)sup;
