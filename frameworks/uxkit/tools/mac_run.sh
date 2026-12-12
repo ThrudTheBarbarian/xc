@@ -6,6 +6,10 @@
 # so its windows open on that Mac's screen and not on this one.  UX_MAC_GUI_HOST=local runs it here
 # for once (an empty value would not override build.env).
 #
+# On another Mac the run waits until that Mac's 1-minute load average is under UX_MAC_MAX_LOAD (10), as
+# the hosts' rule is, checking every 30 s for up to UX_MAC_LOAD_WAIT seconds (3600), then fails;
+# UX_MAC_LOAD_FORCE=1 skips the wait.  Its messages go to stderr: callers capture the program's output.
+#
 # -t ends the run after that many seconds, on whichever Mac it runs.  NAME=value pairs are set for
 # the program (values without spaces).  On another Mac the binary's directory is copied there and
 # the files the program writes in it come back (a test may leave files for the script to read); the
@@ -37,6 +41,25 @@ ux_mac_run() {
             env $_vars "$_bin" "$@"
         fi
         return
+    fi
+    if [ "${UX_MAC_LOAD_FORCE:-0}" != 1 ]; then
+        _max=${UX_MAC_MAX_LOAD:-10}
+        _left=${UX_MAC_LOAD_WAIT:-3600}
+        _said=0
+        while :; do
+            _load=$(ssh -o BatchMode=yes "$UX_MAC_GUI_HOST" 'sysctl -n vm.loadavg' 2>/dev/null | awk '{print int($2)}')
+            [ -n "$_load" ] && [ "$_load" -lt "$_max" ] && break
+            if [ "$_left" -le 0 ]; then
+                echo "FAIL: $UX_MAC_GUI_HOST stayed at load ${_load:-?} (limit $_max)" >&2
+                return 1
+            fi
+            if [ "$_said" = 0 ]; then
+                echo "ux_mac_run: $UX_MAC_GUI_HOST at load ${_load:-?}; waiting for it to drop under $_max" >&2
+                _said=1
+            fi
+            sleep 30
+            _left=$((_left - 30))
+        done
     fi
     _dir=$(dirname "$_bin")
     _rdir=$(ssh -o BatchMode=yes "$UX_MAC_GUI_HOST" 'mktemp -d') || { echo "FAIL: $UX_MAC_GUI_HOST unreachable"; return 1; }
