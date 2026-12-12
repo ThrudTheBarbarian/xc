@@ -1,0 +1,165 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="640" height="480"></canvas>
+<script>
+  // run_web_controls.sh's page: the worker run loop, with a search field, a text field, a token field,
+  // a text view with a format bar, a table and a view the toolkit draws (test_web_controls.xc).  It
+  // plays the user, one step for each STEP line the app prints, against the page's own <input>, the
+  // context menus, the editor and the canvas, and checks what the page shows.  The verdict is POSTed.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const fails = [];
+  const want = (ok, what) => { if (!ok) fails.push(what); };
+  const out = [];
+  let reported = false;
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    fetch('/result', { method: 'POST', body: (fails.length ? 'PAGE-FAIL: ' + fails.join('; ') + '\n' : '') + out.join('\n') });
+  };
+  const mac = /Mac/.test(navigator.platform);
+  const input = () => document.querySelector('input.ux-field');
+  const canvas = () => document.getElementById('ux-canvas');
+  const key = (el, k, extra) => {
+    const e = new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, extra || {}));
+    el.dispatchEvent(e);
+    el.dispatchEvent(new KeyboardEvent('keyup', Object.assign({ key: k, bubbles: true }, extra || {})));
+    return e;
+  };
+  const cmd = (el, k) => key(el, k, { metaKey: mac, ctrlKey: !mac });
+  // a right-click on the canvas at its (x, y)
+  const rightClick = (x, y) => {
+    const c = canvas(), r = c.getBoundingClientRect();
+    const o = { bubbles: true, cancelable: true, button: 2, buttons: 2, clientX: r.left + x, clientY: r.top + y };
+    c.dispatchEvent(new MouseEvent('mousedown', o));
+    c.dispatchEvent(new MouseEvent('mouseup', Object.assign({}, o, { buttons: 0 })));
+    c.dispatchEvent(new MouseEvent('contextmenu', o));
+  };
+  // the context menu, once it is up (or null after two seconds)
+  const menuUp = (then) => {
+    let n = 0;
+    const look = () => {
+      const m = document.querySelector('.ux-popup[role="menu"]');
+      if (m || ++n > 40) then(m); else setTimeout(look, 50);
+    };
+    look();
+  };
+  const itemNamed = (m, text) => [...m.querySelectorAll('.ux-item')].find((e) => e.textContent === text);
+  const textNodeWith = (el, s) => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let t;
+    while ((t = w.nextNode())) if (t.textContent.includes(s)) return t;
+    return null;
+  };
+  const select = (node, a, b) => {
+    const r = document.createRange();
+    r.setStart(node, a); r.setEnd(node, b);
+    const s = document.getSelection(); s.removeAllRanges(); s.addRange(r);
+    document.dispatchEvent(new Event('selectionchange'));
+  };
+  const steps = {
+    // 1. the search field's <input>
+    'search-type': () => {
+      const el = input();
+      want(el, 'search: no <input> on the page for the search field');
+      if (!el) return report();
+      el.focus();
+      document.execCommand('insertText', false, 'bob');
+    },
+    'search-down': () => { const e = key(input(), 'ArrowDown'); want(e.defaultPrevented, 'search: Down was not kept from the <input>'); },
+    'search-up': () => { const e = key(input(), 'ArrowUp'); want(e.defaultPrevented, 'search: Up was not kept from the <input>'); },
+    'search-return': () => key(input(), 'Enter'),
+    'search-backspace': () => {
+      const el = input();
+      want(el && el.value === '', 'search: the <input> is not empty after the token: ' + (el && JSON.stringify(el.value)));
+      el.setSelectionRange(0, 0);
+      key(el, 'Backspace');
+    },
+    'search-escape': () => key(input(), 'Escape'),
+    // 2. the text field's <input>
+    'field-sel': () => {
+      const el = input();
+      want(el && el.value === '=SUM(range)', 'field: the <input> has ' + (el && JSON.stringify(el.value)));
+      if (!el) return report();
+      want(el.selectionStart === 5 && el.selectionEnd === 10, 'field: setSelection did not select "range": ' + el.selectionStart + '..' + el.selectionEnd);
+      el.setSelectionRange(1, 1); // the user puts the caret after "="
+    },
+    'field-replaced': () => {
+      const el = input();
+      want(el.value === '=é\u{1F600}SUM(range)', 'field: after replaceSelection the <input> has ' + JSON.stringify(el.value));
+      want(el.selectionStart === 4 && el.selectionEnd === 4, 'field: the caret is not after the emoji (UTF-16 4): ' + el.selectionStart);
+      el.setSelectionRange(4, 7); // the user selects "SUM"
+    },
+    // 3. the token field's menu
+    'token-menu': (x, y) => {
+      rightClick(x, y);
+      menuUp((m) => {
+        want(m, 'token: no context menu on the page after a right-click on the chip');
+        if (!m) return report();
+        const names = [...m.querySelectorAll('.ux-item')].map((e) => e.textContent).join('|');
+        want(names === 'Security…|Remove', 'token: the menu has ' + names);
+        itemNamed(m, 'Remove').click();
+      });
+    },
+    'token-shiftf10': () => {
+      key(document.activeElement || document.body, 'F10', { shiftKey: true });
+      menuUp((m) => {
+        want(m, 'token: no context menu on the page after Shift-F10');
+        if (!m) return report();
+        itemNamed(m, 'Security…').click();
+      });
+    },
+    // 4. the format bar over the editor
+    'fmt-keys': () => {
+      const el = document.querySelector('.ux-textview');
+      want(el, 'format: no editor on the page');
+      if (!el) return report();
+      el.focus();
+      select(textNodeWith(el, 'hello'), 0, 5);
+      setTimeout(() => cmd(el, 'b'), 60);
+      setTimeout(() => cmd(el, 'i'), 160);
+      setTimeout(() => cmd(el, 'u'), 260);
+    },
+    'fmt-move': () => {
+      const el = document.querySelector('.ux-textview');
+      const h = [...el.querySelectorAll('span')].find((s) => s.textContent === 'hello');
+      want(h && getComputedStyle(h).fontWeight >= 600 && getComputedStyle(h).fontStyle === 'italic' &&
+           getComputedStyle(h).textDecorationLine.includes('underline'), 'format: "hello" is not bold, italic and underlined on the page: ' + el.innerHTML);
+      const n = textNodeWith(el, 'world');
+      const at = n.textContent.indexOf('world') + 2;
+      select(n, at, at);
+    },
+    // 5. the table's menu: a separator and a disabled item, drawn as such
+    'table-menu': (x, y) => {
+      rightClick(x, y);
+      menuUp((m) => {
+        want(m, 'table: no context menu on the page after a right-click on the row');
+        if (!m) return report();
+        const kids = [...m.children];
+        want(kids.length === 4, 'table: the menu has ' + kids.length + ' entries, not 4');
+        const sep = kids[1], off = kids[2];
+        want(sep && sep.classList.contains('ux-sep') && getComputedStyle(sep).height === '1px' &&
+             getComputedStyle(sep).backgroundColor !== 'rgba(0, 0, 0, 0)', 'table: the separator is not drawn as a line');
+        want(off && off.classList.contains('disabled') && off.getAttribute('aria-disabled') === 'true' &&
+             getComputedStyle(off).color !== getComputedStyle(kids[0]).color, 'table: the disabled item is not drawn dimmed');
+        itemNamed(m, 'Delete').click();
+      });
+    },
+    // 6. Command (Control) C and V to the view the toolkit draws
+    'edit-keys': () => {
+      canvas().focus();
+      const t = document.activeElement || document.body;
+      cmd(t, 'c');
+      setTimeout(() => cmd(t, 'v'), 120);
+    },
+  };
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    const m = /^STEP (\S+)(?: (-?\d+) (-?\d+))?/.exec(s);
+    if (m && steps[m[1]]) setTimeout(() => steps[m[1]](+m[2], +m[3]), 30);
+    if (/^(PASS|FAIL)/.test(s)) setTimeout(report, 300);
+  };
+  setTimeout(() => { fails.push('timed out'); report(); }, 40000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_web_controls.js"></script>

@@ -848,6 +848,7 @@ class UXWebDriver : Object<UXViewDriver>
     u8* gWebFieldIn;
     i32 gWebFieldInLen;
     i32 gWebFieldInGot;
+    u8* gWebFieldShown; // the text the page's <input> has, as far as this side knows
     // A field gains the keyboard: ask the page to put a real <input> over it, for IME, selection and
     // a mobile keyboard, which a canvas cannot give.  It loses it: take the input away.
     void fieldOverlay(WebTree* t, i32 obj, WebField* f, bool begin)
@@ -878,6 +879,7 @@ class UXWebDriver : Object<UXViewDriver>
                                   f.secure | (f.sensitive != (i32)0 ? (i32)2 : (i32)0) | (tf.wantsKeys() ? (i32)4 : (i32)0), f.cap) != (i32)0)
             {
             gWebField = tf;
+            self.noteFieldShown(f.buf);
             }
         }
     // The selection of the field the page's <input> is over (code points); 0 for any other field
@@ -899,7 +901,59 @@ class UXWebDriver : Object<UXViewDriver>
         }
     i32 fieldReplaceSelection(pointer ed, i32 handle, i32 node, u8* text)
         {
-        return self.webFieldIs(handle, node) ? ux_field_replace_selection(gWebFieldToken, text) : (i32)0;
+        if (!self.webFieldIs(handle, node) || ux_field_replace_selection(gWebFieldToken, text) == (i32)0)
+            {
+            return (i32)0;
+            }
+        // the page did it; its change comes back through the ring later, so take the text now, as the
+        // other platforms have it at once (the ring's copy is then the same and changes nothing)
+        i32 cap = (i32)gWebField.cap;
+        u8* b = (u8*)malloc((u32)(cap + (i32)1));
+        i32 n = ux_field_text(gWebFieldToken, b, cap);
+        if (n >= (i32)0)
+            {
+            b[n < cap ? n : cap - (i32)1] = (u8)0;
+            self.applyFieldText(b);
+            }
+        free((pointer)b);
+        return (i32)1;
+        }
+    void noteFieldShown(u8* s)
+        {
+        if (gWebFieldShown != (u8*)0)
+            {
+            free((pointer)gWebFieldShown);
+            }
+        gWebFieldShown = UXStr.dup(s != (u8*)0 ? s : (u8*)"");
+        }
+    // The page's text for the field: a change only when it differs from what the field has.
+    void applyFieldText(u8* s)
+        {
+        if (gWebField == (UXTextField*)0)
+            {
+            return;
+            }
+        self.noteFieldShown(s);
+        if (UXStr.same(gWebField.text(), s))
+            {
+            return;
+            }
+        gWebField.setText(s);
+        gWebField.fieldDidChange();
+        }
+    // The field's text set from code while the page's <input> is up: show it there too.
+    void syncFieldShown(UXTextField* tf, u8* buf)
+        {
+        if (tf == (UXTextField*)0 || tf != gWebField || buf == (u8*)0)
+            {
+            return;
+            }
+        if (gWebFieldShown != (u8*)0 && UXStr.same(gWebFieldShown, buf))
+            {
+            return;
+            }
+        self.noteFieldShown(buf);
+        ux_field_set_text(gWebFieldToken, buf);
         }
     // The page's <input> changed: its whole text, as UTF-8 in 20-byte pieces (four bytes to an int).
     void fieldTextBegin(i32 token, i32 len)
@@ -949,8 +1003,7 @@ class UXWebDriver : Object<UXViewDriver>
             return;
             }
         gWebFieldIn[gWebFieldInLen] = (u8)0;
-        gWebField.setText(gWebFieldIn);
-        gWebField.fieldDidChange();
+        self.applyFieldText(gWebFieldIn);
         free((pointer)gWebFieldIn);
         gWebFieldIn = (u8*)0;
         }
@@ -1746,6 +1799,10 @@ class UXWebDriver : Object<UXViewDriver>
             self.structAbsFrame((pointer)t, i, &ax, &ay, &w, &hh);
             ux_draw_theme((u8*)"textfield", ax, ay, w, hh);
             WebField* f = (WebField*)t.nodes[i].spec;
+            if (f != (WebField*)0)
+                {
+                self.syncFieldShown((UXTextField* ?)(Object*)t.nodes[i].peer, f.buf);
+                }
             if (f != (WebField*)0 && f.buf[0] != (u8)0)
                 {
                 // a secure field masks every glyph — the state-pair portrait

@@ -56,6 +56,8 @@ extern void ux_field_overlay_hide(i32 token);
 extern i32 ux_field_selection(i32 token, i32* start, i32* length);
 extern i32 ux_field_set_selection(i32 token, i32 start, i32 length);
 extern i32 ux_field_replace_selection(i32 token, u8* text);
+extern void ux_field_set_text(i32 token, u8* text);       // text set from code while the page's <input> is up
+extern i32 ux_field_text(i32 token, u8* buf, i32 cap);    // the <input>'s text now (UTF-8 bytes), or -1
 // The text view (UXTextView) as a contenteditable on the page: ux_web_page.js.
 extern i32 ux_tv_available(void);
 extern i32 ux_tv_make(i32 win, i32 node, i32 x, i32 y, i32 w, i32 h, i32 hidden);

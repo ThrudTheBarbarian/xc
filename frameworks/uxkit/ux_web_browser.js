@@ -437,6 +437,19 @@
       return 1;
     },
     ux_field_overlay_hide: (token) => { if (globalThis.xccPost) globalThis.xccPost({ uxFieldEnd: token }); },
+    // text set from code while the <input> is up, and the <input>'s text read back now (UTF-8 bytes, or -1)
+    ux_field_set_text: (token, tp) => {
+      if (!globalThis.xccPost) return;
+      const m = U8(); let e = tp >>> 0; while (m[e]) e++;
+      globalThis.xccPost({ uxFieldText: { token, text: new TextDecoder().decode(m.slice(tp >>> 0, e)) } });
+    },
+    ux_field_text: (token, bp, cap) => {
+      const sab = tvBuf(Math.max(1, cap));
+      const n = fieldAsk({ op: 'text', token, sab });
+      if (n < 0) return -1;
+      U8().set(new Uint8Array(sab).subarray(0, n), bp >>> 0);
+      return n;
+    },
     // The <input>'s selection in code points (UXTextField.selectionStart), set, and typed over: 1 when the
     // page's input for this token answered, 0 when there is none yet (UXKit keeps the selection then).
     ux_field_selection: (token, ps, pl) => {

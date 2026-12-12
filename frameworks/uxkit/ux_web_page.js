@@ -598,6 +598,11 @@
       return 1;
     }
     if (q.op === 'setsel') { el.setSelectionRange(fieldU16(t, q.start), fieldU16(t, q.start + q.len)); return 1; }
+    if (q.op === 'text') { // the value now, as UTF-8 (the worker syncs it at once after replace)
+      const b = new TextEncoder().encode(t), out = new Uint8Array(q.sab), n = Math.min(b.length, out.length);
+      out.set(b.subarray(0, n));
+      return n;
+    }
     if (q.op === 'replace') {
       // as typing does, so the browser's own undo has it, where the input has the focus; the input's
       // 'input' event then sends the text once
@@ -609,6 +614,13 @@
     return -1;
   };
   globalThis.uxFieldAnswer = fieldAnswer; // for a test on the page
+  // text set from code while the <input> is up (UXTextField.setText): shown, caret at its end, no change
+  // sent back (the worker has it)
+  const fieldSetText = (o) => {
+    if (!field || field.token !== o.token || field.el.value === o.text) return;
+    field.el.value = o.text;
+    field.el.setSelectionRange(o.text.length, o.text.length);
+  };
   const fieldHide = (token) => {
     if (field && (token === undefined || token === field.token)) { field.el.remove(); field = null; }
   };
@@ -1412,6 +1424,7 @@
     else if (p && p.uxTvFrame !== undefined) tvFrame(p.uxTvFrame);
     else if (p && p.uxField !== undefined) fieldShow(p.uxField);
     else if (p && p.uxFieldEnd !== undefined) fieldHide(p.uxFieldEnd);
+    else if (p && p.uxFieldText !== undefined) fieldSetText(p.uxFieldText);
     else if (p && p.uxTitle !== undefined) { document.title = p.uxTitle; }
     else if (p && p.uxAcc !== undefined) acc(p.uxAcc);
     else if (p && p.uxAnnounce !== undefined) announce(p.uxAnnounce);
