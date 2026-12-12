@@ -1575,9 +1575,15 @@ class ParVulkan
                     }
                 b = b + (u32)1;
                 }
+            // A reduction's partials: the kernel writes them, so the slot no
+            // longer holds whatever array it last took up (#1427).
+            for (u32 i = (u32)0; i < l.nred; i = i + (u32)1)
+                {
+                gParVkUpHost[b] = (pointer)0;
+                b = b + (u32)1;
+                }
             // An array reduction's array: its contents go in, the kernel's
             // atomics add to them, and the result comes back (#143).
-            b = b + l.nred;
             for (u32 i = (u32)0; i < l.narr; i = i + (u32)1)
                 {
                 // A narrow array goes as its 32-bit copy (ParLayout.arrIn, #143 3f).
@@ -1588,9 +1594,15 @@ class ParVulkan
                 gParVkUpHost[b] = (pointer)0;
                 b = b + (u32)1;
                 }
-            // The divide-by-zero flag word starts clear; it goes up and comes back.
+            // The divide-by-zero flag word starts clear; it goes up and comes
+            // back. Its slot no longer holds the array it last took up, which
+            // a later block reading that array at this slot must send again
+            // (#1427).
             if (l.dz != (i64)0)
+                {
                 *(u32*)(pointer)maps[nb - (u32)1] = (u32)0;
+                gParVkUpHost[nb - (u32)1] = (pointer)0;
+                }
             }
 
         // One descriptor set naming them.
