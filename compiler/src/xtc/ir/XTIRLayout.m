@@ -68,6 +68,12 @@
     _elementStride = 0;
     }
 
+- (void)fillWithSize:(uint32_t)size alignment:(uint8_t)alignment fields:(NSArray<XTIRLayoutField*>*)fields
+    {
+    [self fillWithSize:size fields:fields];
+    _alignment = alignment;
+    }
+
 - (NSUInteger)fieldCount
     {
     return _isArray ? _elementCount : _fieldList.count;
