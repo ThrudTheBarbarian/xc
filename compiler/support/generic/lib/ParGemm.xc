@@ -54,11 +54,13 @@ struct _XtSkinnyArgs { pointer x; pointer w; pointer c; i64 m; i64 n; i64 kk; i6
 i64 __xt_neon_skinny_f32(_XtSkinnyArgs* a);
 i64 __xt_neon_skinny_bf16(_XtSkinnyArgs* a);
 i64 __xt_neon_skinny_f16(_XtSkinnyArgs* a);
+i64 __xt_neon_skinnyc_f32(_XtSkinnyArgs* a);
 #endif
 #if ARCH_x86_64
 i64 __xt_x86_skinny_f32(_XtSkinnyArgs* a);
 i64 __xt_x86_skinny_bf16(_XtSkinnyArgs* a);
 i64 __xt_x86_skinny_f16(_XtSkinnyArgs* a);
+i64 __xt_x86_skinnyc_f32(_XtSkinnyArgs* a);
 #endif
 #if ARCH_x86_64 && OS_linux
 i32 open(u8* path, i32 flags, ...);   // variadic, as C declares it (FileHandle passes a mode)
@@ -468,11 +470,17 @@ class ParGemm : ParChunk
         {
         if (m <= (i64)0 || n <= (i64)0 || m > (i64)8 || (esz != (u32)4 && esz != (u32)8))
             return false;
-        // Row-contiguous weights only for now: along a column-contiguous
-        // weight the tiles are faster (the cols path below is kept for the
-        // register-blocked version to come).
-        if (kw != (i64)1)
+        // A column-contiguous weight only for f32 with the back end's kernel
+        // (#927): without it the tiles are faster than the column loops.
+        if (kw != (i64)1 && (esz != (u32)4 || jw != (i64)1 || jc != (i64)1 || !ParSkinny.kernelOkC()))
             return false;
+#if ARCH_x86_64
+        // x86-64: fewer than 64 outputs a thread stay on the tiles, which
+        // share them out more finely (#914's attention p . V, 128 outputs:
+        // 0.15-0.20 ms there against 0.26 on an i5-14500's threads)
+        if (kw != (i64)1 && n < (i64)64 * (i64)Par.threads())
+            return false;
+#endif
         ParSkinny* g = new ParSkinny();
         g._esz = esz;
         g._wt = (u32)0;
@@ -506,7 +514,12 @@ class ParGemm : ParChunk
         // the kernel), column-contiguous in blocks of 256; four runs a
         // thread, or one when small.
         g._jb = kw == (i64)1 ? (i64)8 : (i64)256;
-        if (kw == (i64)1 && esz == (u32)4 && g.useKernel())
+        if (esz == (u32)4 && g.useKernel() && kw == (i64)1)
+            g._jb = (i64)64;
+        // the column kernel with too few outputs for a block of 256 a
+        // thread: blocks of 64 (a multiple of every run), so the threads
+        // share them (attention's p . V has 128)
+        if (kw != (i64)1 && g._kern && n < (i64)256 * (i64)Par.threads())
             g._jb = (i64)64;
         i64 blocks = (n + g._jb - (i64)1) / g._jb;
         i64 want = (i64)4 * (i64)Par.threads();
@@ -872,21 +885,32 @@ class ParSkinny : ParChunk
     bool useKernel(void)
         {
 #if ARCH_arm64 || ARCH_x86_64
-        if (_esz != (u32)4 || _jc != (i64)1 || _m > (i64)8 || !ParSkinny.kernelOk(_wt))
+        if (_esz != (u32)4 || _jc != (i64)1 || _m > (i64)8)
             return false;
+        if (_kw != (i64)1)
+            {
+            // column-contiguous: f32, the outputs contiguous
+            if (_wt != (u32)0 || _jw != (i64)1 || !ParSkinny.kernelOkC())
+                return false;
+            }
+        else if (!ParSkinny.kernelOk(_wt))
+            return false;
+        else
+            {
 #if ARCH_arm64
-        // f32 weights at m 1: the loops already read the weight at the
-        // memory's rate, a little faster than the kernel's transposes
-        if (_wt == (u32)0 && _m == (i64)1)
-            return false;
+            // f32 weights at m 1: the loops already read the weight at the
+            // memory's rate, a little faster than the kernel's transposes
+            if (_wt == (u32)0 && _m == (i64)1)
+                return false;
 #else
-        // f32 weights at m 1 and 2: on all cores the loops already read the
-        // weight at the memory's rate, and the kernel's eight or sixteen row
-        // streams a thread read it no faster (a little slower at m 2 on a
-        // Ryzen 9 9955HX)
-        if (_wt == (u32)0 && _m <= (i64)2)
-            return false;
+            // f32 weights at m 1 and 2: on all cores the loops already read the
+            // weight at the memory's rate, and the kernel's eight or sixteen row
+            // streams a thread read it no faster (a little slower at m 2 on a
+            // Ryzen 9 9955HX)
+            if (_wt == (u32)0 && _m <= (i64)2)
+                return false;
 #endif
+            }
         if (ParSkinny.kernelLanes(_m) > (i64)0)
             {
             _xk = ParSkinny.kernelX(_x, _m, _kk);
@@ -944,6 +968,22 @@ class ParSkinny : ParChunk
         u64 es = _wt == (u32)0 ? (u64)4 : (u64)2;
         _XtSkinnyArgs q;
         q.x = _xk != (pointer)0 ? _xk : _x;
+        if (_kw != (i64)1)
+            {
+            // column-contiguous f32: the run's first column, the row stride
+            q.w = (pointer)((u8*)_w + (u64)(_ow + j0) * (u64)4);
+            q.c = (pointer)((u8*)_c + (u64)(_oc + j0) * (u64)4);
+            q.m = _m;
+            q.n = j1 - j0;
+            q.kk = _kk;
+            q.jw = _kw * (i64)4;
+            q.yc = _yc * (i64)4;
+#if ARCH_arm64
+            return __xt_neon_skinnyc_f32(&q);
+#else
+            return __xt_x86_skinnyc_f32(&q);
+#endif
+            }
         q.w = (pointer)((u8*)_w + (u64)(_ow + j0 * _jw) * es);
         q.c = (pointer)((u8*)_c + (u64)(_oc + j0) * (u64)4);
         q.m = _m;
@@ -989,6 +1029,91 @@ class ParSkinny : ParChunk
                 _ok2 = st;
             }
         return st == (i32)1;
+        }
+
+    // The column kernel's self-test, once (0 untried, 1 passed, 2 failed):
+    // every m from 1 to 8 with a tail of outputs, against the column loops,
+    // bit for bit, and the kernel must do some outputs (a CPU without its
+    // vector unit has a kernel that does none: the tiles run then).
+    static i32 _okc;
+    static bool kernelOkC(void)
+        {
+        if (_okc == (i32)0)
+            _okc = ParSkinny.selfTestC() ? (i32)1 : (i32)2;
+        return _okc == (i32)1;
+        }
+
+    static bool selfTestC(void)
+        {
+        i64 n = (i64)80;
+        i64 kk = (i64)13;
+        pointer x = malloc((u64)(8 * kk) * (u64)4);
+        pointer w = malloc((u64)(n * kk) * (u64)4);
+        pointer c0 = malloc((u64)(8 * n) * (u64)4);
+        pointer c1 = malloc((u64)(8 * n) * (u64)4);
+        if (x == (pointer)0 || w == (pointer)0 || c0 == (pointer)0 || c1 == (pointer)0)
+            return false;
+        u32 r = (u32)2463534242;
+        for (i64 i = (i64)0; i < (i64)8 * kk + n * kk; i = i + (i64)1)
+            {
+            r = r ^ (r << (u32)13); r = r ^ (r >> (u32)17); r = r ^ (r << (u32)5);
+            u32 f = (r & (u32)0x807fffff) | (((r >> (u32)8) % (u32)12 + (u32)121) << (u32)23);
+            if (i < (i64)8 * kk)
+                ((u32*)x)[i] = f;
+            else
+                ((u32*)w)[i - (i64)8 * kk] = f;
+            }
+        bool ok = true;
+        bool did = false;
+        for (i64 m = (i64)1; m <= (i64)8 && ok; m = m + (i64)1)
+            {
+            for (u32 pass = (u32)0; pass < (u32)2; pass = pass + (u32)1)
+                {
+                ParSkinny* g = new ParSkinny();
+                g._esz = (u32)4;
+                g._wt = (u32)0;
+                g._w = w;
+                g._jw = (i64)1;
+                g._kw = n;
+                g._c = pass == (u32)0 ? c0 : c1;
+                g._yc = n;
+                g._jc = (i64)1;
+                g._m = m;
+                g._n = n;
+                g._kk = kk;
+                g._x = malloc((u64)(m * kk) * (u64)4);
+                if (g._x == (pointer)0)
+                    return false;
+                memcpy(g._x, x, (u64)(m * kk) * (u64)4);
+                g._jb = n;
+                g._blocks = (i64)1;
+                g._items = (i64)1;
+                g.lo = (i64)0;
+                g.hi = (i64)1;
+                if (pass == (u32)1)
+                    {
+                    if (ParSkinny.kernelLanes(m) > (i64)0)
+                        {
+                        g._xk = ParSkinny.kernelX(x, m, kk);
+                        if (g._xk == (pointer)0)
+                            return false;
+                        }
+                    if (g.kernel((i64)0, n) > (i64)0)
+                        did = true;
+                    g._kern = true;
+                    }
+                g.run();
+                g.release();
+                }
+            for (i64 i = (i64)0; i < m * n; i = i + (i64)1)
+                if (((u32*)c0)[i] != ((u32*)c1)[i])
+                    ok = false;
+            }
+        free(x);
+        free(w);
+        free(c0);
+        free(c1);
+        return ok && did;
         }
 
     static bool selfTest(u32 wt)
@@ -1105,7 +1230,11 @@ class ParSkinny : ParChunk
                     rows64(jk, j1);
                 }
             else if (_esz == (u32)4)
-                cols32(j0, j1);
+                {
+                i64 jk = _kern ? j0 + kernel(j0, j1) : j0;
+                if (jk < j1)
+                    cols32(jk, j1);
+                }
             else
                 cols64(j0, j1);
             }
