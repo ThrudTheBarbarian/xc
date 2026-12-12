@@ -2465,6 +2465,220 @@ enum { XG_KC = 256 };
 // vfmadd231, the vector body's and the scalar tail's alike, still in k order,
 // so each element is clang's -mfma loop's bit for bit (a NaN in A or B still
 // returns 0, and the fused loop runs). The base tier ignores it.
+// The skinny product's kernels (#927): ParSkinny's outputs for m <= 8 rows of
+// x and a row-contiguous weight of f32, bf16 or f16 (t 0, 1, 2); tier 1 base,
+// 2 avx2, 3 avx512. The port's x86SkinnyKernel carries the contract; the text
+// is identical.
+static NSString* xsRow(unsigned r, int off) {
+    unsigned g = r / 4, q = r % 4;
+    const char* p = g == 0 ? "rbx" : (g == 1 ? "rbp" : (g == 2 ? "r13" : "r14"));
+    const char* ix = q == 0 ? "" : (q == 1 ? " + rcx" : (q == 2 ? " + rcx*2" : " + rdx"));
+    if (off == 0)
+        return [NSString stringWithFormat:@"[%s%s]", p, ix];
+    return [NSString stringWithFormat:@"[%s%s + %d]", p, ix, off];
+}
+
+static void xsWiden(NSMutableString* o, unsigned t, const char* R, int d, const char* HW, NSString* src) {
+    if (t == 1)
+        [o appendFormat:@"\tvpmovzxwd\t%s%d, %s ptr %@\n\tvpslld\t%s%d, %s%d, 16\n", R, d, HW, src, R, d, R, d];
+    else
+        [o appendFormat:@"\tvcvtph2ps\t%s%d, %s ptr %@\n", R, d, HW, src];
+}
+
+static void xsPair(NSMutableString* o, const char* mh, const char* ml, const char* R, int s, int a, int b, int hi, int lo) {
+    if (hi < 0)
+        [o appendFormat:@"\t%s\t%s%d, %s%d, %s%d\n\t%s\t%s%d, %s%d, %s%d\n", mh, R, s, R, a, R, b, ml, R, a, R, a, R, b];
+    else
+        [o appendFormat:@"\t%s\t%s%d, %s%d, %s%d, %d\n\t%s\t%s%d, %s%d, %s%d, %d\n", mh, R, s, R, a, R, b, hi, ml, R, a, R, a, R, b, lo];
+}
+
+static void xsTranspose(NSMutableString* o, const char* R, unsigned vl, int* tr) {
+    int sp = (int)vl, lo[8], hi[8], d[16], e[16];
+    for (unsigned p = 0; p < vl / 2; p++) {
+        int a = (int)(2 * p);
+        xsPair(o, "vunpckhps", "vunpcklps", R, sp, a, a + 1, -1, -1);
+        lo[p] = a; hi[p] = sp; sp = a + 1;
+    }
+    for (unsigned q = 0; q < vl / 4; q++)
+        for (unsigned h = 0; h < 2; h++) {
+            int a = h == 0 ? lo[2 * q] : hi[2 * q];
+            int b = h == 0 ? lo[2 * q + 1] : hi[2 * q + 1];
+            xsPair(o, "vshufps", "vshufps", R, sp, a, b, 238, 68);
+            d[4 * q + 2 * h] = a; d[4 * q + 2 * h + 1] = sp; sp = b;
+        }
+    if (vl == 8) {
+        for (unsigned c = 0; c < 4; c++) {
+            int a = d[c];
+            xsPair(o, "vperm2f128", "vperm2f128", R, sp, a, d[4 + c], 49, 32);
+            tr[c] = a; tr[c + 4] = sp; sp = d[4 + c];
+        }
+        return;
+    }
+    for (unsigned r = 0; r < 2; r++)
+        for (unsigned c = 0; c < 4; c++) {
+            int a = d[8 * r + c], b = d[8 * r + 4 + c];
+            xsPair(o, "vshuff32x4", "vshuff32x4", R, sp, a, b, 221, 136);
+            e[8 * r + c] = a; e[8 * r + 4 + c] = sp; sp = b;
+        }
+    for (unsigned c = 0; c < 8; c++) {
+        int a = e[c], b = e[8 + c];
+        xsPair(o, "vshuff32x4", "vshuff32x4", R, sp, a, b, 221, 136);
+        tr[c] = a; tr[c + 8] = sp; sp = b;
+    }
+}
+
+static void xsRowPtrs(NSMutableString* o, int groups) {
+    [o appendString:@"\tmov\trbx, rax\n\timul\trbx, rcx\n\tadd\trbx, r9\n"];
+    if (groups > 1)
+        [o appendString:@"\tlea\trbp, [rbx + rcx*4]\n"];
+    if (groups > 2)
+        [o appendString:@"\tlea\tr13, [rbp + rcx*4]\n\tlea\tr14, [r13 + rcx*4]\n"];
+}
+
+static void xsStep(NSMutableString* o, int groups, int by) {
+    for (int g = 0; g < groups; g++)
+        [o appendFormat:@"\tadd\t%s, %d\n", g == 0 ? "rbx" : (g == 1 ? "rbp" : (g == 2 ? "r13" : "r14")), by];
+}
+
+static void xsRowsPass(NSMutableString* o, unsigned t, unsigned m, const char* b, const char* R, const char* W, const char* HW, int vl, int es) {
+    int groups = vl / 4, xmp = m == 1 ? 1 : 8, a0 = vl == 16 ? 24 : 12, bc = vl + 1, pr = vl + 2;
+    [o appendFormat:@"%sb:\n\tmov\tr11, rsi\n\tsub\tr11, rax\n\tcmp\tr11, %d\n\tjb\t%sd\n", b, vl, b];
+    xsRowPtrs(o, groups);
+    [o appendString:@"\tmov\trdi, r8\n"];
+    for (unsigned i = 0; i < m; i++)
+        [o appendFormat:@"\tvxorps\t%s%d, %s%d, %s%d\n", R, a0 + (int)i, R, a0 + (int)i, R, a0 + (int)i];
+    [o appendFormat:@"\tmov\tr11, [rsp+352]\n%sk:\n\tcmp\tr11, %d\n\tjb\t%st\n", b, vl, b];
+    for (int r = 0; r < vl; r++) {
+        if (t == 0)
+            [o appendFormat:@"\tvmovups\t%s%d, %s ptr %@\n", R, r, W, xsRow((unsigned)r, 0)];
+        else
+            xsWiden(o, t, R, r, HW, xsRow((unsigned)r, 0));
+    }
+    int tr[16];
+    xsTranspose(o, R, (unsigned)vl, tr);
+    for (int e = 0; e < vl; e++)
+        for (unsigned i = 0; i < m; i++) {
+            int a = a0 + (int)i;
+            [o appendFormat:@"\tvbroadcastss\t%s%d, dword ptr [rdi + %d]\n\tvmulps\t%s%d, %s%d, %s%d\n\tvaddps\t%s%d, %s%d, %s%d\n",
+                            R, bc, (e * xmp + (int)i) * 4, R, pr, R, bc, R, tr[e], R, a, R, a, R, pr];
+        }
+    xsStep(o, groups, vl * es);
+    [o appendFormat:@"\tadd\trdi, %d\n\tsub\tr11, %d\n\tjmp\t%sk\n", vl * xmp * 4, vl, b];
+    [o appendFormat:@"%st:\n\ttest\tr11, r11\n\tjz\t%ss\n", b, b];
+    for (int r = 0; r < vl; r++) {
+        NSString* src = xsRow((unsigned)r, 0);
+        if (t == 0)
+            [o appendFormat:@"\tmov\tr15d, dword ptr %@\n\tmov\tdword ptr [rsp + %d], r15d\n", src, 256 + 4 * r];
+        else if (t == 1)
+            [o appendFormat:@"\tmovzx\tr15d, word ptr %@\n\tshl\tr15d, 16\n\tmov\tdword ptr [rsp + %d], r15d\n", src, 256 + 4 * r];
+        else
+            [o appendFormat:@"\tmovzx\tr15d, word ptr %@\n\tmov\tword ptr [rsp + %d], r15w\n", src, 320 + 2 * r];
+    }
+    if (t == 2)
+        [o appendFormat:@"\tvcvtph2ps\t%s0, %s ptr [rsp + 320]\n", R, HW];
+    else
+        [o appendFormat:@"\tvmovups\t%s0, %s ptr [rsp + 256]\n", R, W];
+    for (unsigned i = 0; i < m; i++) {
+        int a = a0 + (int)i;
+        [o appendFormat:@"\tvbroadcastss\t%s%d, dword ptr [rdi + %d]\n\tvmulps\t%s%d, %s%d, %s0\n\tvaddps\t%s%d, %s%d, %s%d\n",
+                        R, bc, (int)i * 4, R, pr, R, bc, R, R, a, R, a, R, pr];
+    }
+    xsStep(o, groups, es);
+    [o appendFormat:@"\tadd\trdi, %d\n\tdec\tr11\n\tjmp\t%st\n", xmp * 4, b];
+    [o appendFormat:@"%ss:\n\tlea\tr15, [r10 + rax*4]\n", b];
+    for (unsigned i = 0; i < m; i++) {
+        [o appendFormat:@"\tvmovups\t%s ptr [r15], %s%d\n", W, R, a0 + (int)i];
+        if (i + 1 < m)
+            [o appendString:@"\tadd\tr15, r12\n"];
+    }
+    [o appendFormat:@"\tadd\trax, %d\n\tjmp\t%sb\n%sd:\n", vl, b, b];
+}
+
+static void xsLanesPass(NSMutableString* o, unsigned t, unsigned m, const char* b, int es) {
+    [o appendFormat:@"%sb:\n\tmov\tr11, rsi\n\tsub\tr11, rax\n\tcmp\tr11, 8\n\tjb\t%sd\n", b, b];
+    xsRowPtrs(o, 2);
+    [o appendString:@"\tmov\trdi, r8\n"];
+    for (int j = 0; j < 8; j++)
+        [o appendFormat:@"\tvxorps\tymm%d, ymm%d, ymm%d\n", j, j, j];
+    [o appendFormat:@"\tmov\tr11, [rsp+352]\n%sk:\n\tcmp\tr11, 8\n\tjb\t%st\n", b, b];
+    if (t != 0)
+        for (int j = 0; j < 8; j++) {
+            xsWiden(o, t, "ymm", 11, "xmmword", xsRow((unsigned)j, 0));
+            [o appendFormat:@"\tvmovups\tymmword ptr [rsp + %d], ymm11\n", 32 * j];
+        }
+    for (int e = 0; e < 8; e++) {
+        [o appendFormat:@"\tvmovups\tymm8, ymmword ptr [rdi + %d]\n", 32 * e];
+        for (int j = 0; j < 8; j++) {
+            if (t == 0)
+                [o appendFormat:@"\tvbroadcastss\tymm9, dword ptr %@\n", xsRow((unsigned)j, 4 * e)];
+            else
+                [o appendFormat:@"\tvbroadcastss\tymm9, dword ptr [rsp + %d]\n", 32 * j + 4 * e];
+            [o appendFormat:@"\tvmulps\tymm10, ymm8, ymm9\n\tvaddps\tymm%d, ymm%d, ymm10\n", j, j];
+        }
+    }
+    xsStep(o, 2, 8 * es);
+    [o appendFormat:@"\tadd\trdi, 256\n\tsub\tr11, 8\n\tjmp\t%sk\n", b];
+    [o appendFormat:@"%st:\n\ttest\tr11, r11\n\tjz\t%ss\n\tvmovups\tymm8, ymmword ptr [rdi]\n", b, b];
+    for (int j = 0; j < 8; j++) {
+        NSString* src = xsRow((unsigned)j, 0);
+        if (t == 0)
+            [o appendFormat:@"\tvbroadcastss\tymm9, dword ptr %@\n", src];
+        else if (t == 1)
+            [o appendFormat:@"\tmovzx\tr15d, word ptr %@\n\tshl\tr15d, 16\n\tvmovd\txmm9, r15d\n\tvbroadcastss\tymm9, xmm9\n", src];
+        else
+            [o appendFormat:@"\tmovzx\tr15d, word ptr %@\n\tvmovd\txmm9, r15d\n\tvcvtph2ps\txmm9, xmm9\n\tvbroadcastss\tymm9, xmm9\n", src];
+        [o appendFormat:@"\tvmulps\tymm10, ymm8, ymm9\n\tvaddps\tymm%d, ymm%d, ymm10\n", j, j];
+    }
+    xsStep(o, 2, es);
+    [o appendFormat:@"\tadd\trdi, 32\n\tdec\tr11\n\tjmp\t%st\n%ss:\n", b, b];
+    for (int j = 0; j < 8; j++)
+        [o appendFormat:@"\tvmovups\tymmword ptr [rsp + %d], ymm%d\n", 32 * j, j];
+    [o appendString:@"\tlea\tr15, [r10 + rax*4]\n"];
+    for (unsigned i = 0; i < m; i++) {
+        for (int j = 0; j < 8; j++)
+            [o appendFormat:@"\tmov\tr11d, dword ptr [rsp + %d]\n\tmov\tdword ptr [r15 + %d], r11d\n", 32 * j + 4 * (int)i, 4 * j];
+        if (i + 1 < m)
+            [o appendString:@"\tadd\tr15, r12\n"];
+    }
+    [o appendFormat:@"\tadd\trax, 8\n\tjmp\t%sb\n%sd:\n", b, b];
+}
+
+static NSString* xtX86SkinnyKernel(unsigned t, unsigned tier, NSString* sym) {
+    NSMutableString* o = [NSMutableString string];
+    [o appendFormat:@"\t.text\n\t.p2align 4\n%@:\n", sym];
+    if (tier == 1) {
+        [o appendString:@"\txor\teax, eax\n\tret\n"];
+        return o;
+    }
+    NSString* L = [@".Lxs_" stringByAppendingString:[sym stringByReplacingOccurrencesOfString:@"$" withString:@"_"]];
+    const char* l = L.UTF8String;
+    BOOL v512 = tier == 3;
+    const char* R = v512 ? "zmm" : "ymm";
+    const char* W = v512 ? "zmmword" : "ymmword";
+    const char* HW = v512 ? "ymmword" : "xmmword";
+    int vl = v512 ? 16 : 8, es = t == 0 ? 4 : 2;
+    [o appendString:@"\tpush\trbx\n\tpush\trbp\n\tpush\tr12\n\tpush\tr13\n\tpush\tr14\n\tpush\tr15\n\tsub\trsp, 360\n"
+                    @"\tmov\tr8, [rdi]\n\tmov\tr9, [rdi+8]\n\tmov\tr10, [rdi+16]\n\tmov\tr11, [rdi+24]\n\tmov\trsi, [rdi+32]\n"
+                    @"\tmov\trax, [rdi+40]\n\tmov\t[rsp+352], rax\n\tmov\trcx, [rdi+48]\n\tmov\tr12, [rdi+56]\n"
+                    @"\tlea\trdx, [rcx + rcx*2]\n\txor\teax, eax\n"];
+    for (int m = 1; m <= 8; m++)
+        [o appendFormat:@"\tcmp\tr11, %d\n\tje\t%s_m%d\n", m, l, m];
+    [o appendFormat:@"\tjmp\t%s_ret\n", l];
+    for (int m = 1; m <= 8; m++) {
+        NSString* B = [NSString stringWithFormat:@"%s_m%d", l, m];
+        const char* b = B.UTF8String;
+        [o appendFormat:@"%s:\n", b];
+        if (v512 || m <= 4)
+            xsRowsPass(o, t, (unsigned)m, b, R, W, HW, vl, es);
+        else
+            xsLanesPass(o, t, (unsigned)m, b, es);
+        [o appendFormat:@"\tjmp\t%s_ret\n", l];
+    }
+    [o appendFormat:@"%s_ret:\n\tadd\trsp, 360\n\tvzeroupper\n", l];
+    [o appendString:@"\tpop\tr15\n\tpop\tr14\n\tpop\tr13\n\tpop\tr12\n\tpop\trbp\n\tpop\trbx\n\tret\n"];
+    return o;
+}
+
 static NSString* xtX86GemmKernel(BOOL f64, NSString* tier, NSString* sym, BOOL fusedAsked) {
     BOOL v512 = [tier isEqualToString:@"avx512"], v256 = [tier isEqualToString:@"avx2"];
     BOOL fused = fusedAsked && (v512 || v256);
@@ -2740,6 +2954,22 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
                 }
             [simdNames addObject:nm];
             }
+    // The skinny product's kernels (#927), for ParSkinny, dispatched as the
+    // matrix kernels' `_auto` is: the base tier does no outputs.
+    for (unsigned t = 0; t < 3; t++)
+        {
+        NSString* nm = [NSString stringWithFormat:@"__xt_x86_skinny_%s", t == 0 ? "f32" : (t == 1 ? "bf16" : "f16")];
+        if (![mod referencesSymbolNamed:nm])
+            continue;
+        [out appendFormat:@"\t.text\n%@:\n\tjmp\tqword ptr [rip + __simd_%@]\n", nm, nm];
+        for (unsigned k = 1; k < 4; k++)
+            {
+            NSString* body = [NSString stringWithFormat:@"%@$%s", nm, k == 1 ? "base" : (k == 2 ? "avx2" : "avx512")];
+            [out appendString:xtX86SkinnyKernel(t, k, body)];
+            [kernelBodies addObject:body];
+            }
+        [simdNames addObject:nm];
+        }
     // The selection: one table of {slot, base, avx2, avx512} and a load-time
     // constructor that hands it to the runtime, which fills each slot for the
     // level this machine (or XC_SIMD) picks. First in the constructor list, so

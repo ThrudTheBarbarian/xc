@@ -272,7 +272,7 @@ enum X86Mnemonic = {
     x86Vcomiss, x86Vcvtdq2ps, x86Vcvtph2ps, x86Vcvtps2ph, x86Vcvttps2dq, x86Vcvttsd2si, x86Vcvttss2si, x86Vextractf128,
     x86Vextracti128, x86Vmovaps, x86Vmovd, x86Vmovdqa, x86Vmovdqu, x86Vmovq,
     x86Vmovsd, x86Vmovss, x86Vmovups, x86Vpabsb, x86Vpabsd, x86Vpabsw,
-    x86Vpblendd, x86Vpbroadcastb, x86Vpbroadcastd, x86Vpbroadcastq, x86Vpbroadcastw, x86Vpshufd,
+    x86Vpblendd, x86Vperm2f128, x86Vpbroadcastb, x86Vpbroadcastd, x86Vpbroadcastq, x86Vpbroadcastw, x86Vpshufd,
     x86Vpslld, x86Vpsllq, x86Vpsllw, x86Vpsrad, x86Vpsraw, x86Vpsrld,
     x86Vpsrlq, x86Vpsrlw, x86Vshufps, x86Vsqrtpd, x86Vsqrtps, x86Vucomisd,
     x86Vucomiss, x86Vzeroupper, x86Xadd, x86Xchg, x86Xgetbv, x86Xor,
@@ -369,7 +369,7 @@ class X86Mn
         X86Mn.def(x86Vmovdqa, "vmovdqa"); X86Mn.def(x86Vmovdqu, "vmovdqu"); X86Mn.def(x86Vmovq, "vmovq");
         X86Mn.def(x86Vmovsd, "vmovsd"); X86Mn.def(x86Vmovss, "vmovss"); X86Mn.def(x86Vmovups, "vmovups");
         X86Mn.def(x86Vpabsb, "vpabsb"); X86Mn.def(x86Vpabsd, "vpabsd"); X86Mn.def(x86Vpabsw, "vpabsw");
-        X86Mn.def(x86Vpblendd, "vpblendd"); X86Mn.def(x86Vpbroadcastb, "vpbroadcastb"); X86Mn.def(x86Vpbroadcastd, "vpbroadcastd");
+        X86Mn.def(x86Vpblendd, "vpblendd"); X86Mn.def(x86Vperm2f128, "vperm2f128"); X86Mn.def(x86Vpbroadcastb, "vpbroadcastb"); X86Mn.def(x86Vpbroadcastd, "vpbroadcastd");
         X86Mn.def(x86Vpbroadcastq, "vpbroadcastq"); X86Mn.def(x86Vpbroadcastw, "vpbroadcastw"); X86Mn.def(x86Vpshufd, "vpshufd");
         X86Mn.def(x86Vpslld, "vpslld"); X86Mn.def(x86Vpsllq, "vpsllq"); X86Mn.def(x86Vpsllw, "vpsllw");
         X86Mn.def(x86Vpsrad, "vpsrad"); X86Mn.def(x86Vpsraw, "vpsraw"); X86Mn.def(x86Vpsrld, "vpsrld");
@@ -2511,6 +2511,7 @@ class X86Mn
         evAdd(m, String.withCString("vpternlogq"), (u32)10, (u32)3, (u32)1, (u32)1, (u32)$25, (u32)64);
         evAdd(m, String.withCString("vinserti64x4"), (u32)10, (u32)3, (u32)1, (u32)1, (u32)$3A, (u32)32);
         evAdd(m, String.withCString("vinsertf64x4"), (u32)10, (u32)3, (u32)1, (u32)1, (u32)$1A, (u32)32);
+        evAdd(m, String.withCString("vshuff32x4"), (u32)10, (u32)3, (u32)1, (u32)0, (u32)$23, (u32)64);
         evAdd(m, String.withCString("vpabsb"), (u32)12, (u32)2, (u32)1, (u32)0, (u32)$1C, (u32)64);
         evAdd(m, String.withCString("vpabsw"), (u32)12, (u32)2, (u32)1, (u32)0, (u32)$1D, (u32)64);
         evAdd(m, String.withCString("vpabsd"), (u32)12, (u32)2, (u32)1, (u32)0, (u32)$1E, (u32)64);
@@ -2524,6 +2525,9 @@ class X86Mn
         evAdd(m, String.withCString("vcvtpd2ps"), (u32)12, (u32)1, (u32)1, (u32)1, (u32)$5A, (u32)64);
         evAdd(m, String.withCString("vcvttpd2dq"), (u32)12, (u32)1, (u32)1, (u32)1, (u32)$E6, (u32)64);
         evAdd(m, String.withCString("vcvtdq2pd"), (u32)12, (u32)1, (u32)2, (u32)0, (u32)$E6, (u32)32);
+        // widening loads (half-width source): the skinny kernels' bf16 and f16
+        evAdd(m, String.withCString("vpmovzxwd"), (u32)3, (u32)2, (u32)1, (u32)0, (u32)$33, (u32)32);
+        evAdd(m, String.withCString("vcvtph2ps"), (u32)3, (u32)2, (u32)1, (u32)0, (u32)$13, (u32)32);
         _evex = m;
         Map* x = new Map();
         evAdd(x, String.withCString("vpsrlw"), (u32)11, (u32)1, (u32)1, (u32)0, (u32)$D1, (u32)16);
@@ -2993,8 +2997,9 @@ class X86Mn
                 }
             }
         // vpblendd dst, src1, src2/m, imm8: VEX.66.0F3A.W0 02 (AVX2), the
-        // same operand shape as vshufps. VMulHi's AVX2 merge.
-        if (mc == x86Vpblendd && _ops.count() == 4 && a != (XOperand*)0 && b != (XOperand*)0)
+        // same operand shape as vshufps. VMulHi's AVX2 merge. vperm2f128
+        // (06) the same: the skinny kernels' transpose.
+        if ((mc == x86Vpblendd || mc == x86Vperm2f128) && _ops.count() == 4 && a != (XOperand*)0 && b != (XOperand*)0)
             {
             XOperand* s2 = (XOperand*)_ops.get((u32)2);
             XOperand* im = (XOperand*)_ops.get((u32)3);
@@ -3006,7 +3011,7 @@ class X86Mn
                 if (bb < (i32)0) bb = (i32)0;
                 if (xx < (i32)0) xx = (i32)0;
                 eVex(a.reg(), xx, bb, (u32)3, (~b.reg()) & (u32)$0F, L, (u32)1);
-                e8((u32)$02);
+                e8(mc == x86Vperm2f128 ? (u32)$06 : (u32)$02);
                 eModRM(a.reg(), s2);
                 e8((u32)im.disp() & (u32)$FF);
                 _hit = true;
