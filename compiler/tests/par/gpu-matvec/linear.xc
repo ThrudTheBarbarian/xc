@@ -1,6 +1,7 @@
 // Inference.linear with f32, bf16 and f16 weights, m = 1..8 rows and k and n
-// with tails, as hashes of the result's bits: the GPU's skinny kernel (its
-// bf16 and f16 weights widened in the kernel) must give the CPU's (#927).
+// with tails, in k order and in skinnyW's speed order (64 lanes), as hashes
+// of the result's bits: the GPU's skinny kernels (their bf16 and f16 weights
+// widened in the kernel) must give the CPU's (#927).
 #import "Stdio.xc"
 #import "Inference.xc"
 
@@ -10,7 +11,7 @@ f32 rnd(void)
     gSeed = gSeed * (u32)1664525 + (u32)1013904223;
     return (f32)(gSeed >> 8) / 16777216.0 - 0.5;
     }
-u64 hash(tensor<f32, 2> c, u64 m, u64 n)
+u64 bitsHash(tensor<f32, 2> c, u64 m, u64 n)
     {
     u64 h = (u64)1469598103934665603;
     for (u64 i = (u64)0; i < m; i = i + (u64)1)
@@ -40,13 +41,17 @@ void one(u64 m, u64 k, u64 n)
             wh[o, j] = (f16)v;
             }
     tensor<f32, 2> c = new tensor<f32, 2>(m, n);
-    Inference.linear(c, x, w32);
-    u64 h0 = hash(c, m, n);
-    Inference.linear(c, x, wb);
-    u64 h1 = hash(c, m, n);
-    Inference.linear(c, x, wh);
-    u64 h2 = hash(c, m, n);
-    Stdio.printf("m=%u k=%u n=%u %016lx %016lx %016lx\n", (u32)m, (u32)k, (u32)n, h0, h1, h2);
+    for (u32 sp = (u32)0; sp < (u32)2; sp = sp + (u32)1)
+        {
+        bool speed = sp == (u32)1;
+        Inference.linear(c, x, w32, speed);
+        u64 h0 = bitsHash(c, m, n);
+        Inference.linear(c, x, wb, speed);
+        u64 h1 = bitsHash(c, m, n);
+        Inference.linear(c, x, wh, speed);
+        u64 h2 = bitsHash(c, m, n);
+        Stdio.printf("m=%u k=%u n=%u %s %016lx %016lx %016lx\n", (u32)m, (u32)k, (u32)n, speed ? "lanes" : "kord ", h0, h1, h2);
+        }
     }
 i32 main(void)
     {
