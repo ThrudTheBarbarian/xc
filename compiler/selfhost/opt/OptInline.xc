@@ -531,6 +531,21 @@
         u32 nUser = nParams - (u32)1;
         if (n.ops().count() != (u32)2 + nUser)
             return (IRFunc*)0;
+        // Each argument must be of its parameter's kind and width: the body is
+        // spliced with the argument in the parameter's place, so a narrower one
+        // would narrow every use (a pointer stored as one byte, #1339). A
+        // pointer to a subclass for a pointer parameter is the same kind.
+        for (u32 k = (u32)0; k < nUser; k = k + (u32)1)
+            {
+            IROperand* ao = (IROperand*)n.ops().get(k + (u32)1);
+            if (ao.kind() != (u8)OPK_USE || ao.val() == (IRValue*)0)
+                continue;
+            String* at = ao.val().ty();
+            String* pt = ((IRValue*)callee.params().get(k)).ty();
+            if (IRType.isPtr(at) != IRType.isPtr(pt) || IRType.isFloat(at) != IRType.isFloat(pt)
+                || (IRType.isInt(at) && IRType.isInt(pt) && IRType.bytes(at) != IRType.bytes(pt)))
+                return (IRFunc*)0;
+            }
         // An aggregate BY VALUE is only ever read through AddrOf(param); after
         // inlining that is AddrOf of the caller's loaded temp, which is not
         // reliably addressable. Pass it through a real call.

@@ -1922,8 +1922,11 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     if (!dstAST || !srcAST)
         return av;
     XTIRType* dstIR = [self irTypeForASTType:dstAST at:node.location];
-    if (!dstIR || dstIR.kind == XTIRTypeKindVoid || dstIR.kind == XTIRTypeKindPtr)
+    if (!dstIR || dstIR.kind == XTIRTypeKindVoid)
         return av;
+    // A pointer parameter: an integer (`nil`, `0`) becomes a pointer (#1339).
+    if (dstIR.kind == XTIRTypeKindPtr)
+        return [self coerceScalarValue:av fromASTType:srcAST toIRType:dstIR] ?: av;
     // A plain function pointer reaching a `^` parameter widens into one; any
     // other aggregate is already the value the callee wants.
     if (dstIR.kind == XTIRTypeKindAgg)
@@ -9247,8 +9250,18 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     {
     if (!av || !srcAST || !dstIR)
         return av;
-    if (dstIR.kind == XTIRTypeKindVoid || dstIR.kind == XTIRTypeKindPtr)
+    if (dstIR.kind == XTIRTypeKindVoid)
         return av;
+    // A pointer parameter given an integer (`nil`, `0`) gets a pointer, as an
+    // initialiser, a store and a return do (#1339). As the port.
+    if (dstIR.kind == XTIRTypeKindPtr)
+        {
+        if (XTIRTypeKindIsInteger(av.type.kind))
+            return [self emitInsnOpcode:XTIROpIntToPtr
+                                 result:dstIR
+                               operands:@[ [XTIROperand useWithValueId:av.valueId] ]];
+        return av;
+        }
     // A 16-bit float argument: to a U16 parameter it is that pack (sema
     // refuses anything else without a cast); to any other, converted.
     if (srcAST.isFloatPack && av.type.kind == [self packIRType:srcAST].kind)
@@ -11413,7 +11426,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                     break;
                 XTIRType* dstIR = sym.function.paramTypes[pIdx];
                 XTType* srcAST = [node.arguments[i] resolvedType];
-                if (!srcAST || dstIR.kind == XTIRTypeKindVoid || dstIR.kind == XTIRTypeKindPtr)
+                if (!srcAST || dstIR.kind == XTIRTypeKindVoid)
                     continue;
                 // NEVER integer-extend an aggregate. A `^` parameter is an Agg, and this
                 // loop would otherwise emit `ZExt %agg` from the ARGUMENT's pointer width.
@@ -11705,7 +11718,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                 break; // reached the Memory token / varargs
             XTIRType* dstIR = sym.function.paramTypes[pIdx];
             XTType* srcAST = [node.arguments[i] resolvedType];
-            if (!srcAST || dstIR.kind == XTIRTypeKindVoid || dstIR.kind == XTIRTypeKindPtr)
+            if (!srcAST || dstIR.kind == XTIRTypeKindVoid)
                 continue;
             // NEVER integer-extend an aggregate. A `^` parameter is an Agg, and this
             // loop would otherwise emit `ZExt %agg` from the ARGUMENT's pointer width.
@@ -12268,7 +12281,7 @@ static NSString* _Nullable primElemNameForType(XTType* t)
                         break; // reached the Memory token
                     XTIRType* dstIR = isym.function.paramTypes[pIdx];
                     XTType* srcAST = [node.arguments[i] resolvedType];
-                    if (!srcAST || dstIR.kind == XTIRTypeKindVoid || dstIR.kind == XTIRTypeKindPtr)
+                    if (!srcAST || dstIR.kind == XTIRTypeKindVoid)
                         continue;
                     // NEVER integer-extend an aggregate. A `^` parameter is an Agg, and this
                     // loop would otherwise emit `ZExt %agg` from the ARGUMENT's pointer width.
@@ -13458,7 +13471,7 @@ static const NSUInteger kVarargSlotBytes = 8;
                         break; // reached Memory token / varargs
                     XTIRType* dstIR = msym.function.paramTypes[pIdx];
                     XTType* srcAST = [node.arguments[k] resolvedType];
-                    if (!srcAST || dstIR.kind == XTIRTypeKindVoid || dstIR.kind == XTIRTypeKindPtr)
+                    if (!srcAST || dstIR.kind == XTIRTypeKindVoid)
                         continue;
                     // NEVER integer-extend an aggregate. A `^` parameter is an Agg, and this
                     // loop would otherwise emit `ZExt %agg` from the ARGUMENT's pointer width.
@@ -13589,7 +13602,7 @@ static const NSUInteger kVarargSlotBytes = 8;
                         break; // reached Memory token / varargs
                     XTIRType* dstIR = usym.function.paramTypes[i];
                     XTType* srcAST = [node.arguments[i] resolvedType];
-                    if (!srcAST || dstIR.kind == XTIRTypeKindVoid || dstIR.kind == XTIRTypeKindPtr)
+                    if (!srcAST || dstIR.kind == XTIRTypeKindVoid)
                         continue;
                     // NEVER integer-extend an aggregate. A `^` parameter is an Agg, and this
                     // loop would otherwise emit `ZExt %agg` from the ARGUMENT's pointer width.
@@ -13729,6 +13742,14 @@ static const NSUInteger kVarargSlotBytes = 8;
             // type is still the FUNCTION POINTER, so the integer width-adjust
             // below would compare a pointer's width against the aggregate's and
             // emit `ZExt %agg` — an integer extend on a struct.
+            // A pointer parameter given an integer (`nil`, `0`) gets a pointer
+            // (#1339); a pointer argument passes as it is.
+            if (srcAST && !widened && dstIR.kind == XTIRTypeKindPtr && av.type && XTIRTypeKindIsInteger(av.type.kind))
+                {
+                XTIRValue* pv = [self coerceScalarValue:av fromASTType:srcAST toIRType:dstIR];
+                if (pv)
+                    av = pv;
+                }
             if (srcAST && !widened && dstIR.kind != XTIRTypeKindVoid && dstIR.kind != XTIRTypeKindPtr)
                 {
                 BOOL srcFlt = av.type && XTIRTypeKindIsFloating(av.type.kind);
