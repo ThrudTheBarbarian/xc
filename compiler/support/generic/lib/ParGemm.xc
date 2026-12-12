@@ -655,8 +655,9 @@ class ParGemm : ParChunk
         if (f == (pointer)0)
             return false;
         ParMMDesc* d = ParGemmGpu.descOf(proto.gpuSource());
-        // The tile functions read B at A's type: another B runs as the block.
-        if (d == (ParMMDesc*)0 || !d.plainB())
+        // The tile functions read B at A's type and sum in k order: another B,
+        // or the lanes order, runs as the block.
+        if (d == (ParMMDesc*)0 || !d.plainB() || !d.plainOrder())
             return false;
         u8* obj = proto.objBytes();
         i64 v[12];
@@ -1496,7 +1497,9 @@ class ParSkinny : ParChunk
 // for at most PAR_SKINNY_ROWS rows the runtime runs that kernel (Metal,
 // CUDA); each section's kernel after its header (MSL, PTX) is the plain
 // per-element fallback, which a GPU without the skinny kernel compiled in
-// runs. Vulkan and WebGPU have no section, so it stays on the CPU there.
+// runs. Vulkan's section (SPIR-V, after the text ones) is there where its
+// runtime is. WebGPU has none: wasm32's Par has no ParGemm, so decode there
+// runs as plain loops (Inference).
 // Each element is the
 // k-ordered chain from +0.0 with its multiply and add each rounded, as
 // skinnyW's accuracy order; a run in skinnyW's speed order (64 lanes) has no
@@ -1511,8 +1514,8 @@ class ParSkinny : ParChunk
 // chooser and its learning. Filled on first use without a lock: two threads
 // that race build the same text, and either copy serves (the loser's is
 // only not freed).
-u8* gParMatVecSrc[3];
-u8* gParMatVecName[9];
+u8* gParMatVecSrc[6];
+u8* gParMatVecName[18];
 
 class ParMatVecChunk : ParChunk
     {
@@ -1605,25 +1608,28 @@ class ParMatVecChunk : ParChunk
     u8* parName(void)
         {
         u32 rc = _m == (i64)1 ? (u32)0 : _m <= (i64)PAR_SKINNY_ROWS ? (u32)1 : (u32)2;
-        u32 at = _wt * (u32)3 + rc;
+        u32 ln = (_how & (u32)1) != (u32)0 ? (u32)1 : (u32)0;
+        u32 at = (ln * (u32)3 + _wt) * (u32)3 + rc;
         if (gParMatVecName[at] == (u8*)0)
             {
             u8* t = _wt == (u32)1 ? "bf16" : _wt == (u32)2 ? "f16" : "f32";
             u8* r = rc == (u32)0 ? "m1" : rc == (u32)1 ? "m8" : "rows";
-            gParMatVecName[at] = String.withFormat("skinny matvec %s %s", r, t).copyCString();
+            gParMatVecName[at] = String.withFormat("skinny matvec %s %s%s", r, t, ln == (u32)1 ? " lanes" : "").copyCString();
             }
         return gParMatVecName[at];
         }
 
-    // The sections (MSL, then PTX) and their fallback kernels; "" where no
-    // GPU form fits: more rows than the skinny kernel takes, or skinnyW's
-    // speed order.
+    // The sections (MSL, then PTX) and their fallback kernels, in k order or
+    // in skinnyW's speed order (`how` bit 0: the header's ,lanes); "" where
+    // no GPU form fits: more rows than the skinny kernels take.
     u8* gpuSource(void)
         {
-        if (_m > (i64)PAR_SKINNY_ROWS || (_how & (u32)1) != (u32)0 || _wt > (u32)2)
+        if (_m > (i64)PAR_SKINNY_ROWS || _wt > (u32)2)
             return "";
-        if (gParMatVecSrc[_wt] != (u8*)0)
-            return gParMatVecSrc[_wt];
+        bool lanes = (_how & (u32)1) != (u32)0;
+        u32 slot = _wt + (lanes ? (u32)3 : (u32)0);
+        if (gParMatVecSrc[slot] != (u8*)0)
+            return gParMatVecSrc[slot];
         u64 base = (u64)(pointer)self;
         u64 ox = (u64)(pointer)&_x - base;
         u64 ow = (u64)(pointer)&_w - base;
@@ -1638,7 +1644,9 @@ class ParMatVecChunk : ParChunk
         u64 size = (u64)(pointer)&_end - base + (u64)8;
         u64 olo = (u64)(pointer)&lo - base;
         u64 ohi = (u64)(pointer)&hi - base;
-        u8* bt = _wt == (u32)1 ? ",bt=bf16" : _wt == (u32)2 ? ",bt=f16" : "";
+        String* bt = String.withCString(_wt == (u32)1 ? ",bt=bf16" : _wt == (u32)2 ? ",bt=f16" : "");
+        if (lanes)
+            bt.appendCString(",lanes");
         u32 wsz = _wt == (u32)0 ? (u32)4 : (u32)2;
         u8* wty = _wt == (u32)1 ? "ushort" : _wt == (u32)2 ? "half" : "float";
         u8* wid = _wt == (u32)1 ? "as_type<float>(uint(w[jw * x + k]) << 16)" : _wt == (u32)2 ? "float(w[jw * x + k])" : "w[jw * x + k]";
@@ -1646,11 +1654,11 @@ class ParMatVecChunk : ParChunk
         // formats: a call takes at most 16 arguments (#1315).
         String* hd = String.withFormat(" size=%lu lo=%lu hi=%lu buf=%lu:0:4 buf=%lu:1:%u buf=%lu:2:4 ops=2 loop",
                                        size, olo, ohi, ox, ow, wsz, oc);
-        hd.appendFormat(" mm=4,%lu,%lu,%lu,@%lu.8,@%lu.8,@%lu.8,0,@%lu.8,1,0,1,@%lu.8,0,@%lu.8,@%lu.8%s\n",
-                        ox, ow, oc, on, om, ok, oyx, ojw, oyc, ojc, bt);
+        hd.appendFormat(" mm=4,%lu,%lu,%lu,@%lu.8,@%lu.8,@%lu.8,0,@%lu.8,1,0,1,@%lu.8,0,@%lu.8,@%lu.8%s",
+                        ox, ow, oc, on, om, ok, oyx, ojw, oyc, ojc, bt.cString());
         String* s = String.withCString("// xcpar msl");
         s.append(hd);
-        s.appendCString("#include <metal_stdlib>\nusing namespace metal;\n");
+        s.appendCString("\n#include <metal_stdlib>\nusing namespace metal;\n");
         s.appendFormat("kernel void par_kernel(constant uchar* args [[buffer(0)]], constant long* span [[buffer(1)]],"
                        " device const float* xs [[buffer(2)]], device const %s* w [[buffer(3)]], device float* c [[buffer(4)]],"
                        " uint tid [[thread_position_in_grid]])\n{\n", wty);
@@ -1660,18 +1668,52 @@ class ParMatVecChunk : ParChunk
                        on, ok, oyx, ojw, oyc, ojc);
         s.appendFormat("    long lo = span[0] + long(tid) * span[2];\n    long hi = min(lo + span[2], span[1]);\n"
                        "    for (long i = lo; i < hi; i++) {\n"
-                       "        long y = i / n, x = i %% n;\n        float s = 0.0f;\n"
-                       "        for (long k = 0; k < kk; k++) { float p = xs[yx * y + k] * %s; s = s + p; }\n"
-                       "        c[yc * y + jc * x] = s;\n    }\n}\n", wid);
+                       "        long y = i / n, x = i %% n;\n        float s = 0.0f;\n");
+        // The lanes order: each lane's chain whole, added to the sum in lane
+        // order (the same lanes and the same final order as skinnyW's).
+        if (lanes)
+            s.appendFormat("        const long kb = kk - kk %% 64;\n"
+                           "        for (long l = 0; l < 64; l++) {\n            float a = 0.0f;\n"
+                           "            for (long k = l; k < kb; k += 64) { float p = xs[yx * y + k] * %s; a = a + p; }\n"
+                           "            if (kb + l < kk) { const long k = kb + l; float p = xs[yx * y + k] * %s; a = a + p; }\n"
+                           "            s = s + a;\n        }\n", wid, wid);
+        else
+            s.appendFormat("        for (long k = 0; k < kk; k++) { float p = xs[yx * y + k] * %s; s = s + p; }\n", wid);
+        s.appendCString("        c[yc * y + jc * x] = s;\n    }\n}\n");
         String* p = String.withCString("// xcpar ptx");
         p.append(hd);
-        p.append(ParMatVecChunk.ptxKernel(_wt, on, ok, oyx, ojw, oyc, ojc));
-        // The sections, each ended by a NUL, the next on a 4-byte boundary.
+        p.append(ParMatVecChunk.ptxKernel(_wt, lanes, on, ok, oyx, ojw, oyc, ojc));
+        // Vulkan's section, where its runtime is: the header line in the
+        // 32-bit span form (wg=256), then the module's words. Its module
+        // writer (ParMMSpirv) is in a unit that may have a matrix product
+        // (the driver's PAR_MATMUL) and in libRuntime; elsewhere the chunk
+        // has no Vulkan section, and Vulkan leaves it to the CPU.
+        String* v = (String*)0;
+        u32* vwords = (u32*)0;
+        u32 vn = (u32)0;
+#if (ARCH_x86_64 || OS_linux || OS_android) && PAR_MATMUL
+        ParWords* vw = ParMMSpirv.matVecModule(_wt, lanes, (u32)on, (u32)ok, (u32)oyx, (u32)ojw, (u32)oyc, (u32)ojc);
+        vwords = vw._w;
+        vn = vw._n;
+        v = String.withCString("// xcpar");
+        v.append(hd);
+        v.appendFormat(" span=32 wg=256 spirv=%u", vn);
+#endif
+        // The sections, each ended by a NUL, the next on a 4-byte boundary;
+        // SPIR-V's words after its header's NUL, from the next boundary.
         u32 ms = s.byteLength();
         u32 ps = p.byteLength();
         u32 at = (ms + (u32)4) & ~(u32)3;
-        u8* src = new u8[at + ps + (u32)4];
-        for (u32 i = (u32)0; i < at + ps + (u32)4; i = i + (u32)1)
+        u32 vat = (at + ps + (u32)4) & ~(u32)3;
+        u32 total = vat;
+        u32 wat = vat;
+        if (v != (String*)0)
+            {
+            wat = vat + ((v.byteLength() + (u32)4) & ~(u32)3);
+            total = wat + vn * (u32)4;
+            }
+        u8* src = new u8[total + (u32)4];
+        for (u32 i = (u32)0; i < total + (u32)4; i = i + (u32)1)
             src[i] = (u8)0;
         u8* mb = s.cString();
         for (u32 i = (u32)0; i < ms; i = i + (u32)1)
@@ -1679,21 +1721,30 @@ class ParMatVecChunk : ParChunk
         u8* pb = p.cString();
         for (u32 i = (u32)0; i < ps; i = i + (u32)1)
             src[at + i] = pb[i];
-        gParMatVecSrc[_wt] = src;
-        return gParMatVecSrc[_wt];
+        if (v != (String*)0)
+            {
+            u8* vb = v.cString();
+            for (u32 i = (u32)0; i < v.byteLength(); i = i + (u32)1)
+                src[vat + i] = vb[i];
+            u32* words = (u32*)(src + wat);
+            for (u32 i = (u32)0; i < vn; i = i + (u32)1)
+                words[i] = vwords[i];
+            }
+        gParMatVecSrc[slot] = src;
+        return gParMatVecSrc[slot];
         }
 
     // The PTX fallback kernel (the generated ABI, the arguments and span by
     // pointer): each item's element as the MSL one, the k-ordered chain from
     // +0.0 with mul.rn and add.rn, a 16-bit weight widened exactly.
-    static String* ptxKernel(u32 wt, u64 on, u64 ok, u64 oyx, u64 ojw, u64 oyc, u64 ojc)
+    static String* ptxKernel(u32 wt, bool lanes, u64 on, u64 ok, u64 oyx, u64 ojw, u64 oyc, u64 ojc)
         {
         String* s = String.withCString("\n.version 7.0\n.target sm_52\n.address_size 64\n"
                                        ".visible .entry par_kernel(.param .u64 args, .param .u64 span,"
                                        " .param .u64 buf_0, .param .u64 buf_1, .param .u64 buf_2)\n{\n"
                                        ".reg .b64 %ap, %sp, %px, %pw, %pc, %lo, %hi, %per, %i, %e, %n, %kk, %yx, %jw, %yc, %jc;\n"
                                        ".reg .b64 %y, %x, %k, %ad, %t, %ra, %rb;\n.reg .b32 %u, %v;\n.reg .b16 %h;\n"
-                                       ".reg .f32 %s, %a, %b, %p;\n.reg .pred %q;\n"
+                                       ".reg .f32 %s, %a, %b, %p, %g;\n.reg .b64 %l;\n.reg .pred %q;\n"
                                        "ld.param.u64 %ap, [args];\ncvta.to.global.u64 %ap, %ap;\n"
                                        "ld.param.u64 %sp, [span];\ncvta.to.global.u64 %sp, %sp;\n"
                                        "ld.param.u64 %px, [buf_0];\ncvta.to.global.u64 %px, %px;\n"
@@ -1709,9 +1760,18 @@ class ParMatVecChunk : ParChunk
                         "mad.lo.u64 %i, %t, %per, %lo;\nadd.u64 %e, %i, %per;\nmin.u64 %e, %e, %hi;\n"
                         "ITEM:\nsetp.ge.u64 %q, %i, %e;\n@%q bra END;\n"
                         "div.u64 %y, %i, %n;\nrem.u64 %x, %i, %n;\n"
-                        "mul.lo.u64 %ra, %y, %yx;\nmul.lo.u64 %rb, %x, %jw;\nmov.f32 %s, 0f00000000;\nmov.u64 %k, 0;\n"
-                        "KL:\nsetp.ge.u64 %q, %k, %kk;\n@%q bra KEND;\n"
-                        "add.u64 %t, %ra, %k;\nshl.b64 %t, %t, 2;\nadd.u64 %ad, %px, %t;\nld.global.f32 %a, [%ad];\n"
+                        "mul.lo.u64 %ra, %y, %yx;\nmul.lo.u64 %rb, %x, %jw;\nmov.f32 %s, 0f00000000;\n");
+        // In k order: one chain, k = 0, 1, ... In the lanes order: lane l the
+        // chain over k = l, l + 64, ... below K (its whole 64s, then the
+        // tail's k when it is l's), each lane's sum added to the total in
+        // lane order: skinnyW's lanes and its final order.
+        if (lanes)
+            s.appendCString("mov.u64 %l, 0;\nLL:\nsetp.ge.u64 %q, %l, 64;\n@%q bra KEND;\nmov.f32 %g, 0f00000000;\nmov.u64 %k, %l;\n");
+        else
+            s.appendCString("mov.u64 %k, 0;\n");
+        s.appendCString("KL:\nsetp.ge.u64 %q, %k, %kk;\n@%q bra ");
+        s.appendCString(lanes ? "LEND;\n" : "KEND;\n");
+        s.appendCString("add.u64 %t, %ra, %k;\nshl.b64 %t, %t, 2;\nadd.u64 %ad, %px, %t;\nld.global.f32 %a, [%ad];\n"
                         "add.u64 %t, %rb, %k;\n");
         if (wt == (u32)0)
             s.appendCString("shl.b64 %t, %t, 2;\nadd.u64 %ad, %pw, %t;\nld.global.f32 %b, [%ad];\n");
@@ -1720,8 +1780,12 @@ class ParMatVecChunk : ParChunk
                             "cvt.u32.u16 %u, %h;\nshl.b32 %u, %u, 16;\nmov.b32 %b, %u;\n");
         else
             s.appendCString("shl.b64 %t, %t, 1;\nadd.u64 %ad, %pw, %t;\nld.global.b16 %h, [%ad];\ncvt.f32.f16 %b, %h;\n");
-        s.appendCString("mul.rn.f32 %p, %a, %b;\nadd.rn.f32 %s, %s, %p;\nadd.u64 %k, %k, 1;\nbra KL;\n"
-                        "KEND:\nmul.lo.u64 %t, %y, %yc;\nmad.lo.u64 %t, %x, %jc, %t;\nshl.b64 %t, %t, 2;\n"
+        if (lanes)
+            s.appendCString("mul.rn.f32 %p, %a, %b;\nadd.rn.f32 %g, %g, %p;\nadd.u64 %k, %k, 64;\nbra KL;\n"
+                            "LEND:\nadd.rn.f32 %s, %s, %g;\nadd.u64 %l, %l, 1;\nbra LL;\n");
+        else
+            s.appendCString("mul.rn.f32 %p, %a, %b;\nadd.rn.f32 %s, %s, %p;\nadd.u64 %k, %k, 1;\nbra KL;\n");
+        s.appendCString("KEND:\nmul.lo.u64 %t, %y, %yc;\nmad.lo.u64 %t, %x, %jc, %t;\nshl.b64 %t, %t, 2;\n"
                         "add.u64 %ad, %pc, %t;\nst.global.f32 [%ad], %s;\nadd.u64 %i, %i, 1;\nbra ITEM;\nEND:\nret;\n}\n");
         return s;
         }
