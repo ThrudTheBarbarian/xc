@@ -3062,11 +3062,11 @@ class IRType
     String* text(u32 index)
         {
         String* out = String.withCString("  layout ");
-        out.appendFormat("%ld: size=%ld align=%ld", (i32)index, (i32)_size, (i32)_align);
+        out.appendFormat("%u: size=%u align=%u", index, _size, _align);
         if (_isArray)
             {
             // `array=(TYPE x N)`: the width is size / N.
-            out.appendFormat(" array=(%s x %ld)", _elemType.cString(), (i32)_elemCount);
+            out.appendFormat(" array=(%s x %u)", _elemType.cString(), _elemCount);
             }
         else if (_offs.count() > (u32)0)
             {
@@ -3075,7 +3075,7 @@ class IRType
                 {
                 if (i > (u32)0)
                     out.appendCString(", ");
-                out.appendFormat("(%ld:%s)", (i32)((Number*)_offs.get(i)).asU32(),
+                out.appendFormat("(%u:%s)", ((Number*)_offs.get(i)).asU32(),
                                  ((String*)_types.get(i)).cString());
                 }
             out.appendCString("]");
