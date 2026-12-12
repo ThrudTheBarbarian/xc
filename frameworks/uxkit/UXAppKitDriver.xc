@@ -2496,12 +2496,18 @@ class UXAppKitDriver : Object<UXViewDriver>
                     ux_ak_make_check(handle, i, ax, ay, w, hh, title, flags);
                     gAKCtlPeer[handle * (i32)4096 + i] = t.nodes[i].peer;
                     ux_ak_set_control_autoresize(handle, i, (i32)t.nodes[i].autoresize);
+                    ux_ak_note_control_frame(handle, i, ax, ay, w, hh); // made at this frame
                     }
                 else
                     {
                     if ((i32)t.nodes[i].autoresize == (i32)0)
                         {
                         ux_ak_set_control_frame(handle, i, ax, ay, w, hh);
+                        }
+                    else
+                        {
+                        // code moved it (a relayout; shown again after it was laid out hidden, at no size)
+                        ux_ak_set_control_frame_if_moved(handle, i, ax, ay, w, hh);
                         }
                     ux_ak_set_control_check(handle, i, on);
                     ux_ak_set_label_text(handle, i, t.nodes[i].spec != (pointer)0 ? (u8*)t.nodes[i].spec : (u8*)"");
@@ -2524,12 +2530,17 @@ class UXAppKitDriver : Object<UXViewDriver>
                         ux_ak_make_slider(handle, i, ax, ay, w, hh, sv.nativeMin(), sv.nativeMax(), sv.nativeValue());
                         gAKCtlPeer[handle * (i32)4096 + i] = t.nodes[i].peer;
                         ux_ak_set_control_autoresize(handle, i, (i32)t.nodes[i].autoresize);
+                        ux_ak_note_control_frame(handle, i, ax, ay, w, hh); // made at this frame
                         }
                     else
                         {
                         if ((i32)t.nodes[i].autoresize == (i32)0)
                             {
                             ux_ak_set_control_frame(handle, i, ax, ay, w, hh);
+                            }
+                        else
+                            {
+                            ux_ak_set_control_frame_if_moved(handle, i, ax, ay, w, hh); // code moved it (a relayout)
                             }
                         ux_ak_set_slider_value(handle, i, sv.nativeValue());
                         }

@@ -82,7 +82,8 @@ void main(void)
         "    { \"id\": \"verify\", \"class\": \"UXButton\", \"text\": \"Mark as verified\" },\n"
         "    { \"id\": \"accept\", \"class\": \"UXButton\", \"text\": \"Accept\", \"hidden\": true },\n"
         "    { \"id\": \"forget\", \"class\": \"UXButton\", \"text\": \"Forget contact\" } ] },\n"
-        "  { \"id\": \"close\", \"class\": \"UXButton\", \"text\": \"Done\", \"bottom\": 16, \"right\": 24 } ] } ] }"),
+        "  { \"id\": \"close\", \"class\": \"UXButton\", \"text\": \"Done\", \"bottom\": 16, \"right\": 24 },\n"
+        "  { \"id\": \"neverLegacy\", \"class\": \"UXCheckbox\", \"text\": \"Never legacy\", \"bottom\": 16, \"left\": 24, \"width\": 200 } ] } ] }"),
                  String.withCString("contact.rsc.json")),
        "the form compiles");
     Data* b = UXRscWriter.write(c.doc);
@@ -92,6 +93,10 @@ void main(void)
     app.addWindow(win);
     UXRscInstance* ni = UXRsc.loadDocAs(UXRscReader.read(b.bytes(), (i32)b.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE,
                                         (UXDesignable*)new Owner(), content);
+    // a first refresh hides the checkbox, and the window draws without it
+    named(ni, (u8*)"neverLegacy").setHidden(true);
+    ni.relayout();
+    win.displayAll();
     // as the app does: the title set, then a refresh that sets texts and shown flags and relays out
     UXLabel* name = (UXLabel* ?)(Object*)named(ni, (u8*)"name");
     name.setText((u8*)"Bob");
@@ -100,6 +105,7 @@ void main(void)
     named(ni, (u8*)"scan").setHidden(false);
     named(ni, (u8*)"verify").setHidden(false);
     named(ni, (u8*)"accept").setHidden(true);
+    named(ni, (u8*)"neverLegacy").setHidden(false); // shown again at the second refresh
     ni.relayout();
     win.displayAll();
     // and as its snapshot helper does
@@ -108,9 +114,9 @@ void main(void)
     gDriver.windowInvalidate(win.handle);
     i32 h = win.handle;
     UXImage* img = win.snapshot((UXRect*)0);
-    u8* ids[5];
-    ids[0] = (u8*)"name"; ids[1] = (u8*)"scan"; ids[2] = (u8*)"verify"; ids[3] = (u8*)"forget"; ids[4] = (u8*)"close";
-    for (i32 k = (i32)0; k < (i32)5; k = k + (i32)1)
+    u8* ids[6];
+    ids[0] = (u8*)"name"; ids[1] = (u8*)"scan"; ids[2] = (u8*)"verify"; ids[3] = (u8*)"forget"; ids[4] = (u8*)"close"; ids[5] = (u8*)"neverLegacy";
+    for (i32 k = (i32)0; k < (i32)6; k = k + (i32)1)
         {
         UXView* v = named(ni, ids[k]);
         UXRect f = v.frame();
@@ -147,7 +153,7 @@ void main(void)
         // the bezel's shadow and focus ring): the same x and width, the same centre to a pixel.  Anything
         // else fills its frame exactly.
         bool placed = has != (i32)0 && x == ox && w == (i32)f.w;
-        if ((UXButton* ?)v != (UXButton*)0)
+        if ((UXButton* ?)v != (UXButton*)0 || (UXCheckbox* ?)v != (UXCheckbox*)0)
             {
             i32 dc = (top * (i32)2 + hh) - (oy * (i32)2 + (i32)f.h); // twice the centres' difference
             placed = placed && dc >= (i32)-2 && dc <= (i32)2;
