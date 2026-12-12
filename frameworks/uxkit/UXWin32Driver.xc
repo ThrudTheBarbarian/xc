@@ -2009,6 +2009,73 @@ void w32SourceListStyle(pointer c)
     SendMessageA(c, (u32)W32_TVM_SETIMAGELIST, (pointer)0, himl);
     }
 // WM_NOTIFY for a source-list tree: 1 in handled when it answered (the result is returned).
+// ---- an outline item's context menu (UXOutlineDataSource.menuForItem) --------------------------------
+// A right click on a SysTreeView32: the item under the pointer (TVM_HITTEST), its row, and the outline's
+// menu for it at the pointer in the window's content.
+pointer w32TreeRClick(NMHDR* nh, pointer lp, i32* handled)
+    {
+    handled[0] = (i32)0;
+    if (nh.code != (u32)$FFFFFFFB) // NM_RCLICK
+        {
+        return (pointer)0;
+        }
+    u8 cls[32];
+    if (GetClassNameA(nh.hwndFrom, (pointer)&cls[0], (i32)32) == (i32)0 || !UXIcon.same(&cls[0], (u8*)"SysTreeView32"))
+        {
+        return (pointer)0;
+        }
+    UXOutlineView* o = (UXOutlineView* ?)(Object*)GetWindowLongPtrA(nh.hwndFrom, (i32)GWLP_USERDATA);
+    if (o == (UXOutlineView*)0)
+        {
+        return (pointer)0;
+        }
+    POINT p;
+    GetCursorPos((pointer)&p);
+    ScreenToClient(nh.hwndFrom, (pointer)&p);
+    TVHITTESTINFO hi;
+    hi.ptx = p.x;
+    hi.pty = p.y;
+    hi.flags = (u32)0;
+    hi.hItem = (pointer)0;
+    pointer it = SendMessageA(nh.hwndFrom, (u32)TVM_HITTEST, (pointer)0, (pointer)&hi);
+    if (it == (pointer)0)
+        {
+        return (pointer)0;
+        }
+    TVITEM ti;
+    w32TvitemInit(&ti);
+    ti.mask = (u32)(TVIF_PARAM | TVIF_HANDLE);
+    ti.hItem = it;
+    SendMessageA(nh.hwndFrom, (u32)TVM_GETITEMA, (pointer)0, (pointer)&ti);
+    i32 row = o.rowForItem(ti.lParam);
+    UXRect ab = o.absoluteFrame();
+    if (row >= (i32)0 && o.showRowMenu(row, (i32)ab.x + p.x, (i32)ab.y + p.y))
+        {
+        handled[0] = (i32)1;
+        return (pointer)1; // no default processing
+        }
+    return (pointer)0;
+    }
+// WM_CONTEXTMENU from the keyboard (Shift-F10, the Apps key: the point is -1, -1) on a native table or
+// tree: the selected row's menu.  True when one was shown.
+bool w32KeyContextMenu(pointer ctl, pointer lp)
+    {
+    if ((u64)lp != (u64)$FFFFFFFF && (i64)lp != (i64)-1)
+        {
+        return false;
+        }
+    u8 cls[32];
+    if (ctl == (pointer)0 || GetClassNameA(ctl, (pointer)&cls[0], (i32)32) == (i32)0)
+        {
+        return false;
+        }
+    if (!UXIcon.same(&cls[0], (u8*)"SysListView32") && !UXIcon.same(&cls[0], (u8*)"SysTreeView32"))
+        {
+        return false;
+        }
+    UXTableView* tv = (UXTableView* ?)(Object*)GetWindowLongPtrA(ctl, (i32)GWLP_USERDATA);
+    return tv != (UXTableView*)0 && tv.showMenuForSelection();
+    }
 pointer w32SourceListNotify(NMHDR* nh, pointer lp, i32* handled)
     {
     handled[0] = (i32)0;
@@ -2211,6 +2278,7 @@ pointer w32TableNotify(NMHDR* nh, pointer lp, i32* handled)
         if (tv.nativeRowSecondaryClick(row, (i32)ab.x + *((i32*)&b[44]), (i32)ab.y + *((i32*)&b[48])))
             {
             handled[0] = (i32)1;
+            return (pointer)1; // nonzero: no default processing (no WM_CONTEXTMENU after it)
             }
         return (pointer)0;
         }
@@ -2550,6 +2618,11 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
             return (pointer)0;
             }
         }
+    // The context-menu key or Shift-F10 on a native table or tree: the selected row's menu.
+    if (msg == (u32)$007B && w32KeyContextMenu(wp, lp)) // WM_CONTEXTMENU
+        {
+        return (pointer)0;
+        }
     // The native table's selection changed: mirror the ListView's selected rows into the neutral
     // UXTableView (which fires tableSelectionDidChange), exactly as the AppKit shim does.
     if (msg == (u32)WM_NOTIFY)
@@ -2570,6 +2643,11 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
         if (slHandled != (i32)0)
             {
             return ocResult;
+            }
+        pointer trResult = w32TreeRClick(nh, lp, &slHandled);
+        if (slHandled != (i32)0)
+            {
+            return trResult;
             }
         if (nh.code == (u32)EN_SELCHANGE)
             {
@@ -4051,6 +4129,8 @@ u16 w32Key(u32 vk)
     if (vk == (u32)$23) { return (u16)UX_KEY_END; }
     if (vk == (u32)$21) { return (u16)UX_KEY_PAGEUP; }
     if (vk == (u32)$22) { return (u16)UX_KEY_PAGEDOWN; }
+    if (vk == (u32)$79) { return (u16)UX_KEY_F10; }  // VK_F10: Shift-F10 opens a context menu
+    if (vk == (u32)$5D) { return (u16)UX_KEY_MENU; } // VK_APPS, the context-menu key
     if (vk == (u32)$2E) { return (u16)UX_KEY_DELETE; }
     if (vk == (u32)$08) { return (u16)UX_KEY_BACKSPACE; }
     if (vk == (u32)$1B) { return (u16)UX_KEY_ESCAPE; }

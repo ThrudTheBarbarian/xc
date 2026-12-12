@@ -128,6 +128,8 @@ static int ios_ux_key(long hid, NSString* chars)
         case 0x4D: return 0x4F00; /* end */
         case 0x4B: return 0x4900; /* page up */
         case 0x4E: return 0x5100; /* page down */
+        case 0x43: return 0x4400; /* F10: Shift-F10 opens a context menu */
+        case 0x65: return 0x5D00; /* the application (context-menu) key */
         case 0x2A: return 0x0E08; /* backspace */
         case 0x4C: return 0x537F; /* forward delete */
         case 0x29: return 0x011B; /* escape */
@@ -2320,6 +2322,67 @@ int ux_ios_alert(int icon, const char* lines, const char* buttons, int defBtn)
     return gIosAlertResult;
     }
 
+/* ── a context menu (UXMenu.popUp): an action sheet at the point, waited for as the alert is ───────
+ * n items, titles[i] with flags[i] (1 a separator, which an action sheet does not draw; 2 disabled).
+ * Returns the item picked, or -1 if it was cancelled.  For tests, ux_ios_test_popup_pick makes the next
+ * one answer at once (and records its titles) instead of showing. */
+static int gIosMenuTestPick = -2, gIosMenuDone, gIosMenuPick;
+static char gIosMenuTestTitles[512];
+void ux_ios_test_popup_pick(int i)
+    {
+    gIosMenuTestPick = i;
+    }
+const char* ux_ios_test_popup_titles(void)
+    {
+    return gIosMenuTestTitles;
+    }
+int ux_ios_menu_popup(int handle, const char** titles, const int* flags, int n, int x, int y)
+    {
+    if (n <= 0)
+        return -1;
+    if (gIosMenuTestPick != -2)
+        {
+        int at = 0;
+        gIosMenuTestTitles[0] = 0;
+        for (int i = 0; i < n && at < (int)sizeof(gIosMenuTestTitles) - 2; i++)
+            at += snprintf(gIosMenuTestTitles + at, sizeof(gIosMenuTestTitles) - (size_t)at, "%s%s",
+                           i ? "|" : "", (flags[i] & 1) ? "-" : titles[i]);
+        int p = gIosMenuTestPick;
+        gIosMenuTestPick = -2;
+        return p;
+        }
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:nil message:nil
+                                                        preferredStyle:UIAlertControllerStyleActionSheet];
+    gIosMenuPick = -1;
+    gIosMenuDone = 0;
+    for (int i = 0; i < n; i++)
+        {
+        if (flags[i] & 1)
+            continue;
+        int idx = i;
+        UIAlertAction* act = [UIAlertAction actionWithTitle:[NSString stringWithUTF8String:titles[i] ? titles[i] : ""]
+                                                      style:UIAlertActionStyleDefault
+                                                    handler:^(UIAlertAction* x) {
+                                                      gIosMenuPick = idx;
+                                                      gIosMenuDone = 1;
+                                                      CFRunLoopStop(CFRunLoopGetMain());
+                                                    }];
+        act.enabled = (flags[i] & 2) ? NO : YES;
+        [a addAction:act];
+        }
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction* x) {
+         gIosMenuDone = 1;
+         CFRunLoopStop(CFRunLoopGetMain());
+       }]];
+    UIView* at = (handle > 0 && handle < UXIOS_MAXW && gWin[handle]) ? gWin[handle] : gWindow.rootViewController.view;
+    a.popoverPresentationController.sourceView = at; /* a popover from the point on a larger screen */
+    a.popoverPresentationController.sourceRect = CGRectMake(x, y, 1, 1);
+    [gWindow.rootViewController presentViewController:a animated:NO completion:nil];
+    while (!gIosMenuDone)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+    return gIosMenuPick;
+    }
+
 // ── GL: OpenGL ES 3, rendered offscreen, painted in the window's own 2-D pass ────────────────
 // The one-surface model AppKit, Win32 and Android use.  Each GL view gets an EAGLContext (ES 3) and
 // a framebuffer object at the view's PIXEL size (its points times the screen scale) with depth and
@@ -3136,12 +3199,40 @@ void ux_ios_set_table_swipe_hooks(void* count, void* title, void* color, void* s
     gSwStyle = (swipe_int_fn)style;
     gSwChose = (swipe_chose_fn)chose;
     }
+/* A row's context menu (UXTableView.showRowMenu): a long press on a row asks the toolkit for the row's
+   menu at the press, in the window's terms; VoiceOver's "Show menu" action on a cell asks for that row's.
+   The toolkit shows it (ux_ios_menu_popup). */
+typedef int (*tbl_menu_fn)(void* peer, int row, int x, int y);
+static tbl_menu_fn gTblMenu;
+void ux_ios_set_table_menu_hook(void* fn)
+    {
+    gTblMenu = (tbl_menu_fn)fn;
+    }
 @interface UXTableHost : NSObject <UITableViewDataSource, UITableViewDelegate>
 @property(nonatomic) void* peer;
+@property(nonatomic) int handle;
 @property(nonatomic) BOOL outline;
 @property(nonatomic, weak) UITableView* table;
 @end
 @implementation UXTableHost
+/* Row r's menu at point p of the table. */
+- (BOOL)menuForRow:(int)r at:(CGPoint)p
+    {
+    UIView* win = (self.handle > 0 && self.handle < UXIOS_MAXW) ? gWin[self.handle] : nil;
+    if (!gTblMenu || !win || r < 0 || !self.table)
+        return NO;
+    CGPoint w = [self.table convertPoint:p toView:win];
+    return gTblMenu(self.peer, r, (int)w.x, (int)w.y) ? YES : NO;
+    }
+- (void)menuPress:(UILongPressGestureRecognizer*)g
+    {
+    if (g.state != UIGestureRecognizerStateBegan)
+        return;
+    CGPoint p = [g locationInView:self.table];
+    NSIndexPath* ip = [self.table indexPathForRowAtPoint:p];
+    if (ip)
+        [self menuForRow:(int)ip.row at:p];
+    }
 - (NSInteger)tableView:(UITableView*)tv numberOfRowsInSection:(NSInteger)section
     {
     return gTblRows ? gTblRows(self.peer) : 0;
@@ -3254,6 +3345,20 @@ void ux_ios_set_table_swipe_hooks(void* count, void* title, void* color, void* s
         const char* t = gTblCell ? gTblCell(self.peer, (int)ip.row, c) : "";
         l.text = [NSString stringWithUTF8String:t ? t : ""];
         x += w;
+        }
+    /* VoiceOver's "Show menu" (an action on the cell): the row's context menu, at the cell's start */
+    if (gTblMenu)
+        {
+        __weak UXTableHost* weakSelf = self;
+        int row = (int)ip.row;
+        __weak UITableView* wtv = tv;
+        UIAccessibilityCustomAction* act = [[UIAccessibilityCustomAction alloc]
+            initWithName:@"Show menu"
+           actionHandler:^BOOL(UIAccessibilityCustomAction* a) {
+             CGRect r = [wtv rectForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+             return [weakSelf menuForRow:row at:CGPointMake(CGRectGetMinX(r) + 16, CGRectGetMidY(r))];
+           }];
+        cell.accessibilityCustomActions = @[ act ];
         }
     return cell;
     }
@@ -3373,8 +3478,11 @@ void ux_ios_make_table(int handle, int node, int x, int y, int w, int h, void* p
     UITableView* tv = [[UITableView alloc] initWithFrame:CGRectMake(x, y, w, h) style:UITableViewStylePlain];
     UXTableHost* host = [UXTableHost new];
     host.peer = peer;
+    host.handle = handle;
     host.outline = outline != 0;
     host.table = tv;
+    UILongPressGestureRecognizer* lp = [[UILongPressGestureRecognizer alloc] initWithTarget:host action:@selector(menuPress:)];
+    [tv addGestureRecognizer:lp]; /* a row's context menu */
     if (!gTblHosts)
         gTblHosts = [NSMutableArray new];
     [gTblHosts addObject:host];
@@ -3385,6 +3493,28 @@ void ux_ios_make_table(int handle, int node, int x, int y, int w, int h, void* p
     tv.tableHeaderView = tblHeader(peer, w);
     [gWin[handle] addSubview:tv];
     gCtl[handle][node] = tv;
+    }
+/* For tests: a long press on row `row` of the native table at node (its middle), as the recognizer
+   reports one; and VoiceOver's "Show menu" on that row's cell.  1 if the toolkit showed a menu. */
+int ux_ios_test_table_long_press(int handle, int node, int row)
+    {
+    UITableView* tv = (UITableView*)gCtl[handle][node];
+    if (![tv isKindOfClass:UITableView.class])
+        return 0;
+    UXTableHost* host = (UXTableHost*)tv.delegate;
+    [tv layoutIfNeeded];
+    CGRect r = [tv rectForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+    return [host menuForRow:row at:CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r))] ? 1 : 0;
+    }
+int ux_ios_test_table_show_menu(int handle, int node, int row)
+    {
+    UITableView* tv = (UITableView*)gCtl[handle][node];
+    if (![tv isKindOfClass:UITableView.class])
+        return 0;
+    [tv layoutIfNeeded];
+    UITableViewCell* c = [tv.dataSource tableView:tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+    UIAccessibilityCustomAction* act = c.accessibilityCustomActions.firstObject;
+    return (act && [act.name isEqualToString:@"Show menu"] && act.actionHandler(act)) ? 1 : 0;
     }
 /* For tests: whether the native table lets several rows be selected (-1: none there). */
 int ux_ios_test_table_multi(int handle, int node)

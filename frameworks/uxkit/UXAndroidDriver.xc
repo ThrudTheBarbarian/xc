@@ -78,6 +78,8 @@ void ux_and_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer gr
 void ux_and_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
 void ux_and_set_table_refresh_hook(pointer fn);
 void ux_and_set_table_swipe_hooks(pointer count, pointer title, pointer color, pointer style, pointer chose);
+void ux_and_set_table_menu_hooks(pointer menu, pointer key, pointer pick);
+void ux_and_menu_popup(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y);
 void ux_and_set_sheet_hook(pointer fn);
 void ux_and_set_notify_hooks(pointer answer, pointer opened);
 i32 ux_and_notify_permission(void);
@@ -295,6 +297,26 @@ void uxAndShellStart(void)
 // action — the mac/iOS xgValueChanged pattern, Android edition (a CheckBox
 // click reports its new state here rather than through the fire path).
 // Table-data trampolines for the native table: the shim calls these with the peer UXTableView.
+// A long press on a native table's row (at x, y in the window), and Shift-F10 / the menu key on it: the
+// row's (the selected row's) context menu.  The pick of a menu shown comes back through xgAndContextPick.
+i32 xgAndTableMenu(pointer t, i32 row, i32 x, i32 y)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 && tv.pressRowMenu(row, x, y) ? (i32)1 : (i32)0;
+    }
+i32 xgAndTableMenuKey(pointer t)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 && tv.showMenuForSelection() ? (i32)1 : (i32)0;
+    }
+void xgAndContextPick(i32 pick)
+    {
+    uxMenuPicked(pick);
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.displayIfNeeded();
+        }
+    }
 i32 xgAndTableRows(pointer tbl)
     {
     return ((UXTableView* ?)(Object*)tbl).nativeRowCount();
@@ -852,6 +874,7 @@ class UXAndroidDriver : Object<UXViewDriver>
             ux_and_set_table_refresh_hook((pointer)&xgAndTableRefresh);
             ux_and_set_table_swipe_hooks((pointer)&xgAndSwipeCount, (pointer)&xgAndSwipeTitle, (pointer)&xgAndSwipeColor,
                                          (pointer)&xgAndSwipeStyle, (pointer)&xgAndSwipeChose);
+            ux_and_set_table_menu_hooks((pointer)&xgAndTableMenu, (pointer)&xgAndTableMenuKey, (pointer)&xgAndContextPick);
             ux_and_set_sheet_hook((pointer)&xgAndSheet);
             ux_and_set_notify_hooks((pointer)&ux_notify_permission, (pointer)&ux_notify_opened);
             ux_and_set_camera_hook((pointer)&xgAndCameraEvent);
@@ -2398,6 +2421,11 @@ class UXAndroidDriver : Object<UXViewDriver>
     // Modal for real: AlertDialog behind a nested Looper.loop() in the shim —
     // a listener records the pick and unwinds the nested loop with a marker
     // exception (the classic Android sync-dialog shape).  Negative = cancel.
+    // A context menu (UXMenu.popUp): a PopupMenu at the point; the pick comes later (xgAndContextPick).
+    void menuPopUpAsync(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y)
+        {
+        ux_and_menu_popup(handle, titles, flags, n, x, y);
+        }
     i32 alertRun(i32 icon, u8* lines, u8* buttons, i32 defaultBtn)
         {
         return ux_and_alert(icon, lines, buttons, defaultBtn);

@@ -55,7 +55,7 @@ return. There is no separate call for the root, because `0` means the root.
 
 ## Topics
 
-[numberOfChildren](#numberofchildren) · [childOfItem](#childofitem) · [isExpandable](#isexpandable) · [valueForItem](#valueforitem) · [badgeForItem](#badgeforitem) · [isGroupItem](#isgroupitem) · [iconForItem](#iconforitem) · [heightOfItem, viewForItem, attributedValueForItem](#heightofitem-viewforitem-attributedvalueforitem)
+[numberOfChildren](#numberofchildren) · [childOfItem](#childofitem) · [isExpandable](#isexpandable) · [valueForItem](#valueforitem) · [badgeForItem](#badgeforitem) · [isGroupItem](#isgroupitem) · [iconForItem](#iconforitem) · [heightOfItem, viewForItem, attributedValueForItem](#heightofitem-viewforitem-attributedvalueforitem) · [menuForItem](#menuforitem)
 
 ### numberOfChildren
 
@@ -153,6 +153,18 @@ with a view or styled text is a native cell the toolkit draws into, and items
 take their own heights, including the rows the user reveals by opening an item.
 The tree view on Windows draws such cells over their labels too, but it has one
 item height, so items of their own heights all take the tallest.
+
+### menuForItem
+
+```c
+optional UXMenu* menuForItem(UXOutlineView* o, Object* item)
+```
+
+An item's context menu, or 0 for none, as a table's
+[`menuForRow`](/compiler/api/uxkit/uxtabledatasource/#menuforrow): shown on a
+secondary click (a long press on iOS and Android) with the item selected
+first, or for the selected item from the keyboard, on every platform the same
+way.
 
 ## See also
 

@@ -965,6 +965,44 @@ class UXWebDriver : Object<UXViewDriver>
         ux_popup_open(gWebMenuBuf, gWebMenuLen);
         return (i32)-1;
         }
+    // A context menu (UXMenu.popUp) on the page's list at (x, y): as the popup's, with separators and
+    // disabled items; the pick comes back as ring type 10 with this menu's token, to uxMenuPicked.
+    i32 gWebCtxToken;
+    void menuPopUpAsync(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y)
+        {
+        u8** tt = (u8**)titles;
+        i32* ff = (i32*)flags;
+        gWebPopupToken = gWebPopupToken + (i32)1;
+        gWebCtxToken = gWebPopupToken;
+        gWebPopup = (UXPopUpButton*)0;
+        gWebMenuLen = (i32)0;
+        self.menuPutRaw((u8*)"{\"token\":");
+        self.menuPutRaw(UXStr.fromInt(gWebCtxToken));
+        self.menuPutRaw((u8*)",\"x\":");
+        self.menuPutRaw(UXStr.fromInt(x));
+        self.menuPutRaw((u8*)",\"y\":");
+        self.menuPutRaw(UXStr.fromInt(y));
+        self.menuPutRaw((u8*)",\"w\":160,\"selected\":-1,\"menu\":true,\"flags\":[");
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            if (i > (i32)0)
+                {
+                self.menuPutRaw((u8*)",");
+                }
+            self.menuPutRaw(UXStr.fromInt(ff[i]));
+            }
+        self.menuPutRaw((u8*)"],\"items\":[");
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            if (i > (i32)0)
+                {
+                self.menuPutRaw((u8*)",");
+                }
+            self.menuPutStr((ff[i] & (i32)1) != (i32)0 || tt[i] == (u8*)0 ? (u8*)"" : tt[i]);
+            }
+        self.menuPutRaw((u8*)"]}");
+        ux_popup_open(gWebMenuBuf, gWebMenuLen);
+        }
     // The curated web-safe set (§2): what drawTextFont is later handed verbatim.
     i32 fontFamilyCount(void)
         {
@@ -2204,7 +2242,12 @@ class UXWebDriver : Object<UXViewDriver>
         else if (t == (i32)10)
             {
             // a pick from the page's popup list: a = its token, b = the item
-            if (r[1] == gWebPopupToken && gWebPopup != (UXPopUpButton*)0 && r[2] >= (i32)0)
+            if (r[1] == gWebCtxToken && gWebCtxToken != (i32)0)
+                {
+                gWebCtxToken = (i32)0;
+                uxMenuPicked(r[2]); // a context menu's (UXMenu.popUp)
+                }
+            else if (r[1] == gWebPopupToken && gWebPopup != (UXPopUpButton*)0 && r[2] >= (i32)0)
                 {
                 UXPopUpButton* p = gWebPopup;
                 gWebPopup = (UXPopUpButton*)0;

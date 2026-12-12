@@ -48,6 +48,9 @@ protocol UXOutlineDataSource
     optional i16 heightOfItem(UXOutlineView * o, Object * item);
     optional UXView* viewForItem(UXOutlineView * o, Object * item, i32 col, UXView * reuse);
     optional AttributedString* attributedValueForItem(UXOutlineView * o, Object * item, i32 col);
+    // An item's context menu, as a table's menuForRow: on a secondary click (a long press), or from the
+    // keyboard for the selected item.  0 for none.
+    optional UXMenu* menuForItem(UXOutlineView * o, Object * item);
     }
 
 #define UX_INDENT 12 // px per level
@@ -257,6 +260,21 @@ class UXOutlineNode : Object
             self.setRowHeight((i16)UX_SL_ROW);
             }
         self.loadIfShown();
+        }
+    // A row's context menu: its item's (menuForItem).
+    UXMenu* rowMenu(i32 r)
+        {
+        UXOutlineNode* n = self.nodeAt(r);
+        if (n == (UXOutlineNode*)0 || outlineSource == (UXOutlineDataSource*)0)
+            {
+            return (UXMenu*)0;
+            }
+        callback f UXMenu*(UXOutlineView * o, Object * item) = &outlineSource.menuForItem;
+        if (!f)
+            {
+            return (UXMenu*)0;
+            }
+        return f(self, n.item);
         }
     u8* rowBadge(i32 r)
         {

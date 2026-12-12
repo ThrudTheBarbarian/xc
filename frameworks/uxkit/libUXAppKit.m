@@ -179,6 +179,8 @@ static int ak_key_code(NSEvent* ev)
         case NSEndFunctionKey: return 0x4F00;
         case NSPageUpFunctionKey: return 0x4900;
         case NSPageDownFunctionKey: return 0x5100;
+        case NSF10FunctionKey: return 0x4400;      /* F10: Shift-F10 opens a context menu */
+        case NSMenuFunctionKey: return 0x5D00;     /* the context-menu key, where a keyboard has one */
         case NSDeleteFunctionKey: return 0x537F;   /* forward delete */
         case 0x7F: return 0x0E08;                  /* the delete key above return: backspace */
         case 0x1B: return 0x011B;                  /* escape */
@@ -5132,6 +5134,73 @@ int ux_ak_test_table_alternating(int handle, int node)
     id tv = [(NSScrollView*)g_ctl[handle][node] documentView];
     return [tv isKindOfClass:[NSTableView class]] ? ([(NSTableView*)tv usesAlternatingRowBackgroundColors] ? 1 : 0) : -1;
     }
+/* A row's context menu: a secondary (or Control-) click on a row asks the toolkit for the row's menu at
+   the click, in the window content's terms; Shift-F10, the menu key and the accessibility "show menu"
+   action ask for the selected row's.  The toolkit shows the menu itself (ux_ak_menu_popup). */
+typedef int (*ux_tbl_menu_fn)(void* peer, int row, int x, int y);
+typedef int (*ux_tbl_menukey_fn)(void* peer);
+static ux_tbl_menu_fn g_tbl_menu = 0;
+static ux_tbl_menukey_fn g_tbl_menukey = 0;
+void ux_ak_set_table_menu_hooks(void* menu, void* key)
+    {
+    g_tbl_menu = (ux_tbl_menu_fn)menu;
+    g_tbl_menukey = (ux_tbl_menukey_fn)key;
+    }
+@protocol UXPeerSource
+- (void*)peer;
+@end
+static void* ak_table_peer(NSTableView* tv)
+    {
+    id s = [tv dataSource];
+    return [s respondsToSelector:@selector(peer)] ? [(id<UXPeerSource>)s peer] : NULL;
+    }
+static BOOL g_tblMenuTaken = NO; /* for tests: whether the last secondary click showed the toolkit's menu */
+static BOOL ak_table_menu_at(NSTableView* tv, NSPoint inWindow)
+    {
+    g_tblMenuTaken = NO;
+    void* peer = ak_table_peer(tv);
+    int handle = ak_handle_of_window([tv window]);
+    if (!peer || !g_tbl_menu || handle <= 0 || handle >= UX_MAXW || !g_view[handle])
+        return NO;
+    NSInteger row = [tv rowAtPoint:[tv convertPoint:inWindow fromView:nil]];
+    if (row < 0)
+        return NO;
+    NSPoint c = [g_view[handle] convertPoint:inWindow fromView:nil];
+    g_tblMenuTaken = g_tbl_menu(peer, (int)row, (int)c.x, (int)c.y) ? YES : NO;
+    return g_tblMenuTaken;
+    }
+static BOOL ak_table_menu_key(NSTableView* tv, NSEvent* e)
+    {
+    NSString* ch = [e charactersIgnoringModifiers];
+    unichar c = [ch length] > 0 ? [ch characterAtIndex:0] : 0;
+    BOOL shift = ([e modifierFlags] & NSEventModifierFlagShift) != 0;
+    if (!((c == NSF10FunctionKey && shift) || c == NSMenuFunctionKey))
+        return NO;
+    void* peer = ak_table_peer(tv);
+    return (peer && g_tbl_menukey && g_tbl_menukey(peer)) ? YES : NO;
+    }
+/* The native table: an NSTableView whose rows have the toolkit's context menus. */
+@interface UXNativeTable : NSTableView
+@end
+@implementation UXNativeTable
+- (NSMenu*)menuForEvent:(NSEvent*)e
+    {
+    if (ak_table_menu_at(self, [e locationInWindow]))
+        return nil;
+    return [super menuForEvent:e];
+    }
+- (void)keyDown:(NSEvent*)e
+    {
+    if (ak_table_menu_key(self, e))
+        return;
+    [super keyDown:e];
+    }
+- (BOOL)accessibilityPerformShowMenu
+    {
+    void* peer = ak_table_peer(self);
+    return (peer && g_tbl_menukey && g_tbl_menukey(peer)) ? YES : NO;
+    }
+@end
 void ux_ak_make_table(int handle, int node, int x, int y, int w, int h, void* peer)
     {
     NSView* content = g_view[handle];
@@ -5140,7 +5209,7 @@ void ux_ak_make_table(int handle, int node, int x, int y, int w, int h, void* pe
     NSScrollView* sv = [[NSScrollView alloc] initWithFrame:NSMakeRect(x, y, w, h)];
     [sv setHasVerticalScroller:YES];
     [sv setBorderType:NSBezelBorder];
-    NSTableView* tv = [[NSTableView alloc] initWithFrame:[[sv contentView] bounds]];
+    NSTableView* tv = [[UXNativeTable alloc] initWithFrame:[[sv contentView] bounds]];
     [tv setUsesAlternatingRowBackgroundColors:YES];
     [tv setColumnAutoresizingStyle:NSTableViewUniformColumnAutoresizingStyle];
     [tv setAllowsMultipleSelection:((peer && g_tbl_multi && g_tbl_multi(peer)) ? YES : NO)];
@@ -5293,6 +5362,23 @@ void ux_ak_set_outline_hooks(void* children, void* child, void* expandable, void
 @interface UXNativeOutline : NSOutlineView
 @end
 @implementation UXNativeOutline
+- (NSMenu*)menuForEvent:(NSEvent*)e
+    {
+    if (ak_table_menu_at(self, [e locationInWindow]))
+        return nil;
+    return [super menuForEvent:e];
+    }
+- (void)keyDown:(NSEvent*)e
+    {
+    if (ak_table_menu_key(self, e))
+        return;
+    [super keyDown:e];
+    }
+- (BOOL)accessibilityPerformShowMenu
+    {
+    void* peer = ak_table_peer(self);
+    return (peer && g_tbl_menukey && g_tbl_menukey(peer)) ? YES : NO;
+    }
 - (void)rightMouseDown:(NSEvent*)e
     {
     NSPoint p = [self convertPoint:[e locationInWindow] fromView:nil];
@@ -6687,6 +6773,48 @@ static char g_menuTestTitles[512];
 void ux_ak_test_menu_pick(int i)
     {
     g_menuTestPick = i;
+    }
+/* For tests: the table (or outline) at node, as the scroll view's document. */
+static NSTableView* ak_test_table(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || ![g_ctl[handle][node] isKindOfClass:[NSScrollView class]])
+        return nil;
+    id tv = [(NSScrollView*)g_ctl[handle][node] documentView];
+    return [tv isKindOfClass:[NSTableView class]] ? (NSTableView*)tv : nil;
+    }
+/* For tests: a secondary click on row `row` of the native table at node, as AppKit asks for its menu; 1 if
+   the toolkit took it. */
+int ux_ak_test_table_menu_click(int handle, int node, int row)
+    {
+    NSTableView* tv = ak_test_table(handle, node);
+    if (!tv || row < 0 || row >= [tv numberOfRows])
+        return 0;
+    [tv layoutSubtreeIfNeeded];
+    NSRect r = [tv rectOfRow:row];
+    NSPoint inWin = [tv convertPoint:NSMakePoint(NSMidX(r), NSMidY(r)) toView:nil];
+    NSEvent* e = [NSEvent mouseEventWithType:NSEventTypeRightMouseDown location:inWin modifierFlags:0 timestamp:0
+                                windowNumber:[[tv window] windowNumber] context:nil eventNumber:0 clickCount:1 pressure:1];
+    [tv menuForEvent:e];
+    return g_tblMenuTaken ? 1 : 0;
+    }
+/* For tests: a key at the native table at node (keyCode, the character, NSEvent modifier flags). */
+void ux_ak_test_table_key(int handle, int node, int keyCode, int ch, int shift)
+    {
+    NSTableView* tv = ak_test_table(handle, node);
+    if (!tv)
+        return;
+    unichar u = (unichar)ch;
+    NSString* s = [NSString stringWithCharacters:&u length:1];
+    NSEvent* e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:(shift ? NSEventModifierFlagShift : 0)
+                                 timestamp:0 windowNumber:[[tv window] windowNumber] context:nil characters:s
+                charactersIgnoringModifiers:s isARepeat:NO keyCode:(unsigned short)keyCode];
+    [tv keyDown:e];
+    }
+/* For tests: the accessibility "show menu" action on the native table at node. */
+int ux_ak_test_table_show_menu(int handle, int node)
+    {
+    NSTableView* tv = ak_test_table(handle, node);
+    return tv && [tv accessibilityPerformShowMenu] ? 1 : 0;
     }
 const char* ux_ak_test_menu_titles(void)
     {

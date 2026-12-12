@@ -223,14 +223,20 @@ class UXMenuItem : Object
         }
 
     // Show the menu at point (x, y) of window `window`'s content, as a context menu, and fire the
-    // item picked.  Returns false if nothing was picked, or the backend has no pop-up menus.
+    // item picked.  Returns false if nothing was picked, or the backend has no pop-up menus.  Where the
+    // platform cannot wait for the pick (iOS, Android, the web) the menu is shown, true is returned, and
+    // the item fires when it is picked.
     bool popUp(i32 window, i32 x, i32 y)
         {
         callback f i32(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y) = &gDriver.menuPopUp;
         i32 n = (i32)items.count();
-        if (!f || n == (i32)0)
+        if (n == (i32)0)
             {
             return false;
+            }
+        if (!f)
+            {
+            return self.popUpLater(window, x, y);
             }
         pointer tbuf = malloc((u32)n * (u32)sizeof(pointer)); // char*[]: pointer-width
         u8** titles = (u8**)tbuf;
@@ -254,6 +260,53 @@ class UXMenuItem : Object
             }
         chosen.fire();
         return true;
+        }
+    // The menu shown where the pick comes later (menuPopUpAsync); it waits in gUXMenuShown until then.
+    bool popUpLater(i32 window, i32 x, i32 y)
+        {
+        callback g void(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y) = &gDriver.menuPopUpAsync;
+        i32 n = (i32)items.count();
+        if (!g || n == (i32)0)
+            {
+            return false;
+            }
+        pointer tbuf = malloc((u32)n * (u32)sizeof(pointer));
+        u8** titles = (u8**)tbuf;
+        i32* flags = new i32[(u32)n];
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            UXMenuItem* it = (UXMenuItem* ?)items.get((u32)i);
+            titles[i] = it.title;
+            flags[i] = (it.isSeparator ? (i32)1 : (i32)0) | (it.enabled ? (i32)0 : (i32)2);
+            }
+        gUXMenuShown = self;
+        g(window, tbuf, (pointer)flags, n, x, y);
+        free(tbuf);
+        return true;
+        }
+    // The pick of the menu shown last with popUpLater: fire it (-1: dismissed).
+    void picked(i32 pick)
+        {
+        if (pick < (i32)0 || pick >= (i32)items.count())
+            {
+            return;
+            }
+        UXMenuItem* chosen = (UXMenuItem* ?)items.get((u32)pick);
+        if (!chosen.isSeparator && chosen.enabled)
+            {
+            chosen.fire();
+            }
+        }
+    }
+// The menu a driver is showing for a pick that comes later (UXMenu.popUpLater), and the driver's way back.
+UXMenu* gUXMenuShown;
+void uxMenuPicked(i32 pick)
+    {
+    UXMenu* m = gUXMenuShown;
+    gUXMenuShown = (UXMenu*)0;
+    if (m != (UXMenu*)0)
+        {
+        m.picked(pick);
         }
     }
 

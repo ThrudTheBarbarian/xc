@@ -64,6 +64,10 @@ protocol UXTableDataSource
     // swipes left, as Mail's Archive and Delete) or the leading one (Mark as Read).  0 or empty for
     // none.  The table calls setOnSwipeAction's callback with the action's tag when one is chosen.
     optional Array<UXSwipeAction>* swipeActionsForRow(UXTableView * t, i32 row, bool leading);
+    // A row's context menu: shown at the pointer on a secondary click (a long press on iOS and Android),
+    // or for the selected row from the keyboard (the menu key, Shift-F10).  0 for none.  Without it, a
+    // row with swipe actions shows those as the menu.
+    optional UXMenu* menuForRow(UXTableView * t, i32 row);
     }
 
 // One of a row's swipe actions: its title, its colour (0xRRGGBB), a tag for the app, and whether it
@@ -283,13 +287,18 @@ bool gUXCellRowEmphasized;
             }
         table.beginDragSelect();
         }
-    // The secondary button drags a row too, where the row can be dragged out.
+    // The secondary button drags a row too, where the row can be dragged out; else it shows the row's
+    // context menu.
     void rightMouseDown(UXEvent* e)
         {
         if (table != (UXTableView*)0 && table.rowDragText(row) != (u8*)0)
             {
             table.selectRow(row);
             table.trackRowDrag(row, (i32)e.x, (i32)e.y);
+            return;
+            }
+        if (table != (UXTableView*)0 && table.showRowMenu(row, (i32)e.x, (i32)e.y))
+            {
             return;
             }
         super.rightMouseDown(e);
@@ -411,6 +420,8 @@ bool gUXCellRowEmphasized;
     i16 rowHeight;
     bool rowHeightSet; // the app chose it (setRowHeight): a native table takes it too
     i32 selectedRow;     // the anchor row: -1 = none, else the last row clicked (shift extends from it)
+    i32 lastMenuRow;     // the row whose context menu was shown last (-1 none): for an item's action
+    Array<UXSwipeAction>* swipeHeld; // the swipe actions swipeActionAt read last (their titles live on)
     bool allowsMultiple; // off: one row at a time; on: ctrl toggles, shift extends a range
     bool dragsRows;      // a row can be dragged out, onto a window of the app (UXApplication.setItemDropHandler)
     i32 nrows;
@@ -452,6 +463,7 @@ bool gUXCellRowEmphasized;
         allowsMultiple = false;
         dragsRows = false;
         nrows = (i32)0;
+        lastMenuRow = (i32)-1;
         rowTops = (i32*)0;
         rowTopsCap = (i32)0;
         onRefresh = (callback void(UXTableView * sender))0;
@@ -748,9 +760,13 @@ bool gUXCellRowEmphasized;
         callback f Array<UXSwipeAction>*(UXTableView * t, i32 r, bool l) = &dataSource.swipeActionsForRow;
         return f ? f(self, row, leading) : (Array<UXSwipeAction>*)0;
         }
+    // The k-th of a row's swipe actions.  The array the data source made is kept until the next call, so
+    // a title handed to the driver (nativeSwipeTitle) lives while the driver copies it: the action owns
+    // its title's copy and frees it with itself.
     UXSwipeAction* swipeActionAt(i32 row, bool leading, i32 k)
         {
         Array<UXSwipeAction>* a = self.swipeActions(row, leading);
+        swipeHeld = a;
         if (a == (Array<UXSwipeAction>*)0 || k < (i32)0 || k >= (i32)a.count())
             {
             return (UXSwipeAction*)0;
@@ -793,10 +809,102 @@ bool gUXCellRowEmphasized;
         {
         self.chooseSwipeAction(row, leading != (i32)0, k);
         }
-    // A secondary click on a row of a native table that has no swipe (Windows, Linux): the row's actions
-    // as a context menu at (x, y) in the window's content, the leading edge's first; true when one was
-    // chosen.  The driver calls it from the table's own right click.
+    // ---- context menus ---------------------------------------------------------------------------------
+    // The row's context menu, from the data source (menuForRow); 0 for none.  An outline asks its own.
+    UXMenu* rowMenu(i32 row)
+        {
+        if (dataSource == (UXTableDataSource*)0 || row < (i32)0 || row >= nrows)
+            {
+            return (UXMenu*)0;
+            }
+        callback f UXMenu*(UXTableView * t, i32 row) = &dataSource.menuForRow;
+        if (!f)
+            {
+            return (UXMenu*)0;
+            }
+        return f(self, row);
+        }
+    // Show row r's context menu at (x, y) in the window's content, as a secondary click (or a long press)
+    // does: the row is selected first unless it is in the selection already, so the menu acts on what it
+    // shows.  The row's menu (menuForRow), else its swipe actions as the menu.  True when the table had a
+    // menu for the row (whether or not an item was picked).
+    bool showRowMenu(i32 r, i32 x, i32 y)
+        {
+        return self.showRowMenuOr(r, x, y, true);
+        }
+    // A long press on a row where the platform swipes (iOS, Android): the row's own menu only, so a row
+    // with swipe actions and no menu keeps the long press for the platform (and its swipe).
+    bool pressRowMenu(i32 r, i32 x, i32 y)
+        {
+        return self.showRowMenuOr(r, x, y, false);
+        }
+    bool showRowMenuOr(i32 r, i32 x, i32 y, bool swipeAsMenu)
+        {
+        if (r < (i32)0 || r >= nrows || owner == (UXViewTree*)0)
+            {
+            return false;
+            }
+        UXMenu* m = self.rowMenu(r);
+        bool swipe = swipeAsMenu && m == (UXMenu*)0 && self.hasSwipeActions(r);
+        if (m == (UXMenu*)0 && !swipe)
+            {
+            return false;
+            }
+        if (!self.isRowSelected(r))
+            {
+            self.selectRow(r);
+            }
+        lastMenuRow = r;
+        if (m == (UXMenu*)0)
+            {
+            self.swipeActionsMenu(r, x, y);
+            return true;
+            }
+        m.popUp(owner.winHandle, x, y);
+        return true;
+        }
+    // The selected row's context menu, from the keyboard (the menu key, Shift-F10) or an accessibility
+    // "show menu" action: shown at the row's start.  False with no row selected or no menu for it.
+    bool showMenuForSelection(void)
+        {
+        i32 r = selectedRow >= (i32)0 && self.isRowSelected(selectedRow) ? selectedRow : self.selection();
+        if (r < (i32)0)
+            {
+            return false;
+            }
+        UXRect ab = self.absoluteFrame();
+        i32 scrolled = scroll != (UXScrollView*)0 ? scroll.scrollPx() : (i32)0;
+        i32 top = (showsHeader ? (i32)headerH : (i32)0) + self.rowTop(r) - scrolled;
+        return self.showRowMenu(r, (i32)ab.x + (i32)8, (i32)ab.y + top + self.rowHeightAt(r) / (i32)2);
+        }
+    // The menu key or Shift-F10 on the table: the selected row's context menu.
+    static bool isMenuKey(UXEvent* e)
+        {
+        return e.key == (u16)UX_KEY_MENU || (e.key == (u16)UX_KEY_F10 && ((u16)e.modifiers & (u16)UX_MOD_SHIFT) != (u16)0);
+        }
+    void keyDown(UXEvent* e)
+        {
+        if (UXTableView.isMenuKey(e) && self.showMenuForSelection())
+            {
+            return;
+            }
+        super.keyDown(e);
+        }
+    bool hasSwipeActions(i32 row)
+        {
+        Array<UXSwipeAction>* lead = self.swipeActions(row, true);
+        Array<UXSwipeAction>* trail = self.swipeActions(row, false);
+        return (lead != (Array<UXSwipeAction>*)0 && lead.count() > (u16)0) || (trail != (Array<UXSwipeAction>*)0 && trail.count() > (u16)0);
+        }
+    // A secondary click on a row of a native table: its context menu (showRowMenu).  The driver calls it
+    // from the table's own right click (or long press) with (x, y) in the window's content.
     bool nativeRowSecondaryClick(i32 row, i32 x, i32 y)
+        {
+        return self.showRowMenu(row, x, y);
+        }
+    // The row's swipe actions as a context menu at (x, y), the leading edge's first (the backends that
+    // have no swipe: Windows, Linux, macOS); true when one was chosen.
+    bool swipeActionsMenu(i32 row, i32 x, i32 y)
         {
         Array<UXSwipeAction>* lead = self.swipeActions(row, true);
         Array<UXSwipeAction>* trail = self.swipeActions(row, false);

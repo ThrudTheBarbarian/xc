@@ -44,7 +44,7 @@ class Library : Object <UXTableDataSource>
 
 ## Topics
 
-[numberOfRows](#numberofrows) · [valueForCell](#valueforcell) · [heightOfRow](#heightofrow) · [viewForCell](#viewforcell) · [attributedValueForCell](#attributedvalueforcell) · [swipeActionsForRow](#swipeactionsforrow)
+[numberOfRows](#numberofrows) · [valueForCell](#valueforcell) · [heightOfRow](#heightofrow) · [viewForCell](#viewforcell) · [attributedValueForCell](#attributedvalueforcell) · [swipeActionsForRow](#swipeactionsforrow) · [menuForRow](#menuforrow)
 
 ### numberOfRows
 
@@ -166,7 +166,46 @@ table.setOnSwipeAction(&self.swiped); // void swiped(UXTableView* t, i32 row, i3
 - macOS: the `NSTableView`'s row actions, shown when the user swipes a row on the trackpad.
 - Where the toolkit draws the table (the web, GEM): a row dragged sideways past 40 px shows that edge's actions as buttons over the row's end. A press on one chooses it, and a press anywhere else puts them away.
 - Android: a row dragged sideways past 40 dp shows that edge's actions as coloured buttons in a pop-up over the row's end. A tap on one chooses it.
-- Windows and Linux, which have no swipe: a right click on a row shows its actions as a context menu, the leading edge's first.
+- macOS, Windows and Linux, a right click on a row with no [`menuForRow`](#menuforrow): its actions as a context menu, the leading edge's first.
+
+### menuForRow
+
+```c
+optional UXMenu* menuForRow(UXTableView* t, i32 row)
+```
+
+A row's context menu, or 0 for none: the actions on the row, as a mail list
+offers Mute, Block and Move on a message. The row is selected first, unless it
+is in the selection already, so an item acts on what the selection shows; in
+an item's action, [`lastMenuRow`](/compiler/api/uxkit/uxtableview/#lastmenurow)
+is the row the menu was shown for.
+
+```c
+UXMenu* menuForRow(UXTableView* t, i32 row)
+    {
+    UXMenu* m = new UXMenu();
+    m.addItem((u8*)"Never legacy", &self.neverLegacy);
+    m.addSeparator();
+    m.addItem((u8*)"Mute", &self.mute);
+    m.addItem((u8*)"Block", &self.block);
+    return m;
+    }
+```
+
+How the user opens it:
+
+- macOS: a right click or a Control-click on the row; Shift-F10, or the menu key where the keyboard has one, for the selected row; VoiceOver's "Show menu".
+- Windows: a right click on the row; Shift-F10 or the Apps key for the selected row.
+- Linux: a secondary click on the row; Shift-F10 or the Menu key for the selected row.
+- The web (the table drawn on the page): a right click on the row; Shift-F10 or the context-menu key. The menu is a list on the page.
+- iOS: a long press on the row, as an action sheet; VoiceOver's "Show menu" action on the row.
+- Android: a long press on the row, as a `PopupMenu`; Shift-F10 or the menu key on a hardware keyboard.
+
+On iOS and Android a long press shows the row's own menu only: a row with swipe
+actions and no menu keeps its swipe.
+
+A table in an rsc form works the same way: the form's owner takes an outlet to
+the table, makes itself its data source, and implements `menuForRow`.
 
 ## Changing the data
 

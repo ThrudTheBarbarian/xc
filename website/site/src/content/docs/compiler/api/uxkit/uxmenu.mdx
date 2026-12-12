@@ -44,5 +44,8 @@ bool popUp(i32 window, i32 x, i32 y)
 ```
 
 Shows the menu as a context menu at point (x, y) of the window's content and
-fires the item picked. Returns false when the menu is dismissed, or when the
-backend has no pop-up menus. On AppKit, GTK and Windows.
+fires the item picked. On macOS, Linux and Windows it waits for the pick and
+returns false when the menu is dismissed. On iOS (an action sheet, waited for
+as an alert is) the same. On Android (a `PopupMenu`) and the web (a list on the
+page) the platform cannot wait: `popUp` shows the menu, returns true, and the
+item fires when it is picked. False where the backend has no pop-up menus.

@@ -1008,6 +1008,11 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
     private static native String nativeTitle(int id, int col);
     private static native int nativeColWidth(int id, int col);
     private static native void nativeSelect(int id, int[] rows);
+    // a row's context menu: a long press on it (or Shift-F10 / the menu key on the list) asks the
+    // toolkit for the row's menu at the row, in the window's terms (dp); the toolkit shows it (contextMenu)
+    private static native int nativeRowMenu(int id, int row, int x, int y);
+    private static native int nativeMenuKey(int id);
+    private static native void nativeContextPick(int pick);
     // an OUTLINE is the same list: its flattened rows, indented by depth, with a disclosure arrow
     // in front of an item that can open; tapping the arrow opens or shuts it in the model
     private static native int nativeLevel(int id, int row);
@@ -1068,6 +1073,19 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
         list.setChoiceMode(multi ? android.widget.ListView.CHOICE_MODE_MULTIPLE
                                  : android.widget.ListView.CHOICE_MODE_SINGLE);
         list.setOnItemClickListener(this);
+        list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            public boolean onItemLongClick(AdapterView<?> parent, View v, int pos, long rid) {
+                return rowMenu(v, pos);
+            }
+        });
+        list.setOnKeyListener(new View.OnKeyListener() {
+            public boolean onKey(View v, int code, android.view.KeyEvent e) {
+                if (e.getAction() != android.view.KeyEvent.ACTION_DOWN) return false;
+                boolean menu = code == android.view.KeyEvent.KEYCODE_MENU ||
+                               (code == android.view.KeyEvent.KEYCODE_F10 && e.isShiftPressed());
+                return menu && nativeMenuKey(UXTable.this.id) != 0;
+            }
+        });
         adapter = new android.widget.BaseAdapter() {
             public int getCount() { return nativeRows(UXTable.this.id); }
             public Object getItem(int r) { return null; }
@@ -1407,6 +1425,69 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
     public void tap(int r) { list.performItemClick(adapter.getView(r, null, list), r, r); }
     // rows the list has really laid out (an empty data source shows none), and where row r is on
     // the screen in px, for a REAL tap from the gate (adb input tap)
+    // Row pos's menu at the row's view (a quarter in, half down), in the window's dp.
+    boolean rowMenu(View v, int pos) {
+        View win = (View)getParent();
+        if (v == null || win == null) return false;
+        int[] a = new int[2];
+        int[] b = new int[2];
+        v.getLocationInWindow(a);
+        win.getLocationInWindow(b);
+        int x = (int)((a[0] - b[0] + v.getWidth() / 4) / dp);
+        int y = (int)((a[1] - b[1] + v.getHeight() / 2) / dp);
+        return nativeRowMenu(id, pos, x, y) != 0;
+    }
+    // For tests: a long press on visible row r, as the list reports one.
+    public int testLongPress(int r) {
+        int first = list.getFirstVisiblePosition();
+        View v = list.getChildAt(r - first);
+        return rowMenu(v, r) ? 1 : 0;
+    }
+    // A context menu (UXMenu.popUp, where the toolkit cannot wait for the pick): a PopupMenu from a 1-dp
+    // anchor at (x, y) in the window, its items and separators (a new group) and disabled ones; the
+    // pick, or -1 when it closes without one, goes back through nativeContextPick.  For tests, testPick
+    // >= -1 answers at once (and testTitles keeps what it would have shown).
+    static int testPick = -2;
+    static String testTitles = "";
+    public static void contextMenu(Context c, android.view.ViewGroup win, String[] titles, int[] flags, int xpx, int ypx) {
+        if (testPick != -2) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < titles.length; i++) sb.append(i > 0 ? "|" : "").append((flags[i] & 1) != 0 ? "-" : titles[i]);
+            testTitles = sb.toString();
+            int p = testPick;
+            testPick = -2;
+            nativeContextPick(p);
+            return;
+        }
+        final View anchor = new View(c);
+        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(1, 1);
+        lp.leftMargin = xpx;
+        lp.topMargin = ypx;
+        win.addView(anchor, lp);
+        final android.view.ViewGroup host = win;
+        android.widget.PopupMenu pm = new android.widget.PopupMenu(c, anchor);
+        int group = 0;
+        for (int i = 0; i < titles.length; i++) {
+            if ((flags[i] & 1) != 0) { group++; continue; }
+            android.view.MenuItem mi = pm.getMenu().add(group, i, i, titles[i]);
+            if ((flags[i] & 2) != 0) mi.setEnabled(false);
+        }
+        final boolean[] picked = { false };
+        pm.setOnMenuItemClickListener(new android.widget.PopupMenu.OnMenuItemClickListener() {
+            public boolean onMenuItemClick(android.view.MenuItem mi) {
+                picked[0] = true;
+                nativeContextPick(mi.getItemId());
+                return true;
+            }
+        });
+        pm.setOnDismissListener(new android.widget.PopupMenu.OnDismissListener() {
+            public void onDismiss(android.widget.PopupMenu m) {
+                host.removeView(anchor);
+                if (!picked[0]) nativeContextPick(-1);
+            }
+        });
+        pm.show();
+    }
     public int shownRows() { return list.getChildCount(); }
     public int rowScreenX(int r) { int[] p = new int[2]; list.getChildAt(r).getLocationOnScreen(p); return p[0] + list.getChildAt(r).getWidth() / 4; }
     public int rowScreenY(int r) { int[] p = new int[2]; list.getChildAt(r).getLocationOnScreen(p); return p[1] + list.getChildAt(r).getHeight() / 2; }

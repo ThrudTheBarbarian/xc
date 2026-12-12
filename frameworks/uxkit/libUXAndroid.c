@@ -603,6 +603,77 @@ void ux_and_test_table_swipe_tap(int handle, int node, int k) {
     (*env)->CallVoidMethod(env, t, (*env)->GetMethodID(env, gTableCls, "testSwipeTap", "(I)V"), k);
     check(env, "testSwipeTap");
 }
+/* A row's context menu (UXTableView.showRowMenu): a long press on a row, or Shift-F10 / the menu key on
+   the list, asks the toolkit for the row's (the selected row's) menu.  The toolkit shows it through
+   ux_and_menu_popup, where the pick comes later (nativeContextPick, -1 when closed without one). */
+typedef int (*tbl_menu_fn)(void *peer, int row, int x, int y);
+typedef int (*tbl_menukey_fn)(void *peer);
+typedef void (*ctx_pick_fn)(int pick);
+static tbl_menu_fn gTblMenu;
+static tbl_menukey_fn gTblMenuKey;
+static ctx_pick_fn gCtxPick;
+void ux_and_set_table_menu_hooks(void *menu, void *key, void *pick) {
+    gTblMenu = (tbl_menu_fn)menu;
+    gTblMenuKey = (tbl_menukey_fn)key;
+    gCtxPick = (ctx_pick_fn)pick;
+}
+static jint n_tbl_rowmenu(JNIEnv *env, jclass c, jint id, jint row, jint x, jint y) {
+    (void)env; (void)c;
+    void *p = tblPeer(id);
+    return p && gTblMenu ? gTblMenu(p, row, x, y) : 0;
+}
+static jint n_tbl_menukey(JNIEnv *env, jclass c, jint id) {
+    (void)env; (void)c;
+    void *p = tblPeer(id);
+    return p && gTblMenuKey ? gTblMenuKey(p) : 0;
+}
+static void n_ctx_pick(JNIEnv *env, jclass c, jint pick) {
+    (void)env; (void)c;
+    if (gCtxPick) gCtxPick(pick);
+}
+/* the menu: n items, titles[i] with flags[i] (1 a separator, 2 disabled), at (x, y) in window handle */
+void ux_and_menu_popup(int handle, const char **titles, const int *flags, int n, int x, int y) {
+    if (handle <= 0 || handle >= UXA_MAXW || !gWinV[handle] || n <= 0) return;
+    JNIEnv *env = envNow();
+    jobjectArray ts = (*env)->NewObjectArray(env, n, (*env)->FindClass(env, "java/lang/String"), NULL);
+    jintArray fs = (*env)->NewIntArray(env, n);
+    jint fl[256];
+    for (int i = 0; i < n && i < 256; i++) {
+        jstring t = (*env)->NewStringUTF(env, titles[i] ? titles[i] : "");
+        (*env)->SetObjectArrayElement(env, ts, i, t);
+        (*env)->DeleteLocalRef(env, t);
+        fl[i] = flags[i];
+    }
+    (*env)->SetIntArrayRegion(env, fs, 0, n < 256 ? n : 256, fl);
+    jmethodID m = (*env)->GetStaticMethodID(env, gTableCls, "contextMenu",
+                                            "(Landroid/content/Context;Landroid/view/ViewGroup;[Ljava/lang/String;[III)V");
+    (*env)->CallStaticVoidMethod(env, gTableCls, m, gActivity, gWinV[handle], ts, fs, PX(x), PX(y));
+    check(env, "contextMenu");
+}
+/* Tests: a long press on visible row `row`; the next menu answered at once with `pick` (-2: shown);
+   the titles it would have shown ("a|-|b"). */
+int ux_and_test_table_long_press(int handle, int node, int row) {
+    jobject t = tableAt(handle, node);
+    if (!t) return 0;
+    JNIEnv *env = envNow();
+    jint r = (*env)->CallIntMethod(env, t, (*env)->GetMethodID(env, gTableCls, "testLongPress", "(I)I"), row);
+    return check(env, "testLongPress") ? (int)r : 0;
+}
+void ux_and_test_popup_pick(int pick) {
+    JNIEnv *env = envNow();
+    (*env)->SetStaticIntField(env, gTableCls, (*env)->GetStaticFieldID(env, gTableCls, "testPick", "I"), pick);
+    check(env, "testPick");
+}
+int ux_and_test_popup_titles(char *out, int cap) {
+    if (cap > 0) out[0] = 0;
+    JNIEnv *env = envNow();
+    jstring s = (jstring)(*env)->GetStaticObjectField(env, gTableCls, (*env)->GetStaticFieldID(env, gTableCls, "testTitles", "Ljava/lang/String;"));
+    if (!check(env, "testTitles") || !s) return 0;
+    const char *u = (*env)->GetStringUTFChars(env, s, NULL);
+    snprintf(out, (size_t)cap, "%s", u ? u : "");
+    (*env)->ReleaseStringUTFChars(env, s, u);
+    return out[0] != 0;
+}
 /* pull to refresh: the list tells the toolkit the user pulled */
 typedef void (*tbl_refresh_fn)(void *peer);
 static tbl_refresh_fn gTblRefresh;
@@ -714,6 +785,8 @@ static jint n_draw_key(JNIEnv *env, jclass c, jint id, jint code, jint meta, jin
     case 123: k = 0x4F00; break;  /* MOVE_END */
     case 92: k = 0x4900; break;   /* PAGE_UP */
     case 93: k = 0x5100; break;   /* PAGE_DOWN */
+    case 140: k = 0x4400; break;  /* F10: Shift-F10 opens a context menu */
+    case 82: k = 0x5D00; break;   /* MENU */
     case 67: k = 0x0E08; break;   /* DEL: Backspace */
     case 112: k = 0x537F; break;  /* FORWARD_DEL */
     case 111: k = 0x011B; break;  /* ESCAPE */
@@ -4373,6 +4446,9 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeTitle", "(II)Ljava/lang/String;", (void *)n_tbl_title },
         { "nativeColWidth", "(II)I", (void *)n_tbl_width },
         { "nativeSelect", "(I[I)V", (void *)n_tbl_select },
+        { "nativeRowMenu", "(IIII)I", (void *)n_tbl_rowmenu },
+        { "nativeMenuKey", "(I)I", (void *)n_tbl_menukey },
+        { "nativeContextPick", "(I)V", (void *)n_ctx_pick },
         { "nativeLevel", "(II)I", (void *)n_tbl_level },
         { "nativeDisclosure", "(II)I", (void *)n_tbl_disclosure },
         { "nativeToggle", "(II)V", (void *)n_tbl_toggle },
@@ -4389,7 +4465,7 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeSwipeColor", "(IIII)I", (void *)n_sw_color },
         { "nativeSwipeChose", "(IIII)V", (void *)n_sw_chose },
     };
-    (*env)->RegisterNatives(env, gTableCls, nt, 21);
+    (*env)->RegisterNatives(env, gTableCls, nt, (jint)(sizeof nt / sizeof nt[0]));
     static const JNINativeMethod nm[] = { { "nativeMenuPick", "(II)V", (void *)n_menu_pick } };
     (*env)->RegisterNatives(env, gMenuCls, nm, 1);
     static const JNINativeMethod np[] = { { "nativePicked", "(Ljava/lang/String;)V", (void *)n_picked } };

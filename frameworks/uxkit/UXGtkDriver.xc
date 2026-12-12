@@ -80,6 +80,7 @@ void ux_gtk_set_outline_hooks(pointer children, pointer child, pointer expandabl
 void ux_gtk_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer group, pointer icon);
 void ux_gtk_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
 void ux_gtk_set_table_rclick_hook(pointer fn);
+void ux_gtk_set_table_menukey_hook(pointer fn);
 i32 ux_gtk_open_url(u8* url);
 void ux_gtk_make_outline(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer peer);
 void ux_gtk_outline_reload(i32 handle, i32 node);
@@ -623,6 +624,12 @@ i32 xgGtkTableRClick(pointer t, i32 row, i32 x, i32 y)
     UXTableView* tv = (UXTableView* ?)(Object*)t;
     return tv != (UXTableView*)0 && tv.nativeRowSecondaryClick(row, x, y) ? (i32)1 : (i32)0;
     }
+// Shift-F10 or the menu key on a table or an outline: the selected row's context menu.
+i32 xgGtkTableMenuKey(pointer t)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 && tv.showMenuForSelection() ? (i32)1 : (i32)0;
+    }
 // A table's cells that draw themselves, drawing one, and a row's own height.
 i32 xgGtkTableCellDrawn(pointer t, i32 row, i32 col)
     {
@@ -781,6 +788,7 @@ class UXGtkDriver : Object<UXViewDriver>
                                         (pointer)&xgGtkOutlineIsGroup, (pointer)&xgGtkOutlineIcon);
             ux_gtk_set_table_cell_hooks((pointer)&xgGtkTableCellDrawn, (pointer)&xgGtkTableDrawCell, (pointer)&xgGtkTableRowHeight);
             ux_gtk_set_table_rclick_hook((pointer)&xgGtkTableRClick);
+            ux_gtk_set_table_menukey_hook((pointer)&xgGtkTableMenuKey);
             ux_gtk_set_drop_hooks((pointer)&xgGtkFileDrop, (pointer)&xgGtkItemDrop, (pointer)&xgGtkItemHover,
                                   (pointer)&xgGtkTableDrags, (pointer)&xgGtkOutlineDragText);
             }

@@ -91,6 +91,7 @@
   // the keys with no character, as GEM's scan codes (UX_KEY_* in UXEvent.xc)
   const named = { ArrowUp: 0x4800, ArrowDown: 0x5000, ArrowLeft: 0x4B00, ArrowRight: 0x4D00,
                   Home: 0x4700, End: 0x4F00, PageUp: 0x4900, PageDown: 0x5100,
+                  F10: 0x4400, ContextMenu: 0x5D00,
                   Backspace: 0x0E08, Delete: 0x537F, Escape: 0x011B, Enter: 0x0D, Tab: 0x09 };
   const keyOf = (e) => {
     if (named[e.key] !== undefined) return named[e.key];
@@ -254,11 +255,16 @@
     pop.style.cssText = `position:absolute; display:block; padding:4px 0; border:1px solid #bdbdbd;
       border-radius:5px; box-shadow:0 4px 14px rgba(0,0,0,.18); background:#fafafa; z-index:1000;
       left:${r.left + window.scrollX + o.x}px; top:${r.top + window.scrollY + o.y}px; min-width:${o.w}px;`;
+    if (o.menu) pop.setAttribute('role', 'menu'); // a context menu (UXMenu.popUp), not a popup's list
     o.items.forEach((text, i) => {
+      const fl = o.flags ? o.flags[i] : 0;
+      if (fl & 1) { const sep = document.createElement('div'); sep.className = 'ux-sep'; pop.appendChild(sep); return; }
       const el = document.createElement('div');
-      el.className = 'ux-item' + (i === o.selected ? ' checked' : '');
-      el.setAttribute('role', 'option');
+      el.className = 'ux-item' + (i === o.selected ? ' checked' : '') + ((fl & 2) ? ' disabled' : '');
+      el.setAttribute('role', o.menu ? 'menuitem' : 'option');
+      if (fl & 2) el.setAttribute('aria-disabled', 'true');
       el.textContent = text;
+      if (fl & 2) { pop.appendChild(el); return; }
       el.addEventListener('click', (e) => {
         e.stopPropagation();
         closePopup();

@@ -69,6 +69,8 @@ enum UXEventKind = {
 #define UX_KEY_END $4F00
 #define UX_KEY_PAGEUP $4900
 #define UX_KEY_PAGEDOWN $5100
+#define UX_KEY_F10 $4400  // the function key (its scan code); Shift-F10 opens a context menu
+#define UX_KEY_MENU $5D00 // the context-menu ("application") key
 // The modifier keys held at the event, in ev.modifiers, on every backend for presses, drags, the
 // wheel and keys.  The first four are GEM's kstate (right-shift | left-shift | ctrl | alt); Command
 // (Apple's) is the toolkit's own.  On macOS a Control-click arrives as the right button.

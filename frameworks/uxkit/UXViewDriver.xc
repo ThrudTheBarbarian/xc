@@ -301,6 +301,9 @@ protocol UXViewDriver
     optional void windowLine(i32 handle, i32 on, i32 x0, i32 y0, i32 x1, i32 y1, i32 hx, i32 hy, i32 hw, i32 hh);
     optional pointer outlineItemAt(i32 handle, i32 node, i32 x, i32 y);
     optional i32 menuPopUp(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y);
+    // The same menu where the platform cannot wait for the pick (iOS, Android, the web): shown, and the
+    // pick told later through uxMenuPicked(index, or -1 if dismissed).  The driver copies the titles.
+    optional void menuPopUpAsync(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y);
 
     // A native editable rich-text view for the UXKindTextView node (UXTextView).  The text is UTF-8;
     // offsets are UTF-8 bytes and each backend converts to its own units.  Style runs are five i32s

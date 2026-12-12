@@ -65,6 +65,7 @@ controller field). A temporary is released as soon as `setDataSource` returns.
 **Columns** · [addColumn](#addcolumn) · [numberOfColumns](#numberofcolumns)
 **Selection** · [selection](#selection) · [selectRow](#selectrow) · [deselectAllRows](#deselectallrows) · [isRowSelected](#isrowselected) · [selectedCount](#selectedcount) · [selectedRows](#selectedrows--selectedrowlist) · [selectedRowList](#selectedrows--selectedrowlist) · [setRowSelected](#setrowselected) · [setAllowsMultipleSelection](#setallowsmultipleselection--allowsmultipleselection) · [allowsMultipleSelection](#setallowsmultipleselection--allowsmultipleselection) · [setDragsRows](#setdragsrows)
 **Delegate** · [setDelegate](#setdelegate)
+**Context menu** · [showRowMenu](#showrowmenu) · [showMenuForSelection](#showmenuforselection) · [lastMenuRow](#lastmenurow)
 **Refresh** · [setOnRefresh](#setonrefresh) · [endRefreshing](#beginrefreshing--endrefreshing--isrefreshing) · [beginRefreshing](#beginrefreshing--endrefreshing--isrefreshing) · [isRefreshing](#beginrefreshing--endrefreshing--isrefreshing)
 **Geometry** · [setRowHeight](#setrowheight) · [contentHeight](#contentheight) · [countRows](#countrows--columntitle--columnwidth--rowheightvalue) · [columnTitle](#countrows--columntitle--columnwidth--rowheightvalue) · [columnWidth](#countrows--columntitle--columnwidth--rowheightvalue) · [rowHeightValue](#countrows--columntitle--columnwidth--rowheightvalue)
 
@@ -251,6 +252,38 @@ protocol UXTableDelegate {
     optional void tableSelectionDidChange(UXTableView* t, i32 row);
 }
 ```
+
+### showRowMenu
+
+```c
+bool showRowMenu(i32 r, i32 x, i32 y)
+```
+
+Shows row `r`'s context menu at (x, y) in the window's content, as a secondary
+click on the row does: the row selected first unless it is in the selection,
+then the data source's [`menuForRow`](/compiler/api/uxkit/uxtabledatasource/#menuforrow),
+or, with none, the row's swipe actions as the menu. True when the row had a
+menu. The table calls it itself on each platform's gesture; an app calls it
+for a menu of its own making, such as one from a "more" button on the row.
+
+### showMenuForSelection
+
+```c
+bool showMenuForSelection(void)
+```
+
+The selected row's context menu, at the row's start: what Shift-F10, the menu
+key and an accessibility "show menu" action do. False with no row selected or
+no menu for it.
+
+### lastMenuRow
+
+```c
+i32 lastMenuRow
+```
+
+The row whose context menu was shown last (-1 before any): in a menu item's
+action, the row it was shown for.
 
 ### setOnRefresh
 

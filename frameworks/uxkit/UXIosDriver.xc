@@ -63,6 +63,8 @@ void ux_ios_set_outline_hooks(pointer level, pointer disclosure, pointer toggle)
 void ux_ios_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
 void ux_ios_set_table_refresh_hook(pointer fn);
 void ux_ios_set_table_swipe_hooks(pointer count, pointer title, pointer color, pointer style, pointer chose);
+void ux_ios_set_table_menu_hook(pointer fn);
+i32 ux_ios_menu_popup(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y);
 void ux_ios_set_sheet_hook(pointer fn);
 i32 ux_ios_auth_start(i32 handle, u8* url, u8* scheme, i32 ephemeral, pointer sess);
 void ux_ios_auth_cancel(pointer sess);
@@ -283,6 +285,12 @@ UXEvent* gIosClickEvent;
 // The driver-owned loop's start moment: didFinishLaunching lands here, and the
 // neutral delegate starts exactly where the desktop loop would have started it.
 // Table-data trampolines for the native UITableView: the shim calls these with the peer UXTableView.
+// A long press on a native table's row (or VoiceOver's "Show menu" on it): the row's context menu.
+i32 xgIosTableMenu(pointer t, i32 row, i32 x, i32 y)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 && tv.pressRowMenu(row, x, y) ? (i32)1 : (i32)0;
+    }
 i32 xgIosTableRows(pointer tbl)
     {
     return ((UXTableView* ?)(Object*)tbl).nativeRowCount();
@@ -878,6 +886,7 @@ class UXIosDriver : Object<UXViewDriver>
             ux_ios_set_table_refresh_hook((pointer)&xgIosTableRefresh);
             ux_ios_set_table_swipe_hooks((pointer)&xgIosSwipeCount, (pointer)&xgIosSwipeTitle, (pointer)&xgIosSwipeColor,
                                          (pointer)&xgIosSwipeStyle, (pointer)&xgIosSwipeChose);
+            ux_ios_set_table_menu_hook((pointer)&xgIosTableMenu);
             ux_ios_set_sheet_hook((pointer)&xgIosSheet);
             ux_ios_set_notify_hooks((pointer)&ux_notify_permission, (pointer)&ux_notify_opened);
             ux_ios_set_camera_hook((pointer)&xgIosCameraEvent);
@@ -2442,6 +2451,11 @@ class UXIosDriver : Object<UXViewDriver>
     // Modal for real: UIAlertController presented un-animated, with a nested
     // CFRunLoop giving async iOS the synchronous contract (the sync-modal
     // shape the plan named).  Last-of-several = the cancel role.
+    // A context menu (UXMenu.popUp): an action sheet at the point, waited for as the alert is.
+    i32 menuPopUp(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y)
+        {
+        return ux_ios_menu_popup(handle, titles, flags, n, x, y);
+        }
     i32 alertRun(i32 icon, u8* lines, u8* buttons, i32 defaultBtn)
         {
         return ux_ios_alert(icon, lines, buttons, defaultBtn);

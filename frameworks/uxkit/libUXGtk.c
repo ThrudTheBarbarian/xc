@@ -610,6 +610,8 @@ static int key_code(guint kv)
         case GDK_KEY_End: return 0x4F00;
         case GDK_KEY_Page_Up: return 0x4900;
         case GDK_KEY_Page_Down: return 0x5100;
+        case GDK_KEY_F10: return 0x4400;  /* Shift-F10 opens a context menu */
+        case GDK_KEY_Menu: return 0x5D00; /* the context-menu key */
         case GDK_KEY_Delete: return 0x537F;
         case GDK_KEY_BackSpace: return 0x0E08;
         case GDK_KEY_Escape: return 0x011B;
@@ -3407,6 +3409,35 @@ static void tbl_rclick(GtkGestureClick* g, int n, double x, double y, gpointer u
     (void)n; (void)ud;
     tbl_rclick_at(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g)), x, y);
     }
+/* Shift-F10 or the menu key on a table or an outline: the selected row's context menu. */
+typedef int (*tbl_menukey_fn)(void* peer);
+static tbl_menukey_fn gTblMenuKey;
+void ux_gtk_set_table_menukey_hook(void* fn)
+    {
+    gTblMenuKey = (tbl_menukey_fn)fn;
+    }
+static gboolean tbl_menu_key(GtkEventControllerKey* k, guint kv, guint code, GdkModifierType mods, gpointer cv)
+    {
+    (void)k; (void)code;
+    int menu = kv == GDK_KEY_Menu || (kv == GDK_KEY_F10 && (mods & GDK_SHIFT_MASK));
+    void* peer = cv ? g_object_get_data(G_OBJECT(cv), "ux-peer") : NULL;
+    return (menu && peer && gTblMenuKey && gTblMenuKey(peer)) ? TRUE : FALSE;
+    }
+static void tbl_add_menu_key(GtkWidget* cv)
+    {
+    GtkEventController* kc = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(kc, GTK_PHASE_CAPTURE);
+    g_signal_connect(kc, "key-pressed", G_CALLBACK(tbl_menu_key), cv);
+    gtk_widget_add_controller(cv, kc);
+    }
+/* For tests: a key at the table or outline at node, as GTK delivers it (keyval, modifiers); 1 if taken. */
+int ux_gtk_test_table_key(int handle, int node, int kv, int shift)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node])
+        return 0;
+    GtkWidget* cv = g_object_get_data(G_OBJECT(gCtl[handle][node]), "ux-view");
+    return cv && tbl_menu_key(NULL, (guint)kv, 0, shift ? GDK_SHIFT_MASK : 0, cv) ? 1 : 0;
+    }
 static void tbl_setup(GtkSignalListItemFactory* f, GtkListItem* item, gpointer ud)
     {
     (void)ud;
@@ -3616,6 +3647,7 @@ void ux_gtk_make_table(int handle, int node, int x, int y, int w, int h, void* p
     g_object_set_data(G_OBJECT(cv), "ux-handle", GINT_TO_POINTER(handle));
     g_object_set_data(G_OBJECT(cv), "ux-store", store);
     tbl_columns(cv, peer);
+    tbl_add_menu_key(cv);
     g_signal_connect(sel, "selection-changed", G_CALLBACK(tbl_sel_changed), cv);
     GtkWidget* sw = gtk_scrolled_window_new();
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), cv);
@@ -3869,6 +3901,10 @@ static void ol_setup(GtkSignalListItemFactory* f, GtkListItem* li, gpointer col)
     g_signal_connect(ds, "drag-begin", G_CALLBACK(row_drag_begin), NULL);
     g_signal_connect(ds, "drag-end", G_CALLBACK(ol_drag_end), NULL);
     gtk_widget_add_controller(cell, GTK_EVENT_CONTROLLER(ds));
+    GtkGesture* rc = gtk_gesture_click_new(); /* the item's context menu, as a table row's */
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(rc), GDK_BUTTON_SECONDARY);
+    g_signal_connect(rc, "pressed", G_CALLBACK(tbl_rclick), NULL);
+    gtk_widget_add_controller(cell, GTK_EVENT_CONTROLLER(rc));
     GtkDropTarget* dt = gtk_drop_target_new(G_TYPE_STRING, GDK_ACTION_COPY);
     gtk_drop_target_set_preload(dt, TRUE);
     g_signal_connect(dt, "motion", G_CALLBACK(ol_drop_motion), NULL);
@@ -4021,6 +4057,7 @@ void ux_gtk_make_outline(int handle, int node, int x, int y, int w, int h, void*
     g_object_set_data(G_OBJECT(cv), "ux-handle", GINT_TO_POINTER(handle));
     g_object_set_data(G_OBJECT(cv), "ux-store", root);
     g_object_set_data(G_OBJECT(cv), "ux-handle", GINT_TO_POINTER(handle));
+    tbl_add_menu_key(cv);
     int ncols = gTblCols ? gTblCols(peer) : 1;
     if (ncols < 1)
         ncols = 1;
@@ -6228,6 +6265,29 @@ int ux_gtk_test_table_cell_pixel(int handle, int node, int row, int col, int w, 
     }
 
 /* Tests: a secondary click on a bound row, at (5, 5) in its first cell. */
+/* For tests: a secondary click on row `row` of the outline at node (its first cell bound to that row). */
+int ux_gtk_test_outline_rclick(int handle, int node, int row)
+    {
+    GtkColumnView* cv = tbl_view(handle, node);
+    if (!cv)
+        return 0;
+    GPtrArray* stack = g_ptr_array_new();
+    GtkWidget* found = NULL;
+    g_ptr_array_add(stack, cv);
+    while (stack->len && !found)
+        {
+        GtkWidget* w = g_ptr_array_remove_index(stack, stack->len - 1);
+        if (g_object_get_data(G_OBJECT(w), "ux-cv") && g_object_get_data(G_OBJECT(w), "ux-olitem") &&
+            GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "ux-row")) == row)
+            found = w;
+        for (GtkWidget* c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c))
+            g_ptr_array_add(stack, c);
+        }
+    g_ptr_array_free(stack, TRUE);
+    if (found)
+        tbl_rclick_at(found, 5, 5);
+    return found ? 1 : 0;
+    }
 void ux_gtk_test_table_rclick(int handle, int node, int row)
     {
     GtkColumnView* cv = tbl_view(handle, node);
