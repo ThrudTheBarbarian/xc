@@ -821,6 +821,9 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
             }
         else if (node.initialiser && node.initialiser.resolvedType)
             {
+            // `auto h = 0.1 + 0.2;`: literals with no typed slot are a double,
+            // as in C (#1340). As the port's.
+            [self f64AdoptLiteral:node.initialiser to:[XTType doubleType]];
             node.declaredType = node.initialiser.resolvedType;
             }
         else if (node.initialiser)
