@@ -181,6 +181,7 @@ void ux_ios_set_field_end_hooks(pointer fn);
 void ux_ios_set_field_key_hooks(pointer fn);
 i32 ux_ios_field_get_selection(i32 handle, i32 node, i32* start, i32* length);
 i32 ux_ios_field_set_selection(i32 handle, i32 node, i32 start, i32 length);
+i32 ux_ios_field_set_text(i32 handle, i32 node, u8* text);
 i32 ux_ios_field_replace_selection(i32 handle, i32 node, u8* text);
 void ux_ios_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf, i32 cap, i32 secure);
 // The native text view (UXTextView): a UITextView.
@@ -2397,6 +2398,10 @@ class UXIosDriver : Object<UXViewDriver>
     i32 fieldSetSelection(pointer ed, i32 handle, i32 node, i32 start, i32 length)
         {
         return ux_ios_field_set_selection(handle, node, start, length);
+        }
+    i32 fieldSetText(pointer ed, i32 handle, i32 node, u8* text)
+        {
+        return ux_ios_field_set_text(handle, node, text);
         }
     i32 fieldReplaceSelection(pointer ed, i32 handle, i32 node, u8* text)
         {

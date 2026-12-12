@@ -813,6 +813,10 @@ protocol UXViewDriver
     optional i32 fieldGetSelection(pointer ed, i32 handle, i32 node, i32* start, i32* length);
     optional i32 fieldSetSelection(pointer ed, i32 handle, i32 node, i32 start, i32 length);
     optional i32 fieldReplaceSelection(pointer ed, i32 handle, i32 node, u8* text);
+    // The app's text (UXTextField.setText) into the platform's field now, in its editor if it is being
+    // edited, with no change notice: 0 when there is no native field yet, 1 when what it shows changed,
+    // 2 when it already showed that text.  The field then places the caret (fieldSetSelection).
+    optional i32 fieldSetText(pointer ed, i32 handle, i32 node, u8* text);
     optional void textViewSetSensitive(i32 handle, i32 node, i32 on);
     void fieldEditorFree(pointer ed);
 

@@ -45,6 +45,7 @@ extern i32 ux_ak_test_field_command(i32 handle, i32 node, u8* sel);
 extern i32 ux_ak_test_field_focus(i32 handle, i32 node);
 extern i32 ux_ak_test_field_editor_command(i32 handle, i32 node, u8* sel);
 extern i32 ux_ak_test_tab(i32 handle, i32 shift);
+extern i32 ux_ak_test_field_editor_text(i32 handle, i32 node, u8* out, i32 cap);
 #endif
 #import "UXApplication.xc"
 #import "UXWindow.xc"
@@ -237,6 +238,24 @@ void body(void)
     ck(f.selectionStart() == (i32)10 && f.selectionLength() == (i32)0, "...the caret after what went in");
     f.setSelection((i32)4, (i32)0);
     ck(f.selectionStart() == (i32)4 && f.selectionLength() == (i32)0, "setSelection(4, 0): the caret placed, nothing selected");
+
+    Stdio.printf("-- setText while the field has the keyboard\n");
+    f.setSelection((i32)0, (i32)11); // all of it, as becoming first responder selects
+    f.setText((u8*)"=B4/B$4");
+    gWin.displayAll();
+    f.setText((u8*)"=SUM(");
+    gWin.displayAll();
+    Stdio.printf("  (text \"%s\", caret %d+%d)\n", f.text(), f.selectionStart(), f.selectionLength());
+    ck(same(f.text(), (u8*)"=SUM("), "setText twice on the focused field: the second text is the field's text");
+    ck(f.selectionStart() == (i32)5 && f.selectionLength() == (i32)0, "...and the caret at its end, nothing selected");
+#if !OS_windows && !OS_android && !OS_ios && !ARCH_wasm32 && !OS_linux
+    u8 edt[64];
+    i32 edOn = ux_ak_test_field_editor_text(gWin.handle, (i32)f.index, &edt[0], (i32)64);
+    ck(edOn == (i32)1 && same(&edt[0], (u8*)"=SUM("), "...and the field editor (what is on screen) holds it");
+#endif
+    f.replaceSelection((u8*)"A1");
+    ck(same(f.text(), (u8*)"=SUM(A1"), "...typing at the caret then follows it");
+    f.setText((u8*)"=SUM(A1:B4)"); // back to the text the sections below expect
 
     Stdio.printf("-- code points: \"é\" and an emoji are one each\n");
     f.setSelection((i32)0, (i32)100);

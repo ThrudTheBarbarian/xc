@@ -994,6 +994,27 @@ class UXControl : UXView
         buf[i] = (u8)0;
         caret = (i32)i;
         selLen = (i32)0;
+        // Where the field is the platform's own and already made, show the text there now, in its editor
+        // (a field being edited has one of its own), without a change report: this is the app's text, not
+        // the user's.  When that changed what the field shows, the caret goes to the end, nothing
+        // selected, as here; the same text again leaves the user's caret where it is.
+        if (gDriver != (UXViewDriver*)0)
+            {
+            callback f i32(pointer ed, i32 handle, i32 node, u8* text) = &gDriver.fieldSetText;
+            if (f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+                {
+                if (owner != (UXViewTree*)0)
+                    {
+                    if (owner.winHandle != (i32)0)
+                        {
+                        if (f(editor, owner.winHandle, (i32)index, buf) == (i32)1)
+                            {
+                            self.setSelection(UXTextField.cpCount(buf, (i32)i), (i32)0);
+                            }
+                        }
+                    }
+                }
+            }
         self.setNeedsDisplay();
         }
 

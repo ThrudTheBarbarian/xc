@@ -4758,6 +4758,42 @@ int ux_ak_field_replace_selection(int handle, int node, const char* text)
     [ed insertText:ak_ns(text ? text : "") replacementRange:[ed selectedRange]];
     return 1;
     }
+/* The app's text into the field now (UXTextField.setText).  While the field is being edited its field
+ * editor holds the text the user sees and later commits, so the text goes there; a setStringValue alone
+ * would leave the editor showing, and then committing, the old text.  No change notice: the editor's
+ * setString is not a user edit.  1 when what the field shows changed, 2 when it already showed it. */
+int ux_ak_field_set_text(int handle, int node, const char* text)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return 0;
+    NSTextField* tf = (NSTextField*)g_ctl[handle][node];
+    if (![tf isKindOfClass:[NSTextField class]])
+        return 0;
+    NSString* want = ak_ns(text ? text : "");
+    NSTextView* ed = ak_field_editing(handle, node);
+    if (ed)
+        {
+        if ([[ed string] isEqualToString:want])
+            return 2;
+        [ed setString:want];
+        return 1;
+        }
+    if ([[tf stringValue] isEqualToString:want])
+        return 2;
+    [tf setStringValue:want];
+    return 1;
+    }
+/* For tests: the text the field's editor holds while the field is being edited (the text on screen). */
+int ux_ak_test_field_editor_text(int handle, int node, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    NSTextView* ed = ak_field_editing(handle, node);
+    if (!ed)
+        return 0;
+    snprintf(out, (size_t)cap, "%s", [[ed string] UTF8String]);
+    return 1;
+    }
 /* For tests: a command performed by the field's editor as a key does (moveLeft:, moveRight:), the user's
  * caret moving; 1 when the field is being edited. */
 int ux_ak_test_field_editor_command(int handle, int node, const char* sel)

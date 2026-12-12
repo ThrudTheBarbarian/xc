@@ -2773,6 +2773,7 @@ void ux_gtk_test_seg_click(int handle, int node, int seg)
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(t), TRUE);
     }
 
+static int gFieldQuiet; /* the app's text going into an entry: its "changed" syncs the buffer, no report */
 static void entry_cb(GtkEditable* e, gpointer ud)
     {
     GtkWidget* w = GTK_WIDGET(e);
@@ -2785,7 +2786,7 @@ static void entry_cb(GtkEditable* e, gpointer ud)
         strncpy(buf, t ? t : "", cap - 1);
         buf[cap - 1] = 0;
         }
-    if (gField)
+    if (gField && !gFieldQuiet)
         gField(handle, node);
     }
 /* Return in a GtkEntry: "activate" fires for that key alone, so no movement test is needed. */
@@ -2929,6 +2930,25 @@ void ux_gtk_make_field(int handle, int node, int x, int y, int w, int h,
     g_signal_connect(kc, "key-pressed", G_CALLBACK(entry_key_cb), e);
     gtk_widget_add_controller(e, kc);
     park(handle, node, e, x, y, w, h);
+    }
+/* The app's text into the entry now (UXTextField.setText), with no change report: 1 when what it shows
+ * changed, 2 when it already showed it. */
+int ux_gtk_field_set_text(int handle, int node, const char* text)
+    {
+    GtkEditable* e = field_editable(handle, node);
+    if (!e)
+        return 0;
+    const char* cur = gtk_editable_get_text(e);
+    if (cur && strcmp(cur, text ? text : "") == 0)
+        return 2;
+    /* a copy first: the text is usually the field's own buffer, which the entry's "changed" rewrites
+     * while gtk_editable_set_text deletes the old text, before it inserts the new */
+    char* want = g_strdup(text ? text : "");
+    gFieldQuiet++;
+    gtk_editable_set_text(e, want);
+    gFieldQuiet--;
+    g_free(want);
+    return 1;
     }
 void ux_gtk_update_field(int handle, int node)
     {

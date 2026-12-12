@@ -2666,6 +2666,31 @@ int ux_and_test_field_key(int handle, int node, int code) {
     int s = 0, l = 0;
     return ux_and_field_get_selection(handle, node, &s, &l) ? s : -1;
 }
+/* The app's text into the EditText now (UXTextField.setText), its watcher muted: 1 when what it shows
+ * changed, 2 when it already showed it. */
+int ux_and_field_set_text(int handle, int node, const char* text) {
+    if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN) return 0;
+    JNIEnv *env = envNow();
+    jobject ed = gCtl[handle][node];
+    if (!ed) return 0;
+    const char *want = text ? text : "";
+    jobject cur = (*env)->CallObjectMethod(env, ed, gEditGetText);
+    if (cur) {
+        jclass oC = (*env)->FindClass(env, "java/lang/Object");
+        jstring js = (jstring)(*env)->CallObjectMethod(env, cur, (*env)->GetMethodID(env, oC, "toString", "()Ljava/lang/String;"));
+        const char *cs = js ? (*env)->GetStringUTFChars(env, js, NULL) : NULL;
+        int same = cs && strcmp(cs, want) == 0;
+        if (cs) (*env)->ReleaseStringUTFChars(env, js, cs);
+        if (js) (*env)->DeleteLocalRef(env, js);
+        (*env)->DeleteLocalRef(env, oC);
+        (*env)->DeleteLocalRef(env, cur);
+        if (same) return 2;
+    }
+    gFieldMute = 1;
+    (*env)->CallVoidMethod(env, ed, gEditSetText, (*env)->NewStringUTF(env, want));
+    gFieldMute = 0;
+    return 1;
+}
 void ux_and_update_field(int handle, int node) {
     JNIEnv *env = envNow();
     jobject ed = gCtl[handle][node];

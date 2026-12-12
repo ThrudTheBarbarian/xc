@@ -121,6 +121,7 @@ void ux_gtk_set_field_end_hooks(pointer fn);
 void ux_gtk_set_field_key_hooks(pointer fn);
 i32 ux_gtk_field_get_selection(i32 handle, i32 node, i32* start, i32* length);
 i32 ux_gtk_field_set_selection(i32 handle, i32 node, i32 start, i32 length);
+i32 ux_gtk_field_set_text(i32 handle, i32 node, u8* text);
 i32 ux_gtk_field_replace_selection(i32 handle, i32 node, u8* text);
 void ux_gtk_set_mouse(pointer fn); // register the pointer-event forwarder
 // native scroll containers: a GtkScrolledWindow whose document draws the scroll view's subtree
@@ -2426,6 +2427,10 @@ class UXGtkDriver : Object<UXViewDriver>
     i32 fieldSetSelection(pointer ed, i32 handle, i32 node, i32 start, i32 length)
         {
         return ux_gtk_field_set_selection(handle, node, start, length);
+        }
+    i32 fieldSetText(pointer ed, i32 handle, i32 node, u8* text)
+        {
+        return ux_gtk_field_set_text(handle, node, text);
         }
     i32 fieldReplaceSelection(pointer ed, i32 handle, i32 node, u8* text)
         {

@@ -2706,6 +2706,7 @@ pointer w32TableNotify(NMHDR* nh, pointer lp, i32* handled)
 #define W32_EM_SETCUEBANNER $1501
 #define W32_TB_GETITEMRECT $041D
 i32 gW32SearchQuiet;
+i32 gW32FieldQuiet; // the app's text going into a field's EDIT: its EN_CHANGE syncs the buffer, no onChange
 pointer gW32SearchPrev; // the EDIT class's own procedure, which the subclass forwards to
 UXToolbar* w32SearchToolbar(pointer edit)
     {
@@ -2943,7 +2944,7 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
                         {
                         SendMessageA(lp, (u32)EM_EMPTYUNDOBUFFER, (pointer)0, (pointer)0); // no undo copy of it
                         }
-                    if (f.field != (pointer)0)
+                    if (f.field != (pointer)0 && gW32FieldQuiet == (i32)0)
                         {
                         ((UXTextField*)f.field).fieldDidChange();
                         }
@@ -8426,6 +8427,25 @@ class UXWin32Driver : Object<UXViewDriver>
         i32 a = UXWin32Driver.w32FieldCp(f.ctl, start, false);
         i32 b = UXWin32Driver.w32FieldCp(f.ctl, start + length, false);
         SendMessageW(f.ctl, (u32)$00B1, (pointer)(i64)a, (pointer)(i64)b); // EM_SETSEL
+        return (i32)1;
+        }
+    // The app's text into the EDIT now (UXTextField.setText): WM_SETTEXT, its EN_CHANGE muted.
+    i32 fieldSetText(pointer ed, i32 handle, i32 node, u8* text)
+        {
+        W32Field* f = (W32Field*)ed;
+        if (f == (W32Field*)0 || f.ctl == (pointer)0)
+            {
+            return (i32)0;
+            }
+        u8 cur[256];
+        w32GetText(f.ctl, (u8*)&cur[0], (i32)256);
+        if (self.strdiff(&cur[0], text) == (i32)0)
+            {
+            return (i32)2;
+            }
+        gW32FieldQuiet = gW32FieldQuiet + (i32)1;
+        w32SetText(f.ctl, text);
+        gW32FieldQuiet = gW32FieldQuiet - (i32)1;
         return (i32)1;
         }
     // EM_REPLACESEL, undoable: the EDIT sends one EN_CHANGE, which syncs the buffer and fires onChange

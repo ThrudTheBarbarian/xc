@@ -1922,6 +1922,21 @@ void ux_ios_make_field(int handle, int node, int x, int y, int w, int h,
     [gWin[handle] addSubview:tf];
     gCtl[handle][node] = tf;
     }
+/* The app's text into the field now (UXTextField.setText); setting .text reports no edit.  1 when what it
+ * shows changed, 2 when it already showed it. */
+int ux_ios_field_set_text(int handle, int node, const char* text)
+    {
+    if (handle < 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN)
+        return 0;
+    UIView* c = gCtl[handle][node];
+    if (![c isKindOfClass:UITextField.class])
+        return 0;
+    NSString* want = [NSString stringWithUTF8String:text ? text : ""];
+    if ([((UITextField*)c).text isEqualToString:want])
+        return 2;
+    ((UITextField*)c).text = want;
+    return 1;
+    }
 void ux_ios_update_field(int handle, int node)
     {
     UIView* c = gCtl[handle][node];
