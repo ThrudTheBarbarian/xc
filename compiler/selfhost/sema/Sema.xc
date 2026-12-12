@@ -591,12 +591,65 @@ class Sema
             neg = lit;
             lit = lit.kid(0);
             }
-        if (lit.kind() != (u16)nkFloat || lit.hasSrc(SRC_SINGLE) || lit.num() != (i64)0)
+        if (lit.kind() != (u16)nkFloat)
+            {
+            // An expression of literals alone (`0.1 + 0.2`) takes the double
+            // as a whole, so it folds in double (#1340).
+            if (literalTree(e) != (u8)2)
+                return false;
+            adoptLiteralTree(e);
+            return true;
+            }
+        if (lit.hasSrc(SRC_SINGLE) || lit.num() != (i64)0)
             return false;
         lit.setTy(String.withCString("double"));
         if (neg != 0)
             neg.setTy(String.withCString("double"));
         return true;
+        }
+
+    // What an expression of literals is: 2 when it holds a float literal
+    // written without the `f` suffix and only literals besides, 1 when it is
+    // integer literals alone, 0 otherwise. Signs, + - * / and nothing else.
+    u8 literalTree(Node* e)
+        {
+        if (e == (Node*)0)
+            return (u8)0;
+        u16 k = e.kind();
+        if (k == (u16)nkFloat)
+            return e.hasSrc(SRC_SINGLE) ? (u8)0 : (u8)2;
+        if (k == (u16)nkInt)
+            return e.nilLit() ? (u8)0 : (u8)1;
+        if (k == (u16)nkUnary && e.kidCount() == (u32)1 && (_isOp(e.op(), "-") || _isOp(e.op(), "+")))
+            return literalTree(e.kid((u32)0));
+        if (k == (u16)nkBinary && e.kidCount() == (u32)2
+            && (_isOp(e.op(), "+") || _isOp(e.op(), "-") || _isOp(e.op(), "*") || _isOp(e.op(), "/")))
+            {
+            u8 a = literalTree(e.kid((u32)0));
+            u8 b = literalTree(e.kid((u32)1));
+            if (a == (u8)0 || b == (u8)0)
+                return (u8)0;
+            return a > b ? a : b;
+            }
+        return (u8)0;
+        }
+
+    // Gives an expression literalTree calls 2 the double: each float literal
+    // in it, and each operator over one. A part of integers alone keeps its
+    // integer arithmetic (`(1 / 2) * 0.5` divides as integers first).
+    void adoptLiteralTree(Node* e)
+        {
+        u16 k = e.kind();
+        if (k == (u16)nkFloat)
+            {
+            if (e.num() == (i64)0)
+                e.setTy(String.withCString("double"));
+            return;
+            }
+        for (u32 i = (u32)0; i < e.kidCount(); i = i + (u32)1)
+            if (literalTree(e.kid(i)) == (u8)2)
+                adoptLiteralTree(e.kid(i));
+        e.setTy(String.withCString("double"));
         }
 
     static bool numericSpelling(String* t)
@@ -2010,6 +2063,7 @@ class Sema
                 // reference compiled and ran it.
                 if (_isOp(d.op(), "auto") && d.kidCount() > (u32)0)
                     {
+                    f64AdoptLiteral(d.kid((u32)0), String.withCString("double"));
                     String* inferred = d.kid((u32)0).ty();
                     // The initialiser's own type, or — with no type on the
                     // node, as for a literal the walk left alone — the same
@@ -3985,6 +4039,9 @@ class Sema
                     }
                 else
                     {
+                    // `auto h = 0.1 + 0.2;`: literals with no typed slot are
+                    // a double, as in C (#1340).
+                    f64AdoptLiteral(init, String.withCString("double"));
                     String* inferred = init.ty();
                     if (inferred != 0)
                         n.setOp(inferred);
@@ -10064,6 +10121,17 @@ class Sema
     void applyBoxing(Node* call, Node* decl, u32 argBase)
         {
         u32 pi = (u32)0;
+        applyBoxingParams(call, decl, argBase, &pi);
+        // Past the parameters of a variadic: a float literal, or an expression
+        // of literals, has no typed slot and is a double, as in C (#1340).
+        if (decl.hasFlag((u32)NF_VARARGS))
+            for (u32 ai = argBase + pi; ai < call.kidCount(); ai = ai + (u32)1)
+                f64AdoptLiteral(call.kid(ai), String.withCString("double"));
+        }
+
+    void applyBoxingParams(Node* call, Node* decl, u32 argBase, u32* piOut)
+        {
+        u32 pi = (u32)0;
         for (u32 i = (u32)0; i < decl.kidCount(); i = i + (u32)1)
             {
             Node* p = decl.kid(i);
@@ -10071,6 +10139,7 @@ class Sema
                 continue;
             u32 ai = argBase + pi;
             pi = pi + (u32)1;
+            *piOut = pi;
             if (ai >= call.kidCount())
                 return;
             Node* a = call.kid(ai);

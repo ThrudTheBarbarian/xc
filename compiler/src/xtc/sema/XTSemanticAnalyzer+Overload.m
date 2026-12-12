@@ -551,6 +551,12 @@ static NSHashTable* gDualLength;
             out = [args mutableCopy];
         out[i] = wrap;
         }
+    // Past the parameters (a variadic's tail: any other call with more
+    // arguments is refused): a float literal, or an expression of literals,
+    // has no typed slot and is a double, as in C (#1340). As the port's
+    // applyBoxing.
+    for (NSUInteger i = paramTypes.count; i < args.count; i++)
+        [self f64AdoptLiteral:args[i] to:[XTType doubleType]];
     if (!out)
         return;
     if ([callNode isKindOfClass:[XTCallExprNode class]])
@@ -5139,13 +5145,86 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
         neg = (XTUnaryExprNode*)lit;
         lit = neg.operand;
         }
-    if (lit.nodeKind != XTASTNodeKindLiteralFloat || (lit.srcFacts & XTSrcSingle) ||
-        ((XTLiteralFloatNode*)lit).floatData.length == 8)
+    if (lit.nodeKind != XTASTNodeKindLiteralFloat)
+        {
+        // An expression of literals alone (`0.1 + 0.2`) takes the double as a
+        // whole, so it folds in double (#1340). As the port's.
+        if ([self literalTree:expr] != 2)
+            return NO;
+        [self adoptLiteralTree:expr];
+        return YES;
+        }
+    if ((lit.srcFacts & XTSrcSingle) || ((XTLiteralFloatNode*)lit).floatData.length == 8)
         return NO;
     lit.resolvedType = [XTType doubleType];
     if (neg)
         neg.resolvedType = [XTType doubleType];
     return YES;
+    }
+
+/****************************************************************************\
+|* What an expression of literals is: 2 when it holds a float literal written
+|* without the `f` suffix and only literals besides, 1 when it is integer
+|* literals alone, 0 otherwise. Signs, + - * / and nothing else. As the port's
+|* literalTree.
+\****************************************************************************/
+- (uint8_t)literalTree:(nullable XTASTNode*)e
+    {
+    if (!e)
+        return 0;
+    if (e.nodeKind == XTASTNodeKindLiteralFloat)
+        return (e.srcFacts & XTSrcSingle) ? 0 : 2;
+    if (e.nodeKind == XTASTNodeKindLiteralInt)
+        return ((XTLiteralIntNode*)e).isNil ? 0 : 1;
+    if (e.nodeKind == XTASTNodeKindUnaryExpr)
+        {
+        XTUnaryExprNode* u = (XTUnaryExprNode*)e;
+        if (u.op == XTUnaryOpNeg || u.op == XTUnaryOpPlus)
+            return [self literalTree:u.operand];
+        return 0;
+        }
+    if (e.nodeKind == XTASTNodeKindBinaryExpr)
+        {
+        XTBinaryExprNode* b = (XTBinaryExprNode*)e;
+        if (b.op != XTBinaryOpAdd && b.op != XTBinaryOpSub && b.op != XTBinaryOpMul && b.op != XTBinaryOpDiv)
+            return 0;
+        uint8_t l = [self literalTree:b.left];
+        uint8_t r = [self literalTree:b.right];
+        if (l == 0 || r == 0)
+            return 0;
+        return l > r ? l : r;
+        }
+    return 0;
+    }
+
+/****************************************************************************\
+|* Gives an expression literalTree calls 2 the double: each float literal in
+|* it, and each operator over one. A part of integers alone keeps its integer
+|* arithmetic. As the port's adoptLiteralTree.
+\****************************************************************************/
+- (void)adoptLiteralTree:(XTASTNode*)e
+    {
+    if (e.nodeKind == XTASTNodeKindLiteralFloat)
+        {
+        if (((XTLiteralFloatNode*)e).floatData.length != 8)
+            e.resolvedType = [XTType doubleType];
+        return;
+        }
+    if (e.nodeKind == XTASTNodeKindUnaryExpr)
+        {
+        XTASTNode* o = ((XTUnaryExprNode*)e).operand;
+        if ([self literalTree:o] == 2)
+            [self adoptLiteralTree:o];
+        }
+    else if (e.nodeKind == XTASTNodeKindBinaryExpr)
+        {
+        XTBinaryExprNode* b = (XTBinaryExprNode*)e;
+        if ([self literalTree:b.left] == 2)
+            [self adoptLiteralTree:b.left];
+        if ([self literalTree:b.right] == 2)
+            [self adoptLiteralTree:b.right];
+        }
+    e.resolvedType = [XTType doubleType];
     }
 
 /****************************************************************************\
