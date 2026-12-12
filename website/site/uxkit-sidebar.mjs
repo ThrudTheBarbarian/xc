@@ -31,6 +31,7 @@ export default {
 				{ label: 'UXComboBox', slug: 'compiler/api/uxkit/uxcombobox' },
 				{ label: 'UXControl', slug: 'compiler/api/uxkit/uxcontrol' },
 				{ label: 'UXDatePicker', slug: 'compiler/api/uxkit/uxdatepicker' },
+				{ label: 'UXDurationField', slug: 'compiler/api/uxkit/uxdurationfield' },
 				{ label: 'UXHTMLText', slug: 'compiler/api/uxkit/uxhtmltext' },
 				{ label: 'UXHTMLView', slug: 'compiler/api/uxkit/uxhtmlview' },
 				{ label: 'UXNotifier', slug: 'compiler/api/uxkit/uxnotifier' },

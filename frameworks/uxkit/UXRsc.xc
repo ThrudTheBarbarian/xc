@@ -21,6 +21,7 @@
 #import "UXStepper.xc"
 #import "UXProgressBar.xc"
 #import "UXStatusLine.xc"
+#import "UXDurationField.xc"
 #import "UXSegmentedControl.xc"
 #import "UXComboBox.xc"
 #import "UXTextView.xc"
@@ -246,6 +247,10 @@ class UXRsc
             {
             return (Object*)new UXStatusLine();
             }
+        if (UXRscDoc.seq(cls, (u8*)"UXDurationField"))
+            {
+            return (Object*)new UXDurationField();
+            }
         if (UXRscDoc.seq(cls, (u8*)"UXSegmentedControl"))
             {
             return (Object*)new UXSegmentedControl();
@@ -384,6 +389,20 @@ class UXRsc
                 {
                 sl2.setProgress((i64)UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"completed", (i32)0), (i64)total);
                 }
+            return;
+            }
+        // a duration: the units offered ("days|months"), the range of the count, and the value
+        UXDurationField* df = (UXDurationField* ?)(Object*)v;
+        if (df != (UXDurationField*)0)
+            {
+            u32 offered = UXDurationField.unitsFromList(doc.attrIn(formId, logicalId, theme, (u8*)"units"));
+            if (offered != (u32)0)
+                {
+                df.setUnits(offered);
+                }
+            df.setRange((i32)0, UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"min", (i32)1), UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"max", (i32)999));
+            i32 u = UXDurationField.unitNamed(doc.attrIn(formId, logicalId, theme, (u8*)"unit"));
+            df.setValue(UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"value", df.countValue()), u != (i32)0 ? u : df.unitValue());
             return;
             }
         UXSegmentedControl* sg = (UXSegmentedControl* ?)(Object*)v;
