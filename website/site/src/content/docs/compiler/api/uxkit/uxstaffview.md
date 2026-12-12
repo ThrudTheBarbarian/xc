@@ -8,6 +8,12 @@ the view's width. It is drawn through `UXGraphics` from vector shapes, with no
 music font, so it looks the same on every backend. A screen reader reads it as
 its summary ("Air, 3/4, D major, 4 bars").
 
+It draws what [`UXScore`](/compiler/api/uxkit/uxscore/#what-it-reads) reads:
+notes, rests, chords, ties, tuplets and beams; chord symbols and annotations;
+decorations and dynamics; grace notes; slurs; first and second endings; lyrics,
+verse under verse; and several voices, a staff each with their bars lined up,
+a group braced as a grand staff when `%%score` asks.
+
 ```c
 #import "UXScore.xc"
 ```
