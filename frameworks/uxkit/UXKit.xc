@@ -115,3 +115,6 @@ i32 UXK_ABI_SYM(void)
 #import "UXQRScanner.xc"
 #import "UXQRDecoder.xc"
 #import "UXQRView.xc"    // a QR code drawn (a pairing code)
+#import "UXVecCanvas.xc" // a drawing as polygons and text: the screen, SVG, and the same image bytes everywhere
+#import "UXScore.xc"     // music from ABC notation, and UXStaffView
+#import "UXChess.xc"     // a chess position (FEN) and UXChessBoardView
