@@ -56,7 +56,7 @@ tree.
 
 ## Topics
 
-[setNextResponder](#setnextresponder) · [mouseDown](#mousedown) · [mouseUp](#mouseup) · [mouseDragged](#mousedragged) · [scrollWheel](#scrollwheel) · [magnify](#magnify) · [holdDelay](#holddelay) · [mouseHeld](#mouseheld) · [mouseMoved](#mousemoved) · [rightMouseDown](#rightmousedown) · [otherMouseDown](#othermousedown) · [keyDown](#keydown) · [keyUp](#keyup) · [acceptsFirstResponder](#acceptsfirstresponder) · [takesTabKey](#takestabkey) · [becomeFirstResponder](#becomefirstresponder) · [resignFirstResponder](#resignfirstresponder) · [performEditRole](#performeditrole) · [validateEditRole](#validateeditrole) · [editStateChanged](#editstatechanged)
+[setNextResponder](#setnextresponder) · [mouseDown](#mousedown) · [mouseUp](#mouseup) · [mouseDragged](#mousedragged) · [scrollWheel](#scrollwheel) · [magnify](#magnify) · [holdDelay](#holddelay) · [mouseHeld](#mouseheld) · [mouseMoved](#mousemoved) · [rightMouseDown](#rightmousedown) · [otherMouseDown](#othermousedown) · [keyPreview](#keypreview) · [keyDown](#keydown) · [keyUp](#keyup) · [acceptsFirstResponder](#acceptsfirstresponder) · [takesTabKey](#takestabkey) · [becomeFirstResponder](#becomefirstresponder) · [resignFirstResponder](#resignfirstresponder) · [performEditRole](#performeditrole) · [validateEditRole](#validateeditrole) · [editStateChanged](#editstatechanged)
 
 ### setNextResponder
 
@@ -192,6 +192,17 @@ void otherMouseDown(UXEvent* e)
 A press of the middle button, at `e.x, e.y`, with `e.buttons` set to
 `UX_BUTTON_MIDDLE`. It gives the window the keyboard and climbs, like
 `rightMouseDown`. GEM has no middle button.
+
+### keyPreview
+
+```c
+bool keyPreview(UXEvent* e)
+```
+
+Asked by the window before `keyDown`, when this responder has the keyboard: true
+takes the key, and `keyDown` is not called. It lets a view put its delegate
+ahead of a subclass's `keyDown`, as `UXTableView` does with
+[`tableKey`](/compiler/api/uxkit/uxtabledelegate/#tablekey). False by default.
 
 ### keyDown
 

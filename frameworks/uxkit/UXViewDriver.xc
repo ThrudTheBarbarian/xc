@@ -379,6 +379,9 @@ protocol UXViewDriver
     // The driver tells the table it has a table to refresh (nativeAttachRefresh) and that the user
     // pulled (nativeRefreshStarted).  A backend without them gets the toolkit's pull on a drawn table.
     optional i32 tableRefreshNative(void);
+    // 1 where tables are native controls (a table's scrollRowToVisible is then pushed by the sync pass);
+    // without it, tables are drawn and scroll themselves.
+    optional i32 tablesNative(void);
     optional void tableSetRefreshing(i32 handle, i32 node, i32 on);
 
     // A sheet (UXWindow.openSheet): called between windowCreate and windowOpen, so the window opens

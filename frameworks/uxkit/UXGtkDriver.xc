@@ -87,6 +87,8 @@ void ux_gtk_set_sourcelist_hooks(pointer isSourceList, pointer badge, pointer gr
 void ux_gtk_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
 void ux_gtk_set_table_rclick_hook(pointer fn);
 void ux_gtk_set_table_menukey_hook(pointer fn);
+void ux_gtk_set_table_key_hook(pointer fn);
+void ux_gtk_table_scroll_to(i32 handle, i32 node, i32 row);
 i32 ux_gtk_open_url(u8* url);
 void ux_gtk_make_outline(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, pointer peer);
 void ux_gtk_outline_reload(i32 handle, i32 node);
@@ -653,6 +655,12 @@ i32 xgGtkTableRClick(pointer t, i32 row, i32 x, i32 y)
     return tv != (UXTableView*)0 && tv.nativeRowSecondaryClick(row, x, y) ? (i32)1 : (i32)0;
     }
 // Shift-F10 or the menu key on a table or an outline: the selected row's context menu.
+// A key at the table or outline: the app's tableKey, then the table's keyDown; 1 when taken.
+i32 xgGtkTableKey(pointer t, i32 key, i32 mods)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 && tv.nativeKey(key, mods) ? (i32)1 : (i32)0;
+    }
 i32 xgGtkTableMenuKey(pointer t)
     {
     UXTableView* tv = (UXTableView* ?)(Object*)t;
@@ -913,6 +921,7 @@ class UXGtkDriver : Object<UXViewDriver>
             ux_gtk_set_table_cell_hooks((pointer)&xgGtkTableCellDrawn, (pointer)&xgGtkTableDrawCell, (pointer)&xgGtkTableRowHeight);
             ux_gtk_set_table_rclick_hook((pointer)&xgGtkTableRClick);
             ux_gtk_set_table_menukey_hook((pointer)&xgGtkTableMenuKey);
+            ux_gtk_set_table_key_hook((pointer)&xgGtkTableKey);
             ux_gtk_set_drop_hooks((pointer)&xgGtkFileDrop, (pointer)&xgGtkItemDrop, (pointer)&xgGtkItemHover,
                                   (pointer)&xgGtkTableDrags, (pointer)&xgGtkOutlineDragText);
             }
@@ -1987,6 +1996,12 @@ class UXGtkDriver : Object<UXViewDriver>
                     ux_gtk_table_select(handle, i, &rows[(i32)0], nsel);
                     tv.clearNativeSelectionPush();
                     }
+                // a row scrollRowToVisible asked for
+                if (tv.nativeScrollTarget() >= (i32)0)
+                    {
+                    ux_gtk_table_scroll_to(handle, i, tv.nativeScrollTarget());
+                    tv.clearNativeScroll();
+                    }
                 ux_gtk_set_control_hidden(handle, i, self.effectiveHidden(tree, i));
                 continue;
                 }
@@ -2364,6 +2379,10 @@ class UXGtkDriver : Object<UXViewDriver>
         gGtkDrawOY = y;
         }
     // A scroll view is a GtkScrolledWindow, which owns the offset (realizeTree)
+    i32 tablesNative(void)
+        {
+        return (i32)1;
+        }
     bool scrollsNatively(void)
         {
         return true;

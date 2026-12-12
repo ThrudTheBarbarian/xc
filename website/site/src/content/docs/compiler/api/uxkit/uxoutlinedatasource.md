@@ -55,7 +55,7 @@ return. There is no separate call for the root, because `0` means the root.
 
 ## Topics
 
-[numberOfChildren](#numberofchildren) · [childOfItem](#childofitem) · [isExpandable](#isexpandable) · [valueForItem](#valueforitem) · [badgeForItem](#badgeforitem) · [isGroupItem](#isgroupitem) · [iconForItem](#iconforitem) · [heightOfItem, viewForItem, attributedValueForItem](#heightofitem-viewforitem-attributedvalueforitem) · [menuForItem](#menuforitem)
+[numberOfChildren](#numberofchildren) · [childOfItem](#childofitem) · [isExpandable](#isexpandable) · [valueForItem](#valueforitem) · [badgeForItem](#badgeforitem) · [isGroupItem](#isgroupitem) · [iconForItem](#iconforitem) · [heightOfItem, viewForItem, attributedValueForItem](#heightofitem-viewforitem-attributedvalueforitem) · [menuForItem](#menuforitem) · [outlineKey](#outlinekey)
 
 ### numberOfChildren
 
@@ -165,6 +165,17 @@ An item's context menu, or 0 for none, as a table's
 secondary click (a long press on iOS and Android) with the item selected
 first, or for the selected item from the keyboard, on every platform the same
 way.
+
+### outlineKey
+
+```c
+optional bool outlineKey(UXOutlineView* o, UXEvent* e)
+```
+
+A key while the outline has the keyboard; true when you took it. Asked first,
+then the table delegate's
+[`tableKey`](/compiler/api/uxkit/uxtabledelegate/#tablekey), then the
+outline's `keyDown`, then the platform's own handling, as for a table.
 
 ## See also
 

@@ -114,6 +114,7 @@ void ux_ios_gl_present(pointer view);
 i32 ux_ios_gl_paint(pointer view, i32 win, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_table_reload(i32 handle, i32 node);
 void ux_ios_table_select(i32 handle, i32 node, i32* rows, i32 n);
+void ux_ios_table_scroll_to(i32 handle, i32 node, i32 row);
 void ux_ios_set_touch(pointer fn);
 // native scroll containers: a UIScrollView whose document view draws the scroll view's subtree
 void ux_ios_set_scroll_content(pointer fn);
@@ -2021,6 +2022,12 @@ class UXIosDriver : Object<UXViewDriver>
                     ux_ios_table_select(handle, i, &rows[(i32)0], nsel);
                     tv.clearNativeSelectionPush();
                     }
+                // a row scrollRowToVisible asked for
+                if (tv.nativeScrollTarget() >= (i32)0)
+                    {
+                    ux_ios_table_scroll_to(handle, i, tv.nativeScrollTarget());
+                    tv.clearNativeScroll();
+                    }
                 ux_ios_set_control_hidden(handle, i, self.effectiveHidden(tree, i));
                 continue;
                 }
@@ -2335,6 +2342,10 @@ class UXIosDriver : Object<UXViewDriver>
         gIosDrawOY = y;
         }
     // A scroll view is a UIScrollView, which owns the offset (realizeTree)
+    i32 tablesNative(void)
+        {
+        return (i32)1;
+        }
     bool scrollsNatively(void)
         {
         return true;

@@ -70,7 +70,7 @@ tree.addColumn((u8*)"Name", 200);
 ## Topics
 
 **Source** · [setOutlineSource](#setoutlinesource)
-**The visible list** · [visibleCount](#visiblecount) · [nodeAt](#nodeat) · [rowForItem](#rowforitem) · [itemAtWindowPoint](#itematwindowpoint)
+**The visible list** · [visibleCount](#visiblecount) · [nodeAt](#nodeat) · [rowForItem](#rowforitem) · [scrollItemToVisible](#scrollitemtovisible) · [itemAtWindowPoint](#itematwindowpoint)
 **Expansion** · [isExpanded](#isexpanded) · [setExpanded](#setexpanded)
 **Look** · [setSourceList](#setsourcelist)
 
@@ -107,6 +107,17 @@ i32 rowForItem(pointer item)
 ```
 
 The row currently showing an item, or `-1` when it is folded away.
+
+### scrollItemToVisible
+
+```c
+bool scrollItemToVisible(Object* item)
+```
+
+Scrolls the least that brings the item's row fully into view, as the table's
+[`scrollRowToVisible`](/compiler/api/uxkit/uxtableview/#scrollrowtovisible).
+False when the item has no visible row (its parent is folded, or it is not in
+the outline); expand its parents first.
 
 ### itemAtWindowPoint
 

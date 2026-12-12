@@ -3765,6 +3765,37 @@ void ux_ios_test_table_pull(int handle, int node)
     }
 /* The app's selection, pushed in (programmatic selection never calls the delegate, and the tag
  * mutes it anyway). */
+/* Scroll the native table at node the least that brings row into view. */
+void ux_ios_table_scroll_to(int handle, int node, int row)
+    {
+    UITableView* tv = (UITableView*)gCtl[handle][node];
+    if (![tv isKindOfClass:UITableView.class] || row < 0 || row >= [tv numberOfRowsInSection:0])
+        return;
+    [tv layoutIfNeeded];
+    [tv scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0] atScrollPosition:UITableViewScrollPositionNone animated:NO];
+    }
+/* For tests: the rows the native table at node shows whole (first, last), or -1, -1. */
+void ux_ios_test_table_visible_rows(int handle, int node, int* first, int* last)
+    {
+    *first = -1;
+    *last = -1;
+    UITableView* tv = (UITableView*)gCtl[handle][node];
+    if (![tv isKindOfClass:UITableView.class])
+        return;
+    [tv layoutIfNeeded];
+    CGRect vis = CGRectMake(tv.contentOffset.x, tv.contentOffset.y + tv.adjustedContentInset.top, tv.bounds.size.width,
+                            tv.bounds.size.height - tv.adjustedContentInset.top - tv.adjustedContentInset.bottom);
+    for (NSIndexPath* ip in tv.indexPathsForVisibleRows)
+        {
+        CGRect r = [tv rectForRowAtIndexPath:ip];
+        if (!CGRectContainsRect(vis, r))
+            continue;
+        if (*first < 0 || ip.row < *first)
+            *first = (int)ip.row;
+        if (ip.row > *last)
+            *last = (int)ip.row;
+        }
+    }
 void ux_ios_table_select(int handle, int node, int* rows, int n)
     {
     UITableView* tv = (UITableView*)gCtl[handle][node];

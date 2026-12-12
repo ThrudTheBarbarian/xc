@@ -79,6 +79,8 @@ void ux_and_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height
 void ux_and_set_table_refresh_hook(pointer fn);
 void ux_and_set_table_swipe_hooks(pointer count, pointer title, pointer color, pointer style, pointer chose);
 void ux_and_set_table_menu_hooks(pointer menu, pointer key, pointer pick);
+void ux_and_set_table_key_hook(pointer fn);
+void ux_and_table_scroll_to(i32 handle, i32 node, i32 row);
 void ux_and_menu_popup(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y);
 void ux_and_set_sheet_hook(pointer fn);
 void ux_and_set_notify_hooks(pointer answer, pointer opened);
@@ -311,6 +313,12 @@ i32 xgAndTableMenu(pointer t, i32 row, i32 x, i32 y)
     {
     UXTableView* tv = (UXTableView* ?)(Object*)t;
     return tv != (UXTableView*)0 && tv.pressRowMenu(row, x, y) ? (i32)1 : (i32)0;
+    }
+// A hardware key at the focused list: the app's tableKey, then the table's keyDown; 1 when taken.
+i32 xgAndTableKey(pointer t, i32 key, i32 mods)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    return tv != (UXTableView*)0 && tv.nativeKey(key, mods) ? (i32)1 : (i32)0;
     }
 i32 xgAndTableMenuKey(pointer t)
     {
@@ -902,6 +910,7 @@ class UXAndroidDriver : Object<UXViewDriver>
             ux_and_set_table_swipe_hooks((pointer)&xgAndSwipeCount, (pointer)&xgAndSwipeTitle, (pointer)&xgAndSwipeColor,
                                          (pointer)&xgAndSwipeStyle, (pointer)&xgAndSwipeChose);
             ux_and_set_table_menu_hooks((pointer)&xgAndTableMenu, (pointer)&xgAndTableMenuKey, (pointer)&xgAndContextPick);
+            ux_and_set_table_key_hook((pointer)&xgAndTableKey);
             ux_and_set_sheet_hook((pointer)&xgAndSheet);
             ux_and_set_notify_hooks((pointer)&ux_notify_permission, (pointer)&ux_notify_opened);
             ux_and_set_notify_action_hook((pointer)&ux_notify_action);
@@ -1906,6 +1915,12 @@ class UXAndroidDriver : Object<UXViewDriver>
                     ux_and_table_select(handle, i, &rows[(i32)0], nsel);
                     tv.clearNativeSelectionPush();
                     }
+                // a row scrollRowToVisible asked for
+                if (tv.nativeScrollTarget() >= (i32)0)
+                    {
+                    ux_and_table_scroll_to(handle, i, tv.nativeScrollTarget());
+                    tv.clearNativeScroll();
+                    }
                 ux_and_set_control_hidden(handle, i, self.effectiveHidden(tree, i));
                 continue;
                 }
@@ -2305,6 +2320,10 @@ class UXAndroidDriver : Object<UXViewDriver>
         gAndDrawOY = y;
         }
     // A scroll view is a ScrollView, which owns the offset (realizeTree)
+    i32 tablesNative(void)
+        {
+        return (i32)1;
+        }
     bool scrollsNatively(void)
         {
         return true;

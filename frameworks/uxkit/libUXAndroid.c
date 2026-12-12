@@ -684,6 +684,19 @@ typedef void (*ctx_pick_fn)(int pick);
 static tbl_menu_fn gTblMenu;
 static tbl_menukey_fn gTblMenuKey;
 static ctx_pick_fn gCtxPick;
+/* A hardware key at a native list that has the focus: to the toolkit (the app's tableKey, then the
+   table's keyDown); 1 when taken, and the list does nothing more with it. */
+typedef int (*tbl_key_fn)(void *peer, int key, int mods);
+static tbl_key_fn gTblKey;
+void ux_and_set_table_key_hook(void *fn) { gTblKey = (tbl_key_fn)fn; }
+static int and_ux_key(int code, int meta, int uni, int *mods);
+static jint n_tbl_key(JNIEnv *env, jclass c, jint id, jint code, jint meta, jint uni) {
+    (void)env; (void)c;
+    void *p = tblPeer(id);
+    int m = 0;
+    int k = and_ux_key(code, meta, uni, &m);
+    return p && k && gTblKey ? gTblKey(p, k, m) : 0;
+}
 void ux_and_set_table_menu_hooks(void *menu, void *key, void *pick) {
     gTblMenu = (tbl_menu_fn)menu;
     gTblMenuKey = (tbl_menukey_fn)key;
@@ -845,8 +858,8 @@ void ux_and_set_touch(void *fn) { gTouch = (ux_touch_fn)fn; }
 typedef int (*ux_key_fn)(int handle, int key, int mods);
 static ux_key_fn gKey;
 void ux_and_set_key_hook(void *fn) { gKey = (ux_key_fn)fn; }
-static jint n_draw_key(JNIEnv *env, jclass c, jint id, jint code, jint meta, jint uni) {
-    (void)env; (void)c;
+/* An Android key (code, meta state, its character) as the toolkit's key code and modifiers; 0 for none. */
+static int and_ux_key(int code, int meta, int uni, int *mods) {
     int k = 0;
     switch (code) {
     case 19: k = 0x4800; break;   /* DPAD_UP */
@@ -873,6 +886,13 @@ static jint n_draw_key(JNIEnv *env, jclass c, jint id, jint code, jint meta, jin
     if (meta & 0x1000) m |= 0x04;  /* META_CTRL_ON */
     if (meta & 0x2) m |= 0x08;     /* META_ALT_ON */
     if (meta & 0x10000) m |= 0x10; /* META_META_ON */
+    *mods = m;
+    return k;
+}
+static jint n_draw_key(JNIEnv *env, jclass c, jint id, jint code, jint meta, jint uni) {
+    (void)env; (void)c;
+    int m = 0;
+    int k = and_ux_key(code, meta, uni, &m);
     return k && gKey ? gKey(id >> 8, k, m) : 0;
 }
 /* A view the toolkit draws took the keyboard: the window's drawn content takes the focus. */
@@ -2000,6 +2020,39 @@ int ux_and_test_table_multi(int handle, int node) {
     (*env)->DeleteLocalRef(env, list);
     check(env, "test_table_multi");
     return m == 2 ? 1 : 0;
+}
+void ux_and_table_scroll_to(int handle, int node, int row) {
+    jobject t = tableAt(handle, node);
+    if (!t) return;
+    JNIEnv *env = envNow();
+    (*env)->CallVoidMethod(env, t, (*env)->GetMethodID(env, gTableCls, "scrollToRow", "(I)V"), (jint)row);
+    check(env, "table_scroll_to");
+}
+/* tests: the rows shown whole (first, last); a key at the list as a hardware keyboard delivers it; the
+   list's own checked row */
+void ux_and_test_table_visible_rows(int handle, int node, int *first, int *last) {
+    *first = *last = -1;
+    jobject t = tableAt(handle, node);
+    if (!t) return;
+    JNIEnv *env = envNow();
+    jint v = (*env)->CallIntMethod(env, t, (*env)->GetMethodID(env, gTableCls, "testVisibleRows", "()I"));
+    if (!check(env, "testVisibleRows") || v < 0) return;
+    *first = (int)(v >> 16);
+    *last = (int)(v & 0xFFFF);
+}
+int ux_and_test_table_key(int handle, int node, int code, int meta) {
+    jobject t = tableAt(handle, node);
+    if (!t) return 0;
+    JNIEnv *env = envNow();
+    jint r = (*env)->CallIntMethod(env, t, (*env)->GetMethodID(env, gTableCls, "testTableKey", "(II)I"), (jint)code, (jint)meta);
+    return check(env, "testTableKey") ? (int)r : 0;
+}
+int ux_and_test_table_checked(int handle, int node) {
+    jobject t = tableAt(handle, node);
+    if (!t) return -2;
+    JNIEnv *env = envNow();
+    jint r = (*env)->CallIntMethod(env, t, (*env)->GetMethodID(env, gTableCls, "testCheckedRow", "()I"));
+    return check(env, "testCheckedRow") ? (int)r : -2;
 }
 void ux_and_table_select(int handle, int node, int *rows, int n) {
     jobject t = tableAt(handle, node);
@@ -4655,6 +4708,7 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeSelect", "(I[I)V", (void *)n_tbl_select },
         { "nativeRowMenu", "(IIII)I", (void *)n_tbl_rowmenu },
         { "nativeMenuKey", "(I)I", (void *)n_tbl_menukey },
+        { "nativeTableKey", "(IIII)I", (void *)n_tbl_key },
         { "nativeContextPick", "(I)V", (void *)n_ctx_pick },
         { "nativeLevel", "(II)I", (void *)n_tbl_level },
         { "nativeDisclosure", "(II)I", (void *)n_tbl_disclosure },

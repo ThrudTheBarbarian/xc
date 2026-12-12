@@ -2301,6 +2301,85 @@ pointer w32TreeRClick(NMHDR* nh, pointer lp, i32* handled)
     }
 // WM_CONTEXTMENU from the keyboard (Shift-F10, the Apps key: the point is -1, -1) on a native table or
 // tree: the selected row's menu.  True when one was shown.
+// A key at a native table (SysListView32) or tree (SysTreeView32) that has the keyboard: offered to the
+// toolkit (the app's tableKey, then the table's keyDown) before the control's own handling (arrows,
+// incremental search).  Characters are offered as their WM_CHAR, the keys without one (arrows, Delete,
+// Backspace, Return, Escape, F10, the menu key) as their WM_KEYDOWN.  Control and Alt stay the control's
+// and the menus'.  True when the toolkit took it (the message goes no further).
+bool w32TableKey(pointer ctl, u32 message, u32 wp)
+    {
+    u8 cls[32];
+    if (ctl == (pointer)0 || GetClassNameA(ctl, (pointer)&cls[0], (i32)32) == (i32)0)
+        {
+        return false;
+        }
+    if (!UXIcon.same(&cls[0], (u8*)"SysListView32") && !UXIcon.same(&cls[0], (u8*)"SysTreeView32"))
+        {
+        return false;
+        }
+    if ((i32)GetKeyState((i32)$11) < (i32)0 || (i32)GetKeyState((i32)$12) < (i32)0) // Control, Alt
+        {
+        return false;
+        }
+    UXTableView* tv = (UXTableView* ?)(Object*)GetWindowLongPtrA(ctl, (i32)GWLP_USERDATA);
+    if (tv == (UXTableView*)0)
+        {
+        return false;
+        }
+    u16 key = (u16)0;
+    if (message == (u32)WM_KEYDOWN)
+        {
+        if (wp == (u32)$0D)
+            {
+            key = (u16)$0D; // Return
+            }
+        else if ((wp >= (u32)$21 && wp <= (u32)$28) || wp == (u32)$2E || wp == (u32)$08 || wp == (u32)$1B || wp == (u32)$79 || wp == (u32)$5D)
+            {
+            key = w32Key(wp); // PgUp..Down, Delete, Backspace, Escape, F10, the menu key
+            }
+        }
+    else if (message == (u32)WM_CHAR)
+        {
+        u32 c = wp & (u32)$FF;
+        if (c >= (u32)$20 && c != (u32)$7F) // the keys without a character were offered as WM_KEYDOWN
+            {
+            key = (u16)c;
+            }
+        }
+    if (key == (u16)0)
+        {
+        return false;
+        }
+    return tv.nativeKey((i32)key, (i32)w32Mods());
+    }
+// Scroll a native table or tree the least that brings its row r into view.
+void w32TableEnsureVisible(pointer ctl, i32 r)
+    {
+    u8 cls[32];
+    if (ctl == (pointer)0 || r < (i32)0 || GetClassNameA(ctl, (pointer)&cls[0], (i32)32) == (i32)0)
+        {
+        return;
+        }
+    if (UXIcon.same(&cls[0], (u8*)"SysListView32"))
+        {
+        SendMessageA(ctl, (u32)$1013, (pointer)r, (pointer)0); // LVM_ENSUREVISIBLE, the whole row
+        return;
+        }
+    if (UXIcon.same(&cls[0], (u8*)"SysTreeView32"))
+        {
+        pointer it = SendMessageA(ctl, (u32)TVM_GETNEXTITEM, (pointer)0, (pointer)0); // TVGN_ROOT
+        i32 n = r;
+        while (n > (i32)0 && it != (pointer)0)
+            {
+            it = SendMessageA(ctl, (u32)TVM_GETNEXTITEM, (pointer)6, it); // TVGN_NEXTVISIBLE
+            n = n - (i32)1;
+            }
+        if (it != (pointer)0)
+            {
+            SendMessageA(ctl, (u32)$1114, (pointer)0, it); // TVM_ENSUREVISIBLE
+            }
+        }
+    }
 bool w32KeyContextMenu(pointer ctl, pointer lp)
     {
     if ((u64)lp != (u64)$FFFFFFFF && (i64)lp != (i64)-1)
@@ -7588,6 +7667,12 @@ class UXWin32Driver : Object<UXViewDriver>
                         {
                         self.tablePushSelection(t.nodes[i].ctrl, tv);
                         }
+                    // a row scrollRowToVisible asked for
+                    if (tv != (UXTableView*)0 && tv.nativeScrollTarget() >= (i32)0)
+                        {
+                        w32TableEnsureVisible(t.nodes[i].ctrl, tv.nativeScrollTarget());
+                        tv.clearNativeScroll();
+                        }
                     }
                 }
             else if (k == (i32)UXKindScroll && self.isUnderTable(t, i) == (i32)0)
@@ -7665,6 +7750,10 @@ class UXWin32Driver : Object<UXViewDriver>
     // stayed selected and the control ended up holding the UNION of the old selection and the new
     // one.  Clearing row by row is O(rows) and actually works.  The echo guard covers the whole
     // operation, so the model is not overwritten by its own half-finished state.
+    i32 tablesNative(void)
+        {
+        return (i32)1;
+        }
     void tablePushSelection(pointer lv, UXTableView* tv)
         {
         i32 want[256];
@@ -8740,6 +8829,16 @@ class UXWin32Driver : Object<UXViewDriver>
             gUXModifiers = w32Mods();
             ev.modifiers = gUXModifiers;
             return;
+            }
+        // A native table or tree with the keyboard: the key is the toolkit's first (tableKey, keyDown)
+        if (onWindow == (i32)0 && (msg.message == (u32)WM_KEYDOWN || msg.message == (u32)WM_CHAR) &&
+            w32TableKey(msg.hwnd, msg.message, (u32)msg.wParam))
+            {
+            if (gApp != (UXApplication*)0)
+                {
+                gApp.displayIfNeeded();
+                }
+            return; // consumed: not the control's (and no WM_CHAR made of it)
             }
         // A text view's RichEdit: Control-Z, Shift-Control-Z and Control-Y are the view's undo (the
         // RichEdit's own is off), and a click, a drag or a moving key is the user moving the selection

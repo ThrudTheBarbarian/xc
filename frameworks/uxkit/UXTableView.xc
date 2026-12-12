@@ -104,6 +104,10 @@ class UXSwipeAction : Object
 protocol UXTableDelegate
     {
     optional void tableSelectionDidChange(UXTableView * t, i32 row);
+    // A key while the table has the keyboard (a letter, Delete, Return, an arrow; not one with Command on
+    // Apple's platforms or Control elsewhere): true when the app took it.  A key the app does not take goes
+    // to the table's keyDown (a subclass's), then to the platform's own handling: arrows, type-select.
+    optional bool tableKey(UXTableView * t, UXEvent * e);
     }
 
 // The type of that optional method, so it can be taken as a `callback` and tested.
@@ -266,6 +270,7 @@ bool gUXCellRowEmphasized;
             {
             return;
             }
+        table.takeKeyboard(); // a click on a row gives the table the keys, as on every platform's list
         // Modifier clicks are discrete (no drag): ctrl toggles this row, shift extends from the anchor.
         if (table.allowsMultipleSelection() && (e.modifiers & gUXCommandModifier) != (u16)0)
             {
@@ -421,6 +426,9 @@ bool gUXCellRowEmphasized;
     bool rowHeightSet; // the app chose it (setRowHeight): a native table takes it too
     i32 selectedRow;     // the anchor row: -1 = none, else the last row clicked (shift extends from it)
     i32 lastMenuRow;     // the row whose context menu was shown last (-1 none): for an item's action
+    bool inNativeKey;    // nativeKey is offering a key to keyDown
+    bool nativeKeyDeclined; // ...and keyDown let it through (the platform handles it)
+    i32 nativeScrollRow; // scrollRowToVisible asked for this row (-1 none): the driver brings it into view
     Array<UXSwipeAction>* swipeHeld; // the swipe actions swipeActionAt read last (their titles live on)
     bool allowsMultiple; // off: one row at a time; on: ctrl toggles, shift extends a range
     bool dragsRows;      // a row can be dragged out, onto a window of the app (UXApplication.setItemDropHandler)
@@ -464,6 +472,7 @@ bool gUXCellRowEmphasized;
         dragsRows = false;
         nrows = (i32)0;
         lastMenuRow = (i32)-1;
+        nativeScrollRow = (i32)-1;
         rowTops = (i32*)0;
         rowTopsCap = (i32)0;
         onRefresh = (callback void(UXTableView * sender))0;
@@ -888,7 +897,108 @@ bool gUXCellRowEmphasized;
             {
             return;
             }
+        if (inNativeKey)
+            {
+            nativeKeyDeclined = true; // not taken: the native table goes on with it
+            return;
+            }
         super.keyDown(e);
+        }
+    // The table becomes its window's first responder (a click on one of its rows): its delegate's
+    // tableKey and keyDown hear the keys from then on.
+    void takeKeyboard(void)
+        {
+        if (owner == (UXViewTree*)0 || owner.winHandle == (i32)0 || gApp == (UXApplication*)0)
+            {
+            return;
+            }
+        UXWindow* w = gApp.windowWithHandle(owner.winHandle);
+        if (w != (UXWindow*)0 && w.firstResponder != (UXResponder*)self)
+            {
+            w.makeFirstResponder((UXResponder*)self);
+            }
+        }
+    // A table takes the keyboard (a click on it gives it the keys, as a list on every platform), so its
+    // delegate's tableKey and keyDown hear them where the table is drawn, or the platform's list does not
+    // take keys itself.
+    bool acceptsFirstResponder(void)
+        {
+        return true;
+        }
+    // A key the window gives the table (a drawn table, or one the window has as first responder): the app's
+    // hook first, then keyDown.
+    bool keyPreview(UXEvent* e)
+        {
+        return self.appTakesKey(e);
+        }
+    // The app's own key hook: the delegate's tableKey (an outline asks its source's outlineKey).
+    bool appTakesKey(UXEvent* e)
+        {
+        if (delegate == (UXTableDelegate*)0)
+            {
+            return false;
+            }
+        callback f bool(UXTableView * t, UXEvent * e) = &delegate.tableKey;
+        return f && f(self, e);
+        }
+    // A key at the native table, which has the keyboard: the app's hook, then keyDown (a subclass may take
+    // it there); true when either took it, so the platform does nothing more with it.
+    bool nativeKey(i32 key, i32 mods)
+        {
+        UXEvent* e = new UXEvent();
+        e.kind = (u8)UXEventKeyDown;
+        e.key = (u16)key;
+        e.modifiers = (u16)mods;
+        if (self.appTakesKey(e))
+            {
+            return true;
+            }
+        inNativeKey = true;
+        nativeKeyDeclined = false;
+        self.keyDown(e);
+        inNativeKey = false;
+        return !nativeKeyDeclined;
+        }
+
+    // Scroll the least that brings row r fully into view (nothing when it already is).  A native table is
+    // scrolled by its own control the next time the window is drawn; a drawn one at once.  Selecting a row
+    // from code does not scroll by itself.
+    void scrollRowToVisible(i32 r)
+        {
+        if (r < (i32)0 || r >= nrows)
+            {
+            return;
+            }
+        callback nt i32(void) = &gDriver.tablesNative;
+        if (gDriver != (UXViewDriver*)0 && nt && nt() != (i32)0)
+            {
+            nativeScrollRow = r; // the driver's next pass scrolls the native control
+            }
+        else if (scroll != (UXScrollView*)0)
+            {
+            i32 top = self.rowTop(r);
+            i32 bottom = top + self.rowHeightAt(r);
+            i32 now = scroll.scrollPx();
+            i32 view = scroll.viewportPx();
+            if (top < now)
+                {
+                scroll.scrollTo(top);
+                }
+            else if (bottom > now + view)
+                {
+                scroll.scrollTo(bottom - view);
+                }
+            }
+        self.setNeedsDisplay();
+        }
+    // For the drivers: the row a native table must bring into view (-1 none), and done.
+    i32 nativeScrollTarget(void)
+        {
+        return nativeScrollRow;
+        }
+    void clearNativeScroll(void)
+        {
+        nativeScrollRow = (i32)-1;
         }
     bool hasSwipeActions(i32 row)
         {

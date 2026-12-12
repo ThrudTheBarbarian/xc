@@ -51,6 +51,8 @@ protocol UXOutlineDataSource
     // An item's context menu, as a table's menuForRow: on a secondary click (a long press), or from the
     // keyboard for the selected item.  0 for none.
     optional UXMenu* menuForItem(UXOutlineView * o, Object * item);
+    // A key while the outline has the keyboard, as UXTableDelegate.tableKey: true when the app took it.
+    optional bool outlineKey(UXOutlineView * o, UXEvent * e);
     }
 
 #define UX_INDENT 12 // px per level
@@ -260,6 +262,31 @@ class UXOutlineNode : Object
             self.setRowHeight((i16)UX_SL_ROW);
             }
         self.loadIfShown();
+        }
+    // The app's own key hook: the source's outlineKey, then the table delegate's tableKey.
+    bool appTakesKey(UXEvent* e)
+        {
+        if (outlineSource != (UXOutlineDataSource*)0)
+            {
+            callback f bool(UXOutlineView * o, UXEvent * e) = &outlineSource.outlineKey;
+            if (f && f(self, e))
+                {
+                return true;
+                }
+            }
+        return super.appTakesKey(e);
+        }
+    // Scroll the least that brings item's row into view (its parents must be expanded); false when the
+    // item has no visible row.
+    bool scrollItemToVisible(Object* item)
+        {
+        i32 r = self.rowForItem((pointer)item);
+        if (r < (i32)0)
+            {
+            return false;
+            }
+        self.scrollRowToVisible(r);
+        return true;
         }
     // A row's context menu: its item's (menuForItem).
     UXMenu* rowMenu(i32 r)

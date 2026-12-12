@@ -123,6 +123,8 @@ void ux_ak_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height)
 void ux_ak_set_table_acc_hook(pointer fn);
 void ux_ak_set_table_swipe_hooks(pointer count, pointer title, pointer color, pointer style, pointer chose);
 void ux_ak_set_table_menu_hooks(pointer menu, pointer key);
+void ux_ak_set_table_key_hook(pointer fn);
+void ux_ak_table_scroll_to_row(i32 handle, i32 node, i32 row);
 i32 ux_ak_menu_popup(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y);
 void ux_ak_set_outline_drag_hook(pointer fn);
 pointer ux_ak_outline_item_at(i32 handle, i32 node, i32 x, i32 y);
@@ -920,6 +922,17 @@ i32 xgAKTableMenu(pointer t, i32 row, i32 x, i32 y)
     UXTableView* tv = (UXTableView* ?)(Object*)t;
     return tv != (UXTableView*)0 && tv.nativeRowSecondaryClick(row, x, y) ? (i32)1 : (i32)0;
     }
+// A key at the native table or outline: the app's tableKey, then the table's keyDown; 1 when taken.
+i32 xgAKTableKey(pointer t, i32 key, i32 mods)
+    {
+    UXTableView* tv = (UXTableView* ?)(Object*)t;
+    i32 took = tv != (UXTableView*)0 && tv.nativeKey(key, mods) ? (i32)1 : (i32)0;
+    if (took != (i32)0 && gAKApp != (UXApplication*)0)
+        {
+        gAKApp.displayIfNeeded();
+        }
+    return took;
+    }
 i32 xgAKTableMenuKey(pointer t)
     {
     UXTableView* tv = (UXTableView* ?)(Object*)t;
@@ -1089,6 +1102,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_set_table_swipe_hooks((pointer)&xgAKSwipeCount, (pointer)&xgAKSwipeTitle, (pointer)&xgAKSwipeColor, (pointer)&xgAKSwipeStyle,
                                     (pointer)&xgAKSwipeChose);
         ux_ak_set_table_menu_hooks((pointer)&xgAKTableMenu, (pointer)&xgAKTableMenuKey);
+        ux_ak_set_table_key_hook((pointer)&xgAKTableKey);
         ux_ak_set_outline_hooks((pointer)&xgAKOutlineChildren, (pointer)&xgAKOutlineChild,
                                 (pointer)&xgAKOutlineExpandable, (pointer)&xgAKOutlineValue,
                                 (pointer)&xgAKOutlineDidExpand);
@@ -3244,8 +3258,17 @@ class UXAppKitDriver : Object<UXViewDriver>
 
     // ---- menus (NSMenu, built from the neutral UXMenuDef — same walk as UXWin32Driver) ---------
     // The model's selection into the native table or outline, when the model changed it (not a click).
+    i32 tablesNative(void)
+        {
+        return (i32)1;
+        }
     void pushSelection(i32 handle, i32 node, UXTableView* tv)
         {
+        if (tv != (UXTableView*)0 && tv.nativeScrollTarget() >= (i32)0)
+            {
+            ux_ak_table_scroll_to_row(handle, node, tv.nativeScrollTarget());
+            tv.clearNativeScroll();
+            }
         if (tv == (UXTableView*)0 || !tv.nativeSelectionNeedsPush())
             {
             return;

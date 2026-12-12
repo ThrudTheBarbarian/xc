@@ -3611,9 +3611,26 @@ void ux_gtk_set_table_menukey_hook(void* fn)
     {
     gTblMenuKey = (tbl_menukey_fn)fn;
     }
+/* A key at a table or an outline that has the keyboard: offered to the toolkit (the app's tableKey, then
+   the table's keyDown) before the column view's own handling (the arrows), in the capture phase.  Keys with
+   Control, Alt or Super stay GTK's.  Taken: GTK does nothing more with it. */
+typedef int (*tbl_key_fn)(void* peer, int key, int mods);
+static tbl_key_fn gTblKey;
+void ux_gtk_set_table_key_hook(void* fn)
+    {
+    gTblKey = (tbl_key_fn)fn;
+    }
 static gboolean tbl_menu_key(GtkEventControllerKey* k, guint kv, guint code, GdkModifierType mods, gpointer cv)
     {
     (void)k; (void)code;
+    if (gTblKey)
+        {
+        if (mods & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK | GDK_META_MASK))
+            return FALSE;
+        int c = (kv == GDK_KEY_Return || kv == GDK_KEY_KP_Enter) ? 0x0D : key_code(kv);
+        void* p = cv ? g_object_get_data(G_OBJECT(cv), "ux-peer") : NULL;
+        return (c && p && gTblKey(p, c, mods_of(mods))) ? TRUE : FALSE;
+        }
     int menu = kv == GDK_KEY_Menu || (kv == GDK_KEY_F10 && (mods & GDK_SHIFT_MASK));
     void* peer = cv ? g_object_get_data(G_OBJECT(cv), "ux-peer") : NULL;
     return (menu && peer && gTblMenuKey && gTblMenuKey(peer)) ? TRUE : FALSE;
@@ -3624,6 +3641,67 @@ static void tbl_add_menu_key(GtkWidget* cv)
     gtk_event_controller_set_propagation_phase(kc, GTK_PHASE_CAPTURE);
     g_signal_connect(kc, "key-pressed", G_CALLBACK(tbl_menu_key), cv);
     gtk_widget_add_controller(cv, kc);
+    }
+/* Scroll the table or outline at node the least that brings row into view.  GTK's own scroll_to measures
+   the rows it passes and brings the row in at the view's top; for a row that was below the view, the least
+   scroll has its bottom at the view's bottom, so once GTK has laid the rows out (an idle later) the
+   scroller is moved up by the view less the row's height. */
+typedef struct { GtkAdjustment* adj; GListModel* model; guint row; } TblScrollFix;
+static gboolean tbl_scroll_fix(gpointer p)
+    {
+    TblScrollFix* f = (TblScrollFix*)p;
+    guint n = g_list_model_get_n_items(f->model);
+    double up = gtk_adjustment_get_upper(f->adj), page = gtk_adjustment_get_page_size(f->adj);
+    if (n > 0 && up > 0 && page > 0)
+        {
+        double rh = up / (double)n, top = rh * f->row, bottom = top + rh, v = gtk_adjustment_get_value(f->adj);
+        if (bottom > v + page || top < v || v > top) /* row at the top after scroll_to: lift it to the bottom */
+            gtk_adjustment_set_value(f->adj, bottom - page > 0 ? bottom - page : 0);
+        }
+    g_object_unref(f->adj);
+    g_object_unref(f->model);
+    g_free(f);
+    return G_SOURCE_REMOVE;
+    }
+void ux_gtk_table_scroll_to(int handle, int node, int row)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node] || row < 0)
+        return;
+    GtkWidget* cv = g_object_get_data(G_OBJECT(gCtl[handle][node]), "ux-view");
+    if (!cv || !GTK_IS_COLUMN_VIEW(cv))
+        return;
+    GListModel* m = G_LIST_MODEL(gtk_column_view_get_model(GTK_COLUMN_VIEW(cv)));
+    guint n = m ? g_list_model_get_n_items(m) : 0;
+    GtkAdjustment* a = GTK_IS_SCROLLED_WINDOW(gCtl[handle][node]) ? gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(gCtl[handle][node])) : NULL;
+    if (!m || (guint)row >= n)
+        return;
+    double up = a ? gtk_adjustment_get_upper(a) : 0, page = a ? gtk_adjustment_get_page_size(a) : 0, v = a ? gtk_adjustment_get_value(a) : 0;
+    double rh = (n > 0 && up > 0) ? up / (double)n : 0;
+    if (rh > 0 && page > 0 && rh * row >= v && rh * (row + 1) <= v + page)
+        return; /* already whole in view */
+    int below = rh > 0 && rh * row >= v;
+    gtk_column_view_scroll_to(GTK_COLUMN_VIEW(cv), (guint)row, NULL, GTK_LIST_SCROLL_NONE, NULL);
+    if (below && a)
+        {
+        TblScrollFix* f = g_new0(TblScrollFix, 1);
+        f->adj = g_object_ref(a);
+        f->model = g_object_ref(m);
+        f->row = (guint)row;
+        g_idle_add(tbl_scroll_fix, f);
+        }
+    }
+/* For tests: the table's scroller (value, page size, total height), to work out the rows in view. */
+void ux_gtk_test_table_scroll(int handle, int node, int* value, int* page, int* upper)
+    {
+    *value = *page = *upper = -1;
+    if (handle <= 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node])
+        return;
+    if (!GTK_IS_SCROLLED_WINDOW(gCtl[handle][node]))
+        return;
+    GtkAdjustment* a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(gCtl[handle][node]));
+    *value = (int)gtk_adjustment_get_value(a);
+    *page = (int)gtk_adjustment_get_page_size(a);
+    *upper = (int)gtk_adjustment_get_upper(a);
     }
 /* For tests: a key at the table or outline at node, as GTK delivers it (keyval, modifiers); 1 if taken. */
 int ux_gtk_test_table_key(int handle, int node, int kv, int shift)

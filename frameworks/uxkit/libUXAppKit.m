@@ -5578,6 +5578,23 @@ static BOOL ak_table_menu_at(NSTableView* tv, NSPoint inWindow)
     g_tblMenuTaken = g_tbl_menu(peer, (int)row, (int)c.x, (int)c.y) ? YES : NO;
     return g_tblMenuTaken;
     }
+/* A key at a native table or outline that has the keyboard: offered to the toolkit (the app's tableKey,
+   then the table's keyDown) before the control's own handling (arrows, type-select).  Keys with Command
+   stay the menu's and the control's.  Answers whether the toolkit took it. */
+typedef int (*ux_tbl_key_fn)(void* peer, int key, int mods);
+static ux_tbl_key_fn g_tbl_key = 0;
+void ux_ak_set_table_key_hook(void* fn)
+    {
+    g_tbl_key = (ux_tbl_key_fn)fn;
+    }
+static BOOL ak_table_key(NSTableView* tv, NSEvent* e)
+    {
+    if (!g_tbl_key || ([e modifierFlags] & NSEventModifierFlagCommand))
+        return NO;
+    void* peer = ak_table_peer(tv);
+    int k = ak_key_code(e);
+    return (peer && k && g_tbl_key(peer, k, ak_mods_of(e))) ? YES : NO;
+    }
 static BOOL ak_table_menu_key(NSTableView* tv, NSEvent* e)
     {
     NSString* ch = [e charactersIgnoringModifiers];
@@ -5600,7 +5617,7 @@ static BOOL ak_table_menu_key(NSTableView* tv, NSEvent* e)
     }
 - (void)keyDown:(NSEvent*)e
     {
-    if (ak_table_menu_key(self, e))
+    if (g_tbl_key ? ak_table_key(self, e) : ak_table_menu_key(self, e))
         return;
     [super keyDown:e];
     }
@@ -5709,6 +5726,54 @@ void ux_ak_table_reload(int handle, int node)
 // reload above uses: without it selectRowIndexes comes straight back through
 // tableViewSelectionDidChange as "the user clicked", and the model we are copying FROM is rewritten
 // underneath us mid-push.
+/* Scroll the native table or outline at node the least that brings row into view. */
+void ux_ak_table_scroll_to_row(int handle, int node, int row)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return;
+    NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
+    if (![sv isKindOfClass:[NSScrollView class]])
+        return;
+    NSTableView* tv = (NSTableView*)[sv documentView];
+    if (tv && row >= 0 && row < [tv numberOfRows])
+        [tv scrollRowToVisible:row];
+    }
+/* For tests: the rows the native table at node shows whole (first, last), or -1, -1. */
+void ux_ak_test_table_visible_rows(int handle, int node, int* first, int* last)
+    {
+    *first = -1;
+    *last = -1;
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return;
+    NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
+    if (![sv isKindOfClass:[NSScrollView class]])
+        return;
+    NSTableView* tv = (NSTableView*)[sv documentView];
+    if (!tv)
+        return;
+    NSRect vis = [tv visibleRect];
+    NSRange r = [tv rowsInRect:vis];
+    if (r.length == 0)
+        return;
+    int f = (int)r.location, l = (int)(r.location + r.length - 1);
+    if (!NSContainsRect(vis, [tv rectOfRow:f]))
+        f++;
+    if (!NSContainsRect(vis, [tv rectOfRow:l]))
+        l--;
+    *first = f;
+    *last = l;
+    }
+/* For tests: the row the native table at node has selected (-1 none). */
+int ux_ak_test_table_selected_row(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return -1;
+    NSScrollView* sv = (NSScrollView*)g_ctl[handle][node];
+    if (![sv isKindOfClass:[NSScrollView class]])
+        return -1;
+    NSTableView* tv = (NSTableView*)[sv documentView];
+    return tv ? (int)[tv selectedRow] : -1;
+    }
 void ux_ak_table_select(int handle, int node, int* rows, int n)
     {
     if (node < 0 || node >= UX_MAXN)
@@ -5779,7 +5844,7 @@ void ux_ak_set_outline_hooks(void* children, void* child, void* expandable, void
     }
 - (void)keyDown:(NSEvent*)e
     {
-    if (ak_table_menu_key(self, e))
+    if (g_tbl_key ? ak_table_key(self, e) : ak_table_menu_key(self, e))
         return;
     [super keyDown:e];
     }

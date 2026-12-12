@@ -213,6 +213,13 @@ class UXResponder
         return true;
         }
 
+    // Asked by the window before keyDown, when this is its first responder: true takes the key (keyDown is
+    // not called).  A view whose delegate may take keys first (UXTableView's tableKey) answers here, so the
+    // delegate comes before a subclass's keyDown.  Nothing by default.
+    bool keyPreview(UXEvent* e)
+        {
+        return false;
+        }
     void keyDown(UXEvent* e)
         {
         if (nextResponder != (UXResponder*)0)

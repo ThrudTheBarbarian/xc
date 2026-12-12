@@ -970,7 +970,10 @@ class UXWindow : UXResponder
         {
         if (firstResponder != (UXResponder*)0)
             {
-            firstResponder.keyDown(e);
+            if (!firstResponder.keyPreview(e))
+                {
+                firstResponder.keyDown(e);
+                }
             return;
             }
         self.keyDown(e);

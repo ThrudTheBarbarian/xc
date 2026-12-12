@@ -1122,6 +1122,9 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
     // toolkit for the row's menu at the row, in the window's terms (dp); the toolkit shows it (contextMenu)
     private static native int nativeRowMenu(int id, int row, int x, int y);
     private static native int nativeMenuKey(int id);
+    // A hardware key at the list (it has the focus): the toolkit's first (the app's tableKey, then the
+    // table's keyDown), before the list's own handling (the arrows); 1 when the toolkit took it.
+    private static native int nativeTableKey(int id, int code, int meta, int unicode);
     private static native void nativeContextPick(int pick);
     // an OUTLINE is the same list: its flattened rows, indented by depth, with a disclosure arrow
     // in front of an item that can open; tapping the arrow opens or shuts it in the model
@@ -1191,9 +1194,10 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
         list.setOnKeyListener(new View.OnKeyListener() {
             public boolean onKey(View v, int code, android.view.KeyEvent e) {
                 if (e.getAction() != android.view.KeyEvent.ACTION_DOWN) return false;
-                boolean menu = code == android.view.KeyEvent.KEYCODE_MENU ||
-                               (code == android.view.KeyEvent.KEYCODE_F10 && e.isShiftPressed());
-                return menu && nativeMenuKey(UXTable.this.id) != 0;
+                // Control, Alt and Meta stay the list's and the system's
+                if ((e.getMetaState() & (android.view.KeyEvent.META_CTRL_ON | android.view.KeyEvent.META_ALT_ON |
+                                         android.view.KeyEvent.META_META_ON)) != 0) return false;
+                return nativeTableKey(UXTable.this.id, code, e.getMetaState(), e.getUnicodeChar()) != 0;
             }
         });
         adapter = new android.widget.BaseAdapter() {
@@ -1548,6 +1552,43 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
         return nativeRowMenu(id, pos, x, y) != 0;
     }
     // For tests: a long press on visible row r, as the list reports one.
+    // Scroll the least that brings row r into view: up to its top, or down to its bottom (the list's
+    // position only; in touch mode the row is not selected by it).
+    public void scrollToRow(int r) {
+        if (r < 0 || r >= adapter.getCount()) return;
+        int first = list.getFirstVisiblePosition(), h = list.getHeight() - list.getPaddingBottom();
+        View c = list.getChildAt(0);
+        int rh = c != null ? c.getHeight() : 0;
+        if (r < first || (r == first && c != null && c.getTop() < list.getPaddingTop())) {
+            list.setSelectionFromTop(r, list.getPaddingTop());
+            return;
+        }
+        View rv = list.getChildAt(r - first);
+        if (rv != null && rv.getBottom() <= h) return; // already whole in view
+        list.setSelectionFromTop(r, h - (rv != null ? rv.getHeight() : rh) - list.getDividerHeight() * 0);
+    }
+    // tests: the rows shown whole (first and last, as first * 65536 + last), and a key at the list as a
+    // hardware keyboard delivers it to the focused list
+    public int testVisibleRows() {
+        int first = list.getFirstVisiblePosition(), n = list.getChildCount(), h = list.getHeight() - list.getPaddingBottom();
+        int f = -1, l = -1;
+        for (int i = 0; i < n; i++) {
+            View v = list.getChildAt(i);
+            if (v.getTop() >= list.getPaddingTop() && v.getBottom() <= h) {
+                if (f < 0) f = first + i;
+                l = first + i;
+            }
+        }
+        return f < 0 ? -1 : f * 65536 + l;
+    }
+    public int testTableKey(int code, int meta) {
+        list.requestFocus();
+        long t = android.os.SystemClock.uptimeMillis();
+        boolean took = list.dispatchKeyEvent(new android.view.KeyEvent(t, t, android.view.KeyEvent.ACTION_DOWN, code, 0, meta));
+        list.dispatchKeyEvent(new android.view.KeyEvent(t, t, android.view.KeyEvent.ACTION_UP, code, 0, meta));
+        return took ? 1 : 0;
+    }
+    public int testCheckedRow() { return list.getCheckedItemPosition(); }
     public int testLongPress(int r) {
         int first = list.getFirstVisiblePosition();
         View v = list.getChildAt(r - first);
