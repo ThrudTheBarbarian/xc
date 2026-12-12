@@ -178,6 +178,7 @@ and every method grouped by task with a jump-list at the top.
 | [`RunLoop`](/compiler/api/runloop/) | a queue of blocks run on one thread, posted to from any thread, and timers; on wasm32, timers on the page's event loop |
 | [`Date`](/compiler/api/date/) | the wall clock and moments in time: i64 seconds since 1970 UTC, civil dates, RFC 3339 and RFC 5322 |
 | [`FdWatch`](/compiler/api/fdwatch/) | a block posted to a run loop each time a socket is ready to read or write |
+| [`NetworkMonitor`](/compiler/api/networkmonitor/) | told when network connectivity changes: a notification on the main run loop with the new path |
 | [`MonotonicClock`](/compiler/api/monotonicclock/) | the host's monotonic clock in nanoseconds |
 
 **[6502 (8-bit)](/compiler/api/6502/)**: the utilities the 8-bit target provides in place of an OS: [`Time`](/compiler/api/time/), [`Heap`](/compiler/api/heap/), [`Vbi`](/compiler/api/vbi/), [`System`](/compiler/api/system/). On the native targets these are thin wrappers over the host. On the 6502 they are target-specific implementations.

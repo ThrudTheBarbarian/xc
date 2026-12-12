@@ -384,6 +384,23 @@ static void n_notify_opened(JNIEnv *env, jclass c, jstring ident) {
     if (gNotifyOpened && u) gNotifyOpened(u);
     (*env)->ReleaseStringUTFChars(env, ident, u);
 }
+/* ── the network (NetworkMonitor): UXBridge.netWatch, each path through nativeNetPath ── */
+typedef void (*ux_net_path_fn)(int satisfied, int expensive, int constrained, int interfaces, int first);
+static ux_net_path_fn gNetPath;
+void ux_and_net_set_hook(void *fn) { gNetPath = (ux_net_path_fn)fn; }
+static void n_net_path(JNIEnv *env, jclass c, jint s, jint e, jint k, jint ifs, jint first) {
+    (void)env; (void)c;
+    if (gNetPath) gNetPath(s, e, k, ifs, first);
+}
+/* Watch the default network (on 1) or stop (0).  0 where it cannot (no ACCESS_NETWORK_STATE). */
+int ux_and_net_watch(int on) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "netWatch", "(Landroid/app/Activity;I)I");
+    if (!check(env, "netWatch") || !m) return 0;
+    jint r = (*env)->CallStaticIntMethod(env, gBridgeCls, m, gActivity, (jint)on);
+    if (!check(env, "netWatch")) r = 0;
+    return r;
+}
 /* ── printing (UXPrint): UXBridge.printImage / printHtml, the end through nativePrintDone ── */
 typedef void (*ux_print_done_fn)(int job, int result);
 static ux_print_done_fn gPrintDone;
@@ -4317,6 +4334,7 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeNotifyOpened", "(Ljava/lang/String;)V", (void *)n_notify_opened },
         { "nativeCameraEvent", "(I)V", (void *)n_camera_event },
         { "nativePrintDone", "(II)V", (void *)n_print_done },
+        { "nativeNetPath", "(IIIII)V", (void *)n_net_path },
     };
     static const JNINativeMethod nr[] = { { "nativeRun", "(I)V", (void *)n_run } };
     static const JNINativeMethod nd[] = { { "nativeDraw", "(ILandroid/graphics/Canvas;II)V", (void *)n_draw },

@@ -54,10 +54,19 @@
 // - Windows: NotifyIpInterfaceChange (iphlpapi, loaded by name) as the trigger;
 //   GetAdaptersAddresses for the state (an adapter up with a gateway is a usable
 //   route; its IfType says Wi-Fi, cellular or wired).
-// - wasm32 and Android follow in their own changes (the loader's online/offline
-//   events; UXKit's Android shim, which has the JVM); XTOS, the 6502 and the
-//   68000 have no network stack to watch.  On all of these start() does
-//   nothing and current() stays unknown.
+// - wasm32: the loader's `browser` package, which listens for the `online` and
+//   `offline` events (on the page or on the worker the program runs in) and, where
+//   the browser has it, navigator.connection's `change`.  Satisfied is
+//   navigator.onLine (true where there is none, as under Node); the interface is
+//   the connection's type (wifi, cellular, ethernet; anything else, or no type,
+//   is NET_OTHER); expensive is a cellular connection; constrained is the user's
+//   saveData.
+// - Anywhere else, a source the program (or a toolkit) registers with
+//   NetworkMonitor.setSource: it is switched on by start() and off by stop(), and
+//   reports each path with NetworkMonitor.report.  UXKit's Android driver is one
+//   (ConnectivityManager, through the JVM it has).  With no source, start() does
+//   nothing and current() stays unknown; XTOS, the 6502 and the 68000 have no
+//   network stack to watch.
 #import "Foundation.xc"
 #import "RunLoop.xc"
 #import "NotificationCenter.xc"
@@ -564,13 +573,44 @@ void _netmon_platform_stop(void)
     }
 #endif
 
-// ── no network to watch here (yet): wasm32 and Android follow; XTOS, 6502, 68000 ──
-#if !(ARCH_arm64 && !OS_windows && !OS_linux && !OS_android) && !(!OS_windows && (ARCH_x86_64 || OS_linux) && !OS_android) && !OS_windows
+// A source registered with NetworkMonitor.setSource (Android's UXKit driver, or a
+// program's own): switched on by start(), off by stop().
+callback _netmon_source void(bool on);
+
+// ── wasm32: the loader's online/offline and navigator.connection events ─────────────
+#if ARCH_wasm32
+#package browser
+extern void _b_net_watch(u32 on);
+// The loader's report, on the program's own thread: a path as the browser has it.
+extern void _xt_net_event(u32 satisfied, u32 expensive, u32 constrained, u32 interfaces, u32 first)
+    {
+    _netmon_deliver(satisfied != (u32)0, expensive != (u32)0, constrained != (u32)0, interfaces, (u64)interfaces, first != (u32)0);
+    }
 void _netmon_platform_start(void)
     {
+    _b_net_watch((u32)1);
     }
 void _netmon_platform_stop(void)
     {
+    _b_net_watch((u32)0);
+    }
+#endif
+
+// ── elsewhere: a registered source, if any (Android through UXKit); XTOS, 6502, 68000 ──
+#if !(ARCH_arm64 && !OS_windows && !OS_linux && !OS_android) && !(!OS_windows && (ARCH_x86_64 || OS_linux) && !OS_android) && !OS_windows && !ARCH_wasm32
+void _netmon_platform_start(void)
+    {
+    if (_netmon_source)
+        {
+        _netmon_source(true);
+        }
+    }
+void _netmon_platform_stop(void)
+    {
+    if (_netmon_source)
+        {
+        _netmon_source(false);
+        }
     }
 #endif
 
@@ -610,5 +650,22 @@ class NetworkMonitor
     static bool isRunning(void)
         {
         return _netmon_running;
+        }
+    // Where the platform has no source of its own (Android), a toolkit or the program gives
+    // one: `on` true to start watching, false to stop.  It reports each path with report(),
+    // the first at once.  Registered while the monitor runs, it is switched on now.
+    static void setSource(callback source void(bool on))
+        {
+        _netmon_source = source;
+        if (_netmon_running && _netmon_source)
+            {
+            _netmon_source(true);
+            }
+        }
+    // A source's report, from any thread: posted on the main loop as NetworkPathDidChange when
+    // the path differs from the last (or always, for `first`).  interfaces is NET_* bits.
+    static void report(bool satisfied, bool expensive, bool constrained, u32 interfaces, bool first)
+        {
+        _netmon_post(satisfied, expensive, constrained, interfaces, (u64)interfaces, first);
         }
     }

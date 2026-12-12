@@ -19,6 +19,7 @@
 // EditText overlay, menus, alerts (AlertDialog), scrolling (ScrollView),
 // SharedPreferences settings, Typeface-styled measurement.
 #import "UXViewDriver.xc"
+#import "NetworkMonitor.xc" // the driver is Android's NetworkMonitor source (ConnectivityManager, through the JVM)
 #import "UXNotifier.xc" // ux_notify_permission / ux_notify_opened: the shim answers through them
 #import "UXCamera.xc"   // ux_camera_event: the bridge's frames and refusals
 #import "UXStrings.xc"  // gUXSystemLanguages: read at boot
@@ -165,6 +166,18 @@ i32 ux_and_print_html(i32 job, u8* html, i32 n, u8* title, u8* pdfPath);
 void uxAndPrintDone(i32 job, i32 result)
     {
     UXPrint.finished(job, result);
+    }
+void ux_and_net_set_hook(pointer fn);
+i32 ux_and_net_watch(i32 on);
+// The bridge's report of the default network, from ConnectivityManager's thread.
+void uxAndNetPath(i32 satisfied, i32 expensive, i32 constrained, i32 interfaces, i32 first)
+    {
+    NetworkMonitor.report(satisfied != (i32)0, expensive != (i32)0, constrained != (i32)0, (u32)interfaces, first != (i32)0);
+    }
+// NetworkMonitor's source on Android: started and stopped with the monitor.
+void uxAndNetSource(bool on)
+    {
+    ux_and_net_watch(on ? (i32)1 : (i32)0);
     }
 void ux_and_textview_set_all(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns);
 void ux_and_textview_replace(i32 handle, i32 node, i32 start, i32 len, u8* text, i32 nbytes, i32* runs, i32 nruns,
@@ -834,6 +847,8 @@ class UXAndroidDriver : Object<UXViewDriver>
                                       (pointer)&uxAndTextViewUndo);
             ux_and_textview_set_edge_hook((pointer)&uxAndTextViewEdge);
             ux_and_set_key_hook((pointer)&uxAndKey);
+            ux_and_net_set_hook((pointer)&uxAndNetPath);
+            NetworkMonitor.setSource(&uxAndNetSource); // a running monitor's source from now on
             ux_and_htmlview_set_hooks((pointer)&uxAndHtmlLink);
             ux_and_set_field_submit_hooks((pointer)&uxAndFieldSubmitted);
             ux_and_set_field_end_hooks((pointer)&uxAndFieldEnded);
