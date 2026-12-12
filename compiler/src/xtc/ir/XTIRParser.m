@@ -1592,11 +1592,11 @@ static NSUInteger gPendingVa;
         if ([self tok:tokens at:2].kind != XTIRTokColon)
             return YES;
         NSUInteger pos = 3;
-        uint32_t size = 0;
+        uint64_t size = 0;   // 64-bit (#646)
         uint8_t align = 1;
         NSMutableArray<XTIRLayoutField*>* fields = [NSMutableArray array];
         XTIRType* arrayElem = nil;
-        uint32_t arrayCount = 0;
+        uint64_t arrayCount = 0;
         BOOL isArray = NO;
         while (pos < tokens.count)
             {
@@ -1616,7 +1616,7 @@ static NSUInteger gPendingVa;
                 XTIRTok* nt = [self tok:tokens at:pos];
                 if (nt.kind == XTIRTokNumInt)
                     {
-                    arrayCount = (uint32_t)nt.intValue;
+                    arrayCount = (uint64_t)nt.intValue;
                     pos++;
                     }
                 if ([self tok:tokens at:pos].kind == XTIRTokRParen)
@@ -1632,7 +1632,7 @@ static NSUInteger gPendingVa;
                 XTIRTok* vt = [self tok:tokens at:pos];
                 if (vt.kind == XTIRTokNumInt)
                     {
-                    size = (uint32_t)vt.intValue;
+                    size = (uint64_t)vt.intValue;
                     pos++;
                     }
                 continue;
@@ -1720,14 +1720,14 @@ static NSUInteger gPendingVa;
                                : nil;
         if (slot && !isArray && slot.fieldCount == 0 && slot.size == 0)
             {
-            [slot fillWithSize:size alignment:align fields:fields];
+            [slot fillWithSize:(uint32_t)size alignment:align fields:fields];
             }
         else
             {
             XTIRLayout* layout = isArray
                 ? [[XTIRLayout alloc] initArrayOf:arrayElem
                                             count:arrayCount
-                                           stride:(arrayCount > 0 ? size / arrayCount : 0)
+                                           stride:(uint32_t)(arrayCount > 0 ? size / arrayCount : 0)
                                         alignment:align]
                 : [[XTIRLayout alloc] initWithSize:size
                                          alignment:align

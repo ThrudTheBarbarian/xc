@@ -2966,34 +2966,34 @@ class IRType
     // field entries, a two-minute, 23 GB compile.
     class IRLayout
     {
-    u32 _size;
+    u64 _size;     // 64-bit (#646): a global array may pass 4 GB
     u32 _align;
     Array* _offs;  // Number@ byte offsets (struct form)
     Array* _types; // String@ field type spellings (struct form)
     bool _isArray;
     String* _elemType;
-    u32 _elemCount;
+    u64 _elemCount;
     u32 _elemWidth;
 
     void init(void)
         {
-        _size = (u32)0;
+        _size = (u64)0;
         _align = (u32)1;
         _offs = new Array();
         _types = new Array();
         }
 
-    static IRLayout* with(u32 size, u32 align)
+    static IRLayout* with(u64 size, u32 align)
         {
         IRLayout* l = new IRLayout();
         l._size = size;
         l._align = align;
         return l;
         }
-    static IRLayout* array(String* elemType, u32 count, u32 width, u32 align)
+    static IRLayout* array(String* elemType, u64 count, u32 width, u32 align)
         {
         IRLayout* l = new IRLayout();
-        l._size = width * count;
+        l._size = (u64)width * count;
         l._align = align;
         l._isArray = true;
         l._elemType = elemType;
@@ -3008,7 +3008,13 @@ class IRType
         _types.add((Object*)ty);
         }
 
+    // The size in 32 bits, for the layouts the back ends address with 32-bit
+    // offsets; size64 is the whole of it (#646).
     u32 size(void)
+        {
+        return (u32)_size;
+        }
+    u64 size64(void)
         {
         return _size;
         }
@@ -3022,16 +3028,20 @@ class IRType
         }
     u32 elemCount(void)
         {
+        return (u32)_elemCount;
+        }
+    u64 elemCount64(void)
+        {
         return _elemCount;
         }
     u32 fieldCount(void)
         {
-        return _isArray ? _elemCount : _offs.count();
+        return _isArray ? (u32)_elemCount : _offs.count();
         }
     String* typeAt(u32 i)
         {
         if (_isArray)
-            return i < _elemCount ? _elemType : (String*)0;
+            return (u64)i < _elemCount ? _elemType : (String*)0;
         return i < _types.count() ? (String*)_types.get(i) : (String*)0;
         }
     u32 offsetAt(u32 i)
@@ -3042,7 +3052,7 @@ class IRType
         }
     void setSize(u32 v)
         {
-        _size = v;
+        _size = (u64)v;
         }
     // A layout laid down while a CYCLE was open holds a placeholder in place of
     // the index the enclosing layout has not been given yet; the lowering
@@ -3051,7 +3061,7 @@ class IRType
         {
         if (_isArray)
             {
-            if (i < _elemCount)
+            if ((u64)i < _elemCount)
                 _elemType = ty;
             return;
             }
@@ -3062,11 +3072,11 @@ class IRType
     String* text(u32 index)
         {
         String* out = String.withCString("  layout ");
-        out.appendFormat("%u: size=%u align=%u", index, _size, _align);
+        out.appendFormat("%u: size=%llu align=%u", index, _size, _align);
         if (_isArray)
             {
             // `array=(TYPE x N)`: the width is size / N.
-            out.appendFormat(" array=(%s x %u)", _elemType.cString(), _elemCount);
+            out.appendFormat(" array=(%s x %llu)", _elemType.cString(), _elemCount);
             }
         else if (_offs.count() > (u32)0)
             {

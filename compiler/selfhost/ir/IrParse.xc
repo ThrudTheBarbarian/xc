@@ -404,6 +404,20 @@ class IrParser
         return neg ? -(i32)v : (i32)v;
         }
 
+    // An unsigned decimal integer in 64 bits: a layout's size and element
+    // count, which a global array takes past 4 GB (#646).
+    u64 number64(void)
+        {
+        skipSpace();
+        u64 v = (u64)0;
+        while (_ci < _cur.byteLength() && _cur.byteAt(_ci) >= (u8)'0' && _cur.byteAt(_ci) <= (u8)'9')
+            {
+            v = v * (u64)10 + (u64)(_cur.byteAt(_ci) - (u8)'0');
+            _ci = _ci + (u32)1;
+            }
+        return v;
+        }
+
     static i32 hexDigit(u8 c)
         {
         if (c >= (u8)'0' && c <= (u8)'9')
@@ -500,7 +514,7 @@ class IrParser
         expectChar((u8)':');
         expectWord("size");
         expectChar((u8)'=');
-        u32 size = (u32)number();
+        u64 size = number64();
         expectWord("align");
         expectChar((u8)'=');
         u32 align = (u32)number();
@@ -511,9 +525,9 @@ class IrParser
             expectChar((u8)'(');
             String* ty = typeSpelling();
             expectWord("x");
-            u32 n = (u32)number();
+            u64 n = number64();
             expectChar((u8)')');
-            L = IRLayout.array(ty == 0 ? String.withCString("Void") : ty, n, n > (u32)0 ? size / n : (u32)0, align);
+            L = IRLayout.array(ty == 0 ? String.withCString("Void") : ty, n, n > (u64)0 ? (u32)(size / n) : (u32)0, align);
             }
         else if (expectWord("fields"))
             {
