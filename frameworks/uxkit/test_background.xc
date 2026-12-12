@@ -163,6 +163,14 @@ void testStatusItem(void)
     s.hide();
 #if OS_windows
     ck(gW32TrayHidden[s.ident] && gW32TrayLastOk == (i32)1, "hide(): the icon hidden (NIS_HIDDEN)");
+    // Explorer restarted: the taskbar broadcasts TaskbarCreated and has no icons, so each is added again.
+    // The restarted shell's empty tray is the icon deleted from it first.
+    w32TrayNotify(s.ident, (u32)2); // NIM_DELETE
+    i32 readd0 = gW32TrayReadded;
+    gW32TrayLastOk = (i32)-1;
+    SendMessageA(gW32TrayWin, gW32TaskbarCreated, (pointer)0, (pointer)0);
+    ck(gW32TaskbarCreated != (u32)0 && gW32TrayReadded == readd0 + (i32)1 && gW32TrayLastOk == (i32)1 && gW32TrayAdded[s.ident],
+       "TaskbarCreated (Explorer restarted): the icon is added to the new taskbar again");
 #else
     ux_ak_test_status_info(s.ident, &info[0], (i32)512);
     ck(info[0] == (u8)'0', "hide(): the item not visible");

@@ -739,9 +739,30 @@ bool gW32TrayUsed[16];
 bool gW32TrayAdded[16];
 bool gW32TrayHidden[16];
 i32 gW32TrayLastOk = (i32)-1;   // the last Shell_NotifyIconA's answer (1 done, 0 refused): for tests
+// "TaskbarCreated": broadcast to top-level windows when the taskbar comes back (Explorer restarted), which
+// forgets every tray icon; each shown status item is added again.  0 until the tray window is made.
+u32 gW32TaskbarCreated;
+i32 gW32TrayReadded = (i32)0;    // icons added again after a TaskbarCreated: for tests
 u8 gW32TrayLastTip[128];         // the tooltip it was given last: for tests
+bool w32TrayNotify(i32 id, u32 msg);
 pointer UXTray32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
     {
+    if (gW32TaskbarCreated != (u32)0 && msg == gW32TaskbarCreated)
+        {
+        for (i32 id = (i32)1; id < (i32)UX_W32_MAX_TRAY; id = id + (i32)1)
+            {
+            if (gW32TrayUsed[id])
+                {
+                // NIM_ADD: the new taskbar has none; if the shell still knows it, NIM_MODIFY instead
+                gW32TrayAdded[id] = w32TrayNotify(id, (u32)0) || w32TrayNotify(id, (u32)1);
+                if (gW32TrayAdded[id])
+                    {
+                    gW32TrayReadded = gW32TrayReadded + (i32)1;
+                    }
+                }
+            }
+        return (pointer)0;
+        }
     if (msg == (u32)UX_W32_WM_TRAY)
         {
         u32 m = (u32)(i64)lp & (u32)$FFFF;
@@ -775,7 +796,9 @@ pointer w32TrayWindow()
         tc.lpszMenuName = (pointer)0;
         tc.lpszClassName = (pointer) "UXTray32";
         RegisterClassA((pointer)&tc);
-        // top-level and never shown: a tray menu needs a window that can come to the front
+        gW32TaskbarCreated = RegisterWindowMessageA((u8*)"TaskbarCreated");
+        // top-level and never shown: a tray menu needs a window that can come to the front, and only a
+        // top-level window hears TaskbarCreated
         gW32TrayWin = w32Create((u32)0, (pointer) "UXTray32", (pointer) "", (u32)0, (i32)0, (i32)0, (i32)0, (i32)0,
                                 (pointer)0, (pointer)0, gW32Inst, (pointer)0);
         }
