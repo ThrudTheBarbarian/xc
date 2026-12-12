@@ -626,6 +626,7 @@
   const bstr = (p, n) => bdec.decode(bmem().subarray(p, p + n));
   const wsOpen = {};
   const timers = {};
+  let netWatch = null;
   imports.browser = Object.assign({
     _b_fetch(tok, url, n) {
       const u = bstr(url, n);            // decode BEFORE awaiting: the
@@ -676,6 +677,37 @@
       const c = wsOpen[tok];
       if (!c) return;
       try { c.ws.close(code, bstr(p, n)); } catch (err) { c.ws.close(); }
+    },
+    // The network (NetworkMonitor.xc): the online/offline events on the page or the
+    // worker, and navigator.connection's change where the browser has one. Each
+    // path goes to the module's _xt_net_event(satisfied, expensive, constrained,
+    // interfaces, first), the first at once after the watch starts. Interfaces
+    // are NET_* bits: 1 Wi-Fi, 2 cellular, 4 wired, 8 anything else.
+    _b_net_watch(on) {
+      const g = globalThis, nav = g.navigator || {}, c = nav.connection;
+      if (!on) {
+        if (netWatch) {
+          if (g.removeEventListener) { g.removeEventListener("online", netWatch); g.removeEventListener("offline", netWatch); }
+          if (c && c.removeEventListener) c.removeEventListener("change", netWatch);
+          netWatch = null;
+        }
+        return;
+      }
+      if (netWatch) return;
+      let first = 1;
+      const send = () => {
+        const online = typeof nav.onLine === "boolean" ? nav.onLine : true;
+        const t = c && c.type;
+        const ifs = !online ? 0 : t === "wifi" ? 1 : t === "cellular" ? 2 : t === "ethernet" ? 4 : 8;
+        const e = XCC.instance.exports;
+        e._xt_net_event(online ? 1 : 0, online && t === "cellular" ? 1 : 0,
+                        online && c && c.saveData ? 1 : 0, ifs, first);
+        first = 0;
+      };
+      netWatch = () => { if (netWatch) send(); };
+      if (g.addEventListener) { g.addEventListener("online", netWatch); g.addEventListener("offline", netWatch); }
+      if (c && c.addEventListener) c.addEventListener("change", netWatch);
+      setTimeout(netWatch, 0);           // the first path, once start() has returned
     },
     // Timers (wasm32 RunLoop.xc): the host's setTimeout / setInterval, each
     // firing through the module's _xt_timer_fire(token).

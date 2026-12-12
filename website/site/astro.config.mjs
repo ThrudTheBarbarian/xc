@@ -118,6 +118,7 @@ const SIDEBAR = [
 								{ label: 'Http', slug: 'compiler/api/http' },
 								{ label: 'Log', slug: 'compiler/api/log' },
 								{ label: 'Math', slug: 'compiler/api/math' },
+								{ label: 'NetworkMonitor', slug: 'compiler/api/networkmonitor' },
 								{ label: 'Plugin', slug: 'compiler/api/plugin' },
 								{ label: 'Settings', slug: 'compiler/api/settings' },
 								{ label: 'Sort', slug: 'compiler/api/sort' },
