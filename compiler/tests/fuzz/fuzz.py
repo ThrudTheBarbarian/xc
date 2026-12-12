@@ -49,7 +49,7 @@ def _load_build_env():
 _load_build_env()
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-BIN  = os.path.join(ROOT, "bin", "osx")
+BIN  = os.path.join(ROOT, "bin", "osx" if sys.platform == "darwin" else "linux")
 # XCC=<compiler> runs another compiler (bin/<plat>/xcc-xc, the self-hosted one).
 XCC  = os.environ.get("XCC") or os.path.join(BIN, "xcc")
 # XCC2=<compiler> builds every variant a second time with that compiler, so the
