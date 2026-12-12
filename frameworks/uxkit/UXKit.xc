@@ -87,6 +87,7 @@ i32 UXK_ABI_SYM(void)
 #import "UXJpeg.xc"   // the image decoders: JPEG (baseline) and PNG
 #import "UXMovie.xc"  // frames to a WebM movie (VP8)
 #import "UXKeyValueStore.xc"
+#import "UXLayoutViews.xc" // UXStack (a live row or column), UXFormGrid, UXGrid
 #import "UXMarkdown.xc"
 #import "UXOpenPanel.xc"
 #import "UXPasteboard.xc"
