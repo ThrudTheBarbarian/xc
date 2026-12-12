@@ -2,7 +2,8 @@
 # defer.sh — GPU blocks committed without the host waiting (#1322):
 # tests/fixtures/par_defer.xc under XC_PAR=gpu gives its expected answers and
 # reports runs not waited for; with XC_PAR_DEFER=0 the same answers and none;
-# and a GPU block that divides by zero, followed by printing, still ends the
+# a deferred write is seen by the next block however much of the array each
+# reads; and a GPU block that divides by zero, followed by printing, still ends the
 # program with status 70 and a message naming the block's line. Skipped
 # without a GPU.
 #
@@ -31,6 +32,19 @@ XC_PAR=gpu XC_PAR_DEFER=0 XC_PAR_REPORT=1 timeout 600 "$W/d" > "$W/off.all" 2>&1
 grep -v '^par: ' "$W/off.all" > "$W/off"
 cmp -s "$W/off" tests/fixtures/par_defer.expected.out || { echo "FAIL defer: wrong answers with XC_PAR_DEFER=0"; fail=1; }
 grep -q 'not waited for' "$W/off.all" && { echo "FAIL defer: XC_PAR_DEFER=0 still deferred"; fail=1; }
+# A block reading half an array, a deferred block writing all of it, then a
+# block reading the half again: the last must see the write. The runs were
+# not ordered when the GPU saw the array through buffers of two lengths; the
+# failure came and went, so the program runs eight times.
+timeout 900 "$XC" -q -O2 -H . -o "$W/a" tests/par/defer/alias.xc > "$W/ab" 2>&1 \
+    || { echo "FAIL defer: alias.xc does not build"; head -3 "$W/ab"; exit 1; }
+XC_PAR=cpu timeout 600 "$W/a" > "$W/a.ref" 2>&1
+abad=0
+for r in 1 2 3 4 5 6 7 8; do
+    XC_PAR=gpu timeout 600 "$W/a" > "$W/a.out" 2>&1
+    cmp -s "$W/a.out" "$W/a.ref" || abad=$((abad + 1))
+done
+[ $abad -eq 0 ] || { echo "FAIL defer: alias.xc differs from the CPU in $abad of 8 GPU runs"; fail=1; }
 timeout 900 "$XC" -q -O2 -H . -o "$W/z" tests/par/defer/divzero.xc > "$W/zb" 2>&1 \
     || { echo "FAIL defer: divzero.xc does not build"; head -3 "$W/zb"; exit 1; }
 XC_PAR=gpu timeout 600 "$W/z" > "$W/z.out" 2> "$W/z.err"; zrc=$?

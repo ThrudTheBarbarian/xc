@@ -240,8 +240,18 @@ class ParMetal
         pointer base = ParDevice.simdBase(host);
         if (isShared(host))
             {
+            // The whole block, however much of it this run reads: one buffer
+            // object per block. Metal orders command buffers by the buffer
+            // objects they share, so two runs over one array through buffers
+            // of different lengths were not ordered, and a run that did not
+            // wait for the one before it (#1322) could read the array before
+            // that run had written it.
             u64 off = (u64)host - (u64)base;
-            u64 pages = ((off + len + (u64)16383) / (u64)16384) * (u64)16384;
+            i64 span = _xtc_simd_span(base);
+            u64 whole = span > (i64)0 ? (u64)span : off + len;
+            if (whole < off + len)
+                whole = off + len;
+            u64 pages = ((whole + (u64)16383) / (u64)16384) * (u64)16384;
             pointer b = ParMetal.sharedBuffer(base, pages);
             if (b != (pointer)0)
                 {
