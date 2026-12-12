@@ -44,7 +44,7 @@ class Library : Object <UXTableDataSource>
 
 ## Topics
 
-[numberOfRows](#numberofrows) · [valueForCell](#valueforcell) · [heightOfRow](#heightofrow) · [viewForCell](#viewforcell) · [attributedValueForCell](#attributedvalueforcell) · [swipeActionsForRow](#swipeactionsforrow) · [menuForRow](#menuforrow)
+[numberOfRows](#numberofrows) · [valueForCell](#valueforcell) · [heightOfRow](#heightofrow) · [viewForCell](#viewforcell) · [attributedValueForCell](#attributedvalueforcell) · [swipeActionsForRow](#swipeactionsforrow) · [menuForRow](#menuforrow) · [iconsForCell](#iconsforcell)
 
 ### numberOfRows
 
@@ -206,6 +206,46 @@ actions and no menu keeps its swipe.
 
 A table in an rsc form works the same way: the form's owner takes an outlet to
 the table, makes itself its data source, and implements `menuForRow`.
+
+### iconsForCell
+
+```c
+optional Array<UXCellIcon>* iconsForCell(UXTableView* t, i32 row, i32 col)
+```
+
+A short list of small icons a cell shows after its text: a lamp, a lock, a mark
+of the app's own. Each is 16 pixels square, with the words a screen reader says
+for it. Return 0 or an empty list for none. The icons that fit the cell's width
+are drawn; the cell is read as its text followed by each icon's words
+("Alice, Lamp lit, Locked").
+
+```c
+Array<UXCellIcon>* iconsForCell(UXTableView* t, i32 row, i32 col)
+    {
+    Array<UXCellIcon>* a = new Array();
+    Contact* c = (Contact* ?)contacts.get((u32)row);
+    if (col == (i32)0 && c.lampLit)
+        {
+        a.add(UXCellIcon.withImage(lampImage, (u8*)"Lamp lit"));
+        }
+    if (col == (i32)0 && c.encrypted)
+        {
+        a.add(UXCellIcon.named((u8*)"lock", (u8*)"Locked"));
+        }
+    return a;
+    }
+```
+
+`UXCellIcon.named(name, label)` names a [`UXIcon`](/compiler/api/uxkit/uxicon/),
+drawn in the cell's ink (white on an emphasised selection).
+`UXCellIcon.withImage(image, label)` is the app's own
+[`UXImage`](/compiler/api/uxkit/uximage/), scaled to 16 pixels. Both copy the
+label.
+
+The cell is drawn by the toolkit, as a cell with its own view is: inside the
+native table's cell on macOS, Windows, Linux, iOS and Android, and in the
+table itself on the web. A cell that has its own view
+([`viewForCell`](#viewforcell)) shows that view instead.
 
 ## Changing the data
 
