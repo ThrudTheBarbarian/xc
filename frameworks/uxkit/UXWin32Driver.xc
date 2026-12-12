@@ -7939,7 +7939,9 @@ class UXWin32Driver : Object<UXViewDriver>
             i32 gaw = (i32)0;
             i32 gah = (i32)0;
             self.structAbsFrame((pointer)t, i, &gax, &gay, &gaw, &gah);
-            if (w32_gl_blit(t.nodes[i].peer, gax, gay, gaw, gah) != (i32)0)
+            // in the surface's own space, as every other drawing here is: a scroll child's subtree
+            // paints with an origin of its own (setDrawOffset)
+            if (w32_gl_blit(t.nodes[i].peer, gax - gW32DrawOX, gay - gW32DrawOY, gaw, gah) != (i32)0)
                 {
                 return;
                 }

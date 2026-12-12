@@ -2302,7 +2302,9 @@ class UXAppKitDriver : Object<UXViewDriver>
             i32 gaw = (i32)0;
             i32 gah = (i32)0;
             self.structAbsFrame((pointer)t, i, &gax, &gay, &gaw, &gah);
-            if (ux_ak_gl_draw_view(t.nodes[i].peer, gax, gay, gaw, gah) != (i32)0)
+            // in the surface's own space, as every other drawing here is: a scroll view's document
+            // surface has an origin of its own (setDrawOffset)
+            if (ux_ak_gl_draw_view(t.nodes[i].peer, gax - gAKDrawOX, gay - gAKDrawOY, gaw, gah) != (i32)0)
                 {
                 return;
                 }
