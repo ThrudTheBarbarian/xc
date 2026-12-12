@@ -7,7 +7,7 @@
 # ('libUXKit.dylib' carries interface format v1 ...), so it did not say which
 # of the two was loaded; it gives the path now.
 #
-# Checked: a library built here with its interface's "ifaceVersion":2 patched
+# Checked: a library built here with its interface's "ifaceVersion":3 patched
 # to 9 (a newer format, same length) is refused by both compilers when a
 # client imports it, and the message names the library's directory; and with
 # a readable copy in a later -L directory, the v9 one is skipped with a
@@ -39,9 +39,9 @@ for c in "$REF" "$XC"; do
     n=$(basename "$c"); d="$W/lib-$n"; mkdir -p "$d"
     "$c" -q -A arm64-linux --emit-lib -o "$d/libAdder.so" "$W/Adder.xc" > "$W/e" 2>&1 \
         || { echo "FAIL iface-refused-path: $n does not build the library: $(head -c 200 "$W/e")"; fail=1; continue; }
-    grep -aq '"ifaceVersion":2' "$d/libAdder.so" \
-        || { echo "FAIL iface-refused-path: no \"ifaceVersion\":2 in $n's library"; fail=1; continue; }
-    LC_ALL=C perl -pi -e 's/"ifaceVersion":2/"ifaceVersion":9/g' "$d/libAdder.so"
+    grep -aq '"ifaceVersion":3' "$d/libAdder.so" \
+        || { echo "FAIL iface-refused-path: no \"ifaceVersion\":3 in $n's library"; fail=1; continue; }
+    LC_ALL=C perl -pi -e 's/"ifaceVersion":3/"ifaceVersion":9/g' "$d/libAdder.so"
     if "$c" -q -A arm64-linux -L "$d" -o "$W/use" "$W/use.xc" > "$W/e" 2>&1; then
         echo "FAIL iface-refused-path: $n built a client against a v9 interface"; fail=1
     elif ! grep -q "carries interface format v9" "$W/e"; then

@@ -125,8 +125,6 @@ static int xtVersionGT(NSString* a, NSString* b)
         _labelDisplayNames = [NSMutableDictionary dictionary];
         _callEdges = [NSMutableDictionary dictionary];
         _cloakedDecls = [NSMutableArray array];
-        _variadicLabels = [NSMutableSet set];
-        _variadicDecls = [NSMutableArray array];
         _variadicFunctionsUsingVaList = [NSMutableSet set];
         _addressTakenFunctions = [NSMutableSet set];
         _externalFunctions = [NSMutableSet set];
@@ -549,9 +547,6 @@ static int xtVersionGT(NSString* a, NSString* b)
     _currentFunctionThrows = [node isKindOfClass:[XTFunctionDeclNode class]]
                                  ? ((XTFunctionDeclNode*)node).throwsError
                                  : NO;
-    self.fnForwardsVarargs = NO;
-    self.fnPackingCallee = nil;
-    self.fnPackingCallLoc = nil;
     NSString* prevLabel = _currentFunctionLabel;
     _currentFunctionLabel = [self labelForFunction:node];
     [self pushScope];
@@ -638,27 +633,6 @@ static int xtVersionGT(NSString* a, NSString* b)
                                    @"name" : node.funcName,
                                    @"location" : node.location}];
         }
-    // A C-imported variadic (printf / snprintf / vprintf …) passes its args by
-    // the native AAPCS/C ABI, NOT through the shared $04B0 pack buffer, so it
-    // can't clobber an xtc va_list. Keep it OUT of the variadic-clobber sets so
-    // an xtc variadic (Stdio.printf) may call libc snprintf for %f formatting.
-    //
-    // A BODYLESS variadic prototype (`i32 printf(u8* f, ...);` declared inline,
-    // or a cross-unit forward decl) is likewise external: it has no body to run
-    // va_start, so it never touches THIS unit's pack buffer, and its real
-    // definition (a native, or another unit's) is guarded where it lives. Left
-    // in the set, the ubiquitous `void log(fmt, ...) { …; printf(fmt, a, b); }`
-    // was rejected as a buffer-clobber, though the va_list is fully consumed
-    // into locals before printf and printf reads registers (bug 175). The
-    // reentrance guard is inherently INTRA-unit; an extern endpoint can't be
-    // one of its edges.
-    if (node.isVarArgs && !node.isCImport && node.body)
-        {
-        [_variadicLabels addObject:_currentFunctionLabel];
-        [_variadicDecls addObject:@{@"label" : _currentFunctionLabel,
-                                    @"name" : node.funcName,
-                                    @"location" : node.location}];
-        }
     [self classifyFunctionStackUse:node label:_currentFunctionLabel];
     [self popScope];
     _currentFunctionLabel = prevLabel;
@@ -679,9 +653,6 @@ static int xtVersionGT(NSString* a, NSString* b)
     NSString* prevLabel = _currentFunctionLabel;
     _currentReturnTypes = node.returnTypes;
     _currentFunctionThrows = node.throwsError;
-    self.fnForwardsVarargs = NO;
-    self.fnPackingCallee = nil;
-    self.fnPackingCallLoc = nil;
     _currentMethod = node;
     _currentFunctionLabel = [self labelForMethod:node];
     [self pushScope];
@@ -713,16 +684,6 @@ static int xtVersionGT(NSString* a, NSString* b)
                                                                         _currentClassNode.className ?: @"?",
                                                                         node.methodName],
                                    @"location" : node.location}];
-        }
-    if (node.isVarArgs)
-        {
-        [_variadicLabels addObject:_currentFunctionLabel];
-        NSString* display = [NSString stringWithFormat:@"%@.%@",
-                                                       _currentClassNode.className ?: @"?",
-                                                       node.methodName];
-        [_variadicDecls addObject:@{@"label" : _currentFunctionLabel,
-                                    @"name" : display,
-                                    @"location" : node.location}];
         }
     [self classifyMethodStackUse:node label:_currentFunctionLabel];
     [self popScope];

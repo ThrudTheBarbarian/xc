@@ -1352,8 +1352,7 @@ static BOOL fileExistsCaseSensitive(NSFileManager* fm, NSString* path)
 
 // The interface format a library carries when this compiler cannot read it,
 // else -1 (readable, or no xtc interface at all: a C library). As the
-// driver's gate: v2 on a compact-objects target, at most v2 anywhere; an
-// absent field is v1.
+// driver's gate: exactly v3 (#1315); an absent field is v1.
 - (NSInteger)unreadableIfaceVersionOf:(NSString*)path
     {
     NSString* json = [XTInterfaceImporter interfaceJSONFromLibrary:path];
@@ -1363,7 +1362,7 @@ static BOOL fileExistsCaseSensitive(NSFileManager* fm, NSString* path)
                                                         options:0
                                                           error:NULL];
     NSInteger v = [hdr isKindOfClass:[NSDictionary class]] ? [hdr[@"ifaceVersion"] integerValue] : 0;
-    if (v > 2 || (self.ifaceNeedsV2 && v < 2))
+    if (v != 3)
         return v < 1 ? 1 : v;
     return -1;
     }

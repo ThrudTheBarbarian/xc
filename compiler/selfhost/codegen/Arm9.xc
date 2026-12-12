@@ -935,12 +935,21 @@ class Arm9
         return (IRSymbol*)0;
         }
 
+    // Only a C-convention variadic relays its incoming tail: an xc variadic
+    // forwards by passing its pack pointer on, an ordinary argument (#1315).
     bool isVaForward(void)
         {
         IRSymbol* s = symNamed(_fn.name());
         if (s == (IRSymbol*)0)
             return false;
-        return s.vaforward();
+        return s.vaforward() && !packedSym(s);
+        }
+
+    // An xc variadic: its tail arrives through a pack pointer, its last
+    // parameter, so a call to it is an ordinary fixed-argument call.
+    static bool packedSym(IRSymbol* s)
+        {
+        return s.variadic() && !s.cabi() && !s.attr(String.withCString("exported"));
         }
 
     // The index at which `callee`'s variadic tail starts, or $FFFFFFFF when it
@@ -951,7 +960,7 @@ class Arm9
         IRSymbol* s = symNamed(callee);
         if (s == (IRSymbol*)0)
             return (u32)$FFFFFFFF;
-        if (!s.variadic() || s.cabi())
+        if (!s.variadic() || s.cabi() || packedSym(s))
             return (u32)$FFFFFFFF;
         IRFunc* f = funcNamed(callee);
         if (f == (IRFunc*)0)
