@@ -48,8 +48,26 @@ A name with no picture on a platform shows the item's label alone.
 | `edit` | `pencil` | `ic_menu_edit` |
 | `close` | `xmark` | `ic_menu_close_clear_cancel` |
 | `folder` | `folder` | `ic_menu_upload` |
+| `reply` | `arrowshape.turn.up.left` | none |
+| `replyAll` | `arrowshape.turn.up.left.2` | none |
+| `forwardMail` | `arrowshape.turn.up.right` | `ic_menu_send` |
+| `archive` | `archivebox` | none |
+| `flag` | `flag` | none |
+| `compose` | `square.and.pencil` | `ic_menu_edit` |
+| `junk` | `xmark.bin` | none |
+| `inbox` | `tray` | none |
+| `sent` | `paperplane` | `ic_menu_send` |
+| `drafts` | `doc` | `ic_menu_edit` |
+| `mail` | `envelope` | `ic_dialog_email` |
+| `unread` | `envelope.badge` | `ic_dialog_email` |
+| `getMail` | `envelope.arrow.triangle.branch` | `ic_popup_sync` |
+| `lock` | `lock` | `ic_lock_lock` |
+| `unlock` | `lock.open` | `ic_lock_idle_lock` |
+| `person` | `person.crop.circle` | none |
+| `smartMailbox` | `folder.badge.gearshape` | none |
+| `snooze` | `clock` | `ic_lock_idle_alarm` |
 
-UXKit draws a glyph for every name.
+UXKit draws a glyph for every name. `smartMailbox`'s SF Symbol is from SF Symbols 2 (macOS 11, iOS 14), so iOS 13 shows its label alone.
 
 ## Topics
 

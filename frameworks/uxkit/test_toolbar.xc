@@ -111,6 +111,16 @@ void main(void)
     check("new is the Windows STD_FILENEW bitmap", UXIcon.win32Std((u8*)"new"), (i32)6);
     check("play is Android's ic_media_play", UXIcon.same(UXIcon.androidDrawable((u8*)"play"), (u8*)"ic_media_play") ? (i32)1 : (i32)0, (i32)1);
     check("an unknown name has no SF Symbol", UXIcon.sfSymbol((u8*)"teapot")[0] == (u8)0 ? (i32)1 : (i32)0, (i32)1);
+    // a contact, a saved search and "later"
+    check("person, smartMailbox and snooze are known", UXIcon.isKnown((u8*)"person") && UXIcon.isKnown((u8*)"smartMailbox") && UXIcon.isKnown((u8*)"snooze") ? (i32)1 : (i32)0, (i32)1);
+    check("person is person.crop.circle", UXIcon.same(UXIcon.sfSymbol((u8*)"person"), (u8*)"person.crop.circle") ? (i32)1 : (i32)0, (i32)1);
+    check("smartMailbox is folder.badge.gearshape", UXIcon.same(UXIcon.sfSymbol((u8*)"smartMailbox"), (u8*)"folder.badge.gearshape") ? (i32)1 : (i32)0, (i32)1);
+    check("snooze is clock", UXIcon.same(UXIcon.sfSymbol((u8*)"snooze"), (u8*)"clock") ? (i32)1 : (i32)0, (i32)1);
+    check("...on GTK: avatar, saved search, alarm", UXIcon.same(UXIcon.freedesktopIcon((u8*)"person"), (u8*)"avatar-default-symbolic") &&
+                                                  UXIcon.same(UXIcon.freedesktopIcon((u8*)"smartMailbox"), (u8*)"folder-saved-search-symbolic") &&
+                                                  UXIcon.same(UXIcon.freedesktopIcon((u8*)"snooze"), (u8*)"alarm-symbolic") ? (i32)1 : (i32)0, (i32)1);
+    check("...on Android snooze is ic_lock_idle_alarm", UXIcon.same(UXIcon.androidDrawable((u8*)"snooze"), (u8*)"ic_lock_idle_alarm") ? (i32)1 : (i32)0, (i32)1);
+    check("...and none is a Windows standard bitmap (drawn there)", UXIcon.win32Std((u8*)"person") + UXIcon.win32Std((u8*)"snooze"), (i32)-2);
 
     if (gFails == (i32)0)
         {
