@@ -1372,6 +1372,48 @@ void checkPageImports(MachO* m)
     driverExit((i32)1);
 }
 
+// macOS and iOS map the shared library cache at 6 GB (0x180000000) and an
+// executable at 4 GB. An image whose segments reach within about 96 MB of the
+// cache cannot start once the kernel slides it: dyld fails to map the cache
+// (#1390). Refused at link, with the limit named, rather than built.
+#define MACHO_IMAGE_END_LIMIT $17A000000
+
+u64 machoLe(u8* b, u32 at, u32 n)
+{
+    u64 v = (u64)0;
+    for (u32 i = (u32)0; i < n; i = i + (u32)1)
+        v = v | ((u64)b[at + i] << ((u64)8 * (u64)i));
+    return v;
+}
+
+void checkMachOImageEnd(Data* img)
+{
+    if (img == (Data*)0 || img.length() < (u32)32) return;
+    u8* b = img.bytes();
+    if (machoLe(b, (u32)0, (u32)4) != (u64)$FEEDFACF || machoLe(b, (u32)12, (u32)4) != (u64)2)
+        return;   // not a 64-bit executable
+    u32 ncmds = (u32)machoLe(b, (u32)16, (u32)4);
+    u32 at = (u32)32;
+    u64 end = (u64)0;
+    for (u32 c = (u32)0; c < ncmds && at + (u32)8 <= img.length(); c = c + (u32)1) {
+        u32 cmd = (u32)machoLe(b, at, (u32)4);
+        u32 size = (u32)machoLe(b, at + (u32)4, (u32)4);
+        if (size == (u32)0) break;
+        if (cmd == (u32)$19 && at + (u32)40 <= img.length()) {
+            u64 vmaddr = machoLe(b, at + (u32)24, (u32)8);
+            u64 vmsize = machoLe(b, at + (u32)32, (u32)8);
+            if (vmaddr != (u64)0 && vmaddr + vmsize > end) end = vmaddr + vmsize;
+        }
+        at = at + size;
+    }
+    if (end <= MACHO_IMAGE_END_LIMIT) return;
+    Stdio.printf("xcc: error: the program's code and global data reach 0x%llx, past 0x%llx: too close "
+                 "to the shared library region macOS and iOS map at 6 GB, so it could not start. Keep "
+                 "global data under about 1.9 GB here and allocate larger arrays with new T[n] "
+                 "(large globals: #646)\n", end, MACHO_IMAGE_END_LIMIT);
+    driverExit((i32)1);
+}
+
 void checkSystemImports(DriverOptions* d, MachO* m)
 {
     checkPageImports(m);
@@ -5641,6 +5683,7 @@ void linkObjectsArm64(DriverOptions* d)
                  dataBytes, as.dataSyms(), fixups, miLen, objcSects, bssLen);
     checkSystemImports(d, m);
     Data* out = m.bytes();
+    checkMachOImageEnd(out);
     if (!Files.writeData(d.fe().output(), out)) {
         Stdio.printf("xcc: error: cannot write '%s'\n", d.fe().output().cString());
         driverExit((i32)1); return;
@@ -7960,6 +8003,7 @@ void emitModule(DriverOptions* d, IRModule* mod)
             checkSystemImports(d, m);
         }
         image = m.bytes();
+        checkMachOImageEnd(image);
     }
 
     if (!Files.writeData(d.fe().output(), image)) {

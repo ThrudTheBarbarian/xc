@@ -1175,6 +1175,33 @@ int main(int argc, const char *argv[]) {
             }
             return 1;
         }
+        // macOS and iOS map the shared library cache at 6 GB: an image that
+        // reaches within about 96 MB of it cannot start once slid (#1390).
+        {
+            const uint8_t* b = macho.bytes;
+            uint64_t end = 0;
+            if (macho.length >= 32 && *(const uint32_t*)b == 0xFEEDFACFu && *(const uint32_t*)(b + 12) == 2) {
+                uint32_t ncmds = *(const uint32_t*)(b + 16);
+                NSUInteger at = 32;
+                for (uint32_t c = 0; c < ncmds && at + 8 <= macho.length; c++) {
+                    uint32_t cmd = *(const uint32_t*)(b + at), size = *(const uint32_t*)(b + at + 4);
+                    if (size == 0) break;
+                    if (cmd == 0x19 && at + 40 <= macho.length) {
+                        uint64_t vmaddr = *(const uint64_t*)(b + at + 24), vmsize = *(const uint64_t*)(b + at + 32);
+                        if (vmaddr != 0 && vmaddr + vmsize > end) end = vmaddr + vmsize;
+                    }
+                    at += size;
+                }
+            }
+            const uint64_t limit = 0x17A000000ull;
+            if (end > limit) {
+                fprintf(stderr, "xcc: error: the program's code and global data reach 0x%llx, past 0x%llx: too close "
+                                "to the shared library region macOS and iOS map at 6 GB, so it could not start. Keep "
+                                "global data under about 1.9 GB here and allocate larger arrays with new T[n] "
+                                "(large globals: #646)\n", (unsigned long long)end, (unsigned long long)limit);
+                return 1;
+            }
+        }
         if (![macho writeToFile:outPath atomically:YES]) {
             fprintf(stderr, "xcc-ln-arm64: cannot write '%s'\n", argv[2]);
             return 1;
