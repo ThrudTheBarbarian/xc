@@ -104,6 +104,37 @@ class Inbox : Object<UXTableDataSource>
         }
     }
 
+// A list whose first row has icons after its text (iconsForCell): a picture of the app's own (a red
+// lamp) and a named one (a lock), each with its words; the second row has none.
+UXImage* gLamp;
+class Marks : Object<UXTableDataSource>
+    {
+    i32 numberOfRows(UXTableView* t) { return (i32)2; }
+    u8* valueForCell(UXTableView* t, i32 row, i32 col) { return row == (i32)0 ? (u8*)"Alice" : (u8*)"Bob"; }
+    Array<UXCellIcon>* iconsForCell(UXTableView* t, i32 row, i32 col)
+        {
+        Array<UXCellIcon>* a = new Array();
+        if (row == (i32)0)
+            {
+            a.add(UXCellIcon.withImage(gLamp, (u8*)"Lamp lit"));
+            a.add(UXCellIcon.named((u8*)"lock", (u8*)"Locked"));
+            }
+        return a;
+        }
+    }
+UXImage* redSquare(void)
+    {
+    UXImage* im = UXImage.make((i32)16, (i32)16);
+    for (i32 i = (i32)0; i < (i32)256; i = i + (i32)1)
+        {
+        im.px[i] = (u32)$FFE02020;
+        }
+    return im;
+    }
+bool reddish(i32 c)
+    {
+    return ((c >> 16) & 255) > 180 && ((c >> 8) & 255) < 90 && (c & 255) < 90;
+    }
 // An outline whose rows take their heights from the items: a heading 24 tall, its children 40.
 class Folders : Object<UXOutlineDataSource>
     {
@@ -208,5 +239,34 @@ void main(void)
     ov.reloadData();
     ck(ov.rowTop((i32)1) == (i32)24 && ov.rowTop((i32)2) == (i32)64 && ov.documentHeight() == (i32)104,
        "an outline takes its rows' heights from the items (heightOfItem)");
+    // icons after a cell's text
+    gLamp = redSquare();
+    Marks* mk = new Marks();
+    UXTableView* mt = new UXTableView();
+    UXWindow* w3 = new UXWindow();
+    w3.open((u8*)"Marks", UXGeom.make((i16)40, (i16)300, (i16)320, (i16)120), mt);
+    mt.addColumn((u8*)"", (i16)300);
+    mt.setShowsHeader(false);
+    mt.setDataSource(mk);
+    mt.reloadData();
+    w3.displayAll();
+    UXTableCell* i0 = mt.shadowCell((i32)0, (i32)0);
+    UXTableCell* i1 = mt.shadowCell((i32)1, (i32)0);
+    ck(i0 != (UXTableCell*)0 && (UXIconCellView* ?)i0.custom != (UXIconCellView*)0, "a cell with icons is drawn by the toolkit (its text and icons)");
+    ck(i1 != (UXTableCell*)0 && i1.custom == (UXView*)0, "...a cell with none keeps its plain text");
+    bool lamp0 = false;
+    bool lamp1 = false;
+    i32 rh = mt.rowHeightAt((i32)0);
+    for (i32 x = (i32)20; x < (i32)300; x = x + (i32)1)
+        {
+        lamp0 = lamp0 || reddish(ux_ak_pixel(w3.handle, x, rh / (i32)2));
+        lamp1 = lamp1 || reddish(ux_ak_pixel(w3.handle, x, rh + rh / (i32)2));
+        }
+    ck(lamp0, "the app's picture (the red lamp) is drawn after the text");
+    ck(!lamp1, "...and not in the row without icons");
+    u8* said = mt.nativeCellAccessibility((i32)0, (i32)0);
+    Stdio.printf("  (read: %s)\n", said != (u8*)0 ? said : (u8*)"-");
+    ck(said != (u8*)0 && String.withCString(said).equals(String.withCString((u8*)"Alice, Lamp lit, Locked")),
+       "the cell is read as its text and the icons' words");
     Stdio.printf(gFails == (i32)0 ? "PASS: table cells (drawn)\n" : "FAIL: %d check(s)\n", gFails);
     }

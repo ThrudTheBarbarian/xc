@@ -106,6 +106,39 @@ class Inbox : Object<UXTableDataSource>
         }
     }
 
+// A list whose first row has icons after its text (iconsForCell): a picture of the app's own (a red
+// lamp) and a named one (a lock), each with its words; the second row has none.
+UXImage* gLamp;
+class Marks : Object<UXTableDataSource>
+    {
+    i32 numberOfRows(UXTableView* t) { return (i32)2; }
+    u8* valueForCell(UXTableView* t, i32 row, i32 col) { return row == (i32)0 ? (u8*)"Alice" : (u8*)"Bob"; }
+    Array<UXCellIcon>* iconsForCell(UXTableView* t, i32 row, i32 col)
+        {
+        Array<UXCellIcon>* a = new Array();
+        if (row == (i32)0)
+            {
+            a.add(UXCellIcon.withImage(gLamp, (u8*)"Lamp lit"));
+            a.add(UXCellIcon.named((u8*)"lock", (u8*)"Locked"));
+            }
+        return a;
+        }
+    }
+UXImage* redSquare(void)
+    {
+    UXImage* im = UXImage.make((i32)16, (i32)16);
+    for (i32 i = (i32)0; i < (i32)256; i = i + (i32)1)
+        {
+        im.px[i] = (u32)$FFE02020;
+        }
+    return im;
+    }
+bool reddish(i32 c)
+    {
+    return ((c >> 16) & 255) > 180 && ((c >> 8) & 255) < 90 && (c & 255) < 90;
+    }
+Marks* gMarks; // the table holds its data source weakly
+UXTableView* gMt;
 void main(void)
     {
     UXGtkDriver* d = new UXGtkDriver();
@@ -153,5 +186,43 @@ void main(void)
     ck(blue(ux_gtk_test_table_cell_pixel(h, n, (i32)0, (i32)0, (i32)200, (i32)48, (i32)10, (i32)14)), "Alice's cell draws the unread dot");
     ck(!blue(ux_gtk_test_table_cell_pixel(h, n, (i32)1, (i32)0, (i32)200, (i32)30, (i32)10, (i32)14)), "Bob's draws none");
     win.close();
+    // icons after a cell's text, in the native table's own cells (a window of their own)
+    gLamp = redSquare();
+    gMarks = new Marks();
+    gMt = new UXTableView();
+    UXView* mc = new UXView();
+    UXWindow* w3 = new UXWindow();
+    w3.open((u8*)"Marks", UXGeom.make((i16)460, (i16)0, (i16)320, (i16)120), mc);
+    app.addWindow(w3);
+    mc.addSubview(gMt, UXGeom.make((i16)10, (i16)10, (i16)300, (i16)100));
+    gMt.addColumn((u8*)"", (i16)300);
+    gMt.setShowsHeader(false);
+    gMt.setDataSource(gMarks);
+    gMt.reloadData();
+    w3.tree.finalise();
+    w3.displayAll();
+    for (i32 k = (i32)0; k < (i32)30; k = k + (i32)1)
+        {
+        ux_gtk_pump();
+        }
+    h = w3.handle;
+    i32 mn = (i32)gMt.index;
+    u8 mo[128];
+    ck(ux_gtk_test_table_cell(h, mn, (i32)0, (i32)0, &mo[0], (i32)128) != (i32)0 && UXIcon.same(&mo[0], (u8*)"draw"),
+       "a cell with icons is drawn by the toolkit in its cell");
+    ux_gtk_test_table_cell(h, mn, (i32)1, (i32)0, &mo[0], (i32)128);
+    ck(UXIcon.same(&mo[0], (u8*)"Bob"), "...a cell with none keeps its label");
+    bool lamp0 = false;
+    bool lamp1 = false;
+    for (i32 x = (i32)20; x < (i32)280; x = x + (i32)2)
+        {
+        lamp0 = lamp0 || reddish(ux_gtk_test_table_cell_pixel(h, mn, (i32)0, (i32)0, (i32)300, (i32)24, x, (i32)12));
+        lamp1 = lamp1 || reddish(ux_gtk_test_table_cell_pixel(h, mn, (i32)1, (i32)0, (i32)300, (i32)24, x, (i32)12));
+        }
+    ck(lamp0, "the app's picture (the red lamp) is drawn after the text");
+    ck(!lamp1, "...and not in the row without icons");
+    u8* said = gMt.nativeCellAccessibility((i32)0, (i32)0);
+    ck(said != (u8*)0 && String.withCString(said).equals(String.withCString((u8*)"Alice, Lamp lit, Locked")),
+       "the cell is read as its text and the icons' words");
     Stdio.printf(gFails == (i32)0 ? "PASS: table cells (GTK)\n" : "FAIL: %d check(s)\n", gFails);
     }
