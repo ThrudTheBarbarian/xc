@@ -1501,8 +1501,7 @@ static BOOL XTIsClassPointer(XTType* t)
 |* Legal only inside a function declared `...`, and only when that function
 |* does not read its OWN varargs. Both facts are already tracked: `isVarArgs`
 |* on the decl, and `variadicFunctionsUsingVaList` (populated when `va_start` is
-|* seen), which is the same set `validateVariadicNonReentrance` consults to
-|* decide a pure forwarder is safe.
+|* seen).
 |*
 |* The rule is the user's: if A(...) and B(...) both call C(...) and neither
 |* reads its own tail, nothing can clobber anything — A never repacks, so the
@@ -1512,47 +1511,6 @@ static BOOL XTIsClassPointer(XTType* t)
 |* @param loc   Where to report.
 |* @return  YES if the list contains a forwarding marker.
 \****************************************************************************/
-/****************************************************************************\
-|* Record a call that PACKS its own variadic arguments, and diagnose it against
-|* a forward in the same function — private:docs/bugs/050.
-|*
-|* On every target but arm9 a variadic's arguments live in ONE shared buffer,
-|* filled by the caller. A forwarder works precisely because it does not touch
-|* that buffer. Calling anything variadic WITH arguments overwrites it, and the
-|* pending caller's pack is what gets overwritten:
-|*
-|*     void logIt(string fmt, ...) {
-|*         Stdio.printf("[%d] ", (u16)9);   // packs 9 into slot 0
-|*         Stdio.printf(fmt, ...);          // the caller's slot 0 is gone
-|*     }
-|*     logIt("a=%d b=%d\n", (u16)222, (u16)333);   ->   [9] a=9 b=333
-|*
-|* `b=333` survives because the inner call packed one slot, which is what made
-|* it read as a formatting bug rather than a clobber. Either order is wrong, so
-|* both facts are recorded and whichever arrives second reports.
-\****************************************************************************/
-- (void)notePackingVariadicCall:(NSString*)callee at:(XTSourceLocation*)loc
-    {
-    if (self.fnPackingCallee)
-        return; // the first one is the report
-    self.fnPackingCallee = callee;
-    self.fnPackingCallLoc = loc;
-    if (self.fnForwardsVarargs)
-        [self reportVarargPackVsForwardAt:loc];
-    }
-
-- (void)reportVarargPackVsForwardAt:(XTSourceLocation*)loc
-    {
-    [self.diagnostics emitError:[NSString stringWithFormat:
-                                              @"'%@' packs its own variadic arguments, and this function also "
-                                              @"forwards with '...' — they share one argument buffer, so the packing "
-                                              @"call overwrites the arguments being forwarded. Move the packing call "
-                                              @"into a separate function, or build the text with String.withFormat "
-                                              @"and print that",
-                                              self.fnPackingCallee ?: @"a variadic call"]
-                             at:loc];
-    }
-
 - (void)checkVarargForwardAt:(XTSourceLocation*)loc
     {
     BOOL inVariadic = (self.currentFunction && self.currentFunction.isVarArgs) || (self.currentMethod && self.currentMethod.isVarArgs);
@@ -1582,9 +1540,6 @@ static BOOL XTIsClassPointer(XTType* t)
         self.currentFunction.forwardsVarargs = YES;
     if (self.currentMethod)
         self.currentMethod.forwardsVarargs = YES;
-    self.fnForwardsVarargs = YES;
-    if (self.fnPackingCallee)
-        [self reportVarargPackVsForwardAt:self.fnPackingCallLoc ?: loc];
     }
 
 /****************************************************************************\
@@ -4447,14 +4402,6 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
             if (chosen)
                 {
                 [self checkThrowsEffectForMethod:chosen at:node.location];
-                // private:docs/bugs/050 — a call that supplies MORE than the callee's
-                // named parameters writes the shared vararg buffer.
-                if (chosen.isVarArgs && !node.forwardsVarargs && node.arguments.count > chosen.parameters.count)
-                    {
-                    [self notePackingVariadicCall:
-                              [NSString stringWithFormat:@"%@.%@", className ?: @"", node.methodName]
-                                               at:node.location];
-                    }
                 // PR3: when the call resolves to an inherited method,
                 // stamp the owning class on the AST so codegen builds
                 // the correct `_cls_<owner>_<mangled>` label. Falls

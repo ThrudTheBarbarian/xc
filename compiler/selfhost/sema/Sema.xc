@@ -46,30 +46,16 @@ class Sema
                         // still have to be mangled because the dump prints
                         // every node in the tree
     Map* _functions;    // fn name     -> Array of FunctionDecl nodes
-    // private:docs/bugs/050: within ONE function, a call that PACKS variadic arguments
-    // and a `...` forward cannot both happen — they share one argument buffer.
     // --migrate=<base>:<to>: a member marked since("V") with V NEWER than the
     // base is hidden, so a call whose MEANING changed between the two releases
     // fails loudly instead of resolving to the new one.
     String* _migrateBase;
-    String* _fnPackingCallee; // the first packing call seen, or 0
-    Node* _fnPackingCall;     // …and the call, where the clash is reported
-    bool _fnForwardsVarargs;  // a `...` forward was seen
-    // The variadic non-reentrance check (checkVariadicReentrance). A variadic
-    // that runs va_start reads its arguments from the ONE shared pack buffer,
-    // so on a target that packs, another variadic reached from it overwrites
-    // that buffer mid-read. The call graph is recorded as bodies are walked,
-    // by the same `_fn_<sym>` / `_cls_<Class>_<sym>` labels the original uses.
-    bool _nativeVarargs;      // arm64 / arm9: arguments ride the C ABI, no buffer
+    // The call graph, recorded as bodies are walked (the :cloaked check), by
+    // `_fn_<sym>` / `_cls_<Class>_<sym>` labels.
     String* _cPackCarrier;    // how C passes a _Float16 (TargetRow.cPackCarrier); "" when it has none
     String* _curLabel;        // the label of the body being walked, or 0
     Map* _callEdges;          // label -> Array of callee labels, first-seen order
     Map* _labelDisplay;       // label -> the name a message shows for it
-    Map* _variadicLabels;     // labels of the variadics defined in this unit
-    Map* _usesVaList;         // labels of the variadics that run va_start
-    Array* _variadicDecls;    // their declarations, in program order
-    Array* _variadicDeclLabels;
-    Array* _variadicDeclNames;
     // The :cloaked check (checkCloaked). A body that pushes to the xtc stack
     // (new, delete/retain/release, a large local, a struct returned by value,
     // inline asm naming the stack pointer) is a LOCAL user; anything that
@@ -185,18 +171,10 @@ class Sema
         _warnings = new Array();
         _rangeIsInitialiser = false;
         _migrateBase = (String*)0;
-        _fnPackingCallee = (String*)0;
-        _fnForwardsVarargs = false;
-        _nativeVarargs = false;
         _cPackCarrier = String.withCString("F32");
         _curLabel = (String*)0;
         _callEdges = new Map();
         _labelDisplay = new Map();
-        _variadicLabels = new Map();
-        _usesVaList = new Map();
-        _variadicDecls = new Array();
-        _variadicDeclLabels = new Array();
-        _variadicDeclNames = new Array();
         _stackUsing = new Map();
         _stackLocal = new Map();
         _cloakedLabels = new Array();
@@ -336,10 +314,6 @@ class Sema
     void setMigrateBase(String* v)
         {
         _migrateBase = v;
-        }
-    void setNativeVarargs(bool v)
-        {
-        _nativeVarargs = v;
         }
     void setCPackCarrier(String* v)
         {
@@ -1117,35 +1091,6 @@ class Sema
         return false;
         }
 
-    // Record the two halves of private:docs/bugs/050 as they are seen. `decl` is the
-    // resolved callee; `ownerName` is its class, for the message.
-    void notePackOrForward(Node* call, Node* decl, String* ownerName)
-        {
-        if (call.hasFlag((u32)NF_VAFWD))
-            _fnForwardsVarargs = true;
-        if (decl == 0 || !decl.hasFlag((u32)NF_VARARGS))
-            return;
-        if (call.hasFlag((u32)NF_VAFWD))
-            return; // forwarding is not packing
-        u32 fixed = (u32)0;
-        for (u32 i = (u32)0; i < decl.kidCount(); i = i + (u32)1)
-            if (decl.kid(i).kind() == (u16)nkParam)
-                fixed = fixed + (u32)1;
-        if ((u32)call.num() <= fixed)
-            return; // nothing in the tail
-        if (_fnPackingCallee != 0)
-            return; // the first one reports
-        String* nm = String.withCString("");
-        if (ownerName != 0)
-            {
-            nm.append(ownerName);
-            nm.appendByte((u8)'.');
-            }
-        nm.append(call.name());
-        _fnPackingCallee = nm;
-        _fnPackingCall = call;
-        }
-
     // A class-pointer assignment is CHECKED. One function, six sites (an
     // initialiser, a return, an assignment, a call argument, a collection
     // element, a Map key) — the shipped compiler had none of them, so every
@@ -1775,7 +1720,6 @@ class Sema
         checkOperatorMethods(program);
         typeProgram(program);
         checkCloaked();
-        checkVariadicReentrance();
         checkRetainCycles(program);
         }
 
@@ -2224,8 +2168,6 @@ class Sema
                     }
                 }
             }
-        _fnPackingCallee = (String*)0;
-        _fnForwardsVarargs = false;
         Node* fnBody = (Node*)0;
         for (u32 i = (u32)0; i < decl.kidCount(); i = i + (u32)1)
             {
@@ -2253,22 +2195,6 @@ class Sema
                 wmsg.appendCString("' without returning a value");
                 _warnAt(String.withCString("return-type"), wmsg, decl);
                 }
-            }
-        // On every target but arm9 a variadic's arguments live in ONE shared
-        // buffer filled by the caller. A forwarder works precisely because it
-        // does not touch that buffer; calling anything variadic WITH arguments
-        // overwrites it, and what gets overwritten is the pending caller's
-        // pack. Either order is wrong, so this asks at the end of the body.
-        if (_fnPackingCallee != 0 && _fnForwardsVarargs)
-            {
-            String* e = String.withCString("'");
-            e.append(_fnPackingCallee);
-            e.appendCString("' packs its own variadic arguments, and this function also ");
-            e.appendCString("forwards with '...' — they share one argument buffer, so the packing ");
-            e.appendCString("call overwrites the arguments being forwarded. Move the packing call ");
-            e.appendCString("into a separate function, or build the text with String.withFormat ");
-            e.appendCString("and print that");
-            _errorAt(e, _fnPackingCall);
             }
         if (fnBody != 0)
             escapeWalkBody(fnBody);
@@ -3682,10 +3608,10 @@ class Sema
         return chain;
         }
 
-    // ── The variadic non-reentrance check ────────────────────────────────
-    // `_fn_<sym>` for a free function, `_cls_<Class>_<sym>` for a method: the
-    // labels the original's call graph uses, so a walk over the two graphs
-    // visits the same names in the same order.
+    // ── The call graph ───────────────────────────────────────────────────
+    // `_fn_<sym>` for a free function, `_cls_<Class>_<sym>` for a method, so
+    // a walk over the graph visits the same names in the same order in both
+    // compilers.
     String* callableLabel(Node* decl, Node* owner)
         {
         String* key = decl.sym() != 0 ? decl.sym() : decl.name();
@@ -3726,11 +3652,7 @@ class Sema
         Vtable.addUnique(out, callee);
         }
 
-    // After a body: the name its label shows in a message, and — for a
-    // variadic defined here — its place among the check's starting points. A
-    // C import, or a free variadic with no body, passes its arguments by the C
-    // ABI or lives in another unit, so it can clobber nothing of this unit's;
-    // a METHOD counts whatever its body, as in the original.
+    // After a body: the name its label shows in a message.
     void noteCallable(Node* decl, Node* owner)
         {
         if (_curLabel == 0)
@@ -3743,158 +3665,12 @@ class Sema
             }
         shown.append(decl.name());
         _labelDisplay.set((Hashable*)_curLabel, (Object*)shown);
-        if (!decl.hasFlag((u32)NF_VARARGS))
-            return;
-        if (owner == 0)
-            {
-            if (decl.hasFlag((u32)NF_CABI))
-                return;
-            bool hasBody = false;
-            for (u32 i = (u32)0; i < decl.kidCount(); i = i + (u32)1)
-                if (decl.kid(i).kind() == (u16)nkBlock)
-                    hasBody = true;
-            if (!hasBody)
-                return;
-            }
-        _variadicLabels.set((Hashable*)_curLabel, (Object*)Number.with((u32)1));
-        _variadicDecls.add((Object*)decl);
-        _variadicDeclLabels.add((Object*)_curLabel);
-        _variadicDeclNames.add((Object*)shown);
-        }
-
-    // A variadic that runs va_start reads its arguments out of the ONE shared
-    // pack buffer while it runs, and any variadic it reaches — directly or
-    // through ordinary functions — packs its own arguments into that same
-    // buffer. So a variadic that consumes its va_list must not reach another
-    // variadic, nor itself. A pure forwarder (no va_start) is exempt: it never
-    // reads the buffer, which is how Stdio.printfAt hands its arguments on.
-    //
-    // arm64 and arm9 pass variadic arguments by the C ABI and have no shared
-    // buffer, so the check does not apply there.
-    //
-    // The route is the SHORTEST one within five calls, found breadth first
-    // over callees in sorted order, so both compilers name the same chain.
-    void checkVariadicReentrance(void)
-        {
-        if (_nativeVarargs)
-            return;
-        for (u32 d = (u32)0; d < _variadicDecls.count(); d = d + (u32)1)
-            {
-            String* start = (String*)_variadicDeclLabels.get(d);
-            if (_usesVaList.get((Hashable*)start) == 0)
-                continue;
-            Array* chain = shortestVariadicPath(start, (u32)5);
-            if (chain.count() < (u32)2)
-                continue;
-            String* name = (String*)_variadicDeclNames.get(d);
-            String* leaf = (String*)chain.get(chain.count() - (u32)1);
-            bool selfOrMutual = leaf.equals(start);
-            String* msg = String.withCString("variadic '");
-            msg.append(name);
-            if (selfOrMutual)
-                {
-                msg.appendCString("' is transitively recursive — the shared varargs buffer cannot hold two live va_lists at once");
-                }
-            else
-                {
-                msg.appendCString("' transitively calls variadic '");
-                msg.append(displayOf(leaf));
-                msg.appendCString("' — both use the shared varargs buffer and would clobber each other");
-                }
-            for (u32 i = (u32)1; i < chain.count(); i = i + (u32)1)
-                {
-                String* step = (String*)chain.get(i);
-                bool last = i == chain.count() - (u32)1;
-                String* shown = (last && selfOrMutual) ? name : displayOf(step);
-                msg.appendCString("\n  note: calls '");
-                msg.append(shown);
-                if (last)
-                    msg.appendCString("' (variadic)");
-                else
-                    msg.appendCString("' which");
-                }
-            _errorAt(msg, (Node*)_variadicDecls.get(d));
-            }
         }
 
     String* displayOf(String* label)
         {
         String* s = (String*)_labelDisplay.get((Hashable*)label);
         return s != 0 ? s : label;
-        }
-
-    // Breadth first from `start` to the nearest variadic, or back to `start`
-    // itself (recursion). The chain runs start..leaf; empty when nothing is
-    // reachable within `cap` calls.
-    Array* shortestVariadicPath(String* start, u32 cap)
-        {
-        Array* none = new Array();
-        if (_callEdges.get((Hashable*)start) == 0)
-            return none;
-        Map* parent = new Map();
-        String* selfReturn = String.withCString("__self_return");
-        parent.set((Hashable*)start, (Object*)String.withCString(""));
-        Array* frontier = new Array();
-        frontier.add((Object*)start);
-        String* leaf = (String*)0;
-        for (u32 h = (u32)0; h < cap && leaf == 0; h = h + (u32)1)
-            {
-            Array* next = new Array();
-            for (u32 f = (u32)0; f < frontier.count() && leaf == 0; f = f + (u32)1)
-                {
-                String* caller = (String*)frontier.get(f);
-                Array* edges = (Array*)_callEdges.get((Hashable*)caller);
-                if (edges == 0)
-                    continue;
-                Array* callees = new Array();
-                for (u32 c = (u32)0; c < edges.count(); c = c + (u32)1)
-                    callees.add(edges.get(c));
-                Vtable.sortStrings(callees);
-                for (u32 c = (u32)0; c < callees.count(); c = c + (u32)1)
-                    {
-                    String* callee = (String*)callees.get(c);
-                    if (callee.equals(start))
-                        {
-                        parent.set((Hashable*)selfReturn, (Object*)caller);
-                        leaf = selfReturn;
-                        break;
-                        }
-                    if (parent.get((Hashable*)callee) != 0)
-                        continue;
-                    parent.set((Hashable*)callee, (Object*)caller);
-                    if (_variadicLabels.get((Hashable*)callee) != 0)
-                        {
-                        leaf = callee;
-                        break;
-                        }
-                    next.add((Object*)callee);
-                    }
-                }
-            frontier = next;
-            }
-        if (leaf == 0)
-            return none;
-        // Walk back from the leaf; the start's parent is the empty string.
-        Array* rev = new Array();
-        String* cur = leaf;
-        u32 guard = (u32)0;
-        while (cur != 0 && guard < cap + (u32)2)
-            {
-            guard = guard + (u32)1;
-            rev.add((Object*)(cur.equals(selfReturn) ? start : cur));
-            String* p = (String*)parent.get((Hashable*)cur);
-            if (p == 0 || p.byteLength() == (u32)0)
-                break;
-            cur = p;
-            }
-        Array* chain = new Array();
-        u32 k = rev.count();
-        while (k > (u32)0)
-            {
-            k = k - (u32)1;
-            chain.add(rev.get(k));
-            }
-        return chain;
         }
 
     void typeStmt(Node* n)
@@ -8824,10 +8600,6 @@ class Sema
         if (_isOp(nm, "va_start") || _isOp(nm, "va_end"))
             {
             ty = String.withCString("void");
-            // A variadic that runs va_start CONSUMES its arguments, so it is
-            // one the non-reentrance check has to look at.
-            if (_isOp(nm, "va_start") && _curLabel != 0 && _curMethod != 0 && _curMethod.hasFlag((u32)NF_VARARGS))
-                _usesVaList.set((Hashable*)_curLabel, (Object*)Number.with((u32)1));
             }
         else if (_isOp(nm, "va_arg_u8"))
             ty = String.withCString("u8");
@@ -9705,7 +9477,6 @@ class Sema
                     }
                 }
             }
-        notePackOrForward(n, m, owner);
         narrowLengthArgs(m, n, (u32)1);
         n.setSym(m.sym());
         noteCallEdge(clsLabel(owner2 != 0 ? owner2.name() : owner, m.sym() != 0 ? m.sym() : m.name()));

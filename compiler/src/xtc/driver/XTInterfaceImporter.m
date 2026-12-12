@@ -739,6 +739,7 @@ static NSMutableSet<NSString*>* sUnresolved = nil;
                                             location:loc];
         proto.mangledName = f[@"symbol"] ?: nm;
         proto.isExtern = [f[@"extern"] boolValue];
+        proto.isInterfaceImport = YES;
         proto.byValueReturn = [f[@"byValue"] boolValue];
         [decls addObject:proto];
         }
