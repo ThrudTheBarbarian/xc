@@ -24,6 +24,7 @@ extern int runXT6502CodegenTests(void);
 extern int runDwarfReaderTests(void);
 extern int runTypeWidthInvariantTests(void);
 extern int runArm9ImmediateRangeTests(void);
+extern int runArm64CopyPropTests(void);
 extern int runArm64AssemblerTests(void);
 extern int runM68kAssemblerTests(void);
 extern int runArm64MachOTests(void);
@@ -67,6 +68,9 @@ int main(int argc, const char* argv[])
 
         fprintf(stderr, "\n--- arm9 Immediate-Range Tests ---\n");
         failures += runArm9ImmediateRangeTests();
+
+        fprintf(stderr, "\n--- arm64 Copy Peephole Tests ---\n");
+        failures += runArm64CopyPropTests();
 
         fprintf(stderr, "\n--- AArch64 Assembler (self-host Phase 1) Tests ---\n");
         failures += runArm64AssemblerTests();

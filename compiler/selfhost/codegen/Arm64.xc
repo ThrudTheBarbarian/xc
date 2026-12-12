@@ -8366,7 +8366,36 @@ class Arm64
     bool scratchDeadAfter(Array* lines, u32 i, String* dst, String* cm, Array* co)
     {
         if (mnemWritesReg0(cm) && ((String*)co.get((u32)0)).equals(dst)) return true;
-        for (u32 j = i + (u32)2; j < lines.count(); j = j + (u32)1) {
+        return scratchDeadFrom(lines, i + (u32)2, dst, (u32)0);
+    }
+
+    // A conditional branch (`b.<c>`, cbz, cbnz, tbz, tbnz).
+    static bool isCondBranchMnem(String* m)
+    {
+        return m.hasPrefix(String.withCString("b.")) || m.equals(String.withCString("cbz"))
+            || m.equals(String.withCString("cbnz")) || m.equals(String.withCString("tbz"))
+            || m.equals(String.withCString("tbnz"));
+    }
+
+    // The line `name:` in `lines`, or $FFFFFFFF.
+    static u32 labelLine(Array* lines, String* name)
+    {
+        String* want = String.withString(name);
+        want.appendCString(":");
+        for (u32 k = (u32)0; k < lines.count(); k = k + (u32)1)
+            if (((String*)lines.get(k)).trimmed().equals(want))
+                return k;
+        return (u32)$FFFFFFFF;
+    }
+
+    // Whether `dst` is dead from line `j` on. A conditional branch does not
+    // end its life (#1350): it is live if the branch reads it, or if either
+    // path reads it before writing it, the fall-through scanned on and the
+    // taken path from its label (a few branches deep). An unconditional
+    // transfer, a label or a directive ends the scan dead, as before.
+    bool scratchDeadFrom(Array* lines, u32 start, String* dst, u32 depth)
+    {
+        for (u32 j = start; j < lines.count(); j = j + (u32)1) {
             if (j > _cpFar) _cpFar = j;
             String* line = (String*)lines.get(j);
             String* t = line.trimmed();
@@ -8380,19 +8409,45 @@ class Arm64
             // "still live" here instead cost every collapse that happened to
             // have an inline-asm banner downstream.)
             if (jo == (Array*)0) return true;
-            if (!mnemWritesReg0(jm)) {
-                if (isBranchMnem(jm)) return true;                   // dead out
-                if (mentionsReg(line, dst)) return false;
+            if (isCondBranchMnem(jm)) {
+                if (mentionsEitherWidth(line, dst)) return false;
+                if (depth < (u32)4 && jo.count() > (u32)0) {
+                    u32 at = labelLine(lines, ((String*)jo.get(jo.count() - (u32)1)).trimmed());
+                    if (at != (u32)$FFFFFFFF && !scratchDeadFrom(lines, at + (u32)1, dst, depth + (u32)1))
+                        return false;
+                }
                 continue;
             }
-            if (mentionsReg(line, dst)) {
-                // A pure overwrite kills it; a read keeps it live.
+            if (!mnemWritesReg0(jm)) {
+                if (isBranchMnem(jm)) return true;                   // dead out
+                if (mentionsEitherWidth(line, dst)) return false;
+                continue;
+            }
+            if (mentionsEitherWidth(line, dst)) {
+                // A pure overwrite kills it; a read keeps it live. Writing
+                // either width replaces the whole register, except for the
+                // instructions that keep part of their destination.
                 for (u32 k = (u32)1; k < jo.count(); k = k + (u32)1)
-                    if (mentionsReg((String*)jo.get(k), dst)) return false;
-                return ((String*)jo.get((u32)0)).equals(dst);
+                    if (mentionsEitherWidth((String*)jo.get(k), dst)) return false;
+                if (jm.equals(String.withCString("movk")) || jm.equals(String.withCString("bfi"))
+                    || jm.equals(String.withCString("bfxil")) || jm.equals(String.withCString("bfm")))
+                    return false;
+                return mentionsEitherWidth((String*)jo.get((u32)0), dst);
             }
         }
         return true;
+    }
+
+    // `reg` (x16 or w16 and so on) or the other width of the same register.
+    static bool mentionsEitherWidth(String* line, String* reg)
+    {
+        if (mentionsReg(line, reg)) return true;
+        if (reg.byteLength() < (u32)2) return false;
+        u8 c = reg.byteAt((u32)0);
+        if (c != (u8)'x' && c != (u8)'w') return false;
+        String* other = String.withCString(c == (u8)'x' ? "w" : "x");
+        other.append(reg.substringBytes((u32)1, reg.byteLength() - (u32)1));
+        return mentionsReg(line, other);
     }
 
     // The block walker always emits a conditional branch as `b.<c> LT` then
