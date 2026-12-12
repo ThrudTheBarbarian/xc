@@ -1538,7 +1538,7 @@ class UXGraphLayout : Object
         }
     // Room above a cluster's first rank (its padding and label, and those of the clusters starting
     // with it, inside it) and below its last.
-    void computeNeeds(void)
+    void computeNeeds(i32 sep)
         {
         i32 k = self.clusterCount();
         topNeed = UXGraphInts.sized(k, 0);
@@ -1577,6 +1577,22 @@ class UXGraphLayout : Object
                     }
                 topNeed.set(c, t + clusterPad + (direction == UX_GRAPH_LEFT_RIGHT ? 0 : self.cluster(c).labelH));
                 bottomNeed.set(c, b + clusterPad);
+                if (direction == UX_GRAPH_LEFT_RIGHT && self.cluster(c).labelW > 0)
+                    {
+                    // left to right, the label lies along the box's top: the box (its ranks, their gaps
+                    // and its needs, working y) is at least the label's width and its padding; what is
+                    // short goes after its last rank, which the rank spacing then makes room for
+                    i32 extent = topNeed.get(c) + bottomNeed.get(c);
+                    for (i32 r = spanLo.get(c); r <= spanHi.get(c); r = r + 1)
+                        {
+                        extent = extent + rankH.get(r) + (r < spanHi.get(c) ? sep : 0);
+                        }
+                    i32 want = self.cluster(c).labelW + 2 * clusterPad;
+                    if (spanHi.get(c) >= 0 && extent < want)
+                        {
+                        bottomNeed.set(c, bottomNeed.get(c) + want - extent);
+                        }
+                    }
                 }
             }
         }
@@ -1597,7 +1613,7 @@ class UXGraphLayout : Object
         i32 sep = labelled ? (rankSep + 1) / 2 : rankSep;
         if (compound)
             {
-            self.computeNeeds();
+            self.computeNeeds(sep);
             }
         i32 y = 0;
         for (i32 r = 0; r < rankCount; r = r + 1)

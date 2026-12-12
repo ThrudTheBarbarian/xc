@@ -119,8 +119,10 @@ void setClusterLabel(i32 c, i32 w, i32 h)
 ```
 
 Makes room for a label of `w` × `h` at the box's top-left, inside its padding;
-the box's `labelX` and `labelY` say where. Top-down, the box is at least wide
-enough for the label; left to right, its height is made room for.
+the box's `labelX` and `labelY` say where. The box is at least wide enough for
+the label and tall enough for it above its contents, in either direction. Left
+to right, a box narrower than its label is widened along the ranks, and the
+rank after it moves over to make room.
 
 ### setEdgeClusterEnds
 

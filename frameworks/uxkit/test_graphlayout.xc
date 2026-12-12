@@ -430,7 +430,8 @@ void testCompound(void)
         UXGraphCluster* inner = g.cluster(1);
         ck(outer.w > 0 && inner.w > 0 && contains(outer.x, outer.y, outer.w, outer.h, inner.x, inner.y, inner.w, inner.h),
            "the inner cluster is inside the outer one");
-        ck(d == 1 || outer.w >= 120 + 2 * g.clusterPad, "the outer box is wide enough for its label");
+        ck(outer.w >= 120 + 2 * g.clusterPad && inner.w >= 40 + 2 * g.clusterPad && g.cluster(2).w >= 30 + 2 * g.clusterPad,
+           "each box is wide enough for its label (left to right too, along the ranks)");
         ck(outer.labelX == outer.x + g.clusterPad && outer.labelY == outer.y + g.clusterPad, "its label at its top-left, inside the padding");
         UXGraphEdge* to = g.edge(12);
         UXGraphEdge* from = g.edge(13);
@@ -440,6 +441,23 @@ void testCompound(void)
            "...and its curve ends there too");
         dump(d == 0 ? (u8*)"compound" : (u8*)"compoundlr", g);
         }
+    // left to right, a one-rank cluster with a label far wider than its node: the box takes the label's
+    // width along the ranks, and the rank after it moves over to make room
+    UXGraphLayout* w = new UXGraphLayout();
+    w.direction = UX_GRAPH_LEFT_RIGHT;
+    w.addNode((u8*)"a", 30, 20);
+    w.addNode((u8*)"b", 30, 20);
+    w.addNode((u8*)"c", 30, 20);
+    w.addEdge((u8*)"", 0, 1);
+    w.addEdge((u8*)"", 1, 2);
+    i32 wc = w.addCluster((u8*)"wide");
+    w.setCluster(1, wc);
+    w.setClusterLabel(wc, 150, 14);
+    w.layout();
+    UXGraphCluster* wk = w.cluster(wc);
+    ck(wk.w >= 150 + 2 * w.clusterPad && wk.h >= 14 + 20 + 2 * w.clusterPad, "left to right, a box is as wide as its label, and tall enough for it above its node");
+    ck(noOverlaps(w) && boxesClean(w), "...and the next rank moves over: nothing overlaps it");
+    dump((u8*)"widelr", w);
     // a parent chain that loops is cut, not followed for ever
     UXGraphLayout* l = grid(3, 30, 20);
     l.addEdge((u8*)"", 0, 1);
