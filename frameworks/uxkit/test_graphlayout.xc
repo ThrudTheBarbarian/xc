@@ -294,6 +294,165 @@ void testClusters(void)
     ck(noOverlaps(g) && endsOnBoundaries(g) && k.x >= 0 && k.y >= 0, "...no overlaps, the box inside the drawing");
     dump((u8*)"cluster", g);
     }
+// Whether cluster c is a or inside a.
+bool inside(UXGraphLayout* g, i32 c, i32 a)
+    {
+    i32 at = c;
+    i32 steps = 0;
+    while (at >= 0 && steps <= g.clusterCount())
+        {
+        if (at == a)
+            {
+            return true;
+            }
+        at = g.cluster(at).parent;
+        steps = steps + 1;
+        }
+    return false;
+    }
+bool overlap(i32 ax, i32 ay, i32 aw, i32 ah, i32 bx, i32 by, i32 bw, i32 bh)
+    {
+    return ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+    }
+bool contains(i32 ax, i32 ay, i32 aw, i32 ah, i32 bx, i32 by, i32 bw, i32 bh)
+    {
+    return bx >= ax && by >= ay && bx + bw <= ax + aw && by + bh <= ay + ah;
+    }
+// Every box holds its own nodes and the boxes inside it, and overlaps no other node and no box that is
+// not inside it or around it.
+bool boxesClean(UXGraphLayout* g)
+    {
+    for (i32 c = 0; c < g.clusterCount(); c = c + 1)
+        {
+        UXGraphCluster* k = g.cluster(c);
+        if (k.w <= 0)
+            {
+            continue;
+            }
+        for (i32 i = 0; i < g.nodeCount(); i = i + 1)
+            {
+            UXGraphNode* n = g.node(i);
+            bool member = n.cluster >= 0 && inside(g, n.cluster, c);
+            if (member && !contains(k.x, k.y, k.w, k.h, n.x, n.y, n.w, n.h))
+                {
+                Stdio.printf("  (cluster %d does not hold its node %d)\n", c, i);
+                return false;
+                }
+            if (!member && overlap(k.x, k.y, k.w, k.h, n.x, n.y, n.w, n.h))
+                {
+                Stdio.printf("  (cluster %d overlaps node %d)\n", c, i);
+                return false;
+                }
+            }
+        for (i32 d = 0; d < g.clusterCount(); d = d + 1)
+            {
+            UXGraphCluster* o = g.cluster(d);
+            if (d == c || o.w <= 0)
+                {
+                continue;
+                }
+            if (inside(g, d, c))
+                {
+                if (!contains(k.x, k.y, k.w, k.h, o.x, o.y, o.w, o.h))
+                    {
+                    Stdio.printf("  (cluster %d does not hold cluster %d)\n", c, d);
+                    return false;
+                    }
+                }
+            else if (!inside(g, c, d) && overlap(k.x, k.y, k.w, k.h, o.x, o.y, o.w, o.h))
+                {
+                Stdio.printf("  (clusters %d and %d overlap)\n", c, d);
+                return false;
+                }
+            }
+        }
+    return true;
+    }
+// The route's end (or start) is on the box's boundary.
+bool endsOnBox(UXGraphInts* p, UXGraphCluster* k, bool atEnd)
+    {
+    i32 i = atEnd ? p.n - 2 : 0;
+    return onBoundary(p.get(i), p.get(i + 1), k.x, k.y, k.w, k.h);
+    }
+// Nested clusters, a cluster spanning ranks with an outsider in the rank between, labels, and edges
+// that start and end on a cluster's box: top-down and left-to-right.
+UXGraphLayout* compoundGraph(i32 dir)
+    {
+    UXGraphLayout* g = new UXGraphLayout();
+    g.direction = dir;
+    for (i32 i = 0; i < 12; i = i + 1)
+        {
+        g.addNode((u8*)"n", 40 + (i % 3) * 10, 20 + (i % 2) * 6);
+        }
+    i32 outer = g.addCluster((u8*)"outer");
+    i32 inner = g.addCluster((u8*)"inner");
+    i32 other = g.addCluster((u8*)"other");
+    g.setClusterParent(inner, outer);
+    g.setClusterLabel(outer, 120, 14);
+    g.setClusterLabel(inner, 40, 12);
+    g.setClusterLabel(other, 30, 12);
+    // 0 -> 1 -> 2 -> 3 ; 0 -> 4 -> 5 ; 6 -> 7 -> 8 ; 9 -> 10 -> 11; across: 1 -> 7, 4 -> 10, 2 -> 11
+    i32 chainE[24];
+    chainE[0] = 0; chainE[1] = 1; chainE[2] = 1; chainE[3] = 2; chainE[4] = 2; chainE[5] = 3;
+    chainE[6] = 0; chainE[7] = 4; chainE[8] = 4; chainE[9] = 5; chainE[10] = 6; chainE[11] = 7;
+    chainE[12] = 7; chainE[13] = 8; chainE[14] = 9; chainE[15] = 10; chainE[16] = 10; chainE[17] = 11;
+    chainE[18] = 1; chainE[19] = 7; chainE[20] = 4; chainE[21] = 10; chainE[22] = 2; chainE[23] = 11;
+    for (i32 e = 0; e < 12; e = e + 1)
+        {
+        g.addEdge((u8*)"e", chainE[2 * e], chainE[2 * e + 1]);
+        }
+    // outer: 1, 2, 3 and inner; inner: 4, 5; other: 7 and 9 (ranks 1 and 0, with 6 and 10 about)
+    g.setCluster(1, outer);
+    g.setCluster(2, outer);
+    g.setCluster(3, outer);
+    g.setCluster(4, inner);
+    g.setCluster(5, inner);
+    g.setCluster(7, other);
+    g.setCluster(11, other);
+    // an edge from 8 to the outer cluster (laid out to its node 3), and one from the inner cluster to 6
+    i32 toBox = g.addEdge((u8*)"to", 8, 3);
+    g.setEdgeClusterEnds(toBox, -1, outer);
+    i32 fromBox = g.addEdge((u8*)"from", 5, 6);
+    g.setEdgeClusterEnds(fromBox, inner, -1);
+    g.layout();
+    return g;
+    }
+void testCompound(void)
+    {
+    for (i32 d = 0; d < 2; d = d + 1)
+        {
+        UXGraphLayout* g = compoundGraph(d == 0 ? UX_GRAPH_TOP_DOWN : UX_GRAPH_LEFT_RIGHT);
+        u8* way = d == 0 ? (u8*)"top-down" : (u8*)"left-right";
+        Stdio.printf("-- compound clusters, %s\n", way);
+        ck(noOverlaps(g), "nodes do not overlap");
+        ck(boxesClean(g), "each box holds its nodes and the boxes inside it, and overlaps no other node or box");
+        UXGraphCluster* outer = g.cluster(0);
+        UXGraphCluster* inner = g.cluster(1);
+        ck(outer.w > 0 && inner.w > 0 && contains(outer.x, outer.y, outer.w, outer.h, inner.x, inner.y, inner.w, inner.h),
+           "the inner cluster is inside the outer one");
+        ck(d == 1 || outer.w >= 120 + 2 * g.clusterPad, "the outer box is wide enough for its label");
+        ck(outer.labelX == outer.x + g.clusterPad && outer.labelY == outer.y + g.clusterPad, "its label at its top-left, inside the padding");
+        UXGraphEdge* to = g.edge(12);
+        UXGraphEdge* from = g.edge(13);
+        ck(endsOnBox(to.points, outer, true) && endsOnBox(to.ortho, outer, true), "an edge to a cluster ends on its box");
+        ck(endsOnBox(from.points, inner, false) && endsOnBox(from.ortho, inner, false), "an edge from a cluster starts on its box");
+        ck(to.curve.n >= 4 && to.curve.get(to.curve.n - 2) == to.points.get(to.points.n - 2) && to.curve.get(to.curve.n - 1) == to.points.get(to.points.n - 1),
+           "...and its curve ends there too");
+        dump(d == 0 ? (u8*)"compound" : (u8*)"compoundlr", g);
+        }
+    // a parent chain that loops is cut, not followed for ever
+    UXGraphLayout* l = grid(3, 30, 20);
+    l.addEdge((u8*)"", 0, 1);
+    l.addEdge((u8*)"", 1, 2);
+    i32 a = l.addCluster((u8*)"a");
+    i32 b = l.addCluster((u8*)"b");
+    l.setClusterParent(a, b);
+    l.setClusterParent(b, a);
+    l.setCluster(0, a);
+    l.setCluster(2, b);
+    l.layout();
+    ck(noOverlaps(l) && l.width > 0, "a cluster parent loop is cut, and the layout still runs");
+    }
 void testLarge(void)
     {
     UXGraphLayout* g = new UXGraphLayout();
@@ -399,6 +558,7 @@ void main(void)
     testCycleAndLongEdges();
     testLabelsLoopsDirection();
     testClusters();
+    testCompound();
     testLarge();
     testSequence();
     Stdio.printf(gFails == 0 ? "PASS: graph layout (layered and sequence)\n" : "FAIL: %d check(s)\n", gFails);
