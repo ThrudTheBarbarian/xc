@@ -2868,9 +2868,7 @@ class ParDevice
 #if ARCH_arm64 && !OS_linux && !OS_android
         if (!deferOn() || gParMeasuring[slot(proto.parName())])
             return false;
-        // No run is committed over blocks a pending run has parked (#1322's
-        // rule): they end first, and this link starts with nothing parked.
-        if (gParDefN == (u32)PAR_DEFER_DEPTH || gParDefHostN != (u32)0)
+        if (gParDefN == (u32)PAR_DEFER_DEPTH)
             deferDrain();
         deferTake();
         u32 from = gParLinkN;
@@ -2926,11 +2924,11 @@ class ParDevice
         return gParRunLink;
         }
 
-    // Whether links' blocks are pending, unparked, and no pending run has
-    // parked any: a run that waits may then be committed before they end.
+    // Whether links' blocks are pending, unparked: a run that waits may then
+    // be committed before they end.
     static bool linkPending(void)
         {
-        return gParLinkN != (u32)0 && gParDefHostN == (u32)0;
+        return gParLinkN != (u32)0;
         }
 
     // Before a run that reads the host's blocks itself (the CPU, the small
