@@ -378,6 +378,18 @@ static void n_notify_answer(JNIEnv *env, jclass c, jint state) {
     (void)env; (void)c;
     if (gNotifyAnswer) gNotifyAnswer(state);
 }
+typedef void (*notify_action_fn)(const char *ident, const char *action, const char *text);
+static notify_action_fn gNotifyAction;
+void ux_and_set_notify_action_hook(void *fn) { gNotifyAction = (notify_action_fn)fn; }
+static void n_notify_action(JNIEnv *env, jclass c, jstring ident, jstring action, jstring text) {
+    (void)c;
+    const char *i = (*env)->GetStringUTFChars(env, ident, NULL), *a = (*env)->GetStringUTFChars(env, action, NULL),
+               *t = (*env)->GetStringUTFChars(env, text, NULL);
+    if (gNotifyAction && i && a) gNotifyAction(i, a, t ? t : "");
+    (*env)->ReleaseStringUTFChars(env, ident, i);
+    (*env)->ReleaseStringUTFChars(env, action, a);
+    (*env)->ReleaseStringUTFChars(env, text, t);
+}
 static void n_notify_opened(JNIEnv *env, jclass c, jstring ident) {
     (void)c;
     const char *u = (*env)->GetStringUTFChars(env, ident, NULL);
@@ -454,6 +466,57 @@ int ux_and_notify_permission(void) { return notifyCallI("notifyPermission", "(La
 int ux_and_notify_request(void) { return notifyCallI("notifyRequest", "(Landroid/app/Activity;)I", NULL, NULL, NULL); }
 int ux_and_notify_post(const char *ident, const char *title, const char *body) {
     return notifyCallI("notifyPost", "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", ident, title ? title : "", body ? body : "");
+}
+int ux_and_notify_supports_actions(void) { return notifyCallI("notifySupportsActions", "(Landroid/app/Activity;)I", NULL, NULL, NULL); }
+int ux_and_notify_category(const char *ident, const char *spec) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "notifyCategory", "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)I");
+    if (!check(env, "notifyCategory") || !m) return 0;
+    jstring a = (*env)->NewStringUTF(env, ident ? ident : ""), b = (*env)->NewStringUTF(env, spec ? spec : "");
+    jint r = (*env)->CallStaticIntMethod(env, gBridgeCls, m, gActivity, a, b);
+    if (!check(env, "notifyCategory")) r = 0;
+    (*env)->DeleteLocalRef(env, a);
+    (*env)->DeleteLocalRef(env, b);
+    return r;
+}
+int ux_and_notify_post_category(const char *ident, const char *title, const char *body, const char *category) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "notifyPostCategory",
+                                            "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I");
+    if (!check(env, "notifyPostCategory") || !m) return 0;
+    jstring a = (*env)->NewStringUTF(env, ident ? ident : ""), b = (*env)->NewStringUTF(env, title ? title : ""),
+            d = (*env)->NewStringUTF(env, body ? body : ""), e = (*env)->NewStringUTF(env, category ? category : "");
+    jint r = (*env)->CallStaticIntMethod(env, gBridgeCls, m, gActivity, a, b, d, e);
+    if (!check(env, "notifyPostCategory")) r = 0;
+    (*env)->DeleteLocalRef(env, a);
+    (*env)->DeleteLocalRef(env, b);
+    (*env)->DeleteLocalRef(env, d);
+    (*env)->DeleteLocalRef(env, e);
+    return r;
+}
+/* tests: a showing notification's buttons ("title" or "title>label", split by ';'); pressing button k */
+int ux_and_test_notify_buttons(const char *ident, char *out, int cap) {
+    if (cap > 0) out[0] = 0;
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "notifyButtons", "(Landroid/app/Activity;Ljava/lang/String;)Ljava/lang/String;");
+    jstring j = (*env)->NewStringUTF(env, ident);
+    jstring s = (jstring)(*env)->CallStaticObjectMethod(env, gBridgeCls, m, gActivity, j);
+    (*env)->DeleteLocalRef(env, j);
+    if (!check(env, "notifyButtons") || !s) return 0;
+    const char *u = (*env)->GetStringUTFChars(env, s, NULL);
+    snprintf(out, (size_t)cap, "%s", u ? u : "");
+    (*env)->ReleaseStringUTFChars(env, s, u);
+    return out[0] != 0;
+}
+int ux_and_test_notify_press(const char *ident, int k, const char *text) {
+    JNIEnv *env = envNow();
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "notifyTestPress", "(Landroid/app/Activity;Ljava/lang/String;ILjava/lang/String;)I");
+    jstring j = (*env)->NewStringUTF(env, ident), t = text ? (*env)->NewStringUTF(env, text) : NULL;
+    jint r = (*env)->CallStaticIntMethod(env, gBridgeCls, m, gActivity, j, (jint)k, t);
+    if (!check(env, "notifyTestPress")) r = 0;
+    (*env)->DeleteLocalRef(env, j);
+    if (t) (*env)->DeleteLocalRef(env, t);
+    return r;
 }
 void ux_and_notify_remove(const char *ident) {
     JNIEnv *env = envNow();
@@ -4429,6 +4492,7 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeSheetDismiss", "(I)V", (void *)n_sheet_dismiss },
         { "nativeNotifyAnswer", "(I)V", (void *)n_notify_answer },
         { "nativeNotifyOpened", "(Ljava/lang/String;)V", (void *)n_notify_opened },
+        { "nativeNotifyAction", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", (void *)n_notify_action },
         { "nativeCameraEvent", "(I)V", (void *)n_camera_event },
         { "nativePrintDone", "(II)V", (void *)n_print_done },
     };

@@ -32,6 +32,14 @@ class Ctl : Object
         UXNotifier.post((u8*)"mail-4712", (u8*)"Bob", (u8*)"Minutes");
         UXNotifier.remove((u8*)"mail-4712");
         UXNotifier.setBadge((i32)0);
+        // buttons: a page's Notification takes no actions (only a service worker's does), so none here;
+        // a post in a category still shows, plainly
+        ck(!UXNotifier.supportsActions(), "no buttons on a page's notifications");
+        UXNotifyCategory* cat = UXNotifyCategory.make((u8*)"alert.release");
+        cat.add((u8*)"fine", (u8*)"I'm fine", (i32)0);
+        ck(!UXNotifier.registerCategory(cat), "registering a category reports false");
+        ck(UXNotifier.postInCategory((u8*)"alert-1", (u8*)"Release", (u8*)"Are you all right?", (u8*)"alert.release"), "a post in it still shows, without buttons");
+        UXNotifier.remove((u8*)"alert-1");
         Stdio.printf("STEP removed\n");
         Stdio.printf(gFails == (i32)0 ? "PASS: notifications in a browser\n" : "FAIL: %d check(s)\n", gFails);
         }

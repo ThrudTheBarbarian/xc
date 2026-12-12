@@ -471,6 +471,13 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
     // the user did not swipe off (its delete intent says that), seen when the app comes back.
     private static native void nativeNotifyAnswer(int state);
     private static native void nativeNotifyOpened(String ident);
+    private static native void nativeNotifyAction(String ident, String action, String text);
+    // Buttons (UXNotifier.registerCategory): each category's actions as UXNotifyCategory.spec writes
+    // them (actions split by 0x1E, fields by 0x1F: id, title, options, button, placeholder; options 1
+    // destructive, 2 foreground, 4 a text reply).
+    static final java.util.Map<String, String> notifyCats = new java.util.HashMap<String, String>();
+    static final String NOTIFY_ACTION = "org.compile_xc.uxkit.NOTIFY_ACTION";
+    static final String NOTIFY_REPLY = "ux_reply";
     static final String NOTIFY_CHANNEL = "uxkit";
     static final java.util.Set<String> notifyPosted = new java.util.HashSet<String>();
     static final java.util.Set<String> notifyGone = new java.util.HashSet<String>(); // removed or swiped off
@@ -516,7 +523,15 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         notifyFragment(a).requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 0x7a11);
         return 1;
     }
+    public static int notifySupportsActions(android.app.Activity a) { return 1; }
+    public static int notifyCategory(android.app.Activity a, String ident, String spec) {
+        notifyCats.put(ident, spec == null ? "" : spec);
+        return 1;
+    }
     public static int notifyPost(android.app.Activity a, String ident, String title, String body) {
+        return notifyPostCategory(a, ident, title, body, "");
+    }
+    public static int notifyPostCategory(android.app.Activity a, String ident, String title, String body, String category) {
         if (notifyPermission(a) != 1) return 0;
         notifyFragment(a); // so a return to the app is seen
         android.app.NotificationManager nm = notifyManager(a);
@@ -528,10 +543,31 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         android.app.PendingIntent pd = android.app.PendingIntent.getBroadcast(a, req, del, android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
         notifyReceiver(a);
         int icon = a.getApplicationInfo().icon != 0 ? a.getApplicationInfo().icon : android.R.drawable.sym_def_app_icon;
-        android.app.Notification n = new android.app.Notification.Builder(a, NOTIFY_CHANNEL)
+        android.app.Notification.Builder nb = new android.app.Notification.Builder(a, NOTIFY_CHANNEL)
             .setContentTitle(title).setContentText(body).setSmallIcon(icon)
-            .setAutoCancel(true).setContentIntent(pi).setDeleteIntent(pd).build();
-        nm.notify(ident, 1, n);
+            .setAutoCancel(true).setContentIntent(pi).setDeleteIntent(pd);
+        String spec = category == null || category.isEmpty() ? null : notifyCats.get(category);
+        if (spec != null && !spec.isEmpty()) {
+            int k = 0;
+            for (String one : spec.split("\u001e", -1)) {
+                String[] f = one.split("\u001f", -1);
+                if (f.length < 5 || f[0].isEmpty()) continue;
+                int opt = 0;
+                try { opt = Integer.parseInt(f[2]); } catch (NumberFormatException e) { }
+                android.content.Intent act = new android.content.Intent(NOTIFY_ACTION).setPackage(a.getPackageName())
+                    .putExtra("ident", ident).putExtra("action", f[0]).putExtra("foreground", (opt & 2) != 0);
+                // a text reply's intent is filled in by the system, so it is mutable (FLAG_MUTABLE, API 31)
+                int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT | ((opt & 4) != 0 ? 0x02000000 : android.app.PendingIntent.FLAG_IMMUTABLE);
+                android.app.PendingIntent ap = android.app.PendingIntent.getBroadcast(a, req * 31 + 7 + k, act, flags);
+                android.app.Notification.Action.Builder ab = new android.app.Notification.Action.Builder(
+                    android.graphics.drawable.Icon.createWithResource(a, icon), f[1], ap);
+                if ((opt & 4) != 0)
+                    ab.addRemoteInput(new android.app.RemoteInput.Builder(NOTIFY_REPLY).setLabel(f[4].isEmpty() ? f[1] : f[4]).build());
+                nb.addAction(ab.build());
+                k++;
+            }
+        }
+        nm.notify(ident, 1, nb.build());
         notifyPosted.add(ident);
         notifyGone.remove(ident);
         return 1;
@@ -542,12 +578,32 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         notifyManager(a).cancel(ident, 1);
     }
     static android.content.BroadcastReceiver notifyRx;
+    static android.app.Activity notifyActivity;
     static void notifyReceiver(android.app.Activity a) {
         if (notifyRx != null) return;
         notifyRx = new android.content.BroadcastReceiver() {
-            public void onReceive(Context c, android.content.Intent i) { String id = i.getStringExtra("ident"); if (id != null) { notifyGone.add(id); notifyPosted.remove(id); } }
+            public void onReceive(Context c, android.content.Intent i) {
+                String id = i.getStringExtra("ident");
+                if (id == null) return;
+                notifyGone.add(id);
+                notifyPosted.remove(id);
+                if (!NOTIFY_ACTION.equals(i.getAction())) return;
+                // a button: the notification goes (as a tap would take it), and the app hears which
+                ((android.app.NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(id, 1);
+                android.os.Bundle r = android.app.RemoteInput.getResultsFromIntent(i);
+                CharSequence text = r != null ? r.getCharSequence(NOTIFY_REPLY) : null;
+                String act = i.getStringExtra("action");
+                nativeNotifyAction(id, act == null ? "" : act, text == null ? "" : text.toString());
+                if (i.getBooleanExtra("foreground", false) && notifyActivity != null) {
+                    android.content.Intent front = new android.content.Intent(notifyActivity, notifyActivity.getClass());
+                    front.setFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    notifyActivity.startActivity(front);
+                }
+            }
         };
+        notifyActivity = a;
         android.content.IntentFilter f = new android.content.IntentFilter("org.compile_xc.uxkit.NOTIFY_GONE");
+        f.addAction(NOTIFY_ACTION);
         if (android.os.Build.VERSION.SDK_INT >= 33) a.registerReceiver(notifyRx, f, 4 /* RECEIVER_NOT_EXPORTED */);
         else a.registerReceiver(notifyRx, f);
     }
@@ -574,6 +630,44 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         notifyManager(a).cancel(ident, 1); // as auto-cancel does on the tap (it goes a moment later)
     }
     public static void notifyTestResume(android.app.Activity a) { notifyCheckOpened(a); } // the app back in front
+    // tests: a showing notification's buttons, "title" or "title>label" (a text reply) split by ';'
+    // ("" for none); the user pressing button k (with text for a reply), through its own intent
+    public static String notifyButtons(android.app.Activity a, String ident) {
+        for (android.service.notification.StatusBarNotification sb : notifyManager(a).getActiveNotifications()) {
+            if (!ident.equals(sb.getTag())) continue;
+            android.app.Notification.Action[] acts = sb.getNotification().actions;
+            if (acts == null) return "";
+            StringBuilder out = new StringBuilder();
+            for (android.app.Notification.Action x : acts) {
+                if (out.length() > 0) out.append(';');
+                out.append(x.title);
+                android.app.RemoteInput[] ri = x.getRemoteInputs();
+                if (ri != null && ri.length > 0) out.append('>').append(ri[0].getLabel());
+            }
+            return out.toString();
+        }
+        return "";
+    }
+    public static int notifyTestPress(android.app.Activity a, String ident, int k, String text) {
+        for (android.service.notification.StatusBarNotification sb : notifyManager(a).getActiveNotifications()) {
+            if (!ident.equals(sb.getTag())) continue;
+            android.app.Notification.Action[] acts = sb.getNotification().actions;
+            if (acts == null || k < 0 || k >= acts.length) return 0;
+            try {
+                if (text != null && acts[k].getRemoteInputs() != null) {
+                    android.content.Intent fill = new android.content.Intent();
+                    android.os.Bundle b = new android.os.Bundle();
+                    b.putCharSequence(NOTIFY_REPLY, text);
+                    android.app.RemoteInput.addResultsToIntent(acts[k].getRemoteInputs(), fill, b);
+                    acts[k].actionIntent.send(a, 0, fill);
+                } else {
+                    acts[k].actionIntent.send();
+                }
+            } catch (android.app.PendingIntent.CanceledException e) { return 0; }
+            return 1;
+        }
+        return 0;
+    }
 
     // A sheet (UXWindow.openSheet): the window across the bottom of the screen, its top corners rounded
     // and raised, over a dimmed scrim of everything under it; a tap on the scrim dismisses it, as a

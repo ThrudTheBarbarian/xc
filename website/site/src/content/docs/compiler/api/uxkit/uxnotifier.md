@@ -79,3 +79,72 @@ static void setOnOpen(callback c void(u8* ident))
 `c` hears the user open a notification, with its `ident`, as the app comes to
 the front. Set it early in launch: an app started by a tap on its notification
 hears which one.
+
+## Buttons on notifications
+
+A notification can carry buttons, such as "I'm fine" and "Call for help" on an
+alert. The app registers each kind of notification once, as a category with its
+actions, and names the category when it posts. The ids are the app's own, and
+they come back to it, as given, when the user picks a button.
+
+```c
+UXNotifyCategory* cat = UXNotifyCategory.make((u8*)"alert.release");
+cat.add((u8*)"fine", (u8*)"I'm fine", 0)
+   .add((u8*)"help", (u8*)"Call for help", UX_NOTIFY_ACTION_DESTRUCTIVE | UX_NOTIFY_ACTION_FOREGROUND);
+cat.addText((u8*)"reply", (u8*)"Reply", (u8*)"Send", (u8*)"A few words", 0);
+UXNotifier.registerCategory(cat);
+UXNotifier.setOnAction(&self.picked);   // void picked(u8* ident, u8* action, u8* text)
+...
+UXNotifier.postInCategory((u8*)"alert-1", (u8*)"Release", (u8*)"Are you all right?", (u8*)"alert.release");
+```
+
+| Backend | Buttons |
+|---|---|
+| macOS | the notification centre's actions; the app must be a bundle |
+| iOS | the notification centre's actions |
+| Android | the notification's action buttons; a text action is a reply field in the notification |
+| Web | none: a page's `Notification` takes no actions (only a service worker's does), so the notification shows without them |
+| Others | none |
+
+### UXNotifyCategory
+
+```c
+static UXNotifyCategory* make(u8* ident)
+UXNotifyCategory* add(u8* ident, u8* title, i32 options)
+UXNotifyCategory* addText(u8* ident, u8* title, u8* button, u8* placeholder, i32 options)
+```
+
+A kind of notification and its buttons. `add` adds a button with the app's id,
+its title and its options; `addText` adds one that first asks for a line of text,
+with the send button's title and the field's placeholder. Both return the
+category, so calls chain. The options are any of `UX_NOTIFY_ACTION_DESTRUCTIVE`
+(it deletes or ends something; macOS and iOS show it in red),
+`UX_NOTIFY_ACTION_FOREGROUND` (it brings the app to the front) and
+`UX_NOTIFY_ACTION_TEXT` (set by `addText`).
+
+### supportsActions / registerCategory / postInCategory
+
+```c
+static bool supportsActions(void)
+static bool registerCategory(UXNotifyCategory* c)
+static bool postInCategory(u8* ident, u8* title, u8* body, u8* category)
+```
+
+`supportsActions` is whether notifications here can carry buttons.
+`registerCategory` registers a category; registering one again with the same id
+replaces it. It returns false where notifications carry no buttons.
+`postInCategory` posts like `post`, with the buttons of the named category; where
+there are none, it shows the notification without them, and a tap on it is
+`setOnOpen`'s.
+
+### setOnAction
+
+```c
+static void setOnAction(callback c void(u8* ident, u8* action, u8* text))
+```
+
+`c` hears the user pick a button: the notification's `ident`, the action's id,
+and, for a text action, the text typed (`""` for any other). A tap on the
+notification itself is still `setOnOpen`'s, and dismissing it calls neither. On
+Android the notification goes once a button is picked. The strings belong to the
+call: copy what you keep.

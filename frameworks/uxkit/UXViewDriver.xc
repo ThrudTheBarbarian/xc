@@ -398,6 +398,12 @@ protocol UXViewDriver
     optional i32 notifyPost(u8* ident, u8* title, u8* body);
     optional void notifyRemove(u8* ident);
     optional i32 notifyBadge(i32 n);
+    // Buttons on notifications: whether they show here (1); register a category (its actions as
+    // UXNotifyCategory.spec writes them); post naming one.  The user picking a button is
+    // ux_notify_action(ident, action, text).
+    optional i32 notifySupportsActions(void);
+    optional i32 notifyCategory(u8* ident, u8* spec);
+    optional i32 notifyPostCategory(u8* ident, u8* title, u8* body, u8* category);
 
     // The camera (UXCamera): open one (facing UX_CAMERA_BACK or _FRONT; 1 when it is starting: the
     // platform may ask the user first); the driver calls ux_camera_event(UX_CAMERA_FRAME) each time a

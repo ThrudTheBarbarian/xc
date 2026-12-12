@@ -84,6 +84,10 @@ i32 ux_ios_notify_request(void);
 i32 ux_ios_notify_post(u8* ident, u8* title, u8* body);
 void ux_ios_notify_remove(u8* ident);
 i32 ux_ios_notify_badge(i32 n);
+void ux_ios_set_notify_action_hook(pointer fn);
+i32 ux_ios_notify_supports_actions(void);
+i32 ux_ios_notify_category(u8* ident, u8* spec);
+i32 ux_ios_notify_post_category(u8* ident, u8* title, u8* body, u8* category);
 void ux_ios_window_make_sheet(i32 handle, i32 parent, i32 style);
 void ux_ios_table_attach_refresh(i32 handle, i32 node);
 void ux_ios_table_set_refreshing(i32 handle, i32 node, i32 on);
@@ -889,6 +893,7 @@ class UXIosDriver : Object<UXViewDriver>
             ux_ios_set_table_menu_hook((pointer)&xgIosTableMenu);
             ux_ios_set_sheet_hook((pointer)&xgIosSheet);
             ux_ios_set_notify_hooks((pointer)&ux_notify_permission, (pointer)&ux_notify_opened);
+            ux_ios_set_notify_action_hook((pointer)&ux_notify_action);
             ux_ios_set_camera_hook((pointer)&xgIosCameraEvent);
             ux_ios_notify_boot();
             ux_ios_set_bg_hook((pointer)&ux_bg_run);
@@ -1076,6 +1081,18 @@ class UXIosDriver : Object<UXViewDriver>
     i32 notifyBadge(i32 n)
         {
         return ux_ios_notify_badge(n);
+        }
+    i32 notifySupportsActions(void)
+        {
+        return ux_ios_notify_supports_actions();
+        }
+    i32 notifyCategory(u8* ident, u8* spec)
+        {
+        return ux_ios_notify_category(ident, spec);
+        }
+    i32 notifyPostCategory(u8* ident, u8* title, u8* body, u8* category)
+        {
+        return ux_ios_notify_post_category(ident, title, body, category);
         }
     // background refresh
     i32 bgStart(u8* id, i32 secs, pointer peer)

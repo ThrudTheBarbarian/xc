@@ -66,6 +66,10 @@ i32 ux_ak_notify_request(void);
 i32 ux_ak_notify_post(u8* ident, u8* title, u8* body);
 void ux_ak_notify_remove(u8* ident);
 i32 ux_ak_notify_badge(i32 n);
+void ux_ak_set_notify_action_hook(pointer fn);
+i32 ux_ak_notify_supports_actions(void);
+i32 ux_ak_notify_category(u8* ident, u8* spec);
+i32 ux_ak_notify_post_category(u8* ident, u8* title, u8* body, u8* category);
 i32 ux_ak_window_create(i32 x, i32 y, i32 w, i32 h);
 i32 ux_ak_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
 void ux_ak_window_set_content(i32 handle, pointer fn, pointer ud);
@@ -1022,6 +1026,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_set_table_cell_hooks((pointer)&xgAKTableCellDrawn, (pointer)&xgAKTableDrawCell, (pointer)&xgAKTableRowHeight);
         ux_ak_set_table_acc_hook((pointer)&xgAKTableCellAcc);
         ux_ak_set_notify_hooks((pointer)&ux_notify_permission, (pointer)&ux_notify_opened);
+        ux_ak_set_notify_action_hook((pointer)&ux_notify_action);
         ux_ak_set_camera_hook((pointer)&xgAkCameraEvent);
         ux_ak_notify_boot();
         ux_ak_set_bg_hook((pointer)&ux_bg_run);
@@ -1111,6 +1116,18 @@ class UXAppKitDriver : Object<UXViewDriver>
     i32 notifyBadge(i32 n)
         {
         return ux_ak_notify_badge(n);
+        }
+    i32 notifySupportsActions(void)
+        {
+        return ux_ak_notify_supports_actions();
+        }
+    i32 notifyCategory(u8* ident, u8* spec)
+        {
+        return ux_ak_notify_category(ident, spec);
+        }
+    i32 notifyPostCategory(u8* ident, u8* title, u8* body, u8* category)
+        {
+        return ux_ak_notify_post_category(ident, title, body, category);
         }
     // background refresh
     i32 bgStart(u8* id, i32 secs, pointer peer)

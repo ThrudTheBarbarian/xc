@@ -86,6 +86,10 @@ i32 ux_and_notify_permission(void);
 i32 ux_and_notify_request(void);
 i32 ux_and_notify_post(u8* ident, u8* title, u8* body);
 void ux_and_notify_remove(u8* ident);
+void ux_and_set_notify_action_hook(pointer fn);
+i32 ux_and_notify_supports_actions(void);
+i32 ux_and_notify_category(u8* ident, u8* spec);
+i32 ux_and_notify_post_category(u8* ident, u8* title, u8* body, u8* category);
 void ux_and_set_camera_hook(pointer ev);
 i32 ux_and_camera_open(i32 facing);
 i32 ux_and_camera_frame(u8* buf, i32 cap, i32* w, i32* h);
@@ -877,6 +881,7 @@ class UXAndroidDriver : Object<UXViewDriver>
             ux_and_set_table_menu_hooks((pointer)&xgAndTableMenu, (pointer)&xgAndTableMenuKey, (pointer)&xgAndContextPick);
             ux_and_set_sheet_hook((pointer)&xgAndSheet);
             ux_and_set_notify_hooks((pointer)&ux_notify_permission, (pointer)&ux_notify_opened);
+            ux_and_set_notify_action_hook((pointer)&ux_notify_action);
             ux_and_set_camera_hook((pointer)&xgAndCameraEvent);
             ux_and_set_menu_pick((pointer)&xgAndMenuPick);
             }
@@ -1032,6 +1037,18 @@ class UXAndroidDriver : Object<UXViewDriver>
     void notifyRemove(u8* ident)
         {
         ux_and_notify_remove(ident);
+        }
+    i32 notifySupportsActions(void)
+        {
+        return ux_and_notify_supports_actions();
+        }
+    i32 notifyCategory(u8* ident, u8* spec)
+        {
+        return ux_and_notify_category(ident, spec);
+        }
+    i32 notifyPostCategory(u8* ident, u8* title, u8* body, u8* category)
+        {
+        return ux_and_notify_post_category(ident, title, body, category);
         }
     // the camera: Camera2 into the bridge, each frame turned upright into RGBA there
     i32 cameraOpen(i32 facing)

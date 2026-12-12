@@ -8642,6 +8642,23 @@ typedef void (*ux_notify_answer_fn)(int state);
 typedef void (*ux_notify_opened_fn)(const char* ident);
 static ux_notify_answer_fn g_notify_answer;
 static ux_notify_opened_fn g_notify_opened;
+typedef void (*ux_notify_action_fn)(const char* ident, const char* action, const char* text);
+static ux_notify_action_fn g_notify_action;
+void ux_ak_set_notify_action_hook(void* fn) { g_notify_action = (ux_notify_action_fn)fn; }
+/* A response, from the delegate or a test: the default action is a plain open, a dismissal is nothing,
+ * anything else is one of the app's buttons (with the text typed, for a text action). */
+static void ux_ak_notify_respond(NSString* ident, NSString* action, NSString* text)
+    {
+    if (!ident)
+        return;
+    if (!action || [action isEqualToString:@"com.apple.UNNotificationDefaultActionIdentifier"])
+        {
+        if (g_notify_opened)
+            g_notify_opened(ident.UTF8String);
+        }
+    else if (![action isEqualToString:@"com.apple.UNNotificationDismissActionIdentifier"] && g_notify_action)
+        g_notify_action(ident.UTF8String, action.UTF8String, text ? text.UTF8String : "");
+    }
 void ux_ak_set_notify_hooks(void* answer, void* opened)
     {
     g_notify_answer = (ux_notify_answer_fn)answer;
@@ -8659,9 +8676,8 @@ void ux_ak_set_notify_hooks(void* answer, void* opened)
 - (void)userNotificationCenter:(UNUserNotificationCenter*)c didReceiveNotificationResponse:(UNNotificationResponse*)r
          withCompletionHandler:(void (^)(void))done
     {
-    NSString* ident = r.notification.request.identifier;
-    if (g_notify_opened && ident)
-        g_notify_opened(ident.UTF8String);
+    NSString* text = [r respondsToSelector:@selector(userText)] ? [(id)r userText] : nil;
+    ux_ak_notify_respond(r.notification.request.identifier, r.actionIdentifier, text);
     done();
     }
 @end
@@ -8731,6 +8747,112 @@ int ux_ak_notify_post(const char* ident, const char* title, const char* body)
     UNNotificationRequest* r = [NSClassFromString(@"UNNotificationRequest") requestWithIdentifier:ak_ns(ident) content:n trigger:nil];
     [c addNotificationRequest:r withCompletionHandler:nil];
     return 1;
+    }
+/* Buttons (UXNotifier.registerCategory): each category built as the system's, kept by id, and the whole
+ * set handed to the centre (setNotificationCategories replaces it).  The spec: actions split by 0x1E,
+ * fields by 0x1F (id, title, options, button, placeholder); options 1 destructive, 2 foreground, 4 text. */
+static NSMutableDictionary* g_notify_cats;
+int ux_ak_notify_supports_actions(void)
+    {
+    return ak_notify_center() != nil;
+    }
+int ux_ak_notify_category(const char* ident, const char* spec)
+    {
+    dlopen("/System/Library/Frameworks/UserNotifications.framework/UserNotifications", RTLD_LAZY);
+    Class actCls = NSClassFromString(@"UNNotificationAction"), textCls = NSClassFromString(@"UNTextInputNotificationAction"),
+          catCls = NSClassFromString(@"UNNotificationCategory");
+    if (!actCls || !textCls || !catCls || !ident)
+        return 0;
+    NSMutableArray* acts = [NSMutableArray array];
+    NSString* all = spec ? [NSString stringWithUTF8String:spec] : @"";
+    for (NSString* one in [all componentsSeparatedByString:@"\x1e"])
+        {
+        NSArray* f = [one componentsSeparatedByString:@"\x1f"];
+        if (f.count < 5 || [f[0] length] == 0)
+            continue;
+        int opt = [f[2] intValue];
+        UNNotificationActionOptions o = 0;
+        if (opt & 1)
+            o |= UNNotificationActionOptionDestructive;
+        if (opt & 2)
+            o |= UNNotificationActionOptionForeground;
+        id a = (opt & 4) ? [textCls actionWithIdentifier:f[0] title:f[1] options:o textInputButtonTitle:f[3] textInputPlaceholder:f[4]]
+                         : [actCls actionWithIdentifier:f[0] title:f[1] options:o];
+        if (a)
+            [acts addObject:a];
+        }
+    id cat = [catCls categoryWithIdentifier:[NSString stringWithUTF8String:ident] actions:acts intentIdentifiers:@[] options:0];
+    if (!cat)
+        return 0;
+    if (!g_notify_cats)
+        g_notify_cats = [NSMutableDictionary dictionary];
+    g_notify_cats[[NSString stringWithUTF8String:ident]] = cat;
+    id c = ak_notify_center();
+    if (!c)
+        return 0;
+    [c setNotificationCategories:[NSSet setWithArray:g_notify_cats.allValues]];
+    return 1;
+    }
+int ux_ak_notify_post_category(const char* ident, const char* title, const char* body, const char* category)
+    {
+    id c = ak_notify_center();
+    if (!c || ux_ak_notify_permission() != 1)
+        return 0;
+    UNMutableNotificationContent* n = [NSClassFromString(@"UNMutableNotificationContent") new];
+    n.title = ak_ns(title ? title : "");
+    n.body = ak_ns(body ? body : "");
+    n.sound = [NSClassFromString(@"UNNotificationSound") defaultSound];
+    if (category && category[0])
+        n.categoryIdentifier = [NSString stringWithUTF8String:category];
+    UNNotificationRequest* r = [NSClassFromString(@"UNNotificationRequest") requestWithIdentifier:ak_ns(ident) content:n trigger:nil];
+    [c addNotificationRequest:r withCompletionHandler:nil];
+    return 1;
+    }
+/* Tests: a registered category as the system object has it ("id|title|options|button|placeholder"
+ * per action, split by ';'; -1 when none); a response to a notification, as the delegate hears it. */
+int ux_ak_test_notify_category(const char* ident, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    id cat = g_notify_cats ? g_notify_cats[[NSString stringWithUTF8String:ident]] : nil;
+    if (!cat)
+        return -1;
+    NSMutableArray* parts = [NSMutableArray array];
+    Class textCls = NSClassFromString(@"UNTextInputNotificationAction");
+    for (id a in [cat actions])
+        {
+        BOOL isText = textCls && [a isKindOfClass:textCls];
+        NSUInteger o = [(UNNotificationAction*)a options];
+        int opt = ((o & UNNotificationActionOptionDestructive) ? 1 : 0) | ((o & UNNotificationActionOptionForeground) ? 2 : 0) | (isText ? 4 : 0);
+        [parts addObject:[NSString stringWithFormat:@"%@|%@|%d|%@|%@", [a identifier], [a title], opt,
+                                                    isText ? [a textInputButtonTitle] : @"", isText ? [a textInputPlaceholder] : @""]];
+        }
+    snprintf(out, (size_t)cap, "%s", [[parts componentsJoinedByString:@";"] UTF8String]);
+    return (int)parts.count;
+    }
+/* Tests: whether the notification centre itself has a category with this id, and its action count
+ * (-1: no centre; 0: not there). */
+int ux_ak_test_notify_center_category(const char* ident)
+    {
+    id c = ak_notify_center();
+    if (!c)
+        return -1;
+    __block int n = 0;
+    NSString* key = [NSString stringWithUTF8String:ident];
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    [c getNotificationCategoriesWithCompletionHandler:^(NSSet* cats) {
+        for (id cat in cats)
+            if ([[cat identifier] isEqualToString:key])
+                n = (int)[[cat actions] count];
+        dispatch_semaphore_signal(sem);
+    }];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
+    return n;
+    }
+void ux_ak_test_notify_respond(const char* ident, const char* action, const char* text)
+    {
+    ux_ak_notify_respond(ident ? [NSString stringWithUTF8String:ident] : nil, action ? [NSString stringWithUTF8String:action] : nil,
+                       text ? [NSString stringWithUTF8String:text] : nil);
     }
 void ux_ak_notify_remove(const char* ident)
     {
