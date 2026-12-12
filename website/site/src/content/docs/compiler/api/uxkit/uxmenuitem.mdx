@@ -4,11 +4,12 @@ description: "One entry of a UXMenu: title, enabled/checked state, a keyboard sh
 ---
 
 `UXMenuItem` is one entry of a [`UXMenu`](/compiler/api/uxkit/uxmenu/):
-the `title`, the `enabled` and `checked` state, `isSeparator`, and the
-`callback` action a selection fires (auto-zeroing). `addItem` makes them.
-Change live state through the bar's `setChecked` / `setEnabled` so the
-platform menu stays in step; the fields only describe the state at install
-time.
+the `title`, the `enabled` and `checked` state, `isSeparator`, the submenu
+it opens if any, and the `callback` action a selection fires (auto-zeroing).
+`addItem` and `addSubmenu` make them. Change live state through the bar's
+`setItemChecked` / `setItemEnabled` (or `setChecked` / `setEnabled` by
+position) so the platform menu stays in step; the fields only describe the
+state at install time.
 
 ## Keyboard shortcuts
 
@@ -33,6 +34,15 @@ fires the item when it is pressed:
 | iOS, Android | not shown | not handled |
 
 ## Topics
+
+### submenu
+
+```c
+UXMenu* submenu(void)
+```
+
+The submenu this item opens ([`UXMenu.addSubmenu`](/compiler/api/uxkit/uxmenu/#addsubmenu)),
+or 0 for an ordinary item. An item with a submenu has no action of its own.
 
 ### setAction
 
@@ -96,4 +106,7 @@ u8* encoded(void)
 The driver form: `"-"` for a separator, a marker byte for pre-ticked or
 greyed items, then the title and, after a tab, the shortcut (`"Undo\tZ"`,
 `"Redo\t+Z"`). [`UXMenuKey`](/compiler/api/uxkit/uxmenukey/) reads it back.
-Driver plumbing.
+A submenu's item is `\x03` and its own encoding; the submenu's entries follow
+in line, and `\x04` ends them, so an entry's position in the list is its
+ordinal on every backend. A backend without submenus gets a disabled heading
+and a separator at the same positions. Driver plumbing.

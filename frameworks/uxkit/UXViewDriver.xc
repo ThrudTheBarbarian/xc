@@ -80,7 +80,10 @@ enum UXKind = {UXKindBox = 0, UXKindView = 1, UXKindButton = 2, UXKindField = 3,
 #define UX_FLEX_HEIGHT 32
 
 // A menu, described neutrally: a title, its item strings (each marker-encoded — "-" a
-// separator, \x01/\x02 a check/disable prefix), and how many.  menuBuild takes an array of
+// separator, \x01/\x02 a check/disable prefix, \x03 a submenu's item (its own encoding follows)
+// opening the entries up to the matching "\x04"), and how many.  A submenu's entries are in line,
+// so an item's ordinal is its place in this flat list; only a backend that answers menuSubmenus
+// gets the \x03/\x04 markers.  menuBuild takes an array of
 // these.  Layout matches GEM's menu_def (const char*, const char**, int) so the GEM driver
 // reads the same bytes; a Win32/AppKit driver walks the same array to build its native menu.
 // A menu item's shortcut, as UXMenuItem.encoded writes it after the title: a tab, "+" when it
@@ -302,13 +305,17 @@ protocol UXViewDriver
     // ones off screen.  Optional: no answer, or false, means the whole view.
     optional bool drawClip(i32 * x, i32 * y, i32 * w, i32 * h);
     // Show a menu at window point (x, y) and wait for a pick: n items, titles[i] each with flags[i]
-    // (1 a separator, 2 disabled).  Returns the index picked, or -1 if the menu was dismissed.
+    // (1 a separator, 2 disabled; with menuSubmenus also 4, the item of a submenu that holds the
+    // entries up to the matching 8, its end).  Returns the index picked, or -1 if the menu was dismissed.
     // The item of the native outline at `node` under window point (x, y), or 0.
     // A line from (x0, y0) to (x1, y1) of the window's content, drawn above everything in it, native
     // controls too, with the rect (hx, hy, hw, hh) framed if it is not empty; on = 0 takes it down.
     optional void windowLine(i32 handle, i32 on, i32 x0, i32 y0, i32 x1, i32 y1, i32 hx, i32 hy, i32 hw, i32 hh);
     optional pointer outlineItemAt(i32 handle, i32 node, i32 x, i32 y);
     optional i32 menuPopUp(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y);
+    // True if the backend's menus nest: menuBuild's \x03/\x04 markers and the pop-ups' 4/8 flags.
+    // Without it a submenu is listed in line, under its title as a disabled header.
+    optional bool menuSubmenus(void);
     // The same menu where the platform cannot wait for the pick (iOS, Android, the web): shown, and the
     // pick told later through uxMenuPicked(index, or -1 if dismissed).  The driver copies the titles.
     optional void menuPopUpAsync(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y);

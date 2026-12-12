@@ -48,6 +48,8 @@ i32 ux_gtk_audio_play(i16* pcm, i32 frames, i32 rate); // PulseAudio, 1 = starte
 pointer ux_gtk_menu_new(void);                      // the menu bar (libUXGtk.c)
 i32 ux_gtk_menu_add_title(pointer bar, u8* title);
 void ux_gtk_menu_add_item(pointer bar, i32 t, i32 j, u8* text, i32 checked, i32 disabled, i32 sep);
+void ux_gtk_menu_begin_sub(pointer bar, i32 t, u8* text, i32 disabled);
+void ux_gtk_menu_end_sub(pointer bar, i32 t);
 void ux_gtk_menu_show(pointer bar, i32 show);
 void ux_gtk_menu_check(i32 t, i32 j, i32 on);
 void ux_gtk_menu_enable(i32 t, i32 j, i32 on);
@@ -2540,7 +2542,17 @@ class UXGtkDriver : Object<UXViewDriver>
             for (i32 j = (i32)0; j < d[t].nitems; j = j + (i32)1)
                 {
                 u8* s = items[j];
-                if (s[0] == (u8)45 && s[1] == (u8)0) // "-": a separator
+                if (s[0] == (u8)4) // a submenu ends
+                    {
+                    ux_gtk_menu_end_sub(bar, ti);
+                    }
+                else if (s[0] == (u8)3) // a submenu's item: its entries follow
+                    {
+                    u8* st = &s[1];
+                    u8* text = st[0] == (u8)1 || st[0] == (u8)2 ? &st[1] : st;
+                    ux_gtk_menu_begin_sub(bar, ti, UXMenuKey.title(text), st[0] == (u8)2 ? (i32)1 : (i32)0);
+                    }
+                else if (s[0] == (u8)45 && s[1] == (u8)0) // "-": a separator
                     {
                     ux_gtk_menu_add_item(bar, ti, j, (u8*)"", (i32)0, (i32)0, (i32)1);
                     }
@@ -2563,6 +2575,11 @@ class UXGtkDriver : Object<UXViewDriver>
     void menuShow(pointer menu, i32 show)
         {
         ux_gtk_menu_show(menu, show);
+        }
+    // a GMenu submenu, and a popover's page
+    bool menuSubmenus(void)
+        {
+        return true;
         }
     i32 menuItemOrd(pointer menu, i32 titleOrd, i32 itemObj)
         {

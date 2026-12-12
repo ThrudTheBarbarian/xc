@@ -209,6 +209,7 @@ i32 SetMenu(pointer hwnd, pointer menu);
 i32 DrawMenuBar(pointer hwnd);
 i32 CheckMenuItem(pointer menu, u32 id, u32 how);
 i32 EnableMenuItem(pointer menu, u32 id, u32 how);
+i32 GetMenuItemCount(pointer menu);
 
 // A modal alert.  MessageBox shows OK/Cancel/Yes/No; the driver maps the result back to the
 // neutral 1-based button index.  (MessageBoxA itself comes from the win64 Platform lib.)  The
@@ -924,6 +925,7 @@ i32 PolyBezierTo(pointer hdc, pointer pts, u32 n); // 3 points per cubic, from t
 #define MF_ENABLED $0000
 #define MF_GRAYED $0001
 #define MF_BYCOMMAND $0000
+#define MF_BYPOSITION $0400
 // MessageBox types, icons, and return ids
 #define MB_OK $0000
 #define MB_OKCANCEL $0001

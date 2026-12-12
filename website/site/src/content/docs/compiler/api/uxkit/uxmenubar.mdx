@@ -39,7 +39,7 @@ void onOpen(UXMenuItem* sender) { ... }
 
 **Building** · [addMenu](#addmenu) · [install](#install)
 **Selections** · [handleSelection](#handleselection) · [performShortcut](#performshortcut)
-**Live state** · [setChecked](#setchecked) · [setEnabled](#setenabled)
+**Live state** · [setChecked](#setchecked) · [setEnabled](#setenabled) · [setItemChecked](#setitemchecked) · [setItemEnabled](#setitemenabled)
 
 ### addMenu
 
@@ -98,6 +98,25 @@ void setEnabled(u16 mi, u16 ii, bool on)
 ```
 
 Enables or greys the item in the model and the live menu together.
+
+### setItemChecked
+
+```c
+void setItemChecked(UXMenuItem* it, bool on)
+```
+
+Ticks or clears an item by the item itself, wherever it is, in a submenu as
+well, in the model and the live menu together.
+
+### setItemEnabled
+
+```c
+void setItemEnabled(UXMenuItem* it, bool on)
+```
+
+Enables or greys an item by the item itself, in a submenu as well. The items
+that open submenus in the same menu follow: one shows disabled while nothing
+in its submenu is enabled, where the platform can.
 
 ## Platform notes
 

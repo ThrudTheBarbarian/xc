@@ -1603,7 +1603,8 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
     public static void contextMenu(Context c, android.view.ViewGroup win, String[] titles, int[] flags, int xpx, int ypx) {
         if (testPick != -2) {
             StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < titles.length; i++) sb.append(i > 0 ? "|" : "").append((flags[i] & 1) != 0 ? "-" : titles[i]);
+            for (int i = 0; i < titles.length; i++)
+                sb.append(i > 0 ? "|" : "").append((flags[i] & 1) != 0 ? "-" : (flags[i] & 8) != 0 ? "<" : titles[i]).append((flags[i] & 4) != 0 ? ">" : "");
             testTitles = sb.toString();
             int p = testPick;
             testPick = -2;
@@ -1615,26 +1616,46 @@ class UXTable extends android.widget.LinearLayout implements AdapterView.OnItemC
         lp.leftMargin = xpx;
         lp.topMargin = ypx;
         win.addView(anchor, lp);
-        final android.view.ViewGroup host = win;
+        showContext(c, anchor, win, titles, flags, 0, titles.length);
+    }
+    // The end of the submenu whose entry is at `b`: the index of its matching end mark (flag 8).
+    static int subEnd(int[] flags, int b, int to) {
+        int depth = 1, e = b + 1;
+        while (e < to && depth > 0) {
+            if ((flags[e] & 4) != 0) depth++;
+            else if ((flags[e] & 8) != 0) depth--;
+            if (depth > 0) e++;
+        }
+        return e;
+    }
+    // Entries [from, to) of a context menu as a PopupMenu at the anchor: a submenu's entry ("Snooze ›")
+    // opens a PopupMenu of its own entries (Android menus nest only one level, so they are chained).
+    static void showContext(final Context c, final View anchor, final android.view.ViewGroup host, final String[] titles,
+                            final int[] flags, int from, int to) {
         android.widget.PopupMenu pm = new android.widget.PopupMenu(c, anchor);
+        final java.util.HashMap<Integer, Integer> subEnds = new java.util.HashMap<>();
         int group = 0;
-        for (int i = 0; i < titles.length; i++) {
+        for (int i = from; i < to; i++) {
+            if ((flags[i] & 8) != 0) continue;
             if ((flags[i] & 1) != 0) { group++; continue; }
-            android.view.MenuItem mi = pm.getMenu().add(group, i, i, titles[i]);
+            boolean sub = (flags[i] & 4) != 0;
+            android.view.MenuItem mi = pm.getMenu().add(group, i, i, sub ? titles[i] + " \u203a" : titles[i]);
             if ((flags[i] & 2) != 0) mi.setEnabled(false);
+            if (sub) { int e = subEnd(flags, i, to); subEnds.put(i, e); i = e; }
         }
         final boolean[] picked = { false };
         pm.setOnMenuItemClickListener(new android.widget.PopupMenu.OnMenuItemClickListener() {
             public boolean onMenuItemClick(android.view.MenuItem mi) {
-                picked[0] = true;
-                nativeContextPick(mi.getItemId());
+                picked[0] = true; // a pick, or the way into a submenu: this one closes without a -1
+                Integer e = subEnds.get(mi.getItemId());
+                if (e != null) showContext(c, anchor, host, titles, flags, mi.getItemId() + 1, e);
+                else { host.removeView(anchor); nativeContextPick(mi.getItemId()); }
                 return true;
             }
         });
         pm.setOnDismissListener(new android.widget.PopupMenu.OnDismissListener() {
             public void onDismiss(android.widget.PopupMenu m) {
-                host.removeView(anchor);
-                if (!picked[0]) nativeContextPick(-1);
+                if (!picked[0]) { host.removeView(anchor); nativeContextPick(-1); }
             }
         });
         pm.show();
@@ -1653,7 +1674,7 @@ class UXMenuButton extends TextView implements View.OnClickListener,
         android.widget.PopupMenu.OnMenuItemClickListener {
     private static native void nativeMenuPick(int title, int item);
     private final java.util.ArrayList<String> titles = new java.util.ArrayList<>();
-    private final java.util.ArrayList<java.util.ArrayList<String[]>> items = new java.util.ArrayList<>(); // {text, checked, disabled, sep}
+    private final java.util.ArrayList<java.util.ArrayList<String[]>> items = new java.util.ArrayList<>(); // {text, checked, disabled, sep, kind: "" an item, "s" a submenu opens, "e" it ends}
     android.widget.PopupMenu shown;
     public UXMenuButton(Context c) {
         super(c);
@@ -1674,10 +1695,13 @@ class UXMenuButton extends TextView implements View.OnClickListener,
             java.util.ArrayList<String[]> its = new java.util.ArrayList<>();
             for (int k = 1; k < parts.length; k++) {
                 String p = parts[k];
-                if (p.equals("-")) its.add(new String[] { "", "0", "0", "1" });
-                else if (p.length() > 0 && p.charAt(0) == 1) its.add(new String[] { p.substring(1), "1", "0", "0" });
-                else if (p.length() > 0 && p.charAt(0) == 2) its.add(new String[] { p.substring(1), "0", "1", "0" });
-                else its.add(new String[] { p, "0", "0", "0" });
+                if (p.length() > 0 && p.charAt(0) == 4) { its.add(new String[] { "", "0", "0", "0", "e" }); continue; }
+                String kind = "";
+                if (p.length() > 0 && p.charAt(0) == 3) { kind = "s"; p = p.substring(1); }
+                if (p.equals("-")) its.add(new String[] { "", "0", "0", "1", kind });
+                else if (p.length() > 0 && p.charAt(0) == 1) its.add(new String[] { p.substring(1), "1", "0", "0", kind });
+                else if (p.length() > 0 && p.charAt(0) == 2) its.add(new String[] { p.substring(1), "0", "1", "0", kind });
+                else its.add(new String[] { p, "0", "0", "0", kind });
             }
             items.add(its);
         }
@@ -1689,29 +1713,64 @@ class UXMenuButton extends TextView implements View.OnClickListener,
         String[] it = items.get(t).get(j);
         if (what == 0) it[1] = on ? "1" : "0"; else it[2] = on ? "0" : "1";
     }
+    // the end of the submenu whose entry is item j of title t: its end mark's index
+    int subEnd(int t, int j) {
+        java.util.ArrayList<String[]> its = items.get(t);
+        int depth = 1, e = j + 1;
+        while (e < its.size() && depth > 0) {
+            if (its.get(e)[4].equals("s")) depth++;
+            else if (its.get(e)[4].equals("e")) depth--;
+            if (depth > 0) e++;
+        }
+        return e;
+    }
+    // Items [from, to) of title t into menu m: a separator starts a new group; a submenu's entry shows
+    // "›" and, picked, opens a PopupMenu of its own items (Android menus nest only one level, which the
+    // titles use, so deeper ones are chained).
+    void fill(android.view.Menu m, int t, int from, int to) {
+        java.util.ArrayList<String[]> its = items.get(t);
+        int group = 0;
+        for (int j = from; j < to; j++) {
+            String[] it = its.get(j);
+            if (it[4].equals("e")) continue;
+            if (it[3].equals("1")) { group++; continue; }
+            boolean sub = it[4].equals("s");
+            android.view.MenuItem mi = m.add(group, (t << 8) | j, j, sub ? it[0] + " \u203a" : it[0]);
+            if (it[1].equals("1")) { mi.setCheckable(true); mi.setChecked(true); }
+            mi.setEnabled(!it[2].equals("1"));
+            if (sub) j = subEnd(t, j);
+        }
+    }
     public void onClick(View v) {
         android.widget.PopupMenu pm = new android.widget.PopupMenu(getContext(), this);
         for (int t = 0; t < titles.size(); t++) {
             android.view.SubMenu sm = pm.getMenu().addSubMenu(0, 0x10000 + t, t, titles.get(t));
-            java.util.ArrayList<String[]> its = items.get(t);
-            int group = 0;
-            for (int j = 0; j < its.size(); j++) {
-                String[] it = its.get(j);
-                if (it[3].equals("1")) { group++; continue; } // a separator starts a new group
-                android.view.MenuItem mi = sm.add(group, (t << 8) | j, j, it[0]);
-                if (it[1].equals("1")) { mi.setCheckable(true); mi.setChecked(true); }
-                mi.setEnabled(!it[2].equals("1"));
-            }
+            fill(sm, t, 0, items.get(t).size());
             if (android.os.Build.VERSION.SDK_INT >= 28) sm.setGroupDividerEnabled(true);
         }
         pm.setOnMenuItemClickListener(this);
         shown = pm;
         pm.show();
     }
+    // a submenu's own items, as a PopupMenu of their own
+    int openSub(int t, int j) {
+        if (t < 0 || t >= items.size() || j < 0 || j >= items.get(t).size() || !items.get(t).get(j)[4].equals("s")) return -1;
+        android.widget.PopupMenu pm = new android.widget.PopupMenu(getContext(), this);
+        fill(pm.getMenu(), t, j + 1, subEnd(t, j));
+        pm.setOnMenuItemClickListener(this);
+        shown = pm;
+        pm.show();
+        return pm.getMenu().size();
+    }
     public boolean onMenuItemClick(android.view.MenuItem mi) {
         int id = mi.getItemId();
         if (id >= 0x10000) return false; // a title: its submenu opens
-        nativeMenuPick(id >> 8, id & 0xFF);
+        int t = id >> 8, j = id & 0xFF;
+        if (t < items.size() && j < items.get(t).size() && items.get(t).get(j)[4].equals("s")) {
+            openSub(t, j);
+            return true;
+        }
+        nativeMenuPick(t, j);
         return true;
     }
     // tests: the titles shown, an item as the menu would show it (1 there, 2 checked, 4 disabled)
@@ -1720,7 +1779,20 @@ class UXMenuButton extends TextView implements View.OnClickListener,
     public int item(int t, int j) {
         if (t < 0 || t >= items.size() || j < 0 || j >= items.get(t).size()) return 0;
         String[] it = items.get(t).get(j);
-        return it[3].equals("1") ? 0 : 1 | (it[1].equals("1") ? 2 : 0) | (it[2].equals("1") ? 4 : 0);
+        if (it[4].equals("e")) return 0;
+        return it[3].equals("1") ? 0 : 1 | (it[1].equals("1") ? 2 : 0) | (it[2].equals("1") ? 4 : 0) | (it[4].equals("s") ? 8 : 0);
+    }
+    // where item j of title t is: its title and the submenus holding it, joined with ">"
+    public String where(int t, int j) {
+        if (t < 0 || t >= items.size() || j < 0 || j >= items.get(t).size()) return "";
+        java.util.ArrayList<String> path = new java.util.ArrayList<>();
+        path.add(titles.get(t));
+        java.util.ArrayList<String[]> its = items.get(t);
+        for (int k = 0; k < j; k++) {
+            if (its.get(k)[4].equals("s")) path.add(its.get(k)[0]);
+            else if (its.get(k)[4].equals("e") && path.size() > 1) path.remove(path.size() - 1);
+        }
+        return android.text.TextUtils.join(">", path);
     }
 }
 

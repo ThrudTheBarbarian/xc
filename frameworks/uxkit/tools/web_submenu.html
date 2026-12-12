@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="640" height="480"></canvas>
+<script>
+  // run_web_submenu.sh's page: the worker run loop with a menu bar holding submenus and a context menu
+  // with one (test_web_submenu.xc).  It checks the nesting the page drew and plays the user: clicks in
+  // the menu bar, then in the context menu's submenu.  The verdict is POSTed.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const fails = [];
+  const want = (ok, what) => { if (!ok) fails.push(what); };
+  const out = [];
+  let reported = false;
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    fetch('/result', { method: 'POST', body: (fails.length ? 'PAGE-FAIL: ' + fails.join('; ') + '\n' : '') + out.join('\n') });
+  };
+  // an item by its own text (not counting a submenu's entries or its arrow)
+  const own = (el) => el.firstChild && el.firstChild.nodeType === 3 ? el.firstChild.textContent : '';
+  const item = (root, text) => [...root.querySelectorAll('.ux-item')].find((e) => own(e) === text);
+  // the drop a submenu's item holds, and the titles directly in a drop
+  const subDrop = (el) => el && el.querySelector(':scope > .ux-drop');
+  const titles = (drop) => drop ? [...drop.children].map((e) => e.classList.contains('ux-sep') ? '-' : own(e)).join(',') : '';
+  const steps = {
+    'bar': () => {
+      const bar = document.querySelector('.ux-menubar:not(.ux-popup)');
+      want(bar, 'no menu bar on the page');
+      if (!bar) return report();
+      const title = bar.children[0];
+      const top = title.querySelector(':scope > .ux-drop');
+      want(titles(top) === 'Mark Read,Snooze,Remind Me,Archive', 'Message holds ' + titles(top));
+      const snooze = item(top, 'Snooze');
+      want(snooze && snooze.classList.contains('ux-sub') && snooze.getAttribute('aria-haspopup') === 'menu', 'Snooze is not marked as opening a submenu');
+      want(titles(subDrop(snooze)) === 'Later Today,Tomorrow Morning,the Weekend,-,More,Next Week', 'Snooze holds ' + titles(subDrop(snooze)));
+      const more = item(subDrop(snooze), 'More');
+      want(titles(subDrop(more)) === 'Custom', 'More (a second level) holds ' + titles(subDrop(more)));
+      want(item(top, 'the Weekend').classList.contains('disabled'), 'the Weekend is not disabled');
+      want(item(top, 'Remind Me').classList.contains('disabled'), 'Remind Me is not disabled with none of its items enabled');
+      // a submenu shows while the pointer is over its item
+      title.click();
+      snooze.dispatchEvent(new MouseEvent('mouseenter'));
+      want(getComputedStyle(subDrop(snooze)).display === 'block' && snooze.getAttribute('aria-expanded') === 'true', 'Snooze did not open on the pointer');
+      want(getComputedStyle(subDrop(more)).display === 'none', 'More opened with Snooze');
+      item(top, 'Next Week').click();
+      title.click();
+      item(top, 'Custom').click();
+      title.click();
+      item(top, 'Archive').click();
+    },
+    'ctx': () => {
+      let n = 0;
+      const look = () => {
+        const m = document.querySelector('.ux-popup[role="menu"]');
+        if (!m && ++n < 40) return setTimeout(look, 50);
+        want(m, 'no context menu on the page');
+        if (!m) return report();
+        want(titles(m) === 'Flag,Remind Me,Delete', 'the context menu holds ' + titles(m));
+        const rm = item(m, 'Remind Me');
+        want(rm && rm.getAttribute('aria-haspopup') === 'menu', 'the context menu\'s Remind Me is not marked as opening a submenu');
+        rm.dispatchEvent(new MouseEvent('mouseenter'));
+        want(getComputedStyle(subDrop(rm)).display === 'block', 'the context menu\'s submenu did not open');
+        want(titles(subDrop(rm)) === 'Tomorrow,in 3 Days', 'its submenu holds ' + titles(subDrop(rm)));
+        item(m, 'in 3 Days').click();
+      };
+      look();
+    },
+  };
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    const m = /^STEP (\S+)/.exec(s);
+    if (m && steps[m[1]]) setTimeout(() => steps[m[1]](), 30);
+    if (/^(PASS|FAIL)/.test(s)) setTimeout(report, 300);
+  };
+  setTimeout(() => { fails.push('timed out'); report(); }, 40000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_web_submenu.js"></script>

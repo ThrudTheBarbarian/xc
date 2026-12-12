@@ -3530,6 +3530,21 @@ void* ux_ak_menu_add_title(void* bar, const char* title)
     [b addItem:it];             // bar retains it
     return (__bridge void*)sub; // borrowed (owned by the item chain, which the bar keeps alive)
     }
+/* A submenu's item in menu `sub`: its tag (so it can be enabled), and its own menu, returned borrowed
+ * as ux_ak_menu_add_title's is. */
+void* ux_ak_menu_add_submenu(void* sub, const char* title, int tag, int disabled)
+    {
+    NSMenu* s = (__bridge NSMenu*)sub;
+    NSString* t = ak_ns(title);
+    NSMenuItem* it = [[NSMenuItem alloc] initWithTitle:t action:NULL keyEquivalent:@""];
+    NSMenu* child = [[NSMenu alloc] initWithTitle:t];
+    [child setAutoenablesItems:NO];
+    [it setTag:tag];
+    [it setSubmenu:child];
+    [it setEnabled:(disabled ? NO : YES)];
+    [s addItem:it];
+    return (__bridge void*)child;
+    }
 void ux_ak_menu_add_item(void* sub, const char* text, int tag, int checked, int disabled, int sep)
     {
     NSMenu* s = (__bridge NSMenu*)sub;
@@ -3731,19 +3746,81 @@ void ux_ak_menu_set_main(void* bar)
         }
     [NSApp setMainMenu:b];
     }
+/* The item tagged `tag` in a menu, its submenus included (to any depth). */
+static NSMenuItem* ak_find_tag_in(NSMenu* m, int tag)
+    {
+    for (NSMenuItem* it in [m itemArray])
+        {
+        if ([it tag] == tag && ![it isSeparatorItem])
+            return it;
+        if ([it submenu])
+            {
+            NSMenuItem* found = ak_find_tag_in([it submenu], tag);
+            if (found)
+                return found;
+            }
+        }
+    return nil;
+    }
 static NSMenuItem* ak_find_tag(NSMenu* bar, int tag)
     {
     for (NSMenuItem* top in [bar itemArray])
         {
         NSMenu* sub = [top submenu];
         if (sub)
-            for (NSMenuItem* it in [sub itemArray])
-                {
-                if ([it tag] == tag)
-                    return it;
-                }
+            {
+            NSMenuItem* it = ak_find_tag_in(sub, tag);
+            if (it)
+                return it;
+            }
         }
     return nil;
+    }
+/* For tests: the main menu's item titled `title`, in any menu or submenu; and where its top menu is. */
+static NSMenuItem* ak_find_title_in(NSMenu* m, NSString* t)
+    {
+    for (NSMenuItem* it in [m itemArray])
+        {
+        if ([[it title] isEqualToString:t])
+            return it;
+        if ([it submenu])
+            {
+            NSMenuItem* found = ak_find_title_in([it submenu], t);
+            if (found)
+                return found;
+            }
+        }
+    return nil;
+    }
+/* For tests: the item titled `title` in the main menu, at any depth: 0 none, 1 an item, 2 a submenu's
+ * item; +4 if it is enabled; +8 if it is checked; its menu's title (the submenu it is in) into out. */
+int ux_ak_test_menu_item_state(const char* title, char* out, int cap)
+    {
+    if (out && cap > 0)
+        out[0] = 0;
+    NSMenuItem* it = nil;
+    for (NSMenuItem* top in [[NSApp mainMenu] itemArray])
+        if ((it = ak_find_title_in([top submenu], ak_ns(title))))
+            break;
+    if (!it)
+        return 0;
+    if (out && cap > 0)
+        snprintf(out, (size_t)cap, "%s", [[[it menu] title] UTF8String]);
+    return ([it submenu] ? 2 : 1) | ([it isEnabled] ? 4 : 0) | ([it state] == NSControlStateValueOn ? 8 : 0);
+    }
+/* For tests: the item titled `title` picked, as a click on it does (at any depth). 1 if it was there,
+ * enabled and picked. */
+int ux_ak_test_menubar_pick(const char* title)
+    {
+    NSMenuItem* it = nil;
+    for (NSMenuItem* top in [[NSApp mainMenu] itemArray])
+        if ((it = ak_find_title_in([top submenu], ak_ns(title))))
+            break;
+    if (!it || ![it isEnabled] || [it submenu])
+        return 0;
+    NSMenu* m = [it menu];
+    [m performActionForItemAtIndex:[m indexOfItem:it]];
+    return 1;
     }
 /* UXMenuItem.setRole / UXMenu.setRole: an item (by tag) made the system's own -- its action the
  * standard one, sent down the responder chain (or to NSApp), and the standard shortcut when it has
@@ -7314,21 +7391,40 @@ int ux_ak_menu_popup(int handle, const char** titles, const int* flags, int n, i
         int at = 0;
         g_menuTestTitles[0] = 0;
         for (int i = 0; i < n && at < (int)sizeof(g_menuTestTitles) - 2; i++)
-            at += snprintf(g_menuTestTitles + at, sizeof(g_menuTestTitles) - (size_t)at, "%s%s",
-                           i ? "|" : "", (flags[i] & 1) ? "-" : titles[i]);
+            at += snprintf(g_menuTestTitles + at, sizeof(g_menuTestTitles) - (size_t)at, "%s%s%s",
+                           i ? "|" : "", (flags[i] & 1) ? "-" : (flags[i] & 8) ? "<" : titles[i], (flags[i] & 4) ? ">" : "");
         int p = g_menuTestPick;
         g_menuTestPick = -2;
         return p;
         }
-    NSMenu* m = [[NSMenu alloc] initWithTitle:@""];
-    [m setAutoenablesItems:NO];
+    NSMenu* top = [[NSMenu alloc] initWithTitle:@""];
+    [top setAutoenablesItems:NO];
+    NSMutableArray* open = [NSMutableArray arrayWithObject:top]; /* the menu being filled, innermost last */
     UXPopTarget* t = [[UXPopTarget alloc] init];
     t.picked = -1;
     for (int i = 0; i < n; i++)
         {
+        NSMenu* m = [open lastObject];
+        if (flags[i] & 8)
+            {
+            if ([open count] > 1)
+                [open removeLastObject];
+            continue;
+            }
         if (flags[i] & 1)
             {
             [m addItem:[NSMenuItem separatorItem]];
+            continue;
+            }
+        if (flags[i] & 4)
+            {
+            NSMenuItem* it = [[NSMenuItem alloc] initWithTitle:ak_ns(titles[i]) action:NULL keyEquivalent:@""];
+            NSMenu* child = [[NSMenu alloc] initWithTitle:ak_ns(titles[i])];
+            [child setAutoenablesItems:NO];
+            [it setSubmenu:child];
+            [it setEnabled:(flags[i] & 2) ? NO : YES];
+            [m addItem:it];
+            [open addObject:child];
             continue;
             }
         NSMenuItem* it = [[NSMenuItem alloc] initWithTitle:ak_ns(titles[i]) action:@selector(pick:) keyEquivalent:@""];
@@ -7337,7 +7433,7 @@ int ux_ak_menu_popup(int handle, const char** titles, const int* flags, int n, i
         [it setEnabled:(flags[i] & 2) ? NO : YES];
         [m addItem:it];
         }
-    [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(x, y) inView:g_view[handle]];
+    [top popUpMenuPositioningItem:nil atLocation:NSMakePoint(x, y) inView:g_view[handle]];
     return t.picked;
     }
 

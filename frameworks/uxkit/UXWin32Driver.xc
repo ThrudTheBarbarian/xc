@@ -533,6 +533,51 @@ i32 gW32LineV[512];            // handle * 8: x0 y0 x1 y1, then the framed rect
 i32 gW32LineClass;
 i32 gW32LineOn[64];            // handle -> whether its line is up
 i32 gW32MenuTestPick = (i32)-2; // a test's answer for the next pop-up menu (-2: show it)
+// A submenu's own item in the menu bar has no command id (its id is its HMENU), so enabling it goes by
+// its place: the menu holding it and its position there, by the id its ordinal would have.
+pointer gW32SubHolder[4096];
+i32 gW32SubPos[4096];
+// A pop-up menu from n titles and flags (1 a separator, 2 disabled, 4 a submenu's item holding the
+// entries up to the matching 8): its command ids are the entries' indexes + 1.
+pointer w32PopupMenu(u8** ts, i32* fs, i32 n)
+    {
+    pointer m = CreatePopupMenu();
+    pointer open[16];
+    i32 openAt[16];
+    i32 depth = (i32)0;
+    open[0] = m;
+    for (i32 i = (i32)0; i < n; i = i + (i32)1)
+        {
+        pointer cur = open[depth];
+        if ((fs[i] & (i32)8) != (i32)0)
+            {
+            // a submenu ends: its popup item into the menu holding it
+            if (depth > (i32)0)
+                {
+                i32 b = openAt[depth];
+                u32 fl = (u32)MF_POPUP | ((fs[b] & (i32)2) != (i32)0 ? (u32)MF_GRAYED : (u32)0);
+                w32AppendMenu(open[depth - (i32)1], fl, cur, ts[b]);
+                depth = depth - (i32)1;
+                }
+            }
+        else if ((fs[i] & (i32)4) != (i32)0 && depth < (i32)15)
+            {
+            depth = depth + (i32)1;
+            open[depth] = CreatePopupMenu();
+            openAt[depth] = i;
+            }
+        else if ((fs[i] & (i32)1) != (i32)0)
+            {
+            AppendMenuA(cur, (u32)MF_SEPARATOR, (pointer)0, (pointer)0);
+            }
+        else
+            {
+            u32 fl = (u32)MF_STRING | ((fs[i] & (i32)2) != (i32)0 ? (u32)MF_GRAYED : (u32)0);
+            w32AppendMenu(cur, fl, (pointer)(i + (i32)1), ts[i]);
+            }
+        }
+    return m;
+    }
 u8 gW32MenuTestTitles[512];
 
 // The app's window a child window is in: its handle, and its HWND into top.
@@ -4925,10 +4970,15 @@ class UXWin32Driver : Object<UXViewDriver>
                     gW32MenuTestTitles[at] = (u8)'|';
                     at = at + (i32)1;
                     }
-                u8* t = (fs[i] & (i32)1) != (i32)0 ? (u8*)"-" : ts[i];
+                u8* t = (fs[i] & (i32)1) != (i32)0 ? (u8*)"-" : (fs[i] & (i32)8) != (i32)0 ? (u8*)"<" : ts[i];
                 for (i32 j = (i32)0; t[j] != (u8)0 && at < (i32)500; j = j + (i32)1)
                     {
                     gW32MenuTestTitles[at] = t[j];
+                    at = at + (i32)1;
+                    }
+                if ((fs[i] & (i32)4) != (i32)0 && at < (i32)500)
+                    {
+                    gW32MenuTestTitles[at] = (u8)'>';
                     at = at + (i32)1;
                     }
                 }
@@ -4941,19 +4991,7 @@ class UXWin32Driver : Object<UXViewDriver>
             {
             return (i32)-1;
             }
-        pointer m = CreatePopupMenu();
-        for (i32 i = (i32)0; i < n; i = i + (i32)1)
-            {
-            if ((fs[i] & (i32)1) != (i32)0)
-                {
-                AppendMenuA(m, (u32)MF_SEPARATOR, (pointer)0, (pointer)0);
-                }
-            else
-                {
-                u32 fl = (u32)MF_STRING | ((fs[i] & (i32)2) != (i32)0 ? (u32)MF_GRAYED : (u32)0);
-                w32AppendMenu(m, fl, (pointer)(i + (i32)1), (u8*)ts[i]);
-                }
-            }
+        pointer m = w32PopupMenu(ts, fs, n);
         POINT p;
         p.x = x;
         p.y = y;
@@ -5074,19 +5112,7 @@ class UXWin32Driver : Object<UXViewDriver>
             }
         u8** ts = (u8**)titles;
         i32* fs = (i32*)flags;
-        pointer m = CreatePopupMenu();
-        for (i32 i = (i32)0; i < n; i = i + (i32)1)
-            {
-            if ((fs[i] & (i32)1) != (i32)0)
-                {
-                AppendMenuA(m, (u32)MF_SEPARATOR, (pointer)0, (pointer)0);
-                }
-            else
-                {
-                u32 fl = (u32)MF_STRING | ((fs[i] & (i32)2) != (i32)0 ? (u32)MF_GRAYED : (u32)0);
-                w32AppendMenu(m, fl, (pointer)(i + (i32)1), (u8*)ts[i]);
-                }
-            }
+        pointer m = w32PopupMenu(ts, fs, n);
         POINT p;
         p.x = (i32)0;
         p.y = (i32)0;
@@ -8506,17 +8532,61 @@ class UXWin32Driver : Object<UXViewDriver>
         return titleOrd * (i32)256 + itemOrd + (i32)1;
         }
 
+    // True: a submenu is a popup HMENU of its own (MF_POPUP).
+    bool menuSubmenus(void)
+        {
+        return true;
+        }
     pointer menuBuild(pointer defs, i32 n, i32 screenW)
         {
         UXMenuDef* d = (UXMenuDef*)defs;
         pointer bar = CreateMenu();
+        pointer open[16];   // the menu being filled at each depth
+        u8* openTitle[16];  // a submenu's title and flags, for its MF_POPUP item when it ends
+        u32 openFlags[16];
+        i32 openId[16];
+        for (i32 k = (i32)0; k < (i32)4096; k = k + (i32)1)
+            {
+            gW32SubHolder[k] = (pointer)0; // a bar built again: none of the last one's places
+            }
         for (i32 t = (i32)0; t < n; t = t + (i32)1)
             {
-            pointer sub = CreatePopupMenu();
+            i32 depth = (i32)0;
+            open[0] = CreatePopupMenu();
+            pointer top = open[0];
             u8** items = d[t].items;
             for (i32 j = (i32)0; j < d[t].nitems; j = j + (i32)1)
                 {
                 u8* s = items[j];
+                pointer sub = open[depth];
+                // \x04: a submenu ends: its popup item goes into the menu that holds it
+                if (s[0] == (u8)4)
+                    {
+                    if (depth > (i32)0)
+                        {
+                        pointer holder = open[depth - (i32)1];
+                        i32 id = openId[depth];
+                        if (id >= (i32)0 && id < (i32)4096)
+                            {
+                            gW32SubHolder[id] = holder;
+                            gW32SubPos[id] = GetMenuItemCount(holder);
+                            }
+                        w32AppendMenu(holder, (u32)MF_POPUP | openFlags[depth], sub, openTitle[depth]);
+                        depth = depth - (i32)1;
+                        }
+                    continue;
+                    }
+                // \x03: a submenu's item, its entries following until the \x04
+                if (s[0] == (u8)3 && depth < (i32)15)
+                    {
+                    u8* st = &s[1];
+                    depth = depth + (i32)1;
+                    open[depth] = CreatePopupMenu();
+                    openFlags[depth] = st[0] == (u8)2 ? (u32)MF_GRAYED : (u32)0;
+                    openTitle[depth] = UXMenuKey.title(st[0] == (u8)1 || st[0] == (u8)2 ? &st[1] : st);
+                    openId[depth] = self.menuId(t, j);
+                    continue;
+                    }
                 // "-" : a separator
                 if (s[0] == (u8)45 && s[1] == (u8)0)
                     {
@@ -8542,7 +8612,7 @@ class UXWin32Driver : Object<UXViewDriver>
                     w32AppendMenu(sub, flags, (pointer)self.menuId(t, j), UXMenuKey.labelled(text, (u8*)"\t", (u8*)"Ctrl+", (u8*)"Shift+"));
                     }
                 }
-            w32AppendMenu(bar, (u32)MF_POPUP, sub, (u8*)d[t].title);
+            w32AppendMenu(bar, (u32)MF_POPUP, top, (u8*)d[t].title);
             }
         return bar;
         }
@@ -8571,8 +8641,15 @@ class UXWin32Driver : Object<UXViewDriver>
         }
     void menuEnable(pointer menu, i32 titleOrd, i32 itemOrd, i32 on)
         {
-        EnableMenuItem(menu, (u32)self.menuId(titleOrd, itemOrd),
-                       (u32)MF_BYCOMMAND | (on != (i32)0 ? (u32)MF_ENABLED : (u32)MF_GRAYED));
+        i32 id = self.menuId(titleOrd, itemOrd);
+        u32 st = on != (i32)0 ? (u32)MF_ENABLED : (u32)MF_GRAYED;
+        // a submenu's own item: by its place (MF_BYCOMMAND reaches only items with ids, in any submenu)
+        if (id >= (i32)0 && id < (i32)4096 && gW32SubHolder[id] != (pointer)0)
+            {
+            EnableMenuItem(gW32SubHolder[id], (u32)gW32SubPos[id], (u32)MF_BYPOSITION | st);
+            return;
+            }
+        EnableMenuItem(menu, (u32)id, (u32)MF_BYCOMMAND | st);
         }
 
     // ---- events (message pump) -----------------------------------------------

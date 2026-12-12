@@ -2480,6 +2480,7 @@ const char* ux_ios_test_popup_titles(void)
     {
     return gIosMenuTestTitles;
     }
+static int ios_sheet(int handle, const char** titles, const int* flags, int from, int to, const char* title, int x, int y);
 int ux_ios_menu_popup(int handle, const char** titles, const int* flags, int n, int x, int y)
     {
     if (n <= 0)
@@ -2489,30 +2490,73 @@ int ux_ios_menu_popup(int handle, const char** titles, const int* flags, int n, 
         int at = 0;
         gIosMenuTestTitles[0] = 0;
         for (int i = 0; i < n && at < (int)sizeof(gIosMenuTestTitles) - 2; i++)
-            at += snprintf(gIosMenuTestTitles + at, sizeof(gIosMenuTestTitles) - (size_t)at, "%s%s",
-                           i ? "|" : "", (flags[i] & 1) ? "-" : titles[i]);
+            at += snprintf(gIosMenuTestTitles + at, sizeof(gIosMenuTestTitles) - (size_t)at, "%s%s%s",
+                           i ? "|" : "", (flags[i] & 1) ? "-" : (flags[i] & 8) ? "<" : titles[i], (flags[i] & 4) ? ">" : "");
         int p = gIosMenuTestPick;
         gIosMenuTestPick = -2;
         return p;
         }
-    UIAlertController* a = [UIAlertController alertControllerWithTitle:nil message:nil
+    /* an action sheet does not nest: a submenu's entry ("Snooze ›") opens a sheet of its own entries */
+    int from = 0, to = n;
+    const char* title = NULL;
+    for (;;)
+        {
+        int r = ios_sheet(handle, titles, flags, from, to, title, x, y);
+        if (r > -2)
+            return r;
+        int b = -r - 2, depth = 1, end = b + 1;
+        while (end < n && depth > 0)
+            {
+            if (flags[end] & 4)
+                depth++;
+            else if (flags[end] & 8)
+                depth--;
+            if (depth > 0)
+                end++;
+            }
+        from = b + 1;
+        to = end;
+        title = titles[b];
+        }
+    }
+/* The sheet for entries [from, to): a pick (>= 0), -1 cancelled, or -(i + 2) for submenu entry i. */
+static int ios_sheet(int handle, const char** titles, const int* flags, int from, int to, const char* title, int x, int y)
+    {
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:title ? [NSString stringWithUTF8String:title] : nil message:nil
                                                         preferredStyle:UIAlertControllerStyleActionSheet];
     gIosMenuPick = -1;
     gIosMenuDone = 0;
-    for (int i = 0; i < n; i++)
+    for (int i = from; i < to; i++)
         {
-        if (flags[i] & 1)
+        if (flags[i] & (1 | 8))
             continue;
         int idx = i;
-        UIAlertAction* act = [UIAlertAction actionWithTitle:[NSString stringWithUTF8String:titles[i] ? titles[i] : ""]
+        BOOL sub = (flags[i] & 4) != 0;
+        NSString* label = [NSString stringWithUTF8String:titles[i] ? titles[i] : ""];
+        if (sub)
+            label = [label stringByAppendingString:[NSString stringWithUTF8String:" \xe2\x80\xba"]]; /* " ›", from UTF-8: no UTF-16 literal */
+        UIAlertAction* act = [UIAlertAction actionWithTitle:label
                                                       style:UIAlertActionStyleDefault
                                                     handler:^(UIAlertAction* x) {
-                                                      gIosMenuPick = idx;
+                                                      gIosMenuPick = sub ? -(idx + 2) : idx;
                                                       gIosMenuDone = 1;
                                                       CFRunLoopStop(CFRunLoopGetMain());
                                                     }];
         act.enabled = (flags[i] & 2) ? NO : YES;
         [a addAction:act];
+        if (sub)
+            {
+            /* its entries are not this sheet's: past its end mark */
+            int depth = 1;
+            while (i + 1 < to && depth > 0)
+                {
+                i++;
+                if (flags[i] & 4)
+                    depth++;
+                else if (flags[i] & 8)
+                    depth--;
+                }
+            }
         }
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction* x) {
          gIosMenuDone = 1;
@@ -3091,6 +3135,56 @@ void ux_ios_set_menu_pick(void* fn)
     {
     gMenuPick = (menu_pick_fn)fn;
     }
+/* The entries [from, to) of title t as menu elements: a separator splits them into inline groups,
+ * which UIKit draws with a divider, and a submenu's entries (up to its end mark) become a UIMenu of
+ * their own.  UIKit has no disabled state for a UIMenu, so a submenu with nothing enabled shows enabled
+ * and its items disabled. */
+static NSArray<UIMenuElement*>* menuRange(int t, int from, int to)
+    {
+    NSMutableArray<UIMenuElement*>* groups = [NSMutableArray new];
+    NSMutableArray<UIMenuElement*>* cur = [NSMutableArray new];
+    NSArray* items = gMenuItems[t];
+    for (int j = from; j < to; j++)
+        {
+        NSDictionary* it = items[j];
+        if ([it[@"end"] boolValue])
+            continue;
+        if ([it[@"sep"] boolValue])
+            {
+            if (cur.count)
+                [groups addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:cur]];
+            cur = [NSMutableArray new];
+            continue;
+            }
+        if ([it[@"sub"] boolValue])
+            {
+            int depth = 1, end = j + 1;
+            while (end < to && depth > 0)
+                {
+                if ([items[end][@"sub"] boolValue])
+                    depth++;
+                else if ([items[end][@"end"] boolValue])
+                    depth--;
+                if (depth > 0)
+                    end++;
+                }
+            [cur addObject:[UIMenu menuWithTitle:it[@"text"] children:menuRange(t, j + 1, end)]];
+            j = end;
+            continue;
+            }
+        int tt = t, jj = j;
+        /* identified "t:j": UIKit copies a menu's children, so the tests find the one shown by name */
+        UIAction* a = [UIAction actionWithTitle:it[@"text"] image:nil identifier:[NSString stringWithFormat:@"%d:%d", t, j] handler:^(UIAction* x) {
+            if (gMenuPick) gMenuPick(tt, jj);
+        }];
+        if ([it[@"checked"] boolValue]) a.state = UIMenuElementStateOn;
+        if ([it[@"disabled"] boolValue]) a.attributes = UIMenuElementAttributesDisabled;
+        [cur addObject:a];
+        }
+    if (cur.count)
+        [groups addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:cur]];
+    return groups;
+    }
 static void menuRebuild(void)
     {
     if (!gSafeRoot)
@@ -3120,33 +3214,7 @@ static void menuRebuild(void)
     [gMenuBtn.superview bringSubviewToFront:gMenuBtn];
     NSMutableArray<UIMenuElement*>* tops = [NSMutableArray new];
     for (NSUInteger t = 0; t < gMenuTitles.count; t++)
-        {
-        /* a separator splits the items into inline groups, which UIKit draws with a divider */
-        NSMutableArray<UIMenuElement*>* groups = [NSMutableArray new];
-        NSMutableArray<UIMenuElement*>* cur = [NSMutableArray new];
-        NSArray* items = gMenuItems[t];
-        for (NSUInteger j = 0; j < items.count; j++)
-            {
-            NSDictionary* it = items[j];
-            if ([it[@"sep"] boolValue])
-                {
-                if (cur.count)
-                    [groups addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:cur]];
-                cur = [NSMutableArray new];
-                continue;
-                }
-            int tt = (int)t, jj = (int)j;
-            UIAction* a = [UIAction actionWithTitle:it[@"text"] image:nil identifier:nil handler:^(UIAction* x) {
-                if (gMenuPick) gMenuPick(tt, jj);
-            }];
-            if ([it[@"checked"] boolValue]) a.state = UIMenuElementStateOn;
-            if ([it[@"disabled"] boolValue]) a.attributes = UIMenuElementAttributesDisabled;
-            [cur addObject:a];
-            }
-        if (cur.count)
-            [groups addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:cur]];
-        [tops addObject:[UIMenu menuWithTitle:gMenuTitles[t] children:groups]];
-        }
+        [tops addObject:[UIMenu menuWithTitle:gMenuTitles[t] children:menuRange((int)t, 0, (int)gMenuItems[t].count)]];
     gMenuBtn.menu = [UIMenu menuWithTitle:@"" children:tops];
     }
 void ux_ios_menu_set(const char* enc)
@@ -3165,6 +3233,18 @@ void ux_ios_menu_set(const char* enc)
             {
             NSString* p = parts[k];
             NSMutableDictionary* it = [NSMutableDictionary new];
+            /* \x03 opens a submenu (its own item, encoded as any), \x04 ends it */
+            if (p.length && [p characterAtIndex:0] == 4)
+                {
+                it[@"end"] = @YES;
+                [items addObject:it];
+                continue;
+                }
+            if (p.length && [p characterAtIndex:0] == 3)
+                {
+                it[@"sub"] = @YES;
+                p = [p substringFromIndex:1];
+                }
             if ([p isEqualToString:@"-"])
                 it[@"sep"] = @YES;
             else if (p.length && [p characterAtIndex:0] == 1)
@@ -3191,21 +3271,42 @@ void ux_ios_menu_state(int t, int j, int what, int on)
     }
 /* Tests: the button is up; the menu's titles; an item as the menu shows it (1 there, 2 checked,
  * 4 disabled); and a USER's pick (the action's own handler, as UIKit calls it). */
+/* The action for (t, j) in the menu the button shows, and the titles of the menus holding it (its
+ * title down; inline groups, the separators' sections, are not counted). */
+static UIAction* menuFindIn(UIMenu* m, NSString* want, NSMutableArray<NSString*>* path)
+    {
+    for (UIMenuElement* e in m.children)
+        {
+        if ([e isKindOfClass:[UIAction class]] && [((UIAction*)e).identifier isEqualToString:want])
+            return (UIAction*)e;
+        if ([e isKindOfClass:[UIMenu class]])
+            {
+            UIMenu* sub = (UIMenu*)e;
+            BOOL inl = (sub.options & UIMenuOptionsDisplayInline) != 0;
+            if (!inl)
+                [path addObject:sub.title];
+            UIAction* a = menuFindIn(sub, want, path);
+            if (a)
+                return a;
+            if (!inl)
+                [path removeLastObject];
+            }
+        }
+    return nil;
+    }
 static UIAction* menuAction(int t, int j)
     {
-    if (!gMenuBtn.menu || t < 0 || t >= (int)gMenuBtn.menu.children.count)
-        return nil;
-    UIMenu* top = (UIMenu*)gMenuBtn.menu.children[t];
-    int k = 0;
-    for (UIMenuElement* g in top.children)
-        for (UIMenuElement* e in ((UIMenu*)g).children)
-            {
-            /* item ordinals count separators, which are not actions: skip their slots */
-            while (k < (int)gMenuItems[t].count && [gMenuItems[t][k][@"sep"] boolValue]) k++;
-            if (k == j) return (UIAction*)e;
-            k++;
-            }
-    return nil;
+    return gMenuBtn.menu ? menuFindIn(gMenuBtn.menu, [NSString stringWithFormat:@"%d:%d", t, j], [NSMutableArray new]) : nil;
+    }
+int ux_ios_test_menu_where(int t, int j, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    NSMutableArray<NSString*>* path = [NSMutableArray new];
+    if (!gMenuBtn.menu || !menuFindIn(gMenuBtn.menu, [NSString stringWithFormat:@"%d:%d", t, j], path))
+        return 0;
+    snprintf(out, (size_t)cap, "%s", [[path componentsJoinedByString:@">"] UTF8String]);
+    return 1;
     }
 int ux_ios_test_menu_shown(void)
     {

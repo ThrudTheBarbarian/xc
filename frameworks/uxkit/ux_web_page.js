@@ -34,7 +34,10 @@
 .ux-menubar .ux-drop { position: absolute; top: 100%; left: 0; min-width: 170px; z-index: 1000;
   background: #fafafa; border: 1px solid #bdbdbd; border-radius: 5px; padding: 4px 0;
   box-shadow: 0 4px 14px rgba(0,0,0,.18); display: none; }
-.ux-menubar .ux-title.open .ux-drop { display: block; }
+.ux-menubar .ux-title.open > .ux-drop { display: block; }
+.ux-menubar .ux-item.ux-sub > .ux-drop { top: -5px; left: 100%; color: #1c1b1f; }
+.ux-menubar .ux-item.ux-sub.open > .ux-drop { display: block; }
+.ux-menubar .ux-arrow { float: right; margin-left: 18px; opacity: 0.7; }
 .ux-menubar .ux-item { padding: 3px 22px 3px 24px; position: relative; white-space: nowrap; }
 .ux-menubar .ux-item:hover:not(.disabled) { background: #2a6fdb; color: #fff; }
 .ux-menubar .ux-item.disabled { color: #a0a0a0; }
@@ -45,6 +48,7 @@
   .ux-menubar { background: #2b2b2b; border-color: #444; color: #e6e6e6; }
   .ux-menubar .ux-title.open, .ux-menubar .ux-title:hover { background: #3d3d3d; }
   .ux-menubar .ux-drop { background: #323232; border-color: #4a4a4a; }
+  .ux-menubar .ux-item.ux-sub > .ux-drop { color: #e6e6e6; }
   .ux-menubar .ux-item.disabled { color: #777; }
   .ux-menubar .ux-sep { background: #4a4a4a; }
 }`;
@@ -60,7 +64,10 @@
     else if (globalThis.uxPage.onPick) globalThis.uxPage.onPick(t, j);
   };
   const close = () => {
-    if (open >= 0 && bar) bar.children[open].classList.remove('open');
+    if (open >= 0 && bar) {
+      bar.children[open].classList.remove('open');
+      bar.children[open].querySelectorAll('.ux-sub.open').forEach((s) => { s.classList.remove('open'); s.setAttribute('aria-expanded', 'false'); });
+    }
     open = -1;
   };
   const show = (t) => {
@@ -68,7 +75,35 @@
     close();
     if (bar && bar.children[t]) { bar.children[t].classList.add('open'); open = t; }
   };
-  const itemEl = (t, j) => bar && bar.children[t] && bar.children[t].querySelector('.ux-drop').children[j];
+  // an item by its ordinal (a submenu's entries are in its own drop, so not a child index)
+  const itemEl = (t, j) => bar && bar.children[t] && bar.children[t].querySelector(`[data-ord="${j}"]`);
+  // A submenu's item: its entries in a drop beside it, shown while the pointer is over it or once it
+  // is clicked; a disabled one does not open.
+  const subItem = (it, text) => {
+    const el = document.createElement('div');
+    el.className = 'ux-item ux-sub';
+    el.setAttribute('role', 'menuitem');
+    el.setAttribute('aria-haspopup', 'menu');
+    el.setAttribute('aria-expanded', 'false');
+    el.textContent = text;
+    const arrow = document.createElement('span');
+    arrow.className = 'ux-arrow';
+    arrow.textContent = '\u25b8';
+    el.appendChild(arrow);
+    const sd = document.createElement('div');
+    sd.className = 'ux-drop';
+    sd.setAttribute('role', 'menu');
+    el.appendChild(sd);
+    const openIt = (on) => {
+      if (on && el.classList.contains('disabled')) return;
+      el.classList.toggle('open', on);
+      el.setAttribute('aria-expanded', on ? 'true' : 'false');
+    };
+    el.addEventListener('mouseenter', () => openIt(true));
+    el.addEventListener('mouseleave', () => openIt(false));
+    el.addEventListener('click', (e) => { e.stopPropagation(); openIt(!el.classList.contains('open')); });
+    return [el, sd];
+  };
   const paint = (el, it) => {
     el.classList.toggle('checked', !!it.checked);
     el.classList.toggle('disabled', !!it.disabled);
@@ -188,8 +223,20 @@
       const drop = document.createElement('div');
       drop.className = 'ux-drop';
       drop.setAttribute('role', 'menu');
+      const stack = [drop]; // the drop being filled: the title's, then a submenu's
       m.items.forEach((it, j) => {
+        const into = stack[stack.length - 1];
+        if (it.end) { if (stack.length > 1) stack.pop(); return; }
+        if (it.sub) {
+          const [el, sd] = subItem(it, it.text);
+          el.dataset.ord = j;
+          paint(el, it);
+          into.appendChild(el);
+          stack.push(sd);
+          return;
+        }
         const el = document.createElement('div');
+        el.dataset.ord = j;
         if (it.sep) {
           el.className = 'ux-sep';
         } else {
@@ -210,7 +257,7 @@
             pick(t, j);
           });
         }
-        drop.appendChild(el);
+        into.appendChild(el);
       });
       title.appendChild(drop);
       title.addEventListener('click', (e) => { e.stopPropagation(); open === t ? close() : show(t); });
@@ -256,15 +303,27 @@
       border-radius:5px; box-shadow:0 4px 14px rgba(0,0,0,.18); background:#fafafa; z-index:1000;
       left:${r.left + window.scrollX + o.x}px; top:${r.top + window.scrollY + o.y}px; min-width:${o.w}px;`;
     if (o.menu) pop.setAttribute('role', 'menu'); // a context menu (UXMenu.popUp), not a popup's list
+    const stack = [pop]; // the list being filled: the menu's, then a submenu's (flags 4 ... 8)
     o.items.forEach((text, i) => {
       const fl = o.flags ? o.flags[i] : 0;
-      if (fl & 1) { const sep = document.createElement('div'); sep.className = 'ux-sep'; pop.appendChild(sep); return; }
+      const into = stack[stack.length - 1];
+      if (fl & 8) { if (stack.length > 1) stack.pop(); return; }
+      if (fl & 4) {
+        const [el, sd] = subItem({}, text);
+        el.dataset.ord = i;
+        if (fl & 2) { el.classList.add('disabled'); el.setAttribute('aria-disabled', 'true'); }
+        into.appendChild(el);
+        stack.push(sd);
+        return;
+      }
+      if (fl & 1) { const sep = document.createElement('div'); sep.className = 'ux-sep'; into.appendChild(sep); return; }
       const el = document.createElement('div');
       el.className = 'ux-item' + (i === o.selected ? ' checked' : '') + ((fl & 2) ? ' disabled' : '');
       el.setAttribute('role', o.menu ? 'menuitem' : 'option');
+      el.dataset.ord = i;
       if (fl & 2) el.setAttribute('aria-disabled', 'true');
       el.textContent = text;
-      if (fl & 2) { pop.appendChild(el); return; }
+      if (fl & 2) { into.appendChild(el); return; }
       el.addEventListener('click', (e) => {
         e.stopPropagation();
         closePopup();
@@ -272,7 +331,7 @@
         if (globalThis.xccPushEvent) globalThis.xccPushEvent(10, o.token, i);
         else if (globalThis.uxPage.onPopupPick) globalThis.uxPage.onPopupPick(o.token, i);
       });
-      pop.appendChild(el);
+      into.appendChild(el);
     });
     document.body.appendChild(pop);
     // the click that opened it must not close it

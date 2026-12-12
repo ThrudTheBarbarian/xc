@@ -2478,6 +2478,11 @@ class UXAndroidDriver : Object<UXViewDriver>
         {
         ux_and_menu_set(show != (i32)0 && menu != (pointer)0 ? (u8*)menu : (u8*)"");
         }
+    // the overflow menu's titles nest one level; a submenu below them is a PopupMenu of its own
+    bool menuSubmenus(void)
+        {
+        return true;
+        }
     i32 menuItemOrd(pointer menu, i32 titleOrd, i32 itemObj)
         {
         return itemObj;

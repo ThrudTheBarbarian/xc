@@ -1876,6 +1876,39 @@ int ux_and_test_menu_item(int t, int j) {
     return (*env)->CallIntMethod(env, gMenuBtn, (*env)->GetMethodID(env, gMenuCls, "item", "(II)I"), t, j);
 }
 
+/* tests: where item j of title t is ("Message>Snooze>More"), into out; 1 if it is there */
+int ux_and_test_menu_where(int t, int j, char *out, int cap) {
+    if (cap > 0) out[0] = 0;
+    if (!gMenuBtn) return 0;
+    JNIEnv *env = envNow();
+    jstring s = (*env)->CallObjectMethod(env, gMenuBtn, (*env)->GetMethodID(env, gMenuCls, "where", "(II)Ljava/lang/String;"), t, j);
+    const char *u = (*env)->GetStringUTFChars(env, s, NULL);
+    snprintf(out, (size_t)cap, "%s", u);
+    int ok = u[0] != 0;
+    (*env)->ReleaseStringUTFChars(env, s, u);
+    return ok;
+}
+/* tests: open the submenu whose entry is item j of title t, as its pick does; its entry count, or -1 */
+int ux_and_test_menu_open_sub(int t, int j) {
+    if (!gMenuBtn) return -1;
+    JNIEnv *env = envNow();
+    int n = (*env)->CallIntMethod(env, gMenuBtn, (*env)->GetMethodID(env, gMenuCls, "openSub", "(II)I"), t, j);
+    check(env, "menu open sub");
+    return n;
+}
+/* tests: dismiss the menu the button shows */
+void ux_and_test_menu_dismiss(void) {
+    if (!gMenuBtn) return;
+    JNIEnv *env = envNow();
+    jfieldID f = (*env)->GetFieldID(env, gMenuCls, "shown", "Landroid/widget/PopupMenu;");
+    jobject pm = (*env)->GetObjectField(env, gMenuBtn, f);
+    if (pm) {
+        jclass pc = (*env)->GetObjectClass(env, pm);
+        (*env)->CallVoidMethod(env, pm, (*env)->GetMethodID(env, pc, "dismiss", "()V"));
+        check(env, "menu dismiss");
+    }
+}
+
 /* ── the native table: UXTable (a ListView under a header of titles) ─── */
 void ux_and_set_table_hooks(void *rows, void *cell, void *cols, void *title, void *width,
                             void *multi, void *selset) {

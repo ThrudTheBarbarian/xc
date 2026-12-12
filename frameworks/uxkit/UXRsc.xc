@@ -776,7 +776,7 @@ class UXRsc
     // ---- menus ----------------------------------------------------------------------------------
     // A menu is a tree in the classic GEM shape: a root box holding a bar box of G_TITLEs (one per
     // menu) and an active box of drop-down boxes (one per menu, same index), each holding its
-    // G_STRING items.  loadMenuBar turns that tree into a UXMenuBar the app can install
+    // G_STRING items; an item holding items of its own is a submenu of them.  loadMenuBar turns that tree into a UXMenuBar the app can install
     // (UXApplication.setMenuBar); item i of menu n carries the action its object was named for
     // (`itemNamed`), which the app's controller wires -- a menu item is not a control, so the wiring
     // is the controller's own (a generated wireAction for menu items is a compiler matter).
@@ -802,24 +802,34 @@ class UXRsc
                 {
                 continue;
                 }
-            UXRscObject* dd = active.childAt(i);
-            for (i32 k = (i32)0; k < dd.childCount(); k = k + (i32)1)
-                {
-                UXRscObject* io = dd.childAt(k);
-                u8* tx = io.text != (u8*)0 ? io.text : (u8*)"";
-                if (tx[0] == (u8)'-' && tx[1] == (u8)0)
-                    {
-                    m.addSeparator();
-                    continue;
-                    }
-                UXMenuItem* it = m.addItem(tx, (callback void(UXMenuItem * sender))0);
-                if (io.name != (u8*)0 && io.name[0] != (u8)0)
-                    {
-                    it.setName(io.name);
-                    }
-                }
+            UXRsc.loadMenuItems(m, active.childAt(i));
             }
         return mb;
+        }
+    // The items of drop-down box `dd` into menu m: "-" a separator, an item with children of its own a
+    // submenu holding them (to any depth), any other an item carrying the action its object is named for.
+    static void loadMenuItems(UXMenu* m, UXRscObject* dd)
+        {
+        for (i32 k = (i32)0; k < dd.childCount(); k = k + (i32)1)
+            {
+            UXRscObject* io = dd.childAt(k);
+            u8* tx = io.text != (u8*)0 ? io.text : (u8*)"";
+            if (tx[0] == (u8)'-' && tx[1] == (u8)0)
+                {
+                m.addSeparator();
+                continue;
+                }
+            if (io.childCount() > (i32)0)
+                {
+                UXRsc.loadMenuItems(m.addSubmenu(tx), io);
+                continue;
+                }
+            UXMenuItem* it = m.addItem(tx, (callback void(UXMenuItem * sender))0);
+            if (io.name != (u8*)0 && io.name[0] != (u8)0)
+                {
+                it.setName(io.name);
+                }
+            }
         }
     // The document's MAIN menu, built (the tree its 'MENU' section names).  0 when it has none.
     static UXMenuBar* loadMainMenu(UXRscDoc* doc)

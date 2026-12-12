@@ -35,6 +35,8 @@ class UXMenuItem : Object
     bool keyShift; // the shortcut also needs Shift
     callback action void(UXMenuItem* sender); // a menu never owns its controller
     u8* role;      // the platform's own item this one is ("quit", "copy"...; "" = none): see setRole
+    UXMenu* sub;   // the menu this item opens (addSubmenu), or 0
+    bool endMark;  // the end of a submenu, in a flattened menu (UXMenu.flatten); never in items
 
     void init(void)
         {
@@ -47,6 +49,14 @@ class UXMenuItem : Object
         keyShift = false;
         action = (callback void(UXMenuItem * sender))0;
         role = (u8*)"";
+        sub = (UXMenu*)0;
+        endMark = false;
+        }
+
+    // The menu this item opens, or 0 for an ordinary item.
+    UXMenu* submenu(void)
+        {
+        return sub;
         }
 
     // Makes this the platform's own item of a kind, where the platform has one (AppKit): the
@@ -121,13 +131,43 @@ class UXMenuItem : Object
     //   \x01 s     pre-ticked
     //   \x02 s     greyed + non-selectable
     //   s \t [+] k  a shortcut, after the title (see setShortcut)
+    //   \x03 s    a submenu opens: s (its title, encoded as an item's) and the entries up to its \x04
+    //   \x04      the submenu ends
+    // A backend without submenus (menuSubmenus) gets a disabled header and a separator in their place
+    // (encodedFlat), at the same ordinals.
     u8* encoded(void)
         {
         if (isSeparator)
             {
             return "-";
             }
-        if (enabled && !checked && key == (u8)0)
+        if (endMark)
+            {
+            return (u8*)"\x04";
+            }
+        if (sub != (UXMenu*)0)
+            {
+            return UXStr.append((u8*)"\x03", self.encodedLeaf(enabled && sub.anyEnabled()));
+            }
+        return self.encodedLeaf(enabled);
+        }
+    // The same where the backend has no submenus: the submenu's title as a disabled header, its end as a
+    // separator, so its items are listed under it and the ordinals are the same.
+    u8* encodedFlat(void)
+        {
+        if (endMark)
+            {
+            return "-";
+            }
+        if (sub != (UXMenu*)0)
+            {
+            return UXStr.append((u8*)"\x02", title);
+            }
+        return self.encoded();
+        }
+    u8* encodedLeaf(bool on)
+        {
+        if (on && !checked && key == (u8)0)
             {
             return title;
             }
@@ -138,7 +178,7 @@ class UXMenuItem : Object
             }
         u8* b = (u8*)malloc((u32)n + (u32)6);
         u16 at = (u16)0;
-        if (!enabled || checked)
+        if (!on || checked)
             {
             b[0] = checked ? (u8)1 : (u8)2; // MENU_CHECK / MENU_DISABLE
             at = (u16)1;
@@ -178,12 +218,121 @@ class UXMenuItem : Object
     u8* title;
     Array<UXMenuItem>* items;
     u8* role; // "windows" or "help" (see setRole); "" = none
+    Array<UXMenuItem>* flatItems; // what the backend was last given (flatten): ordinals index it
 
     void init(void)
         {
         title = "";
         items = new Array();
         role = (u8*)"";
+        flatItems = (Array<UXMenuItem>*)0;
+        }
+
+    // A submenu: an item titled `t` that opens the menu returned, to which its items are added as to any
+    // menu (and submenus, to any depth).  The parent item shows disabled while none of the submenu's
+    // items is enabled.
+    UXMenu* addSubmenu(u8* t)
+        {
+        UXMenuItem* it = new UXMenuItem();
+        it.ownTitle = UXStr.keep(t);
+        it.title = it.ownTitle;
+        UXMenu* m = new UXMenu();
+        m.ownTitle = UXStr.keep(t);
+        m.title = m.ownTitle;
+        it.sub = m;
+        items.add(it);
+        return m;
+        }
+    // Whether any item, in this menu or a submenu of it, can be picked.
+    bool anyEnabled(void)
+        {
+        for (u32 i = (u32)0; i < items.count(); i = i + (u32)1)
+            {
+            UXMenuItem* it = (UXMenuItem* ?)items.get(i);
+            if (it.isSeparator || !it.enabled)
+                {
+                continue;
+                }
+            if (it.sub == (UXMenu*)0 || it.sub.anyEnabled())
+                {
+                return true;
+                }
+            }
+        return false;
+        }
+    // The menu as the backends are given it: each item in order, a submenu's item followed by its own
+    // entries (flattened the same way) and an end mark.  An ordinal a backend reports indexes this.
+    Array<UXMenuItem>* flatten(void)
+        {
+        Array<UXMenuItem>* out = new Array();
+        self.flattenInto(out);
+        flatItems = out;
+        return out;
+        }
+    void flattenInto(Array<UXMenuItem>* out)
+        {
+        for (u32 i = (u32)0; i < items.count(); i = i + (u32)1)
+            {
+            UXMenuItem* it = (UXMenuItem* ?)items.get(i);
+            out.add(it);
+            if (it.sub != (UXMenu*)0)
+                {
+                it.sub.flattenInto(out);
+                UXMenuItem* end = new UXMenuItem();
+                end.endMark = true;
+                out.add(end);
+                }
+            }
+        }
+    // The item at ordinal `ord` of what the backend was last given, or 0.
+    UXMenuItem* flatAt(i32 ord)
+        {
+        if (flatItems == (Array<UXMenuItem>*)0 || ord < (i32)0 || ord >= (i32)flatItems.count())
+            {
+            return (UXMenuItem*)0;
+            }
+        return (UXMenuItem* ?)flatItems.get((u32)ord);
+        }
+    // The ordinal of `it` in what the backend was last given, or -1.
+    i32 flatIndexOf(UXMenuItem* it)
+        {
+        if (flatItems == (Array<UXMenuItem>*)0)
+            {
+            return (i32)-1;
+            }
+        for (u32 i = (u32)0; i < flatItems.count(); i = i + (u32)1)
+            {
+            if ((UXMenuItem* ?)flatItems.get(i) == it)
+                {
+                return (i32)i;
+                }
+            }
+        return (i32)-1;
+        }
+    // Whether the backend shows submenus (else a submenu is listed in line under a header).
+    static bool backendHasSubmenus(void)
+        {
+        if (gDriver == (UXViewDriver*)0)
+            {
+            return false;
+            }
+        callback f bool() = &gDriver.menuSubmenus;
+        return f && f();
+        }
+    // The flags a pop-up is given for an entry: 1 a separator, 2 disabled, 4 a submenu opens (its title),
+    // 8 a submenu ends; without submenus, a disabled header and a separator.
+    static i32 popFlags(UXMenuItem* it, bool nested)
+        {
+        if (it.endMark)
+            {
+            return nested ? (i32)8 : (i32)1;
+            }
+        if (it.sub != (UXMenu*)0)
+            {
+            bool on = it.enabled && it.sub.anyEnabled();
+            return nested ? ((i32)4 | (on ? (i32)0 : (i32)2)) : (i32)2;
+            }
+        return (it.isSeparator ? (i32)1 : (i32)0) | (it.enabled ? (i32)0 : (i32)2);
         }
 
     // Makes this menu the platform's Window menu ("windows": AppKit lists the open windows in it)
@@ -207,6 +356,14 @@ class UXMenuItem : Object
             if (UXMenu.same(it.name, n))
                 {
                 return it;
+                }
+            if (it.sub != (UXMenu*)0)
+                {
+                UXMenuItem* found = it.sub.itemNamed(n);
+                if (found != (UXMenuItem*)0)
+                    {
+                    return found;
+                    }
                 }
             }
         return (UXMenuItem*)0;
@@ -248,8 +405,7 @@ class UXMenuItem : Object
     bool popUp(i32 window, i32 x, i32 y)
         {
         callback f i32(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y) = &gDriver.menuPopUp;
-        i32 n = (i32)items.count();
-        if (n == (i32)0)
+        if (items.count() == (u32)0)
             {
             return false;
             }
@@ -257,23 +413,22 @@ class UXMenuItem : Object
             {
             return self.popUpLater(window, x, y);
             }
+        Array<UXMenuItem>* flat = self.flatten();
+        i32 n = (i32)flat.count();
+        bool nested = UXMenu.backendHasSubmenus();
         pointer tbuf = malloc((u32)n * (u32)sizeof(pointer)); // char*[]: pointer-width
         u8** titles = (u8**)tbuf;
         i32* flags = new i32[(u32)n];
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
-            UXMenuItem* it = (UXMenuItem* ?)items.get((u32)i);
-            titles[i] = it.title;
-            flags[i] = (it.isSeparator ? (i32)1 : (i32)0) | (it.enabled ? (i32)0 : (i32)2);
+            UXMenuItem* it = (UXMenuItem* ?)flat.get((u32)i);
+            titles[i] = it.endMark ? (u8*)"" : it.title;
+            flags[i] = UXMenu.popFlags(it, nested);
             }
         i32 pick = f(window, tbuf, (pointer)flags, n, x, y);
         free(tbuf);
-        if (pick < (i32)0 || pick >= n)
-            {
-            return false;
-            }
-        UXMenuItem* chosen = (UXMenuItem* ?)items.get((u32)pick);
-        if (chosen.isSeparator || !chosen.enabled)
+        UXMenuItem* chosen = self.flatAt(pick);
+        if (chosen == (UXMenuItem*)0 || chosen.isSeparator || chosen.endMark || chosen.sub != (UXMenu*)0 || !chosen.enabled)
             {
             return false;
             }
@@ -284,19 +439,21 @@ class UXMenuItem : Object
     bool popUpLater(i32 window, i32 x, i32 y)
         {
         callback g void(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y) = &gDriver.menuPopUpAsync;
-        i32 n = (i32)items.count();
-        if (!g || n == (i32)0)
+        if (!g || items.count() == (u32)0)
             {
             return false;
             }
+        Array<UXMenuItem>* flat = self.flatten();
+        i32 n = (i32)flat.count();
+        bool nested = UXMenu.backendHasSubmenus();
         pointer tbuf = malloc((u32)n * (u32)sizeof(pointer));
         u8** titles = (u8**)tbuf;
         i32* flags = new i32[(u32)n];
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
-            UXMenuItem* it = (UXMenuItem* ?)items.get((u32)i);
-            titles[i] = it.title;
-            flags[i] = (it.isSeparator ? (i32)1 : (i32)0) | (it.enabled ? (i32)0 : (i32)2);
+            UXMenuItem* it = (UXMenuItem* ?)flat.get((u32)i);
+            titles[i] = it.endMark ? (u8*)"" : it.title;
+            flags[i] = UXMenu.popFlags(it, nested);
             }
         gUXMenuShown = self;
         g(window, tbuf, (pointer)flags, n, x, y);
@@ -306,12 +463,8 @@ class UXMenuItem : Object
     // The pick of the menu shown last with popUpLater: fire it (-1: dismissed).
     void picked(i32 pick)
         {
-        if (pick < (i32)0 || pick >= (i32)items.count())
-            {
-            return;
-            }
-        UXMenuItem* chosen = (UXMenuItem* ?)items.get((u32)pick);
-        if (!chosen.isSeparator && chosen.enabled)
+        UXMenuItem* chosen = self.flatAt(pick);
+        if (chosen != (UXMenuItem*)0 && !chosen.isSeparator && !chosen.endMark && chosen.sub == (UXMenu*)0 && chosen.enabled)
             {
             chosen.fire();
             }
@@ -377,18 +530,20 @@ void uxMenuPicked(i32 pick)
         pointer defs = malloc((u32)n * (u32)sizeof(UXMenuDef));
         UXMenuDef* d = (UXMenuDef*)defs;
 
+        bool nested = UXMenu.backendHasSubmenus();
         for (u16 i = (u16)0; i < n; i++)
             {
             UXMenu* m = (UXMenu* ?)menus.get(i);
-            u16 ni = m.items.count();
+            Array<UXMenuItem>* flat = m.flatten(); // a submenu's entries in line, between its markers
+            u16 ni = flat.count();
             pointer strs = malloc((u32)ni * (u32)sizeof(pointer)); // char*[] — pointer-width, NOT 4
                                                                    // (a 4 here is a 2x heap overflow
                                                                    // on 64-bit: corrupts adjacent heap)
             u8** sv = (u8**)strs;
             for (u16 j = (u16)0; j < ni; j++)
                 {
-                UXMenuItem* it = (UXMenuItem* ?)m.items.get(j);
-                sv[j] = it.encoded();
+                UXMenuItem* it = (UXMenuItem* ?)flat.get(j);
+                sv[j] = nested ? it.encoded() : it.encodedFlat();
                 }
             d[i].title = m.title;
             d[i].items = (u8**)strs;
@@ -408,10 +563,10 @@ void uxMenuPicked(i32 pick)
                     {
                     role(tree, (i32)i, (i32)-1, m.role);
                     }
-                for (u16 j = (u16)0; j < m.items.count(); j++)
+                for (u16 j = (u16)0; j < m.flatItems.count(); j++)
                     {
-                    UXMenuItem* it = (UXMenuItem* ?)m.items.get(j);
-                    if (it.role[0] != (u8)0 && !it.isSeparator && role)
+                    UXMenuItem* it = (UXMenuItem* ?)m.flatItems.get(j);
+                    if (it.role[0] != (u8)0 && !it.isSeparator && !it.endMark && role)
                         {
                         role(tree, (i32)i, (i32)j, it.role);
                         }
@@ -438,11 +593,11 @@ void uxMenuPicked(i32 pick)
             }
 
         UXMenu* m = (UXMenu* ?)menus.get((u16)t);
-        if (i >= (i32)m.items.count())
+        UXMenuItem* it = m.flatAt(i);
+        if (it == (UXMenuItem*)0 || it.isSeparator || it.endMark || it.sub != (UXMenu*)0)
             {
             return;
             }
-        UXMenuItem* it = (UXMenuItem* ?)m.items.get((u16)i);
         it.fire();
         }
 
@@ -470,9 +625,14 @@ void uxMenuPicked(i32 pick)
         for (u16 m = (u16)0; m < menus.count(); m++)
             {
             UXMenu* mn = (UXMenu* ?)menus.get(m);
-            for (u16 i = (u16)0; i < mn.items.count(); i++)
+            Array<UXMenuItem>* flat = mn.flatItems != (Array<UXMenuItem>*)0 ? mn.flatItems : mn.flatten();
+            for (u16 i = (u16)0; i < flat.count(); i++)
                 {
-                UXMenuItem* it = (UXMenuItem* ?)mn.items.get(i);
+                UXMenuItem* it = (UXMenuItem* ?)flat.get(i);
+                if (it.endMark || it.sub != (UXMenu*)0)
+                    {
+                    continue;
+                    }
                 if (it.key != (u8)0 && it.key == c && it.keyShift == shift && !it.isSeparator && uxIsEditRole(it.role))
                     {
                     // an Edit shortcut: to whatever has the keyboard; untaken, the key goes on to it as a
@@ -510,34 +670,96 @@ void uxMenuPicked(i32 pick)
         for (u16 m = (u16)0; m < menus.count(); m++)
             {
             UXMenu* mn = (UXMenu* ?)menus.get(m);
-            for (u16 i = (u16)0; i < mn.items.count(); i++)
+            if (mn.flatItems == (Array<UXMenuItem>*)0)
                 {
-                UXMenuItem* it = (UXMenuItem* ?)mn.items.get(i);
-                if (!it.isSeparator && uxIsEditRole(it.role) && !it.action)
+                continue;
+                }
+            for (u16 i = (u16)0; i < mn.flatItems.count(); i++)
+                {
+                UXMenuItem* it = (UXMenuItem* ?)mn.flatItems.get(i);
+                if (!it.isSeparator && !it.endMark && it.sub == (UXMenu*)0 && uxIsEditRole(it.role) && !it.action)
                     {
-                    bool on = gUXEditRoleFn(it.role, false);
+                    bool on = it.enabled;
+                    if (gUXEditRoleFn)
+                        {
+                        on = gUXEditRoleFn(it.role, false);
+                        }
                     if (on != it.enabled)
                         {
-                        self.setEnabled(m, i, on);
+                        it.enabled = on;
+                        gDriver.menuEnable(tree, (i32)m, (i32)i, on ? (i32)1 : (i32)0);
                         }
                     }
                 }
             }
         }
 
-    // Reflect model state back into the live menu.  GEM redraws.
+    // Reflect model state back into the live menu.  GEM redraws.  `ii` is the item's index in menu
+    // `mi`'s own items; an item in a submenu is reached with setItemChecked and setItemEnabled.
     void setChecked(u16 mi, u16 ii, bool on)
         {
         UXMenu* m = (UXMenu* ?)menus.get(mi);
-        UXMenuItem* it = (UXMenuItem* ?)m.items.get(ii);
-        it.checked = on;
-        gDriver.menuCheck(tree, (i32)mi, (i32)ii, on ? (i32)1 : (i32)0);
+        self.setItemChecked((UXMenuItem* ?)m.items.get(ii), on);
         }
     void setEnabled(u16 mi, u16 ii, bool on)
         {
         UXMenu* m = (UXMenu* ?)menus.get(mi);
-        UXMenuItem* it = (UXMenuItem* ?)m.items.get(ii);
+        self.setItemEnabled((UXMenuItem* ?)m.items.get(ii), on);
+        }
+    // The same for any item in the bar, a submenu's included.  A submenu's own item shows disabled while
+    // none of its items is enabled, so its state is pushed again too.
+    void setItemChecked(UXMenuItem* it, bool on)
+        {
+        if (it == (UXMenuItem*)0)
+            {
+            return;
+            }
+        it.checked = on;
+        i32 t = (i32)0;
+        i32 o = self.ordinalOf(it, &t);
+        if (o >= (i32)0)
+            {
+            gDriver.menuCheck(tree, t, o, on ? (i32)1 : (i32)0);
+            }
+        }
+    void setItemEnabled(UXMenuItem* it, bool on)
+        {
+        if (it == (UXMenuItem*)0)
+            {
+            return;
+            }
         it.enabled = on;
-        gDriver.menuEnable(tree, (i32)mi, (i32)ii, on ? (i32)1 : (i32)0);
+        i32 t = (i32)0;
+        i32 o = self.ordinalOf(it, &t);
+        if (o < (i32)0)
+            {
+            return;
+            }
+        gDriver.menuEnable(tree, t, o, on ? (i32)1 : (i32)0);
+        // the submenus holding it: each one's item is enabled while any of its own items is
+        UXMenu* top = (UXMenu* ?)menus.get((u32)t);
+        for (u32 j = (u32)0; j < top.flatItems.count(); j = j + (u32)1)
+            {
+            UXMenuItem* p = (UXMenuItem* ?)top.flatItems.get(j);
+            if (p.sub != (UXMenu*)0)
+                {
+                gDriver.menuEnable(tree, t, (i32)j, p.enabled && p.sub.anyEnabled() ? (i32)1 : (i32)0);
+                }
+            }
+        }
+    // Where `it` is in what the backend was given: its menu's ordinal in *title, its own as the result
+    // (-1 if it is not in the bar).
+    i32 ordinalOf(UXMenuItem* it, i32* title)
+        {
+        for (u32 i = (u32)0; i < menus.count(); i = i + (u32)1)
+            {
+            i32 o = ((UXMenu* ?)menus.get(i)).flatIndexOf(it);
+            if (o >= (i32)0)
+                {
+                *title = (i32)i;
+                return o;
+                }
+            }
+        return (i32)-1;
         }
     }

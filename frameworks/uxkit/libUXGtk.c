@@ -1471,7 +1471,17 @@ static void draw_cb(GtkDrawingArea* a, cairo_t* cr, int w, int h, gpointer ud)
  * swapped for a stateful (boolean) action of the same name, which GTK's menu tracker notices and
  * draws as a check item -- so any item can be ticked later, as on GEM and AppKit.  A pick reaches the
  * toolkit as a menu-select event through the same dispatch as the mouse. */
-typedef struct { GMenu* model; GMenu* sub[32]; GMenu* section[32]; int n; } UXGtkMenu;
+typedef struct {
+    GMenu* model; GMenu* sub[32]; GMenu* section[32]; int n;
+    /* the submenus open while a title is filled (ux_gtk_menu_begin_sub): each one's menu and the
+       section items go into; depth 0 is the title's own */
+    GMenu* openSub[16]; GMenu* openSec[16]; int depth;
+} UXGtkMenu;
+/* the section an item goes into now: the innermost open submenu's, else the title's */
+static GMenu* menu_cur_section(UXGtkMenu* m, int t)
+    {
+    return m->depth > 0 ? m->openSec[m->depth] : m->section[t];
+    }
 /* Menu shortcuts: the item's text ends in a tab, "+" for Shift and the key ("Undo\tZ").  The menu
  * shows it (the item's "accel" attribute, display only), and a global-scope shortcut controller on
  * each window that carries the bar handles it.  (The window gathers global controllers into one
@@ -1514,6 +1524,7 @@ int ux_gtk_menu_add_title(void* bar, const char* title)
     if (!m || m->n >= 32)
         return -1;
     int t = m->n++;
+    m->depth = 0;
     m->sub[t] = g_menu_new();
     m->section[t] = g_menu_new();
     g_menu_append_section(m->sub[t], NULL, G_MENU_MODEL(m->section[t]));
@@ -1527,6 +1538,12 @@ void ux_gtk_menu_add_item(void* bar, int t, int j, const char* text, int checked
         return;
     if (sep)
         {
+        if (m->depth > 0)
+            {
+            m->openSec[m->depth] = g_menu_new();
+            g_menu_append_section(m->openSub[m->depth], NULL, G_MENU_MODEL(m->openSec[m->depth]));
+            return;
+            }
         m->section[t] = g_menu_new();
         g_menu_append_section(m->sub[t], NULL, G_MENU_MODEL(m->section[t]));
         return;
@@ -1544,7 +1561,7 @@ void ux_gtk_menu_add_item(void* bar, int t, int j, const char* text, int checked
     const char* tab = strchr(text, '\t');
     if (!tab)
         {
-        g_menu_append(m->section[t], text, detailed);
+        g_menu_append(menu_cur_section(m, t), text, detailed);
         return;
         }
     char label[256];
@@ -1558,7 +1575,7 @@ void ux_gtk_menu_add_item(void* bar, int t, int j, const char* text, int checked
              (key >= 'A' && key <= 'Z') ? key + 32 : key);
     GMenuItem* mi = g_menu_item_new(label, detailed);
     g_menu_item_set_attribute(mi, "accel", "s", accel);
-    g_menu_append_item(m->section[t], mi);
+    g_menu_append_item(menu_cur_section(m, t), mi);
     g_object_unref(mi);
     if (gKeyN < UX_GTK_MAXKEYS)
         {
@@ -1566,6 +1583,80 @@ void ux_gtk_menu_add_item(void* bar, int t, int j, const char* text, int checked
         snprintf(gKeyAction[gKeyN], sizeof gKeyAction[0], "%s", detailed);
         gKeyN++;
         }
+    }
+/* A submenu in title t: its item (titled `text`) in the section being filled, and from here items go
+ * into it until ux_gtk_menu_end_sub.  A menu model's submenu item has no action, so it cannot be greyed:
+ * `disabled` is not shown. */
+void ux_gtk_menu_begin_sub(void* bar, int t, const char* text, int disabled)
+    {
+    (void)disabled;
+    UXGtkMenu* m = (UXGtkMenu*)bar;
+    if (!m || t < 0 || t >= m->n || m->depth >= 15)
+        return;
+    GMenu* child = g_menu_new();
+    GMenu* sec = g_menu_new();
+    g_menu_append_section(child, NULL, G_MENU_MODEL(sec));
+    g_menu_append_submenu(menu_cur_section(m, t), text, G_MENU_MODEL(child));
+    m->depth++;
+    m->openSub[m->depth] = child;
+    m->openSec[m->depth] = sec;
+    }
+void ux_gtk_menu_end_sub(void* bar, int t)
+    {
+    (void)t;
+    UXGtkMenu* m = (UXGtkMenu*)bar;
+    if (m && m->depth > 0)
+        m->depth--;
+    }
+/* For tests: where the item for (t, j) is in the installed bar: its menus' labels from the title down,
+ * joined with ">" ("Message>Snooze>More"); 1 if found. */
+static int menu_find_in(GMenuModel* mm, const char* action, char* path, size_t cap, size_t at)
+    {
+    int n = g_menu_model_get_n_items(mm);
+    for (int i = 0; i < n; i++)
+        {
+        char* act = NULL;
+        if (g_menu_model_get_item_attribute(mm, i, "action", "s", &act))
+            {
+            int hit = strcmp(act, action) == 0;
+            g_free(act);
+            if (hit)
+                return 1;
+            }
+        GMenuModel* sec = g_menu_model_get_item_link(mm, i, G_MENU_LINK_SECTION);
+        if (sec)
+            {
+            int hit = menu_find_in(sec, action, path, cap, at);
+            g_object_unref(sec);
+            if (hit)
+                return 1;
+            }
+        GMenuModel* sub = g_menu_model_get_item_link(mm, i, G_MENU_LINK_SUBMENU);
+        if (sub)
+            {
+            char* label = NULL;
+            g_menu_model_get_item_attribute(mm, i, "label", "s", &label);
+            size_t was = at;
+            int w = snprintf(path + at, cap - at, "%s%s", at ? ">" : "", label ? label : "");
+            g_free(label);
+            int hit = menu_find_in(sub, action, path, cap, at + (size_t)(w > 0 ? w : 0));
+            g_object_unref(sub);
+            if (hit)
+                return 1;
+            path[was] = 0;
+            }
+        }
+    return 0;
+    }
+int ux_gtk_menu_test_where(int t, int j, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    if (!gMenu || cap <= 0)
+        return 0;
+    char action[40];
+    snprintf(action, sizeof action, "ux.m%d_%d", t, j);
+    return menu_find_in(G_MENU_MODEL(gMenu->model), action, out, (size_t)cap, 0);
     }
 /* Put the bar at the top of a window: the window's child becomes a vertical box of the bar and the
  * content, and the window grows by the bar's height so the content keeps its size. */
@@ -4849,6 +4940,120 @@ static void menu_closed(GtkPopover* p, gpointer loop)
     (void)p;
     g_main_loop_quit((GMainLoop*)loop);
     }
+/* A submenu's button shows its page; a page's back button shows the page it came from. */
+static void menu_page_go(GtkButton* b, gpointer stack)
+    {
+    const char* page = (const char*)g_object_get_data(G_OBJECT(b), "ux-page");
+    if (page)
+        gtk_stack_set_visible_child_name(GTK_STACK(stack), page);
+    }
+/* The entries [from, to) of a menu as page `name` of the stack (with a back button to `back`, titled
+ * `backTitle`, when it is a submenu's), a submenu's entries as a page of their own: GTK's own way of
+ * showing submenus in a popover (GtkPopoverMenu's sliding pages). */
+static void menu_page(GtkWidget* stack, const char** titles, const int* flags, int from, int to, const char* name,
+                      const char* back, const char* backTitle, GtkWidget* pop)
+    {
+    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    if (back)
+        {
+        char label[300];
+        snprintf(label, sizeof label, "\u2039 %s", backTitle ? backTitle : "");
+        GtkWidget* b = gtk_button_new_with_label(label);
+        gtk_button_set_has_frame(GTK_BUTTON(b), FALSE);
+        gtk_widget_set_halign(gtk_button_get_child(GTK_BUTTON(b)), GTK_ALIGN_START);
+        g_object_set_data_full(G_OBJECT(b), "ux-page", g_strdup(back), g_free);
+        g_signal_connect(b, "clicked", G_CALLBACK(menu_page_go), stack);
+        gtk_box_append(GTK_BOX(box), b);
+        gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+        }
+    for (int i = from; i < to; i++)
+        {
+        if (flags[i] & 8)
+            continue;
+        if (flags[i] & 1)
+            {
+            gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+            continue;
+            }
+        if (flags[i] & 4)
+            {
+            /* the submenu's entries run to its matching end */
+            int depth = 1, end = i + 1;
+            while (end < to && depth > 0)
+                {
+                if (flags[end] & 4)
+                    depth++;
+                else if (flags[end] & 8)
+                    depth--;
+                if (depth > 0)
+                    end++;
+                }
+            char child[32];
+            snprintf(child, sizeof child, "p%d", i);
+            menu_page(stack, titles, flags, i + 1, end, child, name, titles[i], pop);
+            char label[300];
+            snprintf(label, sizeof label, "%s \u203a", titles[i]);
+            GtkWidget* b = gtk_button_new_with_label(label);
+            gtk_button_set_has_frame(GTK_BUTTON(b), FALSE);
+            gtk_widget_set_halign(gtk_button_get_child(GTK_BUTTON(b)), GTK_ALIGN_START);
+            gtk_widget_set_sensitive(b, (flags[i] & 2) ? FALSE : TRUE);
+            g_object_set_data_full(G_OBJECT(b), "ux-page", g_strdup(child), g_free);
+            gtk_accessible_update_property(GTK_ACCESSIBLE(b), GTK_ACCESSIBLE_PROPERTY_HAS_POPUP, TRUE, -1);
+            g_signal_connect(b, "clicked", G_CALLBACK(menu_page_go), stack);
+            gtk_box_append(GTK_BOX(box), b);
+            i = end; /* past its end mark */
+            continue;
+            }
+        GtkWidget* b = gtk_button_new_with_label(titles[i]);
+        gtk_button_set_has_frame(GTK_BUTTON(b), FALSE);
+        gtk_widget_set_halign(gtk_button_get_child(GTK_BUTTON(b)), GTK_ALIGN_START);
+        gtk_widget_set_sensitive(b, (flags[i] & 2) ? FALSE : TRUE);
+        g_object_set_data(G_OBJECT(b), "ux-index", GINT_TO_POINTER(i));
+        if (pop)
+            g_signal_connect(b, "clicked", G_CALLBACK(menu_item_clicked), pop);
+        gtk_box_append(GTK_BOX(box), b);
+        }
+    gtk_stack_add_named(GTK_STACK(stack), box, name);
+    }
+static GtkWidget* menu_pages(const char** titles, const int* flags, int n, GtkWidget* pop)
+    {
+    GtkWidget* stack = gtk_stack_new();
+    gtk_stack_set_transition_type(GTK_STACK(stack), GTK_STACK_TRANSITION_TYPE_SLIDE_LEFT_RIGHT);
+    gtk_stack_set_vhomogeneous(GTK_STACK(stack), FALSE);
+    menu_page(stack, titles, flags, 0, n, "main", NULL, NULL, pop);
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), "main");
+    return stack;
+    }
+/* For tests: a pop-up's pages as built (not shown): each page's name, ":", its buttons' labels joined
+ * with ","; pages joined with "|". */
+int ux_gtk_test_menu_pages(const char** titles, const int* flags, int n, char* out, int cap)
+    {
+    if (cap > 0)
+        out[0] = 0;
+    GtkWidget* stack = g_object_ref_sink(menu_pages(titles, flags, n, NULL));
+    size_t at = 0;
+    for (GtkWidget* page = gtk_widget_get_first_child(stack); page; page = gtk_widget_get_next_sibling(page))
+        {
+        GtkStackPage* sp = gtk_stack_get_page(GTK_STACK(stack), page);
+        const char* name = sp ? gtk_stack_page_get_name(sp) : "?";
+        int w = snprintf(out + at, (size_t)cap - at, "%s%s:", at ? "|" : "", name ? name : "?");
+        at += w > 0 ? (size_t)w : 0;
+        int first = 1;
+        for (GtkWidget* c = gtk_widget_get_first_child(page); c && at < (size_t)cap; c = gtk_widget_get_next_sibling(c))
+            {
+            if (!GTK_IS_BUTTON(c))
+                continue;
+            const char* l = gtk_button_get_label(GTK_BUTTON(c));
+            w = snprintf(out + at, (size_t)cap - at, "%s%s", first ? "" : ",", l ? l : "");
+            at += w > 0 ? (size_t)w : 0;
+            first = 0;
+            }
+        if (at >= (size_t)cap)
+            break;
+        }
+    g_object_unref(stack);
+    return 1;
+    }
 int ux_gtk_menu_popup(int handle, const char** titles, const int* flags, int n, int x, int y)
     {
     if (handle < 0 || handle >= UXGTK_MAXW || !gFix[handle] || n <= 0)
@@ -4858,30 +5063,15 @@ int ux_gtk_menu_popup(int handle, const char** titles, const int* flags, int n, 
         int at = 0;
         gMenuTestTitles[0] = 0;
         for (int i = 0; i < n && at < (int)sizeof(gMenuTestTitles) - 2; i++)
-            at += snprintf(gMenuTestTitles + at, sizeof(gMenuTestTitles) - (size_t)at, "%s%s",
-                           i ? "|" : "", (flags[i] & 1) ? "-" : titles[i]);
+            at += snprintf(gMenuTestTitles + at, sizeof(gMenuTestTitles) - (size_t)at, "%s%s%s",
+                           i ? "|" : "", (flags[i] & 1) ? "-" : (flags[i] & 8) ? "<" : titles[i], (flags[i] & 4) ? ">" : "");
         int p = gMenuTestPick;
         gMenuTestPick = -2;
         return p;
         }
     GtkWidget* pop = gtk_popover_new();
-    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    for (int i = 0; i < n; i++)
-        {
-        if (flags[i] & 1)
-            {
-            gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
-            continue;
-            }
-        GtkWidget* b = gtk_button_new_with_label(titles[i]);
-        gtk_button_set_has_frame(GTK_BUTTON(b), FALSE);
-        gtk_widget_set_halign(gtk_button_get_child(GTK_BUTTON(b)), GTK_ALIGN_START);
-        gtk_widget_set_sensitive(b, (flags[i] & 2) ? FALSE : TRUE);
-        g_object_set_data(G_OBJECT(b), "ux-index", GINT_TO_POINTER(i));
-        g_signal_connect(b, "clicked", G_CALLBACK(menu_item_clicked), pop);
-        gtk_box_append(GTK_BOX(box), b);
-        }
-    gtk_popover_set_child(GTK_POPOVER(pop), box);
+    GtkWidget* stack = menu_pages(titles, flags, n, pop);
+    gtk_popover_set_child(GTK_POPOVER(pop), stack);
     gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
     gtk_widget_set_parent(pop, GTK_WIDGET(gFix[handle]));
     GdkRectangle r = {x, y, 1, 1};

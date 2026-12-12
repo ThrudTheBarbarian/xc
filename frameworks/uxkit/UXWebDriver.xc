@@ -2124,10 +2124,21 @@ class UXWebDriver : Object<UXViewDriver>
                     self.menuPutRaw((u8*)"{\"sep\":1}");
                     continue;
                     }
+                if (it[0] == (u8)4) // a submenu ends
+                    {
+                    self.menuPutRaw((u8*)"{\"end\":1}");
+                    continue;
+                    }
+                // a submenu's item: its entries follow, up to its end
+                bool opens = it[0] == (u8)3;
+                if (opens)
+                    {
+                    it = &it[1];
+                    }
                 i32 checked = it[0] == (u8)1 ? (i32)1 : (i32)0;
                 i32 disabled = it[0] == (u8)2 ? (i32)1 : (i32)0;
                 u8* body = checked + disabled > (i32)0 ? &it[1] : it;
-                self.menuPutRaw((u8*)"{\"text\":");
+                self.menuPutRaw(opens ? (u8*)"{\"sub\":1,\"text\":" : (u8*)"{\"text\":");
                 self.menuPutStr(UXMenuKey.title(body));
                 // a shortcut: the page shows it and handles the key (Command on a Mac, Control elsewhere)
                 u8 key = UXMenuKey.key(body);
@@ -2155,6 +2166,11 @@ class UXWebDriver : Object<UXViewDriver>
             {
             ux_menu_set((u8*)menu, gWebMenuLen);
             }
+        }
+    // the page's menus nest (a submenu opens beside its item)
+    bool menuSubmenus(void)
+        {
+        return true;
         }
     i32 menuItemOrd(pointer menu, i32 titleOrd, i32 itemObj)
         {

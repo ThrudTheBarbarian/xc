@@ -2500,6 +2500,11 @@ class UXIosDriver : Object<UXViewDriver>
         {
         ux_ios_menu_set(show != (i32)0 && menu != (pointer)0 ? (u8*)menu : (u8*)"");
         }
+    // a UIMenu nests; a context menu's submenu is a sheet of its own
+    bool menuSubmenus(void)
+        {
+        return true;
+        }
     i32 menuItemOrd(pointer menu, i32 titleOrd, i32 itemObj)
         {
         return itemObj;
