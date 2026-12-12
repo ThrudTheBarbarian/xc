@@ -23,7 +23,7 @@ GROUPS = {
         "UXSegmentedControl", "UXProgressBar", "UXTableView", "UXOutlineView",
         "UXCollectionView", "UXScrollView", "UXSplitView", "UXTabView", "UXToolbar",
         "UXComboBox", "UXDatePicker", "UXColorPanel", "UXColorList", "UXBreadcrumb",
-        "UXViewTree", "UXResponder"],
+        "UXViewTree", "UXResponder", "UXRule", "UXRuleEditor"],
     "Application & windows": ["UXApplication", "UXWindow", "UXMenu", "UXMenuBar", "UXAlert",
         "UXEvent", "UXEventRecorder", "UXTimer",
         "UXDragSession", "UXPasteboard", "UXOpenPanel", "UXFilePanel",

@@ -41,6 +41,8 @@ export default {
 				{ label: 'UXRadioButton', slug: 'compiler/api/uxkit/uxradiobutton' },
 				{ label: 'UXRadioGroup', slug: 'compiler/api/uxkit/uxradiogroup' },
 				{ label: 'UXResponder', slug: 'compiler/api/uxkit/uxresponder' },
+				{ label: 'UXRule', slug: 'compiler/api/uxkit/uxrule' },
+				{ label: 'UXRuleEditor', slug: 'compiler/api/uxkit/uxruleeditor' },
 				{ label: 'UXScrollView', slug: 'compiler/api/uxkit/uxscrollview' },
 				{ label: 'UXSegmentedControl', slug: 'compiler/api/uxkit/uxsegmentedcontrol' },
 				{ label: 'UXSlider', slug: 'compiler/api/uxkit/uxslider' },

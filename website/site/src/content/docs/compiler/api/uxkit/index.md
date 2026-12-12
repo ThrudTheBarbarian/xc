@@ -30,6 +30,8 @@ a platform. The platforms are grouped by realm:
 - [`UXRadioButton`](/compiler/api/uxkit/uxradiobutton/)
 - [`UXRadioGroup`](/compiler/api/uxkit/uxradiogroup/)
 - [`UXResponder`](/compiler/api/uxkit/uxresponder/)
+- [`UXRule`](/compiler/api/uxkit/uxrule/)
+- [`UXRuleEditor`](/compiler/api/uxkit/uxruleeditor/)
 - [`UXScrollView`](/compiler/api/uxkit/uxscrollview/)
 - [`UXSegmentedControl`](/compiler/api/uxkit/uxsegmentedcontrol/)
 - [`UXSlider`](/compiler/api/uxkit/uxslider/)

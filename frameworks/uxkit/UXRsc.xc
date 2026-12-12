@@ -25,6 +25,7 @@
 #import "UXComboBox.xc"
 #import "UXTextView.xc"
 #import "UXDatePicker.xc"
+#import "UXRuleEditor.xc"
 #import "UXBreadcrumb.xc"
 #import "UXTableView.xc"
 #import "UXScrollView.xc"
@@ -260,6 +261,10 @@ class UXRsc
         if (UXRscDoc.seq(cls, (u8*)"UXDatePicker"))
             {
             return (Object*)new UXDatePicker();
+            }
+        if (UXRscDoc.seq(cls, (u8*)"UXRuleEditor"))
+            {
+            return (Object*)new UXRuleEditor(); // the owner gives it its vocabulary in code
             }
         if (UXRscDoc.seq(cls, (u8*)"UXBreadcrumb"))
             {
