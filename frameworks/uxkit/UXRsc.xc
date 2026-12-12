@@ -21,6 +21,7 @@
 #import "UXStepper.xc"
 #import "UXProgressBar.xc"
 #import "UXStatusLine.xc"
+#import "UXFormatBar.xc"
 #import "UXDurationField.xc"
 #import "UXSegmentedControl.xc"
 #import "UXComboBox.xc"
@@ -248,6 +249,10 @@ class UXRsc
             {
             return (Object*)new UXStatusLine();
             }
+        if (UXRscDoc.seq(cls, (u8*)"UXFormatBar"))
+            {
+            return (Object*)new UXFormatBar();
+            }
         if (UXRscDoc.seq(cls, (u8*)"UXDurationField"))
             {
             return (Object*)new UXDurationField();
@@ -377,6 +382,17 @@ class UXRsc
             pr.setTotalUnitCount((i64)UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"total", (i32)100));
             pr.setCompletedUnitCount((i64)UXRsc.attrInt(doc, formId, logicalId, theme, (u8*)"completed", (i32)0));
             pb.setProgress(pr);
+            return;
+            }
+        // a format bar: the buttons the document names ("bold italic link", "all" by default)
+        UXFormatBar* fbar = (UXFormatBar* ?)(Object*)v;
+        if (fbar != (UXFormatBar*)0)
+            {
+            u8* names = doc.attrIn(formId, logicalId, theme, (u8*)"buttons");
+            if (names != (u8*)0)
+                {
+                fbar.setButtons(UXFormatBar.buttonsNamed(names));
+                }
             return;
             }
         // a status line: its message, and a bar when the document gives it a total (0: indeterminate)

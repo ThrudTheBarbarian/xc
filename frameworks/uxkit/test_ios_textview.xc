@@ -11,6 +11,20 @@
 #import "UXGeometry.xc"
 
 extern void ux_ios_test_textview_type(i32 handle, i32 node, u8* text);
+extern i32 ux_ios_test_textview_para(i32 handle, i32 node, i32 b, i32* first, i32* head, i32* strike, i32* under);
+extern void ux_ios_test_press_mods(i32 handle, i32 code, i32 mods);
+extern void ux_ios_test_textview_toggle(i32 handle, i32 node, i32 which);
+// Command-B and -U as a hardware key reaches the text view (pressesBegan), Italic as the edit menu (and an
+// iPad's Command-I) sends it
+void iosKey(i32 handle, i32 node, i32 key, i32 shift)
+    {
+    if (key == (i32)105)
+        {
+        ux_ios_test_textview_toggle(handle, node, (i32)1);
+        return;
+        }
+    ux_ios_test_press_mods(handle, key == (i32)98 ? (i32)$05 : (i32)$18, (i32)4);
+    }
 extern i32 ux_ios_test_textview_placeholder(i32 handle, i32 node, u8* out, i32 cap);
 extern i32 ux_ios_test_textview_undo(i32 handle, i32 node, i32 redo);
 extern void ux_ios_set_entry(pointer fn);
@@ -199,7 +213,49 @@ void nativeChecks(void)
     tv.setText(String.withCString((u8*)""));
     ck(ux_ios_test_textview_placeholder(win.handle, (i32)tv.index, &ph[0], (i32)64) == (i32)1, "emptied by the app, it shows again");
 
-    Stdio.printf(gFails == (i32)0 ? "PASS: UXTextView on iOS\n" : "FAIL: %d check(s)\n", gFails);
+    // ---- formatting: quotes, lists, strikethrough and links in the native view ----
+    tv.setHTMLText((u8*)"<blockquote><div>said</div></blockquote><ul><li>item</li></ul><div><s>gone</s> <a href=\"https://e.example\">site</a></div>");
+    i32 pa = (i32)0;
+    i32 pb = (i32)0;
+    i32 sk = (i32)0;
+    i32 ul = (i32)0;
+    ux_ios_test_textview_para(win.handle, (i32)tv.index, (i32)1, &pa, &pb, &sk, &ul);
+    Stdio.printf("    (quoted: %d %d)\n", pa, pb);
+    ck(pa == (i32)24 && pb == (i32)24, "native: a quoted paragraph indented one level");
+    ux_ios_test_textview_para(win.handle, (i32)tv.index, (i32)6, &pa, &pb, &sk, &ul);
+    Stdio.printf("    (item: %d %d)\n", pa, pb);
+    ck(pa == (i32)0 && pb == (i32)18, "...a list item's later lines hang past its marker");
+    i32 gone = (i32)5 + (i32)9; // "said\n" then the item's bullet, space and "item\n" (4 + 5 bytes)
+    ux_ios_test_textview_para(win.handle, (i32)tv.index, gone, &pa, &pb, &sk, &ul);
+    ck(sk == (i32)1, "...strikethrough");
+    ux_ios_test_textview_para(win.handle, (i32)tv.index, gone + (i32)5, &pa, &pb, &sk, &ul);
+    ck(ul == (i32)1 && sk == (i32)0, "...a link shown underlined");
+    tv.setSelectedRange(Range.make(tv.length(), (i32)0));
+    ux_ios_test_textview_type(win.handle, (i32)tv.index, (u8*)"!");
+    String* fh = tv.htmlText();
+    Stdio.printf("    (html after typing: %s)\n", fh.cString());
+    ck(fh.contains(String.withCString((u8*)"<blockquote type=\"cite\">")) && fh.contains(String.withCString((u8*)"<ul>\n<li>item</li>")) &&
+       fh.contains(String.withCString((u8*)"<s>gone</s>")) && fh.contains(String.withCString((u8*)"<a href=\"https://e.example\">site</a>!")),
+       "after typing natively: the quote, the item, the strikethrough and the link all still there");
+    tv.setText(String.withCString((u8*)"one\ntwo"));
+    tv.setSelectedRange(Range.make((i32)0, (i32)7));
+    tv.toggleList((i32)UX_LIST_NUMBER);
+    ck(tv.text().equals(String.withCString((u8*)"1. one\n2. two")), "native: a numbered list by command");
+    tv.setSelectedRange(Range.make((i32)0, (i32)0));
+    tv.increaseQuoteLevel();
+    ux_ios_test_textview_para(win.handle, (i32)tv.index, (i32)0, &pa, &pb, &sk, &ul);
+    Stdio.printf("    (quoted item: %d %d)\n", pa, pb);
+    ck(pa == (i32)24 && pb == (i32)42, "...the first item quoted: indented, its later lines hanging past the marker");
+    tv.focus(); // the key goes to the text view with the keyboard
+    tv.setSelectedRange(Range.make((i32)3, (i32)3));
+    iosKey(win.handle, (i32)tv.index, (i32)98, (i32)0);
+    ck(boldAt(tv, (i32)3) && !boldAt(tv, (i32)0), "Command-B in the UITextView: the selection bold");
+    iosKey(win.handle, (i32)tv.index, (i32)105, (i32)0);
+    iosKey(win.handle, (i32)tv.index, (i32)117, (i32)0);
+    UXTextStyle* ks = UXTextStyle.at(tv.attributedText(), (i32)3);
+    ck(ks.italic && ks.underline, "...Italic from the edit menu, and Command-U");
+
+        Stdio.printf(gFails == (i32)0 ? "PASS: UXTextView on iOS\n" : "FAIL: %d check(s)\n", gFails);
     ux_ios_test_call_later((pointer)&finish, (i32)300);
     }
 

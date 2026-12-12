@@ -58,7 +58,7 @@ for (u32 k = 0; k < as.runCount(); k = k + 1)
 
 ## Topics
 
-[setAttributedText](#setattributedtext) · [setText](#settext) · [attributedText](#attributedtext) · [text](#text) · [htmlText](#htmltext--sethtmltext) · [setHTMLText](#htmltext--sethtmltext) · [length](#length) · [selectedRange](#selectedrange) · [setSelectedRange](#setselectedrange) · [focus](#focus) · [insertText](#inserttext) · [toggleBold](#togglebold--toggleitalic--toggleunderline) · [toggleItalic](#togglebold--toggleitalic--toggleunderline) · [toggleUnderline](#togglebold--toggleitalic--toggleunderline) · [setColor](#setcolor) · [setFontSize](#setfontsize) · [setAlignment](#setalignment) · [selectionStyle](#selectionstyle) · [setBackgroundColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setInk](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setCaretColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setSelectionColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setDefaultFontSize](#setdefaultfontsize) · [setMonospace](#setmonospace) · [setPlaceholder](#setplaceholder) · [showsPlaceholder](#showsplaceholder) · [wordCount](#wordcount--charactercount) · [characterCount](#wordcount--charactercount) · [setCountLabel](#setcountlabel) · [undo](#undo--redo) · [redo](#undo--redo) · [canUndo](#canundo--canredo) · [canRedo](#canundo--canredo) · [delegate](#delegate)
+[setAttributedText](#setattributedtext) · [setText](#settext) · [attributedText](#attributedtext) · [text](#text) · [htmlText](#htmltext--sethtmltext) · [setHTMLText](#htmltext--sethtmltext) · [length](#length) · [selectedRange](#selectedrange) · [setSelectedRange](#setselectedrange) · [focus](#focus) · [insertText](#inserttext) · [toggleBold](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleItalic](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleUnderline](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleStrikethrough](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [setLink](#setlink) · [linkAt](#linkat--selectionlink--linkrange) · [selectionLink](#linkat--selectionlink--linkrange) · [linkRange](#linkat--selectionlink--linkrange) · [quoteLevel](#quotelevel--setquotelevel) · [setQuoteLevel](#quotelevel--setquotelevel) · [increaseQuoteLevel](#increasequotelevel--decreasequotelevel) · [decreaseQuoteLevel](#increasequotelevel--decreasequotelevel) · [listKind](#listkind) · [toggleList](#togglelist) · [setColor](#setcolor) · [setFontSize](#setfontsize) · [setAlignment](#setalignment) · [selectionStyle](#selectionstyle) · [setBackgroundColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setInk](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setCaretColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setSelectionColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setDefaultFontSize](#setdefaultfontsize) · [setMonospace](#setmonospace) · [setPlaceholder](#setplaceholder) · [showsPlaceholder](#showsplaceholder) · [wordCount](#wordcount--charactercount) · [characterCount](#wordcount--charactercount) · [setCountLabel](#setcountlabel) · [undo](#undo--redo) · [redo](#undo--redo) · [canUndo](#canundo--canredo) · [canRedo](#canundo--canredo) · [delegate](#delegate)
 
 ### setAttributedText
 
@@ -147,16 +147,94 @@ void insertText(String* text)
 Replaces the selection with `text`, in the style typing has there, and puts the
 caret after it. This is an edit, so it can be undone.
 
-### toggleBold / toggleItalic / toggleUnderline
+### toggleBold / toggleItalic / toggleUnderline / toggleStrikethrough
 
 ```c
 void toggleBold(void)
 void toggleItalic(void)
 void toggleUnderline(void)
+void toggleStrikethrough(void)
 ```
 
 Turns the style on over the selection, or off if all of the selection has it.
 With an empty selection, changes the style of what is typed next.
+Command-B, -I and -U (Control-B, -I and -U off Apple's platforms) do the first
+three in the view itself, on every backend.
+
+### setLink
+
+```c
+void setLink(String* url)
+```
+
+Makes the selection a link to `url`; `nil` takes the link off. With nothing
+selected, the link around the caret takes the new address (or comes off); with
+no link there, `url` is inserted at the caret as its own text, linked. A link
+shows underlined in the link colour unless it has a colour of its own, and is
+written to HTML as `<a href>`. The address is the view's: it stays with the text
+when the user edits around it in the native view.
+
+### linkAt / selectionLink / linkRange
+
+```c
+String* linkAt(i32 i)
+String* selectionLink(void)
+Range* linkRange(i32 i)
+```
+
+The address of the link at byte `i`; at the selection (with an empty
+selection, the link the caret is in or just after); and the bytes the link at
+`i` covers. `nil` where there is none.
+
+### quoteLevel / setQuoteLevel
+
+```c
+i32 quoteLevel(void)
+void setQuoteLevel(i32 depth)
+```
+
+The block-quote depth of the selection's first paragraph, and the depth of every
+paragraph the selection touches, `0` (not quoted) to `UX_QUOTE_MAX` (7). A
+native view shows each level as an indent (a view UXKit draws itself, as on
+GEM, shows quoted text in a quote colour); HTML nests that many
+`<blockquote type="cite">`s, as mail does.
+
+### increaseQuoteLevel / decreaseQuoteLevel
+
+```c
+void increaseQuoteLevel(void)
+void decreaseQuoteLevel(void)
+```
+
+One level deeper, or one back out: a mail client's Quote Level commands.
+
+### listKind
+
+```c
+i32 listKind(void)
+```
+
+`UX_LIST_BULLET` or `UX_LIST_NUMBER` when the selection's first paragraph is a
+list item, else `UX_LIST_NONE`.
+
+### toggleList
+
+```c
+void toggleList(i32 kind)
+```
+
+Makes every paragraph the selection touches an item of a bulleted
+(`UX_LIST_BULLET`) or numbered (`UX_LIST_NUMBER`) list; if all of them already
+are, they stop being items. One undoable edit.
+
+An item's marker (`•` and a space, or the number, a full stop and a space) is
+the first text of its paragraph, so it shows the same on every backend and is
+selected and copied with the text; an item's later lines hang past it. The view
+keeps the markers right as the user types: Return in an item starts the next
+item, Return in an empty item ends the list there, deleting a marker makes its
+paragraph plain again, and numbered items count up from 1 in each run of them.
+HTML has the items as `<ul>` and `<ol>` with `<li>`s, the markers left to the
+list, and reading HTML puts them back.
 
 ### setColor
 
@@ -190,7 +268,9 @@ UXTextStyle* selectionStyle(void)
 ```
 
 The style of the selection's first byte, or of what is typed next when the
-selection is empty. A toolbar reads it to show which styles are on.
+selection is empty: bold, italic, underline, `strike`, the colour and size, and
+the paragraph's `alignment`, `quote` and `list`. A toolbar reads it to show which
+styles are on; [`UXFormatBar`](/compiler/api/uxkit/uxformatbar/) is one.
 
 ### setBackgroundColor / setInk / setCaretColor / setSelectionColor
 

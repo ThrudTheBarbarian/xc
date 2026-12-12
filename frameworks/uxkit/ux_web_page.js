@@ -640,21 +640,29 @@
   // THE TEXT VIEW (UXTextView): a contenteditable <div> over the view's rect, there while the view
   // is, so the browser does the editing -- typing, the caret, selection, IME, the clipboard, emoji, a
   // phone's keyboard.  Its content is rendered from UTF-8 text and style runs (five ints each: byte
-  // start, byte length, flags, colour, size; flags 1 bold, 2 italic, 4 underline, 8 monospace, the
-  // paragraph's alignment in bits 4-5) as one <div> per paragraph of <span>s, and read back the
-  // same way.  The worker asks for the content, the selection and edits with xccRequest
+  // start, byte length, flags, colour, size; flags 1 bold, 2 italic, 4 underline, 8 monospace, 64
+  // strikethrough, and the paragraph's alignment in bits 4-5, its quote level in bits 8-10 and 2048 a
+  // list item) as one <div> per paragraph of <span>s, and read back the same way.  A quote level is
+  // an indent of its <div>; a list item's later lines hang past its marker (a negative text-indent).  The worker asks for the content, the selection and edits with xccRequest
   // ('uxTv'), which is answered here at once.  The user's edits go to the worker through the ring:
   // type 17 (id) the content changed, 18 (id) the selection moved, 19 (id, 0 undo / 1 redo) an
   // undo key.  Undo is the worker's: the browser's own stops working once content is set from code.
   const tvs = new Map(); // id -> { el, typing }
   const tvAligns = ['left', 'right', 'center', 'justify'];
+  const TV_PARA = (7 << 8) | 2048; // a paragraph's quote level and list bit
+  const tvParaStyle = (d, pf) => {
+    const q = (pf >> 8) & 7, list = (pf & 2048) !== 0;
+    d.style.marginLeft = (q * 24 + (list ? 18 : 0)) + 'px';
+    d.style.textIndent = list ? '-18px' : '0px';
+    d.dataset.p = pf;
+  };
   const tvSpan = (text, f, c, z) => {
     const sp = document.createElement('span');
     sp.dataset.f = f; sp.dataset.c = c; sp.dataset.s = z;
     let css = '';
     if (f & 1) css += 'font-weight:bold;';
     if (f & 2) css += 'font-style:italic;';
-    if (f & 4) css += 'text-decoration:underline;';
+    if (f & (4 | 64)) css += 'text-decoration:' + ((f & 4) ? 'underline ' : '') + ((f & 64) ? 'line-through' : '') + ';';
     if (f & 8) css += 'font-family:ui-monospace,Menlo,Consolas,monospace;';
     if (c & 0x1000000) css += 'color:#' + (c & 0xffffff).toString(16).padStart(6, '0') + ';';
     if (z > 0) css += 'font-size:' + z + 'px;';
@@ -694,13 +702,18 @@
     // paragraphs of [text, f, c, z] pieces
     const paras = [[]];
     let aligns = [0];
+    let pfs = [0];
     const take = (piece, f, c, z) => {
       const parts = piece.split('\n');
       parts.forEach((pt, k) => {
-        if (k > 0) { paras.push([]); aligns.push(0); }
+        if (k > 0) { paras.push([]); aligns.push(0); pfs.push(0); }
         if (pt.length) paras[paras.length - 1].push([pt, f, c, z]);
-        // a run's alignment is its paragraphs': each it has text in, and each whose newline it has
-        if ((f >> 4) && (pt.length || k < parts.length - 1)) aligns[aligns.length - 1] = (f >> 4) & 3;
+        // a run's alignment, quote level and list bit are its paragraphs': each it has text in, and
+        // each whose newline it has
+        if (pt.length || k < parts.length - 1) {
+          if ((f >> 4) & 3) aligns[aligns.length - 1] = (f >> 4) & 3;
+          if (f & TV_PARA) pfs[pfs.length - 1] = f & TV_PARA;
+        }
       });
     };
     const bytes = enc.encode(text);
@@ -717,6 +730,7 @@
       const d = document.createElement('div');
       d.style.textAlign = tvAligns[aligns[k]];
       d.dataset.a = aligns[k];
+      tvParaStyle(d, pfs[k]);
       for (const [pt, f, c, z] of ps) d.appendChild(tvSpan(pt, f, c, z));
       if (!ps.length) d.appendChild(document.createElement('br'));
       el.appendChild(d);
@@ -729,17 +743,19 @@
     const para = (block) => {
       const a = block ? (block.dataset.a !== undefined ? +block.dataset.a
                          : Math.max(0, tvAligns.indexOf(getComputedStyle(block).textAlign))) : 0;
-      cur = { align: a, nodes: [], block };
+      const pf = block && block.dataset.p !== undefined ? +block.dataset.p & TV_PARA : 0;
+      cur = { align: a, pf, nodes: [], block };
       paras.push(cur);
     };
     const styleOf = (n) => {
       let f = 0, c = 0, z = 0;
       for (let e = n.parentElement; e && e !== el; e = e.parentElement) {
-        if (e.dataset && e.dataset.f !== undefined) { f |= +e.dataset.f & 15; if (!c) c = +e.dataset.c; if (!z) z = +e.dataset.s; }
+        if (e.dataset && e.dataset.f !== undefined) { f |= +e.dataset.f & (15 | 64); if (!c) c = +e.dataset.c; if (!z) z = +e.dataset.s; }
         const tag = e.tagName;
         if (tag === 'B' || tag === 'STRONG') f |= 1;
         if (tag === 'I' || tag === 'EM') f |= 2;
         if (tag === 'U') f |= 4;
+        if (tag === 'S' || tag === 'STRIKE' || tag === 'DEL') f |= 64;
       }
       return [f, c, z];
     };
@@ -773,14 +789,14 @@
     let bytes = 0;
     paras.forEach((p, k) => {
       if (k > 0) {
-        // the newline takes the previous paragraph's alignment
-        runs.push(bytes, 1, (paras[k - 1].align & 3) << 4, 0, 0);
+        // the newline takes the previous paragraph's alignment, quote level and list bit
+        runs.push(bytes, 1, ((paras[k - 1].align & 3) << 4) | paras[k - 1].pf, 0, 0);
         text += '\n'; bytes += 1;
       }
       for (const x of p.nodes) {
         if (!x.text.length) continue;
         const n = u8len(x.text);
-        const f = (x.text === '\n' ? 0 : x.f) | ((p.align & 3) << 4);
+        const f = (x.text === '\n' ? 0 : x.f) | ((p.align & 3) << 4) | p.pf;
         const last = runs.length - 5;
         if (last >= 0 && runs[last] + runs[last + 1] === bytes && runs[last + 2] === f &&
             runs[last + 3] === x.c && runs[last + 4] === x.z) runs[last + 1] += n;
@@ -980,6 +996,12 @@
       // document's next (previous) part
       if (t.edges && e.key === 'Tab' && e.ctrlKey && !e.altKey && !e.metaKey && !t.composing) {
         e.preventDefault(); e.stopPropagation(); tvPush(30, q.id, e.shiftKey ? 16 : 15); return;
+      }
+      // Command-B, -I, -U (Control off Apple's platforms): the toolkit toggles the style, in every text
+      // view (not only a document's, which take the caret's edges)
+      if (mod && !e.altKey && !e.shiftKey && !t.composing && /^[biuBIU]$/.test(e.key)) {
+        const k = e.key.toLowerCase();
+        e.preventDefault(); e.stopPropagation(); tvPush(30, q.id, k === 'b' ? 17 : k === 'i' ? 18 : 19); return;
       }
       // Shift with an arrow at the edge: the selection goes on into the next block
       if (t.edges && !mod && !e.altKey && e.shiftKey && !t.composing) {

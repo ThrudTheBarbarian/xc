@@ -1452,8 +1452,12 @@ class W32TextView : Object
         u8 cf[116];
         self.zero(&cf[0], (i32)116);
         ((u32*)&cf[0])[0] = (u32)116;
-        ((u32*)&cf[0])[1] = (u32)CFM_BOLD | (u32)CFM_ITALIC | (u32)CFM_UNDERLINE | (u32)CFM_COLOR | (u32)CFM_SIZE | (u32)CFM_FACE;
+        ((u32*)&cf[0])[1] = (u32)CFM_BOLD | (u32)CFM_ITALIC | (u32)CFM_UNDERLINE | (u32)CFM_STRIKEOUT | (u32)CFM_COLOR | (u32)CFM_SIZE | (u32)CFM_FACE;
         u32 fx = (u32)(flags & (i32)7); // CFE_BOLD 1, CFE_ITALIC 2, CFE_UNDERLINE 4: the same bits
+        if ((flags & (i32)64) != (i32)0)
+            {
+            fx = fx | (u32)CFE_STRIKEOUT;
+            }
         i32 shown = (colour & (i32)$1000000) != (i32)0 ? colour : lookInk;
         if ((shown & (i32)$1000000) != (i32)0)
             {
@@ -1494,6 +1498,34 @@ class W32TextView : Object
         ((u16*)&pf[24])[0] = (u16)(al == (i32)1 ? (i32)2 : (al == (i32)2 ? (i32)3 : (al == (i32)3 ? (i32)4 : (i32)1)));
         SendMessageA(hwnd, (u32)EM_SETPARAFORMAT, (pointer)0, (pointer)&pf[0]);
         }
+    // A paragraph's quote level (bits 8-10 of a run's flags) and list bit (2048): an indent of 24 pixels a
+    // level, and a list item's later lines hanging 18 past its marker (a pixel is 15 twips at 96 dpi).
+    void setParagraph(i32 flags)
+        {
+        i32 q = (flags >> (i32)8) & (i32)7;
+        bool list = (flags & (i32)2048) != (i32)0;
+        u8 pf[188];
+        self.zero(&pf[0], (i32)188);
+        ((u32*)&pf[0])[0] = (u32)188;
+        ((u32*)&pf[0])[1] = (u32)PFM_STARTINDENT | (u32)PFM_OFFSET;
+        ((i32*)&pf[0])[3] = q * (i32)24 * (i32)15; // dxStartIndent
+        ((i32*)&pf[0])[5] = list ? (i32)18 * (i32)15 : (i32)0; // dxOffset: the later lines' extra indent
+        SendMessageA(hwnd, (u32)EM_SETPARAFORMAT, (pointer)0, (pointer)&pf[0]);
+        }
+    // ...and read back, as those run flags.
+    i32 paragraphAt(i32 a)
+        {
+        self.select(a, a);
+        u8 pf[188];
+        self.zero(&pf[0], (i32)188);
+        ((u32*)&pf[0])[0] = (u32)188;
+        SendMessageA(hwnd, (u32)EM_GETPARAFORMAT, (pointer)0, (pointer)&pf[0]);
+        i32 start = ((i32*)&pf[0])[3];
+        i32 off = ((i32*)&pf[0])[5];
+        i32 q = (start + (i32)180) / ((i32)24 * (i32)15);
+        q = q < (i32)0 ? (i32)0 : (q > (i32)7 ? (i32)7 : q);
+        return (q << (i32)8) | (off > (i32)0 ? (i32)2048 : (i32)0);
+        }
     // the style of [a, b): flags, colour and size, and whether it is the same all through
     bool formatOf(i32 a, i32 b, i32* flags, i32* colour, i32* size)
         {
@@ -1503,9 +1535,13 @@ class W32TextView : Object
         ((u32*)&cf[0])[0] = (u32)116;
         SendMessageA(hwnd, (u32)EM_GETCHARFORMAT, (pointer)SCF_SELECTION, (pointer)&cf[0]);
         u32 mask = ((u32*)&cf[0])[1]; // a bit is clear where the range is mixed
-        u32 need = (u32)CFM_BOLD | (u32)CFM_ITALIC | (u32)CFM_UNDERLINE | (u32)CFM_COLOR | (u32)CFM_SIZE | (u32)CFM_FACE;
+        u32 need = (u32)CFM_BOLD | (u32)CFM_ITALIC | (u32)CFM_UNDERLINE | (u32)CFM_STRIKEOUT | (u32)CFM_COLOR | (u32)CFM_SIZE | (u32)CFM_FACE;
         u32 fx = ((u32*)&cf[0])[2];
         i32 f = (i32)(fx & (u32)7);
+        if ((fx & (u32)CFE_STRIKEOUT) != (u32)0)
+            {
+            f = f | (i32)64;
+            }
         u16* face = (u16*)&cf[26];
         if (face[0] == (u16)'C' && face[1] == (u16)'o' && face[2] == (u16)'n' && face[3] == (u16)'s' && !lookMono)
             {
@@ -1577,6 +1613,7 @@ class W32TextView : Object
                 {
                 self.setAlignment(al);
                 }
+            self.setParagraph(runs[o + (i32)2]); // its indent, 0 when it has none
             }
         }
 
@@ -1791,6 +1828,7 @@ class W32TextView : Object
                 pe = pe + (i32)1;
                 }
             i32 al = self.alignmentAt(ps);
+            i32 para = self.paragraphAt(ps);
             i32 i = ps;
             while (i < pe)
                 {
@@ -1828,7 +1866,7 @@ class W32TextView : Object
                         }
                     }
                 self.formatOf(i, i + (i32)1, &f, &c, &z);
-                f = f | (al << (i32)4);
+                f = f | (al << (i32)4) | para;
                 i32 b0 = W32TextView.u8At(w, n, i);
                 i32 b1 = W32TextView.u8At(w, n, lo);
                 if (count > (i32)0 && f == pf && c == pc && z == pz)
@@ -8213,6 +8251,17 @@ class UXWin32Driver : Object<UXViewDriver>
                 if (msg.message == (u32)WM_KEYDOWN && ktv.tv != (UXTextView*)0 && vk == (u32)$09 &&
                     (i32)GetKeyState((i32)$11) < (i32)0 && (i32)GetKeyState((i32)$12) >= (i32)0 &&
                     ktv.tv.nativeEdge((i32)GetKeyState((i32)$10) < (i32)0 ? (i32)16 : (i32)15))
+                    {
+                    if (gApp != (UXApplication*)0)
+                        {
+                        gApp.displayIfNeeded();
+                        }
+                    return;
+                    }
+                // Control-B, -I, -U: the toolkit toggles the style over the selection
+                if (msg.message == (u32)WM_KEYDOWN && ktv.tv != (UXTextView*)0 && (vk == (u32)$42 || vk == (u32)$49 || vk == (u32)$55) &&
+                    (i32)GetKeyState((i32)$11) < (i32)0 && (i32)GetKeyState((i32)$10) >= (i32)0 && (i32)GetKeyState((i32)$12) >= (i32)0 &&
+                    ktv.tv.nativeEdge(vk == (u32)$42 ? (i32)17 : (vk == (u32)$49 ? (i32)18 : (i32)19)))
                     {
                     if (gApp != (UXApplication*)0)
                         {

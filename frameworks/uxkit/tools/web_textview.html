@@ -71,6 +71,23 @@
     'undone-typing': () => setTimeout(() => {
       const el = ed();
       want(el.textContent === 'hello world', 'after the second undo the editor has ' + JSON.stringify(el.textContent));
+      el.focus();
+      caretAt(firstText(el), 1); // the app goes on to formatting when the caret moves
+      document.dispatchEvent(new Event('selectionchange'));
+    }, 50),
+    // formatting: a quoted paragraph indented, a list item hanging past its marker, strikethrough; then
+    // Command-B (Control-B off a Mac) on the selection the app made
+    fmt: () => setTimeout(() => {
+      const el = ed();
+      const divs = [...el.children];
+      want(divs.length === 3, 'formatted: ' + divs.length + ' paragraphs, not 3: ' + el.innerHTML);
+      want(divs[0] && getComputedStyle(divs[0]).marginLeft === '24px', 'the quoted paragraph is not indented: ' + (divs[0] && divs[0].outerHTML));
+      want(divs[1] && getComputedStyle(divs[1]).marginLeft === '18px' && getComputedStyle(divs[1]).textIndent === '-18px',
+           'the list item does not hang past its marker: ' + (divs[1] && divs[1].outerHTML));
+      const g = spanOf(el, 'gone');
+      want(g && getComputedStyle(g).textDecorationLine.includes('line-through'), '"gone" is not struck through: ' + el.innerHTML);
+      const mac = /Mac/.test(navigator.platform);
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
     }, 50),
   };
   globalThis.xccOut = (s) => {

@@ -8,6 +8,9 @@
 #import "UXWindow.xc"
 #import "UXView.xc"
 #import "UXTextView.xc"
+#import "UXRsc.xc"
+#import "UXRscJson.xc"
+#import "UXRscWrite.xc"
 #import "UXGeometry.xc"
 
 // the RichEdit's typing: each character as the WM_CHAR a key press makes (ASCII here)
@@ -41,6 +44,101 @@ i32 w32Key(i32 handle, i32 node, i32 key, i32 shift)
     return (i32)0;
     }
 
+UXWin32Driver* gDrv;
+UXWindow* gWinT;
+void realKey(pointer hwnd, u32 vk)
+    {
+    PostMessageA(hwnd, (u32)WM_KEYDOWN, (pointer)(i64)vk, (pointer)0);
+    PostMessageA(hwnd, (u32)$0101, (pointer)(i64)vk, (pointer)0);
+    MSG pm;
+    for (i32 k = (i32)0; k < (i32)200 && PeekMessageA((pointer)&pm, (pointer)0, (u32)0, (u32)0, (u32)0) != (i32)0; k = k + (i32)1) // until the queue is empty
+        {
+        UXEvent* e = new UXEvent();
+        gDrv.nextEvent((i32)0, e); // a message is waiting: GetMessage returns it at once (MsgWait would not wake for one already peeked)
+        if (e.kind == (u8)UXEventKeyDown)
+            {
+            gWinT.dispatchKey(e);
+            }
+        }
+    }
+i32 GetKeyboardState(pointer state);
+i32 SetKeyboardState(pointer state);
+// a real key with Control (and Shift) held: the thread's key state set, as a real press of them sets it
+// (the driver reads it with GetKeyState), the key posted, then the state put back
+void ctrlKey(pointer hwnd, u32 vk, bool shift)
+    {
+    u8 ks[256];
+    u8 was[256];
+    GetKeyboardState((pointer)&ks[0]);
+    for (i32 i = (i32)0; i < (i32)256; i = i + (i32)1)
+        {
+        was[i] = ks[i];
+        }
+    ks[$11] = (u8)$80; // VK_CONTROL
+    if (shift)
+        {
+        ks[$10] = (u8)$80; // VK_SHIFT
+        }
+    SetKeyboardState((pointer)&ks[0]);
+    realKey(hwnd, vk);
+    SetKeyboardState((pointer)&was[0]);
+    }
+// the native paragraph and character format at byte b: the paragraph's start indent and its later
+// lines' extra indent (pixels), and whether the character is struck through and underlined
+i32 w32Para(i32 handle, i32 node, i32 b, i32* start, i32* hang, i32* strike, i32* under)
+    {
+    W32TextView* r = W32TextView.at(handle, node);
+    if (r == (W32TextView*)0)
+        {
+        return (i32)0;
+        }
+    String* t = r.tv.text();
+    i32 i = W32TextView.u16At(t.cString(), (i32)t.byteLength(), b);
+    i32 pf = r.paragraphAt(i);
+    start[0] = ((pf >> (i32)8) & (i32)7) * (i32)24;
+    hang[0] = (pf & (i32)2048) != (i32)0 ? (i32)18 : (i32)0;
+    i32 f = (i32)0;
+    i32 c = (i32)0;
+    i32 z = (i32)0;
+    r.formatOf(i, i + (i32)1, &f, &c, &z);
+    strike[0] = (f & (i32)64) != (i32)0 ? (i32)1 : (i32)0;
+    under[0] = (f & (i32)4) != (i32)0 ? (i32)1 : (i32)0;
+    return (i32)1;
+    }
+// Control with a letter (b, i, u) at the RichEdit, through the message loop
+i32 w32CtrlKey(i32 handle, i32 node, i32 key, i32 shift)
+    {
+    W32TextView* r = W32TextView.at(handle, node);
+    if (r == (W32TextView*)0)
+        {
+        return (i32)0;
+        }
+    ctrlKey(r.hwnd, (u32)(key - (i32)32), shift != (i32)0); // the letter's virtual key is its capital
+    return (i32)1;
+    }
+class FormOwner : Object<UXDesignable>
+    {
+    bool setOutlet(u8* name, Object* value)
+        {
+        return false;
+        }
+    bool wireAction(u8* name, UXControl* control)
+        {
+        return false;
+        }
+    }
+UXView* formNamed(UXRscInstance* ni, u8* name)
+    {
+    for (u32 i = (u32)0; i < ni.objs.count(); i = i + (u32)1)
+        {
+        UXRscObject* o = (UXRscObject* ?)ni.objs.get(i);
+        if (o.name != (u8*)0 && String.withCString(o.name).equals(String.withCString(name)))
+            {
+            return (UXView* ?)ni.views.get(i);
+            }
+        }
+    return (UXView*)0;
+    }
 i32 gFails = 0;
 void ck(bool ok, u8* what)
     {
@@ -131,6 +229,8 @@ void main(void)
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
     win.open((u8*)"Text", UXGeom.make((i16)60, (i16)60, (i16)400, (i16)300), content);
+    gDrv = d;
+    gWinT = win;
     app.addWindow(win);
     content.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)380, (i16)280));
     win.tree.finalise();
@@ -259,6 +359,75 @@ void main(void)
         }
     ck(pr != (W32TextView*)0 && pr.phPaints == painted1 && !tv.showsPlaceholder(), "typing: it is no longer painted");
     ck(tv.wordCount() == (i32)4 && streq(count.title, (u8*)"4 words"), "4 words, and the count label follows the typing");
+
+    // ---- formatting: quotes, lists, strikethrough and links in the native view ----
+    tv.setHTMLText((u8*)"<blockquote><div>said</div></blockquote><ul><li>item</li></ul><div><s>gone</s> <a href=\"https://e.example\">site</a></div>");
+    i32 pa = (i32)0;
+    i32 pb = (i32)0;
+    i32 sk = (i32)0;
+    i32 ul = (i32)0;
+    w32Para(win.handle, (i32)tv.index, (i32)1, &pa, &pb, &sk, &ul);
+    Stdio.printf("    (quoted: %d %d)\n", pa, pb);
+    ck(pa == (i32)24 && pb == (i32)0, "native: a quoted paragraph indented one level");
+    w32Para(win.handle, (i32)tv.index, (i32)6, &pa, &pb, &sk, &ul);
+    Stdio.printf("    (item: %d %d)\n", pa, pb);
+    ck(pa == (i32)0 && pb == (i32)18, "...a list item's later lines hang past its marker");
+    i32 gone = (i32)5 + (i32)9; // "said\n" then the item's bullet, space and "item\n" (4 + 5 bytes)
+    w32Para(win.handle, (i32)tv.index, gone, &pa, &pb, &sk, &ul);
+    ck(sk == (i32)1, "...strikethrough");
+    w32Para(win.handle, (i32)tv.index, gone + (i32)5, &pa, &pb, &sk, &ul);
+    ck(ul == (i32)1 && sk == (i32)0, "...a link shown underlined");
+    tv.setSelectedRange(Range.make(tv.length(), (i32)0));
+    w32Type(win.handle, (i32)tv.index, (u8*)"!");
+    String* fh = tv.htmlText();
+    Stdio.printf("    (html after typing: %s)\n", fh.cString());
+    ck(fh.contains(String.withCString((u8*)"<blockquote type=\"cite\">")) && fh.contains(String.withCString((u8*)"<ul>\n<li>item</li>")) &&
+       fh.contains(String.withCString((u8*)"<s>gone</s>")) && fh.contains(String.withCString((u8*)"<a href=\"https://e.example\">site</a>!")),
+       "after typing natively: the quote, the item, the strikethrough and the link all still there");
+    tv.setText(String.withCString((u8*)"one\ntwo"));
+    tv.setSelectedRange(Range.make((i32)0, (i32)7));
+    tv.toggleList((i32)UX_LIST_NUMBER);
+    ck(tv.text().equals(String.withCString((u8*)"1. one\n2. two")), "native: a numbered list by command");
+    tv.setSelectedRange(Range.make((i32)0, (i32)0));
+    tv.increaseQuoteLevel();
+    w32Para(win.handle, (i32)tv.index, (i32)0, &pa, &pb, &sk, &ul);
+    Stdio.printf("    (quoted item: %d %d)\n", pa, pb);
+    ck(pa == (i32)24 && pb == (i32)18, "...the first item quoted: indented, its later lines hanging past the marker");
+    tv.setSelectedRange(Range.make((i32)3, (i32)3));
+    w32CtrlKey(win.handle, (i32)tv.index, (i32)98, (i32)0);
+    ck(boldAt(tv, (i32)3) && !boldAt(tv, (i32)0), "Control-B in the native view: the selection bold");
+    w32CtrlKey(win.handle, (i32)tv.index, (i32)105, (i32)0);
+    w32CtrlKey(win.handle, (i32)tv.index, (i32)117, (i32)0);
+    UXTextStyle* ks = UXTextStyle.at(tv.attributedText(), (i32)3);
+    ck(ks.italic && ks.underline, "...Control-I and Control-U");
+
+    // ---- a format bar in a JSON form, bound to the form's text view ----
+    UXRscJson* jc = new UXRscJson();
+    ck(jc.compile(String.withCString("{ \"uxrsc\": 1, \"forms\": [ { \"form\": \"Compose\", \"owner\": \"FormOwner\", \"width\": 400, \"height\": 240,\n"
+        "  \"views\": [ { \"id\": \"bar\", \"class\": \"UXFormatBar\", \"buttons\": \"bold italic link\", \"top\": 0, \"left\": 0, \"width\": 120, \"height\": 26 },\n"
+        "              { \"id\": \"body\", \"class\": \"UXTextView\", \"top\": 30, \"left\": 0, \"right\": 0, \"bottom\": 0 } ],\n"
+        "  \"outlets\": { \"bar.target\": \"body\" } } ] }"), String.withCString("compose.rsc.json")),
+       "a JSON form with a format bar compiles, its outlet the bar's");
+    Data* jb = UXRscWriter.write(jc.doc);
+    UXView* content3 = new UXView();
+    UXWindow* win3 = new UXWindow();
+    win3.open((u8*)"Compose", UXGeom.make((i16)80, (i16)80, (i16)400, (i16)240), content3);
+    UXRscInstance* jni = UXRsc.loadDocAs(UXRscReader.read(jb.bytes(), (i32)jb.length()), (i32)0, (i32)UXR_V_DESKTOP, (i32)UXR_V_ORIENT_NONE,
+                                         (UXDesignable*)new FormOwner(), content3);
+    UXFormatBar* fbar = (UXFormatBar* ?)(Object*)formNamed(jni, (u8*)"bar");
+    UXTextView* body = (UXTextView* ?)(Object*)formNamed(jni, (u8*)"body");
+    ck(fbar != (UXFormatBar*)0 && body != (UXTextView*)0 && fbar.target == body, "...loaded: the bar's target is the form's text view");
+    ck(fbar != (UXFormatBar*)0 && fbar.buttonFor((i32)UX_FMT_CMD_LINK) != (UXFormatButton*)0 && fbar.buttonFor((i32)UX_FMT_CMD_UNDERLINE) == (UXFormatButton*)0,
+       "...with the buttons the form names");
+    if (fbar != (UXFormatBar*)0 && body != (UXTextView*)0)
+        {
+        win3.tree.finalise();
+        win3.displayAll();
+        body.setText(String.withCString((u8*)"make this bold"));
+        body.setSelectedRange(Range.make((i32)10, (i32)4));
+        fbar.perform((i32)UX_FMT_CMD_BOLD);
+        ck(boldAt(body, (i32)10) && fbar.isOn((i32)UX_FMT_CMD_BOLD), "...its Bold acts on the RichEdit, and shows it");
+        }
 
     if (gFails == (i32)0)
         {

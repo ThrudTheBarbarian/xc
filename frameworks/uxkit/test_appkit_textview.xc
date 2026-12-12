@@ -13,6 +13,7 @@ extern void ux_ak_test_textview_type(i32 handle, i32 node, u8* text);
 extern i32 ux_ak_test_textview_placeholder(i32 handle, i32 node, u8* out, i32 cap);
 extern void ux_ak_test_runloop();
 extern i32 ux_ak_test_textview_key(i32 handle, i32 node, i32 key, i32 shift);
+extern i32 ux_ak_test_textview_para(i32 handle, i32 node, i32 b, i32* first, i32* head, i32* strike, i32* under);
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -229,6 +230,47 @@ void main(void)
        "nil takes it away");
     ck(UXTextView.wordsIn((u8*)" one\ttwo\nthree  ") == (i32)3 && UXTextView.charactersIn((u8*)"caf\u00e9") == (i32)4,
        "words split at spaces, tabs and line breaks; a UTF-8 sequence is one character");
+
+    // ---- formatting: quotes, lists, strikethrough and links in the native view ----
+    tv.setHTMLText((u8*)"<blockquote><div>said</div></blockquote><ul><li>item</li></ul><div><s>gone</s> <a href=\"https://e.example\">site</a></div>");
+    i32 f1 = (i32)0;
+    i32 h1 = (i32)0;
+    i32 sk = (i32)0;
+    i32 ul = (i32)0;
+    ux_ak_test_textview_para(win.handle, (i32)tv.index, (i32)1, &f1, &h1, &sk, &ul);
+    ck(f1 == (i32)24 && h1 == (i32)24, "native: a quoted paragraph indented one level");
+    ux_ak_test_textview_para(win.handle, (i32)tv.index, (i32)6, &f1, &h1, &sk, &ul);
+    ck(f1 == (i32)0 && h1 == (i32)18, "...a list item's later lines hang past its marker");
+    i32 gone = (i32)5 + (i32)9; // "said\n" then the item's "\u2022 item\n" (4 + 5 bytes)
+    ux_ak_test_textview_para(win.handle, (i32)tv.index, gone, &f1, &h1, &sk, &ul);
+    ck(sk == (i32)1, "...strikethrough");
+    ux_ak_test_textview_para(win.handle, (i32)tv.index, gone + (i32)5, &f1, &h1, &sk, &ul);
+    ck(ul == (i32)1 && sk == (i32)0, "...a link shown underlined");
+    // the user types in the native view: the link, the quote and the list survive the read-back
+    ux_ak_test_textview_type(win.handle, (i32)tv.index, (u8*)"");
+    tv.setSelectedRange(Range.make(tv.length(), (i32)0));
+    ux_ak_test_textview_type(win.handle, (i32)tv.index, (u8*)"!");
+    String* h = tv.htmlText();
+    Stdio.printf("    (html after typing: %s)\n", h.cString());
+    ck(h.contains(String.withCString((u8*)"<blockquote type=\"cite\">")) && h.contains(String.withCString((u8*)"<ul>\n<li>item</li>")) &&
+       h.contains(String.withCString((u8*)"<s>gone</s>")) && h.contains(String.withCString((u8*)"<a href=\"https://e.example\">site</a>!")),
+       "after typing natively: the quote, the item, the strikethrough and the link all still there");
+    // quote level and a list by command, then Command-B through the native view's key path
+    tv.setText(String.withCString((u8*)"one\ntwo"));
+    tv.setSelectedRange(Range.make((i32)0, (i32)7));
+    tv.toggleList((i32)UX_LIST_NUMBER);
+    ck(tv.text().equals(String.withCString((u8*)"1. one\n2. two")), "native: a numbered list by command");
+    tv.setSelectedRange(Range.make((i32)0, (i32)0));
+    tv.increaseQuoteLevel();
+    ux_ak_test_textview_para(win.handle, (i32)tv.index, (i32)0, &f1, &h1, &sk, &ul);
+    ck(f1 == (i32)24 && h1 == (i32)(24 + 18), "...the first item quoted: indented, its later lines hanging past the marker");
+    tv.setSelectedRange(Range.make((i32)3, (i32)3));
+    ux_ak_test_textview_key(win.handle, (i32)tv.index, (i32)98, (i32)0); // Command-B
+    ck(boldAt(tv, (i32)3) && !boldAt(tv, (i32)0), "Command-B in the NSTextView: the selection bold");
+    ux_ak_test_textview_key(win.handle, (i32)tv.index, (i32)105, (i32)0);
+    ux_ak_test_textview_key(win.handle, (i32)tv.index, (i32)117, (i32)0);
+    UXTextStyle* ks = UXTextStyle.at(tv.attributedText(), (i32)3);
+    ck(ks.italic && ks.underline, "...Command-I and Command-U");
 
     if (gFails == (i32)0)
         {

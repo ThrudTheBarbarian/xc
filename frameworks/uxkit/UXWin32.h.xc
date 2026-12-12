@@ -517,6 +517,10 @@ i32 WideCharToMultiByte(u32 cp, u32 flags, pointer wc, i32 cch, pointer mb, i32 
 #define CFM_SIZE $80000000
 #define CFE_AUTOCOLOR $40000000
 #define PFM_ALIGNMENT $00000008
+#define PFM_STARTINDENT $00000001
+#define PFM_OFFSET $00000004
+#define CFM_STRIKEOUT $00000008
+#define CFE_STRIKEOUT $00000008
 #define ST_SELECTION 2
 #define CP_UTF16 1200
 #define BN_CLICKED 0

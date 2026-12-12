@@ -3997,7 +3997,7 @@ static ux_tv_edge_fn gTvEdge;
 void ux_and_textview_set_edge_hook(void *fn) { gTvEdge = (ux_tv_edge_fn)fn; }
 static jclass gTextEditCls;
 static jmethodID gTvInit, gTvSetAll, gTvReplace, gTvBytes, gTvRuns, gTvSel, gTvSetSel, gTvTyping, gTvType, gTvFocus;
-static jmethodID gTvReadOnly, gTvHeight, gTvEditable, gTvKey;
+static jmethodID gTvReadOnly, gTvHeight, gTvEditable, gTvKey, gTvPara;
 static jobject gTv[UXA_MAXW][UXA_MAXN];
 void ux_and_textview_set_hooks(void *changed, void *selected, void *undo) {
     gTvChanged = (ux_tv_fn)changed;
@@ -4029,6 +4029,7 @@ static void tvClassReady(JNIEnv *env) {
     gTvReadOnly = (*env)->GetMethodID(env, gTextEditCls, "setReadOnly", "(Z)V");
     gTvHeight = (*env)->GetMethodID(env, gTextEditCls, "contentHeight", "(I)I");
     gTvEditable = (*env)->GetMethodID(env, gTextEditCls, "testEditable", "()I");
+    gTvPara = (*env)->GetMethodID(env, gTextEditCls, "testPara", "(I)I");
     gTvKey = (*env)->GetMethodID(env, gTextEditCls, "testKey", "(I)V");
     check(env, "UXTextEdit");
 }
@@ -4180,6 +4181,20 @@ int ux_and_test_textview_placeholder(int handle, int node, char* out, int cap) {
     (*env)->DeleteLocalRef(env, c);
     check(env, "test_textview_placeholder");
     return shows;
+}
+/* For tests: at byte b, the paragraph's first-line and later-line leading margins (dp), and whether the
+ * character is struck through and underlined.  0 when there is no such view or byte. */
+int ux_and_test_textview_para(int handle, int node, int b, int* first, int* rest, int* strike, int* under) {
+    JNIEnv *env = envNow();
+    jobject ed = tvAt(handle, node);
+    if (!ed || !gTvPara) return 0;
+    int v = (*env)->CallIntMethod(env, ed, gTvPara, (jint)b);
+    if (v < 0) return 0;
+    *first = v & 0xFFF;
+    *rest = (v >> 12) & 0xFFF;
+    *strike = (v >> 24) & 1;
+    *under = (v >> 25) & 1;
+    return 1;
 }
 int ux_and_test_textview_editable(int handle, int node) {
     JNIEnv *env = envNow();

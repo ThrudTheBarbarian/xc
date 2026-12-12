@@ -34,6 +34,14 @@
 #define UX_TV_ITALIC 2
 #define UX_TV_UNDERLINE 4
 #define UX_TV_MONO 8
+// More run flags: 64 strikethrough; the paragraph's block-quote depth in bits 8-10 (0-7, each level an
+// indent); 2048 the paragraph is a list item (its marker is text, the item's lines indent past it).
+// The alignment is in bits 4-5.
+#define UX_TV_STRIKE 64
+#define UX_TV_QUOTE_SHIFT 8
+#define UX_TV_LIST 2048
+// A link is shown underlined, in this colour unless it has one of its own; the URL is the model's.
+#define UX_TV_LINK_COLOUR $0B5CAD
 #define UX_TV_PAD 4   // the drawn view's inset
 #define UX_TV_SIZE 13 // the drawn view's text size
 
@@ -66,6 +74,11 @@ protocol UXTextViewDelegate
 // previous) part.
 #define UX_TV_EDGE_NEXT_PART 15
 #define UX_TV_EDGE_PREVIOUS_PART 16
+// Command-B, -I and -U in a native view (Control off Apple's platforms): the view toggles the style
+// over the selection itself.
+#define UX_TV_EDGE_BOLD 17
+#define UX_TV_EDGE_ITALIC 18
+#define UX_TV_EDGE_UNDERLINE 19
 // Shift with an arrow at the text's edge (the selection's moving end at the first line, the last line,
 // the start or the end): a document extends the selection into the block beside it.
 #define UX_TV_EDGE_EXTEND_UP 11
@@ -101,6 +114,11 @@ class UXTextView : UXView
     u8* placeholder;          // shown, dimmed, while the text is empty (the view's own copy), or 0
     weak : UXLabel* countLabel; // kept showing the count ("12 words"), or 0
     bool countsWords;           // what countLabel shows: words, else characters
+    AttributedString* listBase; // the content as the list markers were last made right (see tidyLists)
+    // Told when the content or the selection changes, beside the delegate: a format bar that shows
+    // what the selection is (UXFormatBar.setTarget sets it).
+    callback formatObserver void(UXTextView* tv);
+    bool tidying;
 
     void dealloc(void)
         {
@@ -200,6 +218,7 @@ class UXTextView : UXView
     void setAttributedText(AttributedString* as)
         {
         model = as != (AttributedString*)0 ? as.copy() : AttributedString.withString(String.withCString((u8*)""));
+        listBase = model.copy();
         selStart = (i32)0;
         selLen = (i32)0;
         if (!sharedUndo)
@@ -348,6 +367,226 @@ class UXTextView : UXView
     void toggleUnderline(void)
         {
         self.toggle((u8*)"underline", UX_TV_UNDERLINE);
+        }
+
+    void toggleStrikethrough(void)
+        {
+        self.toggle((u8*)"strike", UX_TV_STRIKE);
+        }
+
+    // ---- links -------------------------------------------------------------------------------
+    // The selection becomes a link to url (nil takes the link off).  With nothing selected, the link
+    // around the caret takes the new address (or comes off); with no link there, url is inserted as
+    // its own text, linked.
+    void setLink(String* url)
+        {
+        Range* sel = self.selectedRange();
+        if (sel.len == (i32)0)
+            {
+            Range* lr = self.linkRange(sel.loc);
+            if (lr != (Range*)0)
+                {
+                self.restyleText((u8*)"link", (Object*)url, lr.loc, lr.len);
+                return;
+                }
+            if (url == (String*)0)
+                {
+                return;
+                }
+            self.insertText(url);
+            self.restyleText((u8*)"link", (Object*)url, sel.loc, url.byteLength() > (u32)0 ? (i32)url.byteLength() : (i32)0);
+            return;
+            }
+        self.restyleText((u8*)"link", (Object*)url, sel.loc, sel.len);
+        }
+    // The URL of the link at byte i, or nil.
+    String* linkAt(i32 i)
+        {
+        if (i < (i32)0 || i >= model.length())
+            {
+            return (String*)0;
+            }
+        return UXTextStyle.at(model, i).link;
+        }
+    // The link at the selection: its first byte's, or at an empty one the byte before the caret's.
+    String* selectionLink(void)
+        {
+        Range* sel = self.selectedRange();
+        String* l = self.linkAt(sel.loc);
+        if (l == (String*)0 && sel.len == (i32)0 && sel.loc > (i32)0)
+            {
+            l = self.linkAt(sel.loc - (i32)1);
+            }
+        return l;
+        }
+    // The extent of the link at byte i (or the one ending just before it), or nil.
+    Range* linkRange(i32 i)
+        {
+        i32 at = i;
+        String* u = self.linkAt(at);
+        if (u == (String*)0 && at > (i32)0)
+            {
+            at = at - (i32)1;
+            u = self.linkAt(at);
+            }
+        if (u == (String*)0)
+            {
+            return (Range*)0;
+            }
+        i32 s = at;
+        while (s > (i32)0 && UXTextStyle.sameLink(self.linkAt(s - (i32)1), u))
+            {
+            s = s - (i32)1;
+            }
+        i32 e = at + (i32)1;
+        while (e < model.length() && UXTextStyle.sameLink(self.linkAt(e), u))
+            {
+            e = e + (i32)1;
+            }
+        return Range.make(s, e - s);
+        }
+
+    // ---- quotes and lists: what a paragraph is -----------------------------------------------
+    // The bytes of the paragraphs the selection touches, each with its newline.
+    Range* selectedParagraphs(void)
+        {
+        Range* sel = self.selectedRange();
+        i32 s = self.paragraphStart(sel.loc);
+        i32 e = self.paragraphEnd(sel.loc + sel.len);
+        if (e < model.length())
+            {
+            e = e + (i32)1;
+            }
+        return Range.make(s, e - s);
+        }
+    // The block-quote depth of the selection's first paragraph.
+    i32 quoteLevel(void)
+        {
+        Range* p = self.selectedParagraphs();
+        return p.len > (i32)0 ? UXTextStyle.at(model, p.loc).quote : typing.quote;
+        }
+    // Every paragraph the selection touches quoted to depth (0 to UX_QUOTE_MAX; 0 is none).
+    void setQuoteLevel(i32 depth)
+        {
+        i32 d = depth < (i32)0 ? (i32)0 : (depth > (i32)UX_QUOTE_MAX ? (i32)UX_QUOTE_MAX : depth);
+        Range* p = self.selectedParagraphs();
+        typing.quote = d;
+        if (p.len <= (i32)0)
+            {
+            self.pushTyping();
+            return;
+            }
+        self.restyle((u8*)"quote", d > (i32)0 ? (Object*)Number.with(d) : (Object*)0, p.loc, p.len);
+        }
+    // One level deeper, or one back out (the mail client's "Quote Level" commands).
+    void increaseQuoteLevel(void)
+        {
+        self.setQuoteLevel(self.quoteLevel() + (i32)1);
+        }
+    void decreaseQuoteLevel(void)
+        {
+        self.setQuoteLevel(self.quoteLevel() - (i32)1);
+        }
+    // UX_LIST_* of the selection's first paragraph: a list item only while its marker is there.
+    i32 listKind(void)
+        {
+        Range* p = self.selectedParagraphs();
+        if (p.len <= (i32)0)
+            {
+            return (i32)UX_LIST_NONE;
+            }
+        String* t = model.text();
+        u8* b = t.cString();
+        i32 e = self.paragraphEnd(p.loc);
+        i32 k = UXTextStyle.at(model, p.loc).list;
+        return k != (i32)UX_LIST_NONE && UXTextStyle.markerLength(b, p.loc, e) > (i32)0 ? k : (i32)UX_LIST_NONE;
+        }
+    // Every paragraph the selection touches becomes an item of a kind (UX_LIST_BULLET or NUMBER),
+    // its marker put in front of its text; if all of them already are, they stop being items.  As one
+    // undoable edit; numbered items are numbered again.
+    void toggleList(i32 kind)
+        {
+        Range* p = self.selectedParagraphs();
+        Range* sel = self.selectedRange();
+        String* t = model.text();
+        u8* b = t.cString();
+        i32 n = model.length();
+        // the paragraphs' starts, and whether all are items of this kind already
+        Array<Number>* starts = new Array();
+        bool all = true;
+        i32 k = p.loc;
+        while (true)
+            {
+            starts.add(Number.with(k));
+            i32 e = k;
+            while (e < n && b[e] != (u8)10)
+                {
+                e = e + (i32)1;
+                }
+            if (UXTextStyle.at(model, k < n ? k : (n > (i32)0 ? n - (i32)1 : (i32)0)).list != kind || UXTextStyle.markerLength(b, k, e) == (i32)0 || n == (i32)0)
+                {
+                all = false;
+                }
+            if (e >= n || e + (i32)1 >= p.loc + p.len)
+                {
+                break;
+                }
+            k = e + (i32)1;
+            }
+        self.beginEdit();
+        i32 caretShift = (i32)0;
+        i32 endShift = (i32)0;
+        // last paragraph first, so the earlier ones' offsets hold
+        for (i32 j = (i32)starts.count() - (i32)1; j >= (i32)0; j = j - (i32)1)
+            {
+            i32 ps = ((Number* ?)starts.get((u16)j)).value();
+            String* cur = model.text();
+            u8* cb = cur.cString();
+            i32 cn = model.length();
+            i32 pe = ps;
+            while (pe < cn && cb[pe] != (u8)10)
+                {
+                pe = pe + (i32)1;
+                }
+            i32 ml = UXTextStyle.markerLength(cb, ps, pe);
+            i32 delta = (i32)0;
+            if (all)
+                {
+                if (ml > (i32)0)
+                    {
+                    self.rawReplace(ps, ml, AttributedString.withString(String.withCString((u8*)"")));
+                    delta = (i32)0 - ml;
+                    }
+                }
+            else
+                {
+                String* mk = UXTextStyle.marker(kind, (i32)1);
+                AttributedString* piece = AttributedString.withAttributes(mk, self.attrsOf(UXTextStyle.at(model, ps < cn ? ps : (cn > (i32)0 ? cn - (i32)1 : (i32)0))));
+                self.rawReplace(ps, ml, piece);
+                delta = piece.length() - ml;
+                }
+            String* after = model.text();
+            u8* ab = after.cString();
+            i32 an = model.length();
+            i32 ae = ps;
+            while (ae < an && ab[ae] != (u8)10)
+                {
+                ae = ae + (i32)1;
+                }
+            i32 plen = (ae < an ? ae + (i32)1 : ae) - ps;
+            if (plen > (i32)0)
+                {
+                self.rawAttribute((u8*)"list", all ? (Object*)0 : (Object*)Number.with(kind), ps, plen);
+                }
+            if (ps <= sel.loc)
+                {
+                caretShift = caretShift + delta;
+                }
+            endShift = endShift + delta;
+            }
+        i32 ns = sel.loc + caretShift;
+        i32 nl = sel.len > (i32)0 ? sel.len + endShift - caretShift : (i32)0;
+        self.endEdit(ns < (i32)0 ? (i32)0 : ns, nl < (i32)0 ? (i32)0 : nl);
         }
 
     // A colour (0xRRGGBB) over the selection; -1 returns it to the view's ink.
@@ -757,6 +996,27 @@ class UXTextView : UXView
     // The native view's caret tried to leave the text (UX_TV_EDGE_*): the delegate's to take.
     bool nativeEdge(i32 edge)
         {
+        if (edge >= (i32)UX_TV_EDGE_BOLD && edge <= (i32)UX_TV_EDGE_UNDERLINE) // Command-B, -I, -U
+            {
+            if (readOnly)
+                {
+                return false;
+                }
+            if (edge == (i32)UX_TV_EDGE_BOLD)
+                {
+                self.toggleBold();
+                }
+            else if (edge == (i32)UX_TV_EDGE_ITALIC)
+                {
+                self.toggleItalic();
+                }
+            else
+                {
+                self.toggleUnderline();
+                }
+            self.fireSelection(); // the format bar shows what the selection is now
+            return true;
+            }
         if (edge >= (i32)UX_TV_EDGE_UNDO && edge <= (i32)UX_TV_EDGE_CAN_REDO) // the undo commands of a view whose undo is the toolkit's
             {
             if (edge == (i32)UX_TV_EDGE_CAN_UNDO)
@@ -1048,6 +1308,23 @@ class UXTextView : UXView
         i32 letter = ascii >= (i32)1 && ascii <= (i32)26 ? ascii + (i32)96 : (ascii >= (i32)65 && ascii <= (i32)90 ? ascii + (i32)32 : ascii);
         if (ctrl)
             {
+            if ((letter == (i32)'b' || letter == (i32)'i' || letter == (i32)'u') && !shift && !readOnly)
+                {
+                if (letter == (i32)'b')
+                    {
+                    self.toggleBold();
+                    }
+                else if (letter == (i32)'i')
+                    {
+                    self.toggleItalic();
+                    }
+                else
+                    {
+                    self.toggleUnderline();
+                    }
+                self.fireSelection();
+                return;
+                }
             if ((letter == (i32)'z' || letter == (i32)'y') && !readOnly)
                 {
                 if (letter == (i32)'y' || shift)
@@ -1280,14 +1557,23 @@ class UXTextView : UXView
                 piece[n] = (u8)0;
                 i32 x = self.xIn(ln, i, measure);
                 i32 sz = st.size > (i16)0 ? (i32)st.size : self.size0();
-                i32 rgb = st.color >= (i32)0 ? st.color : (ink >= (i32)0 ? ink : (i32)0);
+                // a link in the link colour; quoted text (no indent here) in the quote colour
+                i32 rgb = st.color >= (i32)0 ? st.color
+                                             : (st.link != (String*)0 ? (i32)UX_TV_LINK_COLOUR
+                                                                      : (st.quote > (i32)0 ? (i32)0x5A6E8C : (ink >= (i32)0 ? ink : (i32)0)));
                 g.drawTextFontRGBA(piece, (i16)x, (i16)(y + lh - sz - (i32)3), st.monospace || baseMono ? (u8*)"monospace" : (u8*)"",
                                    sz, st.bold ? (i32)UXWEIGHT_BOLD : (i32)UXWEIGHT_NORMAL, st.italic,
                                    (rgb >> (i32)16) & (i32)255, (rgb >> (i32)8) & (i32)255, rgb & (i32)255, (i32)255);
-                if (st.underline)
+                if (st.underline || st.link != (String*)0)
                     {
                     i32 xe = self.xIn(ln, j, measure);
                     g.fillRectRGB(UXGeom.make((i16)x, (i16)(y + lh - (i32)3), (i16)(xe - x), (i16)1),
+                                  (rgb >> (i32)16) & (i32)255, (rgb >> (i32)8) & (i32)255, rgb & (i32)255);
+                    }
+                if (st.strike)
+                    {
+                    i32 xe = self.xIn(ln, j, measure);
+                    g.fillRectRGB(UXGeom.make((i16)x, (i16)(y + lh - sz / (i32)2 - (i32)3), (i16)(xe - x), (i16)1),
                                   (rgb >> (i32)16) & (i32)255, (rgb >> (i32)8) & (i32)255, rgb & (i32)255);
                     }
                 free((pointer)piece);
@@ -1332,6 +1618,10 @@ class UXTextView : UXView
 
     bool hasFlag(UXTextStyle* st, i32 flag)
         {
+        if (flag == UX_TV_STRIKE)
+            {
+            return st.strike;
+            }
         return flag == UX_TV_BOLD ? st.bold : (flag == UX_TV_ITALIC ? st.italic : st.underline);
         }
 
@@ -1344,6 +1634,10 @@ class UXTextView : UXView
         else if (flag == UX_TV_ITALIC)
             {
             st.italic = v;
+            }
+        else if (flag == UX_TV_STRIKE)
+            {
+            st.strike = v;
             }
         else
             {
@@ -1456,6 +1750,18 @@ class UXTextView : UXView
             {
             m.set(String.withCString((u8*)"alignment"), Number.with(st.alignment));
             }
+        if (st.strike)
+            {
+            m.set(String.withCString((u8*)"strike"), Number.withBool(true));
+            }
+        if (st.quote > (i32)0)
+            {
+            m.set(String.withCString((u8*)"quote"), Number.with(st.quote));
+            }
+        if (st.list != (i32)UX_LIST_NONE)
+            {
+            m.set(String.withCString((u8*)"list"), Number.with(st.list));
+            }
         return m;
         }
 
@@ -1478,11 +1784,27 @@ class UXTextView : UXView
             {
             f = f | UX_TV_MONO;
             }
-        return f | ((st.alignment & (i32)3) << (i32)4);
+        if (st.strike)
+            {
+            f = f | UX_TV_STRIKE;
+            }
+        if (st.link != (String*)0)
+            {
+            f = f | UX_TV_UNDERLINE; // a link shows underlined
+            }
+        if (st.list != (i32)UX_LIST_NONE)
+            {
+            f = f | UX_TV_LIST;
+            }
+        return f | ((st.alignment & (i32)3) << (i32)4) | ((st.quote & (i32)7) << UX_TV_QUOTE_SHIFT);
         }
 
     static i32 colourOf(UXTextStyle* st)
         {
+        if (st.color < (i32)0 && st.link != (String*)0)
+            {
+            return (i32)0x01000000 | (i32)UX_TV_LINK_COLOUR;
+            }
         return st.color >= (i32)0 ? ((i32)0x01000000 | (st.color & (i32)0xFFFFFF)) : (i32)0;
         }
 
@@ -1494,6 +1816,9 @@ class UXTextView : UXView
         st.italic = (flags & UX_TV_ITALIC) != (i32)0;
         st.underline = (flags & UX_TV_UNDERLINE) != (i32)0;
         st.monospace = (flags & UX_TV_MONO) != (i32)0;
+        st.strike = (flags & UX_TV_STRIKE) != (i32)0;
+        st.quote = (flags >> UX_TV_QUOTE_SHIFT) & (i32)7;
+        st.list = (flags & UX_TV_LIST) != (i32)0 ? (i32)UX_LIST_BULLET : (i32)UX_LIST_NONE; // the kind is the marker's (pull)
         st.alignment = (flags >> (i32)4) & (i32)3;
         st.color = (colour & (i32)0x01000000) != (i32)0 ? (colour & (i32)0xFFFFFF) : (i32)-1;
         st.size = (i16)size;
@@ -1601,7 +1926,400 @@ class UXTextView : UXView
             }
         free((pointer)buf);
         free((pointer)runs);
+        UXTextView.carryLinks(model, m);
+        UXTextView.listKindsFromMarkers(m);
         model = m;
+        }
+
+    // A native view holds no URLs: across its edit, each link of the content before it (old) stays on
+    // the same text in the content after it (now), where that text is unchanged at the start or the end;
+    // the underline and colour that showed it are the link's, not the text's own.  Text typed just
+    // after a link takes its look natively, and none of it here.
+    static void carryLinks(AttributedString* old, AttributedString* now)
+        {
+        if (old == (AttributedString*)0)
+            {
+            return;
+            }
+        String* ot = old.text();
+        String* nt = now.text();
+        u8* ob = ot.cString();
+        u8* nb = nt.cString();
+        i32 on = old.length();
+        i32 nn = now.length();
+        i32 pre = (i32)0;
+        while (pre < on && pre < nn && ob[pre] == nb[pre])
+            {
+            pre = pre + (i32)1;
+            }
+        i32 suf = (i32)0;
+        while (suf < on - pre && suf < nn - pre && ob[on - (i32)1 - suf] == nb[nn - (i32)1 - suf])
+            {
+            suf = suf + (i32)1;
+            }
+        for (u32 j = (u32)0; j < old.runCount(); j = j + (u32)1)
+            {
+            UXTextStyle* st = UXTextStyle.of(old.runAttributes(j));
+            if (st.link == (String*)0)
+                {
+                continue;
+                }
+            Range* r = old.runRange(j);
+            i32 a = r.loc;
+            i32 b = r.loc + r.len;
+            if (a < pre)
+                {
+                UXTextView.putLink(now, st.link, a, (b < pre ? b : pre) - a);
+                }
+            if (b > on - suf)
+                {
+                i32 a2 = a > on - suf ? a : on - suf;
+                UXTextView.putLink(now, st.link, a2 + (nn - on), b - a2);
+                }
+            }
+        // typed after a link: the look it took natively is not the text's
+        for (i32 i = pre; i < nn - suf; i = i + (i32)1)
+            {
+            UXTextStyle* s = UXTextStyle.at(now, i);
+            if (s.link == (String*)0 && s.underline && s.color == (i32)UX_TV_LINK_COLOUR)
+                {
+                now.removeAttribute(String.withCString((u8*)"underline"), Range.make(i, (i32)1));
+                now.removeAttribute(String.withCString((u8*)"color"), Range.make(i, (i32)1));
+                }
+            }
+        }
+    static void putLink(AttributedString* as, String* url, i32 s, i32 l)
+        {
+        if (l <= (i32)0)
+            {
+            return;
+            }
+        Range* r = Range.make(s, l);
+        as.setAttribute(String.withCString((u8*)"link"), url, r);
+        as.removeAttribute(String.withCString((u8*)"underline"), r);
+        if (UXTextStyle.at(as, s).color == (i32)UX_TV_LINK_COLOUR)
+            {
+            as.removeAttribute(String.withCString((u8*)"color"), r);
+            }
+        }
+    // A native view knows a paragraph is a list item (its indent), not of which kind: the marker says.
+    static void listKindsFromMarkers(AttributedString* as)
+        {
+        String* t = as.text();
+        u8* b = t.cString();
+        i32 n = as.length();
+        i32 p = (i32)0;
+        while (p < n)
+            {
+            i32 e = p;
+            while (e < n && b[e] != (u8)10)
+                {
+                e = e + (i32)1;
+                }
+            i32 pl = (e < n ? e + (i32)1 : e) - p;
+            if (UXTextStyle.at(as, p).list != (i32)UX_LIST_NONE)
+                {
+                i32 k = UXTextStyle.markerKind(b, p, e);
+                if (k != (i32)UX_LIST_NONE)
+                    {
+                    UXTextStyle.setList(as, k, p, pl);
+                    }
+                }
+            p = e + (i32)1;
+            }
+        }
+
+    void tellObserver(void)
+        {
+        callback o void(UXTextView * tv) = formatObserver;
+        if (o)
+            {
+            o(self);
+            }
+        }
+
+    // ---- edits made of several steps, as one undoable change ------------------------------------
+    void beginEdit(void)
+        {
+        typingRun = false;
+        if (self.isNative())
+            {
+            self.pull();
+            if (!self.nativeUndoes())
+                {
+                self.snapshot();
+                }
+            return;
+            }
+        self.snapshot();
+        }
+    // Bytes [s, s+l) replaced by piece, in the model and the native view alike; the selection stays.
+    void rawReplace(i32 s, i32 l, AttributedString* piece)
+        {
+        if (self.isNative())
+            {
+            self.pushReplace(s, l, piece, (i32)0);
+            }
+        model.replaceWithAttributed(Range.make(s, l), piece);
+        }
+    // One attribute set (value 0: removed) over [s, s+l), in the model and the native view alike.
+    void rawAttribute(u8* name, Object* value, i32 s, i32 l)
+        {
+        String* key = String.withCString(name);
+        if (value != (Object*)0)
+            {
+            model.setAttribute(key, value, Range.make(s, l));
+            }
+        else
+            {
+            model.removeAttribute(key, Range.make(s, l));
+            }
+        if (self.isNative())
+            {
+            self.pushReplace(s, l, model.substring(Range.make(s, l)), (i32)1);
+            }
+        }
+    void endEdit(i32 selS, i32 selL)
+        {
+        if (self.isNative())
+            {
+            self.pull();
+            }
+        selStart = selS;
+        selLen = selL;
+        if (self.isNative())
+            {
+            self.pushSelection();
+            }
+        self.fireChange();
+        self.fireSelection();
+        }
+    // restyle, for an attribute the native view does not hold (a link): set again after it pulls.
+    void restyleText(u8* name, Object* value, i32 s, i32 l)
+        {
+        self.restyle(name, value, s, l);
+        if (self.isNative() && l > (i32)0)
+            {
+            String* key = String.withCString(name);
+            if (value != (Object*)0)
+                {
+                UXTextView.putLink(model, (String* ?)value, s, l);
+                }
+            else
+                {
+                model.removeAttribute(key, Range.make(s, l));
+                }
+            listBase = model.copy();
+            }
+        }
+
+    // ---- list markers kept right ----------------------------------------------------------------
+    // After every change: Return in a list item makes the new paragraph an item too (its marker put in);
+    // Return in an empty item ends the list there; an item whose marker was deleted stops being one;
+    // a marker of the wrong kind becomes the right one, and numbered items count up from 1 in each run
+    // of them.  Compared with the content as it was last made right (listBase).
+    void tidyLists(void)
+        {
+        AttributedString* base = listBase;
+        listBase = model.copy();
+        Range* sel = self.selectedRange();
+        i32 cs = sel.loc;
+        i32 ce = sel.loc + sel.len;
+        bool changed = false;
+        if (base != (AttributedString*)0)
+            {
+            String* ot = base.text();
+            String* nt = model.text();
+            u8* ob = ot.cString();
+            u8* nb = nt.cString();
+            i32 on = base.length();
+            i32 nn = model.length();
+            i32 pre = (i32)0;
+            while (pre < on && pre < nn && ob[pre] == nb[pre])
+                {
+                pre = pre + (i32)1;
+                }
+            i32 suf = (i32)0;
+            while (suf < on - pre && suf < nn - pre && ob[on - (i32)1 - suf] == nb[nn - (i32)1 - suf])
+                {
+                suf = suf + (i32)1;
+                }
+            // a pure insertion is ambiguous where the bytes around it repeat (a newline typed after
+            // "b" in "b\nc" reads as one before "c"): take the earliest place, where Return at the
+            // end of an item puts it
+            if (on - pre - suf == (i32)0)
+                {
+                while (pre > (i32)0 && suf < nn - pre && nb[pre - (i32)1] == nb[nn - suf - (i32)1])
+                    {
+                    pre = pre - (i32)1;
+                    suf = suf + (i32)1;
+                    }
+                }
+            // the inserted bytes [pre, nn-suf): a newline among them, in an item?
+            i32 nl = (i32)-1;
+            for (i32 q = pre; q < nn - suf; q = q + (i32)1)
+                {
+                if (nb[q] == (u8)10)
+                    {
+                    nl = q;
+                    break;
+                    }
+                }
+            if (nl >= (i32)0 && on > (i32)0)
+                {
+                i32 ops = pre;
+                while (ops > (i32)0 && ob[ops - (i32)1] != (u8)10)
+                    {
+                    ops = ops - (i32)1;
+                    }
+                i32 ope = ops;
+                while (ope < on && ob[ope] != (u8)10)
+                    {
+                    ope = ope + (i32)1;
+                    }
+                i32 oml = UXTextStyle.markerLength(ob, ops, ope);
+                i32 okind = oml > (i32)0 ? UXTextStyle.at(base, ops < on ? ops : on - (i32)1).list : (i32)UX_LIST_NONE;
+                if (okind != (i32)UX_LIST_NONE)
+                    {
+                    if (ope - ops == oml && pre == ope && nn - suf - pre == (i32)1)
+                        {
+                        // Return in an empty item ends the list there: its marker and the new line go, and the
+                        // caret stays on the line, now an ordinary empty paragraph
+                        self.rawReplace(ops, oml + (i32)1, AttributedString.withString(String.withCString((u8*)"")));
+                        cs = ops;
+                        ce = ops;
+                        i32 n2 = model.length();
+                        i32 e2 = ops + (i32)1 <= n2 ? ops + (i32)1 : n2;
+                        if (e2 > ops)
+                            {
+                            self.rawAttribute((u8*)"list", (Object*)0, ops, e2 - ops);
+                            }
+                        changed = true;
+                        }
+                    else
+                        {
+                        // each new paragraph in the inserted bytes is an item of the same kind
+                        i32 q = pre;
+                        while (q < (i32)model.length() - suf)
+                            {
+                            String* ct = model.text();
+                            u8* cb = ct.cString();
+                            if (cb[q] != (u8)10)
+                                {
+                                q = q + (i32)1;
+                                continue;
+                                }
+                            i32 ps = q + (i32)1;
+                            i32 cn = model.length();
+                            i32 pe = ps;
+                            while (pe < cn && cb[pe] != (u8)10)
+                                {
+                                pe = pe + (i32)1;
+                                }
+                            if (UXTextStyle.markerLength(cb, ps, pe) == (i32)0)
+                                {
+                                String* mk = UXTextStyle.marker(okind, (i32)1);
+                                AttributedString* piece = AttributedString.withAttributes(mk, self.attrsOf(UXTextStyle.at(model, q)));
+                                self.rawReplace(ps, (i32)0, piece);
+                                i32 d = piece.length();
+                                if (cs >= ps)
+                                    {
+                                    cs = cs + d;
+                                    ce = ce + d;
+                                    }
+                                pe = pe + d;
+                                }
+                            i32 cn2 = model.length();
+                            i32 plen = (pe < cn2 ? pe + (i32)1 : pe) - ps;
+                            if (plen > (i32)0)
+                                {
+                                self.rawAttribute((u8*)"list", (Object*)Number.with(okind), ps, plen);
+                                }
+                            changed = true;
+                            q = pe;
+                            }
+                        }
+                    }
+                }
+            }
+        // markers: an item without one stops being an item; the right kind; numbers counting up
+        i32 count = (i32)0;
+        i32 runQuote = (i32)-1;
+        i32 p = (i32)0;
+        while (p < model.length())
+            {
+            String* ct = model.text();
+            u8* cb = ct.cString();
+            i32 cn = model.length();
+            i32 e = p;
+            while (e < cn && cb[e] != (u8)10)
+                {
+                e = e + (i32)1;
+                }
+            UXTextStyle* ps = UXTextStyle.at(model, p);
+            i32 ml = UXTextStyle.markerLength(cb, p, e);
+            i32 plen = (e < cn ? e + (i32)1 : e) - p;
+            if (ps.list != (i32)UX_LIST_NONE && ml == (i32)0)
+                {
+                self.rawAttribute((u8*)"list", (Object*)0, p, plen);
+                changed = true;
+                count = (i32)0;
+                }
+            else if (ps.list != (i32)UX_LIST_NONE)
+                {
+                if (ps.list == (i32)UX_LIST_NUMBER)
+                    {
+                    count = ps.quote == runQuote ? count + (i32)1 : (i32)1;
+                    runQuote = ps.quote;
+                    }
+                else
+                    {
+                    count = (i32)0;
+                    runQuote = (i32)-1;
+                    }
+                String* want = UXTextStyle.marker(ps.list, count);
+                u8* wb = want.cString();
+                i32 wl = (i32)want.byteLength();
+                bool same = wl == ml;
+                for (i32 k = (i32)0; same && k < ml; k = k + (i32)1)
+                    {
+                    same = cb[p + k] == wb[k];
+                    }
+                if (!same)
+                    {
+                    self.rawReplace(p, ml, AttributedString.withAttributes(want, self.attrsOf(ps)));
+                    i32 d = wl - ml;
+                    if (cs > p)
+                        {
+                        cs = cs + d;
+                        ce = ce + d;
+                        }
+                    e = e + d;
+                    changed = true;
+                    }
+                }
+            else
+                {
+                count = (i32)0;
+                runQuote = (i32)-1;
+                }
+            if (e >= model.length())
+                {
+                break;
+                }
+            p = e + (i32)1;
+            }
+        if (changed)
+            {
+            selStart = cs < (i32)0 ? (i32)0 : cs;
+            selLen = ce - cs > (i32)0 ? ce - cs : (i32)0;
+            if (self.isNative())
+                {
+                self.pull();
+                self.pushSelection();
+                }
+            listBase = model.copy();
+            }
         }
 
     i32 nativeUndo(i32 what)
@@ -1661,6 +2379,13 @@ class UXTextView : UXView
 
     void fireChange(void)
         {
+        if (!tidying)
+            {
+            tidying = true;
+            self.tidyLists();
+            tidying = false;
+            }
+        self.tellObserver();
         self.setNeedsDisplay();
         self.showCount();
         if (delegate != (UXTextViewDelegate*)0)
@@ -1675,6 +2400,7 @@ class UXTextView : UXView
 
     void fireSelection(void)
         {
+        self.tellObserver();
         if (delegate != (UXTextViewDelegate*)0)
             {
             callback f void(UXTextView * tv) = &delegate.selectionDidChange;

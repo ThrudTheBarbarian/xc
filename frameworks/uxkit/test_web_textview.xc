@@ -67,7 +67,18 @@ class Steps : Object<UXTextViewDelegate>
             {
             ck(UXTextStyle.at(tv.attributedText(), (i32)6).bold, "undo keeps the bold that was set");
             step = (i32)4;
-            Stdio.printf("STEP undone-typing\n");
+            Stdio.printf("STEP undone-typing\n"); // the page checks, then moves the caret: on to formatting
+            }
+        else if (step == (i32)5 && UXTextStyle.at(tv.attributedText(), (i32)9).bold)
+            {
+            AttributedString* fa = tv.attributedText();
+            ck(!UXTextStyle.at(fa, (i32)5).bold && UXTextStyle.at(fa, (i32)12).bold, "Command-B in the editor: the selection bold, nothing else");
+            String* fh = tv.htmlText();
+            Stdio.printf("    (html: %s)\n", fh.cString());
+            ck(fh.contains(String.withCString((u8*)"<blockquote type=\"cite\">")) && fh.contains(String.withCString((u8*)"<li><b>item</b></li>")) &&
+               fh.contains(String.withCString((u8*)"<s>gone</s>")) && fh.contains(String.withCString((u8*)"<a href=\"https://e.example\">site</a>")),
+               "...read back from the page: the quote, the item, the strikethrough and the link all still there");
+            step = (i32)6;
             Stdio.printf(gFails == (i32)0 ? "PASS: UXTextView in a browser\n" : "FAIL: %d check(s)\n", gFails);
             gTheApp.stop();
             }
@@ -76,6 +87,16 @@ class Steps : Object<UXTextViewDelegate>
         {
         Range* r = tv.selectedRange();
         Stdio.printf("SEL %d: %d %d\n", step, r.loc, r.len);
+        if (step == (i32)4)
+            {
+            // formatting: a quote, a list item, strikethrough and a link, and "item" selected for the
+            // page's Command-B
+            step = (i32)5;
+            tv.setHTMLText((u8*)"<blockquote><div>said</div></blockquote><ul><li>item</li></ul><div><s>gone</s> <a href=\"https://e.example\">site</a></div>");
+            tv.setSelectedRange(Range.make((i32)9, (i32)4)); // "said\n" then the bullet and its space: "item"
+            Stdio.printf("STEP fmt\n");
+            return;
+            }
         if (step == (i32)1 && r.loc == (i32)0 && r.len == (i32)5)
             {
             tv.toggleItalic();
@@ -130,7 +151,7 @@ void main(void)
     Stdio.printf("STEP ready\n");
     app.setDelegate(new Starter());
     app.run(); // until the last step stops it
-    if (steps.step != (i32)4)
+    if (steps.step != (i32)6)
         {
         Stdio.printf("FAIL: stopped at step %d\n", steps.step);
         }

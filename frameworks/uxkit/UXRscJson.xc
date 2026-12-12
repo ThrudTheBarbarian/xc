@@ -647,6 +647,29 @@ class UXRscJson : Object
                 c.src = UXRscRef.make((i32)UXR_REF_OWNER, (i32)0, (i32)0);
                 c.dst = UXRscRef.make((i32)UXR_REF_LOGICAL, formId, lid);
                 c.member = self.cs(field.copy());
+                // "view.member": the outlet is that view's (a format bar's "target"), not the owner's
+                u8* fb = field.cString();
+                i32 dot = (i32)-1;
+                for (i32 q = (i32)0; fb[q] != (u8)0; q = q + (i32)1)
+                    {
+                    if (fb[q] == (u8)46)
+                        {
+                        dot = q;
+                        break;
+                        }
+                    }
+                if (dot > (i32)0)
+                    {
+                    String* viewId = field.substringToByte((u32)dot);
+                    i32 slid = self.logicalOf(viewId, ids);
+                    if (slid == (i32)0)
+                        {
+                        self.fail(line, field, (u8*)"outlet of no view", viewId);
+                        continue;
+                        }
+                    c.src = UXRscRef.make((i32)UXR_REF_LOGICAL, formId, slid);
+                    c.member = self.cs(field.substringFromByte((u32)(dot + (i32)1)));
+                    }
                 c.scope = (u32)0;
                 doc.connections.add(c);
                 }

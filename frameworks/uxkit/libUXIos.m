@@ -4156,6 +4156,7 @@ void ux_ios_textview_set_edge_hook(void* fn)
 - (void)uxSyncPlaceholder;
 - (BOOL)uxEdgeForKey:(long)code;
 - (BOOL)uxPartKey:(long)code modifiers:(long)mods;
+- (BOOL)uxFormatKey:(long)code modifiers:(long)mods;
 - (BOOL)uxExtendForKey:(long)code;
 @end
 @implementation UXNativeTextView
@@ -4255,11 +4256,41 @@ void ux_ios_textview_set_edge_hook(void* fn)
         }
     return edge ? [self uxReport:edge] : NO;
     }
+/* Command-B, -I, -U (and the edit menu's Bold, Italic, Underline): the toolkit toggles the style over
+ * the selection, if it takes them; else the text view's own. */
+- (void)toggleBoldface:(id)sender
+    {
+    if (![self uxReport:17])
+        [super toggleBoldface:sender];
+    }
+- (void)toggleItalics:(id)sender
+    {
+    if (![self uxReport:18])
+        [super toggleItalics:sender];
+    }
+- (void)toggleUnderline:(id)sender
+    {
+    if (![self uxReport:19])
+        [super toggleUnderline:sender];
+    }
+- (BOOL)uxFormatKey:(long)code modifiers:(long)mods
+    {
+    if (@available(iOS 13.4, *))
+        {
+        if ((mods & (UIKeyModifierCommand | UIKeyModifierControl | UIKeyModifierAlternate | UIKeyModifierShift)) != UIKeyModifierCommand)
+            return NO;
+        int edge = code == 0x05 ? 17 : code == 0x0C ? 18 : code == 0x18 ? 19 : 0; // B, I, U
+        return edge ? [self uxReport:edge] : NO;
+        }
+    return NO;
+    }
 - (void)pressesBegan:(NSSet<UIPress*>*)presses withEvent:(UIPressesEvent*)event
     {
     if (@available(iOS 13.4, *))
         {
         UIPress* p = presses.anyObject;
+        if (presses.count == 1 && p.key && [self uxFormatKey:(long)p.key.keyCode modifiers:(long)p.key.modifierFlags])
+            return;
         if (presses.count == 1 && p.key && p.key.modifierFlags == 0 && [self uxEdgeForKey:(long)p.key.keyCode])
             return; // the toolkit took it: the text view does not move or delete
         if (presses.count == 1 && p.key && [self uxPartKey:(long)p.key.keyCode modifiers:(long)p.key.modifierFlags])
@@ -4401,6 +4432,12 @@ static int ios_u8_of(NSString* s, NSUInteger i)
         i = cr.location;
     return (int)[[s substringToIndex:i] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
     }
+// More of a run's flags (UXTextView.xc): 64 strikethrough, the quote level in bits 8-10, 2048 a list item.
+#define UX_TV_STRIKE 64
+#define UX_TV_LIST 2048
+#define UX_TV_PARA_FLAGS ((7 << 8) | UX_TV_LIST)
+#define UX_TV_QUOTE_INDENT 24 // points per quote level
+#define UX_TV_LIST_HANG 18    // a list item's later lines, past its marker
 static NSDictionary* ios_tv_attrs(int flags, int colour, int size, const ios_tv_look* lk)
     {
     CGFloat pt = size > 0 ? (CGFloat)size : (lk->size > 0 ? (CGFloat)lk->size : UX_TV_FONT);
@@ -4420,10 +4457,17 @@ static NSDictionary* ios_tv_attrs(int flags, int colour, int size, const ios_tv_
     d[NSFontAttributeName] = f;
     if (flags & 4)
         d[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
+    if (flags & UX_TV_STRIKE)
+        d[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
+    d[@"UXParaFlags"] = @(flags & UX_TV_PARA_FLAGS); // the quote level and list bit, as UXKit set them
     d[NSForegroundColorAttributeName] = colour ? ios_rgb(colour) : (lk->ink ? ios_rgb(lk->ink) : UIColor.labelColor);
     NSMutableParagraphStyle* ps = [[NSMutableParagraphStyle alloc] init];
     int al = (flags >> 4) & 3;
     ps.alignment = al == 1 ? NSTextAlignmentRight : al == 2 ? NSTextAlignmentCenter : al == 3 ? NSTextAlignmentJustified : NSTextAlignmentLeft;
+    // a quote level is an indent; a list item's later lines hang past its marker
+    CGFloat in = (CGFloat)(((flags >> 8) & 7) * UX_TV_QUOTE_INDENT);
+    ps.firstLineHeadIndent = in;
+    ps.headIndent = in + ((flags & UX_TV_LIST) ? UX_TV_LIST_HANG : 0);
     d[NSParagraphStyleAttributeName] = ps;
     return d;
     }
@@ -4571,6 +4615,12 @@ int ux_ios_textview_read(int handle, int node, char* buf, int cap, int* runs, in
                           NSNumber* ul = at[NSUnderlineStyleAttributeName];
                           if (ul && ul.integerValue != 0)
                               fl |= 4;
+                          NSNumber* sk = at[NSStrikethroughStyleAttributeName];
+                          if (sk && sk.integerValue != 0)
+                              fl |= UX_TV_STRIKE;
+                          NSNumber* pf = at[@"UXParaFlags"];
+                          if (pf)
+                              fl |= pf.intValue & UX_TV_PARA_FLAGS;
                           NSParagraphStyle* ps = at[NSParagraphStyleAttributeName];
                           if (ps)
                               {
@@ -4789,7 +4839,7 @@ void ux_ios_test_press_mods(int handle, int code, int mods)
         return;
     long m = 0;
     if (@available(iOS 13.4, *))
-        m = ((mods & 1) ? UIKeyModifierShift : 0) | ((mods & 2) ? UIKeyModifierControl : 0);
+        m = ((mods & 1) ? UIKeyModifierShift : 0) | ((mods & 2) ? UIKeyModifierControl : 0) | ((mods & 4) ? UIKeyModifierCommand : 0);
     if (gDraw[handle] && gDraw[handle].isFirstResponder)
         {
         [(UXDrawView*)gDraw[handle] uxKeyHID:code characters:@"" modifiers:m];
@@ -4798,9 +4848,49 @@ void ux_ios_test_press_mods(int handle, int code, int mods)
     for (int n = 0; n < UXIOS_MAXN; n++)
         if (gTv[handle][n] && gTv[handle][n].isFirstResponder && [gTv[handle][n] isKindOfClass:[UXNativeTextView class]])
             {
-            [(UXNativeTextView*)gTv[handle][n] uxPartKey:code modifiers:m];
+            if (![(UXNativeTextView*)gTv[handle][n] uxFormatKey:code modifiers:m])
+                [(UXNativeTextView*)gTv[handle][n] uxPartKey:code modifiers:m];
             return;
             }
+    }
+/* For tests: the edit menu's (and an iPad's Command-key) Bold (0), Italic (1), Underline (2) sent to a
+ * text view, as UIKit sends them. */
+void ux_ios_test_textview_toggle(int handle, int node, int which)
+    {
+    if (handle < 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || !gTv[handle][node])
+        return;
+    UITextView* tv = (UITextView*)gTv[handle][node];
+    if (which == 0)
+        [tv toggleBoldface:nil];
+    else if (which == 1)
+        [tv toggleItalics:nil];
+    else
+        [tv toggleUnderline:nil];
+    }
+/* For tests: at byte b of a text view's text, the paragraph's first-line and later-line indents, and
+ * whether the character is struck through and underlined.  0 when there is no such view or byte. */
+int ux_ios_test_textview_para(int handle, int node, int b, int* first, int* head, int* strike, int* under)
+    {
+    if (handle < 0 || handle >= UXIOS_MAXW || node < 0 || node >= UXIOS_MAXN || !gTv[handle][node])
+        return 0;
+    UITextView* tv = (UITextView*)gTv[handle][node];
+    NSString* s = tv.textStorage.string;
+    NSData* u8 = [s dataUsingEncoding:NSUTF8StringEncoding];
+    if (b < 0 || b >= (int)u8.length)
+        return 0;
+    const unsigned char* ub = (const unsigned char*)u8.bytes;
+    while (b > 0 && (ub[b] & 0xC0) == 0x80) // inside a character: from its start
+        b--;
+    NSString* pre = [[NSString alloc] initWithBytes:u8.bytes length:(NSUInteger)b encoding:NSUTF8StringEncoding];
+    NSDictionary* at = [tv.textStorage attributesAtIndex:pre.length effectiveRange:NULL];
+    NSParagraphStyle* ps = at[NSParagraphStyleAttributeName];
+    *first = ps ? (int)ps.firstLineHeadIndent : 0;
+    *head = ps ? (int)ps.headIndent : 0;
+    NSNumber* st = at[NSStrikethroughStyleAttributeName];
+    *strike = st && st.integerValue != 0;
+    NSNumber* ul = at[NSUnderlineStyleAttributeName];
+    *under = ul && ul.integerValue != 0;
+    return 1;
     }
 /* the rigs': Undo (redo: Redo) as UIKit sends it -- a Command-Z, a shake, the three-finger swipe -- to the
  * text view's undo manager, if that manager says it can.  1 if it could. */

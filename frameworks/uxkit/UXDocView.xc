@@ -112,6 +112,9 @@ class UXDocView : UXView<UXTextViewDelegate>
     bool editing;
     Array<UXView>* blockViews;     // one per block, in order
     weak : UXDocViewDelegate* delegate;
+    // Given to each of its text views (UXTextView.formatObserver): a format bar following whichever
+    // block the user is in (UXFormatBar.setDocument).
+    callback textObserver void(UXTextView* tv);
     i32 laidHeight;
     i32 laidWidth;
     u32 focusText;     // the text block the user was last in (the caret's), for inserting at the caret
@@ -167,6 +170,19 @@ class UXDocView : UXView<UXTextViewDelegate>
             }
         self.relayout();
         }
+    // Its text views, now and to come, tell o of their changes and selections.
+    void setTextObserver(callback o void(UXTextView* tv))
+        {
+        textObserver = o;
+        for (u32 i = (u32)0; i < blockViews.count(); i = i + (u32)1)
+            {
+            UXTextView* tv = (UXTextView* ?)blockViews.get(i);
+            if (tv != (UXTextView*)0)
+                {
+                tv.formatObserver = o;
+                }
+            }
+        }
     void addBlockView(UXDocBlock* b, u32 at)
         {
         UXView* v = (UXView*)0;
@@ -177,6 +193,7 @@ class UXDocView : UXView<UXTextViewDelegate>
             tv.setAttributedText(b.text);
             tv.setEditable(editing);
             tv.delegate = (UXTextViewDelegate*)self;
+            tv.formatObserver = textObserver;
             if (history != (UndoManager*)0)
                 {
                 tv.setUndoManager(history); // its typing goes in the document's one history

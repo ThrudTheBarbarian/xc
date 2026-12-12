@@ -38,6 +38,7 @@ a platform. The platforms are grouped by realm:
 - [`UXSegmentedControl`](/compiler/api/uxkit/uxsegmentedcontrol/)
 - [`UXSlider`](/compiler/api/uxkit/uxslider/)
 - [`UXSplitView`](/compiler/api/uxkit/uxsplitview/)
+- [`UXFormatBar`](/compiler/api/uxkit/uxformatbar/)
 - [`UXStatusLine`](/compiler/api/uxkit/uxstatusline/)
 - [`UXStepper`](/compiler/api/uxkit/uxstepper/)
 - [`UXTabView`](/compiler/api/uxkit/uxtabview/)

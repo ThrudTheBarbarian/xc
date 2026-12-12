@@ -1719,8 +1719,10 @@ class UXScroller extends android.widget.ScrollView {
 
 // The native text view (UXTextView): a multi-line EditText whose styles are spans.  The text crosses as
 // UTF-8 bytes (not JNI's modified UTF-8, which splits an emoji in two) and style runs of five ints:
-// byte start, byte length, flags (1 bold, 2 italic, 4 underline, 8 monospace, the paragraph's
-// alignment in bits 4-5), colour (0, or 0x01RRGGBB) and size (0 = default, else dp).  A span is set
+// byte start, byte length, flags (1 bold, 2 italic, 4 underline, 8 monospace, 64 strikethrough, the
+// paragraph's alignment in bits 4-5, its quote level in bits 8-10 and 2048 a list item), colour (0, or
+// 0x01RRGGBB) and size (0 = default, else dp).  A quote level is a leading margin; a list item's later
+// lines hang past its marker.  A span is set
 // EXCLUSIVE_INCLUSIVE, so text typed after a styled run takes its style; a style chosen at an empty
 // selection is applied to the next insert.  The undo is the toolkit's: Control-Z and Control-Y go to it,
 // and a caret moving because the text changed is not reported as the user moving it.
@@ -1743,6 +1745,18 @@ class UXTextEdit extends EditText implements TextWatcher {
     static class Mono extends android.text.style.TypefaceSpan { Mono() { super("monospace"); } }
     static class Colour extends android.text.style.ForegroundColorSpan { Colour(int c) { super(c); } }
     static class Size extends android.text.style.AbsoluteSizeSpan { final int dp; Size(int dp) { super(dp, true); this.dp = dp; } }
+    static class Strike extends android.text.style.StrikethroughSpan { }
+    static final int PARA = (7 << 8) | 2048; // a paragraph's quote level and list bit
+    static class Para extends android.text.style.LeadingMarginSpan.Standard {
+        final int flags;
+        Para(int flags) {
+            super(px(((flags >> 8) & 7) * 24), px(((flags >> 8) & 7) * 24 + ((flags & 2048) != 0 ? 18 : 0)));
+            this.flags = flags & PARA;
+        }
+        static int px(int dp) {
+            return (int)(dp * android.content.res.Resources.getSystem().getDisplayMetrics().density + 0.5f);
+        }
+    }
     static class Align extends android.text.style.AlignmentSpan.Standard {
         final int code;
         Align(int code) {
@@ -1783,7 +1797,8 @@ class UXTextEdit extends EditText implements TextWatcher {
     static boolean ours(Object sp) {
         return sp instanceof android.text.style.StyleSpan || sp instanceof android.text.style.UnderlineSpan ||
                sp instanceof android.text.style.TypefaceSpan || sp instanceof android.text.style.ForegroundColorSpan ||
-               sp instanceof android.text.style.AbsoluteSizeSpan || sp instanceof android.text.style.AlignmentSpan;
+               sp instanceof android.text.style.AbsoluteSizeSpan || sp instanceof android.text.style.AlignmentSpan ||
+               sp instanceof android.text.style.StrikethroughSpan || sp instanceof Para;
     }
     // chars [a, b) in this style: every style span cut back out of the range, then the new ones on
     static void style(Editable e, int a, int b, int flags, int colour, int size) {
@@ -1804,9 +1819,13 @@ class UXTextEdit extends EditText implements TextWatcher {
         if (size > 0) e.setSpan(new Size(size), a, b, SPAN);
         int al = (flags >> 4) & 3;
         if (al != 0) e.setSpan(new Align(al), a, b, SPAN);
+        if ((flags & 64) != 0) e.setSpan(new Strike(), a, b, SPAN);
+        if ((flags & PARA) != 0) e.setSpan(new Para(flags), a, b, SPAN);
     }
     static Object clone(Object sp) {
         if (sp instanceof Size) return new Size(((Size)sp).dp);
+        if (sp instanceof Para) return new Para(((Para)sp).flags);
+        if (sp instanceof android.text.style.StrikethroughSpan) return new Strike();
         if (sp instanceof Align) return new Align(((Align)sp).code);
         if (sp instanceof android.text.style.AbsoluteSizeSpan) return new android.text.style.AbsoluteSizeSpan(((android.text.style.AbsoluteSizeSpan)sp).getSize(), ((android.text.style.AbsoluteSizeSpan)sp).getDip());
         if (sp instanceof android.text.style.ForegroundColorSpan) return new Colour(((android.text.style.ForegroundColorSpan)sp).getForegroundColor());
@@ -1839,6 +1858,8 @@ class UXTextEdit extends EditText implements TextWatcher {
             } else if (sp instanceof android.text.style.ForegroundColorSpan)
                 c = 0x1000000 | (((android.text.style.ForegroundColorSpan)sp).getForegroundColor() & 0xFFFFFF);
             else if (sp instanceof Size) z = ((Size)sp).dp;
+            else if (sp instanceof android.text.style.StrikethroughSpan) f |= 64;
+            else if (sp instanceof Para) f |= ((Para)sp).flags;
             else if (sp instanceof Align) f |= (((Align)sp).code & 3) << 4;
             else if (sp instanceof android.text.style.AlignmentSpan) {
                 android.text.Layout.Alignment a = ((android.text.style.AlignmentSpan)sp).getAlignment();
@@ -1957,8 +1978,14 @@ class UXTextEdit extends EditText implements TextWatcher {
         if (code != KeyEvent.KEYCODE_TAB || !ev.isCtrlPressed() || ev.isAltPressed() || ev.isMetaPressed()) return false;
         return nativeTvEdge(id, ev.isShiftPressed() ? 16 : 15) != 0;
     }
+    // Control-B, -I, -U: the toolkit toggles the style over the selection, if it takes them.
+    boolean tookFormatKey(int code, KeyEvent ev) {
+        if (!ev.isCtrlPressed() || ev.isShiftPressed() || ev.isAltPressed() || ev.isMetaPressed()) return false;
+        int edge = code == KeyEvent.KEYCODE_B ? 17 : code == KeyEvent.KEYCODE_I ? 18 : code == KeyEvent.KEYCODE_U ? 19 : 0;
+        return edge != 0 && nativeTvEdge(id, edge) != 0;
+    }
     @Override public boolean onKeyShortcut(int code, KeyEvent ev) {
-        if (tookUndoKey(code, ev) || tookPartKey(code, ev)) return true;
+        if (tookUndoKey(code, ev) || tookPartKey(code, ev) || tookFormatKey(code, ev)) return true;
         return super.onKeyShortcut(code, ev);
     }
     // the text menu's Undo and Redo, where a version has them: the toolkit's too
@@ -1970,7 +1997,7 @@ class UXTextEdit extends EditText implements TextWatcher {
         return super.onTextContextMenuItem(item);
     }
     @Override public boolean onKeyDown(int code, KeyEvent ev) {
-        if (tookUndoKey(code, ev) || tookPartKey(code, ev)) return true;
+        if (tookUndoKey(code, ev) || tookPartKey(code, ev) || tookFormatKey(code, ev)) return true;
         if (ev.getMetaState() == 0 && tookEdge(code)) return true; // the toolkit moved on: the key is used
         if (ev.isShiftPressed() && !ev.isCtrlPressed() && !ev.isAltPressed() && !ev.isMetaPressed() && tookExtend(code))
             return true; // the selection went on into the next block: the view does not extend its own
@@ -2072,6 +2099,25 @@ class UXTextEdit extends EditText implements TextWatcher {
         if (ic != null) ic.commitText(new String(text, U8), 1);
     }
     int testEditable() { return getKeyListener() != null ? 1 : 0; }
+    // For tests: at byte b, the paragraph's first-line and later-line leading margins in dp (bits 0-11
+    // and 12-23), struck through (bit 24), underlined (bit 25); -1 past the end.
+    int testPara(int b) {
+        android.text.Editable e = getText();
+        byte[] u = e.toString().getBytes(U8);
+        if (b < 0 || b >= u.length) return -1;
+        int i = charOf(u, b);
+        int first = 0, rest = 0, strike = 0, under = 0;
+        float d = android.content.res.Resources.getSystem().getDisplayMetrics().density;
+        for (Object sp : e.getSpans(i, i + 1, Object.class)) {
+            if (e.getSpanStart(sp) > i || e.getSpanEnd(sp) <= i) continue;
+            if (sp instanceof Para) {
+                first = (int)(((Para)sp).getLeadingMargin(true) / d + 0.5f);
+                rest = (int)(((Para)sp).getLeadingMargin(false) / d + 0.5f);
+            } else if (sp instanceof android.text.style.StrikethroughSpan) strike = 1;
+            else if (sp instanceof android.text.style.UnderlineSpan) under = 1;
+        }
+        return (first & 0xFFF) | ((rest & 0xFFF) << 12) | (strike << 24) | (under << 25);
+    }
     // For tests: a key as it reaches the view -- an arrow or Delete as a hardware key press (down, then
     // up), Backspace as the soft keyboard sends it (text deleted before the caret, through the input
     // connection).

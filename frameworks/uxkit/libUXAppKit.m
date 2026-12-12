@@ -7314,6 +7314,13 @@ static int ak_u8_of(NSString* s, NSUInteger i)
         i = cr.location;
     return (int)[[s substringToIndex:i] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
     }
+// More of a run's flags (UXTextView.xc): 64 strikethrough, the quote level in bits 8-10, 2048 a list
+// item.  UXKit's own record (UXStyleFlags) keeps these with bold, italic, underline and monospace.
+#define UX_TV_STRIKE 64
+#define UX_TV_LIST 2048
+#define UX_TV_OWN_FLAGS (15 | UX_TV_STRIKE | (7 << 8) | UX_TV_LIST)
+#define UX_TV_QUOTE_INDENT 24 // points per quote level
+#define UX_TV_LIST_HANG 18    // a list item's later lines, past its marker
 static NSDictionary* ak_tv_attrs(int flags, int colour, int size, const ak_tv_look* lk)
     {
     CGFloat pt = size > 0 ? (CGFloat)size : (lk->size > 0 ? (CGFloat)lk->size : UX_TV_FONT);
@@ -7327,14 +7334,20 @@ static NSDictionary* ak_tv_attrs(int flags, int colour, int size, const ak_tv_lo
     d[NSFontAttributeName] = f;
     // the style flags as UXKit set them: AppKit swaps the font of a character it has no glyph for (an
     // emoji's), and the swapped font has lost the bold or italic that reading it back would find
-    d[@"UXStyleFlags"] = @(flags & 15);
+    d[@"UXStyleFlags"] = @(flags & UX_TV_OWN_FLAGS);
     if (flags & 4)
         d[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
+    if (flags & UX_TV_STRIKE)
+        d[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
     d[NSForegroundColorAttributeName] = colour ? ak_rgb(colour) : (lk->ink ? ak_rgb(lk->ink) : [NSColor textColor]);
     NSMutableParagraphStyle* ps = [[NSMutableParagraphStyle alloc] init];
     int al = (flags >> 4) & 3;
     [ps setAlignment:(al == 1 ? NSTextAlignmentRight : al == 2 ? NSTextAlignmentCenter
                                                      : al == 3 ? NSTextAlignmentJustified : NSTextAlignmentLeft)];
+    // a quote level is an indent; a list item's later lines hang past its marker
+    CGFloat in = (CGFloat)(((flags >> 8) & 7) * UX_TV_QUOTE_INDENT);
+    [ps setFirstLineHeadIndent:in];
+    [ps setHeadIndent:in + ((flags & UX_TV_LIST) ? UX_TV_LIST_HANG : 0)];
     d[NSParagraphStyleAttributeName] = ps;
     return d;
     }
@@ -7394,6 +7407,12 @@ static BOOL ak_tv_key_equivalent(__unsafe_unretained id self, SEL _cmd, __unsafe
         }
     if (shift)
         return NO;
+    if (g_tv_edge && ([k isEqualToString:@"b"] || [k isEqualToString:@"i"] || [k isEqualToString:@"u"]))
+        {
+        int tag = ak_tv_tag(tv); // Command-B, -I, -U: the toolkit toggles the style over the selection
+        int edge = [k isEqualToString:@"b"] ? 17 : [k isEqualToString:@"i"] ? 18 : 19;
+        return g_tv_edge(tag / 1000, tag % 1000, edge) ? YES : NO;
+        }
     if ([k isEqualToString:@"x"])
         [tv cut:nil];
     else if ([k isEqualToString:@"c"])
@@ -7581,9 +7600,12 @@ int ux_ak_textview_read(int handle, int node, char* buf, int cap, int* runs, int
                           NSNumber* ul = at[NSUnderlineStyleAttributeName];
                           if (ul && [ul integerValue] != 0)
                               fl |= 4;
+                          NSNumber* st = at[NSStrikethroughStyleAttributeName];
+                          if (st && [st integerValue] != 0)
+                              fl |= UX_TV_STRIKE;
                           NSNumber* own = at[@"UXStyleFlags"];
                           if (own) // UXKit's own record wins over what the (possibly swapped) font says
-                              fl = (fl & ~15) | ([own intValue] & 15);
+                              fl = (fl & ~UX_TV_OWN_FLAGS) | ([own intValue] & UX_TV_OWN_FLAGS);
                           NSParagraphStyle* ps = at[NSParagraphStyleAttributeName];
                           if (ps)
                               {
@@ -8016,6 +8038,32 @@ int ux_ak_test_textview_key(int handle, int node, int key, int shift)
                charactersIgnoringModifiers:[NSString stringWithCharacters:&c length:1]
                                  isARepeat:NO keyCode:0];
     return [[tv window] performKeyEquivalent:e] ? 1 : 0;
+    }
+/* For tests: at byte b of a text view's text, the paragraph's first-line and later-line indents, and
+ * whether the character is struck through and underlined.  0 when there is no such view or byte. */
+int ux_ak_test_textview_para(int handle, int node, int b, int* first, int* head, int* strike, int* under)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv)
+        return 0;
+    NSString* s = [[tv textStorage] string];
+    NSData* u8 = [s dataUsingEncoding:NSUTF8StringEncoding];
+    if (b < 0 || b >= (int)[u8 length])
+        return 0;
+    const unsigned char* ub = (const unsigned char*)[u8 bytes];
+    while (b > 0 && (ub[b] & 0xC0) == 0x80) // inside a character: from its start
+        b--;
+    NSString* pre = [[NSString alloc] initWithBytes:[u8 bytes] length:(NSUInteger)b encoding:NSUTF8StringEncoding];
+    NSUInteger i = [pre length];
+    NSDictionary* at = [[tv textStorage] attributesAtIndex:i effectiveRange:NULL];
+    NSParagraphStyle* ps = at[NSParagraphStyleAttributeName];
+    *first = ps ? (int)[ps firstLineHeadIndent] : 0;
+    *head = ps ? (int)[ps headIndent] : 0;
+    NSNumber* st = at[NSStrikethroughStyleAttributeName];
+    *strike = st && [st integerValue] != 0;
+    NSNumber* ul = at[NSUnderlineStyleAttributeName];
+    *under = ul && [ul integerValue] != 0;
+    return 1;
     }
 /* For tests: the whole of window `handle` -- title bar, toolbar and content -- into a PPM. */
 /* For tests: a native control's frame, in its window's content coordinates (top-left origin). */

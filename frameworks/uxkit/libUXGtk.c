@@ -4821,6 +4821,11 @@ static int tv_byte_of(const char* t, int chars)
         return (int)strlen(t);
     return (int)(g_utf8_offset_to_pointer(t, chars) - t);
     }
+/* More of a run's flags (UXTextView.xc): 64 strikethrough, the quote level in bits 8-10, 2048 a list item. */
+#define UX_TV_STRIKE 64
+#define UX_TV_LIST 2048
+#define UX_TV_QUOTE_INDENT 24 /* pixels per quote level */
+#define UX_TV_LIST_HANG 18    /* a list item's later lines, past its marker */
 static GtkTextTag* tv_tag(GtkTextBuffer* b, const char* name)
     {
     GtkTextTagTable* tt = gtk_text_buffer_get_tag_table(b);
@@ -4855,6 +4860,16 @@ static GtkTextTag* tv_tag(GtkTextBuffer* b, const char* name)
         {
         int a = atoi(name + 4);
         g_object_set(t, "justification", a == 1 ? GTK_JUSTIFY_RIGHT : a == 2 ? GTK_JUSTIFY_CENTER : GTK_JUSTIFY_FILL, NULL);
+        }
+    else if (!strcmp(name, "ux-x"))
+        g_object_set(t, "strikethrough", TRUE, NULL);
+    else if (!strncmp(name, "ux-q", 4))
+        {
+        /* "ux-q<level>", "l" after it for a list item: a quote level is an indent; a list item's later
+         * lines hang past its marker */
+        int q = atoi(name + 4);
+        int list = strchr(name + 4, 'l') != NULL;
+        g_object_set(t, "left-margin", q * UX_TV_QUOTE_INDENT + (list ? UX_TV_LIST_HANG : 0), "indent", list ? -UX_TV_LIST_HANG : 0, NULL);
         }
     return t;
     }
@@ -4898,6 +4913,13 @@ static void tv_style(GtkTextBuffer* b, int a, int z, int flags, int colour, int 
         snprintf(name, sizeof name, "ux-a%d", (flags >> 4) & 3);
         gtk_text_buffer_apply_tag(b, tv_tag(b, name), &r[0], &r[1]);
         }
+    if (flags & UX_TV_STRIKE)
+        gtk_text_buffer_apply_tag(b, tv_tag(b, "ux-x"), &r[0], &r[1]);
+    if (flags & ((7 << 8) | UX_TV_LIST))
+        {
+        snprintf(name, sizeof name, "ux-q%d%s", (flags >> 8) & 7, (flags & UX_TV_LIST) ? "l" : "");
+        gtk_text_buffer_apply_tag(b, tv_tag(b, name), &r[0], &r[1]);
+        }
     }
 /* the style at a char: from its tags' names */
 static void tv_style_at(GtkTextIter* it, int* flags, int* colour, int* size)
@@ -4918,6 +4940,8 @@ static void tv_style_at(GtkTextIter* it, int* flags, int* colour, int* size)
             else if (k == 'c') c = 0x1000000 | (int)strtol(name + 4, NULL, 16);
             else if (k == 's') z = atoi(name + 4);
             else if (k == 'a') f |= (atoi(name + 4) & 3) << 4;
+            else if (k == 'x') f |= UX_TV_STRIKE;
+            else if (k == 'q') f |= ((atoi(name + 4) & 7) << 8) | (strchr(name + 4, 'l') ? UX_TV_LIST : 0);
             }
         g_free(name);
         }
@@ -5122,6 +5146,8 @@ static gboolean tv_key(GtkEventControllerKey* k, guint keyval, guint code, GdkMo
         }
     if (m & GDK_SHIFT_MASK)
         return FALSE;
+    if ((key == GDK_KEY_b || key == GDK_KEY_i || key == GDK_KEY_u) && gTvEdge) /* the toolkit toggles the style */
+        return gTvEdge(h, n, key == GDK_KEY_b ? 17 : key == GDK_KEY_i ? 18 : 19) ? TRUE : FALSE;
     if (key == GDK_KEY_x)
         g_signal_emit_by_name(tv, "cut-clipboard");
     else if (key == GDK_KEY_c)
@@ -5470,6 +5496,40 @@ int ux_gtk_test_textview_placeholder(int handle, int node, char* out, int cap)
     if (cap > 0)
         snprintf(out, (size_t)cap, "%s", label ? gtk_label_get_text(GTK_LABEL(label)) : "");
     return label && gtk_widget_get_visible(label) ? 1 : 0;
+    }
+/* For tests: at byte b of a text view's text, the paragraph's left margin and first-line indent and
+ * whether the character is struck through and underlined, from its tags.  0 when there is no such view. */
+int ux_gtk_test_textview_para(int handle, int node, int b, int* left, int* indent, int* strike, int* under)
+    {
+    GtkTextView* tv = tv_at(handle, node);
+    if (!tv)
+        return 0;
+    GtkTextBuffer* buf = gtk_text_view_get_buffer(tv);
+    GtkTextIter s, e;
+    gtk_text_buffer_get_bounds(buf, &s, &e);
+    char* t = gtk_text_buffer_get_text(buf, &s, &e, FALSE);
+    GtkTextIter it;
+    gtk_text_buffer_get_iter_at_offset(buf, &it, tv_char_of(t, b));
+    g_free(t);
+    *left = 0;
+    *indent = 0;
+    *strike = 0;
+    *under = 0;
+    GSList* tags = gtk_text_iter_get_tags(&it);
+    for (GSList* l = tags; l; l = l->next)
+        {
+        char* name = NULL;
+        g_object_get(l->data, "name", &name, NULL);
+        if (name && !strncmp(name, "ux-q", 4))
+            g_object_get(l->data, "left-margin", left, "indent", indent, NULL);
+        else if (name && !strcmp(name, "ux-x"))
+            *strike = 1;
+        else if (name && !strcmp(name, "ux-u"))
+            *under = 1;
+        g_free(name);
+        }
+    g_slist_free(tags);
+    return 1;
     }
 void ux_gtk_textview_set_editable(int handle, int node, int on)
     {

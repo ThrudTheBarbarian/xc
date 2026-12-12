@@ -2,12 +2,16 @@
 // and back: what a mail client sends as the text/html part of a message it composed, and what it shows
 // in its editor when replying to one.
 //
-// Writing: each paragraph is a <div> (an empty one holds a <br>), aligned with text-align; each run is
-// escaped and wrapped in <b>, <i>, <u>, and a <span> for its colour, size and a monospace face.
-// Reading takes the same and the common tags around it: b/strong, i/em, u, code/tt/pre, br, p/div/li
-// and h1-h6 as paragraphs, span/font with color, font-size and font-family, entities by name and
-// number; other tags are dropped and their text kept, and a <script>, <style> or <head> is dropped
-// whole.  Nothing is fetched, nothing runs: the result is text with styles.
+// Writing: each paragraph is a <div> (an empty one holds a <br>), aligned with text-align, or an <li>
+// of a <ul> or <ol> when it is a list item (its marker is the list's to draw, so it is left out);
+// paragraphs quoted to a depth sit in that many <blockquote type="cite">s.  Each run is escaped and
+// wrapped in <b>, <i>, <u>, <s>, an <a href> for a link, and a <span> for its colour, size and a
+// monospace face.
+// Reading takes the same and the common tags around it: b/strong, i/em, u, s/strike/del, a href,
+// code/tt/pre, br, p/div/li and h1-h6 as paragraphs, blockquote (one level deeper each), ul and ol
+// (each item gets its marker, numbered in an ol), span/font with color, font-size and font-family,
+// entities by name and number; other tags are dropped and their text kept, and a <script>, <style> or
+// <head> is dropped whole.  Nothing is fetched, nothing runs: the result is text with styles.
 #import "UXTextStyle.xc"
 #import "UXTextLayout.xc"
 #import "AttributedString.xc"
@@ -92,6 +96,8 @@ class UXHTMLText : Object
         u8* text = textStr.cString();
         i32 len = as.length();
         i32 p = (i32)0;
+        i32 depth = (i32)0;             // <blockquote>s open
+        i32 inList = (i32)UX_LIST_NONE; // the <ul> or <ol> open
         while (p <= len)
             {
             i32 e = p;
@@ -108,7 +114,30 @@ class UXHTMLText : Object
                 {
                 ps = new UXTextStyle();
                 }
-            o.add((u8*)"<div");
+            // a list item only while its marker is there
+            i32 ml = ps.list != (i32)UX_LIST_NONE ? UXTextStyle.markerLength(text, p, e) : (i32)0;
+            i32 kind = ml > (i32)0 ? ps.list : (i32)UX_LIST_NONE;
+            if (inList != (i32)UX_LIST_NONE && (kind != inList || ps.quote != depth))
+                {
+                o.add(inList == (i32)UX_LIST_NUMBER ? (u8*)"</ol>\n" : (u8*)"</ul>\n");
+                inList = (i32)UX_LIST_NONE;
+                }
+            while (depth > ps.quote)
+                {
+                o.add((u8*)"</blockquote>\n");
+                depth = depth - (i32)1;
+                }
+            while (depth < ps.quote)
+                {
+                o.add((u8*)"<blockquote type=\"cite\">\n");
+                depth = depth + (i32)1;
+                }
+            if (kind != (i32)UX_LIST_NONE && inList == (i32)UX_LIST_NONE)
+                {
+                o.add(kind == (i32)UX_LIST_NUMBER ? (u8*)"<ol>\n" : (u8*)"<ul>\n");
+                inList = kind;
+                }
+            o.add(kind != (i32)UX_LIST_NONE ? (u8*)"<li" : (u8*)"<div");
             if (ps.alignment == (i32)UX_ALIGN_CENTER)
                 {
                 o.add((u8*)" style=\"text-align:center\"");
@@ -122,30 +151,64 @@ class UXHTMLText : Object
                 o.add((u8*)" style=\"text-align:justify\"");
                 }
             o.byte((u8)62);
-            if (e == p)
+            if (e == p + ml)
                 {
                 o.add((u8*)"<br>");
                 }
-            i32 i = p;
+            i32 i = p + ml;
             while (i < e)
                 {
                 i32 j = UXTextLayout.styleEnd(as, i, e);
                 UXTextStyle* st = UXTextStyle.at(as, i);
-                UXHTMLText.writeRun(o, text, p, i, j, st, baseSize);
+                UXHTMLText.writeRun(o, text, p + ml, i, j, st, baseSize);
                 i = j;
                 }
-            o.add((u8*)"</div>\n");
+            o.add(kind != (i32)UX_LIST_NONE ? (u8*)"</li>\n" : (u8*)"</div>\n");
             if (e >= len)
                 {
                 break;
                 }
             p = e + (i32)1;
             }
+        if (inList != (i32)UX_LIST_NONE)
+            {
+            o.add(inList == (i32)UX_LIST_NUMBER ? (u8*)"</ol>\n" : (u8*)"</ul>\n");
+            }
+        while (depth > (i32)0)
+            {
+            o.add((u8*)"</blockquote>\n");
+            depth = depth - (i32)1;
+            }
         return o.asString();
         }
     static void writeRun(UXHTMLBuf* o, u8* text, i32 para, i32 i, i32 j, UXTextStyle* st, i32 baseSize)
         {
         bool span = st.color >= (i32)0 || (st.size > (i16)0 && (i32)st.size != baseSize) || st.monospace;
+        if (st.link != (String*)0)
+            {
+            o.add((u8*)"<a href=\"");
+            u8* u = st.link.cString();
+            for (i32 k = (i32)0; u[k] != (u8)0; k = k + (i32)1)
+                {
+                if (u[k] == (u8)34)
+                    {
+                    o.add((u8*)"&quot;");
+                    }
+                else if (u[k] == (u8)38)
+                    {
+                    o.add((u8*)"&amp;");
+                    }
+                else if (u[k] == (u8)60)
+                    {
+                    o.add((u8*)"&lt;");
+                    }
+                else
+                    {
+                    o.byte(u[k]);
+                    }
+                }
+            o.add((u8*)"\">");
+            }
         if (st.bold)
             {
             o.add((u8*)"<b>");
@@ -157,6 +220,10 @@ class UXHTMLText : Object
         if (st.underline)
             {
             o.add((u8*)"<u>");
+            }
+        if (st.strike)
+            {
+            o.add((u8*)"<s>");
             }
         if (span)
             {
@@ -223,6 +290,10 @@ class UXHTMLText : Object
             {
             o.add((u8*)"</span>");
             }
+        if (st.strike)
+            {
+            o.add((u8*)"</s>");
+            }
         if (st.underline)
             {
             o.add((u8*)"</u>");
@@ -234,6 +305,10 @@ class UXHTMLText : Object
         if (st.bold)
             {
             o.add((u8*)"</b>");
+            }
+        if (st.link != (String*)0)
+            {
+            o.add((u8*)"</a>");
             }
         }
 
@@ -318,6 +393,19 @@ class UXHTMLText : Object
                          !UXHTMLText.same(nm, (u8*)"input"))
                     {
                     st.push(nm, html, ns + nl, end);
+                    if (UXHTMLText.same(nm, (u8*)"li"))
+                        {
+                        String* mk = st.nextMarker();
+                        if (mk != (String*)0)
+                            {
+                            u8* mb = mk.cString();
+                            for (i32 q = (i32)0; mb[q] != (u8)0; q = q + (i32)1)
+                                {
+                                UXHTMLText.addText(text, runs, st, mb[q]);
+                                }
+                            lastSpace = true;
+                            }
+                        }
                     }
                 i = html[end] == (u8)0 ? end : end + (i32)1;
                 continue;
@@ -394,6 +482,22 @@ class UXHTMLText : Object
             if (s.alignment != (i32)UX_ALIGN_LEFT)
                 {
                 UXTextStyle.setAlignment(as, s.alignment, a, b - a);
+                }
+            if (s.strike)
+                {
+                UXTextStyle.setStrike(as, true, a, b - a);
+                }
+            if (s.quote > (i32)0)
+                {
+                UXTextStyle.setQuote(as, s.quote, a, b - a);
+                }
+            if (s.list != (i32)UX_LIST_NONE)
+                {
+                UXTextStyle.setList(as, s.list, a, b - a);
+                }
+            if (s.link != (String*)0)
+                {
+                UXTextStyle.setLink(as, s.link, a, b - a);
                 }
             }
         return as;
@@ -602,6 +706,7 @@ class UXHTMLOpen : Object
     u8 name[12];
     UXTextStyle* style;
     bool pre;
+    i32 items; // an <ol>'s or <ul>'s items so far
     }
 class UXHTMLState : Object
     {
@@ -632,6 +737,10 @@ class UXHTMLState : Object
         s.color = was.color;
         s.size = was.size;
         s.alignment = was.alignment;
+        s.strike = was.strike;
+        s.quote = was.quote;
+        s.list = was.list;
+        s.link = was.link;
         UXHTMLOpen* o = new UXHTMLOpen();
         o.pre = self.pre();
         if (UXHTMLText.same(nm, (u8*)"b") || UXHTMLText.same(nm, (u8*)"strong") || (nm[0] == (u8)104 && nm[1] >= (u8)49 && nm[1] <= (u8)54 && nm[2] == (u8)0))
@@ -642,9 +751,37 @@ class UXHTMLState : Object
             {
             s.italic = true;
             }
-        if (UXHTMLText.same(nm, (u8*)"u") || UXHTMLText.same(nm, (u8*)"a"))
+        if (UXHTMLText.same(nm, (u8*)"a"))
+            {
+            String* href = UXHTMLState.hrefOf(html, a, e);
+            if (href != (String*)0)
+                {
+                s.link = href;
+                }
+            else
+                {
+                s.underline = true; // an anchor with no address, shown as it was
+                }
+            }
+        if (UXHTMLText.same(nm, (u8*)"u"))
             {
             s.underline = true;
+            }
+        if (UXHTMLText.same(nm, (u8*)"s") || UXHTMLText.same(nm, (u8*)"strike") || UXHTMLText.same(nm, (u8*)"del"))
+            {
+            s.strike = true;
+            }
+        if (UXHTMLText.same(nm, (u8*)"blockquote") && s.quote < (i32)UX_QUOTE_MAX)
+            {
+            s.quote = s.quote + (i32)1;
+            }
+        if (UXHTMLText.same(nm, (u8*)"ul"))
+            {
+            s.list = (i32)UX_LIST_BULLET;
+            }
+        if (UXHTMLText.same(nm, (u8*)"ol"))
+            {
+            s.list = (i32)UX_LIST_NUMBER;
             }
         if (UXHTMLText.same(nm, (u8*)"code") || UXHTMLText.same(nm, (u8*)"tt") || UXHTMLText.same(nm, (u8*)"pre"))
             {
@@ -668,6 +805,69 @@ class UXHTMLState : Object
             }
         o.name[k] = (u8)0;
         open.add(o);
+        }
+    // An <li> opens: the marker its list gives it ("• ", or the next number in an <ol>); nil outside
+    // a list.
+    String* nextMarker(void)
+        {
+        i32 k = (i32)open.count() - (i32)1;
+        while (k >= (i32)0)
+            {
+            UXHTMLOpen* o = (UXHTMLOpen* ?)open.get((u16)k);
+            bool ol = UXHTMLText.same(&o.name[0], (u8*)"ol");
+            if (ol || UXHTMLText.same(&o.name[0], (u8*)"ul"))
+                {
+                o.items = o.items + (i32)1;
+                return UXTextStyle.marker(ol ? (i32)UX_LIST_NUMBER : (i32)UX_LIST_BULLET, o.items);
+                }
+            k = k - (i32)1;
+            }
+        return (String*)0;
+        }
+    // href="..." (or '...', or bare) in a tag's attributes html[a..e), &amp; read as &; nil without one.
+    static String* hrefOf(u8* html, i32 a, i32 e)
+        {
+        i32 k = a;
+        while (k + (i32)4 < e)
+            {
+            if (UXHTMLState.at(html, k, e, (u8*)"href") && (k == a || html[k - (i32)1] == (u8)32 || html[k - (i32)1] == (u8)9 || html[k - (i32)1] == (u8)10))
+                {
+                i32 q = k + (i32)4;
+                while (q < e && html[q] == (u8)32)
+                    {
+                    q = q + (i32)1;
+                    }
+                if (q >= e || html[q] != (u8)61)
+                    {
+                    return (String*)0;
+                    }
+                q = q + (i32)1;
+                while (q < e && html[q] == (u8)32)
+                    {
+                    q = q + (i32)1;
+                    }
+                u8 quote = q < e && (html[q] == (u8)34 || html[q] == (u8)39) ? html[q] : (u8)0;
+                if (quote != (u8)0)
+                    {
+                    q = q + (i32)1;
+                    }
+                UXHTMLBuf* b = new UXHTMLBuf();
+                while (q < e && (quote != (u8)0 ? html[q] != quote : (html[q] != (u8)32 && html[q] != (u8)62 && html[q] != (u8)47)))
+                    {
+                    if (html[q] == (u8)38 && UXHTMLState.at(html, q, e, (u8*)"&amp;"))
+                        {
+                        b.byte((u8)38);
+                        q = q + (i32)5;
+                        continue;
+                        }
+                    b.byte(html[q]);
+                    q = q + (i32)1;
+                    }
+                return b.asString();
+                }
+            k = k + (i32)1;
+            }
+        return (String*)0;
         }
     // A tag closes: back to the nearest open one of that name (one left open inside it goes too).
     void pop(u8* nm)
