@@ -103,6 +103,8 @@ export default {
 			items: [
 				{ label: 'UXAnimation', slug: 'compiler/api/uxkit/uxanimation' },
 				{ label: 'UXColor', slug: 'compiler/api/uxkit/uxcolor' },
+				{ label: 'UXDiagram', slug: 'compiler/api/uxkit/uxdiagram' },
+				{ label: 'UXDiagramView', slug: 'compiler/api/uxkit/uxdiagramview' },
 				{ label: 'UXGeom', slug: 'compiler/api/uxkit/uxgeom' },
 				{ label: 'UXGradient', slug: 'compiler/api/uxkit/uxgradient' },
 				{ label: 'UXGraphLayout', slug: 'compiler/api/uxkit/uxgraphlayout' },
