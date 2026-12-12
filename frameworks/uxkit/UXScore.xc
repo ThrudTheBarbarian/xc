@@ -93,6 +93,7 @@ class UXScoreEvent : Object
     i32 slurEnds;
     u8* volta;             // an ending starts here: its numbers ("1", "2", "1,3"), or 0
     Array* lyrics;         // UXScoreLyric, a verse each, or 0
+    i32 lyricRoom;         // laid out: the width its syllables need, centred, before the next ones
     void init(void)
         {
         steps = new UXVecInts();
@@ -175,6 +176,8 @@ class UXScoreVoice : Object
     i32 index;
     Array* events;
     UXScoreReader* reader;
+    weak : UXScoreVoice* host; // drawn on that voice's staff (an & overlay, or a %%score (a b) partner), or 0
+    UXScoreVoice* overlay;     // its & overlay voice, made the first time one is read, or 0
     UXVecInts* sysStart; // laid out: each system's first event in this voice, and one past its last
     UXVecInts* sysEnd;
     void init(void)
@@ -219,12 +222,16 @@ class UXScore : Object
     Array* order;     // %%score: the voices' ids in staff order (String), or empty
     Array* braceFrom; // %%score { a b }: each braced group's first and last ids (String)
     Array* braceTo;
+    Array* shareWho;  // %%score (a b): each voice drawn on another's staff, and that staff's voice (String)
+    Array* shareHost;
     void init(void)
         {
         voices = new Array();
         order = new Array();
         braceFrom = new Array();
         braceTo = new Array();
+        shareWho = new Array();
+        shareHost = new Array();
         cur = self.newVoice();
         events = cur.events;
         meterNum = 4;
@@ -271,6 +278,7 @@ class UXScore : Object
         UXScoreReader* r = new UXScoreReader();
         r.score = self;
         r.voice = v;
+        r.home = v;
         v.reader = r;
         voices.add(v);
         return v;
@@ -357,12 +365,27 @@ class UXScore : Object
         order = new Array();
         braceFrom = new Array();
         braceTo = new Array();
+        shareWho = new Array();
+        shareHost = new Array();
         String* open = (String*)0;
         String* lastId = (String*)0;
+        bool inShare = false;      // within ( ): the voices share one staff, the first one's
+        String* shareFirst = (String*)0;
         while (i < end)
             {
             u8 c = s[i];
-            if (c == (u8)123)
+            if (c == (u8)40)
+                {
+                inShare = true;
+                shareFirst = (String*)0;
+                i = i + 1;
+                }
+            else if (c == (u8)41)
+                {
+                inShare = false;
+                i = i + 1;
+                }
+            else if (c == (u8)123)
                 {
                 open = String.withCString((u8*)"");
                 i = i + 1;
@@ -393,6 +416,15 @@ class UXScore : Object
                 String* ident = String.withCString(t);
                 free((pointer)t);
                 order.add((Object*)ident);
+                if (inShare && shareFirst == (String*)0)
+                    {
+                    shareFirst = ident;
+                    }
+                else if (inShare)
+                    {
+                    shareWho.add((Object*)ident);
+                    shareHost.add((Object*)shareFirst);
+                    }
                 if (open != (String*)0 && open.byteLength() == (u32)0)
                     {
                     open = ident;
@@ -404,6 +436,7 @@ class UXScore : Object
     // The voices with notes, in staff order: %%score's, then any it leaves out in the order met.
     Array* staves(void)
         {
+        self.resolveShares();
         Array* out = new Array();
         for (u32 k = (u32)0; k < order.count(); k = k + (u32)1)
             {
@@ -411,7 +444,7 @@ class UXScore : Object
             for (i32 v = 0; v < self.voiceCount(); v = v + 1)
                 {
                 UXScoreVoice* w = self.voiceAt(v);
-                if (w.id != (u8*)0 && w.count() > 0 && UXScore.sameText(w.id, want.cString()) && !UXScore.holds(out, w))
+                if (w.id != (u8*)0 && w.count() > 0 && w.host == (UXScoreVoice*)0 && UXScore.sameText(w.id, want.cString()) && !UXScore.holds(out, w))
                     {
                     out.add((Object*)w);
                     }
@@ -420,7 +453,7 @@ class UXScore : Object
         for (i32 v2 = 0; v2 < self.voiceCount(); v2 = v2 + 1)
             {
             UXScoreVoice* w2 = self.voiceAt(v2);
-            if (w2.count() > 0 && !UXScore.holds(out, w2))
+            if (w2.count() > 0 && w2.host == (UXScoreVoice*)0 && !UXScore.holds(out, w2))
                 {
                 out.add((Object*)w2);
                 }
@@ -430,6 +463,66 @@ class UXScore : Object
             out.add((Object*)self.voiceAt(0));
             }
         return out;
+        }
+    // %%score (a b): b (and any after it) is drawn on a's staff, when both are voices with notes.
+    void resolveShares(void)
+        {
+        for (u32 k = (u32)0; k < shareWho.count(); k = k + (u32)1)
+            {
+            UXScoreVoice* who = self.voiceById(((String*)shareWho.get(k)).cString());
+            UXScoreVoice* on = self.voiceById(((String*)shareHost.get(k)).cString());
+            if (who != (UXScoreVoice*)0 && on != (UXScoreVoice*)0 && who != on && on.host == (UXScoreVoice*)0 && who.count() > 0)
+                {
+                who.host = on;
+                }
+            }
+        }
+    UXScoreVoice* voiceById(u8* ident)
+        {
+        for (i32 v = 0; v < self.voiceCount(); v = v + 1)
+            {
+            UXScoreVoice* w = self.voiceAt(v);
+            if (w.id != (u8*)0 && UXScore.sameText(w.id, ident))
+                {
+                return w;
+                }
+            }
+        return (UXScoreVoice*)0;
+        }
+    // The voices drawn on a staff: its own, then its & overlay, then its %%score partners.
+    Array* lanesOf(UXScoreVoice* staff)
+        {
+        Array* out = new Array();
+        out.add((Object*)staff);
+        if (staff.overlay != (UXScoreVoice*)0 && staff.overlay.count() > 0)
+            {
+            out.add((Object*)staff.overlay);
+            }
+        for (i32 v = 0; v < self.voiceCount(); v = v + 1)
+            {
+            UXScoreVoice* w = self.voiceAt(v);
+            if (w.host == staff && w != staff.overlay && w.count() > 0)
+                {
+                out.add((Object*)w);
+                if (w.overlay != (UXScoreVoice*)0 && w.overlay.count() > 0)
+                    {
+                    out.add((Object*)w.overlay);
+                    }
+                }
+            }
+        return out;
+        }
+    // The voice an & overlay of `home` is read into: no id of its own, drawn on home's staff.
+    UXScoreVoice* overlayOf(UXScoreVoice* home)
+        {
+        if (home.overlay == (UXScoreVoice*)0)
+            {
+            UXScoreVoice* o = self.newVoice();
+            o.host = home;
+            o.bass = home.bass;
+            home.overlay = o;
+            }
+        return home.overlay;
         }
     static bool holds(Array* a, Object* o)
         {
@@ -822,6 +915,11 @@ class UXScore : Object
         i32 n = self.barCount();
         s.appendFormat(n == 1 ? ", %d bar" : ", %d bars", n);
         i32 staves = (i32)self.staves().count();
+        for (i32 v = 0; v < self.voiceCount(); v = v + 1)
+            {
+            UXScoreVoice* w = self.voiceAt(v);
+            staves = staves + (w.host != (UXScoreVoice*)0 && w.id != (u8*)0 && w.count() > 0 ? 1 : 0); // a voice sharing a staff (not an & overlay)
+            }
         if (staves > 1)
             {
             s.appendFormat(", %d voices", staves);
@@ -851,7 +949,9 @@ class UXScore : Object
 class UXScoreReader : Object
     {
     UXScore* score;
-    UXScoreVoice* voice;
+    UXScoreVoice* voice;        // where what is read goes: home, or its & overlay until the bar line
+    weak : UXScoreVoice* home;  // this reader's voice
+    UXScoreEvent* homeLast;     // home's last note, kept while an overlay is read
     bool gap;
     // what the next note or rest takes: slurs begun, decorations, words over it, grace notes, an ending
     i32 pendingSlurs;
@@ -1307,8 +1407,101 @@ class UXScoreReader : Object
             }
         return i < end ? i + 1 : end;
         }
+    // & in a bar: what follows, to the bar line, is a second voice on the same staff from the bar's
+    // start.  The overlay voice is given an unseen rest for each bar it has not had, as long as that
+    // bar is in this voice, so its bars line up with this voice's.  One overlay a bar.
+    void startOverlay(void)
+        {
+        if (voice != home)
+            {
+            return;
+            }
+        UXScoreVoice* o = score.overlayOf(home);
+        i32 hb = UXScoreReader.barsIn(home);
+        i32 ob = UXScoreReader.barsIn(o);
+        while (ob < hb)
+            {
+            i32 t = UXScoreReader.barTicks(home, ob);
+            if (t > 0)
+                {
+                UXScoreEvent* sp = new UXScoreEvent();
+                sp.kind = UX_SCORE_SPACE;
+                sp.ticks = t;
+                sp.voice = o.index;
+                UXScore.shape(sp);
+                o.events.add(sp);
+                }
+            UXScoreEvent* b = new UXScoreEvent();
+            b.kind = UX_SCORE_BAR;
+            b.bar = UXScoreReader.barKind(home, ob);
+            b.voice = o.index;
+            o.events.add(b);
+            ob = ob + 1;
+            }
+        homeLast = last;
+        last = (UXScoreEvent*)0;
+        broken = 0;
+        voice = o;
+        gap = true;
+        }
+    static i32 barsIn(UXScoreVoice* v)
+        {
+        i32 n = 0;
+        for (i32 i = 0; i < v.count(); i = i + 1)
+            {
+            n = n + (v.eventAt(i).kind == UX_SCORE_BAR ? 1 : 0);
+            }
+        return n;
+        }
+    // The time in bar k of a voice (k from 0), and the kind of the bar line that ends it.
+    static i32 barTicks(UXScoreVoice* v, i32 k)
+        {
+        i32 bar = 0;
+        i32 t = 0;
+        for (i32 i = 0; i < v.count() && bar <= k; i = i + 1)
+            {
+            UXScoreEvent* e = v.eventAt(i);
+            if (e.kind == UX_SCORE_BAR)
+                {
+                bar = bar + 1;
+                }
+            else if (bar == k)
+                {
+                t = t + e.ticks;
+                }
+            }
+        return t;
+        }
+    static i32 barKind(UXScoreVoice* v, i32 k)
+        {
+        i32 bar = 0;
+        for (i32 i = 0; i < v.count(); i = i + 1)
+            {
+            UXScoreEvent* e = v.eventAt(i);
+            if (e.kind == UX_SCORE_BAR)
+                {
+                if (bar == k)
+                    {
+                    return e.bar;
+                    }
+                bar = bar + 1;
+                }
+            }
+        return UX_BAR_SINGLE;
+        }
     void barAt(i32 kind)
         {
+        if (voice != home)
+            {
+            // the bar line ends the overlay's bar too; then back to this voice
+            UXScoreEvent* ob = new UXScoreEvent();
+            ob.kind = UX_SCORE_BAR;
+            ob.bar = kind;
+            self.add(ob);
+            voice = home;
+            last = homeLast;
+            homeLast = (UXScoreEvent*)0;
+            }
         UXScoreEvent* e = new UXScoreEvent();
         e.kind = UX_SCORE_BAR;
         e.bar = kind;
@@ -1328,6 +1521,11 @@ class UXScoreReader : Object
             if (c == (u8)32 || c == (u8)9 || c == (u8)13)
                 {
                 gap = true;
+                i = i + 1;
+                }
+            else if (c == (u8)38) // & : a second voice in this bar, on this staff
+                {
+                self.startOverlay();
                 i = i + 1;
                 }
             else if (c == (u8)124 || (c == (u8)58 && (s[i + 1] == (u8)124 || s[i + 1] == (u8)58))) // | :| ::
@@ -1608,6 +1806,11 @@ class UXScoreLayout : Object
     bool curBass;        // its clef
     Array* staffList;    // UXScoreVoice, a staff each, top to bottom
     i32 nStaves;
+    Array* laneList;     // UXScoreVoice: every voice drawn, staff by staff (a staff's own first)
+    UXVecInts* laneStaff; // each lane's staff
+    i32 nLanes;
+    i32 forceDir;        // a voice sharing a staff: its stems all up (1) or down (-1); 0 as the notes say
+    i32 lyricRow0;       // the row its first verse goes in, under the staff (after the verses above it)
     static UXScoreLayout* make(UXScore* s, i32 width, i32 space)
         {
         UXScoreLayout* l = new UXScoreLayout();
@@ -1616,6 +1819,18 @@ class UXScoreLayout : Object
         l.curBass = s.bass;
         l.staffList = s.staves();
         l.nStaves = (i32)l.staffList.count();
+        l.laneList = new Array();
+        l.laneStaff = new UXVecInts();
+        for (i32 k = 0; k < l.nStaves; k = k + 1)
+            {
+            Array* ls = s.lanesOf(l.staffVoice(k));
+            for (u32 j = (u32)0; j < ls.count(); j = j + (u32)1)
+                {
+                l.laneList.add(ls.get(j));
+                l.laneStaff.add(k);
+                }
+            }
+        l.nLanes = (i32)l.laneList.count();
         l.width = width;
         l.sp = (space < 4 ? 4 : space) * UXV;
         l.sysStart = new UXVecInts();
@@ -1633,6 +1848,23 @@ class UXScoreLayout : Object
     UXScoreVoice* staffVoice(i32 k)
         {
         return (UXScoreVoice*)staffList.get((u32)k);
+        }
+    UXScoreVoice* laneVoice(i32 k)
+        {
+        return (UXScoreVoice*)laneList.get((u32)k);
+        }
+    // The verses under a staff: its own voice's, then those of the voices sharing it.
+    i32 staffVerses(i32 k)
+        {
+        i32 n = 0;
+        for (i32 j = 0; j < nLanes; j = j + 1)
+            {
+            if (laneStaff.at(j) == k)
+                {
+                n = n + UXScoreLayout.verses(self.laneVoice(j).events);
+                }
+            }
+        return n;
         }
     i32 margin(void)
         {
@@ -1657,21 +1889,20 @@ class UXScoreLayout : Object
         return n;
         }
     // The room under a staff its lyrics take, past the four spaces every staff has.
-    i32 belowExtra(Array* events)
+    i32 belowExtra(i32 v)
         {
-        i32 v = UXScoreLayout.verses(events);
         return v > 0 ? v * sp * 2 + sp : 0;
         }
     // A staff's height in a system: its five lines and the room under it.
     i32 staffBlock(i32 k)
         {
-        return sp * 8 + self.belowExtra(nStaves > 1 ? self.staffVoice(k).events : score.events);
+        return sp * 8 + self.belowExtra(self.staffVerses(k));
         }
     i32 systemHeight(void)
         {
         if (nStaves <= 1)
             {
-            return sp * 12 + self.belowExtra(score.events);
+            return sp * 12 + self.belowExtra(self.staffVerses(0));
             }
         i32 h = sp * 4;
         for (i32 k = 0; k < nStaves; k = k + 1)
@@ -1731,7 +1962,59 @@ class UXScoreLayout : Object
                 need = t > need ? t : need;
                 }
             }
-        return need > w ? need : w;
+        i32 w2 = need > w ? need : w;
+        return e.lyricRoom > w2 ? e.lyricRoom : w2;
+        }
+    // Where a note's head is, from its left.
+    i32 headOff(UXScoreEvent* e)
+        {
+        i32 x0 = e.x;
+        i32 h = self.headX(e) - x0;
+        return h;
+        }
+    // Syllables are centred under their heads: each event with one is made wide enough that it and the
+    // verse's next syllable (half of each, and the room a hyphen takes) do not meet.
+    void lyricRooms(Array* events)
+        {
+        i32 n = (i32)events.count();
+        i32 size = self.wordsSize();
+        for (i32 i = 0; i < n; i = i + 1)
+            {
+            ((UXScoreEvent*)events.get((u32)i)).lyricRoom = 0;
+            }
+        for (i32 i2 = 0; i2 < n; i2 = i2 + 1)
+            {
+            UXScoreEvent* e = (UXScoreEvent*)events.get((u32)i2);
+            if (e.lyrics == (Array*)0)
+                {
+                continue;
+                }
+            for (u32 l = (u32)0; l < e.lyrics.count(); l = l + (u32)1)
+                {
+                UXScoreLyric* y = (UXScoreLyric*)e.lyrics.get(l);
+                if (y.extend || y.text[0] == (u8)0)
+                    {
+                    continue;
+                    }
+                i32 between = 0;
+                for (i32 j = i2 + 1; j < n; j = j + 1)
+                    {
+                    UXScoreEvent* f = (UXScoreEvent*)events.get((u32)j);
+                    UXScoreLyric* z = f.lyric(y.verse);
+                    if (z != (UXScoreLyric*)0 && !z.extend && z.text[0] != (u8)0)
+                        {
+                        i32 need = UXVecCanvas.textWidth(y.text, size) / 2 + UXVecCanvas.textWidth(z.text, size) / 2
+                                   + sp * 8 / 10 + (y.hyphen ? sp : 0) + self.headOff(e) - self.headOff(f) - between;
+                        e.lyricRoom = need > e.lyricRoom ? need : e.lyricRoom;
+                        j = n;
+                        }
+                    else
+                        {
+                        between = between + self.naturalWidth(f);
+                        }
+                    }
+                }
+            }
         }
     // The room grace notes take before a note's head.
     i32 graceW(UXScoreEvent* e)
@@ -1751,12 +2034,13 @@ class UXScoreLayout : Object
     // Systems: whole bars while they fit; each but the last stretched to the width.
     void measure(void)
         {
-        if (nStaves > 1)
+        if (nLanes > 1)
             {
             self.measureVoices();
             return;
             }
         titleH = score.title != (u8*)0 ? sp * 3 : 0;
+        self.lyricRooms(evs);
         i32 n = self.evCount();
         i32 avail = width * UXV - self.margin() * 2;
         i32 i = 0;
@@ -1850,7 +2134,7 @@ class UXScoreLayout : Object
             {
             c.text(score.title, width * UXV / 2, sp / 2, sp * 2 / UXV, 1, true, ink);
             }
-        if (nStaves > 1)
+        if (nLanes > 1)
             {
             self.drawVoices(c, ink);
             return;
@@ -2033,6 +2317,10 @@ class UXScoreLayout : Object
         }
     i32 stemDir(UXScoreEvent* e)
         {
+        if (forceDir != 0)
+            {
+            return forceDir;
+            }
         i32 sum = 0;
         for (i32 k = 0; k < e.steps.n; k = k + 1)
             {
@@ -2056,8 +2344,9 @@ class UXScoreLayout : Object
             }
         if (e.kind == UX_SCORE_REST)
             {
-            UXScoreGlyphs.rest(c, hx, top, sp, e.base, ink);
-            self.drawDots(c, e, hx, self.posY(top, 5), ink);
+            i32 rtop = top - forceDir * sp * 2; // sharing a staff: the upper voice's rests higher, the lower's lower
+            UXScoreGlyphs.rest(c, hx, rtop, sp, e.base, ink);
+            self.drawDots(c, e, hx, self.posY(rtop, 5), ink);
             self.drawDecos(c, e, hx, top, 4, 4, -1, ink);
             return;
             }
@@ -2259,7 +2548,7 @@ class UXScoreLayout : Object
                 cnt = cnt + 1;
                 }
             }
-        i32 dir = sum * 2 >= 8 * cnt ? -1 : 1;
+        i32 dir = forceDir != 0 ? forceDir : sum * 2 >= 8 * cnt ? -1 : 1;
         UXScoreEvent* a = self.ev(from);
         UXScoreEvent* b = self.ev(to - 1);
         i32 xa = dir > 0 ? self.headX(a) + sp * 58 / 100 - sp / 8 : self.headX(a) - sp * 58 / 100;
@@ -2397,11 +2686,12 @@ class UXScoreLayout : Object
         titleH = score.title != (u8*)0 ? sp * 3 : 0;
         Array* starts = new Array();
         i32 bars = 0;
-        for (i32 k = 0; k < nStaves; k = k + 1)
+        for (i32 k = 0; k < nLanes; k = k + 1)
             {
-            UXScoreVoice* v = self.staffVoice(k);
+            UXScoreVoice* v = self.laneVoice(k);
             v.sysStart = new UXVecInts();
             v.sysEnd = new UXVecInts();
+            self.lyricRooms(v.events);
             for (i32 i = 0; i < v.count(); i = i + 1)
                 {
                 UXScoreEvent* e = v.eventAt(i);
@@ -2421,9 +2711,9 @@ class UXScoreLayout : Object
             UXVecInts* on = new UXVecInts();
             UXVecInts* cw = new UXVecInts();
             i32 lw = 0;
-            for (i32 k2 = 0; k2 < nStaves; k2 = k2 + 1)
+            for (i32 k2 = 0; k2 < nLanes; k2 = k2 + 1)
                 {
-                UXScoreVoice* v2 = self.staffVoice(k2);
+                UXScoreVoice* v2 = self.laneVoice(k2);
                 UXVecInts* bs2 = (UXVecInts*)starts.get((u32)k2);
                 if (b >= bs2.n)
                     {
@@ -2484,9 +2774,9 @@ class UXScoreLayout : Object
                     colX.add(x);
                     x = x + cw2.at(j2) + extra;
                     }
-                for (i32 k3 = 0; k3 < nStaves; k3 = k3 + 1)
+                for (i32 k3 = 0; k3 < nLanes; k3 = k3 + 1)
                     {
-                    UXScoreVoice* v3 = self.staffVoice(k3);
+                    UXScoreVoice* v3 = self.laneVoice(k3);
                     UXVecInts* bs3 = (UXVecInts*)starts.get((u32)k3);
                     if (b2 >= bs3.n)
                         {
@@ -2511,9 +2801,9 @@ class UXScoreLayout : Object
                     }
                 x = x + lineW.at(b2);
                 }
-            for (i32 k4 = 0; k4 < nStaves; k4 = k4 + 1)
+            for (i32 k4 = 0; k4 < nLanes; k4 = k4 + 1)
                 {
-                UXScoreVoice* v4 = self.staffVoice(k4);
+                UXScoreVoice* v4 = self.laneVoice(k4);
                 UXVecInts* bs4 = (UXVecInts*)starts.get((u32)k4);
                 i32 from = b0 < bs4.n ? bs4.at(b0) : v4.count();
                 i32 to = b1 - 1 < bs4.n ? UXScoreLayout.barEnd(v4, bs4, b1 - 1) : v4.count();
@@ -2576,9 +2866,9 @@ class UXScoreLayout : Object
             if (s == systems - 1)
                 {
                 right = left;
-                for (i32 k = 0; k < nStaves; k = k + 1)
+                for (i32 k = 0; k < nLanes; k = k + 1)
                     {
-                    UXScoreVoice* v = self.staffVoice(k);
+                    UXScoreVoice* v = self.laneVoice(k);
                     if (v.sysEnd.at(s) > v.sysStart.at(s))
                         {
                         UXScoreEvent* lastE = v.eventAt(v.sysEnd.at(s) - 1);
@@ -2588,17 +2878,49 @@ class UXScoreLayout : Object
                 }
             for (i32 k2 = 0; k2 < nStaves; k2 = k2 + 1)
                 {
-                UXScoreVoice* v2 = self.staffVoice(k2);
-                evs = v2.events;
-                curBass = v2.bass;
-                sysStart = v2.sysStart;
-                sysEnd = v2.sysEnd;
-                self.drawStaff(c, s, self.staffTopOf(s, k2), left, right, ink);
+                // the staff's own voice, then any sharing it: stems up for the first, down for the rest
+                i32 onStaff = 0;
+                for (i32 j0 = 0; j0 < nLanes; j0 = j0 + 1)
+                    {
+                    onStaff = onStaff + (laneStaff.at(j0) == k2 ? 1 : 0);
+                    }
+                i32 row = 0;
+                bool firstLane = true;
+                for (i32 j = 0; j < nLanes; j = j + 1)
+                    {
+                    if (laneStaff.at(j) != k2)
+                        {
+                        continue;
+                        }
+                    UXScoreVoice* v2 = self.laneVoice(j);
+                    evs = v2.events;
+                    curBass = self.staffVoice(k2).bass;
+                    sysStart = v2.sysStart;
+                    sysEnd = v2.sysEnd;
+                    forceDir = onStaff > 1 ? (firstLane ? 1 : -1) : 0;
+                    lyricRow0 = row;
+                    if (firstLane)
+                        {
+                        self.drawStaff(c, s, self.staffTopOf(s, k2), left, right, ink);
+                        }
+                    else
+                        {
+                        self.drawLane(c, s, self.staffTopOf(s, k2), ink);
+                        }
+                    row = row + UXScoreLayout.verses(v2.events);
+                    firstLane = false;
+                    }
+                forceDir = 0;
+                lyricRow0 = 0;
                 }
-            // the system's line down its left, and each braced group's brace and bar lines through it
+            // the system's line down its left (more than one staff), and each braced group's brace and
+            // bar lines through it
             i32 first = self.staffTopOf(s, 0);
             i32 lastTop = self.staffTopOf(s, nStaves - 1);
-            c.rect(left - self.lineW() / 2, first, self.lineW() * 2, lastTop + sp * 4 - first, ink);
+            if (nStaves > 1)
+                {
+                c.rect(left - self.lineW() / 2, first, self.lineW() * 2, lastTop + sp * 4 - first, ink);
+                }
             for (i32 k3 = 0; k3 < nStaves; k3 = k3 + 1)
                 {
                 i32 to = score.braceEnd(staffList, k3);
@@ -2623,6 +2945,22 @@ class UXScoreLayout : Object
             }
         evs = score.events;
         curBass = score.bass;
+        }
+
+    // A voice drawn on another's staff: its notes, beams, slurs and words, and none of the staff's own
+    // lines, clef or bar lines.
+    void drawLane(UXVecCanvas* c, i32 s, i32 top, u32 ink)
+        {
+        for (i32 i = sysStart.at(s); i < sysEnd.at(s); i = i + 1)
+            {
+            if (self.ev(i).kind != UX_SCORE_BAR)
+                {
+                self.drawEvent(c, i, top, ink);
+                }
+            }
+        self.drawBeams(c, s, top, ink);
+        self.drawSlurs(c, s, top, ink);
+        self.drawLyrics(c, s, top, ink);
         }
 
     // ---- words, marks and grace notes on a note ----
@@ -2659,6 +2997,10 @@ class UXScoreLayout : Object
     // The direction a beamed note's group gives its stems, as drawGroup decides it.
     i32 groupDir(i32 i)
         {
+        if (forceDir != 0)
+            {
+            return forceDir;
+            }
         UXScoreEvent* e = self.ev(i);
         i32 s = e.system;
         UXVecInts* g = new UXVecInts();
@@ -2941,7 +3283,7 @@ class UXScoreLayout : Object
         i32 n = self.evCount();
         for (i32 v = 0; v < verses; v = v + 1)
             {
-            i32 y = top + sp * 4 + sp * 35 / 10 + v * sp * 2;
+            i32 y = top + sp * 4 + sp * 35 / 10 + (lyricRow0 + v) * sp * 2;
             for (i32 i = sysStart.at(s); i < sysEnd.at(s); i = i + 1)
                 {
                 UXScoreEvent* e = self.ev(i);
@@ -2950,9 +3292,10 @@ class UXScoreLayout : Object
                     {
                     continue;
                     }
-                i32 tx = self.headX(e) - sp * 4 / 10;
+                i32 tw = UXVecCanvas.textWidth(l.text, size);
+                i32 tx = self.headX(e) - tw / 2; // centred under the head
                 c.text(l.text, tx, y, size, 0, false, ink);
-                i32 textR = tx + UXVecCanvas.textWidth(l.text, size);
+                i32 textR = tx + tw;
                 // the next syllable of this verse, and the notes this one is held over
                 i32 next = -1;
                 i32 held = -1;
@@ -2983,7 +3326,7 @@ class UXScoreLayout : Object
                         {
                         UXScoreEvent* ne = self.ev(next);
                         UXScoreLyric* nl = ne.lyric(v);
-                        i32 nx = self.headX(ne) - sp * 4 / 10;
+                        i32 nx = self.headX(ne) - UXVecCanvas.textWidth(nl.text, size) / 2;
                         dash = (textR + nx) / 2 - sp * 3 / 10;
                         }
                     c.rect(dash, y + th / 2 - sp / 16, sp * 6 / 10, sp / 8, ink);

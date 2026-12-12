@@ -4,6 +4,12 @@
 #import <Stdio.xc>
 #import "UXScore.xc"
 #import "UXChess.xc"
+#import "UXPngEncode.xc"
+#import "UXString.xc"
+#if !ARCH_wasm32
+#import "Files.xc"
+u8* getenv(u8* name);
+#endif
 
 i32 gFails;
 void ck(bool ok, u8* what)
@@ -354,6 +360,41 @@ void testMore()
        && same(sung(du, 0, 0).text, (u8*)"la") && same(rh.eventAt(6).volta, (u8*)"1"), "a voice carries its own words, marks, slurs, lyrics and endings");
     }
 
+void testShared()
+    {
+    Stdio.printf("-- ABC: a second voice on a staff (& and %%score ( ))\n");
+    // & in the second bar: the overlay voice gets the first bar as an unseen rest, then its notes
+    UXScore* ov = UXScore.parse((u8*)"X:1\nM:4/4\nL:1/4\nK:C\nCDEF|GABc & EFGA|c4|]\n");
+    UXScoreVoice* home = ov.voiceAt(0);
+    UXScoreVoice* o = home.overlay;
+    ck(o != (UXScoreVoice*)0 && o.host == home && home.count() == 12 && o.count() == 7
+       && o.eventAt(0).kind == UX_SCORE_SPACE && o.eventAt(0).ticks == UX_SCORE_WHOLE && o.eventAt(1).kind == UX_SCORE_BAR
+       && o.eventAt(2).kind == UX_SCORE_NOTE && o.eventAt(6).kind == UX_SCORE_BAR,
+       "& reads the rest of the bar into an overlay voice, after an unseen rest as long as the bars before");
+    ck(ov.staves().count() == (u32)1 && ov.lanesOf(home).count() == (u32)2 && same(ov.summary().cString(), (u8*)"4/4, C major, 3 bars"),
+       "...drawn on the same staff, and not counted as a voice of its own");
+    ov.layout(640, 8);
+    ck(o.eventAt(2).x == home.eventAt(5).x && o.eventAt(6).x == home.eventAt(9).x && home.eventAt(10).x > home.eventAt(9).x,
+       "the overlay's notes and bar line line up with the voice's; the next bar goes on after both");
+    // %%score (S A) T: alto on the soprano's staff
+    UXScore* sat = UXScore.parse((u8*)"%%score (S A) T\nV:S\nV:A\nV:T clef=bass\nM:4/4\nL:1/4\nK:C\n[V:S]c2 d2|e4|\n[V:A]A2 B2|c4|\n[V:T]C4|C4|\n");
+    UXScoreVoice* sv = sat.voiceById((u8*)"S");
+    UXScoreVoice* av = sat.voiceById((u8*)"A");
+    Array* sst = sat.staves();
+    ck(sst.count() == (u32)2 && av.host == sv && sat.lanesOf(sv).count() == (u32)2 && same(sat.summary().cString(), (u8*)"4/4, C major, 2 bars, 3 voices"),
+       "%%score (S A) T: two staves, the alto on the soprano's, three voices");
+    UXVecCanvas* sc = sat.layout(640, 8);
+    ck(av.eventAt(0).x == sv.eventAt(0).x && av.eventAt(1).x == sv.eventAt(1).x && sc.height == (128 * 4 + 128 * 8 + 128 * 8) / 16,
+       "...its notes line up with the soprano's, and the system is two staves tall");
+    // centred lyrics: two long syllables in a row are given the room to sit apart
+    UXScore* ly = UXScore.parse((u8*)"X:1\nM:4/4\nL:1/4\nK:C\nC D E F|\nw:a supercalifragilistic expialidocious o\n");
+    ly.layout(640, 8);
+    i32 size = 128 * 12 / 10 / 16;
+    i32 apart = UXVecCanvas.textWidth((u8*)"supercalifragilistic", size) / 2 + UXVecCanvas.textWidth((u8*)"expialidocious", size) / 2;
+    Stdio.printf("  (syllables %d apart, need %d)\n", ly.eventAt(2).x - ly.eventAt(1).x, apart);
+    ck(ly.eventAt(2).x - ly.eventAt(1).x >= apart + 128 * 8 / 10, "centred syllables: a note with a long one is wide enough that the next long one clears it");
+    }
+
 void testRenderMore()
     {
     Stdio.printf("-- the drawings of the rest of ABC (compared across targets)\n");
@@ -362,6 +403,20 @@ void testRenderMore()
     UXImage* im = c.toImage();
     ck(im.w == 640 && c.count() > 300, "two staves, braced, with lyrics, marks, a slur and endings");
     Stdio.printf("HASH duet png %u svg %u\n", UXVecCanvas.hashImage(im), UXVecCanvas.hashString(c.toSVG()));
+    u8* trio = (u8*)"X:3\nT:Trio\nM:4/4\nL:1/4\n%%score (S A) T\nV:S\nV:A\nV:T clef=bass\nK:C\n[V:S]c2 d2|e d/c/ B2 & G4|c4|]\nw:sing a-long the tune\n[V:A]A2 B2|G2 G2|E4|]\nw:low part here\n[V:T]C4|D4|C4|]\n";
+    UXVecCanvas* tc = UXScore.parse(trio).layout(640, 8);
+    UXImage* ti = tc.toImage();
+    ck(ti.w == 640 && tc.count() > 60, "a staff shared by two voices with an & overlay, and centred lyrics");
+    Stdio.printf("HASH trio png %u svg %u\n", UXVecCanvas.hashImage(ti), UXVecCanvas.hashString(tc.toSVG()));
+#if !ARCH_wasm32
+    // STAFF_PNG_DIR=dir: the two drawings as PNGs there, to look at
+    u8* pdir = getenv((u8*)"STAFF_PNG_DIR");
+    if (pdir != (u8*)0)
+        {
+        Files.writeData(String.withCString(UXStr.append(pdir, (u8*)"/duet.png")), UXPngEncode.encode(im));
+        Files.writeData(String.withCString(UXStr.append(pdir, (u8*)"/trio.png")), UXPngEncode.encode(ti));
+        }
+#endif
     }
 
 void main(void)
@@ -372,6 +427,7 @@ void main(void)
     testChess();
     testRender();
     testMore();
+    testShared();
     testRenderMore();
     Stdio.printf(gFails == 0 ? "PASS: staff and chess\n" : "FAIL: %d check(s)\n", gFails);
     }

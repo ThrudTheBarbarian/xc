@@ -43,16 +43,17 @@ UXVecCanvas* c = s.layout(640, 8);   // 640 px wide, staff lines 8 px apart
 | `{g}` `{/ga}` | Grace notes before a note; `{/..}` an acciaccatura, slashed |
 | `(` `)` | A slur, drawn as a curve on the side away from its first note's stem; slurs may nest |
 | `\|1` `:\|2` `[1` `[2` `\|1,3` | First and second endings: a bracket from the bar line where each starts to the next bar line that is not a single one (or the next ending), closed at a repeat sign, numbered |
-| `w:` | Lyrics under the notes since the last `w:` lines: one syllable a note (rests and the second note of a tie are passed over), `-` between the syllables of a word, `_` to hold a syllable over the next note, `*` for a note with none, `\|` to the next bar, `~` a space within a syllable, `\-` a hyphen in one. Each further `w:` line is another verse |
+| `w:` | Lyrics under the notes since the last `w:` lines, each syllable centred under its note: one syllable a note (rests and the second note of a tie are passed over), `-` between the syllables of a word, `_` to hold a syllable over the next note, `*` for a note with none, `\|` to the next bar, `~` a space within a syllable, `\-` a hyphen in one. Each further `w:` line is another verse |
 | `V:id` `[V:id]` | Voices, each with `clef=bass` (or `treble`) and `name="…"`. Each voice is a staff of its own in every system, and the bars line up across them: what sounds together is at the same x |
-| `%%score` | The staves' order by voice id; `{ RH LH }` joins a group with a brace and runs its bar lines through (a grand staff). `( )` groups are drawn as separate staves |
+| `%%score` | The staves' order by voice id; `{ RH LH }` joins a group with a brace and runs its bar lines through (a grand staff); `(S A)` draws A on S's staff, S's stems up and A's down |
+| `&` | Within a bar: what follows, to the bar line, is a second voice on the same staff from the bar's start, its stems down and the first voice's up |
 | `%` `%%…` | A comment, and other directives: read past |
 
 Notes written together, with no space between them, are beamed together, a
 beat at most (a dotted quarter in 6/8, 9/8 and 12/8). A score has one key and
-one metre: a field inside the tune changes them for the whole score. Voices
-that share one staff in ABC (`(S A)` in `%%score`, or `&` in a bar) are drawn
-as staves of their own; `&` is not read.
+one metre: a field inside the tune changes them for the whole score. Two voices
+can share a staff, by `(S A)` in `%%score` or `&` in a bar; a third or later
+`&` in one bar is not read.
 
 ## Reading
 
@@ -100,8 +101,10 @@ Array* staves(void)
 
 The voices, in the order the tune names them; each has its `id`, `name`,
 `bass` and its own `count` and `eventAt`. `staves` gives the ones with notes in
-staff order (as `%%score` names them, then the rest). With no `V:` a tune is
-one voice.
+staff order (as `%%score` names them, then the rest), leaving out a voice drawn
+on another's staff: its `host` is that staff's voice. A voice's `&` overlay is
+a voice of its own (`overlay`, with no `id`), given an unseen rest for each bar
+before its first so its bars line up. With no `V:` a tune is one voice.
 
 ### barCount / summary
 
@@ -111,8 +114,9 @@ String* summary(void)
 ```
 
 The bars that hold something, and "Speed the Plough, 4/4, G major, 8 bars":
-what a screen reader says for the score; with more than one staff it ends with
-the number of voices ("…, 3 bars, 2 voices").
+what a screen reader says for the score; with more than one voice it ends with
+the number of voices ("…, 3 bars, 2 voices"). An `&` overlay is not counted as
+a voice.
 
 ## Laying out
 
@@ -124,8 +128,9 @@ UXVecCanvas* layout(i32 width, i32 space)
 
 The score drawn at a width in pixels, with staff lines `space` pixels apart
 (at least 4). Every system but the last is stretched to the width. The
-drawing's height is what it takes: a system holds a staff for each voice, and
-lyrics add room under the staff they belong to.
+drawing's height is what it takes: a system holds a staff for each voice (two
+on one staff when they share it), and lyrics add room under their staff, the
+verses of a voice sharing it after the staff's own.
 
 ### heightFor
 
