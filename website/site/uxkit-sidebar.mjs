@@ -44,6 +44,8 @@ export default {
 				{ label: 'UXResponder', slug: 'compiler/api/uxkit/uxresponder' },
 				{ label: 'UXRule', slug: 'compiler/api/uxkit/uxrule' },
 				{ label: 'UXRuleEditor', slug: 'compiler/api/uxkit/uxruleeditor' },
+				{ label: 'UXMesh', slug: 'compiler/api/uxkit/uxmesh' },
+				{ label: 'UXModelView', slug: 'compiler/api/uxkit/uxmodelview' },
 				{ label: 'UXScrollView', slug: 'compiler/api/uxkit/uxscrollview' },
 				{ label: 'UXSearchField', slug: 'compiler/api/uxkit/uxsearchfield' },
 				{ label: 'UXSegmentedControl', slug: 'compiler/api/uxkit/uxsegmentedcontrol' },

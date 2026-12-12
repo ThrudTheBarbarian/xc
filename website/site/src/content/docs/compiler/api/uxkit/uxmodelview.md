@@ -1,0 +1,208 @@
+---
+title: UXModelView
+description: "A view that shows a 3-D mesh: orbit, zoom and pan it, shaded or wireframe, with GL where the backend has it."
+---
+
+`UXModelView` shows a [`UXMesh`](/compiler/api/uxkit/uxmesh/) in three
+dimensions. The user orbits, zooms and pans it; the app chooses shaded or
+wireframe, one or two lights, and the colours. It draws with GL where the
+backend has it, and with UXKit's own renderer everywhere else, and both draw the
+same picture.
+
+```c
+#import "UXModelView.xc"
+```
+
+## Overview
+
+```c
+UXModelView* mv = new UXModelView();
+parent.addSubview(mv, UXGeom.make(0, 0, 400, 300));
+mv.setMesh(UXMesh.fromSTL(bytes, length, (u8*)"bracket.stl"));
+UXImage* picture = mv.snapshot(); // e.g. a part kind's preview
+```
+
+**The pointer and the keys:**
+- Drag to orbit.
+- Shift-drag, or drag with the second or middle button, to pan.
+- The wheel, a pinch, + and − zoom.
+- The arrow keys orbit.
+- 0 puts the camera back.
+
+**The camera.** It looks at the centre of the model's bounding box, framing its
+[`radius`](/compiler/api/uxkit/uxmesh/#radius), from a three-quarter view above
+the front and right. Its yaw, pitch, zoom and pan are a `UXModelCamera`, which
+[`currentCamera`](#currentcamera) returns and [`setCamera`](#setcamera) copies in.
+[`onCameraChange`](#oncamerachange) hears each move.
+
+**The light.** A key light from the upper left and a fill light from the right,
+both in camera space, so the model stays lit as it turns, plus ambient light. One
+light is the key alone. Flat shading gives each triangle one shade; smooth shading
+averages the normals at each shared corner.
+
+**GL or not.** The view starts drawn by UXKit's renderer. On a backend with GL,
+it moves to GL at its first change while in a window: a mesh, a style or a frame
+set. The GL path is given the same screen-space triangles and corner colours the
+renderer computes, the faces that look at the viewer sorted far to near, so it
+needs no depth buffer and differs from the renderer only where the GPU samples
+triangle edges. A context too old for vertex arrays (GL 2) keeps the renderer.
+
+**Snapshots.** [`snapshot`](#snapshot) is always the renderer's picture at the
+view's size. It is the same on every target to the bit, and needs no window,
+which is what a part kind wants for its preview picture. [`glFrame`](#glframe) is
+GL's own last frame.
+
+**Accessibility.** The view is an image whose label is the model's name,
+triangle count and size: "bracket.stl, 12 triangles, 40 × 12.5 × 8".
+
+## Example: a part kind for STL files
+
+The view and the mesh carry no file types of their own. A part kind for a
+[`UXDocView`](/compiler/api/uxkit/uxdocview/) is a few lines:
+
+```c
+class STLKind : Object<UXPartKind>
+    {
+    u8* partType(void) { return (u8*)"model/stl"; }
+    u8* partName(void) { return (u8*)"3-D model"; }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        UXModelView* mv = new UXModelView();
+        mv.setMesh(UXMesh.fromSTL(source.bytes(), (i32)source.length(), (u8*)"model.stl"));
+        return mv;
+        }
+    UXImage* partPreview(UXView* v, i32 w, i32 h)
+        {
+        return ((UXModelView*)v).snapshotAt(w, h);
+        }
+    }
+```
+
+## Topics
+
+[setMesh](#setmesh) · [currentMesh](#currentmesh) · [setWireframe](#setwireframe) · [setSmooth](#setsmooth) · [setLights](#setlights) · [setBackgroundColour](#setbackgroundcolour) · [setPartColour](#setpartcolour) · [setLineColour](#setlinecolour) · [currentStyle](#currentstyle) · [currentCamera](#currentcamera) · [setCamera](#setcamera) · [resetCamera](#resetcamera) · [onCameraChange](#oncamerachange) · [snapshot](#snapshot) · [snapshotAt](#snapshotat) · [glFrame](#glframe) · [drawsWithGL](#drawswithgl)
+
+### setMesh
+
+```c
+void setMesh(UXMesh* m)
+```
+
+Shows `m` (nil for nothing), puts the camera back and updates the label.
+
+### currentMesh
+
+```c
+UXMesh* currentMesh(void)
+```
+
+### setWireframe
+
+```c
+void setWireframe(bool on)
+```
+
+The edges of the faces that look at the viewer, in the line colour, instead of
+shaded faces.
+
+### setSmooth
+
+```c
+void setSmooth(bool on)
+```
+
+Smooth shading: each corner's normal averaged over the triangles that share it.
+
+### setLights
+
+```c
+void setLights(i32 n)
+```
+
+1 (the key light) or 2 (key and fill).
+
+### setBackgroundColour
+
+```c
+void setBackgroundColour(u32 argb)
+```
+
+Colours are `0xAARRGGBB`.
+
+### setPartColour
+
+```c
+void setPartColour(u32 argb)
+```
+
+### setLineColour
+
+```c
+void setLineColour(u32 argb)
+```
+
+### currentStyle
+
+```c
+UXModelStyle* currentStyle(void)
+```
+
+The colours, shading and lights, as one object.
+
+### currentCamera
+
+```c
+UXModelCamera* currentCamera(void)
+```
+
+### setCamera
+
+```c
+void setCamera(UXModelCamera* c)
+```
+
+Copies the camera in: the yaw, pitch, zoom and pan of another view, or a saved one.
+
+### resetCamera
+
+```c
+void resetCamera(void)
+```
+
+### onCameraChange
+
+```c
+callback onCameraChange void(UXModelView* v);
+```
+
+Called after each move the user makes.
+
+### snapshot
+
+```c
+UXImage* snapshot(void)
+```
+
+The renderer's picture at the view's size.
+
+### snapshotAt
+
+```c
+UXImage* snapshotAt(i32 w, i32 h)
+```
+
+The renderer's picture at any size.
+
+### glFrame
+
+```c
+UXImage* glFrame(void)
+```
+
+GL's last frame at the drawable's size, or nil when the view isn't drawing with GL.
+
+### drawsWithGL
+
+```c
+bool drawsWithGL(void)
+```

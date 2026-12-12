@@ -47,6 +47,8 @@ a platform. The platforms are grouped by realm:
 - [`UXToolbar`](/compiler/api/uxkit/uxtoolbar/)
 - [`UXView`](/compiler/api/uxkit/uxview/)
 - [`UXGLView`](/compiler/api/uxkit/uxglview/)
+- [`UXMesh`](/compiler/api/uxkit/uxmesh/)
+- [`UXModelView`](/compiler/api/uxkit/uxmodelview/)
 - [`UXGL`](/compiler/api/uxkit/uxgl/)
 - [`UXViewTree`](/compiler/api/uxkit/uxviewtree/)
 
