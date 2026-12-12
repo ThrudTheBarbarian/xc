@@ -26,7 +26,7 @@
 #define UX_RULE_ROW_H 28   // one line
 #define UX_RULE_GAP 6      // between lines
 #define UX_RULE_MARK 8     // the left margin the invalid mark is drawn in
-#define UX_RULE_BTN 28     // a − or + button's width
+#define UX_RULE_BTN 32     // a − or + button's width: AppKit's push button needs 29 for either, or its bezel is cut
 
 // What the editor asks of, and tells, its delegate.  Every method is optional.
 protocol UXRuleEditorDelegate

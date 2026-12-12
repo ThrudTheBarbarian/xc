@@ -4687,6 +4687,13 @@ void ux_ak_set_control_check(int handle, int node, int on)
     if ([b isKindOfClass:[NSButton class]])
         [b setState:(on ? NSControlStateValueOn : NSControlStateValueOff)];
     }
+/* For tests: a native control's intrinsic width (what AppKit needs to draw it whole), or -1. */
+int ux_ak_test_control_intrinsic_width(int handle, int node)
+    {
+    if (handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || !g_ctl[handle][node])
+        return -1;
+    return (int)ceil([g_ctl[handle][node] intrinsicContentSize].width);
+    }
 void ux_ak_set_control_frame(int handle, int node, int x, int y, int w, int h)
     {
     if (node < 0 || node >= UX_MAXN)

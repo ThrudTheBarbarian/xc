@@ -181,6 +181,42 @@ class Listener : Object
         }
     }
 
+#if !OS_windows && !OS_android && !OS_ios && !ARCH_wasm32 && !OS_linux
+extern i32 ux_ak_control_frame(i32 handle, i32 node, i32* x, i32* y, i32* w, i32* h);
+extern i32 ux_ak_test_control_intrinsic_width(i32 handle, i32 node);
+// AppKit: a line's − and + are native push buttons of one width, both inside the editor
+void testNativeButtons(UXView* content, UXWindow* win, UXRuleVocabulary* v)
+    {
+    Stdio.printf("-- the native buttons (AppKit)\n");
+    UXRuleEditor* ed = new UXRuleEditor();
+    content.addSubview(ed, UXGeom.make((i16)10, (i16)10, (i16)620, (i16)10));
+    ed.setVocabulary(v);
+    win.tree.finalise();
+    win.displayAll();
+    UXRuleRow* c0 = ed.conditionRow((i32)0);
+    i32 mx = (i32)0;
+    i32 my = (i32)0;
+    i32 mw = (i32)0;
+    i32 mh = (i32)0;
+    i32 px = (i32)0;
+    i32 py = (i32)0;
+    i32 pw = (i32)0;
+    i32 ph = (i32)0;
+    i32 hm = ux_ak_control_frame(win.handle, (i32)c0.minus.index, &mx, &my, &mw, &mh);
+    i32 hp = ux_ak_control_frame(win.handle, (i32)c0.plus.index, &px, &py, &pw, &ph);
+    UXRect pf = c0.plus.absoluteFrame();
+    UXRect mf = c0.minus.absoluteFrame();
+    Stdio.printf("  (minus: layout %d,%d %dx%d native %d,%d %dx%d; plus: layout %d,%d %dx%d native %d,%d %dx%d)\n",
+                 (i32)mf.x, (i32)mf.y, (i32)mf.w, (i32)mf.h, mx, my, mw, mh, (i32)pf.x, (i32)pf.y, (i32)pf.w, (i32)pf.h, px, py, pw, ph);
+    ck(hm != (i32)0 && hp != (i32)0 && pw == mw && pw == (i32)pf.w && px == (i32)pf.x,
+       "a line's + is as wide as its −, where the layout put it");
+    i32 iw = ux_ak_test_control_intrinsic_width(win.handle, (i32)c0.plus.index);
+    Stdio.printf("  (a push button with + needs %d)\n", iw);
+    ck(iw > (i32)0 && pw >= iw && mw >= ux_ak_test_control_intrinsic_width(win.handle, (i32)c0.minus.index),
+       "...and wide enough for AppKit to draw each whole (its intrinsic width)");
+    ed.removeFromSuperview();
+    }
+#endif
 void testMailEditor(UXView* content, UXRuleVocabulary* v)
     {
     Stdio.printf("-- the editor, mail: a new rule\n");
@@ -424,6 +460,9 @@ void body(void)
     UXRuleVocabulary* mail = mailVocabulary();
     UXRuleVocabulary* kiln = kilnVocabulary();
     testModel(mail, kiln);
+#if !OS_windows && !OS_android && !OS_ios && !ARCH_wasm32 && !OS_linux
+    testNativeButtons(content, win, mail);
+#endif
     testMailEditor(content, mail);
     testKilnEditor(content, kiln);
     testDelegate(content, kilnVocabulary());
