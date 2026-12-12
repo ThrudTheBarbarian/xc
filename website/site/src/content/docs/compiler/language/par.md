@@ -920,7 +920,10 @@ every run under the same names. A C program built with `--par-style=auto` asks w
 
 On Apple silicon, a block that runs on the GPU and shares every array it uses
 with the program in place returns as soon as its work is handed to the GPU,
-without waiting for it to finish. A chain of such blocks (each reading what
+without waiting for it to finish. With CUDA on Linux (NVIDIA cards), a
+block that reduces nothing into a value does the same: the arrays
+it writes come back from the card on their own once it is done, or stay on the
+card until they are wanted. A chain of such blocks (each reading what
 the one before wrote) then runs back to back on the GPU, with no pause between
 them for the program to wake and hand over the next. The program waits only
 when it comes back to one of those arrays: the first read or write of one,

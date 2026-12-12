@@ -2915,8 +2915,26 @@ void _xtc_warm_busy(int32_t on)
     {
     __atomic_store_n(&xt_warm_busy, on, __ATOMIC_SEQ_CST);
     }
+// A drain at exit (#1322): par's deferred GPU runs finish, and an error one
+// of them raised (a divide by zero in a GPU block) is reported, before the
+// process ends, however it ends (main's return, _sys_exit, _xt_exit). Cleared
+// before it runs: the drain may itself end the process (status 70), and that
+// exit must not drain again.
+static void* xt_exit_drain_code;
+static void* xt_exit_drain_recv;
+void _xtc_on_exit_drain(void* code, void* recv)
+    {
+    xt_exit_drain_recv = recv;
+    xt_exit_drain_code = code;
+    }
 void _xtc_exit_wait(void)
     {
+    void* c = xt_exit_drain_code;
+    if (c)
+        {
+        xt_exit_drain_code = 0;
+        ((void (*)(void*))c)(xt_exit_drain_recv);
+        }
     for (int i = 0; i < 5000 && __atomic_load_n(&xt_warm_busy, __ATOMIC_SEQ_CST); i++)
         _xt_thread_sleep_ms(1);
     }
