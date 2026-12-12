@@ -376,6 +376,7 @@ class Arm64
         if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_skinny_f32"))) _out.append(neonSkinnyKernel((u32)0));
         if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_skinny_bf16"))) _out.append(neonSkinnyKernel((u32)1));
         if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_skinny_f16"))) _out.append(neonSkinnyKernel((u32)2));
+        if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_skinnyc_f32"))) _out.append(neonSkinnyColKernel());
         // A blocking driver's question (T4a): on a Mac, through the selection.
         if (mmTilesRef)
             _out.append(mmTiles(mmSel));
@@ -1359,6 +1360,105 @@ class Arm64
                          "    ldp x27, x28, [sp, #80]\n    ldp d8, d9, [sp, #96]\n"
                          "    ldp d10, d11, [sp, #112]\n    ldp d12, d13, [sp, #128]\n"
                          "    ldp d14, d15, [sp, #144]\n    ldp x29, x30, [sp], #160\n    ret\n");
+        return o;
+    }
+
+    // The skinny product's kernel for a column-contiguous f32 weight
+    // (#927): w[k][j] at w + k * (the row stride in bytes, the args' seventh
+    // word) + j, the same eight words as neonSkinnyKernel's otherwise; x
+    // row-major for m <= 2, else k-major (k x mp). The lanes are outputs:
+    // for each k in order a run of outputs (32 for m <= 2, 16 to m 6, else
+    // 8) is loaded and multiplied by x's element broadcast, x the multiply's
+    // first operand and the sum the add's. k goes in blocks of 8 rows, each
+    // block over every run, the sums kept in c between blocks: each of the
+    // block's rows is then read straight along (W's rows lie far apart, and
+    // a run down all of k touches a page a row, past what the prefetchers
+    // follow). The result
+    // is the outputs done (a multiple of the run); the rest are the caller's.
+    void skCols(String* o, u32 m, u8* L)
+    {
+        u32 vv = m <= (u32)2 ? (u32)8 : (m <= (u32)6 ? (u32)4 : (u32)2);
+        i32 wb = (i32)(m * vv);
+        i32 bc = wb + (i32)vv;
+        i32 pr = bc + (i32)1;
+        i32 vx = pr + (i32)1;
+        i32 run = (i32)(vv * (u32)4);
+        skParams(o);
+        // k in blocks of 8 rows (x15 the block's first k, x16 its rows), every
+        // run of the outputs a block, the sums kept in c between blocks
+        o.append(String.withFormat("    mov x15, #0\n%skb:\n    sub x16, x6, x15\n    cmp x16, #8\n    b.ls %skc\n    mov x16, #8\n%skc:\n    mov x10, #0\n", L, L, L));
+        o.append(String.withFormat("%sb:\n    sub x0, x5, x10\n    cmp x0, #%d\n    b.lo %sbe\n    madd x11, x15, x7, x2\n    add x11, x11, x10, lsl #2\n", L, run, L));
+        if (m <= (u32)2)
+            o.appendCString("    add x12, x1, x15, lsl #2\n");
+        else
+            o.append(String.withFormat("    add x12, x1, x15, lsl #%d\n", m <= (u32)4 ? (i32)4 : (i32)5));
+        if (m == (u32)2)
+            o.appendCString("    add x13, x12, x6, lsl #2\n");
+        o.append(String.withFormat("    add x0, x3, x10, lsl #2\n    cbnz x15, %sl\n", L));
+        for (u32 v = (u32)0; v < m * vv; v++)
+            o.append(String.withFormat("    eor v%d.16b, v%d.16b, v%d.16b\n", (i32)v, (i32)v, (i32)v));
+        o.append(String.withFormat("    b %sz\n%sl:\n", L, L));
+        for (u32 i = (u32)0; i < m; i++)
+        {
+            for (u32 v = (u32)0; v < vv; v++)
+                o.append(String.withFormat("    ldr q%d, [x0, #%d]\n", (i32)(i * vv + v), (i32)((u32)16 * v)));
+            if (i + (u32)1 < m)
+                o.appendCString("    add x0, x0, x8\n");
+        }
+        o.append(String.withFormat("%sz:\n    mov x14, x16\n%sk:\n    cbz x14, %ss\n", L, L, L));
+        for (u32 v = (u32)0; v < vv; v++)
+        {
+            if (v == (u32)0)
+                o.append(String.withFormat("    ldr q%d, [x11]\n", wb));
+            else
+                o.append(String.withFormat("    ldr q%d, [x11, #%d]\n", wb + (i32)v, (i32)((u32)16 * v)));
+        }
+        o.appendCString("    add x11, x11, x7\n");
+        if (m > (u32)4)
+            o.append(String.withFormat("    ldp q%d, q%d, [x12], #32\n", vx, vx + (i32)1));
+        else if (m > (u32)2)
+            o.append(String.withFormat("    ldr q%d, [x12], #16\n", vx));
+        for (u32 i = (u32)0; i < m; i++)
+        {
+            if (m <= (u32)2)
+                o.append(String.withFormat("    ldr s%d, [x%d], #4\n    dup v%d.4s, v%d.s[0]\n", bc, i == (u32)0 ? (i32)12 : (i32)13, bc, bc));
+            else
+                o.append(String.withFormat("    dup v%d.4s, v%d.s[%d]\n", bc, vx + (i32)(i / (u32)4), (i32)(i % (u32)4)));
+            for (u32 v = (u32)0; v < vv; v++)
+            {
+                i32 a = (i32)(i * vv + v);
+                o.append(String.withFormat("    fmul v%d.4s, v%d.4s, v%d.4s\n    fadd v%d.4s, v%d.4s, v%d.4s\n", pr, bc, wb + (i32)v, a, a, pr));
+            }
+        }
+        o.append(String.withFormat("    sub x14, x14, #1\n    b %sk\n%ss:\n    add x0, x3, x10, lsl #2\n", L, L));
+        for (u32 i = (u32)0; i < m; i++)
+        {
+            for (u32 v = (u32)0; v < vv; v++)
+                o.append(String.withFormat("    str q%d, [x0, #%d]\n", (i32)(i * vv + v), (i32)((u32)16 * v)));
+            if (i + (u32)1 < m)
+                o.appendCString("    add x0, x0, x8\n");
+        }
+        o.append(String.withFormat("    add x10, x10, #%d\n    b %sb\n%sbe:\n    add x15, x15, x16\n    cmp x15, x6\n    b.lo %skb\n    mov x0, x10\n    b Lnskc_ret\n", run, L, L, L));
+    }
+
+    String* neonSkinnyColKernel(void)
+    {
+        String* o = new String();
+        o.appendCString("\n// NEON skinny kernel (column-contiguous f32)\n    .p2align 2\n___xt_neon_skinnyc_f32:\n");
+        o.appendCString("    stp x29, x30, [sp, #-80]!\n    mov x29, sp\n"
+                         "    stp d8, d9, [sp, #16]\n    stp d10, d11, [sp, #32]\n"
+                         "    stp d12, d13, [sp, #48]\n    stp d14, d15, [sp, #64]\n    ldr x9, [x0, #24]\n");
+        for (u32 m = (u32)1; m <= (u32)8; m++)
+            o.append(String.withFormat("    cmp x9, #%d\n    b.eq Lnskc_m%d\n", (i32)m, (i32)m));
+        o.appendCString("    mov x0, #0\n    b Lnskc_ret\n");
+        for (u32 m = (u32)1; m <= (u32)8; m++)
+        {
+            String* ls = String.withFormat("Lnskc_%d", (i32)m);
+            o.append(String.withFormat("    .p2align 4\nLnskc_m%d:\n", (i32)m));
+            skCols(o, m, ls.cString());
+        }
+        o.appendCString("Lnskc_ret:\n    ldp d8, d9, [sp, #16]\n    ldp d10, d11, [sp, #32]\n"
+                         "    ldp d12, d13, [sp, #48]\n    ldp d14, d15, [sp, #64]\n    ldp x29, x30, [sp], #80\n    ret\n");
         return o;
     }
 

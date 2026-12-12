@@ -2594,6 +2594,43 @@ static void xsRowsPass(NSMutableString* o, unsigned t, unsigned m, const char* b
     [o appendFormat:@"\tadd\trax, %d\n\tjmp\t%sb\n%sd:\n", vl, b, b];
 }
 
+static void xsColsPass(NSMutableString* o, unsigned m, const char* b, const char* R, const char* W, BOOL v512) {
+    unsigned vv = v512 ? (m <= 7 ? 4 : 2) : (m <= 3 ? 4 : (m <= 6 ? 2 : 1));
+    int vb = v512 ? 64 : 32, run = (int)vv * vb / 4, bc = v512 ? 30 : 14, pr = bc + 1;
+    [o appendFormat:@"\txor\tr13d, r13d\n%skb:\n\tmov\tr14, [rsp+352]\n\tsub\tr14, r13\n\tcmp\tr14, 4\n\tjbe\t%skc\n\tmov\tr14, 4\n%skc:\n\txor\teax, eax\n", b, b, b];
+    [o appendFormat:@"%sb:\n\tmov\tr11, rsi\n\tsub\tr11, rax\n\tcmp\tr11, %d\n\tjb\t%sbe\n\tmov\trbx, r13\n\timul\trbx, rcx\n\tadd\trbx, r9\n\tlea\trbx, [rbx + rax*4]\n", b, run, b];
+    if (m == 1)
+        [o appendString:@"\tlea\trdi, [r8 + r13*4]\n"];
+    else
+        [o appendString:@"\tmov\trdi, r13\n\tshl\trdi, 5\n\tadd\trdi, r8\n"];
+    [o appendFormat:@"\tlea\tr15, [r10 + rax*4]\n\ttest\tr13, r13\n\tjnz\t%sl\n", b];
+    for (unsigned a = 0; a < m * vv; a++)
+        [o appendFormat:@"\tvxorps\t%s%d, %s%d, %s%d\n", R, (int)a, R, (int)a, R, (int)a];
+    [o appendFormat:@"\tjmp\t%sz\n%sl:\n", b, b];
+    for (unsigned i = 0; i < m; i++) {
+        for (unsigned v = 0; v < vv; v++)
+            [o appendFormat:@"\tvmovups\t%s%d, %s ptr [r15 + %d]\n", R, (int)(i * vv + v), W, (int)v * vb];
+        if (i + 1 < m)
+            [o appendString:@"\tadd\tr15, r12\n"];
+    }
+    [o appendFormat:@"%sz:\n\tmov\tr11, r14\n%sk:\n\ttest\tr11, r11\n\tjz\t%ss\n", b, b, b];
+    for (unsigned i = 0; i < m; i++) {
+        [o appendFormat:@"\tvbroadcastss\t%s%d, dword ptr [rdi + %d]\n", R, bc, (int)i * 4];
+        for (unsigned v = 0; v < vv; v++) {
+            int a = (int)(i * vv + v);
+            [o appendFormat:@"\tvmulps\t%s%d, %s%d, %s ptr [rbx + %d]\n\tvaddps\t%s%d, %s%d, %s%d\n", R, pr, R, bc, W, (int)v * vb, R, a, R, a, R, pr];
+        }
+    }
+    [o appendFormat:@"\tadd\trbx, rcx\n\tadd\trdi, %d\n\tdec\tr11\n\tjmp\t%sk\n%ss:\n\tlea\tr15, [r10 + rax*4]\n", m == 1 ? 4 : 32, b, b];
+    for (unsigned i = 0; i < m; i++) {
+        for (unsigned v = 0; v < vv; v++)
+            [o appendFormat:@"\tvmovups\t%s ptr [r15 + %d], %s%d\n", W, (int)v * vb, R, (int)(i * vv + v)];
+        if (i + 1 < m)
+            [o appendString:@"\tadd\tr15, r12\n"];
+    }
+    [o appendFormat:@"\tadd\trax, %d\n\tjmp\t%sb\n%sbe:\n\tadd\tr13, r14\n\tcmp\tr13, [rsp+352]\n\tjb\t%skb\n", run, b, b, b];
+}
+
 static void xsLanesPass(NSMutableString* o, unsigned t, unsigned m, const char* b, int es) {
     [o appendFormat:@"%sb:\n\tmov\tr11, rsi\n\tsub\tr11, rax\n\tcmp\tr11, 8\n\tjb\t%sd\n", b, b];
     xsRowPtrs(o, 2);
@@ -2656,7 +2693,7 @@ static NSString* xtX86SkinnyKernel(unsigned t, unsigned tier, NSString* sym) {
     const char* R = v512 ? "zmm" : "ymm";
     const char* W = v512 ? "zmmword" : "ymmword";
     const char* HW = v512 ? "ymmword" : "xmmword";
-    int vl = v512 ? 16 : 8, es = t == 0 ? 4 : 2;
+    int vl = v512 ? 16 : 8, es = t == 0 || t == 3 ? 4 : 2;
     [o appendString:@"\tpush\trbx\n\tpush\trbp\n\tpush\tr12\n\tpush\tr13\n\tpush\tr14\n\tpush\tr15\n\tsub\trsp, 360\n"
                     @"\tmov\tr8, [rdi]\n\tmov\tr9, [rdi+8]\n\tmov\tr10, [rdi+16]\n\tmov\tr11, [rdi+24]\n\tmov\trsi, [rdi+32]\n"
                     @"\tmov\trax, [rdi+40]\n\tmov\t[rsp+352], rax\n\tmov\trcx, [rdi+48]\n\tmov\tr12, [rdi+56]\n"
@@ -2668,7 +2705,9 @@ static NSString* xtX86SkinnyKernel(unsigned t, unsigned tier, NSString* sym) {
         NSString* B = [NSString stringWithFormat:@"%s_m%d", l, m];
         const char* b = B.UTF8String;
         [o appendFormat:@"%s:\n", b];
-        if (v512 || m <= 4)
+        if (t == 3)
+            xsColsPass(o, (unsigned)m, b, R, W, v512);
+        else if (v512 || m <= 4)
             xsRowsPass(o, t, (unsigned)m, b, R, W, HW, vl, es);
         else
             xsLanesPass(o, t, (unsigned)m, b, es);
@@ -2956,9 +2995,9 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
             }
     // The skinny product's kernels (#927), for ParSkinny, dispatched as the
     // matrix kernels' `_auto` is: the base tier does no outputs.
-    for (unsigned t = 0; t < 3; t++)
+    for (unsigned t = 0; t < 4; t++)
         {
-        NSString* nm = [NSString stringWithFormat:@"__xt_x86_skinny_%s", t == 0 ? "f32" : (t == 1 ? "bf16" : "f16")];
+        NSString* nm = [NSString stringWithFormat:@"__xt_x86_skinny%s", t == 0 ? "_f32" : (t == 1 ? "_bf16" : (t == 2 ? "_f16" : "c_f32"))];
         if (![mod referencesSymbolNamed:nm])
             continue;
         [out appendFormat:@"\t.text\n%@:\n\tjmp\tqword ptr [rip + __simd_%@]\n", nm, nm];
