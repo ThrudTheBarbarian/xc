@@ -1355,6 +1355,9 @@ class ParVulkan
 
     static bool run(ParChunk* proto, u8* src, i64 lo, i64 hi)
         {
+        // It reads and writes the hosts itself: a pending deferred run
+        // (#1322) ends, and reports, first.
+        ParDevice.deferDrain();
         u8* whole = src;
         src = spirvOf(src);
         if (src == (u8*)0)

@@ -248,8 +248,12 @@ char** _xt_argv_table(void)
     xt_parse_args();
     return xt_argv_v;
     }
+void _xtc_exit_wait(void);
 void _xt_exit(int32_t code)
     {
+    // As _sys_exit on Linux: par's deferred GPU runs are drained (#1322) and
+    // the GPU warm-up is waited for before the process ends.
+    _xtc_exit_wait();
     ExitProcess((uint32_t)code);
     for (;;)
         {

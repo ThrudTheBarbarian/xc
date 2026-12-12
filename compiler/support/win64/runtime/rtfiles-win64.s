@@ -657,7 +657,11 @@ _xt_argv_table:                         # @_xt_argv_table
 	.p2align	4
 _xt_exit:                               # @_xt_exit
 # %bb.0:
-	sub	rsp, 40
+	push	rsi
+	sub	rsp, 32
+	mov	esi, ecx
+	call	_xtc_exit_wait
+	mov	ecx, esi
 	call	ExitProcess
 	.p2align	4
 .LBB13_1:                               # =>This Inner Loop Header: Depth=1

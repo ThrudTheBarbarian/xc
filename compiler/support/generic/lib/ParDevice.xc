@@ -605,7 +605,7 @@ u32 gParDefHostN;
 i32 gParDefOn;                         // 0 not read yet, 1 on, 2 off (XC_PAR_DEFER=0)
 i32 gParDefLock;
 Object* gParDefExit;                   // the drain at exit, once
-#if ARCH_arm64 && !OS_linux && !OS_android
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
 void _xtc_on_exit_drain(pointer code, pointer recv);
 #endif
 i32 gParResActive;             // par dispatches running, any thread: their faults are the runtime's
@@ -2735,7 +2735,7 @@ class ParDevice
     // process's end can drain them (the runtime's exit hook).
     static bool deferOn(void)
         {
-#if ARCH_arm64 && !OS_linux && !OS_android
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
         if (gParDefOn == (i32)0)
             gParDefOn = Platform.env(String.withCString("XC_PAR_DEFER")).equals(String.withCString("0")) ? (i32)2 : (i32)1;
         return gParDefOn == (i32)1;
@@ -2782,7 +2782,7 @@ class ParDevice
     // nothing is parked and the run waits, as before.
     static bool deferBegin(ParChunk* proto, pointer* hosts, u32 n)
         {
-#if ARCH_arm64 && !OS_linux && !OS_android
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
         if (!deferOn() || gParMeasuring[slot(proto.parName())])
             return false;
         for (u32 k = (u32)0; k < n; k = k + (u32)1)
@@ -2893,7 +2893,7 @@ class ParDevice
     // The drain at the process's end, set once.
     static void deferHookExit(void)
         {
-#if ARCH_arm64 && !OS_linux && !OS_android
+#if ARCH_arm64 || ARCH_x86_64 || OS_windows
         if (gParDefExit != (Object*)0)
             return;
         ParDeferExit* e = new ParDeferExit();
