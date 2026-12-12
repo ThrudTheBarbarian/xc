@@ -114,6 +114,39 @@ UXWindow* gWin;
 UXTableView* gTv;
 Inbox* gIb;
 
+// A list whose first row has icons after its text (iconsForCell): a picture of the app's own (a red
+// lamp) and a named one (a lock), each with its words; the second row has none.
+UXImage* gLamp;
+class Marks : Object<UXTableDataSource>
+    {
+    i32 numberOfRows(UXTableView* t) { return (i32)2; }
+    u8* valueForCell(UXTableView* t, i32 row, i32 col) { return row == (i32)0 ? (u8*)"Alice" : (u8*)"Bob"; }
+    Array<UXCellIcon>* iconsForCell(UXTableView* t, i32 row, i32 col)
+        {
+        Array<UXCellIcon>* a = new Array();
+        if (row == (i32)0)
+            {
+            a.add(UXCellIcon.withImage(gLamp, (u8*)"Lamp lit"));
+            a.add(UXCellIcon.named((u8*)"lock", (u8*)"Locked"));
+            }
+        return a;
+        }
+    }
+UXImage* redSquare(void)
+    {
+    UXImage* im = UXImage.make((i32)16, (i32)16);
+    for (i32 i = (i32)0; i < (i32)256; i = i + (i32)1)
+        {
+        im.px[i] = (u32)$FFE02020;
+        }
+    return im;
+    }
+bool reddish(i32 c)
+    {
+    return ((c >> 16) & 255) > 180 && ((c >> 8) & 255) < 90 && (c & 255) < 90;
+    }
+Marks* gMarks; // the table holds its data source weakly
+UXTableView* gMt;
 void finish(void)
     {
     ux_ios_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
@@ -133,6 +166,25 @@ void nativeChecks(void)
        "the rows take their own heights (48, 30)");
     ck(blue(ux_ios_test_table_cell_pixel(h, n, (i32)0, (i32)0, (i32)10, (i32)14)), "Alice's cell shows the unread dot");
     ck(!blue(ux_ios_test_table_cell_pixel(h, n, (i32)1, (i32)0, (i32)10, (i32)14)), "Bob's shows none");
+    // icons after a cell's text, in the native table's own cells
+    i32 mn = (i32)gMt.index;
+    u8 mo[128];
+    ck(ux_ios_test_table_cell(h, mn, (i32)0, (i32)0, &mo[0], (i32)128) != (i32)0 && UXIcon.same(&mo[0], (u8*)"draw"),
+       "a cell with icons is drawn by the toolkit in its cell");
+    ux_ios_test_table_cell(h, mn, (i32)1, (i32)0, &mo[0], (i32)128);
+    ck(UXIcon.same(&mo[0], (u8*)"Bob"), "...a cell with none keeps its label");
+    bool lamp0 = false;
+    bool lamp1 = false;
+    for (i32 x = (i32)20; x < (i32)280; x = x + (i32)2)
+        {
+        lamp0 = lamp0 || reddish(ux_ios_test_table_cell_pixel(h, mn, (i32)0, (i32)0, x, (i32)12));
+        lamp1 = lamp1 || reddish(ux_ios_test_table_cell_pixel(h, mn, (i32)1, (i32)0, x, (i32)12));
+        }
+    ck(lamp0, "the app's picture (the red lamp) is drawn after the text");
+    ck(!lamp1, "...and not in the row without icons");
+    u8* said = gMt.nativeCellAccessibility((i32)0, (i32)0);
+    ck(said != (u8*)0 && String.withCString(said).equals(String.withCString((u8*)"Alice, Lamp lit, Locked")),
+       "the cell is read as its text and the icons' words");
     Stdio.printf(gFails == (i32)0 ? "PASS: table cells (iOS)\n" : "FAIL: %d check(s)\n", gFails);
     ux_ios_test_call_later((pointer)&finish, (i32)300);
     }
@@ -158,6 +210,14 @@ void testBody(void)
     gTv.setShowsHeader(false);
     gTv.setDataSource(gIb);
     gTv.reloadData();
+    gLamp = redSquare();
+    gMarks = new Marks();
+    gMt = new UXTableView();
+    content.addSubview(gMt, UXGeom.make((i16)0, (i16)470, (i16)300, (i16)100));
+    gMt.addColumn((u8*)"", (i16)300);
+    gMt.setShowsHeader(false);
+    gMt.setDataSource(gMarks);
+    gMt.reloadData();
     gWin.tree.finalise();
     gWin.displayAll();
     ux_ios_test_call_later((pointer)&nativeChecks, (i32)800);

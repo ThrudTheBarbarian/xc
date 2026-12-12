@@ -40,6 +40,8 @@
 #import "UXEvent.xc"
 #import "IndexSet.xc" // a selection IS an index set — the announcement carries one
 #import "UXGraphics.xc"
+#import "UXIcon.xc"     // a cell's named icons (iconsForCell)
+#import "UXImage.xc"    // ...and the app's own pictures
 #import "UXApplication.xc" // gApp — to repaint mid drag-track (the run loop is blocked then)
 #import "UXScrollView.xc"  // the table sits in one: it owns the clip/scroll/bar; the table the data
 #import "UXDesignable.xc"  // the `outlet` fields below auto-conform to it (the compiler needs it in scope)
@@ -68,6 +70,128 @@ protocol UXTableDataSource
     // or for the selected row from the keyboard (the menu key, Shift-F10).  0 for none.  Without it, a
     // row with swipe actions shows those as the menu.
     optional UXMenu* menuForRow(UXTableView * t, i32 row);
+    // A short list of small icons a cell shows after its text (a lamp, a lock, a mark of the app's
+    // own), each with the words a screen reader says for it, read with the cell's text.  0 or an empty
+    // list for none.  A cell with its own view (viewForCell) shows that instead.
+    optional Array<UXCellIcon>* iconsForCell(UXTableView * t, i32 row, i32 col);
+    }
+
+// One of a cell's icons (iconsForCell): a UXIcon by name (on macOS and iOS also "sf:<symbol>"
+// where the platform draws it) or the app's own picture, 16 pixels square, and its words.
+class UXCellIcon : Object
+    {
+    u8* ownName;  // the copies this object keeps (freed with it)
+    u8* ownLabel;
+    void dealloc(void)
+        {
+        UXStr.drop(ownName);
+        UXStr.drop(ownLabel);
+        }
+    u8* name;      // a UXIcon name, or 0 for a picture
+    UXImage* image; // the app's picture, or 0 for a named icon
+    u8* label;     // what a screen reader says for it ("Lamp lit"); 0 for nothing
+    static UXCellIcon* named(u8* name, u8* label)
+        {
+        UXCellIcon* ic = new UXCellIcon();
+        ic.ownName = UXStr.keep(name);
+        ic.name = ic.ownName;
+        ic.ownLabel = UXStr.keep(label);
+        ic.label = ic.ownLabel;
+        return ic;
+        }
+    static UXCellIcon* withImage(UXImage* img, u8* label)
+        {
+        UXCellIcon* ic = new UXCellIcon();
+        ic.image = img;
+        ic.ownLabel = UXStr.keep(label);
+        ic.label = ic.ownLabel;
+        return ic;
+        }
+    }
+
+#define UX_CELL_ICON 16 // a cell icon's size
+#define UX_CELL_ICON_GAP 4
+
+// A cell's text and its icons after it (iconsForCell), drawn as the plain cell draws its text, the
+// icons in the text's ink (white on an emphasised selection); read as the text and each icon's words.
+class UXIconCellView : UXView
+    {
+    u8* ownText;
+    u8* text;
+    Array<UXCellIcon>* icons;
+    void dealloc(void)
+        {
+        UXStr.drop(ownText);
+        }
+    void setContent(u8* t, Array<UXCellIcon>* list)
+        {
+        u8* old = ownText;
+        ownText = UXStr.keep(t);
+        text = ownText;
+        UXStr.drop(old);
+        icons = list;
+        u8* words = UXStr.keep(text != (u8*)0 ? text : (u8*)"");
+        for (u32 i = (u32)0; list != (Array<UXCellIcon>*)0 && i < (u32)list.count(); i = i + (u32)1)
+            {
+            UXCellIcon* ic = (UXCellIcon* ?)list.get(i);
+            if (ic != (UXCellIcon*)0 && ic.label != (u8*)0 && ic.label[0] != (u8)0)
+                {
+                u8* a = UXStr.append(words, words[0] != (u8)0 ? (u8*)", " : (u8*)"");
+                u8* b = UXStr.append(a, ic.label);
+                UXStr.drop(a);
+                UXStr.drop(words);
+                words = b;
+                }
+            }
+        self.setAccessibilityLabel(words);
+        UXStr.drop(words);
+        self.setNeedsDisplay();
+        }
+    void drawRect(UXGraphics* g, UXRect dirty)
+        {
+        UXRect b = self.bounds();
+        i32 fh = (i32)b.h - (i32)6;
+        if (fh < (i32)13)
+            {
+            fh = (i32)13;
+            }
+        bool white = UXTableView.drawingRowEmphasized();
+        i32 pen = white ? (i32)0 : (i32)1;
+        i32 x = (i32)4;
+        if (text != (u8*)0 && text[0] != (u8)0)
+            {
+            i16 ty = (i16)(((i32)b.h - fh) / (i32)2);
+            if (white)
+                {
+                g.drawTextRGBA(text, (i16)4, ty, (i32)255, (i32)255, (i32)255, (i32)255, fh);
+                }
+            else
+                {
+                g.drawText(text, (i16)4, ty, (i32)1, fh);
+                }
+            i32 tw = gDriver != (UXViewDriver*)0 ? gDriver.textWidth(text, fh) : (i32)0;
+            x = (i32)4 + tw + (i32)6;
+            }
+        i32 y = ((i32)b.h - (i32)UX_CELL_ICON) / (i32)2;
+        for (u32 i = (u32)0; icons != (Array<UXCellIcon>*)0 && i < (u32)icons.count(); i = i + (u32)1)
+            {
+            UXCellIcon* ic = (UXCellIcon* ?)icons.get(i);
+            if (ic == (UXCellIcon*)0 || x + (i32)UX_CELL_ICON > (i32)b.w)
+                {
+                break; // no room: the icons that fit
+                }
+            if (ic.image != (UXImage*)0 && ic.image.w > (i32)0 && ic.image.h > (i32)0)
+                {
+                ic.image.drawIn(g, UXGeom.make((i16)0, (i16)0, (i16)ic.image.w, (i16)ic.image.h),
+                                UXGeom.make((i16)x, (i16)y, (i16)UX_CELL_ICON, (i16)UX_CELL_ICON), (i32)255);
+                }
+            else if (ic.name != (u8*)0)
+                {
+                UXIcon.draw(g, ic.name, x, y, pen);
+                }
+            x = x + (i32)UX_CELL_ICON + (i32)UX_CELL_ICON_GAP;
+            }
+        }
     }
 
 // One of a row's swipe actions: its title, its colour (0xRRGGBB), a tag for the app, and whether it
@@ -1288,10 +1412,38 @@ bool gUXCellRowEmphasized;
         {
         return self.variableHeights() || rowHeightSet ? self.rowHeightAt(r) : (i32)0;
         }
-    // Fill a cell's custom view or styled text for row r (the plain text stays the fallback).
+    // A cell's icons, from the data source (iconsForCell); 0 for none.
+    Array<UXCellIcon>* cellIconsFor(i32 r, i32 c)
+        {
+        if (dataSource == (UXTableDataSource*)0)
+            {
+            return (Array<UXCellIcon>*)0;
+            }
+        callback f Array<UXCellIcon>*(UXTableView * t, i32 row, i32 col) = &dataSource.iconsForCell;
+        if (!f)
+            {
+            return (Array<UXCellIcon>*)0;
+            }
+        Array<UXCellIcon>* a = f(self, r, c);
+        return a != (Array<UXCellIcon>*)0 && a.count() > (u16)0 ? a : (Array<UXCellIcon>*)0;
+        }
+    // Fill a cell's custom view or styled text for row r (the plain text stays the fallback).  A cell
+    // with icons (and no view of its own) is a UXIconCellView: its text and icons, drawn by the toolkit
+    // into the native cell as any cell view is, and read with the icons' words.
     void configureCellContent(UXTableCell* cell, i32 r, i32 c)
         {
-        cell.setCustom(self.cellViewFor(r, c, cell.custom));
+        UXIconCellView* had = (UXIconCellView* ?)cell.custom;
+        UXView* own = self.cellViewFor(r, c, had != (UXIconCellView*)0 ? (UXView*)0 : cell.custom);
+        Array<UXCellIcon>* ic = own == (UXView*)0 ? self.cellIconsFor(r, c) : (Array<UXCellIcon>*)0;
+        if (ic != (Array<UXCellIcon>*)0)
+            {
+            UXIconCellView* iv = had != (UXIconCellView*)0 ? had : new UXIconCellView();
+            iv.setContent(dataSource.valueForCell(self, r, c), ic);
+            cell.setCustom(iv);
+            cell.rich = (AttributedString*)0;
+            return;
+            }
+        cell.setCustom(own);
         cell.rich = cell.custom == (UXView*)0 ? self.cellRichFor(r, c) : (AttributedString*)0;
         }
 

@@ -105,6 +105,38 @@ class Inbox : Object<UXTableDataSource>
         }
     }
 
+// A list whose first row has icons after its text (iconsForCell): a picture of the app's own (a red
+// lamp) and a named one (a lock), each with its words; the second row has none.
+UXImage* gLamp;
+class Marks : Object<UXTableDataSource>
+    {
+    i32 numberOfRows(UXTableView* t) { return (i32)2; }
+    u8* valueForCell(UXTableView* t, i32 row, i32 col) { return row == (i32)0 ? (u8*)"Alice" : (u8*)"Bob"; }
+    Array<UXCellIcon>* iconsForCell(UXTableView* t, i32 row, i32 col)
+        {
+        Array<UXCellIcon>* a = new Array();
+        if (row == (i32)0)
+            {
+            a.add(UXCellIcon.withImage(gLamp, (u8*)"Lamp lit"));
+            a.add(UXCellIcon.named((u8*)"lock", (u8*)"Locked"));
+            }
+        return a;
+        }
+    }
+Marks* gMarks; // the table holds its data source weakly
+UXImage* redSquare(void)
+    {
+    UXImage* im = UXImage.make((i32)16, (i32)16);
+    for (i32 i = (i32)0; i < (i32)256; i = i + (i32)1)
+        {
+        im.px[i] = (u32)$FFE02020;
+        }
+    return im;
+    }
+bool redRef(u32 c) // a COLORREF (0x00BBGGRR) that is clearly red
+    {
+    return (c & (u32)255) > (u32)180 && ((c >> (u32)8) & (u32)255) < (u32)90 && ((c >> (u32)16) & (u32)255) < (u32)90;
+    }
 u32 gPx(pointer dc, i32 x, i32 y)
     {
     return GetPixel(dc, x, y);
@@ -162,6 +194,46 @@ class Delegate : Object<UXApplicationDelegate>
         DeleteObject(bmp);
         DeleteDC(mdc);
         ReleaseDC(lv, sdc);
+        // icons after a cell's text, in the native list's own cells
+        gLamp = redSquare();
+        gMarks = new Marks();
+        UXTableView* mt = new UXTableView();
+        UXWindow* w3 = new UXWindow();
+        w3.open((u8*)"Marks", UXGeom.make((i16)60, (i16)320, (i16)340, (i16)140), mt);
+        app.addWindow(w3);
+        mt.addColumn((u8*)"", (i16)300);
+        mt.setShowsHeader(false);
+        mt.setDataSource(gMarks);
+        mt.reloadData();
+        w3.displayAll();
+        pointer ml = FindWindowExA(drv.windowNative(w3.handle), (pointer)0, (pointer) "SysListView32", (pointer)0);
+        RECT m0;
+        m0.left = (i32)0;
+        SendMessageA(ml, (u32)$100E, (pointer)0, (pointer)&m0);
+        RECT m1;
+        m1.left = (i32)0;
+        SendMessageA(ml, (u32)$100E, (pointer)1, (pointer)&m1);
+        pointer sdc2 = GetDC(ml);
+        pointer mdc2 = CreateCompatibleDC(sdc2);
+        pointer bmp2 = CreateCompatibleBitmap(sdc2, (i32)340, (i32)140);
+        pointer old2 = SelectObject(mdc2, bmp2);
+        PrintWindow(ml, mdc2, (u32)1);
+        bool lamp0 = false;
+        bool lamp1 = false;
+        for (i32 x = m0.left + (i32)20; x < m0.left + (i32)300; x = x + (i32)1)
+            {
+            lamp0 = lamp0 || redRef(gPx(mdc2, x, (m0.top + m0.bottom) / (i32)2));
+            lamp1 = lamp1 || redRef(gPx(mdc2, x, (m1.top + m1.bottom) / (i32)2));
+            }
+        ck(lamp0, "a cell's icons: the app's picture (the red lamp) drawn after the text, in the native list");
+        ck(!lamp1, "...and not in the row without icons");
+        SelectObject(mdc2, old2);
+        DeleteObject(bmp2);
+        DeleteDC(mdc2);
+        ReleaseDC(ml, sdc2);
+        u8* said = mt.nativeCellAccessibility((i32)0, (i32)0);
+        ck(said != (u8*)0 && String.withCString(said).equals(String.withCString((u8*)"Alice, Lamp lit, Locked")),
+           "the cell is read as its text and the icons' words");
         Stdio.printf(gFails == (i32)0 ? "PASS: table cells (Win32)\n" : "FAIL: %d check(s)\n", gFails);
         PostQuitMessage((i32)0);
         return (i32)0;
