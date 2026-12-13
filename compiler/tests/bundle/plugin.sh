@@ -68,6 +68,7 @@ check "missing protocol"      "this program does not provide"   "$L/bare" "$L/sp
 check "loadAsync + table"     "sum -> 10, first byte now 99"     "$L/webhost" "$L/sw" yes
 check "provided version"      "provides Spice 1.0, Nonesuch nil" "$L/webhost" "$L/sw" yes
 check "loadAsync with a block" "done: the load it started"       "$L/webhost" "$L/sw" yes
+check "a protocol handle"     "handle run -> 17, same handle again: yes" "$L/webhost" "$L/sw" yes
 
 # The manifest claims a protocol the code does not have, signed by the
 # publisher's own key: refused from the code's export table, before loading.

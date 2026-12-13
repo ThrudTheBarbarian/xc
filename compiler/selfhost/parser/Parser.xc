@@ -1216,6 +1216,14 @@ class Parser
                 if (n.type() == (u16)tokIdentifier) {
                     _typeNames.add((Hashable*)n.value());
                     if (ty == (u16)tokStruct) _structNames.add((Hashable*)n.value());
+                    // A protocol's handle class (P.with(table)), generated
+                    // with its companions after the parse, is named in the
+                    // source before then (#1458).
+                    if (ty == (u16)tokProtocol) {
+                        String* h = String.withString(n.value());
+                        h.appendCString("Handle");
+                        _typeNames.add((Hashable*)h);
+                    }
                 }
             }
             // Typedefs are NOT prescanned — the original registers an alias
@@ -5096,6 +5104,20 @@ class Parser
                 }
                 if (all) provider = c.name();
             }
+            // The handle class takes the name P + "Handle"; a class of the
+            // program already called that would collide (#1458).
+            if (provider == (String*)0) {
+                String* hn = String.withString(P);
+                hn.appendCString("Handle");
+                for (u32 d = (u32)0; d < program.kidCount(); d = d + (u32)1) {
+                    Node* c = program.kid(d);
+                    if (c.kind() == (u16)nkClassDecl && c.name() != (String*)0 && c.name().equals(hn)) {
+                        _errorAt(String.withFormat("class '%s' takes the name of protocol %s's handle class (%s.with(table) makes a %s); rename the class",
+                                                   hn.cString(), P.cString(), P.cString(), hn.cString()), c);
+                        _fatal = true;
+                    }
+                }
+            }
             Array* v = _pVersion == (Map*)0 ? (Array*)0 : (Array*)_pVersion.get((Hashable*)P);
             Array* rec = new Array();
             String* vs = String.withString(v == (Array*)0 ? String.withCString("0") : (String*)v.get((u32)0));
@@ -5156,6 +5178,15 @@ class Parser
             else
                 src.appendCString("static pointer _table;\nstatic void bind(pointer t) { _table = t; }\n"
                                   "static pointer table(void) { return _table; }\n");
+            // P.with(table): one handle per table, kept in a list off this
+            // class, so a call through it allocates nothing (#1458).
+            String* H = String.withString(P);
+            H.appendCString("Handle");
+            if (provider == (String*)0)
+                src.appendFormat("static %s* _handles;\nstatic %s* with(pointer t) { %s* h = _handles; "
+                                 "while (h != (%s*)0) { if (h._table == t) return h; h = h._next; } "
+                                 "h = new %s(); h._table = t; h._next = _handles; _handles = h; return h; }\n",
+                                 H.cString(), H.cString(), H.cString(), H.cString(), H.cString());
             for (u32 m = (u32)0; m < ms.count(); m = m + (u32)1) {
                 Array* e = (Array*)ms.get(m);
                 String* ret = (String*)e.get((u32)0);
@@ -5184,6 +5215,28 @@ class Parser
             src.appendFormat("static u32 versionMajor(void) { return (u32)%s; }\nstatic u32 versionMinor(void) { return (u32)%s; }\n}\n",
                              v == (Array*)0 ? "0" : ((String*)v.get((u32)0)).cString(),
                              v == (Array*)0 ? "0" : ((String*)v.get((u32)1)).cString());
+            // The handle: the table it was made for, and each member called
+            // through it. Natively a member reads its own table; on the web
+            // a call goes through the loader's one binding per protocol, so
+            // it binds the handle's table first when another is bound.
+            if (provider == (String*)0) {
+                src.appendFormat("class %s\n{\npointer _table;\n%s* _next;\n", H.cString(), H.cString());
+                for (u32 m = (u32)0; m < ms.count(); m = m + (u32)1) {
+                    Array* e = (Array*)ms.get(m);
+                    String* ret = (String*)e.get((u32)0);
+                    String* nm = (String*)e.get((u32)1);
+                    bool isVoid = ret.equals(String.withCString("void"));
+                    if (_webModules)
+                        src.appendFormat("%s %s(%s) { if (%s.table() != _table) %s.bind(_table); %s%s.%s(%s); }\n",
+                                         ret.cString(), nm.cString(), ((String*)e.get((u32)2)).cString(), C.cString(), C.cString(),
+                                         isVoid ? "" : "return ", C.cString(), nm.cString(), ((String*)e.get((u32)3)).cString());
+                    else
+                        src.appendFormat("%s %s(%s) { %s_%s_t* fn = (%s_%s_t*)((pointer*)_table)[%lu]; %sfn(%s); }\n",
+                                         ret.cString(), nm.cString(), ((String*)e.get((u32)2)).cString(), C.cString(), nm.cString(),
+                                         C.cString(), nm.cString(), m, isVoid ? "" : "return ", ((String*)e.get((u32)3)).cString());
+                }
+                src.appendCString("}\n");
+            }
         }
         Lexer* lx = Lexer.with(src, String.withCString("<protocol-companions>"));
         Parser* sub = Parser.with(lx.tokenise());

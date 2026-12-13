@@ -42,6 +42,11 @@ void loaded(Plugin* p)
     // A protocol the plugin does not provide has no table (#1458).
     Stdio.printf("table for a protocol it does not provide: %s\n",
                  p.table(String.withCString("Nonesuch")) == (pointer)0 ? "none" : "SOME");
+    // Through a handle, without the global bind (#1458): the same handle
+    // for the same table, and the call reaches the plugin.
+    SpiceHandle* h = Spice.with(p.table(String.withCString("Spice")));
+    Stdio.printf("handle run -> %d, same handle again: %s\n", h.run((i32)7),
+                 Spice.with(p.table(String.withCString("Spice"))) == h ? "yes" : "NO");
     Spice.bind(p.table(String.withCString("Spice")));
     Stdio.printf("run -> %d\n", Spice.run((i32)7));
     u8[4] b;
