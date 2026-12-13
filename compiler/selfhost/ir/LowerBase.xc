@@ -3103,6 +3103,24 @@ class ClassInfo
                 ops.add((Object*)IROperand.useVal(p.val()));
                 return emit(String.withCString("AddrOf"), irType(n.ty()), ops);
                 }
+            // Then the class's fields, before any global of the same name, as
+            // a plain read of the name finds them (lowerIdentifier): a static
+            // field is a module global under its own symbol, and `&ted` of an
+            // IVAR inside a method is `&self.ted`. A global function named
+            // like a field took the field's place, and the method wrote into
+            // the code (#1466).
+            if (_curClass != 0)
+                {
+                String* sg = staticIvarFor(_curClass, target.name());
+                if (sg != 0)
+                    {
+                    Array* ops = new Array();
+                    ops.add((Object*)IROperand.sym(sg));
+                    return emit(String.withCString("AddrOf"), irType(n.ty()), ops);
+                    }
+                }
+            if (ivarIndexOf(target.name()) >= (i32)0)
+                return ivarAddr(target.name(), target);
             Object* g = _globals.get((Hashable*)target.name());
             if (g != 0)
                 {
@@ -3123,10 +3141,6 @@ class ClassInfo
                 ops.add((Object*)IROperand.sym(target.name()));
                 return emit(String.withCString("AddrOf"), irType(n.ty()), ops);
                 }
-            // `&ted` inside a method, where `ted` is an IVAR: the implicit
-            // self makes it `&self.ted`, and the address is the field's.
-            if (ivarIndexOf(target.name()) >= (i32)0)
-                return ivarAddr(target.name(), target);
             String* w = String.withCString("& on ");
             w.append(target.name());
             w.appendCString(" (not pinned)");
@@ -4303,14 +4317,12 @@ class ClassInfo
         Object* tyo = _localTypes.get((Hashable*)target.name());
         if (tyo == 0)
             {
-            IRValue* gv = stepGlobal(n, target.name(), postfix);
-            if (gv != 0 || _failed)
-                return gv;
             // A bare IVAR (`outstanding++` inside a method — implicit self) is
             // a read-modify-write of the ivar SLOT, exactly like
             // `self.outstanding++`. Without it the increment was rejected as a
             // "step of a non-local" (c2xc bug 35, the implicit-this half; the
-            // reference silently lost it instead).
+            // reference silently lost it instead). Before a global of the same
+            // name, as a plain read finds it (#1466).
             if (_curClass != 0 && ivarIndexOf(target.name()) >= (i32)0)
                 {
                 IRValue* iaddr = ivarAddr(target.name(), target);
@@ -4320,6 +4332,9 @@ class ClassInfo
                 storeThrough(iaddr, inxt);
                 return postfix ? iold : inxt;
                 }
+            IRValue* gv = stepGlobal(n, target.name(), postfix);
+            if (gv != 0 || _failed)
+                return gv;
             giveUpAt(String.withCString("step of a non-local"), n); // located (bug 35)
             return (IRValue*)0;
             }
@@ -5067,14 +5082,15 @@ class ClassInfo
             ops.add((Object*)IROperand.useVal(p.val()));
             return emit(String.withCString("AddrOf"), elemPtr, ops);
             }
-        if (_globals.get((Hashable*)base.name()) != 0)
-            {
-            Array* ops = new Array();
-            // globalSymName: a static-local array is global-backed under a
-            // mangled symbol (bug 174).
-            ops.add((Object*)IROperand.sym(globalSymName(base.name())));
-            return emit(String.withCString("AddrOf"), elemPtr, ops);
-            }
+        // The order a plain use of the name finds it in (lowerIdentifier): a
+        // local, then a field of the class, then a global (#1466). A global
+        // array named like a field took its place.
+        // A HEAP array is an SSA value, not storage: `u8@ buf = new u8[10]`
+        // binds the pointer itself, and that pointer IS the base. There is
+        // nothing to take the address of.
+        Object* lv = _locals.get((Hashable*)base.name());
+        if (lv != 0)
+            return (IRValue*)lv;
         // A STATIC array ivar is its class's module global (`__sivar_`), as
         // the reference.
         if (_curClass != 0)
@@ -5090,12 +5106,14 @@ class ClassInfo
         i32 iv = ivarIndexOf(base.name());
         if (iv >= (i32)0)
             return fieldAddr(_self, (u32)iv, elemPtr);
-        // A HEAP array is an SSA value, not storage: `u8@ buf = new u8[10]`
-        // binds the pointer itself, and that pointer IS the base. There is
-        // nothing to take the address of.
-        Object* lv = _locals.get((Hashable*)base.name());
-        if (lv != 0)
-            return (IRValue*)lv;
+        if (_globals.get((Hashable*)base.name()) != 0)
+            {
+            Array* ops = new Array();
+            // globalSymName: a static-local array is global-backed under a
+            // mangled symbol (bug 174).
+            ops.add((Object*)IROperand.sym(globalSymName(base.name())));
+            return emit(String.withCString("AddrOf"), elemPtr, ops);
+            }
         String* w = String.withCString("array ");
         w.append(base.name());
         w.appendCString(" is neither a local, a global, nor an ivar");

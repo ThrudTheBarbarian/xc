@@ -1,0 +1,6 @@
+read in method vals[2] 9
+field caret 7 count 9 vals[2] 9 pos.y 10
+param 99
+field caret after shadow 7
+inherited caret 11 vals[1] 12
+globals count 100 vals[2] 0 pos.y 0
