@@ -668,12 +668,12 @@ static int64_t XTX86AsmClobberMask(XTIRFunction* fn)
     if (!layout)
         return 0;
     if (layout.isArray)
-        return MAX((NSUInteger)layout.elementCount * [self fieldWidth:layout.elementType], (NSUInteger)layout.size);
+        return MAX((NSUInteger)layout.elementCount64 * [self fieldWidth:layout.elementType], (NSUInteger)layout.size64);
     NSUInteger total = 0;
     for (XTIRLayoutField* f in layout.fields)
         total += [self fieldWidth:f.type];
-    if (total < layout.size)
-        total = layout.size;
+    if (total < layout.size64)
+        total = (NSUInteger)layout.size64;
     return total;
     }
 
