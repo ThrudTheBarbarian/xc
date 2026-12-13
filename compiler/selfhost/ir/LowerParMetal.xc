@@ -356,6 +356,76 @@
         {
         String* s = String.withString(a); s.appendCString(op); s.append(b); return s;
         }
+    // Two operands that name the same value or the same immediate.
+    static bool mslSameOperand(IROperand* a, IROperand* b)
+        {
+        if (a.kind() != b.kind())
+            return false;
+        if (a.kind() == (u8)OPK_USE)
+            return a.val() == b.val();
+        if (a.kind() == (u8)OPK_IMMI)
+            return a.imm() == b.imm();
+        return false;
+        }
+
+    // Whether b is (w - a) & (w - 1): the other half of a w-bit rotate.
+    final bool mslRotateComplement(IROperand* a, IROperand* b, u32 w)
+        {
+        IRInsn* m = self.mslDefOf(b);
+        if (m == (IRInsn*)0 || !m.isOp(opAnd) || m.ops().count() < (u32)2)
+            return false;
+        IROperand* sub = (IROperand*)m.ops().get((u32)0);
+        IROperand* mask = (IROperand*)m.ops().get((u32)1);
+        if (self.mslPackConst(mask) != (i64)(w - (u32)1))
+            {
+            sub = (IROperand*)m.ops().get((u32)1);
+            mask = (IROperand*)m.ops().get((u32)0);
+            if (self.mslPackConst(mask) != (i64)(w - (u32)1))
+                return false;
+            }
+        IRInsn* d = self.mslDefOf(sub);
+        if (d == (IRInsn*)0 || !d.isOp(opSub) || d.ops().count() < (u32)2)
+            return false;
+        return self.mslPackConst((IROperand*)d.ops().get((u32)0)) == (i64)w
+            && Lower.mslSameOperand((IROperand*)d.ops().get((u32)1), a);
+        }
+
+    // x >> s | x << ((w - s) & (w - 1)), or the same with the shifts the
+    // other way round, on an unsigned 8- to 64-bit value: rotate(x, k), k the
+    // left shift's amount. Metal's shader compiler stops with an internal
+    // error on the shifts for some 16-bit values (#1497); its rotate does not.
+    final String* mslRotate(IRInsn* ip, String* t, String* n)
+        {
+        u32 w = IRType.is(t, tyU8) ? (u32)8 : IRType.is(t, tyU16) ? (u32)16
+              : IRType.is(t, tyU32) ? (u32)32 : IRType.is(t, tyU64) ? (u32)64 : (u32)0;
+        if (w == (u32)0 || ip.ops().count() < (u32)2)
+            return (String*)0;
+        IRInsn* d0 = self.mslDefOf((IROperand*)ip.ops().get((u32)0));
+        IRInsn* d1 = self.mslDefOf((IROperand*)ip.ops().get((u32)1));
+        if (d0 == (IRInsn*)0 || d1 == (IRInsn*)0)
+            return (String*)0;
+        IRInsn* sr = d0.isOp(opLShr) ? d0 : (d1.isOp(opLShr) ? d1 : (IRInsn*)0);
+        IRInsn* sl = d0.isOp(opShl) ? d0 : (d1.isOp(opShl) ? d1 : (IRInsn*)0);
+        if (sr == (IRInsn*)0 || sl == (IRInsn*)0 || sr.ops().count() < (u32)2 || sl.ops().count() < (u32)2)
+            return (String*)0;
+        if (sr.res() == (IRValue*)0 || sl.res() == (IRValue*)0 || !sr.res().ty().equals(t) || !sl.res().ty().equals(t))
+            return (String*)0;
+        if (!Lower.mslSameOperand((IROperand*)sr.ops().get((u32)0), (IROperand*)sl.ops().get((u32)0)))
+            return (String*)0;
+        IROperand* rs = (IROperand*)sr.ops().get((u32)1);
+        IROperand* ls = (IROperand*)sl.ops().get((u32)1);
+        if (!self.mslRotateComplement(rs, ls, w) && !self.mslRotateComplement(ls, rs, w))
+            return (String*)0;
+        String* x = mslExpr((IROperand*)sl.ops().get((u32)0), t);
+        String* k = mslExpr(ls, t);
+        if (x == (String*)0 || k == (String*)0)
+            return (String*)0;
+        String* e = String.withString(n);
+        e.appendCString("(rotate("); e.append(n); e.appendCString("("); e.append(x);
+        e.appendCString("), "); e.append(n); e.appendCString("("); e.append(k); e.appendCString(")))");
+        return e;
+        }
+
     final String* mslBinary(IRInsn* ip)
         {
         String* t = ip.res().ty();
@@ -364,6 +434,11 @@
         if (a == (String*)0 || b == (String*)0) return (String*)0;
         String* n = self.mslScalar(t);
         u16 oc = ip.opc();
+        if (oc == opOr)
+            {
+            String* rot = self.mslRotate(ip, t, n);
+            if (rot != (String*)0) return rot;
+            }
         if (_mSubn && IRType.is(t, tyF32) && (oc == opFAdd || oc == opFSub || oc == opFMul || oc == opFDiv))
             {
             String* fn = mslSoftFloat(oc == opFAdd ? "xcFaddRn" : oc == opFSub ? "xcFsubRn" : oc == opFMul ? "xcFmulRn" : "xcFdivRn");

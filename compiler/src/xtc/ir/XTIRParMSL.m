@@ -1376,6 +1376,72 @@ static NSString* arrFnW(NSString* w)
     return fn;
     }
 
+// Two operands that name the same value or the same immediate.
+static BOOL sameOperand(XTIROperand* a, XTIROperand* b)
+    {
+    if (a.kind != b.kind)
+        return NO;
+    if (a.kind == XTIROperandKindUse)
+        return a.valueId == b.valueId;
+    if (a.kind == XTIROperandKindImmI)
+        return a.intValue == b.intValue;
+    return NO;
+    }
+
+// Whether b is (w - a) & (w - 1): the other half of a w-bit rotate.
+- (BOOL)rotateComplement:(XTIROperand*)a of:(XTIROperand*)b width:(uint32_t)w
+    {
+    XTIRInsn* m = b.kind == XTIROperandKindUse ? self.def[@(b.valueId)] : nil;
+    if (!m || m.opcode != XTIROpAnd || m.operands.count < 2)
+        return NO;
+    XTIROperand* sub = m.operands[0];
+    XTIROperand* mask = m.operands[1];
+    if ([self packConst:mask] != (int64_t)(w - 1))
+        {
+        sub = m.operands[1];
+        mask = m.operands[0];
+        if ([self packConst:mask] != (int64_t)(w - 1))
+            return NO;
+        }
+    XTIRInsn* d = sub.kind == XTIROperandKindUse ? self.def[@(sub.valueId)] : nil;
+    if (!d || d.opcode != XTIROpSub || d.operands.count < 2)
+        return NO;
+    return [self packConst:d.operands[0]] == (int64_t)w && sameOperand(d.operands[1], a);
+    }
+
+// x >> s | x << ((w - s) & (w - 1)), or the same with the shifts the other way
+// round, on an unsigned 8- to 64-bit value: rotate(x, k), k the left shift's
+// amount. Metal's shader compiler stops with an internal error on the shifts
+// for some 16-bit values (#1497); its rotate does not. As the port's mslRotate.
+- (nullable NSString*)rotate:(XTIRInsn*)i type:(XTIRType*)t name:(NSString*)n
+    {
+    uint32_t w = t.kind == XTIRTypeKindU8 ? 8 : t.kind == XTIRTypeKindU16 ? 16
+               : t.kind == XTIRTypeKindU32 ? 32 : t.kind == XTIRTypeKindU64 ? 64 : 0;
+    if (!w || i.operands.count < 2)
+        return nil;
+    XTIRInsn* d0 = i.operands[0].kind == XTIROperandKindUse ? self.def[@(i.operands[0].valueId)] : nil;
+    XTIRInsn* d1 = i.operands[1].kind == XTIROperandKindUse ? self.def[@(i.operands[1].valueId)] : nil;
+    if (!d0 || !d1)
+        return nil;
+    XTIRInsn* sr = d0.opcode == XTIROpLShr ? d0 : (d1.opcode == XTIROpLShr ? d1 : nil);
+    XTIRInsn* sl = d0.opcode == XTIROpShl ? d0 : (d1.opcode == XTIROpShl ? d1 : nil);
+    if (!sr || !sl || sr.operands.count < 2 || sl.operands.count < 2)
+        return nil;
+    if (!sr.result || !sl.result || ![sr.result.type isEqual:t] || ![sl.result.type isEqual:t])
+        return nil;
+    if (!sameOperand(sr.operands[0], sl.operands[0]))
+        return nil;
+    XTIROperand* rs = sr.operands[1];
+    XTIROperand* ls = sl.operands[1];
+    if (![self rotateComplement:rs of:ls width:w] && ![self rotateComplement:ls of:rs width:w])
+        return nil;
+    NSString* x = [self expr:sl.operands[0] type:t];
+    NSString* k = [self expr:ls type:t];
+    if (!x || !k)
+        return nil;
+    return [NSString stringWithFormat:@"%@(rotate(%@(%@), %@(%@)))", n, n, x, n, k];
+    }
+
 - (nullable NSString*)binary:(XTIRInsn*)i
     {
     XTIRType* t = i.result.type;
@@ -1384,6 +1450,12 @@ static NSString* arrFnW(NSString* w)
     if (!a || !b)
         return nil;
     NSString* n = scalarName(t);
+    if (i.opcode == XTIROpOr)
+        {
+        NSString* rot = [self rotate:i type:t name:n];
+        if (rot)
+            return rot;
+        }
     if (gParKeepSubnormals && t.kind == XTIRTypeKindF32
         && (i.opcode == XTIROpFAdd || i.opcode == XTIROpFSub || i.opcode == XTIROpFMul || i.opcode == XTIROpFDiv))
         {
