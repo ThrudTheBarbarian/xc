@@ -3579,6 +3579,20 @@ void ux_ios_set_table_menu_hook(void* fn)
 @property(nonatomic) BOOL outline;
 @property(nonatomic, weak) UITableView* table;
 @end
+// An SF Symbol image from a "|"-separated list, newest first (UXIcon.sfSymbol): the first symbol
+// this iOS has, or nil.
+static UIImage* ios_symbol_image(const char* syms)
+    {
+    if (!syms || !syms[0])
+        return nil;
+    for (NSString* one in [[NSString stringWithUTF8String:syms] componentsSeparatedByString:@"|"])
+        {
+        UIImage* im = [one length] ? [UIImage systemImageNamed:one] : nil;
+        if (im)
+            return im;
+        }
+    return nil;
+    }
 @implementation UXTableHost
 /* Row r's menu at point p of the table. */
 - (BOOL)menuForRow:(int)r at:(CGPoint)p
@@ -3652,7 +3666,7 @@ void ux_ios_set_table_menu_hook(void* fn)
         [cell.contentView addSubview:badge];
         }
     const char* sym = (sl && !group && gTblIcon) ? gTblIcon(self.peer, (int)ip.row) : NULL;
-    UIImage* im = (sym && sym[0]) ? [UIImage systemImageNamed:[NSString stringWithUTF8String:sym]] : nil;
+    UIImage* im = ios_symbol_image(sym);
     icon.hidden = im == nil;
     icon.image = im;
     CGFloat rowH = sl ? UX_TBL_SL_ROW_H : UX_TBL_ROW_H;
@@ -5422,7 +5436,7 @@ void ux_ios_toolbar_symbol(int handle, int node, int tag, const char* sym)
     UXBarItem* it = ios_bar_item(handle, node, tag);
     if (!it || !sym || !sym[0])
         return;
-    UIImage* img = [UIImage systemImageNamed:@(sym)];
+    UIImage* img = ios_symbol_image(sym);
     if (img)
         it.image = img;
     }

@@ -121,6 +121,17 @@ void main(void)
                                                   UXIcon.same(UXIcon.freedesktopIcon((u8*)"snooze"), (u8*)"alarm-symbolic") ? (i32)1 : (i32)0, (i32)1);
     check("...on Android snooze is ic_lock_idle_alarm", UXIcon.same(UXIcon.androidDrawable((u8*)"snooze"), (u8*)"ic_lock_idle_alarm") ? (i32)1 : (i32)0, (i32)1);
     check("...and none is a Windows standard bitmap (drawn there)", UXIcon.win32Std((u8*)"person") + UXIcon.win32Std((u8*)"snooze"), (i32)-2);
+    // documents of other kinds: a table, a chart, a diagram, a 3D model
+    check("table, chart, diagram and cube are known", UXIcon.isKnown((u8*)"table") && UXIcon.isKnown((u8*)"chart") && UXIcon.isKnown((u8*)"diagram") && UXIcon.isKnown((u8*)"cube") ? (i32)1 : (i32)0, (i32)1);
+    check("table is tablecells, then square.grid.3x2", UXIcon.same(UXIcon.sfSymbol((u8*)"table"), (u8*)"tablecells|square.grid.3x2") ? (i32)1 : (i32)0, (i32)1);
+    check("chart is chart.xyaxis.line first", UXIcon.same(UXIcon.sfSymbol((u8*)"chart"), (u8*)"chart.xyaxis.line|chart.bar|waveform.path.ecg") ? (i32)1 : (i32)0, (i32)1);
+    check("diagram is point.3.connected.trianglepath.dotted first", UXIcon.sfSymbol((u8*)"diagram")[37] == (u8)124 ? (i32)1 : (i32)0, (i32)1);
+    check("cube is cube", UXIcon.same(UXIcon.sfSymbol((u8*)"cube"), (u8*)"cube") ? (i32)1 : (i32)0, (i32)1);
+    check("sf:a|b passes a list through", UXIcon.same(UXIcon.sfSymbol((u8*)"sf:a.b|c"), (u8*)"a.b|c") ? (i32)1 : (i32)0, (i32)1);
+    check("...on GTK table is the spreadsheet", UXIcon.same(UXIcon.freedesktopIcon((u8*)"table"), (u8*)"x-office-spreadsheet-symbolic") ? (i32)1 : (i32)0, (i32)1);
+    check("...and the four are drawn on Windows and Android", UXIcon.win32Std((u8*)"table") + UXIcon.win32Std((u8*)"chart") + UXIcon.win32Std((u8*)"diagram") + UXIcon.win32Std((u8*)"cube") +
+                                                        (i32)UXIcon.androidDrawable((u8*)"cube")[0], (i32)-4);
+    check("the names are the last four", UXIcon.indexOf((u8*)"cube"), (i32)UX_ICON_COUNT - (i32)1);
 
     if (gFails == (i32)0)
         {

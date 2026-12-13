@@ -6359,6 +6359,23 @@ static void ak_draw_plain(NSView* v, void (^draw)(void))
 @end
 @interface UXSourceListSource : UXOutlineSource
 @end
+// An SF Symbol image from a "|"-separated list, newest first (UXIcon.sfSymbol): the first symbol
+// this macOS has, or nil.
+static NSImage* ak_symbol_image(const char* syms)
+    {
+    if (!syms || !syms[0])
+        return nil;
+    if (@available(macOS 11.0, *))
+        {
+        for (NSString* one in [ak_ns(syms) componentsSeparatedByString:@"|"])
+            {
+            NSImage* im = [one length] ? [NSImage imageWithSystemSymbolName:one accessibilityDescription:nil] : nil;
+            if (im)
+                return im;
+            }
+        }
+    return nil;
+    }
 @implementation UXSourceListSource
 - (BOOL)isGroup:(id)item
     {
@@ -6430,8 +6447,7 @@ static void ak_draw_plain(NSView* v, void (^draw)(void))
         NSImage* im = nil;
         if (sym && sym[0])
             {
-            if (@available(macOS 11.0, *))
-                im = [NSImage imageWithSystemSymbolName:ak_ns(sym) accessibilityDescription:nil];
+            im = ak_symbol_image(sym);
             }
         [[v imageView] setImage:im];
         [[v imageView] setHidden:(im == nil)];
@@ -6908,9 +6924,7 @@ void ux_ak_toolbar_symbol(int tag, const char* sym)
     {
     if (!sym || !sym[0])
         return;
-    NSImage* img = nil;
-    if (@available(macOS 11.0, *))
-        img = [NSImage imageWithSystemSymbolName:ak_ns(sym) accessibilityDescription:nil];
+    NSImage* img = ak_symbol_image(sym);
     if (img)
         g_tb_build_icons[[NSString stringWithFormat:@"xgtb_%d", tag]] = img;
     }

@@ -66,8 +66,14 @@ A name with no picture on a platform shows the item's label alone.
 | `person` | `person.crop.circle` | none |
 | `smartMailbox` | `folder.badge.gearshape` | none |
 | `snooze` | `clock` | `ic_lock_idle_alarm` |
+| `table` | `tablecells`, then `square.grid.3x2` | none |
+| `chart` | `chart.xyaxis.line`, then `chart.bar`, then `waveform.path.ecg` | none |
+| `diagram` | `point.3.connected.trianglepath.dotted`, then `point.topleft.down.curvedto.point.bottomright.up`, then `circle.grid.cross` | none |
+| `cube` | `cube` | none |
 
 UXKit draws a glyph for every name. `smartMailbox`'s SF Symbol is from SF Symbols 2 (macOS 11, iOS 14), so iOS 13 shows its label alone.
+
+Where a name lists several SF Symbols, the first one the system has is shown. `chart.xyaxis.line` and `point.3.connected.trianglepath.dotted` are from SF Symbols 4 (macOS 13, iOS 16), and `tablecells` and `chart.bar` are from SF Symbols 2. Each older system shows the next symbol in the list.
 
 ## Topics
 
@@ -103,7 +109,9 @@ The `k`th name, for `k` from `0` to `24`.
 static u8* sfSymbol(u8* name)
 ```
 
-The SF Symbol for a name, or `""`.
+The SF Symbol for a name, or `""`. It may list several, newest first, with `|` between them,
+as in `"tablecells|square.grid.3x2"`. The macOS and iOS backends show the first symbol the
+system has. `"sf:<symbol>"` passes any SF Symbol through, a `|` list included.
 
 ### androidDrawable
 

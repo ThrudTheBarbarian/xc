@@ -6,7 +6,8 @@
 // "edit", "close" and "folder"; and for mail, "reply", "replyAll", "forwardMail", "archive", "flag",
 // "compose", "junk", "inbox", "sent", "drafts", "mail", "unread", "getMail", "lock" and "unlock"; and
 // "person" (a contact), "smartMailbox" (a saved search, shown as a folder with a gear) and "snooze" (a
-// clock, for "later").  On macOS
+// clock, for "later"); and for documents of other kinds, "table", "chart" (a line graph), "diagram"
+// (linked nodes) and "cube" (a 3D model).  On macOS
 // and iOS "sf:<name>" also names any SF Symbol directly (elsewhere it is no icon).  Each backend shows the platform's own icon for it where the
 // platform has one: an SF Symbol on macOS and iOS, a standard toolbar bitmap on Windows, a system
 // drawable on Android.  Where UXKit draws the toolbar itself (GTK, GEM, the web) it draws the glyph
@@ -14,7 +15,7 @@
 #import "UXGraphics.xc"
 #import "UXGeometry.xc"
 
-#define UX_ICON_COUNT 43 // the names below
+#define UX_ICON_COUNT 47 // the names below
 
 class UXIcon : Object
     {
@@ -54,7 +55,7 @@ class UXIcon : Object
     // none) and its Android drawable (android.R.drawable, "" for none).
     static u8* nameAt(i32 k)
         {
-        u8* n[43];
+        u8* n[47];
         n[0] = (u8*)"new"; n[1] = (u8*)"open"; n[2] = (u8*)"save"; n[3] = (u8*)"delete"; n[4] = (u8*)"cut";
         n[5] = (u8*)"copy"; n[6] = (u8*)"paste"; n[7] = (u8*)"undo"; n[8] = (u8*)"redo"; n[9] = (u8*)"add";
         n[10] = (u8*)"remove"; n[11] = (u8*)"play"; n[12] = (u8*)"pause"; n[13] = (u8*)"stop"; n[14] = (u8*)"back";
@@ -65,10 +66,12 @@ class UXIcon : Object
         n[30] = (u8*)"compose"; n[31] = (u8*)"junk"; n[32] = (u8*)"inbox"; n[33] = (u8*)"sent"; n[34] = (u8*)"drafts";
         n[35] = (u8*)"mail"; n[36] = (u8*)"unread"; n[37] = (u8*)"getMail"; n[38] = (u8*)"lock"; n[39] = (u8*)"unlock";
         n[40] = (u8*)"person"; n[41] = (u8*)"smartMailbox"; n[42] = (u8*)"snooze";
+        n[43] = (u8*)"table"; n[44] = (u8*)"chart"; n[45] = (u8*)"diagram"; n[46] = (u8*)"cube";
         return n[k];
         }
 
-    // The SF Symbol for a name (macOS 11 and iOS 13 on), or "".
+    // The SF Symbol for a name (macOS 11 and iOS 13 on), or "".  It may list several, "|" between
+    // them, newest first; the backends show the first one the system has ("sf:a|b" works the same).
     static u8* sfSymbol(u8* name)
         {
         // "sf:<symbol>" passes an SF Symbol straight through, on Apple platforms (elsewhere it is no icon)
@@ -76,7 +79,7 @@ class UXIcon : Object
             {
             return name + (i32)3;
             }
-        u8* s[43];
+        u8* s[47];
         s[0] = (u8*)"doc.badge.plus"; s[1] = (u8*)"folder"; s[2] = (u8*)"square.and.arrow.down"; s[3] = (u8*)"trash";
         s[4] = (u8*)"scissors"; s[5] = (u8*)"doc.on.doc"; s[6] = (u8*)"doc.on.clipboard"; s[7] = (u8*)"arrow.uturn.backward";
         s[8] = (u8*)"arrow.uturn.forward"; s[9] = (u8*)"plus"; s[10] = (u8*)"minus"; s[11] = (u8*)"play.fill";
@@ -89,6 +92,11 @@ class UXIcon : Object
         s[35] = (u8*)"envelope"; s[36] = (u8*)"envelope.badge"; s[37] = (u8*)"envelope.arrow.triangle.branch"; s[38] = (u8*)"lock"; s[39] = (u8*)"lock.open";
         // folder.badge.gearshape is SF Symbols 2 (macOS 11, iOS 14): on iOS 13 smartMailbox has no image
         s[40] = (u8*)"person.crop.circle"; s[41] = (u8*)"folder.badge.gearshape"; s[42] = (u8*)"clock";
+        // A name may list symbols with "|", newest first: a backend shows the first the system has.
+        // chart.xyaxis.line and point.3.connected.trianglepath.dotted are SF Symbols 4 (macOS 13,
+        // iOS 16); tablecells is SF Symbols 2 (macOS 11, iOS 14); older systems take the next one.
+        s[43] = (u8*)"tablecells|square.grid.3x2"; s[44] = (u8*)"chart.xyaxis.line|chart.bar|waveform.path.ecg";
+        s[45] = (u8*)"point.3.connected.trianglepath.dotted|point.topleft.down.curvedto.point.bottomright.up|circle.grid.cross"; s[46] = (u8*)"cube";
         i32 k = UXIcon.indexOf(name);
         return k >= (i32)0 ? s[k] : (u8*)"";
         }
@@ -96,7 +104,7 @@ class UXIcon : Object
     // The Windows common-control standard bitmap (IDB_STD_SMALL_COLOR's STD_* index), or -1.
     static i32 win32Std(u8* name)
         {
-        i32 w[43];
+        i32 w[47];
         w[0] = (i32)6; w[1] = (i32)7; w[2] = (i32)8; w[3] = (i32)5; w[4] = (i32)0; w[5] = (i32)1; w[6] = (i32)2;
         w[7] = (i32)3; w[8] = (i32)4; w[9] = (i32)-1; w[10] = (i32)-1; w[11] = (i32)-1; w[12] = (i32)-1; w[13] = (i32)-1;
         w[14] = (i32)-1; w[15] = (i32)-1; w[16] = (i32)12; w[17] = (i32)10; w[18] = (i32)11; w[19] = (i32)-1;
@@ -105,6 +113,7 @@ class UXIcon : Object
         w[30] = (i32)-1; w[31] = (i32)-1; w[32] = (i32)-1; w[33] = (i32)-1; w[34] = (i32)-1;
         w[35] = (i32)-1; w[36] = (i32)-1; w[37] = (i32)-1; w[38] = (i32)-1; w[39] = (i32)-1;
         w[40] = (i32)-1; w[41] = (i32)-1; w[42] = (i32)-1;
+        w[43] = (i32)-1; w[44] = (i32)-1; w[45] = (i32)-1; w[46] = (i32)-1;
         i32 k = UXIcon.indexOf(name);
         return k >= (i32)0 ? w[k] : (i32)-1;
         }
@@ -113,7 +122,7 @@ class UXIcon : Object
     // The freedesktop icon name (its symbolic form) a GTK sidebar shows, or "" where there is none.
     static u8* freedesktopIcon(u8* name)
         {
-        u8* a[43];
+        u8* a[47];
         a[0] = (u8*)"document-new-symbolic"; a[1] = (u8*)"document-open-symbolic"; a[2] = (u8*)"document-save-symbolic";
         a[3] = (u8*)"edit-delete-symbolic"; a[4] = (u8*)"edit-cut-symbolic"; a[5] = (u8*)"edit-copy-symbolic";
         a[6] = (u8*)"edit-paste-symbolic"; a[7] = (u8*)"edit-undo-symbolic"; a[8] = (u8*)"edit-redo-symbolic";
@@ -127,12 +136,13 @@ class UXIcon : Object
         a[30] = (u8*)"mail-message-new-symbolic"; a[31] = (u8*)"mail-mark-junk-symbolic"; a[32] = (u8*)"mail-unread-symbolic"; a[33] = (u8*)"mail-send-symbolic"; a[34] = (u8*)"document-edit-symbolic";
         a[35] = (u8*)"mail-unread-symbolic"; a[36] = (u8*)"mail-unread-symbolic"; a[37] = (u8*)"mail-send-receive-symbolic"; a[38] = (u8*)"changes-prevent-symbolic"; a[39] = (u8*)"changes-allow-symbolic";
         a[40] = (u8*)"avatar-default-symbolic"; a[41] = (u8*)"folder-saved-search-symbolic"; a[42] = (u8*)"alarm-symbolic";
+        a[43] = (u8*)"x-office-spreadsheet-symbolic"; a[44] = (u8*)"utilities-system-monitor-symbolic"; a[45] = (u8*)"network-workgroup-symbolic"; a[46] = (u8*)""; // no freedesktop cube
         i32 k = UXIcon.indexOf(name);
         return k >= (i32)0 ? a[k] : (u8*)"";
         }
     static u8* androidDrawable(u8* name)
         {
-        u8* a[43];
+        u8* a[47];
         a[0] = (u8*)"ic_menu_add"; a[1] = (u8*)"ic_menu_upload"; a[2] = (u8*)"ic_menu_save"; a[3] = (u8*)"ic_menu_delete";
         a[4] = (u8*)""; a[5] = (u8*)""; a[6] = (u8*)""; a[7] = (u8*)"ic_menu_revert"; a[8] = (u8*)"";
         a[9] = (u8*)"ic_input_add"; a[10] = (u8*)"ic_input_delete"; a[11] = (u8*)"ic_media_play"; a[12] = (u8*)"ic_media_pause";
@@ -144,6 +154,7 @@ class UXIcon : Object
         a[30] = (u8*)"ic_menu_edit"; a[31] = (u8*)""; a[32] = (u8*)""; a[33] = (u8*)"ic_menu_send"; a[34] = (u8*)"ic_menu_edit";
         a[35] = (u8*)"ic_dialog_email"; a[36] = (u8*)"ic_dialog_email"; a[37] = (u8*)"ic_popup_sync"; a[38] = (u8*)"ic_lock_lock"; a[39] = (u8*)"ic_lock_idle_lock";
         a[40] = (u8*)""; a[41] = (u8*)""; a[42] = (u8*)"ic_lock_idle_alarm"; // no public person or saved-search drawable
+        a[43] = (u8*)""; a[44] = (u8*)""; a[45] = (u8*)""; a[46] = (u8*)""; // none public for these four
         i32 k = UXIcon.indexOf(name);
         return k >= (i32)0 ? a[k] : (u8*)"";
         }
@@ -499,6 +510,40 @@ class UXIcon : Object
             UXIcon.ring(g, x + (i32)8, y + (i32)8, (i32)7, pen);
             UXIcon.ln(g, x + (i32)8, y + (i32)4, x + (i32)8, y + (i32)8, pen);
             UXIcon.ln(g, x + (i32)8, y + (i32)8, x + (i32)11, y + (i32)10, pen);
+            }
+        else if (k == (i32)43) // table: a grid with a header row
+            {
+            UXIcon.box(g, x + (i32)1, y + (i32)2, (i32)14, (i32)12, pen);
+            UXIcon.ln(g, x + (i32)1, y + (i32)5, x + (i32)14, y + (i32)5, pen);
+            UXIcon.ln(g, x + (i32)1, y + (i32)9, x + (i32)14, y + (i32)9, pen);
+            UXIcon.ln(g, x + (i32)6, y + (i32)2, x + (i32)6, y + (i32)13, pen);
+            UXIcon.ln(g, x + (i32)10, y + (i32)2, x + (i32)10, y + (i32)13, pen);
+            }
+        else if (k == (i32)44) // chart: two axes and a line rising across them
+            {
+            UXIcon.ln(g, x + (i32)2, y + (i32)2, x + (i32)2, y + (i32)14, pen);
+            UXIcon.ln(g, x + (i32)2, y + (i32)14, x + (i32)14, y + (i32)14, pen);
+            UXIcon.ln(g, x + (i32)4, y + (i32)11, x + (i32)7, y + (i32)7, pen);
+            UXIcon.ln(g, x + (i32)7, y + (i32)7, x + (i32)10, y + (i32)9, pen);
+            UXIcon.ln(g, x + (i32)10, y + (i32)9, x + (i32)14, y + (i32)3, pen);
+            }
+        else if (k == (i32)45) // diagram: three nodes joined in a triangle
+            {
+            UXIcon.ring(g, x + (i32)8, y + (i32)3, (i32)2, pen);
+            UXIcon.ring(g, x + (i32)3, y + (i32)12, (i32)2, pen);
+            UXIcon.ring(g, x + (i32)13, y + (i32)12, (i32)2, pen);
+            UXIcon.ln(g, x + (i32)7, y + (i32)5, x + (i32)4, y + (i32)10, pen);
+            UXIcon.ln(g, x + (i32)9, y + (i32)5, x + (i32)12, y + (i32)10, pen);
+            UXIcon.ln(g, x + (i32)5, y + (i32)12, x + (i32)11, y + (i32)12, pen);
+            }
+        else if (k == (i32)46) // cube: a front face, the back face up and to the right, joined
+            {
+            UXIcon.box(g, x + (i32)1, y + (i32)5, (i32)10, (i32)10, pen);
+            UXIcon.ln(g, x + (i32)5, y + (i32)1, x + (i32)14, y + (i32)1, pen);
+            UXIcon.ln(g, x + (i32)14, y + (i32)1, x + (i32)14, y + (i32)10, pen);
+            UXIcon.ln(g, x + (i32)1, y + (i32)5, x + (i32)5, y + (i32)1, pen);
+            UXIcon.ln(g, x + (i32)10, y + (i32)5, x + (i32)14, y + (i32)1, pen);
+            UXIcon.ln(g, x + (i32)10, y + (i32)14, x + (i32)14, y + (i32)10, pen);
             }
         else // close (23): a cross
             {
