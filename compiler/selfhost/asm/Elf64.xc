@@ -762,6 +762,13 @@ class ElfSharedInfo
                       Array* needed, String* entry, String* runpath, Array* iface,
                       Array* absSyms, SectionBytes* bss, Array* bssSyms, u32 bssAlign)
         {
+        // The large tail's names, so the imports and GOT slots below can tell
+        // them; their offsets follow the bss fold (#646).
+        _largeOff = new Map();
+        _tailExtent = (u64)0;
+        if (_largeTail != (Array*)0)
+            for (u32 i = (u32)0; i < _largeTail.count(); i = i + (u32)1)
+                _largeOff.set((Hashable*)((Array*)_largeTail.get(i)).get((u32)0), (Object*)Number.with((u64)0));
         // O(1) membership sets for the per-fixup / per-symbol loops below
         // (were O(n^2) linear scans of dataSyms/absSyms per fixup).
         Map* dataSet = Elf64.setOf(dataSyms);
@@ -794,7 +801,7 @@ class ElfSharedInfo
             X86Fixup* f = (X86Fixup*)fixups.get(i);
             if (f.kind() == (u32)X86FIX_TPOFF32)
                 continue; // a constant (setTls), no symbol
-            if (symbols.get((Hashable*)f.symbol()) != (Object*)0)
+            if (symbols.get((Hashable*)f.symbol()) != (Object*)0 || isLarge(f.symbol()))
                 continue;
             bool isGot = f.kind() == (u32)X86FIX_GOTLOAD || f.kind() == (u32)X86FIX_GOTREF;
             if (f.kind() == (u32)X86FIX_ABS64)
@@ -878,6 +885,22 @@ class ElfSharedInfo
                 }
             data.append(bss);
             }
+        // The large tail: after everything else, in memory only.
+        if (_largeTail != (Array*)0 && _largeTail.count() > (u32)0)
+            {
+            u64 cur = (u64)data.length();
+            for (u32 i = (u32)0; i < _largeTail.count(); i = i + (u32)1)
+                {
+                Array* e = (Array*)_largeTail.get(i);
+                u64 al = (u64)((Number*)e.get((u32)2)).asU32();
+                if (al < (u64)4096)
+                    al = (u64)4096;
+                cur = (cur + al - (u64)1) & ~(al - (u64)1);
+                _largeOff.set((Hashable*)e.get((u32)0), (Object*)Number.with(cur));
+                cur = cur + ((Number*)e.get((u32)1)).asU64();
+                }
+            _tailExtent = cur - (u64)data.length();
+            }
 
         // A GOT reference to an ABSOLUTE symbol — a linker-synthesised init/fini
         // bound, or a weak undefined resolved to zero — cannot be relaxed to
@@ -913,7 +936,8 @@ class ElfSharedInfo
         for (u32 i = (u32)0; i < fixups.count(); i = i + (u32)1)
             {
             X86Fixup* fx = (X86Fixup*)fixups.get(i);
-            if (!Elf64.needsLocalGotSlot(fx, symbols, absSet, text))
+            bool largeGot = (fx.kind() == (u32)X86FIX_GOTLOAD || fx.kind() == (u32)X86FIX_GOTREF) && isLarge(fx.symbol());
+            if (!largeGot && !Elf64.needsLocalGotSlot(fx, symbols, absSet, text))
                 continue;
             if (!Elf64.inSet(localGotSet, fx.symbol()))
                 {
@@ -1036,6 +1060,21 @@ class ElfSharedInfo
                 }
             Object* off = symbols.get((Hashable*)f.symbol());
             bool isGot = f.kind() == (u32)X86FIX_GOTLOAD || f.kind() == (u32)X86FIX_GOTREF;
+            // A symbol in the large tail (#646): only through its local GOT
+            // slot, which a RELATIVE relocation fills at load time.
+            if (isLarge(f.symbol()))
+                {
+                if (!isGot || f.offset() + (u32)4 > text.length())
+                    {
+                    failWith(String.withCString("a global over 2 GB is reached only through its GOT slot:"), f.symbol());
+                    return;
+                    }
+                u32 lt = gotOff + (imports.count() + absGot.count() + localGotAt.at(f.symbol())) * (u32)8;
+                i32 lrel = (i32)lt - (i32)(textAddr + f.offset()) + f.addend();
+                for (u32 b = (u32)0; b < (u32)4; b = b + (u32)1)
+                    text.setByteAt(f.offset() + b, (u8)(((u32)lrel >> ((u32)8 * b)) & (u32)$FF));
+                continue;
+                }
             u32 target;
             if (off != (Object*)0)
                 target = (absSyms != (Array*)0 && Elf64.inSet(absSet, f.symbol()))
@@ -1146,7 +1185,7 @@ class ElfSharedInfo
         p64(rwOff);
         p64(rwOff);
         p64(rwFileEnd - rwOff);
-        p64(rwEnd - rwOff);
+        p64w((u64)(rwEnd - rwOff) + _tailExtent); // the large tail in memory too (#646)
         p64((u32)ELF_PAGE);
         phdr((u32)PT_DYNAMIC, (u32)PF_R | (u32)PF_W, dynOff, nDyn * (u32)DYN_SZ, (u32)8);
         // Present with no PF_X: without it the loader assumes an executable
@@ -1248,9 +1287,13 @@ class ElfSharedInfo
         // R_X86_64_RELATIVE for the local GOT slots
         for (u32 i = (u32)0; i < localGot.count(); i = i + (u32)1)
             {
+            String* lg = (String*)localGot.get(i);
             p64(gotOff + (imports.count() + absGot.count() + i) * (u32)8);
             p64((u32)R_X86_64_RELATIVE);
-            p64(Elf64.localAddr(symbols, dataSet, (String*)localGot.get(i), textAddr, dataAddr));
+            if (isLarge(lg))
+                p64w((u64)dataAddr + ((Number*)_largeOff.get((Hashable*)lg)).asU64());
+            else
+                p64(Elf64.localAddr(symbols, dataSet, lg, textAddr, dataAddr));
             }
 
         padTo(textOff);
@@ -1264,7 +1307,13 @@ class ElfSharedInfo
             p64(v == (Object*)0 ? (u32)0 : ((Number*)v).asU32());
             }
         for (u32 i = (u32)0; i < localGot.count(); i = i + (u32)1)
-            p64(Elf64.localAddr(symbols, dataSet, (String*)localGot.get(i), textAddr, dataAddr));
+            {
+            String* lg = (String*)localGot.get(i);
+            if (isLarge(lg))
+                p64w((u64)dataAddr + ((Number*)_largeOff.get((Hashable*)lg)).asU64());
+            else
+                p64(Elf64.localAddr(symbols, dataSet, lg, textAddr, dataAddr));
+            }
 
         padTo(dynOff);
         for (u32 i = (u32)0; i < neededOff.count(); i = i + (u32)1)
