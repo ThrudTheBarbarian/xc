@@ -1737,13 +1737,19 @@ class ParMatVecChunk : ParChunk
     // The CPU's share in whole rows: skinnyW over them, its blocks of 64
     // outputs (aligned to its kernel) split over the threads through
     // Par.runCpu, which asks this first (how bit 2). A share that cuts a row
-    // runs as Par.run's pieces. x86-64 only, as measured at decode's
+    // runs as Par.run's pieces. On x86-64 always, as measured at decode's
     // [1, 5120] . [17408, 5120] bf16: there the blocks take 4.49 ms against
-    // Par.run's equal shares of single outputs 4.88 (i5-14500); on arm64
-    // macOS the equal shares win, 0.80 ms against 0.93 (M4 Max).
+    // Par.run's equal shares of single outputs 4.88 (i5-14500). On arm64
+    // for more than one row only: at one row the equal shares win, 0.80 ms
+    // against 0.93 (M4 Max), but with several each share falls inside a
+    // row, and every row read its part of the weight on its own (#1453).
     bool runCpuSelf(i64 lo, i64 hi)
         {
-#if ARCH_x86_64
+#if ARCH_x86_64 || ARCH_arm64
+#if ARCH_arm64
+        if (_m <= (i64)1)
+            return false;
+#endif
         if (_n <= (i64)0 || lo % _n != (i64)0 || hi % _n != (i64)0 || hi <= lo)
             return false;
         i64 r0 = lo / _n;
