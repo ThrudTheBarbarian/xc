@@ -401,6 +401,7 @@ class X86Mn
     Array* _dataSyms;   // String@
     Array* _globalSyms; // String@
     Map* _commonSyms;   // `.comm` COMMON: name -> [size, byteAlign] (bug 36 x-obj)
+    Array* _largeCommons; // commons over 2 GB an image keeps out of its data: [name, size u64, align] (#646)
     SectionBytes* _bss; // `.bss`, appended after all the data once the pass is done (bug 642)
     u32 _bssAlign;      // the largest alignment a `.bss` .p2align asked for (at least 16)
     u32 _zeroStart;     // where the zero-filled tail of the data (.bss, then commons) starts, or $FFFFFFFF (#782)
@@ -432,6 +433,7 @@ class X86Mn
         _dataSyms = new Array();
         _globalSyms = new Array();
         _commonSyms = new Map();
+        _largeCommons = new Array();
         _seh = new Array();
         _lsdaRaw = new Array();
         _bss = new SectionBytes();
@@ -512,6 +514,10 @@ class X86Mn
         {
         return _commonSyms;
         }
+    Array* largeCommons(void)
+        {
+        return _largeCommons;
+        }
 
     // Where the data's zero-filled tail starts: the .bss appended after the
     // data, then the commons an image gives storage. $FFFFFFFF when it has
@@ -543,10 +549,22 @@ class X86Mn
             {
             String* nm = (String*)names.get(k);
             Array* info = (Array*)_commonSyms.get((Hashable*)nm);
-            u32 sz = ((Number*)info.get((u32)0)).asU32();
+            u64 sz64 = ((Number*)info.get((u32)0)).asU64();
             u32 al = ((Number*)info.get((u32)1)).asU32();
             if (al < (u32)1)
                 al = (u32)1;
+            // Over 2 GB it stays out of the data: the link lays it after
+            // everything else, in memory only, never as file bytes (#646).
+            if (sz64 > (u64)$7FFFFFFF)
+                {
+                Array* big = new Array();
+                big.add((Object*)nm);
+                big.add((Object*)Number.with(sz64));
+                big.add((Object*)Number.withU32(al));
+                _largeCommons.add((Object*)big);
+                continue;
+                }
+            u32 sz = (u32)sz64;
             _data.padTo(al);
             _symbols.set((Hashable*)nm, (Object*)Number.withU32(_data.length()));
             _dataSyms.add((Object*)nm);
@@ -3912,6 +3930,9 @@ class X86Mn
             if (cops.count() < (u32)2)
                 return section;
             i32 sz = parseNum((String*)cops.get((u32)1));
+            // The size in 64 bits, read before the alignment's parse resets
+            // the high half: an array global may pass 4 GB (#646).
+            u64 sz64 = ((u64)_numHi << (u64)32) | (u64)(u32)sz;
             i32 alg = (i32)0;
             if (cops.count() > (u32)2)
                 {
@@ -3923,7 +3944,7 @@ class X86Mn
             if (d.equals(String.withCString(".comm")))
                 {
                 Array* info = new Array();
-                info.add((Object*)Number.withU32((u32)sz));
+                info.add((Object*)Number.with(sz64));
                 info.add((Object*)Number.withU32(alg > (i32)0 ? (u32)alg : (u32)1));
                 _commonSyms.set((Hashable*)nm, (Object*)info);
                 return section;
