@@ -98,6 +98,7 @@ class UXToolbarItem : Object
     i32 generation;                // bumped when the items change after the bar was first built
     i32 lastTag;                   // the tag of the item last clicked, or chosen from More...
     bool skipFire;                 // the native More... click: the driver's fire that follows is not an action
+    UXToolbarSheet* openSheet;     // the drawn customisation sheet while it is open (held here: see runCustomizationSheet)
     bool inlineStyle;              // a bar inside a view, drawn as UXFormatBar is (setInline)
     bool inlineBand;               // ...over the format bar's band (setDrawsBand)
     i32 pressedIndex;              // inline: the item under a press, or -1
@@ -126,6 +127,7 @@ class UXToolbarItem : Object
         inlineBand = true;
         pressedIndex = (i32)-1;
         hoveredIndex = (i32)-1;
+        openSheet = (UXToolbarSheet*)0;
         }
     void dealloc(void)
         {
@@ -405,7 +407,7 @@ class UXToolbarItem : Object
         }
     void customizePicked(UXMenuItem* mi)
         {
-        self.runCustomization();
+        self.runCustomization(); // the toolbar keeps the sheet it opens (openSheet) until it closes
         }
     void fire(void)
         {
@@ -433,11 +435,31 @@ class UXToolbarItem : Object
         return self.runCustomizationSheet();
         }
     // The drawn sheet, on every backend (where the app wants the same sheet everywhere, AppKit too).
+    // The toolbar holds it while it is open, so a caller may drop the result: its buttons' actions are
+    // bound to the sheet, which must outlive the call that opened it.  One at a time: opening again
+    // closes the one already open.
     UXToolbarSheet* runCustomizationSheet(void)
         {
+        if (openSheet != (UXToolbarSheet*)0)
+            {
+            openSheet.close();
+            }
         UXToolbarSheet* sh = new UXToolbarSheet();
+        openSheet = sh;
         sh.openFor(self);
         return sh;
+        }
+    // The drawn sheet now open, or nil.
+    UXToolbarSheet* customizationSheet(void)
+        {
+        return openSheet;
+        }
+    void sheetClosed(UXToolbarSheet* sh)
+        {
+        if (openSheet == sh)
+            {
+            openSheet = (UXToolbarSheet*)0;
+            }
         }
     // The tag of the item last clicked on the bar, or chosen from More... (-1 before any).
     i32 clickedTag(void)
@@ -1122,6 +1144,9 @@ class UXToolbarItem : Object
                 {
                 pressedIndex = idx; // acts on the release, over the same item, as a button does
                 self.setNeedsDisplay();
+                // On the desktops the driver follows the press modally: the release reaches mouseUp only
+                // through trackMouse (on the touch backends it arrives as an event, and this returns at once).
+                self.trackMouse(e);
                 return;
                 }
             selectedIndex = idx;
@@ -1350,7 +1375,7 @@ class UXToolbarItem : Object
 
 class UXToolbarSheetView : UXView
     {
-    UXToolbar* bar;
+    weak : UXToolbar* bar; // the toolbar holds the sheet that holds this view
     Array<String>* palette; // identifiers: the allowed items, then space, flex, sep
     String* dragIdent;      // what is being dragged, or nil
     i32 dragFrom;           // its index on the bar, or -1 from the grid
@@ -1696,7 +1721,7 @@ class UXToolbarSheetView : UXView
 // The sheet's window: the view above, then "Reset to Defaults" and "Done".
 class UXToolbarSheet : Object
     {
-    UXToolbar* bar;
+    weak : UXToolbar* bar; // the toolbar holds the sheet while it is open
     UXWindow* win;
     UXToolbarSheetView* view;
     UXButton* resetButton;
@@ -1757,6 +1782,10 @@ class UXToolbarSheet : Object
                 win.close();
                 }
             win = (UXWindow*)0;
+            }
+        if (bar != (UXToolbar*)0)
+            {
+            bar.sheetClosed(self); // last: the toolbar may hold the only reference
             }
         }
     // The drawn sheet's view, for a test that drags in it.

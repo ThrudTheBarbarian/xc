@@ -170,15 +170,31 @@ void body(void)
     win.dispatchMouseMoved(at((i32)UXEventMouseMoved, win, (i32)450, (i32)90));
     ck(fb.hovered == (i32)-1, "moving off the bars puts that out too");
 
-    Stdio.printf("-- a press, through the window\n");
-    win.dispatchMouse(at((i32)UXEventMouseDown, win, archiveX, y));
+    // Held by hand: the toolbar's own mouseDown and mouseUp.  A press that does not come through the
+    // window is not followed by the driver (trackMouse returns at once), so the pressed state can be seen.
+    Stdio.printf("-- a press and its release, held by hand\n");
+    tb.mouseDown(at((i32)UXEventMouseDown, win, archiveX, y));
     ck(tb.pressedIndex == (i32)1 && gFired == (i32)0, "a press darkens Archive and does not act yet");
     UXImage* down = tb.renderAt(tw, (i32)UX_BAR_HEIGHT);
-    win.dispatchMouseUp(at((i32)UXEventMouseUp, win, archiveX, y));
+    tb.mouseUp(at((i32)UXEventMouseUp, win, archiveX, y));
     ck(gFired == (i32)1 && tb.clickedTag() == (i32)2, "the release over it fires the action, with Archive's tag");
-    win.dispatchMouse(at((i32)UXEventMouseDown, win, archiveX, y));
-    win.dispatchMouseUp(at((i32)UXEventMouseUp, win, tx + (i32)tb.itemAt((i32)0).x + (i32)10, y));
+    tb.mouseDown(at((i32)UXEventMouseDown, win, archiveX, y));
+    tb.mouseUp(at((i32)UXEventMouseUp, win, tx + (i32)tb.itemAt((i32)0).x + (i32)10, y));
     ck(gFired == (i32)1, "released over another item: nothing");
+    // Through the window: on the desktops the driver follows the press to its release inside mouseDown
+    // (trackMouse), on the touch backends the release arrives as the next event.  Either way, one click.
+    Stdio.printf("-- a click, through the window\n");
+#if ARCH_wasm32
+    // node has no blocking ring for the web driver to follow a press on (the browser's worker does):
+    // run_web_toolbar_live.sh clicks the toolbar in headless Chrome with real events instead
+    Stdio.printf("  (skipped under node: see run_web_toolbar_live.sh)\n");
+#else
+    i32 firstX = tx + (i32)tb.itemAt((i32)0).x + (i32)10;
+    win.dispatchMouse(at((i32)UXEventMouseDown, win, firstX, y));
+    win.dispatchMouseUp(at((i32)UXEventMouseUp, win, firstX, y));
+    ck(gFired == (i32)2 && tb.clickedTag() == tb.itemAt((i32)0).tag, "a press and release on the first item fire it once, with its tag");
+    ck(tb.pressedIndex == (i32)-1, "...and leave nothing pressed");
+#endif
 
     Stdio.printf("-- the pictures\n");
     win.dispatchMouseMoved(at((i32)UXEventMouseMoved, win, (i32)450, (i32)90));

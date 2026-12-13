@@ -914,6 +914,9 @@ class UXFormatBar : UXView<UXDesignable>
             }
         pressed = i;
         self.setNeedsDisplay();
+        // On the desktops the driver follows the press modally: the release reaches mouseUp only through
+        // trackMouse (on the touch backends it arrives as an event, and this returns at once).
+        self.trackMouse(e);
         }
     void mouseUp(UXEvent* e)
         {

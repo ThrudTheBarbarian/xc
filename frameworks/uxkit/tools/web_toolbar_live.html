@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="640" height="320"></canvas>
+<script>
+  // run_web_toolbar_live.sh's page: the worker run loop with an inline toolbar and a format bar
+  // (test_web_toolbar_live.xc).  For each "STEP click x y" the app prints, the page clicks the canvas
+  // there with real mousedown and mouseup events, as a person does.  The verdict is POSTed.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const out = [];
+  let reported = false;
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    fetch('/result', { method: 'POST', body: out.join('\n') });
+  };
+  const click = (x, y) => {
+    const c = document.getElementById('ux-canvas'), r = c.getBoundingClientRect();
+    const o = { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: r.left + x, clientY: r.top + y };
+    c.dispatchEvent(new MouseEvent('mousedown', o));
+    setTimeout(() => c.dispatchEvent(new MouseEvent('mouseup', Object.assign({}, o, { buttons: 0 }))), 60);
+  };
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    const m = /^STEP click (-?\d+) (-?\d+)/.exec(s);
+    if (m) setTimeout(() => click(+m[1], +m[2]), 30);
+    if (/^(PASS|FAIL)/.test(s)) setTimeout(report, 300);
+  };
+  setTimeout(() => { out.push('FAIL: timed out'); report(); }, 30000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_web_toolbar_live.js"></script>

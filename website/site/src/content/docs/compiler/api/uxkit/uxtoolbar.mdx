@@ -49,7 +49,7 @@ void onTool(UXControl* sender) {
 
 **Items** · [addItem](#additem) · [setItemIcon](#setitemicon) · [setItemImage](#setitemimage) · [addSpace](#addspace) · [addFlexibleSpace](#addflexiblespace) · [addSeparator](#addseparator) · [count](#count)
 **Search** · [addSearchField](#addsearchfield) · [searchText](#searchtext--setsearchtext) · [setSearchText](#searchtext--setsearchtext) · [setOnSearchChange](#setonsearchchange--setonsearchsubmit) · [setOnSearchSubmit](#setonsearchchange--setonsearchsubmit) · [focusSearchField](#focussearchfield--searchfieldhasfocus) · [searchFieldHasFocus](#focussearchfield--searchfieldhasfocus)
-**Customisation** · [allowItem](#allowitem--allowsearchfield) · [allowSearchField](#allowitem--allowsearchfield) · [setDefaultItems](#setdefaultitems) · [setAutosaveName](#setautosavename--setautosavestore) · [setAutosaveStore](#setautosavename--setautosavestore) · [runCustomization](#runcustomization--runcustomizationsheet) · [runCustomizationSheet](#runcustomization--runcustomizationsheet) · [itemIdentifiers](#itemidentifiers--setitemidentifiers) · [setItemIdentifiers](#itemidentifiers--setitemidentifiers) · [resetToDefaults](#resettodefaults) · [setShowsMoreItem](#setshowsmoreitem--moremenu--missingitems) · [moreMenu](#setshowsmoreitem--moremenu--missingitems) · [missingItems](#setshowsmoreitem--moremenu--missingitems) · [clickedTag](#clickedtag)
+**Customisation** · [allowItem](#allowitem--allowsearchfield) · [allowSearchField](#allowitem--allowsearchfield) · [setDefaultItems](#setdefaultitems) · [setAutosaveName](#setautosavename--setautosavestore) · [setAutosaveStore](#setautosavename--setautosavestore) · [runCustomization](#runcustomization--runcustomizationsheet) · [runCustomizationSheet](#runcustomization--runcustomizationsheet) · [customizationSheet](#runcustomization--runcustomizationsheet) · [itemIdentifiers](#itemidentifiers--setitemidentifiers) · [setItemIdentifiers](#itemidentifiers--setitemidentifiers) · [resetToDefaults](#resettodefaults) · [setShowsMoreItem](#setshowsmoreitem--moremenu--missingitems) · [moreMenu](#setshowsmoreitem--moremenu--missingitems) · [missingItems](#setshowsmoreitem--moremenu--missingitems) · [clickedTag](#clickedtag)
 **Selection** · [selection](#selection)
 **Overflow** · [overflow](#overflow)
 **Geometry** · [layout](#layout)
@@ -326,6 +326,7 @@ domain to keep its key apart from other programs' keys.
 ```c
 UXToolbarSheet* runCustomization(void)
 UXToolbarSheet* runCustomizationSheet(void)
+UXToolbarSheet* customizationSheet(void)
 ```
 
 `runCustomization` opens the platform's own customisation where there is one
@@ -334,6 +335,11 @@ opens the drawn sheet, on the toolbar's window as a sheet, and returns it.
 `runCustomizationSheet` opens the drawn sheet on every backend, for an app that
 wants the same sheet everywhere. `UXToolbarSheet.close` closes it, as its Done
 button does.
+
+The toolbar keeps the drawn sheet while it is open, so the caller need not keep
+the result: a callback never owns its receiver, and the sheet's buttons call the
+sheet. One sheet is open at a time; opening another closes the first.
+`customizationSheet` is the drawn sheet now open, or null.
 
 ### itemIdentifiers / setItemIdentifiers
 
