@@ -5109,14 +5109,18 @@ class Parser
             if (provider == (String*)0) {
                 String* hn = String.withString(P);
                 hn.appendCString("Handle");
+                bool clash = false;
                 for (u32 d = (u32)0; d < program.kidCount(); d = d + (u32)1) {
                     Node* c = program.kid(d);
                     if (c.kind() == (u16)nkClassDecl && c.name() != (String*)0 && c.name().equals(hn)) {
                         _errorAt(String.withFormat("class '%s' takes the name of protocol %s's handle class (%s.with(table) makes a %s); rename the class",
                                                    hn.cString(), P.cString(), P.cString(), hn.cString()), c);
                         _fatal = true;
+                        clash = true;
                     }
                 }
+                // Nothing generated for it: the program is refused anyway.
+                if (clash) continue;
             }
             Array* v = _pVersion == (Map*)0 ? (Array*)0 : (Array*)_pVersion.get((Hashable*)P);
             Array* rec = new Array();

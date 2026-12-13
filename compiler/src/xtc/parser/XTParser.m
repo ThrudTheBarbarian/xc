@@ -591,12 +591,19 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         // The handle class takes the name P + "Handle"; a class of the program
         // already called that would collide (#1458).
         NSString* H = [P stringByAppendingString:@"Handle"];
+        BOOL clash = NO;
         if (!provider)
             for (XTASTNode* d in decls)
                 if ([d isKindOfClass:[XTClassDeclNode class]] && [((XTClassDeclNode*)d).className isEqualToString:H])
+                    {
                     [_diagnostics emitError:[NSString stringWithFormat:@"class '%@' takes the name of protocol %@'s handle class (%@.with(table) makes a %@); rename the class",
                                                                        H, P, P, H]
                                          at:d.location];
+                    clash = YES;
+                    }
+        // Nothing generated for it: the program is refused anyway. As the port.
+        if (clash)
+            continue;
         NSArray<NSNumber*>* v = versions[P] ?: @[ @0, @0 ];
         NSString* C = [@"_XtP_" stringByAppendingString:P];
         // wasm32 (webModules): the provider's members are exports a plugin's
