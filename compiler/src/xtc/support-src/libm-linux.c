@@ -10,17 +10,15 @@
 // Accuracy: worst error in ulps against glibc's long double functions (so
 // against the true value), 200000 samples per range, over the whole range of
 // each function's argument as well as near 1:
+//   sin 0.76    cos 0.76    tan 0.93    (any argument, up to 1.7e308)
 //   atan 0.75   asin 0.83   acos 0.87   atan2 1.25
 //   log 0.81    log2 0.77   log10 0.66  exp 1.11
 //   sinh 1.55   cosh 1.48   tanh 1.51   hypot 0.57   cbrt 0.73
 //   floor, ceil, round, trunc and fmod exact; sqrt is the instruction.
-// pow is exp(b log a), within a few ulps for moderate results. sin, cos and
-// tan reduce the argument by a single subtraction of a multiple of pi/2, so
-// they lose accuracy as the argument grows (near 3 pi the result keeps about
-// 35 bits), and tan is computed as sin / cos.
+// pow is exp(b log a), within a few ulps for moderate results.
 // The special cases (NaN, the infinities, -0, subnormals) follow IEEE 754
-// and C's Annex F for every function added for #1469 and for atan and log;
-// sin, cos, tan, exp and pow handle them only where they fall out naturally.
+// and C's Annex F for sin, cos, tan, atan, log and the functions added for
+// #1469; exp and pow handle them only where they fall out naturally.
 // This is the maths library for programs linked without a C library; one
 // linked with glibc, musl or the Windows runtime uses that library's.
 //
@@ -97,77 +95,269 @@ static double xfloor(double x)
     return (t > x) ? t - 1.0 : t;
     }
 
-// ── sin / cos ──────────────────────────────────────────────────────────────
-// Reduce to [-pi/4, pi/4] by quadrant, then evaluate the standard minimax
-// polynomials for sin and cos on that interval.
-static double sinPoly(double x)
+#define PIO2_HI 1.57079632679489655800e+00
+#define PIO2_LO 6.12323399573676603587e-17
+
+// a * b exactly, as hi + lo (Dekker: each split in two 26-bit halves)
+static void twoProd(double a, double b, double *hi, double *lo)
     {
-    double z = x * x;
-    return x + x * z * (-1.66666666666666324348e-01 + z * (8.33333333332248946124e-03 + z * (-1.98412698298579493134e-04 + z * (2.75573137070700676789e-06 + z * (-2.50507602534068634195e-08 + z * 1.58969099521155010221e-10)))));
+    double p = a * b;
+    double as = a * 134217729.0, ah = as - (as - a), al = a - ah;
+    double bs = b * 134217729.0, bh = bs - (bs - b), bl = b - bh;
+    *hi = p;
+    *lo = ((ah * bh - p) + ah * bl + al * bh) + al * bl;
     }
-static double cosPoly(double x)
+
+// ── sin / cos / tan ────────────────────────────────────────────────────────
+// The argument is reduced to r + rr in [-pi/4, pi/4] plus a quadrant, then
+// sin and cos of r + rr come from minimax polynomials that take the tail rr
+// into account. The reduction (Payne-Hanek) is exact enough for every double:
+// x * 2/pi is formed with the bits of 2/pi that matter for x's exponent, as
+// a 256-bit integer product, so the reduced value keeps its full precision
+// even for an x a hair from a multiple of pi/2 or as large as 1e308.
+
+// Bits 64k+1 .. 64k+64 of 2/pi after the binary point. A switch, not a
+// table: this file is built -fno-pic and linked into position-independent
+// programs, where an indexed table would need an absolute address.
+static uint64_t twoOverPi(int k)
+    {
+    switch (k)
+        {
+    case 0:
+        return 0xA2F9836E4E441529ULL;
+    case 1:
+        return 0xFC2757D1F534DDC0ULL;
+    case 2:
+        return 0xDB6295993C439041ULL;
+    case 3:
+        return 0xFE5163ABDEBBC561ULL;
+    case 4:
+        return 0xB7246E3A424DD2E0ULL;
+    case 5:
+        return 0x06492EEA09D1921CULL;
+    case 6:
+        return 0xFE1DEB1CB129A73EULL;
+    case 7:
+        return 0xE88235F52EBB4484ULL;
+    case 8:
+        return 0xE99C7026B45F7E41ULL;
+    case 9:
+        return 0x3991D639835339F4ULL;
+    case 10:
+        return 0x9C845F8BBDF9283BULL;
+    case 11:
+        return 0x1FF897FFDE05980FULL;
+    case 12:
+        return 0xEF2F118B5A0A6D1FULL;
+    case 13:
+        return 0x6D367ECF27CB09B7ULL;
+    case 14:
+        return 0x4F463F669E5FEA2DULL;
+    case 15:
+        return 0x7527BAC7EBE5F17BULL;
+    case 16:
+        return 0x3D0739F78A5292EAULL;
+    case 17:
+        return 0x6BFB5FB11F8D5D08ULL;
+    case 18:
+        return 0x56033046FC7B6BABULL;
+    case 19:
+        return 0xF0CFBC209AF4361DULL;
+    case 20:
+        return 0xA9E391615EE61B08ULL;
+    default:
+        return 0;
+        }
+    }
+
+// 64 bits of the 256-bit p[] starting at bit pos (0 the lowest)
+static uint64_t bitsAt(const uint64_t *p, int pos)
+    {
+    int limb = pos >> 6, sh = pos & 63;
+    uint64_t v = p[limb] >> sh;
+    if (limb < 3) // p[limb + 1] << (64 - sh) in two steps, as in remPio2
+        v |= (p[limb + 1] << (63 - sh)) << 1;
+    return v;
+    }
+
+// x = n * pi/2 + (y0 + y1), |y0 + y1| <= pi/4; returns n mod 4
+static int remPio2(double x, double *y0, double *y1)
+    {
+    double a = x < 0.0 ? -x : x;
+    if (a <= 0.78539816339744830962)
+        {
+        *y0 = x;
+        *y1 = 0.0;
+        return 0;
+        }
+    // a = m * 2^e, m a 53-bit integer
+    uint64_t b = asBits(a);
+    int e = (int)((b >> 52) & 0x7FF) - 1075;
+    uint64_t m = (b & 0x000FFFFFFFFFFFFFULL) | 0x0010000000000000ULL;
+    // Bits of 2/pi from i0 (bit 1 is the first after the point): those
+    // before it make m * 2/pi * 2^e a multiple of 4, which does not change
+    // the angle. 192 of them, as w2:w1:w0.
+    int i0 = e - 1 > 1 ? e - 1 : 1;
+    int o = i0 - 1, k = o >> 6, sh = o & 63;
+    uint64_t w[3];
+    for (int j = 0; j < 3; j++)
+        {
+        uint64_t hi = twoOverPi(k + j), lo = twoOverPi(k + j + 1);
+        // lo >> (64 - sh) taken in two steps: right for sh == 0 as well,
+        // and not the funnel-shift idiom (shld, which the runtime's
+        // assembler does not take)
+        w[2 - j] = (hi << sh) | ((lo >> (63 - sh)) >> 1);
+        }
+    // p = m * w, 256 bits; x * 2/pi = p * 2^-f
+    uint64_t p[4];
+    unsigned __int128 t = (unsigned __int128)m * w[0];
+    p[0] = (uint64_t)t;
+    t = (unsigned __int128)m * w[1] + (uint64_t)(t >> 64);
+    p[1] = (uint64_t)t;
+    t = (unsigned __int128)m * w[2] + (uint64_t)(t >> 64);
+    p[2] = (uint64_t)t;
+    p[3] = (uint64_t)(t >> 64);
+    int f = 191 - e + i0;
+    int n = (int)(bitsAt(p, f) & 3);
+    uint64_t fh = bitsAt(p, f - 64), fl = bitsAt(p, f - 128);
+    // to the nearest quadrant: a fraction of a half or more counts as the
+    // next quadrant less the rest
+    int neg = 0;
+    if (fh >> 63)
+        {
+        n = (n + 1) & 3;
+        neg = 1;
+        fh = ~fh;
+        fl = ~fl;
+        if (++fl == 0)
+            fh++;
+        }
+    // the fraction fh:fl / 2^128 as hi + lo
+    double c0 = (double)(int64_t)(fh >> 32) * 2.3283064365386963e-10;        // 2^-32
+    double c1 = (double)(int64_t)(fh & 0xFFFFFFFFULL) * 5.4210108624275222e-20; // 2^-64
+    double c2 = (double)(int64_t)(fl >> 11) * 6.0185310762101121e-36;          // 2^-117
+    double hi = c0 + c1;
+    double lo = ((c0 - hi) + c1) + c2;
+    // times pi/2, as a double-double
+    double ph, pl;
+    twoProd(hi, PIO2_HI, &ph, &pl);
+    double tl = pl + (hi * PIO2_LO + lo * PIO2_HI);
+    double r = ph + tl;
+    double rr = (ph - r) + tl;
+    if (neg)
+        {
+        r = -r;
+        rr = -rr;
+        }
+    if (x < 0.0)
+        {
+        r = -r;
+        rr = -rr;
+        n = (4 - n) & 3;
+        }
+    *y0 = r;
+    *y1 = rr;
+    return n;
+    }
+
+// sin(x + y) and cos(x + y) for |x + y| <= pi/4, y a tail far below x; each
+// also gives, through *lo, the rounding of its last addition, for tan
+static double kSinLo(double x, double y, double *lo)
+    {
+    double z = x * x, v = z * x;
+    double r = 8.33333333332248946124e-03 + z * (-1.98412698298579493134e-04 +
+               z * (2.75573137070700676789e-06 + z * (-2.50507602534068634195e-08 +
+               z * 1.58969099521155010221e-10)));
+    double t = (z * (0.5 * y - v * r) - y) - v * -1.66666666666666324348e-01;
+    double s = x - t;
+    *lo = (x - s) - t;
+    return s;
+    }
+static double kCosLo(double x, double y, double *lo)
     {
     double z = x * x;
-    return 1.0 + z * (-5.00000000000000000000e-01 +
-                      z * (4.16666666666666019037e-02 +
-                           z * (-1.38888888888741095749e-03 +
-                                z * (2.48015872894767294178e-05 +
-                                     z * (-2.75573143513906633035e-07 +
-                                          z * (2.08757232129817482790e-09 +
-                                               z * (-1.13596475577881948265e-11)))))));
+    double r = z * (4.16666666666666019037e-02 + z * (-1.38888888888741095749e-03 +
+               z * (2.48015872894767294178e-05 + z * (-2.75573143513906633035e-07 +
+               z * (2.08757232129817482790e-09 + z * -1.13596475577881948265e-11)))));
+    double hz = 0.5 * z, w = 1.0 - hz;
+    double u = ((1.0 - w) - hz) + (z * r - x * y);
+    double c = w + u;
+    *lo = (w - c) + u;
+    return c;
+    }
+static double kSin(double x, double y)
+    {
+    double lo;
+    return kSinLo(x, y, &lo);
+    }
+static double kCos(double x, double y)
+    {
+    double lo;
+    return kCosLo(x, y, &lo);
     }
 
 double sin(double x)
     {
-    if (x != x)
-        return x;
-    // Quadrant index. Cody-Waite would do better for huge arguments; this is a
-    // single subtraction, so precision degrades once |x| is large — acceptable
-    // for angles, which is all the library passes in.
-    double q = xfloor(x / HALF_PI + 0.5);
-    double r = x - q * HALF_PI;
-    int64_t n = ((int64_t)q) & 3;
-    if (n < 0)
-        n += 4;
-    switch (n)
+    if (x != x || x - x != 0.0)
+        return x - x; // NaN, and NaN for +-inf
+    if (x < 3.7252902984e-09 && x > -3.7252902984e-09)
+        return x; // sin(x) rounds to x, -0 kept
+    double y0, y1;
+    switch (remPio2(x, &y0, &y1))
         {
     case 0:
-        return sinPoly(r);
+        return kSin(y0, y1);
     case 1:
-        return cosPoly(r);
+        return kCos(y0, y1);
     case 2:
-        return -sinPoly(r);
+        return -kSin(y0, y1);
     default:
-        return -cosPoly(r);
+        return -kCos(y0, y1);
         }
     }
 double cos(double x)
     {
-    if (x != x)
-        return x;
-    double q = xfloor(x / HALF_PI + 0.5);
-    double r = x - q * HALF_PI;
-    int64_t n = ((int64_t)q) & 3;
-    if (n < 0)
-        n += 4;
-    switch (n)
+    if (x != x || x - x != 0.0)
+        return x - x;
+    double y0, y1;
+    switch (remPio2(x, &y0, &y1))
         {
     case 0:
-        return cosPoly(r);
+        return kCos(y0, y1);
     case 1:
-        return -sinPoly(r);
+        return -kSin(y0, y1);
     case 2:
-        return -cosPoly(r);
+        return -kCos(y0, y1);
     default:
-        return sinPoly(r);
+        return kSin(y0, y1);
         }
     }
+// tan from the same reduction: sin/cos of the reduced angle, or -cos/sin an
+// odd quadrant away, divided with the tails the kernels give. No double is a
+// pole of tan.
 double tan(double x)
     {
-    double c = cos(x);
-    if (c == 0.0)
-        return asDouble(0x7FF0000000000000ULL); // +inf at the pole
-    return sin(x) / c;
+    if (x != x || x - x != 0.0)
+        return x - x;
+    if (x < 3.7252902984e-09 && x > -3.7252902984e-09)
+        return x;
+    double y0, y1;
+    int n = remPio2(x, &y0, &y1);
+    double sl, cl;
+    double sh = kSinLo(y0, y1, &sl), ch = kCosLo(y0, y1, &cl);
+    // a / b for a = ah + al, b = bh + bl, the quotient corrected for the
+    // roundings of a, of b and of itself
+    double ah = sh, al = sl, bh = ch, bl = cl;
+    if (n & 1)
+        {
+        ah = -ch;
+        al = -cl;
+        bh = sh;
+        bl = sl;
+        }
+    double q = ah / bh, ph, pl;
+    twoProd(q, bh, &ph, &pl);
+    return q + (((ah - ph) - pl) + al - q * bl) / bh;
     }
 
 // ── atan ───────────────────────────────────────────────────────────────────
@@ -398,17 +588,8 @@ static double expm1d(double x)
     return exp(x) - 1.0;
     }
 
-// a * b exactly, as hi + lo (Dekker: each split in two 26-bit halves)
-static void twoProd(double a, double b, double *hi, double *lo)
-    {
-    double p = a * b;
-    double as = a * 134217729.0, ah = as - (as - a), al = a - ah;
-    double bs = b * 134217729.0, bh = bs - (bs - b), bl = b - bh;
-    *hi = p;
-    *lo = ((ah * bh - p) + ah * bl + al * bh) + al * bl;
-    }
-// m_atan2(y, x): the angle of (x, y), in (-pi, pi]. m_atan2(+-0, -0) is +-pi,
-// m_atan2(+-0, +0) +-0, m_atan2(+-inf, +-inf) +-pi/4 or +-3pi/4.
+// atan2(y, x): the angle of (x, y), in (-pi, pi]. atan2(+-0, -0) is +-pi,
+// atan2(+-0, +0) +-0, atan2(+-inf, +-inf) +-pi/4 or +-3pi/4.
 static double m_atan2(double y, double x)
     {
     if (x != x || y != y)
@@ -451,8 +632,8 @@ static double m_atan2(double y, double x)
     }
 
 // asin and acos: below |x| = 0.5 a rational approximation R(x^2) to
-// (m_asin(x) - x) / x^3; above it the half-angle forms in z = (1 - |x|) / 2,
-// m_asin(x) = pi/2 - 2 m_asin(sqrt(z)), with sqrt(z) split so that its high part
+// (asin(x) - x) / x^3; above it the half-angle forms in z = (1 - |x|) / 2,
+// asin(x) = pi/2 - 2 asin(sqrt(z)), with sqrt(z) split so that its high part
 // squares exactly. Within 1 ulp.
 static double asinR(double t)
     {
@@ -463,8 +644,6 @@ static double asinR(double t)
                t * (-6.88283971605453293030e-01 + t * 7.70381505559019352791e-02)));
     return p / q;
     }
-#define PIO2_HI 1.57079632679489655800e+00
-#define PIO2_LO 6.12323399573676603587e-17
 #define PIO4_HI 7.85398163397448278999e-01
 static double m_asin(double x)
     {
@@ -584,7 +763,7 @@ static double m_tanh(double x)
     return copysignd(r, x);
     }
 
-// log2 and log10: k plus log(m) times 1/ln 2 or m_log10(2) times k plus
+// log2 and log10: k plus log(m) times 1/ln 2 or log10(2) times k plus
 // log(m) times 1/ln 10, each constant in a high and a low part, so log2 of a
 // power of two is exact and the result is within about 1 ulp. Of 0 they give
 // -inf, of a negative NaN, of +inf +inf.
@@ -731,9 +910,9 @@ static double m_round(double x)
     return t; // -0 from trunc kept
     }
 
-// m_fmod(x, y): x - n*y for the n that truncates x/y, exactly, by long
+// fmod(x, y): x - n*y for the n that truncates x/y, exactly, by long
 // division of the significands as integers, one bit per step. The sign is
-// x's; m_fmod(+-0, y) is +-0, m_fmod(x, +-inf) is x, an infinite x or y == 0 NaN.
+// x's; fmod(+-0, y) is +-0, fmod(x, +-inf) is x, an infinite x or y == 0 NaN.
 static uint64_t sigOf(uint64_t bits, int64_t *e)
     {
     uint64_t m = bits & 0x000FFFFFFFFFFFFFULL;
