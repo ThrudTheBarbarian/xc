@@ -312,6 +312,152 @@ void testDataParts(void)
     back.setDataPart((u8*)"graph@e3", (u8*)"", (Data*)0);
     ck(back.dataPart((u8*)"graph@e3") == (UXDocMimePart*)0 && back.mimeParts().count() == ms.count() - (u32)1, "set to nil: removed");
     }
+// a container kind for the test: its source is one "tab <content id>" line a child (no views made)
+class BoxKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.test.box";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Box";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        return new UXView();
+        }
+    Array<String>* partChildren(Data* source)
+        {
+        Array<String>* out = new Array();
+        String* text = String.withBytes(source.bytes(), source.length());
+        u8* t = text.cString();
+        i32 k = (i32)0;
+        while (t[k] != (u8)0)
+            {
+            i32 e = k;
+            while (t[e] != (u8)0 && t[e] != (u8)10)
+                {
+                e = e + (i32)1;
+                }
+            if (e - k > (i32)4)
+                {
+                out.add(String.withBytes(t + k + (i32)4, (u32)(e - k - (i32)4)));
+                }
+            k = t[e] == (u8)0 ? e : e + (i32)1;
+            }
+        return out;
+        }
+    i32 partPlaceChildren(UXView* container, Array<UXView>* children, i32 width)
+        {
+        return (i32)0;
+        }
+    Data* partSourceWithChildren(Data* source, Array<String>* cids)
+        {
+        String* s = String.withCString((u8*)"");
+        for (u32 k = (u32)0; k < cids.count(); k = k + (u32)1)
+            {
+            s = s.appending(String.withFormat("tab %s\n", cids.get(k).cString()));
+            }
+        return bytesOf(s.cString());
+        }
+    }
+// a kind with partChildren but no partPlaceChildren: no container
+class HalfBoxKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.test.halfbox";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Half";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        return new UXView();
+        }
+    Array<String>* partChildren(Data* source)
+        {
+        return new Array();
+        }
+    }
+Data* boxSource(UXDocPart* a, UXDocPart* b)
+    {
+    String* s = String.withFormat("tab cid:%s\ntab <%s>\ntab %s\ntab gone@x\n", a.cid.cString(), b.cid.cString(), a.cid.cString());
+    return bytesOf(s.cString());
+    }
+i32 childAt(UXDoc* d, u32 c, u32 n)
+    {
+    Array<Number>* k = d.childBlocks(c);
+    return k != (Array<Number>*)0 && n < k.count() ? k.get(n).asI32() : (i32)-1;
+    }
+// containers (UXPartKind.partChildren): which parts a container holds, kept in turn in the document
+void testContainers(void)
+    {
+    UXParts.add((UXPartKind*)new BoxKind());
+    UXParts.add((UXPartKind*)new HalfBoxKind());
+    UXDoc* d = new UXDoc();
+    d.addText(AttributedString.withString(String.withCString((u8*)"Before")));
+    UXDocPart* a = d.insertPart((u8*)"application/vnd.e3.note", d.count(), (i32)300);
+    UXDocPart* b = d.insertPart((u8*)"application/vnd.e3.note", d.count(), (i32)300);
+    UXDocPart* c = d.insertPart((u8*)"application/vnd.e3.note", d.count(), (i32)300);
+    d.addText(AttributedString.withString(String.withCString((u8*)"After")));
+    UXDocPart* box = d.insertPart((u8*)"application/vnd.test.box", (u32)1, (i32)300);
+    box.source = boxSource(a, b); // a ("cid:"), b (angle brackets), a again, and an id that names nothing
+    // blocks: 0 Before, 1 box, 2 a, 3 b, 4 c, 5 After
+    Array<String>* ids = d.childIds((u32)1);
+    ck(d.isContainer((u32)1) && ids != (Array<String>*)0 && ids.count() == (u32)3 && ids.get((u32)0).equals(a.cid) && ids.get((u32)1).equals(b.cid),
+       "a container's ids: bare, each once, in its order");
+    ck(d.containerOf((u32)2) == (i32)1 && d.containerOf((u32)3) == (i32)1 && d.containerOf((u32)4) < (i32)0 && d.containerOf((u32)0) < (i32)0 && d.containerOf((u32)1) < (i32)0,
+       "containerOf: its two parts held; another part, a text block and the container itself in the flow");
+    ck(d.childBlocks((u32)1).count() == (u32)2 && childAt(d, (u32)1, (u32)0) == (i32)2 && childAt(d, (u32)1, (u32)1) == (i32)3,
+       "childBlocks: the parts that exist, once each; a missing id passed over");
+    ck(d.childBlocks((u32)2) == (Array<Number>*)0 && !d.isContainer((u32)0), "no container: no children");
+    UXDocPart* half = d.insertPart((u8*)"application/vnd.test.halfbox", d.count(), (i32)300);
+    ck(!d.isContainer(d.count() - (u32)1), "a kind with partChildren but no partPlaceChildren: no container");
+    // nesting refused: a container named by another stays in the flow, as its own container
+    UXDocPart* inner = d.insertPart((u8*)"application/vnd.test.box", d.count(), (i32)300);
+    inner.source = bytesOf(String.withFormat("tab %s\n", c.cid.cString()).cString());
+    String* outerSrc = String.withFormat("tab %s\ntab %s\ntab %s\n", a.cid.cString(), b.cid.cString(), inner.cid.cString());
+    box.source = bytesOf(outerSrc.cString());
+    u32 ii = d.count() - (u32)1;
+    ck(d.containerOf(ii) < (i32)0 && d.isContainer(ii) && d.containerOf((u32)4) == (i32)ii && d.childBlocks((u32)1).count() == (u32)2,
+       "a container named as a child: refused, it stays in the flow and holds its own");
+    // the first container to name a part holds it
+    String* both = String.withFormat("tab %s\ntab %s\n", c.cid.cString(), a.cid.cString());
+    inner.source = bytesOf(both.cString());
+    ck(d.containerOf((u32)2) == (i32)1 && d.containerOf((u32)4) == (i32)ii, "two containers naming a part: the first in the document holds it");
+    // its children rewritten through its kind
+    Array<String>* only = new Array();
+    only.add(b.cid);
+    ck(d.setChildren((u32)1, only) && d.containerOf((u32)2) == (i32)ii && d.containerOf((u32)3) == (i32)1 && box.view == (UXView*)0,
+       "setChildren: the kind rewrites its source (a part it let go is held by the next container naming it); the old view is dropped");
+    ck(!d.setChildren(ii - (u32)1, only), "setChildren on a block that is no container: false");
+    // the document stays in turn: the HTML and MIME parts have every part, and the container still
+    // holds its parts when the message is read back
+    box.source = boxSource(a, b);
+    String* html = d.toHTML();
+    Array<UXDocMimePart>* ms = d.mimeParts();
+    PartsStore* st = new PartsStore();
+    st.parts = ms;
+    UXDoc* back = UXDoc.fromHTML(html.cString(), (UXHTMLViewDelegate*)st);
+    i32 bb = back.blockOfCid(box.cid.cString());
+    i32 ba = back.blockOfCid(a.cid.cString());
+    i32 bbp = back.blockOfCid(b.cid.cString());
+    ck(bb >= (i32)0 && ba == bb + (i32)1 && bbp == bb + (i32)2 && back.containerOf((u32)ba) == bb && back.containerOf((u32)bbp) == bb,
+       "read back from its HTML and MIME parts: the container, its parts after it in turn, still held");
+    u32 sources = (u32)0;
+    for (u32 i = (u32)0; i < ms.count(); i = i + (u32)1)
+        {
+        if (ms.get(i).cid.equals(a.cid) || ms.get(i).cid.equals(b.cid) || ms.get(i).cid.equals(box.cid))
+            {
+            sources = sources + (u32)1;
+            }
+        }
+    ck(sources == (u32)3, "...each of the three has its own MIME part");
+    ck(half != (UXDocPart*)0, "(the half kind's part inserted)");
+    }
 void main(void)
     {
     Store* store = new Store();
@@ -457,5 +603,6 @@ void main(void)
        "a kind that gives none: no icon, no picture, no summary (show its name)");
     testPorts();
     testDataParts();
+    testContainers();
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts\n" : "FAIL: %d check(s)\n", gFails);
     }

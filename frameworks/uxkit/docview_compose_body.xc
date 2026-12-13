@@ -8,6 +8,7 @@
 #import "UXApplication.xc"
 #import "UXWindow.xc"
 #import "UXDocView.xc"
+#import "docview_container_body.xc"
 #import "UXScrollView.xc"
 
 i32 gComposeFails;
@@ -215,5 +216,6 @@ i32 composeChecks(UXApplication* app, callback framed i32(i32 handle, i32 node),
     composeCk(np != (UXDocPart*)0 && sp != (UXDocPart*)0 && !np.cid.equals(sp.cid), "no source: the kind's new one, another fresh content id");
     composeCk(dv.insertPartAtCaretWithSource((u8*)"application/vnd.test.nosuchkind", saved) == (UXDocPart*)0, "an unknown type: nil");
     win.close();
+    gComposeFails = gComposeFails + containerChecks(app); // container parts, on every backend
     return gComposeFails;
     }

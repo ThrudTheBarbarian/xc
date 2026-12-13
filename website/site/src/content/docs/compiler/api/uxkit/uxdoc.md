@@ -76,7 +76,7 @@ UXDocMimePart* g = d.dataPart((u8*)"graph@e3");   // null when the message had n
 
 ## Topics
 
-[fromHTML](#fromhtml) · [toHTML](#tohtml) · [mimeParts](#mimeparts) · [plainText](#plaintext) · [preparePreviews](#preparepreviews) · [makeViews](#makeviews) · [insertPart](#insertpart) · [insertPartWithSource](#insertpartwithsource) · [addText](#addtext) · [count](#count) · [blockAt](#blockat) · [setDataPart](#setdatapart) · [dataPart](#datapart) · [addDataPartId](#adddatapartid) · [UXDocMimePart](#uxdocmimepart)
+[fromHTML](#fromhtml) · [toHTML](#tohtml) · [mimeParts](#mimeparts) · [plainText](#plaintext) · [preparePreviews](#preparepreviews) · [makeViews](#makeviews) · [insertPart](#insertpart) · [insertPartWithSource](#insertpartwithsource) · [isContainer](#iscontainer) · [childIds](#childids) · [childBlocks](#childblocks) · [containerOf](#containerof) · [blockOfCid](#blockofcid) · [setChildren](#setchildren) · [addText](#addtext) · [count](#count) · [blockAt](#blockat) · [setDataPart](#setdatapart) · [dataPart](#datapart) · [addDataPartId](#adddatapartid) · [UXDocMimePart](#uxdocmimepart)
 
 ### fromHTML
 
@@ -170,6 +170,67 @@ a fresh content id, so a caller that keeps references to parts (wires between
 them, say) reads the new `cid` from the result and rewrites them. A null
 `source` gives the kind's new one. In an editor, use
 [`UXDocView.insertPartAtCaretWithSource`](/compiler/api/uxkit/uxdocview/#insertpartatcaretwithsource).
+
+### isContainer
+
+```c
+bool isContainer(u32 i)
+```
+
+Whether the part at block `i` is a container: its kind here reads it, answers
+[`partChildren` and `partPlaceChildren`](/compiler/api/uxkit/uxpartkind/#containers),
+and its source names a list (perhaps empty).
+
+### childIds
+
+```c
+Array<String>* childIds(u32 i)
+```
+
+The content ids the container at block `i` names, bare (no `cid:`, no angle
+brackets), each once, in its order. Null when block `i` is no container.
+
+### childBlocks
+
+```c
+Array<Number>* childBlocks(u32 c)
+```
+
+The blocks the container at block `c` holds, in its order: each a part it names
+that exists, is no container, and no earlier container holds. Null when block
+`c` is no container.
+
+### containerOf
+
+```c
+i32 containerOf(u32 i)
+```
+
+The block of the container holding the part at block `i`, or -1 when the block
+is in the flow: a text block, an image, a container, or a part no container
+names.
+
+### blockOfCid
+
+```c
+i32 blockOfCid(u8* cid)
+```
+
+The block of the part with content id `cid` (`cid:` and angle brackets
+allowed), or -1.
+
+### setChildren
+
+```c
+bool setChildren(u32 c, Array<String>* cids)
+```
+
+Gives the container at block `c` these children: its kind rewrites its source
+([`partSourceWithChildren`](/compiler/api/uxkit/uxpartkind/#partsourcewithchildren)).
+The view made from the old source is dropped. False when block `c` is no
+container or its kind can't rewrite its children. In an editor, use
+[`UXDocView.movePartIntoContainer`](/compiler/api/uxkit/uxdocview/#movepartintocontainer),
+which also moves the block and records the change for undo.
 
 ### addText
 

@@ -108,9 +108,23 @@ was. Command-Z in any of its text blocks or on a selected part, and
 [`undo`](#undo), take back the latest change, whichever it was. A removed part
 comes back as it was: the same part, its source, its picture and its live view.
 
+### Containers
+
+A [container part](/compiler/api/uxkit/uxpartkind/#containers) arranges other
+parts: a tab view, for example. The parts it holds stay blocks of the document,
+after it, but they take no room in the flow: the document view moves their
+views into the container's view, which places them. The keyboard goes through:
+the arrows, Control-Tab and a click reach a part inside a container, a part on
+a tab not shown has its tab shown first (`partRevealChild`), and
+[`docSelectionDidChange`](#delegate) gives the part's block, not the
+container's. The ring round a selected part in a container is drawn round the
+container. Parts move into and out of a container with
+[`movePartIntoContainer`](#movepartintocontainer) and
+[`movePartOutOfContainer`](#movepartoutofcontainer), one undo step each.
+
 ## Topics
 
-[setDoc](#setdoc) · [doc](#doc) · [viewOfBlock](#viewofblock) · [contentHeight](#contentheight) · [relayout](#relayout) · [insertPartAtCaret](#insertpartatcaret) · [insertPartAtCaretWithSource](#insertpartatcaretwithsource) · [removeBlock](#removeblock) · [moveBlock](#moveblock) · [caretBlock](#caretblock) · [selectPart](#selectpart) · [selectAll](#selectall) · [isSpanning](#isspanning) · [undo](#undo) · [redo](#redo) · [canUndo](#canundo) · [canRedo](#canredo) · [partWantsHeight](#partwantsheight) · [partDidChange](#partdidchange) · [delegate](#delegate)
+[setDoc](#setdoc) · [doc](#doc) · [viewOfBlock](#viewofblock) · [contentHeight](#contentheight) · [relayout](#relayout) · [insertPartAtCaret](#insertpartatcaret) · [insertPartAtCaretWithSource](#insertpartatcaretwithsource) · [removeBlock](#removeblock) · [moveBlock](#moveblock) · [movePartIntoContainer](#movepartintocontainer) · [movePartOutOfContainer](#movepartoutofcontainer) · [caretBlock](#caretblock) · [selectPart](#selectpart) · [selectAll](#selectall) · [isSpanning](#isspanning) · [undo](#undo) · [redo](#redo) · [canUndo](#canundo) · [canRedo](#canredo) · [partWantsHeight](#partwantsheight) · [partDidChange](#partdidchange) · [delegate](#delegate)
 
 ### setDoc
 
@@ -200,6 +214,36 @@ void removeBlock(u32 i)
 
 Takes out the part or image at block `i`; the text either side joins into one
 block. One undo step.
+
+A container taken out leaves the parts it held in the document, back in the
+flow and shown. A part a container held is taken out of the container's source
+too, in the same step.
+
+### movePartIntoContainer
+
+```c
+bool movePartIntoContainer(u32 i, u32 c, i32 index)
+```
+
+Moves the part at block `i` into the container at block `c`, at `index` in the
+container's order (-1 or past the end: last). The container's kind rewrites its
+source (`partSourceWithChildren`) and its view is made again from it. The part's
+block moves to stand after the container with its other children, in their
+order, so the document still reads in turn, and the text either side of where
+it was joins up. A part another container held leaves that one first. One undo
+step. False when block `i` is not a part (text, an image, a container), block
+`c` is not a container, or a kind can't rewrite its children.
+
+### movePartOutOfContainer
+
+```c
+bool movePartOutOfContainer(u32 i)
+```
+
+Takes the part at block `i` out of the container holding it: the container's
+source no longer names it, and the part stands in the flow straight after the
+container and the parts it still holds. One undo step. False when no container
+holds it or its kind can't rewrite its children.
 
 ### moveBlock
 

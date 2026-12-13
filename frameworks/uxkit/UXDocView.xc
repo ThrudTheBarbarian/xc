@@ -28,6 +28,13 @@
 // changes -- a part inserted, moved or removed, with the text that splits or joins round it -- record the
 // document as it was.  So one Undo takes back the latest change, whichever it was, and a removed part
 // comes back as it was: the same part, its source and picture, its live view.
+//
+// A container part (UXPartKind.partChildren: a tab view, say) arranges other parts.  They stay blocks
+// of the document, after it, so it still reads in turn; here they take no room in the flow: their
+// views go into the container's view, which places them (partPlaceChildren).  The keyboard goes
+// through: a part on a tab not shown has its tab shown first (partRevealChild), and the part the
+// user is in is the part, not its container.  movePartIntoContainer and movePartOutOfContainer are
+// the document's own changes, with undo.
 #import "UXParts.xc"
 #import "UXTextView.xc"
 #import "UXPng.xc"
@@ -107,8 +114,15 @@ class UXDocState : Object
     Array* blocks;
     Array* views;
     Array* texts; // per block: its text, or an empty one for a part
+    Array* parts; // per block: its part's source and live view then (UXDocPartState)
     i32 focus;
     i32 caret;
+    }
+// A part's source and live view as they were (a container's change its source and makes a new view).
+class UXDocPartState : Object
+    {
+    Data* source;
+    UXView* view;
     }
 
 class UXDocView : UXView<UXTextViewDelegate>
@@ -150,10 +164,7 @@ class UXDocView : UXView<UXTextViewDelegate>
     // follows at the view's width.
     void setDoc(UXDoc* doc, bool editable)
         {
-        for (u32 i = (u32)0; i < blockViews.count(); i = i + (u32)1)
-            {
-            ((UXView*)blockViews.get(i)).removeFromSuperview();
-            }
+        self.detachViews();
         blockViews = new Array();
         document = doc;
         editing = editable;
@@ -286,7 +297,8 @@ class UXDocView : UXView<UXTextViewDelegate>
         }
     // The blocks one under another at the view's width: a text block as tall as its text, a part in its
     // box (narrowed to the width, its height kept in proportion), an image to fit the width.  The view
-    // then takes the height they add up to.
+    // then takes the height they add up to.  The parts a container holds (UXPartKind.partChildren) are
+    // no part of that flow: their views go into the container's view, which places them.
     void relayout(void)
         {
         i32 w = (i32)self.frame().w;
@@ -294,64 +306,30 @@ class UXDocView : UXView<UXTextViewDelegate>
         i32 y = (i32)0;
         for (u32 i = (u32)0; document != (UXDoc*)0 && i < blockViews.count(); i = i + (u32)1)
             {
+            if (document.containerOf(i) >= (i32)0)
+                {
+                continue; // its container places it
+                }
             UXDocBlock* b = document.blockAt(i);
             UXView* v = (UXView*)blockViews.get(i);
-            i32 bw = w;
-            i32 bh = (i32)40;
-            if (b.kind == (i32)UX_DOC_TEXT)
+            UXRect sz = self.sizeOf(i, w, y);
+            if (v.superview != (UXView*)self)
                 {
-                UXTextView* tv = (UXTextView*)v;
-                if ((i32)tv.frame().w != w)
-                    {
-                    tv.setFrame(UXGeom.make((i16)0, (i16)y, (i16)w, tv.frame().h)); // its width first, then measure
-                    }
-                bh = tv.contentHeight();
-                bh = bh < (i32)20 ? (i32)20 : bh;
+                v.removeFromSuperview(); // out of a container it was in
+                self.addSubview(v, UXGeom.make((i16)0, (i16)y, sz.w, sz.h));
                 }
-            else if (b.kind == (i32)UX_DOC_PART && b.part.view != (UXView*)0 && v == b.part.view)
+            v.setFrame(UXGeom.make((i16)0, (i16)y, sz.w, sz.h));
+            i32 bh = (i32)sz.h;
+            if (b.kind == (i32)UX_DOC_PART && b.part.view == v && document.isContainer(i))
                 {
-                // a live view: the document's width (a received part's box is its picture's, often cropped
-                // smaller than the view wants), as tall as it asked to be, else as its kind says at that
-                // width, else its box's shape at that width
-                bw = w;
-                bh = b.part.width > (i32)0 ? b.part.height * w / b.part.width : w * (i32)2 / (i32)3;
-                UXPartKind* lk = b.part.kind();
-                if (b.part.heightAsked)
+                i32 ch = self.placeChildren(i, v, w);
+                if (ch > (i32)0 && ch != bh)
                     {
-                    bh = b.part.height;
-                    }
-                else if (lk != (UXPartKind*)0)
-                    {
-                    callback lph i32(Data* src, i32 width) = &lk.partHeight;
-                    if (lph)
-                        {
-                        bh = lph(b.part.source, w);
-                        }
+                    bh = ch;
+                    v.setFrame(UXGeom.make((i16)0, (i16)y, sz.w, (i16)bh));
+                    self.placeChildren(i, v, w); // at its own height now
                     }
                 }
-            else
-                {
-                i32 pw = b.part.width > (i32)0 ? b.part.width : w;
-                i32 ph = b.part.height;
-                if (ph <= (i32)0)
-                    {
-                    UXDocPicture* pic = (UXDocPicture* ?)v;
-                    ph = pic != (UXDocPicture*)0 && pic.image != (UXImage*)0 && pic.image.w > (i32)0 ? pic.image.h * pw / pic.image.w : pw * (i32)2 / (i32)3;
-                    }
-                if (pw > w)
-                    {
-                    ph = ph * w / pw;
-                    pw = w;
-                    }
-                bw = pw;
-                bh = ph;
-                UXDocPicture* np = (UXDocPicture* ?)v;
-                if (np != (UXDocPicture*)0 && np.note != (u8*)0)
-                    {
-                    bh = bh + (i32)UX_DOC_NOTE_H;
-                    }
-                }
-            v.setFrame(UXGeom.make((i16)0, (i16)y, (i16)bw, (i16)bh));
             y = y + bh + (i32)UX_DOC_GAP;
             }
         if (y > (i32)0)
@@ -373,6 +351,95 @@ class UXDocView : UXView<UXTextViewDelegate>
                 }
             }
         self.setNeedsDisplay();
+        }
+    // The container at block c (its live view cv) places the parts it holds: their views moved into
+    // cv, each sized as it would be in the flow at width w, then handed to the kind.  Its height back
+    // (0: as its kind's partHeight says).
+    i32 placeChildren(u32 c, UXView* cv, i32 w)
+        {
+        Array<Number>* kids = document.childBlocks(c);
+        Array<UXView>* views = new Array();
+        for (u32 n = (u32)0; kids != (Array<Number>*)0 && n < kids.count(); n = n + (u32)1)
+            {
+            u32 k = (u32)kids.get(n).asI32();
+            UXView* kv = (UXView*)blockViews.get(k);
+            UXRect ks = self.sizeOf(k, w, (i32)0);
+            UXRect at = UXGeom.make((i16)0, (i16)0, ks.w, ks.h);
+            if (kv.superview != cv)
+                {
+                kv.removeFromSuperview();
+                cv.addSubview(kv, at);
+                }
+            kv.setFrame(at);
+            views.add(kv);
+            }
+        UXPartKind* pk = document.blockAt(c).part.kind();
+        callback pl i32(UXView* container, Array<UXView>* children, i32 width) = &pk.partPlaceChildren;
+        return pl ? pl(cv, views, w) : (i32)0;
+        }
+    // Block i's size at width w, as the flow lays it (y: where it would stand, for a text view's
+    // measuring frame): a text block as tall as its text, a live part as it asked or its kind says,
+    // a picture to fit.
+    UXRect sizeOf(u32 i, i32 w, i32 y)
+        {
+        UXDocBlock* b = document.blockAt(i);
+        UXView* v = (UXView*)blockViews.get(i);
+        i32 bw = w;
+        i32 bh = (i32)40;
+        if (b.kind == (i32)UX_DOC_TEXT)
+            {
+            UXTextView* tv = (UXTextView*)v;
+            if ((i32)tv.frame().w != w)
+                {
+                tv.setFrame(UXGeom.make((i16)0, (i16)y, (i16)w, tv.frame().h)); // its width first, then measure
+                }
+            bh = tv.contentHeight();
+            bh = bh < (i32)20 ? (i32)20 : bh;
+            }
+        else if (b.kind == (i32)UX_DOC_PART && b.part.view != (UXView*)0 && v == b.part.view)
+            {
+            // a live view: the document's width (a received part's box is its picture's, often cropped
+            // smaller than the view wants), as tall as it asked to be, else as its kind says at that
+            // width, else its box's shape at that width
+            bw = w;
+            bh = b.part.width > (i32)0 ? b.part.height * w / b.part.width : w * (i32)2 / (i32)3;
+            UXPartKind* lk = b.part.kind();
+            if (b.part.heightAsked)
+                {
+                bh = b.part.height;
+                }
+            else if (lk != (UXPartKind*)0)
+                {
+                callback lph i32(Data* src, i32 width) = &lk.partHeight;
+                if (lph)
+                    {
+                    bh = lph(b.part.source, w);
+                    }
+                }
+            }
+        else
+            {
+            i32 pw = b.part.width > (i32)0 ? b.part.width : w;
+            i32 ph = b.part.height;
+            if (ph <= (i32)0)
+                {
+                UXDocPicture* pic = (UXDocPicture* ?)v;
+                ph = pic != (UXDocPicture*)0 && pic.image != (UXImage*)0 && pic.image.w > (i32)0 ? pic.image.h * pw / pic.image.w : pw * (i32)2 / (i32)3;
+                }
+            if (pw > w)
+                {
+                ph = ph * w / pw;
+                pw = w;
+                }
+            bw = pw;
+            bh = ph;
+            UXDocPicture* np = (UXDocPicture* ?)v;
+            if (np != (UXDocPicture*)0 && np.note != (u8*)0)
+                {
+                bh = bh + (i32)UX_DOC_NOTE_H;
+                }
+            }
+        return UXGeom.make((i16)0, (i16)0, (i16)bw, (i16)bh);
         }
     i32 contentHeight(void)
         {
@@ -507,12 +574,20 @@ class UXDocView : UXView<UXTextViewDelegate>
         s.blocks = new Array();
         s.views = new Array();
         s.texts = new Array();
+        s.parts = new Array();
         for (u32 i = (u32)0; i < document.count(); i = i + (u32)1)
             {
             UXDocBlock* b = document.blockAt(i);
             s.blocks.add(b);
             s.views.add(blockViews.get(i));
             s.texts.add(b.kind == (i32)UX_DOC_TEXT ? (Object*)b.text.copy() : (Object*)AttributedString.withString(String.withCString((u8*)"")));
+            UXDocPartState* ps = new UXDocPartState();
+            if (b.kind == (i32)UX_DOC_PART)
+                {
+                ps.source = b.part.source;
+                ps.view = b.part.view;
+                }
+            s.parts.add(ps);
             }
         s.focus = (i32)focusText;
         s.caret = (i32)0;
@@ -546,10 +621,7 @@ class UXDocView : UXView<UXTextViewDelegate>
             return;
             }
         history.registerUndo(&self.restoreState, (Object*)self.capture());
-        for (u32 i = (u32)0; i < blockViews.count(); i = i + (u32)1)
-            {
-            ((UXView*)blockViews.get(i)).removeFromSuperview();
-            }
+        self.detachViews();
         document.blocks = new Array();
         blockViews = new Array();
         i32 w = laidWidth > (i32)0 ? laidWidth : (i32)self.frame().w;
@@ -563,6 +635,12 @@ class UXDocView : UXView<UXTextViewDelegate>
                 {
                 b.text = ((AttributedString*)s.texts.get(i)).copy();
                 ((UXTextView*)v).setAttributedText(b.text); // the shared history is not cleared
+                }
+            else if (b.kind == (i32)UX_DOC_PART && s.parts != (Array*)0 && i < s.parts.count())
+                {
+                UXDocPartState* ps = (UXDocPartState*)s.parts.get(i);
+                b.part.source = ps.source; // a container's children as they were
+                b.part.view = ps.view;
                 }
             self.addSubview(v, UXGeom.make((i16)0, (i16)0, (i16)w, (i16)40));
             }
@@ -1088,6 +1166,7 @@ class UXDocView : UXView<UXTextViewDelegate>
     // The part at block j selected (a ring round it), or none (-1).
     void selectPart(i32 j)
         {
+        self.revealBlock(j);
         if (selectedPart != j)
             {
             selectedPart = j;
@@ -1099,6 +1178,34 @@ class UXDocView : UXView<UXTextViewDelegate>
                 }
             }
         self.selectionMoved();
+        }
+    // A part a container holds shown by its container (UXPartKind.partRevealChild): the keyboard or the
+    // ring is going to it.  Nothing for a block in the flow.
+    void revealBlock(i32 j)
+        {
+        if (document == (UXDoc*)0 || j < (i32)0 || j >= (i32)document.count())
+            {
+            return;
+            }
+        i32 c = document.containerOf((u32)j);
+        if (c < (i32)0)
+            {
+            return;
+            }
+        Array<Number>* kids = document.childBlocks((u32)c);
+        for (u32 n = (u32)0; kids != (Array<Number>*)0 && n < kids.count(); n = n + (u32)1)
+            {
+            if (kids.get(n).asI32() == j)
+                {
+                UXPartKind* k = document.blockAt((u32)c).part.kind();
+                callback rv void(UXView* container, i32 index) = &k.partRevealChild;
+                if (rv)
+                    {
+                    rv((UXView*)blockViews.get((u32)c), (i32)n);
+                    }
+                return;
+                }
+            }
         }
     // The part the user is in: the selected one, else the one whose view has the keyboard, else -1.
     i32 currentPart(void)
@@ -1135,15 +1242,12 @@ class UXDocView : UXView<UXTextViewDelegate>
             self.selectionMoved();
             return;
             }
-        while (v != (UXView*)0 && v.superview != (UXView*)self)
+        i32 j = (i32)-1;
+        while (v != (UXView*)0 && v != (UXView*)self && j < (i32)0)
             {
+            j = self.indexOfView(v); // the innermost block: a part a container holds, before the container
             v = v.superview;
             }
-        if (v == (UXView*)0)
-            {
-            return; // not in the document
-            }
-        i32 j = self.indexOfView(v);
         if (j < (i32)0 || document == (UXDoc*)0 || j >= (i32)document.count())
             {
             return;
@@ -1181,6 +1285,7 @@ class UXDocView : UXView<UXTextViewDelegate>
             {
             return self.goTo(j, false);
             }
+        self.revealBlock(j); // on a tab not shown: its container shows it
         selectedPart = (i32)-1;
         focusedPart = j;
         self.selectionMoved();
@@ -1329,7 +1434,8 @@ class UXDocView : UXView<UXTextViewDelegate>
                 {
                 continue;
                 }
-            UXRect f = ((UXView*)blockViews.get(k)).frame();
+            i32 c = document.containerOf(k); // a part in a container: the ring goes round the container
+            UXRect f = ((UXView*)blockViews.get(c >= (i32)0 ? (u32)c : k)).frame();
             g.drawRectRGB(UXGeom.make((i16)((i32)f.x - (i32)3), (i16)((i32)f.y - (i32)3), (i16)((i32)f.w + (i32)6), (i16)((i32)f.h + (i32)6)), (i32)3,
                           (i32)10, (i32)132, (i32)255);
             }
@@ -1429,6 +1535,12 @@ class UXDocView : UXView<UXTextViewDelegate>
             return;
             }
         UXDocState* before = self.beginChange();
+        i32 c = document.containerOf(i);
+        if (c >= (i32)0 && self.rewritesChildren((u32)c))
+            {
+            // a part a container held: the container no longer names it (in the same step)
+            self.setContainerChildren((u32)c, self.idsWithout((u32)c, document.blockAt(i).part.cid));
+            }
         self.dropBlock(i);
         self.joinTexts();
         if (editing)
@@ -1480,15 +1592,222 @@ class UXDocView : UXView<UXTextViewDelegate>
         self.fireChange();
         return now;
         }
+    // ---- containers ------------------------------------------------------------------------------
+    // The part at block i moved into the container at block c, at index in its order (clamped; -1:
+    // last): the container's source rewritten by its kind (partSourceWithChildren), its view made
+    // again from it, and the part's block put after the container's, with its other children in
+    // their order, so the document still reads in turn.  Out of another container first, if one held
+    // it.  One undo step.  false when block i is no part (text, an image, a container), block c no
+    // container, or a kind cannot rewrite its children.
+    bool movePartIntoContainer(u32 i, u32 c, i32 index)
+        {
+        if (document == (UXDoc*)0 || i >= document.count() || c >= document.count() || i == c || !document.isContainer(c))
+            {
+            return false;
+            }
+        UXDocBlock* pb = document.blockAt(i);
+        UXDocBlock* cb = document.blockAt(c);
+        if (pb.kind != (i32)UX_DOC_PART || document.isContainer(i) || !self.rewritesChildren(c))
+            {
+            return false;
+            }
+        i32 was = document.containerOf(i);
+        if (was >= (i32)0 && was != (i32)c && !self.rewritesChildren((u32)was))
+            {
+            return false;
+            }
+        UXDocState* before = self.beginChange();
+        if (was >= (i32)0 && was != (i32)c)
+            {
+            self.setContainerChildren((u32)was, self.idsWithout((u32)was, pb.part.cid));
+            }
+        u32 cn = self.blockIndexOf(cb);
+        Array<String>* ids = self.idsWithout(cn, pb.part.cid);
+        u32 at = index < (i32)0 || (u32)index > ids.count() ? ids.count() : (u32)index;
+        ids.insert(at, pb.part.cid);
+        self.setContainerChildren(cn, ids);
+        self.gatherChildren(self.blockIndexOf(cb));
+        self.afterContainerEdit(before);
+        return true;
+        }
+    // The part at block i taken out of the container holding it: the container's source rewritten,
+    // and the part in the flow straight after the container and the children it still holds.  One
+    // undo step.  false when no container holds it or its kind cannot rewrite its children.
+    bool movePartOutOfContainer(u32 i)
+        {
+        if (document == (UXDoc*)0 || i >= document.count())
+            {
+            return false;
+            }
+        i32 c = document.containerOf(i);
+        if (c < (i32)0 || !self.rewritesChildren((u32)c))
+            {
+            return false;
+            }
+        UXDocBlock* pb = document.blockAt(i);
+        UXDocBlock* cb = document.blockAt((u32)c);
+        UXDocState* before = self.beginChange();
+        self.setContainerChildren((u32)c, self.idsWithout((u32)c, pb.part.cid));
+        u32 cn = self.blockIndexOf(cb);
+        self.gatherChildren(cn);
+        cn = self.blockIndexOf(cb);
+        Array<Number>* kids = document.childBlocks(cn);
+        u32 after = cn + (u32)1 + (kids != (Array<Number>*)0 ? kids.count() : (u32)0);
+        self.moveBlockTo(self.blockIndexOf(pb), after);
+        self.afterContainerEdit(before);
+        return true;
+        }
+    bool rewritesChildren(u32 c)
+        {
+        UXPartKind* k = document.blockAt(c).part.kind();
+        callback rw Data*(Data* src, Array<String>* ids) = &k.partSourceWithChildren;
+        return rw ? true : false;
+        }
+    // the container at block c's children's ids, cid left out
+    Array<String>* idsWithout(u32 c, String* cid)
+        {
+        Array<String>* ids = document.childIds(c);
+        Array<String>* out = new Array();
+        for (u32 n = (u32)0; ids != (Array<String>*)0 && n < ids.count(); n = n + (u32)1)
+            {
+            if (!ids.get(n).equals(cid))
+                {
+                out.add(ids.get(n));
+                }
+            }
+        return out;
+        }
+    // The container at block c given these children: its source rewritten, and a new view of it from
+    // that source in place of the old (which lets go of the children it held).
+    void setContainerChildren(u32 c, Array<String>* ids)
+        {
+        UXDocPart* p = document.blockAt(c).part;
+        UXView* old = (UXView*)blockViews.get(c);
+        if (!document.setChildren(c, ids))
+            {
+            return;
+            }
+        p.view = p.kind().makePartView(p.source, editing);
+        self.releaseChildren(old);
+        UXRect f = old.frame();
+        old.removeFromSuperview();
+        blockViews.set(c, p.view);
+        self.addSubview(p.view, f);
+        }
+    // The container at block c's children moved to stand straight after it, in its order.
+    void gatherChildren(u32 c)
+        {
+        Array<Number>* kids = document.childBlocks(c);
+        Array<UXDocBlock>* bs = new Array();
+        for (u32 n = (u32)0; kids != (Array<Number>*)0 && n < kids.count(); n = n + (u32)1)
+            {
+            bs.add(document.blockAt((u32)kids.get(n).asI32()));
+            }
+        UXDocBlock* cb = document.blockAt(c);
+        for (u32 n = (u32)0; n < bs.count(); n = n + (u32)1)
+            {
+            self.moveBlockTo(self.blockIndexOf(bs.get(n)), self.blockIndexOf(cb) + (u32)1 + n);
+            }
+        }
+    // Block from (and its view) moved to index to (counted as the blocks stand with it taken out).
+    void moveBlockTo(u32 from, u32 to)
+        {
+        if (from >= document.count())
+            {
+            return;
+            }
+        UXDocBlock* b = document.blockAt(from);
+        UXView* v = (UXView*)blockViews.get(from);
+        document.blocks.removeAt(from);
+        blockViews.removeAt(from);
+        if (to > from)
+            {
+            to = to - (u32)1;
+            }
+        if (to >= document.count())
+            {
+            document.blocks.add(b);
+            blockViews.add(v);
+            }
+        else
+            {
+            document.blocks.insert(to, b);
+            blockViews.insert(to, v);
+            }
+        }
+    u32 blockIndexOf(UXDocBlock* b)
+        {
+        for (u32 k = (u32)0; k < document.count(); k = k + (u32)1)
+            {
+            if (document.blockAt(k) == b)
+                {
+                return k;
+                }
+            }
+        return document.count();
+        }
+    // After a container edit: the text either side of a part that left joined up, the ends kept, the
+    // caret on a text block, the step recorded, the layout and the app told.
+    void afterContainerEdit(UXDocState* before)
+        {
+        selectedPart = (i32)-1;
+        focusedPart = (i32)-1;
+        self.joinTexts();
+        if (editing)
+            {
+            self.ensureTextEnds(true);
+            }
+        if (focusText >= document.count() || document.blockAt(focusText).kind != (i32)UX_DOC_TEXT)
+            {
+            self.caretBlock();
+            }
+        self.endChange(before);
+        self.selectionMoved();
+        self.relayout();
+        self.fireChange();
+        }
+
     // block i and its view taken out
     void dropBlock(u32 i)
         {
-        ((UXView*)blockViews.get(i)).removeFromSuperview();
+        UXView* v = (UXView*)blockViews.get(i);
+        self.releaseChildren(v);
+        v.removeFromSuperview();
         blockViews.removeAt(i);
         document.blocks.removeAt(i);
         if (focusText >= i && focusText > (u32)0)
             {
             focusText = focusText - (u32)1;
+            }
+        }
+    // Block views a container's view holds (a container's children) put back under the document, so
+    // removing the container's view leaves them whole; the next layout places them.
+    void releaseChildren(UXView* cv)
+        {
+        for (u32 k = (u32)0; k < blockViews.count(); k = k + (u32)1)
+            {
+            UXView* kv = (UXView*)blockViews.get(k);
+            if (kv != cv && kv.superview == cv)
+                {
+                kv.removeFromSuperview();
+                self.addSubview(kv, UXGeom.make((i16)0, (i16)0, (i16)1, (i16)1));
+                }
+            }
+        }
+    // Every block view out of the tree: those inside a container's view first, then the rest.
+    void detachViews(void)
+        {
+        for (u32 i = (u32)0; i < blockViews.count(); i = i + (u32)1)
+            {
+            UXView* v = (UXView*)blockViews.get(i);
+            if (v.superview != (UXView*)0 && v.superview != (UXView*)self)
+                {
+                v.removeFromSuperview();
+                }
+            }
+        for (u32 i = (u32)0; i < blockViews.count(); i = i + (u32)1)
+            {
+            ((UXView*)blockViews.get(i)).removeFromSuperview();
             }
         }
     // Text blocks next to each other made one (the second's text after the first's, on a new line).

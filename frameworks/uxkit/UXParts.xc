@@ -36,6 +36,7 @@
 #import "UXHTMLText.xc"
 #import "UXImage.xc"
 #import "UXPngEncode.xc"
+#import "Number.xc"
 
 // A port a part's source declares: an output it offers (export) or an input it takes (import), so parts
 // can feed each other.  UXKit only carries ports; what a type means and how values flow between parts
@@ -190,6 +191,27 @@ protocol UXPartKind
     // The source with ports added (a sheet's new "export out_2 table A1:C6" line, a plot's new
     // "import series_3 ..."); without it, their standard lines are written in (UXParts.withStandardPorts).
     optional Data* partSourceWithPorts(Data* source, Array<UXPartPort>* added);
+    // ---- containers: a part that arranges other parts (tabs, side by side, a grid) ----------------
+    // The content ids of the parts it holds, in its order (a tab view's tabs).  The parts stay in the
+    // document where they are, one after another, so the HTML, the MIME parts, their pictures and a
+    // reader without this kind still have them in turn; a document view takes them out of its flow
+    // and gives their views to the container's view to place.  A kind is a container when it has
+    // both partChildren and partPlaceChildren.  A part is held by the first container (in the
+    // document's order) that names it; a container is never held (nesting is refused: one named as a
+    // child stays where it is); a text block or plain image is never a child; a content id that names
+    // nothing, or a part twice, is passed over.
+    optional Array<String>* partChildren(Data* source);
+    // The container's view gets its children's views, in partChildren's order, each as big as it
+    // asks to be at width (its frame 0,0 width x h, in the container's coordinates): it places them
+    // in its own coordinates and hides the ones it does not show.  Returns its own height at width
+    // (0: as partHeight says).  Called on every layout of the document.
+    optional i32 partPlaceChildren(UXView* container, Array<UXView>* children, i32 width);
+    // The child at index (in partChildren's order) shown: the keyboard or the ring went to it (a tab
+    // chosen).  Without it, the container shows its children as it likes.
+    optional void partRevealChild(UXView* container, i32 index);
+    // The source holding these children (content ids, in order) instead: a part moved in or out
+    // (UXDocView.movePartIntoContainer).  Without it, the container's children are not edited.
+    optional Data* partSourceWithChildren(Data* source, Array<String>* cids);
     }
 
 // A registered kind as a toolbar or a "More..." menu offers it: its type, name, icon and summary.
@@ -1421,6 +1443,142 @@ class UXDoc : Object
                 o.byte(c);
                 }
             }
+        }
+
+    // ---- containers ------------------------------------------------------------------------------
+    // Whether the part at block i is a container (UXPartKind.partChildren): its kind here reads it
+    // and has partChildren and partPlaceChildren, and its source names a list (perhaps empty).
+    bool isContainer(u32 i)
+        {
+        return self.childIds(i) != (Array<String>*)0;
+        }
+    // The content ids the container at block i names (bare: no "cid:", no angle brackets), in its
+    // order, each once; nil when block i is no container.
+    Array<String>* childIds(u32 i)
+        {
+        if (i >= blocks.count() || self.blockAt(i).kind != (i32)UX_DOC_PART || !self.blockAt(i).part.readable())
+            {
+            return (Array<String>*)0;
+            }
+        UXDocPart* p = self.blockAt(i).part;
+        UXPartKind* k = p.kind();
+        callback ch Array<String>*(Data* src) = &k.partChildren;
+        callback pl i32(UXView* c, Array<UXView>* kids, i32 width) = &k.partPlaceChildren;
+        if (!ch)
+            {
+            return (Array<String>*)0;
+            }
+        if (!pl)
+            {
+            return (Array<String>*)0;
+            }
+        Array<String>* named = ch(p.currentSource());
+        if (named == (Array<String>*)0)
+            {
+            return (Array<String>*)0;
+            }
+        Array<String>* out = new Array();
+        for (u32 n = (u32)0; n < named.count(); n = n + (u32)1)
+            {
+            String* c = UXDoc.bareCid(named.get(n).cString());
+            bool seen = c.byteLength() == (u32)0;
+            for (u32 m = (u32)0; m < out.count() && !seen; m = m + (u32)1)
+                {
+                seen = out.get(m).equals(c);
+                }
+            if (!seen)
+                {
+                out.add(c);
+                }
+            }
+        return out;
+        }
+    // The block of the part whose content id is cid ("cid:" and angle brackets allowed), or -1.
+    i32 blockOfCid(u8* cid)
+        {
+        String* c = UXDoc.bareCid(cid);
+        for (u32 i = (u32)0; i < blocks.count(); i = i + (u32)1)
+            {
+            UXDocBlock* b = self.blockAt(i);
+            if (b.kind == (i32)UX_DOC_PART && b.part.cid != (String*)0 && b.part.cid.equals(c))
+                {
+                return (i32)i;
+                }
+            }
+        return (i32)-1;
+        }
+    // The block of the container holding the part at block i, or -1: in the flow (a text block, an
+    // image, a container, or a part no container names).
+    i32 containerOf(u32 i)
+        {
+        if (i >= blocks.count() || self.blockAt(i).kind != (i32)UX_DOC_PART || self.blockAt(i).part.cid == (String*)0 || self.isContainer(i))
+            {
+            return (i32)-1;
+            }
+        String* mine = self.blockAt(i).part.cid;
+        for (u32 j = (u32)0; j < blocks.count(); j = j + (u32)1)
+            {
+            if (j == i)
+                {
+                continue;
+                }
+            Array<String>* ids = self.childIds(j);
+            for (u32 n = (u32)0; ids != (Array<String>*)0 && n < ids.count(); n = n + (u32)1)
+                {
+                if (ids.get(n).equals(mine))
+                    {
+                    return (i32)j;
+                    }
+                }
+            }
+        return (i32)-1;
+        }
+    // The blocks the container at block c holds, in its order: each a part it names that exists, is
+    // no container, and no earlier container holds.  Empty for a container that holds none; nil for a
+    // block that is no container.
+    Array<Number>* childBlocks(u32 c)
+        {
+        Array<String>* ids = self.childIds(c);
+        if (ids == (Array<String>*)0)
+            {
+            return (Array<Number>*)0;
+            }
+        Array<Number>* out = new Array();
+        for (u32 n = (u32)0; n < ids.count(); n = n + (u32)1)
+            {
+            i32 b = self.blockOfCid(ids.get(n).cString());
+            if (b >= (i32)0 && self.containerOf((u32)b) == (i32)c)
+                {
+                out.add(Number.withI32(b));
+                }
+            }
+        return out;
+        }
+    // The container at block c given these children (content ids, in order): its source rewritten by
+    // its kind (partSourceWithChildren).  The view made from the old source is dropped (the caller
+    // makes one from the new: UXDocView does).  false when block c is no container or its kind cannot
+    // rewrite its children.
+    bool setChildren(u32 c, Array<String>* cids)
+        {
+        if (!self.isContainer(c))
+            {
+            return false;
+            }
+        UXDocPart* p = self.blockAt(c).part;
+        UXPartKind* k = p.kind();
+        callback rw Data*(Data* src, Array<String>* ids) = &k.partSourceWithChildren;
+        if (!rw)
+            {
+            return false;
+            }
+        Data* now = rw(p.currentSource(), cids);
+        if (now == (Data*)0)
+            {
+            return false;
+            }
+        p.source = now;
+        p.view = (UXView*)0;
+        return true;
         }
 
     // ---- views -----------------------------------------------------------------------------------

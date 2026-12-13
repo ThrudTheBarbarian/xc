@@ -81,9 +81,32 @@ import next series|vector variadic "Add series"
 writes new ones in. A kind whose language declares its ports some other way
 answers `partPorts` and `partSourceWithPorts` itself.
 
+### Containers
+
+A container is a part that arranges other parts: a tab view showing one at a
+time, or later parts side by side or in a grid. A kind is a container when it
+answers both [`partChildren`](#partchildren), the content ids of the parts it
+holds in its order, and [`partPlaceChildren`](#partplacechildren), which places
+their views.
+
+The document itself stays linear. The parts a container holds stay in the
+[`UXDoc`](/compiler/api/uxkit/uxdoc/) as blocks of their own, after the
+container, so the HTML, the MIME parts, their pictures and any reader without
+the container's kind still have them one after another. A
+[`UXDocView`](/compiler/api/uxkit/uxdocview/) takes them out of its flow and
+moves their views into the container's view, which places them and hides the
+ones it does not show.
+
+- A part is held by the first container in the document that names it.
+- A container is never held: one named as a child stays in the flow and holds
+  its own (nesting is refused).
+- Only parts are children. A text block or a plain image has no content id to
+  name, and a content id that names nothing, or a part named twice, is passed
+  over.
+
 ## Topics
 
-[partType](#parttype) · [partName](#partname) · [makePartView](#makepartview) · [partSource](#partsource) · [partPreview](#partpreview) · [newPartSource](#newpartsource) · [partText](#parttext) · [partHeight](#partheight) · [partVersion](#partversion) · [partReads](#partreads) · [partIcon](#particon) · [partIconImage](#particonimage) · [partSummary](#partsummary) · [partGrammar](#partgrammar) · [partGrammarURL](#partgrammarurl) · [partPorts](#partports) · [partOutput](#partoutput) · [partInput](#partinput) · [partSourceWithPorts](#partsourcewithports) · [add](#add) · [kindFor](#kindfor) · [count](#count) · [kindAt](#kindat) · [entries](#entries) · [baseType](#basetype) · [param](#param) · [major](#major) · [minor](#minor) · [versionOf](#versionof) · [kindReads](#kindreads) · [grammarOf](#grammarof) · [portsOf](#portsof) · [outputOf](#outputof) · [inputTo](#inputto) · [sourceWithPorts](#sourcewithports) · [standardPorts](#standardports) · [withStandardPorts](#withstandardports)
+[partType](#parttype) · [partName](#partname) · [makePartView](#makepartview) · [partSource](#partsource) · [partPreview](#partpreview) · [newPartSource](#newpartsource) · [partText](#parttext) · [partHeight](#partheight) · [partVersion](#partversion) · [partReads](#partreads) · [partIcon](#particon) · [partIconImage](#particonimage) · [partSummary](#partsummary) · [partGrammar](#partgrammar) · [partGrammarURL](#partgrammarurl) · [partPorts](#partports) · [partOutput](#partoutput) · [partInput](#partinput) · [partSourceWithPorts](#partsourcewithports) · [partChildren](#partchildren) · [partPlaceChildren](#partplacechildren) · [partRevealChild](#partrevealchild) · [partSourceWithChildren](#partsourcewithchildren) · [add](#add) · [kindFor](#kindfor) · [count](#count) · [kindAt](#kindat) · [entries](#entries) · [baseType](#basetype) · [param](#param) · [major](#major) · [minor](#minor) · [versionOf](#versionof) · [kindReads](#kindreads) · [grammarOf](#grammarof) · [portsOf](#portsof) · [outputOf](#outputof) · [inputTo](#inputto) · [sourceWithPorts](#sourcewithports) · [standardPorts](#standardports) · [withStandardPorts](#withstandardports)
 
 ### partType
 
@@ -259,6 +282,54 @@ The source with the `added` ports declared in it, as when a user drags a wire
 from a range of cells and the sheet gains `export out_2 table A1:C6`. Without
 it, the ports' standard lines are written in
 ([`withStandardPorts`](#withstandardports)).
+
+### partChildren
+
+```c
+optional Array<String>* partChildren(Data* source);
+```
+
+The content ids of the parts a container holds, in its order (a tab view's
+tabs), from its source. `cid:` and angle brackets are allowed. Null, or no
+method: not a container. See [Containers](#containers).
+
+### partPlaceChildren
+
+```c
+optional i32 partPlaceChildren(UXView* container, Array<UXView>* children, i32 width);
+```
+
+The container's view is given its children's views, in `partChildren`'s order.
+Each is already in the container's view, as big as it asks to be at `width`
+(its frame 0,0 in the container's coordinates). The kind places them and hides
+the ones it does not show, and returns the container's height at `width`
+(0: as [`partHeight`](#partheight) says). Called on every layout of the
+document.
+
+### partRevealChild
+
+```c
+optional void partRevealChild(UXView* container, i32 index);
+```
+
+The child at `index` (in `partChildren`'s order) is to be shown, because the
+keyboard or the selection is going to it: a tab view switches to that tab.
+
+### partSourceWithChildren
+
+```c
+optional Data* partSourceWithChildren(Data* source, Array<String>* cids);
+```
+
+The source holding the children `cids` instead, when a part is moved into or
+out of the container
+([`UXDocView.movePartIntoContainer`](/compiler/api/uxkit/uxdocview/#movepartintocontainer)).
+Without it, the container's children can't be edited.
+
+A container's picture for other mail apps comes from
+[`partPreview`](#partpreview) as for any part; without it, the container's
+view is drawn as it is, with its shown child in it. A tab view that sends its
+first tab answers `partPreview` by showing that tab while it draws.
 
 ### add
 
