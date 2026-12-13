@@ -4052,6 +4052,18 @@ class Sema
             if (_curReturn != 0 && !Types._is(_curReturn, "void"))
                 for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
                     {
+                    // `return f();` where f returns nothing, from a function
+                    // that returns something: the caller would read whatever
+                    // the result register held (#1492). Allowed in a void
+                    // function, where it is a call and a return.
+                    String* kt = n.kid(i).ty();
+                    if (kt != 0 && Types._is(kt, "void"))
+                        {
+                        String* vm = String.withCString("a void value is returned from a function returning ");
+                        vm.append(_curReturn);
+                        _errorAt(vm, n.kid(i));
+                        continue;
+                        }
                     checkNil(n.kid(i), _curReturn);
                     checkPackFlow(n.kid(i), _curReturn, false);
                     }

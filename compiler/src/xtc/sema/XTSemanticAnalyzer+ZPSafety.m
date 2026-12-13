@@ -1394,6 +1394,19 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
         {
         self.expectedType = (i < retTypes.count) ? retTypes[i] : nil;
         [self analyzeNode:node.values[i]];
+        // `return f();` where f returns nothing, from a function that returns
+        // something: the caller would read whatever the result register held.
+        // Allowed in a void function.
+        XTType* want = self.expectedType;
+        XTType* got = node.values[i].resolvedType;
+        if (want && want.kind != XTTypeKindVoid && got && got.kind == XTTypeKindVoid)
+            {
+            [self.diagnostics emitError:[NSString stringWithFormat:
+                                                      @"a void value is returned from a function returning %@",
+                                                      want.description]
+                                     at:node.values[i].location];
+            continue;
+            }
         // `.length` by destination (#321): the first value, as the port has it.
         if (i == 0)
             [self narrowLength:node.values[i] to:retTypes.firstObject];

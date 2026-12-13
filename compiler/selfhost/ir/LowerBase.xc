@@ -11218,7 +11218,18 @@ class ClassInfo
                 _blk.setTerm(r);
                 return;
                 }
-            if (n.kidCount() > (u32)0)
+            // `return f();` where f returns nothing, in a function that returns
+            // nothing (sema refuses it anywhere else, #1492): the call, then a
+            // return with no value, as a bare `return;` after it.
+            bool voidValue = n.kidCount() == (u32)1 && n.kid((u32)0).ty() != 0 && Types._is(n.kid((u32)0).ty(), "void")
+                             && (_fnReturn == 0 || Types._is(_fnReturn, "void"));
+            if (voidValue)
+                {
+                lowerExpr(n.kid((u32)0));
+                if (_failed)
+                    return;
+                }
+            if (n.kidCount() > (u32)0 && !voidValue)
                 {
                 // The value is computed, then the scope is torn down, and only
                 // then is the result coerced — a release can run arbitrary
