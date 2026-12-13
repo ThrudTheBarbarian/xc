@@ -595,6 +595,7 @@ class UXWindow : UXResponder
         gDriver.realizeTree(handle, tree.objects()); // sync native control widgets (AppKit) — e.g.
                                                      // a setText from a menu action reaches the field
         self.syncAccessibility();
+        self.syncToolTips();
         gDriver.windowInvalidateRect(handle, (i32)d.x, (i32)d.y, (i32)d.w, (i32)d.h);
         hasDamage = false;
         }
@@ -610,7 +611,78 @@ class UXWindow : UXResponder
         tree.takeDirty();                            // subsumed by a full repaint
         gDriver.realizeTree(handle, tree.objects()); // sync any native control widgets (AppKit)
         self.syncAccessibility();
+        self.syncToolTips();
         gDriver.windowInvalidate(handle);
+        }
+
+    // ---- tooltips -----------------------------------------------------------------------------------
+    String* tipsSent; // what the backend was last given (each region's node, rectangle and words)
+    // After each display pass: the tooltip regions to the backend, when they changed.  Free where the
+    // backend has no tooltips, and where no view ever asked for one.
+    void syncToolTips(void)
+        {
+        callback sync void(i32 handle, pointer regions) = &gDriver.toolTipsSync;
+        if (!sync || !gUXToolTipsUsed || contentView == (UXView*)0 || handle == (i32)0)
+            {
+            return;
+            }
+        Array* out = self.toolTipRegions();
+        String* sig = String.withCString((u8*)"");
+        for (u32 i = (u32)0; i < out.count(); i = i + (u32)1)
+            {
+            UXToolTipRegion* r = (UXToolTipRegion*)out.get(i);
+            sig = String.withFormat("%s%d %d %d %d %d %s\n", sig.cString(), r.node, r.x, r.y, r.w, r.h, r.text);
+            }
+        if (tipsSent != (String*)0 && tipsSent.equals(sig))
+            {
+            return;
+            }
+        tipsSent = sig;
+        sync(handle, (pointer)out);
+        }
+    // The window's tooltip regions now, in window coordinates, each clipped to the views it sits in.
+    Array* toolTipRegions(void)
+        {
+        Array* out = new Array();
+        if (contentView != (UXView*)0)
+            {
+            self.tipCollect(contentView, out, UXGeom.make((i16)0, (i16)0, (i16)32767, (i16)32767), (i32)0);
+            }
+        return out;
+        }
+    // v's regions and its subviews', inside clip; dy is how far native scroll views above v have
+    // scrolled their documents (the tree does not move a natively scrolled document).
+    void tipCollect(UXView* v, Array* out, UXRect clip, i32 dy)
+        {
+        if (v.isHidden())
+            {
+            return;
+            }
+        UXRect f = v.absoluteFrame();
+        f.y = (i16)((i32)f.y - dy);
+        UXRect c = UXGeom.intersection(clip, f);
+        if (UXGeom.isEmpty(c))
+            {
+            return;
+            }
+        Array* mine = new Array();
+        v.toolTipRegions(mine);
+        for (u32 i = (u32)0; i < mine.count(); i = i + (u32)1)
+            {
+            UXToolTipRegion* r = (UXToolTipRegion*)mine.get(i);
+            UXRect at = UXGeom.intersection(c, UXGeom.make((i16)((i32)f.x + r.x), (i16)((i32)f.y + r.y), (i16)r.w, (i16)r.h));
+            if (!UXGeom.isEmpty(at) && r.text != (u8*)0 && r.text[0] != (u8)0)
+                {
+                UXToolTipRegion* w = UXToolTipRegion.make((i32)at.x, (i32)at.y, (i32)at.w, (i32)at.h, r.text);
+                w.node = (i32)v.index;
+                out.add(w);
+                }
+            }
+        i32 sdy = dy + v.hitScrollOffset();
+        for (u32 i = (u32)0; i < v.subviews.count(); i = i + (u32)1)
+            {
+            self.tipCollect((UXView*)v.subviews.get(i), out, c, sdy);
+            }
         }
 
     // ---- accessibility ------------------------------------------------------------------------------

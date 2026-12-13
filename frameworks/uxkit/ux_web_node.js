@@ -20,6 +20,7 @@ let clip = null;                       // {x,y,w,h} or null
 const clipStack = [];                  // the clips under the current one
 const settings = new Map();
 const accItems = new Map();            // window -> the accessibility items it last listed
+const tipSets = new Map();             // window -> the tooltip regions it last handed the page
 const accSaid = [];                    // every announcement, in order
 
 const U8  = () => new Uint8Array(globalThis.xcc.memory.buffer);
@@ -418,6 +419,17 @@ globalThis.xccImports = { env: {
   ux_web_acc: (h, ox, oy, jp) => {
     const m = U8(); let e = jp >>> 0; while (m[e]) e++;
     accItems.set(h, JSON.parse(Buffer.from(m.subarray(jp >>> 0, e)).toString('utf8')));
+  },
+  ux_web_tips: (h, ox, oy, jp) => {
+    const m = U8(); let e = jp >>> 0; while (m[e]) e++;
+    tipSets.set(h, JSON.parse(Buffer.from(m.subarray(jp >>> 0, e)).toString('utf8')));
+  },
+  // the regions window h handed the page, one "x,y,w,h|words" line each, into out
+  ux_test_tip_rects: (h, out, cap) => {
+    const b = Buffer.from((tipSets.get(h) || []).map((t) => `${t.x},${t.y},${t.w},${t.h}|${t.t}\n`).join(''), 'utf8');
+    const n = Math.min(b.length, cap - 1), mm = U8();
+    mm.set(b.subarray(0, n), out >>> 0); mm[(out >>> 0) + n] = 0;
+    return n;
   },
   ux_web_announce: (tp) => {
     const m = U8(); let e = tp >>> 0; while (m[e]) e++;

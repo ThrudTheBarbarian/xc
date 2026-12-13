@@ -288,6 +288,11 @@ protocol UXViewDriver
     // true where nothing is native (the web's canvas): every control is an item, not only those with
     // accessibility set, so a plain button is still read as one.
     optional bool accWantsAll(void);
+    // Tooltips: the window's tooltip regions (an Array of UXToolTipRegion, in window coordinates and
+    // clipped to what is visible) whenever they change after a display pass; an empty Array clears
+    // them.  A region whose node has a native control gives that control its own tooltip; the rest are
+    // regions of the window's drawing surface, shown after the platform's own delay.
+    optional void toolTipsSync(i32 handle, pointer regions);
     // Move and resize an open window: (x, y) its top-left on the screen, w x h its CONTENT, as
     // windowCreate takes them.  false where the platform does not let a program place a window.
     optional bool windowSetFrame(i32 handle, i32 x, i32 y, i32 w, i32 h);

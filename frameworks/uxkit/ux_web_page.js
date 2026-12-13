@@ -1427,6 +1427,27 @@
   const accLayers = new Map();   // window -> its layer
   let accLive = null;
   const accCanvas = () => document.getElementById('ux-canvas') || document.querySelector('canvas');
+  // TOOLTIPS: each window's regions (canvas coordinates once its origin is added); over the canvas the
+  // words of the region under the pointer become the canvas's title, which the browser shows as its own
+  // tooltip after its usual delay, and moving off every region clears it.
+  const tipSets = new Map(); // window -> { ox, oy, tips }
+  const tips = (a) => {
+    if (a.tips && a.tips.length) tipSets.set(a.win, a); else tipSets.delete(a.win);
+  };
+  const tipAt = (x, y) => {
+    let found = '';
+    for (const s of tipSets.values())
+      for (const t of s.tips)
+        if (x >= s.ox + t.x && x < s.ox + t.x + t.w && y >= s.oy + t.y && y < s.oy + t.y + t.h) found = t.t;
+    return found;
+  };
+  globalThis.addEventListener('mousemove', (e) => {
+    const cv = accCanvas();
+    if (!cv || e.target !== cv) return;
+    const r = cv.getBoundingClientRect();
+    const t = tipAt(Math.round(e.clientX - r.left), Math.round(e.clientY - r.top));
+    if (cv.title !== t) cv.title = t;
+  }, { capture: true });
   const acc = (a) => {
     const cv = accCanvas();
     if (!cv) return;
@@ -1533,7 +1554,7 @@
   };
   globalThis.uxPage = { notify, camera, notifyAsk, menu: build, menuState: state, close, openTitle: show, onPick: null,
                         popup, closePopup, onPopupPick: null, alert, onAlert: null, download, openFile, pickColor,
-                        textView, htmlView, acc, announce };
+                        textView, htmlView, acc, announce, tips, tipAt };
   // The worker's posts (the loader forwards them here).
   const prev = globalThis.xccOnMessage;
   globalThis.xccOnMessage = (p) => {
@@ -1544,6 +1565,7 @@
     else if (p && p.uxFieldText !== undefined) fieldSetText(p.uxFieldText);
     else if (p && p.uxTitle !== undefined) { document.title = p.uxTitle; }
     else if (p && p.uxAcc !== undefined) acc(p.uxAcc);
+    else if (p && p.uxTips !== undefined) tips(p.uxTips);
     else if (p && p.uxAnnounce !== undefined) announce(p.uxAnnounce);
     else if (p && p.uxAppIcon !== undefined) {   // the worker's app icon, as the page's favicon
       const a = p.uxAppIcon, c = document.createElement('canvas');

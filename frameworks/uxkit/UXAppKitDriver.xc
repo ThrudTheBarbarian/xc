@@ -192,6 +192,10 @@ i32 ux_ak_status_create();
 void ux_ak_status_image(i32 id, u32* px, i32 w, i32 h, i32 tmpl);
 void ux_ak_status_title(i32 id, u8* t);
 void ux_ak_status_tooltip(i32 id, u8* t);
+void ux_ak_tips_begin(i32 handle);
+void ux_ak_tip(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
+i32 ux_ak_test_tip_rects(i32 handle, u8* buf, i32 cap);
+i32 ux_ak_test_control_tip(i32 handle, i32 node, u8* buf, i32 cap);
 void ux_ak_status_acc_label(i32 id, u8* t);
 void ux_ak_status_visible(i32 id, i32 on);
 void ux_ak_status_remove(i32 id);
@@ -2012,6 +2016,16 @@ class UXAppKitDriver : Object<UXViewDriver>
     // column stretched by the whole window's growth instead of moving with its column.  The
     // resize reflows the tree and realizeTree puts each native control at its new frame.
     // Accessibility: a native control's node takes its item itself; anything else is an element.
+    void toolTipsSync(i32 handle, pointer regions)
+        {
+        Array* a = (Array*)regions;
+        ux_ak_tips_begin(handle);
+        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+            {
+            UXToolTipRegion* r = (UXToolTipRegion*)a.get(i);
+            ux_ak_tip(handle, r.node, r.x, r.y, r.w, r.h, r.text);
+            }
+        }
     void accSync(i32 handle, pointer items)
         {
         Array* a = (Array*)items;

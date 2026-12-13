@@ -367,6 +367,13 @@
       if (globalThis.xccPost) globalThis.xccPost({ uxAcc: a });
       else if (globalThis.uxPage && globalThis.uxPage.acc) globalThis.uxPage.acc(a);
     },
+    // TOOLTIPS: the window's regions to the page, which shows the words under the pointer as the
+    // canvas's title (ux_web_page.js; from the worker as a post).
+    ux_web_tips: (h, ox, oy, jp) => {
+      const a = { win: h, ox, oy, tips: JSON.parse(ustr(jp)) };
+      if (globalThis.xccPost) globalThis.xccPost({ uxTips: a });
+      else if (globalThis.uxPage && globalThis.uxPage.tips) globalThis.uxPage.tips(a);
+    },
     ux_web_announce: (tp) => {
       const t = ustr(tp);
       if (globalThis.xccPost) globalThis.xccPost({ uxAnnounce: t });

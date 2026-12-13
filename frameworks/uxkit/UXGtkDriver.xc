@@ -70,6 +70,11 @@ void ux_gtk_content_geometry(i32 handle, i32* w, i32* h);
 i32 ux_gtk_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
 i32 ux_gtk_native_count(void);
 i32 ux_gtk_has_control(i32 handle, i32 node);
+void ux_gtk_tips_begin(i32 handle);
+void ux_gtk_tip(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
+u8* ux_gtk_test_tip_rects(i32 handle);
+u8* ux_gtk_test_tip_at(i32 handle, i32 x, i32 y);
+u8* ux_gtk_test_control_tip(i32 handle, i32 node);
 void ux_gtk_acc_control(i32 handle, i32 node, u8* label, u8* hint, u8* value);
 void ux_gtk_acc_begin(i32 handle);
 void ux_gtk_acc_hide(i32 handle, i32 node);
@@ -1646,6 +1651,16 @@ class UXGtkDriver : Object<UXViewDriver>
         }
     // Accessibility: a native widget's node takes its item; anything else is an invisible accessible
     // label at its frame.
+    void toolTipsSync(i32 handle, pointer regions)
+        {
+        Array* a = (Array*)regions;
+        ux_gtk_tips_begin(handle);
+        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+            {
+            UXToolTipRegion* r = (UXToolTipRegion*)a.get(i);
+            ux_gtk_tip(handle, r.node, r.x, r.y, r.w, r.h, r.text);
+            }
+        }
     void accSync(i32 handle, pointer items)
         {
         Array* a = (Array*)items;

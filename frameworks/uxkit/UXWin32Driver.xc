@@ -2883,6 +2883,123 @@ void w32SearchChanged(pointer edit)
     }
 
 // Accessibility: where a window's content is scrolled to, for the elements' screen frames.
+// ---- tooltips (UXViewDriver.toolTipsSync) -------------------------------------------------------------
+// One tooltip control per window, made again each time the window's tooltips change: a node with a
+// native child window becomes a tool of that window (TTF_IDISHWND), any other region a rectangle tool of
+// the window's client area, both relayed by the control itself (TTF_SUBCLASS), which shows the words
+// after Windows' own delay.
+struct W32ToolInfo // TTTOOLINFOW, version 2 (64 bytes on win64)
+    {
+    u32 cbSize;
+    u32 uFlags;
+    pointer hwnd;
+    pointer uId;
+    i32 left;
+    i32 top;
+    i32 right;
+    i32 bottom;
+    pointer hinst;
+    pointer text;
+    pointer lParam;
+    }
+pointer gW32TipWin[64]; // handle -> its tooltip control, 0 = none
+void w32TipsSync(i32 handle, Array* a)
+    {
+    if (handle <= (i32)0 || handle >= (i32)64 || gW32Hwnds[handle] == (pointer)0)
+        {
+        return;
+        }
+    if (gW32TipWin[handle] != (pointer)0)
+        {
+        DestroyWindow(gW32TipWin[handle]);
+        gW32TipWin[handle] = (pointer)0;
+        }
+    if (a.count() == (u32)0)
+        {
+        return;
+        }
+    // WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, topmost; owned by the window
+    pointer tw = w32Create((u32)$0008, (pointer) "tooltips_class32", (pointer) "", (u32)$80000003, (i32)0, (i32)0, (i32)0, (i32)0,
+                           gW32Hwnds[handle], (pointer)0, gW32Inst, (pointer)0);
+    if (tw == (pointer)0)
+        {
+        return;
+        }
+    gW32TipWin[handle] = tw;
+    SendMessageW(tw, (u32)$0418, (pointer)0, (pointer)(i64)400); // TTM_SETMAXTIPWIDTH: long words wrap
+    W32Tree* t = (W32Tree*)gW32TreeOf[handle];
+    for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+        {
+        UXToolTipRegion* r = (UXToolTipRegion*)a.get(i);
+        W32ToolInfo ti;
+        ti.cbSize = (u32)64;
+        ti.hwnd = gW32Hwnds[handle];
+        ti.hinst = (pointer)0;
+        ti.lParam = (pointer)0;
+        pointer c = t != (W32Tree*)0 && r.node >= (i32)0 && r.node < t.count ? t.nodes[r.node].ctrl : (pointer)0;
+        if (c != (pointer)0)
+            {
+            ti.uFlags = (u32)$0011; // TTF_IDISHWND | TTF_SUBCLASS
+            ti.uId = c;
+            ti.left = (i32)0;
+            ti.top = (i32)0;
+            ti.right = (i32)0;
+            ti.bottom = (i32)0;
+            }
+        else
+            {
+            ti.uFlags = (u32)$0010; // TTF_SUBCLASS
+            ti.uId = (pointer)(i64)(i + (u32)1);
+            ti.left = r.x - gW32ScrollX[handle];
+            ti.top = r.y - gW32ScrollY[handle];
+            ti.right = ti.left + r.w;
+            ti.bottom = ti.top + r.h;
+            }
+        i32 n = MultiByteToWideChar((u32)CP_UTF8, (u32)0, (pointer)r.text, (i32)-1, (pointer)0, (i32)0);
+        u16* wtext = (u16*)malloc((u32)(n + (i32)1) * (u32)2);
+        MultiByteToWideChar((u32)CP_UTF8, (u32)0, (pointer)r.text, (i32)-1, (pointer)wtext, n);
+        wtext[n] = (u16)0;
+        ti.text = (pointer)wtext;
+        SendMessageW(tw, (u32)$0432, (pointer)0, (pointer)&ti); // TTM_ADDTOOLW: the control keeps a copy
+        free((pointer)wtext);
+        }
+    }
+// For tests: the window's tooltip tools, read back from its tooltip control (TTM_GETTOOLCOUNT).
+i32 w32TestTipCount(i32 handle)
+    {
+    if (handle <= (i32)0 || handle >= (i32)64 || gW32TipWin[handle] == (pointer)0)
+        {
+        return (i32)0;
+        }
+    return (i32)(i64)SendMessageW(gW32TipWin[handle], (u32)$040D, (pointer)0, (pointer)0);
+    }
+// ...tool k (TTM_ENUMTOOLSW) as "x,y,w,h|words" (client coordinates), or "hwnd|words" for a control's
+// own tool; nil when there is no such tool.
+String* w32TestTip(i32 handle, i32 k)
+    {
+    if (handle <= (i32)0 || handle >= (i32)64 || gW32TipWin[handle] == (pointer)0)
+        {
+        return (String*)0;
+        }
+    u16 wbuf[512];
+    W32ToolInfo ti;
+    ti.cbSize = (u32)64;
+    ti.text = (pointer)&wbuf[0];
+    wbuf[0] = (u16)0;
+    if ((i64)SendMessageW(gW32TipWin[handle], (u32)$043A, (pointer)(i64)k, (pointer)&ti) == (i64)0)
+        {
+        return (String*)0;
+        }
+    u8 words[512];
+    i32 nb = WideCharToMultiByte((u32)CP_UTF8, (u32)0, (pointer)&wbuf[0], (i32)-1, (pointer)&words[0], (i32)511, (pointer)0, (pointer)0);
+    words[nb > (i32)0 ? nb - (i32)1 : (i32)0] = (u8)0;
+    if ((ti.uFlags & (u32)1) != (u32)0)
+        {
+        return String.withFormat("hwnd|%s", &words[0]);
+        }
+    return String.withFormat("%d,%d,%d,%d|%s", ti.left, ti.top, ti.right - ti.left, ti.bottom - ti.top, &words[0]);
+    }
+
 void w32AccOrigin(i32 handle, i32* dx, i32* dy)
     {
     dx[0] = handle > (i32)0 && handle < (i32)64 ? gW32ScrollX[handle] : (i32)0;
@@ -6820,6 +6937,10 @@ class UXWin32Driver : Object<UXViewDriver>
     // the neutral layer lays Win32 out
     // Accessibility: a native control's window takes its item's words and role as annotations (hidden
     // ones are annotated invisible); anything drawn becomes an element of the window's client object.
+    void toolTipsSync(i32 handle, pointer regions)
+        {
+        w32TipsSync(handle, (Array*)regions);
+        }
     void accSync(i32 handle, pointer items)
         {
         if (handle <= (i32)0 || handle >= (i32)64 || gW32Hwnds[handle] == (pointer)0)

@@ -69,6 +69,7 @@ so a synthetic test click and a native tap land in the same place.
 **Drawing** · [drawRect](#drawrect) · [setNeedsDisplay](#setneedsdisplay) · [setNeedsDisplayInRect](#setneedsdisplayinrect) · [renderAt](#renderat)
 **Surfaces** · [setOwnSurface](#setownsurface) · [paintsInOwnSurface](#setownsurface)
 **Focus** · [keyboardMovedWithin](#keyboardmovedwithin)
+**Tooltips** · [setToolTip](#settooltip--tooltip) · [toolTip](#settooltip--tooltip) · [toolTipRegions](#tooltipregions) · [toolTipsChanged](#tooltipschanged)
 
 ### kind
 
@@ -233,6 +234,59 @@ void setEnabled(bool e)
 
 Enablement, stored on the tree node. A disabled control draws greyed and
 consumes no clicks.
+
+### setToolTip / toolTip
+
+```c
+void setToolTip(u8* text)
+u8* toolTip(void)
+```
+
+Words shown when the pointer rests over the view, in the platform's own
+tooltip, after its usual delay. Null clears it. Set before the view is in a
+window, it is kept and shown once the view is added.
+
+A view with a native control (a button, a field) gets the control's own
+tooltip. A drawn view gets a tooltip region of the window's drawing surface,
+clipped to what is visible inside any scroll view it sits in.
+
+| Backend | Native control | Drawn view |
+|---|---|---|
+| macOS | the `NSView`'s `toolTip` | a tooltip rect of the view drawing it |
+| Windows | a tool of the window's tooltip control | a rectangle tool of the window |
+| Linux (GTK) | the widget's tooltip text | `query-tooltip` on the drawing area |
+| Web | (everything is drawn) | the canvas's `title` while the pointer is over it |
+| Android | `View.setTooltipText` | none |
+| iOS | none | none |
+
+```c
+UXButton* send = new UXButton();
+send.setTitle((u8*)"Send");
+send.setToolTip((u8*)"Send the message now");
+```
+
+### toolTipRegions
+
+```c
+void toolTipRegions(Array* out)
+```
+
+The tooltips this view shows, as `UXToolTipRegion`s (a rectangle in the
+view's own coordinates and its words) added to `out`. By default, one over the
+whole view when it has a tooltip. A view whose parts each say something (a
+bar's items) overrides it to add a region per part. The window collects them
+after each display pass, turns them into window coordinates and hands any
+change to the backend.
+
+### toolTipsChanged
+
+```c
+void toolTipsChanged(void)
+```
+
+Tells the window this view's regions changed (its parts moved, or their words
+changed), so it collects them again on its next display pass. `setToolTip`
+calls it.
 
 ### setAutoresizeMask
 

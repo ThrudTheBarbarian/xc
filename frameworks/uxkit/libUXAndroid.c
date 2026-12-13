@@ -2229,6 +2229,56 @@ void ux_and_acc_control(int handle, int node, int role, const char *label, const
     if (jh) (*env)->DeleteLocalRef(env, jh);
     check(env, "acc_control");
 }
+/* ── tooltips (UXViewDriver.toolTipsSync) ─────────────────────────────────────────────────────────────
+ * A node with a native view gets the view's own tooltip text (View.setTooltipText, shown on a mouse
+ * hover or a long press); replaced as a set each time the window's tooltips change.  Drawn views get
+ * none here: the drawing view is one View, with one tooltip. */
+static char gTipCtl[UXA_MAXW][UXA_MAXN];
+static void tip_set(JNIEnv *env, jobject v, const char *text) {
+    jclass vc = (*env)->FindClass(env, "android/view/View");
+    jstring js = text ? (*env)->NewStringUTF(env, text) : NULL;
+    (*env)->CallVoidMethod(env, v, (*env)->GetMethodID(env, vc, "setTooltipText", "(Ljava/lang/CharSequence;)V"), js);
+    if (js) (*env)->DeleteLocalRef(env, js);
+    (*env)->DeleteLocalRef(env, vc);
+    check(env, "tooltip");
+}
+void ux_and_tips_begin(int handle) {
+    if (handle <= 0 || handle >= UXA_MAXW) return;
+    JNIEnv *env = envNow();
+    for (int i = 0; i < UXA_MAXN; i++) {
+        if (gTipCtl[handle][i]) {
+            gTipCtl[handle][i] = 0;
+            if (gCtl[handle][i]) tip_set(env, gCtl[handle][i], NULL);
+        }
+    }
+}
+void ux_and_tip(int handle, int node, const char *text) {
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node] || !text || !*text) return;
+    tip_set(envNow(), gCtl[handle][node], text);
+    gTipCtl[handle][node] = 1;
+}
+/* For tests: a native view's own tooltip text, read back from the view ("" when none, -1 no view). */
+int ux_and_test_control_tip(int handle, int node, char *out, int cap) {
+    if (out && cap > 0) out[0] = 0;
+    if (handle <= 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node] || !out || cap <= 0) return -1;
+    JNIEnv *env = envNow();
+    jclass vc = (*env)->FindClass(env, "android/view/View");
+    jobject cs = (*env)->CallObjectMethod(env, gCtl[handle][node], (*env)->GetMethodID(env, vc, "getTooltipText", "()Ljava/lang/CharSequence;"));
+    int n = 0;
+    if (cs) {
+        jclass oC = (*env)->FindClass(env, "java/lang/Object");
+        jstring js = (jstring)(*env)->CallObjectMethod(env, cs, (*env)->GetMethodID(env, oC, "toString", "()Ljava/lang/String;"));
+        if (js) {
+            const char *c = (*env)->GetStringUTFChars(env, js, NULL);
+            if (c) { snprintf(out, (size_t)cap, "%s", c); n = (int)strlen(out); (*env)->ReleaseStringUTFChars(env, js, c); }
+            (*env)->DeleteLocalRef(env, js);
+        }
+        (*env)->DeleteLocalRef(env, oC);
+        (*env)->DeleteLocalRef(env, cs);
+    }
+    (*env)->DeleteLocalRef(env, vc);
+    return n;
+}
 void ux_and_acc_hide(int handle, int node) {
     if (handle < 0 || handle >= UXA_MAXW || node < 0 || node >= UXA_MAXN || !gCtl[handle][node]) return;
     JNIEnv *env = envNow();

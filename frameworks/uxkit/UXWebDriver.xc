@@ -398,6 +398,33 @@ class UXWebDriver : Object<UXViewDriver>
         ux_web_acc(handle, gWebWinX[handle], gWebWinY[handle], done);
         free((pointer)done);
         }
+    // Tooltips: everything here is drawn on the canvas, so every region goes to the page, which shows
+    // the words under the pointer as the canvas's title (the browser's own tooltip, after its delay).
+    void toolTipsSync(i32 handle, pointer regions)
+        {
+        Array* a = (Array*)regions;
+        u8* j = UXStr.dup((u8*)"[");
+        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+            {
+            UXToolTipRegion* r = (UXToolTipRegion*)a.get(i);
+            u8* e = UXStr.dup(i == (u32)0 ? (u8*)"{" : (u8*)",{");
+            e = UXWebDriver.jnum(e, (u8*)"\"x\":", r.x);
+            e = UXWebDriver.jnum(e, (u8*)",\"y\":", r.y);
+            e = UXWebDriver.jnum(e, (u8*)",\"w\":", r.w);
+            e = UXWebDriver.jnum(e, (u8*)",\"h\":", r.h);
+            e = UXWebDriver.jstr(e, (u8*)",\"t\":", r.text);
+            u8* closed = UXStr.append(e, (u8*)"}");
+            free((pointer)e);
+            u8* nj = UXStr.append(j, closed);
+            free((pointer)j);
+            free((pointer)closed);
+            j = nj;
+            }
+        u8* done = UXStr.append(j, (u8*)"]");
+        free((pointer)j);
+        ux_web_tips(handle, gWebWinX[handle], gWebWinY[handle], done);
+        free((pointer)done);
+        }
     void accAnnounce(i32 handle, u8* text)
         {
         ux_web_announce(text);

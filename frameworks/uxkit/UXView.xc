@@ -85,6 +85,32 @@ bool gNeedsDisplay;
 typedef void uxTrackMouse_t(pointer view, pointer press);
 uxTrackMouse_t* gUXTrackMouse;
 
+// A tooltip region: words shown when the pointer rests over a rectangle.  A view gives its own in its
+// own coordinates (toolTipRegions); the window turns them into window coordinates, clipped to what
+// is visible, before handing the list to the backend (UXViewDriver.toolTipsSync).  node is the view's
+// slot in its tree, so a backend can give a native control its own tooltip instead of a region.
+class UXToolTipRegion
+    {
+    i32 node;
+    i32 x;
+    i32 y;
+    i32 w;
+    i32 h;
+    u8* text; // not owned: the view keeps it
+    static UXToolTipRegion* make(i32 x, i32 y, i32 w, i32 h, u8* text)
+        {
+        UXToolTipRegion* r = new UXToolTipRegion();
+        r.node = (i32)-1;
+        r.x = x;
+        r.y = y;
+        r.w = w;
+        r.h = h;
+        r.text = text;
+        return r;
+        }
+    }
+bool gUXToolTipsUsed; // some view has asked for a tooltip: windows collect them after each display pass
+
 class UXView : UXResponder
     {
     weak : UXViewTree* owner; // the tree we live in (it holds us, so weak)
@@ -104,6 +130,7 @@ class UXView : UXResponder
     bool accLive;       // read out when it appears or its words change (UX_ROLE_ALERT is live too)
     u8* accSpoken;      // the words last read out for it, so a change is told once
     weak : UXView* accTitledBy; // the label that names it (UXView.setAccessibilityTitledBy), read as its label
+    u8* tip;            // its tooltip (setToolTip), 0 = none
     i8 wantEnabled;     // setEnabled before the view had a tree: -1 not set, else 0/1, applied on attach
     i8 wantHidden;      // ...setHidden likewise
 
@@ -119,6 +146,7 @@ class UXView : UXResponder
         ownSurface = false;
         wantEnabled = (i8)-1;
         wantHidden = (i8)-1;
+        tip = (u8*)0;
         }
 
     // Ask this view to paint in its OWN SURFACE: its subtree is drawn as a layer that starts empty
@@ -565,6 +593,45 @@ class UXView : UXResponder
             free((pointer)old);
             }
         return s != (u8*)0 ? UXStr.dup(s) : (u8*)0;
+        }
+
+    // ---- tooltips -----------------------------------------------------------------------------------
+    // Words shown when the pointer rests over the view, in the platform's own tooltip: a native control
+    // gets its own (NSView, a Win32 tooltip tool, GTK's tooltip-text, a web element's title, Android's
+    // tooltip text); a drawn view gets a tooltip region of the window's drawing surface, which the
+    // platform shows after its usual delay.  nil clears it.  Set before the view is in a tree, it is
+    // kept and shown once the view is attached.  iOS shows none.
+    void setToolTip(u8* text)
+        {
+        tip = UXView.accCopy(tip, text != (u8*)0 && text[0] != (u8)0 ? text : (u8*)0);
+        if (tip != (u8*)0)
+            {
+            gUXToolTipsUsed = true;
+            }
+        self.toolTipsChanged();
+        }
+    u8* toolTip(void)
+        {
+        return tip;
+        }
+    // The tooltips this view shows, in its own coordinates: one over the whole view by default, when it
+    // has one.  A view with parts that each say something (a bar's items) adds a region per part.
+    void toolTipRegions(Array* out)
+        {
+        if (tip != (u8*)0)
+            {
+            UXRect b = self.bounds();
+            out.add(UXToolTipRegion.make((i32)0, (i32)0, (i32)b.w, (i32)b.h, tip));
+            }
+        }
+    // A view whose regions changed (its tip, or its parts moved) says so here: the window collects
+    // them again on its next display pass.
+    void toolTipsChanged(void)
+        {
+        if (owner != (UXViewTree*)0)
+            {
+            self.setNeedsDisplay();
+            }
         }
 
     // Enabled unless set otherwise.  Before the view is in a tree the state is kept and applied when it

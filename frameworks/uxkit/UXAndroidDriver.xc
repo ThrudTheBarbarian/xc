@@ -128,6 +128,9 @@ void ux_and_window_invalidate(i32 handle);
 void ux_and_content_geometry(i32 handle, i32* w, i32* h);
 i32 ux_and_native_count(void);
 i32 ux_and_has_control(i32 handle, i32 node);
+void ux_and_tips_begin(i32 handle);
+void ux_and_tip(i32 handle, i32 node, u8* text);
+i32 ux_and_test_control_tip(i32 handle, i32 node, u8* out, i32 cap);
 void ux_and_acc_control(i32 handle, i32 node, i32 role, u8* label, u8* hint, u8* value);
 void ux_and_acc_begin(i32 handle);
 void ux_and_acc_hide(i32 handle, i32 node);
@@ -1152,6 +1155,16 @@ class UXAndroidDriver : Object<UXViewDriver>
     // Android windows have no chrome (action bars later)
     // Accessibility: a native widget's node takes its item; anything else is a virtual view of the
     // window's draw view.
+    void toolTipsSync(i32 handle, pointer regions)
+        {
+        Array* a = (Array*)regions;
+        ux_and_tips_begin(handle);
+        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
+            {
+            UXToolTipRegion* r = (UXToolTipRegion*)a.get(i);
+            ux_and_tip(handle, r.node, r.text); // a native view's own; a drawn region has no tooltip here
+            }
+        }
     void accSync(i32 handle, pointer items)
         {
         Array* a = (Array*)items;

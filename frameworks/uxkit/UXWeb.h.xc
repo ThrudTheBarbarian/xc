@@ -120,6 +120,9 @@ extern i32 ux_offscreen_end(u32* out);
 // (frames in the window, the window at ox, oy on the canvas), for the page's ARIA layer over the
 // canvas; and words for its live region.
 extern void ux_web_acc(i32 handle, i32 ox, i32 oy, u8* json);
+// The window's tooltip regions, [{x,y,w,h,t}] in its own coordinates (ox, oy its origin on the canvas):
+// the page sets the canvas's title to the words of the region under the pointer.
+extern void ux_web_tips(i32 handle, i32 ox, i32 oy, u8* json);
 extern void ux_web_announce(u8* text);
 // A popup button's list, for the page to show at the button: JSON {token, x, y, w, selected,
 // items: [title...]}.  A pick comes back through the ring as type 10 (a = token, b = item).

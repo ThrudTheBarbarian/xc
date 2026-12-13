@@ -2131,6 +2131,123 @@ int ux_gtk_has_control(int handle, int node)
     return gCtl[handle][node] != NULL;
     }
 
+/* ── tooltips (UXViewDriver.toolTipsSync) ────────────────────────────────────────────────────────────
+ * A window's tooltips, replaced as a set each time they change: a node with a native widget gets the
+ * widget's own tooltip text; any other region is answered by query-tooltip on the window's drawing area
+ * and on each native scroll view's drawing area (which paints a scrolled part of the tree over it).  The
+ * pointer is taken into the window's drawing area's space, where the regions are, and the tip area set
+ * to the region, so GTK asks again once the pointer leaves it. */
+typedef struct { int x, y, w, h; char* t; } GtkTipRec;
+static GtkTipRec* gTips[UXGTK_MAXW];
+static int gTipN[UXGTK_MAXW], gTipCap[UXGTK_MAXW];
+static char gTipCtl[UXGTK_MAXW][UXGTK_MAXN];
+/* The words of the region at (x, y) in the window's drawing area's space, and that region; NULL = none. */
+static const char* tip_at(int handle, double x, double y, GtkTipRec** rec)
+    {
+    for (int k = gTipN[handle] - 1; k >= 0; k--)
+        {
+        GtkTipRec* r = &gTips[handle][k];
+        if (x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h)
+            {
+            if (rec)
+                *rec = r;
+            return r->t;
+            }
+        }
+    return NULL;
+    }
+static gboolean on_query_tip(GtkWidget* w, int x, int y, gboolean kb, GtkTooltip* tip, gpointer ud)
+    {
+    int handle = GPOINTER_TO_INT(ud);
+    if (kb || handle <= 0 || handle >= UXGTK_MAXW || !gArea[handle])
+        return FALSE;
+    graphene_point_t sp = GRAPHENE_POINT_INIT((float)x, (float)y), lp = sp;
+    if (w != gArea[handle] && !gtk_widget_compute_point(w, gArea[handle], &sp, &lp))
+        return FALSE;
+    GtkTipRec* r = NULL;
+    const char* t = tip_at(handle, lp.x, lp.y, &r);
+    if (!t)
+        return FALSE;
+    gtk_tooltip_set_text(tip, t);
+    graphene_point_t a = GRAPHENE_POINT_INIT((float)r->x, (float)r->y), b = a;
+    if (w != gArea[handle])
+        gtk_widget_compute_point(gArea[handle], w, &a, &b);
+    GdkRectangle area = { (int)b.x, (int)b.y, r->w, r->h };
+    gtk_tooltip_set_tip_area(tip, &area);
+    return TRUE;
+    }
+static void tip_hook(int handle, GtkWidget* w)
+    {
+    if (!w || g_object_get_data(G_OBJECT(w), "ux-tip"))
+        return;
+    g_object_set_data(G_OBJECT(w), "ux-tip", GINT_TO_POINTER(1));
+    gtk_widget_set_has_tooltip(w, TRUE);
+    g_signal_connect(w, "query-tooltip", G_CALLBACK(on_query_tip), GINT_TO_POINTER(handle));
+    }
+void ux_gtk_tips_begin(int handle)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW)
+        return;
+    for (int k = 0; k < gTipN[handle]; k++)
+        free(gTips[handle][k].t);
+    gTipN[handle] = 0;
+    for (int i = 0; i < UXGTK_MAXN; i++)
+        {
+        if (gTipCtl[handle][i])
+            {
+            gTipCtl[handle][i] = 0;
+            if (gCtl[handle][i])
+                gtk_widget_set_tooltip_text(gCtl[handle][i], NULL);
+            }
+        if (gScroll[handle][i].area)
+            tip_hook(handle, gScroll[handle][i].area);
+        }
+    tip_hook(handle, gArea[handle]);
+    }
+void ux_gtk_tip(int handle, int node, int x, int y, int w, int h, const char* text)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || !text || !*text)
+        return;
+    if (node >= 0 && node < UXGTK_MAXN && gCtl[handle][node])
+        {
+        gtk_widget_set_tooltip_text(gCtl[handle][node], text);
+        gTipCtl[handle][node] = 1;
+        return;
+        }
+    if (gTipN[handle] == gTipCap[handle])
+        {
+        gTipCap[handle] = gTipCap[handle] ? gTipCap[handle] * 2 : 16;
+        gTips[handle] = realloc(gTips[handle], (size_t)gTipCap[handle] * sizeof(GtkTipRec));
+        }
+    gTips[handle][gTipN[handle]++] = (GtkTipRec){ x, y, w, h, strdup(text) };
+    }
+/* For tests: the regions now, one "x,y,w,h|words" per line; and what query-tooltip answers at (x, y). */
+const char* ux_gtk_test_tip_rects(int handle)
+    {
+    static char buf[8192];
+    buf[0] = 0;
+    for (int k = 0; handle > 0 && handle < UXGTK_MAXW && k < gTipN[handle]; k++)
+        {
+        GtkTipRec* r = &gTips[handle][k];
+        size_t n = strlen(buf);
+        snprintf(buf + n, sizeof buf - n, "%d,%d,%d,%d|%s\n", r->x, r->y, r->w, r->h, r->t);
+        }
+    return buf;
+    }
+const char* ux_gtk_test_tip_at(int handle, int x, int y)
+    {
+    const char* t = handle > 0 && handle < UXGTK_MAXW ? tip_at(handle, x, y, NULL) : NULL;
+    return t ? t : "";
+    }
+/* ...a native widget's own tooltip text, read back from the widget ("" when none). */
+const char* ux_gtk_test_control_tip(int handle, int node)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gCtl[handle][node])
+        return "";
+    const char* t = gtk_widget_get_tooltip_text(gCtl[handle][node]);
+    return t ? t : "";
+    }
+
 /* ── accessibility (UXView.setAccessibility*, UXWindow.syncAccessibility) ─────────────────────────
  * A native widget takes its item's label and description as accessible properties.  A drawn view or
  * a part of one is an invisible label (no pointer input) at its frame, made with the item's

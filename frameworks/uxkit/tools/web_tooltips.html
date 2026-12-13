@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<style>html,body{margin:0}</style>
+<canvas id="ux-canvas" width="400" height="300"></canvas>
+<script src="ux_web_page.js"></script>
+<script>
+  // run_web_tooltips.sh's page: the page's half of tooltips (ux_web_page.js).  A window's regions are
+  // handed over as UXWebDriver.toolTipsSync hands them (window coordinates and the window's origin on the
+  // canvas); real pointer moves over the canvas then set its title, the browser's own tooltip, to the
+  // words of the region under the pointer, and clear it off every region and once the regions go.
+  const cv = document.getElementById('ux-canvas');
+  const fails = [];
+  const move = (x, y) => {
+    const r = cv.getBoundingClientRect();
+    cv.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + x, clientY: r.top + y, bubbles: true }));
+  };
+  const expect = (x, y, want, what) => { move(x, y); if (cv.title !== want) fails.push(`${what}: '${cv.title}', not '${want}'`); };
+  uxPage.tips({ win: 1, ox: 20, oy: 10, tips: [{ x: 10, y: 60, w: 100, h: 40, t: 'A drawn view' }, { x: 160, y: 130, w: 120, h: 30, t: 'Straddling' }] });
+  expect(20 + 60, 10 + 80, 'A drawn view', 'over the drawn view (its window at 20,10 on the canvas)');
+  expect(20 + 200, 10 + 140, 'Straddling', 'over the other region');
+  expect(20 + 5, 10 + 5, '', 'off every region');
+  expect(20 + 60, 10 + 80, 'A drawn view', 'back over the first');
+  uxPage.tips({ win: 1, ox: 20, oy: 10, tips: [] });
+  expect(20 + 60, 10 + 80, '', 'the regions cleared');
+  document.title = fails.length === 0 ? 'PASS: tooltips on the page (Chrome)' : `FAIL: ${fails.join('; ')}`;
+</script>

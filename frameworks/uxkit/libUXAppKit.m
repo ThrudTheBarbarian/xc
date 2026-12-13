@@ -10304,6 +10304,82 @@ void ux_ak_status_title(int id, const char* t)
     if (s)
         [[s button] setTitle:ak_ns(t ? t : "")];
     }
+/* ---- tooltips (UXViewDriver.toolTipsSync) -------------------------------------------------------------
+ * A window's tooltips, replaced as a set each time they change: a node with a native control gets the
+ * control's own toolTip; any other region becomes a tooltip rect of the view that is on top at its
+ * centre (the drawing view, or a scroll view's document view that draws a scrolled part of the tree),
+ * shown by AppKit after its own delay.  addToolTipRect does not retain its owner, so the strings are
+ * kept here until the next set replaces them. */
+static NSMutableArray* g_tipStrs[UX_MAXW];  // the words of the current rects, kept alive
+static NSMutableArray* g_tipViews[UX_MAXW]; // the views given rects, to clear next time
+static char g_tipCtl[UX_MAXW][UX_MAXN];     // nodes whose control was given a toolTip
+static NSMutableArray* g_tipRec[UX_MAXW];   // for tests: "x,y,w,h|words" of each rect, in window coordinates
+void ux_ak_tips_begin(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW)
+        return;
+    for (NSView* v in g_tipViews[handle])
+        [v removeAllToolTips];
+    g_tipViews[handle] = [NSMutableArray array];
+    g_tipStrs[handle] = [NSMutableArray array];
+    g_tipRec[handle] = [NSMutableArray array];
+    for (int i = 0; i < UX_MAXN; i++)
+        {
+        if (g_tipCtl[handle][i])
+            {
+            g_tipCtl[handle][i] = 0;
+            if (g_ctl[handle][i])
+                [g_ctl[handle][i] setToolTip:nil];
+            }
+        }
+    }
+void ux_ak_tip(int handle, int node, int x, int y, int w, int h, const char* text)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !text || !*text)
+        return;
+    NSString* words = ak_ns(text);
+    if (node >= 0 && node < UX_MAXN && g_ctl[handle][node])
+        {
+        [g_ctl[handle][node] setToolTip:words];
+        g_tipCtl[handle][node] = 1;
+        return;
+        }
+    NSView* content = g_view[handle];
+    if (!content)
+        return;
+    BOOL flip = [content isFlipped];
+    CGFloat H = [content bounds].size.height;
+    NSRect r = NSMakeRect(x, flip ? y : H - y - h, w, h);
+    NSPoint mid = NSMakePoint(NSMidX(r), NSMidY(r));
+    NSView* on = [content superview] ? [content hitTest:[content convertPoint:mid toView:[content superview]]] : content;
+    if (!on || [on isKindOfClass:[NSControl class]] || ![on isDescendantOf:content])
+        on = content;
+    NSRect inOn = [on convertRect:r fromView:content];
+    [on addToolTipRect:inOn owner:words userData:NULL];
+    [g_tipStrs[handle] addObject:words];
+    if (![g_tipViews[handle] containsObject:on])
+        [g_tipViews[handle] addObject:on];
+    [g_tipRec[handle] addObject:[NSString stringWithFormat:@"%d,%d,%d,%d|%@", x, y, w, h, words]];
+    }
+/* For tests: the tooltip rects now, one "x,y,w,h|words" per line, into buf; the count. */
+int ux_ak_test_tip_rects(int handle, char* buf, int cap)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || cap <= 0)
+        return 0;
+    NSString* all = g_tipRec[handle] ? [g_tipRec[handle] componentsJoinedByString:@"\n"] : @"";
+    snprintf(buf, (size_t)cap, "%s", [all UTF8String]);
+    return (int)[g_tipRec[handle] count];
+    }
+/* For tests: a control's own toolTip, read back from the control ("" when none, 0 when no control). */
+int ux_ak_test_control_tip(int handle, int node, char* buf, int cap)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || !g_ctl[handle][node] || cap <= 0)
+        return 0;
+    NSString* t = [g_ctl[handle][node] toolTip];
+    snprintf(buf, (size_t)cap, "%s", t ? [t UTF8String] : "");
+    return 1;
+    }
+
 void ux_ak_status_tooltip(int id, const char* t)
     {
     NSStatusItem* s = ak_status(id);
