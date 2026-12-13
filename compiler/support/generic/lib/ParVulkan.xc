@@ -65,6 +65,13 @@ pointer malloc(u64 n);
 void free(pointer p);
 pointer calloc(u64 n, u64 size);
 pointer memcpy(pointer dst, pointer src, u64 n);
+#if OS_linux || OS_android
+// A deferred run lands its results by replacing a parked block's pages
+// (#1417): Vulkan needs the dynamic C library, which has these.
+pointer mmap(pointer addr, u64 len, i32 prot, i32 flags, i32 fd, i64 off);
+pointer mremap(pointer old, u64 oldLen, u64 newLen, i32 flags, pointer to);
+i32 munmap(pointer addr, u64 len);
+#endif
 pointer memset(pointer dst, i32 c, u64 n);
 u8* getenv(u8* name);
 
@@ -147,6 +154,29 @@ u32 gParVkKernels;
 u64 gParVkDpool[64];
 u64 gParVkDset[64];
 u64 gParVkCb[64];
+// Deferred runs' frames (#1322, #1417): a run the host does not wait for
+// keeps its command buffer, descriptor set, fence and a buffer per binding
+// (host-visible; on a discrete GPU a device copy beside it) until it is
+// drained, so the next run takes another frame. The GPU only ever sees these
+// driver-owned buffers: the program's arrays are copied in before the
+// submission and back at the drain, so parking them (no access) never
+// touches memory the driver maps. One frame more than ParDevice keeps runs
+// pending (PAR_DEFER_DEPTH), so a free one is found within the cap.
+// Command buffers and sets by [slot * frames + frame], buffers by
+// [frame * PAR_VK_FB + binding].
+#define PAR_VK_FRAMES 4
+#define PAR_VK_FB 49
+u64 gParVkFCb[256];
+u64 gParVkFSet[256];
+u64 gParVkFFence[PAR_VK_FRAMES];
+u32 gParVkFBusy[PAR_VK_FRAMES];
+u32 gParVkFNext;
+u64 gParVkFB[196];        // host-visible buffer
+u64 gParVkFM[196];        // its memory
+u8* gParVkFP[196];        // its mapping
+u64 gParVkFD[196];        // the device copy (discrete), else 0
+u64 gParVkFDM[196];       // its memory
+i64 gParVkFC[196];        // the size they hold
 
 // The buffers of the last runs, by binding slot, kept for the next: a block
 // run again (or another of the same shape) reuses them where they are big
@@ -1353,11 +1383,459 @@ class ParVulkan
         return false;
         }
 
+    // ── deferred runs' frames (#1322, #1417) ──
+
+    // Whether a deferred run holds a frame.
+    static bool framesBusy(void)
+        {
+        for (u32 f = (u32)0; f < (u32)PAR_VK_FRAMES; f = f + (u32)1)
+            if (gParVkFBusy[f] != (u32)0)
+                return true;
+        return false;
+        }
+
+    // The next frame, free: a frame still held means the pending runs are
+    // past the depth, and they end first. -1 when none can be had.
+    static i32 takeFrame(void)
+        {
+        u32 f = gParVkFNext;
+        gParVkFNext = (gParVkFNext + (u32)1) % (u32)PAR_VK_FRAMES;
+        if (gParVkFBusy[f] != (u32)0)
+            ParDevice.deferDrain();
+        return gParVkFBusy[f] != (u32)0 ? (i32)-1 : (i32)f;
+        }
+
+    // Frame buffer k (frame * PAR_VK_FB + binding) holding at least bytes,
+    // made or grown (its frame is free, so nothing uses it).
+    static bool frameBuffer(u32 k, i64 bytes)
+        {
+        if (gParVkFB[k] != (u64)0 && gParVkFC[k] >= bytes)
+            return true;
+        if (gParVkFB[k] != (u64)0) _destroyBuffer(_dev, gParVkFB[k], (pointer)0);
+        if (gParVkFM[k] != (u64)0) _freeMemory(_dev, gParVkFM[k], (pointer)0);
+        if (gParVkFD[k] != (u64)0) _destroyBuffer(_dev, gParVkFD[k], (pointer)0);
+        if (gParVkFDM[k] != (u64)0) _freeMemory(_dev, gParVkFDM[k], (pointer)0);
+        gParVkFB[k] = (u64)0;
+        gParVkFM[k] = (u64)0;
+        gParVkFP[k] = (u8*)0;
+        gParVkFD[k] = (u64)0;
+        gParVkFDM[k] = (u64)0;
+        gParVkFC[k] = (i64)0;
+        i64 want = bytes < (i64)256 ? (i64)256 : bytes;
+        u64 hb = (u64)0;
+        u64 hm = (u64)0;
+        u8* hp = (u8*)0;
+        if (!buffer(want, false, &hb, &hm, &hp))
+            return false;
+        gParVkFB[k] = hb;
+        gParVkFM[k] = hm;
+        gParVkFP[k] = hp;
+        if (_discrete)
+            {
+            u64 db = (u64)0;
+            u64 dm = (u64)0;
+            if (!buffer(want, true, &db, &dm, (u8**)0))
+                return false;
+            gParVkFD[k] = db;
+            gParVkFDM[k] = dm;
+            }
+        gParVkFC[k] = want;
+        return true;
+        }
+
+    // The descriptor pool of a kernel slot, made on first use: the run's own
+    // set and one per frame.
+    static bool slotPool(i32 slot, u32 nb)
+        {
+        if (gParVkDpool[slot] != (u64)0)
+            return true;
+        u8 ps[8];
+        _vk32(&ps[0], (u32)0, (u32)7);
+        _vk32(&ps[0], (u32)4, nb * (u32)(1 + PAR_VK_FRAMES));
+        u8 dpi[40];
+        memset((pointer)&dpi[0], (i32)0, (u64)40);
+        _vk32(&dpi[0], (u32)0, (u32)33);
+        _vk32(&dpi[0], (u32)20, (u32)(1 + PAR_VK_FRAMES));
+        _vk32(&dpi[0], (u32)24, (u32)1);
+        _vkp(&dpi[0], (u32)32, (pointer)&ps[0]);
+        return _createPool(_dev, (pointer)&dpi[0], (pointer)0, &gParVkDpool[slot]) == (i32)0;
+        }
+
+    // A full barrier: everything before it on the queue, in this command
+    // buffer or an earlier submission, before anything after it.
+    static void fullBarrier(pointer cb)
+        {
+        u8 mb[24];
+        memset((pointer)&mb[0], (i32)0, (u64)24);
+        _vk32(&mb[0], (u32)0, (u32)46);
+        _vk32(&mb[0], (u32)16, (u32)0x10000);            // MEMORY_WRITE
+        _vk32(&mb[0], (u32)20, (u32)0x18000);            // MEMORY_READ | MEMORY_WRITE
+        _barrier(cb, (u32)0x10000, (u32)0x10000, (u32)0, (u32)1, (pointer)&mb[0],
+                 (u32)0, (pointer)0, (u32)0, (pointer)0);
+        }
+
+    // Whether a written array can land atomically at the drain: it starts a
+    // block (the whole block lands, so what the run does not write, a view's
+    // neighbours in the same block, comes back as it was), and CUDA does not
+    // keep the block registered (its pages must stay put).
+    static bool landable(pointer h, i64 len)
+        {
+#if OS_linux || OS_android
+        if (ParDevice.simdBase(h) != h || Par.spanOf(h, (i64)1, true) < len)
+            return false;
+#if PAR_CUDA
+        if (ParCuda.registered(h))
+            return false;
+#endif
+        return true;
+#else
+        return false;
+#endif
+        }
+
+    // A parked block's result, landed at once: fresh pages holding it
+    // replace the block's own (mremap), so a thread that touches the block
+    // either faults first (and waits for the drain) or sees the whole
+    // result, never a part. A copy into the pages after unparking them
+    // would let another thread read them half written (a CPU block's lanes
+    // after a deferred run). False when it could not be done.
+    static bool land(pointer h, u8* src)
+        {
+#if OS_linux || OS_android
+        u64 span = (u64)Par.spanOf(h, (i64)1, true);
+        pointer t = mmap((pointer)0, span, (i32)3, (i32)$22, (i32)-1, (i64)0);   // READ|WRITE, PRIVATE|ANONYMOUS
+        if (t == (pointer)0 || (i64)t == (i64)-1)
+            return false;
+        memcpy(t, (pointer)src, span);
+        if (mremap(t, span, span, (i32)3, h) != h)              // MAYMOVE|FIXED
+            {
+            munmap(t, span);
+            return false;
+            }
+        return true;
+#else
+        return false;
+#endif
+        }
+
+    // The run in a frame of its own, deferred (#1417). True when it was
+    // submitted (deferred, or, when deferring was refused, waited for and
+    // ended here); false, with nothing submitted, when it cannot go this
+    // way, for the waiting run.
+    //   Each array binding is the frame's own buffer, the host's bytes
+    // copied in before the submission (those the kernel reads, and the whole
+    // block of one that will land whole). An array a pending run holds is
+    // read or rewritten only after the pending runs end: a run reading
+    // another's pending output from that run's frame buffer (chaining on the
+    // device) gave wrong results under a random stress test of deferral, so
+    // a chain of dependent blocks drains between them for now; independent
+    // blocks still run back to back. The command buffer starts with a full
+    // barrier, so it runs after every earlier submission; a discrete GPU
+    // copies up and back in it. Once submitted, the arrays it writes are
+    // parked; the drain lands each whole and unparks it (ParVulkanDeferred).
+    static bool runFrame(ParChunk* proto, ParLayout* l, u8* obj, i32 slot, u32 nb, i64 lo, i64 hi, i64 started)
+        {
+        if (nb > (u32)PAR_VK_FB || nb != (u32)1 + l.nbuf + l.nglob + (l.dz != (i64)0 ? (u32)1 : (u32)0))
+            return false;
+        i64 sizes[49];
+        i64 lens[49];   // an array's own length (sizes rounds it to words)
+        pointer host[49];
+        bool reads[49];
+        bool writes[49];
+        for (u32 i = (u32)0; i < nb; i = i + (u32)1)
+            {
+            host[i] = (pointer)0;
+            reads[i] = true;
+            writes[i] = false;
+            }
+        sizes[0] = l.size;
+        u32 b = (u32)1;
+        for (u32 i = (u32)0; i < l.nbuf + l.nglob; i = i + (u32)1)
+            {
+            bool isBuf = i < l.nbuf;
+            u32 g = isBuf ? (u32)0 : i - l.nbuf;
+            host[b] = isBuf ? *(pointer*)(obj + l.bufOff[i]) : l.globPtr[g];
+            sizes[b] = isBuf ? l.bufLen[i] : l.globLen[g];
+            lens[b] = sizes[b];
+            bool readOnly = isBuf ? l.bufIn[i] != (i64)0 : l.globIn[g] != (i64)0;
+            bool whole = isBuf ? l.bufOut[i] != (i64)0 : l.globOut[g] != (i64)0;
+            writes[b] = !readOnly;
+            reads[b] = !whole;
+            b = b + (u32)1;
+            }
+        if (l.dz != (i64)0)
+            {
+            sizes[nb - (u32)1] = (i64)4;
+            writes[nb - (u32)1] = true;
+            }
+        for (u32 i = (u32)0; i < nb; i = i + (u32)1)
+            sizes[i] = (sizes[i] + (i64)3) & (i64)-4;
+        // A written array that will land whole (landable): its frame buffer
+        // holds its whole block, copied in, so the block comes back whole.
+        bool whole[49];
+        i64 span[49];
+        for (u32 i = (u32)0; i < nb; i = i + (u32)1)
+            {
+            whole[i] = i >= (u32)1 && host[i] != (pointer)0 && writes[i] && landable(host[i], lens[i]);
+            span[i] = whole[i] ? Par.spanOf(host[i], (i64)1, true) : sizes[i];
+            if (span[i] < sizes[i])
+                span[i] = sizes[i];
+            }
+        // An array this run reads (or copies whole) that a pending run has
+        // parked: the pending runs end first, so its bytes are current.
+        for (u32 i = (u32)1; i < nb; i = i + (u32)1)
+            if (host[i] != (pointer)0 && (reads[i] || whole[i]) && ParDevice.deferHolds(host[i]))
+                {
+                ParDevice.deferDrain();
+                break;
+                }
+        i32 f = takeFrame();
+        if (f < (i32)0 || !slotPool(slot, nb))
+            return false;
+        u32 fb = (u32)f * (u32)PAR_VK_FB;
+        u64 bufs[49];
+        u64 devs[49];
+        u8* maps[49];
+        bool ok = true;
+        for (u32 i = (u32)0; i < nb && ok; i = i + (u32)1)
+            {
+            u32 k = fb + i;
+            ok = frameBuffer(k, span[i]);
+            bufs[i] = gParVkFB[k];
+            devs[i] = gParVkFD[k];
+            maps[i] = gParVkFP[k];
+            }
+        if (!ok)
+            return false;
+        // The bytes in: the object, the flag word clear, the arrays read.
+        memcpy((pointer)maps[0], (pointer)obj, (u64)l.size);
+        if (l.dz != (i64)0)
+            *(u32*)(pointer)maps[nb - (u32)1] = (u32)0;
+        for (u32 i = (u32)1; i < nb; i = i + (u32)1)
+            if (host[i] != (pointer)0 && whole[i])
+                memcpy((pointer)maps[i], host[i], (u64)span[i]);
+            else if (host[i] != (pointer)0 && reads[i])
+                memcpy((pointer)maps[i], host[i], (u64)lens[i]);
+        // The frame's descriptor set naming them.
+        u64* sp = &gParVkFSet[(u32)slot * (u32)PAR_VK_FRAMES + (u32)f];
+        if (*sp == (u64)0)
+            {
+            u64 dsl = gParVkSetLayout[slot];
+            u8 dsa[40];
+            memset((pointer)&dsa[0], (i32)0, (u64)40);
+            _vk32(&dsa[0], (u32)0, (u32)34);
+            _vk64(&dsa[0], (u32)16, gParVkDpool[slot]);
+            _vk32(&dsa[0], (u32)24, (u32)1);
+            _vkp(&dsa[0], (u32)32, (pointer)&dsl);
+            if (_allocateSets(_dev, (pointer)&dsa[0], sp) != (i32)0)
+                return false;
+            }
+        u64 set = *sp;
+        u8* info = (u8*)calloc((u64)nb, (u64)24);
+        u8* wds = (u8*)calloc((u64)nb, (u64)64);
+        for (u32 i = (u32)0; i < nb; i = i + (u32)1)
+            {
+            // The binding's own size, not the buffer's: a frame buffer may
+            // hold a whole block past the array (or a larger earlier run's).
+            _vk64(info + i * (u32)24, (u32)0, _discrete ? devs[i] : bufs[i]);
+            _vk64(info + i * (u32)24, (u32)8, (u64)0);
+            _vk64(info + i * (u32)24, (u32)16, (u64)sizes[i]);
+            u8* w = wds + i * (u32)64;
+            _vk32(w, (u32)0, (u32)35);
+            _vk64(w, (u32)16, set);
+            _vk32(w, (u32)24, i);
+            _vk32(w, (u32)32, (u32)1);
+            _vk32(w, (u32)36, (u32)7);
+            _vkp(w, (u32)48, (pointer)(info + i * (u32)24));
+            }
+        _updateSets(_dev, nb, (pointer)wds, (u32)0, (pointer)0);
+        free((pointer)info);
+        free((pointer)wds);
+        // Record: the barrier, the copies up (discrete), the dispatch, the
+        // copies back (discrete), and a barrier to the host's reads.
+        u64* cp = &gParVkFCb[(u32)slot * (u32)PAR_VK_FRAMES + (u32)f];
+        u8 cba[32];
+        memset((pointer)&cba[0], (i32)0, (u64)32);
+        _vk32(&cba[0], (u32)0, (u32)40);
+        _vk64(&cba[0], (u32)16, _cmdPool);
+        _vk32(&cba[0], (u32)24, (u32)0);
+        _vk32(&cba[0], (u32)28, (u32)1);
+        if (*cp == (u64)0)
+            ok = _allocateCommands(_dev, (pointer)&cba[0], cp) == (i32)0;
+        else if (_resetCmd != (vkResetCommandBuffer_t*)0)
+            ok = _resetCmd(*cp, (u32)0) == (i32)0;
+        pointer cb = (pointer)*cp;
+        u8 cbb[32];
+        memset((pointer)&cbb[0], (i32)0, (u64)32);
+        _vk32(&cbb[0], (u32)0, (u32)42);
+        _vk32(&cbb[0], (u32)16, (u32)1);            // ONE_TIME_SUBMIT
+        if (ok)
+            ok = _begin(cb, (pointer)&cbb[0]) == (i32)0;
+        if (!ok)
+            return false;
+        fullBarrier(cb);
+        u8 mb[24];
+        u8 cr[24];
+        memset((pointer)&mb[0], (i32)0, (u64)24);
+        _vk32(&mb[0], (u32)0, (u32)46);
+        if (_discrete)
+            {
+            for (u32 i = (u32)0; i < nb; i = i + (u32)1)
+                {
+                if (!(reads[i] || i == (u32)0 || (l.dz != (i64)0 && i == nb - (u32)1)))
+                    continue;
+                _vk64(&cr[0], (u32)0, (u64)0);
+                _vk64(&cr[0], (u32)8, (u64)0);
+                _vk64(&cr[0], (u32)16, (u64)sizes[i]);
+                _copy(cb, bufs[i], devs[i], (u32)1, (pointer)&cr[0]);
+                }
+            _vk32(&mb[0], (u32)16, (u32)0x1000);
+            _vk32(&mb[0], (u32)20, (u32)0x60);
+            _barrier(cb, (u32)0x1000, (u32)0x800, (u32)0, (u32)1, (pointer)&mb[0], (u32)0, (pointer)0, (u32)0, (pointer)0);
+            }
+        ParVulkan.record(cb, slot, &set, l, lo, hi, true);
+        if (_discrete)
+            {
+            _vk32(&mb[0], (u32)16, (u32)0x40);
+            _vk32(&mb[0], (u32)20, (u32)0x800);
+            _barrier(cb, (u32)0x800, (u32)0x1000, (u32)0, (u32)1, (pointer)&mb[0], (u32)0, (pointer)0, (u32)0, (pointer)0);
+            for (u32 i = (u32)0; i < nb; i = i + (u32)1)
+                {
+                if (!writes[i])
+                    continue;
+                _vk64(&cr[0], (u32)0, (u64)0);
+                _vk64(&cr[0], (u32)8, (u64)0);
+                _vk64(&cr[0], (u32)16, (u64)sizes[i]);
+                _copy(cb, devs[i], bufs[i], (u32)1, (pointer)&cr[0]);
+                }
+            _vk32(&mb[0], (u32)16, (u32)0x1000);
+            _vk32(&mb[0], (u32)20, (u32)0x2000);
+            _barrier(cb, (u32)0x1000, (u32)0x4000, (u32)0, (u32)1, (pointer)&mb[0], (u32)0, (pointer)0, (u32)0, (pointer)0);
+            }
+        else
+            {
+            _vk32(&mb[0], (u32)16, (u32)0x40);
+            _vk32(&mb[0], (u32)20, (u32)0x2000);
+            _barrier(cb, (u32)0x800, (u32)0x4000, (u32)0, (u32)1, (pointer)&mb[0], (u32)0, (pointer)0, (u32)0, (pointer)0);
+            }
+        if (_end(cb) != (i32)0)
+            return false;
+        // The frame's fence, and the submission.
+        u8 fci[24];
+        memset((pointer)&fci[0], (i32)0, (u64)24);
+        _vk32(&fci[0], (u32)0, (u32)8);
+        u64 fence = gParVkFFence[f];
+        if (fence == (u64)0)
+            {
+            if (_createFence(_dev, (pointer)&fci[0], (pointer)0, &fence) != (i32)0)
+                return false;
+            gParVkFFence[f] = fence;
+            }
+        else if (_resetFences != (vkResetFences_t*)0 && _resetFences(_dev, (u32)1, &fence) != (i32)0)
+            return false;
+        u8 si[72];
+        memset((pointer)&si[0], (i32)0, (u64)72);
+        _vk32(&si[0], (u32)0, (u32)4);
+        _vk32(&si[0], (u32)40, (u32)1);
+        _vkp(&si[0], (u32)48, (pointer)&cb);
+        if (!submitted(_submit(_queue, (u32)1, (pointer)&si[0], fence)))
+            return false;
+        // Pending: the frame is the run's until the drain, which lands what
+        // it wrote.
+        gParVkFBusy[f] = (u32)1;
+        ParVulkanDeferred* e = new ParVulkanDeferred();
+        e.frame = f;
+        e.flag = l.dz != (i64)0 ? (u32*)(pointer)maps[nb - (u32)1] : (u32*)0;
+        e.l = l;
+        e.proto = proto;
+        e.slot = slot;
+        e.submitted = ParDevice.nowUs();
+        pointer parked[48];
+        u32 np = (u32)0;
+        for (u32 i = (u32)1; i < nb; i = i + (u32)1)
+            {
+            if (!writes[i] || host[i] == (pointer)0)
+                continue;
+            e.addOut(host[i], maps[i], lens[i]);
+            if (np < (u32)48)
+                {
+                parked[np] = host[i];
+                np = np + (u32)1;
+                }
+            }
+        // Parked, or (a block that cannot be, one that cannot land at
+        // once, auto measuring) waited for now.
+        bool canPark = np < (u32)48;
+        for (u32 i = (u32)1; i < nb && canPark; i = i + (u32)1)
+            canPark = !writes[i] || host[i] == (pointer)0 || whole[i];
+        // A block about to be parked is not kept imported in place by the
+        // waiting runs (or the tile workers): a driver that lists every
+        // buffer it has in each submission (RADV) refuses one whose pages
+        // have no access (CS rejected, EFAULT), even when nothing binds it.
+        // A later waiting run drains first and imports it again.
+        if (canPark && _hostImport)
+            for (u32 i = (u32)0; i < np; i = i + (u32)1)
+                parVulkanFreed(parked[i]);
+        e.parked = canPark && ParDevice.deferBegin(proto, &parked[0], np);
+        if (e.parked)
+            {
+            ParDevice.deferAdd(e);
+            if (ParDevice.reporting())
+                Log.info("par: %s: submitted, not waited for (#1322)", proto.parName());
+            }
+        else
+            e.finish();
+        return true;
+        }
+
+    // A deferred run's end (ParVulkanDeferred.finish): its fence is waited
+    // for, each array it wrote unparked and copied back from the buffer it
+    // was left in, the frame let go, and the divide-by-zero flag word read
+    // (a divide stops the program naming the block). The GPU time is the
+    // submission to the end of the wait, an upper bound (auto does not let a
+    // block it is still measuring defer).
+    static void finishFrame(ParVulkanDeferred* e)
+        {
+        u64 fence = gParVkFFence[e.frame];
+        bool ok = fenceResult(_wait(_dev, (u32)1, &fence, (u32)1, (u64)0xFFFFFFFFFFFFFFFF)) == (i32)0;
+        i64 us = ParDevice.nowUs() - e.submitted;
+        if (ok)
+            for (u32 i = (u32)0; i < e.nout; i = i + (u32)1)
+                {
+                // Parked: landed whole, then unparked; never parked (waited
+                // for at once): copied.
+                if (!e.parked || !land(e.outHost[i], e.outMap[i]))
+                    {
+                    _xtc_simd_unpark(e.outHost[i]);
+                    memcpy(e.outHost[i], (pointer)e.outMap[i], (u64)e.outLen[i]);
+                    }
+                _xtc_simd_unpark(e.outHost[i]);
+                ParDevice.wrote(e.outHost[i]);
+                }
+        else
+            for (u32 i = (u32)0; i < e.nout; i = i + (u32)1)
+                _xtc_simd_unpark(e.outHost[i]);
+        gParVkFBusy[e.frame] = (u32)0;
+        // A lost device: the run's results never come back, and the program
+        // went on when it was submitted (it may have changed the arrays the
+        // run read since), so the run cannot be done again on the CPU as a
+        // waiting run's is. Its arrays' contents are unknown: the program
+        // stops, as when a GPU writing an array in place is lost.
+        if (!ok)
+            {
+            Log.error("par: the GPU %s was lost before a run writing an array (%s) ended; the array's contents are unknown, so the program stops",
+                      _identity.cString(), e.proto.parName());
+            _xt_exit((i32)1);
+            return;
+            }
+        if (e.flag != (u32*)0 && *e.flag != (u32)0)
+            ParDevice.divZero(e.l, *e.flag);
+        devPerRan(e.slot, e.l, us);
+        ParDevice.ranOnGpu(e.proto, e.l, us, us);
+        }
+
     static bool run(ParChunk* proto, u8* src, i64 lo, i64 hi)
         {
-        // It reads and writes the hosts itself: a pending deferred run
-        // (#1322) ends, and reports, first.
-        ParDevice.deferDrain();
         u8* whole = src;
         src = spirvOf(src);
         if (src == (u8*)0)
@@ -1418,6 +1896,19 @@ class ParVulkan
                 }
             }
 #endif
+
+        // Deferred completion (#1322, #1417): a run with nothing to fold on
+        // the host (no reduction, no array reduction) runs in a frame of its
+        // own and returns once submitted. Any other run reads and writes the
+        // hosts itself, so the pending runs end, and report, first.
+        // Linux, where a parked block's result can land at once (mremap),
+        // and where it is tested; Android (which has mremap too) and Windows
+        // wait, as before.
+#if OS_linux && !OS_android
+        if (l.nred == (u32)0 && l.narr == (u32)0 && ParDevice.deferOn() && runFrame(proto, l, obj, slot, nb, lo, hi, started))
+            return true;
+#endif
+        ParDevice.deferDrain();
 
         // The buffers, in binding order, filled from the host.
         u64 bufs[49];
@@ -1615,11 +2106,12 @@ class ParVulkan
             {
             u8 ps[8];
             _vk32(&ps[0], (u32)0, (u32)7);
-            _vk32(&ps[0], (u32)4, nb);
+            // The run's own set and one per deferred frame (#1417).
+            _vk32(&ps[0], (u32)4, nb * (u32)(1 + PAR_VK_FRAMES));
             u8 dpi[40];
             memset((pointer)&dpi[0], (i32)0, (u64)40);
             _vk32(&dpi[0], (u32)0, (u32)33);
-            _vk32(&dpi[0], (u32)20, (u32)1);
+            _vk32(&dpi[0], (u32)20, (u32)(1 + PAR_VK_FRAMES));
             _vk32(&dpi[0], (u32)24, (u32)1);
             _vkp(&dpi[0], (u32)32, (pointer)&ps[0]);
             if (gParVkDpool[slot] == (u64)0)
@@ -2787,6 +3279,38 @@ class ParVulkanWorker : ParWorker
 
 // The once hook an imported block's header carries (ParDevice.onFree),
 // called before the block's pages are freed: no import of them may be left.
+// A deferred Vulkan run (#1417): what it wrote and where it was left, for
+// ParVulkan.finishFrame at the drain.
+class ParVulkanDeferred : ParDeferred
+    {
+    i32 frame;
+    u32* flag;
+    ParLayout* l;
+    ParChunk* proto;
+    i32 slot;
+    i64 submitted;
+    pointer outHost[48];
+    u8* outMap[48];
+    i64 outLen[48];
+    u32 nout;
+    bool parked;     // its written arrays parked (else waited for at once)
+
+    void addOut(pointer h, u8* m, i64 len)
+        {
+        if (nout >= (u32)48)
+            return;
+        outHost[nout] = h;
+        outMap[nout] = m;
+        outLen[nout] = len;
+        nout = nout + (u32)1;
+        }
+
+    void finish(void)
+        {
+        ParVulkan.finishFrame(self);
+        }
+    }
+
 void parVulkanFreed(pointer payload)
     {
     ParVulkan.freed(payload);

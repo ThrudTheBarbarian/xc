@@ -96,7 +96,27 @@ done
 [ $abad -eq 0 ] || { echo "FAIL defer: alias.xc differs from the CPU in $abad of 8 GPU runs"; fail=1; }
 timeout 900 "$XC" -q -O2 -H . -o "$W/z" tests/par/defer/divzero.xc > "$W/zb" 2>&1 \
     || { echo "FAIL defer: divzero.xc does not build"; head -3 "$W/zb"; exit 1; }
-for api in "" ${ncd:+cuda}; do
+# Vulkan, where there is a device: the same answers, and runs not waited
+# for (#1417: each pending run in a frame of driver-owned buffers, so any
+# Vulkan device defers: discrete, integrated, the Pi 5's V3D).
+nvd=
+if [ "$PLAT" = linux ]; then
+    XC_PAR=gpu XC_PAR_GPU=vulkan XC_PAR_REPORT=1 timeout 600 "$W/d" > "$W/vk.all" 2>&1; vrc=$?
+    if grep -q 'par: Vulkan device is' "$W/vk.all"; then
+        grep -v '^par: ' "$W/vk.all" > "$W/vk"
+        [ $vrc -eq 0 ] || { echo "FAIL defer: the Vulkan run exited $vrc"; fail=1; }
+        cmp -s "$W/vk" tests/fixtures/par_defer.expected.out \
+            || { echo "FAIL defer: wrong answers under Vulkan"; diff tests/fixtures/par_defer.expected.out "$W/vk" | head -8; fail=1; }
+        nvd=$(grep -c 'not waited for' "$W/vk.all")
+        [ "$nvd" -gt 0 ] || { echo "FAIL defer: no run was submitted without waiting on Vulkan"; fail=1; }
+        nd=$((nd + nvd))
+        XC_PAR=gpu XC_PAR_GPU=vulkan XC_PAR_DEFER=0 XC_PAR_REPORT=1 timeout 600 "$W/d" > "$W/vkoff.all" 2>&1
+        grep -v '^par: ' "$W/vkoff.all" > "$W/vkoff"
+        cmp -s "$W/vkoff" tests/fixtures/par_defer.expected.out || { echo "FAIL defer: wrong answers under Vulkan with XC_PAR_DEFER=0"; fail=1; }
+        grep -q 'not waited for' "$W/vkoff.all" && { echo "FAIL defer: XC_PAR_DEFER=0 still deferred on Vulkan"; fail=1; }
+    fi
+fi
+for api in "" ${ncd:+cuda} ${nvd:+vulkan}; do
     XC_PAR=gpu XC_PAR_GPU=$api timeout 600 "$W/z" > "$W/z.out" 2> "$W/z.err"; zrc=$?
     [ $zrc -eq 70 ] || { echo "FAIL defer: a GPU divide by zero exited $zrc, not 70 ${api:+($api)}"; fail=1; }
     grep -q 'divzero.xc:18' "$W/z.err" || { echo "FAIL defer: the divide-by-zero message does not name the block's line ${api:+($api)}"; head -3 "$W/z.err"; fail=1; }

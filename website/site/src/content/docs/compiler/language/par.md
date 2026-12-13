@@ -934,6 +934,13 @@ program's end. Until then the arrays can't be touched, and the first touch
 waits for the GPU. Nothing in the program's code changes, and its results are
 the same.
 
+With Vulkan on Linux (any GPU: discrete, integrated, or the Pi 5's), a
+block that reduces nothing into a value returns once it is
+submitted, too. Its arrays go to buffers of the GPU's own, and the ones it
+writes come back when the program next waits. Blocks that do not depend on
+one another run back to back; a block that reads what a pending block wrote
+waits for that block first.
+
 A run-time error in a GPU block (an integer divided by zero) is reported when
 the program next waits for the GPU, which may be after some of the program's
 own output has been printed. The message still names the block's line, and the

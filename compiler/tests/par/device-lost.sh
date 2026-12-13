@@ -137,7 +137,7 @@ run() {
             echo "FAIL device-lost $name: the loss was reported $said times"; fail=1; return
         fi
     else
-        if [ $rc = 0 ] || ! grep -q 'writing an array in place' "$W/$name.out"; then
+        if [ $rc = 0 ] || ! grep -qE 'writing an array in place|lost before a run writing an array' "$W/$name.out"; then
             echo "FAIL device-lost $name: did not stop (rc $rc): $(head -c 300 "$W/$name.out")"; fail=1; return
         fi
     fi
@@ -155,10 +155,15 @@ run single ok lost XC_PAR=gpu XC_PAR_VULKAN_LOSE=1
 # tiles run again.
 if grep -q 'sharing simd: blocks in place' "$W/probe"; then
     run writes stop writes XC_PAR_WORKERS=vulkan,cpu XC_PAR_VULKAN_LOSE=2
-    run writes-single stop writes XC_PAR=gpu XC_PAR_VULKAN_LOSE=1
+    run writes-single stop writes XC_PAR=gpu XC_PAR_DEFER=0 XC_PAR_VULKAN_LOSE=1
 else
     run writes ok writes XC_PAR_WORKERS=vulkan,cpu XC_PAR_VULKAN_LOSE=2
-    run writes-single ok writes XC_PAR=gpu XC_PAR_VULKAN_LOSE=1
+    run writes-single ok writes XC_PAR=gpu XC_PAR_DEFER=0 XC_PAR_VULKAN_LOSE=1
+fi
+# Deferred (#1417, Linux): the run returned when it was submitted, so a loss
+# found at the drain cannot be redone on the CPU; the program stops on any GPU.
+if [ "$(uname -s)" = Linux ]; then
+    run writes-deferred stop writes XC_PAR=gpu XC_PAR_VULKAN_LOSE=1
 fi
 [ $fail = 0 ] && echo "device-lost: ok"
 exit $fail
