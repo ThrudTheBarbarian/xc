@@ -32,6 +32,7 @@ class X86Link
     bool _glibc;
     Map* _glibcMap; // symbol -> glibc library, from glibc-imports.map
     Map* _soDefs;   // symbol -> SONAME, from the .so inputs
+    Map* _large;    // names of this unit's commons over 2 GB: defined, laid in the tail (#646)
     Array* _xtNeeds; // the runtime hand-offs (`__xt_…`) the .so inputs import
     bool _glibcShared; // a glibc LIBRARY: its __xt_ imports come from the program
     Map* _redirect;    // undefined name -> name, for the object files (setCAlloc)
@@ -241,6 +242,10 @@ class X86Link
         // has no separate stage to allocate them (bug 36 cross-object). Foreign
         // `.o` commons are resolved by the merge below.
         a.demoteCommonsToLocalData();
+        // This unit's commons over 2 GB: defined, laid in the writer's tail (#646).
+        _large = new Map();
+        for (u32 k = (u32)0; k < a.largeCommons().count(); k = k + (u32)1)
+            _large.set((Hashable*)((Array*)a.largeCommons().get(k)).get((u32)0), (Object*)Number.withU32((u32)1));
         Array* pub = new Array();
         // Under -dynamic nothing is exported: the runtime's own memset/random/
         // sqrt must not interpose on a C library's calls.
@@ -251,6 +256,7 @@ class X86Link
             if (!_glibc || a.symbols().get((Hashable*)alsoExport.get(k)) != (Object*)0)
                 pub.add(alsoExport.get(k));
         Elf64* e = new Elf64();
+        e.setLargeTail(a.largeCommons());
         if (objs.count() == (u32)0 && ars.count() == (u32)0)
             {
             if (_glibc)
@@ -430,6 +436,8 @@ class X86Link
                 continue;
             if (syms.get((Hashable*)f.symbol()) != (Object*)0)
                 continue;
+            if (_large != (Map*)0 && _large.get((Hashable*)f.symbol()) != (Object*)0)
+                continue;   // a common over 2 GB, laid in the tail (#646)
             if (_soDefs.get((Hashable*)f.symbol()) != (Object*)0)
                 continue;
             Object* lib = _glibcMap.get((Hashable*)f.symbol());
