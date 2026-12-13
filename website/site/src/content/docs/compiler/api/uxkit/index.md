@@ -86,6 +86,7 @@ a platform. The platforms are grouped by realm:
 - [`UXDocView`](/compiler/api/uxkit/uxdocview/)
 - [`UXFont`](/compiler/api/uxkit/uxfont/)
 - [`UXMarkdown`](/compiler/api/uxkit/uxmarkdown/)
+- [`UXPartBundle`](/compiler/api/uxkit/uxpartbundle/)
 - [`UXPartKind`](/compiler/api/uxkit/uxpartkind/)
 - [`UXPartPort`](/compiler/api/uxkit/uxpartport/)
 - [`UXScore`](/compiler/api/uxkit/uxscore/)
