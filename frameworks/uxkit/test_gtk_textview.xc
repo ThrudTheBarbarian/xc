@@ -8,8 +8,23 @@
 #import "UXView.xc"
 #import "UXTextView.xc"
 #import "UXGeometry.xc"
+#import "format_checks.xc"
 
 extern void ux_gtk_test_textview_type(i32 handle, i32 node, u8* text);
+extern i32 ux_gtk_test_textview_look(i32 handle, i32 node, i32 b, i32* v, u8* fam, i32 cap);
+// the full rich-text set, looked at in the GtkTextView (a size it has none of its own for is the view's)
+class GtkProbe : FormatProbe
+    {
+    i32 handle;
+    i32 look(UXTextView* tv, i32 b, i32* v, u8* fam, i32 cap)
+        {
+        return ux_gtk_test_textview_look(handle, (i32)tv.index, b, v, fam, cap);
+        }
+    void type(UXTextView* tv, u8* text)
+        {
+        ux_gtk_test_textview_type(handle, (i32)tv.index, text);
+        }
+    }
 extern i32 ux_gtk_test_textview_placeholder(i32 handle, i32 node, u8* out, i32 cap);
 extern i32 ux_gtk_test_textview_key(i32 handle, i32 node, i32 key, i32 shift);
 extern i32 ux_gtk_test_textview_para(i32 handle, i32 node, i32 b, i32* left, i32* indent, i32* strike, i32* under);
@@ -268,6 +283,11 @@ void main(void)
     ux_gtk_test_textview_key(win.handle, (i32)tv.index, (i32)117, (i32)0);
     UXTextStyle* ks = UXTextStyle.at(tv.attributedText(), (i32)3);
     ck(ks.italic && ks.underline, "...Control-I and Control-U");
+
+    // ---- the full set: headings, fonts, sizes, colours, highlights, alignment, indents ----
+    GtkProbe* probe = new GtkProbe();
+    probe.handle = win.handle;
+    gFails = gFails + FormatChecks.run(content, tv, probe, (i32)270);
 
     if (gFails == (i32)0)
         {

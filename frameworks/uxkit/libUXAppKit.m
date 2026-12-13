@@ -8154,13 +8154,54 @@ static int ak_u8_of(NSString* s, NSUInteger i)
 // item.  UXKit's own record (UXStyleFlags) keeps these with bold, italic, underline and monospace.
 #define UX_TV_STRIKE 64
 #define UX_TV_LIST 2048
-#define UX_TV_OWN_FLAGS (15 | UX_TV_STRIKE | (7 << 8) | UX_TV_LIST)
-#define UX_TV_QUOTE_INDENT 24 // points per quote level
+// And the heading level in bits 12-13, the indent steps in bits 14-16 and the font index in bits 17-22
+// (ux_ak_text_font_name gives each index its family); a run's size word is the point size in bits 0-7
+// and the highlight (0xRRGGBB, 0 none, 1 black) above them.
+#define UX_TV_NEW_BITS ((3 << 12) | (7 << 14) | (63 << 17))
+#define UX_TV_OWN_FLAGS (15 | UX_TV_STRIKE | (7 << 8) | UX_TV_LIST | UX_TV_NEW_BITS)
+#define UX_TV_QUOTE_INDENT 24 // points per quote level, and per indent step
 #define UX_TV_LIST_HANG 18    // a list item's later lines, past its marker
-static NSDictionary* ak_tv_attrs(int flags, int colour, int size, const ak_tv_look* lk)
+static NSString* g_tv_font[64];
+void ux_ak_text_font_name(int index, const char* name)
     {
+    if (index > 0 && index < 64 && name)
+        g_tv_font[index] = [NSString stringWithUTF8String:name];
+    }
+// The families installed, newline-separated into buf; the count.
+int ux_ak_text_font_families(char* buf, int cap)
+    {
+    if (!buf || cap <= 0)
+        return 0;
+    NSArray* fams = [[[NSFontManager sharedFontManager] availableFontFamilies] sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)];
+    int at = 0, n = 0;
+    for (NSString* f in fams)
+        {
+        if ([f hasPrefix:@"."])
+            continue; // the system's private faces
+        const char* u = [f UTF8String];
+        int l = (int)strlen(u);
+        if (at + l + 2 > cap)
+            break;
+        memcpy(buf + at, u, (size_t)l);
+        at += l;
+        buf[at++] = '\n';
+        n++;
+        }
+    buf[at] = 0;
+    return n;
+    }
+static NSDictionary* ak_tv_attrs(int flags, int colour, int sizeWord, const ak_tv_look* lk)
+    {
+    int size = sizeWord & 255, hi = (sizeWord >> 8) & 0xFFFFFF;
     CGFloat pt = size > 0 ? (CGFloat)size : (lk->size > 0 ? (CGFloat)lk->size : UX_TV_FONT);
     NSFont* f = ((flags & 8) || lk->mono) ? [NSFont monospacedSystemFontOfSize:pt weight:NSFontWeightRegular] : [NSFont systemFontOfSize:pt];
+    int fi = (flags >> 17) & 63;
+    if (fi > 0 && g_tv_font[fi] && !((flags & 8) || lk->mono))
+        {
+        NSFont* ff = [[NSFontManager sharedFontManager] fontWithFamily:g_tv_font[fi] traits:0 weight:5 size:pt];
+        if (ff)
+            f = ff;
+        }
     NSFontManager* fm = [NSFontManager sharedFontManager];
     if (flags & 1)
         f = [fm convertFont:f toHaveTrait:NSBoldFontMask];
@@ -8176,12 +8217,14 @@ static NSDictionary* ak_tv_attrs(int flags, int colour, int size, const ak_tv_lo
     if (flags & UX_TV_STRIKE)
         d[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
     d[NSForegroundColorAttributeName] = colour ? ak_rgb(colour) : (lk->ink ? ak_rgb(lk->ink) : [NSColor textColor]);
+    if (hi)
+        d[NSBackgroundColorAttributeName] = ak_rgb(hi == 1 ? 0 : hi);
     NSMutableParagraphStyle* ps = [[NSMutableParagraphStyle alloc] init];
     int al = (flags >> 4) & 3;
     [ps setAlignment:(al == 1 ? NSTextAlignmentRight : al == 2 ? NSTextAlignmentCenter
                                                      : al == 3 ? NSTextAlignmentJustified : NSTextAlignmentLeft)];
     // a quote level is an indent; a list item's later lines hang past its marker
-    CGFloat in = (CGFloat)(((flags >> 8) & 7) * UX_TV_QUOTE_INDENT);
+    CGFloat in = (CGFloat)((((flags >> 8) & 7) + ((flags >> 14) & 7)) * UX_TV_QUOTE_INDENT);
     [ps setFirstLineHeadIndent:in];
     [ps setHeadIndent:in + ((flags & UX_TV_LIST) ? UX_TV_LIST_HANG : 0)];
     d[NSParagraphStyleAttributeName] = ps;
@@ -8456,6 +8499,13 @@ int ux_ak_textview_read(int handle, int node, char* buf, int cap, int* runs, int
                           if (c && ![at[NSForegroundColorAttributeName] isEqual:[NSColor textColor]])
                               col = 0x01000000 | ((int)([c redComponent] * 255 + 0.5) << 16) |
                                     ((int)([c greenComponent] * 255 + 0.5) << 8) | (int)([c blueComponent] * 255 + 0.5);
+                          NSColor* hc = [at[NSBackgroundColorAttributeName] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+                          if (hc)
+                              {
+                              int hv = ((int)([hc redComponent] * 255 + 0.5) << 16) | ((int)([hc greenComponent] * 255 + 0.5) << 8) |
+                                       (int)([hc blueComponent] * 255 + 0.5);
+                              sz |= (hv ? hv : 1) << 8;
+                              }
                           int b0 = ak_u8_of(s, rr.location), b1 = ak_u8_of(s, rr.location + rr.length);
                           runs[k * UX_TV_RUN] = b0;
                           runs[k * UX_TV_RUN + 1] = b1 - b0;
@@ -8899,6 +8949,36 @@ int ux_ak_test_textview_para(int handle, int node, int b, int* first, int* head,
     *strike = st && [st integerValue] != 0;
     NSNumber* ul = at[NSUnderlineStyleAttributeName];
     *under = ul && [ul integerValue] != 0;
+    return 1;
+    }
+/* For tests: how byte b shows -- v[0] the point size, v[1] 1 if bold, v[2] the highlight (0x01RRGGBB, 0
+ * none), v[3] the first line's indent, v[4] the alignment (UX_ALIGN_*) -- and its font's family. */
+int ux_ak_test_textview_look(int handle, int node, int b, int* v, char* fam, int cap)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv || cap <= 0)
+        return 0;
+    NSString* s = [[tv textStorage] string];
+    NSData* u8 = [s dataUsingEncoding:NSUTF8StringEncoding];
+    if (b < 0 || b >= (int)[u8 length])
+        return 0;
+    const unsigned char* ub = (const unsigned char*)[u8 bytes];
+    while (b > 0 && (ub[b] & 0xC0) == 0x80)
+        b--;
+    NSString* pre = [[NSString alloc] initWithBytes:[u8 bytes] length:(NSUInteger)b encoding:NSUTF8StringEncoding];
+    NSDictionary* at = [[tv textStorage] attributesAtIndex:[pre length] effectiveRange:NULL];
+    NSFont* f = at[NSFontAttributeName];
+    v[0] = f ? (int)([f pointSize] + 0.5) : 0;
+    v[1] = f && ([[NSFontManager sharedFontManager] traitsOfFont:f] & NSBoldFontMask) ? 1 : 0;
+    NSColor* hc = [at[NSBackgroundColorAttributeName] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+    v[2] = hc ? 0x1000000 | ((int)([hc redComponent] * 255 + 0.5) << 16) | ((int)([hc greenComponent] * 255 + 0.5) << 8) |
+                    (int)([hc blueComponent] * 255 + 0.5)
+              : 0;
+    NSParagraphStyle* ps = at[NSParagraphStyleAttributeName];
+    v[3] = ps ? (int)[ps firstLineHeadIndent] : 0;
+    NSTextAlignment a = ps ? [ps alignment] : NSTextAlignmentLeft;
+    v[4] = a == NSTextAlignmentRight ? 1 : a == NSTextAlignmentCenter ? 2 : a == NSTextAlignmentJustified ? 3 : 0;
+    snprintf(fam, (size_t)cap, "%s", f ? [[f familyName] UTF8String] : "");
     return 1;
     }
 /* For tests: the whole of window `handle` -- title bar, toolbar and content -- into a PPM. */

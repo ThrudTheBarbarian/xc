@@ -4328,7 +4328,7 @@ static ux_tv_edge_fn gTvEdge;
 void ux_and_textview_set_edge_hook(void *fn) { gTvEdge = (ux_tv_edge_fn)fn; }
 static jclass gTextEditCls;
 static jmethodID gTvInit, gTvSetAll, gTvReplace, gTvBytes, gTvRuns, gTvSel, gTvSetSel, gTvTyping, gTvType, gTvFocus;
-static jmethodID gTvReadOnly, gTvHeight, gTvEditable, gTvKey, gTvPara;
+static jmethodID gTvReadOnly, gTvHeight, gTvEditable, gTvKey, gTvPara, gTvFontName, gTvLook;
 static jobject gTv[UXA_MAXW][UXA_MAXN];
 void ux_and_textview_set_hooks(void *changed, void *selected, void *undo) {
     gTvChanged = (ux_tv_fn)changed;
@@ -4362,6 +4362,8 @@ static void tvClassReady(JNIEnv *env) {
     gTvEditable = (*env)->GetMethodID(env, gTextEditCls, "testEditable", "()I");
     gTvPara = (*env)->GetMethodID(env, gTextEditCls, "testPara", "(I)I");
     gTvKey = (*env)->GetMethodID(env, gTextEditCls, "testKey", "(I)V");
+    gTvFontName = (*env)->GetStaticMethodID(env, gTextEditCls, "setFontName", "(ILjava/lang/String;)V");
+    gTvLook = (*env)->GetMethodID(env, gTextEditCls, "testLook", "(I[I)Ljava/lang/String;");
     check(env, "UXTextEdit");
 }
 static jobject tvAt(int handle, int node) {
@@ -4525,6 +4527,33 @@ int ux_and_test_textview_para(int handle, int node, int b, int* first, int* rest
     *rest = (v >> 12) & 0xFFF;
     *strike = (v >> 24) & 1;
     *under = (v >> 25) & 1;
+    return 1;
+}
+/* A run's font family by index (bits 17-22 of its flags), before any run uses it. */
+void ux_and_text_font_name(int index, const char *name) {
+    JNIEnv *env = envNow();
+    if (!env || !gTextEditCls || !gTvFontName || !name) return;
+    jstring s = (*env)->NewStringUTF(env, name);
+    (*env)->CallStaticVoidMethod(env, gTextEditCls, gTvFontName, (jint)index, s);
+    (*env)->DeleteLocalRef(env, s);
+    check(env, "text_font_name");
+}
+/* For tests: how byte b shows -- v[0] size (dp), v[1] bold, v[2] highlight (0x01RRGGBB or 0), v[3] the
+ * first-line margin (dp), v[4] the alignment -- and its font family into fam ("" for the view's). */
+int ux_and_test_textview_look(int handle, int node, int b, int *v, char *fam, int cap) {
+    JNIEnv *env = envNow();
+    jobject ed = tvAt(handle, node);
+    if (!ed || !gTvLook || cap <= 0) return 0;
+    jintArray a = (*env)->NewIntArray(env, 5);
+    jstring f = (jstring)(*env)->CallObjectMethod(env, ed, gTvLook, (jint)b, a);
+    check(env, "test_textview_look");
+    if (!f) { (*env)->DeleteLocalRef(env, a); return 0; }
+    (*env)->GetIntArrayRegion(env, a, 0, 5, (jint *)v);
+    const char *u = (*env)->GetStringUTFChars(env, f, NULL);
+    snprintf(fam, (size_t)cap, "%s", u ? u : "");
+    if (u) (*env)->ReleaseStringUTFChars(env, f, u);
+    (*env)->DeleteLocalRef(env, f);
+    (*env)->DeleteLocalRef(env, a);
     return 1;
 }
 int ux_and_test_textview_editable(int handle, int node) {

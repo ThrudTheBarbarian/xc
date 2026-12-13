@@ -9,8 +9,10 @@
 #import "UXView.xc"
 #import "UXTextView.xc"
 #import "UXGeometry.xc"
+#import "format_checks.xc"
 
 extern void ux_and_test_textview_type(i32 handle, i32 node, u8* text);
+extern i32 ux_and_test_textview_look(i32 handle, i32 node, i32 b, i32* v, u8* fam, i32 cap);
 extern i32 ux_and_test_textview_para(i32 handle, i32 node, i32 b, i32* first, i32* rest, i32* strike, i32* under);
 extern void ux_and_test_press_meta(i32 handle, i32 code, i32 meta);
 extern i32 ux_and_test_textview_placeholder(i32 handle, i32 node, u8* out, i32 cap);
@@ -76,6 +78,18 @@ class Watcher : Object<UXTextViewDelegate>
     }
 
 UXWindow* gWin;
+// the full rich-text set, looked at in the EditText
+class NativeProbe : FormatProbe
+    {
+    i32 look(UXTextView* tv, i32 b, i32* v, u8* fam, i32 cap)
+        {
+        return ux_and_test_textview_look(gWin.handle, (i32)tv.index, b, v, fam, cap);
+        }
+    void type(UXTextView* tv, u8* text)
+        {
+        ux_and_test_textview_type(gWin.handle, (i32)tv.index, text);
+        }
+    }
 UXTextView* gTv;
 Watcher* gW;
 
@@ -239,6 +253,8 @@ void nativeChecks(void)
     UXTextStyle* ks = UXTextStyle.at(tv.attributedText(), (i32)3);
     ck(ks.italic && ks.underline, "...Control-I and Control-U");
 
+    // ---- the full set: headings, fonts, sizes, colours, highlights, alignment, indents ----
+    gFails = gFails + FormatChecks.run(gWin.contentView, tv, new NativeProbe(), (i32)300);
         Stdio.printf(gFails == (i32)0 ? "PASS: UXTextView on Android\n" : "FAIL: %d check(s)\n", gFails);
     ux_and_test_call_later((pointer)&finish, (i32)300);
     }

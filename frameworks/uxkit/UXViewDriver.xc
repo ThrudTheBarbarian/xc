@@ -350,6 +350,12 @@ protocol UXViewDriver
     optional void textViewSetSelection(i32 handle, i32 node, i32 start, i32 len);
     optional i32 textViewUndo(i32 handle, i32 node, i32 what);
     optional void textViewSetTyping(i32 handle, i32 node, i32 flags, i32 colour, i32 size);
+    // The font family a run's font index (bits 17-22 of its flags) stands for, told once per index
+    // before any run uses it; index 0 is always the view's own font.
+    optional void textFontName(i32 index, u8 * name);
+    // The font families the platform offers, separated by newlines, into buf (cap bytes, NUL ended);
+    // the count, 0 if it cannot list them (UXFormatBar then offers its standard faces only).
+    optional i32 textFontFamilies(u8 * buf, i32 cap);
     optional void textViewFocus(i32 handle, i32 node);
     // Whether the user may edit the native text view (it still selects and copies when not), and the
     // height its laid-out text takes at a width (the view's own: the toolkit may not have pushed it to

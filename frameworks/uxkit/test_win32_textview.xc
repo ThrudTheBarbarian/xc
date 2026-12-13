@@ -12,6 +12,7 @@
 #import "UXRscJson.xc"
 #import "UXRscWrite.xc"
 #import "UXGeometry.xc"
+#import "format_checks.xc"
 
 // the RichEdit's typing: each character as the WM_CHAR a key press makes (ASCII here)
 void w32Type(i32 handle, i32 node, u8* text)
@@ -104,6 +105,58 @@ i32 w32Para(i32 handle, i32 node, i32 b, i32* start, i32* hang, i32* strike, i32
     strike[0] = (f & (i32)64) != (i32)0 ? (i32)1 : (i32)0;
     under[0] = (f & (i32)4) != (i32)0 ? (i32)1 : (i32)0;
     return (i32)1;
+    }
+// the full rich-text set, looked at in the RichEdit: the character and paragraph format at a byte
+class W32Probe : FormatProbe
+    {
+    i32 handle;
+    i32 look(UXTextView* tv, i32 b, i32* v, u8* fam, i32 cap)
+        {
+        W32TextView* r = W32TextView.at(handle, (i32)tv.index);
+        if (r == (W32TextView*)0)
+            {
+            return (i32)0;
+            }
+        String* t = r.tv.text();
+        i32 i = W32TextView.u16At(t.cString(), (i32)t.byteLength(), b);
+        i32 s0 = (i32)0;
+        i32 s1 = (i32)0;
+        r.quiet = r.quiet + (i32)1;
+        r.selection(&s0, &s1);
+        r.select(i, i + (i32)1);
+        u8 cf[116];
+        r.zero(&cf[0], (i32)116);
+        ((u32*)&cf[0])[0] = (u32)116;
+        SendMessageA(r.hwnd, (u32)EM_GETCHARFORMAT, (pointer)SCF_SELECTION, (pointer)&cf[0]);
+        u32 fx = ((u32*)&cf[0])[2];
+        v[0] = (((i32*)&cf[0])[3] + (i32)7) / (i32)15;
+        v[1] = (fx & (u32)1) != (u32)0 ? (i32)1 : (i32)0;
+        i32 bb = (i32)((u32*)&cf[0])[24];
+        v[2] = (fx & (u32)CFE_AUTOBACKCOLOR) != (u32)0 ? (i32)0
+               : ((i32)$1000000 | ((bb & (i32)255) << (i32)16) | (bb & (i32)$FF00) | ((bb >> (i32)16) & (i32)255));
+        u16* face = (u16*)&cf[26];
+        i32 k = (i32)0;
+        while (k < cap - (i32)1 && k < (i32)31 && face[k] != (u16)0)
+            {
+            fam[k] = (u8)face[k];
+            k = k + (i32)1;
+            }
+        fam[k] = (u8)0;
+        u8 pf[188];
+        r.zero(&pf[0], (i32)188);
+        ((u32*)&pf[0])[0] = (u32)188;
+        SendMessageA(r.hwnd, (u32)EM_GETPARAFORMAT, (pointer)0, (pointer)&pf[0]);
+        v[3] = ((i32*)&pf[0])[3] / (i32)15;
+        i32 wa = (i32)((u16*)&pf[24])[0];
+        v[4] = wa == (i32)2 ? (i32)1 : (wa == (i32)3 ? (i32)2 : (wa == (i32)4 ? (i32)3 : (i32)0));
+        r.select(s0, s1);
+        r.quiet = r.quiet - (i32)1;
+        return (i32)1;
+        }
+    void type(UXTextView* tv, u8* text)
+        {
+        w32Type(handle, (i32)tv.index, text);
+        }
     }
 // Control with a letter (b, i, u) at the RichEdit, through the message loop
 i32 w32CtrlKey(i32 handle, i32 node, i32 key, i32 shift)
@@ -400,6 +453,11 @@ void main(void)
     w32CtrlKey(win.handle, (i32)tv.index, (i32)117, (i32)0);
     UXTextStyle* ks = UXTextStyle.at(tv.attributedText(), (i32)3);
     ck(ks.italic && ks.underline, "...Control-I and Control-U");
+
+    // ---- the full set: headings, fonts, sizes, colours, highlights, alignment, indents ----
+    W32Probe* probe = new W32Probe();
+    probe.handle = win.handle;
+    gFails = gFails + FormatChecks.run(content, tv, probe, (i32)270);
 
     // ---- a format bar in a JSON form, bound to the form's text view ----
     UXRscJson* jc = new UXRscJson();

@@ -555,6 +555,28 @@
     ux_tv_set_selection: (win, node, start, len) => tvAsk({ op: 'setsel', id: win * 4096 + node, start, len }),
     ux_tv_set_typing: (win, node, flags, colour, size) => tvAsk({ op: 'typing', id: win * 4096 + node, flags, colour, size }),
     ux_tv_focus: (win, node) => tvAsk({ op: 'focus', id: win * 4096 + node }),
+    ux_tv_test_type: (win, node, p) => {
+      const m = U8(); let e = p >>> 0;
+      while (m[e]) e++;
+      return tvAsk({ op: 'testType', id: win * 4096 + node, text: new TextDecoder().decode(m.slice(p >>> 0, e)) });
+    },
+    ux_tv_test_look: (win, node, b, vp, fp, cap) => {
+      const sab = tvBuf(20), fam = tvBuf(Math.max(cap, 1));
+      const k = tvAsk({ op: 'testLook', id: win * 4096 + node, b, sab, fam });
+      if (k !== 1) return 0;
+      I32().set(new Int32Array(sab), vp >>> 2);
+      const f = new Uint8Array(fam), m = U8();
+      let n = 0;
+      while (n < cap - 1 && f[n]) n++;
+      m.set(f.subarray(0, n), fp >>> 0);
+      m[(fp >>> 0) + n] = 0;
+      return 1;
+    },
+    ux_tv_font: (index, p) => {
+      const m = U8(); let e = p >>> 0;
+      while (m[e]) e++;
+      return tvAsk({ op: 'font', index, name: new TextDecoder().decode(m.slice(p >>> 0, e)) });
+    },
     ux_tv_set_look: (win, node, bg, ink, caret, sel, size, mono) =>
       tvAsk({ op: 'look', id: win * 4096 + node, bg, ink, caret, sel, size, mono }),
     ux_tv_set_sensitive: (win, node, on) => tvAsk({ op: 'sensitive', id: win * 4096 + node, on }),

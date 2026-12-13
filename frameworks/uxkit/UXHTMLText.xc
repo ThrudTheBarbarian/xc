@@ -2,14 +2,16 @@
 // and back: what a mail client sends as the text/html part of a message it composed, and what it shows
 // in its editor when replying to one.
 //
-// Writing: each paragraph is a <div> (an empty one holds a <br>), aligned with text-align, or an <li>
+// Writing: each paragraph is a <div> (an empty one holds a <br>), or an <h1>-<h3> for a heading,
+// aligned with text-align and indented with margin-left, or an <li>
 // of a <ul> or <ol> when it is a list item (its marker is the list's to draw, so it is left out);
 // paragraphs quoted to a depth sit in that many <blockquote type="cite">s.  Each run is escaped and
-// wrapped in <b>, <i>, <u>, <s>, an <a href> for a link, and a <span> for its colour, size and a
-// monospace face.
+// wrapped in <b>, <i>, <u>, <s>, an <a href> for a link, and a <span> for its colour, size, font
+// family (or a monospace face) and highlight.
 // Reading takes the same and the common tags around it: b/strong, i/em, u, s/strike/del, a href,
-// code/tt/pre, br, p/div/li and h1-h6 as paragraphs, blockquote (one level deeper each), ul and ol
-// (each item gets its marker, numbered in an ol), span/font with color, font-size and font-family,
+// code/tt/pre, br, p/div/li and h1-h6 as paragraphs (h1-h3 as headings, h4-h6 bold), blockquote (one
+// level deeper each), ul and ol (each item gets its marker, numbered in an ol), margin-left as an
+// indent, span/font with color, background-color, font-size and font-family,
 // entities by name and number; other tags are dropped and their text kept, and a <script>, <style> or
 // <head> is dropped whole.  Nothing is fetched, nothing runs: the result is text with styles.
 #import "UXTextStyle.xc"
@@ -17,6 +19,8 @@
 #import "AttributedString.xc"
 #import "Range.xc"
 #import "UXLibc.xc"
+
+#define UX_HTML_INDENT_PX 40 // a paragraph indent step, as margin-left
 
 // A growing byte buffer, for building text without copying it at every step.
 class UXHTMLBuf : Object
@@ -137,18 +141,37 @@ class UXHTMLText : Object
                 o.add(kind == (i32)UX_LIST_NUMBER ? (u8*)"<ol>\n" : (u8*)"<ul>\n");
                 inList = kind;
                 }
-            o.add(kind != (i32)UX_LIST_NONE ? (u8*)"<li" : (u8*)"<div");
-            if (ps.alignment == (i32)UX_ALIGN_CENTER)
+            // a heading is an <h1>-<h3> (not in a list); alignment and indent go in its style
+            i32 hl = kind == (i32)UX_LIST_NONE ? ps.heading : (i32)0;
+            u8* tag = kind != (i32)UX_LIST_NONE ? (u8*)"li" : (hl == (i32)1 ? (u8*)"h1" : (hl == (i32)2 ? (u8*)"h2" : (hl == (i32)3 ? (u8*)"h3" : (u8*)"div")));
+            o.byte((u8)60);
+            o.add(tag);
+            if (ps.alignment != (i32)UX_ALIGN_LEFT || ps.indent > (i32)0)
                 {
-                o.add((u8*)" style=\"text-align:center\"");
-                }
-            else if (ps.alignment == (i32)UX_ALIGN_RIGHT)
-                {
-                o.add((u8*)" style=\"text-align:right\"");
-                }
-            else if (ps.alignment == (i32)UX_ALIGN_JUSTIFY)
-                {
-                o.add((u8*)" style=\"text-align:justify\"");
+                o.add((u8*)" style=\"");
+                if (ps.alignment == (i32)UX_ALIGN_CENTER)
+                    {
+                    o.add((u8*)"text-align:center");
+                    }
+                else if (ps.alignment == (i32)UX_ALIGN_RIGHT)
+                    {
+                    o.add((u8*)"text-align:right");
+                    }
+                else if (ps.alignment == (i32)UX_ALIGN_JUSTIFY)
+                    {
+                    o.add((u8*)"text-align:justify");
+                    }
+                if (ps.indent > (i32)0)
+                    {
+                    if (ps.alignment != (i32)UX_ALIGN_LEFT)
+                        {
+                        o.byte((u8)59);
+                        }
+                    o.add((u8*)"margin-left:");
+                    o.addInt(ps.indent * (i32)UX_HTML_INDENT_PX);
+                    o.add((u8*)"px");
+                    }
+                o.byte((u8)34);
                 }
             o.byte((u8)62);
             if (e == p + ml)
@@ -163,7 +186,9 @@ class UXHTMLText : Object
                 UXHTMLText.writeRun(o, text, p + ml, i, j, st, baseSize);
                 i = j;
                 }
-            o.add(kind != (i32)UX_LIST_NONE ? (u8*)"</li>\n" : (u8*)"</div>\n");
+            o.add((u8*)"</");
+            o.add(tag);
+            o.add((u8*)">\n");
             if (e >= len)
                 {
                 break;
@@ -183,7 +208,8 @@ class UXHTMLText : Object
         }
     static void writeRun(UXHTMLBuf* o, u8* text, i32 para, i32 i, i32 j, UXTextStyle* st, i32 baseSize)
         {
-        bool span = st.color >= (i32)0 || (st.size > (i16)0 && (i32)st.size != baseSize) || st.monospace;
+        bool span = st.color >= (i32)0 || (st.size > (i16)0 && (i32)st.size != baseSize) || st.monospace ||
+                    st.font != (String*)0 || st.background >= (i32)0;
         if (st.link != (String*)0)
             {
             o.add((u8*)"<a href=\"");
@@ -248,13 +274,47 @@ class UXHTMLText : Object
                 o.add((u8*)"px");
                 sep = true;
                 }
-            if (st.monospace)
+            if (st.monospace || st.font != (String*)0)
                 {
                 if (sep)
                     {
                     o.byte((u8)59);
                     }
-                o.add((u8*)"font-family:monospace");
+                o.add((u8*)"font-family:");
+                if (st.font != (String*)0)
+                    {
+                    // quoted in single quotes (the attribute's are double), any quote in it dropped
+                    o.byte((u8)39);
+                    u8* fn = st.font.cString();
+                    for (i32 k = (i32)0; fn[k] != (u8)0; k = k + (i32)1)
+                        {
+                        if (fn[k] != (u8)39 && fn[k] != (u8)34 && fn[k] != (u8)60 && fn[k] != (u8)62 && fn[k] != (u8)59)
+                            {
+                            o.byte(fn[k]);
+                            }
+                        }
+                    o.byte((u8)39);
+                    if (st.monospace)
+                        {
+                        o.add((u8*)",monospace");
+                        }
+                    }
+                else
+                    {
+                    o.add((u8*)"monospace");
+                    }
+                sep = true;
+                }
+            if (st.background >= (i32)0)
+                {
+                if (sep)
+                    {
+                    o.byte((u8)59);
+                    }
+                o.add((u8*)"background-color:#");
+                o.addHex2((st.background >> (i32)16) & (i32)255);
+                o.addHex2((st.background >> (i32)8) & (i32)255);
+                o.addHex2(st.background & (i32)255);
                 }
             o.add((u8*)"\">");
             }
@@ -499,6 +559,22 @@ class UXHTMLText : Object
                 {
                 UXTextStyle.setLink(as, s.link, a, b - a);
                 }
+            if (s.font != (String*)0)
+                {
+                UXTextStyle.setFont(as, s.font, a, b - a);
+                }
+            if (s.background >= (i32)0)
+                {
+                UXTextStyle.setBackground(as, s.background, a, b - a);
+                }
+            if (s.heading > (i32)0)
+                {
+                UXTextStyle.setHeading(as, s.heading, a, b - a);
+                }
+            if (s.indent > (i32)0)
+                {
+                UXTextStyle.setIndent(as, s.indent, a, b - a);
+                }
             }
         return as;
         }
@@ -741,11 +817,20 @@ class UXHTMLState : Object
         s.quote = was.quote;
         s.list = was.list;
         s.link = was.link;
+        s.font = was.font;
+        s.background = was.background;
+        s.heading = was.heading;
+        s.indent = was.indent;
         UXHTMLOpen* o = new UXHTMLOpen();
         o.pre = self.pre();
-        if (UXHTMLText.same(nm, (u8*)"b") || UXHTMLText.same(nm, (u8*)"strong") || (nm[0] == (u8)104 && nm[1] >= (u8)49 && nm[1] <= (u8)54 && nm[2] == (u8)0))
+        bool hTag = nm[0] == (u8)104 && nm[1] >= (u8)49 && nm[1] <= (u8)54 && nm[2] == (u8)0;
+        if (hTag && nm[1] <= (u8)51)
             {
-            s.bold = true;
+            s.heading = (i32)nm[1] - (i32)48; // h1-h3: a heading of that level
+            }
+        if (UXHTMLText.same(nm, (u8*)"b") || UXHTMLText.same(nm, (u8*)"strong") || (hTag && nm[1] > (u8)51))
+            {
+            s.bold = true; // h4-h6 read as bold text
             }
         if (UXHTMLText.same(nm, (u8*)"i") || UXHTMLText.same(nm, (u8*)"em"))
             {
@@ -791,9 +876,14 @@ class UXHTMLState : Object
             {
             o.pre = true;
             }
-        if (UXHTMLText.same(nm, (u8*)"p") || UXHTMLText.same(nm, (u8*)"div") || UXHTMLText.same(nm, (u8*)"li"))
+        if (UXHTMLText.same(nm, (u8*)"p") || UXHTMLText.same(nm, (u8*)"div") || UXHTMLText.same(nm, (u8*)"li") || hTag)
             {
             s.alignment = (i32)UX_ALIGN_LEFT; // a paragraph sets its own
+            s.indent = (i32)0;
+            if (!hTag || nm[1] > (u8)51)
+                {
+                s.heading = (i32)0;
+                }
             }
         UXHTMLState.readAttrs(s, html, a, e);
         o.style = s;
@@ -919,7 +1009,90 @@ class UXHTMLState : Object
                     s.size = (i16)v;
                     }
                 }
-            if (UXHTMLState.at(html, k, e, (u8*)"monospace") || UXHTMLState.at(html, k, e, (u8*)"courier") ||
+            if (UXHTMLState.at(html, k, e, (u8*)"background-color") || UXHTMLState.at(html, k, e, (u8*)"background:"))
+                {
+                i32 v = UXHTMLState.colorAt(html, k + (UXHTMLState.at(html, k, e, (u8*)"background-color") ? (i32)16 : (i32)10), e);
+                if (v >= (i32)0)
+                    {
+                    s.background = v;
+                    }
+                }
+            if (UXHTMLState.at(html, k, e, (u8*)"margin-left") || UXHTMLState.at(html, k, e, (u8*)"padding-left"))
+                {
+                i32 q = k + (UXHTMLState.at(html, k, e, (u8*)"margin-left") ? (i32)11 : (i32)12);
+                while (q < e && (html[q] == (u8)58 || html[q] == (u8)32))
+                    {
+                    q = q + (i32)1;
+                    }
+                i32 v = (i32)0;
+                while (q < e && html[q] >= (u8)48 && html[q] <= (u8)57)
+                    {
+                    v = v * (i32)10 + (i32)html[q] - (i32)48;
+                    q = q + (i32)1;
+                    }
+                if (UXHTMLState.at(html, q, e, (u8*)"em"))
+                    {
+                    v = v * (i32)16; // an em as 16px
+                    }
+                i32 steps = (v + (i32)UX_HTML_INDENT_PX / (i32)2) / (i32)UX_HTML_INDENT_PX;
+                if (v > (i32)0 && steps == (i32)0)
+                    {
+                    steps = (i32)1;
+                    }
+                s.indent = steps > (i32)UX_INDENT_MAX ? (i32)UX_INDENT_MAX : steps;
+                }
+            if (UXHTMLState.at(html, k, e, (u8*)"font-family") || UXHTMLState.at(html, k, e, (u8*)"face="))
+                {
+                // the first family named: quoted or not; monospace and its common faces as monospace
+                i32 q = k + (UXHTMLState.at(html, k, e, (u8*)"face=") ? (i32)5 : (i32)11);
+                while (q < e && (html[q] == (u8)58 || html[q] == (u8)32 || html[q] == (u8)34 || html[q] == (u8)39 || html[q] == (u8)38))
+                    {
+                    if (html[q] == (u8)38) // &quot; around a name
+                        {
+                        while (q < e && html[q] != (u8)59)
+                            {
+                            q = q + (i32)1;
+                            }
+                        }
+                    q = q + (i32)1;
+                    }
+                i32 st = q;
+                while (q < e && html[q] != (u8)44 && html[q] != (u8)59 && html[q] != (u8)34 && html[q] != (u8)39 && html[q] != (u8)38)
+                    {
+                    q = q + (i32)1;
+                    }
+                i32 en = q;
+                while (en > st && html[en - (i32)1] == (u8)32)
+                    {
+                    en = en - (i32)1;
+                    }
+                // the generic monospace and the plain faces mail uses for code (Courier, Menlo, Monaco,
+                // Consolas) as monospace; any other named family (Courier New among them) as itself
+                if (UXHTMLState.named(html, st, en, (u8*)"monospace") || UXHTMLState.named(html, st, en, (u8*)"courier") ||
+                    UXHTMLState.named(html, st, en, (u8*)"menlo") || UXHTMLState.named(html, st, en, (u8*)"monaco") ||
+                    UXHTMLState.named(html, st, en, (u8*)"consolas") || UXHTMLState.named(html, st, en, (u8*)"ui-monospace"))
+                    {
+                    s.monospace = true;
+                    }
+                else if (en > st && !UXHTMLState.at(html, st, en, (u8*)"sans-serif") && !UXHTMLState.at(html, st, en, (u8*)"serif") &&
+                         !UXHTMLState.at(html, st, en, (u8*)"-apple-system") && !UXHTMLState.at(html, st, en, (u8*)"system-ui") &&
+                         !UXHTMLState.at(html, st, en, (u8*)"inherit"))
+                    {
+                    s.font = String.withBytes(html + st, (u32)(en - st));
+                    }
+                // a named family with monospace after it, as the writer puts a monospace run's
+                i32 r = q;
+                while (r < e && html[r] != (u8)59 && html[r] != (u8)34)
+                    {
+                    if (UXHTMLState.at(html, r, e, (u8*)"monospace"))
+                        {
+                        s.monospace = true;
+                        }
+                    r = r + (i32)1;
+                    }
+                k = q > k ? q - (i32)1 : k;
+                }
+            else if (UXHTMLState.at(html, k, e, (u8*)"monospace") || UXHTMLState.at(html, k, e, (u8*)"courier") ||
                 UXHTMLState.at(html, k, e, (u8*)"menlo"))
                 {
                 s.monospace = true;
@@ -946,6 +1119,16 @@ class UXHTMLState : Object
                 }
             k = k + (i32)1;
             }
+        }
+    // Whether html[k..e) is the word w and nothing more, any case.
+    static bool named(u8* html, i32 k, i32 e, u8* w)
+        {
+        i32 n = (i32)0;
+        while (w[n] != (u8)0)
+            {
+            n = n + (i32)1;
+            }
+        return e - k == n && UXHTMLState.at(html, k, e, w);
         }
     static bool at(u8* html, i32 k, i32 e, u8* w)
         {

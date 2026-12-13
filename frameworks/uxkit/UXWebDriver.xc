@@ -1698,6 +1698,13 @@ class UXWebDriver : Object<UXViewDriver>
         {
         ux_tv_focus(handle, node);
         }
+    void textFontName(i32 index, u8* name)
+        {
+        if (ux_tv_available() != (i32)0)
+            {
+            ux_tv_font(index, name);
+            }
+        }
     void textViewSetEditable(i32 handle, i32 node, i32 on)
         {
         ux_tv_set_editable(handle, node, on);

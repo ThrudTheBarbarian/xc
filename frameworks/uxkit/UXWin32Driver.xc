@@ -1413,6 +1413,44 @@ Array* gW32TextViews;
 pointer gW32RichLib;
 pointer gW32RichProc; // the RICHEDIT50W class's own proc, which w32RichProc passes everything on to
 typedef i32 W32CapsFn(pointer hdc, i32 index);
+// The font families runs name, by index (1-63): the driver's textFontName.
+Array<String>* gW32Fonts;
+String* uxW32FontName(i32 k)
+    {
+    if (k <= (i32)0 || gW32Fonts == (Array<String>*)0 || k > (i32)gW32Fonts.count())
+        {
+        return (String*)0;
+        }
+    return (String* ?)gW32Fonts.get((u16)(k - (i32)1));
+    }
+// The index of a RichEdit face (UTF-16, 32 units) in the table; 0 when it is none of them.
+i32 uxW32FontIndexOf(u16* face)
+    {
+    if (gW32Fonts == (Array<String>*)0)
+        {
+        return (i32)0;
+        }
+    for (u16 i = (u16)0; i < gW32Fonts.count(); i = i + (u16)1)
+        {
+        String* nm = (String* ?)gW32Fonts.get(i);
+        if (nm == (String*)0)
+            {
+            continue;
+            }
+        u8* f = nm.cString();
+        i32 k = (i32)0;
+        while (k < (i32)31 && f[k] != (u8)0 && (u16)f[k] == face[k])
+            {
+            k = k + (i32)1;
+            }
+        if ((k == (i32)31 || f[k] == (u8)0) && face[k] == (u16)0)
+            {
+            return (i32)i + (i32)1;
+            }
+        }
+    return (i32)0;
+    }
+
 class W32TextView : Object
     {
     pointer hwnd;
@@ -1711,8 +1749,21 @@ class W32TextView : Object
         u8 cf[116];
         self.zero(&cf[0], (i32)116);
         ((u32*)&cf[0])[0] = (u32)116;
-        ((u32*)&cf[0])[1] = (u32)CFM_BOLD | (u32)CFM_ITALIC | (u32)CFM_UNDERLINE | (u32)CFM_STRIKEOUT | (u32)CFM_COLOR | (u32)CFM_SIZE | (u32)CFM_FACE;
+        ((u32*)&cf[0])[1] = (u32)CFM_BOLD | (u32)CFM_ITALIC | (u32)CFM_UNDERLINE | (u32)CFM_STRIKEOUT | (u32)CFM_COLOR | (u32)CFM_SIZE | (u32)CFM_FACE |
+                            (u32)CFM_BACKCOLOR;
         u32 fx = (u32)(flags & (i32)7); // CFE_BOLD 1, CFE_ITALIC 2, CFE_UNDERLINE 4: the same bits
+        // the size word: the size in bits 0-7, the highlight above (0xRRGGBB, 0 none, 1 black)
+        i32 hi = (size >> (i32)8) & (i32)$FFFFFF;
+        size = size & (i32)255;
+        if (hi != (i32)0)
+            {
+            i32 hr = hi == (i32)1 ? (i32)0 : hi;
+            ((u32*)&cf[0])[24] = (u32)(((hr >> (i32)16) & (i32)255) | (hr & (i32)$FF00) | ((hr & (i32)255) << (i32)16)); // crBackColor
+            }
+        else
+            {
+            fx = fx | (u32)CFE_AUTOBACKCOLOR;
+            }
         if ((flags & (i32)64) != (i32)0)
             {
             fx = fx | (u32)CFE_STRIKEOUT;
@@ -1738,6 +1789,18 @@ class W32TextView : Object
                 face[k] = (u16)mono[k];
                 }
             }
+        else if (uxW32FontName((flags >> (i32)17) & (i32)63) != (String*)0)
+            {
+            // the run's font family (bits 17-22: its index in the font table)
+            u8* fn = uxW32FontName((flags >> (i32)17) & (i32)63).cString();
+            i32 k = (i32)0;
+            while (k < (i32)31 && fn[k] != (u8)0)
+                {
+                face[k] = (u16)fn[k];
+                k = k + (i32)1;
+                }
+            face[k] = (u16)0;
+            }
         else
             {
             for (i32 k = (i32)0; k < (i32)32; k = k + (i32)1)
@@ -1759,15 +1822,20 @@ class W32TextView : Object
         }
     // A paragraph's quote level (bits 8-10 of a run's flags) and list bit (2048): an indent of 24 pixels a
     // level, and a list item's later lines hanging 18 past its marker (a pixel is 15 twips at 96 dpi).
+    // The heading level (bits 12-13) and indent steps (bits 14-16) go in the paragraph's style word
+    // (sStyle, $100 | heading | indent << 2) as well: the indent adds to the quote's.
     void setParagraph(i32 flags)
         {
         i32 q = (flags >> (i32)8) & (i32)7;
+        i32 hd = (flags >> (i32)12) & (i32)3;
+        i32 ind = (flags >> (i32)14) & (i32)7;
         bool list = (flags & (i32)2048) != (i32)0;
         u8 pf[188];
         self.zero(&pf[0], (i32)188);
         ((u32*)&pf[0])[0] = (u32)188;
-        ((u32*)&pf[0])[1] = (u32)PFM_STARTINDENT | (u32)PFM_OFFSET;
-        ((i32*)&pf[0])[3] = q * (i32)24 * (i32)15; // dxStartIndent
+        ((u32*)&pf[0])[1] = (u32)PFM_STARTINDENT | (u32)PFM_OFFSET | (u32)PFM_STYLE;
+        ((i16*)&pf[168])[0] = (i16)((i32)$100 | hd | (ind << (i32)2)); // sStyle
+        ((i32*)&pf[0])[3] = (q + ind) * (i32)24 * (i32)15; // dxStartIndent
         ((i32*)&pf[0])[5] = list ? (i32)18 * (i32)15 : (i32)0; // dxOffset: the later lines' extra indent
         SendMessageA(hwnd, (u32)EM_SETPARAFORMAT, (pointer)0, (pointer)&pf[0]);
         }
@@ -1781,9 +1849,12 @@ class W32TextView : Object
         SendMessageA(hwnd, (u32)EM_GETPARAFORMAT, (pointer)0, (pointer)&pf[0]);
         i32 start = ((i32*)&pf[0])[3];
         i32 off = ((i32*)&pf[0])[5];
-        i32 q = (start + (i32)180) / ((i32)24 * (i32)15);
+        i32 st = (i32)((i16*)&pf[168])[0] & (i32)$FFFF;
+        i32 hd = (st & (i32)$FF00) == (i32)$100 ? st & (i32)3 : (i32)0;
+        i32 ind = (st & (i32)$FF00) == (i32)$100 ? (st >> (i32)2) & (i32)7 : (i32)0;
+        i32 q = (start + (i32)180) / ((i32)24 * (i32)15) - ind;
         q = q < (i32)0 ? (i32)0 : (q > (i32)7 ? (i32)7 : q);
-        return (q << (i32)8) | (off > (i32)0 ? (i32)2048 : (i32)0);
+        return (q << (i32)8) | (off > (i32)0 ? (i32)2048 : (i32)0) | (hd << (i32)12) | (ind << (i32)14);
         }
     // the style of [a, b): flags, colour and size, and whether it is the same all through
     bool formatOf(i32 a, i32 b, i32* flags, i32* colour, i32* size)
@@ -1794,7 +1865,8 @@ class W32TextView : Object
         ((u32*)&cf[0])[0] = (u32)116;
         SendMessageA(hwnd, (u32)EM_GETCHARFORMAT, (pointer)SCF_SELECTION, (pointer)&cf[0]);
         u32 mask = ((u32*)&cf[0])[1]; // a bit is clear where the range is mixed
-        u32 need = (u32)CFM_BOLD | (u32)CFM_ITALIC | (u32)CFM_UNDERLINE | (u32)CFM_STRIKEOUT | (u32)CFM_COLOR | (u32)CFM_SIZE | (u32)CFM_FACE;
+        u32 need = (u32)CFM_BOLD | (u32)CFM_ITALIC | (u32)CFM_UNDERLINE | (u32)CFM_STRIKEOUT | (u32)CFM_COLOR | (u32)CFM_SIZE | (u32)CFM_FACE |
+                   (u32)CFM_BACKCOLOR;
         u32 fx = ((u32*)&cf[0])[2];
         i32 f = (i32)(fx & (u32)7);
         if ((fx & (u32)CFE_STRIKEOUT) != (u32)0)
@@ -1805,6 +1877,10 @@ class W32TextView : Object
         if (face[0] == (u16)'C' && face[1] == (u16)'o' && face[2] == (u16)'n' && face[3] == (u16)'s' && !lookMono)
             {
             f = f | (i32)8;
+            }
+        else
+            {
+            f = f | (uxW32FontIndexOf(face) << (i32)17); // a family from the font table
             }
         i32 c = (i32)0;
         if ((fx & (u32)CFE_AUTOCOLOR) == (u32)0)
@@ -1818,6 +1894,12 @@ class W32TextView : Object
             }
         i32 yh = ((i32*)&cf[0])[3];
         i32 z = (yh == self.defaultHeight()) ? (i32)0 : (yh + (i32)7) / (i32)15;
+        if ((fx & (u32)CFE_AUTOBACKCOLOR) == (u32)0)
+            {
+            i32 bb = (i32)((u32*)&cf[0])[24];
+            i32 hv = ((bb & (i32)255) << (i32)16) | (bb & (i32)$FF00) | ((bb >> (i32)16) & (i32)255);
+            z = z | ((hv != (i32)0 ? hv : (i32)1) << (i32)8);
+            }
         flags[0] = f;
         colour[0] = c;
         size[0] = z;
@@ -7198,6 +7280,18 @@ class UXWin32Driver : Object<UXViewDriver>
             {
             r.setTyping(flags, colour, size);
             }
+        }
+    void textFontName(i32 index, u8* name)
+        {
+        if (gW32Fonts == (Array<String>*)0)
+            {
+            gW32Fonts = new Array();
+            }
+        while ((i32)gW32Fonts.count() < index)
+            {
+            gW32Fonts.add(String.withCString((u8*)""));
+            }
+        gW32Fonts.set((u32)(index - (i32)1), String.withCString(name));
         }
     // A view the toolkit draws took the keyboard (a document's part selected): the window takes the
     // focus from any native control in it, so the keys come to the toolkit.

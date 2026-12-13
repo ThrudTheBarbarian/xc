@@ -5334,8 +5334,50 @@ static int tv_byte_of(const char* t, int chars)
 /* More of a run's flags (UXTextView.xc): 64 strikethrough, the quote level in bits 8-10, 2048 a list item. */
 #define UX_TV_STRIKE 64
 #define UX_TV_LIST 2048
-#define UX_TV_QUOTE_INDENT 24 /* pixels per quote level */
+#define UX_TV_QUOTE_INDENT 24 /* pixels per quote level, and per indent step */
 #define UX_TV_LIST_HANG 18    /* a list item's later lines, past its marker */
+/* And the heading level in bits 12-13 ("ux-h<level>", which only marks it: the heading's bold and size
+ * come as its own tags), the indent steps in bits 14-16 (with the quote level in one margin tag) and the
+ * font index in bits 17-22 ("ux-f<index>", its family from ux_gtk_text_font_name).  A run's size word is
+ * the size in bits 0-7 and the highlight above them ("ux-g<rrggbb>"; 1 is black). */
+static char* gTvFont[64];
+void ux_gtk_text_font_name(int index, const char* name)
+    {
+    if (index > 0 && index < 64 && name)
+        {
+        g_free(gTvFont[index]);
+        gTvFont[index] = g_strdup(name);
+        }
+    }
+static int tv_cmp_family(const void* a, const void* b)
+    {
+    return g_ascii_strcasecmp(pango_font_family_get_name(*(PangoFontFamily* const*)a), pango_font_family_get_name(*(PangoFontFamily* const*)b));
+    }
+int ux_gtk_text_font_families(char* buf, int cap)
+    {
+    if (!buf || cap <= 0)
+        return 0;
+    PangoFontMap* fm = pango_cairo_font_map_get_default();
+    PangoFontFamily** fams = NULL;
+    int nf = 0;
+    pango_font_map_list_families(fm, &fams, &nf);
+    qsort(fams, (size_t)nf, sizeof *fams, tv_cmp_family);
+    int at = 0, n = 0;
+    for (int i = 0; i < nf; i++)
+        {
+        const char* f = pango_font_family_get_name(fams[i]);
+        int l = (int)strlen(f);
+        if (at + l + 2 > cap)
+            break;
+        memcpy(buf + at, f, (size_t)l);
+        at += l;
+        buf[at++] = '\n';
+        n++;
+        }
+    g_free(fams);
+    buf[at] = 0;
+    return n;
+    }
 static GtkTextTag* tv_tag(GtkTextBuffer* b, const char* name)
     {
     GtkTextTagTable* tt = gtk_text_buffer_get_tag_table(b);
@@ -5357,6 +5399,18 @@ static GtkTextTag* tv_tag(GtkTextBuffer* b, const char* name)
         snprintf(css, sizeof css, "#%s", name + 4);
         g_object_set(t, "foreground", css, NULL);
         }
+    else if (!strncmp(name, "ux-g", 4))
+        {
+        char css[16];
+        snprintf(css, sizeof css, "#%s", name + 4);
+        g_object_set(t, "background", css, NULL);
+        }
+    else if (!strncmp(name, "ux-f", 4))
+        {
+        int fi = atoi(name + 4);
+        if (fi > 0 && fi < 64 && gTvFont[fi])
+            g_object_set(t, "family", gTvFont[fi], NULL);
+        }
     else if (!strncmp(name, "ux-s", 4))
         {
         /* a size is in the view's pixels, as on the other backends: an absolute size, which a
@@ -5375,11 +5429,13 @@ static GtkTextTag* tv_tag(GtkTextBuffer* b, const char* name)
         g_object_set(t, "strikethrough", TRUE, NULL);
     else if (!strncmp(name, "ux-q", 4))
         {
-        /* "ux-q<level>", "l" after it for a list item: a quote level is an indent; a list item's later
-         * lines hang past its marker */
+        /* "ux-q<level>", "i<steps>" after it for an indent, "l" for a list item: a quote level and an
+         * indent step are each an indent; a list item's later lines hang past its marker */
         int q = atoi(name + 4);
+        const char* ip = strchr(name + 4, 'i');
+        int in = ip ? atoi(ip + 1) : 0;
         int list = strchr(name + 4, 'l') != NULL;
-        g_object_set(t, "left-margin", q * UX_TV_QUOTE_INDENT + (list ? UX_TV_LIST_HANG : 0), "indent", list ? -UX_TV_LIST_HANG : 0, NULL);
+        g_object_set(t, "left-margin", (q + in) * UX_TV_QUOTE_INDENT + (list ? UX_TV_LIST_HANG : 0), "indent", list ? -UX_TV_LIST_HANG : 0, NULL);
         }
     return t;
     }
@@ -5413,9 +5469,25 @@ static void tv_style(GtkTextBuffer* b, int a, int z, int flags, int colour, int 
         snprintf(name, sizeof name, "ux-c%06x", colour & 0xFFFFFF);
         gtk_text_buffer_apply_tag(b, tv_tag(b, name), &r[0], &r[1]);
         }
-    if (size > 0)
+    if (size & 255)
         {
-        snprintf(name, sizeof name, "ux-s%d", size);
+        snprintf(name, sizeof name, "ux-s%d", size & 255);
+        gtk_text_buffer_apply_tag(b, tv_tag(b, name), &r[0], &r[1]);
+        }
+    if ((size >> 8) & 0xFFFFFF)
+        {
+        int hv = (size >> 8) & 0xFFFFFF;
+        snprintf(name, sizeof name, "ux-g%06x", hv == 1 ? 0 : hv);
+        gtk_text_buffer_apply_tag(b, tv_tag(b, name), &r[0], &r[1]);
+        }
+    if ((flags >> 17) & 63)
+        {
+        snprintf(name, sizeof name, "ux-f%d", (flags >> 17) & 63);
+        gtk_text_buffer_apply_tag(b, tv_tag(b, name), &r[0], &r[1]);
+        }
+    if ((flags >> 12) & 3)
+        {
+        snprintf(name, sizeof name, "ux-h%d", (flags >> 12) & 3);
         gtk_text_buffer_apply_tag(b, tv_tag(b, name), &r[0], &r[1]);
         }
     if ((flags >> 4) & 3)
@@ -5425,9 +5497,12 @@ static void tv_style(GtkTextBuffer* b, int a, int z, int flags, int colour, int 
         }
     if (flags & UX_TV_STRIKE)
         gtk_text_buffer_apply_tag(b, tv_tag(b, "ux-x"), &r[0], &r[1]);
-    if (flags & ((7 << 8) | UX_TV_LIST))
+    if (flags & ((7 << 8) | UX_TV_LIST | (7 << 14)))
         {
-        snprintf(name, sizeof name, "ux-q%d%s", (flags >> 8) & 7, (flags & UX_TV_LIST) ? "l" : "");
+        char ind[8] = "";
+        if ((flags >> 14) & 7)
+            snprintf(ind, sizeof ind, "i%d", (flags >> 14) & 7);
+        snprintf(name, sizeof name, "ux-q%d%s%s", (flags >> 8) & 7, ind, (flags & UX_TV_LIST) ? "l" : "");
         gtk_text_buffer_apply_tag(b, tv_tag(b, name), &r[0], &r[1]);
         }
     }
@@ -5448,10 +5523,21 @@ static void tv_style_at(GtkTextIter* it, int* flags, int* colour, int* size)
             else if (k == 'u') f |= 4;
             else if (k == 'm') f |= 8;
             else if (k == 'c') c = 0x1000000 | (int)strtol(name + 4, NULL, 16);
-            else if (k == 's') z = atoi(name + 4);
+            else if (k == 's') z = (z & ~255) | (atoi(name + 4) & 255);
+            else if (k == 'g')
+                {
+                int hv = (int)strtol(name + 4, NULL, 16);
+                z = (z & 255) | ((hv ? hv : 1) << 8);
+                }
+            else if (k == 'f') f |= (atoi(name + 4) & 63) << 17;
+            else if (k == 'h') f |= (atoi(name + 4) & 3) << 12;
             else if (k == 'a') f |= (atoi(name + 4) & 3) << 4;
             else if (k == 'x') f |= UX_TV_STRIKE;
-            else if (k == 'q') f |= ((atoi(name + 4) & 7) << 8) | (strchr(name + 4, 'l') ? UX_TV_LIST : 0);
+            else if (k == 'q')
+                {
+                const char* ip = strchr(name + 4, 'i');
+                f |= ((atoi(name + 4) & 7) << 8) | (strchr(name + 4, 'l') ? UX_TV_LIST : 0) | (ip ? (atoi(ip + 1) & 7) << 14 : 0);
+                }
             }
         g_free(name);
         }
@@ -6037,6 +6123,78 @@ int ux_gtk_test_textview_para(int handle, int node, int b, int* left, int* inden
         else if (name && !strcmp(name, "ux-u"))
             *under = 1;
         g_free(name);
+        }
+    g_slist_free(tags);
+    return 1;
+    }
+/* For tests: how byte b shows, from its tags' properties -- v[0] the size (0 the view's), v[1] 1 if bold,
+ * v[2] the highlight (0x01RRGGBB, 0 none), v[3] the left margin, v[4] the alignment (UX_ALIGN_*) -- and
+ * its family ("" for the view's). */
+int ux_gtk_test_textview_look(int handle, int node, int b, int* v, char* fam, int cap)
+    {
+    GtkTextView* tv = tv_at(handle, node);
+    if (!tv || cap <= 0)
+        return 0;
+    GtkTextBuffer* buf = gtk_text_view_get_buffer(tv);
+    GtkTextIter s, e;
+    gtk_text_buffer_get_bounds(buf, &s, &e);
+    char* t = gtk_text_buffer_get_text(buf, &s, &e, FALSE);
+    GtkTextIter it;
+    gtk_text_buffer_get_iter_at_offset(buf, &it, tv_char_of(t, b));
+    g_free(t);
+    for (int k = 0; k < 5; k++)
+        v[k] = 0;
+    fam[0] = 0;
+    GSList* tags = gtk_text_iter_get_tags(&it);
+    for (GSList* l = tags; l; l = l->next)
+        {
+        GtkTextTag* tag = l->data;
+        gboolean set = FALSE;
+        g_object_get(tag, "size-set", &set, NULL); /* a size tag's (absolute) size */
+        if (set)
+            {
+            int z = 0;
+            g_object_get(tag, "size", &z, NULL);
+            v[0] = z / PANGO_SCALE;
+            }
+        g_object_get(tag, "weight-set", &set, NULL);
+        if (set)
+            {
+            int w = 0;
+            g_object_get(tag, "weight", &w, NULL);
+            if (w >= PANGO_WEIGHT_BOLD)
+                v[1] = 1;
+            }
+        g_object_get(tag, "background-set", &set, NULL);
+        if (set)
+            {
+            GdkRGBA* c = NULL;
+            g_object_get(tag, "background-rgba", &c, NULL);
+            if (c)
+                {
+                v[2] = 0x1000000 | ((int)(c->red * 255 + 0.5) << 16) | ((int)(c->green * 255 + 0.5) << 8) | (int)(c->blue * 255 + 0.5);
+                gdk_rgba_free(c);
+                }
+            }
+        g_object_get(tag, "left-margin-set", &set, NULL);
+        if (set)
+            g_object_get(tag, "left-margin", &v[3], NULL);
+        g_object_get(tag, "justification-set", &set, NULL);
+        if (set)
+            {
+            int j = 0;
+            g_object_get(tag, "justification", &j, NULL);
+            v[4] = j == GTK_JUSTIFY_RIGHT ? 1 : j == GTK_JUSTIFY_CENTER ? 2 : j == GTK_JUSTIFY_FILL ? 3 : 0;
+            }
+        g_object_get(tag, "family-set", &set, NULL);
+        if (set)
+            {
+            char* f = NULL;
+            g_object_get(tag, "family", &f, NULL);
+            if (f && strcmp(f, "monospace"))
+                snprintf(fam, (size_t)cap, "%s", f);
+            g_free(f);
+            }
         }
     g_slist_free(tags);
     return 1;

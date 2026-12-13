@@ -40,10 +40,76 @@
 #define UX_TV_STRIKE 64
 #define UX_TV_QUOTE_SHIFT 8
 #define UX_TV_LIST 2048
+// And: the paragraph's heading level in bits 12-13 (shown bold and larger: packRuns puts the heading's
+// bold and size in the run too, so a backend need only keep the bits), its indent steps in bits 14-16,
+// and the run's font family in bits 17-22, an index into the font table (0 the view's own font; the
+// driver's textFontName learns each name once).  A run's size word holds the point size in bits 0-7
+// and the highlight in bits 8-31 (0xRRGGBB, 0 none; a black highlight is sent as 0x000001).
+#define UX_TV_HEADING_SHIFT 12
+#define UX_TV_INDENT_SHIFT 14
+#define UX_TV_FONT_SHIFT 17
+#define UX_TV_FONT_MAX 63
+#define UX_TV_OWN_BITS ((3 << 12) | (7 << 14) | (63 << 17))
 // A link is shown underlined, in this colour unless it has one of its own; the URL is the model's.
 #define UX_TV_LINK_COLOUR $0B5CAD
 #define UX_TV_PAD 4   // the drawn view's inset
 #define UX_TV_SIZE 13 // the drawn view's text size
+
+// The font families runs have named, for the packed runs' font index (1-based).
+Array<String>* gUXTvFonts;
+i32 uxTvFontIndex(String* name)
+    {
+    if (name == (String*)0 || name.byteLength() == (u32)0)
+        {
+        return (i32)0;
+        }
+    if (gUXTvFonts == (Array<String>*)0)
+        {
+        gUXTvFonts = new Array();
+        }
+    for (u16 i = (u16)0; i < gUXTvFonts.count(); i = i + (u16)1)
+        {
+        String* f = (String* ?)gUXTvFonts.get(i);
+        if (f != (String*)0 && f.equals(name))
+            {
+            return (i32)i + (i32)1;
+            }
+        }
+    if ((i32)gUXTvFonts.count() >= (i32)UX_TV_FONT_MAX)
+        {
+        return (i32)0; // the table is full: the view's own font
+        }
+    gUXTvFonts.add(String.withString(name));
+    return (i32)gUXTvFonts.count();
+    }
+// The names the driver has not been told yet, told (before runs that use them go to it).
+i32 gUXTvFontsTold;
+void uxTvTellFonts(void)
+    {
+    if (gDriver == (UXViewDriver*)0 || gUXTvFonts == (Array<String>*)0)
+        {
+        return;
+        }
+    callback f void(i32 index, u8 * name) = &gDriver.textFontName;
+    if (!f)
+        {
+        return;
+        }
+    while (gUXTvFontsTold < (i32)gUXTvFonts.count())
+        {
+        String* nm = (String* ?)gUXTvFonts.get((u16)gUXTvFontsTold);
+        gUXTvFontsTold = gUXTvFontsTold + (i32)1;
+        f(gUXTvFontsTold, nm.cString());
+        }
+    }
+String* uxTvFontName(i32 k)
+    {
+    if (k <= (i32)0 || gUXTvFonts == (Array<String>*)0 || k > (i32)gUXTvFonts.count())
+        {
+        return (String*)0;
+        }
+    return (String* ?)gUXTvFonts.get((u16)(k - (i32)1));
+    }
 
 protocol UXTextViewDelegate
     {
@@ -486,6 +552,83 @@ class UXTextView : UXView
     void decreaseQuoteLevel(void)
         {
         self.setQuoteLevel(self.quoteLevel() - (i32)1);
+        }
+    // The paragraph indent steps (0 to UX_INDENT_MAX) of the selection's first paragraph; apart from
+    // its quote depth: an indent draws no quote bar and writes no <blockquote>.
+    i32 indentLevel(void)
+        {
+        Range* p = self.selectedParagraphs();
+        return p.len > (i32)0 ? UXTextStyle.at(model, p.loc).indent : typing.indent;
+        }
+    void setIndentLevel(i32 steps)
+        {
+        i32 d = steps < (i32)0 ? (i32)0 : (steps > (i32)UX_INDENT_MAX ? (i32)UX_INDENT_MAX : steps);
+        Range* p = self.selectedParagraphs();
+        typing.indent = d;
+        if (p.len <= (i32)0)
+            {
+            self.pushTyping();
+            return;
+            }
+        self.restyle((u8*)"indent", d > (i32)0 ? (Object*)Number.with(d) : (Object*)0, p.loc, p.len);
+        }
+    void indent(void)
+        {
+        self.setIndentLevel(self.indentLevel() + (i32)1);
+        }
+    void outdent(void)
+        {
+        self.setIndentLevel(self.indentLevel() - (i32)1);
+        }
+    // The heading level (1-3, 0 body text) of the selection's first paragraph, and every paragraph the
+    // selection touches made a heading of a level (0 makes it body text).
+    i32 headingLevel(void)
+        {
+        Range* p = self.selectedParagraphs();
+        return p.len > (i32)0 ? UXTextStyle.at(model, p.loc).heading : typing.heading;
+        }
+    void setHeading(i32 level)
+        {
+        i32 d = level < (i32)0 ? (i32)0 : (level > (i32)UX_HEADING_MAX ? (i32)UX_HEADING_MAX : level);
+        Range* p = self.selectedParagraphs();
+        typing.heading = d;
+        if (p.len <= (i32)0)
+            {
+            self.pushTyping();
+            return;
+            }
+        self.restyle((u8*)"heading", d > (i32)0 ? (Object*)Number.with(d) : (Object*)0, p.loc, p.len);
+        }
+    // The alignment (UX_ALIGN_*) of the selection's first paragraph.
+    i32 alignmentOfSelection(void)
+        {
+        Range* p = self.selectedParagraphs();
+        return p.len > (i32)0 ? UXTextStyle.at(model, p.loc).alignment : typing.alignment;
+        }
+    // A font family over the selection (nil returns it to the view's font).
+    void setFontFamily(String* family)
+        {
+        Range* sel = self.selectedRange();
+        String* f = family != (String*)0 && family.byteLength() > (u32)0 ? family : (String*)0;
+        typing.font = f;
+        if (sel.len == (i32)0)
+            {
+            self.pushTyping();
+            return;
+            }
+        self.restyle((u8*)"font", (Object*)f, sel.loc, sel.len);
+        }
+    // A highlight (0xRRGGBB) behind the selection; -1 removes it.
+    void setHighlight(i32 rgb)
+        {
+        Range* sel = self.selectedRange();
+        typing.background = rgb;
+        if (sel.len == (i32)0)
+            {
+            self.pushTyping();
+            return;
+            }
+        self.restyle((u8*)"background", rgb >= (i32)0 ? (Object*)Number.with(rgb) : (Object*)0, sel.loc, sel.len);
         }
     // UX_LIST_* of the selection's first paragraph: a list item only while its marker is there.
     i32 listKind(void)
@@ -1103,7 +1246,7 @@ class UXTextView : UXView
         i32 big = self.size0();
         for (i32 i = ln.loc; i < ln.loc + ln.len; i = UXTextLayout.styleEnd(model, i, ln.loc + ln.len))
             {
-            UXTextStyle* st = UXTextStyle.at(model, i);
+            UXTextStyle* st = UXTextStyle.at(model, i).shown(self.size0());
             if ((i32)st.size > big)
                 {
                 big = (i32)st.size;
@@ -1547,7 +1690,7 @@ class UXTextView : UXView
             while (i < ln.loc + ln.len)
                 {
                 i32 j = UXTextLayout.styleEnd(model, i, ln.loc + ln.len);
-                UXTextStyle* st = UXTextStyle.at(model, i);
+                UXTextStyle* st = UXTextStyle.at(model, i).shown(self.size0()); // a heading's bold and size
                 i32 n = j - i;
                 u8* piece = (u8*)malloc((u32)n + (u32)1);
                 for (i32 q = (i32)0; q < n; q = q + (i32)1)
@@ -1561,7 +1704,14 @@ class UXTextView : UXView
                 i32 rgb = st.color >= (i32)0 ? st.color
                                              : (st.link != (String*)0 ? (i32)UX_TV_LINK_COLOUR
                                                                       : (st.quote > (i32)0 ? (i32)0x5A6E8C : (ink >= (i32)0 ? ink : (i32)0)));
-                g.drawTextFontRGBA(piece, (i16)x, (i16)(y + lh - sz - (i32)3), st.monospace || baseMono ? (u8*)"monospace" : (u8*)"",
+                if (st.background >= (i32)0)
+                    {
+                    i32 xe = self.xIn(ln, j, measure);
+                    g.fillRectRGB(UXGeom.make((i16)x, (i16)y, (i16)(xe - x), (i16)lh), (st.background >> (i32)16) & (i32)255,
+                                  (st.background >> (i32)8) & (i32)255, st.background & (i32)255);
+                    }
+                g.drawTextFontRGBA(piece, (i16)x, (i16)(y + lh - sz - (i32)3),
+                                   st.monospace || baseMono ? (u8*)"monospace" : (st.font != (String*)0 ? st.font.cString() : (u8*)""),
                                    sz, st.bold ? (i32)UXWEIGHT_BOLD : (i32)UXWEIGHT_NORMAL, st.italic,
                                    (rgb >> (i32)16) & (i32)255, (rgb >> (i32)8) & (i32)255, rgb & (i32)255, (i32)255);
                 if (st.underline || st.link != (String*)0)
@@ -1762,11 +1912,28 @@ class UXTextView : UXView
             {
             m.set(String.withCString((u8*)"list"), Number.with(st.list));
             }
+        if (st.font != (String*)0)
+            {
+            m.set(String.withCString((u8*)"font"), st.font);
+            }
+        if (st.background >= (i32)0)
+            {
+            m.set(String.withCString((u8*)"background"), Number.with(st.background));
+            }
+        if (st.heading > (i32)0)
+            {
+            m.set(String.withCString((u8*)"heading"), Number.with(st.heading));
+            }
+        if (st.indent > (i32)0)
+            {
+            m.set(String.withCString((u8*)"indent"), Number.with(st.indent));
+            }
         return m;
         }
 
-    static i32 flagsOf(UXTextStyle* st)
+    static i32 flagsOf(UXTextStyle* given)
         {
+        UXTextStyle* st = given.shown((i32)UX_TV_SIZE); // a heading's bold
         i32 f = (i32)0;
         if (st.bold)
             {
@@ -1796,7 +1963,20 @@ class UXTextView : UXView
             {
             f = f | UX_TV_LIST;
             }
+        f = f | ((st.heading & (i32)3) << UX_TV_HEADING_SHIFT) | ((st.indent & (i32)7) << UX_TV_INDENT_SHIFT) |
+            ((uxTvFontIndex(st.font) & (i32)UX_TV_FONT_MAX) << UX_TV_FONT_SHIFT);
         return f | ((st.alignment & (i32)3) << (i32)4) | ((st.quote & (i32)7) << UX_TV_QUOTE_SHIFT);
+        }
+    // A run's size word: the point size shown (a heading's when it has none) and the highlight.
+    static i32 sizeOf(UXTextStyle* given)
+        {
+        UXTextStyle* st = given.shown((i32)UX_TV_SIZE);
+        i32 bg = given.background >= (i32)0 ? (given.background & (i32)0xFFFFFF) : (i32)0;
+        if (given.background >= (i32)0 && bg == (i32)0)
+            {
+            bg = (i32)1;
+            }
+        return ((i32)st.size & (i32)255) | (bg << (i32)8);
         }
 
     static i32 colourOf(UXTextStyle* st)
@@ -1821,7 +2001,21 @@ class UXTextView : UXView
         st.list = (flags & UX_TV_LIST) != (i32)0 ? (i32)UX_LIST_BULLET : (i32)UX_LIST_NONE; // the kind is the marker's (pull)
         st.alignment = (flags >> (i32)4) & (i32)3;
         st.color = (colour & (i32)0x01000000) != (i32)0 ? (colour & (i32)0xFFFFFF) : (i32)-1;
-        st.size = (i16)size;
+        st.size = (i16)(size & (i32)255);
+        i32 bg = (size >> (i32)8) & (i32)0xFFFFFF;
+        st.background = bg != (i32)0 ? (bg == (i32)1 ? (i32)0 : bg) : (i32)-1;
+        st.heading = (flags >> UX_TV_HEADING_SHIFT) & (i32)3;
+        st.indent = (flags >> UX_TV_INDENT_SHIFT) & (i32)7;
+        st.font = uxTvFontName((flags >> UX_TV_FONT_SHIFT) & (i32)UX_TV_FONT_MAX);
+        if (st.heading > (i32)0)
+            {
+            // the heading's own look is not the text's: no bold of its own, no size if it has the heading's
+            st.bold = false;
+            if ((i32)st.size == UXTextStyle.headingSize(st.heading, (i32)UX_TV_SIZE))
+                {
+                st.size = (i16)0;
+                }
+            }
         return st;
         }
 
@@ -1839,8 +2033,9 @@ class UXTextView : UXView
             runs[o + (i32)1] = r.len;
             runs[o + (i32)2] = UXTextView.flagsOf(st);
             runs[o + (i32)3] = UXTextView.colourOf(st);
-            runs[o + (i32)4] = (i32)st.size;
+            runs[o + (i32)4] = UXTextView.sizeOf(st);
             }
+        uxTvTellFonts();
         n[0] = (i32)k;
         return runs;
         }
@@ -1890,7 +2085,9 @@ class UXTextView : UXView
             {
             if (self.isNative())
                 {
-                f(nativeWin, nativeNode, UXTextView.flagsOf(typing), UXTextView.colourOf(typing), (i32)typing.size);
+                i32 tf = UXTextView.flagsOf(typing);
+                uxTvTellFonts();
+                f(nativeWin, nativeNode, tf, UXTextView.colourOf(typing), UXTextView.sizeOf(typing));
                 }
             }
         }
@@ -1928,7 +2125,62 @@ class UXTextView : UXView
         free((pointer)runs);
         UXTextView.carryLinks(model, m);
         UXTextView.listKindsFromMarkers(m);
+        UXTextView.evenParagraphs(m);
         model = m;
+        }
+
+    // A paragraph's heading level, indent and quote depth are its first byte's, over the whole of it:
+    // text the user types may come back without them (UIKit leaves UXKit's own record out of what it
+    // types), and they are the paragraph's, not the run's.
+    static void evenParagraphs(AttributedString* m)
+        {
+        String* t = m.text();
+        u8* b = t.cString();
+        i32 n = m.length();
+        i32 p = (i32)0;
+        while (p < n)
+            {
+            i32 e = p;
+            while (e < n && b[e] != (u8)10)
+                {
+                e = e + (i32)1;
+                }
+            i32 end = e < n ? e + (i32)1 : e;
+            UXTextStyle* ps = UXTextStyle.at(m, p);
+            if (end - p > (i32)1)
+                {
+                bool uneven = false;
+                for (i32 i = UXTextLayout.styleEnd(m, p, end); i < end; i = UXTextLayout.styleEnd(m, i, end))
+                    {
+                    UXTextStyle* o = UXTextStyle.at(m, i);
+                    if (o.heading != ps.heading || o.indent != ps.indent || o.quote != ps.quote)
+                        {
+                        uneven = true;
+                        }
+                    }
+                if (uneven)
+                    {
+                    UXTextStyle.setHeading(m, ps.heading, p, end - p);
+                    UXTextStyle.setIndent(m, ps.indent, p, end - p);
+                    UXTextStyle.setQuote(m, ps.quote, p, end - p);
+                    }
+                }
+            if (ps.heading > (i32)0)
+                {
+                // a heading's bold and size are the heading's (typed text came back with them as its own)
+                m.removeAttribute(String.withCString((u8*)"bold"), Range.make(p, end - p));
+                i32 hs = UXTextStyle.headingSize(ps.heading, (i32)UX_TV_SIZE);
+                for (i32 i = p; i < end; i = UXTextLayout.styleEnd(m, i, end))
+                    {
+                    i32 j = UXTextLayout.styleEnd(m, i, end);
+                    if ((i32)UXTextStyle.at(m, i).size == hs)
+                        {
+                        m.removeAttribute(String.withCString((u8*)"size"), Range.make(i, j - i));
+                        }
+                    }
+                }
+            p = end;
+            }
         }
 
     // A native view holds no URLs: across its edit, each link of the content before it (old) stays on

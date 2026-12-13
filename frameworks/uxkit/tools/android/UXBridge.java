@@ -1943,13 +1943,25 @@ class UXTextEdit extends EditText implements TextWatcher {
     static class Colour extends android.text.style.ForegroundColorSpan { Colour(int c) { super(c); } }
     static class Size extends android.text.style.AbsoluteSizeSpan { final int dp; Size(int dp) { super(dp, true); this.dp = dp; } }
     static class Strike extends android.text.style.StrikethroughSpan { }
-    static final int PARA = (7 << 8) | 2048; // a paragraph's quote level and list bit
+    // a run's font family (bits 17-22 of its flags: its index in FONTS, which setFontName fills)
+    static final String[] FONTS = new String[64];
+    static void setFontName(int index, String name) { if (index > 0 && index < 64) FONTS[index] = name; }
+    static class Family extends android.text.style.TypefaceSpan {
+        final int index;
+        Family(int index) { super(FONTS[index] != null ? FONTS[index] : "sans-serif"); this.index = index; }
+    }
+    // a highlight: the size word's bits 8-31 (0xRRGGBB, 1 black)
+    static class Back extends android.text.style.BackgroundColorSpan { Back(int c) { super(c); } }
+    // a paragraph's quote level, list bit, heading level (bits 12-13; the heading's bold and size come
+    // as its own spans) and indent steps (bits 14-16, an indent as a quote level is)
+    static final int PARA = (7 << 8) | 2048 | (3 << 12) | (7 << 14);
     static class Para extends android.text.style.LeadingMarginSpan.Standard {
         final int flags;
         Para(int flags) {
-            super(px(((flags >> 8) & 7) * 24), px(((flags >> 8) & 7) * 24 + ((flags & 2048) != 0 ? 18 : 0)));
+            super(px(lead(flags)), px(lead(flags) + ((flags & 2048) != 0 ? 18 : 0)));
             this.flags = flags & PARA;
         }
+        static int lead(int flags) { return (((flags >> 8) & 7) + ((flags >> 14) & 7)) * 24; }
         static int px(int dp) {
             return (int)(dp * android.content.res.Resources.getSystem().getDisplayMetrics().density + 0.5f);
         }
@@ -1995,7 +2007,8 @@ class UXTextEdit extends EditText implements TextWatcher {
         return sp instanceof android.text.style.StyleSpan || sp instanceof android.text.style.UnderlineSpan ||
                sp instanceof android.text.style.TypefaceSpan || sp instanceof android.text.style.ForegroundColorSpan ||
                sp instanceof android.text.style.AbsoluteSizeSpan || sp instanceof android.text.style.AlignmentSpan ||
-               sp instanceof android.text.style.StrikethroughSpan || sp instanceof Para;
+               sp instanceof android.text.style.StrikethroughSpan || sp instanceof Para ||
+               sp instanceof android.text.style.BackgroundColorSpan;
     }
     // chars [a, b) in this style: every style span cut back out of the range, then the new ones on
     static void style(Editable e, int a, int b, int flags, int colour, int size) {
@@ -2012,8 +2025,11 @@ class UXTextEdit extends EditText implements TextWatcher {
         if ((flags & 2) != 0) e.setSpan(new Italic(), a, b, SPAN);
         if ((flags & 4) != 0) e.setSpan(new Under(), a, b, SPAN);
         if ((flags & 8) != 0) e.setSpan(new Mono(), a, b, SPAN);
+        else if (((flags >> 17) & 63) != 0) e.setSpan(new Family((flags >> 17) & 63), a, b, SPAN);
         if ((colour & 0x1000000) != 0) e.setSpan(new Colour(0xFF000000 | (colour & 0xFFFFFF)), a, b, SPAN);
-        if (size > 0) e.setSpan(new Size(size), a, b, SPAN);
+        if ((size & 255) > 0) e.setSpan(new Size(size & 255), a, b, SPAN);
+        int hi = (size >>> 8) & 0xFFFFFF;
+        if (hi != 0) e.setSpan(new Back(0xFF000000 | (hi == 1 ? 0 : hi)), a, b, SPAN);
         int al = (flags >> 4) & 3;
         if (al != 0) e.setSpan(new Align(al), a, b, SPAN);
         if ((flags & 64) != 0) e.setSpan(new Strike(), a, b, SPAN);
@@ -2021,6 +2037,8 @@ class UXTextEdit extends EditText implements TextWatcher {
     }
     static Object clone(Object sp) {
         if (sp instanceof Size) return new Size(((Size)sp).dp);
+        if (sp instanceof Family) return new Family(((Family)sp).index);
+        if (sp instanceof android.text.style.BackgroundColorSpan) return new Back(((android.text.style.BackgroundColorSpan)sp).getBackgroundColor());
         if (sp instanceof Para) return new Para(((Para)sp).flags);
         if (sp instanceof android.text.style.StrikethroughSpan) return new Strike();
         if (sp instanceof Align) return new Align(((Align)sp).code);
@@ -2050,11 +2068,16 @@ class UXTextEdit extends EditText implements TextWatcher {
                 if ((st & android.graphics.Typeface.BOLD) != 0) f |= 1;
                 if ((st & android.graphics.Typeface.ITALIC) != 0) f |= 2;
             } else if (sp instanceof android.text.style.UnderlineSpan) f |= 4;
+            else if (sp instanceof Family) f |= (((Family)sp).index & 63) << 17;
+            else if (sp instanceof android.text.style.BackgroundColorSpan) {
+                int hv = ((android.text.style.BackgroundColorSpan)sp).getBackgroundColor() & 0xFFFFFF;
+                z = (z & 255) | ((hv != 0 ? hv : 1) << 8);
+            }
             else if (sp instanceof android.text.style.TypefaceSpan) {
                 if ("monospace".equals(((android.text.style.TypefaceSpan)sp).getFamily())) f |= 8;
             } else if (sp instanceof android.text.style.ForegroundColorSpan)
                 c = 0x1000000 | (((android.text.style.ForegroundColorSpan)sp).getForegroundColor() & 0xFFFFFF);
-            else if (sp instanceof Size) z = ((Size)sp).dp;
+            else if (sp instanceof Size) z = (z & ~255) | (((Size)sp).dp & 255);
             else if (sp instanceof android.text.style.StrikethroughSpan) f |= 64;
             else if (sp instanceof Para) f |= ((Para)sp).flags;
             else if (sp instanceof Align) f |= (((Align)sp).code & 3) << 4;
@@ -2314,6 +2337,29 @@ class UXTextEdit extends EditText implements TextWatcher {
             else if (sp instanceof android.text.style.UnderlineSpan) under = 1;
         }
         return (first & 0xFFF) | ((rest & 0xFFF) << 12) | (strike << 24) | (under << 25);
+    }
+    // For tests: how byte b shows: its size (dp), 1 if bold, the highlight (0x01RRGGBB, 0 none), the
+    // first-line leading margin (dp) and the alignment (UX_ALIGN_*, justified as its own code), in v;
+    // its font family returned ("" for the view's).
+    String testLook(int b, int[] v) {
+        android.text.Editable e = getText();
+        byte[] u = e.toString().getBytes(U8);
+        if (b < 0 || b >= u.length || v == null || v.length < 5) return null;
+        int i = charOf(u, b);
+        float d = android.content.res.Resources.getSystem().getDisplayMetrics().density;
+        v[0] = (int)(getTextSize() / d + 0.5f);
+        v[1] = 0; v[2] = 0; v[3] = 0; v[4] = 0;
+        String fam = "";
+        for (Object sp : e.getSpans(i, i + 1, Object.class)) {
+            if (e.getSpanStart(sp) > i || e.getSpanEnd(sp) <= i) continue;
+            if (sp instanceof android.text.style.AbsoluteSizeSpan) v[0] = ((android.text.style.AbsoluteSizeSpan)sp).getSize();
+            else if (sp instanceof android.text.style.StyleSpan && (((android.text.style.StyleSpan)sp).getStyle() & android.graphics.Typeface.BOLD) != 0) v[1] = 1;
+            else if (sp instanceof android.text.style.BackgroundColorSpan) v[2] = 0x1000000 | (((android.text.style.BackgroundColorSpan)sp).getBackgroundColor() & 0xFFFFFF);
+            else if (sp instanceof Para) v[3] = (int)(((Para)sp).getLeadingMargin(true) / d + 0.5f);
+            else if (sp instanceof Align) v[4] = ((Align)sp).code;
+            else if (sp instanceof Family) fam = ((android.text.style.TypefaceSpan)sp).getFamily();
+        }
+        return fam;
     }
     // For tests: a key as it reaches the view -- an arrow or Delete as a hardware key press (down, then
     // up), Backspace as the soft keyboard sends it (text deleted before the caret, through the input

@@ -14,9 +14,16 @@ attributes UXKit draws and reads them as one value:
 | `color` | Number, `0xRRGGBB` | none: the view's ink |
 | `size` | Number, the point size | `0`: the view's own |
 | `alignment` | Number, `UX_ALIGN_*` | `UX_ALIGN_LEFT` |
+| `font` | String, the font family | none: the view's font |
+| `background` | Number, `0xRRGGBB`, the highlight behind the text | none |
+| `heading` | Number, the heading level, 1 to `UX_HEADING_MAX` (3) | `0`: body text |
+| `indent` | Number, the paragraph's indent steps, 0 to `UX_INDENT_MAX` (7) | `0` |
 
-[`UXTextView`](/compiler/api/uxkit/uxtextview/) applies `alignment` to whole
-paragraphs and draws `color`; the drawn text views use `pen`. Other attributes
+[`UXTextView`](/compiler/api/uxkit/uxtextview/) applies `alignment`,
+`heading` and `indent` to whole paragraphs and draws `color`, `font` and
+`background`. A heading is shown bold, at its heading size unless the text has
+a size of its own. An indent is apart from a quote level: it draws no quote and
+writes no `<blockquote>`; the drawn text views use `pen`. Other attributes
 are kept by the string and ignored when drawing.
 
 ```c
@@ -47,8 +54,9 @@ static UXTextStyle* of(Map* attrs)
 ```
 
 The style an attribute set describes. Names it does not have keep their
-defaults. The fields are `bold`, `italic`, `underline`, `monospace`, `pen`,
-`color` (`-1` for none), `size` and `alignment`.
+defaults. The fields include `bold`, `italic`, `underline`, `monospace`, `pen`,
+`color` (`-1` for none), `size`, `alignment`, `font` (`nil` for none),
+`background` (`-1` for none), `heading` and `indent`.
 
 ### at
 
@@ -77,7 +85,14 @@ static void setPen(AttributedString* as, i32 pen, i32 start, i32 len)
 static void setColor(AttributedString* as, i32 rgb, i32 start, i32 len)
 static void setSize(AttributedString* as, i16 size, i32 start, i32 len)
 static void setAlignment(AttributedString* as, i32 align, i32 start, i32 len)
+static void setFont(AttributedString* as, String* family, i32 start, i32 len)
+static void setBackground(AttributedString* as, i32 rgb, i32 start, i32 len)
+static void setHeading(AttributedString* as, i32 level, i32 start, i32 len)
+static void setIndent(AttributedString* as, i32 steps, i32 start, i32 len)
 ```
+
+`setFont` with `nil`, `setBackground` with `-1`, and `setHeading` or
+`setIndent` with `0` take the attribute off.
 
 Set one attribute over `len` bytes from `start`. `setColor` with `-1` takes
 the colour off, back to the view's ink.

@@ -1,15 +1,27 @@
 ---
 title: UXFormatBar
-description: "A bar of formatting buttons for rich text: bold, italic, underline, strikethrough, lists, a link and the quote level, showing what the selection is."
+description: "A bar of formatting controls for rich text: headings, font, size, bold to strikethrough, colour and highlight, alignment, lists, indents, a link and the quote level, showing what the selection is."
 ---
 
-`UXFormatBar` is a row of formatting buttons for a
-[`UXTextView`](/compiler/api/uxkit/uxtextview/): bold, italic, underline and
-strikethrough; a bulleted and a numbered list; a link; and the block-quote depth
-one level out and one level in. Each button acts on the text view's selection
-(the paragraphs it touches, for lists and quotes), and each shows what the
-selection is: Bold is down while the selection is bold, and it follows the
-selection as it moves. The app picks which buttons appear.
+`UXFormatBar` is a row of formatting controls for a
+[`UXTextView`](/compiler/api/uxkit/uxtextview/):
+
+- a heading pop-up: body text, or heading 1 to 3;
+- a font pop-up and a size pop-up;
+- bold, italic, underline and strikethrough;
+- a text colour and a highlight, each a pop-up of swatches;
+- the paragraph's alignment: left, centre, right or justified;
+- a bulleted and a numbered list;
+- the paragraph's indent, one step out and one step in;
+- a link;
+- the block-quote depth, one level out and one level in.
+
+Each control acts on the text view's selection. Headings, alignment, indents,
+lists and quotes act on the paragraphs the selection touches. Each control
+shows what the selection is: Bold is down while the selection is bold, the font
+pop-up shows its family, and so on, and the controls follow the selection as it
+moves. The app picks which controls appear, and may give the font pop-up its own
+list of faces.
 
 ```c
 #use <UXKit>
@@ -33,31 +45,40 @@ void formatBarWantsLink(UXFormatBar* bar, String* current, callback done void(St
 For a document of text and live parts, [`setDocument`](#setdocument) makes the
 bar act on whichever text block the user is in.
 
-UXKit draws the bar, the same on every backend, and it never takes the keyboard:
-pressing a button leaves the text view's selection where it was.
-Command-B, -I and -U (Control off Apple's platforms) work in the text view itself,
-with or without a bar. For a screen reader each button is an element with its
-name, and the toggles say whether they are on.
+UXKit draws the bar's buttons, the same on every backend, and they never take
+the keyboard: pressing one leaves the text view's selection where it was. The
+pop-ups are the platform's own (a
+[`UXPopUpButton`](/compiler/api/uxkit/uxpopupbutton/) each). A choice from one
+gives the keyboard back to the text view. Command-B, -I and -U (Control off
+Apple's platforms) work in the text view itself, with or without a bar. For a
+screen reader each button is an element with its name, the toggles say whether
+they are on, and each pop-up is named.
+
+Every attribute the bar sets is one the text view shows natively on each
+backend and reads back as the user types. Each is written by
+[`htmlText`](/compiler/api/uxkit/uxtextview/#htmltext--sethtmltext) and read
+back by `setHTMLText`.
 
 ## In a form
 
 The bar is the class `UXFormatBar` in an rsc document or a JSON form. Its
-`buttons` attribute names the buttons, in any order: `bold`, `italic`,
-`underline`, `strike`, `bullets`, `numbers`, `link`, `quote`, or `all` (the
-default). Its outlets are `target`, `document` and `delegate`; in a JSON form an
-outlet of a view is written with the view's id:
+`buttons` attribute names the controls, in any order: `heading`, `font`,
+`size`, `bold`, `italic`, `underline`, `strike`, `color` (or `colour`),
+`highlight`, `align`, `bullets`, `numbers`, `indent`, `link`, `quote`, `basic`
+(bold to quote) or `all` (the default). Its outlets are `target`, `document` and
+`delegate`. In a JSON form, an outlet of a view is written with the view's id:
 
 ```json
 { "uxrsc": 1, "forms": [ { "form": "Compose", "owner": "Composer", "width": 600, "height": 400,
-  "views": [ { "id": "bar", "class": "UXFormatBar", "buttons": "bold italic underline link quote",
-               "top": 0, "left": 0, "width": 220, "height": 26 },
+  "views": [ { "id": "bar", "class": "UXFormatBar", "buttons": "heading font size bold italic underline color link",
+               "top": 0, "left": 0, "width": 560, "height": 26 },
              { "id": "body", "class": "UXTextView", "top": 30, "left": 0, "right": 0, "bottom": 0 } ],
   "outlets": { "bar.target": "body" } } ] }
 ```
 
 ## Topics
 
-[setTarget](#settarget) · [setDocument](#setdocument) · [setButtons](#setbuttons) · [preferredWidth](#preferredwidth) · [perform](#perform) · [isOn](#ison--isenabled) · [isEnabled](#ison--isenabled) · [refresh](#refresh) · [delegate](#delegate)
+[setTarget](#settarget) · [setDocument](#setdocument) · [setButtons](#setbuttons) · [setFontFamilies](#setfontfamilies--fontfamilies) · [preferredWidth](#preferredwidth) · [perform](#perform) · [chooseHeading](#chooseheading--choosefont--choosesize--choosecolor--choosehighlight) · [popupFor](#popupfor) · [isOn](#ison--isenabled) · [isEnabled](#ison--isenabled) · [refresh](#refresh) · [delegate](#delegate)
 
 ### setTarget
 
@@ -65,7 +86,7 @@ outlet of a view is written with the view's id:
 void setTarget(UXTextView* tv)
 ```
 
-The text view the buttons act on. The bar follows its selection and its changes
+The text view the controls act on. The bar follows its selection and its changes
 (through the view's `formatObserver`, beside its delegate, which stays the app's).
 
 ### setDocument
@@ -74,7 +95,7 @@ The text view the buttons act on. The bar follows its selection and its changes
 void setDocument(UXDocView* dv)
 ```
 
-A document's text blocks: the buttons act on the block the user is in (the last
+A document's text blocks: the controls act on the block the user is in (the last
 whose selection moved), the first until then, including blocks made later.
 
 ### setButtons
@@ -83,11 +104,31 @@ whose selection moved), the first until then, including blocks made later.
 void setButtons(i32 mask)
 ```
 
-Which buttons appear, as `UX_FMT_*` bits: `UX_FMT_BOLD`, `UX_FMT_ITALIC`,
-`UX_FMT_UNDERLINE`, `UX_FMT_STRIKE`, `UX_FMT_BULLETS`, `UX_FMT_NUMBERS`,
-`UX_FMT_LINK` and `UX_FMT_QUOTE` (its two buttons, out and in), or
-`UX_FMT_ALL`, the default. Related buttons are grouped, with a rule between
-groups.
+Which controls appear, as `UX_FMT_*` bits:
+
+- the pop-ups `UX_FMT_HEADING`, `UX_FMT_FONT`, `UX_FMT_SIZE`, `UX_FMT_COLOR`
+  and `UX_FMT_HIGHLIGHT`;
+- the buttons `UX_FMT_BOLD`, `UX_FMT_ITALIC`, `UX_FMT_UNDERLINE`,
+  `UX_FMT_STRIKE`, `UX_FMT_BULLETS`, `UX_FMT_NUMBERS` and `UX_FMT_LINK`;
+- the button groups `UX_FMT_ALIGN` (its four buttons), `UX_FMT_INDENT` (out and
+  in) and `UX_FMT_QUOTE` (out and in).
+
+`UX_FMT_BASIC` is bold to quote, and `UX_FMT_ALL` (the default) is every control.
+Related controls are grouped, with a rule between the groups.
+
+### setFontFamilies / fontFamilies
+
+```c
+void setFontFamilies(Array<String>* names)
+Array<String>* fontFamilies(void)
+```
+
+The font pop-up's families, in order. "Default" (the text view's own font)
+always comes first. With `nil`, the default, the pop-up offers a few standard
+faces (Helvetica, Arial, Georgia, Times New Roman, Courier New, Verdana) and then
+the families the platform has installed, where the backend can list them
+(AppKit, iOS and GTK). A selection in a family that is not on the list adds that
+family, so the pop-up can show it.
 
 ### preferredWidth
 
@@ -95,7 +136,7 @@ groups.
 i32 preferredWidth(void)
 ```
 
-The width the shown buttons take. The bar is `UX_FMT_HEIGHT` (26) high.
+The width the shown controls take. The bar is `UX_FMT_HEIGHT` (26) high.
 
 ### perform
 
@@ -103,11 +144,58 @@ The width the shown buttons take. The bar is `UX_FMT_HEIGHT` (26) high.
 void perform(i32 cmd)
 ```
 
-What a button does, for a menu item that does the same: `UX_FMT_CMD_BOLD`,
-`UX_FMT_CMD_ITALIC`, `UX_FMT_CMD_UNDERLINE`, `UX_FMT_CMD_STRIKE`,
-`UX_FMT_CMD_BULLETS`, `UX_FMT_CMD_NUMBERS`, `UX_FMT_CMD_LINK`,
-`UX_FMT_CMD_QUOTE_LESS` or `UX_FMT_CMD_QUOTE_MORE`. Nothing happens without a
-target, or with a read-only one.
+What a button does, for a menu item that does the same:
+
+- `UX_FMT_CMD_BOLD`, `UX_FMT_CMD_ITALIC`, `UX_FMT_CMD_UNDERLINE`,
+  `UX_FMT_CMD_STRIKE`;
+- `UX_FMT_CMD_ALIGN_LEFT`, `UX_FMT_CMD_ALIGN_CENTER`, `UX_FMT_CMD_ALIGN_RIGHT`,
+  `UX_FMT_CMD_ALIGN_JUSTIFY`;
+- `UX_FMT_CMD_BULLETS`, `UX_FMT_CMD_NUMBERS`;
+- `UX_FMT_CMD_INDENT_LESS`, `UX_FMT_CMD_INDENT_MORE`;
+- `UX_FMT_CMD_LINK`;
+- `UX_FMT_CMD_QUOTE_LESS`, `UX_FMT_CMD_QUOTE_MORE`.
+
+Nothing happens without a target, or with a read-only one.
+
+### chooseHeading / chooseFont / chooseSize / chooseColor / chooseHighlight
+
+```c
+void chooseHeading(i32 level)
+void chooseFont(String* family)
+void chooseSize(i32 size)
+void chooseColor(i32 rgb)
+void chooseHighlight(i32 rgb)
+```
+
+What a choice from a pop-up does, for a menu item that does the same:
+
+- a heading level for the paragraphs the selection touches: 1 to 3, or 0 for
+  body text;
+- a font family over the selection, `nil` for the text view's own;
+- a size, 0 for the default;
+- a text colour, `0xRRGGBB` or -1 for the view's ink;
+- a highlight, `0xRRGGBB` or -1 for none.
+
+The colour pop-up's swatches are Automatic, black, grey, red, orange, green,
+blue and purple. The highlight pop-up's are none, yellow, green, blue, pink,
+orange and grey. A colour on the selection that no swatch has is added as an
+item of its own (`#RRGGBB`).
+
+### popupFor
+
+```c
+UXPopUpButton* popupFor(i32 cmd)
+```
+
+The pop-up for `UX_FMT_CMD_HEADING`, `UX_FMT_CMD_FONT`, `UX_FMT_CMD_SIZE`,
+`UX_FMT_CMD_COLOR` or `UX_FMT_CMD_HIGHLIGHT`; `nil` when it is not shown. Its
+selected item is the selection's value, and its tags are the values:
+
+- the heading level;
+- the size;
+- the colour;
+- for the font pop-up, the family's place in [`fontFamilies`](#setfontfamilies--fontfamilies),
+  counted from 1, with 0 for Default.
 
 ### isOn / isEnabled
 
@@ -116,10 +204,12 @@ bool isOn(i32 cmd)
 bool isEnabled(i32 cmd)
 ```
 
-Whether a command's button is down (a toggle that is on), and whether it can be
-pressed: the buttons are disabled with no target or a read-only one, Decrease
-Quote Level at depth 0 and Increase at the deepest. `false` for a button that is
-not shown.
+Whether a command's button is down (a toggle that is on, or the selection's
+alignment), and whether it can be pressed.
+
+All the controls are disabled with no target or a read-only one. Decrease
+Indent is disabled with no indent, and Increase at the deepest; the quote
+buttons work the same way. Each is `false` for a button that is not shown.
 
 ### refresh
 

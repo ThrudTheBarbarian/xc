@@ -441,7 +441,7 @@ class UXTextLayout
         i32 i = start;
         while (i < end)
             {
-            UXTextStyle* a = UXTextStyle.at(as, i);
+            UXTextStyle* a = UXTextStyle.at(as, i).shown(baseSize);
             i32 j = UXTextLayout.styleEnd(as, i, end);
             i32 n = j - i;
             if (n > (i32)UX_TL_SCRATCH - (i32)1)

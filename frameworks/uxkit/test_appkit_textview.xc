@@ -8,12 +8,14 @@
 #import "UXView.xc"
 #import "UXTextView.xc"
 #import "UXGeometry.xc"
+#import "format_checks.xc"
 
 extern void ux_ak_test_textview_type(i32 handle, i32 node, u8* text);
 extern i32 ux_ak_test_textview_placeholder(i32 handle, i32 node, u8* out, i32 cap);
 extern void ux_ak_test_runloop();
 extern i32 ux_ak_test_textview_key(i32 handle, i32 node, i32 key, i32 shift);
 extern i32 ux_ak_test_textview_para(i32 handle, i32 node, i32 b, i32* first, i32* head, i32* strike, i32* under);
+extern i32 ux_ak_test_textview_look(i32 handle, i32 node, i32 b, i32* v, u8* fam, i32 cap);
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -49,6 +51,20 @@ bool textIs(UXTextView* tv, u8* want)
 bool boldAt(UXTextView* tv, i32 i)
     {
     return UXTextStyle.at(tv.attributedText(), i).bold;
+    }
+
+// the full rich-text set, looked at in the NSTextView
+class AKProbe : FormatProbe
+    {
+    i32 handle;
+    i32 look(UXTextView* tv, i32 b, i32* v, u8* fam, i32 cap)
+        {
+        return ux_ak_test_textview_look(handle, (i32)tv.index, b, v, fam, cap);
+        }
+    void type(UXTextView* tv, u8* text)
+        {
+        ux_ak_test_textview_type(handle, (i32)tv.index, text);
+        }
     }
 
 class Watcher : Object<UXTextViewDelegate>
@@ -271,6 +287,11 @@ void main(void)
     ux_ak_test_textview_key(win.handle, (i32)tv.index, (i32)117, (i32)0);
     UXTextStyle* ks = UXTextStyle.at(tv.attributedText(), (i32)3);
     ck(ks.italic && ks.underline, "...Command-I and Command-U");
+
+    // ---- the full set: headings, fonts, sizes, colours, highlights, alignment, indents ----
+    AKProbe* probe = new AKProbe();
+    probe.handle = win.handle;
+    gFails = gFails + FormatChecks.run(content, tv, probe, (i32)270);
 
     if (gFails == (i32)0)
         {

@@ -180,6 +180,8 @@ i32 ux_gtk_textview_read(i32 handle, i32 node, u8* buf, i32 cap, i32* runs, i32 
 void ux_gtk_textview_selection(i32 handle, i32 node, i32* start, i32* len);
 void ux_gtk_textview_set_selection(i32 handle, i32 node, i32 start, i32 len);
 void ux_gtk_textview_set_typing(i32 handle, i32 node, i32 flags, i32 colour, i32 size);
+void ux_gtk_text_font_name(i32 index, u8* name);
+i32 ux_gtk_text_font_families(u8* buf, i32 cap);
 void ux_gtk_textview_focus(i32 handle, i32 node);
 void ux_gtk_textview_set_editable(i32 handle, i32 node, i32 on);
 void ux_gtk_textview_set_placeholder(i32 handle, i32 node, u8* text);
@@ -1717,6 +1719,14 @@ class UXGtkDriver : Object<UXViewDriver>
     void textViewSetTyping(i32 handle, i32 node, i32 flags, i32 colour, i32 size)
         {
         ux_gtk_textview_set_typing(handle, node, flags, colour, size);
+        }
+    void textFontName(i32 index, u8* name)
+        {
+        ux_gtk_text_font_name(index, name);
+        }
+    i32 textFontFamilies(u8* buf, i32 cap)
+        {
+        return ux_gtk_text_font_families(buf, cap);
         }
     // A view the toolkit draws took the keyboard (UXWindow.makeFirstResponder; a document's part
     // selected): no native widget keeps the focus, so the keys come to the toolkit.

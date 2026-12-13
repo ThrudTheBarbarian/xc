@@ -747,10 +747,15 @@
   // undo key.  Undo is the worker's: the browser's own stops working once content is set from code.
   const tvs = new Map(); // id -> { el, typing }
   const tvAligns = ['left', 'right', 'center', 'justify'];
-  const TV_PARA = (7 << 8) | 2048; // a paragraph's quote level and list bit
+  // a paragraph's quote level, list bit, heading level (bits 12-13; its bold and size come in its runs)
+  // and indent steps (bits 14-16); a run's font family is bits 17-22 of its flags, an index into
+  // tvFonts (op 'font'), and its size word is the size in bits 0-7 and the highlight above (1 black)
+  const TV_PARA = (7 << 8) | 2048 | (3 << 12) | (7 << 14);
+  const TV_FONT = 63 << 17;
+  const tvFonts = [];
   const tvParaStyle = (d, pf) => {
-    const q = (pf >> 8) & 7, list = (pf & 2048) !== 0;
-    d.style.marginLeft = (q * 24 + (list ? 18 : 0)) + 'px';
+    const q = (pf >> 8) & 7, list = (pf & 2048) !== 0, ind = (pf >> 14) & 7;
+    d.style.marginLeft = ((q + ind) * 24 + (list ? 18 : 0)) + 'px';
     d.style.textIndent = list ? '-18px' : '0px';
     d.dataset.p = pf;
   };
@@ -761,9 +766,13 @@
     if (f & 1) css += 'font-weight:bold;';
     if (f & 2) css += 'font-style:italic;';
     if (f & (4 | 64)) css += 'text-decoration:' + ((f & 4) ? 'underline ' : '') + ((f & 64) ? 'line-through' : '') + ';';
+    const fam = tvFonts[(f >> 17) & 63];
     if (f & 8) css += 'font-family:ui-monospace,Menlo,Consolas,monospace;';
+    else if (fam) css += 'font-family:"' + fam.replace(/["\\;<>]/g, '') + '";';
     if (c & 0x1000000) css += 'color:#' + (c & 0xffffff).toString(16).padStart(6, '0') + ';';
-    if (z > 0) css += 'font-size:' + z + 'px;';
+    if (z & 255) css += 'font-size:' + (z & 255) + 'px;';
+    const hi = (z >>> 8) & 0xffffff;
+    if (hi) css += 'background-color:#' + (hi === 1 ? 0 : hi).toString(16).padStart(6, '0') + ';';
     sp.style.cssText = css;
     sp.textContent = text;
     return sp;
@@ -848,7 +857,7 @@
     const styleOf = (n) => {
       let f = 0, c = 0, z = 0;
       for (let e = n.parentElement; e && e !== el; e = e.parentElement) {
-        if (e.dataset && e.dataset.f !== undefined) { f |= +e.dataset.f & (15 | 64); if (!c) c = +e.dataset.c; if (!z) z = +e.dataset.s; }
+        if (e.dataset && e.dataset.f !== undefined) { f |= +e.dataset.f & (15 | 64 | TV_FONT); if (!c) c = +e.dataset.c; if (!z) z = +e.dataset.s; }
         const tag = e.tagName;
         if (tag === 'B' || tag === 'STRONG') f |= 1;
         if (tag === 'I' || tag === 'EM') f |= 2;
@@ -1068,7 +1077,7 @@
         const sel = document.getSelection();
         const r = sel.getRangeAt(0);
         r.deleteContents();
-        const sp = tvSpan(e.data, t.typing.f & 15, t.typing.c, t.typing.z);
+        const sp = tvSpan(e.data, t.typing.f & (15 | 64 | TV_FONT), t.typing.c, t.typing.z);
         r.insertNode(sp);
         r.setStart(sp.firstChild, sp.firstChild.length); r.collapse(true);
         sel.removeAllRanges(); sel.addRange(r);
@@ -1147,6 +1156,7 @@
       return 1;
     }
     if (q.op === 'frame') { tvFrame(q); return 1; }
+    if (q.op === 'font') { if (q.index > 0 && q.index < 64) tvFonts[q.index] = String(q.name); return 1; }
     const t = tvs.get(q.id);
     if (!t) return -1;
     if (q.op === 'set') { tvPaint(t, null); tvRender(t.el, dec.decode(q.text), q.runs); t.typing = null; tvSetSel(t, 0, 0); return 1; }
@@ -1186,6 +1196,41 @@
     if (q.op === 'setsel') { tvSetSel(t, q.start, q.len); return 1; }
     if (q.op === 'typing') { t.typing = { f: q.flags, c: q.colour, z: q.size }; return 1; }
     if (q.op === 'focus') { t.el.focus(); tvPaint(t, null); tvSetSel(t, t.lastSel[0], t.lastSel[1]); return 1; }
+    // For tests: text typed at the selection as the user types it, and how byte q.b shows -- its size,
+    // 1 if bold, the highlight (0x01RRGGBB, 0 none), its paragraph's left margin and alignment
+    // (UX_ALIGN_*) into q.sab's ints, its font family (the first named) as UTF-8 into q.fam.
+    if (q.op === 'testType') {
+      const s = tvSel(t);
+      t.el.focus();
+      tvSetSel(t, s[0], s[1]);
+      document.execCommand('insertText', false, q.text);
+      return 1;
+    }
+    if (q.op === 'testLook') {
+      let at = 0, hit = null;
+      for (const p of tvWalk(t.el)) {
+        for (const x of p.nodes) {
+          const n = u8len(x.text);
+          if (!hit && q.b >= at && q.b < at + n) hit = { node: x.node, block: p.block };
+          at += n;
+        }
+        at += 1; // the newline
+      }
+      if (!hit) return 0;
+      const e = hit.node.nodeType === 3 ? hit.node.parentElement : hit.node;
+      const cs = getComputedStyle(e), w = new Int32Array(q.sab);
+      w[0] = Math.round(parseFloat(cs.fontSize));
+      w[1] = (parseInt(cs.fontWeight, 10) || 400) >= 600 ? 1 : 0;
+      const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/.exec(cs.backgroundColor);
+      w[2] = m && (m[4] === undefined || +m[4] > 0) ? 0x1000000 | (+m[1] << 16) | (+m[2] << 8) | +m[3] : 0;
+      const bs = getComputedStyle(hit.block || t.el);
+      w[3] = Math.round(parseFloat(bs.marginLeft) || 0);
+      const ta = bs.textAlign;
+      w[4] = ta === 'right' || ta === 'end' ? 1 : ta === 'center' ? 2 : ta === 'justify' ? 3 : 0;
+      const fam = e.style.fontFamily ? cs.fontFamily.split(',')[0].trim().replace(/^["']|["']$/g, '') : '';
+      new Uint8Array(q.fam).set(enc.encode(fam).slice(0, q.fam.byteLength - 1));
+      return 1;
+    }
     if (q.op === 'remove') { t.el.remove(); if (t.sheet) t.sheet.remove(); tvs.delete(q.id); return 1; }
     // Sensitive text: no spellcheck, correction, capitals, completion or writing suggestions.
     if (q.op === 'sensitive') { uxQuiet(t.el, !!q.on); return 1; }

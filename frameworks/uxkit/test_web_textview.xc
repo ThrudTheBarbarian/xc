@@ -13,8 +13,26 @@
 #import "UXView.xc"
 #import "UXTextView.xc"
 #import "UXGeometry.xc"
+#import "format_checks.xc"
+
+extern i32 ux_tv_test_look(i32 win, i32 node, i32 b, i32* v, u8* fam, i32 cap);
+extern i32 ux_tv_test_type(i32 win, i32 node, u8* text);
 
 UXApplication* gTheApp;
+UXWindow* gWebWin;
+// the full rich-text set, looked at in the page's editor (computed styles); typing as the user types
+class WebProbe : FormatProbe
+    {
+    i32 look(UXTextView* tv, i32 b, i32* v, u8* fam, i32 cap)
+        {
+        return ux_tv_test_look(gWebWin.handle, (i32)tv.index, b, v, fam, cap);
+        }
+    void type(UXTextView* tv, u8* text)
+        {
+        ux_tv_test_type(gWebWin.handle, (i32)tv.index, text);
+        tv.nativeDidChange(); // (the page's own notice comes through the ring later)
+        }
+    }
 i32 gFails = 0;
 void ck(bool ok, u8* what)
     {
@@ -79,6 +97,8 @@ class Steps : Object<UXTextViewDelegate>
                fh.contains(String.withCString((u8*)"<s>gone</s>")) && fh.contains(String.withCString((u8*)"<a href=\"https://e.example\">site</a>")),
                "...read back from the page: the quote, the item, the strikethrough and the link all still there");
             step = (i32)6;
+            // the full set: headings, fonts, sizes, colours, highlights, alignment, indents
+            gFails = gFails + FormatChecks.run(gWebWin.contentView, tv, new WebProbe(), (i32)200);
             Stdio.printf(gFails == (i32)0 ? "PASS: UXTextView in a browser\n" : "FAIL: %d check(s)\n", gFails);
             gTheApp.stop();
             }
@@ -126,6 +146,7 @@ void main(void)
     gApp = app;
     gTheApp = app;
     UXWindow* win = new UXWindow();
+    gWebWin = win;
     win.open((u8*)"Text", UXGeom.make((i16)0, (i16)0, (i16)300, (i16)260), new UXView());
     app.addWindow(win);
     UXTextView* tv = new UXTextView();

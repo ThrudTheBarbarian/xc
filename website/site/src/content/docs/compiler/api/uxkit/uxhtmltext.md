@@ -30,8 +30,8 @@ static String* fromAttributed(AttributedString* as, i32 baseSize)
 
 Writes `as` as HTML:
 
-- Each paragraph is a `<div>`; an empty one holds a `<br>`. A centred, right-aligned or justified paragraph gets `text-align`.
-- Each run is escaped and wrapped in `<b>`, `<i>` and `<u>`, and in a `<span>` for its colour, its size and a monospace face.
+- Each paragraph is a `<div>`; an empty one holds a `<br>`. A heading is an `<h1>`, `<h2>` or `<h3>`. A centred, right-aligned or justified paragraph gets `text-align`, and an indented one `margin-left` (40 pixels a step).
+- Each run is escaped and wrapped in `<b>`, `<i>`, `<u>` and `<s>`, in an `<a href>` for a link, and in a `<span>` for its colour, its size, its font family (or a monospace face) and its highlight (`background-color`).
 - A run of spaces, or a space that starts a line, keeps its width (`&nbsp;`).
 
 Text at `baseSize`, in the view's ink, is written without a size or a colour, so
@@ -45,9 +45,10 @@ static AttributedString* toAttributed(u8* html)
 
 Reads HTML as styled text:
 
-- `b` and `strong` are bold, `i` and `em` italic, `u` and `a` underlined, and `code`, `tt` and `pre` monospace. Headings `h1` to `h6` are bold paragraphs.
+- `b` and `strong` are bold, `i` and `em` italic, `u` and `a` underlined, and `code`, `tt` and `pre` monospace. Headings `h1` to `h3` are headings of that level, and `h4` to `h6` bold paragraphs.
 - `p`, `div`, `li`, `tr`, `blockquote` and `pre` start and end a line; `br` breaks one.
-- A `style` attribute's `color`, `font-size`, `font-family` (a monospace family) and `text-align` are read, as are `<font color>` and colours as `#rgb`, `#rrggbb` or a few names.
+- A `style` attribute's `color`, `background-color` (or `background`), `font-size`, `font-family`, `text-align` and `margin-left` (or `padding-left`, in pixels or ems, as indent steps) are read, as are `<font color>` and `<font face>`, and colours as `#rgb`, `#rrggbb` or a few names.
+- `font-family` takes its first family. The generic `monospace`, and Courier, Menlo, Monaco and Consolas, read as monospace. Any other named family is kept by name. `serif`, `sans-serif` and the system font read as the view's font.
 - Entities are read by name (the common ones) and by number. An unknown one stays as typed.
 - White space collapses as a browser collapses it, except inside `pre`.
 - `script`, `style`, `head` and `title` are dropped with their contents. Other tags are dropped and their text kept.

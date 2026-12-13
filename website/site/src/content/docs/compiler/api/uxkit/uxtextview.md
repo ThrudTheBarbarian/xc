@@ -6,7 +6,9 @@ description: "An editable, multi-line rich-text view: the content is a Foundatio
 `UXTextView` is an editable, multi-line view of styled text. Its content is a
 Foundation [`AttributedString`](/compiler/api/attributedstring/), styled with
 the attributes [`UXTextStyle`](/compiler/api/uxkit/uxtextstyle/) names: bold,
-italic, underline, monospace, colour, size and paragraph alignment.
+italic, underline, strikethrough, monospace, a font family, colour, highlight,
+size and links, and for a whole paragraph its alignment, heading level, indent,
+quote level and list.
 
 ```c
 #import "UXTextView.xc"
@@ -58,7 +60,7 @@ for (u32 k = 0; k < as.runCount(); k = k + 1)
 
 ## Topics
 
-[setAttributedText](#setattributedtext) · [setText](#settext) · [attributedText](#attributedtext) · [text](#text) · [htmlText](#htmltext--sethtmltext) · [setHTMLText](#htmltext--sethtmltext) · [length](#length) · [selectedRange](#selectedrange) · [setSelectedRange](#setselectedrange) · [focus](#focus) · [insertText](#inserttext) · [toggleBold](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleItalic](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleUnderline](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleStrikethrough](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [setLink](#setlink) · [linkAt](#linkat--selectionlink--linkrange) · [selectionLink](#linkat--selectionlink--linkrange) · [linkRange](#linkat--selectionlink--linkrange) · [quoteLevel](#quotelevel--setquotelevel) · [setQuoteLevel](#quotelevel--setquotelevel) · [increaseQuoteLevel](#increasequotelevel--decreasequotelevel) · [decreaseQuoteLevel](#increasequotelevel--decreasequotelevel) · [listKind](#listkind) · [toggleList](#togglelist) · [setColor](#setcolor) · [setFontSize](#setfontsize) · [setAlignment](#setalignment) · [selectionStyle](#selectionstyle) · [setBackgroundColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setInk](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setCaretColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setSelectionColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setDefaultFontSize](#setdefaultfontsize) · [setMonospace](#setmonospace) · [setPlaceholder](#setplaceholder) · [showsPlaceholder](#showsplaceholder) · [wordCount](#wordcount--charactercount) · [characterCount](#wordcount--charactercount) · [setCountLabel](#setcountlabel) · [undo](#undo--redo) · [redo](#undo--redo) · [canUndo](#canundo--canredo) · [canRedo](#canundo--canredo) · [delegate](#delegate)
+[setAttributedText](#setattributedtext) · [setText](#settext) · [attributedText](#attributedtext) · [text](#text) · [htmlText](#htmltext--sethtmltext) · [setHTMLText](#htmltext--sethtmltext) · [length](#length) · [selectedRange](#selectedrange) · [setSelectedRange](#setselectedrange) · [focus](#focus) · [insertText](#inserttext) · [toggleBold](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleItalic](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleUnderline](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleStrikethrough](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [setLink](#setlink) · [linkAt](#linkat--selectionlink--linkrange) · [selectionLink](#linkat--selectionlink--linkrange) · [linkRange](#linkat--selectionlink--linkrange) · [quoteLevel](#quotelevel--setquotelevel) · [setQuoteLevel](#quotelevel--setquotelevel) · [increaseQuoteLevel](#increasequotelevel--decreasequotelevel) · [decreaseQuoteLevel](#increasequotelevel--decreasequotelevel) · [listKind](#listkind) · [toggleList](#togglelist) · [setColor](#setcolor) · [setHighlight](#sethighlight) · [setFontFamily](#setfontfamily) · [setFontSize](#setfontsize) · [setAlignment](#setalignment) · [alignmentOfSelection](#setalignment) · [headingLevel](#headinglevel--setheading) · [setHeading](#headinglevel--setheading) · [indentLevel](#indentlevel--setindentlevel--indent--outdent) · [setIndentLevel](#indentlevel--setindentlevel--indent--outdent) · [indent](#indentlevel--setindentlevel--indent--outdent) · [outdent](#indentlevel--setindentlevel--indent--outdent) · [selectionStyle](#selectionstyle) · [setBackgroundColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setInk](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setCaretColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setSelectionColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setDefaultFontSize](#setdefaultfontsize) · [setMonospace](#setmonospace) · [setPlaceholder](#setplaceholder) · [showsPlaceholder](#showsplaceholder) · [wordCount](#wordcount--charactercount) · [characterCount](#wordcount--charactercount) · [setCountLabel](#setcountlabel) · [undo](#undo--redo) · [redo](#undo--redo) · [canUndo](#canundo--canredo) · [canRedo](#canundo--canredo) · [delegate](#delegate)
 
 ### setAttributedText
 
@@ -244,6 +246,25 @@ void setColor(i32 rgb)
 
 Colours the selection `0xRRGGBB`. `-1` returns it to the view's ink.
 
+### setHighlight
+
+```c
+void setHighlight(i32 rgb)
+```
+
+Highlights the selection: `0xRRGGBB` behind its text. `-1` takes the highlight
+off. HTML writes it as `background-color`.
+
+### setFontFamily
+
+```c
+void setFontFamily(String* family)
+```
+
+Sets the selection in a font family, by name. `nil` returns it to the view's
+font. A family the platform does not have shows in its fallback, and the name is
+kept: it is read back and written to HTML as `font-family`.
+
 ### setFontSize
 
 ```c
@@ -260,6 +281,36 @@ void setAlignment(i32 align)
 
 Aligns every paragraph the selection touches: `UX_ALIGN_LEFT`,
 `UX_ALIGN_CENTER`, `UX_ALIGN_RIGHT` or `UX_ALIGN_JUSTIFY`.
+`alignmentOfSelection()` is the alignment of the selection's first paragraph.
+
+### headingLevel / setHeading
+
+```c
+i32 headingLevel(void)
+void setHeading(i32 level)
+```
+
+The heading level of the selection's first paragraph, and the level of every
+paragraph the selection touches: 1 to `UX_HEADING_MAX` (3), or 0 for body text.
+A heading shows bold and larger: about 1.8, 1.4 and 1.15 times the body size
+for levels 1, 2 and 3, unless its text has a size of its own. HTML writes a
+heading as `<h1>` to `<h3>`. Reading HTML takes `<h1>` to `<h3>` as headings,
+and `<h4>` to `<h6>` as bold body text.
+
+### indentLevel / setIndentLevel / indent / outdent
+
+```c
+i32 indentLevel(void)
+void setIndentLevel(i32 steps)
+void indent(void)
+void outdent(void)
+```
+
+The indent of the selection's first paragraph, in steps, and the indent of every
+paragraph the selection touches, from 0 to `UX_INDENT_MAX` (7); one step in, or
+one step out. An indent is apart from the quote level: the paragraph moves in by
+the same distance a quote level moves it, with no quote, and HTML writes it as
+`margin-left` (40 pixels a step), not a `<blockquote>`.
 
 ### selectionStyle
 
@@ -268,8 +319,9 @@ UXTextStyle* selectionStyle(void)
 ```
 
 The style of the selection's first byte, or of what is typed next when the
-selection is empty: bold, italic, underline, `strike`, the colour and size, and
-the paragraph's `alignment`, `quote` and `list`. A toolbar reads it to show which
+selection is empty: bold, italic, underline, `strike`, the `font`, colour,
+`background` and size, and the paragraph's `alignment`, `heading`, `indent`,
+`quote` and `list`. A toolbar reads it to show which
 styles are on; [`UXFormatBar`](/compiler/api/uxkit/uxformatbar/) is one.
 
 ### setBackgroundColor / setInk / setCaretColor / setSelectionColor

@@ -196,6 +196,7 @@ i32 ux_and_textview_read(i32 handle, i32 node, u8* buf, i32 cap, i32* runs, i32 
 void ux_and_textview_selection(i32 handle, i32 node, i32* start, i32* len);
 void ux_and_textview_set_selection(i32 handle, i32 node, i32 start, i32 len);
 void ux_and_textview_set_typing(i32 handle, i32 node, i32 flags, i32 colour, i32 size);
+void ux_and_text_font_name(i32 index, u8* name);
 void ux_and_textview_focus(i32 handle, i32 node);
 void ux_and_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, i32 sel, i32 size, i32 mono);
 void ux_and_make_stepper(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
@@ -1743,6 +1744,10 @@ class UXAndroidDriver : Object<UXViewDriver>
     void textViewSetTyping(i32 handle, i32 node, i32 flags, i32 colour, i32 size)
         {
         ux_and_textview_set_typing(handle, node, flags, colour, size);
+        }
+    void textFontName(i32 index, u8* name)
+        {
+        ux_and_text_font_name(index, name);
         }
     void textViewFocus(i32 handle, i32 node)
         {
