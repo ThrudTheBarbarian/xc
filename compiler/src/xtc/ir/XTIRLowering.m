@@ -11613,7 +11613,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             for (NSUInteger i = 0; i < args.count && i < node.arguments.count; i++)
                 {
                 NSUInteger pIdx = i + 1; // +1 for self
-                if (pIdx + 1 >= nParam)
+                if (pIdx + 1 >= nParam || pIdx >= [self declaredParamEndOf:sym])
                     break;
                 XTIRType* dstIR = sym.function.paramTypes[pIdx];
                 XTType* srcAST = [node.arguments[i] resolvedType];
@@ -11916,7 +11916,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         for (NSUInteger i = 0; i < args.count && i < node.arguments.count; i++)
             {
             NSUInteger pIdx = i + selfOff;
-            if (pIdx + 1 >= nParam)
+            if (pIdx + 1 >= nParam || pIdx >= [self declaredParamEndOf:sym])
                 break; // reached the Memory token / varargs
             XTIRType* dstIR = sym.function.paramTypes[pIdx];
             XTType* srcAST = [node.arguments[i] resolvedType];
@@ -12472,7 +12472,7 @@ static NSString* _Nullable primElemNameForType(XTType* t)
                 for (NSUInteger i = 0; i < ctorArgs.count && i < node.arguments.count; i++)
                     {
                     NSUInteger pIdx = i + 1; // skip self
-                    if (pIdx + 1 >= nParam)
+                    if (pIdx + 1 >= nParam || pIdx >= [self declaredParamEndOf:isym])
                         break; // reached the Memory token
                     XTIRType* dstIR = isym.function.paramTypes[pIdx];
                     XTType* srcAST = [node.arguments[i] resolvedType];
@@ -13000,6 +13000,19 @@ static const NSUInteger kVarargSlotBytes = 8;
     {
     return sym && sym.attributes[@"variadic"].boolValue && !sym.attributes[@"cabi"].boolValue &&
            !sym.attributes[@"exported"].boolValue;
+    }
+
+// The index past a callee's declared parameters in its IR signature: Mem's,
+// or a packed variadic's pack pointer's (#1315). No argument is coerced to
+// the pack pointer: the first variadic argument lines up with it, and an
+// integer there became a pointer (#1339's coercion) where the port packs it
+// as itself. As the port, whose argument loops run over the declared ones.
+- (NSUInteger)declaredParamEndOf:(nullable XTIRSymbol*)sym
+    {
+    NSUInteger n = sym.function.paramTypes.count;
+    if (n == 0)
+        return 0;
+    return n - 1 - ([self symPacksVarargs:sym] ? 1 : 0);
     }
 
 // A variadic callee's fixed parameter count from its IR signature: less Mem,
@@ -13638,7 +13651,7 @@ static const NSUInteger kVarargSlotBytes = 8;
                 for (NSUInteger k = 0; k < node.arguments.count; k++)
                     {
                     NSUInteger pIdx = selfOff + k;
-                    if (pIdx + 1 >= nParam)
+                    if (pIdx + 1 >= nParam || pIdx >= [self declaredParamEndOf:msym])
                         break; // reached Memory token / varargs
                     XTIRType* dstIR = msym.function.paramTypes[pIdx];
                     XTType* srcAST = [node.arguments[k] resolvedType];
@@ -13792,7 +13805,7 @@ static const NSUInteger kVarargSlotBytes = 8;
                 NSUInteger nParam = usym.function.paramTypes.count; // fixed + Mem
                 for (NSUInteger i = 0; i < uargs.count && i < node.arguments.count; i++)
                     {
-                    if (i + 1 >= nParam)
+                    if (i + 1 >= nParam || i >= [self declaredParamEndOf:usym])
                         break; // reached Memory token / varargs
                     XTIRType* dstIR = usym.function.paramTypes[i];
                     XTType* srcAST = [node.arguments[i] resolvedType];
@@ -13940,7 +13953,8 @@ static const NSUInteger kVarargSlotBytes = 8;
             // emit `ZExt %agg` — an integer extend on a struct.
             // A pointer parameter given an integer (`nil`, `0`) gets a pointer
             // (#1339); a pointer argument passes as it is.
-            if (srcAST && !widened && dstIR.kind == XTIRTypeKindPtr && av.type && XTIRTypeKindIsInteger(av.type.kind))
+            if (srcAST && !widened && dstIR.kind == XTIRTypeKindPtr && av.type && XTIRTypeKindIsInteger(av.type.kind)
+                && i < [self declaredParamEndOf:sym])
                 {
                 XTIRValue* pv = [self coerceScalarValue:av fromASTType:srcAST toIRType:dstIR];
                 if (pv)
