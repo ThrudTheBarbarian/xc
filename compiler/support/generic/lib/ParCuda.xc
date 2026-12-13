@@ -795,6 +795,17 @@ class ParCuda
         return _toHost(host, gParCuDev[k], (u64)bytes) == (i32)0;
         }
 
+    // Whether CUDA has the block at host registered (pinned): its pages
+    // must stay where they are (Vulkan's deferred runs replace a parked
+    // block's pages to land their results, #1417).
+    static bool registered(pointer host)
+        {
+        for (u32 i = (u32)0; i < (u32)PAR_CU_REG; i = i + (u32)1)
+            if (gParCuRegHost[i] == host)
+                return true;
+        return false;
+        }
+
     static bool pinned(pointer host, i64 bytes)
         {
         return pinnedFrom(host, bytes, (i64)1 << (i64)20);
