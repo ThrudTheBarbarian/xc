@@ -31,6 +31,8 @@ ROOT=$(pwd); XCA="$(cd "$(dirname "$XC")" && pwd)/$(basename "$XC")"
 ssh $SSHO "$WH" "Remove-Item -Recurse -Force $R -ErrorAction SilentlyContinue; New-Item -ItemType Directory $R | Out-Null"
 scp $SSHO -q -r "$B/"* "$WH:$R/" || { echo "FAIL win64: cannot copy to $WH"; exit 1; }
 win() { ssh $SSHO "$WH" "cd $R; \$env:XCC_PLUGIN_STORE=\"\$PWD\\store\"; .\\host.exe $1 $2" 2>&1; }
+# The same with the store named relative to the working directory (#1458).
+winrel() { ssh $SSHO "$WH" "cd $R; \$env:XCC_PLUGIN_STORE=\"relstore\"; .\\host.exe $1 $2" 2>&1; }
 check() { # name, expected, bundle, answer
     local out; out=$(win "$3" "$4")
     if printf '%s' "$out" | grep -q -- "$2"; then echo "PASS win64 $1"
@@ -42,5 +44,7 @@ check "trusted after"         "run -> 17"                        spice none
 check "tampered refused"      "has changed since it was signed"  bad yes
 check "export table checked"  "its code has no _XtP_Ghost"       ghost yes
 check "a shipped dependency"  "run -> 34"                        dep yes
+# A relative store: LoadLibraryEx needs the whole path.
+if winrel spice yes | grep -q "run -> 17"; then echo "PASS win64 relative store"; else echo "FAIL win64 relative store"; winrel spice yes | head -3 | sed 's/^/    /'; rc=1; fi
 [ $rc = 0 ] && echo "--- plugin win64: pass ---" || echo "--- plugin win64: FAIL ---"
 exit $rc

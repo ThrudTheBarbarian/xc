@@ -35,6 +35,9 @@ void loaded(Plugin* p)
         Stdio.printf("refused: %s\n", Plugin.lastError().cString());
         return;
     }
+    // A protocol the plugin does not provide has no table (#1458).
+    Stdio.printf("table for a protocol it does not provide: %s\n",
+                 p.table(String.withCString("Nonesuch")) == (pointer)0 ? "none" : "SOME");
     Spice.bind(p.table(String.withCString("Spice")));
     Stdio.printf("run -> %d\n", Spice.run((i32)7));
     u8[4] b;

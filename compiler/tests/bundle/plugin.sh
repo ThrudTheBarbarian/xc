@@ -31,6 +31,7 @@ export XCC_PLUGIN_STORE="$L/store"
 check "no consent callback"   "refused: spice is not trusted yet" "$L/host" "$L/spice" none
 check "consent refused"       "refused: spice was not trusted"   "$L/host" "$L/spice" no
 check "consent given"         "run -> 17"                        "$L/host" "$L/spice" yes
+check "unprovided protocol"   "does not provide: none"           "$L/host" "$L/spice" yes
 check "callback into the host" "host emit spice 5"               "$L/host" "$L/spice" yes
 check "trusted after"         "run -> 17"                        "$L/host" "$L/spice" none
 

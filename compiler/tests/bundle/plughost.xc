@@ -40,6 +40,9 @@ i32 main(void)
         Stdio.printf("refused: %s\n", Plugin.lastError().cString());
         return 1;
     }
+    // A protocol the plugin does not provide has no table (#1458).
+    Stdio.printf("table for a protocol it does not provide: %s\n",
+                 p.table(String.withCString("Nonesuch")) == (pointer)0 ? "none" : "SOME");
     Run_t* run = (Run_t*)p.symbol(String.withCString("SpiceTool$run"));
     if (run == (Run_t*)0) {
         Stdio.printf("no SpiceTool$run\n");

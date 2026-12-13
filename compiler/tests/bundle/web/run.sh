@@ -66,6 +66,7 @@ run() { timeout 30 node "$L/$1.js" "$U/$2" "$3"; }
 check "no consent callback"    "refused: spice is not trusted yet"  run host spice none
 check "consent refused"        "refused: spice was not trusted"     run host spice no
 check "host calls the plugin"  "run -> 17"                          run host spice yes
+check "unprovided protocol"    "does not provide: none"             run host spice none
 check "plugin calls the host"  "host emit 5 bytes"                  run host spice none
 check "a buffer both ways"     "sum -> 10, first byte now 99"       run host spice none
 check "tampered code"          "has changed since it was signed"    run host badcode none

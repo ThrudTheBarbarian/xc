@@ -85,6 +85,8 @@ void _xt_plugin_cache_get(u32 token, u8* u, u32 un);
 #if OS_windows
 pointer LoadLibraryExA(u8* path, pointer file, u32 flags);
 pointer GetProcAddress(pointer module, u8* name);
+u32 GetFullPathNameA(u8* name, u32 size, u8* buf, pointer filePart);
+u32 GetLastError(void);
 #elif ARCH_arm64 || ARCH_x86_64
 pointer dlopen(u8* path, i32 mode);
 pointer dlsym(pointer handle, u8* name);
@@ -144,6 +146,7 @@ class Plugin : Object
     pointer _handle;
     u32 _web;
     Map* _files;
+    Map* _provides;   // the signed manifest's "provides": protocol -> "major.minor"
     Map* _readonly;
     Map* _writeable;
     String* _keyId;
@@ -196,6 +199,20 @@ class Plugin : Object
         return String.withCString("macos-arm64");
 #endif
         }
+
+#if OS_windows
+    // A whole path with backslashes: LoadLibraryExA searching the DLL's own
+    // directory (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR) refuses a relative one, so
+    // a relative $XCC_PLUGIN_STORE could not load anything (#1458).
+    static String* _winFull(String* path)
+        {
+        u8[1024] buf;
+        u32 n = GetFullPathNameA(path.cString(), (u32)1024, &buf[0], (pointer)0);
+        if (n == (u32)0 || n >= (u32)1024)
+            return path;
+        return String.withBytes(&buf[0], n);
+        }
+#endif
 
     // The private store: $XCC_PLUGIN_STORE, else ~/.xcc/plugins.
     static String* _store(void)
@@ -805,8 +822,8 @@ class Plugin : Object
                 continue;
             String* full = BundleSign._join(dir, f);
 #if OS_windows
-            if (LoadLibraryExA(full.cString(), (pointer)0, (u32)0x00000900) == (pointer)0)
-                return Plugin._fail(String.withFormat("%s: the system would not load %s", name.cString(), f.cString()));
+            if (LoadLibraryExA(Plugin._winFull(full).cString(), (pointer)0, (u32)0x00000900) == (pointer)0)
+                return Plugin._fail(String.withFormat("%s: the system would not load %s (error %u)", name.cString(), f.cString(), GetLastError()));
 #elif ARCH_arm64 || ARCH_x86_64
             if (dlopen(full.cString(), (i32)2) == (pointer)0)
                 {
@@ -822,9 +839,9 @@ class Plugin : Object
         p._adopt(m);
 #if OS_windows
         // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32
-        p._handle = LoadLibraryExA(lib.cString(), (pointer)0, (u32)0x00000900);
+        p._handle = LoadLibraryExA(Plugin._winFull(lib).cString(), (pointer)0, (u32)0x00000900);
         if (p._handle == (pointer)0)
-            return Plugin._fail(String.withFormat("%s: the system would not load %s", name.cString(), code.cString()));
+            return Plugin._fail(String.withFormat("%s: the system would not load %s (error %u)", name.cString(), code.cString(), GetLastError()));
 #elif ARCH_arm64 || ARCH_x86_64
         p._handle = dlopen(lib.cString(), (i32)2);
         if (p._handle == (pointer)0)
@@ -1240,6 +1257,12 @@ class Plugin : Object
     // it provides none by that name.
     pointer table(String* proto)
         {
+        // Only a protocol the signed manifest says it provides, on every
+        // target: on the web the module answers for any name, and the first
+        // call through a protocol it does not provide stopped the program
+        // (#1458).
+        if (proto == (String*)0 || _provides == (Map*)0 || _provides.get((Hashable*)proto) == (Object*)0)
+            return (pointer)0;
 #if ARCH_wasm32
         return (pointer)_web;
 #else
@@ -1253,6 +1276,7 @@ class Plugin : Object
     void _adopt(Map* m)
         {
         _files = (Map*)m.get((Hashable*)String.withCString("files"));
+        _provides = (Map*)m.get((Hashable*)String.withCString("provides"));
         _keyId = (String*)((Map*)m.get((Hashable*)String.withCString("publisher"))).get((Hashable*)String.withCString("keyId"));
         Map* props = (Map*)m.get((Hashable*)String.withCString("properties"));
         _readonly = props == (Map*)0 ? (Map*)0 : (Map*)props.get((Hashable*)String.withCString("readonly"));
