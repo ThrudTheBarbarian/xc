@@ -393,6 +393,9 @@ protocol UXViewDriver
     // replaces it), its window brought to the front: 1 if there is one.  Whether it has the keyboard now.
     optional i32 toolbarSearchFocus(i32 handle, i32 node, i32 tag);
     optional i32 toolbarSearchHasFocus(i32 handle, i32 node, i32 tag);
+    // Open the platform's own toolbar customisation (AppKit's "Customize Toolbar..." palette) for the
+    // native toolbar at this node; 1 when it opened.  Absent or 0: UXToolbar opens its drawn sheet.
+    optional i32 toolbarRunCustomization(i32 handle, i32 node);
     // Whether this backend makes the toolbar's search fields itself (1), as it does when its toolbar is
     // native; absent or 0: the toolbar hosts a UXTextField.
     optional i32 nativeToolbarSearch(void);

@@ -92,6 +92,7 @@ struct W32Node
     i32 gW32Native;     // §10 native-object counter (live windows)
 pointer gW32Hwnds[64];
 u32 gW32PopupSig[262144]; // [handle*4096 + node] -> the items last given a native combo box (nativeItemsSig)
+i32 gW32ToolbarGen[262144]; // [handle*4096 + node] -> the toolbar arrangement its control was built from
 i32 gW32SheetOf[64];    // a sheet's parent handle (UXWindow.openSheet), or 0  // i32 handle -> HWND (handles start at 1)
 // Tests only: a hook for the common dialogs (ChooseColor, ChooseFont, GetOpenFileName,
 // GetSaveFileName).  It sees the real dialog's messages first, so a gate can answer the dialog as a
@@ -2308,6 +2309,30 @@ void w32SourceListStyle(pointer c)
 // ---- an outline item's context menu (UXOutlineDataSource.menuForItem) --------------------------------
 // A right click on a SysTreeView32: the item under the pointer (TVM_HITTEST), its row, and the outline's
 // menu for it at the pointer in the window's content.
+// A right click on a customisable toolbar: its More... menu (the items off the bar, then Customize
+// Toolbar...) at the pointer.
+bool w32ToolbarRClick(NMHDR* nh)
+    {
+    if (nh.code != (u32)$FFFFFFFB) // NM_RCLICK
+        {
+        return false;
+        }
+    u8 cls[32];
+    if (GetClassNameA(nh.hwndFrom, (pointer)&cls[0], (i32)32) == (i32)0 || !UXIcon.same(&cls[0], (u8*)"ToolbarWindow32"))
+        {
+        return false;
+        }
+    UXToolbar* tb = (UXToolbar* ?)(Object*)GetWindowLongPtrA(nh.hwndFrom, (i32)GWLP_USERDATA);
+    if (tb == (UXToolbar*)0 || tb.allowedCount() == (i32)0)
+        {
+        return false;
+        }
+    POINT p;
+    GetCursorPos((pointer)&p);
+    ScreenToClient(nh.hwndFrom, (pointer)&p);
+    tb.showMoreMenu((i32)p.x, (i32)p.y);
+    return true;
+    }
 pointer w32TreeRClick(NMHDR* nh, pointer lp, i32* handled)
     {
     handled[0] = (i32)0;
@@ -3024,6 +3049,10 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
         if (slHandled != (i32)0)
             {
             return trResult;
+            }
+        if (w32ToolbarRClick(nh))
+            {
+            return (pointer)1;
             }
         if (nh.code == (u32)EN_SELCHANGE)
             {
@@ -7598,8 +7627,15 @@ class UXWin32Driver : Object<UXViewDriver>
                 UXToolbar* tbw = (UXToolbar* ?)(Object*)t.nodes[i].peer;
                 if (tbw != (UXToolbar*)0)
                     {
+                    // rearranged since it was built (customisation, Reset): made again from the items
+                    if (t.nodes[i].ctrl != (pointer)0 && gW32ToolbarGen[handle * (i32)4096 + i] != tbw.nativeGeneration())
+                        {
+                        DestroyWindow(t.nodes[i].ctrl);
+                        t.nodes[i].ctrl = (pointer)0;
+                        }
                     if (t.nodes[i].ctrl == (pointer)0)
                         {
+                        gW32ToolbarGen[handle * (i32)4096 + i] = tbw.nativeGeneration();
                         pointer c = self.w32MakeToolbar(parent, i, ax, ay, w, hh);
                         // Attach our hand-drawn 16x16 glyphs (New/Open/Delete/generic), the Win32 counterpart
                         // of the mac NSToolbar's per-item symbol.  (Wine's TB_LOADIMAGES gives an empty list.)

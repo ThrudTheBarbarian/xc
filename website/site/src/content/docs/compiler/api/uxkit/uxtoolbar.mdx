@@ -49,6 +49,7 @@ void onTool(UXControl* sender) {
 
 **Items** · [addItem](#additem) · [setItemIcon](#setitemicon) · [setItemImage](#setitemimage) · [addSpace](#addspace) · [addFlexibleSpace](#addflexiblespace) · [addSeparator](#addseparator) · [count](#count)
 **Search** · [addSearchField](#addsearchfield) · [searchText](#searchtext--setsearchtext) · [setSearchText](#searchtext--setsearchtext) · [setOnSearchChange](#setonsearchchange--setonsearchsubmit) · [setOnSearchSubmit](#setonsearchchange--setonsearchsubmit) · [focusSearchField](#focussearchfield--searchfieldhasfocus) · [searchFieldHasFocus](#focussearchfield--searchfieldhasfocus)
+**Customisation** · [allowItem](#allowitem--allowsearchfield) · [allowSearchField](#allowitem--allowsearchfield) · [setDefaultItems](#setdefaultitems) · [setAutosaveName](#setautosavename--setautosavestore) · [setAutosaveStore](#setautosavename--setautosavestore) · [runCustomization](#runcustomization--runcustomizationsheet) · [runCustomizationSheet](#runcustomization--runcustomizationsheet) · [itemIdentifiers](#itemidentifiers--setitemidentifiers) · [setItemIdentifiers](#itemidentifiers--setitemidentifiers) · [resetToDefaults](#resettodefaults) · [setShowsMoreItem](#setshowsmoreitem--moremenu--missingitems) · [moreMenu](#setshowsmoreitem--moremenu--missingitems) · [missingItems](#setshowsmoreitem--moremenu--missingitems) · [clickedTag](#clickedtag)
 **Selection** · [selection](#selection)
 **Overflow** · [overflow](#overflow)
 **Geometry** · [layout](#layout)
@@ -171,6 +172,149 @@ void searchMail(void)
     toolbar.focusSearchField(SEARCH_TAG);
     }
 ```
+
+## Customisation
+
+The user can choose which items are on the bar and in what order, as with
+"Customize Toolbar…" in a Mac app. The app declares every item that may be on
+the bar and a default arrangement. The user's arrangement is saved under a key
+and restored the next time the app starts. A trailing "More…" item can list the
+allowed items that are not on the bar, so every action stays reachable.
+
+```c
+tb.allowItem((u8*)"new",    (u8*)"New",    (u8*)"compose", NEW, 48);
+tb.allowItem((u8*)"reply",  (u8*)"Reply",  (u8*)"reply",   REPLY, 48);
+tb.allowItem((u8*)"delete", (u8*)"Delete", (u8*)"delete",  DELETE, 48);
+tb.allowItem((u8*)"flag",   (u8*)"Flag",   (u8*)"flag",    FLAG, 48);
+tb.allowItem((u8*)"print",  (u8*)"Print",  (u8*)"print",   PRINT, 48);
+tb.allowSearchField((u8*)"search", (u8*)"Search", (u8*)"Search Mail", SEARCH, 180);
+tb.setAutosaveStore(UXKeyValueStore.forDomain((u8*)"mymail"));
+tb.setAutosaveName((u8*)"main");                        // restores the saved arrangement, if any
+tb.setDefaultItems((u8*)"new,reply,delete,flex,search"); // the first launch's, and Reset's
+tb.setShowsMoreItem(true);
+tb.setAction(&self.onTool);
+
+void onTool(UXControl* sender) {
+    switch (((UXToolbar*)sender).clickedTag()) { ... } // a click on the bar or a pick from More...
+}
+```
+
+An arrangement is a list of item identifiers separated by commas. Besides the
+allowed items' identifiers it can hold `space` (a fixed gap), `flex` (a flexible
+space) and `sep` (a separator), each as often as wanted. An item is on the bar
+once.
+
+The user customises the bar in one of these places:
+
+- **macOS:** AppKit's own customisation palette. It opens from the toolbar's
+  context menu, or from `runCustomization`. The palette offers the allowed items
+  and the app's default set.
+- **Everywhere else:** a sheet that UXKit draws. It opens from `runCustomization`,
+  from the toolbar's context menu, or from More…'s "Customize Toolbar…". It
+  shows the allowed items and the gaps in a grid, with the bar beneath them.
+  Drag an item from the grid onto the bar to add it, along the bar to move it,
+  or off the bar to remove it. "Reset to Defaults" puts back the default set.
+
+Every change lands on the bar at once and is saved.
+
+On iOS and Android the native toolbar is built from the arrangement, the saved
+one or the default, and from More…, when its window is shown. The drawn sheet
+can open there too, but the native bar does not show a new arrangement until
+the window is built again. Phone toolbars are usually not the user's to
+customise.
+
+### allowItem / allowSearchField
+
+```c
+void allowItem(u8* ident, u8* label, u8* icon, i32 tag, i16 width)
+void allowSearchField(u8* ident, u8* label, u8* placeholder, i32 tag, i16 width)
+```
+
+These declare an item that may be on the bar. It has an identifier, the label
+shown under it and in More…, a [`UXIcon`](/compiler/api/uxkit/uxicon/) name (or
+`""`), its tag (for the action) and its width. `allowSearchField` declares a
+search field, as [`addSearchField`](#addsearchfield) would add one.
+
+### setDefaultItems
+
+```c
+void setDefaultItems(u8* idents)
+u8* defaultItems(void)
+```
+
+The default arrangement. The bar takes it now, unless an arrangement was saved
+under the autosave name. Call it after `setAutosaveName`, as above.
+
+### setAutosaveName / setAutosaveStore
+
+```c
+void setAutosaveName(u8* key)
+void setAutosaveStore(UXKeyValueStore* store)
+```
+
+The arrangement is saved under `UXToolbar.<key>` in a
+[`UXKeyValueStore`](/compiler/api/uxkit/uxkeyvaluestore/), and restored when
+the name is set. Without `setAutosaveStore` the store is
+`UXKeyValueStore.standard()`, which every program shares. Give the app's own
+domain to keep its key apart from other programs' keys.
+
+### runCustomization / runCustomizationSheet
+
+```c
+UXToolbarSheet* runCustomization(void)
+UXToolbarSheet* runCustomizationSheet(void)
+```
+
+`runCustomization` opens the platform's own customisation where there is one
+(AppKit's palette for the native `NSToolbar`), and returns null. Elsewhere it
+opens the drawn sheet, on the toolbar's window as a sheet, and returns it.
+`runCustomizationSheet` opens the drawn sheet on every backend, for an app that
+wants the same sheet everywhere. `UXToolbarSheet.close` closes it, as its Done
+button does.
+
+### itemIdentifiers / setItemIdentifiers
+
+```c
+u8* itemIdentifiers(void)
+void setItemIdentifiers(u8* idents)
+```
+
+The arrangement now, and a new one. `setItemIdentifiers` drops unknown
+identifiers and second copies of an item, saves the result under the autosave
+name, and rebuilds a native toolbar.
+
+### resetToDefaults
+
+```c
+void resetToDefaults(void)
+```
+
+The default arrangement again, saved. This is what the sheet's "Reset to
+Defaults" button does.
+
+### setShowsMoreItem / moreMenu / missingItems
+
+```c
+void setShowsMoreItem(bool on)
+UXMenu* moreMenu(void)
+Array<UXToolbarItem>* missingItems(void)
+```
+
+`setShowsMoreItem(true)` puts a "More…" item at the end of the bar. A click on
+it pops up `moreMenu`: the allowed items that are not on the bar, by name, in
+the order allowed, then "Customize Toolbar…". Choosing an item fires the
+toolbar's action as a click on it would. `missingItems` is that list of items,
+for an app that builds a menu of its own. The More… item has the tag
+`UXTB_MORE_TAG` and is not part of the arrangement.
+
+### clickedTag
+
+```c
+i32 clickedTag(void)
+```
+
+The tag of the item last clicked on the bar or chosen from More…, or `-1`
+before any. It is the same on every backend, native or drawn.
 
 ### count
 

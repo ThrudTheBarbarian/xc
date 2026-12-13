@@ -6491,6 +6491,14 @@ void ux_ak_set_toolbar_search_hooks(void* changed, void* submitted)
     g_tb_search_changed = (ux_tb_search_fn)changed;
     g_tb_search_submitted = (ux_tb_submit_fn)submitted;
     }
+/* The user rearranged the bar (the customization palette, or a Cmd-drag): its items, in order, as
+   "t5" (an item's tag), "s6" (a search item's), "flex" and "space", separated by commas. */
+typedef void (*ux_tb_changed_fn)(int handle, int node, const char* items);
+static ux_tb_changed_fn g_tb_changed = 0;
+void ux_ak_set_toolbar_changed_hook(void* changed)
+    {
+    g_tb_changed = (ux_tb_changed_fn)changed;
+    }
 @interface UXToolbarDelegate : NSObject <NSToolbarDelegate, NSSearchFieldDelegate>
 @property(assign, nonatomic) int handle;
 @property(assign, nonatomic) int node;
@@ -6500,11 +6508,54 @@ void ux_ak_set_toolbar_search_hooks(void* changed, void* submitted)
 @property(strong, nonatomic) NSMutableDictionary* icons;  // ident -> NSImage (an SF Symbol or the app's)
 @property(strong, nonatomic) NSMutableDictionary* widths; // a search item's ident -> NSNumber
 @property(assign, nonatomic) BOOL selectable;             // the items are tabs (UXToolbar.setSelectable)
+@property(strong, nonatomic) NSMutableArray* allowed;      // items the palette offers that are not on the bar
+@property(strong, nonatomic) NSMutableArray* defaults;     // the app's default set (the palette's "default set")
+@property(assign, nonatomic) BOOL reportQueued;            // a change report is on its way to the model
 @end
 @implementation UXToolbarDelegate
+/* The bar is built from the model's arrangement (order); the palette's default set is the app's
+   default set, where it gave one (UXToolbar.setDefaultItems). */
 - (NSArray*)toolbarDefaultItemIdentifiers:(NSToolbar*)tb
     {
+    if ([self.defaults count] && [tb customizationPaletteIsRunning])
+        return self.defaults;
     return self.order;
+    }
+/* The palette (or a Cmd-drag) added or removed an item: tell the model the new arrangement, once the
+   change has landed. */
+- (void)toolbarWillAddItem:(NSNotification*)note
+    {
+    [self queueReport:[note object]];
+    }
+- (void)toolbarDidRemoveItem:(NSNotification*)note
+    {
+    [self queueReport:[note object]];
+    }
+- (void)queueReport:(NSToolbar*)tb
+    {
+    if (self.reportQueued || ![self.allowed count] && ![self.defaults count])
+        return;
+    self.reportQueued = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.reportQueued = NO;
+        [self reportItems:tb];
+    });
+    }
+- (void)reportItems:(NSToolbar*)tb
+    {
+    NSMutableArray* parts = [NSMutableArray array];
+    for (NSToolbarItem* it in [tb items])
+        {
+        NSString* ident = [it itemIdentifier];
+        if ([ident isEqualToString:NSToolbarFlexibleSpaceItemIdentifier])
+            [parts addObject:@"flex"];
+        else if ([ident isEqualToString:NSToolbarSpaceItemIdentifier])
+            [parts addObject:@"space"];
+        else if (self.tagmap[ident])
+            [parts addObject:[NSString stringWithFormat:@"%@%d", [ident hasPrefix:@"xgtbs_"] ? @"s" : @"t", [self.tagmap[ident] intValue]]];
+        }
+    if (g_tb_changed)
+        g_tb_changed(self.handle, self.node, [[parts componentsJoinedByString:@","] UTF8String]);
     }
 /* A selectable toolbar's items are its panes: every plain item can be the selected one. */
 - (NSArray*)toolbarSelectableItemIdentifiers:(NSToolbar*)tb
@@ -6520,6 +6571,9 @@ void ux_ak_set_toolbar_search_hooks(void* changed, void* submitted)
 - (NSArray*)toolbarAllowedItemIdentifiers:(NSToolbar*)tb
     {
     NSMutableArray* a = [self.order mutableCopy];
+    for (NSString* ident in self.allowed)
+        if (![a containsObject:ident])
+            [a addObject:ident];
     if (![a containsObject:NSToolbarFlexibleSpaceItemIdentifier])
         [a addObject:NSToolbarFlexibleSpaceItemIdentifier];
     if (![a containsObject:NSToolbarSpaceItemIdentifier])
@@ -6611,6 +6665,7 @@ void ux_ak_set_toolbar_search_hooks(void* changed, void* submitted)
 static id g_tb_delegate[UX_MAXW];        // keep each window's delegate alive
 static int g_tb_build_selectable, g_tb_build_preference;
 static NSMutableArray* g_tb_build_order; // scratch during begin/add/install
+static NSMutableArray *g_tb_build_allowed, *g_tb_build_defaults;
 static NSMutableDictionary *g_tb_build_labels, *g_tb_build_tags, *g_tb_build_icons, *g_tb_build_widths;
 
 void ux_ak_toolbar_begin(int handle, int node)
@@ -6618,6 +6673,8 @@ void ux_ak_toolbar_begin(int handle, int node)
     (void)handle;
     (void)node;
     g_tb_build_order = [NSMutableArray array];
+    g_tb_build_allowed = [NSMutableArray array];
+    g_tb_build_defaults = [NSMutableArray array];
     g_tb_build_labels = [NSMutableDictionary dictionary];
     g_tb_build_tags = [NSMutableDictionary dictionary];
     g_tb_build_icons = [NSMutableDictionary dictionary];
@@ -6762,6 +6819,89 @@ void ux_ak_toolbar_add(int handle, int node, int tag, const char* label, int typ
         }
     [g_tb_build_order addObject:ident];
     }
+/* While the toolbar is built: an item the user may place that is not on the bar now (the palette
+   offers it), and the app's default set, one item at a time (type as UXTB_*: 1 space, 2 flex, 4 a
+   search item, 0 an item; a separator has no NSToolbar item). */
+void ux_ak_toolbar_allow(int tag, const char* label, int search, int width)
+    {
+    NSString* ident = [NSString stringWithFormat:search ? @"xgtbs_%d" : @"xgtb_%d", tag];
+    g_tb_build_labels[ident] = ak_ns(label ? label : "");
+    g_tb_build_tags[ident] = @(tag);
+    if (search)
+        g_tb_build_widths[ident] = @(width);
+    [g_tb_build_allowed addObject:ident];
+    }
+void ux_ak_toolbar_default(int tag, int type)
+    {
+    if (type == 3)
+        return;
+    NSString* ident = type == 2 ? NSToolbarFlexibleSpaceItemIdentifier : type == 1 ? NSToolbarSpaceItemIdentifier
+                    : [NSString stringWithFormat:type == 4 ? @"xgtbs_%d" : @"xgtb_%d", tag];
+    [g_tb_build_defaults addObject:ident];
+    }
+/* Open the toolbar's customization palette (UXToolbar.runCustomization); 1 when it opened. */
+int ux_ak_toolbar_run_customization(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return 0;
+    NSToolbar* tb = [g_win[handle] toolbar];
+    if (!tb || ![tb allowsUserCustomization])
+        return 0;
+    [tb runCustomizationPalette:nil];
+    return 1;
+    }
+/* For tests: whether the palette is up; the palette's default set and the bar's items as reported
+   (into buf); a change as the palette makes one (remove the item at index rm, then insert the item
+   with tag ins at index at; -1 skips either); and close the palette. */
+int ux_ak_test_toolbar_palette(int handle, int op, int rm, int ins, int at, char* buf, int cap)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return -1;
+    NSToolbar* tb = [g_win[handle] toolbar];
+    UXToolbarDelegate* d = g_tb_delegate[handle];
+    if (!tb || !d)
+        return -1;
+    if (op == 0)
+        return [tb customizationPaletteIsRunning] ? 1 : 0;
+    if (op == 1 || op == 2)
+        {
+        NSArray* ids = op == 1 ? [d toolbarDefaultItemIdentifiers:tb] : [[tb items] valueForKey:@"itemIdentifier"];
+        NSMutableArray* parts = [NSMutableArray array];
+        for (NSString* ident in ids)
+            {
+            if ([ident isEqualToString:NSToolbarFlexibleSpaceItemIdentifier])
+                [parts addObject:@"flex"];
+            else if ([ident isEqualToString:NSToolbarSpaceItemIdentifier])
+                [parts addObject:@"space"];
+            else if (d.tagmap[ident])
+                [parts addObject:[NSString stringWithFormat:@"%@%d", [ident hasPrefix:@"xgtbs_"] ? @"s" : @"t", [d.tagmap[ident] intValue]]];
+            }
+        snprintf(buf, (size_t)cap, "%s", [[parts componentsJoinedByString:@","] UTF8String]);
+        return (int)[parts count];
+        }
+    if (op == 3)
+        {
+        if (rm >= 0 && rm < (int)[[tb items] count])
+            [tb removeItemAtIndex:rm];
+        if (ins != -1)
+            [tb insertItemWithItemIdentifier:[NSString stringWithFormat:@"xgtb_%d", ins] atIndex:at];
+        return (int)[[tb items] count];
+        }
+    if (op == 5)
+        {
+        /* let the queued change report reach the model */
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+        return 1;
+        }
+    if (op == 4)
+        {
+        NSWindow* sheet = [g_win[handle] attachedSheet];
+        if (sheet)
+            [g_win[handle] endSheet:sheet];
+        return sheet ? 1 : 0;
+        }
+    return -1;
+    }
 // The icon of the item with this tag, while the toolbar is built: an SF Symbol by name, or the
 // app's own picture (w x h pixels of 0xAARRGGBB, top row first).
 void ux_ak_toolbar_symbol(int tag, const char* sym)
@@ -6810,7 +6950,14 @@ void ux_ak_toolbar_install(int handle, int node)
     d.icons = g_tb_build_icons;
     d.widths = g_tb_build_widths;
     d.selectable = g_tb_build_selectable ? YES : NO;
-    NSToolbar* tb = [[NSToolbar alloc] initWithIdentifier:[NSString stringWithFormat:@"ux_%d_%d", handle, node]];
+    d.allowed = g_tb_build_allowed;
+    d.defaults = g_tb_build_defaults;
+    /* a toolbar made again (the app rearranged it) gets an identifier of its own: toolbars that share
+       one share their items, and the new one would take the old arrangement */
+    static int g_tb_builds = 0;
+    NSString* tbid = g_tb_builds++ == 0 ? [NSString stringWithFormat:@"ux_%d_%d", handle, node]
+                                        : [NSString stringWithFormat:@"ux_%d_%d_%d", handle, node, g_tb_builds];
+    NSToolbar* tb = [[NSToolbar alloc] initWithIdentifier:tbid];
     [tb setDelegate:d];
     /* a settings window's panes are not the user's to rearrange; a working toolbar is */
     [tb setAllowsUserCustomization:(g_tb_build_preference ? NO : YES)]; // right-click -> Customize Toolbar + icon/text modes

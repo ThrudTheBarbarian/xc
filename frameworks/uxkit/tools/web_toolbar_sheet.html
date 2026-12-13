@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<style>html,body{margin:0}</style>
+<canvas id="ux-canvas" width="760" height="420"></canvas>
+<script src="ux_web_page.js"></script>
+<script>
+  // run_web_toolbar_sheet.sh's page: test_toolbar_sheet drags items in the drawn customisation sheet
+  // and reports here; with the sheet up the page checks the canvas was drawn on.
+  globalThis.xccImports = { env: {
+    ux_test_toolbar_sheet_seen: () => {
+      // every canvas the windows draw in: at least one has pixels, with the sheet up
+      for (const c of document.querySelectorAll('canvas')) {
+        try {
+          const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          for (let i = 3; i < d.length; i += 4) if (d[i] !== 0) { globalThis.uxSheetDrawn = true; return; }
+        } catch (e) { globalThis.uxSheetDrawn = true; return; } // a canvas handed to a worker cannot be read here
+      }
+    },
+    ux_test_toolbar_sheet_done: (fails) => {
+      const drawn = !!globalThis.uxSheetDrawn;
+      document.title = fails === 0 && drawn ? 'PASS: the drawn toolbar sheet (Chrome)' : `FAIL: ${fails} check(s)${drawn ? '' : ', nothing drawn with the sheet up'}`;
+    },
+  } };
+</script>
+<script src="ux_web_browser.js"></script>
+<script src="test_toolbar_sheet.js"></script>

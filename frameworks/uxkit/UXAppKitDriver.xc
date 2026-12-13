@@ -303,6 +303,10 @@ void ux_ak_toolbar_search_set(i32 handle, i32 node, i32 tag, u8* text);
 i32 ux_ak_toolbar_search_focus(i32 handle, i32 node, i32 tag);
 i32 ux_ak_toolbar_search_has_focus(i32 handle, i32 node, i32 tag);
 void ux_ak_set_toolbar_search_hooks(pointer changed, pointer submitted);
+void ux_ak_set_toolbar_changed_hook(pointer changed);
+void ux_ak_toolbar_allow(i32 tag, u8* label, i32 search, i32 width); // an item the palette offers, not on the bar
+void ux_ak_toolbar_default(i32 tag, i32 type);                       // the app's default set, item by item
+i32 ux_ak_toolbar_run_customization(i32 handle);
 // GL (UXKindGLView).  The surface is placed during realization, like every other native
 // thing here; the context is made on request, so a GL view that never asks for one costs
 // nothing.  `peer` is the neutral view pointer, which is the only name the two sides share.
@@ -520,6 +524,7 @@ void xgAKDispatch(i32 kind, i32 x, i32 y, i32 key)
 // A native button/check/radio was clicked: fire its neutral widget's action DIRECTLY (by handle+node),
 // no synthetic-click hit-test.  The widget rides gAKCtlPeer, populated in realizeTree.
 pointer gAKCtlPeer[262144]; // [handle*4096 + node] (UX_MAXN in the shim) -> the control's neutral widget
+i32 gAKToolbarGen[262144];  // [handle*4096 + node] the toolbar's arrangement the NSToolbar was built from
 u32 gAKPopupSig[262144];    // [handle*4096 + node] -> a native popup's items as last given it (akPopupSig)
 // A popup's items, as one number: they changed when it does (FNV-1a over the count and the titles).
 u32 akPopupSig(UXPopUpButton* pv)
@@ -890,6 +895,26 @@ u8* xgAKOutlineIcon(pointer o, pointer item)
     return name != (u8*)0 ? UXIcon.sfSymbol(name) : (u8*)0;
     }
 // The user edited a native toolbar search field, or pressed Return in it: to the UXToolbar.
+// The user rearranged a native toolbar (the customization palette): the model takes the arrangement
+// (and saves it), and the NSToolbar, which already shows it, is not rebuilt.
+void xgAKToolbarChanged(i32 handle, i32 node, u8* items)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096)
+        {
+        return;
+        }
+    UXToolbar* tb = (UXToolbar* ?)(Object*)gAKCtlPeer[handle * (i32)4096 + node];
+    if (tb == (UXToolbar*)0)
+        {
+        return;
+        }
+    tb.nativeArranged(items);
+    gAKToolbarGen[handle * (i32)4096 + node] = tb.nativeGeneration();
+    if (gAKApp != (UXApplication*)0)
+        {
+        gAKApp.displayIfNeeded();
+        }
+    }
 void xgAKToolbarSearchChanged(i32 handle, i32 node, i32 tag, u8* text)
     {
     if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096)
@@ -1117,6 +1142,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                                 (pointer)&xgAKOutlineDidExpand);
         ux_ak_set_outline_drag_hook((pointer)&xgAKOutlineDragText);
         ux_ak_set_toolbar_search_hooks((pointer)&xgAKToolbarSearchChanged, (pointer)&xgAKToolbarSearchSubmitted);
+        ux_ak_set_toolbar_changed_hook((pointer)&xgAKToolbarChanged);
         ux_ak_set_sourcelist_hooks((pointer)&xgAKOutlineIsSourceList, (pointer)&xgAKOutlineBadge,
                                    (pointer)&xgAKOutlineIsGroup, (pointer)&xgAKOutlineIcon);
         ux_ak_set_outline_expanded_hook((pointer)&xgAKOutlineIsExpanded);
@@ -2078,6 +2104,10 @@ class UXAppKitDriver : Object<UXViewDriver>
         {
         return ux_ak_toolbar_search_has_focus(handle, node, tag);
         }
+    i32 toolbarRunCustomization(i32 handle, i32 node)
+        {
+        return ux_ak_toolbar_run_customization(handle);
+        }
     void textViewSetAll(i32 handle, i32 node, u8* text, i32 nbytes, i32* runs, i32 nruns)
         {
         ux_ak_textview_set_all(handle, node, text, nbytes, runs, nruns);
@@ -2834,10 +2864,12 @@ class UXAppKitDriver : Object<UXViewDriver>
                 }
             else if (k == (i32)UXKindToolbar && ux_ak_capture() == (i32)0)
                 {
-                // A native NSToolbar (window chrome): built once from the peer's items; no subview.
+                // A native NSToolbar (window chrome): built from the peer's items, again when the app
+                // rearranges them (setItemIdentifiers, resetToDefaults); no subview.
                 UXToolbar* tv = (UXToolbar* ?)(Object*)t.nodes[i].peer;
-                if (tv != (UXToolbar*)0 && gAKCtlPeer[handle * (i32)4096 + i] == (pointer)0)
+                if (tv != (UXToolbar*)0 && (gAKCtlPeer[handle * (i32)4096 + i] == (pointer)0 || gAKToolbarGen[handle * (i32)4096 + i] != tv.nativeGeneration()))
                     {
+                    gAKToolbarGen[handle * (i32)4096 + i] = tv.nativeGeneration();
                     ux_ak_toolbar_begin(handle, i);
                     for (i32 j = (i32)0; j < tv.nativeItemCount(); j = j + (i32)1)
                         {
@@ -2865,6 +2897,25 @@ class UXAppKitDriver : Object<UXViewDriver>
                             {
                             ux_ak_toolbar_symbol(tv.nativeItemTag(j), UXIcon.sfSymbol(tv.nativeItemIcon(j)));
                             }
+                        }
+                    // a customisable toolbar: the items the palette offers that are not on the bar, and
+                    // the app's default set
+                    for (i32 j = (i32)0; j < tv.allowedCount(); j = j + (i32)1)
+                        {
+                        UXToolbarItem* al = tv.allowedAt(j);
+                        if (tv.onBar(al.ident))
+                            {
+                            continue;
+                            }
+                        ux_ak_toolbar_allow(al.tag, al.label, al.type == (i32)UXTB_SEARCH ? (i32)1 : (i32)0, (i32)al.natWidth);
+                        if (al.image == (UXImage*)0 && al.type != (i32)UXTB_SEARCH)
+                            {
+                            ux_ak_toolbar_symbol(al.tag, UXIcon.sfSymbol(al.icon));
+                            }
+                        }
+                    for (i32 j = (i32)0; j < tv.nativeDefaultCount(); j = j + (i32)1)
+                        {
+                        ux_ak_toolbar_default(tv.nativeDefaultTag(j), tv.nativeDefaultType(j));
                         }
                     ux_ak_toolbar_options(tv.nativeSelectable(), tv.nativePreference());
                     ux_ak_toolbar_install(handle, i);
