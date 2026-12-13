@@ -121,7 +121,7 @@ class PluginPending : Object
     {
     String* base;
     PluginConsent_t* consent;
-    PluginDone_t* done;
+    block done void(Plugin*);
     Data* manifest;
     Map* m;
     String* name;
@@ -908,6 +908,13 @@ class Plugin : Object
     // done gets 0 on failure, and Plugin.lastError() says why.
     static void loadAsync(String* where, PluginConsent_t* consent, PluginDone_t* done)
         {
+        Plugin.loadAsyncThen(where, consent, block void(Plugin* p) { done(p); });
+        }
+
+    // As loadAsync, with a block for done, so the caller can say which of
+    // several loads in flight finished (#1458).
+    static void loadAsyncThen(String* where, PluginConsent_t* consent, block done void(Plugin*))
+        {
 #if ARCH_wasm32
         _error = (String*)0;
         PluginPending* pp = new PluginPending();
@@ -1026,8 +1033,7 @@ class Plugin : Object
     static void _webFail(PluginPending* pp, String* why)
         {
         _error = why;
-        PluginDone_t* d = pp.done;
-        d((Plugin*)0);
+        pp.done((Plugin*)0);
         }
 
     static void _gotManifest(PluginPending* pp, u32 status, String* body)
@@ -1249,8 +1255,17 @@ class Plugin : Object
         p._dir = pp.base;
         p._web = handle;
         p._adopt(pp.m);
-        PluginDone_t* d = pp.done;
-        d(p);
+        pp.done(p);
+        }
+
+    // The version of a protocol this plugin provides, "major.minor" as its
+    // signed manifest records it, or nil when it provides none by that name:
+    // a host can refuse a newer major before it calls anything (#1458).
+    String* provides(String* proto)
+        {
+        if (proto == (String*)0 || _provides == (Map*)0)
+            return (String*)0;
+        return (String*)_provides.get((Hashable*)proto);
         }
 
     // What proto.bind() takes to call a protocol this plugin provides; 0 when
