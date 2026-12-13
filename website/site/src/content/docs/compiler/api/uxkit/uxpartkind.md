@@ -44,7 +44,8 @@ class CellsKind : Object<UXPartKind>
 UXParts.add((UXPartKind*)new CellsKind());        // once, at start
 ```
 
-The strings a kind returns (`partType`, `partName`, `partVersion`) must outlive
+The strings a kind returns (`partType`, `partName`, `partVersion`, `partIcon`,
+`partSummary`) must outlive
 the call: a literal, or a `String` the kind keeps in a field. The `cString()` of
 a `String` made inside the method is freed when the method returns.
 
@@ -60,7 +61,7 @@ shows its picture, and its source is sent on as it came.
 
 ## Topics
 
-[partType](#parttype) · [partName](#partname) · [makePartView](#makepartview) · [partSource](#partsource) · [partPreview](#partpreview) · [newPartSource](#newpartsource) · [partText](#parttext) · [partHeight](#partheight) · [partVersion](#partversion) · [partReads](#partreads) · [add](#add) · [kindFor](#kindfor) · [count](#count) · [kindAt](#kindat) · [baseType](#basetype) · [param](#param) · [major](#major) · [minor](#minor) · [versionOf](#versionof) · [kindReads](#kindreads)
+[partType](#parttype) · [partName](#partname) · [makePartView](#makepartview) · [partSource](#partsource) · [partPreview](#partpreview) · [newPartSource](#newpartsource) · [partText](#parttext) · [partHeight](#partheight) · [partVersion](#partversion) · [partReads](#partreads) · [partIcon](#particon) · [partIconImage](#particonimage) · [partSummary](#partsummary) · [add](#add) · [kindFor](#kindfor) · [count](#count) · [kindAt](#kindat) · [entries](#entries) · [baseType](#basetype) · [param](#param) · [major](#major) · [minor](#minor) · [versionOf](#versionof) · [kindReads](#kindreads)
 
 ### partType
 
@@ -154,6 +155,34 @@ optional bool partReads(u8* v);
 Whether this kind reads a part of version `v`. Without it, it reads every
 version with the same major as `partVersion`.
 
+### partIcon
+
+```c
+optional u8* partIcon(void);
+```
+
+The kind's icon as a [`UXIcon`](/compiler/api/uxkit/uxicon/) name (`"chart"`),
+for a toolbar button or a menu item that inserts it. Without it, or
+`partIconImage`, the toolbar or menu shows the kind's name.
+
+### partIconImage
+
+```c
+optional UXImage* partIconImage(void);
+```
+
+The kind's icon as a picture of its own, when no `UXIcon` name fits. An app
+that shows icons prefers it to `partIcon` when the kind gives both.
+
+### partSummary
+
+```c
+optional u8* partSummary(void);
+```
+
+One line saying what inserting the part does (`"Insert a plot"`), for a menu
+item's tooltip or a "More…" menu. Without it, none.
+
 ### add
 
 ```c
@@ -187,6 +216,27 @@ static UXPartKind* kindAt(u32 i)
 ```
 
 `UXParts.kindAt`: the `i`th kind registered.
+
+### entries
+
+```c
+static Array<UXPartEntry>* entries(void)
+```
+
+`UXParts.entries`: every registered kind, in the order added, as a toolbar or a
+"More…" menu offers them. Each `UXPartEntry` has the `kind`, its `type` and
+`name`, its `icon` name (empty when it gives none), its `image` (null when
+none) and its `summary` (empty when none). `UXParts.iconOf`, `iconImageOf` and
+`summaryOf` give the same for one kind.
+
+```c
+Array<UXPartEntry>* kinds = UXParts.entries();
+for (u32 i = (u32)0; i < kinds.count(); i = i + (u32)1)
+    {
+    UXPartEntry* e = (UXPartEntry*)kinds.get(i);
+    more.addItem(e.name.cString(), &self.insertKind); // the i-th item inserts the i-th kind
+    }
+```
 
 ### baseType
 

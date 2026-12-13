@@ -109,6 +109,35 @@ class NoteKind : Object<UXPartKind>
         }
     }
 
+// a kind that says how a toolbar shows it: an icon name, a picture of its own and a summary
+class PlotKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.e3.plot";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Plot";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        return new NoteView();
+        }
+    u8* partIcon(void)
+        {
+        return (u8*)"chart";
+        }
+    UXImage* partIconImage(void)
+        {
+        return UXImage.make((i32)16, (i32)16);
+        }
+    u8* partSummary(void)
+        {
+        return (u8*)"Insert a plot";
+        }
+    }
+
 void main(void)
     {
     Store* store = new Store();
@@ -218,5 +247,28 @@ void main(void)
         }
     ck(cm != (UXDocMimePart*)0 && cm.type.equals(String.withCString((u8*)"application/vnd.e3.note; version=2.0")) && cm.bytes == vc.source,
        "its MIME part: the same versioned type, and the source as it came");
+    // the kinds as a toolbar or a More... menu offers them
+    UXParts.add((UXPartKind*)new PlotKind());
+    Array<UXPartEntry>* es = UXParts.entries();
+    UXPartEntry* note = (UXPartEntry*)0;
+    UXPartEntry* plot = (UXPartEntry*)0;
+    for (u32 i = (u32)0; i < es.count(); i = i + (u32)1)
+        {
+        UXPartEntry* e = (UXPartEntry*)es.get(i);
+        if (e.type.equals(String.withCString((u8*)"application/vnd.e3.note")))
+            {
+            note = e;
+            }
+        if (e.type.equals(String.withCString((u8*)"application/vnd.e3.plot")))
+            {
+            plot = e;
+            }
+        }
+    ck(es.count() == UXParts.count(), "entries: one for every registered kind");
+    ck(plot != (UXPartEntry*)0 && plot.name.equals(String.withCString((u8*)"Plot")) && plot.icon.equals(String.withCString((u8*)"chart"))
+       && plot.image != (UXImage*)0 && plot.image.w == (i32)16 && plot.summary.equals(String.withCString((u8*)"Insert a plot")),
+       "a kind that gives an icon, a picture and a summary: all three listed");
+    ck(note != (UXPartEntry*)0 && note.icon.byteLength() == (u32)0 && note.image == (UXImage*)0 && note.summary.byteLength() == (u32)0,
+       "a kind that gives none: no icon, no picture, no summary (show its name)");
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts\n" : "FAIL: %d check(s)\n", gFails);
     }

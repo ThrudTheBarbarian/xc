@@ -35,7 +35,7 @@
 
 // What a kind of part is: its MIME type, its name, and how to make its view from its source.
 //
-// The u8* a kind returns (partType, partName, partVersion) must outlive the call: a literal, or a
+// The u8* a kind returns (partType, partName, partVersion, partIcon, partSummary) must outlive the call: a literal, or a
 // String the kind keeps in a field.  The cString() of a String made in the method is freed with it
 // when the method returns, and the caller is left holding a dangling pointer.
 protocol UXPartKind
@@ -60,6 +60,24 @@ protocol UXPartKind
     optional u8* partVersion(void);
     // Whether this kind reads a part of version v; without it, when v's major is partVersion's.
     optional bool partReads(u8* v);
+    // The kind's icon, for a toolbar or a menu that offers it: a UXIcon name ("chart"); or, for a
+    // picture of its own, partIconImage.  Without either, no icon: show its name.
+    optional u8* partIcon(void);
+    optional UXImage* partIconImage(void);
+    // One line saying what inserting it does, for a menu or a tooltip ("Insert a plot"); without
+    // it, none.
+    optional u8* partSummary(void);
+    }
+
+// A registered kind as a toolbar or a "More..." menu offers it: its type, name, icon and summary.
+class UXPartEntry : Object
+    {
+    UXPartKind* kind;
+    String* type;
+    String* name;
+    String* icon;      // a UXIcon name, or empty
+    UXImage* image;    // the kind's own picture, or nil
+    String* summary;   // one line, or empty
     }
 
 Array<Object>* gUXPartKinds = (Array<Object>*)0;
@@ -201,6 +219,46 @@ class UXParts
     static u32 count(void)
         {
         return gUXPartKinds != (Array<Object>*)0 ? gUXPartKinds.count() : (u32)0;
+        }
+    // A kind's icon name ("" when it gives none), its own picture (nil when none), its summary ("").
+    static String* iconOf(UXPartKind* k)
+        {
+        callback f u8*(void) = &k.partIcon;
+        u8* v = f ? f() : (u8*)0;
+        return String.withCString(v != (u8*)0 ? v : (u8*)"");
+        }
+    static UXImage* iconImageOf(UXPartKind* k)
+        {
+        callback f UXImage*(void) = &k.partIconImage;
+        return f ? f() : (UXImage*)0;
+        }
+    static String* summaryOf(UXPartKind* k)
+        {
+        callback f u8*(void) = &k.partSummary;
+        u8* v = f ? f() : (u8*)0;
+        return String.withCString(v != (u8*)0 ? v : (u8*)"");
+        }
+    // Every registered kind, in the order added, as a toolbar or a "More..." menu offers them.
+    static Array<UXPartEntry>* entries(void)
+        {
+        Array<UXPartEntry>* a = new Array();
+        for (u32 i = (u32)0; i < UXParts.count(); i = i + (u32)1)
+            {
+            UXPartKind* k = UXParts.kindAt(i);
+            if (k == (UXPartKind*)0)
+                {
+                continue;
+                }
+            UXPartEntry* e = new UXPartEntry();
+            e.kind = k;
+            e.type = String.withCString(k.partType());
+            e.name = String.withCString(k.partName());
+            e.icon = UXParts.iconOf(k);
+            e.image = UXParts.iconImageOf(k);
+            e.summary = UXParts.summaryOf(k);
+            a.add(e);
+            }
+        return a;
         }
     static UXPartKind* kindAt(u32 i)
         {
