@@ -39,9 +39,22 @@ leave, it's computed from the winding.
 The numbers are read by UXKit itself, not by the C library, so a file reads to the
 same values on every target.
 
+**Colours.** A mesh may carry a colour for each triangle's corners, set for one
+corner, one face or all at once. Then a
+[`UXModelView`](/compiler/api/uxkit/uxmodelview/) draws those colours instead of
+its part colour, still lit, blended across each triangle.
+[`colorByHeight`](#colorbyheight) paints every corner from a
+[`UXColorMap`](/compiler/api/uxkit/uxcolormap/) by one coordinate:
+
+```c
+m.colorByHeight(UXColorMap.viridis(), 2, m.minZ, m.maxZ); // a surface z = f(x, y) by height
+```
+
+A mesh with no colours draws as it always has.
+
 ## Topics
 
-[fromSTL](#fromstl) · [toBinarySTL](#tobinarystl) · [withCapacity](#withcapacity) · [addTriangle](#addtriangle) · [box](#box) · [sphere](#sphere) · [triangleCount](#trianglecount) · [vertex](#vertex) · [normal](#normal) · [width](#width) · [height](#height) · [depth](#depth) · [centreX](#centrex) · [centreY](#centrey) · [centreZ](#centrez) · [radius](#radius) · [computeNormals](#computenormals)
+[fromSTL](#fromstl) · [toBinarySTL](#tobinarystl) · [withCapacity](#withcapacity) · [addTriangle](#addtriangle) · [box](#box) · [sphere](#sphere) · [triangleCount](#trianglecount) · [vertex](#vertex) · [normal](#normal) · [width](#width) · [height](#height) · [depth](#depth) · [centreX](#centrex) · [centreY](#centrey) · [centreZ](#centrez) · [radius](#radius) · [computeNormals](#computenormals) · [setFaceColor](#setfacecolor) · [setCornerColor](#setcornercolor) · [setFaceColors](#setfacecolors) · [setCornerColors](#setcornercolors) · [colorByHeight](#colorbyheight) · [cornerColor](#cornercolor) · [hasColors](#hascolors) · [clearColors](#clearcolors)
 
 ### fromSTL
 
@@ -172,3 +185,69 @@ void computeNormals(void)
 ```
 
 Recomputes every normal from its triangle's winding.
+
+### setFaceColor
+
+```c
+void setFaceColor(i32 t, u32 argb)
+```
+
+Triangle `t`'s colour, on all three corners, as `0xAARRGGBB`. The first colour
+set on a mesh gives every other corner opaque mid grey until it too is set.
+
+### setCornerColor
+
+```c
+void setCornerColor(i32 t, i32 k, u32 argb)
+```
+
+The colour of corner `k` (0 to 2) of triangle `t`. Different colours at a
+triangle's corners blend across it.
+
+### setFaceColors
+
+```c
+void setFaceColors(u32* argb, i32 n)
+```
+
+`n` colours, one per triangle in order.
+
+### setCornerColors
+
+```c
+void setCornerColors(u32* argb, i32 n)
+```
+
+`n` colours, three per triangle in order: corners 0, 1 and 2 of triangle 0, then
+triangle 1, and so on.
+
+### colorByHeight
+
+```c
+void colorByHeight(UXColorMap* map, i32 axis, double lo, double hi)
+```
+
+Every corner coloured from `map` by its coordinate on `axis` (0 x, 1 y, 2 z),
+with `lo` at the map's first stop and `hi` at its last.
+
+### cornerColor
+
+```c
+u32 cornerColor(i32 t, i32 k)
+```
+
+A corner's colour, or 0 when the mesh has none.
+
+### hasColors
+
+```c
+bool hasColors(void)
+```
+
+### clearColors
+
+```c
+void clearColors(void)
+```
+
+Back to the view's part colour.

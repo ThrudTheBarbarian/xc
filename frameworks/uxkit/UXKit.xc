@@ -72,6 +72,7 @@ i32 UXK_ABI_SYM(void)
 #import "UXDatePicker.xc"
 #import "UXRule.xc"
 #import "UXRuleEditor.xc"
+#import "UXColorMap.xc"
 #import "UXMesh.xc"
 #import "UXModelRender.xc"
 #import "UXModelView.xc"

@@ -57,6 +57,30 @@ view's size. It is the same on every target to the bit, and needs no window,
 which is what a part kind wants for its preview picture. [`glFrame`](#glframe) is
 GL's own last frame.
 
+**Plots.** A surface z = f(x, y) reads as a plot with these:
+- its corners [coloured by height](/compiler/api/uxkit/uxmesh/#colorbyheight);
+- both sides drawn, with [`setTwoSided`](#settwosided);
+- z up, with [`setUpAxis`](#setupaxis);
+- a corner view from above, with [`setViewAngles`](#setviewangles);
+- an [axes box](/compiler/api/uxkit/uxaxes3d/), with [`setAxes`](#setaxes).
+
+```c
+m.colorByHeight(UXColorMap.viridis(), 2, zMin, zMax);
+mv.setMesh(m);
+mv.setTwoSided(true);
+mv.setUpAxis(2);
+mv.setViewAngles(-135.0, 30.0); // 0 and resetCamera come back here
+UXAxes3D* ax = new UXAxes3D();
+ax.setLabel(0, (u8*)"x");
+ax.addTick(0, 0.0, (u8*)"0");
+// ...
+mv.setAxes(ax);
+```
+
+The box's far faces and grid are part of the picture. Its labels are text the
+view draws over the picture, so a view with axes draws with UXKit's renderer on
+every backend, and the text always lies over what it labels.
+
 **Accessibility.** The view is an image whose label is the model's name,
 triangle count and size: "bracket.stl, 12 triangles, 40 × 12.5 × 8".
 
@@ -85,7 +109,7 @@ class STLKind : Object<UXPartKind>
 
 ## Topics
 
-[setMesh](#setmesh) · [currentMesh](#currentmesh) · [setWireframe](#setwireframe) · [setSmooth](#setsmooth) · [setLights](#setlights) · [setBackgroundColour](#setbackgroundcolour) · [setPartColour](#setpartcolour) · [setLineColour](#setlinecolour) · [currentStyle](#currentstyle) · [currentCamera](#currentcamera) · [setCamera](#setcamera) · [resetCamera](#resetcamera) · [onCameraChange](#oncamerachange) · [snapshot](#snapshot) · [snapshotAt](#snapshotat) · [glFrame](#glframe) · [drawsWithGL](#drawswithgl)
+[setMesh](#setmesh) · [currentMesh](#currentmesh) · [setWireframe](#setwireframe) · [setSmooth](#setsmooth) · [setLights](#setlights) · [setBackgroundColour](#setbackgroundcolour) · [setPartColour](#setpartcolour) · [setLineColour](#setlinecolour) · [currentStyle](#currentstyle) · [currentCamera](#currentcamera) · [setCamera](#setcamera) · [resetCamera](#resetcamera) · [setViewAngles](#setviewangles) · [setUpAxis](#setupaxis) · [setTwoSided](#settwosided) · [setAxes](#setaxes) · [currentAxes](#currentaxes) · [axesChanged](#axeschanged) · [axisLabels](#axislabels) · [onCameraChange](#oncamerachange) · [snapshot](#snapshot) · [snapshotAt](#snapshotat) · [glFrame](#glframe) · [drawsWithGL](#drawswithgl)
 
 ### setMesh
 
@@ -173,6 +197,71 @@ Copies the camera in: the yaw, pitch, zoom and pan of another view, or a saved o
 ```c
 void resetCamera(void)
 ```
+
+Back to the start angles, at zoom 1 with no pan.
+
+### setViewAngles
+
+```c
+void setViewAngles(double azimuth, double elevation)
+```
+
+Where the camera starts, and where [`resetCamera`](#resetcamera) and the 0 key
+put it back. The azimuth turns about the up axis and the elevation is above the
+horizontal, both in degrees; a positive elevation looks down on the model, kept
+within ±89. The default is a three-quarter view from above, about 34 and 26.
+Moves the camera there now.
+
+### setUpAxis
+
+```c
+void setUpAxis(i32 axis)
+```
+
+The model's up axis: 1 for y (the default, as STL parts are drawn), or 2 for z,
+for a surface z = f(x, y). With z up, x runs right and y away from the viewer at
+azimuth 0.
+
+### setTwoSided
+
+```c
+void setTwoSided(bool on)
+```
+
+Draws the faces that look away too, lit as if turned to the viewer: an open sheet
+seen from either side.
+
+### setAxes
+
+```c
+void setAxes(UXAxes3D* ax)
+```
+
+A [`UXAxes3D`](/compiler/api/uxkit/uxaxes3d/) box round the model, or nil for
+none. The view keeps the object; after changing its ticks, call
+[`axesChanged`](#axeschanged).
+
+### currentAxes
+
+```c
+UXAxes3D* currentAxes(void)
+```
+
+### axesChanged
+
+```c
+void axesChanged(void)
+```
+
+Draws the axes again after the app has changed them.
+
+### axisLabels
+
+```c
+Array<UXAxisLabel>* axisLabels(void)
+```
+
+Where the view draws each tick label and axis name at its size now.
 
 ### onCameraChange
 

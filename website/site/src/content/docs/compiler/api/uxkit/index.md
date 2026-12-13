@@ -52,6 +52,7 @@ a platform. The platforms are grouped by realm:
 - [`UXGLView`](/compiler/api/uxkit/uxglview/)
 - [`UXMesh`](/compiler/api/uxkit/uxmesh/)
 - [`UXModelView`](/compiler/api/uxkit/uxmodelview/)
+- [`UXAxes3D`](/compiler/api/uxkit/uxaxes3d/)
 - [`UXGL`](/compiler/api/uxkit/uxgl/)
 - [`UXViewTree`](/compiler/api/uxkit/uxviewtree/)
 
@@ -98,6 +99,7 @@ a platform. The platforms are grouped by realm:
 
 - [`UXAnimation`](/compiler/api/uxkit/uxanimation/)
 - [`UXColor`](/compiler/api/uxkit/uxcolor/)
+- [`UXColorMap`](/compiler/api/uxkit/uxcolormap/)
 - [`UXDiagram`](/compiler/api/uxkit/uxdiagram/)
 - [`UXDiagramView`](/compiler/api/uxkit/uxdiagramview/)
 - [`UXFileIO`](/compiler/api/uxkit/uxfileio/)

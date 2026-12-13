@@ -14,8 +14,18 @@
 // NORMALS.  A file's own normal is kept when it is a unit-ish vector; a zero or missing one is
 // computed from the triangle's winding (right-handed, counter-clockwise from outside), which is
 // what every STL writer means.  computeNormals() recomputes them all.
+//
+// COLOURS.  A mesh may carry a colour for each triangle's corners (0xAARRGGBB), set a corner, a
+// face or all at once; then those colours replace the view's part colour, still lit, blended
+// across each triangle.  colorByHeight paints every corner from a UXColorMap by one coordinate,
+// e.g. a surface z = f(x, y) by its height:
+//
+//     m.colorByHeight(UXColorMap.viridis(), 2, m.minZ, m.maxZ);
+//
+// A mesh with no colours draws exactly as before.
 #import "Foundation.xc"
 #import <Math.xc>
+#import "UXColorMap.xc"
 
 class UXMesh : Object
     {
@@ -29,6 +39,8 @@ class UXMesh : Object
     double maxX;
     double maxY;
     double maxZ;
+    i32 cap;     // triangles the arrays hold
+    u32* vc;     // 3 a triangle, 0xAARRGGBB, or nil: no colours of its own
 
     i32 triangleCount(void)
         {
@@ -85,6 +97,7 @@ class UXMesh : Object
         i32 cap = triangles > (i32)0 ? triangles : (i32)1;
         m.v = new double[(u32)(cap * (i32)9)];
         m.n = new double[(u32)(cap * (i32)3)];
+        m.cap = cap;
         return m;
         }
     // From code: a triangle with its corners counter-clockwise seen from outside.  Grows nothing:
@@ -107,6 +120,98 @@ class UXMesh : Object
         count = count + (i32)1;
         self.faceNormal(count - (i32)1);
         self.bound();
+        }
+
+    // ---- colours ----------------------------------------------------------------------------------
+    bool hasColors(void)
+        {
+        return vc != (u32*)0;
+        }
+    // The colour of triangle t's corner k (0..2); 0 when the mesh has none.
+    u32 cornerColor(i32 t, i32 k)
+        {
+        if (vc == (u32*)0 || t < (i32)0 || t >= count || k < (i32)0 || k > (i32)2)
+            {
+            return (u32)0;
+            }
+        return vc[t * (i32)3 + k];
+        }
+    // The first colour set gives every other corner the part colour's stand-in, opaque mid grey,
+    // until it too is set.
+    void ensureColors(void)
+        {
+        if (vc != (u32*)0)
+            {
+            return;
+            }
+        i32 c = cap > count ? cap : count;
+        c = c > (i32)0 ? c : (i32)1;
+        vc = new u32[(u32)(c * (i32)3)];
+        for (i32 i = (i32)0; i < c * (i32)3; i = i + (i32)1)
+            {
+            vc[i] = (u32)$FF808080;
+            }
+        }
+    void setCornerColor(i32 t, i32 k, u32 argb)
+        {
+        if (t < (i32)0 || t >= count || k < (i32)0 || k > (i32)2)
+            {
+            return;
+            }
+        self.ensureColors();
+        vc[t * (i32)3 + k] = argb;
+        }
+    void setFaceColor(i32 t, u32 argb)
+        {
+        for (i32 k = (i32)0; k < (i32)3; k = k + (i32)1)
+            {
+            self.setCornerColor(t, k, argb);
+            }
+        }
+    // `n` corner colours in triangle order (corner 0, 1, 2 of triangle 0, then triangle 1 ...); at
+    // most 3 x triangleCount() are used.
+    void setCornerColors(u32* argb, i32 n)
+        {
+        if (argb == (u32*)0)
+            {
+            return;
+            }
+        i32 lim = n < count * (i32)3 ? n : count * (i32)3;
+        for (i32 i = (i32)0; i < lim; i = i + (i32)1)
+            {
+            self.setCornerColor(i / (i32)3, i % (i32)3, argb[i]);
+            }
+        }
+    // `n` face colours, one a triangle.
+    void setFaceColors(u32* argb, i32 n)
+        {
+        if (argb == (u32*)0)
+            {
+            return;
+            }
+        i32 lim = n < count ? n : count;
+        for (i32 t = (i32)0; t < lim; t = t + (i32)1)
+            {
+            self.setFaceColor(t, argb[t]);
+            }
+        }
+    // Every corner coloured from `map` by its coordinate on `axis` (0 x, 1 y, 2 z), lo at the map's
+    // first stop and hi at its last: a surface coloured by height, a part by depth.
+    void colorByHeight(UXColorMap* map, i32 axis, double lo, double hi)
+        {
+        if (map == (UXColorMap*)0 || axis < (i32)0 || axis > (i32)2 || count == (i32)0)
+            {
+            return;
+            }
+        self.ensureColors();
+        for (i32 i = (i32)0; i < count * (i32)3; i = i + (i32)1)
+            {
+            vc[i] = map.colorFor(v[i * (i32)3 + axis], lo, hi);
+            }
+        }
+    void clearColors(void)
+        {
+        vc = (u32*)0;
         }
 
     // ---- reading STL ----------------------------------------------------------------------------------

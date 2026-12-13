@@ -46,6 +46,7 @@ export default {
 				{ label: 'UXRuleEditor', slug: 'compiler/api/uxkit/uxruleeditor' },
 				{ label: 'UXMesh', slug: 'compiler/api/uxkit/uxmesh' },
 				{ label: 'UXModelView', slug: 'compiler/api/uxkit/uxmodelview' },
+				{ label: 'UXAxes3D', slug: 'compiler/api/uxkit/uxaxes3d' },
 				{ label: 'UXScrollView', slug: 'compiler/api/uxkit/uxscrollview' },
 				{ label: 'UXSearchField', slug: 'compiler/api/uxkit/uxsearchfield' },
 				{ label: 'UXMap', slug: 'compiler/api/uxkit/uxmap' },
@@ -115,6 +116,7 @@ export default {
 			items: [
 				{ label: 'UXAnimation', slug: 'compiler/api/uxkit/uxanimation' },
 				{ label: 'UXColor', slug: 'compiler/api/uxkit/uxcolor' },
+				{ label: 'UXColorMap', slug: 'compiler/api/uxkit/uxcolormap' },
 				{ label: 'UXDiagram', slug: 'compiler/api/uxkit/uxdiagram' },
 				{ label: 'UXDiagramView', slug: 'compiler/api/uxkit/uxdiagramview' },
 				{ label: 'UXGeom', slug: 'compiler/api/uxkit/uxgeom' },

@@ -19,6 +19,23 @@
 //
 // snapshot() is always the software picture at the view's size, so it is the same on every backend
 // and needs no window: what a part kind wants for its preview.  glFrame() is GL's own last frame.
+//
+// A PLOT.  A surface z = f(x, y) reads as a plot with its corners coloured by height, both sides
+// drawn, z up, a corner view from above and an axes box:
+//
+//     m.colorByHeight(UXColorMap.viridis(), 2, zMin, zMax);   // UXMesh
+//     mv.setMesh(m);
+//     mv.setTwoSided(true);
+//     mv.setUpAxis(2);
+//     mv.setViewAngles(-135.0, 30.0);                          // degrees; 0 or resetCamera() comes back here
+//     UXAxes3D* ax = new UXAxes3D();
+//     ax.setLabel(0, (u8*)"x"); ax.addTick(0, 0.0, (u8*)"0"); ...
+//     mv.setAxes(ax);
+//
+// The box's far faces and grid are part of the picture (snapshot() has them); the tick labels and
+// axis names are text the view draws over it, beside the box's near edges, so renderAt() and the
+// window show them and snapshot() does not.  A view with axes draws with the software renderer on
+// every backend, so the text always lies over the picture it labels.
 #import "UXView.xc"
 #import "UXGL.xc"
 #import "UXModelRender.xc"
@@ -44,6 +61,7 @@ class UXModelView : UXGLView
     i32 lastX;
     i32 lastY;
     bool panning;
+    UXAxes3D* axes;
     // `callback` when the camera moves (an app saving the view, or keeping two views together)
     callback onCameraChange void(UXModelView* v);
 
@@ -125,6 +143,76 @@ class UXModelView : UXGLView
         camera.reset();
         self.cameraMoved();
         }
+    // Where the camera starts, and where resetCamera() and the 0 key put it back: azimuth about the
+    // up axis and elevation above the horizontal, in degrees (positive looks down on the model;
+    // kept within ±89).  The default is a three-quarter view from above, about 34 and 26.
+    void setViewAngles(double azimuth, double elevation)
+        {
+        double k = (double)UX_MODEL_PI / 180.0;
+        camera.setAngles(azimuth * k, elevation * k);
+        self.cameraMoved();
+        }
+    // The model's up axis: 1 y (the default, as STL parts are drawn), 2 z (a surface z = f(x, y)).
+    void setUpAxis(i32 axis)
+        {
+        camera.up = axis == (i32)2 ? (i32)2 : (i32)1;
+        self.cameraMoved();
+        }
+    // Draw the faces that look away too, lit as if turned to the viewer: an open sheet seen from
+    // either side.
+    void setTwoSided(bool on)
+        {
+        style.twoSided = on;
+        self.changed();
+        }
+    // An axes box round the model, or nil for none.  The view keeps the object: change its ticks and
+    // call axesChanged().
+    void setAxes(UXAxes3D* ax)
+        {
+        axes = ax;
+        if (ax != (UXAxes3D*)0 && glOn)
+            {
+            // the labels are drawn over the picture: the software renderer draws it
+            self.destroyGL();
+            glOn = false;
+            }
+        glTried = ax != (UXAxes3D*)0 ? true : glOn;
+        self.changed();
+        }
+    UXAxes3D* currentAxes(void)
+        {
+        return axes;
+        }
+    void axesChanged(void)
+        {
+        self.changed();
+        }
+    // Where the tick labels and axis names go at the view's size now (empty with no axes).
+    Array<UXAxisLabel>* axisLabels(void)
+        {
+        UXRect b = self.bounds();
+        return self.axisLabelsAt((i32)b.w, (i32)b.h);
+        }
+    Array<UXAxisLabel>* axisLabelsAt(i32 w, i32 h)
+        {
+        if (axes == (UXAxes3D*)0)
+            {
+            return new Array();
+            }
+        return axes.labels(mesh, camera, w, h);
+        }
+    // A label's box in the view (x, y, w, h), placed by its alignment.
+    UXRect labelRect(UXAxisLabel* l)
+        {
+        i32 size = axes != (UXAxes3D*)0 ? axes.textSize : (i32)11;
+        u8* t = l.text.cString();
+        i32 tw = gDriver != (UXViewDriver*)0 ? gDriver.textWidth(t, size) : (i32)l.text.byteLength() * size * (i32)3 / (i32)5;
+        i32 x = (i32)(l.x + (l.x >= 0.0 ? 0.5 : -0.5));
+        i32 y = (i32)(l.y + (l.y >= 0.0 ? 0.5 : -0.5));
+        x = l.alignH == (i32)0 ? x : (l.alignH == (i32)1 ? x - tw / (i32)2 : x - tw);
+        y = l.alignV == (i32)0 ? y : (l.alignV == (i32)1 ? y - size / (i32)2 : y - size);
+        return UXGeom.make((i16)x, (i16)y, (i16)tw, (i16)size);
+        }
 
     // ---- reading it back ----------------------------------------------------------------------------
     // The software picture at the view's size (or 1 x 1 before it has one).
@@ -135,7 +223,7 @@ class UXModelView : UXGLView
         }
     UXImage* snapshotAt(i32 w, i32 h)
         {
-        return UXModelRenderer.render(mesh, camera, style, w, h);
+        return UXModelRenderer.renderWith(mesh, camera, style, axes, w, h);
         }
     // GL's last frame, at the drawable's size; nil where the view is not drawing with GL.
     UXImage* glFrame(void)
@@ -153,7 +241,7 @@ class UXModelView : UXGLView
         stale = true;
         // GL once the view is in a window, and never from inside a draw: making the context
         // realizes the tree
-        if (!glTried && owner != (UXViewTree*)0 && owner.winHandle != (i32)0 && self.glKind() != (i32)UX_GL_NONE)
+        if (!glTried && axes == (UXAxes3D*)0 && owner != (UXViewTree*)0 && owner.winHandle != (i32)0 && self.glKind() != (i32)UX_GL_NONE)
             {
             glTried = true;
             self.startGL();
@@ -188,12 +276,24 @@ class UXModelView : UXGLView
             }
         if (picture == (UXImage*)0 || stale || picW != w || picH != h)
             {
-            picture = UXModelRenderer.render(mesh, camera, style, w, h);
+            picture = UXModelRenderer.renderWith(mesh, camera, style, axes, w, h);
             picW = w;
             picH = h;
             stale = false;
             }
         g.drawPixels((u8*)picture.px, w, h, (i32)UXPIX_ARGB32, UXGeom.make((i16)0, (i16)0, (i16)w, (i16)h), b, (i32)255);
+        if (axes != (UXAxes3D*)0)
+            {
+            Array<UXAxisLabel>* ls = axes.labels(mesh, camera, w, h);
+            u32 tc = axes.textColor;
+            for (u32 i = (u32)0; i < ls.count(); i = i + (u32)1)
+                {
+                UXAxisLabel* l = ls.get(i);
+                UXRect r = self.labelRect(l);
+                g.drawTextRGBA(l.text.cString(), r.x, r.y, (i32)((tc >> (u32)16) & (u32)255), (i32)((tc >> (u32)8) & (u32)255),
+                               (i32)(tc & (u32)255), (i32)((tc >> (u32)24) & (u32)255), axes.textSize);
+                }
+            }
         }
 
     // ---- GL -----------------------------------------------------------------------------------------
@@ -529,7 +629,7 @@ class UXModelGeometry : Object
         i32 n = (i32)0;
         for (i32 t = (i32)0; t < m.count; t = t + (i32)1)
             {
-            if (UXModelRenderer.facing(sx, sy, t))
+            if (st.twoSided || UXModelRenderer.facing(sx, sy, t))
                 {
                 double z0 = sz[t * (i32)3];
                 double z1 = sz[t * (i32)3 + (i32)1];
@@ -547,6 +647,7 @@ class UXModelGeometry : Object
         for (i32 q = (i32)0; q < n; q = q + (i32)1)
             {
             i32 t = order[q];
+            double flip = UXModelRenderer.facing(sx, sy, t) ? 1.0 : -1.0;
             for (i32 j = (i32)0; j < per; j = j + (i32)1)
                 {
                 // the wireframe's ends: 0 1, 1 2, 2 0
@@ -558,8 +659,8 @@ class UXModelGeometry : Object
                     double nx = vn != (double*)0 ? vn[vi * (i32)3] : m.n[t * (i32)3];
                     double ny = vn != (double*)0 ? vn[vi * (i32)3 + (i32)1] : m.n[t * (i32)3 + (i32)1];
                     double nz = vn != (double*)0 ? vn[vi * (i32)3 + (i32)2] : m.n[t * (i32)3 + (i32)2];
-                    p.normalToCamera(nx, ny, nz, &c[0]);
-                    col = UXModelStyle.lit(st.part, st.shade(c[0], c[1], c[2]));
+                    p.normalToCamera(nx * flip, ny * flip, nz * flip, &c[0]);
+                    col = UXModelStyle.lit(UXModelRenderer.cornerColour(m.vc, vi, st), st.shade(c[0], c[1], c[2]));
                     }
                 g.data[at] = (float)(sx[vi] / (double)w * 2.0 - 1.0);
                 g.data[at + (i32)1] = (float)(1.0 - sy[vi] / (double)h * 2.0);

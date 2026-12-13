@@ -1135,11 +1135,17 @@ static gboolean gl_render_cb(GtkGLArea* a, GdkGLContext* ctx, gpointer ud)
 static void gl_pixel_size(int handle, int node, int* pw, int* ph);
 int ux_gtk_gl_make_current(int handle, int node);
 /* The drawable the renderer draws into, in pixels: our framebuffer's size (clamped under the GPU's
- * limit), or the area's when it has none yet.  1 when the area exists. */
+ * limit), or the area's when it has none yet.  1 when the area exists.
+ *
+ * A renderer asks this at the start of every frame, so it is where the area's context is made
+ * current again, with our framebuffer bound: GTK's own renderer makes its context current when it
+ * paints the window, and a frame drawn in a later turn (a timer, an app's change between events)
+ * would otherwise go into GTK's context and never reach the area. */
 int ux_gtk_gl_drawable(int handle, int node, int* pw, int* ph)
     {
     if (handle < 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN || !gGlA[handle][node])
         return 0;
+    ux_gtk_gl_make_current(handle, node);
     GlClamp* c = &gClamp[handle][node];
     if (c->fbo)
         {
