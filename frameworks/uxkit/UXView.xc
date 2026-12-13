@@ -628,9 +628,13 @@ class UXView : UXResponder
                 // works in bounds(), so a view that lays its own content out (wrapped text) was
                 // still using the width it was born with.  A GL view is the same: its surface is the
                 // driver's, not an NSView AppKit resizes, so a stretching map kept its old size and its
-                // old drawable.  Recurse either way — a native control can hold custom views.
+                // old drawable.  A scroll view is the same again: the driver places its native
+                // container from the toolkit's frame at every pass, and what it holds is laid out from
+                // that frame, so a scroll view left at its old size put its container back there and
+                // an app fitting a document to its width read the old one.  Recurse either way — a
+                // native control can hold custom views.
                 if (!gDriver.driverAutoresizes() || c.kind() == UXKindView || c.kind() == UXKindSurface ||
-                    c.kind() == UXKindGLView)
+                    c.kind() == UXKindGLView || c.kind() == UXKindScroll)
                     {
                     c.setFrame(UXGeom.make((i16)nx, (i16)ny, (i16)nw, (i16)nh));
                     }

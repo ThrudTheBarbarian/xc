@@ -8753,6 +8753,61 @@ int ux_ak_test_field_services(int handle, int node)
     NSText* fe = [g_win[handle] fieldEditor:YES forObject:g_ctl[handle][node]];
     return [fe isKindOfClass:[NSTextView class]] ? ak_text_services((NSTextView*)fe) : -1;
     }
+/* A text view embedded in a document: its scroll view has no border, no scrollers and no background,
+ * and the text view draws none, so the block reads as part of the page and never scrolls itself. */
+static unsigned char g_tv_embedded[UX_MAXW][UX_MAXN];
+static void ak_tv_apply_embedded(NSTextView* tv, int on)
+    {
+    NSScrollView* sv = [tv enclosingScrollView];
+    if (on)
+        {
+        [sv setBorderType:NSNoBorder];
+        [sv setHasVerticalScroller:NO];
+        [sv setHasHorizontalScroller:NO];
+        [sv setDrawsBackground:NO];
+        [sv setVerticalScrollElasticity:NSScrollElasticityNone];
+        [tv setDrawsBackground:NO];
+        }
+    else
+        {
+        [sv setBorderType:NSBezelBorder];
+        [sv setHasVerticalScroller:YES];
+        [sv setDrawsBackground:YES];
+        [sv setVerticalScrollElasticity:NSScrollElasticityAutomatic];
+        [tv setDrawsBackground:YES];
+        }
+    }
+void ux_ak_textview_set_embedded(int handle, int node, int on)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv || handle < 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN)
+        return;
+    g_tv_embedded[handle][node] = on ? 1 : 0;
+    ak_tv_apply_embedded(tv, on);
+    }
+/* For tests: whether the text view has a border or a scroller round it (1), or neither (0); -1 for none. */
+int ux_ak_test_textview_framed(int handle, int node)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv)
+        return -1;
+    NSScrollView* sv = [tv enclosingScrollView];
+    if (!sv)
+        return 0;
+    return ([sv borderType] != NSNoBorder || [sv hasVerticalScroller] || [sv hasHorizontalScroller]) ? 1 : 0;
+    }
+/* For tests: how far the text can scroll inside its own view, in points (0 when its frame holds it all). */
+int ux_ak_test_textview_scroll_range(int handle, int node)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    NSScrollView* sv = tv ? [tv enclosingScrollView] : nil;
+    if (!tv || !sv)
+        return -1;
+    [[tv layoutManager] ensureLayoutForTextContainer:[tv textContainer]];
+    CGFloat docH = NSHeight([tv frame]);
+    CGFloat visH = [sv contentSize].height;
+    return docH > visH ? (int)ceil(docH - visH) : 0;
+    }
 void ux_ak_textview_set_look(int handle, int node, int bg, int ink, int caret, int sel, int size, int mono)
     {
     NSTextView* tv = ak_tv(handle, node);
@@ -8776,6 +8831,12 @@ void ux_ak_textview_set_look(int handle, int node, int bg, int ink, int caret, i
     [sv setBorderType:(bg ? NSNoBorder : NSBezelBorder)];
     [sv setScrollerStyle:(bg ? NSScrollerStyleOverlay : [NSScroller preferredScrollerStyle])];
     [[sv verticalScroller] setKnobStyle:(bg ? NSScrollerKnobStyleLight : NSScrollerKnobStyleDefault)];
+    if (handle >= 0 && handle < UX_MAXW && node >= 0 && node < UX_MAXN && g_tv_embedded[handle][node])
+        {
+        ak_tv_apply_embedded(tv, 1); // a look keeps an embedded view plain
+        if (bg)
+            [tv setDrawsBackground:YES], [tv setBackgroundColor:back];
+        }
     [tv setInsertionPointColor:(caret ? ak_rgb(caret) : (ink ? ak_rgb(ink) : [NSColor textColor]))];
     [tv setSelectedTextAttributes:@{ NSBackgroundColorAttributeName : (sel ? ak_rgb(sel) : [NSColor selectedTextBackgroundColor]) }];
     UXTvLayout* lm = (UXTvLayout*)[tv layoutManager];
@@ -8830,7 +8891,12 @@ int ux_ak_textview_content_height(int handle, int node, int width)
         [tv setFrameSize:NSMakeSize(w, [tv frame].size.height)];
     [[tv layoutManager] ensureLayoutForTextContainer:[tv textContainer]];
     NSRect used = [[tv layoutManager] usedRectForTextContainer:[tv textContainer]];
-    return (int)ceil(used.size.height + [tv textContainerInset].height * 2);
+    /* ...and the frame that shows it all: the scroll view's border takes its height off the content too
+     * (a bezel's 2 px a side), which left a bordered view sized to the text 4 px short, with a scroller */
+    CGFloat edge = sv ? [sv frame].size.height - [sv contentSize].height : 0;
+    if (edge < 0)
+        edge = 0;
+    return (int)ceil(used.size.height + [tv textContainerInset].height * 2 + edge);
     }
 /* For tests: a command as the text view's key bindings send it (moveUp:, deleteBackward:, ...): to its
  * delegate first, as a key press does, then to the view if the delegate did not take it. */

@@ -5298,6 +5298,11 @@ void ux_gtk_textview_set_hooks(void* changed, void* selected, void* undo)
     gTvSelected = (ux_tv_fn)selected;
     gTvUndo = (ux_tv_undo_fn)undo;
     }
+/* What a text view's scrolled window takes round it (frame, scroller), as GTK last laid the two out, and
+ * the width the measure below last gave the view itself, ahead of GTK: while the view has that width the
+ * two allocations are out of step and their difference is not the edge. */
+static int gTvSwEdge[UXGTK_MAXW][UXGTK_MAXN];
+static int gTvForcedW[UXGTK_MAXW][UXGTK_MAXN];
 static GtkTextView* tv_at(int handle, int node)
     {
     if (handle < 0 || handle >= UXGTK_MAXW || node < 0 || node >= UXGTK_MAXN)
@@ -5908,6 +5913,8 @@ void ux_gtk_make_textview(int handle, int node, int x, int y, int w, int h)
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), tw);
     park(handle, node, sw, x, y, w, h);
     gTv[handle][node] = tv;
+    gTvSwEdge[handle][node] = 0;
+    gTvForcedW[handle][node] = 0;
     memset(gTvTyping[handle][node], 0, sizeof gTvTyping[handle][node]);
     gTvLastSel[handle][node][0] = gTvLastSel[handle][node][1] = 0;
     }
@@ -6207,6 +6214,47 @@ void ux_gtk_textview_set_editable(int handle, int node, int on)
     gtk_text_view_set_editable(tv, on != 0);
     gtk_text_view_set_cursor_visible(tv, on != 0);
     }
+/* Embedded in a document: no frame and no scroll bars round the text, and no background of its own, so the
+ * block reads as part of the page; the document sizes it to its text, so it never scrolls itself. */
+void ux_gtk_textview_set_embedded(int handle, int node, int on)
+    {
+    GtkTextView* tv = tv_at(handle, node);
+    if (!tv)
+        return;
+    GtkWidget* sw = gtk_widget_get_ancestor(GTK_WIDGET(tv), GTK_TYPE_SCROLLED_WINDOW);
+    gTvSwEdge[handle][node] = 0; /* none when embedded; measured again from the next layout otherwise */
+    gTvForcedW[handle][node] = 0;
+    if (sw)
+        {
+        gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(sw), !on);
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, on ? GTK_POLICY_EXTERNAL : GTK_POLICY_AUTOMATIC);
+        }
+    if (on)
+        gtk_widget_add_css_class(GTK_WIDGET(tv), "ux-embedded");
+    else
+        gtk_widget_remove_css_class(GTK_WIDGET(tv), "ux-embedded");
+    static GtkCssProvider* css = NULL;
+    if (on && !css)
+        {
+        css = gtk_css_provider_new();
+        gtk_css_provider_load_from_string(css, "textview.ux-embedded, textview.ux-embedded > text { background: transparent; }");
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        }
+    }
+/* For tests: whether the text view has a frame or a scroll bar it may show (1), or neither (0); -1 for none. */
+int ux_gtk_test_textview_framed(int handle, int node)
+    {
+    GtkTextView* tv = tv_at(handle, node);
+    if (!tv)
+        return -1;
+    GtkWidget* sw = gtk_widget_get_ancestor(GTK_WIDGET(tv), GTK_TYPE_SCROLLED_WINDOW);
+    if (!sw)
+        return 0;
+    GtkPolicyType hp, vp;
+    gtk_scrolled_window_get_policy(GTK_SCROLLED_WINDOW(sw), &hp, &vp);
+    return (gtk_scrolled_window_get_has_frame(GTK_SCROLLED_WINDOW(sw)) || hp == GTK_POLICY_AUTOMATIC || hp == GTK_POLICY_ALWAYS ||
+            vp == GTK_POLICY_AUTOMATIC || vp == GTK_POLICY_ALWAYS) ? 1 : 0;
+    }
 int ux_gtk_textview_content_height(int handle, int node, int width)
     {
     GtkTextView* tv = tv_at(handle, node);
@@ -6216,24 +6264,44 @@ int ux_gtk_textview_content_height(int handle, int node, int width)
      * the asked one less what its scrolled window takes around it now */
     GtkWidget* sw = gtk_widget_get_ancestor(GTK_WIDGET(tv), GTK_TYPE_SCROLLED_WINDOW);
     int w = width > 0 ? width : gtk_widget_get_width(GTK_WIDGET(tv));
+    /* what the scrolled window takes round the text (its frame, a scroller beside it): never less than
+     * nothing.  The text view is allocated here, ahead of the window, so on a later call it can be the
+     * wider of the two; taken as it came, that negative edge widened the view by its own width at every
+     * measure, and the text, laid out on one long line, measured one line tall. */
     if (sw && width > 0)
-        w -= gtk_widget_get_width(sw) - gtk_widget_get_width(GTK_WIDGET(tv));
+        {
+        int tw = gtk_widget_get_width(GTK_WIDGET(tv)), swW = gtk_widget_get_width(sw);
+        if (swW > 0 && tw > 0 && tw != gTvForcedW[handle][node])
+            gTvSwEdge[handle][node] = swW > tw ? swW - tw : 0; /* both as GTK last laid them out */
+        w -= gTvSwEdge[handle][node];
+        }
     if (w < 1)
         w = 1;
     /* GtkTextView's measure answers from its present layout whatever width it is given, so the view
      * is given the width at once (the frame's own allocation, next, is the same width) and its
-     * layout's end read: the last line's y range, and the margins */
+     * layout's end read: the last line's y range, and the margins.  GTK lays out (validates) only the
+     * lines on screen, and an unvalidated line is 0 px tall in its sums; a view sized to its text is
+     * as tall as what it has validated, so a view one line tall measured one line tall for ever.  So
+     * the allocation for the measure is tall enough for every line to be on screen, then put back. */
     GtkAllocation al;
     gtk_widget_get_allocation(GTK_WIDGET(tv), &al);
-    if (al.width != w && gtk_widget_get_realized(GTK_WIDGET(tv)))
+    int oldH = al.height;
+    if (gtk_widget_get_realized(GTK_WIDGET(tv)))
         {
         al.width = w;
+        al.height = 30000;
         gtk_widget_size_allocate(GTK_WIDGET(tv), &al, -1);
+        gTvForcedW[handle][node] = w;
         }
     GtkTextIter end;
     gtk_text_buffer_get_end_iter(gtk_text_view_get_buffer(tv), &end);
     int y = 0, h = 0;
     gtk_text_view_get_line_yrange(tv, &end, &y, &h);
+    if (gtk_widget_get_realized(GTK_WIDGET(tv)) && oldH > 0 && oldH != al.height)
+        {
+        al.height = oldH;
+        gtk_widget_size_allocate(GTK_WIDGET(tv), &al, -1);
+        }
     return y + h + gtk_text_view_get_top_margin(tv) + gtk_text_view_get_bottom_margin(tv);
     }
 /* For tests: 1 editable, plus 2 when the caret shows. */

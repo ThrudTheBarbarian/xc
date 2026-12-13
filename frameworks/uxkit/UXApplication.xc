@@ -784,6 +784,15 @@ class UXApplication : UXResponder
                 i32 nw = (i32)0;
                 i32 nh = (i32)0;
                 gDriver.windowContentGeometry(w.handle, &nw, &nh);
+                // The tree laid out for the new size first, so the observers and the delegate read the
+                // views' new frames (a scroll view's width, to fit a document to it) and the native
+                // controls go to them in the displayAll below.  Left to the draw, the controls took the
+                // old frames in this pass and moved only in the next: a document's text blocks showed
+                // out of place at every step of a live resize, then jumped.
+                if (nw > (i32)0 && nh > (i32)0)
+                    {
+                    w.layoutFor((i32)0, (i32)0, nw, nh);
+                    }
                 // Notify observers, then the delegate, THEN reflow — so any layout either does lands in
                 // the one displayAll below (which reflows the tree + repositions native controls).
                 Map* size = new Map();

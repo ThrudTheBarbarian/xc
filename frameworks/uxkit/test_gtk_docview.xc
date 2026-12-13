@@ -9,6 +9,8 @@
 #import "UXApplication.xc"
 #import "UXWindow.xc"
 #import "UXDocView.xc"
+#import "docview_compose_body.xc"
+extern i32 ux_gtk_test_textview_framed(i32 handle, i32 node);
 extern void ux_gtk_pump();
 extern void ux_gtk_test_textview_edge_key(i32 handle, i32 node, i32 keyval);
 extern void ux_gtk_test_window_key(i32 handle, i32 keyval);
@@ -391,5 +393,6 @@ void main(void)
     win.displayAll();
     settle();
     ck(dv.doc().count() == (u32)1 && dv.doc().blockAt((u32)0).text.text().equals(String.withCString((u8*)"X")), "Select All, then typing: the whole document replaced by what is typed");
+    gFails = gFails + composeChecks(app, &ux_gtk_test_textview_framed, true);
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (GTK)\n" : "FAIL: %d check(s)\n", gFails);
     }

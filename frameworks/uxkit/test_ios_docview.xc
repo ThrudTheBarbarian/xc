@@ -10,6 +10,12 @@
 #import "UXApplication.xc"
 #import "UXWindow.xc"
 #import "UXDocView.xc"
+#import "docview_compose_body.xc"
+extern i32 ux_ios_test_textview_framed(i32 handle, i32 node);
+i32 iosFramed(i32 handle, i32 node)
+    {
+    return ux_ios_test_textview_framed(handle, node);
+    }
 extern i32 ux_ios_test_textview_editable(i32 handle, i32 node);
 extern void ux_ios_test_textview_key(i32 handle, i32 node, i32 code);
 extern void ux_ios_test_press(i32 handle, i32 code);
@@ -215,6 +221,7 @@ void partKeys(void)
     ux_ios_test_press_chars(h, (i32)$1B, (u8*)"X");
     win.displayAll();
     ck(dv.doc().count() == (u32)1 && dv.doc().blockAt((u32)0).text.text().equals(String.withCString((u8*)"X")), "Select All, then typing: the whole document replaced by what is typed");
+    gFails = gFails + composeChecks(gApp, &iosFramed, true);
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (iOS)\n" : "FAIL: %d check(s)\n", gFails);
     ux_ios_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
     }

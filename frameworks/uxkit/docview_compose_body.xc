@@ -1,0 +1,198 @@
+// docview_compose_body.xc — the compose checks every backend's docview test runs (test_<backend>_docview.xc):
+// a UXDocView in a UXScrollView with a button below it, as e3mail's compose window has it.
+//   - each text block is embedded: no border and no scroller (the backend's own probe says so), and its
+//     frame is as tall as its text;
+//   - a selected part's ring stops at the scroll view's edge (snapshot pixels), not over the button;
+//   - a new width lays the blocks out at it at once, before any display.
+#import <Stdio.xc>
+#import "UXApplication.xc"
+#import "UXWindow.xc"
+#import "UXDocView.xc"
+#import "UXScrollView.xc"
+
+i32 gComposeFails;
+void composeCk(bool ok, u8* what)
+    {
+    Stdio.printf("  %s %s\n", ok ? (u8*)"ok  " : (u8*)"FAIL", what);
+    if (!ok)
+        {
+        gComposeFails = gComposeFails + (i32)1;
+        }
+    }
+
+// a drawn part: solid green, so its pixels and the ring's blue are told apart
+class ComposeGreenView : UXView
+    {
+    void drawRect(UXGraphics* g, UXRect d)
+        {
+        g.fillRectRGB(self.bounds(), (i32)40, (i32)170, (i32)60);
+        }
+    }
+class ComposeGreenKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.test.green";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Green";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        return new ComposeGreenView();
+        }
+    i32 partHeight(Data* source, i32 width)
+        {
+        return (i32)160;
+        }
+    }
+
+// the ring's blue (10,132,255), allowing for a backend's blending
+bool composeRingBlue(u32 p)
+    {
+    i32 r = (i32)((p >> (u32)16) & (u32)255);
+    i32 g = (i32)((p >> (u32)8) & (u32)255);
+    i32 b = (i32)(p & (u32)255);
+    return r < (i32)70 && g > (i32)100 && g < (i32)175 && b > (i32)210;
+    }
+
+void composeBlocks(UXWindow* win, UXDocView* dv, callback framed i32(i32 handle, i32 node), u8* when)
+    {
+    i32 texts = (i32)0;
+    i32 plain = (i32)0;
+    i32 fits = (i32)0;
+    for (u32 i = (u32)0; i < dv.doc().count(); i = i + (u32)1)
+        {
+        UXTextView* tv = (UXTextView* ?)dv.viewOfBlock(i);
+        if (tv == (UXTextView*)0)
+            {
+            continue;
+            }
+        texts = texts + (i32)1;
+        i32 fr = framed ? framed(win.handle, (i32)tv.index) : (tv.isEmbedded() ? (i32)0 : (i32)1);
+        i32 ch = tv.contentHeight();
+        i32 fh = (i32)tv.frame().h;
+        Stdio.printf("    (%s block %u: native %d, framed %d, frame h %d, content h %d)\n", when, i, tv.isNative() ? 1 : 0, fr, fh, ch);
+        if (fr == (i32)0 && tv.isEmbedded())
+            {
+            plain = plain + (i32)1;
+            }
+        if (fh == ch || (fh == (i32)20 && ch < (i32)20)) // a block is at least a line's 20 px
+            {
+            fits = fits + (i32)1;
+            }
+        }
+    composeCk(texts > (i32)0 && plain == texts, "every text block is embedded: no border and no scroller");
+    composeCk(texts > (i32)0 && fits == texts, "...and each is as tall as its text");
+    }
+
+// The checks; the number that failed.  framed is the backend's probe of a native text view (1 with a
+// border or a scroller, 0 with neither), or nil where the text views are drawn.
+i32 composeChecks(UXApplication* app, callback framed i32(i32 handle, i32 node), bool snapshots)
+    {
+    gComposeFails = (i32)0;
+    Stdio.printf("-- compose: a document in a scroll view\n");
+    UXParts.add((UXPartKind*)new ComposeGreenKind());
+    UXView* content = new UXView();
+    UXWindow* win = new UXWindow();
+    win.open((u8*)"Compose", UXGeom.make((i16)0, (i16)0, (i16)380, (i16)480), content);
+    app.addWindow(win);
+    UXScrollView* sv = new UXScrollView();
+    content.addSubview(sv, UXGeom.make((i16)10, (i16)150, (i16)360, (i16)200)); // fits a phone's width
+    sv.setHidden(true); // as e3mail's form has it: shown once the message has a part
+    UXButton* send = new UXButton();
+    send.setTitle((u8*)"Send");
+    content.addSubview(send, UXGeom.make((i16)10, (i16)362, (i16)360, (i16)60));
+    UXDocView* dv = new UXDocView();
+    sv.document().addSubview(dv, UXGeom.make((i16)0, (i16)0, (i16)340, (i16)100));
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>e3test1 wrote:</p><p>A first paragraph of the reply, long enough to wrap onto a second line at this width, and a third.</p><p>A short line.</p><p>One more paragraph before the part, which wraps too, so the part sits low.</p>",
+                             (UXHTMLViewDelegate*)0), true);
+    win.tree.finalise();
+    win.displayAll();
+    UXTextView* last = (UXTextView* ?)dv.viewOfBlock(dv.doc().count() - (u32)1);
+    if (last != (UXTextView*)0)
+        {
+        last.focusAt(true);
+        }
+    dv.insertPartAtCaret((u8*)"application/vnd.test.green");
+    sv.setHidden(false);
+    sv.setDocumentHeight((i32)dv.frame().h);
+    win.tree.finalise();
+    win.displayAll();
+    dv.relayout(); // with the native measures
+    sv.setDocumentHeight((i32)dv.frame().h);
+    win.displayAll();
+    composeBlocks(win, dv, framed, (u8*)"first");
+
+    i32 j = (i32)-1;
+    for (u32 i = (u32)0; i < dv.doc().count(); i = i + (u32)1)
+        {
+        if ((ComposeGreenView* ?)dv.viewOfBlock(i) != (ComposeGreenView*)0)
+            {
+            j = (i32)i;
+            }
+        }
+    composeCk(j >= (i32)0, "the part is in the document");
+    if (j >= (i32)0 && snapshots)
+        {
+        UXRect pf = dv.viewOfBlock((u32)j).frame();
+        // scrolled so the part straddles the scroll view's bottom edge, at y 350 in the window
+        i32 want = (i32)pf.y + (i32)pf.h / (i32)2 - (i32)200;
+        sv.scrollTo(want > (i32)0 ? want : (i32)0);
+        dv.selectPart(j);
+        win.displayAll();
+        i32 off = sv.scrollPx();
+        UXImage* img = win.snapshot((UXRect*)0);
+        i32 top = (i32)150 + (i32)pf.y - off;
+        Stdio.printf("    (part at document y %d, h %d; scrolled %d: its top at window y %d, the scroll view's bottom at 350)\n", (i32)pf.y,
+                     (i32)pf.h, off, top);
+        i32 inside = (i32)0;
+        i32 below = (i32)0;
+        for (i32 x = (i32)16; img != (UXImage*)0 && x < (i32)346; x = x + (i32)1)
+            {
+            for (i32 y = top - (i32)4; y <= top; y = y + (i32)1) // the ring's top edge, just above the part
+                {
+                if (y > (i32)150 && y < (i32)350 && composeRingBlue(img.pixelRaw(x, y)))
+                    {
+                    inside = inside + (i32)1;
+                    }
+                }
+            for (i32 y = (i32)351; y < (i32)362; y = y + (i32)1) // between the scroll view and the button
+                {
+                if (composeRingBlue(img.pixelRaw(x, y)))
+                    {
+                    below = below + (i32)1;
+                    }
+                }
+            }
+        Stdio.printf("    (ring pixels: %d along its top inside the scroll view, %d below the scroll view)\n", inside, below);
+        composeCk(img != (UXImage*)0 && top > (i32)150 && top + (i32)pf.h > (i32)356, "the selected part runs past the scroll view's bottom edge");
+        composeCk(inside > (i32)200, "...its ring shows inside the scroll view");
+        composeCk(img != (UXImage*)0 && below == (i32)0, "...and none of it below the scroll view's edge");
+        sv.scrollTo((i32)0);
+        dv.selectPart((i32)-1);
+        }
+
+    dv.setFrame(UXGeom.make((i16)0, (i16)0, (i16)260, dv.frame().h));
+    i32 nt = (i32)0;
+    i32 right = (i32)0;
+    for (u32 i = (u32)0; i < dv.doc().count(); i = i + (u32)1)
+        {
+        UXTextView* tv = (UXTextView* ?)dv.viewOfBlock(i);
+        if (tv != (UXTextView*)0)
+            {
+            nt = nt + (i32)1;
+            if ((i32)tv.frame().w == (i32)260 && ((i32)tv.frame().h == tv.contentHeight() || (i32)tv.frame().h == (i32)20))
+                {
+                right = right + (i32)1;
+                }
+            }
+        }
+    composeCk(nt > (i32)0 && right == nt, "a new width lays the blocks out at it at once, before any display");
+    sv.setDocumentHeight((i32)dv.frame().h);
+    win.displayAll();
+    composeBlocks(win, dv, framed, (u8*)"narrower");
+    win.close();
+    return gComposeFails;
+    }

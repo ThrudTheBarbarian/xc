@@ -1237,6 +1237,18 @@
     // Read-only: not contenteditable, its text still selects; the app's own changes still go in (they
     // write the DOM).  Its text's height: the content's box (a range over it) and the padding, which a
     // fixed-size editor's scrollHeight would not give when the text is shorter than the box.
+    if (q.op === 'framed') { // the rigs': 1 with a border or a scroller of its own, 0 with neither
+      const cs = getComputedStyle(t.el);
+      return (parseFloat(cs.borderTopWidth) > 0 || cs.overflowY === 'auto' || cs.overflowY === 'scroll') ? 1 : 0;
+    }
+    if (q.op === 'embedded') {
+      // part of a document: no border, no scroller, no background of its own; sized to its text
+      t.el.style.border = q.on ? 'none' : '1px solid #b9b9b9';
+      t.el.style.overflow = q.on ? 'hidden' : 'auto';
+      t.el.style.background = q.on ? 'transparent' : '#fff';
+      t.el.dataset.embedded = q.on ? '1' : '';
+      return 1;
+    }
     if (q.op === 'editable') { t.el.contentEditable = q.on ? 'true' : 'false'; t.el.style.userSelect = 'text'; return 1; }
     if (q.op === 'placeholder') {
       phCss();

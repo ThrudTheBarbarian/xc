@@ -361,6 +361,8 @@ protocol UXViewDriver
     // height its laid-out text takes at a width (the view's own: the toolkit may not have pushed it to
     // the platform yet), insets included (UXTextView.setEditable, contentHeight).
     optional void textViewSetEditable(i32 handle, i32 node, i32 on);
+    // A text view embedded in a larger view (a document): no border, no scroller, no background of its own.
+    optional void textViewSetEmbedded(i32 handle, i32 node, i32 on);
     // A text view's placeholder ("" for none): shown, dimmed, while its text is empty.  The backend
     // keeps its own copy.
     optional void textViewSetPlaceholder(i32 handle, i32 node, u8* text);

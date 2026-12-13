@@ -1990,6 +1990,19 @@ class W32TextView : Object
         ReleaseDC(hwnd, dc);
         phPaints = phPaints + (i32)1;
         }
+    // Embedded in a document: no client edge and no scroll bar, so the block reads as part of the page;
+    // the document sizes it to its text, so it never scrolls inside itself.
+    void setEmbedded(bool on)
+        {
+        u32 st = (u32)(u64)GetWindowLongPtrA(hwnd, (i32)GWL_STYLE);
+        u32 ex = (u32)(u64)GetWindowLongPtrA(hwnd, (i32)GWL_EXSTYLE);
+        st = on ? (st & ~(u32)WS_VSCROLL) : (st | (u32)WS_VSCROLL);
+        ex = on ? (ex & ~(u32)WS_EX_CLIENTEDGE) : (ex | (u32)WS_EX_CLIENTEDGE);
+        SetWindowLongPtrA(hwnd, (i32)GWL_STYLE, (pointer)(u64)st);
+        SetWindowLongPtrA(hwnd, (i32)GWL_EXSTYLE, (pointer)(u64)ex);
+        SetWindowPos(hwnd, (pointer)0, (i32)0, (i32)0, (i32)0, (i32)0,
+                     (u32)SWP_NOMOVE | (u32)SWP_NOSIZE | (u32)SWP_NOZORDER | (u32)SWP_NOACTIVATE | (u32)SWP_FRAMECHANGED);
+        }
     void setReadOnly(bool on)
         {
         readOnly = on;
@@ -7220,6 +7233,14 @@ class UXWin32Driver : Object<UXViewDriver>
         if (r != (W32TextView*)0)
             {
             r.setPlaceholder(text);
+            }
+        }
+    void textViewSetEmbedded(i32 handle, i32 node, i32 on)
+        {
+        W32TextView* r = W32TextView.at(handle, node);
+        if (r != (W32TextView*)0)
+            {
+            r.setEmbedded(on != (i32)0);
             }
         }
     void textViewSetEditable(i32 handle, i32 node, i32 on)

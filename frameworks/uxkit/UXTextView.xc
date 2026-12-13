@@ -175,6 +175,7 @@ class UXTextView : UXView
     bool baseMono;
     bool sensitive; // kept from the platform's text services, and no undo of it (setSensitive)
     bool readOnly;  // shown and selectable, not edited by the user (setEditable(false))
+    bool embedded;  // part of a larger view (a document): no border, no scroller of its own
     bool wantsFocus; // focus() before the native view was made: it takes the keyboard once it is
     weak : UXTextViewDelegate* delegate;
     u8* placeholder;          // shown, dimmed, while the text is empty (the view's own copy), or 0
@@ -936,6 +937,29 @@ class UXTextView : UXView
         {
         return !readOnly;
         }
+    // Embedded in a larger view that lays it out and scrolls it (a document's text block): no border
+    // or bezel, no scroller of its own, no background of its own, and sized by its owner to its
+    // contentHeight, so it never scrolls inside itself.
+    void setEmbedded(bool on)
+        {
+        embedded = on;
+        self.pushEmbedded();
+        }
+    bool isEmbedded(void)
+        {
+        return embedded;
+        }
+    void pushEmbedded(void)
+        {
+        callback f void(i32 handle, i32 node, i32 on) = &gDriver.textViewSetEmbedded;
+        if (f)
+            {
+            if (self.isNative())
+                {
+                f(nativeWin, nativeNode, embedded ? (i32)1 : (i32)0);
+                }
+            }
+        }
     // ---- placeholder and counts --------------------------------------------------------------
     // Words shown, dimmed, while the text is empty ("Add a note"): the platform's own placeholder
     // where it has one, else drawn.  Copied; nil or "" takes it away.
@@ -1104,6 +1128,7 @@ class UXTextView : UXView
         nativeNode = node;
         self.pushSensitive();
         self.pushEditable();
+        self.pushEmbedded();
         self.pushPlaceholder();
         self.pushNativeUndo();
         self.pushLook();
@@ -1640,14 +1665,22 @@ class UXTextView : UXView
     void drawRect(UXGraphics* g, UXRect dirty)
         {
         UXRect b = self.bounds();
-        g.fillRectRGB(b, UXTextView.part(background, (i32)0xFFFFFF, (i32)16), UXTextView.part(background, (i32)0xFFFFFF, (i32)8),
-                      UXTextView.part(background, (i32)0xFFFFFF, (i32)0));
-        i16 r = (i16)((i32)b.x + (i32)b.w - (i32)1);
-        i16 bt = (i16)((i32)b.y + (i32)b.h - (i32)1);
-        g.drawLine(b.x, b.y, r, b.y, (i32)9);
-        g.drawLine(b.x, bt, r, bt, (i32)9);
-        g.drawLine(b.x, b.y, b.x, bt, (i32)9);
-        g.drawLine(r, b.y, r, bt, (i32)9);
+        // embedded (a document's block): the page shows through, with no edge; a background of the
+        // app's own still fills it
+        if (!embedded || background != (i32)0)
+            {
+            g.fillRectRGB(b, UXTextView.part(background, (i32)0xFFFFFF, (i32)16), UXTextView.part(background, (i32)0xFFFFFF, (i32)8),
+                          UXTextView.part(background, (i32)0xFFFFFF, (i32)0));
+            }
+        if (!embedded)
+            {
+            i16 r = (i16)((i32)b.x + (i32)b.w - (i32)1);
+            i16 bt = (i16)((i32)b.y + (i32)b.h - (i32)1);
+            g.drawLine(b.x, b.y, r, b.y, (i32)9);
+            g.drawLine(b.x, bt, r, bt, (i32)9);
+            g.drawLine(b.x, b.y, b.x, bt, (i32)9);
+            g.drawLine(r, b.y, r, bt, (i32)9);
+            }
         String* textStr = model.text(); // held while its bytes are read
         u8* text = textStr.cString();
         Array<Range>* lines = self.drawnLines();

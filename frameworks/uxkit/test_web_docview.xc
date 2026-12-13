@@ -10,6 +10,12 @@
 #import "UXApplication.xc"
 #import "UXWindow.xc"
 #import "UXDocView.xc"
+#import "docview_compose_body.xc"
+// the compose checks' probe: the editor's own border or scroller, as the page computes its style
+i32 webFramed(i32 handle, i32 node)
+    {
+    return ux_tv_test_framed(handle, node);
+    }
 UXApplication* gTheApp;
 UXWindow* gWin;
 i32 gFails = 0;
@@ -322,6 +328,7 @@ class Doc : UXDocView
             ck(self.doc().count() == (u32)1 && self.doc().blockAt((u32)0).text.text().equals(String.withCString((u8*)"X")),
                "Select All, then typing (a real key): the whole document replaced by what is typed");
             step = (i32)23;
+            gFails = gFails + composeChecks(gTheApp, &webFramed, true);
             Stdio.printf(gFails == (i32)0 ? "PASS: the caret across a document's blocks (web)\n" : "FAIL: %d check(s)\n", gFails);
             gTheApp.stop();
             }

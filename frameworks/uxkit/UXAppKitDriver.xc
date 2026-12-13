@@ -131,6 +131,7 @@ pointer ux_ak_outline_item_at(i32 handle, i32 node, i32 x, i32 y);
 void ux_ak_window_line(i32 handle, i32 on, i32 x0, i32 y0, i32 x1, i32 y1, i32 hx, i32 hy, i32 hw, i32 hh);
 // The native text view (UXTextView): an NSTextView in an NSScrollView.
 void ux_ak_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
+void ux_ak_textview_set_embedded(i32 handle, i32 node, i32 on);
 void ux_ak_textview_set_hooks(pointer changed, pointer selected);
 void ux_ak_textview_set_edge_hook(pointer fn);
 void ux_ak_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
@@ -2158,6 +2159,10 @@ class UXAppKitDriver : Object<UXViewDriver>
     void textViewSetEditable(i32 handle, i32 node, i32 on)
         {
         ux_ak_textview_set_editable(handle, node, on);
+        }
+    void textViewSetEmbedded(i32 handle, i32 node, i32 on)
+        {
+        ux_ak_textview_set_embedded(handle, node, on);
         }
     void textViewSetPlaceholder(i32 handle, i32 node, u8* text)
         {

@@ -184,6 +184,7 @@ void ux_gtk_text_font_name(i32 index, u8* name);
 i32 ux_gtk_text_font_families(u8* buf, i32 cap);
 void ux_gtk_textview_focus(i32 handle, i32 node);
 void ux_gtk_textview_set_editable(i32 handle, i32 node, i32 on);
+void ux_gtk_textview_set_embedded(i32 handle, i32 node, i32 on);
 void ux_gtk_textview_set_placeholder(i32 handle, i32 node, u8* text);
 void ux_gtk_textview_set_native_undo(i32 handle, i32 node, i32 on);
 i32 ux_gtk_textview_content_height(i32 handle, i32 node, i32 width);
@@ -1745,6 +1746,10 @@ class UXGtkDriver : Object<UXViewDriver>
     void textViewSetEditable(i32 handle, i32 node, i32 on)
         {
         ux_gtk_textview_set_editable(handle, node, on);
+        }
+    void textViewSetEmbedded(i32 handle, i32 node, i32 on)
+        {
+        ux_gtk_textview_set_embedded(handle, node, on);
         }
     void textViewSetPlaceholder(i32 handle, i32 node, u8* text)
         {

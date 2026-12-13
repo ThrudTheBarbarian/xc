@@ -281,6 +281,13 @@ i16 ux_scroll_y(i32 off)
             }
         }
 
+    // A new frame sizes the viewport, the bar and the document to it at once.
+    void setFrame(UXRect f)
+        {
+        super.setFrame(f);
+        self.relayout();
+        }
+
     // ---- client surface -------------------------------------------------------
     // put your content in here
     UXView* document(void)

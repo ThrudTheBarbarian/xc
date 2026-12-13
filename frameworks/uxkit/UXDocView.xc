@@ -190,6 +190,7 @@ class UXDocView : UXView<UXTextViewDelegate>
         if (b.kind == (i32)UX_DOC_TEXT)
             {
             UXTextView* tv = new UXTextView();
+            tv.setEmbedded(true); // the document scrolls; the block has no border or scroller of its own
             tv.setAttributedText(b.text);
             tv.setEditable(editing);
             tv.delegate = (UXTextViewDelegate*)self;
@@ -263,6 +264,17 @@ class UXDocView : UXView<UXTextViewDelegate>
         }
 
     // ---- layout ----------------------------------------------------------------------------------
+    // A new width lays the blocks out again at once, in the pass that resized the view (a window
+    // resize, a split dragged), so no frame shows them at the old width.
+    void setFrame(UXRect f)
+        {
+        bool wider = (i32)f.w != (i32)self.frame().w;
+        super.setFrame(f);
+        if (wider && document != (UXDoc*)0 && (i32)f.w > (i32)0 && (i32)f.w != laidWidth)
+            {
+            self.relayout();
+            }
+        }
     // The blocks one under another at the view's width: a text block as tall as its text, a part in its
     // box (narrowed to the width, its height kept in proportion), an image to fit the width.  The view
     // then takes the height they add up to.

@@ -2284,6 +2284,25 @@ class UXTextEdit extends EditText implements TextWatcher {
     // Read-only (UXTextView.setEditable(false)): no key listener, so no keyboard and no input connection,
     // and the user's edits are refused; the text still selects (EditText's movement method stays) and the
     // toolkit's own changes (setAll, replace) still go in, as they edit the Editable directly.
+    // Embedded in a document (UXTextView.setEmbedded): no background (the underline EditText draws) and no
+    // scroll bar; the document sizes it to its text and scrolls it.  Its padding is kept as it was.
+    android.graphics.drawable.Drawable savedBg;
+    void setEmbedded(boolean on) {
+        int l = getPaddingLeft(), t = getPaddingTop(), r = getPaddingRight(), b = getPaddingBottom();
+        if (on) {
+            if (getBackground() != null) savedBg = getBackground();
+            setBackground(null);
+        } else if (savedBg != null) {
+            setBackground(savedBg);
+            savedBg = null;
+        }
+        setPadding(l, t, r, b);
+        setVerticalScrollBarEnabled(!on);
+        setHorizontalScrollBarEnabled(false);
+        setOverScrollMode(on ? OVER_SCROLL_NEVER : OVER_SCROLL_IF_CONTENT_SCROLLS);
+    }
+    // the rigs': 1 with a background or a scroll bar, 0 with neither
+    int testFramed() { return getBackground() != null || isVerticalScrollBarEnabled() ? 1 : 0; }
     android.text.method.KeyListener savedKeys;
     void setReadOnly(boolean ro) {
         if (ro) {

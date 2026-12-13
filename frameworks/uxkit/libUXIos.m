@@ -5148,6 +5148,27 @@ int ux_ios_test_textview_placeholder(int handle, int node, char* out, int cap)
         snprintf(out, (size_t)cap, "%s", l.text ? [l.text UTF8String] : "");
     return l && !l.hidden ? 1 : 0;
     }
+/* Embedded in a document: no border, no scrolling of its own, no background; the document sizes it to its
+ * text and scrolls it. */
+void ux_ios_textview_set_embedded(int handle, int node, int on)
+    {
+    UITextView* tv = ios_tv(handle, node);
+    if (!tv)
+        return;
+    tv.scrollEnabled = !on;
+    tv.showsVerticalScrollIndicator = !on;
+    tv.layer.borderWidth = on ? 0.0 : 1.0;
+    tv.layer.cornerRadius = on ? 0.0 : 5.0;
+    tv.backgroundColor = on ? UIColor.clearColor : UIColor.systemBackgroundColor;
+    }
+/* For tests: whether the text view has a border or scrolls itself (1), or neither (0); -1 for none. */
+int ux_ios_test_textview_framed(int handle, int node)
+    {
+    UITextView* tv = ios_tv(handle, node);
+    if (!tv)
+        return -1;
+    return (tv.layer.borderWidth > 0.0 || tv.scrollEnabled) ? 1 : 0;
+    }
 void ux_ios_textview_set_editable(int handle, int node, int on)
     {
     UITextView* tv = ios_tv(handle, node);

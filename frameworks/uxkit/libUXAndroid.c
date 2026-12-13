@@ -4328,7 +4328,7 @@ static ux_tv_edge_fn gTvEdge;
 void ux_and_textview_set_edge_hook(void *fn) { gTvEdge = (ux_tv_edge_fn)fn; }
 static jclass gTextEditCls;
 static jmethodID gTvInit, gTvSetAll, gTvReplace, gTvBytes, gTvRuns, gTvSel, gTvSetSel, gTvTyping, gTvType, gTvFocus;
-static jmethodID gTvReadOnly, gTvHeight, gTvEditable, gTvKey, gTvPara, gTvFontName, gTvLook;
+static jmethodID gTvReadOnly, gTvHeight, gTvEditable, gTvKey, gTvPara, gTvFontName, gTvLook, gTvEmbedded, gTvFramed;
 static jobject gTv[UXA_MAXW][UXA_MAXN];
 void ux_and_textview_set_hooks(void *changed, void *selected, void *undo) {
     gTvChanged = (ux_tv_fn)changed;
@@ -4358,6 +4358,8 @@ static void tvClassReady(JNIEnv *env) {
     gTvType = (*env)->GetMethodID(env, gTextEditCls, "testType", "([B)V");
     gTvFocus = (*env)->GetMethodID(env, gTextEditCls, "requestFocus", "()Z");
     gTvReadOnly = (*env)->GetMethodID(env, gTextEditCls, "setReadOnly", "(Z)V");
+    gTvEmbedded = (*env)->GetMethodID(env, gTextEditCls, "setEmbedded", "(Z)V");
+    gTvFramed = (*env)->GetMethodID(env, gTextEditCls, "testFramed", "()I");
     gTvHeight = (*env)->GetMethodID(env, gTextEditCls, "contentHeight", "(I)I");
     gTvEditable = (*env)->GetMethodID(env, gTextEditCls, "testEditable", "()I");
     gTvPara = (*env)->GetMethodID(env, gTextEditCls, "testPara", "(I)I");
@@ -4465,6 +4467,21 @@ void ux_and_textview_set_editable(int handle, int node, int on) {
     if (!ed || !gTvReadOnly) return;
     (*env)->CallVoidMethod(env, ed, gTvReadOnly, (jboolean)(on ? JNI_FALSE : JNI_TRUE));
     check(env, "textview_set_editable");
+}
+void ux_and_textview_set_embedded(int handle, int node, int on) {
+    JNIEnv *env = envNow();
+    jobject ed = tvAt(handle, node);
+    if (!ed || !gTvEmbedded) return;
+    (*env)->CallVoidMethod(env, ed, gTvEmbedded, (jboolean)(on ? JNI_TRUE : JNI_FALSE));
+    check(env, "textview_set_embedded");
+}
+int ux_and_test_textview_framed(int handle, int node) {
+    JNIEnv *env = envNow();
+    jobject ed = tvAt(handle, node);
+    if (!ed || !gTvFramed) return -1;
+    int r = (*env)->CallIntMethod(env, ed, gTvFramed);
+    check(env, "test_textview_framed");
+    return r;
 }
 int ux_and_textview_content_height(int handle, int node, int width) {
     JNIEnv *env = envNow();

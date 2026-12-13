@@ -10,8 +10,21 @@
 #import "UXApplication.xc"
 #import "UXWindow.xc"
 #import "UXDocView.xc"
+#import "docview_compose_body.xc"
 
 i32 gFails = 0;
+// the compose checks' probe: 1 when the RichEdit has a client edge or a scroll bar, 0 with neither
+i32 w32Framed(i32 handle, i32 node)
+    {
+    W32TextView* r = W32TextView.at(handle, node);
+    if (r == (W32TextView*)0)
+        {
+        return (i32)-1;
+        }
+    u32 st = (u32)(u64)GetWindowLongPtrA(r.hwnd, (i32)GWL_STYLE);
+    u32 ex = (u32)(u64)GetWindowLongPtrA(r.hwnd, (i32)GWL_EXSTYLE);
+    return ((st & ((u32)WS_VSCROLL | (u32)WS_HSCROLL | (u32)WS_BORDER)) != (u32)0 || (ex & (u32)WS_EX_CLIENTEDGE) != (u32)0) ? (i32)1 : (i32)0;
+    }
 UXEvent* keyEv(u16 k)
     {
     UXEvent* e = new UXEvent();
@@ -512,5 +525,6 @@ void main(void)
     ck(UXDocView.partDidChange(dv.viewOfBlock((u32)1)) && hears.partChanges == pc0 + (i32)1 && hears.changes == dc0 + (i32)1,
        "a part's view says it changed: docPartDidChange, then docDidChange");
     ck(!UXDocView.partDidChange(new UXView()), "...and a view in no document is told no");
+    gFails = gFails + composeChecks(app, &w32Framed, true);
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (Win32)\n" : "FAIL: %d check(s)\n", gFails);
     }
