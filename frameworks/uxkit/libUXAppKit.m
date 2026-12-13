@@ -7539,13 +7539,18 @@ int ux_ak_drag_next_within(int* x, int* y, int ms)
     /* any button: a drag that began with the secondary one (a connection drawn by right-drag)
      * is followed the same way, and its release ends it */
     NSDate* until = ms > 0 ? [NSDate dateWithTimeIntervalSinceNow:ms / 1000.0] : [NSDate distantFuture];
+    /* No button held: take a drag or release already queued (a real click's, or a posted one's), but do
+     * not wait for one that will never come -- a press the app made up (a test's or a tour's
+     * dispatchMouse) ends here, as Win32's and GTK's do, instead of blocking the run loop. */
+    if ([NSEvent pressedMouseButtons] == 0)
+        until = [NSDate distantPast];
     NSEvent* e = [NSApp nextEventMatchingMask:(NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp |
                                                NSEventMaskRightMouseDragged | NSEventMaskRightMouseUp |
                                                NSEventMaskOtherMouseDragged | NSEventMaskOtherMouseUp)
                                     untilDate:until
                                        inMode:NSEventTrackingRunLoopMode
                                       dequeue:YES];
-    if (!e && ms > 0)
+    if (!e && ms > 0 && [NSEvent pressedMouseButtons] != 0)
         return 2;
     if (e)
         g_evMods = ak_mods_of(e);
