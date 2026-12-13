@@ -6312,6 +6312,38 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                                      result:resIR
                                    operands:@[ [XTIROperand useWithValueId:pl.valueId] ]];
                 }
+            // `&field` inside a method — an IVAR, reached through the implicit self,
+            // before any global of the same name, as a plain read finds it: a global
+            // function named like the field took its place, and the method wrote into
+            // the code.
+            if (self.currentClassInfo && self.currentSelf)
+                {
+                NSNumber* slot = nil;
+                XTType* ivarAST = nil;
+                if ([self refuseStaticFieldUse:idn.identName at:idn.location])
+                    return nil;
+                for (XTIRClassInfo* ci = self.currentClassInfo; ci != nil; ci = ci.parent)
+                    {
+                    slot = ci.ivarFieldIndex[idn.identName];
+                    if (slot)
+                        {
+                        ivarAST = ci.ivarASTType[idn.identName];
+                        break;
+                        }
+                    }
+                if (slot && ivarAST)
+                    {
+                    XTIRType* fieldIR = [self irTypeForASTType:ivarAST at:node.location];
+                    if (!fieldIR)
+                        return nil;
+                    XTIRType* resIR = [self irTypeForASTType:node.resolvedType at:node.location];
+                    if (!resIR)
+                        resIR = [XTIRType ptrToType:fieldIR window:XTIRWindowUnbanked];
+                    return [self emitFieldAddr:self.currentSelf
+                                    fieldIndex:slot.unsignedIntegerValue
+                                    resultType:resIR];
+                    }
+                }
             NSNumber* gid = self.globalsByName[idn.identName];
             if (gid)
                 {
@@ -6346,39 +6378,6 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                 return [self emitInsnOpcode:XTIROpAddrOf
                                      result:resIR
                                    operands:@[ [XTIROperand symWithSymbolId:fid] ]];
-                }
-            // `&field` inside a method — an IVAR, reached through the implicit self.
-            // Not a pinned local, not a global, not a function, so it used to fall out
-            // of the bottom of this chain and ABANDON the function: a note, a build
-            // that succeeded, and no code at all. `&caret` handed a garbage pointer to
-            // whoever wanted it.
-            if (self.currentClassInfo && self.currentSelf)
-                {
-                NSNumber* slot = nil;
-                XTType* ivarAST = nil;
-                if ([self refuseStaticFieldUse:idn.identName at:idn.location])
-                    return nil;
-                for (XTIRClassInfo* ci = self.currentClassInfo; ci != nil; ci = ci.parent)
-                    {
-                    slot = ci.ivarFieldIndex[idn.identName];
-                    if (slot)
-                        {
-                        ivarAST = ci.ivarASTType[idn.identName];
-                        break;
-                        }
-                    }
-                if (slot && ivarAST)
-                    {
-                    XTIRType* fieldIR = [self irTypeForASTType:ivarAST at:node.location];
-                    if (!fieldIR)
-                        return nil;
-                    XTIRType* resIR = [self irTypeForASTType:node.resolvedType at:node.location];
-                    if (!resIR)
-                        resIR = [XTIRType ptrToType:fieldIR window:XTIRWindowUnbanked];
-                    return [self emitFieldAddr:self.currentSelf
-                                    fieldIndex:slot.unsignedIntegerValue
-                                    resultType:resIR];
-                    }
                 }
             [self softFailLoweringAt:node.location
                          withMessage:[NSString stringWithFormat:
@@ -6940,7 +6939,8 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     // SSA local, so the increment was LOST and the next read saw the stale ivar
     // — the reference silently miscompiled it and the port rejected it as a
     // "step of a non-local" (c2xc bug 35, the implicit-this half).
-    if (!self.pinnedLocals[id.identName] && !self.locals[id.identName] && !self.globalsByName[id.identName] && self.currentClassInfo && self.currentSelf)
+    // A field before a global of the same name, as a plain read finds it.
+    if (!self.pinnedLocals[id.identName] && !self.locals[id.identName] && self.currentClassInfo && self.currentSelf)
         {
         NSNumber* slot = nil;
         XTType* ivarAST = nil;
@@ -8945,23 +8945,8 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             // Weak local: payload sits past the hidden link words. See pinnedAddr:.
             return [self pinnedAddr:pl name:idn.identName outType:NULL];
             }
-        NSNumber* gid = self.globalsByName[idn.identName];
-        if (gid)
-            {
-            XTIRSymbol* sym = [self.module symbolForId:gid.unsignedIntegerValue];
-            if (!sym)
-                {
-                [self softFailLoweringAt:expr.location
-                             withMessage:[NSString stringWithFormat:
-                                                       @"lowering: global '%@' lost its symbol", idn.identName]];
-                return nil;
-                }
-            XTIRType* ptrTy = [XTIRType ptrToType:sym.globalType window:XTIRWindowUnbanked];
-            return [self emitInsnOpcode:XTIROpAddrOf
-                                 result:ptrTy
-                               operands:@[ [XTIROperand symWithSymbolId:gid.unsignedIntegerValue] ]];
-            }
-        // Struct-typed ivar accessed bare inside a method (`at.x` ==
+        // Before a global of the same name, as a plain read finds it: a
+        // struct-typed ivar accessed bare inside a method (`at.x` ==
         // `self.at.x`): resolve `at` to FieldAddr(self, ivarSlot) — the
         // address of the struct ivar within the instance — and let the
         // enclosing FieldAddr index into its field. (lowerIdentifier:
@@ -8971,8 +8956,6 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
             {
             NSNumber* slot = nil;
             XTType* ivarAST = nil;
-            if ([self refuseStaticFieldUse:idn.identName at:idn.location])
-                return nil;
             for (XTIRClassInfo* ci = self.currentClassInfo; ci != nil; ci = ci.parent)
                 {
                 slot = ci.ivarFieldIndex[idn.identName];
@@ -8993,6 +8976,24 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                                 resultType:ivarPtrType];
                 }
             }
+        NSNumber* gid = self.globalsByName[idn.identName];
+        if (gid)
+            {
+            XTIRSymbol* sym = [self.module symbolForId:gid.unsignedIntegerValue];
+            if (!sym)
+                {
+                [self softFailLoweringAt:expr.location
+                             withMessage:[NSString stringWithFormat:
+                                                       @"lowering: global '%@' lost its symbol", idn.identName]];
+                return nil;
+                }
+            XTIRType* ptrTy = [XTIRType ptrToType:sym.globalType window:XTIRWindowUnbanked];
+            return [self emitInsnOpcode:XTIROpAddrOf
+                                 result:ptrTy
+                               operands:@[ [XTIROperand symWithSymbolId:gid.unsignedIntegerValue] ]];
+            }
+        if (self.currentClassInfo && self.currentSelf && [self refuseStaticFieldUse:idn.identName at:idn.location])
+            return nil;
         [self softFailLoweringAt:expr.location
                      withMessage:[NSString stringWithFormat:
                                                @"lowering: struct '%@' is neither a pinned local, global, nor ivar",
@@ -12905,18 +12906,10 @@ static NSString* _Nullable primElemNameForType(XTType* t)
                              result:elemPtr
                            operands:@[ [XTIROperand useWithValueId:pl.valueId] ]];
         }
-    NSNumber* gid = self.globalsByName[idn.identName];
-    if (gid)
-        {
-        return [self emitInsnOpcode:XTIROpAddrOf
-                             result:elemPtr
-                           operands:@[ [XTIROperand symWithSymbolId:gid.unsignedIntegerValue] ]];
-        }
+    // A field before a global of the same name, as a plain read finds it.
     if (self.currentClassInfo && self.currentSelf)
         {
         NSNumber* slot = nil;
-        if ([self refuseStaticFieldUse:idn.identName at:idn.location])
-            return nil;
         for (XTIRClassInfo* ci = self.currentClassInfo; ci != nil; ci = ci.parent)
             {
             slot = ci.ivarFieldIndex[idn.identName];
@@ -12930,6 +12923,15 @@ static NSString* _Nullable primElemNameForType(XTType* t)
                             resultType:elemPtr];
             }
         }
+    NSNumber* gid = self.globalsByName[idn.identName];
+    if (gid)
+        {
+        return [self emitInsnOpcode:XTIROpAddrOf
+                             result:elemPtr
+                           operands:@[ [XTIROperand symWithSymbolId:gid.unsignedIntegerValue] ]];
+        }
+    if (self.currentClassInfo && self.currentSelf && [self refuseStaticFieldUse:idn.identName at:idn.location])
+        return nil;
     [self softFailLoweringAt:loc
                  withMessage:[NSString stringWithFormat:
                                            @"lowering: array '%@' is neither a pinned local, global, nor ivar",
