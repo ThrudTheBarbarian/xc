@@ -35,6 +35,10 @@ void loaded(Plugin* p)
         Stdio.printf("refused: %s\n", Plugin.lastError().cString());
         return;
     }
+    // The versions the signed manifest says it provides (#1458).
+    String* sv = p.provides(String.withCString("Spice"));
+    Stdio.printf("provides Spice %s, Nonesuch %s\n", sv == (String*)0 ? "nil" : sv.cString(),
+                 p.provides(String.withCString("Nonesuch")) == (String*)0 ? "nil" : "SOME");
     // A protocol the plugin does not provide has no table (#1458).
     Stdio.printf("table for a protocol it does not provide: %s\n",
                  p.table(String.withCString("Nonesuch")) == (pointer)0 ? "none" : "SOME");
@@ -61,6 +65,11 @@ i32 main(void)
     PluginConsent_t* c = &answerYes;
     if (how.equals(String.withCString("no"))) c = &answerNo;
     if (how.equals(String.withCString("none"))) c = (PluginConsent_t*)0;
-    Plugin.loadAsync(where, c, &loaded);
+    // done as a block, carrying which load it was (#1458).
+    String* label = String.withFormat("load of %s", where.cString());
+    Plugin.loadAsyncThen(where, c, block void(Plugin* p) {
+        Stdio.printf("done: %s\n", label.hasPrefix(String.withCString("load of ")) ? "the load it started" : "SOME OTHER");
+        loaded(p);
+    });
     return 0;
 }
