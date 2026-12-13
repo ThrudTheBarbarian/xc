@@ -2962,7 +2962,8 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
     for (unsigned t = 0; t < 3; t++)
         {
         NSString* nm = [NSString stringWithFormat:@"__xt_x86_skinny_%s", t == 0 ? "f32" : (t == 1 ? "bf16" : "f16")];
-        if (![mod referencesSymbolNamed:nm])
+        // System V only: on win64 a reference stays undefined at the link.
+        if (sWin64 || ![mod referencesSymbolNamed:nm])
             continue;
         [out appendFormat:@"\t.text\n%@:\n\tjmp\tqword ptr [rip + __xtsk_slot%@]\n", nm, nm];
         [out appendFormat:@"%@$pick:\n\tpush\trdi\n\tlea\trdi, [rip + __xtsk_table%@]\n\tmov\tesi, 1\n"

@@ -45,7 +45,7 @@ i32 sysctlbyname(u8* name, pointer oldp, u64* oldlenp, pointer newp, u64 newlen)
 // bits 0-15, NR in 16-31, tile rows in 32-47, tile columns in 48-63.
 u64 __xt_mm_tiles(u32 t);
 #endif
-#if ARCH_arm64 || ARCH_x86_64
+#if ARCH_arm64 || (ARCH_x86_64 && !OS_windows)
 // The skinny product's kernels (the back end's, #927), f32, bf16 and f16
 // weights: ParSkinny's whole passes of outputs, the outputs done.
 struct _XtSkinnyArgs { pointer x; pointer w; pointer c; i64 m; i64 n; i64 kk; i64 jw; i64 yc; }
@@ -55,7 +55,10 @@ i64 __xt_neon_skinny_f32(_XtSkinnyArgs* a);
 i64 __xt_neon_skinny_bf16(_XtSkinnyArgs* a);
 i64 __xt_neon_skinny_f16(_XtSkinnyArgs* a);
 #endif
-#if ARCH_x86_64
+// System V only: Inference imports this file on Windows too, where the loops
+// run (the kernels take their arguments in rdi and keep only its callee-saved
+// registers).
+#if ARCH_x86_64 && !OS_windows
 i64 __xt_x86_skinny_f32(_XtSkinnyArgs* a);
 i64 __xt_x86_skinny_bf16(_XtSkinnyArgs* a);
 i64 __xt_x86_skinny_f16(_XtSkinnyArgs* a);
@@ -872,7 +875,7 @@ class ParSkinny : ParChunk
     // passed. x is copied k-major for it as kernelX says.
     bool useKernel(void)
         {
-#if ARCH_arm64 || ARCH_x86_64
+#if ARCH_arm64 || (ARCH_x86_64 && !OS_windows)
         if (_esz != (u32)4 || _jc != (i64)1 || _m > (i64)8 || !ParSkinny.kernelOk(_wt))
             return false;
 #if ARCH_arm64
@@ -941,7 +944,7 @@ class ParSkinny : ParChunk
     // The kernel's passes over outputs [j0, j1): the outputs done.
     i64 kernel(i64 j0, i64 j1)
         {
-#if ARCH_arm64 || ARCH_x86_64
+#if ARCH_arm64 || (ARCH_x86_64 && !OS_windows)
         u64 es = _wt == (u32)0 ? (u64)4 : (u64)2;
         _XtSkinnyArgs q;
         q.x = _xk != (pointer)0 ? _xk : _x;

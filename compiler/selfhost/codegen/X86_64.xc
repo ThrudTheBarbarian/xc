@@ -594,7 +594,10 @@ class X86_64
         for (u32 t = (u32)0; t < (u32)3; t = t + (u32)1)
             {
             String* nm = String.withFormat("__xt_x86_skinny_%s", t == (u32)0 ? "f32" : (t == (u32)1 ? "bf16" : "f16"));
-            if (!CgCommon.referencesSymbol(m, nm))
+            // System V only (ParGemm names them nowhere else): on win64 a
+            // reference stays undefined at the link rather than calling a body
+            // that reads rdi.
+            if (_win64 || !CgCommon.referencesSymbol(m, nm))
                 continue;
             u8* n = nm.cString();
             _out.appendFormat("\t.text\n%s:\n\tjmp\tqword ptr [rip + __xtsk_slot%s]\n", n, n);
