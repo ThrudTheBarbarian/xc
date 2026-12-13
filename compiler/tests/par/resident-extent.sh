@@ -8,8 +8,9 @@
 # blocks (copyback.xc). Built here for x86_64 twice, with the runtime
 # compiled in and against this tree's shared libRuntime (what a program
 # links by default, copied to the host with it), and run on the Linux CUDA
-# host over ssh: each program's output under XC_PAR=gpu must be its output
-# under XC_PAR=cpu, in each of three runs. Skipped when no host is named or
+# host over ssh: each program's output under XC_PAR=gpu, through CUDA and
+# through Vulkan (#1444), must be its output under XC_PAR=cpu, in each of
+# three runs. Skipped when no host is named or
 # it has no NVIDIA card; the shared leg when the runtime library is not built.
 #
 #   XTC_LINUX_CUDA_HOST=<host> bash tests/par/resident-extent.sh
@@ -46,12 +47,12 @@ for q in half-write half-inout learned copyback; do
     out=$(ssh $SSHO "$LG" "cd $R && export LD_LIBRARY_PATH=\$PWD && XC_PAR=cpu timeout 120 ./$p > $p.cpu 2>&1;
         XC_PAR=gpu XC_PAR_REPORT=1 timeout 120 ./$p > $p.rep 2>&1;
         grep -q 'par: CUDA device' $p.rep || { echo nocuda; exit 0; }
-        bad=0; for r in 1 2 3; do rm -f \$HOME/.config/$p.conf; XC_PAR=gpu timeout 120 ./$p > $p.gpu 2>&1; cmp -s $p.gpu $p.cpu || bad=\$((bad + 1)); done
+        bad=0; for api in cuda vulkan; do for r in 1 2 3; do rm -f \$HOME/.config/$p.conf; XC_PAR=gpu XC_PAR_GPU=\$api timeout 120 ./$p > $p.gpu 2>&1; cmp -s $p.gpu $p.cpu || bad=\$((bad + 1)); done; done
         rm -f \$HOME/.config/$p.conf; echo \$bad")
     case "$out" in
         nocuda) echo "FAIL resident-extent: $p did not find the CUDA device on $LG ($leg)"; fail=1 ;;
         0) ;;
-        *) echo "FAIL resident-extent: $q.xc ($leg runtime) differs from the CPU in $out of 3 CUDA runs ($LG)"; fail=1 ;;
+        *) echo "FAIL resident-extent: $q.xc ($leg runtime) differs from the CPU in $out of 6 GPU runs, CUDA and Vulkan ($LG)"; fail=1 ;;
     esac
 done
 done
