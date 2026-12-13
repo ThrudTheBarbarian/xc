@@ -256,6 +256,14 @@ pointer gParVkHost[49];     // the `simd:` block binding slot i imports, or 0
 pointer gParVkUpHost[49];
 i64 gParVkUpLen[49];
 i64 gParVkUpGen[49];
+// Residency (#1444, as CUDA's #15): a single-shot slot's device buffer may
+// keep the only current copy of an output a run wrote whole; the host's
+// pages are parked, and a host access, another run's use of the slot, or the
+// slot being dropped copies it back (fetchSlot). Discrete cards only.
+Object* gParVkOwner;            // the ParResidentOwner for Vulkan's slots
+u64 gParVkFetchCb;              // fetchSlot's command buffer, made once
+u64 gParVkFetchFence;           // and its fence
+i64 gParVkFetchLen;             // the bytes fetchSlot last copied back (for fetchedBack)
 // An import must not outlive its block. RADV puts every memory object the
 // device holds in every submission, so an import whose pages have gone back
 // to the system fails the next submission of ANY kernel ("The CS has been
@@ -266,6 +274,7 @@ i64 gParVkUpGen[49];
 #define PAR_VK_WORKERS 16
 pointer gParVkWorker[PAR_VK_WORKERS];
 void parVulkanFreed(pointer payload);
+void parVulkanResFreed(pointer payload);
 
 class ParVulkan
     {
@@ -900,8 +909,95 @@ class ParVulkan
         }
 
     // Frees binding slot i's kept buffers, if any.
+    // Vulkan's ParResidentOwner (#1444), made once.
+    static Object* owner(void)
+        {
+        if (gParVkOwner == (Object*)0)
+            gParVkOwner = (Object*)new ParVulkanResident();
+        return gParVkOwner;
+        }
+
+    // Copy slot k's resident block back into host (ParVulkanResident): the
+    // device buffer to the slot's staging, then staging to the host, whose
+    // pages are opened first (a CPU copy, unlike CUDA's DMA, is stopped by
+    // their protection). False when the slot cannot hold it.
+    static bool fetchSlot(u32 k, pointer host, i64 bytes)
+        {
+        if (!_discrete || k >= (u32)49 || gParVkDev[k] == (u64)0 || gParVkBuf[k] == (u64)0 || gParVkMap[k] == (u8*)0
+            || gParVkCap[k] < bytes || bytes <= (i64)0)
+            return false;
+        bool ok = true;
+        if (gParVkFetchCb == (u64)0)
+            {
+            u8 cba[32];
+            memset((pointer)&cba[0], (i32)0, (u64)32);
+            _vk32(&cba[0], (u32)0, (u32)40);
+            _vk64(&cba[0], (u32)16, _cmdPool);
+            _vk32(&cba[0], (u32)24, (u32)0);
+            _vk32(&cba[0], (u32)28, (u32)1);
+            ok = _allocateCommands(_dev, (pointer)&cba[0], &gParVkFetchCb) == (i32)0;
+            }
+        else if (_resetCmd != (vkResetCommandBuffer_t*)0)
+            ok = _resetCmd(gParVkFetchCb, (u32)0) == (i32)0;
+        if (ok && gParVkFetchFence == (u64)0)
+            {
+            u8 fci[24];
+            memset((pointer)&fci[0], (i32)0, (u64)24);
+            _vk32(&fci[0], (u32)0, (u32)8);
+            ok = _createFence(_dev, (pointer)&fci[0], (pointer)0, &gParVkFetchFence) == (i32)0;
+            }
+        u64 fence = gParVkFetchFence;
+        if (ok && _resetFences != (vkResetFences_t*)0)
+            ok = _resetFences(_dev, (u32)1, &fence) == (i32)0;
+        pointer cb = (pointer)gParVkFetchCb;
+        if (ok)
+            {
+            u8 cbb[32];
+            memset((pointer)&cbb[0], (i32)0, (u64)32);
+            _vk32(&cbb[0], (u32)0, (u32)42);
+            _vk32(&cbb[0], (u32)16, (u32)1);            // ONE_TIME_SUBMIT
+            ok = _begin(cb, (pointer)&cbb[0]) == (i32)0;
+            }
+        if (ok)
+            {
+            u8 cr[24];
+            _vk64(&cr[0], (u32)0, (u64)0);
+            _vk64(&cr[0], (u32)8, (u64)0);
+            _vk64(&cr[0], (u32)16, (u64)bytes);
+            _copy(cb, gParVkDev[k], gParVkBuf[k], (u32)1, (pointer)&cr[0]);
+            u8 mb[24];
+            memset((pointer)&mb[0], (i32)0, (u64)24);
+            _vk32(&mb[0], (u32)0, (u32)46);
+            _vk32(&mb[0], (u32)16, (u32)0x1000);
+            _vk32(&mb[0], (u32)20, (u32)0x2000);
+            _barrier(cb, (u32)0x1000, (u32)0x4000, (u32)0, (u32)1, (pointer)&mb[0],
+                     (u32)0, (pointer)0, (u32)0, (pointer)0);
+            ok = _end(cb) == (i32)0;
+            }
+        if (ok)
+            {
+            u8 si[72];
+            memset((pointer)&si[0], (i32)0, (u64)72);
+            _vk32(&si[0], (u32)0, (u32)4);
+            _vk32(&si[0], (u32)40, (u32)1);
+            _vkp(&si[0], (u32)48, (pointer)&cb);
+            ok = submitted(_submit(_queue, (u32)1, (pointer)&si[0], fence))
+                 && fenceResult(_wait(_dev, (u32)1, &fence, (u32)1, (u64)0xFFFFFFFFFFFFFFFF)) == (i32)0;
+            }
+        if (!ok)
+            return false;
+        _xtc_simd_unpark(host);
+        memcpy(host, (pointer)gParVkMap[k], (u64)bytes);
+        gParVkFetchLen = bytes;
+        return true;
+        }
+
     static void drop(u32 i)
         {
+        // A block resident in the slot has its only copy there: back first.
+        pointer kept = gParVkOwner != (Object*)0 ? ParDevice.residentIn(gParVkOwner, i) : (pointer)0;
+        if (kept != (pointer)0)
+            ParDevice.fetchResident(kept, false);
         gParVkHost[i] = (pointer)0;
         gParVkUpHost[i] = (pointer)0;
         gParVkUpLen[i] = (i64)0;
@@ -1984,6 +2080,22 @@ class ParVulkan
         // be inside the buffer. The copies in and out stay exact.
         for (u32 i = (u32)0; i < nb; i = i + (u32)1)
             sizes[i] = (sizes[i] + (i64)3) & (i64)-4;
+        // Residency (#1444), before any slot is remade or written: a block
+        // resident in a slot that this run binds to something else, or at
+        // another size, comes back; so does a block this run binds that is
+        // resident in another slot. What is resident in its own slot at its
+        // own size stays (its slot's copy is current).
+        if (gParVkOwner != (Object*)0)
+            for (u32 i = (u32)0; i < nb; i = i + (u32)1)
+                {
+                pointer want = i >= (u32)1 && i <= l.nbuf ? *(pointer*)(obj + l.bufOff[i - (u32)1]) : (pointer)0;
+                i64 wlen = want != (pointer)0 ? l.bufLen[i - (u32)1] : (i64)0;
+                pointer kept = ParDevice.residentIn(gParVkOwner, i);
+                if (kept != (pointer)0 && (kept != want || ParDevice.residentBytes(kept) != wlen))
+                    ParDevice.fetchResident(kept, false);
+                if (want != (pointer)0 && ParDevice.residentIn(gParVkOwner, i) != want)
+                    ParDevice.fetchResident(want, false);
+                }
         bool ok = true;
         for (u32 i = (u32)0; i < nb && ok; i = i + (u32)1)
             {
@@ -2045,10 +2157,12 @@ class ParVulkan
         // for one the kernel only reads, on a discrete card.
         bool send[49];
         bool back[49];
+        bool keep[49];      // kept on the device after the run (#1444)
         for (u32 i = (u32)0; i < nb; i = i + (u32)1)
             {
             send[i] = true;
             back[i] = true;
+            keep[i] = false;
             }
         if (ok)
             {
@@ -2069,6 +2183,16 @@ class ParVulkan
                     send[b] = false;
                     back[b] = false;
                     gParVkUpHost[b] = (pointer)0;
+                    }
+                else if (isBuf && gParVkOwner != (Object*)0 && ParDevice.residentIn(gParVkOwner, b) == h)
+                    {
+                    // Resident in this slot at this size (#1444): the device
+                    // buffer is the current copy; nothing goes up.
+                    send[b] = false;
+                    if (readOnly)
+                        back[b] = false;
+                    if (ParDevice.reporting())
+                        Log.info("par: %ld bytes already on the GPU (kept there)", len);
                     }
                 else
                     {
@@ -2095,6 +2219,23 @@ class ParVulkan
                     }
                 b = b + (u32)1;
                 }
+            // Kept on the device (#1444): an array the run writes, a whole
+            // page-aligned block of its own, on a discrete card, when the
+            // block keeps its outputs (learned residency) and auto is not
+            // measuring it. Its copy back is not recorded; after the run it
+            // is parked, or, if that fails, fetched.
+            if (_discrete)
+                for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
+                    {
+                    u32 kb = (u32)1 + i;
+                    pointer h = *(pointer*)(obj + l.bufOff[i]);
+                    if (l.bufIn[i] == (i64)0 && (pointer)maps[kb] != h && ParDevice.simdBase(h) == h
+                        && Par.spanOf(h, (i64)1, true) == l.bufLen[i] && ParDevice.residentFor(proto, hi - lo))
+                        {
+                        keep[kb] = true;
+                        back[kb] = false;
+                        }
+                    }
             // A reduction's partials: the kernel writes them, so the slot no
             // longer holds whatever array it last took up (#1427).
             for (u32 i = (u32)0; i < l.nred; i = i + (u32)1)
@@ -2306,8 +2447,42 @@ class ParVulkan
             b = (u32)1;
             for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
                 {
-                if (l.bufIn[i] == (i64)0 && (pointer)maps[b] != *(pointer*)(obj + l.bufOff[i]))
-                    memcpy(*(pointer*)(obj + l.bufOff[i]), (pointer)maps[b], (u64)l.bufLen[i]);
+                pointer h = *(pointer*)(obj + l.bufOff[i]);
+                if (l.bufIn[i] == (i64)0 && (pointer)maps[b] != h && !keep[b])
+                    {
+                    // Kept from an earlier run but copied back now (the host
+                    // reads it between runs): its entry goes first, opening
+                    // its pages; the copy back is the newer value (#1444).
+                    if (gParVkOwner != (Object*)0 && ParDevice.residentIn(gParVkOwner, b) == h)
+                        ParDevice.dropResident(h);
+                    memcpy(h, (pointer)maps[b], (u64)l.bufLen[i]);
+                    }
+                // Kept on the device (#1444): parked, its slot's copy current;
+                // or, when it cannot be parked, fetched now.
+                if (keep[b])
+                    {
+                    ParDevice.wrote(h);
+                    gParVkUpHost[b] = h;
+                    gParVkUpLen[b] = l.bufLen[i];
+                    gParVkUpGen[b] = ParDevice.generation(h);
+                    if (ParDevice.residentIn(ParVulkan.owner(), b) == h)
+                        ParDevice.residentNowOf(h, proto);
+                    else if (!ParDevice.keepResident(h, ParVulkan.owner(), b, l.bufLen[i], proto))
+                        {
+                        if (!ParVulkan.fetchSlot(b, h, l.bufLen[i]))
+                            {
+                            Log.error("par: an array the GPU wrote could not be copied back");
+                            abort();
+                            }
+                        }
+                    else
+                        {
+                        // Freed while kept, it is let go, not fetched.
+                        ParDevice.onFree(h, &parVulkanResFreed);
+                        if (ParDevice.reporting())
+                            Log.info("par: %ld bytes kept on the GPU", l.bufLen[i]);
+                        }
+                    }
                 b = b + (u32)1;
                 }
             for (u32 i = (u32)0; i < l.nglob; i = i + (u32)1)
@@ -2621,6 +2796,16 @@ class ParVulkanWorker : ParWorker
         if (_slot < (i32)0)
             return false;
         _proto = proto;
+        // A block kept on a device (#1444, #15) comes back before the tiles
+        // read the host: a fault from a worker would fetch it on that thread
+        // while others submit to the same queue.
+        u8* pobj = proto.objBytes();
+        for (u32 i = (u32)0; i < l.nbuf; i = i + (u32)1)
+            {
+            pointer h = *(pointer*)(pobj + l.bufOff[i]);
+            if (ParDevice.resident(h))
+                ParDevice.fetchResident(h, false);
+            }
         _l = ParDevice.workerLayout(proto, spv, l);
         if (_l == (ParLayout*)0)
             return false;
@@ -3343,4 +3528,36 @@ void parVulkanFreed(pointer payload)
     for (u32 k = (u32)0; k < (u32)PAR_VK_WORKERS; k = k + (u32)1)
         if (gParVkWorker[k] != (pointer)0)
             ((ParVulkanWorker*)gParVkWorker[k]).forget(payload);
+    }
+
+// Vulkan's slots as a ParResidentOwner (#1444): a resident block comes back
+// through the slot's staging, and the slot's copy is then current.
+class ParVulkanResident : ParResidentOwner
+    {
+    bool fetchBack(u32 slot, pointer host, i64 bytes)
+        {
+        return ParVulkan.fetchSlot(slot, host, bytes);
+        }
+    void fetchedBack(u32 slot, pointer host)
+        {
+        if (slot < (u32)49)
+            {
+            gParVkUpHost[slot] = host;
+            gParVkUpLen[slot] = gParVkFetchLen;
+            gParVkUpGen[slot] = ParDevice.generation(host);
+            }
+        }
+    }
+
+// A block kept on the device is going (#1444): its entry and the slot's
+// record of it go, with nothing copied back.
+void parVulkanResFreed(pointer payload)
+    {
+    ParDevice.dropResident(payload);
+    for (u32 i = (u32)0; i < (u32)49; i = i + (u32)1)
+        if (gParVkUpHost[i] == payload)
+            {
+            gParVkUpHost[i] = (pointer)0;
+            gParVkUpLen[i] = (i64)0;
+            }
     }
