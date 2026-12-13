@@ -159,6 +159,7 @@ void ux_ak_textview_set_placeholder(i32 handle, i32 node, u8* text);
 void ux_ak_textview_set_native_undo(i32 handle, i32 node, i32 on);
 i32 ux_ak_textview_content_height(i32 handle, i32 node, i32 width);
 void ux_ak_textview_focus(i32 handle, i32 node);
+i32 ux_ak_textview_has_focus(i32 handle, i32 node);
 void ux_ak_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, i32 sel, i32 size, i32 mono);
 void ux_ak_textview_sensitive(i32 handle, i32 node, i32 on);
 void ux_ak_set_field_sensitive(i32 handle, i32 node, i32 on);
@@ -243,6 +244,7 @@ void ux_ak_set_field_hooks(pointer changed);
 // The same delegate's controlTextDidEndEditing with a RETURN movement: the field's onSubmit.
 void ux_ak_set_field_submit_hooks(pointer submitted);
 void ux_ak_set_field_end_hooks(pointer ended);
+void ux_ak_set_field_begin_hooks(pointer began);
 void ux_ak_set_field_key_hooks(pointer key);
 i32 ux_ak_field_get_selection(i32 handle, i32 node, i32* start, i32* length);
 i32 ux_ak_field_set_selection(i32 handle, i32 node, i32 start, i32 length);
@@ -746,6 +748,18 @@ void xgAKTextViewSelected(i32 handle, i32 node)
 
 // Return in a native NSTextField: the field's onSubmit.  The delegate's buffer sync has already
 // happened (controlTextDidChange fires per keystroke), so this is the announcement and nothing else.
+void xgAKFieldBegan(i32 handle, i32 node)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096 || gApp == (UXApplication*)0)
+        {
+        return;
+        }
+    UXTextField* f = (UXTextField* ?)(Object*)gAKCtlPeer[handle * (i32)4096 + node];
+    if (f != (UXTextField*)0)
+        {
+        gApp.controlTookFocus((UXView*)f);
+        }
+    }
 void xgAKFieldEnded(i32 handle, i32 node, i32 x, i32 y)
     {
     if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096)
@@ -1152,6 +1166,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_set_outline_expanded_hook((pointer)&xgAKOutlineIsExpanded);
         ux_ak_set_field_hooks((pointer)&xgAKFieldChanged);  // NSTextField edits fire onChange
         ux_ak_set_field_submit_hooks((pointer)&xgAKFieldSubmitted); // ...and Return fires onSubmit
+        ux_ak_set_field_begin_hooks((pointer)&xgAKFieldBegan);      // a click or Tab into a field: the first responder follows
         ux_ak_set_field_end_hooks((pointer)&xgAKFieldEnded);        // ...and any end of editing onEndEditing
         ux_ak_set_field_key_hooks((pointer)&xgAKFieldKey);          // ...and Up, Down, Escape, Backspace at the start
         ux_ak_textview_set_hooks((pointer)&xgAKTextViewChanged, (pointer)&xgAKTextViewSelected);
@@ -2156,6 +2171,10 @@ class UXAppKitDriver : Object<UXViewDriver>
     void textViewFocus(i32 handle, i32 node)
         {
         ux_ak_textview_focus(handle, node);
+        }
+    i32 textViewHasFocus(i32 handle, i32 node)
+        {
+        return ux_ak_textview_has_focus(handle, node);
         }
     void textViewSetEditable(i32 handle, i32 node, i32 on)
         {

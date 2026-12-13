@@ -11,6 +11,7 @@
 #import "UXWindow.xc"
 #import "UXDocView.xc"
 #import "docview_compose_body.xc"
+#import "docview_selection_body.xc"
 // the compose checks' probe: the editor's own border or scroller, as the page computes its style
 i32 webFramed(i32 handle, i32 node)
     {
@@ -282,6 +283,8 @@ class Doc : UXDocView
         else if (step == (i32)17 && (e.key & (u16)UX_KEY_ASCII) == (u16)13)
             {
             ck(gWin.firstResponder == (UXResponder*)self.grid(), "a selected part: Return takes it into the part");
+            step = (i32)18; // (the checks' own keys pass through here unanswered)
+            gFails = gFails + selectionChecks(gApp, gWin, (UXDocView*)self, (u8*)"application/vnd.e3.grid", (callback i32(i32 handle, i32 node))0);
             // on to a selection across blocks
             step = (i32)19;
             self.setDoc(UXDoc.fromHTML((u8*)"<p>Hello world</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice Smith</p>",
@@ -376,6 +379,7 @@ void main(void)
     gTheApp = app;
     UXParts.add((UXPartKind*)new NoteKind());
     UXParts.add((UXPartKind*)new GridKind());
+    UXParts.add((UXPartKind*)new SelFormKind());
     UXWindow* win = new UXWindow();
     gWin = win;
     win.open((u8*)"Doc", UXGeom.make((i16)0, (i16)0, (i16)500, (i16)500), new UXView());

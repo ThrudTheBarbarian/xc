@@ -10,6 +10,7 @@
 #import "UXWindow.xc"
 #import "UXDocView.xc"
 #import "UXDocPrint.xc"
+#import "docview_selection_body.xc"
 #import "Files.xc"
 void ux_ak_set_capture(i32 on);
 extern void ux_ak_test_textview_type(i32 handle, i32 node, u8* text);
@@ -17,6 +18,12 @@ extern void ux_ak_test_runloop();
 extern i32 ux_ak_test_textview_editable(i32 handle, i32 node);
 extern void ux_ak_test_textview_command(i32 handle, i32 node, u8* sel);
 extern i32 ux_ak_test_focus_node(i32 handle);
+extern i32 ux_ak_test_field_focus(i32 handle, i32 node);
+// a native field given AppKit's focus, as a click into it gives it
+i32 akFieldFocus(i32 handle, i32 node)
+    {
+    return ux_ak_test_field_focus(handle, node);
+    }
 extern i32 ux_ak_test_acc_said(u8* out, i32 cap);
 extern i32 ux_ak_test_pdf_font(u8* path, u8* out, i32 cap);
 extern void ux_ak_test_responder_key(i32 handle, i32 keyCode, i32 ch, i32 mods);
@@ -219,6 +226,7 @@ void main(void)
     UXParts.add((UXPartKind*)new NoteKind());
     UXParts.add((UXPartKind*)new TallKind());
     UXParts.add((UXPartKind*)new GridKind());
+    UXParts.add((UXPartKind*)new SelFormKind());
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
     win.open((u8*)"Reader", UXGeom.make((i16)0, (i16)0, (i16)500, (i16)700), content);
@@ -509,6 +517,7 @@ void main(void)
     dv.goTo((i32)1, false);
     win.dispatchKey(keyEv((u16)13));
     ck(win.firstResponder == (UXResponder*)grid, "a selected part: Return takes it into the part");
+    gFails = gFails + selectionChecks(app, win, dv, (u8*)"application/vnd.e3.grid", &akFieldFocus);
     // a selection across blocks
     dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hello world</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice Smith</p>",
                              (UXHTMLViewDelegate*)new Store()), true);

@@ -4793,6 +4793,34 @@ void ux_ak_set_field_end_hooks(void* ended)
     {
     g_field_ended = (void (*)(int, int, int, int))ended;
     }
+/* A click or Tab into a neutral field: the window's first responder follows (handle, node). */
+static void (*g_field_began)(int, int) = 0;
+void ux_ak_set_field_begin_hooks(void* began)
+    {
+    g_field_began = (void (*)(int, int))began;
+    }
+@interface UXAKField : NSTextField
+@end
+@implementation UXAKField
+- (BOOL)becomeFirstResponder
+    {
+    BOOL ok = [super becomeFirstResponder];
+    if (ok && g_field_began)
+        g_field_began((int)[self tag] / 1000, (int)[self tag] % 1000);
+    return ok;
+    }
+@end
+@interface UXAKSecureField : NSSecureTextField
+@end
+@implementation UXAKSecureField
+- (BOOL)becomeFirstResponder
+    {
+    BOOL ok = [super becomeFirstResponder];
+    if (ok && g_field_began)
+        g_field_began((int)[self tag] / 1000, (int)[self tag] % 1000);
+    return ok;
+    }
+@end
 /* Up, Down, Escape and Backspace at the start, offered to the neutral field before the text system acts
  * on them (UXTextField.setOnKey): 1 when its owner took the key. */
 static int (*g_field_key)(int, int, int) = 0; // (handle, node, UX_FIELD_KEY_*)
@@ -5032,8 +5060,8 @@ void ux_ak_make_field(int handle, int node, int x, int y, int w, int h, char* bu
     NSView* content = g_view[handle];
     if (!content || node < 0 || node >= UX_MAXN)
         return;
-    NSTextField* tf = secure ? [[NSSecureTextField alloc] initWithFrame:NSMakeRect(x, y, w, h)]
-                             : [[NSTextField alloc] initWithFrame:NSMakeRect(x, y, w, h)];
+    NSTextField* tf = secure ? [[UXAKSecureField alloc] initWithFrame:NSMakeRect(x, y, w, h)]
+                             : [[UXAKField alloc] initWithFrame:NSMakeRect(x, y, w, h)];
     [tf setStringValue:(buf ? ak_ns(buf) : @"")];
     [tf setEditable:YES];
     [tf setSelectable:YES];
@@ -9076,6 +9104,14 @@ void ux_ak_textview_focus(int handle, int node)
     NSTextView* tv = ak_tv(handle, node);
     if (tv)
         [[tv window] makeFirstResponder:tv];
+    }
+/* Whether the native text view has the window's keyboard: 1 or 0 (-1 for no such view). */
+int ux_ak_textview_has_focus(int handle, int node)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv)
+        return -1;
+    return [[tv window] firstResponder] == tv ? 1 : 0;
     }
 /* The rigs': text typed into a native text view as the user would type it (so the view reports the
  * change), and one turn of the run loop, which closes the undo group the edits so far are in. */

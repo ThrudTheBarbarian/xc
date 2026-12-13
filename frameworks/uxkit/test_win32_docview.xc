@@ -154,8 +154,44 @@ class GridKind : Object<UXPartKind>
         return new GridView();
         }
     }
+// a part holding a native text field (a form): a click into the field puts the user in the part
+class FormView : UXView
+    {
+    UXTextField* field;
+    void attachTo(UXViewTree* t, UXRect frame)
+        {
+        super.attachTo(t, frame);
+        if (field == (UXTextField*)0) // a subview needs the tree: made once the part's view has one
+            {
+            field = new UXTextField();
+            self.addSubview(field, UXGeom.make((i16)10, (i16)10, (i16)160, (i16)24));
+            }
+        }
+    }
+class FormKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.e3.form";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Form";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        return new FormView();
+        }
+    }
 class Hears : Object<UXDocViewDelegate>
     {
+    i32 sels;     // docSelectionDidChange calls
+    i32 lastSel;  // the block the last one gave
+    void docSelectionDidChange(UXDocView* v, i32 block)
+        {
+        sels = sels + (i32)1;
+        lastSel = block;
+        }
     i32 changes;
     i32 heights;
     void docDidChange(UXDocView* v)
@@ -243,10 +279,79 @@ void realType(pointer hwnd, u8* text)
         gDrv.nextEvent((i32)0, e);
         }
     }
+// a real click: the button pressed and let go at (x, y) in hwnd, the loop turned, each event dispatched
+// as the run loop does
+UXApplication* gAppT;
+void realClick(pointer hwnd, i32 x, i32 y)
+    {
+    u32 lp = ((u32)y << (u32)16) | ((u32)x & (u32)$FFFF);
+    PostMessageA(hwnd, (u32)WM_LBUTTONDOWN, (pointer)1, (pointer)(u64)lp);
+    PostMessageA(hwnd, (u32)WM_LBUTTONUP, (pointer)0, (pointer)(u64)lp);
+    MSG pm;
+    for (i32 k = (i32)0; k < (i32)200 && PeekMessageA((pointer)&pm, (pointer)0, (u32)0, (u32)0, (u32)0) != (i32)0; k = k + (i32)1)
+        {
+        UXEvent* e = new UXEvent();
+        gDrv.nextEvent((i32)0, e);
+        gAppT.dispatchEvent(e);
+        }
+    }
 pointer richOf(UXTextView* tv)
     {
     W32TextView* r = W32TextView.at(tv.nativeWin, tv.nativeNode);
     return r != (W32TextView*)0 ? r.hwnd : (pointer)0;
+    }
+// docSelectionDidChange: the part the user is in, told once per change, with real keys and clicks
+i32 selectionChecks(UXWindow* win, UXDocView* dv, Hears* hears)
+    {
+    i32 f0 = gFails;
+    dv.setDoc(UXDoc.fromHTML((u8*)"<p>Before</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Grid\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.grid\">"
+                                  "<p>Middle</p><img src=\"cid:f1.pic@x\" width=\"300\" height=\"60\" alt=\"Form\" data-e3-part=\"cid:f1@x\" data-e3-type=\"application/vnd.e3.form\"><p>After</p>",
+                             (UXHTMLViewDelegate*)new Store()), true);
+    win.tree.finalise();
+    win.displayAll();
+    GridView* grid = (GridView* ?)dv.viewOfBlock((u32)1);
+    FormView* form = (FormView* ?)dv.viewOfBlock((u32)3);
+    UXTextView* t0 = (UXTextView*)dv.viewOfBlock((u32)0);
+    UXTextView* t2 = (UXTextView*)dv.viewOfBlock((u32)2);
+    UXTextView* t4 = (UXTextView*)dv.viewOfBlock((u32)4);
+    ck(grid != (GridView*)0 && form != (FormView*)0, "selection: a document with a sheet-like part and a form part");
+    if (grid == (GridView*)0 || form == (FormView*)0)
+        {
+        return gFails - f0;
+        }
+    i32 s = hears.sels;
+    t0.focusAt(true);
+    ck(hears.sels == s, "selection: the caret in a text block, no part: nothing told");
+    ctrlKey(richOf(t0), (u32)$09, false);
+    ck(hears.sels == s + (i32)1 && hears.lastSel == (i32)1, "selection: Control-Tab into the part: told block 1");
+    realKey(gW32Hwnds[win.handle], (u32)$09);
+    ck(hears.sels == s + (i32)1, "selection: Tab inside the part: not told again");
+    ctrlKey(gW32Hwnds[win.handle], (u32)$09, false);
+    ck(hears.sels == s + (i32)2 && hears.lastSel == (i32)-1 && win.firstResponder == (UXResponder*)t2, "selection: Control-Tab out to the text: told -1");
+    t2.focusAt(true);
+    realKey(richOf(t2), (u32)$28); // VK_DOWN on the last line
+    ck(dv.selectedPart == (i32)3 && hears.sels == s + (i32)3 && hears.lastSel == (i32)3, "selection: Down selects the part below (a ring): told block 3");
+    dv.goTo((i32)3, false);
+    ck(hears.sels == s + (i32)3, "selection: the same part selected again: not told again");
+    realKey(gW32Hwnds[win.handle], (u32)$26); // VK_UP
+    ck(hears.sels == s + (i32)4 && hears.lastSel == (i32)-1, "selection: Up to the text above: told -1");
+    UXRect gf = grid.absoluteFrame();
+    realClick(gW32Hwnds[win.handle], (i32)gf.x + (i32)gf.w / (i32)2, (i32)gf.y + (i32)gf.h / (i32)2);
+    ck(win.firstResponder == (UXResponder*)grid && hears.sels == s + (i32)5 && hears.lastSel == (i32)1,
+       "selection: a real click into the part's grid: it has the keyboard, told block 1");
+    W32Field* wf = (W32Field*)form.field.editor;
+    ck(wf != (W32Field*)0 && wf.ctl != (pointer)0, "selection: the form's field is a native EDIT");
+    if (wf != (W32Field*)0 && wf.ctl != (pointer)0)
+        {
+        realClick(wf.ctl, (i32)5, (i32)5);
+        ck(win.firstResponder == (UXResponder*)form.field && hears.sels == s + (i32)6 && hears.lastSel == (i32)3,
+           "selection: a real click into the form part's native field: the window follows, told block 3");
+        }
+    i32 sc = hears.sels;
+    realClick(richOf(t4), (i32)200, (i32)5);
+    ck(hears.sels == sc + (i32)1 && hears.lastSel == (i32)-1, "selection: a real click into a text block's RichEdit: told -1");
+    ck(win.firstResponder == (UXResponder*)t4, "...and the window's first responder follows it");
+    return gFails - f0;
     }
 void main(void)
     {
@@ -261,6 +366,8 @@ void main(void)
     gApp = app;
     UXParts.add((UXPartKind*)new NoteKind());
     UXParts.add((UXPartKind*)new GridKind());
+    UXParts.add((UXPartKind*)new FormKind());
+    gAppT = app;
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
     win.open((u8*)"Reader", UXGeom.make((i16)0, (i16)0, (i16)500, (i16)700), content);
@@ -476,6 +583,7 @@ void main(void)
     dv.goTo((i32)1, false);
     realKey(gW32Hwnds[win.handle], (u32)$0D); // Return
     ck(win.firstResponder == (UXResponder*)grid, "a selected part: Return takes it into the part");
+    gFails = gFails + selectionChecks(win, dv, hears);
     // a selection across blocks, with real keys
     dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hello world</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice Smith</p>",
                              (UXHTMLViewDelegate*)new Store()), true);

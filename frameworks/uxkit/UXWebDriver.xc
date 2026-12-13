@@ -1698,6 +1698,10 @@ class UXWebDriver : Object<UXViewDriver>
         {
         ux_tv_focus(handle, node);
         }
+    i32 textViewHasFocus(i32 handle, i32 node)
+        {
+        return ux_tv_available() != (i32)0 ? ux_tv_has_focus(handle, node) : (i32)-1;
+        }
     void textFontName(i32 index, u8* name)
         {
         if (ux_tv_available() != (i32)0)

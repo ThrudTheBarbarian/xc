@@ -63,7 +63,7 @@ closes as a backstop. From a control's action, prefer
 **Scrolling** · [setContentSize](#setcontentsize) · [scrollTo](#scrollto--scrollx--scrolly) · [scrollX](#scrollto--scrollx--scrolly) · [scrollY](#scrollto--scrollx--scrolly)
 **Painting** · [display](#display) · [displayAll](#displayall) · [snapshot](#snapshot)
 **Views** · [viewAt](#viewat) · [layoutFor](#layoutfor)
-**Focus & dispatch** · [makeFirstResponder](#makefirstresponder) · [setDefaultButton](#setdefaultbutton) · [moveFocus](#movefocus) · [dispatchMouse](#dispatchmouse) · [dispatchMouseDragged](#dispatchmousedragged--dispatchmouseup) · [dispatchMouseUp](#dispatchmousedragged--dispatchmouseup) · [dispatchKey](#dispatchkey) · [dispatchWheel](#dispatchwheel) · [keyDown](#keydown)
+**Focus & dispatch** · [makeFirstResponder](#makefirstresponder) · [platformFocused](#platformfocused) · [setDefaultButton](#setdefaultbutton) · [moveFocus](#movefocus) · [dispatchMouse](#dispatchmouse) · [dispatchMouseDragged](#dispatchmousedragged--dispatchmouseup) · [dispatchMouseUp](#dispatchmousedragged--dispatchmouseup) · [dispatchKey](#dispatchkey) · [dispatchWheel](#dispatchwheel) · [keyDown](#keydown)
 
 ### open
 
@@ -389,7 +389,25 @@ bool makeFirstResponder(UXResponder* r)
 ```
 
 Moves keyboard focus, honouring `acceptsFirstResponder`. Returns false if the
-target declined.
+target declined. Each view holding the old or the new responder then hears
+[`keyboardMovedWithin`](/compiler/api/uxkit/uxview/#keyboardmovedwithin).
+
+### platformFocused
+
+```c
+void platformFocused(UXView* v)
+```
+
+The platform moved its own keyboard focus onto `v`'s native control, as a click
+or Tab into a native text field does. The first responder follows, so the
+window and the views above `v` know where the keys are, and each view holding
+the old or the new responder hears
+[`keyboardMovedWithin`](/compiler/api/uxkit/uxview/#keyboardmovedwithin). A
+drawn view that had the keyboard is told to resign; a native field that had it
+is not, because the platform has already ended its editing. Nothing can refuse:
+the platform has moved already. The backends call it through
+[`UXApplication.controlTookFocus`](/compiler/api/uxkit/uxapplication/#controltookfocus);
+an application has no need to.
 
 ### setDefaultButton
 

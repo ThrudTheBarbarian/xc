@@ -12,6 +12,13 @@
 #import "UXWindow.xc"
 #import "UXDocView.xc"
 #import "docview_compose_body.xc"
+#import "docview_selection_body.xc"
+i32 ux_and_test_focus(i32 handle, i32 node);
+// a native EditText given the focus, as a tap into it gives it
+i32 andFieldFocus(i32 handle, i32 node)
+    {
+    return ux_and_test_focus(handle, node);
+    }
 extern i32 ux_and_test_textview_framed(i32 handle, i32 node);
 i32 andFramed(i32 handle, i32 node)
     {
@@ -191,6 +198,7 @@ void partKeys(void)
     dv.goTo((i32)1, false);
     ux_and_test_press(h, (i32)66); // ENTER
     ck(holds(win, (UXView*)grid), "a selected part: Return takes it into the part");
+    gFails = gFails + selectionChecks(gApp, win, dv, (u8*)"application/vnd.e3.grid", &andFieldFocus);
     // a selection across blocks, with keys as a hardware keyboard sends them to the focused view
     i32 shiftMeta = (i32)$41; // META_SHIFT_ON | META_SHIFT_LEFT_ON
     dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hello world</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice Smith</p>",
@@ -235,7 +243,7 @@ void partKeys(void)
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (Android)\n" : "FAIL: %d check(s)\n", gFails);
     ux_and_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
     }
-void caret(void)
+void caretSteps(void) // (not "caret": a global of that name hid UXTextField's own caret, #1466)
     {
     UXWindow* win = gWin;
     UXDocView* dv = gDv;
@@ -333,7 +341,7 @@ void reader(void)
                              (UXHTMLViewDelegate*)new Store()), true);
     win.tree.finalise();
     win.displayAll();
-    ux_and_test_call_later((pointer)&caret, (i32)500);
+    ux_and_test_call_later((pointer)&caretSteps, (i32)500);
     }
 void testBody(void)
     {
@@ -346,6 +354,7 @@ void testBody(void)
     gApp = app;
     UXParts.add((UXPartKind*)new NoteKind());
     UXParts.add((UXPartKind*)new GridKind());
+    UXParts.add((UXPartKind*)new SelFormKind());
     UXView* content = new UXView();
     gWin = new UXWindow();
     gWin.open((u8*)"Doc", UXGeom.make((i16)0, (i16)0, (i16)sw, (i16)sh), content);

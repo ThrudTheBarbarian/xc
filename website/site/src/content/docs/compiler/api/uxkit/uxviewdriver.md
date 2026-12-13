@@ -496,7 +496,14 @@ void fieldEditorSetSecure(pointer ed, i32 on)
 void fieldEditorFree(pointer ed)
 i32 editText(pointer tree, i32 obj, i32 key, i32* caret, i32 mode)
 bool boot(i32* screenW, i32* screenH)
+i32 textViewHasFocus(i32 handle, i32 node)
 ```
+
+`textViewHasFocus` answers whether a native text view has the platform's
+keyboard focus: 1, 0, or -1 where the backend cannot say. A backend with native
+text fields also reports a click or Tab into one with
+[`UXApplication.controlTookFocus`](/compiler/api/uxkit/uxapplication/#controltookfocus),
+so the window's first responder follows the platform's focus.
 
 ## Implementations
 

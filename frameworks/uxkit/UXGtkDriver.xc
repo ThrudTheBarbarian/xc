@@ -118,6 +118,7 @@ void ux_gtk_make_popup(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_set_field_hooks(pointer fn);
 void ux_gtk_set_field_submit_hooks(pointer fn);
 void ux_gtk_set_field_end_hooks(pointer fn);
+void ux_gtk_set_field_begin_hooks(pointer fn);
 void ux_gtk_set_field_key_hooks(pointer fn);
 i32 ux_gtk_field_get_selection(i32 handle, i32 node, i32* start, i32* length);
 i32 ux_gtk_field_set_selection(i32 handle, i32 node, i32 start, i32 length);
@@ -183,6 +184,7 @@ void ux_gtk_textview_set_typing(i32 handle, i32 node, i32 flags, i32 colour, i32
 void ux_gtk_text_font_name(i32 index, u8* name);
 i32 ux_gtk_text_font_families(u8* buf, i32 cap);
 void ux_gtk_textview_focus(i32 handle, i32 node);
+i32 ux_gtk_textview_has_focus(i32 handle, i32 node);
 void ux_gtk_textview_set_editable(i32 handle, i32 node, i32 on);
 void ux_gtk_textview_set_embedded(i32 handle, i32 node, i32 on);
 void ux_gtk_textview_set_placeholder(i32 handle, i32 node, u8* text);
@@ -444,6 +446,19 @@ void uxGtkFieldChanged(i32 handle, i32 node)
     if (gApp != (UXApplication*)0)
         {
         gApp.displayIfNeeded();
+        }
+    }
+// The GtkEntry took the keyboard focus (a click, Tab): the window's first responder follows.
+void uxGtkFieldBegan(i32 handle, i32 node)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)4096 || gApp == (UXApplication*)0)
+        {
+        return;
+        }
+    UXTextField* f = (UXTextField* ?)(Object*)gGtkCtlPeer[handle * (i32)4096 + node];
+    if (f != (UXTextField*)0)
+        {
+        gApp.controlTookFocus((UXView*)f);
         }
     }
 // Return in a native GtkEntry: the field's onSubmit.  The buffer is already synced (entry_cb runs
@@ -914,6 +929,7 @@ class UXGtkDriver : Object<UXViewDriver>
             ux_gtk_set_field_hooks((pointer)&uxGtkFieldChanged);
             ux_gtk_set_field_submit_hooks((pointer)&uxGtkFieldSubmitted);
             ux_gtk_set_field_end_hooks((pointer)&uxGtkFieldEnded);
+            ux_gtk_set_field_begin_hooks((pointer)&uxGtkFieldBegan);
             ux_gtk_set_field_key_hooks((pointer)&uxGtkFieldKey);
             ux_gtk_textview_set_hooks((pointer)&uxGtkTextViewChanged, (pointer)&uxGtkTextViewSelected,
                                       (pointer)&uxGtkTextViewUndo);
@@ -1742,6 +1758,10 @@ class UXGtkDriver : Object<UXViewDriver>
     void textViewFocus(i32 handle, i32 node)
         {
         ux_gtk_textview_focus(handle, node);
+        }
+    i32 textViewHasFocus(i32 handle, i32 node)
+        {
+        return ux_gtk_textview_has_focus(handle, node);
         }
     void textViewSetEditable(i32 handle, i32 node, i32 on)
         {

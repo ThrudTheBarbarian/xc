@@ -177,6 +177,7 @@ class UXTextView : UXView
     bool readOnly;  // shown and selectable, not edited by the user (setEditable(false))
     bool embedded;  // part of a larger view (a document): no border, no scroller of its own
     bool wantsFocus; // focus() before the native view was made: it takes the keyboard once it is
+    bool userSelecting; // true while the selection the delegate hears of is the user's, in the native view
     weak : UXTextViewDelegate* delegate;
     u8* placeholder;          // shown, dimmed, while the text is empty (the view's own copy), or 0
     weak : UXLabel* countLabel; // kept showing the count ("12 words"), or 0
@@ -386,6 +387,20 @@ class UXTextView : UXView
                 wantsFocus = true; // made a moment ago (a document's new block): when its native view is
                 }
             }
+        }
+    // Whether the native view has the platform's keyboard focus: 1, 0, or -1 where that cannot be told
+    // (no native view, or a backend that cannot say).
+    i32 hasPlatformFocus(void)
+        {
+        callback f i32(i32 handle, i32 node) = &gDriver.textViewHasFocus;
+        if (f)
+            {
+            if (self.isNative())
+                {
+                return f(nativeWin, nativeNode);
+                }
+            }
+        return (i32)-1;
         }
 
     // ---- editing -----------------------------------------------------------------------------
@@ -1230,7 +1245,9 @@ class UXTextView : UXView
         Range* sel = self.selectedRange();
         typing = self.styleBefore(sel.loc);
         typingRun = false;
+        userSelecting = true;
         self.fireSelection();
+        userSelecting = false;
         }
 
     // ---- the drawn view, where there is no native one (GEM) --------------------------------------

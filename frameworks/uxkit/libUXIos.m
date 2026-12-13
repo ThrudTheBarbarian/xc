@@ -1648,6 +1648,13 @@ void ux_ios_set_field_end_hooks(void* fn)
     {
     gFieldEnded = (ux_field_fn)fn;
     }
+// ...and its editing beginning (UIControlEventEditingDidBegin: a tap into it): the window's first
+// responder follows.
+static ux_field_fn gFieldBegan;
+void ux_ios_set_field_begin_hooks(void* fn)
+    {
+    gFieldBegan = (ux_field_fn)fn;
+    }
 static char* gFieldBuf[UXIOS_MAXW * UXIOS_MAXN];
 static int gFieldCap[UXIOS_MAXW * UXIOS_MAXN];
 // Up, Down, Escape (a hardware keyboard) and Backspace at the start (either keyboard), offered to the
@@ -1729,6 +1736,12 @@ static int gFieldQuiet; // a replace in progress: its one change is announced af
         }
     if (gFieldChanged)
         gFieldChanged(handle, node);
+    }
+- (void)began:(UITextField*)tf
+    {
+    int handle = (int)(tf.tag >> 8), node = (int)(tf.tag & 0xFF);
+    if (gFieldBegan)
+        gFieldBegan(handle, node);
     }
 - (void)ended:(UITextField*)tf
     {
@@ -1915,6 +1928,7 @@ void ux_ios_make_field(int handle, int node, int x, int y, int w, int h,
                   action:@selector(submitted:)
         forControlEvents:UIControlEventEditingDidEndOnExit];
     [tf addTarget:gFieldTarget action:@selector(ended:) forControlEvents:UIControlEventEditingDidEnd];
+    [tf addTarget:gFieldTarget action:@selector(began:) forControlEvents:UIControlEventEditingDidBegin];
     if (!gFieldGuard)
         gFieldGuard = [UXFieldGuard new];
     tf.delegate = gFieldGuard; /* refuses changes while read-only */
@@ -5201,6 +5215,14 @@ void ux_ios_textview_focus(int handle, int node)
     UITextView* tv = ios_tv(handle, node);
     if (tv)
         [tv becomeFirstResponder];
+    }
+/* Whether the native text view is first responder: 1 or 0 (-1 for no such view). */
+int ux_ios_textview_has_focus(int handle, int node)
+    {
+    UITextView* tv = ios_tv(handle, node);
+    if (!tv)
+        return -1;
+    return [tv isFirstResponder] ? 1 : 0;
     }
 /* A view the toolkit draws took the keyboard: the window's drawn content becomes first responder (the
  * text view that had it lets go, and the on-screen keyboard goes), so hardware keys reach the toolkit. */

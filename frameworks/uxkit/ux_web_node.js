@@ -76,6 +76,7 @@ globalThis.xccImports = { env: {
   ux_tv_test_framed: () => -1,
   ux_tv_set_edges: () => 0,
   ux_tv_focus_drawn: () => 0,
+  ux_tv_has_focus: () => -1,
   ux_tv_font: () => 0,
   ux_tv_test_type: () => 0,
   ux_tv_test_look: () => 0,

@@ -48,6 +48,11 @@ protocol UXDocViewDelegate
     // The line under a part this app has a kind for but cannot read (a newer major version): shown as
     // its picture, with these words under it; without it, "Made with a newer version".
     optional u8* docUnreadablePartNote(UXDocView* v, UXDocPart* p);
+    // The part the user is in changed: block is the part's block, selected (a ring round it) or
+    // with the keyboard in its view (Control-Tab, or a click into a sheet's grid), or -1 when the
+    // user went to text or the document itself.  Told once per change.  The keyboard leaving the
+    // document altogether (a field beside it) leaves the part the user was last in as it is.
+    optional void docSelectionDidChange(UXDocView* v, i32 block);
     }
 
 #define UX_DOC_NOTE_H 20 // the line under a part shown as its picture because it cannot be read
@@ -120,6 +125,7 @@ class UXDocView : UXView<UXTextViewDelegate>
     u32 focusText;     // the text block the user was last in (the caret's), for inserting at the caret
     i32 selectedPart;  // the block whose part is selected (a ring round it), or -1
     i32 focusedPart;   // the block whose part's view has the keyboard (Control-Tab into it), or -1
+    i32 toldPart;      // the part block docSelectionDidChange last gave, or -1
     UndoManager* history; // being edited: the one undo history of its text and its own changes
     // A selection across blocks (Shift with an arrow at a text block's edge, or selectAll): from the
     // anchor to the head, each a block and an offset in it (in a text block, a byte offset; in a part,
@@ -137,6 +143,7 @@ class UXDocView : UXView<UXTextViewDelegate>
         laidWidth = (i32)0;
         selectedPart = (i32)-1;
         focusedPart = (i32)-1;
+        toldPart = (i32)-1;
         }
 
     // Show doc: the reader (editable false) or compose (true).  The views are made now; the layout
@@ -151,7 +158,9 @@ class UXDocView : UXView<UXTextViewDelegate>
         document = doc;
         editing = editable;
         selectedPart = (i32)-1;
+        focusedPart = (i32)-1;
         spanning = false;
+        self.selectionMoved();
         history = editable ? new UndoManager() : (UndoManager*)0;
         if (doc == (UXDoc*)0)
             {
@@ -558,6 +567,8 @@ class UXDocView : UXView<UXTextViewDelegate>
             self.addSubview(v, UXGeom.make((i16)0, (i16)0, (i16)w, (i16)40));
             }
         selectedPart = (i32)-1;
+        focusedPart = (i32)-1;
+        self.selectionMoved();
         self.relayout();
         if (s.focus >= (i32)0 && s.focus < (i32)document.count() && document.blockAt((u32)s.focus).kind == (i32)UX_DOC_TEXT)
             {
@@ -578,6 +589,18 @@ class UXDocView : UXView<UXTextViewDelegate>
     void selectionDidChange(UXTextView* tv)
         {
         self.noteFocus(tv);
+        // the user clicked into a text block's native view while in a part: the platform moved its
+        // focus without the window's knowing, so the window is told, and the part is left.  Only when
+        // the view has the platform's focus: a late report of a selection it had before is not a move.
+        if (tv.userSelecting && !spanning && self.currentPart() >= (i32)0 && tv.hasPlatformFocus() == (i32)1)
+            {
+            UXWindow* w = self.window();
+            if (w != (UXWindow*)0)
+                {
+                w.platformFocused((UXView*)tv);
+                }
+            self.keyboardMovedWithin((UXResponder*)tv); // (a no-op when the window has told it)
+            }
         }
     // A text block's native view was made: lay out again with the platform's measure of its text.
     void textViewDidBecomeNative(UXTextView* tv)
@@ -661,6 +684,8 @@ class UXDocView : UXView<UXTextViewDelegate>
         {
         spanning = true;
         selectedPart = (i32)-1;
+        focusedPart = (i32)-1;
+        self.selectionMoved();
         self.takeKeyboard(); // the document has the keyboard while it spans
         self.showSpan();
         }
@@ -1069,9 +1094,79 @@ class UXDocView : UXView<UXTextViewDelegate>
             self.setNeedsDisplay();
             if (j >= (i32)0)
                 {
+                focusedPart = (i32)-1;
                 self.announcePart(j); // a screen reader would otherwise land on it in silence
                 }
             }
+        self.selectionMoved();
+        }
+    // The part the user is in: the selected one, else the one whose view has the keyboard, else -1.
+    i32 currentPart(void)
+        {
+        return selectedPart >= (i32)0 ? selectedPart : focusedPart;
+        }
+    // After any change to the selected or focused part: the delegate told, when the part changed.
+    void selectionMoved(void)
+        {
+        i32 now = self.currentPart();
+        if (now == toldPart)
+            {
+            return;
+            }
+        toldPart = now;
+        if (delegate != (UXDocViewDelegate*)0)
+            {
+            callback f void(UXDocView* v, i32 block) = &delegate.docSelectionDidChange;
+            if (f)
+                {
+                f(self, now);
+                }
+            }
+        }
+    // The window's keyboard moved, and this view holds where it was or where it went: a click into a
+    // part's view (a sheet's grid) puts the user in that part, the keyboard in a text block or on the
+    // document itself takes them out of one.  Gone from the document altogether, the part stays.
+    void keyboardMovedWithin(UXResponder* now)
+        {
+        UXView* v = (UXView* ?)(Object*)now;
+        if (v == (UXView*)self)
+            {
+            focusedPart = (i32)-1; // the document itself: a part selected, a span, or neither
+            self.selectionMoved();
+            return;
+            }
+        while (v != (UXView*)0 && v.superview != (UXView*)self)
+            {
+            v = v.superview;
+            }
+        if (v == (UXView*)0)
+            {
+            return; // not in the document
+            }
+        i32 j = self.indexOfView(v);
+        if (j < (i32)0 || document == (UXDoc*)0 || j >= (i32)document.count())
+            {
+            return;
+            }
+        if (document.blockAt((u32)j).kind == (i32)UX_DOC_TEXT)
+            {
+            focusedPart = (i32)-1;
+            if (selectedPart >= (i32)0)
+                {
+                selectedPart = (i32)-1;
+                self.setNeedsDisplay();
+                }
+            }
+        else if (focusedPart != j || selectedPart >= (i32)0)
+            {
+            focusedPart = j;
+            if (selectedPart >= (i32)0)
+                {
+                selectedPart = (i32)-1; // the ring goes: the user is inside the part now
+                self.setNeedsDisplay();
+                }
+            }
+        self.selectionMoved();
         }
     // The part at block j takes the keyboard: its view, when it takes it (a sheet), else the part is
     // selected.  Read out either way.
@@ -1088,6 +1183,7 @@ class UXDocView : UXView<UXTextViewDelegate>
             }
         selectedPart = (i32)-1;
         focusedPart = j;
+        self.selectionMoved();
         UXWindow* w = self.window();
         if (w != (UXWindow*)0)
             {
@@ -1143,7 +1239,7 @@ class UXDocView : UXView<UXTextViewDelegate>
             if ((fk == (u16)UX_KEY_TAB && ctrl) || e.key == (u16)UX_KEY_ESCAPE)
                 {
                 i32 from = focusedPart;
-                focusedPart = (i32)-1;
+                focusedPart = (i32)-1; // told by where the keyboard goes next
                 self.leavePart(from, shiftHeld && fk == (u16)UX_KEY_TAB);
                 return;
                 }
@@ -1187,6 +1283,7 @@ class UXDocView : UXView<UXTextViewDelegate>
             // the text before it ends where the caret goes, once the two sides have joined
             i32 joinAt = j > (i32)0 && document.blockAt((u32)(j - (i32)1)).kind == (i32)UX_DOC_TEXT ? document.blockAt((u32)(j - (i32)1)).text.length() : (i32)-1;
             selectedPart = (i32)-1;
+            self.selectionMoved();
             self.removeBlock((u32)j);
             i32 to = joinAt >= (i32)0 ? j - (i32)1 : j;
             if (to >= (i32)0 && to < (i32)document.count() && document.blockAt((u32)to).kind == (i32)UX_DOC_TEXT)

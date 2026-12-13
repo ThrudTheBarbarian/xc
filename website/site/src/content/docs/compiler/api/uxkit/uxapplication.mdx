@@ -92,7 +92,7 @@ and the repaint has happened. Implement it only if you lay out views by hand.
 **The running application** · [shared](#shared--currentdriver) · [currentDriver](#shared--currentdriver)
 **Configuring** · [setDriver](#setdriver) · [setHeadless](#setheadless) · [setDelegate](#setdelegate) · [setMenuBar](#setmenubar) · [setIcon](#seticon--seticonpixels) · [setIconPixels](#seticon--seticonpixels)
 **The loop** · [run](#run) · [stop](#stop) · [isRunning](#isrunning) · [pump](#pump)
-**Windows** · [addWindow](#addwindow) · [closeWindow](#closewindow) · [closeWindowLater](#closewindowlater) · [setQuitsWhenLastWindowCloses](#setquitswhenlastwindowcloses)
+**Windows** · [addWindow](#addwindow) · [closeWindow](#closewindow) · [closeWindowLater](#closewindowlater) · [setQuitsWhenLastWindowCloses](#setquitswhenlastwindowcloses) · [controlTookFocus](#controltookfocus)
 **Files dropped on a window** · [setFileDropHandler](#setfiledrophandler) · [deliverFileDrop](#deliverfiledrop) · [setItemDropHandler](#setitemdrophandler) · [deliverItemDrop](#deliveritemdrop) · [setItemHoverHandler](#setitemhoverhandler) · [deliverItemHover](#deliveritemhover)
 **Screen** · [screenWidth](#screenwidth--screenheight) · [screenHeight](#screenwidth--screenheight)
 **Painting** · [displayIfNeeded](#displayifneeded)
@@ -356,6 +356,17 @@ void closeWindowLater(UXWindow* w)
 
 The safe form for control actions. It queues the close, and the loop performs
 it once the window's code has unwound.
+
+### controlTookFocus
+
+```c
+void controlTookFocus(UXView* v)
+```
+
+A backend's report that the platform gave `v`'s native control the keyboard (a
+click or Tab into a native text field). It finds `v`'s window and calls its
+[`platformFocused`](/compiler/api/uxkit/uxwindow/#platformfocused). Every
+backend with native text fields calls it.
 
 ### screenWidth / screenHeight
 

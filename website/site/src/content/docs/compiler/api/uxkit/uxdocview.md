@@ -210,7 +210,8 @@ void selectPart(i32 j)
 
 Selects the part at block `j`, with a ring round it, or none (-1).
 `dv.selectedPart` is the selected part's block, or -1; `dv.focusedPart` is the
-block whose part's view has the keyboard, or -1.
+block whose part's view has the keyboard, or -1. The delegate's
+`docSelectionDidChange` hears of either changing.
 
 ### selectAll
 
@@ -295,6 +296,7 @@ protocol UXDocViewDelegate
     optional void docPartDidChange(UXDocView* v, UXDocPart* p);
     optional void docHeightDidChange(UXDocView* v, i32 height);
     optional u8* docUnreadablePartNote(UXDocView* v, UXDocPart* p);
+    optional void docSelectionDidChange(UXDocView* v, i32 block);
     }
 ```
 
@@ -304,4 +306,27 @@ first when a part's view called [`partDidChange`](#partdidchange).
 `docHeightDidChange` is told the document's new height. `docUnreadablePartNote`
 gives the line shown under a part this application has a kind for but cannot
 read, such as one made with a newer major version; without it, the line is
-"Made with a newer version". The delegate is held weakly.
+"Made with a newer version".
+
+`docSelectionDidChange` is told which part the user is in: its block, or -1 when
+the user goes to text or to the document itself. A part is the one the user is
+in when it is selected, with a ring round it (by the arrow keys or
+[`selectPart`](#selectpart)), or when its view has the
+keyboard: Control-Tab into it, Return on a selected part, a click into a sheet's
+grid, or a click into a native text field the part holds. It is told once per
+change, never twice for the same block. When the keyboard leaves the document
+altogether, for a field beside it, the part the user was last in stays, so a
+panel beside the document can act on it.
+
+```c
+class Composer : Object<UXDocViewDelegate>
+    {
+    ConnectionsPanel* panel;
+    void docSelectionDidChange(UXDocView* v, i32 block)
+        {
+        panel.showPart(block >= (i32)0 ? v.doc().blockAt((u32)block).part : (UXDocPart*)0);
+        }
+    }
+```
+
+The delegate is held weakly.

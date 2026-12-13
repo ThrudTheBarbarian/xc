@@ -3052,6 +3052,16 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
                     }
                 return (pointer)0;
                 }
+            if (note == (i32)EN_SETFOCUS && w32SearchToolbar(lp) == (UXToolbar*)0)
+                {
+                // a click or Tab into the EDIT: the window's first responder follows
+                W32Field* sf = (W32Field*)GetWindowLongPtrA(lp, (i32)GWLP_USERDATA);
+                if (sf != (W32Field*)0 && sf.field != (pointer)0 && gApp != (UXApplication*)0)
+                    {
+                    gApp.controlTookFocus((UXView*)(UXTextField*)sf.field);
+                    }
+                return (pointer)0;
+                }
             if (note == (i32)EN_KILLFOCUS && w32SearchToolbar(lp) == (UXToolbar*)0) // (a toolbar's search box is not a W32Field)
                 {
                 // editing is over, however the focus left (a click elsewhere, Tab): the field's onEndEditing
@@ -7338,6 +7348,11 @@ class UXWin32Driver : Object<UXViewDriver>
             {
             SetFocus(r.hwnd);
             }
+        }
+    i32 textViewHasFocus(i32 handle, i32 node)
+        {
+        W32TextView* r = W32TextView.at(handle, node);
+        return r != (W32TextView*)0 && r.hwnd != (pointer)0 && GetFocus() == r.hwnd ? (i32)1 : (i32)0;
         }
     void textViewSetLook(i32 handle, i32 node, i32 background, i32 ink, i32 caret, i32 selection, i32 size,
                          i32 monospace)

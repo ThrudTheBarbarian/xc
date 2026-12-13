@@ -178,6 +178,7 @@ void ux_ios_make_popup(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_set_field_hooks(pointer fn);
 void ux_ios_set_field_submit_hooks(pointer fn);
 void ux_ios_set_field_end_hooks(pointer fn);
+void ux_ios_set_field_begin_hooks(pointer fn);
 void ux_ios_set_field_key_hooks(pointer fn);
 i32 ux_ios_field_get_selection(i32 handle, i32 node, i32* start, i32* length);
 i32 ux_ios_field_set_selection(i32 handle, i32 node, i32 start, i32 length);
@@ -213,6 +214,7 @@ void ux_ios_textview_set_typing(i32 handle, i32 node, i32 flags, i32 colour, i32
 void ux_ios_text_font_name(i32 index, u8* name);
 i32 ux_ios_text_font_families(u8* buf, i32 cap);
 void ux_ios_textview_focus(i32 handle, i32 node);
+i32 ux_ios_textview_has_focus(i32 handle, i32 node);
 void ux_ios_textview_set_editable(i32 handle, i32 node, i32 on);
 void ux_ios_textview_set_embedded(i32 handle, i32 node, i32 on);
 void ux_ios_textview_set_placeholder(i32 handle, i32 node, u8* text);
@@ -740,6 +742,19 @@ void uxIosFieldChanged(i32 handle, i32 node)
         gApp.displayIfNeeded();
         }
     }
+// A tap into the native UITextField: the window's first responder follows.
+void uxIosFieldBegan(i32 handle, i32 node)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)1024 || gApp == (UXApplication*)0)
+        {
+        return;
+        }
+    UXTextField* f = (UXTextField* ?)(Object*)gIosCtlPeer[handle * (i32)1024 + node];
+    if (f != (UXTextField*)0)
+        {
+        gApp.controlTookFocus((UXView*)f);
+        }
+    }
 // Return in a native UITextField: the field's onSubmit.  The buffer is already synced (the
 // editing-changed path runs per keystroke), so this announces and nothing else.
 void uxIosFieldEnded(i32 handle, i32 node)
@@ -913,6 +928,7 @@ class UXIosDriver : Object<UXViewDriver>
             ux_ios_htmlview_set_hooks((pointer)&uxIosHtmlResource, (pointer)&uxIosHtmlLink);
             ux_ios_set_field_submit_hooks((pointer)&uxIosFieldSubmitted);
             ux_ios_set_field_end_hooks((pointer)&uxIosFieldEnded);
+            ux_ios_set_field_begin_hooks((pointer)&uxIosFieldBegan);
             ux_ios_set_field_key_hooks((pointer)&uxIosFieldKey);
             ux_ios_set_nav_popped((pointer)&uxIosNavPopped);
             ux_ios_set_touch((pointer)&uxTouch);
@@ -1739,6 +1755,10 @@ class UXIosDriver : Object<UXViewDriver>
     void textViewFocus(i32 handle, i32 node)
         {
         ux_ios_textview_focus(handle, node);
+        }
+    i32 textViewHasFocus(i32 handle, i32 node)
+        {
+        return ux_ios_textview_has_focus(handle, node);
         }
     // A view the toolkit draws took the keyboard (a document's selected part): the drawn content holds
     // the native focus, so the hardware keys come to the toolkit.

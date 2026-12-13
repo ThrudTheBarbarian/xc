@@ -33,6 +33,7 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
     private static native void nativeText(int id, String s);
     private static native void nativeSubmit(int id);
     private static native void nativeEnded(int id);
+    private static native void nativeBegan(int id);
     private static native boolean nativeKey(int id, int key);
     private static native void nativeSearchText(int id, int tag, String s);
     private static native void nativeSearchSubmit(int id, int tag);
@@ -88,9 +89,11 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         }
         return k != 0 && nativeKey(id, k);
     }
-    // the field gave up the focus, however (another field tapped, the keyboard dismissed): editing is over
+    // the field took the focus (a tap into it): the window's first responder follows; it gave it up,
+    // however (another field tapped, the keyboard dismissed): editing is over
     @Override public void onFocusChange(View v, boolean hasFocus) {
-        if (!hasFocus) nativeEnded(id);
+        if (hasFocus) nativeBegan(id);
+        else nativeEnded(id);
     }
     // AlertDialog buttons (which: -1 positive, -2 negative, -3 neutral) and its
     // cancel (back / outside tap) — the modal alert's whole listener surface

@@ -240,6 +240,12 @@ static void n_ended(JNIEnv *env, jclass c, jint id) {
     (void)env; (void)c;
     if (gFieldEnded) gFieldEnded(id >> 8, id & 0xFF);
 }
+static ux_fire_fn gFieldBegan;   /* the same field taking the focus (onFocusChange) */
+void ux_and_set_field_begin_hooks(void *fn) { gFieldBegan = (ux_fire_fn)fn; }
+static void n_began(JNIEnv *env, jclass c, jint id) {
+    (void)env; (void)c;
+    if (gFieldBegan) gFieldBegan(id >> 8, id & 0xFF);
+}
 static void n_text(JNIEnv *env, jclass c, jint id, jstring s) {
     (void)c;
     int handle = id >> 8, node = id & 0xFF;
@@ -4583,6 +4589,13 @@ void ux_and_textview_focus(int handle, int node) {
     jobject ed = tvAt(handle, node);
     if (ed) (*env)->CallBooleanMethod(env, ed, gTvFocus);
 }
+/* Whether the native text view has the focus: 1 or 0 (-1 for no such view). */
+int ux_and_textview_has_focus(int handle, int node) {
+    JNIEnv *env = envNow();
+    jobject ed = tvAt(handle, node);
+    if (!ed) return -1;
+    return (*env)->CallBooleanMethod(env, ed, (*env)->GetMethodID(env, gViewCls, "hasFocus", "()Z")) ? 1 : 0;
+}
 /* The look, through EditText's own calls.  Spans carry only the styles a run has of its own, so text
  * with none takes these and reads back as plain.  A caret colour needs API 29 (setTextCursorDrawable). */
 /* Sensitive text (UXTextField/UXTextView.setSensitive): no suggestions, the visible-password variation
@@ -4891,6 +4904,7 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
         { "nativeText", "(ILjava/lang/String;)V", (void *)n_text },
         { "nativeSubmit", "(I)V", (void *)n_submit },
         { "nativeEnded", "(I)V", (void *)n_ended },
+        { "nativeBegan", "(I)V", (void *)n_began },
         { "nativeKey", "(II)Z", (void *)n_key },
         { "nativeSearchText", "(IILjava/lang/String;)V", (void *)n_search_text },
         { "nativeSearchSubmit", "(II)V", (void *)n_search_submit },

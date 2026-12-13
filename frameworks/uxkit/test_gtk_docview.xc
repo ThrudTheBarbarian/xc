@@ -10,11 +10,18 @@
 #import "UXWindow.xc"
 #import "UXDocView.xc"
 #import "docview_compose_body.xc"
+#import "docview_selection_body.xc"
 extern i32 ux_gtk_test_textview_framed(i32 handle, i32 node);
 extern void ux_gtk_pump();
 extern void ux_gtk_test_textview_edge_key(i32 handle, i32 node, i32 keyval);
 extern void ux_gtk_test_window_key(i32 handle, i32 keyval);
 extern i32 ux_gtk_test_focus_is_textview(i32 handle);
+extern i32 ux_gtk_test_focus(i32 handle, i32 node);
+// a native entry given GTK's focus (the main loop run), as a click into it gives it
+i32 gtkFieldFocus(i32 handle, i32 node)
+    {
+    return ux_gtk_test_focus(handle, node);
+    }
 extern void ux_gtk_test_textview_type(i32 handle, i32 node, u8* text);
 extern i32 ux_gtk_test_textview_key(i32 handle, i32 node, i32 key, i32 shift);
 extern void ux_gtk_test_window_key_mods(i32 handle, i32 keyval, i32 shift);
@@ -198,6 +205,7 @@ void main(void)
     gApp = app;
     UXParts.add((UXPartKind*)new NoteKind());
     UXParts.add((UXPartKind*)new GridKind());
+    UXParts.add((UXPartKind*)new SelFormKind());
     UXView* content = new UXView();
     UXWindow* win = new UXWindow();
     win.open((u8*)"Doc", UXGeom.make((i16)0, (i16)0, (i16)500, (i16)500), content);
@@ -345,6 +353,7 @@ void main(void)
     ux_gtk_test_key_mods(win.handle, (i32)K_RETURN, (i32)0);
     settle();
     ck(win.firstResponder == (UXResponder*)grid, "a selected part: Return takes it into the part");
+    gFails = gFails + selectionChecks(app, win, dv, (u8*)"application/vnd.e3.grid", &gtkFieldFocus);
     // a selection across blocks, with keys as GTK delivers real ones
     dv.setDoc(UXDoc.fromHTML((u8*)"<p>Hello world</p><img src=\"cid:n1.pic@x\" width=\"300\" height=\"120\" alt=\"Note\" data-e3-part=\"cid:n1@x\" data-e3-type=\"application/vnd.e3.note\"><p>Alice Smith</p>",
                              (UXHTMLViewDelegate*)new Store()), true);

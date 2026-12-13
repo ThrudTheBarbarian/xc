@@ -140,6 +140,16 @@ void focus(void)
 
 Puts the keyboard focus in the view.
 
+### hasPlatformFocus
+
+```c
+i32 hasPlatformFocus(void)
+```
+
+1 when the native view has the platform's keyboard focus, 0 when it does not,
+and -1 when that cannot be told: the view has no native view yet, or the backend
+cannot say.
+
 ### insertText
 
 ```c

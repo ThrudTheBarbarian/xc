@@ -357,6 +357,8 @@ protocol UXViewDriver
     // the count, 0 if it cannot list them (UXFormatBar then offers its standard faces only).
     optional i32 textFontFamilies(u8 * buf, i32 cap);
     optional void textViewFocus(i32 handle, i32 node);
+    // Whether the native text view has the platform's keyboard focus: 1, 0, or -1 where it cannot say.
+    optional i32 textViewHasFocus(i32 handle, i32 node);
     // Whether the user may edit the native text view (it still selects and copies when not), and the
     // height its laid-out text takes at a width (the view's own: the toolkit may not have pushed it to
     // the platform yet), insets included (UXTextView.setEditable, contentHeight).

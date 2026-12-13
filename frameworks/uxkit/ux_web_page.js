@@ -1196,6 +1196,7 @@
     if (q.op === 'setsel') { tvSetSel(t, q.start, q.len); return 1; }
     if (q.op === 'typing') { t.typing = { f: q.flags, c: q.colour, z: q.size }; return 1; }
     if (q.op === 'focus') { t.el.focus(); tvPaint(t, null); tvSetSel(t, t.lastSel[0], t.lastSel[1]); return 1; }
+    if (q.op === 'hasFocus') return document.activeElement === t.el ? 1 : 0;
     // For tests: text typed at the selection as the user types it, and how byte q.b shows -- its size,
     // 1 if bold, the highlight (0x01RRGGBB, 0 none), its paragraph's left margin and alignment
     // (UX_ALIGN_*) into q.sab's ints, its font family (the first named) as UTF-8 into q.fam.

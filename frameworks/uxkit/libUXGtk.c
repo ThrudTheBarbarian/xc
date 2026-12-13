@@ -81,6 +81,12 @@ void ux_gtk_set_field_end_hooks(void* fn)
     {
     gFieldEnded = (ux_field_fn)fn;
     }
+/* ...and the focus coming into it (a click, Tab): the window's first responder follows. */
+static ux_field_fn gFieldBegan;
+void ux_gtk_set_field_begin_hooks(void* fn)
+    {
+    gFieldBegan = (ux_field_fn)fn;
+    }
 
 /* ── pointer input ───────────────────────────────────────────────────────────
  * GTK had NO toolkit-level pointer input at all: native widgets fired their own
@@ -2796,6 +2802,13 @@ static void entry_activate_cb(GtkWidget* w, gpointer ud)
     if (gFieldSubmit)
         gFieldSubmit(hOf(w), nOf(w));
     }
+/* The entry (or its inner text) took the keyboard focus. */
+static void entry_enter_cb(GtkEventControllerFocus* fc, gpointer ud)
+    {
+    GtkWidget* e = GTK_WIDGET(ud);
+    if (gFieldBegan)
+        gFieldBegan(hOf(e), nOf(e));
+    }
 /* The entry (or its inner text) gave up the keyboard focus. */
 static void entry_leave_cb(GtkEventControllerFocus* fc, gpointer ud)
     {
@@ -2924,6 +2937,7 @@ void ux_gtk_make_field(int handle, int node, int x, int y, int w, int h,
     g_signal_connect(e, "activate", G_CALLBACK(entry_activate_cb), NULL);
     GtkEventController* fc = gtk_event_controller_focus_new();
     g_signal_connect(fc, "leave", G_CALLBACK(entry_leave_cb), e);
+    g_signal_connect(fc, "enter", G_CALLBACK(entry_enter_cb), e);
     gtk_widget_add_controller(e, fc);
     GtkEventController* kc = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(kc, GTK_PHASE_CAPTURE); // before the entry's own text widget
@@ -6315,6 +6329,15 @@ void ux_gtk_textview_focus(int handle, int node)
     GtkTextView* tv = tv_at(handle, node);
     if (tv)
         gtk_widget_grab_focus(GTK_WIDGET(tv));
+    }
+/* Whether the native text view is its window's focus widget: 1 or 0 (-1 for no such view). */
+int ux_gtk_textview_has_focus(int handle, int node)
+    {
+    GtkTextView* tv = tv_at(handle, node);
+    if (!tv)
+        return -1;
+    GtkRoot* r = gtk_widget_get_root(GTK_WIDGET(tv));
+    return r && gtk_root_get_focus(r) == GTK_WIDGET(tv) ? 1 : 0;
     }
 /* The look, as CSS: each text view has a class of its own ("ux-tv-<handle>-<node>") and one
  * display-wide provider holds every view's rules, rebuilt when one changes.  Text with no tag of its

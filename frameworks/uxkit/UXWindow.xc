@@ -857,6 +857,7 @@ class UXWindow : UXResponder
             {
             return true;
             }
+        UXResponder* was = firstResponder;
         if (firstResponder != (UXResponder*)0)
             {
             if (!firstResponder.resignFirstResponder())
@@ -865,13 +866,14 @@ class UXWindow : UXResponder
                 }
             }
         firstResponder = r;
+        bool took = true;
         if (gUXEditStateFn)
             {
             gUXEditStateFn(); // the Edit items follow what has the keyboard
             }
         if (r != (UXResponder*)0)
             {
-            bool took = r.becomeFirstResponder();
+            took = r.becomeFirstResponder();
             // a drawn view that took the keyboard: the platform's own focus follows (AppKit's Tab loop)
             UXView* fv = (UXView* ?)(Object*)r;
             if (took && fv != (UXView*)0 && fv.owner == tree && handle != (i32)0 && gDriver != (UXViewDriver*)0)
@@ -882,9 +884,63 @@ class UXWindow : UXResponder
                     f(handle, (i32)fv.index);
                     }
                 }
-            return took;
             }
-        return true;
+        self.keyboardMoved(was, r);
+        return took;
+        }
+
+    // The platform moved its own keyboard focus onto v's control (a click or Tab into a native text
+    // field): the first responder follows, so the window and the views above it know where the keys
+    // are.  The platform has already ended the old field's editing, so a native field is not told to
+    // resign again; a drawn view that had the keyboard is.  Nothing refuses: the platform has moved.
+    void platformFocused(UXView* v)
+        {
+        if (v == (UXView*)0 || firstResponder == (UXResponder*)v || v.owner != tree)
+            {
+            return;
+            }
+        UXResponder* was = firstResponder;
+        UXTextField* wf = (UXTextField* ?)(Object*)was;
+        if (was != (UXResponder*)0 && (wf == (UXTextField*)0 || wf.editor == (pointer)0))
+            {
+            was.resignFirstResponder();
+            }
+        firstResponder = (UXResponder*)v;
+        if (gUXEditStateFn)
+            {
+            gUXEditStateFn();
+            }
+        self.keyboardMoved(was, (UXResponder*)v);
+        }
+
+    // The first responder went from was to now: each view holding either (the responder itself and
+    // its superviews) hears keyboardMovedWithin once, those holding only the old one first.
+    void keyboardMoved(UXResponder* was, UXResponder* now)
+        {
+        UXView* nv = (UXView* ?)(Object*)now;
+        for (UXView* a = (UXView* ?)(Object*)was; a != (UXView*)0; a = a.superview)
+            {
+            if (!UXWindow.viewHolds(a, nv))
+                {
+                a.keyboardMovedWithin(now);
+                }
+            }
+        for (UXView* a = nv; a != (UXView*)0; a = a.superview)
+            {
+            a.keyboardMovedWithin(now);
+            }
+        }
+    // a is v or one of its superviews
+    static bool viewHolds(UXView* a, UXView* v)
+        {
+        for (UXView* p = v; p != (UXView*)0; p = p.superview)
+            {
+            if (p == a)
+                {
+                return true;
+                }
+            }
+        return false;
         }
 
     // An Edit menu command offered to this window's chain: its first responder up, then the window and

@@ -829,6 +829,20 @@ class UXApplication : UXResponder
             }
         return (UXWindow*)0;
         }
+    // A backend's native control took the platform's keyboard focus (a click or Tab into a native
+    // text field): its window's first responder follows (UXWindow.platformFocused).
+    void controlTookFocus(UXView* v)
+        {
+        if (v == (UXView*)0 || v.owner == (UXViewTree*)0)
+            {
+            return;
+            }
+        UXWindow* w = self.windowWithHandle(v.owner.winHandle);
+        if (w != (UXWindow*)0)
+            {
+            w.platformFocused(v);
+            }
+        }
     }
 
     // The running application, for code that must repaint mid-modal-loop (a table drag-select or a

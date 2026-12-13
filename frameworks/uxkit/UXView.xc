@@ -442,6 +442,15 @@ class UXView : UXResponder
     void subviewDidChangeHidden(UXView* v)
         {
         }
+    // The window's keyboard (its first responder) moved, and this view holds the old responder, the
+    // new one (now, 0 for none), or both: it is one of them or above one.  Each such view hears it
+    // once per move, from UXWindow.makeFirstResponder or a platform's own focus moving into a native
+    // field.  A container that tracks which of its children the user is in (a document's parts)
+    // finds now's place under it here; a click into a child takes the keyboard without the
+    // container's knowing otherwise.
+    void keyboardMovedWithin(UXResponder* now)
+        {
+        }
 
     // ---- accessibility ---------------------------------------------------------------------------
     // What a screen reader says for the view.  A native control already has its own (a button's

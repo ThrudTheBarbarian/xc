@@ -198,6 +198,7 @@ void ux_and_textview_set_selection(i32 handle, i32 node, i32 start, i32 len);
 void ux_and_textview_set_typing(i32 handle, i32 node, i32 flags, i32 colour, i32 size);
 void ux_and_text_font_name(i32 index, u8* name);
 void ux_and_textview_focus(i32 handle, i32 node);
+i32 ux_and_textview_has_focus(i32 handle, i32 node);
 void ux_and_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, i32 sel, i32 size, i32 mono);
 void ux_and_make_stepper(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 // the segmented control, composed of native ToggleButtons (Android has no platform one)
@@ -223,6 +224,7 @@ void ux_and_set_value_changed(pointer fn);
 void ux_and_set_field_hooks(pointer fn);
 void ux_and_set_field_submit_hooks(pointer fn);
 void ux_and_set_field_end_hooks(pointer fn);
+void ux_and_set_field_begin_hooks(pointer fn);
 void ux_and_set_field_key_hooks(pointer fn);
 i32 ux_and_field_get_selection(i32 handle, i32 node, i32* start, i32* length);
 i32 ux_and_field_set_selection(i32 handle, i32 node, i32 start, i32 length);
@@ -739,6 +741,19 @@ void uxAndFieldChanged(i32 handle, i32 node)
         gApp.displayIfNeeded();
         }
     }
+// A tap into the native EditText: the window's first responder follows.
+void uxAndFieldBegan(i32 handle, i32 node)
+    {
+    if (handle < (i32)0 || handle >= (i32)64 || node < (i32)0 || node >= (i32)1024 || gApp == (UXApplication*)0)
+        {
+        return;
+        }
+    UXTextField* f = (UXTextField* ?)(Object*)gAndCtlPeer[handle * (i32)1024 + node];
+    if (f != (UXTextField*)0)
+        {
+        gApp.controlTookFocus((UXView*)f);
+        }
+    }
 // Return (the IME's done action) in a native EditText: the field's onSubmit.  The buffer is
 // already synced (afterTextChanged runs per keystroke), so this announces and nothing else.
 void uxAndFieldEnded(i32 handle, i32 node)
@@ -919,6 +934,7 @@ class UXAndroidDriver : Object<UXViewDriver>
             ux_and_htmlview_set_hooks((pointer)&uxAndHtmlLink);
             ux_and_set_field_submit_hooks((pointer)&uxAndFieldSubmitted);
             ux_and_set_field_end_hooks((pointer)&uxAndFieldEnded);
+            ux_and_set_field_begin_hooks((pointer)&uxAndFieldBegan);
             ux_and_set_field_key_hooks((pointer)&uxAndFieldKey);
             ux_and_set_nav_popped((pointer)&uxAndNavPopped);
             ux_and_set_touch((pointer)&uxTouch);
@@ -1753,6 +1769,10 @@ class UXAndroidDriver : Object<UXViewDriver>
     void textViewFocus(i32 handle, i32 node)
         {
         ux_and_textview_focus(handle, node);
+        }
+    i32 textViewHasFocus(i32 handle, i32 node)
+        {
+        return ux_and_textview_has_focus(handle, node);
         }
     // A view the toolkit draws took the keyboard (a document's selected part): the drawn content takes
     // the focus (the soft keyboard goes), so the hardware keys come to the toolkit.
