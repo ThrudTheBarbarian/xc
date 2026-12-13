@@ -783,6 +783,13 @@ class UXDoc : Object
     // new one, w wide; it gets a fresh content id.  nil when no kind has the type.
     UXDocPart* insertPart(u8* type, u32 at, i32 w)
         {
+        return self.insertPartWithSource(type, (Data*)0, at, w);
+        }
+    // The same with the given source (copied) in place of the kind's new one: a saved part, or one
+    // pasted or dragged from another document.  It still gets a fresh content id, which the caller
+    // reads from the result to rewire anything that named the old one.  nil source: the kind's new one.
+    UXDocPart* insertPartWithSource(u8* type, Data* source, u32 at, i32 w)
+        {
         UXPartKind* k = UXParts.kindFor(type);
         if (k == (UXPartKind*)0)
             {
@@ -793,8 +800,15 @@ class UXDoc : Object
         p.type = UXParts.baseType(type);
         p.version = UXParts.versionOf(k);
         p.name = String.withCString(k.partName());
-        callback ns Data*(void) = &k.newPartSource;
-        p.source = ns ? ns() : Data.withCapacity((u32)0);
+        if (source != (Data*)0)
+            {
+            p.source = Data.withBytes(source.bytes(), source.length());
+            }
+        else
+            {
+            callback ns Data*(void) = &k.newPartSource;
+            p.source = ns ? ns() : Data.withCapacity((u32)0);
+            }
         p.width = w;
         callback ph i32(Data* s, i32 width) = &k.partHeight;
         p.height = ph ? ph(p.source, w) : w * (i32)2 / (i32)3;

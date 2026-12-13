@@ -1378,6 +1378,13 @@ class UXDocView : UXView<UXTextViewDelegate>
     // as the view (at most 480), as tall as its kind says.  nil when no kind has the type.
     UXDocPart* insertPartAtCaret(u8* type)
         {
+        return self.insertPartAtCaretWithSource(type, (Data*)0);
+        }
+    // The same with the given source (copied) in place of the kind's new one: a saved part, or one
+    // pasted or dragged from another document.  The part gets a fresh content id (the result's cid),
+    // so wires that named the old one can be rewritten to it.  nil source: the kind's new one.
+    UXDocPart* insertPartAtCaretWithSource(u8* type, Data* source)
+        {
         if (document == (UXDoc*)0 || UXParts.kindFor(type) == (UXPartKind*)0)
             {
             return (UXDocPart*)0;
@@ -1404,7 +1411,7 @@ class UXDocView : UXView<UXTextViewDelegate>
             at = (u32)tb + (u32)1;
             }
         i32 w = laidWidth > (i32)0 ? laidWidth : (i32)self.frame().w;
-        UXDocPart* p = document.insertPart(type, at, w < (i32)480 ? w : (i32)480);
+        UXDocPart* p = document.insertPartWithSource(type, source, at, w < (i32)480 ? w : (i32)480);
         document.makeViews(editing);
         self.addBlockView(document.blockAt(at), at);
         focusText = at + (u32)1;

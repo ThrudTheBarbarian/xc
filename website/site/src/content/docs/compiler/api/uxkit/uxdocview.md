@@ -110,7 +110,7 @@ comes back as it was: the same part, its source, its picture and its live view.
 
 ## Topics
 
-[setDoc](#setdoc) · [doc](#doc) · [viewOfBlock](#viewofblock) · [contentHeight](#contentheight) · [relayout](#relayout) · [insertPartAtCaret](#insertpartatcaret) · [removeBlock](#removeblock) · [moveBlock](#moveblock) · [caretBlock](#caretblock) · [selectPart](#selectpart) · [selectAll](#selectall) · [isSpanning](#isspanning) · [undo](#undo) · [redo](#redo) · [canUndo](#canundo) · [canRedo](#canredo) · [partWantsHeight](#partwantsheight) · [partDidChange](#partdidchange) · [delegate](#delegate)
+[setDoc](#setdoc) · [doc](#doc) · [viewOfBlock](#viewofblock) · [contentHeight](#contentheight) · [relayout](#relayout) · [insertPartAtCaret](#insertpartatcaret) · [insertPartAtCaretWithSource](#insertpartatcaretwithsource) · [removeBlock](#removeblock) · [moveBlock](#moveblock) · [caretBlock](#caretblock) · [selectPart](#selectpart) · [selectAll](#selectall) · [isSpanning](#isspanning) · [undo](#undo) · [redo](#redo) · [canUndo](#canundo) · [canRedo](#canredo) · [partWantsHeight](#partwantsheight) · [partDidChange](#partdidchange) · [delegate](#delegate)
 
 ### setDoc
 
@@ -172,6 +172,25 @@ The text block splits at the caret, the part stands between the halves, and
 typing goes on in the half after it. The part is as wide as the view (at most
 480) and as tall as its kind says. Returns the new part, or null when no kind
 has the type. One undo step.
+
+### insertPartAtCaretWithSource
+
+```c
+UXDocPart* insertPartAtCaretWithSource(u8* type, Data* source)
+```
+
+The same as [`insertPartAtCaret`](#insertpartatcaret), with `source` (copied)
+in place of the kind's new one: a saved part, or one pasted or dragged from
+another document. It works for every kind the same way, including kinds loaded
+from a bundle, so a kind needs no way of its own to be told what to start
+with. The part gets a fresh content id: read `cid` from the result to rewrite
+anything that named the part it came from. A null `source` gives the kind's
+new one. One undo step.
+
+```c
+UXDocPart* p = dv.insertPartAtCaretWithSource((u8*)"application/vnd.e3.cells", saved);
+// p.cid is new: rewire references from the saved part's old id to it
+```
 
 ### removeBlock
 

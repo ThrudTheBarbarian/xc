@@ -376,6 +376,17 @@ void main(void)
     ap.preview = UXPngEncode.encode(UXImage.make((i32)940, (i32)200));
     ck(has(ad.toHTML().cString(), (u8*)"width=\"470\" height=\"100\""), "...wider than its box: narrowed to the box, its aspect kept");
     ck(ap.width == (i32)470 && ap.height == (i32)240, "...and the part keeps its box for its live view");
+    // a part with a source of the app's own: a saved part, or one pasted from another document
+    Data* kept = bytesOf((u8*)"kept words");
+    UXDocPart* wp = ad.insertPartWithSource((u8*)"application/vnd.e3.note", kept, (u32)0, (i32)300);
+    ck(wp != (UXDocPart*)0 && sameBytes(wp.source, kept) && wp.source != kept && ad.blockAt((u32)0).part == wp,
+       "a part inserted with its own source: a copy of it, not the kind's new one");
+    ck(wp != (UXDocPart*)0 && !wp.cid.equals(ap.cid) && has(wp.cid.cString(), (u8*)"@e3") && wp.height == (i32)90,
+       "...a fresh content id, the kind's size for that source");
+    UXDocPart* dp = ad.insertPartWithSource((u8*)"application/vnd.e3.note", (Data*)0, (u32)0, (i32)300);
+    ck(dp != (UXDocPart*)0 && has(String.withBytes(dp.source.bytes(), dp.source.length()).cString(), (u8*)"a new note"),
+       "...no source: the kind's new one");
+    ck(ad.insertPartWithSource((u8*)"application/vnd.e3.none", kept, (u32)0, (i32)300) == (UXDocPart*)0, "...an unknown type: nil");
     // received, a part's box is its picture's; a live view of it is as tall as its kind says, if taller
     UXDoc* rd = UXDoc.fromHTML((u8*)"<img src=\"cid:r1.p@x\" width=\"300\" height=\"60\" data-e3-part=\"cid:r1@x\" data-e3-type=\"application/vnd.e3.note\">"
                                      "<img src=\"cid:r2.p@x\" width=\"300\" height=\"120\" data-e3-part=\"cid:r2@x\" data-e3-type=\"application/vnd.e3.note\">"

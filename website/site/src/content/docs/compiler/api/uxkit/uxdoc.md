@@ -76,7 +76,7 @@ UXDocMimePart* g = d.dataPart((u8*)"graph@e3");   // null when the message had n
 
 ## Topics
 
-[fromHTML](#fromhtml) · [toHTML](#tohtml) · [mimeParts](#mimeparts) · [plainText](#plaintext) · [preparePreviews](#preparepreviews) · [makeViews](#makeviews) · [insertPart](#insertpart) · [addText](#addtext) · [count](#count) · [blockAt](#blockat) · [setDataPart](#setdatapart) · [dataPart](#datapart) · [addDataPartId](#adddatapartid) · [UXDocMimePart](#uxdocmimepart)
+[fromHTML](#fromhtml) · [toHTML](#tohtml) · [mimeParts](#mimeparts) · [plainText](#plaintext) · [preparePreviews](#preparepreviews) · [makeViews](#makeviews) · [insertPart](#insertpart) · [insertPartWithSource](#insertpartwithsource) · [addText](#addtext) · [count](#count) · [blockAt](#blockat) · [setDataPart](#setdatapart) · [dataPart](#datapart) · [addDataPartId](#adddatapartid) · [UXDocMimePart](#uxdocmimepart)
 
 ### fromHTML
 
@@ -156,6 +156,20 @@ end), `w` wide, its source the kind's new one and its height what the kind
 asks for at that width. It gets a fresh content id. Null when no kind has the
 type. In an editor, use
 [`UXDocView.insertPartAtCaret`](/compiler/api/uxkit/uxdocview/#insertpartatcaret).
+
+### insertPartWithSource
+
+```c
+UXDocPart* insertPartWithSource(u8* type, Data* source, u32 at, i32 w)
+```
+
+The same as [`insertPart`](#insertpart), with `source` (copied) in place of the
+kind's new one: a part saved earlier, or one pasted or dragged from another
+document. Its height is what the kind asks for with that source. It still gets
+a fresh content id, so a caller that keeps references to parts (wires between
+them, say) reads the new `cid` from the result and rewrites them. A null
+`source` gives the kind's new one. In an editor, use
+[`UXDocView.insertPartAtCaretWithSource`](/compiler/api/uxkit/uxdocview/#insertpartatcaretwithsource).
 
 ### addText
 
