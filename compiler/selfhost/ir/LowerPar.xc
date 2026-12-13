@@ -2395,41 +2395,63 @@ class ParMMScan
         }
 
     // The field of the block's object that bounds every access in block bb
-    // at index vo (#1445): bb is entered only on the true edge of `vo <
+    // at index vo (#1445): every path into bb passes the true edge of `vo <
     // bound` (ULT or SLT), and bound is loaded from that field. The access
     // is the program's own guarded one, so no element at or past bound is
     // touched. The field's index, or -1. As the reference.
-    final i64 parGuardField(IRFunc* f, IRBlock* bb, IROperand* vo, IRValue* selfVal, Map* def)
+    // The guard `vo < bound` (ULT or SLT) that every path into block cur
+    // passes on its true edge (#1445): each edge into cur is that edge, or
+    // comes from a block it guards in turn. The same compare on every edge;
+    // null when an edge has none (the entry, a loop's back edge past the
+    // depth). As the reference.
+    final IRInsn* parGuardOf(IRFunc* f, IRBlock* cur, IROperand* vo, Map* def, u32 depth)
         {
-        i64 none = (i64)0 - (i64)1;
-        if (vo.kind() != (u8)OPK_USE || vo.val() == (IRValue*)0 || selfVal == (IRValue*)0)
-            return none;
-        IRInsn* br = (IRInsn*)0;
+        if (depth >= (u32)8)
+            return (IRInsn*)0;
+        IRInsn* g = (IRInsn*)0;
         u32 edges = (u32)0;
         for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
             {
-            IRInsn* t = ((IRBlock*)f.blocks().get(b)).term();
+            IRBlock* pb = (IRBlock*)f.blocks().get(b);
+            IRInsn* t = pb.term();
             if (t == (IRInsn*)0)
                 continue;
             for (u32 q = (u32)0; q < t.ops().count(); q = q + (u32)1)
                 {
                 IROperand* o = (IROperand*)t.ops().get(q);
-                if (o.kind() == (u8)OPK_BLOCK && o.blk() == bb)
+                if (o.kind() != (u8)OPK_BLOCK || o.blk() != cur)
+                    continue;
+                edges = edges + (u32)1;
+                IRInsn* e = (IRInsn*)0;
+                IROperand* c0 = (IROperand*)t.ops().get((u32)0);
+                if (q == (u32)1 && t.isOp(opCondBranch) && c0.kind() == (u8)OPK_USE && c0.val() != (IRValue*)0)
                     {
-                    edges = edges + (u32)1;
-                    br = t;
+                    IRInsn* c = (IRInsn*)def.get((Hashable*)String.withU32(c0.val().seq()));
+                    if (c != (IRInsn*)0 && c.isOp(opICmp) && c.ops().count() >= (u32)2 && c.pred() != (String*)0
+                        && (c.pred().equals(String.withCString("ULT")) || c.pred().equals(String.withCString("SLT"))))
+                        {
+                        IROperand* a0 = (IROperand*)c.ops().get((u32)0);
+                        if (a0.kind() == (u8)OPK_USE && a0.val() != (IRValue*)0 && a0.val().seq() == vo.val().seq())
+                            e = c;
+                        }
                     }
+                if (e == (IRInsn*)0)
+                    e = self.parGuardOf(f, pb, vo, def, depth + (u32)1);
+                if (e == (IRInsn*)0 || (g != (IRInsn*)0 && g != e))
+                    return (IRInsn*)0;
+                g = e;
                 }
             }
-        if (edges != (u32)1 || !br.isOp(opCondBranch) || br.ops().count() < (u32)3)
+        return edges > (u32)0 ? g : (IRInsn*)0;
+        }
+
+    final i64 parGuardField(IRFunc* f, IRBlock* bb, IROperand* vo, IRValue* selfVal, Map* def)
+        {
+        i64 none = (i64)0 - (i64)1;
+        if (vo.kind() != (u8)OPK_USE || vo.val() == (IRValue*)0 || selfVal == (IRValue*)0)
             return none;
-        IROperand* t1 = (IROperand*)br.ops().get((u32)1);
-        IROperand* c0 = (IROperand*)br.ops().get((u32)0);
-        if (t1.kind() != (u8)OPK_BLOCK || t1.blk() != bb || c0.kind() != (u8)OPK_USE || c0.val() == (IRValue*)0)
-            return none;
-        IRInsn* g = (IRInsn*)def.get((Hashable*)String.withU32(c0.val().seq()));
-        if (g == (IRInsn*)0 || !g.isOp(opICmp) || g.ops().count() < (u32)2 || g.pred() == (String*)0
-            || !(g.pred().equals(String.withCString("ULT")) || g.pred().equals(String.withCString("SLT"))))
+        IRInsn* g = self.parGuardOf(f, bb, vo, def, (u32)0);
+        if (g == (IRInsn*)0)
             return none;
         IROperand* g0 = (IROperand*)g.ops().get((u32)0);
         IROperand* g1 = (IROperand*)g.ops().get((u32)1);

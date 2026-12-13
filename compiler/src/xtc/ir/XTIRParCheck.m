@@ -5143,9 +5143,50 @@ static BOOL parRangeIndex(XTIRFunction* f, XTIROperand* op, XTIRValueId iv, NSDi
         }
     }
 
+// The guard `vo < bound` (ULT or SLT) that every path into block cur passes
+// on its true edge (#1445): each edge into cur is that edge, or comes from a
+// block it guards in turn. The same compare on every edge; nil when an edge
+// has none (the entry, a loop's back edge past the depth). Mirrored in the
+// port.
+static XTIRInsn* _Nullable parGuardOf(XTIRFunction* f, XTIRBlock* cur, XTIROperand* vo,
+                                      NSDictionary<NSNumber*, XTIRInsn*>* def, int depth)
+    {
+    if (depth >= 8)
+        return nil;
+    XTIRInsn* g = nil;
+    NSUInteger edges = 0;
+    for (XTIRBlock* pb in f.blocks)
+        {
+        XTIRInsn* t = pb.terminator;
+        NSArray<XTIROperand*>* ops = t.operands;
+        for (NSUInteger q = 0; q < ops.count; q++)
+            {
+            XTIROperand* o = ops[q];
+            if (o.kind != XTIROperandKindBlock || o.blockRef != cur)
+                continue;
+            edges++;
+            XTIRInsn* e = nil;
+            if (q == 1 && t.opcode == XTIROpCondBranch && ops[0].kind == XTIROperandKindUse)
+                {
+                XTIRInsn* c = def[@(ops[0].valueId)];
+                if (c && c.opcode == XTIROpICmp && c.operands.count >= 2
+                    && (c.predicate == XTIRICmpULT || c.predicate == XTIRICmpSLT)
+                    && c.operands[0].kind == XTIROperandKindUse && c.operands[0].valueId == vo.valueId)
+                    e = c;
+                }
+            if (!e)
+                e = parGuardOf(f, pb, vo, def, depth + 1);
+            if (!e || (g && g != e))
+                return nil;
+            g = e;
+            }
+        }
+    return edges ? g : nil;
+    }
+
 // The field of the block's object that bounds every access in block bb at
-// index vo (#1445): bb is entered only on the true edge of `vo < bound` (ULT
-// or SLT), and bound is loaded from that field. The access is the program's
+// index vo (#1445): every path into bb passes the true edge of `vo < bound`
+// (ULT or SLT), and bound is loaded from that field. The access is the program's
 // own guarded one, so no element at or past bound is touched. The field's
 // index, or -1. Mirrored in the port.
 static int64_t parGuardFieldOf(XTIRFunction* f, XTIRBlock* bb, XTIROperand* vo, XTIRValueId selfId,
@@ -5153,26 +5194,8 @@ static int64_t parGuardFieldOf(XTIRFunction* f, XTIRBlock* bb, XTIROperand* vo, 
     {
     if (vo.kind != XTIROperandKindUse)
         return -1;
-    XTIRInsn* br = nil;
-    NSUInteger edges = 0;
-    for (XTIRBlock* b in f.blocks)
-        {
-        XTIRInsn* t = b.terminator;
-        for (XTIROperand* o in t.operands)
-            if (o.kind == XTIROperandKindBlock && o.blockRef == bb)
-                {
-                edges++;
-                br = t;
-                }
-        }
-    if (edges != 1 || br.opcode != XTIROpCondBranch || br.operands.count < 3)
-        return -1;
-    XTIROperand* t1 = br.operands[1];
-    XTIROperand* c0 = br.operands[0];
-    if (t1.kind != XTIROperandKindBlock || t1.blockRef != bb || c0.kind != XTIROperandKindUse)
-        return -1;
-    XTIRInsn* g = def[@(c0.valueId)];
-    if (!g || g.opcode != XTIROpICmp || g.operands.count < 2 || !(g.predicate == XTIRICmpULT || g.predicate == XTIRICmpSLT))
+    XTIRInsn* g = parGuardOf(f, bb, vo, def, 0);
+    if (!g)
         return -1;
     XTIROperand* g0 = g.operands[0];
     XTIROperand* g1 = g.operands[1];
