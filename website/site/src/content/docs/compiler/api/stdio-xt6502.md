@@ -155,8 +155,12 @@ On the other targets `%@` on a struct prints a single `?`.
 
 The conversions and the argument rules are [`Stdio`'s](/compiler/api/stdio/#format-specifiers),
 with `int` 16 bits wide. The formatter is smaller: a width, the flags and a
-precision are read but only the precision is applied, `%e` and `%g` print in
-fixed point as `%f` does, and `%o`, `%p` and `%llx` are not there.
+precision are read but only the precision is applied, and `%o`, `%p` and
+`%llx` are not there. `%e` and `%g` print as C prints them, rounded as C
+rounds (to nearest, ties to even) wherever the digits are a power of ten up
+to 10^22 away from the value, as they are for every value from 1e-5 to
+1e22 at the default precision; further out, a value within an ulp of a
+rounding tie can differ from C in its last digit.
 
 ## Variadic limits
 

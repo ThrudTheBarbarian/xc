@@ -82,7 +82,10 @@
 //   %c   single ATASCII character (u8) — control codes are acted on
 //   %s   ATASCII string (u8*)
 //   %f   float (IEEE binary32) — printed by printFpDec
-//   %e   text version enum if possible to resolve
+//   %e   a double as d.dddddde+XX; for an enum argument, its name (the
+//        compiler turns that %e into %s)
+//   %g   a double in %f or %e form, whichever C's rules pick, without
+//        trailing zeros
 //   %@   struct/class (data ptr + descriptor ptr)
 //   %%   literal '%'
 //
@@ -1415,6 +1418,283 @@ class Stdio
         printFpDec(d, prec, prec);
         }
 
+    // The rounding error of p = a * b: a * b - p exactly, by Dekker's
+    // product (each factor split into two 26-bit halves).
+    static double _twoProdLo(double a, double b, double p) XTC_CLOAKED
+        {
+        double as = a * 134217729.0d;
+        double ah = as - (as - a);
+        double al = a - ah;
+        double bs = b * 134217729.0d;
+        double bh = bs - (bs - b);
+        double bl = b - bh;
+        return ((ah * bh - p) + ah * bl + al * bh) + al * bl;
+        }
+
+    // v * 10^k, by steps of 10^16 and then of 10 (exact while the power of
+    // ten is, up to 10^22, and a few ulps off past that)
+    static double _scale10(double v, i16 k) XTC_CLOAKED
+        {
+        while (k >= 16)
+            {
+            v = v * 1.0e16d;
+            k = k - 16;
+            }
+        while (k <= -16)
+            {
+            v = v / 1.0e16d;
+            k = k + 16;
+            }
+        while (k > 0)
+            {
+            v = v * 10.0d;
+            k = k - 1;
+            }
+        while (k < 0)
+            {
+            v = v / 10.0d;
+            k = k + 1;
+            }
+        return v;
+        }
+
+    // The decimal exponent of v > 0, or one off it: the x with
+    // 10^x <= v < 10^(x+1), found by steps of 10^16 and then of 10.
+    static i16 _decExp(double v) XTC_CLOAKED
+        {
+        i16 x = 0;
+        while (v >= 1.0e16d)
+            {
+            v = v / 1.0e16d;
+            x = x + 16;
+            }
+        while (v >= 10.0d)
+            {
+            v = v / 10.0d;
+            x = x + 1;
+            }
+        while (v < 1.0e-16d)
+            {
+            v = v * 1.0e16d;
+            x = x - 16;
+            }
+        while (v < 1.0d)
+            {
+            v = v * 10.0d;
+            x = x - 1;
+            }
+        return x;
+        }
+
+    // round(v * 10^k) to an integer, ties to even, as C rounds the exact
+    // value: while 10^|k| is exact (up to 10^22) the product's rounding is
+    // found exactly (Dekker), so a value just below a tie rounds down.
+    static u64 _roundScaled(double v, i16 k) XTC_CLOAKED
+        {
+        double p;
+        double t;
+        double e;
+        u64 n;
+        if (k > 22 || k < -22)
+            {
+            t = _scale10(v, k);
+            e = 0.0d;
+            }
+        else
+            {
+            p = _scale10(1.0d, k < 0 ? 0 - k : k);
+            if (k >= 0)
+                {
+                t = v * p;
+                e = _twoProdLo(v, p, t);
+                }
+            else
+                {
+                t = v / p;
+                e = ((v - t * p) - _twoProdLo(t, p, t * p)) / p;
+                }
+            }
+        // n + e is the value; past 2^53 (17 digits) e can be more than
+        // a unit either way
+        n = (u64)t;
+        e = (t - (double)n) + e;
+        while (e > 0.5d)
+            {
+            n = n + 1;
+            e = e - 1.0d;
+            }
+        while (e < -0.5d)
+            {
+            n = n - 1;
+            e = e + 1.0d;
+            }
+        if (e == 0.5d && (n & 1) != 0)
+            {
+            n = n + 1;
+            }
+        else if (e == -0.5d && (n & 1) != 0)
+            {
+            n = n - 1;
+            }
+        return n;
+        }
+
+    // printf's %e and %g (isG non-zero), as C prints them: nd significant
+    // digits of the value, rounded as C rounds; %e prints them as
+    // d.ddde+XX with `prec` digits after the point (6 if no `.N`), %g as
+    // `prec` significant digits (6; 0 counts as 1) in fixed point when the
+    // exponent is from -4 to below that, else as %e, either way without
+    // trailing zeros. NaN and the infinities print as nan, inf and -inf.
+    static void _printEG(double v, u8 prec, u8 isG) XTC_CLOAKED
+        {
+        u8 dig[17];
+        u8 nd;
+        u8 last;
+        u8 i;
+        i16 x;
+        u64 n;
+        u64 lim;
+
+        if (canPrint == 0)
+            {
+            return;
+            }
+        if (v != v)
+            {
+            print("nan");
+            return;
+            }
+        if (v < 0.0d || (v == 0.0d && 1.0d / v < 0.0d))
+            {
+            putChar($2D);
+            v = 0.0d - v;
+            }
+        if (v - v != 0.0d)
+            {
+            print("inf");
+            return;
+            }
+        if (prec == 255)
+            {
+            prec = 6;
+            }
+        nd = prec + 1;
+        if (isG != 0)
+            {
+            nd = prec == 0 ? 1 : prec;
+            }
+        if (nd > 17)
+            {
+            nd = 17;
+            }
+        lim = 1;
+        i = 0;
+        while (i < nd)
+            {
+            lim = lim * 10;
+            i = i + 1;
+            }
+
+        // the digits: x may be one off at first (v near a power of ten),
+        // and 9.99... may round up to 10, which moves the exponent
+        x = 0;
+        n = 0;
+        if (v != 0.0d)
+            {
+            x = _decExp(v);
+            n = _roundScaled(v, (i16)nd - 1 - x);
+            if (n >= lim * 10)
+                {
+                x = x + 1;
+                n = _roundScaled(v, (i16)nd - 1 - x);
+                }
+            else if (n * 10 < lim)
+                {
+                x = x - 1;
+                n = _roundScaled(v, (i16)nd - 1 - x);
+                }
+            if (n >= lim)
+                {
+                n = n / 10;
+                x = x + 1;
+                }
+            }
+        i = nd;
+        while (i != 0)
+            {
+            i = i - 1;
+            dig[i] = (u8)(n % 10);
+            n = n / 10;
+            }
+
+        if (isG != 0)
+            {
+            last = nd;
+            while (last > 1 && dig[last - 1] == 0)
+                {
+                last = last - 1;
+                }
+            if (x >= -4 && x < (i16)nd)
+                {
+                i = 0;
+                if (x < 0)
+                    {
+                    // 0.000ddd
+                    putChar($30);
+                    putChar($2E);
+                    while (x < -1)
+                        {
+                        putChar($30);
+                        x = x + 1;
+                        }
+                    }
+                else
+                    {
+                    // the x + 1 digits before the point
+                    while ((i16)i <= x)
+                        {
+                        putChar(dig[i] + $30);
+                        i = i + 1;
+                        }
+                    if (last > i)
+                        {
+                        putChar($2E);
+                        }
+                    }
+                while (i < last)
+                    {
+                    putChar(dig[i] + $30);
+                    i = i + 1;
+                    }
+                return;
+                }
+            nd = last;
+            }
+
+        putChar(dig[0] + $30);
+        if (nd > 1)
+            {
+            putChar($2E);
+            }
+        i = 1;
+        while (i < nd)
+            {
+            putChar(dig[i] + $30);
+            i = i + 1;
+            }
+        putChar($65);
+        putChar(x < 0 ? $2D : $2B);
+        if (x < 0)
+            {
+            x = 0 - x;
+            }
+        if (x < 10)
+            {
+            putChar($30);
+            }
+        print((u16)x);
+        }
+
     // %x as C prints it: as few lower-case digits as the value needs.
     static void _hexC(u32 v) XTC_CLOAKED
         {
@@ -1577,7 +1857,12 @@ class Stdio
                         {
                         _hexC(va_arg_u32(ap));
                         }
-                    else if (spec == $66 || spec == $65 || spec == $67)
+                    else if (spec == $65 || spec == $67)
+                        {
+                        // %le and %lg — as %e and %g
+                        _printEG(va_arg_double(ap), prec, spec - $65);
+                        }
+                    else if (spec == $66)
                         {
                         // %lf — double, as %f. Pass
                         // va_arg_double's result straight through —
@@ -1600,10 +1885,15 @@ class Stdio
                     // %s — string
                     print(va_arg_string(ap));
                     }
-                else if (spec == $66 || spec == $65 || spec == $67)
+                else if (spec == $65 || spec == $67)
+                    {
+                    // %e and %g, as C prints them (spec - 'e' is non-zero
+                    // for %g)
+                    _printEG(va_arg_double(ap), prec, spec - $65);
+                    }
+                else if (spec == $66)
                     {
                     // %f — a double, which is what a float was promoted to
-                    // (%e and %g print the same way here, in fixed point)
                     // (see the %lf comment above for the reason we don't
                     // capture to a local). `prec` carries the optional `.N`.
                     _printF(va_arg_double(ap), prec);
