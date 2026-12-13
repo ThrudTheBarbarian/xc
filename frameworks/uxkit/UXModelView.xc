@@ -236,12 +236,28 @@ class UXModelView : UXGLView
         }
 
     // ---- drawing ------------------------------------------------------------------------------------
+    // Under the window's content view all the way up: false while this view, or a view it is in, is
+    // still being added (inside its attachTo, before its superview is set).
+    bool placedInWindow(void)
+        {
+        if (owner == (UXViewTree*)0 || owner.winHandle == (i32)0)
+            {
+            return false;
+            }
+        UXView* v = (UXView*)self;
+        while (v.superview != (UXView*)0)
+            {
+            v = v.superview;
+            }
+        return (Object*)v == owner.viewAt((u16)0);
+        }
     void changed(void)
         {
         stale = true;
-        // GL once the view is in a window, and never from inside a draw: making the context
-        // realizes the tree
-        if (!glTried && axes == (UXAxes3D*)0 && owner != (UXViewTree*)0 && owner.winHandle != (i32)0 && self.glKind() != (i32)UX_GL_NONE)
+        // GL once the view is in a window, and never from inside a draw or an attach: making the
+        // context realizes the tree, which must not happen while a view (this one, or a part view
+        // that builds this one in its attachTo) is half added.  Until then the software picture draws.
+        if (!glTried && axes == (UXAxes3D*)0 && self.placedInWindow() && self.glKind() != (i32)UX_GL_NONE)
             {
             glTried = true;
             self.startGL();

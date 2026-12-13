@@ -21,6 +21,47 @@ void composeCk(bool ok, u8* what)
         }
     }
 
+// a part whose view builds a child in its attachTo and lays the document out from there, as a view
+// that starts GL while it is being added does (the window's layout runs inside the attach)
+UXDocView* gComposeReentry;
+class ComposeReentryView : UXView
+    {
+    UXView* inner;
+    void attachTo(UXViewTree* t, UXRect frame)
+        {
+        super.attachTo(t, frame);
+        if (inner != (UXView*)0)
+            {
+            return;
+            }
+        inner = new ComposeGreenView();
+        self.addSubview(inner, UXGeom.make((i16)0, (i16)0, frame.w, frame.h));
+        if (gComposeReentry != (UXDocView*)0)
+            {
+            gComposeReentry.relayout(); // while this view is half added: no superview yet
+            }
+        }
+    }
+class ComposeReentryKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.test.reentry";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Reentry";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        return new ComposeReentryView();
+        }
+    i32 partHeight(Data* source, i32 width)
+        {
+        return (i32)80;
+        }
+    }
+
 // a drawn part: solid green, so its pixels and the ring's blue are told apart
 class ComposeGreenView : UXView
     {
@@ -215,6 +256,31 @@ i32 composeChecks(UXApplication* app, callback framed i32(i32 handle, i32 node),
     UXDocPart* np = dv.insertPartAtCaretWithSource((u8*)"application/vnd.test.green", (Data*)0);
     composeCk(np != (UXDocPart*)0 && sp != (UXDocPart*)0 && !np.cid.equals(sp.cid), "no source: the kind's new one, another fresh content id");
     composeCk(dv.insertPartAtCaretWithSource((u8*)"application/vnd.test.nosuchkind", saved) == (UXDocPart*)0, "an unknown type: nil");
+    // a layout that runs while a part view is being added (its attachTo starts something that lays the
+    // window out) leaves the view alone: added once, one node, and the window still draws
+    Stdio.printf("-- a layout while a part view is being added\n");
+    UXParts.add((UXPartKind*)new ComposeReentryKind());
+    gComposeReentry = dv;
+    u32 subs0 = dv.subviews.count();
+    UXDocPart* rp = dv.insertPartAtCaret((u8*)"application/vnd.test.reentry");
+    gComposeReentry = (UXDocView*)0;
+    UXView* rv = rp != (UXDocPart*)0 ? rp.view : (UXView*)0;
+    i32 times = (i32)0;
+    for (u32 i = (u32)0; i < dv.subviews.count(); i = i + (u32)1)
+        {
+        if ((UXView* ?)dv.subviews.get(i) == rv)
+            {
+            times = times + (i32)1;
+            }
+        }
+    composeCk(rv != (UXView*)0 && rv.superview == (UXView*)dv && times == (i32)1,
+              "the part view is under the document once, though the layout ran inside its attach");
+    if (times == (i32)1)
+        {
+        dv.relayout();
+        win.displayAll(); // with a node linked twice this never returns
+        composeCk(rv.frame().h == (i16)80 && rv.frame().w > (i16)0, "...the next layout places it, and the window draws");
+        }
     win.close();
     gComposeFails = gComposeFails + containerChecks(app); // container parts, on every backend
     return gComposeFails;

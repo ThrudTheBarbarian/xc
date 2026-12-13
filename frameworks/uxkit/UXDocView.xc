@@ -313,6 +313,14 @@ class UXDocView : UXView<UXTextViewDelegate>
             UXDocBlock* b = document.blockAt(i);
             UXView* v = (UXView*)blockViews.get(i);
             UXRect sz = self.sizeOf(i, w, y);
+            if (v.superview == (UXView*)0)
+                {
+                // not under a view yet: being added right now (its attachTo is what made this layout
+                // run), or not added at all.  Adding it here would give it a second node while the first
+                // addSubview still holds the old one, and link a node in twice; the next layout places it.
+                y = y + (i32)sz.h + (i32)UX_DOC_GAP;
+                continue;
+                }
             if (v.superview != (UXView*)self)
                 {
                 v.removeFromSuperview(); // out of a container it was in
@@ -366,6 +374,10 @@ class UXDocView : UXView<UXTextViewDelegate>
             UXView* kv = (UXView*)blockViews.get(k);
             UXRect ks = self.sizeOf(k, w, (i32)0);
             UXRect at = UXGeom.make((i16)0, (i16)0, ks.w, ks.h);
+            if (kv.superview == (UXView*)0)
+                {
+                continue; // being added right now, as in relayout: the next layout moves it in
+                }
             if (kv.superview != cv)
                 {
                 kv.removeFromSuperview();

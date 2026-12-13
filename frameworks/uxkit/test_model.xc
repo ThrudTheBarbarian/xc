@@ -6,6 +6,8 @@
 // UXColorMap, a mesh's own colours, both sides, z up, start angles, and an axes box with its labels.
 #import <Stdio.xc>
 #import "UXModelRender.xc"
+#import <Math.xc>
+#import <MonotonicClock.xc>
 
 i32 gFails;
 void ck(bool ok, u8* what)
@@ -429,6 +431,53 @@ void testPlot(void)
     ck(hb == (u64)$3793711FF4D17B7A, "the same in its axes box, to the bit");
     }
 
+// A plot's surface, 61 x 61 samples (7200 triangles), drawn whole in a bounded time with and without
+// its axes box: the software picture is one bitmap however many triangles there are.  The bound is
+// generous (a slow target, a busy machine); what it catches is a draw that grows without end.
+void testPlotSpeed(void)
+    {
+    i32 n = (i32)61;
+    UXMesh* m = UXMesh.withCapacity((n - (i32)1) * (n - (i32)1) * (i32)2, (u8*)"surface");
+    for (i32 j = (i32)0; j + (i32)1 < n; j = j + (i32)1)
+        {
+        for (i32 i = (i32)0; i + (i32)1 < n; i = i + (i32)1)
+            {
+            double x0 = (double)i / (double)(n - (i32)1) * 2.0 - 1.0;
+            double x1 = (double)(i + (i32)1) / (double)(n - (i32)1) * 2.0 - 1.0;
+            double y0 = (double)j / (double)(n - (i32)1) * 2.0 - 1.0;
+            double y1 = (double)(j + (i32)1) / (double)(n - (i32)1) * 2.0 - 1.0;
+            double a = x0 * x0 - y0 * y0;
+            double b = x1 * x1 - y0 * y0;
+            double c = x1 * x1 - y1 * y1;
+            double d = x0 * x0 - y1 * y1;
+            m.addTriangle(x0, y0, a, x1, y0, b, x1, y1, c);
+            m.addTriangle(x0, y0, a, x1, y1, c, x0, y1, d);
+            }
+        }
+    m.computeNormals();
+    m.colorByHeight(UXColorMap.viridis(), (i32)2, -1.0, 1.0);
+    UXModelCamera* cam = new UXModelCamera();
+    cam.up = (i32)2;
+    UXModelStyle* st = new UXModelStyle();
+    st.twoSided = true;
+    UXAxes3D* ax = new UXAxes3D();
+    ax.setBounds(-1.0, 1.0, -1.0, 1.0, -1.0, 1.0);
+    for (i32 k = (i32)0; k < (i32)3; k = k + (i32)1)
+        {
+        ax.addTick(k, -1.0, (u8*)"-1");
+        ax.addTick(k, 0.0, (u8*)"0");
+        ax.addTick(k, 1.0, (u8*)"1");
+        }
+    i64 t0 = MonotonicClock.monotonicNanos();
+    UXImage* plain = UXModelRenderer.render(m, cam, st, (i32)600, (i32)400);
+    i64 t1 = MonotonicClock.monotonicNanos();
+    UXImage* boxed = UXModelRenderer.renderWith(m, cam, st, ax, (i32)600, (i32)400);
+    i64 t2 = MonotonicClock.monotonicNanos();
+    ck(m.count == (i32)7200 && plain != (UXImage*)0 && plain.w == (i32)600 && boxed != (UXImage*)0 && boxed.h == (i32)400,
+       "a 61 x 61 surface (7200 triangles) drawn at 600 x 400, plain and in its axes box");
+    ck((t1 - t0) / (i64)1000000 < (i64)3000 && (t2 - t1) / (i64)1000000 < (i64)3000, "...each in a bounded time");
+    }
+
 void main(void)
     {
     gFails = (i32)0;
@@ -437,5 +486,6 @@ void main(void)
     testRender();
     testColorMap();
     testPlot();
+    testPlotSpeed();
     Stdio.printf(gFails == (i32)0 ? "PASS: UXMesh and the model renderer\n" : "FAIL: %d check(s)\n", gFails);
     }
