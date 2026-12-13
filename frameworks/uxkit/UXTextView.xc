@@ -29,6 +29,7 @@
 #import "Number.xc"
 #import "UXPasteboard.xc"
 #import "UXString.xc"
+#import "UXFind.xc"
 
 #define UX_TV_BOLD 1
 #define UX_TV_ITALIC 2
@@ -152,9 +153,10 @@ protocol UXTextViewDelegate
 #define UX_TV_EDGE_EXTEND_LEFT 13
 #define UX_TV_EDGE_EXTEND_RIGHT 14
 
-class UXTextView : UXView
+class UXTextView : UXView<UXFindable>
     {
     AttributedString* model;
+    UXFindState* findState; // the find in progress (UXFindable): its matches and the current one
     i32 selStart;
     i32 selLen;
     i32 nativeWin; // the window and node of the native view, -1 until the backend makes it
@@ -200,6 +202,7 @@ class UXTextView : UXView
         {
         super.init();
         model = AttributedString.withString(String.withCString((u8*)""));
+        findState = (UXFindState*)0;
         selStart = (i32)0;
         selLen = (i32)0;
         nativeWin = (i32)-1;
@@ -287,6 +290,11 @@ class UXTextView : UXView
         {
         model = as != (AttributedString*)0 ? as.copy() : AttributedString.withString(String.withCString((u8*)""));
         listBase = model.copy();
+        if (findState != (UXFindState*)0 && findState.count() > (i32)0)
+            {
+            findState.clear(); // new content: the old matches are gone
+            self.pushFindMarks();
+            }
         selStart = (i32)0;
         selLen = (i32)0;
         if (!sharedUndo)
@@ -332,6 +340,97 @@ class UXTextView : UXView
     i32 length(void)
         {
         return model.length();
+        }
+
+    // ---- finding (UXFindable) ----------------------------------------------------------------
+    // Every match highlighted (the native view's own highlight where the backend has one, else drawn),
+    // the current one selected and scrolled to.  Matching is on the text as it is now.
+    UXFindState* finder(void)
+        {
+        if (findState == (UXFindState*)0)
+            {
+            findState = new UXFindState();
+            }
+        return findState;
+        }
+    i32 find(u8* text, bool forward, bool matchCase)
+        {
+        UXFindState* st = self.finder();
+        if (text == (u8*)0 || text[0] == (u8)0)
+            {
+            self.clearFind();
+            return (i32)0;
+            }
+        self.pull(); // what the user has typed into a native view
+        String* hay = model.text(); // held while its bytes are read
+        st.needle = String.withCString(text);
+        st.matchCase = matchCase;
+        st.ranges = UXFindMatcher.matches(hay.cString(), (i32)hay.byteLength(), text, matchCase, st.wholeWord);
+        Range* sel = self.selectedRange();
+        st.startAt(forward ? sel.loc : sel.loc + sel.len, forward);
+        self.showFindMatch();
+        return st.count();
+        }
+    i32 findNext(void)
+        {
+        i32 k = self.finder().step(true);
+        self.showFindMatch();
+        return k;
+        }
+    i32 findPrevious(void)
+        {
+        i32 k = self.finder().step(false);
+        self.showFindMatch();
+        return k;
+        }
+    i32 currentMatch(void)
+        {
+        return self.finder().current + (i32)1;
+        }
+    i32 matchCount(void)
+        {
+        return self.finder().count();
+        }
+    void clearFind(void)
+        {
+        self.finder().clear();
+        self.pushFindMarks();
+        self.setNeedsDisplay();
+        }
+    // Whole words only, for the finds after this.
+    void setFindWholeWord(bool on)
+        {
+        self.finder().wholeWord = on;
+        }
+    // The current match selected (and so scrolled to), every match marked.
+    void showFindMatch(void)
+        {
+        self.pushFindMarks();
+        Range* r = self.finder().currentRange();
+        if (r != (Range*)0)
+            {
+            self.setSelectedRange(r);
+            if (!self.isNative())
+                {
+                self.scrollToCaret();
+                }
+            }
+        self.setNeedsDisplay();
+        }
+    // The matches to the native view (UXViewDriver.textViewSetFindMarks); the drawn view draws them.
+    void pushFindMarks(void)
+        {
+        callback f void(i32 handle, i32 node, i32 * ranges, i32 n, i32 current) = &gDriver.textViewSetFindMarks;
+        if (f) // (nested: a callback is never an operand of && here, wasm32 misreads one, #1123)
+            {
+            if (self.isNative())
+                {
+                UXFindState* st = self.finder();
+                i32* fl = st.flat();
+                f(nativeWin, nativeNode, fl, st.count(), st.current);
+                free((pointer)fl);
+                }
+            }
         }
 
     // ---- selection ---------------------------------------------------------------------------
@@ -1724,6 +1823,23 @@ class UXTextView : UXView
             if (y > (i32)b.h)
                 {
                 break;
+                }
+            // found matches behind this line (the current one stronger), then the selection
+            if (findState != (UXFindState*)0)
+                {
+                for (i32 fm = (i32)0; fm < findState.count(); fm = fm + (i32)1)
+                    {
+                    Range* fr = findState.at(fm);
+                    i32 f0 = fr.loc > ln.loc ? fr.loc : ln.loc;
+                    i32 f1 = fr.loc + fr.len < ln.loc + ln.len ? fr.loc + fr.len : ln.loc + ln.len;
+                    if (f1 > f0)
+                        {
+                        i32 fx0 = self.xIn(ln, f0, measure);
+                        i32 fx1 = self.xIn(ln, f1, measure);
+                        bool cur = fm == findState.current;
+                        g.fillRectRGB(UXGeom.make((i16)fx0, (i16)y, (i16)(fx1 - fx0), (i16)lh), (i32)255, cur ? (i32)150 : (i32)235, cur ? (i32)0 : (i32)90);
+                        }
+                    }
                 }
             // the selection behind this line's part of it
             i32 s0 = selStart > ln.loc ? selStart : ln.loc;

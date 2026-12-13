@@ -56,6 +56,13 @@ content.addSubview(hv, UXGeom.make(0, 0, 600, 400));
 hv.setHTML(body);
 ```
 
+**Finding text.** `UXHTMLView` answers [`UXFindable`](/compiler/api/uxkit/uxfindable/).
+In a web view, the app's script marks every match in the page (the page's own
+script stays off), the current one stronger and scrolled into view; clearing
+the find leaves the page's text as it was. Without a web view to script, the
+page's plain text is searched: the count and the current match, nothing
+highlighted.
+
 ## Topics
 
 [setHTML](#sethtml) · [text](#text) · [delegate](#delegate) · [UXHTMLResource](#uxhtmlresource)

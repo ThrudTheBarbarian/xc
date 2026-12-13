@@ -1717,6 +1717,10 @@ class UXWebDriver : Object<UXViewDriver>
         {
         ux_tv_set_selection(handle, node, start, len);
         }
+    void textViewSetFindMarks(i32 handle, i32 node, i32* ranges, i32 n, i32 current)
+        {
+        ux_tv_set_find_marks(handle, node, ranges, n, current);
+        }
     void textViewSetTyping(i32 handle, i32 node, i32 flags, i32 colour, i32 size)
         {
         ux_tv_set_typing(handle, node, flags, colour, size);

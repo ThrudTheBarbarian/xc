@@ -748,6 +748,10 @@ protocol UXViewDriver
     optional void textViewFocus(i32 handle, i32 node);
     // Whether the native text view has the platform's keyboard focus: 1, 0, or -1 where it cannot say.
     optional i32 textViewHasFocus(i32 handle, i32 node);
+    // A find's matches in the native text view (UXTextView.find): n byte ranges (start, length pairs)
+    // highlighted, the one at index current (-1: none) more strongly.  n 0 takes the highlights away.
+    // They are shown, not part of the text: never in its runs, its undo or what is read back.
+    optional void textViewSetFindMarks(i32 handle, i32 node, i32 * ranges, i32 n, i32 current);
     // Whether the user may edit the native text view (it still selects and copies when not), and the
     // height its laid-out text takes at a width (the view's own: the toolkit may not have pushed it to
     // the platform yet), insets included (UXTextView.setEditable, contentHeight).

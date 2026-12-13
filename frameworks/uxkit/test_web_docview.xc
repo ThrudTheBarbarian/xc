@@ -13,6 +13,11 @@
 #import "docview_compose_body.xc"
 #import "docview_selection_body.xc"
 // the compose checks' probe: the editor's own border or scroller, as the page computes its style
+// a find's mark in the page's editor (a host import is wrapped: on wasm32 a callback cannot hold one)
+i32 webFindMark(i32 handle, i32 node, i32 at)
+    {
+    return ux_tv_test_find_mark(handle, node, at);
+    }
 i32 webFramed(i32 handle, i32 node)
     {
     return ux_tv_test_framed(handle, node);
@@ -331,6 +336,10 @@ class Doc : UXDocView
             ck(self.doc().count() == (u32)1 && self.doc().blockAt((u32)0).text.text().equals(String.withCString((u8*)"X")),
                "Select All, then typing (a real key): the whole document replaced by what is typed");
             step = (i32)23;
+            if (ux_tv_available() != (i32)0)
+                {
+                gComposeFindMark = &webFindMark; // the page's editors mark a find's matches
+                }
             gFails = gFails + composeChecks(gTheApp, &webFramed, true);
             Stdio.printf(gFails == (i32)0 ? "PASS: the caret across a document's blocks (web)\n" : "FAIL: %d check(s)\n", gFails);
             gTheApp.stop();

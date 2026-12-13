@@ -560,6 +560,12 @@
       m[ps >>> 2] = w[0]; m[pl >>> 2] = w[1];
     },
     ux_tv_set_selection: (win, node, start, len) => tvAsk({ op: 'setsel', id: win * 4096 + node, start, len }),
+    ux_tv_set_find_marks: (win, node, p, n, current) => {
+      const m = I32(), ranges = [];
+      for (let i = 0; i < n * 2; i++) ranges.push(m[(p >>> 2) + i]);
+      return tvAsk({ op: 'findmarks', id: win * 4096 + node, ranges, current });
+    },
+    ux_tv_test_find_mark: (win, node, at) => tvAsk({ op: 'testFindMark', id: win * 4096 + node, at }),
     ux_tv_set_typing: (win, node, flags, colour, size) => tvAsk({ op: 'typing', id: win * 4096 + node, flags, colour, size }),
     ux_tv_focus: (win, node) => tvAsk({ op: 'focus', id: win * 4096 + node }),
     ux_tv_has_focus: (win, node) => tvAsk({ op: 'hasFocus', id: win * 4096 + node }),

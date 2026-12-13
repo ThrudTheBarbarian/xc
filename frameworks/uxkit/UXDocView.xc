@@ -42,6 +42,8 @@
 #import "UXApplication.xc" // the window a block's keyboard focus goes to
 #import "UndoManager.xc"
 #import "UXPasteboard.xc"
+#import "UXFind.xc"
+#import "UXScrollView.xc"
 
 #define UX_DOC_GAP 8 // between blocks
 
@@ -125,9 +127,12 @@ class UXDocPartState : Object
     UXView* view;
     }
 
-class UXDocView : UXView<UXTextViewDelegate>
+class UXDocView : UXView<UXTextViewDelegate, UXFindable>
     {
     UXDoc* document;
+    UXFindState* docFind;      // a find across the blocks (UXFindable): one range per match, in order
+    Array<Number>* findBlock;  // ...the block each match is in
+    Array<Number>* findInBlock; // ...its index among that block's matches
     bool editing;
     Array<UXView>* blockViews;     // one per block, in order
     weak : UXDocViewDelegate* delegate;
@@ -153,6 +158,9 @@ class UXDocView : UXView<UXTextViewDelegate>
         {
         super.init();
         blockViews = new Array();
+        docFind = new UXFindState();
+        findBlock = new Array();
+        findInBlock = new Array();
         laidHeight = (i32)0;
         laidWidth = (i32)0;
         selectedPart = (i32)-1;
@@ -1192,6 +1200,245 @@ class UXDocView : UXView<UXTextViewDelegate>
             }
         self.selectionMoved();
         }
+    // ---- finding (UXFindable) ----------------------------------------------------------------
+    // A find runs over the blocks in order: each text block's own find (its matches highlighted in
+    // it), and each part whose kind finds (UXPartKind.partFind).  The current match is selected in its
+    // block, its block revealed if a container holds it, and the scroll view the document is in
+    // scrolled to it.
+    i32 find(u8* text, bool forward, bool matchCase)
+        {
+        self.clearFind();
+        if (document == (UXDoc*)0 || text == (u8*)0 || text[0] == (u8)0)
+            {
+            return (i32)0;
+            }
+        docFind.needle = String.withCString(text);
+        docFind.matchCase = matchCase;
+        // where the user is: the caret's text block and its selection, else the top
+        i32 fromBlock = (i32)0;
+        i32 fromByte = (i32)0;
+        i32 cb = selectedPart >= (i32)0 ? selectedPart : self.caretBlock();
+        for (u32 i = (u32)0; i < document.count() && i < blockViews.count(); i = i + (u32)1)
+            {
+            UXDocBlock* b = document.blockAt(i);
+            UXView* v = (UXView*)blockViews.get(i);
+            i32 found = (i32)0;
+            if (b.kind == (i32)UX_DOC_TEXT)
+                {
+                UXTextView* tv = (UXTextView* ?)v;
+                if (tv != (UXTextView*)0)
+                    {
+                    if ((i32)i == cb)
+                        {
+                        Range* sel = tv.selectedRange();
+                        fromBlock = (i32)i;
+                        fromByte = forward ? sel.loc : sel.loc + sel.len;
+                        }
+                    // its matches marked, nothing selected yet: the document picks the current one
+                    tv.pull();
+                    String* hay = tv.text(); // held while its bytes are read
+                    UXFindState* ts = tv.finder();
+                    ts.needle = docFind.needle;
+                    ts.matchCase = matchCase;
+                    ts.ranges = UXFindMatcher.matches(hay.cString(), (i32)hay.byteLength(), text, matchCase, ts.wholeWord);
+                    ts.current = (i32)-1;
+                    found = ts.count();
+                    for (i32 k = (i32)0; k < found; k = k + (i32)1)
+                        {
+                        docFind.ranges.add(ts.at(k));
+                        findBlock.add(Number.withI32((i32)i));
+                        findInBlock.add(Number.withI32(k));
+                        }
+                    tv.pushFindMarks();
+                    tv.setNeedsDisplay();
+                    }
+                }
+            else if (b.part != (UXDocPart*)0 && b.part.kind() != (UXPartKind*)0 && v != (UXView*)0)
+                {
+                UXPartKind* pk = b.part.kind();
+                callback pf i32(UXView* pv, u8* t, bool mc) = &pk.partFind;
+                if (pf)
+                    {
+                    if ((i32)i == cb)
+                        {
+                        fromBlock = (i32)i;
+                        fromByte = (i32)0;
+                        }
+                    found = pf(v, text, matchCase);
+                    for (i32 k = (i32)0; k < found; k = k + (i32)1)
+                        {
+                        docFind.ranges.add(Range.make(k, (i32)1));
+                        findBlock.add(Number.withI32((i32)i));
+                        findInBlock.add(Number.withI32(k));
+                        }
+                    }
+                }
+            }
+        // the first match at or after where the user is (the last before it, going backward)
+        i32 n = docFind.count();
+        docFind.current = n > (i32)0 ? (forward ? (i32)0 : n - (i32)1) : (i32)-1;
+        if (forward)
+            {
+            for (i32 m = (i32)0; m < n; m = m + (i32)1)
+                {
+                i32 bm = findBlock.get((u32)m).asI32();
+                if (bm > fromBlock || (bm == fromBlock && docFind.at(m).loc >= fromByte))
+                    {
+                    docFind.current = m;
+                    break;
+                    }
+                }
+            }
+        else
+            {
+            for (i32 m = n - (i32)1; m >= (i32)0; m = m - (i32)1)
+                {
+                i32 bm = findBlock.get((u32)m).asI32();
+                Range* r = docFind.at(m);
+                if (bm < fromBlock || (bm == fromBlock && r.loc + r.len <= fromByte))
+                    {
+                    docFind.current = m;
+                    break;
+                    }
+                }
+            }
+        self.showDocFindMatch((i32)-1);
+        return n;
+        }
+    i32 findNext(void)
+        {
+        i32 was = docFind.current;
+        i32 k = docFind.step(true);
+        self.showDocFindMatch(was);
+        return k;
+        }
+    i32 findPrevious(void)
+        {
+        i32 was = docFind.current;
+        i32 k = docFind.step(false);
+        self.showDocFindMatch(was);
+        return k;
+        }
+    i32 currentMatch(void)
+        {
+        return docFind.current + (i32)1;
+        }
+    i32 matchCount(void)
+        {
+        return docFind.count();
+        }
+    void clearFind(void)
+        {
+        for (u32 i = (u32)0; document != (UXDoc*)0 && i < document.count() && i < blockViews.count(); i = i + (u32)1)
+            {
+            UXDocBlock* b = document.blockAt(i);
+            UXView* v = (UXView*)blockViews.get(i);
+            if (b.kind == (i32)UX_DOC_TEXT)
+                {
+                UXTextView* tv = (UXTextView* ?)v;
+                if (tv != (UXTextView*)0)
+                    {
+                    if (tv.matchCount() > (i32)0)
+                        {
+                        tv.clearFind();
+                        }
+                    }
+                }
+            else if (b.part != (UXDocPart*)0 && b.part.kind() != (UXPartKind*)0 && v != (UXView*)0)
+                {
+                UXPartKind* pk = b.part.kind();
+                callback pc void(UXView* pv) = &pk.partFindClear;
+                if (pc)
+                    {
+                    pc(v);
+                    }
+                }
+            }
+        docFind.clear();
+        findBlock = new Array();
+        findInBlock = new Array();
+        }
+    // The block of the current match (-1: none), for a test or an app's own reveal.
+    i32 findMatchBlock(void)
+        {
+        return docFind.current >= (i32)0 ? findBlock.get((u32)docFind.current).asI32() : (i32)-1;
+        }
+    // The current match shown: made current in its block (the one before it, `was`, no longer is),
+    // its block revealed and scrolled to.
+    void showDocFindMatch(i32 was)
+        {
+        if (was >= (i32)0 && was < docFind.count() && was != docFind.current)
+            {
+            i32 wb = findBlock.get((u32)was).asI32();
+            UXTextView* wtv = (UXTextView* ?)self.viewOfBlock((u32)wb);
+            if (wtv != (UXTextView*)0)
+                {
+                wtv.finder().current = (i32)-1;
+                wtv.pushFindMarks();
+                wtv.setNeedsDisplay();
+                }
+            }
+        if (docFind.current < (i32)0)
+            {
+            return;
+            }
+        i32 blk = findBlock.get((u32)docFind.current).asI32();
+        i32 kin = findInBlock.get((u32)docFind.current).asI32();
+        self.revealBlock(blk);
+        UXView* v = self.viewOfBlock((u32)blk);
+        if (v == (UXView*)0)
+            {
+            return;
+            }
+        i32 yIn = (i32)0;
+        UXTextView* tv = (UXTextView* ?)v;
+        if (tv != (UXTextView*)0)
+            {
+            tv.finder().current = kin;
+            tv.showFindMatch();
+            focusText = (u32)blk;
+            Range* r = tv.finder().currentRange();
+            i32 len = tv.length();
+            yIn = r != (Range*)0 && len > (i32)0 ? (i32)((i64)v.frame().h * (i64)r.loc / (i64)len) : (i32)0;
+            }
+        else
+            {
+            UXPartKind* pk = document.blockAt((u32)blk).part.kind();
+            callback ps void(UXView* pv, i32 index) = &pk.partFindShow;
+            if (ps)
+                {
+                ps(v, kin);
+                }
+            }
+        self.scrollToShow(v, yIn);
+        }
+    // The scroll view this document is in (if any) scrolled so that y points into view v is showing.
+    void scrollToShow(UXView* v, i32 y)
+        {
+        UXView* a = self.superview;
+        UXScrollView* sv = (UXScrollView*)0;
+        while (a != (UXView*)0)
+            {
+            sv = (UXScrollView* ?)a;
+            if (sv != (UXScrollView*)0)
+                {
+                break;
+                }
+            a = a.superview;
+            }
+        if (sv == (UXScrollView*)0 || sv.doc == (UXView*)0)
+            {
+            return;
+            }
+        i32 at = (i32)v.absoluteFrame().y + y - (i32)sv.doc.absoluteFrame().y;
+        i32 vh = sv.clip != (UXView*)0 ? (i32)sv.clip.frame().h : (i32)sv.frame().h;
+        i32 off = sv.scrollOffset;
+        if (at < off + (i32)8 || at + (i32)24 > off + vh)
+            {
+            sv.scrollTo(at - vh / (i32)3);
+            }
+        }
+
     // A part a container holds shown by its container (UXPartKind.partRevealChild): the keyboard or the
     // ring is going to it.  Nothing for a block in the flow.
     void revealBlock(i32 j)

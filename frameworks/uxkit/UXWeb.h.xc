@@ -69,6 +69,8 @@ extern void ux_tv_size(i32 win, i32 node, i32* nbytes, i32* nruns);
 extern i32 ux_tv_read(i32 win, i32 node, u8* buf, i32 cap, i32* runs, i32 maxRuns);
 extern void ux_tv_selection(i32 win, i32 node, i32* start, i32* len);
 extern i32 ux_tv_set_selection(i32 win, i32 node, i32 start, i32 len);
+extern i32 ux_tv_set_find_marks(i32 win, i32 node, i32* ranges, i32 n, i32 current);
+extern i32 ux_tv_test_find_mark(i32 win, i32 node, i32 at);
 extern i32 ux_tv_set_typing(i32 win, i32 node, i32 flags, i32 colour, i32 size);
 extern i32 ux_tv_focus(i32 win, i32 node);
 extern i32 ux_tv_has_focus(i32 win, i32 node); // 1 when the editor is the page's active element

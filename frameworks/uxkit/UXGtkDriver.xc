@@ -185,6 +185,8 @@ void ux_gtk_textview_size(i32 handle, i32 node, i32* nbytes, i32* nruns);
 i32 ux_gtk_textview_read(i32 handle, i32 node, u8* buf, i32 cap, i32* runs, i32 maxRuns);
 void ux_gtk_textview_selection(i32 handle, i32 node, i32* start, i32* len);
 void ux_gtk_textview_set_selection(i32 handle, i32 node, i32 start, i32 len);
+void ux_gtk_textview_set_find_marks(i32 handle, i32 node, i32* ranges, i32 n, i32 current);
+i32 ux_gtk_test_textview_mark_at(i32 handle, i32 node, i32 at);
 void ux_gtk_textview_set_typing(i32 handle, i32 node, i32 flags, i32 colour, i32 size);
 void ux_gtk_text_font_name(i32 index, u8* name);
 i32 ux_gtk_text_font_families(u8* buf, i32 cap);
@@ -1815,6 +1817,10 @@ class UXGtkDriver : Object<UXViewDriver>
     void textViewSelection(i32 handle, i32 node, i32* start, i32* len)
         {
         ux_gtk_textview_selection(handle, node, start, len);
+        }
+    void textViewSetFindMarks(i32 handle, i32 node, i32* ranges, i32 n, i32 current)
+        {
+        ux_gtk_textview_set_find_marks(handle, node, ranges, n, current);
         }
     void textViewSetSelection(i32 handle, i32 node, i32 start, i32 len)
         {

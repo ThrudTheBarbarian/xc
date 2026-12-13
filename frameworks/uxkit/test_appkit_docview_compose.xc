@@ -24,6 +24,17 @@ void ck(bool ok, u8* what)
         gFails = gFails + (i32)1;
         }
     }
+// a find's mark at byte `at` in a native text view: the layout manager's temporary background (orange
+// for the current match, yellow for the others), as the compose body's find checks read it
+i32 akFindMark(i32 handle, i32 node, i32 at)
+    {
+    i32 c = ux_ak_test_textview_mark_at(handle, node, at);
+    if (c < (i32)0)
+        {
+        return (i32)0;
+        }
+    return ((c >> (i32)8) & (i32)255) < (i32)200 ? (i32)2 : (i32)1;
+    }
 i32 akFramed(i32 handle, i32 node)
     {
     return ux_ak_test_textview_framed(handle, node);
@@ -131,6 +142,7 @@ class Del : Object<UXApplicationDelegate>
     i32 applicationDidStart(UXApplication* a)
         {
         gApp = a;
+        gComposeFindMark = &akFindMark;
         gFails = gFails + composeChecks(a, &akFramed, true);
         Stdio.printf("-- compose: a live resize\n");
         UXView* content = new UXView();

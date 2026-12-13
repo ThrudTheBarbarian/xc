@@ -181,6 +181,34 @@ void main(void)
     Stdio.printf("  (snapshot: %d dark pixels where the new page's later lines are)\n", ink);
     ck(ink > (i32)20, "native: a window snapshot shows the web view's page, a page still loading included");
 
+    // finding text (UXFindable): marks in the page, the current one stronger and scrolled to, all gone after
+    Stdio.printf("-- finding text in the page\n");
+    String* fp = String.withCString((u8*)"<p>A needle near the top.</p>");
+    for (i32 k = (i32)0; k < (i32)60; k = k + (i32)1)
+        {
+        fp.append(String.withCString((u8*)"<p>filler line</p>"));
+        }
+    fp.append(String.withCString((u8*)"<p>NEEDLE and <b>needle</b> far down.</p>"));
+    hv.setHTML(fp.cString());
+    String* before = hv.evaluate((u8*)"document.body.innerText");
+    UXFindable* hf = (UXFindable*)hv;
+    ck(hf.find((u8*)"needle", true, false) == (i32)3 && hf.currentMatch() == (i32)1, "find: 3 matches in any case, the first current");
+    String* marks = hv.evaluate((u8*)"String(document.querySelectorAll('mark[data-uxf]').length)");
+    ck(marks != (String*)0 && marks.equals(String.withCString((u8*)"3")), "...each marked in the page");
+    String* cur = hv.evaluate((u8*)"(function(){var m=document.querySelectorAll('mark[data-uxf]');return m[0].style.backgroundColor+'|'+m[1].style.backgroundColor;})()");
+    ck(cur != (String*)0 && cur.hasPrefix(String.withCString((u8*)"rgb(255, 150, 0)|")) && !cur.hasSuffix(String.withCString((u8*)"rgb(255, 150, 0)")),
+       "...the current one stronger");
+    hf.findNext();
+    String* sy = hv.evaluate((u8*)"String(Math.round(window.scrollY))");
+    ck(hf.currentMatch() == (i32)2 && sy != (String*)0 && !sy.equals(String.withCString((u8*)"0")), "next: the second, scrolled to (far down)");
+    ck(hf.matchCount() == (i32)3 && hf.findNext() == (i32)3 && hf.findNext() == (i32)1, "next twice: the third, then round to the first");
+    ck(hf.find((u8*)"needle", true, true) == (i32)2, "match case: 2");
+    hf.clearFind();
+    String* after = hv.evaluate((u8*)"document.body.innerText");
+    String* left = hv.evaluate((u8*)"String(document.querySelectorAll('mark[data-uxf]').length)");
+    ck(left != (String*)0 && left.equals(String.withCString((u8*)"0")) && after != (String*)0 && before != (String*)0 && after.equals(before),
+       "clearFind: no marks left, the page's text as it was");
+
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: UXHTMLView on AppKit\n");

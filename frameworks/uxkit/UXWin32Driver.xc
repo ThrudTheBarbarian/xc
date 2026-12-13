@@ -9629,6 +9629,7 @@ class UXWin32Driver : Object<UXViewDriver>
             if (kf != (W32Field*)0 && kf.field != (pointer)0 && ((UXTextField*)kf.field).wantsKeys())
                 {
                 u32 vk2 = (u32)msg.wParam;
+                gUXModifiers = w32Mods(); // the owner may read them (Shift with a key, say)
                 i32 fk = vk2 == (u32)$26 ? (i32)1 : vk2 == (u32)$28 ? (i32)2 : vk2 == (u32)$1B ? (i32)3 : (i32)0;
                 if (vk2 == (u32)$09)
                     {
@@ -9676,6 +9677,7 @@ class UXWin32Driver : Object<UXViewDriver>
             W32Field* wf = (W32Field*)GetWindowLongPtrA(msg.hwnd, (i32)GWLP_USERDATA);
             if (wf != (W32Field*)0 && wf.field != (pointer)0)
                 {
+                gUXModifiers = w32Mods(); // the owner may read them: Shift-Return (a find bar's previous match)
                 ((UXTextField*)wf.field).fieldReturnPressed();
                 if (gApp != (UXApplication*)0)
                     {

@@ -1069,9 +1069,29 @@
   if (tvHl) {
     CSS.highlights.set('ux-tv-sel', tvHl);
     const st = document.createElement('style');
-    st.textContent = '::highlight(ux-tv-sel) { background-color: #b4d5fe; color: inherit; }';
+    st.textContent = '::highlight(ux-tv-find) { background-color: #ffeb5a; color: inherit; }\n' +
+      '::highlight(ux-tv-findcur) { background-color: #ff9600; color: inherit; }\n' +
+      '::highlight(ux-tv-sel) { background-color: #b4d5fe; color: inherit; }';
     document.head.appendChild(st);
   }
+  // A find's matches (UXTextView.find), painted with two more highlights: never in the document.
+  const tvFindHl = tvHl ? new Highlight() : null, tvFindCurHl = tvHl ? new Highlight() : null;
+  if (tvHl) { CSS.highlights.set('ux-tv-find', tvFindHl); CSS.highlights.set('ux-tv-findcur', tvFindCurHl); }
+  const tvSetFind = (t, ranges, current) => {
+    if (!tvFindHl) return;
+    for (const r of (t.find || [])) { tvFindHl.delete(r); tvFindCurHl.delete(r); }
+    t.find = []; t.findCur = -1;
+    const text = tvText(tvWalk(t.el));
+    for (let i = 0; i < ranges.length; i += 2) {
+      const a = u16of(text, ranges[i]), b = u16of(text, ranges[i] + ranges[i + 1]);
+      const r = document.createRange();
+      const [n0, o0] = tvPosOf(t.el, a), [n1, o1] = tvPosOf(t.el, b);
+      r.setStart(n0, o0); r.setEnd(n1, o1);
+      t.find.push(r);
+      (i / 2 === current ? tvFindCurHl : tvFindHl).add(r);
+    }
+    t.findCur = current;
+  };
   const tvPaint = (t, r) => {
     if (!tvHl) return;
     if (t.hl) { tvHl.delete(t.hl); t.hl = null; }
@@ -1221,6 +1241,17 @@
     }
     if (q.op === 'sel') { const s = tvSel(t); const w = new Int32Array(q.sab); w[0] = s[0]; w[1] = s[1]; return 1; }
     if (q.op === 'setsel') { tvSetSel(t, q.start, q.len); return 1; }
+    if (q.op === 'findmarks') { try { tvSetFind(t, q.ranges || [], q.current); return 1; } catch (e) { console.log('uxfind: ' + e); return -2; } }
+    // For a test: a find's mark at byte q.at -- 2 the current match, 1 another, 0 none
+    if (q.op === 'testFindMark') {
+      try {
+        const text = tvText(tvWalk(t.el)), u = u16of(text, q.at);
+        const [n, o] = tvPosOf(t.el, u);
+        const hit = (r) => r.comparePoint(n, o) === 0 && !(r.endContainer === n && r.endOffset === o);
+        for (let i = 0; i < (t.find || []).length; i++) if (hit(t.find[i])) return i === t.findCur ? 2 : 1;
+        return 0;
+      } catch (e) { console.log('uxfind: ' + e); return -2; }
+    }
     if (q.op === 'typing') { t.typing = { f: q.flags, c: q.colour, z: q.size }; return 1; }
     if (q.op === 'focus') { t.el.focus(); tvPaint(t, null); tvSetSel(t, t.lastSel[0], t.lastSel[1]); return 1; }
     if (q.op === 'hasFocus') return document.activeElement === t.el ? 1 : 0;

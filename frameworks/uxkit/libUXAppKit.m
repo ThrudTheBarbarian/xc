@@ -8794,6 +8794,44 @@ void ux_ak_textview_selection(int handle, int node, int* start, int* len)
     start[0] = b0;
     len[0] = b1 - b0;
     }
+// A find's matches (UXTextView.find), shown as temporary attributes on the layout manager: drawn
+// behind the text but never part of its storage, its undo or what is read back.  n 0 clears them.
+void ux_ak_textview_set_find_marks(int handle, int node, int* ranges, int n, int current)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv)
+        return;
+    NSLayoutManager* lm = [tv layoutManager];
+    NSString* s = [[tv textStorage] string];
+    NSRange all = NSMakeRange(0, [s length]);
+    [lm removeTemporaryAttribute:NSBackgroundColorAttributeName forCharacterRange:all];
+    for (int i = 0; i < n; i++)
+        {
+        NSUInteger a = ak_u16_of(s, ranges[i * 2]), b = ak_u16_of(s, ranges[i * 2] + ranges[i * 2 + 1]);
+        if (b > a && b <= [s length])
+            {
+            NSColor* c = i == current ? [NSColor colorWithSRGBRed:1.0 green:0.59 blue:0.0 alpha:1.0]
+                                      : [NSColor colorWithSRGBRed:1.0 green:0.92 blue:0.35 alpha:1.0];
+            [lm addTemporaryAttribute:NSBackgroundColorAttributeName value:c forCharacterRange:NSMakeRange(a, b - a)];
+            }
+        }
+    }
+// The temporary background colour at byte offset at (a test reads a find's marks back): 0xRRGGBB, -1 none.
+int ux_ak_test_textview_mark_at(int handle, int node, int at)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv)
+        return -1;
+    NSString* s = [[tv textStorage] string];
+    NSUInteger a = ak_u16_of(s, at);
+    if (a >= [s length])
+        return -1;
+    NSColor* c = [[tv layoutManager] temporaryAttribute:NSBackgroundColorAttributeName atCharacterIndex:a effectiveRange:NULL];
+    if (!c)
+        return -1;
+    NSColor* r = [c colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+    return ((int)lround([r redComponent] * 255) << 16) | ((int)lround([r greenComponent] * 255) << 8) | (int)lround([r blueComponent] * 255);
+    }
 void ux_ak_textview_set_selection(int handle, int node, int start, int len)
     {
     NSTextView* tv = ak_tv(handle, node);

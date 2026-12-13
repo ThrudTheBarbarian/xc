@@ -209,6 +209,13 @@ protocol UXPartKind
     // The child at index (in partChildren's order) shown: the keyboard or the ring went to it (a tab
     // chosen).  Without it, the container shows its children as it likes.
     optional void partRevealChild(UXView* container, i32 index);
+    // Finding text inside a part (UXDocView.find, Edit > Find): every match of text in the part's view
+    // highlighted, and how many there are; partFindShow makes match index (0-based) current, shown
+    // and scrolled to inside the part; partFindClear takes the highlights away.  A part without them is
+    // passed over by a find.
+    optional i32 partFind(UXView* v, u8* text, bool matchCase);
+    optional void partFindShow(UXView* v, i32 index);
+    optional void partFindClear(UXView* v);
     // The source holding these children (content ids, in order) instead: a part moved in or out
     // (UXDocView.movePartIntoContainer).  Without it, the container's children are not edited.
     optional Data* partSourceWithChildren(Data* source, Array<String>* cids);

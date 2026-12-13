@@ -90,6 +90,60 @@ class ComposeGreenKind : Object<UXPartKind>
         }
     }
 
+// a part that finds: "needle" twice in any case, once with matchCase (UXPartKind.partFind)
+class ComposeFindView : UXView
+    {
+    i32 shown;
+    bool cleared;
+    void drawRect(UXGraphics* g, UXRect d)
+        {
+        g.fillRectRGB(self.bounds(), (i32)200, (i32)200, (i32)240);
+        }
+    }
+class ComposeFindKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.test.findable";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Findable";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        ComposeFindView* v = new ComposeFindView();
+        v.shown = (i32)-1;
+        return v;
+        }
+    i32 partHeight(Data* source, i32 width)
+        {
+        return (i32)60;
+        }
+    i32 partFind(UXView* v, u8* text, bool matchCase)
+        {
+        ((ComposeFindView*)v).cleared = false;
+        String* t = String.withCString(text);
+        if (t.equals(String.withCString((u8*)"needle")))
+            {
+            return matchCase ? (i32)1 : (i32)2;
+            }
+        return !matchCase && t.lowercased().equals(String.withCString((u8*)"needle")) ? (i32)2 : (i32)0;
+        }
+    void partFindShow(UXView* v, i32 index)
+        {
+        ((ComposeFindView*)v).shown = index;
+        }
+    void partFindClear(UXView* v)
+        {
+        ((ComposeFindView*)v).cleared = true;
+        ((ComposeFindView*)v).shown = (i32)-1;
+        }
+    }
+// A backend's reading of a find's mark in a native text view at byte `at`: 2 the current match, 1
+// another, 0 none; the backend's docview test sets it where its driver marks matches natively.
+callback gComposeFindMark i32(i32 handle, i32 node, i32 at);
+
 // the ring's blue (10,132,255), allowing for a backend's blending
 bool composeRingBlue(u32 p)
     {
@@ -131,6 +185,119 @@ void composeBlocks(UXWindow* win, UXDocView* dv, callback framed i32(i32 handle,
 
 // The checks; the number that failed.  framed is the backend's probe of a native text view (1 with a
 // border or a scroller, 0 with neither), or nil where the text views are drawn.
+// Finding text across a document (UXDocView as a UXFindable): text blocks in order, then a part whose
+// kind finds; the current match selected in its block (read back from the native view) and scrolled
+// to; the other matches marked where the backend marks them.
+void composeFindChecks(UXApplication* app)
+    {
+    Stdio.printf("-- finding text in a document (UXFindable)\n");
+    UXParts.add((UXPartKind*)new ComposeFindKind());
+    UXView* content = new UXView();
+    UXWindow* win = new UXWindow();
+    win.open((u8*)"Find", UXGeom.make((i16)0, (i16)0, (i16)380, (i16)420), content);
+    app.addWindow(win);
+    UXScrollView* sv = new UXScrollView();
+    content.addSubview(sv, UXGeom.make((i16)10, (i16)10, (i16)360, (i16)200));
+    UXDocView* dv = new UXDocView();
+    sv.document().addSubview(dv, UXGeom.make((i16)0, (i16)0, (i16)340, (i16)100));
+    String* html = String.withCString((u8*)"<p>needle at the top</p>");
+    for (i32 k = (i32)0; k < (i32)24; k = k + (i32)1)
+        {
+        html.append(String.withCString((u8*)"<p>Filler words that do not match, a paragraph to push the rest down.</p>"));
+        }
+    html.append(String.withCString((u8*)"<p>a NEEDLE and a needle far down</p>"));
+    dv.setDoc(UXDoc.fromHTML(html.cString(), (UXHTMLViewDelegate*)0), true);
+    win.tree.finalise();
+    win.displayAll();
+    UXTextView* far = (UXTextView* ?)dv.viewOfBlock(dv.doc().count() - (u32)1);
+    if (far != (UXTextView*)0)
+        {
+        far.focusAt(true); // the caret at the end, where the part goes in
+        }
+    dv.insertPartAtCaret((u8*)"application/vnd.test.findable");
+    dv.relayout();
+    sv.setDocumentHeight((i32)dv.frame().h);
+    win.displayAll();
+    i32 partBlock = (i32)-1;
+    i32 farBlock = (i32)-1;
+    for (u32 i = (u32)0; i < dv.doc().count(); i = i + (u32)1)
+        {
+        if ((ComposeFindView* ?)dv.viewOfBlock(i) != (ComposeFindView*)0)
+            {
+            partBlock = (i32)i;
+            }
+        UXTextView* t = (UXTextView* ?)dv.viewOfBlock(i);
+        if (t != (UXTextView*)0 && t.text().contains(String.withCString((u8*)"far down")))
+            {
+            farBlock = (i32)i;
+            }
+        }
+    UXTextView* top = (UXTextView* ?)dv.viewOfBlock((u32)0);
+    UXTextView* low = farBlock >= (i32)0 ? (UXTextView* ?)dv.viewOfBlock((u32)farBlock) : (UXTextView*)0;
+    UXFindable* f = (UXFindable*)dv;
+    // where the far "NEEDLE" is in its block (paragraphs in a row are one text block)
+    i32 farAt = (i32)-1;
+    if (low != (UXTextView*)0)
+        {
+        String* lt = low.text();
+        u8* lb = lt.cString();
+        for (i32 i = (i32)0; lb[i] != (u8)0; i = i + (i32)1)
+            {
+            if (lb[i] == (u8)'N' && lb[i + (i32)1] == (u8)'E' && lb[i + (i32)2] == (u8)'E' && lb[i + (i32)3] == (u8)'D')
+                {
+                farAt = i;
+                break;
+                }
+            }
+        }
+    if (top != (UXTextView*)0)
+        {
+        top.setSelectedRange(Range.make((i32)0, (i32)0));
+        }
+    sv.scrollTo((i32)0);
+    i32 n = f.find((u8*)"needle", true, false);
+    composeCk(n == (i32)5 && partBlock >= (i32)0 && low != (UXTextView*)0, "5 matches in any case: 1 at the top, 2 far down, 2 in the part");
+    composeCk(f.currentMatch() == (i32)1 && dv.findMatchBlock() == (i32)0, "...the first current, in the first block");
+    if (top == (UXTextView*)0 || low == (UXTextView*)0 || farAt < (i32)0)
+        {
+        win.close();
+        return;
+        }
+    Range* r0 = top.selectedRange();
+    composeCk(r0.loc == (i32)0 && r0.len == (i32)6, "...selected in its text view (read back from the view)");
+    if (gComposeFindMark)
+        {
+        composeCk(gComposeFindMark(top.nativeWin, top.nativeNode, (i32)0) == (i32)2, "...marked as the current match natively");
+        composeCk(gComposeFindMark(low.nativeWin, low.nativeNode, farAt) == (i32)1 && gComposeFindMark(low.nativeWin, low.nativeNode, farAt - (i32)3) == (i32)0,
+                  "...the far matches marked too, the words between them not");
+        }
+    composeCk(f.findNext() == (i32)2 && dv.findMatchBlock() == farBlock, "next: the second, far down");
+    Range* r1 = low.selectedRange();
+    composeCk(r1.loc == farAt && r1.len == (i32)6, "...selected there (the NEEDLE)");
+    composeCk(sv.scrollOffset > (i32)0, "...and the scroll view scrolled down to it");
+    if (gComposeFindMark)
+        {
+        composeCk(gComposeFindMark(top.nativeWin, top.nativeNode, (i32)0) == (i32)1 && gComposeFindMark(low.nativeWin, low.nativeNode, farAt) == (i32)2,
+                  "...the first no longer current, the second is");
+        }
+    f.findNext();
+    composeCk(f.findNext() == (i32)4 && dv.findMatchBlock() == partBlock, "next twice: the part's first match");
+    ComposeFindView* pv = (ComposeFindView*)dv.viewOfBlock((u32)partBlock);
+    composeCk(pv.shown == (i32)0, "...the part told to show its match 0");
+    composeCk(f.findNext() == (i32)5 && pv.shown == (i32)1 && f.findNext() == (i32)1 && dv.findMatchBlock() == (i32)0, "...its second, then round to the first");
+    composeCk(f.findPrevious() == (i32)5, "previous from the first: the last");
+    composeCk(f.find((u8*)"needle", true, true) == (i32)3, "match case: 3 (the top, the far lowercase one, the part's one)");
+    f.clearFind();
+    composeCk(f.matchCount() == (i32)0 && f.currentMatch() == (i32)0 && pv.cleared && top.matchCount() == (i32)0 && low.matchCount() == (i32)0,
+              "clearFind: none, in every block and the part");
+    if (gComposeFindMark)
+        {
+        composeCk(gComposeFindMark(top.nativeWin, top.nativeNode, (i32)0) == (i32)0, "...the native marks gone");
+        }
+    composeCk(f.find((u8*)"zebra", true, false) == (i32)0, "no match: 0");
+    win.close();
+    }
+
 i32 composeChecks(UXApplication* app, callback framed i32(i32 handle, i32 node), bool snapshots)
     {
     gComposeFails = (i32)0;
@@ -340,5 +507,6 @@ i32 composeChecks(UXApplication* app, callback framed i32(i32 handle, i32 node),
         }
     win2.close();
     gComposeFails = gComposeFails + containerChecks(app); // container parts, on every backend
+    composeFindChecks(app);
     return gComposeFails;
     }

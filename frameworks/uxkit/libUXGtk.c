@@ -6187,6 +6187,59 @@ void ux_gtk_textview_selection(int handle, int node, int* start, int* len)
     if (tv)
         tv_selection_now(gtk_text_view_get_buffer(tv), start, len);
     }
+// A find's matches (UXTextView.find) as two tags, uxfind and uxfindcur: no "ux-" prefix, so the run
+// reader (tv_style_at) never takes them for a style, and GTK's undo records text, not tags.
+static GtkTextTag* tv_find_tag(GtkTextBuffer* b, const char* name, const char* colour)
+    {
+    GtkTextTag* t = gtk_text_tag_table_lookup(gtk_text_buffer_get_tag_table(b), name);
+    if (!t)
+        t = gtk_text_buffer_create_tag(b, name, "background", colour, NULL);
+    return t;
+    }
+void ux_gtk_textview_set_find_marks(int handle, int node, int* ranges, int n, int current)
+    {
+    GtkTextView* tv = tv_at(handle, node);
+    if (!tv)
+        return;
+    GtkTextBuffer* b = gtk_text_view_get_buffer(tv);
+    GtkTextTag* all = tv_find_tag(b, "uxfind", "#ffeb5a");
+    GtkTextTag* cur = tv_find_tag(b, "uxfindcur", "#ff9600");
+    GtkTextIter s0, e0;
+    gtk_text_buffer_get_bounds(b, &s0, &e0);
+    gTvQuiet++;
+    gtk_text_buffer_remove_tag(b, all, &s0, &e0);
+    gtk_text_buffer_remove_tag(b, cur, &s0, &e0);
+    char* t = tv_all(b);
+    for (int i = 0; i < n; i++)
+        {
+        GtkTextIter a, z;
+        gtk_text_buffer_get_iter_at_offset(b, &a, tv_char_of(t, ranges[i * 2]));
+        gtk_text_buffer_get_iter_at_offset(b, &z, tv_char_of(t, ranges[i * 2] + ranges[i * 2 + 1]));
+        gtk_text_buffer_apply_tag(b, i == current ? cur : all, &a, &z);
+        }
+    g_free(t);
+    gTvQuiet--;
+    }
+// A find's mark at byte offset at, for a test: 2 the current match, 1 another, 0 none.
+int ux_gtk_test_textview_mark_at(int handle, int node, int at)
+    {
+    GtkTextView* tv = tv_at(handle, node);
+    if (!tv)
+        return 0;
+    GtkTextBuffer* b = gtk_text_view_get_buffer(tv);
+    char* t = tv_all(b);
+    GtkTextIter it;
+    gtk_text_buffer_get_iter_at_offset(b, &it, tv_char_of(t, at));
+    g_free(t);
+    GtkTextTagTable* tt = gtk_text_buffer_get_tag_table(b);
+    GtkTextTag* cur = gtk_text_tag_table_lookup(tt, "uxfindcur");
+    GtkTextTag* all = gtk_text_tag_table_lookup(tt, "uxfind");
+    if (cur && gtk_text_iter_has_tag(&it, cur))
+        return 2;
+    if (all && gtk_text_iter_has_tag(&it, all))
+        return 1;
+    return 0;
+    }
 void ux_gtk_textview_set_selection(int handle, int node, int start, int len)
     {
     GtkTextView* tv = tv_at(handle, node);

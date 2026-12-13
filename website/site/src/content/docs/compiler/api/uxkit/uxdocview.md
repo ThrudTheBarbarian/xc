@@ -122,6 +122,12 @@ container. Parts move into and out of a container with
 [`movePartIntoContainer`](#movepartintocontainer) and
 [`movePartOutOfContainer`](#movepartoutofcontainer), one undo step each.
 
+**Finding text.** `UXDocView` answers [`UXFindable`](/compiler/api/uxkit/uxfindable/)
+across its blocks in order: each text block, and each part whose kind answers
+`partFind`. The current match is selected in its block, a container holding it
+is asked to reveal it, and the scroll view the document is in is scrolled to
+it. `findMatchBlock()` is the block the current match is in (-1: none).
+
 ## Topics
 
 [setDoc](#setdoc) · [doc](#doc) · [viewOfBlock](#viewofblock) · [contentHeight](#contentheight) · [relayout](#relayout) · [insertPartAtCaret](#insertpartatcaret) · [insertPartAtCaretWithSource](#insertpartatcaretwithsource) · [removeBlock](#removeblock) · [moveBlock](#moveblock) · [movePartIntoContainer](#movepartintocontainer) · [movePartOutOfContainer](#movepartoutofcontainer) · [caretBlock](#caretblock) · [selectPart](#selectpart) · [selectAll](#selectall) · [isSpanning](#isspanning) · [undo](#undo) · [redo](#redo) · [canUndo](#canundo) · [canRedo](#canredo) · [partWantsHeight](#partwantsheight) · [partDidChange](#partdidchange) · [delegate](#delegate)

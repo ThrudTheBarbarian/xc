@@ -19,6 +19,7 @@
 #import "Data.xc"
 #import "Array.xc"
 #import "String.xc"
+#import "UXFind.xc"
 
 #define UX_HTML_PAD 6   // the drawn view's inset
 #define UX_HTML_SIZE 13 // the drawn view's text size
@@ -63,8 +64,9 @@ protocol UXHTMLViewDelegate
     optional void htmlViewLinkActivated(UXHTMLView * v, u8 * url);
     }
 
-class UXHTMLView : UXView
+class UXHTMLView : UXView<UXFindable>
     {
+    UXFindState* htmlFind; // a find (UXFindable): its count and current match; the marks live in the page
     weak : UXHTMLViewDelegate* delegate;
     Data* document; // the page as loaded: the policy, then the app's HTML (NUL-terminated)
     Data* plain;    // the page's text, for a backend with no web view (NUL-terminated)
@@ -189,6 +191,110 @@ class UXHTMLView : UXView
             }
         delete out;
         return r;
+        }
+
+    // ---- finding (UXFindable) ----------------------------------------------------------------
+    // In a web view the page's text is searched and every match marked in place (a <mark>, the current
+    // one stronger and scrolled to) by the app's script through the web view (evaluate), the page's own
+    // script still off.  Without a web view the page's plain text is searched: the count and the
+    // current match, nothing highlighted.  Without matchCase, letters match in either case.
+    UXFindState* htmlFinder(void)
+        {
+        if (htmlFind == (UXFindState*)0)
+            {
+            htmlFind = new UXFindState();
+            }
+        return htmlFind;
+        }
+    // text as a JavaScript string literal
+    static String* jsQuote(u8* text)
+        {
+        String* out = String.withCString((u8*)"\"");
+        for (i32 i = (i32)0; text[i] != (u8)0; i = i + (i32)1)
+            {
+            u8 c = text[i];
+            if (c == (u8)'"' || c == (u8)'\\')
+                {
+                out.append(String.withCString(c == (u8)'"' ? (u8*)"\\\"" : (u8*)"\\\\"));
+                }
+            else if (c < (u8)32)
+                {
+                out.append(String.withFormat("\\u%04x", (i32)c));
+                }
+            else
+                {
+                out.append(String.withBytes(&text[i], (u32)1));
+                }
+            }
+        out.append(String.withCString((u8*)"\""));
+        return out;
+        }
+    i32 find(u8* text, bool forward, bool matchCase)
+        {
+        UXFindState* st = self.htmlFinder();
+        st.clear();
+        if (text == (u8*)0 || text[0] == (u8)0)
+            {
+            self.clearFind();
+            return (i32)0;
+            }
+        st.needle = String.withCString(text);
+        st.matchCase = matchCase;
+        String* got = self.evaluate(String.withFormat("%s(%s,%s)", (u8*)"(function(q,cs){var d=document,W=window;var ms=d.querySelectorAll('mark[data-uxf]');for(var i=0;i<ms.length;i++){var m=ms[i],p=m.parentNode;p.replaceChild(d.createTextNode(m.textContent),m);p.normalize();}W.__uxfM=[];if(!q||!d.body)return '0';var w=d.createTreeWalker(d.body,4,null),nodes=[],n;while((n=w.nextNode())){var t=n.parentNode?n.parentNode.nodeName:'';if(t!=='SCRIPT'&&t!=='STYLE')nodes.push(n);}var qq=cs?q:q.toLowerCase();nodes.forEach(function(tn){var s=tn.nodeValue,ss=cs?s:s.toLowerCase(),i=0,k,parts=[];while((k=ss.indexOf(qq,i))>=0){parts.push(k);i=k+q.length;}if(!parts.length)return;var f=d.createDocumentFragment(),last=0;parts.forEach(function(a){f.appendChild(d.createTextNode(s.slice(last,a)));var m=d.createElement('mark');m.setAttribute('data-uxf','');m.textContent=s.slice(a,a+q.length);f.appendChild(m);W.__uxfM.push(m);last=a+q.length;});f.appendChild(d.createTextNode(s.slice(last)));tn.parentNode.replaceChild(f,tn);});return String(W.__uxfM.length);})", UXHTMLView.jsQuote(text).cString(),
+                                                      matchCase ? (u8*)"true" : (u8*)"false").cString());
+        i32 n = (i32)0;
+        if (got != (String*)0)
+            {
+            u8* gs = got.cString();
+            for (i32 g = (i32)0; gs[g] >= (u8)'0' && gs[g] <= (u8)'9'; g = g + (i32)1)
+                {
+                n = n * (i32)10 + (i32)(gs[g] - (u8)'0');
+                }
+            for (i32 k = (i32)0; k < n; k = k + (i32)1)
+                {
+                st.ranges.add(Range.make(k, (i32)1));
+                }
+            }
+        else if (plain != (Data*)0)
+            {
+            st.ranges = UXFindMatcher.matches(plain.bytes(), (i32)plain.length(), text, matchCase, st.wholeWord);
+            n = st.count();
+            }
+        st.current = n > (i32)0 ? (forward ? (i32)0 : n - (i32)1) : (i32)-1;
+        self.showHTMLFindMatch();
+        return n;
+        }
+    i32 findNext(void)
+        {
+        i32 k = self.htmlFinder().step(true);
+        self.showHTMLFindMatch();
+        return k;
+        }
+    i32 findPrevious(void)
+        {
+        i32 k = self.htmlFinder().step(false);
+        self.showHTMLFindMatch();
+        return k;
+        }
+    i32 currentMatch(void)
+        {
+        return self.htmlFinder().current + (i32)1;
+        }
+    i32 matchCount(void)
+        {
+        return self.htmlFinder().count();
+        }
+    void clearFind(void)
+        {
+        self.htmlFinder().clear();
+        self.evaluate(String.withFormat("%s(%s,false)", (u8*)"(function(q,cs){var d=document,W=window;var ms=d.querySelectorAll('mark[data-uxf]');for(var i=0;i<ms.length;i++){var m=ms[i],p=m.parentNode;p.replaceChild(d.createTextNode(m.textContent),m);p.normalize();}W.__uxfM=[];if(!q||!d.body)return '0';var w=d.createTreeWalker(d.body,4,null),nodes=[],n;while((n=w.nextNode())){var t=n.parentNode?n.parentNode.nodeName:'';if(t!=='SCRIPT'&&t!=='STYLE')nodes.push(n);}var qq=cs?q:q.toLowerCase();nodes.forEach(function(tn){var s=tn.nodeValue,ss=cs?s:s.toLowerCase(),i=0,k,parts=[];while((k=ss.indexOf(qq,i))>=0){parts.push(k);i=k+q.length;}if(!parts.length)return;var f=d.createDocumentFragment(),last=0;parts.forEach(function(a){f.appendChild(d.createTextNode(s.slice(last,a)));var m=d.createElement('mark');m.setAttribute('data-uxf','');m.textContent=s.slice(a,a+q.length);f.appendChild(m);W.__uxfM.push(m);last=a+q.length;});f.appendChild(d.createTextNode(s.slice(last)));tn.parentNode.replaceChild(f,tn);});return String(W.__uxfM.length);})", (u8*)"\"\"").cString());
+        }
+    void showHTMLFindMatch(void)
+        {
+        if (self.htmlFinder().current >= (i32)0)
+            {
+            self.evaluate(String.withFormat("%s(%d)", (u8*)"(function(c){var M=window.__uxfM||[];for(var k=0;k<M.length;k++){M[k].style.backgroundColor=k===c?'#ff9600':'';}if(M[c])M[c].scrollIntoView({block:'center'});return String(M.length);})", self.htmlFinder().current).cString());
+            }
         }
 
     // ---- from the backend ------------------------------------------------------------------

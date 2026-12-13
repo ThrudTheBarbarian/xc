@@ -106,7 +106,7 @@ ones it does not show.
 
 ## Topics
 
-[partType](#parttype) · [partName](#partname) · [makePartView](#makepartview) · [partSource](#partsource) · [partPreview](#partpreview) · [newPartSource](#newpartsource) · [partText](#parttext) · [partHeight](#partheight) · [partVersion](#partversion) · [partReads](#partreads) · [partIcon](#particon) · [partIconImage](#particonimage) · [partSummary](#partsummary) · [partGrammar](#partgrammar) · [partGrammarURL](#partgrammarurl) · [partPorts](#partports) · [partOutput](#partoutput) · [partInput](#partinput) · [partSourceWithPorts](#partsourcewithports) · [partChildren](#partchildren) · [partPlaceChildren](#partplacechildren) · [partRevealChild](#partrevealchild) · [partSourceWithChildren](#partsourcewithchildren) · [add](#add) · [kindFor](#kindfor) · [count](#count) · [kindAt](#kindat) · [entries](#entries) · [baseType](#basetype) · [param](#param) · [major](#major) · [minor](#minor) · [versionOf](#versionof) · [kindReads](#kindreads) · [grammarOf](#grammarof) · [portsOf](#portsof) · [outputOf](#outputof) · [inputTo](#inputto) · [sourceWithPorts](#sourcewithports) · [standardPorts](#standardports) · [withStandardPorts](#withstandardports)
+[partType](#parttype) · [partName](#partname) · [makePartView](#makepartview) · [partSource](#partsource) · [partPreview](#partpreview) · [newPartSource](#newpartsource) · [partText](#parttext) · [partHeight](#partheight) · [partVersion](#partversion) · [partReads](#partreads) · [partIcon](#particon) · [partIconImage](#particonimage) · [partSummary](#partsummary) · [partGrammar](#partgrammar) · [partGrammarURL](#partgrammarurl) · [partPorts](#partports) · [partOutput](#partoutput) · [partInput](#partinput) · [partSourceWithPorts](#partsourcewithports) · [partChildren](#partchildren) · [partPlaceChildren](#partplacechildren) · [partRevealChild](#partrevealchild) · [partFind](#partfind) · [partFindShow](#partfindshow) · [partFindClear](#partfindclear) · [partSourceWithChildren](#partsourcewithchildren) · [add](#add) · [kindFor](#kindfor) · [count](#count) · [kindAt](#kindat) · [entries](#entries) · [baseType](#basetype) · [param](#param) · [major](#major) · [minor](#minor) · [versionOf](#versionof) · [kindReads](#kindreads) · [grammarOf](#grammarof) · [portsOf](#portsof) · [outputOf](#outputof) · [inputTo](#inputto) · [sourceWithPorts](#sourcewithports) · [standardPorts](#standardports) · [withStandardPorts](#withstandardports)
 
 ### partType
 
@@ -314,6 +314,34 @@ optional void partRevealChild(UXView* container, i32 index);
 
 The child at `index` (in `partChildren`'s order) is to be shown, because the
 keyboard or the selection is going to it: a tab view switches to that tab.
+
+### partFind
+
+```c
+optional i32 partFind(UXView* v, u8* text, bool matchCase);
+```
+
+Finding text inside the part, for a find over the document
+([`UXDocView`](/compiler/api/uxkit/uxdocview/) as a
+[`UXFindable`](/compiler/api/uxkit/uxfindable/)): every match of `text` in the
+part's view `v` highlighted, and how many there are. A part whose kind lacks it
+is passed over.
+
+### partFindShow
+
+```c
+optional void partFindShow(UXView* v, i32 index);
+```
+
+Makes match `index` (from 0) current: shown, and scrolled to inside the part.
+
+### partFindClear
+
+```c
+optional void partFindClear(UXView* v);
+```
+
+Takes the part's find highlights away.
 
 ### partSourceWithChildren
 
