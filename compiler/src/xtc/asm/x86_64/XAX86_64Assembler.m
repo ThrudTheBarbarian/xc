@@ -390,6 +390,7 @@ static BOOL namesHighZmm(NSString *s) {
 
 @interface XAX86_64Assembler ()
 @property(nonatomic, readwrite) NSMutableSet<NSString*>* zeroSymbolsM;
+@property(nonatomic, readwrite, nullable) NSMutableArray<NSArray*>* largeCommonsM; // commons over 2 GB (#646)
 @end
 
 @implementation XAX86_64Assembler {
@@ -421,6 +422,10 @@ static BOOL namesHighZmm(NSString *s) {
     return self.zeroSymbolsM ?: [NSSet set];
 }
 
+- (NSArray<NSArray *> *)largeCommons {
+    return _largeCommonsM ?: @[];
+}
+
 - (void)demoteCommonsToLocalData {
     if (!_commonSymbols.count) return;
     if (_zeroStart == UINT64_MAX) _zeroStart = _data.length;
@@ -430,6 +435,14 @@ static BOOL namesHighZmm(NSString *s) {
         NSArray<NSNumber *> *info = _commonSymbols[nm];
         uint64_t sz = info[0].unsignedLongLongValue, al = info[1].unsignedLongLongValue;
         if (al < 1) al = 1;
+        // Over 2 GB it stays out of the data: the link lays it after
+        // everything else, in memory only, never as file bytes (#646). As the
+        // port's demoteCommonsToLocalData.
+        if (sz > 0x7FFFFFFFull) {
+            if (!_largeCommonsM) _largeCommonsM = [NSMutableArray array];
+            [_largeCommonsM addObject:@[nm, @(sz), @(al)]];
+            continue;
+        }
         while (_data.length % al) emit8(_data, 0);
         _symbols[nm] = @(_data.length); [_dataSymbolNames addObject:nm];
         [self.zeroSymbolsM addObject:nm];

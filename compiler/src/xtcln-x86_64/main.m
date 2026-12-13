@@ -31,6 +31,9 @@
 // The size of each name a COMMON defines, for the common-vs-strong rule
 // (#686). One link per process, so one table.
 static NSMutableDictionary<NSString*, NSNumber*>* gCommonSize;
+// Commons over 2 GB (#646): [name, size, align], kept out of the bss bytes and
+// laid by the writer after everything else, in memory only.
+static NSMutableArray<NSArray*>* gLargeCommons;
 // A named object's first definition of each name and where it came from
 // (#663): name -> @[object, origin].
 static NSMutableDictionary<NSString*, NSArray*>* gFirstOrigin;
@@ -237,6 +240,20 @@ static BOOL mergeElfObject(NSDictionary* obj, NSString* label, NSUInteger tag,
             uint64_t cal = [sdefs[si][@"align"] unsignedLongLongValue];
             if (cal < 1)
                 cal = 1;
+            uint64_t lsize = [sdefs[si][@"size"] unsignedLongLongValue];
+            if (lsize > 0x7FFFFFFFull)
+                {
+                // Over 2 GB: not bss bytes; the writer lays it in the tail. The
+                // name is defined (its address comes from the tail first).
+                if (!gLargeCommons)
+                    gLargeCommons = [NSMutableArray array];
+                [gLargeCommons addObject:@[ nm, @(lsize), @(cal) ]];
+                msyms[nm] = @(0);
+                gCommonSize[nm] = @(lsize);
+                if ([sdefs[si][@"ext"] boolValue])
+                    [mglobals addObject:nm];
+                continue;
+                }
             while (mbss.length % cal)
                 {
                 uint8_t z = 0;
@@ -720,6 +737,15 @@ int main(int argc, const char* argv[])
         NSMutableData* mtext = [text mutableCopy];
         NSMutableData* mdata = [as.data mutableCopy] ?: [NSMutableData data];
         NSMutableDictionary<NSString*, NSNumber*>* msyms = [as.symbols mutableCopy];
+        // The main unit's commons over 2 GB: the writer lays them in the tail;
+        // each name is defined (its address comes from the tail first) (#646).
+        for (NSArray* lc in as.largeCommons)
+            {
+            if (!gLargeCommons)
+                gLargeCommons = [NSMutableArray array];
+            [gLargeCommons addObject:lc];
+            msyms[lc[0]] = @(0);
+            }
         NSMutableSet<NSString*>* mweak = [NSMutableSet set];
         NSMutableSet<NSString*>* mweakdef = [NSMutableSet set];
         NSMutableSet<NSString*>* mabs = [NSMutableSet set];
@@ -1154,6 +1180,12 @@ int main(int argc, const char* argv[])
         // -pie: the dynamically-linked executable form. Same ET_DYN machinery as a
         // library, plus an entry point and a PT_INTERP — that is what lets a
         // self-hosted program link against a self-hosted .so.
+        // Commons over 2 GB (#646): the writer resolves them from its tail; the
+        // placeholder that kept them defined through the merge goes, so they
+        // are not written into the symbol table at address 0.
+        for (NSArray* lc in gLargeCommons)
+            [msyms removeObjectForKey:lc[0]];
+        [XTElfWriter setLargeTail:gLargeCommons];
         NSData* elf = (shared || pie)
                           ? [XTElfWriter sharedObjectFromText:text
                                                          data:mdata

@@ -72,6 +72,8 @@ typedef NS_ENUM(int, XAX86FixupKind) {
 // object hands them to the ELF writer as SHN_COMMON so they merge across units.
 @property(nonatomic, readonly) NSDictionary<NSString*, NSArray<NSNumber*>*>* commonSymbols;
 - (void)demoteCommonsToLocalData;
+/// The commons over 2 GB demoteCommonsToLocalData kept out of the data: [name, size, align] each (#646).
+- (NSArray<NSArray *> *)largeCommons;
 // Where the data's zero-filled tail starts: the .bss appended after the data,
 // then the commons an image gives storage. UINT64_MAX when it has none. The
 // static link keeps that tail out of the file (#782).
