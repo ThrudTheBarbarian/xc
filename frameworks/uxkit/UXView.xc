@@ -292,8 +292,28 @@ class UXView : UXResponder
 
     // The frame is passed in: a view has no tree — and so no frame — until it is
     // attached to one.
+    //
+    // A view that already has a node in this tree (it was moved: taken out of one view and added to
+    // another) keeps that node, so the views inside it, linked under it, come with it.  Attaching it
+    // again would give it a fresh, empty node and leave its own subviews behind under the old one,
+    // where nothing draws them.  A view still in another view is moved, not linked twice.
     void addSubview(UXView* v, UXRect f)
         {
+        if (v.superview != (UXView*)0)
+            {
+            v.removeFromSuperview();
+            }
+        if (v.owner == owner && owner != (UXViewTree*)0)
+            {
+            owner.addChild(index, v.index);
+            owner.setFrameOf(v.index, f);
+            owner.setHiddenOf(v.index, owner.hiddenOf(v.index)); // its native controls back on screen
+            v.superview = self;
+            v.setNextResponder(self);
+            subviews.add(v);
+            self.setNeedsDisplay();
+            return;
+            }
         v.attachTo(owner, f);
         owner.addChild(index, v.index);
         v.superview = self;

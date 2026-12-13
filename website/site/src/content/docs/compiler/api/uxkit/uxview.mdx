@@ -153,6 +153,10 @@ parameter because an unattached view has no frame to set.
 This view must already be in a tree: a window's content view, or a view added
 to one. Build a hierarchy from the top down.
 
+Adding a view that is already in this tree moves it: it is taken out of its
+current superview, if it has one, and the views inside it come along, drawn in
+its new place. Its hidden and enabled state go with it.
+
 ### removeFromSuperview
 
 ```c
@@ -223,7 +227,8 @@ void setHidden(bool h)
 ```
 
 Visibility, stored on the tree node. Drawing *and* hit-testing skip a hidden
-view and its whole subtree.
+view and its whole subtree, and native controls inside it are hidden with it,
+on every backend.
 
 ### isEnabled / setEnabled
 

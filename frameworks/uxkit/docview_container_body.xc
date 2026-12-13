@@ -95,6 +95,78 @@ class ContSwatchKind : Object<UXPartKind>
         }
     }
 
+// a part whose picture is drawn by a view INSIDE its view (a chart in a plot part's view): the
+// outer view draws nothing, and adds its inner swatch when it is first attached, in the flow
+class ContNestedView : UXView
+    {
+    ContSwatchView* inner;
+    i32 r;
+    i32 g;
+    i32 b;
+    void attachTo(UXViewTree* t, UXRect frame)
+        {
+        super.attachTo(t, frame);
+        if (inner == (ContSwatchView*)0)
+            {
+            inner = new ContSwatchView();
+            inner.r = r;
+            inner.g = g;
+            inner.b = b;
+            inner.setAutoresizeMask((i32)0);
+            self.addSubview(inner, UXGeom.make((i16)0, (i16)0, frame.w, frame.h));
+            }
+        }
+    void setFrame(UXRect f)
+        {
+        super.setFrame(f);
+        if (inner != (ContSwatchView*)0)
+            {
+            inner.setFrame(UXGeom.make((i16)0, (i16)0, f.w, f.h));
+            }
+        }
+    }
+class ContNestedKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/vnd.test.nested";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Nested";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        ContSwatchView* sw = (ContSwatchView*)(new ContSwatchKind()).makePartView(source, editable);
+        ContNestedView* v = new ContNestedView();
+        v.r = sw.r;
+        v.g = sw.g;
+        v.b = sw.b;
+        return v;
+        }
+    i32 partHeight(Data* source, i32 width)
+        {
+        return (i32)80;
+        }
+    }
+// the colour at (x, y) in content coordinates of a window snapshot taken at scale sc (pixels a point)
+u32 contPixel(UXImage* img, i32 x, i32 y, i32 sc)
+    {
+    if (img == (UXImage*)0 || x * sc >= img.w || y * sc >= img.h || x < (i32)0 || y < (i32)0)
+        {
+        return (u32)0;
+        }
+    return img.pixelRaw(x * sc, y * sc) & (u32)$FFFFFF;
+    }
+bool contIsRed(u32 p)
+    {
+    return ((p >> (u32)16) & (u32)255) > (u32)170 && ((p >> (u32)8) & (u32)255) < (u32)90 && (p & (u32)255) < (u32)90;
+    }
+bool contIsBlue(u32 p)
+    {
+    return ((p >> (u32)16) & (u32)255) < (u32)90 && ((p >> (u32)8) & (u32)255) < (u32)90 && (p & (u32)255) > (u32)170;
+    }
+
 #define CONT_BAR 30 // the tab bar's height
 
 // a tab container: a segmented control across its top, one child shown under it
@@ -455,7 +527,93 @@ i32 containerChecks(UXApplication* app)
     contCk(!contText(t.source).contains(bp.cid) && contBlockOf(dv, bp) < (i32)0, "a part removed from the container: the container no longer names it");
     dv.undo();
     contCk(contText(t.source).contains(bp.cid) && contBlockOf(dv, bp) >= (i32)0, "undo: the part and its place in the container back");
+    // children drawn by views inside them: moved into the container, they bring those views along
+    Stdio.printf("-- a container's children drawn by views inside them\n");
     dv.delegate = (UXDocViewDelegate*)0;
+    UXParts.add((UXPartKind*)new ContNestedKind());
+    UXDoc* nd = new UXDoc();
+    nd.addText(AttributedString.withString(String.withCString((u8*)"Top")));
+    UXDocPart* n1 = nd.insertPart((u8*)"application/vnd.test.nested", nd.count(), (i32)340);
+    n1.source = contBytes((u8*)"220 40 40");
+    UXDocPart* n2 = nd.insertPart((u8*)"application/vnd.test.nested", nd.count(), (i32)340);
+    n2.source = contBytes((u8*)"40 40 220");
+    nd.addText(AttributedString.withString(String.withCString((u8*)"Bottom")));
+    UXDocPart* nt = nd.insertPart((u8*)"application/vnd.test.tabs", (u32)1, (i32)340);
+    nt.source = contBytes(String.withFormat("tab %s\ntab %s\n", n1.cid.cString(), n2.cid.cString()).cString());
+    dv.setDoc(nd, true);
+    win.displayAll();
+    dv.relayout();
+    win.displayAll();
+    UXView* ntv = dv.viewOfBlock((u32)contBlockOf(dv, nt));
+    ContNestedView* nv1 = (ContNestedView* ?)dv.viewOfBlock((u32)contBlockOf(dv, n1));
+    ContNestedView* nv2 = (ContNestedView* ?)dv.viewOfBlock((u32)contBlockOf(dv, n2));
+    contCk(nv1 != (ContNestedView*)0 && nv2 != (ContNestedView*)0 && nv1.superview == ntv && nv2.superview == ntv
+               && nv1.inner != (ContSwatchView*)0 && nv1.inner.superview == (UXView*)nv1,
+           "two parts drawn by views inside them, in the container");
+    if (nv1 == (ContNestedView*)0 || nv2 == (ContNestedView*)0 || nv1.inner == (ContSwatchView*)0)
+        {
+        win.close();
+        return gContFails;
+        }
+    contCk(contInside((UXView*)nv1.inner, ntv), "...the view inside the shown part is inside the container's frame");
+    // renderAt: the container's own picture has the shown part's drawing under its tab bar
+    UXRect tf = ntv.frame();
+    UXImage* ri = ntv.renderAt((i32)tf.w, (i32)tf.h);
+    u32 rp = ri != (UXImage*)0 ? ri.pixelRaw(ri.w / (i32)2, (((i32)CONT_BAR + (i32)40) * ri.h) / (i32)tf.h) & (u32)$FFFFFF : (u32)0;
+    Stdio.printf("    (container %dx%d at %d,%d; its picture under the bar %06x)\n", (i32)tf.w, (i32)tf.h, (i32)tf.x, (i32)tf.y, rp);
+    contCk(contIsRed(rp), "the container's picture: the shown part's drawing under the tab bar");
+    // the window as it is on screen
+    UXRect a1 = nv1.absoluteFrame();
+    i32 cx = (i32)a1.x + (i32)a1.w / (i32)2;
+    i32 cy = (i32)a1.y + (i32)a1.h / (i32)2;
+    UXImage* wi = win.snapshot((UXRect*)0);
+    if (wi == (UXImage*)0)
+        {
+        Stdio.printf("    (no window snapshot on this backend: the on-screen checks are skipped)\n");
+        }
+    else
+        {
+        i32 sc = wi.w / (i32)content.frame().w;
+        sc = sc < (i32)1 ? (i32)1 : sc;
+        u32 p1 = contPixel(wi, cx, cy, sc);
+        Stdio.printf("    (on screen at %d,%d: %06x)\n", cx, cy, p1);
+        contCk(contIsRed(p1), "on screen: the first tab's part drawn in the container");
+        ((ContTabsView*)ntv).show((i32)1);
+        win.displayAll();
+        wi = win.snapshot((UXRect*)0);
+        u32 p2 = contPixel(wi, cx, cy, sc);
+        Stdio.printf("    (second tab, on screen at %d,%d: %06x)\n", cx, cy, p2);
+        contCk(contIsBlue(p2), "the second tab chosen: its part drawn there instead");
+        // hiding a view hides everything inside it: the container, its parts and the views in them
+        ntv.setHidden(true);
+        win.displayAll();
+        wi = win.snapshot((UXRect*)0);
+        u32 p3 = contPixel(wi, cx, cy, sc);
+        Stdio.printf("    (container hidden, at %d,%d: %06x)\n", cx, cy, p3);
+        contCk(!contIsRed(p3) && !contIsBlue(p3), "the container hidden: nothing inside it is drawn");
+        ntv.setHidden(false);
+        ((ContTabsView*)ntv).show((i32)0);
+        win.displayAll();
+        wi = win.snapshot((UXRect*)0);
+        contCk(contIsRed(contPixel(wi, cx, cy, sc)), "...shown again: drawn again");
+        }
+    // out of the container and back: the view inside comes along each way
+    i32 n1i = contBlockOf(dv, n1);
+    contCk(dv.movePartOutOfContainer((u32)n1i), "the part moved out into the flow");
+    win.displayAll();
+    contCk(nv1.superview == (UXView*)dv && nv1.inner.superview == (UXView*)nv1 && contInside((UXView*)nv1.inner, (UXView*)nv1),
+           "...the view inside it is still inside it, in the flow");
+    UXImage* fi = win.snapshot((UXRect*)0);
+    if (fi != (UXImage*)0)
+        {
+        i32 sc2 = fi.w / (i32)content.frame().w;
+        sc2 = sc2 < (i32)1 ? (i32)1 : sc2;
+        UXRect a2 = nv1.absoluteFrame();
+        contCk(contIsRed(contPixel(fi, (i32)a2.x + (i32)a2.w / (i32)2, (i32)a2.y + (i32)a2.h / (i32)2, sc2)), "...and drawn there");
+        }
+    dv.undo();
+    win.displayAll();
+    contCk(nv1.superview == ntv && nv1.inner.superview == (UXView*)nv1, "undo: back in the container, the view inside it along");
     win.close();
     return gContFails;
     }

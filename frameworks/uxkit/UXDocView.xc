@@ -317,6 +317,7 @@ class UXDocView : UXView<UXTextViewDelegate>
                 {
                 v.removeFromSuperview(); // out of a container it was in
                 self.addSubview(v, UXGeom.make((i16)0, (i16)y, sz.w, sz.h));
+                v.setHidden(false); // a tab container may have hidden it; the flow shows every block
                 }
             v.setFrame(UXGeom.make((i16)0, (i16)y, sz.w, sz.h));
             i32 bh = (i32)sz.h;
@@ -1791,6 +1792,7 @@ class UXDocView : UXView<UXTextViewDelegate>
                 {
                 kv.removeFromSuperview();
                 self.addSubview(kv, UXGeom.make((i16)0, (i16)0, (i16)1, (i16)1));
+                kv.setHidden(false); // back in the flow, which shows every block
                 }
             }
         }
