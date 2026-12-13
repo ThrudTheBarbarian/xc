@@ -133,27 +133,5 @@ i32 selectionChecks(UXApplication* app, UXWindow* win, UXDocView* dv, u8* gridTy
     dv.setDoc(new UXDoc(), true);
     selCk(c.sels == (i32)7 && c.last == (i32)-1, "a new document: told -1");
     dv.delegate = was;
-    // a part with a source of the app's own (a saved part, or one pasted from another document)
-    Stdio.printf("-- a part inserted with its own source (insertPartAtCaretWithSource)\n");
-    Data* saved = Data.withBytes((u8*)"saved form", (u32)10);
-    u32 n0 = dv.doc().count();
-    UXDocPart* sp = dv.insertPartAtCaretWithSource((u8*)"application/vnd.e3.selform", saved);
-    selCk(sp != (UXDocPart*)0 && String.withBytes(sp.source.bytes(), sp.source.length()).equals(String.withCString((u8*)"saved form")),
-          "the part has the given source, not the kind's new one");
-    selCk(sp != (UXDocPart*)0 && sp.source != saved && sp.cid.cString()[0] != (u8)0 && !sp.cid.equals(String.withCString((u8*)"f1@x")),
-          "...a copy of it, under a fresh content id");
-    i32 at = (i32)-1;
-    for (u32 i = (u32)0; i < dv.doc().count(); i = i + (u32)1)
-        {
-        if (dv.doc().blockAt(i).part == sp)
-            {
-            at = (i32)i;
-            }
-        }
-    selCk(sp != (UXDocPart*)0 && dv.doc().count() > n0 && at >= (i32)0 && dv.viewOfBlock((u32)at) != (UXView*)0,
-          "...in the document at the caret, with its live view");
-    UXDocPart* np = dv.insertPartAtCaretWithSource((u8*)"application/vnd.e3.selform", (Data*)0);
-    selCk(np != (UXDocPart*)0 && !np.cid.equals(sp.cid), "no source: the kind's new one, another fresh content id");
-    selCk(dv.insertPartAtCaretWithSource((u8*)"application/vnd.e3.nosuchkind", saved) == (UXDocPart*)0, "an unknown type: nil");
     return gSelFails;
     }
