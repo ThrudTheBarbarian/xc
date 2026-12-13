@@ -646,6 +646,21 @@ float _xm_atanf(float x){return atanf(x);} double _xm_atan(double x){return atan
 float _xm_lnf(float x){return logf(x);} double _xm_ln(double x){return log(x);}
 float _xm_expf(float x){return expf(x);} double _xm_exp(double x){return exp(x);}
 float _xm_powf(float a,float b){return powf(a,b);} double _xm_pow(double a,double b){return pow(a,b);}
+// The rest of Math's functions (#1469), the platform's libm with its IEEE /
+// Annex F edge behaviour. isNaN, isFinite and the exact roundings (floor,
+// ceil, round, trunc) are in Math.xc: clang turns those into frint
+// instructions, and they need no library.
+float _xm_asinf(float x){return asinf(x);} double _xm_asin(double x){return asin(x);}
+float _xm_acosf(float x){return acosf(x);} double _xm_acos(double x){return acos(x);}
+float _xm_atan2f(float y,float x){return atan2f(y,x);} double _xm_atan2(double y,double x){return atan2(y,x);}
+float _xm_sinhf(float x){return sinhf(x);} double _xm_sinh(double x){return sinh(x);}
+float _xm_coshf(float x){return coshf(x);} double _xm_cosh(double x){return cosh(x);}
+float _xm_tanhf(float x){return tanhf(x);} double _xm_tanh(double x){return tanh(x);}
+float _xm_log10f(float x){return log10f(x);} double _xm_log10(double x){return log10(x);}
+float _xm_log2f(float x){return log2f(x);} double _xm_log2(double x){return log2(x);}
+float _xm_hypotf(float x,float y){return hypotf(x,y);} double _xm_hypot(double x,double y){return hypot(x,y);}
+float _xm_cbrtf(float x){return cbrtf(x);} double _xm_cbrt(double x){return cbrt(x);}
+float _xm_fmodf(float x,float y){return fmodf(x,y);} double _xm_fmod(double x,double y){return fmod(x,y);}
 // ── Time / PRNG (ported from support/arm64/runtime/libxt.c) ──
 #include <time.h>
 static int xt_rand_seeded=0;

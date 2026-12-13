@@ -65,6 +65,38 @@ double _xm_exp(double x);
 float _xm_powf(float a, float b);
 double _xm_pow(double a, double b);
 
+// ── the rest of Math (#1469) ─────────────────────────────────────────
+float _xm_asinf(float x);
+double _xm_asin(double x);
+float _xm_acosf(float x);
+double _xm_acos(double x);
+float _xm_sinhf(float x);
+double _xm_sinh(double x);
+float _xm_coshf(float x);
+double _xm_cosh(double x);
+float _xm_tanhf(float x);
+double _xm_tanh(double x);
+float _xm_log10f(float x);
+double _xm_log10(double x);
+float _xm_log2f(float x);
+double _xm_log2(double x);
+float _xm_cbrtf(float x);
+double _xm_cbrt(double x);
+float _xm_floorf(float x);
+double _xm_floor(double x);
+float _xm_ceilf(float x);
+double _xm_ceil(double x);
+float _xm_roundf(float x);
+double _xm_round(double x);
+float _xm_truncf(float x);
+double _xm_trunc(double x);
+float _xm_atan2f(float y, float x);
+double _xm_atan2(double y, double x);
+float _xm_hypotf(float x, float y);
+double _xm_hypot(double x, double y);
+float _xm_fmodf(float x, float y);
+double _xm_fmod(double x, double y);
+
 // ── host PRNG, provided by libxt.a (best-of-breed: use libc random) ──
 void _xt_srand(u32 seed);
 u32 _xt_rand_u32(void);
@@ -321,6 +353,165 @@ class Math
     static double pow(double val, u32 power)
         {
         return _xm_pow(val, (double)power);
+        }
+
+    // ── the rest of Math (#1469) ─────────────────────────────────────
+    // Each target's own maths library, with IEEE 754 / C Annex F values at
+    // the edges (the Math page lists them): NaN in gives NaN out, and a
+    // value outside a function's domain gives NaN, so a caller can show a
+    // gap rather than a made-up value.
+    // arcsine, in [-pi/2, pi/2]; NaN for |x| > 1
+    static double asin(double x)
+        {
+        return _xm_asin(x);
+        }
+    static float asin(float x)
+        {
+        return _xm_asinf(x);
+        }
+    // arccosine, in [0, pi]; NaN for |x| > 1
+    static double acos(double x)
+        {
+        return _xm_acos(x);
+        }
+    static float acos(float x)
+        {
+        return _xm_acosf(x);
+        }
+    // hyperbolic sine
+    static double sinh(double x)
+        {
+        return _xm_sinh(x);
+        }
+    static float sinh(float x)
+        {
+        return _xm_sinhf(x);
+        }
+    // hyperbolic cosine
+    static double cosh(double x)
+        {
+        return _xm_cosh(x);
+        }
+    static float cosh(float x)
+        {
+        return _xm_coshf(x);
+        }
+    // hyperbolic tangent
+    static double tanh(double x)
+        {
+        return _xm_tanh(x);
+        }
+    static float tanh(float x)
+        {
+        return _xm_tanhf(x);
+        }
+    // base-10 logarithm; -inf at 0, NaN below
+    static double log10(double x)
+        {
+        return _xm_log10(x);
+        }
+    static float log10(float x)
+        {
+        return _xm_log10f(x);
+        }
+    // base-2 logarithm; -inf at 0, NaN below
+    static double log2(double x)
+        {
+        return _xm_log2(x);
+        }
+    static float log2(float x)
+        {
+        return _xm_log2f(x);
+        }
+    // cube root, negative for a negative x
+    static double cbrt(double x)
+        {
+        return _xm_cbrt(x);
+        }
+    static float cbrt(float x)
+        {
+        return _xm_cbrtf(x);
+        }
+    // largest integer not above x
+    static double floor(double x)
+        {
+        return _xm_floor(x);
+        }
+    static float floor(float x)
+        {
+        return _xm_floorf(x);
+        }
+    // smallest integer not below x
+    static double ceil(double x)
+        {
+        return _xm_ceil(x);
+        }
+    static float ceil(float x)
+        {
+        return _xm_ceilf(x);
+        }
+    // nearest integer, halfway cases away from zero
+    static double round(double x)
+        {
+        return _xm_round(x);
+        }
+    static float round(float x)
+        {
+        return _xm_roundf(x);
+        }
+    // integer part, toward zero
+    static double trunc(double x)
+        {
+        return _xm_trunc(x);
+        }
+    static float trunc(float x)
+        {
+        return _xm_truncf(x);
+        }
+    // the angle of (x, y), in [-pi, pi]; atan2(+-0, -0) is +-pi
+    static double atan2(double y, double x)
+        {
+        return _xm_atan2(y, x);
+        }
+    static float atan2(float y, float x)
+        {
+        return _xm_atan2f(y, x);
+        }
+    // sqrt(x^2 + y^2) without overflow; +inf if either is infinite, even beside a NaN
+    static double hypot(double x, double y)
+        {
+        return _xm_hypot(x, y);
+        }
+    static float hypot(float x, float y)
+        {
+        return _xm_hypotf(x, y);
+        }
+    // x - n*y for n = trunc(x/y), exactly; NaN when y is 0 or x infinite
+    static double fmod(double x, double y)
+        {
+        return _xm_fmod(x, y);
+        }
+    static float fmod(float x, float y)
+        {
+        return _xm_fmodf(x, y);
+        }
+    // true for a NaN, the one value not equal to itself
+    static bool isNaN(double x)
+        {
+        return x != x;
+        }
+    static bool isNaN(float x)
+        {
+        return x != x;
+        }
+    // true unless x is a NaN or an infinity (for which x - x is NaN)
+    static bool isFinite(double x)
+        {
+        return x - x == 0.0d;
+        }
+    static bool isFinite(float x)
+        {
+        return x - x == (float)0.0d;
         }
 
     // ── Math constants (zero-arg methods; float + double overloads) ──

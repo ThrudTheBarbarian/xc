@@ -1,0 +1,31 @@
+asin 0.5 0.523598776
+asin 2 nan
+acos -1 3.141592654
+atan2 1 -1 2.356194490
+atan2 0 -0 3.141592654
+atan2 -0 -0 -3.141592654
+sinh 0.5 0.521095305
+cosh -2 3.762195691
+tanh -2 -0.964027580
+tanh -0 -0
+log10 1000 3.000000000
+log10 0 -inf
+log10 -1 nan
+log2 8 3.000000000
+hypot 3 4 5.000000000
+hypot inf nan inf
+cbrt -8 -2.000000000
+floor -2.5 -3.000000000
+ceil -0.4 -0
+round 2.5 3.000000000
+round -0.5 -1.000000000
+trunc -2.7 -2.000000000
+fmod -5.5 2 -1.500000000
+fmod 5 0 nan
+fmod -0 3 -0
+isNaN nan yes
+isFinite inf no
+asinf 0.5 0.523599
+roundf -1.5 -2.000000
+isNaNf nan yes
+isFinitef inf no

@@ -1,6 +1,6 @@
 ---
 title: Math
-description: "Random numbers, absolute value, square root, log/exp/pow, trigonometry, and a full set of float and double constants."
+description: "Random numbers, absolute value, square root, logarithms, exp/pow, rounding, fmod, trigonometry, hyperbolic functions, NaN and infinity tests, and float and double constants."
 ---
 
 `Math` provides random-number generation, integer and floating-point arithmetic
@@ -17,9 +17,10 @@ creating an instance.
 Each backend architecture has its own `Math` (`support/arm64/lib/Math.xc`,
 `support/xt6502/lib/Math.xc`, …). The **public API is the same everywhere**, with
 the same overloads and constants, so overload resolution behaves the same on
-every target. Only the bodies differ. The native backends wrap the host C
-library (`libm`) and use libc's PRNG. xt6502 uses its own softfloat / MECH
-routines and an xorshift generator that matches the host sequence bit-for-bit.
+every target. Only the bodies differ. The native backends use libc's PRNG;
+xt6502 uses an xorshift generator that matches the host sequence bit-for-bit.
+Where the transcendental functions come from is in
+[Where the results come from](#where-the-results-come-from).
 
 Zero-argument methods use xcc's overloading by **return type**: `Math.rand()`
 and constants such as `Math.PI()` resolve from the type of the variable they
@@ -39,16 +40,25 @@ On **xt6502** the `f64` overloads are gated behind the `ENABLE_DOUBLE` macro
 backends the `f64` family is always present. The `f64` constants and the
 `f64`-taking overloads of [`rand`](#rand), [`abs`](#abs), [`sqrt`](#sqrt),
 [`sin`/`cos`/`tan`/`atan`](#sin), [`ln`](#ln), [`exp`](#exp) and [`pow`](#pow)
-are the ones the gate covers.
+are the ones the gate covers, and on xt6502 so are both precisions of the
+functions from [`cbrt`](#cbrt) to [`tanh`](#tanh) below, which are built on the
+`f64` ones there. [`isNaN`](#isnan) and [`isFinite`](#isfinite) on `f32` are
+always present.
 :::
 
 ## Topics
 
 **Random numbers** · [setSeed](#setseed) · [step](#step) · [rand](#rand)
 
-**Arithmetic** · [abs](#abs) · [sqrt](#sqrt) · [ln](#ln) · [exp](#exp) · [pow](#pow)
+**Arithmetic** · [abs](#abs) · [sqrt](#sqrt) · [cbrt](#cbrt) · [hypot](#hypot) · [ln](#ln) · [log2](#log2) · [log10](#log10) · [exp](#exp) · [pow](#pow) · [fmod](#fmod)
 
-**Trigonometry** · [sin](#sin) · [cos](#cos) · [tan](#tan) · [atan](#atan)
+**Rounding** · [floor](#floor) · [ceil](#ceil) · [round](#round) · [trunc](#trunc)
+
+**Trigonometry** · [sin](#sin) · [cos](#cos) · [tan](#tan) · [atan](#atan) · [asin](#asin) · [acos](#acos) · [atan2](#atan2)
+
+**Hyperbolic** · [sinh](#sinh) · [cosh](#cosh) · [tanh](#tanh)
+
+**Testing values** · [isNaN](#isnan) · [isFinite](#isfinite) · [Edge values](#edge-values) · [Where the results come from](#where-the-results-come-from)
 
 **Constants** · [E · LOG2E · LOG10E · LN2 · LN10 · PI · PI_2 · PI_4 · INV_PI · TWO_PI · TWO_SQRTPI · SQRT2 · SQRT1_2](#constants)
 
@@ -157,6 +167,86 @@ f32 sq = Math.pow(r, 2);                 // squared, integer fast path
 f32 rt = Math.pow((f32)2.0, (f32)0.5);        // square root via pow
 ```
 
+### cbrt
+```c
+static f32 cbrt(f32 x)
+static f64 cbrt(f64 x)
+```
+Cube root. Unlike `pow(x, 1.0 / 3.0)` it is defined for a negative `x`:
+`Math.cbrt(-8.0)` is `-2`.
+
+### hypot
+```c
+static f32 hypot(f32 x, f32 y)
+static f64 hypot(f64 x, f64 y)
+```
+`sqrt(x*x + y*y)`, computed without overflow or underflow on the way, so
+`Math.hypot(1e300, 1e300)` is `1.414e300` rather than infinity.
+
+### log2
+```c
+static f32 log2(f32 x)
+static f64 log2(f64 x)
+```
+Base-2 logarithm.
+
+### log10
+```c
+static f32 log10(f32 x)
+static f64 log10(f64 x)
+```
+Base-10 logarithm.
+
+```c
+f64 decades = Math.log10(hi / lo);     // for a logarithmic plot axis
+```
+
+### fmod
+```c
+static f32 fmod(f32 x, f32 y)
+static f64 fmod(f64 x, f64 y)
+```
+The remainder of `x / y` rounded toward zero, `x - n*y` for the integer `n`
+nearest zero: it has the sign of `x`, its magnitude is below `|y|`, and it is
+exact. `Math.fmod(-5.5, 2.0)` is `-1.5`.
+
+[↑ Topics](#topics)
+
+## Rounding
+
+Each returns a whole number in the argument's own type, so values beyond the
+range of any integer type round correctly. A number already whole, such as one
+of magnitude 2^52 or more, comes back unchanged. All four are exact.
+
+### floor
+```c
+static f32 floor(f32 x)
+static f64 floor(f64 x)
+```
+The largest whole number not above `x`: `Math.floor(-2.5)` is `-3`.
+
+### ceil
+```c
+static f32 ceil(f32 x)
+static f64 ceil(f64 x)
+```
+The smallest whole number not below `x`: `Math.ceil(-2.5)` is `-2`.
+
+### round
+```c
+static f32 round(f32 x)
+static f64 round(f64 x)
+```
+The nearest whole number, with halfway cases rounded **away from zero**:
+`Math.round(2.5)` is `3` and `Math.round(-2.5)` is `-3`.
+
+### trunc
+```c
+static f32 trunc(f32 x)
+static f64 trunc(f64 x)
+```
+The whole-number part, rounding toward zero: `Math.trunc(-2.7)` is `-2`.
+
 [↑ Topics](#topics)
 
 ## Trigonometry
@@ -197,6 +287,132 @@ f32 a = Math.PI() / 4;
 f32 s = Math.sin(a);                 // ~ 0.7071
 f32 c = Math.cos(a);
 ```
+
+### asin
+```c
+static f32 asin(f32 x)
+static f64 asin(f64 x)
+```
+Arcsine of `x`, in `[-π/2, π/2]`.
+
+### acos
+```c
+static f32 acos(f32 x)
+static f64 acos(f64 x)
+```
+Arccosine of `x`, in `[0, π]`.
+
+### atan2
+```c
+static f32 atan2(f32 y, f32 x)
+static f64 atan2(f64 y, f64 x)
+```
+The angle of the point `(x, y)` from the positive x axis, in `[-π, π]`. Note
+the order: **`y` first**. Unlike `atan(y / x)` it gives the right quadrant
+and is defined when `x` is zero.
+
+```c
+f64 bearing = Math.atan2(dy, dx);
+```
+
+[↑ Topics](#topics)
+
+## Hyperbolic functions
+
+### sinh
+```c
+static f32 sinh(f32 x)
+static f64 sinh(f64 x)
+```
+Hyperbolic sine, `(e^x - e^-x) / 2`.
+
+### cosh
+```c
+static f32 cosh(f32 x)
+static f64 cosh(f64 x)
+```
+Hyperbolic cosine, `(e^x + e^-x) / 2`.
+
+### tanh
+```c
+static f32 tanh(f32 x)
+static f64 tanh(f64 x)
+```
+Hyperbolic tangent, in `[-1, 1]`.
+
+[↑ Topics](#topics)
+
+## Testing values
+
+### isNaN
+```c
+static bool isNaN(f32 x)
+static bool isNaN(f64 x)
+```
+True when `x` is a NaN ("not a number"), the value a function gives for an
+argument outside its domain.
+
+### isFinite
+```c
+static bool isFinite(f32 x)
+static bool isFinite(f64 x)
+```
+True unless `x` is a NaN or an infinity. A program that plots a formula can
+test each value with `isFinite` and leave a gap where it is false, rather than
+draw a made-up point.
+
+```c
+f64 v = Math.log10(x);
+if (Math.isFinite(v))
+    plot(x, v);
+```
+
+### Edge values
+
+At the edges of their domains the functions give the values IEEE 754 and C's
+Annex F define, the same on every target:
+
+| Call | Result |
+|---|---|
+| `asin(x)`, `acos(x)` with `\|x\| > 1` | NaN |
+| `ln(0)`, `log2(0)`, `log10(0)` (either sign of zero) | -∞ |
+| `ln(x)`, `log2(x)`, `log10(x)` with `x < 0` | NaN |
+| `ln(∞)`, `log2(∞)`, `log10(∞)` | +∞ |
+| `atan2(±0, -0)` | ±π |
+| `atan2(±0, +0)` | ±0 |
+| `atan2(±∞, ±∞)` | ±π/4 or ±3π/4 |
+| `hypot(±∞, y)`, even with `y` a NaN | +∞ |
+| `fmod(x, 0)`, `fmod(±∞, y)` | NaN |
+| `fmod(±0, y)` | ±0 |
+| `fmod(x, ±∞)` with `x` finite | `x` |
+| `round(±0.5)`, `round(±2.5)` | ±1, ±3 (away from zero) |
+| `floor`, `ceil`, `round`, `trunc` of ±0 or ±∞ | the argument |
+| `trunc(-0.3)`, `ceil(-0.4)` | -0 |
+| `cbrt(-8)` | -2 |
+| `sinh(±∞)`, `tanh(±∞)` | ±∞, ±1 |
+| `cosh(±∞)` | +∞ |
+| any function of a NaN, apart from `hypot` above | NaN |
+
+A zero result keeps its sign wherever C's does, so `asin(-0)`, `sinh(-0)` and
+`tanh(-0)` are `-0`.
+
+### Where the results come from
+
+- **arm64** (macOS, Linux, Android) and **arm9**: the platform's C maths
+  library, correctly rounded or within 1 ulp of it for these functions.
+- **x86-64** (Linux, `-static` or not) and **win64**: xcc's own maths library,
+  linked into the program. The worst errors measured against the true value
+  are under 1 ulp for `atan`, `asin`, `acos`, `ln`, `log2`, `log10`, `hypot`
+  and `cbrt`; 1.11 for `exp`, 1.25 for `atan2` and 1.55 for `sinh`, `cosh`
+  and `tanh`. `sin`, `cos` and `tan` lose accuracy as the angle grows past a
+  few multiples of π.
+- **wasm32**: the JavaScript engine's `Math`.
+- **Atari ST** and **xt6502**: built in xc on that target's own `sqrt`,
+  `atan`, `ln` and `exp`, so as accurate as those are.
+
+`floor`, `ceil`, `round`, `trunc` and `fmod` are exact everywhere. The `f32`
+forms round the `f64` result once where the platform has no `f32` function of
+its own.
 
 [↑ Topics](#topics)
 
