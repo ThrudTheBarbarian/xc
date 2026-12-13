@@ -59,9 +59,24 @@ A document is a list of blocks. Each block is text (`UX_DOC_TEXT`, its `text` an
 [`UXDocPart`](/compiler/api/uxkit/uxdocpart/)) or an image (`UX_DOC_IMAGE`, its
 `part` holding the image's bytes and media type).
 
+### Data parts
+
+A document can also carry data parts, which belong to the document as a whole
+rather than to a block: a graph that wires its parts together, for example. A
+data part is a MIME part with a content id, a type (with any parameters) and
+bytes. UXKit keeps the bytes exactly as they are, never looks into them, and
+names the part nowhere in the HTML. `mimeParts` lists data parts after the
+others.
+
+```c
+UXDoc.addDataPartId((u8*)"graph@e3");      // once, at start: fromHTML asks the store for it
+d.setDataPart((u8*)"graph@e3", (u8*)"application/vnd.e3.graph; version=1.0", bytes);
+UXDocMimePart* g = d.dataPart((u8*)"graph@e3");   // null when the message had none
+```
+
 ## Topics
 
-[fromHTML](#fromhtml) · [toHTML](#tohtml) · [mimeParts](#mimeparts) · [plainText](#plaintext) · [preparePreviews](#preparepreviews) · [makeViews](#makeviews) · [insertPart](#insertpart) · [addText](#addtext) · [count](#count) · [blockAt](#blockat) · [UXDocMimePart](#uxdocmimepart)
+[fromHTML](#fromhtml) · [toHTML](#tohtml) · [mimeParts](#mimeparts) · [plainText](#plaintext) · [preparePreviews](#preparepreviews) · [makeViews](#makeviews) · [insertPart](#insertpart) · [addText](#addtext) · [count](#count) · [blockAt](#blockat) · [setDataPart](#setdatapart) · [dataPart](#datapart) · [addDataPartId](#adddatapartid) · [UXDocMimePart](#uxdocmimepart)
 
 ### fromHTML
 
@@ -92,8 +107,10 @@ Array<UXDocMimePart>* mimeParts(void)
 ```
 
 The MIME parts the HTML names: each part's source, with its type and version,
-each part's picture (`image/png`) and each image. They go in the message beside
-the HTML, each under its content id.
+each part's picture (`image/png`) and each image; then the document's data
+parts. They go in the message beside the HTML, each under its content id, and
+each with `Content-Disposition: inline` and no file name, so that other mail
+apps don't list them as attachments.
 
 ### plainText
 
@@ -165,6 +182,35 @@ UXDocBlock* blockAt(u32 i)
 Block `i`: its `kind` (`UX_DOC_TEXT`, `UX_DOC_PART` or `UX_DOC_IMAGE`), its
 `text` for a text block, its `part` for a part or image.
 
+### setDataPart
+
+```c
+void setDataPart(u8* cid, u8* type, Data* bytes)
+```
+
+Sets the data part with content id `cid`, or replaces it; null `bytes` removes
+it. `cid` may be written as `graph@e3`, `<graph@e3>` or `cid:graph@e3`. `type`
+is the full Content-Type, parameters included.
+
+### dataPart
+
+```c
+UXDocMimePart* dataPart(u8* cid)
+```
+
+The data part with content id `cid`, or null.
+
+### addDataPartId
+
+```c
+static void addDataPartId(u8* cid)
+```
+
+`UXDoc.addDataPartId` names a data part that the application knows about. No
+image in the HTML names a data part, so `fromHTML` asks the store for each named
+id and keeps those it finds, with the type and bytes the store gives. Call it
+once at start, for each id.
+
 ### UXDocMimePart
 
 ```c
@@ -172,4 +218,6 @@ static UXDocMimePart* make(String* cid, String* type, Data* bytes)
 ```
 
 One MIME part of a message: its content id (without `cid:`), its media type and
-its bytes, as `cid`, `type` and `bytes`.
+its bytes, as `cid`, `type` and `bytes`. `dataPart` is true for a document's
+data part. `inlineDisposition` is always true, and `filename` is always null:
+write the part with `Content-Disposition: inline` and no `name` or `filename`.

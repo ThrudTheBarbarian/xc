@@ -59,9 +59,31 @@ without it the same major as the one it writes). So a kind that writes 1.2 reads
 keeps. A part whose version its kind does not read is never given a view; it
 shows its picture, and its source is sent on as it came.
 
+### Ports
+
+A part can declare ports, so that parts feed each other: an *export* is a value
+the part offers, and an *import* is a value it takes. Each is a
+[`UXPartPort`](/compiler/api/uxkit/uxpartport/) with an id, a type (a union such
+as `series|vector` is allowed), a mode for an import (`required`, `optional` or
+`variadic`) and a label. UXKit only carries ports and values. What a type means,
+the values themselves (any `Object` the application chooses) and how values flow
+from one part to another are the application's business.
+
+The standard way to declare ports is a line each in the part's source:
+
+```
+export totals table A1:C6 "Monthly spending"
+import series_1 series|vector required "Revenue"
+import next series|vector variadic "Add series"
+```
+
+`UXParts.standardPorts` reads those lines, and `UXParts.withStandardPorts`
+writes new ones in. A kind whose language declares its ports some other way
+answers `partPorts` and `partSourceWithPorts` itself.
+
 ## Topics
 
-[partType](#parttype) · [partName](#partname) · [makePartView](#makepartview) · [partSource](#partsource) · [partPreview](#partpreview) · [newPartSource](#newpartsource) · [partText](#parttext) · [partHeight](#partheight) · [partVersion](#partversion) · [partReads](#partreads) · [partIcon](#particon) · [partIconImage](#particonimage) · [partSummary](#partsummary) · [add](#add) · [kindFor](#kindfor) · [count](#count) · [kindAt](#kindat) · [entries](#entries) · [baseType](#basetype) · [param](#param) · [major](#major) · [minor](#minor) · [versionOf](#versionof) · [kindReads](#kindreads)
+[partType](#parttype) · [partName](#partname) · [makePartView](#makepartview) · [partSource](#partsource) · [partPreview](#partpreview) · [newPartSource](#newpartsource) · [partText](#parttext) · [partHeight](#partheight) · [partVersion](#partversion) · [partReads](#partreads) · [partIcon](#particon) · [partIconImage](#particonimage) · [partSummary](#partsummary) · [partGrammar](#partgrammar) · [partGrammarURL](#partgrammarurl) · [partPorts](#partports) · [partOutput](#partoutput) · [partInput](#partinput) · [partSourceWithPorts](#partsourcewithports) · [add](#add) · [kindFor](#kindfor) · [count](#count) · [kindAt](#kindat) · [entries](#entries) · [baseType](#basetype) · [param](#param) · [major](#major) · [minor](#minor) · [versionOf](#versionof) · [kindReads](#kindreads) · [grammarOf](#grammarof) · [portsOf](#portsof) · [outputOf](#outputof) · [inputTo](#inputto) · [sourceWithPorts](#sourcewithports) · [standardPorts](#standardports) · [withStandardPorts](#withstandardports)
 
 ### partType
 
@@ -183,6 +205,61 @@ optional u8* partSummary(void);
 One line saying what inserting the part does (`"Insert a plot"`), for a menu
 item's tooltip or a "More…" menu. Without it, none.
 
+### partGrammar
+
+```c
+optional u8* partGrammar(void);
+```
+
+The part's language and its version, such as `"e3plot 1.0"`. Without it, none.
+
+### partGrammarURL
+
+```c
+optional u8* partGrammarURL(void);
+```
+
+Where the language's grammar is published: a URL. Without it, none.
+
+### partPorts
+
+```c
+optional Array<UXPartPort>* partPorts(Data* source);
+```
+
+The ports a source declares. Without it, the source's standard `export` and
+`import` lines ([`standardPorts`](#standardports)).
+
+### partOutput
+
+```c
+optional Object* partOutput(UXView* v, u8* port);
+```
+
+The current value of the output port `port`, taken from the part's view: any
+object the application uses for its values, which UXKit does not look into.
+Null when there is no value yet.
+
+### partInput
+
+```c
+optional void partInput(UXView* v, u8* port, Object* value);
+```
+
+A wired value arriving at the input port `port` of the part's view; null when
+the wire has been removed.
+
+### partSourceWithPorts
+
+```c
+optional Data* partSourceWithPorts(Data* source, Array<UXPartPort>* added);
+```
+
+The source with the `added` ports declared in it, as when a user drags a wire
+from a range of cells and the sheet gains `export out_2 table A1:C6`. Without
+it, the ports' standard lines are written in
+([`withStandardPorts`](#withstandardports)).
+
 ### add
 
 ```c
@@ -288,3 +365,79 @@ static bool kindReads(UXPartKind* k, u8* v)
 
 `UXParts.kindReads`: whether a kind reads version `v`, by its `partReads`, else
 by the same major as the version it writes.
+
+### grammarOf
+
+```c
+static String* grammarOf(UXPartKind* k)
+static String* grammarURLOf(UXPartKind* k)
+```
+
+`UXParts.grammarOf` and `grammarURLOf`: the kind's `partGrammar` and
+`partGrammarURL`, or null.
+
+### portsOf
+
+```c
+static Array<UXPartPort>* portsOf(UXPartKind* k, Data* source)
+```
+
+`UXParts.portsOf`: the ports a source of this kind declares, from the kind's
+`partPorts`, else from the source's standard lines.
+[`UXDocPart.ports`](/compiler/api/uxkit/uxdocpart/#ports) does this for a part
+in a document.
+
+### outputOf
+
+```c
+static Object* outputOf(UXPartKind* k, UXView* v, u8* port)
+```
+
+`UXParts.outputOf`: an output port's value from the kind's `partOutput`, or
+null.
+
+### inputTo
+
+```c
+static bool inputTo(UXPartKind* k, UXView* v, u8* port, Object* value)
+```
+
+`UXParts.inputTo`: gives a value to an input port through the kind's
+`partInput`. Returns false when the kind takes no inputs.
+
+### sourceWithPorts
+
+```c
+static Data* sourceWithPorts(UXPartKind* k, Data* source, Array<UXPartPort>* added)
+```
+
+`UXParts.sourceWithPorts`: the source with ports added, by the kind's
+`partSourceWithPorts`, else by their standard lines.
+
+### standardPorts
+
+```c
+static Array<UXPartPort>* standardPorts(Data* source)
+```
+
+`UXParts.standardPorts`: the ports declared by the standard lines in a source,
+in order. Each line is one of these, with leading blanks allowed:
+
+```
+export <id> <type> <binding> ["label"]
+import <id> <type> <mode> ["label"]
+```
+
+A label is quoted, with `\"` and `\\` escaped inside it. Lines missing a
+field are not ports, and neither are other lines.
+
+### withStandardPorts
+
+```c
+static Data* withStandardPorts(Data* source, Array<UXPartPort>* added)
+```
+
+`UXParts.withStandardPorts`: the source with a standard line for each added
+port, put after the last port line (else at the end), each on a line of its own.
+A port whose id the source already declares is left out, and every other byte of
+the source is kept as it was.

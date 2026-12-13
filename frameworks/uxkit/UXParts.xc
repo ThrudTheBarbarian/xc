@@ -28,10 +28,118 @@
 //
 // A part's source is whatever its kind keeps (a fence's text, a spreadsheet's file); UXKit only carries
 // it.  The provider answers cid: references the same way an HTML view's does (UXHTMLViewDelegate).
+//
+// Parts can feed each other: a kind declares its ports (UXPartPort, partPorts) and answers values out of
+// and into them (partOutput, partInput); the values, and how they flow, are the app's.  A document also
+// carries data parts of its own, named by no image (UXDoc.setDataPart): a graph wiring parts, say.
 #import "UXHTMLView.xc"
 #import "UXHTMLText.xc"
 #import "UXImage.xc"
 #import "UXPngEncode.xc"
+
+// A port a part's source declares: an output it offers (export) or an input it takes (import), so parts
+// can feed each other.  UXKit only carries ports; what a type means and how values flow between parts
+// is the app's.  The standard way to declare them is a line each in the source:
+//
+//     export <id> <type> <binding> ["label"]       e.g.  export totals table A1:C6 "Monthly spending"
+//     import <id> <type> <mode> ["label"]          e.g.  import series_1 series|vector required "Revenue"
+//
+// a type may be a union (vector|series); an import's mode is required, optional or variadic.  A kind
+// whose language declares ports another way answers partPorts itself.
+class UXPartPort : Object
+    {
+    String* ident;   // unique within the part: [a-zA-Z_][a-zA-Z0-9_-]*
+    bool isExport;   // true: an output (export); false: an input (import)
+    String* type;    // "table", or a union "vector|series"
+    String* mode;    // an import's "required", "optional" or "variadic"; "" for an export
+    String* binding; // an export's part-specific source ("A1:C6", a variable); "" for an import
+    String* label;   // shown to people; "" for none
+    static UXPartPort* output(u8* ident, u8* type, u8* binding, u8* label)
+        {
+        UXPartPort* p = new UXPartPort();
+        p.ident = String.withCString(ident);
+        p.isExport = true;
+        p.type = String.withCString(type);
+        p.mode = String.withCString((u8*)"");
+        p.binding = String.withCString(binding != (u8*)0 ? binding : (u8*)"");
+        p.label = String.withCString(label != (u8*)0 ? label : (u8*)"");
+        return p;
+        }
+    static UXPartPort* input(u8* ident, u8* type, u8* mode, u8* label)
+        {
+        UXPartPort* p = new UXPartPort();
+        p.ident = String.withCString(ident);
+        p.isExport = false;
+        p.type = String.withCString(type);
+        p.mode = String.withCString(mode != (u8*)0 ? mode : (u8*)"required");
+        p.binding = String.withCString((u8*)"");
+        p.label = String.withCString(label != (u8*)0 ? label : (u8*)"");
+        return p;
+        }
+    // The types of a union, in order: "vector|series" is ["vector", "series"].
+    Array<String>* types(void)
+        {
+        Array<String>* out = new Array();
+        u8* t = type.cString();
+        u32 n = type.byteLength();
+        u32 a = (u32)0;
+        for (u32 i = (u32)0; i <= n; i = i + (u32)1)
+            {
+            if (i == n || t[i] == (u8)124)
+                {
+                if (i > a)
+                    {
+                    out.add(String.withBytes(t + a, i - a));
+                    }
+                a = i + (u32)1;
+                }
+            }
+        return out;
+        }
+    // Whether the port's type (or one of its union) is t, exactly; coercion between types is the app's.
+    bool takes(u8* t)
+        {
+        String* want = String.withCString(t);
+        Array<String>* ts = self.types();
+        for (u32 i = (u32)0; i < ts.count(); i = i + (u32)1)
+            {
+            if (ts.get(i).equals(want))
+                {
+                return true;
+                }
+            }
+        return false;
+        }
+    bool isVariadic(void)
+        {
+        return !isExport && mode.equals(String.withCString((u8*)"variadic"));
+        }
+    // The port as its standard line, without the newline.
+    String* line(void)
+        {
+        String* o = String.withCString(isExport ? (u8*)"export " : (u8*)"import ");
+        o.append(ident);
+        o.appendCString((u8*)" ");
+        o.append(type);
+        o.appendCString((u8*)" ");
+        o.append(isExport ? binding : mode);
+        if (label.byteLength() > (u32)0)
+            {
+            o.appendCString((u8*)" \"");
+            u8* l = label.cString();
+            for (u32 i = (u32)0; i < label.byteLength(); i = i + (u32)1)
+                {
+                if (l[i] == (u8)34 || l[i] == (u8)92)
+                    {
+                    o.appendByte((u8)92);
+                    }
+                o.appendByte(l[i]);
+                }
+            o.appendCString((u8*)"\"");
+            }
+        return o;
+        }
+    }
 
 // What a kind of part is: its MIME type, its name, and how to make its view from its source.
 //
@@ -67,6 +175,21 @@ protocol UXPartKind
     // One line saying what inserting it does, for a menu or a tooltip ("Insert a plot"); without
     // it, none.
     optional u8* partSummary(void);
+    // The part's language and its version, "e3plot 1.0", and where its published grammar is (a URL);
+    // without them, none.
+    optional u8* partGrammar(void);
+    optional u8* partGrammarURL(void);
+    // The ports a source declares (UXPartPort); without it, its standard export and import lines
+    // (UXParts.standardPorts).
+    optional Array<UXPartPort>* partPorts(Data* source);
+    // An output port's value now, from the part's view: whatever the app's values are (UXKit carries
+    // them, opaque).  nil: none yet.
+    optional Object* partOutput(UXView* v, u8* port);
+    // A wired value arriving at an input port of the part's view (nil: the wire is gone).
+    optional void partInput(UXView* v, u8* port, Object* value);
+    // The source with ports added (a sheet's new "export out_2 table A1:C6" line, a plot's new
+    // "import series_3 ..."); without it, their standard lines are written in (UXParts.withStandardPorts).
+    optional Data* partSourceWithPorts(Data* source, Array<UXPartPort>* added);
     }
 
 // A registered kind as a toolbar or a "More..." menu offers it: its type, name, icon and summary.
@@ -264,6 +387,226 @@ class UXParts
         {
         return (UXPartKind* ?)gUXPartKinds.get(i);
         }
+
+    // ---- ports -----------------------------------------------------------------------------------
+    // The kind's language, "e3plot 1.0", or nil; and its published grammar's URL, or nil (also when the
+    // kind's method answers nil).
+    static String* grammarOf(UXPartKind* k)
+        {
+        callback g u8*(void) = &k.partGrammar;
+        u8* v = g ? g() : (u8*)0;
+        return v != (u8*)0 ? String.withCString(v) : (String*)0;
+        }
+    static String* grammarURLOf(UXPartKind* k)
+        {
+        callback g u8*(void) = &k.partGrammarURL;
+        u8* v = g ? g() : (u8*)0;
+        return v != (u8*)0 ? String.withCString(v) : (String*)0;
+        }
+    // The ports a source of this kind declares: the kind's own answer, else its standard lines.
+    static Array<UXPartPort>* portsOf(UXPartKind* k, Data* source)
+        {
+        if (k != (UXPartKind*)0)
+            {
+            callback f Array<UXPartPort>*(Data* src) = &k.partPorts;
+            if (f)
+                {
+                Array<UXPartPort>* a = f(source);
+                return a != (Array<UXPartPort>*)0 ? a : new Array();
+                }
+            }
+        return UXParts.standardPorts(source);
+        }
+    // An output port's value now (nil when the kind gives none); and a wired value to an input port.
+    static Object* outputOf(UXPartKind* k, UXView* v, u8* port)
+        {
+        callback f Object*(UXView* view, u8* p) = &k.partOutput;
+        return f ? f(v, port) : (Object*)0;
+        }
+    static bool inputTo(UXPartKind* k, UXView* v, u8* port, Object* value)
+        {
+        callback f void(UXView* view, u8* p, Object* x) = &k.partInput;
+        if (!f)
+            {
+            return false;
+            }
+        f(v, port, value);
+        return true;
+        }
+    // The source with ports added: the kind's own rewrite, else their standard lines written in.
+    static Data* sourceWithPorts(UXPartKind* k, Data* source, Array<UXPartPort>* added)
+        {
+        if (k != (UXPartKind*)0)
+            {
+            callback f Data*(Data* src, Array<UXPartPort>* a) = &k.partSourceWithPorts;
+            if (f)
+                {
+                return f(source, added);
+                }
+            }
+        return UXParts.withStandardPorts(source, added);
+        }
+
+    // The standard port lines in a source, in order: "export <id> <type> <binding> [\"label\"]" and
+    // "import <id> <type> <mode> [\"label\"]", each on a line of its own (leading blanks allowed).
+    // Other lines, and port lines missing a field, are not ports.
+    static Array<UXPartPort>* standardPorts(Data* source)
+        {
+        Array<UXPartPort>* out = new Array();
+        if (source == (Data*)0)
+            {
+            return out;
+            }
+        u8* b = source.bytes();
+        u32 n = source.length();
+        u32 i = (u32)0;
+        while (i < n)
+            {
+            u32 e = i;
+            while (e < n && b[e] != (u8)10)
+                {
+                e = e + (u32)1;
+                }
+            UXPartPort* p = UXParts.portLine(b, i, e);
+            if (p != (UXPartPort*)0)
+                {
+                out.add(p);
+                }
+            i = e + (u32)1;
+            }
+        return out;
+        }
+    // The port the line [a, e) declares, or nil.
+    static UXPartPort* portLine(u8* b, u32 a, u32 e)
+        {
+        u32 i = a;
+        while (i < e && (b[i] == (u8)32 || b[i] == (u8)9))
+            {
+            i = i + (u32)1;
+            }
+        String* kw = UXParts.word(b, &i, e);
+        if (kw == (String*)0)
+            {
+            return (UXPartPort*)0;
+            }
+        bool ex = kw.equals(String.withCString((u8*)"export"));
+        if (!ex && !kw.equals(String.withCString((u8*)"import")))
+            {
+            return (UXPartPort*)0;
+            }
+        String* ident = UXParts.word(b, &i, e);
+        String* type = UXParts.word(b, &i, e);
+        String* third = UXParts.word(b, &i, e);
+        if (ident == (String*)0 || type == (String*)0 || third == (String*)0)
+            {
+            return (UXPartPort*)0;
+            }
+        String* label = UXParts.quoted(b, &i, e);
+        u8* lc = label != (String*)0 ? label.cString() : (u8*)"";
+        return ex ? UXPartPort.output(ident.cString(), type.cString(), third.cString(), lc)
+                  : UXPartPort.input(ident.cString(), type.cString(), third.cString(), lc);
+        }
+    // The next blank-separated word from *i before e (not a quoted label), or nil.
+    static String* word(u8* b, u32* i, u32 e)
+        {
+        u32 a = *i;
+        while (a < e && (b[a] == (u8)32 || b[a] == (u8)9 || b[a] == (u8)13))
+            {
+            a = a + (u32)1;
+            }
+        if (a >= e || b[a] == (u8)34)
+            {
+            *i = a;
+            return (String*)0;
+            }
+        u32 z = a;
+        while (z < e && b[z] != (u8)32 && b[z] != (u8)9 && b[z] != (u8)13)
+            {
+            z = z + (u32)1;
+            }
+        *i = z;
+        return String.withBytes(b + a, z - a);
+        }
+    // A "quoted label" next from *i (\" and \\ escaped), or nil.
+    static String* quoted(u8* b, u32* i, u32 e)
+        {
+        u32 a = *i;
+        while (a < e && (b[a] == (u8)32 || b[a] == (u8)9))
+            {
+            a = a + (u32)1;
+            }
+        if (a >= e || b[a] != (u8)34)
+            {
+            return (String*)0;
+            }
+        String* o = String.withCString((u8*)"");
+        u32 k = a + (u32)1;
+        while (k < e && b[k] != (u8)34)
+            {
+            if (b[k] == (u8)92 && k + (u32)1 < e)
+                {
+                k = k + (u32)1;
+                }
+            o.appendByte(b[k]);
+            k = k + (u32)1;
+            }
+        *i = k < e ? k + (u32)1 : e;
+        return o;
+        }
+    // The source with each added port's standard line written in: after the last port line, else at the
+    // end, each on a line of its own; a port whose id the source already declares is left out.  Every
+    // other byte of the source is kept as it was.
+    static Data* withStandardPorts(Data* source, Array<UXPartPort>* added)
+        {
+        Data* src = source != (Data*)0 ? source : Data.withCapacity((u32)0);
+        u8* b = src.bytes();
+        u32 n = src.length();
+        Array<UXPartPort>* have = UXParts.standardPorts(src);
+        // where the new lines go: after the newline that ends the last port line, else at the end
+        u32 at = n;
+        u32 i = (u32)0;
+        while (i < n)
+            {
+            u32 e = i;
+            while (e < n && b[e] != (u8)10)
+                {
+                e = e + (u32)1;
+                }
+            if (UXParts.portLine(b, i, e) != (UXPartPort*)0)
+                {
+                at = e < n ? e + (u32)1 : n;
+                }
+            i = e + (u32)1;
+            }
+        Data* out = Data.withCapacity(n + (u32)64);
+        out.appendBytes(b, at);
+        if (at > (u32)0 && b[at - (u32)1] != (u8)10)
+            {
+            out.appendByte((u8)10);
+            }
+        for (u32 k = (u32)0; added != (Array<UXPartPort>*)0 && k < added.count(); k = k + (u32)1)
+            {
+            UXPartPort* p = added.get(k);
+            bool dup = false;
+            for (u32 j = (u32)0; j < have.count(); j = j + (u32)1)
+                {
+                if (have.get(j).ident.equals(p.ident))
+                    {
+                    dup = true;
+                    }
+                }
+            if (dup)
+                {
+                continue;
+                }
+            String* l = p.line();
+            out.appendBytes(l.cString(), l.byteLength());
+            out.appendByte((u8)10);
+            have.add(p);
+            }
+        out.appendBytes(b + at, n - at);
+        return out;
+        }
     }
 
 // One part of a document: its content id, its type, its source and picture, its box, and its live view
@@ -357,6 +700,11 @@ class UXDocPart : Object
             }
         return source;
         }
+    // The ports the part's current source declares (its kind's answer, else the standard lines).
+    Array<UXPartPort>* ports(void)
+        {
+        return UXParts.portsOf(self.kind(), self.currentSource());
+        }
     }
 
 #define UX_DOC_TEXT 0
@@ -372,31 +720,47 @@ class UXDocBlock : Object
     }
 
 // A MIME part a document needs beside its HTML: a part's source or picture, or an image.
+// A MIME part of the message: its content id, its Content-Type and its bytes, and how to write it.
+// Every part UXKit gives is inline (Content-Disposition: inline) and has no file name, so other mail
+// apps never list it as an attachment.  dataPart marks a document-level data part (UXDoc.setDataPart):
+// carried with the message but named by no image in the HTML.
 class UXDocMimePart : Object
     {
     String* cid;
     String* type;
     Data* bytes;
+    bool dataPart;          // a document-level data part, not one the HTML shows
+    bool inlineDisposition; // Content-Disposition: inline (always, from UXKit)
+    String* filename;       // nil: no name or filename parameter
     static UXDocMimePart* make(String* cid, String* type, Data* bytes)
         {
         UXDocMimePart* p = new UXDocMimePart();
         p.cid = cid;
         p.type = type;
         p.bytes = bytes;
+        p.dataPart = false;
+        p.inlineDisposition = true;
+        p.filename = (String*)0;
         return p;
         }
     }
+
+// The content ids of document-level data parts the app knows ("graph@e3"): fromHTML asks the provider
+// for each, since no image in the HTML names them.
+Array<String>* gUXDocDataIds = (Array<String>*)0;
 
 i32 gUXDocSerial = (i32)0;
 
 class UXDoc : Object
     {
     Array<UXDocBlock>* blocks;
+    Array<UXDocMimePart>* dataParts; // document-level data parts, in the order they were set
     i32 baseSize;     // text at this size is written without a size (UXHTMLText.fromAttributed); 0: none
     String* cidHost;  // the part after "@" in new content ids
     void init(void)
         {
         blocks = new Array();
+        dataParts = new Array();
         baseSize = (i32)0;
         cidHost = String.withCString((u8*)"e3");
         }
@@ -446,6 +810,88 @@ class UXDoc : Object
             blocks.insert(at, b);
             }
         return p;
+        }
+    // ---- document-level data parts ------------------------------------------------------------------
+    // Data that travels with the document but is no block and no picture: a graph wiring parts together,
+    // say.  Each is a MIME part (its content id, its type with any parameters, its bytes) that mimeParts
+    // gives, inline and without a file name; its bytes are opaque to UXKit and kept exactly.
+    //
+    //     UXDoc.addDataPartId((u8*)"graph@e3");                 // once: fromHTML asks the provider for it
+    //     d.setDataPart((u8*)"graph@e3", (u8*)"application/vnd.e3.graph; version=1.0", bytes);
+    //     UXDocMimePart* g = d.dataPart((u8*)"graph@e3");       // nil when the message had none
+    static void addDataPartId(u8* cid)
+        {
+        if (gUXDocDataIds == (Array<String>*)0)
+            {
+            gUXDocDataIds = new Array();
+            }
+        String* c = UXDoc.bareCid(cid);
+        for (u32 i = (u32)0; i < gUXDocDataIds.count(); i = i + (u32)1)
+            {
+            if (gUXDocDataIds.get(i).equals(c))
+                {
+                return;
+                }
+            }
+        gUXDocDataIds.add(c);
+        }
+    // "cid:<graph@e3>", "<graph@e3>" and "graph@e3" all as "graph@e3"
+    static String* bareCid(u8* cid)
+        {
+        u8* c = cid != (u8*)0 ? cid : (u8*)"";
+        if (UXDoc.isCid(c))
+            {
+            c = c + (i32)4;
+            }
+        u32 n = (u32)0;
+        while (c[n] != (u8)0)
+            {
+            n = n + (u32)1;
+            }
+        if (n >= (u32)2 && c[0] == (u8)60 && c[n - (u32)1] == (u8)62)
+            {
+            return String.withBytes(c + (i32)1, n - (u32)2);
+            }
+        return String.withCString(c);
+        }
+    // Set (or replace) a data part; nil bytes removes it.
+    void setDataPart(u8* cid, u8* type, Data* bytes)
+        {
+        String* c = UXDoc.bareCid(cid);
+        for (u32 i = (u32)0; i < dataParts.count(); i = i + (u32)1)
+            {
+            if (dataParts.get(i).cid.equals(c))
+                {
+                if (bytes == (Data*)0)
+                    {
+                    dataParts.removeAt(i);
+                    }
+                else
+                    {
+                    dataParts.get(i).type = String.withCString(type);
+                    dataParts.get(i).bytes = bytes;
+                    }
+                return;
+                }
+            }
+        if (bytes != (Data*)0)
+            {
+            UXDocMimePart* p = UXDocMimePart.make(c, String.withCString(type), bytes);
+            p.dataPart = true;
+            dataParts.add(p);
+            }
+        }
+    UXDocMimePart* dataPart(u8* cid)
+        {
+        String* c = UXDoc.bareCid(cid);
+        for (u32 i = (u32)0; i < dataParts.count(); i = i + (u32)1)
+            {
+            if (dataParts.get(i).cid.equals(c))
+                {
+                return dataParts.get(i);
+                }
+            }
+        return (UXDocMimePart*)0;
         }
     String* newCid(void)
         {
@@ -529,6 +975,16 @@ class UXDoc : Object
             i = i + (i32)1;
             }
         d.takeText(html, from, n);
+        // the document-level data parts the app knows, which no image names
+        for (u32 k = (u32)0; gUXDocDataIds != (Array<String>*)0 && k < gUXDocDataIds.count(); k = k + (u32)1)
+            {
+            String* id = gUXDocDataIds.get(k);
+            UXHTMLResource* r = UXDoc.ask(provider, String.withFormat("cid:%s", id.cString()).cString());
+            if (r != (UXHTMLResource*)0 && r.bytes != (Data*)0)
+                {
+                d.setDataPart(id.cString(), r.mimeType != (u8*)0 ? r.mimeType : (u8*)"application/octet-stream", r.bytes);
+                }
+            }
         return d;
         }
     // the HTML in [a, b) as a text block, unless it holds no words
@@ -813,7 +1269,8 @@ class UXDoc : Object
             }
         return o.asString();
         }
-    // The MIME parts the HTML names: each part's source (its type) and picture (image/png), each image.
+    // The MIME parts the HTML names: each part's source (its type) and picture (image/png), each image;
+    // then the document-level data parts (dataPart set).  All inline, none with a file name.
     Array<UXDocMimePart>* mimeParts(void)
         {
         Array<UXDocMimePart>* out = new Array();
@@ -832,6 +1289,10 @@ class UXDoc : Object
                 {
                 out.add(UXDocMimePart.make(b.part.cid, b.part.type, b.part.source));
                 }
+            }
+        for (u32 k = (u32)0; k < dataParts.count(); k = k + (u32)1)
+            {
+            out.add(dataParts.get(k));
             }
         return out;
         }

@@ -26,7 +26,7 @@ message carries for it and the live view made of it.
 
 ## Topics
 
-[kind](#kind) · [readable](#readable) · [currentSource](#currentsource) · [writtenVersion](#writtenversion) · [fullType](#fulltype) · [previewCid](#previewcid)
+[kind](#kind) · [readable](#readable) · [currentSource](#currentsource) · [writtenVersion](#writtenversion) · [fullType](#fulltype) · [previewCid](#previewcid) · [ports](#ports)
 
 ### kind
 
@@ -78,3 +78,13 @@ String* previewCid(void)
 
 Its picture's content id: the one the message gave, else its own with
 `.preview` before the `@`.
+
+### ports
+
+```c
+Array<UXPartPort>* ports(void)
+```
+
+The ports the part's current source declares
+([`UXPartPort`](/compiler/api/uxkit/uxpartport/)), as its kind's `partPorts`
+gives them, else from the source's standard `export` and `import` lines.

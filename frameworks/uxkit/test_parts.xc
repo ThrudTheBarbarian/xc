@@ -3,7 +3,9 @@
 // quotes and entities read; a remote image dropped); written back as HTML whose part is an image any
 // mail app shows, carrying the part's content id and type; its MIME parts (source, picture, image); its
 // text/plain alternative; a part inserted from a registered kind with a fresh content id and the kind's
-// size; an edited part's source and its new picture taken from its live view.
+// size; an edited part's source and its new picture taken from its live view; ports read from a source's
+// export and import lines (every mode, union types, labels) and written into one, a kind's own ports and
+// values; a document-level data part (the graph) kept byte for byte through mimeParts and fromHTML.
 #import <Stdio.xc>
 #import "UXParts.xc"
 #import "UXPng.xc"
@@ -138,6 +140,178 @@ class PlotKind : Object<UXPartKind>
         }
     }
 
+// a store answering from a document's own MIME parts, as a received message's are read back
+class PartsStore : Object<UXHTMLViewDelegate>
+    {
+    Array<UXDocMimePart>* parts;
+    UXHTMLResource* htmlViewResource(UXHTMLView* v, u8* url)
+        {
+        for (u32 i = (u32)0; parts != (Array<UXDocMimePart>*)0 && i < parts.count(); i = i + (u32)1)
+            {
+            UXDocMimePart* m = parts.get(i);
+            if (String.withFormat("cid:%s", m.cid.cString()).equals(String.withCString(url)))
+                {
+                UXHTMLResource* r = new UXHTMLResource();
+                r.bytes = m.bytes;
+                r.mimeType = m.type.copyCString();
+                return r;
+                }
+            }
+        return (UXHTMLResource*)0;
+        }
+    }
+// a kind that declares its ports its own way and answers values (a math part, say)
+class SumKind : Object<UXPartKind>
+    {
+    String* lastPort;
+    Object* lastValue;
+    u8* partType(void)
+        {
+        return (u8*)"application/x-sum";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Sum";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        return new UXView();
+        }
+    u8* partGrammar(void)
+        {
+        return (u8*)"sum 2.1";
+        }
+    u8* partGrammarURL(void)
+        {
+        return (u8*)"https://example.com/sum-2.1";
+        }
+    Array<UXPartPort>* partPorts(Data* source)
+        {
+        Array<UXPartPort>* a = new Array();
+        a.add(UXPartPort.input((u8*)"x", (u8*)"scalar", (u8*)"required", (u8*)"X"));
+        a.add(UXPartPort.output((u8*)"total", (u8*)"scalar", (u8*)"x+1", (u8*)""));
+        return a;
+        }
+    Object* partOutput(UXView* v, u8* port)
+        {
+        return (Object*)String.withFormat("value of %s", port);
+        }
+    void partInput(UXView* v, u8* port, Object* value)
+        {
+        lastPort = String.withCString(port);
+        lastValue = value;
+        }
+    }
+// a kind with none of that: the standard lines answer for it
+class PlainKind : Object<UXPartKind>
+    {
+    u8* partType(void)
+        {
+        return (u8*)"application/x-plain";
+        }
+    u8* partName(void)
+        {
+        return (u8*)"Plain";
+        }
+    UXView* makePartView(Data* source, bool editable)
+        {
+        return new UXView();
+        }
+    }
+String* textOf(Data* d)
+    {
+    return String.withBytes(d.bytes(), d.length());
+    }
+bool sameBytes(Data* a, Data* b)
+    {
+    if (a == (Data*)0 || b == (Data*)0 || a.length() != b.length())
+        {
+        return false;
+        }
+    for (u32 i = (u32)0; i < a.length(); i = i + (u32)1)
+        {
+        if (a.bytes()[i] != b.bytes()[i])
+            {
+            return false;
+            }
+        }
+    return true;
+    }
+void testPorts(void)
+    {
+    Stdio.printf("-- ports\n");
+    u8* src = (u8*)"Sales\nexport totals table A1:C6 \"Monthly \\\"spend\\\"\"\n  import rate scalar optional\n"
+                   "import next series|vector variadic \"Add series\"\nexport broken table\nA1=3\n";
+    Array<UXPartPort>* ps = UXParts.standardPorts(bytesOf(src));
+    ck(ps.count() == (u32)3, "three port lines read; a line missing a field is no port");
+    UXPartPort* p0 = ps.count() > (u32)0 ? ps.get((u32)0) : (UXPartPort*)0;
+    ck(p0 != (UXPartPort*)0 && p0.isExport && p0.ident.equals(String.withCString((u8*)"totals")) && p0.type.equals(String.withCString((u8*)"table"))
+       && p0.binding.equals(String.withCString((u8*)"A1:C6")) && p0.label.equals(String.withCString((u8*)"Monthly \"spend\"")),
+       "an export: id, type, binding, and its label with escaped quotes");
+    UXPartPort* p1 = ps.count() > (u32)1 ? ps.get((u32)1) : (UXPartPort*)0;
+    ck(p1 != (UXPartPort*)0 && !p1.isExport && p1.mode.equals(String.withCString((u8*)"optional")) && p1.label.byteLength() == (u32)0,
+       "an import indented, optional, with no label");
+    UXPartPort* p2 = ps.count() > (u32)2 ? ps.get((u32)2) : (UXPartPort*)0;
+    ck(p2 != (UXPartPort*)0 && p2.isVariadic() && p2.types().count() == (u32)2 && p2.takes((u8*)"series") && p2.takes((u8*)"vector") && !p2.takes((u8*)"table"),
+       "a variadic import with a union type: series|vector");
+    ck(p0 != (UXPartPort*)0 && p0.line().equals(String.withCString((u8*)"export totals table A1:C6 \"Monthly \\\"spend\\\"\"")),
+       "a port written back as its standard line");
+
+    Array<UXPartPort>* add = new Array();
+    add.add(UXPartPort.output((u8*)"out_2", (u8*)"table", (u8*)"A1:B2", (u8*)"Q"));
+    add.add(UXPartPort.input((u8*)"next", (u8*)"series", (u8*)"variadic", (u8*)""));
+    Data* re = UXParts.withStandardPorts(bytesOf(src), add);
+    ck(textOf(re).equals(String.withCString((u8*)"Sales\nexport totals table A1:C6 \"Monthly \\\"spend\\\"\"\n  import rate scalar optional\n"
+                                                    "import next series|vector variadic \"Add series\"\nexport out_2 table A1:B2 \"Q\"\nexport broken table\nA1=3\n")),
+       "a new export line written after the last port line; an id already declared is left out; the rest kept");
+    Data* re2 = UXParts.withStandardPorts(bytesOf((u8*)"A1=3"), add);
+    ck(textOf(re2).equals(String.withCString((u8*)"A1=3\nexport out_2 table A1:B2 \"Q\"\nimport next series variadic\n")),
+       "a source with no ports and no final newline: the lines go at the end, each on its own");
+
+    SumKind* sk = new SumKind();
+    PlainKind* pk = new PlainKind();
+    Array<UXPartPort>* own = UXParts.portsOf((UXPartKind*)sk, bytesOf(src));
+    ck(own.count() == (u32)2 && own.get((u32)0).ident.equals(String.withCString((u8*)"x")), "a kind's own partPorts answers for it");
+    ck(UXParts.portsOf((UXPartKind*)pk, bytesOf(src)).count() == (u32)3, "a kind without partPorts: the standard lines");
+    Object* out = UXParts.outputOf((UXPartKind*)sk, new UXView(), (u8*)"total");
+    ck(out != (Object*)0 && ((String*)out).equals(String.withCString((u8*)"value of total")), "an output port's value, opaque to UXKit");
+    ck(UXParts.outputOf((UXPartKind*)pk, new UXView(), (u8*)"total") == (Object*)0, "...nil from a kind without partOutput");
+    Object* v = (Object*)String.withCString((u8*)"42");
+    ck(UXParts.inputTo((UXPartKind*)sk, new UXView(), (u8*)"x", v) && sk.lastPort.equals(String.withCString((u8*)"x")) && sk.lastValue == v,
+       "a wired value delivered to an input port");
+    ck(!UXParts.inputTo((UXPartKind*)pk, new UXView(), (u8*)"x", v), "...refused by a kind without partInput");
+    ck(UXParts.grammarOf((UXPartKind*)sk).equals(String.withCString((u8*)"sum 2.1")) && UXParts.grammarURLOf((UXPartKind*)sk).equals(String.withCString((u8*)"https://example.com/sum-2.1"))
+       && UXParts.grammarOf((UXPartKind*)pk) == (String*)0, "the part's language and its grammar's link; nil without");
+    }
+void testDataParts(void)
+    {
+    Stdio.printf("-- document-level data parts\n");
+    UXDoc* d = UXDoc.fromHTML((u8*)"<p>Hi</p>", (UXHTMLViewDelegate*)new PartsStore());
+    u8* g = (u8*)"e3graph 1.0\nwire p1@e3#out -> p2@e3#series_1\nfuture-keyword kept as is\n";
+    d.setDataPart((u8*)"cid:<graph@e3>", (u8*)"application/vnd.e3.graph; version=1.0", bytesOf(g));
+    UXDocMimePart* gp = d.dataPart((u8*)"graph@e3");
+    ck(gp != (UXDocMimePart*)0 && gp.cid.equals(String.withCString((u8*)"graph@e3")) && gp.dataPart, "set, and found by its content id in any spelling");
+    ck(!has(d.toHTML().cString(), (u8*)"graph@e3"), "the HTML names it nowhere");
+    Array<UXDocMimePart>* ms = d.mimeParts();
+    UXDocMimePart* last = ms.count() > (u32)0 ? ms.get(ms.count() - (u32)1) : (UXDocMimePart*)0;
+    ck(last != (UXDocMimePart*)0 && last.dataPart && last.inlineDisposition && last.filename == (String*)0
+       && last.type.equals(String.withCString((u8*)"application/vnd.e3.graph; version=1.0")) && sameBytes(last.bytes, bytesOf(g)),
+       "in mimeParts: inline, no file name, its full type and its bytes exactly");
+    // read back from those MIME parts, as a received message
+    UXDoc.addDataPartId((u8*)"graph@e3");
+    PartsStore* st = new PartsStore();
+    st.parts = ms;
+    UXDoc* back = UXDoc.fromHTML(d.toHTML().cString(), (UXHTMLViewDelegate*)st);
+    UXDocMimePart* bg = back.dataPart((u8*)"graph@e3");
+    ck(bg != (UXDocMimePart*)0 && sameBytes(bg.bytes, bytesOf(g)) && bg.type.equals(String.withCString((u8*)"application/vnd.e3.graph; version=1.0")),
+       "read back from the message: the same bytes and type");
+    Array<UXDocMimePart>* ms2 = back.mimeParts();
+    ck(ms2.count() == ms.count() && sameBytes(ms2.get(ms2.count() - (u32)1).bytes, bytesOf(g)), "...and written out again unchanged");
+    UXDoc* none = UXDoc.fromHTML((u8*)"<p>Hi</p>", (UXHTMLViewDelegate*)new PartsStore());
+    ck(none.dataPart((u8*)"graph@e3") == (UXDocMimePart*)0, "a message without one has none");
+    back.setDataPart((u8*)"graph@e3", (u8*)"", (Data*)0);
+    ck(back.dataPart((u8*)"graph@e3") == (UXDocMimePart*)0 && back.mimeParts().count() == ms.count() - (u32)1, "set to nil: removed");
+    }
 void main(void)
     {
     Store* store = new Store();
@@ -270,5 +444,7 @@ void main(void)
        "a kind that gives an icon, a picture and a summary: all three listed");
     ck(note != (UXPartEntry*)0 && note.icon.byteLength() == (u32)0 && note.image == (UXImage*)0 && note.summary.byteLength() == (u32)0,
        "a kind that gives none: no icon, no picture, no summary (show its name)");
+    testPorts();
+    testDataParts();
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts\n" : "FAIL: %d check(s)\n", gFails);
     }
