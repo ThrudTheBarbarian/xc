@@ -1955,7 +1955,10 @@ class ClassInfo
             u32 w = weakElem ? layoutSizeOf(eIr) : sizeOf(elem);
             // Past 4 GB the size wrapped, and the storage with it, while
             // .length kept the count (#293).
-            if ((u64)w * (u64)n > (u64)$FFFFFFFF)
+            // XC_LARGE_DATA_DEV=1 lets one through while the rest of #646
+            // (large-data sections, the linkers) is built; never set in use.
+            if ((u64)w * (u64)n > (u64)$FFFFFFFF
+                && !Platform.env(String.withCString("XC_LARGE_DATA_DEV")).equals(String.withCString("1")))
                 {
                 String* m = String.withCString("an array of ");
                 m.appendFormat("%u elements of %u bytes is %llu bytes, past 4 GB; allocate it with new T[n] (heap arrays take any size on the 64-bit targets)", n, w, (u64)w * (u64)n);
