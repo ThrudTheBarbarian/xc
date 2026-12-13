@@ -802,6 +802,78 @@ void ux_gtk_set_label_selectable(i32 handle, i32 node, i32 on);
 void ux_gtk_set_field_editable(i32 handle, i32 node, i32 on);
 class UXGtkDriver : Object<UXViewDriver>
     {
+    // A menu item's text for the shim: the title, then a tab and its shortcut as a GTK accelerator
+    // ("<Control><Alt>u", "<Control><Shift>bracketleft", "F5"), read as off Apple's platforms (Control is
+    // the command key); the title alone when it has no shortcut here.
+    static u8* gtkAccelText(u8* s)
+        {
+        u8 k = UXMenuKey.keyFor(s, false);
+        if (k == (u8)0)
+            {
+            return UXMenuKey.title(s);
+            }
+        i32 m = UXMenuKey.modsFor(s, false);
+        u8* t = UXMenuKey.title(s);
+        u8* a = UXStr.append(t, (u8*)"\t");
+        if ((m & (i32)UX_MOD_CTRL) != (i32)0)
+            {
+            a = UXStr.append(a, (u8*)"<Control>");
+            }
+        if ((m & (i32)UX_MOD_ALT) != (i32)0)
+            {
+            a = UXStr.append(a, (u8*)"<Alt>");
+            }
+        if ((m & (i32)UX_MOD_SHIFT) != (i32)0)
+            {
+            a = UXStr.append(a, (u8*)"<Shift>");
+            }
+        return UXStr.append(a, UXGtkDriver.gtkKeyName(k));
+        }
+    // a shortcut's key byte as a GDK key name
+    static u8* gtkKeyName(u8 k)
+        {
+        if (k >= (u8)'A' && k <= (u8)'Z')
+            {
+            u8* one = new u8[(u32)2];
+            one[0] = (u8)(k + (u8)32);
+            one[1] = (u8)0;
+            return one;
+            }
+        if (k >= (u8)UX_MK_F1 && k < (u8)((i32)UX_MK_F1 + (i32)12))
+            {
+            return UXMenuKey.keyName(k); // "F1".."F12"
+            }
+        if (k == (u8)UX_MK_BACKSPACE) { return (u8*)"BackSpace"; }
+        if (k == (u8)UX_MK_TAB) { return (u8*)"Tab"; }
+        if (k == (u8)UX_MK_RETURN) { return (u8*)"Return"; }
+        if (k == (u8)UX_MK_ESCAPE) { return (u8*)"Escape"; }
+        if (k == (u8)UX_MK_SPACE) { return (u8*)"space"; }
+        if (k == (u8)UX_MK_DELETE) { return (u8*)"Delete"; }
+        if (k == (u8)UX_MK_UP) { return (u8*)"Up"; }
+        if (k == (u8)UX_MK_DOWN) { return (u8*)"Down"; }
+        if (k == (u8)UX_MK_LEFT) { return (u8*)"Left"; }
+        if (k == (u8)UX_MK_RIGHT) { return (u8*)"Right"; }
+        if (k == (u8)UX_MK_HOME) { return (u8*)"Home"; }
+        if (k == (u8)UX_MK_END) { return (u8*)"End"; }
+        if (k == (u8)UX_MK_PAGEUP) { return (u8*)"Page_Up"; }
+        if (k == (u8)UX_MK_PAGEDOWN) { return (u8*)"Page_Down"; }
+        if (k == (u8)'[') { return (u8*)"bracketleft"; }
+        if (k == (u8)']') { return (u8*)"bracketright"; }
+        if (k == (u8)'\\') { return (u8*)"backslash"; }
+        if (k == (u8)',') { return (u8*)"comma"; }
+        if (k == (u8)'.') { return (u8*)"period"; }
+        if (k == (u8)'/') { return (u8*)"slash"; }
+        if (k == (u8)';') { return (u8*)"semicolon"; }
+        if (k == (u8)'\'') { return (u8*)"apostrophe"; }
+        if (k == (u8)'-') { return (u8*)"minus"; }
+        if (k == (u8)'=') { return (u8*)"equal"; }
+        if (k == (u8)'`') { return (u8*)"grave"; }
+        if (k == (u8)'+') { return (u8*)"plus"; }
+        u8* c = new u8[(u32)2];
+        c[0] = k;
+        c[1] = (u8)0;
+        return c;
+        }
 
     void init(void)
         {
@@ -2641,15 +2713,15 @@ class UXGtkDriver : Object<UXViewDriver>
                     }
                 else if (s[0] == (u8)1) // pre-ticked
                     {
-                    ux_gtk_menu_add_item(bar, ti, j, &s[1], (i32)1, (i32)0, (i32)0);
+                    ux_gtk_menu_add_item(bar, ti, j, UXGtkDriver.gtkAccelText(&s[1]), (i32)1, (i32)0, (i32)0);
                     }
                 else if (s[0] == (u8)2) // disabled
                     {
-                    ux_gtk_menu_add_item(bar, ti, j, &s[1], (i32)0, (i32)1, (i32)0);
+                    ux_gtk_menu_add_item(bar, ti, j, UXGtkDriver.gtkAccelText(&s[1]), (i32)0, (i32)1, (i32)0);
                     }
                 else
                     {
-                    ux_gtk_menu_add_item(bar, ti, j, s, (i32)0, (i32)0, (i32)0);
+                    ux_gtk_menu_add_item(bar, ti, j, UXGtkDriver.gtkAccelText(s), (i32)0, (i32)0, (i32)0);
                     }
                 }
             }

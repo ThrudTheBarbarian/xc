@@ -2129,6 +2129,18 @@ class UXWebDriver : Object<UXViewDriver>
         gWebMenuLen = gWebMenuLen + (i32)1;
         gWebMenuBuf[gWebMenuLen] = (u8)0;
         }
+    void menuPutNum(i32 n)
+        {
+        if (n >= (i32)100)
+            {
+            self.menuPut((u8)((i32)'0' + n / (i32)100));
+            }
+        if (n >= (i32)10)
+            {
+            self.menuPut((u8)((i32)'0' + (n / (i32)10) % (i32)10));
+            }
+        self.menuPut((u8)((i32)'0' + n % (i32)10));
+        }
     void menuPutRaw(u8* s)
         {
         for (i32 i = (i32)0; s[i] != (u8)0; i = i + (i32)1)
@@ -2202,16 +2214,21 @@ class UXWebDriver : Object<UXViewDriver>
                 u8* body = checked + disabled > (i32)0 ? &it[1] : it;
                 self.menuPutRaw(opens ? (u8*)"{\"sub\":1,\"text\":" : (u8*)"{\"text\":");
                 self.menuPutStr(UXMenuKey.title(body));
-                // a shortcut: the page shows it and handles the key (Command on a Mac, Control elsewhere)
-                u8 key = UXMenuKey.key(body);
-                if (key != (u8)0)
+                // a shortcut: the page shows it and handles the key.  Both readings go, as the page
+                // alone knows whether it runs on a Mac: mk/mm there (Command is the command key), ok/om
+                // elsewhere (UXMenuKey: the key byte, and the UX_MOD_* modifiers an event carries)
+                u8 mk = UXMenuKey.keyFor(body, true);
+                u8 ok = UXMenuKey.keyFor(body, false);
+                if (mk != (u8)0 || ok != (u8)0)
                     {
-                    u8 ks[2];
-                    ks[(i32)0] = key;
-                    ks[(i32)1] = (u8)0;
-                    self.menuPutRaw((u8*)",\"key\":");
-                    self.menuPutStr(&ks[(i32)0]);
-                    self.menuPutRaw(UXMenuKey.shift(body) ? (u8*)",\"shift\":1" : (u8*)"");
+                    self.menuPutRaw((u8*)",\"mk\":");
+                    self.menuPutNum((i32)mk);
+                    self.menuPutRaw((u8*)",\"mm\":");
+                    self.menuPutNum(UXMenuKey.modsFor(body, true));
+                    self.menuPutRaw((u8*)",\"ok\":");
+                    self.menuPutNum((i32)ok);
+                    self.menuPutRaw((u8*)",\"om\":");
+                    self.menuPutNum(UXMenuKey.modsFor(body, false));
                     }
                 self.menuPutRaw(checked != (i32)0 ? (u8*)",\"checked\":1" : (u8*)"");
                 self.menuPutRaw(disabled != (i32)0 ? (u8*)",\"disabled\":1" : (u8*)"");

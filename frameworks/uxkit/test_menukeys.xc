@@ -1,6 +1,8 @@
 // test_menukeys.xc — menu shortcuts, neutrally: how an item carries one, how a driver reads it back
 // (UXMenuKey), and the matcher that fires an item from a key press on the backends whose menus do
-// not handle their own keys.  No driver, so it runs on every target.
+// not handle their own keys.  No driver, so it runs on every target.  Then shortcuts with Option,
+// Control and keys without a character (setShortcutMods), how each reads on Apple's platforms and
+// elsewhere, an explicit one elsewhere (setShortcutElsewhere), and matching them.
 #import <Stdio.xc>
 #import "UXMenu.xc"
 #import "UXEvent.xc"
@@ -94,7 +96,7 @@ void main(void)
     check("Shift", UXMenuKey.shift(redo.encoded()) ? (i32)1 : (i32)0, (i32)1);
     check("no Shift", UXMenuKey.shift(undo.encoded()) ? (i32)1 : (i32)0, (i32)0);
     checkStr("the title alone", UXMenuKey.title(redo.encoded()), (u8*)"Redo");
-    checkStr("Win32 spells it out", UXMenuKey.labelled(redo.encoded(), (u8*)"\t", (u8*)"Ctrl+", (u8*)"Shift+"), (u8*)"Redo\tShift+Ctrl+Z");
+    checkStr("Win32 spells it out", UXMenuKey.labelled(redo.encoded(), (u8*)"\t", (u8*)"Ctrl+", (u8*)"Shift+"), (u8*)"Redo\tCtrl+Shift+Z");
     checkStr("GEM writes ^Z", UXMenuKey.labelled(undo.encoded(), (u8*)"  ", (u8*)"^", (u8*)"S"), (u8*)"Undo  ^Z");
     check("no shortcut, no key", (i32)UXMenuKey.key(plain.encoded()), (i32)0);
 
@@ -120,6 +122,82 @@ void main(void)
     check("Command+Shift+Z fires Redo", bar.performShortcut(key((u8)'z', (u16)(UX_MOD_CMD | UX_MOD_SHIFT))) ? (i32)1 : (i32)0, (i32)1);
     check("  Redo", gRedo, (i32)2);
     gUXCommandModifier = (u16)UX_MOD_CTRL;
+
+    Stdio.printf("-- Option, Control and keys without a character (setShortcutMods)\n");
+    UXMenu* mb = bar.addMenu((u8*)"Mailbox");
+    UXMenuItem* raw = mb.addItem((u8*)"Raw Source", &t.onCopy).setShortcutMods((u16)'u', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
+    UXMenuItem* side = mb.addItem((u8*)"Hide Sidebar", &t.onCopy).setShortcutMods((u16)'S', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));
+    UXMenuItem* prev = mb.addItem((u8*)"Previous Mailbox", &t.onUndo).setShortcutMods((u16)'[', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));
+    UXMenuItem* next = mb.addItem((u8*)"Next Mailbox", &t.onRedo).setShortcutMods((u16)']', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));
+    UXMenuItem* act = mb.addItem((u8*)"Activity", &t.onNothing).setShortcutMods((u16)'0', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
+    UXMenuItem* del = mb.addItem((u8*)"Delete", &t.onNothing).setShortcutMods((u16)UX_KEY_BACKSPACE, (i32)UX_MOD_COMMAND);
+    UXMenuItem* f5 = mb.addItem((u8*)"Get Mail", &t.onNothing).setShortcutMods((u16)UX_KEY_F5, (i32)0);
+    UXMenuItem* arch = mb.addItem((u8*)"Archive", &t.onNothing).setShortcutMods((u16)'A', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND))
+                           .setShortcutElsewhere((u16)'E', (i32)(UX_MOD_CONTROL | UX_MOD_SHIFT));
+    UXMenuItem* maconly = mb.addItem((u8*)"Mac Only", &t.onNothing).setShortcutMods((u16)'J', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND))
+                              .setShortcutElsewhere((u16)0, (i32)0);
+    UXMenuItem* four = mb.addItem((u8*)"Four", &t.onNothing).setShortcutMods((u16)'K', (i32)(UX_MOD_CONTROL | UX_MOD_OPTION | UX_MOD_SHIFT | UX_MOD_COMMAND));
+    checkStr("Option-Command-U encoded", raw.encoded(), (u8*)"Raw Source\t~U");
+    checkStr("Control-Command-[ encoded", prev.encoded(), (u8*)"Previous Mailbox\t^[");
+    u8* fe = f5.encoded();
+    check("F5 alone encoded: no command key", (i32)fe[9], (i32)'!');
+    check("  then F5's byte", (i32)fe[10], (i32)UX_MK_F1 + (i32)4);
+    checkStr("with its own shortcut elsewhere", arch.encoded(), (u8*)"Archive\t^A\x1F^+E");
+    checkStr("none elsewhere", maconly.encoded(), (u8*)"Mac Only\t~J\x1F");
+    check("on a Mac, Option-Command-U: the key", (i32)UXMenuKey.keyFor(raw.encoded(), true), (i32)'U');
+    check("  and Option+Command", UXMenuKey.modsFor(raw.encoded(), true), (i32)(UX_MOD_ALT | UX_MOD_CMD));
+    check("elsewhere, Ctrl+Alt+U", UXMenuKey.modsFor(raw.encoded(), false), (i32)(UX_MOD_CTRL | UX_MOD_ALT));
+    check("on a Mac, Control-Command-S", UXMenuKey.modsFor(side.encoded(), true), (i32)(UX_MOD_CTRL | UX_MOD_CMD));
+    check("elsewhere the Mac's Control becomes Shift: Ctrl+Shift+S", UXMenuKey.modsFor(side.encoded(), false), (i32)(UX_MOD_CTRL | UX_MOD_SHIFT));
+    check("the item's own reading agrees", side.shortcutModsFor(false), (i32)(UX_MOD_CTRL | UX_MOD_SHIFT));
+    check("Control-Command-] elsewhere: Ctrl+Shift+]", UXMenuKey.modsFor(next.encoded(), false), (i32)(UX_MOD_CTRL | UX_MOD_SHIFT));
+    check("Command-Backspace: the key", (i32)UXMenuKey.keyFor(del.encoded(), true), (i32)UX_MK_BACKSPACE);
+    check("F5 has no modifier", UXMenuKey.modsFor(f5.encoded(), false), (i32)0);
+    check("F5's key", (i32)UXMenuKey.keyFor(f5.encoded(), false), (i32)UX_MK_F1 + (i32)4);
+    check("Archive elsewhere: its own key E", (i32)UXMenuKey.keyFor(arch.encoded(), false), (i32)'E');
+    check("  with Ctrl+Shift", UXMenuKey.modsFor(arch.encoded(), false), (i32)(UX_MOD_CTRL | UX_MOD_SHIFT));
+    check("Archive on a Mac stays Control-Command-A", UXMenuKey.modsFor(arch.encoded(), true), (i32)(UX_MOD_CTRL | UX_MOD_CMD));
+    check("a Mac-only item has no key elsewhere", (i32)UXMenuKey.keyFor(maconly.encoded(), false), (i32)0);
+    check("  but keeps it on a Mac", (i32)UXMenuKey.keyFor(maconly.encoded(), true), (i32)'J');
+    check("all four Mac modifiers: none elsewhere (no key left for Control)", (i32)UXMenuKey.keyFor(four.encoded(), false), (i32)0);
+    checkStr("Win32 spells out Ctrl+Alt+U", UXMenuKey.labelledMods(raw.encoded(), (u8*)"\t", (u8*)"Ctrl+", (u8*)"Alt+", (u8*)"Shift+"), (u8*)"Raw Source\tCtrl+Alt+U");
+    checkStr("...Ctrl+Shift+[", UXMenuKey.labelledMods(prev.encoded(), (u8*)"\t", (u8*)"Ctrl+", (u8*)"Alt+", (u8*)"Shift+"), (u8*)"Previous Mailbox\tCtrl+Shift+[");
+    checkStr("...Ctrl+Backspace", UXMenuKey.labelledMods(del.encoded(), (u8*)"\t", (u8*)"Ctrl+", (u8*)"Alt+", (u8*)"Shift+"), (u8*)"Delete\tCtrl+Backspace");
+    checkStr("...F5", UXMenuKey.labelledMods(f5.encoded(), (u8*)"\t", (u8*)"Ctrl+", (u8*)"Alt+", (u8*)"Shift+"), (u8*)"Get Mail\tF5");
+    checkStr("...the Mac-only item shows no shortcut", UXMenuKey.labelledMods(maconly.encoded(), (u8*)"\t", (u8*)"Ctrl+", (u8*)"Alt+", (u8*)"Shift+"), (u8*)"Mac Only");
+
+    Stdio.printf("-- matching them\n");
+    i32 u0 = gUndo;
+    i32 r0 = gRedo;
+    i32 c0 = gCopy;
+    check("elsewhere Ctrl+Alt+U fires Raw Source", bar.performShortcut(key((u8)'u', (u16)(UX_MOD_CTRL | UX_MOD_ALT))) ? (i32)1 : (i32)0, (i32)1);
+    check("  it", gCopy - c0, (i32)1);
+    check("Ctrl+U alone does not", bar.performShortcut(key((u8)'u', (u16)UX_MOD_CTRL)) ? (i32)1 : (i32)0, (i32)0);
+    UXEvent* ctrlBracket = key((u8)27, (u16)(UX_MOD_CTRL | UX_MOD_SHIFT));
+    ctrlBracket.key = (u16)$1A1B; // Control-[ arrives as $1B with the [ key's scan code
+    check("Ctrl+Shift+[ (a control code) fires Previous Mailbox", bar.performShortcut(ctrlBracket) ? (i32)1 : (i32)0, (i32)1);
+    check("  it", gUndo - u0, (i32)1);
+    UXEvent* esc = key((u8)27, (u16)(UX_MOD_CTRL | UX_MOD_SHIFT));
+    esc.key = (u16)UX_KEY_ESCAPE;
+    check("Escape is not [", bar.performShortcut(esc) ? (i32)1 : (i32)0, (i32)0);
+    UXEvent* bs = key((u8)8, (u16)UX_MOD_CTRL);
+    bs.key = (u16)UX_KEY_BACKSPACE;
+    check("Ctrl+Backspace fires Delete", bar.performShortcut(bs) ? (i32)1 : (i32)0, (i32)1);
+    UXEvent* ch = key((u8)8, (u16)UX_MOD_CTRL);
+    ch.key = (u16)$2308; // Control-H: $08 with the H key's scan code
+    check("Ctrl+H is not Backspace", bar.performShortcut(ch) ? (i32)1 : (i32)0, (i32)0);
+    UXEvent* f = key((u8)0, (u16)0);
+    f.key = (u16)UX_KEY_F5;
+    check("F5 alone fires Get Mail", bar.performShortcut(f) ? (i32)1 : (i32)0, (i32)1);
+    check("elsewhere the Mac-only item's Alt+Ctrl+J does nothing", bar.performShortcut(key((u8)'j', (u16)(UX_MOD_CTRL | UX_MOD_ALT))) ? (i32)1 : (i32)0, (i32)0);
+    gUXCommandModifier = (u16)UX_MOD_CMD;
+    check("on a Mac Option-Command-0 fires Activity", bar.performShortcut(key((u8)'0', (u16)(UX_MOD_ALT | UX_MOD_CMD))) ? (i32)1 : (i32)0, (i32)1);
+    check("on a Mac Control-Command-] fires Next Mailbox", bar.performShortcut(key((u8)']', (u16)(UX_MOD_CTRL | UX_MOD_CMD))) ? (i32)1 : (i32)0, (i32)1);
+    check("  it", gRedo - r0, (i32)1);
+    check("on a Mac Command-] alone does not", bar.performShortcut(key((u8)']', (u16)UX_MOD_CMD)) ? (i32)1 : (i32)0, (i32)0);
+    check("on a Mac Option-U alone is typing", bar.performShortcut(key((u8)'u', (u16)UX_MOD_ALT)) ? (i32)1 : (i32)0, (i32)0);
+    gUXCommandModifier = (u16)UX_MOD_CTRL;
+    check("setShortcutMods with 0 clears it", (i32)mb.addItem((u8*)"Clear", &t.onNothing).setShortcutMods((u16)'X', (i32)UX_MOD_COMMAND).setShortcutMods((u16)0, (i32)0).key, (i32)0);
 
     if (gFails == (i32)0)
         {

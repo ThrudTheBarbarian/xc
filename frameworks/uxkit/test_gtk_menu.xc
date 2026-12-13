@@ -18,6 +18,7 @@ extern i32 ux_gtk_menu_test_titles(i32 h);
 extern void ux_gtk_wait_allocated(i32 handle);
 extern i32 ux_gtk_menu_test_accel(i32 t, i32 j, u8* buf, i32 cap);
 extern i32 ux_gtk_menu_test_shortcuts(i32 h, i32 fire);
+extern i32 ux_gtk_menu_test_trigger(i32 h, i32 i, u8* buf, i32 cap);
 
 i32 gFails = 0;
 void ck(bool ok, u8* what, i32 v)
@@ -33,6 +34,23 @@ i32 gQuit;
 i32 gGrid;
 i32 gUndo;
 i32 gRedo;
+// does s contain sub?
+bool hasIn(u8* s, u8* sub)
+    {
+    for (i32 i = (i32)0; s[i] != (u8)0; i = i + (i32)1)
+        {
+        i32 j = (i32)0;
+        while (sub[j] != (u8)0 && s[i + j] == sub[j])
+            {
+            j = j + (i32)1;
+            }
+        if (sub[j] == (u8)0)
+            {
+            return true;
+            }
+        }
+    return false;
+    }
 bool streq(u8* a, u8* b)
     {
     i32 i = (i32)0;
@@ -80,18 +98,39 @@ void main(void)
     UXMenu* edit = bar.addMenu((u8*)"Edit");
     edit.addItem((u8*)"Undo", &c.onUndo).setShortcut((u8)'Z', false);
     edit.addItem((u8*)"Redo", &c.onRedo).setShortcut((u8)'Z', true);
+    // Option, Control and a key without a character (setShortcutMods), read as off Apple's platforms
+    UXMenu* mb = bar.addMenu((u8*)"Mailbox");
+    mb.addItem((u8*)"Raw Source", &c.onNew).setShortcutMods((u16)'U', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
+    mb.addItem((u8*)"Previous Mailbox", &c.onNew).setShortcutMods((u16)'[', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));
+    mb.addItem((u8*)"Delete", &c.onNew).setShortcutMods((u16)UX_KEY_BACKSPACE, (i32)UX_MOD_COMMAND);
     app.setMenuBar(bar);
     win.displayAll();
     ux_gtk_wait_allocated(win.handle);
 
-    ck(ux_gtk_menu_test_titles(win.handle) == (i32)3, "the window shows a menu bar with the three titles", ux_gtk_menu_test_titles(win.handle));
-    u8 acc[32];
+    ck(ux_gtk_menu_test_titles(win.handle) == (i32)4, "the window shows a menu bar with the four titles", ux_gtk_menu_test_titles(win.handle));
+    u8 acc[64];
     ck(ux_gtk_menu_test_accel((i32)2, (i32)0, &acc[(i32)0], (i32)32) == (i32)1 && streq(&acc[(i32)0], (u8*)"<Control>z"),
        "Edit > Undo shows <Control>z", (i32)acc[(i32)0]);
     ck(ux_gtk_menu_test_accel((i32)2, (i32)1, &acc[(i32)0], (i32)32) == (i32)1 && streq(&acc[(i32)0], (u8*)"<Control><Shift>z"),
        "Edit > Redo shows <Control><Shift>z", (i32)acc[(i32)0]);
     ck(ux_gtk_menu_test_accel((i32)0, (i32)0, &acc[(i32)0], (i32)32) == (i32)0, "File > New has none", (i32)0);
-    ck(ux_gtk_menu_test_shortcuts(win.handle, (i32)-1) == (i32)2, "the window holds both shortcuts", ux_gtk_menu_test_shortcuts(win.handle, (i32)-1));
+    ck(ux_gtk_menu_test_accel((i32)3, (i32)0, &acc[(i32)0], (i32)64) == (i32)1 && streq(&acc[(i32)0], (u8*)"<Control><Alt>u"),
+       "Mailbox > Raw Source (Option-Command-U) shows <Control><Alt>u", (i32)acc[(i32)0]);
+    ck(ux_gtk_menu_test_accel((i32)3, (i32)1, &acc[(i32)0], (i32)64) == (i32)1 && streq(&acc[(i32)0], (u8*)"<Control><Shift>bracketleft"),
+       "Mailbox > Previous Mailbox (Control-Command-[) shows <Control><Shift>bracketleft", (i32)acc[(i32)0]);
+    ck(ux_gtk_menu_test_accel((i32)3, (i32)2, &acc[(i32)0], (i32)64) == (i32)1 && streq(&acc[(i32)0], (u8*)"<Control>BackSpace"),
+       "Mailbox > Delete (Command-Backspace) shows <Control>BackSpace", (i32)acc[(i32)0]);
+    ck(ux_gtk_menu_test_shortcuts(win.handle, (i32)-1) == (i32)5, "the window holds all five shortcuts", ux_gtk_menu_test_shortcuts(win.handle, (i32)-1));
+    ck(ux_gtk_menu_test_trigger(win.handle, (i32)2, &acc[(i32)0], (i32)64) == (i32)1 && hasIn(&acc[(i32)0], (u8*)"<Control>") &&
+       hasIn(&acc[(i32)0], (u8*)"<Alt>") && !hasIn(&acc[(i32)0], (u8*)"<Shift>") && hasIn(&acc[(i32)0], (u8*)">u"),
+       "GTK parses <Control><Alt>u into a key trigger", (i32)acc[(i32)0]);
+    ck(ux_gtk_menu_test_trigger(win.handle, (i32)3, &acc[(i32)0], (i32)64) == (i32)1 && hasIn(&acc[(i32)0], (u8*)"<Control>") &&
+       hasIn(&acc[(i32)0], (u8*)"<Shift>") && hasIn(&acc[(i32)0], (u8*)"bracketleft"),
+       "...and <Control><Shift>bracketleft", (i32)acc[(i32)0]);
+    Stdio.printf("    (trigger 3: %s)\n", &acc[(i32)0]);
+    ck(ux_gtk_menu_test_trigger(win.handle, (i32)4, &acc[(i32)0], (i32)64) == (i32)1 && hasIn(&acc[(i32)0], (u8*)"<Control>") &&
+       hasIn(&acc[(i32)0], (u8*)"BackSpace"),
+       "...and <Control>BackSpace", (i32)acc[(i32)0]);
     ux_gtk_menu_test_shortcuts(win.handle, (i32)1);
     ck(gRedo == (i32)1 && gUndo == (i32)0, "the Redo shortcut fires Redo", gRedo * (i32)10 + gUndo);
     ux_gtk_menu_test_activate((i32)0, (i32)0);
@@ -116,7 +155,7 @@ void main(void)
     late.open((u8*)"Later", UXGeom.make((i16)360, (i16)80, (i16)200, (i16)100), new UXView());
     app.addWindow(late);
     late.displayAll();
-    ck(ux_gtk_menu_test_titles(late.handle) == (i32)3, "a window opened afterwards has the bar too", ux_gtk_menu_test_titles(late.handle));
+    ck(ux_gtk_menu_test_titles(late.handle) == (i32)4, "a window opened afterwards has the bar too", ux_gtk_menu_test_titles(late.handle));
     if (gFails == (i32)0)
         {
         Stdio.printf("PASS: GTK menus -- a native menu bar, picks, ticks, greying, every window\n");

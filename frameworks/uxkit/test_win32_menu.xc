@@ -20,6 +20,67 @@ pointer GetMenu(pointer hwnd);
 i32 GetMenuStringA(pointer menu, u32 id, u8* buf, i32 cap, u32 flags);
 i32 SetKeyboardState(u8* keys);
 
+// Keys held (VK_CONTROL $11, VK_MENU $12, VK_SHIFT $10), then key `vk` pressed through the real queue:
+// the driver's accelerator table turns it into the item's WM_COMMAND, which comes back as a menu
+// selection.  The item's ordinal in title `t`, or -1 when no item was chosen.
+i32 pressKey(UXWin32Driver* drv, pointer hwnd, bool ctrl, bool alt, bool shift, u32 vk, i32 t)
+    {
+    u8 keys[256];
+    for (i32 k = (i32)0; k < (i32)256; k = k + (i32)1)
+        {
+        keys[k] = (u8)0;
+        }
+    if (ctrl)
+        {
+        keys[(i32)$11] = (u8)$80;
+        }
+    if (alt)
+        {
+        keys[(i32)$12] = (u8)$80;
+        }
+    if (shift)
+        {
+        keys[(i32)$10] = (u8)$80;
+        }
+    SetKeyboardState(&keys[(i32)0]);
+    PostMessageA(hwnd, alt ? (u32)$0104 : (u32)WM_KEYDOWN, (pointer)vk, (pointer)1); // WM_SYSKEYDOWN with Alt
+    i32 got = (i32)-1;
+    UXEvent* ev = new UXEvent();
+    // everything now in the queue, the key and what it makes (a message a thread posts itself does
+    // not end a timed wait, so take them while there are any)
+    MSG peek;
+    for (i32 n = (i32)0; n < (i32)20 && PeekMessageA((pointer)&peek, (pointer)0, (u32)0, (u32)0, (u32)0) != (i32)0; n = n + (i32)1)
+        {
+        drv.nextEvent((i32)0, ev);
+        if (ev.kind == (u8)UXEventMenuSelect && ev.a == t + (i32)2)
+            {
+            got = ev.b;
+            }
+        }
+    for (i32 k = (i32)0; k < (i32)256; k = k + (i32)1)
+        {
+        keys[k] = (u8)0;
+        }
+    SetKeyboardState(&keys[(i32)0]);
+    return got;
+    }
+// the accelerator table's entry for command `id`: its flags * 65536 + its virtual key; -1 for none
+i32 accelOf(i32 id)
+    {
+    u8 buf[1536];
+    i32 n = CopyAcceleratorTableA(gW32Accel, (pointer)&buf[(i32)0], (i32)256);
+    for (i32 i = (i32)0; i < n; i = i + (i32)1)
+        {
+        i32 o = i * (i32)6;
+        i32 cmd = (i32)buf[o + (i32)4] | ((i32)buf[o + (i32)5] << (i32)8);
+        if (cmd == id)
+            {
+            return (i32)buf[o] * (i32)65536 + ((i32)buf[o + (i32)2] | ((i32)buf[o + (i32)3] << (i32)8));
+            }
+        }
+    return (i32)-1;
+    }
+
 class Controller : Object<UXApplicationDelegate>
     {
     UXWin32Driver* drv;
@@ -67,8 +128,37 @@ class Controller : Object<UXApplicationDelegate>
         file.addItem((u8*)"Quit", &self.onQuit);
         UXMenu* edit = bar.addMenu((u8*)"Edit");
         edit.addItem((u8*)"Cut", &self.onCut).setShortcut((u8)'X', false);
+        UXMenu* mb = bar.addMenu((u8*)"Mailbox");
+        mb.addItem((u8*)"Raw Source", &self.onNew).setShortcutMods((u16)'U', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
+        mb.addItem((u8*)"Previous Mailbox", &self.onNew).setShortcutMods((u16)'[', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));
+        mb.addItem((u8*)"Delete", &self.onNew).setShortcutMods((u16)UX_KEY_BACKSPACE, (i32)UX_MOD_COMMAND);
+        mb.addItem((u8*)"Mac Only", &self.onNew).setShortcutMods((u16)'J', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND)).setShortcutElsewhere((u16)0, (i32)0);
+        mb.addItem((u8*)"Get Mail", &self.onNew).setShortcutMods((u16)UX_KEY_F5, (i32)0);
         app.setMenuBar(bar); // menuBuild + menuShow -> a per-window HMENU
         Stdio.printf("menu installed: %s\n", bar.tree != (pointer)0 ? "yes" : "no");
+        {
+        pointer mh = drv.windowNative(win.handle);
+        u8 lab[64];
+        GetMenuStringA(GetMenu(mh), (u32)513, &lab[(i32)0], (i32)64, (u32)0);
+        Stdio.printf("raw source shows: %s\n", &lab[(i32)0]);
+        GetMenuStringA(GetMenu(mh), (u32)514, &lab[(i32)0], (i32)64, (u32)0);
+        Stdio.printf("previous mailbox shows: %s\n", &lab[(i32)0]);
+        GetMenuStringA(GetMenu(mh), (u32)515, &lab[(i32)0], (i32)64, (u32)0);
+        Stdio.printf("delete shows: %s\n", &lab[(i32)0]);
+        GetMenuStringA(GetMenu(mh), (u32)516, &lab[(i32)0], (i32)64, (u32)0);
+        Stdio.printf("mac only shows: %s\n", &lab[(i32)0]);
+        // the accelerator table: FVIRTKEY 1, FSHIFT 4, FCONTROL 8, FALT 16
+        Stdio.printf("accelerators: raw source %d/%d, previous %d/%d, delete %d/%d, mac only %d, get mail %d/%d\n",
+                     accelOf((i32)513) / (i32)65536, accelOf((i32)513) % (i32)65536, accelOf((i32)514) / (i32)65536,
+                     accelOf((i32)514) % (i32)65536, accelOf((i32)515) / (i32)65536, accelOf((i32)515) % (i32)65536,
+                     accelOf((i32)516), accelOf((i32)517) / (i32)65536, accelOf((i32)517) % (i32)65536);
+        Stdio.printf("ctrl+alt+U chooses item %d (Raw Source 0)\n", pressKey(drv, mh, true, true, false, (u32)$55, (i32)2));
+        Stdio.printf("ctrl+shift+[ chooses item %d (Previous Mailbox 1)\n", pressKey(drv, mh, true, false, true, (u32)$DB, (i32)2));
+        Stdio.printf("ctrl+backspace chooses item %d (Delete 2)\n", pressKey(drv, mh, true, false, false, (u32)$08, (i32)2));
+        Stdio.printf("ctrl+[ alone chooses item %d (none -1)\n", pressKey(drv, mh, true, false, false, (u32)$DB, (i32)2));
+        Stdio.printf("ctrl+alt+J chooses item %d (none -1: Mac only)\n", pressKey(drv, mh, true, true, false, (u32)$4A, (i32)2));
+        Stdio.printf("F5 chooses item %d (Get Mail 4)\n", pressKey(drv, mh, false, false, false, (u32)$74, (i32)2));
+        }
 
         // The OS delivers two menu picks, then a quit.  ids encode (title,item)+1:
         // File>Open = (0,1) -> 2 ; Edit>Cut = (1,0) -> 257.  They travel the real queue.

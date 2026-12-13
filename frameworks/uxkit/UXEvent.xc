@@ -71,6 +71,19 @@ enum UXEventKind = {
 #define UX_KEY_PAGEDOWN $5100
 #define UX_KEY_F10 $4400  // the function key (its scan code); Shift-F10 opens a context menu
 #define UX_KEY_MENU $5D00 // the context-menu ("application") key
+// The other function keys, by their scan codes (F1-F10 are $3B-$44; F11 and F12 $85, $86).
+#define UX_KEY_F1 $3B00
+#define UX_KEY_F2 $3C00
+#define UX_KEY_F3 $3D00
+#define UX_KEY_F4 $3E00
+#define UX_KEY_F5 $3F00
+#define UX_KEY_F6 $4000
+#define UX_KEY_F7 $4100
+#define UX_KEY_F8 $4200
+#define UX_KEY_F9 $4300
+#define UX_KEY_F11 $8500
+#define UX_KEY_F12 $8600
+#define UX_KEY_SPACE $20
 // The modifier keys held at the event, in ev.modifiers, on every backend for presses, drags, the
 // wheel and keys.  The first four are GEM's kstate (right-shift | left-shift | ctrl | alt); Command
 // (Apple's) is the toolkit's own.  On macOS a Control-click arrives as the right button.
@@ -78,6 +91,11 @@ enum UXEventKind = {
 #define UX_MOD_CTRL $04
 #define UX_MOD_ALT $08
 #define UX_MOD_CMD $10
+// The same keys by their Mac names, for a menu item's shortcut (UXMenuItem.setShortcutMods), which
+// names them as macOS does: Command is the platform's command key (Control elsewhere), Option is Alt.
+#define UX_MOD_COMMAND $10
+#define UX_MOD_CONTROL $04
+#define UX_MOD_OPTION $08
 
 // The platform's command key: Command on Apple's platforms, Control elsewhere.  A menu shortcut is
 // matched on it, and a click with it held adds an item to a selection or takes it away.  The driver

@@ -203,6 +203,10 @@ pointer CreateFontA(i32 cHeight, i32 cWidth, i32 esc, i32 orient, i32 weight,
 
 // Menus.  A menu bar is a per-window HMENU; Windows sends WM_COMMAND(id) when an item fires.
 pointer CreateMenu(void);
+pointer CreateAcceleratorTableA(pointer accels, i32 n); // ACCEL[n]: {BYTE fVirt; WORD key; WORD cmd} at 6 bytes each
+i32 DestroyAcceleratorTable(pointer accel);
+i32 TranslateAcceleratorA(pointer hwnd, pointer accel, pointer msg);
+i32 CopyAcceleratorTableA(pointer accel, pointer out, i32 n);
 pointer CreatePopupMenu(void);
 i32 AppendMenuA(pointer menu, u32 flags, pointer idOrSubmenu, pointer text);
 i32 SetMenu(pointer hwnd, pointer menu);

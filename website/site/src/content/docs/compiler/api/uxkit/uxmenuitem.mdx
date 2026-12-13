@@ -21,17 +21,45 @@ edit.addItem((u8*)"Redo", &self.onRedo).setShortcut('Z', true);   // with Shift
 ```
 
 The key is pressed with the platform's command key: Command on macOS and iOS,
-Control elsewhere. Each backend shows the shortcut the way its own menus do and
-fires the item when it is pressed:
+Control elsewhere. A shortcut can use Option, Control and Shift as well, and a
+key without a character, with [`setShortcutMods`](#setshortcutmods):
+
+```c
+mailbox.addItem((u8*)"Raw Source", &self.onRaw)
+    .setShortcutMods((u16)'U', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));      // ⌥⌘U
+mailbox.addItem((u8*)"Previous Mailbox", &self.onPrev)
+    .setShortcutMods((u16)'[', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));     // ⌃⌘[
+mailbox.addItem((u8*)"Delete", &self.onDelete)
+    .setShortcutMods((u16)UX_KEY_BACKSPACE, (i32)UX_MOD_COMMAND);           // ⌘⌫
+```
+
+The modifiers are named as macOS names them. Off Apple's platforms Command is
+Control, Option is Alt, and Shift is Shift. The Mac's Control has no key of its
+own there once Command has taken Control, so it becomes Shift when the shortcut
+has none, else Alt when it has none; a shortcut that already uses all four has
+none there. Control+Alt is AltGr on many keyboards, which types characters, so
+it is never chosen for the Mac's Control. [`setShortcutElsewhere`](#setshortcutelsewhere)
+gives the shortcut off Apple's platforms explicitly, or none there.
+
+| on a Mac | elsewhere |
+| --- | --- |
+| ⌘Z | Ctrl+Z |
+| ⌥⌘U | Ctrl+Alt+U |
+| ⌃⌘S | Ctrl+Shift+S |
+| ⌃⇧⌘S | Ctrl+Alt+Shift+S |
+| ⌃X (Control alone) | Ctrl+X |
+
+Each backend shows the shortcut the way its own menus do and fires the item
+when it is pressed, a native text field having the keyboard included:
 
 | backend | shown as | handled by |
 | --- | --- | --- |
-| AppKit | ⌘Z, ⇧⌘Z | the menu's key equivalent |
-| GTK | Ctrl+Z | a shortcut controller on each window |
-| Win32 | Ctrl+Z, right-aligned | [`UXMenuBar.performShortcut`](/compiler/api/uxkit/uxmenubar/#performshortcut) |
-| web | ⌘Z on a Mac, Ctrl+Z elsewhere | the page |
-| GEM | `^Z` in the item's text | `UXMenuBar.performShortcut` |
-| iOS, Android | not shown | not handled |
+| AppKit | ⌘Z, ⌥⌘U, ⌃⌘[ | the menu's key equivalent |
+| GTK | Ctrl+Z, Ctrl+Alt+U | a shortcut controller on each window |
+| Win32 | Ctrl+Z, Ctrl+Alt+U, right-aligned | the window's accelerator table |
+| web | ⌥⌘U on a Mac, Ctrl+Alt+U elsewhere | the page, by the key's code |
+| GEM | `^Z` in the item's text | [`UXMenuBar.performShortcut`](/compiler/api/uxkit/uxmenubar/#performshortcut) |
+| iOS, Android | not shown | `UXMenuBar.performShortcut`, from a hardware keyboard |
 
 ## Topics
 
@@ -63,6 +91,44 @@ UXMenuItem* setShortcut(u8 k, bool shift)
 Gives the item a shortcut: the command key with `k`, and Shift as well when
 `shift`. A letter is stored in upper case. Returns the item, so it can follow
 `addItem` on the same line. Set it before the bar is installed.
+
+### setShortcutMods
+
+```c
+UXMenuItem* setShortcutMods(u16 k, i32 mods)
+```
+
+Gives the item a shortcut with any modifier keys: `UX_MOD_COMMAND` (the
+command key), `UX_MOD_CONTROL`, `UX_MOD_OPTION` and `UX_MOD_SHIFT`, combined
+with `|`. `k` is a character (a letter in either case, a digit, a mark such as
+`[` or `]`) or a key without one: `UX_KEY_BACKSPACE`, `UX_KEY_DELETE` (forward
+delete), `UX_KEY_RETURN`, `UX_KEY_ESCAPE`, `UX_KEY_TAB`, `UX_KEY_SPACE`, the
+arrows, `UX_KEY_HOME`, `UX_KEY_END`, `UX_KEY_PAGEUP`, `UX_KEY_PAGEDOWN` and
+`UX_KEY_F1` to `UX_KEY_F12`. A shortcut without the command key, such as F5
+alone, is allowed. A key of 0 clears the shortcut. Returns the item.
+
+### setShortcutElsewhere
+
+```c
+UXMenuItem* setShortcutElsewhere(u16 k, i32 mods)
+```
+
+The shortcut off Apple's platforms, in place of the one
+[`setShortcutMods`](#setshortcutmods) derives there. `mods` are
+`UX_MOD_CONTROL`, `UX_MOD_OPTION` (Alt) and `UX_MOD_SHIFT` as those keyboards
+have them. A key of 0 gives the item no shortcut there, for a Mac-only one.
+Returns the item.
+
+### shortcutKeyFor
+
+```c
+u8 shortcutKeyFor(bool apple)
+i32 shortcutModsFor(bool apple)
+```
+
+The shortcut's key (a [`UXMenuKey`](/compiler/api/uxkit/uxmenukey/) key byte,
+0 for none) and modifier keys (`UX_MOD_*`, as an event carries them) on Apple's
+platforms (`apple`) or elsewhere.
 
 ### setRole
 

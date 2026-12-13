@@ -114,6 +114,7 @@ void ux_ak_run(void); // interactive: [NSApp run] owns the loop
 i32 ux_ak_quit(void); // nonzero once the close box was hit
 void ux_ak_stop(void);
 void ux_ak_menu_item_key(pointer sub, i32 tag, i32 key, i32 shift);
+void ux_ak_menu_item_keymods(pointer sub, i32 tag, i32 key, i32 mods);
 void ux_ak_set_dispatch(pointer fn);
 void ux_ak_set_file_drop(pointer fn); // files dropped on a window: xgAKFileDrop
 void ux_ak_set_item_drop(pointer fn); // a table row dropped on a window: xgAKItemDrop
@@ -3497,9 +3498,9 @@ class UXAppKitDriver : Object<UXViewDriver>
                         }
                     ux_ak_menu_add_item(sub, UXMenuKey.title(text), tag, checked, disabled, (i32)0);
                     // AppKit fires a key equivalent itself, before the window sees the key
-                    if (UXMenuKey.key(text) != (u8)0)
+                    if (UXMenuKey.keyFor(text, true) != (u8)0)
                         {
-                        ux_ak_menu_item_key(sub, tag, (i32)UXMenuKey.key(text), UXMenuKey.shift(text) ? (i32)1 : (i32)0);
+                        ux_ak_menu_item_keymods(sub, tag, (i32)UXMenuKey.keyFor(text, true), UXMenuKey.modsFor(text, true));
                         }
                     }
                 }

@@ -1494,12 +1494,12 @@ static GMenu* menu_cur_section(UXGtkMenu* m, int t)
     {
     return m->depth > 0 ? m->openSec[m->depth] : m->section[t];
     }
-/* Menu shortcuts: the item's text ends in a tab, "+" for Shift and the key ("Undo\tZ").  The menu
+/* Menu shortcuts: the item's text ends in a tab and the GTK accelerator ("Undo\t<Control>z").  The menu
  * shows it (the item's "accel" attribute, display only), and a global-scope shortcut controller on
  * each window that carries the bar handles it.  (The window gathers global controllers into one
  * of its own, so the shortcuts appear twice among its controllers but fire once.) */
 #define UX_GTK_MAXKEYS 128
-static char gKeyTrigger[UX_GTK_MAXKEYS][32];
+static char gKeyTrigger[UX_GTK_MAXKEYS][64];
 static char gKeyAction[UX_GTK_MAXKEYS][40];
 static int gKeyN = 0;
 static GtkEventController* gKeyCtl[UXGTK_MAXW];
@@ -1580,11 +1580,8 @@ void ux_gtk_menu_add_item(void* bar, int t, int j, const char* text, int checked
     size_t n = (size_t)(tab - text) < sizeof label - 1 ? (size_t)(tab - text) : sizeof label - 1;
     memcpy(label, text, n);
     label[n] = 0;
-    int shift = tab[1] == '+';
-    int key = shift ? tab[2] : tab[1];
-    char accel[32];
-    snprintf(accel, sizeof accel, "<Control>%s%c", shift ? "<Shift>" : "",
-             (key >= 'A' && key <= 'Z') ? key + 32 : key);
+    char accel[64]; /* the driver hands the accelerator ready made: "<Control><Alt>u", "F5" */
+    snprintf(accel, sizeof accel, "%s", tab + 1);
     GMenuItem* mi = g_menu_item_new(label, detailed);
     g_menu_item_set_attribute(mi, "accel", "s", accel);
     g_menu_append_item(menu_cur_section(m, t), mi);
@@ -1834,6 +1831,29 @@ int ux_gtk_menu_test_shortcuts(int h, int fire)
     return n;
     }
 
+/* For tests: shortcut i of window h's menu controller as GTK parsed it (its trigger written back),
+ * copied into buf; 0 when there is none or it did not parse. */
+int ux_gtk_menu_test_trigger(int h, int i, char* buf, int cap)
+    {
+    if (h <= 0 || h >= UXGTK_MAXW || !gKeyCtl[h] || cap <= 0)
+        return 0;
+    buf[0] = 0;
+    GListModel* sc = G_LIST_MODEL(gKeyCtl[h]);
+    if (i < 0 || i >= (int)g_list_model_get_n_items(sc))
+        return 0;
+    GtkShortcut* cut = GTK_SHORTCUT(g_list_model_get_item(sc, (guint)i));
+    GtkShortcutTrigger* tr = gtk_shortcut_get_trigger(cut);
+    int ok = 0;
+    if (tr && GTK_IS_KEYVAL_TRIGGER(tr))
+        {
+        char* str = gtk_shortcut_trigger_to_string(tr);
+        snprintf(buf, (size_t)cap, "%s", str);
+        g_free(str);
+        ok = 1;
+        }
+    g_object_unref(cut);
+    return ok;
+    }
 /* ── drags and drops between the app's own widgets ────────────────────────────
  * A row dragged out of a table or an outline carries its text as a string marked as the app's own
  * (UX_ROW_MARK first), so a drop knows it from text dragged in from elsewhere.  Each window's

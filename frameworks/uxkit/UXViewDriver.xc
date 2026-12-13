@@ -86,10 +86,31 @@ enum UXKind = {UXKindBox = 0, UXKindView = 1, UXKindButton = 2, UXKindField = 3,
 // gets the \x03/\x04 markers.  menuBuild takes an array of
 // these.  Layout matches GEM's menu_def (const char*, const char**, int) so the GEM driver
 // reads the same bytes; a Win32/AppKit driver walks the same array to build its native menu.
-// A menu item's shortcut, as UXMenuItem.encoded writes it after the title: a tab, "+" when it
-// needs Shift, then the key ("Undo\tZ", "Redo\t+Z").  The command key is implied: Command on
-// macOS and iOS, Control elsewhere.  Each driver shows it its own way and strips it from the
-// title.
+// A menu item's shortcut, as UXMenuItem.encoded writes it after the title: a tab, then the shortcut as
+// the Mac names it -- markers, then the key as one byte ("Undo\tZ", "Redo\t+Z", "Raw Source\t~U").  The
+// markers: "!" no command key (Command is implied otherwise), "^" Control, "~" Option, "+" Shift.  An
+// item can also give the shortcut it has off Apple's platforms: a \x1F, then "^" Control, "~" Alt and
+// "+" Shift as there, then the key, or nothing after the \x1F for none there.  The key is always the
+// byte before the end (or before the \x1F), so any key, a marker's own character included, can be one.
+// A letter is upper case; the keys without a character are the UX_MK_* bytes below.  Each driver
+// reads it with keyFor and modsFor, which give the key and the modifier keys (UX_MOD_*, as an event
+// carries them) for its platform, shows it its own way, and strips it from the title (title).
+#define UX_MK_BACKSPACE $08
+#define UX_MK_TAB $09
+#define UX_MK_RETURN $0D
+#define UX_MK_ESCAPE $1B
+#define UX_MK_SPACE $20
+#define UX_MK_DELETE $7F // forward delete
+#define UX_MK_UP $80
+#define UX_MK_DOWN $81
+#define UX_MK_LEFT $82
+#define UX_MK_RIGHT $83
+#define UX_MK_HOME $84
+#define UX_MK_END $85
+#define UX_MK_PAGEUP $86
+#define UX_MK_PAGEDOWN $87
+#define UX_MK_F1 $90 // F1-F12 are $90-$9B
+#define UX_MK_OTHER $1F // starts the shortcut off Apple's platforms
 class UXMenuKey
     {
     // where the shortcut starts (the tab), or -1
@@ -104,20 +125,257 @@ class UXMenuKey
             }
         return (i32)-1;
         }
-    // the key, or 0 when there is no shortcut
-    static u8 key(u8* s)
+    // where the Mac shortcut ends: the \x1F, or the end
+    static i32 macEnd(u8* s, i32 t)
+        {
+        i32 i = t + (i32)1;
+        while (s[i] != (u8)0 && s[i] != (u8)UX_MK_OTHER)
+            {
+            i = i + (i32)1;
+            }
+        return i;
+        }
+    static i32 strEnd(u8* s, i32 from)
+        {
+        i32 i = from;
+        while (s[i] != (u8)0)
+            {
+            i = i + (i32)1;
+            }
+        return i;
+        }
+    // the modifiers the markers in s[from, to - 1) name (the last byte is the key); mac: Command
+    // implied unless "!"
+    static i32 markers(u8* s, i32 from, i32 to, bool mac)
+        {
+        i32 m = mac ? (i32)UX_MOD_CMD : (i32)0;
+        for (i32 i = from; i < to - (i32)1; i = i + (i32)1)
+            {
+            if (s[i] == (u8)'!')
+                {
+                m = m & ~(i32)UX_MOD_CMD;
+                }
+            else if (s[i] == (u8)'^')
+                {
+                m = m | (i32)UX_MOD_CTRL;
+                }
+            else if (s[i] == (u8)'~')
+                {
+                m = m | (i32)UX_MOD_ALT;
+                }
+            else if (s[i] == (u8)'+')
+                {
+                m = m | (i32)UX_MOD_SHIFT;
+                }
+            }
+        return m;
+        }
+    // The key a shortcut has on a platform: `apple` (Command is the command key) or elsewhere (Control
+    // is).  From the Mac shortcut (macKey, macMods: UX_MOD_COMMAND, _CONTROL, _OPTION, _SHIFT) unless
+    // the item gave its own for elsewhere (other, otherKey, otherMods; otherKey 0: none there).
+    // Elsewhere Command is Control, Option is Alt and Shift is Shift; the Mac's Control, which has no
+    // key of its own there once Command has taken Control, becomes Shift if the shortcut has none, else
+    // Alt if it has none, else the item has no shortcut there (Control+Alt is AltGr on many keyboards,
+    // so it is never chosen for it).  0 when it has none on that platform.
+    static u8 resolveKey(u8 macKey, i32 macMods, bool other, u8 otherKey, i32 otherMods, bool apple)
+        {
+        if (apple)
+            {
+            return macKey;
+            }
+        if (other)
+            {
+            return otherKey;
+            }
+        if ((macMods & (i32)UX_MOD_CTRL) != (i32)0 && (macMods & (i32)UX_MOD_CMD) != (i32)0 &&
+            (macMods & (i32)UX_MOD_SHIFT) != (i32)0 && (macMods & (i32)UX_MOD_ALT) != (i32)0)
+            {
+            return (u8)0;
+            }
+        return macKey;
+        }
+    // ...and the modifier keys, as an event carries them (UX_MOD_SHIFT, _CTRL, _ALT, _CMD).
+    static i32 resolveMods(u8 macKey, i32 macMods, bool other, u8 otherKey, i32 otherMods, bool apple)
+        {
+        bool shift = (macMods & (i32)UX_MOD_SHIFT) != (i32)0;
+        bool alt = (macMods & (i32)UX_MOD_ALT) != (i32)0;
+        bool ctrl = (macMods & (i32)UX_MOD_CTRL) != (i32)0;
+        bool cmd = (macMods & (i32)UX_MOD_CMD) != (i32)0;
+        if (apple)
+            {
+            return (shift ? (i32)UX_MOD_SHIFT : (i32)0) | (alt ? (i32)UX_MOD_ALT : (i32)0) | (ctrl ? (i32)UX_MOD_CTRL : (i32)0) |
+                   (cmd ? (i32)UX_MOD_CMD : (i32)0);
+            }
+        if (other)
+            {
+            bool oc = (otherMods & ((i32)UX_MOD_CTRL | (i32)UX_MOD_CMD)) != (i32)0;
+            return ((otherMods & (i32)UX_MOD_SHIFT) != (i32)0 ? (i32)UX_MOD_SHIFT : (i32)0) |
+                   ((otherMods & (i32)UX_MOD_ALT) != (i32)0 ? (i32)UX_MOD_ALT : (i32)0) | (oc ? (i32)UX_MOD_CTRL : (i32)0);
+            }
+        bool outCtrl = cmd;
+        if (ctrl)
+            {
+            if (!cmd)
+                {
+                outCtrl = true; // Control alone: there it is Control
+                }
+            else if (!shift)
+                {
+                shift = true;
+                }
+            else if (!alt)
+                {
+                alt = true;
+                }
+            }
+        return (shift ? (i32)UX_MOD_SHIFT : (i32)0) | (alt ? (i32)UX_MOD_ALT : (i32)0) | (outCtrl ? (i32)UX_MOD_CTRL : (i32)0);
+        }
+    // An item's encoded text, read for a platform: its key (0 when none there) and modifiers.
+    static u8 keyFor(u8* s, bool apple)
         {
         i32 t = UXMenuKey.tabAt(s);
         if (t < (i32)0)
             {
             return (u8)0;
             }
-        return s[t + (i32)1] == (u8)'+' ? s[t + (i32)2] : s[t + (i32)1];
+        i32 me = UXMenuKey.macEnd(s, t);
+        u8 mk = me > t + (i32)1 ? s[me - (i32)1] : (u8)0;
+        i32 mm = UXMenuKey.markers(s, t + (i32)1, me, true);
+        bool other = s[me] == (u8)UX_MK_OTHER;
+        i32 oe = other ? UXMenuKey.strEnd(s, me + (i32)1) : me;
+        u8 ok = other && oe > me + (i32)1 ? s[oe - (i32)1] : (u8)0;
+        i32 om = other ? UXMenuKey.markers(s, me + (i32)1, oe, false) : (i32)0;
+        return UXMenuKey.resolveKey(mk, mm, other, ok, om, apple);
+        }
+    static i32 modsFor(u8* s, bool apple)
+        {
+        i32 t = UXMenuKey.tabAt(s);
+        if (t < (i32)0)
+            {
+            return (i32)0;
+            }
+        i32 me = UXMenuKey.macEnd(s, t);
+        u8 mk = me > t + (i32)1 ? s[me - (i32)1] : (u8)0;
+        i32 mm = UXMenuKey.markers(s, t + (i32)1, me, true);
+        bool other = s[me] == (u8)UX_MK_OTHER;
+        i32 oe = other ? UXMenuKey.strEnd(s, me + (i32)1) : me;
+        u8 ok = other && oe > me + (i32)1 ? s[oe - (i32)1] : (u8)0;
+        i32 om = other ? UXMenuKey.markers(s, me + (i32)1, oe, false) : (i32)0;
+        return UXMenuKey.resolveMods(mk, mm, other, ok, om, apple);
+        }
+    // The Mac shortcut's key and whether it has Shift (the reading before keyFor/modsFor).
+    static u8 key(u8* s)
+        {
+        return UXMenuKey.keyFor(s, true);
         }
     static bool shift(u8* s)
         {
-        i32 t = UXMenuKey.tabAt(s);
-        return t >= (i32)0 && s[t + (i32)1] == (u8)'+';
+        return (UXMenuKey.modsFor(s, true) & (i32)UX_MOD_SHIFT) != (i32)0;
+        }
+    // The key byte for a key code: a character (a letter upper case) or a UX_KEY_* code.  0 for none.
+    static u8 fromKeyCode(u16 k)
+        {
+        if (k == (u16)UX_KEY_BACKSPACE)
+            {
+            return (u8)UX_MK_BACKSPACE;
+            }
+        if (k == (u16)UX_KEY_DELETE)
+            {
+            return (u8)UX_MK_DELETE;
+            }
+        if (k == (u16)UX_KEY_ESCAPE)
+            {
+            return (u8)UX_MK_ESCAPE;
+            }
+        i32 sc = (i32)k >> (i32)8;
+        if ((k & (u16)UX_KEY_ASCII) == (u16)0)
+            {
+            return UXMenuKey.fromScan(sc);
+            }
+        u8 c = (u8)(k & (u16)UX_KEY_ASCII);
+        return c >= (u8)'a' && c <= (u8)'z' ? (u8)(c - (u8)32) : c;
+        }
+    // a key without a character, by its scan code
+    static u8 fromScan(i32 sc)
+        {
+        if (sc == (i32)$48)
+            {
+            return (u8)UX_MK_UP;
+            }
+        if (sc == (i32)$50)
+            {
+            return (u8)UX_MK_DOWN;
+            }
+        if (sc == (i32)$4B)
+            {
+            return (u8)UX_MK_LEFT;
+            }
+        if (sc == (i32)$4D)
+            {
+            return (u8)UX_MK_RIGHT;
+            }
+        if (sc == (i32)$47)
+            {
+            return (u8)UX_MK_HOME;
+            }
+        if (sc == (i32)$4F)
+            {
+            return (u8)UX_MK_END;
+            }
+        if (sc == (i32)$49)
+            {
+            return (u8)UX_MK_PAGEUP;
+            }
+        if (sc == (i32)$51)
+            {
+            return (u8)UX_MK_PAGEDOWN;
+            }
+        if (sc >= (i32)$3B && sc <= (i32)$44)
+            {
+            return (u8)((i32)UX_MK_F1 + sc - (i32)$3B);
+            }
+        if (sc == (i32)$85 || sc == (i32)$86)
+            {
+            return (u8)((i32)UX_MK_F1 + (i32)10 + sc - (i32)$85);
+            }
+        return (u8)0;
+        }
+    // The key byte a key press is, for matching a shortcut: Control-letters arrive as control codes
+    // (Control-Z is $1A) and Control-[ ] \ as $1B-$1D, told from Escape, Backspace, Tab and Return by
+    // their scan codes.
+    static u8 fromEvent(u16 k)
+        {
+        if (k == (u16)UX_KEY_ESCAPE || k == (u16)UX_KEY_BACKSPACE || k == (u16)UX_KEY_DELETE)
+            {
+            return UXMenuKey.fromKeyCode(k);
+            }
+        i32 lo = (i32)k & (i32)$FF;
+        i32 sc = (i32)k >> (i32)8;
+        if (lo == (i32)0)
+            {
+            return UXMenuKey.fromScan(sc);
+            }
+        if (lo == (i32)$0D && (sc == (i32)0 || sc == (i32)$1C))
+            {
+            return (u8)UX_MK_RETURN;
+            }
+        if (lo == (i32)$09 && (sc == (i32)0 || sc == (i32)$0F))
+            {
+            return (u8)UX_MK_TAB;
+            }
+        if (lo >= (i32)1 && lo <= (i32)26)
+            {
+            return (u8)(lo + (i32)64);
+            }
+        if (lo >= (i32)27 && lo <= (i32)29)
+            {
+            return lo == (i32)27 ? (u8)'[' : lo == (i32)28 ? (u8)'\\' : (u8)']';
+            }
+        if (lo >= (i32)'a' && lo <= (i32)'z')
+            {
+            return (u8)(lo - (i32)32);
+            }
+        return (u8)lo;
         }
     // the text without its shortcut: `s` itself when it has none, otherwise a copy
     static u8* title(u8* s)
@@ -135,17 +393,103 @@ class UXMenuKey
         b[t] = (u8)0;
         return b;
         }
-    // The text with the shortcut spelled out after `sep`: "Undo\tCtrl+Z" for Win32 (whose menus
-    // right-align what follows a tab), "Undo  ^Z" for GEM.  `ctrl` and `shiftWord` are the
-    // spellings ("Ctrl+", "Shift+", or "^", "\x01").  `s` itself when there is no shortcut.
-    static u8* labelled(u8* s, u8* sep, u8* ctrl, u8* shiftWord)
+    // A key's name off Apple's platforms ("Backspace", "F5", "[", "U").
+    static u8* keyName(u8 k)
+        {
+        if (k == (u8)UX_MK_BACKSPACE)
+            {
+            return (u8*)"Backspace";
+            }
+        if (k == (u8)UX_MK_TAB)
+            {
+            return (u8*)"Tab";
+            }
+        if (k == (u8)UX_MK_RETURN)
+            {
+            return (u8*)"Enter";
+            }
+        if (k == (u8)UX_MK_ESCAPE)
+            {
+            return (u8*)"Esc";
+            }
+        if (k == (u8)UX_MK_SPACE)
+            {
+            return (u8*)"Space";
+            }
+        if (k == (u8)UX_MK_DELETE)
+            {
+            return (u8*)"Del";
+            }
+        if (k == (u8)UX_MK_UP)
+            {
+            return (u8*)"Up";
+            }
+        if (k == (u8)UX_MK_DOWN)
+            {
+            return (u8*)"Down";
+            }
+        if (k == (u8)UX_MK_LEFT)
+            {
+            return (u8*)"Left";
+            }
+        if (k == (u8)UX_MK_RIGHT)
+            {
+            return (u8*)"Right";
+            }
+        if (k == (u8)UX_MK_HOME)
+            {
+            return (u8*)"Home";
+            }
+        if (k == (u8)UX_MK_END)
+            {
+            return (u8*)"End";
+            }
+        if (k == (u8)UX_MK_PAGEUP)
+            {
+            return (u8*)"PgUp";
+            }
+        if (k == (u8)UX_MK_PAGEDOWN)
+            {
+            return (u8*)"PgDn";
+            }
+        if (k >= (u8)UX_MK_F1 && k < (u8)((i32)UX_MK_F1 + (i32)12))
+            {
+            i32 n = (i32)k - (i32)UX_MK_F1 + (i32)1;
+            u8* f = new u8[(u32)4];
+            f[0] = (u8)'F';
+            if (n >= (i32)10)
+                {
+                f[1] = (u8)'1';
+                f[2] = (u8)((i32)'0' + n - (i32)10);
+                f[3] = (u8)0;
+                }
+            else
+                {
+                f[1] = (u8)((i32)'0' + n);
+                f[2] = (u8)0;
+                }
+            return f;
+            }
+        u8* one = new u8[(u32)2];
+        one[0] = k;
+        one[1] = (u8)0;
+        return one;
+        }
+    // The text with the shortcut spelled out after `sep`, as it is off Apple's platforms: "Undo\tCtrl+Z",
+    // "Raw Source\tCtrl+Alt+U" for Win32 (whose menus right-align what follows a tab), "Undo  ^Z" for
+    // GEM.  `ctrl`, `alt` and `shiftWord` are the spellings ("Ctrl+", "Alt+", "Shift+").  `s` itself when
+    // there is no shortcut there.
+    static u8* labelledMods(u8* s, u8* sep, u8* ctrl, u8* alt, u8* shiftWord)
         {
         i32 t = UXMenuKey.tabAt(s);
-        if (t < (i32)0)
+        u8 k = UXMenuKey.keyFor(s, false);
+        if (t < (i32)0 || k == (u8)0)
             {
-            return s;
+            return t < (i32)0 ? s : UXMenuKey.title(s);
             }
-        u8* b = new u8[(u32)t + (u32)32];
+        i32 m = UXMenuKey.modsFor(s, false);
+        u8* name = UXMenuKey.keyName(k);
+        u8* b = new u8[(u32)t + (u32)64];
         i32 at = (i32)0;
         for (i32 i = (i32)0; i < t; i = i + (i32)1)
             {
@@ -153,14 +497,25 @@ class UXMenuKey
             at = at + (i32)1;
             }
         at = UXMenuKey.append(b, at, sep);
-        if (UXMenuKey.shift(s))
+        if ((m & (i32)UX_MOD_CTRL) != (i32)0)
+            {
+            at = UXMenuKey.append(b, at, ctrl);
+            }
+        if ((m & (i32)UX_MOD_ALT) != (i32)0)
+            {
+            at = UXMenuKey.append(b, at, alt);
+            }
+        if ((m & (i32)UX_MOD_SHIFT) != (i32)0)
             {
             at = UXMenuKey.append(b, at, shiftWord);
             }
-        at = UXMenuKey.append(b, at, ctrl);
-        b[at] = UXMenuKey.key(s);
-        b[at + (i32)1] = (u8)0;
+        at = UXMenuKey.append(b, at, name);
+        b[at] = (u8)0;
         return b;
+        }
+    static u8* labelled(u8* s, u8* sep, u8* ctrl, u8* shiftWord)
+        {
+        return UXMenuKey.labelledMods(s, sep, ctrl, (u8*)"Alt+", shiftWord);
         }
     static i32 append(u8* b, i32 at, u8* w)
         {

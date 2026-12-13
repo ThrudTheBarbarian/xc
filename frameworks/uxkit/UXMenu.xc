@@ -31,8 +31,12 @@ class UXMenuItem : Object
     bool isSeparator;
     bool enabled;
     bool checked;
-    u8 key;        // the shortcut's key, an uppercase letter or a punctuation mark; 0 = none
+    u8 key;        // the shortcut's key, an uppercase letter, a mark or a UX_MK_* key; 0 = none
     bool keyShift; // the shortcut also needs Shift
+    i32 keyMods;   // its modifier keys as the Mac names them (UX_MOD_COMMAND, _CONTROL, _OPTION, _SHIFT)
+    bool otherSet; // it has a shortcut of its own off Apple's platforms (setShortcutElsewhere)...
+    u8 otherKey;   // ...this key (0: none there)
+    i32 otherMods; // ...with these (UX_MOD_CONTROL, _OPTION as Alt, _SHIFT)
     callback action void(UXMenuItem* sender); // a menu never owns its controller
     u8* role;      // the platform's own item this one is ("quit", "copy"...; "" = none): see setRole
     UXMenu* sub;   // the menu this item opens (addSubmenu), or 0
@@ -47,6 +51,10 @@ class UXMenuItem : Object
         checked = false;
         key = (u8)0;
         keyShift = false;
+        keyMods = (i32)0;
+        otherSet = false;
+        otherKey = (u8)0;
+        otherMods = (i32)0;
         action = (callback void(UXMenuItem * sender))0;
         role = (u8*)"";
         sub = (UXMenu*)0;
@@ -90,9 +98,42 @@ class UXMenuItem : Object
     // Returns the item, so a menu can be written item.setShortcut(...) in one line.
     UXMenuItem* setShortcut(u8 k, bool shift)
         {
-        key = k >= (u8)'a' && k <= (u8)'z' ? (u8)(k - (u8)32) : k;
-        keyShift = shift;
+        return self.setShortcutMods((u16)k, (i32)UX_MOD_COMMAND | (shift ? (i32)UX_MOD_SHIFT : (i32)0));
+        }
+    // A keyboard shortcut with any modifier keys, named as macOS names them: UX_MOD_COMMAND (the
+    // platform's command key: Command on macOS and iOS, Control elsewhere), UX_MOD_CONTROL, UX_MOD_OPTION
+    // (Alt elsewhere) and UX_MOD_SHIFT, combined with |.  `k` is a character (a letter in either case, a
+    // digit, a mark such as [ or ]) or a key without one: UX_KEY_BACKSPACE, _DELETE, _RETURN, _ESCAPE,
+    // _TAB, _SPACE, the arrows, _HOME, _END, _PAGEUP, _PAGEDOWN, _F1 to _F12.  Off Apple's platforms the
+    // Mac's Control, which has no key of its own there, becomes Shift, else Alt (see
+    // UXMenuKey.resolveMods); setShortcutElsewhere gives that shortcut explicitly.  0 clears it.
+    //     item.setShortcutMods((u16)'U', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND)); // Option-Command-U
+    UXMenuItem* setShortcutMods(u16 k, i32 mods)
+        {
+        key = UXMenuKey.fromKeyCode(k);
+        keyMods = key != (u8)0 ? mods : (i32)0;
+        keyShift = (keyMods & (i32)UX_MOD_SHIFT) != (i32)0;
         return self;
+        }
+    // The shortcut off Apple's platforms, in place of the one setShortcutMods derives there: `mods` are
+    // UX_MOD_CONTROL, UX_MOD_OPTION (Alt) and UX_MOD_SHIFT as those keyboards have them.  A key of 0
+    // gives the item no shortcut there.
+    UXMenuItem* setShortcutElsewhere(u16 k, i32 mods)
+        {
+        otherSet = true;
+        otherKey = UXMenuKey.fromKeyCode(k);
+        otherMods = otherKey != (u8)0 ? mods : (i32)0;
+        return self;
+        }
+    // The shortcut's key and modifier keys (UX_MOD_*, as an event carries them) where `apple` (Command is
+    // the command key) or elsewhere; key 0 when it has none there.
+    u8 shortcutKeyFor(bool apple)
+        {
+        return UXMenuKey.resolveKey(key, keyMods, otherSet, otherKey, otherMods, apple);
+        }
+    i32 shortcutModsFor(bool apple)
+        {
+        return UXMenuKey.resolveMods(key, keyMods, otherSet, otherKey, otherMods, apple);
         }
 
     void setAction(callback a void(UXMenuItem* sender))
@@ -130,7 +171,7 @@ class UXMenuItem : Object
     //   "-"        a separator
     //   \x01 s     pre-ticked
     //   \x02 s     greyed + non-selectable
-    //   s \t [+] k  a shortcut, after the title (see setShortcut)
+    //   s \t [!^~+] k [\x1F [^~+] k]  a shortcut, after the title (see UXMenuKey)
     //   \x03 s    a submenu opens: s (its title, encoded as an item's) and the entries up to its \x04
     //   \x04      the submenu ends
     // A backend without submenus (menuSubmenus) gets a disabled header and a separator in their place
@@ -167,7 +208,7 @@ class UXMenuItem : Object
         }
     u8* encodedLeaf(bool on)
         {
-        if (on && !checked && key == (u8)0)
+        if (on && !checked && key == (u8)0 && !otherSet)
             {
             return title;
             }
@@ -176,7 +217,7 @@ class UXMenuItem : Object
             {
             n = n + (u16)1;
             }
-        u8* b = (u8*)malloc((u32)n + (u32)6);
+        u8* b = (u8*)malloc((u32)n + (u32)16);
         u16 at = (u16)0;
         if (!on || checked)
             {
@@ -188,21 +229,56 @@ class UXMenuItem : Object
             b[at] = title[i];
             at = at + (u16)1;
             }
-        // the shortcut: a tab, "+" for Shift, then the key (UXMenuKey reads it back)
-        if (key != (u8)0)
+        // the shortcut: a tab, the Mac's markers and key, then any shortcut of its own elsewhere
+        // (UXMenuKey reads it back)
+        if (key != (u8)0 || otherSet)
             {
             b[at] = (u8)9;
             at = at + (u16)1;
-            if (keyShift)
+            if (key != (u8)0)
                 {
-                b[at] = (u8)'+';
+                at = self.putMarks(b, at, keyMods, true);
+                b[at] = key;
                 at = at + (u16)1;
                 }
-            b[at] = key;
-            at = at + (u16)1;
+            if (otherSet)
+                {
+                b[at] = (u8)UX_MK_OTHER;
+                at = at + (u16)1;
+                if (otherKey != (u8)0)
+                    {
+                    at = self.putMarks(b, at, otherMods, false);
+                    b[at] = otherKey;
+                    at = at + (u16)1;
+                    }
+                }
             }
         b[at] = (u8)0;
         return b;
+        }
+    u16 putMarks(u8* b, u16 at, i32 mods, bool mac)
+        {
+        if (mac && (mods & (i32)UX_MOD_COMMAND) == (i32)0)
+            {
+            b[at] = (u8)'!';
+            at = at + (u16)1;
+            }
+        if ((mods & (i32)UX_MOD_CONTROL) != (i32)0 || (!mac && (mods & (i32)UX_MOD_COMMAND) != (i32)0))
+            {
+            b[at] = (u8)'^';
+            at = at + (u16)1;
+            }
+        if ((mods & (i32)UX_MOD_OPTION) != (i32)0)
+            {
+            b[at] = (u8)'~';
+            at = at + (u16)1;
+            }
+        if ((mods & (i32)UX_MOD_SHIFT) != (i32)0)
+            {
+            b[at] = (u8)'+';
+            at = at + (u16)1;
+            }
+        return at;
         }
     }
 
@@ -602,26 +678,25 @@ void uxMenuPicked(i32 pick)
         }
 
     // A key press, offered to the menus before the key window gets it: true if it was an item's
-    // shortcut, which then fired.  The command key (gUXCommandModifier: Command on Apple's
-    // platforms, Control elsewhere) is in ev.modifiers, and the key may arrive as a control code
-    // (Control-Z is $1A); Shift is in ev.modifiers.  A backend whose native menus handle their
-    // shortcuts (AppKit, GTK, the web page) consumes the key before it gets here.
+    // shortcut, which then fired.  The item's shortcut is read for this platform (gUXCommandModifier:
+    // Command on Apple's platforms, Control elsewhere; UXMenuItem.shortcutKeyFor), and the press must
+    // hold exactly its modifier keys.  A Control-letter may arrive as a control code (Control-Z is $1A;
+    // UXMenuKey.fromEvent).  A backend whose native menus handle their shortcuts (AppKit, GTK, the web
+    // page, Win32's accelerators) consumes the key before it gets here.
     bool performShortcut(UXEvent* ev)
         {
-        u8 c = (u8)((i32)ev.key & (i32)UX_KEY_ASCII);
-        if ((ev.modifiers & gUXCommandModifier) == (u16)0)
+        bool apple = gUXCommandModifier == (u16)UX_MOD_CMD;
+        u8 c = UXMenuKey.fromEvent(ev.key);
+        if (c == (u8)0)
             {
             return false;
             }
-        if (c >= (u8)1 && c <= (u8)26)
+        i32 held = (((i32)ev.modifiers & (i32)UX_MOD_SHIFT) != (i32)0 ? (i32)UX_MOD_SHIFT : (i32)0) |
+                   ((i32)ev.modifiers & ((i32)UX_MOD_CTRL | (i32)UX_MOD_ALT | (i32)UX_MOD_CMD));
+        if ((held & ((i32)UX_MOD_CTRL | (i32)UX_MOD_ALT | (i32)UX_MOD_CMD)) == (i32)0 && c >= (u8)$20 && c < (u8)$7F)
             {
-            c = (u8)(c + (u8)64);
+            return false; // a character typed with at most Shift is typing, never a shortcut
             }
-        else if (c >= (u8)'a' && c <= (u8)'z')
-            {
-            c = (u8)(c - (u8)32);
-            }
-        bool shift = ((i32)ev.modifiers & (i32)UX_MOD_SHIFT) != (i32)0;
         for (u16 m = (u16)0; m < menus.count(); m++)
             {
             UXMenu* mn = (UXMenu* ?)menus.get(m);
@@ -633,7 +708,8 @@ void uxMenuPicked(i32 pick)
                     {
                     continue;
                     }
-                if (it.key != (u8)0 && it.key == c && it.keyShift == shift && !it.isSeparator && uxIsEditRole(it.role))
+                bool hit = it.shortcutKeyFor(apple) == c && c != (u8)0 && it.shortcutModsFor(apple) == held;
+                if (hit && !it.isSeparator && uxIsEditRole(it.role))
                     {
                     // an Edit shortcut: to whatever has the keyboard; untaken, the key goes on to it as a
                     // key (a native field copies, a view's keyDown sees it), never to both
@@ -648,7 +724,7 @@ void uxMenuPicked(i32 pick)
                         }
                     return false;
                     }
-                if (it.key != (u8)0 && it.key == c && it.keyShift == shift && it.enabled && !it.isSeparator)
+                if (hit && it.enabled && !it.isSeparator)
                     {
                     it.fire();
                     return true;

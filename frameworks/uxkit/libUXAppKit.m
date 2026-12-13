@@ -3710,6 +3710,94 @@ void ux_ak_menu_item_key(void* sub, int tag, int key, int shift)
     [it setKeyEquivalent:[NSString stringWithCharacters:&c length:1]];
     [it setKeyEquivalentModifierMask:NSEventModifierFlagCommand | (shift ? NSEventModifierFlagShift : 0)];
     }
+/* The key equivalent for a shortcut's key byte (UXMenuKey: a character, or a UX_MK_* key). */
+static unichar ak_menu_key_char(int key)
+    {
+    switch (key)
+        {
+        case 0x08: return NSDeleteCharacter; /* the Delete key (⌫) types 0x7F, and the menu matches characters */
+        case 0x09: return NSTabCharacter;
+        case 0x0D: return NSCarriageReturnCharacter;
+        case 0x1B: return 0x1B;
+        case 0x7F: return NSDeleteFunctionKey;
+        case 0x80: return NSUpArrowFunctionKey;
+        case 0x81: return NSDownArrowFunctionKey;
+        case 0x82: return NSLeftArrowFunctionKey;
+        case 0x83: return NSRightArrowFunctionKey;
+        case 0x84: return NSHomeFunctionKey;
+        case 0x85: return NSEndFunctionKey;
+        case 0x86: return NSPageUpFunctionKey;
+        case 0x87: return NSPageDownFunctionKey;
+        default: break;
+        }
+    if (key >= 0x90 && key < 0x90 + 12)
+        return (unichar)(NSF1FunctionKey + (key - 0x90));
+    return (unichar)key;
+    }
+/* A menu item's shortcut with any modifiers: mods are the toolkit's (UX_MOD_SHIFT $03, _CTRL $04,
+ * _ALT $08, _CMD $10), the keys exactly as given.  A letter is the lower-case key equivalent unless
+ * Shift is the only other key with Command (as ux_ak_menu_item_key), which AppKit matches either way. */
+void ux_ak_menu_item_keymods(void* sub, int tag, int key, int mods)
+    {
+    NSMenuItem* it = [(__bridge NSMenu*)sub itemWithTag:tag];
+    if (!it || key <= 0)
+        return;
+    int shift = (mods & 0x03) != 0;
+    unichar c = ak_menu_key_char(key);
+    if (key >= 'A' && key <= 'Z' && !(shift && !(mods & 0x0C)))
+        c = (unichar)(key + 32);
+    [it setKeyEquivalent:[NSString stringWithCharacters:&c length:1]];
+    NSEventModifierFlags f = 0;
+    if (mods & 0x10) f |= NSEventModifierFlagCommand;
+    if (mods & 0x04) f |= NSEventModifierFlagControl;
+    if (mods & 0x08) f |= NSEventModifierFlagOption;
+    if (shift) f |= NSEventModifierFlagShift;
+    [it setKeyEquivalentModifierMask:f];
+    }
+/* For tests: the shortcut of the main menu's item titled `title` (any depth): its key equivalent's
+ * first character, and its modifier mask as the toolkit's bits ($03 Shift, $04 Control, $08 Option,
+ * $10 Command) in *mods.  0 when there is no such item or it has no shortcut. */
+static NSMenuItem* ak_find_item(NSMenu* m, NSString* t)
+    {
+    for (NSMenuItem* it in [m itemArray])
+        {
+        if ([[it title] isEqualToString:t])
+            return it;
+        if ([it submenu])
+            {
+            NSMenuItem* f = ak_find_item([it submenu], t);
+            if (f)
+                return f;
+            }
+        }
+    return nil;
+    }
+int ux_ak_test_menu_item_key(const char* title, int* mods)
+    {
+    NSMenuItem* it = ak_find_item([NSApp mainMenu], ak_ns(title));
+    *mods = 0;
+    if (!it || [[it keyEquivalent] length] == 0)
+        return 0;
+    NSEventModifierFlags f = [it keyEquivalentModifierMask];
+    *mods = ((f & NSEventModifierFlagShift) ? 0x03 : 0) | ((f & NSEventModifierFlagControl) ? 0x04 : 0) |
+            ((f & NSEventModifierFlagOption) ? 0x08 : 0) | ((f & NSEventModifierFlagCommand) ? 0x10 : 0);
+    return (int)[[it keyEquivalent] characterAtIndex:0];
+    }
+/* For tests: a key press with any modifiers offered to the main menu (performKeyEquivalent:), as a
+ * real one arrives: `chars` what it types, `bare` the key without modifiers but Shift, `code` its
+ * virtual key code.  1 if a menu item took it. */
+int ux_ak_test_menu_press_mods(int chars, int bare, int code, int mods)
+    {
+    unichar c1 = (unichar)chars, c2 = (unichar)bare;
+    NSEventModifierFlags f = ((mods & 0x03) ? NSEventModifierFlagShift : 0) | ((mods & 0x04) ? NSEventModifierFlagControl : 0) |
+                             ((mods & 0x08) ? NSEventModifierFlagOption : 0) | ((mods & 0x10) ? NSEventModifierFlagCommand : 0);
+    NSEvent* e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:f
+                                 timestamp:0 windowNumber:0 context:nil
+                                characters:[NSString stringWithCharacters:&c1 length:1]
+               charactersIgnoringModifiers:[NSString stringWithCharacters:&c2 length:1]
+                                 isARepeat:NO keyCode:(unsigned short)code];
+    return [[NSApp mainMenu] performKeyEquivalent:e] ? 1 : 0;
+    }
 /* For tests: files dropped on window `handle` at (x, y), delivered as a real drop is. */
 int ux_ak_test_drop_file(int handle, const char* path, int x, int y)
     {

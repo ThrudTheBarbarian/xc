@@ -135,6 +135,10 @@ i32 gW32ClipY1;
 i32 gW32DrawOY;
 W32Tree* gW32DrawTree;   // the tree being painted (so the recursion can reach nodes)
 pointer gW32Menu;        // the app menu bar (an HMENU), attached to every window
+pointer gW32Accel;       // its shortcuts as an accelerator table (menuBuild), or 0
+u8 gW32AccelBuf[1536];   // the ACCEL entries it was made from: 6 bytes each, up to 256
+i32 gW32AccelN;
+i32 gW32AccelCmd;        // the command a shortcut just chose (the proc notes it for nextEvent), 0 none
 pointer gW32Font;        // the control font (w32UiFont), set on every native control
 u32 gW32Face;            // the dialog face colour (COLOR_BTNFACE), as a COLORREF
 pointer gW32FaceBrush;   // ...its brush: window background + control-label backdrop
@@ -3112,6 +3116,13 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
         {
         SetBkColor((pointer)wp, gW32Face);
         return gW32FaceBrush;
+        }
+    // A menu shortcut (TranslateAcceleratorA, in nextEvent) SENDS its WM_COMMAND here, notified 1; a
+    // menu item's is queued.  Note it for nextEvent, which hands it on as the same menu selection.
+    if (msg == (u32)WM_COMMAND && lp == (pointer)0 && (((u32)wp >> (u32)16) & (u32)$FFFF) == (u32)1)
+        {
+        gW32AccelCmd = (i32)((u32)wp & (u32)$FFFF);
+        return (pointer)0;
         }
     // A native CONTROL's WM_COMMAND is SENT straight here (not queued like a menu's), so it must be
     // handled in the proc, not nextEvent.  lParam = the control HWND; its neutral widget rides the
@@ -9002,6 +9013,7 @@ class UXWin32Driver : Object<UXViewDriver>
             {
             gW32SubHolder[k] = (pointer)0; // a bar built again: none of the last one's places
             }
+        gW32AccelN = (i32)0; // and its shortcuts afresh
         for (i32 t = (i32)0; t < n; t = t + (i32)1)
             {
             i32 depth = (i32)0;
@@ -9062,12 +9074,93 @@ class UXWin32Driver : Object<UXViewDriver>
                         text = &s[1];
                         }
                     // a shortcut is spelled out after a tab, which Windows right-aligns
-                    w32AppendMenu(sub, flags, (pointer)self.menuId(t, j), UXMenuKey.labelled(text, (u8*)"\t", (u8*)"Ctrl+", (u8*)"Shift+"));
+                    w32AppendMenu(sub, flags, (pointer)self.menuId(t, j), UXMenuKey.labelledMods(text, (u8*)"\t", (u8*)"Ctrl+", (u8*)"Alt+", (u8*)"Shift+"));
+                    self.accelAdd(text, self.menuId(t, j));
                     }
                 }
             w32AppendMenu(bar, (u32)MF_POPUP, top, (u8*)d[t].title);
             }
+        if (gW32Accel != (pointer)0)
+            {
+            DestroyAcceleratorTable(gW32Accel);
+            gW32Accel = (pointer)0;
+            }
+        if (gW32AccelN > (i32)0)
+            {
+            gW32Accel = CreateAcceleratorTableA((pointer)&gW32AccelBuf[(i32)0], gW32AccelN);
+            }
         return bar;
+        }
+    // An item's shortcut into the accelerator table being gathered: its virtual key and Control, Alt
+    // and Shift as off Apple's platforms (UXMenuKey), firing command `id`.  None for an item without one.
+    void accelAdd(u8* text, i32 id)
+        {
+        u8 k = UXMenuKey.keyFor(text, false);
+        i32 vk = UXWin32Driver.accelVk(k);
+        if (k == (u8)0 || vk == (i32)0 || gW32AccelN >= (i32)256)
+            {
+            return;
+            }
+        i32 m = UXMenuKey.modsFor(text, false);
+        i32 fv = (i32)1; // FVIRTKEY
+        if ((m & (i32)UX_MOD_SHIFT) != (i32)0)
+            {
+            fv = fv | (i32)4; // FSHIFT
+            }
+        if ((m & (i32)UX_MOD_CTRL) != (i32)0)
+            {
+            fv = fv | (i32)8; // FCONTROL
+            }
+        if ((m & (i32)UX_MOD_ALT) != (i32)0)
+            {
+            fv = fv | (i32)16; // FALT
+            }
+        i32 o = gW32AccelN * (i32)6;
+        gW32AccelBuf[o] = (u8)fv;
+        gW32AccelBuf[o + (i32)1] = (u8)0;
+        gW32AccelBuf[o + (i32)2] = (u8)(vk & (i32)$FF);
+        gW32AccelBuf[o + (i32)3] = (u8)(vk >> (i32)8);
+        gW32AccelBuf[o + (i32)4] = (u8)(id & (i32)$FF);
+        gW32AccelBuf[o + (i32)5] = (u8)((id >> (i32)8) & (i32)$FF);
+        gW32AccelN = gW32AccelN + (i32)1;
+        }
+    // a shortcut's key byte (UXMenuKey) as a virtual-key code (US layout for the marks); 0 for none
+    static i32 accelVk(u8 k)
+        {
+        if ((k >= (u8)'A' && k <= (u8)'Z') || (k >= (u8)'0' && k <= (u8)'9'))
+            {
+            return (i32)k;
+            }
+        if (k >= (u8)UX_MK_F1 && k < (u8)((i32)UX_MK_F1 + (i32)12))
+            {
+            return (i32)$70 + (i32)k - (i32)UX_MK_F1;
+            }
+        if (k == (u8)UX_MK_BACKSPACE) { return (i32)$08; }
+        if (k == (u8)UX_MK_TAB) { return (i32)$09; }
+        if (k == (u8)UX_MK_RETURN) { return (i32)$0D; }
+        if (k == (u8)UX_MK_ESCAPE) { return (i32)$1B; }
+        if (k == (u8)UX_MK_SPACE) { return (i32)$20; }
+        if (k == (u8)UX_MK_DELETE) { return (i32)$2E; }
+        if (k == (u8)UX_MK_LEFT) { return (i32)$25; }
+        if (k == (u8)UX_MK_UP) { return (i32)$26; }
+        if (k == (u8)UX_MK_RIGHT) { return (i32)$27; }
+        if (k == (u8)UX_MK_DOWN) { return (i32)$28; }
+        if (k == (u8)UX_MK_HOME) { return (i32)$24; }
+        if (k == (u8)UX_MK_END) { return (i32)$23; }
+        if (k == (u8)UX_MK_PAGEUP) { return (i32)$21; }
+        if (k == (u8)UX_MK_PAGEDOWN) { return (i32)$22; }
+        if (k == (u8)'[') { return (i32)$DB; }
+        if (k == (u8)']') { return (i32)$DD; }
+        if (k == (u8)'\\') { return (i32)$DC; }
+        if (k == (u8)';') { return (i32)$BA; }
+        if (k == (u8)'=') { return (i32)$BB; }
+        if (k == (u8)',') { return (i32)$BC; }
+        if (k == (u8)'-') { return (i32)$BD; }
+        if (k == (u8)'.') { return (i32)$BE; }
+        if (k == (u8)'/') { return (i32)$BF; }
+        if (k == (u8)'`') { return (i32)$C0; }
+        if (k == (u8)'\'') { return (i32)$DE; }
+        return (i32)0;
         }
     void menuShow(pointer menu, i32 show)
         {
@@ -9218,6 +9311,26 @@ class UXWin32Driver : Object<UXViewDriver>
                 {
                 ev.kind = (u8)UXEventClose;
                 return; // WM_QUIT -> stop the loop
+                }
+            }
+        // A menu shortcut, before anything else sees the key (a native field included, as Windows'
+        // own menus do): the accelerator table sends the item's WM_COMMAND, which the proc queues.
+        if (gW32Accel != (pointer)0 && (msg.message == (u32)WM_KEYDOWN || msg.message == (u32)$0104)) // WM_SYSKEYDOWN
+            {
+            pointer root = GetAncestor(msg.hwnd, (u32)2);
+            gW32AccelCmd = (i32)0;
+            if (root != (pointer)0 && self.isUXWindow(root) != (i32)0 &&
+                TranslateAcceleratorA(root, gW32Accel, (pointer)&msg) != (i32)0)
+                {
+                i32 idx = gW32AccelCmd - (i32)1;
+                gW32AccelCmd = (i32)0;
+                if (idx >= (i32)0)
+                    {
+                    ev.kind = (u8)UXEventMenuSelect;
+                    ev.a = (idx / (i32)256) + (i32)2; // as a queued menu pick (below)
+                    ev.b = idx % (i32)256;
+                    }
+                return;
                 }
             }
         // A click or keystroke aimed at a native CHILD control belongs to the OS: it must be

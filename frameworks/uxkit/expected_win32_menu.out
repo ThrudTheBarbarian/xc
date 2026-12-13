@@ -1,4 +1,15 @@
 menu installed: yes
+raw source shows: Raw Source	Ctrl+Alt+U
+previous mailbox shows: Previous Mailbox	Ctrl+Shift+[
+delete shows: Delete	Ctrl+Backspace
+mac only shows: Mac Only
+accelerators: raw source 25/85, previous 13/219, delete 9/8, mac only -1, get mail 1/116
+ctrl+alt+U chooses item 0 (Raw Source 0)
+ctrl+shift+[ chooses item 1 (Previous Mailbox 1)
+ctrl+backspace chooses item 2 (Delete 2)
+ctrl+[ alone chooses item -1 (none -1)
+ctrl+alt+J chooses item -1 (none -1: Mac only)
+F5 chooses item 4 (Get Mail 4)
 cut shows its shortcut: 1
 action: Open
 action: Cut

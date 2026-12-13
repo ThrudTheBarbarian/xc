@@ -15,7 +15,7 @@
       want(bar, 'no menu bar in the page');
       if (!bar) { document.title = 'FAIL: ' + fails.join('; '); return; }
       const titles = [...bar.querySelectorAll('.ux-title')];
-      want(titles.length === 3, `${titles.length} titles`);
+      want(titles.length === 4, `${titles.length} titles`);
       want(bar.nextElementSibling && bar.nextElementSibling.id === 'ux-canvas', 'the bar is not above the canvas');
       const items = (t) => [...titles[t].querySelectorAll('.ux-drop > *')];
       want(items(0)[1].className === 'ux-sep', 'File\'s second entry is not a separator');
@@ -51,6 +51,20 @@
       const got = uxMenuPicks.slice(before);
       want(got.length === 2 && got[0][0] === 2 && got[0][1] === 0 && got[1][0] === 2 && got[1][1] === 1,
            'the shortcuts picked ' + JSON.stringify(got));
+      // Option, Control and Backspace (setShortcutMods): shown the platform's way, and the keys take them
+      // by their codes (Option-U types a dead key on a Mac)
+      const label = (j) => { const k = items(3)[j].querySelector('.ux-key'); return k ? k.textContent : ''; };
+      want(label(0) === (mac ? '\u2325\u2318U' : 'Ctrl+Alt+U'), 'Raw Source shows ' + label(0));
+      want(label(1) === (mac ? '\u2303\u2318[' : 'Ctrl+Shift+['), 'Previous Mailbox shows ' + label(1));
+      want(label(2) === (mac ? '\u2318\u232b' : 'Ctrl+Backspace'), 'Delete shows ' + label(2));
+      const pressIt = (o) => document.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ bubbles: true, cancelable: true }, o)));
+      const b2 = uxMenuPicks.length;
+      pressIt(mac ? { key: '\u00a8', code: 'KeyU', altKey: true, metaKey: true } : { key: 'u', code: 'KeyU', altKey: true, ctrlKey: true });
+      pressIt(mac ? { key: '[', code: 'BracketLeft', ctrlKey: true, metaKey: true } : { key: '{', code: 'BracketLeft', ctrlKey: true, shiftKey: true });
+      pressIt(mac ? { key: 'Backspace', code: 'Backspace', metaKey: true } : { key: 'Backspace', code: 'Backspace', ctrlKey: true });
+      pressIt(mac ? { key: 'u', code: 'KeyU', metaKey: true } : { key: 'u', code: 'KeyU', ctrlKey: true }); // without Option: not it
+      const g2 = uxMenuPicks.slice(b2).map((p) => p[0] * 10 + p[1]);
+      want(g2.length === 3 && g2[0] === 30 && g2[1] === 31 && g2[2] === 32, 'the new shortcuts picked ' + JSON.stringify(g2));
       uxPage.menuState({ t: 1, j: 1, what: 1, on: 1 });
       want(!items(1)[1].classList.contains('disabled'), 'a state change does not ungrey Rulers');
       document.title = fails.length ? 'FAIL: ' + fails.join('; ') : 'PASS: a DOM menu bar -- opens, follows the pointer, picks, refuses a greyed item, closes on Escape, takes its shortcuts';

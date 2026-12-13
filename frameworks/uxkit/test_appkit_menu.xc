@@ -11,7 +11,21 @@ i32 gFired;
 i32 gUndo;
 i32 gRedo;
 bool gKeysOk;
+i32 gRaw;
+i32 gPrev;
+i32 gDel;
 i32 ux_ak_test_menu_press(i32 key, i32 cmd, i32 shift);
+i32 ux_ak_test_menu_item_key(u8* title, i32* mods);
+i32 ux_ak_test_menu_press_mods(i32 chars, i32 bare, i32 code, i32 mods);
+// an item's native key equivalent and modifier mask, against what it should be
+bool keyIs(u8* title, i32 key, i32 mods)
+    {
+    i32 m = (i32)0;
+    i32 k = ux_ak_test_menu_item_key(title, &m);
+    bool ok = k == key && m == mods;
+    Stdio.printf("  %s %s: key %d mods %d (want %d %d)\n", ok ? "ok  " : "FAIL", title, k, m, key, mods);
+    return ok;
+    }
 class Controller : Object<UXApplicationDelegate>
     {
     void onItem(UXMenuItem* s)
@@ -25,6 +39,18 @@ class Controller : Object<UXApplicationDelegate>
     void onRedo(UXMenuItem* s)
         {
         gRedo = gRedo + (i32)1;
+        }
+    void onRaw(UXMenuItem* s)
+        {
+        gRaw = gRaw + (i32)1;
+        }
+    void onPrev(UXMenuItem* s)
+        {
+        gPrev = gPrev + (i32)1;
+        }
+    void onDel(UXMenuItem* s)
+        {
+        gDel = gDel + (i32)1;
         }
     i32 applicationDidStart(UXApplication* app)
         {
@@ -41,6 +67,18 @@ class Controller : Object<UXApplicationDelegate>
         UXMenu* edit = bar.addMenu((u8*)"Edit");
         edit.addItem((u8*)"Undo", &self.onUndo).setShortcut((u8)'Z', false);
         edit.addItem((u8*)"Redo", &self.onRedo).setShortcut((u8)'Z', true);
+        // Mail's own: Option, Control and keys without a character (setShortcutMods)
+        UXMenu* mb = bar.addMenu((u8*)"Mailbox");
+        mb.addItem((u8*)"Raw Source", &self.onRaw).setShortcutMods((u16)'U', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
+        mb.addItem((u8*)"Hide Sidebar", &self.onItem).setShortcutMods((u16)'S', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));
+        mb.addItem((u8*)"Erase Junk", &self.onItem).setShortcutMods((u16)'J', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
+        mb.addItem((u8*)"Apply Rules", &self.onItem).setShortcutMods((u16)'L', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
+        mb.addItem((u8*)"Previous Mailbox", &self.onPrev).setShortcutMods((u16)'[', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));
+        mb.addItem((u8*)"Next Mailbox", &self.onItem).setShortcutMods((u16)']', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));
+        mb.addItem((u8*)"Activity", &self.onItem).setShortcutMods((u16)'0', (i32)(UX_MOD_OPTION | UX_MOD_COMMAND));
+        mb.addItem((u8*)"Archive", &self.onItem).setShortcutMods((u16)'A', (i32)(UX_MOD_CONTROL | UX_MOD_COMMAND));
+        mb.addItem((u8*)"Delete", &self.onDel).setShortcutMods((u16)UX_KEY_BACKSPACE, (i32)UX_MOD_COMMAND);
+        mb.addItem((u8*)"Get Mail", &self.onItem).setShortcutMods((u16)UX_KEY_F5, (i32)(UX_MOD_SHIFT | UX_MOD_COMMAND));
         Stdio.printf("menu model built\n");
         app.setMenuBar(bar);
         Stdio.printf("menu installed (menuBuild ran)\n");
@@ -50,6 +88,26 @@ class Controller : Object<UXApplicationDelegate>
         i32 c = ux_ak_test_menu_press((i32)'Z', (i32)0, (i32)0);
         Stdio.printf("cmd-Z taken=%d; shift-cmd-Z taken=%d; plain Z taken=%d (expect 1 1 0)\n", a, b, c);
         gKeysOk = a == (i32)1 && b == (i32)1 && c == (i32)0;
+        Stdio.printf("-- Option, Control and keys without a character: the native key equivalents\n");
+        bool k1 = keyIs((u8*)"Raw Source", (i32)'u', (i32)(UX_MOD_ALT | UX_MOD_CMD));
+        bool k2 = keyIs((u8*)"Hide Sidebar", (i32)'s', (i32)(UX_MOD_CTRL | UX_MOD_CMD));
+        bool k3 = keyIs((u8*)"Erase Junk", (i32)'j', (i32)(UX_MOD_ALT | UX_MOD_CMD));
+        bool k4 = keyIs((u8*)"Apply Rules", (i32)'l', (i32)(UX_MOD_ALT | UX_MOD_CMD));
+        bool k5 = keyIs((u8*)"Previous Mailbox", (i32)'[', (i32)(UX_MOD_CTRL | UX_MOD_CMD));
+        bool k6 = keyIs((u8*)"Next Mailbox", (i32)']', (i32)(UX_MOD_CTRL | UX_MOD_CMD));
+        bool k7 = keyIs((u8*)"Activity", (i32)'0', (i32)(UX_MOD_ALT | UX_MOD_CMD));
+        bool k8 = keyIs((u8*)"Archive", (i32)'a', (i32)(UX_MOD_CTRL | UX_MOD_CMD));
+        bool k9 = keyIs((u8*)"Delete", (i32)$7F, (i32)UX_MOD_CMD); // NSDeleteCharacter: what the Delete key types
+        bool k10 = keyIs((u8*)"Get Mail", (i32)$F708, (i32)(UX_MOD_SHIFT | UX_MOD_CMD)); // NSF5FunctionKey
+        Stdio.printf("-- real key presses: Option-Command-U, Control-Command-[, Command-Delete\n");
+        // Option-U types a dead key (the umlaut); the menu matches the key without its modifiers
+        i32 p1 = ux_ak_test_menu_press_mods((i32)$A8, (i32)'u', (i32)32, (i32)(UX_MOD_ALT | UX_MOD_CMD));
+        i32 p2 = ux_ak_test_menu_press_mods((i32)$1B, (i32)'[', (i32)33, (i32)(UX_MOD_CTRL | UX_MOD_CMD));
+        i32 p3 = ux_ak_test_menu_press_mods((i32)$7F, (i32)$7F, (i32)51, (i32)UX_MOD_CMD);
+        i32 p4 = ux_ak_test_menu_press_mods((i32)'u', (i32)'u', (i32)32, (i32)UX_MOD_CMD); // Command-U alone: not it
+        Stdio.printf("  taken: opt-cmd-U %d, ctrl-cmd-[ %d, cmd-Delete %d, cmd-U %d (expect 1 1 1 0)\n", p1, p2, p3, p4);
+        gKeysOk = gKeysOk && k1 && k2 && k3 && k4 && k5 && k6 && k7 && k8 && k9 && k10 &&
+                  p1 == (i32)1 && p2 == (i32)1 && p3 == (i32)1 && p4 == (i32)0;
         ux_ak_post_quit();
         return (i32)0;
         }
@@ -64,7 +122,8 @@ class Controller : Object<UXApplicationDelegate>
     app.run();
     // the picks arrive as menu events, handled by the run loop before it quit
     Stdio.printf("undo=%d redo=%d (expect 1 1)\n", gUndo, gRedo);
-    gKeysOk = gKeysOk && gUndo == (i32)1 && gRedo == (i32)1;
+    Stdio.printf("raw source=%d previous mailbox=%d delete=%d (expect 1 1 1)\n", gRaw, gPrev, gDel);
+    gKeysOk = gKeysOk && gUndo == (i32)1 && gRedo == (i32)1 && gRaw == (i32)1 && gPrev == (i32)1 && gDel == (i32)1;
     if (gKeysOk)
         {
         Stdio.printf("PASS: menu built headless; its shortcuts are native key equivalents\n");

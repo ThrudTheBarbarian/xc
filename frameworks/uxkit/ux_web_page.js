@@ -181,16 +181,43 @@
     sendMods(e); ring(21, keyOf(e), 1);
   });
   globalThis.addEventListener('keyup', (e) => { sendMods(e); ring(21, keyOf(e), 0); });
-  const keyLabel = (it) => isMac ? (it.shift ? '\u21e7' : '') + '\u2318' + it.key
-                                 : 'Ctrl+' + (it.shift ? 'Shift+' : '') + it.key;
+  // A menu shortcut (UXMenuKey): the key byte and the modifiers ($03 Shift, $04 Control, $08 Alt or
+  // Option, $10 Command) for this platform; a Mac reads mk/mm, elsewhere ok/om.
+  const scKey = (it) => (isMac ? it.mk : it.ok) || 0;
+  const scMods = (it) => (isMac ? it.mm : it.om) || 0;
+  const scSpecial = { 8: ['Backspace', '\u232b', 'Backspace'], 9: ['Tab', '\u21e5', 'Tab'], 13: ['Enter', '\u21a9', 'Enter'],
+    27: ['Escape', '\u238b', 'Esc'], 32: ['Space', 'Space', 'Space'], 127: ['Delete', '\u2326', 'Del'],
+    128: ['ArrowUp', '\u2191', 'Up'], 129: ['ArrowDown', '\u2193', 'Down'], 130: ['ArrowLeft', '\u2190', 'Left'],
+    131: ['ArrowRight', '\u2192', 'Right'], 132: ['Home', '\u2196', 'Home'], 133: ['End', '\u2198', 'End'],
+    134: ['PageUp', '\u21de', 'PgUp'], 135: ['PageDown', '\u21df', 'PgDn'] };
+  const scMarks = { '[': 'BracketLeft', ']': 'BracketRight', '\\': 'Backslash', ';': 'Semicolon', '=': 'Equal',
+    ',': 'Comma', '-': 'Minus', '.': 'Period', '/': 'Slash', '`': 'Backquote', "'": 'Quote' };
+  // the key's KeyboardEvent.code, its glyph on a Mac, its name elsewhere
+  const scCode = (k) => scSpecial[k] ? scSpecial[k][0] : k >= 0x90 && k < 0x9c ? 'F' + (k - 0x8f)
+    : k >= 65 && k <= 90 ? 'Key' + String.fromCharCode(k) : k >= 48 && k <= 57 ? 'Digit' + String.fromCharCode(k)
+    : scMarks[String.fromCharCode(k)] || '';
+  const scName = (k) => scSpecial[k] ? scSpecial[k][isMac ? 1 : 2] : k >= 0x90 && k < 0x9c ? 'F' + (k - 0x8f) : String.fromCharCode(k);
+  const keyLabel = (it) => {
+    const k = scKey(it), m = scMods(it);
+    if (isMac) return (m & 4 ? '\u2303' : '') + (m & 8 ? '\u2325' : '') + (m & 3 ? '\u21e7' : '') + (m & 16 ? '\u2318' : '') + scName(k);
+    return (m & 4 ? 'Ctrl+' : '') + (m & 8 ? 'Alt+' : '') + (m & 3 ? 'Shift+' : '') + scName(k);
+  };
+  // does the key press e match key byte k? By its code where the event has one (Option-U types a dead
+  // key on a Mac), else by the character
+  const scMatches = (e, k) => {
+    if (e.code) return e.code === scCode(k);
+    if (scSpecial[k]) return e.key === scSpecial[k][0] || (k === 13 && e.key === 'Return');
+    return !!e.key && e.key.length === 1 && e.key.toUpperCase().charCodeAt(0) === k;
+  };
   document.addEventListener('keydown', (e) => {
-    if (!(isMac ? e.metaKey : e.ctrlKey) || e.altKey || !e.key) return;
-    const want = e.key.length === 1 ? e.key.toUpperCase() : '';
+    const held = (e.shiftKey ? 3 : 0) | (e.ctrlKey ? 4 : 0) | (e.altKey ? 8 : 0) | (e.metaKey ? 16 : 0);
+    if (!e.key && !e.code) return;
     for (let t = 0; t < model.length; t++) {
       const items = model[t].items;
       for (let j = 0; j < items.length; j++) {
         const it = items[j];
-        if (it.key && it.key === want && !!it.shift === e.shiftKey && !it.disabled) {
+        const k = scKey(it);
+        if (k && scMods(it) === held && !it.disabled && (held & 28 || !(k >= 32 && k < 127)) && scMatches(e, k)) {
           e.preventDefault();
           e.stopPropagation();
           close();
@@ -243,7 +270,7 @@
           el.className = 'ux-item';
           el.setAttribute('role', 'menuitem');
           el.textContent = it.text;
-          if (it.key) {
+          if (scKey(it)) {
             const k = document.createElement('span');
             k.className = 'ux-key';
             k.textContent = keyLabel(it);
