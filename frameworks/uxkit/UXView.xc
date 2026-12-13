@@ -104,6 +104,8 @@ class UXView : UXResponder
     bool accLive;       // read out when it appears or its words change (UX_ROLE_ALERT is live too)
     u8* accSpoken;      // the words last read out for it, so a change is told once
     weak : UXView* accTitledBy; // the label that names it (UXView.setAccessibilityTitledBy), read as its label
+    i8 wantEnabled;     // setEnabled before the view had a tree: -1 not set, else 0/1, applied on attach
+    i8 wantHidden;      // ...setHidden likewise
 
     void init(void)
         {
@@ -115,6 +117,8 @@ class UXView : UXResponder
         autoresizeMask = (i32)0;
         onResized = (callback void())0;
         ownSurface = false;
+        wantEnabled = (i8)-1;
+        wantHidden = (i8)-1;
         }
 
     // Ask this view to paint in its OWN SURFACE: its subtree is drawn as a layer that starts empty
@@ -167,6 +171,7 @@ class UXView : UXResponder
         {
         owner = t;
         index = t.append((i32)self.kind(), frame, self);
+        self.applyWantedState();
         if (ownSurface)
             {
             // The backend keys the native surface on the view, so a surface view registers its
@@ -183,6 +188,21 @@ class UXView : UXResponder
         owner = t;
         index = i;
         t.bind(i, self);
+        self.applyWantedState(); // only what the app set before: the resource's state stands otherwise
+        }
+    // What setEnabled and setHidden asked for before the view had a tree, now that it has one.
+    void applyWantedState(void)
+        {
+        if (wantEnabled >= (i8)0)
+            {
+            owner.setEnabledOf(index, wantEnabled != (i8)0);
+            }
+        if (wantHidden >= (i8)0)
+            {
+            owner.setHiddenOf(index, wantHidden != (i8)0);
+            }
+        wantEnabled = (i8)-1;
+        wantHidden = (i8)-1;
         }
 
     // ---- geometry: the OBJECT is the truth ---------------------------------
@@ -423,12 +443,22 @@ class UXView : UXResponder
         return im;
         }
 
+    // Shown unless set otherwise; like setEnabled, kept until the view is attached when it has no tree.
     bool isHidden(void)
         {
+        if (owner == (UXViewTree*)0)
+            {
+            return wantHidden == (i8)1;
+            }
         return owner.hiddenOf(index);
         }
     void setHidden(bool h)
         {
+        if (owner == (UXViewTree*)0)
+            {
+            wantHidden = h ? (i8)1 : (i8)0;
+            return;
+            }
         bool was = owner.hiddenOf(index);
         owner.setHiddenOf(index, h);
         self.setNeedsDisplay();
@@ -537,12 +567,23 @@ class UXView : UXResponder
         return s != (u8*)0 ? UXStr.dup(s) : (u8*)0;
         }
 
+    // Enabled unless set otherwise.  Before the view is in a tree the state is kept and applied when it
+    // is attached, so a control can be set up disabled before it is added.
     bool isEnabled(void)
         {
-        return owner == (UXViewTree*)0 || owner.enabledOf(index); // not in a tree yet: enabled
+        if (owner == (UXViewTree*)0)
+            {
+            return wantEnabled != (i8)0;
+            }
+        return owner.enabledOf(index);
         }
     void setEnabled(bool e)
         {
+        if (owner == (UXViewTree*)0)
+            {
+            wantEnabled = e ? (i8)1 : (i8)0;
+            return;
+            }
         owner.setEnabledOf(index, e);
         self.setNeedsDisplay();
         }

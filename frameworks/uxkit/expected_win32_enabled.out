@@ -2,3 +2,7 @@ enabled  click -> fired=1
 disabled click -> fired=1
 enabled  click -> fired=2
 PASS: a disabled control drops a real hit
+before attach: field enabled=0, button enabled=0, hidden field hidden=1
+after attach:  field enabled=0, button enabled=0, hidden field hidden=1
+late button: fired=0 after a disabled click, 1 after an enabled one
+PASS: state set before attach is kept and applied on attach
