@@ -4893,6 +4893,17 @@ static BOOL parImmOf(XTIROperand* op, NSDictionary<NSNumber*, XTIRInsn*>* def, l
     if (op.kind != XTIROperandKindUse)
         return NO;
     XTIRInsn* d = def[@(op.valueId)];
+    // A constant widened (`ZExt` of `Const #256:U16`, as the lowering writes a
+    // literal of a narrower type): the same value, where a zero extension keeps
+    // a non-negative one (#1445). Mirrored in the port.
+    if (d && (d.opcode == XTIROpZExt || d.opcode == XTIROpSExt) && d.operands.count == 1)
+        {
+        long long w = 0;
+        if (!parImmOf(d.operands[0], def, &w) || (d.opcode == XTIROpZExt && w < 0))
+            return NO;
+        *v = w;
+        return YES;
+        }
     if (d.opcode != XTIROpConst || !d.operands.count || d.operands[0].kind != XTIROperandKindImmI)
         return NO;
     *v = d.operands[0].intValue;
@@ -4934,10 +4945,11 @@ static BOOL parPhiRange(XTIRFunction* f, XTIRInsn* phi, NSDictionary<NSNumber*, 
             return NO;
         XTIROperand* a0 = ed.operands.count == 2 ? ed.operands[0] : nil;
         XTIROperand* a1 = ed.operands.count == 2 ? ed.operands[1] : nil;
-        if (ed.opcode == XTIROpAdd && a0 && a0.kind == XTIROperandKindUse && a0.valueId == pv && a1.kind == XTIROperandKindImmI
-            && a1.intValue > 0 && step == 0)
+        long long sv = 0;
+        if (ed.opcode == XTIROpAdd && a0 && a0.kind == XTIROperandKindUse && a0.valueId == pv && a1 && parImmOf(a1, def, &sv)
+            && sv > 0 && step == 0)
             {
-            step = a1.intValue;
+            step = sv;
             continue;
             }
         return NO;

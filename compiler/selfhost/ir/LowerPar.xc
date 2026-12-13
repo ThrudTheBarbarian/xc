@@ -3021,6 +3021,17 @@ class ParMMScan
         if (op.kind() != (u8)OPK_USE || op.val() == (IRValue*)0)
             return false;
         IRInsn* d = (IRInsn*)def.get((Hashable*)String.withU32(op.val().seq()));
+        // A constant widened (`ZExt` of `Const #256:U16`, as the lowering
+        // writes a literal of a narrower type): the same value, where a zero
+        // extension keeps a non-negative one (#1445). As the reference.
+        if (d != (IRInsn*)0 && (d.isOp(opZExt) || d.isOp(opSExt)) && d.ops().count() == (u32)1)
+            {
+            i64 w = (i64)0;
+            if (!parImmOf((IROperand*)d.ops().get((u32)0), def, &w) || (d.isOp(opZExt) && w < (i64)0))
+                return false;
+            v[0] = w;
+            return true;
+            }
         if (d == (IRInsn*)0 || !d.isOp(opConst) || d.ops().count() == (u32)0 || ((IROperand*)d.ops().get((u32)0)).kind() != (u8)OPK_IMMI)
             return false;
         v[0] = ((IROperand*)d.ops().get((u32)0)).imm();
@@ -3158,10 +3169,11 @@ class ParMMScan
                 return false;
             IROperand* a0 = ed.ops().count() == (u32)2 ? (IROperand*)ed.ops().get((u32)0) : (IROperand*)0;
             IROperand* a1 = ed.ops().count() == (u32)2 ? (IROperand*)ed.ops().get((u32)1) : (IROperand*)0;
+            i64 sv = (i64)0;
             if (ed.isOp(opAdd) && a0 != (IROperand*)0 && a0.kind() == (u8)OPK_USE && a0.val() != (IRValue*)0 && a0.val().seq() == pv.seq()
-                && a1.kind() == (u8)OPK_IMMI && a1.imm() > (i64)0 && step == (i64)0)
+                && parImmOf(a1, def, &sv) && sv > (i64)0 && step == (i64)0)
                 {
-                step = a1.imm();
+                step = sv;
                 continue;
                 }
             return false;
