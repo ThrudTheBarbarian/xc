@@ -352,6 +352,24 @@ class X86_64
         return irWidth(t);
         }
 
+    // A global's storage in 64 bits: an array global may pass 4 GB (#646).
+    // Everything else sizes with fieldWidth, which is the same below 4 GB.
+    u64 fieldWidth64(String* t)
+        {
+        if (t != (String*)0 && isAggTy(t))
+            {
+            IRLayout* l = layoutOf(t);
+            if (l != (IRLayout*)0 && l.isArray())
+                {
+                u64 a = l.elemCount64() * (u64)fieldWidth(l.elemType());
+                return a < l.size64() ? l.size64() : a;
+                }
+            if (l != (IRLayout*)0 && l.size64() > (u64)aggSize(l))
+                return l.size64();
+            }
+        return (u64)fieldWidth(t);
+        }
+
     u32 aggSize(IRLayout* l)
         {
         if (l == (IRLayout*)0)
@@ -11379,20 +11397,20 @@ class X86_64
         // 0, which reserved one byte, and an 8-byte pointer store then clobbered
         // the next global — whose stale value faulted the ARC release before the
         // assignment.
-        u32 sz = fieldWidth(gt);
-        if (sz == (u32)0)
-            sz = (u32)1;
+        u64 sz = fieldWidth64(gt);
+        if (sz == (u64)0)
+            sz = (u64)1;
         if (page)
-            sz = (sz + (u32)16383) & ~(u32)16383;
+            sz = (sz + (u64)16383) & ~(u64)16383;
         if (_win64)
             {
             if (page)
                 bss.appendCString("\t.p2align\t14\n");
-            else if (sz >= (u32)256)
+            else if (sz >= (u64)256)
                 bss.appendCString("\t.p2align\t6\n");
             // Shared by every object, as initialised data above.
             bss.appendFormat("\t.globl\t%s\n", safeSym(sym.name()).cString());
-            bss.appendFormat("%s:\n\t.zero\t%lu\n", safeSym(sym.name()).cString(), sz);
+            bss.appendFormat("%s:\n\t.zero\t%llu\n", safeSym(sym.name()).cString(), sz);
             }
         else
             {
@@ -11400,12 +11418,12 @@ class X86_64
             // a COMMON symbol, so separately-compiled units (and #used C
             // libraries) merge it to one slot. A local .bss def gave each unit a
             // PRIVATE copy (c2xc bug 36, cross-object variant).
-            u32 al = page ? (u32)16384 : (sz >= (u32)256 ? (u32)64 : (sz >= (u32)8 ? (u32)8 : (sz >= (u32)4 ? (u32)4 : (sz >= (u32)2 ? (u32)2 : (u32)1))));
+            u32 al = page ? (u32)16384 : (sz >= (u64)256 ? (u32)64 : (sz >= (u64)8 ? (u32)8 : (sz >= (u64)4 ? (u32)4 : (sz >= (u64)2 ? (u32)2 : (u32)1))));
             // A library's standard-library state (`exported`) is named by
             // `.globl` too, which is what puts it in a .so's exports.
             if (sym.attr(String.withCString("exported")))
                 bss.appendFormat("\t.globl\t%s\n", safeSym(sym.name()).cString());
-            bss.appendFormat("\t.comm\t%s, %lu, %lu\n", safeSym(sym.name()).cString(), sz, al);
+            bss.appendFormat("\t.comm\t%s, %llu, %lu\n", safeSym(sym.name()).cString(), sz, al);
             }
         }
 
