@@ -402,10 +402,11 @@ A zero result keeps its sign wherever C's does, so `asin(-0)`, `sinh(-0)` and
   library, correctly rounded or within 1 ulp of it for these functions.
 - **x86-64** (Linux, `-static` or not) and **win64**: xcc's own maths library,
   linked into the program. The worst errors measured against the true value
-  are under 1 ulp for `atan`, `asin`, `acos`, `ln`, `log2`, `log10`, `hypot`
-  and `cbrt`; 1.11 for `exp`, 1.25 for `atan2` and 1.55 for `sinh`, `cosh`
-  and `tanh`. `sin`, `cos` and `tan` lose accuracy as the angle grows past a
-  few multiples of π.
+  are under 1 ulp for `sin`, `cos`, `tan`, `atan`, `asin`, `acos`, `ln`,
+  `log2`, `log10`, `hypot` and `cbrt`; 1.11 for `exp`, 1.25 for `atan2` and
+  1.55 for `sinh`, `cosh` and `tanh`. `sin`, `cos` and `tan` reduce the angle
+  with as many bits of π as it needs, so they stay within 1 ulp for any
+  angle, however large.
 - **wasm32**: the JavaScript engine's `Math`.
 - **Atari ST** and **xt6502**: built in xc on that target's own `sqrt`,
   `atan`, `ln` and `exp`, so as accurate as those are.
