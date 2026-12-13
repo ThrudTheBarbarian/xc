@@ -583,23 +583,33 @@ class X86_64
                     }
                 _simdNames.add((Object*)nm);
                 }
-        // The skinny product's kernels (#927), for ParSkinny, dispatched as
-        // the matrix kernels' `_auto` is: the base tier does no outputs (the
-        // loops do them all).
+        // The skinny product's kernels (#927), for ParSkinny: a stub, three
+        // bodies (the base tier does no outputs: the loops do them all) and a
+        // table row as a dispatched function has, but the stub's slot starts
+        // at a resolver that fills it on the first call, through the same
+        // _xt_simd_select4 (XC_SIMD included), not at load. A module whose
+        // only dispatch is these then has no load-time constructor:
+        // libRuntime, which carries them, keeps none, as before them, and
+        // still loads into a program linked from objects.
         for (u32 t = (u32)0; t < (u32)3; t = t + (u32)1)
             {
             String* nm = String.withFormat("__xt_x86_skinny_%s", t == (u32)0 ? "f32" : (t == (u32)1 ? "bf16" : "f16"));
             if (!CgCommon.referencesSymbol(m, nm))
                 continue;
-            _out.appendFormat("\t.text\n%s:\n\tjmp\tqword ptr [rip + __simd_%s]\n", nm.cString(), nm.cString());
+            u8* n = nm.cString();
+            _out.appendFormat("\t.text\n%s:\n\tjmp\tqword ptr [rip + __xtsk_slot%s]\n", n, n);
+            // the first call: rdi (the arguments) kept, the stack aligned
+            _out.appendFormat("%s$pick:\n\tpush\trdi\n\tlea\trdi, [rip + __xtsk_table%s]\n\tmov\tesi, 1\n"
+                              "\tcall\t_xt_simd_select4\n\tpop\trdi\n\tjmp\tqword ptr [rip + __xtsk_slot%s]\n", n, n, n);
             for (u32 k = (u32)1; k < (u32)4; k = k + (u32)1)
                 {
                 u8* kt = k == (u32)1 ? "base" : (k == (u32)2 ? "avx2" : "avx512");
-                String* body = String.withFormat("%s$%s", nm.cString(), kt);
+                String* body = String.withFormat("%s$%s", n, kt);
                 _out.append(x86SkinnyKernel(t, k, body));
-                _kernelBodies.add((Object*)body);
                 }
-            _simdNames.add((Object*)nm);
+            _out.appendFormat("\t.data\n\t.p2align 3\n__xtsk_slot%s:\n\t.quad\t%s$pick\n"
+                              "__xtsk_table%s:\n\t.quad\t__xtsk_slot%s, %s$base, %s$avx2, %s$avx512\n\t.text\n",
+                              n, n, n, n, n, n, n);
             }
         // The selection: a table of {slot, base, avx2, avx512} and a load-time
         // constructor handing it to _xt_simd_select, first in the list.

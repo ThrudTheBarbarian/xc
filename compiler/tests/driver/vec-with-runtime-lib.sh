@@ -27,8 +27,11 @@ fail=0
 # copy without them vectorised either way).
 SRC=../benchmark/src/string_scan.xc
 [ -f "$SRC" ] || { echo "vec-with-runtime-lib: skipped (no $SRC)"; exit 0; }
-# main's code, all its SIMD copies (main, main$avx2, ...), to the next .globl.
-fn_of() { awk '/^_?main(\$[a-z0-9]+)?:$/{p=1;next} /\.globl/{p=0} p' "$1"; }
+# main's code, all its SIMD copies (main, main$avx2, ...), to the next .globl
+# or the next function's label (code the back end appends after the program's
+# functions, such as the skinny product's kernels, is not main's). Local
+# labels start with `.L` (x86-64) or `L` (arm64).
+fn_of() { awk '/^_?main(\$[a-z0-9]+)?:$/{p=1;next} /\.globl/{p=0} /^(_|[A-KM-Za-z])[^ \t]*:$/{p=0} p' "$1"; }
 # The two mains differ only in the Stdio guard (the library's classes have
 # none), which has no vector code: the vector instructions must match.
 for mode in lib src; do

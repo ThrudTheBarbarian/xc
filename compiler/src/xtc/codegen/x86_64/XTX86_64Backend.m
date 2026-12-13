@@ -2954,21 +2954,27 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
                 }
             [simdNames addObject:nm];
             }
-    // The skinny product's kernels (#927), for ParSkinny, dispatched as the
-    // matrix kernels' `_auto` is: the base tier does no outputs.
+    // The skinny product's kernels (#927), for ParSkinny: a stub, three bodies
+    // and a table row, but the stub's slot starts at a resolver that fills it
+    // on the first call (_xt_simd_select4, XC_SIMD included), not at load, so
+    // a module whose only dispatch is these (libRuntime) has no load-time
+    // constructor. As the port.
     for (unsigned t = 0; t < 3; t++)
         {
         NSString* nm = [NSString stringWithFormat:@"__xt_x86_skinny_%s", t == 0 ? "f32" : (t == 1 ? "bf16" : "f16")];
         if (![mod referencesSymbolNamed:nm])
             continue;
-        [out appendFormat:@"\t.text\n%@:\n\tjmp\tqword ptr [rip + __simd_%@]\n", nm, nm];
+        [out appendFormat:@"\t.text\n%@:\n\tjmp\tqword ptr [rip + __xtsk_slot%@]\n", nm, nm];
+        [out appendFormat:@"%@$pick:\n\tpush\trdi\n\tlea\trdi, [rip + __xtsk_table%@]\n\tmov\tesi, 1\n"
+                          @"\tcall\t_xt_simd_select4\n\tpop\trdi\n\tjmp\tqword ptr [rip + __xtsk_slot%@]\n", nm, nm, nm];
         for (unsigned k = 1; k < 4; k++)
             {
             NSString* body = [NSString stringWithFormat:@"%@$%s", nm, k == 1 ? "base" : (k == 2 ? "avx2" : "avx512")];
             [out appendString:xtX86SkinnyKernel(t, k, body)];
-            [kernelBodies addObject:body];
             }
-        [simdNames addObject:nm];
+        [out appendFormat:@"\t.data\n\t.p2align 3\n__xtsk_slot%@:\n\t.quad\t%@$pick\n"
+                          @"__xtsk_table%@:\n\t.quad\t__xtsk_slot%@, %@$base, %@$avx2, %@$avx512\n\t.text\n",
+                          nm, nm, nm, nm, nm, nm, nm];
         }
     // The selection: one table of {slot, base, avx2, avx512} and a load-time
     // constructor that hands it to the runtime, which fills each slot for the
