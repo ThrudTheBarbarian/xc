@@ -28,6 +28,10 @@ NS_ASSUME_NONNULL_BEGIN
 // `absSymbols` names entries in `symbols` whose value is an ABSOLUTE address
 // rather than a section offset — the home of the weak-undefined-resolves-to-0
 // rule (_DYNAMIC in a static musl link) and nothing else so far.
+/// Commons over 2 GB (#646), [name, size, align] each, for the next static
+/// link: laid after the zero-filled data in memory only, reached through GOT
+/// slots.
++ (void)setLargeTail:(nullable NSArray<NSArray*>*)tail;
 + (nullable NSData*)staticExecutableFromText:(NSData*)text
                                         data:(NSData*)data
                                      symbols:(NSDictionary<NSString*, NSNumber*>*)symbols

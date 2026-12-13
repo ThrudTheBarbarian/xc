@@ -1109,6 +1109,16 @@ static NSDictionary<NSString*, NSData*>* _Nullable XTElfDwarfSections(BOOL isExe
     return @{@"text" : text, @"data" : data, @"symbols" : syms, @"datasyms" : dsyms, @"textsecs" : textsecs, @"datasecs" : datasecs, @"symnames" : symnames, @"symdefs" : symdefs, @"relocs" : relocs, @"datarelocs" : datarelocs, @"tlsrelocs" : tlsrelocs, @"tls" : tls, @"tlsalign" : @(maxTls), @"dataalign" : @(maxData), @"init" : init, @"initrelocs" : initrelocs};
     }
 
+// Commons over 2 GB (#646): [name, size, align] each, laid after the zero-filled
+// data in memory only and reached through their GOT slots. Set by the linker
+// before a static link; as the port's Elf64.setLargeTail.
+static NSArray<NSArray*>* sLargeTail;
+static uint64_t sTailExtent;
++ (void)setLargeTail:(nullable NSArray<NSArray*>*)tail
+    {
+    sLargeTail = tail;
+    }
+
 + (nullable NSData*)staticExecutableFromText:(NSData*)textIn
                                         data:(NSData*)dataIn
                                      symbols:(NSDictionary<NSString*, NSNumber*>*)symbolsIn
@@ -1142,13 +1152,19 @@ static NSDictionary<NSString*, NSData*>* _Nullable XTElfDwarfSections(BOOL isExe
     // opcode is not the relaxable mov takes a slot too, instead of erroring.
     // First-seen order keeps the layout deterministic; the selfhost writer
     // mirrors it byte for byte.
+    // The large tail's names first, so the slots below can tell them.
+    NSMutableDictionary<NSString*, NSNumber*>* largeOff = [NSMutableDictionary dictionary];
+    for (NSArray* e in sLargeTail)
+        largeOff[e[0]] = @(0);
+    sTailExtent = 0;
     NSMutableDictionary<NSString*, NSNumber*>* gotSlot = [NSMutableDictionary dictionary];
     NSMutableArray<NSString*>* gotOrder = [NSMutableArray array];
         {
         const uint8_t* tp0 = text.bytes;
         for (XAX86_64Fixup* f in fixups)
             {
-            BOOL wants = (f.kind == XAX86FixupGotRef) || (f.kind == XAX86FixupGotLoad && (f.offset < 2 || f.offset > text.length || tp0[f.offset - 2] != 0x8b));
+            // A large symbol keeps a real slot: it may lie past rel32 reach.
+            BOOL wants = (f.kind == XAX86FixupGotRef) || (f.kind == XAX86FixupGotLoad && (largeOff[f.symbol] || f.offset < 2 || f.offset > text.length || tp0[f.offset - 2] != 0x8b));
             if (!wants || gotSlot[f.symbol])
                 continue;
             gotSlot[f.symbol] = @(0); // placeholder; offsets assigned below
@@ -1190,6 +1206,21 @@ static NSDictionary<NSString*, NSData*>* _Nullable XTElfDwarfSections(BOOL isExe
             }
         [data appendData:bss];
         }
+    // The large tail: after everything else, in memory only.
+    if (sLargeTail.count)
+        {
+        uint64_t cur = data.length;
+        for (NSArray* e in sLargeTail)
+            {
+            uint64_t al = [e[2] unsignedLongLongValue];
+            if (al < 4096)
+                al = 4096;
+            cur = (cur + al - 1) & ~(al - 1);
+            largeOff[e[0]] = @(cur);
+            cur += [e[1] unsignedLongLongValue];
+            }
+        sTailExtent = cur - data.length;
+        }
 
     // Section bases. Both are known up front (the layout doesn't depend on the
     // fixups), so a single resolution pass suffices.
@@ -1217,6 +1248,14 @@ static NSDictionary<NSString*, NSData*>* _Nullable XTElfDwarfSections(BOOL isExe
     // Fill the GOT slots with the symbols' absolute addresses.
     for (NSString* sym in gotOrder)
         {
+        if (largeOff[sym])
+            {
+            uint64_t lv = dataAddr + largeOff[sym].unsignedLongLongValue;
+            NSUInteger lso = gotSlot[sym].unsignedIntegerValue;
+            for (int i = 0; i < 8; i++)
+                dp[lso + i] = (uint8_t)(lv >> (8 * i));
+            continue;
+            }
         NSNumber* off = symbols[sym];
         if (!off)
             {
@@ -1237,6 +1276,28 @@ static NSDictionary<NSString*, NSData*>* _Nullable XTElfDwarfSections(BOOL isExe
         {
         if (f.kind == XAX86FixupTpoff32)
             continue; // patched above
+        // A symbol in the large tail (#646): through its GOT slot, or as a
+        // whole 64-bit address in data; nothing reaches it by rel32.
+        if (largeOff[f.symbol])
+            {
+            uint64_t la = dataAddr + largeOff[f.symbol].unsignedLongLongValue + (uint64_t)f.addend;
+            if (f.kind == XAX86FixupAbs64 && f.offset + 8 <= data.length)
+                {
+                for (int i = 0; i < 8; i++)
+                    dp[f.offset + i] = (uint8_t)(la >> (8 * i));
+                continue;
+                }
+            if ((f.kind == XAX86FixupGotLoad || f.kind == XAX86FixupGotRef) && f.offset + 4 <= text.length)
+                {
+                int64_t grel = (int64_t)(dataAddr + gotSlot[f.symbol].unsignedLongLongValue) - (int64_t)(textAddr + f.offset) + f.addend;
+                for (int i = 0; i < 4; i++)
+                    tp[f.offset + i] = (uint8_t)((uint64_t)grel >> (8 * i));
+                continue;
+                }
+            if (error)
+                *error = elfErr(@"'%@': a global over 2 GB is reached only through its GOT slot or a 64-bit address", f.symbol);
+            return nil;
+            }
         NSNumber* off = symbols[f.symbol];
         if (!off)
             {
@@ -2241,7 +2302,7 @@ static NSDictionary<NSString*, NSData*>* _Nullable XTElfDwarfSections(BOOL isExe
         put64v(out, dataAddr);
         put64v(out, dataAddr);
         put64v(out, dataFileSz);  // p_filesz — the trailing zeros are not stored
-        put64v(out, data.length); // p_memsz  — the kernel zero-fills the rest
+        put64v(out, data.length + sTailExtent); // p_memsz  — the kernel zero-fills the rest, the large tail too
         put64v(out, ELF_PAGE);
         }
 
