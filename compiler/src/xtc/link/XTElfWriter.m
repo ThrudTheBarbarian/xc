@@ -1444,6 +1444,12 @@ static uint64_t sTailExtent;
                                 bssAlign:(uint64_t)bssAlign
                                    error:(NSError**)error
     {
+    // The large tail's names first, so the imports and GOT slots below can
+    // tell them; their offsets follow the bss fold (#646). As the port's.
+    NSMutableDictionary<NSString*, NSNumber*>* largeOff = [NSMutableDictionary dictionary];
+    for (NSArray* e in sLargeTail)
+        largeOff[e[0]] = @(0);
+    sTailExtent = 0;
     NSSet<NSString*>* absSymbols = absSymbolsIn ?: [NSSet set];
     NSMutableDictionary<NSString*, NSNumber*>* symbols = [symbolsIn mutableCopy];
     // A dynamically-linked executable is this same file plus an entry point and
@@ -1476,7 +1482,7 @@ static uint64_t sTailExtent;
     NSMutableSet<NSString*>* wordCandSet = [NSMutableSet set];
     for (XAX86_64Fixup* f in fixups)
         {
-        if (symbols[f.symbol])
+        if (symbols[f.symbol] || largeOff[f.symbol])
             continue;
         BOOL isGot = (f.kind == XAX86FixupGotLoad || f.kind == XAX86FixupGotRef);
         if (f.kind == XAX86FixupAbs64)
@@ -1550,6 +1556,21 @@ static uint64_t sTailExtent;
             }
         [data appendData:bss];
         }
+    // The large tail: after everything else, in memory only.
+    if (sLargeTail.count)
+        {
+        uint64_t cur = data.length;
+        for (NSArray* e in sLargeTail)
+            {
+            uint64_t al = [e[2] unsignedLongLongValue];
+            if (al < 4096)
+                al = 4096;
+            cur = (cur + al - 1) & ~(al - 1);
+            largeOff[e[0]] = @(cur);
+            cur += [e[1] unsignedLongLongValue];
+            }
+        sTailExtent = cur - data.length;
+        }
     // A GOT reference to a symbol this image DEFINES that cannot be relaxed to
     // `lea` — a plain GOTPCREL, which reads the slot as data, or a GOTPCRELX on
     // an instruction other than `mov` (musl's exit code compares against
@@ -1587,11 +1608,14 @@ static uint64_t sTailExtent;
     NSMutableArray<NSString*>* localGot = [NSMutableArray array];
     NSMutableDictionary<NSString*, NSNumber*>* localGotIdx = [NSMutableDictionary dictionary];
     for (XAX86_64Fixup* f in fixups)
-        if (needsLocalGot(f) && !localGotIdx[f.symbol])
+        {
+        BOOL largeGot = (f.kind == XAX86FixupGotLoad || f.kind == XAX86FixupGotRef) && largeOff[f.symbol];
+        if ((largeGot || needsLocalGot(f)) && !localGotIdx[f.symbol])
             {
             localGotIdx[f.symbol] = @(localGot.count);
             [localGot addObject:f.symbol];
             }
+        }
     NSUInteger ngot = imports.count + absGot.count + localGot.count;
 
     NSUInteger nThunk = imports.count;
@@ -1709,6 +1733,23 @@ static uint64_t sTailExtent;
     uint8_t *tp = text.mutableBytes, *dp = data.mutableBytes;
     for (XAX86_64Fixup* f in fixups)
         {
+        // A symbol in the large tail (#646): only through its local GOT slot,
+        // which a RELATIVE relocation fills at load time.
+        if (largeOff[f.symbol])
+            {
+            BOOL lgot = (f.kind == XAX86FixupGotLoad || f.kind == XAX86FixupGotRef);
+            if (!lgot || f.offset + 4 > text.length)
+                {
+                if (error)
+                    *error = elfErr(@"'%@': a global over 2 GB is reached only through its GOT slot", f.symbol);
+                return nil;
+                }
+            uint64_t lt = gotOff + (imports.count + absGot.count + localGotIdx[f.symbol].unsignedIntegerValue) * 8;
+            int64_t lrel = (int64_t)lt - (int64_t)(textAddr + f.offset) + f.addend;
+            for (int i = 0; i < 4; i++)
+                tp[f.offset + i] = (uint8_t)((uint64_t)lrel >> (8 * i));
+            continue;
+            }
         NSNumber* off = symbols[f.symbol];
         BOOL isGot = (f.kind == XAX86FixupGotLoad || f.kind == XAX86FixupGotRef);
         uint64_t target;
@@ -1852,7 +1893,7 @@ static uint64_t sTailExtent;
     put64v(out, rwOff);
     put64v(out, rwOff);
     put64v(out, rwFileEnd - rwOff); // p_filesz
-    put64v(out, rwEnd - rwOff);     // p_memsz
+    put64v(out, rwEnd - rwOff + sTailExtent);     // p_memsz, the large tail too (#646)
     put64v(out, ELF_PAGE);
     phdr(PT_DYNAMIC, PF_R | PF_W, dynOff, nDyn * DYN_SZ, 8);
     // Without this the loader assumes the library wants an executable stack and
@@ -1959,6 +2000,8 @@ static uint64_t sTailExtent;
         }
     // R_X86_64_RELATIVE for the local GOT slots
     uint64_t (^localAddr)(NSString*) = ^uint64_t(NSString* n) {
+      if (largeOff[n])
+          return dataAddr + largeOff[n].unsignedLongLongValue; // the large tail (#646)
       return ([dataSymbols containsObject:n] ? dataAddr : textAddr) + symbols[n].unsignedLongLongValue;
     };
     for (NSUInteger i = 0; i < localGot.count; i++)
