@@ -335,6 +335,389 @@ class Math
         return _xm_pow(val, (double)power);
         }
 
+    // ── the rest of Math (#1469) ─────────────────────────────────────
+    // In xc, on top of this target's sqrt, atan, ln and exp, with IEEE 754 /
+    // C Annex F values at the edges (the Math page lists them): NaN in gives
+    // NaN out, and a value outside a function's domain gives NaN. trunc,
+    // floor, ceil, round and fmod are exact; the others are as accurate as
+    // the functions they are built on. The float forms round the double
+    // result once.
+    static double _nan(void)
+        {
+        double z = 0.0d;
+        return z / z;
+        }
+    static double _inf(void)
+        {
+        double z = 0.0d;
+        return 1.0d / z;
+        }
+    // x negative, or -0
+    static bool _neg(double x)
+        {
+        if (x < 0.0d)
+            return true;
+        return x == 0.0d && 1.0d / x < 0.0d;
+        }
+    // |m| with s's sign
+    static double _withSign(double m, double s)
+        {
+        if (_neg(m))
+            m = m * -1.0d;
+        if (_neg(s))
+            return m * -1.0d;
+        return m;
+        }
+    // |x|, +0 for -0
+    static double _mag(double x)
+        {
+        if (_neg(x))
+            return x * -1.0d;
+        return x;
+        }
+    // exp(x) - 1, by its series below |x| = 1 (to x^22/22!)
+    static double _expm1(double x)
+        {
+        if (x > -1.0d && x < 1.0d)
+            {
+            double p = 1.0d / 1124000727777607680000.0d;
+            p = 1.0d / 51090942171709440000.0d + x * p;
+            p = 1.0d / 2432902008176640000.0d + x * p;
+            p = 1.0d / 121645100408832000.0d + x * p;
+            p = 1.0d / 6402373705728000.0d + x * p;
+            p = 1.0d / 355687428096000.0d + x * p;
+            p = 1.0d / 20922789888000.0d + x * p;
+            p = 1.0d / 1307674368000.0d + x * p;
+            p = 1.0d / 87178291200.0d + x * p;
+            p = 1.0d / 6227020800.0d + x * p;
+            p = 1.0d / 479001600.0d + x * p;
+            p = 1.0d / 39916800.0d + x * p;
+            p = 1.0d / 3628800.0d + x * p;
+            p = 1.0d / 362880.0d + x * p;
+            p = 1.0d / 40320.0d + x * p;
+            p = 1.0d / 5040.0d + x * p;
+            p = 1.0d / 720.0d + x * p;
+            p = 1.0d / 120.0d + x * p;
+            p = 1.0d / 24.0d + x * p;
+            p = 1.0d / 6.0d + x * p;
+            p = 0.5d + x * p;
+            return x + x * (x * p);
+            }
+        return exp(x) - 1.0d;
+        }
+
+    // integer part, toward zero; -0 and the sign of a zero result kept
+    static double trunc(double x)
+        {
+        if (x != x || x >= 4503599627370496.0d || x <= -4503599627370496.0d)
+            return x;
+        double t = (double)(i64)x;
+        if (t == 0.0d)
+            return x * 0.0d;
+        return t;
+        }
+    // largest integer not above x
+    static double floor(double x)
+        {
+        double t = trunc(x);
+        if (t > x)
+            return t - 1.0d;
+        return t;
+        }
+    // smallest integer not below x
+    static double ceil(double x)
+        {
+        double t = trunc(x);
+        if (t < x)
+            return t + 1.0d;
+        return t;
+        }
+    // nearest integer, halfway cases away from zero
+    static double round(double x)
+        {
+        double t = trunc(x);
+        double d = x - t;
+        if (d >= 0.5d)
+            return t + 1.0d;
+        if (d <= -0.5d)
+            return t - 1.0d;
+        return t;
+        }
+    // x - n*y for n = trunc(x/y), exactly: the largest y * 2^k that fits is
+    // taken off at each step, which loses nothing. NaN when y is 0 or x
+    // infinite; x itself when y is infinite or x is +-0.
+    static double fmod(double x, double y)
+        {
+        if (x != x || y != y || x - x != 0.0d || y == 0.0d)
+            return _nan();
+        if (y - y != 0.0d || x == 0.0d)
+            return x;
+        double r = _mag(x);
+        double a = _mag(y);
+        if (r < a)
+            return x;
+        double s = a;
+        while (s <= r * 0.5d)
+            s = s + s;
+        while (s >= a)
+            {
+            if (r >= s)
+                r = r - s;
+            s = s * 0.5d;
+            }
+        if (r == 0.0d)
+            return x * 0.0d;
+        if (x < 0.0d)
+            return r * -1.0d;
+        return r;
+        }
+    // the angle of (x, y), in [-pi, pi]; atan2(+-0, -0) is +-pi
+    static double atan2(double y, double x)
+        {
+        if (x != x || y != y)
+            return _nan();
+        double pi = 3.141592653589793d;
+        if (y == 0.0d)
+            {
+            if (_neg(x))
+                return _withSign(pi, y);
+            return y;
+            }
+        if (x == 0.0d)
+            return _withSign(pi * 0.5d, y);
+        bool xinf = x - x != 0.0d;
+        bool yinf = y - y != 0.0d;
+        if (xinf)
+            {
+            if (yinf)
+                {
+                if (x > 0.0d)
+                    return _withSign(pi * 0.25d, y);
+                return _withSign(pi * 0.75d, y);
+                }
+            if (x > 0.0d)
+                return _withSign(0.0d, y);
+            return _withSign(pi, y);
+            }
+        if (yinf)
+            return _withSign(pi * 0.5d, y);
+        double a = atan(_mag(y / x));
+        if (x < 0.0d)
+            a = pi - a;
+        return _withSign(a, y);
+        }
+    // arcsine, in [-pi/2, pi/2]; NaN for |x| > 1
+    static double asin(double x)
+        {
+        if (x != x || x > 1.0d || x < -1.0d)
+            return _nan();
+        if (x == 0.0d)
+            return x;
+        return atan2(x, sqrt((1.0d - x) * (1.0d + x)));
+        }
+    // arccosine, in [0, pi]; NaN for |x| > 1
+    static double acos(double x)
+        {
+        if (x != x || x > 1.0d || x < -1.0d)
+            return _nan();
+        return atan2(sqrt((1.0d - x) * (1.0d + x)), x);
+        }
+    // hyperbolic sine
+    static double sinh(double x)
+        {
+        if (x != x || x == 0.0d || x - x != 0.0d)
+            return x;
+        double a = _mag(x);
+        double r;
+        if (a < 1.0d)
+            {
+            double z = a * a;
+            double p = 1.0d / 51090942171709440000.0d;
+            p = 1.0d / 121645100408832000.0d + z * p;
+            p = 1.0d / 355687428096000.0d + z * p;
+            p = 1.0d / 1307674368000.0d + z * p;
+            p = 1.0d / 6227020800.0d + z * p;
+            p = 1.0d / 39916800.0d + z * p;
+            p = 1.0d / 362880.0d + z * p;
+            p = 1.0d / 5040.0d + z * p;
+            p = 1.0d / 120.0d + z * p;
+            p = 1.0d / 6.0d + z * p;
+            r = a + a * z * p;
+            }
+        else if (a < 709.0d)
+            {
+            double e = exp(a);
+            r = 0.5d * (e - 1.0d / e);
+            }
+        else
+            {
+            double h = exp(0.5d * a);
+            r = (0.5d * h) * h;
+            }
+        return _withSign(r, x);
+        }
+    // hyperbolic cosine
+    static double cosh(double x)
+        {
+        if (x != x)
+            return x;
+        double a = _mag(x);
+        if (a - a != 0.0d)
+            return a;
+        if (a < 709.0d)
+            {
+            double e = exp(a);
+            return 0.5d * (e + 1.0d / e);
+            }
+        double h = exp(0.5d * a);
+        return (0.5d * h) * h;
+        }
+    // hyperbolic tangent
+    static double tanh(double x)
+        {
+        if (x != x || x == 0.0d)
+            return x;
+        double a = _mag(x);
+        double r = 1.0d;
+        if (a <= 22.0d)
+            {
+            double e = _expm1(2.0d * a);
+            r = e / (e + 2.0d);
+            }
+        return _withSign(r, x);
+        }
+    // base-10 and base-2 logarithms; -inf at 0, NaN below, +inf at +inf
+    static double log10(double x)
+        {
+        if (x != x || x - x != 0.0d && x > 0.0d)
+            return x;
+        if (x < 0.0d)
+            return _nan();
+        if (x == 0.0d)
+            return _inf() * -1.0d;
+        return ln(x) / 2.302585092994046d;
+        }
+    static double log2(double x)
+        {
+        if (x != x || x - x != 0.0d && x > 0.0d)
+            return x;
+        if (x < 0.0d)
+            return _nan();
+        if (x == 0.0d)
+            return _inf() * -1.0d;
+        return ln(x) / 0.6931471805599453d;
+        }
+    // sqrt(x^2 + y^2) without overflow; +inf if either is infinite, even
+    // beside a NaN
+    static double hypot(double x, double y)
+        {
+        if (x - x != 0.0d && x == x || y - y != 0.0d && y == y)
+            return _inf();
+        if (x != x || y != y)
+            return _nan();
+        double a = _mag(x);
+        double b = _mag(y);
+        if (a < b)
+            {
+            double t = a;
+            a = b;
+            b = t;
+            }
+        if (b == 0.0d)
+            return a;
+        double r = b / a;
+        return a * sqrt(1.0d + r * r);
+        }
+    // cube root, negative for a negative x
+    static double cbrt(double x)
+        {
+        if (x != x || x == 0.0d || x - x != 0.0d)
+            return x;
+        double a = _mag(x);
+        double y = exp(ln(a) / 3.0d);
+        y = y - (y * y * y - a) / (3.0d * y * y);
+        y = y - (y * y * y - a) / (3.0d * y * y);
+        return _withSign(y, x);
+        }
+    static float asin(float x)
+        {
+        return (float)asin((double)x);
+        }
+    static float acos(float x)
+        {
+        return (float)acos((double)x);
+        }
+    static float sinh(float x)
+        {
+        return (float)sinh((double)x);
+        }
+    static float cosh(float x)
+        {
+        return (float)cosh((double)x);
+        }
+    static float tanh(float x)
+        {
+        return (float)tanh((double)x);
+        }
+    static float log10(float x)
+        {
+        return (float)log10((double)x);
+        }
+    static float log2(float x)
+        {
+        return (float)log2((double)x);
+        }
+    static float cbrt(float x)
+        {
+        return (float)cbrt((double)x);
+        }
+    static float floor(float x)
+        {
+        return (float)floor((double)x);
+        }
+    static float ceil(float x)
+        {
+        return (float)ceil((double)x);
+        }
+    static float round(float x)
+        {
+        return (float)round((double)x);
+        }
+    static float trunc(float x)
+        {
+        return (float)trunc((double)x);
+        }
+    static float atan2(float y, float x)
+        {
+        return (float)atan2((double)y, (double)x);
+        }
+    static float hypot(float x, float y)
+        {
+        return (float)hypot((double)x, (double)y);
+        }
+    static float fmod(float x, float y)
+        {
+        return (float)fmod((double)x, (double)y);
+        }
+    // true for a NaN, the one value not equal to itself
+    static bool isNaN(double x)
+        {
+        return x != x;
+        }
+    static bool isNaN(float x)
+        {
+        return x != x;
+        }
+    // true unless x is a NaN or an infinity (for which x - x is NaN)
+    static bool isFinite(double x)
+        {
+        return x - x == 0.0d;
+        }
+    static bool isFinite(float x)
+        {
+        return x - x == (float)0.0d;
+        }
+
     // ── Math constants (zero-arg methods; float + double overloads) ──
     // xtc resolves the nullary float/double overloads by return-type
     // context — same as the Atari version.

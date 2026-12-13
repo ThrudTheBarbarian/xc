@@ -167,6 +167,8 @@
     else (globalThis.xccOut || console.log)(text.replace(/\n$/, ""));
   };
   let rndState = 0x2545F491;
+  // C's round: halfway cases away from zero; -0, NaN and the infinities kept.
+  const roundC = (x) => { const t = Math.trunc(x); return Math.abs(x - t) >= 0.5 ? t + Math.sign(x) : t; };
   const rnd32 = () => {
     rndState ^= rndState << 13; rndState >>>= 0;
     rndState ^= rndState >> 17;
@@ -303,6 +305,20 @@
     _xm_ceil: Math.ceil,  _xm_ceilf: (x) => Math.fround(Math.ceil(x)),
     _xm_fabs: Math.abs,   _xm_fabsf: (x) => Math.fround(Math.abs(x)),
     _xm_fmod: (a, b) => a % b, _xm_fmodf: (a, b) => Math.fround(a % b),
+    // The rest of Math (#1469). JavaScript's Math gives C's Annex F values
+    // for these, and % is C's fmod; Math.round rounds halfway cases up, so
+    // round is trunc plus a halfway test, away from zero as C's round is.
+    _xm_asin: Math.asin,  _xm_asinf: (x) => Math.fround(Math.asin(x)),
+    _xm_acos: Math.acos,  _xm_acosf: (x) => Math.fround(Math.acos(x)),
+    _xm_sinh: Math.sinh,  _xm_sinhf: (x) => Math.fround(Math.sinh(x)),
+    _xm_cosh: Math.cosh,  _xm_coshf: (x) => Math.fround(Math.cosh(x)),
+    _xm_tanh: Math.tanh,  _xm_tanhf: (x) => Math.fround(Math.tanh(x)),
+    _xm_log10: Math.log10, _xm_log10f: (x) => Math.fround(Math.log10(x)),
+    _xm_log2: Math.log2,  _xm_log2f: (x) => Math.fround(Math.log2(x)),
+    _xm_hypot: (x, y) => Math.hypot(x, y), _xm_hypotf: (x, y) => Math.fround(Math.hypot(x, y)),
+    _xm_cbrt: Math.cbrt,  _xm_cbrtf: (x) => Math.fround(Math.cbrt(x)),
+    _xm_trunc: Math.trunc, _xm_truncf: (x) => Math.fround(Math.trunc(x)),
+    _xm_round: roundC,    _xm_roundf: (x) => Math.fround(roundC(x)),
     // The environment (Platform.env): Node's, or in a browser the page's
     // globalThis.xccEnv. The value's UTF-8 length, then its bytes.
     _xt_env_len: (p, n) => {
