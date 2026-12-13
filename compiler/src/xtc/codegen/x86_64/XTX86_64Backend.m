@@ -5551,7 +5551,12 @@ static BOOL xtConstThrough(XTIRValueId v, XTIRInsn* (^defOf)(XTIRValueId), int d
                 for (XTIRFunction* f in mod.functions)
                     if ([f.name isEqualToString:sym.name]) { imported = NO; break; }
                 }
-            if (imported && !sWin64)
+            // A data global over 2 GB (#646): the linkers lay these after all
+            // other data, where a 32-bit RIP-relative offset may not reach, so
+            // its address comes from its GOT slot. As the port's symbolIsLarge.
+            BOOL large = sym.kind == XTIRSymbolKindDataGlobal && sym.globalType.kind == XTIRTypeKindAgg
+                && sym.globalType.layout.size64 > 0x7FFFFFFFull;
+            if ((imported || large) && !sWin64)
                 {
                 // Imported from another .so (e.g. an imported class's vtable): its
                 // address isn't fixed at static-link time, so load it FROM the GOT

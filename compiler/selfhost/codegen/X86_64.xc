@@ -7805,7 +7805,7 @@ class X86_64
         if (o.kind() == (u8)OPK_SYM)
             {
             String* nm = safeSym(o.name());
-            if ((symbolIsExtern(o.name()) || functionIsImported(o.name())) && !_win64)
+            if ((symbolIsExtern(o.name()) || functionIsImported(o.name()) || symbolIsLarge(o.name())) && !_win64)
                 {
                 // Imported from another shared object — an imported class's
                 // vtable, say, or a function with no body here (another
@@ -7886,6 +7886,20 @@ class X86_64
             return false;
         IRSymbol* s = symNamed(name);
         return s != (IRSymbol*)0 && s.isExtern() && s.kind() == (u8)SYM_DATAGLOBAL && s.attr(String.withCString("dllimport"));
+        }
+
+    // A data global over 2 GB (#646): the linkers lay these after all other
+    // data, where a 32-bit RIP-relative offset may not reach, so its address
+    // comes from its GOT slot, which holds the whole 64 bits.
+    bool symbolIsLarge(String* name)
+        {
+        if (_m == (IRModule*)0)
+            return false;
+        IRSymbol* s = symNamed(name);
+        if (s == (IRSymbol*)0 || s.kind() != (u8)SYM_DATAGLOBAL || !isAggTy(s.globalTy()))
+            return false;
+        IRLayout* l = layoutOf(s.globalTy());
+        return l != (IRLayout*)0 && l.size64() > (u64)$7FFFFFFF;
         }
 
     bool symbolIsExtern(String* name)
