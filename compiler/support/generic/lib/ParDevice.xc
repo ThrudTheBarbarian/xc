@@ -244,6 +244,11 @@ class ParLayout : Object
     i64 bufFpK[16];
     i64 bufFpLo[16];
     i64 bufFpHi[16];
+    // fpcap= (#1445): every access to buffer k is behind `index < bound`,
+    // bound the field at this byte offset of the block's object (and this
+    // width): its footprint ends at bound elements. Width 0: none.
+    i64 bufCapOff[16];
+    i64 bufCapW[16];
     // 1: every iteration touches captured array k across its footprint (the
     // header's whole=<k>), so where the runtime knows no block for it, its
     // length is the footprint's over the run's range.
@@ -707,6 +712,8 @@ class ParHead : Object
     i64 fpK[16];
     i64 fpLo[16];
     i64 fpHi[16];
+    i64 capOff[16];       // fpcap= (#1445): the bound's field, by buffer index; width 0: none
+    i64 capW[16];
     u32 nfr;
     i64 frId[16];
     i64 frWo[16];
@@ -3916,6 +3923,25 @@ class ParDevice
                 h.nfr = h.nfr + (u32)1;
                 continue;
                 }
+            // fpcap=<buffer>:<offset>:<width> (#1445): the field bounding every
+            // access to that buffer; the buf= words came first.
+            if (src[at] == (u8)'f' && src[at + (u32)1] == (u8)'p' && src[at + (u32)2] == (u8)'c' && src[at + (u32)3] == (u8)'a'
+                && src[at + (u32)4] == (u8)'p' && src[at + (u32)5] == (u8)'=' && at > (u32)0 && src[at - (u32)1] == (u8)' ')
+                {
+                at = at + (u32)6;
+                i64 which = num(src, &at);
+                at = at + (u32)1;
+                i64 off = num(src, &at);
+                at = at + (u32)1;
+                i64 w = num(src, &at);
+                for (u32 q = (u32)0; q < h.nbuf; q = q + (u32)1)
+                    if (h.bufIvar[q] == which)
+                        {
+                        h.capOff[q] = off;
+                        h.capW[q] = w;
+                        }
+                continue;
+                }
             // fp=, not gfp= (a global's): the word starts after a space.
             if (src[at] == (u8)'f' && src[at + (u32)1] == (u8)'p' && src[at + (u32)2] == (u8)'='
                 && at > (u32)0 && src[at - (u32)1] == (u8)' ' && h.nfp < (u32)16)
@@ -4033,6 +4059,24 @@ class ParDevice
     // elements its footprint reaches, else those from its pointer to the
     // end of its heap block (len), else whole rows of a grid (fpr=, rows
     // lo / W to (hi - 1) / W). False when none of them bounds it.
+    // The bound an fpcap= word names (#1445): the field at off, w bytes wide,
+    // of the block's object, as a count of elements; -1 for none.
+    static i64 capOf(u8* obj, i64 off, i64 w)
+        {
+        if (obj == (u8*)0 || off < (i64)0)
+            return (i64)0 - (i64)1;
+        if (w == (i64)4)
+            return (i64)*(u32*)((pointer)((u64)obj + (u64)off));
+        if (w == (i64)8)
+            {
+            i64 v = *(i64*)((pointer)((u64)obj + (u64)off));
+            return v >= (i64)0 ? v : (i64)0 - (i64)1;
+            }
+        if (w == (i64)2)
+            return (i64)*(u16*)((pointer)((u64)obj + (u64)off));
+        return (i64)0 - (i64)1;
+        }
+
     static bool bufSpan(u8* obj, ParHead* h, u32 b, pointer ptr, i64 len, i64 fp, i64 lo, i64 hi, u64* a0, u64* a1)
         {
         i64 wid = h.bufW[b];
@@ -4049,6 +4093,10 @@ class ParDevice
                 }
             *a0 = (u64)((i64)(u64)ptr + (e0 + h.fpLo[q]) * wid);
             *a1 = (u64)((i64)(u64)ptr + (e1 + h.fpHi[q]) * wid);
+            // Behind `index < bound` (fpcap=, #1445): nothing at or past it.
+            i64 cap = ParDevice.capOf(obj, h.capOff[b], h.capW[b]);
+            if (cap >= (i64)0 && (u64)((i64)(u64)ptr + cap * wid) < *a1)
+                *a1 = (u64)((i64)(u64)ptr + cap * wid);
             return true;
             }
         if (len > (i64)0)
@@ -4251,6 +4299,25 @@ class ParDevice
                         {
                         l.bufFrW[q] = (i64)*(u32*)((pointer)((u64)ob + (u64)wo));
                         l.bufFrK[q] = (i64)*(u32*)((pointer)((u64)ob + (u64)ko));
+                        }
+                continue;
+                }
+            // fpcap=<buffer>:<offset>:<width>: the field bounding every access
+            // to it (#1445).
+            if (src[at] == (u8)'f' && src[at + (u32)1] == (u8)'p' && src[at + (u32)2] == (u8)'c' && src[at + (u32)3] == (u8)'a'
+                && src[at + (u32)4] == (u8)'p' && src[at + (u32)5] == (u8)'=')
+                {
+                at = at + (u32)6;
+                i64 which = num(src, &at);
+                at = at + (u32)1;
+                i64 off = num(src, &at);
+                at = at + (u32)1;
+                i64 w = num(src, &at);
+                for (u32 q = (u32)0; q < l.nbuf; q = q + (u32)1)
+                    if (l.bufIvar[q] == which)
+                        {
+                        l.bufCapOff[q] = off;
+                        l.bufCapW[q] = w;
                         }
                 continue;
                 }
@@ -4498,8 +4565,15 @@ class ParDevice
                     e1 = t;
                     }
                 i64 reach = (e1 + l.bufFpHi[i]) * l.bufElem[i];
-                if (e0 + l.bufFpLo[i] >= (i64)0 && e1 + l.bufFpHi[i] > (i64)0
-                    && ((l.bufLen[i] < (i64)0 && l.bufWhole[i] != (i64)0) || l.bufLen[i] > reach))
+                // Behind `index < bound` (fpcap=, #1445): no element at or
+                // past bound is touched, so the footprint ends there, and a
+                // buffer of no other known length is that long.
+                i64 cap = ParDevice.capOf(proto.objBytes(), l.bufCapOff[i], l.bufCapW[i]);
+                bool capped = cap >= (i64)0;
+                if (capped && cap * l.bufElem[i] < reach)
+                    reach = cap * l.bufElem[i];
+                if (e0 + l.bufFpLo[i] >= (i64)0 && e1 + l.bufFpHi[i] > (i64)0 && reach > (i64)0
+                    && ((l.bufLen[i] < (i64)0 && (l.bufWhole[i] != (i64)0 || capped)) || l.bufLen[i] > reach))
                     l.bufLen[i] = reach;
                 }
             // Whole rows of a grid, walked whole by every item (whole=): an
@@ -4533,6 +4607,10 @@ class ParDevice
             if (l.bufFp[i] == (i64)0 || l.bufFpK[i] < (i64)0)
                 continue;
             i64 last = l.bufFpK[i] * (hi - (i64)1) + l.bufFpHi[i];
+            // Behind `index < bound` (fpcap=, #1445): nothing past bound.
+            i64 cap = ParDevice.capOf(proto.objBytes(), l.bufCapOff[i], l.bufCapW[i]);
+            if (cap >= (i64)0 && cap < last)
+                last = cap;
             if (last * l.bufElem[i] > l.bufLen[i])
                 {
                 cpu("it uses an array shorter than the elements the loop reaches");

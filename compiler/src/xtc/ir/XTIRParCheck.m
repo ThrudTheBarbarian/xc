@@ -5111,6 +5111,47 @@ static BOOL parRangeIndex(XTIRFunction* f, XTIROperand* op, XTIRValueId iv, NSDi
         }
     }
 
+// The field of the block's object that bounds every access in block bb at
+// index vo (#1445): bb is entered only on the true edge of `vo < bound` (ULT
+// or SLT), and bound is loaded from that field. The access is the program's
+// own guarded one, so no element at or past bound is touched. The field's
+// index, or -1. Mirrored in the port.
+static int64_t parGuardFieldOf(XTIRFunction* f, XTIRBlock* bb, XTIROperand* vo, XTIRValueId selfId,
+                               NSDictionary<NSNumber*, XTIRInsn*>* def)
+    {
+    if (vo.kind != XTIROperandKindUse)
+        return -1;
+    XTIRInsn* br = nil;
+    NSUInteger edges = 0;
+    for (XTIRBlock* b in f.blocks)
+        {
+        XTIRInsn* t = b.terminator;
+        for (XTIROperand* o in t.operands)
+            if (o.kind == XTIROperandKindBlock && o.blockRef == bb)
+                {
+                edges++;
+                br = t;
+                }
+        }
+    if (edges != 1 || br.opcode != XTIROpCondBranch || br.operands.count < 3)
+        return -1;
+    XTIROperand* t1 = br.operands[1];
+    XTIROperand* c0 = br.operands[0];
+    if (t1.kind != XTIROperandKindBlock || t1.blockRef != bb || c0.kind != XTIROperandKindUse)
+        return -1;
+    XTIRInsn* g = def[@(c0.valueId)];
+    if (!g || g.opcode != XTIROpICmp || g.operands.count < 2 || !(g.predicate == XTIRICmpULT || g.predicate == XTIRICmpSLT))
+        return -1;
+    XTIROperand* g0 = g.operands[0];
+    XTIROperand* g1 = g.operands[1];
+    if (g0.kind != XTIROperandKindUse || g0.valueId != vo.valueId || g1.kind != XTIROperandKindUse)
+        return -1;
+    XTIRInsn* ld = def[@(g1.valueId)];
+    if (!ld || ld.opcode != XTIROpLoad || !ld.operands.count || ld.operands[0].kind != XTIROperandKindUse)
+        return -1;
+    return pwSelfField(def[@(ld.operands[0].valueId)], selfId);
+    }
+
 - (NSString*)footprintWordsIn:(XTIRFunction*)f ivarNames:(NSArray<NSString*>*)ivars
     {
     NSMutableDictionary<NSNumber*, XTIRInsn*>* def = [NSMutableDictionary dictionary];
@@ -5141,6 +5182,8 @@ static BOOL parRangeIndex(XTIRFunction* f, XTIROperand* op, XTIRValueId iv, NSDi
     // was affine with that k.
     NSMutableArray<NSString*>* order = [NSMutableArray array];
     NSMutableDictionary<NSString*, NSMutableArray<NSNumber*>*>* fp = [NSMutableDictionary dictionary];
+    // The field bounding every access to a buffer (fpcap=, #1445), or -1.
+    NSMutableDictionary<NSString*, NSNumber*>* capFld = [NSMutableDictionary dictionary];
     // A grid's rows (#776): per buffer, the field of K when every access is
     // y * K + k (k counting over [0, K)), else -1. As the port.
     NSMutableDictionary<NSString*, NSNumber*>* rowFld = [NSMutableDictionary dictionary];
@@ -5288,6 +5331,11 @@ static BOOL parRangeIndex(XTIRFunction* f, XTIROperand* op, XTIRValueId iv, NSDi
                 if (rw)
                     rowWhole[buf] = @YES;
                 }
+            int64_t gf = terms.count == 1 ? parGuardFieldOf(f, b, ea.operands[1], selfId, def) : -1;
+            if (!capFld[buf])
+                capFld[buf] = @(gf);
+            else if (capFld[buf].longLongValue != gf)
+                capFld[buf] = @(-1);
             NSMutableArray<NSNumber*>* e = fp[buf];
             if (!e)
                 {
@@ -5328,8 +5376,18 @@ static BOOL parRangeIndex(XTIRFunction* f, XTIROperand* op, XTIRValueId iv, NSDi
         // A captured array is ivar 2 + <index> (after lo and hi); a global
         // is named as the glob= word names it.
         if (at != NSNotFound && at >= 2)
+            {
             [words appendFormat:@" fp=%lu:%lld:%lld:%lld", (unsigned long)(at - 2), (long long)e[0].longLongValue,
                                 (long long)e[1].longLongValue, (long long)(e[2].longLongValue + 1)];
+            // Every access behind `index < bound`, bound a field of the
+            // block's object: the footprint ends at bound (#1445).
+            XTIRType* selfT = f.paramTypes.count ? f.paramTypes[0] : nil;
+            XTIRLayout* clay = selfT.kind == XTIRTypeKindPtr ? selfT.pointeeType.layout : nil;
+            long long cf = capFld[buf] ? capFld[buf].longLongValue : -1;
+            if (clay && cf >= 0 && (NSUInteger)cf < clay.fieldCount)
+                [words appendFormat:@" fpcap=%lu:%u:%u", (unsigned long)(at - 2), [clay fieldOffsetAt:(NSUInteger)cf],
+                                    [clay fieldTypeAt:(NSUInteger)cf].byteWidth];
+            }
         else if (at == NSNotFound)
             [words appendFormat:@" gfp=%@:%lld:%lld:%lld", buf, (long long)e[0].longLongValue,
                                 (long long)e[1].longLongValue, (long long)(e[2].longLongValue + 1)];

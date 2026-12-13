@@ -2347,6 +2347,64 @@ class ParMMScan
         return words;
         }
 
+    // The field of the block's object that bounds every access in block bb
+    // at index vo (#1445): bb is entered only on the true edge of `vo <
+    // bound` (ULT or SLT), and bound is loaded from that field. The access
+    // is the program's own guarded one, so no element at or past bound is
+    // touched. The field's index, or -1. As the reference.
+    final i64 parGuardField(IRFunc* f, IRBlock* bb, IROperand* vo, IRValue* selfVal, Map* def)
+        {
+        i64 none = (i64)0 - (i64)1;
+        if (vo.kind() != (u8)OPK_USE || vo.val() == (IRValue*)0 || selfVal == (IRValue*)0)
+            return none;
+        IRInsn* br = (IRInsn*)0;
+        u32 edges = (u32)0;
+        for (u32 b = (u32)0; b < f.blocks().count(); b = b + (u32)1)
+            {
+            IRInsn* t = ((IRBlock*)f.blocks().get(b)).term();
+            if (t == (IRInsn*)0)
+                continue;
+            for (u32 q = (u32)0; q < t.ops().count(); q = q + (u32)1)
+                {
+                IROperand* o = (IROperand*)t.ops().get(q);
+                if (o.kind() == (u8)OPK_BLOCK && o.blk() == bb)
+                    {
+                    edges = edges + (u32)1;
+                    br = t;
+                    }
+                }
+            }
+        if (edges != (u32)1 || !br.isOp(opCondBranch) || br.ops().count() < (u32)3)
+            return none;
+        IROperand* t1 = (IROperand*)br.ops().get((u32)1);
+        IROperand* c0 = (IROperand*)br.ops().get((u32)0);
+        if (t1.kind() != (u8)OPK_BLOCK || t1.blk() != bb || c0.kind() != (u8)OPK_USE || c0.val() == (IRValue*)0)
+            return none;
+        IRInsn* g = (IRInsn*)def.get((Hashable*)String.withU32(c0.val().seq()));
+        if (g == (IRInsn*)0 || !g.isOp(opICmp) || g.ops().count() < (u32)2 || g.pred() == (String*)0
+            || !(g.pred().equals(String.withCString("ULT")) || g.pred().equals(String.withCString("SLT"))))
+            return none;
+        IROperand* g0 = (IROperand*)g.ops().get((u32)0);
+        IROperand* g1 = (IROperand*)g.ops().get((u32)1);
+        if (g0.kind() != (u8)OPK_USE || g0.val() == (IRValue*)0 || g0.val().seq() != vo.val().seq()
+            || g1.kind() != (u8)OPK_USE || g1.val() == (IRValue*)0)
+            return none;
+        IRInsn* ld = (IRInsn*)def.get((Hashable*)String.withU32(g1.val().seq()));
+        if (ld == (IRInsn*)0 || !ld.isOp(opLoad) || ld.ops().count() == (u32)0)
+            return none;
+        IROperand* l0 = (IROperand*)ld.ops().get((u32)0);
+        if (l0.kind() != (u8)OPK_USE || l0.val() == (IRValue*)0)
+            return none;
+        IRInsn* fa = (IRInsn*)def.get((Hashable*)String.withU32(l0.val().seq()));
+        if (fa == (IRInsn*)0 || !fa.isOp(opFieldAddr) || fa.ops().count() < (u32)2)
+            return none;
+        IROperand* f0 = (IROperand*)fa.ops().get((u32)0);
+        IROperand* f1 = (IROperand*)fa.ops().get((u32)1);
+        if (f0.kind() != (u8)OPK_USE || f0.val() == (IRValue*)0 || f0.val().seq() != selfVal.seq() || f1.kind() != (u8)OPK_IMMI)
+            return none;
+        return f1.imm();
+        }
+
     final String* parFootprintWords(IRFunc* f, Array* ivars)
         {
         Map* def = new Map();
@@ -2383,6 +2441,8 @@ class ParMMScan
         Map* fpLo = new Map();
         Map* fpHi = new Map();
         Map* fpOk = new Map();
+        // The field bounding every access to a buffer (fpcap=, #1445), or -1.
+        Map* capFld = new Map();
         // A grid's rows (#776): per buffer, the field of K when every access
         // is y * K + k (k counting over [0, K)), else -1.
         Map* rowFld = new Map();
@@ -2557,6 +2617,12 @@ class ParMMScan
                     if (rw)
                         rowWhole.set((Hashable*)buf, (Object*)Number.with((u32)1));
                     }
+                i64 gf = terms.count() == (u32)1 ? parGuardField(f, bb, (IROperand*)ea.ops().get((u32)1), selfVal, def) : (i64)0 - (i64)1;
+                Number* gk = (Number*)capFld.get((Hashable*)buf);
+                if (gk == (Number*)0)
+                    capFld.set((Hashable*)buf, (Object*)Number.withI64(gf));
+                else if (gk.asI64() != gf)
+                    capFld.set((Hashable*)buf, (Object*)Number.withI64((i64)0 - (i64)1));
                 if (fpOk.get((Hashable*)buf) == (Object*)0)
                     {
                     order.add((Object*)buf);
@@ -2614,6 +2680,22 @@ class ParMMScan
             words.appendCString(":"); words.append(String.withI64(((Number*)fpK.get((Hashable*)buf)).asI64()));
             words.appendCString(":"); words.append(String.withI64(((Number*)fpLo.get((Hashable*)buf)).asI64()));
             words.appendCString(":"); words.append(String.withI64(((Number*)fpHi.get((Hashable*)buf)).asI64() + (i64)1));
+            // Every access behind `index < bound`, bound a field of the
+            // block's object: the footprint ends at bound (#1445).
+            Number* cf = (Number*)capFld.get((Hashable*)buf);
+            if (found && cf != (Number*)0 && cf.asI64() >= (i64)0)
+                {
+                IRLayout* clay = self.mslLayoutOf(mslPointee(selfVal.ty()));
+                if (clay != (IRLayout*)0 && cf.asI64() < (i64)clay.fieldCount())
+                    {
+                    words.appendCString(" fpcap=");
+                    words.append(String.withU32(at - (u32)2));
+                    words.appendCString(":");
+                    words.append(String.withU32(clay.offsetAt((u32)cf.asI64())));
+                    words.appendCString(":");
+                    words.append(String.withU32(self.gpuBytes(clay.typeAt((u32)cf.asI64()))));
+                    }
+                }
             String* kk = String.withFormat("%s:%ld", buf.cString(), ((Number*)fpK.get((Hashable*)buf)).asI64());
             Number* ol = (Number*)onceLo.get((Hashable*)kk);
             Number* oh = (Number*)onceHi.get((Hashable*)kk);
