@@ -301,6 +301,128 @@ class UXView : UXResponder
 
     // ---- visibility / state, straight through to the OBJECT ------------------
 
+    // ---- rendering offscreen ----------------------------------------------------------------------
+    // The view drawn at w x h into an image, with its drawn subviews, independent of any window: the
+    // same whether it is shown, hidden, scrolled out of sight, covered, or in no window at all.  Each
+    // view's own drawRect draws, through the backend's graphics aimed at a bitmap, so the picture is
+    // what the window shows minus what the platform draws itself: a native control or text view
+    // draws only what its drawRect draws (UXKit's stand-in where it has one, else nothing).  The
+    // view is laid at w x h for the picture (its own frame; its subviews keep theirs) and put back.
+    // Where the backend has no offscreen drawing, the window's own pixels when the view is shown at
+    // that size, else nil.
+    UXImage* renderAt(i32 w, i32 h)
+        {
+        if (w <= (i32)0 || h <= (i32)0 || gDriver == (UXViewDriver*)0)
+            {
+            return (UXImage*)0;
+            }
+        callback begin bool(i32 bw, i32 bh) = &gDriver.offscreenBegin;
+        callback end bool(u32* out) = &gDriver.offscreenEnd;
+        if (!begin) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            return self.windowPicture(w, h);
+            }
+        if (!end)
+            {
+            return self.windowPicture(w, h);
+            }
+        bool attached = owner != (UXViewTree*)0;
+        UXViewTree* own = (UXViewTree*)0;
+        UXRect was = UXGeom.make((i16)0, (i16)0, (i16)0, (i16)0);
+        if (!attached)
+            {
+            own = new UXViewTree(); // a tree of its own for the picture: a view in none has no frame
+            self.attachTo(own, UXGeom.make((i16)0, (i16)0, (i16)w, (i16)h));
+            }
+        else
+            {
+            was = self.frame();
+            if ((i32)was.w != w || (i32)was.h != h)
+                {
+                owner.setFrameOf(index, UXGeom.make(was.x, was.y, (i16)w, (i16)h));
+                }
+            }
+        UXImage* im = (UXImage*)0;
+        if (begin(w, h))
+            {
+            self.renderInto((i32)0, (i32)0, (i32)0, (i32)0, w, h);
+            im = UXImage.make(w, h);
+            if (!end(im.px))
+                {
+                im = (UXImage*)0;
+                }
+            }
+        if (!attached)
+            {
+            owner = (UXViewTree*)0;
+            index = (u16)0;
+            }
+        else if ((i32)was.w != w || (i32)was.h != h)
+            {
+            owner.setFrameOf(index, was);
+            }
+        if (im == (UXImage*)0)
+            {
+            return self.windowPicture(w, h); // no offscreen bitmap here after all: the window's pixels
+            }
+        return im;
+        }
+    // This view at (ox, oy) in the bitmap, clipped to (cx, cy, cw, ch), then its shown subviews.
+    void renderInto(i32 ox, i32 oy, i32 cx, i32 cy, i32 cw, i32 ch)
+        {
+        callback bind UXGraphics*(i32 x, i32 y, i32 w, i32 h, i32 kx, i32 ky, i32 kw, i32 kh) = &gDriver.offscreenBind;
+        if (!bind)
+            {
+            return;
+            }
+        UXRect f = self.frame();
+        i32 vw = (i32)f.w;
+        i32 vh = (i32)f.h;
+        // the clip: the view's own rect, within its parent's
+        i32 x0 = ox > cx ? ox : cx;
+        i32 y0 = oy > cy ? oy : cy;
+        i32 x1 = ox + vw < cx + cw ? ox + vw : cx + cw;
+        i32 y1 = oy + vh < cy + ch ? oy + vh : cy + ch;
+        if (x1 <= x0 || y1 <= y0)
+            {
+            return;
+            }
+        UXGraphics* g = bind(ox, oy, vw, vh, x0, y0, x1 - x0, y1 - y0);
+        if (g != (UXGraphics*)0)
+            {
+            self.drawRect(g, UXGeom.make((i16)0, (i16)0, (i16)vw, (i16)vh));
+            }
+        for (u16 i = (u16)0; i < subviews.count(); i = i + (u16)1)
+            {
+            UXView* s = (UXView* ?)subviews.get(i);
+            if (s == (UXView*)0 || s.isHidden())
+                {
+                continue;
+                }
+            UXRect sf = s.frame();
+            s.renderInto(ox + (i32)sf.x, oy + (i32)sf.y, x0, y0, x1 - x0, y1 - y0);
+            }
+        }
+    // The window's pixels for the view, when it is shown at w x h: the fallback with no offscreen drawing.
+    UXImage* windowPicture(i32 w, i32 h)
+        {
+        if (owner == (UXViewTree*)0 || owner.winHandle == (i32)0 || self.isHidden())
+            {
+            return (UXImage*)0;
+            }
+        UXRect r = self.absoluteFrame();
+        if ((i32)r.w != w || (i32)r.h != h)
+            {
+            return (UXImage*)0;
+            }
+        UXImage* im = UXImage.make(w, h);
+        if (gDriver.windowSnapshot(owner.winHandle, (i32)r.x, (i32)r.y, w, h, im.px) == (i32)0)
+            {
+            return (UXImage*)0;
+            }
+        return im;
+        }
+
     bool isHidden(void)
         {
         return owner.hiddenOf(index);

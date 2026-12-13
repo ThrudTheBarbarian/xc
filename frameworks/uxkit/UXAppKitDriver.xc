@@ -210,6 +210,9 @@ void ux_ak_set_label_style(i32 handle, i32 node, i32 wraps, i32 style); // UXLab
 i32 ux_ak_control_align(i32 handle, i32 node);             // ...and what it actually is
 void ux_ak_make_field(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* buf, i32 cap, i32 secure);
 void ux_ak_update_field(i32 handle, i32 node);
+i32 ux_ak_offscreen_begin(i32 w, i32 h);
+void ux_ak_offscreen_clip(i32 x, i32 y, i32 w, i32 h);
+i32 ux_ak_offscreen_end(u32* out);
 void ux_ak_make_label(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
 void ux_ak_set_label_text(i32 handle, i32 node, u8* text);
 void ux_ak_set_control_frame(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
@@ -369,6 +372,7 @@ struct AKNode
 
     // ── driver state ────────────────────────────────────────────────────────────
     UXCocoaGraphics* gAKGfx; // the one graphics object, bound per paint
+    UXCocoaGraphics* gAKOffGfx; // UXView.renderAt's, bound per view into the offscreen bitmap
 i32 gAKDrawOX;               // draw-origin offset (a scroll view's document surface subtracts its
 i32 gAKDrawOY;               // own absolute position, so its subtree draws at that surface's 0,0)
 pointer gAKUserFn;           // the per-view draw callback (ux_userdraw)
@@ -2450,6 +2454,25 @@ class UXAppKitDriver : Object<UXViewDriver>
     // the view is clipped to its frame by this driver's own tree walk
     void endViewDraw(void)
         {
+        }
+    // ---- offscreen drawing: UXView.renderAt ----
+    bool offscreenBegin(i32 w, i32 h)
+        {
+        if (gAKOffGfx == (UXCocoaGraphics*)0)
+            {
+            gAKOffGfx = new UXCocoaGraphics();
+            }
+        return ux_ak_offscreen_begin(w, h) != (i32)0;
+        }
+    UXGraphics* offscreenBind(i32 x, i32 y, i32 w, i32 h, i32 cx, i32 cy, i32 cw, i32 ch)
+        {
+        ux_ak_offscreen_clip(cx, cy, cw, ch);
+        gAKOffGfx.bind(UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h));
+        return gAKOffGfx;
+        }
+    bool offscreenEnd(u32* out)
+        {
+        return ux_ak_offscreen_end(out) != (i32)0;
         }
     UXGraphics* beginViewDraw(i32 ax, i32 ay, i32 aw, i32 ah)
         {

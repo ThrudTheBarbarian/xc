@@ -212,6 +212,9 @@ void ux_and_set_field_end_hooks(pointer fn);
 void ux_and_set_field_key_hooks(pointer fn);
 i32 ux_and_field_get_selection(i32 handle, i32 node, i32* start, i32* length);
 i32 ux_and_field_set_selection(i32 handle, i32 node, i32 start, i32 length);
+i32 ux_and_offscreen_begin(i32 w, i32 h);
+void ux_and_offscreen_clip(i32 x, i32 y, i32 w, i32 h);
+i32 ux_and_offscreen_end(u32* out);
 i32 ux_and_field_set_text(i32 handle, i32 node, u8* text);
 i32 ux_and_field_replace_selection(i32 handle, i32 node, u8* text);
 void ux_and_set_entry(pointer fn);
@@ -278,6 +281,7 @@ struct ANNode
 
     // ── driver state ────────────────────────────────────────────────────────────
     UXAndroidGraphics* gAndGfx;
+    UXAndroidGraphics* gAndGfxOff; // UXView.renderAt's, bound per view into the offscreen bitmap
 i32 gAndDrawOX;
 i32 gAndDrawOY;
 pointer gAndUserFn;
@@ -2324,6 +2328,25 @@ class UXAndroidDriver : Object<UXViewDriver>
     // the view is clipped to its frame by this driver's own tree walk
     void endViewDraw(void)
         {
+        }
+    // ---- offscreen drawing: UXView.renderAt ----
+    bool offscreenBegin(i32 w, i32 h)
+        {
+        if (gAndGfxOff == (UXAndroidGraphics*)0)
+            {
+            gAndGfxOff = new UXAndroidGraphics();
+            }
+        return ux_and_offscreen_begin(w, h) != (i32)0;
+        }
+    UXGraphics* offscreenBind(i32 x, i32 y, i32 w, i32 h, i32 cx, i32 cy, i32 cw, i32 ch)
+        {
+        ux_and_offscreen_clip(cx, cy, cw, ch);
+        gAndGfxOff.bind(UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h));
+        return gAndGfxOff;
+        }
+    bool offscreenEnd(u32* out)
+        {
+        return ux_and_offscreen_end(out) != (i32)0;
         }
     UXGraphics* beginViewDraw(i32 ax, i32 ay, i32 aw, i32 ah)
         {

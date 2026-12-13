@@ -121,6 +121,9 @@ void ux_gtk_set_field_end_hooks(pointer fn);
 void ux_gtk_set_field_key_hooks(pointer fn);
 i32 ux_gtk_field_get_selection(i32 handle, i32 node, i32* start, i32* length);
 i32 ux_gtk_field_set_selection(i32 handle, i32 node, i32 start, i32 length);
+i32 ux_gtk_offscreen_begin(i32 w, i32 h);
+void ux_gtk_offscreen_clip(i32 x, i32 y, i32 w, i32 h);
+i32 ux_gtk_offscreen_end(u32* out);
 i32 ux_gtk_field_set_text(i32 handle, i32 node, u8* text);
 i32 ux_gtk_field_replace_selection(i32 handle, i32 node, u8* text);
 void ux_gtk_set_mouse(pointer fn); // register the pointer-event forwarder
@@ -242,6 +245,7 @@ struct GKNode
 
     // ── driver state ────────────────────────────────────────────────────────────
     UXCairoGraphics* gGtkGfx;
+    UXCairoGraphics* gGtkGfxOff; // UXView.renderAt's, bound per view into the offscreen bitmap
 i32 gGtkDrawOX;
 i32 gGtkDrawOY;
 pointer gGtkUserFn;
@@ -2375,6 +2379,25 @@ class UXGtkDriver : Object<UXViewDriver>
     // the view is clipped to its frame by this driver's own tree walk
     void endViewDraw(void)
         {
+        }
+    // ---- offscreen drawing: UXView.renderAt ----
+    bool offscreenBegin(i32 w, i32 h)
+        {
+        if (gGtkGfxOff == (UXCairoGraphics*)0)
+            {
+            gGtkGfxOff = new UXCairoGraphics();
+            }
+        return ux_gtk_offscreen_begin(w, h) != (i32)0;
+        }
+    UXGraphics* offscreenBind(i32 x, i32 y, i32 w, i32 h, i32 cx, i32 cy, i32 cw, i32 ch)
+        {
+        ux_gtk_offscreen_clip(cx, cy, cw, ch);
+        gGtkGfxOff.bind(UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h));
+        return gGtkGfxOff;
+        }
+    bool offscreenEnd(u32* out)
+        {
+        return ux_gtk_offscreen_end(out) != (i32)0;
         }
     UXGraphics* beginViewDraw(i32 ax, i32 ay, i32 aw, i32 ah)
         {

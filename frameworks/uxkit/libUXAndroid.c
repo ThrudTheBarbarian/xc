@@ -3178,6 +3178,58 @@ static void paintColor(JNIEnv *env, int r, int g, int b, int a) {
     (*env)->CallVoidMethod(env, gPaint, gPaintSetColor,
                            (jint)(((unsigned)a << 24) | ((unsigned)r << 16) | ((unsigned)g << 8) | (unsigned)b));
 }
+/* Offscreen drawing (UXView.renderAt): gDrawCanvas becomes a Canvas on an ARGB_8888 Bitmap of w x h
+ * (UXKit's units, unscaled), each view gets its own clip, and the end reads it back (getPixels gives
+ * straight-alpha ARGB ints) and puts the previous canvas back. */
+static jobject gOffBmp, gOffCanvas, gOffPrevCanvas;
+static int gOffW, gOffH;
+int ux_and_offscreen_begin(int w, int h) {
+    JNIEnv *env = envNow();
+    if (w <= 0 || h <= 0 || gOffBmp || !env) return 0;
+    jclass cfgCls = (*env)->FindClass(env, "android/graphics/Bitmap$Config");
+    jobject cfg = (*env)->GetStaticObjectField(env, cfgCls,
+                      (*env)->GetStaticFieldID(env, cfgCls, "ARGB_8888", "Landroid/graphics/Bitmap$Config;"));
+    jobject bmp = (*env)->CallStaticObjectMethod(env, gBitmapCls, gBmpCreate, w, h, cfg);
+    if (!bmp || !check(env, "offscreen bitmap")) return 0;
+    jobject canvas = (*env)->NewObject(env, gCanvasCls, gCanvasInitBmp, bmp);
+    gOffBmp = (*env)->NewGlobalRef(env, bmp);
+    gOffCanvas = (*env)->NewGlobalRef(env, canvas);
+    (*env)->DeleteLocalRef(env, canvas);
+    (*env)->DeleteLocalRef(env, bmp);
+    gOffPrevCanvas = gDrawCanvas;
+    gDrawCanvas = gOffCanvas;
+    gOffW = w;
+    gOffH = h;
+    (*env)->CallIntMethod(env, gOffCanvas, gCanvasSave);
+    return 1;
+}
+void ux_and_offscreen_clip(int x, int y, int w, int h) {
+    JNIEnv *env = envNow();
+    if (!gOffCanvas) return;
+    (*env)->CallVoidMethod(env, gOffCanvas, gCanvasRestore);
+    (*env)->CallIntMethod(env, gOffCanvas, gCanvasSave);
+    (*env)->CallBooleanMethod(env, gOffCanvas, gCanvasClipRect, (jfloat)x, (jfloat)y, (jfloat)(x + w), (jfloat)(y + h));
+}
+int ux_and_offscreen_end(uint32_t *out) {
+    JNIEnv *env = envNow();
+    if (!gOffBmp) return 0;
+    (*env)->CallVoidMethod(env, gOffCanvas, gCanvasRestore);
+    gDrawCanvas = gOffPrevCanvas;
+    gOffPrevCanvas = NULL;
+    jintArray px = (*env)->NewIntArray(env, gOffW * gOffH);
+    jclass bmC = (*env)->GetObjectClass(env, gOffBmp);
+    jmethodID getPixels = (*env)->GetMethodID(env, bmC, "getPixels", "([IIIIIII)V");
+    (*env)->CallVoidMethod(env, gOffBmp, getPixels, px, 0, gOffW, 0, 0, gOffW, gOffH);
+    (*env)->GetIntArrayRegion(env, px, 0, gOffW * gOffH, (jint *)out);
+    (*env)->DeleteLocalRef(env, px);
+    jmethodID recycle = (*env)->GetMethodID(env, bmC, "recycle", "()V");
+    (*env)->CallVoidMethod(env, gOffBmp, recycle);
+    (*env)->DeleteGlobalRef(env, gOffCanvas);
+    (*env)->DeleteGlobalRef(env, gOffBmp);
+    gOffCanvas = NULL;
+    gOffBmp = NULL;
+    return check(env, "offscreen end") ? 1 : 0;
+}
 void ux_and_fill(int x, int y, int w, int h, int r, int g, int b, int a) {
     if (!gDrawCanvas) return;
     JNIEnv *env = envNow();

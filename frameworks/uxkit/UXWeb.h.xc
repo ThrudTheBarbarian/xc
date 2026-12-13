@@ -109,6 +109,9 @@ extern i32 ux_web_file_take(i32 token, u8* out, i32 cap);
 extern i32 ux_web_color_show(i32 r, i32 g, i32 b);
 // The window's content as it is on screen: GL views and the 2-D layer, composed (UXWindow.snapshot).
 extern i32 ux_web_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
+extern i32 ux_offscreen_begin(i32 w, i32 h);
+extern void ux_offscreen_clip(i32 x, i32 y, i32 w, i32 h);
+extern i32 ux_offscreen_end(u32* out);
 // Accessibility: the window's readable items as JSON [{x, y, w, h, role, label, desc, roledesc, level}]
 // (frames in the window, the window at ox, oy on the canvas), for the page's ARIA layer over the
 // canvas; and words for its live region.

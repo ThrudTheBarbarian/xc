@@ -2067,6 +2067,67 @@ static void setRGBA(int r, int g, int b, int a)
     {
     CGContextSetRGBFillColor(gCtx, r / 255.0, g / 255.0, b / 255.0, a / 255.0);
     }
+/* Offscreen drawing (UXView.renderAt): gCtx (and UIKit's current context, which its text draws into)
+ * becomes a flipped bitmap context of w x h, each view gets its own clip, and the end reads it back as
+ * straight-alpha 0xAARRGGBB and puts the previous one back. */
+static CGContextRef gOffCtx;
+static CGContextRef gOffPrev;
+static int gOffW, gOffH;
+int ux_ios_offscreen_begin(int w, int h)
+    {
+    if (w <= 0 || h <= 0 || gOffCtx)
+        return 0;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    gOffCtx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(cs);
+    if (!gOffCtx)
+        return 0;
+    CGContextClearRect(gOffCtx, CGRectMake(0, 0, w, h));
+    CGContextTranslateCTM(gOffCtx, 0, h);
+    CGContextScaleCTM(gOffCtx, 1, -1);
+    gOffPrev = gCtx;
+    gCtx = gOffCtx;
+    gOffW = w;
+    gOffH = h;
+    UIGraphicsPushContext(gOffCtx);
+    CGContextSaveGState(gOffCtx);
+    return 1;
+    }
+void ux_ios_offscreen_clip(int x, int y, int w, int h)
+    {
+    if (!gOffCtx)
+        return;
+    CGContextRestoreGState(gOffCtx);
+    CGContextSaveGState(gOffCtx);
+    CGContextClipToRect(gOffCtx, CGRectMake(x, y, w, h));
+    }
+int ux_ios_offscreen_end(uint32_t* out)
+    {
+    if (!gOffCtx)
+        return 0;
+    CGContextRestoreGState(gOffCtx);
+    UIGraphicsPopContext();
+    gCtx = gOffPrev;
+    gOffPrev = NULL;
+    const unsigned char* data = CGBitmapContextGetData(gOffCtx);
+    size_t stride = CGBitmapContextGetBytesPerRow(gOffCtx);
+    for (int y = 0; y < gOffH; y++)
+        for (int x = 0; x < gOffW; x++)
+            {
+            uint32_t p = *(const uint32_t*)(data + y * stride + x * 4); /* BGRA in memory = premultiplied ARGB words */
+            unsigned a = (p >> 24) & 255, r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
+            if (a && a < 255)
+                {
+                r = r * 255 / a;
+                g = g * 255 / a;
+                b = b * 255 / a;
+                }
+            out[y * gOffW + x] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+    CGContextRelease(gOffCtx);
+    gOffCtx = NULL;
+    return 1;
+    }
 void ux_ios_fill(int x, int y, int w, int h, int r, int g, int b, int a)
     {
     if (!gCtx)

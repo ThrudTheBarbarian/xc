@@ -15,6 +15,7 @@
 const wins = new Map();
 let nextH = 1;
 let target = 0;
+let offPrev = null;                    // the target and clips while UXView.renderAt draws offscreen
 let clip = null;                       // {x,y,w,h} or null
 const clipStack = [];                  // the clips under the current one
 const settings = new Map();
@@ -90,6 +91,34 @@ globalThis.xccImports = { env: {
   ux_win_geometry: (h, pw, ph) => { const s = wins.get(h); wi32(pw, s ? s.w : 0); wi32(ph, s ? s.h : 0); },
   ux_present: (h) => { const s = wins.get(h); if (s) s.presents++; },
   // a snapshot is the replay of what was drawn, point by point, over the page's white (no GPU here)
+  // UXView.renderAt: the draws record into a scratch window of their own (no offset), each view's
+  // clip replacing the last, and the end replays it as ux_test_pixel does, transparent where nothing
+  // was painted, then drops it and puts the target and clips back.
+  ux_offscreen_begin: (w, hh) => {
+    if (offPrev || w <= 0 || hh <= 0) return 0;
+    const h = nextH++;
+    wins.set(h, { x: 0, y: 0, w, h: hh, open: 0, title: '', ops: [], presents: 0, offscreen: 1 });
+    offPrev = { h, target, clip, stack: clipStack.splice(0) };
+    target = h;
+    clip = null;
+    return 1;
+  },
+  ux_offscreen_clip: (x, y, w, hh) => { if (offPrev) clip = { x, y, w, h: hh }; },
+  ux_offscreen_end: (out) => {
+    if (!offPrev) return 0;
+    const s = wins.get(offPrev.h), m = new DataView(globalThis.xcc.memory.buffer), at = out >>> 0;
+    for (let j = 0; j < s.h; j++)
+      for (let i = 0; i < s.w; i++) {
+        const v = globalThis.xccImports.env.ux_test_pixel(offPrev.h, i, j);
+        m.setUint32(at + (j * s.w + i) * 4, v < 0 ? 0 : (0xff000000 | v) >>> 0, true); // any alignment
+      }
+    wins.delete(offPrev.h);
+    target = offPrev.target;
+    clip = offPrev.clip;
+    clipStack.push(...offPrev.stack);
+    offPrev = null;
+    return 1;
+  },
   ux_web_snapshot: (h, x, y, w, hh, out) => {
     const s = wins.get(h);
     if (!s || w <= 0 || hh <= 0) return 0;

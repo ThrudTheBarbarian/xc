@@ -110,6 +110,14 @@ i32 gW32ScrollMaxX[64]; // handle -> max horizontal scroll offset
 i32 gW32NextHandle;
 pointer gW32Inst;       // HINSTANCE
 UXGdiGraphics* gW32Gfx; // the one context, bound per paint
+// UXView.renderAt: a memory DC on a 32-bit DIB section, and the context bound into it per view
+UXGdiGraphics* gW32OffGfx;
+pointer gW32OffDC;
+pointer gW32OffBmp;
+pointer gW32OffOld;
+u32* gW32OffBits;
+i32 gW32OffW;
+i32 gW32OffH;
 pointer gW32ContentFn;  // the window content callback (ux_window_draw)
 pointer gW32UserFn;     // the per-view draw callback (ux_userdraw)
 pointer gW32UserUd;
@@ -8308,6 +8316,100 @@ class UXWin32Driver : Object<UXViewDriver>
     // the view is clipped to its frame by this driver's own tree walk
     void endViewDraw(void)
         {
+        }
+    // ---- offscreen drawing: UXView.renderAt ----
+    // GDI has no alpha channel: the bitmap starts white and comes back opaque, as the window's would.
+    bool offscreenBegin(i32 w, i32 h)
+        {
+        if (w <= (i32)0 || h <= (i32)0 || gW32OffDC != (pointer)0)
+            {
+            return false;
+            }
+        if (gGdiPixTried == (i32)0)
+            {
+            gGdiPixTried = (i32)1;
+            pointer gdi = LoadLibraryA("gdi32.dll");
+            if (gdi != (pointer)0)
+                {
+                gGdiCreateDIBSection = GetProcAddress(gdi, (u8*)"CreateDIBSection");
+                gGdiAlphaBlend = GetProcAddress(gdi, (u8*)"GdiAlphaBlend");
+                }
+            }
+        if (gGdiCreateDIBSection == (pointer)0)
+            {
+            return false;
+            }
+        pointer dc = CreateCompatibleDC((pointer)0);
+        if (dc == (pointer)0)
+            {
+            return false;
+            }
+        GdiBmiHeader bmi;
+        bmi.biSize = (u32)40;
+        bmi.biWidth = w;
+        bmi.biHeight = (i32)0 - h; // top-down
+        bmi.biPlanes = (u16)1;
+        bmi.biBitCount = (u16)32;
+        bmi.biCompression = (u32)0;
+        bmi.biSizeImage = (u32)0;
+        bmi.biXPelsPerMeter = (i32)0;
+        bmi.biYPelsPerMeter = (i32)0;
+        bmi.biClrUsed = (u32)0;
+        bmi.biClrImportant = (u32)0;
+        pointer bits = (pointer)0;
+        GdiCreateDIBSectionFn* mk = (GdiCreateDIBSectionFn*)gGdiCreateDIBSection;
+        pointer bmp = mk(dc, (pointer)&bmi, (u32)0, &bits, (pointer)0, (u32)0);
+        if (bmp == (pointer)0 || bits == (pointer)0)
+            {
+            DeleteDC(dc);
+            return false;
+            }
+        gW32OffBits = (u32*)bits;
+        for (i32 i = (i32)0; i < w * h; i = i + (i32)1)
+            {
+            gW32OffBits[i] = (u32)$00FFFFFF;
+            }
+        gW32OffOld = SelectObject(dc, bmp);
+        gW32OffDC = dc;
+        gW32OffBmp = bmp;
+        gW32OffW = w;
+        gW32OffH = h;
+        if (gW32OffGfx == (UXGdiGraphics*)0)
+            {
+            gW32OffGfx = new UXGdiGraphics();
+            }
+        return true;
+        }
+    UXGraphics* offscreenBind(i32 x, i32 y, i32 w, i32 h, i32 cx, i32 cy, i32 cw, i32 ch)
+        {
+        if (gW32OffDC == (pointer)0)
+            {
+            return (UXGraphics*)0;
+            }
+        pointer rgn = CreateRectRgn(cx, cy, cx + cw, cy + ch);
+        SelectClipRgn(gW32OffDC, rgn);
+        DeleteObject(rgn);
+        gW32OffGfx.bind(gW32OffDC, UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h));
+        return gW32OffGfx;
+        }
+    bool offscreenEnd(u32* out)
+        {
+        if (gW32OffDC == (pointer)0)
+            {
+            return false;
+            }
+        GdiFlush();
+        for (i32 i = (i32)0; i < gW32OffW * gW32OffH; i = i + (i32)1)
+            {
+            out[i] = (u32)$FF000000 | (gW32OffBits[i] & (u32)$00FFFFFF); // BGRA in memory: 0x00RRGGBB words
+            }
+        SelectObject(gW32OffDC, gW32OffOld);
+        DeleteObject(gW32OffBmp);
+        DeleteDC(gW32OffDC);
+        gW32OffDC = (pointer)0;
+        gW32OffBmp = (pointer)0;
+        gW32OffBits = (u32*)0;
+        return true;
         }
     UXGraphics* beginViewDraw(i32 ax, i32 ay, i32 aw, i32 ah)
         {

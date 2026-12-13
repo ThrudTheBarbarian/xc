@@ -112,7 +112,9 @@ void preparePreviews(void)
 ```
 
 Makes each part's picture from its live view: its kind's `partPreview`, else
-the view as its window shows it. A part without a live view keeps the picture it
+the view drawn offscreen at its own size by
+[`renderAt`](/compiler/api/uxkit/uxview/#renderat), whole even when the part is
+scrolled out of sight or covered, else the view as its window shows it. A part without a live view keeps the picture it
 came with. Call it before `toHTML` and `mimeParts` when sending.
 
 ### makeViews

@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="300" height="300"></canvas>
+<script>
+  // test_render_at.xc in the browser (TEST=test_render_at sh run_web_textview_doc.sh): UXView.renderAt
+  // drawing into the worker's offscreen canvas.  The test checks its own pixels; the page only reports.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const out = [];
+  let reported = false;
+  const report = (extra) => {
+    if (reported) return;
+    reported = true;
+    fetch('/result', { method: 'POST', body: (extra ? extra + '\n' : '') + out.join('\n') });
+  };
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    if (/^(PASS|FAIL)/.test(s)) setTimeout(report, 300);
+  };
+  setTimeout(() => report('PAGE-FAIL: timed out'), 30000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_render_at.js"></script>

@@ -66,7 +66,7 @@ so a synthetic test click and a native tap land in the same place.
 **Hierarchy** · [addSubview](#addsubview) · [removeFromSuperview](#removefromsuperview) · [removeAllSubviews](#removeallsubviews)
 **State** · [isHidden](#ishidden--sethidden) · [setHidden](#ishidden--sethidden) · [isEnabled](#isenabled--setenabled) · [setEnabled](#isenabled--setenabled)
 **Layout** · [setAutoresizeMask](#setautoresizemask) · [resizeSubviews](#resizesubviews)
-**Drawing** · [drawRect](#drawrect) · [setNeedsDisplay](#setneedsdisplay) · [setNeedsDisplayInRect](#setneedsdisplayinrect)
+**Drawing** · [drawRect](#drawrect) · [setNeedsDisplay](#setneedsdisplay) · [setNeedsDisplayInRect](#setneedsdisplayinrect) · [renderAt](#renderat)
 **Surfaces** · [setOwnSurface](#setownsurface) · [paintsInOwnSurface](#setownsurface)
 
 ### kind
@@ -236,6 +236,39 @@ paints its own page offset by a scroll can rely on its box to cut off the rest.
 A view whose subtree must stay inside it too (a viewport over a taller document)
 is marked clipping by the tree, as [`UXScrollView`](/compiler/api/uxkit/uxscrollview/)
 does for its clip view.
+
+### renderAt
+
+```c
+UXImage* renderAt(i32 w, i32 h)
+```
+
+The view drawn at `w` × `h` into an image, with its drawn subviews, independent
+of any window. The picture is the same whether the view is shown, hidden,
+scrolled out of sight, covered by another view, or in no window at all. It is
+what a part uses for its preview picture.
+
+Each view's own [`drawRect`](#drawrect) draws, through the backend's graphics
+aimed at a bitmap, so text, colours and pictures come out as the window shows
+them. A native control or text view draws only what its `drawRect` draws:
+UXKit's own stand-in where it has one, otherwise nothing. Hidden subviews are
+left out.
+
+The view is laid out at `w` × `h` for the picture and put back afterwards; its
+subviews keep their frames. A view in no window is given a tree of its own for
+the picture and leaves it again.
+
+| Backend | Drawn into |
+|---|---|
+| AppKit | a bitmap graphics context, under the app's appearance |
+| Windows | a memory DC on a 32-bit DIB section; GDI has no alpha, so the picture is opaque, white where nothing was drawn |
+| GTK | a cairo image surface |
+| iOS | a bitmap Core Graphics context |
+| Android | a `Canvas` on an ARGB bitmap |
+| Web | an offscreen canvas in the worker (a scratch canvas on a page) |
+
+Where a backend has no offscreen drawing, `renderAt` returns the window's own
+pixels when the view is shown at that size, and nil otherwise.
 
 ### setNeedsDisplay
 

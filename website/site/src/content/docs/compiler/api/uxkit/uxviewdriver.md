@@ -405,6 +405,21 @@ every backend. GEM does it here: its traversal is the AES's `objc_draw`, so it
 pushes the frame onto the VDI clip stack in `beginViewDraw` and pops it in
 `endViewDraw`. The others clip in their own tree walk and do nothing here.
 
+```c
+optional bool offscreenBegin(i32 w, i32 h)
+optional UXGraphics* offscreenBind(i32 x, i32 y, i32 w, i32 h, i32 cx, i32 cy, i32 cw, i32 ch)
+optional bool offscreenEnd(u32* out)
+```
+
+The offscreen bitmap behind
+[`UXView.renderAt`](/compiler/api/uxkit/uxview/#renderat). `offscreenBegin`
+aims the backend's drawing at a fresh `w` × `h` bitmap, transparent where the
+surface has an alpha. `offscreenBind` returns a graphics object drawing at
+(`x`, `y`) in it, `w` × `h`, clipped to (`cx`, `cy`, `cw`, `ch`), which replaces
+the previous view's clip. `offscreenEnd` writes the bitmap to `out` as `w` × `h`
+straight-alpha `0xAARRGGBB` words and aims the drawing back at the window. A
+backend without them gets the window's pixels from `renderAt` instead.
+
 ### Text measurement
 
 ```c

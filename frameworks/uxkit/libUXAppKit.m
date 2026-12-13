@@ -2891,6 +2891,82 @@ void ux_ak_content_geometry(int handle, int* w, int* h)
     }
 
 // ---- drawing vocabulary (current NSGraphicsContext) -----------------------------------------
+/* Offscreen drawing (UXView.renderAt): the current context becomes a flipped bitmap context of w x h,
+ * so everything the 2-D shim draws (fills, text, pictures) lands in it; each view gets its own clip; the
+ * end reads it back as straight-alpha 0xAARRGGBB and puts the previous context back.  Drawn under the
+ * app's appearance, so the system colours resolve as the window's do. */
+static NSBitmapImageRep* g_offRep = nil;
+static NSGraphicsContext* g_offCtx = nil;
+static NSGraphicsContext* g_offPrev = nil;
+static NSAppearance* g_offPrevLook = nil;
+static int g_offW = 0, g_offH = 0;
+int ux_ak_offscreen_begin(int w, int h)
+    {
+    if (w <= 0 || h <= 0 || g_offRep)
+        return 0;
+    g_offRep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8
+                                                  samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+                                                      bytesPerRow:w * 4 bitsPerPixel:32];
+    if (!g_offRep)
+        return 0;
+    memset([g_offRep bitmapData], 0, (size_t)w * (size_t)h * 4);
+    NSGraphicsContext* base = [NSGraphicsContext graphicsContextWithBitmapImageRep:g_offRep];
+    CGContextRef cg = [base CGContext];
+    CGContextTranslateCTM(cg, 0, h);
+    CGContextScaleCTM(cg, 1, -1);
+    g_offCtx = [NSGraphicsContext graphicsContextWithCGContext:cg flipped:YES];
+    g_offPrev = [NSGraphicsContext currentContext];
+    g_offW = w;
+    g_offH = h;
+    [NSGraphicsContext setCurrentContext:g_offCtx];
+    [g_offCtx saveGraphicsState];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    g_offPrevLook = [NSAppearance currentAppearance];
+    [NSAppearance setCurrentAppearance:[NSApp effectiveAppearance]];
+#pragma clang diagnostic pop
+    return 1;
+    }
+void ux_ak_offscreen_clip(int x, int y, int w, int h)
+    {
+    if (!g_offCtx)
+        return;
+    [g_offCtx restoreGraphicsState];
+    [g_offCtx saveGraphicsState];
+    NSRectClip(NSMakeRect(x, y, w, h));
+    }
+int ux_ak_offscreen_end(uint32_t* out)
+    {
+    if (!g_offRep)
+        return 0;
+    [g_offCtx restoreGraphicsState];
+    [g_offCtx flushGraphics];
+    [NSGraphicsContext setCurrentContext:g_offPrev];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [NSAppearance setCurrentAppearance:g_offPrevLook];
+#pragma clang diagnostic pop
+    const unsigned char* p = [g_offRep bitmapData];
+    NSInteger stride = [g_offRep bytesPerRow];
+    for (int y = 0; y < g_offH; y++)
+        for (int x = 0; x < g_offW; x++)
+            {
+            const unsigned char* q = p + y * stride + x * 4; /* RGBA, premultiplied */
+            unsigned a = q[3], r = q[0], g = q[1], b = q[2];
+            if (a && a < 255)
+                {
+                r = r * 255 / a;
+                g = g * 255 / a;
+                b = b * 255 / a;
+                }
+            out[y * g_offW + x] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+    g_offRep = nil;
+    g_offCtx = nil;
+    g_offPrev = nil;
+    g_offPrevLook = nil;
+    return 1;
+    }
 void ux_ak_fill(int x, int y, int w, int h, int r, int g, int b, int a)
     {
     [[NSColor colorWithRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:a / 255.0] setFill];

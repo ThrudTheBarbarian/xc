@@ -23,7 +23,7 @@
                  (hasDOM ? (document.getElementById('ux-canvas') || document.querySelector('canvas')) : null);
   const canvas = (!hasDOM && pageCanvas && typeof OffscreenCanvas !== 'undefined')
                  ? new OffscreenCanvas(pageCanvas.width, pageCanvas.height) : pageCanvas;
-  const ctx = canvas.getContext('2d');
+  let ctx = canvas.getContext('2d'); // let: UXView.renderAt swaps in an offscreen canvas's for a while
   let comp = null; // the worker's composite: GL views under the 2-D layer
   const presentFrame = () => {
     if (hasDOM || !globalThis.xccPost || canvas === pageCanvas) return;
@@ -176,6 +176,7 @@
     if (n > 0) s = Math.imul(s ^ src[n - 1], 16777619) >>> 0;
     return s >>> 0;
   };
+  let offPrev = null; // the window's context and target while UXView.renderAt draws offscreen
   const ox = () => (wins.get(target)?.x ?? 0);
   const oy = () => (wins.get(target)?.y ?? 0);
   const font = (fam, size, bold, italic) =>
@@ -222,6 +223,44 @@
       return 1;
     },
 
+    // Offscreen drawing (UXView.renderAt): the 2-D context becomes a scratch canvas's of w x hh, with no
+    // window's offset; each view gets its own clip; the end reads it back as straight-alpha 0xAARRGGBB
+    // words and puts the window's context and target back.
+    ux_offscreen_begin: (w, hh) => {
+      if (offPrev || w <= 0 || hh <= 0) return 0;
+      const c = mkCanvas(w, hh);
+      const g = c.getContext('2d', { willReadFrequently: true });
+      offPrev = { ctx, target, c };
+      ctx = g;
+      target = -1;
+      ctx.save();
+      return 1;
+    },
+    ux_offscreen_clip: (x, y, w, hh) => {
+      if (!offPrev) return;
+      ctx.restore();
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w, hh);
+      ctx.clip();
+    },
+    ux_offscreen_end: (out) => {
+      if (!offPrev) return 0;
+      ctx.restore();
+      const w = offPrev.c.width, hh = offPrev.c.height;
+      const d = ctx.getImageData(0, 0, w, hh).data;
+      const m = U8(), at = out >>> 0;
+      for (let i = 0; i < w * hh; i++) {
+        m[at + i * 4] = d[i * 4 + 2];
+        m[at + i * 4 + 1] = d[i * 4 + 1];
+        m[at + i * 4 + 2] = d[i * 4];
+        m[at + i * 4 + 3] = d[i * 4 + 3];
+      }
+      ctx = offPrev.ctx;
+      target = offPrev.target;
+      offPrev = null;
+      return 1;
+    },
     ux_gfx_target: (h) => { target = h; },
     // The backdrop under a repaint's damage (window-local), drawn after its clip so the rest of the
     // window keeps what it shows.  A window with a GL surface clears to TRANSPARENT, not white, so

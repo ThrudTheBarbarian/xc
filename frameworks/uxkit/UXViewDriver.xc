@@ -247,6 +247,15 @@ protocol UXViewDriver
     // Take a window off the screen, keeping it and all it holds, or put it back (UXWindow.hide/show).
     // Optional: a backend whose window is the app's whole screen (iOS, Android, GEM) leaves it out.
     optional void windowSetVisible(i32 handle, bool on);
+    // ---- offscreen drawing (UXView.renderAt) ----
+    // Begin drawing into a bitmap of w x h pixels, transparent where the surface has an alpha, standing
+    // in for the window's surface; false where the backend cannot (then nothing else is called).
+    optional bool offscreenBegin(i32 w, i32 h);
+    // The graphics for one view drawn into that bitmap: its origin at (x, y), clipped to the rect
+    // (cx, cy, cw, ch), all in the bitmap's pixels.  Each call replaces the previous view's clip.
+    optional UXGraphics* offscreenBind(i32 x, i32 y, i32 w, i32 h, i32 cx, i32 cy, i32 cw, i32 ch);
+    // End: the bitmap into out (w*h pixels, 0xAARRGGBB, alpha straight), the window's surface back.
+    optional bool offscreenEnd(u32 * out);
     // Whether the system shows apps in its dark appearance.  Optional: a backend with no dark
     // appearance (GEM) leaves it out and is light.  The driver calls uxAppearanceChanged when it changes.
     optional bool appearanceIsDark(void);

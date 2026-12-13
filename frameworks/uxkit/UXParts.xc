@@ -670,6 +670,12 @@ class UXDoc : Object
                 }
             if (im == (UXImage*)0)
                 {
+                // drawn offscreen at its own size: whole even when scrolled out of sight or covered
+                UXRect vf = p.view.frame();
+                im = p.view.renderAt((i32)vf.w > (i32)0 ? (i32)vf.w : p.width, (i32)vf.h > (i32)0 ? (i32)vf.h : p.height);
+                }
+            if (im == (UXImage*)0)
+                {
                 im = UXDoc.snapshot(p.view);
                 }
             if (im != (UXImage*)0)

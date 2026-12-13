@@ -3013,6 +3013,66 @@ void ux_gtk_draw_pixels(const unsigned char* data, int w, int h, int fmt, int sx
     cairo_restore(gCr);
     cairo_surface_destroy(s);
     }
+/* Offscreen drawing (UXView.renderAt): gCr becomes an image surface's cairo of w x h, each view gets
+ * its own clip, and the end reads it back as straight-alpha 0xAARRGGBB and puts the previous one back. */
+static cairo_surface_t* gOffSurf;
+static cairo_t* gOffPrev;
+static int gOffW, gOffH;
+int ux_gtk_offscreen_begin(int w, int h)
+    {
+    if (w <= 0 || h <= 0 || gOffSurf)
+        return 0;
+    gOffSurf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    if (cairo_surface_status(gOffSurf) != CAIRO_STATUS_SUCCESS)
+        {
+        cairo_surface_destroy(gOffSurf);
+        gOffSurf = NULL;
+        return 0;
+        }
+    gOffPrev = gCr;
+    gCr = cairo_create(gOffSurf);
+    gOffW = w;
+    gOffH = h;
+    cairo_save(gCr);
+    return 1;
+    }
+void ux_gtk_offscreen_clip(int x, int y, int w, int h)
+    {
+    if (!gOffSurf)
+        return;
+    cairo_restore(gCr);
+    cairo_save(gCr);
+    cairo_rectangle(gCr, x, y, w, h);
+    cairo_clip(gCr);
+    }
+int ux_gtk_offscreen_end(uint32_t* out)
+    {
+    if (!gOffSurf)
+        return 0;
+    cairo_restore(gCr);
+    cairo_destroy(gCr);
+    gCr = gOffPrev;
+    gOffPrev = NULL;
+    cairo_surface_flush(gOffSurf);
+    const unsigned char* data = cairo_image_surface_get_data(gOffSurf);
+    int stride = cairo_image_surface_get_stride(gOffSurf);
+    for (int y = 0; y < gOffH; y++)
+        for (int x = 0; x < gOffW; x++)
+            {
+            uint32_t p = *(const uint32_t*)(data + y * stride + x * 4); /* ARGB32: premultiplied, native-endian */
+            unsigned a = (p >> 24) & 255, r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
+            if (a && a < 255)
+                {
+                r = r * 255 / a;
+                g = g * 255 / a;
+                b = b * 255 / a;
+                }
+            out[y * gOffW + x] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+    cairo_surface_destroy(gOffSurf);
+    gOffSurf = NULL;
+    return 1;
+    }
 void ux_gtk_fill(int x, int y, int w, int h, int r, int g, int b, int a)
     {
     if (!gCr)

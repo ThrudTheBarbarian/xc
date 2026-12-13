@@ -120,6 +120,7 @@ i32 gWebFront;      // topmost window (single canvas z-order, JS composites)
 pointer gWebUserFn; // the per-view draw callback
 pointer gWebUserUd;
 UXCanvasGraphics* gWebGfx; // the one context, bound per paint
+UXCanvasGraphics* gWebGfxOff; // UXView.renderAt's, bound per view into the offscreen canvas
 i32 gWebDrawOX;            // draw-origin offset for a scrolled subtree paint
 i32 gWebDrawOY;
 i32 gWebBooted;
@@ -1882,6 +1883,25 @@ class UXWebDriver : Object<UXViewDriver>
     // the view is clipped to its frame by this driver's own tree walk
     void endViewDraw(void)
         {
+        }
+    // ---- offscreen drawing: UXView.renderAt ----
+    bool offscreenBegin(i32 w, i32 h)
+        {
+        if (gWebGfxOff == (UXCanvasGraphics*)0)
+            {
+            gWebGfxOff = new UXCanvasGraphics();
+            }
+        return ux_offscreen_begin(w, h) != (i32)0;
+        }
+    UXGraphics* offscreenBind(i32 x, i32 y, i32 w, i32 h, i32 cx, i32 cy, i32 cw, i32 ch)
+        {
+        ux_offscreen_clip(cx, cy, cw, ch);
+        gWebGfxOff.bind(UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h));
+        return gWebGfxOff;
+        }
+    bool offscreenEnd(u32* out)
+        {
+        return ux_offscreen_end(out) != (i32)0;
         }
     UXGraphics* beginViewDraw(i32 ax, i32 ay, i32 aw, i32 ah)
         {

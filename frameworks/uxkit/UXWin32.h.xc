@@ -699,6 +699,7 @@ struct TEXTMETRICA
     u8 tmCharSet;
     }
 i32 DeleteDC(pointer hdc);
+i32 GdiFlush(void);
 pointer CreateCompatibleBitmap(pointer hdc, i32 w, i32 h);
 // A rounded panel (UXScrollView.setCornerRadius on the native scroll container): the window region
 // clips the child to a rounded rectangle, and the edge is framed along that region.
