@@ -193,6 +193,27 @@ i32 composeChecks(UXApplication* app, callback framed i32(i32 handle, i32 node),
     sv.setDocumentHeight((i32)dv.frame().h);
     win.displayAll();
     composeBlocks(win, dv, framed, (u8*)"narrower");
+    // a part with a source of the app's own (a saved part, or one pasted from another document)
+    Stdio.printf("-- a part inserted with its own source (insertPartAtCaretWithSource)\n");
+    Data* saved = Data.withBytes((u8*)"saved part", (u32)10);
+    u32 n0 = dv.doc().count();
+    UXDocPart* sp = dv.insertPartAtCaretWithSource((u8*)"application/vnd.test.green", saved);
+    composeCk(sp != (UXDocPart*)0 && String.withBytes(sp.source.bytes(), sp.source.length()).equals(String.withCString((u8*)"saved part")),
+              "the part has the given source, not the kind's new one");
+    composeCk(sp != (UXDocPart*)0 && sp.source != saved && sp.cid.cString()[0] != (u8)0, "...a copy of it, under a fresh content id");
+    i32 at = (i32)-1;
+    for (u32 i = (u32)0; i < dv.doc().count(); i = i + (u32)1)
+        {
+        if (dv.doc().blockAt(i).part == sp)
+            {
+            at = (i32)i;
+            }
+        }
+    composeCk(sp != (UXDocPart*)0 && dv.doc().count() > n0 && at >= (i32)0 && dv.viewOfBlock((u32)at) != (UXView*)0,
+              "...in the document at the caret, with its live view");
+    UXDocPart* np = dv.insertPartAtCaretWithSource((u8*)"application/vnd.test.green", (Data*)0);
+    composeCk(np != (UXDocPart*)0 && sp != (UXDocPart*)0 && !np.cid.equals(sp.cid), "no source: the kind's new one, another fresh content id");
+    composeCk(dv.insertPartAtCaretWithSource((u8*)"application/vnd.test.nosuchkind", saved) == (UXDocPart*)0, "an unknown type: nil");
     win.close();
     return gComposeFails;
     }
