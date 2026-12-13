@@ -282,6 +282,63 @@ i32 composeChecks(UXApplication* app, callback framed i32(i32 handle, i32 node),
         composeCk(rv.frame().h == (i16)80 && rv.frame().w > (i16)0, "...the next layout places it, and the window draws");
         }
     win.close();
+
+    // a document given to a doc view before the view is in any window (setDoc used to never return)
+    Stdio.printf("-- a document set before the doc view is in a window\n");
+    UXDocView* early = new UXDocView();
+    early.setDoc(UXDoc.fromHTML((u8*)"<p>Detached words here.</p><p>A second paragraph.</p>", (UXHTMLViewDelegate*)0), true);
+    composeCk(early.doc() != (UXDoc*)0 && early.doc().count() > (u32)0, "setDoc returns on a doc view with no window");
+    UXDocPart* ep = early.insertPartAtCaret((u8*)"application/vnd.test.green");
+    composeCk(ep != (UXDocPart*)0, "...and a part goes in at the caret before it has one");
+    UXView* content2 = new UXView();
+    UXWindow* win2 = new UXWindow();
+    win2.open((u8*)"Early", UXGeom.make((i16)0, (i16)0, (i16)380, (i16)360), content2);
+    app.addWindow(win2);
+    content2.addSubview(early, UXGeom.make((i16)10, (i16)10, (i16)340, (i16)300));
+    win2.tree.finalise();
+    win2.displayAll();
+    early.relayout();
+    win2.displayAll();
+    i32 inTree = (i32)0;
+    i32 green = (i32)-1;
+    for (u32 i = (u32)0; i < early.doc().count(); i = i + (u32)1)
+        {
+        UXView* bv = early.viewOfBlock(i);
+        if (bv != (UXView*)0 && bv.owner == win2.tree && bv.superview == (UXView*)early)
+            {
+            inTree = inTree + (i32)1;
+            }
+        if ((ComposeGreenView* ?)bv != (ComposeGreenView*)0)
+            {
+            green = (i32)i;
+            }
+        }
+    composeCk(inTree == (i32)early.doc().count(), "attached: every block's view is in the window's tree, under the doc view");
+    bool words = false; // the part went in at the caret, at the start, so the words are in the text after it
+    for (u32 i = (u32)0; i < early.doc().count(); i = i + (u32)1)
+        {
+        UXTextView* et = (UXTextView* ?)early.viewOfBlock(i);
+        if (et != (UXTextView*)0 && et.text().contains(String.withCString((u8*)"Detached words")))
+            {
+            words = true;
+            }
+        }
+    composeCk(words, "...the text is there");
+    if (green >= (i32)0 && snapshots)
+        {
+        UXRect gf = early.viewOfBlock((u32)green).absoluteFrame();
+        UXImage* img2 = win2.snapshot((UXRect*)0);
+        u32 px = img2 != (UXImage*)0 ? img2.pixelRaw((i32)gf.x + (i32)gf.w / (i32)2, (i32)gf.y + (i32)gf.h / (i32)2) : (u32)0;
+        i32 r = (i32)((px >> (u32)16) & (u32)255);
+        i32 g = (i32)((px >> (u32)8) & (u32)255);
+        Stdio.printf("    (part at %d,%d %dx%d; its centre %08x)\n", (i32)gf.x, (i32)gf.y, (i32)gf.w, (i32)gf.h, px);
+        composeCk(gf.w > (i16)0 && gf.h > (i16)0 && g > (i32)140 && r < (i32)90, "...and the part draws in the window");
+        }
+    else
+        {
+        composeCk(green >= (i32)0, "...and the part is laid out with the text");
+        }
+    win2.close();
     gComposeFails = gComposeFails + containerChecks(app); // container parts, on every backend
     return gComposeFails;
     }

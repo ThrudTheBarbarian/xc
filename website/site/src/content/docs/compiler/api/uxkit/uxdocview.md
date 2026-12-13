@@ -134,7 +134,9 @@ void setDoc(UXDoc* doc, bool editable)
 
 Shows `doc`: the reader (`editable` false) or compose (true). Each part's live
 view is made now by its kind, an editor when `editable` is true. The layout
-follows at the view's width. Setting a document clears the undo history.
+follows at the view's width. Setting a document clears the undo history. It
+can be called before the doc view is in a window: the block views are made then,
+and attached with it.
 
 ### doc
 

@@ -147,11 +147,12 @@ void addSubview(UXView* v, UXRect f)
 ```
 
 Attaches `v` to this view's tree at `f`, links the hierarchy, points `v`'s
-responder chain at `self`, and takes a strong reference. The frame is a
-parameter because an unattached view has no frame to set.
+responder chain at `self`, and takes a strong reference.
 
-This view must already be in a tree: a window's content view, or a view added
-to one. Build a hierarchy from the top down.
+A hierarchy can be built in any order. If this view is not in a tree yet, `v`
+is kept in its subviews with frame `f`, and attached when this view is: all of
+it, however deep, when its top is added to a window. Until then `frame()`
+returns the frame a view was given, and `setFrame` changes it.
 
 Adding a view that is already in this tree moves it: it is taken out of its
 current superview, if it has one, and the views inside it come along, drawn in

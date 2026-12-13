@@ -133,6 +133,8 @@ class UXView : UXResponder
     u8* tip;            // its tooltip (setToolTip), 0 = none
     i8 wantEnabled;     // setEnabled before the view had a tree: -1 not set, else 0/1, applied on attach
     i8 wantHidden;      // ...setHidden likewise
+    UXRect wantFrame;   // the frame it was given while its parent had no tree, used when it is attached
+    bool pendingAttach; // in a parent's subviews, waiting for that parent to be attached
 
     void init(void)
         {
@@ -200,6 +202,7 @@ class UXView : UXResponder
         owner = t;
         index = t.append((i32)self.kind(), frame, self);
         self.applyWantedState();
+        self.attachPendingSubviews();
         if (ownSurface)
             {
             // The backend keys the native surface on the view, so a surface view registers its
@@ -217,6 +220,29 @@ class UXView : UXResponder
         index = i;
         t.bind(i, self);
         self.applyWantedState(); // only what the app set before: the resource's state stands otherwise
+        self.attachPendingSubviews();
+        }
+    // Subviews added while this view had no tree, attached under it now that it has one (each brings
+    // its own pending subviews with it), so a whole subtree can be built before it is put in a window.
+    void attachPendingSubviews(void)
+        {
+        for (u32 i = (u32)0; i < subviews.count(); i = i + (u32)1)
+            {
+            UXView* v = (UXView*)subviews.get(i);
+            if (v.pendingAttach)
+                {
+                v.pendingAttach = false;
+                if (v.owner == owner)
+                    {
+                    owner.setFrameOf(v.index, v.wantFrame); // moved here from elsewhere in this tree: its node comes along
+                    }
+                else
+                    {
+                    v.attachTo(owner, v.wantFrame);
+                    }
+                owner.addChild(index, v.index);
+                }
+            }
         }
     // What setEnabled and setHidden asked for before the view had a tree, now that it has one.
     void applyWantedState(void)
@@ -231,6 +257,8 @@ class UXView : UXResponder
             }
         wantEnabled = (i8)-1;
         wantHidden = (i8)-1;
+        wantFrame = UXGeom.make((i16)0, (i16)0, (i16)0, (i16)0);
+        pendingAttach = false;
         }
 
     // ---- geometry: the OBJECT is the truth ---------------------------------
@@ -243,13 +271,18 @@ class UXView : UXResponder
         {
         if (owner == (UXViewTree*)0)
             {
-            return UXGeom.make((i16)0, (i16)0, (i16)0, (i16)0);
+            return wantFrame; // not in a tree: the frame it was given (zero if none), used when attached
             }
         return owner.frameOf(index);
         }
 
     void setFrame(UXRect f)
         {
+        if (owner == (UXViewTree*)0)
+            {
+            wantFrame = f;
+            return;
+            }
         owner.setFrameOf(index, f);
         self.setNeedsDisplay();
         }
@@ -297,11 +330,22 @@ class UXView : UXResponder
     // another) keeps that node, so the views inside it, linked under it, come with it.  Attaching it
     // again would give it a fresh, empty node and leave its own subviews behind under the old one,
     // where nothing draws them.  A view still in another view is moved, not linked twice.
+    // A view with no tree yet takes subviews too: they are kept with their frames and attached under
+    // it when it is attached, so a subtree can be built before it is put in a window.
     void addSubview(UXView* v, UXRect f)
         {
         if (v.superview != (UXView*)0)
             {
             v.removeFromSuperview();
+            }
+        if (owner == (UXViewTree*)0)
+            {
+            v.wantFrame = f;
+            v.pendingAttach = true;
+            v.superview = self;
+            v.setNextResponder(self);
+            subviews.add(v);
+            return;
             }
         if (v.owner == owner && owner != (UXViewTree*)0)
             {
@@ -335,7 +379,11 @@ class UXView : UXResponder
             return;
             }
         UXView* p = superview;
-        p.owner.removeChild(p.index, index);
+        if (p.owner != (UXViewTree*)0 && !pendingAttach)
+            {
+            p.owner.removeChild(p.index, index);
+            }
+        pendingAttach = false;
         for (u16 i = (u16)0; i < p.subviews.count(); i = i + (u16)1)
             {
             if ((UXView* ?)p.subviews.get(i) == self)
