@@ -492,6 +492,8 @@ class X86Link
         a.demoteCommonsToLocalData();
 
         Elf64* e = new Elf64();
+        // This unit's commons over 2 GB: laid after everything, in memory only (#646).
+        e.setLargeTail(a.largeCommons());
         if (objs.count() == (u32)0 && ars.count() == (u32)0)
             {
             // No foreign input: the original path, byte for byte.

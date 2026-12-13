@@ -61,6 +61,11 @@ class ElfSharedInfo
     Data* _out;
     bool _failed;
     String* _why;
+    // Commons over 2 GB (#646): [name, size u64, align] each, laid after the
+    // zero-filled data in memory only, reached through their GOT slots.
+    Array* _largeTail;
+    Map* _largeOff;     // name -> Number(u64 offset from the data's start)
+    u64 _tailExtent;    // the bytes the tail adds to the data's memory size
     Array* _depLibs;    // String@: the libraries an object asks its link for (.deplibs)
     // A dynamic executable's thread-local template (setTls): where it lies in
     // the data, its size and alignment. The loader gives each thread a copy.
@@ -161,6 +166,21 @@ class ElfSharedInfo
         {
         p32(v);
         p32((u32)0);
+        }
+    void p64w(u64 v)
+        {
+        p32((u32)v);
+        p32((u32)(v >> (u64)32));
+        }
+
+    void setLargeTail(Array* t)
+        {
+        _largeTail = t;
+        }
+
+    bool isLarge(String* name)
+        {
+        return _largeOff != (Map*)0 && _largeOff.get((Hashable*)name) != (Object*)0;
         }
 
     void padTo(u32 off)
@@ -308,12 +328,18 @@ class ElfSharedInfo
         // being an error. Slots are 8 bytes at the end of DATA in FIRST-SEEN
         // order — that order IS the layout, so it must not depend on hash
         // iteration.
+        // The large tail's names first, so the slots below can tell them.
+        _largeOff = new Map();
+        if (_largeTail != (Array*)0)
+            for (u32 i = (u32)0; i < _largeTail.count(); i = i + (u32)1)
+                _largeOff.set((Hashable*)((Array*)_largeTail.get(i)).get((u32)0), (Object*)Number.with((u64)0));
         Map* gotSlot = new Map();
         Array* gotOrder = new Array();
         for (u32 i = (u32)0; i < fixups.count(); i = i + (u32)1)
             {
             X86Fixup* f = (X86Fixup*)fixups.get(i);
-            bool wants = f.kind() == (u32)X86FIX_GOTREF;
+            // A large symbol keeps a real slot: it may lie past rel32 reach.
+            bool wants = f.kind() == (u32)X86FIX_GOTREF || (f.kind() == (u32)X86FIX_GOTLOAD && isLarge(f.symbol()));
             if (f.kind() == (u32)X86FIX_GOTLOAD)
                 {
                 if (f.offset() < (u32)2 || f.offset() > text.length())
@@ -360,6 +386,23 @@ class ElfSharedInfo
                 }
             data.append(bss);
             }
+        // The large tail: after everything else, in memory only.
+        _tailExtent = (u64)0;
+        if (_largeTail != (Array*)0 && _largeTail.count() > (u32)0)
+            {
+            u64 cur = (u64)data.length();
+            for (u32 i = (u32)0; i < _largeTail.count(); i = i + (u32)1)
+                {
+                Array* e = (Array*)_largeTail.get(i);
+                u64 al = (u64)((Number*)e.get((u32)2)).asU32();
+                if (al < (u64)4096)
+                    al = (u64)4096;
+                cur = (cur + al - (u64)1) & ~(al - (u64)1);
+                _largeOff.set((Hashable*)e.get((u32)0), (Object*)Number.with(cur));
+                cur = cur + ((Number*)e.get((u32)1)).asU64();
+                }
+            _tailExtent = cur - (u64)data.length();
+            }
 
         bool hasData = data.length() > (u32)0;
         bool hasVtbl = Elf64.vtblRun(symbols) != (Array*)0;
@@ -389,6 +432,14 @@ class ElfSharedInfo
         for (u32 i = (u32)0; i < gotOrder.count(); i = i + (u32)1)
             {
             String* sym = (String*)gotOrder.get(i);
+            if (isLarge(sym))
+                {
+                u64 lv = (u64)dataAddr + ((Number*)_largeOff.get((Hashable*)sym)).asU64();
+                u32 lso = ((Number*)gotSlot.get((Hashable*)sym)).asU32();
+                for (u32 k = (u32)0; k < (u32)8; k = k + (u32)1)
+                    data.setByteAt(lso + k, (u8)((lv >> ((u64)8 * (u64)k)) & (u64)$FF));
+                continue;
+                }
             Object* off = symbols.get((Hashable*)sym);
             if (off == (Object*)0)
                 {
@@ -410,6 +461,28 @@ class ElfSharedInfo
             X86Fixup* f = (X86Fixup*)fixups.get(i);
             if (f.kind() == (u32)X86FIX_TPOFF32)
                 continue; // patched above
+            // A symbol in the large tail (#646): through its GOT slot, or as
+            // a whole 64-bit address in data; nothing reaches it by rel32.
+            if (isLarge(f.symbol()))
+                {
+                u64 la = (u64)dataAddr + ((Number*)_largeOff.get((Hashable*)f.symbol())).asU64() + (u64)(i64)f.addend();
+                if (f.kind() == (u32)X86FIX_ABS64 && f.offset() + (u32)8 <= data.length())
+                    {
+                    for (u32 k = (u32)0; k < (u32)8; k = k + (u32)1)
+                        data.setByteAt(f.offset() + k, (u8)((la >> ((u64)8 * (u64)k)) & (u64)$FF));
+                    continue;
+                    }
+                if ((f.kind() == (u32)X86FIX_GOTLOAD || f.kind() == (u32)X86FIX_GOTREF) && f.offset() + (u32)4 <= text.length())
+                    {
+                    u32 gt = dataAddr + ((Number*)gotSlot.get((Hashable*)f.symbol())).asU32();
+                    i32 grel = (i32)gt - (i32)(textAddr + f.offset()) + f.addend();
+                    for (u32 k = (u32)0; k < (u32)4; k = k + (u32)1)
+                        text.setByteAt(f.offset() + k, (u8)(((u32)grel >> ((u32)8 * k)) & (u32)$FF));
+                    continue;
+                    }
+                failWith(String.withCString("a global over 2 GB is reached only through its GOT slot or a 64-bit address"), f.symbol());
+                return;
+                }
             Object* off = symbols.get((Hashable*)f.symbol());
             if (off == (Object*)0)
                 {
@@ -462,7 +535,8 @@ class ElfSharedInfo
             // becomes `lea` and takes S + A - P directly, with no slot at all.
             // Anything else that named the GOT resolves against its slot
             // instead, so the field takes G + A - P.
-            if (f.kind() == (u32)X86FIX_GOTLOAD && f.offset() >= (u32)2 && (u32)text.byteAt(f.offset() - (u32)2) == (u32)$8B)
+            if (f.kind() == (u32)X86FIX_GOTLOAD && f.offset() >= (u32)2 && (u32)text.byteAt(f.offset() - (u32)2) == (u32)$8B
+                && !isLarge(f.symbol()))
                 {
                 text.setByteAt(f.offset() - (u32)2, (u8)((u32)$8D));
                 }
@@ -2167,7 +2241,7 @@ class ElfSharedInfo
             p64(dataAddr);
             p64(dataAddr);
             p64(dataFileSz);    // p_filesz: trailing zeros unstored
-            p64(data.length()); // p_memsz: the kernel zero-fills
+            p64w((u64)data.length() + _tailExtent); // p_memsz: the kernel zero-fills, the large tail too
             p64((u32)ELF_PAGE);
             }
         // PT_GNU_STACK, present with no PF_X so the stack is non-executable.
