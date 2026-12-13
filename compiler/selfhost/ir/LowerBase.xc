@@ -20738,8 +20738,8 @@ class ClassInfo
         // A global instance (#641) is set up here too, in declaration order
         // with the initialisers: its storage starts zeroed, so its vtable is
         // seeded, its members are set up and its init runs. In a module with
-        // no main, the load-time constructor made for it sets up the
-        // instances alone.
+        // no main, the load-time constructor made for them does all of this
+        // (#1455).
         bool globalInitFn = _globalInitFn != 0 && _fn.name().equals(_globalInitFn);
         if ((isName(_fn.name(), "main") || globalInitFn) && _pendingGlobalInits.count() > (u32)0)
             {
@@ -20752,11 +20752,6 @@ class ClassInfo
                 if (gci != 0)
                     {
                     setUpInstance(globalInstanceAddr(g.name(), gci), gci, false);
-                    continue;
-                    }
-                if (globalInitFn)
-                    {
-                    _pendingGlobalInits.add((Object*)g);
                     continue;
                     }
                 String* aty = stripQual(g.op());

@@ -396,15 +396,15 @@
             if (_failed)
                 return (IRModule*)0;
             }
-        // Global instances in a module with no main (a library, an object
-        // built with -c) are set up by a load-time constructor of the module's
-        // own, named after the first of them, which runs before the program's
-        // main.
+        // The globals a module with no main (a library, an object built with
+        // -c) cannot fold, instances and string literals and expressions
+        // alike, are set up by a load-time constructor of the module's own,
+        // named after the first of them, which runs before the program's main
+        // and does what main's prologue does in a program (#1455: a string
+        // literal's global stayed zero).
         for (u32 i = (u32)0; i < _pendingGlobalInits.count(); i = i + (u32)1)
             {
             Node* g = (Node*)_pendingGlobalInits.get(i);
-            if (_valueGlobals.get((Hashable*)g.name()) == 0)
-                continue;
             _globalInitFn = String.withFormat("__xtc_ginit_%s", g.name().cString());
             Node* ctor = Node.withName((u16)nkFunctionDecl, _globalInitFn);
             ctor.setOp(String.withCString("void"));

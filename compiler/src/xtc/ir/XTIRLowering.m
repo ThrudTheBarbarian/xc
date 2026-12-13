@@ -23179,7 +23179,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // A global instance (#641) is set up here too, in declaration order with
     // the initialisers: its storage starts zeroed, so its vtable is seeded, its
     // members are set up and its init runs. In a module with no main, the
-    // load-time constructor made for it sets up the instances alone.
+    // load-time constructor made for them does all of this (#1455).
     BOOL globalInitFn = self.globalInitFunctionName && [fn.name isEqualToString:self.globalInitFunctionName];
     if (([fn.name isEqualToString:@"main"] || globalInitFn) && self.pendingGlobalInits.count)
         {
@@ -23194,11 +23194,6 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             if (gci)
                 {
                 [self setUpInstanceAt:[self globalInstanceAddr:sid.unsignedIntegerValue class:gci] class:gci zero:NO];
-                continue;
-                }
-            if (globalInitFn)
-                {
-                [self.pendingGlobalInits addObject:g];
                 continue;
                 }
             // An ARRAY initialiser `{ … }` whose elements aren't constant-
@@ -25316,13 +25311,13 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             }
         }
 
-    // Global instances in a module with no main (a library, an object built
-    // with -c) are set up by a load-time constructor of the module's own,
-    // named after the first of them, which runs before the program's main.
+    // The globals a module with no main (a library, an object built with -c)
+    // cannot fold, instances and string literals and expressions alike, are
+    // set up by a load-time constructor of the module's own, named after the
+    // first of them, which runs before the program's main and does what
+    // main's prologue does in a program (#1455). As the port.
     for (XTVariableDeclNode* g in L.pendingGlobalInits)
         {
-        if (!L.valueClassGlobals[g.varName])
-            continue;
         L.globalInitFunctionName = [@"__xtc_ginit_" stringByAppendingString:g.varName];
         XTFunctionDeclNode* ctor = [[XTFunctionDeclNode alloc] initWithName:L.globalInitFunctionName
                                                                 returnTypes:@[ [XTType voidType] ]
