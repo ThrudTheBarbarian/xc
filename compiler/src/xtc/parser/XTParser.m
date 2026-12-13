@@ -588,6 +588,15 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
                 break;
                 }
             }
+        // The handle class takes the name P + "Handle"; a class of the program
+        // already called that would collide (#1458).
+        NSString* H = [P stringByAppendingString:@"Handle"];
+        if (!provider)
+            for (XTASTNode* d in decls)
+                if ([d isKindOfClass:[XTClassDeclNode class]] && [((XTClassDeclNode*)d).className isEqualToString:H])
+                    [_diagnostics emitError:[NSString stringWithFormat:@"class '%@' takes the name of protocol %@'s handle class (%@.with(table) makes a %@); rename the class",
+                                                                       H, P, P, H]
+                                         at:d.location];
         NSArray<NSNumber*>* v = versions[P] ?: @[ @0, @0 ];
         NSString* C = [@"_XtP_" stringByAppendingString:P];
         // wasm32 (webModules): the provider's members are exports a plugin's
@@ -633,6 +642,13 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         else
             [src appendString:@"static pointer _table;\nstatic void bind(pointer t) { _table = t; }\n"
                               @"static pointer table(void) { return _table; }\n"];
+        // P.with(table): one handle per table, kept in a list off this class,
+        // so a call through it allocates nothing (#1458).
+        if (!provider)
+            [src appendFormat:@"static %@* _handles;\nstatic %@* with(pointer t) { %@* h = _handles; "
+                              @"while (h != (%@*)0) { if (h._table == t) return h; h = h._next; } "
+                              @"h = new %@(); h._table = t; h._next = _handles; _handles = h; return h; }\n",
+                              H, H, H, H, H];
         NSUInteger k = 0;
         for (NSDictionary* m in ms)
             {
@@ -659,6 +675,29 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
             }
         [src appendFormat:@"static u32 versionMajor(void) { return (u32)%@; }\nstatic u32 versionMinor(void) { return (u32)%@; }\n}\n",
                           v[0], v[1]];
+        // The handle: the table it was made for, and each member called
+        // through it. Natively a member reads its own table; on the web a
+        // call goes through the loader's one binding per protocol, so it binds
+        // the handle's table first when another is bound.
+        if (!provider)
+            {
+            [src appendFormat:@"class %@\n{\npointer _table;\n%@* _next;\n", H, H];
+            NSUInteger hk = 0;
+            for (NSDictionary* m in ms)
+                {
+                BOOL isVoid = [m[@"ret"] isEqualToString:@"void"];
+                if (self.webModules)
+                    [src appendFormat:@"%@ %@(%@) { if (%@.table() != _table) %@.bind(_table); %@%@.%@(%@); }\n",
+                                      m[@"ret"], m[@"name"], m[@"params"], C, C,
+                                      isVoid ? @"" : @"return ", C, m[@"name"], m[@"args"]];
+                else
+                    [src appendFormat:@"%@ %@(%@) { %@_%@_t* fn = (%@_%@_t*)((pointer*)_table)[%lu]; %@fn(%@); }\n",
+                                      m[@"ret"], m[@"name"], m[@"params"], C, m[@"name"], C, m[@"name"], (unsigned long)hk,
+                                      isVoid ? @"" : @"return ", m[@"args"]];
+                hk++;
+                }
+            [src appendString:@"}\n"];
+            }
         }
     XTLexer* lexer = [[XTLexer alloc] initWithSource:src filename:@"<protocol-companions>" diagnostics:_diagnostics];
     NSArray<XTToken*>* toks = [lexer tokenise];
@@ -702,6 +741,13 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
             // and remember the name so parseType can stamp the
             // `protocolConstraint` field on bare uses.
             [_protocolNames addObject:nameTok.value];
+            // A protocol's handle class (P.with(table)), generated with its
+            // companions after the parse, is named in the source before then
+            // (#1458). As the port's.
+            NSString* handleName = [nameTok.value stringByAppendingString:@"Handle"];
+            if (![_typeTable typeForName:handleName])
+                [_typeTable registerType:[[XTType alloc] initWithKind:XTTypeKindClass displayName:handleName]
+                                 forName:handleName];
             if (existing && existing.kind == XTTypeKindClass)
                 continue;
             XTType* marker = [[XTType alloc] initWithKind:XTTypeKindClass

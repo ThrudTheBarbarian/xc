@@ -139,8 +139,8 @@ nothing else: no files, no environment, and no way to end the program.
 
 ## Topics
 
-- [Loading](#loading): [loadAsync](#loadasync), [load](#load), [lastError](#lasterror)
-- [Protocols](#protocols): [provide](#provide), [table](#table)
+- [Loading](#loading): [loadAsync](#loadasync), [loadAsyncThen](#loadasyncthen), [load](#load), [lastError](#lasterror)
+- [Protocols](#protocols): [provide](#provide), [table](#table), [provides](#provides), [Handles](#handles)
 - [The loaded plugin](#the-loaded-plugin): [name](#name), [directory](#directory), [resource](#resource), [symbol](#symbol)
 - [Properties](#properties): [info](#info), [value](#value), [setValue](#setvalue), [resetValue](#resetvalue),
   [infoKeys](#infokeys), [isWriteable](#iswriteable), [isOverridden](#isoverridden),
@@ -167,6 +167,20 @@ typedef void PluginDone_t(Plugin* p);
 The publisher and domain are what the manifest says, so they are a claim; the
 key is the identity. A record is kept for the key and the name together, so
 another publisher's plugin of the same name is asked about again.
+
+### loadAsyncThen
+
+```c
+static void loadAsyncThen(String* where, PluginConsent_t* consent, block done void(Plugin*))
+```
+
+The same, with `done` a block, so a program with several loads in flight can
+tell which one finished:
+
+```c
+String* which = String.withCString("parts");
+Plugin.loadAsyncThen(where, &ask, block void(Plugin* p) { loadedOne(which, p); });
+```
 
 ### load
 
@@ -204,7 +218,42 @@ pointer table(String* proto)
 ```
 
 What the program hands `proto.bind()` to call a protocol the plugin provides,
-or 0 when it provides none by that name.
+or 0 when its signed manifest does not say it provides one by that name.
+
+### provides
+
+```c
+String* provides(String* proto)
+```
+
+The version of `proto` the plugin provides, `"major.minor"` as its signed
+manifest records it, or nil when it provides none by that name. A program
+can refuse a newer major version before it calls anything:
+
+```c
+String* v = p.provides(String.withCString("Spice"));
+if (v == (String*)0 || !v.hasPrefix(String.withCString("1.")))
+    return;
+```
+
+### Handles
+
+`P.bind(table)` is one binding for the whole program, so with several plugins
+providing the same protocol a program would have to bind again before every
+call. A handle carries its own table instead:
+
+```c
+SpiceHandle* a = Spice.with(first.table(String.withCString("Spice")));
+SpiceHandle* b = Spice.with(second.table(String.withCString("Spice")));
+a.run((i32)7);
+b.run((i32)7);
+```
+
+For a protocol `P` with static members that the program calls rather than
+provides, the compiler makes a class `PHandle` with the same members, and
+`P.with(table)` returns the one handle for that table, so a call through it
+allocates nothing. `P.bind` and `P.method(...)` still work as before. A class
+of the program already named `PHandle` is refused.
 
 ## The loaded plugin
 

@@ -69,6 +69,7 @@ check "host calls the plugin"  "run -> 17"                          run host spi
 check "unprovided protocol"    "does not provide: none"             run host spice none
 check "provided version"       "provides Spice 1.0, Nonesuch nil"   run host spice none
 check "loadAsync with a block" "done: the load it started"          run host spice none
+check "a protocol handle"      "handle run -> 17, same handle again: yes" run host spice none
 check "plugin calls the host"  "host emit 5 bytes"                  run host spice none
 check "a buffer both ways"     "sum -> 10, first byte now 99"       run host spice none
 check "tampered code"          "has changed since it was signed"    run host badcode none
