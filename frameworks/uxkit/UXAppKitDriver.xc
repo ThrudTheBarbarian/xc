@@ -1071,7 +1071,8 @@ void ux_ak_set_label_selectable(i32 handle, i32 node, i32 on);
 void ux_ak_set_field_editable(i32 handle, i32 node, i32 on);
 void ux_ak_set_focus_hook(pointer fn);
 void ux_ak_set_edit_hook(pointer fn);
-void ux_ak_focus_proxy(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, i32 hidden);
+// scrollNode: the nearest realized scroll view it is inside (the proxy goes in its document), or -1
+void ux_ak_focus_proxy(i32 handle, i32 node, i32 scrollNode, i32 x, i32 y, i32 w, i32 h, i32 hidden);
 void ux_ak_focus_proxy_tab(i32 handle, i32 node, i32 takesTab);
 void ux_ak_focus_view(i32 handle, i32 node);
 void ux_ak_field_focus(i32 handle, i32 node);
@@ -2622,7 +2623,14 @@ class UXAppKitDriver : Object<UXViewDriver>
                     i32 fw = (i32)0;
                     i32 fh = (i32)0;
                     self.structAbsFrame(tree, i, &fx, &fy, &fw, &fh);
-                    ux_ak_focus_proxy(handle, i, fx, fy, fw, fh, self.effectiveHidden(tree, i));
+                    // inside a scroll view, the proxy (and the focus ring AppKit draws round it) scrolls
+                    // and clips with the document, as a native control there does
+                    i32 fs = (i32)t.nodes[i].parent;
+                    while (fs >= (i32)0 && !((i32)t.nodes[fs].kind == (i32)UXKindScroll && ux_ak_has_control(handle, fs) != (i32)0))
+                        {
+                        fs = (i32)t.nodes[fs].parent;
+                        }
+                    ux_ak_focus_proxy(handle, i, fs, fx, fy, fw, fh, self.effectiveHidden(tree, i));
                     ux_ak_focus_proxy_tab(handle, i, fv.takesTabKey() ? (i32)1 : (i32)0);
                     }
                 }

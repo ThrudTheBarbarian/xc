@@ -51,6 +51,7 @@ typedef void (*ux_dispatch_fn)(int kind, int x, int y, int key);
 
 static NSWindow* g_win[UX_MAXW];        // ARC-strong: assignment retains, = nil releases
 static NSView* g_view[UX_MAXW];         // the drawing/content view (NSScrollView's document view)
+static NSView* g_ctl[UX_MAXW][UX_MAXN]; // ARC-strong; [handle][node] -> native control (or nil)
 static NSScrollView* g_scroll[UX_MAXW]; // interactive: wraps g_view for native scrolling
 static int g_winReqX[UX_MAXW];          // requested top-left (neutral top-left-origin coords)
 static int g_winReqY[UX_MAXW];
@@ -470,22 +471,48 @@ void ux_ak_focus_proxy_tab(int handle, int node, int takesTab)
     if (handle > 0 && handle < UX_MAXW && node >= 0 && node < UX_MAXN && g_proxy[handle][node])
         g_proxy[handle][node].takesTab = takesTab ? YES : NO;
     }
-void ux_ak_focus_proxy(int handle, int node, int x, int y, int w, int h, int hidden)
+static NSRect ak_doc_frame(NSScrollView* sv, NSView* content, int ax, int ay, int aw, int ah);
+/* scrollNode is the nearest realized scroll view the drawn view is inside, or -1.  Inside one, the proxy
+ * goes in that scroll's DOCUMENT view, as a native control does (ux_ak_reparent_to_scroll): AppKit
+ * draws the focus ring round the proxy, clipped by the views it is in, so in the content view the ring
+ * went on past the scroll view's edge (over the controls below) and stayed put when the document
+ * scrolled. */
+void ux_ak_focus_proxy(int handle, int node, int scrollNode, int x, int y, int w, int h, int hidden)
     {
     if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || !g_view[handle])
         return;
+    NSView* home = g_view[handle];
+    NSRect f = NSMakeRect(x, y, w, h);
+    NSScrollView* sv = scrollNode >= 0 && scrollNode < UX_MAXN ? (NSScrollView*)g_ctl[handle][scrollNode] : nil;
+    if ([sv isKindOfClass:[NSScrollView class]] && [sv documentView])
+        {
+        home = [sv documentView];
+        f = ak_doc_frame(sv, g_view[handle], x, y, w, h);
+        }
     AKFocusProxy* p = g_proxy[handle][node];
     if (!p)
         {
-        p = [[AKFocusProxy alloc] initWithFrame:NSMakeRect(x, y, w, h)];
+        p = [[AKFocusProxy alloc] initWithFrame:f];
         p.handle = handle;
         p.node = node;
         [p setFocusRingType:NSFocusRingTypeDefault];
-        [g_view[handle] addSubview:p];
+        [home addSubview:p];
         g_proxy[handle][node] = p;
         }
-    else if (!NSEqualRects([p frame], NSMakeRect(x, y, w, h)))
-        [p setFrame:NSMakeRect(x, y, w, h)];
+    else
+        {
+        if ([p superview] != home)
+            {
+            /* moved (its scroll view realized after it): keep AppKit's focus on it */
+            BOOL focused = g_win[handle] && [g_win[handle] firstResponder] == p;
+            [p removeFromSuperview];
+            [home addSubview:p];
+            if (focused)
+                [g_win[handle] makeFirstResponder:p];
+            }
+        if (!NSEqualRects([p frame], f))
+            [p setFrame:f];
+        }
     if ([p isHidden] != (hidden ? YES : NO))
         [p setHidden:(hidden ? YES : NO)];
     }
@@ -498,6 +525,37 @@ void ux_ak_focus_view(int handle, int node)
     AKFocusProxy* p = g_proxy[handle][node];
     if (p && [g_win[handle] firstResponder] != p)
         [g_win[handle] makeFirstResponder:p];
+    }
+/* For tests: the part of a drawn view's focus proxy that its enclosing views let show (where AppKit can
+ * draw its focus ring), in the content view's coordinates (top-left origin).  0 = no proxy. */
+int ux_ak_test_focus_proxy_visible(int handle, int node, int* x, int* y, int* w, int* h)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || node < 0 || node >= UX_MAXN || !g_proxy[handle][node] || !g_view[handle])
+        return 0;
+    AKFocusProxy* p = g_proxy[handle][node];
+    NSView* content = g_view[handle];
+    NSRect r = [content convertRect:[p visibleRect] fromView:p];
+    *x = (int)lround(r.origin.x);
+    *y = [content isFlipped] ? (int)lround(r.origin.y) : (int)lround([content bounds].size.height - r.origin.y - r.size.height);
+    *w = (int)lround(r.size.width);
+    *h = (int)lround(r.size.height);
+    return 1;
+    }
+/* For tests: the app active and the window key, as the user's window is, so AppKit draws focus rings
+ * (it draws them in the key window only).  An app started from a shell is often not let become active.
+ * 1 = key. */
+int ux_ak_test_make_key(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return 0;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
+    [g_win[handle] makeKeyAndOrderFront:nil];
+    for (int i = 0; i < 20 && ![g_win[handle] isKeyWindow]; i++)
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    return [g_win[handle] isKeyWindow] ? 1 : 0;
     }
 /* The proxies of a window whose tree is gone (a closed window), dropped. */
 void ux_ak_focus_proxies_drop(int handle);
@@ -4208,7 +4266,6 @@ int ux_ak_font_panel(const char* inFamily, int inSize, int inBold, int inItalic,
 // for genuine native look + feel.  A control's click/edit routes back into the toolkit (a button
 // forwards a synthetic click at its centre, so the shadow node's UXControl fires unchanged), so app
 // source is untouched.  Keyed by (window handle, tree node index).
-static NSView* g_ctl[UX_MAXW][UX_MAXN]; // ARC-strong; [handle][node] -> native control (or nil)
 static id g_button_target = 0;
 typedef void (*ux_ctlfire_fn)(int handle, int node);
 static ux_ctlfire_fn g_control_fire = 0;
@@ -5319,6 +5376,47 @@ int ux_ak_test_control_window_frame(int handle, int node, int* x, int* y, int* w
     *y = [content isFlipped] ? (int)r.origin.y : (int)([content bounds].size.height - r.origin.y - r.size.height);
     *w = (int)r.size.width;
     *h = (int)r.size.height;
+    return 1;
+    }
+/* For tests: the window's content as the WINDOW SERVER shows it, after a real display -- not a
+ * re-render of the view tree (cacheDisplayInRect), which clips in its own way.  out is w x h ARGB
+ * pixels at one per point, from the content view's top-left.  CGWindowListCreateImage is looked up
+ * at run time (the newest SDKs hide its declaration); a program may read its own windows.  1 = read. */
+int ux_ak_test_live_pixels(int handle, uint32_t* out, int w, int h)
+    {
+    if (handle < 0 || handle >= UX_MAXW || !g_win[handle] || !g_view[handle] || !out || w <= 0 || h <= 0)
+        return 0;
+    NSWindow* win = g_win[handle];
+    [win display];
+    /* let the window server composite the new backing store */
+    NSDate* until = [NSDate dateWithTimeIntervalSinceNow:0.3];
+    while ([until timeIntervalSinceNow] > 0)
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:until];
+    typedef CGImageRef (*grab_fn)(CGRect, uint32_t, uint32_t, uint32_t);
+    grab_fn grab = (grab_fn)dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+    if (!grab)
+        return 0;
+    NSView* content = [win contentView];
+    NSRect r = [win convertRectToScreen:[content convertRect:[content bounds] toView:nil]];
+    CGFloat top = [[[NSScreen screens] firstObject] frame].size.height;
+    CGRect cr = CGRectMake(r.origin.x, top - r.origin.y - r.size.height, r.size.width, r.size.height);
+    CGImageRef img = grab(cr, 8 /* kCGWindowListOptionIncludingWindow */, (uint32_t)[win windowNumber],
+                          1 | 16 /* kCGWindowImageBoundsIgnoreFraming | kCGWindowImageNominalResolution */);
+    if (!img)
+        return 0;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef c = CGBitmapContextCreate(out, (size_t)w, (size_t)h, 8, (size_t)w * 4, cs,
+                                           kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+    CGColorSpaceRelease(cs);
+    if (!c)
+        {
+        CGImageRelease(img);
+        return 0;
+        }
+    CGContextSetInterpolationQuality(c, kCGInterpolationNone);
+    CGContextDrawImage(c, CGRectMake(0, h - r.size.height, r.size.width, r.size.height), img);
+    CGContextRelease(c);
+    CGImageRelease(img);
     return 1;
     }
 int ux_ak_control_frame(int handle, int node, int* x, int* y, int* w, int* h)
@@ -7200,6 +7298,23 @@ int ux_ak_scroll_get(int handle, int node)
  * flip are all the shim's to get right).  setFrame 0 leaves the frame alone, for a control AppKit
  * tracks natively (an autoresize mask) -- re-setting it every pass would fight the live track.
  * A control already in the right document view is left where it is. */
+/* A view's frame in scroll view sv's DOCUMENT, from its place ax,ay (content-view coordinates) in the
+ * toolkit's tree.  That place never includes the native scroll; converting it through the document as
+ * it is scrolled now would pin the view to the screen.  So the scroll is taken back out: the frame is
+ * where the view sits in the document, scrolled or not, and the document carries it with the scroll. */
+static NSRect ak_doc_frame(NSScrollView* sv, NSView* content, int ax, int ay, int aw, int ah)
+    {
+    NSView* doc = [sv documentView];
+    NSPoint p = [content convertPoint:NSMakePoint(ax, ay) toView:doc];
+    NSClipView* clip = [sv contentView];
+    NSRect cb = [clip bounds];
+    p.x -= cb.origin.x;
+    if ([doc isFlipped])
+        p.y -= cb.origin.y;
+    else
+        p.y += (NSHeight([doc frame]) - NSHeight(cb)) - cb.origin.y; /* scrolled to the top: no change */
+    return NSMakeRect(p.x, p.y, aw, ah);
+    }
 static int g_akReparentN = 0; // how many controls this pass has moved (ux_ak_reparent_count)
 void ux_ak_reparent_to_scroll(int handle, int node, int scrollNode, int ax, int ay, int aw, int ah, int setFrame)
     {
@@ -7218,21 +7333,7 @@ void ux_ak_reparent_to_scroll(int handle, int node, int scrollNode, int ax, int 
         g_akReparentN = g_akReparentN + 1;
         }
     if (setFrame)
-        {
-        /* ax,ay is the control's place in the toolkit's tree, which never includes the native
-         * scroll; converting it through the document as it is scrolled now would pin the control
-         * to the screen.  So take the scroll back out: the frame is where the control sits in the
-         * document, scrolled or not, and the document carries it with the scroll. */
-        NSPoint p = [content convertPoint:NSMakePoint(ax, ay) toView:doc];
-        NSClipView* clip = [sv contentView];
-        NSRect cb = [clip bounds];
-        p.x -= cb.origin.x;
-        if ([doc isFlipped])
-            p.y -= cb.origin.y;
-        else
-            p.y += (NSHeight([doc frame]) - NSHeight(cb)) - cb.origin.y; /* scrolled to the top: no change */
-        [ctl setFrame:NSMakeRect(p.x, p.y, aw, ah)];
-        }
+        [ctl setFrame:ak_doc_frame(sv, content, ax, ay, aw, ah)];
     }
 /* How many controls the re-parent pass has moved into a scroll document, cumulatively -- a gate
  * asserts it went up, which is the one thing a picture cannot show. */
