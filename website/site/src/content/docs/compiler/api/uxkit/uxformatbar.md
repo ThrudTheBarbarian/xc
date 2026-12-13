@@ -46,7 +46,9 @@ For a document of text and live parts, [`setDocument`](#setdocument) makes the
 bar act on whichever text block the user is in.
 
 UXKit draws the bar's buttons, the same on every backend, and they never take
-the keyboard: pressing one leaves the text view's selection where it was. The
+the keyboard: pressing one leaves the text view's selection where it was. The button under
+the pointer is lit. An [inline `UXToolbar`](/compiler/api/uxkit/uxtoolbar/#setinline)
+has the same look, so the two can sit side by side. The
 pop-ups are the platform's own (a
 [`UXPopUpButton`](/compiler/api/uxkit/uxpopupbutton/) each). A choice from one
 gives the keyboard back to the text view. Command-B, -I and -U (Control off

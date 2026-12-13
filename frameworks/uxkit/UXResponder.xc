@@ -130,6 +130,12 @@ class UXResponder
             nextResponder.mouseMoved(e);
             }
         }
+    // The pointer has left this view: the last move was over it, this one is over another.  A
+    // view that lit something on mouseMoved puts it out here.  Unlike mouseMoved it does not climb:
+    // each view hears of its own leaving.
+    void mouseExited(UXEvent* e)
+        {
+        }
     // The secondary (right) button.  Like mouseDown, but its own handler: a view opens a context
     // menu here and selects on mouseDown, and the two must not be confused.
     void rightMouseDown(UXEvent* e)

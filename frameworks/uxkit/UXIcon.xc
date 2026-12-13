@@ -15,6 +15,7 @@
 #import "UXGraphics.xc"
 #import "UXGeometry.xc"
 
+#define UX_ICON_RGB 0x1000000 // a pen at or above this is a colour: UX_ICON_RGB | 0xRRGGBB (drawRGB)
 #define UX_ICON_COUNT 47 // the names below
 
 class UXIcon : Object
@@ -160,19 +161,41 @@ class UXIcon : Object
         }
 
     // ---- the drawn glyphs: 16 x 16 at (x, y), in pen `pen` ---------------------------------------
+    // Every pixel goes through px and every arrowhead through tri: a pen of UX_ICON_RGB | 0xRRGGBB
+    // draws in that colour (drawRGB), any other is a palette pen.
+    static void px(UXGraphics* g, UXRect r, i32 pen)
+        {
+        if (pen >= (i32)UX_ICON_RGB)
+            {
+            g.fillRectRGB(r, (pen >> (i32)16) & (i32)255, (pen >> (i32)8) & (i32)255, pen & (i32)255);
+            return;
+            }
+        g.fillRect(r, pen);
+        }
+    static void tri(UXGraphics* g, i16 x0, i16 y0, i16 x1, i16 y1, i16 x2, i16 y2, i32 pen)
+        {
+        if (pen >= (i32)UX_ICON_RGB)
+            {
+            i16 xy[6];
+            xy[0] = x0; xy[1] = y0; xy[2] = x1; xy[3] = y1; xy[4] = x2; xy[5] = y2;
+            g.fillPolygonRGB(&xy[0], (i32)3, (pen >> (i32)16) & (i32)255, (pen >> (i32)8) & (i32)255, pen & (i32)255);
+            return;
+            }
+        g.fillTriangle(x0, y0, x1, y1, x2, y2, pen);
+        }
     // A stroke, drawn as filled rectangles, which every backend draws to the pixel at full strength.
     static void ln(UXGraphics* g, i32 x0, i32 y0, i32 x1, i32 y1, i32 pen)
         {
         if (x0 == x1)
             {
             i32 top = y0 < y1 ? y0 : y1;
-            g.fillRect(UXGeom.make((i16)x0, (i16)top, (i16)1, (i16)((y0 < y1 ? y1 - y0 : y0 - y1) + (i32)1)), pen);
+            UXIcon.px(g, UXGeom.make((i16)x0, (i16)top, (i16)1, (i16)((y0 < y1 ? y1 - y0 : y0 - y1) + (i32)1)), pen);
             return;
             }
         if (y0 == y1)
             {
             i32 left = x0 < x1 ? x0 : x1;
-            g.fillRect(UXGeom.make((i16)left, (i16)y0, (i16)((x0 < x1 ? x1 - x0 : x0 - x1) + (i32)1), (i16)1), pen);
+            UXIcon.px(g, UXGeom.make((i16)left, (i16)y0, (i16)((x0 < x1 ? x1 - x0 : x0 - x1) + (i32)1), (i16)1), pen);
             return;
             }
         // A slant is whole pixels too (Bresenham), not drawLine: an anti-aliased line that is
@@ -185,7 +208,7 @@ class UXIcon : Object
         i32 err = dx + dy;
         while (true)
             {
-            g.fillRect(UXGeom.make((i16)x0, (i16)y0, (i16)1, (i16)1), pen);
+            UXIcon.px(g, UXGeom.make((i16)x0, (i16)y0, (i16)1, (i16)1), pen);
             if (x0 == x1 && y0 == y1)
                 {
                 break;
@@ -212,7 +235,7 @@ class UXIcon : Object
         }
     static void bar(UXGraphics* g, i32 x, i32 y, i32 w, i32 h, i32 pen)
         {
-        g.fillRect(UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h), pen);
+        UXIcon.px(g, UXGeom.make((i16)x, (i16)y, (i16)w, (i16)h), pen);
         }
     // an octagon round (cx, cy) of radius r: a circle at this size
     static void ring(UXGraphics* g, i32 cx, i32 cy, i32 r, i32 pen)
@@ -234,6 +257,12 @@ class UXIcon : Object
         UXIcon.ln(g, x + w - (i32)1, y + (i32)3, x + w - (i32)1, y + h - (i32)1, pen);
         UXIcon.ln(g, x, y + h - (i32)1, x + w - (i32)1, y + h - (i32)1, pen);
         UXIcon.ln(g, x, y, x, y + h - (i32)1, pen);
+        }
+
+    // Draws the named glyph in a colour (0xRRGGBB), as a view drawn for light and dark wants it.
+    static bool drawRGB(UXGraphics* g, u8* name, i32 x, i32 y, i32 rgb)
+        {
+        return UXIcon.draw(g, name, x, y, (i32)UX_ICON_RGB | (rgb & (i32)0xFFFFFF));
         }
 
     // Draws the named glyph; false (and nothing drawn) for a name not in the set.
@@ -314,7 +343,7 @@ class UXIcon : Object
             }
         else if (k == (i32)11) // play
             {
-            g.fillTriangle((i16)(x + (i32)4), (i16)(y + (i32)2), (i16)(x + (i32)4), (i16)(y + (i32)14), (i16)(x + (i32)14),
+            UXIcon.tri(g, (i16)(x + (i32)4), (i16)(y + (i32)2), (i16)(x + (i32)4), (i16)(y + (i32)14), (i16)(x + (i32)14),
                            (i16)(y + (i32)8), pen);
             }
         else if (k == (i32)12) // pause
@@ -378,7 +407,7 @@ class UXIcon : Object
             UXIcon.ln(g, x + (i32)2, y + (i32)8, x + (i32)4, y + (i32)4, pen);
             UXIcon.ln(g, x + (i32)4, y + (i32)4, x + (i32)8, y + (i32)2, pen);
             UXIcon.ln(g, x + (i32)8, y + (i32)2, x + (i32)11, y + (i32)3, pen);
-            g.fillTriangle((i16)(x + (i32)10), (i16)(y + (i32)0), (i16)(x + (i32)14), (i16)(y + (i32)4),
+            UXIcon.tri(g, (i16)(x + (i32)10), (i16)(y + (i32)0), (i16)(x + (i32)14), (i16)(y + (i32)4),
                            (i16)(x + (i32)9), (i16)(y + (i32)6), pen);
             }
         else if (k == (i32)22) // edit: a pencil
@@ -392,7 +421,7 @@ class UXIcon : Object
             {
             UXIcon.ln(g, x + (i32)5, y + (i32)8, x + (i32)13, y + (i32)8, pen);
             UXIcon.ln(g, x + (i32)13, y + (i32)8, x + (i32)14, y + (i32)12, pen);
-            g.fillTriangle((i16)(x + (i32)1), (i16)(y + (i32)8), (i16)(x + (i32)6), (i16)(y + (i32)4), (i16)(x + (i32)6), (i16)(y + (i32)12), pen);
+            UXIcon.tri(g, (i16)(x + (i32)1), (i16)(y + (i32)8), (i16)(x + (i32)6), (i16)(y + (i32)4), (i16)(x + (i32)6), (i16)(y + (i32)12), pen);
             if (k == (i32)26)
                 {
                 UXIcon.ln(g, x + (i32)4, y + (i32)3, x + (i32)0, y + (i32)7, pen);
@@ -402,7 +431,7 @@ class UXIcon : Object
             {
             UXIcon.ln(g, x + (i32)3, y + (i32)8, x + (i32)11, y + (i32)8, pen);
             UXIcon.ln(g, x + (i32)3, y + (i32)8, x + (i32)2, y + (i32)12, pen);
-            g.fillTriangle((i16)(x + (i32)15), (i16)(y + (i32)8), (i16)(x + (i32)10), (i16)(y + (i32)4), (i16)(x + (i32)10), (i16)(y + (i32)12), pen);
+            UXIcon.tri(g, (i16)(x + (i32)15), (i16)(y + (i32)8), (i16)(x + (i32)10), (i16)(y + (i32)4), (i16)(x + (i32)10), (i16)(y + (i32)12), pen);
             }
         else if (k == (i32)28) // archive: a box with a lid
             {

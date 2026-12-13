@@ -135,6 +135,7 @@ class UXWindow : UXResponder
     // The button Return fires (an app-declared role, not a position — §5).  weak, for the
     // same reason action targets are: the window must not own a control in its own tree.
     weak : UXControl* defaultButton;
+    weak : UXView* hoverView; // the view the last pointer move was over: told mouseExited when it changes
     // A hand-built content view fills the window.  A tree loaded from a .rsc has
     // its OWN size — the designer chose it — so we position it but never resize it.
     bool resizesContent;
@@ -1242,15 +1243,18 @@ class UXWindow : UXResponder
     void dispatchMouseMoved(UXEvent* e)
         {
         i32 hit = self.hitScrolled(e);
-        if (hit < (i32)0)
+        UXView* v = hit >= (i32)0 ? (UXView* ?)tree.viewAt((u16)hit) : (UXView*)0;
+        if (hoverView != (UXView*)0 && hoverView != v)
             {
-            return;
+            UXView* was = hoverView;
+            hoverView = (UXView*)0;
+            was.mouseExited(e);
             }
-        UXView* v = (UXView* ?)tree.viewAt((u16)hit);
         if (v == (UXView*)0)
             {
             return;
             }
+        hoverView = v;
         v.mouseMoved(e);
         }
     // The secondary button: like a click, it gives the window the keyboard and acts on what is

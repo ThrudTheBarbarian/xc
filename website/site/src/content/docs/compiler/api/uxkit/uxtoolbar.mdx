@@ -53,6 +53,7 @@ void onTool(UXControl* sender) {
 **Selection** · [selection](#selection)
 **Overflow** · [overflow](#overflow)
 **Geometry** · [layout](#layout)
+**Inline** · [setInline](#setinline) · [setDrawsBand](#setdrawsband) · [inlineWidth](#inlinewidth)
 
 ### addItem
 
@@ -172,6 +173,68 @@ void searchMail(void)
     toolbar.focusSearchField(SEARCH_TAG);
     }
 ```
+
+## Inline
+
+A toolbar can also sit inside a view, for example above a message or beside a
+[`UXFormatBar`](/compiler/api/uxkit/uxformatbar/), instead of being the
+window's toolbar. `setInline(true)` makes it a view that UXKit draws on every
+backend, with the format bar's look:
+
+- It is `UX_BAR_HEIGHT` (26) points high, as `UX_FMT_HEIGHT` is.
+- Its buttons are flat and touch one another. A button lights under the
+  pointer and darkens while it is pressed.
+- An item with an icon or an image is a `UX_BAR_BUTTON`-wide button that
+  shows only the picture. The label is what a screen reader says. An item
+  without a picture shows its label.
+- A separator is a hairline in a `UX_BAR_GAP`-wide gap, and a search field
+  is UXKit's own text field.
+
+As with a button, an item acts on the release, and only when the pointer is
+still over it.
+
+```c
+UXToolbar* actions = new UXToolbar();
+actions.setInline(true);                  // before it is added to a view
+actions.addItem((u8*)"delete",  (u8*)"Delete",  1, 0);
+actions.setItemIcon(1, (u8*)"delete");
+actions.addItem((u8*)"archive", (u8*)"Archive", 2, 0);
+actions.setItemIcon(2, (u8*)"archive");
+actions.addSeparator();
+actions.addItem((u8*)"later",   (u8*)"Later",   3, 0);   // no icon: its label
+actions.setAction(&self.onAction);
+content.addSubview(actions, UXGeom.make(x, 8, actions.inlineWidth(), UX_BAR_HEIGHT));
+```
+
+### setInline
+
+```c
+void setInline(bool on)
+bool isInline(void)
+```
+
+Makes the toolbar a bar inside a view, drawn by UXKit with the format bar's
+look, or (`false`) the window's toolbar again. Set it before the toolbar is
+added to a view. The width given to `addItem` is not used for an inline
+item: the bar sizes its buttons itself.
+
+### setDrawsBand
+
+```c
+void setDrawsBand(bool on)
+```
+
+Whether an inline toolbar draws the format bar's band behind its items
+(`true`, the default). With `false` the view beneath shows through.
+
+### inlineWidth
+
+```c
+i32 inlineWidth(void)
+```
+
+The width an inline toolbar's items take, end to end. A flexible space takes
+none, so give the bar a wider frame to push items right.
 
 ## Customisation
 

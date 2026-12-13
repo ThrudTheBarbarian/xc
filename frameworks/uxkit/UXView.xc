@@ -539,7 +539,7 @@ class UXView : UXResponder
 
     bool isEnabled(void)
         {
-        return owner.enabledOf(index);
+        return owner == (UXViewTree*)0 || owner.enabledOf(index); // not in a tree yet: enabled
         }
     void setEnabled(bool e)
         {

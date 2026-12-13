@@ -247,8 +247,12 @@ class RecG : Object<UXGraphics>
         {
         uxGfxDrawRect(self, r, lineWidth, true, 0, red, green, blue);
         }
+    i32 rgbRects; // fillRectRGB calls (UXIcon.drawRGB)
+    i32 rgbLast;  // the last one's colour, 0xRRGGBB
     void fillRectRGB(UXRect r, i32 red, i32 green, i32 blue)
         {
+        rgbRects = rgbRects + (i32)1;
+        rgbLast = (red << (i32)16) | (green << (i32)8) | blue;
         }
     void fillRectRGBA(UXRect r, i32 red, i32 green, i32 blue, i32 alpha)
         {
@@ -613,6 +617,15 @@ void main(void)
         }
     check("every icon glyph draws something", empty, (i32)0);
     checkTrue("...only pixels and bars", ig.rects > (i32)100);
+    // drawRGB: the same glyph in a colour, for a view drawn in light and dark
+    RecG* cg = new RecG();
+    cg.rects = (i32)0;
+    cg.rgbRects = (i32)0;
+    UXIcon.drawRGB((UXGraphics*)cg, (u8*)"delete", (i32)0, (i32)0, (i32)0xF0F0F2);
+    checkTrue("drawRGB draws in the colour", cg.rgbRects > (i32)0 && cg.rgbLast == (i32)0xF0F0F2);
+    check("...and no palette pen", cg.rects, (i32)0);
+    UXIcon.drawRGB((UXGraphics*)cg, (u8*)"play", (i32)0, (i32)0, (i32)0x123456);
+    checkTrue("...an arrowhead too", cg.tris == (i32)0 && cg.firstR == (i32)0x12 && cg.firstG == (i32)0x34 && cg.firstB == (i32)0x56);
 
     if (gFails == (i32)0)
         {

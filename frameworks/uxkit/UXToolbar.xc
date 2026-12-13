@@ -5,6 +5,10 @@
 // width, the trailing ones spill into an OVERFLOW set (a real toolbar shows them under a chevron).
 // The layout and hit-testing are pure geometry — unit-tested without a window; drawing rides the
 // UXControl seam.
+//
+// setInline(true) makes it a bar inside a view rather than the window's toolbar: UXKit draws it on
+// every backend, with UXFormatBar's look (UX_BAR_HEIGHT high, flat buttons that light under the
+// pointer and darken when pressed, a hairline for a separator), so the two sit together.
 #import "UXView.xc"
 #import "UXControl.xc"
 #import "UXGraphics.xc"
@@ -18,6 +22,7 @@
 #import "UXApplication.xc" // gApp: the window a hosted search field takes the keyboard in
 #import "UXMenu.xc"           // the More... menu
 #import "UXKeyValueStore.xc"  // an arrangement the user made, saved under its autosave name
+#import "UXBarButton.xc"      // the inline style: UXFormatBar's buttons
 
 #define UXTB_ITEM 0
 #define UXTB_SPACE 1 // a fixed gap
@@ -93,6 +98,10 @@ class UXToolbarItem : Object
     i32 generation;                // bumped when the items change after the bar was first built
     i32 lastTag;                   // the tag of the item last clicked, or chosen from More...
     bool skipFire;                 // the native More... click: the driver's fire that follows is not an action
+    bool inlineStyle;              // a bar inside a view, drawn as UXFormatBar is (setInline)
+    bool inlineBand;               // ...over the format bar's band (setDrawsBand)
+    i32 pressedIndex;              // inline: the item under a press, or -1
+    i32 hoveredIndex;              // inline: the item under the pointer, or -1
 
     void init(void)
         {
@@ -113,6 +122,10 @@ class UXToolbarItem : Object
         showsMore = false;
         generation = (i32)0;
         lastTag = (i32)-1;
+        inlineStyle = false;
+        inlineBand = true;
+        pressedIndex = (i32)-1;
+        hoveredIndex = (i32)-1;
         }
     void dealloc(void)
         {
@@ -505,6 +518,65 @@ class UXToolbarItem : Object
         selectable = on;
         self.setNeedsDisplay();
         }
+    // A bar inside a view, not the window's toolbar: UXKit draws it on every backend, as UXFormatBar
+    // is.  Give it a frame UX_BAR_HEIGHT high (inlineWidth() is what its items need).  An item with an
+    // icon or an image is a UX_BAR_BUTTON-wide button showing the picture alone (its label is what a
+    // screen reader says); one without shows its label.  A separator is a hairline in a UX_BAR_GAP
+    // gap, and a search field is the toolkit's own text field.  Set it before the toolbar is added to
+    // a view.
+    void setInline(bool on)
+        {
+        inlineStyle = on;
+        inset = on ? (i16)0 : (i16)8;
+        spacing = on ? (i16)0 : (i16)6;
+        self.setNeedsDisplay();
+        }
+    bool isInline(void)
+        {
+        return inlineStyle;
+        }
+    // An inline toolbar draws the format bar's band behind its items (true, the default), or nothing,
+    // so the view beneath shows through.
+    void setDrawsBand(bool on)
+        {
+        inlineBand = on;
+        self.setNeedsDisplay();
+        }
+    // The width an item takes: the app's own, or for an inline bar the format bar's sizes.
+    i16 itemWidth(UXToolbarItem* it)
+        {
+        if (!inlineStyle || it.type == (i32)UXTB_SEARCH || it.type == (i32)UXTB_SPACE)
+            {
+            return it.natWidth;
+            }
+        if (it.type == (i32)UXTB_FLEX)
+            {
+            return (i16)0;
+            }
+        if (it.type == (i32)UXTB_SEP)
+            {
+            return (i16)UX_BAR_GAP;
+            }
+        if (it.image != (UXImage*)0 || UXIcon.isKnown(it.icon))
+            {
+            return (i16)UX_BAR_BUTTON;
+            }
+        return (i16)(UXToolbar.labelWidth(it.label) + (i32)16);
+        }
+    static i32 labelWidth(u8* label)
+        {
+        return gDriver != (UXViewDriver*)0 ? gDriver.textWidthStyled(label, (u8*)"", (i32)13, false, false) : UXToolbar.tbSlen(label) * (i32)7;
+        }
+    // What an inline bar's items need, end to end (flexible spaces take none).
+    i32 inlineWidth(void)
+        {
+        i32 w = (i32)inset * (i32)2;
+        for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
+            {
+            w = w + (i32)self.itemWidth(self.itemAt(i)) + (i < self.count() - (i32)1 ? (i32)spacing : (i32)0);
+            }
+        return w;
+        }
     // A settings window's toolbar: icons over labels, centred, the platform's own preference look (on
     // AppKit NSWindowToolbarStylePreference; set it before the window is first shown).
     void setPreferenceStyle(bool on)
@@ -545,7 +617,7 @@ class UXToolbarItem : Object
     // native NSToolbar (window chrome); drawRect is the GEM/Win32 fallback
     UXKind kind(void)
         {
-        return UXKindToolbar;
+        return inlineStyle ? UXKindView : UXKindToolbar; // inline: a view UXKit draws
         }
     static i32 tbSlen(u8* s)
         {
@@ -833,6 +905,10 @@ class UXToolbarItem : Object
     // only be added once the toolbar is in a tree.
     bool searchIsNative(void)
         {
+        if (inlineStyle)
+            {
+            return false; // an inline bar hosts the toolkit's field: it is not the window's toolbar
+            }
         callback f i32(void) = &gDriver.nativeToolbarSearch;
         if (!f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
             {
@@ -974,7 +1050,7 @@ class UXToolbarItem : Object
                 }
             else
                 {
-                fixedTotal = fixedTotal + (i32)it.natWidth;
+                fixedTotal = fixedTotal + (i32)self.itemWidth(it);
                 }
             if (i < n - (i32)1)
                 {
@@ -995,7 +1071,7 @@ class UXToolbarItem : Object
         for (i32 i = (i32)0; i < n; i = i + (i32)1)
             {
             UXToolbarItem* it = self.itemAt(i);
-            i16 w = it.type == (i32)UXTB_FLEX ? (i16)flexEach : it.natWidth;
+            i16 w = it.type == (i32)UXTB_FLEX ? (i16)flexEach : self.itemWidth(it);
             // no flex to absorb: it overflows
             if (flexCount == (i32)0 && (i32)x + (i32)w > limit)
                 {
@@ -1042,10 +1118,85 @@ class UXToolbarItem : Object
                 self.showMoreMenu((i32)hit.x, (i32)self.bounds().h);
                 return;
                 }
+            if (inlineStyle)
+                {
+                pressedIndex = idx; // acts on the release, over the same item, as a button does
+                self.setNeedsDisplay();
+                return;
+                }
             selectedIndex = idx;
             lastTag = hit.tag;
             self.setNeedsDisplay();
             self.fire();
+            }
+        }
+    void mouseUp(UXEvent* e)
+        {
+        if (!inlineStyle)
+            {
+            super.mouseUp(e);
+            return;
+            }
+        i32 was = pressedIndex;
+        pressedIndex = (i32)-1;
+        self.setNeedsDisplay();
+        UXRect abs = self.absoluteFrame();
+        if (was < (i32)0 || self.itemAtLocalX((i16)((i32)e.x - (i32)abs.x)) != was)
+            {
+            return; // released elsewhere: nothing
+            }
+        if (selectable)
+            {
+            selectedIndex = was;
+            }
+        lastTag = self.itemAt(was).tag;
+        self.fire();
+        }
+    // Inline: the item under the pointer is lit.
+    void mouseMoved(UXEvent* e)
+        {
+        if (!inlineStyle)
+            {
+            super.mouseMoved(e);
+            return;
+            }
+        UXRect abs = self.absoluteFrame();
+        i32 i = self.isEnabled() ? self.itemAtLocalX((i16)((i32)e.x - (i32)abs.x)) : (i32)-1;
+        if (i != hoveredIndex)
+            {
+            hoveredIndex = i;
+            self.setNeedsDisplay();
+            }
+        }
+    void mouseExited(UXEvent* e)
+        {
+        if (hoveredIndex != (i32)-1)
+            {
+            hoveredIndex = (i32)-1;
+            self.setNeedsDisplay();
+            }
+        }
+    // Inline, each item is a button for a screen reader, named by its label.
+    void accessibilityItems(Array* out)
+        {
+        if (!inlineStyle)
+            {
+            super.accessibilityItems(out);
+            return;
+            }
+        UXRect a = self.absoluteFrame();
+        for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
+            {
+            UXToolbarItem* it = self.itemAt(i);
+            if (it.visible && it.type == (i32)UXTB_ITEM)
+                {
+                UXAccItem* acc = UXAccItem.make((i32)UX_ROLE_BUTTON, it.label, (i32)a.x + (i32)it.x, (i32)a.y, (i32)it.w, (i32)a.h);
+                if (selectable)
+                    {
+                    acc.value = i == selectedIndex ? (u8*)"on" : (u8*)"off";
+                    }
+                out.add(acc);
+                }
             }
         }
     // The secondary click: "Customize Toolbar..." (and the items not on the bar), as AppKit's own.
@@ -1076,6 +1227,11 @@ class UXToolbarItem : Object
         UXRect b = self.bounds();
         self.layout(b.w);
         self.placeSearchFields(b.w);
+        if (inlineStyle)
+            {
+            self.drawInline(g, b);
+            return;
+            }
         g.fillRect(UXGeom.make((i16)0, (i16)0, b.w, b.h), (i32)8); // toolbar face
         i16 midY = (i16)((b.h - (i16)12) / (i16)2);
         for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
@@ -1133,6 +1289,48 @@ class UXToolbarItem : Object
                     {
                     g.drawText(it.label, (i16)(it.x + (i16)(hasPic ? 26 : 6)), midY, (i32)1, (i32)0);
                     }
+                }
+            }
+        }
+    // The inline style: UXFormatBar's band, faces, hairlines and ink (UXBarButton).
+    void drawInline(UXGraphics* g, UXRect b)
+        {
+        if (inlineBand)
+            {
+            UXBarButton.drawBand(g, b);
+            }
+        i32 h = (i32)b.h;
+        i32 ink = UXBarButton.inkColor(self.isEnabled());
+        for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
+            {
+            UXToolbarItem* it = self.itemAt(i);
+            if (!it.visible)
+                {
+                continue;
+                }
+            if (it.type == (i32)UXTB_SEP)
+                {
+                UXBarButton.drawDivider(g, (i32)it.x + (i32)it.w / (i32)2, h);
+                continue;
+                }
+            if (it.type != (i32)UXTB_ITEM)
+                {
+                continue;
+                }
+            UXBarButton.drawFace(g, (i32)it.x, (i32)it.w, h, selectable && i == selectedIndex, i == pressedIndex, i == hoveredIndex);
+            i32 gx = (i32)it.x + ((i32)it.w - (i32)16) / (i32)2;
+            i32 gy = (h - (i32)16) / (i32)2;
+            if (it.image != (UXImage*)0)
+                {
+                it.image.drawIn(g, UXGeom.make((i16)0, (i16)0, (i16)it.image.width(), (i16)it.image.height()),
+                                UXGeom.make((i16)gx, (i16)gy, (i16)16, (i16)16), (i32)255);
+                }
+            else if (!UXIcon.drawRGB(g, it.icon, gx, gy, ink))
+                {
+                // no picture: the label, centred, in the format bar's type
+                i32 tx = (i32)it.x + ((i32)it.w - UXToolbar.labelWidth(it.label)) / (i32)2;
+                g.drawTextFontRGBA(it.label, (i16)tx, (i16)((h - (i32)13) / (i32)2 - (i32)1), (u8*)"", (i32)13, (i32)UXWEIGHT_NORMAL, false,
+                                   (ink >> (i32)16) & (i32)255, (ink >> (i32)8) & (i32)255, ink & (i32)255, (i32)255);
                 }
             }
         }

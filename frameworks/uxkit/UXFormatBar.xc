@@ -26,6 +26,7 @@
 #import "UXString.xc"
 #import "UXDesignable.xc"
 #import "UXPopUpButton.xc"
+#import "UXBarButton.xc" // the buttons' look, shared with an inline UXToolbar
 
 #define UX_FMT_BOLD 1
 #define UX_FMT_ITALIC 2
@@ -45,9 +46,9 @@
 #define UX_FMT_BASIC 255     // the bold-to-quote buttons alone
 #define UX_FMT_ALL 32767
 
-#define UX_FMT_HEIGHT 26
-#define UX_FMT_BUTTON 28 // a button's width
-#define UX_FMT_GAP 8     // between groups
+#define UX_FMT_HEIGHT UX_BAR_HEIGHT
+#define UX_FMT_BUTTON UX_BAR_BUTTON // a button's width
+#define UX_FMT_GAP UX_BAR_GAP       // between groups
 
 // The commands, one per button.
 #define UX_FMT_CMD_BOLD 1
@@ -106,11 +107,13 @@ class UXFormatBar : UXView<UXDesignable>
     Array<String>* fonts;   // the font pop-up's families (after "Default")
     bool ownFonts;          // the app's list (setFontFamilies), not the standard one
     bool refreshing;        // the pop-ups being set to the selection: not a choice
+    i32 hovered; // the button under the pointer, or -1
     void init(void)
         {
         super.init();
         shown = (i32)UX_FMT_ALL;
         pressed = (i32)-1;
+        hovered = (i32)-1;
         buttons = new Array();
         fonts = (Array<String>*)0;
         ownFonts = false;
@@ -928,35 +931,48 @@ class UXFormatBar : UXView<UXDesignable>
             }
         self.perform(((UXFormatButton* ?)buttons.get((u16)was)).command);
         }
+    // The button under the pointer is lit, as a toolbar's is.
+    void mouseMoved(UXEvent* e)
+        {
+        UXRect abs = self.absoluteFrame();
+        i32 i = self.buttonAt((i32)e.x - (i32)abs.x);
+        if (i >= (i32)0 && !((UXFormatButton* ?)buttons.get((u16)i)).enabled)
+            {
+            i = (i32)-1;
+            }
+        if (i != hovered)
+            {
+            hovered = i;
+            self.setNeedsDisplay();
+            }
+        }
+    void mouseExited(UXEvent* e)
+        {
+        if (hovered != (i32)-1)
+            {
+            hovered = (i32)-1;
+            self.setNeedsDisplay();
+            }
+        }
 
     // ---- drawing -----------------------------------------------------------------------------
     void drawRect(UXGraphics* g, UXRect dirty)
         {
-        bool dark = uxIsDarkAppearance();
-        i32 bg = dark ? (i32)0x2A2A2C : (i32)0xF2F2F4;
-        i32 down = dark ? (i32)0x4A4A50 : (i32)0xD4D6DC;
-        i32 line = dark ? (i32)0x48484C : (i32)0xC8C8CE;
-        i32 ink = dark ? (i32)0xF0F0F2 : (i32)0x1C1C1E;
-        i32 dim = dark ? (i32)0x707074 : (i32)0xA8A8AE;
         UXRect b = self.bounds();
-        g.fillRectRGB(b, (bg >> (i32)16) & (i32)255, (bg >> (i32)8) & (i32)255, bg & (i32)255);
+        UXBarButton.drawBand(g, b);
         for (u16 i = (u16)0; i < buttons.count(); i = i + (u16)1)
             {
             UXFormatButton* fb = (UXFormatButton* ?)buttons.get(i);
-            UXRect r = UXGeom.make((i16)(fb.x + (i32)1), (i16)2, (i16)(fb.w - (i32)2), (i16)((i32)b.h - (i32)4));
-            if (fb.popup == (UXPopUpButton*)0 && (fb.on || (i32)i == pressed))
-                {
-                g.fillRectRGB(r, (down >> (i32)16) & (i32)255, (down >> (i32)8) & (i32)255, down & (i32)255);
-                }
+            UXBarButton.drawFace(g, fb.x, fb.w, (i32)b.h, fb.popup == (UXPopUpButton*)0 && fb.on, fb.popup == (UXPopUpButton*)0 && (i32)i == pressed,
+                                 fb.popup == (UXPopUpButton*)0 && (i32)i == hovered);
             // a hairline after the last button of each group
             UXFormatButton* next = i + (u16)1 < buttons.count() ? (UXFormatButton* ?)buttons.get(i + (u16)1) : (UXFormatButton*)0;
             if (next != (UXFormatButton*)0 && self.groupOf(next.command) != self.groupOf(fb.command))
                 {
                 i32 lx = fb.x + fb.w + (i32)UX_FMT_GAP / (i32)2;
-                g.fillRectRGB(UXGeom.make((i16)lx, (i16)4, (i16)1, (i16)((i32)b.h - (i32)8)), (line >> (i32)16) & (i32)255,
-                              (line >> (i32)8) & (i32)255, line & (i32)255);
+                UXBarButton.drawDivider(g, lx, (i32)b.h);
                 }
-            i32 c = fb.enabled ? ink : dim;
+            i32 c = UXBarButton.inkColor(fb.enabled);
             if (fb.popup != (UXPopUpButton*)0)
                 {
                 continue; // the platform draws it

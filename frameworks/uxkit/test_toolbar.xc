@@ -1,6 +1,8 @@
 // test_toolbar.xc — UXToolbar layout: fixed items, flexible spaces, overflow, hit-test.
 #import <Stdio.xc>
 #import "UXToolbar.xc"
+#import "UXFormatBar.xc"
+#define UX_FMT_HEIGHT_CHECK UX_FMT_HEIGHT
 
 i32 gFails;
 void check(u8* what, i32 got, i32 want)
@@ -132,6 +134,59 @@ void main(void)
     check("...and the four are drawn on Windows and Android", UXIcon.win32Std((u8*)"table") + UXIcon.win32Std((u8*)"chart") + UXIcon.win32Std((u8*)"diagram") + UXIcon.win32Std((u8*)"cube") +
                                                         (i32)UXIcon.androidDrawable((u8*)"cube")[0], (i32)-4);
     check("the names are the last four", UXIcon.indexOf((u8*)"cube"), (i32)UX_ICON_COUNT - (i32)1);
+
+    // ---- the inline style: a bar inside a view, drawn as UXFormatBar is ----------------------
+    UXToolbar* il = new UXToolbar();
+    check("a toolbar is window chrome", (i32)il.kind(), (i32)UXKindToolbar);
+    il.setInline(true);
+    check("...an inline one is a view UXKit draws", (i32)il.kind(), (i32)UXKindView);
+    il.addItem((u8*)"del", (u8*)"Delete", (i32)1, (i16)60);
+    il.setItemIcon((i32)1, (u8*)"delete");
+    il.addItem((u8*)"arc", (u8*)"Archive", (i32)2, (i16)60);
+    il.setItemIcon((i32)2, (u8*)"archive");
+    il.addSeparator();
+    il.addItem((u8*)"more", (u8*)"More", (i32)3, (i16)60); // no icon: its label
+    il.addFlexibleSpace();
+    il.addItem((u8*)"inf", (u8*)"Info", (i32)4, (i16)60);
+    il.setItemIcon((i32)4, (u8*)"info");
+    check("an icon item is a format-bar button wide", (i32)il.itemWidth(il.itemAt((i32)0)), (i32)UX_BAR_BUTTON);
+    check("...a separator a group gap", (i32)il.itemWidth(il.itemAt((i32)2)), (i32)UX_BAR_GAP);
+    check("...a label item wider than an icon one", il.itemWidth(il.itemAt((i32)3)) > (i16)UX_BAR_BUTTON ? (i32)1 : (i32)0, (i32)1);
+    il.layout((i16)300);
+    check("the buttons start at the edge", (i32)il.itemAt((i32)0).x, (i32)0);
+    check("...and touch, as the format bar's do", (i32)il.itemAt((i32)1).x, (i32)UX_BAR_BUTTON);
+    check("the separator follows", (i32)il.itemAt((i32)2).x, (i32)UX_BAR_BUTTON * (i32)2);
+    check("the flexible space pushes Info to the right edge", (i32)il.itemAt((i32)5).x + (i32)il.itemAt((i32)5).w, (i32)300);
+    check("inlineWidth is the items end to end", il.inlineWidth(),
+          (i32)UX_BAR_BUTTON * (i32)3 + (i32)UX_BAR_GAP + (i32)il.itemWidth(il.itemAt((i32)3)));
+    check("the format bar is as high as an inline toolbar", (i32)UX_FMT_HEIGHT_CHECK, (i32)UX_BAR_HEIGHT);
+    // a press acts on the release, over the same item
+    UXEvent* ev = new UXEvent();
+    ev.x = (i16)40; // Archive
+    il.mouseDown(ev);
+    check("a press does not act yet", il.clickedTag(), (i32)-1);
+    check("...it darkens the item", il.pressedIndex, (i32)1);
+    il.mouseUp(ev);
+    check("the release over it acts", il.clickedTag(), (i32)2);
+    check("...and the press is over", il.pressedIndex, (i32)-1);
+    ev.x = (i16)10;
+    il.mouseDown(ev);
+    ev.x = (i16)40;
+    il.mouseUp(ev);
+    check("released over another item: nothing", il.clickedTag(), (i32)2);
+    // the item under the pointer is lit, until the pointer leaves
+    ev.x = (i16)10;
+    il.mouseMoved(ev);
+    check("hover lights Delete", il.hoveredIndex, (i32)0);
+    ev.x = (i16)150; // the flexible space
+    il.mouseMoved(ev);
+    check("...nothing over a space", il.hoveredIndex, (i32)-1);
+    ev.x = (i16)290;
+    il.mouseMoved(ev);
+    check("...Info", il.hoveredIndex, (i32)5);
+    il.mouseExited(ev);
+    check("leaving puts it out", il.hoveredIndex, (i32)-1);
+    check("an inline bar hosts its own search field", il.searchIsNative() ? (i32)1 : (i32)0, (i32)0);
 
     if (gFails == (i32)0)
         {

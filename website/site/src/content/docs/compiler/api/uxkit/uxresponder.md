@@ -56,7 +56,7 @@ tree.
 
 ## Topics
 
-[setNextResponder](#setnextresponder) · [mouseDown](#mousedown) · [mouseUp](#mouseup) · [mouseDragged](#mousedragged) · [scrollWheel](#scrollwheel) · [magnify](#magnify) · [holdDelay](#holddelay) · [mouseHeld](#mouseheld) · [mouseMoved](#mousemoved) · [rightMouseDown](#rightmousedown) · [otherMouseDown](#othermousedown) · [keyPreview](#keypreview) · [keyDown](#keydown) · [keyUp](#keyup) · [acceptsFirstResponder](#acceptsfirstresponder) · [takesTabKey](#takestabkey) · [becomeFirstResponder](#becomefirstresponder) · [resignFirstResponder](#resignfirstresponder) · [performEditRole](#performeditrole) · [validateEditRole](#validateeditrole) · [editStateChanged](#editstatechanged)
+[setNextResponder](#setnextresponder) · [mouseDown](#mousedown) · [mouseUp](#mouseup) · [mouseDragged](#mousedragged) · [scrollWheel](#scrollwheel) · [magnify](#magnify) · [holdDelay](#holddelay) · [mouseHeld](#mouseheld) · [mouseMoved](#mousemoved) · [mouseExited](#mouseexited) · [rightMouseDown](#rightmousedown) · [otherMouseDown](#othermousedown) · [keyPreview](#keypreview) · [keyDown](#keydown) · [keyUp](#keyup) · [acceptsFirstResponder](#acceptsfirstresponder) · [takesTabKey](#takestabkey) · [becomeFirstResponder](#becomefirstresponder) · [resignFirstResponder](#resignfirstresponder) · [performEditRole](#performeditrole) · [validateEditRole](#validateeditrole) · [editStateChanged](#editstatechanged)
 
 ### setNextResponder
 
@@ -172,6 +172,17 @@ The pointer moved with no button held, at `e.x, e.y`: hover. Like the wheel, it
 goes to the view under the pointer and gives it no focus, and an unhandled one
 climbs to the next responder. On GEM it reaches the focused window only, since
 that is where gemd sends motion.
+
+### mouseExited
+
+```c
+void mouseExited(UXEvent* e)
+```
+
+The pointer has left this view: the last move was over it, and this one, at
+`e.x, e.y`, is over another view or no view. A view that lights something in
+`mouseMoved` turns it off here. It does not climb: each view is told only that
+the pointer has left it.
 
 ### rightMouseDown
 

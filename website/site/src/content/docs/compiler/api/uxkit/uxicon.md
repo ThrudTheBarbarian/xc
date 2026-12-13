@@ -77,7 +77,7 @@ Where a name lists several SF Symbols, the first one the system has is shown. `c
 
 ## Topics
 
-[isKnown](#isknown) · [indexOf](#indexof) · [nameAt](#nameat) · [sfSymbol](#sfsymbol) · [androidDrawable](#androiddrawable) · [win32Std](#win32std) · [draw](#draw)
+[isKnown](#isknown) · [indexOf](#indexof) · [nameAt](#nameat) · [sfSymbol](#sfsymbol) · [androidDrawable](#androiddrawable) · [win32Std](#win32std) · [draw](#draw) · [drawRGB](#drawrgb)
 
 ### isKnown
 
@@ -137,3 +137,12 @@ static bool draw(UXGraphics* g, u8* name, i32 x, i32 y, i32 pen)
 
 Draws UXKit's 16-pixel glyph for a name at `(x, y)` in `pen`. `false`, and
 nothing drawn, for a name not in the table.
+
+### drawRGB
+
+```c
+static bool drawRGB(UXGraphics* g, u8* name, i32 x, i32 y, i32 rgb)
+```
+
+Draws the same glyph in a colour, `0xRRGGBB`. A view drawn for both light and
+dark appearance uses it to give the glyph the view's own ink.
