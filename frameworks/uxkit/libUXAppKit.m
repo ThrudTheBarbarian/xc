@@ -6736,6 +6736,7 @@ void ux_ak_set_toolbar_changed_hook(void* changed)
 @property(strong, nonatomic) NSMutableDictionary* labels; // ident -> NSString
 @property(strong, nonatomic) NSMutableDictionary* tagmap; // ident -> NSNumber
 @property(strong, nonatomic) NSMutableDictionary* icons;  // ident -> NSImage (an SF Symbol or the app's)
+@property(strong, nonatomic) NSMutableDictionary* tips;   // ident -> NSString, the item's tooltip
 @property(strong, nonatomic) NSMutableDictionary* widths; // a search item's ident -> NSNumber
 @property(assign, nonatomic) BOOL selectable;             // the items are tabs (UXToolbar.setSelectable)
 @property(strong, nonatomic) NSMutableArray* allowed;      // items the palette offers that are not on the bar
@@ -6858,8 +6859,11 @@ void ux_ak_set_toolbar_changed_hook(void* changed)
         [it setView:b];
         [it setLabel:@""]; // the button says it; the customization palette keeps the name
         [it setTag:[self.tagmap[ident] intValue]];
+        [b setToolTip:self.tips[ident]];
+        [it setToolTip:self.tips[ident]];
         return it;
         }
+    [it setToolTip:self.tips[ident]];
     [it setImage:img];
     [it setTarget:self];
     [it setAction:@selector(xgToolbarClicked:)];
@@ -6896,7 +6900,7 @@ static id g_tb_delegate[UX_MAXW];        // keep each window's delegate alive
 static int g_tb_build_selectable, g_tb_build_preference;
 static NSMutableArray* g_tb_build_order; // scratch during begin/add/install
 static NSMutableArray *g_tb_build_allowed, *g_tb_build_defaults;
-static NSMutableDictionary *g_tb_build_labels, *g_tb_build_tags, *g_tb_build_icons, *g_tb_build_widths;
+static NSMutableDictionary *g_tb_build_labels, *g_tb_build_tags, *g_tb_build_icons, *g_tb_build_widths, *g_tb_build_tips;
 
 void ux_ak_toolbar_begin(int handle, int node)
     {
@@ -6908,6 +6912,7 @@ void ux_ak_toolbar_begin(int handle, int node)
     g_tb_build_labels = [NSMutableDictionary dictionary];
     g_tb_build_tags = [NSMutableDictionary dictionary];
     g_tb_build_icons = [NSMutableDictionary dictionary];
+    g_tb_build_tips = [NSMutableDictionary dictionary];
     g_tb_build_widths = [NSMutableDictionary dictionary];
     g_tb_build_selectable = 0;
     g_tb_build_preference = 0;
@@ -7134,6 +7139,29 @@ int ux_ak_test_toolbar_palette(int handle, int op, int rm, int ins, int at, char
     }
 // The icon of the item with this tag, while the toolbar is built: an SF Symbol by name, or the
 // app's own picture (w x h pixels of 0xAARRGGBB, top row first).
+/* The tooltip of the item with this tag being built (UXToolbar.nativeItemToolTip). */
+void ux_ak_toolbar_tip(int tag, const char* tip)
+    {
+    if (tip && tip[0])
+        g_tb_build_tips[[NSString stringWithFormat:@"xgtb_%d", tag]] = ak_ns(tip);
+    }
+/* For tests: the tooltip of the native toolbar item with this tag in window handle's toolbar ("" none, 0 no item). */
+int ux_ak_test_toolbar_item_tip(int handle, int tag, char* buf, int cap)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || cap <= 0)
+        return 0;
+    NSToolbar* tb = [g_win[handle] toolbar];
+    for (NSToolbarItem* it in [tb items])
+        {
+        if ([it tag] == tag)
+            {
+            NSString* t = [it toolTip] ?: ([[it view] respondsToSelector:@selector(toolTip)] ? [[it view] toolTip] : nil);
+            snprintf(buf, (size_t)cap, "%s", t ? [t UTF8String] : "");
+            return 1;
+            }
+        }
+    return 0;
+    }
 void ux_ak_toolbar_symbol(int tag, const char* sym)
     {
     if (!sym || !sym[0])
@@ -7176,6 +7204,7 @@ void ux_ak_toolbar_install(int handle, int node)
     d.labels = g_tb_build_labels;
     d.tagmap = g_tb_build_tags;
     d.icons = g_tb_build_icons;
+    d.tips = g_tb_build_tips;
     d.widths = g_tb_build_widths;
     d.selectable = g_tb_build_selectable ? YES : NO;
     d.allowed = g_tb_build_allowed;

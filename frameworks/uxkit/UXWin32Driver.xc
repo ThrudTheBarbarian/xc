@@ -2968,6 +2968,31 @@ void w32TipsSync(i32 handle, Array* a)
         free((pointer)wtext);
         }
     }
+// For tests: the tooltip of the native toolbar button with command id `tag` at node in window handle, read
+// back from the toolbar's own tooltip control (TTM_GETTEXTW); nil when there is none.
+String* w32TestToolbarTip(i32 handle, i32 node, i32 tag)
+    {
+    W32Tree* t = handle > (i32)0 && handle < (i32)64 ? (W32Tree*)gW32TreeOf[handle] : (W32Tree*)0;
+    pointer tb = t != (W32Tree*)0 && node >= (i32)0 && node < t.count ? t.nodes[node].ctrl : (pointer)0;
+    pointer tt = tb != (pointer)0 ? SendMessageA(tb, (u32)$0423, (pointer)0, (pointer)0) : (pointer)0;
+    if (tt == (pointer)0)
+        {
+        return (String*)0;
+        }
+    u16 wbuf[512];
+    wbuf[0] = (u16)0;
+    W32ToolInfo ti;
+    ti.cbSize = (u32)64;
+    ti.uFlags = (u32)0;
+    ti.hwnd = tb;
+    ti.uId = (pointer)(i64)tag;
+    ti.text = (pointer)&wbuf[0];
+    SendMessageW(tt, (u32)$0438, (pointer)512, (pointer)&ti); // TTM_GETTEXTW
+    u8 words[512];
+    i32 nb = WideCharToMultiByte((u32)CP_UTF8, (u32)0, (pointer)&wbuf[0], (i32)-1, (pointer)&words[0], (i32)511, (pointer)0, (pointer)0);
+    words[nb > (i32)0 ? nb - (i32)1 : (i32)0] = (u8)0;
+    return String.withCString(&words[0]);
+    }
 // For tests: the window's tooltip tools, read back from its tooltip control (TTM_GETTOOLCOUNT).
 i32 w32TestTipCount(i32 handle)
     {
@@ -7184,7 +7209,8 @@ class UXWin32Driver : Object<UXViewDriver>
     // trio pins it to the frame the neutral layout computed.  TB_BUTTONSTRUCTSIZE MUST precede any button.
     pointer w32MakeToolbar(pointer parent, i32 nodeIdx, i32 ax, i32 ay, i32 w, i32 hh)
         {
-        u32 st = (u32)WS_CHILD | (u32)WS_VISIBLE | (u32)TBSTYLE_LIST | (u32)CCS_NORESIZE | (u32)CCS_NOPARENTALIGN | (u32)CCS_NODIVIDER;
+        u32 st = (u32)WS_CHILD | (u32)WS_VISIBLE | (u32)TBSTYLE_LIST | (u32)CCS_NORESIZE | (u32)CCS_NOPARENTALIGN | (u32)CCS_NODIVIDER |
+                 (u32)$0100; // TBSTYLE_TOOLTIPS: a tool per button, given its words below (w32ToolbarTips)
         pointer c = w32Create((u32)0, (pointer) "ToolbarWindow32", (pointer) "",
                                     st, ax, ay, w, hh, parent, (pointer)(W32_CTRL_ID_BASE + nodeIdx), gW32Inst, (pointer)0);
         SendMessageA(c, (u32)TB_BUTTONSTRUCTSIZE, (pointer)32, (pointer)0); // sizeof(TBBUTTON) on Win64
@@ -7303,6 +7329,38 @@ class UXWin32Driver : Object<UXViewDriver>
             }
         i32 k = UXIcon.indexOf(tbw.nativeItemIcon(j));
         return k >= (i32)0 ? k : (i32)-2;
+        }
+    // Each button's tooltip (UXToolbar.nativeItemToolTip) in the toolbar's own tooltip control, whose
+    // tool for a button is keyed by its command id (the item's tag).
+    void w32ToolbarTips(pointer tb, UXToolbar* tbw)
+        {
+        pointer tt = SendMessageA(tb, (u32)$0423, (pointer)0, (pointer)0); // TB_GETTOOLTIPS
+        if (tt == (pointer)0)
+            {
+            return;
+            }
+        for (i32 j = (i32)0; j < tbw.nativeItemCount(); j = j + (i32)1)
+            {
+            u8* tip = tbw.nativeItemType(j) == (i32)UXTB_ITEM ? tbw.nativeItemToolTip(j) : (u8*)0;
+            if (tip == (u8*)0)
+                {
+                continue;
+                }
+            i32 n = MultiByteToWideChar((u32)CP_UTF8, (u32)0, (pointer)tip, (i32)-1, (pointer)0, (i32)0);
+            u16* wtext = (u16*)malloc((u32)(n + (i32)1) * (u32)2);
+            MultiByteToWideChar((u32)CP_UTF8, (u32)0, (pointer)tip, (i32)-1, (pointer)wtext, n);
+            wtext[n] = (u16)0;
+            W32ToolInfo ti;
+            ti.cbSize = (u32)64;
+            ti.uFlags = (u32)0;
+            ti.hwnd = tb;
+            ti.uId = (pointer)(i64)tbw.nativeItemTag(j);
+            ti.hinst = (pointer)0;
+            ti.text = (pointer)wtext;
+            ti.lParam = (pointer)0;
+            SendMessageW(tt, (u32)$0439, (pointer)0, (pointer)&ti); // TTM_UPDATETIPTEXTW: the control keeps a copy
+            free((pointer)wtext);
+            }
         }
     void w32ToolbarAddSep(pointer tb)
         {
@@ -7926,6 +7984,7 @@ class UXWin32Driver : Object<UXViewDriver>
                                 }
                             }
                         SendMessageA(c, (u32)TB_AUTOSIZE, (pointer)0, (pointer)0);
+                        self.w32ToolbarTips(c, tbw);
                         self.w32SearchFields(c, tbw);
                         tbw.nativeAttachSearch(handle, i);
                         SetWindowLongPtrA(c, (i32)GWLP_USERDATA, (pointer)tbw); // WM_COMMAND -> the toolbar

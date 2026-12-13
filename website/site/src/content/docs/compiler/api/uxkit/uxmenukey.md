@@ -38,7 +38,7 @@ u8* w = UXMenuKey.labelledMods(s, (u8*)"\t", (u8*)"Ctrl+", (u8*)"Alt+", (u8*)"Sh
 
 ## Topics
 
-[keyFor](#keyfor) · [modsFor](#modsfor) · [resolveKey](#resolvekey) · [title](#title) · [labelledMods](#labelledmods) · [keyName](#keyname) · [fromKeyCode](#fromkeycode) · [fromEvent](#fromevent) · [key](#key) · [shift](#shift) · [labelled](#labelled) · [tabAt](#tabat) · [append](#append)
+[keyFor](#keyfor) · [modsFor](#modsfor) · [resolveKey](#resolvekey) · [title](#title) · [labelledMods](#labelledmods) · [shortcutText](#shortcuttext) · [keyName](#keyname) · [fromKeyCode](#fromkeycode) · [fromEvent](#fromevent) · [key](#key) · [shift](#shift) · [labelled](#labelled) · [tabAt](#tabat) · [append](#append)
 
 ### keyFor
 
@@ -89,6 +89,18 @@ The text with the shortcut as it is off Apple's platforms spelled out after
 `sep`, in the order Control, Alt, Shift, key, with the key named by
 [`keyName`](#keyname). Win32 uses `"\t"`, `"Ctrl+"`, `"Alt+"`, `"Shift+"`. The
 title alone when the item has no shortcut there.
+
+### shortcutText
+
+```c
+static u8* shortcutText(u8 k, i32 mods, bool apple)
+```
+
+A shortcut as people read it, for a tooltip or a hint: where `apple`, the
+modifier glyphs in Apple's order (⌃ Control, ⌥ Option, ⇧ Shift, ⌘ Command) and
+then the key, `"⇧⌘Z"`; elsewhere `"Ctrl+"`, `"Alt+"` and `"Shift+"` and then the
+key, as [`labelledMods`](#labelledmods) writes a menu's, `"Ctrl+Shift+Z"`. A
+letter is written as on the key. `mods` are `UX_MOD_*`; null when `k` is 0.
 
 ### keyName
 

@@ -103,6 +103,9 @@ class UXToolbarItem : Object
     bool inlineBand;               // ...over the format bar's band (setDrawsBand)
     i32 pressedIndex;              // inline: the item under a press, or -1
     i32 hoveredIndex;              // inline: the item under the pointer, or -1
+    Array<String>* tipIdents;      // setItemToolTip: the items' identifiers...
+    Array<String>* tipTexts;       // ...and their tooltips, kept by identifier through every rearrangement
+    bool nativeShown;              // a backend built a native toolbar from this one (nativeItemCount)
 
     void init(void)
         {
@@ -128,6 +131,9 @@ class UXToolbarItem : Object
         pressedIndex = (i32)-1;
         hoveredIndex = (i32)-1;
         openSheet = (UXToolbarSheet*)0;
+        tipIdents = new Array();
+        tipTexts = new Array();
+        nativeShown = false;
         }
     void dealloc(void)
         {
@@ -564,6 +570,94 @@ class UXToolbarItem : Object
         inlineBand = on;
         self.setNeedsDisplay();
         }
+    // ---- tooltips -------------------------------------------------------------------------------------
+    // The tooltip for the item with this identifier (an allowed item's, or one added with addItem), kept
+    // by identifier so it follows the item through customisation and rearranging; nil clears it.  An item
+    // without one says its label when the label is not shown (an inline bar's picture-only button, or a
+    // native toolbar's item with a picture, which the platform may show alone); the More... item says
+    // "More items, and Customize Toolbar..." unless given its own ("more").
+    void setItemToolTip(u8* ident, u8* text)
+        {
+        if (ident == (u8*)0)
+            {
+            return;
+            }
+        String* id = String.withCString(ident);
+        for (u32 i = (u32)0; i < tipIdents.count(); i = i + (u32)1)
+            {
+            if (tipIdents.get(i).equals(id))
+                {
+                tipIdents.removeAt(i);
+                tipTexts.removeAt(i);
+                break;
+                }
+            }
+        if (text != (u8*)0 && text[0] != (u8)0)
+            {
+            tipIdents.add(id);
+            tipTexts.add(String.withCString(text));
+            }
+        gUXToolTipsUsed = true;
+        self.toolTipsChanged();
+        generation = generation + (i32)1; // a native toolbar is built again, with its items' new tips
+        }
+    // The tooltip the app gave the item with this identifier, or nil.
+    u8* itemToolTip(u8* ident)
+        {
+        String* id = String.withCString(ident != (u8*)0 ? ident : (u8*)"");
+        for (u32 i = (u32)0; i < tipIdents.count(); i = i + (u32)1)
+            {
+            if (tipIdents.get(i).equals(id))
+                {
+                return tipTexts.get(i).cString();
+                }
+            }
+        return (u8*)0;
+        }
+    // What an item says when the pointer rests on it: its own tooltip, else (More...) the standard words,
+    // else its label when the label is not shown.  `native`: as a native toolbar shows it.
+    u8* tipFor(UXToolbarItem* it, bool native)
+        {
+        if (it.type != (i32)UXTB_ITEM && it.type != (i32)UXTB_SEARCH)
+            {
+            return (u8*)0;
+            }
+        u8* own = self.itemToolTip(it.ident);
+        if (own != (u8*)0)
+            {
+            return own;
+            }
+        if (it.tag == (i32)UXTB_MORE_TAG)
+            {
+            return (u8*)"More items, and Customize Toolbar…";
+            }
+        bool pic = it.image != (UXImage*)0 || UXIcon.isKnown(it.icon);
+        bool hidden = pic && (native || inlineStyle);
+        return hidden && it.label != (u8*)0 && it.label[0] != (u8)0 ? it.label : (u8*)0;
+        }
+    // A drawn bar's regions: one per visible item that says something, laid out at the bar's width now
+    // (so they follow a resize, an overflow and a rearrangement).  A native toolbar has none: its items
+    // carry their own tooltips (nativeItemToolTip).
+    void toolTipRegions(Array* out)
+        {
+        super.toolTipRegions(out);
+        if (nativeShown)
+            {
+            return;
+            }
+        UXRect b = self.bounds();
+        self.layout(b.w);
+        for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
+            {
+            UXToolbarItem* it = self.itemAt(i);
+            u8* t = it.visible ? self.tipFor(it, false) : (u8*)0;
+            if (t != (u8*)0 && it.w > (i16)0)
+                {
+                out.add(UXToolTipRegion.make((i32)it.x, (i32)0, (i32)it.w, (i32)b.h, t));
+                }
+            }
+        }
+
     // The width an item takes: the app's own, or for an inline bar the format bar's sizes.
     i16 itemWidth(UXToolbarItem* it)
         {
@@ -656,12 +750,19 @@ class UXToolbarItem : Object
         super.attachTo(t, frame);
         t.setPeerOf(index, (pointer)self);
         self.ensureSearchFields();
+        gUXToolTipsUsed = true; // its items say what they are (More..., a picture-only item's label)
         }
 
     // ---- native-control bridge (the driver builds an NSToolbar from these) ---------------------
     i32 nativeItemCount(void)
         {
+        nativeShown = true; // a backend is building its own toolbar from this one: its items carry the tips
         return self.count();
+        }
+    // the item's tooltip (setItemToolTip; the label of a picture-only item; More...'s words), or null
+    u8* nativeItemToolTip(i32 i)
+        {
+        return self.tipFor(self.itemAt(i), true);
         }
     // UXTB_ITEM / SPACE / FLEX / SEP
     i32 nativeItemType(i32 i)

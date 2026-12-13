@@ -9,6 +9,15 @@
 #import "UXToolbar.xc"
 #import "UXKeyValueStore.xc"
 i32 ux_ak_test_toolbar_palette(i32 handle, i32 op, i32 rm, i32 ins, i32 at, u8* buf, i32 cap);
+i32 ux_ak_test_toolbar_item_tip(i32 handle, i32 tag, u8* buf, i32 cap);
+// the tooltip of the NSToolbar item with this tag, read back from the item
+u8* itemTip(i32 h, i32 tag)
+    {
+    u8* b = new u8[(u32)256];
+    b[0] = (u8)0;
+    ux_ak_test_toolbar_item_tip(h, tag, b, (i32)256);
+    return b;
+    }
 i32 gFails = 0;
 bool gRestore = false;
 u8 gBuf[512];
@@ -55,6 +64,7 @@ class Starter : Object<UXApplicationDelegate>
         tb.setAutosaveName((u8*)"test.main");
         tb.setDefaultItems((u8*)"new,reply,delete,flex,search");
         tb.setShowsMoreItem(true);
+        tb.setItemToolTip((u8*)"reply", (u8*)"Reply to the sender");
         win.displayAll();
         i32 h = win.handle;
         if (gRestore)
@@ -69,6 +79,10 @@ class Starter : Object<UXApplicationDelegate>
             }
         Stdio.printf("  (native bar: %s)\n", native(h, (i32)2));
         ck(is(native(h, (i32)2), (u8*)"t1,t2,t3,flex,s6,t-2"), "the NSToolbar shows the default set and More...");
+        Stdio.printf("  (tips: new '%s', reply '%s', more '%s')\n", itemTip(h, (i32)1), itemTip(h, (i32)2), itemTip(h, (i32)-2));
+        ck(is(itemTip(h, (i32)2), (u8*)"Reply to the sender"), "an item's own tooltip is on its NSToolbarItem");
+        ck(is(itemTip(h, (i32)1), (u8*)"New"), "  one with a picture and no tooltip says its label");
+        ck(is(itemTip(h, (i32)-2), (u8*)"More items, and Customize Toolbar…"), "  More... says what it does");
         ck(tb.runCustomization() == (UXToolbarSheet*)0, "runCustomization opens AppKit's own palette, not the drawn sheet");
         ck(ux_ak_test_toolbar_palette(h, (i32)0, (i32)-1, (i32)-1, (i32)0, &gBuf[0], (i32)512) == (i32)1, "  the palette is up");
         Stdio.printf("  (palette default set: %s)\n", native(h, (i32)1));

@@ -393,6 +393,35 @@ class UXMenuKey
         b[t] = (u8)0;
         return b;
         }
+    // A shortcut as the platform spells it for people (a tooltip's "Bold (⌘B)"): where `apple`, the
+    // modifier glyphs in Apple's order (⌃ Control, ⌥ Option, ⇧ Shift, ⌘ Command) then the key; elsewhere
+    // "Ctrl+", "Alt+" and "Shift+" then the key, as labelledMods writes a menu's.  `mods` are UX_MOD_*.
+    static u8* shortcutText(u8 k, i32 mods, bool apple)
+        {
+        if (k == (u8)0)
+            {
+            return (u8*)0;
+            }
+        u8* name = UXMenuKey.keyName(k >= (u8)'a' && k <= (u8)'z' ? (u8)(k - (u8)32) : k); // a letter as on the key
+        u8* b = new u8[(u32)64];
+        i32 at = (i32)0;
+        if (apple)
+            {
+            if ((mods & (i32)UX_MOD_CTRL) != (i32)0) { at = UXMenuKey.append(b, at, (u8*)"⌃"); }
+            if ((mods & (i32)UX_MOD_ALT) != (i32)0) { at = UXMenuKey.append(b, at, (u8*)"⌥"); }
+            if ((mods & (i32)UX_MOD_SHIFT) != (i32)0) { at = UXMenuKey.append(b, at, (u8*)"⇧"); }
+            if ((mods & (i32)UX_MOD_CMD) != (i32)0) { at = UXMenuKey.append(b, at, (u8*)"⌘"); }
+            }
+        else
+            {
+            if ((mods & ((i32)UX_MOD_CTRL | (i32)UX_MOD_CMD)) != (i32)0) { at = UXMenuKey.append(b, at, (u8*)"Ctrl+"); }
+            if ((mods & (i32)UX_MOD_ALT) != (i32)0) { at = UXMenuKey.append(b, at, (u8*)"Alt+"); }
+            if ((mods & (i32)UX_MOD_SHIFT) != (i32)0) { at = UXMenuKey.append(b, at, (u8*)"Shift+"); }
+            }
+        at = UXMenuKey.append(b, at, name);
+        b[at] = (u8)0;
+        return b;
+        }
     // A key's name off Apple's platforms ("Backspace", "F5", "[", "U").
     static u8* keyName(u8 k)
         {

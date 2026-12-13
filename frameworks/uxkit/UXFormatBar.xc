@@ -94,6 +94,8 @@ class UXFormatButton : Object
     bool on;
     bool enabled;
     UXPopUpButton* popup; // a pop-up's control, or nil for a button
+    u8* tip;              // its tooltip: the name, with the shortcut where it has one (UXFormatBar.tipOf)
+    u16 tipFor;           // ...made for this command key (gUXCommandModifier), 0 = not yet
     }
 
 class UXFormatBar : UXView<UXDesignable>
@@ -416,6 +418,7 @@ class UXFormatBar : UXView<UXDesignable>
         UXPopUpButton* pu = new UXPopUpButton();
         self.fillPopup(pu, cmd);
         pu.setAccessibilityLabel(name);
+        pu.setToolTip(name); // its own control's tooltip
         pu.setAction(&self.popupChose);
         b.popup = pu;
         buttons.add(b);
@@ -510,9 +513,50 @@ class UXFormatBar : UXView<UXDesignable>
                 }
             }
         }
+    // ---- tooltips -------------------------------------------------------------------------------------
+    // The key the text view gives a command, with the command key (Command on Apple, Control elsewhere),
+    // or 0: Bold, Italic and Underline have one.
+    static u8 keyOf(i32 cmd)
+        {
+        if (cmd == (i32)UX_FMT_CMD_BOLD) { return (u8)'b'; }
+        if (cmd == (i32)UX_FMT_CMD_ITALIC) { return (u8)'i'; }
+        if (cmd == (i32)UX_FMT_CMD_UNDERLINE) { return (u8)'u'; }
+        return (u8)0;
+        }
+    // A button's tooltip: its name, and its shortcut as the platform writes it: "Bold (⌘B)" on Apple's
+    // platforms, "Bold (Ctrl+B)" elsewhere.
+    u8* tipOf(UXFormatButton* b)
+        {
+        if (b.tip == (u8*)0 || b.tipFor != gUXCommandModifier)
+            {
+            bool apple = gUXCommandModifier == (u16)UX_MOD_CMD;
+            u8* key = UXMenuKey.shortcutText(UXFormatBar.keyOf(b.command), apple ? (i32)UX_MOD_CMD : (i32)UX_MOD_CTRL, apple);
+            String* t = key != (u8*)0 ? String.withFormat("%s (%s)", b.name, key) : String.withCString(b.name);
+            UXStr.drop(b.tip);
+            b.tip = UXStr.keep(t.cString());
+            b.tipFor = gUXCommandModifier;
+            }
+        return b.tip;
+        }
+    // One region per button (a pop-up is a control with its own tooltip), at the button.
+    void toolTipRegions(Array* out)
+        {
+        super.toolTipRegions(out);
+        i32 h = (i32)self.bounds().h;
+        for (u32 i = (u32)0; i < buttons.count(); i = i + (u32)1)
+            {
+            UXFormatButton* b = (UXFormatButton*)buttons.get(i);
+            if (b.popup == (UXPopUpButton*)0 && b.w > (i32)0 && b.name != (u8*)0)
+                {
+                out.add(UXToolTipRegion.make(b.x, (i32)0, b.w, h, self.tipOf(b)));
+                }
+            }
+        }
+
     void attachTo(UXViewTree* t, UXRect frame)
         {
         super.attachTo(t, frame);
+        gUXToolTipsUsed = true; // its buttons say what they do
         if (!ownFonts && fonts != (Array<String>*)0 && gDriver != (UXViewDriver*)0)
             {
             // the standard list was made before the platform could add its own families

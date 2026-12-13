@@ -80,7 +80,17 @@ The bar is the class `UXFormatBar` in an rsc document or a JSON form. Its
 
 ## Topics
 
-[setTarget](#settarget) · [setDocument](#setdocument) · [setButtons](#setbuttons) · [setFontFamilies](#setfontfamilies--fontfamilies) · [preferredWidth](#preferredwidth) · [perform](#perform) · [chooseHeading](#chooseheading--choosefont--choosesize--choosecolor--choosehighlight) · [popupFor](#popupfor) · [isOn](#ison--isenabled) · [isEnabled](#ison--isenabled) · [refresh](#refresh) · [delegate](#delegate)
+[setTarget](#settarget) · [setDocument](#setdocument) · [tooltips](#tooltips) · [setButtons](#setbuttons) · [setFontFamilies](#setfontfamilies--fontfamilies) · [preferredWidth](#preferredwidth) · [perform](#perform) · [chooseHeading](#chooseheading--choosefont--choosesize--choosecolor--choosehighlight) · [popupFor](#popupfor) · [isOn](#ison--isenabled) · [isEnabled](#ison--isenabled) · [refresh](#refresh) · [delegate](#delegate)
+
+### Tooltips
+
+Every button has a tooltip: its name, with its shortcut where the text view
+gives it one, written as the platform writes shortcuts: "Bold (⌘B)",
+"Italic (⌘I)" and "Underline (⌘U)" on Apple's platforms, "Bold (Ctrl+B)" and
+so on elsewhere. Each pop-up (heading, font, size, colours) has its name as its
+own control's tooltip. Nothing to set: see
+[`UXView.setToolTip`](/compiler/api/uxkit/uxview/#settooltip--tooltip) for how
+each platform shows them.
 
 ### setTarget
 

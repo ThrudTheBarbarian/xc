@@ -54,6 +54,7 @@ void onTool(UXControl* sender) {
 **Overflow** · [overflow](#overflow)
 **Geometry** · [layout](#layout)
 **Inline** · [setInline](#setinline) · [setDrawsBand](#setdrawsband) · [inlineWidth](#inlinewidth)
+**Tooltips** · [setItemToolTip](#setitemtooltip) · [itemToolTip](#setitemtooltip)
 
 ### addItem
 
@@ -85,6 +86,35 @@ void setItemImage(i32 tag, UXImage* img)
 
 A picture of the app's own for the item with this tag, shown in place of its
 icon on every platform.
+
+### setItemToolTip
+
+```c
+void setItemToolTip(u8* ident, u8* text)
+u8* itemToolTip(u8* ident)
+```
+
+The tooltip of the item with this identifier, shown when the pointer rests on
+it. Null clears it. It is kept by identifier, so it follows the item through
+customisation, rearranging and an overflow, and works for an allowed item and
+for one added with `addItem` alike.
+
+An item without a tooltip of its own says:
+- its label, when the label is not shown: an inline bar's picture-only button,
+  or a native toolbar's item with a picture, which the platform may show alone;
+- for the More… item, "More items, and Customize Toolbar…", unless the app
+  gives `"more"` its own.
+
+A drawn bar (an inline bar, and the toolbar on Linux and the web) gives a
+region per visible item, through [`UXView.toolTipRegions`](/compiler/api/uxkit/uxview/#tooltipregions),
+laid out at the bar's width when the window collects them. A native toolbar
+puts each item's tooltip on the item itself: the `NSToolbarItem` on macOS, and
+the button's tool in the toolbar's own tooltip control on Windows.
+
+```c
+tb.allowItem((u8*)"table", (u8*)"Spreadsheet", (u8*)"table", (i32)1, (i16)0);
+tb.setItemToolTip((u8*)"table", (u8*)"Insert a spreadsheet");
+```
 
 ### addSpace
 

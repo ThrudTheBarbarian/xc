@@ -18,6 +18,8 @@
 #import "UXWindow.xc"
 #import "UXControl.xc"
 #import "UXScrollView.xc"
+#import "UXToolbar.xc"
+#import "UXFormatBar.xc"
 
 #if ARCH_wasm32
 extern i32 ux_test_tip_rects(i32 handle, u8* out, i32 cap);
@@ -103,6 +105,141 @@ String* nativeControlTip(UXWindow* win, UXButton* b)
     buf[0] = (u8)0;
     ux_ak_test_control_tip(win.handle, (i32)b.index, &buf[0], (i32)512);
     return String.withCString(&buf[0]);
+#endif
+    }
+
+// The words of the region over window point (x, y) in the window's list now, or "".
+u8* tipAt(UXWindow* win, i32 x, i32 y)
+    {
+    Array* rs = win.toolTipRegions();
+    u8* found = (u8*)"";
+    for (u32 i = (u32)0; i < rs.count(); i = i + (u32)1)
+        {
+        UXToolTipRegion* r = (UXToolTipRegion*)rs.get(i);
+        if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+            {
+            found = r.text;
+            }
+        }
+    return found;
+    }
+bool tipIs(UXWindow* win, i32 x, i32 y, u8* want)
+    {
+    u8* got = tipAt(win, x, y);
+    if (!UXStr.same(got, want))
+        {
+        Stdio.printf("    (at %d,%d: '%s', not '%s')\n", x, y, got, want);
+        }
+    return UXStr.same(got, want);
+    }
+// Bar items: an inline toolbar's items (their own tips, a picture-only item's label, More...'s words),
+// following an overflow and a rearrangement; the format bar's buttons with their shortcuts; a native
+// window toolbar's items where the backend makes one.
+void barChecks(UXApplication* app)
+    {
+    Stdio.printf("-- tooltips on bar items\n");
+    bool apple = gUXCommandModifier == (u16)UX_MOD_CMD;
+    ck(UXStr.same(UXMenuKey.shortcutText((u8)'b', (i32)UX_MOD_CMD, true), (u8*)"⌘B") &&
+       UXStr.same(UXMenuKey.shortcutText((u8)'z', (i32)(UX_MOD_CMD | UX_MOD_SHIFT), true), (u8*)"⇧⌘Z") &&
+       UXStr.same(UXMenuKey.shortcutText((u8)'b', (i32)UX_MOD_CTRL, false), (u8*)"Ctrl+B") &&
+       UXStr.same(UXMenuKey.shortcutText((u8)'z', (i32)(UX_MOD_CTRL | UX_MOD_SHIFT), false), (u8*)"Ctrl+Shift+Z"),
+       "a shortcut spelled for people: ⌘B, ⇧⌘Z on Apple's platforms; Ctrl+B, Ctrl+Shift+Z elsewhere");
+    UXView* content = new UXView();
+    UXWindow* win = new UXWindow();
+    win.open((u8*)"Bars", UXGeom.make((i16)60, (i16)60, (i16)640, (i16)200), content);
+    app.addWindow(win);
+    UXToolbar* tb = new UXToolbar();
+    tb.setInline(true);
+    tb.allowItem((u8*)"table", (u8*)"Spreadsheet", (u8*)"table", (i32)1, (i16)0);
+    tb.allowItem((u8*)"chart", (u8*)"Plot", (u8*)"chart", (i32)2, (i16)0);
+    tb.allowItem((u8*)"notes", (u8*)"Notes", (u8*)"", (i32)3, (i16)0);
+    tb.allowItem((u8*)"cube", (u8*)"Model", (u8*)"cube", (i32)4, (i16)0);
+    tb.setDefaultItems((u8*)"table,chart,notes,cube");
+    tb.setShowsMoreItem(true);
+    tb.setItemToolTip((u8*)"table", (u8*)"Insert a spreadsheet");
+    content.addSubview(tb, UXGeom.make((i16)10, (i16)10, (i16)400, (i16)26));
+    UXFormatBar* fb = new UXFormatBar();
+    content.addSubview(fb, UXGeom.make((i16)10, (i16)60, (i16)600, (i16)26));
+    win.tree.finalise();
+    win.displayAll();
+    tb.layout((i16)400);
+    UXToolbarItem* t0 = tb.itemAt((i32)0);
+    UXToolbarItem* t1 = tb.itemAt((i32)1);
+    UXToolbarItem* t2 = tb.itemAt((i32)2);
+    UXToolbarItem* tm = tb.itemAt(tb.count() - (i32)1);
+    i32 y = (i32)20;
+    ck(tipIs(win, (i32)10 + (i32)t0.x + (i32)t0.w / (i32)2, y, (u8*)"Insert a spreadsheet"), "an item's own tooltip, over it");
+    ck(tipIs(win, (i32)10 + (i32)t1.x + (i32)t1.w / (i32)2, y, (u8*)"Plot"), "a picture-only item with no tooltip says its label");
+    ck(tipIs(win, (i32)10 + (i32)t2.x + (i32)t2.w / (i32)2, y, (u8*)""), "an item showing its label says nothing more");
+    ck(tipIs(win, (i32)10 + (i32)tm.x + (i32)tm.w / (i32)2, y, (u8*)"More items, and Customize Toolbar…"), "More... says what it does");
+    String* nat = nativeRegions(win);
+    ck(nat.contains(String.withCString((u8*)"|Insert a spreadsheet")) && nat.contains(String.withCString((u8*)"|More items, and Customize Toolbar…")) &&
+       nat.contains(String.withCString((u8*)"|Bold (")), "the bars' regions reach the backend");
+    // a rearrangement: the tooltip goes with its item
+    tb.setItemIdentifiers((u8*)"cube,table");
+    win.display();
+    tb.layout((i16)400);
+    UXToolbarItem* m0 = tb.itemAt((i32)1);
+    ck(UXStr.same(m0.ident, (u8*)"table") && tipIs(win, (i32)10 + (i32)m0.x + (i32)m0.w / (i32)2, y, (u8*)"Insert a spreadsheet"),
+       "rearranged: the tooltip follows its item to its new place");
+    // an overflow: a bar too narrow for its last items has no regions for them
+    tb.setItemIdentifiers((u8*)"table,chart,notes,cube");
+    tb.setFrame(UXGeom.make((i16)10, (i16)10, (i16)70, (i16)26));
+    win.display();
+    tb.layout((i16)70);
+    bool cut = false;
+    bool clean = true;
+    for (i32 i = (i32)0; i < tb.count(); i = i + (i32)1)
+        {
+        UXToolbarItem* it = tb.itemAt(i);
+        if (!it.visible)
+            {
+            cut = true;
+            u8* t = tb.tipFor(it, false);
+            Array* rs = win.toolTipRegions();
+            for (u32 k = (u32)0; t != (u8*)0 && k < rs.count(); k = k + (u32)1)
+                {
+                if (UXStr.same(((UXToolTipRegion*)rs.get(k)).text, t))
+                    {
+                    clean = false;
+                    }
+                }
+            }
+        }
+    ck(cut && clean, "overflowed items have no regions");
+    // the format bar: names, with the shortcut where the text view gives one
+    UXFormatButton* bold = fb.buttonFor((i32)UX_FMT_CMD_BOLD);
+    UXFormatButton* strike = fb.buttonFor((i32)UX_FMT_CMD_STRIKE);
+    u8* boldWant = apple ? (u8*)"Bold (⌘B)" : (u8*)"Bold (Ctrl+B)";
+    ck(bold != (UXFormatButton*)0 && tipIs(win, (i32)10 + bold.x + bold.w / (i32)2, (i32)70, boldWant),
+       apple ? (u8*)"the format bar's Bold says Bold (⌘B)" : (u8*)"the format bar's Bold says Bold (Ctrl+B)");
+    ck(strike == (UXFormatButton*)0 || tipIs(win, (i32)10 + strike.x + strike.w / (i32)2, (i32)70, strike.name),
+       "a button without a shortcut says its name");
+    UXFormatButton* font = fb.buttonFor((i32)UX_FMT_CMD_FONT);
+    ck(font == (UXFormatButton*)0 || (font.popup != (UXPopUpButton*)0 && font.popup.toolTip() != (u8*)0),
+       "a pop-up has a tooltip of its own");
+    win.close();
+#if OS_windows
+    // a native window toolbar: each button's tooltip in the toolbar's own tooltip control
+    UXView* c2 = new UXView();
+    UXWindow* w2 = new UXWindow();
+    w2.open((u8*)"Native", UXGeom.make((i16)60, (i16)60, (i16)640, (i16)200), c2);
+    app.addWindow(w2);
+    UXToolbar* nt = new UXToolbar();
+    nt.allowItem((u8*)"new", (u8*)"New", (u8*)"new", (i32)1, (i16)60);
+    nt.allowItem((u8*)"reply", (u8*)"Reply", (u8*)"reply", (i32)2, (i16)60);
+    nt.setDefaultItems((u8*)"new,reply");
+    nt.setShowsMoreItem(true);
+    nt.setItemToolTip((u8*)"reply", (u8*)"Reply to the sender");
+    c2.addSubview(nt, UXGeom.make((i16)0, (i16)0, (i16)640, (i16)40));
+    w2.tree.finalise();
+    w2.displayAll();
+    String* rt = w32TestToolbarTip(w2.handle, (i32)nt.index, (i32)2);
+    String* mt = w32TestToolbarTip(w2.handle, (i32)nt.index, (i32)UXTB_MORE_TAG);
+    Stdio.printf("    (native toolbar tips: reply '%s', more '%s')\n", rt != (String*)0 ? rt.cString() : (u8*)"-", mt != (String*)0 ? mt.cString() : (u8*)"-");
+    ck(rt != (String*)0 && rt.equals(String.withCString((u8*)"Reply to the sender")), "a native toolbar button's own tooltip, in the toolbar's tooltip control");
+    ck(mt != (String*)0 && mt.equals(String.withCString((u8*)"More items, and Customize Toolbar…")), "  and More...'s");
+    w2.close();
 #endif
     }
 
@@ -196,6 +333,7 @@ void body(void)
 #endif
 
         win.close();
+        barChecks(app);
         Stdio.printf(gFails == (i32)0 ? "PASS: tooltips\n" : "FAIL: %d check(s)\n", gFails);
         }
 

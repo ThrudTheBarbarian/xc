@@ -193,6 +193,8 @@ i32 ux_ak_status_create();
 void ux_ak_status_image(i32 id, u32* px, i32 w, i32 h, i32 tmpl);
 void ux_ak_status_title(i32 id, u8* t);
 void ux_ak_status_tooltip(i32 id, u8* t);
+void ux_ak_toolbar_tip(i32 tag, u8* tip);
+i32 ux_ak_test_toolbar_item_tip(i32 handle, i32 tag, u8* buf, i32 cap);
 void ux_ak_tips_begin(i32 handle);
 void ux_ak_tip(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
 i32 ux_ak_test_tip_rects(i32 handle, u8* buf, i32 cap);
@@ -2936,6 +2938,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                             continue;
                             }
                         ux_ak_toolbar_add(handle, i, tv.nativeItemTag(j), tv.nativeItemLabel(j), tv.nativeItemType(j));
+                        ux_ak_toolbar_tip(tv.nativeItemTag(j), tv.nativeItemToolTip(j));
                         // its picture: the app's own, else the SF Symbol for its UXIcon name, else none
                         UXImage* pic = tv.nativeItemImage(j);
                         if (pic != (UXImage*)0)
