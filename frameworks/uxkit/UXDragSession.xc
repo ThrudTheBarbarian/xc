@@ -21,10 +21,17 @@
 // Where a drag's data comes from, asked only when it is needed: its types while the drag is over a
 // receiver (to decide whether to take it), the data of a type when it is dropped.  A table row being
 // dragged is one (UXTableView: rowDragTypes / rowDragData).
+// How far (in points) a press must move before it is a drag, not a click: the same on every backend.
+#define UX_DRAG_THRESHOLD 3
+
+// What a drag offers: its types now, the data of a type when it is dropped (as a string: an id, a
+// path, the text itself), and, if it wants to know, how the drag ended (the operation the drop took,
+// UX_DRAG_NONE when it was let go where nothing took it).
 protocol UXDragSource
     {
     Array<String>* dragTypes(void);
     u8* dragData(u8* type);
+    optional void dragEnded(i32 op);
     }
 
 // Anything that can receive a drop.  dragEntered returns the operation it WOULD perform (the session

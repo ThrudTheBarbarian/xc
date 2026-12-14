@@ -149,6 +149,7 @@ class Del : Object<UXApplicationDelegate>
         gApp = a;
         gComposeFindMark = &akFindMark;
         gDropTakesFiles = &akTakesFiles;
+        gDropStepEndsUnheld = true; // AppKit's step ends at once with no button held
         gFails = gFails + composeChecks(a, &akFramed, true);
         Stdio.printf("-- compose: a live resize\n");
         UXView* content = new UXView();

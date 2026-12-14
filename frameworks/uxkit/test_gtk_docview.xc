@@ -403,6 +403,7 @@ void main(void)
     settle();
     ck(dv.doc().count() == (u32)1 && dv.doc().blockAt((u32)0).text.text().equals(String.withCString((u8*)"X")), "Select All, then typing: the whole document replaced by what is typed");
     gComposeFindMark = &ux_gtk_test_textview_mark_at;
+    gDropStepEndsUnheld = true; // GTK's step ends at once with no button held
     gFails = gFails + composeChecks(app, &ux_gtk_test_textview_framed, true);
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (GTK)\n" : "FAIL: %d check(s)\n", gFails);
     }

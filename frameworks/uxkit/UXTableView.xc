@@ -714,33 +714,12 @@ bool gUXCellRowEmphasized;
             {
             return;
             }
-        i32 win = owner.winHandle;
-        i32 x = x0;
-        i32 y = y0;
-        bool moved = false;
-        while (gDriver.trackDragStep(&x, &y) != (i32)0)
-            {
-            i32 dx = x - x0;
-            i32 dy = y - y0;
-            if (!moved && dx * dx + dy * dy > (i32)9)
-                {
-                moved = true;
-                self.noteRowDragBegan(row);
-                if (self.reportsDragStart())
-                    {
-                    gApp.deliverItemHover(text, win, x0, y0);
-                    }
-                }
-            if (moved)
-                {
-                gApp.deliverItemHover(text, win, x, y);
-                }
-            }
-        if (moved)
-            {
-            gApp.deliverItemHover(text, win, (i32)-1, (i32)-1);
-            gApp.deliverItemDrop(text, win, x, y);
-            }
+        UXTableRowDrag* d = new UXTableRowDrag();
+        d.table = self;
+        d.row = row;
+        i32 op = (i32)UX_DRAG_NONE;
+        UXApplication.followItemDrag((UXDragSource*)d, (i32)UX_DRAG_COPY | (i32)UX_DRAG_MOVE, text, owner.winHandle,
+                                     x0, y0, true, self.reportsDragStart(), &op);
         }
     i32 nativeAllowsMultiple(void)
         {

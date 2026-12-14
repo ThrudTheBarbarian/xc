@@ -647,6 +647,7 @@ void main(void)
        "a part's view says it changed: docPartDidChange, then docDidChange");
     ck(!UXDocView.partDidChange(new UXView()), "...and a view in no document is told no");
     gDropTakesFiles = &w32TakesFiles;
+    gDropStepEndsUnheld = true; // Win32's step ends at once with no button held
     gFails = gFails + composeChecks(app, &w32Framed, true);
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (Win32)\n" : "FAIL: %d check(s)\n", gFails);
     }

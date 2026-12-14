@@ -28,6 +28,9 @@ bool dropSame(u8* a, u8* b)
 // A backend's own check that an embedded text block leaves dropped files to its document (AppKit:
 // the text view no longer registers for files); 0 where there is none.
 callback gDropTakesFiles i32(i32 handle, i32 node);
+// Whether this backend's drag step ends at once when no button is held (AppKit, Win32, GTK), so a drag
+// out of a view can be followed for a press the test makes up; false where it waits for the pointer.
+bool gDropStepEndsUnheld;
 
 class DropScraps : Object<UXTableDataSource>
     {
@@ -85,6 +88,48 @@ class DropDocApp : Object<UXDocViewDelegate>
         u8* f = pb.stringForType((u8*)UX_DRAG_TYPE_FILE_URL);
         file = f != (u8*)0 ? String.withCString(f) : (String*)0;
         return true;
+        }
+    }
+
+// What a view of the app's own drags out (UXView.beginDrag): a scrap's id as a type of the app's own,
+// and, if it has one, its name as text.  It counts what it is asked for, so a test sees the data of
+// the app's type fetched only on the drop, and how the drag ended.
+class DropPictureSource : Object<UXDragSource>
+    {
+    bool withText;
+    i32 scrapAsks;
+    i32 ended;
+    i32 endedOp;
+    Array<String>* dragTypes(void)
+        {
+        Array<String>* a = new Array();
+        a.add(String.withCString((u8*)"net.example.scrap"));
+        if (withText)
+            {
+            a.add(String.withCString((u8*)UX_DRAG_TYPE_TEXT));
+            }
+        return a;
+        }
+    u8* dragData(u8* type)
+        {
+        if (dropSame(type, (u8*)"net.example.scrap"))
+            {
+            scrapAsks = scrapAsks + (i32)1;
+            return (u8*)"scrap-7";
+            }
+        return withText && dropSame(type, (u8*)UX_DRAG_TYPE_TEXT) ? (u8*)"Quarter chart" : (u8*)0;
+        }
+    void dragEnded(i32 op)
+        {
+        ended = ended + (i32)1;
+        endedOp = op;
+        }
+    }
+// A view that draws its items itself (a picture per scrap), not a table.
+class DropPictureList : UXView
+    {
+    void drawRect(UXRect r)
+        {
         }
     }
 
@@ -185,6 +230,54 @@ i32 dropChecks(UXApplication* app)
     dropCk(da.drops == (i32)2 && da.file != (String*)0 && dropSame(da.file.cString(), (u8*)"file:///tmp/quarter%20figures.png"),
            "dropped: the document's app gets its file:// URL");
     dropCk(da.block == eb && da.caret == ec && !dv.dropShown, "...at the same place, the line gone");
+
+    // a drag out of a view of the app's own (a picture list, not a table), dropped on the document.  The
+    // drag starts at the point over the paragraph, as from mouseDragged once the press has moved; with
+    // no real press held, the release is at once, there.
+    DropPictureList* pics = new DropPictureList();
+    content.addSubview(pics, UXGeom.make((i16)20, (i16)306, (i16)360, (i16)44));
+    win.tree.finalise();
+    dropCk(UXView.dragThresholdPassed((i32)10, (i32)10, (i32)12, (i32)12) == false
+           && UXView.dragThresholdPassed((i32)10, (i32)10, (i32)14, (i32)10), "a move of 2,2 is still a click; 4 is a drag");
+    if (gDriver.dragTrackingIsModal() && gDropStepEndsUnheld)
+        {
+        DropPictureSource* src = new DropPictureSource();
+        src.withText = true;
+        i32 d0 = da.drops;
+        gUXPressLive = true; // as during a real press (the step ends at once: no button is held)
+        bool ran = pics.beginDrag((UXDragSource*)src, (i32)UX_DRAG_COPY, (UXImage*)0, wx, wy);
+        dropCk(ran && da.drops == d0 + (i32)1, "a view's own drag dropped on the document: the document's app took it");
+        dropCk(da.scrap != (String*)0 && dropSame(da.scrap.cString(), (u8*)"scrap-7"), "...with the view's own type (its id)");
+        dropCk(da.text != (String*)0 && dropSame(da.text.cString(), (u8*)"Quarter chart"), "...and its text");
+        dropCk(da.block == eb && da.caret == ec, "...at the block and byte under the pointer");
+        dropCk(src.scrapAsks == (i32)1, "...its own type's data asked for once, for the drop");
+        dropCk(src.ended == (i32)1 && src.endedOp == (i32)UX_DRAG_COPY, "...and the source told the drag ended in a copy");
+        DropPictureSource* bare = new DropPictureSource();
+        bare.withText = false;
+        gUXPressLive = true;
+        ran = pics.beginDrag((UXDragSource*)bare, (i32)UX_DRAG_COPY, (UXImage*)0, wx, wy);
+        dropCk(ran && da.drops == d0 + (i32)2 && da.scrap != (String*)0 && da.text == (String*)0,
+               "a drag that offers no text: its own type arrives, and no text is made up");
+        DropPictureSource* away = new DropPictureSource();
+        away.withText = true;
+        gUXPressLive = true;
+        ran = pics.beginDrag((UXDragSource*)away, (i32)UX_DRAG_COPY, (UXImage*)0, (i32)5, (i32)5);
+        dropCk(ran && da.drops == d0 + (i32)2 && away.ended == (i32)1 && away.endedOp == (i32)UX_DRAG_NONE && away.scrapAsks == (i32)0,
+               "let go where no view takes it: nothing dropped, ended with no operation, its data never fetched");
+        dropCk(!pics.beginDrag((UXDragSource*)src, (i32)UX_DRAG_COPY, (UXImage*)0, wx, wy),
+               "beginDrag with no press held: no drag");
+        UXEvent* made = new UXEvent();
+        made.x = (i16)wx;
+        made.y = (i16)wy;
+        dropCk(!pics.dragFromPress((UXDragSource*)src, (i32)UX_DRAG_COPY, (UXImage*)0, made),
+               "dragFromPress with a press the app made up: no drag (there is no release to follow)");
+        }
+    else
+        {
+        Stdio.printf("    (a view's drag is followed from a real press here: not with a press the test makes up)\n");
+        dropCk(!pics.beginDrag((UXDragSource*)new DropPictureSource(), (i32)UX_DRAG_COPY, (UXImage*)0, wx, wy),
+               "beginDrag with no press held: no drag (nothing to follow)");
+        }
 
     // the app inserts at the drop point
     dv.moveCaretTo(da.block, da.caret);

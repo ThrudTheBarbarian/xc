@@ -85,6 +85,11 @@ bool gNeedsDisplay;
 // the view and the press, as pointers.  0 until an application exists.
 typedef void uxTrackMouse_t(pointer view, pointer press);
 uxTrackMouse_t* gUXTrackMouse;
+// UXView.beginDrag's work, installed by UXApplication: the view, the drag's source, the operations it
+// allows, the point it starts from (window content), and whether to wait for the press to move past
+// UX_DRAG_THRESHOLD first.  Answers whether a drag ran.  0 until an application exists.
+typedef i32 uxBeginDrag_t(pointer view, pointer source, i32 ops, pointer image, i32 x, i32 y, i32 wait);
+uxBeginDrag_t* gUXBeginDrag;
 
 // A tooltip region: words shown when the pointer rests over a rectangle.  A view gives its own in its
 // own coordinates (toolTipRegions); the window turns them into window coordinates, clipped to what
@@ -906,6 +911,43 @@ class UXView : UXResponder
             {
             gUXTrackMouse((pointer)self, (pointer)press);
             }
+        }
+
+    // ---- dragging out of a view ----------------------------------------------
+    // Whether a press that went down at (x0, y0) and is now at (x, y) has moved far enough to be a drag
+    // rather than a click (UX_DRAG_THRESHOLD), for a view that follows the press itself.
+    static bool dragThresholdPassed(i32 x0, i32 y0, i32 x, i32 y)
+        {
+        i32 dx = x - x0;
+        i32 dy = y - y0;
+        return dx * dx + dy * dy > (i32)(UX_DRAG_THRESHOLD * UX_DRAG_THRESHOLD);
+        }
+    // Start a drag out of this view, from mouseDragged once the press has moved past the threshold: what
+    // it offers comes from src (its types now, each type's data only when it is dropped), allowedOps
+    // says what the drop may do (UX_DRAG_COPY | UX_DRAG_MOVE ...), image is what follows the pointer
+    // where the platform shows one (0: none), and (x, y) is the point in the window's content.  The
+    // drag is followed to its release, as a table's row is: each step goes to the view under the pointer
+    // in the app's windows (UXView.dropUpdated, a document's caret line) and the release to the one that
+    // takes it (dropPerform), then src.dragEnded.  Custom types reach the app's own views; another app
+    // gets the drag's text (UX_DRAG_TYPE_TEXT), where the platform passes one.  Answers whether a drag ran
+    // (not on a backend that follows presses as events, or for a press the app made up).
+    bool beginDrag(UXDragSource* src, i32 allowedOps, UXImage* image, i32 x, i32 y)
+        {
+        if (gUXBeginDrag == (uxBeginDrag_t*)0 || src == (UXDragSource*)0)
+            {
+            return false;
+            }
+        return gUXBeginDrag((pointer)self, (pointer)src, allowedOps, (pointer)image, x, y, (i32)0) != (i32)0;
+        }
+    // The same from mouseDown: waits for the press to move past the threshold first, and answers false
+    // (a click) if it is let go before that.
+    bool dragFromPress(UXDragSource* src, i32 allowedOps, UXImage* image, UXEvent* press)
+        {
+        if (gUXBeginDrag == (uxBeginDrag_t*)0 || src == (UXDragSource*)0 || press == (UXEvent*)0)
+            {
+            return false;
+            }
+        return gUXBeginDrag((pointer)self, (pointer)src, allowedOps, (pointer)image, (i32)press.x, (i32)press.y, (i32)1) != (i32)0;
         }
 
     // ---- hit-testing ---------------------------------------------------------

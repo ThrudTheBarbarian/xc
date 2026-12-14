@@ -119,8 +119,14 @@ protocol UXDragSource
     {
     Array<String>* dragTypes(void);
     u8* dragData(u8* type);
+    optional void dragEnded(i32 op);
     }
 ```
+
+`dragEnded` is told how a drag the source started ended: the operation the
+drop took, or `UX_DRAG_NONE` when it was let go where nothing took it. Any view
+can start such a drag with
+[`UXView.beginDrag`](/compiler/api/uxkit/uxview/#begindrag--dragfrompress).
 
 ### offer / offers / types
 

@@ -69,6 +69,7 @@ so a synthetic test click and a native tap land in the same place.
 **Drawing** · [drawRect](#drawrect) · [setNeedsDisplay](#setneedsdisplay) · [setNeedsDisplayInRect](#setneedsdisplayinrect) · [renderAt](#renderat)
 **Surfaces** · [setOwnSurface](#setownsurface) · [paintsInOwnSurface](#setownsurface)
 **Focus** · [keyboardMovedWithin](#keyboardmovedwithin)
+**Dragging out** · [beginDrag](#begindrag--dragfrompress) · [dragFromPress](#begindrag--dragfrompress) · [dragThresholdPassed](#dragthresholdpassed)
 **Drops** · [dropUpdated](#dropupdated--dropexited--dropperform) · [dropExited](#dropupdated--dropexited--dropperform) · [dropPerform](#dropupdated--dropexited--dropperform)
 **Tooltips** · [setToolTip](#settooltip--tooltip) · [toolTip](#settooltip--tooltip) · [toolTipRegions](#tooltipregions) · [toolTipsChanged](#tooltipschanged)
 
@@ -266,6 +267,56 @@ drag is let go over the view: `s.pasteboardForDrop()` holds the data of every
 type the drag offers. It returns whether the view took the drop. The default
 takes nothing. [`UXDocView`](/compiler/api/uxkit/uxdocview/#drops) is one such
 view.
+
+### beginDrag / dragFromPress
+
+```c
+bool beginDrag(UXDragSource* src, i32 allowedOps, UXImage* image, i32 x, i32 y)
+bool dragFromPress(UXDragSource* src, i32 allowedOps, UXImage* image, UXEvent* press)
+```
+
+Any view can drag something out, not only a table's rows: a list that draws a
+picture per item, say. `src` says what the drag offers: its types now, each
+type's data only when it is dropped, and, if it wants to know, how the drag
+ended (see [`UXDragSource`](/compiler/api/uxkit/uxdragsession/#withsource)).
+`allowedOps` says what the drop may do (`UX_DRAG_COPY`, `UX_DRAG_MOVE`), and
+`(x, y)` is the point in the window's content. `image` is what follows the
+pointer where the platform shows one; it may be null.
+
+Call `beginDrag` from `mouseDragged` once the press has moved past the
+threshold ([`dragThresholdPassed`](#dragthresholdpassed)), or `dragFromPress`
+from `mouseDown`, which waits for that itself and returns false for a click.
+The drag is followed to its release as a table's row is: each step goes to the
+view under the pointer (a document shows a caret line), and the release to the
+view that takes it, through [`dropPerform`](#dropupdated--dropexited--dropperform),
+or else the application's item-drop handler. Then `src.dragEnded` is told the
+operation the drop took (`UX_DRAG_NONE` when nothing took it).
+
+```c
+void mouseDown(UXEvent* e)
+    {
+    i32 i = self.itemAt(e.x, e.y);
+    if (i >= 0 && self.dragFromPress(new ScrapDrag(i), UX_DRAG_COPY, (UXImage*)0, e))
+        {
+        return; // dragged out
+        }
+    self.select(i); // a click
+    }
+```
+
+A drag offers its types to the app's own views on every backend; another app
+gets its text (`UX_DRAG_TYPE_TEXT`), where one is offered. Both calls follow a
+real press only, so they return false for a press the app made up and on a
+backend whose views get drags as events (iOS, Android).
+
+### dragThresholdPassed
+
+```c
+static bool dragThresholdPassed(i32 x0, i32 y0, i32 x, i32 y)
+```
+
+Whether a press that went down at `(x0, y0)` and is now at `(x, y)` has moved
+far enough to be a drag rather than a click (`UX_DRAG_THRESHOLD`, 3 points).
 
 ### setToolTip / toolTip
 

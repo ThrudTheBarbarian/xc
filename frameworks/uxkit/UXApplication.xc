@@ -165,6 +165,7 @@ class UXApplication : UXResponder
         gUXEditStateFn = &self.editStateChanged;
         quitsWithLastWindow = true;
         gUXTrackMouse = &uxTrackMouse;
+        gUXBeginDrag = &uxBeginDrag;
 #ifdef UX_PLATFORM_DEFAULT
         // A program built with UXPlatform (or UXKit) gets the driver for its target here, so its
         // main never names one; a program that has chosen a driver already keeps it.
@@ -303,8 +304,9 @@ class UXApplication : UXResponder
             }
         self.displayIfNeeded(); // it came from outside the run loop: draw what it changed now
         }
-    // The row was dropped: to the view under the point if it takes it, else the app's handler.
-    void deliverItemDrop(u8* item, i32 window, i32 x, i32 y)
+    // The row was dropped: to the view under the point if it takes it, else the app's handler.  Answers
+    // whether a view took it.
+    bool deliverItemDrop(u8* item, i32 window, i32 x, i32 y)
         {
         UXWindow* w = self.windowWithHandle(window);
         UXDragSession* s = UXApplication.rowSession(item);
@@ -317,6 +319,65 @@ class UXApplication : UXResponder
             h(item, window, x, y);
             }
         self.displayIfNeeded(); // it came from outside the run loop: draw what it changed now
+        return took;
+        }
+    // A drag out of one of the app's views (a table's row, or any view: UXView.beginDrag) starts: what it
+    // offers comes from src, with the operations it allows; item is its text, and the key the hover and
+    // drop handlers are given.  The session is made now, so a drag that offers no text has none added.
+    static void beginItemDrag(UXDragSource* src, i32 ops, u8* item)
+        {
+        uxBeginRowDrag(src);
+        gUXDragSession = UXDragSession.withSource(src, ops);
+        gUXDragItem = item != (u8*)0 ? String.withCString(item) : (String*)0;
+        }
+    // Follow a drag the toolkit tracks itself (the backends whose views follow a press modally, and the
+    // tables the toolkit draws) from (x0, y0) in window win to its release: each step to the view under
+    // the pointer, the release as a drop.  With wait, it starts only once the press has moved past
+    // UX_DRAG_THRESHOLD (a press let go before that is a click: false).  With reportStart, the hover is
+    // first told where it began (an outline's line starts at the row).  Answers whether it ran; *op is
+    // the operation the drop took (UX_DRAG_NONE when nothing took it).
+    static bool followItemDrag(UXDragSource* src, i32 ops, u8* item, i32 win, i32 x0, i32 y0, bool wait,
+                               bool reportStart, i32* op)
+        {
+        *op = (i32)UX_DRAG_NONE;
+        if (gApp == (UXApplication*)0 || gDriver == (UXViewDriver*)0 || !gDriver.dragTrackingIsModal())
+            {
+            return false;
+            }
+        i32 x = x0;
+        i32 y = y0;
+        bool moved = !wait;
+        if (moved)
+            {
+            UXApplication.beginItemDrag(src, ops, item);
+            }
+        while (gDriver.trackDragStep(&x, &y) != (i32)0)
+            {
+            if (!moved && UXView.dragThresholdPassed(x0, y0, x, y))
+                {
+                moved = true;
+                UXApplication.beginItemDrag(src, ops, item);
+                if (reportStart)
+                    {
+                    gApp.deliverItemHover(item, win, x0, y0);
+                    }
+                }
+            if (moved)
+                {
+                gApp.deliverItemHover(item, win, x, y);
+                }
+            }
+        if (!moved)
+            {
+            return false;
+            }
+        gApp.deliverItemHover(item, win, (i32)-1, (i32)-1);
+        UXDragSession* s = gUXDragSession;
+        if (gApp.deliverItemDrop(item, win, x, y))
+            {
+            *op = s != (UXDragSession*)0 && s.operation != (i32)UX_DRAG_NONE ? s.operation : (i32)UX_DRAG_COPY;
+            }
+        return true;
         }
 
     void setMenuBar(UXMenuBar* mb)
@@ -949,6 +1010,56 @@ class UXApplication : UXResponder
 // the release with trackDragStep, handing the view each move and then the release.  Elsewhere the
 // moves and the release reach the view as events, so there is nothing to do.
 #define UX_HOLD_SLOP 4 // how far a long press may wander, in pixels
+// While trackMouse follows a real press (gUXPressLive was set by the window, then taken), so a view's
+// mouseDragged may start a drag of it (UXView.beginDrag); and set when such a drag has followed the
+// press to its release, so trackMouse stops there instead of waiting for one more.
+bool gUXPressFollowed;
+bool gUXPressEnded;
+
+// UXView.beginDrag / dragFromPress: the drag a view starts, followed as a table's row is.  Its text
+// (UX_DRAG_TYPE_TEXT, if it offers one) is the key the app's hover and drop handlers are given.
+i32 uxBeginDrag(pointer vp, pointer sp, i32 ops, pointer image, i32 x, i32 y, i32 wait)
+    {
+    UXView* v = (UXView*)(Object*)vp;
+    UXDragSource* src = (UXDragSource*)(Object*)sp;
+    if (v == (UXView*)0 || src == (UXDragSource*)0 || v.owner == (UXViewTree*)0)
+        {
+        return (i32)0;
+        }
+    // only a real press, held now: one the app made up has no release to follow (and on a backend whose
+    // step waits for the pointer, following it would wait for ever)
+    if (!(gUXPressLive || (wait == (i32)0 && gUXPressFollowed)))
+        {
+        return (i32)0;
+        }
+    gUXPressLive = false; // the drag follows this press to its release: trackMouse has nothing left
+    u8* item = (u8*)0;
+    Array<String>* types = src.dragTypes();
+    for (u32 i = (u32)0; types != (Array<String>*)0 && i < types.count(); i = i + (u32)1)
+        {
+        if (UXPasteboard.streq(types.get(i).cString(), (u8*)UX_DRAG_TYPE_TEXT))
+            {
+            item = src.dragData((u8*)UX_DRAG_TYPE_TEXT);
+            }
+        }
+    if (item == (u8*)0)
+        {
+        item = (u8*)"";
+        }
+    i32 op = (i32)UX_DRAG_NONE;
+    bool ran = UXApplication.followItemDrag(src, ops, item, v.owner.winHandle, x, y, wait != (i32)0, false, &op);
+    gUXPressEnded = gUXPressFollowed; // the release is taken: a trackMouse round it stops
+    if (ran)
+        {
+        callback f void(i32 op) = &src.dragEnded;
+        if (f)
+            {
+            f(op);
+            }
+        }
+    return ran ? (i32)1 : (i32)0;
+    }
+
 void uxTrackMouse(pointer vp, pointer ep)
     {
     UXView* v = (UXView*)(Object*)vp;
@@ -973,6 +1084,8 @@ void uxTrackMouse(pointer vp, pointer ep)
     i32 heldAt = hold > (i32)0 ? gDriver.nowMs() + hold : (i32)0;
     i32 px = x;
     i32 py = y;
+    gUXPressFollowed = true;
+    gUXPressEnded = false;
     for (;;)
         {
         i32 r = (i32)0;
@@ -1018,7 +1131,13 @@ void uxTrackMouse(pointer vp, pointer ep)
             {
             gApp.displayIfNeeded();
             }
+        if (gUXPressEnded)
+            {
+            break; // the view dragged something out (beginDrag): that followed the press to its release
+            }
         }
+    gUXPressFollowed = false;
+    gUXPressEnded = false;
     e.kind = (u8)UXEventMouseUp; // where the pointer last was: not every platform reports the release's point
     e.x = (i16)x;
     e.y = (i16)y;
