@@ -9,7 +9,7 @@
 # step `b = b + 1` and `b = b + (u32)1`, which must not change the decision
 # (L8, L9 serial; L10, L11 blocks). -Wpar-auto must say so, and the build
 # must give the serial build's answer on every one of RUNS runs under
-# XC_PAR=threads.
+# XC_PAR=cpu.
 #
 #   XC=bin/osx/xcc-xc bash tests/par/auto-ptr-dep.sh
 set -u
@@ -39,9 +39,9 @@ for t in 1 2 3 4 5 6 7 8 9 10 11; do
 done
 bad=0
 for r in $(seq 1 "$RUNS"); do
-    got=$(XC_PAR=threads "$W/auto" 2>/dev/null)
+    got=$(XC_PAR=cpu "$W/auto" 2>/dev/null)
     [ "$got" = "$want" ] || bad=$((bad + 1))
 done
-[ $bad = 0 ] || { echo "FAIL auto-ptr-dep: $bad of $RUNS runs under XC_PAR=threads gave a wrong answer"; fail=1; }
+[ $bad = 0 ] || { echo "FAIL auto-ptr-dep: $bad of $RUNS runs under XC_PAR=cpu gave a wrong answer"; fail=1; }
 [ $fail = 0 ] && echo "--- auto-ptr-dep: pass ($RUNS runs, L1-L5 and L7-L9 serial, L6, L10 and L11 blocks) ---" || echo "--- auto-ptr-dep: FAIL ---"
 exit $fail
