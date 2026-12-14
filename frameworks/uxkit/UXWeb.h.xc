@@ -83,6 +83,7 @@ extern i32 ux_tv_set_editable(i32 win, i32 node, i32 on);
 extern i32 ux_tv_set_embedded(i32 win, i32 node, i32 on);
 extern i32 ux_tv_set_spelling(i32 win, i32 node, i32 flags);
 extern i32 ux_tv_spelling(i32 win, i32 node);
+extern i32 ux_spell_policy(i32 open);
 extern i32 ux_tv_test_framed(i32 win, i32 node); // the rigs': 1 with a border or a scroller, 0 with neither
 extern i32 ux_tv_set_placeholder(i32 win, i32 node, u8* text);
 // Whether the editor reports its caret's edges (UX_TV_EDGE_*, event 30) and leaves an edge key to the

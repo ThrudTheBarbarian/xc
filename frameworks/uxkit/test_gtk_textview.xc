@@ -288,10 +288,11 @@ void main(void)
     GtkProbe* probe = new GtkProbe();
     probe.handle = win.handle;
     gFails = gFails + FormatChecks.run(content, tv, probe, (i32)270);
-    // spelling: a plain GTK 4 text view has no checker; the setting is kept, the platform says none
+    // spelling: a plain GTK 4 text view has no checker (none known to stay on the device, so nothing
+    // is asked of it by default); the setting is kept, the platform says none
     Stdio.printf("-- spelling\n");
-    ck(tv.isSpellChecking() && tv.spellingFlags() == (i32)UX_SPELL_TYPING && tv.nativeSpelling() == (i32)-1,
-       "spelling: asked for and kept; GTK 4's text view has no checker, so none is reported");
+    ck(tv.isSpellChecking() && tv.spellingFlags() == (i32)0 && tv.nativeSpelling() == (i32)-1,
+       "spelling: asked for and kept; GTK 4's text view has no checker, so nothing is asked and none reported");
     ck(tv.checkSpellingNow() == (i32)-1 && !tv.showSpellingPanel(), "spelling: no check on request and no panel");
 
     if (gFails == (i32)0)

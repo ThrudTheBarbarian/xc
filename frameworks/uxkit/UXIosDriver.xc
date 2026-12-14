@@ -1788,6 +1788,11 @@ class UXIosDriver : Object<UXViewDriver>
         {
         return ux_ios_textview_spelling(handle, node);
         }
+    // UIKit checks spelling on the device.
+    i32 spellCheckerIsLocal(void)
+        {
+        return (i32)1;
+        }
     void textViewSetPlaceholder(i32 handle, i32 node, u8* text)
         {
         ux_ios_textview_set_placeholder(handle, node, text);

@@ -397,14 +397,19 @@ The marks are only shown: they're never in the text's runs, its undo history
 or [`htmlText`](#htmltext--sethtmltext), and the checker changes no word by
 itself.
 
-| Platform | Spelling | Grammar |
-|---|---|---|
-| macOS | NSTextView's continuous spell checking | yes |
-| Windows 8 and later | RichEdit's own checker | no |
-| Web | the editor's `spellcheck` | no |
-| iOS | UITextView's spell checking | no |
-| Android | the EditText's spell checker | no |
-| Linux (GTK 4) | none: a GtkTextView has no checker | no |
+By default, spell checking runs only where the platform's checker is known to
+stay on the device. On the web and on Android it's off unless the app accepts
+the platform's checker with
+[`UXSpelling.setOnDeviceOnly(false)`](/compiler/api/uxkit/uxspelling/#setondeviceonly--isondeviceonly).
+
+| Platform | Spelling | Grammar | On the device |
+|---|---|---|---|
+| macOS | NSTextView's continuous spell checking | yes | yes |
+| Windows 8 and later | RichEdit's own checker | no | yes |
+| Web | the editor's `spellcheck` | no | not guaranteed: off by default |
+| iOS | UITextView's spell checking | no | yes |
+| Android | the EditText's spell checker | no | not guaranteed: off by default |
+| Linux (GTK 4) | none: a GtkTextView has no checker | no | — |
 
 ### checkSpellingNow
 

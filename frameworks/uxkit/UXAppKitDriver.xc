@@ -2219,6 +2219,11 @@ class UXAppKitDriver : Object<UXViewDriver>
         {
         return ux_ak_textview_spelling(handle, node);
         }
+    // NSSpellChecker checks on the device.
+    i32 spellCheckerIsLocal(void)
+        {
+        return (i32)1;
+        }
     i32 textViewSpellCommand(i32 handle, i32 node, i32 cmd)
         {
         return ux_ak_textview_spell_command(handle, node, cmd);

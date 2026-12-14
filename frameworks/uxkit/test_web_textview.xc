@@ -12,6 +12,7 @@
 #import "UXWindow.xc"
 #import "UXView.xc"
 #import "UXTextView.xc"
+#import "UXSpelling.xc"
 #import "UXGeometry.xc"
 #import "format_checks.xc"
 
@@ -99,10 +100,18 @@ class Steps : Object<UXTextViewDelegate>
             step = (i32)6;
             // the full set: headings, fonts, sizes, colours, highlights, alignment, indents
             gFails = gFails + FormatChecks.run(gWebWin.contentView, tv, new WebProbe(), (i32)200);
-            // spelling: the editor's own spellcheck, on by default, off read-only, never in the HTML
+            // spelling: the browser's checker may be a cloud service, so by default (on the device only)
+            // the editor's spellcheck is written false, even when asked; once the app accepts the
+            // browser's checker it is on, off read-only, and never in the HTML
             Stdio.printf("-- spelling\n");
             String* sh0 = tv.htmlText();
-            ck(tv.nativeSpelling() == (i32)UX_SPELL_TYPING, "spelling: the editor's spellcheck is on by default");
+            ck(UXSpelling.isOnDeviceOnly() && tv.isSpellChecking() && tv.nativeSpelling() == (i32)0,
+               "spelling: on the device only by default, so a fresh editor's spellcheck reads false");
+            tv.setSpellChecking(true);
+            ck(tv.nativeSpelling() == (i32)0, "spelling: ...still false when setSpellChecking(true) is asked");
+            UXSpelling.setOnDeviceOnly(false);
+            tv.setSpellChecking(true);
+            ck(tv.nativeSpelling() == (i32)UX_SPELL_TYPING, "spelling: the browser's checker accepted (setOnDeviceOnly(false)): spellcheck true");
             tv.setEditable(false);
             ck(tv.nativeSpelling() == (i32)0, "spelling: read-only, off");
             tv.setEditable(true);

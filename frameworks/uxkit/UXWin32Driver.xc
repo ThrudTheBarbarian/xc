@@ -8975,6 +8975,11 @@ class UXWin32Driver : Object<UXViewDriver>
         W32TextView* r = W32TextView.at(handle, node);
         return r != (W32TextView*)0 ? r.spelling() : (i32)-1;
         }
+    // Windows checks spelling with its own dictionaries, on the device.
+    i32 spellCheckerIsLocal(void)
+        {
+        return (i32)1;
+        }
     void textViewSetSensitive(i32 handle, i32 node, i32 on)
         {
         W32TextView* r = W32TextView.at(handle, node);

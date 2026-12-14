@@ -31,9 +31,50 @@ can find one. Check Document Now marks every misspelling. The two toggles turn
 [`setSpellChecking`](/compiler/api/uxkit/uxtextview/#setspellchecking--setgrammarchecking)
 and `setGrammarChecking` on and off for the view in use, and show its setting.
 
+## On the device only
+
+Spell checking reads the text being written, so where that text goes matters.
+By default, UXKit switches checking on only where the platform's checker is
+known to run on the device: macOS, Windows and iOS.
+
+- **The web:** the checker is the browser's, and it may be a cloud service the
+  user turned on, such as Chrome's Enhanced spell check or Edge's Editor, which
+  send the text to a server. A page can't tell whether that's on, or stop it;
+  its only control is to turn spell checking off. So by default UXKit writes
+  `spellcheck="false"` on its editors and on the fields it shows.
+- **Android:** the checker is whichever spell-checker service the user has
+  chosen, which the app can't verify. So by default the EditText's suggestions
+  stay off.
+
+Where checking is blocked, the menu's two toggles are unchecked and dimmed, and
+Check Document Now does nothing. An app that accepts the platform's checker
+calls [`setOnDeviceOnly(false)`](#setondeviceonly--isondeviceonly) at launch.
+
 ## Topics
 
-[addSpellingItems](#addspellingitems) · [refreshChecks](#refreshchecks)
+[setOnDeviceOnly](#setondeviceonly--isondeviceonly) · [isOnDeviceOnly](#setondeviceonly--isondeviceonly) · [isAvailable](#isavailable) · [addSpellingItems](#addspellingitems) · [refreshChecks](#refreshchecks)
+
+### setOnDeviceOnly / isOnDeviceOnly
+
+```c
+static void setOnDeviceOnly(bool on)
+static bool isOnDeviceOnly(void)
+```
+
+With `true`, the default, spell checking runs only where the platform's checker
+is known to stay on the device. With `false`, the app accepts the platform's
+checker wherever it runs, including a browser's or Android's. Set it at launch,
+before any text view is made: a view made earlier takes the new policy the next
+time its spelling setting changes.
+
+### isAvailable
+
+```c
+static bool isAvailable(void)
+```
+
+Whether spell checking can be switched on here: the platform's checker stays on
+the device, or the app has accepted it with `setOnDeviceOnly(false)`.
 
 ### addSpellingItems
 

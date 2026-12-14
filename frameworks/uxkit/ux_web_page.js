@@ -710,14 +710,23 @@
   const fieldHide = (token) => {
     if (field && (token === undefined || token === field.token)) { field.el.remove(); field = null; }
   };
+  // Spell checking here is the BROWSER's, which may be a cloud service the user turned on (Chrome's
+  // Enhanced spell check, Edge's Editor), and a page can neither see nor stop that.  So unless the app
+  // accepts it (UXSpelling.setOnDeviceOnly(false), 'spellPolicy'), no editor or field of the page is
+  // spell checked: spellcheck is written false, since a browser checks editable text by default.
+  // An element's own wish is kept in data-spell ('1': check it), which the policy may still veto.
+  let uxSpellOpen = false;
+  const uxSpellApply = (el) => {
+    el.spellcheck = uxSpellOpen && el.dataset.spell === '1' && el.dataset.sensitive !== '1';
+  };
   // Sensitive text (UXTextField/UXTextView.setSensitive): shown, but the browser does not spellcheck,
   // correct, capitalise, complete or offer writing suggestions for it.
   const uxQuiet = (el, on) => {
-    el.spellcheck = !on;
+    el.dataset.sensitive = on ? '1' : '';
+    uxSpellApply(el);
     for (const [k, v] of [['autocorrect', 'off'], ['autocapitalize', 'off'], ['autocomplete', 'off'], ['writingsuggestions', 'false']]) {
       if (on) el.setAttribute(k, v); else el.removeAttribute(k);
     }
-    el.dataset.sensitive = on ? '1' : '';
   };
   const fieldShow = (f) => {
     fieldHide();
@@ -727,6 +736,8 @@
     const el = document.createElement('input');
     el.type = (f.secure & 1) ? 'password' : 'text';
     el.className = 'ux-field';
+    el.dataset.spell = (f.secure & 1) ? '' : '1';
+    uxSpellApply(el);
     if (f.secure & 2) uxQuiet(el, true);
     el.value = f.text;
     el.style.cssText = `position:absolute; z-index:900; box-sizing:border-box; margin:0;
@@ -1102,7 +1113,8 @@
     const el = document.createElement('div');
     el.className = 'ux-textview';
     el.contentEditable = 'true';
-    el.spellcheck = true;
+    el.dataset.spell = ''; // the toolkit says what it wants once the view is attached ('spelling')
+    uxSpellApply(el);
     el.style.cssText = `position:absolute; z-index:800; box-sizing:border-box; margin:0; overflow:auto;
       font:13px system-ui, sans-serif; padding:4px 6px; border:1px solid #b9b9b9; background:#fff;
       color:#1c1b1f; outline:none; white-space:pre-wrap; overflow-wrap:break-word;`;
@@ -1194,6 +1206,12 @@
   // The worker's text-view requests (and, on a plain page, the browser shim's direct calls).
   const textView = (q) => {
     if (q.op === 'make') { tvMake(q); tvFrame(q); return 1; }
+    if (q.op === 'spellPolicy') {
+      uxSpellOpen = !!q.open;
+      for (const t of tvs.values()) uxSpellApply(t.el);
+      if (field) uxSpellApply(field.el);
+      return 1;
+    }
     if (q.op === 'drawnFocus') {
       // the keyboard to a view the toolkit draws: off any editor, onto the canvas (focusable from code)
       const ae = document.activeElement;
@@ -1310,7 +1328,7 @@
     }
     // Misspellings marked as the user types (bit 0): the browser's own checker on the editor; it never
     // changes a word by itself.  Browsers check no grammar.  spellState reads it back.
-    if (q.op === 'spelling') { t.el.spellcheck = (q.flags & 1) !== 0; return 1; }
+    if (q.op === 'spelling') { t.el.dataset.spell = (q.flags & 1) ? '1' : ''; uxSpellApply(t.el); return 1; }
     if (q.op === 'spellState') return t.el.spellcheck ? 1 : 0;
     if (q.op === 'editable') { t.el.contentEditable = q.on ? 'true' : 'false'; t.el.style.userSelect = 'text'; return 1; }
     if (q.op === 'placeholder') {

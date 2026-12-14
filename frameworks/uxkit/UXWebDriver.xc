@@ -1756,6 +1756,12 @@ class UXWebDriver : Object<UXViewDriver>
         {
         return ux_tv_spelling(handle, node);
         }
+    // The browser's checker may be a cloud service (spellCheckerIsLocal is left out: not local), so the
+    // page's own fields take the app's policy too.
+    void setSpellingOpen(i32 open)
+        {
+        ux_spell_policy(open);
+        }
     void textViewSetPlaceholder(i32 handle, i32 node, u8* text)
         {
         ux_tv_set_placeholder(handle, node, text);

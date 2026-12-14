@@ -255,10 +255,16 @@ void nativeChecks(void)
 
     // ---- the full set: headings, fonts, sizes, colours, highlights, alignment, indents ----
     gFails = gFails + FormatChecks.run(gWin.contentView, tv, new NativeProbe(), (i32)300);
-    // ---- spelling: the platform's checker, on by default, off read-only, the text untouched ----
+    // ---- spelling: Android's checker is the service the user picked, which may not stay on the
+    // device, so by default (on the device only) the suggestions flag stays off; accepted by the app,
+    // on, off read-only, the text untouched ----
     Stdio.printf("-- spelling\n");
     tv.setText(String.withCString((u8*)"Teh quikc brown fox"));
-    ck(tv.nativeSpelling() == (i32)UX_SPELL_TYPING, "spelling: the EditText checks spelling, by default");
+    ck(UXTextView.spellingOpen() == false && tv.isSpellChecking() && tv.nativeSpelling() == (i32)0,
+       "spelling: on the device only by default, so the EditText's suggestions flag stays off");
+    UXTextView.setSpellingOpen(true); // what UXSpelling.setOnDeviceOnly(false) does
+    tv.setSpellChecking(true);
+    ck(tv.nativeSpelling() == (i32)UX_SPELL_TYPING, "spelling: the system checker accepted: the EditText checks spelling");
     tv.setEditable(false);
     ck(tv.nativeSpelling() == (i32)0, "spelling: read-only, off");
     tv.setEditable(true);

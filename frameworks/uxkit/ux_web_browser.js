@@ -599,6 +599,8 @@
     ux_tv_set_embedded: (win, node, on) => tvAsk({ op: 'embedded', id: win * 4096 + node, on }),
     ux_tv_set_spelling: (win, node, flags) => tvAsk({ op: 'spelling', id: win * 4096 + node, flags }),
     ux_tv_spelling: (win, node) => tvAsk({ op: 'spellState', id: win * 4096 + node }),
+    // the app's spelling policy, for the page's own fields: 1 accepts the browser's checker (UXSpelling)
+    ux_spell_policy: (open) => tvAsk({ op: 'spellPolicy', open }),
     ux_tv_test_framed: (win, node) => tvAsk({ op: 'framed', id: win * 4096 + node }),
     // The words shown, dimmed, while the editor is empty ("" for none).
     ux_tv_set_placeholder: (win, node, p) => tvAsk({ op: 'placeholder', id: win * 4096 + node, text: cstr(p) }),

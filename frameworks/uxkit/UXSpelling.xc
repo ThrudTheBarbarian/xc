@@ -23,6 +23,29 @@ class UXSpelling : Object
     UXMenuItem* typingItem;    // Check Spelling While Typing
     UXMenuItem* grammarItem;   // Check Grammar With Spelling
 
+    // ---- where the text may go -------------------------------------------------------------------
+    // On the device only (true, the default): spell checking runs only where the platform's checker is
+    // known to stay on the device (AppKit, Windows, iOS).  A browser's checker may be a cloud service the
+    // user turned on (Chrome's Enhanced spell check, Edge's Editor send the text away, and a page can
+    // neither see nor stop that), and Android's is whichever service the user picked, so on the web and
+    // Android the text views and the page's fields are not spell checked unless the app calls
+    // setOnDeviceOnly(false) to accept the platform's checker there.  Set it at launch, before any text
+    // view is made: views made earlier take it at their next spelling change.
+    static void setOnDeviceOnly(bool on)
+        {
+        UXTextView.setSpellingOpen(!on);
+        }
+    static bool isOnDeviceOnly(void)
+        {
+        return !UXTextView.spellingOpen();
+        }
+    // Whether spell checking can be switched on here: the checker is on the device, or the app accepted
+    // the platform's (setOnDeviceOnly(false)).
+    static bool isAvailable(void)
+        {
+        return UXTextView.spellingAllowed();
+        }
+
     // A Spelling and Grammar submenu added to menu (an Edit menu), acting on target (a UXTextView or a
     // UXDocView), or, with nil, on whichever of those has the keyboard when an item is picked.  Returns
     // the controller (kept for the life of the program).
@@ -95,11 +118,27 @@ class UXSpelling : Object
         UXTextView* t = (UXTextView* ?)v;
         return t != (UXTextView*)0 && t.isGrammarChecking();
         }
-    // The two toggles' check marks as the view in use has them.
+    // The two toggles' check marks as the view in use has them; unchecked and dimmed where checking
+    // cannot be switched on (isAvailable false), so no mark claims a check that is not happening.
     void refreshChecks(void)
         {
-        self.check(typingItem, self.spellingOn());
-        self.check(grammarItem, self.grammarOn());
+        bool can = UXSpelling.isAvailable();
+        self.check(typingItem, can && self.spellingOn());
+        self.check(grammarItem, can && self.grammarOn());
+        self.enable(typingItem, can);
+        self.enable(grammarItem, can);
+        }
+    void enable(UXMenuItem* it, bool on)
+        {
+        UXApplication* app = gApp;
+        if (app != (UXApplication*)0 && app.menuBar != (UXMenuBar*)0)
+            {
+            app.menuBar.setItemEnabled(it, on);
+            }
+        else
+            {
+            it.enabled = on;
+            }
         }
     void check(UXMenuItem* it, bool on)
         {
@@ -116,6 +155,10 @@ class UXSpelling : Object
 
     void menuTyping(UXMenuItem* mi)
         {
+        if (!UXSpelling.isAvailable())
+            {
+            return;
+            }
         bool on = !self.spellingOn();
         UXView* v = self.current();
         UXDocView* d = (UXDocView* ?)v;
@@ -132,6 +175,10 @@ class UXSpelling : Object
         }
     void menuGrammar(UXMenuItem* mi)
         {
+        if (!UXSpelling.isAvailable())
+            {
+            return;
+            }
         bool on = !self.grammarOn();
         UXView* v = self.current();
         UXDocView* d = (UXDocView* ?)v;
@@ -148,6 +195,10 @@ class UXSpelling : Object
         }
     void menuCheckNow(UXMenuItem* mi)
         {
+        if (!UXSpelling.isAvailable())
+            {
+            return;
+            }
         UXView* v = self.current();
         UXDocView* d = (UXDocView* ?)v;
         UXTextView* t = (UXTextView* ?)v;
@@ -163,6 +214,10 @@ class UXSpelling : Object
     // The platform's panel where it has one; else the next misspelling selected.
     void menuPanel(UXMenuItem* mi)
         {
+        if (!UXSpelling.isAvailable())
+            {
+            return;
+            }
         UXView* v = self.current();
         UXDocView* d = (UXDocView* ?)v;
         UXTextView* t = (UXTextView* ?)v;

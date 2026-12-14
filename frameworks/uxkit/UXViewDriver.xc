@@ -773,6 +773,15 @@ protocol UXViewDriver
     optional void textViewSetSpelling(i32 handle, i32 node, i32 flags);
     optional i32 textViewSpelling(i32 handle, i32 node);
     optional i32 textViewSpellCommand(i32 handle, i32 node, i32 cmd);
+    // 1 where the platform's spell checker is known to run on the device (AppKit, Windows, iOS); a
+    // backend without this, or one that answers 0, may send the text elsewhere (a browser's cloud
+    // checker, a user-chosen Android service), so UXKit leaves its checking off there while
+    // UXSpelling.setOnDeviceOnly(true) (the default) holds.
+    optional i32 spellCheckerIsLocal(void);
+    // The spelling policy, for what the toolkit does not push view by view (the web page's own text
+    // fields): 1 when the app accepts the platform's checker wherever it is (setOnDeviceOnly(false)), 0
+    // (the default) when only an on-device checker may run.
+    optional void setSpellingOpen(i32 open);
     // A text view's placeholder ("" for none): shown, dimmed, while its text is empty.  The backend
     // keeps its own copy.
     optional void textViewSetPlaceholder(i32 handle, i32 node, u8* text);

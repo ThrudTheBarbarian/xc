@@ -20,6 +20,28 @@ void ck(bool ok, u8* what)
 
 void main(void)
     {
+    // with no backend there is no checker known to stay on the device, so the default policy blocks
+    // checking; the platform's checker is then accepted for the rest of the checks
+    Stdio.printf("-- on the device only (the default)\n");
+    UXTextView* pv = new UXTextView();
+    ck(UXSpelling.isOnDeviceOnly(), "on the device only by default");
+    ck(!UXSpelling.isAvailable() && pv.isSpellChecking() && pv.spellingFlags() == (i32)0,
+       "no checker known to be on the device: nothing asked of the platform, the setting kept");
+    pv.setSpellChecking(true);
+    pv.setGrammarChecking(true);
+    ck(pv.spellingFlags() == (i32)0, "...even when asked for spelling and grammar");
+    UXMenu* m0 = new UXMenu();
+    UXSpelling* s0 = UXSpelling.addSpellingItems(m0, (UXView*)pv);
+    ck(!s0.typingItem.checked && !s0.grammarItem.checked && !s0.typingItem.enabled && !s0.grammarItem.enabled,
+       "the menu's toggles unmarked and dimmed");
+    s0.menuTyping(s0.typingItem);
+    ck(pv.isSpellChecking(), "picking the dimmed toggle changes nothing");
+    UXSpelling.setOnDeviceOnly(false);
+    ck(!UXSpelling.isOnDeviceOnly() && UXSpelling.isAvailable() && pv.spellingFlags() == (i32)(UX_SPELL_TYPING | UX_SPELL_GRAMMAR),
+       "the platform's checker accepted (setOnDeviceOnly(false)): asked again");
+    s0.refreshChecks();
+    ck(s0.typingItem.checked && s0.typingItem.enabled, "...and the toggle marked and live");
+
     Stdio.printf("-- a text view\n");
     UXTextView* tv = new UXTextView();
     ck(tv.isSpellChecking() && !tv.isGrammarChecking(), "spelling on, grammar off by default");

@@ -153,6 +153,10 @@ protocol UXTextViewDelegate
 #define UX_TV_EDGE_EXTEND_LEFT 13
 #define UX_TV_EDGE_EXTEND_RIGHT 14
 
+// The spelling policy: true once the app accepts the platform's checker wherever it runs
+// (UXSpelling.setOnDeviceOnly(false)); false, the default, keeps checking to on-device checkers.
+bool gUXSpellOpen;
+
 class UXTextView : UXView<UXFindable>
     {
     AttributedString* model;
@@ -1085,7 +1089,9 @@ class UXTextView : UXView<UXFindable>
     // Ignore and Learn on the context menu), where the platform checks spelling: AppKit, Windows 8 and
     // later, the web, iOS and Android; a plain GTK 4 text view has no checker, so nothing is marked
     // there.  On by default for an editable view; never while the view is read-only (setEditable(false))
-    // or sensitive (setSensitive), whatever is asked.  Marks are shown, never part of the text: not in
+    // or sensitive (setSensitive), whatever is asked.  And only where the checker stays on the device
+    // (AppKit, Windows, iOS) unless the app accepts the platform's (UXSpelling.setOnDeviceOnly(false)):
+    // on the web and Android it stays off by default, since the text could leave the device there.  Marks are shown, never part of the text: not in
     // its runs, its undo or toHTML, and the checker changes no word by itself.
     void setSpellChecking(bool on)
         {
@@ -1111,11 +1117,50 @@ class UXTextView : UXView<UXFindable>
     // sensitive.
     i32 spellingFlags(void)
         {
-        if (!spelling || readOnly || sensitive)
+        if (!spelling || readOnly || sensitive || !UXTextView.spellingAllowed())
             {
             return (i32)0;
             }
         return grammar ? (i32)(UX_SPELL_TYPING | UX_SPELL_GRAMMAR) : (i32)UX_SPELL_TYPING;
+        }
+    // The on-device-only policy (UXSpelling.setOnDeviceOnly): false, the default, means spell checking
+    // runs only where the platform's checker is known to stay on the device.
+    static void setSpellingOpen(bool open)
+        {
+        gUXSpellOpen = open;
+        if (gDriver == (UXViewDriver*)0)
+            {
+            return;
+            }
+        callback f void(i32 open) = &gDriver.setSpellingOpen;
+        if (f)
+            {
+            f(open ? (i32)1 : (i32)0);
+            }
+        }
+    static bool spellingOpen(void)
+        {
+        return gUXSpellOpen;
+        }
+    // Whether this backend's checker is known to run on the device.
+    static bool spellCheckerIsLocal(void)
+        {
+        if (gDriver == (UXViewDriver*)0)
+            {
+            return false; // no backend: no checker known to be local
+            }
+        callback f i32(void) = &gDriver.spellCheckerIsLocal;
+        if (f)
+            {
+            return f() != (i32)0;
+            }
+        return false;
+        }
+    // Whether spell checking may be switched on here at all: the checker is local, or the app has
+    // accepted the platform's checker (setOnDeviceOnly(false)).
+    static bool spellingAllowed(void)
+        {
+        return gUXSpellOpen || UXTextView.spellCheckerIsLocal();
         }
     void pushSpelling(void)
         {
