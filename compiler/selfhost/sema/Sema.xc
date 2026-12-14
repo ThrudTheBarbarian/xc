@@ -84,6 +84,7 @@ class Sema
                               // the one position a range survives the parser
     Array* _errors;           // of String@
     Array* _undefinedIdents;  // of Node*: names already reported undefined
+    bool _returnFlow;         // checkPackFlow is checking a return (#1530)
     // Tensor expressions (tensorExprBinary and the rest): the nodes that made
     // trees, their trees, whether a larger tree took each in; the kernels the
     // driver has had the parse write; tensorPair's two element types.
@@ -689,12 +690,36 @@ class Sema
             _errorAt(String.withFormat("'%s' is a class and does not convert to the struct '%s'", from.cString(), want.cString()), e);
         }
 
+    // A class pointer reaching a class-value slot (a declaration, an
+    // assignment, an argument) is refused (#1530): `Range r = p` with p a
+    // Range* compiled, and r came out zero-filled. `new T(...)` and
+    // `p.clone()` make the value, so they pass, and so does a return: a
+    // method declared to return a class by name returns a reference. As the
+    // reference's checkPtrToValue:to:.
+    void checkPtrToValue(Node* e, String* want)
+        {
+        if (_returnFlow || e == 0 || want == 0 || e.ty() == 0 || Types.isPointer(want) || !Types.isPointer(e.ty()))
+            return;
+        if (_classes.get((Hashable*)want) == 0)
+            return;
+        String* fc = classNameOf(e.ty());
+        if (fc == 0 || _classes.get((Hashable*)fc) == 0)
+            return;
+        if (e.kind() == (u16)nkNew)
+            return;
+        if (e.kind() == (u16)nkMethodCall && _isOp(e.name(), "clone"))
+            return;
+        _errorAt(String.withFormat("'%s' does not convert to the class value '%s': declare the variable '%s' to keep the pointer, or copy the object with clone()",
+                                   e.ty().cString(), want.cString(), e.ty().cString()), e);
+        }
+
     void checkPackFlow(Node* e, String* want, bool compound)
         {
         if (!compound)
             {
             checkIntToClass(e, want);
             checkStructClass(e, want);
+            checkPtrToValue(e, want);
             }
         if (f64AdoptLiteral(e, want))
             return;
@@ -4065,7 +4090,11 @@ class Sema
                         continue;
                         }
                     checkNil(n.kid(i), _curReturn);
+                    // A method declared to return a class by name returns a
+                    // reference, so `return p` of a pointer is no copy (#1530).
+                    _returnFlow = true;
                     checkPackFlow(n.kid(i), _curReturn, false);
+                    _returnFlow = false;
                     }
             _expected = save;
             // `return a.get(0)` from a u16 function unboxes at the return.
