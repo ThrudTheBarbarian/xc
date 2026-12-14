@@ -191,6 +191,7 @@ class X86Link
                 if (needed == (Array*)0)
                     return (Data*)0;
                 }
+            e.setLargeTail(X86Link.largeTailFor(a, im));
             e.sharedObject(im.text(),
                            im.data(),
                            im.syms(), im.dataSyms(), pub, im.fixups(),
@@ -336,6 +337,7 @@ class X86Link
                 if (needed == (Array*)0)
                     return (Data*)0;
                 }
+            e.setLargeTail(X86Link.largeTailFor(a, im));
             e.sharedObject(im.text(),
                            im.data(),
                            im.syms(), im.dataSyms(), pub, im.fixups(),
@@ -354,6 +356,24 @@ class X86Link
     // .so libraries in `sos`. The import map (glibc-imports.map's text) says
     // which glibc library defines each name; each .so answers for itself. An
     // import nothing defines fails the link here, not in ld.so at load.
+    // The commons over 2 GB for the writer's tail: this unit's and the
+    // merged objects', with the placeholders the merge kept the objects'
+    // names defined by dropped, so they are not written at a false address
+    // (#646).
+    static Array* largeTailFor(X86Asm* a, MergedImage* im)
+        {
+        Array* all = new Array();
+        for (u32 i = (u32)0; i < a.largeCommons().count(); i = i + (u32)1)
+            all.add(a.largeCommons().get(i));
+        for (u32 i = (u32)0; i < im.largeTail().count(); i = i + (u32)1)
+            {
+            Array* e = (Array*)im.largeTail().get(i);
+            im.syms().remove((Hashable*)e.get((u32)0));
+            all.add((Object*)e);
+            }
+        return all;
+        }
+
     Data* linkGlibc(Array* srcs, Array* objs, Array* ars, String* entry,
                     Array* sos, String* mapText, String* runpath)
         {
@@ -549,6 +569,7 @@ class X86Link
                 return (Data*)0;
             Array* absSyms = synthesizeLinkerSymbols(im);
             im.gcDead(seedTextEnd, seedDataEnd, entry); // bug 196: drop dead code and data
+            e.setLargeTail(X86Link.largeTailFor(a, im));
             e.staticExecutableAbs(im.text(),
                                   im.data(),
                                   im.syms(), im.dataSyms(), absSyms,

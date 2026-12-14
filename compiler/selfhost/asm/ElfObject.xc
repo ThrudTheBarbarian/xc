@@ -51,6 +51,7 @@ class ElfSymDef
     u32 _off;   // offset within that blob
     u32 _size;  // COMMON byte size (where==5); 0 otherwise
     u32 _align; // COMMON alignment (where==5)
+    u64 _size64; // COMMON byte size in 64 bits: one may pass 4 GB (#646)
     bool _tentative; // COFF: defined in an uninitialised (.bss) section
     void init(void)
         {
@@ -93,6 +94,14 @@ class ElfSymDef
     u32 align(void)
         {
         return _align;
+        }
+    u64 size64(void)
+        {
+        return _size64 != (u64)0 ? _size64 : (u64)_size;
+        }
+    void setCommonSize64(u64 sz)
+        {
+        _size64 = sz;
         }
     void setCommon(u32 sz, u32 al)
         {
@@ -648,10 +657,12 @@ class ElfSymDef
                 where = (u32)5;
                 off = (u32)0;
                 u32 algn = val != (u32)0 ? val : (u32)8;
-                u32 csize = (u32)ElfObject._rd64(_d, e + (u32)16);
+                u64 csize64 = ElfObject._rd64(_d, e + (u32)16);
+                u32 csize = (u32)csize64;
                 ElfSymDef* cd = new ElfSymDef();
                 cd.set(nm, ext, weak, where, off);
                 cd.setCommon(csize != (u32)0 ? csize : (u32)8, algn);
+                cd.setCommonSize64(csize64);
                 _symdefs.add((Object*)cd);
                 continue;
                 }
