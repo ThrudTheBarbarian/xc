@@ -929,11 +929,13 @@ class Par
         i64 n = hi - lo;
         if (ParDevice.reporting())
             return false;
-        // A block's first run goes the full way, unless it is within the
-        // bound from the compiler's count of its operations, which no other
-        // device can beat (#1549): it asks for no device, so the GPU is not
-        // opened for it. A trial above the bound waits for a full run.
-        if (!h.fullRan && (h.smallMax <= (i64)0 || n > h.smallMax))
+        // A block's first run goes the full way, unless the full way would
+        // open the GPU only to look its choice up (#1549) and the run is
+        // within the bound from the compiler's count of its operations,
+        // which no other device can beat: then it asks for no device. A
+        // trial above the bound, and a first run that opens nothing anyway
+        // (XC_PAR=cpu, or the GPU already known), go the full way as before.
+        if (!h.fullRan && (h.smallMax <= (i64)0 || n > h.smallMax || !ParDevice.needsHardware(proto)))
             return false;
         // Above the bound, a block with a static one tries a size up to
         // eight times it, timed, at most once per doubling: under
