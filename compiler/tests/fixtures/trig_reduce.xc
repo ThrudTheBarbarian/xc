@@ -1,4 +1,4 @@
-//xtc-na: xt6502 — its printf has no %g (#1478)
+//xtc-na: xt6502 — its sin, cos and tan lose these bits (#1521), and the program outruns the simulator's instruction limit
 // trig_reduce — sin, cos and tan where reducing the angle by a multiple of
 // pi/2 needs many bits of pi (#1477): next to multiples of pi/2, at large
 // multiples, at 1e6 to 1e300, and at 6381956970095103 * 2^797, the double
