@@ -66,7 +66,12 @@ directory hides the real one.
    `/mnt/compilers/xcc`); the `3p` beside the install (`/opt/xcc/3p` for one in
    `/opt/xcc/<version>`, so an upgrade keeps the libraries); then the system's
    standard place, `/opt/xcc/3p` (on Windows `%ProgramFiles%\xcc\3p`). A
-   library there lives at `3p/<vendor>/<target>/lib<Name>.<ext>`. `<Name>`
+   library there lives at `3p/<vendor>/<target>/lib<Name>.<ext>`, or under
+   its ABI version, `lib<Name>-<major>-<minor>.<ext>`, when there is no
+   unversioned file: then the highest version in that directory is used.
+   Such a library's load name (install name, soname or DLL name) carries
+   the version, so a program built against one ABI is refused at load by a
+   library of another instead of calling into it. `<Name>`
    looks under every vendor, and is an error naming them when more than one
    ships it; `<vendor/Name>` names the vendor explicitly. When one is found,
    the vendor's `3p/<vendor>/xc` directory of xc sources is added to the

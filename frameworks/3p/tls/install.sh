@@ -25,6 +25,16 @@ MBLIN="$HERE/mbedtls-linux"
 # The file names carry major.minor, read from the one place the ABI symbol is.
 MAJ=$(sed -n 's/^#define XTLS_MAJOR \([0-9]*\).*/\1/p' xc/TlsVersion.xc)
 MIN=$(sed -n 's/^#define XTLS_MINOR \([0-9]*\).*/\1/p' xc/TlsVersion.xc)
+# A library in a shared install (macOS, Linux, Windows) is built and installed
+# under its ABI version, libtls-<major>-<minor>, which is then its install
+# name, soname or DLL name: a program asks the loader for the version it was
+# built against, and a library of another ABI does not answer to it. xcc's
+# `#use <tls>` finds the versioned file. No unversioned name may stay beside
+# it, or a program built against an older ABI would load this one through it.
+# (iOS and Android libraries travel inside each app, built with it.)
+unversioned() {
+    if [ -e "$1" ] || [ -L "$1" ]; then rm -f "$1"; echo "removed: $1 (an unversioned name)"; fi
+}
 TMP=$(mktemp -d)
 
 # TLS_PLATFORMS: the platforms to build, separated by spaces (arm64 x86_64
@@ -40,13 +50,13 @@ if want arm64; then
 mkdir -p "$DEST/arm64"
 cc -c -O2 -I"$MB/include" tlsshim.c -o "$TMP/tlsshim-arm64.o"
 ar rcs "$TMP/libtlsshim-arm64.a" "$TMP/tlsshim-arm64.o"
-"$XCC" --emit-lib -A arm64 -I xc -o "$TMP/libtls.dylib" xc/tls_lib.xc \
+"$XCC" --emit-lib -A arm64 -I xc -o "$TMP/libtls-$MAJ-$MIN.dylib" xc/tls_lib.xc \
     -Wl,"$TMP/libtlsshim-arm64.a" \
     -Wl,"$MB/lib/libmbedtls.a" -Wl,"$MB/lib/libmbedx509.a" \
     -Wl,"$MB/lib/libmbedcrypto.a" -Wl,"$MB/lib/libtfpsacrypto.a"
-cp "$TMP/libtls.dylib" "$DEST/arm64/libtls-$MAJ-$MIN.dylib".new && mv -f "$DEST/arm64/libtls-$MAJ-$MIN.dylib".new "$DEST/arm64/libtls-$MAJ-$MIN.dylib"
-ln -sf "libtls-$MAJ-$MIN.dylib" "$DEST/arm64/libtls.dylib"
-echo "installed: $DEST/arm64/libtls.dylib -> libtls-$MAJ-$MIN.dylib"
+cp "$TMP/libtls-$MAJ-$MIN.dylib" "$DEST/arm64/libtls-$MAJ-$MIN.dylib".new && mv -f "$DEST/arm64/libtls-$MAJ-$MIN.dylib".new "$DEST/arm64/libtls-$MAJ-$MIN.dylib"
+unversioned "$DEST/arm64/libtls.dylib"
+echo "installed: $DEST/arm64/libtls-$MAJ-$MIN.dylib"
 fi
 
 # ── x86_64 (Linux/musl): shim + vendored static musl mbedtls, if present ──
@@ -60,13 +70,13 @@ if want x86_64 && [ -f "$MBLIN/libmbedtls.a" ]; then
     # x86_64 build (best-effort — for Linux xtc consumers; needs the musl
     # mbedtls + a working cross link, orthogonal to the macOS host, so a
     # failure here must not abort the arm64 + host install).
-    if "$XCC" --emit-lib -A x86_64 -I xc -o "$TMP/libtls.so" xc/tls_lib.xc \
+    if "$XCC" --emit-lib -A x86_64 -I xc -o "$TMP/libtls-$MAJ-$MIN.so" xc/tls_lib.xc \
            -Wl,"$TMP/libtlsshim-musl.a" \
            -Wl,"$MBLIN/libmbedtls.a" -Wl,"$MBLIN/libmbedx509.a" \
            -Wl,"$MBLIN/libmbedcrypto.a" -Wl,"$MBLIN/libtfpsacrypto.a"; then
-        cp "$TMP/libtls.so" "$DEST/x86_64/libtls-$MAJ-$MIN.so".new && mv -f "$DEST/x86_64/libtls-$MAJ-$MIN.so".new "$DEST/x86_64/libtls-$MAJ-$MIN.so"
-        ln -sf "libtls-$MAJ-$MIN.so" "$DEST/x86_64/libtls.so"
-        echo "installed: $DEST/x86_64/libtls.so -> libtls-$MAJ-$MIN.so"
+        cp "$TMP/libtls-$MAJ-$MIN.so" "$DEST/x86_64/libtls-$MAJ-$MIN.so".new && mv -f "$DEST/x86_64/libtls-$MAJ-$MIN.so".new "$DEST/x86_64/libtls-$MAJ-$MIN.so"
+        unversioned "$DEST/x86_64/libtls.so"
+        echo "installed: $DEST/x86_64/libtls-$MAJ-$MIN.so"
     else
         echo "NOTE: x86_64 libtls build failed (Linux consumers) — arm64 + host OK"
     fi
@@ -90,13 +100,14 @@ if want win64 && [ -f "$MBWIN/libmbedtls.a" ]; then
     if "$WINCC" -c -O2 -D__USE_MINGW_ANSI_STDIO=0 -I"$HERE/win64" '-DTF_PSA_CRYPTO_USER_CONFIG_FILE="tls_win64_config.h"' \
            -I"$MB/include" tlsshim.c -o "$TMP/tlsshim-win64.o" \
        && "$WINAR" rcs "$TMP/libtlsshim-win64.a" "$TMP/tlsshim-win64.o" \
-       && "$XCC" --emit-lib -A win64 -I xc -o "$TMP/libtls.dll" xc/tls_lib.xc \
+       && "$XCC" --emit-lib -A win64 -I xc -o "$TMP/libtls-$MAJ-$MIN.dll" xc/tls_lib.xc \
            -Wl,"$TMP/libtlsshim-win64.a" \
            -Wl,"$MBWIN/libmbedtls.a" -Wl,"$MBWIN/libmbedx509.a" \
            -Wl,"$MBWIN/libmbedcrypto.a" -Wl,"$MBWIN/libtfpsacrypto.a"; then
         mkdir -p "$DEST/win64"
-        cp "$TMP/libtls.dll" "$DEST/win64/libtls.dll".new && mv -f "$DEST/win64/libtls.dll".new "$DEST/win64/libtls.dll"
-        echo "installed: $DEST/win64/libtls.dll"
+        cp "$TMP/libtls-$MAJ-$MIN.dll" "$DEST/win64/libtls-$MAJ-$MIN.dll".new && mv -f "$DEST/win64/libtls-$MAJ-$MIN.dll".new "$DEST/win64/libtls-$MAJ-$MIN.dll"
+        unversioned "$DEST/win64/libtls.dll"
+        echo "installed: $DEST/win64/libtls-$MAJ-$MIN.dll"
     else
         echo "NOTE: win64 libtls build failed (Windows consumers) — arm64 + host OK"
     fi
@@ -182,15 +193,15 @@ if want linux-arm64 && [ -f "$MBA64/libmbedtls.a" ] && [ -n "$A64H" ]; then
        && scp -q "$A64H:$RT/libtlsshim.a" "$TMP/libtlsshim-linux-arm64.a" \
        && scp -q "$A64H:$RT/libgcc.a" "$TMP/libgcc-linux-arm64.a" \
        && mkdir -p "$TMP/linux-arm64" \
-       && "$XCC" --emit-lib -A arm64-linux -I xc -o "$TMP/linux-arm64/libtls.so" xc/tls_lib.xc \
+       && "$XCC" --emit-lib -A arm64-linux -I xc -o "$TMP/linux-arm64/libtls-$MAJ-$MIN.so" xc/tls_lib.xc \
            -Wl,"$TMP/libtlsshim-linux-arm64.a" \
            -Wl,"$MBA64/libmbedtls.a" -Wl,"$MBA64/libmbedx509.a" \
            -Wl,"$MBA64/libmbedcrypto.a" -Wl,"$MBA64/libtfpsacrypto.a" \
            -Wl,"$TMP/libgcc-linux-arm64.a"; then
         mkdir -p "$DEST/linux-arm64"
-        cp "$TMP/linux-arm64/libtls.so" "$DEST/linux-arm64/libtls-$MAJ-$MIN.so".new && mv -f "$DEST/linux-arm64/libtls-$MAJ-$MIN.so".new "$DEST/linux-arm64/libtls-$MAJ-$MIN.so"
-        ln -sf "libtls-$MAJ-$MIN.so" "$DEST/linux-arm64/libtls.so"
-        echo "installed: $DEST/linux-arm64/libtls.so -> libtls-$MAJ-$MIN.so"
+        cp "$TMP/linux-arm64/libtls-$MAJ-$MIN.so" "$DEST/linux-arm64/libtls-$MAJ-$MIN.so".new && mv -f "$DEST/linux-arm64/libtls-$MAJ-$MIN.so".new "$DEST/linux-arm64/libtls-$MAJ-$MIN.so"
+        unversioned "$DEST/linux-arm64/libtls.so"
+        echo "installed: $DEST/linux-arm64/libtls-$MAJ-$MIN.so"
     else
         echo "NOTE: linux-arm64 libtls build failed (arm64 Linux consumers) — the rest installed"
     fi

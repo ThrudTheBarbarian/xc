@@ -1350,6 +1350,72 @@ static BOOL fileExistsCaseSensitive(NSFileManager* fm, NSString* path)
     return nil;
     }
 
+// The digits of s, or -1 when it is empty or holds anything else.
+static NSInteger digitsValue(NSString* s)
+    {
+    if (s.length == 0 || s.length > 6)
+        return -1;
+    NSInteger v = 0;
+    for (NSUInteger i = 0; i < s.length; i++)
+        {
+        unichar c = [s characterAtIndex:i];
+        if (c < '0' || c > '9')
+            return -1;
+        v = v * 10 + (c - '0');
+        }
+    return v;
+    }
+
+// A library installed under its ABI version, lib<X>-<major>-<minor>.<ext>,
+// when there is no lib<X>.<ext>: the highest version in the first directory
+// that has one. Its load name carries that version, so a program built
+// against one ABI is refused by a library of another.
+- (nullable NSString*)probeVersionedLibDirs:(NSArray<NSString*>*)dirs
+                                       stem:(NSString*)stem
+                                       exts:(NSArray<NSString*>*)exts
+                                         fm:(NSFileManager*)fm
+    {
+    NSString* pre = [NSString stringWithFormat:@"lib%@-", stem];
+    for (NSString* dir in dirs)
+        {
+        NSString* best = nil;
+        NSInteger bmaj = -1, bmin = -1;
+        NSArray<NSString*>* ls = [fm contentsOfDirectoryAtPath:dir error:NULL] ?: @[];
+        for (NSString* n in ls)
+            {
+            if (![n hasPrefix:pre])
+                continue;
+            for (NSString* ext in exts)
+                {
+                NSString* suf = [@"." stringByAppendingString:ext];
+                if (![n hasSuffix:suf] || n.length <= pre.length + suf.length)
+                    continue;
+                NSString* mid = [n substringWithRange:NSMakeRange(pre.length, n.length - pre.length - suf.length)];
+                NSRange dash = [mid rangeOfString:@"-"];
+                if (dash.location == NSNotFound)
+                    continue;
+                NSInteger maj = digitsValue([mid substringToIndex:dash.location]);
+                NSInteger min = digitsValue([mid substringFromIndex:dash.location + 1]);
+                if (maj < 0 || min < 0)
+                    continue;
+                if (maj > bmaj || (maj == bmaj && min > bmin))
+                    {
+                    NSString* cand = [dir stringByAppendingPathComponent:n];
+                    if ([self probeLibDirs:@[ dir ] candidates:@[ n ] fm:fm])
+                        {
+                        best = cand;
+                        bmaj = maj;
+                        bmin = min;
+                        }
+                    }
+                }
+            }
+        if (best)
+            return best;
+        }
+    return nil;
+    }
+
 // The interface format a library carries when this compiler cannot read it,
 // else -1 (readable, or no xtc interface at all: a C library). As the
 // driver's gate: exactly v3 (#1315); an absent field is v1.
@@ -1678,6 +1744,8 @@ static BOOL fileExistsCaseSensitive(NSFileManager* fm, NSString* path)
                     NSString* p = [self probeLibDirs:dirs
                                           candidates:libCandidates
                                                   fm:fm];
+                    if (!p)
+                        p = [self probeVersionedLibDirs:dirs stem:libStem exts:exts fm:fm];
                     if (p)
                         {
                         [hits addObject:p];

@@ -281,6 +281,73 @@ class IfFrame
         return true;
         }
 
+    // The digits of `s`, or -1 when it is empty or holds anything else.
+    static i32 digitsValue(String* s)
+        {
+        if (s.byteLength() == (u32)0 || s.byteLength() > (u32)6)
+            return (i32)-1;
+        i32 v = (i32)0;
+        for (u32 i = (u32)0; i < s.byteLength(); i = i + (u32)1)
+            {
+            u8 c = s.byteAt(i);
+            if (c < (u8)'0' || c > (u8)'9')
+                return (i32)-1;
+            v = v * (i32)10 + (i32)(c - (u8)'0');
+            }
+        return v;
+        }
+
+    // A library installed under its ABI version, `lib<X>-<major>-<minor>.<ext>`
+    // in `dir`, when there is no `lib<X>.<ext>`: the highest version there. Its
+    // load name (install name, soname, DLL name) carries that version, so a
+    // program built against one ABI asks the loader for that name and is
+    // refused by a library of another, which an unversioned name beside it
+    // would have answered (a 1.0 client running on 1.1's tables).
+    String* versionedLib(String* dir, String* stem, Array* exts)
+        {
+        Array* ls = Directory.list(dir);
+        if (ls == (Array*)0)
+            return (String*)0;
+        String* pre = String.withCString("lib");
+        pre.append(stem);
+        pre.appendCString("-");
+        String* best = (String*)0;
+        i32 bmaj = (i32)-1;
+        i32 bmin = (i32)-1;
+        for (u32 k = (u32)0; k < ls.count(); k = k + (u32)1)
+            {
+            String* n = ((DirEntry*)ls.get(k)).name;
+            if (!n.hasPrefix(pre))
+                continue;
+            for (u32 e = (u32)0; e < exts.count(); e = e + (u32)1)
+                {
+                String* suf = String.withCString(".");
+                suf.append((String*)exts.get(e));
+                if (!n.hasSuffix(suf) || n.byteLength() <= pre.byteLength() + suf.byteLength())
+                    continue;
+                String* mid = n.substringBytes(pre.byteLength(), n.byteLength() - pre.byteLength() - suf.byteLength());
+                u32 dash = mid.indexOfByte((u8)'-');
+                if (dash == String.notFound())
+                    continue;
+                i32 maj = Preprocessor.digitsValue(mid.substringBytes((u32)0, dash));
+                i32 min = Preprocessor.digitsValue(mid.substringFromByte(dash + (u32)1));
+                if (maj < (i32)0 || min < (i32)0)
+                    continue;
+                if (maj > bmaj || (maj == bmaj && min > bmin))
+                    {
+                    String* cand = dir.appendingPathComponent(n);
+                    if (libUsable(cand))
+                        {
+                        best = cand;
+                        bmaj = maj;
+                        bmin = min;
+                        }
+                    }
+                }
+            }
+        return best;
+        }
+
     // `<X>` from the third-party tree, as the reference finds it: every vendor
     // directory under each root (`<root>/<vendor>/<plat-or-arch>/lib<X>.<ext>`),
     // or the one a qualified `<vendor/X>` names. One vendor = one subtree, with
@@ -356,6 +423,9 @@ class IfFrame
                     if (Files.existsExact(p) && libUsable(p))
                         found = p;
                     }
+                // Else the library under its ABI version, in the same order.
+                for (u32 di = (u32)0; found == (String*)0 && di < dirs.count(); di = di + (u32)1)
+                    found = versionedLib((String*)dirs.get(di), stem, exts);
                 if (found != (String*)0)
                     {
                     hits.add((Object*)found);
