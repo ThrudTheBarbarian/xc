@@ -1308,6 +1308,10 @@
       t.el.dataset.embedded = q.on ? '1' : '';
       return 1;
     }
+    // Misspellings marked as the user types (bit 0): the browser's own checker on the editor; it never
+    // changes a word by itself.  Browsers check no grammar.  spellState reads it back.
+    if (q.op === 'spelling') { t.el.spellcheck = (q.flags & 1) !== 0; return 1; }
+    if (q.op === 'spellState') return t.el.spellcheck ? 1 : 0;
     if (q.op === 'editable') { t.el.contentEditable = q.on ? 'true' : 'false'; t.el.style.userSelect = 'text'; return 1; }
     if (q.op === 'placeholder') {
       phCss();

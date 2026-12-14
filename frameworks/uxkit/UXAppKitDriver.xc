@@ -133,6 +133,10 @@ void ux_ak_window_line(i32 handle, i32 on, i32 x0, i32 y0, i32 x1, i32 y1, i32 h
 // The native text view (UXTextView): an NSTextView in an NSScrollView.
 void ux_ak_make_textview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ak_textview_set_embedded(i32 handle, i32 node, i32 on);
+void ux_ak_textview_set_spelling(i32 handle, i32 node, i32 flags);
+i32 ux_ak_textview_spelling(i32 handle, i32 node);
+i32 ux_ak_textview_spell_command(i32 handle, i32 node, i32 cmd);
+i32 ux_ak_test_textview_spell_marks(i32 handle, i32 node);
 void ux_ak_textview_set_hooks(pointer changed, pointer selected);
 void ux_ak_textview_set_edge_hook(pointer fn);
 void ux_ak_make_htmlview(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
@@ -2206,6 +2210,18 @@ class UXAppKitDriver : Object<UXViewDriver>
     void textViewSetEmbedded(i32 handle, i32 node, i32 on)
         {
         ux_ak_textview_set_embedded(handle, node, on);
+        }
+    void textViewSetSpelling(i32 handle, i32 node, i32 flags)
+        {
+        ux_ak_textview_set_spelling(handle, node, flags);
+        }
+    i32 textViewSpelling(i32 handle, i32 node)
+        {
+        return ux_ak_textview_spelling(handle, node);
+        }
+    i32 textViewSpellCommand(i32 handle, i32 node, i32 cmd)
+        {
+        return ux_ak_textview_spell_command(handle, node, cmd);
         }
     void textViewSetPlaceholder(i32 handle, i32 node, u8* text)
         {

@@ -4385,6 +4385,7 @@ void ux_and_textview_set_edge_hook(void *fn) { gTvEdge = (ux_tv_edge_fn)fn; }
 static jclass gTextEditCls;
 static jmethodID gTvInit, gTvSetAll, gTvReplace, gTvBytes, gTvRuns, gTvSel, gTvSetSel, gTvTyping, gTvType, gTvFocus;
 static jmethodID gTvReadOnly, gTvHeight, gTvEditable, gTvKey, gTvPara, gTvFontName, gTvLook, gTvEmbedded, gTvFramed;
+static jmethodID gTvSpelling, gTvSpellState;
 static jobject gTv[UXA_MAXW][UXA_MAXN];
 void ux_and_textview_set_hooks(void *changed, void *selected, void *undo) {
     gTvChanged = (ux_tv_fn)changed;
@@ -4415,6 +4416,8 @@ static void tvClassReady(JNIEnv *env) {
     gTvFocus = (*env)->GetMethodID(env, gTextEditCls, "requestFocus", "()Z");
     gTvReadOnly = (*env)->GetMethodID(env, gTextEditCls, "setReadOnly", "(Z)V");
     gTvEmbedded = (*env)->GetMethodID(env, gTextEditCls, "setEmbedded", "(Z)V");
+    gTvSpelling = (*env)->GetMethodID(env, gTextEditCls, "setSpelling", "(Z)V");
+    gTvSpellState = (*env)->GetMethodID(env, gTextEditCls, "spelling", "()I");
     gTvFramed = (*env)->GetMethodID(env, gTextEditCls, "testFramed", "()I");
     gTvHeight = (*env)->GetMethodID(env, gTextEditCls, "contentHeight", "(I)I");
     gTvEditable = (*env)->GetMethodID(env, gTextEditCls, "testEditable", "()I");
@@ -4530,6 +4533,21 @@ void ux_and_textview_set_embedded(int handle, int node, int on) {
     if (!ed || !gTvEmbedded) return;
     (*env)->CallVoidMethod(env, ed, gTvEmbedded, (jboolean)(on ? JNI_TRUE : JNI_FALSE));
     check(env, "textview_set_embedded");
+}
+void ux_and_textview_set_spelling(int handle, int node, int flags) {
+    JNIEnv *env = envNow();
+    jobject ed = tvAt(handle, node);
+    if (!ed || !gTvSpelling) return;
+    (*env)->CallVoidMethod(env, ed, gTvSpelling, (jboolean)((flags & 1) ? JNI_TRUE : JNI_FALSE));
+    check(env, "textview_set_spelling");
+}
+int ux_and_textview_spelling(int handle, int node) {
+    JNIEnv *env = envNow();
+    jobject ed = tvAt(handle, node);
+    if (!ed || !gTvSpellState) return -1;
+    int r = (*env)->CallIntMethod(env, ed, gTvSpellState);
+    check(env, "textview_spelling");
+    return r;
 }
 int ux_and_test_textview_framed(int handle, int node) {
     JNIEnv *env = envNow();

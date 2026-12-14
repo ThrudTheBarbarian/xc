@@ -9074,6 +9074,93 @@ void ux_ak_textview_set_embedded(int handle, int node, int on)
     g_tv_embedded[handle][node] = on ? 1 : 0;
     ak_tv_apply_embedded(tv, on);
     }
+/* Spelling (bit 0: misspellings marked as the user types) and grammar (bit 1) in the text view.  The
+   marks are the layout manager's temporary attributes, never in the text storage.  Automatic correction
+   is a separate setting and is left as the user has it. */
+void ux_ak_textview_set_spelling(int handle, int node, int flags)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv)
+        return;
+    BOOL typing = (flags & 1) != 0;
+    [tv setContinuousSpellCheckingEnabled:typing];
+    [tv setGrammarCheckingEnabled:(typing && (flags & 2) != 0)];
+    if (!typing)
+        {
+        NSLayoutManager* lm = [tv layoutManager];
+        NSUInteger len = [[tv textStorage] length];
+        if (lm && len > 0)
+            [lm removeTemporaryAttribute:NSSpellingStateAttributeName forCharacterRange:NSMakeRange(0, len)];
+        }
+    }
+int ux_ak_textview_spelling(int handle, int node)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv)
+        return -1;
+    return ([tv isContinuousSpellCheckingEnabled] ? 1 : 0) | ([tv isGrammarCheckingEnabled] ? 2 : 0);
+    }
+/* 1: mark every misspelling now (the count marked); 2: the spelling panel (1 once shown); 3: select the
+   next misspelling after the selection (1 if one was found). */
+int ux_ak_textview_spell_command(int handle, int node, int cmd)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv)
+        return -1;
+    NSSpellChecker* sc = [NSSpellChecker sharedSpellChecker];
+    NSString* s = [[tv textStorage] string];
+    if (cmd == 1)
+        {
+        NSLayoutManager* lm = [tv layoutManager];
+        NSInteger tag = [tv spellCheckerDocumentTag];
+        NSUInteger at = 0, len = [s length];
+        int n = 0;
+        while (at < len)
+            {
+            NSRange r = [sc checkSpellingOfString:s startingAt:(NSInteger)at language:nil wrap:NO
+                                  inSpellDocumentWithTag:tag wordCount:NULL];
+            if (r.location == NSNotFound || r.length == 0)
+                break;
+            [lm addTemporaryAttribute:NSSpellingStateAttributeName value:@(NSSpellingStateSpellingFlag) forCharacterRange:r];
+            n++;
+            at = r.location + r.length;
+            }
+        return n;
+        }
+    if (cmd == 2)
+        {
+        [tv showGuessPanel:nil];
+        return [[sc spellingPanel] isVisible] ? 1 : 0;
+        }
+    if (cmd == 3)
+        {
+        NSRange was = [tv selectedRange];
+        [tv checkSpelling:nil];
+        NSRange now = [tv selectedRange];
+        return (now.location != was.location || now.length != was.length) && now.length > 0 ? 1 : 0;
+        }
+    return -1;
+    }
+/* For tests: how many ranges of the text carry the spelling marks (the layout manager's temporary
+   attribute); -1 for no such view. */
+int ux_ak_test_textview_spell_marks(int handle, int node)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv)
+        return -1;
+    NSLayoutManager* lm = [tv layoutManager];
+    NSUInteger at = 0, len = [[tv textStorage] length];
+    int n = 0;
+    while (at < len)
+        {
+        NSRange eff;
+        id v = [lm temporaryAttribute:NSSpellingStateAttributeName atCharacterIndex:at effectiveRange:&eff];
+        if (v && [v integerValue] != 0)
+            n++;
+        at = eff.location + eff.length > at ? eff.location + eff.length : at + 1;
+        }
+    return n;
+    }
 /* For tests: whether the text view has a border or a scroller round it (1), or neither (0); -1 for none. */
 int ux_ak_test_textview_framed(int handle, int node)
     {

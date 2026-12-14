@@ -2007,6 +2007,27 @@ class W32TextView : Object
         SetWindowPos(hwnd, (pointer)0, (i32)0, (i32)0, (i32)0, (i32)0,
                      (u32)SWP_NOMOVE | (u32)SWP_NOSIZE | (u32)SWP_NOZORDER | (u32)SWP_NOACTIVATE | (u32)SWP_FRAMECHANGED);
         }
+    // Misspellings marked as the user types (bit 0), where RichEdit checks spelling (Windows 8 on): its
+    // red underlines, with suggestions on its context menu.  RichEdit checks no grammar.
+    void setSpelling(i32 flags)
+        {
+        i32 lo = (i32)(i64)SendMessageA(hwnd, (u32)EM_GETLANGOPTIONS, (pointer)0, (pointer)0);
+        if ((flags & (i32)1) != (i32)0)
+            {
+            SendMessageA(hwnd, (u32)EM_SETEDITSTYLE, (pointer)(i64)SES_USECTF, (pointer)(i64)SES_USECTF);
+            lo = lo | (i32)IMF_SPELLCHECKING;
+            }
+        else
+            {
+            lo = lo & ~(i32)IMF_SPELLCHECKING;
+            }
+        SendMessageA(hwnd, (u32)EM_SETLANGOPTIONS, (pointer)0, (pointer)(i64)lo);
+        }
+    i32 spelling(void)
+        {
+        i32 lo = (i32)(i64)SendMessageA(hwnd, (u32)EM_GETLANGOPTIONS, (pointer)0, (pointer)0);
+        return (lo & (i32)IMF_SPELLCHECKING) != (i32)0 ? (i32)1 : (i32)0;
+        }
     void setReadOnly(bool on)
         {
         readOnly = on;
@@ -8926,6 +8947,19 @@ class UXWin32Driver : Object<UXViewDriver>
             {
             w32SetSensitive(f.ctl, on);
             }
+        }
+    void textViewSetSpelling(i32 handle, i32 node, i32 flags)
+        {
+        W32TextView* r = W32TextView.at(handle, node);
+        if (r != (W32TextView*)0)
+            {
+            r.setSpelling(flags);
+            }
+        }
+    i32 textViewSpelling(i32 handle, i32 node)
+        {
+        W32TextView* r = W32TextView.at(handle, node);
+        return r != (W32TextView*)0 ? r.spelling() : (i32)-1;
         }
     void textViewSetSensitive(i32 handle, i32 node, i32 on)
         {

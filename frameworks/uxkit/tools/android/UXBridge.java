@@ -2304,6 +2304,22 @@ class UXTextEdit extends EditText implements TextWatcher {
         setHorizontalScrollBarEnabled(false);
         setOverScrollMode(on ? OVER_SCROLL_NEVER : OVER_SCROLL_IF_CONTENT_SCROLLS);
     }
+    // Misspellings marked as the user types (UXTextView.setSpellChecking): the platform's spell checker
+    // runs while suggestions are allowed.  The raw input type, so a read-only view's key listener stays
+    // as it is.  It checks no grammar.
+    void setSpelling(boolean on) {
+        int was = getInputType();
+        int t = on ? (was & ~android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+                   : (was | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        if (t == was) return;
+        setRawInputType(t);
+        if (isFocused()) {
+            android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getContext().getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.restartInput(this);
+        }
+    }
+    int spelling() { return (getInputType() & android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) == 0 ? 1 : 0; }
     // the rigs': 1 with a background or a scroll bar, 0 with neither
     int testFramed() { return getBackground() != null || isVerticalScrollBarEnabled() ? 1 : 0; }
     android.text.method.KeyListener savedKeys;

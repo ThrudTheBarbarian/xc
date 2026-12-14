@@ -255,6 +255,18 @@ void nativeChecks(void)
 
     // ---- the full set: headings, fonts, sizes, colours, highlights, alignment, indents ----
     gFails = gFails + FormatChecks.run(gWin.contentView, tv, new NativeProbe(), (i32)300);
+    // ---- spelling: the platform's checker, on by default, off read-only, the text untouched ----
+    Stdio.printf("-- spelling\n");
+    tv.setText(String.withCString((u8*)"Teh quikc brown fox"));
+    ck(tv.nativeSpelling() == (i32)UX_SPELL_TYPING, "spelling: the EditText checks spelling, by default");
+    tv.setEditable(false);
+    ck(tv.nativeSpelling() == (i32)0, "spelling: read-only, off");
+    tv.setEditable(true);
+    tv.setSpellChecking(false);
+    ck(tv.nativeSpelling() == (i32)0, "spelling: setSpellChecking(false): off");
+    tv.setSpellChecking(true);
+    ck(tv.nativeSpelling() == (i32)UX_SPELL_TYPING && tv.text().equals(String.withCString((u8*)"Teh quikc brown fox")),
+       "spelling: back on, the text unchanged");
         Stdio.printf(gFails == (i32)0 ? "PASS: UXTextView on Android\n" : "FAIL: %d check(s)\n", gFails);
     ux_and_test_call_later((pointer)&finish, (i32)300);
     }

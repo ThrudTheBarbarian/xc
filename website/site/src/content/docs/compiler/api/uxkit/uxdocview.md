@@ -130,7 +130,7 @@ it. `findMatchBlock()` is the block the current match is in (-1: none).
 
 ## Topics
 
-[setDoc](#setdoc) · [doc](#doc) · [viewOfBlock](#viewofblock) · [contentHeight](#contentheight) · [relayout](#relayout) · [insertPartAtCaret](#insertpartatcaret) · [insertPartAtCaretWithSource](#insertpartatcaretwithsource) · [removeBlock](#removeblock) · [moveBlock](#moveblock) · [movePartIntoContainer](#movepartintocontainer) · [movePartOutOfContainer](#movepartoutofcontainer) · [caretBlock](#caretblock) · [selectPart](#selectpart) · [selectAll](#selectall) · [isSpanning](#isspanning) · [undo](#undo) · [redo](#redo) · [canUndo](#canundo) · [canRedo](#canredo) · [partWantsHeight](#partwantsheight) · [partDidChange](#partdidchange) · [delegate](#delegate)
+[setDoc](#setdoc) · [doc](#doc) · [viewOfBlock](#viewofblock) · [contentHeight](#contentheight) · [relayout](#relayout) · [insertPartAtCaret](#insertpartatcaret) · [insertPartAtCaretWithSource](#insertpartatcaretwithsource) · [removeBlock](#removeblock) · [moveBlock](#moveblock) · [movePartIntoContainer](#movepartintocontainer) · [movePartOutOfContainer](#movepartoutofcontainer) · [caretBlock](#caretblock) · [selectPart](#selectpart) · [selectAll](#selectall) · [isSpanning](#isspanning) · [undo](#undo) · [redo](#redo) · [canUndo](#canundo) · [canRedo](#canredo) · [partWantsHeight](#partwantsheight) · [partDidChange](#partdidchange) · [setSpellChecking](#setspellchecking--setgrammarchecking) · [setGrammarChecking](#setspellchecking--setgrammarchecking) · [checkSpellingNow](#checkspellingnow) · [delegate](#delegate)
 
 ### setDoc
 
@@ -355,6 +355,31 @@ A part's view says its content changed, such as a cell edited or a molecule
 turned. Call it from the view, or from anywhere inside it. The delegate hears
 [`docPartDidChange`](#delegate) and then `docDidChange`, as for an edit to the
 text. Returns false when the view is in no document.
+
+### setSpellChecking / setGrammarChecking
+
+```c
+void setSpellChecking(bool on)
+void setGrammarChecking(bool on)
+```
+
+Passed to every text block, now and as blocks are added (see
+[`UXTextView.setSpellChecking`](/compiler/api/uxkit/uxtextview/#setspellchecking--setgrammarchecking)).
+Parts aren't checked. Spelling is on by default and grammar off, and a document
+being read checks nothing.
+
+### checkSpellingNow
+
+```c
+i32 checkSpellingNow(void)
+bool showSpellingPanel(void)
+bool selectNextMisspelling(void)
+```
+
+Check Document Now across the text blocks: returns the count marked, or -1
+where the platform can't check on request. `showSpellingPanel` opens the
+platform's panel for the block the user is in. `selectNextMisspelling` steps
+from that block on through the rest.
 
 ### delegate
 

@@ -72,6 +72,12 @@ enum UXKind = {UXKindBox = 0, UXKindView = 1, UXKindButton = 2, UXKindField = 3,
 // resizes natively (AppKit) applies it so the control tracks the frame LIVE during a drag, with no
 // toolkit code in the resize loop; GEM/Win32 ignore it.  Default 0 = pinned top-left, fixed size.
 // Combine the edges a view stays glued to with the dimensions it may stretch.
+// Spelling in a native text view (textViewSetSpelling, textViewSpellCommand).
+#define UX_SPELL_TYPING 1     // misspelled words marked as the user types
+#define UX_SPELL_GRAMMAR 2    // ...and grammar, where the platform checks it
+#define UX_SPELL_CHECK_NOW 1  // command: mark every misspelling now
+#define UX_SPELL_PANEL 2      // command: the platform's spelling panel
+#define UX_SPELL_NEXT 3       // command: select the next misspelling
 #define UX_ANCHOR_LEFT 1
 #define UX_ANCHOR_RIGHT 2
 #define UX_ANCHOR_TOP 4
@@ -758,6 +764,15 @@ protocol UXViewDriver
     optional void textViewSetEditable(i32 handle, i32 node, i32 on);
     // A text view embedded in a larger view (a document): no border, no scroller, no background of its own.
     optional void textViewSetEmbedded(i32 handle, i32 node, i32 on);
+    // Spelling (UX_SPELL_TYPING: misspelled words marked as the user types, with the platform's
+    // suggestions) and grammar (UX_SPELL_GRAMMAR) in the native text view; 0 turns both off.  The marks
+    // are shown, never part of the text.  textViewSpelling reads what the view checks now (-1: cannot
+    // say); textViewSpellCommand does UX_SPELL_CHECK_NOW (the count marked), UX_SPELL_PANEL (1 if the
+    // platform's spelling panel opened) or UX_SPELL_NEXT (1 if a next misspelling was selected), -1
+    // where the platform cannot.
+    optional void textViewSetSpelling(i32 handle, i32 node, i32 flags);
+    optional i32 textViewSpelling(i32 handle, i32 node);
+    optional i32 textViewSpellCommand(i32 handle, i32 node, i32 cmd);
     // A text view's placeholder ("" for none): shown, dimmed, while its text is empty.  The backend
     // keeps its own copy.
     optional void textViewSetPlaceholder(i32 handle, i32 node, u8* text);

@@ -9,6 +9,8 @@
 #import "UXTextView.xc"
 #import "UXGeometry.xc"
 #import "format_checks.xc"
+#import "UXHTMLText.xc"
+extern i32 ux_ak_test_textview_spell_marks(i32 handle, i32 node);
 
 extern void ux_ak_test_textview_type(i32 handle, i32 node, u8* text);
 extern i32 ux_ak_test_textview_placeholder(i32 handle, i32 node, u8* out, i32 cap);
@@ -292,6 +294,42 @@ void main(void)
     AKProbe* probe = new AKProbe();
     probe.handle = win.handle;
     gFails = gFails + FormatChecks.run(content, tv, probe, (i32)270);
+
+    // ---- spelling and grammar ----
+    Stdio.printf("-- spelling and grammar\n");
+    tv.setText(String.withCString((u8*)"Teh quikc brown fox jumpd over the lazy dog."));
+    String* html0 = UXHTMLText.fromAttributed(tv.attributedText(), (i32)0);
+    eqi(tv.nativeSpelling(), (i32)UX_SPELL_TYPING, "spelling: the NSTextView checks spelling as the user types, by default");
+    tv.setGrammarChecking(true);
+    eqi(tv.nativeSpelling(), (i32)(UX_SPELL_TYPING | UX_SPELL_GRAMMAR), "spelling: grammar on, the NSTextView checks both");
+    tv.undo(); // what is to undo before the checking, taken back: the text is the misspelled line again
+    tv.setText(String.withCString((u8*)"Teh quikc brown fox jumpd over the lazy dog."));
+    bool undoBefore = tv.canUndo();
+    String* undoTextBefore = tv.text();
+    i32 marked = tv.checkSpellingNow();
+    ck(marked >= (i32)2, "spelling: Check Document Now marks the misspelled words (Teh, quikc, jumpd)");
+    ck(ux_ak_test_textview_spell_marks(win.handle, (i32)tv.index) >= (i32)2, "spelling: ...shown as the layout's marks");
+    ck(tv.text().equals(String.withCString((u8*)"Teh quikc brown fox jumpd over the lazy dog.")) &&
+       UXHTMLText.fromAttributed(tv.attributedText(), (i32)0).equals(html0),
+       "spelling: the text and its HTML are unchanged by the checking");
+    ck(tv.canUndo() == undoBefore, "spelling: ...and the undo history is as it was");
+    if (undoBefore)
+        {
+        tv.undo();
+        ck(!tv.text().equals(undoTextBefore), "spelling: ...an undo still takes back the last edit, not the checking");
+        tv.redo();
+        }
+    tv.setSelectedRange(Range.make((i32)0, (i32)0));
+    ck(tv.selectNextMisspelling() && tv.selectedRange().len > (i32)0, "spelling: the next misspelling selected");
+    tv.setEditable(false);
+    eqi(tv.nativeSpelling(), (i32)0, "spelling: read-only, the NSTextView checks nothing");
+    tv.setEditable(true);
+    tv.setSpellChecking(false);
+    eqi(tv.nativeSpelling(), (i32)0, "spelling: setSpellChecking(false): off natively");
+    eqi(ux_ak_test_textview_spell_marks(win.handle, (i32)tv.index), (i32)0, "spelling: ...and its marks are gone");
+    tv.setSpellChecking(true);
+    tv.setGrammarChecking(false);
+    eqi(tv.nativeSpelling(), (i32)UX_SPELL_TYPING, "spelling: back on, grammar off");
 
     if (gFails == (i32)0)
         {

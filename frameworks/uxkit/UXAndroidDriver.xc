@@ -888,6 +888,8 @@ i32 ux_and_clip_count(void);
 
 void ux_and_textview_set_editable(i32 handle, i32 node, i32 on);
 void ux_and_textview_set_embedded(i32 handle, i32 node, i32 on);
+void ux_and_textview_set_spelling(i32 handle, i32 node, i32 flags);
+i32 ux_and_textview_spelling(i32 handle, i32 node);
 void ux_and_textview_set_placeholder(i32 handle, i32 node, u8* text);
 i32 ux_and_textview_content_height(i32 handle, i32 node, i32 width);
 class UXAndroidDriver : Object<UXViewDriver>
@@ -1804,6 +1806,14 @@ class UXAndroidDriver : Object<UXViewDriver>
     void textViewSetEmbedded(i32 handle, i32 node, i32 on)
         {
         ux_and_textview_set_embedded(handle, node, on);
+        }
+    void textViewSetSpelling(i32 handle, i32 node, i32 flags)
+        {
+        ux_and_textview_set_spelling(handle, node, flags);
+        }
+    i32 textViewSpelling(i32 handle, i32 node)
+        {
+        return ux_and_textview_spelling(handle, node);
         }
     void textViewSetPlaceholder(i32 handle, i32 node, u8* text)
         {

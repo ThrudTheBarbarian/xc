@@ -12,6 +12,7 @@
 #import "UXRscJson.xc"
 #import "UXRscWrite.xc"
 #import "UXGeometry.xc"
+#import "UXHTMLText.xc"
 #import "format_checks.xc"
 
 // the RichEdit's typing: each character as the WM_CHAR a key press makes (ASCII here)
@@ -485,6 +486,26 @@ void main(void)
         body.setSelectedRange(Range.make((i32)10, (i32)4));
         fbar.perform((i32)UX_FMT_CMD_BOLD);
         ck(boldAt(body, (i32)10) && fbar.isOn((i32)UX_FMT_CMD_BOLD), "...its Bold acts on the RichEdit, and shows it");
+
+        // Wine's RichEdit has no spell checker and keeps no IMF_SPELLCHECKING; Windows 8 and later do
+        bool wine = GetProcAddress(LoadLibraryA((u8*)"ntdll.dll"), (u8*)"wine_get_version") != (pointer)0;
+        i32 on = wine ? (i32)0 : (i32)UX_SPELL_TYPING;
+        Stdio.printf("-- spelling%s\n", wine ? " (Wine: its RichEdit has no checker, so it reads back off)" : "");
+        body.setText(String.withCString((u8*)"Teh quikc brown fox"));
+        String* sh0 = UXHTMLText.fromAttributed(body.attributedText(), (i32)0);
+        ck(body.nativeSpelling() == on, "spelling: the RichEdit checks spelling as the user types, by default");
+        body.setGrammarChecking(true);
+        ck(body.nativeSpelling() == on, "spelling: grammar asked for, RichEdit still checks spelling only");
+        ck(body.checkSpellingNow() == (i32)-1 && !body.showSpellingPanel(), "spelling: no check on request and no panel on Windows");
+        body.setEditable(false);
+        ck(body.nativeSpelling() == (i32)0, "spelling: read-only, the RichEdit checks nothing");
+        body.setEditable(true);
+        body.setSpellChecking(false);
+        ck(body.nativeSpelling() == (i32)0, "spelling: setSpellChecking(false): off in the RichEdit");
+        body.setSpellChecking(true);
+        ck(body.nativeSpelling() == on, "spelling: back on");
+        ck(body.text().equals(String.withCString((u8*)"Teh quikc brown fox")) &&
+           UXHTMLText.fromAttributed(body.attributedText(), (i32)0).equals(sh0), "spelling: the text and its HTML unchanged");
         }
 
     if (gFails == (i32)0)

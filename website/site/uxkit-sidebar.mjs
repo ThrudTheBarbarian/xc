@@ -57,6 +57,7 @@ export default {
 				{ label: 'UXFormatBar', slug: 'compiler/api/uxkit/uxformatbar' },
 				{ label: 'UXFindBar', slug: 'compiler/api/uxkit/uxfindbar' },
 				{ label: 'UXFormatPanels', slug: 'compiler/api/uxkit/uxformatpanels' },
+				{ label: 'UXSpelling', slug: 'compiler/api/uxkit/uxspelling' },
 				{ label: 'UXFindable', slug: 'compiler/api/uxkit/uxfindable' },
 				{ label: 'UXStatusLine', slug: 'compiler/api/uxkit/uxstatusline' },
 				{ label: 'UXStepper', slug: 'compiler/api/uxkit/uxstepper' },

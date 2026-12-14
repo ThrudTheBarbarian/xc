@@ -52,6 +52,7 @@ i32 UXK_ABI_SYM(void)
 #import "UXFind.xc"
 #import "UXFindBar.xc"
 #import "UXFormatPanels.xc"
+#import "UXSpelling.xc"
 #import "UXOutlineView.xc"
 
 // ---- the rest of the toolkit ------------------------------------------------

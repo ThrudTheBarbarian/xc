@@ -510,6 +510,13 @@ i32 WideCharToMultiByte(u32 cp, u32 flags, pointer wc, i32 cch, pointer mb, i32 
 #define EM_SETCHARFORMAT $0444
 #define EM_SETEVENTMASK $0445
 #define EM_SETPARAFORMAT $0447
+// Spelling in a RichEdit (Windows 8 on): the text services on (EM_SETEDITSTYLE SES_USECTF), then
+// IMF_SPELLCHECKING in its language options.
+#define EM_SETLANGOPTIONS $0478
+#define EM_GETLANGOPTIONS $0479
+#define IMF_SPELLCHECKING $0800
+#define EM_SETEDITSTYLE $04CC
+#define SES_USECTF $00010000
 #define EM_SETUNDOLIMIT $0452
 #define EM_GETTEXTEX $045E
 #define EM_GETTEXTLENGTHEX $045F

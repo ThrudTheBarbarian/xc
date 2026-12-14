@@ -1748,6 +1748,14 @@ class UXWebDriver : Object<UXViewDriver>
         {
         ux_tv_set_embedded(handle, node, on);
         }
+    void textViewSetSpelling(i32 handle, i32 node, i32 flags)
+        {
+        ux_tv_set_spelling(handle, node, flags);
+        }
+    i32 textViewSpelling(i32 handle, i32 node)
+        {
+        return ux_tv_spelling(handle, node);
+        }
     void textViewSetPlaceholder(i32 handle, i32 node, u8* text)
         {
         ux_tv_set_placeholder(handle, node, text);

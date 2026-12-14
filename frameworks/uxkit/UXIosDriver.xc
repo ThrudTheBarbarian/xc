@@ -217,6 +217,8 @@ void ux_ios_textview_focus(i32 handle, i32 node);
 i32 ux_ios_textview_has_focus(i32 handle, i32 node);
 void ux_ios_textview_set_editable(i32 handle, i32 node, i32 on);
 void ux_ios_textview_set_embedded(i32 handle, i32 node, i32 on);
+void ux_ios_textview_set_spelling(i32 handle, i32 node, i32 flags);
+i32 ux_ios_textview_spelling(i32 handle, i32 node);
 void ux_ios_textview_set_placeholder(i32 handle, i32 node, u8* text);
 i32 ux_ios_textview_content_height(i32 handle, i32 node, i32 width);
 void ux_ios_textview_set_look(i32 handle, i32 node, i32 bg, i32 ink, i32 caret, i32 sel, i32 size, i32 mono);
@@ -1777,6 +1779,14 @@ class UXIosDriver : Object<UXViewDriver>
     void textViewSetEmbedded(i32 handle, i32 node, i32 on)
         {
         ux_ios_textview_set_embedded(handle, node, on);
+        }
+    void textViewSetSpelling(i32 handle, i32 node, i32 flags)
+        {
+        ux_ios_textview_set_spelling(handle, node, flags);
+        }
+    i32 textViewSpelling(i32 handle, i32 node)
+        {
+        return ux_ios_textview_spelling(handle, node);
         }
     void textViewSetPlaceholder(i32 handle, i32 node, u8* text)
         {

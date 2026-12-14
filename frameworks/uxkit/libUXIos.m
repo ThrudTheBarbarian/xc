@@ -5175,6 +5175,28 @@ void ux_ios_textview_set_embedded(int handle, int node, int on)
     tv.layer.cornerRadius = on ? 0.0 : 5.0;
     tv.backgroundColor = on ? UIColor.clearColor : UIColor.systemBackgroundColor;
     }
+/* Misspellings marked as the user types (bit 0): UIKit's own checker on the text view; it checks no
+   grammar.  ux_ios_textview_spelling reads it back. */
+void ux_ios_textview_set_spelling(int handle, int node, int flags)
+    {
+    UITextView* tv = ios_tv(handle, node);
+    if (!tv)
+        return;
+    UITextSpellCheckingType want = (flags & 1) ? UITextSpellCheckingTypeYes : UITextSpellCheckingTypeNo;
+    if (tv.spellCheckingType != want)
+        {
+        tv.spellCheckingType = want;
+        if (tv.isFirstResponder)
+            [tv reloadInputViews];
+        }
+    }
+int ux_ios_textview_spelling(int handle, int node)
+    {
+    UITextView* tv = ios_tv(handle, node);
+    if (!tv)
+        return -1;
+    return tv.spellCheckingType == UITextSpellCheckingTypeNo ? 0 : 1;
+    }
 /* For tests: whether the text view has a border or scrolls itself (1), or neither (0); -1 for none. */
 int ux_ios_test_textview_framed(int handle, int node)
     {

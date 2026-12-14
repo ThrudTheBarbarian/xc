@@ -178,6 +178,8 @@ class UXTextView : UXView<UXFindable>
     bool sensitive; // kept from the platform's text services, and no undo of it (setSensitive)
     bool readOnly;  // shown and selectable, not edited by the user (setEditable(false))
     bool embedded;  // part of a larger view (a document): no border, no scroller of its own
+    bool spelling;  // misspelled words marked as the user types (setSpellChecking)
+    bool grammar;   // ...and grammar, where the platform checks it (setGrammarChecking)
     bool wantsFocus; // focus() before the native view was made: it takes the keyboard once it is
     bool userSelecting; // true while the selection the delegate hears of is the user's, in the native view
     weak : UXTextViewDelegate* delegate;
@@ -222,6 +224,8 @@ class UXTextView : UXView<UXFindable>
         readOnly = false;
         sharedUndo = false;
         wantsFocus = false;
+        spelling = true;
+        grammar = false;
         }
 
     UXKind kind(void)
@@ -1025,6 +1029,7 @@ class UXTextView : UXView<UXFindable>
             undoer.removeAllActions();
             }
         self.pushSensitive();
+        self.pushSpelling();
         }
     void pushSensitive(void)
         {
@@ -1046,6 +1051,7 @@ class UXTextView : UXView<UXFindable>
         {
         readOnly = !on;
         self.pushEditable();
+        self.pushSpelling();
         }
     bool isEditable(void)
         {
@@ -1073,6 +1079,96 @@ class UXTextView : UXView<UXFindable>
                 f(nativeWin, nativeNode, embedded ? (i32)1 : (i32)0);
                 }
             }
+        }
+    // ---- spelling and grammar ----------------------------------------------------------------
+    // Misspelled words marked as the user types (the platform's underline, its suggestions and its
+    // Ignore and Learn on the context menu), where the platform checks spelling: AppKit, Windows 8 and
+    // later, the web, iOS and Android; a plain GTK 4 text view has no checker, so nothing is marked
+    // there.  On by default for an editable view; never while the view is read-only (setEditable(false))
+    // or sensitive (setSensitive), whatever is asked.  Marks are shown, never part of the text: not in
+    // its runs, its undo or toHTML, and the checker changes no word by itself.
+    void setSpellChecking(bool on)
+        {
+        spelling = on;
+        self.pushSpelling();
+        }
+    bool isSpellChecking(void)
+        {
+        return spelling;
+        }
+    // Grammar checked along with spelling, where the platform does (AppKit); off by default.  It needs
+    // spelling on.
+    void setGrammarChecking(bool on)
+        {
+        grammar = on;
+        self.pushSpelling();
+        }
+    bool isGrammarChecking(void)
+        {
+        return grammar;
+        }
+    // What is asked of the platform now: UX_SPELL_TYPING and UX_SPELL_GRAMMAR, none while read-only or
+    // sensitive.
+    i32 spellingFlags(void)
+        {
+        if (!spelling || readOnly || sensitive)
+            {
+            return (i32)0;
+            }
+        return grammar ? (i32)(UX_SPELL_TYPING | UX_SPELL_GRAMMAR) : (i32)UX_SPELL_TYPING;
+        }
+    void pushSpelling(void)
+        {
+        callback f void(i32 handle, i32 node, i32 flags) = &gDriver.textViewSetSpelling;
+        if (f)
+            {
+            if (self.isNative())
+                {
+                f(nativeWin, nativeNode, self.spellingFlags());
+                }
+            }
+        }
+    // What the native view checks now, as UX_SPELL_* flags, or -1 where the platform cannot say (or has
+    // no checker).
+    i32 nativeSpelling(void)
+        {
+        callback f i32(i32 handle, i32 node) = &gDriver.textViewSpelling;
+        if (f)
+            {
+            if (self.isNative())
+                {
+                return f(nativeWin, nativeNode);
+                }
+            }
+        return (i32)-1;
+        }
+    // Check Document Now: every misspelled word marked at once.  The count marked, or -1 where the
+    // platform cannot check on request.
+    i32 checkSpellingNow(void)
+        {
+        return self.spellCommand((i32)UX_SPELL_CHECK_NOW);
+        }
+    // Show Spelling and Grammar: the platform's spelling panel, true where one opened (AppKit).
+    bool showSpellingPanel(void)
+        {
+        return self.spellCommand((i32)UX_SPELL_PANEL) > (i32)0;
+        }
+    // The next misspelled word after the selection selected, true if there is one (AppKit).
+    bool selectNextMisspelling(void)
+        {
+        return self.spellCommand((i32)UX_SPELL_NEXT) > (i32)0;
+        }
+    i32 spellCommand(i32 cmd)
+        {
+        callback f i32(i32 handle, i32 node, i32 cmd) = &gDriver.textViewSpellCommand;
+        if (f)
+            {
+            if (self.isNative())
+                {
+                return f(nativeWin, nativeNode, cmd);
+                }
+            }
+        return (i32)-1;
         }
     // ---- placeholder and counts --------------------------------------------------------------
     // Words shown, dimmed, while the text is empty ("Add a note"): the platform's own placeholder
@@ -1243,6 +1339,7 @@ class UXTextView : UXView<UXFindable>
         self.pushSensitive();
         self.pushEditable();
         self.pushEmbedded();
+        self.pushSpelling();
         self.pushPlaceholder();
         self.pushNativeUndo();
         self.pushLook();

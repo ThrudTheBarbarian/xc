@@ -30,7 +30,7 @@ GROUPS = {
         "UXDragSession", "UXPasteboard", "UXOpenPanel", "UXFilePanel",
         "UXFileChooser", "UXKeyValueStore", "UXStatusItem", "UXLoginItem"],
     "Text & content": ["UXString", "UXText", "UXTextLayout", "UXFont", "UXMarkdown", "UXDate",
-        "UXDoc", "UXDocPart", "UXDocView", "UXDocPrint", "UXPartKind", "UXFindable", "UXFindBar", "UXFormatPanels", "UXScore", "UXStaffView",
+        "UXDoc", "UXDocPart", "UXDocView", "UXDocPrint", "UXPartKind", "UXFindable", "UXFindBar", "UXFormatPanels", "UXSpelling", "UXScore", "UXStaffView",
         "UXChessPosition", "UXChessBoardView"],
     "Geometry & drawing": ["UXGeom", "UXRect", "UXPoint", "UXSize", "UXGraphics",
         "UXPainter", "UXShapePath", "UXColor", "UXColorMap", "UXGradient", "UXIcon", "UXImage", "UXAnimation",

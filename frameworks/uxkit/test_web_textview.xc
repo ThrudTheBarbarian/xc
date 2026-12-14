@@ -99,6 +99,18 @@ class Steps : Object<UXTextViewDelegate>
             step = (i32)6;
             // the full set: headings, fonts, sizes, colours, highlights, alignment, indents
             gFails = gFails + FormatChecks.run(gWebWin.contentView, tv, new WebProbe(), (i32)200);
+            // spelling: the editor's own spellcheck, on by default, off read-only, never in the HTML
+            Stdio.printf("-- spelling\n");
+            String* sh0 = tv.htmlText();
+            ck(tv.nativeSpelling() == (i32)UX_SPELL_TYPING, "spelling: the editor's spellcheck is on by default");
+            tv.setEditable(false);
+            ck(tv.nativeSpelling() == (i32)0, "spelling: read-only, off");
+            tv.setEditable(true);
+            tv.setSpellChecking(false);
+            ck(tv.nativeSpelling() == (i32)0, "spelling: setSpellChecking(false): off");
+            tv.setSpellChecking(true);
+            ck(tv.nativeSpelling() == (i32)UX_SPELL_TYPING && tv.htmlText().equals(sh0) && !sh0.contains(String.withCString((u8*)"spellcheck")),
+               "spelling: back on; the HTML unchanged and without the attribute");
             Stdio.printf(gFails == (i32)0 ? "PASS: UXTextView in a browser\n" : "FAIL: %d check(s)\n", gFails);
             gTheApp.stop();
             }

@@ -1,0 +1,184 @@
+// UXSpelling.xc — an Edit menu's Spelling and Grammar submenu, driving a UXTextView or a UXDocView:
+//
+//     UXSpelling.addSpellingItems(editMenu, docView);   // or nil: whichever text view has the keyboard
+//
+// Show Spelling and Grammar (Command-colon; F7 elsewhere) opens the platform's spelling panel where it
+// has one (AppKit), else selects the next misspelled word where the platform can find one; Check
+// Document Now (Command-semicolon) marks every misspelling; Check Spelling While Typing and Check
+// Grammar With Spelling turn the checking on and off, each with a check mark.  The checking itself is
+// UXTextView.setSpellChecking and setGrammarChecking (a UXDocView passes them to its text blocks).
+#import "UXView.xc"
+#import "UXMenu.xc"
+#import "UXTextView.xc"
+#import "UXDocView.xc"
+#import "UXApplication.xc"
+
+// The controllers addSpellingItems made: a menu item never owns its target (a stored callback holds it
+// weakly), and a menu lives as long as the program, so its controller is kept here.
+Array<UXSpelling>* gUXSpellingKept;
+
+class UXSpelling : Object
+    {
+    weak : UXView* target;     // the text view or document view the items act on; nil: the one in use
+    UXMenuItem* typingItem;    // Check Spelling While Typing
+    UXMenuItem* grammarItem;   // Check Grammar With Spelling
+
+    // A Spelling and Grammar submenu added to menu (an Edit menu), acting on target (a UXTextView or a
+    // UXDocView), or, with nil, on whichever of those has the keyboard when an item is picked.  Returns
+    // the controller (kept for the life of the program).
+    static UXSpelling* addSpellingItems(UXMenu* menu, UXView* target)
+        {
+        UXSpelling* c = new UXSpelling();
+        c.target = target;
+        if (gUXSpellingKept == (Array<UXSpelling>*)0)
+            {
+            gUXSpellingKept = new Array();
+            }
+        gUXSpellingKept.add(c);
+        UXMenu* sub = menu.addSubmenu((u8*)"Spelling and Grammar");
+        sub.addItem((u8*)"Show Spelling and Grammar", &c.menuPanel)
+            .setShortcutMods((u16)':', (i32)UX_MOD_COMMAND)
+            .setShortcutElsewhere((u16)UX_KEY_F7, (i32)0);
+        sub.addItem((u8*)"Check Document Now", &c.menuCheckNow).setShortcutMods((u16)';', (i32)UX_MOD_COMMAND);
+        sub.addSeparator();
+        c.typingItem = sub.addItem((u8*)"Check Spelling While Typing", &c.menuTyping);
+        c.grammarItem = sub.addItem((u8*)"Check Grammar With Spelling", &c.menuGrammar);
+        c.refreshChecks();
+        return c;
+        }
+
+    // The view the items act on now: the target, or the text view (or the document view round it) that
+    // has the keyboard in the key window.
+    UXView* current(void)
+        {
+        if (target != (UXView*)0)
+            {
+            return target;
+            }
+        UXApplication* app = gApp;
+        UXWindow* w = app != (UXApplication*)0 ? app.keyWindow : (UXWindow*)0;
+        UXView* v = w != (UXWindow*)0 ? (UXView* ?)w.firstResponder : (UXView*)0;
+        UXView* found = (UXView*)0;
+        while (v != (UXView*)0)
+            {
+            if ((UXDocView* ?)v != (UXDocView*)0)
+                {
+                return v; // a document round the text block: it acts on all its blocks
+                }
+            if (found == (UXView*)0 && (UXTextView* ?)v != (UXTextView*)0)
+                {
+                found = v;
+                }
+            v = v.superview;
+            }
+        return found;
+        }
+    bool spellingOn(void)
+        {
+        UXView* v = self.current();
+        UXDocView* d = (UXDocView* ?)v;
+        if (d != (UXDocView*)0)
+            {
+            return d.isSpellChecking();
+            }
+        UXTextView* t = (UXTextView* ?)v;
+        return t != (UXTextView*)0 && t.isSpellChecking();
+        }
+    bool grammarOn(void)
+        {
+        UXView* v = self.current();
+        UXDocView* d = (UXDocView* ?)v;
+        if (d != (UXDocView*)0)
+            {
+            return d.isGrammarChecking();
+            }
+        UXTextView* t = (UXTextView* ?)v;
+        return t != (UXTextView*)0 && t.isGrammarChecking();
+        }
+    // The two toggles' check marks as the view in use has them.
+    void refreshChecks(void)
+        {
+        self.check(typingItem, self.spellingOn());
+        self.check(grammarItem, self.grammarOn());
+        }
+    void check(UXMenuItem* it, bool on)
+        {
+        UXApplication* app = gApp;
+        if (app != (UXApplication*)0 && app.menuBar != (UXMenuBar*)0)
+            {
+            app.menuBar.setItemChecked(it, on);
+            }
+        else
+            {
+            it.checked = on;
+            }
+        }
+
+    void menuTyping(UXMenuItem* mi)
+        {
+        bool on = !self.spellingOn();
+        UXView* v = self.current();
+        UXDocView* d = (UXDocView* ?)v;
+        UXTextView* t = (UXTextView* ?)v;
+        if (d != (UXDocView*)0)
+            {
+            d.setSpellChecking(on);
+            }
+        else if (t != (UXTextView*)0)
+            {
+            t.setSpellChecking(on);
+            }
+        self.refreshChecks();
+        }
+    void menuGrammar(UXMenuItem* mi)
+        {
+        bool on = !self.grammarOn();
+        UXView* v = self.current();
+        UXDocView* d = (UXDocView* ?)v;
+        UXTextView* t = (UXTextView* ?)v;
+        if (d != (UXDocView*)0)
+            {
+            d.setGrammarChecking(on);
+            }
+        else if (t != (UXTextView*)0)
+            {
+            t.setGrammarChecking(on);
+            }
+        self.refreshChecks();
+        }
+    void menuCheckNow(UXMenuItem* mi)
+        {
+        UXView* v = self.current();
+        UXDocView* d = (UXDocView* ?)v;
+        UXTextView* t = (UXTextView* ?)v;
+        if (d != (UXDocView*)0)
+            {
+            d.checkSpellingNow();
+            }
+        else if (t != (UXTextView*)0)
+            {
+            t.checkSpellingNow();
+            }
+        }
+    // The platform's panel where it has one; else the next misspelling selected.
+    void menuPanel(UXMenuItem* mi)
+        {
+        UXView* v = self.current();
+        UXDocView* d = (UXDocView* ?)v;
+        UXTextView* t = (UXTextView* ?)v;
+        if (d != (UXDocView*)0)
+            {
+            if (!d.showSpellingPanel())
+                {
+                d.selectNextMisspelling();
+                }
+            }
+        else if (t != (UXTextView*)0)
+            {
+            if (!t.showSpellingPanel())
+                {
+                t.selectNextMisspelling();
+                }
+            }
+        }
+    }

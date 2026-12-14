@@ -67,7 +67,7 @@ content clears a find.
 
 ## Topics
 
-[setAttributedText](#setattributedtext) · [setText](#settext) · [attributedText](#attributedtext) · [text](#text) · [htmlText](#htmltext--sethtmltext) · [setHTMLText](#htmltext--sethtmltext) · [length](#length) · [selectedRange](#selectedrange) · [setSelectedRange](#setselectedrange) · [focus](#focus) · [insertText](#inserttext) · [toggleBold](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleItalic](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleUnderline](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleStrikethrough](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [setLink](#setlink) · [linkAt](#linkat--selectionlink--linkrange) · [selectionLink](#linkat--selectionlink--linkrange) · [linkRange](#linkat--selectionlink--linkrange) · [quoteLevel](#quotelevel--setquotelevel) · [setQuoteLevel](#quotelevel--setquotelevel) · [increaseQuoteLevel](#increasequotelevel--decreasequotelevel) · [decreaseQuoteLevel](#increasequotelevel--decreasequotelevel) · [listKind](#listkind) · [toggleList](#togglelist) · [setColor](#setcolor) · [setHighlight](#sethighlight) · [setFontFamily](#setfontfamily) · [setFontSize](#setfontsize) · [setAlignment](#setalignment) · [alignmentOfSelection](#setalignment) · [headingLevel](#headinglevel--setheading) · [setHeading](#headinglevel--setheading) · [indentLevel](#indentlevel--setindentlevel--indent--outdent) · [setIndentLevel](#indentlevel--setindentlevel--indent--outdent) · [indent](#indentlevel--setindentlevel--indent--outdent) · [outdent](#indentlevel--setindentlevel--indent--outdent) · [selectionStyle](#selectionstyle) · [setBackgroundColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setInk](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setCaretColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setSelectionColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setDefaultFontSize](#setdefaultfontsize) · [setMonospace](#setmonospace) · [setPlaceholder](#setplaceholder) · [showsPlaceholder](#showsplaceholder) · [wordCount](#wordcount--charactercount) · [characterCount](#wordcount--charactercount) · [setCountLabel](#setcountlabel) · [undo](#undo--redo) · [redo](#undo--redo) · [canUndo](#canundo--canredo) · [canRedo](#canundo--canredo) · [delegate](#delegate)
+[setAttributedText](#setattributedtext) · [setText](#settext) · [attributedText](#attributedtext) · [text](#text) · [htmlText](#htmltext--sethtmltext) · [setHTMLText](#htmltext--sethtmltext) · [length](#length) · [selectedRange](#selectedrange) · [setSelectedRange](#setselectedrange) · [focus](#focus) · [insertText](#inserttext) · [toggleBold](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleItalic](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleUnderline](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [toggleStrikethrough](#togglebold--toggleitalic--toggleunderline--togglestrikethrough) · [setLink](#setlink) · [linkAt](#linkat--selectionlink--linkrange) · [selectionLink](#linkat--selectionlink--linkrange) · [linkRange](#linkat--selectionlink--linkrange) · [quoteLevel](#quotelevel--setquotelevel) · [setQuoteLevel](#quotelevel--setquotelevel) · [increaseQuoteLevel](#increasequotelevel--decreasequotelevel) · [decreaseQuoteLevel](#increasequotelevel--decreasequotelevel) · [listKind](#listkind) · [toggleList](#togglelist) · [setColor](#setcolor) · [setHighlight](#sethighlight) · [setFontFamily](#setfontfamily) · [setFontSize](#setfontsize) · [setAlignment](#setalignment) · [alignmentOfSelection](#setalignment) · [headingLevel](#headinglevel--setheading) · [setHeading](#headinglevel--setheading) · [indentLevel](#indentlevel--setindentlevel--indent--outdent) · [setIndentLevel](#indentlevel--setindentlevel--indent--outdent) · [indent](#indentlevel--setindentlevel--indent--outdent) · [outdent](#indentlevel--setindentlevel--indent--outdent) · [selectionStyle](#selectionstyle) · [setBackgroundColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setInk](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setCaretColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setSelectionColor](#setbackgroundcolor--setink--setcaretcolor--setselectioncolor) · [setDefaultFontSize](#setdefaultfontsize) · [setMonospace](#setmonospace) · [setSpellChecking](#setspellchecking--setgrammarchecking) · [setGrammarChecking](#setspellchecking--setgrammarchecking) · [checkSpellingNow](#checkspellingnow) · [showSpellingPanel](#showspellingpanel--selectnextmisspelling) · [selectNextMisspelling](#showspellingpanel--selectnextmisspelling) · [setPlaceholder](#setplaceholder) · [showsPlaceholder](#showsplaceholder) · [wordCount](#wordcount--charactercount) · [characterCount](#wordcount--charactercount) · [setCountLabel](#setcountlabel) · [undo](#undo--redo) · [redo](#undo--redo) · [canUndo](#canundo--canredo) · [canRedo](#canundo--canredo) · [delegate](#delegate)
 
 ### setAttributedText
 
@@ -376,6 +376,57 @@ void setMonospace(bool on)
 
 Whether text with no face of its own is monospace. Such text does not read
 back as having the `monospace` attribute.
+
+### setSpellChecking / setGrammarChecking
+
+```c
+void setSpellChecking(bool on)
+bool isSpellChecking(void)
+void setGrammarChecking(bool on)
+bool isGrammarChecking(void)
+```
+
+Misspelled words are marked as the user types, with the platform's own
+underline. The platform's suggestions and its Ignore and Learn commands are on
+the view's context menu. Spelling is on by default, and grammar is off.
+Neither is ever checked while the view is read-only
+(`setEditable(false)`) or sensitive (`setSensitive`). The settings are kept, and apply again when
+the view is editable.
+
+The marks are only shown: they're never in the text's runs, its undo history
+or [`htmlText`](#htmltext--sethtmltext), and the checker changes no word by
+itself.
+
+| Platform | Spelling | Grammar |
+|---|---|---|
+| macOS | NSTextView's continuous spell checking | yes |
+| Windows 8 and later | RichEdit's own checker | no |
+| Web | the editor's `spellcheck` | no |
+| iOS | UITextView's spell checking | no |
+| Android | the EditText's spell checker | no |
+| Linux (GTK 4) | none: a GtkTextView has no checker | no |
+
+### checkSpellingNow
+
+```c
+i32 checkSpellingNow(void)
+```
+
+Check Document Now: every misspelled word is marked at once. Returns how many
+were marked, or -1 where the platform can't check on request (only macOS can).
+
+### showSpellingPanel / selectNextMisspelling
+
+```c
+bool showSpellingPanel(void)
+bool selectNextMisspelling(void)
+```
+
+`showSpellingPanel` opens the platform's spelling panel, and returns true if
+it opened (macOS). `selectNextMisspelling` selects the next misspelled word
+after the selection, and returns true if there was one (macOS).
+[`UXSpelling`](/compiler/api/uxkit/uxspelling/) gives an Edit menu items for
+all of these.
 
 ### setPlaceholder
 

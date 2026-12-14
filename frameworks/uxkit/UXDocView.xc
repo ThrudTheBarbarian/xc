@@ -134,6 +134,8 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
     Array<Number>* findBlock;  // ...the block each match is in
     Array<Number>* findInBlock; // ...its index among that block's matches
     bool editing;
+    bool spelling;                 // its text blocks check spelling as the user types (setSpellChecking)
+    bool grammar;                  // ...and grammar (setGrammarChecking)
     Array<UXView>* blockViews;     // one per block, in order
     weak : UXDocViewDelegate* delegate;
     // Given to each of its text views (UXTextView.formatObserver): a format bar following whichever
@@ -166,6 +168,8 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
         selectedPart = (i32)-1;
         focusedPart = (i32)-1;
         toldPart = (i32)-1;
+        spelling = true;
+        grammar = false;
         }
 
     // Show doc: the reader (editable false) or compose (true).  The views are made now; the layout
@@ -198,6 +202,93 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
             }
         self.relayout();
         }
+    // ---- spelling and grammar ----------------------------------------------------------------------
+    // Its text blocks check spelling as the user types (UXTextView.setSpellChecking), now and as blocks
+    // come; parts are not checked.  On by default; shown only while it is edited (a text block that is
+    // read checks nothing).
+    void setSpellChecking(bool on)
+        {
+        spelling = on;
+        for (u32 i = (u32)0; i < blockViews.count(); i = i + (u32)1)
+            {
+            UXTextView* tv = (UXTextView* ?)blockViews.get(i);
+            if (tv != (UXTextView*)0)
+                {
+                tv.setSpellChecking(on);
+                }
+            }
+        }
+    bool isSpellChecking(void)
+        {
+        return spelling;
+        }
+    // ...and grammar, where the platform checks it; off by default.
+    void setGrammarChecking(bool on)
+        {
+        grammar = on;
+        for (u32 i = (u32)0; i < blockViews.count(); i = i + (u32)1)
+            {
+            UXTextView* tv = (UXTextView* ?)blockViews.get(i);
+            if (tv != (UXTextView*)0)
+                {
+                tv.setGrammarChecking(on);
+                }
+            }
+        }
+    bool isGrammarChecking(void)
+        {
+        return grammar;
+        }
+    // Check Document Now across its text blocks: the count of misspellings marked, or -1 where the
+    // platform cannot check on request.
+    i32 checkSpellingNow(void)
+        {
+        i32 total = (i32)-1;
+        for (u32 i = (u32)0; i < blockViews.count(); i = i + (u32)1)
+            {
+            UXTextView* tv = (UXTextView* ?)blockViews.get(i);
+            if (tv != (UXTextView*)0)
+                {
+                i32 n = tv.checkSpellingNow();
+                if (n >= (i32)0)
+                    {
+                    total = (total < (i32)0 ? (i32)0 : total) + n;
+                    }
+                }
+            }
+        return total;
+        }
+    // The platform's spelling panel, for the text block the user is in (or the first): true if it opened.
+    bool showSpellingPanel(void)
+        {
+        UXTextView* tv = self.spellBlock();
+        return tv != (UXTextView*)0 && tv.showSpellingPanel();
+        }
+    // The next misspelling, from the block the user is in on through the blocks after it: true if one was
+    // selected (where the platform finds them on request).
+    bool selectNextMisspelling(void)
+        {
+        u32 from = focusText < blockViews.count() ? focusText : (u32)0;
+        for (u32 i = from; i < blockViews.count(); i = i + (u32)1)
+            {
+            UXTextView* tv = (UXTextView* ?)blockViews.get(i);
+            if (tv != (UXTextView*)0 && tv.selectNextMisspelling())
+                {
+                focusText = i;
+                return true;
+                }
+            }
+        return false;
+        }
+    UXTextView* spellBlock(void)
+        {
+        UXTextView* tv = focusText < blockViews.count() ? (UXTextView* ?)blockViews.get(focusText) : (UXTextView*)0;
+        for (u32 i = (u32)0; tv == (UXTextView*)0 && i < blockViews.count(); i = i + (u32)1)
+            {
+            tv = (UXTextView* ?)blockViews.get(i);
+            }
+        return tv;
+        }
     // Its text views, now and to come, tell o of their changes and selections.
     void setTextObserver(callback o void(UXTextView* tv))
         {
@@ -221,6 +312,8 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
             tv.setEmbedded(true); // the document scrolls; the block has no border or scroller of its own
             tv.setAttributedText(b.text);
             tv.setEditable(editing);
+            tv.setSpellChecking(spelling);
+            tv.setGrammarChecking(grammar);
             tv.delegate = (UXTextViewDelegate*)self;
             tv.formatObserver = textObserver;
             if (history != (UndoManager*)0)
