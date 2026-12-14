@@ -6699,6 +6699,66 @@ i32 wasmMultiSourceBuild(DriverOptions* d, Array* srcs, Array* flags, String* ou
     return External.run(argv);
 }
 
+// Whether this program's link takes a shared libRuntime: the checks
+// resolveRuntimeLib makes, without what it sets. Without one, each object a
+// several-source build makes from xc or from a C or C++ file's xcc half
+// carries a runtime of its own, pruned to what it uses, and their class
+// tables differ under the same names (#1555).
+bool linkSharesRuntime(DriverOptions* d)
+{
+    if (Platform.env(String.withCString("XCC_NO_RUNTIME_LIB")).equals(String.withCString("1"))) return false;
+    if (d.noRuntimeLib() || d.caps().staticLink() || d.targetRow() == (TargetRow*)0) return false;
+    String* root = supportRoot(d.fe());
+    if (root == (String*)0) return false;
+    Array* exts = d.targetRow().libExts();
+    for (u32 i = (u32)0; exts != (Array*)0 && i < exts.count(); i = i + (u32)1) {
+        String* f = String.withString(root);
+        f.appendCString("/runtime-lib/");
+        f.append(d.targetRow().name());
+        f.appendCString("/libRuntime.");
+        f.append((String*)exts.get(i));
+        if (Files.exists(f)) return true;
+    }
+    return false;
+}
+
+// A C or C++ file of a several-source build compiled whole by clang (or the
+// language's own compiler), with the line's -I, -D, -U, -O, -g and its
+// language's -std=, into a plain object: no xcc half, so no runtime of its
+// own and no lifted loops (#1555). Returns whether it compiled.
+bool compileCWhole(DriverOptions* d, LanguageRow* lr, String* src, String* obj, Array* flags)
+{
+    bool cxx = !lr.name().equals(String.withCString("c"));
+    String* tf = cPathTargetFlags(d, cxx);
+    if (tf == (String*)0) return false;
+    String* cmd = String.withString(cxx ? lr.command() : CPath.clang());
+    cmd.append(tf);
+    bool optSet = false;
+    for (u32 q = (u32)0; q < flags.count(); q = q + (u32)1) {
+        String* f = (String*)flags.get(q);
+        if ((f.equals(String.withCString("-I")) || f.equals(String.withCString("-D")) || f.equals(String.withCString("-U")))
+            && q + (u32)1 < flags.count()) {
+            cmd.appendFormat(" %s %s", f.cString(), CPath.quoted((String*)flags.get(q + (u32)1)).cString());
+            q = q + (u32)1;
+            continue;
+        }
+        bool take = f.hasPrefix(String.withCString("-I")) || f.hasPrefix(String.withCString("-D"))
+                 || f.hasPrefix(String.withCString("-U")) || f.hasPrefix(String.withCString("-O"))
+                 || f.equals(String.withCString("-g"))
+                 || (f.hasPrefix(String.withCString("-std=")) && f.contains(String.withCString("++")) == cxx);
+        if (!take) continue;
+        if (f.hasPrefix(String.withCString("-O"))) optSet = true;
+        cmd.appendFormat(" %s", CPath.quoted(f).cString());
+    }
+    if (!optSet) cmd.appendCString(" -O2");
+    cmd.appendFormat(" -c -o %s %s", CPath.quoted(obj).cString(), CPath.quoted(src).cString());
+    if (!CPath.shell(cmd)) {
+        Stdio.printf("xcc: error: %s could not compile '%s'\n", cxx ? lr.command().cString() : CPath.clang().cString(), src.cString());
+        return false;
+    }
+    return true;
+}
+
 // A build of several source files: each compiled by this xcc as `-c` would
 // compile it, with the line's other options, into an object (a temporary
 // one, or with -c `<name>.o` here, as other compilers do), then the objects
@@ -6745,6 +6805,16 @@ i32 multiSourceBuild(DriverOptions* d)
     for (u32 k = (u32)0; k < srcs.count(); k = k + (u32)1)
         if (Languages.forFile((String*)srcs.get(k)) != (LanguageRow*)0) anyC = true;
         else xcFiles = xcFiles + (u32)1;
+    // Without a shared libRuntime, one object carries the runtime: the xc
+    // file's, or else the first C or C++ file's xcc half. Every other C or
+    // C++ file is compiled whole by its compiler, its loops not lifted, so
+    // that no two objects carry runtimes whose class tables differ (#1555).
+    String* carrier = (String*)0;
+    if (anyC && !cOnly && !linkSharesRuntime(d)) {
+        for (u32 k = (u32)0; k < srcs.count() && carrier == (String*)0; k = k + (u32)1)
+            if (Languages.forFile((String*)srcs.get(k)) == (LanguageRow*)0) carrier = (String*)srcs.get(k);
+        if (carrier == (String*)0) carrier = (String*)srcs.get((u32)0);
+    }
     for (u32 k = (u32)0; k < srcs.count(); k = k + (u32)1) {
         String* src = (String*)srcs.get(k);
         String* obj = (String*)0;
@@ -6756,6 +6826,11 @@ i32 multiSourceBuild(DriverOptions* d)
             obj = (dot != (u32)$FFFFFFFF ? base.substringBytes((u32)0, dot) : base).appending(String.withCString(".o"));
         } else
             obj = External.tempPath(String.withFormat("xcc-src%u.o", k).cString());
+        if (carrier != (String*)0 && !src.equals(carrier) && Languages.forFile(src) != (LanguageRow*)0) {
+            if (!compileCWhole(d, Languages.forFile(src), src, obj, flags)) return (i32)1;
+            objs.add((Object*)obj);
+            continue;
+        }
         Array* argv = new Array();
         argv.add((Object*)self);
         // A -std= goes to the files of its language only (`-std=c++20` to the

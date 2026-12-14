@@ -15,6 +15,13 @@ source needs no pragmas or annotations. `--par-style=cpu` builds it as written,
 on one thread. See [par blocks](/compiler/language/par/) for how a block chooses
 its devices.
 
+A program built from several sources in one command (`xcc -o app main.xc
+lib.c`) shares one runtime between them, the target's shared `libRuntime`.
+Where there is none (on win64, and with `--no-runtime-lib` or `-static`), the
+runtime comes with the xc file, or with the first C file when there is no xc
+file, and the other C files are compiled whole by clang: their loops stay
+loops rather than becoming `par` blocks.
+
 A loop that updates a global array through an index read from data, such as a
 histogram, becomes a block too:
 
