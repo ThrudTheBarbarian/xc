@@ -18,8 +18,8 @@
 // Bump MINOR whenever a TlsServer/TlsClient/TlsConn field or method offset moves.
 
 #define XTLS_MAJOR 1
-#define XTLS_MINOR 0
-#define XTLS_PATCH 3   // 1: TlsClient.initSystem; 2: xctls_* C-ABI entry points for lazy loaders, self-signed certificates, fingerprints; 3: TlsConn.pending
+#define XTLS_MINOR 1   // 1: xcc 1.1 lays classes out anew (method slots per class, #1570), so every TlsServer/TlsClient/TlsConn offset moved
+#define XTLS_PATCH 0   // 1.0's patches: 1 TlsClient.initSystem; 2 xctls_* C-ABI entry points, self-signed certificates, fingerprints; 3 TlsConn.pending
 
 // Build the symbol name from the numbers. The two-level form is required: CAT2 pastes its
 // arguments RAW, so CAT expands them first — else the name would come out `tls_abi_XTLS_MAJOR`.

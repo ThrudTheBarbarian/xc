@@ -293,18 +293,29 @@ RUNTIME_ROWS ?= arm64-macos x86_64-linux arm64-linux
 else
 RUNTIME_ROWS ?= x86_64-linux arm64-linux
 endif
+#
+# Each library is a file target, rebuilt when this tree's compiler or any
+# support source is newer than it, and `install` and every archive depend on
+# them: an install or a release always carries the rows this compiler built.
+# (They were built only by hand, `make runtime-libs`: an install without them
+# said nothing, and an archive took whatever an older compiler had left.)
+runtime_ext = $(if $(findstring -macos,$(1))$(findstring -ios,$(1)),dylib,$(if $(findstring windows,$(1))$(findstring win64,$(1)),dll,so))
+RUNTIME_LIB_FILES = $(foreach r,$(RUNTIME_ROWS),support/runtime-lib/$(r)/libRuntime.$(call runtime_ext,$(r)) \
+                      support/runtime-lib/$(r)/libRuntimeSupport.$(call runtime_ext,$(r)))
+RUNTIME_LIB_DEPS  = $(XCC_XC_BIN) $(filter-out support/runtime-lib/%,$(SUPPORT_SRCS))
+define RUNTIME_LIB_template
+support/runtime-lib/$(1)/libRuntime.$(2): $$(RUNTIME_LIB_DEPS)
+	@mkdir -p $$(@D)
+	@echo "  xc   libRuntime for $(1)"
+	@$$(XCC_XC_BIN) -q -O2 -A $(1) -H . --par-style=cpu --emit-runtime support/generic/lib/Par.xc -o $$@
+support/runtime-lib/$(1)/libRuntimeSupport.$(2): $$(RUNTIME_LIB_DEPS)
+	@mkdir -p $$(@D)
+	@echo "  xc   libRuntimeSupport for $(1)"
+	@$$(XCC_XC_BIN) -q -O2 -A $(1) -H . --par-style=cpu --emit-runtime-support support/generic/lib/Par.xc -o $$@
+endef
+$(foreach r,$(RUNTIME_ROWS),$(eval $(call RUNTIME_LIB_template,$(r),$(call runtime_ext,$(r)))))
 .PHONY: runtime-libs
-runtime-libs: $(XCC_XC_BIN)
-	@for r in $(RUNTIME_ROWS); do \
-	    case $$r in *-macos|*-ios*) e=dylib ;; win64*|*-windows*) e=dll ;; *) e=so ;; esac; \
-	    mkdir -p support/runtime-lib/$$r; \
-	    echo "  xc   libRuntime for $$r"; \
-	    $(XCC_XC_BIN) -q -O2 -A $$r -H . --par-style=cpu --emit-runtime support/generic/lib/Par.xc \
-	        -o support/runtime-lib/$$r/libRuntime.$$e || exit 1; \
-	    echo "  xc   libRuntimeSupport for $$r"; \
-	    $(XCC_XC_BIN) -q -O2 -A $$r -H . --par-style=cpu --emit-runtime-support support/generic/lib/Par.xc \
-	        -o support/runtime-lib/$$r/libRuntimeSupport.$$e || exit 1; \
-	done
+runtime-libs: $(RUNTIME_LIB_FILES)
 
 # The one-unit build of stage 2, kept as a check on the split one. The two are
 # not the same FILE (each split object carries the library it uses), so each
@@ -600,7 +611,7 @@ check-install: ; @sh tools/check-install.sh
 
 .PHONY: install uninstall
 
-install: $(SHIP_OSX)
+install: $(SHIP_OSX) $(RUNTIME_LIB_FILES)
 	@echo "installing -> $(PREFIX)"
 	@# The install's own third-party tree (empty until a library is installed):
 	@# `xcc --print-3p-dir` names it, and scripts install libraries there.
@@ -947,6 +958,8 @@ build/tls:
 # compilers installed before the compact object header, and this install's
 # copies never replace theirs.
 THIRDPARTY ?= $(PREFIX)/3p
+# The targets a release carries TLS for (as 1.0.4 did).
+TLS_TARGETS = x86_64 arm64 linux-arm64 win64 android ios
 # install-tls — the compiler INSTALLS the tls 3p lib to /opt/xcc/3p (decision A):
 # the host-linkable shim (for xcc-sign and other host tools) plus the xtc
 # libtls (for `#use <tls>` in xtc programs, built by install.sh via xcc).
@@ -971,6 +984,10 @@ install-tls: $(XTC_BIN) $(XTC_FE_BIN) $(XTCG_ARM64_BIN) $(XTCLN_ARM64_BIN)
 	 else echo "install-tls: no installed xcc at $(BINDIR) — run make install first"; exit 1; fi; \
 	 XCC="$$TLSXCC" XCC_HOME="$$TLSHOME" DEST="$(THIRDPARTY)/tls" sh $(TLS_SRC)/install.sh || \
 	  echo "  NOTE tls xtc-lib install reported an issue (host shim installed)"
+	@# What this host could not build (a missing toolchain or SDK), said where it
+	@# is seen: a release archive refuses an install without every one.
+	@miss=""; for t in $(TLS_TARGETS); do [ -d "$(THIRDPARTY)/tls/$$t" ] || miss="$$miss $$t"; done; \
+	 if [ -n "$$miss" ]; then echo "install-tls: WARNING: no TLS built for:$$miss (make dist will refuse this install)"; fi
 
 
 # Every file that embeds XTC_VERSION rebuilds when VERSION changes, so a
@@ -1577,12 +1594,10 @@ done
 @# libRuntime for every target built (make runtime-libs), which every
 @# program an installed xcc builds links: an archive without it would build
 @# programs with the runtime compiled in, slowly, and say nothing.
-@if ! ls support/runtime-lib/*/libRuntime.* > /dev/null 2>&1; then \
-	echo "dist($(1)): no libRuntime in support/runtime-lib — run make runtime-libs first"; exit 1; fi
-@# …and libRuntimeSupport beside each, which the C and C++ programs link (#278).
-@for d in support/runtime-lib/*/; do ls $$d/libRuntimeSupport.* > /dev/null 2>&1 || { \
-	echo "dist($(1)): no libRuntimeSupport in $$d — run make runtime-libs first"; exit 1; }; done
-@for d in support/runtime-lib/*/; do r=$$(basename $$d); \
+@# The rows are prerequisites of the archive, so this compiler built them;
+@# only RUNTIME_ROWS ship (with libRuntimeSupport, which the C and C++
+@# programs link, #278), not whatever else support/runtime-lib holds.
+@for r in $(RUNTIME_ROWS); do d=support/runtime-lib/$$r; \
 	mkdir -p $(DIST_STAGE)/xcc-$(1)-$(VERSION)/lib/xc/runtime-lib/$$r; \
 	$(CP) $$d/libRuntime.* $(DIST_STAGE)/xcc-$(1)-$(VERSION)/lib/xc/runtime-lib/$$r/ || exit 1; \
 	$(CP) $$d/libRuntimeSupport.* $(DIST_STAGE)/xcc-$(1)-$(VERSION)/lib/xc/runtime-lib/$$r/ || exit 1; done
@@ -1594,6 +1609,11 @@ done
 @# unpacked archive's `xcc --print-3p-dir` is its own 3p/, so `#use <tls>`
 @# (Http's https, wss) works from a download as from an install. Mbed TLS's
 @# notice and licence go with it, as in the xcd archives.
+@# Every target 1.0.4 shipped TLS for, or no archive: install-tls only warns
+@# when a host lacks a toolchain or SDK (mingw-w64 for win64, the iOS SDK,
+@# the Android NDK), and an archive cut from such an install was partial.
+@miss=""; for t in $(TLS_TARGETS); do [ -d "$(THIRDPARTY)/tls/$$t" ] || miss="$$miss $$t"; done; \
+	if [ -n "$$miss" ]; then echo "dist($(1)): no TLS in $(THIRDPARTY)/tls for:$$miss — build it there (make install-tls on a host with those toolchains)"; exit 1; fi
 @if [ -d "$(THIRDPARTY)/tls/x86_64" ]; then \
 	mkdir -p $(DIST_STAGE)/xcc-$(1)-$(VERSION)/3p/tls; \
 	for d in $(THIRDPARTY)/tls/*; do [ "$$(basename $$d)" = host ] && continue; \
@@ -1613,13 +1633,13 @@ else echo "dist: win64 mingw pool missing at $(WIN64_POOL)"; exit 1; fi
 @mkdir -p $(DIST_DIR)
 endef
 
-$(OSX_ARCHIVE): $(SHIP_OSX)
+$(OSX_ARCHIVE): $(SHIP_OSX) $(RUNTIME_LIB_FILES)
 	$(call STAGE_DIST,osx,,,$(SHIP_OSX),$(OBJC_BUILT_OSX))
 	@rm -f $@
 	tar -cjf $@ -C $(DIST_STAGE) xcc-osx-$(VERSION)
 	@echo "dist -> $@"
 
-$(LINUX_ARCHIVE): $(SHIP_LINUX)
+$(LINUX_ARCHIVE): $(SHIP_LINUX) $(RUNTIME_LIB_FILES)
 	$(call STAGE_DIST,linux,,/opt/homebrew/opt/llvm/bin/llvm-strip,$(SHIP_LINUX),$(LINUX_BINS))
 	@rm -f $@
 	tar -cjf $@ -C $(DIST_STAGE) xcc-linux-$(VERSION)
@@ -1675,13 +1695,13 @@ bin/linux-arm64/xcc-sim-68k: src/xst/sim68k.c VERSION $(XCC_XC2_BIN)
 	@$(XCC_XC2_BIN) -q -O2 --par-style=cpu -A arm64-linux -H . $(VERSION_DEF) -o $@ $< -Wno-unknown-escape-sequence 2>&1 | grep -v warning || true
 	@test -x $@
 
-$(LINUXA64_ARCHIVE): $(SHIP_LINUXA64)
+$(LINUXA64_ARCHIVE): $(SHIP_LINUXA64) $(RUNTIME_LIB_FILES)
 	$(call STAGE_DIST,linux-arm64,,/opt/homebrew/opt/llvm/bin/llvm-strip,$(SHIP_LINUXA64),)
 	@rm -f $@
 	tar -cjf $@ -C $(DIST_STAGE) xcc-linux-arm64-$(VERSION)
 	@echo "dist -> $@"
 
-$(WIN64_ARCHIVE): $(SHIP_WIN64)
+$(WIN64_ARCHIVE): $(SHIP_WIN64) $(RUNTIME_LIB_FILES)
 	$(call STAGE_DIST,win64,.exe,/opt/homebrew/opt/llvm/bin/llvm-strip,$(SHIP_WIN64),$(WIN64_BINS))
 	@rm -f $@
 	cd $(DIST_STAGE) && zip -qr $(abspath $@) xcc-win64-$(VERSION)

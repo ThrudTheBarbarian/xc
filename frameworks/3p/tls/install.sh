@@ -22,7 +22,9 @@ XCC=${XCC:-xcc}
 DEST=${DEST:-/opt/xcc/3p/tls}
 MB=${MBEDTLS_PREFIX:-/opt/homebrew/opt/mbedtls}
 MBLIN="$HERE/mbedtls-linux"
-MAJ=1; MIN=0
+# The file names carry major.minor, read from the one place the ABI symbol is.
+MAJ=$(sed -n 's/^#define XTLS_MAJOR \([0-9]*\).*/\1/p' xc/TlsVersion.xc)
+MIN=$(sed -n 's/^#define XTLS_MINOR \([0-9]*\).*/\1/p' xc/TlsVersion.xc)
 TMP=$(mktemp -d)
 
 # TLS_PLATFORMS: the platforms to build, separated by spaces (arm64 x86_64
