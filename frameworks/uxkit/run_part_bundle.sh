@@ -2,7 +2,7 @@
 # run_part_bundle.sh -- the `part-bundle` gate: a kind of part from a signed bundle (UXPartBundle).  The
 # dots bundle (test_part_bundle_dots.xc) built with xcc --bundle, loaded by test_part_bundle.xc, used in
 # a document; refused when it was built for a newer UXPartPlugin major, and when it provides no
-# UXPartPlugin.  Natively (macOS or Linux), then win64 under Wine and wasm32 under node (served over
+# UXPartPlugin; and two bundles (dots and dotsb) loaded at once and used together.  Natively (macOS or Linux), then win64 under Wine and wasm32 under node (served over
 # HTTP, Plugin.loadAsync) where they are.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -18,6 +18,12 @@ mkdir -p "$work/v2" "$work/src"
 sed 's/^protocol UXPartPlugin :version(1\.0)/protocol UXPartPlugin :version(2.0)/' "$here/UXPartPlugin.xc" > "$work/v2/UXPartPlugin.xc"
 grep -q ':version(2.0)' "$work/v2/UXPartPlugin.xc" || { echo "== part-bundle: cannot make the 2.0 variant =="; exit 1; }
 cp "$here/test_part_bundle_dots.xc" "$work/v2/dots2.xc"
+# dotsb: the same kind under another type, green where dots is red
+sed -e 's|"application/x-dots"|"application/x-dotsb"|' \
+    -e 's|rgba\[i \* (i32)4\] = gBlue\[s\] != (u32)0 ? (u8)0 : (u8)255;|rgba[i * (i32)4] = (u8)0;|' \
+    -e 's|rgba\[i \* (i32)4 + (i32)1\] = (u8)0;|rgba[i * (i32)4 + (i32)1] = gBlue[s] != (u32)0 ? (u8)0 : (u8)255;|' \
+    "$here/test_part_bundle_dots.xc" > "$work/src/dotsb.xc"
+grep -q 'x-dotsb' "$work/src/dotsb.xc" && grep -q 'rgba\[i \* (i32)4\] = (u8)0;' "$work/src/dotsb.xc" || { echo "== part-bundle: cannot make dotsb =="; exit 1; }
 cat > "$work/src/other.xc" <<'EOF'
 protocol Other :version(1.0)
     {
@@ -44,6 +50,8 @@ bundles() { # dir, target args, extension
         -o "$work/dots2.$e" "$work/v2/dots2.xc" > /dev/null
     "$xcc" --bundle "$d/other" --bundle-key "$work/key" --bundle-name other "$@" \
         -o "$work/other.$e" "$work/src/other.xc" > /dev/null
+    "$xcc" --bundle "$d/dotsb" --bundle-key "$work/key" --bundle-name dotsb --publisher Example "$@" -I "$here" \
+        -o "$work/dotsb.$e" "$work/src/dotsb.xc" > /dev/null
 }
 
 # natively
@@ -54,6 +62,7 @@ export XCC_PLUGIN_STORE="$work/store"
 check native "loaded and used in a document" "^PASS" "$("$work/host" "$work/native/dots" 2>&1 || true)"
 check native "a newer major refused" "refused: the bundle needs UXPartPlugin 2.0, newer than this UXKit's 1.0" "$("$work/host" "$work/native/dots2" refused 2>&1 || true)"
 check native "no UXPartPlugin refused" "refused: the bundle provides no UXPartPlugin" "$("$work/host" "$work/native/other" refused 2>&1 || true)"
+check native "two bundles together" "^PASS: two part bundles together" "$("$work/host" two "$work/native/dots" "$work/native/dotsb" 2>&1 || true)"
 
 if command -v wine >/dev/null 2>&1; then
     mkdir -p "$work/win"
@@ -65,6 +74,7 @@ if command -v wine >/dev/null 2>&1; then
     check win64 "loaded and used in a document" "^PASS" "$(win dots)"
     check win64 "a newer major refused" "refused: the bundle needs UXPartPlugin 2.0" "$(win dots2 refused)"
     check win64 "no UXPartPlugin refused" "refused: the bundle provides no UXPartPlugin" "$(win other refused)"
+    check win64 "two bundles together" "^PASS: two part bundles together" "$(win two dots dotsb)"
 fi
 
 if command -v node >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
@@ -79,14 +89,8 @@ if command -v node >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
     web() { timeout 60 node "$work/webhost.js" "$@" 2>&1 || true; }
     check wasm32 "loaded and used in a document" "^PASS" "$(web "$u/dots")"
     check wasm32 "a newer major refused" "refused: the bundle needs UXPartPlugin 2.0" "$(web "$u/dots2" refused)"
-    # a known gap until Plugin.table names only what the plugin provides on the web (#1458): reported,
-    # not failed; a plain check once it is fixed
-    o=$(web "$u/other" refused)
-    if printf '%s\n' "$o" | grep -q "refused: the bundle provides no UXPartPlugin"; then
-        echo "wasm32: ok   no UXPartPlugin refused"
-    else
-        echo "wasm32: gap  no UXPartPlugin: not refused on the web yet (#1458)"
-    fi
+    check wasm32 "no UXPartPlugin refused" "refused: the bundle provides no UXPartPlugin" "$(web "$u/other" refused)"
+    check wasm32 "two bundles together, both loads in flight" "^PASS: two part bundles together" "$(web two "$u/dots" "$u/dotsb")"
 fi
 [ $fail = 0 ] || { echo "== part-bundle: FAILED =="; exit 1; }
 echo "== part-bundle: OK =="

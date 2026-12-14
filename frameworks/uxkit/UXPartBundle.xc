@@ -7,11 +7,13 @@
 //     if (k == (UXPartKind*)0) ... UXPartBundle.lastError() says why ...
 //     UXParts.add(k);
 //
-// On the web, where loading is asynchronous, UXPartBundle.loadAsync(where, &ask, &done) (natively it
-// calls done at once).  Plugin checks the signature, the trust (the consent callback asked the first
-// time), the platform's build and its files' hashes; this checks the bundle provides UXPartPlugin and
-// was built against a major UXKit reads.  A separate file from UXParts.xc so that an app without
-// bundles links none of Plugin's code.
+// On the web, where loading is asynchronous, UXPartBundle.loadAsync(where, &ask, &done), or
+// loadAsyncThen with a block (natively both call done at once); several loads may be in flight.
+// Plugin checks the signature, the trust (the consent callback asked the first time), the platform's
+// build and its files' hashes; this checks, from the signed manifest and before calling anything, that
+// the bundle provides UXPartPlugin at a major UXKit reads.  Each bundle's kind calls through its own
+// handle (UXPartPlugin.with), so the kinds of several bundles can be used together.  A separate file
+// from UXParts.xc so that an app without bundles links none of Plugin's code.
 //
 // A bundle's part has a view the host makes (UXBundleView): it shows what the bundle draws into an RGBA
 // buffer at the view's size, asked again whenever the source, a wired input or the size changes.  Its
@@ -24,7 +26,6 @@
 typedef void UXPartBundleDone_t(UXPartKind* kind, String* error);
 
 String* gUXPartBundleError = (String*)0;
-UXPartBundleDone_t* gUXPartBundleDone = (UXPartBundleDone_t*)0;
 u32 gUXBundleViewSerial = (u32)0;
 
 class UXPartBundle
@@ -50,49 +51,79 @@ class UXPartBundle
         Plugin* p = Plugin.load(path, consent);
         return UXPartBundle.adopt(p);
         }
-    // The same, the web's way: done(kind, nil), or done(nil, why).  One load at a time: a second while
-    // one is in flight is refused (done(nil, why) at once).
+    // The same, the web's way: done(kind, nil), or done(nil, why).  Any number may be in flight; each
+    // load's done is called with its own result.
     static void loadAsync(String* where, PluginConsent_t* consent, UXPartBundleDone_t* done)
         {
-        if (gUXPartBundleDone != (UXPartBundleDone_t*)0)
-            {
-            done((UXPartKind*)0, String.withCString((u8*)"another part bundle is loading"));
-            return;
-            }
-        gUXPartBundleError = (String*)0;
-        gUXPartBundleDone = done;
-        Plugin.loadAsync(where, consent, &uxPartBundleLoaded);
+        UXPartBundle.loadAsyncThen(where, consent, block void(UXPartKind* k, String* why) { done(k, why); });
         }
-    static void loaded(Plugin* p)
+    // As loadAsync, with a block for done, so the caller can keep what it needs with each load.
+    static void loadAsyncThen(String* where, PluginConsent_t* consent, block done void(UXPartKind*, String*))
         {
-        UXPartBundleDone_t* done = gUXPartBundleDone;
-        gUXPartBundleDone = (UXPartBundleDone_t*)0;
-        UXPartKind* k = UXPartBundle.adopt(p);
-        if (done != (UXPartBundleDone_t*)0)
-            {
+        Plugin.loadAsyncThen(where, consent, block void(Plugin* p) {
+            UXPartKind* k = UXPartBundle.adopt(p);
             done(k, k == (UXPartKind*)0 ? UXPartBundle.lastError() : (String*)0);
-            }
+            });
         }
     static UXPartKind* fail(String* why)
         {
         gUXPartBundleError = why;
         return (UXPartKind*)0;
         }
+    // "major.minor" as major and minor; false when it is not that
+    static bool parseVersion(String* v, u32* major, u32* minor)
+        {
+        u8* c = v.cString();
+        u32 i = (u32)0;
+        u32 a = (u32)0;
+        u32 b = (u32)0;
+        bool any = false;
+        while (c[i] >= (u8)48 && c[i] <= (u8)57)
+            {
+            a = a * (u32)10 + (u32)(c[i] - (u8)48);
+            i = i + (u32)1;
+            any = true;
+            }
+        if (!any || c[i] != (u8)46)
+            {
+            return false;
+            }
+        i = i + (u32)1;
+        any = false;
+        while (c[i] >= (u8)48 && c[i] <= (u8)57)
+            {
+            b = b * (u32)10 + (u32)(c[i] - (u8)48);
+            i = i + (u32)1;
+            any = true;
+            }
+        if (!any || c[i] != (u8)0)
+            {
+            return false;
+            }
+        *major = a;
+        *minor = b;
+        return true;
+        }
     static UXPartKind* adopt(Plugin* p)
         {
+        gUXPartBundleError = (String*)0;
         if (p == (Plugin*)0)
             {
             return UXPartBundle.fail(Plugin.lastError());
             }
-        pointer t = p.table(String.withCString((u8*)"UXPartPlugin"));
-        if (t == (pointer)0)
+        // the version from the signed manifest, before anything of the bundle's is called
+        String* proto = String.withCString((u8*)"UXPartPlugin");
+        String* v = p.provides(proto);
+        if (v == (String*)0)
             {
             return UXPartBundle.fail(String.withCString((u8*)"the bundle provides no UXPartPlugin: it is no kind of part"));
             }
-        UXPartPlugin.bind(t);
-        u32 abi = UXPartPlugin.abi();
-        u32 maj = abi >> (u32)16;
-        u32 min = abi & (u32)65535;
+        u32 maj = (u32)0;
+        u32 min = (u32)0;
+        if (!UXPartBundle.parseVersion(v, &maj, &min))
+            {
+            return UXPartBundle.fail(String.withFormat("the bundle gives UXPartPlugin version \"%s\", not major.minor", v.cString()));
+            }
         if (maj != UXPartPlugin.versionMajor())
             {
             return UXPartBundle.fail(String.withFormat(maj > UXPartPlugin.versionMajor()
@@ -100,9 +131,14 @@ class UXPartBundle
                     : "the bundle was built for UXPartPlugin %u.%u, which this UXKit (%u.%u) no longer reads",
                     maj, min, UXPartPlugin.versionMajor(), UXPartPlugin.versionMinor()));
             }
+        pointer t = p.table(proto);
+        if (t == (pointer)0)
+            {
+            return UXPartBundle.fail(String.withCString((u8*)"the bundle provides no UXPartPlugin: it is no kind of part"));
+            }
         UXBundleKind* k = new UXBundleKind();
         k.plugin = p;
-        k.table = t;
+        k.call = UXPartPlugin.with(t);
         k.type = k.word((u32)UX_PLUGIN_TYPE);
         k.name = k.word((u32)UX_PLUGIN_NAME);
         if (k.type.byteLength() == (u32)0 || k.name.byteLength() == (u32)0)
@@ -122,17 +158,12 @@ class UXPartBundle
         }
     }
 
-void uxPartBundleLoaded(Plugin* p)
-    {
-    UXPartBundle.loaded(p);
-    }
-
-// A kind a bundle provides.  Every call binds the bundle's table first: UXPartPlugin is called through
-// one binding, and several bundles may provide it.
+// A kind a bundle provides.  Its calls go through the bundle's own handle, so the kinds of several
+// bundles are used together without rebinding.
 class UXBundleKind : Object<UXPartKind>
     {
     Plugin* plugin;
-    pointer table;
+    UXPartPluginHandle* call;
     String* type;
     String* name;
     String* version;
@@ -141,22 +172,17 @@ class UXBundleKind : Object<UXPartKind>
     String* icon;
     String* summary;
 
-    void use(void)
-        {
-        UXPartPlugin.bind(table);
-        }
     // a buffer-filling call's result as Data: asked with 256 bytes, then again with what it needed
     String* word(u32 what)
         {
-        self.use();
         u8[256] b;
-        u32 n = UXPartPlugin.info(what, &b[0], (u32)256);
+        u32 n = call.info(what, &b[0], (u32)256);
         if (n <= (u32)256)
             {
             return String.withBytes(&b[0], n);
             }
         Data* d = Data.withLength(n);
-        u32 m = UXPartPlugin.info(what, d.bytes(), n);
+        u32 m = call.info(what, d.bytes(), n);
         return String.withBytes(d.bytes(), m < n ? m : n);
         }
     static Data* srcOf(Data* d)
@@ -199,8 +225,7 @@ class UXBundleKind : Object<UXPartKind>
         v.ident = gUXBundleViewSerial;
         v.bundleKind = self;
         v.source = UXBundleKind.srcOf(source);
-        self.use();
-        UXPartPlugin.open(v.ident, v.source.bytes(), v.source.length());
+        call.open(v.ident, v.source.bytes(), v.source.length());
         return (UXView*)v;
         }
     Data* partSource(UXView* v)
@@ -225,24 +250,21 @@ class UXBundleKind : Object<UXPartKind>
         }
     Data* newPartSource(void)
         {
-        self.use();
         u8[256] b;
-        u32 n = UXPartPlugin.newSource(&b[0], (u32)256);
+        u32 n = call.newSource(&b[0], (u32)256);
         if (n <= (u32)256)
             {
             return Data.withBytes(&b[0], n);
             }
         Data* d = Data.withLength(n);
-        self.use();
-        u32 m = UXPartPlugin.newSource(d.bytes(), n);
+        u32 m = call.newSource(d.bytes(), n);
         d.setLength(m < n ? m : n);
         return d;
         }
     i32 partHeight(Data* source, i32 width)
         {
         Data* s = UXBundleKind.srcOf(source);
-        self.use();
-        i32 h = UXPartPlugin.height(s.bytes(), s.length(), width);
+        i32 h = call.height(s.bytes(), s.length(), width);
         return h > (i32)0 ? h : width * (i32)2 / (i32)3;
         }
     String* partText(Data* source)
@@ -268,8 +290,7 @@ class UXBundleKind : Object<UXPartKind>
         for (u32 tries = (u32)0; tries < (u32)2; tries = tries + (u32)1)
             {
             Data* d = Data.withLength(cap);
-            self.use();
-            u32 n = ports ? UXPartPlugin.ports(s.bytes(), s.length(), d.bytes(), cap) : UXPartPlugin.text(s.bytes(), s.length(), d.bytes(), cap);
+                u32 n = ports ? call.ports(s.bytes(), s.length(), d.bytes(), cap) : call.text(s.bytes(), s.length(), d.bytes(), cap);
             if (n == (u32)0)
                 {
                 return (Data*)0;
@@ -290,8 +311,7 @@ class UXBundleKind : Object<UXPartKind>
         for (u32 tries = (u32)0; tries < (u32)2; tries = tries + (u32)1)
             {
             Data* d = Data.withLength(cap);
-            self.use();
-            u32 n = UXPartPlugin.output(((UXBundleView*)v).ident, port, pn, d.bytes(), cap);
+                u32 n = call.output(((UXBundleView*)v).ident, port, pn, d.bytes(), cap);
             if (n == (u32)0)
                 {
                 return (Object*)0;
@@ -325,8 +345,7 @@ class UXBundleKind : Object<UXPartKind>
                 d = Data.withCapacity((u32)0);
                 }
             }
-        self.use();
-        UXPartPlugin.input(((UXBundleView*)v).ident, port, (u32)UXHTMLText.len(port), d != (Data*)0 ? d.bytes() : (u8*)0, d != (Data*)0 ? d.length() : (u32)0);
+        call.input(((UXBundleView*)v).ident, port, (u32)UXHTMLText.len(port), d != (Data*)0 ? d.bytes() : (u8*)0, d != (Data*)0 ? d.length() : (u32)0);
         v.setNeedsDisplay();
         }
     }
@@ -345,8 +364,7 @@ class UXBundleView : UXView
             return (Data*)0;
             }
         Data* px = Data.withLength((u32)(w * h * (i32)4));
-        bundleKind.use();
-        if (UXPartPlugin.render(ident, w, h, px.bytes(), px.length()) == (u32)0)
+        if (bundleKind.call.render(ident, w, h, px.bytes(), px.length()) == (u32)0)
             {
             return (Data*)0;
             }
@@ -365,16 +383,14 @@ class UXBundleView : UXView
     void setSource(Data* s)
         {
         source = UXBundleKind.srcOf(s);
-        bundleKind.use();
-        UXPartPlugin.open(ident, source.bytes(), source.length());
+        bundleKind.call.open(ident, source.bytes(), source.length());
         self.setNeedsDisplay();
         }
     void dealloc(void)
         {
         if (bundleKind != (UXBundleKind*)0)
             {
-            bundleKind.use();
-            UXPartPlugin.close(ident);
+                bundleKind.call.close(ident);
             }
         }
     }

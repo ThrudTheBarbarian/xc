@@ -5,6 +5,8 @@
 // document written out with it.  The same on every target Plugin loads on (loadAsync: natively at once).
 //     test_part_bundle <bundle dir or URL>              the checks; PASS at the end
 //     test_part_bundle <bundle dir or URL> refused      prints "refused: <why>" (run_part_bundle.sh greps)
+//     test_part_bundle two <dots> <dotsb>               two bundles loaded at once (both in flight), their
+//                                                        kinds used interleaved, each through its own table
 #import <Stdio.xc>
 #import <Process.xc>
 #import "UXPartBundle.xc"
@@ -76,6 +78,41 @@ void loaded(UXPartKind* k, String* why)
     ck(UXDocTest.has(d.toHTML(), (u8*)"data-e3-type=\"application/x-dots; version=1.2\""), "written out: its type and version");
     Stdio.printf(gFails == (i32)0 ? "PASS: a part kind from a bundle\n" : "FAIL: %d check(s)\n", gFails);
     }
+// two bundles at once: both loads started before either finishes; each done keeps which it was
+UXPartKind* gKindA = (UXPartKind*)0;
+UXPartKind* gKindB = (UXPartKind*)0;
+i32 gDone = 0;
+bool gSwapped = false;
+void both(void)
+    {
+    ck(!gSwapped, "two loads in flight: each done called with its own bundle's kind");
+    ck(gKindA != (UXPartKind*)0 && gKindB != (UXPartKind*)0, "both bundles load as kinds of part");
+    if (gKindA == (UXPartKind*)0 || gKindB == (UXPartKind*)0)
+        {
+        Stdio.printf("FAIL: %d check(s)\n", gFails);
+        return;
+        }
+    ck(same(String.withCString(gKindA.partType()), (u8*)"application/x-dots") && same(String.withCString(gKindB.partType()), (u8*)"application/x-dotsb"),
+       "each kind answers its own type");
+    callback pa UXImage*(UXView* view, i32 w, i32 h) = &gKindA.partPreview;
+    callback pb UXImage*(UXView* view, i32 w, i32 h) = &gKindB.partPreview;
+    UXView* va = gKindA.makePartView(gKindA.newPartSource(), true);
+    UXView* vb = gKindB.makePartView(gKindB.newPartSource(), true);
+    UXImage* ia = pa ? pa(va, (i32)4, (i32)2) : (UXImage*)0;
+    UXImage* ib = pb ? pb(vb, (i32)4, (i32)2) : (UXImage*)0;
+    ck(ia != (UXImage*)0 && ia.px[0] == (u32)0xFFFF0000 && ib != (UXImage*)0 && ib.px[0] == (u32)0xFF00FF00,
+       "interleaved: each bundle draws its own picture (red, green)");
+    UXParts.inputTo(gKindA, va, (u8*)"colour", (Object*)String.withCString((u8*)"blue"));
+    ib = pb ? pb(vb, (i32)4, (i32)2) : (UXImage*)0;
+    ia = pa ? pa(va, (i32)4, (i32)2) : (UXImage*)0;
+    ck(ia != (UXImage*)0 && ia.px[0] == (u32)0xFF0000FF && ib != (UXImage*)0 && ib.px[0] == (u32)0xFF00FF00,
+       "...a value into one reaches that bundle only");
+    Object* oa = UXParts.outputOf(gKindA, va, (u8*)"count");
+    Object* ob = UXParts.outputOf(gKindB, vb, (u8*)"count");
+    ck(oa != (Object*)0 && ob != (Object*)0 && ((Data*)oa).bytes()[0] == (u8)51 && ((Data*)ob).bytes()[0] == (u8)51,
+       "...and each answers its own output");
+    Stdio.printf(gFails == (i32)0 ? "PASS: two part bundles together\n" : "FAIL: %d check(s)\n", gFails);
+    }
 class UXDocTest
     {
     static bool has(String* s, u8* sub)
@@ -99,6 +136,23 @@ class UXDocTest
 i32 main(void)
     {
     String* where = Process.argumentCount() > (u32)1 ? Process.argument((u32)1) : Platform.env(String.withCString((u8*)"PLUGIN"));
+    if (Process.argumentCount() > (u32)3 && Process.argument((u32)1).equals(String.withCString((u8*)"two")))
+        {
+        Stdio.printf("-- two part bundles at once\n");
+        UXPartBundle.loadAsyncThen(Process.argument((u32)2), &yes, block void(UXPartKind* k, String* why) {
+            gKindA = k;
+            gSwapped = gSwapped || (k != (UXPartKind*)0 && !same(String.withCString(k.partType()), (u8*)"application/x-dots"));
+            gDone = gDone + 1;
+            if (gDone == 2) { both(); }
+            });
+        UXPartBundle.loadAsyncThen(Process.argument((u32)3), &yes, block void(UXPartKind* k, String* why) {
+            gKindB = k;
+            gSwapped = gSwapped || (k != (UXPartKind*)0 && !same(String.withCString(k.partType()), (u8*)"application/x-dotsb"));
+            gDone = gDone + 1;
+            if (gDone == 2) { both(); }
+            });
+        return 0;
+        }
     gRefused = Process.argumentCount() > (u32)2 && Process.argument((u32)2).equals(String.withCString((u8*)"refused"));
     Stdio.printf("-- a part kind from a bundle (UXPartPlugin %u.%u)\n", UXPartBundle.versionMajor(), UXPartBundle.versionMinor());
     UXPartBundle.loadAsync(where, &yes, &loaded);

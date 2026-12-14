@@ -10,14 +10,13 @@
 // host calls again with room enough.  0 means none: an empty string, or the host's default.  Every
 // pointer is followed by its count, as a call between web modules needs.
 //
-// abi() is the first method and stays first in every version, so a host can always ask a bundle what it
-// was built against before calling anything else: the bundle answers
-//     return (UXPartPlugin.versionMajor() << (u32)16) | UXPartPlugin.versionMinor();
-// A host refuses a bundle of a newer major; a newer minor only adds methods at the end.
+// The version a bundle was built against is in its signed manifest (xcc --bundle writes it), and the
+// host reads it there before calling anything: it refuses a bundle of another major; a newer minor only
+// adds methods at the end.
 //
 // A bundle's class:
 //     #import "UXPartPlugin.xc"
-//     class DotsKind : Object <UXPartPlugin> { static u32 abi(void) { ... } static u32 info(...) { ... } ... }
+//     class DotsKind : Object <UXPartPlugin> { static u32 info(...) { ... } ... }
 // built with  xcc --bundle <dir> --bundle-key <key> -o dots.dylib dots.xc
 
 // What info() is asked for.
@@ -31,8 +30,6 @@
 
 protocol UXPartPlugin :version(1.0)
     {
-    // (major << 16) | minor of the UXPartPlugin the bundle was built with.  Always first.
-    static u32 abi(void);
     // One of the UX_PLUGIN_ words into out.
     static u32 info(u32 what, u8* out, u32 cap);
     // A new part's source.

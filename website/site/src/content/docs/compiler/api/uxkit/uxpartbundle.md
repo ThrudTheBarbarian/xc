@@ -30,9 +30,11 @@ else
 
 `Plugin` checks the bundle's signature, whether its publisher is trusted (asking
 `ask` the first time), its build for this platform and the hashes of its files.
-`UXPartBundle` then checks that the bundle provides `UXPartPlugin` and that it
-was built against a major version that this UXKit reads. A bundle built for a
-newer major is refused with a message saying so.
+`UXPartBundle` then checks, from the bundle's signed manifest and before calling
+anything in it, that the bundle provides `UXPartPlugin` at a major version this
+UXKit reads. A bundle built for a newer major is refused with a message saying
+so. Each bundle's kind calls the bundle through a handle of its own, so the
+kinds of several bundles can be loaded and used together.
 
 On the web, where loading is asynchronous, use
 [`loadAsync`](#loadasync). It works on every target, and natively it calls back
@@ -50,10 +52,6 @@ the part's view. Every pointer is followed by its count.
 #import "UXPartPlugin.xc"
 class DotsKind : Object <UXPartPlugin>
     {
-    static u32 abi(void)
-        {
-        return (UXPartPlugin.versionMajor() << (u32)16) | UXPartPlugin.versionMinor();
-        }
     static u32 info(u32 what, u8* out, u32 cap) { ... UX_PLUGIN_TYPE, UX_PLUGIN_NAME, ... }
     static u32 render(u32 view, i32 w, i32 h, u8* rgba, u32 n) { ... }
     ...
@@ -73,7 +71,6 @@ given as `Data` or `String` goes across as its bytes.
 
 | Method | What it does |
 |---|---|
-| `abi()` | `(major << 16) \| minor` of the `UXPartPlugin` the bundle was built with. It always comes first, so it is safe to call before anything else. |
 | `info(what, out, cap)` | `UX_PLUGIN_TYPE` and `UX_PLUGIN_NAME` (both required), `_VERSION`, `_GRAMMAR`, `_GRAMMAR_URL`, `_ICON`, `_SUMMARY` |
 | `newSource(out, cap)` | A new part's source |
 | `height(src, n, width)` | The height at a width; 0 means two thirds of the width |
@@ -86,7 +83,7 @@ given as `Data` or `String` goes across as its bytes.
 
 ## Topics
 
-[load](#load) · [loadAsync](#loadasync) · [lastError](#lasterror) · [versionMajor](#versionmajor)
+[load](#load) · [loadAsync](#loadasync) · [loadAsyncThen](#loadasyncthen) · [lastError](#lasterror) · [versionMajor](#versionmajor)
 
 ### load
 
@@ -104,8 +101,24 @@ static void loadAsync(String* where, PluginConsent_t* consent, UXPartBundleDone_
 ```
 
 `UXPartBundle.loadAsync`: the same, calling `done(kind, null)` once the bundle
-is loaded or `done(null, why)` if it is refused. Only one load can be in flight
-at a time; a second one started meanwhile is refused at once.
+is loaded or `done(null, why)` if it is refused. Natively `done` is called at
+once; on the web, after the bundle is fetched and checked. Any number of loads
+can be in flight, and each `done` gets its own load's result.
+
+### loadAsyncThen
+
+```c
+static void loadAsyncThen(String* where, PluginConsent_t* consent, block done void(UXPartKind*, String*))
+```
+
+`UXPartBundle.loadAsyncThen`: the same, with a block for `done`, so the caller
+can keep what it needs with each load:
+
+```c
+UXPartBundle.loadAsyncThen(url, &ask, block void(UXPartKind* k, String* why) {
+    if (k != (UXPartKind*)0) UXParts.add(k);
+    });
+```
 
 ### lastError
 

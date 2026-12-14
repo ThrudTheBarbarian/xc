@@ -47,10 +47,6 @@ i32 dotsSlot(u32 view, bool make)
 
 class DotsKind : Object <UXPartPlugin>
     {
-    static u32 abi(void)
-        {
-        return (UXPartPlugin.versionMajor() << (u32)16) | UXPartPlugin.versionMinor();
-        }
     static u32 info(u32 what, u8* out, u32 cap)
         {
         if (what == (u32)UX_PLUGIN_TYPE)
