@@ -1803,6 +1803,39 @@ class ClassInfo
         return astWidth(t);
         }
 
+    // sizeOf in 64 bits, so a struct whose size passes 4 GB is seen rather
+    // than wrapped (#1508). The same sums as sizeOf; as the reference's
+    // byteWidth, which is 64-bit.
+    u64 sizeOf64(String* t)
+        {
+        if (t == 0)
+            return (u64)0;
+        if (isBoundSig(stripQual(t)) || Types.isF4Array(t))
+            return (u64)sizeOf(t);
+        if (isArrayLike(t))
+            return sizeOf64(elementOf(t)) * (u64)arrayCount(t);
+        Node* st = structDeclFor(t);
+        if (st != 0)
+            {
+            bool pk = st.hasFlag((u32)NF_PACKED);
+            u64 total = (u64)0;
+            for (u32 i = (u32)0; i < st.kidCount(); i = i + (u32)1)
+                {
+                String* ft = st.kid(i).op();
+                u64 fa = (u64)(pk ? (u32)1 : fieldAlignFor(ft));
+                if (isWeakSlot(ft))
+                    total = ((total + (u64)_ptrW + (u64)_ptrW) + fa - (u64)1) & ~(fa - (u64)1);
+                else
+                    total = (total + fa - (u64)1) & ~(fa - (u64)1);
+                ClassInfo* vc = valueIvarClass(ft);
+                total = total + (vc != 0 ? (u64)layoutSizeOf(vc.agg()) : sizeOf64(ft));
+                }
+            u64 a = (u64)alignOf(t);
+            return (total + a - (u64)1) & ~(a - (u64)1);
+            }
+        return (u64)astWidth(t);
+        }
+
     // Alignment a field of this type gets inside an UNPACKED aggregate: its
     // natural alignment capped at the target's field cap. One rule, shared by
     // struct layout, class instance layout and the tuple-return layout — the
@@ -1937,6 +1970,16 @@ class ClassInfo
         else
             {
             Node* st = structDeclFor(spelling);
+            // Past 4 GB the size wrapped, and the storage with it (#1508), as
+            // an array's did (#293).
+            u64 big = sizeOf64(spelling);
+            if (big > (u64)$FFFFFFFF)
+                {
+                String* m = String.withCString("struct ");
+                m.appendFormat("%s is %llu bytes, past 4 GB; make its large array a pointer and allocate that with new T[n] (heap arrays take any size on the 64-bit targets)",
+                               spelling.cString(), big);
+                errorAtNode(m, (Node*)0);
+                }
             bool pk = st.hasFlag((u32)NF_PACKED);
             u32 off = (u32)0;
             bool anyWeak = false;

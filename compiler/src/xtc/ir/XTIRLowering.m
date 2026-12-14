@@ -1233,6 +1233,12 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     // original table order and never leaving an orphan on a field failure.
     // Common in imported C structs (linked lists, FILE); the corpus's own
     // structs never recursed, so this path was latent until library imports.
+    // Past 4 GB the size wrapped, and the storage with it (#1508), as an
+    // array's did (#293). As the port's.
+    if (st.byteWidth > 0xFFFFFFFFull)
+        [(self.diag ?: sQuietDiag) emitError:[NSString stringWithFormat:@"struct %@ is %llu bytes, past 4 GB; make its large array a pointer and allocate that with new T[n] (heap arrays take any size on the 64-bit targets)",
+                                                        st.structName, (unsigned long long)st.byteWidth]
+                          at:nil];
     XTIRLayout* L = [[XTIRLayout alloc] initWithSize:0 alignment:1 fields:@[]];
     self.structLayouts[key] = L;
 
