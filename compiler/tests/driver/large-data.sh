@@ -1,24 +1,28 @@
 #!/bin/bash
-# large-data.sh — global arrays over 2 GB on x86-64 Linux (#646): two 3 GB
-# globals and an ordinary global declared after them, linked static and
-# dynamic, and a 3 GB global arriving in an object file of its own. The large
-# globals are laid after all other data in memory only (the file stays small)
-# and reached through their GOT slots, so the ordinary global after them and
-# each large one's last element are all in reach. Each image is built by both
-# compilers in this tree and must be the same bytes, and must print the values
-# stored. Only pages that are touched are ever backed, so this needs a few MB.
+# large-data.sh — global arrays past what the code reaches directly (#646).
+# They are laid after all other data, in memory only (the file stays small),
+# and reached through their GOT slots, so an ordinary global declared after
+# them and each large one's last element are all in reach. Each image is built
+# by both compilers in this tree and must be the same bytes, and must print the
+# values stored. Only pages that are touched are ever backed, so a run needs a
+# few MB whatever the arrays' size.
 #
-#   bash tests/driver/large-data.sh                         # on x86-64 Linux
-#   XTC_X86_64_HOST=<linux host> bash tests/driver/large-data.sh   # from a Mac
+#   x86-64 Linux, over 2 GB: two 3 GB globals and an ordinary one after them,
+#     linked static and dynamic, and a 3 GB global in an object of its own.
+#   arm64 Linux, over 4 GB: a 4.8 GB global and an ordinary one after it.
+#
+# Each leg runs natively on its own kind of Linux machine, or from a Mac on the
+# host its variable names, and is skipped otherwise:
+#
+#   XTC_X86_64_HOST=<x86-64 Linux host> XTC_ARM64_LINUX_HOST=<arm64 Linux host> \
+#       bash tests/driver/large-data.sh
 cd "$(dirname "$0")/../.."
 PLAT=$( [ "$(uname -s)" = Darwin ] && echo osx || echo linux )
 W=$(mktemp -d /tmp/large-data.XXXX)
 trap 'rm -rf "$W"' EXIT
-if [ "$PLAT" = linux ] && [ "$(uname -m)" = x86_64 ]; then RUN() { bash -c "$1"; }; HOST=""
-elif [ -n "${XTC_X86_64_HOST:-}" ]; then RUN() { ssh "$XTC_X86_64_HOST" "$1"; }; HOST=$XTC_X86_64_HOST
-    ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" true 2>/dev/null \
-        || { echo "large-data: skipped (cannot log in to $HOST)"; exit 0; }
-else echo "large-data: skipped (no x86-64 Linux host)"; exit 0; fi
+rc=0
+ran=0
+
 cat > "$W/two.xc" <<'EOF'
 #import "Stdio.xc"
 u8 first[3000000000];
@@ -55,32 +59,78 @@ i32 main(void)
     return 0;
 }
 EOF
-rc=0
-RD=""
-if [ -n "$HOST" ]; then
-    RD=$(ssh "$HOST" 'mktemp -d /tmp/xc-large.XXXXXX') || { echo "FAIL large-data: no scratch dir on $HOST"; exit 1; }
-    trap 'rm -rf "$W"; ssh "$HOST" "rm -rf $RD" 2>/dev/null' EXIT
-fi
-# check NAME WANT IMAGE: the two compilers' images agree, and it prints WANT.
+cat > "$W/big48.xc" <<'EOF'
+#import "Stdio.xc"
+u64 big[600000000];
+u64 after[4];
+i32 main(void)
+{
+    big[0] = (u64)1;
+    big[599999999] = (u64)7;
+    after[3] = (u64)9;
+    Stdio.printf("%llu %llu %llu\n", big[0], big[599999999], after[3]);
+    return 0;
+}
+EOF
+
+# host NATIVE-ARCH VAR: where a leg runs — "" for this machine, a host name,
+# or "skip".
+host() {
+    local arch="$1" var="$2"
+    if [ "$PLAT" = linux ] && [ "$(uname -m)" = "$arch" ]; then echo ""; return; fi
+    local h="${!var:-}"
+    if [ -z "$h" ]; then echo skip; return; fi
+    if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$h" true 2>/dev/null; then echo skip; return; fi
+    echo "$h"
+}
+
+# check HOST NAME WANT IMAGE: the two compilers' images agree, and on HOST the
+# image prints WANT.
 check() {
-    local n="$1" want="$2" a="$W/$3.xcc-xc" b="$W/$3.xcc"
+    local h="$1" n="$2" want="$3" a="$W/$4.xcc-xc" b="$W/$4.xcc" got rd
     if ! cmp -s "$a" "$b"; then echo "FAIL large-data $n: the two images differ"; rc=1; return; fi
-    local r="$a"
-    if [ -n "$HOST" ]; then scp -q "$a" "$HOST:$RD/$3" || { echo "FAIL large-data $n: the copy"; rc=1; return; }; r="$RD/$3"; fi
-    local got; got=$(RUN "timeout 60 $r")
+    if [ -z "$h" ]; then
+        got=$(timeout 60 "$a")
+    else
+        rd=$(ssh "$h" 'mktemp -d /tmp/xc-large.XXXXXX') || { echo "FAIL large-data $n: no scratch dir on $h"; rc=1; return; }
+        scp -q "$a" "$h:$rd/$4" || { echo "FAIL large-data $n: the copy"; rc=1; return; }
+        got=$(ssh "$h" "timeout 60 $rd/$4; rm -rf $rd")
+    fi
     if [ "$got" = "$want" ]; then echo "PASS large-data $n"; else echo "FAIL large-data $n: printed '$got', wanted '$want'"; rc=1; fi
 }
+
 for C in xcc-xc xcc; do
-    X=bin/$PLAT/$C
-    [ -x "$X" ] || { echo "FAIL large-data: no $X"; exit 1; }
-    "$X" -q -H . -O2 -A x86_64 -static -o "$W/two-static.$C" "$W/two.xc" || rc=1
-    "$X" -q -H . -O2 -A x86_64 -o "$W/two-dynamic.$C" "$W/two.xc" || rc=1
-    "$X" -q -H . -O2 -A x86_64 -c -o "$W/big.$C.o" "$W/big.xc" || rc=1
-    "$X" -q -H . -O2 -A x86_64 -c -o "$W/main.$C.o" "$W/main.xc" || rc=1
-    "$X" -q -H . -O2 -A x86_64 -static -o "$W/objs.$C" "$W/main.$C.o" "$W/big.$C.o" || rc=1
+    [ -x "bin/$PLAT/$C" ] || { echo "FAIL large-data: no bin/$PLAT/$C"; exit 1; }
 done
-check "two 3 GB globals, static" "1 2 3 4 5" two-static
-check "two 3 GB globals, dynamic" "1 2 3 4 5" two-dynamic
-check "a 3 GB global in an object" "12 5" objs
-[ $rc = 0 ] && echo "--- large-data: pass ---"
+
+H=$(host x86_64 XTC_X86_64_HOST)
+if [ "$H" = skip ]; then
+    echo "large-data: x86-64 Linux skipped (no host)"
+else
+    ran=1
+    for C in xcc-xc xcc; do
+        X=bin/$PLAT/$C
+        "$X" -q -H . -O2 -A x86_64 -static -o "$W/two-static.$C" "$W/two.xc" || rc=1
+        "$X" -q -H . -O2 -A x86_64 -o "$W/two-dynamic.$C" "$W/two.xc" || rc=1
+        "$X" -q -H . -O2 -A x86_64 -c -o "$W/big.$C.o" "$W/big.xc" || rc=1
+        "$X" -q -H . -O2 -A x86_64 -c -o "$W/main.$C.o" "$W/main.xc" || rc=1
+        "$X" -q -H . -O2 -A x86_64 -static -o "$W/objs.$C" "$W/main.$C.o" "$W/big.$C.o" || rc=1
+    done
+    check "$H" "x86-64: two 3 GB globals, static" "1 2 3 4 5" two-static
+    check "$H" "x86-64: two 3 GB globals, dynamic" "1 2 3 4 5" two-dynamic
+    check "$H" "x86-64: a 3 GB global in an object" "12 5" objs
+fi
+
+H=$(host aarch64 XTC_ARM64_LINUX_HOST)
+if [ "$H" = skip ]; then
+    echo "large-data: arm64 Linux skipped (no host)"
+else
+    ran=1
+    for C in xcc-xc xcc; do
+        "bin/$PLAT/$C" -q -H . -O2 -A arm64-linux -o "$W/big48.$C" "$W/big48.xc" || rc=1
+    done
+    check "$H" "arm64: a 4.8 GB global" "1 7 9" big48
+fi
+
+[ $ran = 1 ] && [ $rc = 0 ] && echo "--- large-data: pass ---"
 exit $rc

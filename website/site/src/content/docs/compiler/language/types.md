@@ -520,11 +520,14 @@ A global, local or field array is at most 4 GB, and so is a struct; a larger
 one is a compile error that says so. Allocate it with `new T[n]` instead: on arm64, x86-64 and
 win64 a heap array takes any size.
 
-On x86-64 Linux (`-A x86_64`), a global array with no initialiser may be
-larger than 4 GB, statically or dynamically linked. It takes no space in the
-executable: it is laid out after all other data and reached through the GOT,
-and only the pages the program touches are backed by memory. A local array, a
-field, or a global with an initialiser keeps the 4 GB limit there too.
+On x86-64 Linux (`-A x86_64`, statically or dynamically linked) and arm64
+Linux (`-A arm64-linux`), a global array with no initialiser may be larger
+than 4 GB. It takes no space in the executable: it is laid out after all other
+data and reached through the GOT, and only the pages the program touches are
+backed by memory. A local array, a field, or a global with an initialiser
+keeps the 4 GB limit there too. On arm64 Linux the rest of a program's global
+data, the arrays of 4 GB or less included, stays under 3.75 GB, which is as far
+as its code reaches directly.
 
 Two targets also limit a program's global data as a whole. On arm64 macOS and
 iOS the image must end far enough below the shared library region, mapped at
