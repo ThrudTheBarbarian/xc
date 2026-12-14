@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="720" height="480"></canvas>
+<script>
+  // run_web_format_panels.sh's page: the worker run loop, with two text views (contenteditable
+  // editors here) and UXKit's own font and colour panels drawn on the canvas.  It collects what the
+  // app prints and POSTs it back when the app says PASS or FAIL.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const out = [];
+  let reported = false;
+  const report = () => {
+    if (reported) return;
+    reported = true;
+    const editors = document.querySelectorAll('.ux-textview').length;
+    const fails = editors >= 2 ? [] : ['the page has ' + editors + ' editor(s), not 2'];
+    fetch('/result', { method: 'POST', body: (fails.length ? 'PAGE-FAIL: ' + fails.join('; ') + '\n' : '') + out.join('\n') });
+  };
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    if (/^(PASS|FAIL)/.test(s)) setTimeout(report, 1500);
+  };
+  setTimeout(() => { out.push('FAIL: timed out'); report(); }, 30000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_web_format_panels.js"></script>

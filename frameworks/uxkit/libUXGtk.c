@@ -2154,6 +2154,13 @@ int ux_gtk_test_window_is_sheet_of(int handle, int parent)
         return 0;
     return gtk_window_get_transient_for(gWin[handle]) == gWin[parent] && gtk_window_get_modal(gWin[handle]);
     }
+/* Tests: 1 when the window is a utility window of owner: transient for it, and not modal. */
+int ux_gtk_test_window_is_utility_of(int handle, int owner)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || owner <= 0 || owner >= UXGTK_MAXW || !gWin[handle] || !gWin[owner])
+        return 0;
+    return gtk_window_get_transient_for(gWin[handle]) == gWin[owner] && !gtk_window_get_modal(gWin[handle]);
+    }
 void ux_gtk_window_open(int handle, int x, int y, int w, int h)
     {
     gtk_window_set_default_size(gWin[handle], w, h);
