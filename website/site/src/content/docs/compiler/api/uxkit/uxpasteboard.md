@@ -42,7 +42,21 @@ application's own. Nothing validates them; the contract is an agreed string.
 
 ## Topics
 
-[general](#general) · [setString](#setstring) · [writeText](#writetext) · [stringForType](#stringfortype) · [text](#text) · [hasType](#hastype) · [preferredType](#preferredtype) · [typeCount](#typecount--typeat) · [typeAt](#typecount--typeat) · [clearContents](#clearcontents) · [entryForType](#entryfortype)
+[fileURLOf](#fileurlof--pathoffileurl) · [pathOfFileURL](#fileurlof--pathoffileurl) · [general](#general) · [setString](#setstring) · [writeText](#writetext) · [stringForType](#stringfortype) · [text](#text) · [hasType](#hastype) · [preferredType](#preferredtype) · [typeCount](#typecount--typeat) · [typeAt](#typecount--typeat) · [clearContents](#clearcontents) · [entryForType](#entryfortype)
+
+### fileURLOf / pathOfFileURL
+
+```c
+static u8* fileURLOf(u8* path)
+static u8* pathOfFileURL(u8* url)
+```
+
+A file's path as a `file://` URL, the form a dropped file takes on a pasteboard
+(`UX_DRAG_TYPE_FILE_URL`), and back. Bytes a URL path cannot hold as they are
+(space, `%`, `#`, `?`, and anything outside printable ASCII) are written `%XX`.
+A Windows path keeps its drive (`C:\Docs\a.txt` is `file:///C:/Docs/a.txt`).
+`pathOfFileURL` returns null for anything that is not a file URL. Both return a
+new string, which the caller frees with `UXStr.drop`.
 
 ### general
 

@@ -69,6 +69,7 @@ so a synthetic test click and a native tap land in the same place.
 **Drawing** · [drawRect](#drawrect) · [setNeedsDisplay](#setneedsdisplay) · [setNeedsDisplayInRect](#setneedsdisplayinrect) · [renderAt](#renderat)
 **Surfaces** · [setOwnSurface](#setownsurface) · [paintsInOwnSurface](#setownsurface)
 **Focus** · [keyboardMovedWithin](#keyboardmovedwithin)
+**Drops** · [dropUpdated](#dropupdated--dropexited--dropperform) · [dropExited](#dropupdated--dropexited--dropperform) · [dropPerform](#dropupdated--dropexited--dropperform)
 **Tooltips** · [setToolTip](#settooltip--tooltip) · [toolTip](#settooltip--tooltip) · [toolTipRegions](#tooltipregions) · [toolTipsChanged](#tooltipschanged)
 
 ### kind
@@ -240,6 +241,31 @@ void setEnabled(bool e)
 
 Enablement, stored on the tree node. A disabled control draws greyed and
 consumes no clicks.
+
+### dropUpdated / dropExited / dropPerform
+
+```c
+i32  dropUpdated(UXDragSession* s, i32 x, i32 y)
+void dropExited(UXDragSession* s)
+bool dropPerform(UXDragSession* s, i32 x, i32 y)
+```
+
+A view that takes drops overrides these. While a drag is over the window (a row
+dragged out of one of the app's tables, files from the Finder or Explorer), the
+view under the pointer, or the nearest view holding it, is asked
+`dropUpdated` with the point in its own coordinates. It returns the operation
+it would do (`UX_DRAG_COPY`, `UX_DRAG_MOVE`, `UX_DRAG_LINK`), or `UX_DRAG_NONE`
+to let the views around it, and then the application's own handlers, have the
+drag. It is asked again as the pointer moves, so it can show where the drop
+would land. The session says what the drag offers (`s.offers(type)`,
+`s.types`); its data is fetched only on the drop.
+
+`dropExited` is called when the drag leaves the view, is let go elsewhere, or
+has been dropped on it: take down any marker. `dropPerform` is called when the
+drag is let go over the view: `s.pasteboardForDrop()` holds the data of every
+type the drag offers. It returns whether the view took the drop. The default
+takes nothing. [`UXDocView`](/compiler/api/uxkit/uxdocview/#drops) is one such
+view.
 
 ### setToolTip / toolTip
 

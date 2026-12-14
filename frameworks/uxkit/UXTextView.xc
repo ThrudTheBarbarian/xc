@@ -1567,6 +1567,69 @@ class UXTextView : UXView<UXFindable>
         return n > (u16)0 ? n - (u16)1 : (u16)0;
         }
 
+    // Where a caret would go for point (x, y) of the view, in its own coordinates: the byte offset in
+    // its text nearest the point, on every backend (a drop's insertion point, a click mapped by hand).
+    // Where the platform cannot say, the start of the text for a point in its top half, else the end.
+    i32 indexAtPoint(i32 x, i32 y)
+        {
+        if (self.isNative())
+            {
+            callback f i32(i32 handle, i32 node, i32 x, i32 y) = &gDriver.textViewIndexAt;
+            if (f)
+                {
+                i32 r = f(nativeWin, nativeNode, x, y);
+                if (r >= (i32)0)
+                    {
+                    return r > model.length() ? model.length() : r;
+                    }
+                }
+            return y < (i32)self.bounds().h / (i32)2 ? (i32)0 : model.length();
+            }
+        return self.indexAt(x, y);
+        }
+    // Where a caret at byte offset i is drawn, in the view's own coordinates: its top-left in x, y and
+    // its height in h.  Where the platform cannot say, the start or end of the view.
+    void caretRectAt(i32 i, i32* x, i32* y, i32* h)
+        {
+        i = i < (i32)0 ? (i32)0 : (i > model.length() ? model.length() : i);
+        if (self.isNative())
+            {
+            callback f i32(i32 handle, i32 node, i32 index, i32 * x, i32 * y, i32 * h) = &gDriver.textViewCaretRect;
+            if (f)
+                {
+                if (f(nativeWin, nativeNode, i, x, y, h) != (i32)0)
+                    {
+                    return;
+                    }
+                }
+            UXRect b = self.bounds();
+            x[0] = (i32)UX_TV_PAD;
+            h[0] = self.size0() + (i32)5;
+            y[0] = i == (i32)0 ? (i32)UX_TV_PAD : (i32)b.h - h[0] - (i32)UX_TV_PAD;
+            return;
+            }
+        Array<Range>* lines = self.drawnLines();
+        UXRect b = self.bounds();
+        i32 measure = (i32)b.w - (i32)UX_TV_PAD * (i32)2;
+        i32 yy = (i32)UX_TV_PAD - scrollY;
+        u16 k = self.lineOf(lines, i);
+        for (u16 j = (u16)0; j < k && j < lines.count(); j = j + (u16)1)
+            {
+            yy = yy + self.lineHeightOf((Range* ?)lines.get(j));
+            }
+        if (lines.count() == (u16)0)
+            {
+            x[0] = (i32)UX_TV_PAD;
+            y[0] = yy;
+            h[0] = self.size0() + (i32)5;
+            return;
+            }
+        Range* ln = (Range* ?)lines.get(k);
+        x[0] = self.xIn(ln, i, measure);
+        y[0] = yy;
+        h[0] = self.lineHeightOf(ln);
+        }
+
     // The byte nearest a point in the view.
     i32 indexAt(i32 px, i32 py)
         {

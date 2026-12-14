@@ -128,9 +128,48 @@ across its blocks in order: each text block, and each part whose kind answers
 is asked to reveal it, and the scroll view the document is in is scrolled to
 it. `findMatchBlock()` is the block the current match is in (-1: none).
 
+### Drops
+
+The document is a drop target. While a drag is over it (a row dragged out of
+one of the app's tables, or files from the Finder or Explorer), it asks its
+delegate's [`docCanAcceptDrop`](#delegate) with the types the drag offers. While
+the app would take it, a caret line shows where it would land, drawn above the
+native text views. On the drop, [`docPerformDrop`](#delegate) gets every type's
+data and the text block and byte offset the drop landed at. The app inserts
+what it wants there: [`moveCaretTo`](#movecaretto), then
+[`insertPartAtCaretWithSource`](#insertpartatcaretwithsource) or the text view's
+own calls. Over a part, a drop lands at the end of the text before it (the
+part's top half) or the start of the text after it (its bottom half). Each
+dropped file is a drop of its own, carrying its `file://` URL as
+`UX_DRAG_TYPE_FILE_URL`. A document's text blocks leave dropped files to it
+rather than taking them as their own attachments.
+
+```c
+class Composer : Object<UXDocViewDelegate>
+    {
+    i32 docCanAcceptDrop(UXDocView* v, Array<String>* types)
+        {
+        for (u32 i = (u32)0; i < types.count(); i = i + (u32)1)
+            {
+            if (UXStr.same(types.get(i).cString(), (u8*)"net.example.scrap"))
+                {
+                return (i32)UX_DRAG_COPY;
+                }
+            }
+        return (i32)UX_DRAG_NONE;
+        }
+    bool docPerformDrop(UXDocView* v, UXPasteboard* pb, i32 block, i32 caret)
+        {
+        v.moveCaretTo(block, caret);
+        return v.insertPartAtCaretWithSource((u8*)"application/vnd.example.sheet",
+                                             Scrapbook.sourceOf(pb.stringForType((u8*)"net.example.scrap"))) != (UXDocPart*)0;
+        }
+    }
+```
+
 ## Topics
 
-[setDoc](#setdoc) · [doc](#doc) · [viewOfBlock](#viewofblock) · [contentHeight](#contentheight) · [relayout](#relayout) · [insertPartAtCaret](#insertpartatcaret) · [insertPartAtCaretWithSource](#insertpartatcaretwithsource) · [removeBlock](#removeblock) · [moveBlock](#moveblock) · [movePartIntoContainer](#movepartintocontainer) · [movePartOutOfContainer](#movepartoutofcontainer) · [caretBlock](#caretblock) · [selectPart](#selectpart) · [selectAll](#selectall) · [isSpanning](#isspanning) · [undo](#undo) · [redo](#redo) · [canUndo](#canundo) · [canRedo](#canredo) · [partWantsHeight](#partwantsheight) · [partDidChange](#partdidchange) · [setSpellChecking](#setspellchecking--setgrammarchecking) · [setGrammarChecking](#setspellchecking--setgrammarchecking) · [checkSpellingNow](#checkspellingnow) · [delegate](#delegate)
+[setDoc](#setdoc) · [doc](#doc) · [viewOfBlock](#viewofblock) · [contentHeight](#contentheight) · [relayout](#relayout) · [insertPartAtCaret](#insertpartatcaret) · [insertPartAtCaretWithSource](#insertpartatcaretwithsource) · [removeBlock](#removeblock) · [moveBlock](#moveblock) · [movePartIntoContainer](#movepartintocontainer) · [movePartOutOfContainer](#movepartoutofcontainer) · [caretBlock](#caretblock) · [selectPart](#selectpart) · [selectAll](#selectall) · [isSpanning](#isspanning) · [undo](#undo) · [redo](#redo) · [canUndo](#canundo) · [canRedo](#canredo) · [insertionPointAt](#insertionpointat) · [moveCaretTo](#movecaretto) · [partWantsHeight](#partwantsheight) · [partDidChange](#partdidchange) · [setSpellChecking](#setspellchecking--setgrammarchecking) · [setGrammarChecking](#setspellchecking--setgrammarchecking) · [checkSpellingNow](#checkspellingnow) · [delegate](#delegate)
 
 ### setDoc
 
@@ -333,6 +372,29 @@ bool canRedo(void)
 
 Whether there is a change to put back.
 
+### insertionPointAt
+
+```c
+void insertionPointAt(i32 x, i32 y, i32* block, i32* caret)
+```
+
+Where a drop at point (x, y) of the document would land: a text block in
+`block` and the byte offset in it in `caret`. Over text, the offset nearest the
+point (the platform's own answer where the text view is native); over a part,
+the end of the text before it or the start of the text after it; past the end,
+the end of the last text. A part held by a container is not in the flow, so its
+container stands for it. `block` is -1 when the document has no text block.
+
+### moveCaretTo
+
+```c
+void moveCaretTo(i32 block, i32 caret)
+```
+
+Puts the caret at byte offset `caret` of text block `block`, with the keyboard
+there: where the next [`insertPartAtCaret`](#insertpartatcaret) or typing goes.
+Nothing for a block that is not text.
+
 ### partWantsHeight
 
 ```c
@@ -393,6 +455,8 @@ protocol UXDocViewDelegate
     optional void docHeightDidChange(UXDocView* v, i32 height);
     optional u8* docUnreadablePartNote(UXDocView* v, UXDocPart* p);
     optional void docSelectionDidChange(UXDocView* v, i32 block);
+    optional i32 docCanAcceptDrop(UXDocView* v, Array<String>* types);
+    optional bool docPerformDrop(UXDocView* v, UXPasteboard* pb, i32 block, i32 caret);
     }
 ```
 
@@ -424,5 +488,11 @@ class Composer : Object<UXDocViewDelegate>
         }
     }
 ```
+
+`docCanAcceptDrop` is asked, while a drag is over the document, with the types
+it offers: the operation the app would do (`UX_DRAG_COPY`, `UX_DRAG_MOVE`,
+`UX_DRAG_LINK`), or `UX_DRAG_NONE` to refuse it, which leaves the drop to the
+application's own handlers. `docPerformDrop` gets the drag's data and where it
+was let go, and says whether the app took it. See [Drops](#drops).
 
 The delegate is held weakly.

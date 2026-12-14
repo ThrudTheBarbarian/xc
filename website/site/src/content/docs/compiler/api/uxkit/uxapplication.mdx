@@ -93,7 +93,7 @@ and the repaint has happened. Implement it only if you lay out views by hand.
 **Configuring** · [setDriver](#setdriver) · [setHeadless](#setheadless) · [setDelegate](#setdelegate) · [setMenuBar](#setmenubar) · [setIcon](#seticon--seticonpixels) · [setIconPixels](#seticon--seticonpixels)
 **The loop** · [run](#run) · [stop](#stop) · [isRunning](#isrunning) · [pump](#pump)
 **Windows** · [addWindow](#addwindow) · [closeWindow](#closewindow) · [closeWindowLater](#closewindowlater) · [setQuitsWhenLastWindowCloses](#setquitswhenlastwindowcloses) · [controlTookFocus](#controltookfocus)
-**Files dropped on a window** · [setFileDropHandler](#setfiledrophandler) · [deliverFileDrop](#deliverfiledrop) · [setItemDropHandler](#setitemdrophandler) · [deliverItemDrop](#deliveritemdrop) · [setItemHoverHandler](#setitemhoverhandler) · [deliverItemHover](#deliveritemhover)
+**Files dropped on a window** · [setFileDropHandler](#setfiledrophandler) · [deliverFileDrop](#deliverfiledrop) · [setItemDropHandler](#setitemdrophandler) · [deliverItemDrop](#deliveritemdrop) · [setItemHoverHandler](#setitemhoverhandler) · [deliverItemHover](#deliveritemhover) · [deliverFileHover](#deliverfilehover)
 **Screen** · [screenWidth](#screenwidth--screenheight) · [screenHeight](#screenwidth--screenheight)
 **Painting** · [displayIfNeeded](#displayifneeded)
 
@@ -157,7 +157,22 @@ AppKit, and on GTK and Windows.
 void deliverFileDrop(u8* path, i32 window, i32 x, i32 y)
 ```
 
-What a driver calls for each dropped file; it passes the file to the handler.
+What a driver calls for each dropped file. The view under the point takes it
+first if it will
+([`UXView.dropUpdated`](/compiler/api/uxkit/uxview/#dropupdated--dropexited--dropperform)),
+with the file's `file://` URL as `UX_DRAG_TYPE_FILE_URL`; otherwise the handler
+gets it.
+
+### deliverFileHover
+
+```c
+void deliverFileHover(i32 window, i32 x, i32 y)
+```
+
+What a driver calls while files are dragged over a window, (-1, -1) once they
+have left: the view under the point is asked whether it would take a file, and
+may show where it would land. AppKit and GTK report it; on Windows a file drop
+arrives without one.
 
 ### setItemDropHandler
 
@@ -178,7 +193,10 @@ the backends where the toolkit draws its tables (the web, GEM).
 void deliverItemDrop(u8* item, i32 window, i32 x, i32 y)
 ```
 
-What a driver calls for a dropped row; it passes the row to the handler.
+What a driver calls for a dropped row. The view under the point takes it first
+if it will, with the row's own types (its table's
+[`rowDragTypes`](/compiler/api/uxkit/uxtabledatasource/#rowdragtypes--rowdragdata))
+and its first column as `UX_DRAG_TYPE_TEXT`; otherwise the handler gets it.
 
 ### setItemHoverHandler
 

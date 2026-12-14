@@ -183,15 +183,82 @@ class UXApplication : UXResponder
         {
         fileDropped = h;
         }
-    // A driver's report of a dropped file.  The path is the driver's; copy it to keep it.
+    // A driver's report of a dropped file.  The path is the driver's; copy it to keep it.  The view
+    // under the point takes it first if it will (UXView.dropUpdated / dropPerform: the file as a
+    // UX_DRAG_TYPE_FILE_URL), else the app's handler.  One drop per file.
     void deliverFileDrop(u8* path, i32 window, i32 x, i32 y)
         {
+        UXWindow* w = self.windowWithHandle(window);
+        bool took = false;
+        if (w != (UXWindow*)0)
+            {
+            UXDragSession* s = UXApplication.fileSession(path);
+            took = w.dragDrop(s, x, y);
+            }
+        gUXDragSession = (UXDragSession*)0;
         callback h void(u8 * path, i32 window, i32 x, i32 y) = fileDropped;
-        if (h)
+        if (!took && h)
             {
             h(path, window, x, y);
             }
         self.displayIfNeeded(); // it came from outside the run loop: draw what it changed now
+        }
+    // Files being dragged over one of the app's windows, before they are dropped (where the driver
+    // reports it): (x, y) in its content, (-1, -1) once the drag has left.  The view under the point
+    // is asked whether it would take a file.
+    void deliverFileHover(i32 window, i32 x, i32 y)
+        {
+        UXWindow* w = self.windowWithHandle(window);
+        if (w == (UXWindow*)0)
+            {
+            return;
+            }
+        if (gUXDragSession == (UXDragSession*)0)
+            {
+            gUXDragSession = UXApplication.fileSession((u8*)"");
+            }
+        if (x < (i32)0)
+            {
+            w.dragLeft(gUXDragSession);
+            gUXDragSession = (UXDragSession*)0;
+            }
+        else
+            {
+            w.dragOver(gUXDragSession, x, y);
+            }
+        self.displayIfNeeded();
+        }
+    // A drag of a file: its path as a file:// URL.
+    static UXDragSession* fileSession(u8* path)
+        {
+        UXDragSession* s = UXDragSession.begin((Object*)0, new UXPasteboard(), (i32)UX_DRAG_COPY | (i32)UX_DRAG_LINK);
+        u8* url = UXPasteboard.fileURLOf(path);
+        s.offer((u8*)UX_DRAG_TYPE_FILE_URL, url);
+        UXStr.drop(url);
+        return s;
+        }
+    // The drag of a row of one of the app's tables, from its first report to its drop: the row's own
+    // types where its table offers them (gUXDragSource), and always its text.
+    static UXDragSession* rowSession(u8* item)
+        {
+        // a drag of another row (the last one was let go without a drop): a session of its own
+        if (gUXDragSession != (UXDragSession*)0 && (gUXDragItem == (String*)0 || item == (u8*)0 ||
+                                                    !UXPasteboard.streq(gUXDragItem.cString(), item)))
+            {
+            gUXDragSession = (UXDragSession*)0;
+            }
+        if (gUXDragSession == (UXDragSession*)0)
+            {
+            gUXDragItem = item != (u8*)0 ? String.withCString(item) : (String*)0;
+            UXDragSession* s = gUXDragSource != (UXDragSource*)0 ? UXDragSession.withSource(gUXDragSource, (i32)UX_DRAG_COPY | (i32)UX_DRAG_MOVE)
+                                                                  : UXDragSession.begin((Object*)0, new UXPasteboard(), (i32)UX_DRAG_COPY | (i32)UX_DRAG_MOVE);
+            if (!s.offers((u8*)UX_DRAG_TYPE_TEXT) && item != (u8*)0)
+                {
+                s.offer((u8*)UX_DRAG_TYPE_TEXT, item);
+                }
+            gUXDragSession = s;
+            }
+        return gUXDragSession;
         }
 
     // Take rows dragged out of the app's own tables and dropped on its windows.
@@ -204,19 +271,48 @@ class UXApplication : UXResponder
         {
         itemHovered = h;
         }
+    // A row being dragged over a window: the view under the point first (UXView.dropUpdated), and the
+    // app's hover handler when no view would take it, or once the drag has left (-1, -1).
     void deliverItemHover(u8* item, i32 window, i32 x, i32 y)
         {
+        UXWindow* w = self.windowWithHandle(window);
+        UXDragSession* s = UXApplication.rowSession(item);
+        i32 op = (i32)UX_DRAG_NONE;
+        if (w != (UXWindow*)0)
+            {
+            if (x < (i32)0)
+                {
+                w.dragLeft(s);
+                }
+            else
+                {
+                op = w.dragOver(s, x, y);
+                }
+            }
         callback h void(u8 * item, i32 window, i32 x, i32 y) = itemHovered;
         if (h)
             {
-            h(item, window, x, y);
+            if (op == (i32)UX_DRAG_NONE)
+                {
+                h(item, window, x, y);
+                }
+            else
+                {
+                h(item, window, (i32)-1, (i32)-1); // a view is showing where it lands: no preview of the app's
+                }
             }
         self.displayIfNeeded(); // it came from outside the run loop: draw what it changed now
         }
+    // The row was dropped: to the view under the point if it takes it, else the app's handler.
     void deliverItemDrop(u8* item, i32 window, i32 x, i32 y)
         {
+        UXWindow* w = self.windowWithHandle(window);
+        UXDragSession* s = UXApplication.rowSession(item);
+        bool took = w != (UXWindow*)0 && w.dragDrop(s, x, y);
+        gUXDragSession = (UXDragSession*)0;
+        gUXDragSource = (UXDragSource*)0;
         callback h void(u8 * item, i32 window, i32 x, i32 y) = itemDropped;
-        if (h)
+        if (!took && h)
             {
             h(item, window, x, y);
             }

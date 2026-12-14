@@ -62,6 +62,7 @@ closes as a backstop. From a control's action, prefer
 **Chrome** · [setTitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setSubtitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setModified](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setInfo](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setIcon](#settitle--setsubtitle--setmodified--setinfo--seticon) · [orderFront](#orderfront) · [setMinimumSize](#setminimumsize) · [toolbarInChrome](#toolbarinchrome) · [showLine](#showline--hideline) · [hideLine](#showline--hideline)
 **Scrolling** · [setContentSize](#setcontentsize) · [scrollTo](#scrollto--scrollx--scrolly) · [scrollX](#scrollto--scrollx--scrolly) · [scrollY](#scrollto--scrollx--scrolly)
 **Painting** · [display](#display) · [displayAll](#displayall) · [snapshot](#snapshot)
+**Drops** · [dragOver](#dragover--dragleft--dragdrop) · [dragLeft](#dragover--dragleft--dragdrop) · [dragDrop](#dragover--dragleft--dragdrop) · [dropTargetAt](#droptargetat)
 **Views** · [viewAt](#viewat) · [layoutFor](#layoutfor)
 **Focus & dispatch** · [makeFirstResponder](#makefirstresponder) · [platformFocused](#platformfocused) · [setDefaultButton](#setdefaultbutton) · [moveFocus](#movefocus) · [dispatchMouse](#dispatchmouse) · [dispatchMouseDragged](#dispatchmousedragged--dispatchmouseup) · [dispatchMouseUp](#dispatchmousedragged--dispatchmouseup) · [dispatchKey](#dispatchkey) · [dispatchWheel](#dispatchwheel) · [keyDown](#keydown)
 
@@ -539,3 +540,32 @@ pal.open((u8*)"Palette",  UXGeom.make(400, 20, 120, 240), palView);
 pal.setSubtitle((u8*)"tools");
 doc.setModified(true);                       // the close-button dot, where the platform has one
 ```
+
+## Drops
+
+### dragOver / dragLeft / dragDrop
+
+```c
+i32  dragOver(UXDragSession* s, i32 x, i32 y)
+void dragLeft(UXDragSession* s)
+bool dragDrop(UXDragSession* s, i32 x, i32 y)
+```
+
+A drag over the window at (x, y) of its content, as it shows on screen.
+`dragOver` asks the view under the point (and then the views holding it) whether
+it would take the drag ([`UXView.dropUpdated`](/compiler/api/uxkit/uxview/#dropupdated--dropexited--dropperform))
+and returns the operation, or `UX_DRAG_NONE`; the view it was over before is
+told it left. `dragLeft` tells that view the drag has gone. `dragDrop` delivers
+the drop to the view that would take it there and returns whether one did. A
+point over a natively scrolled document is measured in the document, as a
+click is. [`UXApplication`](/compiler/api/uxkit/uxapplication/#setfiledrophandler)
+calls these for the drags each driver reports.
+
+### dropTargetAt
+
+```c
+UXView* dropTargetAt(UXDragSession* s, i32 x, i32 y, i32* lx, i32* ly, i32* op)
+```
+
+The view that would take a drag at window point (x, y), its point in its own
+coordinates in `lx`, `ly`, and the operation in `op`. Null when no view would.

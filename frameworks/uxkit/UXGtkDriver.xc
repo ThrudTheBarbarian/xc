@@ -759,6 +759,9 @@ void ux_gtk_window_set_min_size(i32 handle, i32 w, i32 h);
 i32 ux_gtk_window_set_frame(i32 handle, i32 w, i32 h);
 void ux_gtk_set_text(i32 handle, i32 node, u8* text);
 void ux_gtk_set_drop_hooks(pointer file, pointer item, pointer hover, pointer tableDrags, pointer outlineDragText);
+void ux_gtk_set_drag_hooks(pointer fileHover, pointer rowDragBegan);
+i32 ux_gtk_textview_index_at(i32 handle, i32 node, i32 x, i32 y);
+i32 ux_gtk_textview_caret_rect(i32 handle, i32 node, i32 index, i32* x, i32* y, i32* h);
 pointer ux_gtk_outline_item_at(i32 handle, i32 node, i32 x, i32 y);
 void ux_gtk_window_line(i32 handle, i32 on, i32 x0, i32 y0, i32 x1, i32 y1, i32 hx, i32 hy, i32 hw, i32 hh);
 i32 ux_gtk_menu_popup(i32 handle, pointer titles, pointer flags, i32 n, i32 x, i32 y);
@@ -775,6 +778,21 @@ void xgGtkItemDrop(u8* item, i32 win, i32 x, i32 y)
     if (gApp != (UXApplication*)0)
         {
         gApp.deliverItemDrop(item, win, x, y);
+        }
+    }
+void xgGtkFileHover(i32 win, i32 x, i32 y)
+    {
+    if (gApp != (UXApplication*)0)
+        {
+        gApp.deliverFileHover(win, x, y);
+        }
+    }
+void xgGtkRowDragBegan(pointer tbl, i32 row)
+    {
+    UXTableView* t = (UXTableView* ?)(Object*)tbl;
+    if (t != (UXTableView*)0)
+        {
+        t.noteRowDragBegan(row);
         }
     }
 void xgGtkItemHover(u8* item, i32 win, i32 x, i32 y)
@@ -1030,6 +1048,7 @@ class UXGtkDriver : Object<UXViewDriver>
             ux_gtk_set_table_key_hook((pointer)&xgGtkTableKey);
             ux_gtk_set_drop_hooks((pointer)&xgGtkFileDrop, (pointer)&xgGtkItemDrop, (pointer)&xgGtkItemHover,
                                   (pointer)&xgGtkTableDrags, (pointer)&xgGtkOutlineDragText);
+            ux_gtk_set_drag_hooks((pointer)&xgGtkFileHover, (pointer)&xgGtkRowDragBegan);
             }
         bool ok = ux_gtk_boot(screenW, screenH) != (i32)0;
         if (ok)
@@ -1813,6 +1832,14 @@ class UXGtkDriver : Object<UXViewDriver>
     i32 textViewRead(i32 handle, i32 node, u8* buf, i32 cap, i32* runs, i32 maxRuns)
         {
         return ux_gtk_textview_read(handle, node, buf, cap, runs, maxRuns);
+        }
+    i32 textViewIndexAt(i32 handle, i32 node, i32 x, i32 y)
+        {
+        return ux_gtk_textview_index_at(handle, node, x, y);
+        }
+    i32 textViewCaretRect(i32 handle, i32 node, i32 index, i32* x, i32* y, i32* h)
+        {
+        return ux_gtk_textview_caret_rect(handle, node, index, x, y, h);
         }
     void textViewSelection(i32 handle, i32 node, i32* start, i32* len)
         {

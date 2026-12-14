@@ -758,6 +758,12 @@ protocol UXViewDriver
     // highlighted, the one at index current (-1: none) more strongly.  n 0 takes the highlights away.
     // They are shown, not part of the text: never in its runs, its undo or what is read back.
     optional void textViewSetFindMarks(i32 handle, i32 node, i32 * ranges, i32 n, i32 current);
+    // The byte offset in the native text view nearest point (x, y) of the view, in its own coordinates
+    // (top-left origin, as the toolkit frames it): where a caret would go if the user clicked there.
+    // -1 where the platform cannot say.  textViewCaretRect gives back where a caret at byte offset
+    // index is drawn, in the same coordinates: its top-left in x, y and its height in h; 1 if filled.
+    optional i32 textViewIndexAt(i32 handle, i32 node, i32 x, i32 y);
+    optional i32 textViewCaretRect(i32 handle, i32 node, i32 index, i32 * x, i32 * y, i32 * h);
     // Whether the user may edit the native text view (it still selects and copies when not), and the
     // height its laid-out text takes at a width (the view's own: the toolkit may not have pushed it to
     // the platform yet), insets included (UXTextView.setEditable, contentHeight).

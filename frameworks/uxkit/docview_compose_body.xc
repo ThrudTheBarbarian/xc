@@ -9,6 +9,7 @@
 #import "UXWindow.xc"
 #import "UXDocView.xc"
 #import "docview_container_body.xc"
+#import "docview_drop_body.xc"
 #import "UXScrollView.xc"
 
 i32 gComposeFails;
@@ -507,6 +508,7 @@ i32 composeChecks(UXApplication* app, callback framed i32(i32 handle, i32 node),
         }
     win2.close();
     gComposeFails = gComposeFails + containerChecks(app); // container parts, on every backend
+    gComposeFails = gComposeFails + dropChecks(app); // a document as a drop target, on every backend
     composeFindChecks(app);
     return gComposeFails;
     }

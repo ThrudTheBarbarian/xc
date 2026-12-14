@@ -70,6 +70,14 @@ protocol UXTableDataSource
     // or for the selected row from the keyboard (the menu key, Shift-F10).  0 for none.  Without it, a
     // row with swipe actions shows those as the menu.
     optional UXMenu* menuForRow(UXTableView * t, i32 row);
+    // What a row dragged out of the table (setDragsRows) offers besides its text: type identifiers of
+    // the app's own ("net.example.item", in reverse-domain form) and standard ones.  Its first column
+    // always goes too, as plain text (UX_DRAG_TYPE_TEXT), for receivers that know none of them.  The
+    // data of a type is asked for only when the row is dropped (rowDragData), as a string: an id, a
+    // path, a serialized value.  Within the app the types arrive on every backend; another app gets
+    // the text.
+    optional Array<String>* rowDragTypes(UXTableView * t, i32 row);
+    optional u8* rowDragData(UXTableView * t, i32 row, u8 * type);
     // A short list of small icons a cell shows after its text (a lamp, a lock, a mark of the app's
     // own), each with the words a screen reader says for it, read with the cell's text.  0 or an empty
     // list for none.  A cell with its own view (viewForCell) shows that instead.
@@ -686,6 +694,16 @@ bool gUXCellRowEmphasized;
         {
         return false;
         }
+    // A drag of row `row` begins, on any backend (the toolkit's own tracking, or the platform's native
+    // table starting one): what it offers comes from this table from here on.  The drivers call it as a
+    // native drag starts.
+    void noteRowDragBegan(i32 row)
+        {
+        UXTableRowDrag* d = new UXTableRowDrag();
+        d.table = self;
+        d.row = row;
+        uxBeginRowDrag((UXDragSource*)d);
+        }
     // A row dragged out of the table as the toolkit draws it (the backends without a native table):
     // the pointer is followed until it is let go, each step reported to the application as a hover
     // and the release as a drop, in the window's terms.  A press that does not move is a click.
@@ -707,6 +725,7 @@ bool gUXCellRowEmphasized;
             if (!moved && dx * dx + dy * dy > (i32)9)
                 {
                 moved = true;
+                self.noteRowDragBegan(row);
                 if (self.reportsDragStart())
                     {
                     gApp.deliverItemHover(text, win, x0, y0);
@@ -1985,5 +2004,66 @@ bool gUXCellRowEmphasized;
             ev.data = (Object*)sel;
             gEventTap(ev);
             }
+        }
+    }
+
+// A row of a table being dragged: what it offers (UXTableDataSource.rowDragTypes, and its text) and,
+// on the drop, the data of each type.
+class UXTableRowDrag : Object<UXDragSource>
+    {
+    UXTableView* table;
+    i32 row;
+    Array<String>* dragTypes(void)
+        {
+        Array<String>* out = new Array();
+        if (table == (UXTableView*)0)
+            {
+            return out;
+            }
+        UXTableDataSource* ds = table.dataSource;
+        if (ds != (UXTableDataSource*)0)
+            {
+            callback f Array<String>*(UXTableView * t, i32 r) = &ds.rowDragTypes;
+            Array<String>* t = f ? f(table, row) : (Array<String>*)0;
+            for (u32 i = (u32)0; t != (Array<String>*)0 && i < t.count(); i = i + (u32)1)
+                {
+                out.add(t.get(i));
+                }
+            }
+        bool hasText = false;
+        for (u32 i = (u32)0; i < out.count(); i = i + (u32)1)
+            {
+            if (UXPasteboard.streq(out.get(i).cString(), (u8*)UX_DRAG_TYPE_TEXT))
+                {
+                hasText = true;
+                }
+            }
+        if (!hasText && table.rowDragText(row) != (u8*)0)
+            {
+            out.add(String.withCString((u8*)UX_DRAG_TYPE_TEXT));
+            }
+        return out;
+        }
+    u8* dragData(u8* type)
+        {
+        if (table == (UXTableView*)0)
+            {
+            return (u8*)0;
+            }
+        u8* d = (u8*)0;
+        UXTableDataSource* ds = table.dataSource;
+        if (ds != (UXTableDataSource*)0)
+            {
+            callback f u8*(UXTableView * t, i32 r, u8 * ty) = &ds.rowDragData;
+            if (f)
+                {
+                d = f(table, row, type);
+                }
+            }
+        if (d == (u8*)0 && UXPasteboard.streq(type, (u8*)UX_DRAG_TYPE_TEXT))
+            {
+            d = table.rowDragText(row); // the text fallback, unless the app gave its own
+            }
+        return d;
         }
     }

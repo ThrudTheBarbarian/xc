@@ -143,6 +143,7 @@ class UXWindow : UXResponder
     // desktop a view tracks its own drag modally (trackDragStep) and this is never consulted; on a
     // touch backend the drag arrives as events and is routed here.  Strong, and cleared on release.
     UXView* mouseGrab;
+    weak : UXView* dropView; // the view a drag over the window is over now (it said it would take it)
     // The offset the grabbed press was taken with (hitScrolled): its drags and release get it too.
     i32 grabDX;
     i32 grabDY;
@@ -195,6 +196,7 @@ class UXWindow : UXResponder
         isPopover = false;
         onSheetClose = (callback void(UXWindow * sheet))0;
         mouseGrab = (UXView*)0;
+        dropView = (UXView*)0;
         damage = UXGeom.zero();
         hasDamage = false;
         contentW = (i16)0;
@@ -1169,6 +1171,87 @@ class UXWindow : UXResponder
             hit = again;
             }
         return hit;
+        }
+
+    // ---- drops ---------------------------------------------------------------------------------------
+    // The view that would take a drag at window point (x, y): the view under it, or the nearest view
+    // holding it that answers dropUpdated with an operation.  Its point in its own coordinates in lx, ly,
+    // the operation (masked to what the drag allows) in op.  0 when no view would take it.
+    UXView* dropTargetAt(UXDragSession* s, i32 x, i32 y, i32* lx, i32* ly, i32* op)
+        {
+        op[0] = (i32)UX_DRAG_NONE;
+        UXEvent* e = new UXEvent();
+        e.x = (i16)x;
+        e.y = (i16)y;
+        i32 hit = self.hitScrolled(e);
+        UXView* v = hit >= (i32)0 ? (UXView* ?)tree.viewAt((u16)hit) : (UXView*)0;
+        while (v != (UXView*)0)
+            {
+            UXRect af = v.absoluteFrame();
+            i32 px = (i32)e.x - (i32)af.x;
+            i32 py = (i32)e.y - (i32)af.y;
+            i32 o = v.dropUpdated(s, px, py) & s.allowedOps;
+            if (o != (i32)UX_DRAG_NONE)
+                {
+                lx[0] = px;
+                ly[0] = py;
+                op[0] = o;
+                return v;
+                }
+            v = v.superview;
+            }
+        return (UXView*)0;
+        }
+    // A drag is over the window at (x, y) of its content: the operation the view under it would do, or
+    // UX_DRAG_NONE when no view would take it (the application's own handlers may).  The view it was
+    // over before is told it left.
+    i32 dragOver(UXDragSession* s, i32 x, i32 y)
+        {
+        s.windowX = x;
+        s.windowY = y;
+        i32 lx = (i32)0;
+        i32 ly = (i32)0;
+        i32 op = (i32)UX_DRAG_NONE;
+        UXView* v = self.dropTargetAt(s, x, y, &lx, &ly, &op);
+        if (dropView != (UXView*)0 && dropView != v)
+            {
+            dropView.dropExited(s);
+            }
+        dropView = v;
+        s.operation = op;
+        return op;
+        }
+    // The drag left the window, or was let go somewhere else.
+    void dragLeft(UXDragSession* s)
+        {
+        if (dropView != (UXView*)0)
+            {
+            dropView.dropExited(s);
+            }
+        dropView = (UXView*)0;
+        }
+    // The drag was let go at (x, y): delivered to the view that would take it there.  Whether one did.
+    bool dragDrop(UXDragSession* s, i32 x, i32 y)
+        {
+        s.windowX = x;
+        s.windowY = y;
+        i32 lx = (i32)0;
+        i32 ly = (i32)0;
+        i32 op = (i32)UX_DRAG_NONE;
+        UXView* v = self.dropTargetAt(s, x, y, &lx, &ly, &op);
+        if (dropView != (UXView*)0 && dropView != v)
+            {
+            dropView.dropExited(s);
+            }
+        dropView = (UXView*)0;
+        if (v == (UXView*)0)
+            {
+            return false;
+            }
+        s.operation = op;
+        bool took = v.dropPerform(s, lx, ly);
+        v.dropExited(s); // whatever it showed while the drag was over it goes
+        return took;
         }
 
     void dispatchMouse(UXEvent* e)

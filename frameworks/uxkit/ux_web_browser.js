@@ -560,6 +560,15 @@
       m[ps >>> 2] = w[0]; m[pl >>> 2] = w[1];
     },
     ux_tv_set_selection: (win, node, start, len) => tvAsk({ op: 'setsel', id: win * 4096 + node, start, len }),
+    ux_tv_index_at: (win, node, x, y) => tvAsk({ op: 'indexAt', id: win * 4096 + node, x, y }),
+    ux_tv_caret_rect: (win, node, at, p) => {
+      const sab = tvBuf(12);
+      const ok = tvAsk({ op: 'caretRect', id: win * 4096 + node, at, sab });
+      if (ok !== 1) return 0;
+      const w = new Int32Array(sab), m = I32();
+      m[p >>> 2] = w[0]; m[(p >>> 2) + 1] = w[1]; m[(p >>> 2) + 2] = w[2];
+      return 1;
+    },
     ux_tv_set_find_marks: (win, node, p, n, current) => {
       const m = I32(), ranges = [];
       for (let i = 0; i < n * 2; i++) ranges.push(m[(p >>> 2) + i]);

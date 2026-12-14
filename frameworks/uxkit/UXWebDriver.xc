@@ -1717,6 +1717,22 @@ class UXWebDriver : Object<UXViewDriver>
         {
         ux_tv_set_selection(handle, node, start, len);
         }
+    i32 textViewIndexAt(i32 handle, i32 node, i32 x, i32 y)
+        {
+        return ux_tv_index_at(handle, node, x, y);
+        }
+    i32 textViewCaretRect(i32 handle, i32 node, i32 index, i32* x, i32* y, i32* h)
+        {
+        i32 xyh[3];
+        if (ux_tv_caret_rect(handle, node, index, &xyh[0]) != (i32)1)
+            {
+            return (i32)0;
+            }
+        x[0] = xyh[0];
+        y[0] = xyh[1];
+        h[0] = xyh[2];
+        return (i32)1;
+        }
     void textViewSetFindMarks(i32 handle, i32 node, i32* ranges, i32 n, i32 current)
         {
         ux_tv_set_find_marks(handle, node, ranges, n, current);

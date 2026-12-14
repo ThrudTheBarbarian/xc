@@ -94,13 +94,56 @@ In this loop:
 
 ## Topics
 
-[begin](#begin) · [enter](#enter) · [canDrop](#candrop) · [deliver](#deliver) · [hasType](#hastype--stringfortype) · [stringForType](#hastype--stringfortype) · [setHotSpot](#sethotspot)
+[begin](#begin) · [withSource](#withsource) · [offer](#offer--offers--types) · [offers](#offer--offers--types) · [pasteboardForDrop](#pasteboardfordrop) · [enter](#enter) · [canDrop](#candrop) · [deliver](#deliver) · [hasType](#hastype--stringfortype) · [stringForType](#hastype--stringfortype) · [setHotSpot](#sethotspot)
 
 ### begin
 
 ```c
 static UXDragSession* begin(Object* source, UXPasteboard* pb, i32 allowedOps)
 ```
+
+### withSource
+
+```c
+static UXDragSession* withSource(UXDragSource* src, i32 allowedOps)
+```
+
+A drag whose data a source gives only when it is needed: its types at once
+(`src.dragTypes()`), the data of each when the drag is dropped
+(`src.dragData(type)`, through [`pasteboardForDrop`](#pasteboardfordrop)). A
+table row being dragged is such a source
+([`rowDragTypes`](/compiler/api/uxkit/uxtabledatasource/#rowdragtypes--rowdragdata)).
+
+```c
+protocol UXDragSource
+    {
+    Array<String>* dragTypes(void);
+    u8* dragData(u8* type);
+    }
+```
+
+### offer / offers / types
+
+```c
+void offer(u8* type, u8* data)
+bool offers(u8* type)
+Array<String>* types;
+```
+
+`offer` puts a type's data on the drag's pasteboard and lists the type.
+`offers` says whether the drag offers a type, known before the drop, which a
+receiver decides from. The standard types are `UX_DRAG_TYPE_TEXT`
+(`"public.utf8-plain-text"`) and `UX_DRAG_TYPE_FILE_URL` (`"public.file-url"`,
+one file's `file://` URL).
+
+### pasteboardForDrop
+
+```c
+UXPasteboard* pasteboardForDrop(void)
+```
+
+The drag's pasteboard as the drop delivers it: a source's data fetched now
+(once), every type the drag offers.
 
 ### enter
 
@@ -156,11 +199,14 @@ on mouse-down, and the drag feels broken.
 ## Fields
 
 ```c
-Object*       source;        // who started it
-UXPasteboard* pasteboard;    // what is being carried
-i32           allowedOps;    // the bitmask the source permits
-i32           operation;     // the last negotiated op, masked
+Object*        source;      // who started it
+UXPasteboard*  pasteboard;  // what is being carried
+i32            allowedOps;  // the bitmask the source permits
+i32            operation;   // the last negotiated op, masked
 i16 hotX; i16 hotY;
+Array<String>* types;       // what the drag offers
+UXDragSource*  provider;    // where the data comes from on the drop (0: the pasteboard as given)
+i32 windowX; i32 windowY;   // the pointer in the window's content, as it shows on screen
 ```
 
 ## See also

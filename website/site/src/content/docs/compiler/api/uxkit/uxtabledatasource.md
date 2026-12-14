@@ -44,7 +44,7 @@ class Library : Object <UXTableDataSource>
 
 ## Topics
 
-[numberOfRows](#numberofrows) · [valueForCell](#valueforcell) · [heightOfRow](#heightofrow) · [viewForCell](#viewforcell) · [attributedValueForCell](#attributedvalueforcell) · [swipeActionsForRow](#swipeactionsforrow) · [menuForRow](#menuforrow) · [iconsForCell](#iconsforcell)
+[numberOfRows](#numberofrows) · [valueForCell](#valueforcell) · [heightOfRow](#heightofrow) · [viewForCell](#viewforcell) · [attributedValueForCell](#attributedvalueforcell) · [swipeActionsForRow](#swipeactionsforrow) · [menuForRow](#menuforrow) · [iconsForCell](#iconsforcell) · [rowDragTypes](#rowdragtypes--rowdragdata) · [rowDragData](#rowdragtypes--rowdragdata)
 
 ### numberOfRows
 
@@ -246,6 +246,39 @@ The cell is drawn by the toolkit, as a cell with its own view is: inside the
 native table's cell on macOS, Windows, Linux, iOS and Android, and in the
 table itself on the web. A cell that has its own view
 ([`viewForCell`](#viewforcell)) shows that view instead.
+
+### rowDragTypes / rowDragData
+
+```c
+optional Array<String>* rowDragTypes(UXTableView* t, i32 row);
+optional u8* rowDragData(UXTableView* t, i32 row, u8* type);
+```
+
+What a row dragged out of the table
+([`setDragsRows`](/compiler/api/uxkit/uxtableview/#setdragsrows)) offers
+besides its text: type identifiers of the app's own, in reverse-domain form
+(`"net.example.scrap"`), and standard ones. The row's first column always goes
+too, as plain text (`UX_DRAG_TYPE_TEXT`), for receivers that know none of them.
+`rowDragData` is asked for a type's data only when the row is dropped, as a
+string: an id, a path, a serialized value. A view under the drop, such as a
+[`UXDocView`](/compiler/api/uxkit/uxdocview/#drops), decides from the types
+while the row is over it and reads the data on the drop.
+
+Within the app the types arrive on every backend. Another app gets the text
+only.
+
+```c
+Array<String>* rowDragTypes(UXTableView* t, i32 row)
+    {
+    Array<String>* a = new Array();
+    a.add(String.withCString((u8*)"net.example.scrap"));
+    return a;
+    }
+u8* rowDragData(UXTableView* t, i32 row, u8* type)
+    {
+    return UXStr.same(type, (u8*)"net.example.scrap") ? items.idAt(row) : (u8*)0;
+    }
+```
 
 ## Changing the data
 

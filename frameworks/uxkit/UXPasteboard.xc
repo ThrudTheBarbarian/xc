@@ -174,6 +174,116 @@ class UXPasteboard
         { return ((UXPasteboardEntry* ?)entries.get((u16)i)).type;
         }
 
+    // A file's path as a file:// URL, the form a dropped file takes on a pasteboard (bytes that a URL
+    // path cannot hold as they are -- space, %, #, ?, and anything outside printable ASCII -- written
+    // %XX).  A new string, which the caller frees with UXStr.drop.
+    static u8* fileURLOf(u8* path)
+        {
+        i32 n = (i32)0;
+        while (path[n] != (u8)0)
+            {
+            n = n + (i32)1;
+            }
+        u8* o = (u8*)malloc((u32)(n * (i32)3 + (i32)8));
+        u8* hex = (u8*)"0123456789ABCDEF";
+        i32 k = (i32)0;
+        o[k] = (u8)'f'; o[k + (i32)1] = (u8)'i'; o[k + (i32)2] = (u8)'l'; o[k + (i32)3] = (u8)'e';
+        o[k + (i32)4] = (u8)':'; o[k + (i32)5] = (u8)'/'; o[k + (i32)6] = (u8)'/';
+        k = (i32)7;
+        if (n > (i32)0 && path[0] != (u8)'/' && path[0] != (u8)'\\')
+            {
+            o[k] = (u8)'/'; // a path that starts with a drive (C:\...): file:///C:/...
+            k = k + (i32)1;
+            }
+        for (i32 i = (i32)0; i < n; i = i + (i32)1)
+            {
+            u8 c = path[i];
+            if (c == (u8)'\\')
+                {
+                c = (u8)'/'; // a Windows path's separators
+                }
+            bool plain = c > (u8)' ' && c < (u8)127 && c != (u8)'%' && c != (u8)'#' && c != (u8)'?';
+            if (plain)
+                {
+                o[k] = c;
+                k = k + (i32)1;
+                }
+            else
+                {
+                o[k] = (u8)'%';
+                o[k + (i32)1] = hex[(i32)(c >> (u8)4)];
+                o[k + (i32)2] = hex[(i32)(c & (u8)15)];
+                k = k + (i32)3;
+                }
+            }
+        o[k] = (u8)0;
+        return o;
+        }
+    static i32 hexVal(u8 c)
+        {
+        if (c >= (u8)'0' && c <= (u8)'9')
+            {
+            return (i32)(c - (u8)'0');
+            }
+        if (c >= (u8)'a' && c <= (u8)'f')
+            {
+            return (i32)(c - (u8)'a') + (i32)10;
+            }
+        if (c >= (u8)'A' && c <= (u8)'F')
+            {
+            return (i32)(c - (u8)'A') + (i32)10;
+            }
+        return (i32)-1;
+        }
+    // The path a file:// URL names (%XX decoded; a host part, file://host/..., is dropped), or 0 when it
+    // is not a file URL.  A new string, which the caller frees with UXStr.drop.
+    static u8* pathOfFileURL(u8* url)
+        {
+        if (url == (u8*)0 || url[0] != (u8)'f' || url[1] != (u8)'i' || url[2] != (u8)'l' || url[3] != (u8)'e' ||
+            url[4] != (u8)':' || url[5] != (u8)'/' || url[6] != (u8)'/')
+            {
+            return (u8*)0;
+            }
+        i32 i = (i32)7;
+        while (url[i] != (u8)0 && url[i] != (u8)'/')
+            {
+            i = i + (i32)1; // the host, usually empty
+            }
+        i32 n = (i32)0;
+        while (url[i + n] != (u8)0)
+            {
+            n = n + (i32)1;
+            }
+        u8* o = (u8*)malloc((u32)(n + (i32)1));
+        i32 k = (i32)0;
+        while (url[i] != (u8)0)
+            {
+            i32 h1 = url[i] == (u8)'%' ? UXPasteboard.hexVal(url[i + (i32)1]) : (i32)-1;
+            i32 h2 = h1 >= (i32)0 ? UXPasteboard.hexVal(url[i + (i32)2]) : (i32)-1;
+            if (h1 >= (i32)0 && h2 >= (i32)0)
+                {
+                o[k] = (u8)(h1 * (i32)16 + h2);
+                i = i + (i32)3;
+                }
+            else
+                {
+                o[k] = url[i];
+                i = i + (i32)1;
+                }
+            k = k + (i32)1;
+            }
+        o[k] = (u8)0;
+        // a Windows path written /C:/dir/file: the drive back at the start
+        if (k > (i32)3 && o[0] == (u8)'/' && o[2] == (u8)':' && ((o[1] >= (u8)'A' && o[1] <= (u8)'Z') || (o[1] >= (u8)'a' && o[1] <= (u8)'z')))
+            {
+            for (i32 j = (i32)0; j < k; j = j + (i32)1)
+                {
+                o[j] = o[j + (i32)1];
+                }
+            }
+        return o;
+        }
+
     // The richer of two types, preferring `a` — richest-first paste in the common two-way case.
     u8* preferredType(u8* a, u8* b)
         {

@@ -209,9 +209,13 @@ range from the anchor, following the platform conventions on every backend.
 void setDragsRows(bool on)
 ```
 
-Lets a row be dragged out of the table onto one of the app's windows, where
+Lets a row be dragged out of the table onto one of the app's windows. A view
+under the drop that takes it, such as a
+[`UXDocView`](/compiler/api/uxkit/uxdocview/#drops), gets the row's own types
+([`rowDragTypes`](/compiler/api/uxkit/uxtabledatasource/#rowdragtypes--rowdragdata))
+and its first column as text; otherwise
 [`UXApplication.setItemDropHandler`](/compiler/api/uxkit/uxapplication/#setitemdrophandler)
-receives the row's first column. Off by default. On AppKit, GTK, Windows and the backends where the toolkit draws
+receives the first column. Off by default. On AppKit, GTK, Windows and the backends where the toolkit draws
 the table (the web, GEM).
 
 ### countRows / columnTitle / columnWidth / rowHeightValue

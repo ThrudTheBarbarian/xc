@@ -524,6 +524,20 @@ i32 WideCharToMultiByte(u32 cp, u32 flags, pointer wc, i32 cch, pointer mb, i32 
 #define EN_SELCHANGE $0702
 #define ENM_CHANGE $00000001
 #define ENM_SELCHANGE $00080000
+#define ENM_DROPFILES $00100000
+#define EM_GETEVENTMASK $043B
+#define EN_DROPFILES $0703
+// A RichEdit's EN_DROPFILES: files dropped on it, handed to its parent (ENM_DROPFILES).
+struct ENDROPFILES
+    {
+    pointer hwndFrom; // the NMHDR
+    pointer idFrom;
+    u32 code;
+    i32 _pad0;
+    pointer hDrop;
+    i32 cp;
+    i32 fProtected;
+    }
 #define SCF_DEFAULT 0
 #define SCF_SELECTION 1
 #define CFM_BOLD $00000001

@@ -353,6 +353,19 @@ i32 selectionChecks(UXWindow* win, UXDocView* dv, Hears* hears)
     ck(win.firstResponder == (UXResponder*)t4, "...and the window's first responder follows it");
     return gFails - f0;
     }
+// Whether a document's text block would take dropped files itself: not when it hands them to its
+// parent for the document (ENM_DROPFILES in its RichEdit's event mask).
+i32 w32TakesFiles(i32 handle, i32 node)
+    {
+    W32TextView* r = W32TextView.at(handle, node);
+    if (r == (W32TextView*)0)
+        {
+        return (i32)-1;
+        }
+    u32 mask = (u32)(u64)SendMessageA(r.hwnd, (u32)EM_GETEVENTMASK, (pointer)0, (pointer)0);
+    return (mask & (u32)ENM_DROPFILES) != (u32)0 ? (i32)0 : (i32)1;
+    }
+
 void main(void)
     {
     UXWin32Driver* d = new UXWin32Driver();
@@ -633,6 +646,7 @@ void main(void)
     ck(UXDocView.partDidChange(dv.viewOfBlock((u32)1)) && hears.partChanges == pc0 + (i32)1 && hears.changes == dc0 + (i32)1,
        "a part's view says it changed: docPartDidChange, then docDidChange");
     ck(!UXDocView.partDidChange(new UXView()), "...and a view in no document is told no");
+    gDropTakesFiles = &w32TakesFiles;
     gFails = gFails + composeChecks(app, &w32Framed, true);
     Stdio.printf(gFails == (i32)0 ? "PASS: documents with live parts (Win32)\n" : "FAIL: %d check(s)\n", gFails);
     }

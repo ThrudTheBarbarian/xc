@@ -119,6 +119,11 @@ void ux_ak_set_dispatch(pointer fn);
 void ux_ak_set_file_drop(pointer fn); // files dropped on a window: xgAKFileDrop
 void ux_ak_set_item_drop(pointer fn); // a table row dropped on a window: xgAKItemDrop
 void ux_ak_set_item_hover(pointer fn); // a table row dragged over a window: xgAKItemHover
+void ux_ak_set_file_hover(pointer fn); // files dragged over a window: xgAKFileHover
+void ux_ak_set_row_drag_began(pointer fn); // a native table starts dragging a row: xgAKRowDragBegan
+i32 ux_ak_textview_index_at(i32 handle, i32 node, i32 x, i32 y);
+i32 ux_ak_textview_caret_rect(i32 handle, i32 node, i32 index, i32* x, i32* y, i32* h);
+i32 ux_ak_test_textview_takes_files(i32 handle, i32 node);
 void ux_ak_set_table_drag_hook(pointer fn);
 void ux_ak_set_table_cell_hooks(pointer drawn, pointer drawcell, pointer height);
 void ux_ak_set_table_acc_hook(pointer fn);
@@ -864,6 +869,19 @@ void xgAKItemHover(u8* item, i32 win, i32 x, i32 y)
         {
         gAKApp.deliverItemHover(item, win, x, y);
         }
+    }
+// Files dragged over a window, from the shim: to the app, which asks the view under them.
+void xgAKFileHover(i32 win, i32 x, i32 y)
+    {
+    if (gAKApp != (UXApplication*)0)
+        {
+        gAKApp.deliverFileHover(win, x, y);
+        }
+    }
+// A native table begins dragging one of its rows: what the drag offers comes from the table.
+void xgAKRowDragBegan(pointer tbl, i32 row)
+    {
+    ((UXTableView*)tbl).noteRowDragBegan(row);
     }
 // A row of one of the app's tables dropped on a window, from the shim: to the app's handler.
 void xgAKItemDrop(u8* item, i32 win, i32 x, i32 y)
@@ -2170,6 +2188,14 @@ class UXAppKitDriver : Object<UXViewDriver>
     void textViewSelection(i32 handle, i32 node, i32* start, i32* len)
         {
         ux_ak_textview_selection(handle, node, start, len);
+        }
+    i32 textViewIndexAt(i32 handle, i32 node, i32 x, i32 y)
+        {
+        return ux_ak_textview_index_at(handle, node, x, y);
+        }
+    i32 textViewCaretRect(i32 handle, i32 node, i32 index, i32* x, i32* y, i32* h)
+        {
+        return ux_ak_textview_caret_rect(handle, node, index, x, y, h);
         }
     void textViewSetFindMarks(i32 handle, i32 node, i32* ranges, i32 n, i32 current)
         {
@@ -3778,6 +3804,8 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_set_file_drop((pointer)&xgAKFileDrop);
         ux_ak_set_item_drop((pointer)&xgAKItemDrop);
         ux_ak_set_item_hover((pointer)&xgAKItemHover);
+        ux_ak_set_file_hover((pointer)&xgAKFileHover);
+        ux_ak_set_row_drag_began((pointer)&xgAKRowDragBegan);
         ux_ak_set_control_fire((pointer)&xgAKFireControl);
         ux_ak_set_value_changed((pointer)&xgAKValueChanged); // slider/stepper/... value changes
         }

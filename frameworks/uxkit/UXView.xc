@@ -17,6 +17,7 @@
 #import "UXGraphics.xc"
 #import "UXImage.xc"   // UXGLView.snapshot
 #import "UXString.xc"  // UXStr.dup: the accessibility strings are the view's own copies
+#import "UXDragSession.xc" // the drop-target methods (dropUpdated, dropPerform)
 
 // ---- accessibility: what a screen reader is told about a view --------------------------------
 // A role says what a view is.  UX_ROLE_AUTO (0): what its kind says (a native button is a button,
@@ -700,6 +701,27 @@ class UXView : UXResponder
             {
             self.setNeedsDisplay();
             }
+        }
+
+    // ---- a drop target ------------------------------------------------------------------------------
+    // A drag (a row of one of the app's tables, files from the Finder or Explorer) is over this view at
+    // (x, y), in its own coordinates: the operation it would do with it (UX_DRAG_COPY, UX_DRAG_MOVE,
+    // UX_DRAG_LINK), or UX_DRAG_NONE to let the view under it, and then the application, have it.  It is
+    // asked again as the pointer moves, so a view can show where the drop would land.  The session says
+    // what the drag offers (s.offers, s.types); its data is fetched only on the drop.
+    i32 dropUpdated(UXDragSession* s, i32 x, i32 y)
+        {
+        return (i32)UX_DRAG_NONE;
+        }
+    // The drag left this view (or was dropped elsewhere, or let go): take down any marker it showed.
+    void dropExited(UXDragSession* s)
+        {
+        }
+    // The drag was let go over this view, which said it would take it: s.pasteboardForDrop() has the
+    // data, every type the drag offers.  Whether the view took it.
+    bool dropPerform(UXDragSession* s, i32 x, i32 y)
+        {
+        return false;
         }
 
     // Enabled unless set otherwise.  Before the view is in a tree the state is kept and applied when it

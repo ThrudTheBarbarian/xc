@@ -11,6 +11,7 @@
 
 extern void ux_ak_set_capture(i32 on);
 extern i32 ux_ak_test_textview_framed(i32 handle, i32 node);
+extern i32 ux_ak_test_textview_takes_files(i32 handle, i32 node);
 extern i32 ux_ak_control_frame(i32 handle, i32 node, i32* x, i32* y, i32* w, i32* h);
 extern void ux_ak_test_live_resize(i32 handle, i32 w, i32 h, i32 ms);
 extern i32 ux_ak_test_live_done(void);
@@ -34,6 +35,10 @@ i32 akFindMark(i32 handle, i32 node, i32 at)
         return (i32)0;
         }
     return ((c >> (i32)8) & (i32)255) < (i32)200 ? (i32)2 : (i32)1;
+    }
+i32 akTakesFiles(i32 handle, i32 node)
+    {
+    return ux_ak_test_textview_takes_files(handle, node);
     }
 i32 akFramed(i32 handle, i32 node)
     {
@@ -143,6 +148,7 @@ class Del : Object<UXApplicationDelegate>
         {
         gApp = a;
         gComposeFindMark = &akFindMark;
+        gDropTakesFiles = &akTakesFiles;
         gFails = gFails + composeChecks(a, &akFramed, true);
         Stdio.printf("-- compose: a live resize\n");
         UXView* content = new UXView();

@@ -1550,6 +1550,16 @@ class W32TextView : Object
             {
             gW32TextViews = new Array();
             }
+        // a window's handle and its nodes are reused once it is closed: an entry left from a text view
+        // of a closed window at the same handle and node would answer at() in place of this one
+        for (u32 k = gW32TextViews.count(); k > (u32)0; k = k - (u32)1)
+            {
+            W32TextView* old = (W32TextView* ?)gW32TextViews.get(k - (u32)1);
+            if (old != (W32TextView*)0 && old.handle == handle && old.node == node)
+                {
+                gW32TextViews.removeAt(k - (u32)1);
+                }
+            }
         gW32TextViews.add(r);
         return r;
         }
@@ -2006,6 +2016,12 @@ class W32TextView : Object
         SetWindowLongPtrA(hwnd, (i32)GWL_EXSTYLE, (pointer)(u64)ex);
         SetWindowPos(hwnd, (pointer)0, (i32)0, (i32)0, (i32)0, (i32)0,
                      (u32)SWP_NOMOVE | (u32)SWP_NOSIZE | (u32)SWP_NOZORDER | (u32)SWP_NOACTIVATE | (u32)SWP_FRAMECHANGED);
+        // a text block in a document leaves dropped files to the document: RichEdit tells its parent
+        // (EN_DROPFILES) instead of taking them, and the parent hands them to the toolkit's drop
+        u32 mask = (u32)(u64)SendMessageA(hwnd, (u32)EM_GETEVENTMASK, (pointer)0, (pointer)0);
+        mask = on ? (mask | (u32)ENM_DROPFILES) : (mask & ~(u32)ENM_DROPFILES);
+        SendMessageA(hwnd, (u32)EM_SETEVENTMASK, (pointer)0, (pointer)(u64)mask);
+        DragAcceptFiles(hwnd, on ? (i32)1 : (i32)0);
         }
     // Misspellings marked as the user types (bit 0), where RichEdit checks spelling (Windows 8 on): its
     // red underlines, with suggestions on its context menu.  RichEdit checks no grammar.
@@ -2286,6 +2302,59 @@ class W32TextView : Object
             nbytes[0] = tb;
             }
         return count;
+        }
+    // The byte offset a caret takes at point (x, y) of the RichEdit (UXTextView.indexAtPoint).
+    i32 indexAtBytes(i32 x, i32 y)
+        {
+        POINT p;
+        p.x = x;
+        p.y = y;
+        i32 ci = (i32)SendMessageA(hwnd, (u32)$00D7, (pointer)0, (pointer)&p); // EM_CHARFROMPOS (POINTL*)
+        if (ci < (i32)0)
+            {
+            return (i32)-1;
+            }
+        i32 n = (i32)0;
+        u16* w = self.wide(&n);
+        i32 b = W32TextView.u8At(w, n, ci > n ? n : ci);
+        free((pointer)w);
+        return b;
+        }
+    // Where a caret at byte offset index is drawn: its top-left and height in the RichEdit
+    // (UXTextView.caretRectAt).  The height is the line's: the next line's top less this one's, or the
+    // font's where there is no next line.
+    bool caretRectBytes(i32 index, i32* x, i32* y, i32* h)
+        {
+        i32 n = (i32)0;
+        u16* w = self.wide(&n);
+        i32 tb = (i32)0;
+        u8* t = W32TextView.utf8Of(w, n, &tb);
+        i32 ci = W32TextView.u16At(t, tb, index);
+        free((pointer)w);
+        free((pointer)t);
+        POINT p;
+        p.x = (i32)0;
+        p.y = (i32)0;
+        SendMessageA(hwnd, (u32)$00D6, (pointer)&p, (pointer)(i64)ci); // EM_POSFROMCHAR
+        x[0] = p.x;
+        y[0] = p.y;
+        i32 line = (i32)SendMessageA(hwnd, (u32)$00C9, (pointer)(i64)ci, (pointer)0);        // EM_LINEFROMCHAR
+        i32 next = (i32)SendMessageA(hwnd, (u32)$00BB, (pointer)(i64)(line + (i32)1), (pointer)0); // EM_LINEINDEX
+        i32 lh = (i32)0;
+        if (next > ci)
+            {
+            POINT q;
+            q.x = (i32)0;
+            q.y = (i32)0;
+            SendMessageA(hwnd, (u32)$00D6, (pointer)&q, (pointer)(i64)next);
+            lh = q.y - p.y;
+            }
+        if (lh <= (i32)0 || lh > (i32)200)
+            {
+            lh = (i32)18; // the default face's line at 96 dpi
+            }
+        h[0] = lh;
+        return true;
         }
     void selectionBytes(i32* start, i32* len)
         {
@@ -3347,6 +3416,28 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
             {
             return (pointer)1;
             }
+        // files dropped on a document's text block: to the toolkit's drop, at the window point
+        if (nh.code == (u32)EN_DROPFILES)
+            {
+            ENDROPFILES* df = (ENDROPFILES*)lp;
+            pointer root = GetAncestor(nh.hwndFrom, (u32)2);
+            i32 dh = w32HandleOf(root);
+            POINT dp;
+            DragQueryPoint(df.hDrop, (pointer)&dp);
+            ClientToScreen(nh.hwndFrom, (pointer)&dp);
+            ScreenToClient(root, (pointer)&dp);
+            u32 nf = DragQueryFileA(df.hDrop, (u32)$FFFFFFFF, (pointer)0, (u32)0);
+            for (u32 f = (u32)0; f < nf; f = f + (u32)1)
+                {
+                u8 path[1024];
+                DragQueryFileA(df.hDrop, f, (pointer)&path[0], (u32)1024);
+                if (gApp != (UXApplication*)0)
+                    {
+                    gApp.deliverFileDrop(&path[0], dh, dp.x, dp.y);
+                    }
+                }
+            return (pointer)0; // the RichEdit inserts nothing itself
+            }
         if (nh.code == (u32)EN_SELCHANGE)
             {
             W32TextView* stv = W32TextView.of(nh.hwndFrom);
@@ -3363,6 +3454,7 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
             NMLISTVIEW* nl = (NMLISTVIEW*)lp;
             if (dtv != (UXTableView*)0 && dtv.nativeDragsRows() != (i32)0 && nl.iItem >= (i32)0)
                 {
+                dtv.noteRowDragBegan(nl.iItem);
                 w32RowDrag(nh.hwndFrom, false, dtv.nativeCellText(nl.iItem, (i32)0), nh.code == (u32)LVN_BEGINRDRAG, nl.ptx, nl.pty);
                 }
             return (pointer)0;
@@ -7520,6 +7612,16 @@ class UXWin32Driver : Object<UXViewDriver>
             {
             r.selectionBytes(start, len);
             }
+        }
+    i32 textViewIndexAt(i32 handle, i32 node, i32 x, i32 y)
+        {
+        W32TextView* r = W32TextView.at(handle, node);
+        return r != (W32TextView*)0 ? r.indexAtBytes(x, y) : (i32)-1;
+        }
+    i32 textViewCaretRect(i32 handle, i32 node, i32 index, i32* x, i32* y, i32* h)
+        {
+        W32TextView* r = W32TextView.at(handle, node);
+        return r != (W32TextView*)0 && r.caretRectBytes(index, x, y, h) ? (i32)1 : (i32)0;
         }
     void textViewSetSelection(i32 handle, i32 node, i32 start, i32 len)
         {

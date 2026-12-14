@@ -1865,6 +1865,17 @@ typedef int (*tbl_drags_fn)(void*);
 static tbl_drags_fn gTblDrags;
 typedef const char* (*ol_dragtext_fn)(void*, void*, int);
 static ol_dragtext_fn gOlDragText;
+/* Files dragged over a window before the drop, (-1, -1) once they leave; and the start of a drag of a
+   table's row, so the toolkit knows which row (UXTableView.noteRowDragBegan). */
+typedef void (*ux_file_hover_fn)(int win, int x, int y);
+static ux_file_hover_fn gFileHover = NULL;
+typedef void (*ux_row_drag_began_fn)(void* peer, int row);
+static ux_row_drag_began_fn gRowDragBegan = NULL;
+void ux_gtk_set_drag_hooks(void* fileHover, void* rowDragBegan)
+    {
+    gFileHover = (ux_file_hover_fn)fileHover;
+    gRowDragBegan = (ux_row_drag_began_fn)rowDragBegan;
+    }
 void ux_gtk_set_drop_hooks(void* file, void* item, void* hover, void* tableDrags, void* outlineDragText)
     {
     gFileDrop = (ux_drop_fn)file;
@@ -1911,10 +1922,12 @@ static GdkDragAction win_drop_motion(GtkDropTarget* dt, double x, double y, gpoi
         {
         const char* t = row_text(g_value_get_string(v));
         if (!t)
-            return 0;
+            return 0; /* another app's text: the widget under it (a text view) may take it */
         if (gItemHover)
             gItemHover(t, GPOINTER_TO_INT(h), (int)x, (int)y);
         }
+    else if (v && G_VALUE_HOLDS(v, GDK_TYPE_FILE_LIST) && gFileHover)
+        gFileHover(GPOINTER_TO_INT(h), (int)x, (int)y);
     return GDK_ACTION_COPY;
     }
 static void win_drop_leave(GtkDropTarget* dt, gpointer h)
@@ -1923,6 +1936,8 @@ static void win_drop_leave(GtkDropTarget* dt, gpointer h)
     const char* t = v && G_VALUE_HOLDS_STRING(v) ? row_text(g_value_get_string(v)) : NULL;
     if (t && gItemHover)
         gItemHover(t, GPOINTER_TO_INT(h), -1, -1);
+    else if (v && G_VALUE_HOLDS(v, GDK_TYPE_FILE_LIST) && gFileHover)
+        gFileHover(GPOINTER_TO_INT(h), -1, -1);
     }
 static gboolean win_drop(GtkDropTarget* dt, const GValue* v, double x, double y, gpointer h)
     {
@@ -1963,6 +1978,9 @@ static void win_drop_target(GtkFixed* fix, int handle)
     g_signal_connect(dt, "motion", G_CALLBACK(win_drop_motion), GINT_TO_POINTER(handle));
     g_signal_connect(dt, "leave", G_CALLBACK(win_drop_leave), GINT_TO_POINTER(handle));
     g_signal_connect(dt, "drop", G_CALLBACK(win_drop), GINT_TO_POINTER(handle));
+    /* ahead of the widgets in the window: a text view would otherwise take our rows (a string) and files
+       as text of its own, where the toolkit's view under the pointer (a document) should have them */
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(dt), GTK_PHASE_CAPTURE);
     gtk_widget_add_controller(GTK_WIDGET(fix), GTK_EVENT_CONTROLLER(dt));
     }
 /* The close box: the toolkit closes the window, not GTK, so the app hears it (UXEventClose, 8) and
@@ -3878,7 +3896,10 @@ static GdkContentProvider* tbl_drag_prepare(GtkDragSource* src, double x, double
     void* peer = cv ? g_object_get_data(G_OBJECT(cv), "ux-peer") : NULL;
     if (!peer || !gTblDrags || !gTblDrags(peer) || !gTblCell)
         return NULL;
-    const char* t = gTblCell(peer, (int)gtk_list_item_get_position(GTK_LIST_ITEM(li)), 0);
+    int row = (int)gtk_list_item_get_position(GTK_LIST_ITEM(li));
+    if (gRowDragBegan)
+        gRowDragBegan(peer, row);
+    const char* t = gTblCell(peer, row, 0);
     return row_content(t ? t : "");
     }
 static void row_drag_begin(GtkDragSource* src, GdkDrag* drag, gpointer ud)
@@ -6178,6 +6199,57 @@ int ux_gtk_textview_read(int handle, int node, char* buf, int cap, int* runs, in
         return 0;
     int k = tv_walk(gtk_text_view_get_buffer(tv), buf, cap, runs, maxRuns, NULL);
     return k < maxRuns ? k : maxRuns;
+    }
+/* The widget the toolkit frames for a text view: its scrolled window, or the text view itself. */
+static GtkWidget* tv_outer(GtkTextView* tv)
+    {
+    GtkWidget* sw = gtk_widget_get_ancestor(GTK_WIDGET(tv), GTK_TYPE_SCROLLED_WINDOW);
+    return sw ? sw : GTK_WIDGET(tv);
+    }
+/* The byte offset a caret takes at point (x, y) of the text view, in the toolkit's terms (UXTextView.
+   indexAtPoint). */
+int ux_gtk_textview_index_at(int handle, int node, int x, int y)
+    {
+    GtkTextView* tv = tv_at(handle, node);
+    if (!tv)
+        return -1;
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)x, (float)y), out;
+    if (!gtk_widget_compute_point(tv_outer(tv), GTK_WIDGET(tv), &in, &out))
+        out = in;
+    int bx = 0, by = 0;
+    gtk_text_view_window_to_buffer_coords(tv, GTK_TEXT_WINDOW_WIDGET, (int)out.x, (int)out.y, &bx, &by);
+    GtkTextIter it;
+    int trailing = 0;
+    gtk_text_view_get_iter_at_position(tv, &it, &trailing, bx, by);
+    gtk_text_iter_forward_chars(&it, trailing);
+    GtkTextBuffer* b = gtk_text_view_get_buffer(tv);
+    char* t = tv_all(b);
+    int r = tv_byte_of(t, gtk_text_iter_get_offset(&it));
+    g_free(t);
+    return r;
+    }
+/* Where a caret at byte offset index is drawn: its top-left and height (UXTextView.caretRectAt). */
+int ux_gtk_textview_caret_rect(int handle, int node, int index, int* x, int* y, int* h)
+    {
+    GtkTextView* tv = tv_at(handle, node);
+    if (!tv)
+        return 0;
+    GtkTextBuffer* b = gtk_text_view_get_buffer(tv);
+    char* t = tv_all(b);
+    GtkTextIter it;
+    gtk_text_buffer_get_iter_at_offset(b, &it, tv_char_of(t, index));
+    g_free(t);
+    GdkRectangle r;
+    gtk_text_view_get_iter_location(tv, &it, &r);
+    int wx = 0, wy = 0;
+    gtk_text_view_buffer_to_window_coords(tv, GTK_TEXT_WINDOW_WIDGET, r.x, r.y, &wx, &wy);
+    graphene_point_t in = GRAPHENE_POINT_INIT((float)wx, (float)wy), out;
+    if (!gtk_widget_compute_point(GTK_WIDGET(tv), tv_outer(tv), &in, &out))
+        out = in;
+    *x = (int)out.x;
+    *y = (int)out.y;
+    *h = r.height > 0 ? r.height : 16;
+    return 1;
     }
 void ux_gtk_textview_selection(int handle, int node, int* start, int* len)
     {

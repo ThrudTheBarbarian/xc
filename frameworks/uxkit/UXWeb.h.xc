@@ -74,6 +74,10 @@ extern i32 ux_tv_test_find_mark(i32 win, i32 node, i32 at);
 extern i32 ux_tv_set_typing(i32 win, i32 node, i32 flags, i32 colour, i32 size);
 extern i32 ux_tv_focus(i32 win, i32 node);
 extern i32 ux_tv_has_focus(i32 win, i32 node); // 1 when the editor is the page's active element
+// The byte offset a caret takes at point (x, y) of the editor (-1: not there), and where a caret at
+// byte offset `at` is drawn: x, y, height into xyh (1 if filled).  UXTextView.indexAtPoint, caretRectAt.
+extern i32 ux_tv_index_at(i32 win, i32 node, i32 x, i32 y);
+extern i32 ux_tv_caret_rect(i32 win, i32 node, i32 at, i32* xyh);
 extern i32 ux_tv_font(i32 index, u8* name);
 extern i32 ux_tv_set_look(i32 win, i32 node, i32 bg, i32 ink, i32 caret, i32 sel, i32 size, i32 mono);
 // Sensitive text (UXTextView.setSensitive): no spellcheck, correction, completion or writing suggestions.

@@ -62,6 +62,16 @@ protocol UXDocViewDelegate
     // user went to text or the document itself.  Told once per change.  The keyboard leaving the
     // document altogether (a field beside it) leaves the part the user was last in as it is.
     optional void docSelectionDidChange(UXDocView* v, i32 block);
+    // Dropping on the document (a row dragged out of one of the app's tables, files from the Finder or
+    // Explorer).  docCanAcceptDrop is asked, while the drag is over the document, with what the drag
+    // offers: the operation the app would do (UX_DRAG_COPY, UX_DRAG_MOVE, UX_DRAG_LINK), or
+    // UX_DRAG_NONE to refuse it.  While it would take it, a caret line shows where the drop would land.
+    // docPerformDrop gets the data, every type the drag offers, and where it was let go: the text block
+    // and the byte offset in it.  The app inserts what it wants there (moveCaretTo, then
+    // insertPartAtCaretWithSource or the text view's own calls); true if it took the drop.  Each
+    // dropped file is a drop of its own, with its file:// URL as UX_DRAG_TYPE_FILE_URL.
+    optional i32 docCanAcceptDrop(UXDocView* v, Array<String>* types);
+    optional bool docPerformDrop(UXDocView* v, UXPasteboard* pb, i32 block, i32 caret);
     }
 
 #define UX_DOC_NOTE_H 20 // the line under a part shown as its picture because it cannot be read
@@ -156,8 +166,15 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
     i32 anchorOff;
     i32 headBlock;
     i32 headOff;
+    bool dropShown;  // a drop's caret line is up
+    i32 dropLineX;   // ...where, in the document's coordinates (drawn where the platform has no line)
+    i32 dropLineY;
+    i32 dropLineH;
+    bool dropDrawn;  // the document draws it itself (the driver has no windowLine)
     void init(void)
         {
+        dropShown = false;
+        dropDrawn = false;
         super.init();
         blockViews = new Array();
         docFind = new UXFindState();
@@ -1777,6 +1794,10 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
     // The selected part's ring, in the gap round it.
     void drawRect(UXGraphics* g, UXRect d)
         {
+        if (dropShown && dropDrawn)
+            {
+            g.fillRectRGB(UXGeom.make((i16)(dropLineX - (i32)1), (i16)dropLineY, (i16)2, (i16)dropLineH), (i32)10, (i32)132, (i32)255);
+            }
         for (u32 k = (u32)0; k < blockViews.count(); k = k + (u32)1)
             {
             if ((i32)k != selectedPart && !self.spanHasPart((i32)k))
@@ -1793,6 +1814,175 @@ class UXDocView : UXView<UXTextViewDelegate, UXFindable>
                           (i32)10, (i32)132, (i32)255);
             }
         }
+    // ---- a drop target ------------------------------------------------------------------------------
+    // Where a drop at (x, y) of the document would land: a text block and the byte offset in it.  Over
+    // text, the offset nearest the point; over a part, the end of the text before it (the part's top
+    // half) or the start of the text after it (its bottom half); past the end, the end of the last text.
+    // A part held by a container (UXDoc.containerOf) is not in the flow: the container stands for it.
+    // block -1 when the document has no text block.
+    void insertionPointAt(i32 x, i32 y, i32* block, i32* caret)
+        {
+        block[0] = (i32)-1;
+        caret[0] = (i32)0;
+        if (document == (UXDoc*)0)
+            {
+            return;
+            }
+        i32 n = (i32)blockViews.count() < (i32)document.count() ? (i32)blockViews.count() : (i32)document.count();
+        i32 lastText = (i32)-1;
+        for (i32 k = (i32)0; k < n; k = k + (i32)1)
+            {
+            UXView* v = (UXView*)blockViews.get((u32)k);
+            if (v.superview != (UXView*)self)
+                {
+                continue; // held by a container
+                }
+            bool text = document.blockAt((u32)k).kind == (i32)UX_DOC_TEXT;
+            UXRect f = v.frame();
+            if (y < (i32)f.y + (i32)f.h)
+                {
+                if (text)
+                    {
+                    block[0] = k;
+                    caret[0] = y < (i32)f.y ? (i32)0 : ((UXTextView*)v).indexAtPoint(x - (i32)f.x, y - (i32)f.y);
+                    return;
+                    }
+                bool upper = y < (i32)f.y + (i32)f.h / (i32)2;
+                i32 after = self.textBlockFrom(k + (i32)1, (i32)1);
+                if ((upper || after < (i32)0) && lastText >= (i32)0)
+                    {
+                    block[0] = lastText;
+                    caret[0] = ((UXTextView*)blockViews.get((u32)lastText)).length();
+                    return;
+                    }
+                if (after >= (i32)0)
+                    {
+                    block[0] = after;
+                    caret[0] = (i32)0;
+                    return;
+                    }
+                }
+            if (text)
+                {
+                lastText = k;
+                }
+            }
+        if (lastText >= (i32)0)
+            {
+            block[0] = lastText;
+            caret[0] = ((UXTextView*)blockViews.get((u32)lastText)).length();
+            }
+        }
+    // The first text block from k going in direction dir (1 or -1) that sits in the flow, or -1.
+    i32 textBlockFrom(i32 k, i32 dir)
+        {
+        i32 n = (i32)blockViews.count() < (i32)document.count() ? (i32)blockViews.count() : (i32)document.count();
+        while (k >= (i32)0 && k < n)
+            {
+            if (document.blockAt((u32)k).kind == (i32)UX_DOC_TEXT && ((UXView*)blockViews.get((u32)k)).superview == (UXView*)self)
+                {
+                return k;
+                }
+            k = k + dir;
+            }
+        return (i32)-1;
+        }
+    // Put the caret at byte offset caret of text block `block`, with the keyboard there: where the next
+    // insertPartAtCaret (or the text view's own typing) goes.  Nothing for a block that is not text.
+    void moveCaretTo(i32 block, i32 caret)
+        {
+        if (document == (UXDoc*)0 || block < (i32)0 || block >= (i32)document.count() || block >= (i32)blockViews.count() ||
+            document.blockAt((u32)block).kind != (i32)UX_DOC_TEXT)
+            {
+            return;
+            }
+        spanning = false;
+        self.goTo(block, false);
+        UXTextView* tv = (UXTextView*)blockViews.get((u32)block);
+        i32 c = caret < (i32)0 ? (i32)0 : (caret > tv.length() ? tv.length() : caret);
+        tv.setSelectedRange(Range.make(c, (i32)0));
+        focusText = (u32)block;
+        self.setNeedsDisplay();
+        }
+    i32 dropUpdated(UXDragSession* s, i32 x, i32 y)
+        {
+        if (delegate == (UXDocViewDelegate*)0)
+            {
+            return (i32)UX_DRAG_NONE;
+            }
+        callback can i32(UXDocView * v, Array<String> * types) = &delegate.docCanAcceptDrop;
+        i32 op = can ? can(self, s.types) : (i32)UX_DRAG_NONE;
+        if (op == (i32)UX_DRAG_NONE)
+            {
+            self.dropExited(s);
+            return op;
+            }
+        i32 block = (i32)-1;
+        i32 caret = (i32)0;
+        self.insertionPointAt(x, y, &block, &caret);
+        if (block < (i32)0)
+            {
+            self.dropExited(s);
+            return op;
+            }
+        UXView* v = (UXView*)blockViews.get((u32)block);
+        UXRect f = v.frame();
+        i32 cx = (i32)0;
+        i32 cy = (i32)0;
+        i32 ch = (i32)0;
+        ((UXTextView*)v).caretRectAt(caret, &cx, &cy, &ch);
+        dropLineX = (i32)f.x + cx;
+        dropLineY = (i32)f.y + cy;
+        dropLineH = ch > (i32)0 ? ch : (i32)16;
+        dropShown = true;
+        callback line void(i32 handle, i32 on, i32 x0, i32 y0, i32 x1, i32 y1, i32 hx, i32 hy, i32 hw, i32 hh) = &gDriver.windowLine;
+        if (line && owner != (UXViewTree*)0)
+            {
+            // on screen: the pointer's window point, less its point here, plus the caret's
+            i32 wx = s.windowX - x + dropLineX;
+            i32 wy = s.windowY - y + dropLineY;
+            line(owner.winHandle, (i32)1, wx, wy, wx, wy + dropLineH, (i32)0, (i32)0, (i32)0, (i32)0);
+            dropDrawn = false;
+            }
+        else
+            {
+            dropDrawn = true;
+            self.setNeedsDisplay();
+            }
+        return op;
+        }
+    void dropExited(UXDragSession* s)
+        {
+        if (!dropShown)
+            {
+            return;
+            }
+        dropShown = false;
+        callback line void(i32 handle, i32 on, i32 x0, i32 y0, i32 x1, i32 y1, i32 hx, i32 hy, i32 hw, i32 hh) = &gDriver.windowLine;
+        if (!dropDrawn && line && owner != (UXViewTree*)0)
+            {
+            line(owner.winHandle, (i32)0, (i32)0, (i32)0, (i32)0, (i32)0, (i32)0, (i32)0, (i32)0, (i32)0);
+            }
+        self.setNeedsDisplay();
+        }
+    bool dropPerform(UXDragSession* s, i32 x, i32 y)
+        {
+        if (delegate == (UXDocViewDelegate*)0)
+            {
+            return false;
+            }
+        callback perform bool(UXDocView * v, UXPasteboard * pb, i32 block, i32 caret) = &delegate.docPerformDrop;
+        if (!perform)
+            {
+            return false;
+            }
+        i32 block = (i32)-1;
+        i32 caret = (i32)0;
+        self.insertionPointAt(x, y, &block, &caret);
+        self.dropExited(s);
+        return perform(self, s.pasteboardForDrop(), block, caret);
+        }
+
     void noteFocus(UXTextView* tv)
         {
         for (u32 i = (u32)0; i < blockViews.count(); i = i + (u32)1)

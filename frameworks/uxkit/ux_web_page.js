@@ -1259,6 +1259,29 @@
     }
     if (q.op === 'sel') { const s = tvSel(t); const w = new Int32Array(q.sab); w[0] = s[0]; w[1] = s[1]; return 1; }
     if (q.op === 'setsel') { tvSetSel(t, q.start, q.len); return 1; }
+    // Where a caret goes at a point of the editor (its own coordinates): the byte offset, -1 if not in it
+    if (q.op === 'indexAt') {
+      const er = t.el.getBoundingClientRect(), cx = er.left + q.x, cy = er.top + q.y;
+      let n = null, o = 0;
+      if (document.caretPositionFromPoint) { const cp = document.caretPositionFromPoint(cx, cy); if (cp) { n = cp.offsetNode; o = cp.offset; } }
+      else if (document.caretRangeFromPoint) { const cr = document.caretRangeFromPoint(cx, cy); if (cr) { n = cr.startContainer; o = cr.startOffset; } }
+      if (!n || !t.el.contains(n)) return -1;
+      return u8of(tvText(tvWalk(t.el)), tvIndexOf(t.el, n, o));
+    }
+    // Where a caret at byte q.at is drawn, in the editor's coordinates: x, y, height
+    if (q.op === 'caretRect') {
+      const text = tvText(tvWalk(t.el)), [n, o] = tvPosOf(t.el, u16of(text, q.at));
+      const r = document.createRange();
+      r.setStart(n, o); r.collapse(true);
+      let rc = r.getClientRects()[0] || r.getBoundingClientRect();
+      if (!rc || (rc.height === 0 && rc.width === 0)) { // an empty line: the line's element
+        const e = n.nodeType === 1 ? n : n.parentElement;
+        if (e) rc = e.getBoundingClientRect();
+      }
+      const er = t.el.getBoundingClientRect(), w = new Int32Array(q.sab);
+      w[0] = Math.round(rc.left - er.left); w[1] = Math.round(rc.top - er.top); w[2] = Math.round(rc.height || 16);
+      return 1;
+    }
     if (q.op === 'findmarks') { try { tvSetFind(t, q.ranges || [], q.current); return 1; } catch (e) { console.log('uxfind: ' + e); return -2; } }
     // For a test: a find's mark at byte q.at -- 2 the current match, 1 another, 0 none
     if (q.op === 'testFindMark') {

@@ -336,6 +336,21 @@ static void ak_hover(id self, id info, BOOL gone)
     NSPoint p = [(NSView*)self convertPoint:[info draggingLocation] fromView:nil];
     g_itemHover([row UTF8String], ak_win_of((NSView*)self), gone ? -1 : (int)p.x, gone ? -1 : (int)p.y);
     }
+/* Files being dragged over a window, before the drop: where they are now, or (-1, -1) once they
+ * have left (ux_ak_set_file_hover), so a view can show where they would land. */
+typedef void (*ux_file_hover_fn)(int win, int x, int y);
+static ux_file_hover_fn g_fileHover = 0;
+void ux_ak_set_file_hover(void* fn)
+    {
+    g_fileHover = (ux_file_hover_fn)fn;
+    }
+static void ak_file_hover(id self, id info, BOOL gone)
+    {
+    if (!g_fileHover || [ak_drop_urls(info) count] == 0)
+        return;
+    NSPoint p = [(NSView*)self convertPoint:[info draggingLocation] fromView:nil];
+    g_fileHover(ak_win_of((NSView*)self), gone ? -1 : (int)p.x, gone ? -1 : (int)p.y);
+    }
 static NSUInteger ak_draggingUpdated(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id info)
     {
     if (g_itemDrop && ak_drop_row(info))
@@ -343,21 +358,24 @@ static NSUInteger ak_draggingUpdated(__unsafe_unretained id self, SEL _cmd, __un
         ak_hover(self, info, NO);
         return NSDragOperationCopy;
         }
-    return (g_fileDrop && [ak_drop_urls(info) count] > 0) ? NSDragOperationCopy : NSDragOperationNone;
+    if (g_fileDrop && [ak_drop_urls(info) count] > 0)
+        {
+        ak_file_hover(self, info, NO);
+        return NSDragOperationCopy;
+        }
+    return NSDragOperationNone;
     }
 static void ak_draggingExited(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id info)
     {
     if (info)
+        {
         ak_hover(self, info, YES);
+        ak_file_hover(self, info, YES);
+        }
     }
 static NSUInteger ak_draggingEntered(__unsafe_unretained id self, SEL _cmd, __unsafe_unretained id info)
     {
-    if (g_itemDrop && ak_drop_row(info))
-        {
-        ak_hover(self, info, NO);
-        return NSDragOperationCopy;
-        }
-    return (g_fileDrop && [ak_drop_urls(info) count] > 0) ? NSDragOperationCopy : NSDragOperationNone;
+    return ak_draggingUpdated(self, _cmd, info);
     }
 static int ak_win_of(NSView* v);
 /* Deliver dropped files to the toolkit: what performDragOperation: does, and what a test calls. */
@@ -5640,6 +5658,14 @@ void ux_ak_set_table_drag_hook(void* fn)
     {
     g_tbl_drags = (ux_tbl_multi_fn)fn;
     }
+/* A drag of a table's row begins: the toolkit learns which row, so a drop in the app gets the row's
+ * own types (UXTableView.noteRowDragBegan), not only the text the pasteboard carries. */
+typedef void (*ux_row_drag_began_fn)(void* peer, int row);
+static ux_row_drag_began_fn g_row_drag_began = 0;
+void ux_ak_set_row_drag_began(void* fn)
+    {
+    g_row_drag_began = (ux_row_drag_began_fn)fn;
+    }
 static ux_tbl_selset_fn g_tbl_selset = 0;
 void ux_ak_set_table_hooks(void* rows, void* cell, void* cols, void* title, void* width,
                            void* multi, void* selset)
@@ -5745,6 +5771,8 @@ static NSMutableArray* g_sw_last; /* the handlers of the actions built last, in 
     {
     if (!self.peer || !g_tbl_drags || !g_tbl_drags(self.peer) || !g_tbl_cell)
         return nil;
+    if (g_row_drag_began)
+        g_row_drag_began(self.peer, (int)row);
     NSPasteboardItem* it = [[NSPasteboardItem alloc] init];
     [it setString:ak_ns(g_tbl_cell(self.peer, (int)row, 0)) forType:AK_ROW_TYPE];
     return it;
@@ -9056,6 +9084,15 @@ static void ak_tv_apply_embedded(NSTextView* tv, int on)
         [sv setDrawsBackground:NO];
         [sv setVerticalScrollElasticity:NSScrollElasticityNone];
         [tv setDrawsBackground:NO];
+        /* a text block in a document leaves dropped files to the document (UXDocView's drop): it no
+           longer takes a drag of files as its own attachments */
+        NSMutableArray* types = [[tv registeredDraggedTypes] mutableCopy];
+        [types removeObject:NSPasteboardTypeFileURL];
+        [types removeObject:@"NSFilenamesPboardType"];
+        [types removeObject:@"Apple URL pasteboard type"];
+        [types removeObject:NSPasteboardTypeURL];
+        [tv unregisterDraggedTypes];
+        [tv registerForDraggedTypes:types];
         }
     else
         {
@@ -9064,6 +9101,7 @@ static void ak_tv_apply_embedded(NSTextView* tv, int on)
         [sv setDrawsBackground:YES];
         [sv setVerticalScrollElasticity:NSScrollElasticityAutomatic];
         [tv setDrawsBackground:YES];
+        [tv updateDragTypeRegistration]; /* its own drag types back */
         }
     }
 void ux_ak_textview_set_embedded(int handle, int node, int on)
@@ -9073,6 +9111,89 @@ void ux_ak_textview_set_embedded(int handle, int node, int on)
         return;
     g_tv_embedded[handle][node] = on ? 1 : 0;
     ak_tv_apply_embedded(tv, on);
+    }
+/* The view the toolkit frames for a text view (its scroll view, or the text view itself), and a point
+ * in it given top-left down (the toolkit's way) as a point in the text view. */
+static NSPoint ak_tv_point(NSTextView* tv, int x, int y)
+    {
+    NSView* outer = [tv enclosingScrollView] ? (NSView*)[tv enclosingScrollView] : (NSView*)tv;
+    NSPoint p = [outer isFlipped] ? NSMakePoint(x, y) : NSMakePoint(x, [outer bounds].size.height - y);
+    return [tv convertPoint:p fromView:outer];
+    }
+static NSPoint ak_tv_point_out(NSTextView* tv, NSPoint p)
+    {
+    NSView* outer = [tv enclosingScrollView] ? (NSView*)[tv enclosingScrollView] : (NSView*)tv;
+    NSPoint q = [outer convertPoint:p fromView:tv];
+    if (![outer isFlipped])
+        q.y = [outer bounds].size.height - q.y;
+    return q;
+    }
+/* The byte offset a caret would take at a point of the text view (UXTextView.indexAtPoint). */
+int ux_ak_textview_index_at(int handle, int node, int x, int y)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv)
+        return -1;
+    NSUInteger ci = [tv characterIndexForInsertionAtPoint:ak_tv_point(tv, x, y)];
+    NSString* s = [[tv textStorage] string];
+    if (ci > [s length])
+        ci = [s length];
+    return ak_u8_of(s, ci);
+    }
+/* Where a caret at byte offset index is drawn (UXTextView.caretRectAt): its top-left and height, in
+ * the toolkit's coordinates of the view. */
+int ux_ak_textview_caret_rect(int handle, int node, int index, int* x, int* y, int* h)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv)
+        return 0;
+    NSLayoutManager* lm = [tv layoutManager];
+    NSTextContainer* tc = [tv textContainer];
+    NSString* s = [[tv textStorage] string];
+    NSUInteger ci = ak_u16_of(s, index);
+    NSPoint org = [tv textContainerOrigin];
+    NSRect r;
+    if ([s length] == 0)
+        {
+        r = [lm extraLineFragmentRect];
+        if (NSIsEmptyRect(r))
+            r = NSMakeRect(0, 0, 1, [[tv font] ascender] - [[tv font] descender] + [[tv font] leading]);
+        r.size.width = 0;
+        }
+    else if (ci >= [s length])
+        {
+        NSRect extra = [lm extraLineFragmentRect];
+        if (!NSIsEmptyRect(extra))
+            r = NSMakeRect(extra.origin.x, extra.origin.y, 0, extra.size.height);
+        else
+            {
+            NSRange g = [lm glyphRangeForCharacterRange:NSMakeRange([s length] - 1, 1) actualCharacterRange:NULL];
+            NSRect b = [lm boundingRectForGlyphRange:g inTextContainer:tc];
+            r = NSMakeRect(NSMaxX(b), b.origin.y, 0, b.size.height);
+            }
+        }
+    else
+        {
+        NSRange g = [lm glyphRangeForCharacterRange:NSMakeRange(ci, 1) actualCharacterRange:NULL];
+        NSRect b = [lm boundingRectForGlyphRange:g inTextContainer:tc];
+        r = NSMakeRect(b.origin.x, b.origin.y, 0, b.size.height);
+        }
+    NSPoint top = ak_tv_point_out(tv, NSMakePoint(r.origin.x + org.x, r.origin.y + org.y));
+    NSPoint bot = ak_tv_point_out(tv, NSMakePoint(r.origin.x + org.x, NSMaxY(r) + org.y));
+    x[0] = (int)lround(top.x);
+    y[0] = (int)lround(top.y < bot.y ? top.y : bot.y);
+    h[0] = (int)lround(fabs(bot.y - top.y));
+    return 1;
+    }
+/* Whether the text view would take a drag of files itself (a test reads this: a document's embedded
+ * text blocks leave files to the document). */
+int ux_ak_test_textview_takes_files(int handle, int node)
+    {
+    NSTextView* tv = ak_tv(handle, node);
+    if (!tv)
+        return -1;
+    NSArray* t = [tv registeredDraggedTypes];
+    return ([t containsObject:NSPasteboardTypeFileURL] || [t containsObject:@"NSFilenamesPboardType"]) ? 1 : 0;
     }
 /* Spelling (bit 0: misspellings marked as the user types) and grammar (bit 1) in the text view.  The
    marks are the layout manager's temporary attributes, never in the text storage.  Automatic correction
