@@ -83,6 +83,7 @@ export default {
 				{ label: 'UXEventRecorder', slug: 'compiler/api/uxkit/uxeventrecorder' },
 				{ label: 'UXFileChooser', slug: 'compiler/api/uxkit/uxfilechooser' },
 				{ label: 'UXShortcuts', slug: 'compiler/api/uxkit/uxshortcuts' },
+				{ label: 'UXShortcutEditor', slug: 'compiler/api/uxkit/uxshortcuteditor' },
 				{ label: 'UXFilePanel', slug: 'compiler/api/uxkit/uxfilepanel' },
 				{ label: 'UXKeyValueStore', slug: 'compiler/api/uxkit/uxkeyvaluestore' },
 				{ label: 'UXLoginItem', slug: 'compiler/api/uxkit/uxloginitem' },

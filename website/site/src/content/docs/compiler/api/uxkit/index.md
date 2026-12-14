@@ -69,6 +69,7 @@ a platform. The platforms are grouped by realm:
 - [`UXEvent`](/compiler/api/uxkit/uxevent/)
 - [`UXEventRecorder`](/compiler/api/uxkit/uxeventrecorder/)
 - [`UXShortcuts`](/compiler/api/uxkit/uxshortcuts/)
+- [`UXShortcutEditor`](/compiler/api/uxkit/uxshortcuteditor/)
 - [`UXFileChooser`](/compiler/api/uxkit/uxfilechooser/)
 - [`UXFilePanel`](/compiler/api/uxkit/uxfilepanel/)
 - [`UXKeyValueStore`](/compiler/api/uxkit/uxkeyvaluestore/)

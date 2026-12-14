@@ -10,6 +10,7 @@
 #import "UXWindow.xc"
 #import "UXView.xc"
 #import "UXMenu.xc"
+#import "UXShortcutEditor.xc"
 #import "UXGeometry.xc"
 
 extern void ux_gtk_menu_test_activate(i32 t, i32 j);
@@ -19,6 +20,7 @@ extern void ux_gtk_wait_allocated(i32 handle);
 extern i32 ux_gtk_menu_test_accel(i32 t, i32 j, u8* buf, i32 cap);
 extern i32 ux_gtk_menu_test_shortcuts(i32 h, i32 fire);
 extern i32 ux_gtk_menu_test_trigger(i32 h, i32 i, u8* buf, i32 cap);
+extern i32 ux_gtk_menu_test_keys_live(i32 h);
 
 i32 gFails = 0;
 void ck(bool ok, u8* what, i32 v)
@@ -154,6 +156,28 @@ void main(void)
     UXShortcuts.setActivePresetNamed((u8*)0);
     ck(ux_gtk_menu_test_accel((i32)3, (i32)0, &acc[(i32)0], (i32)64) == (i32)1 && streq(&acc[(i32)0], (u8*)"<Control><Alt>u"),
        "no preset: Raw Source shows <Control><Alt>u", (i32)acc[(i32)0]);
+    // the shortcut editor (UXShortcutEditor): while it records, the windows' menu shortcut controllers
+    // take no keys; the chord it is given becomes Raw Source's, and the bar takes it
+    UXShortcutEditor* ed = UXShortcutEditor.runWith(bar, (UXWindow*)0);
+    UXShortcutEditorView* lv = ed.listView();
+    lv.select(ed.listModel().indexOf((u8*)"mail.rawSource"));
+    ck(ux_gtk_menu_test_keys_live(win.handle) == (i32)1, "editor: before recording, the window's menu shortcuts take keys", ux_gtk_menu_test_keys_live(win.handle));
+    lv.startRecording();
+    ck(ux_gtk_menu_test_keys_live(win.handle) == (i32)0 && ux_gtk_menu_test_keys_live(ed.window().handle) != (i32)1,
+       "editor: while recording, no window's menu shortcuts take keys", ux_gtk_menu_test_keys_live(win.handle));
+    UXEvent* kev = new UXEvent();
+    kev.kind = (u8)UXEventKeyDown;
+    kev.key = (u16)'k';
+    kev.modifiers = (u16)(UX_MOD_CTRL | UX_MOD_SHIFT);
+    lv.keyDown(kev);
+    ck(!lv.recording && ux_gtk_menu_test_keys_live(win.handle) == (i32)1, "editor: a chord recorded, the menu shortcuts take keys again", ux_gtk_menu_test_keys_live(win.handle));
+    ck(ux_gtk_menu_test_accel((i32)3, (i32)0, &acc[(i32)0], (i32)64) == (i32)1 && streq(&acc[(i32)0], (u8*)"<Control><Shift>k"),
+       "editor: Raw Source shows <Control><Shift>k", (i32)acc[(i32)0]);
+    ed.listModel().resetAll();
+    ed.close();
+    ck(ux_gtk_menu_test_accel((i32)3, (i32)0, &acc[(i32)0], (i32)64) == (i32)1 && streq(&acc[(i32)0], (u8*)"<Control><Alt>u"),
+       "editor: Reset All and closed, Raw Source shows <Control><Alt>u", (i32)acc[(i32)0]);
+    ck(ux_gtk_menu_test_titles(win.handle) == (i32)4, "editor: the window keeps its bar after the editor closes", ux_gtk_menu_test_titles(win.handle));
     ux_gtk_menu_test_shortcuts(win.handle, (i32)1);
     ck(gRedo == (i32)1 && gUndo == (i32)0, "the Redo shortcut fires Redo", gRedo * (i32)10 + gUndo);
     ux_gtk_menu_test_activate((i32)0, (i32)0);

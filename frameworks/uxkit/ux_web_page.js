@@ -212,6 +212,9 @@
   document.addEventListener('keydown', (e) => {
     const held = (e.shiftKey ? 3 : 0) | (e.ctrlKey ? 4 : 0) | (e.altKey ? 8 : 0) | (e.metaKey ? 16 : 0);
     if (!e.key && !e.code) return;
+    // a shortcut being recorded: no menu item takes it, and the browser's own (save, print...) is kept
+    // from it where the page can; it goes on to the toolkit as a key press
+    if (globalThis.uxMenuSuspended) { if (held & 28) e.preventDefault(); return; }
     for (let t = 0; t < model.length; t++) {
       const items = model[t].items;
       for (let j = 0; j < items.length; j++) {
@@ -1203,6 +1206,7 @@
   const textView = (q) => {
     if (q.op === 'make') { tvMake(q); tvFrame(q); return 1; }
     if (q.op === 'spellPolicy') return 1; // no policy opens the browser's checker (see uxSpellApply)
+    if (q.op === 'menuSuspend') { globalThis.uxMenuSuspended = !!q.on; return 1; } // a shortcut being recorded
     if (q.op === 'drawnFocus') {
       // the keyboard to a view the toolkit draws: off any editor, onto the canvas (focusable from code)
       const ae = document.activeElement;

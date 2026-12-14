@@ -159,7 +159,7 @@ text view (AppKit, Windows) handles its own Command-B, Command-I and Command-U.
 
 ## Topics
 
-[setAutosave](#setautosave) · [setOverride](#setoverride) · [clearOverride](#clearoverride) · [clearAllOverrides](#clearalloverrides) · [overrideOf](#overrideof) · [setActivePreset](#setactivepreset) · [registerPreset](#registerpreset) · [setActivePresetNamed](#setactivepresetnamed) · [activePresetName](#activepresetname) · [presetNames](#presetnames) · [presetNamed](#presetnamed) · [setBuiltinPresets](#setbuiltinpresets) · [builtinPreset](#builtinpreset) · [chordText](#chordtext) · [parseChord](#parsechord) · [registerCommand](#registercommand) · [resolve](#resolve) · [resolveIdent](#resolveident) · [textOf](#textof) · [reserved](#reserved) · [reservedFor](#reservedfor) · [family](#family) · [appleSide](#appleside) · [unnamed](#unnamed) · [UXShortcutTable](#uxshortcuttable) · [UXShortcutsJSON](#uxshortcutsjson) · [UXShortcutsDidChangeNotification](#uxshortcutsdidchangenotification)
+[setAutosave](#setautosave) · [setOverride](#setoverride) · [setOverrideKey](#setoverridekey) · [clearOverride](#clearoverride) · [clearAllOverrides](#clearalloverrides) · [overrideOf](#overrideof) · [setActivePreset](#setactivepreset) · [registerPreset](#registerpreset) · [setActivePresetNamed](#setactivepresetnamed) · [activePresetName](#activepresetname) · [presetNames](#presetnames) · [presetNamed](#presetnamed) · [setBuiltinPresets](#setbuiltinpresets) · [builtinPreset](#builtinpreset) · [chordText](#chordtext) · [parseChord](#parsechord) · [registerCommand](#registercommand) · [resolve](#resolve) · [resolveIdent](#resolveident) · [textOf](#textof) · [reserved](#reserved) · [reservedFor](#reservedfor) · [family](#family) · [appleSide](#appleside) · [unnamed](#unnamed) · [setRecording](#setrecording) · [recording](#recording) · [UXShortcutTable](#uxshortcuttable) · [UXShortcutsJSON](#uxshortcutsjson) · [UXShortcutsDidChangeNotification](#uxshortcutsdidchangenotification)
 
 ## The user's choices
 
@@ -186,6 +186,16 @@ Control, `UX_MOD_CMD` Command on Apple's. On the web the browser's command key
 is kept as Command, so a choice reads right on a Mac and elsewhere. The choice
 is saved and the change posted. Returns what [`reserved`](#reserved) says of
 the chord; it's set either way.
+
+### setOverrideKey
+
+```c
+static i32 setOverrideKey(u8* ident, u8 key, i32 mods)
+```
+
+The same as [`setOverride`](#setoverride), with the key as a `UXMenuKey` byte:
+what `UXMenuKey.fromEvent` makes of a key press, so a recorded chord can be set
+as it was pressed.
 
 ### clearOverride
 
@@ -388,6 +398,42 @@ static Array<String>* unnamed(void)
 ```
 
 The menu paths that stood in for a missing ident so far.
+
+## Recording a shortcut
+
+### setRecording
+
+```c
+static void setRecording(bool on)
+```
+
+While on, no menu takes a key press as its shortcut: neither the platform's
+menus nor UXKit's own. The press goes on to the view with the keyboard instead,
+so an editor can record a chord a menu already has.
+[`UXShortcutEditor`](/compiler/api/uxkit/uxshortcuteditor/) turns it on while
+it waits for a chord and off again after. Each backend keeps its menus off the
+keys in its own way, through the optional driver call `menuSuspendShortcuts`:
+
+- **macOS:** the view with the keyboard takes every key equivalent, before the
+  main menu would.
+- **Windows:** the accelerator table is left out, and every chord reaches the
+  window as a key press: Control-Alt with a letter and the function keys
+  included.
+- **Linux (GTK):** the windows' menu shortcut controllers stop taking keys.
+- **The web:** the page's menus let the keys go on, and the browser's own
+  handling of a chord with Control, Alt or Command is prevented where the page
+  can prevent it.
+
+A key the system never gives an application (Command-Tab, Alt-Tab, a browser's
+Control-W) still never arrives.
+
+### recording
+
+```c
+static bool recording(void)
+```
+
+Whether a shortcut is being recorded.
 
 ## UXShortcutTable
 

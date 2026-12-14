@@ -136,6 +136,7 @@ i32 gW32DrawOY;
 W32Tree* gW32DrawTree;   // the tree being painted (so the recursion can reach nodes)
 pointer gW32Menu;        // the app menu bar (an HMENU), attached to every window
 pointer gW32Accel;       // its shortcuts as an accelerator table (menuBuild), or 0
+bool gW32MenuSuspended; // a shortcut being recorded: the accelerator table is not consulted
 u8 gW32AccelBuf[1536];   // the ACCEL entries it was made from: 6 bytes each, up to 256
 i32 gW32AccelN;
 i32 gW32AccelCmd;        // the command a shortcut just chose (the proc notes it for nextEvent), 0 none
@@ -4932,6 +4933,25 @@ u16 w32Key(u32 vk)
         }
     return (u16)(c & (u32)$FF);
     }
+// A key pressed in a chord, as the toolkit has it: w32Key's, and the function keys as GEM's scan codes
+// (F1-F10 $3B-$44, F11 and F12 $85 and $86).
+u16 w32ChordKey(u32 vk)
+    {
+    if (vk >= (u32)$70 && vk <= (u32)$79)
+        {
+        return (u16)(((u32)$3B + vk - (u32)$70) << (u32)8);
+        }
+    if (vk == (u32)$7A || vk == (u32)$7B)
+        {
+        return (u16)(((u32)$85 + vk - (u32)$7A) << (u32)8);
+        }
+    return w32Key(vk);
+    }
+// Shift, Control, Alt (either side), the Windows keys and Caps Lock: held for a chord, not one alone.
+bool w32ModifierKey(u32 vk)
+    {
+    return (vk >= (u32)$10 && vk <= (u32)$12) || (vk >= (u32)$A0 && vk <= (u32)$A5) || vk == (u32)$5B || vk == (u32)$5C || vk == (u32)$14;
+    }
 // Whether vk is a key that types no character (it reaches the toolkit as WM_KEYDOWN, not WM_CHAR).
 bool w32NamedKey(u32 vk)
     {
@@ -5732,6 +5752,12 @@ class UXWin32Driver : Object<UXViewDriver>
             EnableWindow(gW32Hwnds[sp], (i32)1);
             }
         w32ScrollerDropWindow(handle); // BEFORE the destroy: its children die with it
+        // Every window carries the one app menu (menuShow), and DestroyWindow destroys the menu a window
+        // carries: taken off first, or closing any second window would destroy every window's menu.
+        if (gW32Menu != (pointer)0 && GetMenu(gW32Hwnds[handle]) == gW32Menu)
+            {
+            SetMenu(gW32Hwnds[handle], (pointer)0);
+            }
         DestroyWindow(gW32Hwnds[handle]);
         gW32Hwnds[handle] = (pointer)0;
         // No WM_QUIT here, even for the last window: whether the app ends with it is the app's choice
@@ -9377,6 +9403,12 @@ class UXWin32Driver : Object<UXViewDriver>
         }
     // A changed shortcut, in place: the item's entry in the accelerator table replaced (the table made
     // again) and its label written again, its check and greying kept.
+    // A shortcut being recorded: the accelerator table is left out, so the chord reaches the window as a
+    // key press (the editor's) instead of choosing a menu item.
+    void menuSuspendShortcuts(i32 on)
+        {
+        gW32MenuSuspended = on != (i32)0;
+        }
     void menuSetShortcut(pointer menu, i32 titleOrd, i32 itemOrd, u8* encoded)
         {
         i32 id = self.menuId(titleOrd, itemOrd);
@@ -9652,7 +9684,7 @@ class UXWin32Driver : Object<UXViewDriver>
             }
         // A menu shortcut, before anything else sees the key (a native field included, as Windows'
         // own menus do): the accelerator table sends the item's WM_COMMAND, which the proc queues.
-        if (gW32Accel != (pointer)0 && (msg.message == (u32)WM_KEYDOWN || msg.message == (u32)$0104)) // WM_SYSKEYDOWN
+        if (gW32Accel != (pointer)0 && !gW32MenuSuspended && (msg.message == (u32)WM_KEYDOWN || msg.message == (u32)$0104)) // WM_SYSKEYDOWN
             {
             pointer root = GetAncestor(msg.hwnd, (u32)2);
             gW32AccelCmd = (i32)0;
@@ -9674,6 +9706,19 @@ class UXWin32Driver : Object<UXViewDriver>
         // dispatched so the button fires (-> WM_COMMAND) and the EDIT focuses + edits.  ONLY the
         // window's own canvas (custom-drawn views: the backdrop, the table) is neutral hit-tested.
         i32 onWindow = self.isUXWindow(msg.hwnd);
+        // A shortcut being recorded (menuSuspendShortcuts): every chord is the toolkit's key, as it is
+        // pressed, Control-Alt with a letter (which types no character) and the function keys included,
+        // and nothing is translated into characters after it.  A modifier key alone is not a chord.
+        if (gW32MenuSuspended && onWindow != (i32)0 && (msg.message == (u32)WM_KEYDOWN || msg.message == (u32)$0104) &&
+            !w32ModifierKey((u32)msg.wParam))
+            {
+            ev.kind = (u8)UXEventKeyDown;
+            ev.key = w32ChordKey((u32)msg.wParam);
+            ev.handle = self.handleOf(msg.hwnd);
+            gUXModifiers = w32Mods();
+            ev.modifiers = gUXModifiers;
+            return;
+            }
         if (msg.message == (u32)WM_LBUTTONDOWN && onWindow != (i32)0)
             {
             u32 lpw = (u32)msg.lParam;

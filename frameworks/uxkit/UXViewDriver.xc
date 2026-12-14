@@ -667,6 +667,10 @@ protocol UXViewDriver
     // title, check and enabled state left as they are.  Called when a shortcut changes (UXShortcuts).
     // Optional: without it the bar is built again.
     optional void menuSetShortcut(pointer menu, i32 titleOrd, i32 itemOrd, u8 * encoded);
+    // While `on` is 1, the platform's menus take no key press as a shortcut: it goes on to the view with
+    // the keyboard instead (a shortcut being recorded, UXShortcuts.setRecording).  0 puts them back.
+    // Optional: without it a backend's native menus may take a chord before the editor sees it.
+    optional void menuSuspendShortcuts(i32 on);
     // An Edit role ("copy", "paste"...) carried out by the native control that has the focus (a text
     // field's own copy), for a menu item nothing in the toolkit took: 1 if one did.
     optional i32 editRoleNative(u8 * role);

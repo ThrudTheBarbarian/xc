@@ -1780,6 +1780,11 @@ class UXWebDriver : Object<UXViewDriver>
         {
         return ux_tv_spelling(handle, node);
         }
+    // a shortcut being recorded: the page's menus let the keys go on to the toolkit
+    void menuSuspendShortcuts(i32 on)
+        {
+        ux_menu_suspend(on);
+        }
     // The browser's checker may send the text to a server, and a page can neither see nor prevent that,
     // so the web never spell checks (the page writes spellcheck false on every editor and field).
     i32 spellCheckingRefused(void)

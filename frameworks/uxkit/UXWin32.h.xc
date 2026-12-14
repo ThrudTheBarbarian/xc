@@ -214,6 +214,7 @@ i32 CopyAcceleratorTableA(pointer accel, pointer out, i32 n);
 pointer CreatePopupMenu(void);
 i32 AppendMenuA(pointer menu, u32 flags, pointer idOrSubmenu, pointer text);
 i32 SetMenu(pointer hwnd, pointer menu);
+pointer GetMenu(pointer hwnd);
 i32 DrawMenuBar(pointer hwnd);
 i32 CheckMenuItem(pointer menu, u32 id, u32 how);
 i32 EnableMenuItem(pointer menu, u32 id, u32 how);

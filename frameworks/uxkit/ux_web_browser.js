@@ -617,6 +617,8 @@
     ux_tv_spelling: (win, node) => tvAsk({ op: 'spellState', id: win * 4096 + node }),
     // the app's spelling policy, for the page's own fields: 1 accepts the browser's checker (UXSpelling)
     ux_spell_policy: (open) => tvAsk({ op: 'spellPolicy', open }),
+    // a shortcut being recorded (UXShortcuts.setRecording): the page's menus leave the keys alone
+    ux_menu_suspend: (on) => tvAsk({ op: 'menuSuspend', on }),
     ux_tv_test_framed: (win, node) => tvAsk({ op: 'framed', id: win * 4096 + node }),
     // The words shown, dimmed, while the editor is empty ("" for none).
     ux_tv_set_placeholder: (win, node, p) => tvAsk({ op: 'placeholder', id: win * 4096 + node, text: cstr(p) }),

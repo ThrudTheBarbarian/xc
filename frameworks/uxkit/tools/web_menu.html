@@ -11,6 +11,17 @@
   globalThis.xccImports = { env: {
     ux_test_menu: () => -1, ux_test_menu_text: () => 0, // not the rig
     ux_test_menu_done: () => {
+      // the app is recording a shortcut (UXShortcutEditor, UXShortcuts.setRecording): no menu item takes a
+      // chord, and the browser is kept from it; then the recording ends and the menus take keys again
+      const macR = /Mac|iPhone|iPad/.test(navigator.platform);
+      want(globalThis.uxMenuSuspended === true, 'the page was not told a shortcut is being recorded');
+      const b0 = uxMenuPicks.length;
+      const evS = new KeyboardEvent('keydown', Object.assign({ bubbles: true, cancelable: true },
+        macR ? { key: '\u00a5', code: 'KeyY', altKey: true, metaKey: true } : { key: 'y', code: 'KeyY', altKey: true, ctrlKey: true }));
+      document.dispatchEvent(evS);
+      want(uxMenuPicks.length === b0, 'a menu took a chord while one was being recorded');
+      want(evS.defaultPrevented, 'the browser was not kept from a chord while one was being recorded');
+      uxPage.textView({ op: 'menuSuspend', on: 0 });
       const bar = document.querySelector('.ux-menubar');
       want(bar, 'no menu bar in the page');
       if (!bar) { document.title = 'FAIL: ' + fails.join('; '); return; }

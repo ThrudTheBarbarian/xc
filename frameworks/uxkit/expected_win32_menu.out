@@ -19,6 +19,19 @@ cleared: raw source shows: Raw Source	Ctrl+Alt+U
 preset: raw source shows: Raw Source	Ctrl+Shift+W
 preset: ctrl+shift+W chooses item 0 (Raw Source 0)
 no preset: raw source shows: Raw Source	Ctrl+Alt+U
+editor: recording, ctrl+alt+U chooses item -1 (none -1: the editor's key)
+editor: still recording 0 (0: a chord Raw Source already has, taken again)
+editor: recording, ctrl+shift+K chooses item -1 (none -1)
+editor: raw source shows: Raw Source	Ctrl+Shift+K
+editor: accelerator 13/75
+editor: the user's choice kept 1
+editor: done recording, ctrl+shift+K chooses item 0 (Raw Source 0)
+editor: recording, F7 chooses item -1 (none -1)
+editor: F7 recorded, accelerator 1/118
+editor: preset pop-up has 2 items (2)
+editor: Test preset chosen, raw source shows: Raw Source	Ctrl+Shift+W
+editor: No Preset chosen, raw source shows: Raw Source	Ctrl+Alt+U
+editor: closed and reset, raw source shows: Raw Source	Ctrl+Alt+U
 cut shows its shortcut: 1
 action: Open
 action: Cut

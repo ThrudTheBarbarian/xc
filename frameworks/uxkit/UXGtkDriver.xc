@@ -53,6 +53,7 @@ void ux_gtk_menu_end_sub(pointer bar, i32 t);
 void ux_gtk_menu_show(pointer bar, i32 show);
 void ux_gtk_menu_check(i32 t, i32 j, i32 on);
 void ux_gtk_menu_enable(i32 t, i32 j, i32 on);
+void ux_gtk_menu_suspend(i32 on);
 void ux_gtk_clip_end(void);
 i32 ux_gtk_setting_get(u8* domain, u8* key, u8* out, i32 cap);
 i32 ux_gtk_setting_set(u8* domain, u8* key, u8* value);
@@ -2792,6 +2793,11 @@ class UXGtkDriver : Object<UXViewDriver>
     void menuCheck(pointer menu, i32 titleOrd, i32 itemOrd, i32 on)
         {
         ux_gtk_menu_check(titleOrd, itemOrd, on);
+        }
+    // a shortcut being recorded: the windows' menu shortcut controllers stop taking keys
+    void menuSuspendShortcuts(i32 on)
+        {
+        ux_gtk_menu_suspend(on);
         }
     void menuEnable(pointer menu, i32 titleOrd, i32 itemOrd, i32 on)
         {

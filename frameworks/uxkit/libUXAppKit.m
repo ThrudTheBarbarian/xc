@@ -165,11 +165,23 @@ static int ak_magnify_milli(NSEvent* ev)
 /* A key as the toolkit has it on every backend: GEM's (scancode << 8) | ascii.  AppKit hands the
  * keys with no character as private-use function-key characters (NSUpArrowFunctionKey...), which
  * become GEM's scan codes here (UX_KEY_* in UXEvent.xc). */
+static int g_menu_suspended = 0; /* a shortcut is being recorded: views keep key equivalents from the menu */
 static int ak_key_code(NSEvent* ev)
     {
     NSString* ch = [ev charactersIgnoringModifiers];
     NSString* typed = [ev characters];
     int c = [ch length] > 0 ? (int)[ch characterAtIndex:0] : 0;
+    if (g_menu_suspended)
+        {
+        /* a chord being recorded is its key, not what Option makes it type (Option-K types the
+         * ring), and the function keys are GEM's scan codes as the toolkit's F-keys are */
+        if (c >= NSF1FunctionKey && c <= NSF10FunctionKey)
+            return (0x3B + c - NSF1FunctionKey) << 8;
+        if (c == NSF11FunctionKey || c == NSF12FunctionKey)
+            return (0x85 + c - NSF11FunctionKey) << 8;
+        if (c >= 0x20 && c < 0x7F)
+            return c;
+        }
     switch (c)
         {
         case NSUpArrowFunctionKey: return 0x4800;
@@ -669,7 +681,14 @@ static BOOL ak_edit_key_equivalent(__unsafe_unretained id self, SEL _cmd, __unsa
     BOOL (*up)(id, SEL, NSEvent*) = (BOOL (*)(id, SEL, NSEvent*))class_getMethodImplementation([NSView class], _cmd);
     NSView* v = (NSView*)self;
     NSEventModifierFlags f = [ev modifierFlags] & NSEventModifierFlagDeviceIndependentFlagsMask;
-    if ([[v window] firstResponder] != v || !(f & NSEventModifierFlagCommand) ||
+    if (g_menu_suspended && [[v window] firstResponder] == v)
+        {
+        /* a shortcut being recorded (UXShortcuts.setRecording): the chord is the view's key, and the
+         * main menu, offered key equivalents after the window, never sees it */
+        ak_keyDown(self, @selector(keyDown:), ev);
+        return YES;
+        }
+    if (!g_edit_fn || [[v window] firstResponder] != v || !(f & NSEventModifierFlagCommand) ||
         (f & (NSEventModifierFlagControl | NSEventModifierFlagOption)))
         return up(self, _cmd, ev);
     NSString* k = [[ev charactersIgnoringModifiers] lowercaseString];
@@ -4214,6 +4233,38 @@ int ux_ak_test_windows_menu(int titleOrd)
     return titleOrd >= 0 && titleOrd < [bar numberOfItems] && [NSApp windowsMenu] == [[bar itemAtIndex:titleOrd] submenu];
     }
 /* A built bar's item (any depth) takes a new shortcut, in place; key 0 clears it. */
+/* A shortcut being recorded (on 1): the views with the keyboard take every key equivalent, which then
+ * never reaches the main menu.  The method is put on the view classes here too, as the Edit hook does,
+ * so it is there whether or not that hook was set. */
+void ux_ak_menu_suspend(int on)
+    {
+    g_menu_suspended = on;
+    Class cs[2] = { [AKFocusProxy class], ak_view_class() };
+    for (int i = 0; i < 2; i++)
+        class_addMethod(cs[i], @selector(performKeyEquivalent:), (IMP)ak_edit_key_equivalent, "c@:@");
+    }
+/* For tests: a key press with modifiers (UX_MOD_*, $01|$02 Shift, $04 Control, $08 Option, $10 Command) offered
+ * as NSApp offers a key equivalent: to window `handle`'s views first, then the main menu.  1 the window
+ * took it, 2 the menu did, 0 neither. */
+int ux_ak_test_window_key_mods(int handle, int chars, int bare, int code, int mods)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return 0;
+    NSEventModifierFlags f = 0;
+    if (mods & 3) f |= NSEventModifierFlagShift;
+    if (mods & 4) f |= NSEventModifierFlagControl;
+    if (mods & 8) f |= NSEventModifierFlagOption;
+    if (mods & 16) f |= NSEventModifierFlagCommand;
+    unichar c = (unichar)chars, b = (unichar)bare;
+    NSEvent* e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:f timestamp:0
+                              windowNumber:[g_win[handle] windowNumber] context:nil
+                                characters:[NSString stringWithCharacters:&c length:1]
+               charactersIgnoringModifiers:[NSString stringWithCharacters:&b length:1]
+                                 isARepeat:NO keyCode:(unsigned short)code];
+    if ([g_win[handle] performKeyEquivalent:e])
+        return 1;
+    return [[NSApp mainMenu] performKeyEquivalent:e] ? 2 : 0;
+    }
 void ux_ak_menu_set_keymods(void* bar, int tag, int key, int mods)
     {
     NSMenuItem* it = ak_find_tag((__bridge NSMenu*)bar, tag);

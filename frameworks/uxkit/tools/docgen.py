@@ -25,7 +25,7 @@ GROUPS = {
         "UXComboBox", "UXDatePicker", "UXColorPanel", "UXColorList", "UXBreadcrumb",
         "UXViewTree", "UXResponder", "UXRule", "UXRuleEditor", "UXSearchField", "UXMesh", "UXModelView", "UXAxes3D",
         "UXMap", "UXMapView"],
-    "Application & windows": ["UXApplication", "UXAccessibility", "UXWindow", "UXMenu", "UXMenuBar", "UXShortcuts", "UXAlert",
+    "Application & windows": ["UXApplication", "UXAccessibility", "UXWindow", "UXMenu", "UXMenuBar", "UXShortcuts", "UXShortcutEditor", "UXAlert",
         "UXEvent", "UXEventRecorder", "UXTimer",
         "UXDragSession", "UXPasteboard", "UXOpenPanel", "UXFilePanel",
         "UXFileChooser", "UXKeyValueStore", "UXStatusItem", "UXLoginItem"],

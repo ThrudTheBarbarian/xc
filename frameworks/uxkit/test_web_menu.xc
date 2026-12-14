@@ -8,6 +8,7 @@
 #import "UXWindow.xc"
 #import "UXView.xc"
 #import "UXMenu.xc"
+#import "UXShortcutEditor.xc"
 #import "UXGeometry.xc"
 
 extern i32 ux_test_menu(i32 t, i32 j);
@@ -103,6 +104,28 @@ void main(void)
         wd.decodeRing(&r[(i32)0], ev);
         app.dispatchEvent(ev);
         ck(gQuit == (i32)1 && gNew == (i32)0, "a pick through the ring (type 9: File, item 2) fires Quit", gQuit);
+        }
+    // the shortcut editor (UXShortcutEditor): Reply All recorded as Control-Alt-K (Option-Command-K in a
+    // browser on a Mac), then given its Y back for the page's own checks, and left recording, so the page
+    // is asked to keep its menus off the keys (ux_menu_suspend)
+    UXShortcutEditor* ed = UXShortcutEditor.runWith(bar, (UXWindow*)0);
+    UXShortcutEditorView* lv = ed.listView();
+    lv.select(ed.listModel().indexOf((u8*)"mail.replyAll"));
+    lv.startRecording();
+    UXEvent* kev = new UXEvent();
+    kev.kind = (u8)UXEventKeyDown;
+    kev.key = (u16)'k';
+    kev.modifiers = UXShortcuts.appleSide() ? (u16)(UX_MOD_CMD | UX_MOD_ALT) : (u16)(UX_MOD_CTRL | UX_MOD_ALT);
+    lv.keyDown(kev);
+    u8 rk = (u8)0;
+    i32 rm = (i32)0;
+    ck(!lv.recording && UXShortcuts.overrideOf((u8*)"mail.replyAll", &rk, &rm) && rk == (u8)'K', "editor: Reply All recorded as K", (i32)rk);
+    UXShortcuts.setOverride((u8*)"mail.replyAll", (u16)'Y',
+                            UXShortcuts.appleSide() ? (i32)(UX_MOD_CMD | UX_MOD_ALT) : (i32)(UX_MOD_CTRL | UX_MOD_ALT));
+    lv.startRecording();
+    ck(UXShortcuts.recording(), "editor: recording again, for the page's check", (i32)0);
+    if (ux_test_menu((i32)-1, (i32)0) >= (i32)0)
+        {
         Stdio.printf(gFails == 0 ? "PASS: web menus (node rig) -- the page gets the bar, its state, and picks come back\n" : "FAIL: %d\n", gFails);
         }
     ux_test_menu_done();

@@ -879,6 +879,10 @@ void uxMenuPicked(i32 pick)
     // page, Win32's accelerators) consumes the key before it gets here.
     bool performShortcut(UXEvent* ev)
         {
+        if (UXShortcuts.recording())
+            {
+            return false; // a shortcut being recorded (UXShortcutEditor): the key is the editor's
+            }
         bool apple = gUXCommandModifier == (u16)UX_MOD_CMD;
         u8 c = UXMenuKey.fromEvent(ev.key);
         if (c == (u8)0)

@@ -5,6 +5,7 @@
 #import "UXWindow.xc"
 #import "UXView.xc"
 #import "UXMenu.xc"
+#import "UXShortcutEditor.xc"
 #import "UXGeometry.xc"
 
 i32 gFired;
@@ -17,6 +18,7 @@ i32 gDel;
 i32 ux_ak_test_menu_press(i32 key, i32 cmd, i32 shift);
 i32 ux_ak_test_menu_item_key(u8* title, i32* mods);
 i32 ux_ak_test_menu_press_mods(i32 chars, i32 bare, i32 code, i32 mods);
+i32 ux_ak_test_window_key_mods(i32 handle, i32 chars, i32 bare, i32 code, i32 mods);
 // an item's native key equivalent and modifier mask, against what it should be
 bool keyIs(u8* title, i32 key, i32 mods)
     {
@@ -133,6 +135,26 @@ class Controller : Object<UXApplicationDelegate>
         bool t2 = keyIs((u8*)"Reply All", (i32)'R', (i32)(UX_MOD_SHIFT | UX_MOD_CMD));
         Stdio.printf("  preset key read back %d, none again %d (expect 1 1)\n", t1 ? (i32)1 : (i32)0, t2 ? (i32)1 : (i32)0);
         gKeysOk = gKeysOk && t1 && t2 && r1 == (i32)1 && r2 == (i32)0;
+        Stdio.printf("-- the shortcut editor (UXShortcutEditor): Reply All recorded as Option-Command-K\n");
+        UXShortcutEditor* ed = UXShortcutEditor.runWith(bar, (UXWindow*)0);
+        UXShortcutEditorView* lv = ed.listView();
+        lv.select(ed.listModel().indexOf((u8*)"mail.replyAll"));
+        lv.takeKeyboard();
+        lv.startRecording();
+        // offered as NSApp offers a key equivalent: the editor window's views first, then the main menu
+        i32 e1 = ux_ak_test_window_key_mods(ed.window().handle, (i32)$2DA, (i32)'k', (i32)40, (i32)(UX_MOD_ALT | UX_MOD_CMD)); // Option-K types the ring
+        bool e2 = keyIs((u8*)"Reply All", (i32)'k', (i32)(UX_MOD_ALT | UX_MOD_CMD));
+        u8 ok = (u8)0;
+        i32 om = (i32)0;
+        bool e3 = UXShortcuts.overrideOf((u8*)"mail.replyAll", &ok, &om) && ok == (u8)'K';
+        i32 e4 = ux_ak_test_window_key_mods(win.handle, (i32)$2DA, (i32)'k', (i32)40, (i32)(UX_MOD_ALT | UX_MOD_CMD));
+        Stdio.printf("  while recording the editor took it %d (1), the item's key equivalent is opt-cmd-K %d, the user's choice %d; afterwards the menu takes it %d (2), recording %d\n",
+                     e1, e2 ? (i32)1 : (i32)0, e3 ? (i32)1 : (i32)0, e4, lv.recording ? (i32)1 : (i32)0);
+        ed.listModel().resetAll();
+        ed.close();
+        bool e5 = keyIs((u8*)"Reply All", (i32)'R', (i32)(UX_MOD_SHIFT | UX_MOD_CMD));
+        Stdio.printf("  reset and closed: Reply All shift-cmd-R again %d\n", e5 ? (i32)1 : (i32)0);
+        gKeysOk = gKeysOk && e1 == (i32)1 && e2 && e3 && e4 == (i32)2 && !lv.recording && e5;
         ux_ak_post_quit();
         return (i32)0;
         }

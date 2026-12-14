@@ -1568,6 +1568,7 @@ static char gKeyTrigger[UX_GTK_MAXKEYS][64];
 static char gKeyAction[UX_GTK_MAXKEYS][40];
 static int gKeyN = 0;
 static GtkEventController* gKeyCtl[UXGTK_MAXW];
+static int gMenuSuspended; /* a shortcut being recorded: the windows' menu shortcut controllers are off */
 static UXGtkMenu* gMenu;          /* the installed bar, or NULL */
 static GSimpleActionGroup* gMenuActions;
 static GtkWidget* gMenuBar[UXGTK_MAXW];
@@ -1752,6 +1753,8 @@ static void menu_keys(int h)
                                  gtk_named_action_new(gKeyAction[k])));
         gtk_widget_add_controller(GTK_WIDGET(gWin[h]), keys);
         gKeyCtl[h] = keys;
+        if (gMenuSuspended)
+            gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_NONE);
         }
     }
 static void menu_attach(int h)
@@ -1899,6 +1902,22 @@ int ux_gtk_menu_test_accel(int t, int j, char* buf, int cap)
     }
 /* For tests: how many shortcuts window h's menu controller holds; with fire >= 0, activate that
  * one's action the way GTK does when its trigger is pressed. */
+/* A shortcut being recorded (on 1): every window's menu shortcut controller stops taking keys, so a chord
+ * goes on to the widget with the keyboard; 0 puts them back. */
+void ux_gtk_menu_suspend(int on)
+    {
+    gMenuSuspended = on;
+    for (int h = 1; h < UXGTK_MAXW; h++)
+        if (gKeyCtl[h])
+            gtk_event_controller_set_propagation_phase(gKeyCtl[h], on ? GTK_PHASE_NONE : GTK_PHASE_BUBBLE);
+    }
+/* For tests: whether window h's menu shortcut controller is taking keys (1), off (0), or absent (-1). */
+int ux_gtk_menu_test_keys_live(int h)
+    {
+    if (h <= 0 || h >= UXGTK_MAXW || !gKeyCtl[h])
+        return -1;
+    return gtk_event_controller_get_propagation_phase(gKeyCtl[h]) != GTK_PHASE_NONE ? 1 : 0;
+    }
 int ux_gtk_menu_test_shortcuts(int h, int fire)
     {
     if (h <= 0 || h >= UXGTK_MAXW || !gKeyCtl[h])

@@ -8,6 +8,7 @@
 //
 //   Build+run:  sh run_win32_menu.sh   (xtc -A win64 -> .exe, run under Wine; needs wine)
 #import <Stdio.xc>
+#import "UXShortcutEditor.xc"
 #import "UXWin32Driver.xc"
 #import "UXWin32.h.xc"
 #import "UXApplication.xc"
@@ -55,6 +56,53 @@ i32 pressKey(UXWin32Driver* drv, pointer hwnd, bool ctrl, bool alt, bool shift, 
         if (ev.kind == (u8)UXEventMenuSelect && ev.a == t + (i32)2)
             {
             got = ev.b;
+            }
+        }
+    for (i32 k = (i32)0; k < (i32)256; k = k + (i32)1)
+        {
+        keys[k] = (u8)0;
+        }
+    SetKeyboardState(&keys[(i32)0]);
+    return got;
+    }
+// The same press while the shortcut editor records: a menu shortcut would come back as a selection, the
+// editor's key as a key press, which goes to the editor's list.  The item chosen, or -1.
+i32 pressKeyRec(UXWin32Driver* drv, pointer hwnd, bool ctrl, bool alt, bool shift, u32 vk, i32 t, UXShortcutEditorView* v)
+    {
+    u8 keys[256];
+    for (i32 k = (i32)0; k < (i32)256; k = k + (i32)1)
+        {
+        keys[k] = (u8)0;
+        }
+    if (ctrl)
+        {
+        keys[(i32)$11] = (u8)$80;
+        }
+    if (alt)
+        {
+        keys[(i32)$12] = (u8)$80;
+        }
+    if (shift)
+        {
+        keys[(i32)$10] = (u8)$80;
+        }
+    SetKeyboardState(&keys[(i32)0]);
+    // Windows sends a chord with Control as WM_KEYDOWN, Alt and all; only Alt without Control is a
+    // WM_SYSKEYDOWN (a menu's access key)
+    PostMessageA(hwnd, alt && !ctrl ? (u32)$0104 : (u32)WM_KEYDOWN, (pointer)vk, (pointer)1);
+    i32 got = (i32)-1;
+    UXEvent* ev = new UXEvent();
+    MSG peek;
+    for (i32 n = (i32)0; n < (i32)20 && PeekMessageA((pointer)&peek, (pointer)0, (u32)0, (u32)0, (u32)0) != (i32)0; n = n + (i32)1)
+        {
+        drv.nextEvent((i32)0, ev);
+        if (ev.kind == (u8)UXEventMenuSelect && ev.a == t + (i32)2)
+            {
+            got = ev.b;
+            }
+        if (ev.kind == (u8)UXEventKeyDown && v.recording)
+            {
+            v.keyDown(ev);
             }
         }
     for (i32 k = (i32)0; k < (i32)256; k = k + (i32)1)
@@ -180,6 +228,39 @@ class Controller : Object<UXApplicationDelegate>
         UXShortcuts.setActivePresetNamed((u8*)0);
         GetMenuStringA(GetMenu(mh), (u32)513, &lab[(i32)0], (i32)64, (u32)0);
         Stdio.printf("no preset: raw source shows: %s\n", &lab[(i32)0]);
+        // the shortcut editor (UXShortcutEditor): Raw Source recorded as Ctrl+Shift+K through the real queue;
+        // while it records the accelerator table is left out, so the chord is the editor's key
+        UXShortcutEditor* ed = UXShortcutEditor.runWith(bar, (UXWindow*)0);
+        UXShortcutEditorView* lv = ed.listView();
+        lv.select(ed.listModel().indexOf((u8*)"mail.rawSource"));
+        lv.startRecording();
+        pointer eh = drv.windowNative(ed.window().handle);
+        Stdio.printf("editor: recording, ctrl+alt+U chooses item %d (none -1: the editor's key)\n", pressKeyRec(drv, eh, true, true, false, (u32)$55, (i32)2, lv));
+        Stdio.printf("editor: still recording %d (0: a chord Raw Source already has, taken again)\n", lv.recording ? (i32)1 : (i32)0);
+        lv.startRecording();
+        Stdio.printf("editor: recording, ctrl+shift+K chooses item %d (none -1)\n", pressKeyRec(drv, eh, true, false, true, (u32)$4B, (i32)2, lv));
+        GetMenuStringA(GetMenu(mh), (u32)513, &lab[(i32)0], (i32)64, (u32)0);
+        Stdio.printf("editor: raw source shows: %s\n", &lab[(i32)0]);
+        Stdio.printf("editor: accelerator %d/%d\n", accelOf((i32)513) / (i32)65536, accelOf((i32)513) % (i32)65536);
+        u8 ok = (u8)0;
+        i32 om = (i32)0;
+        Stdio.printf("editor: the user's choice kept %d\n", UXShortcuts.overrideOf((u8*)"mail.rawSource", &ok, &om) && ok == (u8)'K' ? (i32)1 : (i32)0);
+        Stdio.printf("editor: done recording, ctrl+shift+K chooses item %d (Raw Source 0)\n", pressKey(drv, mh, true, false, true, (u32)$4B, (i32)2));
+        lv.startRecording();
+        Stdio.printf("editor: recording, F7 chooses item %d (none -1)\n", pressKeyRec(drv, eh, false, false, false, (u32)$76, (i32)2, lv));
+        Stdio.printf("editor: F7 recorded, accelerator %d/%d\n", accelOf((i32)513) / (i32)65536, accelOf((i32)513) % (i32)65536);
+        ed.listModel().resetAll();
+        // the presets pop-up: "No Preset" and the one registered above; choosing it changes the bar
+        Stdio.printf("editor: preset pop-up has %d items (2)\n", ed.presetMenu() != (UXPopUpButton*)0 ? ed.presetMenu().count() : (i32)0);
+        ed.choosePreset((i32)1);
+        GetMenuStringA(GetMenu(mh), (u32)513, &lab[(i32)0], (i32)64, (u32)0);
+        Stdio.printf("editor: Test preset chosen, raw source shows: %s\n", &lab[(i32)0]);
+        ed.choosePreset((i32)0);
+        GetMenuStringA(GetMenu(mh), (u32)513, &lab[(i32)0], (i32)64, (u32)0);
+        Stdio.printf("editor: No Preset chosen, raw source shows: %s\n", &lab[(i32)0]);
+        ed.close();
+        GetMenuStringA(GetMenu(mh), (u32)513, &lab[(i32)0], (i32)64, (u32)0);
+        Stdio.printf("editor: closed and reset, raw source shows: %s\n", &lab[(i32)0]);
         }
 
         // The OS delivers two menu picks, then a quit.  ids encode (title,item)+1:

@@ -199,6 +199,7 @@ bool gUXScBuiltinOff;           // setBuiltinPresets(false)
 UXShortcutTable* gUXScBuiltin;  // UXKit's own preset for gUXScBuiltinFor, built when first asked
 String* gUXScBuiltinFor;
 Array<String>* gUXScKnown;      // the idents the application has (noteIdent), for importJSON's warnings
+bool gUXScRecording;            // a shortcut is being recorded (setRecording): menus leave the keys alone
 
 class UXShortcuts
     {
@@ -347,7 +348,11 @@ class UXShortcuts
     // change posted.  Returns what reserved() says of the chord (UX_SC_*): it is set either way.
     static i32 setOverride(u8* ident, u16 key, i32 mods)
         {
-        u8 k = UXMenuKey.fromKeyCode(key);
+        return UXShortcuts.setOverrideKey(ident, UXMenuKey.fromKeyCode(key), mods);
+        }
+    // The same with the key as a UXMenuKey byte (UXMenuKey.fromEvent's: what a recorded key press gives).
+    static i32 setOverrideKey(u8* ident, u8 k, i32 mods)
+        {
         u8 ok = (u8)0;
         i32 om = UXShortcuts.resolveIdent(ident, &ok);
         UXShortcuts.user().set(ident, k, UXShortcuts.toStored(mods));
@@ -928,6 +933,27 @@ class UXShortcuts
             return (i32)UX_SC_FREE;
             }
         return UXShortcuts.reserved(e.key, e.mods, UXShortcuts.family(), why);
+        }
+
+    // ---- recording a shortcut -------------------------------------------------------------------------
+    // While on, no menu takes a key press as its shortcut: the platform's menus (the driver's
+    // menuSuspendShortcuts) and UXKit's own (UXMenuBar.performShortcut) let it go on to the view with the
+    // keyboard, so an editor can record a chord a menu already has (UXShortcutEditor).  Turn it off again.
+    static void setRecording(bool on)
+        {
+        gUXScRecording = on;
+        if (gDriver != (UXViewDriver*)0)
+            {
+            callback f void(i32 on) = &gDriver.menuSuspendShortcuts;
+            if (f)
+                {
+                f(on ? (i32)1 : (i32)0);
+                }
+            }
+        }
+    static bool recording(void)
+        {
+        return gUXScRecording;
         }
 
     // ---- a command with no ident -----------------------------------------------------------------------

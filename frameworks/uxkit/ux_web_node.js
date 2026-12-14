@@ -78,6 +78,7 @@ globalThis.xccImports = { env: {
   ux_tv_set_spelling: () => 0,
   ux_tv_spelling: () => -1,
   ux_spell_policy: () => 0,
+  ux_menu_suspend: () => 0,
   ux_tv_test_framed: () => -1,
   ux_tv_set_edges: () => 0,
   ux_tv_focus_drawn: () => 0,
