@@ -4791,8 +4791,17 @@ class Arm64
                 // `.globl` too, which is what puts it in a dylib's exports.
                 if (sym.attr(String.withCString("exported")))
                     _out.appendFormat("    .globl _%s\n", sym.name().cString());
-                _out.appendFormat("    .comm _%s, %lu, %lu\n", sym.name().cString(),
-                                  size, p2);
+                // Over 4 GB the 32-bit width wrapped: the layout's whole size,
+                // on the 8-byte alignment the cap gives any large array (#646).
+                u64 csize = (u64)size;
+                u32 cp2 = p2;
+                IRLayout* cl = layoutOf(sym.globalTy());
+                if (cl != (IRLayout*)0 && cl.size64() > (u64)$FFFFFFFF) {
+                    csize = cl.size64();
+                    cp2 = (u32)3;
+                }
+                _out.appendFormat("    .comm _%s, %llu, %lu\n", sym.name().cString(),
+                                  csize, cp2);
             }
         }
     }
@@ -9293,7 +9302,10 @@ class Arm64
             // (a body-less prototype resolved at link), has no address fixed
             // at static-link time, so it is taken through the GOT — a direct
             // adrp/add fails with "target does not have address".
-            if (symbolIsExternal(op.name())) {
+            // A data global over 4 GB (#646) too: the ELF link lays these after
+            // all other data, past where adrp reaches from the code. The lowering
+            // lets one through only where the target does this.
+            if (symbolIsExternal(op.name()) || symbolIsLarge(op.name())) {
                 _out.appendFormat("    adrp %s, _%s@GOTPAGE\n", dest.cString(), op.name().cString());
                 _out.appendFormat("    ldr %s, [%s, _%s@GOTPAGEOFF]\n",
                                   dest.cString(), dest.cString(), op.name().cString());
@@ -9311,6 +9323,15 @@ class Arm64
             return;
         }
         unsupported(String.withCString("AddrOf:operand"));
+    }
+
+    bool symbolIsLarge(String* name)
+    {
+        IRSymbol* s = symbolNamed(name);
+        if (s == (IRSymbol*)0 || s.kind() != (u8)SYM_DATAGLOBAL)
+            return false;
+        IRLayout* l = layoutOf(s.globalTy());
+        return l != (IRLayout*)0 && l.size64() > (u64)$FFFFFFFF;
     }
 
     bool symbolIsExternal(String* name)

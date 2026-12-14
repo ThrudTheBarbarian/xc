@@ -312,6 +312,7 @@ class Arm64Asm
     Array*  _dataSyms;      // String@, names that live in __data
     Array*  _globals;       // `.globl` names, in order
     Map*    _commonSyms;    // `.comm` COMMON: name -> [size, log2align] (bug 169)
+    Array*  _largeCommons;  // commons over 4 GB an ELF image keeps out of its data: [name, size u64, align] (#646)
     SectionBytes* _textBytes; // the __text image
     // Bug 066: the __DATA,__mod_init_func pointer array — the load-time
     // constructors — kept SEPARATE from _dataBytes, with its fixups' offsets
@@ -334,6 +335,7 @@ class Arm64Asm
         _fixups = new Array(); _symbols = new Map();
         _dataBytes = new SectionBytes(); _dataAlign = (u32)1; _dataSyms = new Array(); _globals = new Array(); _textBytes = new SectionBytes();
         _commonSyms = new Map();
+        _largeCommons = new Array();
         _modInitBytes = new SectionBytes(); _modInitFixups = new Array();
         _failed = false;
     }
@@ -375,6 +377,7 @@ class Arm64Asm
     Array*  dataSyms(void)   { return _dataSyms; }
     Array*  globals(void)    { return _globals; }     // names under .globl — the object's exports
     Map*    commonSyms(void) { return _commonSyms; }  // `.comm` commons: name -> [size, log2align]
+    Array*  largeCommons(void) { return _largeCommons; }
     bool    failed(void)     { return _failed; }
     String* why(void)        { return _why; }
 
@@ -392,11 +395,15 @@ class Arm64Asm
         // data stays within 3.75 GB, the rest left for the code. Counted in 64
         // bits before any is laid out: past 4 GB the offsets wrapped and the
         // link went through, to an image that crashed (#1519).
+        // A common over 4 GB is not counted: it goes after all other data,
+        // reached through its GOT slot (#646).
         u64 total = (u64)_dataBytes.length();
         for (u32 k = (u32)0; k < names.count(); k = k + (u32)1) {
             Array* info = (Array*)_commonSyms.get((Hashable*)names.get(k));
+            u64 csz = ((Number*)info.get((u32)0)).asU64();
+            if (csz > (u64)$FFFFFFFF) continue;
             u64 al = (u64)1 << (u64)((Number*)info.get((u32)1)).asU32();
-            total = ((total + al - (u64)1) & ~(al - (u64)1)) + (u64)((Number*)info.get((u32)0)).asU32();
+            total = ((total + al - (u64)1) & ~(al - (u64)1)) + csz;
         }
         if (total > (u64)$F0000000) {
             fail(String.withFormat("the program's global data is %llu bytes; arm64 code reaches its data within 4 GB, so it must stay under 3.75 GB: allocate the largest arrays with new T[n]", total));
@@ -405,9 +412,20 @@ class Arm64Asm
         for (u32 k = (u32)0; k < names.count(); k = k + (u32)1) {
             String* nm = (String*)names.get(k);
             Array* info = (Array*)_commonSyms.get((Hashable*)nm);
-            u32 sz = ((Number*)info.get((u32)0)).asU32();
+            u64 sz64 = ((Number*)info.get((u32)0)).asU64();
             u32 alg = ((Number*)info.get((u32)1)).asU32();
             u32 al = (u32)1 << alg;
+            // Over 4 GB: not data bytes; the ELF writer lays it after all other
+            // data, reached through its GOT slot (#646).
+            if (sz64 > (u64)$FFFFFFFF) {
+                Array* big = new Array();
+                big.add((Object*)nm);
+                big.add((Object*)Number.with(sz64));
+                big.add((Object*)Number.withU32(al));
+                _largeCommons.add((Object*)big);
+                continue;
+            }
+            u32 sz = (u32)sz64;
             noteDataAlign(al);
             _dataBytes.padTo(al);
             _symbols.set((Hashable*)nm, (Object*)Number.withU32(_dataBytes.length()));
@@ -3782,7 +3800,8 @@ class Arm64Asm
                         // `.zerofill` stay a private LOCAL zero-init in __data.
                         if (l.hasPrefix(String.withCString(".comm"))) {
                             Array* info = new Array();
-                            info.add((Object*)Number.withU32(sz.lo()));
+                            // The whole size: one over 4 GB stays out of the data (#646).
+                            info.add((Object*)Number.with(((u64)sz.hi() << (u64)32) | (u64)sz.lo()));
                             info.add((Object*)Number.withU32(alg));
                             _commonSyms.set((Hashable*)nm, (Object*)info);
                         } else {

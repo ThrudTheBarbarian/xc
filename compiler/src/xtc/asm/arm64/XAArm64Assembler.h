@@ -72,6 +72,8 @@ typedef NS_ENUM(int, XAArm64FixupKind) {
 - (void)demoteCommonsToLocalData;
 // Set when the commons would put the data past what adrp reaches (#1519).
 @property(nonatomic, readonly, copy, nullable) NSString *demoteError;
+// The commons over 4 GB demoteCommonsToLocalData left out of the data: @[name, size, align] (#646).
+- (NSArray<NSArray *> *)largeCommons;
 // Bug 642: the COMMON symbols as a sorted list of @{name, size, align (log2)},
 // cleared from the assembler; the Mach-O link gives them __bss storage.
 - (NSArray<NSDictionary *> *)takeCommons;

@@ -60,6 +60,8 @@ class ElfArm64
     String* _runpath;  // a DT_RUNPATH, or 0 for none (the reference's setRunpath:)
     Map* _known;       // the symbols an executable may import, or 0: none checked (setKnownImports:)
     u32 _dataAlign;    // the data's largest alignment, at least 16 (setDataAlign)
+    Array* _largeTail;  // commons over 4 GB laid after all other data: [name, size u64, align] (#646)
+    NameIndex* _largeAt; // their names -> index in _largeTail, or 0
 
     void init(void)
         {
@@ -74,6 +76,23 @@ class ElfArm64
     // The largest alignment the data was laid out to (Arm64Asm.dataAlign, the
     // link's included). An image puts its data, and a constructor array moved
     // to the data's head, on it; an object gives its .data that alignment.
+    // The commons over 4 GB the assembler kept out of the data (#646). Each is
+    // laid after everything else in the RW segment, in memory only, and reached
+    // through a GOT slot of its own that a RELATIVE relocation fills, since
+    // adrp from the code does not reach that far.
+    void setLargeTail(Array* t)
+        {
+        _largeTail = t;
+        }
+    bool isLarge(String* nm)
+        {
+        return _largeAt != (NameIndex*)0 && _largeAt.at(nm) != (u32)$FFFF_FFFF;
+        }
+    void p64w(u64 v)
+        {
+        p32((u32)v);
+        p32((u32)(v >> (u64)32));
+        }
     void setDataAlign(u32 al)
         {
         _dataAlign = al > (u32)16 ? al : (u32)16;
@@ -790,6 +809,12 @@ class ElfArm64
         // global keeps its alignment.
         Array* tlsP = ElfTlsPending.pending();
         ElfTlsPending.setPending((Array*)0);
+        Array* largeNames = new Array();
+        if (_largeTail != (Array*)0)
+            for (u32 i = (u32)0; i < _largeTail.count(); i = i + (u32)1)
+                largeNames.add(((Array*)_largeTail.get(i)).get((u32)0));
+        _largeAt = largeNames.count() > (u32)0 ? NameIndex.of(largeNames) : (NameIndex*)0;
+        u32 nLarge = largeNames.count();
         u32 headAlign = _dataAlign;
         if (tlsP != (Array*)0 && ((Number*)tlsP.get((u32)2)).asU32() > headAlign)
             headAlign = ((Number*)tlsP.get((u32)2)).asU32();
@@ -881,6 +906,9 @@ class ElfArm64
             {
             Arm64Fixup* f = (Arm64Fixup*)fixups.get(i);
             if (symbols.get((Hashable*)f.symbol()) != (Object*)0)
+                continue;
+            // A large common is this image's own, in the tail (#646).
+            if (isLarge(f.symbol()))
                 continue;
             bool isGot = f.kind() == (u32)FIXUP_GOTPAGE21 || f.kind() == (u32)FIXUP_GOTPAGEOFF12;
             if (f.kind() == (u32)FIXUP_POINTER64)
@@ -993,7 +1021,7 @@ class ElfArm64
             if (f.kind() == (u32)FIXUP_POINTER64)
                 absFixups.add((Object*)f);
             }
-        u32 nRela = absFixups.count() + imports.count();
+        u32 nRela = absFixups.count() + imports.count() + nLarge;
 
         Array* vt = ElfArm64.vtblRun(symbols);
         u32 nphdr = (isExec ? (u32)7 : (u32)5) + (vt != (Array*)0 ? (u32)1 : (u32)0) + (tlsP != (Array*)0 ? (u32)1 : (u32)0);
@@ -1012,9 +1040,22 @@ class ElfArm64
         // last and its trailing zeros can be left out of the file.
         u32 rwOff = roundUpTo(textOff + textLen, (u32)AELF_PAGE) + (u32)AELF_PAGE;
         u32 gotOff = rwOff;
-        u32 dynOff = gotOff + imports.count() * (u32)8;
+        u32 dynOff = gotOff + (imports.count() + nLarge) * (u32)8;
         u32 dataAddr = roundUpTo(dynOff + nDyn * (u32)ADYN_SZ, headAlign);
         u32 rwEnd = dataAddr + data.length();
+        // The large commons after everything else, in 64 bits (#646).
+        Array* largeAddr = new Array();
+        u64 rwEnd64 = (u64)rwEnd;
+        for (u32 k = (u32)0; k < nLarge; k = k + (u32)1)
+            {
+            Array* e = (Array*)_largeTail.get(k);
+            u64 al = (u64)((Number*)e.get((u32)2)).asU32();
+            if (al < (u64)16)
+                al = (u64)16;
+            rwEnd64 = (rwEnd64 + al - (u64)1) & ~(al - (u64)1);
+            largeAddr.add((Object*)Number.with(rwEnd64));
+            rwEnd64 = rwEnd64 + ((Number*)e.get((u32)1)).asU64();
+            }
 
         // ET_DYN vaddrs are file-relative: the loader picks the base and adds it.
         u32 textAddr = textOff;
@@ -1050,8 +1091,12 @@ class ElfArm64
             u32 target;
             if (off != (Object*)0)
                 target = (dataSet.has(f.symbol()) ? dataAddr : textAddr) + ((Number*)off).asU32();
+            else if (isGot && isLarge(f.symbol()))
+                target = gotOff + (imports.count() + _largeAt.at(f.symbol())) * (u32)8;
             else if (isGot)
                 target = gotOff + importsAt.at(f.symbol()) * (u32)8;
+            else if (isLarge(f.symbol()))
+                target = (u32)0;   // a data word: its RELATIVE carries the address
             else
                 target = thunkAddr + importsAt.at(f.symbol()) * (u32)ATHUNK_SZ;
             target = target + (u32)f.addend();
@@ -1178,7 +1223,7 @@ class ElfArm64
         p64(rwOff);
         p64(rwOff);
         p64(rwFileEnd - rwOff);
-        p64(rwEnd - rwOff);
+        p64w(rwEnd64 - (u64)rwOff);
         p64((u32)AELF_PAGE);
         phdr((u32)2, (u32)6, dynOff, nDyn * (u32)ADYN_SZ, (u32)8); // PT_DYNAMIC
         // Present with no PF_X: without it the loader assumes an executable
@@ -1242,6 +1287,13 @@ class ElfArm64
             {
             Arm64Fixup* f = (Arm64Fixup*)absFixups.get(i);
             Object* off = symbols.get((Hashable*)f.symbol());
+            if (off == (Object*)0 && isLarge(f.symbol()))
+                {
+                p64(dataAddr + f.offset());
+                p64((u32)1027);
+                p64w(((Number*)largeAddr.get(_largeAt.at(f.symbol()))).asU64() + (u64)(i64)f.addend());
+                continue;
+                }
             if (off == (Object*)0)
                 {
                 u32 wi = importsAt.at(f.symbol());
@@ -1269,12 +1321,21 @@ class ElfArm64
             p32(symIdx); // r_info: type | sym<<32
             p64((u32)0);
             }
+        // R_AARCH64_RELATIVE: a large common's GOT slot (#646).
+        for (u32 k = (u32)0; k < nLarge; k = k + (u32)1)
+            {
+            p64(gotOff + (imports.count() + k) * (u32)8);
+            p64((u32)1027);
+            p64w(((Number*)largeAddr.get(k)).asU64());
+            }
 
         padTo(textOff);
         text.appendRangeTo(_out, (u32)0, text.length());
         padTo(gotOff);
         for (u32 i = (u32)0; i < imports.count(); i = i + (u32)1)
             p64((u32)0); // loader fills
+        for (u32 k = (u32)0; k < nLarge; k = k + (u32)1)
+            p64w(((Number*)largeAddr.get(k)).asU64()); // the RELATIVE adds the base
 
         padTo(dynOff);
         for (u32 i = (u32)0; i < neededOff.count(); i = i + (u32)1)

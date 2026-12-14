@@ -49,6 +49,8 @@ NS_ASSUME_NONNULL_BEGIN
 // dataAlignment): the data's address and the head padding of a moved
 // constructor array keep it. At least 16.
 + (void)setDataAlignment:(NSUInteger)align;
+/// Commons over 4 GB, laid after all other data and reached through GOT slots (#646).
++ (void)setLargeTail:(nullable NSArray<NSArray*>*)tail;
 // The symbols an executable may import (arm64 Linux: glibc's, from
 // glibc-imports.map, and those of the libraries it links); any other import is
 // an error naming it. Nil, the default, checks nothing (android).

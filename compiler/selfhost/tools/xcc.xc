@@ -1915,6 +1915,7 @@ void emitApkPackage(DriverOptions* d, String* prog)
     u32 apkMi = Arm64Asm.appendModInit(a, apkData, apkFix);
     ElfArm64* w = new ElfArm64();
     w.setDataAlign(a.dataAlign());
+    w.setLargeTail(a.largeCommons());   // commons over 4 GB, after all other data (#646)
     w.image(a.textBytes(), apkData, a.symbols(), a.dataSyms(),
             exports, apkFix, soname, needed, (String*)0, apkMi);
     if (w.failed()) {
@@ -5425,6 +5426,7 @@ void linkObjectsArm64Elf(DriverOptions* d)
     }
     ElfArm64* w = new ElfArm64();
     w.setDataAlign(as.dataAlign());
+    w.setLargeTail(as.largeCommons());   // commons over 4 GB, after all other data (#646)
     w.setInterp(lrow.interp());
     w.setRunpath(arm64ElfRunpath(d, lrow));
     if (lrow.os().equals(String.withCString("linux")))
@@ -8098,6 +8100,7 @@ void emitModule(DriverOptions* d, IRModule* mod)
         u32 aMi = Arm64Asm.appendModInit(as, aData, aFix);
         ElfArm64* w = new ElfArm64();
         w.setDataAlign(as.dataAlign());
+        w.setLargeTail(as.largeCommons());   // commons over 4 GB, after all other data (#646)
         w.setInterp(lrow.interp());
         w.setRunpath(arm64ElfRunpath(d, lrow));
         if (!d.emitLib() && lrow.os().equals(String.withCString("linux")))

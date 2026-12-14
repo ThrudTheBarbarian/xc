@@ -52,6 +52,8 @@ static char sInterpBuf[256];
 static NSString* sRunpath = nil;
 static NSSet<NSString*>* sKnownImports = nil;
 static NSUInteger sDataAlign = 16;
+// Commons over 4 GB laid after all other data: @[name, size, align] (#646).
+static NSArray<NSArray*>* sLargeTail = nil;
 
 static void put8v(NSMutableData* d, uint8_t v)
     {
@@ -228,6 +230,14 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
     sKnownImports = [names copy];
     }
 
++ (void)setLargeTail:(nullable NSArray<NSArray*>*)tail
+    {
+    // As the port's setLargeTail: each is laid after everything else in the RW
+    // segment, in memory only, and reached through a GOT slot of its own that a
+    // RELATIVE relocation fills, since adrp from the code does not reach it.
+    sLargeTail = [tail copy];
+    }
+
 + (void)setDataAlignment:(NSUInteger)align
     {
     // As the port's setDataAlign: at least 16.
@@ -344,6 +354,11 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
     // compiler never emitted, so it is reported rather than mislinked.
     NSMutableArray<NSString*>* imports = [NSMutableArray array];
     NSMutableDictionary<NSString*, NSNumber*>* importIdx = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString*, NSNumber*>* largeIdx = [NSMutableDictionary dictionary];
+    for (NSUInteger k = 0; k < sLargeTail.count; k++)
+        if (!largeIdx[sLargeTail[k][0]])
+            largeIdx[sLargeTail[k][0]] = @(k);
+    NSUInteger nLarge = sLargeTail.count;
     NSMutableSet<NSString*>* dataImports = [NSMutableSet set];
     // A `.quad` naming an import — a vtable word for another library's class
     // or method, when a library subclasses a class it imported — takes an
@@ -354,6 +369,9 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
     for (XAArm64Fixup* f in fixups)
         {
         if (symbols[f.symbol])
+            continue;
+        // A large common is this image's own, in the tail (#646).
+        if (largeIdx[f.symbol])
             continue;
         BOOL isGot = (f.kind == XAArm64FixupGotPage21 || f.kind == XAArm64FixupGotPageOff12);
         if (f.kind == XAArm64FixupPointer64)
@@ -459,7 +477,7 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
     for (XAArm64Fixup* f in fixups)
         if (f.kind == XAArm64FixupPointer64)
             [absFixups addObject:f];
-    NSUInteger nRela = absFixups.count + imports.count;
+    NSUInteger nRela = absFixups.count + imports.count + nLarge;
 
     uint64_t vtLo = 0, vtHi = 0;
     BOOL hasVtbl = vtblRun(symbols, &vtLo, &vtHi);
@@ -479,9 +497,20 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
     // its trailing zeros can be omitted from the file.
     uint64_t rwOff = roundUpTo(textOff + textLen, ELF_PAGE) + ELF_PAGE;
     uint64_t gotOff = rwOff;
-    uint64_t dynOff = gotOff + imports.count * 8;
+    uint64_t dynOff = gotOff + (imports.count + nLarge) * 8;
     uint64_t dataAddr = roundUpTo(dynOff + nDyn * DYN_SZ, headAlign);
     uint64_t rwEnd = dataAddr + data.length;
+    // The large commons after everything else (#646). As the port.
+    NSMutableArray<NSNumber*>* largeAddr = [NSMutableArray array];
+    for (NSArray* e in sLargeTail)
+        {
+        uint64_t al = [e[2] unsignedLongLongValue];
+        if (al < 16)
+            al = 16;
+        rwEnd = (rwEnd + al - 1) & ~(al - 1);
+        [largeAddr addObject:@(rwEnd)];
+        rwEnd += [e[1] unsignedLongLongValue];
+        }
 
     // ET_DYN vaddrs are file-relative; the loader picks the base and adds it.
     uint64_t textAddr = textOff, thunkAddr = textOff + thunkOff;
@@ -520,8 +549,12 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
         uint64_t target;
         if (off)
             target = ([dataSymbols containsObject:f.symbol] ? dataAddr : textAddr) + off.unsignedLongLongValue;
+        else if (isGot && largeIdx[f.symbol])
+            target = gotOff + (imports.count + largeIdx[f.symbol].unsignedIntegerValue) * 8;
         else if (isGot)
             target = gotOff + importIdx[f.symbol].unsignedIntegerValue * 8;
+        else if (largeIdx[f.symbol])
+            target = 0;   // a data word: its RELATIVE carries the address
         else
             target = thunkAddr + importIdx[f.symbol].unsignedIntegerValue * THUNK_SZ;
         target += (uint64_t)f.addend;
@@ -720,6 +753,13 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
     for (XAArm64Fixup* f in absFixups)
         {
         NSNumber* off = symbols[f.symbol];
+        if (!off && largeIdx[f.symbol])
+            {
+            put64v(out, dataAddr + f.offset);
+            put64v(out, R_AARCH64_RELATIVE);
+            put64v(out, largeAddr[largeIdx[f.symbol].unsignedIntegerValue].unsignedLongLongValue + (uint64_t)f.addend);
+            continue;
+            }
         if (!off)
             {
             uint64_t symIdx = importIdx[f.symbol]
@@ -743,6 +783,13 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
         put64v(out, (symIdx << 32) | R_AARCH64_GLOB_DAT);
         put64v(out, 0);
         }
+    // R_AARCH64_RELATIVE: a large common's GOT slot (#646).
+    for (NSUInteger k = 0; k < nLarge; k++)
+        {
+        put64v(out, gotOff + (imports.count + k) * 8);
+        put64v(out, R_AARCH64_RELATIVE);
+        put64v(out, largeAddr[k].unsignedLongLongValue);
+        }
 
     while (out.length < textOff)
         put8v(out, 0);
@@ -751,6 +798,8 @@ static BOOL patchLo12(uint8_t* p, uint64_t off, uint64_t target, uint32_t scale,
         put8v(out, 0);
     for (NSUInteger i = 0; i < imports.count; i++)
         put64v(out, 0); // filled by the loader
+    for (NSUInteger k = 0; k < nLarge; k++)
+        put64v(out, largeAddr[k].unsignedLongLongValue); // the RELATIVE adds the base
 
     while (out.length < dynOff)
         put8v(out, 0);

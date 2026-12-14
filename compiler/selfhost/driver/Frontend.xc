@@ -1570,8 +1570,9 @@ class FeOptions
         lower.setParPTX(allK || (kr != (TargetRow*)0 && kr.hasParKernel("ptx")));
         lower.setParSPIRV(allK || (kr != (TargetRow*)0 && kr.hasParKernel("spirv")));
         lower.setParWGSL(allK || (kr != (TargetRow*)0 && kr.hasParKernel("wgsl")));
-        // x86-64 Linux lays a global over 4 GB after all other data (#646).
-        lower.setLargeData(kr != (TargetRow*)0 && kr.cpu().equals(String.withCString("x86_64")) && kr.os().equals(String.withCString("linux")));
+        // x86-64 and arm64 Linux lay a global over 4 GB after all other data (#646).
+        lower.setLargeData(kr != (TargetRow*)0 && (kr.cpu().equals(String.withCString("x86_64")) || kr.cpu().equals(String.withCString("arm64")))
+                           && kr.os().equals(String.withCString("linux")));
         lower.setVtable(sema.vtable());
         IRModule* mod = lower.run(program, moduleNameOf(o.input()));
         if (mod != (IRModule*)0)

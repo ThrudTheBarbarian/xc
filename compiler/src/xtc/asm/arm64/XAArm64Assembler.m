@@ -221,6 +221,7 @@ static int condCode(NSString *cc) {
     // unit binds to it (bug 169). A `.comm` used to become a private LOCAL def
     // in every unit, which is why shared globals read back zero cross-unit.
     NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *_commonSymbols;
+    NSMutableArray<NSArray *> *_largeCommons;   // over 4 GB, kept out of the data: @[name, size, align] (#646)
 }
 
 - (NSArray<XAArm64Fixup *> *)fixups { return _fixups ?: @[]; }
@@ -237,6 +238,9 @@ static int condCode(NSString *cc) {
 // __data and define it locally, then drop it from the common set. Called by every
 // image path but `--object` (which keeps them as true commons). Sorted order so
 // the reference and the self-hosted assembler lay them out identically.
+- (NSArray<NSArray *> *)largeCommons {
+    return _largeCommons ?: @[];
+}
 - (void)demoteCommonsToLocalData {
     if (!_commonSymbols.count) return;
     NSArray<NSString *> *names = [_commonSymbols.allKeys
@@ -244,9 +248,13 @@ static int condCode(NSString *cc) {
     // arm64 code reaches its data with adrp, a page offset of ±4 GB, so the
     // data stays within 3.75 GB, the rest left for the code. Counted before
     // any is laid out (#1519). As the port's.
+    // A common over 4 GB is not counted: it goes after all other data,
+    // reached through its GOT slot (#646).
     uint64_t total = _data.length;
     for (NSString *nm in names) {
         NSArray<NSNumber *> *info = _commonSymbols[nm];
+        if (info[0].unsignedLongLongValue > 0xFFFFFFFFull)
+            continue;
         uint64_t al = 1ull << info[1].unsignedLongLongValue;
         total = ((total + al - 1) & ~(al - 1)) + info[0].unsignedLongLongValue;
     }
@@ -259,6 +267,13 @@ static int condCode(NSString *cc) {
         NSArray<NSNumber *> *info = _commonSymbols[nm];
         uint64_t sz = info[0].unsignedLongLongValue, alg = info[1].unsignedLongLongValue;
         uint64_t al = 1ull << alg;
+        // Over 4 GB: not data bytes; the ELF writer lays it after all other
+        // data, reached through its GOT slot (#646). As the port's.
+        if (sz > 0xFFFFFFFFull) {
+            if (!_largeCommons) _largeCommons = [NSMutableArray array];
+            [_largeCommons addObject:@[nm, @(sz), @(al)]];
+            continue;
+        }
         if (al > _dataAlignment) _dataAlignment = (NSUInteger)al;
         while (_data.length % al) { uint8_t z = 0; [_data appendBytes:&z length:1]; }
         _symbols[nm] = @(_data.length); [_dataSymbolNames addObject:nm];

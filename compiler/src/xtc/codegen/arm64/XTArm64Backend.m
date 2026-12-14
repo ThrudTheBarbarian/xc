@@ -7763,6 +7763,13 @@ static void xtMagicS(int64_t dIn, int W, int64_t *Mout, int *sout) {
                         if ([fn.name isEqualToString:sym.name]) { defined = YES; break; }
                     external = !defined;
                 }
+                // A data global over 4 GB (#646): the ELF link lays these after
+                // all other data, past where adrp reaches from the code, so its
+                // address comes from its GOT slot. The lowering lets one through
+                // only where the target does this. As the port's symbolIsLarge.
+                if (!external && sym.kind == XTIRSymbolKindDataGlobal && sym.globalType.kind == XTIRTypeKindAgg
+                    && sym.globalType.layout.size64 > 0xFFFFFFFFull)
+                    external = YES;
                 if (external) {
                     // Defined in ANOTHER module (dylib import — e.g. an imported class's
                     // vtable) or an external function: its address isn't fixed at
@@ -11684,7 +11691,15 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
             // `.globl` too, which is what puts it in a dylib's exports.
             if ([sym.attributes[@"exported"] boolValue])
                 [out appendFormat:@"    .globl _%@\n", sym.name];
-            [out appendFormat:@"    .comm _%@, %u, %u\n", sym.name, (unsigned)size, p2];
+            // Over 4 GB the 32-bit width wrapped: the layout's whole size, on
+            // the 8-byte alignment the cap gives any large array (#646). As the port.
+            unsigned long long csize = size;
+            unsigned cp2 = p2;
+            if (sym.globalType.kind == XTIRTypeKindAgg && sym.globalType.layout.size64 > 0xFFFFFFFFull) {
+                csize = sym.globalType.layout.size64;
+                cp2 = 3;
+            }
+            [out appendFormat:@"    .comm _%@, %llu, %u\n", sym.name, csize, cp2];
         }
     }
     // String literals: NUL-terminated bytes in __data. AddrOf of the

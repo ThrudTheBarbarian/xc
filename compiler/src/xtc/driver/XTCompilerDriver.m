@@ -2556,8 +2556,9 @@ static NSString* XTStructDeclaration(NSString* name, XTStructType* st,
     [XTIRParCheck setEmitsWGSL:(allK || [kinds containsObject:@"wgsl"])];
     [XTIRParCheck setBoundsCheck:_options.boundsCheck];
     [XTIRLowering setDebugInfo:_options.debugInfo];
-    // x86-64 Linux lays a global over 4 GB after all other data (#646). As the port.
-    [XTIRLowering setLargeData:([_options.effectiveTarget.cpu isEqualToString:@"x86_64"]
+    // x86-64 and arm64 Linux lay a global over 4 GB after all other data (#646). As the port.
+    [XTIRLowering setLargeData:(([_options.effectiveTarget.cpu isEqualToString:@"x86_64"]
+                                 || [_options.effectiveTarget.cpu isEqualToString:@"arm64"])
                                 && [_options.effectiveTarget.os isEqualToString:@"linux"])];
     [XTIRDbgLoc resetFiles];
     // -g: the program's own source is file 1, which names the compile unit
