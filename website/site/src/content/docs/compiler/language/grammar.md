@@ -282,7 +282,7 @@ statement       ::= if-stmt
 
 if-stmt         ::= 'if' '(' expr ')' block ('else' (if-stmt | block))?
 
-while-stmt      ::= 'while' '(' expr ')' block
+while-stmt      ::= 'while' '(' expr ')' loop-annotation? block
 
 return-stmt     ::= 'return' expr-list?
 
@@ -353,7 +353,8 @@ loop-annot      ::= 'unroll' | 'serial' | 'goal' '(' ('speed' | 'accuracy') ')'
 ```
 
 `..` is exclusive and `...` is inclusive. A `step` must be an integer literal or
-its negation, not an expression. Slices are valid only as the iterable of a
+its negation, not an expression. A `while` loop takes the same
+`loop-annotation` except `unroll`, which needs a `for` loop's index range. Slices are valid only as the iterable of a
 for-in loop; there are no first-class slice values.
 
 ## Expressions

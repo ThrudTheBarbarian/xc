@@ -273,6 +273,17 @@ while (running) {
 
 The body runs while the condition evaluates to non-zero.
 
+A `while` loop takes the loop annotations that need no index: `: serial`
+keeps `--par-style=auto` from making it a `par` block, and `:goal(speed)` or
+`:goal(accuracy)` sets the goal for its body, as on a `for` loop. `: unroll`
+is refused, since a `while` loop has no index range to unroll.
+
+```c
+while (j < 16) : serial {
+    j = j + 1;
+}
+```
+
 ## Loop control: break and continue
 
 `break` exits the enclosing loop. `continue` skips the rest of the current iteration and jumps to the loop's increment / re-test.

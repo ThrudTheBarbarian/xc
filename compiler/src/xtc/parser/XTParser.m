@@ -3872,11 +3872,24 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     [self expect:XTTokenLParen];
     XTASTNode* cond = [self parseExpression];
     [self expect:XTTokenRParen];
+    // The annotations a loop with no index can take, as on `for` (#1524):
+    // `: serial` keeps --par-style=auto off it, `:goal(...)` is the body's
+    // goal. `: unroll` needs a counted index range, which a while loop has
+    // not. As the port.
+    XTSourceLocation* aloc = [self currentLocation];
+    NSUInteger annots = [self parseLoopAnnotations];
+    if (annots & 1)
+        [_diagnostics emitError:@"':unroll' applies to a 'for' loop: a 'while' loop has no index range to unroll" at:aloc];
+    NSUInteger goal = [self loopGoal:annots];
+    NSUInteger savedGoal = self.goalNow;
+    self.goalNow = goal;
     XTASTNode* body = [self checkBlockOpen] ? [self parseBlock] : [self parseStatement];
+    self.goalNow = savedGoal;
     XTWhileNode* w = [[XTWhileNode alloc] initWithCondition:cond body:body location:loc];
-    // The goal of the loop or block around it, else the file's or the build's:
-    // a while loop has no annotation of its own. As the port.
-    w.goal = [self loopGoal:0];
+    // Its own goal, else the goal of the loop or block around it, else the
+    // file's or the build's.
+    w.goal = goal;
+    w.srcFacts |= [self parAutoLoopFacts:annots];
     return w;
     }
 
@@ -5638,6 +5651,17 @@ static XTForCStyleNode* _Nullable parAutoAscending(XTASTNode* node, XTVariableDe
         if (t == XTTokenIdentifier && [[self parTokValue:pe] isEqualToString:v])
             return NO;
         pe++;
+        }
+    // An annotated while (#1524) stays a loop: `: serial` asks for that, and
+    // the lifted form has no place for the others.
+    if (pe < n && pe > at + 4 && [self parTokType:pe + 1] == XTTokenColon)
+        {
+        BOOL serial = NO;
+        for (NSUInteger i = pe + 2; i < n && [self parTokType:i] != XTTokenLBrace && [self parTokType:i] != XTTokenSemicolon; i++)
+            if ([self parTokType:i] == XTTokenIdentifier && [[self parTokValue:i] isEqualToString:@"serial"])
+                serial = YES;
+        self.parAutoWhy = serial ? @"serial" : @"annotated";
+        return NO;
         }
     if (pe >= n || pe == at + 4 || [self parTokType:pe + 1] != XTTokenLBrace)
         return NO;

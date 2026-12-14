@@ -1134,6 +1134,13 @@ for (u32 i in 0..N) : serial            // left as it is
     order[i] = order[i - 1] + 1;
 ```
 
+A `while` loop that counts, `while (v < B) { …; v++; }` with `v` an integer
+local written only by that last statement and `B` made of names and
+numbers, is wrapped as the `for` loop it amounts to, and `v` holds its final
+value after it. A `while` loop with an annotation is left as it is:
+`while (v < B) : serial { … }` asks for that, and a `while` loop's
+`:goal(...)` sets the goal of its body without making it a block.
+
 **Nests and block literals.** A loop whose body is nothing but a second
 ascending loop, with bounds that do not depend on the outer index, becomes
 one block over the whole `W × H` grid (the `:grid` form), so a small outer

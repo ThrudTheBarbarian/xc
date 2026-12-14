@@ -7777,6 +7777,17 @@ class Parser
             if (t == (u16)tokIdentifier && parTokValue(pe).equals(v)) return false;
             pe = pe + (u32)1;
         }
+        // An annotated while (#1524) stays a loop: `: serial` asks for that,
+        // and the lifted form has no place for the others.
+        if (pe < n && pe > at + (u32)4 && parTokType(pe + (u32)1) == (u16)tokColon)
+        {
+            bool serial = false;
+            for (u32 i = pe + (u32)2; i < n && parTokType(i) != (u16)tokLBrace && parTokType(i) != (u16)tokSemicolon; i = i + (u32)1)
+                if (parTokType(i) == (u16)tokIdentifier && parTokValue(i).equals(String.withCString("serial")))
+                    serial = true;
+            _parAutoWhy = String.withCString(serial ? "serial" : "annotated");
+            return false;
+        }
         if (pe >= n || pe == at + (u32)4 || parTokType(pe + (u32)1) != (u16)tokLBrace) return false;
         u32 be = (u32)0;
         u32 depth = (u32)0;
@@ -16196,13 +16207,25 @@ class Parser
     {
         advance();
         Node* n = mk((u16)nkWhile);
-        // The goal of the loop or block around it, else the file's or the
-        // build's: a while loop has no annotation of its own.
-        goalFlags(n, loopGoal((u32)0));
         expect((u16)tokLParen);
         n.add(parseExpression());
         expect((u16)tokRParen);
+        // The annotations a loop with no index can take, as on `for` (#1524):
+        // `: serial` keeps --par-style=auto off it, `:goal(...)` is the
+        // body's goal. `: unroll` needs a counted index range, which a while
+        // loop has not. As the reference.
+        Token* atok = cur();
+        u32 annots = parseLoopAnnotations();
+        if ((annots & (u32)1) != (u32)0)
+            _errorAt(String.withCString("':unroll' applies to a 'for' loop: a 'while' loop has no index range to unroll"), parTokNode(atok));
+        // Its own goal, else the goal of the loop or block around it, else
+        // the file's or the build's.
+        u32 goal = loopGoal(annots);
+        loopAnnotationFlags(n, annots & ~(u32)1, goal);
+        u32 savedGoal = _goalNow;
+        _goalNow = goal;
         n.add(parseBlockOrStatement());
+        _goalNow = savedGoal;
         return n;
     }
 
