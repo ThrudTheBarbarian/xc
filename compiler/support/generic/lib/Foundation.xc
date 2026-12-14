@@ -38,6 +38,7 @@
 // callers don't have to track the per-class header roster as it
 // grows.
 
+#import "CMem.xc"
 #import "Object.xc"
 #import "Comparable.xc"
 #import "Enumerable.xc"
