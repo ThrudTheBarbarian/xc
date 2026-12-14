@@ -48,7 +48,12 @@ else
 fi
 if command -v wine > /dev/null 2>&1; then
     if ! "$XC" -q -O2 -A win64 -o "$W/w.exe" "$W/main.xc" "$W/fill.c" > "$W/err" 2>&1; then
-        echo "FAIL win64 build: $(grep -m1 -i error "$W/err")"; fail=1
+        # A host without win64's C headers cannot build the C file for it.
+        if grep -q "needs that target's C headers" "$W/err"; then
+            echo "mixed-c-runtime: no win64 C headers on this host, win64 skipped"
+        else
+            echo "FAIL win64 build: $(grep -m1 -i error "$W/err")"; fail=1
+        fi
     else
         out=$(WINEPREFIX="${WINEPREFIX:-$HOME/.wine-gates}" WINEDLLOVERRIDES="winedbg.exe=d" timeout 120 wine "$W/w.exe" 2>/dev/null | tr -d '\r')
         [ "$out" = "$want" ] || { echo "FAIL win64: printed '$out'"; fail=1; }
