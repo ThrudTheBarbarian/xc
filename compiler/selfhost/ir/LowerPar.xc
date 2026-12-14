@@ -1804,6 +1804,53 @@ class ParMMScan
         return self.parFreshHas(x, "|", y);
         }
 
+    // The buffer an element access's base names for the dependence check
+    // (#1510): what parBufferOf names, and also a pointer loaded from a data
+    // global (`u8* gDeg`), or from a field of an object whose pointer this
+    // names in turn, through pointer casts. Reads and writes through such a
+    // pointer are then checked like a global array's. Footprints and
+    // placement keep parBufferOf. As the reference.
+    final String* parDepBufferOf(IROperand* base, IRValue* selfVal, Array* ivars, Map* def, u32 depth)
+        {
+        String* buf = parBufferOf(base, selfVal, ivars, def);
+        if (buf != (String*)0 || depth > (u32)4 || base.kind() != (u8)OPK_USE || base.val() == (IRValue*)0)
+            return buf;
+        IRInsn* d = (IRInsn*)def.get((Hashable*)String.withU32(base.val().seq()));
+        while (d != (IRInsn*)0 && d.isOp(opBitcast) && d.ops().count() == (u32)1
+               && ((IROperand*)d.ops().get((u32)0)).kind() == (u8)OPK_USE)
+            d = (IRInsn*)def.get((Hashable*)String.withU32(((IROperand*)d.ops().get((u32)0)).val().seq()));
+        if (d == (IRInsn*)0 || !d.isOp(opLoad) || d.ops().count() == (u32)0)
+            return (String*)0;
+        IROperand* l0 = (IROperand*)d.ops().get((u32)0);
+        if (l0.kind() != (u8)OPK_USE || l0.val() == (IRValue*)0)
+            return (String*)0;
+        IRInsn* a = (IRInsn*)def.get((Hashable*)String.withU32(l0.val().seq()));
+        if (a == (IRInsn*)0 || a.ops().count() == (u32)0)
+            return (String*)0;
+        IROperand* a0 = (IROperand*)a.ops().get((u32)0);
+        if (a.isOp(opAddrOf) && a0.kind() == (u8)OPK_SYM)
+            {
+            IRSymbol* s = (IRSymbol*)_parSyms.get((Hashable*)a0.name());
+            if (s != (IRSymbol*)0 && s.kind() == (u8)SYM_DATAGLOBAL)
+                return a0.name();
+            return (String*)0;
+            }
+        if (!a.isOp(opFieldAddr) || a.ops().count() < (u32)2)
+            return (String*)0;
+        IROperand* a1 = (IROperand*)a.ops().get((u32)1);
+        if (a1.kind() != (u8)OPK_IMMI)
+            return (String*)0;
+        String* obj = parDepBufferOf(a0, selfVal, ivars, def, depth + (u32)1);
+        if (obj == (String*)0)
+            return (String*)0;
+        // Named for the message as the field's place: field 1 is the first
+        // field the class declares (field 0 is the object's header).
+        String* key = String.withString(obj);
+        key.appendCString("'s field ");
+        key.append(String.withI64(a1.imm()));
+        return key;
+        }
+
     final String* parBufferOf(IROperand* base, IRValue* selfVal, Array* ivars, Map* def)
         {
         if (base.kind() != (u8)OPK_USE)
@@ -4418,7 +4465,7 @@ class ParMMScan
                 IRInsn* ea = (IRInsn*)def.get((Hashable*)String.withU32(a0.val().seq()));
                 if (ea == (IRInsn*)0 || !ea.isOp(opElementAddr) || ea.ops().count() < 2)
                     continue;
-                String* buf = parBufferOf((IROperand*)ea.ops().get((u32)0), selfVal, ivars, def);
+                String* buf = parDepBufferOf((IROperand*)ea.ops().get((u32)0), selfVal, ivars, def, (u32)0);
                 if (buf == (String*)0 || arrBufs.contains((Hashable*)buf))
                     continue;
                 IRValue* f4i = f4IndexOf(ea.res());

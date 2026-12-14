@@ -4317,6 +4317,38 @@ static NSString* shownIndex(XTParIndex x)
     return (k >= 1 && (NSUInteger)k <= ivars.count) ? ivars[(NSUInteger)k - 1] : nil;
     }
 
+// The buffer an element access's base names for the dependence check
+// (#1510): what bufferOf: names, and also a pointer loaded from a data
+// global (`u8* gDeg`), or from a field of an object whose pointer this
+// names in turn, through pointer casts. Reads and writes through such a
+// pointer are then checked like a global array's; without it a data-index
+// read and write of `gDeg[a]` went unchecked and the loop became a racing
+// par. Footprints and placement keep bufferOf:. Mirrored in the port.
+- (nullable NSString*)depBufferOf:(XTIROperand*)base self:(XTIRValueId)selfId ivars:(NSArray<NSString*>*)ivars
+                             defs:(NSDictionary<NSNumber*, XTIRInsn*>*)def depth:(int)depth
+    {
+    NSString* buf = [self bufferOf:base self:selfId ivars:ivars defs:def];
+    if (buf || depth > 4 || base.kind != XTIROperandKindUse)
+        return buf;
+    XTIRInsn* d = def[@(base.valueId)];
+    while (d.opcode == XTIROpBitcast && d.operands.count == 1 && d.operands[0].kind == XTIROperandKindUse)
+        d = def[@(d.operands[0].valueId)];
+    if (d.opcode != XTIROpLoad || !d.operands.count || d.operands[0].kind != XTIROperandKindUse)
+        return nil;
+    XTIRInsn* a = def[@(d.operands[0].valueId)];
+    if (a.opcode == XTIROpAddrOf && a.operands.count && a.operands[0].kind == XTIROperandKindSym)
+        {
+        XTIRSymbol* s = [self.module symbolForId:a.operands[0].symbolId];
+        return s.kind == XTIRSymbolKindDataGlobal ? s.name : nil;
+        }
+    if (a.opcode != XTIROpFieldAddr || a.operands.count < 2 || a.operands[1].kind != XTIROperandKindImmI)
+        return nil;
+    NSString* obj = [self depBufferOf:a.operands[0] self:selfId ivars:ivars defs:def depth:depth + 1];
+    // Named for the message as the field's place: field 1 is the first
+    // field the class declares (field 0 is the object's header).
+    return obj ? [NSString stringWithFormat:@"%@'s field %lld", obj, (long long)a.operands[1].intValue] : nil;
+    }
+
 // The buffer an address is derived from by element addresses and pointer
 // casts of any type, or nil. As the port's parRootBufferOf.
 - (nullable NSString*)rootBufferOf:(XTIROperand*)base self:(XTIRValueId)selfId ivars:(NSArray<NSString*>*)ivars
@@ -5902,7 +5934,7 @@ static BOOL parIsValue(XTIROperand* op, XTIRValueId v, NSDictionary<NSNumber*, X
             XTIRInsn* ea = def[@(i.operands[0].valueId)];
             if (ea.opcode != XTIROpElementAddr || ea.operands.count < 2)
                 continue;
-            NSString* buf = [self bufferOf:ea.operands[0] self:selfId ivars:ivars defs:def];
+            NSString* buf = [self depBufferOf:ea.operands[0] self:selfId ivars:ivars defs:def depth:0];
             if (!buf || [arrBufs containsObject:buf])
                 continue;
             XTIRValue* f4i = XTIRF4ElementIndex(ea);
