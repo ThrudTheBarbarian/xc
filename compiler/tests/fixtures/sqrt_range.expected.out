@@ -1,0 +1,13 @@
+2 ok
+0.25 ok
+1e300 ok
+1e-300 ok
+max ok
+min normal ok
+subnormal ok
+-4 nan
+0 0
+-0 -0
+inf inf
+nan nan
+1 1.000000

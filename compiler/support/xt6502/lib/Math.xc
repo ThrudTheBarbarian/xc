@@ -340,30 +340,37 @@ class Math
         }
 #endif // ENABLE_DOUBLE — rand(double)
 
-    // ── sqrt via Newton–Raphson in IEEE float (arithmetic on MECH) ────
-    // x <- 0.5(x + val/x). Quadratic convergence; a fixed iteration count
-    // covers the double's range. Replaces the 5-byte softfloat dpSqrt.
+    // ── sqrt (#1539) ───────────────────────────────────────────────────
+    // Within 1 ulp of the true root: a start of 2^(e/2) from the exponent
+    // field, within a factor of 2 of the root, then six Newton steps,
+    // y <- (y + v/y) / 2 (32 for a subnormal, whose start the exponent field
+    // cannot place). Rounding to the nearest double every time would take one
+    // more step from an exact residual, about 3 KB on a 6502, so the last bit
+    // is left as Newton's iteration leaves it (one double in four is the
+    // other neighbour of the root). A negative argument gives NaN; +-0, NaN
+    // and +inf come back as they are.
     static double sqrt(double val)
         {
-        double x;
+        if (!(val > 0.0d))
+            {
+            if (val < 0.0d)
+                return 0.0d / 0.0d;
+            return val;
+            }
+        double v = val;
+        u8* vb = (u8*)&v;
+        // 32 steps for a subnormal; one for +inf, which the first step keeps
+        // (a second would divide inf by inf)
+        u8 steps = vb[7] == 0 && vb[6] < $10 ? 32 : (vb[7] == $7F && vb[6] >= $F0 ? 1 : 6);
+        u16 f = ((((u16)vb[7] << 4) | ((u16)vb[6] >> 4)) + 1023) >> 1;
+        double y = 0.0d;
+        u8* yb = (u8*)&y;
+        yb[7] = (u8)(f >> 4);
+        yb[6] = (u8)(f << 4);
         u8 i;
-        if (val <= 0.0d)
-            {
-            return 0.0d;
-            }
-        x = val;
-        // stable starting point < 1
-        if (x < 1.0d)
-            {
-            x = 1.0d;
-            }
-        i = 0;
-        while (i < 40)
-            {
-            x = 0.5d * (x + val / x);
-            i = i + 1;
-            }
-        return x;
+        for (i = 0; i < steps; i = i + 1)
+            y = 0.5d * (y + v / y);
+        return y;
         }
 
     static float sqrt(float val)

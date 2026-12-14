@@ -129,7 +129,10 @@ Absolute value, overloaded across the signed integer widths and both float types
 static f32 sqrt(f32 v)
 static f64 sqrt(f64 v)
 ```
-Square root.
+Square root. A negative argument gives NaN; `±0`, `+∞` and NaN come back as
+they are. On xt6502 the `f64` result is within 1 ulp of the true root, not
+always the nearest double (correct rounding would cost a 6502 program about
+3 KB more); elsewhere it is correctly rounded.
 
 ```c
 f32 hyp = Math.sqrt(dx * dx + dy * dy);
