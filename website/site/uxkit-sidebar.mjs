@@ -56,6 +56,7 @@ export default {
 				{ label: 'UXSplitView', slug: 'compiler/api/uxkit/uxsplitview' },
 				{ label: 'UXFormatBar', slug: 'compiler/api/uxkit/uxformatbar' },
 				{ label: 'UXFindBar', slug: 'compiler/api/uxkit/uxfindbar' },
+				{ label: 'UXFormatPanels', slug: 'compiler/api/uxkit/uxformatpanels' },
 				{ label: 'UXFindable', slug: 'compiler/api/uxkit/uxfindable' },
 				{ label: 'UXStatusLine', slug: 'compiler/api/uxkit/uxstatusline' },
 				{ label: 'UXStepper', slug: 'compiler/api/uxkit/uxstepper' },

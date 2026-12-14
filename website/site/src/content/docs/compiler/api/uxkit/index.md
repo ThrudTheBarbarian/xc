@@ -42,6 +42,7 @@ a platform. The platforms are grouped by realm:
 - [`UXSplitView`](/compiler/api/uxkit/uxsplitview/)
 - [`UXFormatBar`](/compiler/api/uxkit/uxformatbar/)
 - [`UXFindBar`](/compiler/api/uxkit/uxfindbar/)
+- [`UXFormatPanels`](/compiler/api/uxkit/uxformatpanels/)
 - [`UXFindable`](/compiler/api/uxkit/uxfindable/)
 - [`UXStack`](/compiler/api/uxkit/uxstack/)
 - [`UXStatusLine`](/compiler/api/uxkit/uxstatusline/)
