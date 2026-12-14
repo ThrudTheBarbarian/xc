@@ -161,6 +161,7 @@ class MergedImage
     Array* _weakDef;   // String@ — weak definitions, may be replaced
     Map* _tlsSyms;     // name -> Number(offset in the thread block)
     SectionBytes* _bss; // zero-init (COMMON) storage — NOBITS, a size only
+    Array* _largeTail;  // COMMONs over 2 GB: [name, size u64, align], kept out of _bss (#646)
     Array* _bssSyms;   // String@ — names whose offset is a BSS offset
     Map* _commonSize;  // name -> Number: what a COMMON defined it with (#686)
     Map* _firstOrigin; // name -> [object, origin]: a named object's first definition (#663)
@@ -200,6 +201,7 @@ class MergedImage
         _eh = new SectionBytes();
         _ehFix = new Array();
         _bss = new SectionBytes();
+        _largeTail = new Array();
         _bssSyms = new Array();
         _commonSize = new Map();
         _firstOrigin = new Map();
@@ -281,6 +283,10 @@ class MergedImage
     Array* tlsAbs(void)
         {
         return _tlsAbs;
+        }
+    Array* largeTail(void)
+        {
+        return _largeTail;
         }
     SectionBytes* bss(void)
         {
@@ -2021,6 +2027,21 @@ class MergedImage
                 // One slot per name (im.defines above already dropped dup defs,
                 // first-def-wins; our codegen emits one COMMON def + externs).
                 u32 cal = s.align() < (u32)1 ? (u32)1 : s.align();
+                // Over 2 GB: not bss bytes; the writer lays it in its tail. The
+                // name stays defined through the merge (a placeholder the link
+                // drops before writing) (#646).
+                if (s.size64() > (u64)$7FFFFFFF)
+                    {
+                    Array* big = new Array();
+                    big.add((Object*)nm);
+                    big.add((Object*)Number.with(s.size64()));
+                    big.add((Object*)Number.withU32(cal));
+                    im.largeTail().add((Object*)big);
+                    im.syms().set((Hashable*)nm, (Object*)Number.withU32((u32)0));
+                    if (s.ext())
+                        im.addGlobal(nm);
+                    continue;
+                    }
                 im.bss().padTo(cal);
                 im.syms().set((Hashable*)nm, (Object*)Number.withU32(im.bss().length()));
                 im.bssSyms().add((Object*)nm);
