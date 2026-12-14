@@ -1,0 +1,11 @@
+atan 0.3 ok
+atan -0.9 ok
+atan 1 ok
+atan 7 ok
+atan 1e10 ok
+asin 0.5 ok
+asin -0.999 ok
+acos 0.1 ok
+acos -0.75 ok
+atan2 1 -2 ok
+atan2 -3 -0.5 ok

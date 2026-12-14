@@ -416,6 +416,8 @@ A zero result keeps its sign wherever C's does, so `asin(-0)`, `sinh(-0)` and
   memory. The bound holds next to a multiple of π/2 too, where a result near
   zero keeps its sign and `tan` stays finite. Beyond 1.6e6 the error grows
   with the angle, and past about 3.4e9 the result is NaN.
+- **xt6502 `atan`, `asin`, `acos` and `atan2` of an `f64`**: within **1e-7
+  relative** over their whole domain, by the same design.
 
 `floor`, `ceil`, `round`, `trunc` and `fmod` are exact everywhere. The `f32`
 forms round the `f64` result once where the platform has no `f32` function of

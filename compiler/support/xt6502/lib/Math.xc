@@ -925,25 +925,16 @@ class Math
         return Math.sin(angle) / Math.cos(angle);
         }
 
-    // Full-precision 48-bit atan. Naive Taylor converges only
-    // as 1/(2k+1), so it's unusable over |x| close to 1 without
-    // argument reduction. Two folds tighten the range:
+    // atan of a double, to a stated accuracy rather than the last bit:
+    // within 1e-7 relative (5e-8 measured), like sin, cos and tan here, and
+    // so asin, acos and atan2, which are built on it. Taylor's series
+    // converges only as 1/(2k+1), so two folds first narrow the range:
     //
-    //   1. Reciprocal:  atan(x) = π/2 - atan(1/x)  for x > 1.
-    //                   Puts x ∈ (0, 1].
-    //   2. Shift:       atan(x) = π/4 + atan((x-1)/(x+1))
-    //                   for x > √2 - 1 ≈ 0.4142. Puts |x| ≤ √2 - 1,
-    //                   which is the optimal threshold for a
-    //                   single (x-1)/(x+1) fold — the post-shift
-    //                   max |new_x| = (1-t)/(1+t), equal to t
-    //                   when t = √2 - 1.
+    //   1. Reciprocal:  atan(x) = pi/2 - atan(1/x)  for x > 1.
+    //   2. Shift:       atan(x) = pi/4 + atan((x-1)/(x+1))
+    //                   for x > sqrt(2) - 1, leaving |y| <= sqrt(2) - 1.
     //
-    // Over |y| ≤ √2 - 1, |y²| ≤ 0.1716 and 18 Horner terms push
-    // the first omitted term to y³⁷/37 ≈ 4.5·10⁻¹⁶ — comfortably
-    // under 2⁻⁴⁸ ≈ 3.55·10⁻¹⁵.
-    //
-    // atan is odd, so absorb the input sign up front and apply
-    // it to the final result.
+    // atan is odd, so the sign is taken off first and put back last.
     static double atan(double x)
         {
         if (x == 0.0d)
@@ -971,19 +962,11 @@ class Math
             shifted = true;
             }
 
-        // Horner on y², 18 terms — innermost coefficient first.
+        // Horner on y², 8 terms, innermost coefficient first: over
+        // |y| <= sqrt(2) - 1 the first term left out, y^17/17, is under
+        // 5e-8 of the result.
         double y2 = x * x;
-        double s = -0.02857142857142857142857142857143d;   // -1/35
-        s = 0.03030303030303030303030303030303d + y2 * s;  // +1/33
-        s = -0.03225806451612903225806451612903d + y2 * s; // -1/31
-        s = 0.03448275862068965517241379310345d + y2 * s;  // +1/29
-        s = -0.03703703703703703703703703703704d + y2 * s; // -1/27
-        s = 0.04d + y2 * s;                                // +1/25
-        s = -0.04347826086956521739130434782609d + y2 * s; // -1/23
-        s = 0.04761904761904761904761904761905d + y2 * s;  // +1/21
-        s = -0.05263157894736842105263157894737d + y2 * s; // -1/19
-        s = 0.05882352941176470588235294117647d + y2 * s;  // +1/17
-        s = -0.06666666666666666666666666666667d + y2 * s; // -1/15
+        double s = -0.06666666666666666666666666666667d;   // -1/15
         s = 0.07692307692307692307692307692308d + y2 * s;  // +1/13
         s = -0.09090909090909090909090909090909d + y2 * s; // -1/11
         s = 0.11111111111111111111111111111111d + y2 * s;  // +1/9
