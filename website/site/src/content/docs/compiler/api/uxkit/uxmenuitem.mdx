@@ -166,6 +166,18 @@ these are `"about"`, `"hide"`, `"hideOthers"`, `"showAll"` and `"quit"`. In
 the Window menu, `"minimize"`, `"zoom"` and `"front"`. On macOS the system
 carries these out. Returns the item.
 
+Elsewhere the item is an ordinary one, and its action fires if it has one.
+With no action of its own, UXKit carries out the window roles itself:
+
+- `"minimize"` and `"zoom"` act on the key window, through
+  [`UXWindow.minimize` and `zoom`](/compiler/api/uxkit/uxwindow/#minimize--zoom--restore).
+- `"front"` and `"showAll"` bring every window back from the Dock or taskbar
+  and forward, with the key window last, so it ends in front.
+- `"hide"` minimises every window, the nearest thing to hiding an app outside
+  macOS.
+- `"hideOthers"` hides the other apps, which only macOS can do. Elsewhere it
+  is dimmed.
+
 The Edit roles, `"undo"`, `"redo"`, `"cut"`, `"copy"`, `"paste"`,
 `"selectAll"` and `"delete"`, go to whatever has the keyboard on every
 backend. A native text field or text view carries them out itself. A drawn

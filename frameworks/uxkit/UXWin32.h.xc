@@ -64,6 +64,8 @@ pointer CreateWindowExA(u32 ex, pointer cls, pointer name, u32 style,
                         i32 x, i32 y, i32 w, i32 h, pointer par, pointer menu, pointer inst, pointer p);
 pointer DefWindowProcA(pointer hwnd, u32 msg, pointer wp, pointer lp);
 i32 ShowWindow(pointer hwnd, i32 cmd);
+i32 IsIconic(pointer hwnd); // minimised
+i32 IsZoomed(pointer hwnd); // maximised
 i32 PostMessageA(pointer hwnd, u32 msg, pointer wp, pointer lp);
 pointer GetDlgItem(pointer hwnd, i32 id); // a child by its control id (W32_CTRL_ID_BASE + node index)
 pointer GetParent(pointer hwnd);          // a child's owning window (the scroll container's canvas)
@@ -1057,6 +1059,9 @@ struct MINMAXINFO
 #define WS_EX_TOOLWINDOW $00000080
 #define WS_EX_NOACTIVATE $08000000
 #define SW_HIDE 0
+#define SW_MAXIMIZE 3
+#define SW_MINIMIZE 6
+#define SW_RESTORE 9
 #define SW_SHOWNOACTIVATE 4
 #define LWA_COLORKEY $00000001
 #define TPM_RETURNCMD $0100

@@ -59,7 +59,7 @@ closes as a backstop. From a control's action, prefer
 
 **Opening** · [open](#open) · [openWithTree](#openwithtree) · [openSheet](#opensheet) · [setOnSheetClose](#setonsheetclose--issheet) · [isSheet](#setonsheetclose--issheet) · [close](#close) · [isOpen](#isopen)
 **Hiding** · [setHidesOnClose](#sethidesonclose) · [onShouldClose](#onshouldclose) · [hide](#hide--show--isvisible) · [show](#hide--show--isvisible) · [isVisible](#hide--show--isvisible)
-**Chrome** · [setTitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setSubtitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setModified](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setInfo](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setIcon](#settitle--setsubtitle--setmodified--setinfo--seticon) · [orderFront](#orderfront) · [setMinimumSize](#setminimumsize) · [toolbarInChrome](#toolbarinchrome) · [showLine](#showline--hideline) · [hideLine](#showline--hideline)
+**Chrome** · [setTitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setSubtitle](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setModified](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setInfo](#settitle--setsubtitle--setmodified--setinfo--seticon) · [setIcon](#settitle--setsubtitle--setmodified--setinfo--seticon) · [orderFront](#orderfront) · [minimize](#minimize--zoom--restore) · [zoom](#minimize--zoom--restore) · [restore](#minimize--zoom--restore) · [isMinimized](#isminimized--iszoomed) · [isZoomed](#isminimized--iszoomed) · [setMinimumSize](#setminimumsize) · [toolbarInChrome](#toolbarinchrome) · [showLine](#showline--hideline) · [hideLine](#showline--hideline)
 **Scrolling** · [setContentSize](#setcontentsize) · [scrollTo](#scrollto--scrollx--scrolly) · [scrollX](#scrollto--scrollx--scrolly) · [scrollY](#scrollto--scrollx--scrolly)
 **Painting** · [display](#display) · [displayAll](#displayall) · [snapshot](#snapshot)
 **Drops** · [dragOver](#dragover--dragleft--dragdrop) · [dragLeft](#dragover--dragleft--dragdrop) · [dragDrop](#dragover--dragleft--dragdrop) · [dropTargetAt](#droptargetat)
@@ -248,6 +248,39 @@ void orderFront(void)
 
 Raises and focuses the window, for example on a Windows-menu pick or when
 re-selecting an open document.
+
+### minimize / zoom / restore
+
+```c
+void minimize(void)
+void zoom(void)
+void restore(void)
+```
+
+`minimize` puts the window in the Dock or taskbar: miniaturised on macOS,
+minimised on Windows and Linux. `zoom` is the window's zoom box: it maximises
+the window, or puts a zoomed one back to its size. `restore` brings it back
+to its ordinary size from either.
+
+On the web, iOS and Android, where a window is the app's page or screen, they
+change nothing on the screen and only record the state, which
+[`isMinimized`](#isminimized--iszoomed) and
+[`isZoomed`](#isminimized--iszoomed) report. On Linux the window manager
+carries out a minimise, and GTK can't read it back, so `isMinimized` reports
+what was last asked for.
+
+The Window menu's `"minimize"` and `"zoom"` roles, on an item with no action
+of its own, call these on the key window (see
+[`UXMenuItem.setRole`](/compiler/api/uxkit/uxmenuitem/#setrole)).
+
+### isMinimized / isZoomed
+
+```c
+bool isMinimized(void)
+bool isZoomed(void)
+```
+
+Whether the window is minimised, or zoomed (maximised).
 
 ### setMinimumSize
 

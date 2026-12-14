@@ -2346,7 +2346,8 @@ int ux_ak_window_create(int x, int y, int w, int h)
         return 0;
     NSWindow* win = [[NSWindow alloc]
         initWithContentRect:NSMakeRect(x, y, w, h)
-                  styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable)
+                  styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
+                             NSWindowStyleMaskResizable)
                     backing:NSBackingStoreBuffered
                       defer:NO];
     [win setReleasedWhenClosed:NO]; // ARC (g_win) owns the lifetime, not the close machinery
@@ -2592,6 +2593,38 @@ int ux_ak_test_window_visible(int handle)
     if (!g_interactive)
         return g_winHidden[handle] ? 0 : 1;
     return [g_win[handle] isVisible] ? 1 : 0;
+    }
+/* UXWindow.minimize/zoom/restore: 0 normal, 1 minimised (miniaturised), 2 zoomed.  In capture mode there
+   is no real window to change, so the state asked for is kept and read back as it was set. */
+static int g_winState[UX_MAXW];
+void ux_ak_window_set_state(int handle, int state)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return;
+    g_winState[handle] = state;
+    if (!g_interactive)
+        return;
+    NSWindow* win = g_win[handle];
+    if (state == 1)
+        {
+        [win miniaturize:nil];
+        return;
+        }
+    if ([win isMiniaturized])
+        [win deminiaturize:nil];
+    if ((state == 2) != (BOOL)[win isZoomed])
+        [win zoom:nil];
+    }
+int ux_ak_window_state(int handle)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return 0;
+    if (!g_interactive)
+        return g_winState[handle];
+    NSWindow* win = g_win[handle];
+    if ([win isMiniaturized])
+        return 1;
+    return [win isZoomed] ? 2 : 0;
     }
 void ux_ak_window_front(int handle)
     {

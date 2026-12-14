@@ -52,6 +52,38 @@ bool uxIsEditRole(u8* r)
 // Set by UXApplication: an Edit role offered to the key window's responder chain (perform, or only ask
 // whether it would be taken), and told when what has the keyboard changes (the Edit items revalidate).
 callback gUXEditRoleFn bool(u8* role, bool perform);
+// Set by UXApplication: a window role ("minimize", "zoom", "front", "hide", "hideOthers", "showAll") carried
+// out on the app's windows, for a menu item with no action of its own on a backend that does not do it
+// natively.  Returns whether the role was carried out (false: "hideOthers", which only macOS has).
+callback gUXWindowRoleFn bool(u8* role);
+bool uxIsWindowRole(u8* r)
+    {
+    if (r == (u8*)0 || r[0] == (u8)0)
+        {
+        return false;
+        }
+    u8* names[6];
+    names[0] = (u8*)"minimize";
+    names[1] = (u8*)"zoom";
+    names[2] = (u8*)"front";
+    names[3] = (u8*)"hide";
+    names[4] = (u8*)"hideOthers";
+    names[5] = (u8*)"showAll";
+    for (i32 k = (i32)0; k < (i32)6; k = k + (i32)1)
+        {
+        u8* n = names[k];
+        i32 i = (i32)0;
+        while (n[i] != (u8)0 && r[i] == n[i])
+            {
+            i = i + (i32)1;
+            }
+        if (n[i] == (u8)0 && r[i] == (u8)0)
+            {
+            return true;
+            }
+        }
+    return false;
+    }
 callback gUXEditStateFn void(void);
 
 

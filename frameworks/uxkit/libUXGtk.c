@@ -2195,6 +2195,35 @@ void ux_gtk_window_front(int handle)
     {
     gtk_window_present(gWin[handle]);
     }
+/* UXWindow.minimize/zoom/restore: 0 normal, 1 minimised, 2 maximised.  GTK 4 can ask the window manager to
+   minimise but cannot read the state back portably (minimising is the compositor's), so the state last
+   asked for is kept for minimised; maximised is read from the window. */
+static int gWinState[UXGTK_MAXW];
+void ux_gtk_window_set_state(int handle, int state)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || !gWin[handle])
+        return;
+    gWinState[handle] = state;
+    if (state == 1)
+        gtk_window_minimize(gWin[handle]);
+    else
+        {
+        if (state == 2)
+            gtk_window_maximize(gWin[handle]);
+        else
+            gtk_window_unmaximize(gWin[handle]);
+        gtk_window_present(gWin[handle]);
+        }
+    ux_gtk_pump();
+    }
+int ux_gtk_window_state(int handle)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || !gWin[handle])
+        return 0;
+    if (gWinState[handle] == 1)
+        return 1;
+    return gtk_window_is_maximized(gWin[handle]) || gWinState[handle] == 2 ? 2 : 0;
+    }
 /* UXWindow.hide/show: unmapped and mapped again, keeping the window and its widgets. */
 void ux_gtk_window_set_visible(int handle, int on)
     {

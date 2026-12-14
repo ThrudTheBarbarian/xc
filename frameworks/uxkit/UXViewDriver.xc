@@ -637,6 +637,11 @@ protocol UXViewDriver
     // Take a window off the screen, keeping it and all it holds, or put it back (UXWindow.hide/show).
     // Optional: a backend whose window is the app's whole screen (iOS, Android, GEM) leaves it out.
     optional void windowSetVisible(i32 handle, bool on);
+    // Minimise, zoom (maximise) or restore a window: state 0 normal, 1 minimised, 2 zoomed; and read the
+    // state back.  Optional: a backend whose window is the app's whole screen (the web page, iOS, Android,
+    // GEM) leaves them out, and UXWindow then keeps the state it was asked for.
+    optional void windowSetState(i32 handle, i32 state);
+    optional i32 windowState(i32 handle);
     // ---- offscreen drawing (UXView.renderAt) ----
     // Begin drawing into a bitmap of w x h pixels, transparent where the surface has an alpha, standing
     // in for the window's surface; false where the backend cannot (then nothing else is called).

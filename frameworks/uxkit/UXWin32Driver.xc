@@ -6098,6 +6098,27 @@ class UXWin32Driver : Object<UXViewDriver>
         BringWindowToTop(gW32Hwnds[handle]);
         SetForegroundWindow(gW32Hwnds[handle]);
         }
+    // UXWindow.minimize/zoom/restore: 0 normal, 1 minimised, 2 maximised.
+    void windowSetState(i32 handle, i32 state)
+        {
+        if (handle <= (i32)0 || gW32Hwnds[handle] == (pointer)0)
+            {
+            return;
+            }
+        ShowWindow(gW32Hwnds[handle], state == (i32)1 ? (i32)SW_MINIMIZE : state == (i32)2 ? (i32)SW_MAXIMIZE : (i32)SW_RESTORE);
+        }
+    i32 windowState(i32 handle)
+        {
+        if (handle <= (i32)0 || gW32Hwnds[handle] == (pointer)0)
+            {
+            return (i32)0;
+            }
+        if (IsIconic(gW32Hwnds[handle]) != (i32)0)
+            {
+            return (i32)1;
+            }
+        return IsZoomed(gW32Hwnds[handle]) != (i32)0 ? (i32)2 : (i32)0;
+        }
     // UXWindow.hide/show: SW_HIDE keeps the window and its child controls; SW_SHOW maps it again where it was.
     void windowSetVisible(i32 handle, bool on)
         {

@@ -166,6 +166,7 @@ class UXApplication : UXResponder
         gUXMotionHook = &uxReducedMotionRecheck;
         gUXReopenHook = &self.reopened;
         gUXEditRoleFn = &self.editRole;
+        gUXWindowRoleFn = &self.windowRole;
         gUXEditStateFn = &self.editStateChanged;
         quitsWithLastWindow = true;
         gUXTrackMouse = &uxTrackMouse;
@@ -508,6 +509,78 @@ class UXApplication : UXResponder
             }
         callback n i32(u8* r) = &gDriver.editRoleNativeValid;
         return n ? n(role) != (i32)0 : false;
+        }
+    // A Window or application menu role for an item with no action of its own, where the backend's menu
+    // does not carry it out itself (everywhere but macOS, whose own items do): "minimize" and "zoom" on
+    // the key window (else the frontmost), "front" raises every window, "hide" minimises them all (the
+    // nearest thing to hiding an app outside macOS) and "showAll" brings them back.  "hideOthers" hides the
+    // other apps, which only macOS can do: false, nothing done.
+    bool windowRole(u8* role)
+        {
+        UXWindow* w = keyWindow;
+        if (w == (UXWindow*)0 && windows.count() > (u32)0)
+            {
+            w = (UXWindow*)windows.get(windows.count() - (u32)1);
+            }
+        if (UXStr.same(role, (u8*)"minimize"))
+            {
+            if (w != (UXWindow*)0)
+                {
+                w.minimize();
+                }
+            return true;
+            }
+        if (UXStr.same(role, (u8*)"zoom"))
+            {
+            if (w != (UXWindow*)0)
+                {
+                w.zoom();
+                }
+            return true;
+            }
+        bool front = UXStr.same(role, (u8*)"front");
+        bool hide = UXStr.same(role, (u8*)"hide");
+        bool showAll = UXStr.same(role, (u8*)"showAll");
+        if (!front && !hide && !showAll)
+            {
+            return false;
+            }
+        for (u32 i = (u32)0; i < windows.count(); i = i + (u32)1)
+            {
+            UXWindow* x = (UXWindow*)windows.get(i);
+            if (!x.isOpen() || !x.isVisible() || x == w)
+                {
+                continue;
+                }
+            if (hide)
+                {
+                x.minimize();
+                }
+            else
+                {
+                if (x.isMinimized())
+                    {
+                    x.restore();
+                    }
+                x.orderFront();
+                }
+            }
+        if (w != (UXWindow*)0 && w.isOpen() && w.isVisible())
+            {
+            if (hide)
+                {
+                w.minimize();
+                }
+            else
+                {
+                if (w.isMinimized())
+                    {
+                    w.restore();
+                    }
+                w.orderFront(); // the key window last, so it ends in front
+                }
+            }
+        return true;
         }
     // What has the keyboard changed: the menu bar's Edit items revalidate.
     void editStateChanged(void)

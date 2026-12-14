@@ -185,6 +185,7 @@ class UXWindow : UXResponder
     callback onShouldClose bool(UXWindow* w);
     bool hidesOnClose;           // the user's close hides the window instead (setHidesOnClose)
     bool hiddenByApp;            // hide() ran and show() has not
+    i32 askedState;              // minimize/zoom/restore: 0 normal, 1 minimised, 2 zoomed (for a backend without the hooks)
 
     void init(void)
         {
@@ -842,6 +843,58 @@ class UXWindow : UXResponder
             {
             gDriver.windowOrderFront(handle);
             }
+        }
+    // ---- minimising and zooming ----------------------------------------------
+    // Into the Dock or taskbar (miniaturised on macOS, minimised on Windows and Linux).  On the web, iOS
+    // and Android, where a window is the app's page or screen, these only record the state, which
+    // isMinimized and isZoomed then report.
+    void minimize(void)
+        {
+        self.setWindowState((i32)1);
+        }
+    // Zoom (maximise) the window, or put a zoomed one back to its size: the window's zoom box.
+    void zoom(void)
+        {
+        self.setWindowState(self.isZoomed() ? (i32)0 : (i32)2);
+        }
+    // Back to its ordinary size and on the screen, from minimised or zoomed.
+    void restore(void)
+        {
+        self.setWindowState((i32)0);
+        }
+    bool isMinimized(void)
+        {
+        return self.windowState() == (i32)1;
+        }
+    bool isZoomed(void)
+        {
+        return self.windowState() == (i32)2;
+        }
+    void setWindowState(i32 state)
+        {
+        if (handle == (i32)0)
+            {
+            return;
+            }
+        askedState = state;
+        callback f void(i32 h, i32 st) = &gDriver.windowSetState;
+        if (f)
+            {
+            f(handle, state);
+            }
+        }
+    i32 windowState(void)
+        {
+        if (handle == (i32)0)
+            {
+            return (i32)0;
+            }
+        callback f i32(i32 h) = &gDriver.windowState;
+        if (f)
+            {
+            return f(handle);
+            }
+        return askedState;
         }
     // false once close() ran (native window destroyed).  A hidden window is still open.
     bool isOpen(void)

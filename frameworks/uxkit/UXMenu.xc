@@ -135,7 +135,10 @@ class UXMenuItem : Object
     // "copy", "paste" and "selectAll", which go to whatever has the focus (a text field, a text view).
     // There the system carries the item out, and the item's action is not called; an item with no
     // shortcut gets the standard one (Command-Q for quit, Command-C for copy...).  Elsewhere the item is
-    // an ordinary one and its action fires.  Returns the item.
+    // an ordinary one and its action fires; with no action, UXKit carries out the Edit roles (to what has
+    // the keyboard) and the window roles itself: "minimize" and "zoom" on the key window, "front" and
+    // "showAll" bring every window back and forward, "hide" minimises them all.  "hideOthers" is dimmed
+    // off macOS, which alone can hide the other apps.  Returns the item.
     UXMenuItem* setRole(u8* r)
         {
         ownRole = UXStr.keep(r); // the previous copy is not freed: a menu built from it may hold it
@@ -245,6 +248,14 @@ class UXMenuItem : Object
                     }
                 return;
                 }
+            }
+        // A window role ("minimize", "zoom", "front", "hide", "showAll") with no action of its own: UXKit
+        // carries it out on the app's windows, on a backend whose menu does not do it natively (on macOS
+        // the platform's own item does, and this is not reached).  An action of the app's own wins.
+        if (!action && uxIsWindowRole(role) && gUXWindowRoleFn)
+            {
+            gUXWindowRoleFn(role);
+            return;
             }
         if (action)
             {
@@ -951,6 +962,15 @@ void uxMenuPicked(i32 pick)
             for (u16 i = (u16)0; i < mn.flatItems.count(); i++)
                 {
                 UXMenuItem* it = (UXMenuItem* ?)mn.flatItems.get(i);
+                // "hideOthers" hides the other apps, which only macOS can do: dimmed elsewhere, unless the
+                // app gave it an action of its own.
+                if (!it.isSeparator && !it.endMark && it.sub == (UXMenu*)0 && !it.action && it.enabled
+                    && UXStr.same(it.role, (u8*)"hideOthers") && !UXStr.same(UXShortcuts.family(), (u8*)"apple"))
+                    {
+                    it.enabled = false;
+                    gDriver.menuEnable(tree, (i32)m, (i32)i, (i32)0);
+                    continue;
+                    }
                 if (!it.isSeparator && !it.endMark && it.sub == (UXMenu*)0 && uxIsEditRole(it.role) && !it.action)
                     {
                     bool on = it.enabled;
