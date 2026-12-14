@@ -61,7 +61,7 @@ class LlvmReader
     u32 _ptrBytes;   // a pointer's size and alignment, from the IR's target datalayout (8 unless it says p:32)
     String* _path;          // the C file, for source lines (0: none)
     u32 _fileId;
-    Map* _locs;             // "!N" -> Number@ line << 16 | column, from the DILocations
+    Map* _locs;             // "!N" -> Number@ line << 32 | column, from the DILocations
     Map* _structs;          // "%struct.X" -> "Agg(<layout id>)"
     Map* _pairTys;          // a two-word result's LLVM type -> "Agg(<layout id>)"
     Map* _litTys;           // a literal struct's LLVM type -> "Agg(<layout id>)"
@@ -407,7 +407,9 @@ class LlvmReader
                 String* key = l.substringBytes((u32)0, at).trimmed();
                 u32 line = numAfter(l, "line: ");
                 u32 col = numAfter(l, "column: ");
-                _locs.set((Hashable*)key, (Object*)Number.with((line << (u32)16) | (col & (u32)$FFFF)));
+                // 32 bits each: a line of a large file (SQLite's amalgamation
+                // runs past 260,000) kept only its low 16 in a 16-bit half (#1556)
+                _locs.set((Hashable*)key, (Object*)Number.withU64(((u64)line << (u64)32) | (u64)col));
                 }
             }
         // The target: windows-msvc IR spells a volatile access as an atomic one.
@@ -563,7 +565,7 @@ class LlvmReader
                 e = e + (u32)1;
             Number* loc = (Number*)_locs.get((Hashable*)l.substringBytes(i + (u32)5, e - i - (u32)5));
             if (loc != (Number*)0)
-                IRDbg.setCurrent(_fileId, loc.asU32() >> (u32)16, loc.asU32() & (u32)$FFFF);
+                IRDbg.setCurrent(_fileId, (u32)(loc.asU64() >> (u64)32), (u32)(loc.asU64() & (u64)$FFFFFFFF));
             return;
             }
         }
