@@ -666,6 +666,9 @@ struct TBBUTTON
 #define TB_ADDBUTTONS $0414       // WM_USER+20 : wParam=count, lParam=TBBUTTON[]
 #define TB_ADDSTRINGA $041C       // WM_USER+28 : lParam=double-NUL string list, returns first index
 #define TB_ADDSTRINGW $044D       // WM_USER+77 : the same, UTF-16
+#define TB_ENABLEBUTTON $0401     // WM_USER+1  : wParam=idCommand, lParam=LOWORD(fEnable)
+#define TB_ISBUTTONENABLED $0409  // WM_USER+9  : wParam=idCommand -> nonzero if enabled
+#define TB_COMMANDTOINDEX $0419   // WM_USER+25 : wParam=idCommand -> the button's index, or -1
 #define TB_CHECKBUTTON $0402      // WM_USER+2  : wParam=idCommand, lParam=LOWORD(fChecked)
 #define TB_ISBUTTONCHECKED $040A  // WM_USER+10 : wParam=idCommand -> nonzero if checked
 #define TB_BUTTONSTRUCTSIZE $041E // WM_USER+30 : MUST send once (=sizeof TBBUTTON) before ADDBUTTONS

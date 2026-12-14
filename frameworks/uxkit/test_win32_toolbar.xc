@@ -28,6 +28,8 @@ class Controller : Object<UXApplicationDelegate>
     i32 segFires;
     i32 tbFires;
     i32 lastTag;
+    i32 enabledOff; // TB_ISBUTTONENABLED after setItemEnabled(false): expect 0
+    i32 enabledOn;  // ...and after setItemEnabled(true): expect 1
 
     void setDriver(UXWin32Driver* d)
         {
@@ -85,6 +87,16 @@ class Controller : Object<UXApplicationDelegate>
             {
             SendMessageA(parent, (u32)WM_COMMAND, (pointer)(((u32)BN_CLICKED_ << (u32)16) | (u32)20), tbHwnd);
             }
+        // setItemEnabled: New (tag 10) greyed out natively (TB_ENABLEBUTTON), and a command for it fires nothing
+        tb.setItemEnabled((i32)10, false);
+        enabledOff = drv.testToolbarItemEnabled(win.handle, (i32)2, (i32)10);
+        if (tbHwnd != (pointer)0)
+            {
+            SendMessageA(parent, (u32)WM_COMMAND, (pointer)(((u32)BN_CLICKED_ << (u32)16) | (u32)10), tbHwnd);
+            }
+        tb.setItemEnabled((i32)10, true);
+        enabledOn = drv.testToolbarItemEnabled(win.handle, (i32)2, (i32)10);
+        Stdio.printf("item 10 enabled: %d after setItemEnabled(false), %d after setItemEnabled(true)\n", enabledOff, enabledOn);
         PostQuitMessage((i32)0);
         return (i32)0;
         }
@@ -103,7 +115,7 @@ class Controller : Object<UXApplicationDelegate>
 
     i32 segSel = c.seg.selectedSegment();
     Stdio.printf("segFires=%d segSel=%d tbFires=%d lastTag=%d\n", c.segFires, segSel, c.tbFires, c.lastTag);
-    if (c.segFires == (i32)1 && segSel == (i32)2 && c.tbFires == (i32)1 && c.lastTag == (i32)20)
+    if (c.segFires == (i32)1 && segSel == (i32)2 && c.tbFires == (i32)1 && c.lastTag == (i32)20 && c.enabledOff == (i32)0 && c.enabledOn == (i32)1)
         {
         Stdio.printf("PASS: native ToolbarWindow32 routes segmented + toolbar clicks\n");
         }

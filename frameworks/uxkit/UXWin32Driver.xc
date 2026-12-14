@@ -7366,6 +7366,38 @@ class UXWin32Driver : Object<UXViewDriver>
         {
         return (i32)1;
         }
+    // Grey out or enable a native toolbar button (UXToolbar.setItemEnabled): its command id is its tag.
+    void toolbarSetItemEnabled(i32 handle, i32 node, i32 tag, i32 on)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || gW32TreeOf[handle] == (pointer)0)
+            {
+            return;
+            }
+        W32Tree* t = (W32Tree*)gW32TreeOf[handle];
+        if (node < (i32)0 || node >= t.count || t.nodes[node].ctrl == (pointer)0)
+            {
+            return;
+            }
+        SendMessageA(t.nodes[node].ctrl, (u32)TB_ENABLEBUTTON, (pointer)(u64)(u32)tag, (pointer)(u64)(u32)(on != (i32)0 ? 1 : 0));
+        }
+    // For tests: 1 if the native toolbar button with this tag is enabled, 0 if greyed out, -1 if none.
+    i32 testToolbarItemEnabled(i32 handle, i32 node, i32 tag)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || gW32TreeOf[handle] == (pointer)0)
+            {
+            return (i32)-1;
+            }
+        W32Tree* t = (W32Tree*)gW32TreeOf[handle];
+        if (node < (i32)0 || node >= t.count || t.nodes[node].ctrl == (pointer)0)
+            {
+            return (i32)-1;
+            }
+        if (SendMessageA(t.nodes[node].ctrl, (u32)TB_COMMANDTOINDEX, (pointer)(u64)(u32)tag, (pointer)0) == (pointer)(i64)-1)
+            {
+            return (i32)-1;
+            }
+        return SendMessageA(t.nodes[node].ctrl, (u32)TB_ISBUTTONENABLED, (pointer)(u64)(u32)tag, (pointer)0) != (pointer)0 ? (i32)1 : (i32)0;
+        }
     void toolbarSearchSetText(i32 handle, i32 node, i32 tag, u8* text)
         {
         if (handle <= (i32)0 || handle >= (i32)64 || gW32TreeOf[handle] == (pointer)0)
@@ -8217,6 +8249,14 @@ class UXWin32Driver : Object<UXViewDriver>
                                 }
                             }
                         SendMessageA(c, (u32)TB_AUTOSIZE, (pointer)0, (pointer)0);
+                        // the greyed-out items (UXToolbar.setItemEnabled), kept through every rebuild
+                        for (i32 j = (i32)0; j < tbw.nativeItemCount(); j = j + (i32)1)
+                            {
+                            if (tbw.nativeItemType(j) == (i32)UXTB_ITEM && tbw.nativeItemEnabled(j) == (i32)0)
+                                {
+                                SendMessageA(c, (u32)TB_ENABLEBUTTON, (pointer)(u64)(u32)tbw.nativeItemTag(j), (pointer)0);
+                                }
+                            }
                         self.w32ToolbarTips(c, tbw);
                         self.w32SearchFields(c, tbw);
                         tbw.nativeAttachSearch(handle, i);

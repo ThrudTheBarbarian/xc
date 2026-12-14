@@ -173,6 +173,8 @@ i32 ux_ios_toolbar_search_focus(i32 handle, i32 node, i32 tag);
 i32 ux_ios_toolbar_search_has_focus(i32 handle, i32 node, i32 tag);
 void ux_ios_set_toolbar_search_hooks(pointer changed, pointer submitted);
 void ux_ios_toolbar_symbol(i32 handle, i32 node, i32 tag, u8* sym);
+void ux_ios_toolbar_set_enabled(i32 handle, i32 node, i32 tag, i32 on);
+i32 ux_ios_test_toolbar_item_enabled(i32 handle, i32 node, i32 tag);
 void ux_ios_toolbar_pixels(i32 handle, i32 node, i32 tag, u32* argb, i32 w, i32 h);
 void ux_ios_make_popup(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
 void ux_ios_set_field_hooks(pointer fn);
@@ -1713,6 +1715,10 @@ class UXIosDriver : Object<UXViewDriver>
         {
         return (i32)1;
         }
+    void toolbarSetItemEnabled(i32 handle, i32 node, i32 tag, i32 on)
+        {
+        ux_ios_toolbar_set_enabled(handle, node, tag, on);
+        }
     void toolbarSearchSetText(i32 handle, i32 node, i32 tag, u8* text)
         {
         ux_ios_toolbar_search_set(handle, node, tag, text);
@@ -2252,6 +2258,10 @@ class UXIosDriver : Object<UXViewDriver>
                         else
                             {
                             ux_ios_toolbar_symbol(handle, i, tv.nativeItemTag(j), UXIcon.sfSymbol(tv.nativeItemIcon(j)));
+                            }
+                        if (tv.nativeItemEnabled(j) == (i32)0)
+                            {
+                            ux_ios_toolbar_set_enabled(handle, i, tv.nativeItemTag(j), (i32)0); // greyed out (setItemEnabled)
                             }
                         }
                     tv.nativeAttachSearch(handle, i);

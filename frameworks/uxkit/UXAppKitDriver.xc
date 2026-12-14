@@ -220,6 +220,8 @@ void ux_ak_status_image(i32 id, u32* px, i32 w, i32 h, i32 tmpl);
 void ux_ak_status_title(i32 id, u8* t);
 void ux_ak_status_tooltip(i32 id, u8* t);
 void ux_ak_toolbar_tip(i32 tag, u8* tip);
+void ux_ak_toolbar_set_enabled(i32 handle, i32 tag, i32 on);
+i32 ux_ak_test_toolbar_item_enabled(i32 handle, i32 tag);
 i32 ux_ak_test_toolbar_item_tip(i32 handle, i32 tag, u8* buf, i32 cap);
 void ux_ak_tips_begin(i32 handle);
 void ux_ak_tip(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h, u8* text);
@@ -2209,6 +2211,10 @@ class UXAppKitDriver : Object<UXViewDriver>
         {
         return ux_ak_interactive() != (i32)0 && ux_ak_capture() == (i32)0 ? (i32)1 : (i32)0;
         }
+    void toolbarSetItemEnabled(i32 handle, i32 node, i32 tag, i32 on)
+        {
+        ux_ak_toolbar_set_enabled(handle, tag, on);
+        }
     void toolbarSearchSetText(i32 handle, i32 node, i32 tag, u8* text)
         {
         ux_ak_toolbar_search_set(handle, node, tag, text);
@@ -3054,6 +3060,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                             }
                         ux_ak_toolbar_add(handle, i, tv.nativeItemTag(j), tv.nativeItemLabel(j), tv.nativeItemType(j));
                         ux_ak_toolbar_tip(tv.nativeItemTag(j), tv.nativeItemToolTip(j));
+                        ux_ak_toolbar_set_enabled(handle, tv.nativeItemTag(j), tv.nativeItemEnabled(j)); // applied as it's made
                         // its picture: the app's own, else the SF Symbol for its UXIcon name, else none
                         UXImage* pic = tv.nativeItemImage(j);
                         if (pic != (UXImage*)0)
@@ -3083,6 +3090,7 @@ class UXAppKitDriver : Object<UXViewDriver>
                             continue;
                             }
                         ux_ak_toolbar_allow(al.tag, al.label, al.type == (i32)UXTB_SEARCH ? (i32)1 : (i32)0, (i32)al.natWidth);
+                        ux_ak_toolbar_set_enabled(handle, al.tag, tv.isItemEnabled(al.tag) ? (i32)1 : (i32)0);
                         if (al.image == (UXImage*)0 && al.type != (i32)UXTB_SEARCH)
                             {
                             ux_ak_toolbar_symbol(al.tag, UXIcon.sfSymbol(al.icon));

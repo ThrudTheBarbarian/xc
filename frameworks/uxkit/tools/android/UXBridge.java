@@ -211,6 +211,16 @@ public class UXBridge implements View.OnClickListener, SeekBar.OnSeekBarChangeLi
         android.view.MenuItem it = m.add(0, tag, m.size(), label);
         it.setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_IF_ROOM | android.view.MenuItem.SHOW_AS_ACTION_WITH_TEXT);
     }
+    // grey out or enable the toolbar item with this tag (UXToolbar.setItemEnabled)
+    public static void toolbarSetEnabled(View t, int tag, boolean on) {
+        android.view.MenuItem it = ((android.widget.Toolbar) t).getMenu().findItem(tag);
+        if (it != null) it.setEnabled(on);
+    }
+    // for tests: 1 enabled, 0 greyed out, -1 no item with this tag
+    public static int toolbarIsEnabled(View t, int tag) {
+        android.view.MenuItem it = ((android.widget.Toolbar) t).getMenu().findItem(tag);
+        return it == null ? -1 : (it.isEnabled() ? 1 : 0);
+    }
     // a toolbar search field (UXToolbar.addSearchField): a SearchView as a menu item's action view,
     // always shown; each edit and Return go to the toolbar by its tag.  Text the app sets is quiet.
     static final java.util.HashMap<String, android.widget.SearchView> searches = new java.util.HashMap<>();

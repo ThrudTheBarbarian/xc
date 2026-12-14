@@ -9,6 +9,10 @@
 // macOS, the Win32 driver under Wine on win64, the GTK driver under Xvfb on Linux and the web driver
 // under node on wasm32 (run_toolbar_inline.sh).  With UX_SHOT=<dir> it writes the pictures there.
 #import <Stdio.xc>
+#if ARCH_wasm32
+#else
+pointer memcpy(pointer dst, pointer src, u64 n); // until the compiler declares it for every build style (#1526)
+#endif
 #if OS_windows
 #import "UXWin32Driver.xc"
 #elif ARCH_wasm32
@@ -212,6 +216,28 @@ void body(void)
     ck(near(rgb(down, (i32)arc.x + (i32)2, (i32)3), UXBarButton.downColor()), "the pressed item shows the pressed face");
     ck(near(rgb(plain, (i32)sep.x + (i32)sep.w / (i32)2, (i32)UX_BAR_HEIGHT / (i32)2), UXBarButton.lineColor()), "the separator is the format bar's hairline");
     ck(inkIn(plain, (i32)tb.itemAt((i32)0).x, (i32)0, (i32)UX_BAR_BUTTON, (i32)UX_BAR_HEIGHT, ink) >= (i32)10, "the icons are in the format bar's ink");
+    // greyed out (setItemEnabled): Archive is not lit, not pressed, fires nothing, and is drawn dimmed
+    Stdio.printf("-- an item greyed out\n");
+    tb.setItemEnabled((i32)2, false);
+    i32 firedBefore = gFired;
+    win.dispatchMouseMoved(at((i32)UXEventMouseMoved, win, archiveX, y));
+    ck(tb.hoveredIndex == (i32)-1, "the pointer over a greyed-out item doesn't light it");
+    tb.mouseDown(at((i32)UXEventMouseDown, win, archiveX, y));
+    tb.mouseUp(at((i32)UXEventMouseUp, win, archiveX, y));
+    ck(tb.pressedIndex == (i32)-1 && gFired == firedBefore, "...a press and release on it fire nothing");
+    win.dispatchMouseMoved(at((i32)UXEventMouseMoved, win, (i32)450, (i32)90));
+    UXImage* grey = tb.renderAt(tw, (i32)UX_BAR_HEIGHT);
+    shot(grey, (u8*)"toolbar_inline_disabled.png");
+    i32 dim = UXBarButton.inkColor(false);
+    ck(inkIn(grey, (i32)arc.x, (i32)0, (i32)UX_BAR_BUTTON, (i32)UX_BAR_HEIGHT, ink) < (i32)3 &&
+       inkIn(grey, (i32)arc.x, (i32)0, (i32)UX_BAR_BUTTON, (i32)UX_BAR_HEIGHT, dim) >= (i32)10,
+       "...and its icon is drawn in the disabled ink");
+    ck(inkIn(grey, (i32)tb.itemAt((i32)0).x, (i32)0, (i32)UX_BAR_BUTTON, (i32)UX_BAR_HEIGHT, ink) >= (i32)10, "...the other items keep the normal ink");
+    tb.setItemEnabled((i32)2, true);
+    win.dispatchMouseMoved(at((i32)UXEventMouseMoved, win, archiveX, y));
+    ck(tb.hoveredIndex == (i32)1, "enabled again: the pointer lights it");
+    win.dispatchMouseMoved(at((i32)UXEventMouseMoved, win, (i32)450, (i32)90));
+
     tb.setDrawsBand(false);
     UXImage* bare = tb.renderAt(tw, (i32)UX_BAR_HEIGHT);
     shot(bare, (u8*)"toolbar_inline_noband.png");

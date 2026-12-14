@@ -219,6 +219,8 @@ i32 ux_and_toolbar_search_focus(i32 handle, i32 node, i32 tag);
 i32 ux_and_toolbar_search_has_focus(i32 handle, i32 node, i32 tag);
 void ux_and_set_toolbar_search_hooks(pointer changed, pointer submitted);
 void ux_and_toolbar_icon(i32 handle, i32 node, i32 tag, u8* drawable);
+void ux_and_toolbar_set_enabled(i32 handle, i32 node, i32 tag, i32 on);
+i32 ux_and_test_toolbar_item_enabled(i32 handle, i32 node, i32 tag);
 void ux_and_toolbar_pixels(i32 handle, i32 node, i32 tag, u32* argb, i32 w, i32 h);
 void ux_and_update_field(i32 handle, i32 node);
 void ux_and_set_control_frame(i32 handle, i32 node, i32 x, i32 y, i32 w, i32 h);
@@ -1744,6 +1746,10 @@ class UXAndroidDriver : Object<UXViewDriver>
         {
         return (i32)1;
         }
+    void toolbarSetItemEnabled(i32 handle, i32 node, i32 tag, i32 on)
+        {
+        ux_and_toolbar_set_enabled(handle, node, tag, on);
+        }
     void toolbarSearchSetText(i32 handle, i32 node, i32 tag, u8* text)
         {
         ux_and_toolbar_search_set(handle, node, tag, text);
@@ -2224,6 +2230,10 @@ class UXAndroidDriver : Object<UXViewDriver>
                             continue;
                             }
                         ux_and_toolbar_add(handle, i, tv.nativeItemType(j), tv.nativeItemLabel(j), tv.nativeItemTag(j));
+                        if (tv.nativeItemType(j) == (i32)UXTB_ITEM && tv.nativeItemEnabled(j) == (i32)0)
+                            {
+                            ux_and_toolbar_set_enabled(handle, i, tv.nativeItemTag(j), (i32)0); // greyed out (setItemEnabled)
+                            }
                         // its picture: the app's own, else the system drawable for its UXIcon name, else its title alone
                         UXImage* pic = tv.nativeItemImage(j);
                         if (pic != (UXImage*)0)

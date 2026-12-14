@@ -3,6 +3,10 @@
 // opens AppKit's own palette with the app's default set, a change the palette makes reaches the
 // model and is saved, Reset rebuilds the bar.  "restore" (a second launch): the saved arrangement.
 #import <Stdio.xc>
+#if ARCH_wasm32
+#else
+pointer memcpy(pointer dst, pointer src, u64 n); // until the compiler declares it for every build style (#1526)
+#endif
 #import "UXAppKitDriver.xc"
 #import "UXApplication.xc"
 #import "UXWindow.xc"
@@ -10,6 +14,7 @@
 #import "UXKeyValueStore.xc"
 i32 ux_ak_test_toolbar_palette(i32 handle, i32 op, i32 rm, i32 ins, i32 at, u8* buf, i32 cap);
 i32 ux_ak_test_toolbar_item_tip(i32 handle, i32 tag, u8* buf, i32 cap);
+i32 ux_ak_test_toolbar_item_enabled(i32 handle, i32 tag);
 // the tooltip of the NSToolbar item with this tag, read back from the item
 u8* itemTip(i32 h, i32 tag)
     {
@@ -106,6 +111,21 @@ class Starter : Object<UXApplicationDelegate>
         win.displayAll();
         Stdio.printf("  (after setItemIdentifiers: native %s)\n", native(h, (i32)2));
         ck(is(native(h, (i32)2), (u8*)"t5,t1,flex,s6,t-2"), "an arrangement the app sets is rebuilt into the NSToolbar");
+        // per-item enabling (setItemEnabled): NSToolbarItem.enabled, live and through a rebuild
+        ck(ux_ak_test_toolbar_item_enabled(h, (i32)1) == (i32)1, "New starts enabled");
+        tb.setItemEnabled((i32)1, false);
+        ck(ux_ak_test_toolbar_item_enabled(h, (i32)1) == (i32)0, "setItemEnabled(false): the NSToolbarItem is disabled at once");
+        ck(ux_ak_test_toolbar_item_enabled(h, (i32)5) == (i32)1, "...the other items stay enabled");
+        tb.setItemEnabled((i32)1, true);
+        ck(ux_ak_test_toolbar_item_enabled(h, (i32)1) == (i32)1, "setItemEnabled(true): enabled again");
+        tb.setItemEnabled((i32)5, false);
+        tb.setItemIdentifiers((u8*)"new,print,flex,search");
+        win.displayAll();
+        ck(is(native(h, (i32)2), (u8*)"t1,t5,flex,s6,t-2") && ux_ak_test_toolbar_item_enabled(h, (i32)5) == (i32)0,
+           "a greyed-out item stays disabled when the NSToolbar is rebuilt");
+        tb.setItemEnabled((i32)5, true);
+        tb.setItemIdentifiers((u8*)"print,new,flex,search"); // what the second launch expects to restore
+        win.displayAll();
         Stdio.printf(gFails == (i32)0 ? "PASS: toolbar customisation (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
         app.stop();
         return (i32)0;

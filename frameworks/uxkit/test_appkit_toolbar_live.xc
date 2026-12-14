@@ -4,10 +4,15 @@
 //
 // The scene is a compose window's: the toolbar inside a plain row view inside a form view, its top at
 // window y 172.  Checked: a click on the first item (tag 0) and on a later one each fire the action
-// once, with that item's tag; then the customisation sheet, opened as More...'s "Customize Toolbar..."
+// once, with that item's tag; a real click on an item greyed out with setItemEnabled fires nothing;
+// then the customisation sheet, opened as More...'s "Customize Toolbar..."
 // opens it (the caller keeps nothing), answers real clicks on Reset to Defaults and on Done: Reset
 // puts the default set back, Done closes the sheet.  Build with -D TB_SHEET=0 for the clicks alone.
 #import <Stdio.xc>
+#if ARCH_wasm32
+#else
+pointer memcpy(pointer dst, pointer src, u64 n); // until the compiler declares it for every build style (#1526)
+#endif
 #import "UXAppKitDriver.xc"
 #import "UXApplication.xc"
 #import "UXWindow.xc"
@@ -89,6 +94,15 @@ void step(void)
         {
         Stdio.printf("  (fired %d, tag %d)\n", gFired, gLastTag);
         ck((u8*)"...a real click on a later item fires it once more, with its tag", gFired == (i32)2 && gLastTag == (i32)7);
+        gTb.setItemEnabled((i32)3, false); // Table, item 1: greyed out
+        gWin.displayAll();
+        clickItem((i32)1);
+        }
+    if (gTurn == (i32)20)
+        {
+        Stdio.printf("  (after a click on the greyed-out item: fired %d, tag %d)\n", gFired, gLastTag);
+        ck((u8*)"a real click on an item greyed out with setItemEnabled fires nothing", gFired == (i32)2 && gLastTag == (i32)7);
+        gTb.setItemEnabled((i32)3, true);
 #if TB_SHEET
         gTb.setItemIdentifiers((u8*)"chart");
         gTb.customizePicked((UXMenuItem*)0); // as More...'s item does: the result is not kept
@@ -109,7 +123,7 @@ void step(void)
 #endif
         }
 #if TB_SHEET
-    if (gTurn == (i32)24)
+    if (gTurn == (i32)28)
         {
         Stdio.printf("  (after Reset: %s)\n", gTb.itemIdentifiers());
         ck((u8*)"a real click on Reset to Defaults puts the default set back", UXStr.same(gTb.itemIdentifiers(), (u8*)"sheet,table,chart,flex"));
@@ -119,7 +133,7 @@ void step(void)
             clickInSheet((UXView*)sh.doneButton);
             }
         }
-    if (gTurn == (i32)32)
+    if (gTurn == (i32)36)
         {
         ck((u8*)"a real click on Done closes the sheet, and the toolbar lets it go", gTb.customizationSheet() == (UXToolbarSheet*)0);
         gTurn = (i32)40;

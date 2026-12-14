@@ -2911,6 +2911,23 @@ void ux_and_toolbar_add(int handle, int node, int type, const char *label, int t
     (*env)->DeleteLocalRef(env, s);
     check(env, "toolbar add");
 }
+/* Grey out (on 0) or enable the toolbar item with this tag (UXToolbar.setItemEnabled). */
+void ux_and_toolbar_set_enabled(int handle, int node, int tag, int on) {
+    JNIEnv *env = envNow();
+    if (!gCtl[handle][node]) return;
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarSetEnabled", "(Landroid/view/View;IZ)V");
+    (*env)->CallStaticVoidMethod(env, gBridgeCls, m, gCtl[handle][node], tag, on ? JNI_TRUE : JNI_FALSE);
+    check(env, "toolbar set enabled");
+}
+/* For tests: 1 if the toolbar item with this tag is enabled, 0 if greyed out, -1 if none. */
+int ux_and_test_toolbar_item_enabled(int handle, int node, int tag) {
+    JNIEnv *env = envNow();
+    if (!gCtl[handle][node]) return -1;
+    jmethodID m = (*env)->GetStaticMethodID(env, gBridgeCls, "toolbarIsEnabled", "(Landroid/view/View;I)I");
+    int r = (*env)->CallStaticIntMethod(env, gBridgeCls, m, gCtl[handle][node], tag);
+    check(env, "toolbar is enabled");
+    return r;
+}
 /* A search item: a SearchView in the toolbar's menu (the bridge's toolbarAddSearch). */
 void ux_and_toolbar_add_search(int handle, int node, int tag, const char *hint, int width) {
     JNIEnv *env = envNow();

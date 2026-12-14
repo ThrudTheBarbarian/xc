@@ -72,6 +72,13 @@ class Steps : Object
         else if (step == (i32)2 && (fired > (i32)1 || waited > (i32)60))
             {
             ck(fired == (i32)2 && lastTag == (i32)7, "...a real click on a later item fires it once more, with its tag");
+            tb.setItemEnabled((i32)3, false); // Table, item 1: greyed out
+            self.clickItem((i32)20, (i32)1);
+            }
+        else if (step == (i32)20 && (fired > (i32)2 || waited > (i32)40))
+            {
+            ck(fired == (i32)2 && lastTag == (i32)7, "a real click on an item greyed out with setItemEnabled fires nothing");
+            tb.setItemEnabled((i32)3, true);
             step = (i32)3;
             waited = (i32)0;
             UXRect a = fb.absoluteFrame();

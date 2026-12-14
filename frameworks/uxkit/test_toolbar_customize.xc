@@ -1,9 +1,15 @@
 // test_toolbar_customize.xc — UXToolbar customisation, headless: the allowed and default sets, the
 // arrangement saved under an autosave name and restored by a new toolbar, More... listing exactly
-// the allowed items not on the bar, Reset to Defaults, and the drawn sheet's drops (in, along, out).
+// the allowed items not on the bar, Reset to Defaults, the drawn sheet's drops (in, along, out), and
+// per-item enabling (setItemEnabled) kept through all of it.
 #import <Stdio.xc>
+#if ARCH_wasm32
+#else
+pointer memcpy(pointer dst, pointer src, u64 n); // until the compiler declares it for every build style (#1526)
+#endif
 #import "UXToolbar.xc"
 #import "UXKeyValueStore.xc"
+#import "UXEvent.xc"
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -74,6 +80,65 @@ void main(void)
        "More...'s menu: the missing items by name, then Customize Toolbar...");
     t2.morePicked(((UXMenuItem*)mm.items.get((u32)1)));
     ck(t2.clickedTag() == (i32)3, "choosing one from More... is a click on it (its tag)");
+
+    // per-item enabling: greyed out by tag (or identifier), kept through rearranging, Reset, overflow
+    t2.setItemIdentifiers((u8*)"new,reply,delete,flex,search");
+    ck(t2.isItemEnabled((i32)2), "an item starts enabled");
+    t2.setItemEnabled((i32)2, false);                 // Reply, on the bar
+    ck(t2.setItemEnabledIdent((u8*)"flag", false), "an item greyed out by its identifier (Flag, not on the bar)");
+    ck(!t2.setItemEnabledIdent((u8*)"bogus", false), "...an unknown identifier: false");
+    ck(!t2.isItemEnabled((i32)2) && !t2.isItemEnabledIdent((u8*)"flag") && t2.isItemEnabled((i32)1), "greyed out: Reply and Flag, not New");
+    i32 ri = (i32)-1;
+    for (i32 i = (i32)0; i < t2.nativeItemCount(); i = i + (i32)1)
+        {
+        if (t2.nativeItemTag(i) == (i32)2)
+            {
+            ri = i;
+            }
+        }
+    ck(ri >= (i32)0 && t2.nativeItemEnabled(ri) == (i32)0 && t2.nativeItemEnabled((i32)0) == (i32)1, "a native toolbar is told which items are greyed out");
+    // a click on the greyed-out item does nothing; on an enabled one it is a click
+    t2.layout((i16)600);
+    i32 before = t2.clickedTag();
+    UXToolbarItem* ri2 = t2.itemAt(ri);
+    UXEvent* e = new UXEvent();
+    e.kind = (u8)UXEventMouseDown;
+    e.x = (i16)(ri2.x + ri2.w / (i16)2);
+    e.y = (i16)8;
+    t2.mouseDown(e);
+    ck(t2.clickedTag() == before, "a click on a greyed-out item fires nothing");
+    UXToolbarItem* ni = t2.itemAt((i32)0);
+    e.x = (i16)(ni.x + ni.w / (i16)2);
+    t2.mouseDown(e);
+    ck(t2.clickedTag() == (i32)1, "...on an enabled item it is a click (its tag)");
+    t2.applyNativeItemClick((i32)2);
+    ck(t2.clickedTag() == (i32)1 && t2.skipFire, "a native click reported on a greyed-out item is not an action");
+    t2.skipFire = false;
+    // More...: the missing items, a greyed-out one dimmed and unpickable
+    UXMenu* mm2 = t2.moreMenu();
+    UXMenuItem* flagItem = (UXMenuItem*)0;
+    for (u32 i = (u32)0; i < mm2.items.count(); i = i + (u32)1)
+        {
+        UXMenuItem* mi = (UXMenuItem*)mm2.items.get(i);
+        if (is(mi.title, (u8*)"Flag"))
+            {
+            flagItem = mi;
+            }
+        }
+    ck(flagItem != (UXMenuItem*)0 && !flagItem.enabled, "More... shows a greyed-out item dimmed");
+    if (flagItem != (UXMenuItem*)0)
+        {
+        t2.morePicked(flagItem);
+        }
+    ck(t2.clickedTag() == (i32)1, "...and choosing it anyway does nothing");
+    // kept through rearranging, overflow and Reset, and undone by setItemEnabled(true)
+    t2.setItemIdentifiers((u8*)"flag,reply,new,flex,search");
+    t2.layout((i16)60);
+    t2.layout((i16)600);
+    ck(!t2.isItemEnabled((i32)2) && !t2.isItemEnabled((i32)4), "kept through a rearrangement and an overflow");
+    t2.setItemEnabled((i32)4, true);
+    ck(t2.isItemEnabled((i32)4) && !t2.isItemEnabled((i32)2), "setItemEnabled(true) undoes it for that item only");
+    t2.setItemEnabled((i32)2, true);
 
     // Reset
     t2.resetToDefaults();

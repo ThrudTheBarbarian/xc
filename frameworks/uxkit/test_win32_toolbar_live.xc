@@ -122,6 +122,11 @@ void main(void)
     ck(t.fired == (i32)1 && t.lastTag == (i32)0, "a real click on the first item (tag 0) fires it once, with tag 0");
     realClick(hwnd, (i32)a.x + (i32)tb.itemAt((i32)2).x + (i32)tb.itemAt((i32)2).w / (i32)2, (i32)a.y + (i32)a.h / (i32)2);
     ck(t.fired == (i32)2 && t.lastTag == (i32)7, "...a real click on a later item fires it once more, with its tag");
+    tb.setItemEnabled((i32)3, false); // Table, item 1: greyed out
+    win.displayAll();
+    realClick(hwnd, (i32)a.x + (i32)tb.itemAt((i32)1).x + (i32)tb.itemAt((i32)1).w / (i32)2, (i32)a.y + (i32)a.h / (i32)2);
+    ck(t.fired == (i32)2 && t.lastTag == (i32)7, "a real click on an item greyed out with setItemEnabled fires nothing");
+    tb.setItemEnabled((i32)3, true);
     Stdio.printf("-- a real click on the format bar\n");
     UXRect fa = fb.absoluteFrame();
     UXFormatButton* bold = fb.buttonFor((i32)UX_FMT_CMD_BOLD);

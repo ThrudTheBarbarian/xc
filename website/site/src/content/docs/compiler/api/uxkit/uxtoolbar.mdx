@@ -55,6 +55,7 @@ void onTool(UXControl* sender) {
 **Geometry** · [layout](#layout)
 **Inline** · [setInline](#setinline) · [setDrawsBand](#setdrawsband) · [inlineWidth](#inlinewidth)
 **Tooltips** · [setItemToolTip](#setitemtooltip) · [itemToolTip](#setitemtooltip)
+**Enabling** · [setItemEnabled](#setitemenabled) · [isItemEnabled](#setitemenabled) · [setItemEnabledIdent](#setitemenabled)
 
 ### addItem
 
@@ -114,6 +115,41 @@ the button's tool in the toolbar's own tooltip control on Windows.
 ```c
 tb.allowItem((u8*)"table", (u8*)"Spreadsheet", (u8*)"table", (i32)1, (i16)0);
 tb.setItemToolTip((u8*)"table", (u8*)"Insert a spreadsheet");
+```
+
+### setItemEnabled
+
+```c
+void setItemEnabled(i32 tag, bool on)
+bool isItemEnabled(i32 tag)
+bool setItemEnabledIdent(u8* ident, bool on)
+bool isItemEnabledIdent(u8* ident)
+```
+
+Greys out one item while it can't be used, and enables it again. A greyed-out
+item is drawn dimmed, isn't lit by the pointer, and a click on it does nothing.
+Its tooltip still shows. In the More… menu it is listed dimmed, and choosing it
+does nothing.
+
+The state is kept by tag, so it lasts through customisation, rearranging,
+overflow and every rebuild of a native toolbar, until the app enables the item
+again. The identifier forms look the tag up from the items on the bar or
+allowed on it; `setItemEnabledIdent` returns false when no item has that
+identifier. `setEnabled(false)` on the whole toolbar still disables every item.
+
+| Platform | Greyed out as |
+|---|---|
+| macOS | the `NSToolbarItem`'s enabled state, with automatic validation off for it |
+| Windows | `TB_ENABLEBUTTON` on the toolbar button |
+| Linux, the web, and inline bars | drawn in the format bar's disabled ink, taking no click or hover |
+| iOS | the `UIBarButtonItem`'s enabled state |
+| Android | the toolbar menu item's enabled state |
+
+```c
+// nothing selected: the actions on a message can't be used
+tb.setItemEnabled(TAG_REPLY, false);
+tb.setItemEnabled(TAG_ARCHIVE, false);
+tb.setItemEnabledIdent((u8*)"flag", false);
 ```
 
 ### addSpace

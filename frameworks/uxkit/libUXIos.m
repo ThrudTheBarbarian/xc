@@ -1496,6 +1496,27 @@ void ux_ios_toolbar_add(int handle, int node, int type, const char* label, int t
     UIToolbar* t = (UIToolbar*)c;
     t.items = [t.items arrayByAddingObject:it];
     }
+/* Grey out (on 0) or enable the bar item with this tag (UXToolbar.setItemEnabled). */
+void ux_ios_toolbar_set_enabled(int handle, int node, int tag, int on)
+    {
+    UIView* c = gCtl[handle][node];
+    if (![c isKindOfClass:UIToolbar.class])
+        return;
+    for (UIBarButtonItem* it in ((UIToolbar*)c).items)
+        if ([it isKindOfClass:UXBarItem.class] && ((UXBarItem*)it).uxTag == tag)
+            it.enabled = on ? YES : NO;
+    }
+/* For tests: 1 if the bar item with this tag is enabled, 0 if greyed out, -1 if none. */
+int ux_ios_test_toolbar_item_enabled(int handle, int node, int tag)
+    {
+    UIView* c = gCtl[handle][node];
+    if (![c isKindOfClass:UIToolbar.class])
+        return -1;
+    for (UIBarButtonItem* it in ((UIToolbar*)c).items)
+        if ([it isKindOfClass:UXBarItem.class] && ((UXBarItem*)it).uxTag == tag)
+            return it.enabled ? 1 : 0;
+    return -1;
+    }
 /* A search item (UXTB_SEARCH): a UISearchBar (minimal style) as the bar item's view, its delegate
    reporting each edit and the Search key to the toolbar by tag.  Text the app sets is not reported
    (UIKit calls the delegate for the user's edits only). */

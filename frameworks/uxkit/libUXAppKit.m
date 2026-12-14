@@ -7081,6 +7081,17 @@ void ux_ak_set_toolbar_changed_hook(void* changed)
 @property(strong, nonatomic) NSMutableArray* defaults;     // the app's default set (the palette's "default set")
 @property(assign, nonatomic) BOOL reportQueued;            // a change report is on its way to the model
 @end
+/* UXToolbar.setItemEnabled: the greyed-out items, "handle/tag", applied to every NSToolbarItem made
+   for them (the bar, a rebuild, the customization palette) and to the live ones when it changes. */
+static NSMutableSet* g_tb_disabled;
+static void ak_tb_apply_enabled(int handle, NSToolbarItem* it)
+    {
+    BOOL on = !(g_tb_disabled && [g_tb_disabled containsObject:[NSString stringWithFormat:@"%d/%ld", handle, (long)[it tag]]]);
+    [it setAutovalidates:NO]; /* or AppKit enables it again on its own */
+    [it setEnabled:on];
+    if ([[it view] isKindOfClass:[NSControl class]])
+        [(NSControl*)[it view] setEnabled:on];
+    }
 @implementation UXToolbarDelegate
 /* The bar is built from the model's arrangement (order); the palette's default set is the app's
    default set, where it gave one (UXToolbar.setDefaultItems). */
@@ -7181,6 +7192,7 @@ void ux_ak_set_toolbar_changed_hook(void* changed)
         if (!g_tb_search_fields)
             g_tb_search_fields = [NSMutableDictionary dictionary];
         g_tb_search_fields[[NSString stringWithFormat:@"%d/%d", self.handle, tag]] = sf;
+        ak_tb_apply_enabled(self.handle, item);
         return item;
         }
     NSToolbarItem* it = [[NSToolbarItem alloc] initWithItemIdentifier:ident];
@@ -7199,6 +7211,7 @@ void ux_ak_set_toolbar_changed_hook(void* changed)
         [it setTag:[self.tagmap[ident] intValue]];
         [b setToolTip:self.tips[ident]];
         [it setToolTip:self.tips[ident]];
+        ak_tb_apply_enabled(self.handle, it);
         return it;
         }
     [it setToolTip:self.tips[ident]];
@@ -7206,6 +7219,7 @@ void ux_ak_set_toolbar_changed_hook(void* changed)
     [it setTarget:self];
     [it setAction:@selector(xgToolbarClicked:)];
     [it setTag:[self.tagmap[ident] intValue]];
+    ak_tb_apply_enabled(self.handle, it);
     return it;
     }
 - (void)controlTextDidChange:(NSNotification*)note
@@ -7482,6 +7496,42 @@ void ux_ak_toolbar_tip(int tag, const char* tip)
     {
     if (tip && tip[0])
         g_tb_build_tips[[NSString stringWithFormat:@"xgtb_%d", tag]] = ak_ns(tip);
+    }
+/* Grey out (on 0) or enable the toolbar item with this tag in window handle's toolbar: remembered for
+   the items made later (a rebuild, the palette), and applied now to the ones on the bar. */
+void ux_ak_toolbar_set_enabled(int handle, int tag, int on)
+    {
+    if (handle <= 0 || handle >= UX_MAXW)
+        return;
+    if (!g_tb_disabled)
+        g_tb_disabled = [NSMutableSet set];
+    NSString* k = [NSString stringWithFormat:@"%d/%d", handle, tag];
+    if (on)
+        [g_tb_disabled removeObject:k];
+    else
+        [g_tb_disabled addObject:k];
+    for (NSToolbarItem* it in [[g_win[handle] toolbar] items])
+        {
+        if ([it tag] == tag)
+            ak_tb_apply_enabled(handle, it);
+        }
+    }
+/* For tests: 1 if the native toolbar item with this tag is enabled, 0 if greyed out, -1 if no item. */
+int ux_ak_test_toolbar_item_enabled(int handle, int tag)
+    {
+    if (handle <= 0 || handle >= UX_MAXW)
+        return -1;
+    for (NSToolbarItem* it in [[g_win[handle] toolbar] items])
+        {
+        if ([it tag] == tag)
+            {
+            BOOL on = [it isEnabled];
+            if ([[it view] isKindOfClass:[NSControl class]])
+                on = on && [(NSControl*)[it view] isEnabled];
+            return on ? 1 : 0;
+            }
+        }
+    return -1;
     }
 /* For tests: the tooltip of the native toolbar item with this tag in window handle's toolbar ("" none, 0 no item). */
 int ux_ak_test_toolbar_item_tip(int handle, int tag, char* buf, int cap)

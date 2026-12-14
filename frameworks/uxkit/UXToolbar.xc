@@ -106,6 +106,8 @@ class UXToolbarItem : Object
     Array<String>* tipIdents;      // setItemToolTip: the items' identifiers...
     Array<String>* tipTexts;       // ...and their tooltips, kept by identifier through every rearrangement
     bool nativeShown;              // a backend built a native toolbar from this one (nativeItemCount)
+    Array<String>* disabledTags;   // setItemEnabled: the tags of the items that can't be used now, kept
+                                   // by tag through every rearrangement, overflow and native rebuild
 
     void shortcutsChanged(Notification* note)
         {
@@ -141,6 +143,7 @@ class UXToolbarItem : Object
         tipIdents = new Array();
         tipTexts = new Array();
         nativeShown = false;
+        disabledTags = new Array();
         }
     void dealloc(void)
         {
@@ -400,6 +403,7 @@ class UXToolbarItem : Object
             UXMenuItem* mi = m.addItem(it.label, &self.morePicked);
             mi.setName(it.ident); // which allowed item it is
             mi.setIdent(String.withFormat("toolbar.more.%s", it.ident).cString());
+            mi.enabled = self.isItemEnabled(it.tag); // greyed out there too
             }
         if (miss.count() > (u32)0)
             {
@@ -411,7 +415,7 @@ class UXToolbarItem : Object
     void morePicked(UXMenuItem* mi)
         {
         UXToolbarItem* a = self.allowedItem(mi.name);
-        if (a == (UXToolbarItem*)0)
+        if (a == (UXToolbarItem*)0 || !self.isItemEnabled(a.tag))
             {
             return;
             }
@@ -584,6 +588,113 @@ class UXToolbarItem : Object
     // without one says its label when the label is not shown (an inline bar's picture-only button, or a
     // native toolbar's item with a picture, which the platform may show alone); the More... item says
     // "More items, and Customize Toolbar..." unless given its own ("more").
+    // ---- per-item enabling -----------------------------------------------------------------------
+    // Grey out one item while it can't be used (no message shown, say): it draws dimmed, takes no click
+    // or hover, shows dimmed in the More... menu, and its tooltip still shows.  Kept by tag, so it
+    // survives customisation, rearranging, overflow and every rebuild of a native toolbar; natively it
+    // is the platform's own disabled item (NSToolbarItem.enabled, TB_ENABLEBUTTON, UIBarButtonItem,
+    // MenuItem).  The whole bar's setEnabled still disables every item.
+    void setItemEnabled(i32 tag, bool on)
+        {
+        if (self.isItemEnabled(tag) == on)
+            {
+            return;
+            }
+        String* k = String.withFormat("%d", tag);
+        if (on)
+            {
+            for (u32 i = (u32)0; i < disabledTags.count(); i = i + (u32)1)
+                {
+                if (disabledTags.get(i).equals(k))
+                    {
+                    disabledTags.removeAt(i);
+                    break;
+                    }
+                }
+            }
+        else
+            {
+            disabledTags.add(k);
+            }
+        if (!on)
+            {
+            if (pressedIndex >= (i32)0 && pressedIndex < self.count() && self.itemAt(pressedIndex).tag == tag)
+                {
+                pressedIndex = (i32)-1;
+                }
+            if (hoveredIndex >= (i32)0 && hoveredIndex < self.count() && self.itemAt(hoveredIndex).tag == tag)
+                {
+                hoveredIndex = (i32)-1;
+                }
+            }
+        callback f void(i32 handle, i32 node, i32 tag, i32 on) = &gDriver.toolbarSetItemEnabled;
+        if (f) // (a callback is never an operand of && here: wasm32 misreads one, #1123)
+            {
+            if (owner != (UXViewTree*)0 && owner.winHandle != (i32)0)
+                {
+                f(owner.winHandle, (i32)index, tag, on ? (i32)1 : (i32)0);
+                }
+            }
+        self.setNeedsDisplay();
+        }
+    // Whether the item with this tag can be used (true unless setItemEnabled turned it off).
+    bool isItemEnabled(i32 tag)
+        {
+        String* k = String.withFormat("%d", tag);
+        for (u32 i = (u32)0; i < disabledTags.count(); i = i + (u32)1)
+            {
+            if (disabledTags.get(i).equals(k))
+                {
+                return false;
+                }
+            }
+        return true;
+        }
+    // The same by the item's identifier (allowItem, addItem): the tag of the item, on the bar or
+    // allowed, with that identifier.  False when no item has it.
+    bool setItemEnabledIdent(u8* ident, bool on)
+        {
+        i32 tag = self.tagOfIdent(ident);
+        if (tag == (i32)UXTB_MORE_TAG)
+            {
+            return false;
+            }
+        self.setItemEnabled(tag, on);
+        return true;
+        }
+    bool isItemEnabledIdent(u8* ident)
+        {
+        i32 tag = self.tagOfIdent(ident);
+        return tag == (i32)UXTB_MORE_TAG || self.isItemEnabled(tag);
+        }
+    i32 tagOfIdent(u8* ident)
+        {
+        if (ident == (u8*)0)
+            {
+            return (i32)UXTB_MORE_TAG;
+            }
+        for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
+            {
+            UXToolbarItem* it = self.itemAt(i);
+            if ((it.type == (i32)UXTB_ITEM || it.type == (i32)UXTB_SEARCH) && it.tag != (i32)UXTB_MORE_TAG && UXStr.same(it.ident, ident))
+                {
+                return it.tag;
+                }
+            }
+        UXToolbarItem* a = self.allowedItem(ident);
+        return a != (UXToolbarItem*)0 ? a.tag : (i32)UXTB_MORE_TAG;
+        }
+    // A click can reach this item: the bar and the item are both enabled (More... always can).
+    bool itemUsable(UXToolbarItem* it)
+        {
+        return self.isEnabled() && (it.tag == (i32)UXTB_MORE_TAG || self.isItemEnabled(it.tag));
+        }
+    // For a native toolbar: whether item i is enabled (1) or greyed out (0).
+    i32 nativeItemEnabled(i32 i)
+        {
+        UXToolbarItem* it = self.itemAt(i);
+        return it.tag == (i32)UXTB_MORE_TAG || self.isItemEnabled(it.tag) ? (i32)1 : (i32)0;
+        }
     void setItemToolTip(u8* ident, u8* text)
         {
         if (ident == (u8*)0)
@@ -843,6 +954,11 @@ class UXToolbarItem : Object
             {
             skipFire = true; // the driver fires next: More... shows its menu instead
             self.showMoreMenu((i32)0, (i32)self.bounds().h);
+            return;
+            }
+        if (!self.isItemEnabled(tag))
+            {
+            skipFire = true; // a greyed-out item: the driver's fire that follows is not an action
             return;
             }
         lastTag = tag;
@@ -1249,6 +1365,10 @@ class UXToolbarItem : Object
                 self.showMoreMenu((i32)hit.x, (i32)self.bounds().h);
                 return;
                 }
+            if (!self.itemUsable(hit))
+                {
+                return; // greyed out: takes no click
+                }
             if (inlineStyle)
                 {
                 pressedIndex = idx; // acts on the release, over the same item, as a button does
@@ -1275,9 +1395,9 @@ class UXToolbarItem : Object
         pressedIndex = (i32)-1;
         self.setNeedsDisplay();
         UXRect abs = self.absoluteFrame();
-        if (was < (i32)0 || self.itemAtLocalX((i16)((i32)e.x - (i32)abs.x)) != was)
+        if (was < (i32)0 || self.itemAtLocalX((i16)((i32)e.x - (i32)abs.x)) != was || !self.itemUsable(self.itemAt(was)))
             {
-            return; // released elsewhere: nothing
+            return; // released elsewhere (or the item was greyed out meanwhile): nothing
             }
         if (selectable)
             {
@@ -1296,6 +1416,10 @@ class UXToolbarItem : Object
             }
         UXRect abs = self.absoluteFrame();
         i32 i = self.isEnabled() ? self.itemAtLocalX((i16)((i32)e.x - (i32)abs.x)) : (i32)-1;
+        if (i >= (i32)0 && !self.itemUsable(self.itemAt(i)))
+            {
+            i = (i32)-1; // a greyed-out item isn't lit
+            }
         if (i != hoveredIndex)
             {
             hoveredIndex = i;
@@ -1328,6 +1452,10 @@ class UXToolbarItem : Object
                 if (selectable)
                     {
                     acc.value = i == selectedIndex ? (u8*)"on" : (u8*)"off";
+                    }
+                if (!self.itemUsable(it))
+                    {
+                    acc.hint = (u8*)"unavailable";
                     }
                 out.add(acc);
                 }
@@ -1391,17 +1519,19 @@ class UXToolbarItem : Object
                 // the picture: the app's image, else the UXIcon glyph, else none (a text button)
                 bool tall = (i32)b.h >= (i32)40;
                 bool hasPic = it.image != (UXImage*)0 || UXIcon.isKnown(it.icon);
+                bool usable = self.itemUsable(it);
+                i32 ink = usable ? (i32)1 : (i32)9; // a greyed-out item: grey ink
                 i32 lw = UXToolbar.tbSlen(it.label) * (i32)6;
                 i16 gx = tall ? (i16)(it.x + (i16)(((i32)it.w - (i32)16) / (i32)2)) : (i16)(it.x + (i16)6);
                 i16 gy = tall ? (i16)6 : (i16)(((i32)b.h - (i32)16) / (i32)2);
                 if (it.image != (UXImage*)0)
                     {
                     it.image.drawIn(g, UXGeom.make((i16)0, (i16)0, (i16)it.image.width(), (i16)it.image.height()),
-                                    UXGeom.make(gx, gy, (i16)16, (i16)16), (i32)255);
+                                    UXGeom.make(gx, gy, (i16)16, (i16)16), usable ? (i32)255 : (i32)96);
                     }
                 else if (hasPic)
                     {
-                    UXIcon.draw(g, it.icon, (i32)gx, (i32)gy, (i32)1);
+                    UXIcon.draw(g, it.icon, (i32)gx, (i32)gy, ink);
                     }
                 if (tall && hasPic)
                     {
@@ -1411,17 +1541,17 @@ class UXToolbarItem : Object
                         {
                         lx = (i16)(it.x + (i16)2);
                         }
-                    g.drawText(it.label, lx, (i16)(b.h - (i16)16), (i32)1, (i32)0);
+                    g.drawText(it.label, lx, (i16)(b.h - (i16)16), ink, (i32)0);
                     }
                 else if (tall)
                     {
                     // no picture: the label alone, centred in the button
                     i16 lx = (i16)(it.x + (i16)(((i32)it.w - lw) / (i32)2));
-                    g.drawText(it.label, lx < (i16)(it.x + (i16)2) ? (i16)(it.x + (i16)2) : lx, midY, (i32)1, (i32)0);
+                    g.drawText(it.label, lx < (i16)(it.x + (i16)2) ? (i16)(it.x + (i16)2) : lx, midY, ink, (i32)0);
                     }
                 else
                     {
-                    g.drawText(it.label, (i16)(it.x + (i16)(hasPic ? 26 : 6)), midY, (i32)1, (i32)0);
+                    g.drawText(it.label, (i16)(it.x + (i16)(hasPic ? 26 : 6)), midY, ink, (i32)0);
                     }
                 }
             }
@@ -1434,7 +1564,6 @@ class UXToolbarItem : Object
             UXBarButton.drawBand(g, b);
             }
         i32 h = (i32)b.h;
-        i32 ink = UXBarButton.inkColor(self.isEnabled());
         for (i32 i = (i32)0; i < self.count(); i = i + (i32)1)
             {
             UXToolbarItem* it = self.itemAt(i);
@@ -1451,13 +1580,15 @@ class UXToolbarItem : Object
                 {
                 continue;
                 }
-            UXBarButton.drawFace(g, (i32)it.x, (i32)it.w, h, selectable && i == selectedIndex, i == pressedIndex, i == hoveredIndex);
+            bool usable = self.itemUsable(it);
+            i32 ink = UXBarButton.inkColor(usable); // a greyed-out item: the format bar's disabled ink
+            UXBarButton.drawFace(g, (i32)it.x, (i32)it.w, h, selectable && i == selectedIndex, usable && i == pressedIndex, usable && i == hoveredIndex);
             i32 gx = (i32)it.x + ((i32)it.w - (i32)16) / (i32)2;
             i32 gy = (h - (i32)16) / (i32)2;
             if (it.image != (UXImage*)0)
                 {
                 it.image.drawIn(g, UXGeom.make((i16)0, (i16)0, (i16)it.image.width(), (i16)it.image.height()),
-                                UXGeom.make((i16)gx, (i16)gy, (i16)16, (i16)16), (i32)255);
+                                UXGeom.make((i16)gx, (i16)gy, (i16)16, (i16)16), usable ? (i32)255 : (i32)96);
                 }
             else if (!UXIcon.drawRGB(g, it.icon, gx, gy, ink))
                 {
