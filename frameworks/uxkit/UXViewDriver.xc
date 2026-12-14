@@ -790,6 +790,9 @@ protocol UXViewDriver
     // checker, a user-chosen Android service), so UXKit leaves its checking off there while
     // UXSpelling.setOnDeviceOnly(true) (the default) holds.
     optional i32 spellCheckerIsLocal(void);
+    // 1 where spell checking is never switched on, whatever the app asks (the web: a browser's checker
+    // may send the text to a server, and a page can neither see nor prevent that).
+    optional i32 spellCheckingRefused(void);
     // The spelling policy, for what the toolkit does not push view by view (the web page's own text
     // fields): 1 when the app accepts the platform's checker wherever it is (setOnDeviceOnly(false)), 0
     // (the default) when only an on-device checker may run.

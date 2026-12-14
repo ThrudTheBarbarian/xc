@@ -36,9 +36,11 @@ void main(void)
        "the menu's toggles unmarked and dimmed");
     s0.menuTyping(s0.typingItem);
     ck(pv.isSpellChecking(), "picking the dimmed toggle changes nothing");
+    ck(UXStr.len(UXSpelling.unavailableReason()) > (u16)0, "...and there is a reason to show for it");
     UXSpelling.setOnDeviceOnly(false);
     ck(!UXSpelling.isOnDeviceOnly() && UXSpelling.isAvailable() && pv.spellingFlags() == (i32)(UX_SPELL_TYPING | UX_SPELL_GRAMMAR),
        "the platform's checker accepted (setOnDeviceOnly(false)): asked again");
+    ck(UXStr.len(UXSpelling.unavailableReason()) == (u16)0, "...and no reason given once it is available");
     s0.refreshChecks();
     ck(s0.typingItem.checked && s0.typingItem.enabled, "...and the toggle marked and live");
 

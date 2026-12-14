@@ -1160,7 +1160,25 @@ class UXTextView : UXView<UXFindable>
     // accepted the platform's checker (setOnDeviceOnly(false)).
     static bool spellingAllowed(void)
         {
+        if (UXTextView.spellCheckingRefused())
+            {
+            return false;
+            }
         return gUXSpellOpen || UXTextView.spellCheckerIsLocal();
+        }
+    // Whether this backend never spell checks, whatever the app asks (the web).
+    static bool spellCheckingRefused(void)
+        {
+        if (gDriver == (UXViewDriver*)0)
+            {
+            return false;
+            }
+        callback f i32(void) = &gDriver.spellCheckingRefused;
+        if (f)
+            {
+            return f() != (i32)0;
+            }
+        return false;
         }
     void pushSpelling(void)
         {

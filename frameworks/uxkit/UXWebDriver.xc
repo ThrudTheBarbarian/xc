@@ -1780,11 +1780,11 @@ class UXWebDriver : Object<UXViewDriver>
         {
         return ux_tv_spelling(handle, node);
         }
-    // The browser's checker may be a cloud service (spellCheckerIsLocal is left out: not local), so the
-    // page's own fields take the app's policy too.
-    void setSpellingOpen(i32 open)
+    // The browser's checker may send the text to a server, and a page can neither see nor prevent that,
+    // so the web never spell checks (the page writes spellcheck false on every editor and field).
+    i32 spellCheckingRefused(void)
         {
-        ux_spell_policy(open);
+        return (i32)1;
         }
     void textViewSetPlaceholder(i32 handle, i32 node, u8* text)
         {

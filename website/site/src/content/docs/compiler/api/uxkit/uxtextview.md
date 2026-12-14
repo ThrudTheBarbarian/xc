@@ -413,15 +413,17 @@ or [`htmlText`](#htmltext--sethtmltext), and the checker changes no word by
 itself.
 
 By default, spell checking runs only where the platform's checker is known to
-stay on the device. On the web and on Android it's off unless the app accepts
-the platform's checker with
+stay on the device. On Android it's off unless the app accepts the user's
+checker with
 [`UXSpelling.setOnDeviceOnly(false)`](/compiler/api/uxkit/uxspelling/#setondeviceonly--isondeviceonly).
+On the web it's always off: a browser may send the text to a server to check
+it, and a page can neither see nor prevent that.
 
 | Platform | Spelling | Grammar | On the device |
 |---|---|---|---|
 | macOS | NSTextView's continuous spell checking | yes | yes |
 | Windows 8 and later | RichEdit's own checker | no | yes |
-| Web | the editor's `spellcheck` | no | not guaranteed: off by default |
+| Web | none: always off (the browser's checker may send the text away) | no | — |
 | iOS | UITextView's spell checking | no | yes |
 | Android | the EditText's spell checker | no | not guaranteed: off by default |
 | Linux (GTK 4) | none: a GtkTextView has no checker | no | — |

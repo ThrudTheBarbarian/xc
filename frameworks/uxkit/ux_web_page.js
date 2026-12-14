@@ -710,15 +710,11 @@
   const fieldHide = (token) => {
     if (field && (token === undefined || token === field.token)) { field.el.remove(); field = null; }
   };
-  // Spell checking here is the BROWSER's, which may be a cloud service the user turned on (Chrome's
-  // Enhanced spell check, Edge's Editor), and a page can neither see nor stop that.  So unless the app
-  // accepts it (UXSpelling.setOnDeviceOnly(false), 'spellPolicy'), no editor or field of the page is
-  // spell checked: spellcheck is written false, since a browser checks editable text by default.
-  // An element's own wish is kept in data-spell ('1': check it), which the policy may still veto.
-  let uxSpellOpen = false;
-  const uxSpellApply = (el) => {
-    el.spellcheck = uxSpellOpen && el.dataset.spell === '1' && el.dataset.sensitive !== '1';
-  };
+  // Spell checking here would be the BROWSER's, which may be a cloud service the user turned on
+  // (Chrome's Enhanced spell check, Edge's Editor), and a page can neither see nor stop that.  So no
+  // editor or field of the page is ever spell checked: spellcheck is written false, since a browser
+  // checks editable text by default.  (An element's wish is still kept in data-spell, unused.)
+  const uxSpellApply = (el) => { el.spellcheck = false; };
   // Sensitive text (UXTextField/UXTextView.setSensitive): shown, but the browser does not spellcheck,
   // correct, capitalise, complete or offer writing suggestions for it.
   const uxQuiet = (el, on) => {
@@ -1206,12 +1202,7 @@
   // The worker's text-view requests (and, on a plain page, the browser shim's direct calls).
   const textView = (q) => {
     if (q.op === 'make') { tvMake(q); tvFrame(q); return 1; }
-    if (q.op === 'spellPolicy') {
-      uxSpellOpen = !!q.open;
-      for (const t of tvs.values()) uxSpellApply(t.el);
-      if (field) uxSpellApply(field.el);
-      return 1;
-    }
+    if (q.op === 'spellPolicy') return 1; // no policy opens the browser's checker (see uxSpellApply)
     if (q.op === 'drawnFocus') {
       // the keyboard to a view the toolkit draws: off any editor, onto the canvas (focusable from code)
       const ae = document.activeElement;

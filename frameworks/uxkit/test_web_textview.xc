@@ -13,6 +13,7 @@
 #import "UXView.xc"
 #import "UXTextView.xc"
 #import "UXSpelling.xc"
+#import "UXText.xc"
 #import "UXGeometry.xc"
 #import "format_checks.xc"
 
@@ -100,9 +101,8 @@ class Steps : Object<UXTextViewDelegate>
             step = (i32)6;
             // the full set: headings, fonts, sizes, colours, highlights, alignment, indents
             gFails = gFails + FormatChecks.run(gWebWin.contentView, tv, new WebProbe(), (i32)200);
-            // spelling: the browser's checker may be a cloud service, so by default (on the device only)
-            // the editor's spellcheck is written false, even when asked; once the app accepts the
-            // browser's checker it is on, off read-only, and never in the HTML
+            // spelling: the browser's checker may send the text to a server, so the web never spell
+            // checks: spellcheck is written false whatever the app asks, and never in the HTML
             Stdio.printf("-- spelling\n");
             String* sh0 = tv.htmlText();
             ck(UXSpelling.isOnDeviceOnly() && tv.isSpellChecking() && tv.nativeSpelling() == (i32)0,
@@ -111,15 +111,16 @@ class Steps : Object<UXTextViewDelegate>
             ck(tv.nativeSpelling() == (i32)0, "spelling: ...still false when setSpellChecking(true) is asked");
             UXSpelling.setOnDeviceOnly(false);
             tv.setSpellChecking(true);
-            ck(tv.nativeSpelling() == (i32)UX_SPELL_TYPING, "spelling: the browser's checker accepted (setOnDeviceOnly(false)): spellcheck true");
-            tv.setEditable(false);
-            ck(tv.nativeSpelling() == (i32)0, "spelling: read-only, off");
-            tv.setEditable(true);
-            tv.setSpellChecking(false);
-            ck(tv.nativeSpelling() == (i32)0, "spelling: setSpellChecking(false): off");
-            tv.setSpellChecking(true);
-            ck(tv.nativeSpelling() == (i32)UX_SPELL_TYPING && tv.htmlText().equals(sh0) && !sh0.contains(String.withCString((u8*)"spellcheck")),
-               "spelling: back on; the HTML unchanged and without the attribute");
+            ck(tv.nativeSpelling() == (i32)0 && !UXSpelling.isAvailable(),
+               "spelling: setOnDeviceOnly(false) does not open the browser's checker: spellcheck still false, not available");
+            ck(UXText.contains(UXSpelling.unavailableReason(), (u8*)"browser"), "spelling: the reason names the browser");
+            UXMenu* sm = new UXMenu();
+            UXSpelling* sc = UXSpelling.addSpellingItems(sm, (UXView*)tv);
+            ck(!sc.typingItem.enabled && !sc.grammarItem.enabled && !sc.typingItem.checked,
+               "spelling: the menu's toggles dimmed and unmarked");
+            ck(tv.htmlText().equals(sh0) && !sh0.contains(String.withCString((u8*)"spellcheck")),
+               "spelling: the HTML unchanged and without the attribute");
+            UXSpelling.setOnDeviceOnly(true);
             Stdio.printf(gFails == (i32)0 ? "PASS: UXTextView in a browser\n" : "FAIL: %d check(s)\n", gFails);
             gTheApp.stop();
             }

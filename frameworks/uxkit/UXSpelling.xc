@@ -25,12 +25,12 @@ class UXSpelling : Object
 
     // ---- where the text may go -------------------------------------------------------------------
     // On the device only (true, the default): spell checking runs only where the platform's checker is
-    // known to stay on the device (AppKit, Windows, iOS).  A browser's checker may be a cloud service the
-    // user turned on (Chrome's Enhanced spell check, Edge's Editor send the text away, and a page can
-    // neither see nor stop that), and Android's is whichever service the user picked, so on the web and
-    // Android the text views and the page's fields are not spell checked unless the app calls
-    // setOnDeviceOnly(false) to accept the platform's checker there.  Set it at launch, before any text
-    // view is made: views made earlier take it at their next spelling change.
+    // known to stay on the device (AppKit, Windows, iOS).  Android's checker is whichever service the
+    // user picked, so Android is not spell checked unless the app calls setOnDeviceOnly(false) to accept
+    // it.  The web is never spell checked, whatever the app asks: a browser's checker may send the text
+    // to a server (Chrome's Enhanced spell check, Edge's Editor), and a page can neither see nor prevent
+    // that.  Set it at launch, before any text view is made: views made earlier take it at their next
+    // spelling change.
     static void setOnDeviceOnly(bool on)
         {
         UXTextView.setSpellingOpen(!on);
@@ -44,6 +44,30 @@ class UXSpelling : Object
     static bool isAvailable(void)
         {
         return UXTextView.spellingAllowed();
+        }
+    // Why spell checking is off here, in words an app can show beside the dimmed menu items or in its
+    // help ("" when it is available).
+    static u8* unavailableReason(void)
+        {
+        if (UXTextView.spellingAllowed())
+            {
+            return (u8*)"";
+            }
+        if (UXTextView.spellCheckingRefused())
+            {
+            return (u8*)"Not available in the browser: browsers may send text to a server to check it, "
+                        "and a page cannot see or prevent that.";
+            }
+        if (gDriver == (UXViewDriver*)0)
+            {
+            return (u8*)"No spell checker here.";
+            }
+        callback f i32(void) = &gDriver.textViewSetSpelling;
+        if (!f)
+            {
+            return (u8*)"This system has no spell checker.";
+            }
+        return (u8*)"Off: this system's spell checker may send text off the device.";
         }
 
     // A Spelling and Grammar submenu added to menu (an Edit menu), acting on target (a UXTextView or a
