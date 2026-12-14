@@ -1412,7 +1412,11 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
             [self narrowLength:node.values[i] to:retTypes.firstObject];
         // `return nil` from a function that does not return a pointer.
         [self checkNilLiteral:node.values[i] against:self.expectedType];
+        // A method declared to return a class by name returns a reference, so
+        // `return p` of a pointer is no copy (#1530). As the port.
+        self.returnFlow = YES;
         [self checkPackFlow:node.values[i] to:self.expectedType compound:NO];
+        self.returnFlow = NO;
         }
     self.expectedType = prev;
 

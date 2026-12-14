@@ -58,6 +58,8 @@
 @property(nonatomic, readwrite) NSUInteger totalVirtualSlots;
 
 @property(nonatomic) XTTypeTable* typeTable;
+/// checkPackFlow:to:compound: is checking a return (#1530).
+@property(nonatomic) BOOL returnFlow;
 @property(nonatomic) XTDiagnosticEngine* diagnostics;
 @property(nonatomic) NSMutableArray<XTScope*>* scopeStack;
 @property(nonatomic) NSMutableSet<NSString*>* registeredEnumNames;

@@ -5268,12 +5268,39 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
                                  at:expr.location];
     }
 
+/****************************************************************************\
+|* A class pointer reaching a class-value slot (a declaration, an assignment,
+|* an argument) is refused (#1530): `Range r = p` with p a Range* compiled,
+|* and r came out zero-filled. `new T(...)` and `p.clone()` make the value, so
+|* they pass, and so does a return: a method declared to return a class by
+|* name returns a reference. As the port's checkPtrToValue.
+\****************************************************************************/
+- (void)checkPtrToValue:(XTASTNode*)expr to:(nullable XTType*)type
+    {
+    XTType* from = expr.resolvedType;
+    if (self.returnFlow || !expr || !type || !from || [type isKindOfClass:[XTPointerType class]] || type.kind != XTTypeKindClass
+        || ![from isKindOfClass:[XTPointerType class]])
+        return;
+    XTType* fc = ((XTPointerType*)from).pointeeType;
+    if (!fc || fc.kind != XTTypeKindClass)
+        return;
+    if ([expr isKindOfClass:[XTNewExprNode class]])
+        return;
+    if ([expr isKindOfClass:[XTMethodCallExprNode class]] && [((XTMethodCallExprNode*)expr).methodName isEqualToString:@"clone"])
+        return;
+    [self.diagnostics emitError:[NSString stringWithFormat:@"'%@' does not convert to the class value '%@': declare the variable '%@' "
+                                                           @"to keep the pointer, or copy the object with clone()",
+                                                           from.displayName, type.displayName, from.displayName]
+                             at:expr.location];
+    }
+
 - (void)checkPackFlow:(XTASTNode*)expr to:(nullable XTType*)type compound:(BOOL)compound
     {
     if (!compound)
         {
         [self checkIntToClass:expr to:type];
         [self checkStructClass:expr to:type];
+        [self checkPtrToValue:expr to:type];
         }
     if ([self f64AdoptLiteral:expr to:type])
         return;
