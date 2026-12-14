@@ -1313,55 +1313,55 @@ class Math
 
     static double E(void)
         {
-        return 2.718281828459048d;
+        return 2.718281828459045d;
         }
     static double LOG2E(void)
         {
-        return 1.4426950408889638d;
+        return 1.4426950408889634d;
         }
     static double LOG10E(void)
         {
-        return 0.4342944819032519d;
+        return 0.4342944819032518d;
         }
     static double LN2(void)
         {
-        return 0.6931471805599454d;
+        return 0.6931471805599453d;
         }
     static double LN10(void)
         {
-        return 2.3025850929940432d;
+        return 2.302585092994046d;
         }
     static double PI(void)
         {
-        return 3.1415926535897967d;
+        return 3.141592653589793d;
         }
     static double PI_2(void)
         {
-        return 1.5707963267948983d;
+        return 1.5707963267948966d;
         }
     static double PI_4(void)
         {
-        return 0.7853981633974492d;
+        return 0.7853981633974483d;
         }
     static double INV_PI(void)
         {
-        return 0.3183098861837905d;
+        return 0.3183098861837907d;
         }
     static double TWO_PI(void)
         {
-        return 6.283185307179593d;
+        return 6.283185307179586d;
         }
     static double TWO_SQRTPI(void)
         {
-        return 1.1283791670955132d;
+        return 1.1283791670955126d;
         }
     static double SQRT2(void)
         {
-        return 1.4142135623730958d;
+        return 1.4142135623730951d;
         }
     static double SQRT1_2(void)
         {
-        return 0.7071067811865479d;
+        return 0.7071067811865476d;
         }
 
     // ── the rest of Math (#1469) ─────────────────────────────────────
