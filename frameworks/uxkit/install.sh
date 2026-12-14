@@ -2,8 +2,7 @@
 # install.sh — build libUXKit for each target and install it in the third-party tree, so a program
 # outside this tree is `xcc -A <target> app.xc` with `#use <UXKit>` and nothing else:
 #
-#     <3p>/uxkit/<target>/libUXKit-<major>-<minor>.<ext>   the library
-#     <3p>/uxkit/<target>/libUXKit.<ext>                   -> the versioned one
+#     <3p>/uxkit/<target>/libUXKit-<major>-<minor>.<ext>   the library, under that name only
 #     <3p>/uxkit/xc/UXAbi.xc, UXVersion.xc                 the version contract a client imports
 #
 # <3p> is the compiler's own third-party tree (below): /opt/xcc/<version>/3p for xcc 0.90 and
@@ -25,6 +24,14 @@
 #     android  Android: libUXKit.so needs the NDK-built shim libUXAndroid.so (installed beside it)
 #              and the bridge's classes.dex, which the APK carries too
 #
+# The library is BUILT under its versioned name, so the name a client records (the install name on
+# macOS, the SONAME on Linux and Android, the DLL name on Windows) carries major.minor, and there is
+# no unversioned libUXKit.<ext> beside it.  A client built against an older minor then looks for a
+# name that is not there and is refused at load, instead of running on a stale layout; `#use <UXKit>`
+# finds lib<name>-<maj>-<min>.<ext> when there is no unversioned file.  An older minor's files and an
+# unversioned name left by an earlier install are removed, so that lookup cannot pick them.  The web
+# (wasm32) is the exception: its loader fetches the library by the module's unversioned name.
+#
 # arm9 (GEM) is built and deployed by `make libUXKit.so ARCH=arm9`, which needs the GEM loader
 # checkout.  Usage: sh install.sh [target ...]   (default: arm64 win64 wasm32 ios-sim android)
 set -e
@@ -39,6 +46,7 @@ dest=$tp/uxkit
 maj=$(sed -n 's/^#define UXK_MAJOR[[:space:]]*//p' "$here/UXVersion.xc")
 min=$(sed -n 's/^#define UXK_MINOR[[:space:]]*//p' "$here/UXVersion.xc")
 targets=${*:-arm64 win64 x86_64 wasm32 ios-sim android}
+lib=libUXKit-$maj-$min
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 mkdir -p "$dest/xc"
 cp "$here/UXAbi.xc" "$here/UXVersion.xc" "$dest/xc/"
@@ -53,50 +61,62 @@ for t in $targets; do
     arm64)
       cc -fobjc-arc -fno-objc-msgsend-selector-stubs -O2 -c "$here/libUXAppKit.m" -o "$work/uxappkit.o"
       ar rcs "$work/libUXAppKitShim.a" "$work/uxappkit.o"
-      "$xcc" -A arm64 --emit-lib -I "$here" "$here/UXKit.xc" -o "$work/libUXKit.dylib" -Wl,"$work/libUXAppKitShim.a"
+      "$xcc" -A arm64 --emit-lib -I "$here" "$here/UXKit.xc" -o "$work/$lib.dylib" -Wl,"$work/libUXAppKitShim.a"
       ext=dylib ;;
     win64)
-      "$xcc" -A win64 --emit-lib -I "$here" "$here/UXKit.xc" -o "$work/libUXKit.dll"
+      "$xcc" -A win64 --emit-lib -I "$here" "$here/UXKit.xc" -o "$work/$lib.dll"
       ext=dll ;;
     x86_64)
       sh "$here/tools/build_libuxgtk.sh" "$work/linux" --with-link-inputs >/dev/null || { echo "install: no Linux machine for the GTK shim; skipped $t"; continue; }
-      "$xcc" -A x86_64 --emit-lib -I "$here" "$here/UXKit.xc" -o "$work/libUXKit.so" -L "$work/linux" -lUXGtk -lgtk-4 -lGL
+      "$xcc" -A x86_64 --emit-lib -I "$here" "$here/UXKit.xc" -o "$work/$lib.so" -L "$work/linux" -lUXGtk -lgtk-4 -lGL
       mkdir -p "$dest/$t"
       cp "$work/linux/libUXGtk.so" "$dest/$t/"
       ext=so ;;
     arm64-linux)
       [ -n "${UX_PI_HOST:-}" ] && UX_LINUX_HOST=$UX_PI_HOST sh "$here/tools/build_libuxgtk.sh" "$work/pi" --with-link-inputs >/dev/null \
           || { echo "install: no UX_PI_HOST for the arm64 GTK shim; skipped $t"; continue; }
-      "$xcc" -A arm64-linux --emit-lib -I "$here" "$here/UXKit.xc" -o "$work/libUXKit.so" -L "$work/pi" -lUXGtk -lgtk-4 -lGL
+      "$xcc" -A arm64-linux --emit-lib -I "$here" "$here/UXKit.xc" -o "$work/$lib.so" -L "$work/pi" -lUXGtk -lgtk-4 -lGL
       mkdir -p "$dest/$d"
       cp "$work/pi/libUXGtk.so" "$dest/$d/"
       ext=so ;;
     wasm32)
-      "$xcc" -A wasm32 --emit-lib -I "$here" "$here/UXKit.xc" -o "$work/libUXKit.wasm"
+      "$xcc" -A wasm32 --emit-lib -I "$here" "$here/UXKit.xc" -o "$work/$lib.wasm"
       mkdir -p "$dest/$t"
-      cp "$work/libUXKit.json" "$here/ux_web_browser.js" "$here/ux_web_page.js" "$dest/$t/"
+      cp "$work/$lib.json" "$here/ux_web_browser.js" "$here/ux_web_page.js" "$dest/$t/"
       ext=wasm ;;
     ios-sim)
       sdk=$(xcrun --sdk iphonesimulator --show-sdk-path 2>/dev/null) || { echo "install: no iOS simulator SDK; skipped $t"; continue; }
       xcrun -sdk iphonesimulator clang -target arm64-apple-ios15.0-simulator -fobjc-arc -fno-objc-msgsend-selector-stubs \
           -O2 -c "$here/libUXIos.m" -o "$work/uxios.o"
       ar rcs "$work/libUXIosShim.a" "$work/uxios.o"
-      SDKROOT=$sdk "$xcc" -A ios-sim --emit-lib -I "$here" "$here/UXKit.xc" -o "$work/libUXKit.dylib" -Wl,"$work/libUXIosShim.a"
+      SDKROOT=$sdk "$xcc" -A ios-sim --emit-lib -I "$here" "$here/UXKit.xc" -o "$work/$lib.dylib" -Wl,"$work/libUXIosShim.a"
       ext=dylib ;;
     android)
       ndk=$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"/ndk/*/toolchains/llvm/prebuilt/*/bin 2>/dev/null | sort -V | tail -1)
       [ -n "$ndk" ] || { echo "install: no Android NDK; skipped $t"; continue; }
       "$ndk/aarch64-linux-android26-clang" -shared -fPIC -O2 -Wl,-soname,libUXAndroid.so "$here/libUXAndroid.c" \
           -llog -landroid -o "$work/libUXAndroid.so"
-      "$xcc" -A android --emit-lib -I "$here" "$here/UXKit.xc" --needed libUXAndroid.so -o "$work/libUXKit.so"
+      "$xcc" -A android --emit-lib -I "$here" "$here/UXKit.xc" --needed libUXAndroid.so -o "$work/$lib.so"
       mkdir -p "$dest/$t"
       cp "$work/libUXAndroid.so" "$here/tools/android/classes.dex" "$dest/$t/"
       ext=so ;;
     *) echo "install: no recipe for $t yet"; continue ;;
   esac
   mkdir -p "$dest/$d"
-  cp "$work/libUXKit.$ext" "$dest/$d/libUXKit-$maj-$min.$ext"
-  ln -sf "libUXKit-$maj-$min.$ext" "$dest/$d/libUXKit.$ext"
-  echo "installed: $dest/$d/libUXKit.$ext -> libUXKit-$maj-$min.$ext"
+  # no unversioned name, and no other minor's library, for #use <UXKit> to find
+  for old in "$dest/$d/libUXKit.$ext" "$dest/$d/libUXKit.json" "$dest/$d"/libUXKit-*."$ext" "$dest/$d"/libUXKit-*.json; do
+    case $old in "$dest/$d/$lib".*) continue ;; esac
+    [ -e "$old" ] || [ -L "$old" ] || continue
+    rm -f "$old"
+  done
+  cp "$work/$lib.$ext" "$dest/$d/$lib.$ext"
+  if [ "$t" = wasm32 ]; then
+    # The web loader fetches lib<module>.wasm and .json by the module's unversioned name, which is
+    # what the app imports, so the web keeps those names too.  A web app ships its library beside
+    # its page, so there is no shared copy for a stale page to pick up.
+    ln -sf "$lib.wasm" "$dest/$d/libUXKit.wasm"
+    ln -sf "$lib.json" "$dest/$d/libUXKit.json"
+  fi
+  echo "installed: $dest/$d/$lib.$ext"
 done
 echo "done. a client:  #use <UXKit>, then new UXApplication(), a delegate and run()"
