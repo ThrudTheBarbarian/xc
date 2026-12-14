@@ -361,6 +361,8 @@
             // initialiser is not code that runs.
             if (d.kidCount() > (u32)0)
                 {
+                if (self.refuseLargeArray(d.op()))
+                    return (IRModule*)0;
                 Array* bytes = self.foldInitialiser(d.kid((u32)0), d.op());
                 if (bytes != 0)
                     g.setBytes(bytes);

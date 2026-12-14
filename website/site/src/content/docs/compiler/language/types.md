@@ -516,9 +516,15 @@ and in a local one alike — so a rectangular table is flattened by hand and
 indexed `row * width + col`. (Heap arrays from `new T[N]` are one-dimensional
 for the same reason.)
 
-A global, local or field array is at most 4 GB, on every target; a larger one
-is a compile error that says so. Allocate it with `new T[n]` instead: on
-arm64, x86-64 and win64 a heap array takes any size.
+A global, local or field array is at most 4 GB; a larger one is a compile
+error that says so. Allocate it with `new T[n]` instead: on arm64, x86-64 and
+win64 a heap array takes any size.
+
+On x86-64 Linux (`-A x86_64`), a global array with no initialiser may be
+larger than 4 GB, statically or dynamically linked. It takes no space in the
+executable: it is laid out after all other data and reached through the GOT,
+and only the pages the program touches are backed by memory. A local array, a
+field, or a global with an initialiser keeps the 4 GB limit there too.
 
 ### Range initialiser
 
