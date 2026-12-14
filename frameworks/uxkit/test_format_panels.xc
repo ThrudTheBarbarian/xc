@@ -8,7 +8,23 @@
 #import "UXDocView.xc"
 #import "UXParts.xc"
 #import "UXMenu.xc"
+#import "NotificationCenter.xc"
 i32 gFails = 0;
+// Counts UXTextSelectionDidChangeNotification and keeps the last one's owner and range.
+class SelSpy : Object
+    {
+    i32 count;
+    Object* owner;
+    i32 loc;
+    i32 len;
+    void heard(Notification* n)
+        {
+        count = count + (i32)1;
+        owner = n.object;
+        loc = ((Number*)n.userInfo.get(String.withCString((u8*)"location"))).asI32();
+        len = ((Number*)n.userInfo.get(String.withCString((u8*)"length"))).asI32();
+        }
+    }
 void ck(bool ok, u8* what)
     {
     Stdio.printf("  %s %s\n", ok ? "ok  " : "FAIL", what);
@@ -95,6 +111,49 @@ void main(void)
     UXFormatPanels.applyFont(ro, (u8*)"Georgia", (i32)20, true, true);
     UXFormatPanels.applyColour(ro, (i32)$FF0000);
     ck(ro.selectionStyle().font == (String*)0 && !ro.selectionStyle().bold && ro.selectionStyle().color == (i32)-1, "a read-only view is left alone");
+
+    Stdio.printf("-- following the selection (modeless panels)\n");
+    SelSpy* spy = new SelSpy();
+    NotificationCenter.shared().addObserver(spy, &spy.heard, String.withCString(UXTextSelectionDidChangeNotification), (Object*)0);
+    UXTextView* a = new UXTextView();
+    a.setText(String.withCString((u8*)"first view text"));
+    UXTextView* b = new UXTextView();
+    b.setHTMLText((u8*)"<p><span style=\"font-family:'Verdana'\">second</span> view</p>");
+    i32 before = spy.count;
+    a.setSelectedRange(Range.make((i32)6, (i32)4));
+    ck(spy.count > before && spy.owner == (Object*)a && spy.loc == (i32)6 && spy.len == (i32)4,
+       "a text view's selection change posts UXTextSelectionDidChangeNotification with its owner and range");
+    before = spy.count;
+    b.becomeFirstResponder();
+    ck(spy.count > before && spy.owner == (Object*)b, "...and so does taking the keyboard");
+    UXFontPanel* fp = UXFontPanel.shared();
+    UXColourPanel* cp = UXColourPanel.shared();
+    fp.setFollowing(true);
+    cp.setFollowing(true);
+    a.setSelectedRange(Range.make((i32)0, (i32)5));
+    ck(fp.targetText() == a && cp.targetText() == a, "an open panel takes the view whose selection moved");
+    b.setSelectedRange(Range.make((i32)0, (i32)6));
+    ck(fp.targetText() == b && fp.shownFamily() != (String*)0 && fp.shownFamily().equals(String.withCString((u8*)"Verdana")),
+       "...rebinds to another view and shows its selection's font");
+    fp.choose((u8*)"Georgia", (i32)20, true, false, true);
+    UXTextStyle* bs = b.selectionStyle();
+    ck(bs.font != (String*)0 && bs.font.equals(String.withCString((u8*)"Georgia")) && (i32)bs.size == (i32)20 && bs.bold && bs.underline,
+       "a change in the font panel applies live to the new owner's selection (family, size, bold, underline)");
+    ck(a.selectionStyle().font == (String*)0, "...and not to the view it left");
+    cp.choose((i32)$336699);
+    ck(b.selectionStyle().color == (i32)$336699 && cp.shownColour() == (i32)$336699, "a change in the colour panel applies live too");
+    UXTextView* round = new UXTextView();
+    round.setHTMLText(b.htmlText().cString());
+    round.setSelectedRange(Range.make((i32)0, (i32)6));
+    ck(round.selectionStyle().font != (String*)0 && round.selectionStyle().font.equals(String.withCString((u8*)"Georgia")) && round.selectionStyle().color == (i32)$336699,
+       "...round-tripping through toHTML and fromHTML");
+    a.readOnly = true;
+    a.setSelectedRange(Range.make((i32)1, (i32)3));
+    ck(fp.targetText() != a && fp.targetText() == round, "a read-only view's selection does not take the panel");
+    ck(UXFormatPanels.hexText((i32)$0A1B2C).equals(String.withCString((u8*)"#0A1B2C")) && UXFormatPanels.parseNumber((u8*)"1f", (i32)16) == (i32)31 && UXFormatPanels.parseNumber((u8*)"18pt", (i32)10) == (i32)18,
+       "the colour panel's hex text and the size and hex parsing");
+    fp.setFollowing(false);
+    cp.setFollowing(false);
 
     Stdio.printf(gFails == (i32)0 ? "PASS: format panels\n" : "FAIL: %d check(s)\n", gFails);
     }

@@ -1,8 +1,11 @@
 // test_win32_format_panels.xc — a Format menu's Show Fonts and Show Colours on Win32 (UXFormatPanels):
-// the real ChooseFont and ChooseColor dialogs, opened from the menu items on the selection of the text
-// view that has the keyboard (a RichEdit).  A hook (the driver's test slot, as in test_win32_pickers)
-// reads what each REAL dialog opened on, then answers it as a user would: a family and a size, or a
-// colour, and OK.  The choice must be on the selection, natively and in the view's HTML.
+// modeless panels that follow the selection.  Windows has no modeless system font or colour panel
+// (ChooseFont and ChooseColor are modal), so UXKit draws its own in a utility window owned by the
+// document window.  The menu items open them on the focused text view's selection (a RichEdit); the
+// test goes on while they are open (they are not modal); a second text view taking the keyboard and
+// selecting moves both panels to it; the panels' controls, driven as a user would, change that
+// selection live, natively and in its HTML; closing a panel hides it and showing it again brings the
+// same window back.
 #import <Stdio.xc>
 #import "UXWin32Driver.xc"
 #import "UXApplication.xc"
@@ -10,16 +13,6 @@
 #import "UXView.xc"
 #import "UXTextView.xc"
 #import "UXFormatPanels.xc"
-i32 SetDlgItemInt(pointer hwnd, i32 id, u32 v, i32 signed);
-u32 GetDlgItemTextA(pointer hwnd, i32 id, u8* buf, i32 cap);
-pointer SendDlgItemMessageA(pointer hwnd, i32 id, u32 msg, pointer wp, pointer lp);
-pointer GetDlgItem(pointer hwnd, i32 id);
-pointer SendMessageA(pointer hwnd, u32 msg, pointer wp, pointer lp);
-void pickInList(pointer dlg, i32 id, u8* text)
-    {
-    SendDlgItemMessageA(dlg, id, (u32)$014D, (pointer)(i64)-1, (pointer)text); // CB_SELECTSTRING
-    SendMessageA(dlg, (u32)$0111, (pointer)(i64)(((i32)1 << 16) | id), GetDlgItem(dlg, id)); // CBN_SELCHANGE
-    }
 i32 gFails;
 void ck(bool ok, u8* what)
     {
@@ -33,41 +26,29 @@ bool has(String* s, u8* sub)
     {
     return s != (String*)0 && s.contains(String.withCString(sub));
     }
-// what the "user" does at the next dialog: 1 a colour + OK, 2 a font + OK, 3 cancel
-i32 gAct;
-i32 gSeen;
-u8 gSeedFace[64];
-i32 gSeedR;
-i32 gSeedG;
-i32 gSeedB;
-pointer userAtDialog(pointer hwnd, u32 msg, pointer wp, pointer lp)
+// The panel window is owned by the document window and is a tool window.
+bool ownedToolWindow(UXWindow* panel, UXWindow* owner)
     {
-    if (msg != (u32)$0110) // WM_INITDIALOG
+    if (panel == (UXWindow*)0 || panel.handle <= (i32)0 || owner.handle <= (i32)0)
         {
-        return (pointer)0;
+        return false;
         }
-    gSeen = gSeen + (i32)1;
-    if (gAct == (i32)1)
+    pointer hw = gW32Hwnds[panel.handle];
+    pointer own = GetWindowLongPtrA(hw, (i32)-8);              // GWLP_HWNDPARENT
+    u32 ex = (u32)(i64)GetWindowLongPtrA(hw, (i32)-20);        // GWL_EXSTYLE
+    return own == gW32Hwnds[owner.handle] && (ex & (u32)$00000080) != (u32)0; // WS_EX_TOOLWINDOW
+    }
+i32 rowOf(UXFontPanel* fp, u8* family)
+    {
+    UXTableView* l = fp.familyList();
+    for (i32 r = (i32)0; r < fp.numberOfRows(l); r = r + (i32)1)
         {
-        // what it opened on: at WM_INITDIALOG lParam is the CHOOSECOLOR, and its rgbResult (a
-        // COLORREF, 0x00BBGGRR, at byte 24 on win64) is the seed; the R/G/B boxes are not filled yet
-        u32 seed = ((u32*)((u8*)lp + (i64)24))[0];
-        gSeedR = (i32)(seed & (u32)$FF);
-        gSeedG = (i32)((seed >> 8) & (u32)$FF);
-        gSeedB = (i32)((seed >> 16) & (u32)$FF);
-        SetDlgItemInt(hwnd, (i32)706, (u32)200, (i32)0);
-        SetDlgItemInt(hwnd, (i32)707, (u32)100, (i32)0);
-        SetDlgItemInt(hwnd, (i32)708, (u32)50, (i32)0);
+        if (UXStr.same(fp.valueForCell(l, r, (i32)0), family))
+            {
+            return r;
+            }
         }
-    if (gAct == (i32)2)
-        {
-        gSeedFace[0] = (u8)0;
-        GetDlgItemTextA(hwnd, (i32)1136, &gSeedFace[0], (i32)64); // the family it opened on
-        pickInList(hwnd, (i32)1136, (u8*)"Tahoma");
-        pickInList(hwnd, (i32)1138, (u8*)"18");
-        }
-    PostMessageA(hwnd, (u32)$0111, (pointer)(gAct == (i32)3 ? (i32)2 : (i32)1), (pointer)0); // IDOK / IDCANCEL
-    return (pointer)0;
+    return (i32)-1;
     }
 
 class Controller : Object<UXApplicationDelegate>
@@ -76,49 +57,83 @@ class Controller : Object<UXApplicationDelegate>
         {
         UXWindow* win = new UXWindow();
         UXView* content = new UXView();
-        win.open((u8*)"Format", UXGeom.make((i16)60, (i16)60, (i16)360, (i16)160), content);
+        win.open((u8*)"Format", UXGeom.make((i16)60, (i16)60, (i16)420, (i16)260), content);
         app.addWindow(win);
         UXTextView* tv = new UXTextView();
-        content.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)330, (i16)100));
+        content.addSubview(tv, UXGeom.make((i16)10, (i16)10, (i16)390, (i16)100));
         tv.setText(String.withCString((u8*)"plain then styled"));
-        tv.setSelectedRange(Range.make((i32)11, (i32)6));
+        UXTextView* tv2 = new UXTextView();
+        content.addSubview(tv2, UXGeom.make((i16)10, (i16)130, (i16)390, (i16)100));
+        tv2.setHTMLText((u8*)"<p><span style=\"font-family:'Verdana'\">second</span> view</p>");
         win.makeFirstResponder((UXResponder*)tv);
+        tv.setSelectedRange(Range.make((i32)11, (i32)6));
         ck(UXFormatPanels.focusedText() == tv, "the focused text view is the one with the keyboard");
         UXMenu* m = new UXMenu();
         UXFormatPanels.addFormatItems(m);
-        gW32TestDialogHook = (pointer)&userAtDialog;
+        UXFontPanel* fp = UXFontPanel.shared();
+        UXColourPanel* cp = UXColourPanel.shared();
 
-        Stdio.printf("-- Show Fonts (ChooseFont)\n");
-        gAct = (i32)2;
+        Stdio.printf("-- Show Fonts: a modeless panel\n");
         m.items.get((u32)0).fire();
-        ck(gSeen == (i32)1, "the menu item opened the real ChooseFont");
-        UXTextStyle* st = tv.selectionStyle();
-        Stdio.printf("  (opened on '%s'; now %s %d)\n", &gSeedFace[0], st.font != (String*)0 ? st.font.cString() : (u8*)"-", (i32)st.size);
-        ck(st.font != (String*)0 && st.font.equals(String.withCString((u8*)"Tahoma")) && (i32)st.size == (i32)18, "the family and size chosen are on the selection");
-        ck(has(tv.htmlText(), (u8*)"Tahoma"), "...and in the view's HTML");
-        gAct = (i32)2;
+        ck(!fp.isNative() && fp.panelWindow() != (UXWindow*)0 && fp.isOpen(), "the menu item opened UXKit's own font panel, and it is still open (not modal)");
+        ck(ownedToolWindow(fp.panelWindow(), win), "...a tool window owned by the document window");
+        ck(fp.targetText() == tv, "...working on the focused view's selection");
+
+        Stdio.printf("-- Show Colours: a modeless panel\n");
+        m.items.get((u32)1).fire();
+        ck(!cp.isNative() && cp.panelWindow() != (UXWindow*)0 && cp.isOpen() && fp.isOpen(), "the colour panel opened beside it; both stay open");
+        ck(ownedToolWindow(cp.panelWindow(), win), "...also an owned tool window");
+
+        Stdio.printf("-- following the selection\n");
+        win.makeFirstResponder((UXResponder*)tv2);
+        tv2.setSelectedRange(Range.make((i32)0, (i32)6));
+        ck(fp.targetText() == tv2 && cp.targetText() == tv2, "the second view taking the keyboard and selecting moves both panels to it");
+        ck(fp.shownFamily() != (String*)0 && fp.shownFamily().equals(String.withCString((u8*)"Verdana")), "...and the font panel shows its selection's family");
+        i32 vr = rowOf(fp, (u8*)"Verdana");
+        ck(vr < (i32)0 || fp.familyList().selectedRow == vr, "...selected in the family list");
+
+        Stdio.printf("-- the font panel's controls, live\n");
+        i32 tr = rowOf(fp, (u8*)"Georgia");
+        ck(tr >= (i32)0, "the family list offers Georgia");
+        fp.familyList().selectRow(tr);
+        fp.tableSelectionDidChange(fp.familyList(), tr);
+        UXTextStyle* st = tv2.selectionStyle();
+        ck(st.font != (String*)0 && st.font.equals(String.withCString((u8*)"Georgia")), "choosing a family applies it to the selection at once");
+        fp.sizeControl().setText((u8*)"20");
+        fp.sizeSubmitted(fp.sizeControl());
+        fp.boldControl().setChecked(true);
+        fp.boxChanged(fp.boldControl());
+        fp.underlineControl().setChecked(true);
+        fp.boxChanged(fp.underlineControl());
+        st = tv2.selectionStyle();
+        ck((i32)st.size == (i32)20 && st.bold && st.underline, "...then the size, Bold and Underline, each as it changes");
+        ck(has(tv2.htmlText(), (u8*)"Georgia") && has(tv2.htmlText(), (u8*)"<b>"), "...in the view's HTML");
+        ck(tv.selectionStyle().font == (String*)0, "the first view, which the panel left, is untouched");
+
+        Stdio.printf("-- the colour panel's controls, live\n");
+        UXColourPicker* pk = cp.pickerControl();
+        pk.pickAt((i32)(9 * ((i32)UXCP_SW + (i32)2) + (i32)4), (i32)4, true); // the blue swatch
+        ck(tv2.selectionStyle().color == (i32)$2980B9, "a swatch click applies its colour to the selection");
+        cp.hexControl().setText((u8*)"#C86432");
+        cp.hexSubmitted(cp.hexControl());
+        ck(tv2.selectionStyle().color == (i32)$C86432 && cp.shownColour() == (i32)$C86432, "a hex colour typed in applies too");
+        ck(has(tv2.htmlText(), (u8*)"c86432") || has(tv2.htmlText(), (u8*)"C86432") || has(tv2.htmlText(), (u8*)"200, 100, 50"), "...in the view's HTML");
+
+        Stdio.printf("-- back to the first view, then closing\n");
+        win.makeFirstResponder((UXResponder*)tv);
+        tv.setSelectedRange(Range.make((i32)0, (i32)5));
+        ck(fp.targetText() == tv && cp.targetText() == tv && cp.shownColour() == (i32)0, "selecting in the first view again moves the panels back (its ink: black)");
+        UXWindow* fw = fp.panelWindow();
+        fw.userClose();
+        ck(!fp.isOpen(), "closing the font panel hides it");
         m.items.get((u32)0).fire();
-        ck(gSeen == (i32)2 && UXStr.same(&gSeedFace[0], (u8*)"Tahoma"), "opened again, it shows the selection's font (Tahoma)");
+        ck(fp.isOpen() && fp.panelWindow() == fw, "Show Fonts again brings the same panel back");
+        ck(tv.text().equals(String.withCString((u8*)"plain then styled")) && tv2.text().equals(String.withCString((u8*)"second view")), "the texts themselves unchanged");
 
-        Stdio.printf("-- Show Colours (ChooseColor)\n");
-        gAct = (i32)1;
-        m.items.get((u32)1).fire();
-        ck(gSeen == (i32)3 && gSeedR == (i32)0 && gSeedG == (i32)0 && gSeedB == (i32)0, "the menu item opened the real ChooseColor, on black (the view's ink)");
-        ck(tv.selectionStyle().color == (i32)$C86432, "the colour chosen is on the selection");
-        gAct = (i32)1;
-        m.items.get((u32)1).fire();
-        ck(gSeedR == (i32)200 && gSeedG == (i32)100 && gSeedB == (i32)50, "opened again, it shows the selection's colour");
-
-        Stdio.printf("-- cancelled\n");
-        gAct = (i32)3;
-        m.items.get((u32)0).fire();
-        m.items.get((u32)1).fire();
-        ck(gSeen == (i32)6 && tv.selectionStyle().font.equals(String.withCString((u8*)"Tahoma")) && tv.selectionStyle().color == (i32)$C86432,
-           "cancelling either dialog leaves the selection as it was");
-        ck(tv.text().equals(String.withCString((u8*)"plain then styled")), "the text itself unchanged");
-
+        fp.close();
+        cp.close();
         win.close();
-        Stdio.printf(gFails == (i32)0 ? "PASS: Win32 format panels apply the real dialogs' choice to the selection\n" : "FAIL: %d check(s)\n", gFails);
+        Stdio.printf(gFails == (i32)0 ? "PASS: Win32 modeless format panels follow the selection and apply live\n" : "FAIL: %d check(s)\n", gFails);
         app.stop();
         return (i32)0;
         }
@@ -127,7 +142,6 @@ class Controller : Object<UXApplicationDelegate>
 void main(void)
     {
     gFails = (i32)0;
-    gSeen = (i32)0;
     UXWin32Driver* d = new UXWin32Driver();
     gDriver = d;
     UXApplication* app = new UXApplication();

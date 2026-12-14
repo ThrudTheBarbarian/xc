@@ -867,6 +867,27 @@ protocol UXViewDriver
     // it fits.  It closes on a click outside it or Esc, which is a UXEventClose for its handle.  Without it
     // a popover opens as a sheet (windowMakeSheet, half height), else as a window.
     optional void windowMakePopover(i32 handle, i32 parent, i32 x, i32 y, i32 w, i32 h, i32 edge);
+    // A utility window (UXWindow.openUtility, a floating panel such as the font and colour panels):
+    // called between windowCreate and windowOpen, so it opens owned by owner (0: none), above the
+    // document windows, with a small title bar where the platform has one, and not modal.  Without it a
+    // utility window opens as an ordinary window.
+    optional void windowMakeUtility(i32 handle, i32 owner);
+
+    // Modeless font and colour panels the platform has as one shared floating panel that follows the
+    // selection (macOS's NSFontPanel and NSColorPanel).  fontPanelShow opens it on a font (family empty
+    // for the system font) and returns 1, or 0 where the platform has none (UXKit then draws its own);
+    // fontPanelSet shows another font in it while it is open, as the selection moves.  The driver calls
+    // chose(family, size, bold, italic, underline) each time the user changes the panel, live.  The
+    // colour panel the same with 0xRRGGBB.  fontPanelVisible / colorPanelVisible: 1 while the panel is
+    // on screen.  testFontPanelPick / testColorPanelPick change the open panel as a user would, for tests.
+    optional i32 fontPanelShow(u8* family, i32 size, i32 bold, i32 italic, pointer chose);
+    optional void fontPanelSet(u8* family, i32 size, i32 bold, i32 italic);
+    optional i32 fontPanelVisible(void);
+    optional void testFontPanelPick(u8* family, i32 size, i32 bold, i32 italic);
+    optional i32 colorPanelShow(i32 rgb, pointer chose);
+    optional void colorPanelSet(i32 rgb);
+    optional i32 colorPanelVisible(void);
+    optional void testColorPanelPick(i32 rgb);
 
     // Sign-in through the system browser (UXAuthSession): start one over window handle (url, the
     // callback scheme, no shared cookies when ephemeral), 1 when it started; the driver calls

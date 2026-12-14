@@ -40,6 +40,13 @@ void uxRegisterFormatShortcuts(void)
 #import "UXPasteboard.xc"
 #import "UXString.xc"
 #import "UXFind.xc"
+#import "NotificationCenter.xc"
+
+// Posted (NotificationCenter.shared()) whenever a text view's selection changes or it takes the
+// keyboard: the object is the text view that owns the selection, and the info holds "location" and
+// "length" (UTF-8 bytes).  Anything that follows the user's selection across views -- the font and
+// colour panels -- listens for it instead of being told by each view.
+#define UXTextSelectionDidChangeNotification (u8*)"UXTextSelectionDidChange"
 
 #define UX_TV_BOLD 1
 #define UX_TV_ITALIC 2
@@ -3079,9 +3086,29 @@ class UXTextView : UXView<UXFindable>
             }
         }
 
+    // Tell everyone listening where the selection now is (UXTextSelectionDidChangeNotification).
+    void postSelectionChange(void)
+        {
+        Range* r = self.selectedRange();
+        Map* info = new Map();
+        info.set(String.withCString((u8*)"location"), Number.withI32(r.loc));
+        info.set(String.withCString((u8*)"length"), Number.withI32(r.len));
+        NotificationCenter.shared().post(String.withCString(UXTextSelectionDidChangeNotification), (Object*)self, info);
+        }
+    // Taking the keyboard makes this view's selection the one the user is working on.
+    bool becomeFirstResponder(void)
+        {
+        bool took = super.becomeFirstResponder();
+        if (took)
+            {
+            self.postSelectionChange();
+            }
+        return took;
+        }
     void fireSelection(void)
         {
         self.tellObserver();
+        self.postSelectionChange();
         if (delegate != (UXTextViewDelegate*)0)
             {
             callback f void(UXTextView * tv) = &delegate.selectionDidChange;

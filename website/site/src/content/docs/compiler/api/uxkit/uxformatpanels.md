@@ -1,11 +1,12 @@
 ---
 title: UXFormatPanels
-description: "A Format menu's Show Fonts and Show Colours: the platform's own font and colour pickers, applied to the focused text's selection."
+description: "A Format menu's Show Fonts and Show Colours: modeless font and colour panels that follow the selection and apply live."
 ---
 
-`UXFormatPanels` gives a Format menu its Show Fonts and Show Colours. Each opens
-the platform's own picker on the selection of the text view that has the
-keyboard, and applies the choice the way
+`UXFormatPanels` gives a Format menu its Show Fonts and Show Colours: a font
+panel and a colour panel that stay open while the user works. Each shows the
+font or colour of whatever text the user selects, in any text view or document
+text block, and a change in the panel applies at once to that selection, the way
 [`UXFormatBar`](/compiler/api/uxkit/uxformatbar/)'s font, size and colour
 controls do. The result is in the text's HTML, so it round-trips through
 `toHTML` and `fromHTML`.
@@ -20,19 +21,33 @@ controls do. The result is in the text's HTML, so it round-trips through
 UXFormatPanels.addFormatItems(formatMenu); // Show Fonts (Command-T), Show Colours (Shift-Command-C)
 ```
 
-The pickers are the driver's `pickFont` and `pickColor`: NSFontPanel and
-NSColorPanel on macOS, ChooseFont and ChooseColor on Windows, GTK's font and
-colour dialogs, the web's colour input, and iOS's font and colour pickers.
-Android has none, so there the commands do nothing.
+**Following the selection.** Every
+[`UXTextView`](/compiler/api/uxkit/uxtextview/) posts
+`UXTextSelectionDidChangeNotification` when its selection changes or it takes
+the keyboard, naming itself and the range. An open panel takes the editable view
+it names as the text it works on, and shows its selection's font or colour. A
+read-only view's selection leaves the panel where it was. A
+[`UXDocView`](/compiler/api/uxkit/uxdocview/)'s text blocks are text views, so a
+document is followed the same way.
 
-A picker opens on the selection's current font or colour. It's modal where the
-platform's is: the user picks, then chooses Select or Cancel, and the choice is
-applied once when it closes. It doesn't follow the selection while open.
+**The panels.** On macOS they're the shared NSFontPanel and NSColorPanel, left
+open: the font panel's family, face, size and underline, and the colour panel's
+colour, each apply as the user changes them. Elsewhere UXKit draws its own in a
+small utility window above the document (`UXWindow.openUtility`): an owned tool
+window on Windows, transient for the document window on Linux.
 
-A [`UXDocView`](/compiler/api/uxkit/uxdocview/)'s text blocks are
-[`UXTextView`](/compiler/api/uxkit/uxtextview/)s and take the keyboard, so a
-document's selection is reached the same way. With no editable text view
-focused, a read-only one, or a cancelled picker, nothing changes.
+- The font panel has a list of families (a few standard faces, then the
+  installed ones where the platform can list them), a size, Bold, Italic and
+  Underline, and a preview.
+- The colour panel has a row of swatches, a saturation and brightness square, a
+  hue strip, and a hex field.
+
+Closing a drawn panel hides it, so Show Fonts or Show Colours brings it back
+where the user left it. Showing an open panel brings it to the front. With no
+driver, the commands do nothing.
+
+`UXFontPanel.shared()` and `UXColourPanel.shared()` are the two panels, for an
+app that wants them directly.
 
 ## Topics
 
@@ -55,9 +70,9 @@ kept alive for them.
 static bool showFonts(UXTextView* tv)
 ```
 
-Opens the platform's font picker on `tv`'s selection and applies the chosen
-family, size, bold and italic. Returns true when a font was chosen; false when
-it was cancelled, the platform has no picker, or `tv` is null or read-only.
+Opens the font panel on `tv`'s selection, or brings it to the front if it's
+already open. With `tv` null, the panel works on whatever text the user selects
+next. It stays open, following the selection. Returns false with no driver.
 
 ### showColours
 
@@ -65,8 +80,8 @@ it was cancelled, the platform has no picker, or `tv` is null or read-only.
 static bool showColours(UXTextView* tv)
 ```
 
-Opens the platform's colour picker on `tv`'s selection and applies the chosen
-colour as its text colour. Returns true when a colour was chosen.
+Opens the colour panel on `tv`'s selection, or brings it to the front: modeless,
+like `showFonts`. Its changes apply as the selection's text colour.
 
 ### focusedText
 

@@ -59,6 +59,7 @@ i32 ux_gtk_setting_set(u8* domain, u8* key, u8* value);
 i32 ux_gtk_setting_remove(u8* domain, u8* key);
 i32 ux_gtk_window_create(i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_window_make_sheet(i32 handle, i32 parent);
+void ux_gtk_window_make_utility(i32 handle, i32 owner);
 void ux_gtk_window_set_content(i32 handle, pointer fn, pointer ud);
 void ux_gtk_window_open(i32 handle, i32 x, i32 y, i32 w, i32 h);
 void ux_gtk_window_set_title(i32 handle, u8* s);
@@ -1272,6 +1273,11 @@ class UXGtkDriver : Object<UXViewDriver>
     void windowMakeSheet(i32 handle, i32 parent, i32 style)
         {
         ux_gtk_window_make_sheet(handle, parent);
+        }
+    // a utility window: transient for its owner, not modal
+    void windowMakeUtility(i32 handle, i32 owner)
+        {
+        ux_gtk_window_make_utility(handle, owner);
         }
     void windowSetTitle(i32 handle, u8* s)
         {

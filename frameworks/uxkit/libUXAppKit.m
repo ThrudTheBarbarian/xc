@@ -4459,6 +4459,173 @@ int ux_ak_font_panel(const char* inFamily, int inSize, int inBold, int inItalic,
     return 1;
     }
 
+// ---- modeless font and colour panels that follow the selection -----------------------------
+// The shared NSFontPanel and NSColorPanel, left open: each change the user makes goes straight to
+// UXKit (chose), which applies it to the selection; UXKit moves the panel to the selection's font or
+// colour as the selection moves (ux_ak_font_panel_set / ux_ak_color_panel_set).
+typedef void (*ux_font_chose_fn)(const char* family, int size, int bold, int italic, int underline);
+typedef void (*ux_color_chose_fn)(int rgb);
+
+static NSFont* ak_panel_font(const char* family, int size, int bold, int italic)
+    {
+    CGFloat sz = size > 0 ? size : 13;
+    NSFont* f = (family && family[0]) ? [NSFont fontWithName:ak_ns(family) size:sz] : nil;
+    if (!f && family && family[0])
+        f = [[NSFontManager sharedFontManager] fontWithFamily:ak_ns(family) traits:0 weight:5 size:sz];
+    if (!f)
+        f = [NSFont systemFontOfSize:sz];
+    NSFontTraitMask tr = 0;
+    if (bold)
+        tr |= NSBoldFontMask;
+    if (italic)
+        tr |= NSItalicFontMask;
+    if (tr)
+        f = [[NSFontManager sharedFontManager] convertFont:f toHaveTrait:tr];
+    return f;
+    }
+
+@interface UXFontFollow : NSObject
+@property(strong) NSFont* font;
+@property int underline;
+@property void* chose;
+@end
+@implementation UXFontFollow
+- (void)tell
+    {
+    if (!self.chose || !self.font)
+        return;
+    NSFontTraitMask t = [[NSFontManager sharedFontManager] traitsOfFont:self.font];
+    ((ux_font_chose_fn)self.chose)([[self.font familyName] UTF8String], (int)([self.font pointSize] + 0.5),
+                                   (t & NSBoldFontMask) ? 1 : 0, (t & NSItalicFontMask) ? 1 : 0, self.underline);
+    }
+// the panel's family, face and size
+- (void)changeFont:(id)sender
+    {
+    self.font = [sender convertFont:self.font];
+    [self tell];
+    }
+// the panel's underline (and other text attributes)
+- (void)changeAttributes:(id)sender
+    {
+    NSDictionary* was = @{NSUnderlineStyleAttributeName : @(self.underline ? NSUnderlineStyleSingle : 0)};
+    NSDictionary* now = [sender convertAttributes:was];
+    self.underline = [now[NSUnderlineStyleAttributeName] integerValue] != 0 ? 1 : 0;
+    [self tell];
+    }
+- (NSFontPanelModeMask)validModesForFontPanel:(NSFontPanel*)panel
+    {
+    return NSFontPanelModeMaskFace | NSFontPanelModeMaskSize | NSFontPanelModeMaskCollection | NSFontPanelModeMaskUnderlineEffect;
+    }
+@end
+
+@interface UXColorFollow : NSObject
+@property void* chose;
+- (void)colorChanged:(id)sender;
+@end
+@implementation UXColorFollow
+- (void)colorChanged:(id)sender
+    {
+    if (!self.chose)
+        return;
+    NSColor* c = [[(NSColorPanel*)sender color] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+    if (!c)
+        return;
+    int r = (int)([c redComponent] * 255.0 + 0.5), g = (int)([c greenComponent] * 255.0 + 0.5), b = (int)([c blueComponent] * 255.0 + 0.5);
+    ((ux_color_chose_fn)self.chose)((r << 16) | (g << 8) | b);
+    }
+@end
+
+static UXFontFollow* g_fontFollow;   // the panels' targets are weak: kept here
+static UXColorFollow* g_colorFollow;
+
+int ux_ak_font_panel_show(const char* family, int size, int bold, int italic, void* chose)
+    {
+    if (!g_fontFollow)
+        g_fontFollow = [[UXFontFollow alloc] init];
+    g_fontFollow.chose = chose;
+    g_fontFollow.font = ak_panel_font(family, size, bold, italic);
+    NSFontManager* fm = [NSFontManager sharedFontManager];
+    [fm setTarget:g_fontFollow];
+    [fm setAction:@selector(changeFont:)];
+    [fm setSelectedFont:g_fontFollow.font isMultiple:NO];
+    NSFontPanel* fp = [fm fontPanel:YES];
+    [fp setAccessoryView:nil];
+    [fp orderFront:nil];
+    return 1;
+    }
+void ux_ak_font_panel_set(const char* family, int size, int bold, int italic)
+    {
+    if (!g_fontFollow)
+        return;
+    g_fontFollow.font = ak_panel_font(family, size, bold, italic);
+    [[NSFontManager sharedFontManager] setSelectedFont:g_fontFollow.font isMultiple:NO];
+    }
+int ux_ak_font_panel_visible(void)
+    {
+    NSFontPanel* fp = [[NSFontManager sharedFontManager] fontPanel:NO];
+    return (fp && [fp isVisible]) ? 1 : 0;
+    }
+// For tests: a change made through the font manager, as the panel makes one -- the family and size
+// set, then bold or italic added through addFontTrait:, which sends changeFont: to the panel's target.
+void ux_ak_test_font_panel_pick(const char* family, int size, int bold, int italic)
+    {
+    if (!g_fontFollow)
+        return;
+    NSFontManager* fm = [NSFontManager sharedFontManager];
+    g_fontFollow.font = ak_panel_font(family, size, 0, 0);
+    [fm setSelectedFont:g_fontFollow.font isMultiple:NO];
+    [g_fontFollow tell];
+    NSMenuItem* trait = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+    if (bold)
+        {
+        [trait setTag:NSBoldFontMask];
+        [fm addFontTrait:trait];
+        }
+    if (italic)
+        {
+        [trait setTag:NSItalicFontMask];
+        [fm addFontTrait:trait];
+        }
+    }
+
+int ux_ak_color_panel_show(int rgb, void* chose)
+    {
+    if (!g_colorFollow)
+        g_colorFollow = [[UXColorFollow alloc] init];
+    g_colorFollow.chose = chose;
+    NSColorPanel* cp = [NSColorPanel sharedColorPanel];
+    [cp setAccessoryView:nil];
+    [cp setTarget:nil];
+    [cp setColor:[NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.0 green:((rgb >> 8) & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1]];
+    [cp setTarget:g_colorFollow];
+    [cp setAction:@selector(colorChanged:)];
+    [cp setContinuous:YES];
+    [cp orderFront:nil];
+    return 1;
+    }
+void ux_ak_color_panel_set(int rgb)
+    {
+    if (![NSColorPanel sharedColorPanelExists])
+        return;
+    NSColorPanel* cp = [NSColorPanel sharedColorPanel];
+    [cp setTarget:nil]; // showing the selection's colour is not a change to apply
+    [cp setColor:[NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.0 green:((rgb >> 8) & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1]];
+    [cp setTarget:g_colorFollow];
+    }
+int ux_ak_color_panel_visible(void)
+    {
+    return ([NSColorPanel sharedColorPanelExists] && [[NSColorPanel sharedColorPanel] isVisible]) ? 1 : 0;
+    }
+// For tests: the panel's colour changed and its action sent to its target, as a user's change is.
+void ux_ak_test_color_panel_pick(int rgb)
+    {
+    NSColorPanel* cp = [NSColorPanel sharedColorPanel];
+    [cp setTarget:nil];
+    [cp setColor:[NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.0 green:((rgb >> 8) & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1]];
+    [cp setTarget:g_colorFollow];
+    [NSApp sendAction:@selector(colorChanged:) to:g_colorFollow from:cp]; // the panel's own target/action
+    }
+
 // ---- native controls (option A: real AppKit widgets overlaying the shadow tree) -------------
 // Interactive mode replaces drawn button/field imitations with real NSButton/NSTextField subviews
 // for genuine native look + feel.  A control's click/edit routes back into the toolkit (a button

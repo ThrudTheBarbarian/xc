@@ -295,6 +295,30 @@ class UXWindow : UXResponder
         tree.finalise();
         self.displayAll();
         }
+    // Open as a utility window: a small floating panel (the font and colour panels) that stays above
+    // owner's windows and is not modal -- the user goes on working in the document while it is open.
+    // An owned tool window on Windows, transient for owner on Linux; where the driver has no utility
+    // windows, an ordinary one.  owner may be nil.
+    void openUtility(u8* title, UXRect f, UXView* content, UXWindow* owner)
+        {
+        contentView = content;
+        content.attachTo(tree, UXGeom.make((i16)0, (i16)0, f.w, f.h));
+        content.setNextResponder(self);
+        prevW = f.w;
+        prevH = f.h;
+        handle = gDriver.windowCreate((i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
+        tree.winHandle = handle;
+        self.setTitle(title);
+        gDriver.windowSetContent(handle, (pointer)&ux_window_draw, (pointer)self);
+        callback mk void(i32 h, i32 o) = &gDriver.windowMakeUtility;
+        if (mk)
+            {
+            mk(handle, owner != (UXWindow*)0 ? owner.handle : (i32)0);
+            }
+        gDriver.windowOpen(handle, (i32)f.x, (i32)f.y, (i32)f.w, (i32)f.h);
+        tree.finalise();
+        self.displayAll();
+        }
     bool isSheet(void)
         {
         return sheetParent != (UXWindow*)0;

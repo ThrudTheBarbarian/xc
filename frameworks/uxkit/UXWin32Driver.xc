@@ -5696,6 +5696,28 @@ class UXWin32Driver : Object<UXViewDriver>
         SetWindowPos(hw, (pointer)0, x, y, sw, sh, (u32)$0024); // SWP_NOZORDER | SWP_FRAMECHANGED
         EnableWindow(ph, (i32)0);
         }
+    // A utility window: owned by owner (it stays above it and goes with it), a tool window's small
+    // title bar and no taskbar button, no minimise or maximise box -- and not modal: the owner stays
+    // enabled.
+    void windowMakeUtility(i32 handle, i32 owner)
+        {
+        if (handle <= (i32)0 || handle >= (i32)64 || gW32Hwnds[handle] == (pointer)0)
+            {
+            return;
+            }
+        pointer hw = gW32Hwnds[handle];
+        if (owner > (i32)0 && owner < (i32)64 && gW32Hwnds[owner] != (pointer)0)
+            {
+            SetWindowLongPtrA(hw, (i32)-8, gW32Hwnds[owner]); // GWLP_HWNDPARENT: the owner
+            }
+        u32 st = (u32)(i64)GetWindowLongPtrA(hw, (i32)GWL_STYLE);
+        st = st & ~((u32)$00020000 | (u32)$00010000); // WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+        SetWindowLongPtrA(hw, (i32)GWL_STYLE, (pointer)(i64)st);
+        u32 ex = (u32)(i64)GetWindowLongPtrA(hw, (i32)-20); // GWL_EXSTYLE
+        ex = ex | (u32)$00000080;                          // WS_EX_TOOLWINDOW
+        SetWindowLongPtrA(hw, (i32)-20, (pointer)(i64)ex);
+        SetWindowPos(hw, (pointer)0, (i32)0, (i32)0, (i32)0, (i32)0, (u32)$0027); // NOSIZE|NOMOVE|NOZORDER|FRAMECHANGED
+        }
     void windowOpen(i32 handle, i32 x, i32 y, i32 w, i32 h)
         {
         ShowWindow(gW32Hwnds[handle], (i32)SW_SHOW); // just map it; the caller's displayAll paints

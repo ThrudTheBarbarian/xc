@@ -200,6 +200,14 @@ void ux_ak_menu_set_main(pointer bar);
 void ux_ak_menu_check(pointer bar, i32 tag, i32 on);
 void ux_ak_menu_enable(pointer bar, i32 tag, i32 on);
 void ux_ak_appearance_watch(pointer fn);
+i32 ux_ak_font_panel_show(u8* family, i32 size, i32 bold, i32 italic, pointer chose); // the modeless font panel
+void ux_ak_font_panel_set(u8* family, i32 size, i32 bold, i32 italic);
+i32 ux_ak_font_panel_visible();
+void ux_ak_test_font_panel_pick(u8* family, i32 size, i32 bold, i32 italic);
+i32 ux_ak_color_panel_show(i32 rgb, pointer chose);                                  // the modeless colour panel
+void ux_ak_color_panel_set(i32 rgb);
+i32 ux_ak_color_panel_visible();
+void ux_ak_test_color_panel_pick(i32 rgb);
 void ux_ak_motion_watch(pointer fn);   // the reduce-motion setting changed: fn() (uxReducedMotionChanged)
 i32 ux_ak_reduced_motion(void);        // NSWorkspace's accessibilityDisplayShouldReduceMotion
 void ux_ak_set_app_appearance(i32 mode);
@@ -1406,6 +1414,38 @@ class UXAppKitDriver : Object<UXViewDriver>
     bool hasNativeFontPicker(void)
         {
         return true;
+        }
+    i32 fontPanelShow(u8* family, i32 size, i32 bold, i32 italic, pointer chose)
+        {
+        return ux_ak_font_panel_show(family, size, bold, italic, chose);
+        }
+    void fontPanelSet(u8* family, i32 size, i32 bold, i32 italic)
+        {
+        ux_ak_font_panel_set(family, size, bold, italic);
+        }
+    i32 fontPanelVisible(void)
+        {
+        return ux_ak_font_panel_visible();
+        }
+    void testFontPanelPick(u8* family, i32 size, i32 bold, i32 italic)
+        {
+        ux_ak_test_font_panel_pick(family, size, bold, italic);
+        }
+    i32 colorPanelShow(i32 rgb, pointer chose)
+        {
+        return ux_ak_color_panel_show(rgb, chose);
+        }
+    void colorPanelSet(i32 rgb)
+        {
+        ux_ak_color_panel_set(rgb);
+        }
+    i32 colorPanelVisible(void)
+        {
+        return ux_ak_color_panel_visible();
+        }
+    void testColorPanelPick(i32 rgb)
+        {
+        ux_ak_test_color_panel_pick(rgb);
         }
     i32 pickFont(u8* inF, i32 inS, i32 inB, i32 inI, u8* outF, i32 cap, i32* outS, i32* outB, i32* outI)
         {

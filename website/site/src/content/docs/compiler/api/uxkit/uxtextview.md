@@ -154,6 +154,14 @@ void setSelectedRange(Range* r)
 
 Selects `r`, clipped to the content, and scrolls it into view.
 
+### UXTextSelectionDidChangeNotification
+
+Posted on `NotificationCenter.shared()` whenever a text view's selection changes
+or it takes the keyboard. The notification's object is the text view; its info
+holds `"location"` and `"length"` (UTF-8 bytes). Anything that follows the
+user's selection across views, such as the
+[font and colour panels](/compiler/api/uxkit/uxformatpanels/), listens for it.
+
 ### focus
 
 ```c

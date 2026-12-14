@@ -121,6 +121,18 @@ compose.openSheet((u8*)"New Message", UXGeom.make((i16)0, (i16)0, (i16)560, (i16
 app.addWindow(compose);
 ```
 
+### openUtility
+
+```c
+void openUtility(u8* title, UXRect f, UXView* content, UXWindow* owner)
+```
+
+Opens as a utility window: a small floating panel, such as the font and colour
+panels, that stays above `owner`'s windows and isn't modal, so the user goes on
+working in the document while it's open. It's an owned tool window on Windows
+and transient for `owner` on Linux. Where the driver has no utility windows it
+opens as an ordinary window. `owner` may be null.
+
 ### setOnSheetClose / isSheet
 
 ```c

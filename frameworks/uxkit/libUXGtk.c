@@ -2134,6 +2134,19 @@ void ux_gtk_window_make_sheet(int handle, int parent)
     gtk_window_set_modal(gWin[handle], TRUE);
     gtk_window_set_destroy_with_parent(gWin[handle], TRUE);
     }
+/* A utility window (UXWindow.openUtility, the font and colour panels): transient for its owner so it
+ * stays above it, gone with it, and NOT modal -- the user goes on working in the owner. */
+void ux_gtk_window_make_utility(int handle, int owner)
+    {
+    if (handle <= 0 || handle >= UXGTK_MAXW || !gWin[handle])
+        return;
+    if (owner > 0 && owner < UXGTK_MAXW && gWin[owner])
+        {
+        gtk_window_set_transient_for(gWin[handle], gWin[owner]);
+        gtk_window_set_destroy_with_parent(gWin[handle], TRUE);
+        }
+    gtk_window_set_modal(gWin[handle], FALSE);
+    }
 /* Tests: 1 when the window is transient for parent and modal. */
 int ux_gtk_test_window_is_sheet_of(int handle, int parent)
     {

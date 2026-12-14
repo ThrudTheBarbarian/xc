@@ -1,8 +1,7 @@
 #!/bin/sh
 # run_win32_format_panels.sh -- Show Fonts and Show Colours on Win32 (test_win32_format_panels.xc):
-# the menu items open the real ChooseFont and ChooseColor on the focused text view's selection, a
-# hook answers each dialog, and the choice must be on the selection.  Under Wine; skips if wine is
-# absent.
+# UXKit's own modeless font and colour panels, in owned tool windows, follow the selection across two
+# text views and apply their controls' changes to it live.  Under Wine; skips if wine is absent.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 xcc=${XCC:-xcc}
