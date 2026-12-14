@@ -11827,7 +11827,16 @@ class ClassInfo
                         w.appendCString("* ");
                         w.append(n.name());
                         w.appendCString("[N]`) instead");
-                        giveUpAt(w, n);
+                        // An ordinary error at the declaration, as the global
+                        // one is, not an "unsupported" stop (#1564): at the
+                        // statement's start, where the type is, not the name.
+                        Node* at = n;
+                        if (n.stmtLine() != (u32)0)
+                            {
+                            at = Node.with(n.kind());
+                            at.setPos(n.stmtFileId(), n.stmtLine(), n.stmtCol());
+                            }
+                        errorAtNode(w, at);
                         }
                     return;
                     }
