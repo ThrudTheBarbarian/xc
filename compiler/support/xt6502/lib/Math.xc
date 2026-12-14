@@ -66,6 +66,7 @@
 #define ENABLE_DOUBLE 1
 #endif
 
+
 class Math
     {
     u8 seedLo;
@@ -848,129 +849,77 @@ class Math
         return val;
         }
 
-    // Full-precision 48-bit sin. Reduce angle to [-π/2, π/2] using
-    // periodicity (mod 2π) and sin(π - x) = sin(x), then evaluate
-    // a 12-term Taylor-Horner on x² (error below 2^-48 for
-    // |x| ≤ π/2).
+    // sin, cos and tan of a double (#1521), to a stated accuracy rather than
+    // the last bit: within 1e-7 relative (6e-8 measured, also next to a
+    // multiple of pi/2; tan, their quotient, 2e-7), better than a float, on
+    // a machine where every routine a program links costs memory. The angle is reduced to r = x - m * pi/2 in [-pi/2, pi/2], m
+    // even for sin (sin(x) = +-sin(r)) and odd for cos (cos(x) =
+    // sin(x + pi/2) = +-sin(r)), so one series serves both; tan is sin/cos.
+    // pi/2 is taken off in three parts, the first two with 33 bits so that m
+    // times them is exact while |m| < 2^20 (angles below about 1.6e6): the
+    // bound holds there, also next to a multiple of pi/2, where a result near
+    // zero keeps its sign and tan stays finite. Beyond it the error grows with the
+    // angle; past 2^31 * pi/2 (about 3.4e9) the result is NaN, as no digit of
+    // it would be right.
+
+    // sin(x) for |x| <= pi/2: Taylor's series to x^11, by Horner's rule on
+    // x^2. It ends on a negative term, so it never exceeds the true value
+    // there (sin(pi/2) does not pass 1); the term left out, x^13/13!, is
+    // under 6e-8 at pi/2.
+    static double _sinSeries(double x)
+        {
+        if (x == 0.0d)
+            return x; // +-0; a second return also keeps this out of line,
+                      // where two copies would outgrow sin's 6502 frame
+        double x2 = x * x;
+        double s = -2.505210838544171877505e-08d;              // -1/11!
+        s = 2.755731922398589065256e-06d + x2 * s;              // +1/9!
+        s = -1.984126984126984126984e-04d + x2 * s;             // -1/7!
+        s = 8.333333333333333333333e-03d + x2 * s;              // +1/5!
+        s = -1.666666666666666666667e-01d + x2 * s;             // -1/3!
+        return x + x * (x2 * s);
+        }
+
+    // x - m * pi/2, pi/2 in three parts, the first two (33 bits each) exact
+    // in m times them while |m| < 2^20, the third their tail.
+    static double _less(double x, i32 m)
+        {
+        if (m == 0)
+            return x; // out of line, as _sinSeries
+        double fn = (double)m;
+        return ((x - fn * 1.5707963267341256d) - fn * 6.077100506303966e-11d) - fn * 2.0222662487959506e-21d;
+        }
+
+    // The nearest integer k to (x * 2/pi + odd) / 2: m = 2k - odd is the
+    // multiple of pi/2 to take off, even for sin, odd for cos.
+    static i32 _halfTurns(double x, u8 odd)
+        {
+        double t = (x * 0.6366197723675814d + (double)odd) * 0.5d;
+        return (i32)(t < 0.0d ? t - 0.5d : t + 0.5d);
+        }
+
     static double sin(double angle)
         {
-        if (angle == 0.0d)
-            return 0.0d;
-
-        double twoPi = Math.TWO_PI();
-        double pi = Math.PI();
-        double halfPi = Math.PI_2();
-
-        // Reduce to (-π, π] by subtracting/adding 2π. Loop cap
-        // prevents a runaway for nonsensical huge inputs; at 30
-        // iterations we've reduced through |angle| ≤ 30 * 2π ≈ 188,
-        // plenty for realistic user code.
-        u8 cap = 0;
-        while (angle > pi)
-            {
-            angle = angle - twoPi;
-            cap = cap + 1;
-            if (cap >= 30)
-                {
-                break;
-                }
-            }
-        while (angle < 0.0d - pi)
-            {
-            angle = angle + twoPi;
-            cap = cap + 1;
-            if (cap >= 60)
-                {
-                break;
-                }
-            }
-
-        // sin(π - x) = sin(x) handles (π/2, π]
-        // sin(-π - x) = sin(-x) handles [-π, -π/2)  (equivalently: -π-x ↔ +π+x
-        //   after negation, then sin(-y) = -sin(y) … simpler to just
-        //   reflect via sin(x) = -sin(-π - x) for x < -π/2.)
-        if (angle > halfPi)
-            angle = pi - angle;
-        if (angle < 0.0d - halfPi)
-            angle = (0.0d - pi) - angle;
-
-        // Taylor Horner on x² — 12 terms, innermost first.
-        double x2 = angle * angle;
-        double s = -3.86817017063068403771691193152281E-23d;   // -1/23!
-        s = 1.95729410633912612308475743735054E-20d + x2 * s;  // +1/21!
-        s = -8.22063524662432971695598123687228E-18d + x2 * s; // -1/19!
-        s = 2.81145725434552076319894558301032E-15d + x2 * s;  // +1/17!
-        s = -7.64716373181981647590113198578807E-13d + x2 * s; // -1/15!
-        s = 1.60590438368216145993923771701549E-10d + x2 * s;  // +1/13!
-        s = -0.0000000250521083854417187750521084d + x2 * s;   // -1/11!
-        s = 0.0000027557319223985890652557319224d + x2 * s;    // +1/9!
-        s = -0.0001984126984126984126984126984127d + x2 * s;   // -1/7!
-        s = 0.0083333333333333333333333333333333d + x2 * s;    // +1/5!
-        s = -0.1666666666666666666666666666666667d + x2 * s;   // -1/3!
-        s = 1.0d + x2 * s;                                     // +1/1!
-
-        return angle * s;
+        double ax = angle < 0.0d ? 0.0d - angle : angle;
+        if (!(ax < 3373259426.0d))
+            return (angle - angle) + (0.0d / 0.0d); // NaN past the range, for NaN and the infinities
+        if (ax <= 0.78539816339744830962d)
+            return _sinSeries(angle);
+        i32 k = _halfTurns(angle, 0);
+        double s = _sinSeries(_less(angle, k + k));
+        return (k & 1) != 0 ? 0.0d - s : s;
         }
 
-    // Full-precision 48-bit cos. Same reduction as sin, then
-    // cos(x) = 1 - x²/2! + x⁴/4! - x⁶/6! + ... (12 terms).
     static double cos(double angle)
         {
-        double twoPi = Math.TWO_PI();
-        double pi = Math.PI();
-        double halfPi = Math.PI_2();
-
-        // cos is even: absorb sign.
-        if (angle < 0.0d)
-            angle = 0.0d - angle;
-
-        // Reduce to [0, 2π] then to [0, π] using cos(2π - x) = cos(x).
-        u8 cap = 0;
-        while (angle > twoPi)
-            {
-            angle = angle - twoPi;
-            cap = cap + 1;
-            if (cap >= 60)
-                {
-                break;
-                }
-            }
-        if (angle > pi)
-            angle = twoPi - angle;
-
-        // Further reduce to [0, π/2] using cos(π - x) = -cos(x).
-        // Remember the sign flip.
-        bool negate = false;
-        if (angle > halfPi)
-            {
-            angle = pi - angle;
-            negate = true;
-            }
-
-        // Taylor Horner on x² — 12 terms.
-        double x2 = angle * angle;
-        double s = -8.89679139245057328674889744250247E-22d; // -1/22!
-        s = 4.11031762331216485847799061843614E-19d + x2 * s;
-        s = -1.56192069685862264622163643500573E-16d + x2 * s;
-        s = 4.77947733238738529743820749111754E-14d + x2 * s;
-        s = -1.14707455977297247138516979786821E-11d + x2 * s;
-        s = 2.08767569878680989792100903212014E-9d + x2 * s;
-        s = -0.0000002755731922398589065255731922d + x2 * s;
-        s = 0.0000248015873015873015873015873016d + x2 * s;
-        s = -0.0013888888888888888888888888888889d + x2 * s;
-        s = 0.0416666666666666666666666666666667d + x2 * s;
-        s = -0.5d + x2 * s;
-        s = 1.0d + x2 * s;
-
-        if (negate)
-            s = 0.0d - s;
-        return s;
+        double ax = angle < 0.0d ? 0.0d - angle : angle;
+        if (!(ax < 3373259426.0d))
+            return (angle - angle) + (0.0d / 0.0d);
+        i32 k = _halfTurns(angle, 1);
+        double s = _sinSeries(_less(angle, k + k - 1));
+        return (k & 1) != 0 ? 0.0d - s : s;
         }
 
-    // tan(x) = sin(x) / cos(x). Inherits real dp precision from
-    // the two underlying calls; near the asymptotes (odd multiples
-    // of π/2) the division amplifies error catastrophically,
-    // matching the fp behaviour.
     static double tan(double angle)
         {
         return Math.sin(angle) / Math.cos(angle);

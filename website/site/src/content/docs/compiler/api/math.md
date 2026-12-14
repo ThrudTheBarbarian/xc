@@ -410,6 +410,12 @@ A zero result keeps its sign wherever C's does, so `asin(-0)`, `sinh(-0)` and
 - **wasm32**: the JavaScript engine's `Math`.
 - **Atari ST** and **xt6502**: built in xc on that target's own `sqrt`,
   `atan`, `ln` and `exp`, so as accurate as those are.
+- **xt6502 `sin`, `cos` and `tan` of an `f64`**: within **1e-7 relative** of
+  the true value (`tan` 2e-7) for angles below about 1.6e6, by design: a short
+  series is enough for that, and every routine a 6502 program links costs it
+  memory. The bound holds next to a multiple of π/2 too, where a result near
+  zero keeps its sign and `tan` stays finite. Beyond 1.6e6 the error grows
+  with the angle, and past about 3.4e9 the result is NaN.
 
 `floor`, `ceil`, `round`, `trunc` and `fmod` are exact everywhere. The `f32`
 forms round the `f64` result once where the platform has no `f32` function of

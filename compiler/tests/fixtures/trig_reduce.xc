@@ -1,8 +1,9 @@
-//xtc-na: xt6502 — its sin, cos and tan lose these bits (#1521), and the program outruns the simulator's instruction limit
+//xtc-na: xt6502 — it checks 12 digits and angles up to 1e300; xt6502 states 1e-7 below 1.6e6 (#1521), which trig_bound checks
 // trig_reduce — sin, cos and tan where reducing the angle by a multiple of
-// pi/2 needs many bits of pi (#1477): next to multiples of pi/2, at large
-// multiples, at 1e6 to 1e300, and at 6381956970095103 * 2^797, the double
-// closest to a multiple of pi/2 relative to its size. Printed to 12
+// pi/2 needs many bits of pi (#1477, and #1521 on xt6502): next to multiples
+// of pi/2, at large multiples, at 1e6 to 1e300, and at
+// 6381956970095103 * 2^797, the double closest to a multiple of pi/2
+// relative to its size. Printed to 12
 // significant figures: a reduction that keeps too few bits of pi gets the
 // results near zero wrong in their leading digits.
 #import "Stdio.xc"
