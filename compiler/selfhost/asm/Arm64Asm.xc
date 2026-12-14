@@ -388,6 +388,20 @@ class Arm64Asm
         if (_commonSyms.count() == (u32)0) return;
         Array* names = _commonSyms.allKeys();
         SortStable.byString(names);   // n log n (#335); the names are distinct
+        // arm64 code reaches its data with adrp, a page offset of ±4 GB, so the
+        // data stays within 3.75 GB, the rest left for the code. Counted in 64
+        // bits before any is laid out: past 4 GB the offsets wrapped and the
+        // link went through, to an image that crashed (#1519).
+        u64 total = (u64)_dataBytes.length();
+        for (u32 k = (u32)0; k < names.count(); k = k + (u32)1) {
+            Array* info = (Array*)_commonSyms.get((Hashable*)names.get(k));
+            u64 al = (u64)1 << (u64)((Number*)info.get((u32)1)).asU32();
+            total = ((total + al - (u64)1) & ~(al - (u64)1)) + (u64)((Number*)info.get((u32)0)).asU32();
+        }
+        if (total > (u64)$F0000000) {
+            fail(String.withFormat("the program's global data is %llu bytes; arm64 code reaches its data within 4 GB, so it must stay under 3.75 GB: allocate the largest arrays with new T[n]", total));
+            return;
+        }
         for (u32 k = (u32)0; k < names.count(); k = k + (u32)1) {
             String* nm = (String*)names.get(k);
             Array* info = (Array*)_commonSyms.get((Hashable*)nm);

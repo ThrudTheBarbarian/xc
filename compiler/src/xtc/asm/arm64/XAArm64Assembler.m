@@ -241,6 +241,20 @@ static int condCode(NSString *cc) {
     if (!_commonSymbols.count) return;
     NSArray<NSString *> *names = [_commonSymbols.allKeys
         sortedArrayUsingSelector:@selector(compare:)];
+    // arm64 code reaches its data with adrp, a page offset of ±4 GB, so the
+    // data stays within 3.75 GB, the rest left for the code. Counted before
+    // any is laid out (#1519). As the port's.
+    uint64_t total = _data.length;
+    for (NSString *nm in names) {
+        NSArray<NSNumber *> *info = _commonSymbols[nm];
+        uint64_t al = 1ull << info[1].unsignedLongLongValue;
+        total = ((total + al - 1) & ~(al - 1)) + info[0].unsignedLongLongValue;
+    }
+    if (total > 0xF0000000ull) {
+        _demoteError = [NSString stringWithFormat:@"the program's global data is %llu bytes; arm64 code reaches its data within 4 GB, so it must stay under 3.75 GB: allocate the largest arrays with new T[n]",
+                                                  (unsigned long long)total];
+        return;
+    }
     for (NSString *nm in names) {
         NSArray<NSNumber *> *info = _commonSymbols[nm];
         uint64_t sz = info[0].unsignedLongLongValue, alg = info[1].unsignedLongLongValue;

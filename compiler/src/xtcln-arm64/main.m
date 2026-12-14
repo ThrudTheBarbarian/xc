@@ -794,6 +794,10 @@ int main(int argc, const char *argv[]) {
             XAArm64Assembler *as = [[XAArm64Assembler alloc] init];
             NSData *text = [as assemble:[XAArm64Assembler machoDialectFromElf:src] error:&err];
             [as demoteCommonsToLocalData];
+            if (text && as.demoteError) {
+                fprintf(stderr, "xcc-ln-arm64: assembly failed: %s\n", as.demoteError.UTF8String);
+                return 1;
+            }
             if (!text) {
                 fprintf(stderr, "xcc-ln-arm64: assembly failed: %s\n",
                         err.localizedDescription.UTF8String);

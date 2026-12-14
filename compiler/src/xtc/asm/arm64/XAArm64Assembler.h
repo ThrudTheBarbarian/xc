@@ -70,6 +70,8 @@ typedef NS_ENUM(int, XAArm64FixupKind) {
 // common set. For single-unit IMAGE builds (executable/dylib), which have no
 // separate link stage; the `--object` path leaves commons as commons.
 - (void)demoteCommonsToLocalData;
+// Set when the commons would put the data past what adrp reaches (#1519).
+@property(nonatomic, readonly, copy, nullable) NSString *demoteError;
 // Bug 642: the COMMON symbols as a sorted list of @{name, size, align (log2)},
 // cleared from the assembler; the Mach-O link gives them __bss storage.
 - (NSArray<NSDictionary *> *)takeCommons;
