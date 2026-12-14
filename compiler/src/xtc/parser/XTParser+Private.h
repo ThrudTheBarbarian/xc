@@ -337,6 +337,9 @@ NSString* _Nullable parMinMaxKey(XTASTNode* _Nullable node);
 - (BOOL)looksLikeCastAhead;
 - (BOOL)isQualifierKeyword:(NSString*)v;
 - (BOOL)currentBeginsQualifierPrefix;
+// `T name[]` without an initialiser that sizes it is a pointer (#1557).
+- (BOOL)emptyBracketsArePointer;
+
 @end
 
 #pragma clang diagnostic pop

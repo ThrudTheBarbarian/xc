@@ -435,7 +435,12 @@ NS_ASSUME_NONNULL_BEGIN
     if (t && [self check:XTTokenIdentifier])
         {
         [self advance];
-        if ([self match:XTTokenLBracket])
+        if ([self emptyBracketsArePointer])
+            t = [XTPointerType pointerToType:t
+                                   placement:XTPointerPlacementMain
+                                      isWeak:NO
+                                      isSimd:NO];
+        else if ([self match:XTTokenLBracket])
             {
             NSUInteger count = 0;
             if (![self check:XTTokenRBracket])

@@ -533,6 +533,23 @@ link refuses an executable that comes too close. On arm64 Linux code reaches
 its data within 4 GB, so a program whose global data passes 3.75 GB is
 refused. Allocate the largest arrays with `new T[n]` there.
 
+### `T[]`: a reference to an array
+
+Empty brackets with no initialiser to size them make a reference to an array:
+a pointer to its first element. The brackets can go before the name or after it:
+
+```c
+i16[] samples = new i16[4096];   // the same as i16* samples
+i16   frame[] = new i16[256];    // also a pointer
+void  mix(i16[] out, u32 n);     // a parameter, as i16 out[] is
+```
+
+This is the form for an array that lives elsewhere: a heap array, a field or
+global that is given one, a parameter or a return value. `a[i]` indexes that
+array, and `&a[i]` is the address of its element `i`, which passes to C as a
+`T*`. With a `{ … }`, byte-list, string or range initialiser, the brackets
+size an array instead, as above.
+
 ### Range initialiser
 
 Fixed-size arrays with an integer element type also accept a range:

@@ -1842,7 +1842,16 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     // C-style array suffix after the variable name: `u8 vals[]` or
     // `u8 buf[400]`. The local-declaration parser has had this since
     // forever; globals were the odd one out.
-    if ([self match:XTTokenLBracket])
+    if ([self emptyBracketsArePointer])
+        {
+        [self advance];
+        [self advance];
+        varType = [XTPointerType pointerToType:varType
+                                     placement:XTPointerPlacementMain
+                                        isWeak:NO
+                                        isSimd:NO];
+        }
+    else if ([self match:XTTokenLBracket])
         {
         NSUInteger count = 0;
         if (![self check:XTTokenRBracket])
@@ -2800,6 +2809,48 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     return end == XTTokenRParen;
     }
 
+// At a type's `[` `]`: whether a declaration's initialiser sizes the array,
+// `T[] name = { … }`, `= [ … ]`, `= "…"` or a range (`0..10`). As the port's.
+- (BOOL)bracketsSizedByInitialiser
+    {
+    return [self peekToken:2].type == XTTokenIdentifier && [self initialiserSizesArrayAt:3];
+    }
+
+// At a declarator's `[` `]`, `T name[]` (#1557): a pointer, as a parameter's
+// is, unless its initialiser sizes the array.
+- (BOOL)emptyBracketsArePointer
+    {
+    return [self check:XTTokenLBracket] && [self peekToken:1].type == XTTokenRBracket && ![self initialiserSizesArrayAt:2];
+    }
+
+// Whether the token at `eq` is `=` and the initialiser after it gives an array
+// its size: a brace list, a byte list, a string, or a range.
+- (BOOL)initialiserSizesArrayAt:(NSUInteger)eq
+    {
+    if ([self peekToken:eq].type != XTTokenAssign)
+        return NO;
+    XTTokenType first = [self peekToken:eq + 1].type;
+    if (first == XTTokenLBrace || first == XTTokenLBracket || first == XTTokenStringLiteral)
+        return YES;
+    NSUInteger depth = 0;
+    for (NSUInteger k = eq + 1;; k++)
+        {
+        XTTokenType ty = [self peekToken:k].type;
+        if (ty == XTTokenLParen || ty == XTTokenLBracket || ty == XTTokenLBrace)
+            depth++;
+        else if (ty == XTTokenRParen || ty == XTTokenRBracket || ty == XTTokenRBrace)
+            {
+            if (depth == 0)
+                return NO;
+            depth--;
+            }
+        else if (depth == 0 && (ty == XTTokenSemicolon || ty == XTTokenComma || ty == XTTokenEOF))
+            return NO;
+        else if (depth == 0 && (ty == XTTokenDotDot || ty == XTTokenEllipsis))
+            return YES;
+        }
+    }
+
 - (XTType*)parseType
     {
     // Blocks (task #26): a stale declared-name stash from an EARLIER block
@@ -3120,6 +3171,21 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     (void)placementExplicit;
     (void)isWeak;
 
+    // `T[]`, empty brackets after the type, is a reference to an array of
+    // T: a pointer, as `f4[]` is and as a parameter's `T name[]` is (#1557).
+    // It was an array of no elements, so `T[] a = new T[n]` kept the array
+    // in the frame and indexed the frame. The one exception is a declaration
+    // that its initialiser sizes: `T[] a = { … }`, a byte list, a string or a
+    // range.
+    if ([self check:XTTokenLBracket] && [self peekToken:1].type == XTTokenRBracket && ![self bracketsSizedByInitialiser])
+        {
+        [self advance];
+        [self advance];
+        return [XTPointerType pointerToType:base
+                                  placement:XTPointerPlacementMain
+                                     isWeak:NO
+                                     isSimd:NO];
+        }
     // Array suffix: [size?]
     if ([self match:XTTokenLBracket])
         {
@@ -3419,7 +3485,10 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         if (isVarDecl && !cur.isTypeKeyword && [_typeTable isTypeName:cur.value] && _pos + 1 < _tokens.count)
             {
             XTTokenType nx = [_tokens[_pos + 1] type];
-            if (!(nx == XTTokenIdentifier || XTIsPointerSigil(nx) || nx == XTTokenCaret || nx == XTTokenLess))
+            // `f32[] a = new f32[n];`: empty brackets after a type name are a
+            // type (#1557); as an expression they index nothing.
+            BOOL emptyBrackets = nx == XTTokenLBracket && [self peekToken:2].type == XTTokenRBracket;
+            if (!(nx == XTTokenIdentifier || XTIsPointerSigil(nx) || nx == XTTokenCaret || nx == XTTokenLess || emptyBrackets))
                 isVarDecl = NO;
             }
         // A qualifier prefix — `main:` / `shadow:` / `banked:` /
@@ -3526,7 +3595,16 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         return nil;
 
     // C-style array suffix after variable name: u8 vals[] or u8 vals[10]
-    if ([self match:XTTokenLBracket])
+    if ([self emptyBracketsArePointer])
+        {
+        [self advance];
+        [self advance];
+        varType = [XTPointerType pointerToType:varType
+                                     placement:XTPointerPlacementMain
+                                        isWeak:NO
+                                        isSimd:NO];
+        }
+    else if ([self match:XTTokenLBracket])
         {
         NSUInteger count = 0;
         if (![self check:XTTokenRBracket])

@@ -5325,6 +5325,10 @@ class Parser
             u16 nx = peek((u32)1).type();
             if (nx == (u16)tokIdentifier || isPointerSigil(nx) || nx == (u16)tokCaret)
                 return true;
+            // `f32[] a = new f32[n];`: empty brackets after a type name are a
+            // type (#1557); as an expression they index nothing.
+            if (nx == (u16)tokLBracket && checkAt((u32)2, (u16)tokRBracket))
+                return true;
             // `Array<String>* a;` — a KNOWN type name followed by `<` starts a
             // typed collection. Gated on isTypeName, so `a < b` between two
             // ordinary variables is still a comparison; a type name is not a
@@ -5347,6 +5351,47 @@ class Parser
         if (isQualifierWord(cur().value())) {
             u16 n2 = (n1 == (u16)tokColon) ? peek((u32)2).type() : n1;
             if (n2 == (u16)tokIdentifier || isTypeKeywordToken(n2)) return true;
+        }
+        return false;
+    }
+
+    // At a type's `[` `]`: whether a declaration's initialiser sizes the
+    // array, `T[] name = { … }`, `= [ … ]`, `= "…"` or a range (`0..10`).
+    bool bracketsSizedByInitialiser(void)
+    {
+        return checkAt((u32)2, (u16)tokIdentifier) && initialiserSizesArray((u32)3);
+    }
+
+    // At a declarator's `[` `]`, `T name[]` (#1557): a pointer, as a
+    // parameter's is, unless its initialiser sizes the array.
+    bool emptyBracketsArePointer(void)
+    {
+        return check((u16)tokLBracket) && checkAt((u32)1, (u16)tokRBracket) && !initialiserSizesArray((u32)2);
+    }
+
+    // Whether the token at `eq` is `=` and the initialiser after it gives an
+    // array its size: a brace list, a byte list, a string, or a range.
+    bool initialiserSizesArray(u32 eq)
+    {
+        if (!checkAt(eq, (u16)tokAssign))
+            return false;
+        u16 first = peek(eq + (u32)1).type();
+        if (first == (u16)tokLBrace || first == (u16)tokLBracket || first == (u16)tokStringLiteral)
+            return true;
+        u32 depth = (u32)0;
+        for (u32 k = eq + (u32)1; _pos + k < _tokens.count(); k = k + (u32)1) {
+            u16 ty = peek(k).type();
+            if (ty == (u16)tokLParen || ty == (u16)tokLBracket || ty == (u16)tokLBrace)
+                depth = depth + (u32)1;
+            else if (ty == (u16)tokRParen || ty == (u16)tokRBracket || ty == (u16)tokRBrace) {
+                if (depth == (u32)0)
+                    return false;
+                depth = depth - (u32)1;
+            }
+            else if (depth == (u32)0 && (ty == (u16)tokSemicolon || ty == (u16)tokComma || ty == (u16)tokEOF))
+                return false;
+            else if (depth == (u32)0 && (ty == (u16)tokDotDot || ty == (u16)tokEllipsis))
+                return true;
         }
         return false;
     }
@@ -5505,7 +5550,18 @@ class Parser
             out.appendByte((u8)'*');
         }
 
-        if (match((u16)tokLBracket)) {
+        // `T[]`, empty brackets after the type, is a reference to an array of
+        // T: a pointer, as `f4[]` is and as a parameter's `T name[]` is
+        // (#1557). It was an array of no elements, so `T[] a = new T[n]`
+        // kept the array in the frame and indexed the frame. The one
+        // exception is a declaration that its initialiser sizes:
+        // `T[] a = { … }`, a byte list, a string or a range.
+        if (check((u16)tokLBracket) && checkAt((u32)1, (u16)tokRBracket) && !bracketsSizedByInitialiser()) {
+            advance();
+            advance();
+            out.appendByte((u8)'*');
+        }
+        else if (match((u16)tokLBracket)) {
             String* dims = String.withCString("[");
             if (!check((u16)tokRBracket)) {
                 // A bound that folds (`[4 + 1]` once a macro has expanded)
@@ -6145,7 +6201,12 @@ class Parser
     String* memberTypeSuffix(String* ty)
     {
         String* out = String.withString(ty);
-        if (match((u16)tokLBracket)) {
+        if (emptyBracketsArePointer()) {
+            advance();
+            advance();
+            out.appendByte((u8)'*');
+        }
+        else if (match((u16)tokLBracket)) {
             out.appendByte((u8)'[');
             if (!check((u16)tokRBracket)) appendArraySize(out);
             expect((u16)tokRBracket);
@@ -7452,7 +7513,12 @@ class Parser
 
         Node* v = mkNamed((u16)nkVariableDecl, name);
         String* vty = String.withString(ty);
-        if (match((u16)tokLBracket)) {
+        if (emptyBracketsArePointer()) {
+            advance();
+            advance();
+            vty.appendByte((u8)'*');
+        }
+        else if (match((u16)tokLBracket)) {
             vty.appendByte((u8)'[');
             if (!check((u16)tokRBracket)) appendArraySize(vty);
             expect((u16)tokRBracket);
@@ -15955,7 +16021,12 @@ class Parser
             }
             Node* v = mkNamed((u16)nkVariableDecl, name);
             String* vty = String.withString(ty);
-            if (match((u16)tokLBracket)) {
+            if (emptyBracketsArePointer()) {
+                advance();
+                advance();
+                vty.appendByte((u8)'*');
+            }
+            else if (match((u16)tokLBracket)) {
                 vty.appendByte((u8)'[');
                 if (!check((u16)tokRBracket)) appendArraySize(vty);
                 expect((u16)tokRBracket);
