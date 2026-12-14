@@ -190,6 +190,11 @@ UXDragSource* gUXDragSource;
 // The drag being followed over the app's windows, from its first hover to its drop.
 UXDragSession* gUXDragSession;
 String* gUXDragItem; // the text of the row gUXDragSession is the drag of
+// Tests: the window (and content point) a followed drag is over, in place of the pointer, which a test
+// cannot move on every backend.  0: ask the driver (UXViewDriver.pointerWindow).
+i32 gUXDragPointerWin;
+i32 gUXDragPointerX;
+i32 gUXDragPointerY;
 
 // A drag of a row begins (on any backend): what it offers comes from src, and any session left from an
 // earlier drag that was never dropped is dropped.

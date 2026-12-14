@@ -1060,6 +1060,8 @@ struct MINMAXINFO
 pointer SetCapture(pointer hwnd);
 i32 ReleaseCapture(void);
 i32 ClientToScreen(pointer hwnd, pointer pt);
+pointer WindowFromPoint(i64 pt);  // POINT by value (8 bytes, in one register): x | y << 32
+i32 SetCursorPos(i32 x, i32 y);   // tests: put the pointer somewhere
 i32 IsWindowVisible(pointer hwnd);
 i32 TrackPopupMenu(pointer menu, u32 flags, i32 x, i32 y, i32 reserved, pointer hwnd, pointer rc);
 i32 DestroyMenu(pointer menu);

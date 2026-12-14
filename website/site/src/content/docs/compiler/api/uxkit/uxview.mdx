@@ -304,10 +304,19 @@ void mouseDown(UXEvent* e)
     }
 ```
 
-A drag offers its types to the app's own views on every backend; another app
-gets its text (`UX_DRAG_TYPE_TEXT`), where one is offered. Both calls follow a
-real press only, so they return false for a press the app made up and on a
-backend whose views get drags as events (iOS, Android).
+UXKit follows the drag itself, and offers its types to the app's own views on
+every backend. It isn't handed to the system, so other apps don't see it, and
+the drag image isn't drawn; the view under the pointer shows where a drop would
+land (a document's caret line).
+
+A drag crosses the app's windows: where the pointer moves over another of its
+windows (a palette window into a document window), the drag is over that
+window, and it's dropped there. The window under the pointer comes from the
+driver (`UXViewDriver.pointerWindow`) on macOS, Windows and GTK. On the web
+the app has one window.
+
+Both calls follow a real press only, so they return false for a press the app
+made up and on a backend whose views get drags as events (iOS, Android).
 
 ### dragThresholdPassed
 

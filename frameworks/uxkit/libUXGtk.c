@@ -773,6 +773,34 @@ int ux_gtk_drag_next(int* x, int* y)
     return 1;
     }
 
+/* The app's window under the pointer (a drag crossing from one of its windows
+ * to another), with the point in its content.  GDK answers for the app's own
+ * surfaces on X11 and Wayland alike; 0 over anything else. */
+int ux_gtk_pointer_window(int* x, int* y)
+    {
+    GdkDisplay* d = gdk_display_get_default();
+    GdkSeat* seat = d ? gdk_display_get_default_seat(d) : NULL;
+    GdkDevice* ptr = seat ? gdk_seat_get_pointer(seat) : NULL;
+    if (!ptr)
+        return 0;
+    double sx = 0, sy = 0;
+    GdkSurface* s = gdk_device_get_surface_at_position(ptr, &sx, &sy);
+    if (!s)
+        return 0;
+    for (int i = 1; i < UXGTK_MAXW; i++)
+        {
+        if (!gWin[i] || gtk_native_get_surface(GTK_NATIVE(gWin[i])) != s)
+            continue;
+        gtk_to_area(i, &sx, &sy);
+        if (x)
+            *x = (int)sx;
+        if (y)
+            *y = (int)sy;
+        return i;
+        }
+    return 0;
+    }
+
 /* Test seam: a headless gate has no pointer, so it drives these directly and
  * asserts the toolkit reacted.  Same entry points the real events use. */
 void ux_gtk_post_press(int handle, int x, int y)

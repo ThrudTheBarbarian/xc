@@ -1307,6 +1307,14 @@ protocol UXViewDriver
     // backends, where the platform owns the loop and a drag arrives as mouseDragged / mouseUp events
     // (UXTouch.xc) -- a view that drags continues from those there.
     bool dragTrackingIsModal(void);
+    // The app's window the pointer is over now, during a drag the toolkit follows: its handle, with
+    // *x, *y set to the point in that window's content.  0 when the pointer is over none of the app's
+    // windows, or the backend cannot tell (the drag then stays with the window it began in).  A drag
+    // from one window dropped on another (a palette window into a document) is delivered there.
+    optional i32 pointerWindow(i32 * x, i32 * y);
+    // For tests: put the pointer at (x, y) in window handle's content (SetCursorPos, a cursor warp).
+    // 1 if it moved.  Backends without a way to move the pointer leave it out.
+    optional i32 testWarpPointer(i32 handle, i32 x, i32 y);
 
     // Bring the backend up (GEM: framebuffer + VDI + theme + AES); fills the screen size.
     // themePointer is the backend theme the draw seam binds against.

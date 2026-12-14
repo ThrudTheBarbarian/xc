@@ -91,6 +91,9 @@ i32 ux_ak_window_modified(i32 handle);              // read-back, for tests
 i32 ux_ak_window_subtitle(i32 handle, u8* out, i32 cap);
 i32 ux_ak_window_icon(i32 handle, u8* out, i32 cap);
 i32 ux_ak_last_mouse_win(void); // the window the headless pump's last mouse event was for
+i32 ux_ak_pointer_window(i32* x, i32* y);              // the app's window under the pointer, and the point in it
+i32 ux_ak_test_warp_pointer(i32 handle, i32 x, i32 y);  // tests: move the pointer into a window
+i32 ux_ak_test_window_at(i32 handle, i32 x, i32 y, i32* ox, i32* oy); // tests: the window under a window's point
 void ux_ak_window_invalidate(i32 handle);
 i32 ux_ak_native_count(void);
 void ux_ak_content_size(i32 handle, i32 w, i32 h); // scrolling: document-view extent + set offset
@@ -1639,6 +1642,15 @@ class UXAppKitDriver : Object<UXViewDriver>
         }
     // Native tables own their own drag-select, but a toolkit-drawn drag (a split divider) needs a modal
     // step: pull the next NSEvent mouse-dragged/up.  (Tables never call this — they route through AppKit.)
+    // the app's window under the pointer: a drag that crosses into another of its windows lands there
+    i32 pointerWindow(i32* x, i32* y)
+        {
+        return ux_ak_pointer_window(x, y);
+        }
+    i32 testWarpPointer(i32 handle, i32 x, i32 y)
+        {
+        return ux_ak_test_warp_pointer(handle, x, y);
+        }
     // a view may loop on trackDragStep inside its mouseDown
     bool dragTrackingIsModal(void)
         {

@@ -6653,6 +6653,42 @@ class UXWin32Driver : Object<UXViewDriver>
         Sleep((u32)8); // ~120 Hz, don't spin the CPU
         return (i32)1;
         }
+    // The app's window under the pointer (a drag crossing from one of its windows to another), with the
+    // point in its client area.  0 over anything else.
+    i32 pointerWindow(i32* x, i32* y)
+        {
+        POINT p;
+        GetCursorPos((pointer)&p);
+        i64 packed = ((i64)p.y << (i64)32) | ((i64)p.x & (i64)$FFFFFFFF);
+        pointer hw = WindowFromPoint(packed);
+        if (hw == (pointer)0)
+            {
+            return (i32)0;
+            }
+        pointer top = GetAncestor(hw, (u32)2); // GA_ROOT: the window it is a control of
+        i32 h = w32HandleOf(top != (pointer)0 ? top : hw);
+        if (h <= (i32)0)
+            {
+            return (i32)0;
+            }
+        ScreenToClient(gW32Hwnds[h], (pointer)&p);
+        x[0] = p.x;
+        y[0] = p.y;
+        return h;
+        }
+    // Tests: the pointer to (x, y) in window handle's client area.
+    i32 testWarpPointer(i32 handle, i32 x, i32 y)
+        {
+        if (handle <= (i32)0 || handle >= gW32NextHandle || gW32Hwnds[handle] == (pointer)0)
+            {
+            return (i32)0;
+            }
+        POINT p;
+        p.x = x;
+        p.y = y;
+        ClientToScreen(gW32Hwnds[handle], (pointer)&p);
+        return SetCursorPos(p.x, p.y) != (i32)0 ? (i32)1 : (i32)0;
+        }
     // Polled, as trackDragStep is, until the pointer leaves (x, y), the buttons come up, or ms go by.
     i32 trackDragStepWithin(i32* x, i32* y, i32 ms)
         {

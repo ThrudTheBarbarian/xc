@@ -159,6 +159,7 @@ pointer ux_gtk_gl_proc(u8* name);
 void ux_gtk_set_align(i32 handle, i32 node, i32 a); // label/entry text alignment
 i32 ux_gtk_get_align(i32 handle, i32 node);         // ...and what it actually is
 i32 ux_gtk_drag_next(i32* x, i32* y);               // one modal drag-track step: 1 = dragging, 0 = up
+i32 ux_gtk_pointer_window(i32* x, i32* y);          // the app's window under the pointer, and the point in it
 void ux_gtk_post_press(i32 handle, i32 x, i32 y);   // test seam: a headless gate has no pointer
 void ux_gtk_post_motion(i32 x, i32 y);
 void ux_gtk_post_release(void);
@@ -2818,6 +2819,11 @@ class UXGtkDriver : Object<UXViewDriver>
     // used to return 0, which meant every such drag on Linux did nothing at
     // all: the loop that calls it exited before its first step.
     // a view may loop on trackDragStep inside its mouseDown
+    // the app's window under the pointer: a drag that crosses into another of its windows lands there
+    i32 pointerWindow(i32* x, i32* y)
+        {
+        return ux_gtk_pointer_window(x, y);
+        }
     bool dragTrackingIsModal(void)
         {
         return true;

@@ -3549,6 +3549,74 @@ int ux_ak_last_mouse_win(void)
     {
     return g_lastMouseWin;
     }
+// The app's window under a screen point (a drag crossing from one of its windows to another), with the
+// point in that window's content view.  The window server's answer first; failing that (a window not
+// ordered on screen, as in capture mode) the visible windows, front to back, whose frame holds it.
+static int akWindowAtScreen(NSPoint sp, int* x, int* y)
+    {
+    int h = 0;
+    NSInteger wn = [NSWindow windowNumberAtPoint:sp belowWindowWithWindowNumber:0];
+    for (int i = 1; i < UX_MAXW && wn > 0; i++)
+        if (g_win[i] && [g_win[i] windowNumber] == wn)
+            {
+            h = i;
+            break;
+            }
+    if (!h)
+        for (NSWindow* w in [NSApp orderedWindows])
+            {
+            if (![w isVisible] || !NSPointInRect(sp, [w frame]))
+                continue;
+            for (int i = 1; i < UX_MAXW; i++)
+                if (g_win[i] == w)
+                    {
+                    h = i;
+                    break;
+                    }
+            if (h)
+                break;
+            }
+    if (!h)
+        return 0;
+    NSWindow* w = g_win[h];
+    NSView* v = g_view[h] ? g_view[h] : [w contentView];
+    NSPoint wp = [w convertPointFromScreen:sp];
+    NSPoint p = [v convertPoint:wp fromView:nil];
+    if (x)
+        *x = (int)p.x;
+    if (y)
+        *y = (int)p.y;
+    return h;
+    }
+int ux_ak_pointer_window(int* x, int* y)
+    {
+    return akWindowAtScreen([NSEvent mouseLocation], x, y);
+    }
+// Tests: the pointer to (x, y) in window handle's content view.
+int ux_ak_test_warp_pointer(int handle, int x, int y)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return 0;
+    NSWindow* w = g_win[handle];
+    NSView* v = g_view[handle] ? g_view[handle] : [w contentView];
+    NSPoint sp = [w convertPointToScreen:[v convertPoint:NSMakePoint(x, y) toView:nil]];
+    // CoreGraphics' global space has its origin at the top left of the main screen
+    CGFloat mainH = NSMaxY([[[NSScreen screens] firstObject] frame]);
+    CGWarpMouseCursorPosition(CGPointMake(sp.x, mainH - sp.y));
+    CGAssociateMouseAndMouseCursorPosition(true);
+    return 1;
+    }
+// Tests: which of the app's windows holds the content point (x, y) of window handle, found by screen
+// position as a drag finds it (no pointer moved).
+int ux_ak_test_window_at(int handle, int x, int y, int* ox, int* oy)
+    {
+    if (handle <= 0 || handle >= UX_MAXW || !g_win[handle])
+        return 0;
+    NSWindow* w = g_win[handle];
+    NSView* v = g_view[handle] ? g_view[handle] : [w contentView];
+    NSPoint sp = [w convertPointToScreen:[v convertPoint:NSMakePoint(x, y) toView:nil]];
+    return akWindowAtScreen(sp, ox, oy);
+    }
 // Headless: drive a resize through the neutral path (nextEvent returns kind 9) without a live drag.
 static int g_pendingResize = 0; // count of pending synthetic resizes
 static int g_pendingResizeHandle = 0;

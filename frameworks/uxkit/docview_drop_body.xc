@@ -139,6 +139,85 @@ void dropAppItem(u8* item, i32 window, i32 x, i32 y)
     gDropAppItem = String.withCString(item);
     }
 
+// A drag from a view in one window (a palette of scraps) let go over a document in ANOTHER window of the
+// app: it lands in that window's document, at the point under the pointer.  Where the backend can move
+// the pointer (testWarpPointer), the window under it is found as a real drag finds it
+// (UXViewDriver.pointerWindow); elsewhere the test stands in for the pointer (gUXDragPointerWin).
+void dropAcrossWindows(UXApplication* app, UXWindow* from, UXView* pics, DropDocApp* fromApp)
+    {
+    Stdio.printf("-- a drag from one window dropped on a document in another\n");
+    UXView* content2 = new UXView();
+    UXWindow* win2 = new UXWindow();
+    win2.open((u8*)"Compose", UXGeom.make((i16)460, (i16)0, (i16)420, (i16)360), content2);
+    app.addWindow(win2);
+    UXDocView* dv2 = new UXDocView();
+    content2.addSubview(dv2, UXGeom.make((i16)20, (i16)40, (i16)360, (i16)260));
+    dv2.setDoc(UXDoc.fromHTML((u8*)"<p>Hello all, the plan for next week follows.</p>", (UXHTMLViewDelegate*)0), true);
+    DropDocApp* da2 = new DropDocApp();
+    dv2.delegate = (UXDocViewDelegate*)da2;
+    win2.tree.finalise();
+    win2.displayAll();
+    dv2.relayout();
+    win2.displayAll();
+    UXTextView* t2 = (UXTextView* ?)dv2.viewOfBlock((u32)0);
+    if (t2 == (UXTextView*)0)
+        {
+        dropCk(false, "a second window with a document");
+        win2.close();
+        return;
+        }
+    i32 cx = (i32)0;
+    i32 cy = (i32)0;
+    i32 ch = (i32)0;
+    t2.caretRectAt((i32)6, &cx, &cy, &ch); // after "Hello "
+    UXRect ff = t2.frame();
+    UXRect a2 = dv2.absoluteFrame();
+    i32 lx = (i32)ff.x + cx + (i32)1;
+    i32 ly = (i32)ff.y + cy + (ch > (i32)0 ? ch / (i32)2 : (i32)6);
+    i32 x2 = (i32)a2.x + lx;
+    i32 y2 = (i32)a2.y + ly;
+    i32 eb = (i32)-1;
+    i32 ec = (i32)-1;
+    dv2.insertionPointAt(lx, ly, &eb, &ec);
+    bool realPointer = false;
+    callback warp i32(i32 handle, i32 x, i32 y) = &gDriver.testWarpPointer;
+    callback under i32(i32 * x, i32 * y) = &gDriver.pointerWindow;
+    if (warp && under && warp(win2.handle, x2, y2) != (i32)0)
+        {
+        i32 px = (i32)-1;
+        i32 py = (i32)-1;
+        i32 h = under(&px, &py);
+        Stdio.printf("    (pointer moved into the second window: the driver finds window %d at %d,%d; it is %d at %d,%d)\n",
+                     h, px, py, win2.handle, x2, y2);
+        if (h != (i32)0)
+            {
+            dropCk(h == win2.handle && px >= x2 - (i32)2 && px <= x2 + (i32)2 && py >= y2 - (i32)2 && py <= y2 + (i32)2,
+                   "the window under the pointer is the second one, at the point it was moved to");
+            realPointer = h == win2.handle;
+            }
+        }
+    if (!realPointer)
+        {
+        Stdio.printf("    (the pointer cannot be placed over a window here: the test stands in for it)\n");
+        gUXDragPointerWin = win2.handle;
+        gUXDragPointerX = x2;
+        gUXDragPointerY = y2;
+        }
+    DropPictureSource* src = new DropPictureSource();
+    src.withText = true;
+    i32 d1 = fromApp.drops;
+    gUXPressLive = true;
+    UXRect pf = pics.absoluteFrame();
+    bool ran = pics.beginDrag((UXDragSource*)src, (i32)UX_DRAG_COPY, (UXImage*)0, (i32)pf.x + (i32)10, (i32)pf.y + (i32)10);
+    gUXDragPointerWin = (i32)0;
+    dropCk(ran && da2.drops == (i32)1 && fromApp.drops == d1, "dragged from the first window, let go over the second: the second window's document took it");
+    dropCk(da2.scrap != (String*)0 && dropSame(da2.scrap.cString(), (u8*)"scrap-7"), "...with the view's own type");
+    dropCk(da2.text != (String*)0 && dropSame(da2.text.cString(), (u8*)"Quarter chart"), "...and its text");
+    dropCk(da2.block == eb && da2.caret == ec, "...at the block and byte under the pointer in that window");
+    dropCk(src.ended == (i32)1 && src.endedOp == (i32)UX_DRAG_COPY, "...and the source told the drag ended in a copy");
+    win2.close();
+    }
+
 i32 dropChecks(UXApplication* app)
     {
     gDropFails = (i32)0;
@@ -271,6 +350,7 @@ i32 dropChecks(UXApplication* app)
         made.y = (i16)wy;
         dropCk(!pics.dragFromPress((UXDragSource*)src, (i32)UX_DRAG_COPY, (UXImage*)0, made),
                "dragFromPress with a press the app made up: no drag (there is no release to follow)");
+        dropAcrossWindows(app, win, pics, da);
         }
     else
         {

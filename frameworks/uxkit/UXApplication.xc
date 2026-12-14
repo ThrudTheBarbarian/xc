@@ -336,6 +336,32 @@ class UXApplication : UXResponder
     // UX_DRAG_THRESHOLD (a press let go before that is a click: false).  With reportStart, the hover is
     // first told where it began (an outline's line starts at the row).  Answers whether it ran; *op is
     // the operation the drop took (UX_DRAG_NONE when nothing took it).
+    // The window a followed drag is over now: the one the pointer is over if it is another of the app's
+    // windows (*x, *y become that window's content point), else win with *x, *y as stepped.  Tests set
+    // gUXDragPointerWin (and gUXDragPointerX/Y) to stand in for a pointer they cannot move.
+    static i32 dragWindowAt(i32 win, i32* x, i32* y)
+        {
+        if (gUXDragPointerWin > (i32)0)
+            {
+            *x = gUXDragPointerX;
+            *y = gUXDragPointerY;
+            return gUXDragPointerWin;
+            }
+        callback f i32(i32 * px, i32 * py) = &gDriver.pointerWindow;
+        if (f)
+            {
+            i32 px = (i32)0;
+            i32 py = (i32)0;
+            i32 h = f(&px, &py);
+            if (h > (i32)0 && h != win && gApp.windowWithHandle(h) != (UXWindow*)0)
+                {
+                *x = px;
+                *y = py;
+                return h;
+                }
+            }
+        return win;
+        }
     static bool followItemDrag(UXDragSource* src, i32 ops, u8* item, i32 win, i32 x0, i32 y0, bool wait,
                                bool reportStart, i32* op)
         {
@@ -346,6 +372,7 @@ class UXApplication : UXResponder
             }
         i32 x = x0;
         i32 y = y0;
+        i32 over = win; // the window the drag is over (it may cross to another of the app's windows)
         bool moved = !wait;
         if (moved)
             {
@@ -364,16 +391,31 @@ class UXApplication : UXResponder
                 }
             if (moved)
                 {
-                gApp.deliverItemHover(item, win, x, y);
+                i32 hx = x;
+                i32 hy = y;
+                i32 h = UXApplication.dragWindowAt(win, &hx, &hy);
+                if (h != over)
+                    {
+                    gApp.deliverItemHover(item, over, (i32)-1, (i32)-1); // left the window it was over
+                    over = h;
+                    }
+                gApp.deliverItemHover(item, h, hx, hy);
                 }
             }
         if (!moved)
             {
             return false;
             }
-        gApp.deliverItemHover(item, win, (i32)-1, (i32)-1);
+        i32 dx = x;
+        i32 dy = y;
+        i32 at = UXApplication.dragWindowAt(win, &dx, &dy); // where it is let go: maybe another window
+        if (at != over)
+            {
+            gApp.deliverItemHover(item, over, (i32)-1, (i32)-1);
+            }
+        gApp.deliverItemHover(item, at, (i32)-1, (i32)-1);
         UXDragSession* s = gUXDragSession;
-        if (gApp.deliverItemDrop(item, win, x, y))
+        if (gApp.deliverItemDrop(item, at, dx, dy))
             {
             *op = s != (UXDragSession*)0 && s.operation != (i32)UX_DRAG_NONE ? s.operation : (i32)UX_DRAG_COPY;
             }
