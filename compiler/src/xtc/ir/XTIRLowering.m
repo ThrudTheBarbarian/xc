@@ -24601,6 +24601,20 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     // program that asks for class names (#655).
     if (recvCi.usedByNew && !isym.attributes[@"static"].boolValue)
         return;
+    // Nor for a class with instance methods, its own or inherited, that is
+    // never `new`ed: its init is the instance constructor, and init is the
+    // static initialiser only for a class whose methods are all static.
+    if (!isym.attributes[@"static"].boolValue)
+        for (XTIRClassInfo* c = recvCi; c != nil; c = c.parent)
+            {
+            // The root class's own methods do not count: every class has them.
+            if ([c.className isEqualToString:@"Object"])
+                continue;
+            XTClassDeclNode* cls = self.classDeclsByName[c.className];
+            for (XTMethodDeclNode* m in cls.methods)
+                if (!m.isStatic && !m.isSynthesized && ![m.methodName isEqualToString:@"init"])
+                    return;
+            }
     XTIRSymbolId iid = [self.module.symbols indexOfObjectIdenticalTo:isym];
 
     XTIRSymbolId flagSid = [self staticInitFlagSymbolForClass:recvCi];

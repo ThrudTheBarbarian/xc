@@ -20435,6 +20435,20 @@ class ClassInfo
         // in a program that asks for class names (#655). As the reference.
         if (ci.decl() != 0 && ci.decl().usedByNew() && !isym.isStaticMethod())
             return;
+        // Nor for a class with instance methods, its own or inherited, that
+        // is never `new`ed: its init is the instance constructor, and init is
+        // the static initialiser only for a class whose methods are all
+        // static. A static call before any instance existed ran it on the
+        // static block as self (super.init, calls to instance methods), which
+        // crashed UXApplication.shared() with no application (#1505). The
+        // static fields need nothing run: they are module data, zero or
+        // their constant initialisers.
+        // The root class's own methods (description and the like) do not
+        // count: every class has them.
+        if (!isym.isStaticMethod())
+            for (ClassInfo* c = ci; c != 0; c = c.parent())
+                if (!c.name().equals(String.withCString("Object")) && classMakesInstances(c))
+                    return;
 
         // Single-threaded: flagVal == 0 means "not yet run". Threaded: the flag
         // is tri-state and DONE is 2, so the fast path tests `!= 2` — the same
