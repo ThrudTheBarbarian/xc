@@ -37,6 +37,24 @@ void push(UXWebDriver* wd, UXApplication* app, i32 dark)
     wd.decodeRing(&r[(i32)0], ev);
     app.dispatchEvent(ev);
     }
+#import "motion_body.xc"
+UXWebDriver* gMotionWd;
+UXApplication* gMotionApp;
+void pushMotion(i32 reduced)
+    {
+    i32 r[8];
+    UXEvent* ev = new UXEvent();
+    r[0] = (i32)41;
+    r[1] = reduced;
+    r[2] = (i32)0;
+    r[3] = (i32)0;
+    gMotionWd.decodeRing(&r[(i32)0], ev);
+    gMotionApp.dispatchEvent(ev);
+    }
+void webMotionSignal(void)
+    {
+    pushMotion(gWebMotionKnown ? gWebMotion : ux_web_reduced_motion()); // the page's change event, the setting as it is
+    }
 void main(void)
     {
     UXWebDriver* wd = new UXWebDriver();
@@ -64,5 +82,14 @@ void main(void)
     ck(wt.heard == (i32)1, "the same again tells no one");
     push(wd, app, (i32)1);
     ck(app.isDarkAppearance() && wt.heard == (i32)2 && wt.lastDark, "dark again");
+    // reduce motion: the run script starts the page with prefers-reduced-motion: reduce (UX_TEST_MOTION=1)
+    gMotionWd = wd;
+    gMotionApp = app;
+    gFails = gFails + motionChecks((i32)1, &webMotionSignal);
+    MotionWatch* mw = new MotionWatch();
+    NotificationCenter.shared().addObserver((Object*)mw, &mw.changed, String.withCString(UXReducedMotionDidChangeNotification), (Object*)0);
+    pushMotion((i32)0);
+    motionCk(!UXAccessibility.prefersReducedMotion() && mw.heard == (i32)1 && !mw.last, "the page's media query turns motion back on (ring type 41): told, reduced: false");
+    gFails = gFails + gMotionFails;
     Stdio.printf(gFails == (i32)0 ? "PASS: the appearance (web)\n" : "FAIL: %d check(s)\n", gFails);
     }

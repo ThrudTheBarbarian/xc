@@ -55,6 +55,7 @@ globalThis.xccImports = { env: {
   ux_web_clip_set: (p) => { globalThis.uxClip = cstr(p); return 1; },
   // The appearance: UX_TEST_DARK=1 for dark (globalThis.uxTestDark, when a test sets it, wins).
   ux_web_dark: () => (globalThis.uxTestDark !== undefined ? globalThis.uxTestDark : process.env.UX_TEST_DARK === '1' ? 1 : 0),
+  ux_web_reduced_motion: () => (globalThis.uxTestMotion !== undefined ? globalThis.uxTestMotion : process.env.UX_TEST_MOTION === '1' ? 1 : 0),
   // The system's languages: UX_TEST_LANGUAGES when a test sets it, else node's navigator.languages.
   ux_web_languages: (bp, cap) => {
     const l = process.env.UX_TEST_LANGUAGES || ((globalThis.navigator && navigator.languages) ? Array.from(navigator.languages).join(',') : '');

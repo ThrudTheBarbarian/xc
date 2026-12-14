@@ -653,6 +653,12 @@ protocol UXViewDriver
     // native controls and the windows' frames follow it.  Optional: a backend without it still has
     // the app's drawn views follow (uxIsDarkAppearance answers the app's choice).
     optional void appearanceSet(i32 mode);
+    // Whether the system asks apps to keep motion to a minimum (the reduce-motion accessibility setting:
+    // AppKit's accessibilityDisplayShouldReduceMotion, iOS's isReduceMotionEnabled, Windows' client-area
+    // animation off, GTK's gtk-enable-animations off, the web's prefers-reduced-motion, Android's
+    // animator duration scale 0).  Optional: a backend without such a setting leaves it out (motion
+    // allowed).  The driver calls uxReducedMotionChanged when it changes.
+    optional bool reducedMotion(void);
     // Makes a built menu bar's item (itemOrd; -1: the menu itself) the platform's own of a kind
     // (UXMenuItem.setRole, UXMenu.setRole).  Optional: only a backend with such items has it.
     optional void menuRole(pointer menu, i32 titleOrd, i32 itemOrd, u8 * role);
@@ -1453,6 +1459,39 @@ bool uxIsDarkAppearance(void)
         gUXDarkKnown = true;
         }
     return gUXDark;
+    }
+// The reduce-motion setting changed: a driver calls uxReducedMotionChanged from its platform's own
+// signal, and UXAccessibility (which sets the hook) asks again and tells the app.
+callback gUXMotionHook void(void);
+void uxReducedMotionChanged(void)
+    {
+    if (gUXMotionHook)
+        {
+        gUXMotionHook();
+        }
+    }
+// The reduce-motion setting as last asked (UXAccessibility.prefersReducedMotion): the driver is asked
+// the first time and again on each change.  gUXMotionOverride is the app's or a test's own answer
+// (UXAccessibility.setReducedMotionOverride): 0 the system's, 1 motion allowed, 2 reduced.
+bool gUXMotionKnown;
+bool gUXMotion;
+i32 gUXMotionOverride;
+bool uxAskReducedMotion(void)
+    {
+    if (gUXMotionOverride == (i32)1 || gUXMotionOverride == (i32)2)
+        {
+        return gUXMotionOverride == (i32)2;
+        }
+    if (gDriver == (UXViewDriver*)0)
+        {
+        return false;
+        }
+    callback f bool(void) = &gDriver.reducedMotion;
+    if (f)
+        {
+        return f();
+        }
+    return false;
     }
 // Added to every point trackDragStep reports, for the drag in progress: the scroll offset of the
 // natively scrolled document the press landed in (UXWindow.dispatchMouse), so a drag is measured in

@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<canvas id="ux-canvas" width="80" height="40"></canvas>
+<script>
+  // run_web_motion.sh's page: the worker run loop.  The app prints the answer UXAccessibility gave
+  // ("reduced: N"); the page checks it against its own prefers-reduced-motion and against what the run
+  // script expects (?expect=N), and POSTs the verdict back.
+  globalThis.xccConfig = { runLoop: 'worker', workerScript: 'ux_web_browser.js', canvas: '#ux-canvas' };
+  const expect = new URLSearchParams(location.search).get('expect');
+  const page = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0;
+  const fails = [];
+  const out = [];
+  const report = () => fetch('/result', { method: 'POST',
+    body: (fails.length ? 'PAGE-FAIL: ' + fails.join('; ') + '\n' : '') + out.join('\n') });
+  globalThis.xccOut = (s) => {
+    out.push(s);
+    const m = /^reduced: (\d)/.exec(s);
+    if (m) {
+      if (Number(m[1]) !== page) fails.push('the app said ' + m[1] + ', the page\'s media query ' + page);
+      if (expect !== null && Number(expect) !== page) fails.push('the page\'s media query is ' + page + ', the run expected ' + expect);
+      out.push('  (page media query: ' + page + ', expected: ' + expect + ')');
+    }
+    if (/^(PASS|FAIL)/.test(s)) setTimeout(report, 300);
+  };
+  setTimeout(() => { fails.push('timed out'); report(); }, 15000);
+</script>
+<script src="ux_web_page.js"></script>
+<script src="test_web_motion.js"></script>

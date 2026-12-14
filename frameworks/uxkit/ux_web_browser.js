@@ -405,6 +405,13 @@
       const wd = globalThis.xccWorkerData;
       return wd && wd.uxDark ? 1 : 0;
     },
+    // REDUCE MOTION (UXAccessibility.prefersReducedMotion): prefers-reduced-motion on the page; in a
+    // worker the page's answer at start (later changes come as ring type 41).
+    ux_web_reduced_motion: () => {
+      if (globalThis.matchMedia) return globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0;
+      const wd = globalThis.xccWorkerData;
+      return wd && wd.uxMotion ? 1 : 0;
+    },
     // THE SYSTEM'S LANGUAGES (UXStrings.preferredLanguages): navigator.languages, which a worker has too.
     ux_web_languages: (bp, cap) => {
       const nav = globalThis.navigator;

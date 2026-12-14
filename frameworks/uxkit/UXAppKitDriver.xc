@@ -199,6 +199,8 @@ void ux_ak_menu_set_main(pointer bar);
 void ux_ak_menu_check(pointer bar, i32 tag, i32 on);
 void ux_ak_menu_enable(pointer bar, i32 tag, i32 on);
 void ux_ak_appearance_watch(pointer fn);
+void ux_ak_motion_watch(pointer fn);   // the reduce-motion setting changed: fn() (uxReducedMotionChanged)
+i32 ux_ak_reduced_motion(void);        // NSWorkspace's accessibilityDisplayShouldReduceMotion
 void ux_ak_set_app_appearance(i32 mode);
 void ux_ak_set_reopen_hook(pointer fn);
 // status items (UXStatusItem) and opening at login (UXLoginItem)
@@ -1181,6 +1183,7 @@ class UXAppKitDriver : Object<UXViewDriver>
         ux_ak_notify_boot();
         ux_ak_set_bg_hook((pointer)&ux_bg_run);
         ux_ak_appearance_watch((pointer)&uxAppearanceChanged); // light <-> dark: UXApplication.appearanceChanged
+        ux_ak_motion_watch((pointer)&uxReducedMotionChanged);  // Reduce Motion on or off: UXAccessibility
         ux_ak_set_reopen_hook((pointer)&uxAppReopened);          // the Dock icon clicked
         ux_ak_set_status_hook((pointer)&ux_status_clicked);      // a status item clicked
         ux_ak_set_focus_hook((pointer)&xgAKViewFocus);             // Tab onto a drawn view
@@ -2354,6 +2357,11 @@ class UXAppKitDriver : Object<UXViewDriver>
     bool appearanceIsDark(void)
         {
         return ux_ak_appearance_is_dark() != (i32)0;
+        }
+    // System Settings > Accessibility > Display > Reduce motion
+    bool reducedMotion(void)
+        {
+        return ux_ak_reduced_motion() != (i32)0;
         }
     // the system clipboard's plain text (UXPasteboard.general)
     bool clipboardSetText(u8* s)

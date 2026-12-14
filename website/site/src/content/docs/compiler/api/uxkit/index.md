@@ -64,6 +64,7 @@ a platform. The platforms are grouped by realm:
 
 - [`UXAlert`](/compiler/api/uxkit/uxalert/)
 - [`UXApplication`](/compiler/api/uxkit/uxapplication/)
+- [`UXAccessibility`](/compiler/api/uxkit/uxaccessibility/)
 - [`UXDragSession`](/compiler/api/uxkit/uxdragsession/)
 - [`UXEvent`](/compiler/api/uxkit/uxevent/)
 - [`UXEventRecorder`](/compiler/api/uxkit/uxeventrecorder/)

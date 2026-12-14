@@ -4859,7 +4859,40 @@ int ux_and_clip_count(void) { return g_clip_count; }
  * handler runs first, then the neutral layer is told. */
 static void (*g_appearance_fn)(void) = NULL;
 static void (*g_glueConfigChanged)(ANativeActivity*) = NULL;
+/* Reduce motion (UXAccessibility.prefersReducedMotion): Settings.Global's animator_duration_scale 0
+ * (Developer options' "Animator duration scale: off", and Accessibility's "Remove animations").  The
+ * setting changes outside the app, so it is asked again whenever the activity resumes or its
+ * configuration changes, and the neutral layer posts only a real change. */
+static void (*g_motion_fn)(void) = NULL;
+static void (*g_glueResume)(ANativeActivity*) = NULL;
+void ux_and_motion_watch(void *fn) { g_motion_fn = (void (*)(void))fn; }
 void ux_and_appearance_watch(void *fn) { g_appearance_fn = (void (*)(void))fn; }
+int ux_and_reduced_motion(void) {
+    if (!gActivity) return 0;
+    JNIEnv *env = envNow();
+    int reduced = 0;
+    jclass ctx = (*env)->FindClass(env, "android/content/Context");
+    jclass glob = (*env)->FindClass(env, "android/provider/Settings$Global");
+    if (ctx && glob) {
+        jobject cr = (*env)->CallObjectMethod(env, gActivity, (*env)->GetMethodID(env, ctx, "getContentResolver", "()Landroid/content/ContentResolver;"));
+        jmethodID getF = (*env)->GetStaticMethodID(env, glob, "getFloat", "(Landroid/content/ContentResolver;Ljava/lang/String;F)F");
+        if (cr && getF) {
+            jstring key = (*env)->NewStringUTF(env, "animator_duration_scale");
+            jfloat scale = (*env)->CallStaticFloatMethod(env, glob, getF, cr, key, (jfloat)1.0f);
+            reduced = scale == 0.0f;
+            (*env)->DeleteLocalRef(env, key);
+        }
+        if (cr) (*env)->DeleteLocalRef(env, cr);
+    }
+    if (ctx) (*env)->DeleteLocalRef(env, ctx);
+    if (glob) (*env)->DeleteLocalRef(env, glob);
+    check(env, "reduced_motion");
+    return reduced;
+}
+static void onResumed(ANativeActivity *activity) {
+    if (g_glueResume) g_glueResume(activity);
+    if (g_motion_fn) g_motion_fn();
+}
 int ux_and_appearance_is_dark(void) {
     if (!gActivity) return 0;
     JNIEnv *env = envNow();
@@ -4913,6 +4946,7 @@ static void onConfigChanged(ANativeActivity *activity) {
         screenChanged(env, w, h);
     }
     if (g_appearance_fn) g_appearance_fn();
+    if (g_motion_fn) g_motion_fn();
 }
 JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
                                         void *saved, size_t savedSize) {
@@ -5117,4 +5151,6 @@ JNIEXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
     /* after the glue's callbacks are in: hear configuration changes (night mode) too */
     g_glueConfigChanged = activity->callbacks->onConfigurationChanged;
     activity->callbacks->onConfigurationChanged = onConfigChanged;
+    g_glueResume = activity->callbacks->onResume;
+    activity->callbacks->onResume = onResumed;
 }

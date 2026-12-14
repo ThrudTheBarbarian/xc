@@ -15,6 +15,7 @@
 #import "UXGraphics.xc"
 #import "UXEvent.xc"
 #import "UXViewDriver.xc"
+#import "NotificationCenter.xc" // UXReducedMotionDidChangeNotification (UXAccessibility)
 #import "UXImage.xc"     // snapshot's picture
 #if !(ARCH_6502 || ARCH_m68k || ARCH_wasm32 || ARCH_armv7)
 #define UX_WINDOW_HOLD 1
@@ -29,6 +30,9 @@
 // Posted by the application when the system's appearance changes between light and dark; its object is
 // the application, its userInfo { "dark": true/false }.  Every window is redrawn after it.
 #define UXAppearanceDidChangeNotification (u8*)"UXAppearanceDidChange"
+// Posted (by UXAccessibility) when the system's reduce-motion setting changes; the info's "reduced" is
+// the new answer.  See UXAccessibility.prefersReducedMotion.
+#define UXReducedMotionDidChangeNotification (u8*)"UXReducedMotionDidChange"
 // Posted by the application when its icon is clicked while it runs (the Dock's, on macOS): userInfo
 // { "hasVisibleWindows": true/false }.  An app whose windows are all closed shows its main one again.
 #define UXApplicationShouldReopenNotification (u8*)"UXApplicationShouldReopen"
@@ -1466,4 +1470,51 @@ class UXAccessibility
             say((i32)0, text);
             }
         }
+    // Whether the system asks apps to keep motion to a minimum: macOS's and iOS's Reduce Motion,
+    // Windows' "Show animations" off, GTK's animations off, the browser's prefers-reduced-motion,
+    // Android's animator duration scale 0.  false where the platform has no such setting.  A view
+    // that animates on its own shows a still picture instead when it is true, and listens for
+    // UXReducedMotionDidChangeNotification to follow a change.  Cheap: the answer is kept between
+    // changes.
+    static bool prefersReducedMotion(void)
+        {
+        if (!gUXMotionKnown && (gDriver != (UXViewDriver*)0 || gUXMotionOverride != (i32)0))
+            {
+            gUXMotion = uxAskReducedMotion();
+            gUXMotionKnown = true;
+            }
+        return gUXMotion;
+        }
+    // The app's (or a test's or offscreen tour's) own answer, in place of the system's: 0 the
+    // system's (the default), 1 motion allowed, 2 reduced.  The notification is posted if the answer
+    // changes.
+    static void setReducedMotionOverride(i32 mode)
+        {
+        gUXMotionOverride = mode == (i32)1 || mode == (i32)2 ? mode : (i32)0;
+        UXAccessibility.reducedMotionChanged();
+        }
+    static i32 reducedMotionOverride(void)
+        {
+        return gUXMotionOverride;
+        }
+    // The setting may have changed (a driver's signal, or an override): asked again, and when the
+    // answer is new, UXReducedMotionDidChangeNotification is posted with "reduced" in its info.
+    static void reducedMotionChanged(void)
+        {
+        bool now = uxAskReducedMotion();
+        if (gUXMotionKnown && now == gUXMotion)
+            {
+            return;
+            }
+        gUXMotion = now;
+        gUXMotionKnown = true;
+        Map* info = new Map();
+        info.set(String.withCString((u8*)"reduced"), Number.withBool(now));
+        NotificationCenter.shared().post(String.withCString(UXReducedMotionDidChangeNotification), (Object*)0, info);
+        }
+    }
+// The hook a driver's uxReducedMotionChanged reaches (UXApplication sets it as it starts).
+void uxReducedMotionRecheck(void)
+    {
+    UXAccessibility.reducedMotionChanged();
     }

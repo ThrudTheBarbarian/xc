@@ -6,6 +6,12 @@
 #import "UXApplication.xc"
 #import "UXWindow.xc"
 #import "UXPasteboard.xc"
+#import "motion_body.xc"
+void ux_ios_test_post_motion_change(void);
+void iosMotionSignal(void)
+    {
+    ux_ios_test_post_motion_change();
+    }
 extern void ux_ios_set_entry(pointer fn);
 extern void ux_ios_shell_run(void);
 extern void ux_ios_quit(i32 rc);
@@ -50,6 +56,8 @@ void afterSetDark(void)
     ck((u8*)"setAppearance(2): the app is dark, and so is the window's own style", gApp.isDarkAppearance() && ux_ios_appearance_is_dark() != (i32)0);
     gApp.setAppearance((i32)0);
     ux_ios_test_set_appearance((i32)0);
+    // reduce motion: UIAccessibility's setting (never changed here); its notification reaches the app
+    gFails = gFails + motionChecks((i32)-1, &iosMotionSignal);
     Stdio.printf(gFails == (i32)0 ? "PASS: the appearance (iOS)\n" : "FAIL: %d\n", gFails);
     ux_ios_quit(gFails == (i32)0 ? (i32)0 : (i32)1);
     }

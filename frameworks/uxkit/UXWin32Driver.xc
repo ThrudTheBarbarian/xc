@@ -3702,6 +3702,7 @@ pointer UXWin32Proc(pointer hwnd, u32 msg, pointer wp, pointer lp)
     // ("ImmersiveColorSet"), and UXApplication asks again and tells the app only if it changed.
     if (msg == (u32)WM_SETTINGCHANGE)
         {
+        uxReducedMotionChanged(); // "Show animations" may be what changed
         uxAppearanceChanged();
         w32DarkFrames(); // the frames follow the system's (unless the app chose its own)
         }
@@ -4945,6 +4946,17 @@ class UXWin32Driver : Object<UXViewDriver>
         }
 
     // ---- boot ----------------------------------------------------------------
+    // Reduce motion: Settings > Accessibility > Visual effects > Animation effects off, which is
+    // SPI_GETCLIENTAREAANIMATION false.  Motion allowed where the call fails (before Windows 8).
+    bool reducedMotion(void)
+        {
+        i32 on = (i32)1;
+        if (SystemParametersInfoW((u32)SPI_GETCLIENTAREAANIMATION, (u32)0, (pointer)&on, (u32)0) == (i32)0)
+            {
+            return false;
+            }
+        return on == (i32)0;
+        }
     // Dark where the user chose dark for apps (Settings > Personalisation > Colours): AppsUseLightTheme
     // 0 under HKCU's Themes\Personalize.  Light where the value is missing (before Windows 10 1809).
     bool appearanceIsDark(void)

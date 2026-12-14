@@ -38,6 +38,13 @@ void setLight(u32 v)
     RegSetKeyValueA(hkcu(), (u8*)"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", (u8*)"AppsUseLightTheme",
                     (u32)4, (pointer)&v, (u32)4); // REG_DWORD
     }
+#import "motion_body.xc"
+i32 gMotionWin;
+void w32MotionSignal(void)
+    {
+    // what Windows sends every top-level window when "Animation effects" is switched
+    SendMessageA(gW32Hwnds[gMotionWin], (u32)WM_SETTINGCHANGE, (pointer)(i64)SPI_GETCLIENTAREAANIMATION, (pointer)0);
+    }
 void main(void)
     {
     UXWin32Driver* d = new UXWin32Driver();
@@ -83,5 +90,11 @@ void main(void)
         {
         RegDeleteKeyValueA(hkcu(), (u8*)"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", (u8*)"AppsUseLightTheme");
         }
+    // reduce motion: SPI_GETCLIENTAREAANIMATION, never changed here; its WM_SETTINGCHANGE reaches the app
+    i32 anim = (i32)1;
+    i32 got = SystemParametersInfoW((u32)SPI_GETCLIENTAREAANIMATION, (u32)0, (pointer)&anim, (u32)0);
+    Stdio.printf("  (SPI_GETCLIENTAREAANIMATION: call %d, animations %d)\n", got, anim);
+    gMotionWin = w.handle;
+    gFails = gFails + motionChecks(got != (i32)0 ? (anim == (i32)0 ? (i32)1 : (i32)0) : (i32)-1, &w32MotionSignal);
     Stdio.printf(gFails == (i32)0 ? "PASS: the appearance (Win32)\n" : "FAIL: %d check(s)\n", gFails);
     }

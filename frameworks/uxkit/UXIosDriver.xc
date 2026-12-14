@@ -875,6 +875,8 @@ class UXIosFileSink : UXFileSink
     }
 
 void ux_ios_appearance_watch(pointer fn);
+void ux_ios_motion_watch(pointer fn);  // Reduce Motion changed: fn() (uxReducedMotionChanged)
+i32 ux_ios_reduced_motion(void);       // UIAccessibilityIsReduceMotionEnabled
 void ux_ios_set_app_appearance(i32 mode);
 i32 ux_ios_appearance_is_dark(void);
 
@@ -909,6 +911,11 @@ class UXIosDriver : Object<UXViewDriver>
         {
         return ux_ios_appearance_is_dark() != (i32)0;
         }
+    // Settings > Accessibility > Motion > Reduce Motion
+    bool reducedMotion(void)
+        {
+        return ux_ios_reduced_motion() != (i32)0;
+        }
     void appearanceSet(i32 mode)
         {
         ux_ios_set_app_appearance(mode);
@@ -921,6 +928,7 @@ class UXIosDriver : Object<UXViewDriver>
             gIosGfx = new UXIosGraphics();
             ux_ios_set_control_fire((pointer)&uxIosFireControl);
             ux_ios_appearance_watch((pointer)&uxAppearanceChanged); // light <-> dark
+            ux_ios_motion_watch((pointer)&uxReducedMotionChanged);  // Reduce Motion on or off
             ux_ios_set_value_changed((pointer)&uxIosValueChanged);
             ux_ios_set_field_hooks((pointer)&uxIosFieldChanged);
             ux_ios_textview_set_hooks((pointer)&uxIosTextViewChanged, (pointer)&uxIosTextViewSelected,

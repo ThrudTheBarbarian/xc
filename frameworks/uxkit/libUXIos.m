@@ -175,6 +175,31 @@ void ux_ios_appearance_watch(void* fn)
     {
     g_appearance_fn = (void (*)(void))fn;
     }
+/* Reduce Motion (UXAccessibility.prefersReducedMotion): UIAccessibility's setting and its change
+ * notification, which tells the neutral layer. */
+static void (*g_motion_fn)(void) = NULL;
+static id g_motion_obs = nil;
+void ux_ios_motion_watch(void* fn)
+    {
+    g_motion_fn = (void (*)(void))fn;
+    if (!g_motion_obs)
+        g_motion_obs = [[NSNotificationCenter defaultCenter] addObserverForName:UIAccessibilityReduceMotionStatusDidChangeNotification
+                                                                         object:nil
+                                                                          queue:nil /* on the posting thread: the main one */
+                                                                     usingBlock:^(NSNotification* n) {
+                                                                       if (g_motion_fn)
+                                                                           g_motion_fn();
+                                                                     }];
+    }
+int ux_ios_reduced_motion(void)
+    {
+    return UIAccessibilityIsReduceMotionEnabled() ? 1 : 0;
+    }
+/* For tests: UIKit's Reduce Motion notification, as Settings posts it (nothing changed). */
+void ux_ios_test_post_motion_change(void)
+    {
+    [[NSNotificationCenter defaultCenter] postNotificationName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+    }
 int ux_ios_appearance_is_dark(void)
     {
     UITraitCollection* t = gWindow ? gWindow.traitCollection : [UIScreen mainScreen].traitCollection;

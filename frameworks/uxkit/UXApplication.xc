@@ -121,6 +121,9 @@ class UXApplication : UXResponder
     // notification is posted and every window redrawn.
     void appearanceChanged(void)
         {
+        // a system settings change that told the appearance may have changed reduce-motion too
+        // (Windows' WM_SETTINGCHANGE, a settings snapshot): asked again, posted only if it changed
+        UXAccessibility.reducedMotionChanged();
         bool now = uxAskDarkAppearance();
         if (gUXDarkKnown && now == gUXDark)
             {
@@ -160,6 +163,7 @@ class UXApplication : UXResponder
         busyCount = (i32)0;
         exitCode = (i32)0;
         gUXAppearanceHook = &self.appearanceChanged;
+        gUXMotionHook = &uxReducedMotionRecheck;
         gUXReopenHook = &self.reopened;
         gUXEditRoleFn = &self.editRole;
         gUXEditStateFn = &self.editStateChanged;

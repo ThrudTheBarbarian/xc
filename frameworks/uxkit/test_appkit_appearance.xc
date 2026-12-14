@@ -10,6 +10,13 @@ void ux_ak_test_set_appearance(i32 mode);
 i32 ux_ak_appearance_is_dark(void);
 i32 ux_ak_window_snapshot(i32 handle, i32 x, i32 y, i32 w, i32 h, u32* out);
 #import "UXCocoaGraphics.xc"
+#import "motion_body.xc"
+void ux_ak_test_post_motion_change(void);
+u8* getenv(u8* name);
+void akMotionSignal(void)
+    {
+    ux_ak_test_post_motion_change();
+    }
 
 i32 gFails = 0;
 void ck(bool ok, u8* what)
@@ -96,5 +103,9 @@ void main(void)
     ck(wt.heard == heard0 + (i32)1 && wt.lastDark == !sysDark, "...and the change is told");
     app.setAppearance((i32)0);
     ck(app.appearance() == (i32)0 && app.isDarkAppearance() == sysDark && wt.heard == heard0 + (i32)2, "setAppearance(0): back to the system's, and told");
+    // reduce motion: the run script reads the setting with defaults (MOTION_EXPECT), never changing it
+    u8* ex = getenv((u8*)"MOTION_EXPECT");
+    i32 expect = ex == (u8*)0 ? (i32)-1 : ex[0] == (u8)'1' ? (i32)1 : ex[0] == (u8)'0' ? (i32)0 : (i32)-1;
+    gFails = gFails + motionChecks(expect, &akMotionSignal);
     Stdio.printf(gFails == (i32)0 ? "PASS: the appearance (AppKit)\n" : "FAIL: %d check(s)\n", gFails);
     }

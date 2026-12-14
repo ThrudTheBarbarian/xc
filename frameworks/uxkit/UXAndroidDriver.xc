@@ -52,6 +52,8 @@ i32 ux_and_boot(i32* w, i32* h);
 void ux_and_set_label_selectable(i32 handle, i32 node, i32 on);
 void ux_and_set_field_editable(i32 handle, i32 node, i32 on);
 void ux_and_appearance_watch(pointer fn);
+void ux_and_motion_watch(pointer fn);  // asked again on resume and configuration change: fn() (uxReducedMotionChanged)
+i32 ux_and_reduced_motion(void);       // Settings.Global animator_duration_scale == 0
 void ux_and_set_app_appearance(i32 mode);
 i32 ux_and_appearance_is_dark(void);
 i32 ux_and_languages(u8* out, i32 cap);
@@ -917,6 +919,11 @@ class UXAndroidDriver : Object<UXViewDriver>
         {
         return ux_and_appearance_is_dark() != (i32)0;
         }
+    // animator duration scale 0 (Accessibility > Remove animations)
+    bool reducedMotion(void)
+        {
+        return ux_and_reduced_motion() != (i32)0;
+        }
     void appearanceSet(i32 mode)
         {
         ux_and_set_app_appearance(mode);
@@ -928,6 +935,7 @@ class UXAndroidDriver : Object<UXViewDriver>
             gAndGfx = new UXAndroidGraphics();
             ux_and_set_control_fire((pointer)&uxAndFireControl);
             ux_and_appearance_watch((pointer)&uxAppearanceChanged); // night mode on and off
+            ux_and_motion_watch((pointer)&uxReducedMotionChanged);  // asked again on resume
             ux_and_set_value_changed((pointer)&uxAndValueChanged);
             ux_and_set_field_hooks((pointer)&uxAndFieldChanged);
             ux_and_textview_set_hooks((pointer)&uxAndTextViewChanged, (pointer)&uxAndTextViewSelected,

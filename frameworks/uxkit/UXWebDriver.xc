@@ -105,6 +105,7 @@ i32 ux_web_camera_frame(u8* buf, i32 cap, i32* w, i32* h);
 i32 ux_web_languages(u8* buf, i32 cap); // navigator.languages, comma-separated; its length
 i32 ux_web_clip_set(u8* s);              // the page's navigator.clipboard.writeText (UXPasteboard.general)
 i32 ux_web_dark(void);                  // prefers-color-scheme: dark (1), as the page has it
+i32 ux_web_reduced_motion(void);        // prefers-reduced-motion: reduce (1), as the page has it
 void ux_web_camera_close(void);
 Array<String>* gWebNotifyIds; // the notifications posted, by the number the page knows them by
 i32 gWebWinX[UXWEB_MAXW]; // handle -> its origin on the canvas.  Drawing offsets by it, so a
@@ -129,6 +130,8 @@ Array* gWebHtmlViews; // the UXHTMLViews with a frame on the page
 
 bool gWebDarkKnown; // the page has reported the appearance (ring type 29): gWebDark is it
 i32 gWebDark;
+bool gWebMotionKnown; // the page has reported prefers-reduced-motion (ring type 41): gWebMotion is it
+i32 gWebMotion;
 
 class UXWebDriver : Object<UXViewDriver>
     {
@@ -146,6 +149,11 @@ class UXWebDriver : Object<UXViewDriver>
     bool appearanceIsDark(void)
         {
         return (gWebDarkKnown ? gWebDark : ux_web_dark()) != (i32)0;
+        }
+    // the browser's prefers-reduced-motion (the system's Reduce Motion, as the browser passes it on)
+    bool reducedMotion(void)
+        {
+        return (gWebMotionKnown ? gWebMotion : ux_web_reduced_motion()) != (i32)0;
         }
     // ---- boot / windows ------------------------------------------------------
     bool boot(i32* screenW, i32* screenH)
@@ -2545,6 +2553,14 @@ class UXWebDriver : Object<UXViewDriver>
             gWebDark = r[1];
             gWebDarkKnown = true;
             uxAppearanceChanged();
+            ev.kind = (u8)UXEventNone;
+            }
+        else if (t == (i32)41)
+            {
+            // prefers-reduced-motion changed: a = 1 reduced
+            gWebMotion = r[1];
+            gWebMotionKnown = true;
+            uxReducedMotionChanged();
             ev.kind = (u8)UXEventNone;
             }
         else if (t == (i32)27)

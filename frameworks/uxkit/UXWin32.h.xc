@@ -113,6 +113,8 @@ i32 EnableWindow(pointer hwnd, i32 enable);
 pointer ShellExecuteW(pointer hwnd, pointer op, pointer file, pointer params, pointer dir, i32 show); // shell32: open a URL in the default browser
 i32 GetClientRect(pointer hwnd, pointer r);
 i32 GetSystemMetrics(i32 index);
+i32 SystemParametersInfoW(u32 action, u32 uiParam, pointer pvParam, u32 winIni);
+#define SPI_GETCLIENTAREAANIMATION $1042 // BOOL: animations in the client area on (the "Show animations" setting)
 #define SM_CXVSCROLL 2 // a vertical scroll bar's width: the up-down's natural width
 i32 GetWindowRect(pointer hwnd, pointer r);            // on-screen rect (Wine desktop = Mac screen px)
 i32 AdjustWindowRect(pointer r, u32 style, i32 bMenu); // client size -> outer window size

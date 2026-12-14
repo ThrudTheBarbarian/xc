@@ -812,6 +812,9 @@ u8* xgGtkOutlineDragText(pointer o, pointer item, i32 unused)
     return ((UXOutlineView* ?)(Object*)o).nativeDragText(item);
     }
 void ux_gtk_appearance_watch(pointer fn);
+void ux_gtk_motion_watch(pointer fn);     // gtk-enable-animations changed: fn() (uxReducedMotionChanged)
+i32 ux_gtk_reduced_motion(void);          // gtk-enable-animations off
+void ux_gtk_test_set_animations(i32 on);  // tests: set gtk-enable-animations for this process
 void ux_gtk_set_app_appearance(i32 mode);
 i32 ux_gtk_appearance_is_dark(void);
 
@@ -1013,6 +1016,11 @@ class UXGtkDriver : Object<UXViewDriver>
         {
         return ux_gtk_appearance_is_dark() != (i32)0;
         }
+    // gtk-enable-animations off (GNOME's "Reduce animation")
+    bool reducedMotion(void)
+        {
+        return ux_gtk_reduced_motion() != (i32)0;
+        }
     void appearanceSet(i32 mode)
         {
         ux_gtk_set_app_appearance(mode);
@@ -1055,6 +1063,7 @@ class UXGtkDriver : Object<UXViewDriver>
         if (ok)
             {
             ux_gtk_appearance_watch((pointer)&uxAppearanceChanged); // light <-> dark (GTK is up now)
+            ux_gtk_motion_watch((pointer)&uxReducedMotionChanged);  // animations on or off
             }
         return ok;
         }

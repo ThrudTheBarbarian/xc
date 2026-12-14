@@ -5,7 +5,10 @@
 #import "UXGtkDriver.xc"
 #import "UXApplication.xc"
 #import "UXWindow.xc"
+#import "motion_body.xc"
 void ux_gtk_test_set_prefer_dark(i32 on);
+void ux_gtk_test_set_animations(i32 on);
+i32 ux_gtk_reduced_motion(void);
 i32 ux_gtk_appearance_is_dark(void);
 
 i32 gFails = 0;
@@ -65,5 +68,18 @@ void main(void)
     ck(app.isDarkAppearance() == !sysDark && (sysDark || ux_gtk_appearance_is_dark() != (i32)0), "setAppearance: the app shows the other look, and GTK's own setting follows");
     app.setAppearance((i32)0);
     ck(app.isDarkAppearance() == sysDark && ux_gtk_appearance_is_dark() == (sysDark ? (i32)1 : (i32)0), "setAppearance(0): the desktop's own again");
+    // reduce motion: GtkSettings' gtk-enable-animations switched for this process, as a desktop's
+    // "Reduce animation" sets it, and the change heard through its notify signal; then put back
+    Stdio.printf("-- reduce motion (UXAccessibility.prefersReducedMotion)\n");
+    bool sysMotion = UXAccessibility.prefersReducedMotion();
+    Stdio.printf("  (the desktop says: %s)\n", sysMotion ? (u8*)"reduce motion" : (u8*)"motion allowed");
+    ck(sysMotion == (ux_gtk_reduced_motion() != (i32)0), "the answer is gtk-enable-animations, read straight from GtkSettings");
+    MotionWatch* mw = new MotionWatch();
+    NotificationCenter.shared().addObserver((Object*)mw, &mw.changed, String.withCString(UXReducedMotionDidChangeNotification), (Object*)0);
+    ux_gtk_test_set_animations(sysMotion ? (i32)1 : (i32)0);
+    ck(UXAccessibility.prefersReducedMotion() == !sysMotion && mw.heard == (i32)1 && mw.last == !sysMotion,
+       "gtk-enable-animations switched: the notify reaches the app, told once with the new answer");
+    ux_gtk_test_set_animations(sysMotion ? (i32)0 : (i32)1);
+    ck(UXAccessibility.prefersReducedMotion() == sysMotion && mw.heard == (i32)2 && mw.last == sysMotion, "...and back to the desktop's own, told again");
     Stdio.printf(gFails == (i32)0 ? "PASS: the appearance (GTK)\n" : "FAIL: %d check(s)\n", gFails);
     }

@@ -9726,6 +9726,31 @@ void ux_ak_appearance_watch(void* fn)
         [NSApp addObserver:g_appearance_watch forKeyPath:@"effectiveAppearance" options:0 context:NULL];
         }
     }
+/* Reduce Motion (UXAccessibility.prefersReducedMotion): NSWorkspace's display option, and its
+ * change notification on the workspace's own centre, which tells the neutral layer. */
+static void (*g_motion_fn)(void) = NULL;
+static id g_motion_obs = nil; // ARC-strong, for the app's life
+void ux_ak_motion_watch(void* fn)
+    {
+    g_motion_fn = (void (*)(void))fn;
+    if (!g_motion_obs)
+        g_motion_obs = [[[NSWorkspace sharedWorkspace] notificationCenter] addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+                                                                                     object:nil
+                                                                                      queue:nil /* on the posting thread: the main one */
+                                                                                 usingBlock:^(NSNotification* n) {
+                                                                                   if (g_motion_fn)
+                                                                                       g_motion_fn();
+                                                                                 }];
+    }
+int ux_ak_reduced_motion(void)
+    {
+    return [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion] ? 1 : 0;
+    }
+/* For tests: the workspace's display-options notification, as System Settings posts it (nothing changed). */
+void ux_ak_test_post_motion_change(void)
+    {
+    [[[NSWorkspace sharedWorkspace] notificationCenter] postNotificationName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
+    }
 int ux_ak_appearance_is_dark(void)
     {
     NSAppearanceName n = [[NSApp effectiveAppearance] bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];

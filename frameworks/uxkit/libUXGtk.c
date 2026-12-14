@@ -329,6 +329,43 @@ static void appearance_changed(GSettings* s, const char* key, gpointer d)
     if (g_appearance_fn)
         g_appearance_fn();
     }
+/* Reduce motion (UXAccessibility.prefersReducedMotion): GtkSettings' gtk-enable-animations off, which
+   GNOME's "Reduce animation" and the desktops' own switches set; its notify tells the neutral layer. */
+static void (*g_motion_fn)(void) = NULL;
+static void motion_notify(GObject* o, GParamSpec* p, gpointer d)
+    {
+    if (g_motion_fn)
+        g_motion_fn();
+    }
+int ux_gtk_reduced_motion(void)
+    {
+    GtkSettings* st = gtk_settings_get_default();
+    if (!st)
+        return 0;
+    gboolean on = TRUE;
+    g_object_get(st, "gtk-enable-animations", &on, NULL);
+    return on ? 0 : 1;
+    }
+void ux_gtk_motion_watch(void* fn)
+    {
+    static int watching = 0;
+    g_motion_fn = (void (*)(void))fn;
+    if (watching)
+        return;
+    GtkSettings* st = gtk_settings_get_default();
+    if (st)
+        {
+        watching = 1;
+        g_signal_connect(st, "notify::gtk-enable-animations", G_CALLBACK(motion_notify), NULL);
+        }
+    }
+/* For tests: GtkSettings' gtk-enable-animations for this process, as a desktop switch would set it. */
+void ux_gtk_test_set_animations(int on)
+    {
+    GtkSettings* st = gtk_settings_get_default();
+    if (st)
+        g_object_set(st, "gtk-enable-animations", on ? TRUE : FALSE, NULL);
+    }
 void ux_gtk_appearance_watch(void* fn)
     {
     static int watching = 0;

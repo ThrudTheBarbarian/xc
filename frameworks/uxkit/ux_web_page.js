@@ -1410,9 +1410,15 @@
   const darkQuery = globalThis.matchMedia ? globalThis.matchMedia('(prefers-color-scheme: dark)') : null;
   if (darkQuery && darkQuery.addEventListener)
     darkQuery.addEventListener('change', (e) => ring(29, e.matches ? 1 : 0));
+  // REDUCE MOTION (UXAccessibility.prefersReducedMotion): prefers-reduced-motion, the same way; every
+  // change is ring type 41 (a = 1 reduced), and a worker starts from workerData.uxMotion.
+  const motionQuery = globalThis.matchMedia ? globalThis.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  if (motionQuery && motionQuery.addEventListener)
+    motionQuery.addEventListener('change', (e) => ring(41, e.matches ? 1 : 0));
   if (globalThis.xccConfig && globalThis.xccConfig.runLoop === 'worker')
     globalThis.xccConfig.workerData = Object.assign({}, globalThis.xccConfig.workerData, { uxSettings: settingsSnapshot(),
-                                                                                           uxDark: darkQuery && darkQuery.matches ? 1 : 0 });
+                                                                                           uxDark: darkQuery && darkQuery.matches ? 1 : 0,
+                                                                                           uxMotion: motionQuery && motionQuery.matches ? 1 : 0 });
 
   // THE HTML VIEW (UXHTMLView): an <iframe sandbox="allow-same-origin"> over the view's rect.  With
   // no allow-scripts nothing runs in it -- the page's script, its event handlers, and (in Chrome)
