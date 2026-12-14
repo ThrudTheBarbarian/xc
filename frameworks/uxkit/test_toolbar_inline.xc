@@ -9,10 +9,6 @@
 // macOS, the Win32 driver under Wine on win64, the GTK driver under Xvfb on Linux and the web driver
 // under node on wasm32 (run_toolbar_inline.sh).  With UX_SHOT=<dir> it writes the pictures there.
 #import <Stdio.xc>
-#if ARCH_wasm32
-#else
-pointer memcpy(pointer dst, pointer src, u64 n); // until the compiler declares it for every build style (#1526)
-#endif
 #if OS_windows
 #import "UXWin32Driver.xc"
 #elif ARCH_wasm32

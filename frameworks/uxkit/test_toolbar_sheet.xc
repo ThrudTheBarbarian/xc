@@ -5,10 +5,6 @@
 // bar moves, one dragged off goes, each saved; Reset to Defaults restores the default set; the
 // window's toolbar follows (on Win32 its native control is made again).
 #import <Stdio.xc>
-#if ARCH_wasm32
-#else
-pointer memcpy(pointer dst, pointer src, u64 n); // until the compiler declares it for every build style (#1526)
-#endif
 #if OS_windows
 #import "UXWin32Driver.xc"
 #elif ARCH_wasm32

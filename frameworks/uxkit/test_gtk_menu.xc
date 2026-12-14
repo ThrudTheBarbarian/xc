@@ -5,7 +5,6 @@
 // greys one so a pick no longer fires; a window opened afterwards has the bar too; and the content
 // keeps the size it was opened at.
 #import <Stdio.xc>
-pointer memcpy(pointer dst, pointer src, u64 n); // until the compiler declares it for every style (#1526)
 #import "UXGtkDriver.xc"
 #import "UXApplication.xc"
 #import "UXWindow.xc"

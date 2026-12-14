@@ -9,10 +9,6 @@
 // opens it (the caller keeps nothing), answers real clicks on Reset to Defaults and on Done: Reset
 // puts the default set back, Done closes the sheet.  Build with -D TB_SHEET=0 for the clicks alone.
 #import <Stdio.xc>
-#if ARCH_wasm32
-#else
-pointer memcpy(pointer dst, pointer src, u64 n); // until the compiler declares it for every build style (#1526)
-#endif
 #import "UXAppKitDriver.xc"
 #import "UXApplication.xc"
 #import "UXWindow.xc"

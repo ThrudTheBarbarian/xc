@@ -3,10 +3,6 @@
 // the allowed items not on the bar, Reset to Defaults, the drawn sheet's drops (in, along, out), and
 // per-item enabling (setItemEnabled) kept through all of it.
 #import <Stdio.xc>
-#if ARCH_wasm32
-#else
-pointer memcpy(pointer dst, pointer src, u64 n); // until the compiler declares it for every build style (#1526)
-#endif
 #import "UXToolbar.xc"
 #import "UXKeyValueStore.xc"
 #import "UXEvent.xc"

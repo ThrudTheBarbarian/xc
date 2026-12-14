@@ -5,9 +5,6 @@
 // context menu and its submenus are validated as they open, by their own validator or the
 // application's.  The live menus (the platform's own, on each backend) are tested per backend.
 #import <Stdio.xc>
-#if !ARCH_wasm32
-pointer memcpy(pointer dst, pointer src, u64 n); // until the compiler declares it for every style (#1526)
-#endif
 #import "UXMenu.xc"
 #import "UXEvent.xc"
 

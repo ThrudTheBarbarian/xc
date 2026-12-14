@@ -14,11 +14,6 @@
 #import "UXGeometry.xc"
 #import "UXGraphics.xc"
 u8* getenv(u8* name);
-#if !ARCH_wasm32
-// The compiler declares memcpy itself once its #1526 fix is in; until then a unit with no liftable loop
-// needs it (UXControl uses it).  Not on wasm32, which has no C library.
-pointer memcpy(pointer dst, pointer src, u64 n);
-#endif
 
 class Pane : UXView
     {

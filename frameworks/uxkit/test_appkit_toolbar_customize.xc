@@ -3,10 +3,6 @@
 // opens AppKit's own palette with the app's default set, a change the palette makes reaches the
 // model and is saved, Reset rebuilds the bar.  "restore" (a second launch): the saved arrangement.
 #import <Stdio.xc>
-#if ARCH_wasm32
-#else
-pointer memcpy(pointer dst, pointer src, u64 n); // until the compiler declares it for every build style (#1526)
-#endif
 #import "UXAppKitDriver.xc"
 #import "UXApplication.xc"
 #import "UXWindow.xc"

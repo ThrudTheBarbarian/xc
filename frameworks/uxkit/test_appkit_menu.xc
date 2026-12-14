@@ -1,6 +1,5 @@
 // test_appkit_menu.xc — menu construction, headless, to isolate the menu path.
 #import <Stdio.xc>
-pointer memcpy(pointer dst, pointer src, u64 n); // until the compiler declares it for every style (#1526)
 #import "UXAppKitDriver.xc"
 #import "UXApplication.xc"
 #import "UXWindow.xc"
