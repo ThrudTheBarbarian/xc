@@ -7052,6 +7052,11 @@ void xccMain(void)
         cIncs.addAll(d.fe().incs());
         Array* cDefs = new Array();
         cDefs.addAll(d.fe().defs());
+        // The -D macros are the C file's alone: xcc's own half (the par
+        // runtime lowered from a stub, the library sources it compiles) is
+        // built with its own macros, never the user's, or an ordinary name
+        // like -DX=3 broke String.xc (#1552).
+        d.fe().defs().removeAll();
         optSetPromoteScalars(true);
         // The arm64 ELF rows (arm64 Linux, android): xcc's half is an
         // aarch64 ELF object, and clang's joins it (one step, through the ELF
