@@ -8419,6 +8419,10 @@ class ClassInfo
     // element for an array, field by field for a struct, recursing through a
     // nested brace-list, and zero-filling whatever the list does not reach.
     // A non-constant entry means there are no compile-time bytes at all.
+    // The image is SHORT: it ends with the last element or field the list
+    // gives, and the rest of the slot is zero, which every back end writes as
+    // one zero fill (#1509). A global of gigabytes with a three-element
+    // initialiser is three elements here, not a byte per element of it.
     Array* aggregateInitBytes(Node* list, String* ty)
         {
         if (list.kind() != (u16)nkBlock)
@@ -8428,14 +8432,12 @@ class ClassInfo
             {
             String* elem = elementOf(ty);
             u32 n = arrayCount(ty);
+            if (list.kidCount() < n)
+                n = list.kidCount();
             u32 w = sizeOf(elem);
             for (u32 i = (u32)0; i < n; i = i + (u32)1)
                 {
-                Array* b = (Array*)0;
-                if (i < list.kidCount())
-                    b = entryBytes(list.kid(i), elem, w);
-                else
-                    b = zeroBytes(w);
+                Array* b = entryBytes(list.kid(i), elem, w);
                 if (b == 0)
                     return (Array*)0;
                 appendAll(out, b);
@@ -8446,7 +8448,10 @@ class ClassInfo
         if (st == 0)
             return (Array*)0;
         bool pk = st.hasFlag((u32)NF_PACKED);
-        for (u32 i = (u32)0; i < st.kidCount(); i = i + (u32)1)
+        u32 nf = st.kidCount();
+        if (list.kidCount() < nf)
+            nf = list.kidCount();
+        for (u32 i = (u32)0; i < nf; i = i + (u32)1)
             {
             String* ft = st.kid(i).op();
             // Inter-field PADDING: the image must carry the same zero bytes
@@ -8457,21 +8462,12 @@ class ClassInfo
             u32 tgt = (out.count() + fa - (u32)1) & ~(fa - (u32)1);
             for (u32 p = out.count(); p < tgt; p = p + (u32)1)
                 out.add((Object*)Number.with((u32)0));
-            u32 w = sizeOf(ft);
-            Array* b = (Array*)0;
-            if (i < list.kidCount())
-                b = entryBytes(list.kid(i), ft, w);
-            else
-                b = zeroBytes(w);
+            Array* b = entryBytes(list.kid(i), ft, sizeOf(ft));
             if (b == 0)
                 return (Array*)0;
             appendAll(out, b);
             }
-        // Tail PADDING. A struct's size is rounded up to its alignment so an
-        // array of it strides the way C says; the baked image has to carry
-        // those bytes or every element after the first lands short.
-        for (u32 p = out.count(); p < sizeOf(ty); p = p + (u32)1)
-            out.add((Object*)Number.with((u32)0));
+        // The fields not given, and the tail padding, are the zero tail.
         return out;
         }
 
@@ -8716,12 +8712,28 @@ class ClassInfo
         return leBytes(v, astWidth(ty));
         }
 
-    Array* zeroBytes(u32 n)
+    // Whether an aggregate's folded image leaves a zero tail of 16 MB or more
+    // (#1509). Such a tail is not written into the file: a global is set up
+    // at startup instead, and a static, which has no startup code, is
+    // refused.
+    bool hasBigZeroTail(String* ty, Array* bytes)
         {
-        Array* out = new Array();
-        for (u32 i = (u32)0; i < n; i = i + (u32)1)
-            out.add((Object*)Number.with((u32)0));
-        return out;
+        String* t = stripQual(ty);
+        if (bytes == 0 || !(isArrayLike(t) || structDeclFor(t) != 0))
+            return false;
+        u32 w = sizeOf(t);
+        return w > bytes.count() && w - bytes.count() >= (u32)16777216;
+        }
+
+    // A static with such a brace-list initialiser: the error, at its
+    // declaration. A range keeps its image and zero fill, as a global's does.
+    bool refuseBigZeroTail(Node* n, Array* bytes)
+        {
+        if (n.kid((u32)0).kind() != (u16)nkBlock || !hasBigZeroTail(n.op(), bytes))
+            return false;
+        errorAtNode(String.withFormat("the static '%s' is %lu bytes with an initialiser; leave it uninitialised (zero) and fill it at run time",
+                                      n.name().cString(), sizeOf(stripQual(n.op()))), n);
+        return true;
         }
 
     void appendAll(Array* dst, Array* src)
@@ -12146,6 +12158,8 @@ class ClassInfo
         if (n.kidCount() > (u32)0)
             {
             Array* bytes = foldInitialiser(n.kid((u32)0), n.op());
+            if (refuseBigZeroTail(n, bytes))
+                return;
             if (bytes != 0)
                 g.setBytes(bytes);
             }
@@ -18779,6 +18793,8 @@ class ClassInfo
         if (iv.kidCount() > (u32)0)
             {
             Array* bytes = foldInitialiser(iv.kid((u32)0), iv.op());
+            if (refuseBigZeroTail(iv, bytes))
+                return;
             if (bytes != 0)
                 g.setBytes(bytes);
             }

@@ -18676,9 +18676,12 @@ typedef NS_ENUM(NSInteger, XTStructARCMode) {
     if (node.initialiser)
         {
         NSData* bytes = [self tryFoldInitialiser:node.initialiser toType:astTy];
+        if ([self refuseBigZeroTail:node.initialiser type:astTy bytes:bytes name:node.varName at:node.location])
+            return;
         if (bytes)
             {
-            sym.initialBytes = bytes;
+            if (bytes.length)
+                sym.initialBytes = bytes;
             }
         else
             {
@@ -22701,6 +22704,70 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     return elemW * count;
     }
 
+// Where an aggregate initialiser's image ends (#1509): after the last element
+// or field the list gives, each written whole (a nested list fills its
+// element). The rest of the slot is the zero tail. As the port's fold.
+- (NSUInteger)initImageExtent:(XTASTNode*)expr toType:(XTType*)astTy
+    {
+    if (astTy.kind == XTTypeKindArray && [astTy isKindOfClass:[XTArrayType class]])
+        {
+        XTArrayType* at = (XTArrayType*)astTy;
+        NSUInteger elemW = at.elementType.byteWidth;
+        NSUInteger n = 0;
+        if (expr.nodeKind == XTASTNodeKindBlock)
+            {
+            NSUInteger items = ((XTBlockNode*)expr).statements.count;
+            n = MIN(items, at.elementCount ?: items);
+            }
+        else if (expr.nodeKind == XTASTNodeKindRangeExpr)
+            {
+            XTRangeExprNode* r = (XTRangeExprNode*)expr;
+            int64_t s = 0, e = 0;
+            if (![self tryFoldInitialiserInt:r.startExpr value:&s] || ![self tryFoldInitialiserInt:r.endExpr value:&e])
+                return 0;
+            int64_t end = r.inclusive ? e + 1 : e;
+            NSUInteger len = end > s ? (NSUInteger)(end - s) : 0;
+            n = MIN(len, at.elementCount ?: len);
+            }
+        return n * elemW;
+        }
+    if (astTy.kind == XTTypeKindStruct && [astTy isKindOfClass:[XTStructType class]] && expr.nodeKind == XTASTNodeKindBlock)
+        {
+        XTStructType* st = (XTStructType*)astTy;
+        NSUInteger n = MIN(((XTBlockNode*)expr).statements.count, st.fields.count);
+        if (n == 0)
+            return 0;
+        XTStructField* f = st.fields[n - 1];
+        return f.byteOffset + f.fieldType.byteWidth;
+        }
+    return astTy.byteWidth;
+    }
+
+// Whether an aggregate's folded image leaves a zero tail of 16 MB or more
+// (#1509). Such a tail is not written into the file: a global with a brace
+// list is set up at startup instead, and a static, which has no startup code,
+// is refused. A range keeps its image and zero fill.
+- (BOOL)hasBigZeroTail:(XTASTNode*)expr type:(XTType*)astTy bytes:(NSData*)bytes
+    {
+    if (!bytes || expr.nodeKind != XTASTNodeKindBlock)
+        return NO;
+    if (astTy.kind != XTTypeKindArray && astTy.kind != XTTypeKindStruct)
+        return NO;
+    NSUInteger w = astTy.byteWidth;
+    return w > bytes.length && w - bytes.length >= 16777216;
+    }
+
+// A static with such an initialiser: the error, at its declaration.
+- (BOOL)refuseBigZeroTail:(XTASTNode*)expr type:(XTType*)astTy bytes:(NSData*)bytes name:(NSString*)name at:(XTSourceLocation*)loc
+    {
+    if (![self hasBigZeroTail:expr type:astTy bytes:bytes])
+        return NO;
+    [self softFailLoweringAt:loc
+                 withMessage:[NSString stringWithFormat:@"the static '%@' is %lu bytes with an initialiser; leave it uninitialised (zero) and fill it at run time",
+                                                        name, (unsigned long)astTy.byteWidth]];
+    return YES;
+    }
+
 // Recursively fold `expr`, interpreted as `astTy`, into buf[offset…].
 // Handles arrays, structs, and any nesting of the two — an array of
 // structs (`OBJECT tree[] = {{…},{…}};`) descends into each brace group
@@ -22763,7 +22830,7 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
             int64_t end = r.inclusive ? e + 1 : e;
             if (end < s)
                 end = s;
-            NSUInteger count = at.elementCount ?: (NSUInteger)(end - s);
+            NSUInteger count = MIN((NSUInteger)(end - s), at.elementCount ?: (NSUInteger)(end - s));
             for (NSUInteger i = 0; i < count; i++)
                 {
                 NSUInteger off = offset + i * elemW;
@@ -22903,12 +22970,17 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         NSUInteger total = [self aggregateInitByteWidth:astTy init:expr];
         if (total == 0)
             return nil;
-        NSMutableData* out = [NSMutableData dataWithLength:total];
-        if (![self foldInitialiser:expr
-                            toType:astTy
-                              into:out.mutableBytes
-                             limit:total
-                            offset:0])
+        // The image is SHORT: it ends with the last element or field the list
+        // gives, and the rest of the slot is zero, which every back end writes
+        // as one zero fill (#1509). A global of gigabytes with a three-element
+        // initialiser is three elements here, not a byte per element of it.
+        NSUInteger used = MIN(total, [self initImageExtent:expr toType:astTy]);
+        NSMutableData* out = [NSMutableData dataWithLength:used];
+        if (used && ![self foldInitialiser:expr
+                                    toType:astTy
+                                      into:out.mutableBytes
+                                     limit:used
+                                    offset:0])
             return nil;
         return out;
         }
@@ -23030,9 +23102,19 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
         if ([self refuseLargeArray:astTy])
             return;
         NSData* bytes = [self tryFoldInitialiser:decl.initialiser toType:astTy];
-        if (bytes)
+        // A zero tail of 16 MB or more is not written into the file (#1509):
+        // the global is zero-filled storage, and main's prologue (or the
+        // module's load-time constructor) stores the elements the brace list
+        // gives, as for one that does not fold.
+        if ([self hasBigZeroTail:decl.initialiser type:astTy bytes:bytes])
             {
-            sym.initialBytes = bytes;
+            [self.pendingGlobalInits addObject:decl];
+            }
+        else if (bytes)
+            {
+            // An empty image is no image: the slot is zero-filled storage.
+            if (bytes.length)
+                sym.initialBytes = bytes;
             }
         else
             {
@@ -24877,8 +24959,13 @@ static void xtCollectAsmIdentifiers(NSString* line, NSMutableSet<NSString*>* out
     if (ivar.initialiser)
         {
         NSData* bytes = [self tryFoldInitialiser:ivar.initialiser toType:astTy];
+        if ([self refuseBigZeroTail:ivar.initialiser type:astTy bytes:bytes name:ivar.varName at:ivar.location ?: cls.location])
+            return;
         if (bytes)
-            sym.initialBytes = bytes;
+            {
+            if (bytes.length)
+                sym.initialBytes = bytes;
+            }
         else
             [self.diag emitNote:[NSString stringWithFormat:
                                               @"lowering: static ivar '%@.%@' initialiser is not constant — "

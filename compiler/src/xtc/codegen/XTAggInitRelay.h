@@ -53,6 +53,12 @@ NS_ASSUME_NONNULL_BEGIN
 |* @return The initialiser in the backend's layout, sized to the backend's
 |*         aggregate footprint.
 \****************************************************************************/
+// The bytes an aggregate's image fills on this target, tail pad included.
+// A relayed image can be shorter (#1509): the rest is zero, and the caller
+// writes it as one fill.
++ (NSUInteger)extentOf:(XTIRLayout*)layout
+           widthOfLeaf:(NSUInteger (^)(XTIRType*))widthOfLeaf;
+
 + (NSData*)relay:(NSData*)src
           layout:(XTIRLayout*)layout
      widthOfLeaf:(NSUInteger (^)(XTIRType* type))widthOfLeaf

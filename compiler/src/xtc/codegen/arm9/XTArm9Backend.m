@@ -4298,6 +4298,10 @@ static NSInteger sArm9ThreadSafeARCOverride = -1;
                                     return [XTArm9Backend fieldWidth:t];
                                   }
                                     bigEndian:NO];
+                // The layouts agree on arm9, so the relayed image is the IR's;
+                // past its end there is only the zero tail written below.
+                if (bytes.length > sym.initialBytes.length)
+                    bytes = [bytes subdataWithRange:NSMakeRange(0, sym.initialBytes.length)];
                 }
             BOOL isFloat = XTIRTypeKindIsFloating(sym.globalType.kind);
             if (isFloat && bytes.length != size)
@@ -4325,8 +4329,10 @@ static NSInteger sArm9ThreadSafeARCOverride = -1;
             const uint8_t* p = bytes.bytes;
             for (NSUInteger i = 0; i < bytes.length; i++)
                 [out appendFormat:@"\t.byte\t0x%02X\n", p[i]];
-            for (NSUInteger i = bytes.length; i < size; i++)
-                [out appendString:@"\t.byte\t0x00\n"];
+            // The image ends with the last element its initialiser gives; the
+            // rest of the slot is one zero fill (#1509).
+            if (size > bytes.length)
+                [out appendFormat:@"\t.space\t%lu\n", (unsigned long)(size - bytes.length)];
             }
         else
             {

@@ -1334,8 +1334,11 @@ class Xt6502
                     if (b > (u32)0) vals.appendCString(",");
                     vals.appendFormat("$%s", hex2(((Number*)bytes.get(b)).asU32()).cString());
                 }
-                for (u32 b = bytes.count(); b < size; b = b + (u32)1) vals.appendCString(",$00");
                 _out.appendFormat("_%s: .byte %s\n", s.name().cString(), vals.cString());
+                // The image ends with the last element its initialiser gives;
+                // the rest of the slot is one zero fill (#1509).
+                if (size > bytes.count())
+                    _out.appendFormat("    .space %lu\n", size - bytes.count());
             } else {
                 _out.appendFormat("_%s: .space %lu\n", s.name().cString(), size);
             }

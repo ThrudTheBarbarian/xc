@@ -569,8 +569,10 @@ class Arm9
         for (u32 i = (u32)0; i < b.count(); i = i + (u32)1)
             _out.appendFormat("\t.byte\t0x%s\n",
                               IRSymbol.hex2(((Number*)b.get(i)).asU32()).cString());
-        for (u32 i = b.count(); i < size; i = i + (u32)1)
-            _out.appendCString("\t.byte\t0x00\n");
+        // The image ends with the last element its initialiser gives; the
+        // rest of the slot is one zero fill (#1509).
+        if (size > b.count())
+            _out.appendFormat("\t.space\t%lu\n", size - b.count());
         }
 
     // The double's raw bytes, little-endian, re-encoded for the declared type.

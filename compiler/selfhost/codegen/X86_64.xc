@@ -11389,21 +11389,27 @@ class X86_64
             // a client imports it only when bound (`dllimport`). As the
             // reference.
             data.appendFormat("\t.globl\t%s\n", safeSym(sym.name()).cString());
+            // The image ends with the last element its initialiser gives; the
+            // rest of the slot is one zero fill (#1509).
+            // A scalar's image is already its whole width.
+            u32 full = bytes.count();
+            if (isAggTy(gt))
+                full = layoutOf(gt) != (IRLayout*)0 ? aggExtent(layoutOf(gt)) : fieldWidth(gt);
+            if (full < bytes.count())
+                full = bytes.count();
             if (page)
                 data.appendCString("\t.p2align\t14\n");
             // An array of 256 bytes or more starts on a cache line, so a vector
             // loop's 64-byte loads over it never split across two (2026-10-28:
             // a u32[1024] global sat 40 bytes into a line, every load split).
-            else if (bytes.count() >= (u32)256)
+            else if (full >= (u32)256)
                 data.appendCString("\t.p2align\t6\n");
             data.appendFormat("%s:\n", safeSym(sym.name()).cString());
             emitBytes(bytes, data);
             if (page)
-                {
-                u32 padded = (bytes.count() + (u32)16383) & ~(u32)16383;
-                if (padded > bytes.count())
-                    data.appendFormat("\t.zero\t%lu\n", padded - bytes.count());
-                }
+                full = (full + (u32)16383) & ~(u32)16383;
+            if (full > bytes.count())
+                data.appendFormat("\t.zero\t%lu\n", full - bytes.count());
             return;
             }
         // Uninitialised, so zeroed BSS — sized with the RECOMPUTED native width,
@@ -11487,9 +11493,28 @@ class X86_64
         {
         if (l == (IRLayout*)0)
             return src;
-        // The DESTINATION is addressed at the SAME recorded field offsets as
-        // the source (blewit #5), and the extent is the full layout footprint
-        // — tail pad included, matching the reference's relay.
+        u32 total = aggExtent(l);
+        if (total == (u32)0)
+            return src;
+        // Only as far as the image goes: a short image's tail is the zero
+        // fill the caller writes (#1509). The offsets are the same in both,
+        // and a leaf can be wider here than in the image (8 bytes at most),
+        // so nothing past the image's end plus 8 can be other than zero.
+        if (total > src.count() + (u32)8)
+            total = src.count() + (u32)8;
+        Array* dst = new Array();
+        for (u32 i = (u32)0; i < total; i = i + (u32)1)
+            dst.add((Object*)Number.with((i32)0));
+        relayInto(dst, (u32)0, src, (u32)0, l);
+        return dst;
+        }
+
+    // The bytes an aggregate's image fills on this target. The DESTINATION
+    // is addressed at the SAME recorded field offsets as the source (blewit
+    // #5), and the extent is the full layout footprint, tail pad included,
+    // matching the reference's relay.
+    u32 aggExtent(IRLayout* l)
+        {
         u32 total = l.size();
         if (l.isArray())
             {
@@ -11502,13 +11527,7 @@ class X86_64
             if (fend > total)
                 total = fend;
             }
-        if (total == (u32)0)
-            return src;
-        Array* dst = new Array();
-        for (u32 i = (u32)0; i < total; i = i + (u32)1)
-            dst.add((Object*)Number.with((i32)0));
-        relayInto(dst, (u32)0, src, (u32)0, l);
-        return dst;
+        return total;
         }
 
     void relayInto(Array* dst, u32 dstOffset, Array* src, u32 srcOffset, IRLayout* l)
@@ -11517,6 +11536,9 @@ class X86_64
             {
             String* t = l.typeAt(i);
             u32 srcOff = srcOffset + l.offsetAt(i);
+            // Past the end of a short image: the rest is the zero tail.
+            if (srcOff >= src.count())
+                break;
             u32 cursor = dstOffset + l.offsetAt(i);
             u32 dstW = fieldWidth(t);
             if (isAggTy(t))

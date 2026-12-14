@@ -364,7 +364,14 @@
                 if (self.refuseLargeArray(d.op()))
                     return (IRModule*)0;
                 Array* bytes = self.foldInitialiser(d.kid((u32)0), d.op());
-                if (bytes != 0)
+                // A zero tail of 16 MB or more is not written into the file
+                // (#1509): the global is zero-filled storage, and main's
+                // prologue (or the module's load-time constructor) stores
+                // the elements a brace list gives, as for one that does not
+                // fold. A range (`0..10`) keeps its image and zero fill.
+                if (bytes != 0 && d.kid((u32)0).kind() == (u16)nkBlock && self.hasBigZeroTail(d.op(), bytes))
+                    _pendingGlobalInits.add((Object*)d);
+                else if (bytes != 0)
                     g.setBytes(bytes);
                 // Not foldable — a string literal is an ADDRESS, an
                 // expression has no image at all. main's prologue runs

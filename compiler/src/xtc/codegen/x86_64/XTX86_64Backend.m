@@ -3092,6 +3092,18 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
                 {
                 NSData* bytes = sym.initialBytes;
                 XTIRType* gt = sym.globalType;
+                // The image ends with the last element its initialiser gives;
+                // the rest of the slot is one zero fill (#1509). A scalar's
+                // image is already its whole width.
+                NSUInteger full = bytes.length;
+                if (gt.kind == XTIRTypeKindAgg)
+                    full = gt.layout ? [XTAggInitRelay extentOf:gt.layout
+                                                    widthOfLeaf:^NSUInteger(XTIRType* t) {
+                                                      return [XTX86_64Backend fieldWidth:t];
+                                                    }]
+                                     : [self fieldWidth:gt];
+                if (full < bytes.length)
+                    full = bytes.length;
                 if (gt.kind == XTIRTypeKindAgg && gt.layout)
                     {
                     bytes = [XTAggInitRelay relay:bytes
@@ -3125,6 +3137,9 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
                         bytes = [NSData dataWithBytes:&fb length:4];
                         }
                     }
+                // A scalar's image is its whole width once re-encoded.
+                if (gt.kind != XTIRTypeKindAgg)
+                    full = bytes.length;
                 // A file-scope global has EXTERNAL linkage in C — export it so
                 // separate units share one definition. Local-only (no `.globl`)
                 // gave each unit a private copy: on win64 every object's own
@@ -3140,16 +3155,14 @@ static NSInteger sX86ThreadSafeARCOverride = -1;
                 // An array of 256 bytes or more starts on a cache line, so a
                 // vector loop's 64-byte loads over it never split across two
                 // (2026-10-28). As the port.
-                else if (bytes.length >= 256)
+                else if (full >= 256)
                     [data appendString:@"\t.p2align\t6\n"];
                 [data appendFormat:@"%@:\n", [self safeSym:sym.name]];
                 [self emitBytes:bytes into:data];
                 if (page)
-                    {
-                    NSUInteger padded = (bytes.length + 16383) & ~(NSUInteger)16383;
-                    if (padded > bytes.length)
-                        [data appendFormat:@"\t.zero\t%lu\n", (unsigned long)(padded - bytes.length)];
-                    }
+                    full = (full + 16383) & ~(NSUInteger)16383;
+                if (full > bytes.length)
+                    [data appendFormat:@"\t.zero\t%lu\n", (unsigned long)(full - bytes.length)];
                 }
             // uninitialised → COMMON / BSS
             else

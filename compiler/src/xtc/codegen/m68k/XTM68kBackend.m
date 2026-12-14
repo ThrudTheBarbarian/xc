@@ -491,13 +491,23 @@ static NSString* m68kSym(NSString* name)
                 // `nul == 0` was false. It only showed up when the neighbour
                 // was a symbol that doesn't force alignment, which is why the
                 // 68000 and 68030 builds of identical source disagreed.
-                if (bytes.length < w)
+                // The image also ends with the last element its initialiser
+                // gives; the rest of the slot is one zero fill (#1509).
+                NSUInteger full = w;
+                if (gk == XTIRTypeKindAgg && s.globalType.layout)
                     {
-                    NSMutableData* padded = [bytes mutableCopy];
-                    [padded increaseLengthBy:w - bytes.length];
-                    bytes = padded;
+                    NSUInteger ext = [XTAggInitRelay extentOf:s.globalType.layout
+                                                  widthOfLeaf:^NSUInteger(XTIRType* t) {
+                                                    return [XTM68kBackend m68kFieldWidth:t];
+                                                  }];
+                    if (ext > full)
+                        full = ext;
                     }
+                if (bytes.length > full)
+                    full = bytes.length;
                 [self appendBytes:bytes into:out];
+                if (full > bytes.length)
+                    [out appendFormat:@"\t.space\t%lu\n", (unsigned long)(full - bytes.length)];
                 }
             else if (gPic)
                 {

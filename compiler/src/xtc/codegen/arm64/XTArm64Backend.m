@@ -11628,7 +11628,16 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
                 emittedInitHeader = YES;
             }
             NSData *bytes = sym.initialBytes;
+            // The image ends with the last element its initialiser gives; the
+            // rest of the slot is one zero fill (#1509).
+            NSUInteger full = size;
             if (sym.globalType.kind == XTIRTypeKindAgg && sym.globalType.layout) {
+                NSUInteger ext = [XTAggInitRelay extentOf:sym.globalType.layout
+                                              widthOfLeaf:^NSUInteger(XTIRType *t) {
+                                                  return [XTArm64Backend arm64FieldWidth:t];
+                                              }];
+                if (ext > full)
+                    full = ext;
                 // The image is laid out per the IR layout (Ptr 2, xtc floats);
                 // arm64 uses Ptr 8 and IEEE. Re-lay it into our layout.
                 bytes = [XTAggInitRelay relay:bytes
@@ -11673,10 +11682,9 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
             for (NSUInteger i = 0; i < len; i++) {
                 [out appendFormat:@"    .byte 0x%02X\n", p[i]];
             }
-            // Pad with zeros if the payload is short of the declared size.
-            for (NSUInteger i = len; i < size; i++) {
-                [out appendString:@"    .byte 0x00\n"];
-            }
+            // Zero to the end of the slot when the image falls short.
+            if (full > len)
+                [out appendFormat:@"    .space %lu\n", (unsigned long)(full - len)];
         } else {
             if (!emittedUninitHeader) {
                 [out appendString:@"\n// Module data (zero-init)\n"];

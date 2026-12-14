@@ -5,10 +5,14 @@
 # them and each large one's last element are all in reach. Each image is built
 # by both compilers in this tree and must be the same bytes, and must print the
 # values stored. Only pages that are touched are ever backed, so a run needs a
-# few MB whatever the arrays' size.
+# few MB whatever the arrays' size. A 3 GB global with a three-element
+# initialiser (#1509) builds in seconds, the initialiser stored at startup and
+# the rest zero, where it used to fold a byte for every element and never
+# finish.
 #
 #   x86-64 Linux, over 2 GB: two 3 GB globals and an ordinary one after them,
-#     linked static and dynamic, and a 3 GB global in an object of its own.
+#     linked static and dynamic, a 3 GB global in an object of its own, and a
+#     3 GB global with a three-element initialiser.
 #   arm64 Linux, over 4 GB: a 4.8 GB global and an ordinary one after it.
 #
 # Each leg runs natively on its own kind of Linux machine, or from a Mac on the
@@ -72,6 +76,17 @@ i32 main(void)
     return 0;
 }
 EOF
+cat > "$W/init.xc" <<'EOF'
+#import "Stdio.xc"
+u8 g[3000000000] = { 1, 2, 3 };
+i32 main(void)
+{
+    Stdio.printf("%u %u %u\n", (u32)g[2], (u32)g[3], (u32)g[2999999999]);
+    g[2999999999] = (u8)9;
+    Stdio.printf("%u\n", (u32)g[2999999999]);
+    return 0;
+}
+EOF
 
 # host NATIVE-ARCH VAR: where a leg runs — "" for this machine, a host name,
 # or "skip".
@@ -115,10 +130,17 @@ else
         "$X" -q -H . -O2 -A x86_64 -c -o "$W/big.$C.o" "$W/big.xc" || rc=1
         "$X" -q -H . -O2 -A x86_64 -c -o "$W/main.$C.o" "$W/main.xc" || rc=1
         "$X" -q -H . -O2 -A x86_64 -static -o "$W/objs.$C" "$W/main.$C.o" "$W/big.$C.o" || rc=1
+        # A generous bound: the build takes a second or two, and the old fold
+        # never finished.
+        s0=$(date +%s)
+        perl -e 'alarm shift; exec @ARGV' 120 "$X" -q -H . -O2 -A x86_64 -o "$W/init.$C" "$W/init.xc" || { echo "FAIL large-data: $C did not build the initialised 3 GB global"; rc=1; }
+        s1=$(date +%s)
+        [ $((s1 - s0)) -le 30 ] || { echo "FAIL large-data: $C took $((s1 - s0)) s for the initialised 3 GB global"; rc=1; }
     done
     check "$H" "x86-64: two 3 GB globals, static" "1 2 3 4 5" two-static
     check "$H" "x86-64: two 3 GB globals, dynamic" "1 2 3 4 5" two-dynamic
     check "$H" "x86-64: a 3 GB global in an object" "12 5" objs
+    check "$H" "x86-64: an initialised 3 GB global" "$(printf '3 0 0\n9')" init
 fi
 
 H=$(host aarch64 XTC_ARM64_LINUX_HOST)

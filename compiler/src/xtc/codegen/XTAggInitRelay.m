@@ -35,11 +35,11 @@
 // to re-derive it.
 + (NSUInteger)irWidthOfField:(NSUInteger)idx inLayout:(XTIRLayout*)lay
     {
-    XTIRLayoutField* f = lay.fields[idx];
-    NSUInteger end = (idx + 1 < lay.fields.count)
-                         ? lay.fields[idx + 1].byteOffset
+    NSUInteger start = [lay fieldOffsetAt:idx];
+    NSUInteger end = (idx + 1 < lay.fieldCount)
+                         ? [lay fieldOffsetAt:idx + 1]
                          : lay.size;
-    return (end > f.byteOffset) ? end - f.byteOffset : 0;
+    return (end > start) ? end - start : 0;
     }
 
 + (void)relayInto:(uint8_t*)dst
@@ -59,12 +59,16 @@
     // tolerating a leaf whose backend width differs from the image's span.
     // (It used to advance a private prefix-sum cursor, a third offset model
     // that only agreed with the backends while everything packed tightly.)
-    for (NSUInteger i = 0; i < lay.fields.count; i++)
+    // By index, not through `fields`, which builds an object for every
+    // element of an array layout: a short image of a large array stops at
+    // the image's end (#1509).
+    for (NSUInteger i = 0; i < lay.fieldCount; i++)
         {
-        XTIRLayoutField* f = lay.fields[i];
-        XTIRType* t = f.type;
-        NSUInteger srcOff = srcOffset + f.byteOffset;
-        NSUInteger dstCur = dstOffset + f.byteOffset;
+        XTIRType* t = [lay fieldTypeAt:i];
+        NSUInteger srcOff = srcOffset + [lay fieldOffsetAt:i];
+        if (srcOff >= srcLen)
+            break; // past a short image: the rest is the zero tail
+        NSUInteger dstCur = dstOffset + [lay fieldOffsetAt:i];
         NSUInteger dstW = [self backendSizeOf:t widthOfLeaf:widthOfLeaf];
 
         if (t.kind == XTIRTypeKindAgg && t.layout)
@@ -107,18 +111,15 @@
         }
     }
 
-+ (NSData*)relay:(NSData*)src
-          layout:(XTIRLayout*)layout
-     widthOfLeaf:(NSUInteger (^)(XTIRType*))widthOfLeaf
-       bigEndian:(BOOL)bigEndian
+// The bytes an aggregate's image fills on this target: the full layout
+// footprint, including the trailing tail pad (which the old per-field sum
+// dropped at top level while including it for NESTED aggregates; with
+// recorded offsets the layout.size is authoritative for both).
++ (NSUInteger)extentOf:(XTIRLayout*)layout
+           widthOfLeaf:(NSUInteger (^)(XTIRType*))widthOfLeaf
     {
     if (!layout || !widthOfLeaf)
-        return src;
-
-    // The emitted image is the full layout footprint — including the
-    // trailing tail pad (which the old per-field sum dropped at top level
-    // while including it for NESTED aggregates; with recorded offsets the
-    // layout.size is authoritative for both).
+        return 0;
     NSUInteger total = layout.size;
     if (layout.isArray)
         total = MAX(total, (NSUInteger)layout.elementCount * [self backendSizeOf:layout.elementType widthOfLeaf:widthOfLeaf]);
@@ -129,8 +130,25 @@
             if (end > total)
                 total = end;
             }
+    return total;
+    }
+
++ (NSData*)relay:(NSData*)src
+          layout:(XTIRLayout*)layout
+     widthOfLeaf:(NSUInteger (^)(XTIRType*))widthOfLeaf
+       bigEndian:(BOOL)bigEndian
+    {
+    if (!layout || !widthOfLeaf)
+        return src;
+    NSUInteger total = [self extentOf:layout widthOfLeaf:widthOfLeaf];
     if (total == 0)
         return src;
+    // Only as far as the image goes: the offsets are the same in both, and a
+    // leaf can be wider here than in the image (8 bytes at most), so past a
+    // short image's end plus 8 there is only the zero tail, which the caller
+    // writes as one fill (#1509).
+    if (total > src.length + 8)
+        total = src.length + 8;
 
     NSMutableData* out = [NSMutableData dataWithLength:total];
     [self relayInto:out.mutableBytes

@@ -5165,7 +5165,20 @@ class M68k
             {
             dataHeader();
             _out.appendFormat("\t.even\n%s:\n", m68kSym(s.name()).cString());
-            appendBytes(padTo(relayInit(bytes, ty, w), w));
+            // The image ends with the last element its initialiser gives; the
+            // rest of the slot is one zero fill (#1509). The payload can also
+            // be narrower than the slot the rest of codegen reads (a 3-byte
+            // pointer initialiser in a 4-byte pointer), and emitting only the
+            // payload let the NEXT symbol's first byte become part of this one.
+            u32 full = w;
+            if (isAggTy(ty) && layoutOf(ty) != (IRLayout*)0 && aggExtent(layoutOf(ty)) > full)
+                full = aggExtent(layoutOf(ty));
+            Array* img = relayInit(bytes, ty, w);
+            if (img.count() > full)
+                full = img.count();
+            appendBytes(img);
+            if (full > img.count())
+                _out.appendFormat("\t.space\t%lu\n", full - img.count());
             return;
             }
         if (_pic)
@@ -5227,30 +5240,31 @@ class M68k
         return r;
         }
 
-    static Array* padTo(Array* a, u32 w)
-        {
-        // The payload can be narrower than the slot the rest of codegen reads —
-        // a 3-byte pointer initialiser in a 4-byte pointer — and emitting only
-        // the payload let the NEXT symbol's first byte become part of this one.
-        if (a.count() >= w)
-            return a;
-        Array* r = new Array();
-        for (u32 i = (u32)0; i < a.count(); i = i + (u32)1)
-            r.add(a.get(i));
-        while (r.count() < w)
-            r.add((Object*)Number.with((i32)0));
-        return r;
-        }
-
     // Re-lay an aggregate image from the IR's widths and endianness into this
     // target's: fields at m68k widths, each scalar leaf byte-reversed.
     Array* relayAgg(Array* src, IRLayout* l)
         {
         if (l == (IRLayout*)0)
             return src;
-        // The DESTINATION is addressed at the SAME recorded field offsets as
-        // the source (blewit #5), and the extent is the full layout footprint
-        // — tail pad included, matching the reference's relay.
+        u32 total = aggExtent(l);
+        // Only as far as the image goes: the offsets are the same in both,
+        // and a leaf can be wider here than in the image (8 bytes at most),
+        // so past a short image's end plus 8 there is only the zero tail the
+        // caller writes (#1509).
+        if (total > src.count() + (u32)8)
+            total = src.count() + (u32)8;
+        Array* dst = new Array();
+        for (u32 i = (u32)0; i < total; i = i + (u32)1)
+            dst.add((Object*)Number.with((i32)0));
+        relayInto(dst, (u32)0, src, (u32)0, l);
+        return dst;
+        }
+
+    // The DESTINATION is addressed at the SAME recorded field offsets as the
+    // source (blewit #5), and the extent is the full layout footprint, tail
+    // pad included, matching the reference's relay.
+    u32 aggExtent(IRLayout* l)
+        {
         u32 total = l.size();
         if (l.isArray())
             {
@@ -5263,11 +5277,7 @@ class M68k
             if (fend > total)
                 total = fend;
             }
-        Array* dst = new Array();
-        for (u32 i = (u32)0; i < total; i = i + (u32)1)
-            dst.add((Object*)Number.with((i32)0));
-        relayInto(dst, (u32)0, src, (u32)0, l);
-        return dst;
+        return total;
         }
 
     void relayInto(Array* dst, u32 dstOffset, Array* src, u32 srcOffset, IRLayout* l)
@@ -5276,6 +5286,9 @@ class M68k
             {
             String* t = l.typeAt(i);
             u32 srcOff = srcOffset + l.offsetAt(i);
+            // Past the end of a short image: the rest is the zero tail.
+            if (srcOff >= src.count())
+                break;
             u32 cursor = dstOffset + l.offsetAt(i);
             u32 dstW = fieldWidth(t);
             if (isAggTy(t))

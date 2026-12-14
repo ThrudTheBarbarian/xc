@@ -4731,10 +4731,11 @@ static NSString *padLeft(NSString *s, NSUInteger width) {
                 if (i > 0) [vals appendString:@","];
                 [vals appendFormat:@"$%02X", p[i]];
             }
-            for (NSUInteger i = len; i < size; i++) {
-                [vals appendString:@",$00"];
-            }
             [out appendFormat:@"_%@: .byte %@\n", sym.name, vals];
+            // The image ends with the last element its initialiser gives; the
+            // rest of the slot is one zero fill (#1509).
+            if (size > len)
+                [out appendFormat:@"    .space %lu\n", (unsigned long)(size - len)];
         } else {
             [out appendFormat:@"_%@: .space %u\n", sym.name, (unsigned)size];
         }

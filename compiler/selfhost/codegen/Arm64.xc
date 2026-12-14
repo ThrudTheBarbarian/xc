@@ -4763,8 +4763,15 @@ class Arm64
             Array* bytes = sym.bytes();
             if (bytes != (Array*)0 && bytes.count() > (u32)0) {
                 initHeader();
-                if (isAggTy(sym.globalTy()))
-                    bytes = relayAggInit(bytes, layoutOf(sym.globalTy()));
+                // The image ends with the last element its initialiser gives;
+                // the rest of the slot is one zero fill (#1509).
+                u32 full = size;
+                if (isAggTy(sym.globalTy())) {
+                    IRLayout* gl = layoutOf(sym.globalTy());
+                    if (gl != (IRLayout*)0 && aggExtent(gl) > full)
+                        full = aggExtent(gl);
+                    bytes = relayAggInit(bytes, gl);
+                }
                 else if (CgCommon.isFloatTy(sym.globalTy()) && bytes.count() != size)
                     bytes = relayFloatInit(bytes, sym.globalTy());
                 // Natural alignment, capped at 8 (uxkit/029) — see the
@@ -4774,9 +4781,9 @@ class Arm64
                                   sym.name().cString());
                 IRSymbol.appendHexList(_out, bytes, "    .byte 0x", "\n");
                 _out.appendByte((u8)10);
-                // Pad with zeroes when the image falls short of the slot.
-                for (u32 b = bytes.count(); b < size; b = b + (u32)1)
-                    _out.appendCString("    .byte 0x00\n");
+                // Zero to the end of the slot when the image falls short.
+                if (full > bytes.count())
+                    _out.appendFormat("    .space %lu\n", full - bytes.count());
             } else {
                 if (!_uninitHeaderDone) {
                     _out.appendCString("\n// Module data (zero-init)\n");
@@ -4811,10 +4818,9 @@ class Arm64
     // source (blewit #5: the front end lays out once and the backends read
     // the layout verbatim), so the relay's remaining jobs are width fixups —
     // a narrow source zero-extends into a wider slot — never placement.
-    Array* relayAggInit(Array* src, IRLayout* l)
+    // The full layout footprint of an aggregate's image, tail pad included.
+    u32 aggExtent(IRLayout* l)
     {
-        if (l == (IRLayout*)0) return src;
-        // The full layout footprint, tail pad included.
         u32 total = l.size();
         if (l.isArray()) {
             u32 a = l.elemCount() * fieldWidth(l.elemType());
@@ -4824,7 +4830,19 @@ class Arm64
             u32 fend = l.offsetAt(i) + fieldWidth(l.typeAt(i));
             if (fend > total) total = fend;
         }
+        return total;
+    }
+
+    Array* relayAggInit(Array* src, IRLayout* l)
+    {
+        if (l == (IRLayout*)0) return src;
+        u32 total = aggExtent(l);
         if (total == (u32)0) return src;
+        // Only as far as the image goes: the offsets are the same in both,
+        // and a leaf can be wider here than in the image (8 bytes at most),
+        // so past a short image's end plus 8 there is only the zero tail
+        // (#1509).
+        if (total > src.count() + (u32)8) total = src.count() + (u32)8;
         Array* dst = new Array();
         for (u32 i = (u32)0; i < total; i = i + (u32)1) dst.add((Object*)Number.with((i32)0));
         relayInto(dst, (u32)0, src, (u32)0, l);
@@ -4836,6 +4854,7 @@ class Arm64
         for (u32 i = (u32)0; i < l.fieldCount(); i = i + (u32)1) {
             String* t = l.typeAt(i);
             u32 srcOff = srcOffset + l.offsetAt(i);
+            if (srcOff >= src.count()) break;      // the rest is the zero tail
             u32 cursor = dstOffset + l.offsetAt(i);
             u32 dstW = fieldWidth(t);
             if (isAggTy(t)) {
